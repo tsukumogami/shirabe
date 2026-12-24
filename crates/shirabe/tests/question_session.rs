@@ -1828,16 +1828,19 @@ fn the_seconds_to_allow_are_summed_from_the_limits_in_force() {
     s.write("slow", "decisions open --person|4\n");
     let e = not_recorded(&s, &mut c, "koto_timeout");
     // The retry's 8 for the combined read, 40 for the reads that share a
-    // limit, and three calls of 20.
-    let msg = e["message"].as_str().unwrap();
+    // limit, and three calls of 20. It carries the 20, so it takes as long
+    // from a shell without the variable.
+    let line = e["retry_command"].as_str().unwrap();
     assert!(
-        msg.contains("Allow the command 108 seconds with SHIRABE_KOTO_CALL_TIMEOUT still at 20. "),
-        "{msg}"
+        line.ends_with("--call-timeout 20 --read-timeout 8"),
+        "{line}"
     );
+    let msg = e["message"].as_str().unwrap();
+    assert!(msg.contains("Allow the command 108 seconds. "), "{msg}");
 }
 
 #[test]
-fn a_message_that_says_to_give_koto_longer_also_says_how_long_that_takes() {
+fn the_seconds_to_allow_are_the_longer_ones_the_retry_carries() {
     let s = Standin::new();
     let mut c = answer_across(&s, "here", Value::Null);
     c.env("SHIRABE_KOTO_CALL_TIMEOUT", "2");
@@ -1845,12 +1848,11 @@ fn a_message_that_says_to_give_koto_longer_also_says_how_long_that_takes() {
     let e = not_recorded(&s, &mut c, "koto_timeout");
     let msg = e["message"].as_str().unwrap();
     assert!(msg.contains("set SHIRABE_KOTO_CALL_TIMEOUT=6 "), "{msg}");
-    // 80 for the combined read, then 4 and 4 now, and 4 more for koto's own
-    // stops, which don't shrink with the limit. 12 and 18 at the longer one.
-    assert!(
-        msg.contains("Allow the command 92 seconds with SHIRABE_KOTO_CALL_TIMEOUT still at 2, or 110 with SHIRABE_KOTO_CALL_TIMEOUT=6. "),
-        "{msg}"
-    );
+    let line = e["retry_command"].as_str().unwrap();
+    assert!(line.ends_with("--call-timeout 6"), "{line}");
+    // 80 for the combined read, 12 for the reads that share a limit, and
+    // three calls of 6.
+    assert!(msg.contains("Allow the command 110 seconds. "), "{msg}");
 }
 
 #[test]
@@ -1894,7 +1896,11 @@ fn no_printed_retry_can_outlast_ten_minutes() {
     s.write("sleep", "session list\n");
     let e = not_recorded(&s, &mut c, "koto_timeout");
     let line = e["retry_command"].as_str().unwrap();
-    assert!(line.ends_with("--read-timeout 540"), "{e}");
+    // The longer calls come out of the combined read's 540.
+    assert!(
+        line.ends_with("--call-timeout 30 --read-timeout 440"),
+        "{e}"
+    );
     let msg = e["message"].as_str().unwrap();
     assert!(msg.contains("Allow the command 590 seconds"), "{msg}");
     s.write("sleep", "");
@@ -1935,12 +1941,14 @@ fn a_combined_read_koto_stops_at_its_deadline_leaves_the_answer_owed() {
 }
 
 #[test]
-fn a_read_timeout_outside_its_range_is_refused_before_any_koto_call() {
-    for bad in ["0", "541", "1.5", "soon"] {
-        let s = Standin::new();
-        let mut c = answer_across(&s, "here", Value::Null);
-        c.args(["--read-timeout", bad]).assert().code(2);
-        assert!(s.log().is_empty(), "{bad}: {:?}", s.log());
+fn a_timeout_flag_outside_its_range_is_refused_before_any_koto_call() {
+    for (flag, past) in [("--read-timeout", "541"), ("--call-timeout", "3601")] {
+        for bad in ["0", past, "1.5", "soon"] {
+            let s = Standin::new();
+            let mut c = answer_across(&s, "here", Value::Null);
+            c.args([flag, bad]).assert().code(2);
+            assert!(s.log().is_empty(), "{flag} {bad}: {:?}", s.log());
+        }
     }
 }
 

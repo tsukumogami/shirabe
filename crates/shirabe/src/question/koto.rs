@@ -308,7 +308,7 @@ fn fleet_timed_out(args: &[&str], wall: Duration, cap: Duration) -> Refused {
 const CALL_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The variable that sets how long one koto call may take, in whole seconds,
-/// and with it every limit several reads share ([`scaled`]). It is apart from
+/// and with it every limit several reads share ([`Shared`]). It is apart from
 /// [`FLEET_READ_TIMEOUT_VAR`] because that one is set for a single slow read:
 /// a host with 90 there would otherwise let each of `pending`'s many calls
 /// run 90 seconds, and its shared limit 180.
@@ -317,9 +317,10 @@ pub const CALL_TIMEOUT_VAR: &str = "SHIRABE_KOTO_CALL_TIMEOUT";
 /// The limit [`set_call_timeout`] read, for the life of the process.
 static CALL_LIMIT: OnceLock<Duration> = OnceLock::new();
 
-/// Read [`CALL_TIMEOUT_VAR`], before the command's first koto call. A value
-/// it can't take is refused, never replaced by the default.
-pub fn set_call_timeout() -> Result<(), Failure> {
+/// Take the limit from `flag`, the seconds `--call-timeout` gave, else from
+/// [`CALL_TIMEOUT_VAR`], before the command's first koto call. A value the
+/// variable can't take is refused, never replaced by the default or the flag.
+pub fn set_call_timeout(flag: Option<u64>) -> Result<(), Failure> {
     let limit = match std::env::var(CALL_TIMEOUT_VAR) {
         Ok(v) => secs_from(CALL_TIMEOUT_VAR, &v)?,
         Err(std::env::VarError::NotPresent) => CALL_TIMEOUT,
@@ -327,7 +328,7 @@ pub fn set_call_timeout() -> Result<(), Failure> {
             return Err(bad_secs(CALL_TIMEOUT_VAR, &format!("{v:?}")))
         }
     };
-    CALL_LIMIT.get_or_init(|| limit);
+    CALL_LIMIT.get_or_init(|| flag.map_or(limit, Duration::from_secs));
     Ok(())
 }
 
@@ -336,17 +337,28 @@ pub fn call_timeout() -> Duration {
     CALL_LIMIT.get().copied().unwrap_or(CALL_TIMEOUT)
 }
 
-/// A limit that `default` gives several koto reads together, in proportion
-/// to [`call_timeout`]: raising the limit of one call alone would leave the
-/// shared one to end the command at the same place.
-pub fn scaled(default: Duration) -> Duration {
-    in_proportion(default, call_timeout())
-}
+/// A limit several koto reads share, written as what it is when one call may
+/// take [`CALL_TIMEOUT`]. Raising the limit of one call alone would leave the
+/// shared one to end the command at the same place, so the number is private
+/// and only comes out in proportion to a call's limit: a shared limit that
+/// forgets to grow doesn't compile.
+pub struct Shared(Duration);
 
-/// What [`scaled`] gives `default` when one call may take `call`.
-pub fn in_proportion(default: Duration, call: Duration) -> Duration {
-    // At most an hour of seconds over ten, so neither step can overflow.
-    default * call.as_secs() as u32 / CALL_TIMEOUT.as_secs() as u32
+impl Shared {
+    pub const fn secs(at_the_default: u64) -> Self {
+        Shared(Duration::from_secs(at_the_default))
+    }
+
+    /// The limit in force.
+    pub fn now(&self) -> Duration {
+        self.at(call_timeout())
+    }
+
+    /// The limit when one call may take `call`.
+    pub fn at(&self, call: Duration) -> Duration {
+        // At most an hour of seconds over ten, so neither step can overflow.
+        self.0 * call.as_secs() as u32 / CALL_TIMEOUT.as_secs() as u32
+    }
 }
 
 // koto's own per-call read deadline (tsukumogami/koto#855). koto takes it as
@@ -733,13 +745,12 @@ fn longer_value(now: u64) -> Option<u64> {
     (now < FLEET_READ_TIMEOUT_MAX_SECS).then(|| (now * 3).min(FLEET_READ_TIMEOUT_MAX_SECS))
 }
 
-/// The limit [`give_longer`] says to set, for a message that also says how
-/// long the command then takes.
+/// The limit [`give_longer`] says to set, for a retry that carries it.
 pub fn longer_call_timeout() -> Option<Duration> {
     longer_value(call_timeout().as_secs()).map(Duration::from_secs)
 }
 
-/// Whether the limit in force is the default, so a message needn't name it.
+/// Whether the limit in force is the default, so a retry needn't carry it.
 pub fn call_timeout_is_default() -> bool {
     call_timeout() == CALL_TIMEOUT
 }
@@ -1602,12 +1613,13 @@ mod tests {
     #[test]
     fn shared_limits_keep_their_proportion_to_one_calls() {
         let secs = Duration::from_secs;
-        assert_eq!(in_proportion(secs(20), CALL_TIMEOUT), secs(20));
-        assert_eq!(in_proportion(secs(20), secs(30)), secs(60));
-        assert_eq!(in_proportion(secs(20), secs(3600)), secs(7200));
-        assert_eq!(in_proportion(secs(8), secs(1)), Duration::from_millis(800));
+        assert_eq!(Shared::secs(20).at(CALL_TIMEOUT), secs(20));
+        assert_eq!(Shared::secs(20).at(secs(30)), secs(60));
+        assert_eq!(Shared::secs(20).at(secs(3600)), secs(7200));
+        assert_eq!(Shared::secs(8).at(secs(1)), Duration::from_millis(800));
         // Nothing in a test process sets the limit.
         assert_eq!(call_timeout(), CALL_TIMEOUT);
+        assert_eq!(Shared::secs(20).now(), secs(20));
     }
 
     #[test]

@@ -35,11 +35,11 @@ const MAX_REASON_BYTES: usize = 4 * 1024;
 /// koto's limit on a pointer id (128), less `unit:`.
 const MAX_TOPIC_BYTES: usize = 123;
 /// How long the read of the session's koto log may take. Twice what one koto
-/// call gets, for a long-lived session's log, and [`koto::scaled`] with it: no
+/// call gets, for a long-lived session's log, and grows with it: no
 /// koto call is made here, but the log is koto's store, so a host where koto
 /// needs longer to read it needs longer here too. Past it there is no time to
 /// compare with, and the command refuses rather than hangs.
-const LOG_WAIT: Duration = Duration::from_secs(20);
+pub const LOG_WAIT: koto::Shared = koto::Shared::secs(20);
 
 /// Record the owner's latest typed turn as their decision on `unit`, in
 /// `session`, whose record holds the unit. Returns `<session> <id>`.
@@ -168,7 +168,7 @@ fn after_dispatch(typed_at: Option<i64>, session_name: &str, unit: &str) -> Resu
     };
     let typed_at =
         typed_at.ok_or_else(|| no_time("the turn the owner typed carries no time".to_string()))?;
-    let wait = koto::scaled(LOG_WAIT);
+    let wait = LOG_WAIT.now();
     let dispatched = read_dispatched(session_name, unit, wait)
         .map_err(|e| log_unread(e, session_name, unit, wait))?;
     let (time, what) = match &dispatched {

@@ -499,13 +499,15 @@ done, and the question isn't answered until a retry exits 0. For `answer`, tell
 the person it isn't recorded yet and run the printed `retry_command` once, at
 once, from the same session and in the same turn, allowing the call the seconds
 its message names (up to 590, or more where `SHIRABE_KOTO_CALL_TIMEOUT` is set
-above 10): a reply can't be recorded once its turn ends. If
+above 10): a reply can't be recorded once its turn ends. That retry gives koto
+longer by itself, so run it as printed. If
 that doesn't record it either, tell them the question has to be asked again,
 and present it again in a later turn. An `answer` refused with exit 1 and field
 `key` because the raising machine can't be told (koto left part of its tree
 unread, say) isn't owed and has no retry: tell them the same, and present the
 question again in a later turn. For `settle`, keep the command and run it once
-koto answers. Exit 6 from the
+koto answers, with the `SHIRABE_KOTO_CALL_TIMEOUT` its message names set in
+front when koto is no quicker. Exit 6 from the
 write itself is different: whether it landed is unknown, so read the
 question's history before anything else.
 

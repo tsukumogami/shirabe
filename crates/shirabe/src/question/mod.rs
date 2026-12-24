@@ -82,9 +82,19 @@ pub const EXIT_NOT_RECORDED: u8 = 10;
 /// reads past the open list. koto's combined read has a cap of its own and
 /// is never charged to it. The same number `pending` states for its own
 /// reads, so a person waiting hears one bound. Each read is also held to
-/// `koto::call_timeout`, and the write is never held to it. Like every shared
-/// limit here it is used through `koto::scaled`.
-const READ_BUDGET: Duration = Duration::from_secs(20);
+/// `koto::call_timeout`, and the write is never held to it.
+const READ_BUDGET: koto::Shared = koto::Shared::secs(20);
+
+/// How long the liveness reads of the walk to a run's dispatcher may take
+/// together ([`dispatcher_walk`]).
+const WALK_BUDGET: koto::Shared = koto::Shared::secs(10);
+
+/// How long `recheck`'s koto reads of the open asks may take together.
+const ASKS_BUDGET: koto::Shared = koto::Shared::secs(10);
+
+/// How long `recheck`'s GitHub reads of what those asks name may take
+/// together, whatever koto's limit is.
+const ASKS_GITHUB_BUDGET: Duration = Duration::from_secs(10);
 
 /// How long `answer` lets koto's combined read run when neither
 /// --read-timeout nor SHIRABE_KOTO_READ_TIMEOUT says. The read stands between
@@ -100,6 +110,19 @@ const ANSWER_FLEET_READ_TIMEOUT: Duration = Duration::from_secs(80);
 /// host that raises `koto::CALL_TIMEOUT_VAR` asks for longer, and the seconds
 /// `answer_owed` prints say how long.
 const READ_TIMEOUT_MAX_SECS: u64 = 540;
+
+/// The longest `answer` takes with --read-timeout at its most and one koto
+/// call at its default, and so the longest a retry printed at that default
+/// or below it may take.
+const RETRY_MAX_SECS: u64 = READ_TIMEOUT_MAX_SECS + 50;
+
+/// What `answer` may take besides the combined read when one koto call may
+/// take `call`: the other reads, the write and the read that confirms it, and
+/// one more call's time, never less than the fixed seconds the combined read
+/// and one other get past a deadline koto keeps itself.
+fn answer_past_combined_read(call: Duration) -> u64 {
+    (READ_BUDGET.at(call) + 2 * call + call.max(2 * koto::DEADLINE_BACKSTOP)).as_secs()
+}
 
 /// An argument as one shell word: unchanged when it holds only characters a
 /// shell takes as they are, else in single quotes.
@@ -150,27 +173,21 @@ impl ReadTime {
 /// The not-recorded result: the read that stopped (`cause`), the argv that
 /// records the answer when run again (`retry`, and `retry_command` as one
 /// shell line), and who can run it (`retry_from`: `any` process, or only one
-/// in the harness session named in `harness_session`). `read_time` is set when
-/// koto's combined read was what stopped, and the message then says how long
-/// the retry gives it. `fields` are the command's own (`in`, `call`, `chosen`, ...).
+/// in the harness session named in `harness_session`). `when` says when to run
+/// it. `fields` are the command's own (`in`, `call`, `chosen`, ...).
 fn not_recorded(
     what: &str,
     identity: Option<&str>,
     cause: &Failure,
     retry: Vec<String>,
     retry_from: &str,
-    read_time: Option<ReadTime>,
+    when: &str,
     fields: Map<String, Value>,
 ) -> Failure {
     let line: Vec<String> = retry.iter().map(|a| shell_word(a)).collect();
     let line = line.join(" ");
     // An `answer` counts only in its own turn, so its retry can't wait.
     let is_answer = retry.get(2).is_some_and(|verb| verb == "answer");
-    let when = match read_time {
-        None if is_answer => "now".to_string(),
-        None => "once koto answers".to_string(),
-        Some(w) => w.advice(),
-    };
     let mut f = Failure::new(
         EXIT_NOT_RECORDED,
         "not_recorded",
@@ -540,6 +557,11 @@ struct AnswerArgs {
         value_parser = clap::value_parser!(u64).range(1..=READ_TIMEOUT_MAX_SECS)
     )]
     read_timeout: Option<u64>,
+    /// How long one koto call of this run may take, in whole seconds, and in
+    /// proportion the limit its reads share (default: SHIRABE_KOTO_CALL_TIMEOUT,
+    /// else 10). A not-recorded result prints a retry that gives them longer.
+    #[arg(long, value_name = "SECONDS", value_parser = clap::value_parser!(u64).range(1..=koto::FLEET_READ_TIMEOUT_MAX_SECS))]
+    call_timeout: Option<u64>,
 }
 
 #[derive(Args)]
@@ -749,7 +771,11 @@ fn emit(v: &Value) {
 pub fn run(args: QuestionArgs) -> ExitCode {
     // Before any koto call, so a value the limit can't take stops every
     // command the same way, with nothing read or written.
-    let (name, result) = match koto::set_call_timeout() {
+    let flag = match &args.command {
+        QuestionCommands::Answer(a) => a.call_timeout,
+        _ => None,
+    };
+    let (name, result) = match koto::set_call_timeout(flag) {
         Ok(()) => dispatch(args.command),
         Err(f) => ("", Err(f)),
     };
@@ -973,7 +999,7 @@ fn settle_cmd(a: &SettleArgs) -> Result<Value, Failure> {
         })
     };
     koto::take_write_started();
-    let deadline = Instant::now() + koto::scaled(READ_BUDGET);
+    let deadline = Instant::now() + READ_BUDGET.now();
     let result = koto::by(deadline, || {
         if a.identity.is_some() {
             with_existing(
@@ -1053,7 +1079,7 @@ fn settle_owed(a: &SettleArgs, in_: Option<String>, cause: &Failure) -> Failure 
         cause,
         retry,
         from,
-        None,
+        "once koto answers",
         fields,
     );
     if walk.is_some() {
@@ -1284,7 +1310,7 @@ fn dispatcher_walk(
     instead: Instead,
 ) -> Result<(String, bool), Failure> {
     let strict = first.is_some();
-    let deadline = Instant::now() + koto::call_timeout();
+    let deadline = Instant::now() + WALK_BUDGET.now();
     let mut at = session.to_string();
     // Every session whose origin the walk has read, so a cycle ends it.
     let mut seen: Vec<String> = Vec::new();
@@ -2280,7 +2306,7 @@ struct Pending {
 /// `koto::call_timeout`. The required reads come first, each held to
 /// `koto::call_timeout` alone, so a listing takes the required reads plus at
 /// most this.
-const LISTING_BUDGET: Duration = Duration::from_secs(20);
+const LISTING_BUDGET: koto::Shared = koto::Shared::secs(20);
 
 /// A question an open-questions read listed, with its own reads done: its
 /// history, its stored content, the question it depends on and its raiser's
@@ -3383,7 +3409,7 @@ fn pending_cmd(a: &PendingArgs) -> Result<Value, Failure> {
 
     // The optional reads share one deadline: a part that is not read is
     // null with its own error, never an empty list.
-    let mut deadline = Instant::now() + koto::scaled(LISTING_BUDGET);
+    let mut deadline = Instant::now() + LISTING_BUDGET.now();
     // Without --in, the session resolved for the harness session.
     // --at is the position whatever --in names, so then no anchor is looked
     // up for it.
@@ -3906,7 +3932,7 @@ fn render_cmd(a: &RenderArgs) -> Result<Value, Failure> {
         // presented and `listing` says the presentation is partial. A
         // combined read stopped at its cap presents nothing and says why in
         // `tree_error` and `tree_unread_words`. A read, so it opens nothing.
-        let mut deadline = Instant::now() + koto::scaled(READ_BUDGET);
+        let mut deadline = Instant::now() + READ_BUDGET.now();
         let listing = koto::by(deadline, || session::for_listing(a.in_.as_deref()))?;
         let here = listing.resolved.as_ref().map(|r| r.name.clone());
         let anchor = listing.resolved.and_then(|r| r.anchor);
@@ -4423,7 +4449,7 @@ fn recheck_cmd(one: Option<&str>, in_: &str) -> Result<Value, Failure> {
 /// the asks the list is null, with the reason in the second value; an ask
 /// whose own read failed is counted there rather than passed over.
 fn recheck_asks(one: Option<&str>, in_: &str) -> (Value, Value) {
-    let deadline = Instant::now() + koto::scaled(about::NOTE_BUDGET);
+    let deadline = Instant::now() + ASKS_BUDGET.now();
     let recorded = match koto::by(deadline, || about::recorded(in_)) {
         Ok(v) => v,
         Err(r) => return (Value::Null, json!(untrusted::text(&r.error))),
@@ -4453,7 +4479,7 @@ fn recheck_asks(one: Option<&str>, in_: &str) -> (Value, Value) {
     let notes = about::notes_on(
         &refs,
         about::RECHECK_SECS,
-        Instant::now() + about::NOTE_BUDGET,
+        Instant::now() + ASKS_GITHUB_BUDGET,
     );
     let asks: Vec<Value> = notes
         .into_iter()
@@ -4700,7 +4726,7 @@ fn answer_cmd(a: &AnswerArgs) -> Result<Value, Failure> {
         in_: a.in_.clone(),
         read_time: None,
     };
-    let deadline = Instant::now() + koto::scaled(READ_BUDGET);
+    let deadline = Instant::now() + READ_BUDGET.now();
     let ready = match koto::by(deadline, || answer_reads(a, &mut known)) {
         Ok(r) => r,
         Err(f) if f.exit == EXIT_KOTO_TIMEOUT => return Err(answer_owed(a, &known, &f)),
@@ -4750,47 +4776,54 @@ fn answer_owed(a: &AnswerArgs, known: &AnswerKnown, cause: &Failure) -> Failure 
         fields.insert("position".into(), json!(p));
         fields.insert("prompt".into(), json!(format!("{sid}/{c}/{p}")));
     }
-    // A plain repeat would give the combined read the time that was too
-    // short, so the retry carries a longer one. When another read stopped it
-    // carries the time given, or the longest the flag takes when the variable
-    // asks for more, so at the default call limit the whole retry stays
-    // inside ten minutes.
+    // A plain repeat would stop at the same read, and this is the one chance
+    // to record the answer, so the retry itself gives that read longer: the
+    // combined read by --read-timeout, any other by --call-timeout. A limit
+    // set above or below the default is carried as well, since the shell that
+    // runs the retry may not have the variable.
+    let now = koto::call_timeout();
+    let call = match known.read_time {
+        None => koto::longer_call_timeout().unwrap_or(now),
+        Some(_) => now,
+    };
+    if call != now || !koto::call_timeout_is_default() {
+        retry.extend(["--call-timeout".to_string(), call.as_secs().to_string()]);
+    }
+    let rest = answer_past_combined_read(call);
+    // When another read stopped, the combined read gets the time given, or
+    // the longest the flag takes when the variable asks for more. A run at
+    // the default call limit or below never prints a retry that outlasts
+    // RETRY_MAX_SECS, so the longer calls come out of a combined read given
+    // that much.
     let set = koto::fleet_read_timeout_set()
         .ok()
         .flatten()
         .map(|d| d.as_secs());
-    let flag = match known.read_time {
-        Some(t) => Some(t.retry),
-        None => a.read_timeout.or(set
-            .filter(|s| *s > READ_TIMEOUT_MAX_SECS)
-            .map(|_| READ_TIMEOUT_MAX_SECS)),
+    let given = known.read_time.map(|t| t.retry).or(a.read_timeout);
+    let most = if answer_past_combined_read(now) <= RETRY_MAX_SECS - READ_TIMEOUT_MAX_SECS {
+        READ_TIMEOUT_MAX_SECS.min(RETRY_MAX_SECS - rest)
+    } else {
+        READ_TIMEOUT_MAX_SECS
     };
-    if let Some(secs) = flag {
-        retry.extend(["--read-timeout".to_string(), secs.to_string()]);
+    let read = given
+        .or(set)
+        .unwrap_or(ANSWER_FLEET_READ_TIMEOUT.as_secs())
+        .min(most);
+    if given.is_some() || set.is_some_and(|s| s > read) {
+        retry.extend(["--read-timeout".to_string(), read.to_string()]);
     }
-    // The combined read, the other reads, the write and the read that confirms
-    // it, and one more call's time, never less than the fixed seconds the
-    // combined read and one other get past a deadline koto keeps itself.
-    // Summed from the limits in force, and again at the longer one the cause
-    // says to set, since a retry given that takes longer too.
-    let read = flag.or(set).unwrap_or(ANSWER_FLEET_READ_TIMEOUT.as_secs());
-    let whole = |call: Duration| {
-        let past = call.max(2 * koto::DEADLINE_BACKSTOP);
-        read + (koto::in_proportion(READ_BUDGET, call) + 2 * call + past).as_secs()
+    let when = match known.read_time {
+        Some(w) => w.advice(),
+        None if call > now => format!(
+            "now (it gives each koto call {} seconds instead of {})",
+            call.as_secs(),
+            now.as_secs()
+        ),
+        None => format!(
+            "now (each koto call already had {} seconds, the most it can be given, so it helps only if koto is quicker)",
+            now.as_secs()
+        ),
     };
-    let var = koto::CALL_TIMEOUT_VAR;
-    let now = koto::call_timeout();
-    let mut allow = format!("{} seconds", whole(now));
-    if !koto::call_timeout_is_default() {
-        allow.push_str(&format!(" with {var} still at {}", now.as_secs()));
-    }
-    if let (None, Some(longer)) = (known.read_time, koto::longer_call_timeout()) {
-        allow.push_str(&format!(
-            ", or {} with {var}={}",
-            whole(longer),
-            longer.as_secs()
-        ));
-    }
     fields.insert("in".into(), json!(known.in_));
     let mut f = not_recorded(
         &format!("The owner's answer to {}", a.identity),
@@ -4798,13 +4831,13 @@ fn answer_owed(a: &AnswerArgs, known: &AnswerKnown, cause: &Failure) -> Failure 
         cause,
         retry,
         "harness_session",
-        known.read_time,
+        &when,
         fields,
     );
     // `answer` takes a reply only in the turn it was given in
     // (`session::answer_verdict`, `session::owner_typed_turn`), so this is
     // the one chance to record it.
-    f.message.push_str(&format!(" Allow the command {allow}. It works only in this turn: once the turn ends the answer can't be recorded, and the question has to be asked again."));
+    f.message.push_str(&format!(" Allow the command {} seconds. It works only in this turn: once the turn ends the answer can't be recorded, and the question has to be asked again.", read + rest));
     f
 }
 
@@ -5590,6 +5623,25 @@ mod tests {
                 "{bad}"
             );
         }
+    }
+
+    /// Each limit koto's reads share, at the default and at 30 seconds a call:
+    /// the guide's table. That each is used scaled is `koto::Shared`'s to hold.
+    #[test]
+    fn every_shared_limit_grows_with_one_calls() {
+        for (name, limit, default, at_30) in [
+            ("answer, settle, render --person", &READ_BUDGET, 20, 60),
+            ("pending", &LISTING_BUDGET, 20, 60),
+            ("the dispatcher walk", &WALK_BUDGET, 10, 30),
+            ("recheck", &ASKS_BUDGET, 10, 30),
+            ("the about notes", &about::REFERENCE_BUDGET, 8, 24),
+            ("ruling", &ruling::LOG_WAIT, 20, 60),
+        ] {
+            let at = |call| limit.at(Duration::from_secs(call)).as_secs();
+            assert_eq!((at(10), at(30)), (default, at_30), "{name}");
+            assert_eq!(limit.now().as_secs(), default, "{name}");
+        }
+        assert_eq!(about::note_budget(), Duration::from_secs(10));
     }
 
     #[test]

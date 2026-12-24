@@ -140,7 +140,7 @@ place:
 | one koto call | 10 seconds | 30 |
 | the reads before `answer`'s and `settle`'s write, and `render --person owner`'s past the combined read | 20 | 60 |
 | `pending`'s reads past the combined read | 20 | 60 |
-| the walk that finds which dispatcher `raise` and `pass-up` address | 10 | 30 |
+| the liveness reads in the walk to the dispatcher `raise` and `pass-up` address | 10 | 30 |
 | `recheck`'s read of what the open needs name | 10 | 30 |
 | koto's part of the `about` notes | 8 | 24 |
 | `ruling`'s read of the run's log | 20 | 60 |
@@ -149,9 +149,13 @@ A command makes several calls, so it can take longer than the number you set.
 `settle`, and `answer` with an owner key enrolled, take up to three times as
 long before they have written. `answer` without a key adds the combined read's
 cap, and then reads the answer back. Allow `answer` five seconds more for each
-second you set past 10: 250 at 30, where the default needs 150. The seconds its
-not-recorded message gives are summed from the limits in force, and when it
-says to set a longer one it gives the seconds for that too.
+second you set past 10: 250 at 30, where the default needs 150.
+
+`answer` also takes the limit as a flag, `--call-timeout <seconds>`, 1 to 3600,
+ahead of the variable. The retry it prints when a read stopped carries the flag
+with a longer limit, because an answer can be recorded only in its own turn and
+a plain repeat would stop at the same read
+([What koto and the retry do](#what-koto-and-the-retry-do)).
 
 It has a variable of its own because `SHIRABE_KOTO_READ_TIMEOUT` is set for one
 slow read. On a machine with 90 there, sharing it would let each of
@@ -238,12 +242,17 @@ says. What the retry needs is in it:
   other checks (`call-position-reused`, the reply in the record) are the same
   for the retry as for the first call.
 
-  When the combined read was what stopped, the retry also carries
-  `--read-timeout` with four times the seconds that read had (540 at most),
-  since a plain repeat would stop at the same place. The message says how many
-  seconds to allow the command: 370 after a default run, and, with
-  `SHIRABE_KOTO_CALL_TIMEOUT` at its default, never more than 590, so a `SHIRABE_KOTO_READ_TIMEOUT` above 540 is brought back to 540 on the
-  retry;
+  A plain repeat would stop at the same place, so the retry gives the read
+  that stopped longer. When that was the combined read, it carries
+  `--read-timeout` with four times the seconds the read had (540 at most).
+  When it was any other, it carries `--call-timeout` with three times the
+  limit of one call (3600 at most). A limit other than the default is always
+  carried, so the retry works from a shell without the variable. The message
+  says how many seconds to allow the retry as printed: after a default run,
+  370 when the combined read stopped and 230 when another did. With
+  `SHIRABE_KOTO_CALL_TIMEOUT` at its default or below, it is never more than
+  590, so a longer `SHIRABE_KOTO_READ_TIMEOUT` is brought back on the retry to
+  what fits: 540, or 440 when the retry gives each call 30;
 - for `settle`, the identity, the session given or resolved before the stop
   as `--in`, and `--chosen`, `--reason`, `--basis`, `--owner-note` and
   `--what` as given, also as fields. With `--in` in it, any process can run it
@@ -882,7 +891,7 @@ hash to its `packet` exits 5 and prints nothing from the content.
 ## `shirabe question answer`
 
 ```text
-shirabe question answer <identity> [--in <session>] [--call <call-id> --position <n>] [--read-timeout <seconds>]
+shirabe question answer <identity> [--in <session>] [--call <call-id> --position <n>] [--read-timeout <seconds>] [--call-timeout <seconds>]
 ```
 
 It takes no answer text: the answer is what the owner chose in the prompt.

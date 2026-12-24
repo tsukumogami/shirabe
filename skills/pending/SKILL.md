@@ -342,14 +342,16 @@ root. A question whose answer is kept refuses a new answer (`field` is
 answer is owed, not done. Tell the person it isn't
 recorded yet, and run the printed `retry_command` once, as printed, from this
 same session and in this same turn, since an answer can't be recorded once its
-turn ends. Allow the call the seconds the message names: 370 for a default
-retry, longer than a two-minute call, and never more than 590 unless
-`SHIRABE_KOTO_CALL_TIMEOUT` is set above 10. If the retry
+turn ends. The retry itself gives koto longer, so add nothing to it. Allow the
+call the seconds the message names: 230 or 370 after a default run, longer than
+a two-minute call, and never more than 590 unless `SHIRABE_KOTO_CALL_TIMEOUT`
+is set above 10. If the retry
 doesn't record it either, tell the person their answer couldn't be recorded,
 that the question stays open and that a later pass asks it again; don't put it to them
 again in this one. A `settle` in step 2 that exits 10 is owed too, but isn't
 tied to the turn: keep its `retry_command` and run it before the pass ends or
-at the next pass. While the pass goes on, run `render --person owner` again
+at the next pass, with the `SHIRABE_KOTO_CALL_TIMEOUT` its message names set
+in front, since that retry doesn't carry it. While the pass goes on, run `render --person owner` again
 before the next prompt, since an answer can free a question `held` behind it
 and another session may have closed one. When it prints no prompt, move on to
 the needs, unless the Order rule above ends an unscoped pass in a looping

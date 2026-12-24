@@ -1,5 +1,6 @@
 //! The question commands when one koto read is slow, against the koto
-//! stand-in, whose `sleep` file stalls one call for 60 seconds:
+//! stand-in, whose `sleep` file stalls one call for 60 seconds and whose
+//! `slow` file makes one take the seconds it names:
 //!
 //! - `render --person owner` presents every question it could read, names
 //!   the one it could not in `unread_questions`, and marks the pass partial;
@@ -16,8 +17,13 @@
 //!   `read_deadline` on stdout) reads as a timeout, as shirabe's own stop
 //!   does; any other exit-4 refusal stays a refusal.
 //!
-//! Each time bound here bounds the stand-in's 60-second stall: a command
-//! that waited the stall out would miss it.
+//! - `SHIRABE_KOTO_CALL_TIMEOUT` gives koto longer, a stopped call's message
+//!   says whether anything was written and what to do, and the retry `answer`
+//!   prints carries the longer limit itself.
+//!
+//! An upper bound on time here (`UNDER_THE_STALL`) bounds the 60-second
+//! stall: a command that waited the stall out would miss it. A lower bound
+//! says a `slow` call was waited for.
 
 mod question_support;
 
@@ -244,12 +250,18 @@ fn an_answer_stopped_before_its_write_is_owed_and_its_retry_records_it() {
     assert_eq!(e["retry_from"], json!("harness_session"), "{j}");
     assert_eq!(
         e["retry_command"],
-        json!("shirabe question answer sid-solo/000000000001 --in manager --call toolu_1 --position 1"),
+        json!("shirabe question answer sid-solo/000000000001 --in manager --call toolu_1 --position 1 --call-timeout 30"),
         "{j}"
     );
     let msg = e["message"].as_str().unwrap();
     assert!(
         msg.contains("not recorded") && msg.contains("owed"),
+        "{msg}"
+    );
+    // 80 for the combined read, 60 for the reads that share a limit, and
+    // three calls of 30: the time the retry itself may take.
+    assert!(
+        msg.contains("30 seconds instead of 10") && msg.contains("Allow the command 230 seconds."),
         "{msg}"
     );
 
@@ -545,7 +557,7 @@ fn a_ground_at_the_end_of_a_long_history_is_found_with_no_walk_per_entry() {
 }
 
 #[test]
-fn a_settle_whose_walk_runs_out_says_where_and_that_a_retry_will_not_help() {
+fn a_settle_whose_walk_runs_out_says_where_and_what_a_retry_needs() {
     let s = settle_store();
     s.write("sleep", "session origin w2\n");
     let t = Instant::now();
@@ -912,28 +924,56 @@ fn answer_cmd(s: &Standin) -> assert_cmd::Command {
 }
 
 #[test]
+fn an_answers_printed_retry_records_it_though_koto_is_no_quicker() {
+    let s = answer_store();
+    s.write("slow", "decisions history|4\n");
+    let (out, _) = limited(answer_cmd(&s), "2");
+    assert_eq!(out.status.code(), Some(10), "{out:?}");
+    assert!(s.writes().is_empty(), "{:?}", s.writes());
+    let e = json(&out.stdout)["error"].clone();
+    let line = e["retry_command"].as_str().unwrap();
+    assert!(line.ends_with(" --call-timeout 6"), "{e}");
+    let m = message(&out);
+    assert!(m.contains("6 seconds instead of 2"), "{m}");
+
+    // As printed, with the limit that was too short still set.
+    let words: Vec<&str> = line.split(' ').collect();
+    assert_eq!(json!(words), e["retry"], "{e}");
+    let mut again = s.cmd(&words[2..]);
+    again.env("CLAUDE_CODE_SESSION_ID", "harness-1");
+    let (out, took) = limited(again, "2");
+    assert!(out.status.success(), "{out:?}");
+    assert!(took >= Duration::from_secs(4), "{took:?}");
+    assert!(
+        the_answer_write(&s).starts_with("decisions answer"),
+        "{:?}",
+        s.writes()
+    );
+}
+
+#[test]
 fn an_answer_whose_reads_together_pass_the_shared_limit_records_once_it_is_raised() {
     // Each read ends inside the limit of one call at either setting; together
-    // they pass four seconds, the shared limit when one call may take two.
-    // With --in left off, the session's read comes last, after the others
-    // have used most of it.
-    let run = |secs| {
-        let s = answer_store();
-        s.write(
-            "slow",
-            "version|1.2\ndecisions history|1.2\nowner trust|1.0\nsession list|1.4\n",
-        );
-        let args: Vec<&str> = ANSWER
-            .iter()
-            .copied()
-            .filter(|a| !["--in", "manager"].contains(a))
-            .collect();
-        let mut c = s.cmd(&args);
-        c.env("CLAUDE_CODE_SESSION_ID", "harness-1");
-        let (out, _) = limited(c, secs);
-        (out, s)
+    // they pass ten seconds, the shared limit when one call may take five.
+    // With --in left off, the session's read comes last, with four seconds of
+    // the ten left for it and for starting every process before it.
+    let run = |secs: &'static str| {
+        std::thread::spawn(move || {
+            let s = answer_store();
+            s.write("slow", "version|3\ndecisions history|3\nsession list|4.8\n");
+            let args: Vec<&str> = ANSWER
+                .iter()
+                .copied()
+                .filter(|a| !["--in", "manager"].contains(a))
+                .collect();
+            let mut c = s.cmd(&args);
+            c.env("CLAUDE_CODE_SESSION_ID", "harness-1");
+            let (out, _) = limited(c, secs);
+            (out, s)
+        })
     };
-    let (out, s) = run("2");
+    let (short, raised) = (run("5"), run("30"));
+    let (out, s) = short.join().unwrap();
     assert_eq!(out.status.code(), Some(10), "{out:?}");
     assert!(s.writes().is_empty(), "{:?}", s.writes());
     let e = &json(&out.stdout)["error"];
@@ -944,9 +984,9 @@ fn an_answer_whose_reads_together_pass_the_shared_limit_records_once_it_is_raise
         cause.contains("limits several reads share grow with it"),
         "{cause}"
     );
-    assert!(cause.contains("CALL_TIMEOUT=6 "), "{cause}");
+    assert!(cause.contains("CALL_TIMEOUT=15 "), "{cause}");
 
-    let (out, s) = run("10");
+    let (out, s) = raised.join().unwrap();
     assert!(out.status.success(), "{out:?}");
     assert!(
         s.writes().iter().any(|w| w.starts_with("decisions answer")),
