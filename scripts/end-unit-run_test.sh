@@ -15,8 +15,9 @@
 # moved; a run cut off after each write it makes ends what is left on a second
 # go; a grader left behind is cancelled; a skill's session on a request leg is
 # ended too, and its leg answered; finished and cancelled runs stay as they
-# are; exit 3 for a template with no ending, exit 1 for koto's refusal of a
-# move or of the decision before it, for a session koto can't read, for a
+# are; exit 3 for a template with no ending and for a session that isn't a
+# worker's run; exit 1 for a result that doesn't reach its leg, for koto's
+# refusal of a move or of the decision before it, for a session koto can't read, for a
 # checkout that is gone or not recorded, and for a run outside the instance,
 # finished or not, each with nothing changed; usage.
 #
@@ -380,6 +381,63 @@ eq "so does one whose outcome can't be written, saying so" \
     "$? $(printf '%s\n' "$OUT" | tail -n 1)"
 end --session no-such-run
 eq "a run koto doesn't know" "1 cannot-end no-such-run: session 'no-such-run' does not exist" "$RC $LAST"
+
+echo "== a result that doesn't reach its leg =="
+# koto ends the run all the same, and says so only on stderr. The request's log
+# is made unreadable once the script has read the hierarchy.
+fresh unanswered
+tree
+request_log=$(find "$HOME/.koto/requests/$REQ" -type f -name '*.jsonl' | head -n 1)
+[ -f "$request_log" ] || { echo "FAIL: fixture: no log for request $REQ"; exit 1; }
+cp "$request_log" "$T/unanswered/kept" || exit 1
+stand_in unanswered '    "next scope-t1 "*) echo "not a log" >"'"$request_log"'" ;;'
+OUT=$(KOTO_BIN="$STAND_IN" bash "$S" --session deliver-t1 2>"$T/err")
+RC=$?
+LAST=$(printf '%s\n' "$OUT" | tail -n 1)
+eq "exits 1, and the last line names the run" "1 cannot-end scope-t1" "$RC ${LAST%%:*}"
+case "$LAST" in
+    *"it ended, but its result didn't reach the request leg it answers: "*"leg result promotion skipped: "*) pass "and says what didn't happen, in koto's words" ;;
+    *) fail "and says what didn't happen, in koto's words" "$LAST" ;;
+esac
+eq "koto's warning is on stderr too" 1 "$(grep -c '^end-unit-run: scope-t1: .*leg result promotion skipped: ' "$T/err")"
+eq "the runs left are ended first" "$ALL_ENDED" "$(states)"
+end --session deliver-t1
+eq "a second go has nothing to end, and exits 0" "0 unit-ended deliver-t1" "$RC $OUT"
+cp "$T/unanswered/kept" "$request_log" || exit 1
+koto next scope-t1 --no-cleanup >/dev/null 2>&1
+eq "once the request can be read, one more tick of the run answers the leg" '"unit-ended"' \
+    "$(koto request get "$REQ" 2>/dev/null | jq -c '(.request // .).legs.scope.result.payload.outcome')"
+
+fresh unanswered-skill
+deliver_run deliver-t1
+REQ=$(koto request create --with-data '{"legs":[{"name":"decision","role":"decision","template":"skill-session.md","inputs":{}}]}' \
+    --requested-by deliver-t1 --coordinator-of-record deliver-t1 2>/dev/null | jq -r '.request_id // empty')
+must bash "$SKILL_SESSION" open decision t1 --koto-leg="$REQ:decision"
+must koto session link decision-t1 --dispatched-by deliver-t1
+request_log=$(find "$HOME/.koto/requests/$REQ" -type f -name '*.jsonl' | head -n 1)
+[ -f "$request_log" ] || { echo "FAIL: fixture: no log for request $REQ"; exit 1; }
+stand_in unanswered-skill '    "next decision-t1 "*) echo "not a log" >"'"$request_log"'" ;;'
+OUT=$(KOTO_BIN="$STAND_IN" bash "$S" --session deliver-t1 2>"$T/err")
+RC=$?
+LAST=$(printf '%s\n' "$OUT" | tail -n 1)
+case "$RC $LAST" in
+    "1 cannot-end decision-t1: it ended, but its result didn't reach the request leg it answers: "*) pass "the same for a skill's session, whose close drops koto's warning" ;;
+    *) fail "the same for a skill's session, whose close drops koto's warning" "$RC $LAST" ;;
+esac
+eq "with the run above it ended" "decision-t1=abandoned deliver-t1=unit_ended" "$(states)"
+
+echo "== a session that isn't a worker's run =="
+fresh not-a-worker
+tree
+must koto init brief-t1-crit-rs-011-1 --template "$REPO/koto-templates/doc-criteria/brief-rs-011.md" --parent brief-t1 \
+    --var DOC=docs/briefs/BRIEF-t1.md --var COMMIT="$(git rev-parse HEAD)" --var PLUGIN_ROOT="$T/plugin"
+before=$(states)
+end --session brief-t1
+eq "a skill's own session is refused when it's the one named" \
+    "3 cannot-end brief-t1: it's a skill's own session, not a worker's run" "$RC $OUT"
+end --session brief-t1-crit-rs-011-1
+eq "so is a criteria grader" "3 cannot-end brief-t1-crit-rs-011-1: it's a criteria grader, not a worker's run" "$RC $OUT"
+eq "nothing was changed, below it or in it" "$before" "$(states)"
 
 echo "== what can't be read =="
 fresh unread

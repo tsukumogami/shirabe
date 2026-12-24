@@ -53,8 +53,20 @@
 #                                         was never recorded isn't seen
 #   exit 3   cannot-end <name>: <why>     <name> has no such ending: it was
 #                                         started on a template from an earlier
-#                                         release, or on another template.
-#                                         Nothing was changed
+#                                         release, or on another template. A
+#                                         skill's own session or a grader given
+#                                         as <run> is one of those. Nothing was
+#                                         changed
+#   exit 1   cannot-end <name>: it ended, but its result didn't reach the
+#            request leg it answers: <why>
+#                                         koto says so only as a warning, which
+#                                         is on stderr too. Every other run was
+#                                         ended first. Whoever waits on that
+#                                         leg still waits, and the same command
+#                                         again exits 0, since <name> is over by
+#                                         then. Once <why> is dealt with, `koto
+#                                         next <name> --no-cleanup` makes koto
+#                                         try again, unless <name> was cancelled
 #   exit 1   cannot-end <name>: <why>     koto refused, in koto's words, a
 #                                         session here can't be read, or <name>
 #                                         isn't this instance's to end.
@@ -208,6 +220,14 @@ while IFS= read -r name; do
         elif any(.states[$s].transitions[]?; .target == "unit_ended") then "end"
         else "none" end' "$template" 2>"$W/err") \
         || cannot 1 "$name" "its compiled template can't be read"
+    # Below a worker's run these two go with it. Named on their own they belong
+    # to a step that may still want them.
+    if [ "$name" = "$RUN" ]; then
+        case "$how" in
+            close) cannot 3 "$name" "it's a skill's own session, not a worker's run" ;;
+            cancel) cannot 3 "$name" "it's a criteria grader, not a worker's run" ;;
+        esac
+    fi
     [ "$how" != none ] \
         || cannot 3 "$name" "its template has no unit_ended ending at $state; it was started on an earlier release, or isn't a worker's run"
     if [ "$how" = close ]; then
@@ -243,12 +263,40 @@ over() {
         | jq -e --arg n "$1" 'any(.members[]; .name == $n and .alive == false)' >/dev/null 2>&1
 }
 
+# unanswered <name> <why>: <name> ended, but its result isn't on the leg it
+# answers. The rest are still ended; the first one named here is the answer.
+unanswered() {
+    printf 'end-unit-run: %s: %s\n' "$1" "$2" >&2
+    [ -s "$W/unanswered" ] || printf '%s\t%s\n' "$1" "$2" >"$W/unanswered"
+}
+
+# check_warning <name>: did koto's last call, which ended <name>, warn that the
+# result didn't reach its leg? koto exits 0 either way.
+check_warning() {
+    local w
+    w=$(grep -E '^warning: (leg result promotion skipped|could not promote )' "$W/err" | head -n 1)
+    [ -z "$w" ] || unanswered "$1" "${w#warning: }"
+}
+
+# check_leg <name>: is the leg a skill's session answers still open now that the
+# session is closed? skill-session.sh drops what koto warns of.
+check_leg() {
+    local leg
+    leg=$("$KOTO" context get "$1" session/leg 2>/dev/null)
+    if ! "$KOTO" request get "${leg%:*}" >"$W/out" 2>"$W/err"; then
+        unanswered "$1" "$(message)"
+    elif jq -e --arg leg "${leg##*:}" '(.request // .).legs[$leg].disposition == "open"' "$W/out" >/dev/null 2>&1; then
+        unanswered "$1" "leg $leg is still open"
+    fi
+}
+
 while IFS=$'\t' read -r how name dir <&3; do
     if [ "$how" = close ] || [ "$how" = close-leg ]; then
         set -- close "$name" abandoned
         [ "$how" = close ] || set -- "$@" --outcome abandoned --reason "the unit this run was working on is over"
         if (cd "$dir" && "${BASH:-bash}" "$HERE/skill-session.sh" "$@") >"$W/out" 2>"$W/err"; then
             printf 'closed %s\n' "$name"
+            [ "$how" = close ] || check_leg "$name"
             continue
         fi
         over "$name" && continue
@@ -258,7 +306,11 @@ while IFS=$'\t' read -r how name dir <&3; do
         if grep -q '^failed=koto_error' "$W/out"; then
             printf '{"close":"abandoned"}' >"$W/close.json"
             (cd "$dir" && "$KOTO" next "$name" --no-cleanup --with-data "@$W/close.json") >"$W/out" 2>"$W/err"
-            over "$name" && { printf 'closed %s\n' "$name"; continue; }
+            if over "$name"; then
+                printf 'closed %s\n' "$name"
+                [ "$how" = close ] || check_leg "$name"
+                continue
+            fi
             # Nothing said means koto took the tick and the session stayed: what
             # stopped the close came before it, and skill-session.sh named it.
             again=$(message)
@@ -270,6 +322,7 @@ while IFS=$'\t' read -r how name dir <&3; do
     if [ "$how" = cancel ]; then
         if (cd "$dir" && "$KOTO" cancel "$name") >"$W/out" 2>"$W/err"; then
             printf 'cancelled %s\n' "$name"
+            check_warning "$name"
             continue
         fi
         over "$name" || cannot 1 "$name" "$(message)"
@@ -286,9 +339,15 @@ while IFS=$'\t' read -r how name dir <&3; do
     (cd "$dir" && "$KOTO" next "$name" --no-cleanup --to unit_ended) >"$W/out" 2>"$W/err"
     if jq -e '.action == "done" and .state == "unit_ended"' "$W/out" >/dev/null 2>&1; then
         printf 'ended %s\n' "$name"
+        check_warning "$name"
     elif ! over "$name"; then
         cannot 1 "$name" "$(message)"
     fi
 done 3<"$W/plan"
+
+if [ -s "$W/unanswered" ]; then
+    IFS=$'\t' read -r name why <"$W/unanswered"
+    cannot 1 "$name" "it ended, but its result didn't reach the request leg it answers: $why"
+fi
 
 printf 'unit-ended %s\n' "$RUN"
