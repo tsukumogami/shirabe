@@ -798,7 +798,7 @@ the teardown states' own edges do. It seals one word:
 
 | Word | When | Next |
 |---|---|---|
-| `close-refused` | the unit has ended, the worker is alive, and an open pull request of the unit isn't named in its latest off-path entry | `teardown_defect`, as a refused seal goes |
+| `close-refused` | the unit has ended, the worker is alive, and an open pull request of the unit isn't named in its latest off-path entry, or the unit's open pull requests couldn't be read for the third time in a row | `teardown_defect`, as a refused seal goes |
 | `close-none` | no run is running, the worker isn't alive, or the unit isn't ended | `teardown` |
 | `close-owed` | worker alive, a run running, no message yet | stay for `sent` or `unreachable` |
 | `close-waiting` | message sent, under ten minutes ago; or the unit's open pull requests can't be read, first and second time in a row | `record`, then `wait` |
@@ -812,7 +812,12 @@ with its cause, the pull request's number, and `teardown-defect.sh`, which gets 
 from here, takes the cause from it. When the list
 can't be read nothing is asked: the word is `close-waiting`, with no ask for `record` to look for,
 and it counts as a check the pass couldn't make, so the unit is named again ten minutes
-later and the third time in a row ends as `close-refused`, with that cause.
+later and the third time in a row ends as `close-refused`, with that cause. The count is a field of its
+own, `lists`, in `coord/teardown_retry/<instance>.json`, apart from niwa's count there and from the pass's. A visit that
+reads the list sets it back to zero, and nothing else does. So after the third, a `retire` that still can't read the
+list refuses at once, and adds no second entry or item. The one report item says that the
+unit's open pull requests can't be read, so its worker wasn't asked to close its run or
+stopped, gives the error GitHub's client printed, and says to submit `retire` once they can be read.
 
 A unit that isn't ended passes through as it does today, with nothing asked
 and nothing cancelled, until the cancel step: with a run still going, that
@@ -961,9 +966,14 @@ It takes every row, live workers included, but neither the identities nor
 the leg keys, and that stays so. What it adds is the one answer: for each `/deliver`, `/execute`
 and `/work-on` row it settles the PLAN from the old run, by the kept value or else by
 the leg key as below, with the old run's own identities, and keeps it beside the new
-row, `unknown` when it can't be determined. All of them are settled before anything is written. A leg key that can't be
-read then stops the carry with nothing written, as an old record that can't be read does, and the
-step can be run again. The write that seeds the new record stores the answers with the rows. Today
+row, `unknown` when it can't be determined. All of them are settled before the record is written. The
+first time a leg key can't be read, or holds something that isn't a leg key, the carry stops with
+exit 2 and no record. It notes the key in `coord/carry_unread.json`, outside the
+record, so the seed is still accepted later, and its message says to run the step again. If the rerun
+can't read that key either, the unit's answer is `unknown` and the carry goes on, so one bad key can't
+hold a rotation for good. That unit then doesn't land by itself: the reconcile
+report names it, as it does any unit whose PLAN can't be determined. A note that can't be written or
+read also ends in exit 2, since koto is then failing for more than one key. The write that seeds the new record stores the answers with the rows. Today
 that write drops whatever a row has beside it and can set one row's identity; for a seed it now takes one for
 each row. The answers can't wait for a write after it: main refuses to seed a record whose seed
 had finished, so a carry stopped in between could never be run again. A
@@ -980,6 +990,11 @@ earlier worker of a unit sent out twice is found only through a leg, which staye
 nothing of it is cancelled. That worker may still be alive: it isn't asked to close its run, no
 teardown of the unit looks at it, and its instance stays until a person removes it or its session. A `kept` row with no attempt on file is named once, and that visit's
 attempt is then on file. `--retire` asks for no entry of a row that has ended (below).
+
+The owner's word about a unit stays in the old run too. If the unit wasn't closed on it before the rotation,
+the owner has to give it again: the new run's `sessions` list doesn't hold the
+session the turn was typed to, so `ruling --verify` refuses it, unless the same Claude session drives both
+runs. A unit already closed needs nothing.
 
 A row of an earlier release has no such value. It has the key of its request leg in the manager's run
 (`legs/<request>/<leg>`), which keeps the topic or the PLAN's slug the leg was
@@ -1147,7 +1162,8 @@ for a key, and not by the unit. `coord/teardown_retry/<instance>.json` is
 `coord/teardown_unchecked/<instance>.json` is `teardown-pass.sh`'s own count
 of passes that couldn't read what a clone holds. The cancel step's failed
 reads count there too. Both stay, each with its own
-limit of three, and "third time" in the table above means either one. Every
+limit of three, and "third time" in the table above means either one, or the count of
+lists `worker-run-close.sh` couldn't read. Every
 check the pass itself couldn't make is one cause, `could-not-check:unchecked`,
 as today, because only a count is stored and not which check failed. When a
 later pass fails on a different read, no entry and no item is
@@ -1540,17 +1556,24 @@ does (`up_unit_prs`), by the linked cell and the row's branch, so one opened fro
 branch isn't seen. The repository they give it is the linked pull request's when the row
 has one, as the seal does today, which can differ from the row's own. Each of the four accepts what the unit's latest off-path entry
 names, by pull request number or branch name and not by head, since the
-pass's own act may push the worker's last commits there.
+pass's own act may push the worker's last commits there. The latest entry counts only when it is later
+than the unit's last dispatch, the bound the reconcile uses. An older one speaks of an
+earlier worker, and the unit then has no entry.
 
 **When `--retire` lets a row go.** It asks `teardown-pass.sh check` first, as today, and nothing
 below applies until that confirms the teardown, which it doesn't while the
-worker or its instance is listed. Main then takes one of three ways, by what the check said. Two
-read the unit's pull requests and refuse an open one; the third, for a unit of which nothing
-merged, reads none. The way for a unit with a merge also asks for an off-path entry that closed
-it, and refuses any merge onto the default branch. A unit whose left-open pull request was
-merged, just as the report item asks, could never go.
+worker or its instance is listed. Main then takes one of three ways, by what the check said:
 
-So for a row for which `lib_ended` is true there is one rule in all three. It reads the unit's
+- a unit removed outside the run: it reads the unit's pull requests and refuses an open one;
+- a unit of which nothing merged: it reads none;
+- any other: a row that holds the merged pair goes with no read of GitHub. A row without it needs an
+  off-path entry that closed the unit, and is refused over an open pull request or any merge onto
+  the default branch. A unit whose left-open pull request was merged, just as the report item
+  asks, could never go.
+
+So for a row for which `lib_ended` is true there is one rule in all three. For a row that holds the merged
+pair, and for a unit of which nothing merged, it is stricter than main: an open pull
+request the entry doesn't name now refuses the row, and it stays while GitHub can't be read. The rule reads the unit's
 pull requests, refuses an open one that the latest entry doesn't name, and otherwise lets the row go, with
 or without an entry in this run and whatever merged. The retiring entry names each
 pull request that merged or closed since the off-path entry, or every one when this run has no

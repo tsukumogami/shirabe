@@ -167,7 +167,10 @@ yet: issue 12 does, by what is kept here.
   `state-open_test.sh`: one row of each entry point with a kept answer and one with only a leg key; a row
   whose PLAN can't be determined, a `/work-on` row whose newest key holds other ids, carried with
   `unknown`; a leg key that can't be read, which stops the
-  carry with exit 2 and no `record/meta`, and whose rerun carries; a seed cut part way, whose rerun
+  carry with exit 2 and no `record/meta`, is noted in `coord/carry_unread.json`, and whose rerun
+  carries the path once the key reads; the same key still unreadable on the rerun, and a malformed one,
+  each carried with `unknown` on that rerun; a second key that fails first on the rerun, which stops it once more;
+  a seed cut part way, whose rerun
   stores the answers; and a seed that finished, whose record holds the answers before any window is written.
   Then `pick-facts.sh` stores a found identity for a carried live worker, and the answer stays
 - [ ] `quiet-check.sh` skips a row for which `lib_ended` is true. Its suite sweeps twice,
@@ -222,7 +225,8 @@ explaining what happened. Covers
   entry names the branch, with one more for a unit removed outside the run with nothing merged. With
   no off-path entry the retiring entry names every merged or closed pull request of the unit. With
   the worker still listed the row is refused, and so is a row that
-  hasn't ended and has no entry. A report row that links a pull request is refused as today
+  hasn't ended and has no entry. A `landed` row that holds the merged pair, which main retires with no
+  read of GitHub, is refused over an open pull request and kept when GitHub can't be read, one case each. A report row that links a pull request is refused as today
 - [ ] `--retire` reads the state of the unit's request and abandons only an open one, with a case
   for a closed one, where no abandon is called and the entry doesn't say the release failed, and one for a state that can't be
   read, where the row goes and the entry gives the command. A row with no branch goes too. For an ended row with no off-path entry, the reason
@@ -242,7 +246,7 @@ explaining what happened. Covers
 - [ ] The checks after that (`--retire`, the handoff seal and the pass's own
   read of the branch) accept what the unit's latest off-path entry names, by number or
   branch name and not by head, and refuse an open pull request it doesn't name. One case
-  for each. The seal and the pass, which list only merged pull requests today, get one more
+  for each. An entry older than the unit's last dispatch counts as none, with a case. The seal and the pass, which list only merged pull requests today, get one more
   case each: one pull request merged and another opened after the entry. The pass refuses
   before it cancels anything. In one more, the linked pull request is in another repository than
   the row's, with nothing open, and both go on. A named pull request that merges later doesn't hold the row, and the retiring
@@ -536,7 +540,11 @@ can't, or when ten minutes are up.
   `running`, the row reads `kept`, and the one report item names the pull request and says to
   merge or close it, then submit `retire`. One opened after the ask gives the same before the stop. One
   the closing entry names doesn't refuse. A list that can't be read asks nothing and is tried
-  again ten minutes later, and the third time in a row is `close-refused` with that cause
+  again ten minutes later, and the third time in a row is `close-refused` with that cause. The count is
+  the `lists` field of `coord/teardown_retry/<instance>.json`. Cases: two failed reads, a good one
+  and one more failed read give `close-waiting`; niwa's count in that file is unchanged; a `retire` after
+  the third that still can't read refuses at once and adds no item; and the one item says
+  the list can't be read, gives the error, and says to submit `retire` once it can
 - [ ] For a unit sent out twice whose two workers are both alive, each is asked, one per
   visit, before `teardown` is reached, and the record holds an ask and an answer for each.
   What `teardown-locate.sh` prints for a unit sent out once is unchanged, so the handoff
@@ -581,7 +589,7 @@ can't, or when ten minutes are up.
 
 **Type**: code
 
-**Files**: `skills/coordinate/scripts/worker-run-close.sh` (new), `skills/coordinate/scripts/unit-prs.sh`, `skills/coordinate/scripts/teardown-defect.sh`, `skills/coordinate/scripts/teardown-defect_test.sh`, `skills/coordinate/scripts/teardown-locate.sh`, `skills/coordinate/scripts/unit-due.sh`, `skills/coordinate/scripts/leg-origin.sh`, `skills/coordinate/scripts/wait-watch.sh`, `skills/coordinate/scripts/coord-verdict.sh`, `skills/coordinate/scripts/state-confirm.sh`, `skills/coordinate/scripts/render-brief.sh`, `skills/coordinate/references/brief-template.md`, `references/template-waits.tsv`, `skills/coordinate/koto-templates/coordinate.md`, `skills/coordinate/koto-templates/coordinate.mermaid.md`, `skills/coordinate/koto-templates/coordinate.compat.json`, `skills/coordinate/evals/evals.json`, `skills/coordinate/references/loop.md`, `skills/coordinate/references/state-keys.md`
+**Files**: `skills/coordinate/scripts/worker-run-close.sh` (new), `skills/coordinate/scripts/unit-prs.sh`, `skills/coordinate/scripts/teardown-defect.sh`, `skills/coordinate/scripts/teardown-defect_test.sh`, `skills/coordinate/scripts/teardown-locate.sh`, `skills/coordinate/scripts/unit-due.sh`, `skills/coordinate/scripts/leg-origin.sh`, `skills/coordinate/scripts/wait-watch.sh`, `skills/coordinate/scripts/coord-verdict.sh`, `skills/coordinate/scripts/coord-verdict-table_test.sh`, `skills/coordinate/scripts/state-confirm.sh`, `skills/coordinate/scripts/state-confirm_test.sh`, `skills/coordinate/scripts/teardown-pass_engine_test.sh`, `skills/coordinate/scripts/render-brief.sh`, `skills/coordinate/references/brief-template.md`, `references/template-waits.tsv`, `skills/coordinate/koto-templates/coordinate.md`, `skills/coordinate/koto-templates/coordinate.mermaid.md`, `skills/coordinate/koto-templates/coordinate.compat.json`, `skills/coordinate/evals/evals.json`, `skills/coordinate/references/loop.md`, `skills/coordinate/references/state-keys.md`
 
 ### Issue 7: feat(coordinate): the teardown cancels what a stopped or gone worker left running
 
@@ -819,7 +827,8 @@ session can make one from a message the owner didn't type.
 - [ ] `ruling --verify` answers yes only when the cited turn is typed and isn't the
   opening one, its session is in the manager run's `sessions` list, it is later than the
   unit's latest dispatch, and it names the unit. Otherwise it names the first that fails.
-  A missing or unreadable list refuses every turn
+  A missing or unreadable list refuses every turn. So does a list without the turn's session, as after
+  a rotation that another Claude session drives, and the owner is asked to say it again
 - [ ] Both forms use the typed-turn check `answer --typed` uses, not a second reader of
   the harness record
 - [ ] `docs/guides/question-commands.md` describes both forms and their exit codes, and
@@ -1288,7 +1297,7 @@ run after each release. The tests named above stand in for them before the merge
 | Issue | Acceptance criteria |
 |---|---|
 | 1 | AC7c, AC30 (a landed unit never reads as executing) |
-| 2 | AC23, AC24, AC24a, AC24b, AC24c (the seal and the pass), AC25, AC30 (unmerged work of a listed worker) |
+| 2 | AC23, AC24, AC24a, AC24b, AC24c (the seal and the pass), AC25, AC25b (the line for a plan that stayed), AC30 (unmerged work of a listed worker) |
 | 3 | AC8, AC9, AC31 (no private names) |
 | 4 | AC10, AC11 (the ending itself), AC30 (states that can't end) |
 | 5 | AC15 to AC17a (the row, the slot and the item), AC18a (the row and the item), AC24c (the item), AC19 to AC21, AC19a included, AC30 (refused stop, unable to check, defect) |
@@ -1298,4 +1307,4 @@ run after each release. The tests named above stand in for them before the merge
 | 9 | AC26 (the record of the turn) |
 | 10 | AC3a (the owner's word), AC26, AC27, AC28, AC30 (sibling, own judgment), AC31 (no private names) |
 | 11 | AC17 and AC17a (the file, the stash and the instance stay, with niwa's reason on the record), AC18, AC18a (no removal is run, and the file stays) |
-| 12 | AC25 (the row), AC25a, AC30 (landed unit) |
+| 12 | AC25 (the row), AC25a, AC25b (the units no merge finishes), AC30 (landed unit) |

@@ -430,7 +430,9 @@ outcome it serves.
   which it therefore doesn't name, stops the manager before it asks the worker
   to close its run, stops the worker, cancels the
   run or asks for the instance to be removed. One report item names that pull
-  request, and says to merge or close it and then retire the unit.
+  request, and says to merge or close it and then retire the unit. After a rotation
+  the record no longer names what was left open, so that work can hold the
+  teardown (Known Limitations).
 - **R21** (O1;
   [#2957](https://github.com/tsukumogami/shirabe/issues/2957)). When the
   worker is gone and the exit can't close the unit, because a read failed
@@ -718,7 +720,9 @@ if it has one, is left open.
 - [ ] AC18b (R19). Test. For a worker niwa no longer lists, with a run the
   archive holds no copy of, or a list of koto runs that can't be read, the row
   stays and nothing is cancelled. On the third such pass the row is marked as
-  kept with one report item that names what to fix. Once that is fixed and the
+  kept with one report item that names what to fix. When a check was made and
+  came back wrong, as when the archive doesn't match its own list of files, that
+  happens on the first pass. Once the cause is fixed and the
   manager retires the unit, the row leaves.
 - [ ] AC19 (R15). In AC17 the reviewer prompts the manager twice more
   before it next reports. The report queue holds exactly one item for that
@@ -781,11 +785,16 @@ if it has one, is left open.
   sent its execution, the first and the second pull request of a plan with
   three, a pull request merged before the work of its plan is done, and one part
   of a coordinated plan. The third pull request of the plan with three
-  records the unit as landed when the plan is gone from the default branch. A unit sent out
-  before a rotation and merged after it gives the same answers, on an issue, on a plan
-  and under `/deliver`. So does the merge of a scoping sent out alone,
-  with its execution as a follow-up. A row an earlier release left in that position keeps
-  its phase when a manager with this change takes over.
+  records the unit as landed when the plan is gone from the default branch. So does
+  the merge of a scoping sent out alone, with its execution as a follow-up. A row an
+  earlier release left with more to come keeps its phase when a manager with this
+  change takes over. A unit sent out before a rotation and merged after it gives the
+  same answers, on an issue, on a plan and under `/deliver`.
+- [ ] AC25b (R23). Test. A merged pull request of a unit that is itself a manager's
+  run, and one of a release, each leave the unit open with its phase unchanged.
+  When a merge leaves the unit's plan on the default branch and its worker is
+  listed, the record says once that the plan stayed. The next prompt adds nothing, and a later
+  merge that leaves it there again is noted once more.
 - [ ] AC26 (R24). The reviewer, as the owner of the run, types that a unit
   is handled outside the run, with a reason, once for a unit with no pull
   request and once for one whose pull request is open. The record shows
@@ -956,7 +965,13 @@ if it has one, is left open.
   unit had been sent out twice, an earlier worker that is still alive isn't asked to
   close its run, nothing of it is cancelled, and its instance stays until a person
   removes it or its session. Nothing is cancelled either for an earlier worker that
-  reported by message and was replaced before the upgrade.
+  reported by message and was replaced before the upgrade. The owner's word that a
+  unit is over isn't carried either. If the unit wasn't closed on it before the
+  rotation, the owner may have to say it again.
+- **A unit whose request can't be read at a rotation doesn't land by itself.** The
+  rotation tries twice, then goes on without knowing the unit's plan. The reconcile
+  report names the unit, and it closes when its worker is gone or on the owner's
+  word.
 - **A worker can be alive and unable to close its run.** A session that is
   suspended, out of quota or mid-compaction answers nothing. R5's bound
   turns that into a cancel, so such a worker shows a cancelled run although
