@@ -566,6 +566,8 @@ pub fn person_can_answer(
 pub enum NotAnswered {
     /// The call sits in a turn [`person_can_answer`] refuses.
     NoPerson,
+    /// No record was found, so nothing says when the pick was made.
+    NoRecord,
     /// The call sits in an earlier turn, and what the record holds after it
     /// leaves open whether the pick still stands.
     Doubt(late::Doubt),
@@ -581,10 +583,12 @@ pub enum NotAnswered {
 /// applies before it prints the prompt. For a call from an earlier turn that
 /// is judged as of the pick, so neither the wait before a retry nor anything
 /// typed since changes it, and what the record holds after the pick has to
-/// leave no [`late::Doubt`]. With no record, or no result for the call in
-/// the session's own conversation, the turn is unknown: refused in an
-/// unattended session, and left to koto's own checks in any other, which
-/// refuse a call that isn't there or that a subagent made.
+/// leave no [`late::Doubt`]. With no record there is nothing to judge the
+/// pick by, and it is refused. A record that holds no result for the call in
+/// the session's own conversation holds no pick either: that is refused here
+/// in an unattended session, and by koto in any other, which reads the same
+/// record, names the check that failed and keeps the owner's pick where there
+/// is one (a call a subagent made).
 pub fn answer_verdict(
     record: Option<&Path>,
     call: &str,
@@ -608,6 +612,7 @@ pub fn answer_verdict(
         Some((_, p)) if p.since == Err(late::Doubt::AskedAgain) => {
             Err(NotAnswered::Doubt(late::Doubt::AskedAgain))
         }
+        None if record.is_none() => Err(NotAnswered::NoRecord),
         _ => Ok(Vec::new()),
     }
 }
@@ -1303,8 +1308,8 @@ mod tests {
             DispatchMode::Interactive,
             now()
         ));
-        // Outside an unattended session, no record leaves it to koto, and
-        // render to the guard.
+        // Outside an unattended session, a pick nothing can place is refused
+        // too, and render leaves it to the guard.
         assert_eq!(
             answer_verdict(
                 None,
@@ -1314,7 +1319,7 @@ mod tests {
                 DispatchMode::Unmarked,
                 now()
             ),
-            Ok(vec![])
+            Err(NotAnswered::NoRecord)
         );
         assert!(render_verdict(
             None,

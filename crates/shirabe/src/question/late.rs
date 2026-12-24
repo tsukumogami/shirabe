@@ -18,11 +18,12 @@
 //! | An assistant entry showing the same question again, unless a permission rule stopped the prompt | doubt: `AskedAgain` |
 //! | Any other assistant entry | passes |
 //! | A compaction's summary | passes; the words the owner gave to focus it are shown |
-//! | A row a hook wrote | passes |
+//! | A row a hook wrote | passes; it never says who started its turn |
 //! | A tool call turned down with words | shown |
 //! | One that says it holds a person's words, and not which | doubt: `Origin` |
-//! | A tool call the owner approved when asked, with its result: the record doesn't say whether they added words | shown |
-//! | The same for this command's own refusal, printed whole with nothing added | passes |
+//! | A tool call the owner approved when asked, with its result: the record doesn't say whether they added words. A result that isn't all text, is too long or has the shape of a secret is left out, and the entry says so | shown |
+//! | The same for this command's own refusal, both its streams whole and nothing added | passes |
+//! | A call a standing approval let through (`user_permanent`), which nobody was asked about | passes |
 //! | An edit the owner changed before accepting it, or a plan they approved or that carries their feedback | shown |
 //! | Text beside a tool's result | shown |
 //! | The answers to another prompt: options picked | passes |
@@ -44,10 +45,15 @@
 //!
 //! "Shown" means refused until the agent has read it and says so with
 //! `--unrelated-through`. A shown entry that isn't all text or has no id is
-//! doubt `Unshowable`, and one with the shape of a secret is doubt `Secret`.
+//! doubt `Unshowable`, one longer than [`MAX_SHOWN`] is doubt `TooLong`, and one
+//! with the shape of a secret is doubt `Secret`.
 //! No flag gets past a doubt: the owner is asked again. A later turn also
 //! needs an entry that says who started it: one that opens on a tool result
 //! and never says is doubt `Origin`.
+//!
+//! What the owner typed when they turned down a subagent's tool call isn't
+//! here: the harness keeps a subagent's conversation in a file of its own, and
+//! nothing in this record says it happened (tsukumogami/shirabe#3214).
 //!
 //! niwa's ledger isn't asked. A prompt niwa sends is labelled as a person's,
 //! and the ledger claims turns by time alone, so it can't show that a message
@@ -77,6 +83,12 @@ const PLAN_TOOL: &str = "ExitPlanMode";
 
 /// The longest record line read (koto's own bound).
 const MAX_LINE: u64 = 16 << 20;
+
+/// The most bytes of messages one refusal prints, as JSON. The harness cuts
+/// the middle out of a failed command's output past 10,000 characters, and a
+/// message cut that way would be passed without being read. What is left has
+/// to hold the refusal's own text, printed on both streams.
+const MAX_SHOWN: usize = 6000;
 
 /// Entry types that hold nothing the owner says to the session.
 const LISTED: [&str; 30] = [
@@ -214,6 +226,11 @@ impl Typed {
         }
         v
     }
+
+    /// The bytes it takes in a refusal, with the comma after it.
+    fn size(&self) -> usize {
+        self.json().to_string().len() + 1
+    }
 }
 
 /// Why a pick from an earlier turn can't be recorded, whatever the owner
@@ -232,6 +249,9 @@ pub enum Doubt {
     /// A later message can't be shown in full: it holds something other than
     /// text, or has no id to name it by.
     Unshowable,
+    /// A later message is longer than one refusal can print, so the harness
+    /// would cut it.
+    TooLong,
     /// The record after the pick can't be read.
     Record,
     /// The record doesn't say which turn the pick was made in, or can't be
@@ -255,6 +275,7 @@ impl Doubt {
             Doubt::Secret => "a message the owner has typed since has the shape of a secret, so it is neither shown nor stored and nobody can say it leaves the pick standing",
             Doubt::Origin => "this session's record doesn't say who started a later turn or sent a later message, so whether the owner has typed something since can't be told",
             Doubt::Unshowable => "a message the owner has typed since can't be shown in full here (it holds something other than text, or has no id), so nobody can say it leaves the pick standing",
+            Doubt::TooLong => "a message the owner has typed since, or may have, is too long to be printed here whole, so nobody can say it leaves the pick standing",
             Doubt::Record => "this session's record can't be read after the pick, so whether the owner has typed something since can't be told",
         };
         Failure::refused(
@@ -264,42 +285,60 @@ impl Doubt {
     }
 }
 
-/// The refusal for a pick the owner typed something after: what they typed,
-/// and the two ways on. `through` is the --unrelated-through given, and
-/// `retry` the command that names the last message, with the seconds to
-/// `allow` it.
-pub fn typed_since(
-    identity: &str,
-    since: &[Typed],
-    through: Option<&str>,
-    retry: &str,
-    allow: u64,
-) -> Failure {
+/// The messages one refusal prints, and how many come after them: those past
+/// the one `through` names (the --unrelated-through given), oldest first, as
+/// many as fit whole in [`MAX_SHOWN`]. Each fits alone, or it would be a
+/// [`Doubt`].
+pub fn page<'a>(since: &'a [Typed], through: Option<&str>) -> (&'a [Typed], usize) {
     let judged = since
         .iter()
         .position(|m| Some(m.id.as_str()) == through)
         .map_or(0, |i| i + 1);
-    let shown: Vec<Value> = since
+    let new = &since[judged..];
+    let mut size = 0;
+    let fit = new
         .iter()
-        .enumerate()
-        .map(|(i, m)| {
-            let mut v = m.json();
-            v["new"] = json!(i >= judged);
-            v
+        .take_while(|m| {
+            size += m.size();
+            size <= MAX_SHOWN
         })
-        .collect();
-    let unlisted = if since.iter().any(|m| m.kind.is_some()) {
+        .count();
+    // Never none while there are some, which would read as nothing typed.
+    let fit = fit.max(1).min(new.len());
+    (&new[..fit], new.len() - fit)
+}
+
+/// The refusal for a pick the owner typed something after: the messages
+/// `shown`, how many are `left` to print, and the two ways on. `again` says
+/// the agent already read some. `retry` is the command that names the last
+/// message shown, with the seconds to `allow` it.
+pub fn typed_since(
+    identity: &str,
+    shown: &[Typed],
+    left: usize,
+    again: bool,
+    retry: &str,
+    allow: u64,
+) -> Failure {
+    let unlisted = if shown.iter().any(|m| m.kind.is_some()) {
         " An entry with a `type` is one this command doesn't know, so it may or may not be something the owner said: read its text the same way."
     } else {
         ""
     };
-    let more = if judged > 0 { " more" } else { "" };
+    let rest = if left > 0 {
+        format!(" {left} more didn't fit here: that run records nothing yet and prints the next of them.")
+    } else {
+        String::new()
+    };
+    let more = if again { " more" } else { "" };
+    let messages: Vec<Value> = shown.iter().map(Typed::json).collect();
     Failure::refused(
         "turn",
-        format!("the prompt for {identity} was answered in an earlier turn, and the record holds{more} since that the owner typed or may have, so nothing was recorded yet. Read every message in typed_since.{unlisted} If none has anything to do with the question, run `{retry}`, from the same harness session, allowing it {allow} seconds. If one touches it or leaves any doubt, don't: put the question to the owner again"),
+        format!("the prompt for {identity} was answered in an earlier turn, and the record holds{more} since that the owner typed or may have, so nothing was recorded yet. Read every message in typed_since.{unlisted} If none has anything to do with the question, run `{retry}`, from the same harness session, allowing it {allow} seconds.{rest} If one touches it or leaves any doubt, don't: put the question to the owner again"),
     )
     .with("identity", json!(identity))
-    .with("typed_since", json!(shown))
+    .with("typed_since", json!(messages))
+    .with("typed_since_left", json!(left))
     .with("retry_command", json!(retry))
 }
 
@@ -450,6 +489,9 @@ impl Message {
     }
 }
 
+/// Stands for a tool's result this can't print.
+const NOT_SHOWN: &str = "(some or all of the result isn't shown here: it isn't text, is too long or has the shape of a secret. Look at it in this conversation, where the call ran. If you can't, put the question to the owner again)";
+
 /// The fields that only place an entry in the record.
 const ENVELOPE: [&str; 14] = [
     "type",
@@ -561,13 +603,30 @@ fn picks(answer: &str, labels: &[&str]) -> bool {
 /// Whether a tool's result is the refusal `typed_since` makes and nothing
 /// else. Where the owner approves each run of this command, every refusal
 /// would otherwise be a new entry to read, and no retry could ever pass.
+///
+/// The harness joins a failed command's two streams under an `Exit code`
+/// line. The refusal is on both: its message on standard error, and the JSON
+/// that holds the same message on standard output.
 fn own_refusal(text: &str) -> bool {
-    let body = match text.split_once('\n') {
-        Some((first, rest)) if first.starts_with("Exit code ") => rest,
-        _ => text,
+    let mut lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+    let status = lines.first().and_then(|l| l.strip_prefix("Exit code "));
+    if status.is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit())) {
+        lines.remove(0);
+    }
+    let said = lines
+        .iter()
+        .position(|l| l.starts_with(SAID))
+        .map(|i| lines.remove(i));
+    let Ok(v) = serde_json::from_str::<Value>(&lines.join("\n")) else {
+        return false;
     };
-    serde_json::from_str::<Value>(body).is_ok_and(|v| v.pointer("/error/typed_since").is_some())
+    let message = v.pointer("/error/message").and_then(Value::as_str);
+    v.pointer("/error/typed_since").is_some()
+        && said.is_none_or(|l| l.strip_prefix(SAID) == message)
 }
+
+/// How this command starts a refusal on standard error.
+const SAID: &str = "shirabe question answer: ";
 
 /// The words the owner typed into a question prompt, from its `result`:
 /// answers that aren't options `asked` offered, notes beside a pick, and
@@ -710,10 +769,11 @@ impl Since {
             Row::Doubtful => self.unplaced = true,
         }
         if let Some(t) = turn {
-            // An unlabelled row says who started a turn only when it opens it.
+            // An unlabelled row says who started a turn only when it opens it,
+            // and a hook's never does.
             let says = !self.turns.iter().any(|l| l.turn == t) || labelled(e);
             let t = self.turn(t);
-            t.placed |= says && !matches!(row, Row::Result);
+            t.placed |= says && !matches!(row, Row::Result) && !hook_row(e);
         }
     }
 
@@ -808,21 +868,44 @@ impl Since {
         if !(approved || modified || (plan && !refused)) {
             return;
         }
-        let mut text = vec!["The owner approved this tool call, perhaps with words or changes of their own. Its result:"];
+        const ASKED: &str = "The owner approved this tool call, perhaps with words or changes of their own. Its result:";
         let content = p.get("content").filter(|c| !c.is_null());
         let whole = content.and_then(whole_text);
-        match (&whole, content) {
-            (Some(t), _) if own_refusal(t) && !modified => return,
-            (Some(t), _) => text.push(t),
-            (None, Some(Value::Array(a))) if !a.is_empty() => {
-                return self.show(Message::of(e, None));
+        if !modified && whole.as_deref().is_some_and(own_refusal) {
+            return;
+        }
+        // Words the owner changed or wrote themselves are shown whole or not
+        // at all.
+        if modified || plan {
+            let mut text = vec![ASKED];
+            match (&whole, content) {
+                (Some(t), _) => text.push(t),
+                (None, Some(Value::Array(a))) if !a.is_empty() => {
+                    return self.show(Message::of(e, None));
+                }
+                _ => text.push("(none)"),
             }
-            _ => text.push("(none)"),
+            if modified {
+                strings(&e["toolUseResult"], &mut text);
+            }
+            return self.show(Message::of(e, Some(&json!(text.join("\n")))));
         }
-        if modified {
-            strings(&e["toolUseResult"], &mut text);
-        }
-        self.show(Message::of(e, Some(&json!(text.join("\n")))));
+        // The result itself is in the agent's own conversation, so what can't
+        // be printed here is named, and the agent can look at it there.
+        let result = match (whole, content) {
+            (Some(t), _) => t,
+            (None, Some(Value::Array(a))) if !a.is_empty() => {
+                let texts = a.iter().filter_map(|p| p.get("text")?.as_str());
+                texts.chain([NOT_SHOWN]).collect::<Vec<_>>().join("\n")
+            }
+            _ => "(none)".to_string(),
+        };
+        let fits = json!(result).to_string().len() <= MAX_SHOWN / 2;
+        let result = match fits && !content::holds_secret(&result) {
+            true => result.as_str(),
+            false => NOT_SHOWN,
+        };
+        self.show(Message::of(e, Some(&json!(format!("{ASKED}\n{result}")))));
     }
 
     /// A message sent while a turn ran: it starts no turn of its own.
@@ -861,7 +944,8 @@ impl Since {
         if self.unplaced {
             return Err(Doubt::Origin);
         }
-        self.messages
+        let messages = self
+            .messages
             .into_iter()
             .map(|m| {
                 Some(Typed {
@@ -872,7 +956,11 @@ impl Since {
                 })
             })
             .collect::<Option<Vec<Typed>>>()
-            .ok_or(Doubt::Unshowable)
+            .ok_or(Doubt::Unshowable)?;
+        if messages.iter().any(|m| m.size() > MAX_SHOWN) {
+            return Err(Doubt::TooLong);
+        }
+        Ok(messages)
     }
 }
 
@@ -916,7 +1004,8 @@ fn is(v: &Value, key: &str, want: &str) -> bool {
 /// The pick made at `position` (from 1) of question-tool call `call` in the
 /// record at `path`, and what the record holds after it. `None` when the
 /// record holds no such call with a result in the session's own
-/// conversation. A line that can't be read counts only from the call on.
+/// conversation. A line that isn't JSON counts only from the call on; one past
+/// the bound, or a failed read, counts anywhere.
 /// A pick the record can't place has an empty `turn` and doubt `Place`.
 pub fn read(path: &Path, call: &str, position: usize) -> Option<Pick> {
     let mut reader = BufReader::with_capacity(1 << 16, File::open(path).ok()?);
@@ -1014,7 +1103,7 @@ pub fn read(path: &Path, call: &str, position: usize) -> Option<Pick> {
         Some(p) if !p.0.is_empty() => p,
         // Placed nowhere: read past, but in no turn, or not reached.
         Some((_, end, at)) => return Some(Pick::unplaced(end, at)),
-        None if called && unread => return Some(Pick::unplaced(end, None)),
+        None if unread => return Some(Pick::unplaced(end, None)),
         None => return None,
     };
     let ended = unread || since.adrift || since.turns.iter().any(|t| t.turn != turn);
@@ -1046,8 +1135,14 @@ mod tests {
         ]}})
     }
 
+    // The entries below have the fields the harness writes, read off this
+    // project's own session records (their names only): a tool's result names
+    // its turn as `promptId` alone, and a prompt names it as both. A few
+    // fields were in none of those records, and a comment says so where they
+    // are used; their names come from the harness itself.
+
     fn picked(turn: &str, call: &str) -> Value {
-        json!({"type": "user", "turnPromptId": turn, "timestamp": "2026-12-03T12:00:00.000Z",
+        json!({"type": "user", "promptId": turn, "timestamp": "2026-12-03T12:00:00.000Z",
                "message": {"content": [{"type": "tool_result", "tool_use_id": call}]}})
     }
 
@@ -1117,7 +1212,7 @@ mod tests {
                           "origin": {"kind": "peer"}, "message": {"content": "hello"}});
         let wake = json!({"type": "user", "turnPromptId": "P4", "turnOrigin": "scheduled",
                           "message": {"content": "wake"}});
-        let result = json!({"type": "user", "turnPromptId": "P2",
+        let result = json!({"type": "user", "promptId": "P2",
                             "message": {"content": [{"type": "tool_result", "tool_use_id": "x"}]}});
         assert_eq!(
             since(&[notice("P2"), result, peer, wake, queued("q", Some("peer"))]),
@@ -1178,7 +1273,7 @@ mod tests {
 
     /// The result of a tool call the owner turned down, with what they typed.
     fn turned_down(turn: &str, id: &str, words: Option<&str>) -> Value {
-        let mut e = json!({"type": "user", "turnPromptId": turn, "uuid": id,
+        let mut e = json!({"type": "user", "promptId": turn, "uuid": id,
                "toolDenialKind": "user-rejected",
                "message": {"content": [{"type": "tool_result", "tool_use_id": "x", "is_error": true}]}});
         if let Some(w) = words {
@@ -1203,7 +1298,8 @@ mod tests {
             since(&[turned_down("P1", "no", None), notice("P2")]),
             ids(&[])
         );
-        // Words the record says are there, but not which.
+        // Words the record says are there, but not which (every record that
+        // had the marker had the words too).
         let mut hidden = turned_down("P1", "no", None);
         hidden["holdsPersonsWords"] = json!(true);
         assert_eq!(since(&[hidden, notice("P2")]), Err(Doubt::Origin));
@@ -1234,7 +1330,6 @@ mod tests {
             json!({"type": "assistant", "message": {"content": []}}),
             json!({"type": "user", "isCompactSummary": true, "message": {"content": "words"}}),
             json!({"type": "new-one", "isSidechain": true}),
-            said(json!({"rowSource": "hook"})),
             said(json!({"turnOrigin": "peer", "origin": {"kind": "peer"},
                         "promptSource": "system", "isMeta": true})),
             said(json!({"turnOrigin": "task_notification",
@@ -1278,6 +1373,8 @@ mod tests {
             user(json!({}), json!("<command-name>/btw</command-name> no")),
             queued(json!({"origin": {"kind": "human"}})),
             json!({"type": "system", "subtype": "local_command", "uuid": "u", "content": "/btw no"}),
+            // No record had a prompt a hook blocked: the wording is the
+            // harness's own.
             json!({"type": "system", "subtype": "informational", "uuid": "u",
                    "content": "UserPromptSubmit operation blocked by hook: no, use SQLite"}),
             json!({"type": "system", "subtype": "informational", "uuid": "u",
@@ -1303,7 +1400,10 @@ mod tests {
                 json!({}),
                 json!([{"type": "tool_result"}, {"type": "text", "text": "words"}]),
             ),
-            // A turn that opens on a result, and never says who started it.
+            // A turn only a hook's row is in, and one that opens on a result:
+            // neither says who started it.
+            said(json!({"rowSource": "hook"})),
+            said(json!({"rowSource": "harness", "hookText": true, "isMeta": true})),
             user(json!({}), result.clone()),
             // A label nobody listed, marked as the harness's own.
             said(json!({"origin": {"kind": "channel"}, "isMeta": true})),
@@ -1354,7 +1454,7 @@ mod tests {
     #[test]
     fn a_pick_that_names_no_turn_cant_be_placed() {
         let mut pick = picked("P1", "c");
-        pick.as_object_mut().unwrap().remove("turnPromptId");
+        pick.as_object_mut().unwrap().remove("promptId");
         let r = Record::new(&format!("{}\n{pick}\n", ask("c", HEADER, "Which store?")));
         let got = read(&r.0, "c", 1).unwrap();
         assert_eq!((got.ended, got.since), (true, Err(Doubt::Place)));
@@ -1362,6 +1462,10 @@ mod tests {
         let r = Record::new(&format!("{}\n{{\n", ask("c", HEADER, "Which store?")));
         let got = read(&r.0, "c", 1).unwrap();
         assert_eq!(got.since, Err(Doubt::Place));
+        // Nor one behind a line too long to read.
+        let long = "x".repeat(MAX_LINE as usize + 1);
+        let r = Record::new(&format!("{long}\n{}", lines(&[])));
+        assert_eq!(read(&r.0, "c", 1).unwrap().since, Err(Doubt::Place));
     }
 
     /// Another question's prompt, and the entry that holds its result.
@@ -1369,7 +1473,7 @@ mod tests {
         let mut ask = ask("d", "#ba987654321", "Which cache?");
         ask["message"]["content"][0]["input"]["questions"][0]["options"] =
             json!([{"label": "Redis"}, {"label": "None, for now"}]);
-        let mut e = json!({"type": "user", "turnPromptId": "P2", "uuid": "r",
+        let mut e = json!({"type": "user", "promptId": "P2", "uuid": "r",
                "message": {"content": [{"type": "tool_result", "tool_use_id": "d",
                                         "content": "the answers"}]}});
         for (k, v) in result.as_object().unwrap() {
@@ -1419,7 +1523,8 @@ mod tests {
             noted(json!("and SQLite")),
             ["Beside the answers: and SQLite"]
         );
-        // Words typed instead of answering at all.
+        // Words typed instead of answering at all (`response` was in none of
+        // the records).
         assert_eq!(
             after(json!({"toolUseResult": {"answers": {}, "response": "no, use SQLite"}})),
             ["Beside the answers: no, use SQLite"]
@@ -1434,7 +1539,7 @@ mod tests {
     #[test]
     fn a_tool_call_the_owner_decided_on_is_shown() {
         let result = |over: Value| {
-            let mut e = json!({"type": "user", "turnPromptId": "P1", "uuid": "r",
+            let mut e = json!({"type": "user", "promptId": "P1", "uuid": "r",
                    "message": {"content": [{"type": "tool_result", "tool_use_id": "x",
                                             "content": "done"}]}});
             for (k, v) in over.as_object().unwrap() {
@@ -1457,15 +1562,54 @@ mod tests {
             got[0].1.clone()
         };
         assert!(words(by("user_temporary", "accept")).ends_with("done"));
-        // This command's own refusal, unless something was added to it.
-        let refusal = |more: &str| {
+        // This command's own refusal, laid out as the harness recorded a
+        // failed run of it: the status, standard error, then standard output.
+        // `question_late_pick.rs` has the one from the command's real output.
+        let printed = |text: &str| {
             let mut e = by("user_temporary", "accept");
-            let said = format!("Exit code 1\n{{\"error\":{{\"typed_since\":[]}}}}\n{more}");
-            e["message"]["content"][0]["content"] = json!(said);
+            e["message"]["content"][0]["content"] = json!(text);
             e
         };
-        assert_eq!(shown(refusal("")), Ok(vec![]));
-        assert!(words(refusal("no, SQLite")).contains("no, SQLite"));
+        let err = "shirabe question answer: read these";
+        let out = json!({"v": 1, "error": {"message": "read these", "typed_since": []}});
+        for whole in [
+            format!("Exit code 1\n{err}\n{out}"),
+            format!("Exit code 1\n{out}\n\n{err}\n"),
+            format!("Exit code 1\n{out}"),
+        ] {
+            assert_eq!(shown(printed(&whole)), Ok(vec![]), "{whole}");
+        }
+        for more in [
+            format!("Exit code 1\n{err}\n{out}\nno, SQLite"),
+            format!("Exit code 1\n{err}, no, SQLite\n{out}"),
+            format!("Exit code 1, no, SQLite\n{err}\n{out}"),
+            format!("Exit code 1\nno, SQLite\n{err}\n{out}"),
+        ] {
+            assert!(words(printed(&more)).contains("no, SQLite"), "{more}");
+        }
+        let other = json!({"v": 1, "error": {"message": "read these"}});
+        assert!(words(printed(&format!("Exit code 1\n{err}\n{other}"))).contains("read these"));
+        // A result that can't be printed is named, so the flag can still pass
+        // it: the agent has it in its own conversation.
+        let holding = |content: Value| {
+            let mut e = by("user_temporary", "accept");
+            e["message"]["content"][0]["content"] = content;
+            words(e)
+        };
+        let key = format!("AKIA{}", "ABCDEFGHIJKLMNOP");
+        let image = json!({"type": "image", "source": {"type": "base64"}});
+        let seen = holding(json!([{"type": "text", "text": "a picture"}, image.clone()]));
+        assert!(seen.contains("a picture") && seen.contains(NOT_SHOWN));
+        for hidden in [
+            json!([image.clone()]),
+            json!(format!("the key is {key}")),
+            json!([{"type": "text", "text": key}, image]),
+            json!("long ".repeat(MAX_SHOWN)),
+        ] {
+            let said = holding(hidden);
+            assert!(said.ends_with(NOT_SHOWN) && !said.contains(&key), "{said}");
+            assert!(!said.contains("long long"));
+        }
         // One with no output can still be shown.
         let mut silent = by("user_temporary", "accept");
         silent["message"]["content"][0]["content"] = json!("");
@@ -1479,6 +1623,7 @@ mod tests {
         ] {
             assert_eq!(shown(e.clone()), Ok(vec![]), "{e}");
         }
+        // No record had an edit the owner changed.
         let edit = result(json!({"toolUseResult": {"userModified": true, "newString": "SQLite"}}));
         assert!(words(edit).contains("SQLite"));
         // Text beside a result, and feedback in the same entry: one message.
@@ -1507,6 +1652,7 @@ mod tests {
         // Turned down without a word.
         approved["message"]["content"][0]["is_error"] = json!(true);
         assert_eq!(since(&[plan, approved, notice("P2")]), ids(&[]));
+        // `planFeedback` was in none of the records.
         let mut carried = notice("P2");
         carried["uuid"] = json!("n");
         carried["planFeedback"] = json!("use SQLite");
@@ -1541,12 +1687,15 @@ mod tests {
     }
 
     #[test]
-    fn a_hooks_row_doesnt_say_who_started_a_turn_under_way() {
+    fn a_hooks_row_never_says_who_started_a_turn() {
         let bare = json!({"type": "user", "turnPromptId": "P2", "message": {"content": "x"}});
         let hook = json!({"type": "user", "turnPromptId": "P2", "rowSource": "hook",
                           "message": {"content": "a hook's words"}});
         assert_eq!(since(&[bare, hook.clone()]), Err(Doubt::Origin));
-        assert_eq!(since(&[hook]), ids(&[]));
+        // Nor who started one it opens.
+        assert_eq!(since(&[hook.clone()]), Err(Doubt::Origin));
+        assert_eq!(since(&[hook.clone(), notice("P2")]), ids(&[]));
+        assert_eq!(since(&[notice("P2"), hook]), ids(&[]));
     }
 
     #[test]
@@ -1555,10 +1704,10 @@ mod tests {
             let r = Record::new(&lines(after));
             read(&r.0, "c", 1).unwrap().ended
         };
-        let own = json!({"type": "user", "turnPromptId": "P1",
+        let own = json!({"type": "user", "promptId": "P1",
                          "message": {"content": [{"type": "tool_result", "tool_use_id": "x"}]}});
         let mut nameless = own.clone();
-        nameless.as_object_mut().unwrap().remove("turnPromptId");
+        nameless.as_object_mut().unwrap().remove("promptId");
         let local = json!({"type": "user", "rowSource": "local", "message": {"content": "x"}});
         assert!(!ended(&[own, nameless, local, queued("q", Some("human"))]));
         assert!(ended(&[notice("P2")]));
@@ -1652,5 +1801,39 @@ mod tests {
     fn a_call_with_no_result_has_no_pick() {
         let r = Record::new(&format!("{}\n", ask("c", HEADER, "Which store?")));
         assert!(read(&r.0, "c", 1).is_none());
+    }
+
+    #[test]
+    fn a_refusal_prints_whole_messages_up_to_its_bound_and_counts_the_rest() {
+        let sized = |id: &str, n: usize| typed("P2", id, json!("x".repeat(n)));
+        let read = |rows: &[Value]| {
+            let r = Record::new(&lines(rows));
+            read(&r.0, "c", 1).unwrap().since
+        };
+        let on = |since: &[Typed], through: Option<&str>| {
+            let (shown, left) = page(since, through);
+            let ids: Vec<String> = shown.iter().map(|m| m.id.clone()).collect();
+            (ids.join(" "), left)
+        };
+        let few = read(&[sized("a", 10), sized("b", 10)]).unwrap();
+        assert_eq!(on(&few, None), ("a b".into(), 0));
+        assert_eq!(on(&few, Some("a")), ("b".into(), 0));
+        assert_eq!(on(&few, Some("b")), ("".into(), 0));
+        let half = MAX_SHOWN / 2;
+        let many = [
+            sized("a", 10),
+            sized("b", half),
+            sized("c", half),
+            sized("d", 10),
+        ];
+        let many = read(&many).unwrap();
+        assert_eq!(on(&many, None), ("a b".into(), 2));
+        assert_eq!(on(&many, Some("b")), ("c d".into(), 0));
+        // One past the bound alone: nothing could print it whole.
+        let long = [sized("a", 10), sized("b", MAX_SHOWN)];
+        assert_eq!(read(&long), Err(Doubt::TooLong));
+        // Bytes as printed count, not characters.
+        let quotes = [typed("P2", "q", json!("\"".repeat(half)))];
+        assert_eq!(read(&quotes), Err(Doubt::TooLong));
     }
 }

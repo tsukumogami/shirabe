@@ -171,6 +171,7 @@ const ANSWER: [&str; 8] = [
 /// reads as verified.
 fn answer_store() -> Standin {
     let s = Standin::new();
+    s.picked_in("harness-1");
     s.serve("solo", "000000000001", &stored_of(&good()), "");
     s.write(
         "show-answer.json",
@@ -264,6 +265,7 @@ fn an_answer_whose_write_stalls_keeps_exit_6() {
     // Whether a write that ran past its bound landed is unknown, so it is
     // never reported as owed.
     let s = Standin::new();
+    s.picked_in("harness-1");
     s.serve("solo", "000000000001", &stored_of(&good()), "");
     s.write("sleep", "decisions answer\n");
     let out = s

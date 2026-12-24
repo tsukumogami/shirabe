@@ -935,6 +935,7 @@ fn the_need_prompt_refuses_a_decision_question_and_one_not_for_the_owner() {
 #[test]
 fn an_answer_whose_in_names_the_raiser_records_in_the_harness_anchor() {
     let s = Standin::new();
+    s.picked_in(HID);
     s.serve("solo", "000000000001", &stored_of(&good()), "");
     let anchor = format!("anchor-{HID}");
     s.write(
@@ -1071,6 +1072,7 @@ fn cleanups(s: &Standin) -> Vec<String> {
 
 /// `answer` for a served question raised by solo, in harness session HID.
 fn answer_from_harness(s: &Standin) -> assert_cmd::Command {
+    s.picked_in(HID);
     s.serve("solo", "000000000001", &stored_of(&good()), "");
     let mut c = s.cmd(&[
         "answer",
@@ -1293,6 +1295,7 @@ fn refusing_question(s: &Standin) -> String {
 }
 
 fn answer_pick(s: &Standin, identity: &str) -> assert_cmd::Command {
+    s.picked_in(HID);
     let mut c = s.cmd(&[
         "answer",
         identity,

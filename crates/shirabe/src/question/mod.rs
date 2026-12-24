@@ -553,8 +553,8 @@ struct AnswerArgs {
     position: Option<u32>,
     /// For a pick made in an earlier turn, when the owner has typed something
     /// since: the id of the last message this command printed. It says those
-    /// messages were read and have nothing to do with the question. If the
-    /// owner has typed more by then, the command refuses again and prints it.
+    /// messages were read and have nothing to do with the question. If more is
+    /// left, or typed by then, the command refuses again and prints that.
     #[arg(long, value_name = "MESSAGE_ID", conflicts_with_all = ["typed", "relayed"])]
     unrelated_through: Option<String>,
     /// Close the question with the owner's kept answer: the pick koto
@@ -5412,21 +5412,29 @@ fn answer_reads(a: &AnswerArgs, known: &mut AnswerKnown) -> Result<AnswerReady, 
             since: Vec::new(),
         });
     }
+    let redirected = a.in_.as_deref() == Some(raiser.as_str());
+    if redirected && session::harness_id().is_none() {
+        return Err(Failure::refused(
+            "in",
+            format!("{raiser} raised {}, and koto records no answer in the raiser's session; with no harness session (CLAUDE_CODE_SESSION_ID) there is no anchor to record it in instead. Run it from the harness session the person answered in, with --in left off or naming a session other than {raiser}", a.identity),
+        )
+        .with("identity", json!(a.identity)));
+    }
+    if std::env::var_os("CLAUDE_CONFIG_DIR").is_some() {
+        return Err(unverifiable(
+            "record",
+            "CLAUDE_CONFIG_DIR is set, so this harness keeps its record where koto does not read it.",
+        ));
+    }
+    if sid.is_empty() {
+        return Err(unverifiable(
+            "call",
+            "No harness session id (CLAUDE_CODE_SESSION_ID) names a record to look in.",
+        ));
+    }
     let (call, position) = match (&a.call, a.position) {
         (Some(c), Some(p)) => (c.clone(), p as usize),
         _ => {
-            if std::env::var_os("CLAUDE_CONFIG_DIR").is_some() {
-                return Err(unverifiable(
-                    "record",
-                    "CLAUDE_CONFIG_DIR is set, so this harness keeps its record where koto does not read it.",
-                ));
-            }
-            if sid.is_empty() {
-                return Err(unverifiable(
-                    "call",
-                    "No harness session id (CLAUDE_CODE_SESSION_ID) names a record to look in.",
-                ));
-            }
             let found = match record.as_deref() {
                 Some(p) => locate_call(p, &h, &a.identity)?,
                 None => None,
@@ -5462,25 +5470,29 @@ fn answer_reads(a: &AnswerArgs, known: &mut AnswerKnown) -> Result<AnswerReady, 
                 "no person had typed in this session recently enough to answer a prompt",
                 &format!("the prompt for {} was answered in a turn where no person was attending, so the pick is not recorded as a person's answer and the question stays open", a.identity),
             ),
+            session::NotAnswered::NoRecord => unverifiable(
+                "record",
+                "No record of this harness session was found, so nothing says when the pick was made or what the owner typed since.",
+            ),
             session::NotAnswered::Doubt(d) => d.refusal(&a.identity),
         }
         .with("identity", json!(a.identity))
     })?;
-    let through = a.unrelated_through.as_deref();
-    if let Some(last) = since.last().filter(|m| through != Some(m.id.as_str())) {
+    let (shown, left) = late::page(&since, a.unrelated_through.as_deref());
+    if let Some(last) = shown.last() {
         let flag = retry_read_timeout(a.read_timeout, true);
         let retry = answer_argv(a, known.call.as_ref(), Some(&last.id), flag);
         let allow = retry_allowance(flag, true);
         let line: Vec<String> = retry.iter().map(|w| shell_word(w)).collect();
+        let again = since.len() > shown.len() + left;
         return Err(
-            late::typed_since(&a.identity, &since, through, &line.join(" "), allow)
+            late::typed_since(&a.identity, shown, left, again, &line.join(" "), allow)
                 .with("retry", json!(retry)),
         );
     }
     // A reply typed in free text that carries a secret's shape is refused
     // before koto sees it, so no answer entry ever holds a credential's
-    // value. The text itself is never printed. A record this command cannot
-    // find leaves the check to koto's own read of the prompt.
+    // value. The text itself is never printed.
     if let Some(reply) = record
         .as_deref()
         .and_then(|p| answer::reply_text(p, &call, position))
@@ -5499,14 +5511,6 @@ fn answer_reads(a: &AnswerArgs, known: &mut AnswerKnown) -> Result<AnswerReady, 
     // to the harness session's anchor, and so does an --in naming the
     // raiser: a person answering a question in the session that raised it
     // records the answer beside that session, never in it.
-    let redirected = a.in_.as_deref() == Some(raiser.as_str());
-    if redirected && session::harness_id().is_none() {
-        return Err(Failure::refused(
-            "in",
-            format!("{raiser} raised {}, and koto records no answer in the raiser's session; with no harness session (CLAUDE_CODE_SESSION_ID) there is no anchor to record it in instead. Run it from the harness session the person answered in, with --in left off or naming a session other than {raiser}", a.identity),
-        )
-        .with("identity", json!(a.identity)));
-    }
     let given = if redirected { None } else { a.in_.as_deref() };
     let resolved = session::for_write(given, Some(&raiser))?;
     known.in_ = Some(resolved.name.clone());

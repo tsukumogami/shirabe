@@ -89,10 +89,19 @@ fn ask(call: &str, identity: &str) -> Value {
     ]}})
 }
 
-fn picked(turn: &str, index: u64, call: &str) -> Value {
-    user(
+/// A tool's result names its turn as `promptId` alone in every record this
+/// project's sessions hold.
+fn result(turn: &str, id: &str, content: Value, labels: Value) -> Value {
+    let mut e = user(turn, 0, id, content, labels);
+    for k in ["turnPromptId", "turnPosition"] {
+        e.as_object_mut().unwrap().remove(k);
+    }
+    e
+}
+
+fn picked(turn: &str, call: &str) -> Value {
+    result(
         turn,
-        index,
         &format!("picked-{call}"),
         json!([{"type": "tool_result", "tool_use_id": call, "content": "answered"}]),
         json!({"toolUseResult": {"questions": [], "answers": {}}}),
@@ -116,7 +125,7 @@ fn record(s: &Standin, after: &[Value]) {
         typed("P1", 1, "m1", "start"),
         typed("P2", 2, "m2", "what is pending?"),
         ask(CALL, QUESTION),
-        picked("P2", 2, CALL),
+        picked("P2", CALL),
     ];
     rows.extend_from_slice(after);
     let dir = s.root.join("account/.claude/projects/late-pick");
@@ -174,23 +183,14 @@ fn refused(s: &Standin, out: &Output) -> Value {
     e
 }
 
-/// The ids in `typed_since`, each with whether it is new.
-fn listed(e: &Value) -> Vec<(String, bool)> {
+/// The ids in `typed_since`.
+fn listed(e: &Value) -> Vec<&str> {
     e["typed_since"]
         .as_array()
         .unwrap_or_else(|| panic!("no typed_since: {e}"))
         .iter()
-        .map(|m| {
-            (
-                m["id"].as_str().unwrap().to_string(),
-                m["new"].as_bool().unwrap(),
-            )
-        })
+        .map(|m| m["id"].as_str().unwrap())
         .collect()
-}
-
-fn ids(want: &[(&str, bool)]) -> Vec<(String, bool)> {
-    want.iter().map(|(i, n)| (i.to_string(), *n)).collect()
 }
 
 /// tsukumogami/shirabe#2601: a turn the owner didn't start ended the pick's
@@ -216,7 +216,7 @@ fn what_the_owner_typed_since_is_printed_and_nothing_is_written() {
     ]);
     for attended in ["1", "0"] {
         let e = refused(&s, &answer(&s, attended, &[]));
-        assert_eq!(listed(&e), ids(&[("m3", true), ("m4", true)]));
+        assert_eq!(listed(&e), ["m3", "m4"]);
         assert_eq!(e["typed_since"][0]["text"], json!("while you work"));
         assert_eq!(e["typed_since"][1]["text"], json!("thanks"));
         // Both ways on: the flag, and asking again.
@@ -236,7 +236,7 @@ fn a_message_typed_while_the_picks_own_turn_ran_counts() {
         notice("P3", 3),
     ]);
     let e = refused(&s, &answer(&s, "1", &[]));
-    assert_eq!(listed(&e), ids(&[("m3", true)]));
+    assert_eq!(listed(&e), ["m3"]);
 }
 
 #[test]
@@ -268,7 +268,7 @@ fn the_flag_stores_the_pick_and_the_later_words_beside_it() {
 fn the_flag_is_refused_again_when_more_was_typed() {
     let s = session(&[typed("P3", 3, "m3", "thanks")]);
     let e = refused(&s, &answer(&s, "1", &[]));
-    assert_eq!(listed(&e), ids(&[("m3", true)]));
+    assert_eq!(listed(&e), ["m3"]);
     record(
         &s,
         &[
@@ -277,11 +277,11 @@ fn the_flag_is_refused_again_when_more_was_typed() {
         ],
     );
     let e = refused(&s, &answer(&s, "1", &["--unrelated-through", "m3"]));
-    assert_eq!(listed(&e), ids(&[("m3", false), ("m4", true)]));
-    assert_eq!(e["typed_since"][1]["text"], json!("use the other one"));
+    assert_eq!(listed(&e), ["m4"], "what was read isn't printed again");
+    assert_eq!(e["typed_since"][0]["text"], json!("use the other one"));
     // An id that names none of them clears none of them.
     let e = refused(&s, &answer(&s, "1", &["--unrelated-through", "other"]));
-    assert_eq!(listed(&e), ids(&[("m3", true), ("m4", true)]));
+    assert_eq!(listed(&e), ["m3", "m4"]);
 }
 
 #[test]
@@ -315,9 +315,8 @@ fn no_printed_retry_with_the_flag_can_outlast_ten_minutes() {
 
 #[test]
 fn words_typed_when_turning_down_a_tool_call_are_printed_first() {
-    let mut no = user(
+    let mut no = result(
         "P2",
-        2,
         "m3",
         json!([{"type": "tool_result", "tool_use_id": "toolu_x", "is_error": true, "content": "turned down"}]),
         json!({"toolDenialKind": "user-rejected", "holdsPersonsWords": true}),
@@ -325,7 +324,7 @@ fn words_typed_when_turning_down_a_tool_call_are_printed_first() {
     no["userFeedback"] = json!("no, use SQLite");
     let s = session(&[no, notice("P3", 3)]);
     let e = refused(&s, &answer(&s, "1", &[]));
-    assert_eq!(listed(&e), ids(&[("m3", true)]));
+    assert_eq!(listed(&e), ["m3"]);
     assert_eq!(e["typed_since"][0]["text"], json!("no, use SQLite"));
 }
 
@@ -428,7 +427,7 @@ fn words_typed_into_another_prompt_are_read_before_the_pick_is_stored() {
         ask["message"]["content"][0]["input"]["questions"][0]["question"] = json!("Which cache?");
         ask["message"]["content"][0]["input"]["questions"][0]["options"] =
             json!([{"label": "Redis"}]);
-        let mut result = picked("P3", 3, "other");
+        let mut result = picked("P3", "other");
         result["toolUseResult"]["answers"] = json!({"Which cache?": answer});
         session(&[notice("P3", 3), ask, result])
     };
@@ -440,10 +439,73 @@ fn words_typed_into_another_prompt_are_read_before_the_pick_is_stored() {
     assert!(text.contains("no, use SQLite"), "{e}");
 }
 
+/// A failed run's output as the harness records it.
+fn recorded(out: &Output) -> String {
+    let text = |b: &[u8]| String::from_utf8_lossy(b).trim_end().to_string();
+    let code = out.status.code().unwrap();
+    format!(
+        "Exit code {code}\n{}\n{}",
+        text(&out.stderr),
+        text(&out.stdout)
+    )
+}
+
+#[test]
+fn messages_that_dont_fit_one_refusal_are_printed_by_the_next_run() {
+    // Past 10,000 characters the harness cuts the middle out of a failed
+    // command's output, and a message cut there would never be read.
+    let ids: Vec<String> = (0..12)
+        .map(|i| format!("m{i}-{}", "0".repeat(32)))
+        .collect();
+    let rows: Vec<Value> = ids
+        .iter()
+        .map(|id| typed("P3", 3, id, &"word ".repeat(200)))
+        .collect();
+    let s = session(&rows);
+    let mut read: Vec<String> = Vec::new();
+    let mut flag: Vec<String> = Vec::new();
+    let mut runs = 0;
+    let out = loop {
+        let more: Vec<&str> = flag.iter().map(String::as_str).collect();
+        let out = answer(&s, "1", &more);
+        if out.status.success() {
+            break out;
+        }
+        runs += 1;
+        assert!(runs < 12, "it never ends");
+        let size = recorded(&out).chars().count();
+        assert!(size < 10_000, "{size} characters");
+        let e = refused(&s, &out);
+        let shown = listed(&e);
+        let last = shown.last().unwrap().to_string();
+        read.extend(shown.iter().map(|i| i.to_string()));
+        let left = ids.len() - read.len();
+        assert_eq!(e["typed_since_left"], json!(left), "{e}");
+        let msg = e["message"].as_str().unwrap();
+        assert_eq!(msg.contains("more didn't fit here"), left > 0, "{msg}");
+        // The retry names the last one printed, never one still to come.
+        assert!(e["retry_command"].as_str().unwrap().ends_with(&last), "{e}");
+        flag = vec!["--unrelated-through".into(), last];
+    };
+    assert!(runs > 1, "they all fitted, so this tested nothing");
+    assert_eq!(read, ids);
+    stored(&s, &out);
+}
+
+#[test]
+fn a_message_too_long_to_print_whole_is_refused_flag_or_not() {
+    let long = "SOMEONES-WORDS ".repeat(1000);
+    doubtful(
+        &[typed("P3", 3, "m3", &long)],
+        "too long to be printed here whole",
+        "SOMEONES-WORDS",
+    );
+}
+
 #[test]
 fn one_flag_passes_every_tool_call_the_owner_approved() {
     let approved = |id: &str, said: &str| {
-        let mut e = picked("P3", 3, id);
+        let mut e = picked("P3", id);
         e["toolUseResult"] = json!({});
         e["permissionDecision"] = json!({"source": "user_temporary", "decision": "accept"});
         e["message"]["content"][0]["content"] = json!(said);
@@ -454,11 +516,12 @@ fn one_flag_passes_every_tool_call_the_owner_approved() {
     let s = session(&after);
     let out = answer(&s, "1", &[]);
     let e = refused(&s, &out);
-    let all = [("picked-a", true), ("picked-b", true), ("picked-c", true)];
-    assert_eq!(listed(&e), ids(&all));
+    assert_eq!(listed(&e), ["picked-a", "picked-b", "picked-c"]);
     assert!(e["retry_command"].as_str().unwrap().contains("picked-c"));
     // The owner approved that run too, and its result is in the record now.
-    let refusal = format!("Exit code 1\n{}", String::from_utf8_lossy(&out.stdout));
+    // It is this run's own output, joined the way the harness recorded a
+    // failed run of this command: the status, standard error, standard output.
+    let refusal = recorded(&out);
     after.push(approved("d", &refusal));
     record(&s, &after);
     stored(&s, &answer(&s, "1", &["--unrelated-through", "picked-c"]));
@@ -481,8 +544,8 @@ fn an_entry_of_an_unlisted_type_is_read_like_a_later_message() {
     let flag = ["--unrelated-through", id.as_str()];
     record(&s, &[&first[..], &[odd("really")]].concat());
     let e = refused(&s, &answer(&s, "1", &flag));
-    let new: Vec<bool> = listed(&e).into_iter().map(|(_, n)| n).collect();
-    assert_eq!(new, [false, true]);
+    assert_eq!(e["typed_since"].as_array().unwrap().len(), 1, "{e}");
+    assert_eq!(e["typed_since"][0]["text"], json!("really"));
     // Named, it is stored beside the pick.
     record(&s, &first);
     let out = answer(&s, "1", &flag);
@@ -500,7 +563,7 @@ fn a_pick_the_record_places_in_no_turn_is_refused_flag_or_not() {
     let path = s
         .root
         .join(format!("account/.claude/projects/late-pick/{HID}.jsonl"));
-    let mut pick = picked("P2", 2, CALL);
+    let mut pick = picked("P2", CALL);
     for k in ["promptId", "turnPromptId", "turnPosition"] {
         pick.as_object_mut().unwrap().remove(k);
     }
@@ -516,7 +579,7 @@ fn a_pick_the_record_places_in_no_turn_is_refused_flag_or_not() {
 
 #[test]
 fn a_repeat_of_the_question_in_the_picks_own_turn_replaces_the_pick() {
-    let s = session(&[ask("toolu_again", QUESTION), picked("P2", 2, "toolu_again")]);
+    let s = session(&[ask("toolu_again", QUESTION), picked("P2", "toolu_again")]);
     let e = refused(&s, &answer(&s, "1", &[]));
     let msg = e["message"].as_str().unwrap();
     assert!(msg.contains("a later prompt put"), "{msg}");
@@ -539,7 +602,7 @@ fn a_later_prompt_for_the_same_question_replaces_the_pick() {
     let again = ask("toolu_again", QUESTION);
     doubtful(&[notice("P3", 3), again.clone()], says, "typed_since");
     doubtful(
-        &[notice("P3", 3), again, picked("P3", 3, "toolu_again")],
+        &[notice("P3", 3), again, picked("P3", "toolu_again")],
         says,
         "typed_since",
     );
@@ -550,7 +613,7 @@ fn a_pick_in_a_prompt_for_another_question_is_not_typing() {
     let s = session(&[
         notice("P3", 3),
         ask("toolu_other", "sid-solo/000000000002"),
-        picked("P3", 3, "toolu_other"),
+        picked("P3", "toolu_other"),
     ]);
     stored(&s, &answer(&s, "1", &[]));
 }
@@ -563,7 +626,7 @@ fn a_pick_made_with_nobody_there_is_refused_whoever_types_later() {
         notice("P1", 1),
         notice("P2", 2),
         ask(CALL, QUESTION),
-        picked("P2", 2, CALL),
+        picked("P2", CALL),
         typed("P3", 3, "m3", "thanks"),
     ];
     let text: String = rows.iter().map(|r| format!("{r}\n")).collect();

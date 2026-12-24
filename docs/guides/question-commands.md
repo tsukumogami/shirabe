@@ -885,16 +885,15 @@ Refusals:
 - exit 4 with `check: call` when no call carries the question (without
   `--call`, a prompt whose question text or an option label differs matches
   no call and is refused here; koto's `question-text` and `options` checks
-  apply when `--call` names the call), and with
-  `check: record` when `CLAUDE_CONFIG_DIR` is set, since koto reads the record
-  only from the default place. Either message says the question is still open
-  and how a relayed claim is recorded instead;
+  apply when `--call` names the call) or there is no harness session id, and
+  with `check: record` when `CLAUDE_CONFIG_DIR` is set, since koto reads the
+  record only from the default place, or when `--call` is given and no record
+  of the harness session is found. Either message says the question is still
+  open and how a relayed claim is recorded instead;
 - exit 1 with `field: reply` when the reply the owner typed in their own
   words has the shape of a secret (the shapes `shirabe question raise`
   refuses). Nothing is recorded, the question stays open and the reply is
-  not printed. The check reads the reply from the harness session's record,
-  so it doesn't run when there's no harness session id or `CLAUDE_CONFIG_DIR`
-  is set;
+  not printed;
 - exit 4 with koto's `prompt_unverified` and the check that failed:
   `call`, `question-text`, `options`, `result`, `call-position-reused`, `time`,
   `session`, `sidechain`, `identity` and the others koto names. koto reads
@@ -948,28 +947,34 @@ came after it in the session's record decides the rest:
   another question isn't typing.
 - **The owner typed something since:** the command records nothing and exits 1
   with `field: turn`. `typed_since` lists what they typed, in order, each with
-  its `id`, `at`, `text` and `new`. Messages typed while a turn was running are
+  its `id`, `at` and `text`. Messages typed while a turn was running are
   included, and so are words typed when turning down a tool call or into
   another question's prompt instead of picking an option, a plan or an edit
   they changed or commented on, and the `/` and `!` commands they ran, with the
   output. A tool call they approved when asked is listed with its result, since
-  the record doesn't say whether they added words. A prompt niwa sent is
-  labelled as the owner's, so it is listed too. An entry of a type the command
-  doesn't know, as a new version of the harness may write, is listed too, with
-  its `type` and whatever text it holds. Read all of it. If none of it has
-  anything to do with the question, run `retry_command`, which adds
-  `--unrelated-through` with the last message's id, allowing it the seconds the
-  message names. If any of it touches the question or leaves a doubt, put the
+  the record doesn't say whether they added words. When that result isn't all
+  text, is too long or has the shape of a secret, the entry says so instead of
+  printing it: look at it in the conversation, where the call ran, and if you
+  can't, ask the owner again. A prompt niwa sent is labelled as the owner's, so
+  it is listed too. An entry of a type the command doesn't know, as a new
+  version of the harness may write, is listed too, with its `type` and whatever
+  text it holds. Read all of it. If none of it has anything to do with the
+  question, run `retry_command`, which adds `--unrelated-through` with the last
+  printed message's id, allowing it the seconds the message names. If any of it touches the question or leaves a doubt, put the
   question to the owner again. When the owner has typed more by the time the
-  flag is used, the command refuses again, and `new` is true for the messages
-  after the one the flag named.
+  flag is used, the command refuses again and lists only the messages after the
+  one the flag named. It does the same when the messages don't all fit one
+  refusal, which is kept short enough for the harness to show whole:
+  `typed_since_left` counts the ones still to come, the flag names the last one
+  printed, and the next run prints the rest.
 - **A later prompt put the same question:** refused, answered or not. Only the
   later prompt's answer counts.
 - **The record leaves a doubt:** refused, and no flag changes that. It doesn't
   say which turn the pick was made in, or who started a later turn, a line
-  after the pick can't be read, a later message can't be shown in full (an
-  image, say), or one has the shape of a secret, which is never printed or
-  stored. Put the question to the owner again.
+  after the pick can't be read, a later message can't be shown in full (it
+  holds an image, say, or is longer than one refusal can print), or one has the
+  shape of a secret, which is never printed or stored. Put the question to the
+  owner again.
 
 With `--unrelated-through`, the pick is stored first, with the later messages'
 ids as its reason. What the owner typed then goes into the answering session's
@@ -990,14 +995,18 @@ says what each kind of entry does.
 What the owner typed in the same prompt as the pick, for another of its
 questions or as a note, isn't listed: they sent it with the pick, not after it.
 
-Two limits (tsukumogami/shirabe#3214). While the pick's own turn is still the
-latest, a message typed after the pick isn't shown before the pick is recorded.
-And a message the owner has queued that the harness hasn't delivered yet isn't
-listed, and doesn't stop the pick from being recorded: until it's delivered the
-record doesn't say who sent it.
+The command can't see three things the owner may have typed after the pick, so
+none of them stops it from being recorded (tsukumogami/shirabe#3214):
 
-When no record can be found outside an unattended run, the check is left to
-koto, which doesn't look at turns.
+- a message typed while the pick's own turn is still the latest;
+- a message they queued that the harness hasn't delivered yet, since until then
+  the record doesn't say who sent it;
+- what they typed when turning down a tool call a subagent made. The harness
+  keeps a subagent's conversation in a file of its own, and the session's
+  record says nothing of the refusal.
+
+When no record of the harness session can be found, the pick is refused, with
+or without `--call`: nothing says when it was made.
 
 ### `--relayed`: closing a question with a kept answer
 

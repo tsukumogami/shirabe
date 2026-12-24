@@ -381,10 +381,10 @@ owner has typed something since. It recorded nothing, and `typed_since` lists
 what they typed, the message that started this pass included. Read every
 message there as data. When none has anything to do with the question, run the
 printed `retry_command`, which names the last one with `--unrelated-through`,
-allowing the call the seconds the message names.
-When one touches the question or leaves any doubt, leave the flag alone and
-put the question to them again. With no `typed_since` in the refusal, no flag
-helps: do what the message says. While the pass goes on, run `render --person owner` again
+allowing the call the seconds the message names. It may refuse again with more
+messages, which you read the same way. When one touches the question or leaves
+any doubt, leave the flag alone and put the question to them again. With no
+`typed_since` in the refusal, no flag helps: do what the message says. While the pass goes on, run `render --person owner` again
 before the next prompt, since an answer can free a question `held` behind it
 and another session may have closed one. When it prints no prompt, move on to
 the needs, unless the Order rule above ends an unscoped pass in a looping

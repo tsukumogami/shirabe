@@ -31,6 +31,8 @@ impl Standin {
         let bin = root.join("bin");
         std::fs::create_dir_all(&data).unwrap();
         std::fs::create_dir_all(&bin).unwrap();
+        // The account's home for these commands, so none reads the real one.
+        std::fs::create_dir_all(root.join("account")).unwrap();
         std::os::unix::fs::symlink(fixture("koto-standin.sh"), bin.join("koto")).unwrap();
         Standin { root, data, bin }
     }
@@ -49,6 +51,7 @@ impl Standin {
         c.env("PATH", path)
             .env("KOTO_STANDIN", &self.data)
             .env("XDG_STATE_HOME", self.root.join("state"))
+            .env("KOTO_TEST_ACCOUNT_HOME", self.root.join("account"))
             .env_remove("KOTO_RUN_MODE")
             .env_remove("CLAUDE_CODE_SESSION_ATTENDED")
             .env_remove("NIWA_DISPATCH_MODE")
@@ -62,6 +65,29 @@ impl Standin {
         c
     }
 
+    /// Harness session `sid`'s record, where `answer` reads it: the owner
+    /// typed, was asked in call `toolu_1` and picked, all in its latest turn.
+    /// The fields are ones the harness writes.
+    pub fn picked_in(&self, sid: &str) {
+        let rows = [
+            serde_json::json!({"type": "user", "isSidechain": false, "uuid": "m1",
+                "promptId": "P1", "turnPromptId": "P1", "turnPosition": {"promptIndex": 1, "turnIndex": 1},
+                "turnOrigin": "human", "origin": {"kind": "human"}, "promptSource": "typed",
+                "message": {"role": "user", "content": "what is pending?"}}),
+            serde_json::json!({"type": "assistant", "isSidechain": false, "uuid": "m2",
+                "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_1",
+                    "name": "AskUserQuestion", "input": {"questions": []}}]}}),
+            serde_json::json!({"type": "user", "isSidechain": false, "uuid": "m3",
+                "promptId": "P1", "toolUseResult": {"questions": [], "answers": {}},
+                "message": {"role": "user", "content": [{"type": "tool_result",
+                    "tool_use_id": "toolu_1", "content": "answered"}]}}),
+        ];
+        let text: String = rows.iter().map(|r| format!("{r}\n")).collect();
+        let dir = self.root.join("account/.claude/projects/p");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(format!("{sid}.jsonl")), text).unwrap();
+    }
+
     /// A `PATH` holding no koto at all.
     pub fn cmd_without_koto(&self, args: &[&str]) -> Command {
         let empty = self.root.join("empty-bin");
@@ -69,6 +95,7 @@ impl Standin {
         let mut c = Command::cargo_bin("shirabe").unwrap();
         c.env("PATH", &empty)
             .env("XDG_STATE_HOME", self.root.join("state"))
+            .env("KOTO_TEST_ACCOUNT_HOME", self.root.join("account"))
             .env_remove("KOTO_RUN_MODE")
             .env_remove("CLAUDE_CODE_SESSION_ATTENDED")
             .env_remove("NIWA_DISPATCH_MODE")

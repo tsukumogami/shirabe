@@ -1003,6 +1003,7 @@ fn render_presents_store_questions_and_answer_records_the_reply() {
         "show-answer.json",
         r#"{"v":1,"id":"000000000009","session":"manager","reading":"verified","decision":{"text":"Postgres"}}"#,
     );
+    s.picked_in(HID);
     s.cmd(&[
         "answer",
         &far,
