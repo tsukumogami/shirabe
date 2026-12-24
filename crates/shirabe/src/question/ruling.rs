@@ -686,12 +686,12 @@ fn stands_alone(text: &str, start: usize, end: usize) -> bool {
 }
 
 /// Whether the name between `before` and `after` is in brackets that touch a
-/// word, and so is part of it, as in `feat(lib,app)` and `{lib,app}.md`. Only
-/// the name's own line is looked at.
+/// word, and so is part of it, as in `feat(lib,app)` and `{lib,app}.md`. A
+/// bracket that follows a word and never closes holds all that comes after it.
 fn in_a_words_brackets(before: &str, after: &str) -> bool {
     let mut open = Vec::new();
     let mut last = ' ';
-    for c in before.rsplit('\n').next().unwrap_or("").chars() {
+    for c in before.chars() {
         match c {
             '(' | '[' | '{' => open.push(joins_word(last) || last == '/'),
             ')' | ']' | '}' => {
@@ -701,7 +701,6 @@ fn in_a_words_brackets(before: &str, after: &str) -> bool {
         }
         last = c;
     }
-    let after = after.split('\n').next().unwrap_or("");
     let mut inner = 0;
     for (i, c) in after.char_indices() {
         match c {

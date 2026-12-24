@@ -1289,9 +1289,11 @@ It records only when all of this holds:
    `alpha`. Anything else makes it part of another name: `alpha#72`,
    `alpha@v1`, `alpha:72`, `acme/alpha`, `alpha/42`, `alpha.md`, `-alpha`,
    `_alpha_`, a single `*` as in `alpha*`, brackets that touch a word or a `/`
-   on either side as in `feat(beta,alpha)` and `{beta,alpha}.md`, or a place
-   inside a URL or a path. A comma between two digits doesn't separate them. A
-   URL that names the unit starts with `https://github.com/`.
+   on either side as in `feat(beta,alpha)` and `{beta,alpha}.md`, on one line
+   or several, or a place inside a URL or a path. A bracket that follows a word
+   and never closes takes in the rest of the turn. A comma between two digits
+   doesn't separate them. A URL that names the unit starts with
+   `https://github.com/`.
 3. The turn was typed after the unit's latest dispatch, so the message that
    asked for the work isn't taken for the word on what became of it. That time
    is the latest evidence at the session's `dispatch` state naming the topic. A
