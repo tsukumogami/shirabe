@@ -3282,7 +3282,7 @@ stale_record_refused() {
     if [ "$name" = push_owed ]; then
         say_steps "1. The key is removed on this host, but not yet in the run's store. $own, push it:" \
             "\$ koto session flush $SESSION" \
-            "2. In $ROOT, repeat the start:" "\$ $AGAIN"
+            "2. $REPEAT" "\$ $AGAIN"
         exit 2
     fi
     [ "$name" != session_conflict ] \
@@ -3290,22 +3290,24 @@ stale_record_refused() {
     say_steps "1. $own, read the record:" \
         "\$ koto context get $SESSION hosted_of_record" \
         "If its \"head\" is $HEAD_SHA, stop: that record is for this commit and must stay." \
+        "If koto finds no record there, go on to step 2: the removal also clears this host's copy." \
         "2. Otherwise, in the same shell, remove it:" \
         "\$ koto context remove $SESSION hosted_of_record" \
-        "3. In $ROOT, repeat the start:" "\$ $AGAIN"
+        "3. $REPEAT" "\$ $AGAIN"
     exit 2
 }
 
 # store_unread <verb> <exit> <koto's output>: koto couldn't answer, which is
 # not the same as no record.
 store_unread() {
-    local name
+    local name until="exits 0, or 1 for no record"
+    [ "$1" != get ] || until="prints the record"
     name=$(koto_error_name "$3")
     [ -n "$name" ] || [ -z "$3" ] || grep -v 'session resolve' <<<"$3" >&2
     echo "run-verification: koto context $1 $SESSION hosted_of_record exited $2${name:+ ($name)}, so it isn't known whether the session holds a hosted record, or for which commit. No suite was started. Next:" >&2
-    say_steps "1. Fix what koto reported, until this command exits 0, or 1 for no record:" \
+    say_steps "1. Fix what koto reported, until this command $until:" \
         "\$ koto context $1 $SESSION hosted_of_record" \
-        "2. In $ROOT, repeat the start:" "\$ $AGAIN"
+        "2. $REPEAT" "\$ $AGAIN"
     exit 2
 }
 
@@ -3329,7 +3331,9 @@ warn_unseen_store() {
 drop_stale_record() {
     local rc out key head
     command -v koto >/dev/null 2>&1 || return 0
-    AGAIN="$(printf '%q' "$SELF") --start --session $SESSION${BASE_REF:+ --base-ref $BASE_REF}"
+    AGAIN="$(printf '%q' "$SELF") --start --session $SESSION"
+    [ -z "$BASE_REF" ] || AGAIN="$AGAIN --base-ref $(printf '%q' "$BASE_REF")"
+    REPEAT="In $ROOT, repeat the start, with the same environment settings as before (a TMPDIR or a toolchain's home set in front of it, for one):"
     out=$(koto context exists "$SESSION" hosted_of_record 2>&1)
     rc=$?
     case "$rc" in

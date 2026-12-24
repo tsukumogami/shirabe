@@ -7,7 +7,10 @@
 # write it. The koto on PATH here is a stand-in with both copies as folders:
 # store/own is the run's own store and store/host is this host's copy.
 # KOTO_STUB_OWN=1 is the shell that has the run's settings; without it a read
-# answers from this host's copy and a removal is refused. No real koto runs
+# answers from this host's copy and a removal is refused. As in koto 0.59, a
+# read with the run's settings still answers from this host's copy when the
+# run's own store has no such key, a removal there clears both copies and
+# succeeds with neither, and `get` of a key nobody has exits 3. No real koto runs
 # and no session store outside the scratch directory is touched.
 #
 # The commands --start prints are run as printed, one at a time.
@@ -68,7 +71,10 @@ refuse() {
     echo '{"error":"no bucket is set","code":"cloud_bucket_unset","applied":false}'; exit 3; }
 case "$1 ${2-}" in
     "context exists") [ -f "$KOTO_STUB_STORE/$copy/$3.$4" ] ;;
-    "context get") [ -f "$KOTO_STUB_STORE/$copy/$3.$4" ] || exit 1; cat "$KOTO_STUB_STORE/$copy/$3.$4" ;;
+    "context get")
+        [ -f "$KOTO_STUB_STORE/$copy/$3.$4" ] || copy=host
+        [ -f "$KOTO_STUB_STORE/$copy/$3.$4" ] || { echo '{"error":"failed to read the key","command":"context get"}'; exit 3; }
+        cat "$KOTO_STUB_STORE/$copy/$3.$4" ;;
     "context remove")
         [ "$copy" = own ] || refuse
         rm -f "$KOTO_STUB_STORE/own/$3.$4" "$KOTO_STUB_STORE/host/$3.$4" ;;
@@ -177,6 +183,37 @@ check "--start exits 2" rc_is 2
 check "it says to stop when the record names this head" said "If its \"head\" is $HEAD_NOW, stop"
 GOT=$(KOTO_STUB_OWN=1 bash -c "$(printed 1)" | jq -r .head)
 [ "$GOT" = "$HEAD_NOW" ] && pass "command 1 shows the current head, before anything is removed" || fail "command 1 printed head [$GOT]"
+
+echo "--- the run's own store no longer has the record"
+fresh; seed host "$OLD_HEAD"
+start
+check "this host's copy still has it: --start exits 2" rc_is 2
+C1=$(printed 1); C2=$(printed 2); C3=$(printed 3)
+GOT=$(KOTO_STUB_OWN=1 bash -c "$C1" | jq -r .head)
+[ "$GOT" = "$OLD_HEAD" ] && pass "command 1 answers from this host's copy" || fail "command 1 printed head [$GOT]"
+KOTO_STUB_OWN=1 bash -c "$C2" && [ ! -e "$T/store/host/$KEY" ] && pass "command 2 clears this host's copy" \
+    || fail "command 2 left this host's copy"
+bash -c "$C3" >"$T/out" 2>"$T/err"; RC=$?
+check "command 3 isn't refused again" rc_is 0
+check "command 3 ran the map's command" ran
+# Another shell removes the record between the refusal and command 1.
+fresh; seed own "$OLD_HEAD"; seed host "$OLD_HEAD"
+start
+check "it says what to do when no record is found" said "If koto finds no record there, go on to step 2"
+C1=$(printed 1); C2=$(printed 2); C3=$(printed 3)
+rm -f "$T/store/own/$KEY" "$T/store/host/$KEY"
+KOTO_STUB_OWN=1 bash -c "$C1" >/dev/null 2>&1 && fail "no record: command 1 found one" || pass "no record: command 1 finds none"
+KOTO_STUB_OWN=1 bash -c "$C2" && pass "no record: command 2 still succeeds" || fail "no record: command 2 failed"
+bash -c "$C3" >"$T/out" 2>"$T/err"; RC=$?
+check "no record: command 3 starts the suite" rc_is 0
+
+echo "--- repeating the start"
+fresh; seed host "$OLD_HEAD"
+# The settings in front of a start are named as a kind, never by value.
+TMPDIR="$T/home" start --base-ref main
+check "it says to repeat with the same environment settings" said "with the same environment settings as before"
+check "it prints no value of them" not grep -qF "$T/home" "$T/err"
+case "$(printed 3)" in *" --base-ref main") pass "the base ref is repeated" ;; *) fail "the base ref is lost: [$(printed 3)]" ;; esac
 
 echo "--- koto's other refusals"
 fresh; seed host "$OLD_HEAD"

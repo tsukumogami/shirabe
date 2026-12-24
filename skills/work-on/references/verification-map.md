@@ -947,7 +947,9 @@ record for the current head, and does one of three things there:
 
 - It sees a key from an earlier head and can't remove it: it exits 2 and prints the commands
   to run, one per line: read the record with the run's own settings, stop if it names the
-  current head, otherwise remove it, then repeat the start.
+  current head, otherwise remove it, then repeat the start with the same environment
+  settings as before. When the read finds no record, the removal still clears this host's
+  copy, which would refuse the next start too.
 - It sees no key: it warns on stderr that the run's own store wasn't checked, prints the
   command that checks it, and goes on. A local result can't replace a record that does exist
   for this head, and the run can stall at the record.
