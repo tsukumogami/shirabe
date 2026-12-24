@@ -3597,9 +3597,12 @@ say_steps() {
 }
 
 # stale_record_refused <recorded head> <exit> <koto's output>: koto wouldn't
-# remove the key. Not every reader of the key compares heads, so the start
-# can't go on past it. Only the error's name is passed on, since koto's own
-# text can name a store's settings or a `session resolve` command.
+# remove the key. Not every reader of the key compares heads
+# (vr_any_child_record in verification-route.sh asks only whether a child has
+# one), so the start can't go on past it. An error with a name is passed on by
+# that name alone, since koto's own text can name a store's settings. Without a
+# name that text is all there is to go by, so it is printed, less any line with
+# a `session resolve` command.
 stale_record_refused() {
     local name own="In a shell on this host with the run's own session store settings"
     name=$(koto_error_name "$3")
@@ -3615,9 +3618,11 @@ stale_record_refused() {
         || say_steps "The session's copies differ, so first ask whoever owns the run to settle which one stands. Then:"
     say_steps "1. $own, read the record:" \
         "\$ koto context get $SESSION hosted_of_record" \
-        "If its \"head\" is $HEAD_SHA, stop: that record is for this commit and must stay." \
-        "If koto finds no record there, go on to step 2: the removal also clears this host's copy." \
-        "2. Otherwise, in the same shell, remove it:" \
+        "If its \"head\" is $HEAD_SHA, stop: that record is for this commit and must stay. The run goes on from it with the hosted checks it names." \
+        "If that read fails, ask in the same shell whether there is a record at all:" \
+        "\$ koto context exists $SESSION hosted_of_record" \
+        "Exit 1 means there is none: go on to step 2, which also clears this host's copy. Anything else: stop, and first fix what koto reported." \
+        "2. If the record is for another commit, or there is none, remove it in the same shell:" \
         "\$ koto context remove $SESSION hosted_of_record" \
         "3. $REPEAT" "\$ $AGAIN"
     exit 2
@@ -3633,6 +3638,7 @@ store_unread() {
     echo "run-verification: koto context $1 $SESSION hosted_of_record exited $2${name:+ ($name)}, so it isn't known whether the session holds a hosted record, or for which commit. No suite was started. Next:" >&2
     say_steps "1. Fix what koto reported, until this command $until:" \
         "\$ koto context $1 $SESSION hosted_of_record" \
+        "If it only does so in a shell with the run's own session store settings, use that shell for step 2 too." \
         "2. $REPEAT" "\$ $AGAIN"
     exit 2
 }
@@ -3647,11 +3653,13 @@ warn_unseen_store() {
         [ "$status" != own ] || return 0
         [ "$status" != other ] || why="the session belongs to another store than the one this shell uses"
     fi
-    echo "run-verification: WARNING: NOT CHECKED: whether the run's own session store holds a hosted_of_record key for this head, $HEAD_SHA" >&2
+    echo "run-verification: WARNING: NOT CHECKED: whether the run's own session store holds a hosted_of_record key" >&2
     say_steps "No key is visible here, but $why. The start goes on." \
-        "If a record for this head does exist, a second local result can't replace it, and the run can stall at the record." \
         "To check, in a shell with the run's own session store settings:" \
-        "\$ koto context get $SESSION hosted_of_record"
+        "\$ koto context get $SESSION hosted_of_record" \
+        "If its \"head\" is this commit, $HEAD_SHA, leave it: a second local result can't replace it, and the run can stall at the record." \
+        "If its \"head\" is any other commit, remove it in the same shell:" \
+        "\$ koto context remove $SESSION hosted_of_record"
 }
 
 drop_stale_record() {

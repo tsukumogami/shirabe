@@ -167,7 +167,7 @@ for form in code envelope named; do
     check "$form: no suite started" none_started
     check "$form: the refusal is named, with its exit code" said "exited 3 (store_mismatch)"
     check "$form: the key is still there" test -f "$T/store/host/$KEY"
-    check "$form: three commands are printed" test "$(printed_count)" = 3
+    check "$form: four commands are printed" test "$(printed_count)" = 4
 done
 check "it names both heads" said "recorded for [$OLD_HEAD], not $HEAD_NOW"
 check "it says which settings the first commands need" said "with the run's own session store settings"
@@ -176,11 +176,13 @@ check "it never prints koto's own message, which can hold a store's settings" no
 echo "--- the printed commands, run one at a time"
 fresh; seed own "$OLD_HEAD"; seed host "$OLD_HEAD"
 start --base-ref main
-C1=$(printed 1); C2=$(printed 2); C3=$(printed 3)
+C1=$(printed 1); CX=$(printed 2); C2=$(printed 3); C3=$(printed 4)
 [ "$C1" = "koto context get $S hosted_of_record" ] && pass "1 reads the record, session name in full" || fail "1 is [$C1]"
+[ "$CX" = "koto context exists $S hosted_of_record" ] && pass "1 also asks whether there is a record, for when the read fails" \
+    || fail "the second command is [$CX]"
 [ "$C2" = "koto context remove $S hosted_of_record" ] && pass "2 removes it, session name in full" || fail "2 is [$C2]"
-case "$C1$C2$C3" in
-    *'$'*|*';'*|*'&'*|*'|'*|*'<'*) fail "a printed command holds a variable, a chain or a placeholder: $C1 / $C2 / $C3" ;;
+case "$C1$CX$C2$C3" in
+    *'$'*|*';'*|*'&'*|*'|'*|*'<'*) fail "a printed command holds a variable, a chain or a placeholder: $C1 / $CX / $C2 / $C3" ;;
     *) pass "no printed command holds a variable, a chain or a placeholder" ;;
 esac
 GOT=$(KOTO_STUB_OWN=1 bash -c "$C1" | jq -r .head)
@@ -203,7 +205,7 @@ echo "--- the run's own store no longer has the record"
 fresh; seed host "$OLD_HEAD"
 start
 check "this host's copy still has it: --start exits 2" rc_is 2
-C1=$(printed 1); C2=$(printed 2); C3=$(printed 3)
+C1=$(printed 1); CX=$(printed 2); C2=$(printed 3); C3=$(printed 4)
 GOT=$(KOTO_STUB_OWN=1 bash -c "$C1" | jq -r .head)
 [ "$GOT" = "$OLD_HEAD" ] && pass "command 1 answers from this host's copy" || fail "command 1 printed head [$GOT]"
 KOTO_STUB_OWN=1 bash -c "$C2" && [ ! -e "$T/store/host/$KEY" ] && pass "command 2 clears this host's copy" \
@@ -214,10 +216,16 @@ check "command 3 ran the map's command" ran
 # Another shell removes the record between the refusal and command 1.
 fresh; seed own "$OLD_HEAD"; seed host "$OLD_HEAD"
 start
-check "it says what to do when no record is found" said "If koto finds no record there, go on to step 2"
-C1=$(printed 1); C2=$(printed 2); C3=$(printed 3)
+check "it says which answer means no record" said "Exit 1 means there is none"
+check "it says a read that fails any other way is no reason to remove" said "Anything else: stop"
+C1=$(printed 1); CX=$(printed 2); C2=$(printed 3); C3=$(printed 4)
 rm -f "$T/store/own/$KEY" "$T/store/host/$KEY"
 KOTO_STUB_OWN=1 bash -c "$C1" >/dev/null 2>&1 && fail "no record: command 1 found one" || pass "no record: command 1 finds none"
+KOTO_STUB_OWN=1 bash -c "$CX"; r=$?
+[ "$r" -eq 1 ] && pass "no record: the exists command exits 1" || fail "no record: the exists command exited $r"
+KOTO_STUB_OWN=1 KOTO_STUB_FAIL=exists bash -c "$CX" >/dev/null 2>&1; r=$?
+[ "$r" -gt 1 ] && pass "a store that can't be read: the exists command exits neither 0 nor 1" \
+    || fail "a store that can't be read: the exists command exited $r"
 KOTO_STUB_OWN=1 bash -c "$C2" && pass "no record: command 2 still succeeds" || fail "no record: command 2 failed"
 bash -c "$C3" >"$T/out" 2>"$T/err"; RC=$?
 check "no record: command 3 starts the suite" rc_is 0
@@ -228,7 +236,7 @@ fresh; seed host "$OLD_HEAD"
 TMPDIR="$T/home" start --base-ref main
 check "it says to repeat with the same environment settings" said "with the same environment settings as before"
 check "it prints no value of them" not grep -qF "$T/home" "$T/err"
-case "$(printed 3)" in *" --base-ref main") pass "the base ref is repeated" ;; *) fail "the base ref is lost: [$(printed 3)]" ;; esac
+case "$(printed 4)" in *" --base-ref main") pass "the base ref is repeated" ;; *) fail "the base ref is lost: [$(printed 4)]" ;; esac
 
 echo "--- koto's other refusals"
 fresh; seed host "$OLD_HEAD"
@@ -242,7 +250,7 @@ check "owed: --start exits 2" rc_is 2
 KOTO_STUB_REFUSAL=other start
 check "no named error: --start exits 2" rc_is 2
 check "no named error: koto's own words are passed on" said "the disk is on fire"
-check "no named error: the commands are printed too" test "$(printed_count)" = 3
+check "no named error: the commands are printed too" test "$(printed_count)" = 4
 
 echo "--- the current head's key"
 fresh; seed own "$HEAD_NOW"; seed host "$HEAD_NOW"
@@ -262,6 +270,15 @@ check "another store: it names this head" said "$HEAD_NOW"
 check "another store: it says what a record there would mean" said "the run can stall at the record"
 [ "$(printed 1)" = "koto context get $S hosted_of_record" ] && pass "another store: it prints the check to make" \
     || fail "another store: the printed check is [$(printed 1)]"
+# The run's own store may hold an earlier head's record just as well.
+fresh; seed own "$OLD_HEAD"
+start
+check "an earlier head's key only in the run's own store: --start exits 0" rc_is 0
+check "it says when to remove what the check finds" said "If its \"head\" is any other commit"
+GOT=$(KOTO_STUB_OWN=1 bash -c "$(printed 1)" | jq -r .head)
+[ "$GOT" = "$OLD_HEAD" ] && pass "the printed check shows that key" || fail "the printed check showed head [$GOT]"
+KOTO_STUB_OWN=1 bash -c "$(printed 2)" && [ ! -e "$T/store/own/$KEY" ] && pass "the second command removes it" \
+    || fail "the second command [$(printed 2)] left it"
 fresh
 KOTO_STUB_STATUS=fail start
 check "koto can't say which store: --start exits 0" rc_is 0
@@ -279,6 +296,7 @@ for verb in exists get; do
     check "$verb fails: no suite started" none_started
     check "$verb fails: the error is named" said "exited 3 (cloud_bucket_unset)"
     check "$verb fails: it says what isn't known" said "it isn't known whether"
+    check "$verb fails: it says the run's own settings may be needed" said "with the run's own session store settings"
     check "$verb fails: nothing is removed" not grep -q '^context remove' "$T/store/calls"
     bash -c "$(printed 1)" >/dev/null 2>&1; r=$?
     [ "$r" -eq 0 ] && pass "$verb fails: once koto answers, command 1 succeeds" || fail "$verb fails: command 1 [$(printed 1)] exited $r"
