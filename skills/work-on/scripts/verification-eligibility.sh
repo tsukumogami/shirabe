@@ -254,7 +254,7 @@ def kind:
     else "unknown" end;
 '
 
-# unit_stood <id> <log>: how a coverage unit stood when the local runner was stopped,
+# unit_stood <id> <log> [ended]: how a coverage unit stood when the local runner was stopped,
 # from the runner's log: failed, cut_off, unread (cut off, with no word from the runner
 # on its output), passed or not_started. The runner prints
 # `local-ci: running <unit>` as it starts a unit, the unit's result line as it
@@ -263,9 +263,12 @@ def kind:
 # of a unit it quotes, between `--- <unit>: ...` lines, is passed over, so
 # nothing a unit prints reads as a result; its last line is looked for at the
 # end of a line, since output with no final newline runs into it. A
-# per-platform unit with a leg that was not run hasn't passed.
+# per-platform unit with a leg that was not run hasn't passed. With `ended` the
+# caller didn't see the runner stop, so not_started has to be shown: it is
+# `unknown` instead when the log ends inside a quote, which may hide the unit's
+# lines, or has the runner's record and no result line for the unit.
 unit_stood() {
-    LC_ALL=C awk -v id="$1" '
+    LC_ALL=C awk -v id="$1" -v ended="${3-}" '
         function ours(s) { if (s == id) return 1; sub(/@[^@]*$/, "", s); return s == id }
         quoted != "" {
             if (length($0) >= length(quoted) && substr($0, length($0) - length(quoted) + 1) == quoted) quoted = ""
@@ -285,15 +288,17 @@ unit_stood() {
             next
         }
         /^local-ci: stopped while running .*: its output shows no failure so far$/ { told = 1; next }
+        /^local-ci: record / { finished = 1; next }
         $1 == "unit" && ours($2) {
-            running = 0
+            running = 0; answered = 1
             if ($4 == "failed") failed = 1
             if ($4 == "passed") passed = 1
             if ($4 == "not-run") missed = 1
         }
         END {
             print failed ? "failed" : running ? (told ? "cut_off" : "unread") \
-                : passed && !missed ? "passed" : "not_started"
+                : passed && !missed ? "passed" \
+                : ended != "" && (quoted != "" || (finished && !answered)) ? "unknown" : "not_started"
         }' "$2"
 }
 
@@ -385,13 +390,13 @@ verification_held_skips() {
             end' "$f/units.json")
         # Stopped before the runner had answered: its log says how far it got.
         # It names a unit before it starts it, so one the log doesn't name as
-        # started never ran. One that ends with the runner's record is of a
-        # runner that had finished, whose answers were never noted: open.
+        # started never ran. A killed supervisor doesn't stop the runner, so
+        # the log can also be of one that finished.
         if [ "$at_pair" = running ] && [ -f "$f/local-ci.log" ] && [ -r "$f/local-ci.log" ] \
-            && ! drift_found "$f/local-ci.log" && ! grep -q '^local-ci: record ' "$f/local-ci.log"; then
+            && ! drift_found "$f/local-ci.log"; then
             at_pair=clear
             while IFS= read -r n; do
-                case "$(unit_stood "$n" "$f/local-ci.log")" in
+                case "$(unit_stood "$n" "$f/local-ci.log" ended)" in
                     passed|not_started) ;;
                     *) at_pair=open ;;
                 esac

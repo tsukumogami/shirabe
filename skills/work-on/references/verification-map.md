@@ -888,9 +888,10 @@ how each check the local runner answered for ended. When a later attempt skips a
 attempt with no result needs a note that shows the check was skipped or passed there, or that
 nothing had run yet. When the attempt was stopped while the local runner was still running,
 the runner's log beside the note decides: it has to show the check passed, not run or never
-started, with no drift finding and no sign that the runner had finished. Anything else, a missing note or log included, is a history that
-can't be read, and the verdict holds at exit 2. A restart that skips nothing, or only what the
-stopped attempt also skipped or never started, isn't held.
+started, with no drift finding. A runner that went on to its end needs a line for the check.
+Anything else, a missing note or log included, is a history that can't be read, and the verdict
+holds at exit 2. A restart that skips nothing, or only what the stopped attempt also skipped or
+never started, isn't held.
 
 One limit: the comparison sees only what is in the head's verification directory. Deleting an
 attempt's whole folder, when it has no line in the ledger, removes the only sign of it. The

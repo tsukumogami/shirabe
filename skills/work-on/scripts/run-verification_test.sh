@@ -3223,8 +3223,8 @@ echo "local-ci: a stand-in report"
 if [ -n "${LCI_STUB_SAYS-}" ] && [ ! -e "$LCI_STUB_HOLD.go" ]; then
     printf '%s\n' "$LCI_STUB_SAYS"
     echo $$ > "$LCI_STUB_HOLD"
-    sleep 30 &
-    wait
+    # A loop, so that it ends soon after the file appears.
+    while [ ! -e "$LCI_STUB_HOLD.go" ]; do sleep 0.1; done
 fi
 if [ -n "${LCI_STUB_UNITS-}" ]; then
     rec="$LCI_STUB_DIR/record-$$.json"
@@ -3754,7 +3754,8 @@ SIG_ONLY_OFF='[{"id":"sig","outcome":"not-run","reason":"jq: pinned 1.7, found 1
 
 # stop_slow <session> <signal> <exit> <units json>: a new head, whose first
 # attempt has the runner's answer for sig and is stopped by <signal> while slow
-# runs. Leaves slow free to finish.
+# runs. Leaves slow free to finish. With STOP_RUNNER_ENDS only the supervisor
+# is stopped, and the command it was running goes on to its own end.
 stop_slow() {
     local n=0 sup pid
     change top.txt
@@ -3771,8 +3772,10 @@ stop_slow() {
     kill "-$2" "$sup"
     n=0
     while kill -0 "$sup" 2>/dev/null && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
-    kill -KILL -- "-$pid" 2>/dev/null
+    [ "${STOP_RUNNER_ENDS-}" ] || kill -KILL -- "-$pid" 2>/dev/null
     : > "$SLOW_PID.go"
+    n=0
+    while kill -0 "$pid" 2>/dev/null && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
 }
 
 # next_skips <session>: the next attempt at the head, which skips sig.
@@ -3904,6 +3907,21 @@ mid_case s-mid-quote "the check failed, its output quoted" 2 "$MID_FAILED
 unit sig                              linux        passed          2s
 --- sig: end of output
 $MID_OTHER"
+mid_case s-mid-open "the check failed behind an unclosed quote" 2 "--- cov: the last 40 lines of its output
+$MID_FAILED"
+# A killed supervisor doesn't stop the runner, which goes on to its record.
+STOP_RUNNER_ENDS=1
+mid_case s-end-off "the runner ending by itself, the check not covered" 0 "$MID_OFF
+$MID_OTHER"
+grep -q '^local-ci: record ' "$(head_dir s-end-off)/attempts/1/local-ci.log" \
+    && pass "stopped mid-runner: the runner went on to its record" \
+    || fail "stopped mid-runner: the runner's log has no record line"
+mid_case s-end-pass "the runner ending by itself, the check passed" 0 "$MID_PASSED
+$MID_OTHER"
+mid_case s-end-fail "the runner ending by itself, the check failed" 2 "$MID_FAILED
+$MID_OTHER"
+mid_case s-end-none "the runner ending by itself, no line for the check" 2 "$MID_OTHER"
+STOP_RUNNER_ENDS=""
 stop_mid s-mid-term TERM "$MID_OFF
 $MID_OTHER"
 verdict s-mid-term
