@@ -19,6 +19,9 @@
 # A command, passage or name that isn't where it was read from is a failure,
 # never a skip. The case ends with `exit "$FAILED"`.
 #
+# scripts/cases/charter-handoff.sh is older than this file and has its own
+# copies of section, spans, only and run: a fix to one here may be due there.
+#
 # bash 3.2 floor.
 
 FAILED=0

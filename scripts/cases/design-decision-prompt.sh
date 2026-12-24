@@ -16,7 +16,10 @@
 #            /decision's Session and Keys table says a parent gives; the
 #            prompt's closing sentences and the places where /design looks for
 #            the report use the same two names; and the complexity is one of
-#            the two /decision tells apart.
+#            the two /decision tells apart. The table names its three fields
+#            in that order, and the case takes their names from it.
+#   mode     the flag the prompt has the agent run in is the one /decision's
+#            Input Detection checks for.
 #   keys     with a real koto, /decision's first key under key_dir and its
 #            report are written into the session the prompt names, and
 #            /design's own `koto context get` returns the report.
@@ -95,26 +98,36 @@ unread=$(grep -vxF -e "$all" <<<"$passed")
 
 # ------------------------------------------------------------------ the values
 
-for field in session key_dir report_key; do
-    # The table's cell for a run by a parent: `decision_context.<field>` (`<value>`).
-    only "what a parent gives as $field" "$READER" \
-        "$(section "$READER" '^## Session and Keys$' '^## ' | sed -n "s/.*\`decision_context\.$field\` (\`\([^\`]*\)\`).*/\1/p")"
-    [ "$(given "$field")" = "$ONLY" ] && ok "$field is $ONLY on both sides" \
-        || bad "$DISPATCH gives $field [$(given "$field")], and /decision expects [$ONLY] ($READER)"
-done
+# The table's rows, as `<name> <field> <value>`: the name /decision's own files
+# use for it, and `decision_context.<field>` (`<value>`) from a run by a parent.
+TABLE=$(section "$READER" '^## Session and Keys$' '^## ' \
+    | sed -n 's/^| `\(<[^`]*>\)` |.*`decision_context\.\([a-z_]*\)` (`\([^`]*\)`).*/\1 \2 \3/p')
+[ "$(grep -c . <<<"$TABLE")" -eq 3 ] \
+    || die "$READER no longer gives the session, the key directory and the report key a parent passes: [$(flat <<<"$TABLE")]"
+while read -r _ field value; do
+    [ "$(given "$field")" = "$value" ] && ok "$field is $value on both sides" \
+        || bad "$DISPATCH gives $field [$(given "$field")], and /decision expects [$value] ($READER)"
+done <<<"$TABLE"
+{ read -r SESSION_NAME field _; SESSION=$(given "$field")
+  read -r DIR_NAME field _; KEY_DIR=$(given "$field")
+  read -r _ field _; REPORT_KEY=$(given "$field"); } <<<"$TABLE"
 
-closing=$(sed -n '/Run in --auto mode/,/^ *$/p' <<<"$PROMPT" | flat)
-[ -n "$closing" ] || die "$DISPATCH no longer tells the agent to run in --auto mode"
-for name in "session $(given session)," "as key $(given report_key) "; do
+only "the mode it has the agent run in" "$DISPATCH" "$(sed -n 's/^ *Run in \(--[a-z-]*\) mode.*/\1/p' <<<"$PROMPT")"
+MODE=$ONLY
+closing=$(sed -n "/Run in $MODE mode/,/^ *\$/p" <<<"$PROMPT" | flat)
+for name in "session $SESSION," "as key $REPORT_KEY "; do
     grep -qF -- "$name" <<<"$closing" && ok "the prompt's closing sentences say \"$name\"" \
         || bad "$DISPATCH: the prompt's closing sentences don't say \"$name\", the name its context gives"
 done
-section "$READER" '^## Input Detection$' '^## ' | grep -qE '^Check for `--auto` flag' \
-    || bad "/decision no longer reads --auto, which $DISPATCH has the agent run in ($READER)"
+only "the mode flag it checks for" "$READER" \
+    "$(section "$READER" '^## Input Detection$' '^## ' | sed -n 's/^Check for `\(--[a-z-]*\)` flag.*/\1/p')"
+[ "$MODE" = "$ONLY" ] && ok "the agent runs in $MODE, which /decision checks for" \
+    || bad "$DISPATCH has the agent run in $MODE, and /decision checks for $ONLY ($READER)"
 
-# The names the prompt's angle brackets offer, against the two words /decision
-# opens its Complexity line with: "standard (fast path) or critical (full path)".
-offered=$(given complexity | tr -d '<>' | tr '|' '\n' | sort)
+# The one field whose value is a choice, <a|b>: the names it offers, against
+# the two words /decision opens its Complexity line with: "standard (fast path)
+# or critical (full path)".
+offered=$(sed -n 's/^[a-z_]*: *"\(<[^>]*|[^>]*>\)"$/\1/p' <<<"$GIVEN" | tr -d '<>' | tr '|' '\n' | sort)
 told=$(section "$CONTEXT" '^### 0\.2 ' '^### ' | sed -n 's/^- \*\*Complexity\*\*: *//p' | sed 's/([^)]*)//g; s/ or /|/' | tr -d ' ' | tr '|' '\n' | sort)
 [ -n "$told" ] && [ "$offered" = "$told" ] && ok "the complexity is one of: $(flat <<<"$told")" \
     || bad "$DISPATCH offers the complexity [$(flat <<<"$offered")], and /decision tells apart [$(flat <<<"$told")] ($CONTEXT)"
@@ -123,12 +136,12 @@ told=$(section "$CONTEXT" '^### 0\.2 ' '^### ' | sed -n 's/^- \*\*Complexity\*\*
 
 only "the report key it records" "$DISPATCH" \
     "$(section "$DISPATCH" '^### 2\.4 Collect Results$' '^### ' | spans | grep -E '^work/')"
-[ "$ONLY" = "$(given report_key)" ] && ok "/design records the report key it gave" \
-    || bad "$DISPATCH gives report_key [$(given report_key)] and records $ONLY"
+[ "$ONLY" = "$REPORT_KEY" ] && ok "/design records the report key it gave" \
+    || bad "$DISPATCH gives the report key [$REPORT_KEY] and records $ONLY"
 only "the check of an undecided report" "$DISPATCH" \
     "$(section "$DISPATCH" '^### 2\.6 ' '^### ' | spans | grep '/check-undecided\.sh" ')"
-[ "${ONLY#*\" }" = "$(given session) $(given report_key)" ] && ok "/design checks the report at the names it gave" \
-    || bad "$DISPATCH gives [$(given session)] and [$(given report_key)], and checks the report at [${ONLY#*\" }]"
+[ "${ONLY#*\" }" = "$SESSION $REPORT_KEY" ] && ok "/design checks the report at the names it gave" \
+    || bad "$DISPATCH gives [$SESSION] and [$REPORT_KEY], and checks the report at [${ONLY#*\" }]"
 
 only "the command that reads a decision's report" "$COLLECT" \
     "$(spans < "$ROOT/$COLLECT" | grep -E '^koto context get [^ ]+ [^ ]+report\.md$')"
@@ -142,13 +155,13 @@ run '"${CLAUDE_PLUGIN_ROOT}/scripts/skill-session.sh" open design <topic>'
 [ "$RC" -eq 0 ] || die "design-$TOPIC did not open: $(why)"
 # numbered <text>: with decision 1 and the topic filled in.
 numbered() { sed -e 's/<N>/1/g' -e "s/<topic>/$TOPIC/g" <<<"$1"; }
-session=$(numbered "$(given session)")
-first=${FIRST_KEY//<session>/$session}
-first=${first//<key_dir>/$(numbered "$(given key_dir)")}
+session=$(numbered "$SESSION")
+first=${FIRST_KEY//"$SESSION_NAME"/$session}
+first=${first//"$DIR_NAME"/$(numbered "$KEY_DIR")}
 run "$first" <<<"the case's context"
 [ "$RC" -eq 0 ] && ok "/decision's [$FIRST_KEY] writes under the key_dir it is given" \
     || bad "/decision's [$FIRST_KEY] fails with the names $DISPATCH gives: $(why)"
-run "koto context add $session $(numbered "$(given report_key)")" <<<"the case's report"
+run "koto context add $session $(numbered "$REPORT_KEY")" <<<"the case's report"
 [ "$RC" -eq 0 ] || bad "a report can't be written at the key $DISPATCH gives: $(why)"
 run "$(numbered "$REPORT_READ")" </dev/null
 [ "$RC" -eq 0 ] && [ "$OUT" = "the case's report" ] && ok "/design's [$REPORT_READ] ($COLLECT) returns the report" \

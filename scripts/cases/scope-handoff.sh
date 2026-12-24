@@ -21,10 +21,13 @@
 #                              child takes as a document
 #                 plan         also the flags both places forward, against the
 #                              ones /plan reads
+#                 all four     what the template's own hop says it passes
 #
-# The template tells the /prd and /design hops to pass "the nearest produced
-# upstream artifact's path" and names no path, so for those two there is only
-# the Phase 2 table to compare.
+# The template names no path: its hops say in words that they pass the topic
+# slug, or the upstream artifact's path. So that one check looks for those
+# words in the hop's "Invoke" sentence (check_hop_argument). Rewording them
+# there fails the case even if the meaning stays; the failure says which words
+# it looked for and where.
 #
 # scripts/lib/script-cases.py runs it from the repository root in a closed
 # environment. It calls no model. A missing tool is a failure, never a skip.
@@ -86,6 +89,22 @@ parse_brief() {
     fi
 }
 
+# check_hop_argument <words>: the words by which the child's hop in the template
+# says what it passes. Only its first sentence counts.
+check_hop_argument() {
+    local invoke
+    invoke=$(awk -v start="Invoke \`/$CHILD\` inline" '
+        index($0, start) == 1 { on = 1 }
+        on && /^$/ { exit }
+        on { print }' <<<"$HOP" | flat)
+    [ -n "$invoke" ] || die "$TEMPLATE: hop_$CHILD has no paragraph that starts \"Invoke \`/$CHILD\` inline\""
+    invoke=${invoke%%. *}
+    case "$invoke" in
+        *"$1"*) ok "$TEMPLATE: hop_$CHILD passes \"$1\"" ;;
+        *) bad "$TEMPLATE: hop_$CHILD no longer says it passes \"$1\" to /$CHILD; it says [$invoke]. If only the wording changed, change the words in scripts/cases/scope-handoff.sh" ;;
+    esac
+}
+
 check_brief_arguments() {
     local setup=skills/brief/references/phases/phase-0-setup.md lines line
     only "the flag it reads the ROADMAP from" "$setup" \
@@ -107,6 +126,7 @@ check_brief_arguments() {
     parse_brief "$PHASE2" "/brief <topic-slug> $ONLY"
     only "the flag that carries the ROADMAP to /brief" "$TEMPLATE" "$(spans <<<"$HOP" | grep -E '^--[a-z-]+ <')"
     parse_brief "$TEMPLATE" "/brief <topic-slug> $ONLY"
+    check_hop_argument "with the topic slug"
 }
 
 # row: the Argument cell of the child's row in Phase 2's table.
@@ -152,8 +172,12 @@ check_path() {
     ok "/$CHILD takes $given as a document ($match), topic $ARGUMENT_TOPIC"
 }
 
-check_prd_arguments() { check_path; }
-check_design_arguments() { check_path; }
+check_upstream() {
+    check_path
+    check_hop_argument "upstream artifact's path"
+}
+check_prd_arguments() { check_upstream; }
+check_design_arguments() { check_upstream; }
 
 # flags: the flags among the spans on stdin, each value written as V, so
 # `--upstream <roadmap-path>` and `--upstream <path>` are the same flag taken
@@ -170,7 +194,7 @@ same() {
 
 check_plan_arguments() {
     local reads values cell forward pairs pair
-    check_path
+    check_upstream
     # What /plan reads: the flags it documents for a mode, for the ROADMAP and
     # for a parent's intent and coordination.
     reads=$({

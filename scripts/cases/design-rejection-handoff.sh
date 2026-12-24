@@ -16,13 +16,14 @@
 #
 # Each is read by its place in the file, not by its wording, so a reworded
 # subject is compared rather than missed. A side with no subject there, or
-# more than one, fails the case.
+# more than one, fails the case, and every failure names the hand-off.
 #
 # Exit codes: 0 the subjects match, 1 they don't or one can't be read, 2 usage.
 
 set -uo pipefail
 [ "$#" -eq 0 ] || { echo "usage: design-rejection-handoff.sh"; exit 2; }
 cd "$(dirname "$0")/../.." || exit 1
+FAIL="FAIL hand-off /design -> /scope"
 
 WRITER=skills/design/references/phases/phase-6-final-review.md
 READER=skills/scope/references/phases/phase-2-chain-orchestration.md
@@ -51,11 +52,11 @@ rc=0
 # one <what> <file> <text>: the text is exactly one non-empty line.
 one() {
     if [ -z "$3" ]; then
-        echo "FAIL: found no subject $1 in $2"
+        echo "$FAIL: found no subject $1 in $2"
         rc=1
     elif [ "$(printf '%s\n' "$3" | wc -l)" -ne 1 ]; then
-        echo "FAIL: found more than one subject $1 in $2:"
-        printf '%s\n' "$3"
+        echo "$FAIL: found more than one subject $1 in $2:"
+        printf '%s\n' "$3" | sed 's/^/  /'
         rc=1
     fi
 }
@@ -64,7 +65,7 @@ one "/scope reads for /design" "$READER" "$read_by"
 [ "$rc" -eq 0 ] || exit 1
 
 if [ "$written" != "$read_by" ]; then
-    echo "FAIL: /scope would miss a rejection by /design: the discard commit's subject differs"
+    echo "$FAIL: /scope would miss a rejection by /design: the discard commit's subject differs"
     echo "  /design writes: $written   ($WRITER)"
     echo "  /scope reads:   $read_by   ($READER)"
     exit 1
