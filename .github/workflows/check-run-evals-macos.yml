@@ -47,10 +47,12 @@ jobs:
         with:
           fetch-depth: 0
 
-      # The shirabe build (rust, cargo-cache, shirabe) is for
-      # run-evals-handoff_test.sh too: its last case leaves cargo off PATH, so
-      # script-cases.py refuses to run unless target/release/shirabe exists.
-      # run-evals_test.sh uses stand-ins for both. Both suites need koto.
+      # Both suites need koto and the shirabe build (rust, cargo-cache,
+      # shirabe): they run real skills' script cases, and script-cases.py
+      # refuses to run them without a shirabe built from this tree.
+      # run-evals_test.sh does so for /deliver; the last case of
+      # run-evals-handoff_test.sh does so for /work-on, with cargo off PATH,
+      # so nothing can build it at that point.
       - name: Set up the suites' tools
         uses: ./.github/actions/setup-suites
         with:
