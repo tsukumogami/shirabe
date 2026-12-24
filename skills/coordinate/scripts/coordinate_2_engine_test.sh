@@ -18,6 +18,9 @@
 #      comment): a row still linking the pull request waits, the row written
 #      back with the cell empty confirms, and the run goes on to pick with
 #      the row in the record.
+#      The held tick itself prints what record expects and why it isn't met,
+#      as the context key keeps them (shirabe#3098); case 11 checks the same
+#      of a hold at verified_confirm.
 #  18. send_execution for a scoping-ahead holding: dispatch-worker.sh, run as
 #      the agent runs it at dispatch, renders the execution brief, opens an
 #      /execute leg in koto's request store and rewrites the holding to
@@ -55,6 +58,23 @@ set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/testdata/coordinate-engine-lib.sh"
 
+# hold_says <label> <state> <gate> <tick JSON>: the tick that holds prints, in
+# <gate>'s own output, the expectation and the reason coord/record_confirm.json
+# keeps, and the finding's message is the reason, as far as koto's 500
+# characters go. The key must hold both, so an empty one can't match.
+hold_says() {
+    local out k word v
+    out=$(jq -r --arg g "$3" '.blocking_conditions[]? | select(.name == $g) | .failure.captured.stderr // empty' <<<"$4")
+    for k in "expectation:expects" "reason:not met"; do
+        word=${k#*:} k=${k%%:*}
+        v=$(cd "$WD" && koto context get "$S" coord/record_confirm.json 2>/dev/null | jq -r --arg k "$k" '.[$k] // empty')
+        if [ -n "$v" ] && grep -qxF -- "$2 $word: $v" <<<"$out"; then ok "$1 prints the $k the context key keeps"
+        else bad "$1 prints the $k the context key keeps" "want [$2 $word: $v], got [$out]"; fi
+    done
+    eq "$1 gives the reason as the finding's message" "$(printf '%s' "$2 not met: $v" | cut -c1-60)" \
+        "$(jq -r --arg g "$3" '.blocking_conditions[]? | select(.name == $g) | .failure.findings[0].message[0:60]' <<<"$4")"
+}
+
 # ---- 10. two silent quiet checks ---------------------------------------------
 echo "== 10. two silent checks reach failure =="
 if to_pick quiet "$(record_json roadmap quiet | jq -c --argjson h "$(unit_row feat-1)" '.holdings = [$h]')" \
@@ -86,7 +106,9 @@ if land_run landing; then
     case "$(bash "$PS/coord-log.sh" capture --session "$S" --name VERIFIED)" in
         "verified 12 $H "*) ok "11: VERIFIED is the sealed verified head" ;; *) bad "11: VERIFIED is the sealed verified head" ;;
     esac
-    eq "11: another tick still holds at verified_confirm" verified_confirm "$(at)"
+    TICK=$(tick)
+    eq "11: another tick still holds at verified_confirm" verified_confirm "$(jq -r '.state // empty' <<<"$TICK")"
+    hold_says "11: the held tick" verified_confirm verified_confirm_verdict "$TICK"
     eq "11: land is not entered before the head is recorded" 0 "$(entered land)"
     record_verified
     eq "11: state-holding.sh (agent-run) records the verified head" 0 $?
@@ -281,7 +303,9 @@ if snap_load verified-confirm; then
             "merged 12 $H "*) ok "17: MERGE_CONFIRM reads merged" ;; *) bad "17: MERGE_CONFIRM reads merged" ;;
         esac
         rm -rf "$GH_BOARD_DIR" && mkdir -p "$GH_BOARD_DIR"
-        eq "17: record holds while the row still links the pull request" record "$(at)"
+        TICK=$(tick)
+        eq "17: record holds while the row still links the pull request" record "$(jq -r '.state // empty' <<<"$TICK")"
+        hold_says "17: the held tick" record record_verdict "$TICK"
         case "$(cd "$WD" && koto context get "$S" coord/record_confirm.json 2>/dev/null | jq -r .expectation)" in
             *"kept, with its Pull request cell cleared of #12"*) ok "17: the expectation says to clear the cell and keep the row" ;;
             *) bad "17: the expectation says to clear the cell and keep the row" "$(cd "$WD" && koto context get "$S" coord/record_confirm.json 2>&1)" ;;

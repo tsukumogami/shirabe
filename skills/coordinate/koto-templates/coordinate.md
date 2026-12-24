@@ -4630,9 +4630,9 @@ report both versions to the human and ask once, as at `record_conflict`.
 `state-holding.sh` does the read and the compare for you.
 
 If this state stays blocked, the record doesn't yet show what this state expects.
-What that is depends on the state you came from: `koto context get <session>
-coord/record_confirm.json` names it (`expectation`) and why it isn't met yet
-(`reason`). Usually the rewrite hasn't reached GitHub: write it and tick again.
+What that is depends on the state you came from: the tick prints it in the
+`record_verdict` gate's output (`record expects:`), and why it isn't met yet
+(`record not met:`). Usually the rewrite hasn't reached GitHub: write it and tick again.
 A `koto next --to` anywhere in this run sends it to the human, unless the run
 recorded a decision entry naming the target state before the move.
 
