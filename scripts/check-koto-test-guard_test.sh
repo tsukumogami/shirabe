@@ -356,7 +356,7 @@ for pair in RUSTUP_HOME:.rustup CARGO_HOME:.cargo; do
     mkdir "$CR"
     rust "$v unset, no $d in the caller's home: left unset" ""
     mkdir "$CR/$d"
-    rust "$v unset, $d in the caller's home: a suite sees the Rust toolchain that's already installed, and nothing else there" \
+    rust "$v unset, $d in the caller's home: a suite sees the caller's $d, and nothing else there" \
         "${NL}child $v=$CR/$d${NL}names the caller: $v"
     rust "$v set by the caller: kept, with $d there" "${NL}child $v=$T/elsewhere" "$v=$T/elsewhere"
     # rustup and cargo read an empty value as unset and look under HOME, the

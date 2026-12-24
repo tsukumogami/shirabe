@@ -39,7 +39,8 @@
 #     under the caller's HOME. A value the caller set is left as it is. So is
 #     an empty one, which rustup and cargo read as unset: they then look in
 #     the new HOME, so a caller can still hide either directory by setting
-#     its variable empty.
+#     its variable empty. scripts/local-ci/env.sh has the same rule but reads
+#     empty as unset, so in a local-ci run an empty value hides nothing.
 #     The guard points a suite at nothing else in the caller's home. A cargo
 #     the suite runs reads the caller's cargo config and credentials there
 #     and writes its crate cache there, and `cargo install` would write to
