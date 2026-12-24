@@ -910,11 +910,12 @@ core_carry() {
     # parent's word. The writes below read v.n even where the check read c.n.
     # The record's reader takes a key's first value, so the first is what is
     # looked at and kept; a key holding no such row keeps the source's bytes.
+    # A malformed row isn't judged here: it is carried as it was.
     n=$(sed -n 's/^[vc]\.\([0-9]*\) record\/standing$/\1/p' "$d/checked") || { rm -rf "$d"; lib_die2 "cannot find record/standing among the values read"; }
     if [ -n "$n" ]; then
-        jq -se '.[0] | any(.[]; .kind == "parent-word")' "$d/v.$n" > /dev/null 2> "$d/k.err"
+        jq -se '.[0] | any(arrays[]; type == "object" and .kind == "parent-word")' "$d/v.$n" > /dev/null 2> "$d/k.err"
         case $? in
-            0) jq -sc '.[0] | map(select(.kind != "parent-word"))' "$d/v.$n" > "$d/v.$n.kept" 2> "$d/k.err" && mv "$d/v.$n.kept" "$d/v.$n" \
+            0) jq -sc '.[0] | map(select((type == "object" and .kind == "parent-word") | not))' "$d/v.$n" > "$d/v.$n.kept" 2> "$d/k.err" && mv "$d/v.$n.kept" "$d/v.$n" \
                    || { b=$(lib_scrub < "$d/k.err"); rm -rf "$d"; lib_die2 "cannot leave the parent-word rows out of record/standing: $b"; } ;;
             1) ;;
             *) b=$(lib_scrub < "$d/k.err"); rm -rf "$d"; lib_die2 "cannot look for parent-word rows in record/standing: $b" ;;

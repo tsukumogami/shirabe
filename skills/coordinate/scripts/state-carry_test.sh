@@ -208,6 +208,26 @@ rm -rf "$KOTO_STORE/context/$DST"
 carry "$SRC" "$DST" > /dev/null 2>"$T/err"
 eq "rows before a second value: the new record reads back without the parent's words" "0 s8 10" \
     "$? $(ids_read) $(jq -r .standing_used "$KOTO_STORE/context/$DST/record/meta")"
+# The checks turn down a null, but only as a key's last value. As the first it
+# reads as no rows, and the carry takes the key as it is.
+rm -rf "$KOTO_STORE/context/$DST"
+printf 'null\n[]\n' > "$KOTO_STORE/context/$SRC/record/standing"
+carry "$SRC" "$DST" > /dev/null 2>"$T/err"
+eq "a null before a second value is carried as it is" "0 null []" \
+    "$? $(tr '\n' ' ' < "$KOTO_STORE/context/$DST/record/standing" 2>/dev/null | sed 's/ $//')"
+# The source's read refuses a row that isn't an object, so one gets as far as
+# the look for these rows only when the key changes after that read. It is
+# carried as it was, and the parent's words beside it are still left behind.
+rm -rf "$KOTO_STORE/context/$DST"
+jq -nc "$WORDS" > "$KOTO_STORE/context/$SRC/record/standing"
+jq -c '["junk"] + .' "$KOTO_STORE/context/$SRC/record/standing" > "$T/junk.json"
+( PROG=carry; SCOPE=roadmap; NAME=plugin-system
+  . "$HERE/state-common.sh"; . "$HERE/state-read.sh"; . "$HERE/state-write-core.sh"; RS_RETRY_PAUSE=0
+  eval "first_$(declare -f rs_session_read)"
+  rs_session_read() { local rc; first_rs_session_read "$@"; rc=$?; cp "$T/junk.json" "$KOTO_STORE/context/$SRC/record/standing"; return $rc; }
+  core_carry "$SRC" "$DST" ) > /dev/null 2>"$T/err"
+eq "a row that isn't an object is carried, the parent's words beside it left behind" '0 ["junk","s8"]' \
+    "$? $(jq -c 'map(if type == "object" then .standing else . end)' "$KOTO_STORE/context/$DST/record/standing" 2>/dev/null)"
 # No value that passed the checks makes the look for these rows fail, so a jq
 # that fails on that filter alone stands in for one.
 rm -rf "$KOTO_STORE/context/$DST"
