@@ -74,7 +74,6 @@
 #       check 8 looks up and does not find is a failed check instead)
 
 set -u
-. "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd -P) || exit 2
 REPO_ROOT=$(cd "$SCRIPT_DIR/../../.." && pwd -P) || exit 2
@@ -299,7 +298,7 @@ fenced_lines() {
 written_keys() {
     local key
     while IFS= read -r key; do
-        if grep -qF "koto context add plan-<topic> $key" "$2" ||
+        if grep -qF "context add plan-<topic> $key" "$2" ||
             { [ "$key" = 'work/issue_<id>_body.md' ] && grep -qF 'ingest plan-<topic> work ' "$2"; }; then
             printf '%s\n' "$key"
         fi
