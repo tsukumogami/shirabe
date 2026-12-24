@@ -170,6 +170,21 @@ else
     bad "worker_gone, a failed listing: reach rebrief" "$(cat "$T/tick.err" 2>/dev/null)"
 fi
 
+echo "== worker_gone, niwa still making an instance for it =="
+if to_rebrief; then
+    : > "$T/work/.niwa/workspace.toml"
+    MADE='[{"name":"ws+feat_1-0000aaaa","path":"/ws/ws+feat_1-0000aaaa","state":"being-made"}]'
+    ST=$(NIWA_LIST=$MADE at --with-data '{"sent":"worker_gone"}')
+    (cd "$WD" && NIWA_LIST=$MADE bash "$PS/rebrief-record.sh" --session "$S") > /dev/null 2> "$T/rb.err"
+    RB_RC=$?
+    rm -f "$T/work/.niwa/workspace.toml"
+    eq "worker_gone, an instance being made: rebrief-record.sh exits 2" 2 "$RB_RC"
+    grep -q "niwa is still making an instance for feat-1" "$T/rb.err" && ok "  ... saying so" \
+        || bad "  ... saying so" "$(cat "$T/rb.err")"
+else
+    bad "worker_gone, an instance being made: reach rebrief" "$(cat "$T/tick.err" 2>/dev/null)"
+fi
+
 echo
 echo "rebrief-record_engine: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

@@ -4563,7 +4563,9 @@ a request leg when the entry point accepts `--koto-leg`, writes the holding
 (dispatching) before it runs `niwa dispatch --name <topic> --detach`, and
 rewrites it dispatched, or dispatch-failed when the worker didn't start. It
 prints the worker's session name, which you use to message it and never
-record. It is safe to run again: a dispatched topic prints
+record. Ask your shell tool for the longest timeout it allows (600 seconds)
+when you run it: a launch can take most of that on a busy machine. It is safe
+to run again: a dispatched topic prints
 `already-dispatched`, and while you are still in this state for the topic,
 running it again settles a `dispatching` row it left from `niwa list` without
 a second launch. Once the run has moved on (the record refused the write and
@@ -4580,7 +4582,8 @@ dispatch-failed (submit `failed`; the unit is dispatched again under a new
 topic, but after the script's exit 11 never with a wider grant), 2 the record
 couldn't be read. The script's own exit codes are in its
 header; 5 means a live session already uses the topic or niwa is still making
-an instance for it, 8 the record refused the
+an instance for it (its message says which; for the second, wait and run the
+script again), 8 the record refused the
 write. A dispatch-failed row this state no longer acts on, such as one a
 takeover carried into this run, counts against the cap until it goes: retire
 it with `state-holding.sh --topic <topic> --retire`, which removes it only

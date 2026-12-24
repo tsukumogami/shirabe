@@ -508,7 +508,10 @@ strand|retire)
                     echo "$PROG: refused: niwa lists $TOPIC's session $(jq -r '.row | .session_name // .name // "" | strings' <<< "$WJ_A" | lib_scrub) at $(jq -r '.row.path // "" | strings' <<< "$WJ_A" | lib_scrub); a dispatch-failed holding is retired only when no worker exists for it" >&2
                     exit 65 ;;
                 gone) ;;
-                *) lib_die2 "niwa's listing can't be read ($(jq -r '.reason' <<< "$WJ_A" | lib_scrub)), so $TOPIC's worker can't be ruled out" ;;
+                *)
+                    [ "$(jq -r '.reason' <<< "$WJ_A")" != being-made ] ||
+                        lib_die2 "niwa is still making an instance for $TOPIC, so its worker can't be ruled out; run this again once it's done"
+                    lib_die2 "niwa's listing can't be read ($(jq -r '.reason' <<< "$WJ_A" | lib_scrub)), so $TOPIC's worker can't be ruled out" ;;
             esac
             JOBS_HOME=${DC_CLAUDE_HOME:-$HOME/.claude}
             OTHER_ROOTS=

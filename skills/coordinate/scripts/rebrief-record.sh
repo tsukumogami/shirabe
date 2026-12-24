@@ -102,7 +102,10 @@ case "$SENT" in
         case "$(jq -r '.liveness' <<< "$WJ_A")" in
             live) ;;
             gone) echo "$PROG: niwa lists no instance for $TOPIC; nothing recorded" >&2; seal rebrief-gone ;;
-            *) die2 "niwa's listing can't be read ($(jq -r '.reason' <<< "$WJ_A")), so $TOPIC's instance can't be ruled out; nothing recorded" ;;
+            *)
+                [ "$(jq -r '.reason' <<< "$WJ_A")" != being-made ] ||
+                    die2 "niwa is still making an instance for $TOPIC, so it can't be ruled out; nothing recorded; run this again once it's done"
+                die2 "niwa's listing can't be read ($(jq -r '.reason' <<< "$WJ_A")), so $TOPIC's instance can't be ruled out; nothing recorded" ;;
         esac
         if run_has told; then
             echo "$PROG: $TOPIC was already told the current address" >&2
