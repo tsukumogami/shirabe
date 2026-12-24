@@ -28,6 +28,8 @@
 # malformed output, values outside niwa's vocabularies, a hang) and
 # not-dispatched and record-unusable reading as with no grant; the sealed
 # token and its detail, with source=grant on the steps the grant decided.
+# Also the narrowing rows of a 300-entry record read inside the default bound
+# with no entry read, and a read past the bound named as one.
 #
 # Usage: bash skills/coordinate/scripts/posture-read_test.sh
 set -uo pipefail
@@ -639,6 +641,92 @@ printf '#!/bin/sh\n[ "$1 $2" = "context exists" ] && sleep 4\nexec "%s" "$@"\n' 
 chmod +x "$T/slow-koto"
 eq "  ... while a record lookup past POSTURE_RULES_SECONDS leaves those steps unread" \
     "unread merge:unread close:unread teardown:confirm release:unread" "$(KOTO_BIN="$T/slow-koto" POSTURE_RULES_SECONDS=1 read_s "$NF")"
+eq "  ... its why saying it ran out of time" "reading the run record's narrowing rows ran past its 1-second limit" \
+    "$(jq -r .steps.merge.why "$T/d.json")"
+
+echo "== the narrowing rows of a long record (shirabe#2987) =="
+# A record of 300 entries holding relayed rows (an approval and a pause) and
+# a rule citing a decision beside its narrowing row. Each stand-in koto
+# context call takes KOTO_CALL_DELAY. The call log, not the time taken, shows
+# that no entry and no decision was read: a listing reads several entries at
+# once, so it could fit inside the default bound.
+gate_fixture default
+answer "$(bound_doc "$ALL3" autonomous)"
+rrow() { # rrow <id> <kind> <on> <until>: a relayed row, its Source empty
+    jq -nc --arg i "$1" --arg k "$2" --arg o "$3" --arg u "$4" '{standing: $i, kind: $k, on: $o, until: $u,
+        what: "ship the docs first", owner: "the human", relayed_by: "the process owner", set: "2026-09-26T10:00Z", source: ""}'
+}
+DROW='{"standing":"s4","kind":"rule","on":"","until":"","what":"Merge only on a green board.","owner":"","relayed_by":"","set":"2026-09-26T10:00Z","source":"decision coordinate-roadmap-rules-20261001T100000Z 000000000007"}'
+long_run() { # long_run <session> <standing-json-array>
+    local i k
+    run_with "$1" "$2"
+    mkdir -p "$KOTO_STORE/context/$1/record/entries"
+    for ((i = 1; i <= 300; i++)); do
+        printf -v k '%06d' "$i"
+        printf '{"n":%d,"stamp":"2026-09-26T10:00Z","kind":"note","text":"entry %d"}\n' "$i" "$i" \
+            > "$KOTO_STORE/context/$1/record/entries/$k"
+    done
+}
+LONG=coordinate-plugin-system-20260926T092000Z
+long_run "$LONG" "[$(rrow s1 approval "" ""), $(rrow s2 pause "Feature 3" lifted), $(nrow s3 merge "Keep merges for the dispatcher."), $DROW]"
+: > "$KOTO_STORE/calls"
+got=$(KOTO_CALL_DELAY=0.1 read_s "$LONG")
+eq "a long record: its narrowing row holds the merge and the grant decides the rest" \
+    "a narrowing row, the grant, the grant" \
+    "$(jq -r '[.steps.merge, .steps.close, .steps.release] | map(if .source == "record" then "a narrowing row" elif .source == "grant" then "the grant" else .why end) | join(", ")' "$T/d.json")"
+eq "  ... and its rows are read inside the default bound" "readable merge:deny close:permit teardown:confirm release:permit" "$got"
+eq "  ... by no read of an entry" 0 "$(grep -c 'record/entries' "$KOTO_STORE/calls")"
+eq "  ... and none of a decision" 0 "$(grep -c '^decisions' "$KOTO_STORE/calls")"
+# Ended, the same row on the same record holds nothing.
+db_init # the write asks for the repository's visibility
+RS_SESSION=$LONG bash "$HERE/state-stored-set.sh" --scope roadmap --name plugin-system --repo "$REPO" --skip-session-checks --end s3 --by "the human" > /dev/null 2> "$T/end.err"
+eq "  ... and once the row is ended the grant decides the merge too" \
+    "0 readable merge:permit close:permit teardown:confirm release:permit" "$? $(read_s "$LONG")"
+LONGN=coordinate-plugin-system-20260926T092100Z
+long_run "$LONGN" "[$(rrow s1 approval "" "")]"
+eq "a long record with a relayed row and no narrowing row leaves the grant to decide" \
+    "readable merge:permit close:permit teardown:confirm release:permit" "$(KOTO_CALL_DELAY=0.1 read_s "$LONGN")"
+# A narrowing row whose Source isn't `pinned` (a relayed one's is empty) and
+# rows that don't parse are refused by the record, and a failed get isn't an
+# answer: the rows stay unread, never read as none.
+BADN=coordinate-plugin-system-20260926T092200Z
+UNREAD="unread merge:unread close:unread teardown:confirm release:unread the run record's narrowing rows couldn't be read"
+good_row() { # good_row <label>: the undamaged row, read first, holds its step
+    koto context add "$BADN" record/standing < "$T/standing.good"
+    eq "before $1, the good row holds the merge" \
+        "readable merge:deny close:permit teardown:confirm release:permit" "$(read_s "$BADN")"
+}
+bad_rows() { # bad_rows <label>: the good row, then $T/standing.bad in its place
+    good_row "$1"
+    koto context add "$BADN" record/standing < "$T/standing.bad"
+    eq "$1 leaves the steps unread" "$UNREAD" "$(read_s "$BADN") $(jq -r .steps.merge.why "$T/d.json")"
+}
+run_with "$BADN" "[$(nrow s1 merge "Keep merges for the dispatcher.")]"
+cp "$KOTO_STORE/context/$BADN/record/standing" "$T/standing.good"
+jq -c '.[0].source = "" | .[0].relayed_by = "the process owner"' "$T/standing.good" > "$T/standing.bad"
+bad_rows "a relayed narrowing row"
+jq -c '.[0].source = "decision coordinate-roadmap-rules-20261001T100000Z 000000000007"' "$T/standing.good" > "$T/standing.bad"
+bad_rows "a narrowing row citing a decision"
+printf '[{"standing":"s1","kind":"narr' > "$T/standing.bad"
+bad_rows "a record whose rows don't parse"
+good_row "a rows read koto fails"
+printf '#!/bin/sh\ncase "$*" in "context get "*record/standing*) exit 3 ;; esac\nexec "%s" "$@"\n' "$(command -v koto)" > "$T/no-rows"
+chmod +x "$T/no-rows"
+eq "a rows read koto fails leaves the steps unread" "$UNREAD" \
+    "$(KOTO_BIN="$T/no-rows" read_s "$BADN") $(jq -r .steps.merge.why "$T/d.json")"
+# The record lookup before the rows, failing outright rather than in time.
+printf '#!/bin/sh\n[ "$1 $2" = "session dir" ] && exit 3\nexec "%s" "$@"\n' "$(command -v koto)" > "$T/no-lookup"
+chmod +x "$T/no-lookup"
+eq "a record lookup that fails outright leaves the steps unread" "$UNREAD" \
+    "$(KOTO_BIN="$T/no-lookup" read_s "$BADN") $(jq -r .steps.merge.why "$T/d.json")"
+# A rows read past the bound holds the steps as a failed one does, and its
+# why says it ran out of time.
+printf '#!/bin/sh\ncase "$*" in *record/standing*) sleep 6 ;; esac\nexec "%s" "$@"\n' "$(command -v koto)" > "$T/slow-rows"
+chmod +x "$T/slow-rows"
+eq "a rows read past POSTURE_RULES_SECONDS leaves the steps unread" \
+    "unread merge:unread close:unread teardown:confirm release:unread" "$(KOTO_BIN="$T/slow-rows" POSTURE_RULES_SECONDS=2 read_s "$LONGN")"
+eq "  ... its why saying it ran out of time" "reading the run record's narrowing rows ran past its 2-second limit" \
+    "$(jq -r .steps.merge.why "$T/d.json")"
 
 echo "== the posture read fresh at each step =="
 gate_fixture default
@@ -1009,9 +1097,34 @@ echo "== one reader of niwa's authority =="
 # skills/coordinate/ (comments, tests and eval prompts aside), and nothing
 # opens niwa's own record file.
 SKILL_DIR=$(cd "$HERE/.." && pwd)
+# A coordinator's brief tells its reader to run the command: that one sentence
+# is text in render-brief.sh, so there, and in no other file, that exact
+# wording is taken out before the match. sed writes to a file because `grep -q`
+# leaves a pipe at its first match, which would fail sed, and the match, under
+# pipefail. A file sed can't read counts as a match.
+BRIEF_TEXT='`niwa authority check` gives the live answer'
+names_authority() { # <file>
+    local scanned=$1
+    if [ "${1##*/}" = render-brief.sh ]; then
+        scanned=$T/scanned
+        sed "s/$BRIEF_TEXT//" "$1" > "$scanned" || return 0
+    fi
+    grep -qE '^[^#]*authority (check|show|decide|grant)' "$scanned"
+}
 runners=$(cd "$SKILL_DIR" && find . -type f ! -name '*_test.sh' ! -path '*/testdata/*' ! -path './evals/*' ! -name '*.md' -print0 \
-    | xargs -0 grep -lE '^[^#]*authority (check|show|decide|grant)' | sed 's|.*/||' | sort | tr '\n' ' ')
+    | xargs -0 grep -lE '^[^#]*authority (check|show|decide|grant)' | while IFS= read -r f; do
+        if names_authority "$f"; then printf '%s\n' "${f##*/}"; fi
+    done | sort | tr '\n' ' ')
 eq "niwa authority is run only by posture-read.sh and state-stored-set.sh" "posture-read.sh state-stored-set.sh " "$runners"
+mkdir -p "$T/scan"
+cp "$HERE/render-brief.sh" "$T/scan/render-brief.sh"
+if names_authority "$T/scan/render-brief.sh"; then bad "  ... and a copy of render-brief.sh as it is doesn't match" "matched"; else ok "  ... and a copy of render-brief.sh as it is doesn't match"; fi
+echo 'niwa authority check --json' >> "$T/scan/render-brief.sh"
+if names_authority "$T/scan/render-brief.sh"; then ok "  ... while a call added to it is caught"; else bad "  ... while a call added to it is caught" "not matched"; fi
+sed "s/$BRIEF_TEXT/&; niwa authority check --json/" "$HERE/render-brief.sh" > "$T/scan/render-brief.sh"
+if names_authority "$T/scan/render-brief.sh"; then ok "  ... and one on the brief sentence's own line"; else bad "  ... and one on the brief sentence's own line" "not matched"; fi
+printf 'echo "%s"\n' "$BRIEF_TEXT" > "$T/scan/other.sh"
+if names_authority "$T/scan/other.sh"; then ok "  ... and the brief's sentence in any other script"; else bad "  ... and the brief's sentence in any other script" "not matched"; fi
 eq "no file under skills/coordinate/ opens .niwa/authority.json" "" \
     "$(cd "$SKILL_DIR" && grep -rlF '.niwa/authority.json' . | grep -v '_test\.sh$')"
 
