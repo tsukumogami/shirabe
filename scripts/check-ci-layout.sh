@@ -94,12 +94,13 @@
 #     here passes for it, also through an input of its own. A `runs-on` read
 #     from a job output, a variable or another value this file doesn't show
 #     counts too, and so does a runner that names no system, such as a group
-#     with no labels, since nothing here says it isn't macOS. A job that calls a workflow has no runner and takes no
-#     limit; the called workflow's jobs are held to the rule. Set a limit well
-#     above the slowest passing run, on Linux too when the matrix has it: the
-#     macOS runners vary a lot, and a limit that is too low fails a healthy
-#     job. GitHub ends a job at its limit as `cancelled`, not as failed, which
-#     some scripts here overlook (shirabe#3211).
+#     with no labels, since nothing here says it isn't macOS. A job that calls
+#     a workflow has no runner and takes no limit; the called workflow's jobs
+#     are held to the rule. Set a limit well above the slowest passing run, on
+#     Linux too when the matrix has it: the macOS runners vary a lot, and a
+#     limit that is too low stops a healthy job. GitHub ends a job at its limit
+#     as `cancelled`, not as failed, which some scripts here overlook
+#     (shirabe#3211).
 #
 # Rules on the whole tree, which read the suite lists (scripts/ci/*.list, in
 # the format scripts/lib/suite-run.sh defines and through its parser, so a

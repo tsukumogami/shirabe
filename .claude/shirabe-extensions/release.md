@@ -64,9 +64,9 @@ macOS floor runs that are still queued or running, so a merged change's
 own macOS result is often never reported. After the merge, two kinds of run
 cover macOS: a floor workflow's own run on the push to main, when the merge
 touches its files, and the `macos-floor.yml` run, once a day and on the commit
-a release is cut from. Some floor workflows start no macOS job on a push, so
-only the `macos-floor.yml` run covers their suites; `FLOOR_ONLY_SUITES` in
-`scripts/check-macos-floor-setup.sh` names them.
+a release is cut from. Not every floor workflow starts a macOS job on a push;
+for the suites of one that doesn't, only the `macos-floor.yml` run covers macOS
+after the merge.
 
 The `macos-floor.yml` run leaves some suite lists out. Those run on macOS only
 in their own workflows, on the pushes to main that touch their files and, for
