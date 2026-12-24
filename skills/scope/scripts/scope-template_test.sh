@@ -30,8 +30,8 @@
 #   - the child-dispatch reference keeps a child's verdict and lists the
 #     publishing and routing steps a child skips under the dispatch key.
 #   - the /brief and /plan hops give whole invocations, with --upstream's path
-#     right after the flag, and neither they nor /charter's /strategy hand-off
-#     go back to the wording that put the path after `--`.
+#     right after the flag, and /charter's SKILL.md and both parents'
+#     phase-resume.md say the same of the invocations they feed.
 #
 # Usage: bash skills/scope/scripts/scope-template_test.sh
 # Exit 0 when every case holds. The compiled-template cases need koto and jq and
@@ -451,19 +451,22 @@ fi
 # reject one that starts with `--` (their Phase 0), and /plan rejects a flag
 # with no path, so no child accepts `--upstream -- <path>`. Each hop that passes
 # the flag gives its whole invocation in a form the child accepts, the one
-# Phase 2 gives. The "keeps --upstream's path" cases are regression checks: they
-# match the old wording that read as that form, not every way to say it.
+# Phase 2 gives. The "keeps --upstream's path" cases also refuse a sentence that
+# says "after `--`" without naming the artifact path, the one thing that goes
+# there: next to the flag it reads as that form.
 section_text() { awk -v h="## $1" '$0 == h { on = 1; next } on && /^## / { exit } on' "$TEMPLATE" | tr '\n' ' ' | tr -s ' '; }
 # calls <child>: the whole invocations of a child among the code spans on stdin.
 calls() { grep -oE '`[^`]*`' | tr -d '`' | grep -E "^/$1 " || true; }
 CHILD_ARGS=$(awk '/^## Child Invocation$/ { on = 1; next } on && /^## / { exit } on' "$PHASE2" | tr '\n' ' ' | tr -s ' ')
 for child in brief plan; do
     sec=$(section_text "hop_$child")
-    case "$sec" in
-        *'pass it after `--`'*) bad "hop_$child keeps --upstream's path right after the flag" \
-            "\"pass it after \`--\`\" reads as \`--upstream -- <path>\`, which /$child doesn't accept" ;;
-        *) ok "hop_$child keeps --upstream's path right after the flag" ;;
-    esac
+    AFTER=$(grep -oE '[^.]*after `--`[^.]*' <<<"$sec" | grep -vF 'artifact path' || true)
+    if [ -n "$AFTER" ]; then
+        bad "hop_$child keeps --upstream's path right after the flag" \
+            "[$AFTER] reads as \`--upstream -- <path>\`, which /$child doesn't accept"
+    else
+        ok "hop_$child keeps --upstream's path right after the flag"
+    fi
     WITH=$(printf '%s\n' "$sec" | calls "$child" | grep -E -- ' --upstream( |$)' || true)
     if [ -z "$WITH" ]; then
         bad "hop_$child gives the whole /$child invocation with --upstream" "no code span starts \"/$child \" and passes it"
@@ -488,16 +491,26 @@ eq "hop_plan with an intent puts every flag before the -- that precedes the docu
     '/plan --upstream <that path> --intent=<intent> <coordination flag> <mode flag> -- <artifact path>' \
     "$(grep -- '--intent=' <<<"$PLAN_CALLS")"
 
-# /charter hands /strategy a VISION through the same flag, under the same rule.
-for f in SKILL.md references/phases/phase-resume.md; do
-    HIT=$(tr '\n' ' ' <"$CHARTER/$f" | tr -s ' ' | grep -oE 'passed after `--`[^.]*`/strategy[^.]*' || true)
-    if [ -z "$HIT" ]; then
-        ok "/charter's $f keeps /strategy's --upstream path right after the flag"
+# The prose that hands a child the path outside the template: each file has to
+# say it comes straight after `--upstream`, and may neither write the refused
+# form nor name the child in a sentence that says the path goes after a `--`.
+while read -r child file; do
+    CASE="$file puts /$child's --upstream path right after the flag"
+    TEXT=$(cat "$HERE/../../$file" 2>/dev/null | tr '\n' ' ' | tr -s ' ')
+    WRONG=$({ grep -oE '[^.]*after `--`[^.]*' <<<"$TEXT" | grep -F "\`/$child"; grep -oE -- '--upstream -- [^ ]*' <<<"$TEXT"; } || true)
+    if [ -n "$WRONG" ]; then
+        bad "$CASE" "[$WRONG] gives \`--upstream -- <path>\`, which /$child doesn't accept"
+    elif grep -qE "\`/$child[^.]* invocations? it feeds, (it|the path) comes straight after \`--upstream\`, quoted as one argument" <<<"$TEXT"; then
+        ok "$CASE"
     else
-        bad "/charter's $f keeps /strategy's --upstream path right after the flag" \
-            "[$HIT] reads as \`--upstream -- <path>\`, which /strategy rejects"
+        bad "$CASE" "$file doesn't say so, or can't be read"
     fi
-done
+done <<'EOF'
+strategy charter/SKILL.md
+strategy charter/references/phases/phase-resume.md
+brief scope/references/phases/phase-resume.md
+plan scope/references/phases/phase-resume.md
+EOF
 
 echo
 echo "passed: $PASS   failed: $FAIL"
