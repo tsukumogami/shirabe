@@ -898,14 +898,17 @@ anchor() {
     koto session anchor open --harness-session "$id" --source startup "$@" > "$T/anchor.out" 2>"$T/anchor.err" \
         || { fail "koto session anchor open $id: $(cat "$T/anchor.out" "$T/anchor.err")"; finish; }
 }
-# defers <session> [raise args...]: its first deferral, asked about; the
-# question's identity in $Q.
+# defers <session> [raise args...]: a deferral, asked about; the question's
+# identity in $Q. $EARLIER is how many arrivals the run already had.
+EARLIER=0
 defers() {
-    local s=$1
+    local s=$1 name="deferral_approval:$((EARLIER + 1))"
     shift
-    at "$s" deferral_approval deferral_approval:1
-    attempt "$s" --result undecided --state deferral_approval:1
-    raise "$s" --content "$T/q.json" --attempt "$A" --state deferral_approval:1 "$@"
+    arrive "$s" deferral_approval
+    gate --arrive "$s"
+    [ "$RC:$G" = "0:$name" ] || fail "at $s: --arrive printed [$G], exit $RC, want $name: $(cat "$T/gate.err")"
+    attempt "$s" --result undecided --state "$name"
+    raise "$s" --content "$T/q.json" --attempt "$A" --state "$name" "$@"
 }
 # passed_to <answerer> <raiser>: the raiser's question $Q, readdressed to the
 # session and answered there; the answer's id in $ANS.
@@ -1481,7 +1484,9 @@ prints "an anchor that holds the run and dispatched another that does" shared "$
 # answer (one /clear, taken over by the coordinator), root and dispatched, at
 # depth 1 and 2, each limit, and an honest answer from each of c0, j, g and top.
 # The rows left out are variations of a marked one:
-#   - no /clear at depth 1, but for a dispatched coordinator
+#   - no /clear at depth 1, but for a dispatched coordinator that takes the run
+#     over itself or starts a new worker for it
+#   - no /clear at depth 2, but for "old"
 #   - "early", but for two: the /clear comes after the takeover
 #   - two /clears, but for three
 #   - depth 2 with a worker after a /clear: as without one, since the worker's
@@ -1672,7 +1677,8 @@ done
 #            coordinator takes over its first worker's run
 # The last column is the way out the refusal names: a new worker of g, or of the
 # coordinator when it has no dispatcher, opens a fresh run without --continues,
-# and the session that started it answers.
+# under another name while the refused run is still there, and the session that
+# started it answers.
 #
 # coordinator sequence   c0     g     top   fresh run
 own_counts() {
@@ -1736,6 +1742,162 @@ while read -r kind sequence t0 tg tt tf; do
 done <<EOF
 $(own_counts)
 EOF
+
+# More sequences in which the run's own answer COUNTS and shouldn't, for the same
+# reason: koto's record doesn't show that two anchors are the same agent
+# session's. m0, m1 and m2 are a manager's anchors, one /clear apart, a worker
+# m0 started holds the run, and `from` is the anchor that answers. Every row is
+# measured with koto 0.59.1 and runs every time. When koto#1208 is done and the
+# gate reads it, each has to turn to `no`.
+#   one      a /clear; the manager's dispatcher changes (how) and the manager ticks
+#            the run, before or after that (first, last). `none` is the control:
+#            without a change the answer is refused
+#   between  a /clear, the change, a /clear; the manager takes the run over
+#   ticked   m1 starts a second worker, which holds the run; /clear; the manager
+#            takes the first worker's run over and only ticks this one
+#   skipped  m1 starts the worker that holds the run; m0's log is written again, by
+#            a resume or a correction, so koto links m2 to m0 and not to m1; the
+#            manager ticks the run (last) or takes it over (over)
+#   adopts   the run's own agent session adopts after a /clear: a session that
+#            ticked the run adopts its worker (worker), or a worker adopts its
+#            earlier anchor (itself)
+#
+# sequence how       order  coordinator  from  counts
+class_counts() {
+    cat <<'ROWS'
+one      none       last   dispatched   m0    no
+one      none       first  dispatched   m0    no
+one      takeover   last   dispatched   m0    COUNTS
+one      takeover   first  dispatched   m0    COUNTS
+one      adopt      last   dispatched   m0    COUNTS
+one      adopt      first  dispatched   m0    COUNTS
+one      correct    last   dispatched   m0    COUNTS
+one      correct    first  dispatched   m0    COUNTS
+between  adopt      over   root         m0    COUNTS
+between  adopt      over   dispatched   m0    COUNTS
+between  correct    over   dispatched   m0    COUNTS
+ticked   none       last   dispatched   m1    COUNTS
+skipped  resume     last   dispatched   m1    COUNTS
+skipped  resume     over   dispatched   m1    COUNTS
+skipped  correct    last   dispatched   m1    COUNTS
+skipped  correct    over   dispatched   m1    COUNTS
+adopts   worker     last   dispatched   m1    COUNTS
+adopts   itself     last   dispatched   m1    COUNTS
+ROWS
+}
+# works_on <run> <anchor>: a tick by that session, which is the run's first
+# arrival, so the deferral after it is its second.
+works_on() {
+    joins "$1" "$2"
+    EARLIER=1
+}
+anchor elsewhere
+anchor near --dispatched-by anchor-top
+anchor nearhand --dispatched-by anchor-near
+while read -r sequence how order kind from want; do
+    EARLIER=0
+    n=$((n + 1))
+    w="cls$n"
+    PROCESS="$(uname -n):$$:$n"
+    by=""
+    [ "$kind" = root ] || by="--dispatched-by anchor-g"
+    run="$w.run"
+    # shellcheck disable=SC2086
+    anchor "$w-m0" --process "$PROCESS" $by
+    anchor "$w-j" --dispatched-by "anchor-$w-m0"
+    KOTO_ANCHOR="anchor-$w-j" open "$run"
+    case "$sequence" in
+        one)
+            # shellcheck disable=SC2086
+            cleared "$w-m1" $by
+            [ "$order" = last ] || works_on "$run" "anchor-$w-m1"
+            case "$how" in
+                takeover)
+                    KOTO_ANCHOR=anchor-nearhand open "$w.near"
+                    KOTO_ANCHOR="anchor-$w-m1" open "$w.near2" --continues "$w.near" --supersede
+                    ;;
+                adopt|correct) changed "$how" "anchor-$w-m1" anchor-g anchor-near ;;
+            esac
+            [ "$order" = first ] || works_on "$run" "anchor-$w-m1"
+            ;;
+        between)
+            # shellcheck disable=SC2086
+            cleared "$w-m1" $by
+            changed "$how" "anchor-$w-m1" anchor-g anchor-elsewhere
+            # shellcheck disable=SC2086
+            cleared "$w-m2" $by
+            KOTO_ANCHOR="anchor-$w-m2" open "$run.this" --continues "$run" --supersede
+            run="$run.this"
+            ;;
+        ticked|skipped)
+            # shellcheck disable=SC2086
+            cleared "$w-m1" $by
+            anchor "$w-second" --dispatched-by "anchor-$w-m1"
+            KOTO_ANCHOR="anchor-$w-second" open "$w.second"
+            # koto picks m2's earlier anchor by the time of the last write.
+            [ "$sequence" = ticked ] || sleep 1
+            case "$how" in
+                resume)
+                    # shellcheck disable=SC2086
+                    koto session anchor open --harness-session "$w-m0" --source resume --process "$PROCESS" $by > "$T/anchor.out" 2>"$T/anchor.err" \
+                        || fail "resume $w-m0: $(cat "$T/anchor.out" "$T/anchor.err")"
+                    ;;
+                correct) changed correct "anchor-$w-m0" anchor-g anchor-near ;;
+            esac
+            [ "$sequence" = ticked ] || sleep 1
+            # shellcheck disable=SC2086
+            cleared "$w-m2" $by
+            [ "$sequence" = skipped ] || KOTO_ANCHOR="anchor-$w-m2" open "$run.this" --continues "$run" --supersede
+            run="$w.second"
+            if [ "$order" = over ]; then
+                KOTO_ANCHOR="anchor-$w-m2" open "$run.this" --continues "$run" --supersede
+                run="$run.this"
+            else
+                works_on "$run" "anchor-$w-m2"
+            fi
+            ;;
+        adopts)
+            if [ "$how" = itself ]; then
+                run="$w.own"
+                KOTO_ANCHOR="anchor-$w-m0" open "$run"
+                worker="anchor-$w-m0"
+            else
+                # Another worker's run, which the manager's session ticks.
+                anchor "$w-lent" --dispatched-by anchor-near
+                run="$w.lent"
+                KOTO_ANCHOR="anchor-$w-lent" open "$run"
+                works_on "$run" "anchor-$w-m0"
+                worker="anchor-$w-lent"
+            fi
+            # shellcheck disable=SC2086
+            cleared "$w-m1" $by
+            changed adopt "$worker" - "anchor-$w-m1"
+            ;;
+    esac
+    asked "$run" "anchor-$w-$from"
+    code=no
+    [ "$want" != COUNTS ] || code=yes
+    label="$kind manager, $sequence, $how, $order: its own answer from $from $want"
+    [ "$GOT" = "$code" ] && pass "$label" || fail "$label: got [$GOT]; see the comment above class_counts $(cat "$T/gate.err" "$T/ans.err" 2>/dev/null)"
+done <<EOF
+$(class_counts)
+EOF
+
+# The other side of an adoption: a session that adopts a worker whose run it never
+# worked on answers for it, and one that did work on it doesn't.
+for who in clean ticked; do
+    EARLIER=0
+    anchor "ad-$who" --dispatched-by anchor-g
+    anchor "adw-$who" --dispatched-by anchor-near
+    KOTO_ANCHOR="anchor-adw-$who" open "ad.$who"
+    [ "$who" = clean ] || works_on "ad.$who" "anchor-ad-$who"
+    changed adopt "anchor-adw-$who" - "anchor-ad-$who"
+    asked "ad.$who" "anchor-ad-$who"
+    want=yes
+    [ "$who" = clean ] || want=no
+    [ "$GOT" = "$want" ] && pass "a session that adopts the run's worker, $who: $want" || fail "a session that adopts the run's worker, $who: got [$GOT], want $want"
+done
+EARLIER=0
 
 # A run no anchor holds, continued by one that an anchor does.
 open bare

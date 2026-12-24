@@ -157,23 +157,32 @@
 # dispatcher when that isn't the run's own agent session, or a session above
 # that one. When there is none of these, no answer to this run can count. Then a
 # dispatcher starts a new worker on a fresh run, without --continues, and
-# answers that one, and the refused run stays unapproved and is closed, not
-# carried on; the refusal says so.
+# answers that one, and the refused run stays unapproved and isn't carried on;
+# the refusal says so. The fresh run needs another session name: koto refuses
+# the refused run's until that one is cleaned up, and cancelling isn't enough.
 #
-# Two answers a run gives itself are accepted, and shouldn't be. The gate before
-# it counted anchors refused both, with every other answer from an anchor. In
-# each, a coordinator started a worker that holds a run, and the answer comes
-# from the coordinator's anchor from before its first /clear:
+# Answers a run gives itself that are accepted, and shouldn't be. The gate
+# before it counted anchors refused them all, since the only anchor it counted
+# was one the run itself named as its dispatcher. In each, the answer comes from
+# another anchor of an agent session that worked on the run, before or after a
+# /clear. In all but the last, a manager started a worker that holds the run:
+#   - after one /clear the manager's dispatcher changes (a takeover, an adoption
+#     or a correction) to another session in the same tree, and the manager
+#     ticks the run, before the change or after it;
 #   - after two /clears, with a second worker started between them, it takes over
-#     that worker's run and then the first one's, and the question is about the
-#     second worker's run;
-#   - after a /clear it takes over a run from another part of the tree, does
-#     another /clear and takes over its first worker's run, which the question
-#     is about.
-# In both, that earlier anchor stands above one of the run's anchors, and koto's
-# links don't show that it is the same agent session's. tsukumogami/koto#1208
-# asks koto to show it, and #3154 is this gate's part once it does. The test
-# file has a row for each that records it as accepted and fails once it isn't.
+#     that worker's run, or ticks it, and takes over the first one's, and the
+#     question is about the second worker's run;
+#   - after a /clear its dispatcher changes, it does another /clear and takes over
+#     its first worker's run, which the question is about;
+#   - after a /clear its first anchor is written to again (resumed or corrected),
+#     and it does another /clear. koto then links the newest anchor to the first
+#     and none to the second, whose answer counts for its own worker's run;
+#   - it ticks a run, does a /clear and adopts the worker that holds the run;
+#   - a run's own agent session does a /clear and adopts its earlier anchor.
+# koto's record doesn't show that the anchors are the same agent session's.
+# tsukumogami/koto#1208 asks koto to show it, and #3154 is this gate's part once
+# it does. The test file has a row for each (own_counts, class_counts) that
+# records it as accepted and fails once it isn't.
 #
 # Two more are refused, both of a dispatcher the run names by hand: when the
 # anchor that holds the run was moved and its first dispatcher had that one as
@@ -230,7 +239,7 @@ LEVEL_CAP=20
 # Who can still answer, for a refusal: koto passes a replaced coordinator's open
 # questions to its successor, whose answer doesn't count. work-on-open.sh prints
 # the same words.
-WHO="a verified person can answer it then, or the run's dispatcher as koto records it (for a step, its parent run's) or a session above that one, unless it is the run's own agent session, but not a session that took that dispatcher over; when none of these can, a dispatcher starts a new worker on a fresh run, without --continues, and answers that one, and this run stays unapproved and is closed, not carried on"
+WHO="a verified person can answer it then, or the run's dispatcher as koto records it (for a step, its parent run's) or a session above that one, unless it is the run's own agent session, but not a session that took that dispatcher over; when none of these can, a dispatcher starts a new worker on a fresh run, without --continues and under another session name, and answers that one, and this run stays unapproved and isn't carried on"
 
 SELF_DIR=$(cd "$(dirname "$0")" && pwd -P) || exit 2
 ROOT_SELF=$(cd "$SELF_DIR/../../.." && pwd -P) || exit 2
