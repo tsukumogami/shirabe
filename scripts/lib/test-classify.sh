@@ -47,8 +47,8 @@
 # a reproducing test changed after its red is an edit even when it only gained
 # lines, and one outside the `test` class is added as a row of its own. With no
 # record file, or an empty one, the rows are test_classify's. Returns what
-# test_classify returns, or 2 when the record doesn't parse or a git call that
-# answers for all of its paths, or for all the rows, fails.
+# test_classify returns, or 2 when the record doesn't parse, its blobs can't be
+# read, or main's own changes (below) can't be listed.
 #
 # test_classify_unit diffs from test_classify_base's answer, not from <base>
 # as given:
@@ -98,8 +98,8 @@
 # prints `<path>\t<blob at head, or deleted>` for each reproducing test and
 # harness file whose blob at <head> differs from the one the red recorded.
 # Nothing for an empty or absent record. Returns 0, or 2 when the record
-# doesn't parse or the blobs can't be read. review-level.sh reads it as the `red_test_edited` fact: a
-# fix's own reproducing test rewritten after its red.
+# doesn't parse or the blobs can't be read. review-level.sh reads it as the
+# `red_test_edited` fact: a fix's own reproducing test rewritten after its red.
 #
 # Callers: skills/work-on/scripts/red-first.sh, for the tests a red copies onto
 # the base; skills/work-on/scripts/test-change.sh (the hold),
@@ -254,8 +254,10 @@ _tc_default_ref() {
 # included. Trees are listed too (-t), so a path that is a file at one commit
 # and a directory at the other is there; a path whose mode alone changed isn't.
 # A newline in a path becomes the byte 001, so the path stays one line, one
-# that matches no row, since a row holds no newline. Returns 1 when git fails
-# or its output is cut short, so a failed read is never "nothing differs".
+# that matches no row, since a row holds no newline. The `""` makes awk compare
+# the ids as text: two that look like numbers could compare equal. Returns 1
+# when git fails or its output is cut short, so a failed read is never
+# "nothing differs".
 _tc_differ() {
     git diff-tree -r -t -z --raw --no-abbrev --no-renames "$1" "$2" > "$3.raw" 2>/dev/null || return 1
     # Two steps, not a pipe: a caller without pipefail would miss tr failing.
@@ -272,9 +274,10 @@ _tc_differ() {
 # the merge-base of <head> and the default branch, and that differs from its
 # blob at the merge-base of <base> and that merge-base. Changes nothing when
 # the default branch doesn't resolve, <head> is on it, <base> is an ancestor
-# of the merge-base (test_classify_base moved the base already), or <base>
-# and the merge-base share no history. Two git calls answer for every row;
-# returns 1, with the rows as they were, when one of them fails.
+# of the merge-base (test_classify_base moved the base already), <base> and
+# the merge-base share no history, or a call that asks one of these fails:
+# every row is kept then, so no test is lost. Two git calls answer for every
+# row; returns 1, with the rows as they were, when one of them fails.
 _tc_main_only() {
     local base="$1" head="$2" rows="$3" ref mb fork
     ref=$(_tc_default_ref)

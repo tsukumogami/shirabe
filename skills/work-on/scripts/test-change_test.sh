@@ -73,6 +73,10 @@
 #              directory, and record prints the relocate head; a bound
 #              checkout of another repository, or a failed listing, exits 2
 #              and writes nothing
+#   unusual names and changes
+#              a renamed, a deleted and a binary test and one with a space,
+#              quotes, glob characters and a non-ASCII letter in its name:
+#              status holds each by name, and judgments of them count
 #   the programs status starts
 #              as many for 228 edited tests as for 20, with three panels
 #              recorded, when every test is judged and when every one is due
@@ -1000,6 +1004,49 @@ flaky garble 0 note "$S" --file tests/greet_test.sh --reason "garbled"
 eq "a read-back that runs and differs exits 66" 66 "$RC"
 has "it says the ledger didn't read back as written" "didn't read back as written" "$(cat "$W/err")"
 
+# --- unusual names and changes, through status ---------------------------------------------
+# A renamed, a deleted and a binary test, and one whose name holds a space,
+# quotes, glob characters and a letter outside ASCII: status holds each under
+# its own name, and a judgment of each counts it.
+echo "--- unusual names and changes, through status"
+S=odd
+ODD="tests/it's \"odd\" [a*]é_test.sh"
+git checkout -q main
+git checkout -q -B b-odd
+printf 'one\ntwo\nthree\nfour\n' > "$ODD"
+printf 'one\ntwo\nthree\nfour\nfive\n' > "tests/old name_test.sh"
+printf 'gone\n' > "tests/gone name_test.sh"
+printf 'b\000one' > "tests/bin name_test.sh"
+git add -A && git commit -q -m "test: unusual names"
+rm -rf "${STORE:?}/$S"
+mkdir -p "$STORE/$S"
+git rev-parse HEAD > "$STORE/$S/impl_base"
+cp "$RULES" "$STORE/$S/review_level_rules.tsv"
+run init "$S"
+eq "unusual names: init" 0 "$RC"
+printf 'one\ntwo\nthree\nFOUR\n' > "$ODD"
+git mv "tests/old name_test.sh" "tests/new name_test.sh"
+printf 'one\ntwo\nthree\nfour\nFIVE\n' > "tests/new name_test.sh"
+git rm -q "tests/gone name_test.sh"
+printf 'b\000two' > "tests/bin name_test.sh"
+git add -A && git commit -q -m "test: change each"
+run status "$S"
+eq "unusual names: status holds them" 1 "$RC"
+for t in "$ODD" "tests/new name_test.sh" "tests/gone name_test.sh" "tests/bin name_test.sh"; do
+    has "unusual names: [$t] is held under its own name" "held: $t due: no panel has judged it" "$OUT"
+done
+eq "unusual names: nothing else is held" 4 "$(printf '%s\n' "$OUT" | grep -c '^held: ')"
+judge "$S" "$R" "$ODD"
+judge "$S" "$R" "tests/new name_test.sh"
+judge "$S" "$R" "tests/gone name_test.sh" deleted
+run status "$S"
+eq "unusual names: with one left unjudged status holds" 1 "$RC"
+eq "unusual names: one is held" 1 "$(printf '%s\n' "$OUT" | grep -c '^held: ')"
+has "unusual names: it is the unjudged one" "held: tests/bin name_test.sh due for scrutiny" "$OUT"
+judge "$S" "$R" "tests/bin name_test.sh"
+run status "$S"
+eq "unusual names: every one judged, status counts" 0 "$RC"
+
 # --- the programs status starts ----------------------------------------------------------
 echo "--- the programs status starts don't grow with the tests edited"
 # One stand-in per program the scripts could run, each logging its name and
@@ -1050,7 +1097,7 @@ many() {
     run init "$s"
     [ "$RC" = 0 ] || bad "$s: init" "exit $RC: $OUT $(cat "$W/err")"
     edit_many "$n" once
-    git ls-tree -r HEAD tests/many | tr '\t' ' ' | jq -R --arg h "$(git rev-parse HEAD)" 'split(" ") | {item: .[3], content: .[2]}' \
+    git ls-tree -r HEAD tests/many | tr '\t' ' ' | jq -R 'split(" ") | {item: .[3], content: .[2]}' \
         | jq -s --arg h "$(git rev-parse HEAD)" '
             . as $t
             | reduce ("scrutiny", "review", "qa") as $p ({};

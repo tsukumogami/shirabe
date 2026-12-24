@@ -289,7 +289,7 @@ clean() {
 # clean_paths <file>: every line of <file> as clean() gives it, in place and in
 # order, with one pass for the whole list. Undecided when it fails or the
 # number of lines changed, since the callers read the lines beside another
-# list.
+# list. It has to give what clean() gives, so change the two together.
 clean_paths() {
     LC_ALL=C tr '\000-\011\013-\037\177' ' ' < "$1" | cut -c "1-$TEXT_MAX" > "$1.clean" \
         || undecided "could not clean the unit's test paths"
