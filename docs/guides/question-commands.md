@@ -1458,7 +1458,7 @@ or from standard input, as keys question content doesn't take.
 
 | Key | What it says | Value |
 |-----|--------------|-------|
-| `asks` | the step the question asks for | `review`, `merge`, `close`, `leave-open`, `order`, `assign`, or `none` when it asks for no step |
+| `asks` | the step the question asks for | `review`, `merge`, `close`, `leave-open`, `order`, `assign`, or `none` when it asks for none of these |
 | `matter` | why the addressee has to answer it, not the raiser | `kind`: `credential`, `denied-step`, `earlier-answer`, `outward-facing`, `outside-lane` or `own-review`; `states`: the reason in words; `refusal`, optional: the refusal a denied step met, quoted |
 | `checks` | whether the raiser read the checks of what it asks about | `read` or `not-read` |
 | `unit` | the unit of work the question is about | the unit's topic: a letter or digit, then letters, digits, `.`, `_` or `-` |
