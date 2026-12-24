@@ -1164,7 +1164,10 @@ withdrawn:
   links a new name only when it recognises the session, so one it couldn't
   link isn't listed. When a resumed one is `alive`, its session acts on the
   question with `--in` naming the stopped anchor, and the raiser leaves it
-  there.
+  there. When the new anchor is `<anchor>-s<n>`, that session's `pending` lists
+  the question, under `below`. When it has another name, `pending` can leave the
+  question out, so the raiser gives that session the question's identity. If it
+  can't reach that session, it goes on as if no session had resumed the anchor.
 - Whether a session took it over and still runs: `koto session workflows
   --harness-session <id>` lists the runs the anchor held, the id being the
   anchor's name without `anchor-` and without a trailing `-s<n>`. Take the runs
@@ -1226,9 +1229,12 @@ withdrawn:
 
   When an anchor holds the raiser, koto can refuse the new anchor's name with
   `recipient_outside_tree`. The raiser then raises the question on the same
-  attempt with the dispatcher's old anchor name. koto takes it, and the resumed
-  session's `pending` lists the question. That session acts on it with `--in`
-  naming the old anchor.
+  attempt with the dispatcher's old anchor name, which koto takes. The resumed
+  session acts on it with `--in` naming the old anchor. As above, its `pending`
+  is sure to list the question only when the new anchor is `<anchor>-s<n>`.
+  Otherwise the raiser gives it the new question's identity. If the raiser can't
+  reach that session, it withdraws the new question too, and raises it on the
+  same attempt with the name it would give had no session resumed the dispatcher.
 
 The ground holds after a takeover too. The raiser's origin still names the
 coordinator that was taken over, so no dispatch link leads from the raiser to
