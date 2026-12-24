@@ -698,8 +698,9 @@ fi
 fresh
 rm "$CASE/macos-floor.yml"
 check
-if [ "$RC" -eq 1 ] && has "macos-floor.yml is missing"; then
-    pass "no macos-floor.yml fails"
+if [ "$RC" -eq 1 ] && has "macos-floor.yml is missing, so the suites it runs lose their daily macOS run on main" \
+    && has "the lists in NOT_DAILY run in their own workflows" && ! has "no suite runs after merge"; then
+    pass "no macos-floor.yml fails, saying which macOS runs are lost and which aren't"
 else
     fail "no safety net (rc=$RC): $OUT"
 fi
