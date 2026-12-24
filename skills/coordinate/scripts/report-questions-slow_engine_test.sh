@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # report-questions-slow_engine_test.sh -- a worker report crossing
-# report_questions while koto's open-questions read is slow (shirabe#2270):
-# the shipped coordinate.md driven through real koto, with only that one read
-# held back. The setup and helpers are the coordinate engine suites'
-# (testdata/coordinate-engine-lib.sh).
+# report_questions while koto's open-questions read is slow, fails or is cut
+# off (shirabe#2270): the shipped coordinate.md driven through real koto, with
+# only that one read held back. The setup and helpers are the coordinate
+# engine suites' (testdata/coordinate-engine-lib.sh).
 #
 # koto ends an ordinary default action at 30 seconds and gives no field to
 # change that, while `koto decisions open` allows itself 120. So case 1 holds
 # the read just past 30 seconds, the least that shows the fault: it is the one
-# slow case here.
+# slow case here. Case 3 runs a copy of the template whose limit is cut to a
+# few seconds.
 #
 # Needs koto, jq and git; skips itself (exit 87) without them.
 # Usage: bash skills/coordinate/scripts/report-questions-slow_engine_test.sh
@@ -18,43 +19,211 @@ set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/testdata/coordinate-engine-lib.sh"
 
-# koto with its open-questions read held back: every other call goes straight
-# to the real one. The seconds to wait are in a file, since a command koto runs
-# doesn't see a variable exported here.
+# koto with its open-questions read held back or failing: every other call goes
+# straight to the real one. What to do is in files, since a command koto runs
+# doesn't see a variable exported here. $T/bg.env records which koto variables
+# the command itself was given.
 REAL_KOTO=$(type -P koto)
 cat > "$T/bin/koto" <<STAND_IN
 #!/usr/bin/env bash
 case "\$*" in
-    "decisions open --person owner "*) [ ! -f "$T/open-wait" ] || sleep "\$(cat "$T/open-wait")" ;;
+    "decisions open --person owner "*)
+        echo "tick=\${KOTO_TICK_SESSION-unset} background=\${KOTO_BACKGROUND_OF-unset}" > "$T/bg.env"
+        echo x >> "$T/open.calls"
+        [ ! -f "$T/open-wait" ] || sleep "\$(cat "$T/open-wait")"
+        [ ! -f "$T/open-fail" ] || { echo '{"error":{"code":"read_deadline","message":"the read ran past its deadline"}}' >&2; exit 4; } ;;
 esac
 exec "$REAL_KOTO" "\$@"
 STAND_IN
 chmod +x "$T/bin/koto"
 hash -r
 
-# settle [koto next args...]: tick $S until the state's action is no longer
-# running, for at most 60 seconds. Sets OUT, koto's last answer, and TICKS.
+REPORT='{"event":"report","unit":"feat-1","report":"The loader is in review."}'
+# raw [koto next args...]: exactly one tick of $S, unlike the lib's tick, which
+# waits a background run out. Sets OUT, koto's answer.
+raw() { OUT=$(cd "$WD" && command koto next "$S" "$@" --no-cleanup 2>"$T/tick.err"); }
+hold() { (cd "$WD" && bash "$PS/report-questions.sh" --hold --session "$S" "$@"); }
 action() { printf '%s' "$OUT" | jq -r '(.blocking_conditions // [])[] | select(.name == "__action__") | .status' 2>/dev/null; }
+state() { printf '%s' "$OUT" | jq -r '.state // empty'; }
+why() { printf '%s' "$OUT" | jq -c '{state, directive, blocking_conditions}' 2>/dev/null | cut -c1-6000; }
+# settle [koto next args...]: tick, then hold and tick until the action is no
+# longer running, as the directive says to. TICKS counts the ticks.
 settle() {
-    local end=$((SECONDS + 60))
-    OUT=$(tick "$@"); TICKS=1
+    local end=$((SECONDS + 90))
+    raw "$@"; TICKS=1
     while [ "$(action)" = running ] && [ "$SECONDS" -lt "$end" ]; do
-        sleep 1
-        OUT=$(tick); TICKS=$((TICKS + 1))
+        hold --at-most 60 > "$T/hold.out" 2>&1
+        raw; TICKS=$((TICKS + 1))
     done
 }
-state() { printf '%s' "$OUT" | jq -r '.state // empty'; }
-why() { printf '%s' "$OUT" | jq -c '{state, directive, blocking_conditions}' 2>/dev/null | cut -c1-900; }
+sealed() { (cd "$WD" && bash "$PS/coord-log.sh" capture --session "$S" --name QUESTIONS --state report_questions); }
+runs() { (cd "$WD" && bash "$PS/coord-log.sh" action-runs --session "$S" --state report_questions); }
+log() { printf '%s/koto-%s.state.jsonl' "$(koto session dir "$S")" "$S"; }
+# bad_run <label> <status>: one more run that ends badly holds the state, with
+# nothing sealed.
+bad_run() {
+    settle
+    eq "$1: the state holds, the run reported as $2" "report_questions $2" "$(state) $(action)"
+    if sealed > /dev/null 2>&1; then bad "$1: no verdict is sealed" "$(sealed)"; else ok "$1: no verdict is sealed"; fi
+}
 
 echo "== 1. a report with no questions crosses while koto's read takes 32 seconds =="
 if empty_run slowread; then
     echo 32 > "$T/open-wait"
-    settle --with-data '{"event":"report","unit":"feat-1","report":"The loader is in review."}'
+    settle --with-data "$REPORT"
     rm -f "$T/open-wait"
     if [ "$(state)" = classify_report ]; then ok "1: the report goes on to classify_report"
     else bad "1: the report goes on to classify_report" "$(why)"; fi
+    eq "1: in two ticks, one that starts the read and one after it" 2 "$TICKS"
+    eq "1: its verdict is none, with nothing unread" none "$(sealed | cut -d' ' -f1)$(sealed | grep -o ' unread:[^ ]*')"
+    eq "1: the command got KOTO_BACKGROUND_OF, not KOTO_TICK_SESSION" "tick=unset background=$S" "$(cat "$T/bg.env")"
 else
     bad "1: reach wait" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null)"
+fi
+
+echo "== 2. runs that end badly: a runner that is gone, a killed command, a failed read =="
+if empty_run badruns; then
+    # The worker's own question, raised in koto and in no report: QI.
+    q_session "$T" deliver-feat-1 --dispatched-by "$S" || bad "2: the worker's session starts" "$(cat "$T/q.err")"
+    printf '{"question":"Pin the loader to v2?","options":[{"label":"pin","reason":"one upgrade path"},{"label":"float","reason":"nothing to keep pinned"}]}' > "$T/ask.json"
+    QID=$(cd "$T" && koto decisions record deliver-feat-1 --kind escalate --outcome escalated --subject question=loader-pin \
+        --subject "text=Pin the loader to v2?" --subject "recipient=session:$S" --subject "packet=sha256:$($SHA256 < "$T/ask.json" | cut -d' ' -f1)" \
+        --by session --reason "the format differs" 2> "$T/q.err" | jq -r '.id // empty')
+    (cd "$T" && koto decisions content write deliver-feat-1 "$QID" --file "$T/ask.json" > /dev/null 2>> "$T/q.err") \
+        || bad "2: the worker's question is raised in koto" "$(cat "$T/q.err")"
+    QI=$( (cd "$WD" && koto decisions open --at "$S") | jq -r '.questions[] | select(.raised_by == "deliver-feat-1" or .raiser.name == "deliver-feat-1") | .identity')
+    [ -n "$QI" ] || bad "2: koto lists the worker's question at the coordinator" "$( (cd "$WD" && koto decisions open --at "$S") 2>&1)"
+    snap_save atwait
+    echo 30 > "$T/open-wait"
+    raw --with-data "$REPORT"
+    eq "2: the tick that starts the read answers running" "report_questions running" "$(state) $(action)"
+    case "$(why)" in *330000*--hold*) ok "2: the directive names the one-call wait and the timeout to give it" ;;
+        *) bad "2: the directive names the one-call wait and the timeout to give it" "$(why)" ;; esac
+    hold --at-most 1 > "$T/hold.out" 2>&1
+    eq "2: the wait gives up at its bound while the read runs" "0 still running after 1 seconds: tick" "$? $(cat "$T/hold.out")"
+    # The runner this test started, by the pid koto recorded for it, and every
+    # process under it: a host that went away takes them all.
+    RPID=$(jq -r '.runner_pid' "$(runs | jq -r '"\(.dir)/runs/\(.run)"')/run.json")
+    KIDS=$(ps -A -o pid= -o ppid= | awk -v p="$RPID" '{ kid[$2] = kid[$2] " " $1 }
+        END { q[1] = p; n = 1
+              for (i = 1; i <= n; i++) { m = split(kid[q[i]], r, " "); for (j = 1; j <= m; j++) { q[++n] = r[j]; print r[j] } } }')
+    kill -9 "$RPID"
+    # shellcheck disable=SC2086 # one pid a word
+    [ -z "$KIDS" ] || kill -9 $KIDS 2>/dev/null
+    hold > "$T/hold.out" 2>&1
+    eq "2: the wait returns at once when the runner is gone" "0 the run's runner is gone: tick" "$? $(cat "$T/hold.out")"
+    raw
+    case "$(state) $(why)" in "report_questions "*"was lost: its runner is gone"*) ok "2: koto reports that run as lost" ;;
+        *) bad "2: koto reports that run as lost" "$(why)" ;; esac
+    eq "2: the lost run counts" 1 "$(runs | jq -r '.failed')"
+
+    # The command alone killed: the runner outlives it and reports its end.
+    raw
+    RPID=$(jq -r '.runner_pid' "$(runs | jq -r '"\(.dir)/runs/\(.run)"')/run.json")
+    CPID=
+    for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+        CPID=$(ps -A -o pid= -o ppid= | awk -v p="$RPID" '$2 == p { print $1; exit }')
+        [ -z "$CPID" ] || break
+        sleep 0.2
+    done
+    kill -9 "$CPID"
+    settle
+    if [ "$(state)" = report_questions ] && [ -n "$(action)" ] && [ "$(action)" != running ]; then ok "2: a killed command holds the state, reported as $(action)"
+    else bad "2: a killed command holds the state" "$(why)"; fi
+    eq "2: the killed run counts" 2 "$(runs | jq -r '.failed')"
+
+    rm -f "$T/open-wait"; : > "$T/open-fail"
+    settle
+    eq "2: a read that fails holds the state" report_questions "$(state)"
+    case "$(action)" in '' | running) bad "2: the failed read is reported" "$(why)" ;; *) ok "2: the failed read is reported, as $(action)" ;; esac
+    if sealed > /dev/null 2>&1; then bad "2: a failed read seals no verdict" "$(sealed)"; else ok "2: a failed read seals no verdict"; fi
+    eq "2: it counts beside the two that ended other ways" 3 "$(runs | jq -r '.failed')"
+    case "$(why)" in *"is unknown, not none"*) ok "2: koto's answer says the questions are unknown, not none" ;;
+        *) bad "2: koto's answer says the questions are unknown, not none" "$(why)" ;; esac
+
+    # The way on: the next run reads no koto question and opens a decision.
+    : > "$T/open.calls"
+    settle
+    eq "2: after three bad runs the report goes to decision_open, never on as none" decision_open "$(state)"
+    eq "2: that run didn't ask koto for the questions again" 0 "$(wc -l < "$T/open.calls" | tr -d ' ')"
+    case "$(sealed) " in "questions 1 keyseal:"*" unread:koto-questions "*) ok "2: its verdict says the questions are unread" ;;
+        *) bad "2: its verdict says the questions are unread" "$(sealed)" ;; esac
+    echo '{}' > "$T/words.json"
+    (cd "$WD" && bash "$PS/state-decision.sh" --session "$S" --open-from-report --text-file "$T/words.json" > "$T/sd.out" 2>&1)
+    eq "2: its entry opens with no wording from the coordinator" "0" "$?$(grep -i "fail\|refus" "$T/sd.out")"
+    ENTRY=$(live_body | jq -r '.decisions.entries[-1].question')
+    for want in "worker feat-1" "sent by message" "3 tries failed" "while reading koto's open questions" "koto decisions open --person owner --at $S --format v1"; do
+        case "$ENTRY" in *"$want"*) ok "2: the entry says: $want" ;; *) bad "2: the entry says: $want" "$ENTRY" ;; esac
+    done
+    # The command the entry gives is one that runs.
+    rm -f "$T/open-fail"
+    CMD=$(printf '%s' "$ENTRY" | sed 's/.*by hand with: //; s/ -- an item.*//')
+    # shellcheck disable=SC2086 # the entry's own words, split as a shell would
+    eq "2: the command in the entry lists koto's open questions" array "$(cd "$WD" && $CMD | jq -r '.items | type')"
+    # The question itself is untouched: open in koto, and still owed an entry.
+    eq "2: the worker's own question stays open in koto" "$QI" \
+        "$( (cd "$WD" && koto decisions open --at "$S") | jq -r '[.questions[].identity] | join(" ")')"
+    (cd "$WD" && bash "$PS/wait-target.sh" select --session "$S" > /dev/null 2> "$T/wt.err")
+    eq "2: and wait_target lists it as unentered" "$QI" "$(koto context get "$S" wait_target | jq -r '[.unentered[].identity] | join(" ")')"
+    raw --with-data '{"opened":"opened"}'
+    eq "2: the entry then waits for the coordinator's verdict" decision_take "$(state)"
+
+    # A later report's tries are its own.
+    if snap_load atwait; then
+        : > "$T/open-fail"
+        raw --with-data "$REPORT"; settle; settle
+        FIRST=$(runs | jq -r '.failed')
+        rm -f "$T/open-fail"
+        settle
+        eq "2: two bad runs, then a good one: the report goes to decision_open with one question" "2 decision_open questions 1" \
+            "$FIRST $(state) $(sealed | cut -d' ' -f1-2)"
+        eq "2: the one the worker raised in koto, though its report asks nothing" "$QI|Pin the loader to v2?" \
+            "$(koto context get "$S" coord/questions.json | jq -r 'map("\(.identity)|\(.text)") | join(" ")')"
+        OLD=$(sealed)
+        # A second entry into the state, as a second report makes it: the
+        # earlier visit's failures and its verdict are not this one's.
+        cp "$(log)" "$T/log.keep"
+        jq -nc --argjson s "$(($(tail -1 "$(log)" | jq -r '.seq') + 1))" '{seq: $s, timestamp: "2026-12-24T00:00:00.000Z", type: "transitioned",
+            payload: {from: "report_facts", to: "report_questions", condition_type: "gate"}}' >> "$(log)"
+        eq "2: a new visit starts its own count" 0 "$(runs | jq -r '.failed')"
+        if sealed > /dev/null 2>&1; then bad "2: an earlier visit's verdict is refused in a later one" "$(sealed)"
+        else ok "2: an earlier visit's verdict is refused in a later one"; fi
+        cp "$T/log.keep" "$(log)"
+        eq "2: with that entry gone the verdict reads again" "$OLD" "$(sealed)"
+    else
+        bad "2: load the run as it stood at wait"
+    fi
+else
+    bad "2: reach wait" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null)"
+fi
+
+echo "== 3. a read that runs past the action's limit =="
+# The template's 300 seconds, cut to 4 in a plugin directory of this suite's
+# own: $PR is a link to the repository, so the skill is copied, never edited.
+mkdir -p "$T/short/skills"
+for f in "$REPO_ROOT"/* "$REPO_ROOT"/.claude-plugin; do
+    [ "${f##*/}" = skills ] || ln -s "$f" "$T/short/${f##*/}"
+done
+for f in "$REPO_ROOT"/skills/*; do
+    [ "${f##*/}" = coordinate ] || ln -s "$f" "$T/short/skills/${f##*/}"
+done
+cp -R "$REPO_ROOT/skills/coordinate" "$T/short/skills/coordinate"
+sed 's/^      timeout_secs: 300$/      timeout_secs: 4/' "$TPL" > "$T/short/skills/coordinate/koto-templates/coordinate.md"
+PR="$T/short" PS="$T/short/skills/coordinate/scripts" TPL="$T/short/skills/coordinate/koto-templates/coordinate.md"
+eq "3: one limit was cut" 1 "$(grep -c '^      timeout_secs: 4$' "$TPL")"
+if empty_run timedout; then
+    echo 20 > "$T/open-wait"
+    raw --with-data "$REPORT"
+    for n in 1 2 3; do bad_run "3: run $n" timed_out; done
+    eq "3: the three timed-out runs count" 3 "$(runs | jq -r '.failed')"
+    settle
+    eq "3: the fourth goes to decision_open, without waiting on koto again" decision_open "$(state)"
+    case "$(koto context get "$S" coord/questions.json | jq -r '.[0].text')" in
+        *"while reading koto's open questions"*) ok "3: the item names the part the last run was stopped at" ;;
+        *) bad "3: the item names the part the last run was stopped at" "$(koto context get "$S" coord/questions.json)" ;; esac
+    rm -f "$T/open-wait"
+else
+    bad "3: reach wait" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null)"
 fi
 
 echo

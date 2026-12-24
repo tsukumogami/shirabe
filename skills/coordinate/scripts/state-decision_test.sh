@@ -692,6 +692,16 @@ words '{}'
 eq "--open-from-report: an identity already held adds no entry" "1|2" "$(sec | jq -r '"\(.entries | length)|\(.next)"')"
 case "$(f 1 evidence)" in *"reported again"*) ok "  ... only a line saying it was reported again" ;; *) bad "  ... only a line saying it was reported again" "$(f 1 evidence)" ;; esac
 
+# The item for koto's questions that weren't read (report-questions.sh).
+UITEM='{"index":1,"kind":"question","unread":true,"text":"Does worker w1 have a question open at this run?","options":["none open -- a","open -- b"],"source":"self","addressed":false,"cite":null}'
+setup "[]" 1
+listed "[$UITEM]"
+words '{"1":{"question":"in other words","options":["a -- b"]}}'
+eq "--open-from-report: a wording for the unread item is refused" 65 "$RC"
+words '{}'
+eq "--open-from-report: the unread item opens a proposed entry in its own words, Source self" \
+    "proposed|self [$RUN report $RSEQ.1]|Does worker w1 have a question open at this run?" "$(f 1 state)|$(f 1 source)|$(f 1 question)"
+
 # A withdrawal naming a question identity reaches the entry held by it.
 setup "[$(E 1 escalated "$HELD_ESC")]" 2
 listed "[{\"index\":1,\"kind\":\"withdrawal\",\"text\":\"Withdrawn: decision 4 round 1.\",\"identity\":\"$QA\",\"source\":\"coordinator rr #4 round 1\",\"addressed\":false,\"cite\":null,\"n\":4,\"round\":1}]"

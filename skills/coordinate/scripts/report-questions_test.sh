@@ -537,5 +537,68 @@ eq "an 8000-line fenced log is skipped, the question after it kept" "Should the 
 [ "$ELAPSED" -lt 15 ] && ok "an 8000-line report is read in ${ELAPSED}s, well inside koto's action timeout" ||
     bad "an 8000-line report is read inside koto's action timeout" "${ELAPSED}s"
 
+# --- what is read, and when a read fails (shirabe#2270) ------------------------------------
+
+# again: the extraction once more on the session as it stands.
+again() {
+    : > "$KOTO_STORE/calls"
+    OUT=$(bash "$Q" --session "$S" 2>"$T/err")
+    RC=$?
+    cp "$KOTO_STORE/calls" "$T/q.calls"
+    seen "$OUT" >/dev/null
+}
+record_reads() { grep -c "^context get $S record/" "$T/q.calls"; }
+owner_reads() { grep -c '^decisions open --person owner' "$T/q.calls"; }
+# failed_run [exit code]: a run of the step that ended badly, as koto logs it.
+failed_run() {
+    log_ev "$S" default_action_executed "{\"state\":\"report_questions\",\"exit_code\":${1:-2},\"stderr\":\"report-questions: reading the open questions\",\"stdout\":\"\"}"
+}
+unread_word() { printf '%s' "$OUT" | tr ' ' '\n' | grep '^unread:'; }
+OPEN= UNREAD= WAITS= PRE=open_pre
+run "holding none w1" "The loader is in review." "$WORKER"
+again
+eq "reads: a report that asks nothing, with nothing open here, is none" "0 none" "$RC $(word)"
+eq "reads: it takes koto's open questions and nothing of the record" "1 0" "$(owner_reads) $(record_reads)"
+run "holding none w1" "Should it ship?" "$WORKER"
+again
+[ "$(record_reads)" -gt 0 ] && ok "reads: a question in the text brings the record's reads back" || bad "reads: a question in the text brings the record's reads back" "$(cat "$T/q.calls")"
+: > "$KOTO_STORE/decisions/open-fail"
+run "holding none w1" "The loader is in review." "$WORKER"
+eq "failed read: it stops the step, with no verdict" "2 " "$RC $OUT"
+failed_run 2; failed_run -1; again
+eq "failed read: so does the third" "2 " "$RC $OUT"
+failed_run 137; again
+eq "spent: after three bad runs, one item and no verdict of none" "0 questions 1|unread:koto-questions" "$RC $(printf '%s' "$OUT" | cut -d' ' -f1-2)|$(unread_word)"
+eq "spent: neither koto's questions nor the record are read" "0 0" "$(owner_reads) $(record_reads)"
+eq "spent: the item is the script's own, held by no identity" "question|self|true||2" \
+    "$(list | jq -r '.[0] | "\(.kind)|\(.source)|\(.unread)|\(.identity // "")|\(.options | length)"')"
+run "holding 12 w1" "Should it ship?" "$WORKER"
+failed_run; failed_run; failed_run; again
+eq "spent: a question in the text is kept beside it" "questions 2|Should it ship?" \
+    "$(printf '%s' "$OUT" | cut -d' ' -f1-2)|$(list | jq -r '[.[] | select(.unread != true) | .text] | join("|")')"
+case "$(list | jq -r '.[] | select(.unread) | .text')" in *"about pull request #12"*) ok "spent: the item names the report's pull request" ;;
+    *) bad "spent: the item names the report's pull request" "$(list)" ;; esac
+log_to "$S" report_questions wait; log_to "$S" report_facts report_questions; again
+eq "spent: a later visit reads koto again, and its failure stops the step" "2 1" "$RC $(owner_reads)"
+run "holding none rr" "$(escalation 4 1)" "$COORD"
+failed_run; failed_run; failed_run; again
+eq "spent: a coordinator's escalation, which can't be checked unread, goes to the human" "0 unreadable" "$RC $(word)"
+run "unknown w1" "The loader is in review."
+failed_run; failed_run; failed_run; again
+eq "spent: a report with no holding opens the item too" "0 questions 1" "$RC $(printf '%s' "$OUT" | cut -d' ' -f1-2)"
+rm -f "$KOTO_STORE/decisions/open-fail"
+# A count that can't be read, on a log that can still be sealed against.
+run "holding none w1" "The loader is in review." "$WORKER"
+log_ev "$S" default_action_executed '"not an object"'
+again
+eq "count: one that can't be read is taken as spent, never as none" "0 questions 1|unread:koto-questions" "$RC $(printf '%s' "$OUT" | cut -d' ' -f1-2)|$(unread_word)"
+case "$(list | jq -r '.[0].text')" in *"failed tries can't be counted"*) ok "count: and the item says so" ;; *) bad "count: and the item says so" "$(list)" ;; esac
+eq "hold: when the visit's runs can't be read it hands back to the tick" "0 this visit's runs can't be read, so there is nothing to wait on: tick" \
+    "$(bash "$Q" --hold --session "$S" 2>/dev/null > "$T/hold"; echo "$? $(cat "$T/hold")")"
+run "holding none w1" "The loader is in review." "$WORKER"
+eq "hold: with no background run in this visit it returns at once" "0 no background run in this visit: tick" \
+    "$(bash "$Q" --hold --session "$S" 2>/dev/null > "$T/hold"; echo "$? $(cat "$T/hold")")"
+PRE=
+
 tokens_ok report-questions
 done_tests report-questions

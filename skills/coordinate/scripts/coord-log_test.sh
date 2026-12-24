@@ -8,7 +8,8 @@
 # state's or session's seal, an unsealed token), seal --file and check --key,
 # capture with and without --for and --state, directed-since, run-facts (the
 # found tokens it accepts, no record number, and no run-store subcommand),
-# run-start, vars, entered, entry, evidence (--where, --has), captures,
+# run-start, action-runs (what counts as a failed run, and only since the
+# latest entry), vars, entered, entry, evidence (--where, --has), captures,
 # keys-before, unit (the message and leg paths), count, slug, live-session --all, live-runs, wakes,
 # wake-record (each cause, a ring resolved to report or question, causes naming a
 # question that arrived beside a report, the unit
@@ -551,6 +552,26 @@ msg report alpha "$(printf '```\n  === RESULT ===\n  session=issue_8\n  review_r
 eq "an indented block in a fence is read, its lines trimmed" 'issue_8 {"a":7}' "$(rl --unit alpha --line review_round | jq -r '"\(.session) \(.value)"')"
 rl --unit alpha --line Review-Round > /dev/null 2>&1; eq "a key outside [a-z][a-z0-9_]*: usage" 64 $?
 rl --unit alpha > /dev/null 2>&1; eq "no --line: usage" 64 $?
+
+echo "== action-runs =="
+AR=coordinate-runs-20260926T080000Z
+found_session "$AR" "$(roadmap_vars runs)"
+ar() { bash "$CL" action-runs --session "$AR" --state report_questions 2>/dev/null; }
+act() { log_ev "$AR" default_action_executed "$(jq -nc --arg s "$1" --argjson c "$2" --arg e "$3" '{state: $s, exit_code: $c, stderr: $e}')"; }
+ar > /dev/null; eq "action-runs: a state never entered exits 2" 2 $?
+log_to "$AR" reconcile report_questions 2026-09-26T09:30:00.000Z
+eq "action-runs: a fresh entry has no failed run and no run" '0||2026-09-26T09:30:00.000Z' "$(ar | jq -r '"\(.failed)|\(.run)|\(.entered)"')"
+log_ev "$AR" background_started '{"state":"report_questions","run_id":"r1"}'
+act report_questions -1 "first"
+act report_facts 2 "another state's"
+log_ev "$AR" background_started '{"state":"report_questions","run_id":"r2"}'
+act report_questions 137 "second"
+act report_questions 0 ""
+eq "action-runs: a loss and a signal count, a good run and another state's don't" "2|r2|first second" "$(ar | jq -r '"\(.failed)|\(.run)|\(.stderr | split("\n") | map(select(. != "")) | join(" "))"')"
+[ -d "$(ar | jq -r '.dir')" ] && ok "action-runs: dir is the session's directory" || bad "action-runs: dir is the session's directory" "$(ar)"
+log_to "$AR" report_questions wait; log_to "$AR" report_facts report_questions
+eq "action-runs: a new entry starts again" "0|" "$(ar | jq -r '"\(.failed)|\(.run)"')"
+bash "$CL" action-runs --session "$AR" > /dev/null 2>&1; eq "action-runs: no --state: usage" 64 $?
 
 echo "== live-runs --execution-dir =="
 # Only the runs koto lists under the directory, by whole components; with no

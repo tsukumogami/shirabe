@@ -1537,7 +1537,21 @@ states:
     default_action:
       command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/report-questions.sh" --session "{{SESSION_NAME}}"'
       capture_stdout_as: QUESTIONS
-      fallback: The read failed; tick again.
+      # koto stops a foreground action at 30 seconds, and its own read of the
+      # open questions may take 120 (`koto decisions open`'s default
+      # --deadline-secs), so this one runs in the background, where the time
+      # is the template's to set (shirabe#2270). 300 seconds is that read at
+      # its limit, one question's content at its own (another 120), and the
+      # 50 seconds the whole script was measured at on a loaded host.
+      background: true
+      timeout_secs: 300
+      fallback: >-
+        The read of the report's questions ended badly, so which questions are
+        open is unknown, not none. Tick again with nothing submitted: koto
+        starts the read again. After three such runs the next one reads koto's
+        questions no more and opens a decision that says they are unread. If
+        a run after that ends badly too, stop ticking and take the message
+        above to whoever dispatched you.
     gates:
       report_questions_verdict:
         type: command
@@ -5022,7 +5036,22 @@ dispatched, an escalation or a withdrawal, stored as `coord/questions.json`.
 The questions koto lists as open at this session and raised by the reporting
 worker come first, each by its `identity`, whatever the report's text says.
 
+When the answer's `__action__` condition is `running` (or `orphaned`), koto is
+still reading and nothing will wake you when it ends. Submit nothing, don't
+run the script yourself to get a verdict, and wait with one call, giving the
+Bash tool a `timeout` of 330000:
+`"{{PLUGIN_ROOT}}/skills/coordinate/scripts/report-questions.sh" --hold
+--session {{SESSION_NAME}}`. It returns as soon as the read has ended, usually
+within seconds and after 310 at the latest. Then tick. The call changes
+nothing: when it is cut off, run it again; when it is moved to the background,
+tick once it ends.
+
 <!-- details -->
+
+A read that fails or runs past its 300 seconds is never `none`: the next tick
+starts it again. After three in this visit the run stops reading koto's
+questions and opens a decision saying they are unread, beside any question the
+report's text asks. The questions themselves stay open in koto.
 
 More than ten questions in the text, or a worker's question over 400
 characters, sends the report back to its worker to record and raise them as
@@ -5160,10 +5189,12 @@ Open the items of `coord/questions.json` together: write a file mapping the
 `opened: opened`. An item with an `identity` is a question koto holds: it
 opens from koto's content, Source `question <identity>`, and is never
 re-worded, so leave it out of the file (the script refuses a wording for it).
+Leave out an item marked `unread` too: it says koto's questions for this report
+couldn't be read, and opens in the script's own words, Source `self`.
 
 <!-- details -->
 
-Cover every item with no identity, other than a withdrawal, exactly once. A
+Cover every item with no identity, other than a withdrawal or an `unread` one, exactly once. A
 worker's text is never pasted into the public record: a question, an option,
 each on one line, in words a reader of the record understands without the
 report. The identities come from koto's listing of the questions open at this
