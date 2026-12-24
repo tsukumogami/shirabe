@@ -520,7 +520,7 @@ sender's: `id` is `[A-Za-z0-9._:-]{1,128}`,
 | `unit.template` | name | the opened session's koto template name |
 | `unit.mode` | name | on `dispatched`, the Holdings row's mode; on `session_opened`, work-on's entry mode (`plan_backed`, `issue_backed`, `free_form`) |
 | `unit.pr` | pr | a pull request |
-| `unit.outcome` | name | on `session_opened`, `new`, `attached` or `replaced`; on `retired`, the sealed verdict's outcome word |
+| `unit.outcome` | name | on `session_opened`, `new`, `attached` or `replaced`; on `retired`, `done`, `blocked` or `needs_fix`, the coordinator's last classification of this unit's report, as below |
 | `unit.worker_session` | id | the worker's agent session id, as niwa reports it |
 | `unit.worker_dispatch` | id | the worker's niwa dispatch id, when the sending script has read it |
 
@@ -532,6 +532,19 @@ sent, not dropped. A reader maps the value it joins against the same way.
 
 `unit.mode` and `unit.outcome` mean different things on different kinds, as
 the table says, so a reader filters by kind before reading either.
+
+On `retired`, `unit.outcome` says how the unit ended, never what the teardown
+did to its instance. It is the classification the coordinator last acted on at
+`classify_report` for this unit, since the unit was last dispatched.
+`teardown-handoff.sh` reads it from the coordinator's session log, going back
+through the runs that coordinator took over when its own log says nothing of
+the unit, and seals it in the teardown verdict as an `outcome` line. The field
+is absent when the unit has no such classification, when a later
+classification can't be matched to a unit, when the classification is only in
+a cancelled run whose record a restart carried, when a log can't be read or
+the look-up takes longer than three seconds, when slow reads before it leave
+the seal no time for it, and when the verdict was sealed by a version without
+the line. The teardown goes on in each case.
 
 Every event's time is the moment it is sent, which the sender stamps; no call
 site passes `--at`. A coordinator that restarts, a `land-merge.sh` run again on

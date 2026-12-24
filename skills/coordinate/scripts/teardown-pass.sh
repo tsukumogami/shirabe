@@ -61,9 +61,11 @@
 #            (docs/designs/DESIGN-fleet-cost-emit.md), run as a child whose
 #            output and status are ignored: the topic, this session, the
 #            verdict's job session, dispatch id and pull request (when it
-#            names exactly one), and the unit's request as the archived koto
-#            sessions name it (archive-common.sh ac_dispatch_request). A
-#            field the pass doesn't have is left out;
+#            names exactly one), the unit's request as the archived koto
+#            sessions name it (archive-common.sh ac_dispatch_request), and
+#            the verdict's `outcome` line, the coordinator's last
+#            classification of the unit, as unit.outcome. A field the pass
+#            doesn't have is left out;
 #         5. `niwa destroy <name>` at the workspace root, never forced, with
 #            stdin from /dev/null, so niwa's own loss scan and
 #            running-session check decide and niwa refuses where it would
@@ -403,6 +405,9 @@ read_verdict() {
     HANDOFF=$(sed -n '/^handoff /{s///p;q;}' <<<"$v")
     PRS=$(printf '%s\n' "$v" | sed -n 's/^pr //p')
     DISPATCH=$(sed -n '/^dispatch /{s///p;q;}' <<<"$v")
+    # OUTCOME: the unit's last classification; an older verdict has no line.
+    OUTCOME=$(sed -n '/^outcome /{s///p;q;}' <<<"$v")
+    case "$OUTCOME" in done | blocked | needs_fix) ;; *) OUTCOME="" ;; esac
     KS=$(printf '%s\n' "$v" | sed -n 's/^keyseal //p' | tail -1)
     # Removed mode: the verdict says the unit was torn down outside the pass.
     # Only beside `removed yes` may the instance name be `-`, and then the name
@@ -773,6 +778,7 @@ send_retired() {
         "unit.worker_dispatch=$wd" "unit.pr=$pr"; do
         [ -n "${kv#*=}" ] && f+=("$kv")
     done
+    [ -n "$OUTCOME" ] && f+=("unit.outcome=$OUTCOME")
     bash "$EMIT" event --scope unit-cost --kind retired --koto-dir "$ROOT" ${f[@]+"${f[@]}"} </dev/null >/dev/null 2>&1 || :
 }
 

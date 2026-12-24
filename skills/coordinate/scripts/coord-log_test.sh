@@ -15,7 +15,9 @@
 # from the holding on the leg, every non-acting path, and that it writes nothing),
 # result-line (a report's or progress message's last result block, the latest
 # carrying the key, never another unit's, a merged event's, a line outside a
-# block or an unterminated block; an indented block trimmed), the refusal of
+# block or an unterminated block; an indented block trimmed), classified (the
+# last one of exactly the unit, since its latest dispatch, taken-over runs
+# included, and each way of having no answer), the refusal of
 # a header whose schema_version isn't 1, provenance by template hash and
 # plugin root (and, after the plugin is rewritten in place, by the template
 # path koto compiled the run from and the compiled copy it runs), and
@@ -551,6 +553,139 @@ msg report alpha "$(printf '```\n  === RESULT ===\n  session=issue_8\n  review_r
 eq "an indented block in a fence is read, its lines trimmed" 'issue_8 {"a":7}' "$(rl --unit alpha --line review_round | jq -r '"\(.session) \(.value)"')"
 rl --unit alpha --line Review-Round > /dev/null 2>&1; eq "a key outside [a-z][a-z0-9_]*: usage" 64 $?
 rl --unit alpha > /dev/null 2>&1; eq "no --line: usage" 64 $?
+
+echo "== classified =="
+CS=coordinate-roadmap-classes-20260926T080000Z
+CP=coordinate-roadmap-classes-20260925T080000Z
+CQ=coordinate-roadmap-classes-20260924T080000Z
+SEALED="sealed:9:$(printf '%064d' 0)"
+# fresh: the three runs, each with an empty log and no relation.
+fresh() {
+    local s
+    for s in "$CS" "$CP" "$CQ"; do
+        rm -rf "$KOTO_STORE/sessions/$s" "$KOTO_STORE/context/$s"
+        log_new "$s" "$(roadmap_vars classes)"
+    done
+}
+# read_report <session> <REPORT token>: a report read at report_facts.
+read_report() { log_to "$1" take_report report_facts; log_capture "$1" REPORT "$2 $SEALED"; log_to "$1" report_facts report_questions; }
+# classify <session> <classification> <to>: submitted, and the run leaves on it.
+classify() {
+    log_to "$1" report_questions classify_report
+    log_evidence "$1" classify_report "{\"classification\":\"$2\"}"
+    log_to "$1" classify_report "$3"
+}
+report() { read_report "$1" "holding acme/widgets#7 $2"; classify "$1" "$3" "${4:-wait}"; } # report <session> <topic> <classification>
+sent() { log_evidence "$1" dispatch "{\"dispatched\":\"sent\",\"topic\":\"$2\"}"; }
+cont() { printf '{}' | koto context add "$1" "koto/links/continues/$2"; }
+# cl <topic>: "<exit> <answer>".
+cl() { local o; o=$(bash "$CL" classified --session "$CS" --unit "$1" 2>/dev/null); printf '%s %s' $? "$o"; }
+
+fresh
+eq "classified: a unit with no report has none" "1 " "$(cl alpha)"
+for c in done blocked needs_fix; do
+    fresh; sent "$CS" alpha; report "$CS" alpha "$c"
+    eq "classified: a report classified $c" "0 $c" "$(cl alpha)"
+done
+report "$CS" alpha blocked
+report "$CS" alpha done verify
+eq "classified: of several reports the last counts" "0 done" "$(cl alpha)"
+sent "$CS" beta
+report "$CS" beta needs_fix rebrief
+eq "classified: another unit's later report changes nothing" "0 done" "$(cl alpha)"
+eq "  ... and that unit has its own" "0 needs_fix" "$(cl beta)"
+eq "  ... and a topic that only starts like one has none" "1 " "$(cl alph)"
+# A result read from a request leg passes report_facts too, whose capture names
+# the leg's own unit; the `wait` evidence before it still names another.
+log_evidence "$CS" wait '{"event":"report","unit":"alpha"}'
+report "$CS" alpha done
+log_evidence "$CS" wait '{"event":"leg"}'
+log_to "$CS" wait resume_read
+log_to "$CS" resume_read leg_pick
+log_to "$CS" leg_pick wait_leg
+log_to "$CS" wait_leg take_report
+read_report "$CS" "holding none gamma"
+eq "classified: a leg's report in hand, not classified yet" "1 " "$(cl gamma)"
+# Its questions are settled first, so the run comes back by decision_next.
+log_to "$CS" report_questions decision_open
+log_to "$CS" decision_open decision_next
+log_to "$CS" decision_next classify_report
+log_evidence "$CS" classify_report '{"classification":"blocked"}'
+log_to "$CS" classify_report surface
+eq "  ... classified, it counts for the leg's unit" "0 blocked" "$(cl gamma)"
+eq "  ... and not for the unit whose message came before it" "0 done" "$(cl alpha)"
+sent "$CS" alpha
+eq "classified: a unit dispatched again has no classification yet" "1 " "$(cl alpha)"
+report "$CS" alpha blocked surface
+eq "  ... then only its own" "0 blocked" "$(cl alpha)"
+
+fresh; report "$CS" alpha done
+read_report "$CS" "unknown -"
+classify "$CS" blocked wait
+eq "classified: a later classification no topic matches leaves no answer" "1 " "$(cl alpha)"
+report "$CS" beta done
+eq "  ... another unit's after it doesn't settle that" "1 " "$(cl alpha)"
+report "$CS" alpha needs_fix
+eq "  ... the unit's own after it does" "0 needs_fix" "$(cl alpha)"
+log_to "$CS" take_report report_facts
+log_to "$CS" report_facts report_questions
+classify "$CS" done wait
+eq "classified: a visit that captured no report isn't given the one before" "1 " "$(cl alpha)"
+
+fresh; report "$CS" alpha done
+read_report "$CS" "holding none alpha"
+log_to "$CS" report_questions classify_report
+log_evidence "$CS" classify_report '{"classification":"blocked"}'
+eq "classified: one the run hasn't left on doesn't count" "0 done" "$(cl alpha)"
+log_evidence "$CS" classify_report '{"classification":"needs_fix"}'
+log_to "$CS" classify_report rebrief
+eq "  ... of two on one visit, the one it left on does" "0 needs_fix" "$(cl alpha)"
+read_report "$CS" "holding none alpha"
+log_to "$CS" report_questions classify_report
+log_evidence "$CS" classify_report '{"classification":"done"}'
+log_ev "$CS" directed_transition '{"from":"classify_report","to":"wait"}'
+eq "classified: one the run was moved off by hand doesn't count" "0 needs_fix" "$(cl alpha)"
+
+# Taken-over runs.
+fresh; cont "$CS" "$CP"; cont "$CP" "$CQ"
+report "$CQ" alpha blocked
+eq "classified: the run two takeovers back answers" "0 blocked" "$(cl alpha)"
+sent "$CP" alpha
+eq "classified: a dispatch in a nearer run ends the walk" "1 " "$(cl alpha)"
+report "$CS" alpha done
+eq "classified: the run's own log comes first" "0 done" "$(cl alpha)"
+# The run before ended between launching alpha again and submitting `sent`, so
+# only dispatch_check's capture tells of the second alpha.
+fresh; cont "$CS" "$CP"
+report "$CP" alpha done
+log_capture "$CP" DISPATCH_CHECK "duplicate-topic alpha $SEALED"
+eq "classified: a dispatch check that refused the topic changes nothing" "0 done" "$(cl alpha)"
+log_capture "$CP" DISPATCH_CHECK "ok beta $SEALED"
+eq "  ... nor does one that let another unit through" "0 done" "$(cl alpha)"
+log_capture "$CP" DISPATCH_CHECK "ok alpha $SEALED"
+eq "classified: a unit let through to a dispatch nothing recorded has none" "1 " "$(cl alpha)"
+fresh; cont "$CS" "$CP"
+report "$CP" alpha done
+read_report "$CS" "unknown -"
+classify "$CS" blocked wait
+eq "classified: an unmatched classification ends the walk too" "1 " "$(cl alpha)"
+fresh; cont "$CS" "$CP"; cont "$CP" "$CS"
+# In the background and stopped after 20 seconds, so a walk that never ends
+# fails here by name rather than hanging the suite.
+bash "$CL" classified --session "$CS" --unit alpha >"$T/loop.out" 2>/dev/null &
+LOOP=$!
+for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do kill -0 "$LOOP" 2>/dev/null || break; sleep 1; done
+kill "$LOOP" 2>/dev/null
+wait "$LOOP" 2>/dev/null
+eq "classified: a chain that loops ends with no answer" "1 " "$? $(cat "$T/loop.out")"
+eq "classified: a relation that can't be read" "2 " "$(rm -rf "$KOTO_STORE/context/$CS"; export KOTO_READ_FAIL=$CS; cl alpha)"
+fresh; cont "$CS" "$CP"
+rm -rf "$KOTO_STORE/sessions/$CP"
+eq "classified: a taken-over run whose log can't be read" "2 " "$(cl alpha)"
+fresh; report "$CS" alpha done
+printf '{"seq":' >>"$KOTO_STORE/sessions/$CS/koto-$CS.state.jsonl"
+eq "classified: a log that doesn't parse" "2 " "$(cl alpha)"
+bash "$CL" classified --session "$CS" > /dev/null 2>&1; eq "classified: no --unit: usage" 64 $?
 
 echo "== live-runs --execution-dir =="
 # Only the runs koto lists under the directory, by whole components; with no

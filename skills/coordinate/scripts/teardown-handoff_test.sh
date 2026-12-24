@@ -20,6 +20,11 @@
 # beyond its base, a link anywhere but the issue, no link, and a unit that
 # names no issue refuse; a branch read that fails stops the seal.
 #
+# The outcome line (shirabe#1424): the unit's last classification, in either
+# mode. A look-up that fails, hangs, answers anything else or would start too
+# late leaves the same ready verdict without the line; a refused verdict
+# never has one.
+#
 # The job line follows the job's own state file and the listing's pid, never
 # the listing's state, which Claude Code 2.1.309 reports as working for every
 # job. A job listed working with no pid or a dead one, whose state file reads
@@ -97,7 +102,9 @@ cmd="$1"; shift
 A_file="" A_key="" A_token="" A_state="" A_after=""
 while [ $# -gt 0 ]; do
     case "$1" in
-        --session|--name|--where) shift 2 ;;
+        --unit) A_unit=$2; shift 2 ;;
+        --session) A_session=$2; shift 2 ;;
+        --name|--where) shift 2 ;;
         --key) A_key=$2; shift 2 ;;
         --state) A_state=$2; shift 2 ;;
         --file) A_file=$2; shift 2 ;;
@@ -120,6 +127,16 @@ case "$cmd" in
     evidence)
         [ "$A_state" = teardown ] && [ "$A_after" = 4 ] || exit 64
         printf '{"seq":5,"timestamp":"t","fields":%s}\n' "$(cat "$ST/teardown-ev")" ;;
+    classified)
+        [ -f "$ST/classified" ] || exit 1
+        printf '%s %s\n' "$A_session" "$A_unit" >"$ST/classified-for"
+        cat "$ST/classified"
+        if [ -f "$ST/classified-hangs" ]; then
+            sleep 60 &
+            echo $! >"$ST/hang.pid"
+            wait
+        fi
+        exit "$(cat "$ST/classified-rc" 2>/dev/null || echo 0)" ;;
     *) exit 64 ;;
 esac
 EOF
@@ -230,6 +247,66 @@ eq  "ready: the verdict names the topic, instance, job, transcript, pull request
     "ready|topic w5|instance tsuku+w5 $INST|job $JOB $SID|transcript $TR|pr acme/widgets#600 $MERGE|handoff $URL|dispatch dsp-01" \
     "$(verdict | tr '\n' '|' | sed 's/|$//')"
 eq  "ready: nothing else ran" "" "$(cat "$ST/calls")"
+
+# --- the outcome line: the unit's last classification (shirabe#1424) ---------------------------
+#
+# The control's verdict above has no such line, its unit having no
+# classification. Every way the look-up has no answer gives that same
+# verdict, ready.
+PLAIN=$(verdict)
+for w in done blocked needs_fix; do
+    fixture
+    echo "$w" >"$ST/classified"
+    OUT=$(seal); RC=$?
+    case "$RC $OUT" in "0 handoff-ready keyseal:7:"*) ok "a unit last classified $w is ready" ;; *) bad "a unit last classified $w is ready" "$OUT $(cat "$T/seal.err")" ;; esac
+    eq "  ... and its verdict gains the outcome line alone" "$PLAIN
+outcome $w" "$(verdict)"
+    eq "  ... looked up in this session, for this unit" "coord w5" "$(cat "$ST/classified-for" 2>/dev/null)"
+done
+# no_outcome <label>: the seal is ready on the plain verdict.
+no_outcome() {
+    local out rc
+    out=$(seal); rc=$?
+    case "$rc $out" in "0 handoff-ready keyseal:7:"*) ok "$1: ready" ;; *) bad "$1: ready" "$out $(cat "$T/seal.err")" ;; esac
+    eq "$1: no outcome line" "$PLAIN" "$(verdict)"
+}
+for w in removed '' 'done blocked' "done
+blocked"; do
+    fixture
+    printf '%s\n' "$w" >"$ST/classified"
+    no_outcome "a look-up answering [$(printf '%s' "$w" | tr '\n' '/')]"
+done
+# coord-log.sh seals the verdict too, so it can't be missing altogether: 64 is
+# one too old to know the look-up. One that finds no jq or koto exits 2, and
+# 127 is a shell that can't start it.
+for c in "1 with no answer" "2 on a failed read" "64 not knowing the look-up" "127 not started"; do
+    fixture
+    echo done >"$ST/classified"
+    echo "${c%% *}" >"$ST/classified-rc"
+    no_outcome "a look-up that exits $c"
+done
+fixture
+echo done >"$ST/classified"
+: >"$ST/classified-hangs"
+SECONDS=0
+no_outcome "a look-up that hangs"
+[ "$SECONDS" -lt 10 ] && ok "  ... and the seal didn't wait for it" || bad "  ... and the seal didn't wait for it" "$SECONDS s"
+HUNG=$(cat "$ST/hang.pid" 2>/dev/null)
+for i in 1 2 3 4 5; do kill -0 "$HUNG" 2>/dev/null || break; sleep 1; done
+[ -n "$HUNG" ] && ! kill -0 "$HUNG" 2>/dev/null && ok "  ... and nothing of it is left running" || bad "  ... and nothing of it is left running" "pid [$HUNG]"
+# A bash started with SECONDS in its environment counts on from there, so the
+# seal takes its reads to have used 20 seconds already.
+fixture
+echo done >"$ST/classified"
+OUT=$(export SECONDS=20; seal)
+case "$OUT" in "handoff-ready keyseal:7:"*) ok "a seal whose reads were slow: ready" ;; *) bad "a seal whose reads were slow: ready" "$OUT $(cat "$T/seal.err")" ;; esac
+eq "  ... with no outcome line" "$PLAIN" "$(verdict)"
+[ ! -e "$ST/classified-for" ] && ok "  ... and the look-up never ran" || bad "  ... and the look-up never ran" "it ran"
+fixture
+echo done >"$ST/classified"
+printf '{"teardown":"stopped"}' >"$ST/teardown-ev"
+refused "a refused verdict, whatever the classification" "no handoff link"
+case "$(verdict)" in *$'\noutcome '*) bad "  ... has no outcome line" "$(verdict)" ;; *) ok "  ... has no outcome line" ;; esac
 
 # --- refusals --------------------------------------------------------------------------------
 
@@ -587,6 +664,11 @@ header wk-rm "$RINST/public/repo"
 pjob done
 cseal
 eq  "removed, gone, no directory, every paired job finished: ready" "0|$RVERDICT" "$RC|$(verdict | tr '\n' '|' | sed 's/|$//')"
+rfixture
+header wk-rm "$RINST/public/repo"
+echo blocked >"$ST/classified"
+cseal
+eq  "removed, last classified blocked: the verdict gains the outcome line alone" "0|$RVERDICT|outcome blocked" "$RC|$(verdict | tr '\n' '|' | sed 's/|$//')"
 rm -rf "$PJOB"
 
 # A header symlinked into the store is never read, even when it names the slug.
