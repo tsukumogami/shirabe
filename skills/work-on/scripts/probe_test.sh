@@ -698,7 +698,7 @@ gh_clean; leak leak-pr "$SL"
 grep -q 'repos/o/r/pulls/7/comments' "$GHD/calls" && grep -q -- '--paginate repos/o/r/pulls/7/comments' "$GHD/calls" \
     && grep -q 'repos/o/r/issues/42/comments' "$GHD/calls" \
     && pass "leak-pr reads every page of the inline comments and the issue's comments" \
-    || fail "leak-pr's gh calls: $(cat "$GHD/calls" | tr '\n' ';')"
+    || fail "leak-pr's gh calls: $(cat "$GHD/calls" | tr '\n' ';') rc=$LRC out=[$(printf '%s' "$LOUT" | sed "s/$LV/<value>/g")]"
 
 # gh failing or hanging once the pull request exists holds.
 gh_clean; : > "$GHD/fail"; leak leak-pr "$SL"; check "a gh failure once the pull request exists: exit 2" "$LRC" 2

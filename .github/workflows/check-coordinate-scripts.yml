@@ -72,6 +72,7 @@ jobs:
       matrix:
         slice: [1, 2, 3, 4]
     runs-on: macos-latest
+    timeout-minutes: 60
     env:
       SUITE_SLICE: ${{ matrix.slice }}/4
       SUITE_SLICE_COSTS: skills/coordinate/check-skill.tsv

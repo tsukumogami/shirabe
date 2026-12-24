@@ -5,9 +5,11 @@
 #
 # When a pull request closes, MERGED included,
 # .github/workflows/cancel-closed-pr-macos-runs.yml cancels its unfinished runs
-# of the macOS floor workflows (#950). macOS jobs don't gate a merge, and
-# macos-floor.yml on main is the post-merge macOS check, so a MERGED pull
-# request can end up with checks in gh's `cancel` bucket that nothing failed.
+# of the macOS floor workflows (#950). macOS jobs don't gate a merge. After it,
+# macos-floor.yml checks most lists on main; the lists it leaves out (NOT_DAILY
+# in scripts/check-macos-floor-setup.sh) run in their own workflows when a push
+# to main changes a file they watch. So a MERGED pull request can end up with
+# checks in gh's `cancel` bucket that nothing failed.
 # ci_monitor's `ci_passing` gate counts a cancel as not green, so a run still
 # watching CI when its pull request MERGED could only end at done_blocked
 # (#952).

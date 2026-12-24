@@ -20,7 +20,10 @@
 # plugin root (and, after the plugin is rewritten in place, by the template
 # path koto compiled the run from and the compiled copy it runs), and
 # coord-verdict.sh's exit codes for a valid, a stale and an unknown token,
-# and its refusal of the retired handoff file's `predecessor handoff:<sha>`.
+# its refusal of the retired handoff file's `predecessor handoff:<sha>`, and
+# the detail it prints on a hold at record and verified_confirm: this visit's
+# expectation and reason, and no value when the key is absent, unreadable or
+# from another visit or verdict, the exit code 4 throughout.
 #
 # Usage: bash skills/coordinate/scripts/coord-log_test.sh
 set -uo pipefail
@@ -349,6 +352,47 @@ for w in unauthorized move rendered unparseable handoff-missing title-stale land
     V=$(disc_tok "$w 1")
     bash "$CV" --session "$DS" --state record_find --capture "$V" 2> /dev/null; eq "coord-verdict knows no $w" 3 $?
 done
+echo "== a hold at record or verified_confirm prints its detail =="
+# hold <state> <detail JSON, or none>: coord-verdict.sh on a `waiting` sealed at
+# <state>'s latest visit, with that detail in the key; sets ERR and RC.
+hold() {
+    local k="$KOTO_STORE/context/$HS/coord/record_confirm.json"
+    mkdir -p "${k%/*}"; rm -f "$k"
+    [ "$2" = none ] || printf '%s' "$2" > "$k"
+    bash "$CV" --session "$HS" --state "$1" --capture "$(bash "$CL" seal --session "$HS" --state "$1" --token waiting)" > "$T/out" 2> "$T/err"; RC=$?
+    ERR=$(cat "$T/err")
+}
+HS=coordinate-roadmap-holds-20260926T080000Z
+found_session "$HS" "$(roadmap_vars holds)"
+detail() { jq -nc --arg v "$1" --arg n "$2" '{verdict: $v, visit: $n, expectation: "a row\nfor alpha", reason: "not yet:\ta row"}'; }
+for st in record verified_confirm; do
+    log_to "$HS" wait "$st"
+    OLD=$(bash "$CL" entry --session "$HS" --state "$st"); OLD=${OLD%% *}
+    log_to "$HS" wait "$st"
+    NEW=$(bash "$CL" entry --session "$HS" --state "$st"); NEW=${NEW%% *}
+    hold "$st" "$(detail waiting "$NEW")"
+    eq "$st: a hold still exits 4" 4 "$RC"
+    eq "$st: it prints the expectation, then the reason last, a line each" "$st expects: a row for alpha
+$st not met: not yet: a row" "$(tail -n 2 <<<"$ERR")"
+    eq "$st: and nothing on stdout" "" "$(cat "$T/out")"
+    while IFS='|' read -r what d; do
+        hold "$st" "$d"
+        eq "$st: $what: still exits 4" 4 "$RC"
+        case "$ERR" in *alpha*|*"a row"*) bad "$st: $what: prints no value" "$ERR" ;; *) ok "$st: $what: prints no value" ;; esac
+        case "$(tail -n 1 <<<"$ERR")" in *"couldn't be read"*) ok "$st: $what: says so, last" ;; *) bad "$st: $what: says so, last" "$ERR" ;; esac
+    done <<EOF
+no key|none
+an unreadable key|a row {
+an earlier visit's detail|$(detail waiting "$OLD")
+another verdict's detail|$(detail confirmed "$NEW")
+a detail with no visit|{"verdict":"waiting","expectation":"a row","reason":"a row"}
+EOF
+done
+log_to "$HS" wait land
+hold land "$(detail waiting "$NEW")"
+eq "a hold at another state exits 4" 4 "$RC"
+eq "  ... and prints only its own line" 1 "$(wc -l < "$T/err" | tr -d ' ')"
+
 echo "== wakes =="
 WS=coordinate-roadmap-wakes-20260926T080000Z
 found_session "$WS" "$(roadmap_vars wakes)"

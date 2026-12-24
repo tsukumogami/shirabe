@@ -252,7 +252,9 @@ override = os.environ.get("CHECK_MACOS_FLOOR_SETUP_NOT_DAILY")
 if override is not None:
     NOT_DAILY = tuple((line.split("\t", 1) + [""])[:2] for line in override.splitlines() if line)
 # check-macos-floor-legs.sh's READY_PR_IF, PUSH_ONLY_IF, FLOOR_ONLY_MATRIX and
-# FLOOR_ONLY_IF; a change to one belongs in both files.
+# FLOOR_ONLY_IF. check-suite-slices.sh holds the first two as well, so a change
+# to either of those belongs in all three files, and a change to one of the
+# others in this file and check-macos-floor-legs.sh.
 READY_PR_IF = "github.event_name != 'pull_request' || github.event.pull_request.draft == false"
 PUSH_ONLY_IF = "github.event_name != 'pull_request'"
 FLOOR_ONLY_MATRIX = (
@@ -650,7 +652,9 @@ def show(tools, steps):
 
 net = workflows.get(NET)
 if net is None:
-    print(f"check-macos-floor-setup: {NET} is missing, so no suite runs after merge")
+    print(f"check-macos-floor-setup: {NET} is missing, so the suites it "
+          "runs lose their daily macOS run on main and the one on the commit a release is cut "
+          "from; the lists in NOT_DAILY run in their own workflows and aren't affected")
     sys.exit(1)
 
 matrix_jobs, folded_jobs = [], []

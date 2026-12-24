@@ -178,7 +178,11 @@ def case_routes(suites):
             if arm and not passed & set(re.split(r"\s*\|\s*", arm.group(1))):
                 continue
             for suite in suites:
-                if suite not in found and starts(line, suite):
+                # `suite in line` first: starts() needs the path in the line,
+                # and it compiles one pattern per suite. Python keeps 512, so
+                # with more suites than that it would compile every pattern
+                # again on every line, minutes per run.
+                if suite not in found and suite in line and starts(line, suite):
                     found[suite] = script
     return found
 
