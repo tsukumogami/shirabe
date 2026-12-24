@@ -417,6 +417,166 @@ else
     fail "job-level block on its own group (rc=$RC): $OUT"
 fi
 
+# A job that can run on macOS needs a limit of its own. runner_job <dir>
+# <runs-on> [<limit>] [<matrix line>] writes runner.yml with one job.
+runner_job() {
+    good "$1"
+    {
+        printf 'name: Runner\n%s\n' "$ON_PR"
+        printf 'concurrency:\n  group: %s\n  cancel-in-progress: %s\n' "$GROUP" "$CANCEL"
+        printf 'jobs:\n  suite:\n'
+        [ -z "${4:-}" ] || printf '    strategy:\n      matrix:\n        %s\n' "$4"
+        printf '    runs-on: %s\n' "$2"
+        [ -z "${3:-}" ] || printf '    timeout-minutes: %s\n' "$3"
+        printf '    steps:\n      - run: "true"\n'
+    } >"$1/runner.yml"
+}
+# limit_case <fails|passes> <what> <runs-on> [<limit>] [<matrix line>]
+LIMIT_CASE=0
+limit_case() {
+    local dir
+    LIMIT_CASE=$((LIMIT_CASE + 1))
+    dir="$T/limit-$LIMIT_CASE"
+    runner_job "$dir" "$3" "${4:-}" "${5:-}"
+    guard "$dir"
+    if [ "$1" = fails ] && [ "$RC" -eq 1 ] && has "runner.yml: macos-time-limit: job suite " \
+        && [ "$(count ': macos-time-limit: ')" -eq 1 ]; then
+        pass "time limit: $2 fails, naming the job"
+    elif [ "$1" = passes ] && [ "$RC" -eq 0 ]; then
+        pass "time limit: $2 passes"
+    else
+        fail "time limit: $2 should be: $1 (rc=$RC): $OUT"
+    fi
+}
+
+READY_OS='os: ${{ fromJSON(github.event.pull_request.draft && '"'"'["ubuntu-latest"]'"'"' || '"'"'["ubuntu-latest", "macos-latest"]'"'"') }}'
+limit_case fails "a macOS job with no limit" macos-latest
+limit_case passes "a macOS job with a limit" macos-latest 20
+limit_case passes "a Linux job with no limit" ubuntu-latest
+limit_case fails "a matrix that names macOS" '${{ matrix.os }}' "" 'os: [ubuntu-latest, macos-latest]'
+limit_case passes "a matrix that names macOS, with a limit," '${{ matrix.os }}' 90 'os: [ubuntu-latest, macos-latest]'
+limit_case passes "a matrix of Linux runners" '${{ matrix.os }}' "" 'os: [ubuntu-latest, ubuntu-24.04]'
+limit_case fails "a macOS runner in a matrix include" '${{ matrix.runner }}' "" 'include: [{arch: x64, runner: ubuntu-latest}, {arch: arm64, runner: macos-14}]'
+limit_case fails "a macOS runner in a matrix written as fromJSON" '${{ matrix.os }}' "" "$READY_OS"
+limit_case fails "a runner taken from another job's output" '${{ needs.plan.outputs.os }}'
+limit_case fails "a matrix taken from another job's output" '${{ matrix.os }}' "" 'os: ${{ fromJSON(needs.plan.outputs.os) }}'
+limit_case fails "a runner taken from a repository variable" '${{ vars.RUNNER }}'
+limit_case fails "a runner taken from a variable in brackets" "\${{ vars['RUNNER'] }}"
+limit_case fails "a runner group with no labels" '{group: big}'
+limit_case fails "a runner group with no labels in a matrix" '${{ matrix.r }}' "" 'r: [{group: big}]'
+# These name Linux too, so only the reading of the value itself can fail them:
+# the fallback or the group's name says nothing about the runner a job gets.
+limit_case fails "a job output with a Linux fallback" "\${{ needs.plan.outputs.os || 'ubuntu-latest' }}"
+limit_case fails "a repository variable with a Linux fallback" "\${{ vars.RUNNER || 'ubuntu-latest' }}"
+limit_case fails "a variable in brackets with a Linux fallback" "\${{ vars['RUNNER'] || 'ubuntu-latest' }}"
+limit_case fails "a dispatch payload with a Linux fallback" "\${{ github.event.client_payload.os || 'ubuntu-latest' }}"
+limit_case fails "an input in brackets with a Linux fallback" "\${{ inputs['os'] || 'ubuntu-latest' }}"
+limit_case fails "a matrix from a job output with a Linux fallback" '${{ matrix.os }}' "" \
+    "os: \${{ fromJSON(needs.plan.outputs.os || '[\"ubuntu-latest\"]') }}"
+limit_case fails "a runner group with no labels whose name says Linux" '{group: linux-big}'
+limit_case fails "a label list that names no system" '[self-hosted, arm64]'
+limit_case passes "a label list that names Linux" '[self-hosted, linux, arm64]'
+limit_case passes "a runner group with a Linux label" '{group: big, labels: ubuntu-latest}'
+limit_case fails "GitHub's own default written out" macos-latest 360
+limit_case fails "a limit of 0" macos-latest 0
+limit_case fails "a limit given as an expression" macos-latest '${{ fromJSON(vars.LIMIT) }}'
+# One matrix entry may have a longer limit, in this form alone.
+SUITES='suite: [big, small]'
+limit_case passes "a longer limit for one matrix entry" macos-latest "\${{ matrix.suite == 'big' && 120 || 90 }}" "$SUITES"
+limit_case fails "360 for one matrix entry" macos-latest "\${{ matrix.suite == 'big' && 360 || 90 }}" "$SUITES"
+limit_case fails "360 for the other matrix entries" macos-latest "\${{ matrix.suite == 'big' && 120 || 360 }}" "$SUITES"
+limit_case fails "0 for one matrix entry" macos-latest "\${{ matrix.suite == 'big' && 0 || 90 }}" "$SUITES"
+limit_case fails "0 for the other matrix entries" macos-latest "\${{ matrix.suite == 'big' && 120 || 0 }}" "$SUITES"
+limit_case fails "a variable for one matrix entry" macos-latest "\${{ matrix.suite == 'big' && vars.LIMIT || 90 }}" "$SUITES"
+limit_case fails "a variable for the other matrix entries" macos-latest "\${{ matrix.suite == 'big' && 120 || vars.LIMIT }}" "$SUITES"
+limit_case fails "text before a matrix limit" macos-latest "1\${{ matrix.suite == 'big' && 120 || 90 }}" "$SUITES"
+limit_case fails "text after a matrix limit" macos-latest "\${{ matrix.suite == 'big' && 120 || 90 }}0" "$SUITES"
+limit_case fails "a second condition before a matrix limit" macos-latest \
+    "\${{ matrix.suite == 'big' && matrix.os == 'x' && 120 || 90 }}" "$SUITES"
+limit_case fails "a second condition after a matrix limit" macos-latest \
+    "\${{ matrix.suite == 'big' && 120 || matrix.suite == 'small' && 60 || 90 }}" "$SUITES"
+limit_case fails "a matrix limit that compares something else" macos-latest \
+    "\${{ github.event_name == 'push' && 120 || 90 }}" "$SUITES"
+
+# The workflows as committed, macos-floor.yml's own limits among them.
+guard "$SCRIPT_DIR/../.github/workflows"
+if [ -f "$SCRIPT_DIR/../.github/workflows/macos-floor.yml" ] && [ "$RC" -eq 0 ]; then
+    pass "time limit: the committed workflows pass, macos-floor.yml among them"
+else
+    fail "time limit: the committed workflows should pass (rc=$RC): $OUT"
+fi
+
+# input_runner <dir> <input default> [<value a caller passes>]: a reusable
+# workflow whose job takes its runner from an input.
+input_runner() {
+    good "$1"
+    {
+        printf 'name: Reusable\non:\n  workflow_call:\n    inputs:\n      runs-on:\n'
+        printf '        type: string\n        default: %s\n' "$2"
+        printf 'jobs:\n  suite:\n    runs-on: ${{ inputs.runs-on }}\n    steps:\n      - run: "true"\n'
+    } >"$1/reusable.yml"
+    [ -z "${3:-}" ] || {
+        printf 'name: Caller\non: workflow_dispatch\njobs:\n  call:\n'
+        printf '    uses: ./.github/workflows/reusable.yml\n    with:\n      runs-on: %s\n' "$3"
+    } >"$1/caller.yml"
+}
+input_runner "$T/input-linux" ubuntu-latest ubuntu-24.04
+guard "$T/input-linux"
+LINUX_RC=$RC LINUX_OUT=$OUT
+input_runner "$T/input-default" macos-latest
+guard "$T/input-default"
+DEFAULT_RC=$RC DEFAULT_OUT=$OUT
+input_runner "$T/input-caller" ubuntu-latest macos-latest
+guard "$T/input-caller"
+WANT="reusable.yml: macos-time-limit: job suite can run on macOS through the input runs-on and has no"
+if [ "$LINUX_RC" -eq 0 ] && [ "$DEFAULT_RC" -eq 1 ] && [ "$RC" -eq 1 ] && has "$WANT" \
+    && grep -qF -- "$WANT" <<<"$DEFAULT_OUT" && [ "$(count ': macos-time-limit: ')" -eq 1 ]; then
+    pass "time limit: a runner input fails when its default or a caller here names macOS, and passes when neither does"
+else
+    fail "runner input: linux (rc=$LINUX_RC) $LINUX_OUT; default (rc=$DEFAULT_RC) $DEFAULT_OUT; caller (rc=$RC) $OUT"
+fi
+
+# input_case <what> <dir>: a runner input that can be macOS, one finding.
+input_case() {
+    guard "$2"
+    if [ "$RC" -eq 1 ] && has "$WANT" && [ "$(count ': macos-time-limit: ')" -eq 1 ]; then
+        pass "time limit: a runner input fails when $1"
+    else
+        fail "time limit: a runner input should fail when $1 (rc=$RC): $OUT"
+    fi
+}
+input_runner "$T/input-options" ubuntu-latest
+sed 's/^  workflow_call:/  workflow_dispatch:/; s/^        type: string/        type: choice\n        options: [ubuntu-latest, macos-latest]/' \
+    "$T/input-options/reusable.yml" >"$T/options.yml" && mv "$T/options.yml" "$T/input-options/reusable.yml"
+input_case "one of its options is macOS" "$T/input-options"
+input_runner "$T/input-matrix" ubuntu-latest '${{ matrix.os }}'
+{
+    printf 'name: Caller\non: workflow_dispatch\njobs:\n  call:\n    strategy:\n      matrix:\n'
+    printf '        os: [ubuntu-latest, macos-latest]\n    uses: ./.github/workflows/reusable.yml\n'
+    printf '    with:\n      runs-on: ${{ matrix.os }}\n'
+} >"$T/input-matrix/caller.yml"
+input_case "a caller here passes macOS from its matrix" "$T/input-matrix"
+# The caller passes on an input of its own, whose default is the second
+# argument; it also calls itself, which has to end.
+forwarded() {
+    input_runner "$1" ubuntu-latest
+    {
+        printf 'name: Forward\non:\n  workflow_call:\n    inputs:\n      os:\n'
+        printf '        type: string\n        default: %s\njobs:\n' "$2"
+        printf '  call:\n    uses: ./.github/workflows/reusable.yml\n    with:\n      runs-on: ${{ inputs.os }}\n'
+        printf '  again:\n    uses: ./.github/workflows/forward.yml\n    with:\n      os: ${{ inputs.os }}\n'
+    } >"$1/forward.yml"
+}
+forwarded "$T/input-forward" macos-latest
+input_case "a caller here passes on an input that can be macOS" "$T/input-forward"
+forwarded "$T/input-forward-linux" ubuntu-24.04
+guard "$T/input-forward-linux"
+if [ "$RC" -eq 0 ]; then
+    pass "time limit: a runner input passed on from an input that is Linux passes"
+else
+    fail "time limit: a Linux runner input passed on should pass (rc=$RC): $OUT"
+fi
+
 # Malformed input is exit 2 with one line naming the file, never a traceback.
 one_line_refusal() { # <file name>
     [ "$RC" -eq 2 ] && [ "$(printf '%s\n' "$OUT" | wc -l)" -eq 1 ] && has "$1" && ! has "Traceback"
@@ -803,7 +963,7 @@ macos_job() { # <root> <runs-on value>
         printf 'name: Old\n%s\n' "$ON_PR"
         printf 'concurrency:\n  group: %s\n  cancel-in-progress: %s\n' "$GROUP" "$CANCEL"
         printf 'jobs:\n  lint:\n    strategy:\n      matrix:\n        os: %s\n' "$2"
-        printf '    runs-on: ${{ matrix.os }}\n    steps:\n      - run: "true"\n'
+        printf '    runs-on: ${{ matrix.os }}\n    timeout-minutes: 20\n    steps:\n      - run: "true"\n'
     } >"$1/.github/workflows/old.yml"
 }
 tree "$T/tree-macos-kept"
