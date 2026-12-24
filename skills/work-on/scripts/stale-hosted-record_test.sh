@@ -61,7 +61,7 @@ refuse() {
         code) echo '{"error":"words that may change: bucket SECRET-BUCKET","code":"store_mismatch","applied":false}' ;;
         envelope) echo '{"error":{"code":"store_mismatch","message":"words that may change"}}' ;;
         named) echo '{"error":"store_mismatch: words that may change","command":"context remove"}' >&2 ;;
-        other) echo 'the disk is on fire' >&2; exit 1 ;;
+        other) printf '%s\n' 'the disk is on fire' 'try koto session resolve s --keep local' >&2; exit 1 ;;
         conflict) echo '{"error":"run resolve_command to choose","code":"session_conflict","applied":false,"resolve_command":"koto session resolve s --keep <local|remote>"}' ;;
         owed) echo '{"error":"kept here","code":"push_owed","applied":true,"push_command":"koto session flush s"}' ;;
     esac
@@ -70,7 +70,9 @@ refuse() {
 [ -n "${KOTO_STUB_FAIL-}" ] && [ "${2-}" = "$KOTO_STUB_FAIL" ] && {
     echo '{"error":"no bucket is set","code":"cloud_bucket_unset","applied":false}'; exit 3; }
 case "$1 ${2-}" in
-    "context exists") [ -f "$KOTO_STUB_STORE/$copy/$3.$4" ] ;;
+    "context exists")
+        [ "${KOTO_STUB_EXISTS-}" != loud1 ] || { echo '{"error":"the lookup failed","code":"session_lookup_failed"}'; exit 1; }
+        [ -f "$KOTO_STUB_STORE/$copy/$3.$4" ] ;;
     "context get")
         [ -f "$KOTO_STUB_STORE/$copy/$3.$4" ] || copy=host
         [ -f "$KOTO_STUB_STORE/$copy/$3.$4" ] || { echo '{"error":"failed to read the key","command":"context get"}'; exit 3; }
@@ -216,7 +218,7 @@ check "command 3 ran the map's command" ran
 # Another shell removes the record between the refusal and command 1.
 fresh; seed own "$OLD_HEAD"; seed host "$OLD_HEAD"
 start
-check "it says which answer means no record" said "Exit 1 means there is none"
+check "it says which answer means no record" said "Exit 1 with nothing printed means there is none"
 check "it says a read that fails any other way is no reason to remove" said "Anything else: stop"
 C1=$(printed 1); CX=$(printed 2); C2=$(printed 3); C3=$(printed 4)
 rm -f "$T/store/own/$KEY" "$T/store/host/$KEY"
@@ -247,9 +249,11 @@ check "conflict: koto session resolve is never suggested" not grep -qE 'session 
 KOTO_STUB_REFUSAL=owed start
 check "owed: --start exits 2" rc_is 2
 [ "$(printed 1)" = "koto session flush $S" ] && pass "owed: the first command pushes what is owed" || fail "owed: the first command is [$(printed 1)]"
+check "owed: it doesn't claim the key is already removed" not said "The key is removed on this host"
 KOTO_STUB_REFUSAL=other start
 check "no named error: --start exits 2" rc_is 2
 check "no named error: koto's own words are passed on" said "the disk is on fire"
+check "no named error: but not a session resolve command" not said "session resolve"
 check "no named error: the commands are printed too" test "$(printed_count)" = 4
 
 echo "--- the current head's key"
@@ -296,11 +300,18 @@ for verb in exists get; do
     check "$verb fails: no suite started" none_started
     check "$verb fails: the error is named" said "exited 3 (cloud_bucket_unset)"
     check "$verb fails: it says what isn't known" said "it isn't known whether"
-    check "$verb fails: it says the run's own settings may be needed" said "with the run's own session store settings"
+    check "$verb fails: it says to get the answer in the shell the start runs in" said "in the shell the start will run in"
+    check "$verb fails: it never sends the start to a shell with the run's settings" not said "own session store settings"
     check "$verb fails: nothing is removed" not grep -q '^context remove' "$T/store/calls"
     bash -c "$(printed 1)" >/dev/null 2>&1; r=$?
     [ "$r" -eq 0 ] && pass "$verb fails: once koto answers, command 1 succeeds" || fail "$verb fails: command 1 [$(printed 1)] exited $r"
 done
+
+fresh; seed host "$OLD_HEAD"
+KOTO_STUB_EXISTS=loud1 start
+check "exit 1 with an error isn't no record: --start exits 2" rc_is 2
+check "exit 1 with an error isn't no record: no suite started" none_started
+check "exit 1 with an error isn't no record: the error is named" said "exited 1 (session_lookup_failed)"
 
 echo
 echo "stale-hosted-record_test: $PASS_COUNT passed, $FAIL_COUNT failed"

@@ -964,14 +964,16 @@ record for the current head, and does one of three things there:
   to run, one per line: read the record with the run's own settings, stop if it names the
   current head, otherwise remove it, then repeat the start with the same environment
   settings as before. A read that fails isn't yet "no record": `koto context exists`, also
-  printed, says so with exit 1, and then the removal still clears this host's copy, which
+  printed, says so with exit 1 and no output, and then the removal still clears this host's copy, which
   would refuse the next start too.
 - It sees no key: it warns on stderr that the run's own store wasn't checked, prints the
   command that checks it and the one that removes an earlier head's record, and goes on. A
   local result can't replace a record that does exist for this head, and the run can stall at
   the record.
 - koto can't answer at all: it exits 2, since that isn't the same as no record, and prints
-  the command that has to work before the start is repeated.
+  the command that has to work, in the shell the start runs in, before the start is
+  repeated. The suite itself is never sent to a shell with the run's store settings, where a
+  test could reach a real session.
 
 The hosted wait is measured from `taken_at` and lasts up to 120 minutes. It isn't charged to
 the run's 115-minute budget, which only bounds the local commands.

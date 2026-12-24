@@ -3574,7 +3574,9 @@ fi
 #    then reads this host's copy of the session and refuses to write it.
 
 # koto_error_name <koto's output>: the name koto gives its error, or nothing.
-# It is `code`, `error.code`, or the `name:` an `error` string begins with.
+# It is `code`, `error.code`, or the `name:` an `error` string begins with. Any
+# lowercase word before a colon counts as that name, and a caller that gets a
+# name doesn't print the rest.
 koto_error_name() {
     printf '%s' "$1" | jq -Rrs '
         [ (fromjson? // empty), (split("\n")[] | fromjson? // empty)
@@ -3602,14 +3604,15 @@ say_steps() {
 # one), so the start can't go on past it. An error with a name is passed on by
 # that name alone, since koto's own text can name a store's settings. Without a
 # name that text is all there is to go by, so it is printed, less any line with
-# a `session resolve` command.
+# a `session resolve` command. Like store_unread, it prints REPEAT and AGAIN,
+# which drop_stale_record sets.
 stale_record_refused() {
     local name own="In a shell on this host with the run's own session store settings"
     name=$(koto_error_name "$3")
     [ -n "$name" ] || [ -z "$3" ] || grep -v 'session resolve' <<<"$3" >&2
     echo "run-verification: could not remove the hosted_of_record key of $SESSION, recorded for [$1], not $HEAD_SHA: koto exited $2${name:+ ($name)}. No suite was started. Next:" >&2
     if [ "$name" = push_owed ]; then
-        say_steps "1. The key is removed on this host, but not yet in the run's store. $own, push it:" \
+        say_steps "1. This host holds a change to the session that the run's store doesn't have yet. $own, push it:" \
             "\$ koto session flush $SESSION" \
             "2. $REPEAT" "\$ $AGAIN"
         exit 2
@@ -3621,24 +3624,25 @@ stale_record_refused() {
         "If its \"head\" is $HEAD_SHA, stop: that record is for this commit and must stay. The run goes on from it with the hosted checks it names." \
         "If that read fails, ask in the same shell whether there is a record at all:" \
         "\$ koto context exists $SESSION hosted_of_record" \
-        "Exit 1 means there is none: go on to step 2, which also clears this host's copy. Anything else: stop, and first fix what koto reported." \
-        "2. If the record is for another commit, or there is none, remove it in the same shell:" \
+        "Exit 1 with nothing printed means there is none: go on to step 2, which also clears this host's copy. Anything else: stop, and first fix what koto reported." \
+        "2. If the record isn't for this commit, or there is none, remove it in the same shell:" \
         "\$ koto context remove $SESSION hosted_of_record" \
         "3. $REPEAT" "\$ $AGAIN"
     exit 2
 }
 
 # store_unread <verb> <exit> <koto's output>: koto couldn't answer, which is
-# not the same as no record.
+# not the same as no record. The answer has to come in the shell the start runs
+# in. Never send the start to a shell with the run's store settings: the suite
+# would run with them too, and a test could reach a real session.
 store_unread() {
-    local name until="exits 0, or 1 for no record"
-    [ "$1" != get ] || until="prints the record"
+    local name until="exits 0, or exits 1 and prints nothing (no record)"
+    [ "$1" != get ] || until="prints the record (if another shell has removed the record since, go on to step 2)"
     name=$(koto_error_name "$3")
     [ -n "$name" ] || [ -z "$3" ] || grep -v 'session resolve' <<<"$3" >&2
     echo "run-verification: koto context $1 $SESSION hosted_of_record exited $2${name:+ ($name)}, so it isn't known whether the session holds a hosted record, or for which commit. No suite was started. Next:" >&2
-    say_steps "1. Fix what koto reported, until this command $until:" \
+    say_steps "1. Fix what koto reported, until, in the shell the start will run in, this command $until:" \
         "\$ koto context $1 $SESSION hosted_of_record" \
-        "If it only does so in a shell with the run's own session store settings, use that shell for step 2 too." \
         "2. $REPEAT" "\$ $AGAIN"
     exit 2
 }
@@ -3668,13 +3672,16 @@ drop_stale_record() {
     AGAIN="$(printf '%q' "$SELF") --start --session $SESSION"
     [ -z "$BASE_REF" ] || AGAIN="$AGAIN --base-ref $(printf '%q' "$BASE_REF")"
     REPEAT="In $ROOT, repeat the start, with the same environment settings as before (a TMPDIR or a toolchain's home set in front of it, for one):"
-    out=$(koto context exists "$SESSION" hosted_of_record 2>&1)
+    # As in ctx_read, only exit 1 with nothing on stdout is an absent key. koto
+    # prints a read's error on stdout; stderr stays out of both reads, since a
+    # warning there is neither an error nor part of the key's JSON.
+    out=$(koto context exists "$SESSION" hosted_of_record)
     rc=$?
-    case "$rc" in
-        0) ;;
-        1) warn_unseen_store; return 0 ;;
-        *) store_unread exists "$rc" "$out" ;;
-    esac
+    if [ "$rc" -eq 1 ] && [ -z "$out" ]; then
+        warn_unseen_store
+        return 0
+    fi
+    [ "$rc" -eq 0 ] || store_unread exists "$rc" "$out"
     key=$(koto context get "$SESSION" hosted_of_record)
     rc=$?
     [ "$rc" -eq 0 ] || store_unread get "$rc" "$key"

@@ -555,6 +555,8 @@ the record.
    `--record` writes a fresh key that replaces any earlier one. When koto
    refuses the removal, as it does in a shell without the run's session
    store settings, `--start` exits 2 and prints the commands to run.
+   `skills/work-on/references/verification-map.md` has the other two cases:
+   no key visible in another store, and a koto that can't answer.
 
 Under `/execute`, a shared-branch child reaches `pr_status: shared` with
 its record, which names its checks at its own head. The shared pull request
