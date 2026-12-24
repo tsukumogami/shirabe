@@ -648,9 +648,17 @@ blocks in short koto slices on the run's wake file and, between slices,
 reads GitHub for every pull request a holding in flight links, on the REST
 routes `scripts/checks-read.sh` reads (the pull request, its head's check
 runs and its head's combined status), the same read `checks_facts` makes.
-That is three requests a pull request, so the read comes once a minute for
-up to two pull requests and a minute per two beyond that, five minutes at
-ten: never more than 360 requests an hour. It prints one line and exits on the first of a ring (a
+That is three requests a pull request, read once every five minutes for up
+to ten pull requests and five minutes more per further ten: never more than
+360 requests an hour. `WAIT_WATCH_READ_SECS` sets another pace. Only GitHub
+waits for it; a ring is heard at once. One session reads each pull request's
+checks at a time: its worker while it brings the checks to green, and for the
+run this one watcher, never a second poll of yours. A merge rests on neither:
+`merge-exec.sh` reads the checks again at the exact head it merges. When GitHub's quota
+is used up the watcher waits until the time the reply names, or longer after
+each refusal that names none, and says on stderr how old its last good read
+is; that is never a failed or a passed check, so there is nothing to tick.
+It prints one line and exits on the first of a ring (a
 leg result, a question raised to the run, a takeover), a checks finish not
 yet in `wait/checks_seen`, a checks read GitHub refused that isn't there
 either, the bound, or a takeover koto refused. The harness's

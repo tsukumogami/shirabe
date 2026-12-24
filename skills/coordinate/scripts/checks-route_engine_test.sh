@@ -49,9 +49,12 @@ mkdir -p "$CK" "$T/cbin"
 # $CK/pr.json, $CK/runs.json and $CK/status.json, each logged to $CK/calls.
 # $CK/status.fail answers the status route a server error (a read a later one
 # may get past); $CK/refuse answers the check-runs route as GitHub refuses a
-# token it won't show checks to (HTTP 403, no rate limit).
+# token it won't show checks to (HTTP 403, no rate limit). The watcher asks
+# with a trailing --include, checks-facts.sh without, and each answer carries
+# headers only when they were asked for.
 { printf "#!/usr/bin/env bash\nCK=%q\nREAL=%q\n" "$CK" "$T/bin/gh"; cat <<'EOF'; } > "$T/cbin/gh"
-case "$*" in
+ARGS="$*"
+case "${ARGS% --include}" in
     "api --method GET repos/acme/widgets/pulls/12") f=pr ;;
     "api --method GET --paginate repos/acme/widgets/commits/"*"/check-runs?per_page=100") f=runs ;;
     "api --method GET --paginate repos/acme/widgets/commits/"*"/status?per_page=100") f=status ;;
@@ -70,6 +73,7 @@ if [ "$f" = status ] && [ -e "$CK/status.fail" ]; then
     echo "gh: Bad Gateway (HTTP 502)" >&2; exit 1
 fi
 [ -f "$CK/$f.json" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+case "$ARGS" in *" --include") printf 'HTTP/2.0 200 OK\r\nX-Ratelimit-Remaining: 4999\r\n\r\n' ;; esac
 cat "$CK/$f.json"
 EOF
 chmod +x "$T/cbin/gh"
@@ -116,7 +120,7 @@ calls() { cat "$CK/calls" 2>/dev/null | grep -c . ; }
 # host can't end the watch before its first read; cause=bound is a failure.
 watcher() {
     printf '%s/.koto/wakes/%s' "$HOME" "$S" > "$CK/ring"
-    (cd "$WD" && WAIT_WATCH_SLICE_SECS=1 WAIT_WATCH_READ_SECS=1 bash "$PS/wait-watch.sh" --session "$S" --bound-secs 60 2>/dev/null) \
+    (cd "$WD" && SHIRABE_STATE_DIR="$T/state" WAIT_WATCH_SLICE_SECS=1 WAIT_WATCH_READ_SECS=1 bash "$PS/wait-watch.sh" --session "$S" --bound-secs 60 2>/dev/null) \
         | sed 's/ cursor=.*//'
     : > "$CK/ring"
 }

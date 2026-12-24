@@ -102,6 +102,11 @@ No variable passes an incomplete or a red floor: the tests stay in the
 release. A run stays incomplete or red until a person re-runs its failed jobs
 on GitHub, and the check, run again, then reads that run's newest attempt.
 
+While it waits, the check asks GitHub only for the runs recorded on the
+commit. Before it decides that the commit has none, it reads the workflow's
+whole history once, and an answer that isn't a list of runs stops the release
+rather than counting as none.
+
 The check never dispatches while any dispatched floor run for another commit is
 unfinished, as when main moved since an earlier pass: it waits for that run
 first.

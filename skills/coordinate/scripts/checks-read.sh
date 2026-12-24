@@ -32,20 +32,32 @@
 #   and <dir>/cr.failed.json, the failed checks as [{name, link}] (a check
 #   run's details_url, a status's target_url; both raw, for the caller to
 #   clean). Returns 1 on a failure a later read may get past: a rate limit
-#   (HTTP 429, or HTTP 403 whose message names a rate limit), HTTP 5xx, no
-#   HTTP status at all (the network, a deadline), or an answer of another
-#   shape. Returns 2 when GitHub refused the read: HTTP 401, 404, a 403 that
+#   (cr_quota, below), HTTP 5xx, no HTTP status at all (the network, a
+#   deadline), or an answer of another shape. Returns 2 when GitHub refused the read: HTTP 401, 404, a 403 that
 #   is no rate limit, or any other 4xx. On 1 and 2 CR_DETAIL is set to
 #   `gh-exit-<n>[,http-<code>]` (exit `x` when the runner doesn't record it),
 #   CR_HTTP to the HTTP status or empty, and CR_HEAD to the head when the
 #   pull request read had answered one before a checks read failed (empty
 #   otherwise). gh's stderr is never relayed beyond that.
 #
+# cr_quota <outfile>
+#   Whether a failed call was refused because the account's quota is used up,
+#   and until when: the one place that decides it. cr_read runs it on every
+#   failed call, so after it returns 1 CR_QUOTA is 1 when that was why, else
+#   empty, and CR_QUOTA_UNTIL is the epoch second GitHub named, or empty when
+#   it named none. A used-up quota is HTTP 429, or a 403 whose message names
+#   a rate limit, that carries retry-after, or whose x-ratelimit-remaining is
+#   0. The time is retry-after's, else x-ratelimit-reset's when none remain.
+#   `gh api rate_limit` is never asked: it doesn't cover every limit GitHub
+#   applies.
+#
 # The runner. Each call is `"$CR_GH" <outfile> api --method GET [--paginate]
 # <route>`; the runner must write gh's stdout to <outfile> and its stderr to
-# <outfile>.err, may write gh's exit status to <outfile>.rc, and returns
-# non-zero on a failed call. The default, cr_gh, runs gh once; checks-facts.sh
-# sets CR_GH to its deadline-bound runner.
+# <outfile>.err, may write gh's exit status to <outfile>.rc and the last
+# page's response headers to <outfile>.head, and returns non-zero on a failed
+# call. The default, cr_gh, runs gh once and writes both; checks-facts.sh sets
+# CR_GH to its deadline-bound runner, which writes no headers, so there
+# cr_quota goes by the status and the message alone.
 #
 # The repository and number are checked against their patterns (no `.` or
 # `..` component in the repository), and the head against 40 hex before it
@@ -55,12 +67,47 @@ CR_GH=${CR_GH:-cr_gh}
 # A refusal's detail as the watcher's checks-error line carries it.
 RE_CHECKS_DETAIL='^(gh-exit-([0-9]{1,3}|x)(,http-[0-9]{3})?|pattern)$'
 
+# With --include gh prints each page's status line and headers, an empty line,
+# then the page. A JSON answer has no raw newline inside a string, so a line
+# starting `HTTP/` outside the headers can only start the next page's.
 cr_gh() {
     local out=$1 rc
     shift
-    gh "$@" < /dev/null > "$out" 2> "$out.err"; rc=$?
+    rm -f "$out.head"
+    gh "$@" --include < /dev/null > "$out.raw" 2> "$out.err"; rc=$?
     echo "$rc" > "$out.rc"
+    awk -v head="$out.head" '
+        !inhead && /^HTTP\// { inhead = 1; lines = ""; next }
+        inhead { sub(/\r$/, ""); if ($0 == "") inhead = 0; else lines = lines $0 "\n"; next }
+        { print }
+        END { if (lines != "") printf "%s", lines > head }' "$out.raw" > "$out"
     return "$rc"
+}
+
+# cr_header <out> <name>: that header's value in <out>.head, or nothing.
+cr_header() {
+    [ -f "$1.head" ] || return 0
+    awk -v name="$2" '{ i = index($0, ":") }
+        i && tolower(substr($0, 1, i - 1)) == name { v = substr($0, i + 1); gsub(/[ \t]/, "", v); print v; exit }' "$1.head"
+}
+
+cr_quota() {
+    local out=$1 after left reset
+    CR_QUOTA= CR_QUOTA_UNTIL=
+    case "$CR_HTTP" in 403 | 429) ;; *) return 0 ;; esac
+    after=$(cr_header "$out" retry-after)
+    left=$(cr_header "$out" x-ratelimit-remaining)
+    reset=$(cr_header "$out" x-ratelimit-reset)
+    if [ "$CR_HTTP" = 429 ] || [ -n "$after" ] || [ "$left" = 0 ] \
+        || grep -qiE 'rate limit|abuse detection' "$out.err" 2> /dev/null; then
+        CR_QUOTA=1
+    fi
+    # At most ten digits, so the sums below stay inside bash's arithmetic.
+    if [[ $after =~ ^[0-9]{1,10}$ ]]; then
+        CR_QUOTA_UNTIL=$(($(date +%s) + 10#$after))
+    elif [ "$left" = 0 ] && [[ $reset =~ ^[0-9]{1,10}$ ]]; then
+        CR_QUOTA_UNTIL=$((10#$reset))
+    fi
 }
 
 # cr_fail <out>: classify the failed call whose files are <out>*; sets
@@ -70,9 +117,10 @@ cr_fail() {
     CR_HTTP=$(grep -oE 'HTTP [0-9]{3}' "$out.err" 2> /dev/null | head -1 | sed 's/^HTTP //')
     [ -s "$out.rc" ] && rc=$(head -1 "$out.rc" | tr -cd '0-9') && [ -n "$rc" ] || rc=x
     CR_DETAIL="gh-exit-$rc${CR_HTTP:+,http-$CR_HTTP}"
+    cr_quota "$out"
+    [ -z "$CR_QUOTA" ] || return 1
     case "$CR_HTTP" in
-        "" | 429 | 5[0-9][0-9]) return 1 ;;
-        403) if grep -qiE 'rate limit|abuse detection' "$out.err" 2> /dev/null; then return 1; fi; return 2 ;;
+        "" | 5[0-9][0-9]) return 1 ;;
         4[0-9][0-9]) return 2 ;;
         *) return 1 ;;
     esac
@@ -80,7 +128,7 @@ cr_fail() {
 
 cr_read() {
     local repo=$1 num=$2 dir=$3 merged state head LC_ALL=C
-    CR_DETAIL= CR_HTTP= CR_HEAD=
+    CR_DETAIL= CR_HTTP= CR_HEAD= CR_QUOTA= CR_QUOTA_UNTIL=
     rm -f "$dir/cr.row" "$dir/cr.failed.json"
     if ! [[ $repo =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || ! [[ $num =~ ^[1-9][0-9]*$ ]]; then
         CR_DETAIL=pattern; return 2

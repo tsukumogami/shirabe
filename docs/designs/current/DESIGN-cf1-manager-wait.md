@@ -196,6 +196,27 @@ transient failure still backs off; a refusal prints `cause=checks-error`,
 which `checks_facts` routes to `surface` with an `access <repo>` need. The
 GraphQL wording elsewhere in this document describes the first version.
 
+**Revised to a five-minute pace.** One account's quota serves every session
+on it, and a watcher at the pace above spends up to 360 requests an hour of
+it on checks that mostly haven't changed. The watcher now reads every five
+minutes for up to ten pull requests and five minutes more per further ten;
+`WAIT_WATCH_READ_SECS` sets another pace, and the 360 an hour still holds at
+any setting of a minute or more. Only the GitHub read is slower. A ring, a
+takeover, a hand-over's deadline and the bound come from koto and the clock,
+so they still end the wait at once. The pace now holds across armings too:
+the time of the last good read is kept in a small file under the host's
+shirabe state directory, so a watcher armed again after a wake doesn't read
+at once. It isn't in the run's context, because it is about this host's
+reads and nothing in the record rests on it.
+
+A used-up quota is now its own case, told apart from other refusals in one
+place, `checks-read.sh`'s `cr_quota`: the watcher reads nothing until the
+time GitHub's reply names, and when it names none the wait doubles with each
+refusal in a row, up to half an hour. That is kept across armings as well. A
+refused read is no result: it is said on standard error with the age of the
+last good read, and a merge rests on `merge-exec.sh`'s own read of the checks
+at the exact head it merges.
+
 #### Alternatives Considered
 
 **GitHub webhooks or a push channel**: GitHub calls an endpoint when a
@@ -540,14 +561,15 @@ newest, so a reused pid isn't signalled.
 
 **Record writes.** `wait/checks_seen` is written only by `checks-facts.sh`,
 inside a koto state, so a superseded run's write is refused by the takeover
-fence like every other write. The watcher writes nothing.
+fence like every other write. The watcher writes nothing to the run; its one
+file, the time of its last read, is the host's own.
 
 ## Consequences
 
 ### Positive
 
-- A worker's report, a checks finish and a question each give the manager a
-  turn within about a minute, with nobody typing.
+- A worker's report and a question each give the manager a turn within about
+  a minute, and a checks finish within about five, with nobody typing.
 - A manager whose watcher died finds out on its next visit to `wait`, or at
   once, since a crash exits.
 - Idle costs no turns: a quiet lane spends one turn every two hours, on the
@@ -557,9 +579,10 @@ fence like every other write. The watcher writes nothing.
 
 ### Negative
 
-- One query a minute per manager is a standing GitHub read even when no
-  check is running. Mitigation: it is one request, under a sixth of the
-  ceiling, and it backs off on any rate-limit sign.
+- One read every five minutes per manager is a standing GitHub read even
+  when no check is running. Mitigation: it is three requests a pull request,
+  36 an hour for one, and it stops until the time GitHub names once the quota
+  is used up.
 - The manager still has to arm the watcher; a session that ignores its own
   directive can still idle. Mitigation: the `--check` line on every visit
   makes the omission visible and the eval suite tests it.
