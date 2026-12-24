@@ -445,6 +445,28 @@ maker "$REASON"
 mkdir -p "$COVER/skills/maker/references"
 printf 'When the draft is ready, invoke\n`/shirabe:done <topic>` with the path.\n' > "$COVER/skills/maker/references/phase.md"
 refused_exemption "text that starts another skill, across a line break" "skills/maker/references/phase.md:1"
+while IFS= read -r wording; do
+  maker "$REASON"
+  printf '%s\n' "$wording" >> "$COVER/skills/maker/SKILL.md"
+  refused_exemption "text that starts another skill: $wording" "text that starts another skill (skills/maker/SKILL.md:4)"
+done <<'EOF'
+Invoke the `/done` skill with the path.
+Run the /shirabe:done skill.
+Then invoke the done skill.
+Launch `shirabe:done` with the path.
+It delegates each question to the `done` skill.
+Invoke the Skill tool with skill `done` and the path.
+Skill(skill="shirabe:done", args="<topic>")
+EOF
+maker "$REASON"
+printf '%s\n' 'Run the done checks, then call it done. A skill tool may load.' \
+  'It was invoked by the done skill. See the done skill for more.' >> "$COVER/skills/maker/SKILL.md"
+run_for maker
+if [ "$RC" -eq 0 ] && has "exempt: maker: It hands work to nothing."; then
+  pass "exemption: text that names another skill without starting it is no mark"
+else
+  fail "exemption: a plain mention refused (rc=$RC): $OUT"
+fi
 maker "$REASON"
 echo 'koto context add done-<topic> work/verdict.md' >> "$COVER/skills/maker/SKILL.md"
 refused_exemption "a key written into another skill's session" "skills/maker/SKILL.md:4"

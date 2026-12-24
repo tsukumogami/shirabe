@@ -585,11 +585,19 @@ def load_cases(skill):
     return load_suite(skill)["evals"]
 
 
-# Text that hands work to another skill, `%s` being the skills it may name. A
-# suggestion to a person ("use `/prd` instead") is not one, so the verbs are
-# those of starting a skill; the past tense tells how this skill was reached.
-STARTS = (r"\b(?:(?:invok|dispatch|delegat|fir)(?:e|es|ing)?|(?:start|launch|spawn|call|run)s?"
-          r"|hands? (?:[a-z]+ ){0,3}to)(?:\s+to)?\s+`?/(?:shirabe:)?(?:%s)(?![A-Za-z0-9-])")
+# Text that hands work to another skill, `%(others)s` being the skills it may
+# name. A suggestion to a person ("use `/prd` instead") is not one, so the verbs
+# are those of starting a skill; the past tense tells how this skill was reached.
+# A bare name counts only before the word "skill": `plan` is also a plain word.
+_VERB = (r"\b(?:(?:invok|dispatch|delegat|fir)(?:e|es|ing)?|(?:start|launch|spawn|call|run)s?"
+         r"|(?:hands?|delegat(?:e|es|ing)) (?:[a-z]+ ){0,3}to)(?:\s+to)?(?:\s+the)?\s+")
+_NAMED = r"(?:%(others)s)(?![A-Za-z0-9-])"
+STARTS = "|".join((
+    _VERB + r"`?(?:/(?:shirabe:)?|shirabe:)" + _NAMED,       # invoke the `/prd` skill
+    _VERB + r"[`\"']?" + _NAMED + r"[`\"']?\s+skill\b",      # invoke the prd skill
+    r"\bskill\s+tool\b[^.]{0,80}?[`\"'](?:/?shirabe:|/)?" + _NAMED,  # the Skill tool with skill `prd`
+    r"\bskill\(\s*(?:skill\s*[=:]\s*)?[`\"'](?:shirabe:)?" + _NAMED,  # Skill(skill="shirabe:prd")
+))
 CONTEXT_ADD = r"\bkoto\s+context\s+add\s+"
 
 
@@ -634,7 +642,7 @@ def handoff_marks(skill, root=ROOT):
     ]
     if others:
         rules += [
-            (STARTS % others, "text that starts another skill"),
+            (STARTS % {"others": others}, "text that starts another skill"),
             (CONTEXT_ADD + r"(?:%s)-" % others, "a context key written into another skill's session"),
         ]
     for folder, dirs, files in os.walk(skill_dir):

@@ -27,8 +27,8 @@
 #      order: the set scripts/lib/script-cases.py --all runs.
 #   5. Runs python3 scripts/lib/script-cases.py --all --summary-out
 #      <state>/summary.json once, from the repository root, with its output
-#      passing through. A runner exit of 0, or 1 (a case failed), goes on and
-#      writes the marker naming HEAD, the last tag and the selected skills;
+#      passing through. A runner exit of 0, or 1 (a case failed or a skill is
+#      uncovered), goes on and writes the marker naming HEAD, the last tag and the selected skills;
 #      any other exit is an infrastructure failure and writes no record.
 #   6. Prints "script cases: <P> of <N> passed", the totals over the saved
 #      summary, and "model-graded cases: not run": the two lines the release
