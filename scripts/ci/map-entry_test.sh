@@ -106,8 +106,8 @@ rule_outside() {
 }
 
 # Files left out on purpose get the default list: skills or the release check
-# rely on them, the default checks run through them, or none of the five runs
-# their own suite.
+# rely on them, the default checks run through them, or none of the five tests
+# them.
 WANT_DEFAULT=$(jq -r '.default | sort | join(" ")' "$MAP")
 rule_left_out() {
     local f got
@@ -116,7 +116,8 @@ rule_left_out() {
         scripts/pr-workflow-content.sh scripts/ci/build-and-test.list scripts/run-suites.sh \
         scripts/lib/suite-run.sh scripts/lib/suite-slice.sh scripts/lib/suite-skip.sh \
         scripts/ci/declared-skips.tsv scripts/ci/skill-paths.tsv scripts/check-bash-floor.sh \
-        scripts/ci/macos-exemptions.tsv .github/actions/setup-suites/retry-download.sh; do
+        scripts/ci/macos-exemptions.tsv .github/actions/setup-suites/retry-download.sh \
+        .claude/shirabe-extensions/release.md; do
         grep -Fqx -- "$f" "$T/tracked" || { echo "$f is not a tracked file"; return 1; }
         got=$(selected "$1" "$f")
         [ "$got" = "$WANT_DEFAULT" ] || { echo "$f selects: $got"; return 1; }
@@ -135,7 +136,9 @@ rule_rows() {
 }
 
 # Each script the entry names has its suite run by a row of the five, so a
-# script added without one, or a row that drops a suite, is caught.
+# script added without one, or a row that drops a suite, is caught. The two
+# release suites are named here because the entry names no script of theirs:
+# it relies on them to read the workflows.
 FIVE_ROWS=$(for id in $FIVE; do grep "^$id |" "$REPO/$LIST"; done)
 rule_tested() {
     local f suite n=0
@@ -153,6 +156,12 @@ rule_tested() {
         esac
     done < <(entry_globs "$1")
     [ "$n" -gt 0 ] || { echo "the entry names no script"; return 1; }
+    for suite in required-checks_test.sh required-checks-run_test.sh; do
+        case "$FIVE_ROWS " in
+            *"bash skills/release/scripts/$suite "* | *"bash skills/release/scripts/$suite"$'\n'*) ;;
+            *) echo "none of the five runs $suite"; return 1 ;;
+        esac
+    done
 }
 
 holds() { # holds <label> <rule>
@@ -184,6 +193,16 @@ breaks "an entry that swallows an outside file is caught" rule_outside "$ENTRY.p
 breaks "a default list that lost a check is caught" rule_outside '.default -= ["cargo-test"]'
 breaks "an entry widened to scripts/** is caught" rule_left_out "$ENTRY.paths += [\"scripts/**\"]"
 breaks "a script whose suite none of the five runs is caught" rule_tested "$ENTRY.paths += [\"scripts/signoff-check.sh\"]"
+ROWS=$FIVE_ROWS
+FIVE_ROWS=${ROWS/bash skills\/release\/scripts\/required-checks-run_test.sh/true}
+if [ "$FIVE_ROWS" != "$ROWS" ] && why=$(rule_tested "$MAP"); then
+    fail "a row that drops a suite is caught" "the rule still holds"
+elif [ "$FIVE_ROWS" = "$ROWS" ]; then
+    fail "a row that drops a suite is caught" "the edit did not change the rows"
+else
+    pass "a row that drops a suite is caught ($why)"
+fi
+FIVE_ROWS=$ROWS
 breaks "a check pointed at another row is caught" rule_rows '.commands["check-ci-layout"].run[4] = "signoff"'
 
 echo
