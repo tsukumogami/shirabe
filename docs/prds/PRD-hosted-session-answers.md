@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Draft
+status: Accepted
 problem: |
   A person using Claude Code through a program that hosts the session can't
   always be asked a question, and a reply they type is never recorded as
@@ -17,7 +17,7 @@ source_issue: 3178
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
