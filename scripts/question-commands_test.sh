@@ -190,7 +190,7 @@ Do the work.
 
 Done.
 EOF
-for s in manager solo many; do
+for s in manager solo many late; do
     koto init "$s" --template "$T/two.md" >/dev/null 2>"$T/init.err" || { fail "koto init $s: $(cat "$T/init.err")"; finish; }
 done
 koto init worker --template "$T/two.md" --dispatched-by manager >/dev/null 2>"$T/init.err" \
@@ -598,10 +598,13 @@ late_turn() {
           message: {role: "user", content: $text}}'
 }
 
-# late_answer <question> [args]: output in $T/l.out, exit in $RC.
+# late_answer <question> [args]: output in $T/l.out, exit in $RC. It answers in
+# a session of its own: keeping the later words makes koto record the harness
+# session as that session's driver, and koto then takes answers there from no
+# other one.
 late_answer() {
     CLAUDE_CODE_SESSION_ATTENDED=1 CLAUDE_CODE_SESSION_ID="$LATE" \
-        "$SHIRABE" question answer "$1" --in manager "${@:2}" >"$T/l.out" 2>"$T/l.err"
+        "$SHIRABE" question answer "$1" --in late "${@:2}" >"$T/l.out" 2>"$T/l.err"
     RC=$?
 }
 
@@ -622,9 +625,9 @@ Q_LATE=$(jq -r '.identity' "$T/raise.out")
 late_pick "$Q_LATE"
 LATER_WORDS="run the linter ZQXLATER too"
 late_turn later-turn 4 human human typed "$LATER_WORDS" >> "$RECORDS/$LATE.jsonl"
-before=$(entries manager)
+before=$(entries late)
 late_answer "$Q_LATE"
-if [ "$RC" -eq 1 ] && [ "$(entries manager)" = "$before" ] \
+if [ "$RC" -eq 1 ] && [ "$(entries late)" = "$before" ] \
     && jq -e --arg w "$LATER_WORDS" '.error.field == "turn" and (.error.typed_since | map(.text) == [$w])' "$T/l.out" >/dev/null; then
     pass "a pick the owner typed something after is refused, printing it, with nothing recorded"
 else
