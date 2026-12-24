@@ -424,11 +424,11 @@ fn a_message_niwas_ledger_claims_is_still_shown() {
 #[test]
 fn words_typed_into_another_prompt_are_read_before_the_pick_is_stored() {
     let other = |answer: &str| {
-        let mut ask = ask("toolu_other", "sid-solo/0000000000ff");
+        let mut ask = ask("other", "sid-solo/0000000000ff");
         ask["message"]["content"][0]["input"]["questions"][0]["question"] = json!("Which cache?");
         ask["message"]["content"][0]["input"]["questions"][0]["options"] =
             json!([{"label": "Redis"}]);
-        let mut result = picked("P3", 3, "toolu_other");
+        let mut result = picked("P3", 3, "other");
         result["toolUseResult"]["answers"] = json!({"Which cache?": answer});
         session(&[notice("P3", 3), ask, result])
     };
@@ -436,8 +436,32 @@ fn words_typed_into_another_prompt_are_read_before_the_pick_is_stored() {
     stored(&s, &answer(&s, "1", &[]));
     let s = other("Redis. And for the store, no, use SQLite");
     let e = refused(&s, &answer(&s, "1", &[]));
-    let text = e["typed_since"][0]["text"].as_str().unwrap();
+    let text = e["typed_since"][0]["text"].as_str().unwrap_or("");
     assert!(text.contains("no, use SQLite"), "{e}");
+}
+
+#[test]
+fn one_flag_passes_every_tool_call_the_owner_approved() {
+    let approved = |id: &str, said: &str| {
+        let mut e = picked("P3", 3, id);
+        e["toolUseResult"] = json!({});
+        e["permissionDecision"] = json!({"source": "user_temporary", "decision": "accept"});
+        e["message"]["content"][0]["content"] = json!(said);
+        e
+    };
+    let mut after = vec![notice("P3", 3)];
+    after.extend(["a", "b", "c"].map(|id| approved(id, "done")));
+    let s = session(&after);
+    let out = answer(&s, "1", &[]);
+    let e = refused(&s, &out);
+    let all = [("picked-a", true), ("picked-b", true), ("picked-c", true)];
+    assert_eq!(listed(&e), ids(&all));
+    assert!(e["retry_command"].as_str().unwrap().contains("picked-c"));
+    // The owner approved that run too, and its result is in the record now.
+    let refusal = format!("Exit code 1\n{}", String::from_utf8_lossy(&out.stdout));
+    after.push(approved("d", &refusal));
+    record(&s, &after);
+    stored(&s, &answer(&s, "1", &["--unrelated-through", "picked-c"]));
 }
 
 #[test]

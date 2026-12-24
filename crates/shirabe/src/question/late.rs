@@ -22,6 +22,7 @@
 //! | A tool call turned down with words | shown |
 //! | One that says it holds a person's words, and not which | doubt: `Origin` |
 //! | A tool call the owner approved when asked, with its result: the record doesn't say whether they added words | shown |
+//! | The same for this command's own refusal, printed whole with nothing added | passes |
 //! | An edit the owner changed before accepting it, or a plan they approved or that carries their feedback | shown |
 //! | Text beside a tool's result | shown |
 //! | The answers to another prompt: options picked | passes |
@@ -557,6 +558,17 @@ fn picks(answer: &str, labels: &[&str]) -> bool {
     })
 }
 
+/// Whether a tool's result is the refusal `typed_since` makes and nothing
+/// else. Where the owner approves each run of this command, every refusal
+/// would otherwise be a new entry to read, and no retry could ever pass.
+fn own_refusal(text: &str) -> bool {
+    let body = match text.split_once('\n') {
+        Some((first, rest)) if first.starts_with("Exit code ") => rest,
+        _ => text,
+    };
+    serde_json::from_str::<Value>(body).is_ok_and(|v| v.pointer("/error/typed_since").is_some())
+}
+
 /// The words the owner typed into a question prompt, from its `result`:
 /// answers that aren't options `asked` offered, notes beside a pick, and
 /// anything else the result holds. `None` when it doesn't break the answers
@@ -800,6 +812,7 @@ impl Since {
         let content = p.get("content").filter(|c| !c.is_null());
         let whole = content.and_then(whole_text);
         match (&whole, content) {
+            (Some(t), _) if own_refusal(t) && !modified => return,
             (Some(t), _) => text.push(t),
             (None, Some(Value::Array(a))) if !a.is_empty() => {
                 return self.show(Message::of(e, None));
@@ -1444,6 +1457,15 @@ mod tests {
             got[0].1.clone()
         };
         assert!(words(by("user_temporary", "accept")).ends_with("done"));
+        // This command's own refusal, unless something was added to it.
+        let refusal = |more: &str| {
+            let mut e = by("user_temporary", "accept");
+            let said = format!("Exit code 1\n{{\"error\":{{\"typed_since\":[]}}}}\n{more}");
+            e["message"]["content"][0]["content"] = json!(said);
+            e
+        };
+        assert_eq!(shown(refusal("")), Ok(vec![]));
+        assert!(words(refusal("no, SQLite")).contains("no, SQLite"));
         // One with no output can still be shown.
         let mut silent = by("user_temporary", "accept");
         silent["message"]["content"][0]["content"] = json!("");
@@ -1461,7 +1483,9 @@ mod tests {
         assert!(words(edit).contains("SQLite"));
         // Text beside a result, and feedback in the same entry: one message.
         let mut both = result(json!({"userFeedback": "no, SQLite"}));
-        both["message"]["content"][1] = json!({"type": "text", "text": "and quickly"});
+        let beside = json!({"type": "text", "text": "and quickly"});
+        let content = both["message"]["content"].as_array_mut().unwrap();
+        content.push(beside);
         let both_said = words(both);
         assert!(both_said.contains("no, SQLite") && both_said.contains("and quickly"));
         // A marker that says there are words, with none given.
