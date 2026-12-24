@@ -123,7 +123,8 @@ person about an instance the coordinator dispatched and can settle itself.
   known to be wrong, so it neither adds to the count nor resets it, and however many come in a row none is a defect.
   The coordinator says it wasn't checked, with the check niwa names as out of time, or that niwa gave no reason. It
   never answers one with a cleanup, forced or not. An instance unchecked for more than 24 hours is named in the
-  coordinator's report until niwa reaches it or its unit is retired.
+  coordinator's report until niwa reaches it or its unit is retired. One removed outside the coordinator stops being
+  named at the next teardown, which finds it gone: the report itself asks niwa nothing.
 - **R6.** When an instance it dispatched is still held after R4's actions, the coordinator may remove it by
   discarding unpushed work, but only when it can account for every held item niwa names: the item's pull request
   merged with the same content, or the item is scratch the worker made. The accounting names each item and its

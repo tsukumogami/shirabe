@@ -186,7 +186,8 @@ items remain that the flag can't clear, such as a live session) and 13 refused-f
 unit's row and that lineage agree, which is the `Dispatched by this coordinator` test.
 
 Could-not-check goes to `record` with the unit left live and a retry count in the record, and a later pass asks again.
-Two answers in one pass count once, any other answer resets the count, and the third consecutive one is a defect.
+Two answers in one pass count once, any other answer about an instance niwa reached resets the count, and the third
+consecutive one is a defect.
 
 An instance niwa says it didn't reach is kept apart from one it couldn't read. The verdict-only ask before the cleanup
 answers `reached: false`, with `out_of_time` naming the check that used up niwa's time, or `gone: true` when the

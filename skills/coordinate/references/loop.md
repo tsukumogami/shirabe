@@ -417,6 +417,9 @@ prints (SKILL.md, "Reporting"), from
 `koto context get <session> coord/pick.json | progress-view.sh --session
 <session> --merge-order <sessions> --blocked <session>=<need> --next
 <session>=<step>`.
+Any `Not checked yet:` line it prints above the table goes in the report with
+it, as printed: niwa hasn't checked that instance for more than 24 hours. It's
+a notice, not a defect, and asks for no cleanup.
 
 ## The Shape of an Escalation
 

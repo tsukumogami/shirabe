@@ -48,7 +48,8 @@
 # After the report, --md prints one line per instance a teardown has waited on
 # for more than 24 hours because niwa hasn't checked it (teardown-waiting.sh,
 # read live): a notice, not a defect. When that can't be read, stderr says so
-# and the report is printed without it. --relay doesn't ask for these lines.
+# and the report is printed without it. --relay doesn't ask for these lines:
+# they aren't in the sealed report, and every later progress view prints them.
 #
 # directed_transitions lists every `koto next --to` in the run, as
 # "<seq> <from>-><to>": a directed transition passes any gate, so a reader is

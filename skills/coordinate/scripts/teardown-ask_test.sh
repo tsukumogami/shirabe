@@ -538,6 +538,20 @@ eq "retiring the unit's row drops its wait and no other" "0 [] tsuku+w6" "$rc [$
 eq "a wait with no reason says so" \
     "Not checked yet: tsuku+w6, waiting 25h; no reason given. This is not a defect; a later teardown asks again." "$(overdue_at 90000)"
 
+# A stand-in named by KOTO, not on PATH, using only the shell's own commands:
+# the key is there, and reading it fails.
+printf '%s\n' '#!/bin/sh' "printf '%s\n' \"\$2\" >>'$T/noread.calls'" \
+    'case "$2" in exists) exit 0 ;; get) echo "store is down" >&2; exit 1 ;; esac' 'exit 0' >"$T/noread"
+chmod +x "$T/noread"
+for m in "note --instance tsuku+w5" "clear --topic w5" overdue; do
+    : >"$T/noread.calls"
+    # shellcheck disable=SC2086 # the mode and its flags are separate words
+    out=$(KOTO="$T/noread" bash "$PLUGIN/teardown-waiting.sh" $m --session "$SR" 2>&1); rc=$?
+    eq "a key that can't be read, ${m%% *}: exit 2, said, and nothing written over it" \
+        "2 teardown-waiting: cannot read coord/teardown_waiting.json: store is down [exists get]" \
+        "$rc $out [$(tr '\n' ' ' <"$T/noread.calls" | sed 's/ $//')]"
+done
+
 echo "== an instance niwa found already gone =="
 asked unreached-gate
 echo gone >"$STUB/qmode"
