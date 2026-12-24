@@ -131,8 +131,22 @@ done
 WS_A=$(host_ws a)
 
 ON=a
-# Ticks on while pick_facts reads in the background (testdata/coordinate-engine-lib.sh's tick).
-tick() { (KTG_SETTLE_TRIES=1200; ktg_settle_background; host_on "$ON" koto next "$S" "$@" --no-cleanup 2>"$T/tick.err"); }
+# Ticks on while pick_facts reads in the background. host_on runs koto through
+# env, which passes ktg_settle_background's function by, so the wait is here.
+tick() {
+    local out rc n=0
+    out=$(host_on "$ON" koto next "$S" "$@" --no-cleanup 2>"$T/tick.err")
+    rc=$?
+    while [ "$n" -lt 1200 ]; do
+        case "$out" in *'"name":"__action__"'*'"status":"running"'*) ;; *) break ;; esac
+        sleep 0.1
+        out=$(host_on "$ON" koto next "$S" --no-cleanup 2>"$T/tick.err")
+        rc=$?
+        n=$((n + 1))
+    done
+    [ -z "$out" ] || printf '%s\n' "$out"
+    return "$rc"
+}
 at() { tick "$@" | jq -r '.state // empty'; }
 run() { # run <script> <args...>: a coordinate script on session $S, on host $ON
     local s=$1; shift
