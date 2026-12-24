@@ -7,7 +7,7 @@ GitHub issues and a milestone. The branch taken depends on `execution_mode`
 ## Table of Contents
 
 - [Resume Check](#resume-check)
-- [Prerequisites](#prerequisites)
+- [Prerequisites](#prerequisites), with [Set the Dependency Sections from the Graph](#set-the-dependency-sections-from-the-graph-every-mode), which every mode uses
 - [multi-pr Mode](#multi-pr-mode): 7.1 Create GitHub Issues, 7.2 Write PLAN Artifact (roadmap population is handled by `/roadmap populate`, not this phase), 7.3 Verify Creation, 7.4 Validate Traceability
 - [single-pr Mode](#single-pr-mode): 7.1 Write PLAN Artifact, 7.2 Suggest Next Steps
 - [coordinated Mode](#coordinated-mode): 7.C1 Filing Approval, 7.C2 Create GitHub Issues, 7.C3 Write PLAN Artifact, 7.C4 Suggest Next Steps
@@ -134,6 +134,50 @@ recorded in `docs/decisions/DECISION-contradiction-plan-issue-filing-under-auto-
 
 ---
 
+### Set the Dependency Sections from the Graph (every mode)
+
+The mode sections below say when to run this step. The plan's edges are the ones in
+key `work/dependencies.md`: that is what the review judged. Phase 4 wrote each
+body's `## Dependencies` and `## Downstream Dependencies` before Phase 5 settled
+them, so a body may still name other issues. Work on the text about to be filed or
+written into the PLAN; this step writes no body key.
+
+**Match by id.** `<<ISSUE:3>>` in a body, `Issue 3` or `Step 3`, and a bare `3` in
+the graph's table all mean the manifest entry whose `issue_id` is 3. **STOP** when
+a body or the graph names a blocker or a dependent that is no entry in the manifest
+or can't be read as an id (`Blocked by the auth work`): quote it, name the issue,
+and file and write nothing. Don't drop the entry. It may be a real blocker that has
+to go into the graph first.
+
+Then, for each issue:
+
+1. **Dependencies**: name exactly the issues in the graph's `Blocked By` column,
+   as `Blocked by <<ISSUE:1>>, <<ISSUE:2>>`, or `None`. A note beside a blocker that
+   stays (`(walking skeleton)`) stays with it.
+2. **Downstream Dependencies**, in a body that has the section: name exactly the
+   issues in the `Blocks` column. Keep the text about a dependent that stays. Take
+   out a dependent the graph doesn't have, and its line when the line names no
+   other. For one the section doesn't name, add `- Required by <<ISSUE:5>>: <its
+   title>`. A line about every refinement issue names them all. With no dependents
+   left, write `None`.
+3. **Say what was dropped.** For every blocker or dependent the body named and the
+   graph doesn't have, print a line, and repeat the lines in the 7.7 report:
+
+   ```
+   Issue 3: dropped "blocked by 2" (not in the plan's graph)
+   Issue 2: dropped "required by 3" (not in the plan's graph)
+   ```
+
+A section that already matches the graph stays as it is, so running this step twice
+changes nothing. Acceptance criteria are not touched, including one that ends
+`(required by <<ISSUE:5>>)`.
+
+**In a step plan** the blockers are a detailed step's `**Dependencies**:` line,
+written `None` or `Step 1, Step 2`, and there is no downstream section. An outline
+step has no such line: set nothing and report nothing for it.
+
+---
+
 ## multi-pr Mode
 
 Steps 7.1 through 7.4 apply when `execution_mode: multi-pr`.
@@ -161,6 +205,8 @@ against the directory the manifest sits in, so the bodies land beside it:
 "${CLAUDE_PLUGIN_ROOT}/scripts/skill-session.sh" get plan-<topic> work/manifest.json <issues-dir>
 "${CLAUDE_PLUGIN_ROOT}/scripts/skill-session.sh" get plan-<topic> work/issue_<id>_body.md <issues-dir>   # each body the manifest lists
 ```
+
+Run "Set the Dependency Sections from the Graph" above on the body files in `<issues-dir>`, before the batch script reads them.
 
 Read key `work/milestones.md` for the milestone name and description, then run the batch script. The invocation varies by input type.
 
@@ -400,7 +446,7 @@ multi-pr branch's 7.2b.
 4. **Issue Outlines** -- read from the body keys (`work/issue_<id>_body.md`), format as structured outlines with these subsections per issue:
    - **Goal** -- what the issue delivers
    - **Acceptance Criteria** -- how to verify completion
-   - **Dependencies** -- which internal IDs this blocks on
+   - **Dependencies** -- which internal IDs this is blocked by, set by "Set the Dependency Sections from the Graph" above
 5. **Implementation Sequence** -- critical path, parallelization opportunities, recommended order
 
 No Implementation Issues table and no Dependency Graph in single-pr mode: one
@@ -439,7 +485,8 @@ outline-shaped branch.
 ### 7.C2 Create GitHub Issues (tracking level `issues` or `issues-and-milestone` only)
 
 Reuse the batch script exactly as the multi-pr branch's 7.1 does, materializing
-the manifest and bodies into `<issues-dir>` first and storing the mapping as key
+the manifest and bodies into `<issues-dir>` first, running "Set the Dependency
+Sections from the Graph" on the body files, and storing the mapping as key
 `work/mapping.json` after:
 
 ```bash
@@ -490,7 +537,8 @@ sections, in order:
    read from the body keys, each with:
    - **Goal**
    - **Acceptance Criteria**
-   - **Dependencies** -- internal IDs only; never a gate
+   - **Dependencies** -- internal IDs only, never a gate; set by "Set the
+     Dependency Sections from the Graph" above
    - `**Repo**: <owner/repo>` and `**Group**: <slug>`, from the decomposition
      artifact
 
@@ -578,9 +626,10 @@ exactly as in the multi-pr branch's 7.2b.
 3. **Decomposition Strategy** -- walking skeleton: what step 1 crosses end to
    end and on which input, and how the later steps build on it
 4. **Steps** -- one block per step, copied from the body keys
-   (`work/issue_<N>_body.md`) in step order: steps 1 and 2 detailed (every
-   step when there are two or fewer), every later step its heading and one
-   line
+   (`work/issue_<N>_body.md`) in step order, with each `**Dependencies**:` line
+   set by "Set the Dependency Sections from the Graph": steps 1 and 2 detailed
+   (every step when there are two or fewer), every later step its heading and
+   one line
 5. **Implementation Sequence** (optional) -- the steps run in order; say which
    can run beside another when the dependencies allow it
 
@@ -740,7 +789,9 @@ failure -- a live session is what the next run resumes from.
 
 ### 7.7 Report Summary
 
-Summarize what was created:
+Summarize what was created. When "Set the Dependency Sections from the Graph"
+dropped anything, list its lines under a `### Dropped Dependencies` heading, in
+every mode:
 
 **multi-pr:**
 ```markdown
@@ -865,6 +916,8 @@ Before completing:
 - [ ] coordinated: `tracking_level` written; at `none` no `gh issue` or milestone
   call ran and every outline carries `**Repo**:` and `**Group**:`; at `issues`
   levels the filing was approved before the first `gh issue create`
+- [ ] Every filed body, outline or detailed step names the blockers in
+  `work/dependencies.md`, and every dropped edge is in the report
 - [ ] PLAN doc reference hygiene (step 7.4b) passed: no `wip/...` paths in
   frontmatter or body prose; `upstream:` resolves on disk or is a valid
   public cross-repo reference

@@ -439,10 +439,10 @@ files. `adopt` exiting 3 is the two-parents case below.
 | `work/decisions.md` | Context Resolution, under `--auto` | the autonomous-decision ledger |
 | `work/analysis.md` | Phase 1 | source path, input type, scope, `review_rounds` |
 | `work/milestones.md` | Phase 2 | the milestone grouping |
-| `work/decomposition.md` | Phase 3 | the strategy, execution mode and issue outlines |
+| `work/decomposition.md` | Phase 3 | the strategy, execution mode and issue outlines. Phase 5 corrects the outlines' dependencies and records its answers to the review under "Review Answers" |
 | `work/issue_<id>_body.md` | Phase 4 | each generated issue body or outline, ingested from a scratch directory |
 | `work/manifest.json` | Phase 4 | the issue manifest; each entry's `file` names its body key's last component (`issue_<id>_body.md`). Phase 5 corrects its `dependencies` fields |
-| `work/dependencies.md` | Phase 5 | the dependency graph |
+| `work/dependencies.md` | Phase 5 | the dependency graph. Phase 7 sets the dependency sections of what it files or writes from it |
 | `work/review.md`, `work/review_loopback.md` | Phase 6, by `/review-plan` | the review verdict (proceed or loop-back) |
 | `work/mapping.json` | Phase 7 | internal IDs to GitHub issue numbers, once issues are filed |
 

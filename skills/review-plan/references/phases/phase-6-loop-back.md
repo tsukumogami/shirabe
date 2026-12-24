@@ -99,6 +99,10 @@ work/decomposition.md
 
 Preserve: `work/analysis.md`, `work/milestones.md`, `work/review_loopback.md`
 
+Removing `work/decomposition.md`, here and on `loop_target: 1`, also removes the
+"Review Answers" Phase 5 wrote in it. That is intended: they are about a graph that
+is now made anew.
+
 Phase 3 reads the existing `work/analysis.md` and `work/milestones.md`. Re-entering at
 Phase 3 does not re-run Phase 1 (Analysis) or Phase 2 (Milestones). The loopback key
 is present at this point; a Category E finding's hint (a layer-shaped cut, a first
@@ -120,7 +124,8 @@ Preserve: `work/analysis.md`, `work/milestones.md`, `work/decomposition.md`,
 
 Phase 4 reads the existing `work/decomposition.md` and re-generates issue bodies.
 The loopback key is present at this point — Phase 4 agents should read it to
-retrieve `correction_hint` values for affected issues.
+retrieve `correction_hint` values for affected issues. Phase 5 runs after it and
+answers the key's Category D findings, as on every loop-back.
 
 ### loop_target: 5 (re-enter at Phase 5 — Dependencies)
 
@@ -137,10 +142,16 @@ Keep `work/manifest.json`: Phase 4 writes it, and Phase 5 reads it. Without it
 Phase 5 has no list of the issue bodies, and `/plan`'s Resume Logic would enter
 Phase 4, which generates the bodies again.
 
-Phase 5 re-runs dependency mapping against the existing issue bodies (which are
-unchanged) and produces a new `work/dependencies.md`. Where a manifest entry has a
-`dependencies` field, Phase 5 corrects it to match (step 5.5a of
+Phase 5 reads the Category D findings in `work/review_loopback.md`, changes the edge
+each one is about or says why the graph is right, and produces a new
+`work/dependencies.md`. It also corrects the outlines in `work/decomposition.md`,
+records its answers there under "Review Answers", and corrects the `dependencies`
+field of a manifest entry that has one (steps 5.1a, 5.5a and 5.5b of
 `skills/plan/references/phases/phase-5-dependencies.md`).
+
+The issue bodies don't change here, so their dependency sections may name the old
+edge. `/plan`'s Phase 7 sets those sections from `work/dependencies.md` in what it
+files or writes into the PLAN.
 
 ---
 

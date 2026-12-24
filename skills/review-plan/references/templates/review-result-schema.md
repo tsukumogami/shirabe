@@ -139,7 +139,8 @@ critical Category E (Functional Shape) findings.**
 
 For Categories A, B and D, and for an advisory Category E finding: leave as empty
 string `""`. The correction is addressed by re-running earlier phases, not by
-changing issue body content directly.
+changing issue body content directly. For Category D, `/plan`'s Phase 5 works from
+the `description`, so name the issues and the edge there.
 
 For a critical Category E finding (`plan/v2`): say what the re-cut plan or the
 rewritten criterion should do, as `phase-4b-functional-shape.md` describes. The
