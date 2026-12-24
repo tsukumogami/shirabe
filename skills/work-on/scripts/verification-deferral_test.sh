@@ -465,7 +465,8 @@ cat > "$FAKE_ROOT/skills/work-on/scripts/session-role.sh" <<'EOF'
 echo root
 EOF
 mkdir -p "$FAKE_ROOT/scripts"
-printf '#!/usr/bin/env bash\nexit 0\n' > "$FAKE_ROOT/scripts/run-close.sh"
+# Passes the closing step; is-child answers no, as session-role.sh does above.
+printf '#!/usr/bin/env bash\n[ "${1:-}" != is-child ]\n' > "$FAKE_ROOT/scripts/run-close.sh"
 chmod +x "$FAKE_ROOT"/skills/work-on/scripts/* "$FAKE_ROOT/scripts/run-close.sh"
 set_rc() { printf '%s\n' "$2" > "$RC_DIR/$1"; }
 set_out() { printf '%s\n' "$2" > "$RC_DIR/$1.out"; }

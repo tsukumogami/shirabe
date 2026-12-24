@@ -324,11 +324,12 @@ else
         fi
         STATE=$(printf '%s' "$RESP" | jq -r '.state // empty' 2>/dev/null)
     }
-    # to_validation <session> <task name> <plan>: a plan-backed child, from
-    # init to plan_validation, with the step's block (or a stand-in) as
-    # context.md.
+    # to_validation <session> <task name> <plan> [<parent>]: a plan-backed
+    # child, from init to plan_validation, with the step's block (or a
+    # stand-in) as context.md. With <parent> koto records it as that session's
+    # child, as /execute's spawn does; a run without one ends as a root run.
     to_validation() {
-        (cd "$ER" && PATH="$ENGINE_PATH" koto init "$1" --template "$TEMPLATE" \
+        (cd "$ER" && PATH="$ENGINE_PATH" koto init "$1" --template "$TEMPLATE" ${4:+--parent "$4"} \
             --var ARTIFACT_PREFIX="$2" --var ISSUE_SOURCE=plan_outline \
             --var PLAN_DOC="$3" --var SHARED_BRANCH=main \
             --var PLUGIN_ROOT="$REPO_ROOT" >/dev/null 2>&1)
@@ -341,7 +342,9 @@ else
         printf '%s' "$RESP" | jq -r '.blocking_conditions[]? | select(.name == "step_detail") | .failure.findings[0].message // empty' 2>/dev/null
     }
 
-    to_validation s-outline step-3 docs/plans/PLAN-steps.md
+    (cd "$ER" && PATH="$ENGINE_PATH" koto init s-owner --template "$DF_DIR/df-toy.md") >/dev/null \
+        || fail "the owning session s-owner did not open"
+    to_validation s-outline step-3 docs/plans/PLAN-steps.md s-owner
     MSG=$(gate_message)
     if [ "$STATE" = plan_validation ] && [ "$MSG" = "step 3 is an outline; $OUTLINE_MSG" ]; then
         pass "an outline step's child holds at plan_validation with the refusal line"

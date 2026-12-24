@@ -17,8 +17,9 @@
 #                   is exactly the set of edges into decide_first, each
 #                   assigning decide_origin; decide_first
 #                   resumes to each of the seven covered states on its
-#                   decide_from code, stops to done_blocked (10 to 12) or
-#                   exit_closing (13 to 15), has no stop from
+#                   decide_from code, stops to done_blocked (10 to 12) or,
+#                   from 13 to 15, to validation_exit for a child and
+#                   exit_closing for a root run, has no stop from
 #                   deferral_approval, goes to waiting_record only on raised
 #                   with attempt_recorded 3, and resumes only on decide_laps
 #                   0; waiting_record records decide_question and ends at
@@ -326,9 +327,9 @@ have=$(q '[.states | to_entries[] | select(.key != "waiting_record") | .key as $
     = "10>analysis,11>implementation,12>introspection,13>task_validation,14>post_research_validation,15>plan_validation,16>deferral_approval" ] \
     && pass "decide_first resumes to each covered state on its decide_from code" \
     || fail "resume edges: [$(q '[.states.decide_first.transitions[] | select(.when.decided_next == "resume")]')]"
-[ "$(q '[.states.decide_first.transitions[] | select(.when.decided_next == "stop") | "\(.when["gates.decide_from.exit_code"])>\(.target)"] | sort | join(",")')" \
-    = "10>release_issue,11>release_issue,12>release_issue,13>exit_closing,14>exit_closing,15>exit_closing" ] \
-    && pass "decide_first stops at the old exit for 10 to 15 (10 to 12 through release_issue, the hand-back before done_blocked, 13 to 15 through exit_closing, the closing step before validation_exit), and has no stop from deferral_approval" \
+[ "$(q '[.states.decide_first.transitions[] | select(.when.decided_next == "stop") | "\(.when["gates.decide_from.exit_code"])/\(.when["gates.is_child.exit_code"] // "any" | tostring)>\(.target)"] | sort | join(",")')" \
+    = "10/any>release_issue,11/any>release_issue,12/any>release_issue,13/0>validation_exit,13/1>exit_closing,14/0>validation_exit,14/1>exit_closing,15/0>validation_exit,15/1>exit_closing" ] \
+    && pass "decide_first stops at the old exit for 10 to 15 (10 to 12 through release_issue, the hand-back before done_blocked; 13 to 15 straight at validation_exit for a child, and through exit_closing, the closing step, for a root run), and has no stop from deferral_approval" \
     || fail "stop edges: [$(q '[.states.decide_first.transitions[] | select(.when.decided_next == "stop")]')]"
 [ "$(q '[.states.decide_first.transitions[] | select(.target == "waiting_record") | .when | to_entries | map("\(.key)=\(.value)") | join("+")] | join(",")')" \
     = "decide_outcome=raised+gates.attempt_recorded.exit_code=3" ] \
@@ -363,8 +364,8 @@ esac
     && [ "$(q '[.states.decide_first.transitions[] | select(.when.decide_outcome == "decided" and .when["gates.attempt_recorded.exit_code"] != 0)] | length')" = 0 ] \
     && pass "every edge out of decide_first carries attempt_recorded, 0 for decided" \
     || fail "an edge out of decide_first leaves without attempt_recorded"
-[ "$(q '[.states.decide_first.gates.attempt_recorded.overridable, .states.decide_first.gates.decide_from.overridable, .states.decide_first.gates.decide_laps.overridable, .states.waiting_record.gates.question_recorded.overridable, .states.deferral_approval.gates.answer_cited.overridable, .states.resume_waiting.gates.decide_resume.overridable] | map(tostring) | join(",")')" \
-    = "false,false,false,false,false,false" ] && pass "attempt_recorded, decide_from, decide_laps, question_recorded, answer_cited and decide_resume cannot be overridden" \
+[ "$(q '[.states.decide_first.gates.attempt_recorded.overridable, .states.decide_first.gates.decide_from.overridable, .states.decide_first.gates.decide_laps.overridable, .states.decide_first.gates.is_child.overridable, .states.waiting_record.gates.question_recorded.overridable, .states.deferral_approval.gates.answer_cited.overridable, .states.resume_waiting.gates.decide_resume.overridable] | map(tostring) | join(",")')" \
+    = "false,false,false,false,false,false,false" ] && pass "attempt_recorded, decide_from, decide_laps, is_child, question_recorded, answer_cited and decide_resume cannot be overridden" \
     || fail "overridable: [$(q '[.states.decide_first.gates, .states.waiting_record.gates, .states.deferral_approval.gates.answer_cited, .states.resume_waiting.gates.decide_resume] | map(del(.command)?)')]"
 case "$(q '.states.decide_first.default_action.command')" in
     *'decide-first-gate.sh" --arrive "{{SESSION_NAME}}"'*) pass "decide_first's action is decide-first-gate.sh --arrive" ;;
@@ -657,7 +658,7 @@ while [ "$i" -lt "$n" ]; do
     expect_state "$label: an attempt for :1 does not let :2 leave" decide_first
     attempt "$S" --result decided --chosen "stop here" --state "$origin:2"
     tick "$S" '{"decide_outcome":"decided","decided_next":"stop"}'
-    # A stop at validation_exit passes the closing step first, and this
+    # A root run's stop at validation_exit passes the closing step first, and this
     # suite's checkout has no upstream, so the run holds there
     # (scripts/run-close_test.sh drives it on).
     [ "$old" != validation_exit ] || old=exit_closing

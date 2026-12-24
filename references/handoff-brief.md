@@ -540,7 +540,7 @@ A run doesn't follow that order by hand. Its template stops it, and
 | Run | Closing check | Brief |
 | --- | --- | --- |
 | `/work-on`, on its way to `done` or `done_already_complete` | `closing_check` | `result_report` |
-| `/work-on`, on its way to `validation_exit` | `exit_closing` | `exit_closing` |
+| `/work-on`, a root run on its way to `validation_exit` | `exit_closing` | `exit_closing` |
 | `/execute`, before it merges or ends at `ready_awaiting_merge` | `closing_check` | `run_brief` |
 | `/execute`, on its way to `merged` when the pull request had already merged | `closing_check` | `run_brief` |
 
@@ -609,7 +609,10 @@ These endings write no brief, each for its own reason:
 - `done_waiting`, `paused_for_review` and `paused_awaiting_merges`: the run
   isn't over. The same session or its successor goes on from koto's record.
 - `skipped_due_to_dep_failure`, and any child run: its parent checks the
-  checkout the parent runs in and writes the brief. A child in a worktree of
+  checkout the parent runs in and writes the brief. A child stopped by its own
+  verdict doesn't enter `exit_closing` at all: `/execute` rewinds a child whose
+  step was an outline, and the rewind has to land where the child can go on,
+  at `decide_first`. A child in a worktree of
   its own, which is a coordinated node or a step of a group, isn't covered:
   nothing checks that worktree, and the brief doesn't name what is in it.
 - `/execute`'s `done`: only a run opened on an older template reaches it.

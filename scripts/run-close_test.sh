@@ -37,8 +37,11 @@
 #               left is named in the brief and the result, and still there
 #   timeout     a closing gate that timed out has a way out in every template
 #   children    a child passes both gates, and one whose issue was already
-#               complete ends with no brief beside another run's file; a role
-#               that can't be read holds
+#               complete ends with no brief beside another run's file; one
+#               stopped by its own verdict ends without entering exit_closing,
+#               and koto rewind takes it back to decide_first, where resume
+#               works; a root run's stop enters exit_closing; a role that can't
+#               be read holds the check and is never taken for a child's
 #   the script  usage and environment faults exit 2; a branch with no upstream
 #               passes when a remote branch holds HEAD
 #
@@ -144,7 +147,7 @@ edges_to() {
 echo "--- routes"
 eq "work-on: what enters closing_check" "analysis cascade_entry cascade_run result_report " "$(edges_to "$WO" closing_check)"
 eq "work-on: result_report is entered only through it" "closing_check result_check " "$(edges_to "$WO" result_report)"
-eq "work-on: validation_exit is entered only from exit_closing" "exit_closing " "$(edges_to "$WO" validation_exit)"
+eq "work-on: validation_exit is entered from exit_closing, or from decide_first by a child" "decide_first exit_closing " "$(edges_to "$WO" validation_exit)"
 eq "work-on: decide_first's stops enter exit_closing" "decide_first " "$(edges_to "$WO" exit_closing)"
 eq "execute: what enters closing_check" "merge_route run_brief " "$(edges_to "$EX" closing_check)"
 eq "execute: merge_attempt is entered only from run_brief" "run_brief " "$(edges_to "$EX" merge_attempt)"
@@ -153,8 +156,8 @@ eq "coordinated: what enters closing_check" "coord_verdict run_brief " "$(edges_
 eq "coordinated: ready_awaiting_merge" "coord_merge_confirm run_brief " "$(edges_to "$CO" ready_awaiting_merge)"
 eq "coordinated: the confirm read is entered after the brief, or on a merge that wasn't seen" "closing_check run_brief " "$(edges_to "$CO" coord_merge_confirm)"
 for f in "$WO" "$EX" "$CO"; do
-    n=$(grep -c 'scripts/run-close.sh" \(check\|brief\) ' "$f")
-    m=$(grep -A2 'scripts/run-close.sh" \(check\|brief\) ' "$f" | grep -c 'overridable: false')
+    n=$(grep -c 'scripts/run-close.sh" \(check\|brief\|is-child\) ' "$f")
+    m=$(grep -A2 'scripts/run-close.sh" \(check\|brief\|is-child\) ' "$f" | grep -c 'overridable: false')
     eq "$(basename "$f"): no closing gate can be overridden" "$n" "$m"
 done
 
@@ -206,6 +209,18 @@ build() {
 }
 build "$WORKDIR/workon.md" "$WO" closing_check closing_check result_report result_check
 build "$WORKDIR/exit.md" "$WO" exit_closing exit_closing
+# A decided stop, from the shipped decide_first on: its three decide-first-gate.sh
+# answers and its action are fixed (work-on's own suites drive those), is_child
+# is the shipped gate. stop-<n>.md arrived from the state decide_from codes <n>.
+build "$WORKDIR/stop.md" "$WO" decide_first decide_first exit_closing
+for n in 13 14 15; do
+    awk -v n="$n" '
+        /^      [a-z_]*:$/ { gate = $1 }
+        /^    default_action:$/ { gate = "action:" }
+        /^ *command: .*decide-first-gate.sh/ {
+            sub(/command: .*/, "command: \x27exit " (gate == "decide_from:" ? n : 0) "\x27") }
+        { print }' "$WORKDIR/stop.md" >"$WORKDIR/stop-$n.md"
+done
 build "$WORKDIR/execute.md" "$EX" merge_route merge_route closing_check run_brief merged
 build "$WORKDIR/coord.md" "$CO" closing_check closing_check run_brief merged
 # The same with a gate timeout short enough to reach.
@@ -775,9 +790,8 @@ echo x >"$REPO/other.txt"
 OUT=$(cd "$REPO" && "$RC" check "$S"); eq "a child passes the check" 0 $?
 has "saying whose worktree it is" "its parent checks only the checkout the parent runs in" "$OUT"
 (cd "$REPO" && "$RC" brief "$S") >/dev/null; eq "a child passes the brief gate" 0 $?
-# The two endings a child reaches through the closing states: its issue was
-# already complete, or its own verdict stopped it. Another run's file is still
-# in the shared checkout.
+# A child whose issue was already complete passes the closing states. Another
+# run's file is still in the shared checkout.
 put result_route already_complete
 tick "$GO"
 eq "a child whose issue was already complete isn't stopped" result_report "$AT"
@@ -788,14 +802,41 @@ eq "and writes none" no "$(brief)"
 tick '{"outcome":"already_complete","step":"analysis","reason":"It was there."}'
 eq "and the child ends without one" done_already_complete "$AT"
 C=$S
-open exit "$P"
-put failure_reason "plan_validation exit: a duplicate"
-tick "$GO"
-eq "a child stopped by its verdict ends in the same tick" validation_exit "$AT"
-eq "with no brief" no "$(brief)"
+# A child stopped by its own verdict skips the closing state: `koto rewind` goes
+# to the state before the terminal, and /execute rewinds an outline step's child
+# to run it again. A root run stops at the closing state, as does one whose
+# role can't be read.
+STOP='{"decide_outcome":"decided","decided_next":"stop"}'
+for n in "13 task_validation" "14 post_research_validation" "15 plan_validation"; do
+    open "stop-${n% *}" "$P"
+    put failure_reason "${n#* } exit: a duplicate"
+    tick "$GO"
+    tick "$STOP"
+    eq "${n#* }: a child stopped by its verdict ends in the same tick" validation_exit "$AT"
+    eq "${n#* }: with no brief" no "$(brief)"
+    k rewind "$S" >/dev/null 2>&1
+    eq "${n#* }: a rewind takes the child back to decide_first" decide_first "$(k status "$S" | jq -r '.current_state')"
+    tick
+    eq "${n#* }: where a tick doesn't end it again" decide_first "$AT"
+    tick '{"decide_outcome":"decided","decided_next":"resume"}'
+    eq "${n#* }: and resume goes back to the state it left" "${n#* }" "$AT"
+    open "stop-${n% *}"
+    put failure_reason "${n#* } exit: a duplicate"
+    tick "$GO"
+    tick "$STOP"
+    eq "${n#* }: a root run stops at the closing state" exit_closing "$AT"
+done
 S=$C
 eq "the other run's file is still there" x "$(cat "$REPO/other.txt")"
 (cd "$REPO" && "$RC" check no-such-run) >/dev/null 2>&1; eq "a role that can't be read holds" 2 $?
+(cd "$REPO" && "$RC" is-child "$C") >/dev/null 2>&1; eq "is-child: a child" 0 $?
+(cd "$REPO" && "$RC" is-child "$P") >/dev/null 2>&1; eq "is-child: a root run" 1 $?
+(cd "$REPO" && "$RC" is-child no-such-run) >/dev/null 2>&1; eq "is-child: a role that can't be read" 2 $?
+(cd "$WORKDIR/job" && "$RC" is-child "$C") >/dev/null 2>&1; eq "is-child: asked outside a work tree" 0 $?
+# The shipped gate, with a role that can't be read: a root's answer.
+G=$(awk '/^      is_child:$/ { f = 1 } f && /^        command:/ { sub(/^ *command: \x27/, ""); sub(/\x27$/, ""); print; exit }' "$WO" \
+    | sed "s#{{PLUGIN_ROOT}}#$PLUGIN#g; s#{{SESSION_NAME}}#no-such-run#")
+(cd "$REPO" && bash -c "$G") >/dev/null 2>&1; eq "the is_child gate never takes an unread role for a child" 1 $?
 
 # --- the script -----------------------------------------------------------------------------------------
 

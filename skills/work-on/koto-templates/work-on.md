@@ -619,7 +619,10 @@ states:
   # worktree_closed's own answer on the next tick. Every other failing code has
   # its own `blocked` edge, as at closing_check. koto can't copy a context key
   # into an assignment, so a stop here takes the verdict from closing_detail,
-  # which the directive asks for.
+  # which the directive asks for. A child of /execute never comes here:
+  # decide_first's is_child gate sends its stop straight to validation_exit.
+  # The one exception is a child whose role couldn't be read there; once it
+  # can be, both gates pass it at once.
   exit_closing:
     gates:
       worktree_closed:
@@ -3638,7 +3641,8 @@ states:
   # this arrival (attempt_recorded, which cannot be overridden). A deciding
   # attempt submits decided: resume goes back to the state the run left, and
   # stop takes the exit it was about to take, to the same terminal, with the
-  # failure_reason the covered edge already wrote. An undecided attempt with
+  # failure_reason the covered edge already wrote; on a root run a stop bound
+  # for validation_exit passes exit_closing first. An undecided attempt with
   # the question it raised submits raised and ends at done_waiting, through
   # waiting_record. decide_from exits the code of decide_origin, so each edge
   # pairs the outcome with the origin; deferral_approval has no stop edge,
@@ -3680,6 +3684,20 @@ states:
       decide_laps:
         type: command
         command: 'test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/decide-first-gate.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/work-on/scripts/decide-first-gate.sh" --laps "{{SESSION_NAME}}"'
+        timeout: 60
+        overridable: false
+      # is_child routes a stop that ends at validation_exit. A child of
+      # /execute goes straight there: it has no closing step of its own, and
+      # an owner who details an outline step runs `koto rewind` on its child,
+      # which lands at the state before the terminal. That has to be this
+      # one, where resume goes back to plan_validation; at exit_closing the
+      # next tick would only end the child again. A root run goes through
+      # exit_closing, and so does a run whose role can't be read: 1 is the
+      # answer for both, and exit_closing holds the second with the reason
+      # and a way out. Not an override: that would skip the closing step.
+      is_child:
+        type: command
+        command: 'test -x "{{PLUGIN_ROOT}}/scripts/run-close.sh" || exit 1; "{{PLUGIN_ROOT}}/scripts/run-close.sh" is-child "{{SESSION_NAME}}" || exit 1'
         timeout: 60
         overridable: false
     accepts:
@@ -3771,18 +3789,42 @@ states:
           decided_next: stop
           gates.attempt_recorded.exit_code: 0
           gates.decide_from.exit_code: 13
+          gates.is_child.exit_code: 1
       - target: exit_closing
         when:
           decide_outcome: decided
           decided_next: stop
           gates.attempt_recorded.exit_code: 0
           gates.decide_from.exit_code: 14
+          gates.is_child.exit_code: 1
       - target: exit_closing
         when:
           decide_outcome: decided
           decided_next: stop
           gates.attempt_recorded.exit_code: 0
           gates.decide_from.exit_code: 15
+          gates.is_child.exit_code: 1
+      - target: validation_exit
+        when:
+          decide_outcome: decided
+          decided_next: stop
+          gates.attempt_recorded.exit_code: 0
+          gates.decide_from.exit_code: 13
+          gates.is_child.exit_code: 0
+      - target: validation_exit
+        when:
+          decide_outcome: decided
+          decided_next: stop
+          gates.attempt_recorded.exit_code: 0
+          gates.decide_from.exit_code: 14
+          gates.is_child.exit_code: 0
+      - target: validation_exit
+        when:
+          decide_outcome: decided
+          decided_next: stop
+          gates.attempt_recorded.exit_code: 0
+          gates.decide_from.exit_code: 15
+          gates.is_child.exit_code: 0
 
   # waiting_record names the question the run waits on. Its default action
   # (decide-first-gate.sh --record-question) clears decide_question and
@@ -5012,8 +5054,8 @@ states:
         context_assignments:
           failure_reason: "cascade_run: the post-state could not be determined. Not treated as success: re-run verify-cascade-commit.sh against ${evidence.anchor_plan} and read its diagnostics."
 
-  # A root run reaches done or done_already_complete only through here. A run
-  # stopped by its own verdict ends at validation_exit instead, through
+  # A root run reaches done or done_already_complete only through here. A root
+  # run stopped by its own verdict ends at validation_exit instead, through
   # exit_closing, which runs the same run-close.sh check but no enter, so it
   # has no moved head to answer: change both. run-close.sh check exits 0 with
   # nothing in the way, 1 with a stray file, an uncommitted change or an
@@ -5519,8 +5561,8 @@ appropriate for direct implementation. Check for:
 
 Submit `verdict: ready` to proceed, `verdict: needs_design` if a design doc is
 needed first, or `verdict: exit` if the task should not proceed. Both of those
-go to decide_first, and a stop decided there ends at validation_exit once
-exit_closing has the worktree closed and the run-end brief written. Include
+go to decide_first, and a stop decided there ends at validation_exit, for a root
+run once exit_closing has the worktree closed and the run-end brief written. Include
 `revised_scope` when the task can proceed with a narrowed scope.
 
 Evidence schema:
@@ -5620,7 +5662,8 @@ own, and running this child again after that commit passes the gate.
 
 Submit `verdict: proceed` to continue to setup_plan_backed, or `verdict: exit`
 with rationale to go to decide_first, where a decided stop ends at
-validation_exit through exit_closing.
+validation_exit: at once for a child of `/execute`, through exit_closing for a
+root run.
 
 Evidence schema:
 - `verdict`: `proceed` or `exit`

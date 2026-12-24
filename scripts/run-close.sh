@@ -8,6 +8,7 @@
 #   scripts/run-close.sh check <session>
 #   scripts/run-close.sh write <session> <reasoning-file>
 #   scripts/run-close.sh brief <session>
+#   scripts/run-close.sh is-child <session>
 #
 # Run it from the run's worktree. It wraps closing-step.sh (stray files and
 # unpushed commits) and handoff-brief.sh (the brief), and adds what only the
@@ -62,11 +63,17 @@
 # result_route is already_complete opened no pull request, so no head of its
 # has a CI result to hold it to.
 #
+# is-child answers that question alone, for a route that must not enter a
+# closing state at all. It reads no worktree. A role that can't be read is 2,
+# never a child, so no run skips its closing step on a failed read.
+#
 # Exit codes:
 #   0  baseline, enter, write: done. check: closed. brief: written, at HEAD.
-#      check, write, brief: a child run, for which nothing is done
+#      check, write, brief: a child run, for which nothing is done. is-child: a
+#      child run
 #   1  check, write: something is in the way, named. brief: not written, or
-#      written at another head. write: the brief was refused
+#      written at another head. write: the brief was refused. is-child: a root
+#      run
 #   2  could not tell: git, koto or jq failed, or a usage error
 #   3  check: the head moved since enter recorded it. brief: check no longer
 #      passes
@@ -90,7 +97,7 @@ fault() {
 }
 
 usage() {
-    sed -n '6,10p' "$0" | sed 's/^# \{0,1\}//' >&2
+    sed -n '6,11p' "$0" | sed 's/^# \{0,1\}//' >&2
     exit 2
 }
 
@@ -287,12 +294,17 @@ SESSION="${2:-}"
 case "$MODE" in
     baseline) [ "$#" -le 3 ] || usage ;;
     write)    [ "$#" -eq 3 ] || usage ;;
-    enter|check|brief) [ "$#" -eq 2 ] || usage ;;
+    enter|check|brief|is-child) [ "$#" -eq 2 ] || usage ;;
     *) usage ;;
 esac
 for t in koto git jq; do
     command -v "$t" >/dev/null || fault "$t is not on PATH"
 done
+
+if [ "$MODE" = is-child ]; then
+    is_child
+    exit $?
+fi
 
 if [ "$MODE" = baseline ] && [ -n "${3:-}" ]; then
     TO=$SESSION

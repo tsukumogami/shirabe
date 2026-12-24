@@ -192,9 +192,10 @@ EOF
 # result_check's gate and pr_creation's pr_url_exact are the real scripts, not
 # fakes.
 # run-close.sh passes: scripts/run-close_test.sh drives the closing step and the
-# brief through the shipped states with the real one.
+# brief through the shipped states with the real one. Asked is-child, it says
+# no, since these are root runs.
 mkdir -p "$FAKE_ROOT/scripts"
-printf '#!/usr/bin/env bash\nexit 0\n' > "$FAKE_ROOT/scripts/run-close.sh"
+printf '#!/usr/bin/env bash\n[ "${1:-}" != is-child ]\n' > "$FAKE_ROOT/scripts/run-close.sh"
 chmod +x "$FAKE_ROOT/scripts/run-close.sh"
 cp "$SCRIPT_DIR/result-fields.sh" "$FAKE_ROOT/skills/work-on/scripts/result-fields.sh"
 cp "$SCRIPT_DIR/check-pr-url.sh" "$FAKE_ROOT/skills/work-on/scripts/check-pr-url.sh"
