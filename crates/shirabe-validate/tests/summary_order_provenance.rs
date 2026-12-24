@@ -8,6 +8,13 @@
 //! otherwise clean, and the tests assert each of its findings is a notice in
 //! both postures, which is what keeps `shirabe validate`'s exit status at 0.
 
+mod gh_support {
+    include!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../shirabe/tests/gh_support/mod.rs"
+    ));
+}
+
 use std::path::Path;
 
 use shirabe_validate::{
@@ -534,6 +541,9 @@ fn the_codes_are_selectable_notices() {
 /// gets FC23, FC24, FC25 or FC26.
 #[test]
 fn other_formats_never_produce_the_codes() {
+    if gh_support::reran_with_stand_in("other_formats_never_produce_the_codes") {
+        return;
+    }
     let fm_tail = "upstream: acme/widgets:docs/x.md\nproblem: One line.\noutcome: One line.\n\
                    decision_provenance: inline-resolved\n";
     let body = format!(
