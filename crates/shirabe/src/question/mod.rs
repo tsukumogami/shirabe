@@ -1853,11 +1853,12 @@ fn raise(a: &RaiseArgs, in_: &str) -> Result<Value, Failure> {
     if let Some(l) = &about {
         extra.push(format!("--evidence={}", l.evidence()));
     }
+    let mut key_unchecked = None;
     if let Some(key) = &a.key {
         if let Some(l) = &a.links_to {
             check_identity(l)?;
         }
-        lifecycle::check_key(in_, key, a.links_to.as_deref())?;
+        key_unchecked = lifecycle::check_key(in_, key, a.links_to.as_deref())?;
         extra.push(format!("--subject=key={key}"));
         if let Some(l) = &a.links_to {
             extra.push(format!("--subject=links_to={l}"));
@@ -1875,6 +1876,9 @@ fn raise(a: &RaiseArgs, in_: &str) -> Result<Value, Failure> {
     )?;
     if let Some(l) = &about {
         out["about"] = json!(l.url());
+    }
+    if let Some(words) = key_unchecked {
+        out["key_unchecked"] = json!(words);
     }
     // Known here from the start, so no listing on this machine reads koto
     // for it.
@@ -2560,6 +2564,20 @@ fn add_unread(v: &mut Value, unread: Vec<Value>) {
     }
 }
 
+/// koto's `unread` parts, made safe to print.
+fn printable_unread(parts: &[Value]) -> Vec<Value> {
+    parts
+        .iter()
+        .map(|u| {
+            json!({
+                "machine": untrusted::text(u.get("machine").and_then(Value::as_str).unwrap_or("machine not known")),
+                "part": untrusted::text(u.get("part").and_then(Value::as_str).unwrap_or("")),
+                "reason": untrusted::text(u.get("reason").and_then(Value::as_str).unwrap_or("")),
+            })
+        })
+        .collect()
+}
+
 /// The open questions in koto's combined read (`read_fleet`), each with its
 /// own reads done, and koto's `unread` parts made safe to print. With
 /// `deadline`, each question's own reads run under it and a question whose
@@ -2571,19 +2589,7 @@ fn gather_fleet(
     origins: &Origins,
     deadline: Option<Instant>,
 ) -> Result<(Vec<Value>, Vec<Value>), Failure> {
-    let tree_unread: Vec<Value> = read["unread"]
-        .as_array()
-        .map(Vec::as_slice)
-        .unwrap_or(&[])
-        .iter()
-        .map(|u| {
-            json!({
-                "machine": untrusted::text(u.get("machine").and_then(Value::as_str).unwrap_or("machine not known")),
-                "part": untrusted::text(u.get("part").and_then(Value::as_str).unwrap_or("")),
-                "reason": untrusted::text(u.get("reason").and_then(Value::as_str).unwrap_or("")),
-            })
-        })
-        .collect();
+    let tree_unread = printable_unread(read["unread"].as_array().map(Vec::as_slice).unwrap_or(&[]));
     let mut unread_questions = Vec::new();
     // The questions to read, each once. Their reads (history, stored
     // content, what they depend on, the raiser's origin) run on a bounded
