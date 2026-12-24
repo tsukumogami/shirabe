@@ -60,7 +60,7 @@ Read:
   that covers it (in a roadmap plan, widen one), and the edge the row names. A row
   marked `edge` gets the edge alone, and one marked `outside the plan` a note in the
   outline's Goal. Match a title to the new issues by what it says; when that issue is
-  gone, leave out the edge or the note
+  gone, leave out the edge or the note.
 
 Parse the `Input Type` field from the analysis artifact to determine which branch to follow.
 

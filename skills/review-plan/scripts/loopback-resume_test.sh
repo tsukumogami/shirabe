@@ -68,7 +68,7 @@
 #
 # Check 9 sees that the key is named, not what the phase does with it.
 #
-# Check 10 takes a sentence from "remove" to the next full stop with a space
+# Check 10 takes a sentence from its first "remove" to the next full stop with a space
 # after it, and the keys in the order the sentence names them. It doesn't see a
 # removal written any other way, or what the phase's check compares. For the
 # steps under "Adding missing work" it compares the order of the keys that the
@@ -424,10 +424,12 @@ entered_without() {
     echo "$start_phase"
 }
 
-# One line per sentence that removes work/review.md, from "remove" on.
+# One line per sentence that removes work/review.md, from its first "remove" on.
 removals=$(tr '\n' ' ' <"$REPO_ROOT/$PLAN_CREATION" | tr -s ' ' |
     awk '{ gsub(/\. /, ".\n"); print }' |
-    sed -nE 's/^(.*[^A-Za-z])?([Rr]emove[ ,].*)$/\2/p' | grep -F 'work/review.md')
+    awk 'match($0, /(^|[^A-Za-z])[Rr]emove[ ,]/) {
+        s = substr($0, RSTART); sub(/^[^A-Za-z]/, "", s); print s }' |
+    grep -F 'work/review.md')
 [ -n "$removals" ] || fail "$PLAN_CREATION: no sentence removes work/review.md"
 back=0
 while IFS= read -r sentence; do
@@ -463,9 +465,9 @@ done <<<"$removals"
 # The steps under "Adding missing work" are sentences of their own, so their
 # order is read from the numbered lines.
 order=$(sed -n '/^\*\*Adding missing work\.\*\*/,/^\*\*When the work/p' "$REPO_ROOT/$PLAN_CREATION" |
-    grep -E '^[0-9]+\. ' | grep -oE 'work/(added_work|manifest|decomposition|review)\.(md|json)' |
+    grep -E '^[0-9]+\. ' | grep -oE "$KEY_RE" |
     tr '\n' ' ')
-if [ "$order" = 'work/added_work.md work/manifest.json work/decomposition.md work/review.md ' ]; then
+if [ "$order" = 'work/added_work.md work/manifest.json work/dependencies.md work/decomposition.md work/review.md ' ]; then
     pass "$PLAN_CREATION: missing work is recorded, the old keys go, the outline is added, and work/review.md goes last"
 else
     fail "$PLAN_CREATION: the steps that add missing work touch the keys in another order: ${order:-none found}"

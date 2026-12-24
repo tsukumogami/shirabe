@@ -190,6 +190,9 @@ a resume comes back to this step. An entry is one of these:
 
 Then take the one case that fits the whole stop:
 
+- **In a step plan, an edge makes a step wait on a later one**: change nothing. The steps
+  are in the wrong order, which this phase can't settle. Stop, report the edge and every
+  other entry, and say how a fresh run starts, as "When the work can't be added" does.
 - **There is missing work that can't be added**: change nothing, and go to "When the work
   can't be added" below.
 - **There is missing work**: go to "Adding missing work" below, which settles the other
@@ -232,12 +235,13 @@ nothing:
    in another repository. Raise `issue_count`, and set the `**Dependencies**` of the
    issue the work blocks, or of the new outline when the work waits. In a step plan add
    no step, since steps are numbered in order: widen the goal and check of the step that
-   needs the work, or the one line of a step that is still an outline. When a row names
-   no issue any more, choose the step, or the `Group`, by what the work is. Then the
-   `edge` and `outside the plan` rows of the last round, if that round's missing work
-   was added just now: an edge goes into the outline of the blocked issue, with a
-   "Review Answers" row that says otherwise corrected, and a note into the outline's
-   Goal, which Phase 4 gives to the agent that writes the body.
+   needs the work, or the one line of a step that is still an outline. In a roadmap plan
+   add no issue either, since it has one per roadmap item: widen the one that needs the
+   work. When a row names no issue any more, choose the step, or the `Group`, by what
+   the work is. Then the `edge` and `outside the plan` rows of the last round, if that
+   round's missing work was added just now: an edge goes into the outline of the blocked
+   issue, with a "Review Answers" row that says otherwise corrected, and a note into the
+   outline's Goal, which Phase 4 gives to the agent that writes the body.
 4. Remove `work/review.md`. The run goes on at Phase 4, and Phases 4 to 6 treat the new
    outline like every other one.
 
@@ -253,9 +257,9 @@ closed, with
 leave the closing to them. Until then a resume stops here again. Under a parent, report
 the stop to the parent instead: it closes the session at its own exit.
 
-Read only the sections that will be filed or written. In a PLAN that carries
-outlines the downstream section is not written, so nothing in it stops the phase or
-is reported.
+**Setting the sections.** Read only the sections that will be filed or written. In a
+PLAN that carries outlines the downstream section is not written, so nothing in it stops
+the phase or is reported.
 
 Then, for each issue:
 
