@@ -38,6 +38,11 @@
 # and check-skill.sh, which builds it too, may not have run. A failed build
 # is said and the cases still run.
 #
+# In the suites part, with no shirabe on PATH, it first builds the tree's and
+# puts it there (put_shirabe_on_path, below), since suites such as scope's
+# look for it on PATH and would skip. That is the workflow's macOS legs: its
+# Linux legs install the build. A build that fails ends the run (exit 2).
+#
 # Both are the checked tree's own copies. Every selected check runs even after
 # one fails, and the run ends with the list of those that failed, each with
 # its exit code when that code is not 1.
@@ -76,7 +81,8 @@
 #   1 - one or more checks failed
 #   2 - usage error, a refused SKILL_GATE_BASE or SKILL_GATE_PART, or git
 #       could not list the changes, or the run's temporary directory was
-#       lost mid-run ("is gone or unreadable"), so the selection is unknown
+#       lost mid-run ("is gone or unreadable"), so the selection is unknown;
+#       or the suites part found no shirabe on PATH and could not build one
 #
 # bash 3.2 floor: no associative arrays, no mapfile.
 
@@ -354,6 +360,28 @@ resolve_tree_shirabe() {
     echo "skill-gate: the build of shirabe failed; the case runner will refuse without it"
     return 1
 }
+
+# put_shirabe_on_path: build this checkout's shirabe and add its directory to
+# PATH, or end the run. The suites that look for shirabe on PATH would skip
+# without it. The build is check-skill.sh's own command, so that script finds
+# it up to date and hands the same file on as SHIRABE_BIN. The file is removed
+# first: one left by an earlier build, or beside a build that went to another
+# target directory, must not stand in for this one.
+put_shirabe_on_path() {
+    local bin="target/release/shirabe"
+    rm -f "$bin"
+    echo "skill-gate: no shirabe on PATH; building it from the tree (cargo build --release --locked -p shirabe)"
+    if ! cargo build --release --locked -p shirabe </dev/null >&2 || [ ! -x "$bin" ]; then
+        echo "skill-gate: no build of shirabe at $REPO_ROOT/$bin, so the suites that need it can't run" >&2
+        exit 2
+    fi
+    PATH="$PATH:$REPO_ROOT/target/release"
+    export PATH
+    echo "skill-gate: the suites find shirabe at $REPO_ROOT/$bin"
+}
+if [ "${SKILL_GATE_PART:-}" = suites ] && ! command -v shirabe >/dev/null 2>&1; then
+    put_shirabe_on_path
+fi
 
 TOTAL=0
 PASSED=0

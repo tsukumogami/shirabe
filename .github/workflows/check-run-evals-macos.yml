@@ -1,0 +1,65 @@
+name: Check run-evals
+
+# The suites of scripts/run-evals.sh, about 15 minutes, so no pull request waits for them.
+# This workflow runs them on the bash 3.2 floor, on macOS. On Linux they run
+# from the lists in scripts/ci/. macos-floor.yml leaves this
+# list out on purpose (NOT_DAILY in scripts/check-macos-floor-setup.sh) and doesn't run them.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/run-evals.yml'
+      - 'scripts/ablation/ablation.py'
+      - 'scripts/ablation/cases/*.json'
+      - 'scripts/ablation/records.py'
+      - 'scripts/ablation/run-evals-handoff_test.sh'
+      - 'scripts/check-handoff.results.tsv'
+      - 'scripts/check-handoff.routes.tsv'
+      - 'scripts/check-handoff.sh'
+      - 'scripts/lib/check-evals-shape.py'
+      - 'scripts/lib/check-handoff.py'
+      - 'scripts/lib/koto-test-guard.sh'
+      - 'scripts/lib/script-cases.py'
+      - 'scripts/lib/suite-skip.sh'
+      - 'scripts/run-evals.sh'
+      - 'scripts/run-evals/fixtures/**'
+      - 'scripts/run-evals_test.sh'
+      - 'scripts/bash-floor/run-evals.list'
+      - '.github/workflows/check-run-evals-macos.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test-run-evals-macos:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      # Full history: run-evals-handoff_test.sh runs /work-on's script cases,
+      # and decide-first-routes_test.sh among them compares work-on.md with
+      # an earlier commit.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # Both suites need koto and the shirabe build (rust, cargo-cache,
+      # shirabe): they run real skills' script cases, and script-cases.py
+      # refuses to run them without a shirabe built from this tree.
+      # run-evals_test.sh does so for /deliver; the last case of
+      # run-evals-handoff_test.sh does so for /work-on, with cargo off PATH,
+      # so nothing can build it at that point.
+      - name: Set up the suites' tools
+        uses: ./.github/actions/setup-suites
+        with:
+          rust: 'true'
+          cargo-cache: 'true'
+          shirabe: 'true'
+          koto: 'true'
+
+      - name: Run the suites on the bash 3.2 floor (macOS, system bash)
+        run: scripts/check-bash-floor.sh --backend system run-evals
