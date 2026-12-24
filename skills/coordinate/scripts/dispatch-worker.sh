@@ -2402,7 +2402,12 @@ releg_live() {
         open | abandoned) ;;
         result) die 9 "the leg $OLD_RP of $TOPIC already holds a result: it stays there for the wait to read, and no new leg is opened" ;;
         shared) die 9 "request $OLD_REQ has another open leg, which abandoning it would end too: the leg $OLD_RP of $TOPIC isn't replaced" ;;
-        *) die 9 "the leg $OLD_RP of $TOPIC is $view, which --live doesn't replace: go back to the wait, which reads it" ;;
+        # superseded or missing: plain --releg replaces it, except, until it is
+        # abandoned, on a holding that links a pull request.
+        *)
+            [ "$LINKED" = 0 ] || [ "$(leg_state "$OLD_REQ" "$OLD_LEG")" = spent ] ||
+                die 9 "the leg $OLD_RP of $TOPIC is $view and the holding links a pull request: no form of --releg replaces it, so put it to the owner"
+            die 9 "the leg $OLD_RP of $TOPIC is $view, which --live doesn't replace: put $TOPIC in report_topic and run --releg without --live" ;;
     esac
     find_worker >/dev/null
     case "$?" in

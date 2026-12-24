@@ -2410,9 +2410,26 @@ for src in promoted explicit refused; do
 done
 live
 jq -c '.legs.scope += {bound_child: "scope-x", bound_superseded: true}' "$ST/request_get.json" >"$ST/r" && mv "$ST/r" "$ST/request_get.json"
-live_refused "a superseded leg" 9 "is superseded, which --live doesn't replace: go back to the wait"
+live_refused "a superseded leg" 9 "put plugin-api in report_topic and run --releg without --live"
+# The command each refusal names does replace the leg.
+printf 'plugin-api' >"$ST/ctx/report_topic"
+run --releg >/dev/null 2>&1; eq "live: a superseded leg: ... and that command replaces it, exit 0" 0 "$?"
+eq  "live: a superseded leg: ... on the new leg" "leg req_2:scope" "$(row return_path)"
 live; rm -f "$ST/request_get.json"
-live_refused "a leg koto doesn't have" 9 "is missing, which --live doesn't replace: go back to the wait"
+live_refused "a leg koto doesn't have" 9 "put plugin-api in report_topic and run --releg without --live"
+printf 'plugin-api' >"$ST/ctx/report_topic"
+run --releg >/dev/null 2>&1; eq "live: a leg koto doesn't have: ... and that command replaces it, exit 0" 0 "$?"
+# With a pull request linked it doesn't, until the leg is abandoned.
+live '.pull_request = "[#9](https://github.com/acme/widgets/pull/9)"'
+jq -c '.legs.scope += {bound_child: "scope-x", bound_superseded: true}' "$ST/request_get.json" >"$ST/r" && mv "$ST/r" "$ST/request_get.json"
+live_refused "a superseded leg, linked" 9 "put it to the owner"
+printf 'plugin-api' >"$ST/ctx/report_topic"
+run --releg >/dev/null 2>&1; eq "live: a superseded leg, linked: ... and --releg refuses it too, exit 9" 9 "$?"
+live '.pull_request = "[#9](https://github.com/acme/widgets/pull/9)"'; spent abandoned ""
+jq -c '.legs.scope += {bound_child: "scope-x", bound_superseded: true}' "$ST/request_get.json" >"$ST/r" && mv "$ST/r" "$ST/request_get.json"
+live_refused "a superseded leg, linked, abandoned" 9 "run --releg without --live"
+printf 'plugin-api' >"$ST/ctx/report_topic"
+run --releg >/dev/null 2>&1; eq "live: a superseded leg, linked, abandoned: ... and that command replaces it, exit 0" 0 "$?"
 live
 jq -c '.legs.other = {name: "other", disposition: "open", bound_child: null, result: null, result_source: null}' "$ST/request_get.json" >"$ST/r" && mv "$ST/r" "$ST/request_get.json"
 live_refused "a request with another leg still open" 9 "another open leg"
