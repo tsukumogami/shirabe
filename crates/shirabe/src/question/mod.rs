@@ -2198,11 +2198,141 @@ fn fleet_question(item: &Value) -> Option<(String, Value)> {
     Some((identity, q))
 }
 
+/// What a listing's questions are read from: koto's combined read of the
+/// tree and, only when that left something unread, this machine's store.
+struct Reads {
+    /// The items of both reads, each question once, and the tree's unread
+    /// parts. None when neither read came back.
+    read: Option<Value>,
+    /// The combined read's error, when it didn't come back.
+    tree_failed: Option<koto::Refused>,
+    /// The store's read: None when the tree was read whole, so no store read
+    /// was made.
+    store: Option<Result<(), koto::Refused>>,
+    took: Duration,
+}
+
+impl Reads {
+    /// The tree part's message, saying what the store's read adds to it.
+    fn tree_words(&self, words: String) -> String {
+        match self.store {
+            Some(Ok(())) => format!("{words} {STORE_READ_WORDS}"),
+            _ => words,
+        }
+    }
+
+    /// The `store` part's error, when the store was read and that failed.
+    fn store_error(&self) -> Option<Value> {
+        let Some(Err(r)) = &self.store else {
+            return None;
+        };
+        Some(part_error(
+            &r.code,
+            format!(
+                "this machine's store wasn't read for the questions waiting on the owner that the tree's read may have missed, so what it holds is unknown, not none: {}",
+                r.error
+            ),
+        ))
+    }
+}
+
+/// What a listing says when the tree wasn't read whole and the store was.
+const STORE_READ_WORDS: &str = "Every question and need this machine's store holds waiting on the owner is listed all the same; one only the store's read found is marked `store_only` and may lie outside this session's tree. What is open on other machines is unknown.";
+
+/// The items of `koto decisions open --person owner`, the open questions in
+/// this machine's store that wait on the owner, in the shape of the combined
+/// read's, each marked `store_only`. It reads one store and no tree, so it
+/// comes back when the combined read doesn't.
+fn store_items() -> Result<Vec<Value>, koto::Refused> {
+    let v = koto::run(&["decisions", "open", "--person=owner"])?;
+    let Some(questions) = v.get("questions").and_then(Value::as_array) else {
+        return Err(koto::Refused {
+            code: "koto_output".into(),
+            field: None,
+            check: None,
+            error: "koto decisions open --person owner printed no `questions` list".into(),
+        });
+    };
+    let now = now_seconds();
+    Ok(questions
+        .iter()
+        .map(|q| {
+            let age = q
+                .get("time")
+                .and_then(Value::as_str)
+                .and_then(epoch_seconds)
+                .map(|t| (now - t).max(0));
+            json!({
+                "identity": q["identity"],
+                "question": q["text"],
+                "raised_by": q["session"],
+                "machine": "this machine",
+                "age_seconds": age,
+                "waiting_on": format!("person:{OWNER}"),
+                "kind": "open",
+                "store_only": true,
+            })
+        })
+        .collect())
+}
+
+/// Whether koto refused a combined read because it holds no such position,
+/// told by koto's code: `unknown_session` from the combined read.
+fn no_such_position(r: &koto::Refused) -> bool {
+    r.code == "unknown_session" || r.not_found()
+}
+
+/// Add the store's items to a tree read that came back partial or not at
+/// all. A question the tree's read named is kept as the tree has it. A tree
+/// read koto refused fails the command, as it did before, when the store
+/// can't be read either or koto holds no such position.
+fn with_store(fleet: Result<Value, koto::Refused>, started: Instant) -> Result<Reads, Failure> {
+    let (mut read, tree_failed) = match fleet {
+        Ok(v) => (Some(v), None),
+        Err(r) if no_such_position(&r) => return Err(Failure::koto(&r)),
+        Err(r) => (None, Some(r)),
+    };
+    let whole = read
+        .as_ref()
+        .is_some_and(|v| v["unread"].as_array().is_none_or(Vec::is_empty));
+    let mut store = None;
+    if !whole {
+        store =
+            Some(match store_items() {
+                Ok(items) => {
+                    let v = read.get_or_insert_with(|| json!({"items": [], "unread": []}));
+                    if let Some(all) = v["items"].as_array_mut() {
+                        let known: BTreeSet<String> = all
+                            .iter()
+                            .filter_map(|i| i["identity"].as_str().map(str::to_string))
+                            .collect();
+                        all.extend(items.into_iter().filter(|i| {
+                            i["identity"].as_str().is_some_and(|id| !known.contains(id))
+                        }));
+                    }
+                    Ok(())
+                }
+                Err(r) => Err(r),
+            });
+    }
+    if let (Some(r), Some(Err(_))) = (&tree_failed, &store) {
+        if !r.timed_out() {
+            return Err(Failure::koto(r));
+        }
+    }
+    Ok(Reads {
+        read,
+        tree_failed,
+        store,
+        took: started.elapsed(),
+    })
+}
+
 /// koto's combined read from `position` (`decisions open --person owner
-/// --at <position> --format v1`), with the time it took. A read stopped at
-/// its cap is `Ok(Err(..))`: the listing goes on with the tree marked
-/// unread (`tree_error`), as it does for any part it can do without. Any
-/// other failure fails the command.
+/// --at <position> --format v1`), with the time it took. When it leaves
+/// parts unread, runs past its cap or is refused, this machine's store is
+/// read too ([`with_store`]) and the listing goes on with the tree marked
+/// unread (`tree_error`), as it does for any part it can do without.
 ///
 /// `own` is the session the listing is for (the position, or the session
 /// whose anchor the position is). koto's walk reaches a question through its
@@ -2223,7 +2353,7 @@ fn read_fleet(
     cap: Duration,
     also: &[String],
     unread: Vec<Value>,
-) -> Result<(Result<Value, koto::Refused>, Duration), Failure> {
+) -> Result<Reads, Failure> {
     let started = Instant::now();
     let positions: Vec<&str> = std::iter::once(position)
         .chain(also.iter().map(String::as_str))
@@ -2239,10 +2369,9 @@ fn read_fleet(
                 add_tree(&mut v, anchor, own, read);
             }
             let v = with_succession(v, position, own, started, cap);
-            Ok((Ok(v), started.elapsed()))
+            with_store(Ok(v), started)
         }
-        Err(r) if r.timed_out() => Ok((Err(r), started.elapsed())),
-        Err(r) => Err(Failure::koto(&r)),
+        Err(r) => with_store(Err(r), started),
     }
 }
 
@@ -2477,11 +2606,22 @@ fn gather_fleet(
         None => enrich(id, q.clone(), item.clone(), origins),
     });
     for ((id, _, item), r) in todo.into_iter().zip(results) {
+        let store_only = item.get("store_only") == Some(&Value::Bool(true));
         match r {
+            // Closed between the store's listing and the question's own read.
+            Ok(Enriched::Listed(e)) if store_only && e.h.as_ref().is_some_and(|h| !h.open()) => {}
+            Ok(Enriched::Incomplete(mut v)) if store_only => {
+                v["store_only"] = json!(true);
+                g.add(id, Enriched::Incomplete(v));
+            }
             Ok(r) => g.add(id, r),
             Err(f) if deadline.is_some() => {
                 let session = item.get("raised_by").cloned().unwrap_or(Value::Null);
-                unread_questions.push(unread_question(&id, session, &f));
+                let mut u = unread_question(&id, session, &f);
+                if store_only {
+                    u["store_only"] = json!(true);
+                }
+                unread_questions.push(u);
             }
             Err(f) => return Err(f),
         }
@@ -2792,7 +2932,12 @@ fn finish(g: Gathered, position: Option<&str>, passed_at: Option<Option<&str>>) 
         // placed at that successor, so the question a lane manager raised
         // before it handed over is `at` the run that took it over.
         let placed = raised_by_now(&item).unwrap_or(&raiser);
-        let below = position.map(|p| placed != p);
+        // One only the store's read found may lie outside the position's
+        // tree: it is `at` the position or placed nowhere, never `below`.
+        let store_only = item.get("store_only") == Some(&Value::Bool(true));
+        let below = position
+            .map(|p| placed != p)
+            .filter(|below| !(store_only && *below));
         e.insert("below".into(), below.map_or(Value::Null, Value::from));
         e.insert(
             "relation".into(),
@@ -2843,8 +2988,16 @@ fn finish(g: Gathered, position: Option<&str>, passed_at: Option<Option<&str>>) 
         );
         e.insert(
             "raiser_ended".into(),
-            json!(item.get("raiser_ended").and_then(Value::as_bool) == Some(true)),
+            if store_only {
+                // The store's listing doesn't say.
+                Value::Null
+            } else {
+                json!(item.get("raiser_ended").and_then(Value::as_bool) == Some(true))
+            },
         );
+        if store_only {
+            e.insert("store_only".into(), json!(true));
+        }
         e.insert("key".into(), s(&item["key"]));
         e.insert(
             "links".into(),
@@ -3265,28 +3418,31 @@ fn pending_cmd(a: &PendingArgs) -> Result<Value, Failure> {
         _ => position.clone(),
     };
 
-    // koto's combined read from the position. A refusal fails the command;
-    // a read stopped at its cap leaves the tree unread (`tree_error`, and
-    // every list read from it null) and the other parts are still read.
+    // koto's combined read from the position, and this machine's store when
+    // that leaves anything unread. When neither comes back the lists read
+    // from them are null, and the other parts are still read.
     // The read runs outside the shared deadline, so its time is added to
     // it: a slow combined read never spends the other reads' budget.
-    let (fleet, took) = read_fleet(&position, &own, cap, &listing.also, listing.unread)?;
-    deadline += took;
+    let mut reads = read_fleet(&position, &own, cap, &listing.also, listing.unread)?;
+    deadline += reads.took;
     let mut g = Gathered::default();
     let origins = Origins::default();
     // Each listed question's own reads run under the listing's deadline: a
     // question whose reads fail or run out of time is named in
     // `unread_questions` and the listing is partial, rather than the command
     // failing or running past its budget.
-    let (tree_unread, unread_questions, fleet_error) = match fleet {
-        Ok(read) => {
-            let (t, u) = gather_fleet(read, &mut g, &origins, Some(deadline))?;
-            (Some(t), u, None)
-        }
-        Err(r) => (None, Vec::new(), Some(r)),
+    let gathered = match reads.read.take() {
+        Some(read) => Some(gather_fleet(read, &mut g, &origins, Some(deadline))?),
+        None => None,
     };
 
-    let mut errors = Parts::default();
+    let mut errors = Parts {
+        store: reads.store_error(),
+        ..Parts::default()
+    };
+    if let Some(r) = &reads.tree_failed {
+        errors.tree = Some(part_error(&r.code, reads.tree_words(r.error.clone())));
+    }
     let mut out = Map::new();
     out.insert("v".into(), json!(1));
     out.insert("in".into(), json!(here));
@@ -3367,11 +3523,9 @@ fn pending_cmd(a: &PendingArgs) -> Result<Value, Failure> {
             }
         }
     }
-    let Some(tree_unread) = tree_unread else {
-        // The combined read didn't come back: what is open in the tree is
-        // unknown, so every list read from it is null, never empty.
-        let r = fleet_error.expect("an unread tree has its error");
-        errors.tree = Some(part_error(&r.code, r.error));
+    let Some((tree_unread, unread_questions)) = gathered else {
+        // Neither read came back: what is open in the tree is unknown, so
+        // every list read from it is null, never empty.
         for part in [
             "groups",
             "questions",
@@ -3398,7 +3552,7 @@ fn pending_cmd(a: &PendingArgs) -> Result<Value, Failure> {
     // What koto's combined read couldn't reach: unknown for its machine,
     // never none.
     if let Some(words) = tree_unread_words(&tree_unread) {
-        errors.tree = Some(part_error("tree_unread", words));
+        errors.tree = Some(part_error("tree_unread", reads.tree_words(words)));
     }
     if let Some(e) = questions_error(&unread_questions, "listed") {
         errors.questions = Some(e);
@@ -3475,10 +3629,27 @@ fn pending_cmd(a: &PendingArgs) -> Result<Value, Failure> {
     out.insert("needs".into(), json!(needs));
     out.insert("met".into(), json!(met));
     out.insert("held".into(), json!(held));
-    out.insert("settled_on_intent".into(), json!(settled));
+    // The store lists only open questions and no tree, so with the tree's
+    // read gone these two stay unknown.
+    let tree_came_back = reads.tree_failed.is_none();
+    out.insert(
+        "settled_on_intent".into(),
+        if tree_came_back {
+            json!(settled)
+        } else {
+            Value::Null
+        },
+    );
     out.insert("kept".into(), json!(with_relay(kept_listed)));
     out.insert("incomplete".into(), json!(p.incomplete));
-    out.insert("tree_unread".into(), json!(tree_unread));
+    out.insert(
+        "tree_unread".into(),
+        if tree_came_back {
+            json!(tree_unread)
+        } else {
+            Value::Null
+        },
+    );
     out.insert("unread_questions".into(), json!(unread_questions));
     errors.insert_into(
         &mut out,
@@ -3506,6 +3677,8 @@ struct Parts {
     in_: Option<Value>,
     /// Parts of the position's tree koto's combined read couldn't read.
     tree: Option<Value>,
+    /// This machine's store, read only when the tree wasn't read whole.
+    store: Option<Value>,
     provisional: Option<Value>,
     answered: Option<Value>,
     unseen: Option<Value>,
@@ -3517,10 +3690,11 @@ struct Parts {
 }
 
 impl Parts {
-    fn named(&self) -> [(&'static str, &Option<Value>); 7] {
+    fn named(&self) -> [(&'static str, &Option<Value>); 8] {
         [
             ("in", &self.in_),
             ("tree", &self.tree),
+            ("store", &self.store),
             ("provisional", &self.provisional),
             ("answered", &self.answered),
             ("unseen", &self.unseen),
@@ -3530,7 +3704,8 @@ impl Parts {
     }
 
     /// `listing`, `unread` and the `<part>_error` of each part in `parts`,
-    /// null when read.
+    /// null when read. `store_error` is there only when it has something to
+    /// say, so a listing whose tree was read whole never names the store.
     fn insert_into(&self, out: &mut Map<String, Value>, parts: &[&str]) {
         let unread: Vec<&str> = self
             .named()
@@ -3548,7 +3723,7 @@ impl Parts {
         );
         out.insert("unread".into(), json!(unread));
         for (name, e) in self.named() {
-            if parts.contains(&name) {
+            if parts.contains(&name) || (name == "store" && e.is_some()) {
                 out.insert(format!("{name}_error"), e.clone().unwrap_or(Value::Null));
             }
         }
@@ -3750,9 +3925,11 @@ fn render_cmd(a: &RenderArgs) -> Result<Value, Failure> {
         // prompt headers run under one deadline: a question not read is left
         // out and named in `unread_questions`, a part of the tree koto
         // couldn't read is named in `tree_unread`, and either way the rest is
-        // presented and `listing` says the presentation is partial. A
-        // combined read stopped at its cap presents nothing and says why in
-        // `tree_error` and `tree_unread_words`. A read, so it opens nothing.
+        // presented and `listing` says the presentation is partial. What
+        // this machine's store holds for the owner is presented too when the
+        // tree wasn't read whole; when neither read comes back nothing is
+        // presented and `tree_error` and `tree_unread_words` say why. A
+        // read, so it opens nothing.
         let mut deadline = Instant::now() + READ_BUDGET;
         let listing = koto::by(deadline, || session::for_listing(a.in_.as_deref()))?;
         let here = listing.resolved.as_ref().map(|r| r.name.clone());
@@ -3767,18 +3944,23 @@ fn render_cmd(a: &RenderArgs) -> Result<Value, Failure> {
         // The combined read runs outside the deadline, so its time is added
         // to it: a slow combined read never leaves the questions' own reads
         // with no time.
-        let (fleet, took) = read_fleet(&position, &own, cap, &listing.also, listing.unread)?;
-        deadline += took;
-        let read = match fleet {
-            Ok(read) => read,
-            Err(r) => return Ok(render_unread_tree(&position, r)),
+        let mut reads = read_fleet(&position, &own, cap, &listing.also, listing.unread)?;
+        deadline += reads.took;
+        let Some(read) = reads.read.take() else {
+            return Ok(render_unread_tree(&position, &reads));
         };
         let (tree_unread, mut unread) = gather_fleet(read, &mut g, &origins, Some(deadline))?;
-        let mut errors = Parts::default();
-        let tree_words = tree_unread_words(&tree_unread);
-        if let Some(words) = &tree_words {
-            errors.tree = Some(part_error("tree_unread", words.clone()));
-        }
+        let mut errors = Parts {
+            store: reads.store_error(),
+            ..Parts::default()
+        };
+        let tree = match &reads.tree_failed {
+            Some(r) => Some((r.code.as_str(), r.error.clone())),
+            None => tree_unread_words(&tree_unread).map(|w| ("tree_unread", w)),
+        };
+        let tree = tree.map(|(code, words)| (code, reads.tree_words(words)));
+        errors.tree = tree.as_ref().map(|(c, w)| part_error(c, w.clone()));
+        let tree_words = tree.map(|(_, w)| w);
         errors.standing = standing_error(&read_standings(&mut g, deadline));
         let p = finish(g, Some(&own), Some(Some(own.as_str())));
         let mut items = Vec::new();
@@ -3812,7 +3994,7 @@ fn render_cmd(a: &RenderArgs) -> Result<Value, Failure> {
             }
             let field = |k: &str| q.element.get(k).cloned().unwrap_or(Value::Null);
             let kind = field("kind");
-            listed.push(json!({
+            let mut entry = json!({
                 "identity": field("identity"),
                 "raised_by": field("raised_by"),
                 "raised_by_now": field("raised_by_now"),
@@ -3825,7 +4007,11 @@ fn render_cmd(a: &RenderArgs) -> Result<Value, Failure> {
                 "key": field("key"),
                 "links": field("links"),
                 "untrusted": ["raised_by", "raised_by_now", "machine", "waiting_on", "waiting_on_now", "key", "links"],
-            }));
+            });
+            if field("store_only") == json!(true) {
+                entry["store_only"] = json!(true);
+            }
+            listed.push(entry);
             // Settled on the owner's intent: closed, so never a prompt.
             if kind.as_str() == Some("settled-on-intent") {
                 continue;
@@ -3934,7 +4120,10 @@ fn render_cmd(a: &RenderArgs) -> Result<Value, Failure> {
         out["derived_headers"] = json!(derived);
         out["addressee_stopped"] = Value::Array(stopped);
         out["kept"] = Value::Array(with_relay(kept_listed));
-        out["tree_unread"] = Value::Array(tree_unread);
+        out["tree_unread"] = match reads.tree_failed {
+            Some(_) => Value::Null,
+            None => Value::Array(tree_unread),
+        };
         out["tree_unread_words"] = tree_words.map_or(Value::Null, Value::from);
         if let Value::Object(m) = &mut out {
             errors.insert_into(m, &["tree", "questions", "standing"]);
@@ -3950,11 +4139,15 @@ fn render_cmd(a: &RenderArgs) -> Result<Value, Failure> {
     Ok(render::render(&items, &[], render::Source::Stored))
 }
 
-/// `render --person owner` when koto's combined read was stopped at its
-/// cap: no prompt, the lists read from the tree null rather than empty, and
+/// `render --person owner` when neither koto's combined read nor this
+/// machine's store came back: no prompt, the lists read from the tree null rather than empty, and
 /// `tree_error` and `tree_unread_words` saying that nothing waiting on the
 /// owner can be presented or answered until the read succeeds.
-fn render_unread_tree(position: &str, r: koto::Refused) -> Value {
+fn render_unread_tree(position: &str, reads: &Reads) -> Value {
+    let r = reads
+        .tree_failed
+        .as_ref()
+        .expect("an unread tree has its error");
     let mut out = render::render(&[], &[], render::Source::Untrusted);
     out["in"] = json!(position);
     for part in [
@@ -3969,7 +4162,8 @@ fn render_unread_tree(position: &str, r: koto::Refused) -> Value {
     out["derived_headers"] = json!([]);
     out["tree_unread_words"] = json!(r.error);
     let errors = Parts {
-        tree: Some(part_error(&r.code, r.error)),
+        tree: Some(part_error(&r.code, r.error.clone())),
+        store: reads.store_error(),
         ..Parts::default()
     };
     if let Value::Object(m) = &mut out {
