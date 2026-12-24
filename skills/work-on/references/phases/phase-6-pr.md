@@ -215,8 +215,10 @@ the shared PR is checked at the owning `/execute` session's `pr_finalization`, b
 
 A run whose local verification timed out, with no check failed, may have taken
 the hosted-of-record route at `verification`'s timed-out hold. It then has the
-koto key `hosted_of_record` for this head, and the pull request follows a
-different rule from the first push:
+koto key `hosted_of_record` for this head. What the local run cut off or never
+started rests on the hosted checks alone, so the Verification part never says the
+timed-out check passed locally. The pull request follows a different rule from the
+first push:
 
 - Open it as a draft, with the body passed by file:
   `gh pr create --draft --body-file <file>`. Never pass the body inline.

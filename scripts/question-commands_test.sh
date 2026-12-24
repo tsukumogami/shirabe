@@ -54,7 +54,14 @@
 #     ones, as it does after a second takeover; the new run settles a
 #     question with no such ground, and is refused on one a session of
 #     another tree recorded. A raiser may close its question past a ground
-#     its dispatcher passed it up on
+#     its dispatcher passed it up on. An entry of a finished run whose name
+#     passed to a new one is read under the name koto moved the run to: a
+#     reserved ground there still refuses the settle, none lets it go ahead,
+#     and a run koto doesn't list refuses it. A run that carried the one before it is
+#     refused on that one's ground. A run that took over an anchor is told to
+#     pass the question up in the anchor's name, which koto takes. For a
+#     recipient typed as a session, koto refuses that run's own name, as it
+#     refuses the name of an unrelated run
 #   a twenty-first question for the owner is refused by koto
 #
 # Usage: bash scripts/question-commands_test.sh
@@ -730,12 +737,122 @@ koto next lead2 --no-cleanup --with-data "@$T/done.json" >"$T/next.out" 2>&1 || 
 start lead2 --dispatched-by top --replace-terminal
 NEW=$(attempt lead2)
 settled "$REUSED" lead2
-if [ -n "$OLD" ] && [ "$OLD" = "$NEW" ] && [ "$RC" -eq 1 ] \
-    && jq -e --arg e "lead2:$OLD" '.error | .field == "ground" and .entry == $e' "$T/settle.out" >/dev/null; then
+if [ -n "$OLD" ] && [ "$OLD" = "$NEW" ] && holds outward-facing "lead2:$OLD"; then
     pass "a ground by a finished run holds after its name passed to a new one"
 else
     fail "lead2's settle past the old lead2's ground (ids $OLD, $NEW) exited $RC: $(cat "$T/settle.out" "$T/settle.err")"
 fi
+# The name the refusal gives for the entry shows it, where lead2 shows the new
+# run's decision.
+AT=$(jq -r '.error.readable_as // empty' "$T/settle.out")
+if [ -n "$AT" ] && koto decisions show "${AT%%:*}" "${AT#*:}" 2>/dev/null \
+    | jq -e '.decision.reason | contains("ground: outward-facing")' >/dev/null; then
+    pass "and the refusal gives a name koto shows that ground under"
+else
+    fail "the name lead2's refusal gives ($AT) doesn't show the ground: $(cat "$T/settle.out")"
+fi
+
+# The same reuse, with no reserved ground on the old run's entry: koto lists
+# the old run under another name with the same session id, and settle reads
+# the entry there.
+# reuse <session>: finish it and start a new run under its name. The name the
+# old run has now is left in $MOVED.
+reuse() {
+    koto next "$1" --no-cleanup --with-data "@$T/done.json" >"$T/next.out" 2>&1 || fail "$1's finish: $(cat "$T/next.out")"
+    MOVED=$(koto init "$1" --template "$T/two.md" --dispatched-by top --replace-terminal 2>"$T/init.err" | jq -r '.moved_to // empty')
+    [ -n "$MOVED" ] || { fail "koto moved no run aside for $1: $(cat "$T/init.err")"; finish; }
+}
+# asked_of <session>: start it with a worker whose question it holds, and record
+# its attempt on that question, with no ground. Sets $REUSED and $OLD.
+asked_of() {
+    start "$1" --dispatched-by top
+    start "$1-hand" --dispatched-by "$1"
+    content "$T/g.json" "store $1" "Which store, asked of $1?"
+    raise "$1-hand" "$T/g.json" --attempt "$(attempt "$1-hand")"
+    REUSED=$(jq -r '.identity' "$T/raise.out")
+    OLD=$("$SHIRABE" question attempt --in "$1" --what "which store" --result undecided \
+        --basis "$1-hand:${REUSED#*/}" 2>"$T/att.err" | jq -r '.id // empty')
+    [ -n "$OLD" ] || { fail "$1's attempt on its worker's question: $(cat "$T/att.err")"; finish; }
+}
+# went_ahead: the last settle was recorded and the question is closed
+went_ahead() {
+    [ "$RC" -eq 0 ] && [ "$(koto decisions history "$REUSED" 2>/dev/null | jq -r '.open')" = false ]
+}
+
+asked_of lead3
+reuse lead3
+NEW=$(attempt lead3)
+# What the real koto keeps under the new name: the old run's decision, by its
+# old name and its own session id, where the name shows the new run's.
+if [ "$OLD" = "$NEW" ] && [ "$(koto decisions show "$MOVED" "$OLD" 2>/dev/null | jq -r '.decision.session.name')" = lead3 ] \
+    && [ "$(koto decisions show "$MOVED" "$OLD" 2>/dev/null | jq -r '.decision.session.id')" \
+        != "$(koto decisions show lead3 "$OLD" 2>/dev/null | jq -r '.decision.session.id')" ]; then
+    pass "koto keeps a replaced run's decision under the name it moved the run to"
+else
+    fail "lead3's old decision under $MOVED: $(koto decisions show "$MOVED" "$OLD" 2>&1)"
+fi
+settled "$REUSED" lead3
+if went_ahead; then pass "a finished run's entry with no reserved ground is settled past after its name passed to a new one"
+else fail "lead3's settle past the old lead3's entry exited $RC: $(cat "$T/settle.out" "$T/settle.err")"; fi
+
+asked_of lead4
+reuse lead4
+settled "$REUSED" lead4
+if went_ahead; then pass "so is one whose id the new run holds no decision for"
+else fail "lead4's settle, the new run holding no decision, exited $RC: $(cat "$T/settle.out" "$T/settle.err")"; fi
+
+# The run that took the name is gone too, so the name shows nothing at all.
+asked_of lead7
+reuse lead7
+koto session cleanup lead7 >"$T/cleanup.out" 2>&1 || fail "lead7's removal: $(cat "$T/cleanup.out")"
+"$SHIRABE" question settle "$REUSED" --in lead7-hand --basis "$MOVED:$OLD" --chosen SQLite --reason "one file" \
+    >"$T/settle.out" 2>"$T/settle.err"
+RC=$?
+if went_ahead; then pass "so is one whose name no run holds any more"
+else fail "the settle past lead7's entry, lead7 being gone, exited $RC: $(cat "$T/settle.out" "$T/settle.err")"; fi
+
+# Reused twice: the entry is the oldest run's. The middle run and the newest
+# each hold a decision with the same id, the middle one's with a ground.
+asked_of lead5
+reuse lead5
+OLDEST=$MOVED
+MID=$(grounded lead5 outward-facing)
+reuse lead5
+NEW=$(attempt lead5)
+settled "$REUSED" lead5
+if [ "$OLDEST" != "$MOVED" ] && [ "$OLD" = "$MID" ] && [ "$OLD" = "$NEW" ] && went_ahead; then
+    pass "a name reused twice is read from the run that recorded the entry"
+else
+    fail "lead5's settle after two reuses ($OLDEST, $MOVED, ids $OLD, $MID, $NEW) exited $RC: $(cat "$T/settle.out" "$T/settle.err")"
+fi
+
+# The old run goes between koto's answer about the history, which still lists
+# its entry, and the lookup: a wrapper leaves it out of `koto session list`
+# and hands every other call to the real koto.
+asked_of lead6
+reuse lead6
+attempt lead6 >/dev/null
+mkdir -p "$T/unlisted"
+KOTO_REAL=$(command -v koto)
+{
+    printf '#!/bin/sh\n'
+    printf 'if [ "$1 $2" = "session list" ]; then\n'
+    printf '    "%s" "$@" | jq --arg gone "%s" '\''map(select(.id != $gone))'\''\n' "$KOTO_REAL" "$MOVED"
+    printf 'else\n    exec "%s" "$@"\nfi\n' "$KOTO_REAL"
+} > "$T/unlisted/koto"
+chmod +x "$T/unlisted/koto"
+PATH="$T/unlisted:$PATH" "$SHIRABE" question settle "$REUSED" --in lead6 --chosen SQLite --reason "one file" \
+    >"$T/settle.out" 2>"$T/settle.err"
+RC=$?
+if [ "$RC" -eq 1 ] \
+    && jq -e --arg e "lead6:$OLD" '.error | .field == "ground" and .entry == $e and (.message | contains("lists no run with the session id"))' "$T/settle.out" >/dev/null; then
+    pass "an entry whose run koto no longer lists still refuses the settle, saying so"
+else
+    fail "lead6's settle with its old run unlisted exited $RC: $(cat "$T/settle.out" "$T/settle.err")"
+fi
+settled "$REUSED" lead6
+if went_ahead; then pass "and is settled once koto lists the run again"
+else fail "lead6's settle with its old run listed exited $RC: $(cat "$T/settle.out" "$T/settle.err")"; fi
 
 BS=$(koto status boss 2>/dev/null | jq -r '.current_state')
 start boss2 --continues boss --supersede --expect-state "$BS"
@@ -772,6 +889,112 @@ if [ -n "$a" ] && holds outward-facing "solo:$a"; then
     pass "a ground recorded by a session outside the settling session's chain refuses the settle and is named"
 else
     fail "boss3's settle past solo's ground exited $RC: $(cat "$T/settle.out" "$T/settle.err")"
+fi
+
+# A takeover by carry: haul2 is dispatched by haul, the run it carried, and
+# haul's coord/carried-by key is all that says haul was taken over. haul is
+# newer than the first successor the store recorded, so without the key its
+# ground reads as one above haul2, and the settle goes to koto.
+start haul --dispatched-by top
+start mate --dispatched-by haul
+content "$T/g.json" "store mate" "Which store, across a carry?"
+raise mate "$T/g.json" --attempt "$(attempt mate)"
+CARRIED=$(jq -r '.identity' "$T/raise.out")
+a=$(grounded haul reserved-step --basis "mate:${CARRIED#*/}")
+start haul2 --dispatched-by haul
+settled "$CARRIED" haul2
+if [ -n "$a" ] && [ "$RC" -eq 4 ]; then
+    pass "before a carry, a ground recorded above the settling session leaves the settle to koto"
+else
+    fail "haul2's settle under a running haul exited $RC: $(cat "$T/settle.out" "$T/settle.err")"
+fi
+printf 'haul2' | koto context add haul coord/carried-by >/dev/null 2>"$T/ctx.err" \
+    || fail "haul's coord/carried-by: $(cat "$T/ctx.err")"
+settled "$CARRIED" haul2
+if [ -n "$a" ] && holds reserved-step "haul:$a"; then
+    pass "after a takeover by carry, settle refuses the new coordinator on the old one's ground"
+else
+    fail "haul2's settle after the carry exited $RC: $(cat "$T/settle.out" "$T/settle.err")"
+fi
+
+# A question that waits on an anchor. The refusal's commands are what a
+# session that took the anchor over runs, so koto has to take them.
+koto session anchor open --harness-session qct --source startup >"$T/anchor.out" 2>&1 \
+    || fail "koto session anchor open: $(cat "$T/anchor.out")"
+koto session anchor open --harness-session qct2 --source startup >"$T/anchor.out" 2>&1 \
+    || fail "koto session anchor open: $(cat "$T/anchor.out")"
+# held <anchor> <session> [koto init flags...]: start a session the anchor holds
+held() {
+    local a=$1
+    shift
+    KOTO_ANCHOR=$a
+    export KOTO_ANCHOR
+    start "$@"
+    unset KOTO_ANCHOR
+}
+held anchor-qct helm
+start deck --dispatched-by anchor-qct
+# helm2 takes over what helm drove, under an anchor of its own.
+held anchor-qct2 helm2 --continues helm --supersede --expect-state "$BS"
+a=$(grounded deck changes-scope)
+content "$T/g.json" "store deck" "Which store, asked of an anchor?"
+raise deck "$T/g.json" --attempt "$a"
+ANCHORED=$(jq -r '.identity' "$T/raise.out")
+settled "$ANCHORED" helm2
+if holds changes-scope "deck:$a" \
+    && jq -e --arg up "shirabe question pass-up $ANCHORED --in anchor-qct --ground changes-scope" \
+        --arg basis "--in anchor-qct --basis deck:${ANCHORED#*/}" \
+        '.error | (.message | contains($up) and contains($basis) and contains("Any other session leaves it there.")
+                and contains("--in anchor-qct --moot"))
+            and (has("moot_command") | not)' "$T/settle.out" >/dev/null; then
+    pass "a session that took over an anchor is told to pass the question up in the anchor's name"
+else
+    fail "helm2's settle of the anchor's question exited $RC: $(cat "$T/settle.out" "$T/settle.err")"
+fi
+# anchored_up <session>: pass the anchor's question up from it, exit in $RC.
+# The attempt is named with its session: a continued run's list holds its
+# predecessors' attempts too, whose ids repeat.
+anchored_up() {
+    local own
+    own=$(grounded "$1" changes-scope --basis "deck:${ANCHORED#*/}")
+    "$SHIRABE" question pass-up "$ANCHORED" --in "$1" --ground changes-scope --attempt "$1:$own" >"$T/up.out" 2>"$T/up.err"
+    RC=$?
+}
+for who in helm2 boss3; do
+    anchored_up "$who"
+    if [ "$RC" -eq 4 ] && jq -e '.error.field == "in"' "$T/up.out" >/dev/null; then
+        pass "koto refuses the anchor's pass-up in the name of $who (helm2 took the anchor over, boss3 is unrelated)"
+    else
+        fail "$who's pass-up in its own name exited $RC: $(cat "$T/up.out" "$T/up.err")"
+    fi
+done
+anchored_up anchor-qct
+if [ "$RC" -eq 0 ] && [ "$(jq -r '.addressee' "$T/up.out")" = "person:owner" ]; then
+    pass "koto takes the pass-up the refusal names, in the anchor's name"
+else
+    fail "the pass-up in the anchor's name exited $RC: $(cat "$T/up.out" "$T/up.err")"
+fi
+content "$T/g.json" "store moot" "Which store, ruled moot?"
+raise deck "$T/g.json" --attempt "$(attempt deck)"
+MOOT=$(jq -r '.identity' "$T/raise.out")
+# mooted <session>: close that question as moot from it, exit in $RC
+mooted() {
+    "$SHIRABE" question settle "$MOOT" --in "$1" --moot --owner-note "not needed" --reason "ruled moot" >"$T/settle.out" 2>"$T/settle.err"
+    RC=$?
+}
+for who in helm2 boss3; do
+    mooted "$who"
+    if [ "$RC" -eq 4 ] && jq -e '.error.field == "in"' "$T/settle.out" >/dev/null; then
+        pass "koto refuses the anchor's moot close in the name of $who"
+    else
+        fail "$who's moot close in its own name exited $RC: $(cat "$T/settle.out" "$T/settle.err")"
+    fi
+done
+mooted anchor-qct
+if [ "$RC" -eq 0 ] && jq -e '.moot == true' "$T/settle.out" >/dev/null; then
+    pass "koto takes the moot close the refusal names, in the anchor's name"
+else
+    fail "the moot close in the anchor's name exited $RC: $(cat "$T/settle.out" "$T/settle.err")"
 fi
 
 # --- the twenty-question limit ---------------------------------------------

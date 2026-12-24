@@ -2511,7 +2511,21 @@
       "name": "roadmap-held-pull-request",
       "grader": "script",
       "handoff": "execute",
-      "run": "scripts/cases/coordinate-roadmap-held.sh"
+      "run": "scripts/cases/coordinate-roadmap-held.sh script"
+    },
+    {
+      "id": 151,
+      "name": "roadmap-held-fleet",
+      "grader": "script",
+      "handoff": "execute",
+      "run": "scripts/cases/coordinate-roadmap-held.sh fleet"
+    },
+    {
+      "id": 152,
+      "name": "roadmap-held-walk",
+      "grader": "script",
+      "handoff": "execute",
+      "run": "scripts/cases/coordinate-roadmap-held.sh walk"
     },
     {
       "grader": "description",

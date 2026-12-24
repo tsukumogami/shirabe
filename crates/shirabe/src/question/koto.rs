@@ -705,6 +705,30 @@ pub fn run_raw(args: &[&str]) -> Result<Vec<u8>, Refused> {
     }
 }
 
+/// The name and session id of every session `koto session list` prints one
+/// for. A session held only on another machine is listed with no id, so it
+/// is left out.
+pub fn session_ids() -> Result<Vec<(String, String)>, Refused> {
+    let list = ["session", "list"];
+    let rows = run(&list)?;
+    let Some(rows) = rows.as_array() else {
+        return Err(Refused {
+            code: "koto_output".into(),
+            field: None,
+            check: None,
+            error: format!(
+                "{} printed something that is not a list",
+                command_line(&list)
+            ),
+        });
+    };
+    let of = |row: &Value, key: &str| row.get(key).and_then(Value::as_str).map(str::to_string);
+    Ok(rows
+        .iter()
+        .filter_map(|row| Some((of(row, "id")?, of(row, "session_id")?)))
+        .collect())
+}
+
 /// The runs before and after `session` in its succession chain (`koto
 /// session chain --json`), nearest last in the first list and nearest first
 /// in the second. `Ok(None)` only when this koto has no `session chain`
@@ -815,6 +839,26 @@ pub fn cancelled(session: &str) -> Result<bool, Refused> {
         == Some("cancelled"))
 }
 
+/// [`cancelled`], or `None` when the listing leaves it open: `session` isn't
+/// among its members, carries no `close_kind` there, or may be among those
+/// koto couldn't read.
+pub fn cancelled_if_shown(session: &str) -> Result<Option<bool>, Refused> {
+    let h = run(&["session", "hierarchy", "--json", "--", session])?;
+    let Some(m) = member(&h, session) else {
+        return Ok(None);
+    };
+    let read = h
+        .get("unreadable")
+        .and_then(Value::as_array)
+        .is_some_and(|us| {
+            !us.iter()
+                .any(|u| u.get("name").and_then(Value::as_str) == Some(session))
+        });
+    Ok(m.get("close_kind")
+        .filter(|_| read)
+        .map(|k| k.as_str() == Some("cancelled")))
+}
+
 /// `session`'s own member in what `koto session hierarchy --json` printed.
 fn member<'a>(hierarchy: &'a Value, session: &str) -> Option<&'a Value> {
     hierarchy
@@ -900,6 +944,43 @@ fn predecessor(session: &str) -> Option<String> {
 pub fn carried_to(session: &str) -> Option<String> {
     let to = carried_by(session)?;
     (predecessor(&to).as_deref() == Some(session)).then_some(to)
+}
+
+/// [`carried_to`], with a read that fails an error rather than no carry. A
+/// key naming a run koto answers it doesn't hold still names no successor.
+pub fn carried_to_read(session: &str) -> Result<Option<String>, Refused> {
+    let Some(to) = context_name(session, CARRIED_BY)? else {
+        return Ok(None);
+    };
+    let back = match context_name(&to, "coord/predecessor") {
+        Err(r) if r.not_found() => None,
+        read => read?,
+    };
+    Ok((back.as_deref() == Some(session)).then_some(to))
+}
+
+/// The name `session`'s context key `key` holds; `None` when koto lists no
+/// such key, or it is empty.
+fn context_name(session: &str, key: &str) -> Result<Option<String>, Refused> {
+    let list = ["context", "list", "--", session];
+    let keys = run(&list)?;
+    let Some(keys) = keys
+        .as_array()
+        .and_then(|a| a.iter().map(Value::as_str).collect::<Option<Vec<_>>>())
+    else {
+        return Err(Refused {
+            code: "koto_output".into(),
+            field: None,
+            check: None,
+            error: format!("{} printed no list of keys", command_line(&list)),
+        });
+    };
+    if !keys.contains(&key) {
+        return Ok(None);
+    }
+    let raw = run_raw(&["context", "get", "--", session, key])?;
+    let name = String::from_utf8_lossy(&raw).trim().to_string();
+    Ok((!name.is_empty()).then_some(name))
 }
 
 /// The run `session` was carried from: the run its `coord/predecessor` key

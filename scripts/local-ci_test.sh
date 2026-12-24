@@ -1273,6 +1273,67 @@ else
     fail "the slow unit never started: [$(cat "$WORKDIR/int.err")]"
 fi
 
+# The unit's log goes with the throwaway directory, so the interrupted run says
+# whether the unit it was running had failed. $1 is what the unit prints before
+# the stop, $2 what it prints on being stopped, $3 what the run has to say.
+interrupted_unit() { # interrupted_unit <name> <before> <on TERM> <wanted>
+    new_fixture "interrupt-$(printf '%s' "$1" | tr ' ' '-')" '[{"id": "slow", "run": ["ci/slow.sh"], "class": "neutral"}]'
+    cat > "$WORK/ci/slow.sh" <<EOF
+#!/usr/bin/env bash
+mkdir -p "$RECORDS"
+trap 'echo "$3"; exit 1' TERM
+echo "$2"
+sleep 60 &
+echo "\$\$" > "$RECORDS/slow.pid"
+wait
+EOF
+    chmod +x "$WORK/ci/slow.sh"
+    commit_all "$WORK" "slow unit"
+    q "$WORK" push origin main
+    rm -rf "$RECORDS"
+    (cd "$WORK" && exec "$RUNNER" >"$WORKDIR/int.out" 2>"$WORKDIR/int.err") &
+    RUNNER_PID=$!
+    n=0
+    while [ ! -s "$RECORDS/slow.pid" ] && [ "$n" -lt 150 ]; do sleep 0.1; n=$((n + 1)); done
+    kill -TERM "$RUNNER_PID"
+    wait "$RUNNER_PID"
+    if [ "$(grep '^local-ci: stopped while running slow: ' "$WORKDIR/int.err" | tail -1)" = "local-ci: stopped while running slow: $4" ]; then
+        pass "an interrupted run, the unit $1: $4"
+    else
+        fail "an interrupted run, the unit $1: wanted [$4], got [$(cat "$WORKDIR/int.err")]"
+    fi
+}
+interrupted_unit "had failed" "FAIL: case one" "bye" "its output already shows a failure"
+if grep -q '^FAIL: case one$' "$WORKDIR/int.err"; then pass "the interrupted run prints the unit's failure line"
+else fail "the unit's failure line is lost: [$(cat "$WORKDIR/int.err")]"; fi
+interrupted_unit "is a runner whose suite had failed" "ok so far" \
+    "FAIL: a_test.sh (still running; had failed before the stop)" "its output already shows a failure"
+interrupted_unit "had no failure" "ok so far" "FAIL: case one: the process went away" "its output shows no failure so far"
+
+# A failed unit's quoted output ends on a line of its own even when the unit
+# left no final newline: run-verification.sh reads what follows that line.
+new_fixture "no-final-newline" '[{"id": "cut", "run": ["ci/cut.sh"], "class": "neutral"}]'
+printf '#!/usr/bin/env bash\nprintf "FAIL: case one"\nexit 1\n' > "$WORK/ci/cut.sh"
+chmod +x "$WORK/ci/cut.sh"
+commit_all "$WORK" "cut unit"
+q "$WORK" push origin main
+(cd "$WORK" && exec "$RUNNER" >"$WORKDIR/cut.out" 2>"$WORKDIR/cut.err")
+if grep -qx 'FAIL: case one' "$WORKDIR/cut.err" && grep -qx -- '--- cut: end of output' "$WORKDIR/cut.err"; then
+    pass "quoted output with no final newline still ends on a line of its own"
+else
+    fail "quoted output with no final newline runs into its end line: [$(cat "$WORKDIR/cut.err")]"
+fi
+
+# The other lines run-verification.sh reads from a stopped runner's log, as the
+# real runner prints them; its own tests use a stand-in's.
+if grep -qx 'local-ci: running cut' "$WORKDIR/cut.err" \
+    && grep -qxE -- '--- cut: the last [0-9]+ lines of its output' "$WORKDIR/cut.err" \
+    && grep -qE '^unit cut +neutral +failed ' "$WORKDIR/cut.out"; then
+    pass "a run prints the lines a stopped run is read from"
+else
+    fail "a line run-verification.sh reads from a stopped run changed: [$(cat "$WORKDIR/cut.out")] [$(cat "$WORKDIR/cut.err")]"
+fi
+
 echo "--- the drift check is part of a run"
 # A run in which a unit is declared runs scripts/check-ci-coverage.sh on the merged
 # tree before a pass counts, so a commit that edits a hosted step and leaves

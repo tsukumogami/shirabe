@@ -69,9 +69,11 @@ jobs:
         macos-floor.yml: macOS floor: preflight
         macos-floor.yml: macOS floor: rule-registry
         macos-floor.yml: macOS floor: scope
+        macos-floor.yml: macOS floor: scope-shared
         macos-floor.yml: macOS floor: skill-gate
         macos-floor.yml: macOS floor: smoke
         macos-floor.yml: macOS floor: work-on
+        macos-floor.yml: macOS floor: work-on-shared
         macos-floor.yml: macOS floor (folded)
     secrets:
       token: ${{ secrets.RELEASE_PAT }}

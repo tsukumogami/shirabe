@@ -330,6 +330,75 @@ RC=$?
 if [ "$RC" -eq 0 ]; then pass "stopping with no command running does nothing"
 else fail "stopping with no command running returned $RC"; fi
 
+# With a function, the stop calls it while the command is on its way out.
+LOG="$WORKDIR/stop-fn.log"
+SEEN="$WORKDIR/stop-fn.seen"
+printf '#!/usr/bin/env bash\ntrap '\''echo last words; exit 1'\'' TERM\necho up\nsleep 30 &\nwait\n' > "$BIN/words.sh"
+chmod +x "$BIN/words.sh"
+see_words() { grep -q 'last words' "$LOG" && : > "$SEEN"; }
+(
+    trap 'verification_exec_stop see_words; exit 1' TERM
+    verification_exec 120 64 "$LOG" "$BIN/words.sh"
+) &
+CALLER=$!
+i=0
+while ! grep -q up "$LOG" 2>/dev/null && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+kill -TERM "$CALLER" 2>/dev/null
+wait "$CALLER"
+if [ -e "$SEEN" ]; then pass "a stop given a function lets it read what the command wrote as it stopped"
+else fail "the stop's function never saw the command's last words: [$(cat "$LOG")]"; fi
+
+echo "--- the failure lines of a stopped command"
+ESC=$(printf '\033')
+# One line per form, then lines that only look like one.
+FORMS="FAIL: case b
+  FAIL case b
+FAIL
+${ESC}[31mFAIL${ESC}[0m: colored
+not ok 3 - case
+--- FAIL: TestTop (0.00s)
+    --- FAIL: TestTop/sub (0.00s)
+FAIL	example.com/pkg	0.01s
+{\"Time\":\"t\",\"Action\":\"fail\",\"Package\":\"p\",\"Test\":\"TestTop\"}
+{\"Action\":\"output\",\"Output\":\"    --- FAIL: TestTop/sub (0.00s)\"}
+test early ... FAILED
+test early ... ${ESC}[31mFAILED${ESC}[0m
+test result: FAILED. 1 passed; 1 failed
+error: test failed, to rerun pass \`--lib\`
+error: could not compile \`x\` (lib) due to 1 previous error
+::error title=a_test.sh::a_test.sh exited 1"
+OTHERS="ok 3 - not ok is only mentioned
+0 failed
+FAILED_COUNT=0
+FAILURES: none
+no test FAILED yet
+PASS: FAIL lines are found
+--- PASS: TestTop (0.00s)
+{\"Action\":\"pass\",\"Test\":\"TestFail\"}
+test early ... ok
+test result: ok. 2 passed; 0 failed
+error: something else
+::error::no title"
+wrong=""
+while IFS= read -r line; do
+    printf '%s\n' "$line" > "$WORKDIR/line.log"
+    [ "$(vl_failure_lines "$WORKDIR/line.log")" = "$line" ] || wrong="$wrong [$line]"
+done <<EOF
+$FORMS
+EOF
+if [ -z "$wrong" ]; then pass "every form of failure line is found"
+else fail "failure lines not found:$wrong"; fi
+printf '%s\n' "$OTHERS" > "$WORKDIR/line.log"
+got=$(vl_failure_lines "$WORKDIR/line.log")
+if [ -z "$got" ]; then pass "a line that only mentions a failure isn't one"
+else fail "taken for failure lines: [$got]"; fi
+got=$( . "$SCRIPT_DIR/../../../scripts/lib/suite-run.sh" && printf '%s' "$SUITE_RUN_FAILURE_RE")
+if [ -n "$got" ] && [ "$got" = "$VL_FAILURE_RE" ]; then pass "the suite runners' pattern is the same"
+else fail "SUITE_RUN_FAILURE_RE in scripts/lib/suite-run.sh differs from VL_FAILURE_RE"; fi
+got=$( . "$SCRIPT_DIR/../../../scripts/lib/suite-run.sh" && printf '%s' "$SUITE_RUN_FAILED_BEFORE_STOP_RE")
+if [ -n "$got" ] && [ "$got" = "$VL_FAILED_BEFORE_STOP_RE" ]; then pass "the pattern for a runner's report at a stop is the same"
+else fail "SUITE_RUN_FAILED_BEFORE_STOP_RE in scripts/lib/suite-run.sh differs from VL_FAILED_BEFORE_STOP_RE"; fi
+
 echo "--- execution: the program a row names"
 ROOTDIR="$WORKDIR/root"
 mkdir -p "$ROOTDIR/tools" "$WORKDIR/path"

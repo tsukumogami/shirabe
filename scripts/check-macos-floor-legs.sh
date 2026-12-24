@@ -116,6 +116,13 @@
 # own. Every shape tests the event against 'pull_request', so in a workflow
 # that runs on pull_request_target none holds and every job's runner is read.
 #
+# A floor list with a `-shared` partner (work-on and work-on-shared) splits
+# its suites by who runs them on a pull request: the skill gate's macOS legs
+# run the first list's, and the partner's own job runs the rest. The gate
+# runs skills/<skill>/scripts/<name>_test.sh and nothing else, so any other
+# script on the first list of such a pair fails: no pull request would run it
+# on macOS.
+#
 # Not suite runs, so not checked: `bash -c`, and an installer piped into
 # `| bash`.
 #
@@ -169,6 +176,17 @@ for suite in $suites; do
 done
 
 status=0
+# The lists with a -shared partner (see the header).
+for suite in $suites; do
+    case "$suite" in *-shared) skill=${suite%-shared} ;; *) continue ;; esac
+    stray=$(awk -F'\t' -v s="$skill" '
+        $1 == s && $2 != "" && $2 !~ ("^skills/" s "/scripts/[^/]+_test[.]sh$") { print $2 }
+    ' "$T/registry.tsv")
+    for script in $stray; do
+        echo "scripts/bash-floor/$skill.list: $script: the skill gate runs only skills/$skill/scripts/*_test.sh, so no pull request runs this on macOS; move it to scripts/bash-floor/$suite.list"
+        status=1
+    done
+done
 for wf in "$@"; do
     # The default glob leaves a literal pattern when nothing matches it; a
     # file named on the command line that is not there is an error.
