@@ -211,10 +211,10 @@ whose list doesn't exist, has no reason, is run by no macOS job that starts on
 a push to main when the list's files change, or is run by `macos-floor.yml`
 too. Adding a row takes a list out of what a release waits for.
 
-The first three of those lists run on a ready pull request that changes their
-files. The other three are slow and run only on the push to main, so a break
-shows there as a failed run of `Check run-evals`, `Check hand-off checker` or
-`Check slow guards` on that commit, and no pull request waits for it.
+Four of those lists run on a ready pull request that changes their files. The
+other two, `run-evals` and `handoff`, are slow and run only on the push to main,
+so a break shows there as a failed run of `Check run-evals` or
+`Check hand-off checker` on that commit, and no pull request waits for it.
 
 Do not rely on a grep for `declare -A` and friends. A pattern list only catches
 what its author remembered - the sweep that fixed `plan-to-tasks.sh` found

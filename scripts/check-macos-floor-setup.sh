@@ -233,17 +233,17 @@ if override is not None:
 # out of the daily run and out of what a release waits for.
 NOT_DAILY = (
     ("shipped-scripts", "runs on ready pull requests and on main when its own files change; "
-                        "daily would add about 160 macOS minutes a week"),
+                        "at 9.0 minutes a run, daily would add about 170 macOS minutes a week"),
     ("ci-guards", "runs on ready pull requests and on main when its own files change; "
-                  "daily would add about 100 macOS minutes a week"),
+                  "at 5.7 minutes a run, daily would add about 110 macOS minutes a week"),
     ("script-lints", "runs on ready pull requests and on main when its own files change; "
-                     "daily would add about 60 macOS minutes a week"),
-    ("run-evals", "runs on main when its own files change; at 14 minutes a run, "
-                  "daily would add about 280 macOS minutes a week"),
-    ("handoff", "runs on main when its own files change; at 19 minutes a run, "
-                "daily would add about 365 macOS minutes a week"),
-    ("slow-guards", "runs on main when its own files change; at 7 minutes a run, "
-                    "daily would add about 130 macOS minutes a week"),
+                     "at 4.1 minutes a run, daily would add about 80 macOS minutes a week"),
+    ("run-evals", "runs on main when its own files change; at 15.2 minutes a run, "
+                  "daily would add about 290 macOS minutes a week"),
+    ("handoff", "runs on main when its own files change; at 22.9 minutes a run, "
+                "daily would add about 435 macOS minutes a week"),
+    ("slow-guards", "runs on ready pull requests and on main when its own files change; "
+                    "at 9.6 minutes a run, daily would add about 180 macOS minutes a week"),
 )
 override = os.environ.get("CHECK_MACOS_FLOOR_SETUP_NOT_DAILY")
 if override is not None:

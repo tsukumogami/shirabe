@@ -1,6 +1,6 @@
 name: Check run-evals
 
-# The suites of scripts/run-evals.sh, about 14 minutes, so no pull request waits for them.
+# The suites of scripts/run-evals.sh, about 15 minutes, so no pull request waits for them.
 # This workflow runs them on the bash 3.2 floor, on macOS. On Linux they run
 # from the lists in scripts/ci/. macos-floor.yml leaves this
 # list out on purpose (NOT_DAILY in scripts/check-macos-floor-setup.sh) and doesn't run them.
