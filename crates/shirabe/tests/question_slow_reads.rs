@@ -745,3 +745,80 @@ fn a_koto_whose_help_lacks_the_flag_is_not_given_it() {
         "{raw:?}"
     );
 }
+
+// ---------------------------------------------------------------------------
+// SHIRABE_KOTO_CALL_TIMEOUT: giving koto longer
+
+/// The setting that gives every koto call of these commands longer.
+const CALL_TIMEOUT: &str = "SHIRABE_KOTO_CALL_TIMEOUT";
+
+const ATTEMPT: [&str; 9] = [
+    "attempt",
+    "--in",
+    "solo",
+    "--what",
+    "cache store",
+    "--result",
+    "undecided",
+    "--state",
+    "implement:1",
+];
+
+/// `raise` of a good question, resting on an undecided attempt.
+fn raise_cmd(s: &Standin) -> assert_cmd::Command {
+    undecided_attempt(s, "solo");
+    let content = s.file("content.json", serde_json::to_vec(&good()).unwrap());
+    s.cmd(&[
+        "raise",
+        "--in",
+        "solo",
+        "--content",
+        &content,
+        "--attempt",
+        "000000000001",
+    ])
+}
+
+/// A koto call that takes 15 seconds, with the limit at 30 seconds and with
+/// none set: the one case here that waits out the real default. The four runs
+/// go at once, so it takes as long as the slowest.
+#[test]
+fn a_15_second_koto_call_finishes_at_30_and_stops_at_10_when_no_limit_is_set() {
+    let runs: Vec<_> = ["attempt", "raise"]
+        .into_iter()
+        .flat_map(|verb| [(verb, Some("30")), (verb, None)])
+        .map(|(verb, limit)| {
+            std::thread::spawn(move || {
+                let s = Standin::new();
+                s.write("slow", "decisions record|15\n");
+                let mut c = match verb {
+                    "raise" => raise_cmd(&s),
+                    _ => s.cmd(&ATTEMPT),
+                };
+                if let Some(l) = limit {
+                    c.env(CALL_TIMEOUT, l);
+                }
+                let t = Instant::now();
+                let out = c.output().unwrap();
+                (verb, limit, out, t.elapsed())
+            })
+        })
+        .collect();
+    let mut wrong = Vec::new();
+    for run in runs {
+        let (verb, limit, out, took) = run.join().unwrap();
+        let said = String::from_utf8_lossy(&out.stdout).into_owned();
+        let right = match limit {
+            Some(_) => out.status.success() && took >= Duration::from_secs(15),
+            None => {
+                out.status.code() == Some(6)
+                    && took >= Duration::from_secs(10)
+                    && said.contains("within 10 seconds")
+            }
+        };
+        if !right {
+            wrong.push(format!("{verb}, limit {limit:?}, after {took:?}: {said}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

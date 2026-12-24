@@ -56,6 +56,7 @@ impl Standin {
             .env_remove("CLAUDE_CODE_SESSION_ID")
             .env_remove("KOTO_ANCHOR")
             .env_remove("SHIRABE_KOTO_READ_TIMEOUT")
+            .env_remove("SHIRABE_KOTO_CALL_TIMEOUT")
             .arg("question")
             .args(args);
         c
