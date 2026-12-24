@@ -1338,6 +1338,7 @@ for st in half-made half-removed; do
     export NIWA_MODE=fail-left
     run >/dev/null 2>"$T/err"; RC=$?
     eq  "failed launch, $st row: exit 4, row dispatch-failed" "4 dispatch-failed" "$RC $(row dispatch_status)"
+    has "failed launch, $st row: request abandoned" "$(calls)" "koto request abandon-request req_1"
     has "failed launch, $st row: names it" "$(cat "$T/err")" "ws+$NIWA_NAME ($st, /ws/ws+$NIWA_NAME)"
     lacks "failed launch, $st row: no deadline named" "$(cat "$T/err")" "DISPATCH_DEADLINE_SECS"
 done
@@ -1358,11 +1359,15 @@ OUT=$(run 2>/dev/null); RC=$?
 eq  "deadline, a real worker listed after it: confirmed" "0 session=$NIWA_NAME" "$RC $OUT"
 eq  "deadline, a real worker listed after it: row dispatched" dispatched "$(row dispatch_status)"
 lacks "deadline, a real worker listed after it: its request stays open" "$(calls)" "abandon-request"
+eq  "deadline, a real worker listed after it: launched once" 1 "$(grep -c '^niwa dispatch' "$ST/calls.log")"
+run >/dev/null 2>&1
+eq  "deadline, a real worker listed after it: a re-run launches no second" 1 "$(grep -c '^niwa dispatch' "$ST/calls.log")"
 reset "$INPUT_SCOPE"
 { left_row half-made plugin_api-""0000abcd; worker_row; } | jq -sc . >"$ST/left.json"
 export NIWA_MODE=hang-left DISPATCH_DEADLINE_SECS=1
 OUT=$(run 2>/dev/null); RC=$?
 eq  "deadline, a real worker beside a half-made row: confirmed" "0 session=$NIWA_NAME" "$RC $OUT"
+eq  "deadline, a real worker beside a half-made row: launched once" 1 "$(grep -c '^niwa dispatch' "$ST/calls.log")"
 
 # An instance niwa is still making has neither failed nor started.
 reset "$INPUT_SCOPE"
