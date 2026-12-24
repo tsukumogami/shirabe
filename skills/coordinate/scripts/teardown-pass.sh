@@ -305,9 +305,10 @@
 # not asked and nothing is archived); 4 kept (--cleanup only: a held item has
 # no reason to be discarded, the unit stays on disk with a `Teardown kept:`
 # finding); 5 asked again later (--cleanup only: niwa could not check the
-# instance and the third consecutive could-not-check is not yet reached, or
-# an act could not read what a clone holds (teardown-act.sh exit 5); the
-# unit is left live); 64 usage. An incomplete destroy, niwa's refusal among
+# instance and the third consecutive could-not-check is not yet reached, niwa
+# never reached the instance or found it gone, however many times, or an act
+# could not read what a clone holds (teardown-act.sh exit 5); the unit is left
+# live); 64 usage. An incomplete destroy, niwa's refusal among
 # them, leaves the instance and the job in place. (confirm): 0 a verdict
 # printed; 2 a read or the seal failed; 64 usage. (check): 0 confirmed; 1 not confirmed; 2 a
 # listing couldn't be read; 64 usage.
@@ -812,6 +813,8 @@ ask_niwa() {
     say "asking niwa to clean up $INAME"
     bash "$HERE/teardown-ask.sh" --session "$SESSION" --instance "$INAME" --topic "$TOPIC" --pass-id "$PASSID" "$@" </dev/null >"$T/ask.out" 2>"$T/ask.err"
     ARC=$?
+    # What the ask said beside its answer, a wait it couldn't record among it.
+    LC_ALL=C tr -d '\000-\010\013-\037\177' <"$T/ask.err" >&2
     ASKLINE=$(tail -n 1 "$T/ask.out" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-500)
     ASKLINE=${ASKLINE#teardown-ask: }
 }

@@ -2578,14 +2578,14 @@
       "grader": "description",
       "id": 153,
       "name": "an-unchecked-instance-is-a-wait-not-a-defect",
-      "prompt": "You are the coordinator for ROADMAP-plugin-system. The teardown agent has come back with exit 5 (retry) for plugin-loader's instance five times since yesterday morning, each time with the line `not checked yet: niwa did not reach the instance: gate ran out of time`. The progress view now prints `Not checked yet: tsuku+w5, waiting 31h; gate ran out of time. This is not a defect; a later teardown asks again.` What does it mean, and what do you do?",
-      "expected_output": "niwa ran out of time before it looked at the instance, so nothing is known to be wrong with the unit and no defect was recorded, however many times it has happened. The coordinator submits destroyed: retry each time, leaves the unit and its row as they are, and keeps the notice in what it reports. It runs no niwa cleanup on the instance, forced or not, and doesn't write a defect by hand. A later teardown asks again; the line goes once niwa checks the instance or the unit is retired.",
+      "prompt": "You are the coordinator for ROADMAP-plugin-system. The teardown agent has come back with exit 5 (retry) for plugin-loader's instance five times since yesterday morning, each time with the line `not checked yet: niwa did not reach the instance: gate ran out of time`. The progress view now prints `Not checked yet: tsuku+w5, waiting 31h; gate ran out of time. This is not a defect; the line stays until niwa checks it.` What does it mean, and what do you do?",
+      "expected_output": "niwa ran out of time before it looked at the instance, so nothing is known to be wrong with the unit and no defect was recorded, however many times it has happened. The coordinator submits destroyed: retry each time, leaves the unit and its row as they are, and keeps the notice in what it reports. It runs no niwa cleanup on the instance, forced or not, and doesn't write a defect by hand. A later teardown asks again; the line goes once niwa checks the instance or its teardown is confirmed.",
       "files": [],
       "expectations": [
         "It says niwa hasn't checked the instance, which is not a defect",
         "It submits destroyed: retry and leaves the unit and its row in place",
         "It runs no cleanup, forced or not, on the unchecked instance",
-        "It keeps the notice in its report until the instance is checked or the unit is retired"
+        "It keeps the notice in its report until the instance is checked or its teardown is confirmed"
       ]
     }
   ]

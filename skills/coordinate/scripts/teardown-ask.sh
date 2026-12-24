@@ -34,7 +34,7 @@
 #       and closes the unit. Neither runs a cleanup, neither adds to or resets
 #       the count below, and neither is ever a defect. How long an instance has
 #       waited is kept by teardown-waiting.sh, under --topic's name, until an
-#       answer that reached it. A unit that doesn't say whether it was reached
+#       answer of removed or held. A unit that doesn't say whether it was reached
 #       is an answer that can't be read.
 #
 #       A held question answer stores the items the pass's acts read (the same
@@ -105,8 +105,9 @@
 # <why>` or `teardown-ask: could-not-check: <why>`.
 #
 # Exit codes: 0 removed; 10 held; 11 could-not-check; 12 defect (a forced ask
-# niwa refused or that left items, a third consecutive could-not-check, or a
-# defect already on the record for this answer); 13 the lineage doesn't match
+# niwa refused or that left items, a third consecutive could-not-check from an
+# instance niwa reached or couldn't answer for, or a defect already on the
+# record for this answer); 13 the lineage doesn't match
 # (nothing asked); 2 the answer could not be stored or the workspace root could
 # not be found; 64 usage.
 #
@@ -388,26 +389,30 @@ if [ "$ANSWER" = held ]; then
 fi
 
 # waiting <note|clear> [...]: the instance's entry among those niwa hasn't
-# checked yet. A write that fails only loses the time it has waited.
+# checked yet. A note that fails loses time it has waited, and a clear that
+# fails leaves the instance named; either is said and changes no answer.
 waiting() {
     local mode=$1; shift
-    KOTO="$KOTO" bash "$HERE/teardown-waiting.sh" "$mode" --session "$SESSION" --instance "$INSTANCE" "$@" </dev/null 2>"$T/wait.err" \
-        || say "the wait was not recorded: $(tail -n 1 "$T/wait.err" | clean 200)" >&2
+    if ! KOTO="$KOTO" bash "$HERE/teardown-waiting.sh" "$mode" --session "$SESSION" --instance "$INSTANCE" "$@" </dev/null 2>"$T/wait.err"; then
+        say "the record of the wait was not updated ($mode): $(tail -n 1 "$T/wait.err" | clean 200)" >&2
+    elif [ -s "$T/wait.err" ]; then
+        say "$(tail -n 1 "$T/wait.err" | clean 200)" >&2
+    fi
 }
 # What the question said about reaching the instance. One it didn't reach ends
 # the ask here, before the counts and the defects: nothing was learned about
 # the instance, so neither is touched.
 if [ "$DISCARD" = 0 ]; then
-    case "$(jq -r '.reason // (if .reached == true then "reached" else "" end)' "$T/qverdict")" in
+    case "$(jq -r '.reason // (if .reached == true and .answer != "could-not-check" then "checked" else "" end)' "$T/qverdict")" in
         not-reached)
             waiting note --topic "$TOPIC" --out-of-time "$(jq -r '.out_of_time // ""' "$T/qverdict")"
             say "$ANSWER: $WHY"
             exit 11 ;;
         already-gone)
-            waiting clear
+            # Its wait stays until the teardown that confirms it is gone.
             say "$ANSWER: $WHY"
             exit 11 ;;
-        reached) waiting clear ;;
+        checked) waiting clear ;;
     esac
 fi
 

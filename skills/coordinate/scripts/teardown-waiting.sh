@@ -16,13 +16,14 @@
 #       niwa didn't reach the instance: start its clock, or keep it running.
 #       Without --topic, `clear --topic` (a retired row) can't find the entry.
 #   teardown-waiting.sh clear --session <s> (--instance <n> | --topic <t>)
-#       It was checked, is gone, or its row was retired: drop its entry.
+#       It was checked, or its teardown was confirmed: drop its entry.
 #       Nothing is written when there is none.
 #   teardown-waiting.sh overdue --session <s>
 #       One line per instance waiting longer than the limit, nothing for none.
 #
 # A key that can't be read is never written over, so one failed read can't
-# drop the other instances' entries.
+# drop the other instances' entries. One that reads but holds no JSON object
+# names nobody: clear and overdue fail on it, and note says so and starts over.
 #
 # Exit codes: 0 done; 2 the key couldn't be read or written; 64 usage.
 #
@@ -74,8 +75,13 @@ fail() {
 case $? in
     0)
         "$KOTO" context get "$SESSION" "$KEY" </dev/null >"$T/raw" 2>"$T/err" || fail "cannot read $KEY"
-        # A value of another shape holds no wait to keep.
-        jq -c 'if type == "object" then . else {} end' "$T/raw" >"$T/was" 2>"$T/err" || echo '{}' >"$T/was" ;;
+        # -e fails on an empty value too, which jq would otherwise pass over.
+        if ! jq -ce 'objects' "$T/raw" >"$T/was" 2>"$T/err"; then
+            [ -s "$T/err" ] || echo 'it holds no object' >"$T/err"
+            [ "$MODE" = note ] || fail "cannot use $KEY"
+            echo "$PROG: $KEY held no object, so the waits it kept are lost and start over" >&2
+            echo '{}' >"$T/was"
+        fi ;;
     1) echo '{}' >"$T/was" ;;
     *) fail "cannot look up $KEY" ;;
 esac
@@ -83,7 +89,8 @@ esac
 case "$MODE" in
     note)
         jq -c --arg i "$INSTANCE" --arg t "$TOPIC" --arg w "$WORD" --argjson now "$NOW" '
-            (.[$i] | if type == "object" and (.since | type) == "number" then .since else $now end) as $since
+            # A start in the future, from a clock since set back, would hide the wait.
+            (.[$i] | if type == "object" and (.since | type) == "number" then ([.since, $now] | min) else $now end) as $since
             | .[$i] = {topic: $t, since: $since, out_of_time: $w}' "$T/was" >"$T/new" 2>"$T/err" || fail "cannot build $KEY" ;;
     clear)
         jq -c --arg i "$INSTANCE" --arg t "$TOPIC" '
@@ -96,7 +103,7 @@ case "$MODE" in
             to_entries[] | select((.value | type) == "object" and (.value.since | type) == "number")
             | ($now - .value.since) as $wait | select($wait > $limit)
             | ((.value.out_of_time // "") | clean) as $w
-            | "Not checked yet: \(.key | clean), waiting \($wait / 3600 | floor)h; \(if $w == "" then "no reason given" else "\($w) ran out of time" end). This is not a defect; a later teardown asks again."' \
+            | "Not checked yet: \(.key | clean), waiting \($wait / 3600 | floor)h; \(if $w == "" then "no reason given" else "\($w) ran out of time" end). This is not a defect; the line stays until niwa checks it."' \
             "$T/was" 2>"$T/err" || fail "cannot read $KEY"
         exit 0 ;;
 esac

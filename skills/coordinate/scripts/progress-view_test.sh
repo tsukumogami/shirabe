@@ -537,7 +537,7 @@ waiting_at() { TEARDOWN_WAITING_NOW=$((1790000000 + $1)) sv; }
 echo '{"tsuku+w5":{"topic":"w5","since":1790000000,"out_of_time":"gate"},"tsuku+w6":{"topic":"w6","since":1790090000,"out_of_time":""}}' > "$T/hist/waiting.json"
 WOUT=$(waiting_at 111600)
 [ "$(printf '%s\n' "$WOUT" | sed -n 2,3p)" = "$(printf '%s\n' \
-    'Not checked yet: tsuku+w5, waiting 31h; gate ran out of time. This is not a defect; a later teardown asks again.' '')" ] \
+    'Not checked yet: tsuku+w5, waiting 31h; gate ran out of time. This is not a defect; the line stays until niwa checks it.' '')" ] \
     && ok "an instance unchecked past the limit is named below the dated line, and one inside it isn't" || bad "the Not checked yet line" "$WOUT"
 [ "$(waiting_at 86400)" = "$BEFORE" ] && ok "  ... at 24 hours there is no line yet" || bad "  ... at 24 hours there is no line yet" "$(waiting_at 86400)"
 echo '{}' > "$T/hist/waiting.json"

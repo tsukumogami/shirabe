@@ -31,15 +31,15 @@ through the `surface` state or a `handed_over` edge to a person.
 
 niwa answers a removal in one of three ways, in JSON the program can branch on: `removal_answer` of `removed`, `held`
 with the held items in `losses`, or `could-not-check` with the failed checks in `checks` (niwa#1159). That makes the
-coordinator's own inventory a second copy of niwa's loss scan. The two can disagree, and the inventory is 685 lines
-of keep rules to maintain. The requirements the design answers are these. The coordinator asks one niwa command per
+coordinator's own inventory a second copy of niwa's loss scan. The two can disagree, and the inventory is 685 lines of
+keep rules to maintain. The requirements the design answers are these. The coordinator asks one niwa command per
 retired unit and acts on its answer alone (R1, R2). Removed ends the unit (R3), held leads to a push, a release by
-proof or ending its own worker (R4), could-not-check is asked again on a later pass up to three times (R5), a
-refusal that survives is a recorded defect and never a question for a person (R7), and force or discard is the
-coordinator's call for its own units only (R6). The archive is taken and checked before removal, and a pass cut
-short after it finishes on rerun, on any day (R8, R9). A worker whose session was removed by hand retires as done
-(R10), a report-only unit retires on a handoff comment (R11), and the destroy step doesn't let a unit go while its
-record row stands (R12). Tests run in a scratch workspace under the test's own directory (R14).
+proof or ending its own worker (R4), could-not-check is asked again on a later pass, up to three times unless niwa
+didn't reach the instance (R5), a refusal that survives is a recorded defect and never a question for a person (R7),
+and force or discard is the coordinator's call for its own units only (R6). The archive is taken and checked before
+removal, and a pass cut short after it finishes on rerun, on any day (R8, R9). A worker whose session was removed by
+hand retires as done (R10), a report-only unit retires on a handoff comment (R11), and the destroy step doesn't let a
+unit go while its record row stands (R12). Tests run in a scratch workspace under the test's own directory (R14).
 
 Five defects in today's code block this. The handoff script refuses when no Claude Code job runs in the instance, so a
 hand-removed session fails the teardown. The archive directory name carries the UTC date, so a rerun on a later day
@@ -79,10 +79,11 @@ session that dispatched it, or a person" runs, which is the coordinator's R6 aut
 caller rule allows a person at a terminal and a dispatched session removing its own dispatch subtree, which is where
 a coordinator's workers sit.
 
-The coordinator reads three fields and nothing else: `schema` (`niwa.cleanup/v1` or `niwa.refusal/v1`),
-`removal_answer`, and the item lists (`losses` and `checks`). Unparseable output, an unknown schema or an unknown
-answer word is treated as could-not-check (R2). niwa's words are shown in the defect entry, as quoted data, and in the
-line for an instance it didn't reach, which names the check that ran out of time, cleaned and capped.
+From the cleanup's answer the coordinator reads three fields and nothing else: `schema` (`niwa.cleanup/v1` or
+`niwa.refusal/v1`), `removal_answer`, and the item lists (`losses` and `checks`). The verdict-only question adds
+`reached`, `gone` and `out_of_time`. Unparseable output, an unknown schema or an unknown answer word is treated as
+could-not-check (R2). niwa's words are shown in the defect entry, as quoted data, and in the line for an instance it
+didn't reach, which names the check that ran out of time, cleaned and capped.
 
 The caller rule was measured before the command was made final. cleanup checks the caller's place before any
 target-specific check, and a dispatched session that named its own running session got `session-running`, not
@@ -153,8 +154,9 @@ one from different days would then compete, and "latest" is the wrong tie-break 
 
 After `archive` reports done the template enters `teardown_ask`. The gate reads the answer from the context key and
 exits 0 removed, 10 held, 11 could-not-check, or 12 defect (a still-held unit past its remedies, or a third
-consecutive could-not-check). Removed goes to `teardown_confirm`, then `record`. Held goes to a new `teardown_act`
-state, which tells the coordinator what each named item calls for and carries the count of asks in the record:
+consecutive could-not-check from an instance niwa didn't say it left unreached). Removed goes to `teardown_confirm`,
+then `record`. Held goes to a new `teardown_act` state, which tells the coordinator what each named item calls for and
+carries the count of asks in the record:
 
 - Committed unpushed work on a branch whose pull request merged: `niwa release add <instance> --repo <repo> --branch
   <branch> --pr <number>`, which niwa checks with the forge. That covers a squash merge, where the branch's own commits
@@ -197,11 +199,12 @@ instance. Its line says no reason was given when niwa names none. An answer that
 instance still counts as could-not-check.
 
 How long an instance has waited is measured, not counted: `teardown-waiting.sh` keeps the time of the first unreached
-answer in `coord/teardown_waiting.json`, and an answer that reaches the instance, one saying it is gone, or the retiring
-of its unit drops it. An unreadable answer leaves it running. After 24 hours the progress view and the reconcile report
-name the instance, as a notice that points at no cleanup. A run that takes over keeps the time. If the
-write that starts the time is lost, the next unreached answer starts it and nothing else changes. If the drop at
-retiring fails, the coordinator says so and the notice stays until someone clears it.
+answer in `coord/teardown_waiting.json`, and an answer of removed or held, or a retiring that rests on a confirmed
+teardown, drops it. Any other answer leaves it running, one saying the instance is gone among them, since the next
+teardown confirms that. Retiring a stranded row leaves it too: nobody checked or removed that instance. After 24 hours
+the progress view and the reconcile report name the instance, as a notice that points at no cleanup. A run that takes
+over keeps the time. If the write that starts the time is lost, the next unreached answer starts it and nothing else
+changes. If the drop at retiring fails, the coordinator says so and the notice stays until someone clears it.
 
 A defect is written once per unit and cause: the entry carries a stable key of unit and niwa's reason, and a later pass
 that finds the same defect already recorded appends nothing and does not re-ask a unit whose defect row stands unless

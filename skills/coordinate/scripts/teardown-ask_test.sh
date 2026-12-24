@@ -520,14 +520,17 @@ echo unreached-gate >"$STUB/qmode"
 asked_at 7200
 eq "at 24 hours nothing is overdue" "" "$(overdue_at 86400)"
 eq "past it one line names the instance, the wait and what ran out of time" \
-    "Not checked yet: tsuku+w5, waiting 31h; gate ran out of time. This is not a defect; a later teardown asks again." "$(overdue_at 111700)"
+    "Not checked yet: tsuku+w5, waiting 31h; gate ran out of time. This is not a defect; the line stays until niwa checks it." "$(overdue_at 111700)"
 case "$(overdue_at 111700)" in *remov*|*cleanup*|*force*|*discard*) bad "  ... and suggests no removal" "$(overdue_at 111700)" ;; *) ok "  ... and suggests no removal" ;; esac
 echo garbage >"$STUB/qmode"
 asked_at 7300
 eq "an unreadable answer leaves the clock running" "$T0" "$(wait_of '.["tsuku+w5"].since')"
 echo cnc >"$STUB/qmode"
 asked_at 7400
-eq "an answer that reached the instance stops it" "{}" "$(wait_of tojson)"
+eq "niwa reaching it without being able to check it leaves the clock running too" "$T0" "$(wait_of '.["tsuku+w5"].since')"
+echo held >"$STUB/qmode"
+asked_at 7450
+eq "an answer that checked the instance stops it" "{}" "$(wait_of tojson)"
 eq "  ... and nothing is overdue any more" "" "$(overdue_at 111700)"
 echo removed >"$STUB/qmode"
 asked_at 7500
@@ -536,7 +539,30 @@ koto context add "$SR" coord/teardown_waiting.json --from-file "$T/two.json"
 retire; rc=$?
 eq "retiring the unit's row drops its wait and no other" "0 [] tsuku+w6" "$rc [$(rows)] $(wait_of 'keys | join(" ")')"
 eq "a wait with no reason says so" \
-    "Not checked yet: tsuku+w6, waiting 25h; no reason given. This is not a defect; a later teardown asks again." "$(overdue_at 90000)"
+    "Not checked yet: tsuku+w6, waiting 25h; no reason given. This is not a defect; the line stays until niwa checks it." "$(overdue_at 90000)"
+
+# A start in the future: the clock was ahead when the wait began.
+bash "$PLUGIN/teardown-waiting.sh" clear --session "$SR" --topic w6
+note_at() { TEARDOWN_WAITING_NOW=$((T0 + $1)) bash "$PLUGIN/teardown-waiting.sh" note --session "$SR" --instance tsuku+w5 --topic w5 2>&1; }
+note_at 2592000; note_at 0
+eq "a start in the future moves back to now" "$T0" "$(wait_of '.["tsuku+w5"].since')"
+
+# A key that reads but holds no object names nobody, which is said and never
+# passes for nobody waiting. The next unreached answer starts it over.
+: >"$T/empty"; echo '[1]' >"$T/list"; echo 'not json' >"$T/words"
+for f in empty list words; do
+    koto context add "$SR" coord/teardown_waiting.json --from-file "$T/$f"
+    out=$(overdue_at 90000); rc=$?
+    case "$rc $out" in "2 teardown-waiting: cannot use coord/teardown_waiting.json: "?*) ok "a key holding no object ($f): overdue exits 2 and says so" ;; *) bad "a key holding no object ($f): overdue exits 2 and says so" "$rc $out" ;; esac
+    out=$(note_at 0); rc=$?
+    case "$rc $out" in "0 "*"held no object"*) ok "  ... note says so and starts over" ;; *) bad "  ... note says so and starts over" "$rc $out" ;; esac
+    eq "  ... with the instance on it" "$T0" "$(wait_of '.["tsuku+w5"].since')"
+done
+setup removed
+koto context add "$SR" coord/teardown_waiting.json --from-file "$T/list"
+echo unreached-gate >"$STUB/qmode"
+pass
+case "$RC $ERR" in "5 "*"held no object"*) ok "the pass prints what the ask said about the wait" ;; *) bad "the pass prints what the ask said about the wait" "$RC $ERR" ;; esac
 
 # A stand-in named by KOTO, not on PATH, using only the shell's own commands:
 # the key is there, and reading it fails.
@@ -560,7 +586,7 @@ for n in 1 2 3 4; do
     eq "gone, pass $n: exit 5, never a defect" "5 0" "$RC $(defects)"
 done
 case "$LAST" in *"already gone"*) ok "  ... the line says it is already gone" ;; *) bad "  ... the line says it is already gone" "$LAST" ;; esac
-eq "  ... it isn't waiting for a check" "{}" "$(wait_of tojson)"
+eq "  ... it stays named until a teardown confirms it is gone" "gate" "$(wait_of '.["tsuku+w5"].out_of_time')"
 eq "  ... and no cleanup ran" 0 "$(cleanup_calls)"
 # The next teardown: niwa no longer lists the instance, so the locate step says
 # absent, which teardown-handoff.sh seals as `removed yes`.
@@ -573,7 +599,7 @@ printf 'topic w5\ninstance - %s\njob %s %s\ntranscript %s\npr acme/widgets#600 0
 pass
 eq "  ... the pass is done and asks niwa nothing" "0 done 0" "$RC ${RES%% *} $(grep -c '^niwa ' "$STUB/log")"
 retire; rc=$?
-eq "  ... and the row is retired" "0 []" "$rc [$(rows)]"
+eq "  ... and the row is retired, its wait with it" "0 [] {}" "$rc [$(rows)] $(wait_of tojson)"
 
 echo "== a name read as a flag =="
 setup removed

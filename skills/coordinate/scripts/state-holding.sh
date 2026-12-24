@@ -868,9 +868,10 @@ else
     RC=$?
 fi
 [ "$RC" = 0 ] || exit "$RC"
-# A retired unit is torn down no more, so its instance waits for no check
-# (teardown-waiting.sh). One that can't be cleared is said, and stays retired.
-if [ "$MODE" = retire ] && [ -n "${RS_SESSION:-$SESSION}" ]; then
+# A confirmed teardown leaves no instance to wait for (teardown-waiting.sh). A
+# stranded row is retired with no such check, so its instance stays named. A
+# wait that can't be cleared is said, and the unit stays retired.
+if [ "$MODE" = retire ] && [ "$ST" != stranded ] && [ -n "${RS_SESSION:-$SESSION}" ]; then
     KOTO="$KOTO" bash "$HERE/teardown-waiting.sh" clear --session "${RS_SESSION:-$SESSION}" --topic "$TOPIC" </dev/null \
         || echo "$PROG: $TOPIC is retired, but its wait for a check wasn't cleared" >&2
 fi
