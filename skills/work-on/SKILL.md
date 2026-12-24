@@ -943,13 +943,13 @@ leg, since one leg answers one session.
   `pr-checks.sh` list on stdin. A cancelled check is dropped when another
   check of its name and workflow is pending or started later. One left over
   is judged by the newest later run of the same workflow, for the same event,
-  at the head: dropped when that run passed and its own jobs named `<name>` or
-  `<name> (...)` (a matrix job cancelled before it expanded) all passed,
+  at the head, that wasn't skipped: dropped when that run passed and its own
+  jobs named `<name>` or `<name> (...)` (a matrix job cancelled before it
+  expanded) all passed,
   rewritten to `pending` from that run's start while it is still going, and
-  kept otherwise. A run that skipped the job answers nothing: a job that timed
-  out reads as cancelled too. Whatever it can't
-  settle stays cancelled. `/execute`'s
-  merge-verdict.sh and `/coordinate`'s
+  kept otherwise. By this second rule a run that skipped the job answers
+  nothing: a job that timed out reads as cancelled too. Whatever it can't
+  settle stays cancelled. `/execute`'s merge-verdict.sh and `/coordinate`'s
   roadmap-held.sh read through it, and `merge-verdict_test.sh` holds its cases.
 - `scripts/twin-jobs.sh [--cancelled <file>] [--any-event] <twins.json>` —
   run by `run-verification.sh --twins` and `--relevant`, never by the agent. Prints,

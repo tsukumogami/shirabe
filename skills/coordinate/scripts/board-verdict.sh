@@ -24,10 +24,11 @@
 #      completed run that isn't skipped or startup_failure. The count must
 #      equal total_count over every entry, every attempt's; then each job
 #      name keeps only its entries from that name's highest run_attempt
-#      (default 1), in GitHub's order, less a job an earlier attempt never
-#      ran once the latest one passed (below), which is what the latest-attempt
-#      filter lists (GitHub answers that filter with HTTP 502 often, and any
-#      listing now and then, shirabe#2524). A listing that fails with a 5xx
+#      (default 1), in GitHub's order, which is what the latest-attempt
+#      filter lists. Once the latest attempt passed, a job that no attempt
+#      ever ran, and that the latest one doesn't list, is left out as well
+#      (below). (GitHub answers that filter with HTTP 502 often, and any
+#      listing now and then, shirabe#2524.) A listing that fails with a 5xx
 #      is tried again after each wait of GH_RETRY_DELAYS (2, 5 and 10 s by
 #      default) that fits in what the run has left; a 4xx or any other
 #      failure isn't. At the default 10 s bound the 10 s wait never fits, so
@@ -127,8 +128,13 @@
 # A job that ran in an earlier attempt always counts, since a re-run of the
 # failed jobs only doesn't list it, and so does a job the latest attempt never
 # ran. That holds when an attempt in between never ran it: a name is left out
-# only if no attempt lists it as anything but never run. pr-checks.sh in
-# work-on makes the same cut; keep the two in step.
+# only if no attempt lists it as anything but never run. One passing job in
+# the latest attempt settles every such name, whatever that job is called:
+# all of them are attempts of one run, which passed as a whole. work-on's
+# checks-superseded.sh is stricter when no check of the same name is pending or
+# started later: it compares two runs, and a cancelled job may be one that
+# hung, so a finished newer run answers only if the job itself passed in it.
+# pr-checks.sh in work-on makes the same cut as here; keep the two in step.
 # A job that ran needs a step that succeeded (job-no-succeeded-step), with one
 # exception: a job that concluded success and for which GitHub lists no steps
 # at all (shirabe#2528). GitHub says it passed and shows nothing against it,

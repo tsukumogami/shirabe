@@ -135,7 +135,8 @@ edits, and those runs cancel the ones they replace. The close-out waits for
 the newest run of each check and merges on a later pass. A cancelled check
 that a newer run of it replaced doesn't count as failing, there or at the land
 step. A check whose latest run was cancelled still does, and so does one whose
-newer run left its job out.
+newer run doesn't list its job at all, or skipped it under a different name or
+before the cancelled one started.
 
 ## Taking a unit that was handed back
 

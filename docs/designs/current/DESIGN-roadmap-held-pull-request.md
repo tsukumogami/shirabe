@@ -335,15 +335,13 @@ no issue, is a pass-through for every subcommand (`held=off`, exit 0).
   fails adds nothing). A cancelled check is neither failing nor a refusal, here
   or in the merge verdict, once another check of its name and workflow is
   pending or started later. Nor is it once the newest later run of the same
-  workflow, for the same event, is still going or passed that job, under its
-  own name or, for a matrix job cancelled before it expanded, its expanded
-  ones, as that run's own jobs show. A run that skipped the job answers
-  nothing by this second rule, since a job that timed out also reads as
-  cancelled
-  (`skills/work-on/scripts/checks-superseded.sh`). A
-  pull request already merged with the roadmap reading Done on the default
-  branch is the merge a person made: it is marked merged and reads
-  `held=merged`.
+  workflow, for the same event, that wasn't skipped, is still going or passed
+  that job, under its own name or, for a matrix job cancelled before it
+  expanded, its expanded ones, as that run's own jobs show. A run that skipped
+  the job answers nothing by this second rule, since a job that timed out also
+  reads as cancelled (`skills/work-on/scripts/checks-superseded.sh`). A pull
+  request already merged with the roadmap reading Done on the default branch is
+  the merge a person made: it is marked merged and reads `held=merged`.
 - `hand-back`: refuses (4, one `blocker=` line each) while the run's record
   holds a Work row of kind `verdict-owed` or a side effect in flight, read as
   `closeout-read.sh` reads them; otherwise prints `held=clear` and exits 0.

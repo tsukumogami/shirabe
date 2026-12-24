@@ -74,8 +74,9 @@
 #      bucket (a cancelled check is dropped once a
 #      newer check of its name replaced it, or
 #      the newest later run of its workflow, for
-#      the same event, passed its job; it reads
-#      pending while that run is still going:
+#      the same event, that wasn't skipped,
+#      passed its job; it reads pending while
+#      that run is still going:
 #      work-on's checks-superseded.sh)
 #   6  a check pending (any bucket but pass,         pending:checks, or
 #      skipping, fail, cancel, unreadable), a check  error:execute:ci-timeout

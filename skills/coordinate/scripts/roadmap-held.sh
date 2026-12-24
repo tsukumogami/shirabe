@@ -92,9 +92,9 @@
 #              (held=refresh-pending) instead, and the next close-out merges.
 #              A cancelled check is neither failing nor a refusal once a
 #              newer check of its name replaced it, or once the newest
-#              later run of its workflow, for the same event, passed its job
-#              or is still going (work-on's checks-superseded.sh). A pull
-#              request already merged with the
+#              later run of its workflow, for the same event, that wasn't
+#              skipped, passed its job or is still going (work-on's
+#              checks-superseded.sh). A pull request already merged with the
 #              roadmap Done on the default branch is a person's merge: it is
 #              marked merged and reads held=merged; merged with the roadmap
 #              not Done is 7. check's reads can decline it (3).

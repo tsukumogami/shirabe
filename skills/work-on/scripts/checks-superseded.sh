@@ -48,8 +48,9 @@
 # cancelled run that was re-run after the newer run was created, or in the same
 # second, has no settled order, so its check stays, even when the newer run is
 # re-run later still: a re-run of some jobs keeps the others' earlier passes,
-# and a pass from before the cancelled job started says nothing about it. Every
-# job of a run is later than its creation, so that is the time compared. The
+# and a pass from before the cancelled run's latest attempt started says
+# nothing about it. Every job of a run is later than its creation, so the newer
+# run's creation is compared with the start of that attempt. The
 # board differs twice: a later completed run that wasn't skipped replaces a
 # cancelled one there, where this needs the job to have passed in it; and it
 # never looks at run_started_at, so it has no such unsettled re-run.

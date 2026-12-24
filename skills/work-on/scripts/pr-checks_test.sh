@@ -739,7 +739,8 @@ never() {
     jq -c --argjson id "$2" 'if .id == $id then .steps = [] else . end' "$FIX/jobs-$1.list" > "$FIX/jobs.new" && mv "$FIX/jobs.new" "$FIX/jobs-$1.list"
 }
 # attempt <run> <n> <job id>...: the run is on attempt n, and these jobs are of
-# attempt 2, so n = 3 is a listing that hasn't reached the run's attempt.
+# attempt 2. With n = 3 the listing hasn't reached the run's attempt, unless
+# the case moves a job to attempt 3 itself.
 attempt() {
     local run=$1 n=$2 id; shift 2
     jq -c --argjson run "$run" --argjson n "$n" 'if .id == $run then .run_attempt = $n else . end' "$FIX/runs.list" > "$FIX/runs.new" && mv "$FIX/runs.new" "$FIX/runs.list"
