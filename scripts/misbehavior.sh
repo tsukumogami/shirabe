@@ -168,14 +168,17 @@
 # --record first records it as the asking session's judgment `source ask
 # <id>`. answer validates the slots, scans them, records them as the
 # answering session's judgment `source account <id>` (in --in, or the
-# session driving this harness), and prints the SOURCE ACCOUNT block. check
+# session driving this harness), and prints the SOURCE ACCOUNT block. With the
+# judgment it records the hash of the session's own name, when its job entry
+# gives one, and says on stderr when none does (session_name_ref). check
 # reads the block's decision back from koto and prints `mark=checked`, or
 # `mark=refused <why>` when the digest, the account, the ask or the ref
-# don't match or the account was recorded by the asking session or under
-# its harness (unless the ask was to itself), or `mark=unchecked <why>` when
-# this host can't read the account's session. Only answer and ask --record
-# call `koto decisions record`. Neither writes to GitHub: answer never calls
-# gh, and ask only reads the issue.
+# don't match (the ref may be the hash of the koto session the account is in
+# or of the session name recorded with it) or the account was recorded by the
+# asking session or under its harness (unless the ask was to itself), or
+# `mark=unchecked <why>` when this host can't read the account's session.
+# Only answer and ask --record call `koto decisions record`. Neither writes
+# to GitHub: answer never calls gh, and ask only reads the issue.
 #
 # Stated limits. A finding may close locally or be dismissed, but only on a
 # person's recorded answer; that path stays and the reader counts it under
@@ -450,12 +453,13 @@ now_utc() {
 
 # ---- the session modes: koto only ------------------------------------------------
 
-# koto_record <session> <what> <reason file>: record a judgment in the
-# session and print its id. The only `koto decisions record` in this script;
-# only `answer` and `ask --record` call it, which the structure test holds.
+# koto_record <session> <what> <reason file> [<evidence>]: record a judgment in
+# the session, with the evidence pointer when one is given, and print its id.
+# The only `koto decisions record` in this script; only `answer` and
+# `ask --record` call it, which the structure test holds.
 koto_record() {
     koto decisions record "$1" --kind judgment --outcome settled --by session \
-        --subject "what=$2" --reason "$(cat "$3")" >"$T/rec.json" 2>"$T/koto.err" || return 2
+        --subject "what=$2" ${4:+--evidence "$4"} --reason "$(cat "$3")" >"$T/rec.json" 2>"$T/koto.err" || return 2
     jq -r '.id // empty' "$T/rec.json"
 }
 
@@ -490,10 +494,22 @@ resolve_own_session() {
     printf '%s' "${held:-$anchor}"
 }
 
+# session_name_ref: the hash of this harness session's own name, the one a
+# session listing shows, which can differ from the koto session it records in.
+# Claude Code keeps it as `name` in the job entry, $CLAUDE_JOB_DIR/state.json,
+# read only when the entry is this session's: a resumed session can hold an
+# entry with another id. Prints nothing when there is no such name.
+session_name_ref() {
+    local h=${CLAUDE_CODE_SESSION_ID:-} entry=${CLAUDE_JOB_DIR:-}/state.json name
+    [ -n "$h" ] && [ -n "${CLAUDE_JOB_DIR:-}" ] && [ -f "$entry" ] || return 0
+    name=$(jq -r --arg h "$h" 'select(.sessionId == $h) | .name | strings' "$entry" 2>"$T/jq.err") || return 0
+    [ -z "$name" ] || hash16 "$name"
+}
+
 # mode_answer: record the session's own account as a koto judgment in the
 # session it runs from and print the SOURCE ACCOUNT block.
 mode_answer() {
-    local why own id digest
+    local why own id digest name_ref
     [ -f "$SLOTS" ] || { echo "$PROG: no such slots file: $SLOTS" >&2; exit 64; }
     if ! jq -e . "$SLOTS" >"$T/slots.json" 2>"$T/jq.err"; then
         echo "refused=slots the slots file is not JSON"; exit 1
@@ -512,9 +528,12 @@ mode_answer() {
         1) echo "refused=no-session no --in and no harness session to answer from"; exit 1 ;;
         *) echo "$PROG: koto failed: $(tr '\n' ' ' <"$T/koto.err" | cut -c1-300)" >&2; exit 2 ;;
     esac
-    id=$(koto_record "$own" "source account $FINDING" "$T/account.json") || {
+    # check_block matches this pointer's exact form, `session-name:<16 hex>`.
+    name_ref=$(session_name_ref)
+    id=$(koto_record "$own" "source account $FINDING" "$T/account.json" ${name_ref:+"session-name:$name_ref"}) || {
         echo "$PROG: koto could not record the judgment: $(tr '\n' ' ' <"$T/koto.err" | cut -c1-300)" >&2; exit 2; }
     [[ $id =~ ^[0-9]{12}$ ]] || { echo "$PROG: koto recorded the judgment but printed no id" >&2; exit 2; }
+    [ -n "$name_ref" ] || echo "$PROG: no session name is recorded with this account (no name could be read from a job entry of this session's own), so a check by that name refuses it" >&2
     digest="sha256:$(sha256_file "$T/account.json")"
     printf '=== SOURCE ACCOUNT ===\nfinding=%s\nsession=%s\nid=%s\ndigest=%s\naccount=%s\n=== END SOURCE ACCOUNT ===\n' \
         "$FINDING" "$own" "$id" "$digest" "$(cat "$T/account.json")"
@@ -595,7 +614,13 @@ check_block() {
             cb_mark "refused own-harness the account was recorded under the asking session's harness"; return 1
         fi
     fi
-    if [ "$(hash16 "$(jq -r '.decision.decider.session.value // ""' "$T/dec.json")")" != "$ref" ]; then
+    # The ref names the session by its koto session or by its own name, which
+    # `answer` recorded beside the account. Both are read from koto, never from
+    # the block, and anything but one well-formed name counts as none.
+    if [ "$(hash16 "$(jq -r '.decision.decider.session.value // ""' "$T/dec.json")")" != "$ref" ] \
+        && ! jq -e --arg r "session-name:$ref" '
+            [ (.decision.evidence // [])[] | .value | strings | select(startswith("session-name:")) ] == [$r]' \
+            "$T/dec.json" >/dev/null; then
         cb_mark "refused ref the account's session isn't the one the ask went to"; return 1
     fi
     cb_mark checked

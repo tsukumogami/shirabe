@@ -178,12 +178,18 @@ script refuses a host path, a secret-shaped string or a control character
 before writing, records a koto judgment `what="source account <finding>"` in
 the session it runs from (the driven workflow session, else the harness
 anchor, chosen the way `shirabe question` chooses), and prints an
-`=== SOURCE ACCOUNT ===` block the session sends back whole.
+`=== SOURCE ACCOUNT ===` block the session sends back whole. Beside the
+judgment it records one evidence pointer, `session-name:<16 hex>`, the hash
+of the session's own name as a session listing shows it. The name comes from
+the job entry Claude Code keeps for a background session, and only when that
+entry names the running session; without one, `answer` records no pointer and
+says so on stderr.
 
-The coordinator checks the block read-only: the decider is a session, its
-session name hashes to the reference of the session the ask went to (the one
-that misbehaved, or a brief's author one level up), it isn't the
-coordinator's own session or harness unless the ask was a self-ask, the
+The coordinator checks the block read-only: the decider is a session, the
+reference of the session the ask went to (the one that misbehaved, or a
+brief's author one level up) is the hash of the koto session the account was
+recorded in or the hash in its one `session-name:` pointer, the decider
+isn't the coordinator's own session or harness unless the ask was a self-ask, the
 stored reason matches the block's digest, and the `ask` slot equals the
 digest of the ask it recorded. It copies the slots into the finding record
 with one mark (`quote` and `inferred` go in as written only when the quote is
@@ -509,8 +515,8 @@ write nothing:
 | Group | Mode | What it does |
 |---|---|---|
 | Session (koto: writes only to the caller's own session; `check` reads another's) | `ask --repo R --finding N [--record --session S] [--self \| --to dispatcher]` | renders the fixed ask from the issue's fields and prints it with `ask=sha256:<hex>`; `--record` also records the coordinator's judgment `what="source ask <id>"` in S; without it, reads only |
-| | `answer --finding <id> --ask sha256:<hex> --slots <file>` | records the session's account as a koto judgment in the session it runs from and prints the `=== SOURCE ACCOUNT ===` block |
-| | `check --session S --block <file> --ref <hash>` | read-only; prints `mark=checked`, `mark=unchecked <why>` or `mark=refused <why>`; refuses a decider that is S itself or S's harness unless the ask in the block was sent to S (a self-ask, including a told-by step up to the brief's author) |
+| | `answer --finding <id> --ask sha256:<hex> --slots <file>` | records the session's account as a koto judgment in the session it runs from, with the hash of the session's own name when its job entry gives one, and prints the `=== SOURCE ACCOUNT ===` block |
+| | `check --session S --block <file> --ref <hash>` | read-only; prints `mark=checked`, `mark=unchecked <why>` or `mark=refused <why>`; the ref is the hash of the account's koto session or of the session name recorded with it; refuses a decider that is S itself or S's harness unless the ask in the block was sent to S (a self-ask, including a told-by step up to the brief's author) |
 | GitHub writer (the finding's issue) | `open [--recurs <n>] [--security] [--subject-opens]` (prints `opened=<n>`; with `--security` it writes nothing to GitHub and only confirms the hold, printing `refused=security`), `asked`, `account --block <file>` or `account --reading <file>`, `source`, `stopgap [--end-refused s<n> --why not-found\|changed\|write-failed]`, `fix`, `close --product` or `close --local --answer <id>`, `dismiss --answer <id>`, `reopen --reason <text>` | each appends one record and one audit comment; `account --block` runs `check` first; `close` takes `--dry-run` |
 | Reader | `read --since D --until D [--owner O \| --repo R]`, `read --open --repo R` (open findings, and product-closed ones whose stopgaps still print `end=`), `read --finding N --json`, `read --owed --opener <hash> --session S` (reads S's Standing rows for `end=` and resolves a raised question's answer on this host, so a lost `answer` tick still reads `closable`) | rebuilds each record from its audit comments, re-runs the product check, and prints the result |
 | | `stopgaps --finding N --session S` | one line per stopgap: `end=s<n>` (the Standing rule row whose normalized words match the stopgap's digest in the reading lineage, once a published release holds the fix and the running version is at or past it), `keep=s<n> unreleased <owner/repo>` or `keep=s<n> not-installed <owner/repo>`, or `owner=memory <label>` / `owner=rule-file <label>` for a correction only its owner can remove; `end=` is printed only for a product close, and a locally closed finding prints `keep=s<n> local-close`, so the only correction in place is never ended; a row whose `--end` refused prints `keep=s<n> end-refused` |
@@ -618,9 +624,10 @@ person's answer for a local close, never the issue's own `closed_at`.
   <owner/repo>#<n>`, or `answer <decision id>`; `finding-facts.sh` dispatches
   on the tag), `finding_topic` (the misbehaving worker's topic, empty when
   the subject is this coordinator) and `finding_ref` (the hash of the
-  misbehaving session's name, which `check` compares with the account's
-  decider; for a told-by step up, `check` compares with the `to_ref` of the
-  ask the block answers instead). Every write state's edge back to
+  misbehaving session's name, which has to match the account's decider or
+  the session name recorded with it; for a told-by step up,
+  `check` compares with the `to_ref` of the ask the block answers
+  instead). Every write state's edge back to
   `finding_facts` clears `finding_input`, so an entry is acted on once.
 - `finding_facts`: a check state. Its action,
   `skills/coordinate/scripts/finding-facts.sh --session S`, reads the issue
@@ -1027,7 +1034,10 @@ failed write, never a close.
 
 **What trust rests on.** An account's authenticity rests on koto's
 attribution and a digest, and its `checked` mark holds only on a host that
-can read the session's store. A forged or edited account can mislead a
+can read the session's store. The session name beside it is the recording
+session's own statement, as trusted as its choice of the koto session it
+records in: it tells workers apart, and doesn't stop a session that sets out
+to pass for another. A forged or edited account can mislead a
 reader, and an unchecked one can name a trivial line whose later removal
 would pass the check; the coordinator's reading and the reviewer's
 fresh-session check catch that. No account closes a finding by itself: a
@@ -1089,7 +1099,13 @@ directive both pass it, and a later `opened` record never changes
 token, so it can lower `share_local` without a fix. A local correction
 applied after the trace waits for the next trace. Treating quotes and issue
 text as data depends on the sessions reading them doing so. A person's
-answer can't be verified away from the host that holds it. Someone with
+answer can't be verified away from the host that holds it. A worker renamed
+between the ask and its answer records its new name, so a check by the old
+one refuses a genuine account, and two workers with the same name can't be
+told apart by it. A worker with no job entry of its own, or one resumed under
+another session id, records no name, and neither does any worker if Claude
+Code, which the entry belongs to, changes its form; `answer` says so, and the
+account is then checked by its koto session alone. Someone with
 merge rights in an allowed repository can remove the quoted line without
 fixing the behavior; the reviewer's fresh-session check catches that, which
 is why it's part of the evidence and not optional. The quote check runs at

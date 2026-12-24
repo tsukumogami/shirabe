@@ -4309,9 +4309,11 @@ states:
       # declared workflow's pull_request run at the record's head, for this
       # pull request, at the recorded attempt, with the declared job
       # concluded success; 1 anything else (an unread record, a hand-filled
-      # one, a head that moved), whether or not the pull request is still a
-      # draft, which sends a green run to hosted_record for the read; 2 the
-      # key or the pull request can't be read, and the green path holds.
+      # one, a head that moved, a call GitHub refused because a quota is used
+      # up), whether or not the pull request is still a draft, which sends a
+      # green run to hosted_record for the read; 2 the key can't be read, or
+      # the pull request can't for a reason other than quota, and the green
+      # path holds.
       hosted_settled:
         type: command
         command: 'koto context exists "{{SESSION_NAME}}" hosted_of_record; case $? in 0) ;; 1) exit 0 ;; *) exit 2 ;; esac; test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/verification-route.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/work-on/scripts/verification-route.sh" --settled --session "{{SESSION_NAME}}"'
@@ -4486,19 +4488,26 @@ states:
     #                    commit voids the route), a cross-repository pull
     #                    request, or an invalid record; one stderr line per
     #                    refusing job          verification_ready
-    #                 3  a job still pending 120 minutes after taken_at:
-    #                    the script wrote failure_reason itself
+    #                 3  a job still pending, or GitHub still refusing,
+    #                    120 minutes after taken_at: the script
+    #                    wrote failure_reason itself
     #                                          done_blocked
-    #                 75 a job is pending, queued or absent  waits
+    #                 75 a job is pending, queued or absent, or GitHub
+    #                    refused a call for quota: waits
     #                 2  the key can't be read or a write failed  holds
     #   hosted_ready  verification-route.sh --ready. 0 the record is settled,
     #                 the pull request is no longer a draft, and every body
     #                 line carries its run links; 1 otherwise; 2 can't read.
     #
     # The wait is measured from taken_at, not charged to verification's
-    # 7,200 s run budget. The poll covers it: 60 s between reads, 480 s
-    # inside one tick, and a deadline past the script's own 120 minutes, so
-    # the script's exit 3 decides the timeout. On read 0 the agent runs
+    # 7,200 s run budget. The poll covers it: 300 s between reads, 480 s
+    # inside one tick, and a deadline past the script's 120 minutes for a
+    # pending job, so its exit 3 decides that timeout. Refusals met once the
+    # jobs have settled can outlast the deadline: the directive says to keep
+    # ticking, and the script's exit 3 ends them. koto also runs the gate once on
+    # every tick, so the script answers from the read it saved while that is
+    # under 240 s old, and makes no call before the time GitHub named in a
+    # refusal (its header, "The wait between reads"). On read 0 the agent runs
     # verification-route.sh --mark-ready, which re-reads the pull request's
     # head and runs `gh pr ready` only when it is still the record's and the
     # record is settled; with ready at 1 the state holds. There is no way past
@@ -4518,7 +4527,7 @@ states:
         command: 'test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/verification-route.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/work-on/scripts/verification-route.sh" --read --session "{{SESSION_NAME}}"'
         timeout: 180
         poll:
-          interval_secs: 60
+          interval_secs: 300
           timeout_secs: 7800
           hold_secs: 480
       hosted_ready:
@@ -4531,8 +4540,9 @@ states:
         values: [blocked]
         description: >-
           Absent on every settled path: koto routes on the read. Submit
-          `blocked` only when the read can't settle: the wait passed its
-          deadline (exit 75), the key can't be read or written (2), or koto
+          `blocked` only when the read can't settle: a job was still pending
+          when the wait passed its deadline (exit 75, but never a 75 whose
+          message says GitHub refused the call), the key can't be read or written (2), or koto
           could not run the read (-1).
       detail:
         type: string
@@ -6887,17 +6897,23 @@ API, for this pull request's own runs only:
   the pull request is no longer a draft and every line carries its run links,
   and the run returns to `ci_monitor`, which waits for the checks that run only
   on a ready pull request (the macOS legs, for example) before it goes on.
-- **exit 75**: a job is pending, queued or not started yet. The gate re-reads every
-  minute for up to eight minutes of one tick; tick again with nothing submitted.
+- **exit 75**: a job is pending, queued or not started yet, or GitHub refused a call
+  because the account's quota is used up. The gate re-reads every five minutes for
+  up to eight minutes of one tick; tick again with nothing submitted. Ticking
+  sooner reads nothing new: the script answers from its last read, or waits for the
+  time GitHub's refusal named, and its message says how old that read is. A refused
+  call is neither a failed check nor a passed one. Don't read the pull request's
+  checks beside this gate.
   The wait is measured from when the route was taken and isn't charged to the
   verification run budget.
-- **exit 3**: a job was still pending 120 minutes after the route was taken. The
-  run ends at `done_blocked`; `failure_reason` names the pending jobs and the
-  commit.
+- **exit 3**: a job was still pending, or GitHub was still refusing calls, 120
+  minutes after the route was taken (once every job has settled, 120 minutes
+  after the first refusal). The run ends at `done_blocked`;
+  `failure_reason` names the pending jobs or the refusal, and the commit.
 - **exit 1**: the read refused: a job concluded anything but success (cancelled,
   failure, skipped, timed out, neutral, action required, stale), the response was
-  unreadable, the job name matched zero or two jobs, the pull request's head is no
-  longer the record's (a commit after the route voids it), or the record is
+  unreadable for a reason other than quota, the job name matched zero or two jobs,
+  the pull request's head is no longer the record's (a commit after the route voids it), or the record is
   invalid. stderr names each refusing job and the commit. The run returns to
   `verification_ready`, and on your go to `verification`: at the same head the
   reused result holds at 5 again, and at a new head the run verifies afresh.
@@ -6911,7 +6927,9 @@ pending the run can't reach `ci_pass_counting` or `done`.
 
 If the wait passes its deadline, the record can't be read, or koto could not run
 the read (exit -1) and the cause can't be fixed, submit `hosted_status: blocked`
-with the reason in `detail`. The run stops at `done_blocked`.
+with the reason in `detail`. The run stops at `done_blocked`. A 75 whose message
+says GitHub refused the call is never a reason for `blocked`, even past koto's
+deadline: keep ticking, five minutes apart, until the read settles or exits 3.
 
 Evidence schema (only when the read can't settle):
 - `hosted_status`: `blocked`

@@ -478,8 +478,17 @@ our_processes() {
 }
 stop_suites() {
     local first p alive n=0
-    first=$(our_processes)
-    [ -n "$first" ] || return 0
+    # The list always holds the ps that made it, so an empty one is a failed
+    # read, never "nothing is running": read it again, three times at most.
+    while first=$(our_processes); [ -z "$first" ]; do
+        n=$((n + 1))
+        if [ "$n" -ge 3 ]; then
+            echo "check-skill: cannot list the processes to stop; suites may still be running" >&2
+            return 0
+        fi
+        sleep 0.1
+    done
+    n=0
     # shellcheck disable=SC2086 # a list of pids
     kill -TERM $first 2>/dev/null
     while [ "$n" -lt 20 ]; do
@@ -690,7 +699,18 @@ summary_tick() {
 # gate's TERM goes to the whole process group, so the runner has it by now:
 # give it a moment and read again before stop_suites sends another. All of it
 # fits in the second before that gate's KILL.
+#
+# It runs once, in the main shell. bash 3.2 copies a signal that is pending as
+# it forks into the child, and a command substitution keeps this trap, so the
+# child would run all of this too: its TERM makes the suites print a last line,
+# which the main shell then reads as a failure from before the stop. There the
+# trap's own exit is all that's left to do. BASH_SUBSHELL tells the two apart
+# (3.2 has no BASHPID). Further signals are ignored, and so they are by every
+# program started here: a second one to the whole process group would otherwise
+# end the ps or awk that lists what to stop, and the suites would run on.
 on_stop() {
+    [ "$BASH_SUBSHELL" = 0 ] || return 0
+    trap '' TERM INT
     write_summary
     report_stopped
     report_failing
@@ -1566,13 +1586,33 @@ report_ready() {
         NEXT=$((NEXT + 1))
     done
 }
+# count_running: set RUNNING to how many suites are running. It counts in the
+# main shell, through a file, and forks nothing: on bash 3.2 a stop that arrives
+# as a command substitution forks runs in the child too, and its text became
+# the count (shirabe#3149). Each write has its own redirection, since a stop
+# between two in one group would send its report to the file. A file that can't
+# be written, or lacks its last line, is never "none running": then every suite
+# started so far is waited for, so no more than JOBS run and nothing loops
+# forever. -p prints one line a job; without it bash prints the job's command,
+# several lines for the wrapper below.
+RUNNING=0
+count_running() {
+    local pid n=0
+    if jobs -rp > "$RUNS/running" && echo end >> "$RUNS/running"; then
+        while read -r pid; do
+            [ "$pid" != end ] || { RUNNING=$n; return 0; }
+            n=$((n + 1))
+        done < "$RUNS/running"
+    fi
+    echo "check-skill: cannot count the running suites; waiting for those started to end" >&2
+    wait
+    RUNNING=0
+}
 SUITES_AT=$SECONDS
 for i in "${ORDER[@]+"${ORDER[@]}"}"; do
     # Slots are counted from live jobs, not from .rc files: a job whose wrapper
-    # died writes none, and counting files would wait for it forever. -p prints
-    # one line a job; without it bash prints the job's command, several lines
-    # for the wrapper below.
-    while [ "$(jobs -rp | wc -l | tr -d ' ')" -ge "$JOBS" ]; do
+    # died writes none, and counting files would wait for it forever.
+    while count_running; [ "$RUNNING" -ge "$JOBS" ]; do
         report_ready
         summary_tick
         sleep 0.2
@@ -1609,7 +1649,7 @@ done
 # With a summary asked for, the last suites are polled rather than waited on,
 # so the summary records each as it ends; without one, the plain wait as before.
 if [ -n "$SUMMARY" ]; then
-    while [ "$(jobs -rp | wc -l | tr -d ' ')" -gt 0 ]; do
+    while count_running; [ "$RUNNING" -gt 0 ]; do
         report_ready
         summary_tick
         sleep 0.2
