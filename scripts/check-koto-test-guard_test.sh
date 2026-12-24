@@ -30,10 +30,15 @@
 # ktg_on_exit leaves TMPDIR empty, runs its cleanup and keeps its exit status,
 # a second call replaces the first command, a call with two arguments stops
 # the suite, and under set -e a failing command exits as the suite's own trap
-# did; a suite that sets its own EXIT trap leaves the guard's
-# directory behind, which is why the check refuses one; and
-# deliver-open_test.sh, the suite
-# that pushed sessions to a real bucket, stops before its first case when koto
+# did; RUSTUP_HOME and CARGO_HOME, each on its own, name the caller's .rustup
+# and .cargo when unset with the directory there, stay unset with it missing,
+# and keep a value the caller set, an empty one included; with no HOME the
+# suite runs and neither is set; nothing else in a suite's environment names
+# the caller's home; and a stand-in cargo, which looks for its toolchain and
+# crates where rustup and cargo do and fetches nothing, finds the caller's; a
+# suite that sets its own EXIT trap leaves the guard's directory behind, which
+# is why the check refuses one; and deliver-open_test.sh, the suite that
+# pushed sessions to a real bucket, stops before its first case when koto
 # resolves its store anywhere else.
 #
 # Usage: bash scripts/check-koto-test-guard_test.sh
@@ -329,6 +334,65 @@ case "$(cat "$MARK"):$LEFT" in
     own-ran:suite-scratch.*) ok "its own trap ... EXIT: the guard's directory is left in TMPDIR" ;;
     *) bad "its own trap ... EXIT: the guard's directory is left in TMPDIR" "mark=$(cat "$MARK") left=$LEFT" ;;
 esac
+
+echo "== the Rust toolchain =="
+# A suite that prints, as a program it starts sees them, RUSTUP_HOME and
+# CARGO_HOME, and the name of every variable that holds the caller's home.
+SEEN='echo CASES RAN<NL>env | sed -n -E "s/^((RUSTUP|CARGO)_HOME=.*)/child \1/p"<NL>env | sed -n "s|^\([A-Za-z0-9_]*\)=.*/caller-rust.*|names the caller: \1|p"'
+put "$G/scripts/rust_test.sh" "set -uo pipefail<NL>$GUARDED<NL>$SEEN"
+put "$G/scripts/rust-nohome_test.sh" "set -uo pipefail<NL>unset HOME<NL>$GUARDED<NL>$SEEN"
+# rust <label> <want lines> [NAME=VALUE...]: rust_test.sh, its HOME the
+# stand-in $CR, prints exactly CASES RAN and the lines wanted.
+CR="$T/caller-rust"
+rust() {
+    local label=$1 want=$2
+    shift 2
+    run honest "$BIN:$SYS" "$T/tmp" "$G/scripts/rust_test.sh" HOME="$CR" "$@"
+    [ "$RC:$OUT" = "0:CASES RAN$want" ] && ok "$label" || bad "$label" "rc=$RC want=[CASES RAN$want] out=[$OUT]"
+}
+for pair in RUSTUP_HOME:.rustup CARGO_HOME:.cargo; do
+    v=${pair%%:*} d=${pair#*:}
+    rm -rf "$CR"
+    mkdir "$CR"
+    rust "$v unset, no $d in the caller's home: left unset" ""
+    mkdir "$CR/$d"
+    rust "$v unset, $d in the caller's home: a suite sees the caller's $d, and nothing else there" \
+        "${NL}child $v=$CR/$d${NL}names the caller: $v"
+    rust "$v set by the caller: kept, with $d there" "${NL}child $v=$T/elsewhere" "$v=$T/elsewhere"
+    # rustup and cargo read an empty value as unset and look under HOME, the
+    # guard's, so an empty value keeps the caller's directory out of a suite.
+    rust "$v set empty by the caller: kept empty, with $d there" "${NL}child $v=" "$v="
+done
+mkdir "$CR/.rustup"
+run honest "$BIN:$SYS" "$T/tmp" "$G/scripts/rust-nohome_test.sh" HOME="$CR"
+[ "$RC:$OUT" = "0:CASES RAN" ] && ok "no HOME, under set -u: the suite runs, with neither set" \
+    || bad "no HOME, under set -u: the suite runs, with neither set" "rc=$RC out=[$OUT]"
+
+# A stand-in for rustup's cargo: it looks for the toolchain and the crates
+# where rustup and cargo do, an empty variable read as unset, and prints what
+# they print when they have to download. It downloads nothing.
+RB="$T/rust-bin"
+mkdir "$RB"
+cat > "$RB/cargo" <<'EOF'
+#!/bin/sh
+[ -d "${RUSTUP_HOME:-$HOME/.rustup}/toolchains/pinned" ] || echo "info: syncing channel updates for pinned"
+[ -d "${CARGO_HOME:-$HOME/.cargo}/registry" ] || echo "Downloading crates ..."
+echo "cargo $1: done"
+EOF
+chmod +x "$RB/cargo"
+put "$G/scripts/build_test.sh" "set -uo pipefail<NL>$GUARDED<NL>echo CASES RAN<NL>cargo build"
+mkdir -p "$CR/.rustup/toolchains/pinned" "$CR/.cargo/registry"
+# build <label> <want lines> [NAME=VALUE...]: what build_test.sh's cargo says,
+# with the toolchain and the crates in the caller's home.
+build() {
+    local label=$1 want=$2
+    shift 2
+    run honest "$RB:$BIN:$SYS" "$T/tmp" "$G/scripts/build_test.sh" HOME="$CR" "$@"
+    [ "$RC:$OUT" = "0:CASES RAN$want${NL}cargo build: done" ] && ok "$label" || bad "$label" "rc=$RC out=[$OUT]"
+}
+build "a suite that builds, toolchain and crates installed: nothing to download" ""
+build "RUSTUP_HOME set empty: the installed toolchain stays hidden" "${NL}info: syncing channel updates for pinned" RUSTUP_HOME=
+build "CARGO_HOME set empty: the installed crates stay hidden" "${NL}Downloading crates ..." CARGO_HOME=
 
 echo "== a push from a suite =="
 # The suite's own git, over a local bare repository and a remote on a host.
