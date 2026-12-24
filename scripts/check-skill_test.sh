@@ -2394,49 +2394,64 @@ bad_count "$PLACED" "is empty"
 # Stopped after the suites, while the script cases run: a case that had failed
 # is in the log and the summary, and either way the summary says which check
 # was cut off and which never started.
-# The two cases run at once, so the stop waits for the failure when one is
-# expected.
-stopping_cases() { # stopping_cases <script of the first case> <of the second> [fails]
+# stopping_cases <script of the first case> <of the second> <pattern> [<file>]:
+# the two cases run at once, one of them hang.sh. The stop is sent once hang.sh
+# is running and <file>, the check's own output by default, has a line that
+# matches <pattern>. When that hasn't happened after 30 seconds, it fails the
+# case by saying so, ends the check and returns 1, so no stop is judged.
+stopping_cases() {
+    local n=0 seen=0 file="${4:-$WORK/summary.out}"
     case_repo
     rm -f "$SUMF"
     set_case demo 2 run "scripts/cases/$1"
     set_case caller 7 run "scripts/cases/$2"
     SUM_JOBS=2 SUM_CHANGED=skills/demo/scripts/plain_test.sh start_summarized
-    local n=0
-    while [ "$n" -lt 150 ]; do
-        if [ -s "$ROOT/case.pid" ]; then
-            [ "${3:-}" = fails ] || break
-            ! grep -q '^script case ended: .*: fail, ' "$WORK/summary.out" || break
+    while [ "$n" -lt 300 ]; do
+        if [ -s "$ROOT/case.pid" ] && grep -q "$3" "$file" 2>/dev/null; then
+            seen=1
+            break
         fi
         sleep 0.1
         n=$((n + 1))
     done
-    kill -TERM "$CHECKER"
+    kill -TERM "$CHECKER" 2>/dev/null
     wait "$CHECKER" 2>/dev/null
+    if [ "$seen" = 0 ]; then
+        fail "script cases $1 and $2: hang.sh running and a line matching [$3] not both seen in 30 seconds, so the stop wasn't tested"
+        sed 's/^/    /' "$WORK/summary.out"
+        return 1
+    fi
     read_summary "$SUMF"
 }
-stopping_cases broken.sh hang.sh fails
-if [ "$SUM_LISTS" = "passed=eval shape,plain_test.sh failed=script cases self_skipped= running= not_started=mktemp guards,pipe readers" ] \
+# The failed case's own FAIL line, the one with the reason, is only in the
+# check's log, so this runs a copy of the script whose log is a file to wait on.
+STOP_LOG="$WORK/stop.log"
+placed_copy log-in-reach -e "s|^LOG=\"\\\$(mktemp)\"|LOG=\"$STOP_LOG\"|"
+if ! CHECK_SH="$PLACED" stopping_cases broken.sh hang.sh '^FAIL 2 own-check: exited 1$' "$STOP_LOG"; then
+    : # stopping_cases has said why
+elif [ "$SUM_LISTS" = "passed=eval shape,plain_test.sh failed=script cases self_skipped= running= not_started=mktemp guards,pipe readers" ] \
     && grep -q '^FAIL: script cases (still running; had failed before the stop)$' "$WORK/summary.out" \
-    && grep -q '^ .*FAIL: script case: demo 2 own-check: ' "$WORK/summary.out"; then
-    pass "a script case that had failed when the check is stopped is in the summary and the log"
+    && grep -q '^ .*FAIL: script case: demo 2 own-check: exited 1$' "$WORK/summary.out"; then
+    pass "a script case that had failed when the check is stopped is in the summary and the log, with its reason"
 else
-    fail "a script case's failure is lost at a stop: lists [$SUM_LISTS]"
+    fail "a script case's failure or its reason is lost at a stop: lists [$SUM_LISTS]"
     sed 's/^/    /' "$WORK/summary.out"
 fi
 # The failed case's own FAIL line waits here for the case before it, which is
-# still running.
-stopping_cases hang.sh broken.sh fails
-if [ "$SUM_LISTS" = "passed=eval shape,plain_test.sh failed=script cases self_skipped= running= not_started=mktemp guards,pipe readers" ] \
+# still running, so the line that says it ended stands in for it.
+if ! stopping_cases hang.sh broken.sh '^script case ended: caller 7 handoff-demo: fail, '; then
+    : # stopping_cases has said why
+elif [ "$SUM_LISTS" = "passed=eval shape,plain_test.sh failed=script cases self_skipped= running= not_started=mktemp guards,pipe readers" ] \
     && [ "$(grep -c '^ .*FAIL: script case: ' "$WORK/summary.out")" = 1 ] \
-    && grep -q '^ .*FAIL: script case: caller 7 handoff-demo: ' "$WORK/summary.out"; then
+    && grep -q '^ .*FAIL: script case: caller 7 handoff-demo: fail, ' "$WORK/summary.out"; then
     pass "a script case that had failed behind one still running is in the summary and the log at a stop"
 else
     fail "a script case's failure behind a running one is lost at a stop: lists [$SUM_LISTS]"
     sed 's/^/    /' "$WORK/summary.out"
 fi
-stopping_cases ok.sh hang.sh
-if [ "$SUM_LISTS" = "passed=eval shape,plain_test.sh failed= self_skipped= running=script cases not_started=mktemp guards,pipe readers" ] \
+if ! stopping_cases ok.sh hang.sh '^script case ended: demo 2 own-check: pass, '; then
+    : # stopping_cases has said why
+elif [ "$SUM_LISTS" = "passed=eval shape,plain_test.sh failed= self_skipped= running=script cases not_started=mktemp guards,pipe readers" ] \
     && ! grep -q '^ *FAIL' "$WORK/summary.out"; then
     pass "a stop while the script cases run, none failed, says what was cut off and what never started"
 else
