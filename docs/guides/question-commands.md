@@ -1005,6 +1005,13 @@ none of them stops it from being recorded (tsukumogami/shirabe#3214):
   keeps a subagent's conversation in a file of its own, and the session's
   record says nothing of the refusal.
 
+In two cases it asks the owner again though they may have typed nothing:
+
+- a later message came from a kind of sender the command doesn't know, even
+  when the record names it;
+- a later prompt for the same question was stopped before the owner saw it by
+  something other than a permission rule, since it still counts as asked again.
+
 When no record of the harness session can be found, the pick is refused, with
 or without `--call`: nothing says when it was made.
 
