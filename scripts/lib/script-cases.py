@@ -152,7 +152,8 @@ and `passed` the number that passed. pass_rate is null when no script case
 ran. scenario_set is the SHA-256 of the script cases' ids and run commands,
 one "<id><TAB><run>" line per case in file order, joined with newlines.
 uncovered is true for a skill an UNCOVERED line names, and `exempt` is there
-only for an exempt one, whatever the selection; descriptions appear in neither `cases` nor `refused`.
+only for an exempt one, whatever the selection. Descriptions appear in neither
+`cases` nor `refused`.
 
 Standard library only.
 

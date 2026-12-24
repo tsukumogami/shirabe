@@ -128,7 +128,7 @@ fi
 echo ""
 if [ ${#uncovered[@]} -gt 0 ]; then
   echo "All skills have evals; ${#uncovered[@]} have neither a script case nor an accepted exemption."
-  echo "See AGENTS.md (Writing Evals)."
+  echo "See AGENTS.md (Eval Requirement)."
   exit 1
 fi
 echo "All skills have evals, and every one has a script case or an exemption."
