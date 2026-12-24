@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Accepted
+status: Planned
 problem: |
   In a session another program hosts, shirabe and koto can't tell a message a
   person sent from one a program sent, and shirabe can't tell that the program is
@@ -28,7 +28,7 @@ decision_provenance: inline-resolved
 
 ## Status
 
-Accepted
+Planned
 
 Absorbed [BRIEF-hosted-session-answers](docs/briefs/BRIEF-hosted-session-answers.md); carried in Absorbed Brief.
 Absorbed [PRD-hosted-session-answers](docs/prds/PRD-hosted-session-answers.md); carried in Absorbed PRD.
