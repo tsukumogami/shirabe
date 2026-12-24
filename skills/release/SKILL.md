@@ -247,10 +247,10 @@ All must pass before proceeding:
    A run has no conclusion while any of its jobs waits for a runner, so a run's
    status, or the latest completed run on the branch, can read green over a
    failed job. The script reads each run's jobs at their latest attempt instead.
-   - Exit 1: something failed. Each `failed:` line names a job that failed or
-     timed out, a run that failed with no job to name, or a commit status in
-     failure or error. Stop and don't release from this commit, even while other
-     legs are still queued.
+   - Exit 1: something failed. Each `failed:` line names a job that failed,
+     timed out or was stopped at its time limit, a run that failed with no job
+     to name, or a commit status in failure or error. Stop and don't release
+     from this commit, even while other legs are still queued.
    - Exit 3: nothing has failed, but the `pending:` lines name jobs still queued
      or running. Not a failure, since a queued leg may wait hours for a shared
      runner: go on, and name the pending jobs in the Phase 2 summary.
@@ -258,11 +258,16 @@ All must pass before proceeding:
      at all (`no push run at this commit`, common for a squash-merge commit whose
      CI ran on its pull request). Not a failure either. A commit that isn't
      pushed has no push run too, so release only from a pushed HEAD.
-   - Exit 2: the read itself failed. Stop and run it again; never read it as
-     green.
+   - Exit 2: the read itself failed, or the script can't tell why a job was
+     cancelled; stderr names it. Stop and run it again; never read it as green.
+     If it names the same job again, that job has to run again before you
+     release from this commit.
 
-   `cancelled:` lines are listed and not counted. Only an actual failure stops
-   the release, never a queued, running or missing job.
+   GitHub reports a job it stopped at its time limit as cancelled too. The
+   script tells it by the job's annotations and lists it as `failed:`. The
+   `cancelled:` lines are the jobs that were called off, by a newer run or a
+   person for example: listed and not counted. Only an actual failure, or a
+   read that exits 2, stops the release, never a queued, running or missing job.
 3. **No existing tag**: `git tag -l v<version>` returns empty
 4. **No existing draft**: `gh release view v<version>` returns 404
 5. **No release blockers**: Query `gh issue list --label blocks-release --state open`.

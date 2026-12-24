@@ -23,9 +23,10 @@ name: Main job watch
 # Linux only: it adds no macOS leg and holds one Linux runner, polling every
 # three minutes, for as long as the commit's slowest Linux leg in a run that
 # has a macOS leg, plus one quiet read. That's twenty polls an hour, each one
-# call for the runs, one per run not yet green and one for the statuses,
-# against the job token's per-repository limit of 1,000 an hour. At its
-# deadline it stops with a warning rather than failing, since no job failed.
+# call for the runs, one per run not yet green and one for the statuses, plus
+# one call per cancelled job over the whole watch, against the job token's
+# per-repository limit of 1,000 an hour. At its deadline it stops with a
+# warning rather than failing, since no job failed.
 #
 # Chosen over the alternatives #2366 named because it changes no existing
 # workflow: fail-fast on push would break the sliced suites' required
@@ -54,10 +55,12 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-# Listing runs and jobs, and reading the commit's statuses. The checkout needs
-# contents read.
+# Listing runs and jobs, and reading the commit's statuses. checks: read is for
+# a cancelled job's annotations, which tell a job that hit its time limit from
+# one that was called off. The checkout needs contents read.
 permissions:
   actions: read
+  checks: read
   contents: read
   statuses: read
 
