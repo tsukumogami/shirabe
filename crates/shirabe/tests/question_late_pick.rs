@@ -672,3 +672,167 @@ fn the_flag_goes_with_no_typed_or_relayed_answer() {
         assert!(s.log().is_empty(), "{:?}", s.log());
     }
 }
+
+/// A session continued as a copy: the harness gives the earlier entries the
+/// `promptId` of the prompt that opened the copy, so the pick's result and the
+/// message typed after it share one. The shape is the captured record's,
+/// hooks/testdata/question-guard/resume-copy.record.jsonl.
+#[test]
+fn what_was_typed_in_a_copied_session_is_shown() {
+    let s = session(&[]);
+    let mut rows = vec![
+        typed("P2", 2, "m2", "what is pending?"),
+        ask(CALL, QUESTION),
+        picked("P3", CALL),
+        typed("P3", 3, "m3", "wait, use the other one"),
+    ];
+    rows[0]["promptId"] = json!("P3");
+    let text: String = rows.iter().map(|r| format!("{r}\n")).collect();
+    let dir = s.root.join("account/.claude/projects/late-pick");
+    std::fs::write(dir.join(format!("{HID}.jsonl")), text).unwrap();
+    let e = refused(&s, &answer(&s, "1", &[]));
+    assert_eq!(listed(&e), ["m3"]);
+    stored(&s, &answer(&s, "1", &["--unrelated-through", "m3"]));
+}
+
+/// The owner picked Postgres in turn P2; `after` follows, and koto holds
+/// `close` under `key`.
+fn closed(after: &[Value], key: &str, close: &Value) -> Standin {
+    let s = session(&[]);
+    let mut pick = picked("P2", CALL);
+    pick["toolUseResult"] = json!({
+        "questions": [{"question": "Which one?", "options": [{"label": "Postgres"}]}],
+        "answers": {"Which one?": "Postgres"},
+    });
+    let mut rows = vec![typed("P2", 2, "m2", "go"), ask(CALL, QUESTION), pick];
+    rows.extend_from_slice(after);
+    let text: String = rows.iter().map(|r| format!("{r}\n")).collect();
+    let dir = s.root.join("account/.claude/projects/late-pick");
+    std::fs::write(dir.join(format!("{HID}.jsonl")), text).unwrap();
+    let path = s.data.join("history/sid-solo_000000000001");
+    let mut h: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    h["open"] = json!(false);
+    h[key] = close.clone();
+    s.write("history/sid-solo_000000000001", h.to_string());
+    s
+}
+
+/// An answer as koto 0.61.1's `decisions history` prints it, recorded `ms`
+/// after the pick (before it when negative).
+fn owners(text: &str, ms: i64) -> Value {
+    json!({
+        "session": "elsewhere", "id": "000000000007", "outcome": "answered", "text": text,
+        "decider": {"kind": "person", "handle": "owner"}, "run_mode": "attended",
+        "time": stamp(now_ms() - AGO_MS + ms), "settled_by": "person", "reading": "verified",
+    })
+}
+
+/// A close on the owner's quoted words, as `closed_by` holds it.
+fn quoted(kind: &str, ms: i64) -> Value {
+    json!({
+        "kind": kind, "session": "elsewhere", "id": "000000000007",
+        "written_by": "session", "time": stamp(now_ms() - AGO_MS + ms),
+        "words": "use SQLite",
+    })
+}
+
+const MINUTE: i64 = 60_000;
+
+/// The command left the close alone, and printed it.
+#[track_caller]
+fn left_alone(s: &Standin, out: &Output) -> Value {
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let e = json(&out.stdout)["error"].clone();
+    assert_eq!(e["field"], json!("answered"), "{e}");
+    assert_eq!(
+        e["closed_by"]["entry"],
+        json!("elsewhere:000000000007"),
+        "{e}"
+    );
+    assert!(s.writes().is_empty(), "{:?}", s.writes());
+    e
+}
+
+#[test]
+fn a_late_pick_never_replaces_an_answer() {
+    // Whichever is newer, and with the flag or without it.
+    for ms in [MINUTE, -MINUTE] {
+        let s = closed(
+            &[typed("P3", 3, "m3", "thanks")],
+            "answer",
+            &owners("SQLite", ms),
+        );
+        for more in [&[][..], &["--unrelated-through", "m3"]] {
+            let e = left_alone(&s, &answer(&s, "1", more));
+            assert_eq!(e["closed_by"]["text"], json!("SQLite"), "{e}");
+        }
+    }
+}
+
+#[test]
+fn a_late_pick_never_replaces_a_close() {
+    for kind in ["settled-on-intent", "moot"] {
+        for ms in [MINUTE, -MINUTE] {
+            let s = closed(&[notice("P3", 3)], "closed_by", &quoted(kind, ms));
+            let e = left_alone(&s, &answer(&s, "1", &[]));
+            assert_eq!(e["closed_by"]["kind"], json!(kind), "{e}");
+            assert_eq!(e["closed_by"]["text"], json!("use SQLite"), "{e}");
+        }
+    }
+}
+
+#[test]
+fn a_late_pick_that_is_the_answer_already_exits_clean() {
+    let s = closed(
+        &[typed("P3", 3, "m3", "thanks")],
+        "answer",
+        &owners("Postgres", MINUTE),
+    );
+    let out = answer(&s, "1", &[]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let out = json(&out.stdout);
+    assert_eq!(out["already_recorded"], json!(true), "{out}");
+    assert_eq!(out["session"], json!("elsewhere"), "{out}");
+    assert_eq!(out["id"], json!("000000000007"), "{out}");
+    assert_eq!(out["reading"], json!("verified"), "{out}");
+    assert!(s.writes().is_empty(), "{:?}", s.writes());
+}
+
+#[test]
+fn a_pick_from_the_latest_turn_replaces_only_an_older_answer() {
+    for (key, make) in [
+        (
+            "answer",
+            &(|ms| owners("SQLite", ms)) as &dyn Fn(i64) -> Value,
+        ),
+        ("closed_by", &|ms| quoted("settled-on-intent", ms)),
+    ] {
+        let s = closed(&[], key, &make(-MINUTE));
+        stored(&s, &answer(&s, "1", &[]));
+        let s = closed(&[], key, &make(MINUTE));
+        left_alone(&s, &answer(&s, "1", &[]));
+        // No time to compare.
+        let mut undated = make(-MINUTE);
+        undated["time"] = Value::Null;
+        let s = closed(&[], key, &undated);
+        left_alone(&s, &answer(&s, "1", &[]));
+    }
+    // A session's "no longer needed" never keeps the owner's pick out.
+    let s = closed(&[], "closed_by", &quoted("moot", MINUTE));
+    stored(&s, &answer(&s, "1", &[]));
+}
+
+#[test]
+fn an_answer_with_a_secrets_shape_is_not_printed() {
+    let key = format!("AKIA{}", "ABCDEFGHIJKLMNOP");
+    let s = closed(
+        &[notice("P3", 3)],
+        "answer",
+        &owners(&format!("use {key}"), MINUTE),
+    );
+    let out = answer(&s, "1", &[]);
+    let e = left_alone(&s, &out);
+    assert_eq!(e["closed_by"]["text"], Value::Null, "{e}");
+    let said = [out.stdout, out.stderr].concat();
+    assert!(!String::from_utf8_lossy(&said).contains(&key));
+}

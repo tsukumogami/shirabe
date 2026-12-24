@@ -969,6 +969,14 @@ came after it in the session's record decides the rest:
   printed, and the next run prints the rest.
 - **A later prompt put the same question:** refused, answered or not. Only the
   later prompt's answer counts.
+- **The question has an answer already:** nothing is recorded, with or without
+  the flag, whichever came first. When the pick is the same as the owner's
+  answer in effect, the command says so with `already_recorded: true` and
+  exits 0. Otherwise it exits 1 with `field: answered` and prints the entry
+  in `closed_by`: its `entry`, `kind`, `by`, `time` and `text`. A close on the
+  owner's quoted words, or one that says the question is no longer needed,
+  counts the same. If the pick may be what the owner wants now, ask them which
+  one stands.
 - **The record leaves a doubt:** refused, and no flag changes that. It doesn't
   say which turn the pick was made in, or who started a later turn, a line
   after the pick can't be read, a later message can't be shown in full (it
@@ -988,29 +996,46 @@ session the driver koto records for that koto session. koto then refuses an
 answer recorded there from another harness session until that one's next
 committed event, such as a tick that moves the workflow.
 
-So a pick is recorded without the flag only when the command can tell of every
-entry after it that the owner didn't write it. The table at the top of `crates/shirabe/src/question/late.rs`
+So a pick is recorded without the flag only when the command can tell which turn
+it was made in, that the owner wrote none of the entries after it, and that the
+question has no answer yet. In a session the harness continued as a copy, any
+prompt after the pick ends the pick's turn, since a copy gives its earlier
+entries the id of a later turn. The table at the top of `crates/shirabe/src/question/late.rs`
 says what each kind of entry does.
 
 What the owner typed in the same prompt as the pick, for another of its
 questions or as a note, isn't listed: they sent it with the pick, not after it.
 
-The command can't see three things the owner may have typed after the pick, so
+The command can't see four things the owner may have typed after the pick, so
 none of them stops it from being recorded (tsukumogami/shirabe#3214):
 
 - a message typed while the pick's own turn is still the latest;
 - a message they queued that the harness hasn't delivered yet, since until then
   the record doesn't say who sent it;
+- what they typed into a form an MCP server showed them, where the harness
+  records it as part of an ordinary tool result;
 - what they typed when turning down a tool call a subagent made. The harness
   keeps a subagent's conversation in a file of its own, and the session's
   record says nothing of the refusal.
 
-In two cases it asks the owner again though they may have typed nothing:
+In these cases it asks the owner again though they may have typed nothing, or
+nothing about the question:
 
 - a later message came from a kind of sender the command doesn't know, even
   when the record names it;
 - a later prompt for the same question was stopped before the owner saw it by
-  something other than a permission rule, since it still counts as asked again.
+  something other than a permission rule, since it still counts as asked again;
+- they approved a plan too long for one refusal to print. Unlike another
+  tool's result, a plan is never left out, since they may have edited it.
+
+An answer given on another machine, and not yet in this machine's koto store,
+can't be seen, so it doesn't hold a pick back. Neither does one recorded
+elsewhere in the moment between the command's read and its write.
+
+A pick made in the latest turn still replaces the owner's earlier answer. When
+it can't be shown to be newer, because an answer or a close on the owner's
+quoted words came after it from another session, it is refused the same way,
+with `field: answered`.
 
 When no record of the harness session can be found, the pick is refused, with
 or without `--call`: nothing says when it was made.

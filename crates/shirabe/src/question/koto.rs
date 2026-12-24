@@ -1097,6 +1097,13 @@ impl History {
     pub fn answer(&self) -> Option<&Value> {
         self.raw.get("answer").filter(|a| !a.is_null())
     }
+    /// The entry in effect that closed the question: an answer, or a close
+    /// koto keeps apart from answers (settled on the owner's quoted words, or
+    /// no longer needed).
+    pub fn closing(&self) -> Option<&Value> {
+        self.answer()
+            .or_else(|| self.raw.get("closed_by").filter(|c| !c.is_null()))
+    }
     pub fn entries(&self) -> &[Value] {
         self.raw
             .get("entries")

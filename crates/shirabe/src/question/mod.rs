@@ -4970,6 +4970,14 @@ struct AnswerReady {
     since: Vec<late::Typed>,
 }
 
+/// What `answer`'s reads found.
+enum Ready {
+    Write(Box<AnswerReady>),
+    /// The question has this pick as its answer already: the output that
+    /// says so.
+    Stands(Value),
+}
+
 fn answer_cmd(a: &AnswerArgs) -> Result<Value, Failure> {
     if a.relayed {
         return answer_relayed(a);
@@ -4988,7 +4996,10 @@ fn answer_cmd(a: &AnswerArgs) -> Result<Value, Failure> {
         Err(f) if f.exit == EXIT_KOTO_TIMEOUT => return Err(answer_owed(a, &known, &f)),
         Err(f) => return Err(f),
     };
-    answer_write(a, ready)
+    match ready {
+        Ready::Write(r) => answer_write(a, *r),
+        Ready::Stands(out) => Ok(out),
+    }
 }
 
 /// The argv that runs this `answer` again, with the call and position once
@@ -5274,7 +5285,7 @@ fn cross_machine_key(
     }
 }
 
-fn answer_reads(a: &AnswerArgs, known: &mut AnswerKnown) -> Result<AnswerReady, Failure> {
+fn answer_reads(a: &AnswerArgs, known: &mut AnswerKnown) -> Result<Ready, Failure> {
     // A typed reply has no prompt behind it, so nothing but the record shows
     // the owner gave it: the latest turn must be one the owner typed, the
     // test an adoption passes, before anything else is read. A dispatch
@@ -5400,7 +5411,7 @@ fn answer_reads(a: &AnswerArgs, known: &mut AnswerKnown) -> Result<AnswerReady, 
         let given = if redirected { None } else { a.in_.as_deref() };
         let resolved = session::for_write(given, Some(&raiser))?;
         known.in_ = Some(resolved.name.clone());
-        return Ok(AnswerReady {
+        return Ok(Ready::Write(Box::new(AnswerReady {
             raiser,
             id,
             sid,
@@ -5410,7 +5421,7 @@ fn answer_reads(a: &AnswerArgs, known: &mut AnswerKnown) -> Result<AnswerReady, 
             redirected,
             typed: Some(t),
             since: Vec::new(),
-        });
+        })));
     }
     let redirected = a.in_.as_deref() == Some(raiser.as_str());
     if redirected && session::harness_id().is_none() {
@@ -5451,6 +5462,9 @@ fn answer_reads(a: &AnswerArgs, known: &mut AnswerKnown) -> Result<AnswerReady, 
         }
     };
     known.call = Some((call.clone(), position));
+    if let Some(out) = against_close(&a.identity, &h, record.as_deref(), &call, position)? {
+        return Ok(Ready::Stands(out));
+    }
     // The pick is recorded as a person's only when `render` would have put
     // the prompt to them in the turn the call sits in (the one rule both
     // read, `session::person_can_answer`). One from an earlier turn may be a
@@ -5514,7 +5528,7 @@ fn answer_reads(a: &AnswerArgs, known: &mut AnswerKnown) -> Result<AnswerReady, 
     let given = if redirected { None } else { a.in_.as_deref() };
     let resolved = session::for_write(given, Some(&raiser))?;
     known.in_ = Some(resolved.name.clone());
-    Ok(AnswerReady {
+    Ok(Ready::Write(Box::new(AnswerReady {
         raiser,
         id,
         sid,
@@ -5524,7 +5538,86 @@ fn answer_reads(a: &AnswerArgs, known: &mut AnswerKnown) -> Result<AnswerReady, 
         redirected,
         typed: None,
         since,
-    })
+    })))
+}
+
+/// What becomes of a pick when the question is closed already: `None` when
+/// it is recorded as any other, the output when the pick is the answer
+/// already in effect, and a refusal that prints the close otherwise. koto
+/// would let the pick replace an answer whatever the two times are.
+///
+/// A pick from an earlier turn replaces no close at all. One from the latest
+/// turn is the owner's newest word only when it was made after their other
+/// one, which may have come from another session: it is held back when that
+/// can't be shown. koto itself refuses the same pick recorded twice.
+///
+/// The question is read before the write, so an answer recorded elsewhere
+/// between the two isn't seen.
+fn against_close(
+    identity: &str,
+    h: &History,
+    record: Option<&std::path::Path>,
+    call: &str,
+    position: usize,
+) -> Result<Option<Value>, Failure> {
+    let Some(close) = h.closing() else {
+        return Ok(None);
+    };
+    let field = |k: &str| close.get(k).and_then(Value::as_str);
+    let answered = close.pointer("/decider/kind").and_then(Value::as_str) == Some("person");
+    let reply = record.and_then(|p| answer::reply_text(p, call, position));
+    let same = answered && reply.is_some() && reply.as_deref() == field("text");
+    let pick = record.and_then(|p| late::read(p, call, position));
+    if let Some(p) = pick.filter(|p| !p.ended) {
+        let owners = answered || field("kind") == Some("settled-on-intent");
+        let closed_at = field("time").and_then(crate::question_guard::parse_timestamp);
+        let newer = p.at.zip(closed_at).is_some_and(|(p, c)| p > c);
+        if same || newer || !owners {
+            return Ok(None);
+        }
+    }
+    let (session, id) = (
+        field("session").unwrap_or_default(),
+        field("id").unwrap_or_default(),
+    );
+    if same {
+        return Ok(Some(json!({
+            "v": 1,
+            "identity": identity,
+            "session": session,
+            "id": id,
+            "reading": reading_of(close),
+            "text": close["text"],
+            "already_recorded": true,
+        })));
+    }
+    let text = ["text", "words", "reason"].iter().find_map(|k| field(k));
+    let hidden = text.is_some_and(content::holds_secret);
+    let what = if answered {
+        "already has an answer from the owner"
+    } else {
+        "is already closed"
+    };
+    let unprinted = if hidden {
+        " Its text has the shape of a secret, so it isn't printed."
+    } else {
+        ""
+    };
+    Err(Failure::refused(
+        "answered",
+        format!("{identity} {what}, printed in closed_by, and this pick can't be shown to be the same or the owner's newer word, so nothing was recorded. No flag changes that: a pick kept back this way never replaces what is there.{unprinted} Read the entry with `koto decisions show {session} {id}`. If the pick may be what the owner wants now, ask them which one stands"),
+    )
+    .with("identity", json!(identity))
+    .with(
+        "closed_by",
+        json!({
+            "entry": format!("{session}:{id}"),
+            "kind": field("kind").unwrap_or("answer"),
+            "by": close.pointer("/decider/kind").or_else(|| close.get("written_by")),
+            "time": close["time"],
+            "text": text.filter(|_| !hidden).map(untrusted::text),
+        }),
+    ))
 }
 
 /// Each kept answer's listing entry, with the root that closes it and the

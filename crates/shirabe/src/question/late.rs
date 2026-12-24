@@ -20,9 +20,9 @@
 //! | A compaction's summary | passes; the words the owner gave to focus it are shown |
 //! | A tool call turned down with words | shown |
 //! | One that says it holds a person's words, and not which | doubt: `Origin` |
-//! | This command's own refusal, on a call the owner approved when asked, both its streams whole and nothing added | passes |
+//! | This command's own refusal, on a call the owner approved when asked: its standard output whole, its standard error whole or absent, and nothing added | passes |
 //! | A tool call the owner approved when asked, with its result: the record doesn't say whether they added words. A result that isn't all text, is too long or has the shape of a secret is left out, and the entry says so | shown |
-//! | A call a standing approval let through (`user_permanent`), which nobody was asked about | passes |
+//! | A call under a standing approval (`user_permanent`), the first one, where the owner gave it, included | passes |
 //! | An edit the owner changed before accepting it, or a plan they approved or that carries their feedback | shown |
 //! | Text beside a tool's result | shown |
 //! | The answers to another prompt: options picked | passes |
@@ -561,8 +561,11 @@ struct Since {
     /// The later calls that put the same question.
     asked_again: Vec<String>,
     unplaced: bool,
-    /// An entry that names no turn and may have started one.
-    adrift: bool,
+    /// An entry that may have started a turn, whatever turn it names. A
+    /// session continued as a copy gives its earlier entries the id of the
+    /// prompt that opened the copy, so a pick can share its id with a later
+    /// turn (docs/spikes/SPIKE-question-guard-turn-origin.md).
+    prompted: bool,
 }
 
 /// A tool call that puts a prompt to the owner.
@@ -762,7 +765,7 @@ impl Since {
             self.show(Message::of(e, Some(&json!(plan.join("\n")))));
         }
         let row = row(e);
-        self.adrift |= turn.is_none() && (labelled(e) || matches!(row, Row::Typed | Row::Doubtful));
+        self.prompted |= labelled(e) || matches!(row, Row::Doubtful);
         match row {
             Row::Passes | Row::Result => {}
             Row::Shown | Row::Typed => self.show(Message::of(e, e.pointer("/message/content"))),
@@ -1106,7 +1109,7 @@ pub fn read(path: &Path, call: &str, position: usize) -> Option<Pick> {
         None if unread => return Some(Pick::unplaced(end, None)),
         None => return None,
     };
-    let ended = unread || since.adrift || since.turns.iter().any(|t| t.turn != turn);
+    let ended = unread || since.prompted || since.turns.iter().any(|t| t.turn != turn);
     Some(Pick {
         end,
         at,
@@ -1714,11 +1717,27 @@ mod tests {
         let mut adrift = notice("P2");
         adrift.as_object_mut().unwrap().remove("turnPromptId");
         assert!(ended(&[adrift]));
+        // The id is the pick's own, as in a session continued as a copy.
+        assert!(ended(&[notice("P1")]));
         assert!(ended(&[
             json!({"type": "user", "message": {"content": "x"}})
         ]));
         let r = Record::new(&format!("{}{{\"type\":\"us", lines(&[])));
         assert!(read(&r.0, "c", 1).unwrap().ended);
+    }
+
+    #[test]
+    fn a_copied_session_ends_the_picks_turn_and_shows_what_was_typed() {
+        // A captured record, its ids and texts replaced: the harness gave
+        // the result of the prompt and the message typed after it one
+        // `promptId`.
+        let copy = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../hooks/testdata/question-guard/resume-copy.record.jsonl");
+        let got = read(&copy, "COPY-ID-27", 1).unwrap();
+        assert_eq!(got.turn, "COPY-ID-2");
+        assert!(got.ended);
+        let ids: Vec<String> = got.since.unwrap().into_iter().map(|t| t.id).collect();
+        assert_eq!(ids, ["COPY-ID-35"]);
     }
 
     #[test]

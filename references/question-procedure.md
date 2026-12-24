@@ -521,8 +521,14 @@ refuses again and prints the next ones: read those the same way. If one
 touches the question or leaves any doubt, don't use the flag: put the question
 to them again. A refusal with field `turn` and no `typed_since` takes no flag:
 do what its message says, which is to record a later prompt's answer or to ask
-again. Exit 6 from the write itself is different: whether it landed is unknown,
-so read the question's history before anything else.
+again. A pick from an earlier turn never replaces an answer or a close already
+there. When it is the same as the owner's answer in effect, `answer` exits 0
+with `already_recorded: true`. Otherwise it exits 1 with field `answered` and
+prints the entry in `closed_by`: read it, and if the pick may be what the owner
+wants now, ask them which one stands. A pick from the latest turn is refused
+the same way only when it can't be shown to be newer than what the owner
+answered elsewhere. Exit 6 from the write itself is different: whether it
+landed is unknown, so read the question's history before anything else.
 
 A reply the owner types in this session, in a later turn, is their answer to
 a question waiting on them only when it replies to a message in which you
