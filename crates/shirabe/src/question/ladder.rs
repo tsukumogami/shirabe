@@ -755,7 +755,7 @@ fn read_moved(due: &[Entry], shown: &[Result<Value, Refused>]) -> Vec<Moved> {
 /// another settle, even when what failed may pass: koto stops listing the
 /// entries of a run that was removed, so a second one could go past a ground.
 /// Only a read that ran out of time leaves it out, since it has its own retry.
-const UNREAD_NEXT: &str = "The question stays open. The session it waits on passes it up (shirabe question pass-up), not on outside-scope, which reserves nothing. When it waits on an anchor, the run that took the anchor over or that it drives does so, with --in <anchor>. Any other session leaves it there";
+const UNREAD_NEXT: &str = "The question stays open. The session it waits on, or one that continues it, passes it up (shirabe question pass-up), not on outside-scope, which reserves nothing. When it waits on an anchor, the run that took the anchor over or that it drives does so, with --in <anchor>. Any other session leaves it there";
 
 /// A ground that reserves `h`'s question for the owner: the `ground: <g>`
 /// part of the reason of an attempt tied to the question or of a pass-up of
