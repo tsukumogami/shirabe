@@ -91,9 +91,10 @@
 #     macOS runners all that time. A job can run on macOS when its `runs-on`
 #     names a macOS runner, or takes its value from a matrix or a workflow
 #     input that does: an input's default, its options, or what a workflow
-#     here passes for it. A `runs-on` read from a job output, a variable or
-#     another value this file doesn't show counts too, since nothing here says
-#     it isn't macOS. A job that calls a workflow has no runner and takes no
+#     here passes for it, also through an input of its own. A `runs-on` read
+#     from a job output, a variable or another value this file doesn't show
+#     counts too, and so does a runner group with no labels, since nothing here
+#     says it isn't macOS. A job that calls a workflow has no runner and takes no
 #     limit; the called workflow's jobs are held to the rule. GitHub ends a
 #     job at its limit as `cancelled`, not as failed.
 #
@@ -566,7 +567,9 @@ def check_unique_names(workflows):
 # GitHub's own limit for a job that sets none, in minutes.
 DEFAULT_LIMIT = 360
 # Where an expression can take a value this check can't read in the file.
-UNREAD_VALUE = re.compile(r"\b(?:needs|vars|env|secrets|steps|client_payload)\.|\binputs\[")
+UNREAD_VALUE = re.compile(r"\b(?:needs|vars|env|secrets|steps|client_payload)\s*[.\[]|\binputs\s*\[")
+# An input an expression reads by name.
+INPUT_NAME = re.compile(r"\binputs\.([\w-]+)")
 
 
 def runner_text(job):
@@ -579,9 +582,14 @@ def runner_text(job):
     return runs_on
 
 
-def input_text(workflows, name, wf, wanted):
+def input_text(workflows, name, wf, wanted, seen):
     """Every value a workflow input is given here, as text: its default, its
-    options, and what the jobs that call the workflow pass for it."""
+    options, and what the jobs that call the workflow pass for it. A caller
+    that passes on an input of its own is followed; `seen` holds the inputs
+    already read, so two workflows that call each other end."""
+    if (name, wanted) in seen:
+        return ""
+    seen.add((name, wanted))
     found = []
     on = wf.get("on")
     for trigger in ("workflow_call", "workflow_dispatch"):
@@ -589,14 +597,16 @@ def input_text(workflows, name, wf, wanted):
         declared = ((config or {}).get("inputs") or {}).get(wanted) or {}
         found += [declared.get("default"), declared.get("options")]
     text = json.dumps(found)
-    for _name, _raw, caller in workflows:
+    for caller_name, _raw, caller in workflows:
         for job in caller["jobs"].values():
             if isinstance(job, dict) and job.get("uses") == LOCAL_CALL + name:
                 passed = json.dumps((job.get("with") or {}).get(wanted))
                 strategy = job.get("strategy")
-                if "matrix." in passed and isinstance(strategy, dict):
+                if re.search(r"\bmatrix\b", passed) and isinstance(strategy, dict):
                     passed += json.dumps(strategy.get("matrix"))
                 text += passed
+                for own in INPUT_NAME.findall(passed):
+                    text += input_text(workflows, caller_name, caller, own, seen)
     return text
 
 
@@ -605,12 +615,14 @@ def macos_reason(workflows, name, wf, job):
     text = runner_text(job)
     if "macos" in text.lower():
         return "can run on macOS"
-    for wanted in re.findall(r"\binputs\.([\w-]+)", text):
-        given = input_text(workflows, name, wf, wanted)
+    for wanted in INPUT_NAME.findall(text):
+        given = input_text(workflows, name, wf, wanted, set())
         if "macos" in given.lower():
             return f"can run on macOS through the input {wanted}"
         text += given
-    if UNREAD_VALUE.search(text):
+    runs_on = job.get("runs-on")
+    group_only = isinstance(runs_on, dict) and not runs_on.get("labels")
+    if group_only or UNREAD_VALUE.search(text):
         return "takes its runner from a value this check can't read, so it may run on macOS,"
     return None
 

@@ -461,6 +461,9 @@ limit_case fails "a macOS runner in a matrix written as fromJSON" '${{ matrix.os
 limit_case fails "a runner taken from another job's output" '${{ needs.plan.outputs.os }}'
 limit_case fails "a matrix taken from another job's output" '${{ matrix.os }}' "" 'os: ${{ fromJSON(needs.plan.outputs.os) }}'
 limit_case fails "a runner taken from a repository variable" '${{ vars.RUNNER }}'
+limit_case fails "a runner taken from a variable in brackets" "\${{ vars['RUNNER'] }}"
+limit_case fails "a runner group with no labels" '{group: big}'
+limit_case passes "a runner group with a Linux label" '{group: big, labels: ubuntu-latest}'
 limit_case fails "GitHub's own default written out" macos-latest 360
 limit_case fails "a limit of 0" macos-latest 0
 limit_case fails "a limit given as an expression" macos-latest '${{ fromJSON(vars.LIMIT) }}'
@@ -493,6 +496,47 @@ if [ "$LINUX_RC" -eq 0 ] && [ "$DEFAULT_RC" -eq 1 ] && [ "$RC" -eq 1 ] && has "$
     pass "time limit: a runner input fails when its default or a caller here names macOS, and passes when neither does"
 else
     fail "runner input: linux (rc=$LINUX_RC) $LINUX_OUT; default (rc=$DEFAULT_RC) $DEFAULT_OUT; caller (rc=$RC) $OUT"
+fi
+
+# input_case <what> <dir>: a runner input that can be macOS, one finding.
+input_case() {
+    guard "$2"
+    if [ "$RC" -eq 1 ] && has "$WANT" && [ "$(count ': macos-time-limit: ')" -eq 1 ]; then
+        pass "time limit: a runner input fails when $1"
+    else
+        fail "time limit: a runner input should fail when $1 (rc=$RC): $OUT"
+    fi
+}
+input_runner "$T/input-options" ubuntu-latest
+sed 's/^  workflow_call:/  workflow_dispatch:/; s/^        type: string/        type: choice\n        options: [ubuntu-latest, macos-latest]/' \
+    "$T/input-options/reusable.yml" >"$T/options.yml" && mv "$T/options.yml" "$T/input-options/reusable.yml"
+input_case "one of its options is macOS" "$T/input-options"
+input_runner "$T/input-matrix" ubuntu-latest '${{ matrix.os }}'
+{
+    printf 'name: Caller\non: workflow_dispatch\njobs:\n  call:\n    strategy:\n      matrix:\n'
+    printf '        os: [ubuntu-latest, macos-latest]\n    uses: ./.github/workflows/reusable.yml\n'
+    printf '    with:\n      runs-on: ${{ matrix.os }}\n'
+} >"$T/input-matrix/caller.yml"
+input_case "a caller here passes macOS from its matrix" "$T/input-matrix"
+# The caller passes on an input of its own, whose default is the second
+# argument; it also calls itself, which has to end.
+forwarded() {
+    input_runner "$1" ubuntu-latest
+    {
+        printf 'name: Forward\non:\n  workflow_call:\n    inputs:\n      os:\n'
+        printf '        type: string\n        default: %s\njobs:\n' "$2"
+        printf '  call:\n    uses: ./.github/workflows/reusable.yml\n    with:\n      runs-on: ${{ inputs.os }}\n'
+        printf '  again:\n    uses: ./.github/workflows/forward.yml\n    with:\n      os: ${{ inputs.os }}\n'
+    } >"$1/forward.yml"
+}
+forwarded "$T/input-forward" macos-latest
+input_case "a caller here passes on an input that can be macOS" "$T/input-forward"
+forwarded "$T/input-forward-linux" ubuntu-24.04
+guard "$T/input-forward-linux"
+if [ "$RC" -eq 0 ]; then
+    pass "time limit: a runner input passed on from an input that is Linux passes"
+else
+    fail "time limit: a Linux runner input passed on should pass (rc=$RC): $OUT"
 fi
 
 # Malformed input is exit 2 with one line naming the file, never a traceback.
