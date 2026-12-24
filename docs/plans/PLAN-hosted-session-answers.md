@@ -32,7 +32,9 @@ issue in its own repository once the design has been read. None is filed yet.
 One thing comes before step 1: seeing whether a session bunki hosts keeps the `origin`
 and the `uuid` sent on a message, and which labels it gets. The result picks a row of
 the design's table "What each result changes". If `origin` is lost, steps 1 to 3 build
-the fallback record instead of the field, in the same order.
+the fallback record instead of the field, in the same order. If it is kept with
+`turnOrigin: sdk`, steps 1 and 2 accept that pair as well. If `origin` and `uuid` are
+both lost, only the answers on a card are built.
 
 ## Decomposition Strategy
 
@@ -65,19 +67,24 @@ message naming the question.
   is older than 15 minutes, or replies to a message that doesn't name the question.
 - [ ] A card result is refused with `prompt_unanswered` when it has a non-null
   `unanswered`, an `afkTimeoutMs`, a `[No preference]` the question didn't offer, or
-  no answer for this question. The other answered questions on that card are recorded.
+  no answer for this question. When only one question on a card is marked or left out,
+  the others are recorded.
 - [ ] A denied card is refused with `prompt_unverified`, as before, and the existing
   tests for typed replies and picks in a terminal pass unchanged.
+- [ ] The command guide says what a hosted reply needs and what `prompt_unanswered`
+  means.
 
-**Check**: In a temporary koto home on the local backend, raise a question, write a
-session record holding a message that names it and the stated reply, and run
-`koto decisions answer` with `--typed` and `CLAUDE_CODE_SESSION_ATTENDED=0`. It exits 0
+**Check**: Use a debug build, a temporary koto home on the local backend, and
+`KOTO_TEST_ACCOUNT_HOME` set to a temporary directory, so no real session record is
+touched. Raise a question, write a session record there holding a message that names it
+and the stated reply, and run `koto decisions answer --typed` as a person's answer,
+with that session's id and `CLAUDE_CODE_SESSION_ATTENDED=0`. It exits 0
 and reading the question back shows the reply as the person's. Remove `origin` from the
 record and run it on a second question: it exits non-zero and that question stays open.
 
 **Dependencies**: None
 
-**Files**: `src/decisions/typed.rs`, `src/decisions/prompt.rs`, `src/cli/decisions.rs`
+**Files**: `src/decisions/typed.rs`, `src/decisions/prompt.rs`, `src/cli/decisions.rs`, `docs/guides/cli-usage.md`
 
 ### Step 2: an agent in a hosted session can ask, and shirabe records the person's pick or reply
 
@@ -91,22 +98,30 @@ is kept from a card that ended without an answer.
   in the first turn, in a later one, and in a turn a background notice started. It
   denies a subagent's.
 - [ ] With the variable empty, malformed or naming another session, the guard gives
-  the verdict it gives today in each of those turns.
+  the verdict it gives today in each of those turns. A stated later message allows
+  asking without the variable, as a typed one does.
 - [ ] `shirabe question answer` records a pick and a typed text from a card in such a
   session, and a stated typed reply with or without the variable.
 - [ ] Every message row of step 1's tests gets the same verdict from shirabe as from
   koto.
-- [ ] After a denied card, a marked one, one with this question left out, or one a
-  program answered, `question answer` keeps nothing, says the question is still open,
-  and a typed reply that follows is recorded.
-- [ ] An answer an older version kept from such a card no longer blocks its question
-  and can't be relayed.
+- [ ] After a denied card, a marked one, one with this question left out, one a
+  program answered, or one with no result in the record, `question answer` keeps
+  nothing, says the question is still open, and a typed reply that follows is recorded.
+- [ ] A result with text and no `permissionDecision` is still kept where the guard
+  would allow the question today, and isn't where only the variable allows it.
+- [ ] An answer an older version kept from such a card, or whose record can't be read,
+  no longer blocks its question and can't be relayed.
+- [ ] `question adopt` accepts a stated later message in a session that reads as
+  unattended, and refuses the same message without the statement.
+- [ ] Existing tests for sessions no program hosts pass unchanged, apart from cards
+  that ended without an answer.
 - [ ] A stated message that niwa's ledger would claim after a resume still counts as
   the person's.
 - [ ] The guide for hosts and the question procedure tell a reader what to send, when
   to leave the statement off, and what each refusal means.
 
-**Check**: In a temporary koto home on the local backend, set `SHIRABE_QUESTION_HOST`
+**Check**: With debug builds of both tools, a temporary koto home on the local backend,
+and `KOTO_TEST_ACCOUNT_HOME` and `XDG_STATE_HOME` set to temporary directories, set `SHIRABE_QUESTION_HOST`
 and `CLAUDE_CODE_SESSION_ID` to one id and `CLAUDE_CODE_SESSION_ATTENDED` to `0`. Run
 `shirabe question render` on a raised question and see the prompt printed. Add an
 answered card to the session record, run `shirabe question answer`, and see the pick
@@ -115,7 +130,7 @@ still open and `shirabe question pending` still lists it.
 
 **Dependencies**: Step 1
 
-**Files**: `crates/shirabe/src/question_guard.rs`, `crates/shirabe/src/question/session.rs`, `crates/shirabe/src/question/mod.rs`, `crates/shirabe/src/question/kept.rs`, `references/question-procedure.md`, `skills/work-on/SKILL.md`
+**Files**: `crates/shirabe/src/question_guard.rs`, `crates/shirabe/src/question/session.rs`, `crates/shirabe/src/question/mod.rs`, `crates/shirabe/src/question/kept.rs`, `crates/shirabe/src/question/answer.rs`, `references/question-procedure.md`, `skills/work-on/SKILL.md`, `skills/pending/SKILL.md`, `README.md`, `docs/guides/`
 
 ### Step 3: a reply typed in bunki's window counts as the person's
 
