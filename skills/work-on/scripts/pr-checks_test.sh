@@ -738,7 +738,8 @@ never() {
     job_ "$1" "$2" "$3" completed cancelled
     jq -c --argjson id "$2" 'if .id == $id then .steps = [] else . end' "$FIX/jobs-$1.list" > "$FIX/jobs.new" && mv "$FIX/jobs.new" "$FIX/jobs-$1.list"
 }
-# attempt <run> <n> <job id>...: the run is on attempt n, which these jobs are of.
+# attempt <run> <n> <job id>...: the run is on attempt n, and these jobs are of
+# attempt 2, so n = 3 is a listing that hasn't reached the run's attempt.
 attempt() {
     local run=$1 n=$2 id; shift 2
     jq -c --argjson run "$run" --argjson n "$n" 'if .id == $run then .run_attempt = $n else . end' "$FIX/runs.list" > "$FIX/runs.new" && mv "$FIX/runs.new" "$FIX/runs.list"
@@ -784,6 +785,13 @@ never 100 1001 gate; job_ 100 1011 "gate (ubuntu-latest)" completed success
 attempt 100 3 1011
 pc 7 --json name,bucket
 expect_list "shirabe#3103: refused: a listing short of the run's attempt settles nothing" 'any(.[]; .name == "gate" and .bucket == "cancel")'
+
+fixture; refuse
+run_ 100 CI completed success
+never 100 1001 gate; job_ 100 1011 "gate (ubuntu-latest)" completed skipped
+attempt 100 2 1011
+pc 7 --json name,bucket
+expect_list "shirabe#3103: refused: a re-run whose jobs were all skipped answers for nothing" 'any(.[]; .name == "gate" and .bucket == "cancel")'
 
 # Two jobs of one name in the same attempt (a matrix without names) are both kept.
 fixture; refuse

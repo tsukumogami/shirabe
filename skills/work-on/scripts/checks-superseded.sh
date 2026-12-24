@@ -17,7 +17,13 @@
 #        gh api repos/<repo>/actions/runs?head_sha=<head>&per_page=100 --paginate
 #      and the newest later run of the same workflow and event that wasn't
 #      skipped decides. It finished success: the cancelled check is dropped.
-#      It is still going: the check reads pending. Anything else: it stays.
+#      It is still going: the check reads pending, timed from that run's
+#      start. Anything else: it stays.
+#
+# The event has to match because a workflow can run other jobs, or the same
+# ones on other code, for another event. A passing run answers whole: when it
+# skipped the job the cancelled run was on, that check goes too, as it does by
+# name.
 #
 # Runs are ordered by created_at, then id, as pr-checks.sh and coordinate's
 # board-verdict.sh order them. A check's own startedAt can't stand in: a
@@ -83,7 +89,8 @@ jq -sc --arg h "$HEAD" '
     || keep "the runs at $HEAD could not be read: $(head -n 1 "$TMPD/err")"
 
 jq -c --slurpfile runs "$TMPD/runs" "$RUN_ID"'
-    # What the newest later run says of a cancelled check of run $id.
+    # What the newest later run says of a cancelled check of run $id:
+    # "passed", {pending: <its start>} or "none".
     def answer($id):
         [ $runs[0][] | select(.id == $id and .status == "completed") ][0] as $r
         | if $r == null then "none" else
@@ -93,7 +100,7 @@ jq -c --slurpfile runs "$TMPD/runs" "$RUN_ID"'
                         and .conclusion != "skipped") ]
              | max_by([.created_at, .id])) as $n
             | if $n == null or $n.run_started_at < $r.run_started_at then "none"
-              elif $n.status != "completed" then "pending"
+              elif $n.status != "completed" then {pending: $n.run_started_at}
               elif $n.conclusion == "success" then "passed"
               else "none" end
           end;
@@ -101,8 +108,8 @@ jq -c --slurpfile runs "$TMPD/runs" "$RUN_ID"'
         else run_id as $id
           | (if $id == null then "none" else answer($id) end) as $a
           | if $a == "passed" then empty
-            elif $a == "pending" then .bucket = "pending"
-            else . end
+            elif $a == "none" then .
+            else .bucket = "pending" | .startedAt = $a.pending end
         end)' <<<"$CHECKS" >"$TMPD/out" 2>"$TMPD/err" \
     || keep "the runs at $HEAD could not be judged: $(head -n 1 "$TMPD/err")"
 cat "$TMPD/out"
