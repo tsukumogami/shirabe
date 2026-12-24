@@ -361,6 +361,12 @@ worker_run work-t1
 stand_in undecided '    "decisions record work-t1 "*) echo "{\"error\":\"no decision today\"}"; exit 1 ;;'
 OUT=$(KOTO_BIN="$STAND_IN" bash "$S" --session work-t1 2>"$T/err")
 eq "a run whose decision koto refuses isn't moved" "1 cannot-end work-t1: no decision today work-t1=entry" "$? $OUT $(states)"
+fresh unclosed
+tree
+stand_in unclosed '    "next brief-t1 "*) echo "{\"error\":{\"message\":\"no closing today\"}}"; exit 1 ;;'
+OUT=$(KOTO_BIN="$STAND_IN" bash "$S" --session deliver-t1 2>"$T/err")
+eq "a skill's session koto won't close stops it in koto's words" "1 cannot-end brief-t1: no closing today" \
+    "$? $(printf '%s\n' "$OUT" | tail -n 1)"
 end --session no-such-run
 eq "a run koto doesn't know" "1 cannot-end no-such-run: session 'no-such-run' does not exist" "$RC $LAST"
 

@@ -22,6 +22,8 @@ DESC = """  UNIT_ENDED:
     default: ""
 """
 
+# koto warns that no edge into this terminal writes `failure_reason`. The result
+# carries its reason itself, so there is nothing for an edge to write.
 TERMINAL = """
   # The unit this run was working on is over, landed another way or dropped, and
   # the run was still open. Every state above has an edge here that only

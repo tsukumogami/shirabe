@@ -9,7 +9,8 @@
 # so it opens no session.
 #
 # Usage: bash scripts/lib/unit-ended-fixture_test.sh
-# Exit codes: 0 all pass (or the koto half skipped); 1 a failure.
+# Exit codes: 0 all pass; 1 a failure; 87 the text half passed and there is no
+# koto for the other.
 set -uo pipefail
 . "$(dirname "$0")/koto-test-guard.sh" || exit 1
 HERE=$(cd "$(dirname "$0")" && pwd -P) || exit 1
@@ -161,7 +162,7 @@ echo "== what koto makes of it =="
 export HOME="$T/home"
 mkdir -p "$HOME"
 WORK_ON="$ROOT/skills/work-on/koto-templates/work-on.md"
-# cut <out> [<line to drop>]: verification_deferred as shipped, its other
+# cut_fixture <out>: verification_deferred as shipped, its other
 # targets stub terminals.
 cut_fixture() {
     local t targets block

@@ -48,7 +48,9 @@
 # Output: `closed <name>`, `cancelled <name>` or `ended <name>` for each session
 # as it goes, then one last line, which is the answer:
 #
-#   exit 0   unit-ended <run>             every run is at an end state
+#   exit 0   unit-ended <run>             <run> and every run koto joins to it
+#                                         are at an end state. One whose link
+#                                         was never recorded isn't seen
 #   exit 3   cannot-end <name>: <why>     <name> has no such ending: it was
 #                                         started on a template from an earlier
 #                                         release, or on another template.
@@ -57,7 +59,9 @@
 #                                         session here can't be read, or <name>
 #                                         isn't this instance's to end.
 #                                         Nothing was changed unless a line
-#                                         above it says so
+#                                         above it says so. Only the first can
+#                                         clear by itself, so read <why>
+#                                         before running it again
 #   exit 64  (usage, on stderr)
 #
 # <name> is the run that stopped it, <run> itself or one below it.
@@ -245,8 +249,17 @@ while IFS=$'\t' read -r how name dir <&3; do
             printf 'closed %s\n' "$name"
             continue
         fi
-        over "$name" || cannot 1 "$name" "$(message)"
-        continue
+        over "$name" && continue
+        why=$(message)
+        # skill-session.sh says that koto refused its tick, not what koto said,
+        # so the same tick is asked for once more.
+        if grep -q '^failed=koto_error' "$W/out"; then
+            printf '{"close":"abandoned"}' >"$W/close.json"
+            (cd "$dir" && "$KOTO" next "$name" --no-cleanup --with-data "@$W/close.json") >"$W/out" 2>"$W/err"
+            over "$name" && { printf 'closed %s\n' "$name"; continue; }
+            why=$(message)
+        fi
+        cannot 1 "$name" "$why"
     fi
 
     if [ "$how" = cancel ]; then
