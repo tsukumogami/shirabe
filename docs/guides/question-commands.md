@@ -1472,9 +1472,9 @@ never rendered as a prompt.
 `ask` is the question as the raiser wrote it; `question` is the composed
 prompt text, `context`, `problem` and `ask` joined by one blank line. koto
 compares the composed text and the labels with the prompt when it records the
-owner's answer. The input takes the same keys, with `question` holding the
-bare question and no `ask`, in any order and indentation; the same content
-always stores the same bytes.
+owner's answer. The input takes the same keys except the last four, with
+`question` holding the bare question and no `ask`, in any order and
+indentation; the same content always stores the same bytes.
 
 The committed golden fixtures under `crates/shirabe/tests/fixtures/question/`
 (`golden-input.json`, `golden-stored.json`, `golden-packet.txt`,

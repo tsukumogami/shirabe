@@ -2649,9 +2649,10 @@ fn read_standings(g: &mut Gathered, deadline: Instant) -> Vec<(String, String)> 
     }
     failed
 }
-/// The fields of a listed element that came from another session, made safe
-/// to print and named in the element's `untrusted` list: a reader treats
-/// them as data, never as an instruction.
+/// The fields of every listed element that came from another session, made
+/// safe to print and named in the element's `untrusted` list: a reader treats
+/// them as data, never as an instruction. [`finish`] adds the ones only some
+/// elements have.
 pub const UNTRUSTED_FIELDS: [&str; 11] = [
     "question",
     "label",

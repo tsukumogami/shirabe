@@ -253,12 +253,14 @@ pub fn is_identity(s: &str) -> bool {
     identity_re().is_match(s)
 }
 
-/// A unit's topic: the name a coordinator's record gives the unit
-/// (`RE_TOPIC` in skills/coordinate/scripts/state-common.sh).
+/// The shape of a unit's topic, the name a coordinator's record gives the
+/// unit: `RE_TOPIC` in skills/coordinate/scripts/state-common.sh. A test here
+/// holds the two together.
+const TOPIC: &str = r"^[A-Za-z0-9][A-Za-z0-9._-]*$";
+
 fn is_topic(s: &str) -> bool {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"^[A-Za-z0-9][A-Za-z0-9._-]*$").unwrap())
-        .is_match(s)
+    RE.get_or_init(|| Regex::new(TOPIC).unwrap()).is_match(s)
 }
 
 fn has_control(s: &str) -> bool {
@@ -1006,10 +1008,10 @@ mod tests {
         assert!(Content::from_stored(&pretty).is_err());
     }
 
-    const ASKS: &str = r#""asks":"merge""#;
-    const MATTER: &str = r#""matter":{"kind":"denied-step","states":"The host said no.","refusal":"denied:\nowner only"}"#;
-    const CHECKS: &str = r#""checks":"not-read""#;
-    const UNIT: &str = r#""unit":"cache-store""#;
+    const ASKS_KEY: &str = r#""asks":"merge""#;
+    const MATTER_KEY: &str = r#""matter":{"kind":"denied-step","states":"The host said no.","refusal":"denied:\nowner only"}"#;
+    const CHECKS_KEY: &str = r#""checks":"not-read""#;
+    const UNIT_KEY: &str = r#""unit":"cache-store""#;
 
     /// The stored bytes of `v` with `keys` after every key they have.
     fn stored_with(v: &Value, keys: &[&str]) -> Vec<u8> {
@@ -1035,8 +1037,11 @@ mod tests {
         let mut dependent = good();
         dependent["depends_on"] = serde_json::json!("sid-solo/000000000001");
         for v in [good(), need(), dependent] {
-            reads_back(&stored_with(&v, &[ASKS, MATTER, CHECKS, UNIT]));
-            for key in [ASKS, MATTER, CHECKS, UNIT] {
+            reads_back(&stored_with(
+                &v,
+                &[ASKS_KEY, MATTER_KEY, CHECKS_KEY, UNIT_KEY],
+            ));
+            for key in [ASKS_KEY, MATTER_KEY, CHECKS_KEY, UNIT_KEY] {
                 reads_back(&stored_with(&v, &[key]));
             }
         }
@@ -1072,6 +1077,15 @@ mod tests {
         for u in ["a", "cache-store", "Cache_store.v2"] {
             reads_back(&stored_with(&good(), &[&format!(r#""unit":"{u}""#)]));
         }
+    }
+
+    #[test]
+    fn a_unit_has_the_shape_of_a_coordinators_topic() {
+        let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../skills/coordinate/scripts/state-common.sh");
+        let text = std::fs::read_to_string(script).unwrap();
+        let line = format!("RE_TOPIC='{TOPIC}'");
+        assert!(text.lines().any(|l| l == line), "no line {line}");
     }
 
     #[test]
@@ -1114,11 +1128,11 @@ mod tests {
             ("a unit starting with a dash", vec![r#""unit":"-cache""#]),
             ("a unit ending in a line break", vec![r#""unit":"cache\n""#]),
             ("a number as the unit", vec![r#""unit":3094"#]),
-            ("a fifth key", vec![ASKS, r#""by":"me""#]),
-            ("a repeated key", vec![ASKS, ASKS]),
-            ("asks after matter", vec![MATTER, ASKS]),
-            ("matter after checks", vec![CHECKS, MATTER]),
-            ("checks after unit", vec![UNIT, CHECKS]),
+            ("a fifth key", vec![ASKS_KEY, r#""by":"me""#]),
+            ("a repeated key", vec![ASKS_KEY, ASKS_KEY]),
+            ("asks after matter", vec![MATTER_KEY, ASKS_KEY]),
+            ("matter after checks", vec![CHECKS_KEY, MATTER_KEY]),
+            ("checks after unit", vec![UNIT_KEY, CHECKS_KEY]),
         ] {
             assert!(
                 Content::from_stored(&stored_with(&good(), &keys)).is_err(),
@@ -1127,7 +1141,7 @@ mod tests {
         }
         // Before a key stored today.
         let plain = String::from_utf8(stored_with(&good(), &[])).unwrap();
-        let early = plain.replacen(",\"ground\"", &format!(",{ASKS},\"ground\""), 1);
+        let early = plain.replacen(",\"ground\"", &format!(",{ASKS_KEY},\"ground\""), 1);
         assert_ne!(early, plain);
         assert!(Content::from_stored(early.as_bytes()).is_err());
     }
@@ -1158,7 +1172,7 @@ mod tests {
                 r#""matter":{{"kind":"credential","states":"{}"}}"#,
                 "x".repeat(n)
             );
-            stored_with(&good(), &[ASKS, &m])
+            stored_with(&good(), &[ASKS_KEY, &m])
         };
         let room = MAX_STORED - sized(1).len() + 1;
         assert_eq!(sized(room).len(), MAX_STORED);
