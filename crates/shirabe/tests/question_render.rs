@@ -710,3 +710,42 @@ fn a_ruled_standing_question_names_each_options_rule_or_that_it_sets_none() {
     // compares when the owner's answer is recorded.
     assert_eq!(o[0]["label"], json!("SQLite"));
 }
+
+#[test]
+fn a_question_that_says_what_it_asks_for_renders_as_one_that_does_not() {
+    let plain = stored_of(&good());
+    let of = |stored: &[u8]| {
+        let s = Standin::new();
+        let identity = s.serve("solo", "000000000003", stored, "");
+        let one = render(&s, &[&identity]);
+        owner_items(&s, &[item(&identity, "solo", "this-host", "person:owner")]);
+        (one, render(&s, &["--person", "owner", "--in", "solo"]))
+    };
+    let want = of(&plain);
+    assert_eq!(want.0["prompts"].as_array().unwrap().len(), 1);
+    assert_eq!(want.1["prompts"].as_array().unwrap().len(), 1);
+    assert_eq!(of(&stored_with(&plain, &DECLARED_KEYS)), want);
+    for key in DECLARED_KEYS {
+        assert_eq!(of(&stored_with(&plain, &[key])), want, "{}", key.0);
+    }
+}
+
+#[test]
+fn a_malformed_copy_of_such_a_question_is_not_presented_and_prints_no_secret() {
+    let token = format!("ghp_{}", "A1b2C3d4E5f6G7h8I9j0K1l2");
+    let secret = format!(r#"{{"kind":"denied-step","states":"refused","refusal":"{token}"}}"#);
+    for key in [("asks", r#""approve""#), ("matter", secret.as_str())] {
+        let s = Standin::new();
+        let stored = stored_with(&stored_of(&good()), &[key]);
+        let identity = s.serve("solo", "000000000003", &stored, "");
+        let out = s.cmd(&["render", &identity]).output().unwrap();
+        assert!(!out.status.success());
+        let all = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(all.contains("content_unreadable"), "{}", key.0);
+        assert!(!all.contains(&token), "the secret was printed");
+    }
+}

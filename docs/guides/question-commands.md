@@ -438,7 +438,11 @@ was raised), `waiting_on`, `waiting_on_now` (who stands for the recipient now:
 `session:<successor>` for a superseded run or a taken-over anchor), `kind` (`open`,
 `carried` or `settled-on-intent`), `raiser_ended` (the session that raised it
 has finished; `answer` and `settle` don't refuse because of it), `key` and
-`links`. A question raised on another machine has no record on this one: it
+`links`. A question whose stored content says what it asks for also carries
+`declares`, holding each of `asks`, `matter`, `checks` and `unit` that it has
+(see **The stored content**); a question with none of them has no `declares`.
+A need's own `asks`, beside its `check`, is a different field: what that check
+looks at. A question raised on another machine has no record on this one: it
 is still listed, from what the combined read says of it, with `stored` false
 and the reason in `history_error`. The order is most waiting work items
 first, then oldest, then identity compared as bytes. A question whose
@@ -449,8 +453,11 @@ first, then oldest, then identity compared as bytes. A question whose
 `waiting_on`, `waiting_on_now`, `key`, `links` and `history_error`) is made safe to print: control characters are
 written out as `\u{..}`, Markdown and HTML markup is escaped with a backslash,
 and each field is cut at 500 characters with ` [truncated]` after. Each
-element names those fields in `untrusted`. Escaping can't take an
-instruction out of text, so a reader treats every one of them as data.
+element names those fields in `untrusted`. The text inside `declares` is
+treated the same way and named by its path: `declares.matter.states`,
+`declares.matter.refusal` and `declares.unit`, each when the question has it.
+Escaping can't take an instruction out of text, so a reader treats every one
+of them as data.
 
 `addressee_standing` says whether the session or anchor a question waits on
 can still answer it: `live`; `stopped`, an anchor that has closed (koto holds
@@ -464,9 +471,11 @@ optional reads share, and a failed read leaves only that question's standing
 null.
 
 `incomplete` lists a question whose `escalate` carries a `packet` with no
-content behind it, or content that doesn't hash to it, with the `koto` command
-that withdraws it. `answered` lists, with koto's answer entry unchanged
-(`text`, `decider`, `session`, `reading`), each answer to a question this
+content behind it, content that doesn't hash to it, or content this release
+can't read, with the `koto` command that withdraws it. Content this release
+can't read may come from a newer one, so read **The stored content** before
+withdrawing it. `answered` lists, with
+koto's answer entry unchanged (`text`, `decider`, `session`, `reading`), each answer to a question this
 session raised and each owner answer given at or below it or to a question
 raised at or below it, until a decision in its run cites the answer. `unseen`
 lists the owner answers alone, the ones given at or below the session or to a
@@ -721,8 +730,9 @@ carries `unanswerable`, as in `pending`: it is not put to the person.
 
 With `--person owner` the output also has `incomplete`: each open question
 for the owner that can't be presented (raised with no stored content, content
-missing, or content that doesn't hash to its `packet`), with its `identity`
-and `reason`, as `pending` lists them. It always has `in` (the position
+missing, content that doesn't hash to its `packet`, or content this release
+can't read), as `pending` lists them: its `identity`, its `reason` and, where
+the stored content can't be used, the `withdraw` command. It always has `in` (the position
 read), `listed`, `listing`, `unread`, `unread_questions`, `derived_headers`,
 `tree_unread`, `tree_unread_words`, `tree_error` and `questions_error`, the
 last three null when their part was read.
@@ -1462,8 +1472,30 @@ One JSON document, compact, keys in this order:
 context, problem, ask, question, standing?,
 options[{label, reason, rule?, standing?}]   (a decision question)
   | need, needed, options[{label, reason}]?  (a need)
-ground, waiting, label, depends_on?
+ground, waiting, label, depends_on?,
+asks?, matter{kind, states, refusal?}?, checks?, unit?
 ```
+
+The last four keys say what the question asks for. Every command reads a
+question that has any of them. `raise` refuses all four for now, from a file
+or from standard input, as keys question content doesn't take.
+
+| Key | What it says | Value |
+|-----|--------------|-------|
+| `asks` | the step the question asks for | `review`, `merge`, `close`, `leave-open`, `order`, `assign`, or `none` when it asks for none of these |
+| `matter` | why the addressee has to answer it, not the raiser | `kind`: `credential`, `denied-step`, `earlier-answer`, `outward-facing`, `outside-lane` or `own-review`; `states`: the reason in words; `refusal`, optional: the refusal a denied step met, quoted |
+| `checks` | whether the raiser read the checks of what it asks about | `read` or `not-read` |
+| `unit` | the unit of work the question is about | the unit's topic: a letter or digit, then letters, digits, `.`, `_` or `-` |
+
+A copy with any other value, another key inside `matter`, or the keys in
+another order reads as unreadable.
+
+A shirabe release from before these keys can't read a question that has one.
+Its `render <identity>` fails with `content_unreadable`, and the question
+stays open with no answer recorded. Its `pending` and `render --person owner`
+both list the question under `incomplete`, each with a `withdraw` command.
+Don't run that command: nothing is wrong with the question. Answer it from a
+release that reads the keys.
 
 A need's `options` are the raiser's, or `Done`, `Can't do it` and `Do it
 another way` when it gave none, filled in at raise so koto can check the
@@ -1474,9 +1506,9 @@ never rendered as a prompt.
 `ask` is the question as the raiser wrote it; `question` is the composed
 prompt text, `context`, `problem` and `ask` joined by one blank line. koto
 compares the composed text and the labels with the prompt when it records the
-owner's answer. The input takes the same keys, with `question` holding the
-bare question and no `ask`, in any order and indentation; the same content
-always stores the same bytes.
+owner's answer. The input takes the same keys except the last four, with
+`question` holding the bare question and no `ask`, in any order and
+indentation; the same content always stores the same bytes.
 
 The committed golden fixtures under `crates/shirabe/tests/fixtures/question/`
 (`golden-input.json`, `golden-stored.json`, `golden-packet.txt`,
