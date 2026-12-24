@@ -1638,19 +1638,16 @@ expect "the same, the anchor's log damaged" 2
 [ -z "$G" ] && pass "and no answer is printed for a damaged anchor" || fail "a damaged anchor printed [$G]"
 cp "$T/blur.log" "$BLUR_LOG"
 
-# A workflow opened under an anchor koto never held: the asking agent
-# session's answer there approves nothing, stamped or not.
-as_agent own anchor-ghost open ghostwork
-koto session link ghostwork --dispatched-by anchor-boss > "$T/link.out" 2>"$T/link.err" || fail "link ghostwork: $(cat "$T/link.out" "$T/link.err")"
-koto context exists ghostwork koto/links/held-by/anchor-ghost > /dev/null || fail "ghostwork holds no link to anchor-ghost"
-as_agent own anchor-own open ghosted --dispatched-by ghostwork
-as_agent own anchor-own defers ghosted --to session:ghostwork
-as_agent own anchor-own answers ghostwork ghosted "$Q"
-prints "a workflow opened under an anchor koto never held, answered by the asking agent session" ghosted "$Q" ""
-as_agent own anchor-own open ghosted2 --dispatched-by ghostwork
-as_agent own anchor-own defers ghosted2 --to session:ghostwork
-answers ghostwork ghosted2 "$Q"
-prints "the same, the answer not stamped" ghosted2 "$Q" ""
+# A workflow opened under an anchor koto never held: koto writes no link to
+# one, so nothing holds it, and the asking agent session's stamp tells.
+as_agent own anchor-never open unheld
+[ -z "$(koto context list unheld --prefix koto/links/ | jq -r '.[]')" ] \
+    && pass "koto links no workflow to an anchor it never held" || fail "unheld has links: $(koto context list unheld --prefix koto/links/)"
+koto session link unheld --dispatched-by anchor-boss > "$T/link.out" 2>"$T/link.err" || fail "link unheld: $(cat "$T/link.out" "$T/link.err")"
+as_agent own anchor-own open agn --dispatched-by unheld
+as_agent own anchor-own defers agn --to session:unheld
+as_agent own anchor-own answers unheld agn "$Q"
+prints "a workflow opened under an anchor koto never held, answered by the asking agent session" agn "$Q" ""
 
 # An approval already given is read again later in the run: once the anchor of
 # the workflow that gave it is gone, it no longer passes.

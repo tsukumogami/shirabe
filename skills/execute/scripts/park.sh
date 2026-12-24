@@ -32,8 +32,9 @@
 #       kept, before that, and when the answer carries no authority: the
 #       run's own, or a session's that is not the run's dispatcher linked
 #       before the raise, or, for a step's deferral, the run's own agent
-#       session's. The child then raises the question again (`koto rewind`
-#       from done_waiting) and `mark --child` parks the step on the new one.
+#       session's. The run that asked then raises the question again: a child
+#       after `koto rewind` from done_waiting, and `mark --child` parks the
+#       step on the new one; this run at decide_first, and `mark --own` does.
 #       A question withdrawn with no answer clears at once and prints
 #       `withdrawn`: the withdrawal and its reason are the decision, and the
 #       step runs as the PLAN states it.
@@ -199,7 +200,7 @@ clear)
     answer=$(pk_answer "$RUN" "$q") || unreadable "could not read the answer to $q"
     raw=$(pk_raw_answer "$h") || unreadable "could not read the history of $q"
     if [ -z "$answer" ] && [ -n "$raw" ]; then
-        refuse "the answer $raw to $q carries no authority over this run (the run's own, or a session's that is not its dispatcher linked before the raise); $step stays parked until the run that asked raises the question again: a child after koto rewind takes it back from done_waiting, and park.sh mark --child then parks the step on the new one; this run at decide_first, and park.sh mark --own parks it"
+        refuse "the answer $raw to $q carries no authority over this run (the run's own, or a session's that is not its dispatcher linked before the raise); $step stays parked until the run that asked raises the question again: this run at decide_first, where park.sh mark --own parks it, or a child, where park.sh mark --child parks the step on the new one (first take the child back from done_waiting with koto rewind)"
     fi
     if [ -z "$answer" ]; then
         # Withdrawn with no answer: the withdrawal, recorded with its reason,

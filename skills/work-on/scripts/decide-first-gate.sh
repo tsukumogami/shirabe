@@ -861,7 +861,7 @@ $typist" && return 6
     done
     [ -n "$by" ] && [ -n "$there" ] || return 0
     # The harness id, where there is one: an anchor's name is the caller's.
-    typist=$(agent_of "$(printf '%s\n' "$by" | head -n 1)") || return $?
+    typist=$(agent_of "${by%%$'\n'*}") || return $?
     meet "$typist" "$there" || return 5
     return 0
 }
