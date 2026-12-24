@@ -111,6 +111,7 @@ jobs:
     # floor-only.
     if: github.event_name != 'pull_request' && github.event_name != 'push'
     runs-on: macos-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 

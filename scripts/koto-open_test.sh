@@ -341,6 +341,84 @@ STUB_MODE=canned STUB_RC=2 STUB_RESPONSE='{"code":"invalid_var","command":"init"
     run_stub s1 "$T/t.md" "$A"
 assert_gone "the args file is removed on a koto refusal" "$A"
 
+# --- when the stand-in koto counts as stopped --------------------------------------
+#
+# koto-open.sh sends its koto TERM and exits without waiting for it, so a
+# signal case can find the stand-in dead and not yet reaped, or still ending.
+
+# stub_running <pid> -- true unless the process is gone, or is a zombie: dead,
+# and only waiting for its parent to reap it. `kill -0` answers for a zombie
+# too, so the state decides. A state ps doesn't give counts as running for as
+# long as `kill -0` answers. ps rather than /proc, which macOS lacks.
+stub_running() {
+    local state
+    kill -0 "$1" 2>/dev/null || return 1
+    state=$(ps -o stat= -p "$1" 2>/dev/null | tr -d ' ')
+    case "$state" in
+        Z*) return 1 ;;
+        "") kill -0 "$1" 2>/dev/null ;;
+        *) return 0 ;;
+    esac
+}
+# stub_stopped <pid> [<looks>] -- true once the process isn't running, looked at
+# every 0.1 s, 50 times (about 5 s) unless told otherwise. The stand-in sleeps
+# for 30 s, so one that was never stopped is still there at the end.
+stub_stopped() {
+    local i=0
+    while stub_running "$1"; do
+        i=$((i + 1))
+        [ "$i" -lt "${2:-50}" ] || return 1
+        sleep 0.1
+    done
+}
+stopped_or_running() { if stub_stopped "$@"; then echo stopped; else echo running; fi; }
+
+# A dead process nobody reaps: its parent becomes a sleep, which never does.
+# The child is killed only after that, since the shell the parent was before
+# would have reaped it.
+is_sleep() { case "$(ps -o comm= -p "$1" 2>/dev/null)" in *sleep*) return 0 ;; esac; return 1; }
+is_zombie() { case "$(ps -o stat= -p "$1" 2>/dev/null | tr -d ' ')" in Z*) return 0 ;; esac; return 1; }
+bash -c 'sleep 30 & echo "$!" >"$1"; exec sleep 30' _ "$T/dead.pid" &
+KEEPER=$!
+i=0
+until [ -s "$T/dead.pid" ] && is_sleep "$KEEPER"; do
+    [ "$i" -lt 100 ] || break
+    sleep 0.1; i=$((i + 1))
+done
+DEAD=$(cat "$T/dead.pid")
+kill "$DEAD"
+i=0
+until is_zombie "$DEAD"; do
+    [ "$i" -lt 100 ] || break
+    sleep 0.1; i=$((i + 1))
+done
+if is_zombie "$DEAD" && kill -0 "$DEAD" 2>/dev/null; then
+    pass "a process that is dead and not reaped was set up"
+else
+    fail "a process that is dead and not reaped was set up: $(ps -o pid=,ppid=,stat=,comm= -p "$DEAD" 2>&1)"
+fi
+assert_eq "a dead process nobody has reaped counts as stopped" stopped "$(stopped_or_running "$DEAD" 1)"
+assert_eq "a live process counts as running" running "$(stopped_or_running "$KEEPER" 3)"
+assert_eq "a live process whose state can't be read counts as running" running \
+    "$(ps() { return 1; }; stopped_or_running "$KEEPER" 3)"
+assert_eq "a dead process whose state can't be read counts as running" running \
+    "$(ps() { return 1; }; stopped_or_running "$DEAD" 3)"
+kill "$KEEPER"
+wait "$KEEPER" 2>/dev/null
+
+# A process slow to end after TERM: this one ends only once it's told to.
+bash -c 'trap "until [ -e \"$1.end\" ]; do sleep 0.1; done; exit 0" TERM
+    : >"$1.ready"; while :; do sleep 0.1; done' _ "$T/slow" &
+SLOW=$!
+i=0
+until [ -e "$T/slow.ready" ] || [ "$i" -ge 100 ]; do sleep 0.1; i=$((i + 1)); done
+kill "$SLOW"
+assert_eq "a process still ending counts as running at first" running "$(stopped_or_running "$SLOW" 3)"
+(sleep 0.5; : >"$T/slow.end") &
+assert_eq "  ... and as stopped once it has ended" stopped "$(stopped_or_running "$SLOW")"
+kill -KILL "$SLOW" 2>/dev/null
+wait "$SLOW" 2>/dev/null
+
 # The signal paths. Job control is on so the backgrounded script keeps its
 # default SIGINT disposition: a non-interactive shell starts & jobs with SIGINT
 # ignored, and a signal ignored on entry cannot be trapped.
@@ -364,11 +442,11 @@ signal_case() {
     wait "$pid" || rc=$?
     assert_eq "SIG$sig exits $want" "$want" "$rc"
     assert_gone "the args file is removed on SIG$sig" "$A"
-    if kill -0 "$(cat "$STUB_LOG.pid")" 2>/dev/null; then
+    if stub_stopped "$(cat "$STUB_LOG.pid")"; then
+        pass "SIG$sig stops the koto call too"
+    else
         fail "SIG$sig left koto running"
         kill -KILL "$(cat "$STUB_LOG.pid")" 2>/dev/null
-    else
-        pass "SIG$sig stops the koto call too"
     fi
 }
 signal_case INT 130

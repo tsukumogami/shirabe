@@ -374,7 +374,10 @@ in the map: it exists only so its unit can be signed off locally, and a host
 that can't sign it off would spend local time on it without saving the
 hosted run. `/work-on` skips such a command: it runs nothing, its record's
 outcome is `skipped-no-signoff`, which the verdict counts as neither a
-failure nor a pass, and the run's log says so in one line. A runner that is
+failure nor a pass, and the run's log says so in one line. The exception is
+a check that failed or timed out when it last ran at the same commit and
+merge-base: the skip is held, and the verdict doesn't pass until the check's
+hosted job does, or a new commit is verified. A runner that is
 missing, refuses the call or leaves no readable record still sends the
 command to the working tree, flag or not. shirabe's map marks the seven
 default commands that exist only for sign-off this way: `pre-action-hook`,
