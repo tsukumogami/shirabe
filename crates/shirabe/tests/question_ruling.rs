@@ -406,11 +406,13 @@ fn a_number_is_refused_when_any_rows_issue_cannot_be_established() {
         broken(&c, how);
         let m = c.refused(&c.rule(), "number-unsettled");
         assert!(m.contains("#40"), "{how}: {m}");
+        assert!(!m.contains("or issue"), "advises a form it refuses: {m}");
 
         // Its issue's URL can't be told either.
         let c = Case::new("https://github.com/acme/app/issues/12 is over");
         broken(&c, how);
-        c.refused(&c.rule(), "issue-unsettled");
+        let m = c.refused(&c.rule(), "issue-unsettled");
+        assert!(!m.contains("or issue"), "advises a form it refuses: {m}");
 
         // Its topic and its pull request's URL don't rest on that file.
         for text in ["alpha is over", "https://github.com/acme/app/pull/40"] {
@@ -594,6 +596,11 @@ fn text_too_long_for_koto_is_refused_and_never_cut_short() {
     let c = Case::new(&format!("{fits}x"));
     let m = c.refused(&c.rule(), "text-too-long");
     assert!(m.contains("4097") && m.contains("4096"), "{m}");
+
+    // The size is the refusal even when the text also looks like a secret.
+    let c = Case::new(&format!("{fits} MARK ghp_{}", "a1B2".repeat(9)));
+    let m = c.refused(&c.rule(), "text-too-long");
+    assert!(!m.contains("MARK"), "{m}");
 }
 
 #[test]

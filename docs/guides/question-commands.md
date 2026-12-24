@@ -1264,7 +1264,14 @@ about another. No command or script calls it yet.
 
 The decision is a settled `judgment` by `person:owner`, whose subject is the
 pointer `unit:<topic>`, whose reason is the typed text, whole, and whose
-evidence is the turn, `typed-turn:<harness session>/<turn>`.
+evidence is the turn, `typed-turn:<harness session>/<turn>`. The typed text is
+the message that opened the turn, as for `answer --typed`: a message the owner
+types while the turn is still running is neither matched nor recorded, so when
+one changes the word on a unit, ask for it again in a new turn.
+
+The command checks that the owner named the unit, not what they said about it.
+"Alpha isn't done" is recorded as readily as "alpha is done", so a reader of
+the decision reads its reason.
 
 It records only when all of this holds:
 
@@ -1273,12 +1280,15 @@ It records only when all of this holds:
    reads.
 2. The turn names the unit as a whole word: its topic, the URL of its issue or
    pull request, or `#<n>`. One turn may name several units, and counts for
-   each. `<owner>/<repo>#<n>` isn't read as a name.
+   each. `<owner>/<repo>#<n>` isn't read as a name: the three forms above are
+   the ones a decision is matched on, and the URL already says the repository.
 3. The turn was typed after the unit's latest dispatch, so the message that
-   asked for the work is never the word on what became of it. That time is the
-   latest evidence at the session's `dispatch` state naming the topic. A unit
-   carried in from an earlier run has none, and the session's own start stands
-   in for it, as in the check on closing a unit off the usual path.
+   asked for the work isn't taken for the word on what became of it. That time
+   is the latest evidence at the session's `dispatch` state naming the topic. A
+   unit carried in from an earlier run has none, and the session's own start
+   stands in for it, as in the check on closing a unit off the usual path. A
+   unit whose first dispatch isn't recorded yet reads the same way, so run the
+   command only once the dispatch is recorded.
 
 `#<n>` counts only when that number stands for one issue or pull request in
 the whole Holdings table, so the same number in two repositories is refused. A
@@ -1294,7 +1304,7 @@ Refusals with exit 9, by `code` and `check`:
 
 | `code` | `check` | The case |
 |--------|---------|----------|
-| `no_person_turn` | `peer-message` | the turn is a message another session sent |
+| `no_person_turn` | `peer-message` | the turn holds a message another session sent |
 | `no_person_turn` | `wake-up` | a schedule or a program started the turn |
 | `no_person_turn` | `opening-turn` | the turn is the session's opening one, which can't be told from a brief |
 | `no_person_turn` | `not-typed` | any other turn the record doesn't show the owner typed |
@@ -1313,8 +1323,12 @@ Refusals with exit 9, by `code` and `check`:
 
 Exit 1 when `--in` isn't a session name or `--unit` a topic, and, with field
 `reply`, when the typed text has the shape of a secret, as `answer --typed`
-refuses one. Exits 3, 4 and 6 are as above. The text reaches koto as one `--reason=<text>` argument, so text that
-starts with a dash isn't read as an option.
+refuses one. Exits 3, 4 and 6 are as above.
+
+koto takes a decision's reason only as an argument, so the typed text is in
+koto's argument list while it records, where other processes on the machine can
+read it. It goes as one `--reason=<text>`, so text that starts with a dash
+isn't read as an option.
 
 ## `shirabe question withdraw`
 

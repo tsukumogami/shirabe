@@ -33,7 +33,9 @@ use super::{check_name, content, koto, run_mode, Failure, EXIT_KOTO_REFUSED, EXI
 const MAX_REASON_BYTES: usize = 4 * 1024;
 /// koto's limit on a pointer id (128), less `unit:`.
 const MAX_TOPIC_BYTES: usize = 123;
-/// How long the read of the session's koto log may take.
+/// How long the read of the session's koto log may take. Twice what one koto
+/// call gets, for a long-lived session's log; past it there is no time to
+/// compare with, and the command refuses rather than hangs.
 const LOG_WAIT: Duration = Duration::from_secs(20);
 
 /// Record the owner's latest typed turn as their decision on `unit`, in
@@ -52,17 +54,17 @@ pub fn run(session_name: &str, unit: &str) -> Result<Value, Failure> {
     let own = own_row(&rows, unit)?;
     named(&typed.text, &rows, own).map_err(|n| n.failure(unit))?;
     after_dispatch(typed.at, session_name, unit)?;
-    if content::holds_secret(&typed.text) {
-        return Err(Failure::refused(
-            "reply",
-            format!("what the owner typed has the shape of a secret, so no decision on {unit} is recorded; a credential is supplied outside the session's conversation"),
-        ));
-    }
     if typed.text.len() > MAX_REASON_BYTES {
         return Err(no_ruling(
             "text_too_long",
             "text-too-long",
             format!("what the owner typed is {} bytes and koto holds at most {MAX_REASON_BYTES}, so no decision on {unit} is recorded: ask the owner to say it in a shorter message", typed.text.len()),
+        ));
+    }
+    if content::holds_secret(&typed.text) {
+        return Err(Failure::refused(
+            "reply",
+            format!("what the owner typed has the shape of a secret, so no decision on {unit} is recorded; a credential is supplied outside the session's conversation"),
         ));
     }
     let sid = session::harness_id().unwrap_or_default();
@@ -104,7 +106,7 @@ fn no_ruling(code: &str, case: &str, message: String) -> Failure {
 
 fn not_typed(why: NoTypedTurn, unit: &str) -> Failure {
     let (case, what) = match why {
-        NoTypedTurn::Peer => ("peer-message", "the latest turn is a message another session sent"),
+        NoTypedTurn::Peer => ("peer-message", "the latest turn holds a message another session sent"),
         NoTypedTurn::WakeUp => (
             "wake-up",
             "the latest turn is a wake-up, sent by a schedule or a program",
@@ -391,10 +393,15 @@ impl NotNamed {
                 "the turn the owner typed names no unit the session's record holds".to_string(),
             ),
         };
+        // An issue's URL is no way out when the record doesn't settle issues.
+        let url = match self {
+            NotNamed::Unsettled(_) | NotNamed::IssueUnsettled => "pull request",
+            _ => "pull request or issue",
+        };
         no_ruling(
             "unit_not_named",
             case,
-            format!("{why}, so no decision on {unit} is recorded: ask the owner to name it by its topic, `{unit}`, or by the URL of its pull request or issue"),
+            format!("{why}, so no decision on {unit} is recorded: ask the owner to name it by its topic, `{unit}`, or by the URL of its {url}"),
         )
     }
 }
@@ -441,7 +448,9 @@ fn named(text: &str, rows: &[Row], own: &Row) -> Result<(), NotNamed> {
         Known::Is(r) => r.repo.is_none(),
         Known::Absent => false,
     };
-    if own_issue_unknown && m.urls.iter().any(|u| !u.pull) {
+    // An issue URL that is another row's can't be this unit's.
+    let stray_issue = |u: &Url| !u.pull && !rows.iter().any(|r| r.issue.is(&u.repo, u.number));
+    if own_issue_unknown && m.urls.iter().any(stray_issue) {
         return Err(NotNamed::IssueUnsettled);
     }
     Err(if another {
@@ -590,5 +599,18 @@ mod tests {
         let url = "https://github.com/o/r/issues/3";
         assert_eq!(named(url, &rows, &rows[0]), Err(NotNamed::IssueUnsettled));
         assert_eq!(named("#3", &rows, &rows[0]), Ok(()));
+
+        // Unless that URL is known to be another unit's.
+        let [row] = rows;
+        let other = Row {
+            topic: "b".into(),
+            issue: Known::Is(Ref {
+                repo: Some("o/r".into()),
+                number: 3,
+            }),
+            pull: Known::Absent,
+        };
+        let rows = [row, other];
+        assert_eq!(named(url, &rows, &rows[0]), Err(NotNamed::Another));
     }
 }
