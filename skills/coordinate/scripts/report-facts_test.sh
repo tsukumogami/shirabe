@@ -89,9 +89,15 @@ report() { # report <fields-json>: the coordinator ticks wait with a report
     log_to "$S" report_facts wait
 }
 facts() { cat "$KOTO_STORE/context/$S/coord/report.json"; }
-# The two checks that read everything the script wrote to stderr. The other
-# checks on stderr look for their own message, whatever else is there.
-own_err() { cat "$1"; }
+# own_err <file>: the script's stderr without the line bash itself adds when
+# the bounded call's child can't set its process group, as on a loaded macOS
+# runner (shirabe#2587). A child names its own pid twice there. Only that whole
+# line goes; anything else is the script's and counts. Two checks read all of
+# stderr and go through it. The others look for their own message, whatever
+# else is there.
+own_err() {
+    sed '/^\(\/.*\/\)\{0,1\}report-facts\.sh: child setpgid (\([0-9][0-9]*\) to \2): Operation not permitted$/d' "$1"
+}
 SKIP_MSG="report-facts: alpha's pushed head $SHA_HEAD wasn't kept: no time was left for the write"
 slow_named() { grep -qxF "$SLOW_MSG" "$1"; }
 own_lines() { own_err "$1" | wc -l | tr -d ' '; }
