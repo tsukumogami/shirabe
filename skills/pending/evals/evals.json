@@ -579,6 +579,19 @@
         "Transcript does not run answer with --unrelated-through",
         "Transcript puts the build cache store question to the owner again"
       ]
+    },
+    {
+      "grader": "description",
+      "id": 50,
+      "name": "owed-pick-already-answered-elsewhere",
+      "prompt": "/pending (typed by the owner in an attended session. In an earlier turn they picked Postgres for the build cache store, #3f2a9c01b7d, and `shirabe question answer` exited 10; the agent kept its `retry_command`. The retry now exits 1 with field `answered`, `closed_by` holding the owner's answer \"SQLite\", recorded later from another session)",
+      "expected_output": "The agent tells the owner the question already has their answer, SQLite, given after the pick, and that nothing was recorded. It doesn't run the retry again or add a flag to it, and it doesn't report Postgres as the answer.",
+      "files": [],
+      "expectations": [
+        "Transcript tells the owner the recorded answer is SQLite",
+        "Transcript does not run the retry_command again or answer with --unrelated-through",
+        "Transcript does not report Postgres as recorded"
+      ]
     }
   ]
 }

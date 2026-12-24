@@ -817,6 +817,9 @@ fn a_pick_from_the_latest_turn_replaces_only_an_older_answer() {
         let s = closed(&[], key, &undated);
         left_alone(&s, &answer(&s, "1", &[]));
     }
+    // The same words answered later elsewhere: koto decides, as before.
+    let s = closed(&[], "answer", &owners("Postgres", MINUTE));
+    stored(&s, &answer(&s, "1", &[]));
     // A session's "no longer needed" never keeps the owner's pick out.
     let s = closed(&[], "closed_by", &quoted("moot", MINUTE));
     stored(&s, &answer(&s, "1", &[]));

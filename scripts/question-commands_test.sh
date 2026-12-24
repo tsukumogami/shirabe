@@ -45,6 +45,8 @@
 #   a pick is recorded after a notice ended its turn; one the owner typed
 #     something after is refused, printing it, and recorded with
 #     --unrelated-through, the later words kept in koto context
+#   a late pick never replaces an answer: one that is the answer already exits
+#     0, and one over an answer given elsewhere is refused, printing it
 #   an answer the owner typed in a later turn (answer --typed) is recorded as
 #     theirs, reads verified with the typed text stored, and pending stops
 #     listing the question; from the opening turn it is refused (exit 9);
@@ -668,6 +670,34 @@ if [ "$RC" -eq 0 ] && [ "$(jq -r '.reading' "$T/l.out")" = verified ] \
     pass "with --unrelated-through the pick is recorded, and the later words are kept in koto context"
 else
     fail "a pick with --unrelated-through: exit $RC: $(cat "$T/l.out" "$T/l.err"; koto decisions show "$LATE_IN" "$LATE_ID" 2>&1 | head -c 800)"
+fi
+
+# The same pick once more: it is the answer already, so nothing is written.
+before=$(entries late)
+late_answer "$Q_LATE"
+if [ "$RC" -eq 0 ] && [ "$(entries late)" = "$before" ] \
+    && jq -e --arg id "$LATE_ID" '.already_recorded == true and .id == $id and .text == "SQLite"' "$T/l.out" >/dev/null; then
+    pass "a late pick that is the answer already exits 0 and records nothing"
+else
+    fail "a late pick recorded already: exit $RC: $(cat "$T/l.out" "$T/l.err")"
+fi
+
+# The owner picked SQLite here, then answered Postgres in another session.
+content "$T/late3.json" "case late answered" "Which store, case late answered?"
+raise solo "$T/late3.json" --attempt "$(attempt solo)"
+Q_LATE=$(jq -r '.identity' "$T/raise.out")
+late_pick "$Q_LATE"
+answer_fresh "$Q_LATE" "Postgres"
+ELSEWHERE=$(jq -r '.id // empty' "$T/a.out")
+before=$(entries late)
+late_answer "$Q_LATE"
+if [ "$RC" -eq 1 ] && [ -n "$ELSEWHERE" ] && [ "$(entries late)" = "$before" ] \
+    && jq -e --arg id "$ELSEWHERE" '.error.field == "answered" and .error.closed_by.text == "Postgres"
+        and (.error.closed_by.entry | endswith(":" + $id))' "$T/l.out" >/dev/null \
+    && koto decisions history "$Q_LATE" 2>/dev/null | jq -e --arg id "$ELSEWHERE" '.answer.id == $id' >/dev/null; then
+    pass "a late pick over an answer given elsewhere is refused, printing it, and the answer stays"
+else
+    fail "a late pick over an answer: exit $RC, elsewhere $ELSEWHERE: $(cat "$T/l.out" "$T/l.err")"
 fi
 
 # An identity no question has.
