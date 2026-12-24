@@ -163,7 +163,9 @@
 # dispatcher a launcher corrected or adopted, whose time koto doesn't show; a
 # dispatcher koto held no session of when an anchor, or a session above the
 # run, was linked to it; and the anchor a coordinator has after it is reopened
-# or cleared, which is not the one the link names. Refused because the record is
+# or cleared, which is not the one the link names. So is a session that took the
+# dispatcher over: koto's origin of the run still names the one it replaced, and
+# the refusal says who can still answer. Refused because the record is
 # incomplete: any session's answer once koto no longer holds an anchor that held
 # the run or the workflow the answer was given in, or one such an anchor
 # continues, and any session's answer when a chain is too long to walk
@@ -981,6 +983,19 @@ authoritative_answer() {
     return 0
 }
 
+# can_answer <session>: who can still answer for the session, for a refusal's
+# text: a run whose coordinator was replaced has to know the new one's answer
+# isn't enough. The dispatcher is named where its answer could count.
+can_answer() {
+    local o d="" via by
+    o=$(dispatcher_of "$1") || exit 2
+    if [ -n "$o" ]; then
+        read -r d via by <<< "$o"
+        case "$by" in -|continues) d=" ($d)" ;; *) d="" ;; esac
+    fi
+    echo "who can still answer: a verified person, or the run's own dispatcher$d; a session that took the dispatcher over counts only when koto records it as this run's dispatcher"
+}
+
 # refusal <code> <identity>: why the question's answer doesn't count, for the
 # codes authoritative_answer returns, and that the question has to be raised
 # again, since koto keeps an answered one closed.
@@ -1148,7 +1163,8 @@ check|record-question|recorded)
                     || unreadable "could not read the history of $question"
                 if [ -z "$answer" ] && [ -n "$raw" ]; then
                     [ -z "$WHY" ] || finding "$WHY (for $arrival)"
-                    finding "the answer $raw to $question carries no authority over this run (its own, or from a session that is not its dispatcher linked before the raise): raise the question again for $arrival"
+                    who=$(can_answer "$WF") || exit 2
+                    finding "the answer $raw to $question carries no authority over this run (its own, or from a session that is not its dispatcher linked before the raise): raise the question again for $arrival; $who"
                 fi
             fi
             if [ -n "$answer" ]; then
@@ -1187,7 +1203,8 @@ approval)
         finding "the answer $ans to $q is not cited yet: record shirabe question attempt --in $WF --state $arrival --result decided --basis $ans"
     done
     [ -z "$why" ] || finding "$why (submit approval_decision: needs_answer, and raise it at decide_first)"
-    finding "no question raised for $arrival has an answer from a verified person, or from the dispatcher the run had when it raised the question: an answer given by this run, a session it continues, an anchor that holds it, its own agent session in any session, a session it did not name as its dispatcher before raising, or a lineage whose dispatcher changed approves nothing: submit approval_decision: needs_answer and raise the question again at decide_first"
+    who=$(can_answer "$WF") || exit 2
+    finding "no question raised for $arrival has an answer from a verified person, or from the dispatcher the run had when it raised the question: an answer given by this run, a session it continues, an anchor that holds it, its own agent session in any session, a session it did not name as its dispatcher before raising, or a lineage whose dispatcher changed approves nothing: submit approval_decision: needs_answer and raise the question again at decide_first; $who"
     ;;
 resume)
     h=$(history "$question") || exit 2
@@ -1218,7 +1235,8 @@ resume)
     answer=$ANSWER
     again="record shirabe question attempt --in $WF --state $state --result undecided, raise it with that attempt's id as --attempt and --state $state, then write its identity to this session's decide_question"
     [ -n "$answer" ] || [ -z "$WHY" ] || finding "$WHY ($again)"
-    [ -n "$answer" ] || finding "the answer $raw to $question carries no authority over this run (its own, or from a session that is not its dispatcher linked before the raise): raise the question again ($again)"
+    [ -n "$answer" ] || who=$(can_answer "$WF") || exit 2
+    [ -n "$answer" ] || finding "the answer $raw to $question carries no authority over this run (its own, or from a session that is not its dispatcher linked before the raise): raise the question again ($again); $who"
     cited "$answer" && exit "$c"
     finding "the answer $answer is not cited yet: record shirabe question attempt --in $WF --result decided --basis $answer before going back to ${state%%:*}"
     ;;

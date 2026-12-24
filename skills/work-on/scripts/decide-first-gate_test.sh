@@ -1583,6 +1583,34 @@ as_agent heir anchor-heir open agh4 --continues agh3 --supersede
 as_agent heir anchor-heir answers anchor-boss agh3 "$Q"
 as_agent heir anchor-heir judged "a handed-over run, answered by the agent session that continues it" 1 agh4 anchor-boss
 
+# A coordinator is replaced: its successor's run continues its own, and the
+# workers' runs live on. koto still names the replaced one as their
+# dispatcher, so the new one's answer doesn't count, and the refusal says who
+# can answer; it counts once koto records the new one as the run's dispatcher.
+anchor lead5
+as_agent lead5 anchor-lead5 open steer5
+anchor crew5 --dispatched-by anchor-lead5
+as_agent crew5 anchor-crew5 open taken1 --dispatched-by steer5
+as_agent crew5 anchor-crew5 defers taken1 --to session:steer5
+as_agent crew5 anchor-crew5 open taken2
+as_agent crew5 anchor-crew5 defers taken2
+Q_TAKEN2=$Q
+as_agent crew5 anchor-crew5 open taken3
+anchor lead6
+as_agent lead6 anchor-lead6 open steer6 --continues steer5 --supersede
+Q=$(koto decisions list taken1 --format v1 --kind escalate | jq -r '.decisions[0] | "\(.decision.session.id)/\(.id)"')
+as_agent lead6 anchor-lead6 answers steer6 taken1 "$Q"
+as_agent crew5 anchor-crew5 judged "a coordinator that took the run's dispatcher over" 1 taken1 steer6
+finding_says "a coordinator that took the run's dispatcher over" "a verified person, or the run's own dispatcher (steer5); a session that took the dispatcher over counts only when"
+as_agent lead6 anchor-lead6 answers anchor-lead6 taken2 "$Q_TAKEN2"
+as_agent crew5 anchor-crew5 judged "a coordinator's new anchor, the run dispatched by the old one" 1 taken2 anchor-lead6
+finding_says "a coordinator's new anchor, the run dispatched by the old one" "the run's own dispatcher (anchor-lead5)"
+koto session link taken3 --dispatched-by steer6 > "$T/link.out" 2>"$T/link.err" || fail "link taken3: $(cat "$T/link.out" "$T/link.err")"
+origin_is taken3 steer6 workflow
+as_agent crew5 anchor-crew5 defers taken3 --to session:steer6
+as_agent lead6 anchor-lead6 answers steer6 taken3 "$Q"
+as_agent crew5 anchor-crew5 judged "a coordinator that took over, once koto records it as the run's dispatcher" 0 taken3 steer6
+
 # What an ordinary removal leaves. niwa's reap closes a finished agent
 # session's anchor with a record of its own, and a prune, even with no
 # retention, keeps it while a run linked to it lives: a closed anchor is not a
