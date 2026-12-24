@@ -41,9 +41,9 @@
 #     review-result-schema.md, each with a "### loop_target: N " section in
 #     phase-6-loop-back.md
 #   - the keys a loop-back removes: every line inside that section's ``` blocks,
-#     one key a line with at most a note in parentheses after it. Any other
-#     line, or a ~~~ fence, fails the check. A removal written outside a block
-#     isn't seen
+#     one key a line with at most a note in parentheses after it, the note
+#     without a ".", "/" or ")" of its own. Any other line, or a ~~~ fence,
+#     fails the check. A removal written outside a block isn't seen
 #   - the phase files: the "Read: `references/phases/phase-N-...`" lines of
 #     plan's SKILL.md
 #   - the keys a phase reads: every work/<name>.md or .json its file names,
@@ -58,6 +58,11 @@
 #     N" rows of plan's Resume Logic, in order. A row that names a key in any
 #     other form fails the check, except the pending loop-back row, which
 #     check 6 reads. With no key left, the "else -> Start at Phase N" row
+#
+# Its limits: it matches line patterns and doesn't understand the text. A
+# condition written after "Resume at Phase N", text on a ``` line itself and a
+# second section for the same loop target, among others, aren't seen, so read a
+# change to these passages as well as running this suite.
 #
 # Usage (from the repository root, as check-skill.sh runs it):
 #   bash skills/review-plan/scripts/loopback-resume_test.sh
