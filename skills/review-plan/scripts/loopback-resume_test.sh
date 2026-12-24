@@ -59,7 +59,8 @@
 # Exit codes:
 #   0 - all checks passed
 #   1 - one or more checks failed
-#   2 - the suite could not run (a file it reads is missing)
+#   2 - the suite could not run (a file it names below is missing; a phase file
+#       check 8 looks up and does not find is a failed check instead)
 
 set -u
 
