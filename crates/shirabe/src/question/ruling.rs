@@ -570,8 +570,9 @@ struct Mentions {
     words: String,
 }
 
-/// The marks that end an issue's or pull request's URL in [`mentions`].
-const LINK_ENDS: &str = ",;)]>\"'|";
+/// The marks that end an issue's or pull request's URL in [`mentions`]. They
+/// go into a regex class as they are, where a `]` has to come first.
+const LINK_ENDS: &str = "],;)}>\"'`*|";
 
 /// Stands where a URL was. It isn't a space or a mark, so it joins what it
 /// touches.
@@ -586,7 +587,9 @@ fn mentions(text: &str) -> Mentions {
     // any scheme is one, though only GitHub's `https` ones name anything.
     let link = re(
         &LINK,
-        r#"https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/(?:issues|pull)/[1-9][0-9]*[,;)\]>"'|]|[A-Za-z][A-Za-z0-9+.-]*://\S+"#,
+        &format!(
+            r"https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/(?:issues|pull)/[1-9][0-9]*[{LINK_ENDS}]|[A-Za-z][A-Za-z0-9+.-]*://\S+"
+        ),
     );
     let github = re(
         &GITHUB,
@@ -656,17 +659,19 @@ const CLOSES: &str = ")]}>\"'`.:!?\u{201d}\u{2019}\u{2026}";
 /// not part of another one. A topic can also be a repository's name, and
 /// `app#72`, `app@v1`, `app::run` and `tools:app` say nothing of the unit
 /// `app`. So this lists what may touch a name and refuses all else: spaces and
-/// the marks that separate a list, with only quotes, brackets, `*` and the
-/// marks that end a clause between them and the name.
+/// the marks that separate a list, with only quotes, brackets, paired `*` and
+/// the marks that end a clause between them and the name.
 fn stands_alone(text: &str, start: usize, end: usize) -> bool {
     let separates = |c: char| c.is_whitespace() || matches!(c, ',' | ';' | '|' | '\u{2014}');
     let name = &text[start..end];
     let before = text[..start].rsplit(separates).next().unwrap_or("");
     let rest = &text[end..];
     let after = rest.split(separates).next().unwrap_or("");
-    let bold = before.contains('*');
-    let opens = |c: char| OPENS.contains(c) || c == '*';
-    let closes = |c: char| CLOSES.contains(c) || (c == '*' && bold);
+    // A `*` is emphasis only with another on the far side of the name, though
+    // not always against it, as in `**close app**`. Alone, it's a pattern's.
+    let paired = text[..start].contains('*') && rest.contains('*');
+    let opens = |c: char| OPENS.contains(c) || (c == '*' && paired);
+    let closes = |c: char| CLOSES.contains(c) || (c == '*' && paired);
     // `app's` and `**app**'s.` are still the unit's name.
     let after = after.trim_end_matches(closes);
     let after = after

@@ -1281,15 +1281,16 @@ It records only when all of this holds:
 2. The turn names the unit as a whole word: its topic, or the URL,
    `<owner>/<repo>#<n>` or `#<n>` of its issue or pull request. One turn may
    name several units, and counts for each. A topic is matched in the case the
-   table writes it, so `Alpha` doesn't name `alpha`. A name counts only
-   when it stands by itself: between spaces, commas, semicolons, `|` or em
-   dashes, with nothing else against it but quotes, brackets, paired `*`, a
-   final `'s`, and the `.`, `:`, `!` or `?` that ends it. So `alpha: done`,
-   `(alpha)` and `alpha's` name `alpha`. Anything else makes it part of another
-   name: `alpha#72`, `alpha@v1`, `alpha:72`, `acme/alpha`, `alpha/42`,
-   `alpha.md`, `-alpha`, or a topic inside a URL or a path. A comma between two
-   digits doesn't separate them. A URL that names the unit starts with
-   `https://github.com/`.
+   table writes it, so `Alpha` doesn't name `alpha`. A topic or a
+   number counts only when it stands by itself: between spaces, commas,
+   semicolons, `|` or em dashes, with nothing else against it but quotes,
+   brackets, a `*` that has another on the name's far side, a final `'s`, and
+   the `.`, `:`, `!`, `?` or ellipsis that ends it. So `alpha: done`,
+   `(alpha)`, `alpha's` and `**close alpha**` name `alpha`. Anything else makes
+   it part of another name: `alpha#72`, `alpha@v1`, `alpha:72`, `acme/alpha`,
+   `alpha/42`, `alpha.md`, `-alpha`, `_alpha_`, or a topic inside a URL or a
+   path. A comma between two digits doesn't separate them. A URL that names the
+   unit starts with `https://github.com/`.
 3. The turn was typed after the unit's latest dispatch, so the message that
    asked for the work isn't taken for the word on what became of it. That time
    is the latest evidence at the session's `dispatch` state naming the topic. A

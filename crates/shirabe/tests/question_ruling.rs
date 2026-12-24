@@ -462,6 +462,11 @@ fn a_topic_joined_to_something_else_is_not_the_units_name() {
         "is it `alpha`?",
         "**alpha**'s over",
         "that call is alpha's.",
+        "**close alpha**",
+        "*drop alpha*, please",
+        "**beta and alpha** are over",
+        "{alpha} and <beta>",
+        "<alpha> is over",
         "beta|alpha",
         "alpha...",
         "acme/alpha#13 is over, so alpha is too",
@@ -506,12 +511,14 @@ fn a_topic_joined_to_something_else_is_not_the_units_name() {
         "close alpha~2",
         "close alpha&co",
         "close alpha*",
+        "delete *alpha",
         "see $alpha",
         "see alpha%20x",
         "see alpha:https://example.com",
         "see [alpha](https://example.com)",
         "see HTTPS://example.com/?alpha",
         "see ftp://example.com/?alpha",
+        "see ftp://example.com/a,alpha",
         "see example.com/?alpha",
     ] {
         let c = Case::new(text);
@@ -525,7 +532,17 @@ fn a_topic_joined_to_something_else_is_not_the_units_name() {
 /// another name, and a comma inside a number doesn't end one.
 #[test]
 fn a_number_joined_to_something_else_names_nothing() {
-    for text in ["(#12)", "#12: over", "#13,#12", "**#12**", "#12's over"] {
+    for text in [
+        "(#12)",
+        "#12: over",
+        "#13,#12",
+        "**#12**",
+        "**close #12**",
+        "**close acme/app#12**",
+        "#12's over",
+        "`https://github.com/acme/app/issues/13`,`https://github.com/acme/app/issues/12`",
+        "**https://github.com/acme/app/issues/13**,**https://github.com/acme/app/issues/12**",
+    ] {
         let c = Case::new(text);
         c.recorded(&c.rule());
     }
