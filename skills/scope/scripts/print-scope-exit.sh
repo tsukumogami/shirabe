@@ -8,9 +8,11 @@
 # human-facing contract, asserted by evals; parents read the result itself.
 #
 #   /scope finished: exit=<exit>; artifact=<path>
-#   intent=<continue|stop|none>                   always
-#   outcome=<scoped|handed-off-multi-pr|executed|error>
-#                                                 full-run, executed, or error
+#   intent=<continue|stop|none>                   always, but for a run ended
+#                                                 with its unit
+#   outcome=<scoped|handed-off-multi-pr|executed|error|unit-ended>
+#                                                 full-run, executed, error, or
+#                                                 a run ended with its unit
 #   step=<step>                                   error only
 #   next=<command>                                full-run (and a refusal that
 #                                                 names where to go instead);
@@ -29,6 +31,11 @@
 # and question=<identity>, the identity dropped unless it is two names of
 # letters, digits, `_`, `.` and `-` joined by one `/`, and the command that
 # continues the run.
+#
+# A run ended because its unit is over (unit_ended, scripts/end-unit-run.sh)
+# prints `/scope stopped: the unit this run was working on is over` and
+# outcome=unit-ended. It has no intent= line, since the result it's read from
+# doesn't carry the run's intent, and no next= line: nothing is left to do.
 #
 # Re-evaluation, abandonment and cancel print today's exit record with no
 # outcome= line. A refusal prints today's refusal text, then intent=,
@@ -142,7 +149,7 @@ STARTABLE=$(printf '%s' "$PAYLOAD" | jq -r '.startable // "" | strings' \
     | LC_ALL=C grep -E '^#[1-9][0-9]* [^[:cntrl:]]+$' || true)
 
 case "$STATE" in
-    done_full_run|done_republished|done_executed|done_re_evaluation|done_abandonment|done_cancelled|done_refused|done_error|done_waiting) ;;
+    done_full_run|done_republished|done_executed|done_re_evaluation|done_abandonment|done_cancelled|done_refused|done_error|done_waiting|unit_ended) ;;
     *) echo "$PROG: [$STATE] is not a /scope terminal" >&2; exit 1 ;;
 esac
 
@@ -250,6 +257,10 @@ case "$STATE" in
         printf 'outcome=waiting\n'
         line question "$QUESTION"
         printf 'next=/scope %s\n' "$TOPIC"
+        ;;
+    unit_ended)
+        printf '/scope stopped: the unit this run was working on is over\n'
+        printf 'outcome=unit-ended\n'
         ;;
     done_refused)
         refusal_text

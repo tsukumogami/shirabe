@@ -29,6 +29,11 @@ set -euo pipefail
 # transition resolution, and a `when:` clause is what makes the gate
 # load-bearing.
 #
+# A `when:` that asks for vars.UNIT_ENDED and nothing else doesn't count. Every
+# non-terminal state of the worker templates has that condition on its edges
+# (scripts/add-unit-ended-edges.py), and it holds on every ordinary run, so the
+# state still advances straight through.
+#
 # Terminal states are exempt, and the exemption is structural rather than a
 # concession: a terminal cannot have a transition at all, so `done_blocked` and
 # its siblings can never satisfy the rule. Flagging them would be a false
@@ -216,7 +221,7 @@ scan_states() {
             sub(/:[[:space:]]*$/, "", state)
             sub(/^[[:space:]]+/, "", state)
             state_line = NR
-            terminal = 0; accepts = 0; guarded = 0
+            terminal = 0; accepts = 0; guarded = 0; when_at = -1
             next
         }
 
@@ -224,6 +229,18 @@ scan_states() {
 
         /^    terminal:[[:space:]]*true[[:space:]]*$/ { terminal = 1; next }
         /^    accepts:[[:space:]]*$/ { accepts = 1; next }
+
+        # A block `when:` guards the state once one of its own keys is anything
+        # but vars.UNIT_ENDED. One written on the line itself guards it as is.
+        when_at >= 0 && !/^[[:space:]]*(#|$)/ {
+            if (indent_of($0) <= when_at) when_at = -1
+            else {
+                if (when_key < 0) when_key = indent_of($0)
+                if (indent_of($0) == when_key && $0 !~ /^[[:space:]]+vars\.UNIT_ENDED:/) guarded = 1
+                next
+            }
+        }
+        /^[[:space:]]+when:[[:space:]]*(#.*)?$/ { when_at = indent_of($0); when_key = -1; next }
         /^[[:space:]]+when:/ { guarded = 1; next }
 
         END { flush() }

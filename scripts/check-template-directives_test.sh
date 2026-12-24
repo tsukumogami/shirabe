@@ -132,6 +132,127 @@ EOF
     teardown
 }
 
+# The malformed state with the edges scripts/add-unit-ended-edges.py writes. The
+# condition holds on every ordinary run, so koto still advances straight through.
+test_unit_ended_condition_is_no_guard() {
+    local name="a when that asks for UNIT_ENDED alone is no guard"
+    setup
+    demo_template <<'EOF'
+---
+name: demo
+version: "1.0"
+initial_state: gather
+
+states:
+  gather:
+    accepts:
+      outcome:
+        type: enum
+        values: [landed, refused]
+        required: true
+    transitions:
+      - target: done
+        when:
+          vars.UNIT_ENDED:
+            is_set: false
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
+
+  done:
+    terminal: true
+
+  unit_ended:
+    terminal: true
+---
+
+# Demo
+EOF
+    assert_fails "$name" "state 'gather' accepts evidence with no guarded transition" \
+        "$TEST_DIR/skills/demo/koto-templates/demo.md"
+    teardown
+}
+
+# Beside a condition on evidence, in either order, the state is guarded.
+test_unit_ended_beside_a_guard_passes() {
+    local name="UNIT_ENDED after the condition that guards the state passes"
+    setup
+    demo_template <<'EOF'
+---
+name: demo
+version: "1.0"
+initial_state: gather
+
+states:
+  gather:
+    accepts:
+      outcome:
+        type: enum
+        values: [landed, refused]
+        required: true
+    transitions:
+      - target: done
+        when:
+          outcome: landed
+          vars.UNIT_ENDED:
+            is_set: false
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
+
+  done:
+    terminal: true
+
+  unit_ended:
+    terminal: true
+---
+
+# Demo
+EOF
+    assert_passes "$name" "$TEST_DIR/skills/demo/koto-templates/demo.md"
+    teardown
+
+    name="UNIT_ENDED before the condition that guards the state passes"
+    setup
+    demo_template <<'EOF'
+---
+name: demo
+version: "1.0"
+initial_state: gather
+
+states:
+  gather:
+    accepts:
+      outcome:
+        type: enum
+        values: [landed, refused]
+        required: true
+    transitions:
+      - target: done
+        when:
+          vars.UNIT_ENDED:
+            is_set: false
+          outcome: landed
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
+
+  done:
+    terminal: true
+
+  unit_ended:
+    terminal: true
+---
+
+# Demo
+EOF
+    assert_passes "$name" "$TEST_DIR/skills/demo/koto-templates/demo.md"
+    teardown
+}
+
 # The same state, guarded. This is the shape the rule asks for.
 test_guarded_state_passes() {
     local name="guarded transition passes rule one"
@@ -1257,6 +1378,8 @@ test_shipped_templates_have_four_known_violations() {
 # ---------------------------------------------------------------------------
 
 test_malformed_state_fails
+test_unit_ended_condition_is_no_guard
+test_unit_ended_beside_a_guard_passes
 test_guarded_state_passes
 test_terminal_with_accepts_passes
 test_directive_prose_is_not_parsed_as_states
