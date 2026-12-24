@@ -380,7 +380,7 @@ NOMAP_REASON=$(sed -n 's/^NOMAP_HOSTED_REASON="\(.*\)"$/\1/p' "$SCRIPT_DIR/run-v
 UNDECIDED_REASON=$(sed -n 's/^UNDECIDED_REASON="\(.*\)"$/\1/p' "$SCRIPT_DIR/run-verification.sh")
 [ -n "$NOMAP_REASON" ] && [ -n "$UNDECIDED_REASON" ] \
     || fail "run-verification.sh declares no NOMAP_HOSTED_REASON or UNDECIDED_REASON"
-NONE_REASON="no verification: the repository has no verification map, no pull-request workflow that reaches the change and no test entry point"
+NONE_REASON="no verification: the repository has no verification map, no pull-request workflow known to reach the change and no test entry point"
 # One edge per answer of deferral_reason, each writing the reason
 # run-verification.sh holds for it, so the body record checks the same words.
 # deferral_reason_edge <exit>: the reason the auto edge on <exit> writes.

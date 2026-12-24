@@ -495,6 +495,25 @@ STUB_MODE=canned STUB_RC=2 STUB_RESPONSE='{"code":"var_mismatch","command":"init
     run_stub s1 "$T/t.md" "$A" --wording "$T/wording-replace.tsv"
 assert_eq "another refusal prints no live line and keeps koto's exit code" "refused=var_mismatch|2" "$STDOUT|$RC"
 
+# --- --dispatched-by: passed through in both spellings, and checked first ------------
+
+for form in "--dispatched-by execute-p" "--dispatched-by=execute-p"; do
+    A=$(new_args "$OUTSIDE" '[["TOPIC","t1"]]')
+    # shellcheck disable=SC2086  # one spelling is two words
+    run_stub s1 "$T/t.md" "$A" --attach-live $form
+    assert_eq "[$form] reaches koto as two arguments" \
+        "$(printf '%s\n' init s1 --template "$T/t.md" --vars-file "$A" --attach-live --dispatched-by execute-p)" "$(cat "$STUB_LOG")"
+done
+for bad in "" "-x" "a b" "a/b"; do
+    A=$(new_args "$OUTSIDE" '[["TOPIC","t1"]]')
+    run_stub s1 "$T/t.md" "$A" --dispatched-by "$bad"
+    if [ "$RC" -eq 64 ] && ! stub_called && [ ! -e "$A" ]; then
+        pass "a malformed --dispatched-by '$bad' is a usage error with no koto call, and the file is removed"
+    else
+        fail "--dispatched-by '$bad': rc=$RC, koto called: $(stub_called && echo yes || echo no), file left: $([ -e "$A" ] && echo yes || echo no)"
+    fi
+done
+
 # --- the session_opened event -------------------------------------------------------
 #
 # A copy of the script runs beside a stand-in scripts/emit-event.sh that logs

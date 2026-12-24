@@ -20,7 +20,8 @@ use std::path::{Path, PathBuf};
 
 use guard_records::{now_ms, stamp};
 use question_support::{good, json, stored_of, Standin};
-use serde_json::json;
+use question_support::{stored_with, DECLARED_KEYS};
+use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 const QUESTION: &str = "sid-solo/000000000001";
@@ -630,4 +631,45 @@ fn a_test_account_home_naming_no_usable_directory_is_ignored() {
         );
         assert!(answers(&s).is_empty(), "{value:?}: {:?}", s.log());
     }
+}
+
+/// With no `--call`, `answer` finds the prompt by the words of the stored
+/// content, so this fails when the content can't be read. The other way to find
+/// it is by koto's prompt header, so the call's header here matches none.
+#[test]
+fn a_prompt_for_a_question_that_says_what_it_asks_for_is_found_by_its_words() {
+    let of = |stored: &[u8]| {
+        let s = Standin::new();
+        typed_koto(&s);
+        s.attach_content(QUESTION, stored);
+        let h = harness(&s, None);
+        let shown: Value = serde_json::from_slice(stored).unwrap();
+        let call = json!({"type": "assistant", "message": {"content": [{
+            "type": "tool_use", "id": "toolu_1", "name": "AskUserQuestion",
+            "input": {"questions": [{
+                "header": "#shown",
+                "question": shown["question"],
+                "options": shown["options"],
+            }]},
+        }]}});
+        std::fs::write(h.record(), format!("{call}\n")).unwrap();
+        let out = s
+            .cmd(&["answer", QUESTION, "--in", "manager"])
+            .env_remove("CLAUDE_CONFIG_DIR")
+            .env("KOTO_TEST_ACCOUNT_HOME", &h.account)
+            .env("CLAUDE_CODE_SESSION_ID", &h.hid)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(out.status.code(), Some(0), "{stdout}");
+        // The harness session's name is the test's own, new each time.
+        (
+            stdout.replace(&h.hid, "HID"),
+            answers(&s).join("\n").replace(&h.hid, "HID"),
+        )
+    };
+    let plain = stored_of(&good());
+    let want = of(&plain);
+    assert!(want.1.contains("toolu_1"), "{}", want.1);
+    assert_eq!(of(&stored_with(&plain, &DECLARED_KEYS)), want);
 }

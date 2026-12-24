@@ -124,18 +124,9 @@ jobs:
             exit 1
           fi
 
-      - name: Determine effective token
-        id: token
-        run: |
-          if [ -n "${{ secrets.token }}" ]; then
-            echo "token=${{ secrets.token }}" >> "$GITHUB_OUTPUT"
-          else
-            echo "token=${{ github.token }}" >> "$GITHUB_OUTPUT"
-          fi
-
       - name: Validate token permissions
         env:
-          GH_TOKEN: ${{ steps.token.outputs.token }}
+          GH_TOKEN: ${{ secrets.token || github.token }}
         run: |
           # Verify the token can push by checking repo permissions
           PERMISSION=$(gh api "repos/$GITHUB_REPOSITORY" --jq '.permissions.push // false')
@@ -147,7 +138,7 @@ jobs:
 
       - name: Validate no existing tag
         env:
-          GH_TOKEN: ${{ steps.token.outputs.token }}
+          GH_TOKEN: ${{ secrets.token || github.token }}
           TAG: ${{ inputs.tag }}
         run: |
           # This runs before Checkout, so there is no local repository and no
@@ -169,7 +160,7 @@ jobs:
       - name: Validate draft release exists
         id: draft
         env:
-          GH_TOKEN: ${{ steps.token.outputs.token }}
+          GH_TOKEN: ${{ secrets.token || github.token }}
           TAG: ${{ inputs.tag }}
         run: |
           # gh release view can't find drafts by tag when the git tag doesn't
@@ -199,7 +190,7 @@ jobs:
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
           ref: ${{ inputs.ref }}
-          token: ${{ steps.token.outputs.token }}
+          token: ${{ secrets.token || github.token }}
           fetch-depth: 0
 
       - name: Configure git
@@ -477,7 +468,7 @@ jobs:
         if: ${{ inputs.dry-run == false }}
         id: tag
         env:
-          GH_TOKEN: ${{ steps.token.outputs.token }}
+          GH_TOKEN: ${{ secrets.token || github.token }}
           TAG: ${{ inputs.tag }}
           DRAFT_FOUND: ${{ steps.draft.outputs.found }}
           RELEASE_SHA: ${{ steps.release.outputs.sha }}
