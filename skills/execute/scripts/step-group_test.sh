@@ -20,6 +20,16 @@
 #              step in the checkout with nothing recorded; a group with a step
 #              still to land comes back as open, so step 4 does not start
 #              while step 2 has finished but not landed, and does once it has;
+#   event      through a stand-in emit-event.sh: each child sends one
+#              session_opened with unit.mode=plan_backed when next first
+#              hands it out, after its record is written; a second next, a
+#              resumed run, an open group and a retried step send none; a
+#              record that can't be read or written sends none, and the next
+#              call sends it; two calls at once send one between them, a lock
+#              a dead call left is replaced, and a call that can't have the
+#              lock sends none; and in every
+#              case, a helper that is missing, fails, prints or hangs
+#              included, next prints and exits as it did;
 #   cut        makes the worktree and step branch at the shared head, binds
 #              the child there (a tick from the checkout is refused, one from
 #              the worktree runs), finds both again on a second call, and
@@ -126,8 +136,31 @@ cat > "$STUB/check-verification.sh" <<'EOF'
 echo "check-verification $* cwd=$(pwd -P)" >> "$STUB/log"
 exit "$(cat "$STUB/verdict_rc")"
 EOF
+# The stand-in event helper logs one line a call, with the record of the child
+# it was called for as it is at that moment. emit_mode: ok, fail, noisy, or
+# hang (it waits for $STUB/release, 20 seconds at most, then says it ended).
+export STEP_GROUP_EMIT_EVENT="$STUB/emit-event.sh"
+export SHIRABE_STATE_DIR="$WORK/state"
+cat > "$STUB/emit-event.sh" <<'EOF'
+#!/usr/bin/env bash
+for a in "$@"; do case "$a" in unit.koto_session=*) child=${a#*=} ;; esac; done
+rec=none
+koto context exists "${child%%.*}" "child_opened/$child" && rec=recorded
+echo "$* record=$rec" >> "$STUB/events"
+case "$(cat "$STUB/emit_mode")" in
+    fail) exit 1 ;;
+    noisy) echo "step=forged"; echo noise >&2 ;;
+    hang)
+        n=0
+        while [ ! -e "$STUB/release" ] && [ "$n" -lt 200 ]; do sleep 0.1; n=$((n + 1)); done
+        echo ended >> "$STUB/ended"
+        ;;
+esac
+EOF
 chmod +x "$STUB"/*.sh
 stub_reset() {
+    rm -f "$STUB/events" "$STUB/release" "$STUB/ended"
+    echo ok > "$STUB/emit_mode"
     : > "$STUB/log"
     echo standard > "$STUB/floor"
     echo 0 > "$STUB/check_rc"
@@ -382,6 +415,179 @@ lacks "next: a limit of 1 starts no second step" "step=step-3"
 check "next: a limit of 1 records nothing" '! has_ledger'
 sg next "$SESSION" 9 "$TASKS"
 expect "next: a limit outside 1 to 6 is refused" 1
+
+# --- next: the session_opened event ------------------------------------------------
+
+# sent [<child>]: how many events went out, for the child when one is named.
+sent() {
+    [ -f "$STUB/events" ] || { echo 0; return 0; }
+    grep -c "unit\.koto_session=${1:-}${1:+ }" "$STUB/events"
+}
+
+setup ev-a "$FOUR"
+sg next "$SESSION" 2 "$TASKS"
+PLAIN_OUT=$OUT
+check "event: a child handed out in the checkout sends one session_opened, plan_backed, after its record is written" \
+    '[ "$(cat "$STUB/events")" = "event --scope unit-cost --kind session_opened --koto-dir $REPO unit.koto_session=ev-a.step-1 unit.template=work-on unit.outcome=new unit.mode=plan_backed record=recorded" ]'
+check "event: next still writes no group record for it" '! has_ledger'
+sg next "$SESSION" 2 "$TASKS"
+expect "event: a second next hands the child out again" 0 "group=1 mode=checkout" "step=step-1 child=ev-a.step-1"
+check "event: and sends nothing more" '[ "$(sent)" = 1 ] && [ "$OUT" = "$PLAIN_OUT" ]'
+# A resumed run: the parent ticked again, then next.
+(cd "$REPO" && koto next "$SESSION" --no-cleanup >/dev/null 2>&1)
+sg next "$SESSION" 2 "$TASKS"
+expect "event: a resumed run hands the child out again" 0 "step=step-1 child=ev-a.step-1"
+check "event: and sends nothing more for it" '[ "$(sent)" = 1 ]'
+finish step-1
+sg next "$SESSION" 2 "$TASKS"
+expect "event: the next group is two steps" 0 "group=1 mode=worktrees"
+check "event: a group sends one event a child" \
+    '[ "$(sent)" = 3 ] && [ "$(sent ev-a.step-2)" = 1 ] && [ "$(sent ev-a.step-3)" = 1 ]'
+sg next "$SESSION" 2 "$TASKS"
+expect "event: the group comes back open" 0 "group=1 mode=open"
+check "event: an open group sends nothing more" '[ "$(sent)" = 3 ]'
+
+# A step that failed and is retried: koto takes the child back to its start.
+setup ev-retry "$FOUR"
+sg next "$SESSION" 2 "$TASKS"
+finish step-1 "$REPO" blocked
+printf '{"retry_failed": {"children": ["step-1"], "include_skipped": true}}\n' > "$WORK/ev.json"
+(cd "$REPO" && koto next "$SESSION" --with-data @"$WORK/ev.json" --no-cleanup >/dev/null 2>&1)
+sg next "$SESSION" 2 "$TASKS"
+expect "event: a retried step's child is handed out again" 0 "step=step-1 child=ev-retry.step-1"
+check "event: a retried step sends nothing more" '[ "$(sent)" = 1 ]'
+
+# A record that can't be read or written: a koto in front of the real one
+# fails that one call.
+REAL_KOTO=$(command -v koto)
+mkdir -p "$WORK/badkoto"
+cat > "$WORK/badkoto/koto" <<EOF
+#!/usr/bin/env bash
+case "\$1 \$2 \$4" in "context \$BAD_CALL child_opened/"*) echo broken; echo broken >&2; exit 3 ;; esac
+exec "$REAL_KOTO" "\$@"
+EOF
+chmod +x "$WORK/badkoto/koto"
+for call in exists add; do
+    setup "ev-bad-$call" "$FOUR"
+    RC=0
+    OUT=$(cd "$REPO" && BAD_CALL=$call PATH="$WORK/badkoto:$PATH" bash "$SG" next "$SESSION" 2 "$TASKS" 2>"$ERR") || RC=$?
+    check "event: when the record's $call fails, next hands the child out as before and sends nothing" \
+        '[ "$RC" = 0 ] && [ "$OUT" = "group=1 mode=checkout
+step=step-1 child=ev-bad-'"$call"'.step-1" ] && [ ! -s "$ERR" ] && [ "$(sent)" = 0 ]'
+done
+# A group is recorded before its events: when the events don't go out with it,
+# the next `next`, which finds the group open, sends them.
+setup ev-late "$FOUR"
+finish step-1
+(cd "$REPO" && BAD_CALL=add PATH="$WORK/badkoto:$PATH" bash "$SG" next "$SESSION" 2 "$TASKS" >/dev/null 2>&1)
+check "event: a group whose records couldn't be written is recorded and sends nothing" 'has_ledger && [ "$(sent)" = 0 ]'
+sg next "$SESSION" 2 "$TASKS"
+expect "event: the group comes back open after that" 0 "group=1 mode=open"
+check "event: and sends each child's event then" \
+    '[ "$(sent)" = 2 ] && [ "$(sent ev-late.step-2)" = 1 ] && [ "$(sent ev-late.step-3)" = 1 ]'
+sg next "$SESSION" 2 "$TASKS"
+check "event: and only once" '[ "$(sent)" = 2 ]'
+
+# The same, once a step has its worktree: its child's session is found there.
+setup ev-cut "$FOUR"
+finish step-1
+(cd "$REPO" && BAD_CALL=add PATH="$WORK/badkoto:$PATH" bash "$SG" next "$SESSION" 2 "$TASKS" >/dev/null 2>&1)
+sg cut "$SESSION" step-2 "$SHARED"
+WT=$(sed -n 's/^worktree=//p' <<<"$OUT")
+sg next "$SESSION" 2 "$TASKS"
+check "event: a late event for a step that was cut names its worktree, the other's the checkout" \
+    '[ -n "$WT" ] && [ "$WT" != "$REPO" ] && grep -qF -- "--koto-dir $WT unit.koto_session=ev-cut.step-2 " "$STUB/events" \
+        && grep -qF -- "--koto-dir $REPO unit.koto_session=ev-cut.step-3 " "$STUB/events" && [ "$(sent)" = 2 ]'
+
+# The lock: of two calls at once one sends, and a lock that can't be had, or
+# that a dead call left, never holds up the step.
+# next_is_plain <session>: next handed out step 1 as it always does.
+next_is_plain() {
+    [ "$RC" = 0 ] && [ ! -s "$ERR" ] && [ "$OUT" = "group=1 mode=checkout
+step=step-1 child=$1.step-1" ]
+}
+started_at() { ps -o lstart= -p "$1" | tr -s ' ' | sed 's/^ //; s/ $//'; }
+LOCKS="$SHIRABE_STATE_DIR/locks"
+mkdir -p "$LOCKS"
+
+setup lock-held "$FOUR"
+LOCK="$LOCKS/step-group.lock-held.lock"
+printf '%s\t%s\n' "$$" "$(started_at "$$")" > "$LOCK"
+sg next "$SESSION" 2 "$TASKS"
+check "event: while another call holds the lock, next hands the step out as before and sends nothing" \
+    'next_is_plain lock-held && [ "$(sent)" = 0 ]'
+check "event: and leaves the other call's lock alone" '[ -f "$LOCK" ]'
+rm -f "$LOCK"
+sg next "$SESSION" 2 "$TASKS"
+check "event: once the lock is free, the next call sends the event" 'next_is_plain lock-held && [ "$(sent)" = 1 ]'
+check "event: and gives the lock back" '[ ! -e "$LOCK" ]'
+
+true &
+GONE=$!
+wait "$GONE"
+for left in gone reused nobody; do
+    setup "lock-$left" "$FOUR"
+    LOCK="$LOCKS/step-group.lock-$left.lock"
+    case "$left" in
+        gone) printf '%s\tMon Jan 1 00:00:00 2024\n' "$GONE" > "$LOCK" ;;
+        reused) printf '%s\tMon Jan 1 00:00:00 2024\n' "$$" > "$LOCK" ;;
+        nobody) : > "$LOCK" ;;
+    esac
+    sg next "$SESSION" 2 "$TASKS"
+    check "event: a lock left behind ($left) is replaced, and the event goes out" \
+        'next_is_plain "lock-$left" && [ "$(sent)" = 1 ] && [ ! -e "$LOCK" ]'
+done
+
+setup lock-none "$FOUR"
+: > "$WORK/not-a-dir"
+RC=0
+OUT=$(cd "$REPO" && SHIRABE_STATE_DIR="$WORK/not-a-dir" bash "$SG" next "$SESSION" 2 "$TASKS" 2>"$ERR") || RC=$?
+check "event: where no lock can be made, next hands the step out as before and sends nothing" \
+    'next_is_plain lock-none && [ "$(sent)" = 0 ]'
+sg next "$SESSION" 2 "$TASKS"
+check "event: and the next call that can make one sends it" 'next_is_plain lock-none && [ "$(sent)" = 1 ]'
+
+for round in 1 2 3; do
+    setup "lock-two$round" "$FOUR"
+    (cd "$REPO" && exec bash "$SG" next "$SESSION" 2 "$TASKS" > "$WORK/two.out" 2>&1) &
+    TWO=$!
+    sg next "$SESSION" 2 "$TASKS"
+    RC2=0
+    wait "$TWO" || RC2=$?
+    check "event: two calls at once print the same, exit 0 and send one event (round $round)" \
+        'next_is_plain "lock-two$round" && [ "$RC2" = 0 ] && [ "$(cat "$WORK/two.out")" = "$OUT" ] && [ "$(sent)" = 1 ]'
+done
+setup ev-dead "$FOUR"
+sg next "$SESSION" 2 "$TASKS"
+check "event: the same two children do send when the record works" '[ "$(sent)" = 1 ]'
+
+for mode in fail noisy missing; do
+    setup "ev-$mode" "$FOUR"
+    if [ "$mode" = missing ]; then export STEP_GROUP_EMIT_EVENT="$STUB/none.sh"; else echo "$mode" > "$STUB/emit_mode"; fi
+    sg next "$SESSION" 2 "$TASKS"
+    export STEP_GROUP_EMIT_EVENT="$STUB/emit-event.sh"
+    check "event: a helper that is $mode changes neither the output nor the exit code" \
+        '[ "$RC" = 0 ] && [ "$OUT" = "group=1 mode=checkout
+step=step-1 child=ev-'"$mode"'.step-1" ] && [ ! -s "$ERR" ]'
+done
+
+# Helpers that hang: the output is complete while they run, and a group's run
+# side by side.
+setup ev-hang "$FOUR"
+finish step-1
+echo hang > "$STUB/emit_mode"
+(cd "$REPO" && exec bash "$SG" next "$SESSION" 2 "$TASKS" > "$WORK/hang.out" 2>"$ERR") &
+HUNG=$!
+n=0
+while [ "$(sent)" -lt 2 ] && [ "$n" -lt 150 ]; do sleep 0.1; n=$((n + 1)); done
+check "event: with helpers that hang, both events are under way at once and the output is complete" \
+    '[ "$(sent)" = 2 ] && [ ! -e "$STUB/ended" ] && [ "$(cat "$WORK/hang.out")" = "group=1 mode=worktrees
+step=step-2 child=ev-hang.step-2
+step=step-3 child=ev-hang.step-3" ]'
+: > "$STUB/release"
+RC=0
+wait "$HUNG" || RC=$?
+check "event: and next exits 0 once they are gone" '[ "$RC" = 0 ]'
 
 # --- cut -------------------------------------------------------------------------
 
