@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Accepted
+status: In Progress
 problem: |
   A person using Claude Code through a program that hosts the session can't
   always be asked a question, and a reply they type is never recorded as
@@ -18,7 +18,7 @@ source_issue: 3178
 
 ## Status
 
-Accepted
+In Progress
 
 Absorbed [BRIEF-hosted-session-answers](docs/briefs/BRIEF-hosted-session-answers.md); carried in Absorbed Brief.
 
