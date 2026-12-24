@@ -1438,7 +1438,8 @@ already run `gh pr ready`):
 | 16 | `CLEAN`, requested | `mergeable:<method>:<headRefOid>` | run `merge-exec.sh` |
 | 17 | after 16, confirm read `MERGED` | `merged` | `merged` |
 | 18 | after 16, merge call failed, or the fresh verdict `merge-exec.sh` computes differs | `not-merged:merge-call-failed` | `ready-awaiting-merge` |
-| 19 | after 16, not `MERGED` within 20 s | `not-merged:merge-not-observed` | `ready-awaiting-merge`; the report says the PR may still be queued |
+| 19 | after 16, not `MERGED` within 20 s, and a read said `OPEN` or `CLOSED` | `not-merged:merge-not-observed` | `ready-awaiting-merge`; the report says the PR may still be queued |
+| 20 | after 16, no read within 20 s said `MERGED`, `OPEN` or `CLOSED` | `not-merged:confirm-unreadable` | `merged` when the verdict had read this PR as `MERGED` (`seen_merged`), otherwise as row 19 |
 
 Rows 12 to 14 check the requirements themselves rather than trusting
 `mergeStateStatus`, so a token that could bypass protection (an administrator
