@@ -339,13 +339,46 @@ else
     ' "$TEMPLATE")
     [ -n "$BLOCK" ] || { echo "staleness_check not found in $TEMPLATE" >&2; exit 2; }
 
+    # What koto said when a call of the current case failed. `drive` runs in a
+    # command substitution that only carries the state out, so this goes
+    # through a file.
+    KOTO_FAILURE="$WORK/koto-failure"
+
+    # koto_step <koto arguments> -- one koto call, its stdout left in
+    # $WORK/koto-out. A call that fails adds its exit code and both streams to
+    # $KOTO_FAILURE: koto prints a refusal on stdout, as JSON, and warnings on
+    # stderr.
+    koto_step() {
+        local rc
+        koto "$@" >"$WORK/koto-out" 2>"$WORK/koto-err"
+        rc=$?
+        if [ "$rc" -ne 0 ]; then
+            {
+                echo "koto $1 exited $rc"
+                awk '{ print "  stdout: " $0 }' "$WORK/koto-out"
+                awk '{ print "  stderr: " $0 }' "$WORK/koto-err"
+            } >> "$KOTO_FAILURE"
+        fi
+        return "$rc"
+    }
+
+    # fail_driven <message> -- fail for a case that ran `drive`, with what koto
+    # said under it. The lines are indented because check-skill.sh repeats a
+    # FAIL line together with the indented lines that follow it.
+    fail_driven() {
+        fail "$*"
+        sed 's/^/    /' "$KOTO_FAILURE"
+    }
+
     # drive <exit-or-timeout> <evidence-json-or-empty> [block] -- prints the
     # state the run is in after the first tick and, with evidence, one
-    # submission. `timeout` makes the gate outlive a 1-second limit so koto
-    # reports exit_code -1. [block] replaces the shipped block, for the
-    # mutation control below.
+    # submission; or `init-failed` or `next-failed` when koto failed where no
+    # case expects it to, with its message in $KOTO_FAILURE. `timeout` makes
+    # the gate outlive a 1-second limit so koto reports exit_code -1. [block]
+    # replaces the shipped block, for the mutation control below.
     drive() {
-        local how="$1" data="$2" block="${3:-$BLOCK}" dir session cmd timeout_line=""
+        local how="$1" data="$2" block="${3:-$BLOCK}" dir session cmd timeout_line="" rc
+        : > "$KOTO_FAILURE"
         dir=$(mktemp -d) || exit 1; TMPS+=("$dir")
         session="staleness-state-$$-$RANDOM"
         if [ "$how" = timeout ]; then
@@ -370,14 +403,17 @@ else
                 '## start' 'Start.' '## staleness_check' 'Submit staleness_signal.' \
                 '## analysis' 'Analysis.' '## introspection' 'Introspection.' '## release_issue' 'Hand-back.' '## done_blocked' 'Blocked.'
         } > "$dir/fixture.md"
-        koto init "$session" --template "$dir/fixture.md" --var ISSUE_NUMBER=7 >/dev/null 2>&1 || { echo "init-failed"; return; }
+        koto_step init "$session" --template "$dir/fixture.md" --var ISSUE_NUMBER=7 || { echo "init-failed"; return; }
         printf '%s\n' "$session" >> "$SESSIONS_FILE"
-        if [ -z "$data" ]; then
-            koto next "$session" 2>/dev/null | jq -r '.state // "none"'
-            return
+        koto_step next "$session" || { echo "next-failed"; return; }
+        if [ -n "$data" ]; then
+            # Exit 2 is koto refusing the evidence, which some cases expect: it
+            # leaves no state to read. Any other failure is never expected.
+            koto_step next "$session" --with-data "$data"
+            rc=$?
+            case "$rc" in 0|2) ;; *) echo "next-failed"; return ;; esac
         fi
-        koto next "$session" >/dev/null 2>&1
-        koto next "$session" --with-data "$data" 2>/dev/null | jq -r '.state // "none"'
+        jq -r '.state // "none"' "$WORK/koto-out"
     }
 
     # The gate is a routing gate: koto routes on its exit status with no
@@ -396,15 +432,15 @@ else
         got=$(drive "$how" "")
         label="gate result $how, no evidence"
         [ "$how" = timeout ] && label="gate result -1 (timeout), no evidence"
-        if [ "$got" = "$want" ]; then pass "$label -> $got"; else fail "$label: want $want, got $got"; fi
+        if [ "$got" = "$want" ]; then pass "$label -> $got"; else fail_driven "$label: want $want, got $got"; fi
     done
 
     # On exit 2, the one unrouted result, override and blocked are the two
     # answers the state still accepts.
     got=$(drive 2 '{"staleness_signal":"override","detail":"case detail"}')
-    if [ "$got" = analysis ]; then pass "override on gate result 2 -> analysis"; else fail "override on gate result 2: want analysis, got $got"; fi
+    if [ "$got" = analysis ]; then pass "override on gate result 2 -> analysis"; else fail_driven "override on gate result 2: want analysis, got $got"; fi
     got=$(drive 2 '{"staleness_signal":"blocked","detail":"case detail"}')
-    if [ "$got" = done_blocked ]; then pass "blocked on gate result 2 -> done_blocked"; else fail "blocked on gate result 2: want done_blocked, got $got"; fi
+    if [ "$got" = done_blocked ]; then pass "blocked on gate result 2 -> done_blocked"; else fail_driven "blocked on gate result 2: want done_blocked, got $got"; fi
 
     # The values that restated the check's verdict are gone: on exit 2, where
     # the agent is asked, each is refused and the run stays put.
@@ -413,7 +449,7 @@ else
         if [ "$got" = staleness_check ] || [ "$got" = none ]; then
             pass "$signal is no longer accepted (the run stays in staleness_check)"
         else
-            fail "$signal on gate result 2: want a refusal, got $got"
+            fail_driven "$signal on gate result 2: want a refusal, got $got"
         fi
     done
 
@@ -426,7 +462,7 @@ else
     if [ "$got" = analysis ]; then
         pass "mutation control: with the stale edge pointed at analysis, gate result 1 reaches analysis"
     else
-        fail "mutation control: expected the mutated stale edge to route gate result 1 to analysis, got $got"
+        fail_driven "mutation control: expected the mutated stale edge to route gate result 1 to analysis, got $got"
     fi
 fi
 
