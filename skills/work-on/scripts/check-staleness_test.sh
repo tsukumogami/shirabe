@@ -470,6 +470,59 @@ else
     fi
 fi
 
+
+# TEMPORARY MEASUREMENT, taken out again by a revert: how often did the old
+# names, staleness-state-$$-$RANDOM drawn in a command substitution, repeat
+# within one run on this bash? Fails on purpose so the figures reach the log.
+if [ "$(uname)" = Linux ]; then
+    M="$WORK/measure"; mkdir -p "$M/tmp"
+    # One suite run's worth of names, drawn as the old drive() drew them, with
+    # its gaps between cases (milliseconds after each draw, from a recorded
+    # run); `tight` leaves the gaps out. Prints one line per repeat, or `none`.
+    cat > "$M/round.sh" <<'ROUND'
+parent=$RANDOM; parent=$RANDOM
+drive() {
+    local dir session
+    dir=$(mktemp -d) || exit 1
+    session="staleness-state-$$-$RANDOM"
+    if [ "$1" != tight ]; then
+        printf '%s\n' a b c | awk '{ print }' > "$dir/fixture.md"
+        sleep "$1"
+    fi
+    rm -rf "$dir"
+    echo "$session"
+}
+i=0; found=none
+for gap in .056 .046 .031 .048 1.07 .083 .099 .044 .043 .044 .010; do
+    i=$((i + 1))
+    [ "$MODE" = tight ] && gap=tight
+    names[i]=$(drive "$gap")
+    j=1
+    while [ "$j" -lt "$i" ]; do
+        [ "${names[j]}" = "${names[i]}" ] && { echo "case $i repeats case $j"; found=yes; }
+        j=$((j + 1))
+    done
+done
+[ "$found" = yes ] || echo none
+ROUND
+    # measure <mode> <workers> <seconds> -- fresh bash processes until time is up.
+    measure() {
+        local w end; end=$(($(date +%s) + $3))
+        for w in $(seq 1 "$2"); do
+            ( while [ "$(date +%s)" -lt "$end" ]; do
+                  MODE=$1 TMPDIR="$M/tmp" "$BASH" "$M/round.sh" > "$M/$1.$w.one"
+                  echo "run $(sort -u "$M/$1.$w.one" | paste -sd, -)" >> "$M/$1.$w"
+              done ) &
+        done
+        wait
+        cat "$M/$1".[0-9] "$M/$1".[0-9][0-9] 2>/dev/null > "$M/$1.all"
+        echo "    $1: $(grep -c . "$M/$1.all") processes, $(grep -vc '^run none$' "$M/$1.all") with a repeat"
+        grep -v '^run none$' "$M/$1.all" | sort | uniq -c | sort -rn | head -45 | awk '{ $1 = $1; print "      " $0 }'
+    }
+    fail "MEASUREMENT, fails on purpose: old session names on bash $BASH_VERSION"
+    measure gaps 40 75
+    measure tight 3 25
+fi
 echo
 echo "check-staleness: $PASS_COUNT passed, $FAIL_COUNT failed"
 [ "$FAIL_COUNT" -eq 0 ]
