@@ -11,7 +11,7 @@ procedure a session follows around these commands is in
 
 The commands need koto 0.59.1 or later on `PATH`. Every subcommand prints one
 JSON object on standard output and, on failure, a one-line message on
-standard error.
+standard error. `ruling` alone prints a plain line when it succeeds.
 
 ## Exit codes
 
@@ -26,7 +26,7 @@ standard error.
 | 6 | a koto call ran past its time bound and was stopped (`code: koto_timeout`) |
 | 7 | `answer`: koto recorded the owner's answer, but reading it back failed |
 | 8 | `render`: the question given is no longer open |
-| 9 | `render` in any form (`--person owner`, `--need`, named identities) or `answer`: no person is attending, where the question guard would deny a prompt (code `no_person_turn`); nothing is printed for a prompt and nothing is recorded |
+| 9 | `render` in any form (`--person owner`, `--need`, named identities) or `answer`: no person is attending, where the question guard would deny a prompt (code `no_person_turn`); nothing is printed for a prompt and nothing is recorded. `ruling`: the latest turn isn't the owner's word on the unit, and nothing is recorded; `check` names the case ([below](#shirabe-question-ruling)) |
 | 10 | `answer` or `settle`: a koto read before the write didn't finish in time, so nothing was written and the answer is owed (`code: not_recorded`); the error carries the command that records it |
 
 A failure prints `{"v":1,"error":{"exit","code","field","check","message",...}}`,
@@ -178,9 +178,9 @@ positionals after `--`.
 
 ## Where a command records when `--in` is left off
 
-`--in` is optional on every subcommand. Given, it always wins. Left off, the
-command works out a session from the harness session it runs in, named by
-`CLAUDE_CODE_SESSION_ID`:
+`--in` is optional on every subcommand but `ruling`. Given, it always wins.
+Left off, the command works out a session from the harness session it runs in,
+named by `CLAUDE_CODE_SESSION_ID`:
 
 1. The harness session's anchor is the newest `anchor-<harness id>` or
    `anchor-<harness id>-s<n>` that `koto session list` shows. `KOTO_ANCHOR`
@@ -1279,6 +1279,111 @@ bytes.
 
 Output: `{"v":1,"in","label","answers":[...]}`. An empty `answers` means no
 earlier answer covers the label.
+
+## `shirabe question ruling`
+
+```text
+shirabe question ruling --in <session> --unit <topic>
+```
+
+It records what the owner just typed about one unit as their decision on that
+unit, and prints `<session> <id>`, the decision's name. A coordinate session
+runs it in the turn the owner typed. It stops a session from mistaking another
+session's message for the owner's word, or a word about one unit for a word
+about another. No command or script calls it yet.
+
+- `--in`: the coordinate session whose record holds the unit. The decision is
+  recorded there.
+- `--unit`: the unit's topic, as the record's Holdings table names it.
+
+The decision is a settled `judgment` by `person:owner`, whose subject is the
+pointer `unit:<topic>`, whose reason is the typed text, whole, and whose
+evidence is the turn, `typed-turn:<harness session>/<turn>`. The typed text is
+the message that opened the turn, as for `answer --typed`: a message the owner
+types while the turn is still running is neither matched nor recorded, so when
+one changes the word on a unit, ask for it again in a new turn.
+
+The command checks that the owner named the unit, not what they said about it.
+"alpha isn't done" is recorded as readily as "alpha is done", so a reader of
+the decision reads its reason.
+
+It records only when all of this holds:
+
+1. The harness session's latest turn is one the owner typed after the opening
+   turn, by the test `answer --typed` uses, on the record `answer --typed`
+   reads.
+2. The turn names the unit as a whole word: its topic, or the URL,
+   `<owner>/<repo>#<n>` or `#<n>` of its issue or pull request. One turn may
+   name several units, and counts for each. A topic is matched in the case the
+   table writes it, so `Alpha` doesn't name `alpha`. A topic or a
+   number counts only when it stands by itself, so put a space on each side of
+   it. Commas, semicolons, `|`, em dashes, quotes, brackets, `**`, a final `'s`
+   and closing punctuation may touch it too: `alpha: done`, `(alpha)` and
+   `**close alpha**` name `alpha`. Joined to anything else it's part of another
+   name: `alpha#72`, `alpha@v1`, `acme/alpha`, `alpha.md`, `-alpha`, `alpha*`.
+   So is one inside a URL or a path, or in brackets that touch a word or a `/`,
+   as in `feat(beta,alpha)` and `{beta,alpha}.md`. A bracket that opens against
+   a word and never closes runs to the end of the turn. A comma between two
+   digits doesn't separate them, so write `#12, #13` and not `#12,13`. A URL
+   that names the unit starts with `https://github.com/`.
+3. The turn was typed after the unit's latest dispatch, so the message that
+   asked for the work isn't taken for the word on what became of it. That time
+   is the latest evidence at the session's `dispatch` state naming the topic. A
+   unit carried in from an earlier run has none, and the session's own start
+   stands in for it, as in the check on closing a unit off the usual path. A
+   unit whose first dispatch isn't recorded yet reads the same way, so run the
+   command only once the dispatch is recorded.
+
+An issue or pull request names a unit only when the record shows no other row
+of the Holdings table with it. When several units share an issue, its URL and its number are
+refused for all of them, since only the topic says which one is meant. A bare
+`#<n>` is also refused when it is the number of different things in two rows,
+such as issues of two repositories. A number that one row alone has names that
+unit, even when it is both its issue's and its pull request's.
+
+A row's issue is the one its Unit cell gives, `<owner>/<repo>#<n>`, or `#<n>`
+of the repository `coord/pick.json` in the session names as its `host`. For any
+other cell it's the `issue` that file gives the unit. When the file is missing
+or can't be read, a `#<n>` cell still gives its number but no repository, and a
+cell with no number gives no issue at all. While some row's issue number or
+pull request is unknown, every bare `#<n>` is refused, since it could be that
+row's too; a URL isn't. An issue's URL or `<owner>/<repo>#<n>` has to match
+owner, repository and number, and is refused when those of this unit's own
+issue aren't known. The topic, and the URL or `<owner>/<repo>#<n>` of the pull
+request, don't depend on that file. A pull request's cell is emptied once its merge is confirmed, and
+from then on its URL and number no longer name the unit.
+
+Refusals with exit 9, by `code` and `check`:
+
+| `code` | `check` | The case |
+|--------|---------|----------|
+| `no_person_turn` | `peer-message` | the turn holds a message another session sent |
+| `no_person_turn` | `wake-up` | a schedule or a program started the turn |
+| `no_person_turn` | `opening-turn` | the turn is the session's opening one, which can't be told from a brief |
+| `no_person_turn` | `not-typed` | any other turn the record doesn't show the owner typed |
+| `no_person_turn` | `unattended` | the run reads unattended |
+| `no_person_turn` | `record` | the harness record or the turn's text can't be read |
+| `unit_not_named` | `names-no-unit` | the turn names no unit the session holds, in a form listed above |
+| `unit_not_named` | `names-another-unit` | the turn names another unit and not this one |
+| `unit_not_named` | `number-shared` | the number given is an issue or pull request several units share, or different ones of theirs |
+| `unit_not_named` | `url-shared` | the URL given is of an issue or pull request several units share |
+| `unit_not_named` | `number-unsettled` | `#<n>`, and some row's issue or pull request can't be established |
+| `unit_not_named` | `issue-unsettled` | an issue's URL or `<owner>/<repo>#<n>`, and the repository or number of this unit's issue isn't known |
+| `unit_not_named` | `no-holding` | the session holds no unit with that topic |
+| `unit_not_named` | `holdings` | the Holdings table can't be read, or lists the topic twice |
+| `not_after_dispatch` | `before-dispatch` | the turn isn't later than the unit's latest dispatch |
+| `not_after_dispatch` | `log-unread` | the session's log, which holds the dispatch's time, is missing, unreadable, over 64 MiB or too slow to read |
+| `not_after_dispatch` | `no-time` | the log or the turn is read and its time can't be |
+| `text_too_long` | `text-too-long` | the typed text is over the 4096 bytes koto takes as a reason; it's never cut short |
+
+Exit 1 when `--in` isn't a session name or `--unit` a topic, and, with field
+`reply`, when the typed text has the shape of a secret, as `answer --typed`
+refuses one. Exits 3, 4 and 6 are as above.
+
+koto takes a decision's reason only as an argument, so the typed text is in
+koto's argument list while it records, where other processes on the machine can
+read it. It goes as one `--reason=<text>`, so text that starts with a dash
+isn't read as an option.
 
 ## `shirabe question withdraw`
 
