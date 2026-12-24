@@ -155,7 +155,8 @@ empty when there is none): questions the owner already answered in the
 prompt whose answer koto refused. Each answer is kept on this machine, and
 the question is never put to the owner again. Show each with the owner's
 `reply`, when they gave it (`kept_at`) and the `root` session that closes it
-with its `relay_command`. After that print `held`, `provisional`, `answered`, `unseen` and
+with its `relay_command`; when both are null the root couldn't be read just
+now, and a later pass gives it. After that print `held`, `provisional`, `answered`, `unseen` and
 `incomplete`, each under its heading and each marked empty when there is
 nothing.
 

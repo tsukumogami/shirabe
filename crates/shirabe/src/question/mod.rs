@@ -3867,7 +3867,7 @@ fn pending_cmd(a: &PendingArgs) -> Result<Value, Failure> {
                 "needs": needs,
                 "met": met,
                 "held": held,
-                "kept": with_relay(kept_listed),
+                "kept": with_relay(kept_listed, deadline),
                 "incomplete": p.incomplete,
                 "unread_questions": unread_questions,
             }),
@@ -3890,7 +3890,7 @@ fn pending_cmd(a: &PendingArgs) -> Result<Value, Failure> {
         out.insert("met".into(), json!(met));
         out.insert("held".into(), json!(held));
         out.insert("settled_on_intent".into(), json!(settled));
-        out.insert("kept".into(), json!(with_relay(kept_listed)));
+        out.insert("kept".into(), json!(with_relay(kept_listed, deadline)));
         out.insert("incomplete".into(), json!(p.incomplete));
         out.insert("tree_unread".into(), json!(tree_unread));
         out.insert("unread_questions".into(), json!(unread_questions));
@@ -4377,6 +4377,7 @@ fn render_cmd(a: &RenderArgs) -> Result<Value, Failure> {
         // plain text is made safe to print; the prompt's `questions` stay the
         // stored bytes koto checks the answer against (render.rs says why).
         let mut out = render::render(&items, &held, render::Source::Untrusted);
+        out["kept"] = Value::Array(with_relay(kept_listed, deadline));
         // Last, so that a slow read here costs only the notes.
         let mut notes = about::notes(&asks, deadline);
         for e in listed.iter_mut().filter_map(Value::as_object_mut) {
@@ -4392,7 +4393,6 @@ fn render_cmd(a: &RenderArgs) -> Result<Value, Failure> {
         out["unread_questions"] = Value::Array(unread);
         out["derived_headers"] = json!(derived);
         out["addressee_stopped"] = Value::Array(stopped);
-        out["kept"] = Value::Array(with_relay(kept_listed));
         if reads.tree_failed.is_some() {
             // Only the store was read: what it holds is presented beside
             // the unread tree's empty prompts, as `pending` lists it.
@@ -5550,14 +5550,17 @@ fn answer_reads(a: &AnswerArgs, known: &mut AnswerKnown) -> Result<AnswerReady, 
 }
 
 /// Each kept answer's listing entry, with the root that closes it and the
-/// command it runs. A root that can't be read leaves both null.
-fn with_relay(kept: Vec<Value>) -> Vec<Value> {
+/// command it runs. A root that can't be read by `deadline`, the listing's
+/// own, leaves both null: the walk to it is a call for each dispatcher.
+fn with_relay(kept: Vec<Value>, deadline: Instant) -> Vec<Value> {
     kept.into_iter()
         .map(|mut k| {
             let identity = k["identity"].as_str().unwrap_or("").to_string();
-            let root = History::read(&identity)
-                .ok()
-                .and_then(|h| tree_root(&h.raiser()).ok());
+            let root = koto::by(deadline, || {
+                History::read(&identity)
+                    .ok()
+                    .and_then(|h| tree_root(&h.raiser()).ok())
+            });
             k["root"] = json!(root);
             k["relay_command"] = json!(root.as_deref().map(|r| relay_command(&identity, r)));
             k

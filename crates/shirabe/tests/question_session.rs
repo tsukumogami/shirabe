@@ -1439,6 +1439,60 @@ fn render_and_pending_list_a_kept_answer_and_never_prompt_it() {
     );
 }
 
+/// The walk to a kept answer's root is a koto call for each dispatcher, so it
+/// runs in the time the listing's reads share: 4 seconds here, against a walk
+/// of 10. The answer is still listed, with its root unknown.
+#[test]
+fn a_kept_answers_root_is_looked_for_only_in_the_listings_time() {
+    let s = Standin::new();
+    let identity = refusing_question(&s);
+    answer_pick(&s, &identity).assert().code(4);
+    std::fs::remove_file(s.data.join("fail")).unwrap();
+    let run = |n: usize| match n {
+        0 => "solo".to_string(),
+        n => format!("up-{n}"),
+    };
+    for n in 0..10 {
+        s.write(
+            &format!("origin/{}", run(n)),
+            json!({"session": run(n), "via": null, "origin": {"state": "dispatched", "dispatcher": run(n + 1)}}).to_string(),
+        );
+    }
+    s.fleet_koto();
+    s.fleet(
+        None,
+        &[item(&identity, "solo", "this-host", "person:owner")],
+        &[],
+    );
+    s.write("slow", "session origin|1\n");
+    let commands: [&[&str]; 2] = [
+        &["pending", "--in", "solo"],
+        &["render", "--person", "owner", "--in", "solo"],
+    ];
+    for args in commands {
+        let before = s.log().len();
+        let out = s
+            .cmd(args)
+            .env("CLAUDE_CODE_SESSION_ID", HID)
+            .env("SHIRABE_KOTO_CALL_TIMEOUT", "2")
+            .assert()
+            .success()
+            .get_output()
+            .clone();
+        let j = json(&out.stdout);
+        let kept = j["kept"].as_array().unwrap();
+        assert_eq!(kept.len(), 1, "{j}");
+        assert_eq!(kept[0]["identity"], json!(identity), "{j}");
+        assert_eq!(kept[0]["root"], Value::Null, "{j}");
+        assert_eq!(kept[0]["relay_command"], Value::Null, "{j}");
+        let walked = s.log()[before..]
+            .iter()
+            .filter(|l| l.starts_with("session origin"))
+            .count();
+        assert!(walked < 10, "{args:?} walked {walked} dispatchers");
+    }
+}
+
 #[test]
 fn only_the_root_of_the_tree_relays_a_kept_answer() {
     let s = Standin::new();

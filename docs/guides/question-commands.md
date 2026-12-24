@@ -90,10 +90,10 @@ combined read never leaves the reads after it with no time. So, however large
 the store, a person waits at most about 30 seconds for `settle`, or for
 `answer` on a machine with an enrolled owner key (the 20-second budget and
 the 10-second write). Without a key, `answer` adds the combined read's cap,
-about 110 seconds at its default of 80. `render --person owner` takes the
-combined read's cap plus the 20-second budget, about 45 at its default cap.
-When the tree isn't read whole, reading this machine's store as well adds up
-to 10 seconds to it and to `pending`.
+about 110 seconds at its default of 80. `pending` and `render --person owner`
+take the combined read's cap and the 20-second budget, plus a few calls outside
+both, this machine's store among them when the tree isn't read whole: up to 90
+seconds in all ([Giving koto longer](#giving-koto-longer)).
 
 **Why `answer` makes the combined read.** An answer to a question raised on
 another machine is verified there only by this machine's owner key. With no
@@ -164,7 +164,8 @@ has above 25. When the tree isn't read whole, the store's read comes after the
 combined read, and each has all of its own limit: the combined read its cap,
 the store's read the limit of one call. Neither is taken from the budget the
 other reads share. The rest is for the few calls made outside that budget
-before and between them.
+before and between them. A session held by more than eight anchors can take
+longer, since at most eight trees are read at once.
 
 `answer` also takes the limit as a flag, `--call-timeout <seconds>`, 1 to 3600,
 ahead of the variable. With the flag, its reads before the write share nine
@@ -1033,7 +1034,8 @@ Refusals:
   `$HOME/.local/state/shirabe/kept-answers`, one file per question identity,
   readable only by the user), and the error carries `kept`, the `root` of
   the question's tree and the `relay_command` that closes it. From then on
-  `pending` and `render --person owner` list it under `kept` and never
+  `pending` and `render --person owner` list it under `kept`, with both null
+  when koto didn't give the root in the listing's time, and never
   prompt it, and `answer`, `render <identity>` and `render --need` refuse it
   (`field` `kept`). The filter is this machine's: koto still holds the
   question open until the root relays it, so a script reading `pending`
