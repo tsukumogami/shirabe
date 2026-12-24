@@ -6,7 +6,8 @@
 #
 # Covers: the figure with no boundary and after two; boundary counts and the
 # assistant turn of each; one turn per message id with the figure from the
-# id's last record; sidechain, synthetic and malformed records giving no turn
+# id's last record; the turns so far and what each of the latest five
+# compactions left; sidechain, synthetic and malformed records giving no turn
 # and no figure; a half-written line skipped; the same report from the
 # instance, the workspace root and an unrelated directory, and again after
 # five more turns; the window and hard stop for an integer, invalid and unset
@@ -69,7 +70,10 @@ check "boundaries: 0" '[ "$(val boundaries)" = 0 ]'
 check "boundary_turns: none" '[ "$(val boundary_turns)" = none ]'
 check "window: unset" '[ "$(val window)" = unset ]'
 check "no hard_stop line with the window unset" '! grep -q "^hard_stop:" <<<"$OUT"'
-check "five lines at most, four here" '[ "$(grep -c . <<<"$OUT")" -eq 4 ]'
+check "six lines with the window unset" '[ "$(grep -c . <<<"$OUT")" -eq 6 ]'
+check "turns: 2" '[ "$(val turns)" = 2 ]'
+check "after_tokens: none" '[ "$(val after_tokens)" = none ]'
+check "the two lines come last, so the ones before them are the older report" '[ "$(tail -n 2 <<<"$OUT" | cut -d: -f1 | tr "\n" " ")" = "turns after_tokens " ]'
 
 echo "== two boundaries: counts, turns, figure after the second =="
 TR="$T/ws/inst/b.jsonl"
@@ -93,6 +97,52 @@ check "exit 0" '[ "$rc" -eq 0 ]'
 check "boundaries: 2" '[ "$(val boundaries)" = 2 ]'
 check "turns 3 and 5 (records sharing an id count once)" '[ "$(val boundary_turns)" = "3 5" ]'
 check "figure from the id's last record after the second boundary" '[ "$(val context_tokens)" = 674 ]'
+check "turns: 6" '[ "$(val turns)" = 6 ]'
+check "after_tokens is the first message after each, from its last record" '[ "$(val after_tokens)" = "402 674" ]'
+
+echo "== after_tokens: the latest five, and noturn between two compactions =="
+TR="$T/ws/inst/after.jsonl"
+{
+    asst_rec a0 1 9000 0
+    for i in 1 2 3 4 5 6 7; do
+        boundary_rec
+        asst_rec "a$i" 0 "${i}00" 0
+        asst_rec "b$i" 0 "${i}50" 0
+    done
+} >"$TR"
+OUT=$(run "$TR" 2>&1); rc=$?
+check "seven boundaries, the latest five sizes" '[ "$(val boundaries)" = 7 ] && [ "$(val after_tokens)" = "300 400 500 600 700" ]'
+check "turns: 15" '[ "$(val turns)" = 15 ]'
+TR="$T/ws/inst/after2.jsonl"
+{
+    asst_rec a1 1 9000 0
+    boundary_rec
+    user_rec
+    asst_rec side 1 777777 0 claude-test-model true
+    asst_rec synth 0 0 0 "<synthetic>"
+    boundary_rec
+    asst_rec a2 0 500 0
+} >"$TR"
+OUT=$(run "$TR" 2>&1); rc=$?
+check "a compaction with no turn before the next one is noturn" '[ "$rc" -eq 0 ] && [ "$(val after_tokens)" = "noturn 500" ]'
+
+echo "== after_tokens: a message that began before the compaction =="
+TR="$T/ws/inst/straddle.jsonl"
+{
+    asst_rec s1 0 90000 0
+    boundary_rec
+    asst_rec s1 0 90000 0
+} >"$TR"
+OUT=$(run "$TR" 2>&1); rc=$?
+check "its figure stands while no new message has come" '[ "$rc" -eq 0 ] && [ "$(val after_tokens)" = 90000 ]'
+{
+    asst_rec s2 0 20000 0
+    asst_rec s2 0 20500 0
+    asst_rec s3 0 30000 0
+} >>"$TR"
+OUT=$(run "$TR" 2>&1); rc=$?
+check "the first new message replaces it" '[ "$rc" -eq 0 ] && [ "$(val after_tokens)" = 20500 ]'
+check "and it counts as one turn, before the compaction" '[ "$(val turns)" = 3 ] && [ "$(val boundary_turns)" = 1 ]'
 
 echo "== the figure is never one from before the latest boundary =="
 TR="$T/ws/inst/c.jsonl"
@@ -202,13 +252,14 @@ check "a relative path from its own directory agrees" '[ "$(RUN_CWD="$T/ws/inst"
 OUT=$(RUN_CWD="$T/ws" run "$TR" 2>&1); rc=$?
 check "after five more turns the figure follows the newest" '[ "$(val context_tokens)" = 1101 ]'
 check "and the boundaries are unchanged" '[ "$(val boundary_turns)" = "3 5" ]'
+check "and so is what each left, while the turns go on" '[ "$(val after_tokens)" = "402 674" ] && [ "$(val turns)" = 11 ]'
 
 echo "== the window and the hard stop =="
 TR="$T/ws/inst/a.jsonl"
 OUT=$(CLAUDE_CODE_AUTO_COMPACT_WINDOW=280000 run "$TR" 2>&1); rc=$?
 check "window: 280000" '[ "$(val window)" = 280000 ]'
 check "hard_stop: 350000" '[ "$(val hard_stop)" = 350000 ]'
-check "five lines with a window" '[ "$(grep -c . <<<"$OUT")" -eq 5 ]'
+check "seven lines with a window" '[ "$(grep -c . <<<"$OUT")" -eq 7 ]'
 OUT=$(CLAUDE_CODE_AUTO_COMPACT_WINDOW=300001 run "$TR" 2>&1)
 check "hard_stop rounds down" '[ "$(val hard_stop)" = 375001 ]'
 for w in 28e4 "280000 " -1 "+280000" 0 0280000 1000000000 "" abc; do
