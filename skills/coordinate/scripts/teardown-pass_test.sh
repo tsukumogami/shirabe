@@ -566,6 +566,51 @@ mv "$T/plugin2/scripts/emit-event.sh" "$T/emit-event.aside"
 run_pass
 mv "$T/emit-event.aside" "$T/plugin2/scripts/emit-event.sh"
 eq_ "a missing helper: the same exit, output, stderr and RESULT" "$WANT" "$RC|$OUT|$ERR|$RES"
+# The verdict's `outcome` line, the coordinator's last classification of this
+# unit's report, is the event's unit.outcome. A verdict without the line (an
+# older one, or a unit with no classification) and one whose word isn't a
+# classification send no outcome, and the pass ends as it does with one.
+sent_outcome() { sed -n 's/^unit\.outcome=//p' "$ST/emit.calls" 2>/dev/null; }
+# outcome_pass <word>: one pass on a verdict whose outcome line reads <word>.
+outcome_pass() {
+    setup_run
+    coord_request
+    printf 'outcome %s\n' "$1" >>"$VERDICT_FILE"
+    run_pass
+}
+# as_before: the pass's exit, streams and RESULT, how many retired events it
+# sent, and the outcome the event carried.
+as_before() { printf '%s|%s|%s|%s|%s|%s' "$RC" "$OUT" "$ERR" "$RES" "$(grep -c '^retired$' "$ST/emit.calls" 2>/dev/null)" "$(sent_outcome)"; }
+for word in done blocked needs_fix; do
+    outcome_pass "$word"
+    [ "$(sent_outcome)" = "$word" ] && ok "retired: a unit last classified $word sends unit.outcome=$word" \
+        || bad "retired: a unit last classified $word sends unit.outcome=$word" \
+            "the pass sent the \`retired\` unit-cost event with no \`unit.outcome\` of $word: $(emits | tr '\n' ' ')"
+    eq_ "  ... and the pass ends as it does without one" "$WANT|1|$word" "$(as_before)"
+done
+setup_run
+coord_request
+removed_verdict
+printf 'outcome blocked\n' >>"$VERDICT_FILE"
+run_pass
+eq_ "retired, removed mode: the classification is sent, never the teardown's own word" "0|done|blocked" "$RC|$RES|$(sent_outcome)"
+setup_run
+coord_request
+run_pass
+eq_ "retired: an older verdict, with no outcome line, sends no outcome" "$WANT|1|" "$(as_before)"
+for word in removed '' 'done blocked'; do
+    outcome_pass "$word"
+    eq_ "retired: an outcome line reading [$word] sends no outcome" "$WANT|1|" "$(as_before)"
+done
+# A pass from before the outcome line, run on a verdict that has one: this
+# pass with every line that names it taken out. It ignores the line.
+cp "$P2/teardown-pass.sh" "$T/pass.aside"
+grep -v OUTCOME "$T/pass.aside" >"$P2/teardown-pass.sh"
+cmp -s "$T/pass.aside" "$P2/teardown-pass.sh" && bad "the older pass differs from this one" "no line names the outcome" \
+    || ok "the older pass differs from this one"
+outcome_pass done
+cp "$T/pass.aside" "$P2/teardown-pass.sh"
+eq_ "retired: an older pass tears down on a verdict with an outcome line, and sends no outcome" "$WANT|1|" "$(as_before)"
 
 echo "== a job that runs from a directory inside the instance (shirabe#1243) =="
 setup_run
