@@ -84,6 +84,7 @@ jobs:
     # scripts/check-macos-floor-legs.sh holds the one copy of this line.
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: macos-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 

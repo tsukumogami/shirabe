@@ -51,6 +51,7 @@ on:
       - 'koto-templates/skill-session.md'
       - 'scripts/koto-open.sh'
       - 'scripts/assert-koto-floor.sh'
+      - 'scripts/lib/dispatch-link.sh'
       - 'scripts/lib/session-name.sh'
       - 'scripts/lib/session-name_test.sh'
       - 'scripts/check-bash-floor.sh'
@@ -103,6 +104,7 @@ jobs:
         # scripts/check-macos-floor-legs.sh holds the one copy of this line.
         os: ${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.draft && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
