@@ -50,7 +50,9 @@ Read:
     dependencies.
   - The only integration check, classed too low: raise its complexity hint. A step
     has none: put the check into the step whose behaviour it covers.
-  - Work the plan needs and no issue covers: add the issue, or widen one.
+  - Work the plan needs and no issue covers: add the issue, or widen one. Add the
+    work to the components in `work/analysis.md` too, with the work it blocks: a
+    later loop-back replaces the findings, and this phase would cut without it.
 
 Parse the `Input Type` field from the analysis artifact to determine which branch to follow.
 

@@ -166,7 +166,8 @@ Say how to go on, too, since a resume comes back to this step:
   and name there the work it blocks.
   Then remove, in this order, `work/review.md`, `work/dependencies.md`,
   `work/decomposition.md`, `work/manifest.json` and every body key, so that Phase 3
-  cuts the issues again.
+  cuts the issues again. The order matters: a resume starts after the latest key it
+  finds, so an interruption must not leave a later phase's key behind.
 
 Read only the sections that will be filed or written. In a PLAN that carries
 outlines the downstream section is not written, so nothing in it stops the phase or

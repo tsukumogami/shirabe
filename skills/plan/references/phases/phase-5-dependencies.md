@@ -48,7 +48,7 @@ Import dependencies from the roadmap's Sequencing Rationale section (captured in
    - **Hard dependencies** (technical blockers explicitly stated in the Sequencing Rationale, e.g., "Feature B requires Feature A's API"): Map to `Blocked by <<ISSUE:N>>` edges
    - **Soft dependencies** (ordering preferences, e.g., "Feature B ideally follows Feature A"): Record as notes in the dependency artifact, NOT as `Blocked by` edges
 3. Match feature names from the analysis artifact to issue IDs from the decomposition artifact
-4. Update the issue outlines in key `work/decomposition.md` (get it, edit, add it back) if any hard dependencies were missing from Phase 3's initial mapping
+4. Update the issue outlines in key `work/decomposition.md` (get it, edit, add it back) if any hard dependencies were missing from Phase 3's initial mapping. Leave out an edge that a row under "Review Answers" in that key says was dropped or changed: the review's correction came after the roadmap, and importing the edge again would undo it
 
 After importing, proceed to step 5.1a.
 
