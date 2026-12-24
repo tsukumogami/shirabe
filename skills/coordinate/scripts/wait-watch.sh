@@ -91,8 +91,8 @@
 # A cut-short answer (HTTP 200, but not the whole list GitHub counts, or not
 # the shape asked for: checks-read.sh's detail `shape`) is no result for that
 # pull request and is said on standard error, naming it. It may stay that way
-# and says nothing about the others, so they are still read and the interval
-# stays as it was.
+# and says nothing about the others, so they are still read, and it is no
+# reason to back off: a pass that met nothing worse goes by the paced interval.
 #
 # Any of these three, lasting to the bound, ends the wait with cause=bound.
 # The fourth, a refusal of the token, is below.
@@ -104,15 +104,18 @@
 # host's shirabe state directory (SHIRABE_STATE_DIR, else
 # ${XDG_STATE_HOME:-$HOME/.local/state}/shirabe), so a watcher armed again
 # after a wake keeps to the pace and to a refusal. A read that ends the wait
-# with a line leaves only the time of its good read: the next watcher reads at
-# once, so another pull request's finish isn't held back. The exception is a
-# checks-error line from a read that met a used-up quota as well: that refusal
-# is kept and waited out. A file that is missing, can't be read or names a
-# time that can't be right is passed over, which costs one early read; one
-# that can't be written is a message on standard error. The longer interval
-# after a 5xx or a network failure isn't kept: the next watcher reads one
-# paced interval after the failed read. Nothing removes the file when the run
-# ends: it is one short line a run, and safe to delete.
+# with a line leaves only the time of its good read: the next watcher's pace
+# runs from the read before, so it reads at once and another pull request's
+# finish isn't held back. There are two exceptions. When a newly linked pull
+# request made the interval longer in that same read, the next watcher waits
+# out the difference; and a checks-error line from a read that met a used-up
+# quota as well leaves that refusal, which is waited out. A file that is
+# missing, can't be read or names a time that can't be right is passed over,
+# which costs one early read; one that can't be written is a message on
+# standard error. The longer interval after a 5xx or a network failure isn't
+# kept: the next watcher reads one paced interval after the failed read.
+# Nothing removes the file when the run ends: it is one short line a run, and
+# safe to delete.
 #
 # A refusal of the token (HTTP 401, 404, a 403 that is no used-up quota, any
 # other 4xx) won't clear by waiting, so it is never silent: the watcher exits
@@ -173,9 +176,10 @@
 #
 # --read-secs sets the pace: the GitHub read interval, a whole number of
 # seconds. Without it WAIT_WATCH_READ_SECS in the environment does, and without
-# either, or when the one that counts isn't such a number, it is 300. Nothing remembers it, so each arming needs it; --check
-# given the same pace prints it on the `arm:` line, as the flag, so that the
-# line still starts with the script a permission list names.
+# either it is 300. It is 300 too, said on standard error, when the one that
+# counts isn't such a number. Nothing remembers it, so each arming needs it;
+# --check given the same pace prints it on the `arm:` line, as the flag, so
+# that the line still starts with the script a permission list names.
 #
 # --bound-secs exists for tests and defaults to 7200. So do these, each a
 # whole number of seconds: WAIT_WATCH_SLICE_SECS (a koto slice, 60),
@@ -204,7 +208,7 @@ while [ $# -gt 0 ]; do
         --session) [ $# -ge 2 ] || usage; SESSION=$2; shift 2 ;;
         --since) [ $# -ge 2 ] || usage; SINCE=$2; shift 2 ;;
         --bound-secs) [ $# -ge 2 ] || usage; BOUND=$2; shift 2 ;;
-        --read-secs) [ $# -ge 2 ] || usage; PACE_SET=$2; shift 2 ;;
+        --read-secs) [ $# -ge 2 ] && [[ $2 != --* ]] || usage; PACE_SET=$2; shift 2 ;;
         --check) MODE=check; shift ;;
         --stop-extra) MODE=stop; shift ;;
         *) usage ;;
@@ -223,6 +227,8 @@ RE_CURSOR='^[A-Za-z0-9:._/+=-]*$'
 secs() { if [[ ${1:-} =~ ^[1-9][0-9]*$ ]]; then echo "$1"; else echo "$2"; fi; }
 SLICE=$(secs "${WAIT_WATCH_SLICE_SECS:-}" 60)
 READ_BASE=$(secs "$PACE_SET" 300)
+[ -z "$PACE_SET" ] || [ "$PACE_SET" = "$READ_BASE" ] \
+    || echo "$PROG: the pace $(printf '%s' "$PACE_SET" | lib_scrub) isn't a whole number of seconds; reading every $READ_BASE seconds" >&2
 READ_MAX=$(secs "${WAIT_WATCH_READ_MAX_SECS:-}" 900)
 
 # paced: the read interval for the pull requests tracked now ($T/tracked,
@@ -509,8 +515,8 @@ say_refused() {
 # caller backs off) and 3 on a used-up quota, which it has counted and kept;
 # emits a new finish, or else a new refusal; else returns 0. GOOD_AT is set for
 # each pull request read, so a read that only met refusals isn't a good one,
-# and kept before a line ends the wait; READ_AT isn't, so the next watcher reads
-# at once.
+# and kept before a line ends the wait; READ_AT isn't set for that read, so the
+# next watcher's pace runs from the one before it.
 read_checks() {
     local topic repo num state head fin result latest sig rc err= good=
     # wait/checks_seen is read again for each GitHub read, never carried from

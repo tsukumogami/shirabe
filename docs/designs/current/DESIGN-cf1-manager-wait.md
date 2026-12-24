@@ -203,7 +203,8 @@ minutes for up to ten pull requests and five minutes more per further ten;
 `--read-secs`, or `WAIT_WATCH_READ_SECS` in the environment, sets another
 pace, and the 360 an hour still holds at any setting of a minute or more, but
 for one early read after each checks or checks-error line, unless a used-up
-quota is being waited out. The `--check` mode's `arm:` line carries the pace
+quota is being waited out or a newly linked pull request just made the
+interval longer. The `--check` mode's `arm:` line carries the pace
 as the flag, so the command still starts with the script and arming it asks
 for no new permission. Only the GitHub read is slower. A ring, a
 takeover, a hand-over's deadline and the bound come from koto and the clock,

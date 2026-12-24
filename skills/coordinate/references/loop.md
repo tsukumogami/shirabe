@@ -652,9 +652,10 @@ That is three requests a pull request, read once every five minutes for up
 to ten pull requests and five minutes more per further ten: at most 360
 requests an hour, plus one early read after each checks or checks-error line,
 since the next watcher reads at once unless a used-up quota is being waited
-out; one armed after any other line keeps the pace of the one before. A pull
-request linked while a watcher runs is found and read at its next paced read,
-within about six minutes for up to ten pull requests. `--read-secs <n>` on the
+out or a newly linked pull request just made the interval longer; one armed
+after any other line keeps the pace of the one before. A pull request linked
+while a watcher runs is found and read at its next paced read, within about
+six minutes for up to ten pull requests. `--read-secs <n>` on the
 arming sets another pace (`WAIT_WATCH_READ_SECS` in its environment does too);
 give it to `--check` as well, whose `arm:` line then carries it. Only GitHub
 waits for the pace; a ring is heard at once. Two sessions read a
