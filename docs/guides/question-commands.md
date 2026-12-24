@@ -1037,6 +1037,12 @@ it can't be shown to be newer, because an answer or a close on the owner's
 quoted words came after it from another session, it is refused the same way,
 with `field: answered`.
 
+What a session closed on its own, by settling the question itself or saying it
+is no longer needed, is the one kind of close the two picks treat differently
+whatever the times are. A pick from the latest turn replaces it, since the
+owner's word outranks the session's. A pick from an earlier turn doesn't: it is
+refused and the close is printed, so the agent asks the owner.
+
 When no record of the harness session can be found, the pick is refused, with
 or without `--call`: nothing says when it was made.
 
