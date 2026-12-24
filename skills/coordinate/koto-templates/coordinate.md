@@ -1546,8 +1546,9 @@ states:
       # its limit, one question's content at its own (another 120), and the
       # 50 seconds the whole script was measured at on a loaded host. With two
       # questions that slow a run is cut off, and three such runs end in the
-      # `unread` decision. When this number changes, change AT_MOST in
-      # report-questions.sh and the 310 and 330000 in the state's directive.
+      # `unread` decision. When this number changes, change AT_MOST and the
+      # header's 300 and 310 in report-questions.sh, the 300, 310 and 330000 in
+      # the state's directive, and the design's 300.
       background: true
       timeout_secs: 300
       fallback: >-
@@ -5059,10 +5060,10 @@ questions and opens a decision saying they are unread, beside any question the
 report's text asks. The questions themselves stay open in koto. When the text
 is over the cap below, that run opens no decision: the report goes back to its
 worker, and the worker's next report reads koto's questions again. Nor does it
-open one for a report from a coordinator you dispatched that carries an
-escalation, a withdrawal or a digest line, which that run can't check: that
-report goes to `surface` as `unreadable`, so read koto's open questions by hand
-there.
+open one for a report with a holding that carries a line only a coordinator
+sends (an escalation's, a withdrawal's, an answer's or a digest), whoever sent
+it, since that run can't check it: that report goes to `surface` as
+`unreadable`, so read koto's open questions by hand there.
 
 More than ten questions in the text, or a worker's question over 400
 characters, sends the report back to its worker to record and raise them as
