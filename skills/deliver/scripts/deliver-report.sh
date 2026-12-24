@@ -26,8 +26,8 @@
 #
 #   outcome=<token>      always: merged, ready-awaiting-merge,
 #                        paused-awaiting-merges, paused-for-review, scoped,
-#                        handed-off-multi-pr, scope-ended-early, waiting, or
-#                        error. A
+#                        handed-off-multi-pr, scope-ended-early, waiting,
+#                        unit-ended, or error. A
 #                        refusal (`refused` in the payload) prints error; an
 #                        unreadable outcome prints error with
 #                        step=deliver:child-outcome.
@@ -87,6 +87,9 @@
 #                           and the startable items follow
 #   scope-ended-early       /scope ended at re-evaluation, abandonment or a
 #                           clean cancel; reason= names which
+#   unit-ended              the unit this run was working on is over, and the
+#                           run was ended with it (scripts/end-unit-run.sh);
+#                           nothing is left to do
 #   error                   a step failed; step= names it: /scope's and
 #                           /execute's own steps, scope:refused (/scope's
 #                           arguments or attach refused; a refused /execute is
@@ -113,7 +116,7 @@ PROG=deliver-report
 SELF_DIR=$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) || exit 64
 HELD_SETTING="$SELF_DIR/../../../scripts/held-setting.sh"
 
-RE_OUTCOME='^(merged|ready-awaiting-merge|paused-awaiting-merges|paused-for-review|scoped|handed-off-multi-pr|scope-ended-early|waiting|error)$'
+RE_OUTCOME='^(merged|ready-awaiting-merge|paused-awaiting-merges|paused-for-review|scoped|handed-off-multi-pr|scope-ended-early|waiting|unit-ended|error)$'
 RE_QUESTION='^[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$'
 RE_STEP='^(scope:(push|pr-create|intake|resume-probe|refused)|execute:[a-z][a-z0-9_-]*|deliver:(intent-mismatch|child-outcome|child-absent|request-abandoned|refused|worktree-isolated))$'
 RE_REASON='^(re-evaluation|abandonment|cancelled|intent-mismatch|upstream-(wip|untracked|outside|basename)|plan-active|plan-done|(invalid-var|duplicate-var|unknown-var|var-mismatch):[A-Z][A-Z0-9_]*|template-mismatch|origin-mismatch|input-mismatch|session-terminal|session-live|leg-[a-z]+(-[a-z]+)*|merge-not-requested|head-moved|no-checks|base-unprotected|review|workflow-change|merge-method-unresolved|merge-state:[A-Z_]+(:review=(REVIEW_REQUIRED|CHANGES_REQUESTED))?|merge-call-failed|merge-not-observed|predecessor-unmerged|gate-unverified|worktree-isolated|execute-leg-lost:[a-z][a-z0-9_-]*(:[A-Z][A-Z0-9_]*)?)$'

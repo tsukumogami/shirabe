@@ -63,9 +63,11 @@ recorded (`koto status`) and prints, one `key=value` per line:
 
 ```
 /scope finished: exit=<full-run|re-evaluation|abandonment-forced>; artifact=<terminal-artifact-path>
-intent=<continue|stop|none>                   always
-outcome=<scoped|handed-off-multi-pr|executed|error>
-                                              full-run, executed, or error
+intent=<continue|stop|none>                   always, but for a run ended
+                                              with its unit
+outcome=<scoped|handed-off-multi-pr|executed|error|unit-ended>
+                                              full-run, executed, error, or
+                                              a run ended with its unit
 step=<scope:push|scope:pr-create|scope:intake|scope:resume-probe|scope:refused>
                                               error only
 next=<command>                                full-run only

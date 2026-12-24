@@ -14,6 +14,7 @@
 #   done_blocked via a verdict error / a blocker     abandonment-forced  error + step
 #   re-evaluation                                    re-evaluation error, execute:re-evaluation
 #   done_waiting                                     (unset)       waiting + question= lines
+#   unit_ended                                       (unset)       unit-ended
 #   coordinated: merged / nothing left / a node waits on a predecessor / a
 #     coord_setup stop (its reason on a line of its own) / a body the last
 #     render couldn't post (body=stale, body=full) / the merge refusals /
@@ -381,6 +382,10 @@ check "a multi-line value is dropped" \
 "outcome=merged
 exit=full-run
 repos=o/r"
+
+check "a run ended with its unit says so, and isn't an error" \
+    "$(result failure '{outcome: "unit-ended", step: "unit_ended", reason: "the unit this run was working on is over"}')" \
+"outcome=unit-ended"
 
 check "an unknown outcome is an error the run could not read" \
     "$(result success '{outcome: "shipped", repos: "o/r"}')" \

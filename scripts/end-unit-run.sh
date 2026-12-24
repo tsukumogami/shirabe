@@ -21,18 +21,25 @@
 #      session that names one above it as its parent, its dispatcher or its
 #      chain's parent, all the way down. Names come only from that output,
 #      since koto may give a child a suffix its parent didn't choose.
-#   2. Reads each one that is still going, and changes nothing until all of
-#      them can be ended: each is anchored in this instance, and each either
-#      has the ending, is a skill's own session (koto-templates/
+#      koto names the sessions it can't read apart from the others, without
+#      saying where they belong. One of these runs, or one named as koto names
+#      a child of theirs (`<run>.<task>`), stops the script; any other is
+#      named on stderr, since a host keeps old sessions that no koto reads.
+#   2. Refuses <run> unless it's anchored in this instance, finished or not.
+#      Then reads each one that is still going, and changes nothing until all
+#      of them can be ended: each is anchored in this instance, and each
+#      either has the ending, is a skill's own session (koto-templates/
 #      skill-session.md), which is closed instead, or is a criteria grader
 #      (koto-templates/doc-criteria/) that a stopped step left waiting, which
 #      is cancelled, as scripts/doc-criteria.sh does with its own.
 #   3. Ends them, deepest first and <run> last. A skill's session is closed
 #      with `skill-session.sh close <name> abandoned`, and a grader is
-#      cancelled with `koto cancel`. A workflow run gets a recorded decision
-#      that names unit_ended, then `koto next <name> --no-cleanup --to
-#      unit_ended`. Each is run from the session's own checkout, which is
-#      where koto accepts it.
+#      cancelled with `koto cancel`. A skill's session that answers a request
+#      leg can't close without an outcome its skill reports: /decision and
+#      /release have `abandoned`, and any other is cancelled, which answers
+#      the leg as failed. A workflow run gets a recorded decision that names
+#      unit_ended, then `koto next <name> --no-cleanup --to unit_ended`. Each
+#      is run from the session's own checkout, which is where koto accepts it.
 #
 # A run that has finished or was cancelled is left as it is, so after a cut at
 # any point the same command ends what is left. It removes no session, raises
@@ -46,8 +53,9 @@
 #                                         started on a template from an earlier
 #                                         release, or on another template.
 #                                         Nothing was changed
-#   exit 1   cannot-end <name>: <why>     koto refused, in koto's words, or
-#                                         <name> isn't this instance's to end.
+#   exit 1   cannot-end <name>: <why>     koto refused, in koto's words, a
+#                                         session here can't be read, or <name>
+#                                         isn't this instance's to end.
 #                                         Nothing was changed unless a line
 #                                         above it says so
 #   exit 64  (usage, on stderr)
@@ -139,7 +147,8 @@ INSTANCE=$(instance_of "$PWD")
 # its longest way down from <run>, so none is ended before one below it; the
 # bound on the walk stops links that go round.
 jq -r --arg run "$RUN" '
-    [.members[] | select(.kind == "koto_session" and .absent != true)] as $m
+    . as $in
+    | [.members[] | select(.kind == "koto_session" and .absent != true)] as $m
     | ($m | map({(.name): .alive}) | add // {}) as $alive
     | [$m[].joined_by[]?
         | select(.via == "parent_workflow" or .via == "dispatched-by link" or .via == "chain/parent")
@@ -149,20 +158,39 @@ jq -r --arg run "$RUN" '
             if .[$l.up] == null then .
             else .[$l.down] = ([.[$l.down] // 0, .[$l.up] + 1, ($m | length)] | [.[0], ([.[1], .[2]] | min)] | max)
             end))
-    | to_entries | map(select($alive[.key] == true))
-    | sort_by([(.key == $run), -.value, .key]) | .[].key
-' "$W/out" >"$W/live" 2>"$W/err" || cannot 1 "$RUN" "koto's hierarchy of it can't be read"
+    | keys as $tree
+    | (to_entries | map(select($alive[.key] == true))
+        | sort_by([(.key == $run), -.value, .key]) | .[] | "live\t\(.key)"),
+      ($in.unreadable[]?
+        | .name as $n
+        | (if any($tree[]; . == $n or (. as $t | $n | startswith($t + "."))) then "stop" else "note" end)
+            + "\t\($n) (\(.reason))")
+' "$W/out" >"$W/tree" 2>"$W/err" || cannot 1 "$RUN" "koto's hierarchy of it can't be read"
+
+unread=$(sed -n 's/^stop	//p' "$W/tree" | head -n 1)
+[ -z "$unread" ] || cannot 1 "$RUN" "koto can't read $unread, a run of this one's"
+sed -n "s/^note	/end-unit-run: koto can't read this session, so not looked at: /p" "$W/tree" >&2
+sed -n 's/^live	//p' "$W/tree" >"$W/live"
 
 # --- 2. can every one of them be ended? ---------------------------------------
 
 "$KOTO" session list >"$W/list" 2>"$W/err" || { : >"$W/out"; cannot 1 "$RUN" "$(message)"; }
 
+# ours <name>: put its checkout in $dir, or stop when that isn't in this instance.
+ours() {
+    dir=$(jq -r --arg n "$1" '.[] | select(.id == $n) | .execution_dir // empty' "$W/list" 2>/dev/null)
+    [ -n "$dir" ] || cannot 1 "$1" "koto records no checkout for it"
+    [ "$(instance_of "$dir")" = "$INSTANCE" ] \
+        || cannot 1 "$1" "its checkout $dir is outside the instance this was started in, $INSTANCE"
+}
+
+# A finished <run> has nothing left to end, but another instance's is still not
+# this one's to answer for.
+ours "$RUN"
+
 : >"$W/plan"
 while IFS= read -r name; do
-    dir=$(jq -r --arg n "$name" '.[] | select(.id == $n) | .execution_dir // empty' "$W/list" 2>/dev/null)
-    [ -n "$dir" ] || cannot 1 "$name" "koto records no checkout for it"
-    [ "$(instance_of "$dir")" = "$INSTANCE" ] \
-        || cannot 1 "$name" "its checkout $dir is outside the instance this was started in, $INSTANCE"
+    ours "$name"
     [ -d "$dir" ] || cannot 1 "$name" "its checkout $dir is gone, and koto moves a run only from there"
 
     "$KOTO" status "$name" >"$W/out" 2>"$W/err" || cannot 1 "$name" "$(message)"
@@ -178,6 +206,20 @@ while IFS= read -r name; do
         || cannot 1 "$name" "its compiled template can't be read"
     [ "$how" != none ] \
         || cannot 3 "$name" "its template has no unit_ended ending at $state; it was started on an earlier release, or isn't a worker's run"
+    if [ "$how" = close ]; then
+        rc=0
+        "$KOTO" context exists "$name" session/leg >"$W/out" 2>"$W/err" || rc=$?
+        case "$rc" in
+            0) leg=$("$KOTO" context get "$name" session/leg 2>"$W/err") || cannot 1 "$name" "$(message)" ;;
+            1) leg="" ;;
+            *) cannot 1 "$name" "$(message)" ;;
+        esac
+        case "${leg##*:}" in
+            "") ;;
+            decision | release) how=close-leg ;;
+            *) how=cancel ;;
+        esac
+    fi
     printf '%s\t%s\t%s\n' "$how" "$name" "$dir" >>"$W/plan"
 done <"$W/live"
 
@@ -196,8 +238,10 @@ over() {
 }
 
 while IFS=$'\t' read -r how name dir <&3; do
-    if [ "$how" = close ]; then
-        if (cd "$dir" && "${BASH:-bash}" "$HERE/skill-session.sh" close "$name" abandoned) >"$W/out" 2>"$W/err"; then
+    if [ "$how" = close ] || [ "$how" = close-leg ]; then
+        set -- close "$name" abandoned
+        [ "$how" = close ] || set -- "$@" --outcome abandoned --reason "the unit this run was working on is over"
+        if (cd "$dir" && "${BASH:-bash}" "$HERE/skill-session.sh" "$@") >"$W/out" 2>"$W/err"; then
             printf 'closed %s\n' "$name"
             continue
         fi

@@ -146,6 +146,15 @@ self_reach() {
     ' "$1"
 }
 
+# says_unit_ended: read a compiled template and name each state but unit_ended
+# that says that outcome: in its own result, or on an edge that goes anywhere else.
+says_unit_ended() {
+    jq -r '.states | to_entries[] | select(.key != "unit_ended")
+        | select(.value.result.outcome == "unit-ended"
+            or any(.value.transitions[]?; .target != "unit_ended" and .context_assignments.outcome == "unit-ended"))
+        | .key'
+}
+
 # lines <text>: how many lines it holds, 0 for none.
 lines() { if [ -z "$1" ]; then echo 0; else printf '%s\n' "$1" | wc -l | tr -d ' '; fi; }
 
@@ -176,8 +185,11 @@ for rel in $TEMPLATES; do
 
     eq "$name: unit_ended is a failure terminal that says unit-ended" '[true,true,"unit-ended"]' \
         "$(jq -c '.states.unit_ended | [.terminal, .failure, .result.outcome]' "$json")"
-    eq "$name: no other terminal says unit-ended" "" \
-        "$(jq -r '.states | to_entries[] | select(.key != "unit_ended" and .value.result.outcome == "unit-ended") | .key' "$json")"
+    eq "$name: no other terminal says unit-ended" "" "$(says_unit_ended <"$json")"
+    eq "$name: and one that did would be found, in its own result or on the edge into it" \
+        "planted planted-edge" "$(jq '.states.planted = {terminal: true, result: {outcome: "unit-ended"}}
+            | .states["planted-edge"] = {transitions: [{target: "planted", context_assignments: {outcome: "unit-ended"}}]}' \
+            "$json" | says_unit_ended | tr '\n' ' ' | sed 's/ $//')"
 
     reach=$(self_reach "$json" "$name")
     if [ -z "$reach" ]; then

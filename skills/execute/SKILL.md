@@ -910,6 +910,12 @@ the open questions' identities separated by a space; `print-exit.sh` prints
 one of the three exit paths: the run is not finished, and `/execute` invoked
 again on the PLAN continues it (Resume).
 
+A run whose unit is over can be ended from outside, by
+`${CLAUDE_PLUGIN_ROOT}/scripts/end-unit-run.sh`. It ends at `unit_ended`, a
+failure terminal no run reaches by itself, and `print-exit.sh` prints
+`outcome=unit-ended` with no `exit=` line. It isn't one of the three exit paths
+either: nothing is left to do.
+
 While a person is there to answer, the run presents its own question once
 it's raised at `decide_first` (`shirabe question render`, the question prompt,
 `shirabe question answer` with `--in` naming the session the prompt was opened

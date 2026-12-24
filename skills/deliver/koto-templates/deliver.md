@@ -465,7 +465,9 @@ states:
           next: "${gates.scope_leg.payload.next}"
       # The child was ended because its unit is over (unit_ended). /deliver has
       # no result to go on from, so it stops as on an outcome it doesn't know,
-      # and clears the keys that ending's result lacks.
+      # and clears the keys that ending's result lacks. The edge stands apart
+      # from the one for unknown outcomes because a caller has to expect every
+      # outcome its child can end with (scripts/check-handoff.sh).
       - target: done_error
         when:
           gates.scope_leg.disposition: resolved
@@ -999,7 +1001,9 @@ states:
           next: ""
       # The child was ended because its unit is over (unit_ended). /deliver has
       # no result to go on from, so it stops as on an outcome it doesn't know,
-      # and clears the keys that ending's result lacks.
+      # and clears the keys that ending's result lacks. The edge stands apart
+      # from the one for unknown outcomes because a caller has to expect every
+      # outcome its child can end with (scripts/check-handoff.sh).
       - target: done_error
         when:
           gates.exec_leg.disposition: resolved

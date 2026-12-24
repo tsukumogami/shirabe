@@ -13,9 +13,12 @@
 #
 # Cases: the tree ends deepest first; each run holds the decision before it's
 # moved; a run cut off after each write it makes ends what is left on a second
-# go; a grader left behind is cancelled; finished and cancelled runs stay as
-# they are; exit 3 for a template with no ending, exit 1 for koto's refusal and
-# for a run outside the instance, both with nothing changed; usage.
+# go; a grader left behind is cancelled; a skill's session on a request leg is
+# ended too, and its leg answered; finished and cancelled runs stay as they
+# are; exit 3 for a template with no ending, exit 1 for koto's refusal of a
+# move or of the decision before it, for a session koto can't read, for a
+# checkout that is gone or not recorded, and for a run outside the instance,
+# finished or not, each with nothing changed; usage.
 #
 # Needs koto, git and jq; skips itself (exit 87, scripts/lib/suite-skip.sh)
 # without them.
@@ -181,6 +184,28 @@ eq "it's cancelled, not refused" "0 cancelled brief-t1-crit-rs-011-1;closed brie
     "$RC $(printf '%s\n' "$OUT" | tr '\n' ';')"
 eq "and kept" "(cancelled)" "$(states | tr ' ' '\n' | sed -n 's/^brief-t1-crit-rs-011-1=//p')"
 
+echo "== a skill's session that answers a request leg =="
+fresh skill-leg
+deliver_run deliver-t1
+legs='{"legs":[{"name":"decision","role":"decision","template":"skill-session.md","inputs":{}},{"name":"explore","role":"explore","template":"skill-session.md","inputs":{}}]}'
+REQ=$(koto request create --with-data "$legs" --requested-by deliver-t1 --coordinator-of-record deliver-t1 2>/dev/null \
+    | jq -r '.request_id // empty')
+[ -n "$REQ" ] || { echo "FAIL: fixture: no request"; exit 1; }
+for skill in decision explore; do
+    must bash "$SKILL_SESSION" open "$skill" t1 --koto-leg="$REQ:$skill"
+    must koto session link "$skill-t1" --dispatched-by deliver-t1
+done
+eq "the fixture's sessions answer their legs" "$REQ:decision $REQ:explore" \
+    "$(koto context get decision-t1 session/leg) $(koto context get explore-t1 session/leg)"
+end --session deliver-t1
+eq "one is closed with the outcome its skill has for it, the other cancelled" \
+    "0 closed decision-t1;cancelled explore-t1;ended deliver-t1;unit-ended deliver-t1;" \
+    "$RC $(printf '%s\n' "$OUT" | tr '\n' ';')"
+eq "each is at an end" "decision-t1=abandoned deliver-t1=unit_ended explore-t1=(cancelled)" "$(states)"
+eq "the closed one's leg says abandoned, the cancelled one's says failure" '["abandoned","failure"]' \
+    "$(koto request get "$REQ" 2>/dev/null \
+        | jq -c '(.request // .).legs | [.decision.result.payload.outcome, .explore.result.status]')"
+
 echo "== runs already over =="
 fresh over
 tree
@@ -322,8 +347,50 @@ eq "exits 1 with koto's message on the last line" \
 eq "the run above the refused one isn't ended" "open_request" "$(koto status deliver-t1 2>/dev/null | jq -r .current_state)"
 end --session deliver-t1
 eq "once koto takes it, a second go ends what's left" "0 $ALL_ENDED" "$RC $(states)"
+
+# stand_in <name> <case arm>: a koto that answers as the arm says and passes
+# every other call on, in $STAND_IN.
+stand_in() {
+    mkdir -p "$T/$1/bin" || exit 1
+    STAND_IN="$T/$1/bin/koto"
+    printf '#!/usr/bin/env bash\ncase "$*" in\n%s\nesac\nexec "%s" "$@"\n' "$2" "$REAL_KOTO" >"$STAND_IN"
+    chmod +x "$STAND_IN"
+}
+fresh undecided
+worker_run work-t1
+stand_in undecided '    "decisions record work-t1 "*) echo "{\"error\":\"no decision today\"}"; exit 1 ;;'
+OUT=$(KOTO_BIN="$STAND_IN" bash "$S" --session work-t1 2>"$T/err")
+eq "a run whose decision koto refuses isn't moved" "1 cannot-end work-t1: no decision today work-t1=entry" "$? $OUT $(states)"
 end --session no-such-run
 eq "a run koto doesn't know" "1 cannot-end no-such-run: session 'no-such-run' does not exist" "$RC $LAST"
+
+echo "== what can't be read =="
+fresh unread
+tree
+before=$(states)
+header="$KOTO_SESSIONS_BASE/deliver-t1.step-1-2/koto-deliver-t1.step-1-2.state.jsonl"
+cp "$header" "$T/unread/kept" || exit 1
+echo 'not a header' >"$header"
+end --session deliver-t1
+eq "a session koto can't read stops it" "1 cannot-end deliver-t1: koto can't read deliver-t1.step-1-2" "$RC ${LAST%% (*}"
+cp "$T/unread/kept" "$header" || exit 1
+eq "with nothing changed" "$before" "$(states)"
+stand_in unread '    "session list") "'"$REAL_KOTO"'" session list | jq "map(del(.execution_dir))"; exit ;;'
+OUT=$(KOTO_BIN="$STAND_IN" bash "$S" --session deliver-t1 2>"$T/err")
+eq "so does a run with no recorded checkout" "1 cannot-end deliver-t1: koto records no checkout for it" "$? $OUT"
+eq "with nothing changed" "$before" "$(states)"
+mv "$T/unread/instance/repo" "$T/unread/instance/moved" || exit 1
+cd "$T/unread/instance" || exit 1
+end --session deliver-t1
+eq "and a checkout that is gone" "1 cannot-end brief-t1: its checkout $T/unread/instance/repo is gone, and koto moves a run only from there" "$RC $LAST"
+eq "with nothing changed" "$before" "$(states)"
+mv "$T/unread/instance/moved" "$T/unread/instance/repo" || exit 1
+cd "$T/unread/instance/repo" || exit 1
+worker_run some-old-run
+echo 'not a header' >"$KOTO_SESSIONS_BASE/some-old-run/koto-some-old-run.state.jsonl"
+end --session deliver-t1
+eq "one that isn't this run's is named, and the run ends" "0 unit-ended deliver-t1 1" \
+    "$RC $LAST $(grep -c "koto can't read this session.*: some-old-run (" "$T/err")"
 
 echo "== outside the instance =="
 fresh outside
@@ -342,6 +409,13 @@ cd "$T/outside" || exit 1
 end --session deliver-t1
 eq "so is a start outside every instance" "1 cannot-end deliver-t1: not started inside a niwa instance" "$RC ${LAST%%: no .niwa*}"
 eq "nothing was changed there either" "$before" "$(states)"
+# A finished run is another instance's all the same.
+cd "$T/outside/other/repo" || exit 1
+worker_run over-there
+must koto cancel over-there
+cd "$T/outside/instance/repo" || exit 1
+end --session over-there
+eq "a finished run of another instance is refused too" "1 cannot-end over-there" "$RC ${LAST%%:*}"
 # One run below lives in the other instance: all or nothing. It's joined by a
 # link, since koto gives a lineage child its parent's checkout.
 cd "$T/outside/other/repo" || exit 1
