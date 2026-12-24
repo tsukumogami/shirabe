@@ -1028,7 +1028,7 @@ CLOSED=$(koto session anchor close --key k-qct3 --harness-session qct3 2>&1)
 settled "$STOPPED" raft
 if [ "$CLOSED" = "closed=1" ] && holds changes-scope "raft:$a" \
     && jq -e --arg w "shirabe question withdraw $STOPPED --in raft --reason" \
-        '.error.message | contains("If anchor-qct3 has stopped, with no session that resumed it or took it over") and contains($w)' "$T/settle.out" >/dev/null; then
+        '.error.message | contains("If anchor-qct3 has stopped, with no session still running that resumed it or took it over") and contains($w)' "$T/settle.out" >/dev/null; then
     pass "the raiser is told to withdraw a question whose anchor stopped with no takeover"
 else
     fail "raft's settle after [$CLOSED] exited $RC: $(cat "$T/settle.out" "$T/settle.err")"
