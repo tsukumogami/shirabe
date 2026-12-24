@@ -830,6 +830,8 @@ Issue 10 is its first caller. Nothing reads the turn a second time later.
 - [ ] The dispatch time is the one the off-path check uses today: the latest `dispatch`
   evidence naming the unit in the log of the manager's run, which `--in` names, or that run's own
   start for a carried unit, which has none there. When neither gives a time, the command exits 9, says so and records nothing
+- [ ] A turn whose text is over the 4096 bytes koto takes as a reason exits 9, says so and
+  records nothing. The text is never cut short, with a case at the limit and one a byte over
 - [ ] It uses the typed-turn check `answer --typed` uses, not a second reader of
   the harness record
 - [ ] `docs/guides/question-commands.md` describes the command and its exit codes, and

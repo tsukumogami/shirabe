@@ -1668,7 +1668,8 @@ be later than the unit's latest dispatch, so the turn that asked for the work
 can't close it. That time comes from where the off-path check takes it today:
 the latest `dispatch` evidence naming the unit in the log of the manager's run, which `--in` names, or that
 run's own start for a carried unit, which has none there. When neither gives
-a time, `ruling` refuses. Each refusal says
+a time, `ruling` refuses. It also refuses a turn whose text is over the 4096
+bytes koto takes as a reason, and never cuts it short. Each refusal records nothing and says
 which of these failed. One turn can close the units it names and no other. When it
 names none, the manager's reply says how to name it. Otherwise it records a
 settled judgment with `--by person:owner`, `--surface terminal`,
@@ -1924,8 +1925,10 @@ instance, which the pass never overrides.
 messages, koto's errors and the owner's words are quoted. They pass through
 the existing cleaning helpers (control characters removed, length cut, except
 that the reply to a closure keeps the owner's words whole),
-travel in files or standard input and never on a command line, and are
-printed as data. A report item or an instruction may repeat a path or a
+travel in files or standard input and not on a command line, and are
+printed as data. The one exception is `ruling`: koto's `decisions record`
+takes a reason only as an argument, so the owner's words are on that command
+line while it runs. A report item or an instruction may repeat a path or a
 branch name from the instance. Reports go only to the escalation target. A
 handoff comment can be public. The brief's rules for it apply (no private
 repository, path, session or secret), and the existing check looks for
