@@ -1284,14 +1284,14 @@ It records only when all of this holds:
    table writes it, so `Alpha` doesn't name `alpha`. A topic or a
    number counts only when it stands by itself: between spaces, commas,
    semicolons, `|` or em dashes, with nothing else against it but quotes,
-   brackets, the `*` of emphasis, a final `'s`, and the `.`, `:`, `!`, `?` or
-   ellipsis that ends it. So `alpha: done`, `(alpha)`, `alpha's` and
-   `**close alpha**` name `alpha`. Anything else makes it part of another name:
-   `alpha#72`, `alpha@v1`, `alpha:72`, `acme/alpha`, `alpha/42`, `alpha.md`,
-   `alpha*`, `-alpha`, `_alpha_`, a topic in brackets that touch a word, as in
-   `feat(beta,alpha)`, or one inside a URL or a path. A comma between two digits
-   doesn't separate them. A URL that names the unit starts with
-   `https://github.com/`.
+   brackets, `**`, a final `'s`, and the `.`, `:`, `!`, `?` or ellipsis that
+   ends it. So `alpha: done`, `(alpha)`, `alpha's` and `**close alpha**` name
+   `alpha`. Anything else makes it part of another name: `alpha#72`,
+   `alpha@v1`, `alpha:72`, `acme/alpha`, `alpha/42`, `alpha.md`, `-alpha`,
+   `_alpha_`, a single `*` as in `alpha*`, brackets that touch a word or a `/`
+   on either side as in `feat(beta,alpha)` and `{beta,alpha}.md`, or a place
+   inside a URL or a path. A comma between two digits doesn't separate them. A
+   URL that names the unit starts with `https://github.com/`.
 3. The turn was typed after the unit's latest dispatch, so the message that
    asked for the work isn't taken for the word on what became of it. That time
    is the latest evidence at the session's `dispatch` state naming the topic. A

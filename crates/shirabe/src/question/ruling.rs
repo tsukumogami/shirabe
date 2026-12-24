@@ -566,7 +566,8 @@ struct Mentions {
     /// Each issue's or pull request's URL, `<owner>/<repo>#<n>` and `#<n>`.
     names: Vec<Name>,
     /// The text with [`LINKED`] in place of every URL, so no part of one reads
-    /// as a word and what touches one is still seen to.
+    /// as a word and what touches one is still seen to. The marks at a URL's
+    /// end stay, since one may close a bracket opened before it.
     words: String,
 }
 
@@ -617,8 +618,8 @@ fn mentions(text: &str) -> Mentions {
         .collect();
     let words = link
         .replace_all(text, |c: &regex::Captures| {
-            let mark = c[0].chars().last().filter(|m| LINK_ENDS.contains(*m));
-            format!("{LINKED}{}", mark.map(String::from).unwrap_or_default())
+            let link = c[0].trim_end_matches(|m| LINK_ENDS.contains(m) || CLOSES.contains(m));
+            format!("{LINKED}{}", &c[0][link.len()..])
         })
         .into_owned();
     let numbers = re(&NUMBER, r"([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#([1-9][0-9]*)");
@@ -659,17 +660,19 @@ const CLOSES: &str = ")]}>\"'`.:!?\u{201d}\u{2019}\u{2026}";
 /// not part of another one. A topic can also be a repository's name, and
 /// `app#72`, `app@v1`, `app::run` and `tools:app` say nothing of the unit
 /// `app`. So this lists what may touch a name and refuses all else: spaces and
-/// the marks that separate a list, with only quotes, brackets, paired `*` and
-/// the marks that end a clause between them and the name.
+/// the marks that separate a list, with only quotes, brackets, `**` and the
+/// marks that end a clause between them and the name. A single `*` is refused:
+/// `app*` can be a pattern as well as the end of a phrase in italics.
 fn stands_alone(text: &str, start: usize, end: usize) -> bool {
     let separates = |c: char| c.is_whitespace() || matches!(c, ',' | ';' | '|' | '\u{2014}');
     let name = &text[start..end];
     let before = text[..start].rsplit(separates).next().unwrap_or("");
+    let before = before.replace("**", "");
     let rest = &text[end..];
     let after = rest.split(separates).next().unwrap_or("");
-    let emphasised = in_emphasis(text, start, end);
-    let opens = |c: char| OPENS.contains(c) || (c == '*' && emphasised);
-    let closes = |c: char| CLOSES.contains(c) || (c == '*' && emphasised);
+    let after = after.replace("**", "");
+    let opens = |c: char| OPENS.contains(c);
+    let closes = |c: char| CLOSES.contains(c);
     // `app's` and `**app**'s.` are still the unit's name.
     let after = after.trim_end_matches(closes);
     let after = after
@@ -679,38 +682,16 @@ fn stands_alone(text: &str, start: usize, end: usize) -> bool {
     before.chars().all(opens)
         && after.chars().all(closes)
         && !splits_a_number(&text[..start], name, rest)
-        && !in_a_words_brackets(&text[..start])
+        && !in_a_words_brackets(&text[..start], rest)
 }
 
-/// Whether `text[start..end]` is inside `*` emphasis, as in `**close app**`:
-/// the nearest `*` before it opens one and the nearest after it closes one. A
-/// pattern's `*`, as in `app*` or `*.md`, does neither for what follows it.
-fn in_emphasis(text: &str, start: usize, end: usize) -> bool {
-    let word = |c: char| c.is_alphanumeric() || LINKED.contains(c);
-    let opens = {
-        let upto = text[..start].rfind('*').map(|i| i + 1);
-        upto.is_some_and(|i| {
-            let before = text[..i].trim_end_matches('*');
-            !before.ends_with(char::is_alphanumeric)
-                && text[i..].starts_with(|c| word(c) || OPENS.contains(c) || c == '#')
-        })
-    };
-    let closes = text[end..].find('*').is_some_and(|i| {
-        let i = end + i;
-        text[..i].ends_with(|c| word(c) || CLOSES.contains(c))
-            && !text[i..]
-                .trim_start_matches('*')
-                .starts_with(char::is_alphanumeric)
-    });
-    opens && closes
-}
-
-/// Whether `before` leaves open a bracket that touches a word, so what follows
-/// is part of that word, as in `feat(lib,app)` or `src/{lib,app}`.
-fn in_a_words_brackets(before: &str) -> bool {
+/// Whether the name between `before` and `after` is in brackets that touch a
+/// word, and so is part of it, as in `feat(lib,app)` and `{lib,app}.md`. Only
+/// the name's own line is looked at.
+fn in_a_words_brackets(before: &str, after: &str) -> bool {
     let mut open = Vec::new();
     let mut last = ' ';
-    for c in before.chars() {
+    for c in before.rsplit('\n').next().unwrap_or("").chars() {
         match c {
             '(' | '[' | '{' => open.push(joins_word(last) || last == '/'),
             ')' | ']' | '}' => {
@@ -719,6 +700,25 @@ fn in_a_words_brackets(before: &str) -> bool {
             _ => {}
         }
         last = c;
+    }
+    let after = after.split('\n').next().unwrap_or("");
+    let mut inner = 0;
+    for (i, c) in after.char_indices() {
+        match c {
+            '(' | '[' | '{' => inner += 1,
+            ')' | ']' | '}' if inner > 0 => inner -= 1,
+            ')' | ']' | '}' => {
+                // This closes the innermost bracket the name is in.
+                let Some(touches) = open.pop() else {
+                    return false;
+                };
+                let rest = &after[i + 1..];
+                if touches || !ends_word(rest) || rest.starts_with('/') {
+                    return true;
+                }
+            }
+            _ => {}
+        }
     }
     open.contains(&true)
 }
@@ -733,7 +733,7 @@ fn splits_a_number(before: &str, name: &str, after: &str) -> bool {
         || (name.starts_with(digit) && before.strip_suffix(',').is_some_and(|r| r.ends_with(digit)))
 }
 
-/// Whether a URL's number that `rest` follows ends there.
+/// Whether a word or a URL's number that `rest` follows ends there.
 fn ends_word(rest: &str) -> bool {
     let after = rest.trim_start_matches('.');
     !after.starts_with(joins_word)
