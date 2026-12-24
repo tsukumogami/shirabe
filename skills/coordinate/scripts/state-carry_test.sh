@@ -9,8 +9,8 @@
 # refusal found at the last key (a malformed name, a value that isn't JSON, a
 # record/posted value that isn't a comment URL) or a failed read writing
 # nothing into the new run, since every key is checked before any is written.
-# The JSON check reads every value with one jq: a carry starts jq as often for
-# a long record as for a short one, names the first key at fault wherever it
+# The JSON check reads the values with one jq, and record/run with one of its
+# own: a carry starts jq as often for a long record as for a short one, names the first key at fault wherever it
 # sits, and takes for JSON what `jq -e .` takes on the value alone, so a value
 # split over two keys never passes.
 # On a koto with `session flush` (a wrapper in front of the stand-in, which
@@ -243,8 +243,9 @@ refused "a key that can't be read fails the carry" 2 "cannot read legs/req-$LEGS
 chmod 600 "$KOTO_STORE/context/$SRC/legs/req-$LEGS/work-on/result.json"
 
 echo "== what counts as JSON, and which key is named (shirabe#3022) =="
-# One jq reads every value, so each case is one that reading files as a single
-# stream could get wrong. A small record: 12 entries, 2 posted, 3 legs/ keys.
+# One jq reads the values of all these keys, so the cases are the ones that
+# reading files as a single stream could get wrong, and which of two faults is
+# named. A small record: 12 entries, 2 posted, 3 legs/ keys.
 small_record() { ENTRIES=12 POSTED=2 LEGS=3 big_record; }
 # plant <key> <printf format>: write a value into the source run.
 plant() {
