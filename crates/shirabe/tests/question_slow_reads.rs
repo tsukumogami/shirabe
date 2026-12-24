@@ -258,10 +258,10 @@ fn an_answer_stopped_before_its_write_is_owed_and_its_retry_records_it() {
         msg.contains("not recorded") && msg.contains("owed"),
         "{msg}"
     );
-    // 80 for the combined read, 60 for the reads that share a limit, and
+    // 80 for the combined read, 120 for the reads that share a limit, and
     // three calls of 30: the time the retry itself may take.
     assert!(
-        msg.contains("30 seconds instead of 10") && msg.contains("Allow the command 230 seconds."),
+        msg.contains("30 seconds instead of 10") && msg.contains("Allow the command 290 seconds."),
         "{msg}"
     );
 
@@ -792,8 +792,7 @@ fn raise_cmd(s: &Standin) -> assert_cmd::Command {
 }
 
 /// A koto call that takes 15 seconds, with the limit at 30 seconds and with
-/// none set: the one case here that waits out the real default. The four runs
-/// go at once, so it takes as long as the slowest.
+/// none set. The four runs go at once, so it takes as long as the slowest.
 #[test]
 fn a_15_second_koto_call_finishes_at_30_and_stops_at_10_when_no_limit_is_set() {
     let runs: Vec<_> = ["attempt", "raise"]
@@ -926,13 +925,21 @@ fn answer_cmd(s: &Standin) -> assert_cmd::Command {
 #[test]
 fn an_answers_printed_retry_records_it_though_koto_is_no_quicker() {
     let s = answer_store();
-    s.write("slow", "decisions history|4\n");
-    let (out, _) = limited(answer_cmd(&s), "2");
+    // Every read before the write: 15 seconds together, each inside the
+    // retry's 6 but past the 12 that twice it would let them share.
+    s.write("slow", "version|5\ndecisions history|5\nowner trust|5\n");
+    let mut c = answer_cmd(&s);
+    c.env("SHIRABE_KOTO_READ_TIMEOUT", "100");
+    let (out, _) = limited(c, "2");
     assert_eq!(out.status.code(), Some(10), "{out:?}");
     assert!(s.writes().is_empty(), "{:?}", s.writes());
     let e = json(&out.stdout)["error"].clone();
     let line = e["retry_command"].as_str().unwrap();
-    assert!(line.ends_with(" --call-timeout 6"), "{e}");
+    // The combined read's limit is carried too, for a shell without either.
+    assert!(
+        line.ends_with(" --call-timeout 6 --read-timeout 100"),
+        "{e}"
+    );
     let m = message(&out);
     assert!(m.contains("6 seconds instead of 2"), "{m}");
 
@@ -943,7 +950,7 @@ fn an_answers_printed_retry_records_it_though_koto_is_no_quicker() {
     again.env("CLAUDE_CODE_SESSION_ID", "harness-1");
     let (out, took) = limited(again, "2");
     assert!(out.status.success(), "{out:?}");
-    assert!(took >= Duration::from_secs(4), "{took:?}");
+    assert!(took >= Duration::from_secs(15), "{took:?}");
     assert!(
         the_answer_write(&s).starts_with("decisions answer"),
         "{:?}",

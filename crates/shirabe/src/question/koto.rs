@@ -305,7 +305,7 @@ fn fleet_timed_out(args: &[&str], wall: Duration, cap: Duration) -> Refused {
 /// set. koto's calls here are local reads and small writes, so a call still
 /// running after this has taken longer than shirabe waits, and is stopped
 /// rather than waited on. [`call_timeout`] is the limit in force.
-const CALL_TIMEOUT: Duration = Duration::from_secs(10);
+pub const CALL_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The variable that sets how long one koto call may take, in whole seconds,
 /// and with it every limit several reads share ([`Shared`]). It is apart from
@@ -340,8 +340,9 @@ pub fn call_timeout() -> Duration {
 /// A limit several koto reads share, written as what it is when one call may
 /// take [`CALL_TIMEOUT`]. Raising the limit of one call alone would leave the
 /// shared one to end the command at the same place, so the number is private
-/// and only comes out in proportion to a call's limit: a shared limit that
-/// forgets to grow doesn't compile.
+/// and only comes out in proportion to a call's limit. Declare every limit
+/// koto reads share as this type: [`by`] takes any deadline, so it can't tell
+/// one written as a plain `Duration`.
 pub struct Shared(Duration);
 
 impl Shared {

@@ -85,6 +85,13 @@ pub const EXIT_NOT_RECORDED: u8 = 10;
 /// `koto::call_timeout`, and the write is never held to it.
 const READ_BUDGET: koto::Shared = koto::Shared::secs(20);
 
+/// The same limit for an `answer` given --call-timeout, as the retry
+/// `answer_owed` prints is. That retry is the last chance to record the
+/// answer, so its reads before the write (the version, the history, the
+/// session's own when --in is left off, and the owner trust list) each get
+/// the time of one call, and none runs out because the others were slow too.
+const RETRY_READ_BUDGET: koto::Shared = koto::Shared::secs(40);
+
 /// How long the liveness reads of the walk to a run's dispatcher may take
 /// together ([`dispatcher_walk`]).
 const WALK_BUDGET: koto::Shared = koto::Shared::secs(10);
@@ -111,17 +118,17 @@ const ANSWER_FLEET_READ_TIMEOUT: Duration = Duration::from_secs(80);
 /// `answer_owed` prints say how long.
 const READ_TIMEOUT_MAX_SECS: u64 = 540;
 
-/// The longest `answer` takes with --read-timeout at its most and one koto
-/// call at its default, and so the longest a retry printed at that default
-/// or below it may take.
-const RETRY_MAX_SECS: u64 = READ_TIMEOUT_MAX_SECS + 50;
+/// The longest a retry printed by a run at the default call limit or below
+/// may take: ten minutes, less ten seconds to start and end in.
+const RETRY_MAX_SECS: u64 = 590;
 
 /// What `answer` may take besides the combined read when one koto call may
-/// take `call`: the other reads, the write and the read that confirms it, and
-/// one more call's time, never less than the fixed seconds the combined read
-/// and one other get past a deadline koto keeps itself.
-fn answer_past_combined_read(call: Duration) -> u64 {
-    (READ_BUDGET.at(call) + 2 * call + call.max(2 * koto::DEADLINE_BACKSTOP)).as_secs()
+/// take `call` and the reads before the write share `reads`: those reads, the
+/// write and the read that confirms it, and one more call's time, never less
+/// than the fixed seconds that three reads (the combined one, the last of the
+/// shared ones and the confirming one) get past a deadline koto keeps itself.
+fn answer_past_combined_read(call: Duration, reads: &koto::Shared) -> u64 {
+    (reads.at(call) + 2 * call + call.max(3 * koto::DEADLINE_BACKSTOP)).as_secs()
 }
 
 /// An argument as one shell word: unchanged when it holds only characters a
@@ -557,9 +564,10 @@ struct AnswerArgs {
         value_parser = clap::value_parser!(u64).range(1..=READ_TIMEOUT_MAX_SECS)
     )]
     read_timeout: Option<u64>,
-    /// How long one koto call of this run may take, in whole seconds, and in
-    /// proportion the limit its reads share (default: SHIRABE_KOTO_CALL_TIMEOUT,
-    /// else 10). A not-recorded result prints a retry that gives them longer.
+    /// How long one koto call of this run may take, in whole seconds (default:
+    /// SHIRABE_KOTO_CALL_TIMEOUT, else 10). Given here, the reads before the
+    /// write share four times it. A not-recorded result prints a retry that
+    /// carries a longer one.
     #[arg(long, value_name = "SECONDS", value_parser = clap::value_parser!(u64).range(1..=koto::FLEET_READ_TIMEOUT_MAX_SECS))]
     call_timeout: Option<u64>,
 }
@@ -1287,7 +1295,7 @@ fn incomplete(what: &str, name: &str) -> Failure {
 /// holds no link at all.
 ///
 /// Liveness reads (`koto session chain`, `koto session hierarchy`) take no
-/// longer in all than one koto call may; one that fails or times out leaves
+/// longer in all than [`WALK_BUDGET`]; one that fails or times out leaves
 /// that dispatcher taken as live. Only a walk that stepped past a dead
 /// dispatcher and then finds no live one (the chain ends with no origin, an
 /// unrecorded one, comes back on itself, or runs past [`MAX_ORIGIN_HOPS`])
@@ -4718,16 +4726,19 @@ fn answer_cmd(a: &AnswerArgs) -> Result<Value, Failure> {
     if a.relayed {
         return answer_relayed(a);
     }
-    // Every koto read before the write shares READ_BUDGET, but for the
-    // combined read, which has its own cap; the write gets its own full
+    // Every koto read before the write shares READ_BUDGET, or
+    // RETRY_READ_BUDGET under --call-timeout, but for the combined read, which has its own cap; the write gets its own full
     // bound. A read that stops on time leaves the answer owed.
     let mut known = AnswerKnown {
         call: a.call.clone().zip(a.position.map(|p| p as usize)),
         in_: a.in_.clone(),
         read_time: None,
     };
-    let deadline = Instant::now() + READ_BUDGET.now();
-    let ready = match koto::by(deadline, || answer_reads(a, &mut known)) {
+    let reads = match a.call_timeout {
+        Some(_) => RETRY_READ_BUDGET.now(),
+        None => READ_BUDGET.now(),
+    };
+    let ready = match koto::by(Instant::now() + reads, || answer_reads(a, &mut known)) {
         Ok(r) => r,
         Err(f) if f.exit == EXIT_KOTO_TIMEOUT => return Err(answer_owed(a, &known, &f)),
         Err(f) => return Err(f),
@@ -4786,12 +4797,15 @@ fn answer_owed(a: &AnswerArgs, known: &AnswerKnown, cause: &Failure) -> Failure 
         None => koto::longer_call_timeout().unwrap_or(now),
         Some(_) => now,
     };
-    if call != now || !koto::call_timeout_is_default() {
+    let reads = if call != now || !koto::call_timeout_is_default() {
         retry.extend(["--call-timeout".to_string(), call.as_secs().to_string()]);
-    }
-    let rest = answer_past_combined_read(call);
-    // When another read stopped, the combined read gets the time given, or
-    // the longest the flag takes when the variable asks for more. A run at
+        &RETRY_READ_BUDGET
+    } else {
+        &READ_BUDGET
+    };
+    let rest = answer_past_combined_read(call, reads);
+    // When another read stopped, the combined read gets the time given, by
+    // the flag or the variable, up to the longest the flag takes. A run at
     // the default call limit or below never prints a retry that outlasts
     // RETRY_MAX_SECS, so the longer calls come out of a combined read given
     // that much.
@@ -4799,17 +4813,16 @@ fn answer_owed(a: &AnswerArgs, known: &AnswerKnown, cause: &Failure) -> Failure 
         .ok()
         .flatten()
         .map(|d| d.as_secs());
-    let given = known.read_time.map(|t| t.retry).or(a.read_timeout);
-    let most = if answer_past_combined_read(now) <= RETRY_MAX_SECS - READ_TIMEOUT_MAX_SECS {
+    let given = known.read_time.map(|t| t.retry).or(a.read_timeout).or(set);
+    let most = if now <= koto::CALL_TIMEOUT {
         READ_TIMEOUT_MAX_SECS.min(RETRY_MAX_SECS - rest)
     } else {
         READ_TIMEOUT_MAX_SECS
     };
     let read = given
-        .or(set)
         .unwrap_or(ANSWER_FLEET_READ_TIMEOUT.as_secs())
         .min(most);
-    if given.is_some() || set.is_some_and(|s| s > read) {
+    if given.is_some() {
         retry.extend(["--read-timeout".to_string(), read.to_string()]);
     }
     let when = match known.read_time {
@@ -5631,6 +5644,7 @@ mod tests {
     fn every_shared_limit_grows_with_one_calls() {
         for (name, limit, default, at_30) in [
             ("answer, settle, render --person", &READ_BUDGET, 20, 60),
+            ("answer --call-timeout", &RETRY_READ_BUDGET, 40, 120),
             ("pending", &LISTING_BUDGET, 20, 60),
             ("the dispatcher walk", &WALK_BUDGET, 10, 30),
             ("recheck", &ASKS_BUDGET, 10, 30),

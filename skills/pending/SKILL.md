@@ -343,7 +343,7 @@ answer is owed, not done. Tell the person it isn't
 recorded yet, and run the printed `retry_command` once, as printed, from this
 same session and in this same turn, since an answer can't be recorded once its
 turn ends. The retry itself gives koto longer, so add nothing to it. Allow the
-call the seconds the message names: 230 or 370 after a default run, longer than
+call the seconds the message names: 290 or 370 after a default run, longer than
 a two-minute call, and never more than 590 unless `SHIRABE_KOTO_CALL_TIMEOUT`
 is set above 10. If the retry
 doesn't record it either, tell the person their answer couldn't be recorded,

@@ -152,7 +152,9 @@ cap, and then reads the answer back. Allow `answer` five seconds more for each
 second you set past 10: 250 at 30, where the default needs 150.
 
 `answer` also takes the limit as a flag, `--call-timeout <seconds>`, 1 to 3600,
-ahead of the variable. The retry it prints when a read stopped carries the flag
+ahead of the variable. With the flag, its reads before the write share four
+times the limit rather than twice (120 seconds at 30), so that each of them can
+take all of its own. The retry it prints when a read stopped carries the flag
 with a longer limit, because an answer can be recorded only in its own turn and
 a plain repeat would stop at the same read
 ([What koto and the retry do](#what-koto-and-the-retry-do)).
@@ -246,17 +248,19 @@ says. What the retry needs is in it:
   that stopped longer. When that was the combined read, it carries
   `--read-timeout` with four times the seconds the read had (540 at most).
   When it was any other, it carries `--call-timeout` with three times the
-  limit of one call (3600 at most). A limit other than the default is always
-  carried, so the retry works from a shell without the variable. The message
+  limit of one call (3600 at most). A limit you set, by variable or by flag, is
+  always carried, so the retry works from a shell without the variable. The message
   says how many seconds to allow the retry as printed: after a default run,
-  370 when the combined read stopped and 230 when another did. With
+  370 when the combined read stopped and 290 when another did. With
   `SHIRABE_KOTO_CALL_TIMEOUT` at its default or below, it is never more than
   590, so a longer `SHIRABE_KOTO_READ_TIMEOUT` is brought back on the retry to
-  what fits: 540, or 440 when the retry gives each call 30;
+  what fits: 540, or 380 when the retry gives each call 30;
 - for `settle`, the identity, the session given or resolved before the stop
   as `--in`, and `--chosen`, `--reason`, `--basis`, `--owner-note` and
   `--what` as given, also as fields. With `--in` in it, any process can run it
-  (`retry_from: any`).
+  (`retry_from: any`). It carries no limit, since a settle isn't tied to a turn:
+  if koto is no quicker, run it with the longer `SHIRABE_KOTO_CALL_TIMEOUT` the
+  message names.
 
 A `settle` error also carries `retry_likely_to_help`. It is `false` when the
 read stopped inside the walk of the question's chains (see `settle` below):
