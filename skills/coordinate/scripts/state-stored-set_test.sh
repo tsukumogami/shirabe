@@ -1142,9 +1142,10 @@ echo "== briefs-digest:<label>: the digest the opener records beside a brief =="
 # in one --host write; the intake refuses a brief whose contents no longer
 # match the recorded digest, and one over 262144 bytes.
 BHK="$KOTO_STORE/context/$SR/record/host"
-# host_put <jq args...>: record/host as jq makes it from the stored one. The new
-# record is built before the write starts, since the stand-in empties the file
-# first. One that can't be built fails here, and nothing is stored.
+# host_put <jq args...>: record/host as jq makes it from the stored one. Never
+# one pipeline: both ends of a pipe start together, so the stand-in's write
+# could empty the file before jq has read it (#3133). A record that can't be
+# built fails here, and nothing is stored.
 host_put() {
     local new
     if new=$(jq -c "$@" "$BHK") && [ -n "$new" ]; then

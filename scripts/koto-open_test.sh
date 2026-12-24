@@ -374,7 +374,7 @@ stub_stopped() {
 stopped_or_running() { if stub_stopped "$@"; then echo stopped; else echo running; fi; }
 
 # A dead process nobody reaps: its parent becomes a sleep, which never does.
-# It's stopped only once that has happened, since the shell before the sleep
+# The child is killed only after that, since the shell the parent was before
 # would have reaped it.
 is_sleep() { case "$(ps -o comm= -p "$1" 2>/dev/null)" in *sleep*) return 0 ;; esac; return 1; }
 is_zombie() { case "$(ps -o stat= -p "$1" 2>/dev/null | tr -d ' ')" in Z*) return 0 ;; esac; return 1; }
@@ -387,6 +387,7 @@ until [ -s "$T/dead.pid" ] && is_sleep "$KEEPER"; do
 done
 DEAD=$(cat "$T/dead.pid")
 kill "$DEAD"
+i=0
 until is_zombie "$DEAD"; do
     [ "$i" -lt 100 ] || break
     sleep 0.1; i=$((i + 1))
