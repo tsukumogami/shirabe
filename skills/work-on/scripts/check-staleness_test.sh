@@ -380,7 +380,11 @@ else
         local how="$1" data="$2" block="${3:-$BLOCK}" dir session cmd timeout_line="" rc
         : > "$KOTO_FAILURE"
         dir=$(mktemp -d) || exit 1; TMPS+=("$dir")
-        session="staleness-state-$$-$RANDOM"
+        # Named after the case's own folder, which mktemp keeps unique. koto
+        # refuses a name whose session it still holds, and it keeps every run
+        # here that ends in done_blocked or stays in staleness_check. The part
+        # after the dot is enough, and koto names a child <parent>.<task>.
+        session="staleness-state-$$-${dir##*.}"
         if [ "$how" = timeout ]; then
             cmd='sleep 5'; timeout_line='        timeout: 1'
         else
