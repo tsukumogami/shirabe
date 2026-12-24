@@ -872,6 +872,8 @@ make one. It hands over only when it can't continue:
   three compactions within 30 assistant turns, or the last five within 240,
   the newest at most 30 turns old, and each of them left it above 3/8 of the
   window, 105000 under 280000);
+- the check refuses the report, and its `context_tokens` is above its
+  `hard_stop`;
 - its instance is lost or the work moves to another host;
 - it's blocked and parks;
 - its authority no longer covers the work;

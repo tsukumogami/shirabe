@@ -297,6 +297,8 @@ continue:
   three compactions within 30 assistant turns, or the last five within 240,
   the newest at most 30 turns old, and each of them left it above 3/8 of the
   window, 105000 under 280000);
+- the check refuses the report, and its `context_tokens` is above its
+  `hard_stop`;
 - its instance is lost or the work moves to another host;
 - it's blocked and parks;
 - its authority no longer covers the work;
@@ -307,8 +309,8 @@ runs the check on its first turn, after each cut once the re-anchor steps
 are done (so always on a later turn than the cut, since the reader can return
 the pre-cut figure on the first turn after one), and before each report up.
 The report carries the reader's lines and the check's status lines. An
-`advice:` line under `status: continue`, or a report the check refuses, isn't
-a stop.
+`advice:` line under `status: continue` isn't a stop. Neither is a refused
+report, where the session compares `context_tokens` with `hard_stop` itself.
 
 The rule lives in shirabe's dispatch path, not in briefs. For coordinators,
 lane and successor alike, it goes in the Roles list of

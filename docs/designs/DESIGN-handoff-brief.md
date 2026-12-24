@@ -624,7 +624,9 @@ not at all. Without them, three within 30 turns gives the advice and never a
 stop, since nothing says what the compactions left. An older check refuses a
 report that has them, with exit 2 and no status. That isn't a stop: the
 session's own status lines travel with its report, and the two lines aren't
-dropped to get an answer, since the older check stops on pace alone.
+dropped to get an answer, since the older check stops on pace alone. The hard
+stop still holds: whoever reads a refused report compares `context_tokens`
+with `hard_stop` by hand.
 
 The pace holds against the transcripts on hand. On this workspace's host,
 82 transcripts carry at least one boundary and 32 carry a gap between two.
