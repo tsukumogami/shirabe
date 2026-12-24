@@ -123,15 +123,50 @@
 # continues, a run it is a batch child of, or an anchor that holds one of
 # these, the agent session's anchor from before a /clear included. Nor does
 # one from a changed anchor's first dispatcher, unless it is still the run's
-# dispatcher or stands above it. One limit: koto has no command that
-# shows which anchor an agent session had before a /clear. That one counts when
-# it doesn't hold the run itself, stands above it, and the anchor after the
-# /clear was opened by hand with it as the dispatcher or was moved under
-# another dispatcher since. The other way round, a dispatcher the run names by
-# hand is taken for such an earlier anchor, and refused, when the anchor that
-# holds the run was moved and its first dispatcher had that one as its own
-# before a /clear, or when a dispatched-by link to it was added by hand to a
-# holding anchor koto never moved.
+# dispatcher or stands above it, and a takeover narrows that further (below).
+#
+# koto has no command that shows which anchor an agent session had before a
+# /clear. It links the new anchor to that one with a dispatched-by link, as it
+# links an anchor to its dispatcher, and it writes no such link when it changes
+# an anchor's dispatcher. So a changed anchor's link to its present dispatcher
+# is read as the link to the earlier anchor, and after a takeover, so is one to
+# any session above the present dispatcher: a coordinator that takes over a run
+# from its own workers after a /clear stands below its earlier anchor.
+# Counting only the present dispatcher after a takeover would be as safe, and
+# would refuse more answers that should count: those of every session above it,
+# when a worker took over a run from further down or a coordinator that was
+# itself dispatched started the worker. decide-first-gate_test.sh has the table
+# of who may answer after a /clear, a takeover or both, with a case per cell.
+#
+# Three answers that could count are refused for it, since koto's record looks
+# the same as for a run that answers itself:
+#   - a coordinator's, given in its anchor from before a /clear, when a worker
+#     it started after the /clear took over a run from one it started before;
+#   - a first dispatcher's, when later changes led its worker back to it;
+#   - a first dispatcher's, when its worker took over a run from further down,
+#     so that it stands above the present dispatcher. For a coordinator that
+#     took over its own worker's run after a /clear, that is the session that
+#     dispatched the coordinator: its anchor links to that one and to its
+#     earlier anchor, and koto doesn't say which is which.
+# --approval then says "no question raised for <arrival> has an answer from a
+# verified person, or from the dispatcher ...", and decide_first and a resumed
+# run say the answer "carries no authority over this run". What to do: raise the
+# question again and have a verified person answer it, or the run's present
+# dispatcher when that isn't the run's own agent session.
+#
+# Two more are refused, both of a dispatcher the run names by hand: when the
+# anchor that holds the run was moved and its first dispatcher had that one as
+# its own before a /clear, and when a dispatched-by link to it was added by hand
+# to a holding anchor koto never moved.
+#
+# An agent session's earlier anchor still counts in one case: it doesn't hold
+# the run, stands above it, and the anchor after the /clear was opened by hand
+# with it as the dispatcher, or was put by hand (a correction or an adoption)
+# under a dispatcher that stands below it.
+#
+# Every walk, up the dispatchers or batch parents or back over the runs a run
+# continues, reads LEVEL_CAP levels. A session above those is refused as one
+# that isn't above the run.
 #
 # The limit of that check: a dispatched-by link is a claim a session records
 # (`koto session link`), not a proof, and its dispatcher need not exist. The
@@ -168,11 +203,12 @@
 set -uo pipefail
 
 LAP_CAP=3
+LEVEL_CAP=20
 
 # Who can still answer, for a refusal: koto passes a replaced coordinator's open
 # questions to its successor, whose answer doesn't count. work-on-open.sh prints
 # the same words.
-WHO="a verified person can answer it then, or the run's dispatcher as koto records it (for a step, its parent run's), but not a session that took that dispatcher over"
+WHO="a verified person can answer it then, or the run's dispatcher as koto records it (for a step, its parent run's) or a session above that one, unless it is the run's own agent session, but not a session that took that dispatcher over"
 
 SELF_DIR=$(cd "$(dirname "$0")" && pwd -P) || exit 2
 ROOT_SELF=$(cd "$SELF_DIR/../../.." && pwd -P) || exit 2
@@ -279,7 +315,7 @@ show() {
 # continues, one per line.
 lineage() {
     local s=${1:-$WF} p i=0
-    while [ -n "$s" ] && [ "$i" -lt 20 ]; do
+    while [ -n "$s" ] && [ "$i" -lt "$LEVEL_CAP" ]; do
         printf '%s\n' "$s"
         p=$(koto session hierarchy --json "$s" | jq -r '.predecessor // empty') \
             || unreadable "koto session hierarchy $s failed"
@@ -412,8 +448,10 @@ parent_of() {
 # above_at_raise <identity>: the sessions above the run whose session answer to
 # the question counts, one per line (see --approval in the header): the
 # raiser's dispatcher, linked before the question was raised, then each
-# dispatcher above it linked before the raise; nothing when the raiser had no
-# dispatcher then, or a newer session of the lineage names another. A raiser
+# dispatcher above it, each tied to the one below before the raise or by a
+# correction or a takeover at any time (`tied_before`); nothing when the raiser
+# had no dispatcher then, or a newer session of the lineage names one the raiser
+# wasn't tied to by then. A raiser
 # with no dispatched-by link to its dispatcher is read through `tied_before`:
 # on itself, or on its parent run for a step (`base`). A batch
 # child (an /execute step) has no dispatcher link of its own: its question is
@@ -453,7 +491,7 @@ above_at_raise() {
     printf '%s\n' "$d"
     s=$d
     i=0
-    while [ "$i" -lt 20 ]; do
+    while [ "$i" -lt "$LEVEL_CAP" ]; do
         d=$(dispatcher_of "$s") || exit 2
         [ -n "$d" ] || break
         tied_before "$s" "$d" "$t" || break
@@ -471,12 +509,14 @@ above_at_raise() {
 # the run's own too; the anchor's own dispatcher is left out. A changed anchor
 # links to its first dispatcher as well, which may still be the run's, so its
 # links leave out every session above one of the sessions, or above an anchor
-# that holds one (`above`).
+# that holds one (`above`). They don't leave out its present dispatcher, nor,
+# after a takeover, one above that (`earlier`): koto writes a changed anchor no
+# link to those, so one it has leads to the anchor from before a /clear.
 own_sessions() {
-    local runs s p a d links queue skip moved held="" above="" seen="" i=0
+    local runs s p a d links queue skip earlier moved took held="" above="" seen="" i=0
     runs=$(lineage) || exit 2
     s=$1
-    while [ -n "$s" ] && [ "$i" -lt 20 ]; do
+    while [ -n "$s" ] && [ "$i" -lt "$LEVEL_CAP" ]; do
         p=$(lineage "$s") || exit 2
         runs="$runs
 $p"
@@ -494,7 +534,7 @@ $p"
     for a in $held $runs; do
         d=$a
         i=0
-        while [ "$i" -lt 20 ]; do
+        while [ "$i" -lt "$LEVEL_CAP" ]; do
             d=$(dispatcher_of "$d") || exit 2
             [ -n "$d" ] || break
             above="$above$d
@@ -512,10 +552,24 @@ $p"
         printf '%s\n' "$a"
         skip=$(dispatcher_of "$a") || exit 2
         moved=$(dispatcher_of "$a" "correction adopted continues") || exit 2
-        [ -z "$moved" ] || skip=$above
+        earlier=""
+        if [ -n "$moved" ]; then
+            skip=$above
+            earlier=$moved
+            took=$(dispatcher_of "$a" continues) || exit 2
+            d=$took
+            i=0
+            while [ -n "$d" ] && [ "$i" -lt "$LEVEL_CAP" ]; do
+                earlier="$earlier
+$d"
+                d=$(dispatcher_of "$d") || exit 2
+                i=$((i + 1))
+            done
+        fi
         links=$(peers "$a" dispatched-by) || exit 2
         for d in $links; do
-            in_lines "$d" "$skip" || queue="$queue${queue:+
+            in_lines "$d" "$earlier" || ! in_lines "$d" "$skip" || continue
+            queue="$queue${queue:+
 }$d"
         done
     done
@@ -778,7 +832,7 @@ approval)
         cited "$ans" && exit 0
         finding "the answer $ans to $q is not cited yet: record shirabe question attempt --in $WF --state $arrival --result decided --basis $ans"
     done
-    finding "no question raised for $arrival has an answer from a verified person, or from the dispatcher the run had when it raised the question: an answer given by this run, a session it continues, an anchor that holds it, a session it did not name as its dispatcher before raising, or a lineage whose dispatcher changed approves nothing: raise the question again; $WHO"
+    finding "no question raised for $arrival has an answer from a verified person, or from the dispatcher the run had when it raised the question or a session above that one: an answer given by this run, a session it continues, an anchor that holds it or that its agent session had before a /clear, a session that was not its dispatcher before raising, or a lineage whose dispatcher changed approves nothing: raise the question again; $WHO"
     ;;
 resume)
     h=$(history "$question") || exit 2
