@@ -130,7 +130,9 @@
 #   runs whatever the ones before it did.
 #
 # What a suite starts with
-#   The same as when it is run by hand, at any SUITE_JOBS, but for its stdin:
+#   The same as when it is run by hand, at any SUITE_JOBS, but for its stdin
+#   and what the gh guard below changes (PATH, the GitHub tokens and
+#   SHIRABE_TEST_REAL_GH):
 #   - SIGINT and SIGQUIT at their default dispositions. Suites are background
 #     jobs of the runner, and a bash without job control starts a background
 #     command with both ignored. bash 3.2 and 5.3 pass the ignores on to what
@@ -218,7 +220,8 @@
 #   scripts/lib/cargo-test-runner.sh gives cargo's test programs the same guard.
 #
 #   What it doesn't cover: suites that scripts/check-skill.sh and
-#   scripts/check-bash-floor.sh start with their own launchers have no guard.
+#   scripts/check-bash-floor.sh start with their own launchers have no guard
+#   (a skill whose runner is scripts/run-suites.sh, as work-on's is, has it).
 #   skills/coordinate/scripts/run-tests.sh replaces PATH, so its suites get that
 #   runner's own `gh`, which refuses and records nothing. And the guard sees only
 #   a `gh` found through the PATH it set: not one named by its full path, nor one
