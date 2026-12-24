@@ -4,6 +4,8 @@
 //! `--custom-statuses` size cap message, and the no-args / unrecognized
 //! -format exit behavior.
 
+mod gh_support;
+
 use assert_cmd::Command;
 use predicates::prelude::PredicateBooleanExt;
 use predicates::str::contains;
@@ -718,6 +720,7 @@ fn scratch_dir(tag: &str) -> std::path::PathBuf {
 /// and the parsed envelope.
 fn validate_json(args: &[&std::ffi::OsStr]) -> (i32, serde_json::Value) {
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_shirabe"))
+        .env("PATH", gh_support::stand_in_path())
         .arg("validate")
         .arg("--format")
         .arg("json")

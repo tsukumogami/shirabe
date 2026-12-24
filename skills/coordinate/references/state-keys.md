@@ -521,6 +521,7 @@ state-stored-set.sh --session S --done <item> --kind holding --who <topic>
 state-stored-set.sh --session S --list
 state-stored-set.sh --session S --rules [--id <s<n>>]...
 state-stored-set.sh --session S --rules --counts
+state-stored-set.sh --session S --rules --kind narrowing
 ```
 
 `--list` prints the three sections as JSON. On a session with no record it
@@ -649,7 +650,12 @@ step within one clause: "Close issues; no need to ask" and "Merge with no
 review needed" are refused, since their negation is about something else, and
 so is a line that also says you may take the step or to ignore a rule. A
 narrowing row isn't in the handover's event list. `--rules` gives it with `step`
-and `quote`.
+and `quote`, and `--rules --kind narrowing` gives the narrowing rows alone,
+reading no entry and no cited decision, so it takes about as long on a long
+record as on a short one. The posture read uses it under its 10-second limit;
+a read that fails or runs past the limit leaves unread every step the grant or
+the own-worker teardown rule would decide, and the reason says which of the
+two it was. A step the settings decide keeps its reading.
 
 Which lines narrow is the coordinator's reading at intake; there is no parser,
 and the writer's refusals are only a floor under that reading. A line narrows
@@ -746,7 +752,7 @@ row's write and an intake are held to, and the handover read (its rule lists
 and the `brief-unread` gap's count). So a `decision` row reads one class
 everywhere, and one reading `inferred` counts against the inferred cap.
 
-`state-stored-set.sh` reads rules two ways. `--rules` prints one JSON object
+`state-stored-set.sh` reads rules three ways. `--rules` prints one JSON object
 per Standing row in record order (`standing`, `kind`, `class`, `what`,
 `owner` for a relayed row, a cited event row and a dispatcher-said row, and
 `owner` itself for an owner-said rule row, `said`, `set`, `pointer`, `words`, `source`, `status`,
@@ -769,7 +775,8 @@ prints only those rows (one the record lacks is refused, 65). `--rules
 `relayed`, `owner-said`, `dispatcher-said`, `inferred`, `skill-says`,
 `charter`, `unreadable`, counting every Standing row whatever its status and
 each Run `rules` row, so `grep '^inferred '` gives the unsourced rules the
-record holds. Neither mode writes.
+record holds. `--rules --kind narrowing` prints the narrowing rows' objects
+alone ("Narrowing rows" above). None of the three writes.
 
 The brief intake brings a brief's rules in once. The brief a start's opener
 line passes as `--brief` is recorded for you, as `briefs:<label>` with its
