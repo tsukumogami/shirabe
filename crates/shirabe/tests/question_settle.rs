@@ -1190,9 +1190,31 @@ fn an_unrelated_session_is_handed_no_moot_close_without_its_condition() {
         }
         let close = msg.split(". ").find(|s| s.contains("--moot")).unwrap();
         assert!(
-            close.contains("a session that took over anchor-h1 or the run it drives"),
+            close
+                .contains("a session that took over anchor-h1 or the run it drives, and no other,"),
             "{close}"
         );
+    }
+}
+
+#[test]
+fn a_refusal_on_an_anchor_says_the_raiser_acts_once_it_stopped_with_no_takeover() {
+    // Nobody is left to act in a stopped anchor's name, so every caller but
+    // the anchor is told that the raiser withdraws the question, and that a
+    // question raised again needs --to: its default is that same anchor.
+    let acts = format!(
+        "If anchor-h1 has stopped (koto status anchor-h1-closed then finds a session) and no session took it over, nobody there will answer it: its raiser w2, or a session that continues it, withdraws it (shirabe question withdraw {Q} --in w2 --reason <why>) and, if it still needs an answer, raises it again with --to naming the session that does its work now, else the one that dispatched it (koto session origin anchor-h1), else person:owner. "
+    );
+    for kind in ["anchor", "session"] {
+        for session in ["w2", "manager2", "unrelated"] {
+            let (msg, _) = refused_on_an_anchor(kind, session);
+            assert!(
+                msg.contains(&acts),
+                "the refusal doesn't say who acts, so nobody is left to act; {kind} {session}: {msg}"
+            );
+        }
+        let (msg, _) = refused_on_an_anchor(kind, "anchor-h1");
+        assert!(!msg.contains("has stopped"), "{kind}: {msg}");
     }
 }
 
@@ -1459,7 +1481,7 @@ const NOT_HELD: &str =
     "decisions show lead 000000000004|decision_not_found|'lead' holds no decision 000000000004\n";
 
 /// How a refusal over an entry koto can't show ends.
-const UNREAD_NEXT: &str = "The question stays open. The session it waits on, or one that continues it, passes it up (shirabe question pass-up), not on outside-scope, which reserves nothing. When it waits on an anchor, the run that took the anchor over or that it drives does so, with --in <anchor>. Any other session leaves it there";
+const UNREAD_NEXT: &str = "The question stays open. The session it waits on, or one that continues it, passes it up (shirabe question pass-up), not on outside-scope, which reserves nothing. When it waits on an anchor, the run that took the anchor over or that it drives does so, with --in <anchor>; when that anchor has stopped and no session took it over, the raiser withdraws it. Any other session leaves it there";
 
 fn listings(s: &Standin) -> usize {
     s.log()
