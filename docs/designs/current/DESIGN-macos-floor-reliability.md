@@ -333,6 +333,13 @@ each job named `macOS floor: <suite>` one result:
 | failed | conclusion `failure` with a non-empty `runner_name`, or `timed_out`; or `cancelled` with a non-empty `runner_name` and at least 90 minutes between `started_at` and `completed_at` |
 | not run | anything else: never given a runner (empty `runner_name`, whether it ended `cancelled` or `failure`), cancelled before the timeout, skipped or unfinished |
 
+A suite too long for one job runs in slices, one job per slice, named
+`macOS floor: <suite> (<i>/<n>)`. The slices give the suite one result: failed
+when any slice failed, passed when every slice from 1 to n is listed and
+passed, and not run otherwise. The `suites` job names the sliced suites in a
+notice, so one with no slice listed at all is not run too. The coordinate
+suite runs this way, in four slices.
+
 The 90 minutes is the job's own timeout, so a job GitHub stops at the
 timeout has run at least that long and there is no tolerance to choose. Not
 run is the wide class on purpose: a job a person cancels at 80 minutes gave
@@ -513,6 +520,9 @@ macOS minutes, three at a time, plus the release-commit run about daily at
 about 222 minutes. The only addition is the retry: at most once per run,
 lost jobs only. A release that finds a green run for its commit starts
 none.
+
+These figures predate the coordinate slices, which add three jobs and an
+expected ten or so macOS minutes to each run.
 
 ### Considered and left out
 

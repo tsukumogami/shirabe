@@ -37,12 +37,22 @@
 # Cargo.lock, while the suites' own jobs spell the key their own ways
 # (`Cargo.lock`, `**/Cargo.lock`) for the one lock file the repository has.
 #
-# macos-floor.yml has two jobs whose floor call names its suites at run time:
+# A suite FLOOR_SLICED_SUITES (macos-floor.yml's workflow env) names runs in
+# slices instead, in one job with a slice matrix, whose floor step names it as
+# its env's SUITE. The floor step has no `if`, the job sets SUITE_SLICE to
+# `${{ matrix.slice }}/<n>`, and its name is
+# `macOS floor: <suite> (${{ matrix.slice }}/<n>)` with the same n, which is
+# what scripts/macos-floor-verdict.sh reads. Its setup is the suite's own,
+# with no `if` and no per-suite input. A sliced job whose suite the list
+# doesn't name fails, since the suite would run in another job too.
+# scripts/check-suite-slices.sh checks that the matrix holds every slice.
+#
+# macos-floor.yml has two more jobs whose floor call names its suites at run time:
 # `floor`, whose matrix runs a suite per job, and the folded job, with no
 # matrix, which runs the suites FLOOR_FOLDED_SUITES (its workflow env) names
-# in one floor call. Every floor suite runs in exactly one of them: the folded
-# job when the list names it, `floor` otherwise; a suite whose job is missing
-# runs in no job and fails the check.
+# in one floor call. Every other floor suite runs in exactly one of them: the
+# folded job when the list names it, `floor` otherwise; a suite whose job is
+# missing runs in no job and fails the check.
 #
 # In `floor`, a setup step with no `if` applies to every suite it runs, and a
 # step whose `if` is `matrix.suite == '<suite>'` clauses joined by `||`
@@ -60,9 +70,10 @@
 # For every suite, the env its job's floor step sees (its own, the job's and
 # the workflow's) must hold every variable the suite's own floor step sees,
 # except SUITE_SLICE, SUITE_SLICE_COSTS and SKILL_GATE_PART, which divide a
-# suite's run across its own workflow's jobs (a matrix of slices, or the skill
-# gate's suites and checks jobs) while macos-floor.yml runs it whole; and the
-# two floor steps must set the same shell, working-directory and timeout.
+# suite's run across jobs (a matrix of slices, or the skill gate's suites and
+# checks jobs): macos-floor.yml divides a suite its own way or not at all, and
+# scripts/check-suite-slices.sh holds the shape of its slices. The two floor
+# steps must set the same shell, working-directory and timeout.
 # macos-floor.yml checks out the commit it resolved, with full history for
 # every suite, which covers a suite whose own checkout asks for it, so a
 # checkout's ref and fetch-depth are left out and its other inputs must
@@ -343,8 +354,9 @@ def checkout_with(step):
     return {k: v for k, v in (step.get("with") or {}).items() if k not in CHECKOUT_IGNORED}
 
 
-# The variables that divide one suite's run across its own workflow's jobs
-# (see the header); macos-floor.yml runs each suite whole and sets none.
+# The variables that divide one suite's run across jobs (see the header).
+# macos-floor.yml sets its own for a suite in FLOOR_SLICED_SUITES and none for
+# the others, so they aren't compared.
 SPLIT_VARS = ("SUITE_SLICE", "SUITE_SLICE_COSTS", "SKILL_GATE_PART")
 
 
@@ -658,13 +670,18 @@ if net is None:
     sys.exit(1)
 
 matrix_jobs, folded_jobs = [], []
+# The jobs with a slice matrix, by suite: [(job name, job, step index)].
+slice_jobs = {}
 for job_name, job in (net.get("jobs") or {}).items():
     if not isinstance(job, dict):
         continue
     for i, step in enumerate(job.get("steps") or []):
         if isinstance(step, dict) and "$" in (floor_suites(step) or []):
             matrix = (job.get("strategy") or {}).get("matrix")
-            if isinstance(matrix, dict) and "suite" in matrix:
+            if isinstance(matrix, dict) and "slice" in matrix:
+                suite = str((step.get("env") or {}).get("SUITE") or "(none)")
+                slice_jobs.setdefault(suite, []).append((job_name, job, i))
+            elif isinstance(matrix, dict) and "suite" in matrix:
                 matrix_jobs.append((job_name, job, i))
             else:
                 folded_jobs.append((job_name, job, i))
@@ -679,11 +696,18 @@ fold_list = str((net.get("env") or {}).get("FLOOR_FOLDED_SUITES") or "").split()
 for stale in sorted(set(fold_list) - set(suites)):
     problems.append((stale, "is in FLOOR_FOLDED_SUITES, but no workflow runs it on the macOS floor"))
 folded = sorted(set(fold_list) & set(suites))
-alone = sorted(set(suites) - set(folded))
+slice_list = str((net.get("env") or {}).get("FLOOR_SLICED_SUITES") or "").split()
+for stale in sorted(set(slice_list) - set(suites)):
+    problems.append((stale, "is in FLOOR_SLICED_SUITES, but no workflow runs it on the macOS floor"))
+for both in sorted(set(slice_list) & set(fold_list)):
+    problems.append((both, "is in FLOOR_SLICED_SUITES and in FLOOR_FOLDED_SUITES; it can run in only one"))
+sliced = sorted((set(slice_list) & set(suites)) - set(folded))
+alone = sorted(set(suites) - set(folded) - set(sliced))
 
 
-def job_setup(job_name, job, floor_at, runs, per_suite):
-    """Which tools and steps of a job's setup apply to each suite it runs."""
+def job_setup(job_name, job, floor_at, runs, per_suite, kind="folded"):
+    """Which tools and steps of a job's setup apply to each suite it runs.
+    kind names a job whose setup takes no condition: folded or sliced."""
     have = {s: (set(), []) for s in runs}
     checkout = {}
     for step in (job.get("steps") or [])[:floor_at]:
@@ -697,8 +721,8 @@ def job_setup(job_name, job, floor_at, runs, per_suite):
         if cond is None:
             applies = set(runs)
         elif not per_suite:
-            problems.append(("(folded)", f"step \"{label}\" of job {job_name} has a condition; "
-                             "the folded job's setup applies to every suite it runs"))
+            problems.append((f"({kind})", f"step \"{label}\" of job {job_name} has a condition; "
+                             f"the {kind} job's setup applies to every suite it runs"))
             continue
         else:
             if not SUITE_IF.match(str(cond)):
@@ -732,8 +756,8 @@ def job_setup(job_name, job, floor_at, runs, per_suite):
                 if lit is not None:
                     on = set(applies) if lit else set()
                 elif not per_suite:
-                    problems.append(("(folded)", f"step \"{label}\" of job {job_name}: input {key} "
-                                     f"is {value!r}; the folded job's inputs are true or false"))
+                    problems.append((f"({kind})", f"step \"{label}\" of job {job_name}: input {key} "
+                                     f"is {value!r}; the {kind} job's inputs are true or false"))
                     continue
                 elif SUITE_INPUT.match(str(value)):
                     on = set(re.findall(SUITE_CLAUSE, str(value)))
@@ -828,6 +852,39 @@ for job_name, job, floor_at in folded_jobs:
         if not suites[suite].get("net"):
             compare_floor_step(suite, job_name, job, floor_at, net_checkout)
 
+for suite in sorted(set(slice_jobs) - set(sliced)):
+    where = ", ".join(job_name for job_name, _, _ in slice_jobs[suite])
+    problems.append((suite, f"runs in slices in {NET} job {where}, but isn't a floor suite "
+                     "FLOOR_SLICED_SUITES names"))
+for suite in sliced:
+    jobs = slice_jobs.get(suite, [])
+    if len(jobs) != 1:
+        problems.append((suite, f"is in FLOOR_SLICED_SUITES, but {len(jobs)} jobs of {NET} with a "
+                         "slice matrix run it; exactly one must"))
+        continue
+    job_name, job, floor_at = jobs[0]
+    if "if" in job["steps"][floor_at]:
+        problems.append((suite, f"the floor step of {NET} job {job_name} has a condition, so a "
+                         "slice could pass having run nothing"))
+    slice_value = str((job.get("env") or {}).get("SUITE_SLICE") or "")
+    want_name = f"macOS floor: {suite} ({slice_value})"
+    if not re.fullmatch(r"\$\{\{ matrix\.slice \}\}/[0-9]+", slice_value):
+        problems.append((suite, f"{NET} job {job_name} sets SUITE_SLICE to {slice_value!r}, not "
+                         "${{ matrix.slice }}/<n>, so it doesn't run the suite in slices"))
+    elif job.get("name") != want_name:
+        problems.append((suite, f"{NET} job {job_name} is named {job.get('name')!r}, not "
+                         f"{want_name!r}, the name scripts/macos-floor-verdict.sh reads"))
+    have, net_checkout = job_setup(job_name, job, floor_at, [suite], per_suite=False, kind="sliced")
+    own = suites[suite]
+    if own.get("net"):
+        continue
+    if have[suite] != (own["tools"], own["steps"]):
+        problems.append((suite, f"setup differs from {own['where']}\n"
+                         f"      own:         {show(own['tools'], own['steps'])}\n"
+                         f"      macos-floor: {show(*have[suite])}\n"
+                         f"      fix: give {NET} job {job_name} the same tools and steps"))
+    compare_floor_step(suite, job_name, job, floor_at, net_checkout)
+
 for suite in FLOOR_ONLY_SUITES:
     if suite not in suites:
         problems.append((suite, "is recorded as floor-only on macOS, but no workflow's macOS "
@@ -849,5 +906,6 @@ if problems:
     sys.exit(1)
 print(f"check-macos-floor-setup: {NET} gives all {len(suites)} floor suites their own setup, "
       f"{len(alone)} in a job each and {len(folded)} in the folded job"
+      + (f"; in slices: {', '.join(sliced)}" if sliced else "")
       + (f"; left out, each run by its own job: {', '.join(sorted(left_out))}" if left_out else ""))
 PY
