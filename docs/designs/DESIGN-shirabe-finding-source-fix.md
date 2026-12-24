@@ -188,8 +188,8 @@ says so on stderr.
 The coordinator checks the block read-only: the decider is a session, the
 reference of the session the ask went to (the one that misbehaved, or a
 brief's author one level up) is the hash of the koto session the account was
-recorded in or the hash in its one `session-name:` pointer, it isn't the
-coordinator's own session or harness unless the ask was a self-ask, the
+recorded in or the hash in its one `session-name:` pointer, the decider
+isn't the coordinator's own session or harness unless the ask was a self-ask, the
 stored reason matches the block's digest, and the `ask` slot equals the
 digest of the ask it recorded. It copies the slots into the finding record
 with one mark (`quote` and `inferred` go in as written only when the quote is

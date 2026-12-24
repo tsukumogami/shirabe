@@ -528,11 +528,12 @@ mode_answer() {
         1) echo "refused=no-session no --in and no harness session to answer from"; exit 1 ;;
         *) echo "$PROG: koto failed: $(tr '\n' ' ' <"$T/koto.err" | cut -c1-300)" >&2; exit 2 ;;
     esac
+    # check_block matches this pointer's exact form, `session-name:<16 hex>`.
     name_ref=$(session_name_ref)
     id=$(koto_record "$own" "source account $FINDING" "$T/account.json" ${name_ref:+"session-name:$name_ref"}) || {
         echo "$PROG: koto could not record the judgment: $(tr '\n' ' ' <"$T/koto.err" | cut -c1-300)" >&2; exit 2; }
     [[ $id =~ ^[0-9]{12}$ ]] || { echo "$PROG: koto recorded the judgment but printed no id" >&2; exit 2; }
-    [ -n "$name_ref" ] || echo "$PROG: no session name is recorded with this account (no job entry names this session), so a check by that name refuses it" >&2
+    [ -n "$name_ref" ] || echo "$PROG: no session name is recorded with this account (no name could be read from a job entry of this session's own), so a check by that name refuses it" >&2
     digest="sha256:$(sha256_file "$T/account.json")"
     printf '=== SOURCE ACCOUNT ===\nfinding=%s\nsession=%s\nid=%s\ndigest=%s\naccount=%s\n=== END SOURCE ACCOUNT ===\n' \
         "$FINDING" "$own" "$id" "$digest" "$(cat "$T/account.json")"
