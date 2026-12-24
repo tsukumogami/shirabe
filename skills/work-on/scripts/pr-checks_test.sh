@@ -731,6 +731,60 @@ expect_list "shirabe#2524: refused: a job is judged by its latest attempt, not t
 [ "$(green_by_gate)" = true ] && pass "shirabe#2524: refused: a re-run that passed reads green at the gate" \
     || fail "shirabe#2524: refused: a re-run that passed read [$(green_by_gate)]: $OUT"
 
+# A run cancelled before its matrix expanded, then re-run: attempt 1 lists its
+# job under the plain name with no step, attempt 2 only under expanded names.
+# never <run> <id> <name>: a job no step of which ran, in attempt 1.
+never() {
+    job_ "$1" "$2" "$3" completed cancelled
+    jq -c --argjson id "$2" 'if .id == $id then .steps = [] else . end' "$FIX/jobs-$1.list" > "$FIX/jobs.new" && mv "$FIX/jobs.new" "$FIX/jobs-$1.list"
+}
+# attempt <run> <n> <job id>...: the run is on attempt n, which these jobs are of.
+attempt() {
+    local run=$1 n=$2 id; shift 2
+    jq -c --argjson run "$run" --argjson n "$n" 'if .id == $run then .run_attempt = $n else . end' "$FIX/runs.list" > "$FIX/runs.new" && mv "$FIX/runs.new" "$FIX/runs.list"
+    for id in "$@"; do
+        jq -c --argjson id "$id" 'if .id == $id then .run_attempt = 2 else . end' "$FIX/jobs-$run.list" > "$FIX/jobs.new" && mv "$FIX/jobs.new" "$FIX/jobs-$run.list"
+    done
+}
+fixture; refuse
+run_ 100 CI completed success
+never 100 1001 gate; job_ 100 1011 "gate (ubuntu-latest)" completed success
+attempt 100 2 1011
+pc 7 --json name,bucket
+expect_list "shirabe#3103: refused: a job that never ran, under a name the passing re-run doesn't use, isn't listed" \
+    '(map(.name) | sort) == ["CI", "gate (ubuntu-latest)"] and all(.[]; .bucket == "pass")'
+[ "$(green_by_gate)" = true ] && pass "shirabe#3103: refused: and the re-run reads green at the gate" \
+    || fail "shirabe#3103: refused: a re-run whose matrix expanded read [$(green_by_gate)]: $OUT"
+
+fixture; refuse
+run_ 100 CI completed success
+job_ 100 1001 lint completed failure; job_ 100 1011 "gate (ubuntu-latest)" completed success
+attempt 100 2 1011
+pc 7 --json name,bucket
+expect_list "shirabe#3103: refused: a job that ran in an earlier attempt only still counts" 'any(.[]; .name == "lint" and .bucket == "fail")'
+
+fixture; refuse
+run_ 100 CI completed success
+never 100 1001 gate; never 100 1012 deploy; job_ 100 1011 "gate (ubuntu-latest)" completed success
+attempt 100 2 1011 1012
+pc 7 --json name,bucket
+expect_list "shirabe#3103: refused: a job that never ran in the latest attempt still counts" \
+    'any(.[]; .name == "deploy" and .bucket == "cancel") and all(.[]; .name != "gate")'
+
+fixture; refuse
+run_ 100 CI completed failure
+never 100 1001 gate; job_ 100 1011 "gate (ubuntu-latest)" completed failure
+attempt 100 2 1011
+pc 7 --json name,bucket
+expect_list "shirabe#3103: refused: a re-run that failed answers for nothing" 'any(.[]; .name == "gate" and .bucket == "cancel")'
+
+fixture; refuse
+run_ 100 CI completed success
+never 100 1001 gate; job_ 100 1011 "gate (ubuntu-latest)" completed success
+attempt 100 3 1011
+pc 7 --json name,bucket
+expect_list "shirabe#3103: refused: a listing short of the run's attempt settles nothing" 'any(.[]; .name == "gate" and .bucket == "cancel")'
+
 # Two jobs of one name in the same attempt (a matrix without names) are both kept.
 fixture; refuse
 run_ 100 CI completed failure

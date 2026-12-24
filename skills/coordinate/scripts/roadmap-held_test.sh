@@ -547,6 +547,21 @@ db '.pr_checks = {"acme/widgets#200": [
     {name: "lint", workflow: "CI", bucket: "cancel", startedAt: "2026-12-20T21:19:00Z"}]}'
 run close-out
 eq "cancelled runs a newer run replaced aren't failing; the lone cancelled run is" "10 lint" "$RC $(sed -n 's/^failing=//p' "$T/out" | tr '\n' ' ' | sed 's/ $//')"
+# A matrix job cancelled before it expanded, under its plain name: the newer
+# run of its workflow passed, so it isn't failing. The one whose workflow has
+# no newer run is (shirabe#2972). The head is the Done commit the close-out
+# makes, so the runs are listed at whatever head is asked for.
+closing confirm
+db '.pr_checks = {"acme/widgets#200": [
+    {name: "gate", workflow: "Gate", bucket: "cancel", startedAt: "2026-12-23T06:33:31Z", link: "https://github.com/acme/widgets/actions/runs/71/job/710"},
+    {name: "gate (ubuntu-latest)", workflow: "Gate", bucket: "pass", startedAt: "2026-12-23T06:33:20Z", link: "https://github.com/acme/widgets/actions/runs/72/job/720"},
+    {name: "lint", workflow: "CI", bucket: "cancel", startedAt: "2026-12-23T06:19:00Z", link: "https://github.com/acme/widgets/actions/runs/73/job/730"}]}
+  | .runs = [
+    {repo: "acme/widgets", databaseId: 71, headSha: "@head", workflowId: 9, event: "pull_request", status: "completed", conclusion: "cancelled", createdAt: "2026-12-23T06:31:42Z", startedAt: "2026-12-23T06:31:42Z"},
+    {repo: "acme/widgets", databaseId: 72, headSha: "@head", workflowId: 9, event: "pull_request", status: "completed", conclusion: "success", createdAt: "2026-12-23T06:33:13Z", startedAt: "2026-12-23T06:33:13Z"},
+    {repo: "acme/widgets", databaseId: 73, headSha: "@head", workflowId: 8, event: "pull_request", status: "completed", conclusion: "cancelled", createdAt: "2026-12-23T06:31:42Z", startedAt: "2026-12-23T06:31:42Z"}]'
+run close-out
+eq "shirabe#2972: a matrix job cancelled before it expanded isn't failing once its workflow's newer run passed" "10 lint" "$RC $(sed -n 's/^failing=//p' "$T/out" | tr '\n' ' ' | sed 's/ $//')"
 
 # GitHub shows the pull request's new head some reads after the commit.
 export ROADMAP_HELD_WAIT_SECONDS=3 ROADMAP_HELD_POLL_SECONDS=1
