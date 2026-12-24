@@ -523,9 +523,10 @@ skills/execute/scripts/ci-fix-tests.sh	dist=$(git rev-list --count "$sha..$HEAD"
 # question about koto's status answer; any failure to answer it leaves the
 # open on the same refusal it already gives.
 skills/scope/scripts/scope-open.sh	if printf '%s' "$status" | jq -e 'type == "object" and .code == "session_unlocated" and .reason == "no_local_copy"' >/dev/null 2>&1; then	1	non-zero	A predicate on koto's status answer: a false result, output that isn't JSON, or jq missing all fall through to the generic failed-read refusal (failed=waiting, exit 70), so nothing opens and only the clearer message is lost.	shirabe#2278
-# panel-scope.sh's due-item reads: each failure below reads as more review,
-# never less -- an item stays due, or a fix-diff review stays planned.
-skills/work-on/scripts/panel-scope.sh	if git merge-base --is-ancestor "$j" HEAD 2>/dev/null; then ok=1; break; fi	1	1,128	A judged_at that isn't an ancestor of HEAD, or names no commit here, leaves the judgment uncounted, so the test stays due and a re-verifier is planned for it.	DESIGN-acceptance-write-drift.md (Decision 2: how the panels and the re-verifier judge due items)
+# panel-scope.sh's due-item reads: no failure below reads as less review --
+# the script refuses, or a fix-diff review stays planned.
+skills/work-on/scripts/panel-scope.sh	sed 's/$/^{commit}/' "$WORK/judged.at" | git cat-file --batch-check='%(objectname)' > "$WORK/judged.commit" 2>/dev/null \	1	non-zero	A judged_at that names no commit here is a "missing" line on stdout with exit 0, which leaves the judgment uncounted. Any failure refuses (65, or 2 under --due-items) saying git could not look the commits up, so no test is read as due or as judged.	shirabe#3074
+skills/work-on/scripts/panel-scope.sh	git rev-list --stdin < "$WORK/judged.revs" > "$WORK/judged.off" 2>/dev/null \	1	non-zero	The commits it is given exist, by the lookup above, so any failure is a fault: it refuses (65, or 2 under --due-items) saying git could not tell which are in HEAD's history, so no test is read as due or as judged.	shirabe#3074
 skills/work-on/scripts/panel-scope.sh	git diff --no-renames --name-only "$FIXBASE" HEAD > "$WORK/fixpaths" 2>/dev/null || : > "$WORK/fixpaths"	1	128	A fix diff git can't list leaves the path list empty, which keeps the fix-diff review planned beside the re-verifier, so the failure costs a review and drops none.	DESIGN-acceptance-write-drift.md (Decision 2: how the panels and the re-verifier judge due items)
 # cut-capture.sh's cc_send, under the cut capture gates. The gate exits 0 and
 # prints nothing whatever happens, and cmd_gate already sends every stream of
