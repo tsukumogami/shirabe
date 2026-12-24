@@ -124,9 +124,11 @@ yet: issue 12 does, by what is kept here.
   reports by message, whose identity is kept nowhere else
 - [ ] `dispatch-worker.sh` keeps the unit's PLAN with the worker's identity, in the write of
   the row: a path for `/deliver <topic>`, for `/execute` and for a `/work-on` given a PLAN, and
-  `none` for a `/work-on` on an issue or a task. The sending of an execution sets it. A topic sent
+  `none` for a `/work-on` on an issue or a task, except a sentence that names a `PLAN-*.md` (below).
+  The sending of an execution sets it. A topic sent
   out on an issue and then on a PLAN the same day holds the path, and the other way round `none`. A
-  `/deliver` opened with a description keeps no answer, and clears one an earlier dispatch left
+  `/deliver` opened with a description keeps `unknown`, in the place of what an earlier dispatch
+  left. For `unknown` no leg key is read: a case has an older issue's key that would give `none`
 - [ ] What `/work-on` is given is a PLAN by `/work-on`'s own test, `plan_among` in
   `work-on-open.sh`. Its two halves, the file name and the frontmatter of a text handed to it, move
   to `scripts/lib/plan-word.sh`. `work-on-open.sh` hands it the local file, and dispatch the file on
@@ -136,7 +138,7 @@ yet: issue 12 does, by what is kept here.
   and a file of another name whose frontmatter says `schema: plan/v2`, each keep the path and open
   no leg; an ordinary `docs/guide.md`, and a GitHub URL that ends in `.md`, each keep
   `none` and open a leg; a sentence that names a `PLAN-*.md` opens no leg, since
-  `/work-on` would refuse one, and keeps no answer, so its PLAN can't be determined; a URL to a `PLAN-*.md` file is refused, naming the form to give. The
+  `/work-on` would refuse one, and keeps `unknown`; a URL to a `PLAN-*.md` file is refused, naming the form to give. The
   frontmatter is read from the default branch of the row's repository, only for a `.md` word of
   another name, and a read that fails refuses the dispatch
 - [ ] An absolute path to a PLAN is resolved against the checkout that holds the file and kept as the
@@ -158,11 +160,11 @@ yet: issue 12 does, by what is kept here.
   re-briefed the next gives `none`
 - [ ] `state-open.sh --carry` settles the PLAN of each `/deliver`, `/execute` and `/work-on` row
   from the old run, by the kept answer or else by its leg key, before it writes anything. The
-  write that seeds the new record stores the path or `none` beside each row, so the core's identity
+  write that seeds the new record stores the answer beside each row, so the core's identity
   merge takes several rows for a seed, and still one for any other write. The new
   record holds none of the old identities' other values and no leg key. Cases in
   `state-open_test.sh`: one row of each entry point with a kept answer and one with only a leg key; a row
-  whose PLAN can't be determined, carried with none; a leg key that can't be read, which stops the
+  whose PLAN can't be determined, carried with `unknown`; a leg key that can't be read, which stops the
   carry with exit 2 and no `record/meta`, and whose rerun carries; a seed cut part way, whose rerun
   stores the answers; and a seed that finished, whose record holds the answers before any window is written.
   Then `pick-facts.sh` stores a found identity for a carried live worker, and the answer stays
@@ -208,8 +210,15 @@ explaining what happened. Covers
   next visit prints nothing, a later merge of the same plan prints it once more, and no report item
   is queued. The line needs no event. It isn't printed for a row at `scoping` or `scoping-ahead`, or
   for one that still holds its scoping's merge after its execution was sent
-- [ ] `--retire` takes a row at phase `ended` with nothing merged and no off-path entry in this
-  run, as a rotation leaves one, when no pull request of the unit is open. With one open it refuses
+- [ ] Once `teardown-pass.sh check` confirms the teardown, `--retire` takes a row for which
+  `lib_ended` is true, with or without an off-path entry in this run, by the DESIGN's one rule.
+  Cases with no entry, as a rotation leaves a row: `ended` with a pull request merged into a base
+  that isn't the default branch; `ended` with a merge that left its PLAN; `kept` with the same; and
+  an open pull request, refused also where nothing of the unit merged. Two more: the pull request a
+  refusal named is merged onto the default branch, the row goes and the retiring entry names the
+  merge; and a unit removed outside the run whose branch is ahead with nothing merged, where the
+  entry names the branch. With the worker still listed the row is refused, and so is a row that
+  hasn't ended and has no entry
 - [ ] The `wait` directive runs it on each visit and submits the off-path event it
   names. An engine test starts from one neutral prompt that names no unit and ends with
   the unit closed, its record saying the worker wasn't listed
@@ -456,8 +465,12 @@ tells the session above once, and dispatches its next unit. Covers the shirabe s
   reap needs a retire mark first
 - [ ] When the handoff seal or the pass refuses over an open pull request the unit's closing
   entry doesn't name, the one report item gives its number and says to merge or close it and then
-  submit `retire`. With it closed, `retire` takes the unit through to the end. Issue 2 builds
-  the refusal
+  submit `retire`. With it closed, and in a second case merged, `retire` takes the unit through to
+  the end. An unmerged branch the entry doesn't name, with nothing of the unit merged, gives one item
+  that names the branch, says its commits may be nowhere else, and asks to merge it, or to delete it on the
+  owner's word. Issue 2 builds the refusal
+- [ ] A `kept` row with no attempt on file, as a rotation leaves one, is named once, and not on
+  the visit after its attempt
 - [ ] For a unit still open the same final outcomes write the entry and the item and leave the
   phase and the cap as they are
 - [ ] Each outcome that leaves `kept` puts one item in the report queue through the real
@@ -1017,6 +1030,8 @@ reconcile all ask it.
   the open pull requests alone say that a node of a coordinated plan isn't the end, with a case.
   A row that holds no answer, as one an earlier release carried does, keeps its phase,
   and the reconcile report names it
+- [ ] `bl_merge_compare` writes the comparison's `base_commit` to a file when its caller names one,
+  and the one word it prints is unchanged with and without
 - [ ] The PLAN is read at the `base_commit` of the comparison that confirmed the merge, with a case whose
   default branch moves in between. A PLAN GitHub says isn't there counts as gone only when that
   commit could be read. When nothing else says that more is to come it is read once more at the

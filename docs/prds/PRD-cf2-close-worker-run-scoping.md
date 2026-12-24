@@ -945,12 +945,14 @@ if it has one, is left open.
 - **Some finished units don't land by themselves.** That is so when the merge
   matches no pull request, or several, by the commit the manager verified; when a
   later dispatch of the unit was checked and never sent; and when the worker was
-  given a sentence that names a plan. The reconcile report names each, and it closes when its worker is
+  given a sentence that names a plan, or was sent to deliver a feature from a
+  description. The reconcile report names each, and it closes when its worker is
   gone or on the owner's word. It then reads as ended, as finished work does whose
   plan nobody deleted.
 - **A rotation leaves some of an ended unit's record behind.** What was named as
   left open isn't carried, so an open pull request holds the teardown until it is merged or
-  closed. If the unit had been sent out twice, nothing of the earlier worker is
+  closed. When nothing of the unit merged, a branch with unmerged commits holds it too, until
+  it is merged, or deleted on the owner's word. The report item names either. If the unit had been sent out twice, nothing of the earlier worker is
   cancelled. That last holds too for an earlier worker that reported by message and was
   replaced before the upgrade.
 - **A worker can be alive and unable to close its run.** A session that is

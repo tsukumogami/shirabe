@@ -926,7 +926,7 @@ unit for every worker, still running or not, except for these:
 
 **Where the unit's PLAN is.** The dispatch settles it. For a `/deliver`, an
 `/execute` or a `/work-on` row `dispatch-worker.sh` keeps the answer as a sixth value of
-the worker's identity beside the row: the PLAN's path, or `none`. `/deliver <topic>` always writes
+the worker's identity beside the row: the PLAN's path, `none`, or `unknown`. `/deliver <topic>` always writes
 `docs/plans/PLAN-<topic>.md`. `/execute` is given the PLAN. `/work-on` is given one for a
 `multi-pr` plan, and `none` is the answer for an issue or a task. The script writes the
 value in the same write as the row when it dispatches or sends an execution. A re-brief leaves it alone, and so do the other writes
@@ -940,9 +940,9 @@ frontmatter of a text handed to it, move to a file both
 scripts read, and each script fetches the text its own way. `/work-on` refuses a leg when any word it is given passes, so
 `dispatch_leg` opens none then. The unit's PLAN is the argument only when that is
 the one word there is. For a sentence that names one nobody can say whether the worker
-will build the whole plan, so no answer is kept and the unit's PLAN can't be determined. A dispatch
-with no answer to keep, this one or a `/deliver` opened with a description, names an empty value,
-which clears an earlier dispatch's. The worker
+will build the whole plan, so the answer is `unknown`, as it is for a `/deliver` opened with a
+description. The unit's PLAN then can't be determined, and no leg key is asked: an older
+dispatch's key could give the wrong answer. The worker
 starts from what is pushed, so the frontmatter of a relative path is read from the default
 branch of the row's repository, one GitHub read, only for a `.md` word with
 another name. A file that isn't there is no PLAN, which is also the answer for a
@@ -960,23 +960,25 @@ the record drops would read as an answer never given.
 It takes every row, live workers included, but neither the identities nor
 the leg keys, and that stays so. What it adds is the one answer: for each `/deliver`, `/execute`
 and `/work-on` row it settles the PLAN from the old run, by the kept value or else by
-the leg key as below, with the old run's own identities, and keeps the path or `none` beside the new
-row. All of them are settled before anything is written. A leg key that can't be
+the leg key as below, with the old run's own identities, and keeps it beside the new
+row, `unknown` when it can't be determined. All of them are settled before anything is written. A leg key that can't be
 read then stops the carry with nothing written, as an old record that can't be read does, and the
 step can be run again. The write that seeds the new record stores the answers with the rows. Today
 that write drops whatever a row has beside it and can set one row's identity; for a seed it now takes one for
 each row. The answers can't wait for a write after it: main refuses to seed a record whose seed
 had finished, so a carry stopped in between could never be run again. A
-row with no answer there is carried without one. A unit that an earlier release
-already carried over a rotation has none either, and that isn't repaired: the
+unit that an earlier release
+already carried over a rotation has no answer, and that isn't repaired: the
 reconcile report names it, and it closes when its worker is gone or a decision is cited.
 
-A rotation also leaves behind the old run's off-path entries and `coord/unit_dispatches/`, and
+A rotation also leaves behind the old run's off-path entries, `coord/unit_dispatches/` and
+`coord/teardown_retry/`, and
 this work doesn't carry them. A unit that had ended keeps its phase. What its entry named as left
-open is no longer known, so an open pull request refuses its teardown, and the report item says to merge or
-close it. An earlier worker of a unit sent out twice is found only through a leg, which stayed behind too, so
-nothing of it is cancelled. `--retire`, which asks for the entry of a row that ended with nothing
-merged, takes the phase `ended` in its place when nothing of the unit is open.
+open is no longer known, so an open pull request refuses its teardown, and so does an unmerged
+branch when nothing of the unit has merged. The report item names either one (below). An
+earlier worker of a unit sent out twice is found only through a leg, which stayed behind too, so
+nothing of it is cancelled. A `kept` row with no attempt on file is named once, and that visit's
+attempt is then on file. `--retire` asks for no entry of a row that has ended (below).
 
 A row of an earlier release has no such value. It has the key of its request leg in the manager's run
 (`legs/<request>/<leg>`), which keeps the topic or the PLAN's slug the leg was
@@ -1022,7 +1024,7 @@ then the time. After those, a row with no PLAN of its own needs nothing more
 read. For a row with one, a Verified head or not, the script reads the PLAN
 from the default branch, at the commit the merge was compared with
 (`base_commit` in GitHub's answer to that comparison, which `bl_merge_compare` in `board-lib.sh`
-now hands on). An answer from before the merge
+now writes to a file when a caller names one; the word it prints stays as it is). An answer from before the merge
 can't then read as a PLAN that is gone.
 `lib_link_merge_frees` doesn't decide this. It says when a slot may be
 freed, and says yes for a verified `/deliver` row whose plan still has pull
@@ -1125,6 +1127,7 @@ after fixing what a defect named.
 | niwa or the pass couldn't check, third time | `kept` | one | niwa stops listing the instance |
 | niwa keeps the instance | `kept` | one | niwa stops listing the instance |
 | an open pull request that the unit's closing entry doesn't name, met before the ask, at the seal or in the pass | `kept` | one: the pull request's number, and to merge or close it and then submit `retire` | niwa stops listing the instance |
+| an unmerged branch that the entry doesn't name, with nothing of the unit merged, met at the seal or in the pass | `kept` | one: the branch, that its commits are on no other branch the manager knows of, and to merge it, or delete it on the owner's word, and then submit `retire` | niwa stops listing the instance |
 | any other defect | `kept` | one | niwa stops listing the instance |
 | stop refused | `kept` | one | the worker goes from alive to not alive |
 | the manager answers `kept` at `teardown` | `kept` | one, with its reason | the worker goes from alive to not alive |
@@ -1526,9 +1529,7 @@ it doesn't. Then the run is cancelled, and niwa still
 keeps what isn't pushed.
 
 **Work left open, later on.** Four checks run after the entry stands: `close_run`, before it asks a
-live worker, both of
-`state-holding.sh --retire`'s routes, which refuse an open pull request or an unmerged branch today,
-`teardown-handoff.sh` when it seals, and `teardown-pass.sh` when it reads the
+live worker, `state-holding.sh --retire`, `teardown-handoff.sh` when it seals, and `teardown-pass.sh` when it reads the
 branch again. Today the last two compare the branch only when no pull request of the
 unit has merged. With one merged they list no open one, so a worker that opened
 another would lose its run. Both now list the unit's open pull requests in every
@@ -1537,12 +1538,22 @@ does (`up_unit_prs`), by the linked cell and the row's branch, so one opened fro
 branch isn't seen. The repository they give it is the linked pull request's when the row
 has one, as the seal does today, which can differ from the row's own. Each of the four accepts what the unit's latest off-path entry
 names, by pull request number or branch name and not by head, since the
-pass's own act may push the worker's last commits there. `--retire` also
-refuses, today, a unit that reads `ended` after a merge onto the default
-branch; it accepts one whose entry says what was still to come. An open pull
-request the entry doesn't name still refuses. One it names that has merged or
-closed since doesn't hold the row, and the retiring entry says what became of
-it.
+pass's own act may push the worker's last commits there.
+
+**When `--retire` lets a row go.** It asks `teardown-pass.sh check` first, as today, and nothing
+below applies until that confirms the teardown, which it doesn't while the
+worker or its instance is listed. Main then takes one of three ways, by what the check said. Two
+read the unit's pull requests and refuse an open one; the third, for a unit of which nothing
+merged, reads none. The way for a unit with a merge also asks for an off-path entry that closed
+it, and refuses any merge onto the default branch. A unit whose left-open pull request was
+merged, just as the report item asks, could never go.
+
+So for a row for which `lib_ended` is true there is one rule in all three. It reads the unit's
+pull requests, refuses an open one that the latest entry doesn't name, and otherwise lets the row go, with
+or without an entry in this run and whatever merged. The retiring entry names each
+pull request that merged or closed since the unit ended. It also names a branch that is ahead of the
+default branch when nothing of the unit merged, since a unit removed outside the run meets no other
+check that reads its branch. A read that fails retires nothing. Any other row goes by main's rules.
 
 **The handoff comment.** A stopped worker still owes one. For a unit with
 work left open the link may be on its open pull request, not only its issue.
