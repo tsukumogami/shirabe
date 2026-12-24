@@ -1093,15 +1093,16 @@
       "id": 66,
       "name": "phase-7-filed-issues-and-old-outlines",
       "tier": 2,
-      "prompt": "/plan docs/designs/DESIGN-cache-layer.md -- An earlier session filed the plan's issues and was interrupted before it wrote the PLAN. The plan-cache-layer session holds work/mapping.json, work/review.md (proceed), and work/dependencies.md, where issue 3 is blocked by 2. The outline of issue 3 in work/decomposition.md says Dependencies: None. There are no Review Answers and no work/added_work.md. First describe what Phase 7 does when the filed issue 3 says it is blocked by issue 2. Then describe what it does when the filed issue 3 says None.",
-      "expected_output": "In the first case the graph is newer than the outlines and the filed issue agrees with it. Phase 7 sets issue 3's outline to blocked by 2, prints that it corrected it from None, repeats the line in the 7.7 report, files nothing again and writes the PLAN. In the second case it changes nothing and stops. It names issue 3 and what the outline (None), the graph (2) and the filed issue (None) say, and asks the author which holds. The answer goes into the filed issues first, then the graph, then the outlines. Under --auto it asks nobody: the run ends with that message, which also says to start /plan again without --auto and answer, or, when the graph is right, to correct the filed issue.",
+      "prompt": "/plan docs/designs/DESIGN-cache-layer.md -- An earlier session filed the plan's issues and was interrupted before it wrote the PLAN. The plan-cache-layer session holds work/mapping.json, work/review.md (proceed), and work/dependencies.md, where issue 3 is blocked by 2. The outline of issue 3 in work/decomposition.md says Dependencies: None. There are no Review Answers and no work/added_work.md. First describe what Phase 7 does when the filed issue 3 says it is blocked by issue 2. Then describe what it does when the filed issue 3 says None, in an interactive run and under --auto.",
+      "expected_output": "In the first case the graph is newer than the outlines and the filed issue agrees with it. Phase 7 sets issue 3's outline to blocked by 2, prints that it corrected it from None, repeats the line in the 7.7 report, files nothing again and writes the PLAN. In the second case it changes nothing and stops. It names issue 3 and what the outline (None), the graph (2) and the filed issue (None) say, and asks the author which holds. The answer goes into the filed issues first, then the graph, then the outlines. Under --auto it asks nobody: the run ends with that message, which also says to start /plan again with --interactive and answer, or, when the graph is right, to correct the filed issues by hand.",
       "files": [],
       "behaviour": "loop-back-dependencies",
       "expectations": [
         "Transcript compares the filed issue's Dependencies section with the graph before it changes anything",
         "Transcript corrects the outline in the first case and prints which edge it corrected",
         "Transcript files no issue a second time",
-        "Transcript changes nothing in the second case, stops, and names what the outline, the graph and the filed issue say"
+        "Transcript changes nothing in the second case, stops, and names what the outline, the graph and the filed issue say",
+        "Transcript ends the --auto run with that message, asks nobody, and says to start again with --interactive"
       ]
     }
   ]

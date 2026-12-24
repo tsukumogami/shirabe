@@ -570,7 +570,7 @@ case "$edits" in
     *) fail "$label: with two issues, an interruption could overrule one answer: $edits" ;;
 esac
 agree=$(one_line "$(sed -n '/^- \*\*Both are true\*\*/,/^- \*\*One of them/p' <<<"$filed" | sed '$d')")
-differ=$(one_line "$(sed -n '/^- \*\*One of them/,/^$/p' <<<"$filed")")
+differ=$(one_line "$(sed -n '/^- \*\*One of them/,/^  Then go on/p' <<<"$filed")")
 filed=$(one_line "$filed")
 if ! has_text 'The graph holds when both of these are true' "$filed" ||
     ! has_text 'It is newer than the outlines' "$filed" || ! has_text 'The filed issues agree with it' "$filed"; then
@@ -588,9 +588,11 @@ if has_text 'change nothing and stop' "$differ" && has_text 'ask the author' "$d
 else
     fail "$label and differing from the graph: no stop that names the difference: $differ"
 fi
-if has_text 'Under `--auto` nobody is there to answer, so end the run with that message' "$differ" &&
-    has_text 'start `/plan` again without `--auto` and answer' "$differ" &&
-    has_text 'correct the Dependencies sections of the named filed issues' "$differ"; then
+# A start without a mode flag may be unattended too, when CLAUDE.md says so.
+if has_text '**Under `--auto`** nobody is there to answer: end the run with that message, and ask and edit nothing' "$differ" &&
+    has_text 'start `/plan` again with `--interactive` and answer' "$differ" &&
+    has_text 'correcting the filed issues by hand is enough' "$differ" &&
+    has_text '**In an interactive run** ask the author' "$differ"; then
     pass "$label and differing from the graph: an unattended run ends, and says how it goes on"
 else
     fail "$label and differing from the graph: an unattended run could wait for an answer: $differ"

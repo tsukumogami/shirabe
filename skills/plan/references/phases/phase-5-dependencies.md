@@ -62,8 +62,8 @@ For each issue, ask:
 Review the dependencies declared in Phase 3 and verify they are still accurate after seeing the full issue bodies from Phase 4.
 
 On a loop-back to Phase 4 or 5, and when Phase 7 sent the run back here, start from
-the dependencies in the outlines, which step 5.5b or Phase 7 corrected. A body's own
-Dependencies section may be older than they are.
+the dependencies in the outlines. Step 5.5b and Phase 7 correct those, not the bodies,
+so a body's own Dependencies section may be older than they are.
 
 ### 5.1a Answer the Review's Findings (every input type)
 
