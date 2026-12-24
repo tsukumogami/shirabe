@@ -36,13 +36,14 @@
 #               the harness must see its canary fire. If it doesn't, the harness
 #               can't detect anything and the suite is VOID.
 #   static      no `run:` text may contain an expression that uses inputs,
-#               steps, secrets, github.event or github.token, wherever in the
-#               expression it stands, across lines and in any letter case. A
-#               planted fixture proves the check flags each of them.
+#               steps, secrets, github.event or github.token by its dotted
+#               name, at any operand, across lines and in any letter case. A
+#               planted fixture proves the check flags each of them. It is a
+#               text match: github['token'] or toJSON(github) gets past it.
 #   token-source
-#               no token field (env GH_TOKEN or GITHUB_TOKEN, or an action's
-#               `token` input) may read a step output. A planted fixture proves
-#               the check flags all three fields.
+#               no token field of a step (env GH_TOKEN or GITHUB_TOKEN, or an
+#               action's `token` input) may read a step output. A planted
+#               fixture proves the check flags all three fields.
 #   token-value every token field holds the caller's secret when one is passed
 #               and github.token when none is, except the required-checks step,
 #               which always uses github.token. The fields are listed below, so
@@ -205,6 +206,7 @@ eval_expr() {
             read_file RESULT "$IN/$key" ;;
         github.repository) RESULT="example-org/example-repo" ;;
         github.token) RESULT="fake-github-token" ;;
+        # On its own only in older copies of the workflows, run with --workflows.
         secrets.token) RESULT="$SECRET_TOKEN" ;;
         'secrets.token || github.token') RESULT="${SECRET_TOKEN:-fake-github-token}" ;;
         # The repository and commit the reusable workflow was called at, from

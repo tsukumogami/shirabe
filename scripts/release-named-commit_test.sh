@@ -4,8 +4,8 @@
 #
 # How it runs the job. Each step is pulled out of the workflow with yq, its
 # ${{ }} expressions are rendered by plain text substitution (inputs.*,
-# github.repository, github.token, secrets.token, `secrets.token ||
-# github.token` spelled exactly so, steps.<id>.outputs.<key>),
+# github.repository, github.token, `secrets.token || github.token` spelled
+# exactly so, steps.<id>.outputs.<key>),
 # and the result runs with `bash -e` in a workspace clone, in order, stopping
 # at the first failing step as Actions does. `if:` conditions of the form
 # <expr> == <value> and <expr> != <value> are evaluated. The `uses: Checkout`
@@ -162,7 +162,6 @@ eval_expr() {
         job.workflow_sha) RESULT="0000000000000000000000000000000000000000" ;;
         github.repository) RESULT="$REPO" ;;
         github.token) RESULT="fake-github-token" ;;
-        secrets.token) RESULT="$SECRET_TOKEN" ;;
         # An unset secret is the empty string, which || skips.
         'secrets.token || github.token') RESULT="${SECRET_TOKEN:-fake-github-token}" ;;
         steps.*.outputs.*)
