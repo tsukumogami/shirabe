@@ -70,9 +70,10 @@
 # For every suite, the env its job's floor step sees (its own, the job's and
 # the workflow's) must hold every variable the suite's own floor step sees,
 # except SUITE_SLICE, SUITE_SLICE_COSTS and SKILL_GATE_PART, which divide a
-# suite's run across its own workflow's jobs (a matrix of slices, or the skill
-# gate's suites and checks jobs) while macos-floor.yml runs it whole; and the
-# two floor steps must set the same shell, working-directory and timeout.
+# suite's run across jobs (a matrix of slices, or the skill gate's suites and
+# checks jobs): macos-floor.yml divides a suite its own way or not at all, and
+# scripts/check-suite-slices.sh holds the shape of its slices. The two floor
+# steps must set the same shell, working-directory and timeout.
 # macos-floor.yml checks out the commit it resolved, with full history for
 # every suite, which covers a suite whose own checkout asks for it, so a
 # checkout's ref and fetch-depth are left out and its other inputs must
@@ -353,8 +354,9 @@ def checkout_with(step):
     return {k: v for k, v in (step.get("with") or {}).items() if k not in CHECKOUT_IGNORED}
 
 
-# The variables that divide one suite's run across its own workflow's jobs
-# (see the header); macos-floor.yml runs each suite whole and sets none.
+# The variables that divide one suite's run across jobs (see the header).
+# macos-floor.yml sets its own for a suite in FLOOR_SLICED_SUITES and none for
+# the others, so they aren't compared.
 SPLIT_VARS = ("SUITE_SLICE", "SUITE_SLICE_COSTS", "SKILL_GATE_PART")
 
 
