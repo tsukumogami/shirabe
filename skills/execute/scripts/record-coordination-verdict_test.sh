@@ -237,6 +237,81 @@ for k in $KEYS; do
     fi
 done
 
+# --- the merge the verdict saw ----------------------------------------------------
+#
+# seen_merged names the coordination PR and its branch, only when
+# coordination-verdict.sh read that PR as MERGED (its seen=merged line). A
+# merge that was only called prints the same verdict without the line.
+
+SEEN="$COORD_URL $CT_CB"
+seen_merged_out() { good merged "" "" "" ""; printf '\nseen=merged'; }
+
+setup_case seen-written
+export VERDICT_OUT="$(seen_merged_out)"
+run_stub
+if [ "$RC" -eq 0 ] && [ "$(ctx_val coord_verdict)" = merged ] && [ "$(ctx_val seen_merged)" = "$SEEN" ]; then
+    pass "a coordination PR seen merged is recorded with its branch"
+else
+    fail "seen-written: rc=$RC seen=[$(ctx_val seen_merged)]"
+fi
+
+setup_case seen-called-only
+ctx seen_merged "$SEEN"
+export VERDICT_OUT="$(good merged "$COORD_URL:human" "" "" "")"
+run_stub
+if [ "$RC" -eq 0 ] && [ "$(ctx_val coord_verdict)" = merged ] && ! ctx_has seen_merged; then
+    pass "a coordination merge that was only called clears an earlier seen_merged and records none"
+else
+    fail "seen-called-only: rc=$RC seen=[$(ctx_val seen_merged)]"
+fi
+
+setup_case seen-clear-fails
+ctx seen_merged "$SEEN"
+export VERDICT_OUT="$(good merged "$COORD_URL:human" "" "" "")"
+KOTO_FAIL_REMOVE=seen_merged run_stub
+if [ "$RC" -eq 70 ] && ! grep -q '^context add' "$CASE/koto-calls.log" && [ ! -s "$VERDICT_ARGS_LOG" ]; then
+    pass "a seen_merged that can't be cleared stops the step: exit 70, nothing read or written"
+else
+    fail "seen-clear-fails: rc=$RC verdict=[$(ctx_val coord_verdict)]"
+fi
+
+setup_case seen-write-fails
+export VERDICT_OUT="$(seen_merged_out)"
+KOTO_FAIL_ADD=seen_merged run_stub
+if [ "$RC" -eq 0 ] && [ "$(ctx_val coord_verdict)" = merged ] && ! ctx_has seen_merged; then
+    pass "a seen_merged that can't be written changes nothing else: the verdict is recorded"
+else
+    fail "seen-write-fails: rc=$RC verdict=[$(ctx_val coord_verdict)] seen=[$(ctx_val seen_merged)]"
+fi
+
+setup_case seen-render-refused
+CT_RECORD_REPOS="acme/repo-a,acme/repo-b" ct_record_setup github 10 \
+    '[{"name":"pr-repo-a-core","kind":"pr","repo":"acme/repo-a","waits_on":[]},{"name":"pr-repo-b-cli","kind":"pr","repo":"acme/repo-b","waits_on":["pr-repo-a-core"]}]'
+ct_record_node "$CT_CORE" "$CT_REPO" 11 "$CT_HEAD"
+ct_record_node pr-repo-b-cli acme/repo-b 5 "$CT_HEAD"
+ct_pr "$CT_REPO" 11 "impl/t-$CT_CORE"
+ct_pr acme/repo-b 5 impl/t-pr-repo-b-cli
+CT_VIS_B=private
+ct_write_db
+export VERDICT_OUT="$(seen_merged_out)"
+run_stub
+if [ "$(ctx_val coord_verdict)" = error ] && ! ctx_has seen_merged; then
+    pass "a render refusal records no seen_merged, since the verdict is no longer merged"
+else
+    fail "seen-render-refused: rc=$RC verdict=[$(ctx_val coord_verdict)] seen=[$(ctx_val seen_merged)]"
+fi
+CT_VIS_B=public
+
+bad_seen() { # bad_seen <label> <output>
+    setup_case bad-seen
+    export VERDICT_OUT="$2"
+    run_stub
+    if [ "$RC" -eq 1 ] && ! ctx_has seen_merged; then pass "$1: refused (exit 1)"; else fail "$1: rc=$RC"; fi
+    nothing_written "$1"
+}
+bad_seen "a seen line other than merged" "$(good merged "" "" "" ""; printf '\nseen=yes')"
+bad_seen "a seen line on a verdict that isn't merged" "$(good ready "$U11:human" "" review ""; printf '\nseen=merged')"
+
 # --- a failing verdict ------------------------------------------------------------
 
 setup_case failing

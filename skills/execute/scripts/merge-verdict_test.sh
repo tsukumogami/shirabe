@@ -656,6 +656,35 @@ expect "confirm: window 0 reads once" "not-merged:merge-not-observed" "${CONFIRM
 [ "$(calls '^pr view')" -eq 1 ] && pass "confirm window 0 made one read" \
     || fail "confirm window 0 made $(calls '^pr view') reads"
 
+# No answer is not the same as an answer other than MERGED: a window in which
+# every read failed says so, and one OPEN or CLOSED in it, in any order, is an
+# answer that a failed read doesn't take back.
+new_case confirm-unreadable; failing confirm
+EXTRA_ENV="MERGE_CONFIRM_WAIT_SECS=1"
+expect "confirm: every read fails" "not-merged:confirm-unreadable" "${CONFIRM_ARGS[@]}"
+[ "$(calls '^pr view')" -ge 2 ] && pass "confirm keeps reading while its reads fail" \
+    || fail "confirm made $(calls '^pr view') reads while its reads failed"
+
+for state in OPEN CLOSED; do
+    new_case "confirm-$state-then-unreadable"; failing confirm
+    echo "{\"state\":\"$state\"}" > "$CASE/confirm.out.1"; echo 0 > "$CASE/confirm.rc.1"
+    expect "confirm: $state, then failed reads" "not-merged:merge-not-observed" "${CONFIRM_ARGS[@]}"
+
+    new_case "confirm-unreadable-then-$state"; fixture confirm "{\"state\":\"$state\"}"
+    echo 1 > "$CASE/confirm.rc.1"; : > "$CASE/confirm.out.1"
+    expect "confirm: a failed read, then $state" "not-merged:merge-not-observed" "${CONFIRM_ARGS[@]}"
+done
+
+new_case confirm-unreadable-then-merged
+echo 1 > "$CASE/confirm.rc.1"; : > "$CASE/confirm.out.1"
+expect "confirm: a failed read, then MERGED" "merged" "${CONFIRM_ARGS[@]}"
+
+EXTRA_ENV="MERGE_CONFIRM_WAIT_SECS=0"
+new_case confirm-garbled; fixture confirm '{"state":"SOMETHING"}'
+expect "confirm: a state GitHub doesn't have is no answer" "not-merged:confirm-unreadable" "${CONFIRM_ARGS[@]}"
+new_case confirm-not-json; fixture confirm '<html>'
+expect "confirm: a read that isn't JSON is no answer" "not-merged:confirm-unreadable" "${CONFIRM_ARGS[@]}"
+
 new_case confirm-first
 EXTRA_ENV=""
 expect "confirm: MERGED on the first read" "merged" "${CONFIRM_ARGS[@]}"
