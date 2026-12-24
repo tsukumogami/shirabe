@@ -3495,17 +3495,23 @@ err_lacks() {
         && fail "$1: [$2] is on stderr: $(cat "$WORKDIR/verdict.err")" || pass "$1: stderr does not say [$2]"
 }
 
-# finding_says <label> <rule_id> <fragment>...: one finding of that rule whose
-# message holds every fragment.
+# finding_says <label> <rule_id> <fragment>...: one finding of that rule holds
+# every fragment.
 finding_says() {
-    local label="$1" rule="$2" msg f missing=""
+    local label="$1" rule="$2" msg f missing found=0
     shift 2
-    msg=$(printf '%s\n' "$OUT" | sed -n 's/^::koto-finding:://p' | jq -r --arg r "$rule" 'select(.rule_id == $r) | .message')
-    for f in "$@"; do
-        case "$msg" in *"$f"*) ;; *) missing="$missing [$f]" ;; esac
-    done
-    [ -n "$msg" ] && [ -z "$missing" ] && pass "$label: the $rule finding says $*" \
-        || fail "$label: no $rule finding saying$missing: [$OUT]"
+    while IFS= read -r msg; do
+        [ -n "$msg" ] || continue
+        missing=0
+        for f in "$@"; do
+            case "$msg" in *"$f"*) ;; *) missing=1 ;; esac
+        done
+        [ "$missing" -eq 1 ] || found=1
+    done <<EOF
+$(printf '%s\n' "$OUT" | sed -n 's/^::koto-finding:://p' | jq -r --arg r "$rule" 'select(.rule_id == $r) | .message')
+EOF
+    [ "$found" -eq 1 ] && pass "$label: one $rule finding says $*" \
+        || fail "$label: no $rule finding says $*: [$OUT]"
 }
 
 SIG_FAILS='[{"id":"sig","outcome":"failed","reason":"exit 3"},{"id":"cov","outcome":"passed","reason":null}]'
@@ -3520,16 +3526,18 @@ lci_again() {
     settle "$1"
 }
 
-# write_history <session> <outcome>...: earlier attempts, oldest first, in the
-# form --archive leaves them: a ledger line each and attempts/<n>/result.json,
+# write_history <session> <outcome>...: earlier attempts, oldest first: a
+# ledger line each and attempts/<n>/result.json, in the shapes --archive writes,
 # with sig's record given that outcome (`gone` drops it) and the rest of the
-# current result kept. It replaces any earlier history of the session.
+# current result kept. --archive itself refuses a result with a skipped check
+# (verification_eligibility), so a history holding one is only ever written
+# here. It replaces the session's earlier history, attempt folders included.
 write_history() {
     local s="$1" hd res n=0 o
     shift
     hd=$(head_dir "$s")
     res=$(result_of "$s")
-    rm -f "$hd"/attempts/*/result.json
+    rm -rf "$hd/attempts"
     mkdir -p "$KOTO_STUB_STORE/$s"
     : > "$WORKDIR/history.ledger"
     for o in "$@"; do
@@ -3642,7 +3650,18 @@ unreadable_case "the earlier attempt has an outcome the script doesn't know"
 write_history s-skh passed
 export KOTO_STUB_FAIL_KEY=verification_attempts
 unreadable_case "the ledger can't be read from koto"
+err_has "the ledger can't be read from koto" "tick again"
+err_lacks "the ledger can't be read from koto" "The ways out are a real fix"
+edited_odd=$(jq '.commands |= map(if .id == "cov" then .outcome = "odd" else . end)' "$(result_of s-skh)")
+cp "$(result_of s-skh)" "$WORKDIR/skh-read.json"
+printf '%s\n' "$edited_odd" > "$(result_of s-skh)"
+unreadable_case "the ledger can't be read, beside an unknown outcome"
+err_has "the ledger can't be read, beside an unknown outcome" "The ways out are a real fix"
+cp "$WORKDIR/skh-read.json" "$(result_of s-skh)"
 unset KOTO_STUB_FAIL_KEY
+write_history s-skh passed; echo '{"head": ' > "$SKH_LEDGER"
+verdict s-skh
+err_lacks "a ledger that does not parse" "tick again"
 
 echo "--- the other verdicts are as they were"
 # edited <jq filter>: s-skh's current result edited in place, from the copy
@@ -3654,7 +3673,8 @@ write_history s-skh failed
 edited "$COV_FAILED"
 verdict s-skh
 expect_rc "another check fails beside the held one" 1
-finding_says "another check fails beside the held one" verification/command-failed "command cov" "command sig"
+finding_says "another check fails beside the held one" verification/command-failed "command cov"
+finding_says "another check fails beside the held one" verification/command-failed "command sig" "attempt 1"
 echo '{"head": ' > "$SKH_LEDGER"
 verdict s-skh
 expect_rc "a failed check, the history unreadable" 1
@@ -3672,7 +3692,7 @@ expect_no_finding "nothing skipped, so the unreadable history is not read"
 cp "$WORKDIR/skh.json" "$(result_of s-skh)"
 
 echo "--- an outcome the script doesn't know is never a pass"
-rm -f "$SKH_LEDGER" "$SKH_DIR"/attempts/*/result.json
+rm -rf "$SKH_LEDGER" "$SKH_DIR/attempts"
 for odd in '"odd"' null 5 '["passed"]'; do
     edited ".commands |= map(if .id == \"cov\" then .outcome = $odd else . end)"
     rm -f "$KOTO_STUB_STORE/s-skh/verification_results.json"
@@ -3688,16 +3708,136 @@ done
 edited "$COV_FAILED"' | .commands |= map(if .id == "other" then .outcome = "odd" else . end)'
 verdict s-skh
 expect_rc "an unknown outcome beside a failed check" 1
+SIG_FAILED='.commands |= map(if .id == "sig" then .outcome = "failed" | .exit_status = 3 else . end)'
+edited "$SIG_FAILED"' | .status = "supervisor-error"'
+verdict s-skh
+expect_rc "a stopped supervisor whose result holds a sign-off-only failure" 2
+err_has "a stopped supervisor whose result holds a sign-off-only failure" "Don't move it aside"
+err_has "a stopped supervisor whose result holds a sign-off-only failure" "sig"
+err_lacks "a stopped supervisor whose result holds a sign-off-only failure" "move that file aside and tick"
+mv "$SKH_DIR/run.json" "$WORKDIR/skh-run.json"
+verdict s-skh
+err_has "a stopped supervisor's failure with no run.json to say what it is" "Don't move it aside"
+cp "$WORKDIR/skh-run.json" "$SKH_DIR/run.json"
 edited "$COV_FAILED"' | .status = "supervisor-error"'
 verdict s-skh
-expect_rc "a stopped supervisor whose result holds a failure" 2
-err_has "a stopped supervisor whose result holds a failure" "Don't move it aside"
-err_lacks "a stopped supervisor whose result holds a failure" "move that file aside and tick"
+expect_rc "a stopped supervisor whose result holds a failure no attempt can skip" 2
+err_has "a stopped supervisor whose result holds a failure no attempt can skip" "move that file aside and tick"
+err_lacks "a stopped supervisor whose result holds a failure no attempt can skip" "Don't move it aside"
 edited '.status = "supervisor-error"'
 verdict s-skh
 expect_rc "a stopped supervisor whose result holds none" 2
 err_has "a stopped supervisor whose result holds none" "move that file aside and tick"
 cp "$WORKDIR/skh.json" "$(result_of s-skh)"
+
+echo "--- a sign-off-only failure, and the supervisor stopped before it wrote its result"
+# The runner answers for sig first, then slow runs. The supervisor is stopped
+# while slow runs, and the next attempt skips sig.
+SLOW_PID="$WORKDIR/sslow.pid"
+mkrepo lcistopped "$(jq -c --arg p "$SLOW_PID" '.commands = {sig: .commands.sig, slow: {run: ["bin/sslow.sh", $p], timeout_secs: 60}}
+    | .default = ["slow", "sig"] | .coverage |= map(select(.id == "sig"))' <<<"$SIG_MAP")"
+# It runs on until <pid file>.go exists, so only the first attempt is held.
+printf '#!/bin/sh\n[ ! -e "$1.go" ] || exit 0\necho $$ > "$1"\nsleep 30 &\nwait\n' > bin/sslow.sh
+chmod +x bin/sslow.sh
+SIG_ONLY_FAILS='[{"id":"sig","outcome":"failed","reason":"exit 3"}]'
+SIG_ONLY_OFF='[{"id":"sig","outcome":"not-run","reason":"jq: pinned 1.7, found 1.6"}]'
+
+# stop_slow <session> <signal> <exit> <units json>: a new head, whose first
+# attempt has the runner's answer for sig and is stopped by <signal> while slow
+# runs. Leaves slow free to finish.
+stop_slow() {
+    local n=0 sup pid
+    change top.txt
+    rm -f "$SLOW_PID" "$SLOW_PID.go" "$WORKDIR/sig.rec"
+    export LCI_STUB_CALLS="$WORKDIR/lci-$1.calls" LCI_STUB_EXIT="$3" LCI_STUB_UNITS="$4"
+    SHIRABE_LOCAL_CI_RUNNER=$LCI_STUB start "$1"
+    while [ ! -s "$SLOW_PID" ] && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
+    pid=$(cat "$SLOW_PID" 2>/dev/null)
+    sup=$(readlink "$(head_dir "$1")/lock" 2>/dev/null)
+    if [ -z "$pid" ] || [ -z "$sup" ]; then
+        fail "$1: the slow command never started (pid [$pid], supervisor [$sup])"
+        return
+    fi
+    kill "-$2" "$sup"
+    n=0
+    while kill -0 "$sup" 2>/dev/null && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
+    kill -KILL -- "-$pid" 2>/dev/null
+    : > "$SLOW_PID.go"
+}
+
+# next_skips <session>: the next attempt at the head, which skips sig.
+next_skips() {
+    lci_again "$1" 13 "$SIG_ONLY_OFF"
+    expect_record "$1: the next attempt" "$1" sig '.outcome == "skipped-no-signoff"'
+    expect_record "$1: the next attempt" "$1" slow '.outcome == "passed"'
+}
+
+stop_slow s-stop-term TERM 1 "$SIG_ONLY_FAILS"
+expect_record "TERM after the unit failed: the result keeps its record" s-stop-term sig '.outcome == "failed"'
+verdict s-stop-term
+expect_rc "TERM after the unit failed" 2
+err_has "TERM after the unit failed" "Don't move it aside"
+err_lacks "TERM after the unit failed" "move that file aside and tick"
+mv "$(result_of s-stop-term)" "$WORKDIR/stop-term.json"
+next_skips s-stop-term
+not_a_pass "TERM after the unit failed, the result moved aside anyway"
+expect_rc "TERM after the unit failed, the result moved aside anyway" 2
+err_has "TERM after the unit failed, the result moved aside anyway" "attempts/1"
+err_has "TERM after the unit failed, the result moved aside anyway" "sig"
+
+stop_slow s-stop-kill KILL 1 "$SIG_ONLY_FAILS"
+[ ! -e "$(result_of s-stop-kill)" ] && pass "KILL after the unit failed: no result was written" \
+    || fail "KILL after the unit failed: a result was written"
+verdict s-stop-kill
+expect_rc "KILL after the unit failed" 6
+next_skips s-stop-kill
+not_a_pass "KILL after the unit failed, then skipped"
+expect_rc "KILL after the unit failed, then skipped" 2
+err_has "KILL after the unit failed, then skipped" "attempts/1"
+[ ! -e "$KOTO_STUB_STORE/s-stop-kill/verification_results.json" ] \
+    && pass "KILL after the unit failed, then skipped: nothing was recorded" \
+    || fail "KILL after the unit failed, then skipped: the result was recorded"
+# What the stopped attempt left decides, and no trace of the check is no pass.
+NOTE="$(head_dir s-stop-kill)/attempts/1/units.json"
+cp "$NOTE" "$WORKDIR/note.json" || fail "the stopped attempt left no note of the runner's answers"
+note_case() {
+    verdict s-stop-kill
+    expect_rc "the stopped attempt's note: $1" "$2"
+}
+jq '.merge_base = "0000000000000000000000000000000000000000"' "$WORKDIR/note.json" > "$NOTE"
+note_case "it is for another merge-base" 0
+jq '.state = "waiting" | .commands = []' "$WORKDIR/note.json" > "$NOTE"
+note_case "nothing had started" 0
+jq '.state = "running" | .commands = []' "$WORKDIR/note.json" > "$NOTE"
+note_case "the runner had not answered" 2
+jq '.commands = []' "$WORKDIR/note.json" > "$NOTE"
+note_case "the runner answered nothing for the check" 2
+jq '.commands[0].outcome = "passed" | .commands[0].exit_status = 0' "$WORKDIR/note.json" > "$NOTE"
+note_case "the check had passed" 0
+jq '.commands[0].outcome = "odd"' "$WORKDIR/note.json" > "$NOTE"
+note_case "an outcome the script doesn't know" 2
+jq '.state = "odd"' "$WORKDIR/note.json" > "$NOTE"
+note_case "a state the script doesn't know" 2
+echo '{"head": ' > "$NOTE"
+note_case "it does not parse" 2
+rm -f "$NOTE"
+note_case "there is none" 2
+
+echo "--- an ordinary restart is not held"
+stop_slow s-stop-off KILL 13 "$SIG_ONLY_OFF"
+next_skips s-stop-off
+expect_rc "KILL after a skip, then skipped" 0
+stop_slow s-stop-offt TERM 13 "$SIG_ONLY_OFF"
+verdict s-stop-offt
+expect_rc "TERM after a skip" 2
+err_has "TERM after a skip" "move that file aside and tick"
+mv "$(result_of s-stop-offt)" "$WORKDIR/stop-offt.json"
+next_skips s-stop-offt
+expect_rc "TERM after a skip, the result moved aside, then skipped" 0
+stop_slow s-stop-run KILL 1 "$SIG_ONLY_FAILS"
+lci_again s-stop-run 0 '[{"id":"sig","outcome":"passed","reason":null}]'
+expect_rc "KILL after the unit failed, then passed" 0
+rm -f "$SLOW_PID" "$SLOW_PID.go"
 
 echo "--- the way out: the held check's row declares a hosted job"
 mkrepo lcisighosted "$(jq -c --argjson h "$HOSTED" '.commands.sig.hosted = $h' <<<"$SIG_MAP")"
@@ -3727,7 +3867,7 @@ expect_rc "hosted: the same check failing again" 1
 err_lacks "hosted: the same check failing again" "$SKW_ROUTE"
 # A plain timeout of a sign-off-only row takes the route its hosted job opens.
 jq '.commands |= map(if .id == "sig" then .outcome = "timed-out-limit" | .timed_out = true | .exit_status = 143 else . end)' "$WORKDIR/skw.json" > "$(result_of s-skw)"
-rm -f "$KOTO_STUB_STORE/s-skw/verification_attempts" "$(head_dir s-skw)"/attempts/*/result.json
+rm -rf "$KOTO_STUB_STORE/s-skw/verification_attempts" "$(head_dir s-skw)/attempts"
 verdict s-skw
 expect_rc "hosted: a sign-off-only check times out" 5
 # An unknown outcome can't ride the open route to a pass.
