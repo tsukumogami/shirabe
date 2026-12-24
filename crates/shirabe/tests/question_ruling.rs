@@ -354,6 +354,28 @@ fn a_turn_that_names_another_unit_is_refused() {
 }
 
 #[test]
+fn a_number_never_counts_as_a_topic_made_of_digits() {
+    // The unit `12` is another thing than the issue #12, which here is the
+    // first row's.
+    let mut rows = default_rows();
+    rows[2]["worker"] = json!("12");
+    let twelve = |text: &str| {
+        let c = Case::new(text);
+        c.rows(&rows);
+        let out = c.run(&["--in", "manager", "--unit", "12"], &[]);
+        (c, out)
+    };
+    for text in ["#12 is over", "acme/app#12 is over"] {
+        let (c, out) = twelve(text);
+        assert_eq!(out.status.code(), Some(9), "{text}: {out:?}");
+        assert!(c.s.writes().is_empty(), "{text}: {:?}", c.s.writes());
+    }
+    let (c, out) = twelve("12 is over");
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(c.s.writes().len(), 1);
+}
+
+#[test]
 fn a_number_two_rows_share_is_refused() {
     // The same number as an issue of another repository, as another row's
     // pull request, and twice in this unit's own row.

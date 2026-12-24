@@ -26,14 +26,16 @@
 //!      and `answer` records no pick, wherever the question guard would deny
 //!      a prompt (no person typed in the session recently enough, or a turn
 //!      that can't be placed in an unattended session); code
-//!      `no_person_turn` from every command. `ruling` exits 9 when the
-//!      latest turn isn't one the owner typed, doesn't name the unit or
-//!      isn't later than the unit's latest dispatch, its
-//!      `check` naming the case
+//!      `no_person_turn`. `ruling` exits 9 with that code when the latest
+//!      turn isn't one the owner typed, and with `unit_not_named`,
+//!      `not_after_dispatch` or `text_too_long` when the turn doesn't name
+//!      the unit, isn't later than the unit's latest dispatch, or is longer
+//!      than koto takes; its `check` names the case
 //!
-//! `--in` may be left off any subcommand: the command then records in, or
-//! reads from, the session it resolves for the harness session running it
-//! (see [`session`]).
+//! `--in` may be left off any subcommand but `ruling`: the command then
+//! records in, or reads from, the session it resolves for the harness session
+//! running it (see [`session`]). `ruling` needs it, since the unit is looked
+//! up in the record of the session named.
 
 pub mod about;
 pub mod answer;
@@ -738,7 +740,7 @@ pub fn run(args: QuestionArgs) -> ExitCode {
     };
     match result {
         // `ruling` answers with one plain line, `<session> <id>`.
-        Ok(Value::String(line)) => {
+        Ok(Value::String(line)) if name == "ruling" => {
             println!("{line}");
             ExitCode::SUCCESS
         }

@@ -704,18 +704,13 @@ fn owner_typed_record() -> Result<PathBuf, &'static str> {
     let Some(path) = record else {
         return Err("no harness record of this session can be read to show a turn the owner typed");
     };
-    owner_typed_in(path)
-}
-
-const NOT_OWNER_TYPED: &str = "the latest turn of this session is not one the owner typed";
-
-/// `path` when its latest turn is one the owner typed ([`owner_typed`]).
-fn owner_typed_in(path: PathBuf) -> Result<PathBuf, &'static str> {
     if !owner_typed(&latest_turn_in(&path)) {
         return Err(NOT_OWNER_TYPED);
     }
     Ok(path)
 }
+
+const NOT_OWNER_TYPED: &str = "the latest turn of this session is not one the owner typed";
 
 /// The record koto checks a typed reply against: this harness session's one
 /// record under the account's home ([`answer::single_record`]). `None` with
@@ -749,7 +744,7 @@ pub struct TypedTurn {
 pub enum NoTypedTurn {
     Unattended,
     NoRecord,
-    /// The turn is a message another session sent.
+    /// The turn holds a message another session sent.
     Peer,
     /// A schedule started the turn, or niwa's ledger says a program sent it.
     WakeUp,

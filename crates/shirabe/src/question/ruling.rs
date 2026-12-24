@@ -54,6 +54,8 @@ pub fn run(session_name: &str, unit: &str) -> Result<Value, Failure> {
     let own = own_row(&rows, unit)?;
     named(&typed.text, &rows, own).map_err(|n| n.failure(unit))?;
     after_dispatch(typed.at, session_name, unit)?;
+    // Before the secret check, so text that is over the limit is always
+    // refused for its size.
     if typed.text.len() > MAX_REASON_BYTES {
         return Err(no_ruling(
             "text_too_long",
@@ -145,7 +147,7 @@ fn after_dispatch(typed_at: Option<i64>, session_name: &str, unit: &str) -> Resu
         Some(Dispatched::At(t)) => (Some(t), format!("{unit} was last dispatched")),
         Some(Dispatched::BeforeStart(t)) => (
             Some(t),
-            format!("the run {session_name} started (it carries {unit} from an earlier run)"),
+            format!("the run {session_name} started, whose log holds no dispatch of {unit}"),
         ),
         None => (None, String::new()),
     };
@@ -524,9 +526,10 @@ fn has_word(text: &str, word: &str) -> bool {
 
 /// Whether `text[start..end]` is a whole word. A topic holds `.`, `_` and
 /// `-`, so they join a word as letters do, and so does the `/` of a path or a
-/// repository's name. Full stops that end a sentence don't.
+/// repository's name. Full stops that end a sentence don't. A `#` before
+/// it joins too, since `#12` names an issue and never a unit called `12`.
 fn stands_alone(text: &str, start: usize, end: usize) -> bool {
-    let joins = |c: char| joins_word(c) || c == '/';
+    let joins = |c: char| joins_word(c) || matches!(c, '/' | '#');
     !text[..start].ends_with(joins) && ends_word(&text[end..]) && !text[end..].starts_with('/')
 }
 

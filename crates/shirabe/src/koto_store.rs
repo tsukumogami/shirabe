@@ -73,8 +73,9 @@ pub enum Dispatched {
     /// The time of the latest evidence at the run's `dispatch` state that
     /// names the unit's topic.
     At(String),
-    /// The log holds none, so the unit was carried in from an earlier run,
-    /// which dispatched it before this one started: the run's own start.
+    /// The log holds none, so the unit is taken as carried in from an earlier
+    /// run, which dispatched it before this one started: the run's own start.
+    /// A first dispatch the run hasn't recorded yet reads the same.
     BeforeStart(String),
 }
 
