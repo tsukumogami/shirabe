@@ -13,9 +13,10 @@
 # unacquired-failure, is written by hand in the same shape: two jobs GitHub
 # ended as failure without ever giving them a runner. The other cases build
 # their job list a job at a time, so each reads as the record it tests.
-# The last cases read the two workflows back: the floor job's timeout, which
-# the rule's 90 minutes mirrors, the report job's step and permissions, and
-# the path filter and step that run this harness on a pull request.
+# The last cases read the two workflows back: the floor job's timeouts, the
+# lower of which the rule's 90 minutes mirrors, the report job's step and
+# permissions, and the path filter and step that run this harness on a pull
+# request.
 # Requires jq, like the scripts.
 #
 # Exit codes:
@@ -833,11 +834,15 @@ LEGS_LIST="$SCRIPT_DIR/ci/static-checks.list"
 # match as no match (shirabe#2459).
 floor_block=$(job_block "$FLOOR_YML" floor)
 folded_block=$(job_block "$FLOOR_YML" folded)
-if grep -qx "    timeout-minutes: 90" <<<"$floor_block" \
-    && grep -qx "    timeout-minutes: 90" <<<"$folded_block"; then
-    pass "macos-floor.yml's floor and folded jobs declare timeout-minutes: 90 at job level, the rule's 90 minutes"
+if grep -qxF "    timeout-minutes: \${{ matrix.suite == 'coordinate' && 120 || 90 }}" <<<"$floor_block"; then
+    pass "macos-floor.yml's floor job declares 120 minutes for coordinate and 90, the rule's, for every other suite"
 else
-    fail "macos-floor.yml's floor or folded job has no job-level timeout-minutes: 90"
+    fail "macos-floor.yml's floor job doesn't give coordinate 120 minutes and every other suite 90: $(grep -n 'timeout-minutes' <<<"$floor_block")"
+fi
+if grep -qx "    timeout-minutes: 90" <<<"$folded_block"; then
+    pass "macos-floor.yml's folded job declares timeout-minutes: 90 at job level, the rule's 90 minutes"
+else
+    fail "macos-floor.yml's folded job has no job-level timeout-minutes: 90"
 fi
 
 # The names the rule reads: the folded job's, the suites job's notice and
