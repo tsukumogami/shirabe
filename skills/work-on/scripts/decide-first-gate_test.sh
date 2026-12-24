@@ -1091,8 +1091,8 @@ raise anside.step --content "$T/q.json" --attempt "$A" --state deferral_approval
 answers sidework anside.step "$Q"
 gate --answer anside "$Q"
 [ "$RC:$G" = "0:sidework:$ANS" ] && pass "and the one it names counts, once the step raises again" || fail "sidework's answer to anside.step: [$G], exit $RC: $(cat "$T/gate.err")"
-anchor hand --dispatched-by anp
-KOTO_ANCHOR=anchor-hand open anp.hand --parent anp
+anchor anphand --dispatched-by anp
+KOTO_ANCHOR=anchor-anphand open anp.hand --parent anp
 origin_is anp.hand anp anchor
 defers anp.hand
 answers anp anp.hand "$Q"
@@ -1762,7 +1762,7 @@ as_agent own anchor-own defers uns1
 UNSTAMPED=1
 answers anchor-boss uns1 "$Q"
 UNSTAMPED=""
-stamped anchor-boss null
+stamped anchor-boss ""
 as_agent own anchor-own judged "an answer in the dispatching anchor with no agent session on it" 1 uns1 anchor-boss
 finding_says "an answer in the dispatching anchor with no agent session on it" "koto recorded no agent session on it"
 answers_next "an answer in the dispatching anchor with no agent session on it" anchor-boss
@@ -2082,7 +2082,7 @@ koto session anchor open --harness-session chief2 --source clear --process "$PRO
 KOTO_ANCHOR=anchor-hand open anz --dispatched-by anchor-chief
 defers anz
 if koto decisions readdress --in=anz --to=anchor:anchor-chief2 --by=session --reason "it decides" -- anz "${Q##*/}" > "$T/readdress.out" 2>"$T/readdress.err" \
-    && koto decisions answer --in=anchor-chief2 --text=SQLite --by=session -- anz "${Q##*/}" > "$T/ans.out" 2>"$T/ans.err"; then
+    && CLAUDE_CODE_SESSION_ID=chief2 koto decisions answer --in=anchor-chief2 --text=SQLite --by=session -- anz "${Q##*/}" > "$T/ans.out" 2>"$T/ans.err"; then
     ANS=$(jq -r '.decision.id // .id // empty' "$T/ans.out")
     judged "the anchor a coordinator has after a clear" 1 anz anchor-chief2
 else
