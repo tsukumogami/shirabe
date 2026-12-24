@@ -89,11 +89,12 @@ made.
   decides.
 - **R7.** A pick or a text the person gives on the host's question card is
   recorded as theirs, also when the session reads as unattended.
-- **R8.** The result of a question the person skipped, dismissed or replied to in
-  chat, that closed by itself after a wait, or that the host refused, is never
+- **R8.** The result of a question the person skipped, left blank, dismissed or
+  replied to in chat, that closed by itself after a wait, or that the host refused, is never
   recorded as their answer, nor kept as one. This holds in a terminal too. A host
-  refuses such a question, because a note sent in the answer's place can't always be
-  told from an answer. A reply typed in chat afterwards still counts under R5.
+  refuses such a question, or leaves its answer out when others on the same card were
+  answered, because a note sent in the answer's place can't always be told from an
+  answer. A reply typed in chat afterwards still counts under R5.
 - **R9.** A subagent still can't ask.
 
 **Compatibility**
@@ -142,6 +143,6 @@ made.
 
 - Proving who typed a message, or stopping a program that states something false.
 - How a host's question card looks and behaves, beyond what it must send.
-- Making a message sent while the agent's turn is still running count. The design
-  says what it assumes; R3 and R4 still hold.
+- Making a message sent while the agent's turn is still running count. R1
+  leaves it unstated.
 - A narrower rule in koto for picks a person makes in a terminal.
