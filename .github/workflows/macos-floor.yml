@@ -51,6 +51,12 @@ name: macOS floor
 # name into its concurrency group: with github.workflow, their groups
 # would collide and GitHub would cancel all but one pending run.
 #
+# The coordinate suite, the longest, came close to the 90-minute limit in one
+# job, so it runs in slices, a macOS job each (FLOOR_SLICED_SUITES and the
+# `coordinate` job below). scripts/macos-floor-verdict.sh reads the slices as
+# one suite, passed only when every slice passed, and the release's
+# required-checks list in prepare-release.yml names each slice.
+#
 # The suites that take under two minutes run together in one job, `folded`,
 # rather than a macOS job each (FLOOR_FOLDED_SUITES below); every other suite
 # keeps its own job in the `floor` matrix. The fold was measured: each folded
@@ -123,6 +129,10 @@ env:
   FLOOR_FOLDED_SUITES: >-
     comp deliver explore jev-withhold koto-open offload-baseline
     pr-workflow-content release review-packet skill-session
+  # The suites that run in slices, space-separated, each in a job of its own
+  # below that names it. scripts/check-macos-floor-setup.sh fails when a suite
+  # named here has no such job, or a sliced job's suite isn't named here.
+  FLOOR_SLICED_SUITES: coordinate
   # What the retried downloads in .github/actions/setup-suites read: `true`
   # only on a dispatch that asks for it. The floor workflows set it in the
   # same words, and scripts/check-macos-floor-setup.sh compares a suite's env
@@ -155,10 +165,12 @@ jobs:
       # The commit is resolved once, here, so every suite runs on the same one
       # even if the branch moves while the run waits for macOS runners.
       # Each floor suite goes to exactly one job: the folded job when
-      # FLOOR_FOLDED_SUITES names it, its own job in the floor matrix
-      # otherwise. The notice records the folded suites on the run, where
+      # FLOOR_FOLDED_SUITES names it, its own sliced job when
+      # FLOOR_SLICED_SUITES does, its own job in the floor matrix otherwise.
+      # The notices record the folded and the sliced suites on the run, where
       # scripts/macos-floor-verdict.sh reads them, so a folded job that never
-      # got a runner still has its suites counted as not run.
+      # got a runner, or a sliced one with no slice listed, still has its
+      # suites counted as not run.
       - name: List the floor suites
         id: list
         run: |
@@ -170,7 +182,10 @@ jobs:
           folded=$(jq -r --arg fold "$FLOOR_FOLDED_SUITES" \
             '($fold | split(" ") | map(select(. != ""))) as $f | [.[] | select(. as $s | $f | index($s))] | join(" ")' \
             <<<"$suites")
-          alone=$(jq -c --arg fold "$FLOOR_FOLDED_SUITES" \
+          sliced=$(jq -r --arg slice "$FLOOR_SLICED_SUITES" \
+            '($slice | split(" ") | map(select(. != ""))) as $f | [.[] | select(. as $s | $f | index($s))] | join(" ")' \
+            <<<"$suites")
+          alone=$(jq -c --arg fold "$FLOOR_FOLDED_SUITES $FLOOR_SLICED_SUITES" \
             '($fold | split(" ") | map(select(. != ""))) as $f | [.[] | select(. as $s | $f | index($s) | not)]' \
             <<<"$suites")
           echo "alone=$alone" >> "$GITHUB_OUTPUT"
@@ -179,6 +194,10 @@ jobs:
           echo "Folded into one job: ${folded:-none}"
           if [ -n "$folded" ]; then
             echo "::notice title=macOS floor: folded::$folded"
+          fi
+          echo "In slices: ${sliced:-none}"
+          if [ -n "$sliced" ]; then
+            echo "::notice title=macOS floor: sliced::$sliced"
           fi
 
   floor:
@@ -190,7 +209,7 @@ jobs:
       matrix:
         suite: ${{ fromJSON(needs.suites.outputs.alone) }}
     runs-on: macos-latest
-    # The slowest suite takes 57 minutes at worst; without this a hung suite
+    # The slowest suite here takes 46 minutes at worst; without this a hung suite
     # would hold a runner for the 360-minute default. A suite stopped here
     # counts as failed: scripts/macos-floor-verdict.sh reads the same 90
     # minutes, so change the two together.
@@ -248,14 +267,46 @@ jobs:
           SUITE: ${{ matrix.suite }}
         run: scripts/check-bash-floor.sh --backend system "$SUITE"
 
+  # The coordinate suite in four slices, as check-coordinate-scripts.yml runs
+  # it: each keeps slice SUITE_SLICE of the floor list, balanced by the cost
+  # rows (scripts/lib/suite-slice.sh), and the four together run every suite
+  # once. scripts/check-suite-slices.sh holds the matrix's shape,
+  # scripts/check-macos-floor-setup.sh the job's name and setup, and
+  # skills/release/scripts/required-checks_test.sh the release's list of the
+  # slices. It needs no tool, so it has no setup step.
+  coordinate:
+    needs: suites
+    # scripts/macos-floor-verdict.sh reads the suite and the slice from this.
+    name: 'macOS floor: coordinate (${{ matrix.slice }}/4)'
+    strategy:
+      fail-fast: false
+      matrix:
+        slice: [1, 2, 3, 4]
+    runs-on: macos-latest
+    # The same 90 minutes as the floor job's, which
+    # scripts/macos-floor-verdict.sh reads for a job stopped at its timeout.
+    timeout-minutes: 90
+    env:
+      SUITE_SLICE: ${{ matrix.slice }}/4
+      SUITE_SLICE_COSTS: skills/coordinate/check-skill.tsv
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.suites.outputs.sha }}
+          fetch-depth: 0
+
+      - name: Run the coordinate suite's slice on the bash 3.2 floor (macOS, system bash)
+        env:
+          SUITE: coordinate
+        run: scripts/check-bash-floor.sh --backend system "$SUITE"
+
   # The short suites, one after another on one runner. The floor call runs
   # every suite even after one fails; its log has a result line per suite, its
   # summary a row per suite, and one error annotation titled
   # "bash 3.2 floor: failed suites" names the suites that failed, which
   # scripts/macos-floor-verdict.sh reads. The job's name is the one that
-  # script looks for. It runs beside the floor matrix's three, so the run
-  # holds four macOS runners at most, for the folded job's few minutes,
-  # where it held three for each of these suites' jobs before.
+  # script looks for. It runs beside the floor matrix and the coordinate
+  # slices, on one runner where these suites once took one each.
   folded:
     needs: suites
     if: needs.suites.outputs.folded != ''
@@ -294,9 +345,10 @@ jobs:
   # scripts/macos-floor-verdict.sh's, and scripts/macos-floor-verdict_test.sh
   # pins it and this step.
   report:
-    needs: [suites, floor, folded]
+    needs: [suites, floor, coordinate, folded]
     if: >-
       always() && (needs.suites.result != 'success' || needs.floor.result != 'success'
+      || needs.coordinate.result != 'success'
       || (needs.folded.result != 'success' && needs.folded.result != 'skipped'))
     runs-on: ubuntu-latest
     # checks: read is for the annotations that name the folded job's suites.
