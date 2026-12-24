@@ -77,10 +77,14 @@
 #
 # Usage: bash scripts/question-commands_test.sh
 #   shirabe from SHIRABE_BIN, or PATH; a koto on PATH with the combined read, which shipped in 0.48.0; jq.
+#   QUESTION_COMMANDS_REQUIRE_ALL=1 fails a run that can't run every case,
+#   such as one with release builds on a developer's machine. Without it, the
+#   last line names the cases that were skipped and why.
 #
 # Exit codes:
-#   0 -- all cases pass
-#   1 -- one or more cases failed, or a tool is missing
+#   0 -- all cases that ran pass
+#   1 -- one or more cases failed, a tool is missing, or a case was skipped
+#        with QUESTION_COMMANDS_REQUIRE_ALL=1
 #
 # bash 3.2 floor: no associative arrays, no namerefs, no mapfile.
 
@@ -100,9 +104,17 @@ PASS_COUNT=0
 FAIL_COUNT=0
 pass() { printf 'PASS: %s\n' "$*"; PASS_COUNT=$((PASS_COUNT + 1)); }
 fail() { printf 'FAIL: %s\n' "$*"; FAIL_COUNT=$((FAIL_COUNT + 1)); }
+SKIPPED=""
+# not_run <cases> <why>: cases this run can't run, named in its last line.
+not_run() {
+    if [ "${QUESTION_COMMANDS_REQUIRE_ALL:-}" = 1 ]; then
+        fail "$1 can't run, and QUESTION_COMMANDS_REQUIRE_ALL=1 asks for them: $2"
+    fi
+    SKIPPED="$SKIPPED; skipped $1: $2"
+}
 finish() {
     echo
-    echo "question-commands_test.sh: $PASS_COUNT passed, $FAIL_COUNT failed"
+    echo "question-commands_test.sh: $PASS_COUNT passed, $FAIL_COUNT failed$SKIPPED"
     [ "$FAIL_COUNT" -eq 0 ]
     exit $?
 }
@@ -133,6 +145,14 @@ case $? in
     1) fail "$RECORDS_WHY" ;;
     *) fail "$RECORDS_WHY"; finish ;;
 esac
+if [ -z "$RECORDS_HOME" ]; then
+    not_run "the answer and typed-answer cases" \
+        "they need a harness record, which takes debug builds of koto and shirabe or a GitHub-hosted runner"
+    if [ "${QUESTION_COMMANDS_REQUIRE_ALL:-}" = 1 ]; then
+        rm -rf "$T"
+        finish
+    fi
+fi
 cleanup() {
     [ -n "${T:-}" ] && rm -rf "$T"
     [ -n "$RECORDS" ] && rm -rf "$RECORDS"
@@ -764,6 +784,7 @@ if koto decisions answer --help 2>&1 | grep -q -- '--typed'; then
     fi
 else
     echo "SKIP: this koto's decisions answer has no --typed -- the typed-answer cases did not run"
+    not_run "the typed-answer cases" "this koto's decisions answer has no --typed"
 fi
 
 # --- the owner's typed word on a unit -----------------------------------------
