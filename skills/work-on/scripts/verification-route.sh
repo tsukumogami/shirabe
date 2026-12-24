@@ -1199,11 +1199,12 @@ vr_jobs_list() {
 # the hosted job skips the unit and still goes green, so that green says
 # nothing about the check. Sets VR_SIGNED to the contexts found, empty for
 # none or for a check that is no unit (VR_UNITS); returns 1 with VR_GH_ERR
-# when the statuses can't be read. The commit keeps every status ever posted,
+# when the statuses can't be read, and VR_QUOTA 1 when GitHub refused them
+# because a quota is used up (vr_api). The commit keeps every status ever posted,
 # and any success counts: which one the job saw can't be known afterwards.
 # The caller empties VR_STATUSES first, so one command reads them once.
 vr_signed_off() {
-    local unit page=1 max body count
+    local unit page=1 max count
     VR_SIGNED=""; VR_GH_ERR=""
     unit=$(jq -r --arg c "$3" '.[$c] // ""' <<<"$VR_UNITS") || { VR_GH_ERR="the check's unit could not be read"; return 1; }
     [ -n "$unit" ] || return 0
@@ -1215,12 +1216,12 @@ vr_signed_off() {
                 VR_GH_ERR="more than $max full pages of statuses at $2"
                 return 1
             fi
-            body=$(gh api "repos/$1/commits/$2/statuses?per_page=100&page=$page" --hostname "$VR_HOST") \
+            vr_api "repos/$1/commits/$2/statuses?per_page=100&page=$page" \
                 || { VR_STATUSES=""; VR_GH_ERR="gh api could not read the statuses at $2"; return 1; }
             count=$(jq -e 'if type == "array" and all(.[]; type == "object" and (.context | type) == "string" and (.state | type) == "string")
-                           then length else error("not a statuses page") end' <<<"$body") \
+                           then length else error("not a statuses page") end' <<<"$VR_BODY") \
                 || { VR_STATUSES=""; VR_GH_ERR="page $page of the statuses at $2 is not a statuses listing"; return 1; }
-            VR_STATUSES=$(jq -c --argjson all "${VR_STATUSES:-[]}" '$all + [.[] | {context, state}]' <<<"$body") \
+            VR_STATUSES=$(jq -c --argjson all "${VR_STATUSES:-[]}" '$all + [.[] | {context, state}]' <<<"$VR_BODY") \
                 || { VR_STATUSES=""; VR_GH_ERR="the statuses at $2 could not be read"; return 1; }
             [ "$count" -lt 100 ] && break
             page=$((page + 1))
@@ -1490,6 +1491,7 @@ vr_cmd_read() {
                 refused=$((refused + 1)); continue
             fi
             if ! vr_signed_off "$VR_REPO" "$rhead" "$check"; then
+                [ "$VR_QUOTA" -eq 0 ] || { quota=1; break; }
                 vr_say "hosted_record: check $check, job $job, commit $rhead: refused, unreadable: $VR_GH_ERR"
                 refused=$((refused + 1)); continue
             fi
@@ -1645,6 +1647,7 @@ vr_settled_core() {
                 return 1
             fi
             if ! vr_signed_off "$VR_REPO" "$rhead" "$check"; then
+                [ "$VR_QUOTA" -eq 0 ] || { vr_settled_refused "$rhead"; return "$?"; }
                 vr_say "not settled: check $check, job $job: $VR_GH_ERR"
                 return 1
             fi

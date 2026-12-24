@@ -1638,6 +1638,41 @@ statuses_page 1 '{"message": "no"}'
 read_at 30 s-held
 expect "--read: an answer that is no list of statuses refuses the job (1)" 1 "not a statuses listing"
 
+# GitHub refusing the statuses for want of quota is a wait, as for every other
+# call, and says nothing about the check.
+STATUSES="repos/acme/widgets/commits/$HELD_SHA/statuses?per_page=100&page=1"
+STATUSES_REPLY="$FAKE_GH/api/$(api_name "$STATUSES").reply"
+held_green
+statuses_page 1 "[]"
+refuse "$STATUSES" "403 Forbidden" "$PRIMARY" "X-Ratelimit-Remaining: 0" "X-Ratelimit-Reset: $((T0 + 3000))"
+read_at 30 s-held
+expect "--read: the statuses refused for quota is a wait, not a refused job (75)" 75 "its quota used up"
+[ "$(wait_of s-held | jq -c '[.head, .refusals, .until]')" = "[\"$HELD_SHA\",1,$((T0 + 3000))]" ] \
+    && pass "--read: the statuses' refusal saves its wait" || fail "--read saved $(wait_of s-held)"
+rm -f "$STATUSES_REPLY"
+clear_calls
+read_at 40 s-held
+expect "--read: before the named time it still waits (75)" 75
+calls_are "--read: before the named time it makes no call" . 0
+read_at 51 s-held
+expect "--read: past the named time the statuses are read and the job settles (0)" 0
+refuse "$STATUSES" "403 Forbidden" "$PRIMARY" "X-Ratelimit-Remaining: 0" "X-Ratelimit-Reset: $((T0 + 6000))"
+SHIRABE_ROUTE_NOW=$((T0 + 3100)) route --settled --session s-held
+expect "--settled: the statuses refused for quota settle nothing and wait (1)" 1 "not settled" "its quota used up"
+[ "$(wait_of s-held | jq -c .until)" = "$((T0 + 6000))" ] \
+    && pass "--settled: the statuses' refusal saves its wait" || fail "--settled saved $(wait_of s-held)"
+rm -f "$STATUSES_REPLY"
+clear_calls
+SHIRABE_ROUTE_NOW=$((T0 + 3200)) route --settled --session s-held
+calls_are "--settled: before the named time it makes no call" . 0
+SHIRABE_ROUTE_NOW=$((T0 + 6100)) route --settled --session s-held
+expect "--settled: past the named time the record settles (0)" 0
+# A 403 that is no quota refusal still refuses the job.
+held_green
+refuse "$STATUSES" "403 Forbidden" "$FORBIDDEN"
+read_at 30 s-held
+expect "--read: statuses this token may not read refuse the job (1)" 1 "refused, unreadable: gh api could not read the statuses"
+
 # A sign-off-only check that timed out in this attempt passes only on its green job.
 put_result s-unitto "[$UNIT_TO, $PLAN_OK]"
 route --record --session s-unitto --reason "$REASON"

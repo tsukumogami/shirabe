@@ -3588,9 +3588,10 @@ lci_again() {
 # write_history <session> <outcome>...: earlier attempts, oldest first: a
 # ledger line each and attempts/<n>/result.json, in the shapes --archive writes,
 # with sig's record given that outcome (`gone` drops it) and the rest of the
-# current result kept. --archive itself refuses a result with a skipped check
-# (verification_eligibility), so a history holding one is only ever written
-# here. It replaces the session's earlier history, attempt folders included.
+# current result kept. --archive itself takes a result with a skipped check only
+# when something else in it failed or timed out (verification_eligibility), so a
+# history whose attempts skipped one and are clean otherwise is only ever
+# written here. It replaces the session's earlier history, attempt folders included.
 write_history() {
     local s="$1" hd res n=0 o
     shift
@@ -3790,6 +3791,30 @@ verdict s-skh
 expect_rc "a stopped supervisor whose result holds none" 2
 err_has "a stopped supervisor whose result holds none" "move that file aside and tick"
 cp "$WORKDIR/skh.json" "$(result_of s-skh)"
+
+echo "--- a timed-out check, archived by --archive itself, then skipped"
+# timed_out <session> <id>: the current result with that command timed out.
+timed_out() {
+    jq --arg id "$2" '.commands |= map(if .id == $id then .outcome = "timed-out-limit" | .timed_out = true | .exit_status = 143 else . end)' \
+        "$(result_of "$1")" > "$WORKDIR/timed-out.json" && cp "$WORKDIR/timed-out.json" "$(result_of "$1")"
+}
+lci_case s-arcto 0 '[{"id":"sig","outcome":"passed","reason":null},{"id":"cov","outcome":"passed","reason":null}]'
+timed_out s-arcto sig
+"$START" --archive --session s-arcto --reason "the host was loaded" >"$WORKDIR/archive.out" 2>"$WORKDIR/archive.err" \
+    || fail "a timed-out sign-off-only check: --archive refused it: $(cat "$WORKDIR/archive.err")"
+lci_again s-arcto 13 "$SIG_OFF"
+expect_rc "timed out and archived, then skipped" 4
+err_has "timed out and archived, then skipped" "sig"
+# The second attempt skipped sig beside a timeout, so it can be archived too,
+# and says nothing about sig: the first attempt still decides.
+timed_out s-arcto cov
+"$START" --archive --session s-arcto --reason "the host was loaded again" >"$WORKDIR/archive.out" 2>"$WORKDIR/archive.err" \
+    || fail "a skip beside a timeout: --archive refused it: $(cat "$WORKDIR/archive.err")"
+[ "$(archived_count "$(head_dir s-arcto)")" = 2 ] && pass "both attempts are archived" \
+    || fail "archived attempts: $(ls "$(head_dir s-arcto)/attempts")"
+lci_again s-arcto 13 "$SIG_OFF"
+expect_rc "timed out and archived, then skipped twice" 4
+err_has "timed out and archived, then skipped twice" "sig"
 
 echo "--- a sign-off-only failure, and the supervisor stopped before it wrote its result"
 # The runner answers for sig first, then slow runs. The supervisor is stopped

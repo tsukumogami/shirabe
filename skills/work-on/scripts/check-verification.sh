@@ -478,7 +478,7 @@ if [ "$(jq -r .status "$RESULT")" = supervisor-error ]; then
         "($(jq -r '.commands | length' "$RESULT") finished), so there is no verdict to route on." \
         "The result is $RESULT. To run the suite again, move that file aside and tick;" \
         "to stop the run, submit verification_status: blocked with the reason in detail." \
-        "If the next attempt skips a sign-off-only check, and this one left no sign that the check passed, was skipped or never started, the run holds here again."
+        "If the next attempt skips a sign-off-only check, and this one left no sign that the check passed, was skipped or never started, or its drift check had a finding, the run holds here again."
 fi
 # Nor is a run that started no command because a build-output removal outlasted
 # its budget (see the header): the same hold, naming the record.

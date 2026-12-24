@@ -893,7 +893,8 @@ how each check the local runner answered for ended. When a later attempt skips a
 attempt with no result needs a note that shows the check was skipped or passed there, or that
 nothing had run yet. When the attempt was stopped while the local runner was still running,
 the runner's log beside the note decides: it has to show the check passed, not run or never
-started, with no drift finding. A runner that went on to its end needs a line for the check.
+started, with no drift finding. A runner that went on to its end and wrote its record needs a
+line for the check there.
 Anything else, a missing note or log included, is a history that can't be read, and the verdict
 holds at exit 2. A restart that skips nothing, or only what the stopped attempt also skipped or
 never started, isn't held.
@@ -1012,8 +1013,9 @@ A sign-off is posted when the unit passes and stays there when a later attempt f
 green job alone doesn't show that the unit ran. Before `--read` takes a job for a
 `signoff_only` check, and each time `--settled` re-reads it, the script lists the commit's
 statuses. If any successful `local-ci/<unit>@<platform>` status was ever posted there, the
-job doesn't count and the read refuses, naming the sign-off; so does a list that can't be
-read. The run then stays held, and a new head is the way on.
+job doesn't count and the read refuses, naming the sign-off. A list that can't be read, for a
+reason other than quota, refuses too. The run then stays held, and a new head is the way on
+from a sign-off.
 
 The hosted wait is measured from `taken_at` and lasts up to 120 minutes. It isn't charged to
 the run's 115-minute budget, which only bounds the local commands.
@@ -1021,7 +1023,8 @@ the run's 115-minute budget, which only bounds the local commands.
 The run that took the route reads those jobs, once every five minutes, and nothing else
 should poll them. One
 read lists the head's runs once and each run's jobs once, however many recorded jobs share
-them, and leaves the key `hosted_read_wait` (`hosted_read_wait/<node>` for a node's record).
+them, and the commit's statuses once when a `signoff_only` check is recorded. It leaves the
+key `hosted_read_wait` (`hosted_read_wait/<node>` for a node's record).
 A tick within four minutes of a read that found a job pending answers from that key, at the
 same head only; it never passes or fails a job. When GitHub refuses a call because a quota is
 used up, the next call waits until the time the reply names (`retry-after`, or
