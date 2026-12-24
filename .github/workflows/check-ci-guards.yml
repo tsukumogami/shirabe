@@ -199,7 +199,11 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 20
     steps:
+      # Full history: check-former-filters_test.sh reads the workflow files of
+      # the commit scripts/ci/former-filters.tsv names.
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up the suites' tools
         uses: ./.github/actions/setup-suites
