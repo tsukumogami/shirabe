@@ -12,10 +12,10 @@
 # statuses, three requests a pull request. The interval is five minutes for
 # up to ten tracked pull requests and five more for each further ten, so a
 # watcher stays within 360 requests an hour however many it tracks, but for
-# one early read after each checks or checks-error line. A
-# WAIT_WATCH_READ_SECS under a minute can pass that. Only GitHub waits for the
-# interval: a ring, a takeover, a hand-over's deadline and the bound are heard
-# in the koto slice, at once. The watcher exits 0 on the first of:
+# one early read after each checks or checks-error line. A --read-secs under a
+# minute can pass that. Only GitHub waits for the interval: a ring, a takeover,
+# a hand-over's deadline and the bound are heard in the koto slice, at once.
+# The watcher exits 0 on the first of:
 #
 #   cause=ring cursor=<c>          the run's wake file rang (a leg result, a
 #                                  question raised to the run)
@@ -39,10 +39,14 @@
 # arrived while the manager was mid-turn wakes the next watcher at once.
 #
 # What it tracks. The run's Holdings (state-holding.sh --list), read at the
-# start and again every ten minutes, so a holding added mid-wait is picked up
-# within that. A holding is in flight while its Dispatch status is
-# dispatching or dispatched. Its pull request is tracked when its Pull
-# request cell links one (a merged row's cell is blank, so it isn't).
+# start, again just before each paced read of GitHub, and every five minutes
+# when no such read comes. So a pull request linked mid-wait is read in the
+# next paced read, or, when none was tracked, as soon as it is found: within
+# about six minutes at the usual pace, a koto slice included. Holdings are
+# koto's, so this costs no GitHub request. A holding is in flight while its
+# Dispatch status is dispatching or dispatched. Its pull request is tracked
+# when its Pull request cell links one (a merged row's cell is blank, so it
+# isn't).
 #
 # The checks read is checks-read.sh's cr_read, which checks-facts.sh makes
 # too: three REST calls per pull request (the pull request, its head's check
@@ -65,7 +69,7 @@
 # means the finish was taken in, and the watcher doesn't exit on it. The
 # watcher only reads that key; checks_facts writes it.
 #
-# A failed read is one of three kinds. HTTP 5xx, or no HTTP status at all
+# A failed read is one of four kinds. HTTP 5xx, or no HTTP status at all
 # (the network), never ends the wait: it doubles the read interval, up to
 # fifteen minutes or the paced interval if that is longer, and a success sets
 # it back to the paced interval.
@@ -84,8 +88,14 @@
 # than two hours is taken for a wrong one, and half an hour is often enough to
 # find a new hour's quota soon after it opens.
 #
-# Either kind of failed read, lasting to the bound, ends the wait with
-# cause=bound.
+# A cut-short answer (HTTP 200, but not the whole list GitHub counts, or not
+# the shape asked for: checks-read.sh's detail `shape`) is no result for that
+# pull request and is said on standard error, naming it. It may stay that way
+# and says nothing about the others, so they are still read and the interval
+# stays as it was.
+#
+# Any of these three, lasting to the bound, ends the wait with cause=bound.
+# The fourth, a refusal of the token, is below.
 #
 # What one arming leaves the next. The time of the last read, failed or not (a
 # used-up quota's sets the time nothing is read before instead, never sooner
@@ -94,15 +104,15 @@
 # host's shirabe state directory (SHIRABE_STATE_DIR, else
 # ${XDG_STATE_HOME:-$HOME/.local/state}/shirabe), so a watcher armed again
 # after a wake keeps to the pace and to a refusal. A read that ends the wait
-# with a line isn't kept: the next watcher reads at once, so another pull
-# request's finish isn't held back. The exception is a checks-error line from
-# a read that met a used-up quota as well: that refusal is kept and waited
-# out. A file that is missing, can't be read or names a time that can't be
-# right is passed over, which costs one early read; one that can't be written
-# is a message on standard error. The longer interval after a 5xx or a network
-# failure isn't kept: the next watcher reads one paced interval after the
-# failed read. Nothing removes the file when the run ends: it is one short
-# line a run, and safe to delete.
+# with a line leaves only the time of its good read: the next watcher reads at
+# once, so another pull request's finish isn't held back. The exception is a
+# checks-error line from a read that met a used-up quota as well: that refusal
+# is kept and waited out. A file that is missing, can't be read or names a
+# time that can't be right is passed over, which costs one early read; one
+# that can't be written is a message on standard error. The longer interval
+# after a 5xx or a network failure isn't kept: the next watcher reads one
+# paced interval after the failed read. Nothing removes the file when the run
+# ends: it is one short line a run, and safe to delete.
 #
 # A refusal of the token (HTTP 401, 404, a 403 that is no used-up quota, any
 # other 4xx) won't clear by waiting, so it is never silent: the watcher exits
@@ -131,7 +141,8 @@
 #   armed=no                       none; the next line is `arm: <command>`, the
 #                                  arming command (add --since <cursor> from
 #                                  the last wake line when there was one),
-#                                  carrying WAIT_WATCH_READ_SECS when it is set
+#                                  carrying --read-secs when --check was given
+#                                  a pace, by the flag or the variable
 #   armed=extra pids=<p1>,<p2>...  more than one, oldest first; the next line
 #                                  is `stop: <command>`, the --stop-extra call
 #   armed=not-needed               no holding in flight, and no hand-over
@@ -156,18 +167,21 @@
 # either may be empty) and `skipped=<pids>` when a re-read didn't match.
 #
 # Usage:
-#   wait-watch.sh --session S [--since CURSOR] [--bound-secs N]
-#   wait-watch.sh --check --session S
+#   wait-watch.sh --session S [--since CURSOR] [--read-secs N] [--bound-secs N]
+#   wait-watch.sh --check --session S [--read-secs N]
 #   wait-watch.sh --stop-extra --session S
 #
-# WAIT_WATCH_READ_SECS sets the pace: the GitHub read interval, a whole number
-# of seconds, 300 when it isn't set. Each arming reads it from its own
-# environment, so it has to be there every time.
+# --read-secs sets the pace: the GitHub read interval, a whole number of
+# seconds. Without it WAIT_WATCH_READ_SECS in the environment does, and without
+# either it is 300. Nothing remembers it, so each arming needs it; --check
+# given the same pace prints it on the `arm:` line, as the flag, so that the
+# line still starts with the script a permission list names.
 #
 # --bound-secs exists for tests and defaults to 7200. So do these, each a
 # whole number of seconds: WAIT_WATCH_SLICE_SECS (a koto slice, 60),
 # WAIT_WATCH_READ_MAX_SECS (the read interval's ceiling after server errors,
-# 900), WAIT_WATCH_REREAD_SECS (the Holdings re-read, 600).
+# 900), WAIT_WATCH_REREAD_SECS (the Holdings re-read when no paced read comes,
+# 300).
 #
 # Exit codes: 0 a line was printed; 2 a koto or record read failed, or koto
 # refused the watch for a reason other than a takeover; 3 a field failed its
@@ -182,14 +196,15 @@ set -uo pipefail
 PROG=wait-watch
 HERE=$(cd "$(dirname "$0")" && pwd)
 SELF="$HERE/wait-watch.sh"
-SESSION= SINCE= BOUND=7200 MODE=watch
+SESSION= SINCE= BOUND=7200 PACE_SET=${WAIT_WATCH_READ_SECS:-} MODE=watch
 
-usage() { sed -n '/^# Usage:/,/^# --bound-secs/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//' >&2; exit 64; }
+usage() { sed -n '/^# Usage:/,/^# --read-secs/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//' >&2; exit 64; }
 while [ $# -gt 0 ]; do
     case "$1" in
         --session) [ $# -ge 2 ] || usage; SESSION=$2; shift 2 ;;
         --since) [ $# -ge 2 ] || usage; SINCE=$2; shift 2 ;;
         --bound-secs) [ $# -ge 2 ] || usage; BOUND=$2; shift 2 ;;
+        --read-secs) [ $# -ge 2 ] && [[ $2 =~ ^[1-9][0-9]*$ ]] || usage; PACE_SET=$2; shift 2 ;;
         --check) MODE=check; shift ;;
         --stop-extra) MODE=stop; shift ;;
         *) usage ;;
@@ -207,7 +222,7 @@ RE_CURSOR='^[A-Za-z0-9:._/+=-]*$'
 # secs <value> <default>: a positive whole number of seconds, or the default.
 secs() { if [[ ${1:-} =~ ^[1-9][0-9]*$ ]]; then echo "$1"; else echo "$2"; fi; }
 SLICE=$(secs "${WAIT_WATCH_SLICE_SECS:-}" 60)
-READ_BASE=$(secs "${WAIT_WATCH_READ_SECS:-}" 300)
+READ_BASE=$(secs "$PACE_SET" 300)
 READ_MAX=$(secs "${WAIT_WATCH_READ_MAX_SECS:-}" 900)
 
 # paced: the read interval for the pull requests tracked now ($T/tracked,
@@ -230,7 +245,7 @@ paced() {
     [ "$n" -gt "$PRS_PER_READ" ] || { echo "$READ_BASE"; return; }
     echo $((READ_BASE * ((n + PRS_PER_READ - 1) / PRS_PER_READ)))
 }
-REREAD=$(secs "${WAIT_WATCH_REREAD_SECS:-}" 600)
+REREAD=$(secs "${WAIT_WATCH_REREAD_SECS:-}" 300)
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/wait-watch.XXXXXX") || lib_die2 "cannot make a temporary directory"
 trap 'rm -rf "$T"' EXIT
@@ -356,7 +371,7 @@ if [ "$MODE" = check ]; then
     PIDS=$(watcher_pids "$SESSION")
     COUNT=$(printf '%s' "$PIDS" | grep -c . || true)
     case "$COUNT" in
-        0) echo "armed=no"; echo "arm: ${WAIT_WATCH_READ_SECS:+WAIT_WATCH_READ_SECS=$READ_BASE }bash $SELF --session $SESSION" ;;
+        0) echo "armed=no"; echo "arm: bash $SELF --session $SESSION${PACE_SET:+ --read-secs $READ_BASE}" ;;
         1) echo "armed=yes pid=$PIDS" ;;
         *) echo "armed=extra pids=$(printf '%s\n' "$PIDS" | tr '\n' ',' | sed 's/,$//')"
            echo "stop: bash $SELF --stop-extra --session $SESSION" ;;
@@ -493,9 +508,11 @@ say_refused() {
 # cr_read for each). Returns 1 on a failure a later read may get past (the
 # caller backs off) and 3 on a used-up quota, which it has counted and kept;
 # emits a new finish, or else a new refusal; else returns 0. GOOD_AT is set for
-# each pull request read, so a read that only met refusals isn't a good one.
+# each pull request read, so a read that only met refusals isn't a good one,
+# and kept before a line ends the wait; READ_AT isn't, so the next watcher reads
+# at once.
 read_checks() {
-    local topic repo num state head fin result latest sig rc err= short=
+    local topic repo num state head fin result latest sig rc err= good=
     # wait/checks_seen is read again for each GitHub read, never carried from
     # an earlier one: checks_facts may record a finish while this watcher runs
     # (a re-armed watcher racing the manager's tick), and a stale copy would
@@ -505,7 +522,7 @@ read_checks() {
         [ -n "$topic" ] || continue
         cr_read "$repo" "$num" "$T"; rc=$?
         case $rc in
-            0) GOOD_AT=$(date +%s) ;;
+            0) GOOD_AT=$(date +%s) good=1 ;;
             2) echo "$PROG: GitHub refused the read of $repo#$num's checks ($CR_DETAIL)" >&2
                sig="$repo#$num ${CR_HEAD:-none} error refused"
                seen "$sig" && continue
@@ -516,10 +533,13 @@ read_checks() {
                    [ -z "$err" ] || break
                    return 3
                fi
-               echo "$PROG: the GitHub read failed ($CR_DETAIL)" >&2
                # A cut-short answer is about this pull request alone, and may
-               # stay that way, so the ones after it are still read.
-               [ "$CR_DETAIL" != shape ] || { short=1; continue; }
+               # stay that way, so the others keep their reads and their pace.
+               if [ "$CR_DETAIL" = shape ]; then
+                   echo "$PROG: GitHub's answer on $repo#$num's checks was cut short (shape); it is no result" >&2
+                   continue
+               fi
+               echo "$PROG: the GitHub read failed ($CR_DETAIL)" >&2
                [ -z "$err" ] || break
                return 1 ;;
         esac
@@ -529,15 +549,17 @@ read_checks() {
         [[ $latest =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z$ ]] || continue
         sig="$repo#$num $head $result $latest"
         seen "$sig" && continue
+        keep
         emit checks "$topic" "https://github.com/$repo/pull/$num" "$head" "$result"
     done 3< "$T/tracked"
     if [ -n "$err" ]; then
         IFS='	' read -r topic repo num head CR_DETAIL <<EOF
 $err
 EOF
+        [ -z "$good" ] || keep
         emit checks-error "$topic" "https://github.com/$repo/pull/$num" "$head" "$CR_DETAIL"
     fi
-    [ -z "$short" ]
+    return 0
 }
 
 START=$SECONDS
@@ -571,14 +593,16 @@ while :; do
     [ "$LEFT" -lt "$SLICE" ] && S=$LEFT || S=$SLICE
     slice "$S"
     [ "$WOKE" = true ] && emit ring
-    if [ "$SECONDS" -ge "$NEXT_REREAD" ]; then
+    # With nothing tracked there is no read to pace, so a pull request linked
+    # later is read as soon as a Holdings re-read finds it.
+    DUE=
+    [ "$(date +%s)" -lt "$NEXT_READ" ] || DUE=1
+    if [ "$SECONDS" -ge "$NEXT_REREAD" ] || { [ -n "$DUE" ] && [ -s "$T/tracked" ]; }; then
         read_holdings
         read_handover
         NEXT_REREAD=$((SECONDS + REREAD))
     fi
-    # With nothing tracked there is no read to pace, so a pull request linked
-    # later is read as soon as the Holdings re-read finds it.
-    if [ -s "$T/tracked" ] && [ "$(date +%s)" -ge "$NEXT_READ" ] && [ "$SECONDS" -lt "$DEADLINE" ]; then
+    if [ -n "$DUE" ] && [ -s "$T/tracked" ] && [ "$SECONDS" -lt "$DEADLINE" ]; then
         PACE=$(paced)
         read_checks
         case $? in

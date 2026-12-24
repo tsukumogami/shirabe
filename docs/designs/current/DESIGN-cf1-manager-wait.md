@@ -200,9 +200,12 @@ GraphQL wording elsewhere in this document describes the first version.
 on it, and a watcher at the pace above spends up to 360 requests an hour of
 it on checks that mostly haven't changed. The watcher now reads every five
 minutes for up to ten pull requests and five minutes more per further ten;
-`WAIT_WATCH_READ_SECS` sets another pace, and the 360 an hour still holds at
-any setting of a minute or more, but for one early read after each checks
-or checks-error line. Only the GitHub read is slower. A ring, a
+`--read-secs`, or `WAIT_WATCH_READ_SECS` in the environment, sets another
+pace, and the 360 an hour still holds at any setting of a minute or more, but
+for one early read after each checks or checks-error line, unless a used-up
+quota is being waited out. The `--check` mode's `arm:` line carries the pace
+as the flag, so the command still starts with the script and arming it asks
+for no new permission. Only the GitHub read is slower. A ring, a
 takeover, a hand-over's deadline and the bound come from koto and the clock,
 so they still end the wait at once. The pace now holds across armings too:
 the time of the last read is kept in a small file under the host's
@@ -217,6 +220,19 @@ none the wait doubles with each refusal in a row, up to half an hour. That is
 kept across armings as well. A refused read is no result: it is said on
 standard error with the time of the last good read, and a merge rests on
 `merge-exec.sh`'s own read of the checks at the exact head it merges.
+
+An answer GitHub cut short, listing fewer checks than it counts, is a failed
+read too, never a pass. It concerns one pull request and may stay that way,
+so the watcher names it on standard error, reads the others and keeps its
+pace.
+
+Holdings are now read again just before each paced read, which costs no
+GitHub request, so a pull request linked mid-wait is read within about six
+minutes. **Known limit:** above ten pull requests the interval itself is ten
+minutes or more, so a checks finish can take longer than the ten minutes the
+PRD asks for. Keeping the request budget is the reason. `--read-secs 60`
+rounds the interval more finely within the same budget, a minute per two pull
+requests, which keeps it under ten minutes for up to eighteen.
 
 #### Alternatives Considered
 
@@ -375,10 +391,10 @@ every visit that tells it when it forgot.
 
 **`skills/coordinate/scripts/wait-watch.sh`** (new). Three modes.
 
-- `wait-watch.sh --session S [--since CURSOR] [--bound-secs N]` blocks. It
-  reads the run's in-flight holdings and their pull requests once at start
-  and again every ten minutes (a holding added mid-wait is picked up
-  within that), then loops: one `koto request watch --session S
+- `wait-watch.sh --session S [--since CURSOR] [--read-secs N]
+  [--bound-secs N]` blocks. It reads the run's in-flight holdings and their
+  pull requests at start, before each paced read, and every five minutes
+  when no such read comes, then loops: one `koto request watch --session S
   --timeout-secs 60 --since <cursor>`; on `woke: true`, print the ring line
   and exit 0; on a `session_superseded` refusal, print `cause=superseded`
   and exit 0; else, if the read interval has passed, one `gh api graphql`
@@ -386,10 +402,10 @@ every visit that tells it when it forgot.
   `wait/checks_seen`; on a new finish, print the checks line and exit 0;
   on the deadline, print the bound line and exit 0. A GitHub read failure
   or rate limit never exits: a failure doubles the read interval, up to
-  fifteen minutes, and a used-up quota is waited out, as Decision 2's last
-  revision says. Only a koto failure other than the
-  superseded refusal, or an output line that fails its pattern, exits
-  non-zero with the reason on stderr, which wakes the manager.
+  fifteen minutes, a used-up quota is waited out and a cut-short answer
+  leaves the pace alone, as Decision 2's last revision says. Only a koto
+  failure other than the superseded refusal, or an output line that fails its
+  pattern, exits non-zero with the reason on stderr, which wakes the manager.
   `--bound-secs` exists for tests and defaults to 7200.
 - `wait-watch.sh --stop-extra --session S` stops every watcher on the run
   but the newest, as Security Considerations describes.
@@ -596,9 +612,9 @@ file, the time of its last read, is the host's own.
 
 ### Mitigations
 
-The watcher's re-read of holdings every ten minutes bounds the time a newly
-dispatched worker's pull request goes unwatched, plus one read interval
-when other pull requests are already tracked, and `checks_facts`
+The watcher's re-read of holdings before each paced read, or every five
+minutes when none comes, bounds the time a newly dispatched worker's pull
+request goes unwatched to one read interval, and `checks_facts`
 re-reads GitHub before it routes, so a stale watcher line can't send a
 manager to land a head that changed.
 

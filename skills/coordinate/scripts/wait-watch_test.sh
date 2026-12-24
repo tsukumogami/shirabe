@@ -16,7 +16,8 @@
 # to its ceiling) and ending at the bound, with gh's stderr reduced to its
 # exit status and HTTP status; the default pace of five minutes, a ring heard
 # at once before the first read, between two reads and during a quota's wait,
-# and WAIT_WATCH_READ_SECS setting another; a used-up quota waited out until
+# and WAIT_WATCH_READ_SECS or --read-secs setting another, which --check's arm
+# line carries as the flag; a used-up quota waited out until
 # the time the refusal names (retry-after, or x-ratelimit-reset with none
 # remaining), each sign of one enough by itself, or for longer after each
 # refusal in a row, one good read between two not ending the row, and a
@@ -29,8 +30,10 @@
 # calls each an interval, and more of them a longer interval; check runs over
 # several pages read whole, and an empty answer, one shorter than GitHub's own
 # count or one that can't be split from its headers a failed read, never a
-# pass; a repository or number outside its pattern refused before any call; a
-# holding added while the watcher runs read at the next re-read; a cursor that
+# pass, that leaves the pace as it was; a repository or number outside its
+# pattern refused before any call; a holding added while the watcher runs read
+# at the next re-read, and in the next paced read beside one already tracked; a
+# kept time that can't be right passed over; a cursor that
 # fails its pattern a non-zero exit with no line; a koto failure exit 2;
 # --check's four answers from a fixture process listing, counting only this
 # user's watchers on this exact session and a watcher's subshell once; a
@@ -371,6 +374,9 @@ eq "  ... and at five minutes it reads once" 3 "$(calls)"
 rm -f "$WW/gh.calls"; kept '{"read_at": -100}'
 READ=60 watch --bound-secs 8
 eq "WAIT_WATCH_READ_SECS sets another pace: 60 reads after 100 seconds" 3 "$(calls)"
+rm -f "$WW/gh.calls"; kept '{"read_at": -100}'
+shipped_pace --read-secs 60 --bound-secs 8
+eq "  ... and so does --read-secs" 3 "$(calls)"
 
 echo "== a watcher armed again keeps the pace =="
 fresh "$ONE"; pr "acme/widgets#12" OPEN "$SHA_HEAD" "$RUNNING"
@@ -387,6 +393,15 @@ pr "acme/widgets#12" OPEN "$SHA_OTHER" "$(run_check success 2026-09-26T09:00:00Z
 READ=60 watch --bound-secs 5
 eq "a finish told doesn't hold back the next watcher's read" "0 cause=checks $SHA_OTHER" \
     "$RC $(printf '%s' "$OUT" | sed -n 's/^\(cause=checks\).*head=\([0-9a-f]*\).*/\1 \2/p')"
+[ "$(field good_at)" -gt 0 ] && [ "$(field read_at)" = 0 ] && ok "  ... and leaves the time of its good read, not one the pace goes by" \
+    || bad "  ... and leaves the time of its good read, not one the pace goes by" "$(cat "$KEPT" 2>&1)"
+# A time that can't be right is passed over: a last read still to come, and a
+# wait longer than any refusal is believed for.
+for K in '{"read_at": 4000}' '{"until": 9000, "refusals": 1}'; do
+    fresh "$ONE"; pr "acme/widgets#12" OPEN "$SHA_HEAD" "$RUNNING"; kept "$K"
+    READ=60 watch --bound-secs 8
+    eq "a kept time that can't be right ($K) doesn't hold back the read" "0 cause=bound cursor=w1:0: 3" "$RC $OUT $(calls)"
+done
 fresh "$ONE"; pr "acme/widgets#12" OPEN "$SHA_HEAD" "$RUNNING"
 touch "$WW/gh502"
 READ=60 watch --bound-secs 8
@@ -591,14 +606,24 @@ short() {
     printf '%s' "$3" > "$WW/$2.body"
     READ=60 watch --bound-secs 8
     eq "$1 is no result" "0 cause=bound cursor=w1:0: 3 0" "$RC $OUT $(calls) $(field good_at)"
-    grep -q 'the GitHub read failed (shape)' "$T/err" && ok "  ... and stderr says the read failed" || bad "  ... and stderr says the read failed" "$(cat "$T/err")"
+    grep -q "answer on acme/widgets#12's checks was cut short (shape)" "$T/err" && ok "  ... and stderr says so, naming the pull request" \
+        || bad "  ... and stderr says so, naming the pull request" "$(cat "$T/err")"
 }
 GREEN=$(run_check success 2026-09-26T09:00:00Z)
 short "an empty check-runs answer" runs ""
 short "one check run listed where GitHub counts three" runs "{\"total_count\":3,\"check_runs\":[$GREEN]}"
+short "a two-page answer listing two check runs where GitHub counts three" runs \
+    "$(printf '{"total_count":3,"check_runs":[%s]}\n{"total_count":3,"check_runs":[%s]}' "$GREEN" "$GREEN")"
 short "a check-runs answer with no count" runs "{\"check_runs\":[$GREEN]}"
 short "an empty status answer" status ""
 short "one status listed where GitHub counts two" status "{\"total_count\":2,\"statuses\":[$(status_ctx success 2026-09-26T09:02:00Z)]}"
+# At a one-second pace a backoff would leave three reads in twelve seconds.
+fresh "$ONE"; pr "acme/widgets#12" OPEN "$SHA_HEAD" "$RUNNING"
+echo '{"total_count":3,"check_runs":[]}' > "$WW/runs.body"
+watch --bound-secs 12
+NSHORT=$(grep -c '/pulls/' "$WW/gh.calls")
+[ "$RC $OUT" = "0 cause=bound cursor=w1:0:" ] && [ "$NSHORT" -ge 5 ] && ok "an answer that stays short leaves the pace as it was ($NSHORT reads in 12s)" \
+    || bad "an answer that stays short leaves the pace as it was" "$RC $OUT, $NSHORT reads"
 fresh "$ONE"; pr "acme/widgets#12" OPEN "$SHA_HEAD" "$(status_ctx success 2026-09-26T09:02:00Z)"
 watch --bound-secs 10
 eq "no check runs, and GitHub counting none, beside a green status is a pass: a repository with statuses only" \
@@ -634,6 +659,21 @@ pr "acme/widgets#12" OPEN "$SHA_HEAD" "$(run_check success 2026-09-26T09:00:00Z)
 WAIT_WATCH_REREAD_SECS=3 watch --bound-secs 15
 wait
 eq "a pull request linked while the watcher runs is read at the next re-read" "0 cause=checks unit=alpha" "$RC $(printf '%s' "$OUT" | cut -d' ' -f1-2)"
+fresh "$NOPR"
+pr "acme/widgets#12" OPEN "$SHA_HEAD" "$(run_check success 2026-09-26T09:00:00Z)"
+( sleep 2; seed_session "$S" "$(record_json roadmap plugin-system | jq -c --argjson h "$ONE" '.holdings = $h')" ) &
+READ=60 WAIT_WATCH_REREAD_SECS=3 watch --bound-secs 15
+wait
+eq "  ... at once when none was tracked before, not a paced interval later" "0 cause=checks unit=alpha" "$RC $(printf '%s' "$OUT" | cut -d' ' -f1-2)"
+fresh "$(jq -c '.[0:1]' <<< "$TWO")"
+pr "acme/widgets#11" OPEN "$SHA_HEAD" "$RUNNING"
+pr "acme/widgets#12" OPEN "$SHA_OTHER" "$(run_check success 2026-09-26T09:00:00Z)"
+( i=0; while [ "$(calls)" -lt 3 ] && [ "$i" -lt 200 ]; do sleep 0.1; i=$((i + 1)); done
+  seed_session "$S" "$(record_json roadmap plugin-system | jq -c --argjson h "$TWO" '.holdings = $h')" ) &
+READ=5 WAIT_WATCH_REREAD_SECS=600 watch --bound-secs 20
+wait
+eq "  ... and beside a tracked one in the next paced read, whose Holdings are read afresh" "0 cause=checks $SHA_OTHER 9" \
+    "$RC $(printf '%s' "$OUT" | sed -n 's/^\(cause=checks\).*head=\([0-9a-f]*\).*/\1 \2/p') $(calls)"
 
 echo "== a hand-over's deadline =="
 # handover_in <seconds>: the run's hand-over deadline, that far from now.
@@ -682,8 +722,10 @@ fresh "$ONE"
 OUT=$(PATH=$P bash "$WWS" --check --session "$S")
 eq "no watcher: armed=no" "armed=no" "$(printf '%s\n' "$OUT" | sed -n 1p)"
 eq "  ... with the arming command" "arm: bash $WWS --session $S" "$(printf '%s\n' "$OUT" | sed -n 2p)"
-eq "  ... which carries the pace when it is set" "arm: WAIT_WATCH_READ_SECS=60 bash $WWS --session $S" \
-    "$(WAIT_WATCH_READ_SECS=60 PATH=$P bash "$WWS" --check --session "$S" | sed -n 2p)"
+eq "  ... which carries the pace as a flag when the variable sets it, so the line starts with the script" \
+    "arm: bash $WWS --session $S --read-secs 60" "$(WAIT_WATCH_READ_SECS=60 PATH=$P bash "$WWS" --check --session "$S" | sed -n 2p)"
+eq "  ... and when the flag does, which wins over the variable" "arm: bash $WWS --session $S --read-secs 90" \
+    "$(WAIT_WATCH_READ_SECS=60 PATH=$P bash "$WWS" --check --session "$S" --read-secs 90 | sed -n 2p)"
 cat > "$WW/ps.txt" <<EOF
  4001     1 $ME    01:00 bash /plugins/a/skills/coordinate/scripts/wait-watch.sh --session $S --since w1:3:
  4002  4001 $ME    00:30 bash /plugins/a/skills/coordinate/scripts/wait-watch.sh --session $S --since w1:3:
@@ -738,5 +780,6 @@ echo "== usage =="
 bash "$WWS" > /dev/null 2>&1; eq "no --session is a usage error" 64 $?
 bash "$WWS" --session "$S" --since 'w1;x' > /dev/null 2>&1; eq "a --since outside the cursor alphabet is a usage error" 64 $?
 bash "$WWS" --session "$S" --bound-secs 0 > /dev/null 2>&1; eq "a zero bound is a usage error" 64 $?
+bash "$WWS" --session "$S" --read-secs 5m > /dev/null 2>&1; eq "a pace that isn't whole seconds is a usage error" 64 $?
 
 done_tests wait-watch_test
