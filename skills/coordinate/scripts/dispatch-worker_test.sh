@@ -1274,7 +1274,8 @@ for leg in 'open "scope-plugin-api"' 'resolved "scope-plugin-api"' 'resolved nul
     reset "$INPUT_SCOPE"
     printf '%s' "$GONE" >"$ST/rows/plugin-api.json"
     leg_view req_9 "${leg%% *}" "${leg#* }"
-    OUT=$(run 2>/dev/null); RC=$?
+    OUT=$(run 2>"$T/err"); RC=$?
+    has "resume, worker gone, leg $leg: says its result waits for the owner" "$(cat "$T/err")" "a result it promotes will wait for the owner to accept it"
     eq  "resume, worker gone, leg $leg: settled, no launch" "0 already-dispatched dispatched 0" "$RC $OUT $(row dispatch_status) $(grep -c '^niwa dispatch' "$ST/calls.log")"
     OUT=$(run 2>/dev/null); RC=$?
     eq  "resume, worker gone, leg $leg: a further run launches none" "0 already-dispatched 0" "$RC $OUT $(grep -c '^niwa dispatch' "$ST/calls.log")"
@@ -1494,6 +1495,13 @@ bare_row | jq -sc 'map(.dispatch_id = "0123456789abcdef0123456789abcdef")' >"$ST
 export NIWA_MODE=hang-left DISPATCH_DEADLINE_SECS=1
 run >/dev/null 2>&1; RC=$?
 eq  "deadline, a session recorded with no name: confirmed, launched once" "0 dispatched 1" "$RC $(row dispatch_status) $(grep -c '^niwa dispatch' "$ST/calls.log")"
+
+# A new dispatch finds such an instance: refused, and not as a live session.
+reset "$INPUT_SCOPE"
+bare_row | jq -sc . >"$ST/sessions.json"
+run >/dev/null 2>"$T/err"; RC=$?
+eq  "a new dispatch, an instance with no session: exit 5, no launch" "5 0" "$RC $(grep -c '^niwa dispatch' "$ST/calls.log")"
+has "a new dispatch, an instance with no session: says so" "$(cat "$T/err")" "ws+$NIWA_NAME (/ws/ws+$NIWA_NAME) with no session"
 
 # A create that ends between niwa's two looks at it is listed half-made once.
 # The second read finds it finished, so nothing is launched beside it.
