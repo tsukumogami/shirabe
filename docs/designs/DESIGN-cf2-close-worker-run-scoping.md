@@ -851,7 +851,7 @@ sent. Prints a unit only when acting would change something:
 | unit open, no request leg, its run at `unit_ended` | `early <topic>` | the entry for that run is written |
 | unit open and at `executing`, its worker listed, a merge on the row made after the last dispatch, and its PLAN still on the default branch | `plan-stays <topic> <path>` | the `Plan stays:` entry for that merge is written |
 | `landed` or `ended` | `retire <topic>` | an ask or an attempt is less than ten minutes old, or a stopped worker still reads as running |
-| `kept` | `retire <topic>` | nothing in the next table has changed |
+| `kept` | `retire <topic>` | nothing in the next table has changed since the last attempt; with no attempt on file, as after a rotation, it is named once |
 
 **Does this merge finish the unit.** One test answers it for every merge, by
 hand or by the merge step, and everything that writes `landed` asks it first:
@@ -977,7 +977,8 @@ this work doesn't carry them. A unit that had ended keeps its phase. What its en
 open is no longer known, so an open pull request refuses its teardown, and so does an unmerged
 branch when nothing of the unit has merged. The report item names either one (below). An
 earlier worker of a unit sent out twice is found only through a leg, which stayed behind too, so
-nothing of it is cancelled. A `kept` row with no attempt on file is named once, and that visit's
+nothing of it is cancelled. That worker may still be alive: it isn't asked to close its run, no
+teardown of the unit looks at it, and its instance stays until a person removes it. A `kept` row with no attempt on file is named once, and that visit's
 attempt is then on file. `--retire` asks for no entry of a row that has ended (below).
 
 A row of an earlier release has no such value. It has the key of its request leg in the manager's run
@@ -988,16 +989,17 @@ re-brief moved to the message path the one it was moved off, which
 for a row `reconcile-legs.sh` moved, after an import that left the worker's
 request on another host, nor for a leg no session ever bound. Then it is the
 topic's newest leg key of the row's own entry point. For `/work-on` that key
-also has to hold the harness id or the dispatch id of the row's identity, and
-is a failed read without one,
+also has to hold the harness id or the dispatch id of the row's identity. Without one
+the PLAN can't be determined,
 since an older issue's leg could belong to a unit an earlier release sent out
 again on a PLAN. For `/deliver` and `/execute`, one an earlier release sent out
 included, the path is `docs/plans/PLAN-<topic or slug>.md`, in the row's
 repository. For
 `/work-on` such a leg means an issue or a task. A takeover copies every leg
 key. The lookup is a function beside `dc_rebriefed_leg` in `dispatch-common.sh`.
-A row with neither the value nor a leg can't have its PLAN determined, and nor can a `/deliver`
-one opened with a description in place of a topic slug. One case is read wrong:
+A row with neither the value nor a leg can't have its PLAN determined, nor can a `/deliver`
+one opened with a description in place of a topic slug, nor one that holds `unknown`, which is never taken
+for a path. One case is read wrong:
 a PLAN an earlier release sent out under another name or from another
 folder. For `/work-on`, one not named `PLAN-*.md` has a leg like an issue's. For `/execute`
 the leg key holds only a slug, and the path made from it names no file, which reads
@@ -1127,7 +1129,7 @@ after fixing what a defect named.
 | niwa or the pass couldn't check, third time | `kept` | one | niwa stops listing the instance |
 | niwa keeps the instance | `kept` | one | niwa stops listing the instance |
 | an open pull request that the unit's closing entry doesn't name, met before the ask, at the seal or in the pass | `kept` | one: the pull request's number, and to merge or close it and then submit `retire` | niwa stops listing the instance |
-| an unmerged branch that the entry doesn't name, with nothing of the unit merged, met at the seal or in the pass | `kept` | one: the branch, that its commits are on no other branch the manager knows of, and to merge it, or delete it on the owner's word, and then submit `retire` | niwa stops listing the instance |
+| an unmerged branch that the entry doesn't name, with nothing of the unit merged, met at the seal or in the pass | `kept` | one: the branch, that its commits are on no other branch the manager knows of, and to merge it, or delete it on the owner's word, and then submit `retire`; or to leave it, and the row stays, holding no slot | niwa stops listing the instance |
 | any other defect | `kept` | one | niwa stops listing the instance |
 | stop refused | `kept` | one | the worker goes from alive to not alive |
 | the manager answers `kept` at `teardown` | `kept` | one, with its reason | the worker goes from alive to not alive |
@@ -1551,9 +1553,16 @@ merged, just as the report item asks, could never go.
 So for a row for which `lib_ended` is true there is one rule in all three. It reads the unit's
 pull requests, refuses an open one that the latest entry doesn't name, and otherwise lets the row go, with
 or without an entry in this run and whatever merged. The retiring entry names each
-pull request that merged or closed since the unit ended. It also names a branch that is ahead of the
-default branch when nothing of the unit merged, since a unit removed outside the run meets no other
-check that reads its branch. A read that fails retires nothing. Any other row goes by main's rules.
+pull request that merged or closed since the off-path entry, or every one when this run has no
+entry. It also names a branch that holds commits no merged pull request took (`up_branch_ahead`),
+since the seal and the pass don't compare the branch once something merged. A read that fails
+retires nothing. Main's refusal of a report row that links a pull request comes first and stays.
+Any other row goes by main's rules.
+
+Main abandons the unit's request whenever it writes a retiring entry, and koto refuses that for a
+request already closed. More rows get an entry now, so `--retire` reads the request's state first and
+abandons only an open one. With no off-path entry the reason it gives is that the unit had ended and
+its teardown was confirmed, not that its worker was removed outside the run.
 
 **The handoff comment.** A stopped worker still owes one. For a unit with
 work left open the link may be on its open pull request, not only its issue.

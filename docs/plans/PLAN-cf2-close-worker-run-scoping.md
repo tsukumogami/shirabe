@@ -128,7 +128,8 @@ yet: issue 12 does, by what is kept here.
   The sending of an execution sets it. A topic sent
   out on an issue and then on a PLAN the same day holds the path, and the other way round `none`. A
   `/deliver` opened with a description keeps `unknown`, in the place of what an earlier dispatch
-  left. For `unknown` no leg key is read: a case has an older issue's key that would give `none`
+  left. For `unknown` no leg key is read: in one case a topic with a re-briefed `/work-on` leg on an
+  issue, whose key would give `none`, is sent out again with a sentence that names a `PLAN-*.md`
 - [ ] What `/work-on` is given is a PLAN by `/work-on`'s own test, `plan_among` in
   `work-on-open.sh`. Its two halves, the file name and the frontmatter of a text handed to it, move
   to `scripts/lib/plan-word.sh`. `work-on-open.sh` hands it the local file, and dispatch the file on
@@ -164,7 +165,8 @@ yet: issue 12 does, by what is kept here.
   merge takes several rows for a seed, and still one for any other write. The new
   record holds none of the old identities' other values and no leg key. Cases in
   `state-open_test.sh`: one row of each entry point with a kept answer and one with only a leg key; a row
-  whose PLAN can't be determined, carried with `unknown`; a leg key that can't be read, which stops the
+  whose PLAN can't be determined, a `/work-on` row whose newest key holds other ids, carried with
+  `unknown`; a leg key that can't be read, which stops the
   carry with exit 2 and no `record/meta`, and whose rerun carries; a seed cut part way, whose rerun
   stores the answers; and a seed that finished, whose record holds the answers before any window is written.
   Then `pick-facts.sh` stores a found identity for a carried live worker, and the answer stays
@@ -216,9 +218,14 @@ explaining what happened. Covers
   that isn't the default branch; `ended` with a merge that left its PLAN; `kept` with the same; and
   an open pull request, refused also where nothing of the unit merged. Two more: the pull request a
   refusal named is merged onto the default branch, the row goes and the retiring entry names the
-  merge; and a unit removed outside the run whose branch is ahead with nothing merged, where the
-  entry names the branch. With the worker still listed the row is refused, and so is a row that
-  hasn't ended and has no entry
+  merge; and a branch with commits pushed after its pull request merged, where the
+  entry names the branch, with one more for a unit removed outside the run with nothing merged. With
+  no off-path entry the retiring entry names every merged or closed pull request of the unit. With
+  the worker still listed the row is refused, and so is a row that
+  hasn't ended and has no entry. A report row that links a pull request is refused as today
+- [ ] `--retire` reads the state of the unit's request and abandons only an open one, with a case
+  for a closed one, whose entry doesn't say the release failed. With no off-path entry, the reason
+  given is that the unit had ended and its teardown was confirmed
 - [ ] The `wait` directive runs it on each visit and submits the off-path event it
   names. An engine test starts from one neutral prompt that names no unit and ends with
   the unit closed, its record saying the worker wasn't listed
@@ -468,9 +475,7 @@ tells the session above once, and dispatches its next unit. Covers the shirabe s
   submit `retire`. With it closed, and in a second case merged, `retire` takes the unit through to
   the end. An unmerged branch the entry doesn't name, with nothing of the unit merged, gives one item
   that names the branch, says its commits may be nowhere else, and asks to merge it, or to delete it on the
-  owner's word. Issue 2 builds the refusal
-- [ ] A `kept` row with no attempt on file, as a rotation leaves one, is named once, and not on
-  the visit after its attempt
+  owner's word, or to leave it, with the row staying `kept`. Issue 2 builds the refusal
 - [ ] For a unit still open the same final outcomes write the entry and the item and leave the
   phase and the cap as they are
 - [ ] Each outcome that leaves `kept` puts one item in the report queue through the real
@@ -513,7 +518,8 @@ can't, or when ten minutes are up.
 
 - [ ] `unit-due.sh` prints `retire <topic>` for a row that reads `landed` or `ended`,
   and for a `kept` row only when what the DESIGN's outcome table names has changed since
-  the last attempt. A worker already gone when its pass ended in a defect isn't named on
+  the last attempt, or when no attempt is on file, as a rotation leaves one: then once, and not on
+  the visit after its attempt. A worker already gone when its pass ended in a defect isn't named on
   the visits after it. It is quiet for ten minutes after an ask or an attempt, and while a worker stopped
   meanwhile still reads as running
 - [ ] An `anchor` session koto keeps in the worker's instance (a row with a `kind`) is no
@@ -1021,7 +1027,8 @@ reconcile all ask it.
   `reconcile-legs.sh` moved, for the same two moved to the message path though no session ever bound the
   leg, for a row the latest release wrote, and for a row in a run that took over. A row whose PLAN
   can't be determined keeps its phase, with a case for a `/work-on` row an earlier release sent out
-  again on a PLAN
+  again on a PLAN, and one each for a kept `unknown` on a `/deliver` opened with a description and on
+  a `/work-on` given a sentence that names a PLAN. The reconcile report names each
 - [ ] Three units are dispatched, carried over a discipline rotation and then merged, in
   `discipline-carry_engine_test.sh`. A `/work-on` on an issue reads `landed`. A `/work-on` on a
   PLAN keeps `executing` after a merge partway and reads `landed` after the merge that leaves the

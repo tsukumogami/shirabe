@@ -952,8 +952,10 @@ if it has one, is left open.
 - **A rotation leaves some of an ended unit's record behind.** What was named as
   left open isn't carried, so an open pull request holds the teardown until it is merged or
   closed. When nothing of the unit merged, a branch with unmerged commits holds it too, until
-  it is merged, or deleted on the owner's word. The report item names either. If the unit had been sent out twice, nothing of the earlier worker is
-  cancelled. That last holds too for an earlier worker that reported by message and was
+  it is merged, or deleted on the owner's word. The report item names either. If the
+  unit had been sent out twice, an earlier worker that is still alive isn't asked to
+  close its run, nothing of it is cancelled, and its instance stays until a person
+  removes it. That last holds too for an earlier worker that reported by message and was
   replaced before the upgrade.
 - **A worker can be alive and unable to close its run.** A session that is
   suspended, out of quota or mid-compaction answers nothing. R5's bound
