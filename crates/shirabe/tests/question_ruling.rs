@@ -456,6 +456,14 @@ fn a_topic_joined_to_something_else_is_not_the_units_name() {
         "alpha,beta are over",
         "that's over, alpha.",
         "alpha #13 is over",
+        "alpha; over",
+        "alpha\u{2014}over",
+        "\u{201c}alpha\u{201d} is over",
+        "is it `alpha`?",
+        "**alpha**'s over",
+        "that call is alpha's.",
+        "beta|alpha",
+        "alpha...",
         "acme/alpha#13 is over, so alpha is too",
     ] {
         let c = Case::new(text);
@@ -484,11 +492,55 @@ fn a_topic_joined_to_something_else_is_not_the_units_name() {
         "see ~/alpha",
         "see alpha.rs",
         "see C:\\alpha\\x",
+        "fix alpha::parse",
+        "fix tools::alpha",
+        "close **alpha**#13",
+        "close `alpha`#13",
+        "revert feat(alpha): x",
+        "run alpha(1)",
+        "ask alpha[bot]",
+        "close alpha!42",
+        "close alpha:(72)",
+        "close alpha\u{2013}2",
+        "close alpha\u{2010}2",
+        "close alpha~2",
+        "close alpha&co",
+        "close alpha*",
+        "see $alpha",
+        "see alpha%20x",
+        "see alpha:https://example.com",
+        "see [alpha](https://example.com)",
+        "see HTTPS://example.com/?alpha",
+        "see ftp://example.com/?alpha",
+        "see example.com/?alpha",
     ] {
         let c = Case::new(text);
         let out = c.rule();
         assert_eq!(out.status.code(), Some(9), "{text}");
         c.refused(&out, "names-no-unit");
+    }
+}
+
+/// A number is read as a topic is: joined to something else, it's part of
+/// another name, and a comma inside a number doesn't end one.
+#[test]
+fn a_number_joined_to_something_else_names_nothing() {
+    for text in ["(#12)", "#12: over", "#13,#12", "**#12**", "#12's over"] {
+        let c = Case::new(text);
+        c.recorded(&c.rule());
+    }
+    for text in ["#12@v1", "#12+13", "#12#13", "#12,000", "#12\u{2013}#14"] {
+        let c = Case::new(text);
+        c.refused(&c.rule(), "names-no-unit");
+    }
+    let mut rows = default_rows();
+    rows[0]["worker"] = json!("71");
+    for (text, code) in [("71 is over", 0), ("71,000 rows", 9), ("3,71 rows", 9)] {
+        let c = Case::new(text);
+        c.rows(&rows);
+        c.log(c.at - 120 * MINUTE, &[c.sent("71", 90)]);
+        let out = c.run(&["--in", "manager", "--unit", "71"], &[]);
+        assert_eq!(out.status.code(), Some(code), "{text}");
     }
 }
 

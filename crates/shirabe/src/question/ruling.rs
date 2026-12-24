@@ -565,19 +565,28 @@ impl std::fmt::Display for Name {
 struct Mentions {
     /// Each issue's or pull request's URL, `<owner>/<repo>#<n>` and `#<n>`.
     names: Vec<Name>,
-    /// The text with every URL blanked, so no part of one reads as a word.
+    /// The text with [`LINKED`] in place of every URL, so no part of one reads
+    /// as a word and what touches one is still seen to.
     words: String,
 }
+
+/// The marks that end an issue's or pull request's URL in [`mentions`].
+const LINK_ENDS: &str = ",;)]>\"'|";
+
+/// Stands where a URL was. It isn't a space or a mark, so it joins what it
+/// touches.
+const LINKED: &str = "\u{fffc}";
 
 fn mentions(text: &str) -> Mentions {
     static LINK: OnceLock<Regex> = OnceLock::new();
     static GITHUB: OnceLock<Regex> = OnceLock::new();
     static NUMBER: OnceLock<Regex> = OnceLock::new();
     // A link runs to the next space, but an issue's or pull request's URL ends
-    // at the mark that sets it off, so what follows it is read too.
+    // at the mark that sets it off, so what follows it is read too. A link of
+    // any scheme is one, though only GitHub's `https` ones name anything.
     let link = re(
         &LINK,
-        r#"https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/(?:issues|pull)/[1-9][0-9]*[,;)\]>"'|]|https?://\S+"#,
+        r#"https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/(?:issues|pull)/[1-9][0-9]*[,;)\]>"'|]|[A-Za-z][A-Za-z0-9+.-]*://\S+"#,
     );
     let github = re(
         &GITHUB,
@@ -603,7 +612,12 @@ fn mentions(text: &str) -> Mentions {
             })
         })
         .collect();
-    let words = link.replace_all(text, " ").into_owned();
+    let words = link
+        .replace_all(text, |c: &regex::Captures| {
+            let mark = c[0].chars().last().filter(|m| LINK_ENDS.contains(*m));
+            format!("{LINKED}{}", mark.map(String::from).unwrap_or_default())
+        })
+        .into_owned();
     let numbers = re(&NUMBER, r"([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#([1-9][0-9]*)");
     names.extend(
         numbers
@@ -624,44 +638,57 @@ fn mentions(text: &str) -> Mentions {
     Mentions { names, words }
 }
 
-/// Whether `word`, a topic, stands alone somewhere in `text`.
+/// Whether `word` stands alone somewhere in `text`.
 fn has_word(text: &str, word: &str) -> bool {
     !word.is_empty()
-        && text.match_indices(word).any(|(i, _)| {
-            let end = i + word.len();
-            stands_alone(text, i, end) && !part_of_a_name(&text[..i], &text[end..])
-        })
+        && text
+            .match_indices(word)
+            .any(|(i, _)| stands_alone(text, i, i + word.len()))
 }
 
-/// Whether the topic between `before` and `after` is part of another name. A
-/// unit's topic can also be a repository's name, and `app#72`, `app@v1` and
-/// `tools:app` name something of that repository, never the unit. A colon
-/// that ends the topic, as in `app: done`, doesn't join it to anything.
-fn part_of_a_name(before: &str, after: &str) -> bool {
-    let joins = |c: char| {
-        matches!(
-            c,
-            '#' | '@' | '+' | '=' | '~' | '&' | '\\' | '\u{2010}' | '\u{2011}'
-        )
-    };
-    let after = after.trim_start_matches('.');
-    before.ends_with(|c| joins(c) || c == ':')
-        || after.starts_with(joins)
-        || after
-            .strip_prefix(':')
-            .is_some_and(|rest| rest.starts_with(|c| joins(c) || joins_word(c) || c == '/'))
-}
+/// The marks that may stand between a name and what comes before it.
+const OPENS: &str = "([{<\"'`\u{201c}\u{2018}";
 
-/// Whether `text[start..end]` is a whole word. A topic holds `.`, `_` and
-/// `-`, so they join a word as letters do, and so does the `/` of a path or a
-/// repository's name. Full stops that end a sentence don't. A `#` before
-/// it joins too, since `#12` names an issue and never a unit called `12`.
+/// The marks that may stand between a name and what comes after it.
+const CLOSES: &str = ")]}>\"'`.:!?\u{201d}\u{2019}\u{2026}";
+
+/// Whether `text[start..end]`, a topic or a number, is a name of its own and
+/// not part of another one. A topic can also be a repository's name, and
+/// `app#72`, `app@v1`, `app::run` and `tools:app` say nothing of the unit
+/// `app`. So this lists what may touch a name and refuses all else: spaces and
+/// the marks that separate a list, with only quotes, brackets, `*` and the
+/// marks that end a clause between them and the name.
 fn stands_alone(text: &str, start: usize, end: usize) -> bool {
-    let joins = |c: char| joins_word(c) || matches!(c, '/' | '#');
-    !text[..start].ends_with(joins) && ends_word(&text[end..]) && !text[end..].starts_with('/')
+    let separates = |c: char| c.is_whitespace() || matches!(c, ',' | ';' | '|' | '\u{2014}');
+    let name = &text[start..end];
+    let before = text[..start].rsplit(separates).next().unwrap_or("");
+    let rest = &text[end..];
+    let after = rest.split(separates).next().unwrap_or("");
+    let bold = before.contains('*');
+    let opens = |c: char| OPENS.contains(c) || c == '*';
+    let closes = |c: char| CLOSES.contains(c) || (c == '*' && bold);
+    // `app's` and `**app**'s.` are still the unit's name.
+    let after = after.trim_end_matches(closes);
+    let after = after
+        .strip_suffix("'s")
+        .or_else(|| after.strip_suffix("\u{2019}s"))
+        .unwrap_or(after);
+    before.chars().all(opens)
+        && after.chars().all(closes)
+        && !splits_a_number(&text[..start], name, rest)
 }
 
-/// Whether a word that `rest` follows ends there.
+/// Whether a comma beside `name` is one inside a number, as in `71,000`.
+fn splits_a_number(before: &str, name: &str, after: &str) -> bool {
+    let digit = |c: char| c.is_ascii_digit();
+    (name.ends_with(digit)
+        && after
+            .strip_prefix(',')
+            .is_some_and(|r| r.starts_with(digit)))
+        || (name.starts_with(digit) && before.strip_suffix(',').is_some_and(|r| r.ends_with(digit)))
+}
+
+/// Whether a URL's number that `rest` follows ends there.
 fn ends_word(rest: &str) -> bool {
     let after = rest.trim_start_matches('.');
     !after.starts_with(joins_word)
