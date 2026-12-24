@@ -28,6 +28,10 @@
 #   render prints the same bytes from another directory under env -i, and its
 #     header is koto's prompt_header; a question renders the same bytes after
 #     the session that raised it reached its terminal state
+#   a stored question that says what it asks for (asks, matter, checks, unit)
+#     renders as the same question without the keys, pending lists it with
+#     them under declares, raise refuses content holding them with nothing
+#     recorded, and an answered prompt for it reads verified
 #   an answered prompt is recorded as the owner's, reads verified and is
 #     listed under answered until a decision cites it
 #   each check koto makes of the prompt refuses with its own name, nothing
@@ -294,6 +298,44 @@ else
     fail "rendered header $(jq -r '.prompts[0].questions[0].header' "$T/render1.out"), koto's $SOLO_HEADER"
 fi
 
+# A question that says what it asks for. raise writes none of those keys, so
+# koto is handed the stored bytes directly, made from solo's.
+KEYS='"asks":"merge","matter":{"kind":"denied-step","states":"The host refused it.","refusal":"merge denied"},"checks":"read","unit":"cache-store"'
+koto init keyed --template "$T/two.md" >/dev/null 2>"$T/init.err" || fail "koto init keyed: $(cat "$T/init.err")"
+koto decisions content read "$Q_SOLO" >"$T/plain.bytes" 2>"$T/keyed.err"
+{ printf '%s' "$(sed 's/}$//' "$T/plain.bytes")"; printf ',%s}' "$KEYS"; } >"$T/keyed.bytes"
+K_HASH=$( (sha256sum "$T/keyed.bytes" 2>/dev/null || shasum -a 256 "$T/keyed.bytes") | cut -d' ' -f1)
+K_ID=$(koto decisions record keyed --kind escalate --outcome escalated --subject question=q \
+    --subject text="$(jq -r '.ask' "$T/keyed.bytes")" --subject recipient=person:owner \
+    --subject label="$(jq -r '.label' "$T/keyed.bytes")" --subject need=decision \
+    --subject packet="sha256:$K_HASH" --basis "keyed:$(attempt keyed)" --by session \
+    2>>"$T/keyed.err" | tee -a "$T/keyed.err" | jq -r '.id // empty')
+Q_KEYED=$(koto decisions content write --file "$T/keyed.bytes" keyed "$K_ID" \
+    2>>"$T/keyed.err" | tee -a "$T/keyed.err" | jq -r '.question // empty')
+"$SHIRABE" question render "$Q_KEYED" >"$T/keyed.out" 2>>"$T/keyed.err"
+RC=$?
+"$SHIRABE" question pending --in keyed >"$T/keyed-pending.out" 2>>"$T/keyed.err"
+if [ "$RC" -eq 0 ] && [ -n "$Q_KEYED" ] \
+    && [ "$(jq -c '.prompts[0].questions[0] | del(.header)' "$T/keyed.out")" = "$(jq -c '.prompts[0].questions[0] | del(.header)' "$T/render1.out")" ]; then
+    pass "a question that says what it asks for renders as the same question without the keys"
+else
+    fail "render of a question with the keys exited $RC: $(cat "$T/keyed.out" "$T/keyed.err")"
+fi
+if [ "$(jq -cS --arg q "$Q_KEYED" '.questions[] | select(.identity == $q) | .declares' "$T/keyed-pending.out")" = "$(printf '{%s}' "$KEYS" | jq -cS .)" ]; then
+    pass "pending lists it with what it asks for"
+else
+    fail "pending does not show the keys: $(cat "$T/keyed-pending.out" "$T/keyed.err")"
+fi
+before=$(koto decisions list keyed 2>/dev/null | cksum)
+jq --argjson k "{$KEYS}" '. + $k' "$T/c1.json" >"$T/keyed-in.json"
+raise keyed "$T/keyed-in.json"
+if [ "$RC" -eq 1 ] && jq -e '.error.message | contains("`asks`")' "$T/raise.out" >/dev/null 2>&1 \
+    && [ "$before" = "$(koto decisions list keyed 2>/dev/null | cksum)" ]; then
+    pass "raise refuses content holding those keys and records nothing"
+else
+    fail "raise of content with the keys exited $RC: $(cat "$T/raise.out" "$T/raise.err")"
+fi
+
 # A question renders to the same bytes after the session that raised it has
 # reached its terminal state.
 koto init ender --template "$T/two.md" >/dev/null 2>"$T/init.err" || fail "koto init ender: $(cat "$T/init.err")"
@@ -476,6 +518,15 @@ answer_fresh() {
     CLAUDE_CODE_SESSION_ID="$h" "$SHIRABE" question answer "$1" --in manager >"$T/a.out" 2>"$T/a.err"
     RC=$?
 }
+
+# The question that says what it asks for: with no --call, answer finds the
+# prompt by the words it reads from the stored content.
+answer_fresh "$Q_KEYED" "SQLite"
+if [ "$RC" -eq 0 ] && [ "$(jq -r '.text' "$T/a.out")" = "SQLite" ] && [ "$(jq -r '.reading' "$T/a.out")" = verified ]; then
+    pass "a question that says what it asks for takes the owner's answer as any other"
+else
+    fail "answer to a question with the keys exited $RC: $(cat "$T/a.out" "$T/a.err")"
+fi
 
 # A reply typed into the prompt rather than chosen is recorded as typed.
 content "$T/free.json" "case free text" "Which store, case free text?"
