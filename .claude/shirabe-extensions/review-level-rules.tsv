@@ -6,7 +6,8 @@
 #
 # The engine class: the scripts koto templates run. They keep the full panel,
 # and a script a template starts running gets its line here, one it runs
-# through another script (closing-step.sh, through run-close.sh) included.
+# through another script (closing-step.sh and handoff-brief.sh, through
+# run-close.sh) included.
 
 class	engine	**/*-open.sh
 class	engine	scripts/fleet-id.sh
@@ -20,6 +21,7 @@ class	engine	scripts/misbehavior.sh
 class	engine	scripts/plan-mode.sh
 class	engine	scripts/run-close.sh
 class	engine	scripts/closing-step.sh
+class	engine	scripts/handoff-brief.sh
 class	engine	scripts/skill-session.sh
 class	engine	skills/coordinate/scripts/authority-refresh.sh
 class	engine	skills/coordinate/scripts/board-record.sh

@@ -1074,7 +1074,8 @@ against its chain shape:
    a difference and never once GitHub reports that PR MERGED. The others koto runs
    (`write_set_record`, `settled_branch_record`, `drift_facts`, `worktree_sync`,
    `merge_readiness`, `merge_confirm`, `coord_merge_confirm`) read GitHub and
-   write local state or koto context only. The repository write set is
+   write local state or koto context only, and `closing_check`'s reads local git
+   and writes koto context. The repository write set is
    fixed at start as `repos`, and every PR lookup and merge call other than the
    coordination PR's receives its repository from that record. On coordinated, the
    coordination PR's lookups, body edits, ready call, and merge receive `home_repo`,

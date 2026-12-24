@@ -185,6 +185,7 @@ merged_here() {
 # only_here: one `unpushed:` line per commit that no remote branch has and no
 # merged pull request held. With no upstream, closing-step.sh names none. A
 # merged head this clone doesn't have can't be compared, so each line says so.
+# Call merged_here first: it fills MERGED, which this only reads.
 only_here() {
     local oid out l note=""
     local not=(--remotes)

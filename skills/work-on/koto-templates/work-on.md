@@ -5012,9 +5012,10 @@ states:
         context_assignments:
           failure_reason: "cascade_run: the post-state could not be determined. Not treated as success: re-run verify-cascade-commit.sh against ${evidence.anchor_plan} and read its diagnostics."
 
-  # Every root run that finishes comes through here first. run-close.sh check
-  # exits 0 with nothing in the way, 1 with a stray file, an uncommitted
-  # change or an unpushed commit named, 2 when it can't tell, and 3 when the
+  # A root run reaches done or done_already_complete only through here. A run
+  # stopped by its own verdict ends at validation_exit instead, and has the
+  # same check at exit_closing: change both. run-close.sh check exits 0 with
+  # nothing in the way, 1 with a stray file, an uncommitted change or an unpushed commit named, 2 when it can't tell, and 3 when the
   # head isn't the one the remote branch had as the run got here, which enter
   # recorded: a commit pushed to clear the check goes back through ci_monitor.
   # A gate that timed out answers -1. Nothing here deletes, commits or pushes.

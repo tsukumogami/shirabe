@@ -827,9 +827,10 @@ The payload carries the leg result's named fields that a `/work-on` run fills:
 and `artifact` and `record` when the run states them. `version`, `scope`, `host`,
 `successor` and `successor_id` stay empty. A root run reaches `done` or
 `done_already_complete` through `closing_check` and `result_report` (see **The End
-of a Run**). `result_report`'s evidence schema requires `outcome` (`pr_ready` or
-`already_complete`), `step` and `reason`, so koto refuses a submission that leaves
-one out. `result_check` then runs `result-fields.sh
+of a Run**). `result_report`'s evidence schema requires `outcome` (`pr_ready`,
+`already_complete` or `blocked`), `step` and `reason`, so koto refuses a submission
+that leaves one out. `blocked` is only for a run-end brief that can't be written, and
+ends the run at `done_blocked`. After the other two, `result_check` runs `result-fields.sh
 check`, which caps `step` at 120 characters, `reason` at 500 and `artifact` and
 `record` at 300, checks that `outcome` matches how the run got there, and requires
 the pull request URL on a `pr_ready` run; a run that breaks a rule holds there
