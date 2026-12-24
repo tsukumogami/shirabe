@@ -1,0 +1,14 @@
+# Differences between a workflow's pull request path filters and its push
+# filters, and why each has to stay. scripts/check-ci-layout.sh (its
+# filter-pairs rule) reads this file.
+#
+# One row per difference, 3 tab-separated fields:
+#
+#   workflow   the file's name under .github/workflows/
+#   path       the filter only one of the two lists has, as the workflow
+#              writes it, without its quotes; `-` when the difference isn't
+#              one path: a filter on the push alone, `paths` against
+#              `paths-ignore`, or a `!` filter in another place
+#   reason     why the two have to differ
+#
+# Remove the row when the lists match again: a row nothing needs fails.

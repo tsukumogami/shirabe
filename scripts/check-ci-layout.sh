@@ -224,6 +224,27 @@
 #     itself, since stopping early there costs no start. Under `paths-ignore`, where a `!`
 #     can't be judged, name the files one by one instead.
 #
+#   - filter-pairs: a workflow that starts on a pull request and on a push to
+#     main has the same path filters for both. A merge cancels the pull
+#     request's unfinished macOS jobs, and the run on main makes up for them,
+#     so a path only the pull request has can end with no finished run at all.
+#     A path only the push has goes red after the merge instead of before it.
+#     What counts:
+#
+#       - Comments, repeats and the order of the filters don't. A `!` filter
+#         does, and so does its place: which filters come before it and which
+#         after decides what it takes out.
+#       - A push with no path filter passes whatever the pull request has,
+#         since every merge starts it.
+#       - A push with a filter fails when the pull request has none, or when
+#         one has `paths` and the other `paths-ignore`.
+#       - A push that names only tags, or branches without main, is no push to
+#         main, so there is no pair.
+#
+#     A difference that has to stay has a row in
+#     scripts/ci/path-pair-exemptions.tsv with its reason. A row for a
+#     difference that is gone fails.
+#
 # Usage: scripts/check-ci-layout.sh
 #            every rule, on this repository
 #        scripts/check-ci-layout.sh --root <dir>
@@ -927,6 +948,86 @@ def check_filter_directory(workflows, tree):
                                f"{advice}")
 
 
+PAIR_EXEMPTIONS = "scripts/ci/path-pair-exemptions.tsv"
+
+
+def pushes_main(wf):
+    """The workflow starts on a push to main, its path filters aside."""
+    on = wf.get("on")
+    if "push" not in triggers(wf):
+        return False
+    config = on["push"] if isinstance(on, dict) else None
+    if not isinstance(config, dict):
+        return True
+    if "branches" not in config:
+        return "branches-ignore" in config or not {"tags", "tags-ignore"} & set(config)
+    branches = config["branches"]
+    reached = False
+    # The last pattern that matches decides, as it does for paths.
+    for glob in branches if isinstance(branches, list) else [branches]:
+        if matching(str(glob), {"main"}):
+            reached = not str(glob).startswith("!")
+    return reached
+
+
+def filter_runs(globs):
+    """The list cut wherever plain filters and `!` filters change places. Two
+    lists with the same runs match the same files; inside a run the order
+    changes nothing."""
+    runs = []
+    for glob in globs:
+        out = glob.startswith("!")
+        if not runs or runs[-1][0] != out:
+            runs.append((out, set()))
+        runs[-1][1].add(glob)
+    return runs
+
+
+def pair_faults(event, pull, push):
+    """(row, what is wrong) for each difference between the two events' path
+    filters, each given as {key: its list}. The row is the path the exemption
+    table names the difference by, `-` for one that isn't about a single path."""
+    if not push:
+        return
+    if set(pull) != set(push):
+        have = " and ".join(f"`{key}`" for key in sorted(pull)) or "no path filter"
+        want = " and ".join(f"`{key}`" for key in sorted(push))
+        yield "-", f"the {event} trigger has {have} and the push trigger has {want}"
+        return
+    for key in sorted(pull):
+        both = set(pull[key]) & set(push[key])
+        for lacks, has, globs in (("push", event, pull[key]), (event, "push", push[key])):
+            for glob in sorted(set(globs) - both):
+                yield glob, f"the {lacks} `{key}` list lacks `{glob}`, which the {has} list has"
+        if (filter_runs([g for g in pull[key] if g in both])
+                != filter_runs([g for g in push[key] if g in both])):
+            yield "-", (f"the {event} and push `{key}` lists have a `!` filter in a different "
+                        "place, so they don't match the same files")
+
+
+def check_filter_pairs(workflows, tree):
+    exempt = set(tree["pair_exemptions"])
+    used = set()
+    for name, _raw, wf in workflows:
+        if not pushes_main(wf):
+            continue
+        filters = {}
+        for trigger, key, globs in path_filters(wf):
+            filters.setdefault(trigger, {})[key] = globs
+        for event in sorted(PR_TRIGGERS & triggers(wf)):
+            for row, fault in pair_faults(event, filters.get(event, {}), filters.get("push", {})):
+                used.add((name, row))
+                if (name, row) not in exempt:
+                    yield (name, "filter-pairs",
+                           f"{fault}; make the two lists match, or, if they have to differ, "
+                           f"add a row for `{row}` with the reason to {PAIR_EXEMPTIONS}")
+    for name, row in tree["pair_exemptions"]:
+        if (name, row) not in used:
+            yield (PAIR_EXEMPTIONS, "filter-pairs",
+                   f"the row of {name} `{row}` exempts nothing: the workflow's pull request "
+                   "and push filters have no such difference; remove the row")
+
+
 # A list's event names and the workflow triggers that start them.
 EVENT_TRIGGERS = {
     "pr": "pull_request",
@@ -1174,6 +1275,7 @@ TREE_CHECKS = [
     check_permissions,
     check_filter_matches,
     check_filter_directory,
+    check_filter_pairs,
 ]
 
 
@@ -1205,9 +1307,9 @@ def tracked_files(root):
     return set(done.stdout.decode("utf-8", "surrogateescape").split("\0")) - {""}
 
 
-def read_filter_exemptions(root):
+def read_exemptions(root, table):
     """The (workflow, filter) of each row of the table, when the tree has one."""
-    path = os.path.join(root, *EXEMPTIONS.split("/"))
+    path = os.path.join(root, *table.split("/"))
     rows = []
     if os.path.isfile(path):
         with open(path, encoding="utf-8") as fh:
@@ -1228,7 +1330,8 @@ def read_tree(root, lists_path):
     tree = {"lists": [], "record": [], "suites": [], "floor_lists": [],
             "skill_paths": [], "skills": set(), "root": root,
             "files": tracked_files(root), "folders": {}, "matched": {},
-            "filter_exemptions": read_filter_exemptions(root)}
+            "filter_exemptions": read_exemptions(root, EXEMPTIONS),
+            "pair_exemptions": read_exemptions(root, PAIR_EXEMPTIONS)}
     # Every directory that holds a tracked file, with all the files under it.
     for path in tree["files"]:
         folder = os.path.dirname(path)

@@ -47,6 +47,7 @@ on:
       - 'koto-templates/skill-session.md'
       - 'scripts/koto-open.sh'
       - 'scripts/assert-koto-floor.sh'
+      - 'scripts/lib/dispatch-link.sh'
       - 'scripts/lib/session-name.sh'
       - 'scripts/lib/session-name_test.sh'
       - 'scripts/check-bash-floor.sh'

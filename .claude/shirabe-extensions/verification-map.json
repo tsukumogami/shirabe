@@ -34,6 +34,7 @@
                "scripts/ci/entry-floor.list",
                "scripts/ci/former-filters.tsv",
                "scripts/ci/filter-exemptions.tsv",
+               "scripts/ci/path-pair-exemptions.tsv",
                "scripts/bash-floor/*.list",
                "scripts/check-ci-layout.sh",
                "scripts/check-ci-layout_test.sh",
