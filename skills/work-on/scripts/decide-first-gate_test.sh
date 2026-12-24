@@ -151,6 +151,7 @@ set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 unset KOTO_RUN_MODE CLAUDE_CODE_SESSION_ATTENDED CLAUDE_CONFIG_DIR CLAUDE_CODE_SESSION_ID
 unset KOTO_DECIDER KOTO_DECIDER_API_KEY KOTO_DECIDER_ENDPOINT
+unset KOTO_DISPATCHER_PREFIX
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$SCRIPT_DIR/../../.." && pwd)
@@ -1013,7 +1014,9 @@ joins() {
 anchor top
 anchor boss --dispatched-by anchor-top
 anchor own --dispatched-by anchor-boss
-anchor heir --dispatched-by anchor-boss
+# heir's record names boss with a workspace prefix, as one opened by a cloud
+# launcher does, so koto writes the dispatcher again when heir continues a run.
+anchor heir --dispatched-by anchor-boss --dispatcher-prefix 0123456789abcdef
 
 # Each call as its own session makes it, with its KOTO_ANCHOR: answering the
 # run's question doesn't make the dispatcher one of the anchors that hold it.
