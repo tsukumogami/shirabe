@@ -823,6 +823,11 @@ check "a scratch path through a linked \$TMPDIR ending in a slash is accepted" \
 mk_session run-linked2 || exit 1
 OUT=$(WR_JOB="" WR_KS=run-linked2 wr --event end --reasoning "$MADE//brief.md" 2>&1); rc=$?
 check "and with a double slash before the file's name" '[ "$rc" -eq 0 ]'
+# Under the quoting rules of bash 4.2 and older, which macOS's 3.2 has.
+mk_session run-linked3 || exit 1
+OUT=$(export BASH_COMPAT=4.2; WR_JOB="" WR_KS=run-linked3 wr --event end --reasoning "$MADE///brief.md" 2>&1); rc=$?
+check "and under bash 4.2's rules, with three slashes in a row" \
+    '[ "$rc" -eq 0 ] && kk context get run-linked3 brief/brief.md | grep -q LINKED-TMPDIR-MARKER-41c7'
 # The other roots, spelled the same way.
 ln -s "$JOB" "$B/joblink"
 mk_session run-joblink || exit 1

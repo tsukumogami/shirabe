@@ -343,14 +343,17 @@ scan_file() {
 # plain_path <path> -- sets PLAIN to the path made absolute, with repeated
 # slashes squeezed. Roots and named paths both go through it, so they match
 # whoever wrote them: a $TMPDIR ending in a slash, macOS's default, puts `//`
-# in every path made from it.
+# in every path made from it. The slash is in a variable because a quoted `\/`
+# keeps its backslash in the new text on bash 4.2 and older, macOS's 3.2 among
+# them.
 PLAIN=""
 plain_path() {
+    local s=/
     PLAIN="$1"
     case "$PLAIN" in /*) ;; *) PLAIN="$PWD/$PLAIN" ;; esac
     while :; do
         case "$PLAIN" in
-            *//*) PLAIN="${PLAIN//\/\//\/}" ;;
+            *//*) PLAIN="${PLAIN//$s$s/$s}" ;;
             *) break ;;
         esac
     done

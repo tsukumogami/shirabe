@@ -1193,8 +1193,8 @@ a root run whose role can't be read at `ci_pass_counting`: it is taken for a chi
 and goes to `done`. `closing_check` runs the check (`scripts/run-close.sh check`)
 and names each thing. Clear what is the run's own and
 tick again; nothing is deleted, committed or pushed for you, and a file that was
-there before the run is named, in the brief too, but doesn't stop it, and nothing
-checks whether this run changed it. No reviewer sees a commit made
+there before the run is named but doesn't stop it, and nothing checks whether this
+run changed it; the brief names the first 20 of those and counts the rest. No reviewer sees a commit made
 here, so commit only a leftover that changes no behaviour; an uncommitted change or a
 stray file of the run's in code, a test, a script or configuration ends the run as
 blocked. A commit pushed to clear the

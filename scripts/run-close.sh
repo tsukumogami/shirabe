@@ -379,7 +379,7 @@ case "$MODE" in
             n=$(LC_ALL=C grep -c . <<<"$OLDER")
             note="$n untracked or changed when this run opened and still so; this run may have changed them too, and nothing compared them"
             printf '%s\n' "$note"
-            # At most 20 names, so a long list can't get the brief refused for its size.
+            # At most 20 names, so a long list takes little of the brief's size limit.
             OLDER="$note$NL$(LC_ALL=C sed -n '1,20p' <<<"$OLDER")"
             [ "$n" -le 20 ] || OLDER="$OLDER${NL}and $((n - 20)) more"
         fi

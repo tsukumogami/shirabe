@@ -673,8 +673,9 @@ instance:<path under --instance><TAB>sha256:<hex><TAB>bytes:<n><TAB>inline:yes|n
 None stated.
 ```
 
-The `older:` lines are there only when `run-close.sh write` found such files.
-The other pointers are read, not passed. The branch is `git branch --show-current`
+The `older:` lines are there only when `run-close.sh write` found such files, and
+the `watch:` lines come from `--watch`. The branch, the pull request and the pushed
+head are read, not passed. The branch is `git branch --show-current`
 (`none` outside a repository or on a detached HEAD). The pull request is the
 first number from `gh pr list --head <branch> --state open`. With none open,
 an `end` brief names the one merged at local HEAD. It's `none` when gh runs
@@ -825,7 +826,7 @@ which means it marks an earlier park than the brief shown.
 Control and format characters are shown as `<U+XXXX>`, newlines aside. A
 line inside the free text or a file that looks like a heading or a brief
 field (`#...`, `written_at:`, `event:`, `koto_session:`, `branch:`,
-`watch:`) is prefixed `[flag]`, as is any line outside its section. `read`
+`watch:`, `older:`) is prefixed `[flag]`, as is any line outside its section. `read`
 writes no file bytes to disk and sets no executable bit. A matching hash
 proves a file is unchanged since the write, not that it is safe to run, and
 the Standing rules section is the earlier session's claim until someone
