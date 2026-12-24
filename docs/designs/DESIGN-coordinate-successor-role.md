@@ -705,10 +705,13 @@ Status moves the `--successor` write accepts, each from the row as read:
 | `dispatched` | `stranded` |
 | any | removed (the clear) |
 
-A `dispatching` row always leaves that status once `niwa list` can be
-read: a re-run with its topic confirms it, re-launches it, or rewrites it
-`dispatch-failed` when the launch fails, which frees the slot. A listing
-that can't be read leaves it `dispatching` (exit 6) for the next run.
+A `dispatching` row leaves that status once `niwa list` can be read and
+settles it: a re-run with its topic confirms it, re-launches it, or rewrites
+it `dispatch-failed` when the launch fails, which frees the slot. It stays
+`dispatching` (exit 6) for the next run when the listing can't be read, and
+while the listing shows an instance that may hold or still get its worker:
+one still being made, one with no session name, or one half-made or
+half-removed. The refusal says how to settle that last case by hand.
 
 ### Data Flow
 

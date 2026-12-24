@@ -343,8 +343,8 @@ directory created atomically, taken over when its owner's pid is gone, since
    since a failed topic is re-dispatched under a new topic by the
    coordinator's choice. `dispatching`: an earlier run stopped partway; look
    for the topic's session in `niwa list --json`. Found: go to step 7 and
-   confirm, reading the session name from the listing. Not found: go to step 6
-   and launch, reusing the request recorded on the row.
+   confirm, reading the session name from the listing. Not found: the row's leg
+   decides (step 7).
 2. **Refuse a topic a live session already uses** (exit 5), since koto session
    names are machine-wide. A topic's session is matched by its whole name,
    never by prefix: niwa's slug of the topic (each `-` becomes `_`), then `-`,
@@ -387,17 +387,21 @@ directory created atomically, taken over when its owner's pid is gone, since
    `half-removed` holds no worker and counts as not found, and the exit-4
    message names it. One listed as `being-made`, or listed after a failed or
    stopped launch with no session recorded, settles nothing: the row stays
-   `dispatching`, exit 6. A re-run that finds only a half-made or half-removed
-   instance reads the listing a second time before it launches again. A re-run
-   that finds no worker reads the row's leg first: bound or resolved means a
-   worker started, so the row becomes `dispatched` with no launch; open and
-   unbound means launch again; a leg that can't be read, or a holding on the
-   message path, exits 6 and says what to check by hand.
+   `dispatching`, exit 6. A re-run
+   that finds no worker reads the row's leg first, as does a launch that failed
+   with none listed: bound or resolved means a
+   worker started, so the row becomes `dispatched` with no launch. For a
+   re-run, open and unbound means launch again, once a second read of the leg
+   just before the launch agrees; a leg that can't be read, or a holding on the
+   message path, exits 6 and says what to check by hand. A re-run never
+   launches beside a half-made or half-removed instance (exit 6): niwa also
+   lists a create whose lock it can't check as the first, and a live worker's
+   instance as the second while a removal backs out.
 
 Exit codes: 0 dispatched or already dispatched, 1 brief refused, 2 usage,
 mismatched topic, no workspace root or unreadable record, 3 topic already
-failed, 4 launch failed, 5 topic in use by a live session or its instance
-still being made, 6 launch outcome unknown, 7 another run holds the topic's
+failed, 4 launch failed, 5 topic in use by a live session, its instance
+still being made, or listed rows that can't be told apart, 6 launch outcome unknown, 7 another run holds the topic's
 lock, 8 the record refused the write (no open record, or a directed
 transition in the run log).
 

@@ -4568,8 +4568,8 @@ when you run it: a launch can take most of that on a busy machine. It is safe
 to run again: a dispatched topic prints
 `already-dispatched`, and while you are still in this state for the topic,
 running it again settles a `dispatching` row it left, from `niwa list` and the
-row's leg. It launches again only when no worker is listed and the leg is open
-with nobody bound to it. At exit 6 nothing more was launched: stderr says what
+row's leg. It launches again only when niwa lists nothing for the topic and the
+leg is open with nobody bound to it. At exit 6 nothing more was launched: stderr says what
 to wait for, or what to check by hand. Once the run has moved on (the record
 refused the write and
 the run restarted, say), dispatch_check refuses the topic as `duplicate-topic`
@@ -4580,13 +4580,14 @@ reports it under "Changed since then".
 
 `sent` leaves this state only when the record shows the holding dispatched
 (the `holding_recorded` gate reads it). Its exit codes: 1 no holding (run the
-script), 4 still dispatching (run the script again to settle it), 3
+script), 4 still dispatching (run the script again; if it exits 6, do what
+stderr says), 3
 dispatch-failed (submit `failed`; the unit is dispatched again under a new
 topic, but after the script's exit 11 never with a wider grant), 2 the record
 couldn't be read. The script's own exit codes are in its
-header; 5 means a live session already uses the topic or niwa is still making
-an instance for it (its message says which; for the second, wait and run the
-script again), 8 the record refused the
+header; 5 means a live session already uses the topic, niwa is still making
+an instance for it (wait and run the script again), or niwa lists something for
+it that can't be told apart (stderr says which), 8 the record refused the
 write. A dispatch-failed row this state no longer acts on, such as one a
 takeover carried into this run, counts against the cap until it goes: retire
 it with `state-holding.sh --topic <topic> --retire`, which removes it only
