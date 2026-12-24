@@ -412,7 +412,8 @@ of its own, with the same reserved `--ground` if an attempt or a pass-up
 recorded one, and with `--to`. When a `/coordinate` start carried the anchor's
 run into a new one that still runs, that is `session:<new run>`, and the raiser
 gives that run's session the new identity, since its listing can leave the
-question out. Otherwise it's `session:<name>` or `anchor:<name>` for what
+question out. Otherwise, or when koto refuses that name with
+`recipient_outside_tree`, it's `session:<name>` or `anchor:<name>` for what
 dispatched the anchor (`koto session origin <anchor>`) when that still runs, or
 `person:owner` when nothing dispatched it or koto reads `unrecorded`. Left off,
 `--to` defaults to the raiser's dispatcher, which can be the stopped anchor

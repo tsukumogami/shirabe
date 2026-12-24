@@ -1137,13 +1137,22 @@ withdrawn:
   context get <newest run> coord/carried-by`, which fails when nothing carried
   it. The run it names counts when `koto context get <that run>
   coord/predecessor` names the first one back, and when that run and an anchor
-  that holds it both read `alive`, as above. If it was carried or taken over in
-  turn, follow it the same way. A carry isn't a takeover here: the raiser still
-  withdraws the question, and raises it again with `--to session:<new run>`.
-  Then it gives the session driving that run the new question's identity to
-  settle or pass up. The new run's `pending` lists what waits on it in its own
-  tree and the carried run's, and a raiser the stopped anchor dispatched is in
-  neither, so it shows neither the old question nor the new one.
+  that holds it, or one its session resumed as, both read `alive`. If it was
+  carried or taken over in turn, follow it the same way. A carry isn't a takeover
+  here: the raiser still withdraws the question, and raises it again with `--to
+  session:<new run>`. Then it gives the session driving that run the new
+  question's identity to settle or pass up. The new run's `pending` lists what
+  waits on it in its own tree and the carried run's, and a raiser the stopped
+  anchor dispatched is in neither, so it shows neither the old question nor the
+  new one. When the raiser can't reach that session, it withdraws the new
+  question too, and raises it with `--to person:owner`.
+
+  When an anchor holds the raiser, koto takes the new run's name only if its
+  dispatchers and the raiser's lead up to the same session. A carry adds no such
+  link, so a coordinator nothing dispatched, started again in a new session,
+  isn't taken. That raise is refused with `recipient_outside_tree` and writes
+  nothing. The raiser then raises the question on the same attempt, with the
+  `--to` it would give had nothing carried the run.
 - When no resumed session is `alive` and no session took the work over, the
   raiser acts. `newest` alone doesn't show a takeover: a run keeps it after it
   finishes or its session closes, and a run the stopped session restarted itself
