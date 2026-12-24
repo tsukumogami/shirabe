@@ -1757,7 +1757,7 @@ DELIVER_PARTS="coordinate 70 handoff-deliver-contract;coordinate 137 handoff-del
 for c in \
     "execute|execute 86 handoff-work-on-contract;execute 91 decide-first-routes;execute 95 decide-first-park-walk;execute 101 claim-check;execute 104 held-adopt;execute 105 held-plan-flow;coordinate 71 handoff-execute-contract;coordinate 136 roadmap-held-pull-request;deliver 34 handoff-execute-contract" \
     "work-on|work-on 86 decide-first-gate;work-on 87 decide-first-routes;work-on 97 record-choice;work-on 101 review-level-local-rules;work-on 110 claim-decline;work-on 111 take-release;work-on 113 held-pr-push;coordinate 73 handoff-work-on-contract;coordinate 109 blocked-rows-backed-by-needs;coordinate 113 take-release;execute 86 handoff-work-on-contract;execute 91 decide-first-routes;execute 95 decide-first-park-walk;execute 101 claim-check;execute 104 held-adopt;execute 105 held-plan-flow;scope 72 decide-first-routes;scope 74 held-take;scope 75 held-publish" \
-    "scope|scope 72 decide-first-routes;scope 74 held-take;scope 75 held-publish;coordinate 72 handoff-scope-contract;deliver 35 handoff-scope-contract" \
+    "scope|scope 72 decide-first-routes;scope 74 held-take;scope 75 held-publish;brief 20 rejection-subject-read-by-scope;coordinate 72 handoff-scope-contract;deliver 35 handoff-scope-contract;prd 27 rejection-subject-read-by-scope" \
     "deliver|deliver 34 handoff-execute-contract;deliver 35 handoff-scope-contract;$DELIVER_PARTS;coordinate 108 unpaired-unit-refused-at-dispatch" \
     "coordinate|$DELIVER_PARTS;coordinate 71 handoff-execute-contract;coordinate 72 handoff-scope-contract;coordinate 73 handoff-work-on-contract;coordinate 116 handoff-coordinate-contract;coordinate 108 unpaired-unit-refused-at-dispatch;coordinate 109 blocked-rows-backed-by-needs;coordinate 113 take-release;coordinate 136 roadmap-held-pull-request" \
     "pending|pending 7 listing-five-sessions;pending 8 no-prompt-path;pending 9 bare-session-anchor;pending 45 run-and-anchor-children;pending 10 provisional-review;pending 11 thin-skill;pending 24 question-lifecycle-engine;pending 27 attending-turns;pending 29 kept-answer-relay;pending 30 need-options-and-answer;pending 35 need-met-recheck" \
@@ -2192,6 +2192,78 @@ if [ "$RC" = 0 ] && [ "$LISTED" = "skills/demo/scripts/heavy_test.sh" ] && [ ! -
     pass "--list lists the slice, running nothing"
 else
     fail "--list, slice 1/2 (rc=$RC) listed [$LISTED]: $OUT"
+fi
+
+# An own-slice row: s5 takes slice 4 of 4 to itself, and slices 1 to 3 split
+# the other five, each exactly once.
+slice_tree
+printf 'own-slice\ts5_test.sh\n' >> "$ROOT/skills/demo/check-skill.tsv"
+run_part suites 4/4
+if [ "$RC" = 0 ] && [ "$(ran_suites)" = "s5" ] && out_has "check-skill: 1 of 6 suites (slice 4/4)"; then
+    pass "own-slice: the last slice runs the own-slice suite alone"
+else
+    fail "own-slice: slice 4/4 (rc=$RC) ran [$(ran_suites)]: $OUT"
+fi
+ALL_SEEN=""
+for i in 1 2 3; do
+    : > "$SLICE_MARKS"
+    run_part suites "$i/4"
+    [ "$RC" = 0 ] || fail "own-slice: slice $i/4 exited $RC: $OUT"
+    ALL_SEEN="$ALL_SEEN $(ran_suites)"
+done
+ALL_SEEN=$(printf '%s\n' $ALL_SEEN | sort | tr '\n' ' ' | sed 's/ $//')
+if [ "$ALL_SEEN" = "heavy s1 s2 s3 s4" ]; then
+    pass "  ... and slices 1 to 3 run every other suite exactly once"
+else
+    fail "  ... slices 1 to 3 ran [$ALL_SEEN], want heavy s1 s2 s3 s4 once each"
+fi
+
+slice_tree
+printf 'own-slice\tgone_test.sh\n' >> "$ROOT/skills/demo/check-skill.tsv"
+run_part suites 1/4
+expect "own-slice: a row naming no suite exits 2" 2 "names [gone_test.sh], which is not one of"
+[ -s "$SLICE_MARKS" ] && fail "  ... but a suite ran"
+
+# The real coordinate skill, sliced as the skill gate slices it (the slice
+# count from check-skill-gate.yml): the takeover load suite raises the host's
+# load to 25 or more, and an engine suite driving a run through land can then
+# run past land-check.sh's 30 seconds. Its slice lists no other coordinate
+# suite, and the slices together list every suite exactly once.
+LOAD_SUITE=skills/coordinate/scripts/coordinate-takeover-load_engine_test.sh
+GATE_N=$(sed -n 's/^ *SUITE_SLICE: \${{ matrix\.slice }}\/\([0-9][0-9]*\)$/\1/p' \
+    "$REPO_ROOT/.github/workflows/check-skill-gate.yml" | head -n 1)
+if [ -z "$GATE_N" ]; then
+    fail "coordinate own slice: no SUITE_SLICE line in check-skill-gate.yml to read the slice count from"
+else
+    GATE_ALL=""
+    LOAD_SLICES=""
+    i=1
+    while [ "$i" -le "$GATE_N" ]; do
+        OUT=$(cd "$REPO_ROOT" && PATH="$STUBS:$PATH" SUITE_SLICE="$i/$GATE_N" SKILL_GATE_PART=suites \
+            "$BASH_BIN" "$CHECK_SH" --list coordinate 2>&1)
+        RC=$?
+        LISTED=$(printf '%s\n' "$OUT" | grep '^skills/' | sort)
+        [ "$RC" = 0 ] || fail "coordinate own slice: slice $i/$GATE_N --list exited $RC"
+        if grep -qxF -- "$LOAD_SUITE" <<<"$LISTED"; then
+            LOAD_SLICES="$LOAD_SLICES $i"
+            if [ "$LISTED" != "$LOAD_SUITE" ]; then
+                fail "coordinate own slice: slice $i/$GATE_N holds the load suite beside: $(printf '%s\n' "$LISTED" | grep -vxF "$LOAD_SUITE" | tr '\n' ' ')"
+            fi
+        fi
+        GATE_ALL="$GATE_ALL $(printf '%s\n' "$LISTED" | tr '\n' ' ')"
+        i=$((i + 1))
+    done
+    if [ "$LOAD_SLICES" = " $GATE_N" ]; then
+        pass "coordinate own slice: the load suite is alone on slice $GATE_N of $GATE_N"
+    else
+        fail "coordinate own slice: the load suite is on slice(s) [$LOAD_SLICES], want $GATE_N alone"
+    fi
+    GATE_ALL=$(printf '%s\n' $GATE_ALL | sort | tr '\n' ' ' | sed 's/ $//')
+    if [ "$GATE_ALL" = "$COORD_ALL" ]; then
+        pass "  ... and the $GATE_N slices list every coordinate suite exactly once"
+    else
+        fail "  ... the $GATE_N slices do not list every coordinate suite exactly once; missing or repeated: $(printf '%s\n' $GATE_ALL $COORD_ALL | sort | uniq -u | tr '\n' ' ')$(printf '%s\n' $GATE_ALL | sort | uniq -d | tr '\n' ' ')"
+    fi
 fi
 
 # -- What a suite starts with, and the runner it starts through -------------------

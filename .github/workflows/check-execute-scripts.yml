@@ -36,6 +36,7 @@ on:
       # The verification deferral's opener checks, which execute-open.sh
       # shares with /work-on's opener.
       - 'scripts/lib/verification-deferral.sh'
+      - 'scripts/lib/session-name.sh'
       # The job reaches bash 3.2 through the runner, so a change to it has to
       # re-run this suite.
       - 'scripts/check-bash-floor.sh'

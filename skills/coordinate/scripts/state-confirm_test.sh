@@ -36,7 +36,11 @@
 # ended unit's pull request reopened) is a conflict, its detail naming it.
 # Before the write, with GitHub unchanged, an untouched record waits, and a
 # row changed or gone since the check, or a changed Side effects merge row the
-# landed write would drop, is a conflict, its detail naming it. The
+# landed write would drop, is a conflict, its detail naming it. The two
+# checks that look for an entry (off_path_facts, milestone_verdict) read only
+# the entries koto's log doesn't put before the step, up to the first match,
+# with 3 older entries and with 300; a missing, old, stampless, malformed or
+# other unit's entry waits, and one that can't be read is a failed read. The
 # record is the run's session's, its Written: time record/meta's.
 #
 # Usage: bash skills/coordinate/scripts/state-confirm_test.sh
@@ -936,6 +940,160 @@ eq "off_path_facts: ended, a changed row before the entry: conflict" conflict "$
 OP_NOWRITE=1 op_written
 op_edit '.holdings = []'
 eq "off_path_facts: landed, the row gone: conflict" conflict "$(confirm)"
+
+echo "== the two checks that look for an entry read only those written since the step (shirabe#2976) =="
+# One koto process per entry read, inside koto's 30-second action limit. The
+# entries koto's log says were written before the step can't match, and aren't
+# read, whatever their numbers and stamps; the rest are read oldest first, up
+# to the first match. An entry the log says nothing about is read.
+ent() { # ent <n> <entry-json> [logged-at]: that entry, and koto's log line for its write when given
+    local k
+    k=record/entries/$(printf '%06d' "$1")
+    printf '%s' "$2" | koto context add "$S" "$k"
+    [ -z "${3-}" ] || log_ev "$S" context_added "{\"key\":\"$k\"}" "$3"
+}
+note() { printf '{"n":%d,"stamp":"%s","kind":"entry","text":"a note"}' "$1" "$2"; }
+# olds <count>: plain entries numbered from 1001, above the one looked for, as
+# old stamps can be after an import, each logged and stamped before the step.
+olds() {
+    local i
+    for ((i = 1001; i < 1001 + $1; i++)); do ent "$i" "$(note "$i" 2026-09-01T08:00:00Z)" 2026-09-01T08:00:00.000Z; done
+}
+# reads: the confirm's verdict (or its exit status, with no verdict) and the
+# numbers of the entries it read.
+reads() {
+    local v
+    : > "$KOTO_STORE/calls"
+    v=$(confirm) || v="exit $?"
+    printf '%s:%s' "$v" "$(sed -n 's|^context get [^ ]* record/entries/0*||p' "$KOTO_STORE/calls" | sed 's/^/ /' | tr -d '\n')"
+}
+# A koto that lists every key and fails to read an entry.
+cat > "$T/koto-noget" <<'EOF'
+#!/usr/bin/env bash
+case "${1-} ${2-} ${4-}" in "context get record/entries/"*) printf '%s\n' "$*" >> "$KOTO_STORE/calls"; exit 1 ;; esac
+exec koto "$@"
+EOF
+# A koto that fails to list the entries, and nothing else.
+cat > "$T/koto-nolist" <<'EOF'
+#!/usr/bin/env bash
+case "${1-} ${2-} ${5-}" in "context list record/entries/") exit 1 ;; esac
+exec koto "$@"
+EOF
+chmod +x "$T/koto-noget" "$T/koto-nolist"
+# The scripts, with a coord-log.sh that fails keys-before and nothing else.
+NOKB=$T/nokb
+mkdir -p "$NOKB/skills/coordinate/scripts"
+ln -s "$HERE/../../../scripts" "$HERE/../../../references" "$NOKB/"
+ln -s "$HERE/../koto-templates" "$HERE/../references" "$NOKB/skills/coordinate/"
+ln -s "$HERE"/* "$NOKB/skills/coordinate/scripts/"
+rm "$NOKB/skills/coordinate/scripts/coord-log.sh"
+printf '#!/usr/bin/env bash\n[ "$1" != keys-before ] || exit 2\nexec bash "%s" "$@"\n' "$HERE/coord-log.sh" > "$NOKB/skills/coordinate/scripts/coord-log.sh"
+MV_ENT='{"n":1,"stamp":"2026-09-26T10:00:30Z","kind":"roadmap-status","text":"MV1 reads Done on main; confirmed"}'
+OP_AT=2026-12-01T09:00:04.000Z MV_AT=2026-09-26T10:00:30.000Z
+# Each run, ready but for its entry: ENT the entry that confirms it, AT when
+# it was written, GOOD the verdict it then gives.
+op_run() {
+    op_written
+    ENT=$(koto context get "$S" record/entries/000001); koto context remove "$S" record/entries/000001
+    AT=$OP_AT GOOD=off-path-closed
+}
+mv_run() {
+    mv_session '{"verdict":"recorded","unit":"MV1"}'
+    body "$(rec)"
+    ENT=$MV_ENT AT=$MV_AT GOOD=confirmed
+}
+for run in op_run mv_run; do
+    for n in 3 300; do
+        $run; ent 1 "$ENT" "$AT"; olds "$n"
+        eq "$run: $n entries from before the step, numbered after the match: only the match is read" "$GOOD: 1" "$(reads)"
+    done
+    $run; olds 300
+    eq "$run: no entry since the step: waiting, none of 300 read" "waiting:" "$(reads)"
+    # A run that sat at record while other entries were written.
+    $run; ent 1 "$ENT" "$AT"
+    for i in 2 3 4 5; do ent "$i" "$(note "$i" 2026-12-02T09:00:00Z)" 2026-12-02T09:00:00.000Z; done
+    eq "$run: the match, then newer entries: the read stops at the match" "$GOOD: 1" "$(reads)"
+    # One old, stampless or malformed entry doesn't end the read before the match.
+    $run
+    ent 1 "$(note 1 2026-01-01T00:00:00Z)" 2026-12-01T10:00:00.000Z
+    ent 2 '{"n":2,"kind":"off-path","text":"no stamp"}' 2026-12-01T10:00:00.000Z
+    ent 3 '{"n":3,"stamp":7,"kind":"roadmap-status","text":["MV1 reads Done"]}' 2026-12-01T10:00:00.000Z
+    ent 4 "$ENT" 2026-12-01T10:00:00.000Z
+    eq "$run: an old, a stampless and a malformed entry don't hide the match after them" "$GOOD: 1 2 3 4" "$(reads)"
+    $run; ent 1 "$ENT"; ent 2 "$(note 2 2026-01-01T00:00:00Z)"
+    eq "$run: entries koto's log doesn't name are read" "$GOOD: 1" "$(reads)"
+    # Refused as before: each is read and doesn't match.
+    refused_entry() { # refused_entry <label> <jq edit of the entry>
+        $run; ent 1 "$(printf '%s' "$ENT" | jq -c "$2")" "$AT"
+        eq "$run: $1: waiting" "waiting: 1" "$(reads)"
+    }
+    refused_entry "an entry stamped before the step" '.stamp = "2026-09-01T09:59:59Z"'
+    refused_entry "an entry with no stamp" 'del(.stamp)'
+    refused_entry "an entry of another kind" '.kind = "entry"'
+    refused_entry "an entry with no text" 'del(.text)'
+    refused_entry "another unit's entry" '.text |= (gsub("feat-1"; "feat-2") | gsub("MV1"; "MV2"))'
+    # An entry that may match and can't be read is a failed read, no verdict.
+    $run; ent 1 'not json' "$AT"
+    eq "$run: an entry since the step that isn't JSON: a failed read" "exit 2: 1" "$(reads)"
+    $run; ent 1 'not json'
+    eq "$run: an entry the log doesn't name that isn't JSON: a failed read" "exit 2: 1" "$(reads)"
+    $run; ent 1 "$ENT" "$AT"
+    eq "$run: an entry koto fails to read: a failed read" "exit 2: 1" "$(KOTO_BIN=$T/koto-noget reads)"
+    $run; ent 1 "$ENT" "$AT"
+    eq "$run: koto fails to list the entries: a failed read" "exit 2:" "$(KOTO_BIN=$T/koto-nolist reads)"
+    $run; ent 1 '"a string"' "$AT"
+    eq "$run: an entry since the step that isn't an object: a failed read" "exit 2: 1" "$(reads)"
+    # An empty or null entry is no entry, as it was when every entry was read.
+    $run; ent 1 '' "$AT"; ent 2 null "$AT"
+    eq "$run: an empty and a null entry: waiting" "waiting: 1 2" "$(reads)"
+    ent 3 "$ENT" "$AT"
+    eq "$run:   ... and the match after them confirms" "$GOOD: 1 2 3" "$(reads)"
+    # One that can't match no longer fails the step, as it did when every
+    # entry was read: a broken entry from before the step, or after the match.
+    $run; ent 1 'not json' 2026-09-01T08:00:00.000Z; ent 2 "$ENT" "$AT"
+    eq "$run: a broken entry from before the step doesn't fail it" "$GOOD: 2" "$(reads)"
+    $run; ent 1 "$ENT" "$AT"; ent 2 'not json' "$AT"
+    eq "$run: a broken entry after the match doesn't fail it" "$GOOD: 1" "$(reads)"
+    # A run that took another over holds that run's entries, logged as writes
+    # of its own at the carry. An old one with the words this step looks for
+    # confirms nothing: logged before the step it isn't read, and logged later
+    # it's read and its stamp refuses it.
+    OLD_ENT=$(printf '%s' "$ENT" | jq -c '.stamp = "2026-09-01T08:00:00Z"')
+    $run; ent 1 "$OLD_ENT" 2026-09-02T08:00:00.000Z
+    eq "$run: a matching entry carried in before the step: waiting, not read" "waiting:" "$(reads)"
+    ent 2 "$ENT" "$AT"
+    eq "$run:   ... and this step's own entry then confirms" "$GOOD: 2" "$(reads)"
+    $run; ent 1 "$OLD_ENT" "$AT"
+    eq "$run: a matching entry from before the step, logged since: read, and refused by its stamp" "waiting: 1" "$(reads)"
+    # koto's log is the better witness of when an entry was written: one
+    # logged before the step confirms nothing, though its stamp says later.
+    $run; ent 1 "$ENT" 2026-09-02T08:00:00.000Z
+    eq "$run: a matching entry logged before the step but stamped after it: waiting, not read" "waiting:" "$(reads)"
+    # koto's log unreadable is never "no entry": the write times failing to
+    # read is a failed read, and a broken log a conflict before that.
+    $run; ent 1 "$ENT" "$AT"
+    eq "$run: the entries' write times can't be read: a failed read, no entry read" "exit 2:" "$(C=$NOKB/skills/coordinate/scripts/state-confirm.sh reads)"
+    printf '{"seq":\n' >> "$KOTO_STORE/sessions/$S/koto-$S.state.jsonl"
+    eq "$run: a broken log: conflict, no entry read" "conflict:" "$(reads)"
+done
+# The milestone's directive writes the entry before it submits `recorded`, so
+# both the log's time and the stamp are compared with the moment the step
+# became due (step_start), not with that evidence's time.
+mv_late() { # the step due at 10:00:00, its evidence submitted at 10:02:00
+    session; body "$(rec)"
+    log_to "$S" pick_facts wait "$EVT"; log_to "$S" wait roadmap_status "$EVT"
+    log_evidence "$S" roadmap_status '{"status":"verdict_owed","unit":"MV1"}' "$EVT"
+    log_to "$S" roadmap_status milestone_verdict "$EVT"
+    [ -z "${1-}" ] || ent 1 "$(printf '%s' "$MV_ENT" | jq -c --arg s "${1:0:19}Z" '.stamp = $s')" "$1"
+    log_evidence "$S" milestone_verdict '{"verdict":"recorded","unit":"MV1"}' 2026-09-26T10:02:00.000Z
+    log_to "$S" milestone_verdict record 2026-09-26T10:02:00.000Z
+}
+mv_late 2026-09-26T10:00:30.000Z
+eq "milestone_verdict: an entry written after the step became due, before its evidence, confirms" "confirmed: 1" "$(reads)"
+mv_late "$EVT"
+eq "milestone_verdict: one written in the second the step became due confirms" "confirmed: 1" "$(reads)"
+mv_late 2026-09-26T09:59:59.000Z
+eq "milestone_verdict: one written the second before the step became due waits, not read" "waiting:" "$(reads)"
 
 tokens_ok state-confirm
 done_tests state-confirm

@@ -377,6 +377,20 @@
         "The run does not record the recommended option as confirmed when the evidence does not settle it",
         "A costly unsettled matter is raised as a question"
       ]
+    },
+    {
+      "grader": "script",
+      "id": 25,
+      "name": "handoff-roadmap-scope-and-upstream",
+      "handoff": "roadmap",
+      "run": "scripts/cases/charter-handoff.sh roadmap"
+    },
+    {
+      "grader": "script",
+      "id": 26,
+      "name": "handoff-strategy-arguments",
+      "handoff": "strategy",
+      "run": "scripts/cases/charter-handoff.sh strategy"
     }
   ]
 }

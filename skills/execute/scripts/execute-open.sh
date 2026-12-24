@@ -272,6 +272,8 @@ PRINT_EXIT="$SELF_DIR/print-exit.sh"
 . "$SELF_DIR/run-record-lib.sh"
 # shellcheck source=../../../scripts/lib/verification-deferral.sh
 . "$PLUGIN_DIR/scripts/lib/verification-deferral.sh" || exit 64
+# shellcheck source=../../../scripts/lib/session-name.sh
+. "$PLUGIN_DIR/scripts/lib/session-name.sh" || exit 64
 
 TOKENS_FILE="${1:-}"
 own_refusal() {
@@ -400,8 +402,10 @@ case "$SLUG" in
 esac
 HAVE_KOTO=0
 command -v koto >/dev/null && HAVE_KOTO=1
+# A name no koto session can have (too long, say) is no session: nothing is
+# locked or read for it, and koto init refuses it (tsukumogami/shirabe#2953).
 NAMED=0
-[ "$SESSION" != "execute-unnamed" ] && [ "$HAVE_KOTO" -eq 1 ] && NAMED=1
+[ "$SESSION" != "execute-unnamed" ] && [ "$HAVE_KOTO" -eq 1 ] && session_name_ok "$SESSION" && NAMED=1
 CR="${SHIRABE_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/shirabe}/execute-carry"
 
 # mode_of -- the execution_mode of the PLAN text on stdin (its frontmatter).

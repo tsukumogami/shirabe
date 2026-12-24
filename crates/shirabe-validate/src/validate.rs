@@ -377,10 +377,9 @@ fn validate_structural(doc: &Doc, spec: &FormatSpec, cfg: &Config) -> Vec<Valida
             errs.extend(check_fc06(doc, spec));
             errs.extend(check_fc07(doc, spec));
             errs.extend(check_fc08(doc, spec));
-            // FC09: construct one client and detect PR context once per
-            // validate_file call. The client's `gh auth status` probe
-            // runs at construction; missing credentials surface as the
-            // Auth skip notice inside check_fc09.
+            // FC09: constructing the client starts no `gh`. The first read
+            // in the process runs `gh auth status`; missing credentials
+            // surface as the Auth skip notice inside check_fc09.
             let fc09_client = GhSubprocessClient::new();
             let fc09_ctx = detect_pr_context();
             errs.extend(check_fc09(doc, spec, &fc09_client, fc09_ctx.as_ref()));

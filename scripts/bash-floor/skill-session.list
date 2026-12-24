@@ -5,3 +5,5 @@ workflow: .github/workflows/check-skill-session.yml
 # lacks, and a developer running this locally with koto gets them
 # on 3.2 as well.
 scripts/skill-session_test.sh
+# The session-name check it sources; bash only, so every case runs on 3.2.
+scripts/lib/session-name_test.sh
