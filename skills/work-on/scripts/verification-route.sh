@@ -56,11 +56,9 @@
 #       refusal (a job concluded anything else, zero or two jobs of the
 #       declared name in a completed run, an unreadable response, the pull
 #       request's head is not the record's, a cross-repository pull request,
-#       an invalid record, or a local sign-off of the check's unit posted at
-#       that commit, which may have let the green job skip it), one stderr
-#       line per refusing job naming check, job and commit. 75 a job is
-#       pending, queued or absent and 120 minutes have not passed since
-#       taken_at. 3 the same past 120 minutes: failure_reason
+#       an invalid record), one stderr line per refusing job naming check, job
+#       and commit. 75 a job is pending, queued or absent and 120 minutes have
+#       not passed since taken_at. 3 the same past 120 minutes: failure_reason
 #       is written to koto context naming the jobs and the commit. 2 the key
 #       can't be read, or a write failed. The wait is measured from taken_at,
 #       so it is not charged to the 7,200 s run budget.
@@ -117,6 +115,10 @@
 # parent's ready call, the plain one when nobody took the route. Without them
 # every mode behaves as it did before they existed. --parent-read with no
 # child record reads nothing from GitHub.
+#
+# --read refuses a green job too (1) when a local sign-off of the check's unit
+# was posted at that commit, which may have let the job skip the unit
+# (vr_signed_off).
 #
 # The key hosted_of_record:
 #   {"head", "taken_at", "reason",
