@@ -52,8 +52,9 @@ walk	coordinate-template-structure_engine_test.sh	koto-templates/*.md
 # launch costliest first; a suite with no row launches after the rest. Every
 # row was measured in one survey on a 32-core host in December 2026, of the
 # suites as they stood at 9d9f7d931, each through `run-tests.sh --suite`,
-# several at a time, so the rows are on one scale. The hand-over suites and
-# state-entry_test.sh were timed again after they changed.
+# several at a time, so the rows are on one scale. The hand-over suites,
+# state-entry_test.sh and state-carry_test.sh were timed again after they
+# changed.
 # coordinate-takeover-load_engine_test.sh stands at the cost of its skip,
 # which is all it does where CI is unset. With CI set it runs in full, for
 # minutes, and its own-slice row below, not its cost, decides which gate slice
@@ -75,7 +76,6 @@ cost	handover_engine_test.sh	123
 cost	successor-handover-scopes_engine_test.sh	123
 cost	successor-handover-discipline_engine_test.sh	122
 cost	roadmap-status_test.sh	104
-cost	state-carry_test.sh	104
 cost	successor-handover_engine_test.sh	104
 cost	unit-cost_test.sh	104
 cost	coordinate_3_engine_test.sh	100
@@ -85,6 +85,7 @@ cost	take-release_engine_test.sh	93
 cost	coordinate-open_engine_test.sh	86
 cost	coordinate_4_engine_test.sh	85
 cost	state-holding_test.sh	83
+cost	state-carry_test.sh	78
 cost	successor-handover-end_engine_test.sh	78
 cost	coordinate_2_engine_test.sh	69
 cost	decisions-replay_engine_test.sh	69

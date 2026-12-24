@@ -1819,3 +1819,26 @@ fn moot_with_chosen_or_without_an_identity_is_a_usage_error() {
     .code(2);
     assert!(s.writes().is_empty(), "{:?}", s.writes());
 }
+
+#[test]
+fn a_question_that_says_what_it_asks_for_is_settled_as_any_other() {
+    let chosen = ["--chosen", "SQLite", "--reason", "one file, no server"];
+    let moot = ["--moot", "--owner-note", RULING, "--reason", "ruled moot"];
+    // The session it waits on, the raiser, and a moot close.
+    for (session, rest) in [
+        ("manager", &chosen[..]),
+        ("w2", &chosen[..]),
+        ("manager", &moot[..]),
+    ] {
+        same_with_declared_keys(|stored| {
+            let s = setup("session:manager");
+            s.attach_content(Q, stored);
+            let mut rest = rest.to_vec();
+            if session == "w2" {
+                rest.extend(["--basis", "w1:000000000001"]);
+            }
+            let out = settle(&s, session, &rest).output().unwrap();
+            (out, s.writes())
+        });
+    }
+}

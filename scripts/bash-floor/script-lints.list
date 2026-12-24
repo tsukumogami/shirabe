@@ -1,0 +1,22 @@
+workflow: .github/workflows/check-script-lints.yml
+scripts/check-tick-launches_test.sh
+scripts/check-pipe-readers_test.sh
+scripts/check-template-waits_test.sh
+scripts/mktemp-failure_test.sh
+scripts/check-status-words_test.sh
+scripts/check-directive-invocations_test.sh
+scripts/check-event-sender-names_test.sh
+scripts/check-decider-declarations_test.sh
+scripts/check-bash32-quotes_test.sh
+scripts/ablation/check-public-content_test.sh
+scripts/check-mktemp-guards_test.sh
+scripts/validate-template-mermaid_test.sh
+scripts/template-waits_engine_test.sh
+scripts/check-init-site-vars_test.sh
+scripts/check-no-fixture-design-leak_test.sh
+scripts/check-inline-evidence_test.sh
+scripts/ablation/check-normal-runs-unchanged_test.sh
+scripts/check-template-interpolation_test.sh
+scripts/lib/koto-gates_test.sh
+scripts/ci-gate-expression_test.sh
+scripts/check-evals-exist_test.sh

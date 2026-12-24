@@ -10,7 +10,7 @@
 # The routes:
 #
 #   - a floor list, scripts/bash-floor/<suite>.list, that a macOS job runs.
-#     scripts/check-macos-floor-setup.sh --suites reads which lists those are
+#     scripts/check-macos-floor-setup.sh --all-suites reads which lists those are
 #     from the workflows, so a new list with a macOS job needs no edit here. A
 #     list that names a suite but that no macOS job runs (its workflow has only
 #     a Linux job) is no route, and the failure says so;
@@ -83,8 +83,8 @@ for tool in git python3; do
     command -v "$tool" >/dev/null 2>&1 || { echo "check-macos-suites: $tool is required" >&2; exit 2; }
 done
 
-if ! LIVE=$(bash "$ROOT/scripts/check-macos-floor-setup.sh" --suites); then
-    echo "check-macos-suites: check-macos-floor-setup.sh --suites failed, so the lists macOS runs are unknown" >&2
+if ! LIVE=$(bash "$ROOT/scripts/check-macos-floor-setup.sh" --all-suites); then
+    echo "check-macos-suites: check-macos-floor-setup.sh --all-suites failed, so the lists macOS runs are unknown" >&2
     exit 2
 fi
 
