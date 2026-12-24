@@ -778,7 +778,8 @@ author-supplied path enters the run, and it carries the same
 discipline. The recorded value is canonicalized to an absolute
 path, rejected if it resolves outside the working tree, and quoted
 and passed after `--` in any command the ladder emits (`git
-ls-files -- <path>`) and in the `/strategy` invocation it feeds. A
+ls-files -- <path>`). In the `/strategy` invocation it feeds, it
+comes straight after `--upstream`, as one argument, with no `--`. A
 session key is data that an edit can change between sessions, so
 the value read back is treated as untrusted input exactly as the
 flag's original value was.

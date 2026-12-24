@@ -2764,8 +2764,11 @@ Invoke `/brief` inline via the Skill tool with the topic slug — and, when the
 state file carries `consumed_upstream:`, with `--upstream <that path>` as well.
 Phase 0 validated that value and recorded it precisely so this invocation can
 pass it; dropping it here discards the roadmap the chain was told to consume.
-Quote it and pass it after `--`: validation is not the guarantee, the argument
-boundary is.
+
+The whole invocation is `/brief {{TOPIC}}`, or
+`/brief {{TOPIC}} --upstream <that path>` when there is a roadmap. The path
+comes straight after `--upstream`, as one argument, and the invocation has no
+`--`: `/brief` rejects the flag when the next token starts with `--`.
 
 The `brief_complete` gate runs after the child returns and before the artifact
 is committed, so its result is independent of git state and a failed gate never
@@ -3007,8 +3010,21 @@ Invoke `/plan` inline via the Skill tool, passing the nearest produced upstream
 artifact's path — and, when the state file carries `consumed_upstream:`, also
 `--upstream <that path>`. `/plan` is the child that records the roadmap itself,
 because a ROADMAP is deleted when its features land and the PLAN the cascade
-deletes first is the only document whose link cannot outlive its target. Quote
-it and pass it after `--`. Keep the artifact path for the fold state.
+deletes first is the only document whose link cannot outlive its target. Keep
+the artifact path for the fold state.
+
+The whole invocation depends on this run's intent, described below:
+
+- intent `none`: `/plan <artifact path>`, or
+  `/plan <artifact path> --upstream <that path>` when there is a roadmap;
+- intent `continue` or `stop`:
+  `/plan --upstream <that path> --intent=<intent> <coordination flag> <mode flag> -- <artifact path>`,
+  without `--upstream <that path>` when there is no roadmap, and without the
+  coordination flag when there is none to forward.
+
+The roadmap's path comes straight after `--upstream`, as one argument: `/plan`
+takes the next token as the path, so a `--` there leaves the flag without one.
+In the form that has a `--`, only the artifact path follows it.
 
 **Forward the run's intent and the caller's coordination flag.** This run's
 effective intent is `{{RUN_INTENT}}` and the caller's coordination flag is
