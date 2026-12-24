@@ -3470,6 +3470,260 @@ expect_rc "sig no runner" 0
 expect_record "sig no runner" s-sig-none sig '.outcome == "passed" and (.local_ci.fallback | type) == "string"'
 [ -s "$WORKDIR/sig.rec" ] && pass "sig no runner: a missing runner still falls back for a sign-off-only command" \
     || fail "sig no runner: the sign-off-only command did not run"
+
+# --- a check skipped now that an earlier attempt failed ---------------------------------
+#
+# A sign-off-only command that failed or timed out, then is skipped in a later
+# attempt at the same head and merge-base, has not passed: the newest attempt
+# that ran it decides, past any that skipped it too. A history that can't be
+# read, or whose ledger and files disagree, holds at 2.
+
+# not_a_pass <label>: the last verdict is anything but 0.
+not_a_pass() {
+    if [ "$RC" -ne 0 ]; then pass "$1: not a pass"
+    else fail "$1: the verdict is 0 (stderr: $(cat "$WORKDIR/verdict.err"); out: $OUT)"; fi
+}
+
+# err_has <label> <fragment>, err_lacks <label> <fragment>: the last verdict's
+# stderr holds it, or doesn't.
+err_has() {
+    grep -qF -- "$2" "$WORKDIR/verdict.err" && pass "$1: stderr says [$2]" \
+        || fail "$1: no [$2] on stderr: $(cat "$WORKDIR/verdict.err")"
+}
+err_lacks() {
+    grep -qF -- "$2" "$WORKDIR/verdict.err" \
+        && fail "$1: [$2] is on stderr: $(cat "$WORKDIR/verdict.err")" || pass "$1: stderr does not say [$2]"
+}
+
+# finding_says <label> <rule_id> <fragment>...: one finding of that rule whose
+# message holds every fragment.
+finding_says() {
+    local label="$1" rule="$2" msg f missing=""
+    shift 2
+    msg=$(printf '%s\n' "$OUT" | sed -n 's/^::koto-finding:://p' | jq -r --arg r "$rule" 'select(.rule_id == $r) | .message')
+    for f in "$@"; do
+        case "$msg" in *"$f"*) ;; *) missing="$missing [$f]" ;; esac
+    done
+    [ -n "$msg" ] && [ -z "$missing" ] && pass "$label: the $rule finding says $*" \
+        || fail "$label: no $rule finding saying$missing: [$OUT]"
+}
+
+SIG_FAILS='[{"id":"sig","outcome":"failed","reason":"exit 3"},{"id":"cov","outcome":"passed","reason":null}]'
+SIG_OFF='[{"id":"sig","outcome":"not-run","reason":"jq: pinned 1.7, found 1.6"},{"id":"cov","outcome":"passed","reason":null}]'
+
+# lci_again <session> <exit> <units json>: lci_case without the new commit, so
+# the attempt is at the same head.
+lci_again() {
+    rm -f "$WORKDIR/cov.rec" "$WORKDIR/other.rec" "$WORKDIR/sig.rec"
+    export LCI_STUB_EXIT="$2" LCI_STUB_UNITS="$3"
+    SHIRABE_LOCAL_CI_RUNNER=$LCI_STUB start "$1"
+    settle "$1"
+}
+
+# write_history <session> <outcome>...: earlier attempts, oldest first, in the
+# form --archive leaves them: a ledger line each and attempts/<n>/result.json,
+# with sig's record given that outcome (`gone` drops it) and the rest of the
+# current result kept. It replaces any earlier history of the session.
+write_history() {
+    local s="$1" hd res n=0 o
+    shift
+    hd=$(head_dir "$s")
+    res=$(result_of "$s")
+    rm -f "$hd"/attempts/*/result.json
+    mkdir -p "$KOTO_STUB_STORE/$s"
+    : > "$WORKDIR/history.ledger"
+    for o in "$@"; do
+        n=$((n + 1))
+        mkdir -p "$hd/attempts/$n"
+        jq --arg o "$o" '
+            {"passed": [0, false], "failed": [3, false], "timed-out-limit": [143, true],
+             "timed-out-inside": [1, false], "skipped-no-signoff": [null, false], "odd": [0, false]} as $was
+            | .commands |= [.[] | if .id != "sig" then .
+                elif $o == "gone" then empty
+                elif $o == "no-outcome" then del(.outcome) | .exit_status = 3 | .timed_out = false
+                else .outcome = $o | .exit_status = $was[$o][0] | .timed_out = $was[$o][1] end]' \
+            "$res" > "$hd/attempts/$n/result.json" || fail "$s: could not write attempt $n"
+        jq -c --argjson n "$n" '{attempt: $n, folder: $n, head, merge_base, exit: 1, status, reason: "again",
+            archived_at: "2026-01-01T00:00:00Z",
+            commands: [.commands[] | {id, exit_status, timed_out, duration_secs, log: null}]}' \
+            "$hd/attempts/$n/result.json" >> "$WORKDIR/history.ledger"
+    done
+    cp "$WORKDIR/history.ledger" "$KOTO_STUB_STORE/$s/verification_attempts"
+    [ ! -f "$hd/run.json" ] || { jq --argjson n "$((n + 1))" '.attempt = $n' "$hd/run.json" > "$WORKDIR/run.new" \
+        && cp "$WORKDIR/run.new" "$hd/run.json"; }
+}
+
+echo "--- a failed check, skipped when the suite runs again"
+lci_case s-skh 1 "$SIG_FAILS"
+expect_rc "the unit fails" 1
+"$START" --archive --session s-skh --reason "the pin was off" >"$WORKDIR/archive.out" 2>"$WORKDIR/archive.err" \
+    || fail "the failed attempt did not archive: $(cat "$WORKDIR/archive.err")"
+lci_again s-skh 13 "$SIG_OFF"
+sig_skipped "failed, then skipped" s-skh "pinned 1.7"
+not_a_pass "failed, then skipped"
+expect_rc "failed, then skipped, no hosted job declared" 1
+finding_says "failed, then skipped" verification/command-failed "command sig" "attempt 1"
+
+echo "--- which earlier attempt decides"
+# history_case <label> <exit> <outcome>...: the verdict on s-skh's skipped
+# result after that history.
+history_case() {
+    local label="$1" want="$2"
+    shift 2
+    write_history s-skh "$@"
+    verdict s-skh
+    expect_rc "$label" "$want"
+}
+history_case "no earlier attempt" 0
+expect_no_finding "no earlier attempt"
+history_case "skipped in every attempt" 0 skipped-no-signoff skipped-no-signoff
+expect_no_finding "skipped in every attempt"
+history_case "failed, skipped, then skipped" 1 failed skipped-no-signoff
+finding_says "failed, skipped, then skipped" verification/command-failed "command sig" "attempt 1"
+history_case "passed, failed, then skipped" 1 passed failed
+finding_says "passed, failed, then skipped" verification/command-failed "command sig" "attempt 2"
+history_case "failed, passed, then skipped" 0 failed passed
+expect_no_finding "failed, passed, then skipped"
+history_case "timed out at its limit, then skipped" 4 timed-out-limit
+finding_says "timed out at its limit, then skipped" verification/timed-out "command sig" "attempt 1"
+err_has "timed out at its limit, then skipped" "the hosted-of-record route is closed"
+history_case "timed out inside, then skipped" 4 timed-out-inside
+finding_says "timed out inside, then skipped" verification/timed-out "command sig" "attempt 1"
+history_case "failed in a result without outcomes, then skipped" 1 no-outcome
+
+echo "--- another head or merge-base is no history"
+# at_other <label> <field>: the failed attempt is for another <field>.
+at_other() {
+    local hd
+    write_history s-skh failed
+    hd=$(head_dir s-skh)
+    jq --arg f "$2" '.[$f] = "0000000000000000000000000000000000000000"' "$hd/attempts/1/result.json" > "$WORKDIR/other.json"
+    cp "$WORKDIR/other.json" "$hd/attempts/1/result.json"
+    jq -c --arg f "$2" '.[$f] = "0000000000000000000000000000000000000000"' "$WORKDIR/history.ledger" \
+        > "$KOTO_STUB_STORE/s-skh/verification_attempts"
+    verdict s-skh
+    expect_rc "$1" 0
+    expect_no_finding "$1"
+}
+at_other "a failure at another merge-base" merge_base
+at_other "a failure at another head" head
+
+echo "--- a history that can't be read is never clean"
+SKH_LEDGER="$KOTO_STUB_STORE/s-skh/verification_attempts"
+SKH_DIR=$(head_dir s-skh)
+# unreadable_case <label>: the verdict holds at 2 with nothing recorded.
+unreadable_case() {
+    rm -f "$KOTO_STUB_STORE/s-skh/verification_results.json"
+    verdict s-skh
+    expect_rc "$1" 2
+    [ ! -e "$KOTO_STUB_STORE/s-skh/verification_results.json" ] && pass "$1: nothing was recorded" \
+        || fail "$1: the result was recorded"
+    err_has "$1" "sig"
+}
+write_history s-skh passed; rm -f "$SKH_DIR/attempts/1/result.json"
+unreadable_case "an archived result is missing"
+write_history s-skh passed; echo '{"head": ' > "$SKH_DIR/attempts/1/result.json"
+unreadable_case "an archived result does not parse"
+write_history s-skh passed; echo '{"head": ' > "$SKH_LEDGER"
+unreadable_case "the ledger does not parse"
+write_history s-skh passed; rm -f "$SKH_LEDGER"
+unreadable_case "archived results with no ledger"
+write_history s-skh passed passed; sed 1d "$WORKDIR/history.ledger" > "$SKH_LEDGER"
+unreadable_case "the ledger lost a line"
+write_history s-skh passed; jq -c '.commands |= map(select(.id != "sig"))' "$WORKDIR/history.ledger" > "$SKH_LEDGER"
+unreadable_case "the ledger does not name the command and the file does"
+write_history s-skh passed; jq -c '.commands |= map(if .id == "sig" then .exit_status = 3 else . end)' "$WORKDIR/history.ledger" > "$SKH_LEDGER"
+unreadable_case "the ledger says it failed and the file says it passed"
+write_history s-skh gone
+unreadable_case "the earlier attempt has no record of the command"
+write_history s-skh odd
+unreadable_case "the earlier attempt has an outcome the script doesn't know"
+write_history s-skh passed
+export KOTO_STUB_FAIL_KEY=verification_attempts
+unreadable_case "the ledger can't be read from koto"
+unset KOTO_STUB_FAIL_KEY
+
+echo "--- the other verdicts are as they were"
+# edited <jq filter>: s-skh's current result edited in place, from the copy
+# saved here.
+cp "$(result_of s-skh)" "$WORKDIR/skh.json"
+edited() { jq "$1" "$WORKDIR/skh.json" > "$(result_of s-skh)"; }
+COV_FAILED='.commands |= map(if .id == "cov" then .outcome = "failed" | .exit_status = 3 else . end)'
+write_history s-skh failed
+edited "$COV_FAILED"
+verdict s-skh
+expect_rc "another check fails beside the held one" 1
+finding_says "another check fails beside the held one" verification/command-failed "command cov" "command sig"
+echo '{"head": ' > "$SKH_LEDGER"
+verdict s-skh
+expect_rc "a failed check, the history unreadable" 1
+err_has "a failed check, the history unreadable" "sig"
+edited '.commands |= map(if .id == "cov" then .not_started = true else . end)'
+verdict s-skh
+expect_rc "a command that did not start, the history unreadable" 4
+edited '.commands |= map(if .id == "cov" then .outcome = "timed-out-limit" | .timed_out = true | .exit_status = 143 else . end)'
+verdict s-skh
+expect_rc "a timeout with the route closed, the history unreadable" 4
+edited '.commands |= map(if .id == "sig" then .outcome = "passed" | .exit_status = 0 else . end)'
+verdict s-skh
+expect_rc "nothing skipped, so the unreadable history is not read" 0
+expect_no_finding "nothing skipped, so the unreadable history is not read"
+cp "$WORKDIR/skh.json" "$(result_of s-skh)"
+
+echo "--- an outcome the script doesn't know is never a pass"
+rm -f "$SKH_LEDGER" "$SKH_DIR"/attempts/*/result.json
+for odd in '"odd"' null 5 '["passed"]'; do
+    edited ".commands |= map(if .id == \"cov\" then .outcome = $odd else . end)"
+    rm -f "$KOTO_STUB_STORE/s-skh/verification_results.json"
+    verdict s-skh
+    not_a_pass "an outcome of $odd"
+    expect_rc "an outcome of $odd" 2
+    err_has "an outcome of $odd" "command cov"
+    [ ! -e "$KOTO_STUB_STORE/s-skh/verification_results.json" ] && pass "an outcome of $odd: nothing was recorded" \
+        || fail "an outcome of $odd: the result was recorded"
+done
+edited "$COV_FAILED"' | .commands |= map(if .id == "other" then .outcome = "odd" else . end)'
+verdict s-skh
+expect_rc "an unknown outcome beside a failed check" 1
+cp "$WORKDIR/skh.json" "$(result_of s-skh)"
+
+echo "--- the way out: the held check's row declares a hosted job"
+mkrepo lcisighosted "$(jq -c --argjson h "$HOSTED" '.commands.sig.hosted = $h' <<<"$SIG_MAP")"
+root_sessions s-skw
+lci_case s-skw 13 "$SIG_OFF"
+expect_rc "hosted: skipped with no earlier attempt" 0
+SKW_ROUTE="verification_status: hosted_of_record"
+for was in failed timed-out-limit timed-out-inside; do
+    write_history s-skw "$was"
+    verdict s-skw
+    expect_rc "hosted: $was, then skipped" 5
+    err_has "hosted: $was, then skipped" "$SKW_ROUTE"
+    err_has "hosted: $was, then skipped" "blocked with the reason in detail"
+    err_lacks "hosted: $was, then skipped" "verification_status: rerun"
+    err_lacks "hosted: $was, then skipped" "a check timed out, none failed"
+done
+cp "$(result_of s-skw)" "$WORKDIR/skw.json"
+write_history s-skw failed
+jq "$COV_FAILED" "$WORKDIR/skw.json" > "$(result_of s-skw)"
+verdict s-skw
+expect_rc "hosted: a failure in this attempt closes the route" 1
+err_lacks "hosted: a failure in this attempt closes the route" "$SKW_ROUTE"
+# The check itself failing now is a failure of this attempt, not a held skip.
+jq '.commands |= map(if .id == "sig" then .outcome = "failed" | .exit_status = 3 else . end)' "$WORKDIR/skw.json" > "$(result_of s-skw)"
+verdict s-skw
+expect_rc "hosted: the same check failing again" 1
+err_lacks "hosted: the same check failing again" "$SKW_ROUTE"
+# A plain timeout of a sign-off-only row takes the route its hosted job opens.
+jq '.commands |= map(if .id == "sig" then .outcome = "timed-out-limit" | .timed_out = true | .exit_status = 143 else . end)' "$WORKDIR/skw.json" > "$(result_of s-skw)"
+rm -f "$KOTO_STUB_STORE/s-skw/verification_attempts" "$(head_dir s-skw)"/attempts/*/result.json
+verdict s-skw
+expect_rc "hosted: a sign-off-only check times out" 5
+# An unknown outcome can't ride the open route to a pass.
+jq '.commands |= map(if .id == "other" then .outcome = "odd" else . end)' "$(result_of s-skw)" > "$WORKDIR/skw-odd.json"
+cp "$WORKDIR/skw-odd.json" "$(result_of s-skw)"
+verdict s-skw
+expect_rc "hosted: an unknown outcome beside a timeout with the route open" 2
+rm -f "$KOTO_STUB_STORE/sessions.json"
 unset LCI_STUB_CALLS LCI_STUB_EXIT LCI_STUB_UNITS
 
 # --- a real koto ---------------------------------------------------------------------------
