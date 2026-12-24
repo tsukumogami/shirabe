@@ -1569,6 +1569,25 @@ KOTO_STUB_FAIL=remove "$START" --start --session s-stalekey >"$WORKDIR/start.out
 RC=$?
 [ "$RC" -eq 2 ] && pass "stale key: koto failing to remove the key is exit 2" \
     || fail "stale key: koto failing on remove: --start exited $RC: $(cat "$WORKDIR/start.out")"
+# A key at this head was written for the result that stood here. Once a new
+# run replaces that result, no --settled could accept the key again.
+rm -f "$SK"
+seed_key "$(git rev-parse HEAD)"
+mv "$(result_of s-stalekey)" "$WORKDIR/stalekey.json"
+for how in exists remove; do
+    KOTO_STUB_FAIL=$how "$START" --start --session s-stalekey >"$WORKDIR/start.out" 2>&1
+    RC=$?
+    [ "$RC" -eq 2 ] && [ -e "$SK" ] && [ ! -e "$(result_of s-stalekey)" ] && [ ! -L "$(dirname "$(result_of s-stalekey)")/lock" ] \
+        && pass "spent key: koto failing on $how is exit 2, and nothing is started" \
+        || fail "spent key: koto failing on $how: --start exited $RC: $(cat "$WORKDIR/start.out")"
+done
+start s-stalekey
+[ ! -e "$SK" ] && pass "spent key: --start removes the key at this head when it replaces the result" \
+    || fail "spent key: the key outlived the result it was recorded for"
+grep -qF "mark it ready" "$WORKDIR/start.out" && pass "spent key: it says what to do with a draft pull request" \
+    || fail "spent key: --start said [$(cat "$WORKDIR/start.out")]"
+settle s-stalekey
+expect_rc "spent key: the new run" 0
 
 # --- selection --------------------------------------------------------------------------
 
@@ -4151,6 +4170,131 @@ expect_rc "a held skip and nothing timed out" 1
 err_has "a held skip and nothing timed out" "nothing failed or timed out in this attempt, so a re-run request is refused"
 err_lacks "a held skip and nothing timed out" "verification_rerun"
 mixed_case "only the held row declares one" 4 '.commands.sig.hosted = $h'
+rm -f "$KOTO_STUB_STORE/sessions.json"
+unset LCI_STUB_CALLS LCI_STUB_EXIT LCI_STUB_UNITS
+
+# --- a partial result dropped, and a later skip ---------------------------------------------
+#
+# Under a hosted plan --start runs only the commands placed here, sig among
+# them. When the plan changes (a twin gone, or no hosted checks) that partial
+# result is removed, not archived, so the ledger has no line for it. The note
+# in its attempt folder is what a later skip of sig is held by.
+
+echo "--- a partial result dropped, and a later skip"
+mkrepo lcipartial "$(jq -c --argjson h "$HOSTED" '.commands.sig.hosted = $h' <<<"$SIG_MAP")"
+PARTIAL_IDS='[.commands[].id] | sort | join(" ")'
+SIG_FAILED='[{"id":"sig","outcome":"failed","reason":"exit 3"}]'
+SIG_PASSED='[{"id":"sig","outcome":"passed","reason":null}]'
+
+# partial <session> <exit> <units json>: a new head whose recorded plan leaves
+# cov and other to hosted jobs, started and settled: the result holds sig alone.
+partial() {
+    local ids
+    change top.txt
+    mkdir -p "$KOTO_STUB_STORE/$1"
+    jq -cn --arg h "$(git rev-parse HEAD)" --arg mb "$(git merge-base main HEAD)" \
+        '{resolution: "hosted-ci", head: $h, merge_base: $mb,
+          placements: [{check: "sig", place: "local_only"}, {check: "cov", place: "hosted"}, {check: "other", place: "hosted"}]}' \
+        > "$KOTO_STUB_STORE/$1/verification_plan"
+    export LCI_STUB_CALLS="$WORKDIR/lci-$1.calls"
+    : > "$LCI_STUB_CALLS"
+    lci_again "$1" "$2" "$3"
+    ids=$(jq -r "$PARTIAL_IDS" "$(result_of "$1")" 2>/dev/null)
+    [ "$ids" = sig ] && pass "$1: the hosted plan ran sig alone" || fail "$1: the hosted plan ran [$ids]"
+}
+# whole_skips <session> <key>: the plan changes, as <key> records it, and the
+# next start runs everything here and skips sig.
+whole_skips() {
+    local ids
+    echo "changed" > "$KOTO_STUB_STORE/$1/$2"
+    lci_again "$1" 13 "$SIG_OFF"
+    ids=$(jq -r "$PARTIAL_IDS" "$(result_of "$1")" 2>/dev/null)
+    [ "$ids" = "cov other sig" ] && [ ! -e "$(head_dir "$1")/attempts/1/result.json" ] \
+        && pass "$1: everything ran here, and the partial result was not archived" \
+        || fail "$1: the result holds [$ids]; attempts/1 has $(ls "$(head_dir "$1")/attempts/1")"
+    expect_record "$1: everything here" "$1" sig '.outcome == "skipped-no-signoff"'
+}
+partial_held() {
+    not_a_pass "$1"
+    expect_rc "$1" 2
+    err_has "$1" "attempts/1"
+    err_has "$1" "sig"
+}
+
+partial s-part-fail 1 "$SIG_FAILED"
+expect_rc "a partial result with a failure" 1
+whole_skips s-part-fail verification_twin_gone
+partial_held "failed in a partial result, a twin gone, then skipped"
+
+# No hosted checks: --plan resolves local and records it, which is what --start
+# reads.
+partial s-part-zero 1 "$SIG_FAILED"
+jq '.resolution = "local" | del(.placements)' "$KOTO_STUB_STORE/s-part-zero/verification_plan" > "$WORKDIR/part-plan.json" \
+    && cp "$WORKDIR/part-plan.json" "$KOTO_STUB_STORE/s-part-zero/verification_plan"
+whole_skips s-part-zero zero_checks
+partial_held "failed in a partial result, no hosted checks, then skipped"
+
+# The runner is stopped at the suite's bound while it runs sig, so it leaves no
+# record of its own.
+LCI_STUB_HOLD="$WORKDIR/part-cut.hold" LCI_STUB_SAYS="local-ci: running sig" SHIRABE_VERIFICATION_BUDGET_SECS=4 \
+    partial s-part-cut 0 ''
+expect_record "a partial result with a check cut off" s-part-cut sig '.outcome == "timed-out-limit"'
+expect_rc "a partial result with a check cut off" 5
+whole_skips s-part-cut verification_twin_gone
+partial_held "cut off in a partial result, a twin gone, then skipped"
+
+# The runner answered nothing, so sig ran in the working tree: the note has no
+# record of how that ended, whatever it was.
+partial s-part-tree 2 ''
+expect_record "a partial result from the working tree" s-part-tree sig '.outcome == "passed" and (.local_ci.fallback | type) == "string"'
+whole_skips s-part-tree verification_twin_gone
+partial_held "run in the working tree for a partial result, then skipped"
+
+partial s-part-off 13 "$SIG_ONLY_OFF"
+expect_rc "a partial result with a skip" 0
+whole_skips s-part-off verification_twin_gone
+expect_rc "skipped in a partial result and skipped again" 0
+partial s-part-ok 0 "$SIG_PASSED"
+whole_skips s-part-ok verification_twin_gone
+expect_rc "passed in a partial result, then skipped" 0
+
+echo "--- a failure archived before a partial result skips the check"
+partial s-part-arch 13 "$SIG_ONLY_OFF"
+write_history s-part-arch failed
+verdict s-part-arch
+expect_rc "failed and archived, then skipped in a partial result" 5
+finding_says "failed and archived, then skipped in a partial result" verification/command-failed "command sig" "attempt 1"
+
+echo "--- the partial result dropped at the launch cap"
+partial s-part-cap 1 "$SIG_FAILED"
+printf 'launch\nlaunch\nlaunch\n' > "$(head_dir s-part-cap)/launches"
+"$START" --launch --session s-part-cap 2>/dev/null
+[ ! -e "$(result_of s-part-cap)" ] && pass "launch cap: the partial result is gone" \
+    || fail "launch cap: the partial result is still there"
+verdict s-part-cap
+not_a_pass "launch cap: the failure's result gone, nothing started"
+expect_rc "launch cap: the failure's result gone, nothing started" 7
+rm -f "$(head_dir s-part-cap)/launches"
+whole_skips s-part-cap verification_twin_gone
+partial_held "launch cap: failed, its result dropped, then skipped"
+
+echo "--- a hosted-of-record route taken on a partial result"
+# The record is for the partial result. When a twin of another row goes and
+# everything runs here, the record goes with the result it was taken for, or
+# the pass would wait at ci_monitor on a record that can never settle.
+partial s-part-route 13 "$SIG_ONLY_OFF"
+write_history s-part-route failed
+root_sessions s-part-route
+"$SCRIPT_DIR/verification-route.sh" --record --session s-part-route --reason "this host cannot run sig" >"$WORKDIR/route.out" 2>&1
+RC=$?
+PART_KEY="$KOTO_STUB_STORE/s-part-route/hosted_of_record"
+[ "$RC" -eq 0 ] && [ -e "$PART_KEY" ] && pass "partial route: the route is recorded" \
+    || fail "partial route: --record exited $RC: $(cat "$WORKDIR/route.out")"
+echo gone > "$KOTO_STUB_STORE/s-part-route/verification_twin_gone"
+lci_again s-part-route 0 '[{"id":"sig","outcome":"passed","reason":null},{"id":"cov","outcome":"passed","reason":null}]'
+expect_rc "partial route: everything passes here after a twin is gone" 0
+[ ! -e "$PART_KEY" ] && pass "partial route: the record went with the result it was taken for" \
+    || fail "partial route: the old record is still there"
 rm -f "$KOTO_STUB_STORE/sessions.json"
 unset LCI_STUB_CALLS LCI_STUB_EXIT LCI_STUB_UNITS
 

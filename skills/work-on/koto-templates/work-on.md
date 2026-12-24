@@ -6762,7 +6762,10 @@ edit those lines yourself. The `hosted_record_line` gate runs
 pull request is a draft and every recorded check has its line with the right
 check id, head and job names. The pull request stays a draft until
 `hosted_record` settles the record; don't mark it ready by hand. A run with no
-record passes the gate without running anything.
+record passes the gate without running anything. If this run opened its pull
+request as a draft for the route and a later run here replaced that result, the
+record is gone and `hosted_record` won't be reached: mark the pull request ready
+with `gh pr ready`.
 
 `pr_status: created` also needs the `verification_deferral_recorded` gate to
 pass. It runs `check-pr-output.sh --deferral-record --reason <reason>`. Under

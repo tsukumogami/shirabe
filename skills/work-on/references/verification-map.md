@@ -914,6 +914,12 @@ never started, isn't held. A failure such an attempt shows holds a later skip ev
 attempt in between ran the check and passed: these attempts aren't ranked by order against
 the stored results, and the verdict takes the stricter reading on purpose.
 
+A result that holds only the commands a hosted plan left here is one of these. When the plan
+stops leaving the rest to hosted jobs (a twin is gone, or the head got no hosted checks), the
+next start removes that result without archiving it, so the ledger has no line for it and its
+attempt's note decides. A check that ran in the working tree there has no record in the note,
+so a later skip of it is held even when it passed.
+
 One limit: the comparison sees only what is in the head's verification directory. Deleting an
 attempt's whole folder, when it has no line in the ledger, removes the only sign of it. The
 launcher does that itself to old heads: it keeps the ten newest, so going back to an older one
@@ -1020,7 +1026,9 @@ yet. The pull request opens as a draft carrying one `Hosted of record:` line per
 check, written by `--lines` from the record. `--read` then reads each job's latest attempt at
 the record's head and fills the run ids when every one concluded success; the pull request is
 marked ready only after that read, and `--settled` re-reads every filled run before the run
-goes on. A key from an earlier head is removed by `run-verification.sh --start`, and any
+goes on. `run-verification.sh --start` removes a key from an earlier head, and a key at this
+head once a new run replaces the result it was recorded for. After the second, a pull request
+opened as a draft for the route is marked ready once that run passes. Any
 commit after the route was taken voids it: the record's head no longer matches, the read
 refuses and the new head is verified afresh.
 

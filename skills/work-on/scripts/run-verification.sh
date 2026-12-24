@@ -17,8 +17,10 @@
 #          written by verification-route.sh --record) whose head is not this
 #          HEAD is removed (`koto context remove`), so a record left from an
 #          earlier head never changes what a run at this head does. A key at
-#          this head is kept. koto failing is exit 2; koto not on PATH skips
-#          the step, since no key can exist without koto to hold it.
+#          this head is kept while the result it was written for stands, and
+#          removed when a new run replaces that result. koto failing is exit 2;
+#          koto not on PATH skips the step, since no key can exist without koto
+#          to hold it.
 #       1. Resolve HEAD and the merge-base of HEAD and the default branch. With
 #          koto on PATH, take the head's lock and, holding it, read the context
 #          key `verification_rerun_request` (its text is the reason for a
@@ -3576,6 +3578,25 @@ drop_stale_record() {
 }
 drop_stale_record
 
+# drop_spent_record: a hosted_of_record key at this head was written for the
+# result this start replaces. It can never be valid for the new one (its
+# taken_at is before that finishes), so once the new run passes, ci_monitor
+# would send it back here for good. A new result that needs the route takes it
+# again. 1 when koto fails.
+drop_spent_record() {
+    local rc
+    command -v koto >/dev/null 2>&1 || return 0
+    koto context exists "$SESSION" hosted_of_record
+    rc=$?
+    case "$rc" in
+        0) ;;
+        1) return 0 ;;
+        *) return 1 ;;
+    esac
+    koto context remove "$SESSION" hosted_of_record || return 1
+    echo "run-verification: removed the hosted_of_record key: the result it was recorded for at $HEAD_SHA is replaced by a new run. If the pull request was opened as a draft for it, mark it ready once that run passes" >&2
+}
+
 (umask 077 && mkdir -p "$HEAD_DIR") || die "could not create $HEAD_DIR"
 touch "$HEAD_DIR"
 prune
@@ -3780,6 +3801,8 @@ if [ -f "$RESULT" ] && result_stands; then
     held_abort
     start_settled
 fi
+
+drop_spent_record || { held_abort; die "could not remove the hosted_of_record key of $SESSION"; }
 
 # This run's attempt folder: the next free number, created here under the
 # lock, so two starts can't share one.
