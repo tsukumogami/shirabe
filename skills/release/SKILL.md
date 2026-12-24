@@ -265,8 +265,8 @@ All must pass before proceeding:
 
    GitHub reports a job it stopped at its time limit as cancelled too. The
    script tells it by the job's annotations and lists it as `failed:`. The
-   `cancelled:` lines are the jobs that were called off, by a newer run or a
-   person for example: listed and not counted. Only an actual failure, or a
+   `cancelled:` lines marked `(not counted)` are the jobs that were called off,
+   by a newer run or a person for example. Only an actual failure, or a
    read that exits 2, stops the release, never a queued, running or missing job.
 3. **No existing tag**: `git tag -l v<version>` returns empty
 4. **No existing draft**: `gh release view v<version>` returns 404

@@ -42,7 +42,8 @@
 #            started has no jobs); a status in failure or error.
 #   pending  a job queued, waiting, in progress or otherwise not completed,
 #            and a run not completed with no job listed yet. Never a failure.
-#   noted    any other cancelled job, listed and not counted.
+#   noted    a cancelled job that was called off (below), listed and not
+#            counted.
 #   no run   a commit with no push run at all (a squash-merge commit whose
 #            paths matched no push workflow) is no failure.
 #
@@ -242,6 +243,9 @@ read_head() {
             echo "head-ci: reading the jobs of run $id failed: $(head -c 300 "$TMPD/err")" >&2
             return 2
         fi
+        # ran_id: a re-run's copy of a job it left alone has a new id but the
+        # same name, conclusion and times. The first of those is the job that
+        # ran, and the one that holds the annotations.
         if ! jq -s --argjson run "$id" --slurpfile acc "$TMPD/jobs.json" '
                 [ .[].jobs[]? ] as $all
                 | ($all | group_by(.name) | map(max_by(.run_attempt // 1) | .id)) as $keep
@@ -266,7 +270,8 @@ read_head() {
         return 2
     fi
     # Ids with a space on each side. Every cancelled job is asked about, so
-    # stderr names each one whose reason isn't known.
+    # stderr names each one whose reason isn't known. The list comes in on fd 3
+    # so that gh can't eat it through stdin.
     limit=" "
     unknown=" "
     while read -r id name <&3; do

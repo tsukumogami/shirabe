@@ -26,8 +26,8 @@ name: Main job watch
 # call for the runs, one per run not yet green and one for the statuses, plus
 # one call per cancelled job over the whole watch, against the job token's
 # per-repository limit of 1,000 an hour. At its deadline it stops with a
-# warning rather than failing, since no job failed, unless its last read was
-# refused.
+# warning rather than failing, since no job failed, unless its last read
+# failed or found a job cancelled for a reason the script doesn't know.
 #
 # Chosen over the alternatives #2366 named because it changes no existing
 # workflow: fail-fast on push would break the sliced suites' required
