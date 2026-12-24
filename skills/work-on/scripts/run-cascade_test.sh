@@ -25,6 +25,8 @@ CASCADE_SCRIPT="$SCRIPT_DIR/run-cascade.sh"
 # Repo root (the shirabe checkout) — used to locate the cargo workspace and the
 # built release binary. run-cascade_test.sh lives at skills/work-on/scripts/.
 REPO_ROOT=$(cd "$SCRIPT_DIR/../../.." && pwd)
+# No case here needs GitHub: a stand-in gh answers as one with no sign-in.
+export PATH="$REPO_ROOT/scripts/lib/stand-in-gh:$PATH"
 
 # Path to the REAL shirabe binary the cascade calls for finalize-chain and
 # ROADMAP transitions. Built once by build_shirabe_binary and injected via
