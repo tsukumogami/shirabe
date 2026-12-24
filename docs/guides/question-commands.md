@@ -287,7 +287,9 @@ shirabe question raise --in <session> --content <file|-> [--to <recipient>] [--a
   that can't answer one (a malformed retention setting, say) doesn't stop the
   raise. An anchor dispatcher is taken as the origin names it. `pass-up`
   resolves the dispatcher it passes up to the same way; when that walk is
-  refused, its refusal names `--to person:owner`, which still works.
+  refused, its refusal names `--to person:owner`, which still works. A
+  dispatcher koto doesn't hold is where the two part: `pass-up` may find
+  another past it ("`shirabe question pass-up`" below), a raise doesn't.
 - `--attempt`: the undecided attempt the question rests on, `<id>` or
   `<session>:<id>`. A decision question is refused without one, with one that
   names no attempt in the session's run, and with one whose `result` isn't
@@ -959,8 +961,26 @@ shirabe question pass-up <identity> --in <session> --ground <ground> [--attempt 
 
 Passes a question the session holds up to the session's own dispatcher (the
 default, read from `koto session origin`) or to `person:owner`, as a koto
-`readdress` with outcome `passed`. The question keeps its identity. A decision
-question needs `--attempt`: the session's own attempt, listed in
+`readdress` with outcome `passed`. The question keeps its identity.
+
+When koto answers that it holds no session or anchor of the dispatcher's name,
+and a link of the session's own is what named it (a harness session's name
+written by hand, say), the pass-up looks past that link. It goes to the one
+other dispatcher the session links to that koto holds, since a session linked
+to a wrong name first and to its real dispatcher afterwards keeps both links (a
+cancelled or superseded one is stepped past, as for a raise), or, with no such link, to the
+dispatcher named by the origin of the anchor holding the session. It is
+refused when koto holds two or more of the other links, when anchors holding
+the session name different dispatchers, when no anchor holds the session or the
+anchor names none, or when koto doesn't hold the one it names. The refusal
+offers `--to person:owner`, which takes any ground but `outside-scope`. Once
+past the link, a read that fails stops it with exit 4, one that times out with
+exit 6, and one that comes back incomplete with exit 1. That covers the reads
+of whether the other dispatcher can still answer, which don't stop a raise or
+a pass-up to a dispatcher koto's origin names. `--to` takes the same dispatcher
+and no other.
+
+A decision question needs `--attempt`: the session's own attempt, listed in
 `koto decisions attempts --in <session>`, with `status` `in-effect`, result
 `undecided` and tied to that question (its basis names the question). koto
 lists a reversed attempt with its old result, so the status is checked as
@@ -984,8 +1004,9 @@ Refusals:
   an attempt not in effect, or a `decided` or `provisional` attempt ("a
   decided question is settled, not passed up"); an `--attempt` for a need; a missing or unknown `--ground`;
   `outside-scope` toward `person:owner`; a `--to` other than the dispatcher
-  and `person:owner`; a dispatcher koto holds no session or anchor for, named
-  as `raise` names it; a question no longer open;
+  and `person:owner`; a dispatcher koto holds no session or anchor for, with
+  none found past it, where the message says why and offers
+  `--to person:owner`; a question no longer open;
 - exit 2 on an identity not in `<raiser session id>/<decision id>` form;
 - exit 4 when koto refuses: `decision_not_found` for an identity koto doesn't
   hold, a session that is neither the question's addressee nor its raiser,
