@@ -503,6 +503,38 @@ tmp_gone() {
     rm -rf "${PT:?}"/*
 }
 
+echo "== what counts as a stub still running =="
+# A stub that has exited stays a zombie until its parent reaps it, and
+# `kill -0` answers for it until then (#2986). A process that adopts the
+# probe's orphans and reaps them on a timer, as koto's runner does, leaves such
+# a moment after every case. Here it lasts: the stub's parent becomes a sleep,
+# which never reaps. The stub is stopped only once that has happened, since
+# the shell before it would have reaped the stub.
+is_sleep() { case "$(ps -o comm= -p "$1" 2>/dev/null)" in *sleep*) return 0 ;; esac; return 1; }
+is_zombie() { case "$(ps -o stat= -p "$1" 2>/dev/null | tr -d ' ')" in Z*) return 0 ;; esac; return 1; }
+bash -c 'sleep 30 & echo "$!" >"$1"; exec sleep 30' _ "$T/dead.pid" &
+KEEPER=$!
+i=0
+until [ -s "$T/dead.pid" ] && is_sleep "$KEEPER"; do
+    [ "$i" -lt 100 ] || break
+    sleep 0.1; i=$((i + 1))
+done
+DEAD="$(cat "$T/dead.pid")"
+kill "$DEAD"
+until is_zombie "$DEAD"; do
+    [ "$i" -lt 100 ] || break
+    sleep 0.1; i=$((i + 1))
+done
+if is_zombie "$DEAD" && kill -0 "$DEAD" 2>/dev/null; then
+    ok "a stub that is dead and not reaped was set up"
+else
+    bad "a stub that is dead and not reaped was set up" "pid $DEAD: $(ps -o pid=,ppid=,stat=,comm= -p "$DEAD" 2>&1)"
+fi
+echo "$DEAD" >"$STUB_PIDS"
+stubs_gone "a dead stub nobody has reaped"
+kill "$KEEPER"
+wait "$KEEPER" 2>/dev/null
+
 # On a fresh topic every lookup misses: context exists on scope-t's two keys,
 # a koto status for each of the four children (has-work stops there on an
 # absent session), and context exists on explore-t's handoff. One after
