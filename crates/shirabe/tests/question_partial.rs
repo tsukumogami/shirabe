@@ -555,7 +555,9 @@ fn store_questions_are_listed_once_beside_a_partial_tree() {
 #[test]
 fn store_questions_carry_the_key_and_links_their_history_holds() {
     let s = Standin::new();
-    let (_, far, need) = tree_and_store(&s);
+    let (tree, far, _) = tree_and_store(&s);
+    let need = s.serve(AT, "000000000004", &stored_of(&need()), "");
+    store(&s, &[&tree, &far, &need]);
     let path = format!("history/{}", need.replace('/', "_"));
     let mut h: Value = serde_json::from_slice(&std::fs::read(s.data.join(&path)).unwrap()).unwrap();
     h["question"]["key"] = json!("need/credential-npm");
@@ -575,6 +577,9 @@ fn store_questions_carry_the_key_and_links_their_history_holds() {
         .unwrap();
     assert_eq!((&q["key"], &q["links"]), (&Value::Null, &json!([])), "{p}");
 }
+
+/// The position a listing run in the harness session resolves to.
+const AT: &str = "anchor-harness-partial";
 
 /// Give a served question `key` in its history.
 fn keyed(s: &Standin, identity: &str, key: &str) {
@@ -600,9 +605,9 @@ fn keys(list: &Value) -> std::collections::BTreeMap<String, Value> {
 
 // Two coordinators that need the same thing raise it under the same key. A
 // reader takes the first need with its key, and the other coordinator's sorts
-// first here, so only this tree's own may carry it.
+// first here, so one from elsewhere carries no key, whatever else is listed.
 #[test]
-fn store_questions_from_elsewhere_never_take_the_key_of_one_in_the_tree() {
+fn store_questions_from_elsewhere_carry_no_key() {
     const KEY: &str = "need/credential-npm";
     let s = Standin::new();
     owner_question(&s);
@@ -619,13 +624,36 @@ fn store_questions_from_elsewhere_never_take_the_key_of_one_in_the_tree() {
     let got = keys(&p["needs"]);
     assert_eq!(got[&own], json!(KEY), "{p}");
     assert_eq!(got[&same], Value::Null, "{p}");
-    assert_eq!(got[&other], json!("need/another"), "{p}");
+    assert_eq!(got[&other], Value::Null, "{p}");
+}
+
+// With this tree's own need unread, nothing else listed has its key, and the
+// other coordinator's must not stand in for it.
+#[test]
+fn store_questions_from_elsewhere_carry_no_key_when_the_trees_own_went_unread() {
+    const KEY: &str = "need/credential-npm";
+    let s = Standin::new();
+    owner_question(&s);
+    let own = s.serve("worker", "000000000004", &stored_of(&need()), "");
+    let same = s.serve("elsewhere", "000000000003", &stored_of(&need()), "");
+    keyed(&s, &same, KEY);
+    store(&s, &[&same]);
+    let mut listed = item(&own, "worker", "this-host", "person:owner");
+    listed["key"] = json!(KEY);
+    s.fleet(None, &[listed], &[unread_part()]);
+    s.write(
+        "fail",
+        format!("decisions history {own}|store_locked|the store is locked\n"),
+    );
+    let p = run(&s, &["pending"]);
+    assert_eq!(p["unread_questions"][0]["identity"], json!(own), "{p}");
+    assert_eq!(marks(&p, "needs"), [(same.clone(), true)], "{p}");
+    assert_eq!(keys(&p["needs"])[&same], Value::Null, "{p}");
 }
 
 #[test]
 fn a_store_question_raised_at_the_position_keeps_its_key_over_one_from_elsewhere() {
     const KEY: &str = "need/credential-npm";
-    const AT: &str = "anchor-harness-partial";
     let s = Standin::new();
     owner_question(&s);
     let same = s.serve("elsewhere", "000000000003", &stored_of(&need()), "");

@@ -3023,7 +3023,15 @@ fn finish(g: Gathered, position: Option<&str>, passed_at: Option<Option<&str>>) 
                 .and_then(|h| h.raw["question"].get(field))
                 .filter(|v| v.is_string())
         };
-        e.insert("key".into(), s(of_history("key").unwrap_or(&item["key"])));
+        // A key names one decision within one tree, and a script finds its
+        // own question by it. Two coordinators that need the same thing use
+        // the same key, so one raised elsewhere carries none.
+        let key = if store_only && below.is_none() {
+            &Value::Null
+        } else {
+            of_history("key").unwrap_or(&item["key"])
+        };
+        e.insert("key".into(), s(key));
         let links = match of_history("links_to") {
             Some(l) => json!([l]),
             None => item.get("links").cloned().unwrap_or_else(|| json!([])),
@@ -3099,7 +3107,6 @@ fn finish(g: Gathered, position: Option<&str>, passed_at: Option<Option<&str>>) 
             header: None,
         });
     }
-    drop_foreign_keys(&mut questions);
     questions.sort_by(|a, b| {
         a.held
             .cmp(&b.held)
@@ -3110,26 +3117,6 @@ fn finish(g: Gathered, position: Option<&str>, passed_at: Option<Option<&str>>) 
     Pending {
         questions,
         incomplete: g.incomplete.into_values().collect(),
-    }
-}
-
-/// Null the `key` of each question only the store's read found and raised
-/// elsewhere, when one the tree's read listed, or one raised at the position,
-/// has the same key. A key names one decision within one tree, and a reader
-/// finds its own question by it: two coordinators that need the same thing
-/// use the same key, and the other one's question must not be taken for this
-/// session's.
-fn drop_foreign_keys(questions: &mut [Listed]) {
-    let elsewhere = |e: &Map<String, Value>| e.contains_key("store_only") && e["below"].is_null();
-    let own: BTreeSet<String> = questions
-        .iter()
-        .filter(|q| !elsewhere(&q.element))
-        .filter_map(|q| q.element["key"].as_str().map(str::to_string))
-        .collect();
-    for q in questions.iter_mut().filter(|q| elsewhere(&q.element)) {
-        if q.element["key"].as_str().is_some_and(|k| own.contains(k)) {
-            q.element.insert("key".into(), Value::Null);
-        }
     }
 }
 

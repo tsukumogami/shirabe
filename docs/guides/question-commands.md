@@ -551,8 +551,8 @@ carries `store_only: true`: it may lie outside this session's tree, so
 `raiser_ended` is null on it, and so is `below` unless it was raised at the
 position itself. Its `machine` is `machine not known`, since that read doesn't
 say, and its `key` and `links` come from its own history. A key names one
-decision within one tree, so `key` is null on it when a question the tree's
-read listed, or one raised at the position, has the same key. `listing` is still
+decision within one tree, so `key` is null on it unless it was raised at the
+position itself. `listing` is still
 `partial`, and what else is open, on this machine or another, is still
 unknown: a question carried to a session while it waited on the owner, for
 one, isn't in the store's read. A tree read whole makes no store read, and
