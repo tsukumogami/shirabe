@@ -743,9 +743,10 @@ core_koto_why() {
 # given together as one stream, so a value cut short could be completed by the
 # next file's. The markers stop that: one goes before each value and one after
 # the last, each on its own line, and a value passes only when the next marker
-# in order follows it at the top level. A value that runs on takes that marker
-# into itself, and one jq can't parse ends the stream, so either way the last
-# marker reached names the first bad value, and the rest go unread. What passes
+# in order follows it at the top level. A value that runs on swallows or breaks
+# that marker, one jq can't parse ends the stream, and one that is empty or
+# ends in null or false has the marker turned down, so the last marker accepted
+# names the first bad value, and the rest go unread. What passes
 # is what `jq -e .` passes on the file alone: one or more JSON values, the last
 # of them neither null nor false. xargs starts as many `cat`s as a long list of
 # files needs to fit the command line. Returns 0 with the ids on stdout, one a
@@ -776,11 +777,13 @@ core_carry_check() {
             else empty end)' "$d/stream" > "$d/marks" 2> /dev/null
     rc=$?
     at=$(sed -n 's/^at //p' "$d/marks" | tail -n 1)
-    # Past 125 jq didn't run or was killed, which says nothing about a value.
-    [ "$rc" -le 125 ] && [ -n "$at" ] || return 2
-    [ "$at" -eq "$((n + 1))" ] || { sed -n "${at}s/^[^ ]* //p" "$d/checked"; return 1; }
+    # jq exits 5 on input it can't parse. Any other failure, a full disk among
+    # them, says nothing about a value.
+    case $rc in 0|5) ;; *) return 2 ;; esac
+    [ -n "$at" ] || return 2
+    [ "$at" -eq "$((n + 1))" ] || { sed -n "${at}s/^[^ ]* //p" "$d/checked" || return 2; return 1; }
     [ "$rc" -eq 0 ] || return 2
-    sed -n 's/^id //p' "$d/marks"
+    sed -n 's/^id //p' "$d/marks" || return 2
 }
 
 # core_carry <from> <to> [<carrier>] [<chain>]: copy a record, its state and its
@@ -803,7 +806,7 @@ core_carry_check() {
 # names and its value (JSON, or for record/posted/<n> a comment URL on an issue
 # or pull request, the item an outward entry was posted on), so a refusal or a
 # failed read writes nothing into the new run. The JSON check is one jq over
-# the values read (core_carry_check), and one more for record/run, so a long
+# all those values (core_carry_check) but record/run's, which has its own, so a long
 # record starts no more of them than a short one (shirabe#3022); a key the loop
 # stops at is reported only once the values read before it have passed, so the
 # first key at fault is the one named. Each key is then copied from the file
@@ -897,6 +900,8 @@ core_carry() {
         *) rm -rf "$d"; lib_die2 "cannot check session $from's values" ;;
     esac
     [ -z "$why" ] || { rm -rf "$d"; echo "$PROG: $why" >&2; exit "$whyrc"; }
+    # Every value is known to be JSON and nothing is written yet, so a key whose
+    # copy is to differ from the source's is best rewritten here, in its $d/v.n.
     # Every key passed: copy them in the order they were read, in a write
     # window when this koto has one.
     help=$("$KOTO" session flush --help < /dev/null 2> /dev/null) || help=
