@@ -62,7 +62,8 @@ made.
   notice, a hook's text or a subagent's text is never a person's, even if it
   carries the statement.
 - **R5.** A message stated as a person's can be recorded as their typed reply
-  even when the session reads as unattended. koto's other checks on a typed reply
+  even when the session reads as unattended, that is, when Claude Code reports
+  that no person is attending it. koto's other checks on a typed reply
   stay: which question the reply answers, how recent it is, that it's the
   session's latest message, and that it isn't the session's first.
 
@@ -71,18 +72,20 @@ made.
 - **R6.** shirabe lets a hosted session ask when the host says it can show a
   question in that session. That permission depends on no message: it holds in
   the first turn and in a turn a background notice started. When nobody is there,
-  the host refuses the question.
+  the host refuses the question. Without the host's word, the present rule
+  decides.
 - **R7.** A pick or a text the person gives on the host's question card is
   recorded as theirs, also when the session reads as unattended.
-- **R8.** A question the person skipped, dismissed or moved past in chat, and a
-  question the host refused, is never recorded as answered. A host that can't
-  mark such a question as unanswered refuses it instead of sending a note in the
-  answer's place.
+- **R8.** The result of a question the person skipped, dismissed or replied to in
+  chat, or that the host refused, is never recorded as their answer. This holds in
+  a terminal too. A host marks such a question as unanswered; one that can't
+  refuses it, because a note sent in the answer's place with no mark can't be told
+  from an answer. A reply typed in chat still counts under R5.
 - **R9.** A subagent still can't ask.
 
 **Compatibility**
 
-- **R10.** A session no program hosts behaves as it did before.
+- **R10.** A session no program hosts behaves as it did before, apart from R8.
 - **R11.** The changes to koto, to shirabe and to a host can each be released
   alone, in that order. No step records as a person's anything the finished
   feature would refuse.
@@ -107,18 +110,22 @@ made.
 - [ ] The host's word given for one session has no effect in another session
   started from inside it (R6, R10).
 - [ ] An option picked, and a text typed, on the host's card are each recorded as
-  the person's answer in a session that reads as unattended (R7).
+  the person's answer, whether the session reads as attended or not (R7).
 - [ ] An answer marked as skipped, dismissed or replied to in chat records
   nothing, and so does a question the host refused (R8).
+- [ ] In the host's own tests, a question is refused when nobody has the
+  conversation open, and when it can't be marked as unanswered (R6, R8).
 - [ ] A subagent's question is denied in a hosted session (R9).
 - [ ] The tests that cover sessions no program hosts pass unchanged (R10).
-- [ ] With koto's change alone, and with koto's and shirabe's, a message or an
-  answer from a host that hasn't changed gets the verdict it gets today (R11).
+- [ ] With koto's change alone, and with koto's and shirabe's, a message with no
+  statement and an answer with no mark get the verdict they get today. With a
+  host's change and an older koto or shirabe, nothing is recorded that today
+  wouldn't be (R11).
 
 ## Out of Scope
 
 - Proving who typed a message, or stopping a program that states something false.
 - How a host's question card looks and behaves, beyond what it must send.
-- A message sent while the agent's turn is still running. The design says what it
-  assumes.
+- Making a message sent while the agent's turn is still running count. The design
+  says what it assumes; R3 and R4 still hold.
 - A narrower rule in koto for picks a person makes in a terminal.
