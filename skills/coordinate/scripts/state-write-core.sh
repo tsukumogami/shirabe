@@ -753,6 +753,7 @@ core_koto_why() {
 # line; 1 with the bad key on stdout; 2 when a command failed.
 core_carry_check() {
     local d=$1 n=0 f k e mark rc at
+    # mktemp's random suffix, so no value in the record can hold a marker.
     mark="carry-mark-${d##*.}"
     : > "$d/files"
     while IFS=' ' read -r f k; do
@@ -900,8 +901,9 @@ core_carry() {
         *) rm -rf "$d"; lib_die2 "cannot check session $from's values" ;;
     esac
     [ -z "$why" ] || { rm -rf "$d"; echo "$PROG: $why" >&2; exit "$whyrc"; }
-    # Every value is known to be JSON and nothing is written yet, so a key whose
-    # copy is to differ from the source's is best rewritten here, in its $d/v.n.
+    # The JSON check is done, the entries' ids are collected and nothing is
+    # written yet, so rows a copy is to leave behind can be dropped here, from
+    # the key's $d/v.n: earlier, the check would judge the rewritten value.
     # Every key passed: copy them in the order they were read, in a write
     # window when this koto has one.
     help=$("$KOTO" session flush --help < /dev/null 2> /dev/null) || help=
