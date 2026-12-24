@@ -79,7 +79,10 @@ this step.
    this round were written by an interrupted run: an edge they say was changed is
    already in the outlines, so keep it and keep the row.
 2. Settle each Category D finding in one of three ways:
-   - **The finding is right**: add, drop or change the edge it is about.
+   - **The finding is right**: add, drop or change the edge it is about. If a row in
+     key `work/added_work.md` names that edge, correct the row now: Phase 3 would give
+     a new cut the old edge again. Take out a row that is only an edge; from a row
+     of missing work take only the edge, and keep the work.
    - **The graph is right as it is**: keep it, and be able to say why the
      finding doesn't hold.
    - **It isn't about an edge** (the only integration check is classed too low,

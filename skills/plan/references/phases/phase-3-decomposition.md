@@ -50,9 +50,16 @@ Read:
     dependencies.
   - The only integration check, classed too low: raise its complexity hint. A step
     has none: put the check into the step whose behaviour it covers.
-  - Work the plan needs and no issue covers: add the issue, or widen one. Add the
-    work to the components in `work/analysis.md` too, with the work it blocks: a
-    later loop-back replaces the findings, and this phase would cut without it.
+  - Work the plan needs and no issue covers: add the issue, or widen one. Before
+    writing `work/decomposition.md`, add a row for the work to key
+    `work/added_work.md`, as `- Review round <N>: "<work>". Blocks "<title>".` (or `Waits on`),
+    unless it has one: a later loop-back replaces the findings, and this phase would cut
+    without it.
+- Key `work/added_work.md`, when it exists - Work the source document doesn't name and
+  the plan has to contain, added here or in Phase 7. Give every row an issue or step
+  that covers it, and the edge the row names. A row marked `edge` gets the edge alone,
+  and one marked `outside the plan` a note in the outline's Goal. Match a title to the
+  new issues by what it says; when that issue is gone, leave out the edge or the note
 
 Parse the `Input Type` field from the analysis artifact to determine which branch to follow.
 

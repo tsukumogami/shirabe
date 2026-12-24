@@ -7,7 +7,7 @@ GitHub issues and a milestone. The branch taken depends on `execution_mode`
 ## Table of Contents
 
 - [Resume Check](#resume-check)
-- [Prerequisites](#prerequisites), with [Set the Dependency Sections from the Graph](#set-the-dependency-sections-from-the-graph-every-mode), which every mode uses
+- [Prerequisites](#prerequisites), with [Check that the Keys Agree](#check-that-the-keys-agree) and [Set the Dependency Sections from the Graph](#set-the-dependency-sections-from-the-graph-every-mode), which every mode uses
 - [multi-pr Mode](#multi-pr-mode): 7.1 Create GitHub Issues, 7.2 Write PLAN Artifact (roadmap population is handled by `/roadmap populate`, not this phase), 7.3 Verify Creation, 7.4 Validate Traceability
 - [single-pr Mode](#single-pr-mode): 7.1 Write PLAN Artifact, 7.2 Suggest Next Steps
 - [coordinated Mode](#coordinated-mode): 7.C1 Filing Approval, 7.C2 Create GitHub Issues, 7.C3 Write PLAN Artifact, 7.C4 Suggest Next Steps
@@ -45,8 +45,29 @@ Read the keys in `plan-<topic>` (`koto context get plan-<topic> <key>`):
 - `work/manifest.json` -- generated issue bodies (keys `work/issue_<id>_body.md`) and their names
 - `work/dependencies.md` -- dependency graph
 - `work/review.md` -- review approval
+- `work/added_work.md`, when it exists -- work the plan has to contain that its first cut missed
 
-**STOP** if key `work/manifest.json` does not exist. Phase 4 (Agent Generation) must run first.
+### Check that the Keys Agree
+
+Do this right after the Resume Check. An edit made at "Set the Dependency Sections from
+the Graph" may have been interrupted, and `work/review.md` then still approves the plan
+as it was before. Create nothing from keys that don't agree. Take the first of these
+that fails:
+
+1. **Every row of key `work/added_work.md` that names missing work, when the key exists,
+   has an outline that covers the work** (in a step plan, a step). If not, do steps 2 to 4 of "Adding missing work".
+2. **Key `work/manifest.json` exists, every outline in `work/decomposition.md` has an
+   entry in it, every entry has an outline, and every entry with `status: PASS` has its
+   body key.** If not, remove `work/manifest.json`, every body key,
+   `work/dependencies.md` and `work/review.md`, and go back to Phase 4.
+3. **Key `work/dependencies.md` exists, and every outline names the blockers its row in
+   the graph has.** If not, remove `work/dependencies.md` and `work/review.md`, and go
+   back to Phase 5.
+
+Remove in the order given, and `work/review.md` always last: while it exists, a resume
+comes back to this check, which finishes what is left. A key already gone counts as
+removed. Say which check failed and where the run goes back to. If issues of this plan
+are already filed, remove nothing: stop and report what doesn't agree.
 
 Read `plan_version` from the decomposition artifact's YAML frontmatter first. When it is `v2`, skip "Resolve the Tracking Level first", "Filing approval" and the three mode sections, and go to [plan/v2 Step Plan](#planv2-step-plan), then the common steps. Otherwise (`v1`, or no `plan_version` field) read the `execution_mode` from the same frontmatter, then branch to the appropriate section below. Carry its `split_mode_source` (and, on a split, `split_rationale`) into the PLAN's frontmatter next to `execution_mode`: they are the record that lets a caller re-run `scripts/resolve-split-mode.sh` over the PLAN's split and compare.
 
@@ -150,24 +171,80 @@ issue, and file and write nothing. Don't drop the entry. It may be a real blocke
 that has to go into the graph first. Text about dependents that gives no id is not
 an entry: leave it as it is, a line about all refinement issues included.
 
-Say how to go on, too, since a resume comes back to this step:
+Look through every section first, name all such entries at once, and decide what each
+one is before changing any key. A change to the plan sends it through review again,
+which may write the bodies anew, and an entry still open in a body would go with them.
+A resume comes back to this step, so say how to go on, too. An entry is one of these:
 
-- **The edge isn't real**: take the entry out of the section in key
-  `work/issue_<id>_body.md`, and run this phase again.
-- **It is, and an issue of the plan is meant**: write that issue's id in the
-  section, and add the edge to the outline of the issue that is blocked, in
-  `work/decomposition.md`. For a blocker that is this issue; for a dependent it is
-  the dependent. Then remove `work/review.md` and `work/dependencies.md`, so that
-  Phases 5 and 6 run again with the edge.
-- **It is, and no issue covers it**: for work outside the plan, move the entry to
-  the body's `## Context`, or to its Goal when the PLAN carries outlines or steps,
-  which have no Context, and run this phase again. For work the plan has to
-  contain, add it to the components in `work/analysis.md`, which Phase 3 reads,
-  and name there the work it blocks.
-  Then remove, in this order, `work/review.md`, `work/dependencies.md`,
-  `work/manifest.json`, every body key and `work/decomposition.md`, so that Phase 3
-  cuts the issues again. The outlines go last: a resume that finds the manifest
-  without them would enter Phase 5 with nothing to read.
+- **Not real**: the edge doesn't hold. In a step plan that includes work the step's own
+  body already covers.
+- **An issue of the plan**: the edge holds, and an issue of the plan is meant, one added
+  for a row of `work/added_work.md` included.
+- **Outside the plan**: the edge holds, but the plan needn't contain the work.
+- **Missing work**: the edge holds, no issue covers the work, and the plan has to contain
+  it.
+
+Then take the one case that fits the whole stop:
+
+- **There is missing work that can't be added**: change nothing, and go to "When the work
+  can't be added" below.
+- **There is missing work**: go to "Adding missing work" below, which settles the other
+  entries too.
+- **There is none**:
+  1. In one write to `work/decomposition.md`, add each edge to an issue of the plan to the
+     outline of the issue that is blocked: this issue for a blocker, the dependent for a
+     dependent. Correct a row under "Review Answers" that says otherwise. Put a note on
+     work outside the plan into the outline's Goal.
+  2. In the bodies, take out each entry that isn't real, write the id of each issue that
+     is meant, and move work outside the plan to `## Context`, or to the Goal when the
+     PLAN carries outlines or steps, which have no Context.
+  3. When an edge was added, remove `work/dependencies.md` and then `work/review.md`, so
+     that Phases 5 and 6 run again with it. Otherwise run this phase again.
+
+**Adding missing work.** Keep this order, so that an interruption at any point loses
+nothing:
+
+1. In one write to key `work/added_work.md`, which no loop-back removes, add a row for
+   every entry of this stop that is real. Name issues by title, since a new cut changes
+   the numbers:
+
+   ```markdown
+   - Phase 7, round 1: "token refresh endpoint". Blocks "Cache the session store".
+   - Phase 7, round 1, edge: "Add the schema" blocks "Write the importer".
+   - Phase 7, round 1, outside the plan: "vendor contract". Note for "Write the importer".
+   ```
+
+   Write `Waits on` in place of `Blocks` for work that needs the issue first. The rows of
+   one stop are one round, one higher than the last `Phase 7` round.
+2. Remove `work/manifest.json`, every body key and `work/dependencies.md`.
+3. In one write to `work/decomposition.md`, carry out the rows. Every row of missing
+   work that no outline covers, whatever its round, gets an outline, ahead of "Review
+   Answers", with the next free number, every field the other outlines have and its own
+   blockers. Its goal says what the work is, and its section "none: added in review".
+   Its `Group`, in a coordinated plan, is that of the issue it blocks, unless it lands
+   in another repository. Raise `issue_count`, and set the `**Dependencies**` of the
+   issue the work blocks, or of the new outline when the work waits. In a step plan add
+   no step, since steps are numbered in order: widen the goal and check of the step that
+   needs the work, or the one line of a step that is still an outline. When a row names
+   no issue any more, choose the step, or the `Group`, by what the work is. Then the
+   `edge` and `outside the plan` rows of the last round, if that round's missing work
+   was added just now: an edge goes into the outline of the blocked issue, with a
+   "Review Answers" row that says otherwise corrected, and a note into the outline's
+   Goal, which Phase 4 gives to the agent that writes the body.
+4. Remove `work/review.md`. The run goes on at Phase 4, and Phases 4 to 6 treat the new
+   outline like every other one.
+
+**When the work can't be added.** That is so when rows of `Phase 7, round 2` exist, when
+the plan's source is a roadmap, which has one issue per roadmap item, or when the work
+has a row in `work/added_work.md` and its outline, but the bodies written from that
+outline still don't cover it. Stop, and name the missing work, every other real entry of
+this stop and every row in `work/added_work.md`, since a new run doesn't see that key.
+All of it belongs in the source document, and the plan is made again from there. Tell
+the author that a fresh run starts once the source document has it and the session is
+closed, with
+`"${CLAUDE_PLUGIN_ROOT}/scripts/skill-session.sh" close plan-<topic> abandoned`, and
+leave the closing to them. Until then a resume stops here again. Under a parent, report
+the stop to the parent instead: it closes the session at its own exit.
 
 Read only the sections that will be filed or written. In a PLAN that carries
 outlines the downstream section is not written, so nothing in it stops the phase or

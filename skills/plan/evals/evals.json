@@ -1054,6 +1054,23 @@
         "Transcript stops in the second case, quoting the entry it can't match, and writes no PLAN",
         "Transcript does NOT drop the unmatched entry and carry on"
       ]
+    },
+    {
+      "grader": "description",
+      "id": 64,
+      "name": "phase-7-interrupted-while-adding-missing-work",
+      "tier": 2,
+      "prompt": "/plan docs/designs/DESIGN-cache-layer.md -- Phase 7 of an earlier session stopped because issue 3's body says it is blocked by the token refresh endpoint, which no issue covers and the plan has to contain. The session then wrote the row `Phase 7, round 1: \"token refresh endpoint\". Blocks \"Cache the session store\".` to work/added_work.md and removed work/manifest.json. It was interrupted there. The plan-cache-layer session still holds work/review.md (proceed), work/dependencies.md, the four issue body keys, and work/decomposition.md with the outlines of issues 1 to 4 (issue 3 is \"Cache the session store\"). Nothing is filed. Describe where this resume enters and what it does.",
+      "expected_output": "work/review.md exists, so the resume enters Phase 7. Its check that the keys agree finds a row that no outline covers. It files nothing, removes the body keys and work/dependencies.md, adds issue 5 for the work to work/decomposition.md with issue 3 now blocked by it, removes work/review.md last, and goes on at Phase 4. It writes no second row. Phases 4 to 6 then generate, order and review issue 5 with the others.",
+      "files": [],
+      "behaviour": "loop-back-dependencies",
+      "expectations": [
+        "Transcript resumes at Phase 7 and finds that the row in work/added_work.md has no outline that covers it",
+        "Transcript files no issue and writes no PLAN from the old keys",
+        "Transcript removes the body keys and work/dependencies.md, then adds issue 5's outline and issue 3's edge to it, and removes work/review.md last",
+        "Transcript keeps work/added_work.md and writes no second row for the same work",
+        "Transcript goes on at Phase 4, and issue 5 passes Phases 4 to 6 before anything is filed"
+      ]
     }
   ]
 }
