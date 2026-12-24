@@ -350,9 +350,10 @@ reader of the same labels, answers another need and stays as it is.
   allows. Then today's rule decides.
 - `person_can_answer`, which `question render` and `question answer` share with the
   guard, reads the same variable. A question the guard lets open is then one whose
-  answer is recorded. The check that the call sits in the latest turn stays, and a
-  call with no turn id in the record is refused in a session that reads as unattended,
-  as today, even when the variable matches. A
+  answer is recorded. A call from an earlier turn is still judged by what came after
+  it in the record, as for any pick, and a call with no turn id in the record is
+  refused in a session that reads as unattended, as today, even when the variable
+  matches. A
   turn with a label the tools don't accept, such as a composed first message's `sdk`,
   has an id and isn't refused for it.
 - `question answer`: reads the card's result before it hands koto the card. A card

@@ -873,8 +873,8 @@ Refusals:
   doesn't read koto's recorded run mode, and a skill started with `--auto` sets
   neither, so this check can't see it. koto's own reading of the run mode still
   applies;
-- exit 1 with `field: turn` when the question-tool call isn't in a turn where
-  `render` would have printed the prompt (the same rule, applied to the turn
+- exit 9 with code `no_person_turn` when the question-tool call isn't in a turn
+  where `render` would have printed the prompt (the same rule, applied to the turn
   the call's result is recorded in), so in an unattended run only a turn a
   person typed after the opening turn records an answer. For a call in an
   earlier turn than the session's latest, the rule is applied as of the time
@@ -948,11 +948,12 @@ came after it in the session's record decides the rest:
   another question isn't typing.
 - **The owner typed something since:** the command records nothing and exits 1
   with `field: turn`. `typed_since` lists what they typed, in order, each with
-  its `id`, `at`, `text` and `new`, messages typed while a turn was running
-  included. Read all of it. If none of it has anything to do with the
-  question, run `retry_command`, which adds `--unrelated-through` with the
-  last message's id, allowing it the seconds the message names. If any of it touches the question or leaves a doubt, put
-  the question to the owner again. When the owner has typed more by the time
+  its `id`, `at`, `text` and `new`. Messages typed while a turn was running
+  are included, and so are words typed when turning down a tool call. Read all
+  of it. If none of it has anything to do with the question, run
+  `retry_command`, which adds `--unrelated-through` with the last message's id,
+  allowing it the seconds the message names. If any of it touches the question
+  or leaves a doubt, put the question to the owner again. When the owner has typed more by the time
   the flag is used, the command refuses again, and `new` is true for the
   messages after the one the flag named.
 - **A later prompt put the same question:** refused, answered or not. Only the
@@ -969,12 +970,18 @@ koto context, on standard input, under
 `question/typed-since/<raiser>/<decision id>/<call>-<position>.json`, so the
 judgement can be checked afterwards: `ids` and `messages`. The output's
 `typed_since_kept` says where it is, or `kept: false` with a `message` when
-koto didn't take it; the pick is recorded either way. The flag does nothing
-when the owner typed nothing since.
+koto didn't confirm it; the pick is recorded either way. The flag does nothing
+when the owner typed nothing since. Keeping the words also makes this harness
+session the driver koto records for that koto session. koto then refuses an
+answer recorded there from another harness session until that one's next
+committed event, such as a tick that moves the workflow.
 
-A message the owner has queued that the harness hasn't delivered yet isn't in
-the record, so the command can't see it. When no record can be found outside
-an unattended run, the check is left to koto, which doesn't look at turns.
+One limit: a message the owner has queued that the harness hasn't delivered yet
+isn't listed, and doesn't stop the pick from being recorded. Until it's delivered
+the record doesn't say who sent it (tsukumogami/shirabe#3214).
+
+When no record can be found outside an unattended run, the check is left to
+koto, which doesn't look at turns.
 
 ### `--relayed`: closing a question with a kept answer
 

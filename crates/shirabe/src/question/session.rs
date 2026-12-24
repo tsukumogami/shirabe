@@ -524,31 +524,6 @@ pub fn latest_turn_in(path: &Path) -> question_guard::Turn {
     }
 }
 
-/// The turn question-tool call `call` sits in, in the record at `path`: the
-/// turn `answer` asks about. An unknown turn when the record holds no result
-/// for the call.
-pub fn call_turn_in(path: &Path, call: &str) -> question_guard::Turn {
-    match answer::call_prompt_id(path, call) {
-        Some(p) => turn_in(path, &p),
-        None => question_guard::Turn::unknown(),
-    }
-}
-
-/// Whether question-tool call `call` sits in the latest turn of the record
-/// at `path`: the turn the person is answering in now. A call from an earlier
-/// turn is a pick the person made before, which they may since have taken
-/// back, so `answer` first reads what came after it ([`late::read`]). False
-/// when the record has no latest turn. `None` when the record holds no
-/// result for the call outside a subagent's sidechain: no such call, or one
-/// a subagent made, which koto's own checks refuse by name.
-pub fn call_in_latest_turn(path: &Path, call: &str) -> Option<bool> {
-    let c = answer::call_prompt_id(path, call)?;
-    let latest = File::open(path)
-        .ok()
-        .and_then(|f| latest_turn(BufReader::with_capacity(1 << 16, f)));
-    Some(latest.as_deref() == Some(c.as_str()))
-}
-
 /// Whether a person can answer a prompt opened in `turn`: the one rule
 /// `render` (every form), `answer` and the question guard share, so a prompt
 /// is put to a person only where their answer can be recorded, and an answer
@@ -618,43 +593,28 @@ pub fn answer_verdict(
     dispatch_mode: question_guard::DispatchMode,
     now_ms: Option<i64>,
 ) -> Result<Vec<late::Typed>, NotAnswered> {
-    if let Some(path) = record.filter(|p| call_in_latest_turn(p, call) == Some(false)) {
-        return earlier_verdict(path, call, position, mode, dispatch_mode, now_ms);
-    }
-    let turn = record
-        .map(|p| call_turn_in(p, call))
-        .unwrap_or_else(question_guard::Turn::unknown);
+    let ledger = question_guard::ledger::from_process(harness_id().as_deref());
+    let pick = record.and_then(|path| {
+        let started_by = |turn: &str| match ledger {
+            question_guard::ledger::Ledger::Entries(_) => turn_in(path, turn).origin,
+            // No other ledger claims a turn, and reading each one takes a
+            // pass over the whole record.
+            _ => question_guard::Origin::TypedLabel,
+        };
+        Some((path, late::read(path, call, position, started_by)?))
+    });
+    let (turn, now_ms) = match &pick {
+        Some((path, p)) if p.ended => (turn_as_of(path, &p.turn, p.end), p.at.or(now_ms)),
+        Some((path, p)) => (turn_in(path, &p.turn), now_ms),
+        None => (question_guard::Turn::unknown(), now_ms),
+    };
     if !person_can_answer(&turn, mode, dispatch_mode, now_ms) {
         return Err(NotAnswered::NoPerson);
     }
-    Ok(Vec::new())
-}
-
-/// [`answer_verdict`] for a call from an earlier turn of the record at
-/// `path`.
-fn earlier_verdict(
-    path: &Path,
-    call: &str,
-    position: usize,
-    mode: RunMode,
-    dispatch_mode: question_guard::DispatchMode,
-    now_ms: Option<i64>,
-) -> Result<Vec<late::Typed>, NotAnswered> {
-    let ledger = question_guard::ledger::from_process(harness_id().as_deref());
-    let started_by = |turn: &str| match ledger {
-        question_guard::ledger::Ledger::Entries(_) => turn_in(path, turn).origin,
-        // No other ledger claims a turn, and reading each one takes a pass
-        // over the whole record.
-        _ => question_guard::Origin::TypedLabel,
-    };
-    let unread = NotAnswered::Doubt(late::Doubt::Record);
-    let pick = late::read(path, call, position, started_by).ok_or(unread)?;
-    let turn = answer::call_prompt_id(path, call).ok_or(unread)?;
-    let turn = turn_as_of(path, &turn, pick.end);
-    if !person_can_answer(&turn, mode, dispatch_mode, pick.at.or(now_ms)) {
-        return Err(NotAnswered::NoPerson);
+    match pick {
+        Some((_, p)) if p.ended => p.since.map_err(NotAnswered::Doubt),
+        _ => Ok(Vec::new()),
     }
-    pick.since.map_err(NotAnswered::Doubt)
 }
 
 /// The record `answer` reads: this harness session's record under the
@@ -1148,15 +1108,13 @@ mod tests {
         rows.push(notification("P2", 2));
         rows.extend(asks("P2", "call2"));
         let path = scratch(&rows);
-        assert_eq!(
-            answer::call_prompt_id(&path, "call1").as_deref(),
-            Some("P1")
-        );
-        assert_eq!(
-            answer::call_prompt_id(&path, "call2").as_deref(),
-            Some("P2")
-        );
-        assert_eq!(answer::call_prompt_id(&path, "call3"), None);
+        let turn = |call: &str| {
+            let p = late::read(&path, call, 1, |_| question_guard::Origin::TypedLabel);
+            p.map(|p| p.turn)
+        };
+        assert_eq!(turn("call1").as_deref(), Some("P1"));
+        assert_eq!(turn("call2").as_deref(), Some("P2"));
+        assert_eq!(turn("call3"), None);
         let _ = std::fs::remove_file(&path);
     }
 
@@ -1312,18 +1270,26 @@ mod tests {
         // No result entry for the call, and no record at all.
         let rows = vec![typed("P1", 1), typed("P2", 2)];
         let path = scratch(&rows);
-        let turn = call_turn_in(&path, "c");
-        let _ = std::fs::remove_file(&path);
-        assert_eq!(turn.origin, question_guard::Origin::Unknown);
-        let missing = path.with_extension("missing");
-        for turn in [turn, call_turn_in(&missing, "c"), latest_turn_in(&missing)] {
-            assert!(!person_can_answer(
-                &turn,
+        let verdict = |record: &Path| {
+            answer_verdict(
+                Some(record),
+                "c",
+                1,
                 RunMode::Unattended,
                 DispatchMode::Interactive,
-                now()
-            ));
-        }
+                now(),
+            )
+        };
+        assert_eq!(verdict(&path), Err(NotAnswered::NoPerson));
+        let _ = std::fs::remove_file(&path);
+        let missing = path.with_extension("missing");
+        assert_eq!(verdict(&missing), Err(NotAnswered::NoPerson));
+        assert!(!person_can_answer(
+            &latest_turn_in(&missing),
+            RunMode::Unattended,
+            DispatchMode::Interactive,
+            now()
+        ));
         assert_eq!(
             answer_verdict(
                 None,

@@ -313,6 +313,22 @@ fn no_printed_retry_with_the_flag_can_outlast_ten_minutes() {
     assert!(s.writes().is_empty(), "{:?}", s.writes());
 }
 
+#[test]
+fn words_typed_when_turning_down_a_tool_call_are_printed_first() {
+    let mut no = user(
+        "P2",
+        2,
+        "m3",
+        json!([{"type": "tool_result", "tool_use_id": "toolu_x", "is_error": true, "content": "turned down"}]),
+        json!({"toolDenialKind": "user-rejected", "holdsPersonsWords": true}),
+    );
+    no["userFeedback"] = json!("no, use SQLite");
+    let s = session(&[no, notice("P3", 3)]);
+    let e = refused(&s, &answer(&s, "1", &[]));
+    assert_eq!(listed(&e), ids(&[("m3", true)]));
+    assert_eq!(e["typed_since"][0]["text"], json!("no, use SQLite"));
+}
+
 /// Refused with and without the flag, and nothing typed is printed.
 #[track_caller]
 fn doubtful(after: &[Value], says: &str, never: &str) {
@@ -336,6 +352,24 @@ fn a_later_turn_nothing_says_who_started_is_refused_flag_or_not() {
     doubtful(&[unlabelled], says, "SOMEONES-WORDS");
     let sent = queued("m3", "SOMEONES-WORDS", Value::Null);
     doubtful(&[sent, notice("P3", 3)], says, "SOMEONES-WORDS");
+}
+
+/// Nothing else in the record says the pick's turn ended.
+#[test]
+fn a_later_message_too_long_for_the_guard_or_naming_no_turn_ends_the_turn() {
+    let image = json!([
+        {"type": "text", "text": "SOMEONES-WORDS"},
+        {"type": "image", "source": {"type": "base64", "data": "A".repeat(5 << 20)}},
+    ]);
+    let mut long = typed("P3", 3, "m3", "");
+    long["message"]["content"] = image;
+    doubtful(&[long], "can't be shown in full", "SOMEONES-WORDS");
+    let mut nameless = user("P3", 3, "m3", json!("SOMEONES-WORDS"), json!({}));
+    for k in ["promptId", "turnPromptId", "turnPosition"] {
+        nameless.as_object_mut().unwrap().remove(k);
+    }
+    let says = "doesn't say who started a later turn";
+    doubtful(&[nameless], says, "SOMEONES-WORDS");
 }
 
 #[test]

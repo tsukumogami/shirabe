@@ -153,18 +153,24 @@ pub fn keep(session: &str, key: &str, identity: &str, since: &[Typed]) -> Value 
             "kept": false,
             "session": session,
             "key": key,
-            "message": format!("the owner's pick is recorded, but what they typed since was not kept beside it: {}", r.error),
+            "message": format!("the owner's pick is recorded, but koto didn't confirm keeping what they typed since beside it: {}", r.error),
         }),
     }
 }
 
 /// Where the record holds the pick, and what came after it.
 pub struct Pick {
+    /// The id of the turn it was made in.
+    pub turn: String,
     /// The byte offset just past the entry holding the pick, so the turn it
     /// was made in can be read as it stood then.
     pub end: u64,
     /// When the pick was made, in milliseconds since the epoch.
     pub at: Option<i64>,
+    /// Whether the record holds anything past the turn the pick was made in,
+    /// or a line there it can't read or place. False only when the pick's own
+    /// turn is still the latest.
+    pub ended: bool,
     /// The messages the owner typed since, in record order.
     pub since: Result<Vec<Typed>, Doubt>,
 }
@@ -261,6 +267,8 @@ struct Since {
     turns: Vec<Later>,
     asked_again: bool,
     unplaced: bool,
+    /// An entry that names no turn and may have started one.
+    adrift: bool,
 }
 
 impl Since {
@@ -281,7 +289,20 @@ impl Since {
 
     fn user_entry(&mut self, e: &Value) {
         let turn = turn_of(e);
-        match (classify_entry(e), turn) {
+        if hook_row(e) {
+            // A hook's row says nothing about who started a turn already
+            // under way.
+            if let Some(t) = turn {
+                let opens = !self.turns.iter().any(|l| l.turn == t);
+                self.turn(t).not_typed |= opens;
+            }
+            return;
+        }
+        self.refusal_words(e);
+        let origin = classify_entry(e);
+        self.adrift |=
+            turn.is_none() && !matches!(origin, Some(Origin::NotTyped)) && !starts_no_turn(e);
+        match (origin, turn) {
             (Some(Origin::TypedLabel), _) => {
                 self.messages
                     .push(Message::of(e, turn, e.pointer("/message/content")));
@@ -297,12 +318,18 @@ impl Since {
             (None, Some(t)) => {
                 self.turn(t);
             }
-            // The harness's own rows for a command it ran itself, such as a
-            // model change, which starts no turn.
-            (None, None) => {
-                let row = e.get("rowSource").and_then(Value::as_str);
-                self.unplaced |= !matches!(row, Some("local") | Some("harness"));
-            }
+            (None, None) => self.unplaced |= !starts_no_turn(e),
+        }
+    }
+
+    /// What the owner typed when they turned down a tool call. The harness
+    /// records it with the call's result, which carries no label. The words
+    /// are the owner's whoever started the turn, so the message names none.
+    fn refusal_words(&mut self, e: &Value) {
+        match e.get("userFeedback").filter(|w| !w.is_null()) {
+            Some(Value::String(s)) if s.trim().is_empty() => {}
+            Some(words) => self.messages.push(Message::of(e, None, Some(words))),
+            None => self.unplaced |= e.get("holdsPersonsWords") == Some(&Value::Bool(true)),
         }
     }
 
@@ -349,6 +376,21 @@ impl Since {
             .collect::<Option<Vec<Typed>>>()
             .ok_or(Doubt::Unshowable)
     }
+}
+
+/// Whether `e` is a row a hook wrote.
+fn hook_row(e: &Value) -> bool {
+    is(e, "rowSource", "hook") || e.get("hookText") == Some(&Value::Bool(true))
+}
+
+/// Whether an unlabelled entry that names no turn is one that starts none: a
+/// row the harness wrote for a command it ran itself, such as a model change,
+/// or a tool's result.
+fn starts_no_turn(e: &Value) -> bool {
+    let parts = parts(e);
+    is(e, "rowSource", "local")
+        || is(e, "rowSource", "harness")
+        || (!parts.is_empty() && parts.iter().all(|p| is(p, "type", "tool_result")))
 }
 
 /// The turn a user entry belongs to, as the guard reads it.
@@ -457,14 +499,17 @@ pub fn read(
         }
     };
     let (turn, end, at) = pick?;
+    let ended = unread || since.adrift || since.turns.iter().any(|t| t.turn != turn);
     Some(Pick {
         end,
         at,
+        ended,
         since: if unread {
             Err(Doubt::Record)
         } else {
             since.settle(&turn, started_by)
         },
+        turn,
     })
 }
 
@@ -651,6 +696,68 @@ mod tests {
         for e in [bare, odd, nowhere, queued("q", None)] {
             assert_eq!(since(&[e.clone()]), Err(Doubt::Origin), "{e}");
         }
+    }
+
+    /// The result of a tool call the owner turned down, with what they typed.
+    fn turned_down(turn: &str, id: &str, words: Option<&str>) -> Value {
+        let mut e = json!({"type": "user", "turnPromptId": turn, "uuid": id,
+               "toolDenialKind": "user-rejected",
+               "message": {"content": [{"type": "tool_result", "tool_use_id": "x", "is_error": true}]}});
+        if let Some(w) = words {
+            e["userFeedback"] = json!(w);
+            e["holdsPersonsWords"] = json!(true);
+        }
+        e
+    }
+
+    #[test]
+    fn words_typed_when_turning_down_a_tool_call_are_typing() {
+        let said = turned_down("P1", "no", Some("no, use SQLite"));
+        assert_eq!(since(&[said, notice("P2")]), ids(&["no"]));
+        // Whoever started the turn, niwa included.
+        let rows = [
+            typed("P2", "niwa", json!("carry on")),
+            turned_down("P2", "no", Some("no, use SQLite")),
+        ];
+        assert_eq!(since_with(&rows, |_| Origin::NotTyped), ids(&["no"]));
+        // Turned down without a word.
+        assert_eq!(
+            since(&[turned_down("P1", "no", None), notice("P2")]),
+            ids(&[])
+        );
+        // Words the record says are there, but not which.
+        let mut hidden = turned_down("P1", "no", None);
+        hidden["holdsPersonsWords"] = json!(true);
+        assert_eq!(since(&[hidden, notice("P2")]), Err(Doubt::Origin));
+    }
+
+    #[test]
+    fn a_hooks_row_doesnt_say_who_started_a_turn_under_way() {
+        let bare = json!({"type": "user", "turnPromptId": "P2", "message": {"content": "x"}});
+        let hook = json!({"type": "user", "turnPromptId": "P2", "rowSource": "hook",
+                          "message": {"content": "a hook's words"}});
+        assert_eq!(since(&[bare, hook.clone()]), Err(Doubt::Origin));
+        assert_eq!(since(&[hook]), ids(&[]));
+    }
+
+    #[test]
+    fn the_picks_turn_has_ended_unless_nothing_past_it_may_have_come() {
+        let ended = |after: &[Value]| {
+            let r = Record::new(&lines(after));
+            read(&r.0, "c", 1, |_| Origin::TypedLabel).unwrap().ended
+        };
+        let own = json!({"type": "user", "turnPromptId": "P1",
+                         "message": {"content": [{"type": "tool_result", "tool_use_id": "x"}]}});
+        let mut nameless = own.clone();
+        nameless.as_object_mut().unwrap().remove("turnPromptId");
+        let local = json!({"type": "user", "rowSource": "local", "message": {"content": "x"}});
+        assert!(!ended(&[own, nameless, local, queued("q", Some("human"))]));
+        assert!(ended(&[notice("P2")]));
+        assert!(ended(&[
+            json!({"type": "user", "message": {"content": "x"}})
+        ]));
+        let r = Record::new(&format!("{}{{\"type\":\"us", lines(&[])));
+        assert!(read(&r.0, "c", 1, |_| Origin::TypedLabel).unwrap().ended);
     }
 
     #[test]

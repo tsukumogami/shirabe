@@ -96,7 +96,9 @@ const READ_BUDGET: Duration = Duration::from_secs(20);
 const ANSWER_FLEET_READ_TIMEOUT: Duration = Duration::from_secs(80);
 
 /// The longest --read-timeout, in seconds. With READ_BUDGET and the write's
-/// bound, `answer` then still ends inside ten minutes.
+/// bound, `answer` then still ends inside ten minutes, unless a caller adds
+/// --unrelated-through to the longest one by hand: no printed command does
+/// ([`retry_read_max`]).
 const READ_TIMEOUT_MAX_SECS: u64 = 540;
 
 /// The longest --read-timeout a printed retry carries, in seconds. With
