@@ -955,8 +955,8 @@ if it has one, is left open.
   it is merged, or deleted on the owner's word. The report item names either. If the
   unit had been sent out twice, an earlier worker that is still alive isn't asked to
   close its run, nothing of it is cancelled, and its instance stays until a person
-  removes it. That last holds too for an earlier worker that reported by message and was
-  replaced before the upgrade.
+  removes it or its session. Nothing is cancelled either for an earlier worker that
+  reported by message and was replaced before the upgrade.
 - **A worker can be alive and unable to close its run.** A session that is
   suspended, out of quota or mid-compaction answers nothing. R5's bound
   turns that into a cancel, so such a worker shows a cancelled run although

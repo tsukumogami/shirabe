@@ -978,7 +978,7 @@ open is no longer known, so an open pull request refuses its teardown, and so do
 branch when nothing of the unit has merged. The report item names either one (below). An
 earlier worker of a unit sent out twice is found only through a leg, which stayed behind too, so
 nothing of it is cancelled. That worker may still be alive: it isn't asked to close its run, no
-teardown of the unit looks at it, and its instance stays until a person removes it. A `kept` row with no attempt on file is named once, and that visit's
+teardown of the unit looks at it, and its instance stays until a person removes it or its session. A `kept` row with no attempt on file is named once, and that visit's
 attempt is then on file. `--retire` asks for no entry of a row that has ended (below).
 
 A row of an earlier release has no such value. It has the key of its request leg in the manager's run
@@ -1555,14 +1555,17 @@ pull requests, refuses an open one that the latest entry doesn't name, and other
 or without an entry in this run and whatever merged. The retiring entry names each
 pull request that merged or closed since the off-path entry, or every one when this run has no
 entry. It also names a branch that holds commits no merged pull request took (`up_branch_ahead`),
-since the seal and the pass don't compare the branch once something merged. A read that fails
+since the seal and the pass don't compare the branch once something merged. A row with no branch
+skips that read. A read of GitHub that fails
 retires nothing. Main's refusal of a report row that links a pull request comes first and stays.
 Any other row goes by main's rules.
 
-Main abandons the unit's request whenever it writes a retiring entry, and koto refuses that for a
+After such an entry main abandons the request of a unit whose return path is a leg, and koto refuses that for a
 request already closed. More rows get an entry now, so `--retire` reads the request's state first and
-abandons only an open one. With no off-path entry the reason it gives is that the unit had ended and
-its teardown was confirmed, not that its worker was removed outside the run.
+abandons only an open one. A state that can't be read doesn't hold the row: the entry says the release wasn't checked
+and gives the command, as main does when an abandon fails. For an ended row with no off-path entry the reason given to koto is
+that the unit had ended and its teardown was confirmed. The entry of a unit that was removed outside the run
+still says so.
 
 **The handoff comment.** A stopped worker still owes one. For a unit with
 work left open the link may be on its open pull request, not only its issue.

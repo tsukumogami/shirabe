@@ -224,7 +224,8 @@ explaining what happened. Covers
   the worker still listed the row is refused, and so is a row that
   hasn't ended and has no entry. A report row that links a pull request is refused as today
 - [ ] `--retire` reads the state of the unit's request and abandons only an open one, with a case
-  for a closed one, whose entry doesn't say the release failed. With no off-path entry, the reason
+  for a closed one, where no abandon is called and the entry doesn't say the release failed, and one for a state that can't be
+  read, where the row goes and the entry gives the command. A row with no branch goes too. For an ended row with no off-path entry, the reason
   given is that the unit had ended and its teardown was confirmed
 - [ ] The `wait` directive runs it on each visit and submits the off-path event it
   names. An engine test starts from one neutral prompt that names no unit and ends with
@@ -238,7 +239,7 @@ explaining what happened. Covers
   work left open when it matches the sealed facts, and refuse one that changed since. An
   engine test takes a gone worker's unit with an open pull request from `wait` through
   `record` and back
-- [ ] The checks after that (both routes of `--retire`, the handoff seal and the pass's own
+- [ ] The checks after that (`--retire`, the handoff seal and the pass's own
   read of the branch) accept what the unit's latest off-path entry names, by number or
   branch name and not by head, and refuse an open pull request it doesn't name. One case
   for each. The seal and the pass, which list only merged pull requests today, get one more
