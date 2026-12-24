@@ -68,8 +68,9 @@
 # has a CI result to hold it to.
 #
 # is-child answers that question alone, for a route that must not enter a
-# closing state at all. It reads no worktree. A role that can't be read is 2,
-# never a child, so no run skips its closing step on a failed read.
+# closing state at all. It reads no worktree. When koto's parent can't be read
+# and there's no SHARED_BRANCH to settle it, it is 2, never a child, so no run
+# skips its closing step on a failed read.
 #
 # Exit codes:
 #   0  baseline, enter, write: done. check: closed. brief: written, at HEAD.
@@ -279,25 +280,27 @@ EOF
 
 # is_child: true for a child run. session-role.sh answers child, on stderr
 # too, when it can't tell; here that must hold the run, not pass it. It answers
-# root for a coordinated work item, which has no koto parent, so a root is
-# asked for the SHARED_BRANCH it was opened with. koto prints no variables, so
-# that comes from the first event of the session's log.
+# root for a coordinated work item, which has no koto parent, so any session it
+# doesn't call a child is asked for the SHARED_BRANCH it was opened with, which
+# settles it whether or not the role could be read. koto prints no variables, so
+# that comes from the session's log: its first workflow_initialized event, with
+# no later line read, so a bad one doesn't matter.
 is_child() {
-    local err role l dir shared
+    local err role unread dir shared
     err=$(umask 077 && mktemp "${TMPDIR:-/tmp}/run-close.XXXXXX") || fault "cannot create a temporary file"
     role=$("$HERE/../skills/work-on/scripts/session-role.sh" "$SESSION" 2>"$err")
-    if [ "$role" != root ] && [ -s "$err" ]; then
-        l=$(cat "$err")
-        rm -f -- "$err"
-        fault "$l"
-    fi
+    unread=""
+    [ "$role" = root ] || unread=$(cat "$err")
     rm -f -- "$err"
-    [ "$role" != child ] || return 0
+    [ "$role" != child ] || [ -n "$unread" ] || return 0
     dir=$(koto session dir "$SESSION") || fault "could not locate the directory of session [$SESSION]"
-    shared=$(jq -rs '([.[] | select(.type == "workflow_initialized")][0] // error("no workflow_initialized event"))
-        | .payload.variables.SHARED_BRANCH // ""' "$dir/koto-$SESSION.state.jsonl") \
+    shared=$(jq -Rrn '([first(inputs | fromjson? | select(type == "object" and .type == "workflow_initialized"))][0]
+        // error("no workflow_initialized event")) | .payload.variables.SHARED_BRANCH // ""' \
+        "$dir/koto-$SESSION.state.jsonl") \
         || fault "could not read the variables of session [$SESSION] from its log"
-    [ -n "$shared" ]
+    [ -z "$shared" ] || return 0
+    [ -z "$unread" ] || fault "$unread"
+    return 1
 }
 
 MODE="${1:-}"

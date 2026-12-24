@@ -50,6 +50,9 @@
 #   a second push                                the owned PR is adopted (no
 #     second pr create) and the node's line is not duplicated; the plain
 #     body names no head, so it is left unchanged
+#   a last work item already complete            it committed nothing, and the
+#     node's push still takes an earlier item's unpushed commit to origin and
+#     records it as the node's head
 #   the verification deferral                    a work item's child holding
 #     verification_deferral, or the run's hosted-ci reason: the new node PR's
 #     second part carries phase-6-pr.md's ## Verification section, one
@@ -376,6 +379,29 @@ push_node
 SHA3=$(git -C "$WT" rev-parse HEAD)
 [ "$RC" -eq 0 ] && [ "$(rec_node "$CT_CORE" | jq -r '"\(.head) \(.merged_head)"')" = "$SHA3 $SHA2" ] \
     && pass "a push keeps a recorded merged_head" || fail "merged_head after a push: [$(rec_node "$CT_CORE")]"
+
+# --- a last work item that was already complete ------------------------------------
+#
+# fresh_repo's one commit is work item 1's, which stayed local as every item's
+# does; item 2 was already complete and committed nothing. No item's own end
+# looks for item 1's commit, so the node's push is what takes it along.
+
+np_case last-complete
+ct_write_db
+fresh_repo last-complete
+SHA1=$(git -C "$WT" rev-parse HEAD)
+[ -z "$(git -C "$REPO" ls-remote origin "refs/heads/impl/t-$CT_CORE")" ] \
+    && pass "an earlier work item's commit is on no remote branch before the node's push" \
+    || fail "last-complete: the node branch is on the remote before the push"
+push_node
+if [ "$RC" -eq 0 ] && [ "$(git -C "$REPO" ls-remote origin "refs/heads/impl/t-$CT_CORE" | cut -f1)" = "$SHA1" ]; then
+    pass "the node's push after a last item that committed nothing takes the earlier item's commit along"
+else
+    fail "last-complete push: rc=$RC; $(tail -3 "$CASE/stderr")"
+fi
+[ "$(rec_node "$CT_CORE" | jq -r '.head')" = "$SHA1" ] \
+    && pass "and records that commit as the node's head" \
+    || fail "last-complete: run/node [$(rec_node "$CT_CORE")]"
 
 # --- a recorded node with nothing owned to adopt -----------------------------------
 

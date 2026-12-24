@@ -43,7 +43,10 @@
 #               works; a root run's stop enters exit_closing; a role that can't
 #               be read holds the check and is never taken for a child's; a
 #               coordinated work item, which has no koto parent, is a child
-#               by its SHARED_BRANCH, and a dispatched root run isn't one
+#               by its SHARED_BRANCH, even when its role can't be read, and a
+#               dispatched root run isn't one; an item already complete reads
+#               as a terminal the coordinated run goes on from; a session whose
+#               log is gone is never taken for a child
 #   the script  usage and environment faults exit 2; a branch with no upstream
 #               passes when a remote branch holds HEAD
 #
@@ -855,6 +858,41 @@ eq "and writes none" no "$(brief)"
 tick '{"outcome":"already_complete","step":"analysis","reason":"It was there."}'
 eq "and it ends as already complete" done_already_complete "$AT"
 (cd "$REPO" && "$RC" is-child "$S") >/dev/null 2>&1; eq "is-child: a coordinated work item" 0 $?
+# The owning session goes on to the node's next item only when it reads one of
+# two terminals through child-read.sh, so the item above doesn't stop the node.
+# The earlier item's commit is still only here: node-push_test.sh has the push
+# that takes it along.
+has "the coordinated run goes on past a work item already complete" \
+    "A child at a terminal other than \`done\` or \`done_already_complete\` can't be resolved either" \
+    "$(cat "$SRC_ROOT/skills/execute/koto-templates/execute-coordinated.md")"
+eq "which is what the owning session reads of this one" "done_already_complete true" \
+    "$(cd "$WORKDIR" && "$PLUGIN/skills/execute/scripts/child-read.sh" "$REPO" status "$S" | jq -r '"\(.current_state) \(.is_terminal)"')"
+eq "and the earlier item's commit is still unpushed" "" "$(cd "$REPO" && git branch -r --contains HEAD)"
+ITEM=$S
+# The role can't be read (koto's session list fails): SHARED_BRANCH still settles
+# an item, and nothing settles a root run.
+REAL_KOTO=$(command -v koto)
+mkdir -p "$WORKDIR/nolist"
+cat >"$WORKDIR/nolist/koto" <<EOF
+#!/usr/bin/env bash
+if [ "\${1:-} \${2:-}" = "session list" ]; then echo "koto: session list refused" >&2; exit 1; fi
+exec "$REAL_KOTO" "\$@"
+EOF
+chmod +x "$WORKDIR/nolist/koto"
+(cd "$REPO" && PATH="$WORKDIR/nolist:$PATH" "$RC" is-child "$ITEM") >/dev/null 2>&1; eq "is-child: a work item whose role can't be read" 0 $?
+open_item workon
+(cd "$REPO" && PATH="$WORKDIR/nolist:$PATH" "$RC" is-child "$S") >/dev/null 2>&1; eq "is-child: a root run whose role can't be read" 2 $?
+(cd "$REPO" && PATH="$WORKDIR/nolist:$PATH" "$RC" check "$S") >/dev/null 2>&1; eq "and its check holds" 2 $?
+# The log: a bad line after the first event changes nothing, and a log that
+# isn't there never makes a child.
+LOG="$(k session dir "$ITEM")/koto-$ITEM.state.jsonl"
+cp "$LOG" "$WORKDIR/item.log" || fail "the work item's log"
+printf '{"torn\n' >>"$LOG"
+(cd "$REPO" && "$RC" is-child "$ITEM") >/dev/null 2>&1; eq "is-child: a work item with a bad line in its log" 0 $?
+rm -f -- "$LOG"
+(cd "$REPO" && "$RC" is-child "$ITEM") >/dev/null 2>&1; eq "is-child: a work item whose log is gone" 2 $?
+(cd "$REPO" && "$RC" check "$ITEM") >/dev/null 2>&1; eq "and its check holds" 2 $?
+cp "$WORKDIR/item.log" "$LOG"
 open_item stop-15 --var SHARED_BRANCH=impl/plan-node
 put failure_reason "plan_validation exit: a duplicate"
 tick "$GO"
