@@ -407,13 +407,15 @@ states them.
   at a closing step while its worktree holds a stray file, an uncommitted
   change or an unpushed commit, names each, and goes on once they're cleared;
   it then writes its run-end brief before it reaches its ending. A file there
-  before the run is named and doesn't stop it. A run that can't clear
-  something, or was told not to push, ends blocked with its reason and writes
-  no brief there (R8), unless it is an /execute run that has seen its pull
-  request merged: then it goes on, as R9 says. `references/handoff-brief.md`
-  lists the endings that write no brief, with the reason for each. A run
-  opened before the change ends as it did. This was held while the design for
-  #1230 was in progress, and was placed by #3001. Serves: E1, E4.
+  before the run is named and doesn't stop it; for a run that carries on an
+  earlier one's work, that means before the earlier run, when it left a record.
+  A run that can't clear something, or was told not to push, ends blocked with
+  its reason and writes no brief there (R8), unless it is an /execute run that
+  has seen its pull request merged: then it goes on, as R9 says.
+  `references/handoff-brief.md` lists the endings that write no brief, with the
+  reason for each. A run opened before the change ends as it did. This was held
+  while the design for #1230 was in progress, and was placed by #3001. Serves:
+  E1, E4.
 
 ### Traceability
 

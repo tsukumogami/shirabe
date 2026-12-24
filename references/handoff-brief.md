@@ -548,9 +548,14 @@ The check blocks on what `closing-step.sh` names, and on a tracked file with a
 change that isn't committed (`uncommitted: <path>`), which `closing-step.sh`
 doesn't look at. It deletes, commits and pushes nothing. What was in the
 worktree when the run opened is recorded then, named at the end and not blocked
-on. A run that was opened before this existed keeps its own template and ends
-as it did. When the pushed head isn't the one the run reached its end on, the
-run goes back to its CI state rather than end on an unchecked commit.
+on. A run that carries on another's work takes that run's record instead: a fix
+round, a run that continues a waiting one, and an `/execute` run that replaces a
+finished one. So a file that appeared since the earlier run opened stops it. When
+the earlier run has no record, a replacing `/execute` run records what is there
+as it opens, and for the other two every leftover counts. A run that was opened
+before this existed keeps its own template and ends as it did. When HEAD isn't
+the head the remote branch had as the run reached its end, the run goes back to
+its CI state rather than end on an unchecked commit.
 
 No reviewer sees a commit made at the check, so only a leftover that changes no
 behaviour is committed there. Anything else ends the run as blocked. A pull
@@ -583,7 +588,9 @@ which runs the check again first. It has no `--keep-record`: with no path set,
 no keep record is written.
 
 A run that goes back to `closing_check` loses the brief it wrote before, which
-describes the worktree as it was, and writes a new one once the check passes.
+describes the worktree as it was. It writes a new one when it leaves the check for
+its brief: with nothing left, or, on an `/execute` run that has seen its merge,
+with what is left named. A run that ends as blocked there writes none.
 `exit_closing` drops nothing.
 
 These endings write no brief, each for its own reason:

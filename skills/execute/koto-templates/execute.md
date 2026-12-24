@@ -23,9 +23,13 @@
 #
 # Merge and results. After ci_monitor the run decides whether to merge, in koto
 # states rather than prose: merge_readiness records a verdict (a default action
-# running record-merge-verdict.sh), merge_route routes on it through
-# non-overridable context-matches gates, merge_attempt is the agent-run merge
-# call behind a non-overridable MERGE gate, and merge_confirm re-reads the PR.
+# running record-merge-verdict.sh), and merge_route routes on it through
+# non-overridable context-matches gates. A verdict of mergeable, awaiting or
+# merged goes first to closing_check (nothing stray, uncommitted or unpushed)
+# and run_brief (the run-end brief), both on scripts/run-close.sh; run_brief
+# then sends the run where its verdict says. merge_attempt is the agent-run
+# merge call behind a non-overridable MERGE gate, and merge_confirm re-reads
+# the PR.
 # merge_confirm is the only state with an edge into `merged`. Every edge into a
 # terminal assigns `outcome` (and `step` or `reason` only when the edge fixes
 # the value as a literal); a value that comes from a script's output is written
@@ -1771,12 +1775,14 @@ states:
   # A run about to end with its pull request ready, or about to merge it,
   # comes here first. run-close.sh check exits 0 with nothing in the way, 1
   # with a stray file, an uncommitted change or an unpushed commit named, 2
-  # when it can't tell, and 3 when the head isn't the one the verdict was
-  # read on, which enter recorded on the way in. A commit pushed to
+  # when it can't tell, and 3 when the head isn't the one the remote branch had
+  # as the run got here, which enter recorded. A commit pushed to
   # clear the check goes back through ci_monitor and a new verdict. A gate
   # that timed out answers -1. Nothing here deletes, commits or pushes. A pull
   # request already merged comes here too, but `blocked` then goes on to
   # run_brief with what is left named: landed work never ends as blocked.
+  # `blocked` has an edge per code, here and at run_brief, because a `when`
+  # matches one value: a code with no edge would hold the run with no way out.
   closing_check:
     # A brief from an earlier lap names what was left then, not now.
     clear_on_entry: [brief/brief.md]
@@ -2847,7 +2853,7 @@ Push with `{{PLUGIN_ROOT}}/skills/execute/scripts/push-and-record.sh {{SESSION_N
 
 Then tick with no evidence, and the check runs again. A line `there before this run` is only for your information.
 
-`head-moved` means HEAD isn't the commit the verdict was read on, as after pushing a commit here. When the branch on GitHub is ahead of HEAD, run `git pull --ff-only` first, or the same line comes back. Submit `closing_status: pushed`, and the run watches CI on it and reads a new verdict.
+`head-moved` means HEAD isn't the commit the remote branch had when the run got here, as after pushing a commit here, so the verdict may not be about it. When the branch on GitHub is ahead of HEAD, run `git pull --ff-only` first, or the same line comes back. Submit `closing_status: pushed`, and the run watches CI on it and reads a new verdict.
 
 A run that was told not to push doesn't push to get past this. When that holds, or
 something can't be settled, submit `closing_status: blocked` with `closing_detail`

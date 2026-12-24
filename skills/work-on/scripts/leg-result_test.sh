@@ -21,9 +21,10 @@
 #      fields, result_report requires outcome, step and reason, and
 #      result_check runs result-fields.sh.
 #   2. Engine: a fixture built from the SHIPPED state blocks (pr_creation,
-#      ci_monitor, ci_pass_counting, cascade_entry, result_report,
-#      result_check and the three terminals, extracted from the template at
-#      run time, with the real result-fields.sh) is opened on a `work-on` leg
+#      ci_monitor, ci_pass_counting, cascade_entry, closing_check,
+#      result_report, result_check and the three terminals, extracted from the
+#      template at run time, with the real result-fields.sh and a run-close.sh
+#      that passes) is opened on a `work-on` leg
 #      and driven to each terminal, and koto's record of the leg is read:
 #        - root, created + pr_url, CI green, fields stated: done, with
 #          outcome, step, reason and pr non-empty and the other seven fields
@@ -216,7 +217,7 @@ stub_block() {
 # build <dir> <gate=exit>...: a fixture named work-on.md, since koto admits a
 # session to a leg by its template's file name. `start` routes to the shipped
 # pr_creation (go: pr) or, as analysis's already-complete edge does, to the
-# shipped result_report with result_route already_complete (go: already); the
+# shipped closing_check with result_route already_complete (go: already); the
 # shipped ci_monitor, ci_pass_counting, cascade_entry, result_report,
 # result_check, done, done_already_complete, release_issue (the hand-back
 # every stop at done_blocked passes; with no issue-take.sh under the fake root

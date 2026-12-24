@@ -579,8 +579,8 @@ states:
   # A run about to end with its pull requests ready comes here first.
   # run-close.sh check exits 0 with nothing in the way, 1 with a stray file,
   # an uncommitted change or an unpushed commit named, 2 when it can't tell,
-  # and 3 when the head isn't the one the verdict was read on, which enter
-  # recorded on the way in. A commit pushed to clear the check goes back to
+  # and 3 when the head isn't the one the remote branch had as the run got
+  # here, which enter recorded. A commit pushed to clear the check goes back to
   # coord_verdict, which reads the pull requests again. A gate that timed out
   # answers -1. Nothing here deletes, commits or pushes. A coordination pull
   # request already merged, as after every --merge run, comes here too, but
@@ -588,6 +588,8 @@ states:
   # never ends as blocked. A merge that was called and not seen is recorded as
   # merged too, with its pull request still in `waiting`; `blocked` then goes
   # to coord_merge_confirm, whose read decides whether the work has landed.
+  # `blocked` has an edge per code, here and at run_brief, because a `when`
+  # matches one value: a code with no edge would hold the run with no way out.
   closing_check:
     # A brief from an earlier lap names what was left then, not now.
     clear_on_entry: [brief/brief.md]
@@ -1186,7 +1188,7 @@ This is the coordination checkout. An outline commit the loop left here is this 
 
 Then tick with no evidence, and the check runs again. A line `there before this run` is only for your information.
 
-`head-moved` means HEAD isn't the commit the verdict was read on, as after pushing a commit here. When the branch on GitHub is ahead of HEAD, run `git pull --ff-only` first, or the same line comes back. Submit `closing_status: pushed`, and koto reads the coordinated verdict again.
+`head-moved` means HEAD isn't the commit the remote branch had when the run got here, as after pushing a commit here, so the verdict may not be about it. When the branch on GitHub is ahead of HEAD, run `git pull --ff-only` first, or the same line comes back. Submit `closing_status: pushed`, and koto reads the coordinated verdict again.
 
 A run that was told not to push doesn't push to get past this. When that holds, or
 something can't be settled, submit `closing_status: blocked` with `closing_detail`

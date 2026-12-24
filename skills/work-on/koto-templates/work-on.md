@@ -615,8 +615,11 @@ states:
   # The same two checks in front of validation_exit, the ending of a run that
   # found its task not worth doing: it is a success, so it leaves a brief. No
   # head was watched by CI on this path, so run-close.sh never answers 3 for a
-  # moved head. koto can't copy a context key into an assignment, so a stop here
-  # takes the verdict from closing_detail, which the directive asks for.
+  # moved head, and brief_written's 3, the check failing again, is
+  # worktree_closed's own answer on the next tick. Every other failing code has
+  # its own `blocked` edge, as at closing_check. koto can't copy a context key
+  # into an assignment, so a stop here takes the verdict from closing_detail,
+  # which the directive asks for.
   exit_closing:
     gates:
       worktree_closed:
@@ -678,7 +681,6 @@ states:
           gates.brief_written.exit_code: 2
         context_assignments:
           failure_reason: "exit_closing blocked, after the task was stopped by its own verdict: ${evidence.closing_detail}"
-
       - target: release_issue
         when:
           closing_status: blocked
@@ -686,6 +688,7 @@ states:
           gates.brief_written.exit_code: -1
         context_assignments:
           failure_reason: "exit_closing blocked, after the task was stopped by its own verdict: ${evidence.closing_detail}"
+
   validation_exit:
     terminal: true
     result:
@@ -1178,7 +1181,8 @@ states:
         when:
           plan_outcome: plan_ready
           gates.plan_artifact.exists: true
-      # Through result_report, where the run states its leg result's fields.
+      # Through closing_check, then result_report, where the run states its
+      # leg result's fields.
       - target: closing_check
         when:
           plan_outcome: already_complete
@@ -5011,10 +5015,13 @@ states:
   # Every root run that finishes comes through here first. run-close.sh check
   # exits 0 with nothing in the way, 1 with a stray file, an uncommitted
   # change or an unpushed commit named, 2 when it can't tell, and 3 when the
-  # head isn't the one CI passed on, which enter recorded on the way in: a
-  # commit pushed to clear the check goes back through ci_monitor. Nothing
-  # here deletes, commits or pushes. A run that can't clear it, or was told
-  # not to push, ends at done_blocked with its reason, through release_issue.
+  # head isn't the one the remote branch had as the run got here, which enter
+  # recorded: a commit pushed to clear the check goes back through ci_monitor.
+  # A gate that timed out answers -1. Nothing here deletes, commits or pushes.
+  # A run that can't clear it, or was told not to push, ends at done_blocked
+  # with its reason, through release_issue. `blocked` has an edge per code
+  # because a `when` matches one value: a code with no edge would hold the run
+  # here with no way out.
   closing_check:
     # A brief from an earlier lap describes the worktree as it was then.
     clear_on_entry: [brief/brief.md]
@@ -5083,8 +5090,9 @@ states:
   # terminal. koto refuses a submission that leaves out outcome, step or
   # reason; it has no length cap on a string, so result_check enforces the
   # caps, and the pull request a done run opened, before the terminal
-  # resolves its result map from these keys. result_route was written by the
-  # edge in: `done` from the cascade, `already_complete` from analysis.
+  # resolves its result map from these keys. result_route was written on the
+  # edge into closing_check, the state before this one: `done` from
+  # cascade_entry or cascade_run, `already_complete` from analysis.
   #
   # brief_written holds the submission until the run-end brief is there and
   # was written at HEAD; 3 means the worktree is no longer closed, and goes
@@ -5160,13 +5168,13 @@ states:
           gates.brief_written.exit_code: 2
         context_assignments:
           failure_reason: "result_report: the run-end brief could not be written: ${evidence.reason}"
-
       - target: release_issue
         when:
           outcome: blocked
           gates.brief_written.exit_code: -1
         context_assignments:
           failure_reason: "result_report: the run-end brief could not be written: ${evidence.reason}"
+
   # result-fields.sh check: every cap holds, outcome matches the route, and a
   # done run names its pull request. 0 goes to done, 3 to
   # done_already_complete; anything else holds here with its findings until
@@ -7260,7 +7268,7 @@ behaviour: don't commit it here, stop as below and name it.
 Then tick with no evidence, and the check runs again. A line `there before this run`
 is only for your information.
 
-`head-moved` means HEAD isn't the commit CI passed on, as after pushing a commit here. When the branch on GitHub is ahead of HEAD, run `git pull --ff-only` first, or the same line comes back.
+`head-moved` means HEAD isn't the commit the remote branch had when the run got here, as after pushing a commit here, so CI may not have passed on it. When the branch on GitHub is ahead of HEAD, run `git pull --ff-only` first, or the same line comes back.
 Submit `closing_status: pushed`, and the run watches CI on it.
 
 A run that was told not to push doesn't push to get past this. When that holds, or

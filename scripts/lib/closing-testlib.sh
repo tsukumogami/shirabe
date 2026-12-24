@@ -17,10 +17,15 @@
 #       tick again.
 #
 #   before_closing <execute template> > <copy>
-#       The template as it was before it had closing_check and run_brief, with
-#       each edge into closing_check back on the ending it led to. koto pins a
-#       run to the template it was opened with, so a run opened then still
-#       calls today's scripts from these states.
+#       The template without closing_check and run_brief, each edge into
+#       closing_check back on the ending it led to before. koto pins a run to
+#       the template it was opened with, so a run opened then still calls
+#       today's scripts from these states. It isn't the old template byte for
+#       byte: the result keys `left` and `no_brief` stay in the copy and, in
+#       the coordinated one, coord_merge_confirm's added gates and its edges
+#       to done_blocked. Only the dropped states and edges write closing_left,
+#       no_brief and merge_seen, so without them that state ends a run as the
+#       old one did.
 #
 # bash 3.2, POSIX awk.
 

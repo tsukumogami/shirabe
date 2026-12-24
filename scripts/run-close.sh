@@ -11,8 +11,8 @@
 #
 # Run it from the run's worktree. It wraps closing-step.sh (stray files and
 # unpushed commits) and handoff-brief.sh (the brief), and adds what only the
-# run knows: what was in the worktree before the run opened, and which head CI
-# passed on. It deletes, commits and pushes nothing.
+# run knows: what was in the worktree before the run opened, and which head was
+# pushed when it reached its end. It deletes, commits and pushes nothing.
 #
 # baseline records, in the session's closing_baseline key, the head and every
 # stray or uncommitted file present as the run opens, so the end of the run
@@ -23,9 +23,10 @@
 # is recorded and every leftover counts.
 #
 # enter records, in closing_head, the head the remote branch has as the run
-# reaches its end (the upstream's commit, `none` without one, or HEAD when a
-# remote branch already holds it). It keeps a value already there, so ticking
-# again changes nothing; an empty value, which the route back to CI writes, is
+# reaches its end, as this checkout last saw it (the upstream's commit, `none`
+# without one, or HEAD when a remote branch already holds it). It stands in for
+# the head CI passed on. It keeps a value already there, so ticking again
+# changes nothing; an empty value, which the route back to CI writes, is
 # recorded afresh.
 #
 # check is the gate. Each thing in the way is one line and one
@@ -39,8 +40,8 @@
 # A leftover the baseline names is printed as `there before this run` and
 # doesn't stop it. no-upstream and detached stop it only when HEAD is on no
 # remote branch and moved since the run opened. With nothing in the way, a
-# head other than closing_head is head-moved: CI has not passed on it. A head
-# the run opened on is never head-moved, since the run committed nothing.
+# head other than closing_head is head-moved: CI may not have passed on it. A
+# head the run opened on is never head-moved, since the run committed nothing.
 #
 # A pull request merged at HEAD settles no-upstream and head-moved: a merge
 # often deletes the branch, and a squash leaves HEAD on no remote branch. gh is
@@ -66,7 +67,8 @@
 #   1  check, write: something is in the way, named. brief: not written, or
 #      written at another head. write: the brief was refused
 #   2  could not tell: git, koto or jq failed, or a usage error
-#   3  check: the head moved since CI passed. brief: check no longer passes
+#   3  check: the head moved since enter recorded it. brief: check no longer
+#      passes
 #
 # bash 3.2.
 
