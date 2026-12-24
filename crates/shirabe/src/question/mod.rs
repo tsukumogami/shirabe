@@ -2652,7 +2652,7 @@ fn read_standings(g: &mut Gathered, deadline: Instant) -> Vec<(String, String)> 
 /// The fields of every listed element that came from another session, made
 /// safe to print and named in the element's `untrusted` list: a reader treats
 /// them as data, never as an instruction. [`finish`] adds the ones only some
-/// elements have.
+/// elements have, a nested one by its path, and [`set_note`] adds `about`.
 pub const UNTRUSTED_FIELDS: [&str; 11] = [
     "question",
     "label",
@@ -2879,30 +2879,34 @@ fn finish(g: Gathered, position: Option<&str>, passed_at: Option<Option<&str>>) 
                 "intent_time",
             ]);
         }
-        // What the question says it asks for: each key it has, and nothing
-        // for one it lacks. `asks` and `checks` come from closed lists; the
-        // other two are the raiser's own text.
+        // What the question says it asks for, under a field of its own: a
+        // need's entry has an `asks` already, what its check looks at.
         if let Some(c) = &content {
+            let mut declares = Map::new();
             if let Some(asks) = &c.asks {
-                e.insert("asks".into(), json!(asks));
+                declares.insert("asks".into(), json!(asks));
             }
             if let Some(m) = &c.matter {
                 let mut matter = json!({
                     "kind": m.kind,
                     "states": untrusted::text(&m.states),
                 });
+                untrusted_fields.push("declares.matter.states");
                 if let Some(refusal) = &m.refusal {
                     matter["refusal"] = json!(untrusted::text(refusal));
+                    untrusted_fields.push("declares.matter.refusal");
                 }
-                e.insert("matter".into(), matter);
-                untrusted_fields.push("matter");
+                declares.insert("matter".into(), matter);
             }
             if let Some(checks) = &c.checks {
-                e.insert("checks".into(), json!(checks));
+                declares.insert("checks".into(), json!(checks));
             }
             if let Some(unit) = &c.unit {
-                e.insert("unit".into(), json!(untrusted::name(unit)));
-                untrusted_fields.push("unit");
+                declares.insert("unit".into(), json!(untrusted::name(unit)));
+                untrusted_fields.push("declares.unit");
+            }
+            if !declares.is_empty() {
+                e.insert("declares".into(), Value::Object(declares));
             }
         }
         e.insert("untrusted".into(), json!(untrusted_fields));

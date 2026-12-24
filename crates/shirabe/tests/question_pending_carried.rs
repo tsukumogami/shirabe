@@ -10,7 +10,7 @@
 mod question_support;
 
 use question_support::*;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 fn element(identity: &str, session: &str, addressee: &str) -> Value {
     item(identity, session, "this-host", addressee)
@@ -231,47 +231,84 @@ fn a_takeover_of_a_carried_run_reads_the_nearest_three_and_names_the_rest() {
     );
 }
 
+/// `stored`, raised by `worker` and waiting on `waits_on`, as `pending` lists
+/// it at `manager`: its groups, the group it is in, and its element.
+fn listed_with(stored: &[u8], waits_on: &str, group: &str) -> (Value, Map<String, Value>) {
+    let s = Standin::new();
+    s.fleet_koto();
+    let q = s.serve("worker", "000000000001", stored, "");
+    s.fleet(None, &[element(&q, "worker", waits_on)], &[]);
+    let p = pending(&s, "manager");
+    (
+        p["groups"].clone(),
+        p[group][0].as_object().expect(group).clone(),
+    )
+}
+
+/// List `plain` with all four declared keys and with each alone, and require
+/// the element of `plain` with nothing but `declares` and its names in
+/// `untrusted` added.
+fn declares_and_nothing_else(plain: &[u8], waits_on: &str, group: &str) {
+    let (groups, bare) = listed_with(plain, waits_on, group);
+    assert!(!bare.contains_key("declares"), "{bare:?}");
+    let mut cases: Vec<Vec<(&str, &str)>> = vec![DECLARED_KEYS.to_vec()];
+    cases.extend(DECLARED_KEYS.iter().map(|k| vec![*k]));
+    for keys in cases {
+        let (g, mut entry) = listed_with(&stored_with(plain, &keys), waits_on, group);
+        assert_eq!(g, groups);
+        let mut want = Map::new();
+        let mut named: Vec<Value> = Vec::new();
+        for (key, value) in &keys {
+            let mut value: Value = serde_json::from_str(value).unwrap();
+            // Free text is made safe to print and named as data, by its path;
+            // a value from a closed list isn't.
+            if *key == "matter" {
+                value["refusal"] = json!("merge denied: \\*owner\\* only");
+                named.push(json!("declares.matter.states"));
+                named.push(json!("declares.matter.refusal"));
+            }
+            if *key == "unit" {
+                named.push(json!("declares.unit"));
+            }
+            want.insert(key.to_string(), value);
+        }
+        assert_eq!(entry.remove("declares"), Some(Value::Object(want)));
+        let mut untrusted = entry.remove("untrusted").unwrap();
+        let untrusted = untrusted.as_array_mut().unwrap();
+        let before = bare["untrusted"].as_array().unwrap();
+        assert!(before.iter().all(|f| untrusted.contains(f)));
+        untrusted.retain(|f| !before.contains(f));
+        assert_eq!(*untrusted, named);
+        // Nothing else differs.
+        let mut rest = bare.clone();
+        rest.remove("untrusted");
+        assert_eq!(entry, rest);
+    }
+}
+
 #[test]
 fn a_question_that_says_what_it_asks_for_is_listed_in_the_same_group_with_its_keys() {
     let plain = stored_of(&good());
-    let of = |stored: &[u8], waits_on: &str| {
-        let s = Standin::new();
-        s.fleet_koto();
-        let q = s.serve("worker", "000000000001", stored, "");
-        s.fleet(None, &[element(&q, "worker", waits_on)], &[]);
-        let p = pending(&s, "manager");
-        let entry = p["questions"][0].as_object().unwrap().clone();
-        (p["groups"].clone(), entry)
-    };
     for waits_on in ["person:owner", "session:manager", "session:other"] {
-        let (groups, bare) = of(&plain, waits_on);
-        for (key, _) in DECLARED_KEYS {
-            assert!(!bare.contains_key(key), "{key} on a question without it");
-        }
-        let mut cases: Vec<Vec<(&str, &str)>> = vec![DECLARED_KEYS.to_vec()];
-        cases.extend(DECLARED_KEYS.iter().map(|k| vec![*k]));
-        for keys in cases {
-            let (g, mut entry) = of(&stored_with(&plain, &keys), waits_on);
-            assert_eq!(g, groups);
-            let untrusted = entry.remove("untrusted").unwrap();
-            for (key, value) in &keys {
-                let mut want: Value = serde_json::from_str(value).unwrap();
-                if *key == "matter" {
-                    // Another session's text, made safe to print.
-                    want["refusal"] = json!("merge denied: \\*owner\\* only");
-                }
-                assert_eq!(entry.remove(*key), Some(want), "{key}");
-                // Free text is named as data; a value from a closed list isn't.
-                assert_eq!(
-                    untrusted.as_array().unwrap().contains(&json!(key)),
-                    ["matter", "unit"].contains(key),
-                    "{key}: {untrusted}"
-                );
-            }
-            // Nothing else differs, and no key the question lacks shows.
-            let mut rest = bare.clone();
-            rest.remove("untrusted");
-            assert_eq!(entry, rest);
-        }
+        declares_and_nothing_else(&plain, waits_on, "questions");
     }
+}
+
+/// A need that names a check has an `asks` of its own, what the check looks
+/// at, which the declared one neither replaces nor stands in for.
+#[test]
+fn a_need_that_says_what_it_asks_for_keeps_what_its_check_looks_at() {
+    let mut need = good();
+    let o = need.as_object_mut().unwrap();
+    o.insert("need".into(), json!("reserved-step"));
+    o.insert("needed".into(), json!("Merge it."));
+    o.insert(
+        "label".into(),
+        json!("reserved-step merge https://github.com/o/r/pull/12"),
+    );
+    let plain = stored_of(&need);
+    let (_, bare) = listed_with(&plain, "person:owner", "needs");
+    assert_eq!(bare["check"], json!("pull-request-merged"));
+    assert_eq!(bare["asks"], json!("whether o/r#12 is merged"));
+    declares_and_nothing_else(&plain, "person:owner", "needs");
 }

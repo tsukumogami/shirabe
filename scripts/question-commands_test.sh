@@ -30,7 +30,8 @@
 #     the session that raised it reached its terminal state
 #   a stored question that says what it asks for (asks, matter, checks, unit)
 #     renders as the same question without the keys, pending lists it with
-#     them, and raise refuses content holding them with nothing recorded
+#     them under declares, raise refuses content holding them with nothing
+#     recorded, and an answered prompt for it reads verified
 #   an answered prompt is recorded as the owner's, reads verified and is
 #     listed under answered until a decision cites it
 #   each check koto makes of the prompt refuses with its own name, nothing
@@ -317,7 +318,7 @@ if [ "$RC" -eq 0 ] && [ -n "$Q_KEYED" ] \
 else
     fail "render of a question with the keys exited $RC: $(cat "$T/keyed.out" "$T/keyed.err")"
 fi
-if [ "$(jq -cS --arg q "$Q_KEYED" '.questions[] | select(.identity == $q) | {asks, matter, checks, unit}' "$T/keyed-pending.out")" = "$(printf '{%s}' "$KEYS" | jq -cS .)" ]; then
+if [ "$(jq -cS --arg q "$Q_KEYED" '.questions[] | select(.identity == $q) | .declares' "$T/keyed-pending.out")" = "$(printf '{%s}' "$KEYS" | jq -cS .)" ]; then
     pass "pending lists it with what it asks for"
 else
     fail "pending does not show the keys: $(cat "$T/keyed-pending.out" "$T/keyed.err")"
@@ -514,6 +515,15 @@ answer_fresh() {
     CLAUDE_CODE_SESSION_ID="$h" "$SHIRABE" question answer "$1" --in manager >"$T/a.out" 2>"$T/a.err"
     RC=$?
 }
+
+# The question that says what it asks for: with no --call, answer finds the
+# prompt by the words it reads from the stored content.
+answer_fresh "$Q_KEYED" "SQLite"
+if [ "$RC" -eq 0 ] && [ "$(jq -r '.text' "$T/a.out")" = "SQLite" ] && [ "$(jq -r '.reading' "$T/a.out")" = verified ]; then
+    pass "a question that says what it asks for takes the owner's answer as any other"
+else
+    fail "answer to a question with the keys exited $RC: $(cat "$T/a.out" "$T/a.err")"
+fi
 
 # A reply typed into the prompt rather than chosen is recorded as typed.
 content "$T/free.json" "case free text" "Which store, case free text?"
