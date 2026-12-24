@@ -566,8 +566,8 @@ too.
 For the owner's instruction, `shirabe question` gains a verb, `ruling`. It
 uses the check `answer --typed` uses, that the session's latest turn is one
 the owner typed. It also requires that turn to name the unit, by its topic
-or by the number of its issue or pull request, and to be later than the
-unit's latest dispatch. It then records the judgment
+or by the URL or number of its issue or pull request when no other unit shares
+it, and to be later than the unit's latest dispatch. It then records the judgment
 with the owner as decider and the turn as evidence.
 
 The off-path check today takes a decision from any session outside the
@@ -1662,9 +1662,12 @@ its record entry is first written, so one already delivered isn't sent again.
 **`shirabe question ruling --in <session> --unit <topic>`.** Refuses with
 exit 9 unless the session's latest turn is one the owner typed after the
 opening turn, and that turn
-names the unit, as a whole word: its topic, the URL of its issue or pull
-request, or `#<n>` when that number matches one row only. The turn also has to
-be later than the unit's latest dispatch, so the turn that asked for the work
+names the unit, as a whole word: its topic, or the URL or `#<n>` of its issue or
+pull request. `owner/repo#n` counts as the URL. A URL or a number counts only
+when this unit alone has it, since two units can share an issue. A turn that
+gives only a shared one is refused, and the refusal says to name the unit by its
+topic. A number that is both the issue and the pull request of this one unit is
+accepted. The turn also has to be later than the unit's latest dispatch, so the turn that asked for the work
 can't close it. That time comes from where the off-path check takes it today:
 the latest `dispatch` evidence naming the unit in the log of the manager's run, which `--in` names, or that
 run's own start for a carried unit, which has none there. When neither gives

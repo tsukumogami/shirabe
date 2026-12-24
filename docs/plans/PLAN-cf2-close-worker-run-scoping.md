@@ -821,12 +821,15 @@ Issue 10 is its first caller. Nothing reads the turn a second time later.
 
 - [ ] `shirabe question ruling --in <session> --unit <topic>` prints `<session> <id>`
   when the session's latest turn was typed by the owner and names the unit as a whole
-  word: its topic, the URL of its issue or pull request, or `#<n>` when one row alone has
-  that number. The decision holds the owner as decider, the pointer `unit:<topic>`, the
-  typed text and the turn
+  word: its topic, or the URL or `#<n>` of its issue or pull request when this unit alone
+  has it. `owner/repo#n` counts as the URL. A number that is both the issue and the pull
+  request of this one unit is accepted. The decision holds the owner as decider, the
+  pointer `unit:<topic>`, the typed text and the turn
 - [ ] It exits 9 and records nothing for a message another session sent, a wake-up, the
-  session's opening turn, a turn that names no unit or another one, a number two rows
-  share, and a turn no later than the unit's latest dispatch. Each refusal says which it was
+  session's opening turn, a turn that names no unit or another one, a turn that gives only
+  a URL or a number two units share, and a turn no later than the unit's latest dispatch.
+  Each refusal says which it was, and the one for a shared URL or number says to name the
+  unit by its topic
 - [ ] The dispatch time is the one the off-path check uses today: the latest `dispatch`
   evidence naming the unit in the log of the manager's run, which `--in` names, or that run's own
   start for a carried unit, which has none there. When neither gives a time, the command exits 9, says so and records nothing
