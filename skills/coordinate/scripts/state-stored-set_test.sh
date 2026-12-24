@@ -1142,6 +1142,17 @@ echo "== briefs-digest:<label>: the digest the opener records beside a brief =="
 # in one --host write; the intake refuses a brief whose contents no longer
 # match the recorded digest, and one over 262144 bytes.
 BHK="$KOTO_STORE/context/$SR/record/host"
+# host_put <jq args...>: record/host as jq makes it from the stored one. The new
+# record is built before the write starts, since the stand-in empties the file
+# first. One that can't be built fails here, and nothing is stored.
+host_put() {
+    local new
+    if new=$(jq -c "$@" "$BHK") && [ -n "$new" ]; then
+        printf '%s' "$new" | koto context add "$SR" record/host || bad "record/host is stored for the next case" "koto context add failed"
+    else
+        bad "record/host is built for the next case" "jq gave [$new] from $BHK"
+    fi
+}
 seed "$TWO"
 BSUM=$(shasum -a 256 < "$T/intake/brief.md" | cut -d' ' -f1)
 bash "$RS" "${W[@]}" --host briefs:worker "$T/intake/brief.md" --host briefs-digest:worker "sha256:$BSUM" >/dev/null 2>"$T/err"
@@ -1152,13 +1163,12 @@ rule_case "  ... a digest that isn't sha256:<64 hex> is refused, 65" 65 "briefs-
 rule_case "  ... and so is a digest key with a label -x" 65 "refused" --host briefs-digest:-x "sha256:$DA64"
 bash "$RS" "${W[@]}" --intake worker --by coord >/dev/null 2>"$T/err"
 eq "  ... the intake takes the brief whose digest matches" 0 "$?"
-printf '%s' "$(jq -c --arg p "$T/intake/brief.md" '.["briefs:moved"] = $p | .["briefs-digest:moved"] = "sha256:'"$DA64"'"' "$BHK")" \
-    | koto context add "$SR" record/host
+host_put --arg p "$T/intake/brief.md" '.["briefs:moved"] = $p | .["briefs-digest:moved"] = "sha256:'"$DA64"'"'
 rule_case "  ... and refuses one whose contents changed after it was recorded, 65" 65 \
     "the brief briefs:moved changed after it was recorded" --intake moved --by coord
 grep -qF "$T/intake" "$T/err" && bad "  ... its stderr never names the path" "$(cat "$T/err")" || ok "  ... its stderr never names the path"
 head -c 262145 /dev/zero | tr '\0' a > "$T/intake/big.md"
-printf '%s' "$(jq -c --arg p "$T/intake/big.md" '.["briefs:big"] = $p' "$BHK")" | koto context add "$SR" record/host
+host_put --arg p "$T/intake/big.md" '.["briefs:big"] = $p'
 rule_case "  ... a brief over 262144 bytes is refused, 65" 65 "the brief briefs:big is larger than 262144 bytes" --intake big --by coord
 bash "$RS" "${W[@]}" --host briefs:worker "$T/intake/brief.md" >/dev/null 2>"$T/err"
 eq "  ... a --host briefs:<label> write without its digest drops that label's digest alone" "0 null sha256:$DA64" \
