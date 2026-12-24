@@ -2952,7 +2952,7 @@ states:
 
   # The unit this run was working on is over, landed another way or dropped, and
   # the run was still open. Every state above has an edge here that only
-  # `koto next <run> --to unit_ended` takes (scripts/end-unit-run.sh). It's a
+  # `koto next <run> --no-cleanup --to unit_ended` takes (scripts/end-unit-run.sh). It's a
   # failure, so a parent never takes the run for finished work.
   unit_ended:
     terminal: true

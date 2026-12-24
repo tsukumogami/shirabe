@@ -48,6 +48,8 @@
 
 set -u
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
+. "$(dirname "$0")/../../../scripts/lib/unit-ended-fixture.sh" || exit 1
+. "$(dirname "$0")/../../../scripts/lib/unit-ended-view.sh" || exit 1
 # verification's launcher is a koto background action: one tick starts it and
 # a later one reads it. The cases here ask where a tick leads, so koto next
 # settles a running action before it answers (the guard's header).
@@ -413,7 +415,7 @@ build_chain() {
     local state block targets t st
     state=${states%% *}
     block=$(for st in $states; do stub_block "$(extract_state "$st")" "$@"; done)
-    targets=$(printf '%s\n' "$block" | awk '/^      - target:/ { print $3; if ($3 == "release_issue") print "done_blocked" }' | sort -u)
+    targets=$(printf '%s\n' "$block" | awk '/^      - target:/ && $3 != "unit_ended" { print $3; if ($3 == "release_issue") print "done_blocked" }' | sort -u)
     for st in $states; do
         targets=$(printf '%s\n' "$targets" | grep -vx "$st")
     done
@@ -450,6 +452,8 @@ build_chain() {
             printf '%s\n' '' "## $t" '' 'Stub.'
         done
     } > "$dir/fixture.md"
+    # The cut-out states name unit_ended: its shipped declarations.
+    unit_ended_fixture "$TEMPLATE" "$dir/fixture.md"
 }
 
 # drive <state> <shared-branch> <evidence-or-empty> <gate=exit>... : builds,
@@ -673,7 +677,7 @@ RR_DIR="$WORKDIR/rr-fixture"
 mkdir -p "$RR_DIR"
 RR_VER=$(stub_block "$(extract_state verification)")
 RR_IMPL=$(stub_block "$(extract_state implementation)")
-RR_TARGETS=$(printf '%s\n%s\n' "$RR_VER" "$RR_IMPL" | awk '/^      - target:/ { print $3; if ($3 == "release_issue") print "done_blocked" }' | sort -u)
+RR_TARGETS=$(printf '%s\n%s\n' "$RR_VER" "$RR_IMPL" | awk '/^      - target:/ && $3 != "unit_ended" { print $3; if ($3 == "release_issue") print "done_blocked" }' | sort -u)
 {
     printf '%s\n' '---' 'name: output-gates-routing-rerun-fixture' 'version: "1.0"' \
         'description: Fixture driving a verification re-run through the shipped states.' 'initial_state: start' \
@@ -709,6 +713,7 @@ RR_TARGETS=$(printf '%s\n%s\n' "$RR_VER" "$RR_IMPL" | awk '/^      - target:/ { 
         printf '%s\n' '' "## $t" '' 'Stub.'
     done
 } > "$RR_DIR/fixture.md"
+unit_ended_fixture "$TEMPLATE" "$RR_DIR/fixture.md"
 
 if [ "$RR_OK" -eq 1 ]; then
     (cd "$RR_REPO" && koto init "$RS" --template "$RR_DIR/fixture.md" --var PLUGIN_ROOT="$RR_ROOT" \
@@ -987,7 +992,7 @@ GO_DIR="$WORKDIR/go-fixture"
 mkdir -p "$GO_DIR"
 GO_READY=$(stub_block "$(extract_state verification_ready)")
 GO_VER=$(stub_block "$(extract_state verification)")
-GO_TARGETS=$(printf '%s\n%s\n' "$GO_READY" "$GO_VER" | awk '/^      - target:/ { print $3; if ($3 == "release_issue") print "done_blocked" }' | sort -u)
+GO_TARGETS=$(printf '%s\n%s\n' "$GO_READY" "$GO_VER" | awk '/^      - target:/ && $3 != "unit_ended" { print $3; if ($3 == "release_issue") print "done_blocked" }' | sort -u)
 {
     printf '%s\n' '---' 'name: output-gates-routing-go-fixture' 'version: "1.0"' \
         'description: Fixture driving the go through the shipped states.' 'initial_state: start' \
@@ -1019,6 +1024,7 @@ GO_TARGETS=$(printf '%s\n%s\n' "$GO_READY" "$GO_VER" | awk '/^      - target:/ {
         printf '%s\n' '' "## $t" '' 'Stub.'
     done
 } > "$GO_DIR/fixture.md"
+unit_ended_fixture "$TEMPLATE" "$GO_DIR/fixture.md"
 
 # go_supervisors: the launcher's supervisors running for this case's session.
 go_supervisors() { pgrep -f "run-verification.sh --supervise .*/$GOS/" 2>/dev/null | grep -c .; }
@@ -1256,7 +1262,8 @@ if [ -n "$COMPILED" ] && [ -f "$COMPILED" ]; then
         | select((.when // {}) | to_entries | map(select(.value == "check_unsatisfiable")) | length > 0)
         | select(.target != "check_exit") | "\($s)->\(.target)"' "$COMPILED")
     [ -z "$bad" ] && pass "every check_unsatisfiable edge targets check_exit" || fail "check_unsatisfiable edges elsewhere: $bad"
-    exits=$(jq -r '.states.check_exit.transitions | map(.target) | join(" ")' "$COMPILED")
+    # Read without the edge to unit_ended every state has.
+    exits=$(unit_ended_view "$COMPILED" | jq -r '.states.check_exit.transitions | map(.target) | join(" ")')
     [ "$exits" = release_issue ] && pass "check_exit's only edge is to release_issue, the hand-back before done_blocked" || fail "check_exit targets [$exits]"
     have=$(jq -r '.states | to_entries[] | .key as $s | .value.transitions[]?
         | (.when // {}) | to_entries[] | select(.value == "check_unsatisfiable") | "\($s):\(.key)"' "$COMPILED" | sort -u | tr '\n' ' ')

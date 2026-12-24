@@ -68,6 +68,8 @@
 
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
+. "$(dirname "$0")/../../../scripts/lib/unit-ended-view.sh" || exit 1
+. "$(dirname "$0")/../../../scripts/lib/unit-ended-fixture.sh" || exit 1
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 SKILL_DIR=$(cd "$SCRIPT_DIR/.." && pwd)
@@ -226,8 +228,10 @@ fi
 # the reasoning that was wrong the first time: a state halts an auto-advance
 # chain only if it declares at least one CONDITIONAL transition. Declaring
 # `accepts` halts nothing, so a state can require evidence and still be chained
-# straight through to a terminal.
-ESCALATE_BLOCK=$(sed -n '/^  escalate:/,/^  [a-z_]*:$/p' "$TEMPLATE")
+# straight through to a terminal. A condition that asks only for UNIT_ENDED
+# halts nothing either, since koto answers it without evidence, so the block is
+# read without it; the engine case at the end drives the shape with it in.
+ESCALATE_BLOCK=$(unit_ended_view_source "$TEMPLATE" | sed -n '/^  escalate:/,/^  [a-z_]*:$/p')
 if grep -q 'accepts:' <<<"$ESCALATE_BLOCK" \
    && grep -q 'target: done_blocked' <<<"$ESCALATE_BLOCK" \
    && ! grep -q 'when:' <<<"$ESCALATE_BLOCK"; then
@@ -988,8 +992,9 @@ expect_payload "an unreadable confirm read" execute-override-confirm ready_await
 #
 # escalate's shape asserted above is only worth asserting if that shape actually
 # chains. This drives koto with a minimal template of exactly that shape -- a
-# state declaring required evidence whose single transition to a terminal
-# carries no `when` -- and shows one bare tick two states upstream landing on
+# state declaring required evidence whose transition to a terminal asks for
+# nothing but UNIT_ENDED unset, beside the edge to unit_ended -- and shows one
+# bare tick two states upstream landing on
 # the terminal and taking the record with it. The terminal is a success one,
 # since koto keeps a failure terminal's record anyway and the loss would not
 # show. A stand-in rather than
@@ -1001,7 +1006,7 @@ cat > "$WORKDIR/chain.md" <<'CHAIN_EOF'
 ---
 name: retention-chain-probe
 version: "1.0"
-description: A state with required evidence and one unconditional edge to a terminal.
+description: A state with required evidence and one edge to a terminal that needs none of it.
 initial_state: start
 states:
   start:
@@ -1024,6 +1029,13 @@ states:
         required: true
     transitions:
       - target: dead_end
+        when:
+          vars.UNIT_ENDED:
+            is_set: false
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
   dead_end:
     terminal: true
   finished_ok:
@@ -1042,6 +1054,7 @@ Terminal.
 ## finished_ok
 Terminal.
 CHAIN_EOF
+unit_ended_fixture "$TEMPLATE" "$WORKDIR/chain.md"
 
 koto init chain_bare --template "$WORKDIR/chain.md" >/dev/null 2>&1
 printf 'the orchestrator record\n' | koto context add chain_bare summary.md >/dev/null 2>&1

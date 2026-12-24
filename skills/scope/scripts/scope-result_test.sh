@@ -136,8 +136,8 @@ open() {
     # $KOTO_LEGACY_ENV_ARG: #483.
     k init "scope-$topic" $KOTO_LEGACY_ENV_ARG --template "$TEMPLATE" --var TOPIC="$topic" \
         --var PLUGIN_ROOT="$PLUGIN_ROOT_VAR" --var PLUGIN_ROOT_PLACEMENT=outside \
-        --replace-terminal "$@" >"$T/init.out" 2>&1 \
-        || bad "koto init scope-$topic" "$(cat "$T/init.out")"
+        --replace-terminal "$@" >"$T/init.out" 2>"$T/init.err" \
+        || bad "koto init scope-$topic" "$(cat "$T/init.out" "$T/init.err")"
     # The run identity scope-open.sh mints at the session's birth; the
     # record scripts only read it.
     printf '00112233445566778899aabbccddeeff' | k context add "scope-$topic" run_id >/dev/null 2>&1

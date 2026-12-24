@@ -519,8 +519,8 @@ if section "scope" "/scope's other outcomes"; then
     tick
     expect "an outcome /deliver doesn't recognise" done_error outcome=error step=deliver:child-outcome
 
-    # A child ended because its unit is over reads as any outcome /deliver
-    # doesn't route on: /deliver stops and says which step.
+    # A child ended because its unit is over: /deliver has an edge for the word,
+    # and stops there as it does on one it does not know.
     fixture scope-ended single-pr
     start auto
     child scope '{"outcome":"unit-ended","step":"unit_ended"}'

@@ -223,7 +223,7 @@ states:
         request: "{{REQ}}"
         leg: scope
         expect:
-          outcome: [scoped, handed-off-multi-pr, executed, re-evaluation, abandonment, cancelled, waiting, refused, error]
+          outcome: [scoped, handed-off-multi-pr, executed, re-evaluation, abandonment, cancelled, waiting, refused, error, unit-ended]
         overridable: false
       scope_intent:
         type: request-leg
@@ -443,13 +443,34 @@ states:
           pr_state: "${gates.scope_leg.payload.pr_state}"
           startable: "${gates.scope_leg.payload.startable}"
           next: "${gates.scope_leg.payload.next}"
-      # A promoted result /deliver does not recognise, unit-ended (the child
-      # was ended because its unit is over) included.
+      # A promoted result /deliver does not recognise.
       - target: done_error
         when:
           gates.scope_leg.disposition: resolved
           gates.scope_leg.source: promoted
           gates.scope_leg.valid: false
+          vars.UNIT_ENDED:
+            is_set: false
+        context_assignments:
+          outcome: error
+          step: "deliver:child-outcome"
+          failure_reason: "/deliver stopped: deliver:child-outcome"
+          scope_outcome: "${gates.scope_leg.payload.outcome}"
+          plan_path: "${gates.scope_leg.payload.plan_path}"
+          plan_execution_mode: "${gates.scope_leg.payload.plan_execution_mode}"
+          pr: "${gates.scope_leg.payload.pr}"
+          scope_intent: "${gates.scope_leg.payload.intent}"
+          pr_state: "${gates.scope_leg.payload.pr_state}"
+          startable: "${gates.scope_leg.payload.startable}"
+          next: "${gates.scope_leg.payload.next}"
+      # The child was ended because its unit is over (unit_ended). /deliver has
+      # no result to go on from, so it stops as on an outcome it doesn't know.
+      - target: done_error
+        when:
+          gates.scope_leg.disposition: resolved
+          gates.scope_leg.source: promoted
+          gates.scope_leg.valid: true
+          gates.scope_leg.payload.outcome: unit-ended
           vars.UNIT_ENDED:
             is_set: false
         context_assignments:
@@ -843,7 +864,7 @@ states:
         request: "{{REQ}}"
         leg: execute
         expect:
-          outcome: [merged, ready-awaiting-merge, paused-for-review, paused-awaiting-merges, waiting, error]
+          outcome: [merged, ready-awaiting-merge, paused-for-review, paused-awaiting-merges, waiting, error, unit-ended]
         overridable: false
     accepts:
       child_returned:
@@ -963,6 +984,26 @@ states:
           gates.exec_leg.disposition: resolved
           gates.exec_leg.source: promoted
           gates.exec_leg.valid: false
+          vars.UNIT_ENDED:
+            is_set: false
+        context_assignments:
+          outcome: error
+          step: "deliver:child-outcome"
+          failure_reason: "/deliver stopped: deliver:child-outcome"
+          pr: "${gates.exec_leg.payload.pr}"
+          repos: "${gates.exec_leg.payload.repos}"
+          resume: "${gates.exec_leg.payload.resume}"
+          waiting: "${gates.exec_leg.payload.waiting}"
+          reason: "${gates.exec_leg.payload.reason}"
+          next: ""
+      # The child was ended because its unit is over (unit_ended). /deliver has
+      # no result to go on from, so it stops as on an outcome it doesn't know.
+      - target: done_error
+        when:
+          gates.exec_leg.disposition: resolved
+          gates.exec_leg.source: promoted
+          gates.exec_leg.valid: true
+          gates.exec_leg.payload.outcome: unit-ended
           vars.UNIT_ENDED:
             is_set: false
         context_assignments:
@@ -1372,7 +1413,7 @@ states:
 
   # The unit this run was working on is over, landed another way or dropped, and
   # the run was still open. Every state above has an edge here that only
-  # `koto next <run> --to unit_ended` takes (scripts/end-unit-run.sh). It's a
+  # `koto next <run> --no-cleanup --to unit_ended` takes (scripts/end-unit-run.sh). It's a
   # failure, so a parent never takes the run for finished work.
   unit_ended:
     terminal: true
