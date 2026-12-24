@@ -536,7 +536,7 @@ for bad in 0 abc 100 "2 3" -1; do
 done
 
 # With CHECK_SKILL_JOBS unset the host decides: half its processors, from 4 to
-# 16, then no more than one per GiB of memory available. A fake nproc and a
+# 14, then no more than one per GiB of memory available. A fake nproc and a
 # fake meminfo stand in for hosts of other sizes.
 HOSTBIN="$WORK/hostbin"
 mkdir -p "$HOSTBIN"
@@ -552,7 +552,7 @@ while read -r cpus mib want why; do
     expect "$cpus processors and $mib MiB available run $want at once: $why" 0 \
         "check-skill: up to $want at once (processors: $cpus, MiB of memory: $mib)"
 done <<'EOF'
-32 120000 16 the ceiling
+32 120000 14 the ceiling
 12 30000 6 half the processors
 4 15000 4 the floor, as on a CI runner
 32 6200 6 memory lowers it

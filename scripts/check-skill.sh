@@ -194,7 +194,7 @@
 #                      cases, run at once, 1 to 99. 1 runs them one after
 #                      another. Anything else is a usage error (exit 2). Unset
 #                      or empty, the host decides (default_jobs): half its
-#                      processors, no fewer than 4 and no more than 16, and
+#                      processors, no fewer than 4 and no more than 14, and
 #                      then no more than one per GiB of memory available
 #                      (on macOS, of all its memory). The
 #                      run says the number and what it came from.
@@ -393,9 +393,11 @@ fi
 # Sets JOBS and JOBS_FROM. A suite keeps about one processor busy, so half the
 # processors leaves the other half to whatever else the host runs; the floor of
 # 4 is what every host ran before this was computed, CI's small runners
-# included, and past 16 the longest suite sets the time. Memory only lowers the
-# number: a suite needs far less than 1 GiB, and a host with less than that per
-# job is one that would swap. A figure that can't be read limits nothing.
+# included. The ceiling of 14 leaves room under the verification gate, which
+# stops a check at 256 processes: with 16 at once, coordinate's suites peaked at
+# 168. Memory only lowers the number: a suite needs far less than 1 GiB, and a
+# host with less than that per job is one that would swap. A figure that can't
+# be read limits nothing.
 default_jobs() {
     local cpus mib info="${CHECK_SKILL_MEMINFO:-/proc/meminfo}"
     cpus=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null)
@@ -410,7 +412,7 @@ default_jobs() {
     case "$mib" in ''|*[!0-9]*) mib=0 ;; esac
     JOBS=$((cpus / 2))
     [ "$JOBS" -ge 4 ] || JOBS=4
-    [ "$JOBS" -le 16 ] || JOBS=16
+    [ "$JOBS" -le 14 ] || JOBS=14
     if [ "$mib" -gt 0 ] && [ "$JOBS" -gt $((mib / 1024)) ]; then
         JOBS=$((mib / 1024))
         [ "$JOBS" -ge 1 ] || JOBS=1
