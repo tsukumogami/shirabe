@@ -152,9 +152,16 @@ exactly those authorities, or says the worker holds none (always so with a
 niwa that takes no `--grant`). When the worker holds an authority, the line
 then tells it two things: report its finished work to you for review before
 it merges anything, and merge only after your own message clears that pull
-request at a head it names, pinned to that head. It bans nothing the grant
+request at a head it names, pinned to that head. A `coordinate` brief's line
+says which decisions are the reader's own when it runs one lane, that the
+grant was read at dispatch, that the `niwa authority check` answer replaces
+that grant and nothing else (a brief line that narrows the grant, or your word,
+still decides), that a pull
+request the reader wrote itself, and only that, merges once you have cleared it
+at a commit you name, and that a step its
+grant doesn't cover comes to you with the decision made. No line bans what the grant
 allows: whether a merge is allowed is the grant's to say, not the brief's.
-Either way the line ends by telling the worker
+Either way a worker's line ends by telling it
 that a merge, close or release its grant doesn't cover goes back to you in a
 report. The
 grant is never wider than your own: niwa refuses one that is, and the
@@ -241,8 +248,8 @@ starts, except that a manager's brief may name the director it reports to as
 its reviewer, and a director's brief the managers it dispatched or reviews.
 The role travels only as `--role` on the invocation line, and the started
 coordinator reads its duties from the skill's Roles list for that role. A
-coordinate brief says "commit" where a worker brief says "head" (the grant
-and review round lines), and tells the started coordinator to fill its
+coordinate brief says "commit" where a worker brief says "head" (the review
+round line), and tells the started coordinator to fill its
 `no-reports-to` gap with `<the dispatcher's name> at <reports_to>`, never a
 bare name.
 

@@ -12,6 +12,8 @@
 //! the default draft posture, the one `/plan`'s Phase 7 and the PLAN-docs CI
 //! job run while a step plan is authored, it is a notice and the run passes.
 
+mod gh_support;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -28,6 +30,7 @@ fn workspace_root() -> PathBuf {
 fn shirabe(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_shirabe"))
         .current_dir(workspace_root())
+        .env("PATH", gh_support::stand_in_path())
         .env_remove("SHIRABE_PR_NUMBER")
         .env_remove("GITHUB_REF")
         .env_remove("GITHUB_REPOSITORY")

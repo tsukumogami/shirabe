@@ -93,10 +93,17 @@
 #                                 Goal's `Named authority:` line, which names
 #                                 exactly these, or says the worker holds
 #                                 none, and sends a step they don't cover
-#                                 back to the coordinator. A non-empty grant
-#                                 also tells the worker to report for review
-#                                 before it merges, to merge only at a head
-#                                 the coordinator's own message clears.
+#                                 back to the coordinator. A worker's
+#                                 non-empty grant also tells it to report for
+#                                 review before it merges, to merge only at a
+#                                 head the coordinator's own message clears.
+#                                 A coordinate brief makes only the reader's
+#                                 own pull request wait for clearance:
+#                                 its line says which decisions are the
+#                                 reader's, and that the live authority
+#                                 check replaces the grant it names and
+#                                 nothing else: a narrowing brief line or the
+#                                 coordinator's word still decides.
 #                                 Whether a step is allowed is the grant's
 #                                 to say; the line adds no ban of its own.
 #                                 Absent, the brief
@@ -760,8 +767,10 @@ def bullets($a; $none): if ($a | length) > 0 then ($a | map("- " + .) | join("\n
   .authority,
   "",
   ( if (.grant | type) == "array" then
-      ( if (.grant | length) > 0
-        then "Named authority: you hold \(.grant | join(", ")) and nothing else. Report your finished work to the coordinator for review before you merge anything, and merge only after the coordinator'"'"'s own message clears that pull request at a \($at) it names, and merge it pinned to that \($at). A merge, close or release that needs an authority you don'"'"'t hold isn'"'"'t yours to take: hand it back to the coordinator in a report, and don'"'"'t reach the same result another way."
+      ( if .entry_point == "coordinate"
+        then "Named authority: you hold \(if (.grant | length) > 0 then (.grant | join(", ")) + " and nothing else" else "no named authority" end). That was read when you were dispatched: `niwa authority check` gives the live answer, and its answer replaces the grant named here and nothing else: a line of this brief that narrows the grant, or the coordinator'"'"'s word, still decides, and a step either one takes away is no longer yours. When you run one lane yourself, you decide for that lane whether a pull request or an issue is reviewed, merged, closed or left open, in what order the work goes, and who does it: ask nobody first, and report it afterwards. A pull request you wrote yourself goes to the coordinator for review first, and merges only once the coordinator has cleared it, at the commit it names; this covers your own pull requests only. When a step needs an authority you don'"'"'t hold, hand the step up to the coordinator in a report with your decision made, and don'"'"'t reach the same result another way."
+        elif (.grant | length) > 0
+        then "Named authority: you hold \(.grant | join(", ")) and nothing else. Report your finished work to the coordinator for review before you merge anything, and merge only after the coordinator'"'"'s own message clears that pull request at a head it names, and merge it pinned to that head. A merge, close or release that needs an authority you don'"'"'t hold isn'"'"'t yours to take: hand it back to the coordinator in a report, and don'"'"'t reach the same result another way."
         else "Named authority: you hold no named authority. A merge, close or release isn'"'"'t yours to take: hand it back to the coordinator in a report, and don'"'"'t reach the same result another way." end ),
       ( if .reasons_unpassed == true
         then "Grant reasons: the niwa that dispatched you couldn'"'"'t pass a reason with a --grant, so you hold no reason for your direct grants; a role'"'"'s reason, if a role gives you one, still reads live from the role. A reason grants nothing either way." else empty end ),
