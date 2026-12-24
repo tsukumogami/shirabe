@@ -205,6 +205,14 @@ variables:
     required: false
     pattern: '^([0-9a-f]{32})?$'
     rebind: true
+  UNIT_ENDED:
+    description: >-
+      Never set. The edge every state has to `unit_ended` asks for it, and every
+      other conditional edge asks for its absence, so no run takes that edge by
+      itself. Only a directed transition does (scripts/end-unit-run.sh). The
+      pattern refuses any value but the empty one.
+    pattern: '^$'
+    default: ""
 
 states:
   coord_setup:
@@ -245,10 +253,14 @@ states:
           gates.repos_recorded.matches: true
           gates.home_repo_recorded.matches: true
           gates.coord_branch_recorded.matches: true
+          vars.UNIT_ENDED:
+            is_set: false
       - target: done_error
         when:
           gates.repos_recorded.matches: false
           setup_status: blocked
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:coord_setup"
@@ -259,6 +271,8 @@ states:
         when:
           gates.repos_recorded.matches: false
           setup_status: store-mismatch
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:coord_setup"
@@ -268,6 +282,8 @@ states:
         when:
           gates.repos_recorded.matches: false
           setup_status: coordination-pr-missing
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:coord_setup"
@@ -277,6 +293,8 @@ states:
         when:
           gates.repos_recorded.matches: false
           setup_status: coordination-pr-ambiguous
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:coord_setup"
@@ -286,6 +304,8 @@ states:
         when:
           gates.repos_recorded.matches: false
           setup_status: coordination-pr-mismatch
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:coord_setup"
@@ -295,6 +315,8 @@ states:
         when:
           gates.repos_recorded.matches: false
           setup_status: coordination-pr-closed
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:coord_setup"
@@ -305,6 +327,8 @@ states:
         when:
           gates.repos_recorded.matches: false
           setup_status: session-absent
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:coord_setup"
@@ -314,6 +338,8 @@ states:
         when:
           gates.repos_recorded.matches: false
           setup_status: recovery-unproven
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:coord_setup"
@@ -323,6 +349,8 @@ states:
         when:
           gates.repos_recorded.matches: false
           setup_status: recovery-plan-gone
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:coord_setup"
@@ -332,6 +360,8 @@ states:
         when:
           gates.repos_recorded.matches: false
           setup_status: coordination-index-missing
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:coord_setup"
@@ -341,6 +371,8 @@ states:
         when:
           gates.repos_recorded.matches: false
           setup_status: coordination-body-full
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:coord_setup"
@@ -350,6 +382,8 @@ states:
         when:
           gates.repos_recorded.matches: false
           setup_status: adopt-run-refused
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:coord_setup"
@@ -360,6 +394,8 @@ states:
         when:
           gates.repos_recorded.matches: false
           setup_status: follow-up-node
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:coord_setup"
@@ -369,6 +405,8 @@ states:
         when:
           gates.repos_recorded.matches: false
           setup_status: follow-up-repo
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:coord_setup"
@@ -378,6 +416,8 @@ states:
         when:
           gates.repos_recorded.matches: false
           setup_status: follow-up-base
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:coord_setup"
@@ -387,6 +427,8 @@ states:
         when:
           gates.repos_recorded.matches: false
           setup_status: follow-up-author
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:coord_setup"
@@ -396,6 +438,8 @@ states:
         when:
           gates.repos_recorded.matches: false
           setup_status: follow-up-closed
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:coord_setup"
@@ -407,11 +451,17 @@ states:
         when:
           gates.repos_recorded.matches: false
           setup_status: worktree-isolated
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:coord_setup"
           reason: worktree-isolated
           failure_reason: "coord_setup: the session is isolated in one repository's worktree and the PLAN has nodes in others: ${evidence.detail}"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   coord_loop:
     # No wait marker: the loop polls node checks and drives step agents in
@@ -437,18 +487,28 @@ states:
       - target: coord_verdict
         when:
           loop_exit: done
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           loop_line: "${evidence.loop_line}"
       - target: coord_verdict
         when:
           loop_exit: pause
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           loop_line: "${evidence.loop_line}"
       - target: coord_verdict
         when:
           loop_exit: error
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           loop_line: "${evidence.loop_line}"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   coord_verdict:
     # The verdict, recorded by koto, not by the agent.
@@ -512,6 +572,8 @@ states:
           gates.verdict_paused.matches: false
           gates.verdict_dirty.matches: false
           gates.verdict_error.matches: false
+          vars.UNIT_ENDED:
+            is_set: false
       # reason, pr, and waiting reach the result through the keys the record
       # script wrote; no edge out of this state assigns a reason.
       - target: ready_awaiting_merge
@@ -521,6 +583,8 @@ states:
           gates.verdict_paused.matches: false
           gates.verdict_dirty.matches: false
           gates.verdict_error.matches: false
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: ready-awaiting-merge
       - target: paused_awaiting_merges
@@ -530,6 +594,8 @@ states:
           gates.verdict_paused.matches: true
           gates.verdict_dirty.matches: false
           gates.verdict_error.matches: false
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: paused-awaiting-merges
       # A DIRTY blocker is ready-awaiting-merge with reason=merge-state:DIRTY,
@@ -541,6 +607,8 @@ states:
           gates.verdict_paused.matches: false
           gates.verdict_dirty.matches: true
           gates.verdict_error.matches: false
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: ready-awaiting-merge
           failure_reason: "coord_verdict: a node PR's merge state is DIRTY"
@@ -552,6 +620,8 @@ states:
           gates.verdict_paused.matches: false
           gates.verdict_dirty.matches: false
           gates.verdict_error.matches: true
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           failure_reason: "coord_verdict: the coordinated run stopped on an error"
@@ -566,10 +636,16 @@ states:
           gates.verdict_paused.matches: false
           gates.verdict_dirty.matches: false
           gates.verdict_error.matches: false
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:status-read"
           failure_reason: "coord_verdict: no coordinated verdict was recorded"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   coord_merge_confirm:
     # The confirm read runs as a default action, never as a command gate:
@@ -609,15 +685,23 @@ states:
       - target: merged
         when:
           gates.confirmed_merged.matches: true
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: merged
           waiting: ""
       - target: ready_awaiting_merge
         when:
           gates.confirmed_merged.matches: false
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: ready-awaiting-merge
           reason: merge-not-observed
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   merged:
     # Reached only from coord_merge_confirm, on a live read of MERGED.
@@ -694,6 +778,18 @@ states:
       waiting: "${context.waiting}"
       body: "${context.body}"
       recovered: "${context.recovered}"
+
+  # The unit this run was working on is over, landed another way or dropped, and
+  # the run was still open. Every state above has an edge here that only
+  # `koto next <run> --to unit_ended` takes (scripts/end-unit-run.sh). It's a
+  # failure, so a parent never takes the run for finished work.
+  unit_ended:
+    terminal: true
+    failure: true
+    result:
+      outcome: unit-ended
+      step: unit_ended
+      reason: "the unit this run was working on is over"
 ---
 
 ## coord_setup
@@ -826,3 +922,9 @@ koto status {{SESSION_NAME}} | {{PLUGIN_ROOT}}/skills/execute/scripts/print-exit
 ```
 
 On `reason=worktree-isolated`, also relay the message `koto context get {{SESSION_NAME}} failure_reason` prints: it names the worktree's repository and the PLAN's other repositories, and the run has to be started again from a session that isn't isolated in one repository's worktree.
+
+## unit_ended
+
+The unit this run was working on is over, so the run was ended where it stood.
+Nothing is left to do here: the branch, the pull request and this session's
+record stay as they are.

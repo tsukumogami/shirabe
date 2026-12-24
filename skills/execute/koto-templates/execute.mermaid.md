@@ -2,86 +2,109 @@
 stateDiagram-v2
     direction LR
     [*] --> write_set_record
-    ci_monitor --> merge_readiness : gates.monitor_owned_pr.exit_code: 0, gates.owned_pr_merged.exit_code: 0
-    ci_monitor --> merge_readiness : gates.monitor_owned_pr.exit_code: 0, gates.owned_ci_passing.exit_code: 0, gates.owned_merge_state_clean.exit_code: 0, gates.owned_pr_merged.exit_code: 1
-    ci_monitor --> escalate_dirty_merge_state : gates.monitor_owned_pr.exit_code: 0, gates.owned_merge_state_clean.exit_code: 1, gates.owned_pr_merged.exit_code: 1
-    ci_monitor --> merge_readiness : ci_outcome: failing_fixed, gates.ci_fix_tests_judged.exit_code: 0, gates.monitor_owned_pr.exit_code: 0, gates.owned_ci_passing.exit_code: 1, gates.owned_merge_state_clean.exit_code: 0, gates.owned_pr_merged.exit_code: 1
-    ci_monitor --> merge_readiness : ci_outcome: pending, gates.monitor_owned_pr.exit_code: 0, gates.owned_ci_passing.exit_code: 1, gates.owned_merge_state_clean.exit_code: 0, gates.owned_pr_merged.exit_code: 1
-    ci_monitor --> done_blocked : ci_outcome: failing_unresolvable, gates.monitor_owned_pr.exit_code: 0, gates.owned_ci_passing.exit_code: 1, gates.owned_merge_state_clean.exit_code: 0, gates.owned_pr_merged.exit_code: 1
-    ci_monitor --> done_blocked : gates.monitor_owned_pr.exit_code: 3
-    ci_monitor --> done_blocked : gates.monitor_owned_pr.exit_code: 2
-    claim_check --> spawn_and_await : gates.claims_read.exit_code: 0
-    claim_check --> spawn_and_await : gates.claims_read.exit_code: 2
-    claim_check --> done_blocked : claims_status: blocked, gates.claims_read.exit_code: 3
-    decide_first --> park_own : decide_outcome: raised, gates.attempt_recorded.exit_code: 3, gates.waiting_steps.exit_code: 0
-    decide_first --> worktree_discipline_check : decide_outcome: decided, decided_next: resume, gates.attempt_recorded.exit_code: 0, gates.decide_from.exit_code: 20, gates.decide_laps.exit_code: 0
-    decide_first --> escalate_upstream_drift : decide_outcome: decided, decided_next: stop, gates.attempt_recorded.exit_code: 0, gates.decide_from.exit_code: 20
-    drift_facts --> worktree_sync : gates.drift_facts_recorded.matches: true, gates.plan_intent_recorded.exists: true
-    drift_facts --> worktree_sync : facts_status: override, gates.drift_facts_recorded.matches: false
-    drift_facts --> done_blocked : facts_status: blocked, gates.drift_facts_recorded.matches: false
-    escalate --> done_blocked
-    escalate_dirty_merge_state --> done_blocked
-    escalate_parked --> escalate
-    escalate_upstream_drift --> done_blocked
-    merge_attempt --> ready_awaiting_merge : gates.merge_intent.exit_code: 1
-    merge_attempt --> merge_confirm : gates.merge_intent.exit_code: 0, merge_exec: called
-    merge_attempt --> ready_awaiting_merge : gates.merge_intent.exit_code: 0, merge_exec: refused
-    merge_attempt --> ready_awaiting_merge : gates.merge_intent.exit_code: 0, merge_exec: squash-message
-    merge_confirm --> merged : gates.confirmed_merged.matches: true
-    merge_confirm --> ready_awaiting_merge : gates.confirmed_merged.matches: false
-    merge_readiness --> merge_route : gates.verdict_recorded.exists: true
-    merge_readiness --> done_blocked : gates.verdict_recorded.exists: false, readiness_status: blocked
-    merge_route --> merge_confirm : gates.verdict_awaiting.matches: false, gates.verdict_error.matches: false, gates.verdict_mergeable.matches: false, gates.verdict_merged.matches: true, gates.verdict_pending.matches: false
-    merge_route --> merge_attempt : gates.verdict_awaiting.matches: false, gates.verdict_error.matches: false, gates.verdict_mergeable.matches: true, gates.verdict_merged.matches: false, gates.verdict_pending.matches: false
-    merge_route --> ready_awaiting_merge : gates.verdict_awaiting.matches: true, gates.verdict_error.matches: false, gates.verdict_mergeable.matches: false, gates.verdict_merged.matches: false, gates.verdict_pending.matches: false
-    merge_route --> done_blocked : gates.verdict_awaiting.matches: false, gates.verdict_error.matches: true, gates.verdict_mergeable.matches: false, gates.verdict_merged.matches: false, gates.verdict_pending.matches: false
-    merge_route --> merge_readiness : gates.verdict_awaiting.matches: false, gates.verdict_error.matches: false, gates.verdict_mergeable.matches: false, gates.verdict_merged.matches: false, gates.verdict_pending.matches: true, recheck: waited
-    merge_route --> merge_readiness : gates.verdict_awaiting.matches: false, gates.verdict_error.matches: false, gates.verdict_mergeable.matches: false, gates.verdict_merged.matches: false, gates.verdict_pending.matches: false, gates.verdict_present.matches: false, recheck: waited
-    merge_route --> done_blocked : gates.verdict_awaiting.matches: false, gates.verdict_error.matches: false, gates.verdict_mergeable.matches: false, gates.verdict_merged.matches: false, gates.verdict_pending.matches: false, gates.verdict_present.matches: true
-    orchestrator_setup --> settled_branch_record : gates.setup_owned_pr.exit_code: 0, status: completed
-    orchestrator_setup --> settled_branch_record : status: override
-    orchestrator_setup --> done_blocked : status: blocked
-    orchestrator_setup --> done_blocked : gates.setup_owned_pr.exit_code: 3, status: completed
-    orchestrator_setup --> done_blocked : gates.setup_owned_pr.exit_code: 2, status: completed
-    park_own --> claim_check : gates.own_parked.exists: true, gates.question_recorded.exit_code: 0
-    park_own --> worktree_discipline_check : gates.question_recorded.exit_code: 1
-    plan_completion --> ci_monitor : gates.cascade_completed.matches: true, gates.cascade_partial.matches: false, gates.cascade_skipped.matches: false, gates.expected_head_recorded.matches: true, gates.ready_owned_pr.exit_code: 0, gates.shared_hosted_read.exit_code: 0, gates.shared_hosted_ready.exit_code: 0
-    plan_completion --> ci_monitor : gates.cascade_completed.matches: true, gates.cascade_partial.matches: false, gates.cascade_skipped.matches: false, gates.expected_head_recorded.matches: false, gates.ready_owned_pr.exit_code: 0, gates.shared_hosted_read.exit_code: 0, gates.shared_hosted_ready.exit_code: 0
-    plan_completion --> ci_monitor : gates.cascade_completed.matches: false, gates.cascade_partial.matches: false, gates.cascade_skipped.matches: true, gates.expected_head_recorded.matches: true, gates.ready_owned_pr.exit_code: 0, gates.shared_hosted_read.exit_code: 0, gates.shared_hosted_ready.exit_code: 0
-    plan_completion --> ci_monitor : gates.cascade_completed.matches: false, gates.cascade_partial.matches: false, gates.cascade_skipped.matches: true, gates.expected_head_recorded.matches: false, gates.ready_owned_pr.exit_code: 0, gates.shared_hosted_read.exit_code: 0, gates.shared_hosted_ready.exit_code: 0
-    plan_completion --> done_blocked : gates.ready_owned_pr.exit_code: 3
-    plan_completion --> done_blocked : gates.ready_owned_pr.exit_code: 2
-    plan_completion --> done_blocked : gates.ready_owned_pr.exit_code: 0, gates.shared_hosted_read.exit_code: 1
-    plan_completion --> done_blocked : gates.ready_owned_pr.exit_code: 0, gates.shared_hosted_read.exit_code: 3
-    pr_finalization --> paused_for_review : finalization_status: updated, gates.deferral_recorded.exit_code: 0, gates.final_owned_pr.exit_code: 0, gates.held_closing_line.exit_code: 0, gates.owned_pr_body_conformant.exit_code: 0, gates.rerun_recorded.exit_code: 0, gates.settled_commits.exit_code: 0, gates.settled_docs_visibility.exit_code: 0, vars.PAUSE_BEFORE_FINALIZE: true
-    pr_finalization --> plan_completion : finalization_status: updated, gates.deferral_recorded.exit_code: 0, gates.final_owned_pr.exit_code: 0, gates.held_closing_line.exit_code: 0, gates.owned_pr_body_conformant.exit_code: 0, gates.rerun_recorded.exit_code: 0, gates.settled_commits.exit_code: 0, gates.settled_docs_visibility.exit_code: 0, vars.PAUSE_BEFORE_FINALIZE: false
-    pr_finalization --> done_blocked : finalization_status: update_failed, gates.final_owned_pr.exit_code: 0, gates.owned_pr_body_conformant.exit_code: 1
-    pr_finalization --> done_blocked : finalization_status: update_failed, gates.final_owned_pr.exit_code: 0, gates.owned_pr_body_conformant.exit_code: 2
-    pr_finalization --> done_blocked : gates.final_owned_pr.exit_code: 3
-    pr_finalization --> done_blocked : gates.final_owned_pr.exit_code: 2
-    settled_branch_record --> drift_facts : gates.settled_branch_recorded.matches: true
-    settled_branch_record --> done_blocked : gates.settled_branch_recorded.matches: false, status: blocked
-    spawn_and_await --> pr_finalization : gates.batch_done.all_complete: true, gates.batch_done.all_success: true, gates.parked_state.exit_code: 0, gates.steps_landed.exit_code: 0
-    spawn_and_await --> escalate : gates.batch_done.all_complete: true, gates.batch_done.all_success: false, gates.batch_done.needs_attention: true, gates.parked_state.exit_code: 0
-    spawn_and_await --> escalate_parked : gates.batch_done.all_complete: true, gates.batch_done.all_success: false, gates.batch_done.needs_attention: true, gates.parked_state.exit_code: 1
-    spawn_and_await --> waiting_record : gates.parked_state.exit_code: 3
-    spawn_and_await --> escalate_upstream_drift : gates.parked_state.exit_code: 4, gates.parked_stop.exit_code: 0, parked_next: stop
-    waiting_record --> done_waiting : gates.none_open.matches: false, gates.questions_written.exists: true
-    waiting_record --> claim_check : gates.none_open.matches: true
-    worktree_discipline_check --> claim_check : impact: informational
-    worktree_discipline_check --> decide_first : impact: intent-changing
-    worktree_sync --> claim_check : gates.current_with_main.exit_code: 0, gates.drift_clear.matches: true
-    worktree_sync --> worktree_discipline_check : gates.current_with_main.exit_code: 0, gates.drift_clear.matches: false
-    worktree_sync --> worktree_discipline_check : gates.current_with_main.exit_code: 1, sync_status: override
-    worktree_sync --> done_blocked : gates.current_with_main.exit_code: 1, sync_status: blocked
-    write_set_record --> orchestrator_setup : gates.repos_recorded.matches: true
-    write_set_record --> done_blocked : gates.repos_recorded.matches: false, write_set_status: blocked
+    ci_monitor --> merge_readiness : gates.monitor_owned_pr.exit_code: 0, gates.owned_pr_merged.exit_code: 0, vars.UNIT_ENDED: {"is_set":false}
+    ci_monitor --> merge_readiness : gates.monitor_owned_pr.exit_code: 0, gates.owned_ci_passing.exit_code: 0, gates.owned_merge_state_clean.exit_code: 0, gates.owned_pr_merged.exit_code: 1, vars.UNIT_ENDED: {"is_set":false}
+    ci_monitor --> escalate_dirty_merge_state : gates.monitor_owned_pr.exit_code: 0, gates.owned_merge_state_clean.exit_code: 1, gates.owned_pr_merged.exit_code: 1, vars.UNIT_ENDED: {"is_set":false}
+    ci_monitor --> merge_readiness : ci_outcome: failing_fixed, gates.ci_fix_tests_judged.exit_code: 0, gates.monitor_owned_pr.exit_code: 0, gates.owned_ci_passing.exit_code: 1, gates.owned_merge_state_clean.exit_code: 0, gates.owned_pr_merged.exit_code: 1, vars.UNIT_ENDED: {"is_set":false}
+    ci_monitor --> merge_readiness : ci_outcome: pending, gates.monitor_owned_pr.exit_code: 0, gates.owned_ci_passing.exit_code: 1, gates.owned_merge_state_clean.exit_code: 0, gates.owned_pr_merged.exit_code: 1, vars.UNIT_ENDED: {"is_set":false}
+    ci_monitor --> done_blocked : ci_outcome: failing_unresolvable, gates.monitor_owned_pr.exit_code: 0, gates.owned_ci_passing.exit_code: 1, gates.owned_merge_state_clean.exit_code: 0, gates.owned_pr_merged.exit_code: 1, vars.UNIT_ENDED: {"is_set":false}
+    ci_monitor --> done_blocked : gates.monitor_owned_pr.exit_code: 3, vars.UNIT_ENDED: {"is_set":false}
+    ci_monitor --> done_blocked : gates.monitor_owned_pr.exit_code: 2, vars.UNIT_ENDED: {"is_set":false}
+    ci_monitor --> unit_ended : vars.UNIT_ENDED: {"is_set":true}
+    claim_check --> spawn_and_await : gates.claims_read.exit_code: 0, vars.UNIT_ENDED: {"is_set":false}
+    claim_check --> spawn_and_await : gates.claims_read.exit_code: 2, vars.UNIT_ENDED: {"is_set":false}
+    claim_check --> done_blocked : claims_status: blocked, gates.claims_read.exit_code: 3, vars.UNIT_ENDED: {"is_set":false}
+    claim_check --> unit_ended : vars.UNIT_ENDED: {"is_set":true}
+    decide_first --> park_own : decide_outcome: raised, gates.attempt_recorded.exit_code: 3, gates.waiting_steps.exit_code: 0, vars.UNIT_ENDED: {"is_set":false}
+    decide_first --> worktree_discipline_check : decide_outcome: decided, decided_next: resume, gates.attempt_recorded.exit_code: 0, gates.decide_from.exit_code: 20, gates.decide_laps.exit_code: 0, vars.UNIT_ENDED: {"is_set":false}
+    decide_first --> escalate_upstream_drift : decide_outcome: decided, decided_next: stop, gates.attempt_recorded.exit_code: 0, gates.decide_from.exit_code: 20, vars.UNIT_ENDED: {"is_set":false}
+    decide_first --> unit_ended : vars.UNIT_ENDED: {"is_set":true}
+    drift_facts --> worktree_sync : gates.drift_facts_recorded.matches: true, gates.plan_intent_recorded.exists: true, vars.UNIT_ENDED: {"is_set":false}
+    drift_facts --> worktree_sync : facts_status: override, gates.drift_facts_recorded.matches: false, vars.UNIT_ENDED: {"is_set":false}
+    drift_facts --> done_blocked : facts_status: blocked, gates.drift_facts_recorded.matches: false, vars.UNIT_ENDED: {"is_set":false}
+    drift_facts --> unit_ended : vars.UNIT_ENDED: {"is_set":true}
+    escalate --> done_blocked : vars.UNIT_ENDED: {"is_set":false}
+    escalate --> unit_ended : vars.UNIT_ENDED: {"is_set":true}
+    escalate_dirty_merge_state --> done_blocked : vars.UNIT_ENDED: {"is_set":false}
+    escalate_dirty_merge_state --> unit_ended : vars.UNIT_ENDED: {"is_set":true}
+    escalate_parked --> escalate : vars.UNIT_ENDED: {"is_set":false}
+    escalate_parked --> unit_ended : vars.UNIT_ENDED: {"is_set":true}
+    escalate_upstream_drift --> done_blocked : vars.UNIT_ENDED: {"is_set":false}
+    escalate_upstream_drift --> unit_ended : vars.UNIT_ENDED: {"is_set":true}
+    merge_attempt --> ready_awaiting_merge : gates.merge_intent.exit_code: 1, vars.UNIT_ENDED: {"is_set":false}
+    merge_attempt --> merge_confirm : gates.merge_intent.exit_code: 0, merge_exec: called, vars.UNIT_ENDED: {"is_set":false}
+    merge_attempt --> ready_awaiting_merge : gates.merge_intent.exit_code: 0, merge_exec: refused, vars.UNIT_ENDED: {"is_set":false}
+    merge_attempt --> ready_awaiting_merge : gates.merge_intent.exit_code: 0, merge_exec: squash-message, vars.UNIT_ENDED: {"is_set":false}
+    merge_attempt --> unit_ended : vars.UNIT_ENDED: {"is_set":true}
+    merge_confirm --> merged : gates.confirmed_merged.matches: true, vars.UNIT_ENDED: {"is_set":false}
+    merge_confirm --> ready_awaiting_merge : gates.confirmed_merged.matches: false, vars.UNIT_ENDED: {"is_set":false}
+    merge_confirm --> unit_ended : vars.UNIT_ENDED: {"is_set":true}
+    merge_readiness --> merge_route : gates.verdict_recorded.exists: true, vars.UNIT_ENDED: {"is_set":false}
+    merge_readiness --> done_blocked : gates.verdict_recorded.exists: false, readiness_status: blocked, vars.UNIT_ENDED: {"is_set":false}
+    merge_readiness --> unit_ended : vars.UNIT_ENDED: {"is_set":true}
+    merge_route --> merge_confirm : gates.verdict_awaiting.matches: false, gates.verdict_error.matches: false, gates.verdict_mergeable.matches: false, gates.verdict_merged.matches: true, gates.verdict_pending.matches: false, vars.UNIT_ENDED: {"is_set":false}
+    merge_route --> merge_attempt : gates.verdict_awaiting.matches: false, gates.verdict_error.matches: false, gates.verdict_mergeable.matches: true, gates.verdict_merged.matches: false, gates.verdict_pending.matches: false, vars.UNIT_ENDED: {"is_set":false}
+    merge_route --> ready_awaiting_merge : gates.verdict_awaiting.matches: true, gates.verdict_error.matches: false, gates.verdict_mergeable.matches: false, gates.verdict_merged.matches: false, gates.verdict_pending.matches: false, vars.UNIT_ENDED: {"is_set":false}
+    merge_route --> done_blocked : gates.verdict_awaiting.matches: false, gates.verdict_error.matches: true, gates.verdict_mergeable.matches: false, gates.verdict_merged.matches: false, gates.verdict_pending.matches: false, vars.UNIT_ENDED: {"is_set":false}
+    merge_route --> merge_readiness : gates.verdict_awaiting.matches: false, gates.verdict_error.matches: false, gates.verdict_mergeable.matches: false, gates.verdict_merged.matches: false, gates.verdict_pending.matches: true, recheck: waited, vars.UNIT_ENDED: {"is_set":false}
+    merge_route --> merge_readiness : gates.verdict_awaiting.matches: false, gates.verdict_error.matches: false, gates.verdict_mergeable.matches: false, gates.verdict_merged.matches: false, gates.verdict_pending.matches: false, gates.verdict_present.matches: false, recheck: waited, vars.UNIT_ENDED: {"is_set":false}
+    merge_route --> done_blocked : gates.verdict_awaiting.matches: false, gates.verdict_error.matches: false, gates.verdict_mergeable.matches: false, gates.verdict_merged.matches: false, gates.verdict_pending.matches: false, gates.verdict_present.matches: true, vars.UNIT_ENDED: {"is_set":false}
+    merge_route --> unit_ended : vars.UNIT_ENDED: {"is_set":true}
+    orchestrator_setup --> settled_branch_record : gates.setup_owned_pr.exit_code: 0, status: completed, vars.UNIT_ENDED: {"is_set":false}
+    orchestrator_setup --> settled_branch_record : status: override, vars.UNIT_ENDED: {"is_set":false}
+    orchestrator_setup --> done_blocked : status: blocked, vars.UNIT_ENDED: {"is_set":false}
+    orchestrator_setup --> done_blocked : gates.setup_owned_pr.exit_code: 3, status: completed, vars.UNIT_ENDED: {"is_set":false}
+    orchestrator_setup --> done_blocked : gates.setup_owned_pr.exit_code: 2, status: completed, vars.UNIT_ENDED: {"is_set":false}
+    orchestrator_setup --> unit_ended : vars.UNIT_ENDED: {"is_set":true}
+    park_own --> claim_check : gates.own_parked.exists: true, gates.question_recorded.exit_code: 0, vars.UNIT_ENDED: {"is_set":false}
+    park_own --> worktree_discipline_check : gates.question_recorded.exit_code: 1, vars.UNIT_ENDED: {"is_set":false}
+    park_own --> unit_ended : vars.UNIT_ENDED: {"is_set":true}
+    plan_completion --> ci_monitor : gates.cascade_completed.matches: true, gates.cascade_partial.matches: false, gates.cascade_skipped.matches: false, gates.expected_head_recorded.matches: true, gates.ready_owned_pr.exit_code: 0, gates.shared_hosted_read.exit_code: 0, gates.shared_hosted_ready.exit_code: 0, vars.UNIT_ENDED: {"is_set":false}
+    plan_completion --> ci_monitor : gates.cascade_completed.matches: true, gates.cascade_partial.matches: false, gates.cascade_skipped.matches: false, gates.expected_head_recorded.matches: false, gates.ready_owned_pr.exit_code: 0, gates.shared_hosted_read.exit_code: 0, gates.shared_hosted_ready.exit_code: 0, vars.UNIT_ENDED: {"is_set":false}
+    plan_completion --> ci_monitor : gates.cascade_completed.matches: false, gates.cascade_partial.matches: false, gates.cascade_skipped.matches: true, gates.expected_head_recorded.matches: true, gates.ready_owned_pr.exit_code: 0, gates.shared_hosted_read.exit_code: 0, gates.shared_hosted_ready.exit_code: 0, vars.UNIT_ENDED: {"is_set":false}
+    plan_completion --> ci_monitor : gates.cascade_completed.matches: false, gates.cascade_partial.matches: false, gates.cascade_skipped.matches: true, gates.expected_head_recorded.matches: false, gates.ready_owned_pr.exit_code: 0, gates.shared_hosted_read.exit_code: 0, gates.shared_hosted_ready.exit_code: 0, vars.UNIT_ENDED: {"is_set":false}
+    plan_completion --> done_blocked : gates.ready_owned_pr.exit_code: 3, vars.UNIT_ENDED: {"is_set":false}
+    plan_completion --> done_blocked : gates.ready_owned_pr.exit_code: 2, vars.UNIT_ENDED: {"is_set":false}
+    plan_completion --> done_blocked : gates.ready_owned_pr.exit_code: 0, gates.shared_hosted_read.exit_code: 1, vars.UNIT_ENDED: {"is_set":false}
+    plan_completion --> done_blocked : gates.ready_owned_pr.exit_code: 0, gates.shared_hosted_read.exit_code: 3, vars.UNIT_ENDED: {"is_set":false}
+    plan_completion --> unit_ended : vars.UNIT_ENDED: {"is_set":true}
+    pr_finalization --> paused_for_review : finalization_status: updated, gates.deferral_recorded.exit_code: 0, gates.final_owned_pr.exit_code: 0, gates.held_closing_line.exit_code: 0, gates.owned_pr_body_conformant.exit_code: 0, gates.rerun_recorded.exit_code: 0, gates.settled_commits.exit_code: 0, gates.settled_docs_visibility.exit_code: 0, vars.PAUSE_BEFORE_FINALIZE: true, vars.UNIT_ENDED: {"is_set":false}
+    pr_finalization --> plan_completion : finalization_status: updated, gates.deferral_recorded.exit_code: 0, gates.final_owned_pr.exit_code: 0, gates.held_closing_line.exit_code: 0, gates.owned_pr_body_conformant.exit_code: 0, gates.rerun_recorded.exit_code: 0, gates.settled_commits.exit_code: 0, gates.settled_docs_visibility.exit_code: 0, vars.PAUSE_BEFORE_FINALIZE: false, vars.UNIT_ENDED: {"is_set":false}
+    pr_finalization --> done_blocked : finalization_status: update_failed, gates.final_owned_pr.exit_code: 0, gates.owned_pr_body_conformant.exit_code: 1, vars.UNIT_ENDED: {"is_set":false}
+    pr_finalization --> done_blocked : finalization_status: update_failed, gates.final_owned_pr.exit_code: 0, gates.owned_pr_body_conformant.exit_code: 2, vars.UNIT_ENDED: {"is_set":false}
+    pr_finalization --> done_blocked : gates.final_owned_pr.exit_code: 3, vars.UNIT_ENDED: {"is_set":false}
+    pr_finalization --> done_blocked : gates.final_owned_pr.exit_code: 2, vars.UNIT_ENDED: {"is_set":false}
+    pr_finalization --> unit_ended : vars.UNIT_ENDED: {"is_set":true}
+    settled_branch_record --> drift_facts : gates.settled_branch_recorded.matches: true, vars.UNIT_ENDED: {"is_set":false}
+    settled_branch_record --> done_blocked : gates.settled_branch_recorded.matches: false, status: blocked, vars.UNIT_ENDED: {"is_set":false}
+    settled_branch_record --> unit_ended : vars.UNIT_ENDED: {"is_set":true}
+    spawn_and_await --> pr_finalization : gates.batch_done.all_complete: true, gates.batch_done.all_success: true, gates.parked_state.exit_code: 0, gates.steps_landed.exit_code: 0, vars.UNIT_ENDED: {"is_set":false}
+    spawn_and_await --> escalate : gates.batch_done.all_complete: true, gates.batch_done.all_success: false, gates.batch_done.needs_attention: true, gates.parked_state.exit_code: 0, vars.UNIT_ENDED: {"is_set":false}
+    spawn_and_await --> escalate_parked : gates.batch_done.all_complete: true, gates.batch_done.all_success: false, gates.batch_done.needs_attention: true, gates.parked_state.exit_code: 1, vars.UNIT_ENDED: {"is_set":false}
+    spawn_and_await --> waiting_record : gates.parked_state.exit_code: 3, vars.UNIT_ENDED: {"is_set":false}
+    spawn_and_await --> escalate_upstream_drift : gates.parked_state.exit_code: 4, gates.parked_stop.exit_code: 0, parked_next: stop, vars.UNIT_ENDED: {"is_set":false}
+    spawn_and_await --> unit_ended : vars.UNIT_ENDED: {"is_set":true}
+    waiting_record --> done_waiting : gates.none_open.matches: false, gates.questions_written.exists: true, vars.UNIT_ENDED: {"is_set":false}
+    waiting_record --> claim_check : gates.none_open.matches: true, vars.UNIT_ENDED: {"is_set":false}
+    waiting_record --> unit_ended : vars.UNIT_ENDED: {"is_set":true}
+    worktree_discipline_check --> claim_check : impact: informational, vars.UNIT_ENDED: {"is_set":false}
+    worktree_discipline_check --> decide_first : impact: intent-changing, vars.UNIT_ENDED: {"is_set":false}
+    worktree_discipline_check --> unit_ended : vars.UNIT_ENDED: {"is_set":true}
+    worktree_sync --> claim_check : gates.current_with_main.exit_code: 0, gates.drift_clear.matches: true, vars.UNIT_ENDED: {"is_set":false}
+    worktree_sync --> worktree_discipline_check : gates.current_with_main.exit_code: 0, gates.drift_clear.matches: false, vars.UNIT_ENDED: {"is_set":false}
+    worktree_sync --> worktree_discipline_check : gates.current_with_main.exit_code: 1, sync_status: override, vars.UNIT_ENDED: {"is_set":false}
+    worktree_sync --> done_blocked : gates.current_with_main.exit_code: 1, sync_status: blocked, vars.UNIT_ENDED: {"is_set":false}
+    worktree_sync --> unit_ended : vars.UNIT_ENDED: {"is_set":true}
+    write_set_record --> orchestrator_setup : gates.repos_recorded.matches: true, vars.UNIT_ENDED: {"is_set":false}
+    write_set_record --> done_blocked : gates.repos_recorded.matches: false, vars.UNIT_ENDED: {"is_set":false}, write_set_status: blocked
+    write_set_record --> unit_ended : vars.UNIT_ENDED: {"is_set":true}
     done --> [*]
     done_blocked --> [*]
     done_waiting --> [*]
     merged --> [*]
     paused_for_review --> [*]
     ready_awaiting_merge --> [*]
+    unit_ended --> [*]
     note left of ci_monitor
         gate: ci_fix_tests_judged
     end note

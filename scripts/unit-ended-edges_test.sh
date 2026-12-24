@@ -1,0 +1,253 @@
+#!/usr/bin/env bash
+# unit-ended-edges_test.sh -- every state of the five worker templates can be
+# ended from outside, and no run ends that way by itself.
+#
+# work-on, scope, execute, execute-coordinated and deliver each carry a
+# failure terminal `unit_ended`, for a run whose unit is over while the run is
+# still open. scripts/end-unit-run.sh takes a run there with one directed
+# transition, `koto next <run> --to unit_ended`, and koto takes a directed
+# transition only along an edge the current state has. So a state added to a
+# template without the edge is a state no run can be ended in, and this suite
+# names it.
+#
+# For each template:
+#   - the ending: `unit_ended` is a failure terminal whose result says
+#     `outcome: unit-ended`, and no other terminal says it;
+#   - every non-terminal state: a run started there (a copy of the template
+#     with its `initial_state` changed, so no walk is needed) ends at
+#     `unit_ended` on one directed transition. PLUGIN_ROOT names a directory
+#     that doesn't exist, so a state's own checks fail while it is ended;
+#   - by itself: the edge asks for UNIT_ENDED to be set and nothing else, every
+#     other conditional edge asks for it to be unset, a state's only edge does
+#     too, and koto refuses a value for it;
+#   - a request leg: the promoted result is a failure that says
+#     `outcome: unit-ended`.
+#
+# The controls are deliver.md with the edge taken out of two states, and with
+# edges a run could take by itself: the same checks have to name them.
+#
+# A template's runs go one after another and the five templates side by side.
+#
+# Needs koto and jq; skips itself (exit 87, scripts/lib/suite-skip.sh) without
+# them.
+# Usage: bash scripts/unit-ended-edges_test.sh
+# Exit codes: 0 all pass; 1 a failure; 87 skipped.
+set -uo pipefail
+. "$(dirname "$0")/lib/koto-test-guard.sh" || exit 1
+
+for bin in koto jq; do
+    command -v "$bin" >/dev/null 2>&1 || suite_skip "$bin is not on PATH; the engine cases did not run"
+done
+
+REPO=$(cd "$(dirname "$0")/.." && pwd -P) || exit 1
+TEMPLATES="skills/work-on/koto-templates/work-on.md
+skills/scope/koto-templates/scope.md
+skills/execute/koto-templates/execute.md
+skills/execute/koto-templates/execute-coordinated.md
+skills/deliver/koto-templates/deliver.md"
+
+T=$(mktemp -d "${TMPDIR:-/tmp}/unit-ended-edges.XXXXXX") || exit 1
+T=$(cd -P "$T" && pwd -P) || exit 1
+ktg_on_exit 'case "$T" in */unit-ended-edges.*) rm -rf "$T" ;; esac'
+
+PASS=0
+FAIL=0
+pass() { PASS=$((PASS + 1)); printf 'ok   %s\n' "$1"; }
+fail() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n     %s\n' "$1" "${2-}"; }
+eq()   { if [ "$2" = "$3" ]; then pass "$1"; else fail "$1" "want [$2], got [$3]"; fi; }
+
+# compiled <template>: the path of its compiled JSON.
+compiled() { koto template compile "$1" 2>/dev/null | tail -1; }
+
+# var_args <compiled json>: a --var for each required variable, one word a line.
+var_args() {
+    jq -r '.variables | to_entries[] | select(.value.required == true) | .key' "$1" |
+        while IFS= read -r v; do
+            case "$v" in
+                PLUGIN_ROOT) echo "--var"; echo "PLUGIN_ROOT=/nonexistent/plugin" ;;
+                PLUGIN_ROOT_PLACEMENT) echo "--var"; echo "PLUGIN_ROOT_PLACEMENT=outside" ;;
+                PLAN_DOC) echo "--var"; echo "PLAN_DOC=docs/plans/PLAN-t1.md" ;;
+                *) echo "--var"; echo "$v=t1" ;;
+            esac
+        done
+}
+
+# open_run <session> <template> <compiled json> [<koto init flag>...]
+open_run() {
+    local s="$1" template="$2" json="$3" line
+    shift 3
+    while IFS= read -r line; do set -- "$@" "$line"; done <<EOF
+$(var_args "$json")
+EOF
+    koto init "$s" --template "$template" "$@"
+}
+
+# ended <koto next's JSON>: did that tick end the run at unit_ended?
+ended() {
+    jq -e '.action == "done" and .state == "unit_ended"
+        and .result.status == "failure"
+        and .result.payload.outcome == "unit-ended"' "$1" >/dev/null 2>&1
+}
+
+# why <stdout file> <stderr file>: koto's message, or the end of its stderr.
+why() {
+    local m
+    m=$(jq -r '.error.message? // .error? // empty' "$1" 2>/dev/null)
+    [ -n "$m" ] || m=$(tail -1 "$2")
+    printf '%s' "$m" | head -c 300
+}
+
+# end_every_state <template> <name> <dir>: one line for each non-terminal state
+# that a directed transition doesn't end, `<name>: <state>: <why>`, and the
+# number of states tried in <dir>/count.
+end_every_state() {
+    local template="$1" name="$2" dir="$3" json s n=0
+    # execute.md names its child template as ../../work-on/koto-templates/, so
+    # the copies sit where that path still leads to it.
+    mkdir -p "$dir/run/koto-templates" || return 1
+    ln -s "$REPO/skills/work-on" "$dir/work-on" || return 1
+    json=$(compiled "$template")
+    [ -f "$json" ] || { echo "$name: does not compile"; return 1; }
+    for s in $(jq -r '.states | to_entries[] | select(.value.terminal != true) | .key' "$json"); do
+        n=$((n + 1))
+        awk -v s="$s" '
+            !done && /^initial_state:/ { print "initial_state: " s; done = 1; next }
+            { print }' "$template" >"$dir/run/koto-templates/$name.md"
+        if ! open_run "$name-$s" "$dir/run/koto-templates/$name.md" "$json" >"$dir/out" 2>"$dir/err"; then
+            echo "$name: $s: the run did not start: $(why "$dir/out" "$dir/err")"
+            continue
+        fi
+        koto next "$name-$s" --no-cleanup --to unit_ended >"$dir/out" 2>"$dir/err"
+        ended "$dir/out" || echo "$name: $s: no way to unit_ended: $(why "$dir/out" "$dir/err")"
+    done
+    echo "$n" >"$dir/count"
+}
+
+# self_reach <compiled json> <name>: one line for each edge that would let a
+# run reach unit_ended by itself, or leave a state two ways once it is asked to.
+self_reach() {
+    jq -r --arg t "$2" '
+        .states | to_entries[] | select(.value.terminal != true) | .key as $s
+        | [.value.transitions[]] as $edges
+        | ($edges | map(select(.target != "unit_ended"))) as $others
+        | ($edges[] | select(.target == "unit_ended")
+            | select(.when != {"vars.UNIT_ENDED": {"is_set": true}})
+            | "\($t): \($s): the edge to unit_ended asks for \(.when | tojson)"),
+          ($others[]
+            # A fallback beside conditional edges is taken only when none of
+            # them match, so it needs no condition.
+            | select(.when != null or ($others | all(.when == null)))
+            | select(.when["vars.UNIT_ENDED"] != {"is_set": false})
+            | "\($t): \($s): the edge to \(.target) does not ask for UNIT_ENDED to be unset")
+    ' "$1"
+}
+
+# lines <text>: how many lines it holds, 0 for none.
+lines() { if [ -z "$1" ]; then echo 0; else printf '%s\n' "$1" | wc -l | tr -d ' '; fi; }
+
+# --- every state of every template -------------------------------------------
+
+pids=""
+for rel in $TEMPLATES; do
+    name=$(basename "$rel" .md)
+    [ -f "$REPO/$rel" ] || { echo "FAIL: no template at $rel"; exit 1; }
+    end_every_state "$REPO/$rel" "$name" "$T/$name" >"$T/$name.missed" 2>&1 &
+    pids="$pids $!"
+done
+for pid in $pids; do wait "$pid"; done
+
+for rel in $TEMPLATES; do
+    name=$(basename "$rel" .md)
+    echo "== $name =="
+    json=$(compiled "$REPO/$rel")
+
+    want=$(jq '[.states[] | select(.terminal != true)] | length' "$json")
+    missed=$(cat "$T/$name.missed")
+    eq "$name: every non-terminal state was tried" "$want" "$(cat "$T/$name/count" 2>/dev/null)"
+    if [ "${want:-0}" -gt 0 ] && [ -z "$missed" ]; then
+        pass "$name: a directed transition ends a run in each of its $want states"
+    else
+        fail "$name: $(lines "$missed") of $want states have no way to unit_ended" "$missed"
+    fi
+
+    eq "$name: unit_ended is a failure terminal that says unit-ended" '[true,true,"unit-ended"]' \
+        "$(jq -c '.states.unit_ended | [.terminal, .failure, .result.outcome]' "$json")"
+    eq "$name: no other terminal says unit-ended" "" \
+        "$(jq -r '.states | to_entries[] | select(.key != "unit_ended" and .value.result.outcome == "unit-ended") | .key' "$json")"
+
+    reach=$(self_reach "$json" "$name")
+    if [ -z "$reach" ]; then
+        pass "$name: no edge lets a run reach unit_ended by itself"
+    else
+        fail "$name: $(lines "$reach") edges are open to a run by itself" "$reach"
+    fi
+    if ! jq -e '.variables | has("UNIT_ENDED")' "$json" >/dev/null; then
+        fail "$name: koto refuses a value for UNIT_ENDED" "the template declares no such variable"
+    elif open_run "$name-set" "$REPO/$rel" "$json" --var UNIT_ENDED=yes >"$T/out" 2>"$T/err"; then
+        fail "$name: koto refuses a value for UNIT_ENDED" "the run started: $(head -c 300 "$T/out")"
+    elif grep -q UNIT_ENDED "$T/out" "$T/err"; then
+        pass "$name: koto refuses a value for UNIT_ENDED"
+    else
+        fail "$name: koto refuses a value for UNIT_ENDED" "refused over something else: $(cat "$T/out" "$T/err" | head -c 300)"
+    fi
+
+    # A run that answers a request leg.
+    req=$(koto request create --with-data \
+        "{\"legs\":[{\"name\":\"leg\",\"role\":\"leg\",\"template\":\"$name.md\",\"inputs\":{}}]}" \
+        --requested-by test --coordinator-of-record test 2>/dev/null | jq -r '.request_id // empty')
+    open_run "$name-leg" "$REPO/$rel" "$json" --koto-leg "$req:leg" >"$T/out" 2>"$T/err" \
+        || fail "$name: a run binds the leg" "$(why "$T/out" "$T/err")"
+    koto next "$name-leg" --no-cleanup --to unit_ended >"$T/out" 2>"$T/err"
+    eq "$name: the leg's promoted result is a failure that says unit-ended" \
+        '["promoted","unit_ended","failure","unit-ended"]' \
+        "$(koto request get "$req" 2>/dev/null \
+            | jq -c '(.request // .).legs.leg | [.result_source, .result_final_state, .result.status, .result.payload.outcome]')"
+done
+
+# --- a state held by a check nobody can override ------------------------------
+
+echo "== a held state =="
+rel=skills/scope/koto-templates/scope.md
+json=$(compiled "$REPO/$rel")
+mkdir -p "$T/held"
+awk '!done && /^initial_state:/ { print "initial_state: fold"; done = 1; next } { print }' \
+    "$REPO/$rel" >"$T/held/scope.md"
+open_run scope-held "$T/held/scope.md" "$json" >"$T/out" 2>"$T/err" \
+    || fail "held: the run starts at fold" "$(why "$T/out" "$T/err")"
+koto next scope-held --no-cleanup >"$T/out" 2>"$T/err"
+eq "held: fold is held by a check that can't be overridden" '["fold",true]' \
+    "$(jq -c '[.state, ([.blocking_conditions[]?.agent_actionable] | any(. == false))]' "$T/out")"
+koto next scope-held --no-cleanup --to unit_ended >"$T/out" 2>"$T/err"
+if ended "$T/out"; then
+    pass "held: the directed transition ends it all the same"
+else
+    fail "held: the directed transition ends it all the same" "$(head -c 300 "$T/out")"
+fi
+
+# --- controls ----------------------------------------------------------------
+
+echo "== controls =="
+mkdir -p "$T/control"
+# deliver.md without the edge out of two of its states, one that routes on
+# conditions and one with a single edge.
+awk '
+    /^  [a-z_]+:$/ { state = $1 }
+    skip && /^        / { next }
+    { skip = 0 }
+    (state == "confirm:" || state == "open_request:") && $0 == "      - target: unit_ended" { skip = 1; next }
+    { print }' "$REPO/skills/deliver/koto-templates/deliver.md" >"$T/control/no-edge.md"
+got=$(end_every_state "$T/control/no-edge.md" no-edge "$T/no-edge" | cut -d: -f1,2 | sort | tr '\n' ';')
+eq "control: a state without the edge is named with its template" "no-edge: confirm;no-edge: open_request;" "$got"
+
+# koto's compiler refuses most ways to write a loose edge, so this one is made
+# in the compiled form: a way into unit_ended on evidence a run submits, and an
+# edge that no longer asks for UNIT_ENDED to be unset.
+json=$(compiled "$REPO/skills/deliver/koto-templates/deliver.md")
+jq '(.states.confirm.transitions[] | select(.target == "unit_ended")).when = {"decision": "stop"}
+    | del(.states.mode_route.transitions[0].when["vars.UNIT_ENDED"])' "$json" >"$T/control/loose.json"
+eq "control: an edge a run could take by itself is named" "loose: confirm;loose: mode_route;" \
+    "$(self_reach "$T/control/loose.json" loose | cut -d: -f1,2 | tr '\n' ';')"
+
+echo
+echo "$PASS passed, $FAIL failed"
+[ "$FAIL" -eq 0 ]

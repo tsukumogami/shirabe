@@ -1,0 +1,356 @@
+#!/usr/bin/env bash
+# end-unit-run_test.sh -- scripts/end-unit-run.sh against made-up runs.
+#
+# Every run here is made up, in the guard's own HOME, on the shipped templates.
+# The tree most cases use has one run of each kind the script meets:
+#
+#   manager               a run above, which must stay as it is
+#   `- deliver-t1         the run it's given
+#      |- scope-t1        on deliver's request leg
+#      |  `- brief-t1     a skill's own session, adopted by the scope run
+#      `- deliver-t1.step-1-2   a lineage child whose name has a suffix
+#   beside                a run in the same checkout, joined to none of them
+#
+# Cases: the tree ends deepest first; each run holds the decision before it's
+# moved; a run cut off after each write it makes ends what is left on a second
+# go; finished and cancelled runs stay as they are; exit 3 for a template with
+# no ending, exit 1 for koto's refusal and for a run outside the instance, both
+# with nothing changed; usage.
+#
+# Needs koto, git and jq; skips itself (exit 87, scripts/lib/suite-skip.sh)
+# without them.
+# Usage: bash scripts/end-unit-run_test.sh
+# Exit codes: 0 all pass; 1 a failure; 87 skipped.
+set -uo pipefail
+. "$(dirname "$0")/lib/koto-test-guard.sh" || exit 1
+
+for bin in koto git jq; do
+    command -v "$bin" >/dev/null 2>&1 || suite_skip "$bin is not on PATH; the engine cases did not run"
+done
+
+REPO=$(cd "$(dirname "$0")/.." && pwd -P) || exit 1
+S="$REPO/scripts/end-unit-run.sh"
+SKILL_SESSION="$REPO/scripts/skill-session.sh"
+DELIVER="$REPO/skills/deliver/koto-templates/deliver.md"
+SCOPE="$REPO/skills/scope/koto-templates/scope.md"
+WORK_ON="$REPO/skills/work-on/koto-templates/work-on.md"
+
+T=$(mktemp -d "${TMPDIR:-/tmp}/end-unit-run-test.XXXXXX") || exit 1
+T=$(cd -P "$T" && pwd -P) || exit 1
+ktg_on_exit 'case "$T" in */end-unit-run-test.*) rm -rf "$T" ;; esac'
+git config --file "$HOME/.gitconfig" user.email t@example.invalid
+git config --file "$HOME/.gitconfig" user.name t
+REAL_KOTO=$(command -v koto)
+
+# koto checks a --var value against an allowlist, and a checkout path can hold
+# a character outside it. This link names the checkout with a path koto admits.
+ln -s "$REPO" "$T/plugin" || exit 1
+
+PASS=0
+FAIL=0
+pass() { PASS=$((PASS + 1)); printf 'ok   %s\n' "$1"; }
+fail() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n     %s\n' "$1" "${2-}"; }
+eq()   { if [ "$2" = "$3" ]; then pass "$1"; else fail "$1" "want [$2], got [$3]"; fi; }
+
+# must <command>...: a step of a fixture. A fixture that isn't what it claims
+# to be proves nothing, so the suite stops there.
+must() {
+    "$@" >"$T/must.out" 2>&1 && return 0
+    echo "FAIL: fixture step failed: $*"
+    head -c 600 "$T/must.out"
+    exit 1
+}
+
+# instance <dir>: a made-up niwa instance with one checkout, <dir>/repo, on a
+# named branch.
+instance() {
+    mkdir -p "$1/.niwa" "$1/repo" || exit 1
+    echo '{}' >"$1/.niwa/instance.json"
+    must git -C "$1/repo" init --quiet
+    must git -C "$1/repo" commit --quiet --allow-empty -m fixture
+    must git -C "$1/repo" checkout --quiet -b fixture
+}
+
+deliver_run() { must koto init "$1" --template "${2:-$DELIVER}" --var TOPIC=t1 --var PLUGIN_ROOT="$T/plugin"; }
+worker_run() {
+    local s="$1"
+    shift
+    must koto init "$s" --template "$WORK_ON" --var ARTIFACT_PREFIX=t1 --var PLUGIN_ROOT="$T/plugin" "$@"
+}
+
+# tree: the tree in this file's header, from the current checkout. $SCOPE_FROM
+# is the template its scope run starts on.
+SCOPE_FROM=$SCOPE
+tree() {
+    local req
+    worker_run manager
+    deliver_run deliver-t1
+    must koto session link deliver-t1 --dispatched-by manager
+    req=$(koto request create --with-data '{"legs":[{"name":"scope","role":"scope","template":"scope.md","inputs":{}}]}' \
+        --requested-by deliver-t1 --coordinator-of-record deliver-t1 2>/dev/null | jq -r '.request_id // empty')
+    [ -n "$req" ] || { echo "FAIL: fixture: no request"; exit 1; }
+    REQ=$req
+    must koto init scope-t1 --template "$SCOPE_FROM" --var TOPIC=t1 --var PLUGIN_ROOT="$T/plugin" \
+        --var PLUGIN_ROOT_PLACEMENT=outside --koto-leg "$req:scope"
+    must bash "$SKILL_SESSION" dispatch write scope t1 brief fresh-chain
+    must bash "$SKILL_SESSION" open brief t1
+    must bash "$SKILL_SESSION" adopt brief t1
+    grep -q '^adopted=scope-t1$' "$T/must.out" || { echo "FAIL: fixture: the brief session wasn't adopted"; exit 1; }
+    worker_run deliver-t1.step-1-2 --parent deliver-t1
+    worker_run beside
+}
+
+# fresh <name>: a new store and a new instance, and into its checkout.
+fresh() {
+    export KOTO_SESSIONS_BASE="$T/$1/store"
+    mkdir -p "$KOTO_SESSIONS_BASE" || exit 1
+    instance "$T/$1/instance"
+    cd "$T/$1/instance/repo" || exit 1
+}
+
+# states: every session as `name=state`, `name=(cancelled)` for a cancelled one.
+states() {
+    koto session list --state 2>/dev/null | jq -r '
+        [.[] | "\(.id)=\(if .status == "cancelled" then "(cancelled)" else .state end)"] | sort | join(" ")'
+}
+
+# end <argument>...: the script, its output in OUT, its last line in LAST, its
+# exit status in RC.
+end() {
+    OUT=$(bash "$S" "$@" 2>"$T/err")
+    RC=$?
+    LAST=$(printf '%s\n' "$OUT" | tail -n 1)
+}
+
+# log <run>: koto's own record of it.
+log() { cat "$KOTO_SESSIONS_BASE/$1/koto-$1.state.jsonl"; }
+
+# decided <run>: the choices recorded in it, and `moved` where it entered
+# unit_ended, in the order they happened.
+decided() {
+    log "$1" | jq -r '
+        if .type == "decision_recorded" then (.payload.decision.choice // .payload.choice // "?")
+        elif ((.type // "") | test("transition")) and .payload.to == "unit_ended" then "moved"
+        else empty end' | tr '\n' ' '
+}
+
+ALL_ENDED="beside=entry brief-t1=abandoned deliver-t1.step-1-2=unit_ended deliver-t1=unit_ended manager=entry scope-t1=unit_ended"
+
+echo "== a run and everything below it =="
+fresh whole
+tree
+before=$(states)
+eq "the fixture's six runs are all going" \
+    "beside=entry brief-t1=open deliver-t1.step-1-2=entry deliver-t1=open_request manager=entry scope-t1=intake" "$before"
+keys=$(koto context list deliver-t1 2>/dev/null)
+end --session deliver-t1
+eq "exits 0" 0 "$RC"
+eq "ends the runs deepest first, the given one last" \
+    "closed brief-t1;ended deliver-t1.step-1-2;ended scope-t1;ended deliver-t1;unit-ended deliver-t1;" \
+    "$(printf '%s\n' "$OUT" | tr '\n' ';')"
+eq "every run below is at an end, the one above and the one beside it aren't touched, and none is gone" \
+    "$ALL_ENDED" "$(states)"
+for s in deliver-t1 scope-t1 deliver-t1.step-1-2; do
+    eq "$s holds the decision that names unit_ended before it moves" "unit_ended moved " "$(decided "$s")"
+done
+eq "the scope run's leg says unit-ended, as a failure" '["promoted","failure","unit-ended"]' \
+    "$(koto request get "$REQ" 2>/dev/null | jq -c '(.request // .).legs.scope | [.result_source, .result.status, .result.payload.outcome]')"
+eq "it writes nothing else into the run, a question included" "$keys" "$(koto context list deliver-t1 2>/dev/null)"
+
+end --session deliver-t1
+eq "a second go exits 0 and has nothing to do" "0 unit-ended deliver-t1" "$RC $OUT"
+eq "and changes nothing" "$ALL_ENDED" "$(states)"
+eq "and records no second decision" "unit_ended moved " "$(decided deliver-t1)"
+
+echo "== a scope run with a live brief session =="
+fresh scope-only
+tree
+end --session scope-t1
+eq "the brief session is closed, not refused" "0 closed brief-t1;ended scope-t1;unit-ended scope-t1;" \
+    "$RC $(printf '%s\n' "$OUT" | tr '\n' ';')"
+eq "the run above it is still going" "open_request" "$(koto status deliver-t1 2>/dev/null | jq -r .current_state)"
+
+echo "== runs already over =="
+fresh over
+tree
+must koto cancel deliver-t1.step-1-2
+must bash "$SKILL_SESSION" close brief-t1 "done"
+end --session deliver-t1
+eq "exits 0" "0 unit-ended deliver-t1" "$RC $LAST"
+eq "a cancelled run stays cancelled and a finished one stays where it finished" \
+    "beside=entry brief-t1=done deliver-t1.step-1-2=(cancelled) deliver-t1=unit_ended manager=entry scope-t1=unit_ended" "$(states)"
+
+echo "== cut off partway =="
+# Each cut has a store of its own, so the cases run side by side.
+#
+# cut_koto: a stand-in koto that passes every call on, and after the CUT_AT-th
+# one that writes (a decision, a tick) kills the script that made it, as a
+# stopped worker would. It kills only the process id cut_case wrote down.
+mkdir "$T/bin" || exit 1
+cat >"$T/bin/cut_koto" <<'CUT'
+#!/usr/bin/env bash
+"$REAL_KOTO" "$@"
+rc=$?
+case "$1 $2" in
+    "decisions record" | next\ *)
+        n=$(($(cat "$CUT_DIR/count") + 1))
+        echo "$n" >"$CUT_DIR/count"
+        if [ "$n" -eq "$CUT_AT" ]; then
+            while [ ! -s "$CUT_DIR/pid" ]; do sleep 0.05; done
+            kill -9 "$(cat "$CUT_DIR/pid")"
+        fi
+        ;;
+esac
+exit "$rc"
+CUT
+chmod +x "$T/bin/cut_koto"
+
+# cut_case <n>: the tree, the script killed after its <n>th write, and a second
+# go. Run in a subshell whose T is a directory of its own.
+cut_case() {
+    local at="$1" stand_in="$2" pid rc
+    ln -s "$REPO" "$T/plugin" || exit 1
+    fresh cut
+    tree
+    echo 0 >"$T/count"
+    REAL_KOTO="$REAL_KOTO" CUT_DIR="$T" CUT_AT="$at" KOTO_BIN="$stand_in" \
+        bash "$S" --session deliver-t1 >"$T/first" 2>&1 &
+    pid=$!
+    echo "$pid" >"$T/pid"
+    wait "$pid" 2>/dev/null
+    rc=$?
+    if [ "$at" -gt "$WRITES" ]; then
+        eq "it makes $WRITES writes in all, so every point is covered" "0 $WRITES" "$rc $(cat "$T/count")"
+        return
+    fi
+    eq "cut after write $at: the script was killed there" "137 $at" "$rc $(cat "$T/count")"
+    end --session deliver-t1
+    eq "cut after write $at: a second go exits 0" "0 unit-ended deliver-t1" "$RC $LAST"
+    eq "cut after write $at: and ends what was left" "$ALL_ENDED" "$(states)"
+    eq "cut after write $at: with one decision in each run" "unit_ended moved unit_ended moved unit_ended moved " \
+        "$(decided scope-t1)$(decided deliver-t1.step-1-2)$(decided deliver-t1)"
+}
+
+# One close, then a decision and a transition for each of three runs.
+WRITES=7
+CUTS="1 2 3 4 5 6 7 8"
+pids=""
+for at in $CUTS; do
+    mkdir "$T/cut-$at" || exit 1
+    # The subshell drops the suite's exit cleanup, which is the suite's alone.
+    (
+        trap - EXIT
+        stand_in="$T/bin/cut_koto"
+        T="$T/cut-$at"
+        cut_case "$at" "$stand_in"
+    ) >"$T/cut-$at.report" 2>"$T/cut-$at.err" &
+    pids="$pids $!"
+done
+for pid in $pids; do wait "$pid"; done
+for at in $CUTS; do
+    cat "$T/cut-$at.report"
+    good=$(grep -c '^ok ' "$T/cut-$at.report")
+    bad=$(grep -c '^FAIL' "$T/cut-$at.report")
+    if [ "$((good + bad))" -eq 0 ]; then
+        echo "FAIL cut after write $at: the case reported nothing: $(head -c 300 "$T/cut-$at.err")"
+        bad=1
+    fi
+    PASS=$((PASS + good))
+    FAIL=$((FAIL + bad))
+done
+
+echo "== a template with no ending =="
+fresh old
+# scope.md as an earlier release had it: no variable, no terminal, no edge.
+awk '
+    /^  UNIT_ENDED:$/ || /^  unit_ended:$/ { drop = 1; next }
+    drop && (/^    / || /^$/) { next }
+    { drop = 0 }
+    /^      - target: unit_ended$/ { edge = 1; next }
+    edge && /^        / { next }
+    { edge = 0 }
+    /^          vars\.UNIT_ENDED:$/ { cond = 1; next }
+    cond { cond = 0; next }
+    { print }' "$SCOPE" | awk '
+    # A when: left with nothing under it goes too.
+    held != "" { if ($0 ~ /^          /) print held; held = "" }
+    $0 == "        when:" { held = $0; next }
+    { print }' >"$T/old/scope.md"
+if grep -q 'UNIT_ENDED' "$T/old/scope.md"; then echo "FAIL: fixture: the old template still has the ending"; exit 1; fi
+SCOPE_FROM="$T/old/scope.md"
+tree
+SCOPE_FROM=$SCOPE
+before=$(states)
+end --session deliver-t1
+eq "exits 3" 3 "$RC"
+case "$LAST" in
+    "cannot-end scope-t1: its template has no unit_ended ending at intake"*) pass "the last line names the run and why" ;;
+    *) fail "the last line names the run and why" "$LAST" ;;
+esac
+eq "nothing was changed, above it or below" "$before" "$(states)"
+end --session scope-t1
+eq "the same when it's the given run" "3 cannot-end scope-t1" "$RC ${LAST%%:*}"
+
+echo "== koto refuses =="
+fresh refused
+tree
+mkdir "$T/refused/bin"
+cat >"$T/refused/bin/koto" <<EOF
+#!/usr/bin/env bash
+if [ "\$1 \$2" = "next scope-t1" ]; then
+    echo '{"error":{"code":"integration_unavailable","details":[],"message":"the store is\\nlocked by another tick"}}'
+    exit 1
+fi
+exec "$REAL_KOTO" "\$@"
+EOF
+chmod +x "$T/refused/bin/koto"
+OUT=$(KOTO_BIN="$T/refused/bin/koto" bash "$S" --session deliver-t1 2>"$T/err")
+RC=$?
+eq "exits 1 with koto's message on the last line" \
+    "1 cannot-end scope-t1: the store is locked by another tick" "$RC $(printf '%s\n' "$OUT" | tail -n 1)"
+eq "the run above the refused one isn't ended" "open_request" "$(koto status deliver-t1 2>/dev/null | jq -r .current_state)"
+end --session deliver-t1
+eq "once koto takes it, a second go ends what's left" "0 $ALL_ENDED" "$RC $(states)"
+end --session no-such-run
+eq "a run koto doesn't know" "1 cannot-end no-such-run: session 'no-such-run' does not exist" "$RC $LAST"
+
+echo "== outside the instance =="
+fresh outside
+tree
+before=$(states)
+instance "$T/outside/other"
+cd "$T/outside/other/repo" || exit 1
+end --session deliver-t1
+eq "a run of another instance is refused" "1 cannot-end" "$RC ${LAST%% *}"
+case "$LAST" in
+    *"is outside the instance this was started in, $T/outside/other") pass "and the last line says which instance this is" ;;
+    *) fail "and the last line says which instance this is" "$LAST" ;;
+esac
+eq "nothing was changed" "$before" "$(states)"
+cd "$T/outside" || exit 1
+end --session deliver-t1
+eq "so is a start outside every instance" "1 cannot-end deliver-t1: not started inside a niwa instance" "$RC ${LAST%%: no .niwa*}"
+eq "nothing was changed there either" "$before" "$(states)"
+# One run below lives in the other instance: all or nothing. It's joined by a
+# link, since koto gives a lineage child its parent's checkout.
+cd "$T/outside/other/repo" || exit 1
+worker_run elsewhere
+must koto session link elsewhere --dispatched-by deliver-t1
+cd "$T/outside/instance/repo" || exit 1
+before=$(states)
+end --session deliver-t1
+eq "a run below in another instance stops it" "1 cannot-end elsewhere" "$RC ${LAST%%:*}"
+eq "with nothing changed" "$before" "$(states)"
+
+echo "== usage =="
+for args in "" "--session" "--session a --session b" "--run deliver-t1" "--session ../x"; do
+    # shellcheck disable=SC2086
+    end $args
+    eq "[$args] exits 64" 64 "$RC"
+done
+
+# Out of the scratch checkout before the exit cleanup removes it.
+cd "$REPO" || exit 1
+echo
+echo "$PASS passed, $FAIL failed"
+[ "$FAIL" -eq 0 ]
