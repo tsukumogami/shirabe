@@ -314,9 +314,12 @@ unit_stood() {
             if ($4 == "not-run") missed = 1
         }
         END {
-            print failed ? "failed" : running ? (told ? "cut_off" : "unread") \
-                : passed && !missed ? "passed" \
-                : ended != "" && (quoted != "" || (finished && !answered)) ? "unknown" : "not_started"
+            if (failed) print "failed"
+            else if (running && told) print "cut_off"
+            else if (running) print "unread"
+            else if (passed && !missed) print "passed"
+            else if (ended != "" && (quoted != "" || (finished && !answered))) print "unknown"
+            else print "not_started"
         }' "$2"
 }
 
