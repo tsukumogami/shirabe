@@ -1,6 +1,6 @@
 ---
 schema: brief/v1
-status: Draft
+status: Accepted
 problem: |
   When a program such as bunki hosts a Claude Code session, shirabe and koto
   can't tell a message the person sent from one a program sent. A question can
@@ -16,13 +16,13 @@ outcome: |
 
 ## Status
 
-Draft
+Accepted
 
 Frames the request in issue #3178.
 
 ## Problem Statement
 
-shirabe and koto let an agent record an answer as the owner's only when the
+shirabe and koto let an agent record an answer as a person's only when the
 session's own record shows that a person gave it. That works in a terminal,
 where Claude Code labels what a person typed.
 
@@ -33,15 +33,16 @@ person sits in front of the conversation and still can't be asked in some
 sessions, and an answer they type is refused as nobody's.
 
 Loosening the rule would be worse. Programs send messages into the same
-sessions, and an agent that took one of those for the owner's reply would
-record a decision the owner never made.
+sessions, and an agent that took one of those for the person's reply would
+record a decision the person never made.
 
 ## User Outcome
 
 Someone using a host is asked a question there, picks an option or types a
 reply, and the decision is recorded as theirs. If they aren't there, the agent
 learns that quickly and goes on without an answer. A message from another
-session, a wake-up or a background notice never stands in for them.
+session, a wake-up or a background notice isn't taken for theirs. Sessions no
+program hosts behave as before.
 
 ## User Journeys
 
@@ -58,9 +59,10 @@ fits none of its options. The reply is recorded as theirs, in their words.
 
 ### Nobody at the screen
 
-A coordinator's agent sends a status message into a hosted session overnight,
-and the agent there wants a decision. The question is refused, the message
-isn't taken for an answer, and the question waits for the owner.
+A maintainer leaves a hosted session running overnight. Another session sends it
+a status message, and its agent then wants a decision. The question is refused,
+the message isn't taken for an answer, and the question waits for the
+maintainer.
 
 ## Scope Boundary
 
@@ -69,11 +71,11 @@ isn't taken for an answer, and the question waits for the owner.
 - Telling a person's message from a program's in a hosted session.
 - Recording a person's pick or typed reply given through a host.
 - When an agent in a hosted session may ask.
-- What each repository changes, and in what order.
+- What shirabe, koto and the host each change, and in what order.
 
 ### Out
 
 - Proving who typed, or stopping a program that lies about it.
 - How the host's question card looks.
 - Sessions no program hosts.
-- Messages sent while the agent is still working, beyond saying what is assumed.
+- Support for messages sent while the agent is still working.
