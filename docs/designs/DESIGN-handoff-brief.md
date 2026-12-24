@@ -653,7 +653,9 @@ koto's record. A child run's parent writes the brief, for the checkout the
 parent runs in. A child stopped by its own verdict skips `exit_closing` as well:
 /execute rewinds a child whose step was still an outline, `koto rewind` lands at
 the state before the terminal, and from `exit_closing` the child could only end
-again. `references/handoff-brief.md` lists these endings. /deliver's
+again. A coordinated run's work item has no koto parent, so `SHARED_BRANCH`, which
+says another session owns its branch, makes it a child here.
+`references/handoff-brief.md` lists these endings. /deliver's
 own session has neither step: the /execute run it starts does both.
 
 #### Chosen: a separate closing-step script and four fixed sections

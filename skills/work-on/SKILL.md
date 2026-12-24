@@ -1203,8 +1203,9 @@ verdict passes both at `exit_closing`, before `validation_exit`. A child of
 `/execute` isn't held: its parent checks the checkout the parent runs in. It
 passes `closing_check` at once, and stopped by its own verdict it goes from
 `decide_first` straight to `validation_exit`, so that `koto rewind` on it lands at
-`decide_first`. A child in a worktree of its own, a coordinated node's or a grouped
-step's, gets no check.
+`decide_first`. A coordinated run's work item counts as a child by its
+`SHARED_BRANCH`, since it has no koto parent. A child in a worktree of its own, a
+coordinated node's or a grouped step's, gets no check.
 `references/handoff-brief.md` (**Inside a /work-on or /execute run**) lists the
 endings that get no brief, and why.
 

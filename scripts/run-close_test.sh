@@ -41,7 +41,9 @@
 #               stopped by its own verdict ends without entering exit_closing,
 #               and koto rewind takes it back to decide_first, where resume
 #               works; a root run's stop enters exit_closing; a role that can't
-#               be read holds the check and is never taken for a child's
+#               be read holds the check and is never taken for a child's; a
+#               coordinated work item, which has no koto parent, is a child
+#               by its SHARED_BRANCH, and a dispatched root run isn't one
 #   the script  usage and environment faults exit 2; a branch with no upstream
 #               passes when a remote branch holds HEAD
 #
@@ -180,6 +182,7 @@ build() {
         printf '%s\n' '---' 'name: run-close-fixture' 'version: "1.0"' \
             'description: The shipped closing states.' 'initial_state: start' 'variables:' \
             '  PLUGIN_ROOT:' '    description: root' '    required: true' \
+            '  SHARED_BRANCH:' '    description: branch' '    required: false' \
             'states:' '  start:' '    accepts:' '      go:' '        type: enum' '        values: [now]' \
             '        required: true' '    transitions:' "      - target: $entry" '        when:' '          go: now'
         printf '%s' "$blocks"
@@ -826,8 +829,46 @@ for n in "13 task_validation" "14 post_research_validation" "15 plan_validation"
     tick "$STOP"
     eq "${n#* }: a root run stops at the closing state" exit_closing "$AT"
 done
-S=$C
 eq "the other run's file is still there" x "$(cat "$REPO/other.txt")"
+# A coordinated run's work item, opened as step-agent-handoff.md has it: no koto
+# parent, only --dispatched-by and SHARED_BRANCH. An earlier item's commit is on
+# the node branch, which nobody pushes until the node is done.
+has "the coordinated hand-off opens an item with its shared branch" "--var SHARED_BRANCH={{SHARED_BRANCH}}" \
+    "$(cat "$SRC_ROOT/skills/execute/references/step-agent-handoff.md")"
+new_repo
+(cd "$REPO" && git checkout -q --no-track -b impl/plan-node && echo y >earlier.txt && git add earlier.txt \
+    && git -c user.name=t -c user.email=t@example.com commit -qm "an earlier item") || fail "the node branch"
+# open_item <fixture> [<init flag>...]
+open_item() {
+    N=$((N + 1))
+    S="run-$N"
+    k init "$S" --template "$WORKDIR/$1.md" --var PLUGIN_ROOT="$PLUGIN" --dispatched-by "$P" "${@:2}" >"$WORKDIR/init.out" 2>&1 \
+        || fail "koto init $1: $(head -c 400 "$WORKDIR/init.out")"
+}
+open_item workon --var SHARED_BRANCH=impl/plan-node
+put result_route already_complete
+tick "$GO"
+eq "a work item already complete isn't held for an earlier item's commit" result_report "$AT"
+write
+eq "its brief command succeeds" 0 "$WRC"
+eq "and writes none" no "$(brief)"
+tick '{"outcome":"already_complete","step":"analysis","reason":"It was there."}'
+eq "and it ends as already complete" done_already_complete "$AT"
+(cd "$REPO" && "$RC" is-child "$S") >/dev/null 2>&1; eq "is-child: a coordinated work item" 0 $?
+open_item stop-15 --var SHARED_BRANCH=impl/plan-node
+put failure_reason "plan_validation exit: a duplicate"
+tick "$GO"
+tick "$STOP"
+eq "a work item stopped by its verdict ends in the same tick" validation_exit "$AT"
+k rewind "$S" >/dev/null 2>&1
+eq "and a rewind takes it back to decide_first" decide_first "$(k status "$S" | jq -r '.current_state')"
+# A root run another session dispatched owns its branch: it is held.
+open_item workon
+put result_route already_complete
+tick "$GO"
+eq "a dispatched root run is held for the same commit" closing_check "$AT"
+(cd "$REPO" && "$RC" is-child "$S") >/dev/null 2>&1; eq "is-child: a dispatched root run" 1 $?
+S=$C
 (cd "$REPO" && "$RC" check no-such-run) >/dev/null 2>&1; eq "a role that can't be read holds" 2 $?
 (cd "$REPO" && "$RC" is-child "$C") >/dev/null 2>&1; eq "is-child: a child" 0 $?
 (cd "$REPO" && "$RC" is-child "$P") >/dev/null 2>&1; eq "is-child: a root run" 1 $?

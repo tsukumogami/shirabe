@@ -612,9 +612,12 @@ These endings write no brief, each for its own reason:
   checkout the parent runs in and writes the brief. A child stopped by its own
   verdict doesn't enter `exit_closing` at all: `/execute` rewinds a child whose
   step was an outline, and the rewind has to land where the child can go on,
-  at `decide_first`. A child in a worktree of
-  its own, which is a coordinated node or a step of a group, isn't covered:
-  nothing checks that worktree, and the brief doesn't name what is in it.
+  at `decide_first`. A child is a run with a koto parent, or one opened with
+  `SHARED_BRANCH`, as a coordinated run opens its work items: another session
+  owns that branch and pushes it, so an item's commits are only local when it
+  ends. A child in a worktree of its own, which is a coordinated node or a step
+  of a group, isn't covered: nothing checks that worktree, and the brief doesn't
+  name what is in it.
 - `/execute`'s `done`: only a run opened on an older template reaches it.
 
 ## The brief at a run's end

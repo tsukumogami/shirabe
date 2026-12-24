@@ -56,10 +56,14 @@
 # brief is the second gate: the end brief is there and was written at HEAD,
 # and check still passes.
 #
-# A child run (session-role.sh) passes check and brief at once, and write
-# writes nothing for it: its parent checks the checkout the parent runs in, and
-# writes the brief. A child in a worktree of its own, a coordinated node's or a
-# grouped step's, is checked by nobody. A run whose
+# A child run passes check and brief at once, and write writes nothing for it:
+# its parent checks the checkout the parent runs in, and writes the brief. A
+# child is a session with a koto parent (session-role.sh), or one opened with
+# SHARED_BRANCH: another session owns its branch, its pushes and its pull
+# request. That second kind is a coordinated run's work item, which has no koto
+# parent and whose commits stay local until the node is done. A child in a
+# worktree of its own, a coordinated node's or a grouped step's, is checked by
+# nobody. A run whose
 # result_route is already_complete opened no pull request, so no head of its
 # has a CI result to hold it to.
 #
@@ -274,9 +278,12 @@ EOF
 }
 
 # is_child: true for a child run. session-role.sh answers child, on stderr
-# too, when it can't tell; here that must hold the run, not pass it.
+# too, when it can't tell; here that must hold the run, not pass it. It answers
+# root for a coordinated work item, which has no koto parent, so a root is
+# asked for the SHARED_BRANCH it was opened with. koto prints no variables, so
+# that comes from the first event of the session's log.
 is_child() {
-    local err role l
+    local err role l dir shared
     err=$(umask 077 && mktemp "${TMPDIR:-/tmp}/run-close.XXXXXX") || fault "cannot create a temporary file"
     role=$("$HERE/../skills/work-on/scripts/session-role.sh" "$SESSION" 2>"$err")
     if [ "$role" != root ] && [ -s "$err" ]; then
@@ -285,7 +292,12 @@ is_child() {
         fault "$l"
     fi
     rm -f -- "$err"
-    [ "$role" = child ]
+    [ "$role" != child ] || return 0
+    dir=$(koto session dir "$SESSION") || fault "could not locate the directory of session [$SESSION]"
+    shared=$(jq -rs '([.[] | select(.type == "workflow_initialized")][0] // error("no workflow_initialized event"))
+        | .payload.variables.SHARED_BRANCH // ""' "$dir/koto-$SESSION.state.jsonl") \
+        || fault "could not read the variables of session [$SESSION] from its log"
+    [ -n "$shared" ]
 }
 
 MODE="${1:-}"
