@@ -89,10 +89,16 @@ g checkout -q -b side base && printf 'echo\n' > "$R/s.sh" && g add -A && g commi
 added later side; expect "what the base gained since is not the branch's" "0:"
 
 echo "== errors =="
+printf '%s\n' "$FORM" > "$R/a\"b.sh"
+g add -A && g commit -qm quoted
+added later HEAD; expect "a file name git quotes is an error, not a miss" "2:"
 added nowhere HEAD; expect "an unknown base is an error" "2:"
 OUT=
 "$BASH" "$CHECK" "$T/none.sh" >/dev/null 2>&1; rc=$?; expect "a missing path is an error" "2:"
 "$BASH" "$CHECK" >/dev/null 2>&1; rc=$?; expect "no argument is an error" "2:"
+mkdir "$T/broken"
+cp "$CHECK" "$T/broken/" && echo 'def' > "$T/broken/check-bash32-quotes.py"
+"$BASH" "$T/broken/check-bash32-quotes.sh" "$T/one.sh" >/dev/null 2>&1; rc=$?; expect "a reader that can't run is an error, not a site" "2:"
 "$BASH" "$CHECK" --what >/dev/null 2>&1; rc=$?; expect "an unknown flag is an error" "2:"
 
 echo "$PASS passed, $FAIL failed"

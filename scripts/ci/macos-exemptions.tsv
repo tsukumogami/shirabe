@@ -23,8 +23,8 @@ scripts/ablation/check-public-content_test.sh	waits for a macOS floor list (shir
 scripts/ablation/run-evals-handoff_test.sh	waits for a macOS floor list (shirabe#3015)
 scripts/cancel-closed-pr-runs_test.sh	waits for a macOS floor list (shirabe#3015)
 scripts/check-bash-floor_test.sh	waits for a macOS floor list (shirabe#3015)
-scripts/check-ci-layout_test.sh	waits for a macOS floor list (shirabe#3015); needs yq, which setup-suites installs on Linux only
 scripts/check-bash32-quotes_test.sh	on bash32-quotes.list, which only the Linux docker floor runs, under bash 3.2; waits for a macOS floor list (shirabe#3015)
+scripts/check-ci-layout_test.sh	waits for a macOS floor list (shirabe#3015); needs yq, which setup-suites installs on Linux only
 scripts/check-cost-rows_test.sh	waits for a macOS floor list (shirabe#3015)
 scripts/check-decider-declarations_test.sh	on templates.list, which no macOS job runs yet; waits for one (shirabe#3015); needs yq, which setup-suites installs on Linux only
 scripts/check-directive-invocations_test.sh	on templates.list, which no macOS job runs yet; waits for one (shirabe#3015)

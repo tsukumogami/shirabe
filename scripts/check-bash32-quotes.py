@@ -5,12 +5,12 @@ It reads a script the way a current bash does (quotes, substitutions, words,
 heredocs, comments), then asks of each word where bash 3.2 would split it.
 
 Arguments: --added <base> <head>, or paths.
-Prints `path:line: text`. Exit 0 with no site, 1 with one, 2 on error.
+Prints `path:line: text`. Exit 0 with no site, 10 with one, anything else on
+an error: Python's own exit for a crash is 1, so a site can't be that.
 """
 import re
 import subprocess
 import sys
-import traceback
 
 META = " \t\n;&|()<>"
 ASSIGN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(\[[^\]]*\])?\+?=")
@@ -254,9 +254,13 @@ class Reader:
     # `want` ("{" or "}") at this level. It knows quotes but not that a "$("
     # inside a double-quoted string opens a new context, so the next plain "
     # ends the string for it and the text after that reads as unquoted.
+    # Two of its rules to keep: a "}" closes a list only once a comma or ".."
+    # was seen at its level (`listed`, which a search for "{" doesn't need),
+    # and a "{" that stands at a word's start with a blank or "}" after it is
+    # a plain character.
     def gobble(self, i, end, want):
         t = self.t
-        quoted, level, commas = "", 0, want == "{"
+        quoted, level, listed = "", 0, want == "{"
         while i < end:
             c = t[i]
             if c == "\\" and quoted != "'":
@@ -273,7 +277,7 @@ class Reader:
             elif self.at(i, "$("):
                 i = self.subs.get(i, i + 2)
                 continue
-            elif c == want and level == 0 and commas:
+            elif c == want and level == 0 and listed:
                 blank = want == "{" and t[i + 1:i + 2] in (" ", "\t", "\n", "}") \
                     and (i == 0 or t[i - 1] in " \t\n")
                 if not blank:
@@ -283,7 +287,7 @@ class Reader:
             elif c == "}" and level:
                 level -= 1
             elif want == "}" and level == 0 and (c == "," or self.at(i, "..")):
-                commas = True
+                listed = True
             i += 1
         return None
 
@@ -344,6 +348,8 @@ def added(base, head):
             old, first, new = (int(x) if x else 1 for x in m.groups())
             out.setdefault(path, set()).update(range(first, first + new))
             i += old + new      # the hunk's own lines are not read as headers
+        elif lines[i].startswith('+++ "'):
+            fail("can't read a file name git quotes, rename it: " + lines[i][4:])
         elif lines[i].startswith("+++ b/"):
             path = lines[i][6:].rstrip("\t")
         i += 1
@@ -377,12 +383,8 @@ def main(argv):
             except OSError as e:
                 fail(str(e))
             found += report(path, text)
-    return 1 if found else 0
+    return 10 if found else 0
 
 
 if __name__ == "__main__":
-    try:
-        sys.exit(main(sys.argv[1:]))
-    except Exception:       # Python's own exit code for this is 1, a finding's
-        traceback.print_exc()
-        sys.exit(2)
+    sys.exit(main(sys.argv[1:]))

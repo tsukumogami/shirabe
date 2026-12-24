@@ -91,3 +91,9 @@ fine	a one-line function that assigns	f() { A="$(show "{a,b}")"; echo "$A"; }; f
 fine	a one-line function, function keyword	function f { A="$(show "{a,b}")"; echo "$A"; }; f	1 <{a,b}>
 fine	a one-line function that tests	f() { [[ "$(show "{a,b}")" = "1 <{a,b}>" ]] && echo same; }; f	same
 refused	a one-line function that passes it	f() { show "$(show "{a,b}")"; }; f	1 <1 <{a,b}>>
+fine	a heredoc with a quoted delimiter is text	cat <<'E'<NL>$(show "$(show "{a,b}")")<NL>E	$(show "$(show "{a,b}")")
+refused	a <<- heredoc	cat <<-E<NL>$(show "$(show "{a,b}")")<NL>E	1 <1 <{a,b}>>
+refused	after a heredoc	cat <<E<NL>it's "<NL>E<NL>show "$(show "{a,b}")"	it's "<NL>1 <1 <{a,b}>>
+refused	after $'...', arithmetic and a parameter default	A=$'it\'s'; B=$((1 + (2))); show "${C:-x}" "$(show "{a,b}")"	2 <x> <1 <{a,b}>>
+refused	in a process substitution	cat <(show "$(show "{a,b}")")	1 <1 <{a,b}>>
+refused	after a comment	: # it's "<NL>show "$(show "{a,b}")"	1 <1 <{a,b}>>

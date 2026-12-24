@@ -58,8 +58,10 @@ esac
 command -v python3 >/dev/null 2>&1 || { echo "check-bash32-quotes: python3 is required" >&2; exit 2; }
 
 PYTHONDONTWRITEBYTECODE=1 python3 "$SCRIPT_DIR/check-bash32-quotes.py" "$@"
-rc=$?
-if [ "$rc" = 1 ]; then
-  echo "check-bash32-quotes: bash 3.2 (macOS) splits the brace list at each line above and runs its command once per piece; build the string in a variable first and pass that (see this script's header)" >&2
-fi
-exit "$rc"
+case $? in
+  0) exit 0 ;;
+  10)
+    echo "check-bash32-quotes: bash 3.2 (macOS) splits the brace list at each line above and runs its command once per piece; build the string in a variable first and pass that (see this script's header)" >&2
+    exit 1 ;;
+  *) exit 2 ;;
+esac
