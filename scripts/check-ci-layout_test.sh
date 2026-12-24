@@ -480,6 +480,31 @@ limit_case passes "a runner group with a Linux label" '{group: big, labels: ubun
 limit_case fails "GitHub's own default written out" macos-latest 360
 limit_case fails "a limit of 0" macos-latest 0
 limit_case fails "a limit given as an expression" macos-latest '${{ fromJSON(vars.LIMIT) }}'
+# One matrix entry may have a longer limit, in this form alone.
+SUITES='suite: [big, small]'
+limit_case passes "a longer limit for one matrix entry" macos-latest "\${{ matrix.suite == 'big' && 120 || 90 }}" "$SUITES"
+limit_case fails "360 for one matrix entry" macos-latest "\${{ matrix.suite == 'big' && 360 || 90 }}" "$SUITES"
+limit_case fails "360 for the other matrix entries" macos-latest "\${{ matrix.suite == 'big' && 120 || 360 }}" "$SUITES"
+limit_case fails "0 for one matrix entry" macos-latest "\${{ matrix.suite == 'big' && 0 || 90 }}" "$SUITES"
+limit_case fails "0 for the other matrix entries" macos-latest "\${{ matrix.suite == 'big' && 120 || 0 }}" "$SUITES"
+limit_case fails "a variable for one matrix entry" macos-latest "\${{ matrix.suite == 'big' && vars.LIMIT || 90 }}" "$SUITES"
+limit_case fails "a variable for the other matrix entries" macos-latest "\${{ matrix.suite == 'big' && 120 || vars.LIMIT }}" "$SUITES"
+limit_case fails "text before a matrix limit" macos-latest "1\${{ matrix.suite == 'big' && 120 || 90 }}" "$SUITES"
+limit_case fails "text after a matrix limit" macos-latest "\${{ matrix.suite == 'big' && 120 || 90 }}0" "$SUITES"
+limit_case fails "a second condition before a matrix limit" macos-latest \
+    "\${{ matrix.suite == 'big' && matrix.os == 'x' && 120 || 90 }}" "$SUITES"
+limit_case fails "a second condition after a matrix limit" macos-latest \
+    "\${{ matrix.suite == 'big' && 120 || matrix.suite == 'small' && 60 || 90 }}" "$SUITES"
+limit_case fails "a matrix limit that compares something else" macos-latest \
+    "\${{ github.event_name == 'push' && 120 || 90 }}" "$SUITES"
+
+# The workflows as committed, macos-floor.yml's own limits among them.
+guard "$SCRIPT_DIR/../.github/workflows"
+if [ -f "$SCRIPT_DIR/../.github/workflows/macos-floor.yml" ] && [ "$RC" -eq 0 ]; then
+    pass "time limit: the committed workflows pass, macos-floor.yml among them"
+else
+    fail "time limit: the committed workflows should pass (rc=$RC): $OUT"
+fi
 
 # input_runner <dir> <input default> [<value a caller passes>]: a reusable
 # workflow whose job takes its runner from an input.

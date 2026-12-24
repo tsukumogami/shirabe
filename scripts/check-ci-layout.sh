@@ -86,7 +86,10 @@
 #     what is compared.
 #
 #   - macos-time-limit: every job that can run on macOS has a
-#     `timeout-minutes` of its own, a whole number below 360. Without one
+#     `timeout-minutes` of its own, a whole number below 360. One matrix
+#     entry may need a longer limit than the rest, so
+#     `${{ matrix.<key> == '<value>' && <n> || <m> }}` with two such numbers
+#     passes too, and no other expression does. Without a limit
 #     GitHub lets a hung job run for 360 minutes, and it holds one of the few
 #     macOS runners all that time. A job can run on macOS when its `runs-on`
 #     names a macOS runner, or takes its value from a matrix or a workflow
@@ -570,6 +573,10 @@ def check_unique_names(workflows):
 
 # GitHub's own limit for a job that sets none, in minutes.
 DEFAULT_LIMIT = 360
+# One matrix entry may need a longer limit, so this one form of expression is
+# allowed: whichever side applies, the limit is a number written here.
+MATRIX_LIMIT = re.compile(
+    r"\$\{\{\s*matrix\.[\w-]+\s*==\s*'[^']*'\s*&&\s*([0-9]+)\s*\|\|\s*([0-9]+)\s*\}\}")
 # Where an expression can take a value this check can't read in the file.
 UNREAD_VALUE = re.compile(r"\b(?:needs|vars|client_payload)\s*[.\[]|\binputs\s*\[")
 # A runner that is another system says so in one of its labels.
@@ -634,6 +641,16 @@ def macos_reason(workflows, name, wf, job):
     return None
 
 
+def limit_holds(limit):
+    """Every number the limit can be is known here and below GitHub's own."""
+    if type(limit) is int:
+        numbers = [limit]
+    else:
+        form = MATRIX_LIMIT.fullmatch(limit) if isinstance(limit, str) else None
+        numbers = [int(n) for n in form.groups()] if form else []
+    return bool(numbers) and all(0 < n < DEFAULT_LIMIT for n in numbers)
+
+
 def check_macos_time_limit(workflows):
     for name, _raw, wf in workflows:
         for job_name, job in wf["jobs"].items():
@@ -645,9 +662,10 @@ def check_macos_time_limit(workflows):
             limit = job.get("timeout-minutes")
             if limit is None:
                 what = "has no `timeout-minutes`"
-            elif type(limit) is not int or not 0 < limit < DEFAULT_LIMIT:
+            elif not limit_holds(limit):
                 what = (f"sets `timeout-minutes: {limit}`, which is not a whole number "
-                        f"from 1 to {DEFAULT_LIMIT - 1}")
+                        f"from 1 to {DEFAULT_LIMIT - 1}, or one matrix value picking "
+                        "between two of them")
             else:
                 continue
             yield (name, "macos-time-limit",
