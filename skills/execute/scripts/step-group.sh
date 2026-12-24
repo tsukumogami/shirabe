@@ -103,6 +103,10 @@
 #           child_opened/<child> in <session> records it, written before the
 #           event is sent, so a second `next`, a resumed run or a retried
 #           step sends nothing more; a crash between the two loses the event.
+#           Only the owning session runs `next`, one call at a time, so the
+#           read and the write take no lock: two calls at the same moment
+#           could each send, and a reader counts one, by the child's
+#           session id.
 #           A key that can't be read or written sends nothing. None of this
 #           changes the output or the exit code; a sender that hangs delays
 #           the return by no more than emit-event.sh's own bound.
