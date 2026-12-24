@@ -37,11 +37,13 @@
 #
 # Check 8 takes its facts from the skills' text, so it relies on how they are
 # written, and fails rather than passes when it can't find one of these:
-#   - the loop targets: the "→ loop_target: N" lines of
+#   - the loop targets: every "→ loop_target: N" line of
 #     review-result-schema.md, each with a "### loop_target: N " section in
 #     phase-6-loop-back.md
-#   - the keys a loop-back removes: every line inside that section's fenced
-#     blocks. A line that names no key fails the check
+#   - the keys a loop-back removes: every line inside that section's ``` blocks,
+#     one key a line with at most a note in parentheses after it. Any other
+#     line, or a ~~~ fence, fails the check. A removal written outside a block
+#     isn't seen
 #   - the phase files: the "Read: `references/phases/phase-N-...`" lines of
 #     plan's SKILL.md
 #   - the keys a phase reads: every work/<name>.md or .json its file names,
@@ -55,7 +57,7 @@
 #   - the phase a resume enters: the "if key work/... exists -> Resume at Phase
 #     N" rows of plan's Resume Logic, in order. A row that names a key in any
 #     other form fails the check, except the pending loop-back row, which
-#     check 6 reads
+#     check 6 reads. With no key left, the "else -> Start at Phase N" row
 #
 # Usage (from the repository root, as check-skill.sh runs it):
 #   bash skills/review-plan/scripts/loopback-resume_test.sh
@@ -276,12 +278,13 @@ has_line() {
     grep -qxF -e "$1" <<<"$2"
 }
 
-# fenced_lines <file> <section start>: the non-blank lines in the fenced blocks
-# of the section.
+# fenced_lines <file> <section start>: the non-blank lines in the ``` blocks of
+# the section, up to the next heading of level 3 or above. A ~~~ fence line is
+# returned too, wherever it is, so that a removal list using one fails.
 fenced_lines() {
-    section "$REPO_ROOT/$1" "$2" '^(##+ |---)' |
+    section "$REPO_ROOT/$1" "$2" '^(##?#? |---)' |
         sed 's/^[0-9]*://' |
-        awk '/^[ \t]*```/ { on = !on; next } on && NF'
+        awk '/^[ \t]*```/ { on = !on; next } (on && NF) || /^[ \t]*~~~/'
 }
 
 # written_keys <phase> <phase file>: the keys the key table gives the phase and
@@ -307,13 +310,15 @@ resume_lines=$(fenced_lines "$PLAN_SKILL" '^### Resume Logic')
 resume_rows=$(sed -nE "s#$RESUME_ROW_RE#\\2 \\1#p" <<<"$resume_lines")
 resume_rows_unread=$(grep -F 'work/' <<<"$resume_lines" | grep -vE "$RESUME_ROW_RE" |
     grep -vxF 'if keys work/review_loopback.md and work/analysis.md exist')
-targets=$(sed -nE 's/^(el)?if .*→ loop_target: ([0-9]+)[[:space:]]*$/\2/p' "$REPO_ROOT/$REVIEW_SCHEMA" | sort -u)
+start_phase=$(sed -nE 's/^else +-> Start at Phase ([0-9]+).*/\1/p' <<<"$resume_lines")
+targets=$(sed -nE 's/.*→ loop_target: *//p' "$REPO_ROOT/$REVIEW_SCHEMA" | sort -u)
 sections=$(sed -nE 's/^### loop_target: ([0-9]+) .*/\1/p' "$REPO_ROOT/$REVIEW_LOOPBACK" | sort -u)
 
 [ -n "$key_table" ] || fail "$PLAN_SKILL: no key table rows found"
 [ -n "$resume_rows" ] || fail "$PLAN_SKILL: no Resume Logic key rows found"
 [ -z "$key_rows_unread" ] || fail "$PLAN_SKILL: a key table row wasn't read: $key_rows_unread"
 [ -z "$resume_rows_unread" ] || fail "$PLAN_SKILL: a Resume Logic row wasn't read: $resume_rows_unread"
+[ -n "$start_phase" ] || fail "$PLAN_SKILL: no Resume Logic else row found"
 [ -n "$targets" ] || fail "$REVIEW_SCHEMA: no loop targets found"
 if [ "$targets" != "$sections" ]; then
     fail "loop targets differ: schema [$(tr '\n' ' ' <<<"$targets")], sections in $REVIEW_LOOPBACK [$(tr '\n' ' ' <<<"$sections")]"
@@ -329,11 +334,11 @@ for target in $targets; do
     phase_file="$REPO_ROOT/skills/plan/$phase_file"
     lines=$(fenced_lines "$REVIEW_LOOPBACK" "^### loop_target: $target ")
     removed=$(plan_keys <<<"$lines")
-    unread=$(grep -vE "$KEY_RE" <<<"$lines")
+    unread=$(grep -vE "^$KEY_RE( +\([^/.)]*\))?\$" <<<"$lines")
     named=$(plan_keys <"$phase_file")
     written=$(written_keys "$target" "$phase_file")
     [ -n "$removed" ] || fail "$label: found no keys the loop-back removes"
-    [ -z "$unread" ] || fail "$label: a removal line names no key: $unread"
+    [ -z "$unread" ] || fail "$label: a removal line wasn't read: $unread"
     [ -n "$named" ] || fail "$label: found no keys Phase $target reads"
     [ -n "$written" ] || fail "$label: found no keys Phase $target writes"
     if [ -z "$removed" ] || [ -z "$named" ] || [ -z "$written" ]; then
@@ -354,7 +359,7 @@ for target in $targets; do
 
     # The plan under review holds every key in the table. The loop-back takes
     # its list away, and the first row whose key is left decides.
-    entered=1
+    entered=$start_phase
     while read -r phase key; do
         if grep -qE "^[1-5] $key\$" <<<"$key_table" && ! has_line "$key" "$removed"; then
             entered=$phase
