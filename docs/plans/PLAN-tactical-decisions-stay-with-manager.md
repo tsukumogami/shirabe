@@ -269,8 +269,10 @@ question yet.
   with the quoted text; `unit` is a topic. A stored copy with another value,
   an extra key inside `matter`, or the keys in another order reads as unreadable.
 - [ ] `shirabe question pending` lists a question that carries the keys in the same group
-  as one that doesn't, and its entry shows each key the question has. A question
-  without them lists as before.
+  as one that doesn't, and its entry shows the keys the question has together under one
+  field, `declares`. They can't be listed at the top level, where a need's entry already
+  has an `asks` of its own: the sentence that says what its check reads. The stored
+  content keeps its four top-level keys. A question without them lists as before.
 - [ ] `shirabe question render` presents an open question that carries the keys, with its
   question text and options as stored. It doesn't fail with `content_unreadable`.
 - [ ] `answer`, `settle`, `pass-up` and `withdraw` each act on a question that carries the
@@ -285,6 +287,9 @@ question yet.
 - [ ] `docs/guides/question-commands.md` lists the four keys in the stored order and says
   that `raise` refuses them for now. It says a release older than this one can't read
   a question that carries them: it reports the question unreadable and leaves it open.
+  It also says that the older release's `pending` lists such a question under
+  `incomplete` with a ready-made command that withdraws it, and not to run that command:
+  the question is whole, and a release that knows the keys reads it.
 - [ ] That statement is checked once against a build from before this change: `render` on
   such a question fails with `content_unreadable`, and the question's history is the
   same afterwards, still open with no answer.
@@ -529,7 +534,7 @@ published release has to hold it, so this issue only turns the refusals on.
   whether the checks at the pull request's head were read. On a pass-up it's accepted
   and shown as "checks not read", and one that says they weren't read shows that in the
   listing. The owner's prompt and listing show the matter a question declares and what
-  it states. (AC14)
+  it states, the listing under `declares`. (AC14)
 - [ ] Both commands refuse a question that declares each of the six decisions with no
   person's matter. The refusal names the lane's manager and says to decide it or hand up
   the step. A question whose prose names a credential but whose declaration is a merge
@@ -1132,7 +1137,7 @@ known by.
   refuses nothing that is accepted today, apart from a value outside the listed ones.
 - [ ] Once the content or any pass-up declares one of the six, a later `none` or a
   missing `--asks` doesn't remove it. Where they declare different matters, the listing
-  shows each.
+  shows each under `declares`.
 - [ ] `need-raise.sh` fills in a denied step's declaration from what `need-check.sh`
   already verified. The number of commands it takes to reach the person is the same as on
   `main` before the change. (AC19)

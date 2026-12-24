@@ -623,7 +623,9 @@ it. A question to a person passes when it has `need: credential` and no `asks`. 
 is refused without `asks`. One that asks for one of the six and states only a credential
 is refused, since a credential is requested on its own. A merge asked of a person is
 refused by `raise` without `checks`. `pass-up` accepts it, and it's shown as "checks not
-read". The prompt and the listings show the declared matter and what it states.
+read". The prompt and the listings show the declared matter and what it states. An entry
+of `question pending` holds the declaration under one field, `declares`, since a need's
+entry already has an `asks` with another meaning.
 
 `pass-up` takes `--asks`, `--matter`, `--states`, `--refusal`, `--checks` and
 `--stuck-ground`, because it can't edit stored content. It always writes them as one
@@ -964,10 +966,12 @@ script's exit and the loop between `decision_answer` and `decision_next`. The qu
 procedure gains the second route, `withdraw --moot` for the scope ground, with the
 director's close.
 
-**3. Readers.** `content.rs` reads, stores and lists the four declaration keys. `raise`
-still refuses them. A run on a release older than this one can't read a question that
-carries them: it reports the question unreadable and leaves it open. No coordinate file
-changes.
+**3. Readers.** `content.rs` reads and stores the four declaration keys, and
+`question pending` lists them under `declares`. `raise` still refuses them. A run on a
+release older than this one can't read a question that carries them: it reports the
+question unreadable and leaves it open. Its `question pending` also prints a ready-made
+command that withdraws the question as incomplete, and the guide says not to run it. No
+coordinate file changes.
 
 **4. The return.** `raise` accepts the four keys. `question return`, `question notice`,
 `tactical.rs`, `authority.rs`, the late-answer notice, the `pending` skill, and `return`
