@@ -10,11 +10,11 @@
 # environment. The scratch HOME has to pass the same discovery checks a real
 # one does, so it is made under the first of $TMPDIR and this checkout's git
 # directory whose every directory up to / passes the helper's own check: owned
-# by this user or root, not writable by others (a sticky /tmp is), and
-# writable by its group only when that is the user's private group, as every
-# directory is on a host whose default umask is 0002. The choice uses the
-# host's real id and getent; every case after it uses stand-ins for the two,
-# so the cases read the same on any host.
+# by this user or root, not writable by others (which rules out a shared /tmp,
+# sticky or not), and writable by its group only when that is the user's
+# private group, as every directory is on a host whose default umask is 0002.
+# The choice uses the host's real id and getent; every case after it uses
+# stand-ins for the two, so the cases read the same on any host.
 #
 # Usage: bash scripts/emit-event_test.sh
 #        /bin/bash scripts/emit-event_test.sh     # the bash 3.2 floor

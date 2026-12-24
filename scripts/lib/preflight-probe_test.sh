@@ -98,24 +98,16 @@ stop_own_sleeps() {
     return 0
 }
 
-TMPS=()
 cleanup() {
-    local d
     stop_own_sleeps "$HANG_SECS"
     stop_own_sleeps "$WATCHDOG_SECS"
     rm -rf "$OWN_DIR"
-    for d in ${TMPS[@]+"${TMPS[@]}"}; do
-        [ -n "$d" ] && rm -rf "$d"
-    done
 }
 ktg_on_exit cleanup
 
-mktmp() {
-    local d
-    d=$(mktemp -d)
-    TMPS[${#TMPS[@]}]="$d"
-    printf '%s' "$d"
-}
+# mktmp: a new directory inside this run's own, which cleanup removes whole.
+# Callers run it in a command substitution, so it can't keep a list of its own.
+mktmp() { mktemp -d "$OWN_DIR/tmp.XXXXXX"; }
 
 # A millisecond clock. bash 3.2 has no EPOCHREALTIME and macOS `date` has no
 # %N, so python3 is used when it is there -- both CI legs have it -- and the
