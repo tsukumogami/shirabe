@@ -36,7 +36,8 @@ version: "1.0"
 #                               verified head in this run: the verdict, the
 #                               pull request, the head GitHub merged and why
 #   coord/record_confirm.json   record, verified_confirm: the source state, the
-#                               expectation and why it isn't met yet
+#                               visit, the expectation and why it isn't met
+#                               yet; a held tick prints the last two
 #   coord/report.json           report_facts: the unit's holding and pull
 #                               request facts (classify_report's decider input)
 #   coord/board.json            verify_board: board-verdict.sh's JSON
@@ -5641,6 +5642,10 @@ and names what you didn't verify (`references/verification-checklist.md`, "The
 Report"). Re-derive a claim at the moment you repeat it; a read from an earlier
 turn is not a verification. If the head moves before the record shows the
 verified sha, the run goes back to verify.
+
+If this state stays blocked, the tick prints what it expects in the
+`verified_confirm_verdict` gate's output (`verified_confirm expects:`), and why
+it isn't met yet (`verified_confirm not met:`).
 
 ## land
 

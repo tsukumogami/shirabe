@@ -60,8 +60,9 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 
 # hold_says <label> <state> <gate> <tick JSON>: the tick that holds prints, in
 # <gate>'s own output, the expectation and the reason coord/record_confirm.json
-# keeps, and the finding's message is the reason, as far as koto's 500
-# characters go. The key must hold both, so an empty one can't match.
+# keeps, and the finding's message is the reason, compared over its first 60
+# characters since koto cuts it. The key must hold both, so an empty one can't
+# match.
 hold_says() {
     local out k word v
     out=$(jq -r --arg g "$3" '.blocking_conditions[]? | select(.name == $g) | .failure.captured.stderr // empty' <<<"$4")
