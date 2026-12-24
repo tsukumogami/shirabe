@@ -25,7 +25,8 @@
 #      once, the costliest first, reporting each in the order a serial run
 #      would. A failed suite is reported with every FAIL line in its log (and
 #      the indented lines under each), the 1-minute load when it ended, and
-#      its last 60 lines; the run opens with the load at its start;
+#      its last 60 lines; the run opens with the load at its start. Each
+#      suite's time is printed as it ends (see "Times" below);
 #   5. runs scripts/lib/check-evals-shape.py on evals/evals.json (a skill whose
 #      SKILL.md declares disable-model-invocation: true may have none);
 #   6. runs the script cases that check the skill's hand-offs, with the
@@ -137,6 +138,13 @@
 # was not reported yet: one that had ended, or one still running whose output
 # already has a failure line (suite_run_failure_lines). The summary lists both under failed.
 #
+# Times. Each suite prints `check-skill: ended bash <suite>: <verdict> in <n>
+# s` as it ends, and each script case of step 6 `script case ended: <skill>
+# <id> <name>: <pass|fail>, <n> s`, both in the order they end, so a run cut
+# short still says what the finished ones cost. The `ok:` and `FAIL:` lines
+# keep the glob's order. `check-skill: suites took <n> s` closes step 4, and
+# the same line for the script cases closes step 6.
+#
 # check-skill.tsv sits at skills/<skill>/check-skill.tsv, tab-separated, with
 # `#` comments, and has five kinds of row:
 #   shared <file under scripts/>   a change to it runs what it reaches, engine
@@ -182,9 +190,17 @@
 # library's suite_run_direct, with SIGINT and SIGQUIT at their defaults.
 #
 # Environment:
-#   CHECK_SKILL_JOBS   How many of the skill's suites run at once, 1 to 99,
-#                      default 4. 1 runs them one after another. Anything else
-#                      is a usage error (exit 2).
+#   CHECK_SKILL_JOBS   How many of the skill's suites, and then of its script
+#                      cases, run at once, 1 to 99: one number for both. 1
+#                      runs them one after another. Anything else is a usage
+#                      error (exit 2). Unset or empty, the host decides
+#                      (default_jobs): half its processors, no fewer than 4
+#                      for suites and 1 for script cases, no more than 14, and
+#                      then no more than one per GiB of memory available (on
+#                      macOS, of all its memory). The run says both numbers
+#                      and what they came from.
+#   CHECK_SKILL_MEMINFO
+#                      TEST-ONLY. A file to read in place of /proc/meminfo.
 #   CHECK_SKILL_ROOT   TEST-ONLY. Replaces the repository root, so
 #                      scripts/check-skill_test.sh can point the checks at a
 #                      throwaway skills/ tree. The shape helper always comes
@@ -374,7 +390,51 @@ if [ ! -d "$SKILL_DIR" ]; then
     exit 2
 fi
 
-JOBS="${CHECK_SKILL_JOBS:-4}"
+# default_jobs: how many suites, and how many script cases, run at once when
+# CHECK_SKILL_JOBS doesn't say. Sets JOBS (suites), CASE_JOBS (script cases)
+# and JOBS_FROM. A suite keeps about one processor busy, so half the
+# processors leaves the other half to whatever else the host runs; the floor of
+# 4 is what every host ran before this was computed, CI's small runners
+# included. Script cases have no such floor: they ran one at a time before, and
+# each has a time limit of its own (300 s in script-cases.py). Four at once on
+# a runner with 3 processors took two of coordinate's cases, 203 s and 232 s
+# alone, past it. The ceiling of 14 leaves room under the verification gate,
+# which stops a check at 256 processes: with 16 at once, coordinate's suites
+# peaked at 168. Memory only lowers the numbers: a suite needs far less than
+# 1 GiB, and a host with less than that per job is one that would swap. With no
+# readable processor count each number is its floor, and memory that can't be
+# read lowers nothing.
+default_jobs() {
+    local cpus mib most info="${CHECK_SKILL_MEMINFO:-/proc/meminfo}"
+    cpus=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null)
+    case "$cpus" in ''|*[!0-9]*) cpus=0 ;; esac
+    if [ -r "$info" ]; then
+        mib=$(awk '$1 == "MemAvailable:" { print int($2 / 1024); exit }' "$info")
+    else
+        # macOS says how much there is, not how much is free, which is why
+        # JOBS_FROM below says only "memory".
+        mib=$(sysctl -n hw.memsize 2>/dev/null | awk '{ print int($1 / 1048576) }')
+    fi
+    case "$mib" in ''|*[!0-9]*) mib=0 ;; esac
+    most=14
+    if [ "$mib" -gt 0 ] && [ "$most" -gt $((mib / 1024)) ]; then
+        most=$((mib / 1024))
+        [ "$most" -ge 1 ] || most=1
+    fi
+    JOBS=$((cpus / 2))
+    [ "$JOBS" -ge 4 ] || JOBS=4
+    [ "$JOBS" -le "$most" ] || JOBS=$most
+    CASE_JOBS=$((cpus / 2))
+    [ "$CASE_JOBS" -ge 1 ] || CASE_JOBS=1
+    [ "$CASE_JOBS" -le "$most" ] || CASE_JOBS=$most
+    [ "$cpus" -gt 0 ] || cpus=unknown
+    [ "$mib" -gt 0 ] || mib=unknown
+    JOBS_FROM="processors: $cpus, MiB of memory: $mib"
+}
+JOBS="${CHECK_SKILL_JOBS:-}"
+CASE_JOBS=$JOBS
+JOBS_FROM="CHECK_SKILL_JOBS"
+[ -n "$JOBS" ] || default_jobs
 if ! grep -Eq '^[1-9][0-9]?$' <<<"$JOBS" \
     || [ "$(printf '%s\n' "$JOBS" | wc -l | tr -d ' ')" != "1" ]; then
     echo "check-skill: CHECK_SKILL_JOBS must be a whole number from 1 to 99" >&2
@@ -473,8 +533,10 @@ CHECKS_OVER=0
 # report_stopped_check: on a stop during one of those checks, say which it was
 # and which never started; on a stop before them, say that none started. The
 # summary lists them only once the first has begun.
-# It also prints the script cases that had failed: the case runner writes each
-# to $LOG as it ends, and $LOG goes when this script exits. The other checks
+# It also prints the script cases that had failed. The case runner writes a
+# `script case ended: ...: fail` line to $LOG as each one fails; its FAIL line,
+# which says why, comes once the cases before it are done, and is used when it
+# is there. $LOG goes when this script exits. The other checks
 # print their own failure as they end.
 report_stopped_check() {
     local c later="" past=0 lines=""
@@ -492,7 +554,19 @@ report_stopped_check() {
     [ "$CHECK_NOW" = "script cases" ] || return 0
     lines=$(LC_ALL=C awk '
         /^== / { skill = substr($0, 4) }
-        /^FAIL / { print "      FAIL: script case: " skill " " substr($0, 6) }' "$LOG" 2>/dev/null)
+        /^FAIL / {
+            line = skill " " substr($0, 6)
+            why[substr(line, 1, index(line, ": ") - 1)] = line
+        }
+        /^script case ended: .*: fail, [0-9.]+ s$/ {
+            line = substr($0, 20)
+            ended[++n] = line
+            name[n] = substr(line, 1, index(line, ": ") - 1)
+        }
+        END {
+            for (i = 1; i <= n; i++)
+                print "      FAIL: script case: " (name[i] in why ? why[name[i]] : ended[i])
+        }' "$LOG" 2>/dev/null)
     [ -n "$lines" ] || return 0
     CHECK_FAILED="$CHECK_FAILED$CHECK_NOW|"
     echo "FAIL: script cases (still running; had failed before the stop)"
@@ -1312,6 +1386,7 @@ SUMMARY_READY=1
 write_summary
 
 echo "check-skill: $SKILL_DIR"
+echo "check-skill: suites at once: up to $JOBS, script cases at once: up to $CASE_JOBS ($JOBS_FROM)"
 
 # The runner the skill's suites start through, from the skill's row of
 # scripts/ci/skill-paths.tsv (see "The suite runner" in the header): empty
@@ -1518,7 +1593,8 @@ report_ready() {
 # between two in one group would send its report to the file. A file that can't
 # be written, or lacks its last line, is never "none running": then every suite
 # started so far is waited for, so no more than JOBS run and nothing loops
-# forever.
+# forever. -p prints one line a job; without it bash prints the job's command,
+# several lines for the wrapper below.
 RUNNING=0
 count_running() {
     local pid n=0
@@ -1532,6 +1608,7 @@ count_running() {
     wait
     RUNNING=0
 }
+SUITES_AT=$SECONDS
 for i in "${ORDER[@]+"${ORDER[@]}"}"; do
     # Slots are counted from live jobs, not from .rc files: a job whose wrapper
     # died writes none, and counting files would wait for it forever.
@@ -1549,19 +1626,24 @@ for i in "${ORDER[@]+"${ORDER[@]}"}"; do
     LAUNCHED=$((LAUNCHED + 1))
     echo "check-skill: started bash ${suites[$i]} ($LAUNCHED of ${#suites[@]})"
     : > "$RUNS/$i.log"
-    # SECONDS, not `date`, times the suite for the step summary's table: the
-    # wrapper then needs no command at all.
+    # SECONDS, not `date`, times the suite, for the line it prints as it ends
+    # and for the step summary's table: the wrapper then needs no command at
+    # all.
     # This subshell is a background command, which bash starts with SIGINT
     # and SIGQUIT ignored; suite_run_direct gives the suite both back, so it
     # starts as a direct run does (scripts/lib/suite-run.sh, "What a suite
     # starts with").
-    ( started=$SECONDS
+    ( started=$SECONDS kind=""
       suite_run_direct bash ${SUITE_RUNNER[@]+"${SUITE_RUNNER[@]}"} "${suites[$i]}" </dev/null >"$RUNS/$i.log" 2>&1
       rc=$?
-      echo $((SECONDS - started)) > "$RUNS/$i.secs"
+      took=$((SECONDS - started))
+      echo "$took" > "$RUNS/$i.secs"
       [ "$rc" = 0 ] || [ "$rc" = "$SUITE_SKIP_CODE" ] || load1 > "$RUNS/$i.load"
       suite_verdict "$i" "$rc" > "$RUNS/$i.verdict"
-      echo "$rc" > "$RUNS/$i.rc.tmp" && mv "$RUNS/$i.rc.tmp" "$RUNS/$i.rc" ) &
+      echo "$rc" > "$RUNS/$i.rc.tmp" && mv "$RUNS/$i.rc.tmp" "$RUNS/$i.rc"
+      read -r kind _ < "$RUNS/$i.verdict"
+      case "$kind" in passed) ;; skip*|declared) kind="skipped itself" ;; *) kind=failed ;; esac
+      echo "check-skill: ended bash ${suites[$i]}: $kind in $took s" ) &
     summary_tick
 done
 # With a summary asked for, the last suites are polled rather than waited on,
@@ -1584,6 +1666,7 @@ while [ "$NEXT" -lt "${#suites[@]}" ]; do
     report_ready
 done
 write_summary final
+[ "${#suites[@]}" -eq 0 ] || echo "check-skill: suites took $((SECONDS - SUITES_AT)) s"
 # A declaration for this skill whose suite ran and didn't skip itself is
 # stale: said, never failed.
 ran=""
@@ -1645,7 +1728,10 @@ fi
 #    background and is waited for, because bash runs a trap only once the
 #    foreground command has ended: a TERM to this script has to reach
 #    stop_suites, which stops the runner, while a case is still running. The
-#    runner kills the running case's process group when it is signalled.
+#    runner kills every running case's process group when it is signalled.
+#    Up to $CASE_JOBS cases run at once, each in a scratch directory of its own.
+#    Descriptor 3 carries each case's time as it ends to this script's own
+#    output, since $LOG is read only once every case is done.
 #
 # report_script_cases <rc>: one failure per failing case, named
 # `script case: <skill> <id> <name>` with its reason under it, read from the
@@ -1696,9 +1782,11 @@ CHECK_NOW="script cases"
 if [ ! -f "$CASE_RUNNER" ]; then
     fail "script cases: no runner at $CASE_RUNNER"
 else
-    python3 "$CASE_RUNNER" --for "$SKILL" >"$LOG" 2>&1 &
+    CASES_AT=$SECONDS
+    python3 "$CASE_RUNNER" --for "$SKILL" --jobs "$CASE_JOBS" --times-fd 3 3>&1 >"$LOG" 2>&1 &
     wait "$!"
     report_script_cases "$?"
+    echo "check-skill: script cases took $((SECONDS - CASES_AT)) s"
 fi
 
 # 7. No shell value piped into a reader that stops early (grep -q, head):
