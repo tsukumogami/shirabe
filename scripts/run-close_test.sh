@@ -45,8 +45,8 @@
 #               coordinated work item, which has no koto parent, is a child
 #               by its SHARED_BRANCH, even when its role can't be read, and a
 #               dispatched root run isn't one; an item already complete reads
-#               as a terminal the coordinated run goes on from; a session whose
-#               log is gone is never taken for a child
+#               as a terminal the coordinated run goes on from; a session with
+#               no koto parent to be read and no log is never taken for a child
 #   the script  usage and environment faults exit 2; a branch with no upstream
 #               passes when a remote branch holds HEAD
 #

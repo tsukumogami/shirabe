@@ -69,8 +69,10 @@
 #
 # is-child answers that question alone, for a route that must not enter a
 # closing state at all. It reads no worktree. When koto's parent can't be read
-# and there's no SHARED_BRANCH to settle it, it is 2, never a child, so no run
-# skips its closing step on a failed read.
+# and there's no SHARED_BRANCH to settle it, it is 2, never a child, so a failed
+# read here lets no run past a closing state. ci_pass_counting in work-on.md asks
+# session-role.sh itself and takes an unread role for a child's: a run whose role
+# can't be read there still ends without its closing step.
 #
 # Exit codes:
 #   0  baseline, enter, write: done. check: closed. brief: written, at HEAD.
