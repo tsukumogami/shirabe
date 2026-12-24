@@ -479,10 +479,10 @@ can't reach the caller's shell.
   skipped before that sends none. A key in the owning session records the
   hand-out before the event is sent, so a repeated `next`, a resumed run or a
   retried step sends no second one, and a crash between the two loses the
-  event rather than doubling it. Only the owning session runs `next`, one
-  call at a time, so there is no lock: two calls at the same moment could
-  each send, and the count key below makes them one, unless just one of them
-  failed to read the session id.
+  event rather than doubling it. The read, the record and the send run under
+  a lock file in shirabe's state directory, so of two calls at the same moment
+  one sends. A lock whose holder is gone is replaced; a call that gets no lock
+  sends nothing, and the next one that hands the child out tries again.
 - `skills/coordinate/scripts/land-merge.sh`, after the merge succeeds:
   `landed`.
 - `skills/coordinate/scripts/teardown-pass.sh`, where step 4a runs the

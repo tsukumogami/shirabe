@@ -24,7 +24,10 @@
 #              session_opened with unit.mode=plan_backed when next first
 #              hands it out, after its record is written; a second next, a
 #              resumed run, an open group and a retried step send none; a
-#              record that can't be read or written sends none; and in every
+#              record that can't be read or written sends none, and the next
+#              call sends it; two calls at once send one between them, a lock
+#              a dead call left is replaced, and a call that can't have the
+#              lock sends none; and in every
 #              case, a helper that is missing, fails, prints or hangs
 #              included, next prints and exits as it did;
 #   cut        makes the worktree and step branch at the shared head, binds
@@ -137,6 +140,7 @@ EOF
 # it was called for as it is at that moment. emit_mode: ok, fail, noisy, or
 # hang (it waits for $STUB/release, 20 seconds at most, then says it ended).
 export STEP_GROUP_EMIT_EVENT="$STUB/emit-event.sh"
+export SHIRABE_STATE_DIR="$WORK/state"
 cat > "$STUB/emit-event.sh" <<'EOF'
 #!/usr/bin/env bash
 for a in "$@"; do case "$a" in unit.koto_session=*) child=${a#*=} ;; esac; done
@@ -483,6 +487,76 @@ check "event: and sends each child's event then" \
     '[ "$(sent)" = 2 ] && [ "$(sent ev-late.step-2)" = 1 ] && [ "$(sent ev-late.step-3)" = 1 ]'
 sg next "$SESSION" 2 "$TASKS"
 check "event: and only once" '[ "$(sent)" = 2 ]'
+
+# The same, once a step has its worktree: its child's session is found there.
+setup ev-cut "$FOUR"
+finish step-1
+(cd "$REPO" && BAD_CALL=add PATH="$WORK/badkoto:$PATH" bash "$SG" next "$SESSION" 2 "$TASKS" >/dev/null 2>&1)
+sg cut "$SESSION" step-2 "$SHARED"
+WT=$(sed -n 's/^worktree=//p' <<<"$OUT")
+sg next "$SESSION" 2 "$TASKS"
+check "event: a late event for a step that was cut names its worktree, the other's the checkout" \
+    '[ -n "$WT" ] && [ "$WT" != "$REPO" ] && grep -qF -- "--koto-dir $WT unit.koto_session=ev-cut.step-2 " "$STUB/events" \
+        && grep -qF -- "--koto-dir $REPO unit.koto_session=ev-cut.step-3 " "$STUB/events" && [ "$(sent)" = 2 ]'
+
+# The lock: of two calls at once one sends, and a lock that can't be had, or
+# that a dead call left, never holds up the step.
+# next_is_plain <session>: next handed out step 1 as it always does.
+next_is_plain() {
+    [ "$RC" = 0 ] && [ ! -s "$ERR" ] && [ "$OUT" = "group=1 mode=checkout
+step=step-1 child=$1.step-1" ]
+}
+started_at() { ps -o lstart= -p "$1" | tr -s ' ' | sed 's/^ //; s/ $//'; }
+LOCKS="$SHIRABE_STATE_DIR/locks"
+mkdir -p "$LOCKS"
+
+setup lock-held "$FOUR"
+LOCK="$LOCKS/step-group.lock-held.lock"
+printf '%s\t%s\n' "$$" "$(started_at "$$")" > "$LOCK"
+sg next "$SESSION" 2 "$TASKS"
+check "event: while another call holds the lock, next hands the step out as before and sends nothing" \
+    'next_is_plain lock-held && [ "$(sent)" = 0 ]'
+check "event: and leaves the other call's lock alone" '[ -f "$LOCK" ]'
+rm -f "$LOCK"
+sg next "$SESSION" 2 "$TASKS"
+check "event: once the lock is free, the next call sends the event" 'next_is_plain lock-held && [ "$(sent)" = 1 ]'
+check "event: and gives the lock back" '[ ! -e "$LOCK" ]'
+
+true &
+GONE=$!
+wait "$GONE"
+for left in gone reused nobody; do
+    setup "lock-$left" "$FOUR"
+    LOCK="$LOCKS/step-group.lock-$left.lock"
+    case "$left" in
+        gone) printf '%s\tMon Jan 1 00:00:00 2024\n' "$GONE" > "$LOCK" ;;
+        reused) printf '%s\tMon Jan 1 00:00:00 2024\n' "$$" > "$LOCK" ;;
+        nobody) : > "$LOCK" ;;
+    esac
+    sg next "$SESSION" 2 "$TASKS"
+    check "event: a lock left behind ($left) is replaced, and the event goes out" \
+        'next_is_plain "lock-$left" && [ "$(sent)" = 1 ] && [ ! -e "$LOCK" ]'
+done
+
+setup lock-none "$FOUR"
+: > "$WORK/not-a-dir"
+RC=0
+OUT=$(cd "$REPO" && SHIRABE_STATE_DIR="$WORK/not-a-dir" bash "$SG" next "$SESSION" 2 "$TASKS" 2>"$ERR") || RC=$?
+check "event: where no lock can be made, next hands the step out as before and sends nothing" \
+    'next_is_plain lock-none && [ "$(sent)" = 0 ]'
+sg next "$SESSION" 2 "$TASKS"
+check "event: and the next call that can make one sends it" 'next_is_plain lock-none && [ "$(sent)" = 1 ]'
+
+for round in 1 2 3; do
+    setup "lock-two$round" "$FOUR"
+    (cd "$REPO" && exec bash "$SG" next "$SESSION" 2 "$TASKS" > "$WORK/two.out" 2>&1) &
+    TWO=$!
+    sg next "$SESSION" 2 "$TASKS"
+    RC2=0
+    wait "$TWO" || RC2=$?
+    check "event: two calls at once print the same, exit 0 and send one event (round $round)" \
+        'next_is_plain "lock-two$round" && [ "$RC2" = 0 ] && [ "$(cat "$WORK/two.out")" = "$OUT" ] && [ "$(sent)" = 1 ]'
+done
 setup ev-dead "$FOUR"
 sg next "$SESSION" 2 "$TASKS"
 check "event: the same two children do send when the record works" '[ "$(sent)" = 1 ]'

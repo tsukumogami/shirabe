@@ -102,15 +102,16 @@
 #           skipped before it is handed out sends none. The context key
 #           child_opened/<child> in <session> records it, written before the
 #           event is sent, so a second `next`, a resumed run or a retried
-#           step sends nothing more; a crash between the two loses the event.
-#           Only the owning session runs `next`, one call at a time, so the
-#           read and the write take no lock: two calls at the same moment
-#           could each send, and a reader counts one, by the child's
-#           session id (two, if just one of the sends failed to read it).
-#           A key that can't be read or written sends nothing, and the next
-#           `next` that hands the child out tries again. None of this
-#           changes the output or the exit code; a sender that hangs delays
-#           the return by no more than emit-event.sh's own bound.
+#           step sends nothing more; a crash between the two loses the event
+#           and never doubles it. The read, the record and the send run under
+#           a lock file, so of two calls at the same moment one sends and the
+#           other returns without waiting for it. A lock whose holder is gone
+#           is replaced. A call that gets no lock (one can't be made in the
+#           state directory, say), or can't read or write the key, sends
+#           nothing, and the next `next` that hands the child out tries
+#           again. None of this changes the output or the exit code; a sender
+#           that hangs delays the return by no more than emit-event.sh's own
+#           bound.
 #   cut     for a step of the current worktrees group: makes (or finds again)
 #           the step's worktree and branch at the shared branch's head and
 #           sets the step's child to run in it with `koto session update
@@ -155,8 +156,12 @@
 # character outside letters, digits, `.`, `_`, `/` and `-` or with a leading
 # `-`. A session name outside [A-Za-z0-9._-] is a usage error (exit 64).
 #
-# Environment (tests only):
-#   STEP_GROUP_WORK_ON_SCRIPTS  the directory holding review-level.sh,
+# Environment:
+#   SHIRABE_STATE_DIR           where `locks/` (the directory next's lock file
+#                               goes in) lives; default
+#                               ${XDG_STATE_HOME:-$HOME/.local/state}/shirabe.
+# Tests only:
+#   STEP_GROUP_WORK_ON_SCRIPTS the directory holding review-level.sh,
 #                               run-verification.sh and check-verification.sh;
 #                               default ../../work-on/scripts.
 #   STEP_GROUP_EMIT_EVENT       the event helper; default
@@ -383,14 +388,57 @@ say_unlisted() {
     done
 }
 
+# started <pid>: when the process began, empty when it is gone.
+started() { ps -o lstart= -p "$1" 2>/dev/null | tr -s ' ' | sed 's/^ //; s/ $//'; }
+
+# take_opened_lock <session>: one call at a time reads, notes and sends a
+# session's events. The lock is a file made with bash's noclobber, as in
+# execute-open.sh, holding the holder's pid and, as in test-change.sh, its
+# start time, so a pid that was reused isn't taken for the holder. A holder
+# that is gone is replaced, and so is a lock that still names nobody after 2
+# seconds (its holder died before writing). Returns 1, at once, while a live
+# holder has it or when no lock can be made here.
+OPENED_LOCK=""
+take_opened_lock() {
+    local dir f mine pid start tries=0
+    dir="${SHIRABE_STATE_DIR:-${XDG_STATE_HOME:-${HOME:-}/.local/state}/shirabe}/locks"
+    (umask 077 && mkdir -p -- "$dir") 2>/dev/null || return 1
+    [ -O "$dir" ] && [ -w "$dir" ] || return 1
+    f="$dir/step-group.$1.lock"
+    mine="$$"$'\t'"$(started "$$")"
+    while :; do
+        if (set -C && printf '%s\n' "$mine" > "$f") 2>/dev/null; then
+            OPENED_LOCK=$f
+            return 0
+        fi
+        [ "$tries" -le 10 ] || return 1
+        tries=$((tries + 1))
+        pid="" start=""
+        { IFS=$'\t' read -r pid start < "$f"; } 2>/dev/null
+        if [ -n "$pid" ]; then
+            kill -0 "$pid" 2>/dev/null && [ "$(started "$pid")" = "$start" ] && return 1
+        elif [ "$tries" -le 10 ]; then
+            sleep 0.2
+            continue
+        fi
+        rm -f -- "$f" 2>/dev/null || return 1
+    done
+}
+release_opened_lock() {
+    [ -z "$OPENED_LOCK" ] || rm -f -- "$OPENED_LOCK" 2>/dev/null
+    OPENED_LOCK=""
+}
+
 # send_opened <session> <steps>: the session_opened event for each step's
 # child that hasn't had one (see `next` above). Called once everything is
 # printed; it prints nothing and always returns 0, so nothing here can use die
 # or append. The events go out side by side, so a group waits no longer for a
 # sender that hangs than one step does.
 send_opened() {
-    local s child key rc dir
-    dir=$(pwd -P) || return 0
+    local s child key rc top dir wt
+    [ -n "$2" ] || return 0
+    top=$(pwd -P) || return 0
+    take_opened_lock "$1" || return 0
     for s in $2; do
         child=$(sc_child "$CHILDREN" "$s" 2>/dev/null) || continue
         [ -n "$child" ] || continue
@@ -400,11 +448,17 @@ send_opened() {
         # 0 is a child already handed out; anything but 1 is a failed read.
         [ "$rc" -eq 1 ] || continue
         now | koto context add "$1" "$key" >/dev/null 2>&1 || continue
+        # The helper finds the child's session id by the directory the child
+        # runs in, which `cut` moves to the step's worktree.
+        dir=$top
+        wt=$(field_of "$s" cut worktree 2>/dev/null) || wt=""
+        [ -z "$wt" ] || [ ! -d "$wt" ] || dir=$wt
         bash "$EMIT_EVENT" event --scope unit-cost --kind session_opened --koto-dir "$dir" \
             "unit.koto_session=$child" unit.template=work-on unit.outcome=new \
             unit.mode=plan_backed </dev/null >/dev/null 2>&1 &
     done
     wait
+    release_opened_lock
     return 0
 }
 
@@ -835,7 +889,7 @@ esac
 need koto
 need git
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/step-group.XXXXXX") || die 2 "could not create a temporary directory"
-trap 'rm -rf "$TMP"' EXIT
+trap 'release_opened_lock; rm -rf "$TMP"' EXIT
 case "$cmd" in
     next)
         [ $# -eq 3 ] || usage
