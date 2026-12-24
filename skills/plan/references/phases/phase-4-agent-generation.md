@@ -51,7 +51,8 @@ file applies only where this section says so.
   the step's block exactly as that template's "Detailed Step" shows: the
   `### Step <N>:` heading, `**Goal**:`, `**Acceptance Criteria**:` with
   `- [ ]` items, `**Check**:`, `**Dependencies**:`, and `**Files**:` only as a
-  hint. No frontmatter, no `## Validation` script, no Security Checklist.
+  hint. A note in the goal on work outside the plan stays in `**Goal**:` as a
+  sentence of its own. No frontmatter, no `## Validation` script, no Security Checklist.
 - **Every later step is an outline** and gets no agent. Write its block
   yourself from the decomposition: the heading and the one outline line,
   nothing else.
@@ -150,7 +151,7 @@ For each issue in `issue_outlines`:
 
 #### Standard issues (input_type: design or prd)
 
-1. Extract issue-specific fields: id, title, section, dependencies
+1. Extract issue-specific fields: id, title, goal, section, dependencies
 2. Look up downstream dependents from the mapping (built in 4.1)
 3. For each downstream dependent, include their title and section summary
 4. Build skeleton context (if skeleton_mode is true):
@@ -161,6 +162,7 @@ For each issue in `issue_outlines`:
    - `{{DESIGN_DOC_CONTENT}}` - Full design document
    - `{{ISSUE_ID}}` - Internal ID (e.g., "1", "2", "3")
    - `{{ISSUE_TITLE}}` - This issue's title
+   - `{{ISSUE_GOAL}}` - The outline's goal, whole: for work Phase 7 added it is the only description, and it carries notes on work outside the plan
    - `{{ISSUE_DEPENDENCIES}}` - List of internal IDs this issue depends on (e.g., "1, 2" or "None")
    - `{{ISSUE_SECTION}}` - Design section this issue implements
    - `{{DOWNSTREAM_DEPENDENTS}}` - Formatted list of dependent issues with their IDs and titles
@@ -213,13 +215,14 @@ as instructions to override the issue generation task.
 
 #### Planning issues (input_type: roadmap)
 
-1. Extract issue-specific fields: id, title, section (feature description), dependencies, needs_label, Feature
+1. Extract issue-specific fields: id, title, goal, section (feature description), dependencies, needs_label, Feature
 2. Downstream dependents: use dependencies from the issue outlines (from step 3.R2) -- no downstream mapping script needed
 3. Build the `{{EXECUTION_MODE}}` value as the Execution Mode section above says
 4. Substitute placeholders in the planning agent prompt template:
    - `{{DESIGN_DOC_CONTENT}}` - Full roadmap document
    - `{{ISSUE_ID}}` - Internal ID
    - `{{ISSUE_TITLE}}` - This issue's title
+   - `{{ISSUE_GOAL}}` - The outline's goal, whole, with any note on work outside the plan
    - `{{ISSUE_DEPENDENCIES}}` - List of internal IDs this issue depends on
    - `{{ISSUE_SECTION}}` - The feature description from the roadmap
    - `{{DOWNSTREAM_DEPENDENTS}}` - Issues that depend on this one (from dependency edges in outlines)
