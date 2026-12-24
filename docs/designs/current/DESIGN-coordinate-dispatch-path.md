@@ -396,12 +396,14 @@ directory created atomically, taken over when its owner's pid is gone, since
    message path, exits 6 and says what to check by hand. A re-run never
    launches beside a half-made or half-removed instance (exit 6): niwa also
    lists a create whose lock it can't check as the first, and a live worker's
-   instance as the second while a removal backs out.
+   instance as the second while a removal backs out. A first launch is refused
+   beside a half-removed instance too (exit 5), and takes another topic.
 
 Exit codes: 0 dispatched or already dispatched, 1 brief refused, 2 usage,
 mismatched topic, no workspace root or unreadable record, 3 topic already
 failed, 4 launch failed, 5 topic in use by a live session, its instance
-still being made, or listed rows that can't be told apart, 6 launch outcome unknown, 7 another run holds the topic's
+still being made or half-removed, or listed rows that can't be told apart, 6
+launch outcome unknown, 7 another run holds the topic's
 lock, 8 the record refused the write (no open record, or a directed
 transition in the run log).
 

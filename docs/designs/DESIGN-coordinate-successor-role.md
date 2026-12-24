@@ -711,7 +711,9 @@ it `dispatch-failed` when the launch fails, which frees the slot. It stays
 `dispatching` (exit 6) for the next run when the listing can't be read, and
 while the listing shows an instance that may hold or still get its worker:
 one still being made, one with no session name, or one half-made or
-half-removed. The refusal says how to settle that last case by hand.
+half-removed. The refusal says how to settle the row by hand when the instance
+stays listed. A new topic isn't launched beside a half-removed instance of its
+own either (exit 5).
 
 ### Data Flow
 

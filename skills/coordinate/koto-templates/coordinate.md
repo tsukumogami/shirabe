@@ -4586,7 +4586,8 @@ dispatch-failed (submit `failed`; the unit is dispatched again under a new
 topic, but after the script's exit 11 never with a wider grant), 2 the record
 couldn't be read. The script's own exit codes are in its
 header; 5 means a live session already uses the topic, niwa is still making
-an instance for it (wait and run the script again), or niwa lists something for
+an instance for it (wait and run the script again), niwa lists a half-removed
+instance for it (use another topic), or niwa lists something for
 it that can't be told apart (stderr says which), 8 the record refused the
 write. A dispatch-failed row this state no longer acts on, such as one a
 takeover carried into this run, counts against the cap until it goes: retire

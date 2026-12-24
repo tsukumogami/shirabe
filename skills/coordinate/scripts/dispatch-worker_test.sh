@@ -1359,10 +1359,24 @@ printf '%s' '{"dispatch_status":"dispatching","return_path":"message","worker":"
 run >/dev/null 2>"$T/err"; RC=$?
 eq  "resume, message path, worker gone: exit 6, no launch" "6 dispatching 0" "$RC $(row dispatch_status) $(grep -c '^niwa dispatch' "$ST/calls.log")"
 has "resume, message path, worker gone: says what to look for" "$(cat "$T/err")" "look for the unit's branch and pull request"
-has "resume, message path, worker gone: gives the command" "$(cat "$T/err")" 'state-holding.sh --session coord --topic plugin-api --row-file "$row"; rm -f "$row"'
-has "resume, message path, worker gone: says what to submit" "$(cat "$T/err")" 'submit `failed`'
+has "resume, message path, worker gone: gives the command" "$(cat "$T/err")" 'state-holding.sh --session coord --topic plugin-api --row-file "$row" && rm -f "$row"`; once it succeeds, submit `failed`'
+has "resume, message path, worker gone: says what to do when a worker started" "$(cat "$T/err")" 'with "dispatched" in place of "dispatch-failed" and submit `sent`'
+# The printed command fails when the record refuses the write.
+mkdir -p "$T/by-hand"
+printf '#!/bin/sh\ncase "$*" in *--read) echo "{}" ;; *) exit 65 ;; esac\n' >"$T/by-hand/state-holding.sh"
+chmod +x "$T/by-hand/state-holding.sh"
+sed -n 's/.*run `\(row=[^`]*\)`.*/\1/p' "$T/err" | sed "s|[^ ]*/state-holding.sh|$T/by-hand/state-holding.sh|g" >"$T/by-hand/cmd"
+TMPDIR="$T/by-hand" bash "$T/by-hand/cmd"; eq "resume, message path, worker gone: the command fails with the write" 65 "$?"
 has "resume, message path, worker gone: names the message path" "$(cat "$T/err")" "on the message path nothing shows whether one ran"
 lacks "resume, message path, worker gone: no request to abandon" "$(cat "$T/err")" "abandon-request"
+# A half-made or half-removed instance is named, and waited on first.
+for st in half-made half-removed; do
+    jq -nc --arg n "ws+$NIWA_NAME" --arg s "$st" '[{name: $n, path: ("/ws/" + $n), state: $s}]' >"$ST/sessions.json"
+    run >/dev/null 2>"$T/err"; RC=$?
+    eq  "resume, message path, only $st: exit 6, no launch" "6 dispatching 0" "$RC $(row dispatch_status) $(grep -c '^niwa dispatch' "$ST/calls.log")"
+    has "resume, message path, only $st: names it" "$(cat "$T/err")" "ws+$NIWA_NAME ($st, /ws/ws+$NIWA_NAME)"
+    has "resume, message path, only $st: says how to settle it by hand" "$(cat "$T/err")" "if niwa list still shows it then, look for the unit's branch and pull request"
+done
 fi
 
 # --- failures --------------------------------------------------------------------------------------
@@ -1454,17 +1468,28 @@ done
 
 # A failed or stopped launch with no worker listed, whose leg was bound or
 # resolved: a worker ran, so the row is settled as a re-run settles it.
+# One nobody bound leaves the launch failed, a half-made instance or not.
 for leg in 'open "scope-plugin-api"' 'resolved null'; do
     for mode in fail-left hang-left; do
-        reset "$INPUT_SCOPE"
-        printf '[]' >"$ST/left.json"
-        leg_view req_1 "${leg%% *}" "${leg#* }"
-        export NIWA_MODE=$mode DISPATCH_DEADLINE_SECS=1
-        OUT=$(run 2>/dev/null); RC=$?
-        eq  "$mode, nothing listed, leg $leg: settled, launched once" "0 already-dispatched dispatched 1" "$RC $OUT $(row dispatch_status) $(grep -c '^niwa dispatch' "$ST/calls.log")"
-        lacks "$mode, nothing listed, leg $leg: the request stays open" "$(calls)" "abandon-request"
+        for st in nothing half-made; do
+            reset "$INPUT_SCOPE"
+            printf '[]' >"$ST/left.json"
+            [ "$st" = nothing ] || left_row "$st" | jq -sc . >"$ST/left.json"
+            leg_view req_1 "${leg%% *}" "${leg#* }"
+            export NIWA_MODE=$mode DISPATCH_DEADLINE_SECS=1
+            OUT=$(run 2>/dev/null); RC=$?
+            eq  "$mode, $st listed, leg $leg: settled, launched once" "0 already-dispatched dispatched 1" "$RC $OUT $(row dispatch_status) $(grep -c '^niwa dispatch' "$ST/calls.log")"
+            lacks "$mode, $st listed, leg $leg: the request stays open" "$(calls)" "abandon-request"
+        done
     done
 done
+reset "$INPUT_SCOPE"
+left_row half-made | jq -sc . >"$ST/left.json"
+leg_view req_1 open null
+export NIWA_MODE=fail-left
+run >/dev/null 2>&1; RC=$?
+eq  "fail-left, half-made listed, leg open and unbound: exit 4, dispatch-failed" "4 dispatch-failed" "$RC $(row dispatch_status)"
+has "fail-left, half-made listed, leg open and unbound: request abandoned" "$(calls)" "koto request abandon-request req_1"
 
 # A stopped launch that left nothing listed still names the deadline.
 reset "$INPUT_SCOPE"
@@ -1589,6 +1614,17 @@ bare_row | jq -sc . >"$ST/sessions.json"
 run >/dev/null 2>"$T/err"; RC=$?
 eq  "a new dispatch, an instance with no session: exit 5, no launch" "5 0" "$RC $(grep -c '^niwa dispatch' "$ST/calls.log")"
 has "a new dispatch, an instance with no session: says so" "$(cat "$T/err")" "ws+$NIWA_NAME (/ws/ws+$NIWA_NAME) with no session"
+
+# So is one half-removed, whose session may still run. A half-made one isn't.
+reset "$INPUT_SCOPE"
+left_row half-removed | jq -sc . >"$ST/sessions.json"
+run >/dev/null 2>"$T/err"; RC=$?
+eq  "a new dispatch, a half-removed instance: exit 5, no row, no launch" "5 0 0" "$RC $(grep -c 'record write' "$ST/calls.log") $(grep -c '^niwa dispatch' "$ST/calls.log")"
+has "a new dispatch, a half-removed instance: names it, and what to do" "$(cat "$T/err")" "ws+$NIWA_NAME (half-removed, /ws/ws+$NIWA_NAME), whose session may still be running: nothing launched beside it; use another topic"
+reset "$INPUT_SCOPE"
+left_row half-made plugin_api-""0000abcd | jq -sc . >"$ST/sessions.json"
+OUT=$(run 2>/dev/null); RC=$?
+eq  "a new dispatch, a half-made instance: launched" "0 session=$NIWA_NAME" "$RC $OUT"
 
 # The default deadline is 480 s: a sleep ahead on PATH cuts that one to 1 s.
 mkdir -p "$T/short-480"
@@ -4542,11 +4578,13 @@ srun >/dev/null 2>"$T/err"; eq "successor, a resumed row with no session name: e
 eq "successor, a resumed row with no session name: launches nothing" 0 "$(grep -c '^niwa dispatch' "$ST/calls.log")"
 has "successor, a resumed row with no session name: names the instance" "$(cat "$T/err")" "ws+$SUCC_S (/ws/ws+$SUCC_S) with no session"
 has "successor, a resumed row with no session name: says how it ends" "$(cat "$T/err")" "run this again once niwa list no longer shows it"
+has "successor, a resumed row with no session name: says how to settle it by hand" "$(cat "$T/err")" "if it stays listed, look for a session of plugin-system-successor-1 still running"
 # A session recorded with no name isn't said to have none.
 sreset; export SUCC_ROW="dispatching plugin-system-successor-1 2026-09-26"
 bare_row | jq -sc 'map(.dispatch_id = "0123456789abcdef0123456789abcdef")' >"$ST/sessions.json"
 srun >/dev/null 2>"$T/err"; eq "successor, a session with no name: exits 6, launches nothing" "6 0" "$? $(grep -c '^niwa dispatch' "$ST/calls.log")"
 has "successor, a session with no name: says so" "$(cat "$T/err")" "(/ws/ws+$SUCC_S) with a session that has no name"
+has "successor, a session with no name: says how to settle it by hand" "$(cat "$T/err")" "if it stays listed, look for a session of plugin-system-successor-1 still running"
 # Nothing is launched beside a half-made or half-removed instance: neither
 # shows that no worker runs. Once it is gone, the successor is launched.
 for st in half-made half-removed; do
@@ -4560,7 +4598,9 @@ for st in half-made half-removed; do
 done
 sreset
 worker_row | jq -sc 'map(.state = "half-removed")' >"$ST/sessions.json"
-OUT=$(srun 2>/dev/null); eq "successor, a half-removed row that keeps its session name: launched beside it" "0 session=$SUCC_S" "$? $OUT"
+srun >/dev/null 2>"$T/err"; eq "successor, a half-removed row that keeps its session name: exits 5" 5 "$?"
+nothing_written "successor, a half-removed row that keeps its session name"
+has "successor, a half-removed row that keeps its session name: says what to do" "$(cat "$T/err")" "(half-removed, /p), whose session may still be running: nothing launched beside it; use another topic"
 sreset; export NIWA_MODE=fail NIWA_LIST_AT=4
 { left_row being-made; left_row being-made; } | jq -sc . >"$ST/at.json"
 srun >/dev/null 2>"$T/err"; eq "successor, two rows at the last read: exits 6" 6 "$?"
