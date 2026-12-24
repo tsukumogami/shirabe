@@ -28,9 +28,9 @@
 #                 prints exactly one line, below
 #   verification_gate_exit <result-file>
 #                 prints the gate exit an eligible result came through: 1 when
-#                 any command failed, 5 when every command that did not pass
-#                 timed out (the timed-out hold). Returns 1, printing nothing,
-#                 when jq can't read the file
+#                 any command failed, 5 when none failed (the timed-out hold:
+#                 a command timed out, whatever was skipped beside it). Returns
+#                 1, printing nothing, when jq can't read the file
 #
 # A command record is one of four kinds, read the way check-verification.sh
 # ranks it. A record with `outcome` timed out when the outcome is

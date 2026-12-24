@@ -829,11 +829,13 @@ verification_section() {
 
 # The re-run line check, in jq programs sharing RERUN_DEFS. Each archived
 # attempt becomes one expectation, {n, H, short, what, add, ids, fails,
-# reason, next, skipped}: the attempt number, its head (the full head from a ledger,
-# the hex a recorded line gives when short is true), how a message names it,
-# the line a missing one is told to add, the failed command ids, the ids with
-# their outcome, the reason, the next result's word or null, and the ids a
-# passing next result skipped.
+# reason, next, skipped, nopass}: the attempt number, its head (the full head
+# from a ledger, the hex a recorded line gives when short is true), how a message
+# names it, the line a missing one is told to add, the failed command ids, the ids
+# with their outcome, the reason, the next result's word or null, the ids a
+# passing next result skipped, and the ids a line may not call passed: from a
+# ledger, those that passed in neither attempt, and none when there is no next
+# result; from a recorded line, the ids it calls skipped.
 # RERUN_FROM_SESSIONS builds them from the sessions' ledgers ($S, slurped:
 # [{session, entries, results}]) and RERUN_FROM_LINES from recorded re-run
 # lines ($R, slurped: an array of strings), stopping with an error on a line

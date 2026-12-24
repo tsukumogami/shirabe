@@ -158,8 +158,8 @@ The gate runs as follows:
 
 Outcomes:
 
-- **Passed** — every selected command ran and passed. The workflow advances to
-  `pass_counting` (see **Fixes Start Red**), then finalization.
+- **Passed** — every selected command passed, was carried or was skipped. The
+  workflow advances to `pass_counting` (see **Fixes Start Red**), then finalization.
 - **Failed** — a command ran and did not pass. The workflow returns to implementation to
   fix the failure; a failing verification never advances toward a clean finalization.
   When the failure is a flake rather than the change, the agent submits

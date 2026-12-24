@@ -6020,7 +6020,8 @@ has no pools: it starts the suite at once and answers with the exits below.
 
 The first tick after the suite ends reads the verdict:
 
-- **exit 0**: every selected command ran and passed. The run goes to `pass_counting`.
+- **exit 0**: every selected command passed, was carried or was skipped. The run
+  goes to `pass_counting`.
 - **exit 1**: a command ran and did not pass. The run returns to `implementation`
   to fix the failure, and koto clears the panel results and `summary.md` as it
   enters there, so the panels judge the fixed code.

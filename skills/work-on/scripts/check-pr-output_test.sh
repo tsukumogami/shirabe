@@ -1756,6 +1756,9 @@ rr_case "--rerun-record: --line with a skipped command passes a body that carrie
 FAKE_GH_BRANCH_JSON=$(rr_body "$RR_SKIP_HEAD; attempt 2 passed.")
 run --rerun-record --line "$RR_SKIP_LINE"
 rr_case "--rerun-record: --line with a skipped command refuses a body that leaves it out" 1 "does not say attempt 2 skipped command signoff"
+FAKE_GH_BRANCH_JSON=$(rr_body "$RR_SKIP_HEAD"'; attempt 2 passed, `signoff` skipped, `signoff` passed.')
+run --rerun-record --line "$RR_SKIP_LINE"
+rr_case "--rerun-record: --line with a skipped command refuses a body that also calls it passed" 1 "calls command signoff passed"
 # The command that failed is the one the re-run skipped: its skipped mention
 # doesn't also stand for the failure.
 rr_store s-skipself verification_attempts "$(rr_ledger_line 1 "$RRH" 1)"

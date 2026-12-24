@@ -199,10 +199,11 @@ Re-run attempt <n> at `<head>`: `<id>` failed[, `<id>` timed out]; reason `<reas
 - The last part says what the next attempt showed, `passed`, `failed` or
   `timed out`: the ledger's line for attempt n+1, or, for the last archived
   attempt, the run's settled verification result at the same head. A command whose
-  `outcome` there is `skipped-no-signoff` is neither a pass nor a failure: the
-  attempt still `passed`, and the line names each one, `` `<id>` skipped ``, after it.
-  Never write `` `<id>` passed `` for a command that passed in neither attempt; the
-  gate refuses it.
+  `outcome` there is `skipped-no-signoff` is neither a pass nor a failure. When
+  every other command passed, the attempt `passed`, and the line names each skipped
+  one, `` `<id>` skipped ``, after it. Never write `` `<id>` passed `` for a command
+  that passed in neither attempt. The gate refuses it when it has the next attempt's
+  result on record; without one it can't tell, so check the line yourself.
 - No path and no log excerpt: the ledger's log paths stay in the session, and the
   body may be public. Write the reason in your own words when you submit it, since
   it reaches the body.

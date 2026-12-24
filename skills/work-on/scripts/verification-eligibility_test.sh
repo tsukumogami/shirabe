@@ -135,6 +135,8 @@ result skip-zero "done" "$PASSED" "$(rec sig-a skipped-no-signoff 0)"
 expect "a skip recorded with exit status 0 is no pass" "$NONE_SPENT" "ineligible skipped-no-signoff"
 result skip-three "done" "$PASSED" "$(rec sig-a skipped-no-signoff 3)"
 expect "a skip recorded with exit status 3 is no failure" "$NONE_SPENT" "ineligible skipped-no-signoff"
+result skip-three-limit "done" "$LIMIT" "$(rec sig-a skipped-no-signoff 3)"
+expect_exit "a skip recorded with exit status 3 beside a timeout is no failure" 5
 result passes "done" "$PASSED"
 expect "a pass alone" "$NONE_SPENT" "ineligible passed"
 
