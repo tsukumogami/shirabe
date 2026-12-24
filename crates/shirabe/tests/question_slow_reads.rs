@@ -1074,7 +1074,7 @@ fn a_limit_it_cannot_take_is_refused_before_any_koto_call() {
             assert_eq!(json(&out.stdout)["error"]["code"], json!("usage"));
             let m = message(&out);
             assert!(m.contains(CALL_TIMEOUT), "{bad:?}: {m}");
-            assert!(m.contains("the default is 10"), "{bad:?}: {m}");
+            assert!(m.contains("unset it for the default"), "{bad:?}: {m}");
             assert!(s.log().is_empty(), "{bad:?}: {:?}", s.log());
         }
     }

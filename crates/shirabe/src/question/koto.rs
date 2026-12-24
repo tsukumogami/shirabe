@@ -145,8 +145,9 @@ pub const FLEET_READ_TIMEOUT: Duration = Duration::from_secs(25);
 /// koto's combined read, `decisions open --person <person> --at <position>
 /// --format v1`: the open questions in the position's tree across machines,
 /// with every part it couldn't read. Held to `cap` (from
-/// [`fleet_read_timeout`]) rather than [`call_timeout`], and never given the read-deadline flag, since koto
-/// keeps its own deadlines for this read.
+/// [`fleet_read_timeout`]) rather than [`call_timeout`]. A listing leaves the
+/// read-deadline flag off and takes koto's own deadlines; `answer`, which
+/// can't go on without the read, passes it through [`fleet_read_within`].
 pub fn fleet_read(person: &str, position: &str, cap: Duration) -> Result<Value, Refused> {
     let person_arg = format!("--person={person}");
     let at_arg = format!("--at={position}");
@@ -162,15 +163,54 @@ pub fn fleet_read(person: &str, position: &str, cap: Duration) -> Result<Value, 
         ExecError::TimedOut(_) => fleet_timed_out(&args, started.elapsed(), cap),
         e => not_run(&args, e),
     })?;
+    fleet_json(&args, &out)
+}
+
+/// The combined read as `answer` makes it: [`fleet_read`] that also asks
+/// koto itself for as long as `cap`, with [`DEADLINE_FLAG`] when the
+/// installed koto offers it. koto stops the command at 120 seconds when it
+/// isn't asked for longer. Its walk of the tree keeps limits of its own that
+/// the flag doesn't reach today (tsukumogami/koto#1038), so a read can still
+/// come back early naming what it left `unread`.
+pub fn fleet_read_within(person: &str, position: &str, cap: Duration) -> Result<Value, Refused> {
+    if !deadline_offered() {
+        return fleet_read(person, position, cap);
+    }
+    let person_arg = format!("--person={person}");
+    let at_arg = format!("--at={position}");
+    let secs = cap.as_secs().to_string();
+    let args = [
+        "decisions",
+        "open",
+        person_arg.as_str(),
+        at_arg.as_str(),
+        "--format=v1",
+        DEADLINE_FLAG,
+        secs.as_str(),
+    ];
+    let started = Instant::now();
+    let stopped = |wall| fleet_timed_out(&args, wall, cap);
+    let out = exec_for(&args, cap + DEADLINE_BACKSTOP, None).map_err(|e| match e {
+        ExecError::TimedOut(_) => stopped(started.elapsed()),
+        e => not_run(&args, e),
+    })?;
+    if !out.ok && refusal(&args, &out).code == DEADLINE_CODE {
+        return Err(stopped(started.elapsed()));
+    }
+    fleet_json(&args, &out)
+}
+
+/// The combined read's JSON, checked for its two lists.
+fn fleet_json(args: &[&str], out: &Output) -> Result<Value, Refused> {
     if !out.ok {
-        return Err(refusal(&args, &out));
+        return Err(refusal(args, out));
     }
     let v: Value = serde_json::from_slice(&out.stdout).map_err(|_| Refused {
         code: "koto_output".into(),
         field: None,
         check: None,
         stopped: None,
-        error: format!("{} printed something that is not JSON", command_line(&args)),
+        error: format!("{} printed something that is not JSON", command_line(args)),
     })?;
     if !v.get("items").is_some_and(Value::is_array) || !v.get("unread").is_some_and(Value::is_array)
     {
@@ -181,7 +221,7 @@ pub fn fleet_read(person: &str, position: &str, cap: Duration) -> Result<Value, 
             stopped: None,
             error: format!(
                 "{} printed no `items` and `unread` lists; this koto doesn't give the combined read",
-                command_line(&args)
+                command_line(args)
             ),
         });
     }
@@ -203,39 +243,41 @@ pub const FLEET_READ_TIMEOUT_MAX_SECS: u64 = 3600;
 /// rather than replaced by the default, so a typo never leaves a host on a
 /// cap it didn't ask for.
 pub fn fleet_read_timeout() -> Result<Duration, Failure> {
+    Ok(fleet_read_timeout_set()?.unwrap_or(FLEET_READ_TIMEOUT))
+}
+
+/// The cap [`FLEET_READ_TIMEOUT_VAR`] sets, `None` when it isn't set, with
+/// the same refusal of a value it can't take.
+pub fn fleet_read_timeout_set() -> Result<Option<Duration>, Failure> {
     match std::env::var(FLEET_READ_TIMEOUT_VAR) {
-        Ok(v) => cap_from(Some(&v)),
-        Err(std::env::VarError::NotPresent) => cap_from(None),
+        Ok(v) => cap_from(&v).map(Some),
+        Err(std::env::VarError::NotPresent) => Ok(None),
         Err(std::env::VarError::NotUnicode(v)) => Err(bad_cap(&format!("{v:?}"))),
     }
 }
 
 fn bad_cap(shown: &str) -> Failure {
-    bad_secs(FLEET_READ_TIMEOUT_VAR, FLEET_READ_TIMEOUT, shown)
+    bad_secs(FLEET_READ_TIMEOUT_VAR, shown)
 }
 
 /// The refusal of a value `var` can't take, naming it.
-fn bad_secs(var: &str, default: Duration, shown: &str) -> Failure {
+fn bad_secs(var: &str, shown: &str) -> Failure {
     Failure::usage(format!(
-        "{var} is {shown}; it takes a whole number of seconds above zero and at most {FLEET_READ_TIMEOUT_MAX_SECS} (the default is {})",
-        default.as_secs()
+        "{var} is {shown}; it takes a whole number of seconds above zero and at most {FLEET_READ_TIMEOUT_MAX_SECS}, or unset it for the default"
     ))
 }
 
-fn cap_from(value: Option<&str>) -> Result<Duration, Failure> {
-    let Some(v) = value else {
-        return Ok(FLEET_READ_TIMEOUT);
-    };
-    secs_from(FLEET_READ_TIMEOUT_VAR, FLEET_READ_TIMEOUT, v)
+fn cap_from(v: &str) -> Result<Duration, Failure> {
+    secs_from(FLEET_READ_TIMEOUT_VAR, v)
 }
 
 /// The one check on a value either variable is given.
-fn secs_from(var: &str, default: Duration, v: &str) -> Result<Duration, Failure> {
+fn secs_from(var: &str, v: &str) -> Result<Duration, Failure> {
     match v.trim().parse::<u64>() {
         Ok(secs) if (1..=FLEET_READ_TIMEOUT_MAX_SECS).contains(&secs) => {
             Ok(Duration::from_secs(secs))
         }
-        _ => Err(bad_secs(var, default, &format!("{v:?}"))),
+        _ => Err(bad_secs(var, &format!("{v:?}"))),
     }
 }
 
@@ -279,10 +321,10 @@ static CALL_LIMIT: OnceLock<Duration> = OnceLock::new();
 /// it can't take is refused, never replaced by the default.
 pub fn set_call_timeout() -> Result<(), Failure> {
     let limit = match std::env::var(CALL_TIMEOUT_VAR) {
-        Ok(v) => secs_from(CALL_TIMEOUT_VAR, CALL_TIMEOUT, &v)?,
+        Ok(v) => secs_from(CALL_TIMEOUT_VAR, &v)?,
         Err(std::env::VarError::NotPresent) => CALL_TIMEOUT,
         Err(std::env::VarError::NotUnicode(v)) => {
-            return Err(bad_secs(CALL_TIMEOUT_VAR, CALL_TIMEOUT, &format!("{v:?}")))
+            return Err(bad_secs(CALL_TIMEOUT_VAR, &format!("{v:?}")))
         }
     };
     CALL_LIMIT.get_or_init(|| limit);
@@ -301,7 +343,8 @@ pub fn scaled(default: Duration) -> Duration {
     in_proportion(default, call_timeout())
 }
 
-fn in_proportion(default: Duration, call: Duration) -> Duration {
+/// What [`scaled`] gives `default` when one call may take `call`.
+pub fn in_proportion(default: Duration, call: Duration) -> Duration {
     // At most an hour of seconds over ten, so neither step can overflow.
     default * call.as_secs() as u32 / CALL_TIMEOUT.as_secs() as u32
 }
@@ -332,7 +375,8 @@ static OFFERED: OnceLock<bool> = OnceLock::new();
 /// reads: asked once per process, from `koto decisions show --help`, and
 /// only of a koto newer than [`DEADLINE_UNOFFERED_THROUGH`]. The ask is
 /// held to the same bound as any other call (`bound_now`), so under [`by`]
-/// it spends the shared budget rather than adding to it. A koto whose
+/// it spends the shared budget rather than adding to it, unless a combined
+/// read run [`outside`] that budget is the first to ask. A koto whose
 /// version was not read, or whose help can't be read in time, is taken not
 /// to.
 fn deadline_offered() -> bool {
@@ -396,6 +440,18 @@ impl Drop for Restore {
 pub fn by<T>(deadline: Instant, f: impl FnOnce() -> T) -> T {
     let _restore = Restore(DEADLINE.with(|d| d.replace(Some(deadline))));
     f()
+}
+
+/// Run `f`, a read with a cap of its own ([`fleet_read`]), without charging
+/// its time to the deadline [`by`] set: that deadline moves out by as long as
+/// `f` took, so the calls after it have the time they had before it. The
+/// deadline still holds them. With no deadline set this only runs `f`.
+pub fn outside<T>(f: impl FnOnce() -> T) -> T {
+    let started = Instant::now();
+    let r = f();
+    let took = started.elapsed();
+    DEADLINE.with(|d| d.set(d.get().map(|at| at + took)));
+    r
 }
 
 /// How many koto reads [`pooled`] runs at once. koto's reads take a shared
@@ -663,13 +719,29 @@ pub fn give_longer() -> String {
 }
 
 fn longer_than(now: u64) -> String {
-    if now >= FLEET_READ_TIMEOUT_MAX_SECS {
+    let Some(next) = longer_value(now) else {
         return format!("{CALL_TIMEOUT_VAR} is already {now}, the most it takes");
-    }
+    };
     format!(
-        "To give koto longer, set {CALL_TIMEOUT_VAR}={} (it is {now} seconds now, and the limits several reads share grow with it)",
-        (now * 3).min(FLEET_READ_TIMEOUT_MAX_SECS)
+        "To give koto longer, set {CALL_TIMEOUT_VAR}={next} (it is {now} seconds now, and the limits several reads share grow with it)"
     )
+}
+
+/// The seconds a message says to set when `now` was too short, `None` when
+/// `now` is the most the variable takes.
+fn longer_value(now: u64) -> Option<u64> {
+    (now < FLEET_READ_TIMEOUT_MAX_SECS).then(|| (now * 3).min(FLEET_READ_TIMEOUT_MAX_SECS))
+}
+
+/// The limit [`give_longer`] says to set, for a message that also says how
+/// long the command then takes.
+pub fn longer_call_timeout() -> Option<Duration> {
+    longer_value(call_timeout().as_secs()).map(Duration::from_secs)
+}
+
+/// Whether the limit in force is the default, so a message needn't name it.
+pub fn call_timeout_is_default() -> bool {
+    call_timeout() == CALL_TIMEOUT
 }
 
 /// What to do after `args`, a call of `kind`, was stopped. `wrote` says an earlier call of this
@@ -1541,14 +1613,13 @@ mod tests {
     #[test]
     fn the_combined_read_cap_defaults_to_25_seconds() {
         assert_eq!(FLEET_READ_TIMEOUT, Duration::from_secs(25));
-        assert_eq!(cap_from(None).unwrap(), FLEET_READ_TIMEOUT);
     }
 
     #[test]
     fn the_combined_read_cap_takes_whole_seconds_above_zero() {
-        assert_eq!(cap_from(Some("90")).unwrap(), Duration::from_secs(90));
-        assert_eq!(cap_from(Some(" 3 ")).unwrap(), Duration::from_secs(3));
-        assert_eq!(cap_from(Some("3600")).unwrap(), Duration::from_secs(3600));
+        assert_eq!(cap_from("90").unwrap(), Duration::from_secs(90));
+        assert_eq!(cap_from(" 3 ").unwrap(), Duration::from_secs(3));
+        assert_eq!(cap_from("3600").unwrap(), Duration::from_secs(3600));
         for bad in [
             "0",
             "-5",
@@ -1560,7 +1631,7 @@ mod tests {
             "18446744073709551615",
             "99999999999999999999999",
         ] {
-            let f = cap_from(Some(bad)).unwrap_err();
+            let f = cap_from(bad).unwrap_err();
             assert_eq!(f.code, "usage", "{bad}");
             assert!(f.message.contains(FLEET_READ_TIMEOUT_VAR), "{}", f.message);
             assert!(f.message.contains("above zero"), "{}", f.message);

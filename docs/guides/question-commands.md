@@ -32,8 +32,9 @@ standard error. `ruling` alone prints a plain line when it succeeds.
 A failure prints `{"v":1,"error":{"exit","code","field","check","message",...}}`,
 with `field` and `check` present only when known.
 
-Every koto call but the combined read `pending` and `render --person owner`
-make is bounded at 10 seconds; that one has 25 by default, and
+Every koto call but the combined read is bounded at 10 seconds. That one has
+25 by default in `pending` and `render --person owner`, and 80 in `answer`,
+which makes it only on a machine with no enrolled owner key;
 `SHIRABE_KOTO_READ_TIMEOUT` changes it (see [When a read is slow](#when-a-read-is-slow)).
 `SHIRABE_KOTO_CALL_TIMEOUT` changes the 10 seconds
 ([Giving koto longer](#giving-koto-longer)), and the times this guide gives
@@ -67,7 +68,9 @@ can't see why from outside: koto may be sweeping a store whose aimed index
 isn't built, or doing other work before the read. The commands a person
 waits on keep a slow read from losing a question or an answer.
 
-**The bounds.** Each koto call is held to 10 seconds. The reads before
+**The bounds.** Every time in this section is at the default limit for one
+call; [Giving koto longer](#giving-koto-longer) says how they grow when you
+raise it. Each koto call is held to 10 seconds. The reads before
 `answer`'s and `settle`'s write share one budget of 20 seconds, session
 resolution included, and so do `render --person owner`'s reads past koto's
 combined read, the same 20 seconds `pending` gives its own. A read is held
@@ -75,15 +78,28 @@ to whichever ends first, the 10 seconds or what is left of the budget, and
 one the budget has run out for isn't started. The write is never held to the
 budget: it gets its own 10 seconds. The combined read
 (`koto decisions open --person owner --at <position> --format v1`) is the
-one call held to 25 seconds instead: koto bounds that read itself at 20
+one call held to its own cap instead, 25 seconds in a listing: koto bounds that read itself at 20
 seconds and names what it didn't reach, so shirabe waits past koto's bound
 rather than cutting it short. The combined read runs outside the shared
 budget, and the budget is extended by however long it took, so a slow
 combined read never leaves the reads after it with no time. So, however large
-the store, a person waits at most about 30 seconds for `answer` or `settle`
-(the 20-second budget and the 10-second write), and for
-`render --person owner` the combined read's cap plus the 20-second budget,
-about 45 at the default cap.
+the store, a person waits at most about 30 seconds for `settle`, or for
+`answer` on a machine with an enrolled owner key (the 20-second budget and
+the 10-second write). Without a key, `answer` adds the combined read's cap,
+about 110 seconds at its default of 80. `render --person owner` takes the
+combined read's cap plus the 20-second budget, about 45 at its default cap.
+
+**Why `answer` makes the combined read.** An answer to a question raised on
+another machine is verified there only by this machine's owner key. With no
+key enrolled, the combined read is what says which machine raised the
+question, so `answer` waits for it and records nothing until it has said so.
+It gets 80 seconds because the owner's pick is waiting on it: four times the
+20 koto allows its own walk of the tree, and still inside two minutes with
+the reads and the write around it. Reading the record back afterwards can take
+the whole command to 130 seconds, so allow the call 150: one cut off before it
+ends prints no retry. `--read-timeout <seconds>`, 1 to 540, sets
+it for one run, ahead of the variable. When koto takes a deadline of its own
+(below), `answer` asks it for the same time.
 
 **Widening the combined read's cap.** On a large store the combined read
 can take well past 25 seconds, and every `pending` and `render --person
@@ -92,11 +108,12 @@ message names the whole command: running it by hand shows how long koto
 takes and anything it prints. Set
 `SHIRABE_KOTO_READ_TIMEOUT` to a whole number of seconds from 1 to 3600 to
 give it longer, for example `SHIRABE_KOTO_READ_TIMEOUT=90`. It changes only the
-combined read's cap; `SHIRABE_KOTO_CALL_TIMEOUT` changes the others. Anything else
-(zero, a negative number, a fraction, more than 3600, text, an empty value or
-one that isn't valid UTF-8) is refused with
-exit 2 and code `usage` before any koto read, rather than replaced by the
-default.
+combined read's cap, `answer`'s included; `SHIRABE_KOTO_CALL_TIMEOUT` changes
+the others ([below](#giving-koto-longer)). Anything else (zero, a negative
+number, a fraction, more than 3600, text, an empty value or one that isn't
+valid UTF-8) is refused with exit 2 and code `usage` before any koto read,
+rather than replaced by the default. `answer` reads the variable only once it
+needs the combined read, so it refuses there, with exit 1 and field `key`.
 
 ### Giving koto longer
 
@@ -128,9 +145,13 @@ place:
 | koto's part of the `about` notes | 8 | 24 |
 | `ruling`'s read of the run's log | 20 | 60 |
 
-A command makes several calls, so it can take longer than the number you set:
-`answer` and `settle` take up to three times as long before they have written,
-and `answer` then reads the answer back.
+A command makes several calls, so it can take longer than the number you set.
+`settle`, and `answer` with an owner key enrolled, take up to three times as
+long before they have written. `answer` without a key adds the combined read's
+cap, and then reads the answer back. Allow `answer` five seconds more for each
+second you set past 10: 250 at 30, where the default needs 150. The seconds its
+not-recorded message gives are summed from the limits in force, and when it
+says to set a longer one it gives the seconds for that too.
 
 It has a variable of its own because `SHIRABE_KOTO_READ_TIMEOUT` is set for one
 slow read. On a machine with 90 there, sharing it would let each of
@@ -198,20 +219,31 @@ exit, so any other code stays a refusal. Without the flag shirabe stops the
 process itself, as before.
 
 **Not recorded.** When a read before the write stops on time, `answer` and
-`settle` write nothing and exit 10 with `code: not_recorded`. The error
+`settle` write nothing and exit 10 with `code: not_recorded`. (`answer`'s
+`koto owner trust --list` is the exception: it is refused with exit 1, as is
+a combined read that came back without the question; see its refusals under
+[`shirabe question answer`](#shirabe-question-answer).) The error
 carries `recorded: false`, `owed: true`, `identity`, `cause` (the read's code
 and message), and `retry`, the command that records the answer, as an
-argument list and as one shell line in `retry_command`. Run it once koto
-answers; the person isn't asked again. What the retry needs is in it:
+argument list and as one shell line in `retry_command`. Run a `settle`'s once
+koto answers. Run an `answer`'s at once: it works only in the turn the person
+answered in, and after that the question has to be asked again, as the message
+says. What the retry needs is in it:
 
 - for `answer`, the identity, `--in` when given, and `--call` and
   `--position` once the call was found (also as `call`, `position` and
   `prompt`). koto checks the prompt pointer against the harness session the
   answering command runs in, so `retry_from` is `harness_session` and
-  `harness_session` names it: run the retry in that harness session. A person
-  is asked twice only when that harness session is gone before the retry
-  runs. koto's other checks (`call-position-reused`, the reply in the record)
-  are the same for the retry as for the first call;
+  `harness_session` names it: run the retry in that harness session. koto's
+  other checks (`call-position-reused`, the reply in the record) are the same
+  for the retry as for the first call.
+
+  When the combined read was what stopped, the retry also carries
+  `--read-timeout` with four times the seconds that read had (540 at most),
+  since a plain repeat would stop at the same place. The message says how many
+  seconds to allow the command: 370 after a default run, and, with
+  `SHIRABE_KOTO_CALL_TIMEOUT` at its default, never more than 590, so a `SHIRABE_KOTO_READ_TIMEOUT` above 540 is brought back to 540 on the
+  retry;
 - for `settle`, the identity, the session given or resolved before the stop
   as `--in`, and `--chosen`, `--reason`, `--basis`, `--owner-note` and
   `--what` as given, also as fields. With `--in` in it, any process can run it
@@ -229,7 +261,7 @@ is `true`.
 A write that itself runs past its bound still exits 6: whether it landed isn't
 known, so it's never called owed. Read the question's history before trying
 again. A caller treats exit 10 as owed, never as done, and tells the person
-their answer is kept and waits on koto.
+their answer isn't recorded yet.
 
 **The limits until koto#841.** `settle` reads each `--basis` that names an
 owner answer, and each attempt and pass-up of the question, with
@@ -850,7 +882,7 @@ hash to its `packet` exits 5 and prints nothing from the content.
 ## `shirabe question answer`
 
 ```text
-shirabe question answer <identity> [--in <session>] [--call <call-id> --position <n>]
+shirabe question answer <identity> [--in <session>] [--call <call-id> --position <n>] [--read-timeout <seconds>]
 ```
 
 It takes no answer text: the answer is what the owner chose in the prompt.
@@ -865,8 +897,9 @@ them. It reads structured fields only and prints nothing from the record.
 
 It runs `koto decisions answer <raiser> <id> --in <session> --by person:owner
 --prompt <harness session>/<call>/<position>` and reads the entry back. The
-answer is recorded in the session the owner answered in, so `--in` names
-that session. koto refuses an answer recorded in the session that raised the
+answer is recorded in the session the owner answered in. Leave `--in` off and
+the command finds it; when given, `--in` names that session, the one the
+prompt was opened from. koto refuses an answer recorded in the session that raised the
 question, so `--in` naming the raiser is redirected: the command records the
 answer in this harness session's anchor instead and prints
 `redirected_from` with the raiser's name. That is how a person in a worker
@@ -928,8 +961,20 @@ Refusals:
   error names the `entry`; don't answer again, since the same call and
   position would fail koto's `call-position-reused` check. Read the entry with
   `koto decisions show`;
-- exit 10 when a read before the write stops on time: nothing is recorded,
-  the answer is owed, and `retry` records it from the same harness session
+- exit 1 with `field: key` on a machine with no enrolled owner key, when the
+  question was raised on another machine, or when which machine raised it
+  can't be told: `koto owner trust --list` failed or ran out of time, or the
+  combined read failed, names no machine for the question, or left parts of
+  the tree unread and doesn't list the question. koto ends its own walk of the tree
+  after about 20 seconds whatever `--read-timeout` says
+  (tsukumogami/koto#1038), so on a large tree the last is the likely one.
+  Nothing is recorded. When the machine can't be told, the message says the
+  question has to be asked again and there is no `retry`; enrolling an owner
+  key on this machine (`koto owner trust`) makes the combined read
+  unnecessary;
+- exit 10 when any other read before the write stops on time, the combined
+  read at its cap included: nothing is recorded, and `retry` records it from
+  the same harness session, in the same turn only
   ([When a read is slow](#when-a-read-is-slow)).
 
 ### `--relayed`: closing a question with a kept answer
