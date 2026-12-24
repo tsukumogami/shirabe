@@ -34,6 +34,8 @@
 #   8. for every loop target, the loop-back removes no key that the target
 #      phase reads and doesn't write, and /plan's Resume Logic then enters
 #      that phase
+#   9. for every loop target, the target phase's file names the loopback key,
+#      where the finding that sent the plan back is
 #
 # Check 8 takes its facts from the skills' text, so it relies on how they are
 # written, and fails rather than passes when it can't find one of these:
@@ -58,6 +60,8 @@
 #     N" rows of plan's Resume Logic, in order. A row that names a key in any
 #     other form fails the check, except the pending loop-back row, which
 #     check 6 reads. With no key left, the "else -> Start at Phase N" row
+#
+# Check 9 sees that the key is named, not what the phase does with it.
 #
 # Its limits: it matches line patterns and doesn't understand the text. A
 # condition written after "Resume at Phase N", text on a ``` line itself and a
@@ -338,6 +342,14 @@ for target in $targets; do
         continue
     fi
     phase_file="$REPO_ROOT/skills/plan/$phase_file"
+
+    # --- 9. the target phase names the key that holds the finding ---
+    if grep -qF 'work/review_loopback.md' "$phase_file"; then
+        pass "$label: Phase $target's file names work/review_loopback.md"
+    else
+        fail "$label: ${phase_file##*/} doesn't mention \`work/review_loopback.md\`, which holds the finding"
+    fi
+
     lines=$(fenced_lines "$REVIEW_LOOPBACK" "^### loop_target: $target ")
     removed=$(plan_keys <<<"$lines")
     unread=$(grep -vE "^$KEY_RE( +\([^/.)]*\))?\$" <<<"$lines")
