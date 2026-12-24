@@ -594,10 +594,13 @@ fn on_question_chains(h: &History, session: &str) -> Result<BTreeMap<String, boo
 /// history records it.
 struct Reserved {
     ground: String,
-    /// The entry, `<session>:<id>`.
+    /// The entry as the history lists it, `<session>:<id>`.
     by: String,
+    /// The entry under the name its session has now, `<name>:<id>`, when it
+    /// was read there: `by` then shows another run's decision, or none.
+    readable_as: Option<String>,
     /// Whether the entry's session is the settling one or below it on the
-    /// question's chains.
+    /// question's chains. Never for one read under another name.
     below: bool,
     /// The koto failure that kept the check of whether its session stands
     /// above the settling one from finishing.
@@ -655,8 +658,9 @@ enum Moved {
     /// Not looked up, or its session still has the name it was read by: the
     /// read by name stands.
     Same,
-    /// The entry's decision, read under the name its session has now.
-    Shown(Value),
+    /// The name the entry's session has now, and the entry's decision as read
+    /// under it.
+    Shown(String, Value),
     /// A read of the lookup ran out of time, so the settle can be retried.
     Stopped(Refused),
     /// Not found, and why.
@@ -731,7 +735,7 @@ fn read_moved(due: &[Entry], shown: &[Result<Value, Refused>]) -> Vec<Moved> {
             }
         };
         match koto::run(&["decisions", "show", "--", name, id]) {
-            Ok(v) if shows_decision(&v, es, sid, id) => Moved::Shown(v),
+            Ok(v) if shows_decision(&v, es, sid, id) => Moved::Shown(name.to_string(), v),
             Ok(v) => Moved::Lost(format!(
                 "koto lists its run as {name} now, and doesn't show the decision there either: {}",
                 match v.get("decision") {
@@ -746,6 +750,11 @@ fn read_moved(due: &[Entry], shown: &[Result<Value, Refused>]) -> Vec<Moved> {
         }
     })
 }
+
+/// What a refusal over an entry koto can't show says to do. It doesn't offer
+/// another settle: koto stops listing the entries of a run that was removed,
+/// so a second one could go past a ground.
+const UNREAD_NEXT: &str = "The question stays open: the session it waits on passes it up (shirabe question pass-up), and any other session leaves it there";
 
 /// A ground that reserves `h`'s question for the owner: the `ground: <g>`
 /// part of the reason of an attempt tied to the question or of a pass-up of
@@ -822,15 +831,21 @@ fn reserved_ground(h: &History, session: &str) -> Result<Option<Reserved>, Failu
     let mut unread: Option<String> = None;
     for (((es, sid, id), shown), moved) in due.into_iter().zip(shown).zip(moved) {
         let (shown, moved, lost) = match moved {
-            Moved::Same => (shown, false, String::new()),
-            Moved::Shown(v) => (Ok(v), true, String::new()),
-            Moved::Stopped(r) => (Err(r), false, String::new()),
-            Moved::Lost(why) => (shown, false, format!("; {why}")),
+            Moved::Same => (shown, None, String::new()),
+            Moved::Shown(name, v) => (Ok(v), Some(name), String::new()),
+            Moved::Stopped(r) => (Err(r), None, String::new()),
+            Moved::Lost(why) => (shown, None, format!("; {why}")),
         };
         let shown = shown.map_err(|r| {
+            // One that ran out of time comes with its own command to retry.
+            let next = if r.timed_out() {
+                String::new()
+            } else {
+                format!(". {UNREAD_NEXT}")
+            };
             let mut f = Failure::from(r);
             f.message = format!(
-                "{} (reading {es}:{id}, an entry of the question's history that may hold a ground reserved for the owner{lost})",
+                "{} (reading {es}:{id}, an entry of the question's history that may hold a ground reserved for the owner{lost}){next}",
                 f.message
             );
             f
@@ -839,7 +854,7 @@ fn reserved_ground(h: &History, session: &str) -> Result<Option<Reserved>, Failu
             let why = not_shown(&shown);
             return Err(Failure::refused(
                 "ground",
-                format!("koto doesn't show the decision {es}:{id}, an entry of the question's history ({why}{lost}): it may hold a ground that reserves the question for the owner, so {session} does not settle it"),
+                format!("koto doesn't show the decision {es}:{id}, an entry of the question's history ({why}{lost}): it may hold a ground that reserves the question for the owner, so {session} does not settle it. {UNREAD_NEXT}"),
             )
             .with("entry", json!(format!("{es}:{id}"))));
         }
@@ -851,8 +866,8 @@ fn reserved_ground(h: &History, session: &str) -> Result<Option<Reserved>, Failu
         // of the question's chains always holds `session` as below.
         // The chains are walked by name, so they place the run that has the
         // name now, not one that was moved.
-        let below = !moved && chains.get(es) == Some(&true);
-        if !below && !moved {
+        let below = moved.is_none() && chains.get(es) == Some(&true);
+        if !below && moved.is_none() {
             // A read that fails shows nothing, so the ground stands, and the
             // refusal says what failed.
             let above = above.get_or_insert_with(|| {
@@ -875,6 +890,7 @@ fn reserved_ground(h: &History, session: &str) -> Result<Option<Reserved>, Failu
         return Ok(Some(Reserved {
             ground: ground.to_string(),
             by: format!("{es}:{id}"),
+            readable_as: moved.map(|name| format!("{name}:{id}")),
             below,
             unread,
         }));
@@ -1061,6 +1077,7 @@ pub fn settle(i: &Settle) -> Result<Value, Failure> {
         if let Some(Reserved {
             ground,
             by,
+            readable_as,
             below,
             unread,
         }) = reserved_ground(&h, i.session)?
@@ -1077,6 +1094,12 @@ pub fn settle(i: &Settle) -> Result<Value, Failure> {
                     e.trim_end()
                 ),
             };
+            let now = readable_as.as_ref().map_or(String::new(), |at| {
+                format!(
+                    " (its run has another name now, so read the entry with koto decisions show {})",
+                    at.replacen(':', " ", 1)
+                )
+            });
             // Two kinds of caller are told to leave the question. When it
             // waits on a person, it is where the ground sends it, and a
             // pass-up could move it back down. When it waits on another
@@ -1129,10 +1152,14 @@ pub fn settle(i: &Settle) -> Result<Value, Failure> {
             };
             let f = Failure::refused(
                 "ground",
-                format!("{identity} carries the ground {ground}, recorded by {by} {place}: that ground reserves the question for the owner, so {} does not settle it. {next}. {close}", i.session),
+                format!("{identity} carries the ground {ground}, recorded by {by}{now} {place}: that ground reserves the question for the owner, so {} does not settle it. {next}. {close}", i.session),
             )
             .with("ground", json!(ground))
             .with("recorded_by", json!(by));
+            let f = match readable_as {
+                Some(at) => f.with("readable_as", json!(at)),
+                None => f,
+            };
             return Err(match moot.filter(|_| anchor.is_none()) {
                 Some(m) => f.with("moot_command", json!(m)),
                 None => f,

@@ -742,6 +742,15 @@ if [ -n "$OLD" ] && [ "$OLD" = "$NEW" ] && holds outward-facing "lead2:$OLD"; th
 else
     fail "lead2's settle past the old lead2's ground (ids $OLD, $NEW) exited $RC: $(cat "$T/settle.out" "$T/settle.err")"
 fi
+# The name the refusal gives for the entry shows it, where lead2 shows the new
+# run's decision.
+AT=$(jq -r '.error.readable_as // empty' "$T/settle.out")
+if [ -n "$AT" ] && koto decisions show "${AT%%:*}" "${AT#*:}" 2>/dev/null \
+    | jq -e '.decision.reason | contains("ground: outward-facing")' >/dev/null; then
+    pass "and the refusal gives a name koto shows that ground under"
+else
+    fail "the name lead2's refusal gives ($AT) doesn't show the ground: $(cat "$T/settle.out")"
+fi
 
 # The same reuse, with no reserved ground on the old run's entry: koto lists
 # the old run under another name with the same session id, and settle reads
@@ -795,7 +804,7 @@ else fail "lead4's settle, the new run holding no decision, exited $RC: $(cat "$
 # The run that took the name is gone too, so the name shows nothing at all.
 asked_of lead7
 reuse lead7
-koto session cleanup lead7 >/dev/null 2>&1
+koto session cleanup lead7 >"$T/cleanup.out" 2>&1 || fail "lead7's removal: $(cat "$T/cleanup.out")"
 "$SHIRABE" question settle "$REUSED" --in lead7-hand --basis "$MOVED:$OLD" --chosen SQLite --reason "one file" \
     >"$T/settle.out" 2>"$T/settle.err"
 RC=$?

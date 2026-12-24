@@ -1454,6 +1454,9 @@ fn reused(kind: &str, reason: &str) -> Standin {
 const NOT_HELD: &str =
     "decisions show lead 000000000004|decision_not_found|'lead' holds no decision 000000000004\n";
 
+/// How a refusal over an entry koto can't show ends.
+const UNREAD_NEXT: &str = "The question stays open: the session it waits on passes it up (shirabe question pass-up), and any other session leaves it there";
+
 fn listings(s: &Standin) -> usize {
     s.log()
         .iter()
@@ -1512,8 +1515,11 @@ fn a_reused_name_whose_run_recorded_a_reserved_ground_refuses_the_settle() {
             assert_eq!(e["ground"], json!("outward-facing"), "{e}");
             assert_eq!(e["recorded_by"], json!("lead:000000000004"), "{e}");
             let msg = e["message"].as_str().unwrap();
+            // The recorded name shows the new run's decision, so the refusal
+            // gives the one that shows this entry too.
+            assert_eq!(e["readable_as"], json!("lead_r1:000000000004"), "{e}");
             assert!(
-                msg.contains("recorded by lead:000000000004 in a session koto doesn't show above manager and still running in its own place: that ground reserves the question for the owner"),
+                msg.contains("recorded by lead:000000000004 (its run has another name now, so read the entry with koto decisions show lead_r1 000000000004) in a session koto doesn't show above manager and still running in its own place: that ground reserves the question for the owner"),
                 "{msg}"
             );
             assert!(s.writes().is_empty(), "{:?}", s.writes());
@@ -1689,6 +1695,7 @@ fn a_reused_name_whose_entry_cannot_be_read_refuses_the_settle_and_says_why() {
         let msg = e["message"].as_str().unwrap();
         assert!(msg.contains("lead:000000000004"), "{case}: {msg}");
         assert!(msg.contains(says), "{case}: {msg}");
+        assert!(msg.ends_with(UNREAD_NEXT), "{case}: {msg}");
         assert_eq!(s.writes().len(), before, "{case}: {:?}", s.writes());
     }
 }
@@ -1698,7 +1705,11 @@ fn an_entry_koto_will_not_show_keeps_its_refusal_when_the_lookup_finds_no_other_
     // The read by name is refused and the run still holds its name, or is
     // gone: koto's refusal stands, with its code and exit.
     for (rows, says) in [
-        (vec![("lead", "sid-lead")], ""),
+        // The lookup adds nothing to what koto said.
+        (
+            vec![("lead", "sid-lead")],
+            "'lead' holds no decision 000000000004 (reading lead:000000000004, an entry of the question's history that may hold a ground reserved for the owner). ",
+        ),
         (vec![], "lists no run with the session id sid-lead"),
     ] {
         let s = reused("attempt", "r");
@@ -1713,6 +1724,7 @@ fn an_entry_koto_will_not_show_keeps_its_refusal_when_the_lookup_finds_no_other_
             msg.contains("lead:000000000004") && msg.contains(says),
             "{msg}"
         );
+        assert!(msg.ends_with(UNREAD_NEXT), "{msg}");
         assert!(s.writes().is_empty(), "{:?}", s.writes());
     }
 }
