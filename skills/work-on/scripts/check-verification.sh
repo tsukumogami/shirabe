@@ -484,9 +484,9 @@ if [ "$(jq -r .status "$RESULT")" = supervisor-error ]; then
         | $c | clean] | join(", ")' "$RESULT") || undecided "could not read the result $RESULT"
     # Stopped while the local runner ran, the result has no record of a unit
     # the runner had already failed; its log does.
-    CV_ATTEMPT="$(dirname "$RESULT")/attempts/$(jq -r '.attempt // empty' "$(dirname "$RESULT")/run.json" 2>/dev/null)"
-    if [ -f "$CV_ATTEMPT/local-ci.log" ] \
-        && [ "$(jq -r '.state? // empty' "$CV_ATTEMPT/units.json" 2>/dev/null)" = running ]; then
+    CV_ATTEMPT="$(dirname "$RESULT")/attempts/$(jq -r '.attempt // empty' "$(dirname "$RESULT")/run.json")"
+    if [ -f "$CV_ATTEMPT/local-ci.log" ] && [ -f "$CV_ATTEMPT/units.json" ] \
+        && [ "$(jq -r '.state? // empty' "$CV_ATTEMPT/units.json")" = running ]; then
         while IFS= read -r CV_ID; do
             [ "$(unit_stood "$CV_ID" "$CV_ATTEMPT/local-ci.log")" = failed ] || continue
             CV_LOST="${CV_LOST:+$CV_LOST, }$(jq -rn --arg i "$CV_ID" "$VE_CLEAN_JQ"'$i | clean')"
