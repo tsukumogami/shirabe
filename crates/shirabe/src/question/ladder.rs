@@ -755,7 +755,7 @@ fn read_moved(due: &[Entry], shown: &[Result<Value, Refused>]) -> Vec<Moved> {
 /// another settle, even when what failed may pass: koto stops listing the
 /// entries of a run that was removed, so a second one could go past a ground.
 /// Only a read that ran out of time leaves it out, since it has its own retry.
-const UNREAD_NEXT: &str = "The question stays open. The session it waits on, or one that continues it, passes it up (shirabe question pass-up), not on outside-scope, which reserves nothing. When it waits on an anchor, the run that took the anchor over or that it drives does so, with --in <anchor>; when that anchor has stopped and no session took it over, the raiser withdraws it. Any other session leaves it there";
+const UNREAD_NEXT: &str = "The question stays open. The session it waits on, or one that continues it, passes it up (shirabe question pass-up), not on outside-scope, which reserves nothing. When it waits on an anchor, the run that took the anchor over or that it drives does so, with --in <anchor>; when that anchor has stopped, its session has not resumed and no session took it over, the raiser withdraws it. Any other session leaves it there";
 
 /// A ground that reserves `h`'s question for the owner: the `ground: <g>`
 /// part of the reason of an attempt tied to the question or of a pass-up of
@@ -1128,10 +1128,9 @@ pub fn settle(i: &Settle) -> Result<Value, Failure> {
             // A stopped anchor that nothing took over leaves no session to act
             // in its name. koto still takes the raiser's withdrawal then. A
             // question raised again needs --to: it defaults to the raiser's
-            // dispatcher, which is that same anchor unless the question was
-            // passed up to it. When the anchor raised the question itself,
-            // the session that would withdraw it is the one that stopped, so
-            // nothing is added.
+            // dispatcher, which is often that same anchor. When the anchor
+            // raised the question itself, the session that would withdraw it
+            // is the one that stopped, so nothing is added.
             let stopped = match anchor_in(&addressee) {
                 Some(a) if !waits_on_it && a != raiser => format!(". If {a} has stopped, its session has not resumed and no session took it over (docs/guides/question-commands.md, under settle, says how to check each), nobody there will answer it: its raiser {raiser} withdraws it (shirabe question withdraw {identity} --in {raiser} --reason <why>), or a session that continues {raiser} does with its own name, and, if it still needs an answer, raises it again on an undecided attempt with --to naming the session that dispatched {a} (koto session origin {a}), or person:owner when none did"),
                 _ => String::new(),

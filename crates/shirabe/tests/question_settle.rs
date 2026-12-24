@@ -1483,7 +1483,7 @@ const NOT_HELD: &str =
     "decisions show lead 000000000004|decision_not_found|'lead' holds no decision 000000000004\n";
 
 /// How a refusal over an entry koto can't show ends.
-const UNREAD_NEXT: &str = "The question stays open. The session it waits on, or one that continues it, passes it up (shirabe question pass-up), not on outside-scope, which reserves nothing. When it waits on an anchor, the run that took the anchor over or that it drives does so, with --in <anchor>; when that anchor has stopped and no session took it over, the raiser withdraws it. Any other session leaves it there";
+const UNREAD_NEXT: &str = "The question stays open. The session it waits on, or one that continues it, passes it up (shirabe question pass-up), not on outside-scope, which reserves nothing. When it waits on an anchor, the run that took the anchor over or that it drives does so, with --in <anchor>; when that anchor has stopped, its session has not resumed and no session took it over, the raiser withdraws it. Any other session leaves it there";
 
 fn listings(s: &Standin) -> usize {
     s.log()

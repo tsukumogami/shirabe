@@ -1079,13 +1079,13 @@ so the session has to. For the same reason the refusal carries no
 `moot_command` unless the caller is the anchor itself: the close is only in the
 message, with who may run it.
 
-When the anchor has stopped and no session took it over, nobody is left to act
-in its name, and the raiser acts instead. The raiser, or a session that
-continues it, withdraws the question. If it still needs an answer, the raiser
-raises it again, on an undecided attempt of its own, with `--to`. Without
-`--to` it goes to the raiser's dispatcher, which is the stopped anchor again
-unless the question was passed up to it. The refusal says this to every caller
-but the anchor itself, and to none when the anchor raised the question.
+When the anchor has stopped, its session has not resumed and no session took
+it over, nobody is left to act in its name, and the raiser acts instead. The
+raiser, or a session that continues it, withdraws the question. If it still
+needs an answer, the raiser raises it again, on an undecided attempt of its
+own, with `--to`. Without `--to` it goes to the raiser's dispatcher, which is
+often the stopped anchor again. The refusal says this to every caller but the
+anchor itself, and to none when the anchor raised the question.
 
 koto shows what the raiser needs:
 
@@ -1163,16 +1163,16 @@ read once, and only when an entry wasn't shown under its own name.
 
 An entry that can't be read stops the settle and is named, since it may hold a
 ground, and so does one koto answers for as `unreadable`, or with no decision.
-So does an entry of an old run that koto doesn't list (it may have been removed,
-or be on another machine), one whose run it lists twice, and one it doesn't show
-under the new name either; the refusal says which. The question stays open: the
-session it waits on, or one that continues it, passes it up, and any other
-session leaves it there. Don't pass it up on `outside-scope`, which reserves
-nothing. For a question that waits on an anchor, the run that took the anchor
-over, or that it drives, passes it up with `--in <anchor>`, and when the anchor
-has stopped and no session took it over, the raiser withdraws it. Running out
-of the read budget stops the settle too: nothing is settled on the entries read
-by then.
+So does an entry of an old run that koto doesn't list (it may have been
+removed, or be on another machine), one whose run it lists twice, and one it
+doesn't show under the new name either; the refusal says which. The question
+stays open: the session it waits on, or one that continues it, passes it up,
+and any other session leaves it there. Don't pass it up on `outside-scope`,
+which reserves nothing. For a question that waits on an anchor, the run that
+took the anchor over, or that it drives, passes it up with `--in <anchor>`,
+and when the anchor has stopped, its session has not resumed and no session
+took it over, the raiser withdraws it. Running out of the read budget stops
+the settle too: nothing is settled on the entries read by then.
 
 The limits: only a ground koto lists for the question can be found.
 
