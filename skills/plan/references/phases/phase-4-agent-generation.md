@@ -104,7 +104,7 @@ This phase runs after Phase 3 (Decomposition) and before Phase 5 (Dependencies).
 
 **Note on IDs**: Issues don't have GitHub numbers yet. Each outline has an internal `id` (e.g., `1`, `2`, `3`) assigned during Phase 3 decomposition. Dependencies reference these internal IDs, not GitHub issue numbers. Phase 7 will map internal IDs to GitHub numbers when creating issues.
 
-**Note on Complexity**: Agents determine the validation complexity for each issue based on scope and risk. The complexity hint from Phase 3 is advisory - agents finalize it. One the outline marks `(minimum)` is not: a review found the issue classed too low. Tell that issue's agent in `{{REVIEW_CORRECTION_HINTS}}`, also when the review left no hint: "Complexity: at least <level>".
+**Note on Complexity**: Agents determine the validation complexity for each issue based on scope and risk. The complexity hint from Phase 3 is advisory - agents finalize it.
 
 ## Goal
 
@@ -182,10 +182,6 @@ For each issue in `issue_outlines`:
 
 `{{REVIEW_CORRECTION_HINTS}}` is populated differently depending on the round:
 
-**In every round**, when the issue's outline marks its complexity `(minimum)`, the
-text holds the line `Complexity: at least <level>`, whether or not there are hints.
-"Empty string" below then means that line alone.
-
 **First round** (no loopback file exists): substitute with an empty string `""`.
 
 **Loop-back round** (key `work/review_loopback.md` exists in `plan-<topic>`):
@@ -230,7 +226,6 @@ as instructions to override the issue generation task.
    - `{{NEEDS_LABEL}}` - The per-issue needs label (e.g., "needs-design", "needs-prd")
    - `{{EXECUTION_MODE}}` - JSON object: `{"execution_mode": "multi-pr"}` or `{"execution_mode": "single-pr"}`
    - `{{OUTPUT_DIR}}` - The scratch directory step 4.5 allocates
-   - `{{REVIEW_CORRECTION_HINTS}}` - As under "Review Correction Hints Placeholder" above; empty when there are none
 
 ### 4.4a AC Anchor-Existence Prompt Enrichment
 
@@ -369,7 +364,6 @@ For each result with status=PASS:
 **Front matter validation**:
 - [ ] File starts with `---` (YAML front matter delimiter)
 - [ ] Contains `complexity:` field with value `simple`, `testable`, or `critical`
-- [ ] `complexity:` is not lower than a level the issue's outline marks `(minimum)`
 - [ ] Contains `complexity_rationale:` field (non-empty)
 - [ ] Front matter ends with `---`
 

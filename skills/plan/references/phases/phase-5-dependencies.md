@@ -82,7 +82,7 @@ this step.
    - **The finding is right**: add, drop or change the edge it is about.
    - **The graph is right as it is**: keep it, and be able to say why the
      finding doesn't hold.
-   - **It isn't about an edge** (the only integration check is classed `simple`,
+   - **It isn't about an edge** (the only integration check is classed too low,
      say): Phase 3 reads such a finding when it cuts the issues again. Say what
      the issues do about it now, or that they still don't.
 3. Keep the outcome of each one for step 5.5b, which writes it down. No finding

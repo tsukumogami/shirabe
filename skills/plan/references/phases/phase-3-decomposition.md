@@ -44,15 +44,13 @@ Read:
 - The original source document
 - Key `work/review_loopback.md`, when it exists - The findings of the review that
   sent the plan back. For every input type and plan version, read the `description`
-  of each Category A finding and of each Category D finding that is a structural
-  deferral, and cut the issues so that it no longer holds:
-  - A check tied to none of the issues it validates: give it its dependencies.
-  - An issue classed too low, such as the plan's only integration check or a
-    component that needs `critical`: raise its complexity and mark it as the
-    minimum, `**Complexity**: testable (minimum)`, which Phase 4 may not lower. A step has no complexity: put the check into the step whose
-    behaviour it covers.
-  - Work the plan needs and no issue covers: add the issue, or widen one, and add
-    the work to the components in `work/analysis.md`, so that a later cut has it.
+  of each Category D finding that is a structural deferral, and cut the issues so
+  that it no longer holds:
+  - An integration check tied to none of the issues it validates: give it its
+    dependencies.
+  - The only integration check, classed too low: raise its complexity hint. A step
+    has none: put the check into the step whose behaviour it covers.
+  - Work the plan needs and no issue covers: add the issue, or widen one.
 
 Parse the `Input Type` field from the analysis artifact to determine which branch to follow.
 

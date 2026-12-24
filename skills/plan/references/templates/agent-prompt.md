@@ -95,13 +95,6 @@ Phase 7 will substitute these placeholders with actual GitHub issue numbers (e.g
 - Include Security Checklist for critical complexity
 - Include detailed downstream deliverables
 
-## Corrections from the Last Review
-
-Empty unless the plan was sent back. A complexity given here as "at least" is a
-minimum: don't classify the issue lower.
-
-{{REVIEW_CORRECTION_HINTS}}
-
 ## Complexity Classification
 
 You must classify this issue into one of three complexity levels based on its scope and risk:
