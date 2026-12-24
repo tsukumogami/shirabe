@@ -1321,6 +1321,34 @@
         "The run ends at done_full_run and its result's pr is the pull request the publish opened",
         "The local branch is still session/<hex>"
       ]
+    },
+    {
+      "id": 77,
+      "name": "scope-hands-to-brief",
+      "grader": "script",
+      "handoff": "brief",
+      "run": "scripts/cases/scope-handoff.sh brief"
+    },
+    {
+      "id": 78,
+      "name": "scope-hands-to-prd",
+      "grader": "script",
+      "handoff": "prd",
+      "run": "scripts/cases/scope-handoff.sh prd"
+    },
+    {
+      "id": 79,
+      "name": "scope-hands-to-design",
+      "grader": "script",
+      "handoff": "design",
+      "run": "scripts/cases/scope-handoff.sh design"
+    },
+    {
+      "id": 80,
+      "name": "scope-hands-to-plan",
+      "grader": "script",
+      "handoff": "plan",
+      "run": "scripts/cases/scope-handoff.sh plan"
     }
   ],
   "substrate_scenarios": {

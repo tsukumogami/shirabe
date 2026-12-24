@@ -215,6 +215,7 @@ jobs:
     # scripts/check-macos-floor-legs.sh holds the one copy of this line.
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: macos-latest
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
 
@@ -269,6 +270,7 @@ jobs:
       SUITE_SLICE: ${{ matrix.slice }}/8
       SKILL_GATE_PART: suites
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
     steps:
       # The gate diffs HEAD against the base commit, which a shallow checkout
       # doesn't have.
@@ -378,6 +380,7 @@ jobs:
     env:
       SKILL_GATE_PART: checks
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
     steps:
       # The gate diffs HEAD against the base commit, which a shallow checkout
       # doesn't have.

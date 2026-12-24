@@ -85,6 +85,26 @@
 #     runs. A file with no `name:` is known to GitHub by its path, which is
 #     what is compared.
 #
+#   - macos-time-limit: every job that can run on macOS has a
+#     `timeout-minutes` of its own, a whole number below 360. One matrix
+#     entry may need a longer limit than the rest, so
+#     `${{ matrix.<key> == '<value>' && <n> || <m> }}` with two such numbers
+#     passes too, and no other expression does. Without a limit
+#     GitHub lets a hung job run for 360 minutes, and it holds one of the few
+#     macOS runners all that time. A job can run on macOS when its `runs-on`
+#     names a macOS runner, or takes its value from a matrix or a workflow
+#     input that does: an input's default, its options, or what a workflow
+#     here passes for it, also through an input of its own. A `runs-on` read
+#     from a job output, a variable or another value this file doesn't show
+#     counts too, and so does a runner that names no system, such as a group
+#     with no labels, since nothing here says it isn't macOS. A job that calls
+#     a workflow has no runner and takes no limit; the called workflow's jobs
+#     are held to the rule. Set a limit well above the slowest passing run, on
+#     Linux too when the matrix has it: the macOS runners vary a lot, and a
+#     limit that is too low stops a healthy job. GitHub ends a job at its limit
+#     as `cancelled`, not as failed, which some scripts here overlook
+#     (shirabe#3211).
+#
 # Rules on the whole tree, which read the suite lists (scripts/ci/*.list, in
 # the format scripts/lib/suite-run.sh defines and through its parser, so a
 # list `run-suites.sh --list` accepts is accepted here) and the record of
@@ -549,6 +569,109 @@ def check_unique_names(workflows):
             yield (name, "unique-names",
                    f"the workflow is named \"{title}\", and so is {others}; concurrency "
                    "groups are keyed on the name, so the two would cancel each other's runs")
+
+
+# GitHub's own limit for a job that sets none, in minutes.
+DEFAULT_LIMIT = 360
+# One matrix entry may need a longer limit, so this one form of expression is
+# allowed: whichever side applies, the limit is a number written here.
+MATRIX_LIMIT = re.compile(
+    r"\$\{\{\s*matrix\.[\w-]+\s*==\s*'[^']*'\s*&&\s*([0-9]+)\s*\|\|\s*([0-9]+)\s*\}\}")
+# Where an expression can take a value this check can't read in the file.
+UNREAD_VALUE = re.compile(r"\b(?:needs|vars|client_payload)\s*[.\[]|\binputs\s*\[")
+# A runner that is another system says so in one of its labels.
+OTHER_SYSTEM = re.compile(r"ubuntu|windows|linux", re.I)
+# An input an expression reads by name.
+INPUT_NAME = re.compile(r"\binputs\.([\w-]+)")
+
+
+def runner_text(job):
+    """What decides the job's runner, as text: its `runs-on`, and its matrix
+    when `runs-on` names it."""
+    runs_on = json.dumps(job.get("runs-on"))
+    strategy = job.get("strategy")
+    if re.search(r"\bmatrix\b", runs_on) and isinstance(strategy, dict):
+        return runs_on + json.dumps(strategy.get("matrix"))
+    return runs_on
+
+
+def input_text(workflows, name, wf, wanted, seen):
+    """Every value a workflow input is given here, as text: its default, its
+    options, and what the jobs that call the workflow pass for it. A caller
+    that passes on an input of its own is followed; `seen` holds the inputs
+    already read, so two workflows that call each other end."""
+    if (name, wanted) in seen:
+        return ""
+    seen.add((name, wanted))
+    found = []
+    on = wf.get("on")
+    for trigger in ("workflow_call", "workflow_dispatch"):
+        config = on.get(trigger) if isinstance(on, dict) else None
+        declared = ((config or {}).get("inputs") or {}).get(wanted) or {}
+        found += [declared.get("default"), declared.get("options")]
+    text = json.dumps(found)
+    for caller_name, _raw, caller in workflows:
+        for job in caller["jobs"].values():
+            if isinstance(job, dict) and job.get("uses") == LOCAL_CALL + name:
+                passed = json.dumps((job.get("with") or {}).get(wanted))
+                strategy = job.get("strategy")
+                if re.search(r"\bmatrix\b", passed) and isinstance(strategy, dict):
+                    passed += json.dumps(strategy.get("matrix"))
+                text += passed
+                for own in INPUT_NAME.findall(passed):
+                    text += input_text(workflows, caller_name, caller, own, seen)
+    return text
+
+
+def macos_reason(workflows, name, wf, job):
+    """Why the job can run on macOS, or None when it can't."""
+    text = runner_text(job)
+    if "macos" in text.lower():
+        return "can run on macOS"
+    for wanted in INPUT_NAME.findall(text):
+        given = input_text(workflows, name, wf, wanted, set())
+        if "macos" in given.lower():
+            return f"can run on macOS through the input {wanted}"
+        # What an input is given can itself be a value this file doesn't show.
+        text += given
+    runs_on = job.get("runs-on")
+    group_only = isinstance(runs_on, dict) and not runs_on.get("labels")
+    if group_only or UNREAD_VALUE.search(text) or not OTHER_SYSTEM.search(text):
+        return "may run on macOS (nothing here says its runner is another system)"
+    return None
+
+
+def limit_holds(limit):
+    """Every number the limit can be is known here and below GitHub's own."""
+    if type(limit) is int:
+        numbers = [limit]
+    else:
+        form = MATRIX_LIMIT.fullmatch(limit) if isinstance(limit, str) else None
+        numbers = [int(n) for n in form.groups()] if form else []
+    return bool(numbers) and all(0 < n < DEFAULT_LIMIT for n in numbers)
+
+
+def check_macos_time_limit(workflows):
+    for name, _raw, wf in workflows:
+        for job_name, job in wf["jobs"].items():
+            if not isinstance(job, dict) or "uses" in job:
+                continue
+            reason = macos_reason(workflows, name, wf, job)
+            if reason is None:
+                continue
+            limit = job.get("timeout-minutes")
+            if limit is None:
+                what = "has no `timeout-minutes`"
+            elif not limit_holds(limit):
+                what = (f"sets `timeout-minutes: {limit}`, which is not a whole number "
+                        f"from 1 to {DEFAULT_LIMIT - 1}, or one matrix value picking "
+                        "between two of them")
+            else:
+                continue
+            yield (name, "macos-time-limit",
+                   f"job {job_name} {reason} and {what}; a job that hangs would hold a macOS "
+                   f"runner for up to {DEFAULT_LIMIT} minutes. Set a limit well above its "
+                   "slowest passing run, on every runner its matrix names")
 
 
 def glob_covers(entry_glob, recorded):
@@ -1159,6 +1282,7 @@ CHECKS = [
     check_reusable_concurrency,
     check_reusable_calls,
     check_unique_names,
+    check_macos_time_limit,
 ]
 
 # Every rule on the whole tree: the same, with the tree (the suite lists, the

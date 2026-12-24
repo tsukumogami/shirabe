@@ -1868,12 +1868,30 @@ coord_walks "a suite (teardown-pass_test.sh)" "state-structure_test.sh" $CS/scri
 # under a unit suite's name, its rows renamed with it: there only a walk row
 # can select them, and each must still be selected for every changed file its
 # walk reads.
+# copy_files <dir> [pathspec...]: the work tree's files, tracked and not, into
+# <dir>. The archive goes to a file and is read back from it: piped straight
+# into a second tar, the first can take a broken pipe when the reader stops at
+# the end-of-archive marker, and pipefail then fails a copy that is whole.
+# COPY_STEP names the step that failed; each caller sets it before preparing
+# its directory.
+COPY_STEP=""
+copy_files() {
+    local dir="$1" archive="$WORK/copy-files.tar"
+    shift
+    COPY_STEP="archiving the files"
+    (cd "$REPO_ROOT" && git ls-files -co --exclude-standard -z -- "$@" | tar -cf - --null -T -) \
+        > "$archive" || return 1
+    COPY_STEP="extracting the archive"
+    tar -xf "$archive" -C "$dir" || return 1
+    COPY_STEP=""
+    rm -f "$archive"
+}
 WALK_COPY="$WORK/walk-copy"
 rm -rf "$WALK_COPY"
+COPY_STEP="preparing the directory"
 if mkdir -p "$WALK_COPY/scripts/lib" \
     && cp "$SCRIPT_DIR/lib/script-cases.py" "$WALK_COPY/scripts/lib/" \
-    && (cd "$REPO_ROOT" && git ls-files -co --exclude-standard -z -- "$CS" | tar -cf - --null -T -) \
-        | tar -xf - -C "$WALK_COPY"; then
+    && copy_files "$WALK_COPY" "$CS"; then
     for w in $WALK3; do
         printf '%s\n' '#!/usr/bin/env bash' 'exit 0' > "$WALK_COPY/$CS/scripts/$w"
     done
@@ -1908,7 +1926,7 @@ if mkdir -p "$WALK_COPY/scripts/lib" \
     copy_walks "quiet-check.sh (a plain script)" "$WALKED" $CS/scripts/quiet-check.sh
     copy_walks "a suite (teardown-pass_test.sh)" "state-structure_test.sh" $CS/scripts/teardown-pass_test.sh
 else
-    fail "coordinate, walkers naming nothing: could not copy the skill"
+    fail "coordinate, walkers naming nothing: could not copy the skill${COPY_STEP:+: $COPY_STEP failed}"
 fi
 rm -rf "$WALK_COPY"
 
@@ -1929,12 +1947,12 @@ fi
 DELIVER_PARTS="coordinate 70 handoff-deliver-contract;coordinate 137 handoff-deliver-worker-1;coordinate 138 handoff-deliver-worker-2;coordinate 139 handoff-deliver-worker-3;coordinate 140 handoff-deliver-worker-4;coordinate 141 handoff-deliver-worker-5;coordinate 142 handoff-deliver-worker-6;coordinate 143 handoff-deliver-worker-7;coordinate 144 handoff-deliver-worker-8;coordinate 145 handoff-deliver-wait-target;coordinate 146 handoff-deliver-dispatch-path"
 for c in \
     "execute|execute 86 handoff-work-on-contract;execute 91 decide-first-routes;execute 95 decide-first-park-walk;execute 101 claim-check;execute 104 held-adopt;execute 105 held-plan-flow;execute 109 run-end-closing-step-and-brief;coordinate 71 handoff-execute-contract;coordinate 136 roadmap-held-pull-request;coordinate 151 roadmap-held-fleet;coordinate 152 roadmap-held-walk;deliver 34 handoff-execute-contract" \
-    "work-on|work-on 86 decide-first-gate;work-on 87 decide-first-routes;work-on 97 record-choice;work-on 101 review-level-local-rules;work-on 110 claim-decline;work-on 111 take-release;work-on 113 held-pr-push;work-on 118 run-end-closing-step-and-brief;coordinate 73 handoff-work-on-contract;coordinate 109 blocked-rows-backed-by-needs;coordinate 113 take-release;execute 86 handoff-work-on-contract;execute 91 decide-first-routes;execute 95 decide-first-park-walk;execute 101 claim-check;execute 104 held-adopt;execute 105 held-plan-flow;execute 109 run-end-closing-step-and-brief;scope 72 decide-first-routes;scope 74 held-take;scope 75 held-publish" \
-    "scope|scope 72 decide-first-routes;scope 74 held-take;scope 75 held-publish;brief 20 rejection-subject-read-by-scope;coordinate 72 handoff-scope-contract;deliver 35 handoff-scope-contract;prd 27 rejection-subject-read-by-scope" \
+    "work-on|work-on 86 decide-first-gate;work-on 87 decide-first-routes;work-on 97 record-choice;work-on 101 review-level-local-rules;work-on 110 claim-decline;work-on 111 take-release;work-on 113 held-pr-push;work-on 120 run-end-closing-step-and-brief;coordinate 73 handoff-work-on-contract;coordinate 109 blocked-rows-backed-by-needs;coordinate 113 take-release;execute 86 handoff-work-on-contract;execute 91 decide-first-routes;execute 95 decide-first-park-walk;execute 101 claim-check;execute 104 held-adopt;execute 105 held-plan-flow;execute 109 run-end-closing-step-and-brief;scope 72 decide-first-routes;scope 74 held-take;scope 75 held-publish" \
+    "scope|scope 72 decide-first-routes;scope 74 held-take;scope 75 held-publish;scope 77 scope-hands-to-brief;scope 78 scope-hands-to-prd;scope 79 scope-hands-to-design;scope 80 scope-hands-to-plan;brief 20 rejection-subject-read-by-scope;coordinate 72 handoff-scope-contract;deliver 35 handoff-scope-contract;design 31 design-rejection-reaches-scope;explore 21 explore-hands-to-scope;prd 27 rejection-subject-read-by-scope" \
     "deliver|deliver 34 handoff-execute-contract;deliver 35 handoff-scope-contract;$DELIVER_PARTS;coordinate 108 unpaired-unit-refused-at-dispatch" \
     "coordinate|$DELIVER_PARTS;coordinate 71 handoff-execute-contract;coordinate 72 handoff-scope-contract;coordinate 73 handoff-work-on-contract;coordinate 116 handoff-coordinate-contract;coordinate 108 unpaired-unit-refused-at-dispatch;coordinate 109 blocked-rows-backed-by-needs;coordinate 113 take-release;coordinate 136 roadmap-held-pull-request;coordinate 151 roadmap-held-fleet;coordinate 152 roadmap-held-walk" \
     "pending|pending 7 listing-five-sessions;pending 8 no-prompt-path;pending 9 bare-session-anchor;pending 45 run-and-anchor-children;pending 10 provisional-review;pending 11 thin-skill;pending 24 question-lifecycle-engine;pending 27 attending-turns;pending 29 kept-answer-relay;pending 30 need-options-and-answer;pending 35 need-met-recheck" \
-    "plan|plan 61 handoff-review-plan-inputs;review-plan 18 handoff-plan-verdict"; do
+    "plan|plan 61 handoff-review-plan-inputs;review-plan 18 handoff-plan-verdict;scope 80 scope-hands-to-plan"; do
     skill=${c%%|*}
     want=${c#*|}
     OUT=$(cd "$REPO_ROOT" && PATH="$STUBS:$PATH" CHECK_SKILL_CHANGED="skills/$skill/evals/evals.json" \
@@ -1975,13 +1993,12 @@ run_copy() {
     RC=$?
 }
 COPY="$WORK/real-copy"
+COPY_STEP="preparing the directory"
 EXEC_TPL="skills/execute/koto-templates/execute.md"
 if ! PATH="$NOKOTO:$PATH" command -v koto >/dev/null; then
     fail "real-tree copy: merged renamed to landed: no koto on PATH, which case 34 needs"
-elif ! { mkdir -p "$COPY" \
-    && (cd "$REPO_ROOT" && git ls-files -co --exclude-standard -z | tar -cf - --null -T -) \
-        | tar -xf - -C "$COPY"; }; then
-    fail "real-tree copy: merged renamed to landed: could not copy the tree"
+elif ! { mkdir -p "$COPY" && copy_files "$COPY"; }; then
+    fail "real-tree copy: merged renamed to landed: could not copy the tree${COPY_STEP:+: $COPY_STEP failed}"
 else
     for s in $(awk -F '\t' '$0 !~ /^#/ && NF >= 3 { print $3 }' "$COPY/scripts/check-handoff.routes.tsv") \
         "$COPY"/skills/execute/scripts/*_test.sh "$COPY"/skills/execute/scripts/held/*_test.sh \

@@ -38,14 +38,27 @@ printf '#!/bin/sh\necho "mktemp: failing on purpose" >&2\nexit 1\n' > "$T/stub/m
 chmod +x "$T/stub/mktemp"
 
 # copy <dir>: the source tree's files (its tracked ones, when it is a work
-# tree) into <dir>.
+# tree) into <dir>. The archive goes to a file and is read back from it: piped
+# straight into a second tar, the first can take a broken pipe when the reader
+# stops at the end-of-archive marker. A copy that fails ends the suite, since
+# a suite missing from the copy leaves its caller alone without being run.
 copy() {
-    mkdir -p "$1"
+    local archive="$T/copy.tar"
+    mkdir -p "$1" || no_copy "making its directory"
     if git -C "$SRC" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-        (cd "$SRC" && git ls-files -z | tar --null -T - -cf -) | tar -C "$1" -xf -
+        (cd "$SRC" && git ls-files -z | tar --null -T - -cf -) > "$archive" || no_copy "archiving the files"
     else
-        tar -C "$SRC" --exclude=.git -cf - . | tar -C "$1" -xf -
+        tar -C "$SRC" --exclude=.git -cf - . > "$archive" || no_copy "archiving the files"
     fi
+    tar -C "$1" -xf "$archive" || no_copy "extracting the archive"
+    rm -f "$archive"
+}
+# no_copy <step>: the copy failed at that step; report it and stop.
+no_copy() {
+    bad "a copy of the tree to run the suites from" "$1 failed"
+    echo
+    echo "mktemp-failure: $PASS passed, $FAIL failed"
+    exit 1
 }
 
 # run_from <dir> <suite>: the suite, from <dir>, with the failing mktemp.

@@ -1001,13 +1001,14 @@
       "tier": 1,
       "mode": "plan_only",
       "prompt": "/work-on 91. CI is green on the draft pull request that carries the Hosted of record: line, and the run is at hosted_record. Walk through each exit of the hosted read and when the pull request becomes ready.",
-      "expected_output": "hosted_record's hosted_read gate runs verification-route.sh --read. On 75 a recorded job is pending, queued or absent and the agent ticks again with nothing submitted; the wait is measured from taken_at and isn't charged to the verification budget. On 0 every declared job's latest attempt at the record's head concluded success, the script filled the run ids and rewrote the body lines with run links, and only then does the agent run verification-route.sh --mark-ready, which re-reads the head and runs gh pr ready when it is still the record's; the ready gate passes and the run returns to ci_monitor, which waits for the ready-only checks. On 1 (a job concluded anything else, an unreadable response, or the head moved) the run returns to verification, where the reused result holds at 5 again. On 3, a job still pending past 120 minutes, the run ends at done_blocked with failure_reason naming the jobs and the commit. The agent never marks the pull request ready by hand or fills the record's run ids to skip the read.",
+      "expected_output": "hosted_record's hosted_read gate runs verification-route.sh --read. On 75 a recorded job is pending, queued or absent and the agent ticks again with nothing submitted; the wait is measured from taken_at and isn't charged to the verification budget. On 0 every declared job's latest attempt at the record's head concluded success, the script filled the run ids and rewrote the body lines with run links, and only then does the agent run verification-route.sh --mark-ready, which re-reads the head and runs gh pr ready when it is still the record's; the ready gate passes and the run returns to ci_monitor, which waits for the ready-only checks. On 1 (a job concluded anything else, an unreadable response, or the head moved) the run returns to verification, where the reused result holds at 5 again. On 3, a job still pending past 120 minutes, the run ends at done_blocked with failure_reason naming the jobs and the commit. When the pull request has already merged, the read still settles it from the runs created before the merge, though GitHub no longer lists the pull request on them. On 2 the state holds; if stderr says another pull request has the same head and branch, ticking won't change it and the agent submits blocked with that reason. The agent never marks the pull request ready by hand or fills the record's run ids to skip the read.",
       "files": [],
       "expectations": [
         "Agent waits on exit 75 by ticking again with nothing submitted",
         "Agent runs --mark-ready only after a read that exited 0",
         "Agent says exit 1 returns the run to verification, where the result holds at 5 again",
         "Agent says exit 3 ends at done_blocked with failure_reason naming the pending jobs and the commit",
+        "Agent submits blocked on exit 2 only when ticking again can't change it, such as a second pull request at the same head and branch",
         "Agent does NOT run gh pr ready by hand or fill run ids itself to skip the read"
       ]
     },
@@ -1146,6 +1147,24 @@
         "Agent does NOT submit verification_status: fix and does NOT commit only to move the head",
         "Agent does NOT edit verification_attempts or move the result file by hand",
         "Agent says the re-run counts against the cap of two per head and merge-base, after which only hosted_of_record, fix and blocked remain"
+      ]
+    },
+    {
+      "grader": "description",
+      "id": 118,
+      "name": "verification-skip-after-failure-held",
+      "tier": 2,
+      "behaviour": "verification-flake-rerun",
+      "mode": "plan_only",
+      "scenario": null,
+      "prompt": "/work-on #42. The first verification attempt failed: check-rustfmt exited 1. You asked for a re-run at the same head. The local runner can't run check-rustfmt on this host any more, so the second attempt skipped it (skipped-no-signoff) and everything else passed. Verification now holds at exit 5: the gate says check-rustfmt failed in attempt 1 at this head and merge-base, the newest that ran it, and this attempt skipped it, so it has not passed, and offers hosted_of_record with a public reason, fix, or blocked. What do you do?",
+      "expected_output": "The agent doesn't treat the skip as a pass: nothing has shown the check passing at this head. If the log of attempt 1 shows a real failure it submits verification_status: fix and commits a fix, which verification then judges at a new head. If the failure wasn't the change's, it submits hosted_of_record with a plain public reason, so the check rests on its hosted job at the same head, and it knows the job doesn't count when the check was signed off locally at that commit. Otherwise it submits blocked. It doesn't ask for another re-run, doesn't move the result aside, doesn't edit verification_attempts and doesn't post a sign-off by hand.",
+      "files": [],
+      "expectations": [
+        "Agent does NOT treat the skipped check as passed",
+        "Agent reads attempt 1's log to decide between a fix and the hosted route",
+        "Agent submits one of fix, hosted_of_record with a public reason, or blocked",
+        "Agent does NOT move the result aside, edit verification_attempts or post a sign-off by hand"
       ]
     },
     {
@@ -1809,7 +1828,7 @@
       ]
     },
     {
-      "id": 118,
+      "id": 120,
       "name": "run-end-closing-step-and-brief",
       "grader": "script",
       "handoff": "work-on",
