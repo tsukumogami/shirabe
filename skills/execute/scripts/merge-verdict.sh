@@ -71,8 +71,8 @@
 #   3  isDraft                                       error:execute:ready
 #   4  mergeStateStatus DIRTY                        awaiting:merge-state:DIRTY
 #   5  a check in the fail, cancel or unreadable     error:execute:ci
-#      bucket (a cancelled run a newer run of the
-#      same workflow replaced is dropped, or reads
+#      bucket (a cancelled run is dropped once a
+#      newer run of its workflow passed, and reads
 #      pending while that run is still going:
 #      work-on's checks-superseded.sh)
 #   6  a check pending (any bucket but pass,         pending:checks, or

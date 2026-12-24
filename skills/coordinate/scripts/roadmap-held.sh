@@ -90,8 +90,9 @@
 #              is failing on it. A refusal that is only a wait (a pending
 #              verdict: a check still running) exits 11
 #              (held=refresh-pending) instead, and the next close-out merges.
-#              A cancelled run a newer run of its workflow replaced is neither
-#              failing nor a refusal (work-on's checks-superseded.sh). A pull request already merged with the
+#              A cancelled run is neither failing nor a refusal once a newer
+#              run of its workflow passed or is still going (work-on's
+#              checks-superseded.sh). A pull request already merged with the
 #              roadmap Done on the default branch is a person's merge: it is
 #              marked merged and reads held=merged; merged with the roadmap
 #              not Done is 7. check's reads can decline it (3).
