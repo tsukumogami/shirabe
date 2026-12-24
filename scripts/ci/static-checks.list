@@ -106,7 +106,8 @@ decider-declarations | pr | skills/*/koto-templates/**,skills/*/scripts/**,scrip
 check-template-consistency | pr | skills/*/koto-templates/**,skills/*/koto-templates/*.mermaid.md,koto-templates/doc-criteria/**,scripts/validate-template-mermaid.sh,scripts/validate-template-mermaid_test.sh,scripts/ci-gate-expression_test.sh,scripts/lib/koto-gates.sh,.github/workflows/check-template-consistency.yml | - | bash scripts/validate-template-mermaid.sh && bash scripts/validate-template-mermaid_test.sh && bash scripts/ci-gate-expression_test.sh && bash scripts/lib/koto-gates_test.sh
 
 # -- the workflow guards ------------------------------------------------------
-check-ci-layout | pr | * | - | bash scripts/check-ci-layout_test.sh && bash scripts/check-ci-layout.sh && bash scripts/check-former-filters_test.sh && bash scripts/check-former-filters.sh
+# On a push too: two pull requests that each pass can break a rule together.
+check-ci-layout | pr,push | * | - | bash scripts/check-ci-layout_test.sh && bash scripts/check-ci-layout.sh && bash scripts/check-former-filters_test.sh && bash scripts/check-former-filters.sh
 # The skill gate's path table against the shared helpers the skills' suites
 # source: a row that misses one would let a change to it pass unrun.
 skill-paths-helpers | pr | skills/*/scripts/**,scripts/lib/**,scripts/ci/skill-paths.tsv,scripts/ci/skill-paths_test.sh | - | bash scripts/ci/skill-paths_test.sh
