@@ -98,8 +98,8 @@ and **fails closed** (never reads as "verified").
   - a file whose own suite none of the six runs (`retry-download.sh`, `skill-paths.tsv`,
     `check-bash-floor.sh`).
 
-  `check-macos-suites` catches a workflow or `scripts/bash-floor/` edit that stops a suite
-  from reaching macOS. The six need mikefarah yq v4 and python3.
+  `check-macos-suites` takes seconds, and it catches a workflow or `scripts/bash-floor/`
+  edit that stops a suite from reaching macOS. The six need mikefarah yq v4 and python3.
   `scripts/ci/map-entry_test.sh` holds the entry: what it selects, that every path in it
   still matches a tracked file, and that one of the six runs the suite of each script it
   names.
