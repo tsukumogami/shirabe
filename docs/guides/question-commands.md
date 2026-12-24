@@ -1123,9 +1123,10 @@ reads, once: its
 
 A finished session's name can pass to a new run, whose decisions count from the
 same first id: `koto init --replace-terminal` moves the old run to another name.
-The entry's name then shows the new run's decision, or none with that id. When
-that happens, `settle` finds the old run in `koto session list` by the session
-id the history holds, and reads the entry under the name koto gives it there.
+The entry's name then shows the new run's decision, or none with that id, or
+nothing once the new run is removed too. When that happens, `settle` finds the
+old run in `koto session list` by the session id the history holds, and reads
+the entry under the name koto gives it there.
 What it reads counts only when it has the entry's session id and decision id. A
 reserved ground on it refuses the settle as any other does, even when a session
 of that name stands above the settling one, since that is the new run. With no

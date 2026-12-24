@@ -650,23 +650,32 @@ fn not_shown(shown: &Value) -> &str {
     }
 }
 
+/// What `read_moved` found for one entry.
+enum Moved {
+    /// Not looked up, or its session still has the name it was read by: the
+    /// read by name stands.
+    Same,
+    /// The entry's decision, read under the name its session has now.
+    Shown(Value),
+    /// A read of the lookup ran out of time, so the settle can be retried.
+    Stopped(Refused),
+    /// Not found, and why.
+    Lost(String),
+}
+
 /// Look again for each entry whose read by name didn't show it, under the
 /// name koto gives its session now. `koto init --replace-terminal` moves a
 /// finished run to a new name with its id and its decisions unchanged, so
 /// `koto session list` finds it by the id the history holds.
 ///
-/// One result per entry, in order: `None` when the read by name showed it or
-/// ran out of time, or when the session still has the name it was read by;
-/// else the decision, or why it wasn't found. Any other failed read is looked
-/// into, since the run that took the name can be gone too, which koto reports
-/// with no code to tell it by. Only the ids say
+/// One result per entry, in order. A read by name that ran out of time isn't
+/// looked into: the budget is spent, and that failure already offers a retry.
+/// Any other failed read is, since the run that took the name can be gone too,
+/// which koto reports with no code to tell it by. Only the ids say
 /// whose decision a read shows: the name comes from the listing, and what is
 /// read under it is held to `shows_decision` as the first read was. The
 /// listing is read once, and not at all when every entry was shown.
-fn read_moved(
-    due: &[Entry],
-    shown: &[Result<Value, Refused>],
-) -> Vec<Option<Result<Value, String>>> {
+fn read_moved(due: &[Entry], shown: &[Result<Value, Refused>]) -> Vec<Moved> {
     let missed = |(es, sid, id): &Entry, read: &Result<Value, Refused>| {
         !sid.is_empty()
             && match read {
@@ -676,22 +685,24 @@ fn read_moved(
     };
     let missed: Vec<bool> = due.iter().zip(shown).map(|(e, r)| missed(e, r)).collect();
     if !missed.contains(&true) {
-        return due.iter().map(|_| None).collect();
+        return due.iter().map(|_| Moved::Same).collect();
     }
     let listed = koto::session_ids();
     let entries: Vec<(Entry, bool)> = due.iter().copied().zip(missed).collect();
     koto::pooled(&entries, koto::READ_POOL, |&((es, sid, id), missed)| {
         if !missed {
-            return None;
+            return Moved::Same;
         }
+        let failed = |r: &Refused, what: String| {
+            if r.timed_out() {
+                Moved::Stopped(r.clone())
+            } else {
+                Moved::Lost(format!("{what} failed: {}", r.error.trim_end()))
+            }
+        };
         let rows = match &listed {
             Ok(rows) => rows,
-            Err(r) => {
-                return Some(Err(format!(
-                    "looking for the run by its session id failed: {}",
-                    r.error.trim_end()
-                )))
-            }
+            Err(r) => return failed(r, "looking for the run by its session id".into()),
         };
         let names: Vec<&str> = rows
             .iter()
@@ -699,40 +710,40 @@ fn read_moved(
             .map(|(name, _)| name.as_str())
             .collect();
         let name = match names[..] {
-            [name] if name == es => return None,
+            [name] if name == es => return Moved::Same,
             [name] if name_ok(name) => name,
             [name] => {
-                return Some(Err(format!(
+                return Moved::Lost(format!(
                     "koto lists the run with the session id {sid} as {name:?}, a name it can't be asked about"
-                )))
+                ))
             }
             [] => {
-                return Some(Err(format!(
+                return Moved::Lost(format!(
                     "koto lists no run with the session id {sid} here: it may have been removed, or be on another machine"
-                )))
+                ))
             }
             _ => {
-                return Some(Err(format!(
+                return Moved::Lost(format!(
                     "koto lists {} runs with the session id {sid}: {}",
                     names.len(),
                     names.join(", ")
-                )))
+                ))
             }
         };
-        Some(match koto::run(&["decisions", "show", "--", name, id]) {
-            Ok(v) if shows_decision(&v, es, sid, id) => Ok(v),
-            Ok(v) => Err(format!(
+        match koto::run(&["decisions", "show", "--", name, id]) {
+            Ok(v) if shows_decision(&v, es, sid, id) => Moved::Shown(v),
+            Ok(v) => Moved::Lost(format!(
                 "koto lists its run as {name} now, and doesn't show the decision there either: {}",
                 match v.get("decision") {
                     Some(d) if d.is_object() => "what it shows is another decision",
                     _ => not_shown(&v),
                 }
             )),
-            Err(r) => Err(format!(
-                "koto lists its run as {name} now, and reading the decision there failed: {}",
-                r.error.trim_end()
-            )),
-        })
+            Err(r) => failed(
+                &r,
+                format!("koto lists its run as {name} now, and reading the decision there"),
+            ),
+        }
     })
 }
 
@@ -811,9 +822,10 @@ fn reserved_ground(h: &History, session: &str) -> Result<Option<Reserved>, Failu
     let mut unread: Option<String> = None;
     for (((es, sid, id), shown), moved) in due.into_iter().zip(shown).zip(moved) {
         let (shown, moved, lost) = match moved {
-            Some(Ok(v)) => (Ok(v), true, String::new()),
-            Some(Err(why)) => (shown, false, format!("; {why}")),
-            None => (shown, false, String::new()),
+            Moved::Same => (shown, false, String::new()),
+            Moved::Shown(v) => (Ok(v), true, String::new()),
+            Moved::Stopped(r) => (Err(r), false, String::new()),
+            Moved::Lost(why) => (shown, false, format!("; {why}")),
         };
         let shown = shown.map_err(|r| {
             let mut f = Failure::from(r);

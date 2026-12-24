@@ -350,6 +350,55 @@ fn a_settle_stopped_before_its_write_is_owed_and_its_retry_records_it() {
     assert_eq!(the_answer_write(&s), expected);
 }
 
+/// A read that stalls while `settle` looks for an entry's run under another
+/// name stops it like any other read before the write: with a retry, not with
+/// a refusal that says the entry can't be read.
+#[test]
+fn a_settle_stopped_looking_for_a_moved_run_is_owed_and_its_retry_records_it() {
+    let entry = r#"{"entry":"attempt","session":"lead","session_id":"sid-lead","id":"000000000004","kind":"judgment","result":"undecided","status":"in-effect"}"#;
+    let shown = |sid: &str| {
+        format!(
+            r#"{{"v":1,"decision":{{"id":"000000000004","session":{{"name":"lead","id":"{sid}"}},"reason":"r"}}}}"#
+        )
+    };
+    let checks: Vec<_> = ["session list\n", "decisions show lead_r1\n"]
+        .into_iter()
+        .map(|stalled| {
+            let s = settle_store();
+            let file = "history/sid-w2_000000000005";
+            let history = std::fs::read_to_string(s.data.join(file)).unwrap();
+            s.write(
+                file,
+                history.replace(r#""entries":[]"#, &format!(r#""entries":[{entry}]"#)),
+            );
+            s.write("show/lead_000000000004", shown("sid-lead-later"));
+            s.write("show/lead_r1_000000000004", shown("sid-lead"));
+            s.write(
+                "session-list.json",
+                r#"[{"id":"lead","session_id":"sid-lead-later"},{"id":"lead_r1","session_id":"sid-lead"}]"#,
+            );
+            s.write("sleep", stalled);
+            // Both stalls at once, so the test waits out one budget, not two.
+            std::thread::spawn(move || {
+                let t = Instant::now();
+                let out = s.cmd(&SETTLE).output().unwrap();
+                (stalled, s, out, t.elapsed())
+            })
+        })
+        .collect();
+    for check in checks {
+        let (stalled, s, out, took) = check.join().unwrap();
+        let j = json(&out.stdout);
+        assert_eq!(out.status.code(), Some(10), "{stalled}: {j}");
+        assert!(took < UNDER_THE_STALL, "{stalled}: settle took {took:?}");
+        assert_eq!(j["error"]["code"], json!("not_recorded"), "{stalled}: {j}");
+        assert!(s.writes().is_empty(), "{stalled}: {:?}", s.writes());
+        s.write("sleep", "");
+        run_retry(&s, &j, None).success();
+        assert_eq!(s.writes().len(), 1, "{stalled}: {:?}", s.writes());
+    }
+}
+
 #[test]
 fn a_settle_whose_write_stalls_keeps_exit_6() {
     let s = settle_store();

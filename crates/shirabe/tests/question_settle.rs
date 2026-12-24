@@ -1665,7 +1665,7 @@ fn a_reused_name_whose_entry_cannot_be_read_refuses_the_settle_and_says_why() {
                 r#"{"v":1,"decision":{"id":"000000000004","session":{"name":"lead","id":"sid-other"},"reason":"r"}}"#
                     .to_string(),
             ),
-            "lead_r1",
+            "lead_r1 now, and doesn't show the decision there either: what it shows is another decision",
         ),
         (
             "the new name shows another decision",
@@ -1674,7 +1674,7 @@ fn a_reused_name_whose_entry_cannot_be_read_refuses_the_settle_and_says_why() {
                 r#"{"v":1,"decision":{"id":"000000000005","session":{"name":"lead","id":"sid-lead"},"reason":"r"}}"#
                     .to_string(),
             ),
-            "lead_r1",
+            "lead_r1 now, and doesn't show the decision there either: what it shows is another decision",
         ),
     ];
     for (case, (file, served), says) in cases {
