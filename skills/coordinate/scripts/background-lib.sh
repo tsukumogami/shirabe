@@ -31,7 +31,7 @@ bg_hold() {
     run=$(printf '%s' "$runs" | jq -r '.run')
     [ -n "$run" ] || { echo "no background run in this visit: tick"; exit 0; }
     run="$(printf '%s' "$runs" | jq -r '.dir')/runs/$run"
-    pid=$(jq -r '.runner_pid // empty' "$run/run.json" 2>/dev/null)
+    pid=$(jq -r '.runner_pid // empty' "$run/run.json")
     end=$((SECONDS + at_most))
     while [ ! -f "$run/result.json" ]; do
         # A runner that is gone with no result is a lost run, and the tick says
@@ -53,7 +53,7 @@ bg_hold() {
 # run still runs. A --hold is not one, and passing over every line that says
 # --hold passes over this awk too.
 bg_alive() {
-    ps -A -ww -o args= 2>/dev/null | awk -v s="$SESSION" -v p="$1" '
+    ps -A -ww -o args= | awk -v s="$SESSION" -v p="$1" '
         /--hold/ { next }
         { i = index($0, s); if (!i || substr($0, i + length(s), 1) ~ /[A-Za-z0-9._-]/) next }
         $0 ~ p { found = 1 }

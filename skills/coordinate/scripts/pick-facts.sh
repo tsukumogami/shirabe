@@ -420,7 +420,7 @@ if [ -n "$DRIFT_SESSION" ] && [ -s "$T/drift.lines" ]; then
     # missing, can't be read or isn't such an array tells of no entry.
     if ! grep -q '"verdict":"merged-outside"' "$T/drift.lines" \
         || ! "$KOTO" context get "$DRIFT_SESSION" coord/merged_told.json < /dev/null 2>/dev/null \
-            | jq -ce 'select(type == "array" and all(.[]; type == "object"))' > "$T/told.json" 2>/dev/null; then
+            | jq -ce 'select(type == "array" and all(.[]; type == "object"))' > "$T/told.json"; then
         echo '[]' > "$T/told.json"
     fi
     reading the-writes-about-holdings
