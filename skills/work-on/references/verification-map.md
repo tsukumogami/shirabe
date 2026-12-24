@@ -956,6 +956,13 @@ goes on. A key from an earlier head is removed by `run-verification.sh --start`,
 commit after the route was taken voids it: the record's head no longer matches, the read
 refuses and the new head is verified afresh.
 
+Both reads count only this pull request's runs, by the pull request numbers GitHub lists on
+each run. After a merge that also deletes the branch, those lists are empty. So once the pull
+request reads merged, a run with an empty list counts too, when it is of the pull request's
+branch and was created before the merge. A list that names another pull request, or a missing
+one, never counts. If another pull request, open or closed, has the same head and branch, or
+the branch's pull requests can't be listed, the read exits 2, says why, and holds.
+
 The hosted wait is measured from `taken_at` and lasts up to 120 minutes. It isn't charged to
 the run's 115-minute budget, which only bounds the local commands.
 

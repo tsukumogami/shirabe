@@ -35,6 +35,10 @@ round() {
          seats: [split("\n")[] | select(. != "") | split(":") | {seat: .[0], model: .[1], run: .[2], verdict: .[3]}]}'
 }
 rparse() { printf '%s' "$1" | bash "$PE" --round -; }
+# rreason <round>: its status, reason and row. A double-quoted object with a
+# comma written inside its braces goes through a variable first: straight in
+# "$(rreason "{...,...}")", bash 3.2 (macOS's /bin/bash) brace-expands it at
+# each comma, and rreason only ever sees a piece, which is `shape` too.
 rreason() { field "$(rparse "$1")" '"\(.status) \(.reason) \(.row)"'; }
 S1=architect:sonnet:agent-a1:pass S2=maintainer:sonnet:agent-a2:pass S3=pragmatic:sonnet:agent-a3:pass
 
@@ -52,8 +56,10 @@ echo "== malformed, by rule =="
 eq "not JSON: shape" "malformed shape 0" "$(rreason "not json")"
 eq "an array: shape" "malformed shape 0" "$(rreason '[]')"
 eq "no reviewed_head: shape" "malformed shape 0" "$(rreason '{"seats":[]}')"
-eq "seats not an array: shape" "malformed shape 0" "$(rreason "{\"reviewed_head\":\"$H\",\"seats\":{}}")"
-eq "a seat field not a string: shape" "malformed shape 0" "$(rreason "{\"reviewed_head\":\"$H\",\"seats\":[{\"seat\":\"a\",\"model\":\"m\",\"run\":\"agent-1\",\"verdict\":true}]}")"
+ROUND="{\"reviewed_head\":\"$H\",\"seats\":{}}"
+eq "seats not an array: shape" "malformed shape 0" "$(rreason "$ROUND")"
+ROUND="{\"reviewed_head\":\"$H\",\"seats\":[{\"seat\":\"a\",\"model\":\"m\",\"run\":\"agent-1\",\"verdict\":true}]}"
+eq "a seat field not a string: shape" "malformed shape 0" "$(rreason "$ROUND")"
 eq "no seats: no-rows" "malformed no-rows 0" "$(rreason "$(round "$H")")"
 eq "a control character: control" "malformed control 1" "$(rreason "$(round "$H" "$(printf 'architect:sonnet:agent-a1:pass\001')")")"
 eq "an empty model: cells" "malformed cells 2" "$(rreason "$(round "$H" "$S1" maintainer::agent-a2:pass)")"
