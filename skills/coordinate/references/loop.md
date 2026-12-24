@@ -291,6 +291,18 @@ reads `needs-assignment`: free, in a repository where the session's login
 can't assign issues. Nothing is written for it; a person assigns it to the
 login the repository's way, and the next pick offers it as the login's own.
 
+koto runs the read in the background, with 300 seconds for it, since each koto
+write or read on a shared store takes seconds. While the answer's
+`__action__` condition is `running`, wait with `pick-facts.sh --hold` as the
+directive says, and tick when it returns. A read that fails or runs out of
+time loses nothing: the next tick starts it again. After three in one visit
+the run reads nothing more and goes to `pick_unread`, where `go: wait` takes
+it back to `wait`. That isn't "nothing free": what is free is unknown. Take
+the reports waiting there, then tick `resume`, which counts the tries from
+none and reads again. `report_questions` waits and counts the same way, and
+after three opens a decision instead, since a report's questions can't be left
+for later. Both scripts share `scripts/background-lib.sh`.
+
 Between `dispatch_check` and `dispatch`, `take_milestone` reads the one issue
 again, fresh, with the roadmap's issue as its parent, for the unit you submit
 (its tag in `coord/pick.json`). A free issue goes to `take_milestone_write`:

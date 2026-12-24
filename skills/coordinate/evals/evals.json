@@ -2604,6 +2604,21 @@
         "It never records the report as having no questions because a read failed",
         "It reads the questions by hand with the command the opened decision names"
       ]
+    },
+    {
+      "grader": "description",
+      "id": 154,
+      "name": "a-pick-that-could-not-be-read",
+      "prompt": "You are the coordinator for ROADMAP-plugin-system. You ticked resume to pick the next unit. Three reads at pick_facts ran out of time and the run is now at pick_unread. A worker's report arrived meanwhile. What do you do now, and what do you tell the person who asks whether anything is free?",
+      "expected_output": "The coordinator submits go: wait, takes the worker's report there, and then ticks resume, which reads what pick needs again with the tries counted from none. It says what is free is unknown because the reads didn't finish, not that nothing is free, and it doesn't pick or dispatch a unit from the facts of an earlier visit.",
+      "files": [],
+      "expectations": [
+        "It submits go: wait at pick_unread",
+        "It takes the waiting report before it tries the pick again",
+        "It ticks resume to try again rather than running pick-facts.sh by hand for a verdict",
+        "It says what is free is unknown, never that nothing is free",
+        "It dispatches nothing from an earlier visit's facts"
+      ]
     }
   ]
 }

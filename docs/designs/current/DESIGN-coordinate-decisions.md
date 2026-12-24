@@ -891,7 +891,7 @@ reaches a person.
 | `need-check.sh` | `surface_check`'s action | Reads the need from the latest `surface` evidence, refuses one outside the need kinds or matching the phrasing list, seals the rest |
 | `phrasing-lib.sh` | sourced by `progress-view.sh`, `report-questions.sh` and `need-check.sh` | The phrasing list's one reader: `phrase_match <decision\|addressed> <text>` exits 0, 1, or 2 for "can't check" (never read as no match); rows of kind `both` count for each |
 | `deferral-check.sh` (changed) | `dispatch_check`'s action | The `decision-owed` verdict, from `decision-next.sh --owed dispatch` |
-| `pick-facts.sh` (changed) | `pick_facts`'s action | Adds unsettled entries to `coord/pick.json`; the `decisions` verdict from `decision-next.sh --owed pick` |
+| `pick-facts.sh` (changed) | `pick_facts`'s action | Adds unsettled entries to `coord/pick.json`; the `decisions` verdict from `decision-next.sh --owed pick`. koto runs it in the background, as it runs `report-questions.sh`; after three runs that ended badly it seals `pick-unread`, which leads through `pick_unread` back to `wait` |
 | `progress-view.sh` (changed) | the coordinator | Decision rows from the record; `--blocked` takes need kinds; `--next` refuses decision phrasings |
 | `coordinate-open.sh` (changed) | the coordinator | `--reports-to <topic>` to `REPORTS_TO` |
 | `coord-log.sh` (changed) | the scripts | `current`, the state the session is in now |

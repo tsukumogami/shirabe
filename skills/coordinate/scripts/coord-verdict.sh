@@ -66,7 +66,7 @@ case "$WORD" in
     released) exit 58 ;; release-pending) exit 59 ;;
     # pick_facts
     pick) exit 30 ;; scope-complete) exit 31 ;; rotation-over) exit 32 ;;
-    nothing-free) exit 33 ;; release-owed) exit 34 ;;
+    nothing-free) exit 33 ;; release-owed) exit 34 ;; pick-unread) exit 35 ;;
     # dispatch_check
     ok) exit 40 ;; deferral-open) exit 41 ;; record-changed) exit 42 ;; at-cap) exit 43 ;; duplicate-topic) exit 44 ;;
     decision-owed) exit 45 ;;

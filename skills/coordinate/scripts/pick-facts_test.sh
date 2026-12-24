@@ -1648,6 +1648,8 @@ koto_calls() {
     db '.files["acme/widgets"][$k] = $t' --arg k "main:$RP" --arg t "$(roadmap Done 'In progress' 'Not started' 'Not started' Dropped)"
     session "$(roadmap_vars plugin-system)" roadmap-plugin-system
     filler "$S" "$1"
+    # Each a first visit: a slice left by the call before wouldn't be written.
+    rm -f "$KOTO_STORE/context/$S/coord/pick_slice.json"
     : > "$KOTO_STORE/calls"
     OUT=$(bash "$PF" --session "$S" 2>"$T/err")
     printf '%s %s' "${OUT% sealed:*}" "$(wc -l < "$KOTO_STORE/calls" | tr -d ' ')"

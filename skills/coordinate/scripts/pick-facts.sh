@@ -160,6 +160,11 @@
 #   nothing-free     roadmap: every unit left (not done, no holding) is held,
 #                    contested, raced, needs-assignment or unreadable, at
 #                    least one not unreadable: nothing can be taken now
+#   pick-unread <n> <part>
+#                    the background runs of this visit are spent, see "The
+#                    runs that failed" below: nothing was read and no key
+#                    written; n is their number (or `uncounted`), part what
+#                    the last one stopped at (or `unnamed`)
 #   pick             anything else
 # The facts go to context key coord/pick.json as data (what the agent reads at
 # pick):
@@ -195,24 +200,53 @@
 # unmerged, one open candidate) write the row's Pull request, Branch and
 # Pushed head through state-holding.sh --row-file after holding-link.sh's
 # checks, with one `entry` entry (state-entry.sh) naming the unit, the field,
-# the old and new values and why; merged-outside writes only its entry, once,
-# unless a Side effects merge row says the run merged it. A write that fails
-# is said on stderr and leaves the facts on the stored cell; nothing else
-# about the visit changes.
+# the old and new values and why; merged-outside writes only its entry, once
+# per unit and pull request, unless a Side effects merge row says the run
+# merged it. A write that fails is said on stderr and leaves the facts on the
+# stored cell; nothing else about the visit changes.
+# Which merged-outside entries exist is kept in coord/merged_told.json, an
+# array of {unit, pull_request}, so a holding that waits for its off-path
+# exit costs one read a visit and not one per entry of the record
+# (shirabe#3007). The entries stay the truth and the key only points at them:
+# a pair goes in after its entry was written or found, never before. A pair
+# the key doesn't hold, or a key that is missing or can't be read, sends the
+# visit to the entries: one that is there is added to the key, and only one
+# that isn't is written. So a visit cut between the two writes neither loses
+# the entry nor repeats it, and a record from before the key gets no second
+# entry. It isn't a record key, so a carry leaves it and the successor
+# lists its entries once.
+#
+# The runs that failed. koto runs this in the background with a limit of 300
+# seconds and starts it again on the tick after a run that ended badly. With
+# --give-up, which the template passes, the run after MAX_TRIES of them in one
+# visit (background-lib.sh bg_tries; a later visit counts from none) reads
+# nothing but the run's own log, writes no key and seals `pick-unread`, which
+# leads back to wait: a worker's report isn't kept from its coordinator by a
+# read that can't finish (shirabe#3041). Each failed run's stderr, its reason,
+# is in koto's log (coord-log.sh action-runs). A template that doesn't pass
+# --give-up has no arm for that verdict, so there every tick tries again.
 # decisions is the record's unsettled entries (state-decision.sh --list),
 # the rows the progress table renders.
 # Their slice goes to context key coord/pick_slice.json, pick's decider input:
 # pick-slice.jq's pick_slice of the facts this visit built, done units
 # collapsed to their tags and null, false and empty-list fields left out. The
 # slice is stored first and the facts second (lib_emit), and only then is the
-# verdict sealed, so a sealed verdict means both keys were written on this
-# visit; the context-exists gates on them can't tell a stale key from a fresh
-# one, and the seal can. Under --no-seal neither key is stored.
+# verdict sealed, so a sealed `pick` means both keys hold what this visit
+# read; the context-exists gates on them can't tell a stale key from a fresh
+# one, and the seal can. A slice equal to the stored one isn't written again,
+# since a write can take seconds on a shared store; the facts always are,
+# because progress-view.sh dates them by their last write. Under --no-seal
+# neither key is stored.
 #
 # Usage:
-#   pick-facts.sh --session S
+#   pick-facts.sh --session S [--give-up]
+#   pick-facts.sh --hold --session S [--at-most SECS]
 #   pick-facts.sh [--session S] --scope roadmap|discipline --name N --repo O/R
 #                 [--roadmap PATH] [--today YYYY-MM-DD] [--no-seal]   (tests)
+#
+# --hold waits for the run koto started in the background, SECS (310, ten more
+# than the run's own limit) at most, and changes nothing (background-lib.sh
+# bg_hold).
 #
 # Exit codes: 0 a verdict was printed; 2 a read failed (the roadmap missing
 # from the default branch included); 64 usage.
@@ -234,7 +268,7 @@ set -uo pipefail
 PROG=pick-facts
 HERE=$(cd "$(dirname "$0")" && pwd)
 SESSION= SCOPE= NAME= REPO= TODAY= ARG_ROADMAP=
-NO_SEAL=0
+NO_SEAL=0 HOLD=0 AT_MOST=310 GIVE_UP=0
 
 usage() { sed -n '/^# Usage:/,/^# Exit codes:/p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 64; }
 while [ $# -gt 0 ]; do
@@ -246,10 +280,26 @@ while [ $# -gt 0 ]; do
         --roadmap) [ $# -ge 2 ] || usage; ARG_ROADMAP=$2; shift 2 ;;
         --today) [ $# -ge 2 ] || usage; TODAY=$2; shift 2 ;;
         --no-seal) NO_SEAL=1; shift ;;
+        --give-up) GIVE_UP=1; shift ;;
+        --hold) HOLD=1; shift ;;
+        --at-most) [ $# -ge 2 ] || usage; AT_MOST=$2; shift 2 ;;
         *) usage ;;
     esac
 done
 . "$HERE/state-common.sh"
+. "$HERE/background-lib.sh"
+case "$AT_MOST" in '' | *[!0-9]*) usage ;; esac
+[ "$HOLD$GIVE_UP" = 00 ] || [ -n "$SESSION" ] || usage
+# The script itself, or an entry it was writing.
+[ "$HOLD" = 0 ] || bg_hold pick_facts "$AT_MOST" 'pick-facts[.]sh|state-entry[.]sh .*--kind entry'
+if [ "$GIVE_UP" = 1 ]; then
+    bg_tries pick_facts
+    if [ "$SPENT" = 1 ]; then
+        lib_emit pick_facts "pick-unread ${TRIES:-uncounted} ${STOPPED:-unnamed}" "" ""
+    fi
+fi
+# The parts reading() names are one word each: the last goes in a verdict.
+reading the-record
 lib_status
 ROADMAP=$ARG_ROADMAP
 lib_facts
@@ -285,6 +335,7 @@ printf '%s\n' "$l2" > "$T/state.json"
 printf '%s\n' "$l3" > "$T/decisions.json"
 printf '%s\n' "$l4" > "$T/landed.json"
 [ -s "$T/rec.json.identity" ] || echo '{}' > "$T/rec.json.identity"
+reading pull-requests-and-workers
 lib_parked "$T/holdings.json" "$T/counted.json" "$T/rec.json.identity" || lib_die2 "the holdings could not be counted"
 # A holding paired by its topic alone with one storable row keeps that row's
 # identity from now on (lib_parked's <out>.store), so the next read pairs it
@@ -343,17 +394,33 @@ jq -c -L "$HERE" --slurpfile r "$T/rec.json" 'include "state-schema"; '"$LIB_MER
                     then "off-path" else null end))' "$T/counted.json" > "$T/counted2.json" \
     && mv "$T/counted2.json" "$T/counted.json" || lib_die2 "jq failed"
 DRIFT_SESSION=${RS_SESSION:-$SESSION}
-# drift_entry <text-file>: one `entry` entry, said on stderr when it fails.
+# drift_entry <text-file>: one `entry` entry, said on stderr and answered 1
+# when it fails.
 drift_entry() {
-    bash "$HERE/state-entry.sh" --session "$DRIFT_SESSION" --kind entry --text-file "$1" > /dev/null 2> "$T/entry.err" \
-        || printf '%s: the entry for a drift was not written: %s\n' "$PROG" "$(head -1 "$T/entry.err" | lib_scrub)" >&2
+    bash "$HERE/state-entry.sh" --session "$DRIFT_SESSION" --kind entry --text-file "$1" > /dev/null 2> "$T/entry.err" && return
+    printf '%s: the entry for a drift was not written: %s\n' "$PROG" "$(head -1 "$T/entry.err" | lib_scrub)" >&2
+    return 1
+}
+# told_holds <unit> <pull request>: whether $T/told.json has the pair.
+told_holds() { jq -e --arg u "$1" --arg p "$2" 'any(.[]; .unit == $u and .pull_request == $p)' "$T/told.json" > /dev/null 2>&1; }
+# told_add <unit> <pull request>: the pair, once its entry is known to exist.
+told_add() {
+    jq -c --arg u "$1" --arg p "$2" '. + [{unit: $u, pull_request: $p}]' "$T/told.json" > "$T/told.new" \
+        && mv "$T/told.new" "$T/told.json" && TOLD_NEW=1
 }
 jq -c '.[] | select(.refresh.verdict | IN("link", "replace", "merged-outside"))' "$T/counted.json" > "$T/drift.lines" \
     || lib_die2 "jq failed"
 # With no session (a test run) nothing is written.
 [ -n "$DRIFT_SESSION" ] || jq -r '.worker' "$T/drift.lines" > "$T/drift.unwritten" || lib_die2 "jq failed"
 if [ -n "$DRIFT_SESSION" ] && [ -s "$T/drift.lines" ]; then
-    HAVE_ENTRIES=
+    HAVE_ENTRIES= TOLD_NEW=
+    # Read once, and only when a holding is merged outside. A key that is
+    # missing, can't be read or isn't such an array tells of no entry.
+    if ! grep -q '"verdict":"merged-outside"' "$T/drift.lines" \
+        || ! "$KOTO" context get "$DRIFT_SESSION" coord/merged_told.json < /dev/null 2> /dev/null \
+            | jq -ce 'select(type == "array" and all(.[]; type == "object"))' > "$T/told.json" 2> /dev/null; then
+        echo '[]' > "$T/told.json"
+    fi
     while IFS= read -r line; do
         w=$(printf '%s' "$line" | jq -r '.worker')
         vd=$(printf '%s' "$line" | jq -r '.refresh.verdict')
@@ -361,15 +428,21 @@ if [ -n "$DRIFT_SESSION" ] && [ -s "$T/drift.lines" ]; then
         old=$(printf '%s' "$line" | jq -r '.pull_request // ""')
         if [ "$vd" = merged-outside ]; then
             # Only its entry, and only once: the cell stays for the off-path
-            # exit, so every visit until then reads the same drift.
+            # exit, so every visit until then reads the same drift. The key
+            # answers for an entry it holds; the rest are looked up.
+            told_holds "$unit" "$old" && continue
             printf 'Holding %s (unit %s): Pull request %s merged on GitHub outside the run; the cell is unchanged and the unit goes to the off-path exit.\n' \
                 "$w" "$unit" "$old" > "$T/drift-entry"
             if [ -z "$HAVE_ENTRIES" ]; then
+                reading the-entries
                 bash "$HERE/state-entry.sh" --session "$DRIFT_SESSION" --list > "$T/entries.json" 2> /dev/null || echo null > "$T/entries.json"
                 HAVE_ENTRIES=1
             fi
-            if jq -e --rawfile x "$T/drift-entry" 'type == "array" and any(.[]; .kind == "entry" and .text == ($x | rtrimstr("\n")))' \
+            # By the unit and the pull request, whichever worker held it then.
+            if jq -e --arg x " (unit $unit): Pull request $old merged on GitHub outside the run; " \
+                'type == "array" and any(.[]; .kind == "entry" and (.text | strings | startswith("Holding ") and contains($x)))' \
                 "$T/entries.json" > /dev/null 2>&1; then
+                told_add "$unit" "$old"
                 continue
             fi
             # A list that can't be read writes nothing rather than repeat it.
@@ -377,7 +450,7 @@ if [ -n "$DRIFT_SESSION" ] && [ -s "$T/drift.lines" ]; then
                 printf '%s: the entries could not be listed; the merged-outside entry for %s waits for the next visit\n' "$PROG" "$w" >&2
                 continue
             }
-            drift_entry "$T/drift-entry"
+            drift_entry "$T/drift-entry" && told_add "$unit" "$old"
             continue
         fi
         # link and replace: the candidate checked as holding-link.sh checks a
@@ -422,6 +495,12 @@ if [ -n "$DRIFT_SESSION" ] && [ -s "$T/drift.lines" ]; then
         fi
         drift_entry "$T/drift-entry"
     done < "$T/drift.lines"
+    # Last, so the key never says more than the entries hold. A write that
+    # fails costs the next visit a listing.
+    if [ -n "$TOLD_NEW" ]; then
+        "$KOTO" context add "$DRIFT_SESSION" coord/merged_told.json --from-file "$T/told.json" > /dev/null 2> "$T/told.err" \
+            || printf '%s: coord/merged_told.json was not written, so the next visit lists the entries: %s\n' "$PROG" "$(head -1 "$T/told.err" | lib_scrub)" >&2
+    fi
 fi
 # A link or replace that wasn't written leaves the record as it was: the
 # facts show the stored cell, and the next visit tries again.
@@ -442,6 +521,7 @@ SH=$(jq -r '[(.run // [])[] | select(.key == "silent-hours") | .value][0] // emp
 # The test setting SHIRABE_TEST_LOGIN (claim-state.sh cs_test_login): the
 # login the claim read compares against in place of the viewer's.
 TEST_LOGIN=
+reading the-scope-and-its-claims
 TL_RC=0
 TEST_LOGIN=$(cs_test_login) || TL_RC=$?
 [ "$TL_RC" -le 1 ] || lib_die2 "the test setting SHIRABE_TEST_LOGIN does not match the login pattern"
@@ -703,6 +783,7 @@ bash "$HERE/pause-read.sh" --standing "$T/state.json" --units "$T/punits.json" $
 
 # Owed decision work comes before any other verdict.
 if [ -n "$SESSION" ]; then
+    reading the-decisions-owed
     OWED_RULE=$(bash "$HERE/decision-next.sh" --session "$SESSION" --owed pick --parsed "$T/rec.json") || lib_die2 "cannot read what the decisions are owed"
     [ "$OWED_RULE" = none ] || VERDICT="decisions $OWED_RULE"
 fi
@@ -762,7 +843,9 @@ if [ "$VERDICT" = pick ] && [ "$SCOPE" = roadmap ]; then
 fi
 jq -c -L "$HERE" 'include "pick-slice"; pick_slice' "$T/pick.json" > "$T/pick_slice.json" || lib_die2 "jq failed"
 if [ "$NO_SEAL" != 1 ] && [ -n "$SESSION" ]; then
-    "$KOTO" context add "$SESSION" coord/pick_slice.json --from-file "$T/pick_slice.json" >/dev/null \
+    reading the-stored-slice
+    "$KOTO" context get "$SESSION" coord/pick_slice.json < /dev/null 2> /dev/null | cmp -s - "$T/pick_slice.json" \
+        || "$KOTO" context add "$SESSION" coord/pick_slice.json --from-file "$T/pick_slice.json" >/dev/null \
         || lib_die2 "koto context add coord/pick_slice.json failed"
 fi
 lib_emit pick_facts "$VERDICT" coord/pick.json "$T/pick.json"

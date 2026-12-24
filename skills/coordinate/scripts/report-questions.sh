@@ -145,41 +145,11 @@ case "$AT_MOST" in '' | *[!0-9]*) usage ;; esac
 SCOPE= NAME= REPO=
 . "$HERE/state-common.sh"
 . "$HERE/phrasing-lib.sh"
-MAX_ITEMS=10 MAX_LEN=400 MAX_TRIES=3
+. "$HERE/background-lib.sh"
+MAX_ITEMS=10 MAX_LEN=400
 
-# read_alive: whether a process of this session's read still runs: the script
-# itself, or the open-questions read it started. A --hold is neither, and
-# passing over every line that says --hold passes over this awk too.
-read_alive() {
-    ps -A -ww -o args= 2>/dev/null | awk -v s="$SESSION" '
-        /--hold/ { next }
-        { i = index($0, s); if (!i || substr($0, i + length(s), 1) ~ /[A-Za-z0-9._-]/) next }
-        /report-questions\.sh/ || /decisions open/ { found = 1 }
-        END { exit !found }'
-}
-if [ "$HOLD" = 1 ]; then
-    RUNS=$(bash "$HERE/coord-log.sh" action-runs --session "$SESSION" --state report_questions) \
-        || { echo "this visit's runs can't be read, so there is nothing to wait on: tick"; exit 0; }
-    RUN=$(printf '%s' "$RUNS" | jq -r '.run')
-    [ -n "$RUN" ] || { echo "no background run in this visit: tick"; exit 0; }
-    RUN="$(printf '%s' "$RUNS" | jq -r '.dir')/runs/$RUN"
-    PID=$(jq -r '.runner_pid // empty' "$RUN/run.json" 2>/dev/null)
-    END=$((SECONDS + AT_MOST))
-    while [ ! -f "$RUN/result.json" ]; do
-        # A runner that is gone with no result is a lost run, and the tick says
-        # so, but only once nothing it started is left.
-        { [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null; } || read_alive \
-            || { [ -f "$RUN/result.json" ] || echo "the run's runner is gone: tick"; exit 0; }
-        [ "$SECONDS" -lt "$END" ] || { echo "still running after $AT_MOST seconds: tick"; exit 0; }
-        sleep 1
-    done
-    # The runner writes the result just before it exits, and koto calls the
-    # run running until then.
-    N=0
-    while [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null && [ "$N" -lt 20 ]; do sleep 0.1; N=$((N + 1)); done
-    echo "the run has ended: tick"
-    exit 0
-fi
+# The script itself, or the open-questions read it started.
+[ "$HOLD" = 0 ] || bg_hold report_questions "$AT_MOST" 'report-questions[.]sh|decisions open'
 # The patterns live in variables: bash 3.2 and later read an escaped pattern
 # written inline in [[ =~ ]] differently.
 RE_ESC='^Decision ([1-9][0-9]*) round ([1-9][0-9]*)\.$'
@@ -198,18 +168,7 @@ DROPPED=0
 # UNKNOWN: the machines whose part of this session's tree koto couldn't read.
 UNKNOWN=
 # This visit's failed runs, and whether they are spent (see the header).
-SPENT=0 TRIES= ENTRY= ENTERED= STOPPED=
-if RUNS=$(bash "$HERE/coord-log.sh" action-runs --session "$SESSION" --state report_questions) \
-        && TRIES=$(printf '%s' "$RUNS" | jq -er '.failed | numbers') \
-        && ENTRY=$(printf '%s' "$RUNS" | jq -er '.entry') && ENTERED=$(printf '%s' "$RUNS" | jq -er '.entered'); then
-    [ "$TRIES" -lt "$MAX_TRIES" ] || SPENT=1
-    # The part the last failed run named before it ended (reading, below);
-    # empty when that run named none, whatever an earlier one said.
-    STOPPED=$(printf '%s' "$RUNS" | jq -r '.stderr' | sed -n "s/^$PROG: reading //p" | tail -1)
-else
-    echo "$PROG: this visit's failed runs can't be counted, so they are taken as spent" >&2
-    SPENT=1 TRIES=
-fi
+bg_tries report_questions
 verdict() {
     local t=$1
     [ "$DROPPED" -gt 0 ] && t="$t dropped:$DROPPED"
@@ -225,9 +184,6 @@ fail() {
     echo "$PROG: $*" >&2
     verdict unreadable
 }
-# reading <part>: names, on stderr, the part a read is about to take, so a run
-# that is stopped or fails there has said where.
-reading() { echo "$PROG: reading $1" >&2; }
 # A question identity (state-schema.jq's re_identity), standing as a word of
 # its own: not inside a longer path such as a link to a CI run
 # (.../actions/runs/<id>), whose last two parts have the same shape.
