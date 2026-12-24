@@ -2039,10 +2039,10 @@ fi
 # A stop at an exact point of the script (shirabe#3149). What a TERM does
 # depends on where bash is when it lands: one that is pending as bash 3.2 forks
 # a command substitution is copied into the child, which ran the whole stop
-# handler there before the main shell ran it again; bash 5.2 runs the handler
-# while it parses the substitution, fails, and loses the stop. A TERM from
-# outside lands there too rarely to test, so these cases run a copy of the
-# script that sends it to itself at one place.
+# handler there before the main shell ran it again. bash 5.2 doesn't, so there
+# the first two cases pass without the fix too. A TERM from outside lands there
+# too rarely to test, so these cases run a copy of the script that sends it to
+# itself at one place.
 STOPS="$WORK/stops/scripts"
 mkdir -p "$STOPS"
 cp -R "$SCRIPT_DIR/lib" "$SCRIPT_DIR/check-pipe-readers.sh" "$SCRIPT_DIR/check-mktemp-guards.sh" "$STOPS/"
@@ -2131,8 +2131,10 @@ else
 fi
 
 # Any other substitution in the main shell while a suite runs. Only a bash that
-# hands the child its pending signal can show this one; a later bash loses the
-# stop to its own parser there, which no handler can mend.
+# hands the child its pending signal can show this one. bash 5.2 can lose a stop
+# that lands between the two substitutions this case needs in one word ("trap:
+# unexpected EOF"), which no handler can mend; check-skill.sh's main shell
+# expands no such word while suites run.
 if [ "$("$BASH_BIN" -c 'echo "${BASH_VERSINFO[0]}"')" = 3 ]; then
     placed_copy at-substitution -e 's/^        sleep 0\.2$/        : "$(stop_here)$(true)"; sleep 0.2/'
     stop_placed ""
