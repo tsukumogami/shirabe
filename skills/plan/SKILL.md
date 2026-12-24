@@ -441,7 +441,7 @@ files. `adopt` exiting 3 is the two-parents case below.
 | `work/milestones.md` | Phase 2 | the milestone grouping |
 | `work/decomposition.md` | Phase 3 | the strategy, execution mode and issue outlines |
 | `work/issue_<id>_body.md` | Phase 4 | each generated issue body or outline, ingested from a scratch directory |
-| `work/manifest.json` | Phase 4 | the issue manifest; each entry's `file` names its body key's last component (`issue_<id>_body.md`) |
+| `work/manifest.json` | Phase 4 | the issue manifest; each entry's `file` names its body key's last component (`issue_<id>_body.md`). Phase 5 corrects its `dependencies` fields |
 | `work/dependencies.md` | Phase 5 | the dependency graph |
 | `work/review.md`, `work/review_loopback.md` | Phase 6, by `/review-plan` | the review verdict (proceed or loop-back) |
 | `work/mapping.json` | Phase 7 | internal IDs to GitHub issue numbers, once issues are filed |
