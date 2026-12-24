@@ -30,8 +30,9 @@
 # terminal assigns `outcome` (and `step` or `reason` only when the edge fixes
 # the value as a literal); a value that comes from a script's output is written
 # to context by the script, because an assignment cannot read ${context.<k>}.
-# Every terminal declares the same result map, which koto writes into the
-# workflow result's payload and print-exit.sh renders.
+# Every terminal but unit_ended, whose three keys are fixed, declares the same
+# result map. koto writes it into the workflow result's payload and
+# print-exit.sh renders it.
 #
 # Two gates were renamed on the way, and on purpose: ci_monitor's
 # owned_ci_passing and owned_merge_state_clean resolve the PR through
@@ -1091,7 +1092,7 @@ states:
   # never as success. The session is kept while a question it raised is
   # open; /execute invoked again rewinds it, landing at waiting_record, which
   # goes back to spawn_and_await once every question is closed. Its result is
-  # every terminal's map, with question added: the open identities, separated
+  # the shared map, with question added: the open identities, separated
   # by a space.
   done_waiting:
     # no wait: terminal (references/template-waits.md)

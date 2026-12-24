@@ -168,5 +168,7 @@ def do_file(path):
     print(f"{path}: {n} states changed")
 
 
+if len(sys.argv) < 2:
+    sys.exit("usage: python3 scripts/add-unit-ended-edges.py <template.md>...")
 for p in sys.argv[1:]:
     do_file(p)

@@ -253,6 +253,21 @@ else
     fail "mutation case: unexpected tick result: $(head -c 300 <<<"$OUT2")"
 fi
 
+# The same collapse as it would be written here, where every edge also asks for
+# UNIT_ENDED to be unset: that condition holds on every ordinary run, so it
+# stops nothing.
+MUTATED=$(echo "$MUTATED" | awk '
+    { print }
+    /^      - target: done$/ { print "        when:"; print "          vars.UNIT_ENDED:"; print "            is_set: false" }
+')
+D2=$(mktemp -d); TMPS+=("$D2")
+OUT2=$(tick_from_start "$D2" "cascade-chain-mutated-when-$$" 0 "$MUTATED" || true)
+if grep -qE '"state":"done"|"action":"done"' <<<"$OUT2"; then
+    pass "a condition on UNIT_ENDED alone doesn't stop the chain either"
+else
+    fail "a condition on UNIT_ENDED alone doesn't stop the chain either: $(head -c 300 <<<"$OUT2")"
+fi
+
 # ---------------------------------------------------------------------------
 # Case 3 — the silent no-anchor path.
 #

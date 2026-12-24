@@ -278,6 +278,11 @@ states:
 
 ## one
 EOT
+if python3 -I "$REPO/scripts/add-unit-ended-edges.py" >"$T/script.out" 2>&1 || ! grep -q '^usage:' "$T/script.out"; then
+    fail "the edge script refuses a run with no template named" "$(cat "$T/script.out")"
+else
+    pass "the edge script refuses a run with no template named"
+fi
 python3 -I "$REPO/scripts/add-unit-ended-edges.py" "$T/small.md" >"$T/script.out" 2>&1
 cat >"$T/want.md" <<'EOT'
   one:

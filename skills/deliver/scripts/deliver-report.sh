@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # deliver-report.sh -- render /deliver's exit lines from its terminal result.
 #
-# The agent never composes /deliver's report. deliver.md's four terminals
-# declare a `result:` map (outcome, step, reason, pr, pr_state, repos, resume,
-# waiting, next, startable, execute_state), koto resolves it on the tick that lands
+# The agent never composes /deliver's report. deliver.md's terminals declare a
+# `result:` map (outcome, step, reason, pr, pr_state, repos, resume, waiting,
+# next, startable, execute_state; unit_ended's has the first three), koto resolves it on the tick that lands
 # in the terminal, and this script prints the human-facing lines from it.
 #
 # Much of that result came from a child's leg: /scope's and /execute's payload

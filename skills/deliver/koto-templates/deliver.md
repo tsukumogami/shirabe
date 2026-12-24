@@ -29,7 +29,8 @@ description: >
   add`, and the state routes on context-matches gates over those keys. A
   transition's context_assignments cannot read ${context.<key>}, so edges
   assign only literals, {{VAR}} values, and ${gates.<leg gate>.payload.*}
-  paths, and every terminal's result map reads its keys as ${context.<key>}.
+  paths, and every terminal's result map reads its keys as ${context.<key>},
+  but unit_ended's, whose three are fixed.
 
   The leg gates and every re-check gate are overridable: false, so no
   `koto overrides record`, with or without --with-data, can manufacture
@@ -1347,8 +1348,8 @@ states:
           vars.UNIT_ENDED:
             is_set: true
 
-  # The four terminals. Each declares the same result map; every key is read
-  # from context. `outcome` and, where literal, `step` and `reason` were
+  # The four terminals a run reaches by itself (unit_ended, last, isn't one).
+  # Each declares the same result map; every key is read from context. `outcome` and, where literal, `step` and `reason` were
   # assigned on the edge in; leg-derived keys were copied from the leg's
   # payload; `pr` (and `pr_state`) was written by deliver-probe.sh wherever a
   # re-check ran, replacing the leg's copy; `worktree_repo` and `other_repos`

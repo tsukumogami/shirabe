@@ -21,7 +21,9 @@ description: >
   transition with a when clause keyed on an agent evidence field: koto fires a
   state's unconditional transition on entry unless the state has a conditional
   one, so a state with an accepts block and no guarded transition is advanced
-  through silently and never delivers its directive. Second, every gate is
+  through silently and never delivers its directive. The condition on
+  UNIT_ENDED that every edge carries is no such guard, since every ordinary run
+  meets it. Second, every gate is
   co-routed with an evidence field in the same when clause: a guard referencing
   gate output alone resolves without the agent, which delivers no directive
   either, and a gate no when clause references is evaluated, reported and

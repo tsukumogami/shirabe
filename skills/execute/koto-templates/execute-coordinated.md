@@ -38,8 +38,8 @@
 # posts it only when it differs. execute-open.sh carries the keys into the
 # session koto replaces a finished one with. A session with no record whose
 # run had started is recovered at coord_setup (record-coord-setup.sh, the one
-# reader of the body, through the codec), or stops; every terminal's result
-# carries `recovered`, the coordination PR's URL when this invocation
+# reader of the body, through the codec), or stops; every terminal's result but
+# unit_ended's carries `recovered`, the coordination PR's URL when this invocation
 # recovered. Follow-up PRs enter the record only at coord_setup
 # (FOLLOW_UP, FOLLOW_UP_REMOVE, and the follow-up lines a recovery keeps);
 # the loop merges each after its node and holds the coordination PR on it.

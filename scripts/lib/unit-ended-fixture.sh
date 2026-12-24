@@ -22,7 +22,7 @@
 # the shipped template lacks one of the three, when the fixture already
 # declares one, or when either file can't be read.
 unit_ended_fixture() {
-    local shipped="$1" fixture="$2" part
+    local shipped="$1" fixture="$2" rc part
     [ -f "$shipped" ] && [ -r "$shipped" ] || { echo "unit_ended_fixture: can't read the shipped template $shipped" >&2; return 1; }
     [ -f "$fixture" ] && [ -r "$fixture" ] || { echo "unit_ended_fixture: can't read the fixture $fixture" >&2; return 1; }
     for part in variable state section; do
@@ -46,9 +46,9 @@ unit_ended_fixture() {
             END { exit placed ? 0 : 1 }' "$fixture" > "$fixture.ue-new" \
         && { echo; _unit_ended_part section "$shipped"; } >> "$fixture.ue-new" \
         && cat "$fixture.ue-new" > "$fixture"
-    part=$?
+    rc=$?
     rm -f "$fixture.ue-variable" "$fixture.ue-state" "$fixture.ue-new"
-    [ "$part" -eq 0 ] || { echo "unit_ended_fixture: could not add the declarations to $fixture" >&2; return 1; }
+    [ "$rc" -eq 0 ] || { echo "unit_ended_fixture: could not add the declarations to $fixture" >&2; return 1; }
 }
 
 # _unit_ended_part <variable|state|section> <template> -- that block of the

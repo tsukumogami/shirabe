@@ -815,9 +815,10 @@ below applies: the run opens as **Initialize** says, with no leg.
 Once bound, the run is still a root session: every tick carries `--no-cleanup`
 as always, and the terminal tick still promotes the result onto the leg. That
 result is `status` (`success`, or
-`failure` for `done_blocked`) and the terminal state, which the leg records as
-`result_final_state` and a `request-leg` gate exposes as `final_state` (`done`,
-`done_already_complete`, `done_blocked`, `validation_exit`). koto 0.13.0 defines
+`failure` for `done_blocked`, `done_waiting` and `unit_ended`) and the terminal
+state, which the leg records as `result_final_state` and a `request-leg` gate
+exposes as `final_state` (`done`, `done_already_complete`, `done_blocked`,
+`done_waiting`, `validation_exit`, `unit_ended`). koto 0.13.0 defines
 that gate output, empty for explicit and refused results, in its koto-author
 template-format reference (the `request-leg` rows of the gate output table). A coordinator routes a
 promoted `work-on` leg on both, since `validation_exit` is a success too, and routes
@@ -847,7 +848,10 @@ no head: a coordinator reads that from GitHub when it verifies. `done_blocked` a
 them writes (a validation `exit` writes its `rationale` there).
 `skipped_due_to_dep_failure` fills `outcome` `skipped`, its own name as `step`,
 and a fixed `reason`, since no edge of this run leads to it. `done_waiting` is a failure whose payload adds `question`, the identity of
-the question the run waits on, and carries no `pr`. A coordinator still routes on
+the question the run waits on, and carries no `pr`. `unit_ended` is a failure
+too, for a run ended from outside because its unit is over
+(`${CLAUDE_PLUGIN_ROOT}/scripts/end-unit-run.sh`): `outcome` is `unit-ended`,
+`step` and `reason` are fixed, and it carries no `pr`. A coordinator still routes on
 status and final state, and reads the pull request from `pr`.
 
 Some exits never reach the leg, which stays open and unbound: an `error=usage` or a

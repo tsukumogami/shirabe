@@ -5502,7 +5502,9 @@ states:
     #   referenced by any transition is evaluated, reported, and ignored -- an
     #   anchor check that runs and decides nothing. An unconditional edge added
     #   here would also chain the state through, since koto's advance loop keys
-    #   on having a conditional transition rather than on required evidence.
+    #   on having a conditional transition rather than on required evidence. An
+    #   edge that asks only for UNIT_ENDED to be unset counts as unconditional:
+    #   every ordinary run meets it.
     #
     # The decision is delegated to find-anchor-plan.sh rather than inlined here,
     # and the three exit codes are the reason. A gate command can express a
@@ -5570,18 +5572,20 @@ states:
     # Runs the document-chain cascade and records what it actually did.
     #
     # The three conditional transitions below are load-bearing beyond their
-    # routing. koto's advance loop chains through a state whose transitions are
-    # ALL unconditional, even when the state declares required evidence -- the
-    # guard is keyed on having a conditional transition, not on having an
-    # `accepts:` block (advance.rs:571-575, :1229-1234). execute.md's `escalate`
-    # (:457-466) is the worked counter-example: required evidence, one
-    # unconditional edge, chained straight through.
+    # routing. koto's advance loop chains through a state with an edge that
+    # needs nothing more from the agent, even when the state declares required
+    # evidence -- the guard is keyed on the transitions, not on having an
+    # `accepts:` block. The condition on UNIT_ENDED that every edge here carries
+    # is no guard, since every ordinary run meets it; what holds the state is
+    # the evidence the edges ask for beside it. execute.md's `escalate` is the
+    # worked counter-example: required evidence, one edge that asks only for
+    # UNIT_ENDED to be unset, chained straight through.
     #
-    # So collapsing these three edges into one unconditional transition -- a
+    # So collapsing these three edges into one that asks for no evidence -- a
     # tempting simplification, since two of them share a target -- would let a
     # tick run the cascade and land on a terminal in the same invocation, with
-    # the agent never seeing this state's directive. The `accepts:` block would
-    # still be here and would not save it.
+    # the agent never seeing this state's directive. Neither the `accepts:`
+    # block nor the condition on UNIT_ENDED would save it.
     #
     # The evidence below is the OBSERVED post-state, not the script's account of
     # itself. `cascade_status` is what the cascade said; `post_state` is what the

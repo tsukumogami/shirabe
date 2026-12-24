@@ -218,6 +218,8 @@ while IFS= read -r name; do
             1) leg="" ;;
             *) cannot 1 "$name" "$(message)" ;;
         esac
+        # The skills that scripts/skill-result.sh lets report `abandoned`. One it
+        # adds belongs here too: until then its session is cancelled instead.
         case "${leg##*:}" in
             "") ;;
             decision | release) how=close-leg ;;
