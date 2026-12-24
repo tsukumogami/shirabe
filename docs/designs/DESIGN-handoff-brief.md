@@ -608,19 +608,23 @@ floor under a 100K window, the case that did thrash, is above the limit.
 window. It has some room each time, so three rarely fall within 30 turns, but
 it rereads its rules into what is left and keeps cutting. 240 turns is 60 for
 each gap on average, less than half the 142 of the tightest healthy span below.
+The figure is set from that healthy side: none of the issue's sessions reaches
+this rule.
 
 Known limits. The limit follows the window, but what a replacement starts with
 doesn't: under a 200,000 window the limit is 75,000, and a replacement that
 loads a heavy skill may itself start above that, so a stop there can gain
 nothing. The check keeps nothing between runs, so a session that ignores the
 advice keeps getting it and is never stopped while its compactions leave it
-small. And the size of a replacement rests on one measurement.
+small. And the size of a replacement rests on one measurement: the limit was
+checked against the issue's three sessions and no others.
 
 **Reports across releases.** The two lines come last and are read together or
 not at all. Without them, three within 30 turns gives the advice and never a
 stop, since nothing says what the compactions left. An older check refuses a
 report that has them, with exit 2 and no status. That isn't a stop: the
-session's own status lines travel with its report.
+session's own status lines travel with its report, and the two lines aren't
+dropped to get an answer, since the older check stops on pace alone.
 
 The pace holds against the transcripts on hand. On this workspace's host,
 82 transcripts carry at least one boundary and 32 carry a gap between two.

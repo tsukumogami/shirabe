@@ -126,6 +126,24 @@ TR="$T/ws/inst/after2.jsonl"
 OUT=$(run "$TR" 2>&1); rc=$?
 check "a compaction with no turn before the next one is noturn" '[ "$rc" -eq 0 ] && [ "$(val after_tokens)" = "noturn 500" ]'
 
+echo "== after_tokens: a message that began before the compaction =="
+TR="$T/ws/inst/straddle.jsonl"
+{
+    asst_rec s1 0 90000 0
+    boundary_rec
+    asst_rec s1 0 90000 0
+} >"$TR"
+OUT=$(run "$TR" 2>&1); rc=$?
+check "its figure stands while no new message has come" '[ "$rc" -eq 0 ] && [ "$(val after_tokens)" = 90000 ]'
+{
+    asst_rec s2 0 20000 0
+    asst_rec s2 0 20500 0
+    asst_rec s3 0 30000 0
+} >>"$TR"
+OUT=$(run "$TR" 2>&1); rc=$?
+check "the first new message replaces it" '[ "$rc" -eq 0 ] && [ "$(val after_tokens)" = 20500 ]'
+check "and it counts as one turn, before the compaction" '[ "$(val turns)" = 3 ] && [ "$(val boundary_turns)" = 1 ]'
+
 echo "== the figure is never one from before the latest boundary =="
 TR="$T/ws/inst/c.jsonl"
 {

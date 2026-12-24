@@ -35,12 +35,15 @@
 #                   input total of the first assistant turn after it, in the
 #                   order of boundary_turns, or `noturn` when the next
 #                   boundary came before any turn. `none` with no boundary.
+#                   A message that began before the boundary carries the
+#                   size from before it, so its figure stands only until
+#                   a new message comes.
 #
 # turns and after_tokens come last, so a report without them is one an older
 # context-size.sh printed. An older thrash-check.sh doesn't know them and
 # refuses the report with exit 2 and no status, which is not a stop: the
-# session's own status lines stand, and the report without its last two lines
-# is one the older check reads.
+# session's own status lines stand. Don't drop the two lines to get an answer
+# from it: the older check stops a session on pace alone.
 #
 # An assistant turn is one message id. Claude Code writes one record per
 # content block, so several records can share an id; they count as one turn,
@@ -131,7 +134,7 @@ def usage_total:
   | if $a == null or $b == null or $c == null then null
     else ($a + $b + $c) | (if . < 1e15 then . else null end) end;
 reduce (inputs | fromjson? | select(type == "object")) as $r
-  ({turns: 0, ids: {}, bounds: [], last: null, after: [], first: null};
+  ({turns: 0, ids: {}, bounds: [], last: null, after: [], first: null, stale: false};
    if ($r.isSidechain == true) then .
    elif $r.type == "system" and $r.subtype == "compact_boundary" then
      .bounds += [.turns] | .last = null | .after += ["noturn"] | .first = null
@@ -143,10 +146,14 @@ reduce (inputs | fromjson? | select(type == "object")) as $r
         and ($r.message.usage | type) == "object"
         and ($r.message.usage | usage_total) != null then
      ($r.message.id) as $id
-     | (if .ids[$id] then . else .turns += 1 | .ids[$id] = true end)
+     | (.ids[$id] == true) as $seen
+     | (if $seen then . else .turns += 1 | .ids[$id] = true end)
      | .last = ($r.message.usage | usage_total)
-     | (if (.after | length) > 0 and (.first == null or .first == $id)
-        then .first = $id | .after[-1] = .last else . end)
+     | (if (.after | length) == 0 then .
+        elif .first == null then .first = $id | .stale = $seen | .after[-1] = .last
+        elif .first == $id then .after[-1] = .last
+        elif .stale and ($seen | not) then .first = $id | .stale = false | .after[-1] = .last
+        else . end)
    else . end)
 | [(if .last == null then "null" else (.last | tostring) end),
    (.bounds | length | tostring), (.turns | tostring)]

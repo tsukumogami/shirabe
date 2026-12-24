@@ -331,7 +331,8 @@ states them.
   a reader any session can call that reports its own current context size from
   its transcript, correct on the first read after a compaction, from any
   instance and from the workspace root. It also reports how many compaction
-  boundaries the transcript holds and the assistant turn at which each fell,
+  boundaries the transcript holds, the assistant turn at which each fell, the
+  turns so far and what the latest compactions left,
   so a supervisor on another host learns them from the session itself
   (R20). Serves: E2.
 
@@ -540,10 +541,14 @@ unique string the test plants.
   compactions it reports two boundaries and the assistant turn of each. With
   an empty or missing transcript the reader exits non-zero naming it and
   prints no figure. (R18)
-- [ ] Given a session's reported boundaries with three compactions inside the
-  design's turn count, the supervisor's check reports the session as unable
-  to continue, and with the same three compactions spread past it doesn't;
-  the check reads only what the session reported, never its transcript. With
+- [ ] Given a session's report whose latest compactions fall inside the
+  design's turn counts, the newest of them recent, each one leaving the
+  session above the design's size limit, the supervisor's check reports the
+  session as unable to continue. With the same compactions spread past those
+  counts, or with the newest no longer recent, or when one of them left the
+  session at or below the limit, it doesn't. When the latest three are that
+  close but don't stop the session, the check adds advice to continue. It
+  reads only what the session reported, never its transcript. With
   a worker's instance removed
   in a test, the coordinator's reconcile reports that worker as unable to
   continue. A session handing over for R21 writes a brief before the

@@ -889,13 +889,15 @@ The session runs the check on its first turn, after each cut once the re-anchor 
 are done (so always on a later turn than the cut, since the reader can return
 the pre-cut figure on the first turn after one), and before each report up.
 The report carries the reader's lines and the check's status lines. An
-`advice:` line under `status: continue` isn't a stop: compactions come fast
-but leave the session small, so a replacement would gain no room. Do large
+`advice:` line under `status: continue` isn't a stop: compactions come fast,
+but they aren't all known to leave the session near its window, so a
+replacement might gain no room. Do large
 reads through local agents that return short answers, and go on; the line
 goes away once the stretch is over. Exit 2 with no status isn't a stop
 either: the check refused the report, as an older `thrash-check.sh` does
 with a newer reader's `turns` and `after_tokens` lines. Go by the status
-lines the session sent. The check:
+lines the session sent, and compare `context_tokens` with `hard_stop` by
+hand when the report has both. The check:
 
 ```sh
 t=$(ls "$HOME"/.claude/projects/*/"$CLAUDE_CODE_SESSION_ID".jsonl)

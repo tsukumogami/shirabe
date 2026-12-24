@@ -902,7 +902,9 @@ after_tokens: 61204 58990
 - `after_tokens` is what each of the latest five compactions at most left: the
   input total of the first assistant turn after it, in the order of
   `boundary_turns`. It is `noturn` for one that another compaction followed
-  before any turn, and the whole line is `none` when there is no boundary.
+  before any turn, and the whole line is `none` when there is no boundary. A
+  message that began before the boundary carries the size from before it, so
+  its figure stands only until a new message comes.
 
 An assistant turn is one message id. Claude Code writes a record per content
 block, so records sharing an id count as one turn, and the figure comes from
@@ -931,9 +933,9 @@ what the session sent. It has three answers:
   them left the session above 3/8 of its window (105,000 of 280,000, and
   105,000 when the window isn't an integer). A `noturn` counts as above.
 - `status: continue` and an `advice:` line, exit 0: the last three fall within
-  30 turns, but not all of them left the session above that limit. Compaction
-  works and the session refills fast, so it does its large reads through local
-  agents that return short answers, and goes on.
+  30 turns, but not all of them are known to have left the session above that
+  limit. A replacement isn't known to gain room, so the session does its large
+  reads through local agents that return short answers, and goes on.
 - `status: continue` alone, exit 0, otherwise.
 
 Compactions count only while the newest is at most 30 turns old, so the advice
@@ -953,8 +955,11 @@ sent:
   turns gives the advice, never a stop, since nothing says what they left. The
   hard stop still applies.
 - An older check doesn't know those two lines and refuses the report with exit
-  2. Go by the status lines the session sent with it, or drop the last two
-  lines, which leaves the report that check reads.
+  2. Go by the status lines the session sent with it. Don't drop the two lines
+  to get an answer: that check stops a session on pace alone.
+
+A refusal leaves the hard stop unchecked too, so when the report has a
+`hard_stop` line, compare `context_tokens` with it by hand.
 
 It parses integers only. It refuses a report
 with exit 2 and no status, naming the cause but never a line's text (and the
