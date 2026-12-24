@@ -15,9 +15,10 @@
 # notes-<job id>.json for a job's annotations, and <name>.p2.json as a second
 # page of any of these lists. A watch case numbers its
 # fixtures by read: the stub counts the push-run reads, and the n-th read (and
-# the job reads after it) answers from runs.<n>.json and jobs-<id>.<n>.json
-# when they exist. A read with no fixture answers an empty list. STUB_FAIL names a substring of the API path the stub
-# fails on. PATH holds the stub and links to the tools the script uses, so no
+# the job and annotation reads after it) answers from runs.<n>.json,
+# jobs-<id>.<n>.json and notes-<job id>.<n>.json when they exist. A read with
+# no fixture answers an empty list. STUB_FAIL names a substring of the API path
+# the stub fails on. PATH holds the stub and links to the tools the script uses, so no
 # real gh runs.
 #
 # Everything the suite creates lives under one mktemp -d directory, removed on
@@ -653,9 +654,9 @@ newcase
 runs_file "$FIX/runs.json" "$(run 281 'validate' completed cancelled)"
 jobs_file "$FIX/jobs-281.json" "$(cjob 2811 't' ubuntu-latest)"
 notes "$FIX/notes-2811.json" failure "$BY_PERSON"
-hc $R $W --deadline 60 "$SHA"
+hc $R --watch --interval 1 --settle 1 --deadline 60 "$SHA"
 expect_rc 0 "watch: a job a person cancelled"
-[ "$(notes_reads 2811)" = 1 ] && pass "watch: and it is read once" || fail "watch: annotation reads $(notes_reads 2811), want 1"
+[ "$(cat "$FIX/.reads")" -ge 2 ] && [ "$(notes_reads 2811)" = 1 ] && pass "watch: and it is read once" || fail "watch: annotation reads $(notes_reads 2811), want 1"
 
 # GitHub may list the job as cancelled before its annotations appear, so an
 # answer without one is asked for again while the watch settles.

@@ -30,10 +30,10 @@
 #      2, 5 and 10 seconds before the read counts as failed.
 #   3. repos/R/check-runs/<job id>/annotations, paginated, for every job
 #      that completed cancelled, with the same retries. --watch reads each
-#      such job's annotations until they give a reason, then not again. A
-#      re-run lists the jobs it leaves alone again under new ids, so the id
-#      is the one from the attempt the job ran in. The token needs checks:
-#      read.
+#      such job's annotations until they hold a text to judge by, known or
+#      not, then not again. A re-run lists the jobs it leaves alone again
+#      under new ids, so the id is the one from the attempt the job ran in.
+#      The token needs checks: read.
 #   4. repos/R/commits/<sha>/status, the latest status of each context.
 #
 # What counts:
@@ -59,7 +59,8 @@
 #     matrix failed, and counts by itself): not counted.
 #   - no annotation of level failure (a job it needs was cancelled): not
 #     counted. Should GitHub list a job before its annotations, --watch finds
-#     them at its next read; a one-shot read, which asks once, would miss them.
+#     them at its next read, if it makes one; a one-shot read, which asks once,
+#     would miss them.
 #   - any other failure annotation, "The operation was canceled." alone
 #     included, or annotations that can't be read: exit 2, naming the job on
 #     stderr, unless something else failed. So if GitHub rewords the first
