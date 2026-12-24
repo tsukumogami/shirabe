@@ -202,6 +202,20 @@ with the reason. Remove the row in the change that puts the suite on macOS or
 deletes it. `scripts/check-macos-suites.sh --routes` prints how each suite gets
 there.
 
+`macos-floor.yml` runs every list a macOS job runs, daily and before a release,
+and a new list joins it with nothing to edit. Six lists are left out because of
+their macOS time, by name and with a reason, in `NOT_DAILY` in
+`scripts/check-macos-floor-setup.sh`: `shipped-scripts`, `ci-guards`,
+`script-lints`, `run-evals`, `handoff` and `slow-guards`. The check fails a row
+whose list doesn't exist, has no reason, is run by no macOS job that starts on
+a push to main when the list's files change, or is run by `macos-floor.yml`
+too. Adding a row takes a list out of what a release waits for.
+
+Four of those lists run on a ready pull request that changes their files. The
+other two, `run-evals` and `handoff`, are slow and run only on the push to main,
+so a break shows there as a failed run of `Check run-evals` or
+`Check hand-off checker` on that commit, and no pull request waits for it.
+
 Do not rely on a grep for `declare -A` and friends. A pattern list only catches
 what its author remembered - the sweep that fixed `plan-to-tasks.sh` found
 `declare -A` by grep and missed a bash 4.3 nameref entirely. Run the suite.

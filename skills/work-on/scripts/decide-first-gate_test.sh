@@ -549,6 +549,8 @@ expect "--laps in a session continuing the run counts the predecessor's laps" 1
 mkdir -p "$ACCOUNT_HOME/.claude/projects" || { fail "cannot make $ACCOUNT_HOME/.claude/projects"; finish; }
 RECORDS=$(mktemp -d "$ACCOUNT_HOME/.claude/projects/shirabe-decide-first-gate-test.XXXXXX") \
     || { fail "mktemp under the account's .claude/projects failed"; finish; }
+# Never an empty folder: Claude Code's cleanup seems to remove empty ones there.
+: > "$RECORDS/placeholder"
 harness_id() {
     od -An -N16 -tx1 /dev/urandom | tr -d ' \n' \
         | sed 's/^\(........\)\(....\)\(....\)\(....\)\(............\)$/\1-\2-\3-\4-\5/'
