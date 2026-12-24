@@ -164,7 +164,7 @@ for c in ci-after-clear:clear ci-after-hand:hand ci-after-other:other; do
     eq "13 $kind: the successor is dispatched" "0 dispatched $name-successor-1 $TODAY" "$SRC $(succ_value)"
     ROW=$(succ_row | jq -c 'map({value, set_by})')
     end_window "$P"
-    eq "13 $kind: the rotation's window ended yesterday" "0 $(day -1)" "$? $( (cd "$T/work" && koto context get "$P" record/rotation) | jq -r .end)"
+    eq "13 $kind: the rotation's window ended yesterday" "0 $ENDED" "$? $( (cd "$T/work" && koto context get "$P" record/rotation) | jq -r .end)"
     case "$kind" in
         clear) opener_from "$name-successor-1" "$B_ID" --dispatched-by "$P"; ID=$B_ID ;;
         hand) opener_from "$name-successor-1" "$C_ID"; ID=$C_ID ;;

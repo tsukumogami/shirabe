@@ -65,7 +65,7 @@ if drun ci-dated director open; then
     D=$S
     NS_HID=$B_ID successor ci-dated-successor-1
     end_window "$D"
-    eq "17 past the end date: the rotation's window ended yesterday" "0 $(day -1)" "$? $( (cd "$T/work" && koto context get "$D" record/rotation) | jq -r .end)"
+    eq "17 past the end date: the rotation's window ended yesterday" "0 $ENDED" "$? $( (cd "$T/work" && koto context get "$D" record/rotation) | jq -r .end)"
     succeeds "17 past the end date" ci-dated-successor-1 "$D" director
 fi
 ns_reset

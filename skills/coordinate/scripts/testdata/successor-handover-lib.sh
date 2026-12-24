@@ -309,11 +309,10 @@ succeeds() {
     esac
 }
 # end_window <session>: the rotation's window ended yesterday, as the agent
-# writes it.
+# writes it. ENDED is the date it wrote, for the check after it.
 end_window() {
-    local y
-    y=$(day -1)
-    (cd "$T/work" && koto context get "$1" record/rotation) | jq -c --arg e "$y" '.end = $e | if .start > $e then .start = $e else . end' > "$T/rot.json" \
+    ENDED=$(day -1)
+    (cd "$T/work" && koto context get "$1" record/rotation) | jq -c --arg e "$ENDED" '.end = $e | if .start > $e then .start = $e else . end' > "$T/rot.json" \
         && (cd "$T/work" && bash "$PS/state-stored-set.sh" --session "$1" --rotation "$T/rot.json" > /dev/null 2> "$T/w.err")
 }
 # entries_with <text>: how many of the run's entries hold <text>.
