@@ -222,6 +222,22 @@ fn raise_key_is_refused_when_the_local_listing_fails() {
     }
 }
 
+// A listing in a form this check doesn't know says nothing about the key.
+#[test]
+fn raise_key_is_refused_when_the_local_listing_has_no_questions_list() {
+    let s = Standin::new();
+    s.fleet_koto();
+    s.write(
+        "open-at/solo",
+        json!({"v": 1, "at": "solo", "items": []}).to_string(),
+    );
+    let j = failed(&mut raise_key(&s), 1);
+    assert_eq!(j["error"]["field"], json!("key"), "{j}");
+    let msg = j["error"]["message"].as_str().unwrap();
+    assert!(msg.contains("no `questions` list"), "{msg}");
+    assert!(writes(&s).is_empty(), "{:?}", writes(&s));
+}
+
 #[test]
 fn raise_key_is_refused_when_a_history_read_in_the_check_fails() {
     let s = Standin::new();

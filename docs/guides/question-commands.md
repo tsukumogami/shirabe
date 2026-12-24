@@ -439,7 +439,8 @@ Output: `in` (the session the listing is for, or null with `--at` and no
 session resolved), `at` (the position read), `anchor`, `listing`, `unread`,
 `groups`, `questions`, `needs`, `held`, `settled_on_intent`, `incomplete`,
 `tree_unread`, `provisional`, `answered` and `unseen`, and an error field for
-each part that can go unread. `needs` holds each
+each part that can go unread. `store` is there only when the tree itself wasn't
+read ([When a read fails](#when-a-read-fails)). `needs` holds each
 open need addressed to the owner (a credential, a reserved step), apart from
 the questions a prompt presents; `render --need` gives its prompt.
 `provisional` is what `shirabe question provisional --awaiting-review` lists

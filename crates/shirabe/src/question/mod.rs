@@ -2835,6 +2835,9 @@ fn enrich(identity: &str, q: Value, item: Value, origins: &Origins) -> Result<En
     let content = match stored {
         Stored::Good(c) => Some(*c),
         Stored::NoPacket => None,
+        // Closed since the store was listed: `gather_fleet` leaves it out,
+        // so it isn't incomplete whatever is stored for it.
+        _ if !h.open() && item.get("store_only") == Some(&Value::Bool(true)) => None,
         other => {
             let reason = match other {
                 Stored::Missing => "no content is stored for it",
@@ -2962,10 +2965,11 @@ fn now_or(item: &Value, field: &str) -> Value {
 
 /// The listed questions, ordered: most waiting work items first, then
 /// oldest, then identity as bytes, with the held ones after. `position` is
-/// the session the combined read listed from: a question raised by another
-/// session is `below` it. `passed_at` is the session whose pass-ups
-/// `passed_up` reads: `Some(None)` for no session (`passed_up` false),
-/// `None` when the session could not be resolved (`passed_up` null).
+/// the session the listing is for, even when the tree is read from its
+/// anchor: a question raised by another session is `below` it. `passed_at`
+/// is the session whose pass-ups `passed_up` reads: `Some(None)` for no
+/// session (`passed_up` false), `None` when the session could not be
+/// resolved (`passed_up` null).
 fn finish(g: Gathered, position: Option<&str>, passed_at: Option<Option<&str>>) -> Pending {
     let mut questions = Vec::new();
     for (identity, en) in g.entries {
@@ -3571,8 +3575,8 @@ fn pending_cmd(a: &PendingArgs) -> Result<Value, Failure> {
     // koto's combined read from the position, and this machine's store when
     // that leaves anything unread. When the combined read doesn't come back
     // the lists read from it are null, and the other parts are still read.
-    // The read runs outside the shared deadline, so its time is added to
-    // it: a slow combined read never spends the other reads' budget.
+    // Both run outside the shared deadline, so their time is added to it: a
+    // slow one never spends the other reads' budget.
     let mut reads = read_fleet(&position, &own, cap, &listing.also, listing.unread)?;
     deadline += reads.took;
     let mut g = Gathered::default();
@@ -4107,17 +4111,17 @@ fn render_cmd(a: &RenderArgs) -> Result<Value, Failure> {
         let own = here.clone().unwrap_or_else(|| position.clone());
         let mut g = Gathered::default();
         let origins = Origins::default();
-        // The combined read runs outside the deadline, so its time is added
-        // to it: a slow combined read never leaves the questions' own reads
-        // with no time.
+        // The combined read and the store's run outside the deadline, so
+        // their time is added to it: a slow one never leaves the questions'
+        // own reads with no time.
         let mut reads = read_fleet(&position, &own, cap, &listing.also, listing.unread)?;
         deadline += reads.took;
         let Some(read) = reads.read.take() else {
-            let store = Parts {
+            let errors = Parts {
                 store: reads.store_error(),
                 ..Parts::default()
             };
-            return Ok(render_unread_tree(&position, &reads, store, Value::Null));
+            return Ok(render_unread_tree(&position, &reads, errors, Value::Null));
         };
         let (tree_unread, mut unread) = gather_fleet(read, &mut g, &origins, Some(deadline))?;
         let mut errors = Parts {

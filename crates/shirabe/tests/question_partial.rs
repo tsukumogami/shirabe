@@ -668,6 +668,34 @@ fn a_store_question_raised_at_the_position_keeps_its_key_over_one_from_elsewhere
     assert_eq!(got[&same], Value::Null, "{p}");
 }
 
+// A run's tree is read from its anchor, but the run is what the listing is
+// for: its own question keeps the key, not one raised at the anchor.
+#[test]
+fn a_store_question_the_listed_run_raised_keeps_its_key_when_the_tree_is_read_from_its_anchor() {
+    let s = Standin::new();
+    owner_question(&s);
+    s.write(
+        "hierarchy/worker",
+        json!({"v": 1, "root": "worker", "members": [
+            {"name": "worker", "kind": "koto_session", "alive": true,
+             "joined_by": [{"holder": "worker", "target": AT, "via": "held-by link"}]},
+            {"name": AT, "kind": "anchor", "alive": true, "joined_by": []},
+        ]})
+        .to_string(),
+    );
+    let own = s.serve("worker", "000000000004", &stored_of(&need()), "");
+    let at_anchor = s.serve(AT, "000000000005", &stored_of(&need()), "");
+    keyed(&s, &own, "need/credential-npm");
+    keyed(&s, &at_anchor, "need/credential-npm");
+    store(&s, &[&at_anchor, &own]);
+    s.write("sleep", TREE_ONLY);
+    let p = run(&s, &["pending", "--in", "worker"]);
+    assert_eq!((&p["in"], &p["at"]), (&json!("worker"), &json!(AT)), "{p}");
+    let got = keys(&p["store"]["needs"]);
+    assert_eq!(got[&own], json!("need/credential-npm"), "{p}");
+    assert_eq!(got[&at_anchor], Value::Null, "{p}");
+}
+
 #[test]
 fn a_refused_tree_read_fails_the_listing_when_the_store_cannot_be_read_either() {
     let s = Standin::new();
@@ -806,7 +834,7 @@ fn store_questions_are_not_read_for_a_position_koto_does_not_hold() {
     for code in ["unknown_session", "no_anchor"] {
         s.write(
             "fail",
-            &format!("decisions open --person owner --at|{code}|anything at all\n"),
+            format!("decisions open --person owner --at|{code}|anything at all\n"),
         );
         for args in [&["pending"][..], &["render", "--person", "owner"][..]] {
             let out = s
@@ -859,6 +887,20 @@ fn a_store_question_whose_record_is_closed_is_not_listed() {
     let p = run(&s, &["pending"]);
     assert!(!p.to_string().contains(&far), "{p}");
     assert_eq!(marks(&p["store"], "needs"), [(need, true)], "{p}");
+}
+
+#[test]
+fn a_closed_store_question_with_no_stored_content_is_not_listed_as_incomplete() {
+    let s = Standin::new();
+    let (_, far, _) = tree_and_store(&s);
+    std::fs::remove_file(s.data.join("content").join(far.replace('/', "_"))).unwrap();
+    let path = format!("history/{}", far.replace('/', "_"));
+    let mut h: Value = serde_json::from_slice(&std::fs::read(s.data.join(&path)).unwrap()).unwrap();
+    h["open"] = json!(false);
+    s.write(&path, h.to_string());
+    s.write("sleep", TREE_ONLY);
+    let p = run(&s, &["pending"]);
+    assert!(!p.to_string().contains(&far), "{p}");
 }
 
 #[test]
