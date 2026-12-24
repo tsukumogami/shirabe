@@ -3953,8 +3953,8 @@ fn render_cmd(a: &RenderArgs) -> Result<Value, Failure> {
         // The position (the anchor of the session --in names or the one
         // resolved for the harness session, else that session, as for
         // `pending`) is required: koto's combined read from it lists what
-        // waits on the owner in its tree, across machines, and that read is
-        // required, as for `pending`. Each listed question's reads and the
+        // waits on the owner in its tree, across machines, and this machine's
+        // store is read when that leaves anything unread, as for `pending`. Each listed question's reads and the
         // prompt headers run under one deadline: a question not read is left
         // out and named in `unread_questions`, a part of the tree koto
         // couldn't read is named in `tree_unread`, and either way the rest is

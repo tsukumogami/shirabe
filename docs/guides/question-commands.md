@@ -37,7 +37,7 @@ make is bounded at 10 seconds; that one has 25 by default, and
 `SHIRABE_KOTO_READ_TIMEOUT` changes it (see [When a read is slow](#when-a-read-is-slow)).
 A call still running then has taken longer than shirabe waits and is
 stopped; the command exits 6 with a message naming the koto
-command and writes nothing further. There are four exceptions. `raise`: once
+command and writes nothing further. There are six exceptions. `raise`: once
 the `escalate` is recorded, a timeout on the content write or its read-back
 withdraws the `escalate`, as a failed content write does, and the error
 carries `withdrawn`. `answer` and `settle`: a read before the write that
@@ -46,7 +46,11 @@ as [When a read is slow](#when-a-read-is-slow) says. `render --person owner`:
 a question whose reads stop is named unread and the rest are presented.
 `pending` and `render --person owner`: a combined read stopped at its cap
 leaves the tree unread and the command exits 0 with a partial listing, as
-[When a read fails](#when-a-read-fails) says.
+[When a read fails](#when-a-read-fails) says. The same two: a read of this
+machine's store that stops leaves the listing partial with `store_error`,
+unless koto refused the combined read (exit 4). `raise --key`: a combined read
+that stops is followed by this machine's own listing, and the output's
+`key_unchecked` says what wasn't read.
 
 A read that koto doesn't answer stops the whole command at the first one: the
 command exits 6 on a timeout, or with the failure's own code (4) on any other

@@ -628,6 +628,6 @@ can refuse the reply when that isn't whole. When the read ran past its cap and
 the store can't be read either, `store` is null too, and `tree_error` says how
 long the read ran against its cap, that the owner's answers can't be taken
 until it succeeds, and that `SHIRABE_KOTO_READ_TIMEOUT` widens the cap. Act on
-no question then: what
-waits is unknown, not none. Only koto refusing both reads, holding no such
-position, or a failure of `--at` when it's given, fails the listing itself.
+no question then: what waits is unknown, not none. The listing itself fails
+only when koto holds no such position, when it refuses the tree's read and the
+store can't be read either, or when `--at` fails, if given.

@@ -188,7 +188,7 @@ pub fn check_key(
         )
         .with("open", json!(id))),
         _ => Ok(check.unread.map(|why| {
-            format!("--key {key} was checked against this machine's open questions in this tree only, so it may already be open in a part that wasn't read. {why}")
+            format!("--key {key} was checked against this machine's open questions in this tree and what the tree's read returned, so it may already be open in a part that wasn't read. {why}")
         })),
     }
 }
