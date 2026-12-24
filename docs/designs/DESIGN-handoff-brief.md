@@ -635,16 +635,22 @@ R9 orders the closing step before the brief; R22 forbids a second format.
 Placement inside a run came later, with #3001 (R24): `scripts/run-close.sh`
 wraps both scripts, and `closing_check` with a brief gate behind it sits in
 front of each ending a finished /work-on or /execute run can reach, a pull
-request that had already merged included. A run that has seen its merge never
-ends as blocked over a leftover: the brief and the run's result name it, and
-nothing is deleted, committed or pushed. A coordinated run whose merge was
-called and not seen reads the pull request again first, at the confirm state
-that was there already, and ends as blocked when that read can't confirm it.
+request that had already merged included. The one exception is /work-on's
+`validation_exit`, where a single state, `exit_closing`, holds both gates. An
+/execute run that has seen its merge never ends as blocked over a leftover: its
+result names it, its directive has the brief name it too, and nothing is
+deleted, committed or pushed. A coordinated run whose merge was called and not
+seen reads the pull request again, at the confirm state that was there already.
+When that read can't confirm the merge, a run with something left, or with no
+brief, ends as blocked; one with nothing left and its brief written ends as
+ready and awaiting its merge.
 
-These endings get no brief. A blocked run hands its reason back in its result,
-and whoever takes it up starts from that. A parked run (waiting or paused)
-isn't over: the same session or its successor goes on from koto's record. A
-child run's parent writes the brief, for the checkout the parent runs in. `references/handoff-brief.md` lists them.
+Three kinds of ending write no brief. A blocked run leaves its reason in koto's
+record, and whoever takes it up starts from that. A brief written before the
+block stays, unless the run went back to `closing_check`, which drops it. A run that
+waits or pauses isn't over: the same session or its successor goes on from
+koto's record. A child run's parent writes the brief, for the checkout the
+parent runs in. `references/handoff-brief.md` lists these endings.
 
 #### Chosen: a separate closing-step script and four fixed sections
 

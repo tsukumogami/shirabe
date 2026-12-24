@@ -2855,13 +2855,13 @@ naming what is left and why; the run ends at `done_blocked` with
 `step=execute:closing`.
 
 When `koto context get {{SESSION_NAME}} merge_verdict` prints `merged`, the pull request has
-landed, or its merge was called and is about to be confirmed, and nothing here ends the
+landed, and nothing here ends the
 run as blocked. Move your own scratch to the job's scratch directory. Commit nothing and
 push nothing: a commit made now is in no pull request, and a push can bring back a
 branch the merge deleted. Leave every other
 file, change and commit where it is, and submit `closing_status: blocked` with
 `closing_detail` naming each one, or saying what the check couldn't tell. The run goes
-on to its brief and ends as merged, with that text in its result.
+on to its brief and to its last read of the pull request, with that text in its result.
 
 Evidence schema:
 - `closing_status`: `pushed` or `blocked`
@@ -2891,10 +2891,10 @@ KOTO_SESSION={{SESSION_NAME}} {{PLUGIN_ROOT}}/scripts/handoff-brief.sh write --e
 
 Say only that commits the merged pull request doesn't hold exist and where they are;
 never that they landed. When no brief can be written, or none that would be true,
-submit `brief_status: blocked` with `brief_detail` saying why. A merged run still ends
-as merged, with that reason in its result.
+submit `brief_status: blocked` with `brief_detail` saying why. That doesn't block a merged
+run: it goes on to its last read of the pull request, with that reason in its result.
 
-Then tick with no evidence: the run goes on to the ending its verdict chose. Submit `brief_status: blocked` with `brief_detail` only when the brief can't be written; the run ends at `done_blocked` with `step=execute:closing`.
+Once the brief is written, tick with no evidence: the run goes on to the ending its verdict chose. On any verdict but `merged`, submit `brief_status: blocked` with `brief_detail` only when the brief can't be written; the run then ends at `done_blocked` with `step=execute:closing`.
 
 Evidence schema:
 - `brief_status`: `blocked`

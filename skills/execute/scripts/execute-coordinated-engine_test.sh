@@ -596,6 +596,34 @@ tick execute-unobrief --with-data '{"brief_status":"blocked","brief_detail":"gh 
 expect_terminal unobrief done_blocked outcome=error step=execute:closing reason=merge-not-observed
 may_be_open unobrief
 
+ct_case unseen-clean-merged
+unseen_run ucmerged clean
+at ucmerged run_brief "nothing left: the run asks for its brief before the merge lands"
+DB="$GH_CALL_LOG.d/db.json"
+jq '(.prs[] | select(.number == 10) | .state) = "MERGED"' "$DB" > "$DB.tmp" && mv "$DB.tmp" "$DB"
+write_brief execute-ucmerged --no-cleanup
+expect_terminal ucmerged merged outcome=merged "pr=$COORD_URL" left= no_brief= waiting=
+if has_brief ucmerged; then pass "ucmerged: the merged run keeps its brief"; else fail "ucmerged: the merged run has no brief"; fi
+
+ct_case unseen-clean-merged-no-brief
+unseen_run ucnobrief clean
+at ucnobrief run_brief "the same run, with no brief to be had"
+DB="$GH_CALL_LOG.d/db.json"
+jq '(.prs[] | select(.number == 10) | .state) = "MERGED"' "$DB" > "$DB.tmp" && mv "$DB.tmp" "$DB"
+tick execute-ucnobrief --with-data '{"brief_status":"blocked","brief_detail":"gh is down"}' --no-cleanup
+expect_terminal ucnobrief merged outcome=merged "pr=$COORD_URL" left= no_brief=+ waiting=
+if has_brief ucnobrief; then fail "ucnobrief: a run that wrote no brief has one"; else pass "ucnobrief: no brief, and the result says why"; fi
+
+ct_case unseen-clean-unreadable
+unseen_run ucread clean
+at ucread run_brief "the same run, before a confirm read that fails"
+k context remove execute-ucread home_repo >/dev/null 2>&1
+write_brief execute-ucread --no-cleanup
+at ucread coord_merge_confirm "the brief is written and the confirm read fails: the run holds"
+tick execute-ucread --with-data '{"confirm_status":"unreadable"}' --no-cleanup
+expect_terminal ucread ready_awaiting_merge outcome=ready-awaiting-merge reason=merge-not-observed "pr=$COORD_URL" waiting=+
+if has_brief ucread; then pass "ucread: the run keeps its brief"; else fail "ucread: the run has no brief"; fi
+
 # --- a render refusal, and a body that couldn't be posted -------------------------
 
 ct_case render-refused

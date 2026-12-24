@@ -1199,7 +1199,7 @@ push nothing: a commit made now is in no pull request, and a push can bring back
 branch the merge deleted. Leave every other
 file, change and commit where it is, and submit `closing_status: blocked` with
 `closing_detail` naming each one, or saying what the check couldn't tell. When the merge
-was seen, the run goes on to its brief and ends as merged, with that text in its result.
+was seen, the run goes on to its brief and to its last read of the pull request, with that text in its result.
 When it was called and not seen, koto reads the pull request again first: merged, the run
 goes on the same way; not confirmed, the pull request may still be open, and the run ends
 at `done_blocked` with `step=execute:closing` and `reason=merge-not-observed`.
@@ -1232,11 +1232,12 @@ KOTO_SESSION={{SESSION_NAME}} {{PLUGIN_ROOT}}/scripts/handoff-brief.sh write --e
 
 Say only that commits the merged pull request doesn't hold exist and where they are;
 never that they landed. When no brief can be written, or none that would be true,
-submit `brief_status: blocked` with `brief_detail` saying why. A merged run still ends
-as merged, with that reason in its result. A merge that was called and that the next read
-doesn't confirm ends the run at `done_blocked` instead.
+submit `brief_status: blocked` with `brief_detail` saying why. koto then reads the pull
+request again. That doesn't block a run whose merge was seen, before or at that read: the
+reason goes in its result. When the merge was called and that read doesn't confirm it, the
+run ends at `done_blocked` with `step=execute:closing` and `reason=merge-not-observed`.
 
-Then tick with no evidence: the run goes on to the ending its verdict chose. Submit `brief_status: blocked` with `brief_detail` only when the brief can't be written; the run ends at `done_blocked` with `step=execute:closing`.
+Once the brief is written, tick with no evidence: the run goes on to the ending its verdict chose. On any verdict but `merged`, submit `brief_status: blocked` with `brief_detail` only when the brief can't be written; the run then ends at `done_blocked` with `step=execute:closing`.
 
 Evidence schema:
 - `brief_status`: `blocked`

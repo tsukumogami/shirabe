@@ -240,27 +240,33 @@ states them.
 - **R8. Brief on by default.** Every workflow that adopts the brief step
   writes a brief when a run finishes, and when a session parks or stops for
   R20 or R21, with no setting to turn it on or off. A run that ends blocked,
-  or that pauses for an answer or for another pull request to merge, writes
-  none: its reason or its place is in koto's record. A run that ends with its
-  own pull request ready and not merged has finished, and writes one. A child run writes none: its parent's brief covers the
-  checkout the parent runs in, and not a worktree of the child's own; what is
-  left in such a worktree isn't checked or named. A merged run that can't
-  write one says why in its result. A workflow opts out only by not adopting
-  the step; it then declares no scratch disposable, so its units are kept.
-  Serves: E1.
+  or that pauses for a review, for an answer or for another pull request to
+  merge, writes none at that ending: its reason or its place is in koto's
+  record. One it wrote earlier stays, unless the run went back to its closing
+  step after writing it: going back drops it, since it describes the worktree
+  as it was. A run that ends with its own pull request ready and not merged
+  has finished, and writes one. A child run writes none: its parent's brief
+  covers the checkout the parent runs in, and not a worktree of the child's
+  own; what is left in such a worktree isn't checked or named. An /execute run
+  that has seen its pull request merged and can't write one says why in its
+  result. A workflow opts out only by not adopting the step; it then declares
+  no scratch disposable, so its units are kept. Serves: E1.
 - **R9. Closing step before the brief.** After hosted CI is green and before
   done, a run's end goes: closing step, handoff brief, then build cleanup where
   turned on (other work). An unpushed commit or a stray file blocks the closing
-  step, and the run stops with no brief until it's resolved; a refused brief
-  stops the run before done. Once the run has seen its pull request merged
-  neither one blocks it: what is left stays in place, its result names it, and
-  so does its brief when it could write one, and the run ends as merged, or,
-  when its last read of the pull request fails, as ready and awaiting its
-  merge (#3070). A merge that was called and not seen doesn't count. If one more read
-  can't confirm it, a run with something left, or with no brief, ends blocked
-  and says the pull request may still be open; a run with nothing left and its
-  brief written ends as ready and awaiting its merge.
-  Serves: E4, E1.
+  step, and the run can write no brief until it's resolved; a refused brief
+  stops the run before done. Once an /execute run has seen its pull request
+  merged neither one blocks it: what is left stays in place, its result names
+  it, the run is told to name it in its brief when it can write one, and the
+  run ends as merged. When the last read of the pull request fails, an
+  /execute run that saw the merge before its closing step ends as ready and
+  awaiting its merge instead (#3070); one that first saw it after that step
+  still ends as merged. A merge that was called and not seen doesn't count. If
+  one more read can't confirm it, a run with something left, or with no brief,
+  ends blocked and says the pull request may still be open; a run with nothing
+  left and its brief written ends as ready and awaiting its merge. A /work-on
+  run stops over a leftover or a refused brief whether or not its pull request
+  has merged. Serves: E4, E1.
 
 ### Compaction in place (every role)
 
@@ -402,12 +408,12 @@ states them.
   change or an unpushed commit, names each, and goes on once they're cleared;
   it then writes its run-end brief before it reaches its ending. A file there
   before the run is named and doesn't stop it. A run that can't clear
-  something, or was told not to push, ends blocked with its reason and no
-  brief, unless its pull request had already merged: then it ends as merged,
-  as R9 says. `references/handoff-brief.md` lists the endings that get neither,
-  with the reason for each. A run opened before the change ends as it did.
-  This was held while the design for #1230 was in progress, and was placed by
-  #3001. Serves: E1, E4.
+  something, or was told not to push, ends blocked with its reason and writes
+  no brief there (R8), unless it is an /execute run that has seen its pull
+  request merged: then it goes on, as R9 says. `references/handoff-brief.md`
+  lists the endings that write no brief, with the reason for each. A run
+  opened before the change ends as it did. This was held while the design for
+  #1230 was in progress, and was placed by #3001. Serves: E1, E4.
 
 ### Traceability
 
@@ -416,7 +422,7 @@ states them.
 | E1 | A run ends in a fresh instance with two scratch files, one named; from another session the brief shows reasoning, pointers and the named file with a matching hash; the keep record lists that file; the unnamed one is in neither | R1-R9, R20-R22, R24 |
 | E2 | A long unit with compaction on passes its window and finishes under its launch session id, same instance, no successor, live throughout; a coordinator compacting in place resumes its run from its record | R10-R19, R23 |
 | E3 | A session with a compaction note and no brief is compacted; no keep record, no file list | R7, R10, R15, R17 |
-| E4 | A run with a stray file stops at its closing step until it's committed or cleared, before any brief | R9, R24 |
+| E4 | A run with a stray file stops at its closing step until it's committed or cleared, and can write no brief until then; an /execute run that has seen its pull request merged goes on with the file named | R9, R24 |
 
 ## Acceptance Criteria
 
@@ -485,21 +491,24 @@ unique string the test plants.
   brief, naming a different file, replaces the list with that file. (R7)
 - [ ] In an adopting workflow with no brief setting anywhere, a run that
   finishes, and a session that parks or stops for R20 or R21, leaves a brief
-  recorded for that event, and no documented switch stops it. A blocked,
-  waiting or child run leaves none, and a merged run without one gives the
-  reason in its result. A non-adopting run leaves no brief or keep record from
-  the script. (R8)
+  recorded for that event, and no documented switch stops it. A run that ends
+  blocked, paused or waiting writes none at that ending, and keeps one it
+  wrote earlier unless it went back to its closing step since. A child run
+  leaves none, and an /execute run that saw its pull request merged and has
+  none gives the reason in its result. A non-adopting run leaves no brief or
+  keep record from the script. (R8)
 - [ ] Checked now on the closing step alone: it blocks on a stray file, naming
   it, and on an unpushed commit; once both are resolved it passes, the
   worktree still exists at the pushed head, and the session's working
   directory is outside it. In a /work-on and an /execute run, red CI reaches
-  neither step. Before the pull request has merged, a blocked closing step
-  leaves no brief, and the brief is written only after the closing step
-  passes. When it had already merged, a run with something left still ends as
-  merged and deletes nothing; its result names what is left, and so does its
-  brief when it could write one. A brief
-  refused at a run's end (empty reasoning) leaves the run short of done, with
-  no brief key and no keep record written. (R9, E4)
+  neither step. A brief is written only after the closing step passes, and
+  none is written while that step is blocked, with one exception: an /execute
+  run that has seen its pull request merged isn't blocked by something left
+  and deletes nothing. It ends as R9 says, its result names what is left, and
+  its directive asks for the same in its brief. A brief refused at a run's end
+  (empty reasoning) writes no brief key and no keep record, and leaves the run
+  short of done, except an /execute run that has seen its pull request merged:
+  that one goes on, and its result says why it has no brief. (R9, E4)
 - [ ] In a test instance with the window and both hooks set, compacting a
   session that wrote a note and no brief leaves no keep record (an existing
   one byte-identical), no file list, and every scratch file's sha256 and mtime
