@@ -876,6 +876,9 @@ if to_reconciled rebrief "$(two_holdings rebrief | jq -c '.holdings[0].entry_poi
     put "$RA" brief_input.json "$(brief feat-1 "Feature 1" deliver feat-1 executing)"
     put "$RA" wait_target '{"path":"leg","request":"req-r1","leg":"work-on","topic":"feat-1"}'
     put "$RA" leg_consumed yes
+    # Since when an instance waits for niwa's check (shirabe#3017): a takeover
+    # that dropped it would start the 24 hours again.
+    put "$RA" coord/teardown_waiting.json '{"ws+w5":{"topic":"feat-9","since":1790000000,"out_of_time":"gate"}}'
     RA_KEYS=$(for k in brief_input.json wait_target leg_consumed; do
         printf '%s %s\n' "$k" "$( (cd "$WD" && koto context get "$RA" "$k") | $SHA256 | cut -d' ' -f1)"; done)
     # A lineage the predecessor already holds is carried as it is.
@@ -889,6 +892,8 @@ if to_reconciled rebrief "$(two_holdings rebrief | jq -c '.holdings[0].entry_poi
     RB_KEYS=$(for k in brief_input.json wait_target leg_consumed; do
         printf '%s %s\n' "$k" "$( (cd "$T/work2" && koto context get "$RB" "$k" 2>/dev/null) | $SHA256 | cut -d' ' -f1)"; done)
     eq "13: B holds A's brief_input.json, wait_target and leg_consumed" "$RA_KEYS" "$RB_KEYS"
+    eq "13: ... and since when an instance waits for niwa's check" 1790000000 \
+        "$( (cd "$T/work2" && koto context get "$RB" coord/teardown_waiting.json 2>/dev/null) | jq -r '.["ws+w5"].since')"
     S=$RB WD=$T/work2
     eq "13: B reaches its first reconcile" reconcile "$(at)"
     write_as_agent state-stored-set.sh --told feat-1 --by coord-b && write_as_agent state-stored-set.sh --told feat-2 --by coord-b
