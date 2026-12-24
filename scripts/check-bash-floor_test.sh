@@ -781,18 +781,22 @@ test_list_filter_rule_on_fixtures() {
 }
 
 # The smoke suite (run in macos-floor.yml's floor matrix) runs the scripts of
-# the skill-session and koto-open suites with koto installed, so its list
-# names exactly theirs.
-test_smoke_list_is_skill_session_and_koto_open() {
-    local name="the smoke list names exactly the skill-session and koto-open lists' scripts"
+# the skill-session and koto-open suites with koto installed, and the two
+# scope-shared suites whose koto cases run on macOS nowhere else. Its list names
+# exactly those, so a script added to either list, or dropped from this one,
+# fails here.
+test_smoke_list_names_exactly_its_scripts() {
+    local name="the smoke list names exactly the skill-session and koto-open lists' scripts and two scope-shared suites"
     local want got
 
-    want=$({ $RUNNER --scripts skill-session; $RUNNER --scripts koto-open; } | LC_ALL=C sort -u | tr '\n' ' ')
+    want=$({ $RUNNER --scripts skill-session; $RUNNER --scripts koto-open
+        printf '%s\n' scripts/review-events_test.sh scripts/doc-criteria-wiring_test.sh
+    } | LC_ALL=C sort -u | tr '\n' ' ')
     got=$($RUNNER --scripts smoke | LC_ALL=C sort | tr '\n' ' ')
     if [ -n "$want" ] && [ "$got" = "$want" ]; then
         pass "$name"
     else
-        fail "$name" "smoke: [$got]; skill-session and koto-open: [$want]"
+        fail "$name" "smoke: [$got]; expected: [$want]"
     fi
 }
 
@@ -1250,7 +1254,7 @@ test_machine_readable_registry
 test_every_list_names_a_workflow_and_scripts
 test_every_macos_workflow_names_its_list
 test_list_filter_rule_on_fixtures
-test_smoke_list_is_skill_session_and_koto_open
+test_smoke_list_names_exactly_its_scripts
 test_every_floor_call_names_a_list
 test_floor_calls_reads_every_suite
 test_suite_name_is_not_a_path
