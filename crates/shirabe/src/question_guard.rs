@@ -319,25 +319,6 @@ pub struct Turn {
     /// The same, counting only entries placed after the session's opening
     /// turn, so never a dispatch brief.
     pub last_typed_later: Typed,
-    /// What niwa's ledger alone says about the turn.
-    pub claim: Claim,
-}
-
-/// What niwa's ledger says about a turn whose own label says a person typed
-/// it. `Turn::origin` is `NotTyped` for a `Program`'s turn and for some an
-/// entry only leaves `Unsure`: enough to deny a prompt, but not to say that
-/// what was typed there isn't the owner's.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Claim {
-    /// No entry claims it.
-    Nobody,
-    /// A prompt a program recorded sending started it, and nothing else fits
-    /// that entry.
-    Program,
-    /// It may be a program's or a person's: the first turn after a resume,
-    /// one of two in an entry's window, one whose entry's prompt may have
-    /// landed as a queued command instead, or one that can't be placed.
-    Unsure,
 }
 
 /// When the record shows a person last typed.
@@ -359,7 +340,6 @@ impl Turn {
             opening: true,
             last_typed: Typed::Never,
             last_typed_later: Typed::Never,
-            claim: Claim::Unsure,
         }
     }
 }
@@ -383,12 +363,12 @@ pub fn typed_recently(turn: &Turn, run_mode: RunMode, now_ms: Option<i64>) -> bo
 }
 
 /// The labels the capture showed for turns no person typed.
-const NOT_TYPED_TURN_ORIGINS: [&str; 4] = ["task_notification", "scheduled", "peer", "system"];
-const NOT_TYPED_ORIGIN_KINDS: [&str; 2] = ["task-notification", "peer"];
+pub const NOT_TYPED_TURN_ORIGINS: [&str; 4] = ["task_notification", "scheduled", "peer", "system"];
+pub const NOT_TYPED_ORIGIN_KINDS: [&str; 2] = ["task-notification", "peer"];
 /// The prompt sources the capture showed for text a person entered: typed,
 /// typed while a turn was running, and a suggested prompt the person
 /// accepted. A typed slash command carries none.
-const TYPED_PROMPT_SOURCES: [&str; 3] = ["typed", "queued", "suggestion_accepted"];
+pub const TYPED_PROMPT_SOURCES: [&str; 3] = ["typed", "queued", "suggestion_accepted"];
 
 /// The longest record line the guard buffers. A longer line that names the
 /// turn leaves its origin not established.
@@ -473,31 +453,18 @@ pub fn classify_entry(e: &Value) -> Option<Origin> {
 /// and a subagent's sidechain is not a person typing. Such an entry never
 /// starts a turn, so it moves only the clock, never a turn's origin.
 pub fn is_typed_queued_command(e: &Value) -> bool {
-    classify_queued_command(e) == Some(Origin::TypedLabel)
-}
-
-/// Who sent a message queued while a turn was running, by the same rule:
-/// `None` when `e` is no such entry of the session's own conversation, and
-/// unknown when its origin is none the capture showed.
-pub fn classify_queued_command(e: &Value) -> Option<Origin> {
-    let a = e.get("attachment")?;
-    if str_field(e, "type") != Some("attachment")
-        || is_true(e, "isSidechain")
-        || str_field(a, "type") != Some("queued_command")
-    {
-        return None;
-    }
+    let Some(a) = e.get("attachment") else {
+        return false;
+    };
     let hook_or_meta = |v: &Value| {
         str_field(v, "rowSource") == Some("hook") || is_true(v, "hookText") || is_true(v, "isMeta")
     };
-    if hook_or_meta(e) || hook_or_meta(a) {
-        return Some(Origin::NotTyped);
-    }
-    Some(match a.get("origin").and_then(|o| str_field(o, "kind")) {
-        Some("human") => Origin::TypedLabel,
-        Some(k) if NOT_TYPED_ORIGIN_KINDS.contains(&k) => Origin::NotTyped,
-        _ => Origin::Unknown,
-    })
+    str_field(e, "type") == Some("attachment")
+        && !is_true(e, "isSidechain")
+        && !hook_or_meta(e)
+        && !hook_or_meta(a)
+        && str_field(a, "type") == Some("queued_command")
+        && a.get("origin").and_then(|o| str_field(o, "kind")) == Some("human")
 }
 
 /// Calls `each` with every record line of at most `MAX_LINE` bytes that
@@ -707,7 +674,7 @@ pub fn turn_from_record_with<R: BufRead>(reader: R, prompt_id: &str, ledger: &Le
     } else {
         Origin::TypedLabel
     };
-    let (origin, counts, claim) = apply_ledger(origin, &entries, ledger);
+    let (origin, counts) = apply_ledger(origin, &entries, ledger);
     let mut last_typed = Typed::Never;
     let mut last_typed_later = Typed::Never;
     for (e, _) in entries.iter().zip(&counts).filter(|(_, c)| **c) {
@@ -721,24 +688,18 @@ pub fn turn_from_record_with<R: BufRead>(reader: R, prompt_id: &str, ledger: &Le
         opening: first || copy || !later,
         last_typed,
         last_typed_later,
-        claim,
     }
 }
 
 /// The turn's origin once `ledger` is applied, and which typed entries still
-/// count for the clock: none a ledger entry claims or leaves ambiguous. Last,
-/// [`Turn::claim`].
-fn apply_ledger(
-    origin: Origin,
-    entries: &[TypedEntry],
-    ledger: &Ledger,
-) -> (Origin, Vec<bool>, Claim) {
+/// count for the clock: none a ledger entry claims or leaves ambiguous.
+fn apply_ledger(origin: Origin, entries: &[TypedEntry], ledger: &Ledger) -> (Origin, Vec<bool>) {
     let mut counts = vec![true; entries.len()];
     let sends = match ledger {
         // The ledger only ever claims a turn as a program's. One that can't
         // be read claims nothing, so it leaves every turn as the record
         // labels it rather than making a typed turn nobody's.
-        Ledger::Empty | Ledger::Unreadable => return (origin, counts, Claim::Nobody),
+        Ledger::Empty | Ledger::Unreadable => return (origin, counts),
         Ledger::Entries(sends) => sends,
     };
     // The turns a program's prompt could be: typed later turns with a
@@ -754,28 +715,16 @@ fn apply_ledger(
         .collect();
     candidates.sort_by_key(|&(t, _)| t);
     let times: Vec<i64> = candidates.iter().map(|&(t, _)| t).collect();
-    let (claimed, ambiguous) = ledger::claimers(&times, sends);
-    // A program's prompt that landed while a turn ran is a queued command,
-    // which claims nothing, so its entry claims the next typed turn instead.
-    let queued_near = |s: &ledger::Send| {
-        entries.iter().filter(|e| e.queued).any(|e| match e.at {
-            Typed::At(t) => t >= s.at && t <= s.at + ledger::CLAIM_WINDOW_MS,
-            _ => true,
-        })
-    };
-    let mut program = false;
+    let (claimed, ambiguous) = ledger::claim(&times, sends);
     let mut decided_claimed = false;
     let mut decided_ambiguous = false;
     for (k, &(_, i)) in candidates.iter().enumerate() {
-        if claimed[k].is_some() || ambiguous[k] {
+        if claimed[k] || ambiguous[k] {
             counts[i] = false;
         }
         if entries[i].decided {
-            decided_claimed |= claimed[k].is_some();
+            decided_claimed |= claimed[k];
             decided_ambiguous |= ambiguous[k];
-            program |= !ambiguous[k]
-                && claimed[k]
-                    .is_some_and(|s| s.kind == ledger::SendKind::Prompt && !queued_near(&s));
         }
     }
     // A typed later turn with no readable time can't be placed against the
@@ -783,19 +732,12 @@ fn apply_ledger(
     let decided_unplaced = entries
         .iter()
         .any(|e| e.decided && e.placed && !e.queued && !matches!(e.at, Typed::At(_)));
-    let claim = if program {
-        Claim::Program
-    } else if decided_claimed || decided_ambiguous || decided_unplaced {
-        Claim::Unsure
-    } else {
-        Claim::Nobody
-    };
     let origin = match origin {
         Origin::TypedLabel if decided_ambiguous || decided_unplaced => Origin::Unknown,
         Origin::TypedLabel if decided_claimed => Origin::NotTyped,
         o => o,
     };
-    (origin, counts, claim)
+    (origin, counts)
 }
 
 fn contains(hay: &[u8], needle: &[u8]) -> bool {

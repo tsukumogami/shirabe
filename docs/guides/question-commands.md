@@ -948,24 +948,26 @@ came after it in the session's record decides the rest:
   another question isn't typing.
 - **The owner typed something since:** the command records nothing and exits 1
   with `field: turn`. `typed_since` lists what they typed, in order, each with
-  its `id`, `at`, `text` and `new`. Messages typed while a turn was running
-  are included, and so are words typed when turning down a tool call and the
-  `/` and `!` commands they ran, with the output. An entry of a type the
-  command doesn't know, as a new version of the harness may write, is listed
-  too, with its `type` and whatever text it holds. Read all of it. If none of
-  it has anything to do with the question, run `retry_command`, which adds `--unrelated-through` with the last message's id,
-  allowing it the seconds the message names. If any of it touches the question
-  or leaves a doubt, put the question to the owner again. When the owner has typed more by the time
-  the flag is used, the command refuses again, and `new` is true for the
-  messages after the one the flag named.
+  its `id`, `at`, `text` and `new`. Messages typed while a turn was running are
+  included, and so are words typed when turning down a tool call or into
+  another question's prompt instead of picking an option, and the `/` and `!`
+  commands they ran, with the output. A prompt niwa sent is labelled as the
+  owner's, so it is listed too. An entry of a type the command doesn't know, as
+  a new version of the harness may write, is listed too, with its `type` and
+  whatever text it holds. Read all of it. If none of it has anything to do with
+  the question, run `retry_command`, which adds `--unrelated-through` with the
+  last message's id, allowing it the seconds the message names. If any of it
+  touches the question or leaves a doubt, put the question to the owner again.
+  When the owner has typed more by the time the flag is used, the command
+  refuses again, and `new` is true for the messages after the one the flag
+  named.
 - **A later prompt put the same question:** refused, answered or not. Only the
   later prompt's answer counts.
 - **The record leaves a doubt:** refused, and no flag changes that. It doesn't
-  say which turn the pick was made in, or who started a later turn (the first
-  message after the session was resumed from outside niwa, say), a line after
-  the pick can't be read, a later message can't be shown in full (an image, say), or one has the shape of a
-  secret, which is never printed or stored. Put the question to the owner
-  again.
+  say which turn the pick was made in, or who started a later turn, a line
+  after the pick can't be read, a later message can't be shown in full (an
+  image, say), or one has the shape of a secret, which is never printed or
+  stored. Put the question to the owner again.
 
 With `--unrelated-through`, the pick is stored first, with the later messages'
 ids as its reason. What the owner typed then goes into the answering session's

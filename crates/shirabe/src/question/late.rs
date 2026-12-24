@@ -12,18 +12,21 @@
 //!
 //! | Entry after the pick | What happens |
 //! |---|---|
-//! | A line that isn't a JSON object with a `type`, or is over 16 MiB | doubt: `Record` |
+//! | A line that isn't a JSON object, or is over 16 MiB | doubt: `Record` |
 //! | Anything in a subagent's conversation (`isSidechain`) | passes |
-//! | An assistant entry showing the same question again | doubt: `AskedAgain` |
+//! | An entry with no `type` | doubt: `Record` |
+//! | An assistant entry showing the same question again, unless a permission rule stopped the prompt | doubt: `AskedAgain` |
 //! | Any other assistant entry | passes |
 //! | A compaction's summary | passes |
 //! | A row a hook wrote | passes |
 //! | A tool call turned down with words | shown |
 //! | A turned-down call whose words are missing | doubt: `Origin` |
-//! | A prompt labelled as another session's, a notice, a scheduled wake-up, the system's or an auto-continuation, with no label saying a person | passes |
-//! | A prompt whose labels all say a person | shown; left out when niwa's ledger shows a program sent it; doubt: `Origin` when the ledger can't tell |
+//! | The answers to another prompt: options picked | passes |
+//! | The answers to another prompt: words the owner typed, or answers the record doesn't break down | shown |
+//! | A prompt whose labels all say another session, a notice, a scheduled wake-up, the system or an auto-continuation | passes |
+//! | A prompt whose labels all say a person | shown |
 //! | A prompt with any other label, or labels that disagree | doubt: `Origin` |
-//! | Tool results only, no label, a pick in another prompt included | passes |
+//! | Tool results only, no label | passes |
 //! | No label, written by the harness: `isMeta`, `rowSource: harness`, or the interruption marker | passes |
 //! | No label, a `/` or `!` command the owner ran, or its output | shown |
 //! | No label, anything else | doubt: `Origin` |
@@ -31,6 +34,7 @@
 //! | One from another session, a notice, a hook or an auto-continuation | passes |
 //! | One with no sender or another | doubt: `Origin` |
 //! | `system`/`local_command`: a command and its output | shown |
+//! | `system`/`informational` about a `UserPromptSubmit` hook, which can hold a prompt it blocked | shown |
 //! | Any other type in [`LISTED`], [`LISTED_SYSTEM`] or [`LISTED_ATTACHMENTS`] | passes |
 //! | A type in none of them | shown, with its type |
 //!
@@ -41,11 +45,17 @@
 //! needs an entry that says who started it: one that opens on a tool result
 //! and never says is doubt `Origin`.
 //!
+//! niwa's ledger isn't asked. A prompt niwa sends is labelled as a person's,
+//! and the ledger claims turns by time alone, so it can't show that a message
+//! isn't the owner's. Such a prompt is shown, which costs the agent one more
+//! call and can't lose the owner's words.
+//!
 //! The lists are the types counted in 5,071 records written by versions
 //! 2.1.263 to 2.1.358 of the harness. A `queue-operation` passes although it
 //! may hold a message the owner has queued: it doesn't say who sent it, and
 //! the message shows here once it is delivered (tsukumogami/shirabe#3214).
 
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
@@ -54,7 +64,8 @@ use serde_json::{json, Value};
 
 use super::{content, koto, Failure};
 use crate::question_guard::{
-    classify_entry, classify_queued_command, parse_timestamp, Claim, Origin, QUESTION_TOOL,
+    parse_timestamp, NOT_TYPED_ORIGIN_KINDS, NOT_TYPED_TURN_ORIGINS, QUESTION_TOOL,
+    TYPED_PROMPT_SOURCES,
 };
 
 /// The longest record line read (koto's own bound).
@@ -398,7 +409,6 @@ fn koto_header(h: &str) -> bool {
 
 /// A typed message before it is known to be showable.
 struct Message {
-    turn: Option<String>,
     id: Option<String>,
     kind: Option<String>,
     at: Option<String>,
@@ -406,10 +416,9 @@ struct Message {
 }
 
 impl Message {
-    fn of(e: &Value, turn: Option<&str>, words: Option<&Value>) -> Message {
+    fn of(e: &Value, words: Option<&Value>) -> Message {
         let field = |k: &str| e.get(k).and_then(Value::as_str).map(str::to_string);
         Message {
-            turn: turn.map(str::to_string),
             id: field("uuid").filter(|s| flag_safe(s)),
             kind: None,
             at: field("timestamp"),
@@ -420,7 +429,7 @@ impl Message {
     /// An entry of a type no list holds, `kind`, that starts at byte `from`
     /// of the record: every string in it but the ones that only place it.
     fn unlisted(e: &Value, kind: String, from: u64) -> Message {
-        let mut m = Message::of(e, None, None);
+        let mut m = Message::of(e, None);
         m.id = m.id.or_else(|| Some(format!("entry-{from}")));
         m.kind = Some(kind);
         let mut text = Vec::new();
@@ -491,8 +500,6 @@ fn whole_text(words: &Value) -> Option<String> {
 /// One later turn.
 struct Later {
     turn: String,
-    /// It holds a prompt every label of which says a person typed it.
-    typed: bool,
     /// An entry says who started it.
     placed: bool,
 }
@@ -502,7 +509,8 @@ struct Later {
 struct Since {
     messages: Vec<Message>,
     turns: Vec<Later>,
-    asked_again: bool,
+    /// The later calls that put the same question.
+    asked_again: Vec<String>,
     unplaced: bool,
     /// An entry that names no turn and may have started one.
     adrift: bool,
@@ -518,21 +526,49 @@ enum Row {
     Doubtful,
 }
 
+/// Whether an origin's `kind` names a sender that isn't a person.
+fn program_kind(kind: &str) -> bool {
+    NOT_TYPED_ORIGIN_KINDS.contains(&kind) || kind == "auto-continuation"
+}
+
+/// Whether `answer` is options of `labels` and nothing else: one of them, or
+/// several, which the harness joins with a comma.
+fn picks(answer: &str, labels: &[&str]) -> bool {
+    labels.iter().any(|l| {
+        answer.strip_prefix(l).is_some_and(|rest| {
+            rest.is_empty()
+                || rest
+                    .strip_prefix(", ")
+                    .is_some_and(|rest| picks(rest, labels))
+        })
+    })
+}
+
 fn row(e: &Value) -> Row {
     if hook_row(e) {
         return Row::Passes;
     }
-    let turn = e.get("turnOrigin").and_then(Value::as_str);
-    let kind = e.pointer("/origin/kind").and_then(Value::as_str);
-    let person = turn == Some("human") || kind == Some("human");
-    match classify_entry(e) {
-        Some(Origin::TypedLabel) => return Row::Typed,
-        Some(Origin::NotTyped) if !person => return Row::Passes,
-        Some(Origin::Unknown) if turn == Some("auto_continuation") && !person => {
-            return Row::Passes
-        }
-        Some(_) => return Row::Doubtful,
-        None => {}
+    if labelled(e) {
+        // Every label there is has to agree: the guard takes one as enough,
+        // which is safe only where it denies.
+        let turn = e.get("turnOrigin").filter(|v| !v.is_null());
+        let origin = e.get("origin").filter(|v| !v.is_null());
+        let source = e.get("promptSource").filter(|v| !v.is_null());
+        let kind = |o: &Value| o.get("kind").and_then(Value::as_str).map(str::to_string);
+        let person = turn.is_none_or(|t| t.as_str() == Some("human"))
+            && origin.is_none_or(|o| kind(o).as_deref() == Some("human"))
+            && source.is_none_or(typed_source)
+            && e.get("isMeta") != Some(&Value::Bool(true));
+        let program = turn.is_none_or(|t| {
+            t.as_str()
+                .is_some_and(|t| NOT_TYPED_TURN_ORIGINS.contains(&t) || t == "auto_continuation")
+        }) && origin.is_none_or(|o| kind(o).is_some_and(|k| program_kind(&k)))
+            && !source.is_some_and(typed_source);
+        return match (person, program) {
+            (true, _) => Row::Typed,
+            (_, true) => Row::Passes,
+            _ => Row::Doubtful,
+        };
     }
     let items = parts(e);
     if !items.is_empty() && items.iter().all(|p| is(p, "type", "tool_result")) {
@@ -559,7 +595,6 @@ impl Since {
             None => {
                 self.turns.push(Later {
                     turn: id.to_string(),
-                    typed: false,
                     placed: false,
                 });
                 self.turns.len() - 1
@@ -572,32 +607,29 @@ impl Since {
         let turn = turn_of(e);
         self.refusal_words(e);
         let row = row(e);
-        self.adrift |= turn.is_none() && matches!(row, Row::Typed | Row::Doubtful);
+        self.adrift |= turn.is_none() && (labelled(e) || matches!(row, Row::Typed | Row::Doubtful));
         match row {
             Row::Passes | Row::Result => {}
-            Row::Shown | Row::Typed => self.messages.push(Message::of(
-                e,
-                turn.filter(|_| matches!(row, Row::Typed)),
-                e.pointer("/message/content"),
-            )),
+            Row::Shown | Row::Typed => self
+                .messages
+                .push(Message::of(e, e.pointer("/message/content"))),
             Row::Doubtful => self.unplaced = true,
         }
         if let Some(t) = turn {
             // An unlabelled row says who started a turn only when it opens it.
             let says = !self.turns.iter().any(|l| l.turn == t) || labelled(e);
             let t = self.turn(t);
-            t.typed |= matches!(row, Row::Typed);
             t.placed |= says && !matches!(row, Row::Result);
         }
     }
 
     /// What the owner typed when they turned down a tool call. The harness
     /// records it with the call's result, which carries no label. The words
-    /// are the owner's whoever started the turn, so the message names none.
+    /// are the owner's whoever started the turn.
     fn refusal_words(&mut self, e: &Value) {
         match e.get("userFeedback").filter(|w| !w.is_null()) {
             Some(Value::String(s)) if s.trim().is_empty() => {}
-            Some(words) => self.messages.push(Message::of(e, None, Some(words))),
+            Some(words) => self.messages.push(Message::of(e, Some(words))),
             None => self.unplaced |= e.get("holdsPersonsWords") == Some(&Value::Bool(true)),
         }
     }
@@ -612,8 +644,9 @@ impl Since {
                 t => (t, LISTED_ATTACHMENTS.contains(&t)),
             },
             "system" => match sub("/subtype") {
-                "local_command" => {
-                    return self.messages.push(Message::of(e, None, e.get("content")))
+                "local_command" => return self.messages.push(Message::of(e, e.get("content"))),
+                "informational" if sub("/content").contains("UserPromptSubmit") => {
+                    return self.messages.push(Message::of(e, e.get("content")))
                 }
                 t => (t, LISTED_SYSTEM.contains(&t)),
             },
@@ -625,49 +658,95 @@ impl Since {
         }
     }
 
+    /// The answers `e` holds to a question prompt, `calls` being what each
+    /// prompt asked. An option picked isn't typing. Words the owner typed
+    /// instead of picking, or beside a pick, are.
+    fn replies(&mut self, e: &Value, calls: &HashMap<String, Vec<Value>>) {
+        for p in parts(e).iter().filter(|p| is(p, "type", "tool_result")) {
+            let id = p
+                .get("tool_use_id")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let asked = match calls.get(id) {
+                Some(asked) => asked.as_slice(),
+                // A prompt the record lost: nothing says what was offered.
+                None if e.pointer("/toolUseResult/answers").is_some() => &[],
+                None => continue,
+            };
+            if p.get("is_error") == Some(&Value::Bool(true)) {
+                // No answer. What they typed turning it down is read apart,
+                // and a prompt a permission rule stopped was never shown.
+                if is(e, "toolDenialKind", "permission-rule") {
+                    self.asked_again.retain(|c| c != id);
+                }
+                continue;
+            }
+            let Some(answers) = e
+                .pointer("/toolUseResult/answers")
+                .and_then(Value::as_object)
+            else {
+                self.messages.push(Message::of(e, p.get("content")));
+                continue;
+            };
+            let mut words = Vec::new();
+            for (question, answer) in answers {
+                let labels: Vec<&str> = asked
+                    .iter()
+                    .filter(|q| is(q, "question", question))
+                    .filter_map(|q| q.get("options").and_then(Value::as_array))
+                    .flatten()
+                    .filter_map(|o| o.get("label").and_then(Value::as_str))
+                    .collect();
+                let said = answer.as_str();
+                if !said.is_some_and(|a| a.is_empty() || picks(a, &labels)) {
+                    let said = said.map_or_else(|| answer.to_string(), str::to_string);
+                    words.push(format!("To \"{question}\": {said}"));
+                }
+            }
+            let notes = e
+                .pointer("/toolUseResult/annotations")
+                .and_then(Value::as_object);
+            for (question, note) in notes.into_iter().flatten() {
+                let mut said = Vec::new();
+                for (k, v) in note.as_object().into_iter().flatten() {
+                    // A preview is the option's own text.
+                    if k != "preview" {
+                        strings(v, &mut said);
+                    }
+                }
+                if !said.is_empty() {
+                    words.push(format!("Beside \"{question}\": {}", said.join("\n")));
+                }
+            }
+            if !words.is_empty() {
+                self.messages
+                    .push(Message::of(e, Some(&json!(words.join("\n")))));
+            }
+        }
+    }
+
     /// A message sent while a turn ran: it starts no turn of its own.
     fn queued(&mut self, e: &Value) {
-        let kind = e.pointer("/attachment/origin/kind").and_then(Value::as_str);
-        let notice = kind.is_none()
-            && e.pointer("/attachment/origin").is_none_or(Value::is_null)
-            && e.pointer("/attachment/commandMode").and_then(Value::as_str)
-                == Some("task-notification");
-        match classify_queued_command(e) {
-            Some(Origin::TypedLabel) => {
-                self.messages
-                    .push(Message::of(e, None, e.pointer("/attachment/prompt")))
-            }
-            Some(Origin::NotTyped) if kind != Some("human") => {}
-            _ if notice || kind == Some("auto-continuation") => {}
+        let a = &e["attachment"];
+        if hook_row(e) || hook_row(a) {
+            return;
+        }
+        let origin = a.get("origin").filter(|o| !o.is_null());
+        let kind = origin.and_then(|o| o.get("kind")).and_then(Value::as_str);
+        let meta = [e, a]
+            .iter()
+            .any(|v| v.get("isMeta") == Some(&Value::Bool(true)));
+        match kind {
+            Some("human") if !meta => self.messages.push(Message::of(e, a.get("prompt"))),
+            Some(k) if program_kind(k) => {}
+            None if origin.is_none() && is(a, "commandMode", "task-notification") => {}
             _ => self.unplaced = true,
         }
     }
 
-    /// `claimed` is what niwa's ledger says about a turn whose labels say a
-    /// person typed it: a prompt niwa put into the session carries the same
-    /// ones.
-    fn settle(
-        mut self,
-        pick_turn: &str,
-        claimed: impl Fn(&str) -> Claim,
-    ) -> Result<Vec<Typed>, Doubt> {
-        for t in self.turns.iter().filter(|t| t.turn != pick_turn) {
-            self.unplaced |= !t.placed;
-            if !t.typed {
-                continue;
-            }
-            let here = |m: &Message| m.turn.as_deref() == Some(t.turn.as_str());
-            match claimed(&t.turn) {
-                Claim::Nobody => {}
-                // A program's prompt is one message: a second is the owner's,
-                // and nothing says which is which.
-                Claim::Program if self.messages.iter().filter(|m| here(m)).count() == 1 => {
-                    self.messages.retain(|m| !here(m))
-                }
-                Claim::Program | Claim::Unsure => self.unplaced = true,
-            }
-        }
-        if self.asked_again {
+    fn settle(mut self, pick_turn: &str) -> Result<Vec<Typed>, Doubt> {
+        self.unplaced |= self.turns.iter().any(|t| t.turn != pick_turn && !t.placed);
+        if !self.asked_again.is_empty() {
             return Err(Doubt::AskedAgain);
         }
         let shown = |m: &Message| {
@@ -697,9 +776,17 @@ impl Since {
     }
 }
 
+/// Whether a `promptSource` says a person entered the text.
+fn typed_source(s: &Value) -> bool {
+    s.as_str()
+        .is_some_and(|s| TYPED_PROMPT_SOURCES.contains(&s))
+}
+
 /// Whether `e` carries the harness's own word on who sent it.
 fn labelled(e: &Value) -> bool {
-    !hook_row(e) && classify_entry(e).is_some()
+    let has = |k: &str| e.get(k).is_some_and(|v| !v.is_null());
+    !hook_row(e)
+        && (has("turnOrigin") || has("origin") || e.get("promptSource").is_some_and(typed_source))
 }
 
 /// Whether `e` is a row a hook wrote.
@@ -731,12 +818,7 @@ fn is(v: &Value, key: &str, want: &str) -> bool {
 /// record holds no such call with a result in the session's own
 /// conversation. A line that can't be read counts only from the call on.
 /// A pick the record can't place has an empty `turn` and doubt `Place`.
-pub fn read(
-    path: &Path,
-    call: &str,
-    position: usize,
-    claimed: impl Fn(&str) -> Claim,
-) -> Option<Pick> {
+pub fn read(path: &Path, call: &str, position: usize) -> Option<Pick> {
     let mut reader = BufReader::with_capacity(1 << 16, File::open(path).ok()?);
     let mut line = Vec::new();
     let mut end = 0u64;
@@ -745,6 +827,8 @@ pub fn read(
     // The pick's turn, the offset past it and its time.
     let mut pick: Option<(String, u64, Option<i64>)> = None;
     let mut since = Since::default();
+    // Every question-tool call seen and what it asked.
+    let mut calls: HashMap<String, Vec<Value>> = HashMap::new();
     let unread = loop {
         line.clear();
         let n = match (&mut reader)
@@ -776,19 +860,25 @@ pub fn read(
                         .pointer("/input/questions")
                         .and_then(Value::as_array)
                         .map_or(&[][..], Vec::as_slice);
-                    if is(p, "id", call) {
+                    let id = p.get("id").and_then(Value::as_str).unwrap_or_default();
+                    calls.insert(id.to_string(), shown.to_vec());
+                    if id == call {
                         called = true;
                         asked = position
                             .checked_sub(1)
                             .and_then(|i| shown.get(i))
                             .map(Asked::of);
-                    } else if let Some(a) = &asked {
-                        since.asked_again |= shown.iter().any(|q| a.same(&Asked::of(q)));
+                    } else if asked
+                        .as_ref()
+                        .is_some_and(|a| shown.iter().any(|q| a.same(&Asked::of(q))))
+                    {
+                        since.asked_again.push(id.to_string());
                     }
                 }
             }
             Some("user") if e.get("isCompactSummary") != Some(&Value::Bool(true)) => {
                 if pick.is_some() {
+                    since.replies(&e, &calls);
                     since.user_entry(&e);
                 } else if called
                     && parts(&e)
@@ -824,7 +914,7 @@ pub fn read(
         since: if unread {
             Err(Doubt::Record)
         } else {
-            since.settle(&turn, claimed)
+            since.settle(&turn)
         },
         turn,
     })
@@ -898,16 +988,12 @@ mod tests {
             .collect()
     }
 
-    fn since_with(after: &[Value], claimed: impl Fn(&str) -> Claim) -> Result<Vec<String>, Doubt> {
+    fn since(after: &[Value]) -> Result<Vec<String>, Doubt> {
         let r = Record::new(&lines(after));
-        read(&r.0, "c", 1, claimed)
+        read(&r.0, "c", 1)
             .expect("the pick is in the record")
             .since
             .map(|m| m.into_iter().map(|t| t.id).collect())
-    }
-
-    fn since(after: &[Value]) -> Result<Vec<String>, Doubt> {
-        since_with(after, |_| Claim::Nobody)
     }
 
     fn ids(want: &[&str]) -> Result<Vec<String>, Doubt> {
@@ -939,7 +1025,7 @@ mod tests {
                 json!([{"type": "text", "text": "a"}, {"type": "text", "text": "b"}]),
             ),
         ]));
-        let got = read(&r.0, "c", 1, |_| Claim::Nobody).unwrap();
+        let got = read(&r.0, "c", 1).unwrap();
         let got: Vec<(String, String)> = got
             .since
             .unwrap()
@@ -960,25 +1046,12 @@ mod tests {
         sub["isSidechain"] = json!(true);
         rows.push(sub.to_string());
         let r = Record::new(&rows.join("\n"));
-        let got = read(&r.0, "c", 1, |_| Claim::Nobody).unwrap();
+        let got = read(&r.0, "c", 1).unwrap();
         assert_eq!(got.since, Ok(vec![]));
         assert_eq!(got.at, parse_timestamp("2026-12-03T12:00:00.000Z"));
         // The offset is just past the pick's own line.
         let whole = std::fs::read_to_string(&r.0).unwrap();
         assert!(whole[..got.end as usize].ends_with(&format!("{}\n", picked("P1", "c"))));
-    }
-
-    #[test]
-    fn a_turn_niwa_started_is_not_typing() {
-        let after = [
-            typed("P2", "niwa", json!("carry on")),
-            typed("P3", "owner", json!("thanks")),
-        ];
-        let by =
-            |p2: Claim| since_with(&after, move |t| if t == "P2" { p2 } else { Claim::Nobody });
-        assert_eq!(by(Claim::Program), ids(&["owner"]));
-        // One the ledger can't tell apart is nobody's word either way.
-        assert_eq!(by(Claim::Unsure), Err(Doubt::Origin));
     }
 
     #[test]
@@ -1013,7 +1086,7 @@ mod tests {
             typed("P2", "niwa", json!("carry on")),
             turned_down("P2", "no", Some("no, use SQLite")),
         ];
-        assert_eq!(since_with(&rows, |_| Claim::Program), ids(&["no"]));
+        assert_eq!(since(&rows), ids(&["niwa", "no"]));
         // Turned down without a word.
         assert_eq!(
             since(&[turned_down("P1", "no", None), notice("P2")]),
@@ -1063,6 +1136,7 @@ mod tests {
             said(json!({"rowSource": "harness"})),
             user(json!({}), json!([{"type": "text", "text": INTERRUPTED[0]}])),
             queued(json!({"origin": {"kind": "peer"}, "isMeta": true})),
+            queued(json!({"rowSource": "hook"})),
             queued(json!({"origin": {"kind": "task-notification"}})),
             queued(json!({"commandMode": "task-notification"})),
             queued(json!({"origin": {"kind": "auto-continuation"}})),
@@ -1083,11 +1157,15 @@ mod tests {
         }
         let shown = [
             typed("P2", "u", json!("words")),
+            said(json!({"origin": {"kind": "human"}, "promptSource": "typed"})),
+            said(json!({"promptSource": "queued"})),
             said(json!({"rowSource": "local"})),
             user(json!({}), json!("<bash-input>echo no</bash-input>")),
             user(json!({}), json!("<command-name>/btw</command-name> no")),
             queued(json!({"origin": {"kind": "human"}})),
             json!({"type": "system", "subtype": "local_command", "uuid": "u", "content": "/btw no"}),
+            json!({"type": "system", "subtype": "informational", "uuid": "u",
+                   "content": "UserPromptSubmit operation blocked by hook: no, use SQLite"}),
             json!({"type": "new-one", "uuid": "u"}),
             json!({"type": "system", "subtype": "new-one", "uuid": "u"}),
             json!({"type": "attachment", "uuid": "u", "attachment": {"type": "new-one"}}),
@@ -1101,6 +1179,7 @@ mod tests {
             said(json!({"turnOrigin": "sdk", "promptSource": "sdk"})),
             said(json!({"turnOrigin": "new-one"})),
             // Labels that disagree.
+            said(json!({"promptSource": "typed", "isMeta": true})),
             said(json!({"turnOrigin": "human", "promptSource": "system"})),
             said(json!({"turnOrigin": "human", "isMeta": true})),
             said(json!({"turnOrigin": "peer", "origin": {"kind": "human"}})),
@@ -1110,6 +1189,13 @@ mod tests {
             ),
             // A turn that opens on a result, and never says who started it.
             user(json!({}), result.clone()),
+            // A label nobody listed, marked as the harness's own.
+            said(json!({"origin": {"kind": "channel"}, "isMeta": true})),
+            said(json!({"origin": {"kind": "channel"}, "promptSource": "system"})),
+            said(json!({"turnOrigin": "peer", "origin": {"kind": "channel"}})),
+            said(json!({"turnOrigin": "peer", "promptSource": "typed"})),
+            queued(json!({"origin": {"kind": "channel"}, "isMeta": true})),
+            queued(json!({"isMeta": true})),
             queued(json!({})),
             queued(json!({"origin": {"kind": "new-one"}})),
             queued(json!({"origin": {"kind": "human"}, "isMeta": true})),
@@ -1125,7 +1211,7 @@ mod tests {
         );
         for line in ["[1]", "\"words\"", "{\"uuid\":\"u\"}", "{\"type\":3}", "{"] {
             let r = Record::new(&format!("{}{line}\n", lines(&[])));
-            let got = read(&r.0, "c", 1, |_| Claim::Nobody).unwrap();
+            let got = read(&r.0, "c", 1).unwrap();
             assert_eq!(got.since, Err(Doubt::Record), "{line}");
         }
     }
@@ -1134,10 +1220,7 @@ mod tests {
     fn an_entry_of_an_unlisted_type_is_shown_with_its_type_and_words() {
         let e = json!({"type": "aside", "version": "9.9.9", "body": {"text": "no, SQLite"}});
         let r = Record::new(&lines(&[notice("P2"), e.clone()]));
-        let got = read(&r.0, "c", 1, |_| Claim::Nobody)
-            .unwrap()
-            .since
-            .unwrap();
+        let got = read(&r.0, "c", 1).unwrap().since.unwrap();
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].kind.as_deref(), Some("aside"));
         assert_eq!(got[0].text, "no, SQLite");
@@ -1147,7 +1230,7 @@ mod tests {
         // Alone it doesn't end the pick's turn, so a new type can't stop a
         // pick from being recorded where it was made.
         let r = Record::new(&lines(&[e]));
-        assert!(!read(&r.0, "c", 1, |_| Claim::Nobody).unwrap().ended);
+        assert!(!read(&r.0, "c", 1).unwrap().ended);
         let secret = json!({"type": "aside", "text": format!("ghp_{}", "a1B2".repeat(9))});
         assert_eq!(since(&[secret]), Err(Doubt::Secret));
     }
@@ -1157,21 +1240,93 @@ mod tests {
         let mut pick = picked("P1", "c");
         pick.as_object_mut().unwrap().remove("turnPromptId");
         let r = Record::new(&format!("{}\n{pick}\n", ask("c", HEADER, "Which store?")));
-        let got = read(&r.0, "c", 1, |_| Claim::Nobody).unwrap();
+        let got = read(&r.0, "c", 1).unwrap();
         assert_eq!((got.ended, got.since), (true, Err(Doubt::Place)));
         // Nor can one the record can't be read as far as.
         let r = Record::new(&format!("{}\n{{\n", ask("c", HEADER, "Which store?")));
-        let got = read(&r.0, "c", 1, |_| Claim::Nobody).unwrap();
+        let got = read(&r.0, "c", 1).unwrap();
         assert_eq!(got.since, Err(Doubt::Place));
     }
 
+    /// Another question's prompt, and the entry that holds its result.
+    fn other_prompt(result: Value) -> [Value; 2] {
+        let mut ask = ask("d", "#ba987654321", "Which cache?");
+        ask["message"]["content"][0]["input"]["questions"][0]["options"] =
+            json!([{"label": "Redis"}, {"label": "None, for now"}]);
+        let mut e = json!({"type": "user", "turnPromptId": "P2", "uuid": "r",
+               "message": {"content": [{"type": "tool_result", "tool_use_id": "d",
+                                        "content": "the answers"}]}});
+        for (k, v) in result.as_object().unwrap() {
+            e[k] = v.clone();
+        }
+        [ask, e]
+    }
+
     #[test]
-    fn a_second_message_in_a_turn_niwa_started_is_not_dropped() {
-        let rows = [
-            typed("P2", "niwa", json!("carry on")),
-            typed("P2", "owner", json!("no, SQLite")),
-        ];
-        assert_eq!(since_with(&rows, |_| Claim::Program), Err(Doubt::Origin));
+    fn words_typed_into_another_prompt_are_typing_and_picks_are_not() {
+        let after = |result: Value| {
+            let [ask, e] = other_prompt(result);
+            let r = Record::new(&lines(&[notice("P2"), ask, e]));
+            let got = read(&r.0, "c", 1).unwrap().since.unwrap();
+            got.into_iter().map(|m| m.text).collect::<Vec<_>>()
+        };
+        let answered = |a: Value| after(json!({"toolUseResult": {"answers": a}}));
+        for picked in [
+            "Redis",
+            "None, for now",
+            "Redis, None, for now",
+            "None, for now, Redis",
+        ] {
+            assert!(
+                answered(json!({"Which cache?": picked})).is_empty(),
+                "{picked}"
+            );
+        }
+        assert!(answered(json!({})).is_empty());
+        assert_eq!(
+            answered(json!({"Which cache?": "Redis, and SQLite for the store"})),
+            ["To \"Which cache?\": Redis, and SQLite for the store"]
+        );
+        // A note beside a pick is typed; an option's preview isn't.
+        let noted = |a: Value| {
+            after(
+                json!({"toolUseResult": {"answers": {"Which cache?": "Redis"},
+                                            "annotations": {"Which cache?": a}}}),
+            )
+        };
+        assert!(noted(json!({"preview": "a picture of Redis"})).is_empty());
+        assert_eq!(
+            noted(json!({"notes": "and SQLite for the store"})),
+            ["Beside \"Which cache?\": and SQLite for the store"]
+        );
+        // A prompt the record lost: nothing says what was offered.
+        let [_, lost] = other_prompt(json!({"toolUseResult": {"answers": {"Q": "Redis"}}}));
+        assert_eq!(since(&[notice("P2"), lost]), ids(&["r"]));
+        // Answers the record doesn't break down may hold typed words.
+        assert_eq!(after(json!({})), ["the answers"]);
+    }
+
+    #[test]
+    fn a_repeat_a_permission_rule_stopped_was_never_put() {
+        let after = |kind: &str| {
+            let mut denied = picked("P2", "d");
+            denied["toolDenialKind"] = json!(kind);
+            denied["message"]["content"][0]["is_error"] = json!(true);
+            since(&[notice("P2"), ask("d", HEADER, "Which store?"), denied])
+        };
+        assert_eq!(after("permission-rule"), ids(&[]));
+        assert_eq!(after("user-rejected"), Err(Doubt::AskedAgain));
+    }
+
+    #[test]
+    fn a_line_past_the_bound_after_the_pick_is_a_doubt() {
+        let long = format!(
+            "{}{{\"type\":\"mode\",\"x\":\"{}\"}}\n",
+            lines(&[]),
+            "x".repeat(MAX_LINE as usize)
+        );
+        let r = Record::new(&long);
+        assert_eq!(read(&r.0, "c", 1).unwrap().since, Err(Doubt::Record));
     }
 
     #[test]
@@ -1187,7 +1342,7 @@ mod tests {
     fn the_picks_turn_has_ended_unless_nothing_past_it_may_have_come() {
         let ended = |after: &[Value]| {
             let r = Record::new(&lines(after));
-            read(&r.0, "c", 1, |_| Claim::Nobody).unwrap().ended
+            read(&r.0, "c", 1).unwrap().ended
         };
         let own = json!({"type": "user", "turnPromptId": "P1",
                          "message": {"content": [{"type": "tool_result", "tool_use_id": "x"}]}});
@@ -1196,11 +1351,14 @@ mod tests {
         let local = json!({"type": "user", "rowSource": "local", "message": {"content": "x"}});
         assert!(!ended(&[own, nameless, local, queued("q", Some("human"))]));
         assert!(ended(&[notice("P2")]));
+        let mut adrift = notice("P2");
+        adrift.as_object_mut().unwrap().remove("turnPromptId");
+        assert!(ended(&[adrift]));
         assert!(ended(&[
             json!({"type": "user", "message": {"content": "x"}})
         ]));
         let r = Record::new(&format!("{}{{\"type\":\"us", lines(&[])));
-        assert!(read(&r.0, "c", 1, |_| Claim::Nobody).unwrap().ended);
+        assert!(read(&r.0, "c", 1).unwrap().ended);
     }
 
     #[test]
@@ -1250,7 +1408,7 @@ mod tests {
     fn a_line_after_the_pick_that_cant_be_read_is_a_doubt() {
         let text = format!("not json\n{}{{\"type\":\"us", lines(&[]));
         let r = Record::new(&text);
-        let got = read(&r.0, "c", 1, |_| Claim::Nobody).unwrap();
+        let got = read(&r.0, "c", 1).unwrap();
         assert_eq!(got.since, Err(Doubt::Record));
     }
 
@@ -1280,6 +1438,6 @@ mod tests {
     #[test]
     fn a_call_with_no_result_has_no_pick() {
         let r = Record::new(&format!("{}\n", ask("c", HEADER, "Which store?")));
-        assert!(read(&r.0, "c", 1, |_| Claim::Nobody).is_none());
+        assert!(read(&r.0, "c", 1).is_none());
     }
 }

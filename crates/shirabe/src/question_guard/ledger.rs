@@ -374,13 +374,12 @@ fn facts_valid(v: &Value, v2: bool) -> bool {
 
 /// Applies niwa's claiming rule to `turns`, the times of the candidate turns
 /// in time order, with `sends` oldest first as `parse` gives them. Returns,
-/// for each turn, the entry that claims it and whether it sits in a window
-/// holding two or more candidates. Only an entry of kind [`SendKind::Prompt`]
-/// says a program started the turn. One claimed by another kind (a lone
-/// `outside-resume`, or `hook_evicted_through`) is, in niwa's terms,
-/// unattributed.
-pub fn claimers(turns: &[i64], sends: &[Send]) -> (Vec<Option<Send>>, Vec<bool>) {
-    let mut claimed: Vec<Option<Send>> = vec![None; turns.len()];
+/// for each turn, whether it is claimed and whether it sits in a window
+/// holding two or more candidates. A claimed turn is a program's or, in
+/// niwa's terms, unattributed (a paired or lone `outside-resume`'s turn, or
+/// one `hook_evicted_through` covers); either way it is not a person's.
+pub fn claim(turns: &[i64], sends: &[Send]) -> (Vec<bool>, Vec<bool>) {
+    let mut claimed = vec![false; turns.len()];
     let mut ambiguous = vec![false; turns.len()];
     // The niwa entries an outside-resume entry has already paired with.
     let mut paired = vec![false; sends.len()];
@@ -401,8 +400,8 @@ pub fn claimers(turns: &[i64], sends: &[Send]) -> (Vec<Option<Send>>, Vec<bool>)
         let inside: Vec<usize> = (0..turns.len())
             .filter(|&i| turns[i] >= s.at && turns[i] <= end)
             .collect();
-        if let Some(&i) = inside.iter().find(|&&i| claimed[i].is_none()) {
-            claimed[i] = Some(*s);
+        if let Some(&i) = inside.iter().find(|&&i| !claimed[i]) {
+            claimed[i] = true;
         }
         if inside.len() >= 2 {
             for &i in &inside {
@@ -415,8 +414,8 @@ pub fn claimers(turns: &[i64], sends: &[Send]) -> (Vec<Option<Send>>, Vec<bool>)
     for s in sends.iter().filter(|s| s.kind == SendKind::EvictedThrough) {
         let end = s.at + CLAIM_WINDOW_MS;
         for i in 0..turns.len() {
-            if turns[i] <= end && claimed[i].is_none() {
-                claimed[i] = Some(*s);
+            if turns[i] <= end {
+                claimed[i] = true;
             }
         }
     }
@@ -434,12 +433,6 @@ fn partner(sends: &[Send], paired: &[bool], k: usize) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// [`claimers`], saying only whether each turn is claimed.
-    fn claim(turns: &[i64], sends: &[Send]) -> (Vec<bool>, Vec<bool>) {
-        let (claimers, ambiguous) = claimers(turns, sends);
-        (claimers.iter().map(Option::is_some).collect(), ambiguous)
-    }
 
     const T: i64 = 1_800_000_000_000;
 

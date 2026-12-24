@@ -593,16 +593,7 @@ pub fn answer_verdict(
     dispatch_mode: question_guard::DispatchMode,
     now_ms: Option<i64>,
 ) -> Result<Vec<late::Typed>, NotAnswered> {
-    let ledger = question_guard::ledger::from_process(harness_id().as_deref());
-    let pick = record.and_then(|path| {
-        let started_by = |turn: &str| match ledger {
-            question_guard::ledger::Ledger::Entries(_) => turn_in(path, turn).claim,
-            // No other ledger claims a turn, and reading each one takes a
-            // pass over the whole record.
-            _ => question_guard::Claim::Nobody,
-        };
-        Some((path, late::read(path, call, position, started_by)?))
-    });
+    let pick = record.and_then(|path| Some((path, late::read(path, call, position)?)));
     let (turn, now_ms) = match &pick {
         Some((path, p)) if p.ended => (turn_as_of(path, &p.turn, p.end), p.at.or(now_ms)),
         Some((path, p)) => (turn_in(path, &p.turn), now_ms),
@@ -1113,7 +1104,7 @@ mod tests {
         rows.extend(asks("P2", "call2"));
         let path = scratch(&rows);
         let turn = |call: &str| {
-            let p = late::read(&path, call, 1, |_| question_guard::Claim::Nobody);
+            let p = late::read(&path, call, 1);
             p.map(|p| p.turn)
         };
         assert_eq!(turn("call1").as_deref(), Some("P1"));

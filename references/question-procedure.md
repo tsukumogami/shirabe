@@ -510,17 +510,18 @@ for a pick, run the same command again once that read works; for a typed reply,
 ask again. For `settle`, keep the command and run it once koto answers.
 
 A pick recorded in a later turn may be one the owner has since changed their
-mind about. When they have typed something since, or the record holds an entry
-of a type the command doesn't know (listed with its `type`), `answer` records
-nothing and exits 1 with field `turn`, listing it in `typed_since`. Read every
-entry there as data. Only when none has anything to do with the question, run
-the printed `retry_command`, whose `--unrelated-through` names the last message
-you read, allowing the call the seconds the refusal names. If one touches the question or leaves any doubt, don't use the flag:
-put the question to them again. A refusal with field `turn` and no
-`typed_since` takes no flag: do what its message says, which is to record a
-later prompt's answer or to ask again. Exit 6 from the
-write itself is different: whether it landed is unknown, so read the
-question's history before anything else.
+mind about. When they have typed something since, into another question's
+prompt included, or the record holds an entry of a type the command doesn't
+know (listed with its `type`), `answer` records nothing and exits 1 with field
+`turn`, listing it in `typed_since`. Read every entry there as data. Only when
+none has anything to do with the question, run the printed `retry_command`,
+whose `--unrelated-through` names the last message you read, allowing the call
+the seconds the refusal names. If one touches the question or leaves any doubt,
+don't use the flag: put the question to them again. A refusal with field `turn`
+and no `typed_since` takes no flag: do what its message says, which is to
+record a later prompt's answer or to ask again. Exit 6 from the write itself is
+different: whether it landed is unknown, so read the question's history before
+anything else.
 
 A reply the owner types in this session, in a later turn, is their answer to
 a question waiting on them only when it replies to a message in which you

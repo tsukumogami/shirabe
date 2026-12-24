@@ -78,8 +78,9 @@
 # Usage: bash scripts/question-commands_test.sh
 #   shirabe from SHIRABE_BIN, or PATH; a koto on PATH with the combined read, which shipped in 0.48.0; jq.
 #   QUESTION_COMMANDS_REQUIRE_ALL=1 fails a run that can't run every case,
-#   such as one with release builds on a developer's machine. Without it, the
-#   last line names the cases that were skipped and why.
+#   such as one with release builds on a developer's machine. It is set by
+#   itself in GitHub Actions. Without it, the last line names the cases that
+#   were skipped and why.
 #
 # Exit codes:
 #   0 -- all cases that ran pass
@@ -104,6 +105,7 @@ PASS_COUNT=0
 FAIL_COUNT=0
 pass() { printf 'PASS: %s\n' "$*"; PASS_COUNT=$((PASS_COUNT + 1)); }
 fail() { printf 'FAIL: %s\n' "$*"; FAIL_COUNT=$((FAIL_COUNT + 1)); }
+[ "${GITHUB_ACTIONS:-}" = true ] && QUESTION_COMMANDS_REQUIRE_ALL=1
 SKIPPED=""
 # not_run <cases> <why>: cases this run can't run, named in its last line.
 not_run() {

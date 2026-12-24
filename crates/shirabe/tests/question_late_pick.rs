@@ -372,9 +372,9 @@ fn a_later_message_too_long_for_the_guard_or_naming_no_turn_ends_the_turn() {
     doubtful(&[nameless], says, "SOMEONES-WORDS");
 }
 
-/// niwa's record of this session: one entry of `kind`, dated a minute after
-/// the pick.
-fn ledger(s: &Standin, kind: &str) -> String {
+/// niwa's record of this session: one entry of each of `kinds`, a second
+/// apart, from a minute after the pick.
+fn ledger(s: &Standin, kinds: &[&str]) -> String {
     use std::os::unix::fs::PermissionsExt;
     let root = s.root.join("ws");
     std::fs::create_dir_all(root.join(".niwa")).unwrap();
@@ -382,14 +382,12 @@ fn ledger(s: &Standin, kind: &str) -> String {
     let state = root.join(".niwa-launch/session-state");
     std::fs::create_dir_all(&state).unwrap();
     let at = now_ms() - AGO_MS + 60_000;
-    let mut entry = json!({"at": stamp(at), "kind": kind});
-    let mut schema = "niwa.session-state/v2";
-    if kind == "observe" {
-        entry["by"] = json!({"watcher": {"pid": 1, "host": "h", "start": stamp(at - 60_000)},
-                             "armed_by_user": "u"});
-        schema = "niwa.session-state/v1";
-    }
-    let body = json!({"schema": schema, "session_id": HID, "ledger": [entry]});
+    let entries: Vec<Value> = kinds
+        .iter()
+        .enumerate()
+        .map(|(i, k)| json!({"at": stamp(at + 1_000 * i as i64), "kind": k}))
+        .collect();
+    let body = json!({"schema": "niwa.session-state/v2", "session_id": HID, "ledger": entries});
     let p = state.join(format!("{HID}.json"));
     std::fs::write(&p, body.to_string()).unwrap();
     std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o600)).unwrap();
@@ -397,34 +395,49 @@ fn ledger(s: &Standin, kind: &str) -> String {
 }
 
 #[test]
-fn only_a_prompt_niwa_certainly_sent_is_left_out_of_the_owners_words() {
-    // Dated just after the ledger's entry.
-    let later = |mut e: Value| {
-        e["timestamp"] = json!(stamp(now_ms() - AGO_MS + 70_000));
-        e
-    };
-    let said = later(typed("P3", 3, "m3", "SOMEONES-WORDS"));
-    let with = |after: &[Value], kind: &str| {
-        let s = session(after);
-        let state = ledger(&s, kind);
+fn a_message_niwas_ledger_claims_is_still_shown() {
+    // Dated just after the ledger's entry, so niwa's rule claims the turn or
+    // leaves it nobody's. Either way it may be the owner taking the pick back.
+    let mut said = typed("P3", 3, "m3", "no, use SQLite");
+    said["timestamp"] = json!(stamp(now_ms() - AGO_MS + 70_000));
+    for kinds in [
+        &["observe"][..],
+        &["outside-resume"],
+        &["retask", "outside-resume"],
+    ] {
+        let s = session(&[said.clone()]);
+        let state = ledger(&s, kinds);
         let mut c = command(&s, "1", &[]);
-        let out = c.env("NIWA_SESSION_STATE_DIR", state).output().unwrap();
-        (s, out)
+        let out = c.env("NIWA_SESSION_STATE_DIR", &state).output().unwrap();
+        let e = refused(&s, &out);
+        assert_eq!(
+            e["typed_since"][0]["text"],
+            json!("no, use SQLite"),
+            "{kinds:?}"
+        );
+        let mut c = command(&s, "1", &["--unrelated-through", "m3"]);
+        let out = c.env("NIWA_SESSION_STATE_DIR", &state).output().unwrap();
+        stored(&s, &out);
+    }
+}
+
+#[test]
+fn words_typed_into_another_prompt_are_read_before_the_pick_is_stored() {
+    let other = |answer: &str| {
+        let mut ask = ask("toolu_other", "sid-solo/0000000000ff");
+        ask["message"]["content"][0]["input"]["questions"][0]["question"] = json!("Which cache?");
+        ask["message"]["content"][0]["input"]["questions"][0]["options"] =
+            json!([{"label": "Redis"}]);
+        let mut result = picked("P3", 3, "toolu_other");
+        result["toolUseResult"]["answers"] = json!({"Which cache?": answer});
+        session(&[notice("P3", 3), ask, result])
     };
-    let (s, out) = with(&[said.clone()], "observe");
-    stored(&s, &out);
-    let unsure = |after: &[Value], kind: &str| {
-        let (s, out) = with(after, kind);
-        let msg = refused(&s, &out)["message"].to_string();
-        assert!(msg.contains("doesn't say who started"), "{msg}");
-        assert!(!String::from_utf8_lossy(&out.stdout).contains("SOMEONES-WORDS"));
-    };
-    // The session was resumed and a message followed: niwa can't say whose,
-    // and it may be the owner taking the pick back.
-    unsure(&[said.clone()], "outside-resume");
-    // niwa's prompt may be the queued one, and the next turn the owner's.
-    let landed = later(queued("q1", "carry on", json!({"kind": "human"})));
-    unsure(&[landed, said], "observe");
+    let s = other("Redis");
+    stored(&s, &answer(&s, "1", &[]));
+    let s = other("Redis. And for the store, no, use SQLite");
+    let e = refused(&s, &answer(&s, "1", &[]));
+    let text = e["typed_since"][0]["text"].as_str().unwrap();
+    assert!(text.contains("no, use SQLite"), "{e}");
 }
 
 #[test]
