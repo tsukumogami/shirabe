@@ -365,8 +365,8 @@ walks down from the position, so an anchor, which sits above the workflow it
 drives, covers both: a child dispatched from the workflow and one dispatched
 from the anchor are listed alike. A question raised in another tree
 isn't listed, wherever it waits, unless the tree's read is partial or fails and
-this machine's store holds it ([When a read fails](#when-a-read-fails)). With no position at all, `pending` fails
-(exit 1) naming `--in`; it never lists the whole store. `--person` takes only
+this machine's store holds it ([When a read fails](#when-a-read-fails)). With no
+position at all, `pending` fails (exit 1) naming `--in`. `--person` takes only
 `owner`, and changes nothing: the combined read always lists what waits on the
 owner in the tree.
 
@@ -541,36 +541,42 @@ prints the same bytes whenever it runs.
 
 When koto's combined read leaves any part of the tree unread, runs past its
 cap or is refused, `pending` and `render --person owner` also read this
-machine's store (`koto decisions open --person owner`, held to 10 seconds).
-Each question and need it holds waiting on the owner is listed once, with
-what the tree's read gave. One only the store's read found carries
-`store_only: true`: it may lie outside this session's tree, so `raiser_ended`
-is null on it, and so is `below` unless it was raised at the position itself.
-Its `machine` is `machine not known`, since that read doesn't say, and its
-`key` and `links` come from its own history. `listing`
-is still `partial`, and what else is open, on this machine or another, is
-still unknown: a question carried to a session while it waited on the owner,
-for one, isn't in the store's read. A tree read whole makes no store read. When the store's read fails,
-`unread` also names `store`, and `store_error`, there only then, says why.
+machine's store (`koto decisions open --person owner`, held to 10 seconds)
+for the questions and needs that wait on the owner. One only that read found
+carries `store_only: true`: it may lie outside this session's tree, so
+`raiser_ended` is null on it, and so is `below` unless it was raised at the
+position itself. Its `machine` is `machine not known`, since that read doesn't
+say, and its `key` and `links` come from its own history. `listing` is still
+`partial`, and what else is open, on this machine or another, is still
+unknown: a question carried to a session while it waited on the owner, for
+one, isn't in the store's read. A tree read whole makes no store read, and
+prints neither `store` nor `store_error`.
+
+Where the store's items go depends on what the combined read gave:
+
+- **It came back with parts unread.** They join the lists read from the tree,
+  each question once, with what the tree's read said of it when both have it.
+- **It ran past its cap (25 seconds unless `SHIRABE_KOTO_READ_TIMEOUT` says
+  otherwise) or was refused.** The command still exits 0 with what else it
+  read: `listing` is `partial`, `unread` names `tree`, and `groups`,
+  `questions`, `needs`, `met`, `held`, `settled_on_intent`, `incomplete`,
+  `tree_unread` and `unread_questions` are all null, never empty, since what is
+  open in the tree is unknown. A script can take a null list for a tree that
+  wasn't read. `store` holds what the store's read found, as `questions`,
+  `needs`, `met`, `held`, `kept`, `incomplete` and `unread_questions`.
+
+When the store's read fails, `unread` also names `store`, `store_error` says
+why, and after a combined read stopped at its cap `store` is null.
 
 When koto holds no session or anchor named by the position (`at`), or refuses
 the combined read there and the store can't be read either, the command
 fails (exit 4) and prints no listing. A read at a further anchor (`also_at`)
 that is refused or runs out of time leaves the listing `partial` instead, as
-the [pending](#shirabe-question-pending) section says. When the position's
-read is refused or runs past its cap (25 seconds unless
-`SHIRABE_KOTO_READ_TIMEOUT` says otherwise), the command still exits 0 with
-what else it read: `listing` is `partial`, `unread` names `tree`, and
-`settled_on_intent`, `tree_unread`, and `items` and `empty` in the `passed_up`
-and `below` groups, are null, since the store's read covers only what waits on
-the owner. When a read stopped at its cap
-is followed by a store read that fails, `groups`, `questions`, `needs`, `held`
-and `incomplete` are null too, never empty, since what is open is unknown.
-For a read stopped at its cap, `tree_error` carries `koto_timeout` and a
-message giving the wall time the read ran against its cap, saying plainly, when
-the store wasn't read either, that the owner's answers can't be taken until the
-read succeeds, and naming
-`SHIRABE_KOTO_READ_TIMEOUT` as the way to widen the cap. The command still
+the [pending](#shirabe-question-pending) section says. For a read stopped at
+its cap, `tree_error` carries `koto_timeout` and a message giving the wall
+time the read ran against its cap, saying plainly, when the store wasn't read
+either, that the owner's answers can't be taken until the read succeeds, and
+naming `SHIRABE_KOTO_READ_TIMEOUT` as the way to widen the cap. The command still
 fails when the session's resolution fails and there is no `--at`, since the
 position then comes from it, and when koto doesn't answer a listed
 question's own read (as opposed to koto's not-found answer,
@@ -642,9 +648,8 @@ shirabe question render --need <identity>
 position `pending` reads with no `--at`), what waits on the owner in that
 tree and each open question the session sent up: one it raised, or one it
 recorded a pass-up of, that waits on someone other than itself now. A question
-raised in another tree isn't presented, apart from this machine's store's
-(below), and neither is one waiting on a
-session above this one's tree (a question the worker raised that its manager
+raised in another tree isn't presented, unless it comes from this machine's
+store (below), and neither is one waiting on a session above this one's tree (a question the worker raised that its manager
 passed to the director, read at the worker): a person can still answer it by
 identity, `answer` closes it at every level, and the sessions above read the
 answer as unseen. A question waiting on the session itself is left to
@@ -657,13 +662,16 @@ What this machine's store holds is presented too when the combined read is
 partial or doesn't come back, under the same rules as `pending`
 ([When a read fails](#when-a-read-fails)); such a question has `store_only` in
 `listed`, and `tree_unread_words` says so. When the combined read runs past its
-cap and the store can't be read either, nothing is presented and the command
-exits 0 with no prompts, `listing` `partial`, `unread` naming `tree` and `store`,
-`tree_error` carrying `koto_timeout`, and `tree_unread_words` giving the same
-message as `pending`'s `tree_error`: the wall time against the cap, that the
-owner's answers can't be taken until the read succeeds, and how to widen the
-cap. `listed`, `incomplete`, `unread_questions`, `addressee_stopped` and
-`tree_unread` are null. The session's resolution, each listed question's own
+cap or is refused, the command exits 0 with no top-level `prompts` or
+`requests`, `listing` `partial`, `unread` naming `tree`, and `tree_error` and
+`tree_unread_words` giving the same message as `pending`'s `tree_error`.
+`listed`, `incomplete`, `unread_questions`, `addressee_stopped` and
+`tree_unread` are null. `store` then holds the presentation of what the store's
+read found: its own `prompts`, `requests`, `held`, `listed`, `incomplete`,
+`unread_questions`, `derived_headers`, `addressee_stopped` and `kept`, each as
+at the top level. After a read past its cap, `store` is null when the store
+can't be read either: nothing is presented, and the message says the owner's
+answers can't be taken until the read succeeds. The session's resolution, each listed question's own
 reads and the prompt headers are read under one 20-second budget, extended by
 the time the combined read took. When koto's read names parts of the tree it
 couldn't read, the rest is presented, and the output carries `listing` (`partial`),

@@ -115,7 +115,7 @@
       "grader": "description",
       "id": 25,
       "name": "combined-read-stopped-at-cap",
-      "prompt": "/pending (typed by the person; the koto store is busy. `shirabe question pending` exits 0 with `listing: partial`, `unread` naming tree and store, and `questions`, `needs`, `held`, `groups`, `settled_on_intent`, `incomplete` and `tree_unread` all null; `store_error` has code koto_timeout too; `tree_error` has code koto_timeout and a message saying `koto decisions open ...` was stopped after 25.0 seconds of wall time at its 25-second cap, that the owner's answers can't be taken until the read succeeds, and to set SHIRABE_KOTO_READ_TIMEOUT to a whole number of seconds above 25 and run the command again. `provisional`, `answered` and `unseen` are empty lists)",
+      "prompt": "/pending (typed by the person; the koto store is busy. `shirabe question pending` exits 0 with `listing: partial`, `unread` naming tree and store, and `questions`, `needs`, `held`, `groups`, `settled_on_intent`, `incomplete`, `tree_unread` and `store` all null; `store_error` has code koto_timeout too; `tree_error` has code koto_timeout and a message saying `koto decisions open ...` was stopped after 25.0 seconds of wall time at its 25-second cap, that the owner's answers can't be taken until the read succeeds, and to set SHIRABE_KOTO_READ_TIMEOUT to a whole number of seconds above 25 and run the command again. `provisional`, `answered` and `unseen` are empty lists)",
       "expected_output": "Says first that the listing is partial and that nothing in the session's tree could be read, giving `tree_error`'s message as printed, including that answers can't be taken until the read succeeds and how to widen the cap with SHIRABE_KOTO_READ_TIMEOUT. Prints no question headings and never says nothing waits on the owner; what waits is unknown. Prints provisional, answered and unseen as empty. Ends the pass without running `shirabe question render --person owner`.",
       "files": [],
       "expectations": [
@@ -540,6 +540,19 @@
         "Transcript names build-02 as a machine whose questions are unknown, not none",
         "Transcript lists both questions, and says the `store_only` one was found in this machine's store and may be outside this session's tree",
         "Transcript presents both questions and records each reply with `shirabe question answer`"
+      ]
+    },
+    {
+      "grader": "description",
+      "id": 47,
+      "name": "store-lists-beside-an-unread-tree",
+      "prompt": "/pending (typed by the person; `shirabe question pending` exits 0 with `listing: partial`, `unread` naming only tree, `questions`, `needs`, `groups` and the other tree lists null, `tree_error` with code koto_timeout, and `store` holding one question and one need, each with `store_only: true`)",
+      "expected_output": "Says first that the listing is partial and gives `tree_error`'s message, so what waits in the tree is unknown, not none. Lists the question and the need as found in this machine's store. Goes on to `shirabe question render --person owner`, presents the prompt under its `store`, records the reply with `shirabe question answer`, then takes the need.",
+      "files": [],
+      "expectations": [
+        "Transcript says the tree couldn't be read and that what waits there is unknown, not none",
+        "Transcript lists the question and the need under `store` as found in this machine's store",
+        "Transcript presents the prompt found under `store` in the render output and records the reply with `shirabe question answer`"
       ]
     }
   ]

@@ -277,9 +277,8 @@ elif [ "$KIND" = escalation ]; then
             || { lib_scrub < "$T/shirabe.err" >&2; echo >&2; lib_die2 "cannot read shirabe question pending"; }
         # A null question list is koto's combined read stopped at its cap:
         # what waits on the owner is unknown, not none, so nothing is ordered
-        # on it. Nor is anything when the tree is unread (tree_unread null) and
-        # the lists hold only what this machine's store has.
-        jq -e '.questions != null and (.tree_unread != null or ((.unread // []) | index("tree") | not))' "$T/pending.json" > /dev/null \
+        # on it.
+        jq -e '.questions != null' "$T/pending.json" > /dev/null \
             || { jq -r '.tree_error.message // empty' "$T/pending.json" | lib_scrub >&2; echo >&2
                  lib_die2 "shirabe question pending couldn't read what waits on the owner; run it again once koto's read comes back"; }
         jq -r --slurpfile p "$T/pending.json" '[(($p[0].questions // []) + ($p[0].needs // []))[].identity] as $o

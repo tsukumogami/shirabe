@@ -415,7 +415,7 @@ if [ "$PERSON" != '{}' ]; then
     fi
     BACKING=$(jq -nc --argjson p "$PERSON" --arg why "$QWHY" --argjson q "${PENDING:-null}" '
         ($q // {}) as $q
-        | ((($q.incomplete // []) + (($q.unread // []) | map(select(. == "tree")))) | if type == "array" and length > 0 then "the question queue read was partial" else "" end) as $part
+        | (($q.incomplete // []) | if type == "array" and length > 0 then "the question queue read was partial" else "" end) as $part
         | $p | with_entries(.value as $key
             | ([($q.needs // [])[] | select(.key == $key) | .identity | strings][0] // null) as $id
             | ([($q.met // [])[] | select(.key == $key) | .identity | strings][0] // null) as $met

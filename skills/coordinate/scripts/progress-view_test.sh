@@ -670,14 +670,17 @@ PENDING_OUT=$(jq -nc --arg k "$KEY_CRED" '{needs: [{key: $k, identity: "coord/00
 BOUT=$(backed)
 grep -qF '| blocked; not yet backed (the question queue read was partial; no open need under' <<<"$BOUT" \
     && ok "a partial read keeps the row it can't confirm, marked not yet backed" || bad "a partial read keeps the row" "$BOUT $(cat "$T/err")"
-# A tree koto didn't read whole, or at all, leaves out needs this machine's
-# store may not hold: the listing still has a needs list, and it's partial.
-PENDING_OUT=$(jq -nc --arg k "$KEY_CRED" '{needs: [{key: $k, identity: "coord/000000000001", store_only: true}], met: [], incomplete: [], listing: "partial", unread: ["tree"], tree_unread: null}')
+# A tree that wasn't read has a null needs list, whatever this machine's store
+# holds beside it: no row is dropped on it.
+PENDING_OUT=$(jq -nc --arg k "$KEY_CRED" '{needs: null, met: null, incomplete: null, store: {needs: [{key: $k, identity: "coord/000000000001", store_only: true}]}, listing: "partial", unread: ["tree"], tree_unread: null}')
+BOUT=$(backed)
+[ "$(grep -cF 'blocked; not yet backed (the question queue read printed no needs)' <<<"$BOUT")" = 2 ] && ! grep -q "no recorded need" "$T/err" \
+    && ok "an unread tree keeps every row, marked not yet backed" || bad "an unread tree keeps every row" "$BOUT $(cat "$T/err")"
+# A tree read in part, its needs with one the store added: that one backs its row.
+PENDING_OUT=$(jq -nc --arg k "$KEY_CRED" '{needs: [{key: $k, identity: "coord/000000000001", store_only: true}], met: [], incomplete: [], listing: "partial", unread: ["tree"], tree_unread: [{machine: "host-b"}]}')
 BOUT=$(backed)
 grep -qF '| blocked; question `coord/000000000001` | credential: NPM_TOKEN |' <<<"$BOUT" \
-    && grep -qF '| `plugin-docs` | [#15](https://github.com/acme/widgets/pull/15) | blocked; not yet backed (the question queue read was partial; no open need under' <<<"$BOUT" \
-    && ! grep -q "no recorded need" "$T/err" \
-    && ok "an unread tree keeps the row its store doesn't back, marked not yet backed" || bad "an unread tree keeps the row" "$BOUT $(cat "$T/err")"
+    && ok "a need the store added to a partial listing backs its row" || bad "a need the store added to a partial listing backs its row" "$BOUT $(cat "$T/err")"
 # A row routed to the dispatcher asks no person anything and is never looked
 # up, so the queue's answer doesn't touch it: it reads as it did.
 PENDING_OUT='{"needs":[],"met":[]}'
