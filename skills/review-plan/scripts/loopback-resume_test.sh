@@ -50,9 +50,12 @@
 #   - the keys a phase writes: those the key table in plan's SKILL.md gives to
 #     "Phase N" and the phase file itself adds (koto context add, or ingest for
 #     the issue bodies). Both are needed, because a phase may also update a key
-#     that another phase writes
+#     that another phase writes. A row that names a key and one of Phases 1 to 5
+#     in any other form fails the check
 #   - the phase a resume enters: the "if key work/... exists -> Resume at Phase
-#     N" rows of plan's Resume Logic, in order
+#     N" rows of plan's Resume Logic, in order. A row that names a key in any
+#     other form fails the check, except the pending loop-back row, which
+#     check 6 reads
 #
 # Usage (from the repository root, as check-skill.sh runs it):
 #   bash skills/review-plan/scripts/loopback-resume_test.sh
@@ -273,10 +276,10 @@ has_line() {
     grep -qxF -e "$1" <<<"$2"
 }
 
-# removal_lines <target>: the non-blank lines in the fenced blocks of the
-# target's section.
-removal_lines() {
-    section "$REPO_ROOT/$REVIEW_LOOPBACK" "^### loop_target: $1 " '^(##+ |---)' |
+# fenced_lines <file> <section start>: the non-blank lines in the fenced blocks
+# of the section.
+fenced_lines() {
+    section "$REPO_ROOT/$1" "$2" '^(##+ |---)' |
         sed 's/^[0-9]*://' |
         awk '/^[ \t]*```/ { on = !on; next } on && NF'
 }
@@ -294,15 +297,23 @@ written_keys() {
 }
 
 # "<phase> <key>" per key that Phases 1 to 5 write, from plan's key table
-key_table=$(sed -nE 's/^\| `(work\/[^`]+)` \| Phase ([1-5]) \|.*/\2 \1/p' "$REPO_ROOT/$PLAN_SKILL")
+KEY_ROW_RE='^\| `(work/[^`]+)` \| Phase ([1-5]) \|.*'
+key_table=$(sed -nE "s#$KEY_ROW_RE#\\2 \\1#p" "$REPO_ROOT/$PLAN_SKILL")
+key_rows_unread=$(awk -F'|' '/^[ \t]*\|/ && $2 ~ /work\// && $3 ~ /[Pp]hase.*[1-5]/' "$REPO_ROOT/$PLAN_SKILL" |
+    grep -vE "$KEY_ROW_RE")
 # "<phase> <key>" per key row of plan's Resume Logic, in order
-resume_rows=$(section "$REPO_ROOT/$PLAN_SKILL" '^### Resume Logic' '^##+ ' |
-    sed -nE 's/^[0-9]+:if key (work\/[^ ]+) exists +-> Resume at Phase ([0-9]+).*/\2 \1/p')
+RESUME_ROW_RE='^if key (work/[^ ]+) exists +-> Resume at Phase ([0-9]+).*'
+resume_lines=$(fenced_lines "$PLAN_SKILL" '^### Resume Logic')
+resume_rows=$(sed -nE "s#$RESUME_ROW_RE#\\2 \\1#p" <<<"$resume_lines")
+resume_rows_unread=$(grep -F 'work/' <<<"$resume_lines" | grep -vE "$RESUME_ROW_RE" |
+    grep -vxF 'if keys work/review_loopback.md and work/analysis.md exist')
 targets=$(sed -nE 's/^(el)?if .*→ loop_target: ([0-9]+)[[:space:]]*$/\2/p' "$REPO_ROOT/$REVIEW_SCHEMA" | sort -u)
 sections=$(sed -nE 's/^### loop_target: ([0-9]+) .*/\1/p' "$REPO_ROOT/$REVIEW_LOOPBACK" | sort -u)
 
 [ -n "$key_table" ] || fail "$PLAN_SKILL: no key table rows found"
 [ -n "$resume_rows" ] || fail "$PLAN_SKILL: no Resume Logic key rows found"
+[ -z "$key_rows_unread" ] || fail "$PLAN_SKILL: a key table row wasn't read: $key_rows_unread"
+[ -z "$resume_rows_unread" ] || fail "$PLAN_SKILL: a Resume Logic row wasn't read: $resume_rows_unread"
 [ -n "$targets" ] || fail "$REVIEW_SCHEMA: no loop targets found"
 if [ "$targets" != "$sections" ]; then
     fail "loop targets differ: schema [$(tr '\n' ' ' <<<"$targets")], sections in $REVIEW_LOOPBACK [$(tr '\n' ' ' <<<"$sections")]"
@@ -316,7 +327,7 @@ for target in $targets; do
         continue
     fi
     phase_file="$REPO_ROOT/skills/plan/$phase_file"
-    lines=$(removal_lines "$target")
+    lines=$(fenced_lines "$REVIEW_LOOPBACK" "^### loop_target: $target ")
     removed=$(plan_keys <<<"$lines")
     unread=$(grep -vE "$KEY_RE" <<<"$lines")
     named=$(plan_keys <"$phase_file")
