@@ -695,7 +695,8 @@ attempt, oldest first, with its failed or timed-out command ids and its reason, 
 as data from earlier runs. On exit 1, when the cap is spent, it also names the two ways
 out; a failed command beside a timed-out one gets that line as a plain failure does. For a
 held skip with nothing failed (exit 1), it offers `verification_rerun` when a check timed
-out in this attempt and the cap isn't spent, and otherwise says why a re-run is refused. On
+out in this attempt and the cap isn't spent, and otherwise says why a re-run is refused, when
+it can tell. On
 exit 5 it offers `rerun` beside `hosted_of_record`, `fix` and `blocked` while a check
 timed out in this attempt and the cap isn't spent, and says a re-run after a whole-budget stop can take up to two more hours;
 once it is spent it says so and offers only the other three. A ledger that doesn't parse
