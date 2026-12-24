@@ -202,7 +202,17 @@ if [ -f "$D/fail" ]; then
                 ;;
         esac
         case "$*" in
-            "$prefix"*) refuse "$code" "$error" "$field" ;;
+            "$prefix"*)
+                # The combined read's refusal, in the shape koto prints it.
+                case "$*" in
+                    "decisions open --person owner --at "*)
+                        printf '{"error":{"code":"%s","message":"%s"},"v":1}\n' "$code" "$error"
+                        if [ -f "$D/fail-exit" ]; then exit "$(cat "$D/fail-exit")"; fi
+                        exit 1
+                        ;;
+                esac
+                refuse "$code" "$error" "$field"
+                ;;
         esac
     done < "$D/fail"
 fi

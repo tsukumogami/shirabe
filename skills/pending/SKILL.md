@@ -54,9 +54,14 @@ machine is listed like one raised here.
 When `unread` names `tree`, this machine's own store was read as well, and a
 question or need only that read found has `store_only: true`: say beside it
 that it was found in this machine's store and may be outside this session's
-tree. It is presented and answered like any other. When `tree_unread` is null
-but `questions` isn't, the tree's read didn't come back at all: give the person
-`tree_error`'s message and go on with what is listed.
+tree. It is presented like any other. When `answer` refuses its reply because
+the tree couldn't be read, say the reply isn't recorded and why. When `unread`
+names `store` too, that read failed: give `store_error`'s message, and say the
+store may hold more. When `tree_unread` is null but `questions` isn't, the
+tree's read didn't come back at all: give the person `tree_error`'s message and
+go on with what is listed. The `passed_up` and `below` groups then have null
+`items`: print those headings as unknown, not empty, and an empty owner heading
+as nothing found in this machine's store, with the rest unknown.
 
 When `unread` names `tree` and `questions` is null, neither koto's combined
 read nor the store's came back, so nothing was read and `tree_unread`

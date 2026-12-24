@@ -172,7 +172,11 @@ fn assert_stopped_at_cap(e: &Value, cap: u64, store_read: bool) {
         !store_read,
         "{msg}"
     );
-    assert_eq!(msg.contains("again. Every question"), store_read, "{msg}");
+    assert_eq!(
+        msg.contains("again. What `koto decisions open --person owner` finds"),
+        store_read,
+        "{msg}"
+    );
 }
 
 #[test]
@@ -561,6 +565,7 @@ fn store_questions_are_listed_when_the_tree_read_times_out() {
     for part in ["tree_unread", "settled_on_intent"] {
         assert_eq!(p[part], Value::Null, "{part}: {p}");
     }
+    assert_other_groups_unknown(&p);
 }
 
 #[test]
@@ -575,27 +580,83 @@ fn store_questions_are_listed_when_koto_refuses_the_tree_read() {
     assert!(marks(&p, "questions").contains(&(far, true)), "{p}");
     assert_eq!(p["listing"], json!("partial"), "{p}");
     assert_eq!(p["tree_error"]["code"], json!("store_locked"), "{p}");
+    let msg = p["tree_error"]["message"].as_str().unwrap();
+    assert!(msg.contains("locked by another process"), "{msg}");
+    assert_other_groups_unknown(&p);
+}
+
+/// The store's read says nothing of what waits on a session: those two
+/// groups are null, never empty, and the owner's is listed.
+fn assert_other_groups_unknown(p: &Value) {
+    assert_eq!(p["groups"][0]["empty"], json!(false), "{p}");
+    for (n, name) in [(1, "passed_up"), (2, "below")] {
+        let g = &p["groups"][n];
+        assert_eq!(g["name"], json!(name), "{p}");
+        assert_eq!(
+            (&g["items"], &g["empty"]),
+            (&Value::Null, &Value::Null),
+            "{p}"
+        );
+    }
+}
+
+#[test]
+fn render_presents_store_questions_beside_a_partial_or_refused_tree() {
+    for refused in [false, true] {
+        let s = Standin::new();
+        let (tree, far, need) = tree_and_store(&s);
+        if refused {
+            s.write(
+                "fail",
+                "decisions open --person owner --at|store_locked|the store is locked\n",
+            );
+        } else {
+            s.fleet(
+                None,
+                &[item(&tree, "worker", "this-host", "person:owner")],
+                &[unread_part()],
+            );
+        }
+        let r = run(&s, &["render", "--person", "owner"]);
+        let mut listed = marks(&r, "listed");
+        listed.sort();
+        let mut want = vec![(tree, refused), (far, true), (need.clone(), true)];
+        want.sort();
+        assert_eq!(listed, want, "{EXPECTED}: {r}");
+        assert!(r["requests"].to_string().contains(&need), "{r}");
+        assert_eq!(r["listing"], json!("partial"), "{r}");
+        assert_eq!(r["unread"], json!(["tree"]), "{r}");
+        let parts = if refused {
+            Value::Null
+        } else {
+            json!([unread_part()])
+        };
+        assert_eq!(r["tree_unread"], parts, "{r}");
+    }
 }
 
 #[test]
 fn store_questions_are_not_read_for_a_position_koto_does_not_hold() {
     let s = Standin::new();
     tree_and_store(&s);
-    // The code decides, not the words.
-    s.write(
-        "fail",
-        "decisions open --person owner --at|unknown_session|anything at all\n",
-    );
-    for args in [&["pending"][..], &["render", "--person", "owner"][..]] {
-        let out = s
-            .cmd(args)
-            .env("CLAUDE_CODE_SESSION_ID", HID)
-            .assert()
-            .code(4)
-            .get_output()
-            .clone();
-        let j = json(&out.stdout);
-        assert_eq!(j["error"]["code"], json!("unknown_session"), "{j}");
+    // koto's codes for a missing session and a missing anchor. The code
+    // decides, not the words.
+    for code in ["unknown_session", "no_anchor"] {
+        s.write(
+            "fail",
+            &format!("decisions open --person owner --at|{code}|anything at all\n"),
+        );
+        for args in [&["pending"][..], &["render", "--person", "owner"][..]] {
+            let out = s
+                .cmd(args)
+                .env("CLAUDE_CODE_SESSION_ID", HID)
+                .assert()
+                .code(4)
+                .get_output()
+                .clone();
+            let j = json(&out.stdout);
+            assert_eq!(j["error"]["code"], json!(code), "{j}");
+        }
     }
     assert_eq!(store_reads(&s), 0, "{:?}", s.log());
 }
@@ -645,7 +706,9 @@ fn a_store_question_with_no_stored_content_is_marked_among_the_incomplete() {
     std::fs::remove_file(s.data.join("content").join(far.replace('/', "_"))).unwrap();
     s.write("sleep", TREE_ONLY);
     let p = run(&s, &["pending"]);
-    assert_eq!(marks(&p, "incomplete"), [(far, true)], "{p}");
+    assert_eq!(marks(&p, "incomplete"), [(far.clone(), true)], "{p}");
+    let r = run(&s, &["render", "--person", "owner"]);
+    assert_eq!(marks(&r, "incomplete"), [(far, true)], "{r}");
 }
 
 #[test]

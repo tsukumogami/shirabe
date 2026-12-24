@@ -653,17 +653,24 @@ fn check_of(error: &str) -> Option<String> {
     Some(rest[..end].to_string())
 }
 
-/// koto's refusal from a call that exited non-zero.
+/// koto's refusal from a call that exited non-zero. koto prints
+/// `{"code", "error", "field"}`, and from the combined read
+/// `{"error": {"code", "message"}, "v": 1}`.
 fn refusal(args: &[&str], out: &Output) -> Refused {
     let parsed: Option<Value> = serde_json::from_slice(&out.stdout).ok();
+    let nested = parsed
+        .as_ref()
+        .and_then(|v| v.get("error"))
+        .filter(|e| e.is_object());
     let get = |k: &str| {
-        parsed
-            .as_ref()
+        nested
+            .or(parsed.as_ref())
             .and_then(|v| v.get(k))
             .and_then(Value::as_str)
             .map(str::to_string)
     };
-    let error = get("error").unwrap_or_else(|| {
+    let message = if nested.is_some() { "message" } else { "error" };
+    let error = get(message).unwrap_or_else(|| {
         let e = String::from_utf8_lossy(&out.stderr).trim().to_string();
         if e.is_empty() {
             format!("{} exited {}", command_line(args), out.code.unwrap_or(-1))
@@ -1160,6 +1167,15 @@ mod tests {
             stderr: Vec::new(),
         };
         refusal(&["session", "origin", "--", "s"], &out)
+    }
+
+    #[test]
+    fn the_combined_reads_nested_refusal_keeps_its_code_and_message() {
+        let r = refused_from(
+            r#"{"error":{"code":"no_anchor","message":"no anchor named 'a' in the local store"},"v":1}"#,
+        );
+        assert_eq!(r.code, "no_anchor");
+        assert_eq!(r.error, "no anchor named 'a' in the local store");
     }
 
     #[test]

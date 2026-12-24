@@ -80,7 +80,8 @@ combined read never leaves the reads after it with no time. So, however large
 the store, a person waits at most about 30 seconds for `answer` or `settle`
 (the 20-second budget and the 10-second write), and for
 `render --person owner` the combined read's cap plus the 20-second budget,
-about 45 at the default cap.
+about 45 at the default cap, and up to 10 seconds more when the tree isn't
+read whole and this machine's store is read as well.
 
 **Widening the combined read's cap.** On a large store the combined read
 can take well past 25 seconds, and every `pending` and `render --person
@@ -544,8 +545,10 @@ Each question and need it holds waiting on the owner is listed once, with
 what the tree's read gave. One only the store's read found carries
 `store_only: true`: it may lie outside this session's tree, so `raiser_ended`
 is null on it, and so is `below` unless it was raised at the position itself.
-`listing` is still `partial`, and what is open on other machines is still
-unknown. A tree read whole makes no store read. When the store's read fails,
+Its `machine` is `machine not known`, since that read doesn't say. `listing`
+is still `partial`, and what else is open, on this machine or another, is
+still unknown: a question carried to a session while it waited on the owner,
+for one, isn't in the store's read. A tree read whole makes no store read. When the store's read fails,
 `unread` also names `store`, and `store_error`, there only then, says why.
 
 When koto holds no session or anchor named by the position (`at`), or refuses
@@ -556,7 +559,9 @@ the [pending](#shirabe-question-pending) section says. When the position's
 read is refused or runs past its cap (25 seconds unless
 `SHIRABE_KOTO_READ_TIMEOUT` says otherwise), the command still exits 0 with
 what else it read: `listing` is `partial`, `unread` names `tree`, and
-`settled_on_intent` and `tree_unread` are null. When a read stopped at its cap
+`settled_on_intent`, `tree_unread`, and `items` and `empty` in the `passed_up`
+and `below` groups, are null, since the store's read covers only what waits on
+the owner. When a read stopped at its cap
 is followed by a store read that fails, `groups`, `questions`, `needs`, `held`
 and `incomplete` are null too, never empty, since what is open is unknown.
 For a read stopped at its cap, `tree_error` carries `koto_timeout` and a
@@ -594,9 +599,10 @@ when that's shorter; a call is not started once the deadline has passed.
 
 A part that isn't read never shows as an empty list. `listing` is `complete`
 when every part was read and `partial` otherwise, and `unread` names the parts
-not read, in the order `in`, `tree`, `provisional`, `answered`, `unseen`. Each
-part has its own error field (`in_error`, `tree_error`, `provisional_error`,
-`answered_error`, `unseen_error`): null when the part was read, else a `code`
+not read, in the order `in`, `tree`, `store`, `provisional`, `answered`,
+`unseen`. Each part has its own error field (`in_error`, `tree_error`,
+`provisional_error`, `answered_error`, `unseen_error`, and `store_error`,
+there only when that read failed): null when the part was read, else a `code`
 and a `message` naming what was not read and why. A read stopped at its bound
 carries `koto_timeout`. When a part failed, the command still exits 0 with
 what it did read:

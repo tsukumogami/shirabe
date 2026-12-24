@@ -2246,7 +2246,7 @@ impl Reads {
 }
 
 /// What a listing says when the tree wasn't read whole and the store was.
-const STORE_READ_WORDS: &str = "Every question and need this machine's store holds waiting on the owner is listed all the same; one only the store's read found is marked `store_only` and may lie outside this session's tree. What is open on other machines is unknown.";
+const STORE_READ_WORDS: &str = "What `koto decisions open --person owner` finds in this machine's store is listed all the same; a question or need only that read found is marked `store_only` and may lie outside this session's tree. What else is open, on this machine or another, is unknown.";
 
 /// The items of `koto decisions open --person owner`, the open questions in
 /// this machine's store that wait on the owner, in the shape of the combined
@@ -2275,7 +2275,9 @@ fn store_items() -> Result<Vec<Value>, koto::Refused> {
                 "identity": q["identity"],
                 "question": q["text"],
                 "raised_by": q["session"],
-                "machine": "this machine",
+                // The store's read doesn't say, and the store can hold a copy
+                // of another machine's session.
+                "machine": "machine not known",
                 "age_seconds": age,
                 "waiting_on": format!("person:{OWNER}"),
                 "kind": "open",
@@ -2286,9 +2288,9 @@ fn store_items() -> Result<Vec<Value>, koto::Refused> {
 }
 
 /// Whether koto refused a combined read because it holds no such position,
-/// told by koto's code: `unknown_session` from the combined read.
+/// told by koto's code: `unknown_session` or, for an anchor, `no_anchor`.
 fn no_such_position(r: &koto::Refused) -> bool {
-    r.code == "unknown_session" || r.not_found()
+    matches!(r.code.as_str(), "unknown_session" | "no_anchor") || r.not_found()
 }
 
 /// Add the store's items to a tree read that came back partial or not at
@@ -3303,8 +3305,10 @@ fn listing_position(
 /// The groups `pending` sorts its open questions into by who they wait on,
 /// in the order a reader is shown them: the owner, then this session (what
 /// was passed up to it), then everything else in its tree. Each group is
-/// there, marked `empty`, whatever it holds.
-fn groups(elements: &[&Value], here: Option<&str>, anchors: &[&str]) -> Value {
+/// there, marked `empty`, whatever it holds. With `owner_only`, only what
+/// waits on the owner was read: the other groups' `items` and `empty` are
+/// null, unknown rather than empty.
+fn groups(elements: &[&Value], here: Option<&str>, anchors: &[&str], owner_only: bool) -> Value {
     let to_here = |w: &str| {
         here.iter()
             .chain(anchors)
@@ -3335,11 +3339,18 @@ fn groups(elements: &[&Value], here: Option<&str>, anchors: &[&str]) -> Value {
     }
     let here_label = here.map(|h| format!("session:{h}"));
     let group = |name: &str, waiting_on: Value, items: Vec<Value>| json!({"name": name, "waiting_on": waiting_on, "empty": items.is_empty(), "items": items});
-    json!([
+    let mut all = [
         group("owner", json!(format!("person:{OWNER}")), owner),
         group("passed_up", json!(here_label), passed_up),
         group("below", Value::Null, below),
-    ])
+    ];
+    if owner_only {
+        for g in &mut all[1..] {
+            g["empty"] = Value::Null;
+            g["items"] = Value::Null;
+        }
+    }
+    json!(all)
 }
 
 /// Put each open ask's `about` on its element: the note on the pull request
@@ -3632,17 +3643,22 @@ fn pending_cmd(a: &PendingArgs) -> Result<Value, Failure> {
         .chain(&listing.also)
         .map(String::as_str)
         .collect();
+    // The store's read lists only what waits on the owner, and only open
+    // questions, so with the tree's read gone the rest stays unknown.
+    let tree_came_back = reads.tree_failed.is_none();
     out.insert(
         "groups".into(),
-        groups(&open_elements, Some(own.as_str()), &anchors),
+        groups(
+            &open_elements,
+            Some(own.as_str()),
+            &anchors,
+            !tree_came_back,
+        ),
     );
     out.insert("questions".into(), json!(ready));
     out.insert("needs".into(), json!(needs));
     out.insert("met".into(), json!(met));
     out.insert("held".into(), json!(held));
-    // The store lists only open questions and no tree, so with the tree's
-    // read gone these two stay unknown.
-    let tree_came_back = reads.tree_failed.is_none();
     out.insert(
         "settled_on_intent".into(),
         if tree_came_back {
@@ -4051,12 +4067,16 @@ fn render_cmd(a: &RenderArgs) -> Result<Value, Failure> {
                     Some(e) => format!("its record couldn't be read on this machine ({e})"),
                     None => "it was raised with no stored content".to_string(),
                 };
-                incomplete.push(json!({
+                let mut left_out = json!({
                     "identity": q.identity,
                     "session": q.element.get("session").cloned().unwrap_or(Value::Null),
                     "machine": q.element.get("machine").cloned().unwrap_or(Value::Null),
                     "reason": reason,
-                }));
+                });
+                if q.element.get("store_only") == Some(&Value::Bool(true)) {
+                    left_out["store_only"] = json!(true);
+                }
+                incomplete.push(left_out);
                 continue;
             };
             let raiser = q
