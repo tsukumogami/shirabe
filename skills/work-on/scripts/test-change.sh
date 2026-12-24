@@ -286,6 +286,17 @@ clean() {
     printf '%s' "$1" | LC_ALL=C tr '\000-\037\177' ' ' | cut -c "1-$TEXT_MAX"
 }
 
+# clean_paths <file>: every line of <file> as clean() gives it, in place and in
+# order, with one pass for the whole list. Undecided when it fails or the
+# number of lines changed, since the callers read the lines beside another
+# list.
+clean_paths() {
+    LC_ALL=C tr '\000-\011\013-\037\177' ' ' < "$1" | cut -c "1-$TEXT_MAX" > "$1.clean" \
+        || undecided "could not clean the unit's test paths"
+    [ "$(wc -l < "$1")" -eq "$(wc -l < "$1.clean")" ] || undecided "could not clean the unit's test paths: a line was lost"
+    mv "$1.clean" "$1"
+}
+
 # ctx_has <session> <key>: 0 when the key is present, 1 when koto answers that
 # it is absent, 2 when the read failed. koto's `context exists` answers an
 # absent key with exit 1 and nothing on stdout; a refusal (a session bound to
@@ -604,11 +615,13 @@ compute_items() {
     ( cd "$H_WORKTREE" && test_classify_unit "$H_BASE" "$head" "$TMP/rules" "$TMP/record" ) > "$TMP/classified" 2>"$TMP/classify.err" \
         || undecided "could not classify the unit's test files: $(head -c 300 "$TMP/classify.err")"
 
-    : > "$TMP/items"
     while IFS="$tab" read -r label path digest; do
         [ "$label" = edited ] || continue
-        printf '%s\t%s\n' "$(clean "$path")" "$digest" >> "$TMP/items"
-    done < "$TMP/classified"
+        printf '%s\n' "$path" >&3
+        printf '%s\n' "$digest" >&4
+    done < "$TMP/classified" 3> "$TMP/item_paths" 4> "$TMP/item_digests"
+    clean_paths "$TMP/item_paths"
+    paste "$TMP/item_paths" "$TMP/item_digests" > "$TMP/items" || undecided "could not list the unit's edited tests"
     if [ -s "$TMP/record" ]; then
         jq -r '(.observations // {}) | to_entries[] | select(.value.digest != null) | "observation:\(.key)\t\(.value.digest)"' \
             "$TMP/record" >> "$TMP/items" 2>>"$ERRLOG" || undecided "could not read the observations from $RECORD_KEY"
@@ -618,13 +631,17 @@ compute_items() {
 # uncommitted: prints a reason when the work tree has changes to tracked files
 # or untracked files under a test-class path, which a count would miss.
 uncommitted() {
-    local globs f
-    if ! G diff --quiet HEAD -- 2>>"$ERRLOG"; then
-        echo "uncommitted changes to tracked files; commit them so they are classified"
-        return 0
-    fi
+    local globs f rc=0
+    G diff --quiet HEAD -- 2>>"$ERRLOG" || rc=$?
+    case "$rc" in
+        0) ;;
+        1) echo "uncommitted changes to tracked files; commit them so they are classified"
+           return 0 ;;
+        *) undecided "could not compare the work tree with HEAD (git diff exited $rc)" ;;
+    esac
     globs=$(awk -F '\t' '$1 == "class" && $2 == "test" && $3 != "" { print $3 }' "$TMP/rules")
-    G ls-files --others --exclude-standard -z 2>>"$ERRLOG" | tr '\0' '\n' > "$TMP/untracked"
+    G ls-files --others --exclude-standard -z 2>>"$ERRLOG" | tr '\0' '\n' > "$TMP/untracked" \
+        || undecided "could not list the untracked files, so a test file among them would be missed"
     while IFS= read -r f; do
         [ -n "$f" ] || continue
         if _tc_is_test "$f" "$globs"; then
@@ -815,14 +832,18 @@ judge_items() {
     [ "$rc" = 0 ] || [ -s "$TMP/due" ] || undecided "panel-scope.sh --due-items held with nothing named"
     while IFS="$tab" read -r path why panel; do
         [ -n "$path" ] || continue
-        path=$(clean "$path")
+        printf '%s\n' "$path" >&3
+        printf '%s\t%s\n' "$why" "$panel" >&4
+    done < "$TMP/due" 3> "$TMP/due_paths" 4> "$TMP/due_whys"
+    clean_paths "$TMP/due_paths"
+    while IFS= read -r path <&3 && IFS="$tab" read -r why panel <&4; do
         case "$why" in
             due) printf '%s\t%s due for %s\n' "$path" "$path" "$panel" ;;
             weakens) printf '%s\t%s weakens: an open finding of %s\n' "$path" "$path" "$panel" ;;
             "not shown") printf '%s\t%s not shown: an open finding of %s\n' "$path" "$path" "$panel" ;;
             *) printf '%s\t%s %s for %s\n' "$path" "$path" "$(clean "$why")" "$panel" ;;
         esac
-    done < "$TMP/due" > "$TMP/item_held"
+    done 3< "$TMP/due_paths" 4< "$TMP/due_whys" > "$TMP/item_held"
 }
 
 NO_PANEL=""
