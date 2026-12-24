@@ -58,11 +58,11 @@ name: macOS floor
 # required-checks list in prepare-release.yml names each slice.
 #
 # The suites that take under two minutes run together in one job, `folded`,
-# rather than a macOS job each (FLOOR_FOLDED_SUITES below); every other suite
-# keeps its own job in the `floor` matrix. The fold was measured: each folded
-# suite's job took under two minutes in every completed scheduled or
-# dispatched run read for it. The folded job's setup is every tool its suites
-# need, and a suite whose own job has a step setup-suites has no input for
+# rather than a macOS job each (FLOOR_FOLDED_SUITES below); every suite
+# neither sliced nor folded keeps its own job in the `floor` matrix. The fold
+# was measured: each folded suite's job took under two minutes in every
+# completed scheduled or dispatched run read for it. The folded job's setup is
+# every tool its suites need, and a suite whose own job has a step setup-suites has no input for
 # stays out of it. Its one floor call runs the suites in turn, its log and
 # its summary name each suite's result, and an error annotation names the
 # failed ones, so scripts/macos-floor-verdict.sh still reads a result per
@@ -351,7 +351,8 @@ jobs:
       || needs.coordinate.result != 'success'
       || (needs.folded.result != 'success' && needs.folded.result != 'skipped'))
     runs-on: ubuntu-latest
-    # checks: read is for the annotations that name the folded job's suites.
+    # checks: read is for the annotations that name the sliced suites and the
+    # folded job's suites.
     permissions:
       actions: read
       checks: read

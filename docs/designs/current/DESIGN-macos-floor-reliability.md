@@ -521,6 +521,9 @@ about 222 minutes. The only addition is the retry: at most once per run,
 lost jobs only. A release that finds a green run for its commit starts
 none.
 
+These figures predate the coordinate slices, which add three jobs and an
+expected ten or so macOS minutes to each run.
+
 ### Considered and left out
 
 Left out as unneeded now, and listed in Absorbed PRD: an issue per failing suite

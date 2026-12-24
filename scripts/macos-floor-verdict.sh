@@ -223,8 +223,7 @@ if ! jq -r -s --arg prefix "$JOB_PREFIX" --argjson timeout "$TIMEOUT_SECONDS" \
                          elif $of > 0 and all(range(1; $of + 1); "\(.)/\($of)" | IN($ok[]))
                          then "passed"
                          else "not_run" end)})) as $slices
-    | [$jobs[] | select(.n == null) | {suite, result}
-        | select(.suite | IN($slices[].suite) | not)] as $whole
+    | [$jobs[] | select(.n == null) | {suite, result}] as $whole
     | [$sliced | split(" ")[] | select(. != "")
         | select(IN($slices[].suite, $whole[].suite) | not)
         | {suite: ., result: "not_run"}] as $absent
