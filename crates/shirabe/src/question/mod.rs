@@ -3011,11 +3011,20 @@ fn finish(g: Gathered, position: Option<&str>, passed_at: Option<Option<&str>>) 
         if store_only {
             e.insert("store_only".into(), json!(true));
         }
-        e.insert("key".into(), s(&item["key"]));
-        e.insert(
-            "links".into(),
-            untrusted::value(&item.get("links").cloned().unwrap_or_else(|| json!([]))),
-        );
+        // The store's listing prints neither, so a question only it found
+        // takes both from its own history.
+        let of_history = |field: &str| {
+            h.as_ref()
+                .filter(|_| store_only)
+                .and_then(|h| h.raw["question"].get(field))
+                .filter(|v| v.is_string())
+        };
+        e.insert("key".into(), s(of_history("key").unwrap_or(&item["key"])));
+        let links = match of_history("links_to") {
+            Some(l) => json!([l]),
+            None => item.get("links").cloned().unwrap_or_else(|| json!([])),
+        };
+        e.insert("links".into(), untrusted::value(&links));
         e.insert(
             "history_error".into(),
             history_error.map_or(Value::Null, |m| json!(untrusted::text(&m))),

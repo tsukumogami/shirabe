@@ -364,7 +364,8 @@ the one resolved for the harness session, else that session. koto's read
 walks down from the position, so an anchor, which sits above the workflow it
 drives, covers both: a child dispatched from the workflow and one dispatched
 from the anchor are listed alike. A question raised in another tree
-isn't listed, wherever it waits. With no position at all, `pending` fails
+isn't listed, wherever it waits, unless the tree's read is partial or fails and
+this machine's store holds it ([When a read fails](#when-a-read-fails)). With no position at all, `pending` fails
 (exit 1) naming `--in`; it never lists the whole store. `--person` takes only
 `owner`, and changes nothing: the combined read always lists what waits on the
 owner in the tree.
@@ -545,7 +546,8 @@ Each question and need it holds waiting on the owner is listed once, with
 what the tree's read gave. One only the store's read found carries
 `store_only: true`: it may lie outside this session's tree, so `raiser_ended`
 is null on it, and so is `below` unless it was raised at the position itself.
-Its `machine` is `machine not known`, since that read doesn't say. `listing`
+Its `machine` is `machine not known`, since that read doesn't say, and its
+`key` and `links` come from its own history. `listing`
 is still `partial`, and what else is open, on this machine or another, is
 still unknown: a question carried to a session while it waited on the owner,
 for one, isn't in the store's read. A tree read whole makes no store read. When the store's read fails,
@@ -640,7 +642,8 @@ shirabe question render --need <identity>
 position `pending` reads with no `--at`), what waits on the owner in that
 tree and each open question the session sent up: one it raised, or one it
 recorded a pass-up of, that waits on someone other than itself now. A question
-raised in another tree isn't presented, and neither is one waiting on a
+raised in another tree isn't presented, apart from this machine's store's
+(below), and neither is one waiting on a
 session above this one's tree (a question the worker raised that its manager
 passed to the director, read at the worker): a person can still answer it by
 identity, `answer` closes it at every level, and the sessions above read the

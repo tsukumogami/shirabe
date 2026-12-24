@@ -546,6 +546,32 @@ fn store_questions_are_listed_once_beside_a_partial_tree() {
     assert!(s.writes().is_empty());
 }
 
+// koto's store listing prints no key and no links, and /coordinate finds a
+// need by its key: both come from the question's own history.
+#[test]
+fn store_questions_carry_the_key_and_links_their_history_holds() {
+    let s = Standin::new();
+    let (_, far, need) = tree_and_store(&s);
+    let path = format!("history/{}", need.replace('/', "_"));
+    let mut h: Value = serde_json::from_slice(&std::fs::read(s.data.join(&path)).unwrap()).unwrap();
+    h["question"]["key"] = json!("need/credential-npm");
+    h["question"]["links_to"] = json!(far);
+    s.write(&path, h.to_string());
+    s.write("sleep", TREE_ONLY);
+    let p = run(&s, &["pending"]);
+    let n = &p["needs"][0];
+    assert_eq!(n["identity"], json!(need), "{EXPECTED}: {p}");
+    assert_eq!(n["key"], json!("need/credential-npm"), "{p}");
+    assert_eq!(n["links"], json!([far]), "{p}");
+    let q = p["questions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|q| q["identity"] == json!(far))
+        .unwrap();
+    assert_eq!((&q["key"], &q["links"]), (&Value::Null, &json!([])), "{p}");
+}
+
 #[test]
 fn store_questions_are_listed_when_the_tree_read_times_out() {
     let s = Standin::new();

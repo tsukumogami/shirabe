@@ -55,13 +55,17 @@ When `unread` names `tree`, this machine's own store was read as well, and a
 question or need only that read found has `store_only: true`: say beside it
 that it was found in this machine's store and may be outside this session's
 tree. It is presented like any other. When `answer` refuses its reply because
-the tree couldn't be read, say the reply isn't recorded and why. When `unread`
+the tree couldn't be read, say the reply isn't recorded and why, that
+`koto owner trust` on this machine lets it be recorded without that read, and
+don't put that question to the person again in this pass. When `unread`
 names `store` too, that read failed: give `store_error`'s message, and say the
 store may hold more. When `tree_unread` is null but `questions` isn't, the
 tree's read didn't come back at all: give the person `tree_error`'s message and
 go on with what is listed. The `passed_up` and `below` groups then have null
 `items`: print those headings as unknown, not empty, and an empty owner heading
-as nothing found in this machine's store, with the rest unknown.
+as nothing found in this machine's store, with the rest unknown. The same goes
+for `held`, `incomplete`, `met` and `settled_on_intent` below: one that is empty
+or null there is unknown, never none.
 
 When `unread` names `tree` and `questions` is null, neither koto's combined
 read nor the store's came back, so nothing was read and `tree_unread`
@@ -360,7 +364,7 @@ another machine when this machine has no enrolled owner key, since nothing
 there could verify it: tell the person which machine raised it, as the
 message names it, and that they can answer on that machine or enrol this one
 with `koto owner trust`. Nothing was recorded and the question stays waiting.
-A question raised on this machine needs no key.
+A question the tree's read shows was raised on this machine needs no key.
 
 Then, while the pass goes on, take each entry under `needs` in turn: check
 it is still open and not already met, as above, render its own prompt, whose

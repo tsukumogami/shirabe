@@ -670,6 +670,14 @@ PENDING_OUT=$(jq -nc --arg k "$KEY_CRED" '{needs: [{key: $k, identity: "coord/00
 BOUT=$(backed)
 grep -qF '| blocked; not yet backed (the question queue read was partial; no open need under' <<<"$BOUT" \
     && ok "a partial read keeps the row it can't confirm, marked not yet backed" || bad "a partial read keeps the row" "$BOUT $(cat "$T/err")"
+# A tree koto didn't read whole, or at all, leaves out needs this machine's
+# store may not hold: the listing still has a needs list, and it's partial.
+PENDING_OUT=$(jq -nc --arg k "$KEY_CRED" '{needs: [{key: $k, identity: "coord/000000000001", store_only: true}], met: [], incomplete: [], listing: "partial", unread: ["tree"], tree_unread: null}')
+BOUT=$(backed)
+grep -qF '| blocked; question `coord/000000000001` | credential: NPM_TOKEN |' <<<"$BOUT" \
+    && grep -qF '| `plugin-docs` | [#15](https://github.com/acme/widgets/pull/15) | blocked; not yet backed (the question queue read was partial; no open need under' <<<"$BOUT" \
+    && ! grep -q "no recorded need" "$T/err" \
+    && ok "an unread tree keeps the row its store doesn't back, marked not yet backed" || bad "an unread tree keeps the row" "$BOUT $(cat "$T/err")"
 # A row routed to the dispatcher asks no person anything and is never looked
 # up, so the queue's answer doesn't touch it: it reads as it did.
 PENDING_OUT='{"needs":[],"met":[]}'

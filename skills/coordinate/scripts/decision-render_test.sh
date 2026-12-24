@@ -147,6 +147,10 @@ eq "escalation: a null question list from pending stops it with exit 2" 2 "$RC"
 eq "  ... and renders nothing" "" "$(calls render)"
 case "$(cat "$T/err")" in *TREE-UNREAD-MARK*"couldn't read what waits on the owner"*) ok "  ... naming pending's tree_error and why it stopped" ;;
     *) bad "  ... naming pending's tree_error and why it stopped" "$(cat "$T/err")" ;; esac
+# The same with the owner's questions listed from this machine's store.
+PENDING='{"questions":[],"needs":[],"listing":"partial","unread":["tree"],"tree_unread":null,"tree_error":{"code":"koto_timeout","message":"TREE-UNREAD-MARK"},"v":1}'
+case_run "[$(HELD 3 "$QA"), $(HELD 4 "$QB")]" "escalate 3" escalate escalation
+eq "escalation: a list read only from the store stops it with exit 2, rendering nothing" "2|" "$RC|$(calls render)"
 PENDING=
 
 refused() { # refused <name> <entry-json-array> <token> <state> <kind> [reports-to]
