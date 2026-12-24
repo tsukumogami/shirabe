@@ -1,6 +1,6 @@
 name: Check scope scripts
 
-# The scope suite's macOS leg alone. On Linux /scope's suites run in the skill
+# The scope floor's macOS legs alone. On Linux /scope's suites run in the skill
 # gate (the skill-gate-suites job of check-skill-gate.yml), which selects
 # /scope on the paths below (scripts/ci/skill-paths.tsv), with koto and the
 # checkout's shirabe on PATH, so the suites that drive real sessions against
@@ -50,12 +50,14 @@ on:
       # one has to re-run the floor leg it is declared for.
       - 'scripts/ci/declared-skips.tsv'
       - 'scripts/bash-floor/scope.list'
+      - 'scripts/bash-floor/scope-shared.list'
       # scope-open.sh enters koto through the shared koto-open.sh, and
       # check-plan-mode.sh re-runs /plan's split-mode resolver.
       - 'scripts/koto-open.sh'
       # resume-probe.sh reads the children's sessions through the shared
       # skill-session.sh, which opens them from the store template.
       - 'scripts/skill-session.sh'
+      - 'scripts/lib/dispatch-link.sh'
       - 'koto-templates/skill-session.md'
       - 'skills/plan/scripts/resolve-split-mode.sh'
       # The publish and executed-report scripts call /execute's shared
@@ -90,6 +92,10 @@ on:
       - 'scripts/lib/doc-validate.sh'
       - 'scripts/lib/doc-session.sh'
       - 'scripts/lib/doc-check-testlib.sh'
+      - 'scripts/lib/rule-findings-testlib.sh'
+      - 'scripts/pr-workflow-content.sh'
+      - 'scripts/lib/koto-test-guard.sh'
+      - 'scripts/lib/suite-skip.sh'
       - 'scripts/doc-check.sh'
       - 'scripts/doc-check_test.sh'
       - 'scripts/doc-events.sh'
@@ -139,8 +145,10 @@ on:
       # one has to re-run the floor leg it is declared for.
       - 'scripts/ci/declared-skips.tsv'
       - 'scripts/bash-floor/scope.list'
+      - 'scripts/bash-floor/scope-shared.list'
       - 'scripts/koto-open.sh'
       - 'scripts/skill-session.sh'
+      - 'scripts/lib/dispatch-link.sh'
       - 'koto-templates/skill-session.md'
       - 'skills/plan/scripts/resolve-split-mode.sh'
       - 'skills/work-on/scripts/decide-first-gate.sh'
@@ -162,6 +170,10 @@ on:
       - 'scripts/lib/doc-validate.sh'
       - 'scripts/lib/doc-session.sh'
       - 'scripts/lib/doc-check-testlib.sh'
+      - 'scripts/lib/rule-findings-testlib.sh'
+      - 'scripts/pr-workflow-content.sh'
+      - 'scripts/lib/koto-test-guard.sh'
+      - 'scripts/lib/suite-skip.sh'
       - 'scripts/doc-check.sh'
       - 'scripts/doc-check_test.sh'
       - 'scripts/doc-events.sh'
@@ -192,6 +204,11 @@ env:
   # GitHub API; macos-floor.yml's daily run copies this job's environment.
   GITHUB_TOKEN: ${{ github.token }}
 
+# The jobs only check out and run suites, so the token they get on a pull
+# request reads the repository and nothing else.
+permissions:
+  contents: read
+
 # A newer push to the same pull request supersedes this run, so it is
 # cancelled rather than left holding a macOS runner. The group is this
 # workflow plus the pull request; any other event groups on its own run
@@ -202,11 +219,14 @@ concurrency:
 
 jobs:
   test-scope-scripts:
-    # macOS only, and never on a pull request: it takes about 11 minutes,
-    # longer than a pull request that changes only /scope otherwise waits,
-    # so it would hold the pull request up. It runs on the push to main and
-    # in macos-floor.yml before a release; slicing it to fit is
-    # shirabe#2568.
+    # macOS only, and never on a pull request: the skill gate's macOS legs
+    # already run every suite on this list, on the same bash 3.2, on a ready
+    # pull request that changes skills/scope, so a second run there would add
+    # macOS minutes and no coverage. A pull request that changes only a file
+    # these suites use outside skills/ gets no macOS run of them until this
+    # job runs on the push to main. macos-floor.yml also runs the list daily
+    # and before a release. The floor suites the gate doesn't run are
+    # test-scope-shared-scripts's, below.
     # scripts/check-macos-floor-legs.sh holds the one copy of this line.
     if: github.event_name != 'pull_request'
     runs-on: macos-latest
@@ -219,8 +239,25 @@ jobs:
       # the version it ran on, and keeps a nested `bash` on 3.2 as well. The
       # scripts it runs are the `scope` suite in scripts/check-bash-floor.sh:
       # the citation check, intake's scripts and the /plan hop's consistency
-      # check, resume routing, the publish step and the exit records, and the
-      # stub cases of the document check's suites. They need bash, git and jq
-      # only; the cases that need koto or shirabe skip here and run on Linux.
+      # check, resume routing, the publish step and the exit records. They
+      # need bash, git and jq only; the cases that need koto or shirabe skip
+      # here and run on Linux.
       - name: Run scope script tests on the bash 3.2 floor (macOS, system bash)
         run: scripts/check-bash-floor.sh --backend system scope
+
+  # The scope floor's suites outside skills/scope (the document check, event
+  # and criteria scripts), which the skill gate doesn't run. They need bash,
+  # git and jq only; the cases that need koto or shirabe skip here and run on
+  # Linux. One job, unsliced: it finishes well inside a pull request's
+  # longest Linux job.
+  test-scope-shared-scripts:
+    # macOS only. A ready pull request runs it and a draft doesn't; a newer
+    # push cancels the run. The push to main and macos-floor.yml run it too.
+    # scripts/check-macos-floor-legs.sh holds the one copy of this line.
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run scope's shared suites on the bash 3.2 floor (macOS, system bash)
+        run: scripts/check-bash-floor.sh --backend system scope-shared
