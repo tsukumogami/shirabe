@@ -1081,14 +1081,16 @@ message, with who may run it.
 When the anchor has stopped and no session took it over, nobody is left to act
 in its name, and the raiser acts instead. The raiser, or a session that
 continues it, withdraws the question. If it still needs an answer, the raiser
-records a new attempt and raises it again with `--to`. Without `--to` it would
-go back to the stopped anchor, which koto still gives as the raiser's
-dispatcher. The refusal says this to every caller but the anchor itself.
+raises it again, on an undecided attempt of its own, with `--to`. Without
+`--to` it would go back to the stopped anchor, which koto still gives as the
+raiser's dispatcher. The refusal says this to every caller but the anchor
+itself.
 
 koto shows what the raiser needs:
 
-- Whether the anchor has stopped: `koto status <anchor>-closed` finds a session
-  once it was closed. `pending`'s `addressee_standing` alone doesn't settle it.
+- Whether the anchor has stopped: `koto session hierarchy <anchor>` lists it
+  under `members` as `alive` or `stopped`. `pending`'s `addressee_standing`
+  alone doesn't settle it.
 - Whether a session took it over: `koto session workflows --harness-session
   <id>` lists the runs the anchor held, the id being the anchor's name without
   `anchor-`, and `koto session chain <run>` lists the runs that continue one of

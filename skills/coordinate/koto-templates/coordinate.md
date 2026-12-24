@@ -5121,7 +5121,9 @@ alternatives, each with its explanation.
   --undo-reason <what undoing would take>`) and pass the `id` it prints as
   `--attempt`. The worker's own attempt doesn't count for you. For a question
   that waits on an anchor, both go in the anchor's name instead
-  (`references/question-procedure.md`, step 4). A need takes
+  (`references/question-procedure.md`, step 4): `--escalate` passes up in your
+  run's name, so run `shirabe question pass-up` yourself and then `--hold` the
+  entry. A need takes
   no attempt. An entry with no identity (a report line that named none, or
   your own raise) can't be passed up until you raise it yourself: write its
   content file, run `shirabe question raise --in {{SESSION_NAME}} --content

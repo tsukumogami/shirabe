@@ -239,7 +239,8 @@ answers it nor passes it up: it returns it. Until a command does this:
 When the session that raised the question is gone, a session that continues it
 withdraws it in its own name. When none does, the director still sends the
 message in step 1 of this list, and the question stays open until it can be
-closed as the end of step 5 of the procedure says.
+closed as the end of step 5 of the procedure, or `/shirabe:pending`, step 2,
+says.
 
 Only the six decisions are returned. A person's matter never is, even when the
 question is about a merge. When a reserved ground is true of it, or you're
@@ -406,8 +407,8 @@ session it names.
 When that anchor has stopped and no session took it over, nobody is left to
 act in its name, so the question's raiser acts, or a session that continues
 the raiser. It withdraws the question (step 5) and, if an answer is still
-needed, records a new attempt and raises it again with `--to`, naming the
-session that dispatched the anchor (`koto session origin <anchor>`), or
+needed, raises it again on an undecided attempt of its own with `--to`, naming
+the session that dispatched the anchor (`koto session origin <anchor>`), or
 `person:owner` when none did. Left off, `--to` defaults to the stopped anchor
 again. `docs/guides/question-commands.md`, under `shirabe question settle`, has
 the commands that show whether the anchor stopped and whether another run took
