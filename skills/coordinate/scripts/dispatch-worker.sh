@@ -28,8 +28,8 @@
 #                      with nothing written
 #   brief_input.json   the brief input (see render-brief.sh); its topic must
 #                      equal that sealed topic, or report_topic under
-#                      --rebrief and --releg. Under --releg --live it is the
-#                      topic, and the holding must agree with it.
+#                      --rebrief and --releg. Under --releg --live it names
+#                      the holding, whose unit must equal the input's.
 #                      Its optional `grant` is what the worker is dispatched
 #                      holding: the authorities for the landing steps the
 #                      brief hands it (merge-pr, close-issue, cut-release),
@@ -707,8 +707,8 @@ read_inputs() {
 
     if [ "$LIVE" = 1 ]; then
         # report_topic names the worker that reported last, and a worker
-        # whose leg is still open has reported nothing: releg_live checks this
-        # topic against the holding instead.
+        # whose leg is still open has reported nothing. This topic picks the
+        # holding, and releg_live checks the unit and the leg's key against it.
         IN_TOPIC=$(jq -r '.topic // "" | strings' "$INPUT")
         TOPIC=$IN_TOPIC
     elif [ "$REBRIEF" = 1 ] || [ "$RELEG" = 1 ]; then
@@ -1991,7 +1991,7 @@ leg_keeps_identity() {
 # worker's session the brief.
 # LEG_IDENTITY decides what the new leg key holds: empty carries the old
 # key's ids (the same worker), `none` carries nothing (a stranded leg, whose
-# worker is gone), and a harness id writes that id (a handed_over leg: the
+# worker is gone, or a superseded session's), and a harness id writes that id (a handed_over leg: the
 # successor's).
 LEG_IDENTITY=""
 rebind() {
@@ -2364,6 +2364,8 @@ EOF
     exit 0
 fi
 
+# --- --releg ----------------------------------------------------------------------------------
+
 # leg_superseded: whether the session on the old leg of a --releg was
 # superseded, from VIEW (request_view), whatever state the leg is in by now.
 # koto says so of the bound session, and the abandon of an earlier --releg
@@ -2498,8 +2500,6 @@ live_input() {
         "$WORK/releg.json" >"$WORK/live.json" && mv "$WORK/live.json" "$WORK/releg.json" ||
         die 2 "cannot build the re-bound brief input"
 }
-
-# --- --releg ----------------------------------------------------------------------------------
 
 # releg_input [<jq>]: the brief input a re-leg renders from, as
 # $WORK/releg.json: entry point, repository and flags from the holding, as for

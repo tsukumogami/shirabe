@@ -1112,7 +1112,8 @@ waits for the owner at `origin_hold`. No command changes that once the worker is
 on such a leg, and `--releg --live` refuses it, as it does a leg that replaced a
 superseded session's and any leg while the holding keeps no identity to check
 the key's against. Run `--releg --live` while the worker is still on the leg
-its dispatch opened.
+its dispatch, or an earlier `--releg --live`, opened. On a leg opened for a fix
+round it starts a full new run, not a round that keeps the earlier verdicts.
 
 ## More Worked Examples
 
