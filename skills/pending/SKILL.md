@@ -37,9 +37,11 @@ form, which names the root, it takes `--in` only as the session the prompt
 was opened from, never the one that raised the question, since koto never
 records an answer there.
 
-So a question or need whose `raised_by` is this session's own anchor
-(`anchor-<harness session id>`, or that name with `-s<n>` after it) can't be
-answered here, unless this session now drives exactly one workflow. Don't open its prompt, and don't ask it in
+So a question or need whose `raised_by` is this session's current anchor
+(`anchor-<harness session id>`, or the newest `-s<n>` after that name) can't be
+answered here until koto has
+[koto#1282](https://github.com/tsukumogami/koto/issues/1282), unless this
+session now drives exactly one workflow. Don't open its prompt, and don't ask it in
 chat. Give the person its identity and say it is answered from another session
 on this machine, with `shirabe question render <identity>`
 (`render --need <identity>` for a need) and then
@@ -279,7 +281,7 @@ away. So this step is one bounded pass, never a wait for the queue to empty:
   only when they ask for it, since every further prompt is another stretch
   the loop can be held.
 - **Not answerable here.** When the listing holds a question this session's
-  own anchor raised that can't be answered here (above), don't run
+  current anchor raised that can't be answered here (above), don't run
   `render --person owner`, which would print it with the rest: render each of
   the others by its identity with `shirabe question render <identity>...`.
 - **Scope.** When the person asked for particular items ("the design

@@ -5870,7 +5870,8 @@ fn reask_hint(check: &str, identity: &str) -> Option<String> {
 /// record it in the session that raised the question: that the question is
 /// still open, and where the owner can answer it. Told from the session
 /// resolved here and the field koto refused, never from koto's sentence, so
-/// any other refusal prints as it always did.
+/// any other refusal prints as it always did. A koto that takes the answer
+/// here (tsukumogami/koto#1282) doesn't refuse it, and this isn't reached.
 fn asked_here_hint(
     r: &Refused,
     resolved: &session::Resolved,
@@ -5941,10 +5942,13 @@ fn answer_write(a: &AnswerArgs, r: AnswerReady) -> Result<Value, Failure> {
         .filter(|_| a.option.is_none())
         .map(|t| t.text.as_bytes());
     let rec = koto::run_input(&args, words);
-    let asked_here = rec
-        .as_ref()
-        .err()
-        .and_then(|r| asked_here_hint(r, &resolved, &raiser, &a.identity));
+    if let Err(r) = &rec {
+        if let Some(hint) = asked_here_hint(r, &resolved, &raiser, &a.identity) {
+            let mut f = Failure::koto(r);
+            f.message = format!("{}. {hint}", f.message);
+            return Err(discarded(f.with("next", json!(hint)), &resolved));
+        }
+    }
     let rec = match rec {
         Ok(r) => r,
         // Whether a stopped write landed isn't known, so nothing here says
@@ -5957,12 +5961,6 @@ fn answer_write(a: &AnswerArgs, r: AnswerReady) -> Result<Value, Failure> {
                 ". A later turn records the pick only when koto reports no part of the question's records that it couldn't read, so do this before the turn ends"
             });
             return Err(f);
-        }
-        Err(r) if asked_here.is_some() => {
-            let hint = asked_here.unwrap_or_default();
-            let mut f = Failure::koto(&r);
-            f.message = format!("{}. {hint}", f.message);
-            return Err(discarded(f.with("next", json!(hint)), &resolved));
         }
         Err(r) if typed.is_some() => {
             // koto read the turn from the record and refused it: nothing was

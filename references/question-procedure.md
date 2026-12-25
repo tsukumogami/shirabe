@@ -397,10 +397,11 @@ the same rule and exit 9 (`no_person_turn`) where it would deny (`README.md`,
 The question guard).
 
 One question isn't put to the owner here, in a prompt or in chat: one whose
-`raised_by` is this session's own anchor (`anchor-<harness session id>`, or
-that name with `-s<n>` after it), unless the session now drives exactly one
-workflow. koto refuses that answer,
-and the owner would have replied for nothing. Give the owner its identity and
+`raised_by` is this session's current anchor (`anchor-<harness session id>`,
+or the newest `-s<n>` after that name), unless the session now drives exactly
+one workflow. koto refuses that answer until it has
+[koto#1282](https://github.com/tsukumogami/koto/issues/1282), and the owner
+would have replied for nothing. Give the owner its identity and
 have them answer it from another session on this machine, with
 `shirabe question render <identity>` (`render --need <identity>` for a need)
 and then `shirabe question answer <identity>`. When other questions wait too,
