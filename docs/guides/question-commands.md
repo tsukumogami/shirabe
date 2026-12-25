@@ -435,7 +435,7 @@ raised earlier is answered in the workflow.
 
 koto will accept the owner's answer in the session that asked when that session
 is an anchor ([koto#1282](https://github.com/tsukumogami/koto/issues/1282),
-planned for koto v0.63.0). Until then, use the steps above.
+planned for a later koto release). Until then, use the steps above.
 
 ## `shirabe question raise`
 
