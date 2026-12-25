@@ -294,6 +294,7 @@ STUB_RECORD=""
 verify s-norecord
 rc_is "no record at all" 1
 is "no record at all: every unit failed" 'all($r[]; .outcome == "failed" and .exit_status == 16)'
+is "no record at all: the reason says so" 'all($r[]; .local_ci.reason | contains("left no readable record"))'
 commit
 record 16 findings "$ALPHA_CHANGED" "$BETA_OK" "$GAMMA_OK"
 verify s-drift
@@ -460,6 +461,8 @@ edited "a record that names no changed definition for the unit" 1 "names no chan
     '(.units[] | select(.id == "alpha") | .definition_changed) = null'
 edited "a record whose drift check says nothing" 1 "does not say how the drift check ended" "$LOCAL_CI" '.drift_check = {}'
 edited "a record that isn't one" 1 "the local runner's record could not be read" "$LOCAL_CI" '{}'
+edited "a result that says no record was stored" 1 "the local runner's record for a changed unit was not stored" "$OPEN_RESULT" \
+    '(.commands[] | select(.id == "alpha") | .local_ci.record) = null'
 mv "$LOCAL_CI" "$WORKDIR/kept"
 verdict "$OPEN_SESSION"
 mv "$WORKDIR/kept" "$LOCAL_CI"
@@ -628,6 +631,24 @@ git commit -q -am "alpha on push alone"
 fresh nojob
 widen
 route_case "an entry that no pull request job runs" 1 "no job a pull request starts for this change runs unit alpha"
+
+echo "--- the default branch moved between the record and the merge-base"
+# The runner compared with the commit before the hosted runner changed on main,
+# so only the record's own pair of commits shows that change.
+mkfix moved
+OLD_MAIN=$(git rev-parse main)
+git checkout -q main
+echo '# a comment' >> scripts/run-suites.sh
+git commit -q -am "the hosted runner changes on main"
+fresh moved
+widen
+commit
+record 16 agree "$ALPHA_CHANGED" "$BETA_OK" "$GAMMA_OK"
+jq --arg b "$OLD_MAIN" '.default_commit = $b' "$STUB_RECORD" > "$WORKDIR/record.new"
+cat "$WORKDIR/record.new" > "$STUB_RECORD"
+verify s-moved
+rc_is "a record made before the hosted runner changed on main" 1
+says "a record made before the hosted runner changed on main" "touches scripts/run-suites.sh"
 
 echo "verification-changed_test: $PASS_COUNT passed, $FAIL_COUNT failed"
 [ "$FAIL_COUNT" -eq 0 ]
