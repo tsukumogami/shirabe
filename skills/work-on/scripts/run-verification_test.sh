@@ -213,7 +213,8 @@ rec() { jq -cn --arg f "$1" --arg l "$2" '{run: ["bin/rec.sh", $f, $l]}'; }
 #               at the end (mostly_late). The repeat stops before --start
 #               releases its supervisor, so it can't see a delay after that.
 #               Every start that launches takes those few lines, and most
-#               starts here launch, so a delay there makes most of them late.
+#               starts here launch (171 of 201 when this was written), so a
+#               delay there makes most of them late.
 #   the limit   START_LIMIT_MS. A start still running then is stopped, with
 #               its supervisor, and fails.
 #
