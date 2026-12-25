@@ -690,11 +690,11 @@ $LINES
 EOF
 
 # cv_route <timed>: set CV_ROUTE for a result whose causes are timeouts of
-# this attempt (<timed> 1), held skips or changed units: `timed-closed` when the timeouts
-# alone close it, which is 4 as it is with nothing held, else `open` or
-# `closed` for the whole result. With a changed unit it is only the whole
-# result that is asked, since a timeout beside it closes the route but leaves
-# the re-run. VR_CAUSES holds a closed route's causes.
+# this attempt (<timed> 1), held skips or changed units: `timed-closed` when
+# the timeouts alone close it, which is 4 as it is with nothing held, else
+# `open` or `closed` for the whole result. With a changed unit it is only the
+# whole result that is asked, since a timed-out check beside it closes the
+# route but leaves the re-run. VR_CAUSES holds a closed route's causes.
 cv_route() {
     if [ "$CV_CHANGED" -eq 1 ]; then
         CV_ROUTE=closed
