@@ -465,7 +465,7 @@ fn provisional_answered_unseen_held_and_incomplete_are_still_listed() {
 fn a_listing_overlaps_its_history_and_origin_reads() {
     // Twelve questions from twelve raisers: twelve history reads and twelve
     // origin reads. The first read of each kind is held until a second of its
-    // kind has started, so a listing that made them one after another would
+    // kind runs beside it, so a listing that made them one after another would
     // run out of time and name questions unread. On the bounded pool they
     // meet, and all twelve are listed.
     let s = Standin::new();
