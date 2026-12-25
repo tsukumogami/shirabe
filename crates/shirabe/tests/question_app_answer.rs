@@ -25,9 +25,10 @@ fn listed() -> Value {
 
 /// The answer as `koto decisions show` prints it, the shared fixture.
 fn shown(counted: Option<bool>) -> Value {
-    let mut v: Value =
-        serde_json::from_str(include_str!("../../../scripts/fixtures/app-answer/show.json"))
-            .unwrap();
+    let mut v: Value = serde_json::from_str(include_str!(
+        "../../../scripts/fixtures/app-answer/show.json"
+    ))
+    .unwrap();
     v["session"] = json!("w1");
     match counted {
         Some(c) => v["counted"] = json!(c),
