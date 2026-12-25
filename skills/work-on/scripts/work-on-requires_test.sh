@@ -116,8 +116,9 @@ case "$OUT" in
 esac
 
 # A koto slower than the budget: the probe is ended and the report says so,
-# rather than calling a flag missing. The stand-in answers after 5 seconds, as
-# the one above does, so without an enforced budget this case fails, not hangs.
+# rather than calling a flag missing. The stand-in gives the answers of the one
+# above, 5 seconds late, so without an enforced budget this case fails instead of
+# hanging.
 mkdir -p "$T/slowbin"
 printf '#!/usr/bin/env bash\nsleep 5\nexec "%s" "$@"\n' "$T/bin/koto" >"$T/slowbin/koto"
 chmod +x "$T/slowbin/koto"

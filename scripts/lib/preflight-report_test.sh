@@ -541,7 +541,9 @@ PREFLIGHT_PROBE_BUDGET="$SAVED_BUDGET"
 # split_budget <verb>: shell code that gives a route driver's <verb> call a
 # 1-second budget and every other call the suite's. Some cases below need one
 # call ended and another answered, and one small budget for both would make the
-# answered call depend on the host's speed.
+# answered call depend on the host's speed. The wrapper leaves the budget set
+# after the call on purpose: the report reads it then, to say how many seconds
+# the call was given. A probe made after the call gets that budget too.
 split_budget() {
     printf 'eval "unsplit_$(declare -f preflight_route_run)"\n'
     printf 'preflight_route_run() {\n'
