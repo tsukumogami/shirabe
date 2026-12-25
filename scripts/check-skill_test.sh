@@ -2996,10 +2996,11 @@ fi
 # Each case has a session of its own, so the signal reaches the check and the
 # case runner but no case: the runner ends them, and must not call them failed.
 # stop_cases <sed program for the case runner, or "">: run $PLACED on two cases
-# that wait, until its own stop ends it, with STOP_GROUP in a
-# process group of its own. Sets RC, the summary's lists, LEFT (the cases'
-# processes still there) and LEFT_FILES (what stays in its TMPDIR). A check still
-# running after 45 seconds is `lost`.
+# that wait, until the stop it sends itself ends it. When STOP_GROUP names a
+# signal, $PLACED leads a process group of its own and the whole group gets that
+# signal. Sets RC, the summary's lists, LEFT (the cases' processes still there)
+# and LEFT_FILES (what stays in its TMPDIR). A check still running after 45
+# seconds is `lost`.
 stop_cases() {
     local n=0 p
     case_repo
@@ -3091,6 +3092,20 @@ no_files_left
 stop_cases 's/^def stop_on_signal(.*/&\
     os._exit(9)/'
 cases_stopped "a case runner that dies of the stop without ending its cases leaves none running" 143
+# The check can't make its stop file here: the runner has put a folder in its
+# place. The stop must go on, in bash's POSIX mode too, where a redirection that
+# fails on a special builtin ends the shell.
+placed_copy at-cases-posix -e "$AT_CASES" -e "s/^    trap '' TERM INT\$/&; set -o posix/"
+stop_cases 's/^def run_for(.*/&\
+    os.mkdir(stop_file)/'
+cases_stopped "a stop file that can't be made doesn't end the stop" 143
+if grep -q 'stopping: Is a directory$' "$WORK/summary.out"; then
+    pass "  ... and it really couldn't be made"
+else
+    fail "  ... and it really couldn't be made"
+    sed 's/^/    /' "$WORK/summary.out"
+fi
+placed_copy at-cases -e "$AT_CASES"
 # The verification gate sends its KILL to the check's group a second after the
 # TERM. That ends the check and the runner but no case, so the cases must have
 # had their own TERM by then, also when the runner does nothing on its.
