@@ -41,9 +41,11 @@ pub mod about;
 pub mod answer;
 pub mod attempt;
 pub mod content;
+pub mod held;
 pub mod kept;
 pub mod koto;
 pub mod ladder;
+pub mod late;
 pub mod lifecycle;
 pub mod needcheck;
 pub mod provisional;
@@ -86,14 +88,16 @@ pub const EXIT_NOT_RECORDED: u8 = 10;
 const READ_BUDGET: koto::Shared = koto::Shared::secs(20);
 
 /// The same limit for an `answer` given --call-timeout, as the retry
-/// `answer_owed` prints is. That retry is the last chance to record the
-/// answer, so every koto call before its write gets the whole time of one
-/// call, and none runs out because the others were slow too. The longest path
-/// makes nine: the version, whether koto takes a deadline, the history, the
+/// `answer_owed` prints is. For a typed reply that retry is the last chance
+/// to record it, so every koto call before its write gets the whole time of
+/// one call, and none runs out because the others were slow too. The longest path
+/// makes ten: the version, whether koto takes a deadline, the history, the
 /// owner trust list, the stored content and the prompt header when --call is
-/// left off, and the session list, its hierarchy and the anchor's opening
-/// when --in is. A call added before the write has to be counted here.
-const RETRY_READ_BUDGET: koto::Shared = koto::Shared::secs(90);
+/// left off, the original's history for a question handed on once
+/// ([`held::check`]; each earlier hand-over is one more, in the same time),
+/// and the session list, its hierarchy and the anchor's opening when --in is
+/// left off. A call added before the write has to be counted here.
+const RETRY_READ_BUDGET: koto::Shared = koto::Shared::secs(100);
 
 /// How long the liveness reads of the walk to a run's dispatcher may take
 /// together ([`dispatcher_walk`]).
@@ -130,18 +134,27 @@ const RETRY_MAX_SECS: u64 = 590;
 /// write and the read that confirms it, and one more call's time, never less
 /// than the fixed seconds that three reads (the combined one, the last of the
 /// shared ones and the confirming one) get past a deadline koto keeps itself.
-fn answer_past_combined_read(call: Duration) -> u64 {
-    (RETRY_READ_BUDGET.at(call) + 2 * call + call.max(3 * koto::DEADLINE_BACKSTOP)).as_secs()
+/// With --unrelated-through (`through`) the command makes one more call after
+/// the write, storing the later words: a retry cut off there would have
+/// stored the pick without saying so.
+fn answer_past_combined_read(call: Duration, through: bool) -> u64 {
+    let after = if through { 3 } else { 2 };
+    (RETRY_READ_BUDGET.at(call) + after * call + call.max(3 * koto::DEADLINE_BACKSTOP)).as_secs()
 }
 
-/// What the retry a stopped `answer` prints gives koto's combined read, and
+/// What a retry `answer` prints gives koto's combined read, and
 /// what the whole command may then take, in seconds. `now` is the limit of
-/// one call in the run that stopped, `call` the retry's, and `given` the
+/// one call in the run that printed it, `call` the retry's, and `given` the
 /// combined read's time when there is one to carry. A run at the default call
 /// limit or below never prints a retry that outlasts RETRY_MAX_SECS, so there
 /// the calls' time comes out of a combined read given that much.
-fn answer_retry_secs(now: Duration, call: Duration, given: Option<u64>) -> (u64, u64) {
-    let rest = answer_past_combined_read(call);
+fn answer_retry_secs(
+    now: Duration,
+    call: Duration,
+    given: Option<u64>,
+    through: bool,
+) -> (u64, u64) {
+    let rest = answer_past_combined_read(call, through);
     let most = if now <= koto::CALL_TIMEOUT {
         READ_TIMEOUT_MAX_SECS.min(RETRY_MAX_SECS - rest)
     } else {
@@ -216,15 +229,16 @@ fn not_recorded(
 ) -> Failure {
     let line: Vec<String> = retry.iter().map(|a| shell_word(a)).collect();
     let line = line.join(" ");
-    // An `answer` counts only in its own turn, so its retry can't wait.
-    let is_answer = retry.get(2).is_some_and(|verb| verb == "answer");
+    // A typed reply counts only in its own turn, so its retry can't wait.
+    let this_turn_only = retry.get(2).is_some_and(|verb| verb == "answer")
+        && retry.iter().any(|arg| arg == "--typed");
     let mut f = Failure::new(
         EXIT_NOT_RECORDED,
         "not_recorded",
         format!(
             "{what} is not recorded: {} Nothing was written, and it is owed{}: run `{line}` {when}{}.",
             cause.message.trim_end_matches('.').to_string() + ".",
-            if is_answer {
+            if this_turn_only {
                 ""
             } else {
                 ", not lost"
@@ -549,6 +563,12 @@ struct AnswerArgs {
     /// The question's position in that call, from 1.
     #[arg(long, value_name = "N", requires = "call", value_parser = clap::value_parser!(u32).range(1..))]
     position: Option<u32>,
+    /// For a pick made in an earlier turn, when the owner has typed something
+    /// since: the id of the last message this command printed. It says those
+    /// messages were read and have nothing to do with the question. If more is
+    /// left, or typed by then, the command refuses again and prints that.
+    #[arg(long, value_name = "MESSAGE_ID", conflicts_with_all = ["typed", "relayed"])]
+    unrelated_through: Option<String>,
     /// Close the question with the owner's kept answer: the pick koto
     /// refused to record, which this machine kept. Recorded with koto's
     /// settle-on-intent in the session --in names, which must be the root of
@@ -591,7 +611,7 @@ struct AnswerArgs {
     read_timeout: Option<u64>,
     /// How long one koto call of this run may take, in whole seconds (default:
     /// SHIRABE_KOTO_CALL_TIMEOUT, else 10). Given here, the reads before the
-    /// write share nine times it. The retry a not-recorded result prints
+    /// write share ten times it. The retry a not-recorded result prints
     /// carries this limit, or a longer one when a call it bounds is what
     /// stopped.
     #[arg(long, value_name = "SECONDS", value_parser = clap::value_parser!(u64).range(1..=koto::FLEET_READ_TIMEOUT_MAX_SECS))]
@@ -5006,6 +5026,20 @@ struct AnswerReady {
     /// With --typed: the owner's typed turn, in place of the call and
     /// position.
     typed: Option<session::TypedTurn>,
+    /// What the owner typed between the pick and now, read by the caller as
+    /// unrelated to the question. Empty for a pick from the latest turn.
+    since: Vec<late::Typed>,
+    /// What koto couldn't read that could hold another answer, for the
+    /// output to name.
+    not_read: Vec<Value>,
+}
+
+/// What `answer`'s reads found.
+enum Ready {
+    Write(Box<AnswerReady>),
+    /// The question has this pick as its answer already: the output that
+    /// says so.
+    Stands(Value),
 }
 
 fn answer_cmd(a: &AnswerArgs) -> Result<Value, Failure> {
@@ -5030,7 +5064,69 @@ fn answer_cmd(a: &AnswerArgs) -> Result<Value, Failure> {
         Err(f) if f.exit == EXIT_KOTO_TIMEOUT => return Err(answer_owed(a, &known, &f)),
         Err(f) => return Err(f),
     };
-    answer_write(a, ready)
+    match ready {
+        Ready::Write(r) => answer_write(a, *r),
+        Ready::Stands(out) => Ok(out),
+    }
+}
+
+/// The argv that runs this `answer` again, with the call and position once
+/// found and `through` as its --unrelated-through.
+fn answer_argv(
+    a: &AnswerArgs,
+    call: Option<&(String, usize)>,
+    through: Option<&str>,
+    call_timeout: u64,
+    read_timeout: Option<u64>,
+) -> Vec<String> {
+    let mut argv: Vec<String> = ["shirabe", "question", "answer", a.identity.as_str()]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    if let Some(i) = &a.in_ {
+        argv.extend(["--in".to_string(), i.clone()]);
+    }
+    if a.typed {
+        argv.push("--typed".to_string());
+        match &a.option {
+            Some(o) => argv.extend(["--option".to_string(), o.clone()]),
+            None => argv.push("--words".to_string()),
+        }
+    }
+    let mut flag = |name: &str, value: String| argv.extend([name.to_string(), value]);
+    if let Some((c, p)) = call {
+        flag("--call", c.clone());
+        flag("--position", p.to_string());
+    }
+    if let Some(id) = through {
+        flag("--unrelated-through", id.to_string());
+    }
+    flag("--call-timeout", call_timeout.to_string());
+    if let Some(secs) = read_timeout {
+        flag("--read-timeout", secs.to_string());
+    }
+    argv
+}
+
+/// The retry `answer` prints, giving one koto call `longest`, with the seconds
+/// it gives the combined read and those the whole command may take. The limit
+/// of one call is always carried: the shell that runs the retry may not have
+/// the variable, and with the flag the retry's reads share RETRY_READ_BUDGET,
+/// those this run never reached included. The combined read gets `stopped`,
+/// the time asked for when it is what stopped, else the time given by the
+/// flag or the variable, as far as [`answer_retry_secs`] lets it.
+fn answer_retry(
+    a: &AnswerArgs,
+    call: Option<&(String, usize)>,
+    through: Option<&str>,
+    longest: Duration,
+    stopped: Option<u64>,
+) -> (Vec<String>, u64, u64) {
+    let set = koto::fleet_read_timeout_set().ok().flatten();
+    let given = stopped.or(a.read_timeout).or(set.map(|d| d.as_secs()));
+    let (read, whole) = answer_retry_secs(koto::call_timeout(), longest, given, through.is_some());
+    let argv = answer_argv(a, call, through, longest.as_secs(), given.map(|_| read));
+    (argv, read, whole)
 }
 
 /// The not-recorded result for `answer`. The retry repeats what was given,
@@ -5040,13 +5136,6 @@ fn answer_cmd(a: &AnswerArgs) -> Result<Value, Failure> {
 /// that harness session can run it.
 fn answer_owed(a: &AnswerArgs, known: &AnswerKnown, cause: &Failure) -> Failure {
     let sid = std::env::var("CLAUDE_CODE_SESSION_ID").unwrap_or_default();
-    let mut retry: Vec<String> = ["shirabe", "question", "answer", a.identity.as_str()]
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
-    if let Some(i) = &a.in_ {
-        retry.extend(["--in".to_string(), i.clone()]);
-    }
     let mut fields = Map::new();
     fields.insert(
         "harness_session".into(),
@@ -5056,53 +5145,28 @@ fn answer_owed(a: &AnswerArgs, known: &AnswerKnown, cause: &Failure) -> Failure 
             json!(sid)
         },
     );
-    if a.typed {
-        retry.push("--typed".to_string());
-        match &a.option {
-            Some(o) => retry.extend(["--option".to_string(), o.clone()]),
-            None => retry.push("--words".to_string()),
-        }
-    }
     if let Some((c, p)) = &known.call {
-        retry.extend([
-            "--call".to_string(),
-            c.clone(),
-            "--position".to_string(),
-            p.to_string(),
-        ]);
         fields.insert("call".into(), json!(c));
         fields.insert("position".into(), json!(p));
         fields.insert("prompt".into(), json!(format!("{sid}/{c}/{p}")));
     }
-    // A plain repeat would stop at the same read, and this is the one chance
-    // to record the answer, so the retry itself gives that read longer: the
-    // combined read by --read-timeout, any other by --call-timeout. The
-    // limit of one call is carried whatever stopped: the shell that runs the
-    // retry may not have the variable, and with the flag the retry's reads
-    // share RETRY_READ_BUDGET, those this run never reached included.
+    // A plain repeat would stop at the same read, so the retry itself gives
+    // that read longer: the combined read by --read-timeout, any other by
+    // --call-timeout.
     let now = koto::call_timeout();
-    let call = match known.read_time {
+    let longer = match known.read_time {
         None => koto::longer_call_timeout().unwrap_or(now),
         Some(_) => now,
     };
-    retry.extend(["--call-timeout".to_string(), call.as_secs().to_string()]);
-    // When another read stopped, the combined read gets the time given, by
-    // the flag or the variable, as far as `answer_retry_secs` lets it.
-    let set = koto::fleet_read_timeout_set()
-        .ok()
-        .flatten()
-        .map(|d| d.as_secs());
-    let given = known.read_time.map(|t| t.retry).or(a.read_timeout).or(set);
-    let (read, whole) = answer_retry_secs(now, call, given);
-    if given.is_some() {
-        retry.extend(["--read-timeout".to_string(), read.to_string()]);
-    }
+    let through = a.unrelated_through.as_deref();
+    let stopped = known.read_time.map(|t| t.retry);
+    let (retry, read, whole) = answer_retry(a, known.call.as_ref(), through, longer, stopped);
     let when = match known.read_time {
         // The seconds the retry carries, which may be fewer than it asked for.
         Some(w) => ReadTime { retry: read, ..w }.advice(),
-        None if call > now => format!(
+        None if longer > now => format!(
             "now (it gives each koto call {} seconds instead of {})",
-            call.as_secs(),
+            longer.as_secs(),
             now.as_secs()
         ),
         None => format!(
@@ -5120,10 +5184,17 @@ fn answer_owed(a: &AnswerArgs, known: &AnswerKnown, cause: &Failure) -> Failure 
         &when,
         fields,
     );
-    // `answer` takes a reply only in the turn it was given in
-    // (`session::answer_verdict`, `session::owner_typed_turn`), so this is
-    // the one chance to record it.
-    f.message.push_str(&format!(" Allow the command {} seconds. It works only in this turn: once the turn ends the answer can't be recorded, and the question has to be asked again.", whole));
+    // koto takes a typed reply only from the latest turn
+    // (`session::owner_typed_turn`), so for one this is the one chance. A
+    // pick stands until the owner may have changed their mind
+    // (`session::answer_verdict`).
+    let until = if a.typed {
+        "It works only in this turn: once the turn ends the answer can't be recorded, and the question has to be asked again."
+    } else {
+        "It works in a later turn too, unless the question has been put to them again, but a later turn records the pick only when koto reports no part of the question's records that it couldn't read: otherwise the owner is asked again. If the owner has typed something since the pick, it prints that first and says how to go on."
+    };
+    f.message
+        .push_str(&format!(" Allow the command {whole} seconds. {until}"));
     f
 }
 
@@ -5172,7 +5243,8 @@ fn locate_call(
 /// - A combined read stopped at its cap exits as a timeout and sets
 ///   `read_time`, so the caller leaves the answer owed with a longer retry.
 /// - Everything else that leaves the machine unknown is refused, naming the
-///   read, and the question has to be asked again: a combined read that fails
+///   read. A typed reply (`typed`) then has to be asked for again; a pick can
+///   be recorded once the read works or a key is enrolled: a combined read that fails
 ///   or names no machine for the question, one that left parts of the tree
 ///   unread and doesn't list it, and any failure of the trust list, running
 ///   out of time included.
@@ -5193,6 +5265,7 @@ fn cross_machine_key(
     at: &str,
     unlisted_ok: bool,
     open: bool,
+    typed: bool,
     read_timeout: Option<u64>,
     read_time: &mut Option<ReadTime>,
 ) -> Result<(), Failure> {
@@ -5200,9 +5273,14 @@ fn cross_machine_key(
         if unlisted_ok {
             return Ok(());
         }
+        let next = if typed {
+            "The owner's answer isn't recorded, and the question has to be asked again: a typed reply can be recorded only in the turn it is given in"
+        } else {
+            "The owner's pick isn't recorded, and it isn't lost: run the same command again from this harness session once that read works or a key is enrolled here (`koto owner trust`). A later turn is fine, unless the question has been put to them again, but it records the pick only when koto reports no part of the question's records that it couldn't read: otherwise the owner is asked again"
+        };
         Err(Failure::refused(
             "key",
-            format!("{why}, so whether this machine needs an enrolled owner key to answer {identity} can't be told; nothing was recorded. The owner's answer isn't recorded, and the question has to be asked again: an answer can be recorded only in the turn it is given in"),
+            format!("{why}, so whether this machine needs an enrolled owner key to answer {identity} can't be told; nothing was recorded. {next}"),
         ))
     };
     if !name_ok(at) {
@@ -5212,8 +5290,8 @@ fn cross_machine_key(
     }
     let trust = match koto::run(&["owner", "trust", "--list"]) {
         Ok(t) => t,
-        // The answer is lost with its turn, so only the limit is advice here,
-        // never that running the command again is safe.
+        // `next` says when the command can be run again, which for a typed
+        // reply is never, so only the limit is advice here.
         Err(r) => {
             let why = match &r.stopped {
                 Some(what) => format!("{what}. {}", koto::give_longer()),
@@ -5235,6 +5313,9 @@ fn cross_machine_key(
         Err(f) => return refuse(f.message),
     };
     let unknown = format!("which machine raised {identity}, and so whether an answer given here can be verified, can't be told");
+    // Asked here so its call spends READ_BUDGET: the seconds a printed retry
+    // is allowed count no other.
+    koto::deadline_offered();
     let read = match koto::outside(|| koto::fleet_read_within(OWNER, at, cap)) {
         Ok(r) => r,
         Err(r) if r.timed_out() && !unlisted_ok => {
@@ -5284,8 +5365,8 @@ fn cross_machine_key(
                     }
                 })
                 .collect();
-            // Refused, not owed: the coordinate skill keeps an owed answer
-            // and doesn't ask again, but a later turn can't record it.
+            // Refused, not owed: a longer wait doesn't help with a machine
+            // that can't be reached, and a typed reply can't wait for one.
             return refuse(format!(
                 "koto's combined read at {at} doesn't list {identity} and couldn't reach {} (with an owner key enrolled on this machine, `koto owner trust`, `answer` doesn't need this read)",
                 names.join(", ")
@@ -5315,7 +5396,7 @@ fn cross_machine_key(
     }
 }
 
-fn answer_reads(a: &AnswerArgs, known: &mut AnswerKnown) -> Result<AnswerReady, Failure> {
+fn answer_reads(a: &AnswerArgs, known: &mut AnswerKnown) -> Result<Ready, Failure> {
     // A typed reply has no prompt behind it, so nothing but the record shows
     // the owner gave it: the latest turn must be one the owner typed, the
     // test an adoption passes, before anything else is read. A dispatch
@@ -5385,6 +5466,7 @@ fn answer_reads(a: &AnswerArgs, known: &mut AnswerKnown) -> Result<AnswerReady, 
                     at,
                     true,
                     true,
+                    a.typed,
                     a.read_timeout,
                     &mut known.read_time,
                 )?;
@@ -5405,6 +5487,7 @@ fn answer_reads(a: &AnswerArgs, known: &mut AnswerKnown) -> Result<AnswerReady, 
         &raiser,
         false,
         h.open(),
+        a.typed,
         a.read_timeout,
         &mut known.read_time,
     )?;
@@ -5439,7 +5522,7 @@ fn answer_reads(a: &AnswerArgs, known: &mut AnswerKnown) -> Result<AnswerReady, 
         let given = if redirected { None } else { a.in_.as_deref() };
         let resolved = session::for_write(given, Some(&raiser))?;
         known.in_ = Some(resolved.name.clone());
-        return Ok(AnswerReady {
+        return Ok(Ready::Write(Box::new(AnswerReady {
             raiser,
             id,
             sid,
@@ -5448,23 +5531,33 @@ fn answer_reads(a: &AnswerArgs, known: &mut AnswerKnown) -> Result<AnswerReady, 
             resolved,
             redirected,
             typed: Some(t),
-        });
+            since: Vec::new(),
+            not_read: Vec::new(),
+        })));
+    }
+    let redirected = a.in_.as_deref() == Some(raiser.as_str());
+    if redirected && session::harness_id().is_none() {
+        return Err(Failure::refused(
+            "in",
+            format!("{raiser} raised {}, and koto records no answer in the raiser's session; with no harness session (CLAUDE_CODE_SESSION_ID) there is no anchor to record it in instead. Run it from the harness session the person answered in, with --in left off or naming a session other than {raiser}", a.identity),
+        )
+        .with("identity", json!(a.identity)));
+    }
+    if std::env::var_os("CLAUDE_CONFIG_DIR").is_some() {
+        return Err(unverifiable(
+            "record",
+            "CLAUDE_CONFIG_DIR is set, so this harness keeps its record where koto does not read it.",
+        ));
+    }
+    if sid.is_empty() {
+        return Err(unverifiable(
+            "call",
+            "No harness session id (CLAUDE_CODE_SESSION_ID) names a record to look in.",
+        ));
     }
     let (call, position) = match (&a.call, a.position) {
         (Some(c), Some(p)) => (c.clone(), p as usize),
         _ => {
-            if std::env::var_os("CLAUDE_CONFIG_DIR").is_some() {
-                return Err(unverifiable(
-                    "record",
-                    "CLAUDE_CONFIG_DIR is set, so this harness keeps its record where koto does not read it.",
-                ));
-            }
-            if sid.is_empty() {
-                return Err(unverifiable(
-                    "call",
-                    "No harness session id (CLAUDE_CODE_SESSION_ID) names a record to look in.",
-                ));
-            }
             let found = match record.as_deref() {
                 Some(p) => locate_call(p, &h, &a.identity)?,
                 None => None,
@@ -5481,34 +5574,57 @@ fn answer_reads(a: &AnswerArgs, known: &mut AnswerKnown) -> Result<AnswerReady, 
         }
     };
     known.call = Some((call.clone(), position));
+    if let Some(out) = against_close(&a.identity, &h, record.as_deref(), &call, position)? {
+        return Ok(Ready::Stands(out));
+    }
     // The pick is recorded as a person's only when `render` would have put
     // the prompt to them in the turn the call sits in (the one rule both
-    // read, `session::person_can_answer`), and only from the turn the
-    // session is in now: a call from an earlier turn, even one a person
-    // typed, may hold a pick they have since taken back.
-    if let Err(why) = session::answer_verdict(
+    // read, `session::person_can_answer`). One from an earlier turn may be a
+    // pick they have since taken back, so what they typed since is read by
+    // the caller first.
+    let since = session::answer_verdict(
         record.as_deref(),
         &call,
+        position,
         mode,
         crate::question_guard::DispatchMode::from_process(),
         crate::question_guard::wall_clock_ms(),
-    ) {
-        return Err(match why {
+    )
+    .map_err(|why| {
+        match why {
             session::NotAnswered::NoPerson => session::no_person_failure(
-                "no person has typed in this session recently enough to answer a prompt",
+                "no person had typed in this session recently enough to answer a prompt",
                 &format!("the prompt for {} was answered in a turn where no person was attending, so the pick is not recorded as a person's answer and the question stays open", a.identity),
             ),
-            session::NotAnswered::EarlierTurn => Failure::refused(
-                "turn",
-                format!("the prompt for {} was answered in an earlier turn, not the one the session is in now, so the pick is not recorded as a person's answer and the question stays open; it is presented again when a person types /shirabe:pending", a.identity),
+            session::NotAnswered::NoRecord => unverifiable(
+                "record",
+                "No record of this harness session was found, so nothing says when the pick was made or what the owner typed since.",
             ),
+            session::NotAnswered::Doubt(d) => d.refusal(&a.identity),
         }
-        .with("identity", json!(a.identity)));
+        .with("identity", json!(a.identity))
+    })?;
+    // Before what was typed since: no flag passes over what koto holds.
+    let not_read = held::check(&a.identity, &h, record.as_deref(), &call, position)?;
+    let (shown, left) = late::page(&since, a.unrelated_through.as_deref());
+    if let Some(last) = shown.last() {
+        let (retry, _, allow) = answer_retry(
+            a,
+            known.call.as_ref(),
+            Some(&last.id),
+            koto::call_timeout(),
+            None,
+        );
+        let line: Vec<String> = retry.iter().map(|w| shell_word(w)).collect();
+        let again = since.len() > shown.len() + left;
+        return Err(
+            late::typed_since(&a.identity, shown, left, again, &line.join(" "), allow)
+                .with("retry", json!(retry)),
+        );
     }
     // A reply typed in free text that carries a secret's shape is refused
     // before koto sees it, so no answer entry ever holds a credential's
-    // value. The text itself is never printed. A record this command cannot
-    // find leaves the check to koto's own read of the prompt.
+    // value. The text itself is never printed.
     if let Some(reply) = record
         .as_deref()
         .and_then(|p| answer::reply_text(p, &call, position))
@@ -5527,18 +5643,10 @@ fn answer_reads(a: &AnswerArgs, known: &mut AnswerKnown) -> Result<AnswerReady, 
     // to the harness session's anchor, and so does an --in naming the
     // raiser: a person answering a question in the session that raised it
     // records the answer beside that session, never in it.
-    let redirected = a.in_.as_deref() == Some(raiser.as_str());
-    if redirected && session::harness_id().is_none() {
-        return Err(Failure::refused(
-            "in",
-            format!("{raiser} raised {}, and koto records no answer in the raiser's session; with no harness session (CLAUDE_CODE_SESSION_ID) there is no anchor to record it in instead. Run it from the harness session the person answered in, with --in left off or naming a session other than {raiser}", a.identity),
-        )
-        .with("identity", json!(a.identity)));
-    }
     let given = if redirected { None } else { a.in_.as_deref() };
     let resolved = session::for_write(given, Some(&raiser))?;
     known.in_ = Some(resolved.name.clone());
-    Ok(AnswerReady {
+    Ok(Ready::Write(Box::new(AnswerReady {
         raiser,
         id,
         sid,
@@ -5547,7 +5655,97 @@ fn answer_reads(a: &AnswerArgs, known: &mut AnswerKnown) -> Result<AnswerReady, 
         resolved,
         redirected,
         typed: None,
-    })
+        since,
+        not_read,
+    })))
+}
+
+/// What becomes of a pick when the question is closed already: `None` when
+/// it is recorded as any other, the output when the pick is the answer
+/// already in effect, and a refusal that prints the close otherwise. koto
+/// would let the pick replace an answer whatever the two times are.
+///
+/// A pick from an earlier turn replaces no close at all. One from the latest
+/// turn is the owner's newest word only when it was made after their other
+/// one, which may have come from another session: it is held back when that
+/// can't be shown. On a question raised with options, koto takes no later
+/// pick once it is settled, so no pick replaces that. koto itself refuses
+/// the same pick recorded twice.
+///
+/// The question is read before the write, so an answer recorded elsewhere
+/// between the two isn't seen.
+fn against_close(
+    identity: &str,
+    h: &History,
+    record: Option<&std::path::Path>,
+    call: &str,
+    position: usize,
+) -> Result<Option<Value>, Failure> {
+    let Some(close) = h.closing() else {
+        return Ok(None);
+    };
+    let field = |k: &str| close.get(k).and_then(Value::as_str);
+    let answered = close.pointer("/decider/kind").and_then(Value::as_str) == Some("person");
+    let reply = record.and_then(|p| answer::reply_text(p, call, position));
+    let same = answered && reply.is_some() && reply.as_deref() == field("text");
+    // koto lets the owner's pick past a session's "no longer needed".
+    let settled = h.has_options() && field("kind") != Some("moot");
+    let pick = record.and_then(|p| late::read(p, call, position));
+    if let Some(p) = pick.filter(|p| !p.ended && !settled) {
+        let owners = answered || field("kind") == Some("settled-on-intent");
+        let closed_at = field("time").and_then(crate::question_guard::parse_timestamp);
+        let newer = p.at.zip(closed_at).is_some_and(|(p, c)| p > c);
+        if same || newer || !owners {
+            return Ok(None);
+        }
+    }
+    let (session, id) = (
+        field("session").unwrap_or_default(),
+        field("id").unwrap_or_default(),
+    );
+    if same {
+        return Ok(Some(json!({
+            "v": 1,
+            "identity": identity,
+            "session": session,
+            "id": id,
+            "reading": reading_of(close),
+            "text": close["text"],
+            "already_recorded": true,
+        })));
+    }
+    let text = ["text", "words", "reason"].iter().find_map(|k| field(k));
+    let hidden = text.is_some_and(content::holds_secret);
+    let what = if answered {
+        "already has an answer from the owner"
+    } else {
+        "is already closed"
+    };
+    let unprinted = if hidden {
+        " Its text has the shape of a secret, so it isn't printed."
+    } else {
+        ""
+    };
+    let next = if settled {
+        format!("The question has options of its own, so what is recorded stands, and koto takes no other pick on it. If the owner wants something else now, raise a new question whose text names {identity} (`shirabe question raise`), and put that one to them")
+    } else {
+        "If the owner may want something else now, put the question to them again in a new prompt with the header, text and options of the one this pick was made in (`render` refuses a closed question), and run this command in the turn they answer, without --call and --position".to_string()
+    };
+    Err(Failure::refused(
+        "answered",
+        format!("{identity} {what}, printed in closed_by, and this pick can't be shown to be the same or the owner's newer word, so nothing was recorded. No flag changes that: a pick kept back this way never replaces what is there.{unprinted} Read the entry with `koto decisions show {session} {id}`. {next}"),
+    )
+    .with("identity", json!(identity))
+    .with(
+        "closed_by",
+        json!({
+            "entry": format!("{session}:{id}"),
+            "kind": field("kind").unwrap_or("answer"),
+            "by": close.pointer("/decider/kind").or_else(|| close.get("written_by")),
+            "time": close["time"],
+            "text": text.filter(|_| !hidden).map(untrusted::text),
+        }),
+    ))
 }
 
 /// Each kept answer's listing entry, with the root that closes it and the
@@ -5675,9 +5873,12 @@ fn answer_write(a: &AnswerArgs, r: AnswerReady) -> Result<Value, Failure> {
         resolved,
         redirected,
         typed,
+        since,
+        not_read,
     } = r;
     let in_arg = format!("--in={}", resolved.name);
     let by_arg = format!("--by=person:{OWNER}");
+    let later_key = late::key(&raiser, &id, &call, position);
     let (pointer, evidence) = match &typed {
         Some(t) => {
             let pointer = format!("{sid}/{}", t.turn);
@@ -5695,8 +5896,13 @@ fn answer_write(a: &AnswerArgs, r: AnswerReady) -> Result<Value, Failure> {
         }
         None => {
             let pointer = format!("{sid}/{call}/{position}");
-            let arg = format!("--prompt={pointer}");
-            (pointer, vec![arg])
+            let mut args = vec![format!("--prompt={pointer}")];
+            // Only the later messages' ids: their words never go on a
+            // command line.
+            if !since.is_empty() {
+                args.push(format!("--reason={}", late::reason(&since, &later_key)));
+            }
+            (pointer, args)
         }
     };
     let mut args: Vec<&str> = vec!["decisions", "answer", &in_arg, &by_arg];
@@ -5713,7 +5919,11 @@ fn answer_write(a: &AnswerArgs, r: AnswerReady) -> Result<Value, Failure> {
         // the answer wasn't recorded.
         Err(r) if r.timed_out() => {
             let mut f = discarded(Failure::koto(&r), &resolved);
-            f.message.push_str(". An answer can be recorded only in the turn it was given in, so do this before the turn ends");
+            f.message.push_str(if a.typed {
+                ". An answer can be recorded only in the turn it was given in, so do this before the turn ends"
+            } else {
+                ". A later turn records the pick only when koto reports no part of the question's records that it couldn't read, so do this before the turn ends"
+            });
             return Err(f);
         }
         Err(r) if typed.is_some() => {
@@ -5789,6 +5999,18 @@ fn answer_write(a: &AnswerArgs, r: AnswerReady) -> Result<Value, Failure> {
         .and_then(Value::as_str)
         .unwrap_or(&resolved.name)
         .to_string();
+    // The pick is stored first, since it is what matters; the words are for
+    // checking the judgement afterwards, and losing them fails nothing.
+    let kept = (!since.is_empty()).then(|| late::keep(&session, &later_key, &a.identity, &since));
+    let with_kept = |mut f: Failure| {
+        if !not_read.is_empty() {
+            f = f.with("not_read", json!(not_read));
+        }
+        match &kept {
+            Some(k) => f.with("typed_since_kept", k.clone()),
+            None => f,
+        }
+    };
     // From here koto holds the answer. A failed read-back is not a refusal:
     // it exits 7 with the entry, so the caller does not answer again and run
     // into koto's call-position-reused check.
@@ -5797,14 +6019,14 @@ fn answer_write(a: &AnswerArgs, r: AnswerReady) -> Result<Value, Failure> {
         Err(r) => {
             // What stopped, without the advice on running the command again.
             let why = r.stopped.as_ref().unwrap_or(&r.error);
-            return Err(Failure::new(
+            return Err(with_kept(Failure::new(
                 EXIT_UNCONFIRMED,
                 "answer_unconfirmed",
                 format!("koto recorded the owner's answer as entry {session}:{entry}, but reading it back failed ({}: {why}); do not answer again: read it with `koto decisions show {session} {entry}`", r.code),
             )
             .with("identity", json!(a.identity))
             .with("entry", json!(format!("{session}:{entry}")))
-            .with("prompt", json!(pointer)));
+            .with("prompt", json!(pointer))));
         }
     };
     let reading = reading_of(&shown);
@@ -5814,12 +6036,12 @@ fn answer_write(a: &AnswerArgs, r: AnswerReady) -> Result<Value, Failure> {
             Value::Null => "no reading at all".to_string(),
             other => other.to_string(),
         };
-        return Err(Failure::unpresentable(
+        return Err(with_kept(Failure::unpresentable(
             "not_verified",
             format!("koto recorded the entry {session}:{entry}, but it does not read as verified here: koto reads it as {reads_as}, so it carries no authority of the owner in this session"),
         )
         .with("reading", reading)
-        .with("entry", json!(format!("{session}:{entry}"))));
+        .with("entry", json!(format!("{session}:{entry}")))));
     }
     let out = json!({
         "v": 1,
@@ -5833,6 +6055,12 @@ fn answer_write(a: &AnswerArgs, r: AnswerReady) -> Result<Value, Failure> {
     let mut out = annotate(out, &resolved);
     if redirected {
         out["redirected_from"] = json!(raiser);
+    }
+    if !not_read.is_empty() {
+        out["not_read"] = json!(not_read);
+    }
+    if let Some(k) = kept {
+        out["typed_since_kept"] = k;
     }
     if typed.is_some() {
         out["prompt"] = Value::Null;
@@ -5920,7 +6148,7 @@ mod tests {
     fn every_shared_limit_grows_with_one_calls() {
         for (name, limit, default, at_30) in [
             ("answer, settle, render --person", &READ_BUDGET, 20, 60),
-            ("answer --call-timeout", &RETRY_READ_BUDGET, 90, 270),
+            ("answer --call-timeout", &RETRY_READ_BUDGET, 100, 300),
             ("pending", &LISTING_BUDGET, 20, 60),
             ("the dispatcher walk", &WALK_BUDGET, 10, 30),
             ("recheck", &ASKS_BUDGET, 10, 30),
@@ -5950,25 +6178,29 @@ mod tests {
     #[test]
     fn an_answers_retry_ends_inside_ten_minutes_whatever_it_carries() {
         let secs = Duration::from_secs;
-        let retry = |now, call, given| answer_retry_secs(secs(now), secs(call), given);
+        let retry = |now, call, given| answer_retry_secs(secs(now), secs(call), given, false);
         // After a default run, by which read stopped.
-        assert_eq!(retry(10, 30, None), (80, 440));
-        assert_eq!(retry(10, 10, Some(320)), (320, 440));
+        assert_eq!(retry(10, 30, None), (80, 470));
+        assert_eq!(retry(10, 10, Some(320)), (320, 450));
         for now in 1..=10 {
             // Another read stopped, then the combined one with the limit
             // carried, each beside the longest combined read.
             for call in [now * 3, now] {
-                let (read, whole) = retry(now, call, Some(540));
-                assert!(whole <= RETRY_MAX_SECS, "{now} {call}: {whole}");
-                assert!(read > 80, "{now} {call}: {read}");
+                // Storing the later words after the write takes no more.
+                for through in [false, true] {
+                    let (read, whole) =
+                        answer_retry_secs(secs(now), secs(call), Some(540), through);
+                    assert!(whole <= RETRY_MAX_SECS, "{now} {call}: {whole}");
+                    assert!(read > 80, "{now} {call}: {read}");
+                }
             }
         }
         // At nine the retry can't carry all 540, and the message names what
         // it does carry.
         let (read, _) = retry(9, 9, Some(540));
-        assert_eq!(read, 482);
+        assert_eq!(read, 473);
         let of = |had| ReadTime { had, retry: read }.advice();
-        assert!(of(140).contains("482 seconds instead of 140"));
+        assert!(of(140).contains("473 seconds instead of 140"));
         assert!(of(530).contains("only if koto is quicker"));
     }
 
