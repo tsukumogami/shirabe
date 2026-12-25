@@ -41,12 +41,16 @@ Current
 
 ## Context and Problem Statement
 
-CI in shirabe and koto spends most of its wall-clock time queued. The account
-allows 20 concurrent GitHub-hosted jobs, 5 of them macOS, across every
-repository in the organization. Measured from the Actions API on 2026-11-30,
-one shirabe push starts a median of 69 jobs (84 at most) and one koto push
-33; koto's jobs spent 938.7 hours queued against 80.1 executing over 3.8
-days, and shirabe's 109.9 against 74.2 over 21 hours.
+CI in shirabe and koto spends most of its wall-clock time queued. When this
+was written, the account allowed 20 concurrent GitHub-hosted jobs, 5 of them
+macOS, across every repository in the organization. Measured from the Actions
+API on 2026-11-30, one shirabe push starts a median of 69 jobs (84 at most)
+and one koto push 33; koto's jobs spent 938.7 hours queued against 80.1
+executing over 3.8 days, and shirabe's 109.9 against 74.2 over 21 hours.
+
+The macOS limit has risen since. On 2026-12-24, 47 to 49 macOS jobs ran at
+once, which suggests a limit of about 50. Where this document counts against
+5 macOS slots, it means the earlier limit.
 
 The technical causes are four.
 
@@ -527,9 +531,9 @@ requirements leave it unchanged.
 Resolved inline.
 
 On a ready pull request, 20 jobs across 19 workflows add a `macos-latest`
-leg, 27 legs with slices, against an account limit of 5 concurrent macOS
-jobs. Twelve macOS jobs were observed queued for 24 minutes and then
-cancelled unstarted. None of 51 sampled macOS jobs failed. The legs give two
+leg, 27 legs with slices, against an account limit, at the time, of 5
+concurrent macOS jobs. Twelve macOS jobs were observed queued for 24 minutes
+and then cancelled unstarted. None of 51 sampled macOS jobs failed. The legs give two
 signals nothing on Linux gives together: `/bin/bash` 3.2 and a BSD userland.
 Every leg runs `scripts/check-bash-floor.sh --backend system <suite>` over a
 list in `scripts/bash-floor/`. shirabe's pull requests merge without waiting
@@ -1067,9 +1071,9 @@ purpose.
 ### Negative
 
 - The macOS queue is unchanged in the first stage, plus one smoke job: a
-  ready pull request still asks for more macOS jobs than the 5 slots. The
-  drop from 27 legs to 4 jobs is the held second stage's, if that is what
-  the decision picks.
+  ready pull request still asks for more macOS jobs than the 5 slots of the
+  time. The drop from 27 legs to 4 jobs is the held second stage's, if that
+  is what the decision picks.
 - A failing suite is one click further away: the job is red, and the suite
   is in the summary.
 - Suites share a machine. A suite that leaks state, or that is sensitive to
