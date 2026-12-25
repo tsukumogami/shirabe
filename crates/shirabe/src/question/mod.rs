@@ -16,8 +16,8 @@
 //!   2  a usage error
 //!   3  koto is missing or below shirabe's koto minimum
 //!   4  koto refused; its code, field and check are passed through
-//!   5  a question that cannot be presented, or an answer that does not read
-//!      as verified
+//!   5  a question that cannot be presented, or an answer that does not count
+//!      here as the owner's
 //!   6  a koto call ran past its time bound and was stopped
 //!   7  koto recorded the owner's answer, but reading it back failed
 //!   8  `render` was given a question that is no longer open
@@ -553,7 +553,8 @@ struct AnswerArgs {
     /// Without it, the session resolved for the harness session. koto never
     /// records an answer in the question's raiser, so an --in naming the
     /// raiser records it in the harness session's anchor instead and says so
-    /// (`redirected_from`).
+    /// (`redirected_from`). When that anchor raised the question, koto
+    /// refuses the answer, and `next` says where it can be given.
     #[arg(long = "in", value_name = "SESSION")]
     in_: Option<String>,
     /// The question-tool call's id in this harness session's record. Without
@@ -1886,6 +1887,9 @@ enum Stored {
     Missing,
     Mismatch,
     Unreadable,
+    /// It holds a key only a newer shirabe knows and a reader has to
+    /// understand: the question is good, and can't be presented here.
+    NeedsNewer(String),
 }
 
 /// A question's stored content. Only koto's own not-found answer makes it
@@ -1902,6 +1906,7 @@ fn read_stored(identity: &str, packet_want: Option<&str>) -> Result<Stored, Refu
             }
             Ok(match Content::from_stored(&bytes) {
                 Ok(c) => Stored::Good(Box::new(c)),
+                Err(r) if r.needs_newer => Stored::NeedsNewer(r.field),
                 Err(_) => Stored::Unreadable,
             })
         }
@@ -2957,6 +2962,16 @@ fn enrich(identity: &str, q: Value, item: Value, origins: &Origins) -> Result<En
         // Closed since the store was listed: `gather_fleet` leaves it out,
         // so it isn't incomplete whatever is stored for it.
         _ if !h.open() && item.get("store_only") == Some(&Value::Bool(true)) => None,
+        // Good where a newer shirabe reads it, so no command to withdraw it
+        // is offered beside it.
+        Stored::NeedsNewer(key) => {
+            return Ok(Enriched::Incomplete(json!({
+                "identity": identity,
+                "session": raiser,
+                "reason": needs_newer_words(&key),
+                "needs_newer_shirabe": true,
+            })));
+        }
         other => {
             let reason = match other {
                 Stored::Missing => "no content is stored for it",
@@ -3280,6 +3295,17 @@ fn finish(g: Gathered, position: Option<&str>, passed_at: Option<Option<&str>>) 
             history_error.map_or(Value::Null, |m| json!(untrusted::text(&m))),
         );
         let mut untrusted_fields: Vec<&str> = UNTRUSTED_FIELDS.to_vec();
+        // Both only where the ask has them. The command is text to read or
+        // copy, never one to run, and is given as it is stored: the stored
+        // read refuses one holding anything but printable ASCII.
+        if let Some(cmd) = content.as_ref().and_then(|c| c.command.as_deref()) {
+            e.insert("command".into(), json!(cmd));
+            untrusted_fields.push("command");
+        }
+        if let Some(c) = content.as_ref().filter(|c| !c.unknown_keys.is_empty()) {
+            e.insert("unknown_keys".into(), render::unknown_json(c));
+            untrusted_fields.push("unknown_keys");
+        }
         // A question settled on the owner's intent: the owner's words the
         // root quoted, where they said them and who relayed them, from the
         // close in effect, so the owner can see what was decided in their
@@ -3398,7 +3424,9 @@ fn answered(mut listed: BTreeMap<String, Value>, reached: &[Value]) -> Vec<Value
             .entry(identity.to_string())
             .or_insert_with(|| json!({"identity": identity, "answer": a}));
     }
-    listed.into_values().collect()
+    let mut out: Vec<Value> = listed.into_values().collect();
+    out.iter_mut().for_each(untrusted::programs);
+    out
 }
 
 /// The owner's answers in effect for `session`'s chain (koto's precedent
@@ -3502,7 +3530,7 @@ fn unseen(reached: &[Value]) -> Result<Vec<Value>, Failure> {
             (Some(s), Some(i)) => json!(format!("{s}:{i}")),
             _ => Value::Null,
         };
-        out.push(json!({
+        let mut entry = json!({
             "identity": identity,
             "question": question,
             "label": a.get("label").cloned().unwrap_or(Value::Null),
@@ -3512,7 +3540,9 @@ fn unseen(reached: &[Value]) -> Result<Vec<Value>, Failure> {
             "answer": answer,
             "reading": a.get("reading").cloned().unwrap_or(Value::Null),
             "time": a.get("time").cloned().unwrap_or(Value::Null),
-        }));
+        });
+        set_program(&mut entry, a);
+        out.push(entry);
     }
     Ok(out)
 }
@@ -4127,6 +4157,14 @@ fn read_reached(here: &str) -> Result<(Vec<Value>, Vec<Value>), Value> {
 // ---------------------------------------------------------------------------
 // render
 
+/// Why a question that holds `key` isn't presented here.
+fn needs_newer_words(key: &str) -> String {
+    format!(
+        "it needs a newer shirabe: it holds `{}`, which this version doesn't know and a reader has to understand before the question is presented. Nothing is wrong with the question; present it from a session with a newer shirabe",
+        untrusted::text(key)
+    )
+}
+
 fn render_item(identity: &str) -> Result<render::Item, Failure> {
     let h = History::read(identity)?;
     if !h.open() {
@@ -4168,6 +4206,11 @@ fn render_item(identity: &str) -> Result<render::Item, Failure> {
         Stored::Mismatch => Err(Failure::unpresentable(
             "content_mismatch",
             format!("content mismatch: the stored content of {identity} does not hash to its packet; it is not presented"),
+        )
+        .with("identity", json!(identity))),
+        Stored::NeedsNewer(key) => Err(Failure::unpresentable(
+            "needs_newer_shirabe",
+            format!("{identity} is not presented: {}", needs_newer_words(&key)),
         )
         .with("identity", json!(identity))),
         Stored::Unreadable => Err(Failure::unpresentable(
@@ -4877,25 +4920,56 @@ fn attempt_cmd(a: &AttemptArgs, in_: &str) -> Result<Value, Failure> {
 // ---------------------------------------------------------------------------
 // precedent
 
+/// Whether koto's `reading` of a person's answer is one a session may rest
+/// on: `verified` (a prompt or a typed reply this host checked), or `program`
+/// (given through an app). koto prints `program` whether or not the answer
+/// counts on this host, so only a read that already leaves out the uncounted
+/// ones asks this; any other asks [`counted_reading`].
+fn owners_reading(reading: &str) -> bool {
+    matches!(reading, "verified" | "program")
+}
+
+/// [`owners_reading`] for a `koto decisions show`, which prints an answer
+/// that doesn't count here too: one given through an app is taken only when
+/// koto says it counts on this host, the one that recorded it.
+fn counted_reading(shown: &Value) -> bool {
+    match shown.get("reading").and_then(Value::as_str) {
+        Some("program") => shown.get("counted").and_then(Value::as_bool) == Some(true),
+        Some(r) => owners_reading(r),
+        None => false,
+    }
+}
+
 /// The answer fields `precedent` prints, from one element of koto's
 /// `decisions precedent` output. koto lists only a person's answers in effect
-/// in the chain, each with its reading; an element that is not `verified`, or
-/// that lacks a field, is left out rather than printed half-formed.
+/// in the chain that count on this host, each with its reading; an element
+/// whose reading [`owners_reading`] doesn't take, or that lacks a field, is
+/// left out rather than printed half-formed. An answer given through an app
+/// names the app too (`program`).
 fn precedent_entry(a: &Value) -> Option<Value> {
     let s = |k: &str| a.get(k).and_then(Value::as_str);
-    if s("reading") != Some("verified") {
-        return None;
-    }
+    let reading = s("reading").filter(|r| owners_reading(r))?;
     let (identity, session, id) = (s("identity")?, s("session")?, s("id")?);
-    Some(json!({
+    let mut entry = json!({
         "identity": identity,
         "label": s("label"),
         "text": s("text"),
         "session": session,
         "id": id,
         "basis": format!("{session}:{id}"),
-        "reading": "verified",
-    }))
+        "reading": reading,
+    });
+    set_program(&mut entry, a);
+    Some(entry)
+}
+
+/// Add `program` to what is printed of answer `a`: the name of the app it
+/// was given through, which koto takes on that app's word. Any other answer
+/// gets no such key.
+fn set_program(out: &mut Value, a: &Value) {
+    if let Some(p) = a.get("program").and_then(Value::as_str) {
+        out["program"] = json!(untrusted::text(p));
+    }
 }
 
 fn precedent_cmd(a: &PrecedentArgs, in_: &str) -> Result<Value, Failure> {
@@ -5642,7 +5716,9 @@ fn answer_reads(a: &AnswerArgs, known: &mut AnswerKnown) -> Result<Ready, Failur
     // session (koto refuses it), so a resolution that lands there falls back
     // to the harness session's anchor, and so does an --in naming the
     // raiser: a person answering a question in the session that raised it
-    // records the answer beside that session, never in it.
+    // records the answer beside that session, never in it. When the anchor is
+    // the raiser there is nothing beside it, and koto refuses the write
+    // (`asked_here_hint`).
     let given = if redirected { None } else { a.in_.as_deref() };
     let resolved = session::for_write(given, Some(&raiser))?;
     known.in_ = Some(resolved.name.clone());
@@ -5863,6 +5939,32 @@ fn reask_hint(check: &str, identity: &str) -> Option<String> {
     ))
 }
 
+/// What to add when koto refuses an answer because this harness session would
+/// record it in the session that raised the question: that the question is
+/// still open, and where the owner can answer it. Told from the session
+/// resolved here and the field koto refused, never from koto's sentence, so
+/// any other refusal prints as it always did. A koto that takes the answer
+/// here (tsukumogami/koto#1282) doesn't refuse it, and this isn't reached.
+fn asked_here_hint(
+    r: &Refused,
+    resolved: &session::Resolved,
+    raiser: &str,
+    identity: &str,
+) -> Option<String> {
+    if resolved.name != raiser || r.field.as_deref() != Some("in") {
+        return None;
+    }
+    // A need named without --need prints no prompt.
+    let stored = History::read(identity).and_then(|h| read_stored(identity, h.packet().as_deref()));
+    let render = match stored {
+        Ok(Stored::Good(c)) if matches!(c.body, Body::Need { .. }) => "render --need",
+        _ => "render",
+    };
+    Some(format!(
+        "The owner's answer was not recorded and {identity} is still open: it was raised in {raiser}, which is also where an answer given in this session would be recorded. Tell the owner, and have them answer it from another session on this machine: there, run `shirabe question {render} {identity}`, put that prompt to them, then run `shirabe question answer {identity}`. Asking again here ends the same way unless this session drives exactly one workflow by then."
+    ))
+}
+
 fn answer_write(a: &AnswerArgs, r: AnswerReady) -> Result<Value, Failure> {
     let AnswerReady {
         raiser,
@@ -5913,6 +6015,13 @@ fn answer_write(a: &AnswerArgs, r: AnswerReady) -> Result<Value, Failure> {
         .filter(|_| a.option.is_none())
         .map(|t| t.text.as_bytes());
     let rec = koto::run_input(&args, words);
+    if let Err(r) = &rec {
+        if let Some(hint) = asked_here_hint(r, &resolved, &raiser, &a.identity) {
+            let mut f = Failure::koto(r);
+            f.message = format!("{}. {hint}", f.message);
+            return Err(discarded(f.with("next", json!(hint)), &resolved));
+        }
+    }
     let rec = match rec {
         Ok(r) => r,
         // Whether a stopped write landed isn't known, so nothing here says
@@ -6029,6 +6138,8 @@ fn answer_write(a: &AnswerArgs, r: AnswerReady) -> Result<Value, Failure> {
             .with("prompt", json!(pointer))));
         }
     };
+    // This command records a pick or typed words itself, never an app's answer,
+    // so `program` here would mean something else was recorded.
     let reading = reading_of(&shown);
     if reading.as_str() != Some("verified") {
         let reads_as = match &reading {

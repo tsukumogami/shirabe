@@ -61,8 +61,8 @@
 # Refused (exit 1, a `refused=<reason>` line on stdout, nothing written):
 #
 #   not-done         the original isn't at `done` or `done_already_complete`.
-#                    A run at `done_blocked` walks back with `koto rewind`, as
-#                    its directive says. A run at `done_already_complete` gets
+#                    A run at `done_blocked` is taken up again as its
+#                    directive says. A run at `done_already_complete` gets
 #                    a round like one at `done` (shirabe#2731): a coordinator
 #                    that classifies its report needs_fix re-briefs it onto a
 #                    new leg, and the round is the one way onto it. Such a run
@@ -315,6 +315,11 @@ ARGS+=(--var "PLUGIN_ROOT=$PLUGIN_ROOT_SELF")
 [ -z "$KOTO_LEG" ] || ARGS+=(--koto-leg "$KOTO_LEG")
 
 koto "${ARGS[@]}" >/dev/null || die 2 "koto init $NAME failed"
+
+# What was in the worktree before the original run, for the round's own
+# closing step. Best effort: without it the round names those files as its own.
+bash "$PLUGIN_ROOT_SELF/scripts/run-close.sh" baseline "$NAME" "$ORIG" </dev/null >/dev/null 2>&1 \
+    || echo "fix-round: could not copy $ORIG's record of what the worktree held before it" >&2
 
 TS=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 jq -nc --arg from "$ORIG" --argjson round "$N" --arg base "$BASE" --argjson fresh "$FRESH" \

@@ -1,7 +1,7 @@
 {
   "schema": "shirabe-verification-map/v1",
   "commands": {
-    "cargo-test": {"run": ["cargo", "test", "--workspace", "--", "--skip", "host_shell_"], "timeout_secs": 1200,
+    "cargo-test": {"run": ["cargo", "test", "--workspace", "--no-fail-fast", "--", "--skip", "host_shell_"], "timeout_secs": 1200,
                    "units": ["cargo-test"]},
     "cargo-test-host-shell": {"run": ["cargo", "test", "--workspace", "--", "host_shell_"], "timeout_secs": 1200,
                               "units": ["cargo-test-host-shell"]},
@@ -86,7 +86,7 @@
     {"id": "cargo-test",
      "run": ["scripts/run-suites.sh", "--list", "scripts/ci/build-and-test.list", "--only", "build-and-test@cargo-test"],
      "class": "neutral",
-     "reason": "cargo test --workspace -- --skip host_shell_, the command of the cargo-test row: every Rust test of the workspace but the five that depend on the host's shell, which are named host_shell_ and are excluded by that name (the cargo-test-host-shell unit runs them). The rest pass on Linux and on macOS alike, as a run on Apple silicon macOS with bash 3.2 showed in issue #2469 (2,198 passed, none failed), so the operating system does not change their result. The job's steps before the list touch nothing the tests read: the release build writes target/release, which the test profile does not use; niwa, the pinned and floor koto releases and the latest released shirabe go under the runner's temporary directory, and the variables those steps export are read by no test; the tests reach koto only through a stand-in or a PATH with none. The cargo cache holds artifacts cargo checks by fingerprint before reusing them.",
+     "reason": "cargo test --workspace --no-fail-fast -- --skip host_shell_, the command of the cargo-test row: every Rust test of the workspace but the five that depend on the host's shell, which are named host_shell_ and are excluded by that name (the cargo-test-host-shell unit runs them). The rest pass on Linux and on macOS alike, as a run on Apple silicon macOS with bash 3.2 showed in issue #2469 (2,198 passed, none failed), so the operating system does not change their result. The job's steps before the list touch nothing the tests read: the release build writes target/release, which the test profile does not use; niwa, the pinned and floor koto releases and the latest released shirabe go under the runner's temporary directory, and the variables those steps export are read by no test; the tests reach koto only through a stand-in or a PATH with none. The cargo cache holds artifacts cargo checks by fingerprint before reusing them.",
      "tools": ["jq", "rustc"],
      "suites_inputs": ["rust", "cargo-cache", "koto"],
      "list_setup": [
@@ -198,7 +198,7 @@
     {"id": "test-scope-substrate-doc-criteria",
      "run": ["scripts/run-suites.sh","--list","scripts/ci/build-and-test.list","--only","test-scope-substrate@doc-criteria"],
      "class": "linux-bound",
-     "reason": "cargo build --release, then doc-criteria_test.sh and doc-criteria-wiring_test.sh. Both are on the floor's scope-shared list, which macOS runs without koto, so the first runs no case there and only a Linux run covers it. The second skips its sessions there and runs them in the daily floor's smoke job, after the merge.",
+     "reason": "cargo build --release, then doc-criteria-wiring_test.sh and doc-criteria_test.sh. Both are on the floor's scope-shared list, which macOS runs without koto, so doc-criteria_test.sh runs no case there and doc-criteria-wiring_test.sh skips its sessions. Both run their koto cases on macOS in the daily floor's smoke job, after the merge.",
      "tools": ["jq","rustc"],
      "suites_inputs": ["rust","cargo-cache","koto"],
      "paths": ["skills/scope/scripts/**","skills/scope/koto-templates/**","skills/scope/SKILL.md","skills/scope/references/**","skills/charter/**","references/worktree-discipline.md","references/fixes/sub-agent-dispatch.md","crates/shirabe-validate/src/formats.rs","crates/shirabe-validate/src/frontmatter.rs","crates/shirabe/src/main.rs",".github/workflows/check-scope-scripts.yml","scripts/check-bash-floor.sh","scripts/bash-floor/scope.list","scripts/bash-floor/scope-shared.list","scripts/koto-open.sh","scripts/skill-session.sh","koto-templates/skill-session.md","skills/plan/scripts/resolve-split-mode.sh","skills/work-on/scripts/decide-first-gate.sh","skills/execute/scripts/owned-pr.sh","skills/execute/scripts/run-id.sh","skills/plan/scripts/plan-to-tasks.sh","skills/execute/scripts/testdata/PLAN-v2-hostile.md",".tsuku.toml","scripts/assert-koto-floor.sh","scripts/lib/declared-visibility.sh","scripts/lib/rule-findings.sh","scripts/rule-registry.sh","references/rule-registry.json","skills/writing-style/rules.yaml","scripts/lib/doc-validate.sh","scripts/lib/doc-session.sh","scripts/lib/doc-check-testlib.sh","scripts/doc-check.sh","scripts/doc-check_test.sh","scripts/doc-events.sh","scripts/doc-events_test.sh","scripts/review-events.sh","scripts/review-events_test.sh","scripts/lib/review-verdicts.sh","scripts/doc-check-wiring_test.sh","scripts/doc-criteria.sh","scripts/doc-criteria_test.sh","scripts/doc-criteria-wiring_test.sh","scripts/doc-criteria/**","scripts/fixtures/doc-criteria/**","koto-templates/doc-criteria/**","references/doc-criteria.json","skills/**/references/phases/**","scripts/doc-shadow-check.sh","scripts/doc-shadow-check_test.sh","scripts/fixtures/review-events/**","references/doc-check-phases.json","crates/shirabe-validate/src/validate.rs","scripts/doc-corpus-check.sh","skills/execute/scripts/held/**","scripts/held-setting.sh","scripts/fleet-id.sh","scripts/doc-corpus-check_test.sh","scripts/lib/session-name.sh","scripts/ci/build-and-test.list","scripts/lib/suite-run.sh","scripts/lib/suite-slice.sh","scripts/lib/suite-skip.sh","scripts/ci/declared-skips.tsv","scripts/run-suites.sh","scripts/check-skill.sh","skills/coordinate/scripts/run-tests.sh","scripts/ci/skill-paths.tsv",".github/actions/**",".github/workflows/**"],
@@ -302,7 +302,7 @@
     {"id": "closing-step",
      "run": ["scripts/run-suites.sh","--list","scripts/ci/build-and-test.list","--only","build-and-test@closing-step"],
      "class": "linux-bound",
-     "reason": "scripts/closing-step_test.sh. No floor list names it, so no macOS run of it exists; hosted CI runs it on Linux only.",
+     "reason": "scripts/closing-step_test.sh and scripts/run-close_test.sh. Hosted CI runs this unit on Linux only. On macOS closing-step_test.sh runs from the shipped-scripts floor list, and run-close_test.sh one part at a time, as four script cases of the work-on and execute skills.",
      "tools": ["jq","rustc"],
      "suites_inputs": ["rust","cargo-cache","koto"],
      "list_setup": [

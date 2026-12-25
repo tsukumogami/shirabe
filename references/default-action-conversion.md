@@ -217,7 +217,9 @@ Read one of these next to your own state; they are the worked examples.
 | `analysis` | `skills/work-on/koto-templates/work-on.md` | A write-once record on a state that still asks for judgment; the action's failure is recoverable by submitting the state's own evidence |
 | `changed_paths_record` | `skills/work-on/koto-templates/work-on.md` | A write gated by `context-exists` on its key, whose failure path removes a stale key so the gate can't pass on an earlier lap |
 | `verification` | `skills/work-on/koto-templates/work-on.md` | A launcher that starts a bounded, detached run and returns at once, with a `poll:` gate waiting on the result it leaves on disk; for work longer than one command's 30 seconds |
+| `closing_check` | `/work-on`'s `work-on.md`, `/execute`'s `execute.md` and `execute-coordinated.md` | A record of the head the remote branch had as the run got here, kept when one is there already; the state's command gate compares HEAD with it |
 | `report_questions` | `skills/coordinate/koto-templates/coordinate.md` | A read koto runs in the background (`background: true` with a `timeout_secs`), since one of koto's own reads in it may take longer than a foreground action's 30 seconds; the captured verdict is gated on the tick after the run ends, and the directive says how to wait for that |
+| `pick_facts` | `skills/coordinate/koto-templates/coordinate.md` | The same shape, for a read whose koto calls add up to more than 30 seconds on a shared store; after three runs that ended badly the script seals a verdict of its own, whose arm leads back to the state the run waits in |
 
 The states below convert with `/deliver`, `/execute`'s merge step, and
 `/scope`'s intake and intent shortcuts. Each one's action **writes no GitHub

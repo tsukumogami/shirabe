@@ -194,8 +194,8 @@ open_run() {
     fi
 }
 
-# report_questions reads in the background, so the tick that enters it answers
-# `running` and a later one goes on. These suites ask where a submission
+# report_questions and pick_facts read in the background, so the tick that
+# enters one answers `running` and a later one goes on. These suites ask where a submission
 # leads, so the guard's settled `koto next` ticks on until the read has ended,
 # for 1,200 ticks at most, which is two minutes of pauses and the ticks' own
 # time on top; it stays in the subshell, since `command -v koto`

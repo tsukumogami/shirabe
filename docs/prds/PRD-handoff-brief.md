@@ -93,8 +93,8 @@ tool. The Terms entry, R5 and their criteria say so.
   under the home directory; niwa reads a session as live only while it exists
   with a matching `sessionId`.
 - **Issues cited.** #1527: shirabe has no supported route for a session at its
-  line. #1230: the redesign of the end of a work-on run, where the closing step
-  would sit. #1556: a long-lived session never picks up a new shirabe release.
+  line. #1230: the redesign of the end of a work-on run. #3001: the closing step and
+  the brief placed in /work-on and /execute runs. #1556: a long-lived session never picks up a new shirabe release.
   tsukumogami/niwa#545: hook entries in launch settings are assigned whole.
 
 ## Problem Statement
@@ -238,15 +238,37 @@ states them.
   until the session's next brief replaces the list, including after a resume
   mark voids a park's hold. Serves: E1, E3.
 - **R8. Brief on by default.** Every workflow that adopts the brief step
-  writes a brief at a run's end, a park, and a stop for R20 or R21, with no
-  setting to turn it on or off. A workflow opts out only by not adopting the
-  step; it then declares no scratch disposable, so its units are kept.
-  Serves: E1.
+  writes a brief when a run finishes, and when a session parks or stops for
+  R20 or R21, with no setting to turn it on or off. A run that ends blocked,
+  or that pauses for a review, for an answer or for another pull request to
+  merge, writes none at that ending: its reason or its place is in koto's
+  record. One it wrote earlier stays, unless the run went back to its closing
+  step after writing it: going back drops it, since it describes the worktree
+  as it was. A run that ends with its own pull request ready and not merged
+  has finished, and writes one. A child run writes none: the run that owns its
+  branch writes one when it finishes, for the checkout it runs in and not for a
+  worktree of the child's own; the closing step doesn't check or name what is
+  left in such a worktree. A root /work-on run whose role can't be read once its
+  CI has passed is taken for a child, and writes none either. An /execute run
+  that has seen its pull request merged and can't write one says why in its
+  result. A workflow opts out only by not adopting the step; it then declares
+  no scratch disposable, so its units are kept. Serves: E1.
 - **R9. Closing step before the brief.** After hosted CI is green and before
   done, a run's end goes: closing step, handoff brief, then build cleanup where
-  turned on (other work). An unpushed commit or a stray file blocks the closing
-  step, and the run stops with no brief until it's resolved; a refused brief
-  stops the run before done. Serves: E4, E1.
+  turned on (other work). An /execute run whose pull request has already merged
+  gets there whatever its checks say. A stray file, an uncommitted change or an
+  unpushed commit of a root run's own blocks the closing step, and the run can
+  write no brief until it's resolved; a refused brief stops the run before done.
+  A child run is stopped by neither (R24). Once an /execute run has seen its pull request
+  merged neither one blocks it: what is left stays in place, its result names
+  it, the run is told to name it in its brief when it can write one, and the
+  run ends as merged, also when the last read of the pull request gets no
+  answer. A merge that was called and not seen doesn't count. If
+  one more read can't confirm it, a run with something left, or whose brief
+  couldn't be written or checked, ends blocked and says the pull request may
+  still be open; a run with nothing left and its brief written ends as ready and
+  awaiting its merge. A root /work-on run stops over a leftover or a refused brief whether or not its pull request
+  has merged. Serves: E4, E1.
 
 ### Compaction in place (every role)
 
@@ -387,9 +409,22 @@ states them.
   than compact. The coordinator default switches on only after a decision
   that supersedes it is recorded where that one lives. This work names the
   dependency and doesn't write it. Serves: E2.
-- **R24. Placement held for #1230.** Where the closing step and the brief step
-  sit inside a work-on run is held while the design for #1230 is in progress.
-  The brief script of R1 is not held by it. Serves: E1, E4.
+- **R24. Placement in a run.** A root /work-on or /execute run that finishes
+  stops at a closing step while its worktree holds a stray file, an uncommitted
+  change or an unpushed commit, names each, and goes on once they're cleared;
+  it then writes its run-end brief before it reaches its ending. A child run
+  passes both and writes nothing: a run with a koto parent, or one that works on
+  another session's branch. So does a root /work-on run whose role can't be read
+  once its CI has passed, since it is taken for a child. A file there
+  before the run is named and doesn't stop it; for a run that carries on an
+  earlier one's work, that means before the earlier run, when it left a record.
+  A run that can't clear something, a commit it was told not to push included,
+  ends blocked with its reason and writes no brief there (R8), unless it is an /execute run that
+  has seen its pull request merged: then it goes on, as R9 says.
+  `references/handoff-brief.md` lists the endings that write no brief, with the
+  reason for each. A run opened before the change ends as it did. This was held
+  while the design for #1230 was in progress, and was placed by #3001. Serves:
+  E1, E4.
 
 ### Traceability
 
@@ -398,12 +433,12 @@ states them.
 | E1 | A run ends in a fresh instance with two scratch files, one named; from another session the brief shows reasoning, pointers and the named file with a matching hash; the keep record lists that file; the unnamed one is in neither | R1-R9, R20-R22, R24 |
 | E2 | A long unit with compaction on passes its window and finishes under its launch session id, same instance, no successor, live throughout; a coordinator compacting in place resumes its run from its record | R10-R19, R23 |
 | E3 | A session with a compaction note and no brief is compacted; no keep record, no file list | R7, R10, R15, R17 |
-| E4 | A run with a stray file stops at its closing step until it's committed or cleared, before any brief | R9, R24 |
+| E4 | A root run with a stray file of its own stops at its closing step until it's committed or cleared, and can write no brief until then; an /execute run that has seen its pull request merged goes on with the file named | R9, R24 |
 
 ## Acceptance Criteria
 
-Where a check waits on the out-of-scope remover or on the placement held for
-#1230, the criterion says what is checked now and what waits. A marker is a
+Where a check waits on the out-of-scope remover, the criterion says what is
+checked now and what waits. A marker is a
 unique string the test plants.
 
 - [ ] With a koto run, the brief is a key in that koto session, and no file
@@ -434,8 +469,8 @@ unique string the test plants.
   under the inline size, one named. From another session the brief shows the
   markers, the pointers checked above and the named file with a hash equal to
   `sha256sum`; the keep record's `files` lists exactly that file; the unnamed
-  file's path is in neither. Checked now with the script called at a run's
-  end; the same check through a work-on run waits on placement. (R5, E1)
+  file's path is in neither. Checked with the script called at a run's end;
+  through a run, the brief is checked and no file is named. (R5, E1)
 - [ ] The brief's file list is rendered from the record's `files` and names
   exactly the same files, sha256 values and sizes; another writer's `reason`,
   `owner` and `wake` are unchanged. The record's `brief` resolves to the brief
@@ -465,18 +500,27 @@ unique string the test plants.
   brief's recorded time sorts before the later of mtime and ctime. Changing a
   named file after the brief leaves its `files` entry as written; the next
   brief, naming a different file, replaces the list with that file. (R7)
-- [ ] In an adopting workflow with no brief setting anywhere, a run that ends,
-  parks or stops for R20 or R21 leaves a brief recorded after that event, and
-  no documented switch stops it; a non-adopting run leaves no brief or keep
-  record from the script. The work-on case waits on placement. (R8)
+- [ ] In an adopting workflow with no brief setting anywhere, a root run that
+  finishes with its role readable, and a session that parks or stops for R20 or R21, leaves a brief
+  recorded for that event, and no documented switch stops it. A run that ends
+  blocked, paused or waiting writes none at that ending, and keeps one it
+  wrote earlier unless it went back to its closing step since. A child run
+  leaves none, and an /execute run that saw its pull request merged and has
+  none gives the reason in its result. A non-adopting run leaves no brief or
+  keep record from the script. (R8)
 - [ ] Checked now on the closing step alone: it blocks on a stray file, naming
   it, and on an unpushed commit; once both are resolved it passes, the
   worktree still exists at the pushed head, and the session's working
-  directory is outside it. Waits on placement: in a work-on run, red CI
-  reaches neither step, a blocked closing step leaves no brief, and the
-  brief's recorded time follows the closing step's pass. Checked now: a brief
-  refused at a run's end (empty reasoning) leaves the run short of done, with
-  no brief key and no keep record written. (R9, E4)
+  directory is outside it. A /work-on or /execute run reaches neither step
+  while a check it waits on is red, with one exception: an /execute run whose
+  pull request has already merged reaches both, whatever its checks say. A brief
+  is written only after the closing step passes, and none is written while that
+  step is blocked, with one exception: an /execute run that has seen its pull
+  request merged isn't blocked by something left and deletes nothing. It ends as R9 says, its result names what is left, and
+  its directive asks for the same in its brief. A brief refused at a run's end
+  (empty reasoning) writes no brief key and no keep record, and leaves the run
+  short of done, except an /execute run that has seen its pull request merged:
+  that one goes on, and its result says why it has no brief. (R9, E4)
 - [ ] In a test instance with the window and both hooks set, compacting a
   session that wrote a note and no brief leaves no keep record (an existing
   one byte-identical), no file list, and every scratch file's sha256 and mtime
@@ -557,8 +601,7 @@ unique string the test plants.
 - [ ] No change adds a second brief format for any supervising session or
   writes the standing-rules section's content (R22); the coordinator
   default isn't switched on by any task ahead of the superseding decision
-  (R23); none edits the work-on run to place the closing step or brief step,
-  and the script's checks pass with no work-on run (R24).
+  (R23); the script's checks pass with no work-on run (R24).
 
 ## Out of Scope
 
@@ -568,8 +611,6 @@ unique string the test plants.
   command sent to a running session. Compaction fires at a size.
 - A second brief format for supervising sessions; the standing-rules
   section's content and budget.
-- Where the closing step and the brief step sit inside a work-on run's final
-  states (#1230).
 - The remover, the kept set, the move of named files into it at a reap, and
   the command that says a unit is over. Build cleanup; how long transcripts
   live.

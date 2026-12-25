@@ -363,6 +363,15 @@ fn a_basis_naming_an_owner_answer_in_effect_in_the_chain_is_taken() {
 }
 
 #[test]
+fn a_basis_naming_an_answer_given_through_an_app_is_taken() {
+    let s = setup("session:manager");
+    show_answer(&s, OWNER_DECIDER);
+    precedent_row(&s, "program");
+    settle_on_owner_answer(&s).assert().success();
+    assert!(the_write(&s).contains("--basis w1:000000000003"));
+}
+
+#[test]
 fn a_basis_naming_an_owner_answer_not_in_effect_in_the_chain_is_refused() {
     let s = setup("session:manager");
     show_answer(&s, OWNER_DECIDER);

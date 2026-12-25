@@ -304,6 +304,18 @@ calls the same two scripts per node in merge order and on the coordination PR
 last. Decision 6 takes the verdict write out of the agent's hands: a default
 action on `merge_readiness` records it.
 
+(Amended 2026-12-23: two states now stand between the verdict and what it
+chooses, in both templates. A mergeable, awaiting or merged verdict at
+`merge_route`, and a ready or merged one at `coord_verdict`, goes to
+`closing_check` and `run_brief`, and `run_brief` sends the run on. A run that
+can't clear its checkout, or write or check its brief, ends in `error` at
+`step=execute:closing`, unless it saw its pull request merged. So a coordinated
+run whose merge was called and never seen (`merge-not-observed`) is an error,
+not `ready-awaiting-merge`, when it has something left or a brief it couldn't
+write or check. The route
+sentences, the diagram and the tables below leave this out;
+`references/handoff-brief.md` describes it.)
+
 #### Alternatives Considered
 
 **Fold the merge into `ci_monitor`.** Fewer states. Rejected: koto's polling
@@ -1429,7 +1441,7 @@ already run `gh pr ready`):
 | 2 | `state == CLOSED` | `error:execute:pr-closed` | `error` |
 | 3 | `isDraft` | `error:execute:ready` | `error` |
 | 4 | `mergeStateStatus == DIRTY` | `awaiting:merge-state:DIRTY` | `ready-awaiting-merge` |
-| 5 | any check failed or cancelled | `error:execute:ci` | `error` |
+| 5 | any check failed, or cancelled with no other check of its name and workflow pending or started later, and no newest later unskipped run of its workflow for the same event that is running or passed that job | `error:execute:ci` | `error` |
 | 6 | any check pending, a required check (from the base's rules) not yet reported, or no checks yet within a 120 s grace window | `pending:checks` | wait; past the per-head-commit deadline (1800 s, `EXECUTE_CI_WAIT_LIMIT_SECS`, bounded integer), `error:execute:ci-timeout` |
 | 7 | merge not requested for this invocation | `awaiting:merge-not-requested` | `ready-awaiting-merge` (no protection or method reads happen on this path) |
 | 8 | `headRefOid` differs from the commit this run recorded as pushed, or no pushed commit is recorded | `awaiting:head-moved` | `ready-awaiting-merge` |

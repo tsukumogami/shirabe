@@ -77,7 +77,7 @@ command -v git >/dev/null 2>&1 || fault "git is not on PATH"
 [ -d "$wt" ] || fault "[$wt] is not a directory"
 
 g() {
-    git -c core.fsmonitor=false -c core.hooksPath=/dev/null -C "$wt" "$@"
+    git -c core.fsmonitor=false -c core.hooksPath=/dev/null -c log.showSignature=false -C "$wt" "$@"
 }
 
 top=$(g rev-parse --show-toplevel) || fault "[$wt] is not inside a git work tree"
@@ -87,12 +87,14 @@ top=$(cd "$top" && pwd -P) || fault "cannot resolve [$top]"
 causes=()
 
 # Untracked files. -z keeps names with spaces or newlines whole; a rename or
-# copy entry carries its source as one more field, which is skipped.
+# copy entry carries its source as one more field, which is skipped. Each read
+# of a name is bytewise: in a UTF-8 locale bash 5 takes the separator after a
+# name that ends in half a character for the rest of it, and loses the next name.
 status_file=$(umask 077 && mktemp "${TMPDIR:-/tmp}/closing-step.XXXXXX") || fault "cannot create a temporary file"
 trap 'rm -f "$status_file"' EXIT
 g status --porcelain=v1 -z --untracked-files=all >"$status_file" || fault "git status failed in [$wt]"
 skip_next=0
-while IFS= read -r -d '' rec; do
+while IFS= LC_ALL=C read -r -d '' rec; do
     if [ "$skip_next" -eq 1 ]; then
         skip_next=0
         continue
@@ -118,7 +120,7 @@ elif ! upstream=$(g rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/nu
 else
     log=$(g log --format='%H %s' "@{u}..HEAD") || fault "git log @{u}..HEAD failed in [$wt]"
     if [ -n "$log" ]; then
-        while IFS= read -r line; do
+        while IFS= LC_ALL=C read -r line; do
             causes+=("unpushed: $(clean "$line")")
         done <<EOF
 $log

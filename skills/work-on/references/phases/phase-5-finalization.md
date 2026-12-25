@@ -170,7 +170,8 @@ At `deferral_approval`, `approved` and `rejected` rest on the answer to the
 question this run raised for the deferral, from someone with authority over
 the run (`scripts/decide-first-gate.sh`'s header says whose answers count):
 both hold until a deciding attempt for the arrival cites that answer, or a
-settle resting on a verified person's answer. An answer the run gave itself
+settle resting on a person's answer that counts on this machine, one given
+through an app included. An answer the run gave itself
 approves nothing, and each new `deferral_requested` asks again. With no such
 answer yet, submit
 `approval_decision: needs_answer`, which goes to `decide_first` to read

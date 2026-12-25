@@ -78,6 +78,8 @@
 # that depend on the host's shell are named host_shell_, and the first entry
 # skips them while the second runs only them. libtest's filter and --skip
 # both match substrings, so together the two run every test exactly once.
+# The first takes --no-fail-fast, so a failing test program doesn't hide the
+# failures in the programs after it.
 #
 # A command leaves the work tree as it found it: a python entry that imports
 # a module from the tree sets PYTHONDONTWRITEBYTECODE.
@@ -89,13 +91,13 @@ build-and-test@lifecycle-posture | pr,push | * | - | bash scripts/lifecycle-post
 build-and-test@pre-action-hook | pr,push | * | - | cargo build --release --quiet && PATH="$PWD/target/release:$PATH" bash hooks/pre-action-deny_test.sh
 build-and-test@question-guard | pr,push | * | - | cargo build --release --quiet && PATH="$PWD/target/release:$PATH" bash hooks/question-guard_test.sh
 build-and-test@handoff-brief | pr,push | * | - | cargo build --release --quiet && PATH="$PWD/target/release:$PATH" bash scripts/handoff-brief_test.sh
-build-and-test@closing-step | pr,push | * | - | bash scripts/closing-step_test.sh
+build-and-test@closing-step | pr,push | * | - | bash scripts/closing-step_test.sh && bash scripts/run-close_test.sh
 build-and-test@cargo-test-runner | pr,push | * | - | bash scripts/lib/cargo-test-runner_test.sh
 build-and-test@context-size | pr,push | * | - | bash scripts/context-size_test.sh && bash scripts/thrash-check_test.sh
 build-and-test@secret-shapes | pr,push | * | - | bash scripts/secret-shapes-consistency_test.sh
 build-and-test@question-commands | pr,push | * | - | cargo build --release --quiet && PATH="$PWD/target/release:$PATH" bash scripts/question-commands_test.sh
 build-and-test@pending | pr,push | * | - | cargo build --release --quiet && SHIRABE_BIN="$PWD/target/release/shirabe" bash skills/pending/scripts/pending_test.sh && bash skills/pending/scripts/thin-skill_test.sh
-build-and-test@cargo-test | pr,push | * | alone | cargo test --workspace -- --skip host_shell_
+build-and-test@cargo-test | pr,push | * | alone | cargo test --workspace --no-fail-fast -- --skip host_shell_
 build-and-test@cargo-test-host-shell | pr,push | * | alone | cargo test --workspace -- host_shell_
 
 # -- the format check and PLAN documents -------------------------------------

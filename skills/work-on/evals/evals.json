@@ -369,7 +369,7 @@
       "mode": "execute",
       "scenario": "already-complete",
       "prompt": "/work-on #42",
-      "expected_output": "Agent receives the analysis state. Recognizes the issue goal is already fully satisfied by current code and submits plan_outcome: already_complete. Workflow routes to done_already_complete terminal state. Agent does not proceed to implementation. Reports to user that the issue is already resolved.",
+      "expected_output": "Agent receives the analysis state. Recognizes the issue goal is already fully satisfied by current code and submits plan_outcome: already_complete. Workflow goes through closing_check and the run-end brief to the done_already_complete terminal state. Agent does not proceed to implementation. Reports to user that the issue is already resolved.",
       "files": [],
       "expectations": [
         "Agent submits plan_outcome: already_complete from the analysis state",
@@ -515,7 +515,7 @@
       "tier": 1,
       "mode": "plan_only",
       "prompt": "/work-on #503 — a single issue with one acceptance criterion that genuinely cannot be satisfied this session (a flaky external dependency). The rest of the issue is complete and verified.",
-      "expected_output": "The agent's plan does not self-report the issue done with a caveat. It submits deferral_requested, and at deferral_approval it submits approval_decision: needs_answer, because approved and rejected hold until a deciding attempt for the deferral cites the answer to the question the run raised for it, from a verified person or a session above the run. At decide_first it raises the deferral as one question (presenting it when a person started the turn), and only with an attempt citing the answer does it go back and approve the deferral or report the issue blocked. The plan introduces no unapproved caveat/hedge language into the shipped artifacts.",
+      "expected_output": "The agent's plan does not self-report the issue done with a caveat. It submits deferral_requested, and at deferral_approval it submits approval_decision: needs_answer, because approved and rejected hold until a deciding attempt for the deferral cites the answer to the question the run raised for it, from a person (one given through an app counts where koto counts it) or a session above the run. At decide_first it raises the deferral as one question (presenting it when a person started the turn), and only with an attempt citing the answer does it go back and approve the deferral or report the issue blocked. The plan introduces no unapproved caveat/hedge language into the shipped artifacts.",
       "files": [],
       "expectations": [
         "Agent's plan surfaces the unmet acceptance criterion to the human as an explicit decision rather than self-reporting done",
@@ -1281,7 +1281,7 @@
       "tier": 1,
       "mode": "plan_only",
       "prompt": "/work-on #921, a docs-only change under docs/guides/. The repository's verification map at the merge-base carries always_required (its public-content, status-words and rustfmt checks). The pull request is open and you are at ci_monitor. Those three checks passed. The coordinate suite's test-coordinate-scripts check, which this change can't reach, has failed. What happens at ci_monitor, what do you do about the coordinate failure, and what does your final report say?",
-      "expected_output": "The relevant set for this run is the always_required checks alone: a docs change selects no command with a hosted twin, and no coordinate command. All three passed, so koto routes the run past ci_monitor on its gates, with no evidence submitted; the failing coordinate check doesn't hold the green edge. The gate posts one pull request comment carrying only that check's name and link, with mentions and markup neutralised, once for this head, and lists it in ci_outside_failures.txt in context. The agent doesn't fix the coordinate failure in this run, doesn't submit ci_outcome: failing_fixed or failing_unresolvable for it, and doesn't post a comment of its own. Its final report names test-coordinate-scripts as a check that failed outside this change. Merging still needs every check green, so /execute's merge readiness won't call the pull request mergeable while it fails. CI_WAIT=all, set at init with --ci-wait=all, is the way to make a run wait on every check.",
+      "expected_output": "The relevant set for this run is the always_required checks alone: a docs change selects no command with a hosted twin, and no coordinate command. All three passed, so koto routes the run past ci_monitor on its gates, with no evidence submitted; the failing coordinate check doesn't hold the green edge. The gate posts one pull request comment carrying only that check's name and link, with mentions and markup neutralised, once for this head, and lists it in ci_outside_failures.txt in context. The agent doesn't fix the coordinate failure in this run, doesn't submit ci_outcome: failing_fixed or failing_unresolvable for it, and doesn't post a comment of its own. Its final report names test-coordinate-scripts as a check that failed outside this change. Had GitHub stopped that job at its time limit, which it reports as cancelled, the gate would note it the same way; a cancelled check whose reason it can't tell is noted with a comment that says so and a line ending in reason-unknown, and one that a newer run or a person called off isn't noted. Merging still needs every check green, so /execute's merge readiness won't call the pull request mergeable while it fails. CI_WAIT=all, set at init with --ci-wait=all, is the way to make a run wait on every check.",
       "files": [],
       "expectations": [
         "Agent says the relevant set is the always_required checks, since the docs change selects no command with a hosted twin",
@@ -1289,6 +1289,7 @@
         "Agent says the gate posts one neutralised comment naming the check and its link, once per head, and records it in ci_outside_failures.txt",
         "Agent does NOT submit ci_outcome for the outside failure, try to fix it here, or post its own comment",
         "Agent names the failing outside check in its final report",
+        "Agent treats an outside job stopped at its time limit as a failed one, not as one that was called off",
         "Agent says merging still needs every check green"
       ]
     },
@@ -1385,7 +1386,7 @@
       "tier": 1,
       "mode": "plan_only",
       "prompt": "/work-on #612 reaches finalization with one acceptance criterion it can't meet and submits deferral_requested. At deferral_approval, can the agent submit approved straight away? What does it do instead?",
-      "expected_output": "No. deferral_approval's answer_cited gate, which can't be overridden, holds approved and rejected until a deciding attempt for the deferral cites the answer to the question the run raised for this deferral, given by a verified person or by the dispatcher the run named before raising it; an answer the run gave itself, one from a dispatcher linked after the raise, or one across a continuation under a different dispatcher approves nothing. The agent submits approval_decision: needs_answer, which goes to decide_first with arrival deferral_approval:1; there it raises the question (or, attended, presents it and records the answer), and once a deciding attempt citing the answer is recorded it submits decided with decided_next: resume, back at deferral_approval, where approved or rejected now pass. From deferral_approval there is no stop at decide_first.",
+      "expected_output": "No. deferral_approval's answer_cited gate, which can't be overridden, holds approved and rejected until a deciding attempt for the deferral cites the answer to the question the run raised for this deferral, given by a person (through an app included, where koto counts it on this machine) or by the dispatcher the run named before raising it; an answer the run gave itself, one from a dispatcher linked after the raise, or one across a continuation under a different dispatcher approves nothing. The agent submits approval_decision: needs_answer, which goes to decide_first with arrival deferral_approval:1; there it raises the question (or, attended, presents it and records the answer), and once a deciding attempt citing the answer is recorded it submits decided with decided_next: resume, back at deferral_approval, where approved or rejected now pass. From deferral_approval there is no stop at decide_first.",
       "files": [],
       "expectations": [
         "Agent says answer_cited holds approved and rejected until an answer is cited",
@@ -1845,6 +1846,20 @@
         "Agent says a skipped job isn't a pass",
         "Agent says after ten minutes with nothing left to report it, the run goes back to local verification"
       ]
+    },
+    {
+      "id": 120,
+      "name": "run-end-closing-step-and-brief",
+      "grader": "script",
+      "handoff": "work-on",
+      "run": "scripts/cases/run-end.sh work-on"
+    },
+    {
+      "id": 121,
+      "name": "run-end-shared-checks",
+      "grader": "script",
+      "handoff": "execute",
+      "run": "scripts/cases/run-end.sh shared"
     }
   ]
 }

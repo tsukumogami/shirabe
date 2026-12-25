@@ -3,6 +3,14 @@
 # directory, the niwa stand-in, and the helpers that open a run and hand it
 # over. Not shipped behaviour.
 #
+# The four run side by side under scripts/check-skill.sh, and the case numbers
+# run across all of them:
+#   successor-handover_engine_test.sh             1 to 6, 14, 15 (a roadmap)
+#   successor-handover-discipline_engine_test.sh  7 to 9, 13 (a discipline)
+#   successor-handover-scopes_engine_test.sh      10 to 12, 16 (both scopes)
+#   successor-handover-end_engine_test.sh         17 (how the predecessor ends)
+# A case that names another case's run stays in that case's suite.
+#
 # Sourced at a suite's top level, after koto-test-guard.sh and test-day.sh and
 # with HERE set to skills/coordinate/scripts. A suite without koto, jq or git
 # ends here, as coordinate-engine-lib.sh says.
@@ -309,7 +317,8 @@ succeeds() {
     esac
 }
 # end_window <session>: the rotation's window ended yesterday, as the agent
-# writes it. ENDED is the date it wrote, for the check after it.
+# writes it. Sets ENDED, the date it wrote, for the check after it, so call it
+# directly: in $(...) or a pipe the caller never sees ENDED.
 end_window() {
     ENDED=$(day -1)
     (cd "$T/work" && koto context get "$1" record/rotation) | jq -c --arg e "$ENDED" '.end = $e | if .start > $e then .start = $e else . end' > "$T/rot.json" \

@@ -1412,7 +1412,9 @@ names.
 A check outside the set doesn't hold the run's green edge. When one has failed by the time the
 relevant set is green, the run posts one pull request comment carrying only its name and
 link, both neutralised so they mention, reference and link nothing, once per check per head,
-and records it in `ci_outside_failures.txt`; the run's final report names it. Merging is
+and records it in `ci_outside_failures.txt`; the run's final report names it. A job
+stopped at its time limit, which GitHub reports as cancelled, is noted the same way, and so
+is a cancelled check whose reason can't be told, with a comment that says so. Merging is
 unchanged: `/execute`'s merge readiness reads every check and still needs every one green.
 
 **`CI_WAIT=all`** turns the filter off for one run: set at init with `--var CI_WAIT=all`, or
