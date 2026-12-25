@@ -1,5 +1,6 @@
 //! The question commands when one koto read is slow, against the koto
-//! stand-in, whose `sleep` file stalls one call for 60 seconds:
+//! stand-in, whose `sleep` file stalls one call for 60 seconds and whose
+//! `slow` file makes one take the seconds it names:
 //!
 //! - `render --person owner` presents every question it could read, names
 //!   the one it could not in `unread_questions`, and marks the pass partial;
@@ -16,8 +17,13 @@
 //!   `read_deadline` on stdout) reads as a timeout, as shirabe's own stop
 //!   does; any other exit-4 refusal stays a refusal.
 //!
-//! Each time bound here bounds the stand-in's 60-second stall: a command
-//! that waited the stall out would miss it.
+//! - `SHIRABE_KOTO_CALL_TIMEOUT` gives koto longer, a stopped call's message
+//!   says whether anything was written and what to do, and the retry `answer`
+//!   prints carries the longer limit itself.
+//!
+//! An upper bound on time here (`UNDER_THE_STALL`) bounds the 60-second
+//! stall: a command that waited the stall out would miss it. A lower bound
+//! says a `slow` call was waited for.
 
 mod question_support;
 
@@ -244,12 +250,18 @@ fn an_answer_stopped_before_its_write_is_owed_and_its_retry_records_it() {
     assert_eq!(e["retry_from"], json!("harness_session"), "{j}");
     assert_eq!(
         e["retry_command"],
-        json!("shirabe question answer sid-solo/000000000001 --in manager --call toolu_1 --position 1"),
+        json!("shirabe question answer sid-solo/000000000001 --in manager --call toolu_1 --position 1 --call-timeout 30"),
         "{j}"
     );
     let msg = e["message"].as_str().unwrap();
     assert!(
         msg.contains("not recorded") && msg.contains("owed"),
+        "{msg}"
+    );
+    // 80 for the combined read, 270 for the reads that share a limit, and
+    // three calls of 30: the time the retry itself may take.
+    assert!(
+        msg.contains("30 seconds instead of 10") && msg.contains("Allow the command 440 seconds."),
         "{msg}"
     );
 
@@ -545,7 +557,7 @@ fn a_ground_at_the_end_of_a_long_history_is_found_with_no_walk_per_entry() {
 }
 
 #[test]
-fn a_settle_whose_walk_runs_out_says_where_and_that_a_retry_will_not_help() {
+fn a_settle_whose_walk_runs_out_says_where_and_what_a_retry_needs() {
     let s = settle_store();
     s.write("sleep", "session origin w2\n");
     let t = Instant::now();
@@ -572,7 +584,7 @@ fn a_settle_whose_walk_runs_out_says_where_and_that_a_retry_will_not_help() {
         "{msg}"
     );
     assert!(
-        msg.contains("unlikely to finish unless the chain changes"),
+        msg.contains("unlikely to finish unless koto gets longer or the chain changes"),
         "{msg}"
     );
     assert!(e["retry_command"].is_string(), "{j}");
@@ -744,4 +756,477 @@ fn a_koto_whose_help_lacks_the_flag_is_not_given_it() {
         !raw.iter().any(|l| l.contains("--deadline-secs")),
         "{raw:?}"
     );
+}
+
+// ---------------------------------------------------------------------------
+// SHIRABE_KOTO_CALL_TIMEOUT: giving koto longer
+
+/// The setting that gives every koto call of these commands longer.
+const CALL_TIMEOUT: &str = "SHIRABE_KOTO_CALL_TIMEOUT";
+
+const ATTEMPT: [&str; 9] = [
+    "attempt",
+    "--in",
+    "solo",
+    "--what",
+    "cache store",
+    "--result",
+    "undecided",
+    "--state",
+    "implement:1",
+];
+
+/// `raise` of a good question, resting on an undecided attempt.
+fn raise_cmd(s: &Standin) -> assert_cmd::Command {
+    undecided_attempt(s, "solo");
+    let content = s.file("content.json", serde_json::to_vec(&good()).unwrap());
+    s.cmd(&[
+        "raise",
+        "--in",
+        "solo",
+        "--content",
+        &content,
+        "--attempt",
+        "000000000001",
+    ])
+}
+
+/// A koto call that takes 15 seconds, with the limit at 30 seconds and with
+/// none set. The four runs go at once, so it takes as long as the slowest.
+#[test]
+fn a_15_second_koto_call_finishes_at_30_and_stops_at_10_when_no_limit_is_set() {
+    let runs: Vec<_> = ["attempt", "raise"]
+        .into_iter()
+        .flat_map(|verb| [(verb, Some("30")), (verb, None)])
+        .map(|(verb, limit)| {
+            std::thread::spawn(move || {
+                let s = Standin::new();
+                s.write("slow", "decisions record|15\n");
+                let mut c = match verb {
+                    "raise" => raise_cmd(&s),
+                    _ => s.cmd(&ATTEMPT),
+                };
+                if let Some(l) = limit {
+                    c.env(CALL_TIMEOUT, l);
+                }
+                let t = Instant::now();
+                let out = c.output().unwrap();
+                (verb, limit, out, t.elapsed())
+            })
+        })
+        .collect();
+    let mut wrong = Vec::new();
+    for run in runs {
+        let (verb, limit, out, took) = run.join().unwrap();
+        let said = String::from_utf8_lossy(&out.stdout).into_owned();
+        let right = match limit {
+            Some(_) => out.status.success() && took >= Duration::from_secs(15),
+            None => {
+                out.status.code() == Some(6)
+                    && took >= Duration::from_secs(10)
+                    && said.contains("within 10 seconds")
+            }
+        };
+        if !right {
+            wrong.push(format!("{verb}, limit {limit:?}, after {took:?}: {said}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// `cmd` with the limit at `secs`: its output and how long it took.
+fn limited(mut cmd: assert_cmd::Command, secs: &str) -> (std::process::Output, Duration) {
+    let t = Instant::now();
+    let out = cmd.env(CALL_TIMEOUT, secs).output().unwrap();
+    (out, t.elapsed())
+}
+
+fn message(out: &std::process::Output) -> String {
+    json(&out.stdout)["error"]["message"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no error in {out:?}"))
+        .to_string()
+}
+
+#[test]
+fn a_stopped_read_says_nothing_was_written_and_a_stopped_write_says_to_read_first() {
+    let s = Standin::new();
+    s.write("sleep", "version\n");
+    let (out, _) = limited(s.cmd(&ATTEMPT), "1");
+    assert_eq!(out.status.code(), Some(6), "{out:?}");
+    let read = message(&out);
+    assert!(read.contains("within 1 seconds"), "{read}");
+    assert!(read.contains("nothing was written"), "{read}");
+    assert!(read.contains("again is safe"), "{read}");
+    assert!(read.contains("set SHIRABE_KOTO_CALL_TIMEOUT=3 "), "{read}");
+
+    let s = Standin::new();
+    s.write("sleep", "decisions record\n");
+    let (out, _) = limited(s.cmd(&ATTEMPT), "1");
+    assert_eq!(out.status.code(), Some(6), "{out:?}");
+    let write = message(&out);
+    assert!(write.contains("whether it landed isn't known"), "{write}");
+    assert!(
+        write.contains("koto decisions list --format v1 solo"),
+        "{write}"
+    );
+    assert!(
+        write.contains("koto decisions history <identity>"),
+        "{write}"
+    );
+    assert!(!write.contains("nothing was written"), "{write}");
+    assert!(!write.contains("safe"), "{write}");
+    // The record is read before a longer limit is named.
+    assert!(
+        write.find("first").unwrap() < write.find(CALL_TIMEOUT).unwrap(),
+        "{write}"
+    );
+}
+
+#[test]
+fn a_raise_stopped_after_its_escalate_says_what_became_of_it() {
+    // Withdrawn: nothing is open, so raising again is right.
+    for stalled in ["decisions content write\n", "decisions content read\n"] {
+        let s = Standin::new();
+        s.write("sleep", stalled);
+        let (out, _) = limited(raise_cmd(&s), "1");
+        assert_eq!(out.status.code(), Some(6), "{out:?}");
+        let j = json(&out.stdout);
+        assert_eq!(j["error"]["withdrawn"], json!(true), "{j}");
+        let m = message(&out);
+        assert!(m.contains("was withdrawn, so no question is open"), "{m}");
+        assert!(m.contains("again is safe"), "{m}");
+        assert!(m.contains("CALL_TIMEOUT=3 "), "{m}");
+        assert!(!m.contains("isn't known"), "{m}");
+    }
+    // Not withdrawn: it may be open, so its history comes first.
+    let s = Standin::new();
+    s.write("sleep", "decisions content write\ndecisions answer\n");
+    let (out, _) = limited(raise_cmd(&s), "1");
+    assert_eq!(out.status.code(), Some(6), "{out:?}");
+    let j = json(&out.stdout);
+    let id = j["error"]["id"].as_str().unwrap();
+    let m = message(&out);
+    assert!(m.contains("could not be withdrawn"), "{m}");
+    assert!(
+        m.contains(&format!("koto decisions history sid-solo/{id}")),
+        "{m}"
+    );
+    assert!(!m.contains("safe"), "{m}");
+}
+
+/// `answer` from the harness session the prompt was put in.
+fn answer_cmd(s: &Standin) -> assert_cmd::Command {
+    let mut c = s.cmd(&ANSWER);
+    c.env("CLAUDE_CODE_SESSION_ID", "harness-1");
+    c
+}
+
+#[test]
+fn an_answers_printed_retry_records_it_though_koto_is_no_quicker() {
+    let s = answer_store();
+    // Every read before the write: 15 seconds together, each inside the
+    // retry's 6 but past the 12 that twice it would let them share.
+    s.write("slow", "version|5\ndecisions history|5\nowner trust|5\n");
+    let mut c = answer_cmd(&s);
+    c.env("SHIRABE_KOTO_READ_TIMEOUT", "100");
+    let (out, _) = limited(c, "2");
+    assert_eq!(out.status.code(), Some(10), "{out:?}");
+    assert!(s.writes().is_empty(), "{:?}", s.writes());
+    let e = json(&out.stdout)["error"].clone();
+    let line = e["retry_command"].as_str().unwrap();
+    // The combined read's limit is carried too, for a shell without either.
+    assert!(
+        line.ends_with(" --call-timeout 6 --read-timeout 100"),
+        "{e}"
+    );
+    let m = message(&out);
+    assert!(m.contains("6 seconds instead of 2"), "{m}");
+
+    // As printed, with the limit that was too short still set.
+    let words: Vec<&str> = line.split(' ').collect();
+    assert_eq!(json!(words), e["retry"], "{e}");
+    let mut again = s.cmd(&words[2..]);
+    again.env("CLAUDE_CODE_SESSION_ID", "harness-1");
+    let (out, took) = limited(again, "2");
+    assert!(out.status.success(), "{out:?}");
+    assert!(took >= Duration::from_secs(15), "{took:?}");
+    assert!(
+        the_answer_write(&s).starts_with("decisions answer"),
+        "{:?}",
+        s.writes()
+    );
+}
+
+/// `answer <identity>` alone, as a person's pick is recorded, makes the most
+/// koto calls before its write: it looks for the call in the session's record,
+/// where two with the same words need the prompt's header to tell them apart,
+/// and it lists, walks and opens the session to record in.
+#[test]
+fn a_printed_retry_records_it_with_neither_in_nor_call_though_every_call_is_slow() {
+    const HID: &str = "shirabe-slow-retry-test";
+    let s = answer_store();
+    s.write(
+        "session-list.json",
+        format!(r#"[{{"id":"anchor-{HID}","kind":"anchor"}}]"#),
+    );
+    let account = s.root.join("account");
+    let dir = account.join(".claude/projects/made-up");
+    std::fs::create_dir_all(&dir).unwrap();
+    let shown = json(&stored_of(&good()));
+    let header = format!(
+        "#{}",
+        &packet(ANSWER[1].as_bytes())["sha256:".len()..][..11]
+    );
+    let call = |id: &str, header: &str| {
+        json!({"type": "assistant", "message": {"content": [{
+            "type": "tool_use", "id": id, "name": "AskUserQuestion",
+            "input": {"questions": [{
+                "header": header,
+                "question": shown["question"],
+                "options": shown["options"],
+            }]},
+        }]}})
+    };
+    std::fs::write(
+        dir.join(format!("{HID}.jsonl")),
+        format!(
+            "{}\n{}\n",
+            call("toolu_1", &header),
+            call("toolu_2", "#another")
+        ),
+    )
+    .unwrap();
+    let in_session = |args: &[&str]| {
+        let mut c = s.cmd(args);
+        c.env("KOTO_TEST_ACCOUNT_HOME", &account)
+            .env("CLAUDE_CODE_SESSION_ID", HID);
+        c
+    };
+
+    // Every call but the flag check, the write included: 14.4 seconds before
+    // it, each call inside the retry's 3.
+    s.write(
+        "slow",
+        "version|1.8\nsession|1.8\nowner|1.8\ndecisions|1.8\n",
+    );
+    let (out, _) = limited(in_session(&ANSWER[..2]), "1");
+    assert_eq!(out.status.code(), Some(10), "{out:?}");
+    let e = json(&out.stdout)["error"].clone();
+    let line = e["retry_command"].as_str().unwrap();
+    assert_eq!(
+        line,
+        format!("shirabe question answer {} --call-timeout 3", ANSWER[1])
+    );
+
+    let before = s.log().len();
+    let words: Vec<&str> = line.split(' ').collect();
+    let (out, _) = limited(in_session(&words[2..]), "1");
+    assert!(out.status.success(), "{out:?}");
+    let calls = s.log().split_off(before);
+    let write = calls
+        .iter()
+        .position(|l| l.starts_with("decisions answer"))
+        .unwrap_or_else(|| panic!("{calls:?}"));
+    assert!(calls[write].contains("toolu_1"), "{calls:?}");
+    // What the limit those calls share is counted for.
+    assert_eq!(write, 9, "{calls:?}");
+}
+
+#[test]
+fn an_answer_whose_reads_together_pass_the_shared_limit_records_once_it_is_raised() {
+    // Each read ends inside the limit of one call at either setting; together
+    // they pass ten seconds, the shared limit when one call may take five.
+    // With --in left off, the session's read comes last, with four seconds of
+    // the ten left for it and for starting every process before it.
+    let run = |secs: &'static str| {
+        std::thread::spawn(move || {
+            let s = answer_store();
+            s.write("slow", "version|3\ndecisions history|3\nsession list|4.8\n");
+            let args: Vec<&str> = ANSWER
+                .iter()
+                .copied()
+                .filter(|a| !["--in", "manager"].contains(a))
+                .collect();
+            let mut c = s.cmd(&args);
+            c.env("CLAUDE_CODE_SESSION_ID", "harness-1");
+            let (out, _) = limited(c, secs);
+            (out, s)
+        })
+    };
+    let (short, raised) = (run("5"), run("30"));
+    let (out, s) = short.join().unwrap();
+    assert_eq!(out.status.code(), Some(10), "{out:?}");
+    assert!(s.writes().is_empty(), "{:?}", s.writes());
+    let e = &json(&out.stdout)["error"];
+    let cause = e["cause"]["message"].as_str().unwrap();
+    assert!(cause.contains("koto session list"), "{cause}");
+    assert!(cause.contains("deadline these reads share"), "{cause}");
+    assert!(
+        cause.contains("limits several reads share grow with it"),
+        "{cause}"
+    );
+    assert!(cause.contains("CALL_TIMEOUT=15 "), "{cause}");
+
+    let (out, s) = raised.join().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(
+        s.writes().iter().any(|w| w.starts_with("decisions answer")),
+        "{:?}",
+        s.writes()
+    );
+}
+
+#[test]
+fn an_answer_whose_write_stops_never_says_it_was_not_recorded() {
+    let s = answer_store();
+    s.write("sleep", "decisions answer\n");
+    let (out, _) = limited(answer_cmd(&s), "1");
+    assert_eq!(out.status.code(), Some(6), "{out:?}");
+    let m = message(&out);
+    assert!(m.contains("whether it landed isn't known"), "{m}");
+    assert!(m.contains("koto decisions history <identity>"), "{m}");
+    assert!(!m.contains("not recorded"), "{m}");
+    assert!(m.ends_with("so do this before the turn ends"), "{m}");
+}
+
+#[test]
+fn a_settle_stopped_in_a_session_it_opened_and_removed_never_names_it_in_the_retry() {
+    let s = Standin::new();
+    s.write("sleep", "decisions show\n");
+    let mut c = s.cmd(&[
+        "settle",
+        "--what",
+        "licence",
+        "--chosen",
+        "MIT",
+        "--owner-note",
+        "the owner said MIT",
+        "--basis",
+        "w1:000000000001",
+    ]);
+    c.env("CLAUDE_CODE_SESSION_ID", "harness-1");
+    let (out, _) = limited(c, "1");
+    assert_eq!(out.status.code(), Some(10), "{out:?}");
+    let e = json(&out.stdout)["error"].clone();
+    assert!(message(&out).contains("and it was removed"), "{e}");
+    assert_eq!(e["in"], Value::Null, "{e}");
+    assert_eq!(e["retry_from"], "harness_session", "{e}");
+    assert!(
+        !e["retry"].as_array().unwrap().contains(&json!("--in")),
+        "{e}"
+    );
+}
+
+#[test]
+fn an_answer_whose_read_back_stops_is_not_told_to_run_again() {
+    let s = answer_store();
+    s.write("sleep", "decisions show\n");
+    let (out, _) = limited(answer_cmd(&s), "1");
+    assert_eq!(out.status.code(), Some(7), "{out:?}");
+    let m = message(&out);
+    assert!(m.contains("within 1 seconds"), "{m}");
+    assert!(m.contains("do not answer again"), "{m}");
+    assert!(!m.contains("running"), "{m}");
+    assert!(!m.contains(CALL_TIMEOUT), "{m}");
+}
+
+#[test]
+fn a_raise_stopped_on_its_escalate_says_to_withdraw_one_that_landed() {
+    let s = Standin::new();
+    let mut c = raise_cmd(&s);
+    s.write("sleep", "decisions record\n");
+    c.env(CALL_TIMEOUT, "1");
+    let out = c.output().unwrap();
+    assert_eq!(out.status.code(), Some(6), "{out:?}");
+    let m = message(&out);
+    let at = |what: &str| m.find(what).unwrap_or_else(|| panic!("no {what:?} in {m}"));
+    // Read, then withdraw what is there, then the longer limit.
+    let read = at("koto decisions list --format v1 --kind escalate solo");
+    let withdraw =
+        at("shirabe question withdraw <session id>/<decision id> --in solo --reason <why>");
+    assert!(read < withdraw && withdraw < at(CALL_TIMEOUT), "{m}");
+    assert!(!m.contains("safe"), "{m}");
+}
+
+#[test]
+fn a_write_stopped_in_a_session_it_opened_says_when_that_session_is_gone() {
+    let s = Standin::new();
+    s.write("sleep", "decisions record\n");
+    let args: Vec<&str> = ATTEMPT
+        .iter()
+        .copied()
+        .filter(|a| !["--in", "solo"].contains(a))
+        .collect();
+    let mut c = s.cmd(&args);
+    c.env("CLAUDE_CODE_SESSION_ID", "harness-1");
+    let (out, _) = limited(c, "1");
+    assert_eq!(out.status.code(), Some(6), "{out:?}");
+    let j = json(&out.stdout);
+    let gone = j["error"]["anchor_removed"].as_str().unwrap();
+    let m = message(&out);
+    assert!(
+        m.ends_with(&format!(
+            "The session this command opened, {gone}, was read since: it held no decision, so nothing was recorded, and it was removed. Running the command again is safe"
+        )),
+        "{m}"
+    );
+}
+
+#[test]
+fn a_recheck_whose_open_list_is_slow_finishes_once_the_limit_is_raised() {
+    // A long record makes koto slow to list what is open for the owner.
+    let slow = || {
+        let s = Standin::new();
+        s.write("open-person.json", r#"{"v":1,"questions":[]}"#);
+        s.write("slow", "decisions open --person owner|2\n");
+        s
+    };
+    let recheck = ["recheck", "--in", "solo"];
+    let (out, _) = limited(slow().cmd(&recheck), "1");
+    assert_eq!(out.status.code(), Some(6), "{out:?}");
+    let m = message(&out);
+    assert!(m.contains("koto decisions open --person=owner"), "{m}");
+    assert!(m.contains("again is safe"), "{m}");
+    let (out, took) = limited(slow().cmd(&recheck), "10");
+    assert!(out.status.success(), "{out:?}");
+    assert!(took >= Duration::from_secs(2), "{took:?}");
+}
+
+#[test]
+fn the_combined_read_keeps_its_own_cap() {
+    // Past the limit of one call, inside the combined read's own.
+    let s = Standin::new();
+    let (identity, el) = for_owner(&s, "solo");
+    open_for_owner(&s, &[el]);
+    s.write("slow", "decisions open|2\n");
+    let (out, _) = limited(
+        s.cmd(&["render", "--person", "owner", "--in", "manager"]),
+        "1",
+    );
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(presented(&json(&out.stdout)), vec![identity]);
+}
+
+#[test]
+fn a_limit_it_cannot_take_is_refused_before_any_koto_call() {
+    let commands: [&[&str]; 5] = [
+        &ATTEMPT,
+        &["pending", "--in", "solo"],
+        &["recheck", "--in", "solo"],
+        &["ruling", "--in", "solo", "--unit", "alpha"],
+        &["render", "sid-solo/000000000001"],
+    ];
+    for args in commands {
+        for bad in ["0", "-5", "", "abc", "1.5", "30s", "3601"] {
+            let s = Standin::new();
+            let (out, _) = limited(s.cmd(args), bad);
+            assert_eq!(out.status.code(), Some(2), "{args:?} {bad:?}: {out:?}");
+            assert_eq!(json(&out.stdout)["error"]["code"], json!("usage"));
+            let m = message(&out);
+            assert!(m.contains(CALL_TIMEOUT), "{bad:?}: {m}");
+            assert!(m.contains("unset it for the default"), "{bad:?}: {m}");
+            assert!(s.log().is_empty(), "{bad:?}: {:?}", s.log());
+        }
+    }
 }

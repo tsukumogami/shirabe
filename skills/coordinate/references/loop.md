@@ -546,7 +546,10 @@ A worker's questions are read from koto's combined read of this session's
 tree, so one raised on another machine is listed too. A part of the tree
 koto couldn't read ends the verdict `unknown:<machine>[/<machine>]`: what is
 open there is unknown, not none, so don't tell the owner nothing is waiting
-from that machine.
+from that machine. A verdict ending `unread:koto-questions` means the whole read
+failed three times in this visit, or its failed runs couldn't be counted, so
+none of the worker's questions in koto were read: they stay open there and
+`wait_target` lists them as `unentered`.
 
 A handover doesn't wait on the owner's answers. The ones you haven't marked
 seen (`state-handover.sh`'s `unseen`) go into the successor's input as
