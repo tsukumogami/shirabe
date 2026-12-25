@@ -904,6 +904,11 @@ fn the_asks_text_is_shown_as_plain_text() {
         ),
         ("<!-- is the first word.", "\\<!-- is the first word."),
         ("  <pre> is the first word.", "  \\<pre> is the first word."),
+        ("</pre> is the first word.", "\\</pre> is the first word."),
+        ("<?a is the first word.", "\\<?a is the first word."),
+        ("      ```sh is first.", "      \\`\\`\\`sh is first."),
+        ("- <!-- is the first word.", "- \\<!-- is the first word."),
+        ("> 12. ~~~ is first.", "> 12. \\~\\~\\~ is first."),
     ] {
         for part in ["context", "problem", "question"] {
             let mut v = good();
@@ -930,6 +935,8 @@ fn an_ordinary_sentence_in_the_asks_text_reads_as_written() {
         "```docs/my_notes.md``` is the file to read.",
         "~/my_notes.md is the file to read.",
         "<3 days are left.",
+        "<https://example.com/a_b> is the page to read.",
+        "- 12. Don't move `docs/my_notes.md` when a <b.",
     ] {
         for part in ["context", "problem", "question"] {
             let mut v = good();

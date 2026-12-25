@@ -153,29 +153,45 @@ fn code_block(command: &str) -> String {
 
 /// The context, the problem or the question as its own paragraph. Another
 /// session's goes through [`untrusted::text`]. With [`Source::Stored`] it is
-/// shown as plain text: a code fence or an HTML tag or comment at its start,
-/// after up to three spaces, is escaped, and every other character stays as
+/// shown as plain text: the [`opening_marks`] at its start, past any spaces
+/// and list or quote markers, are escaped, and every other character stays as
 /// written, so a path or a quote reads as it was stored. Each is one line,
-/// checked where the content is read, and the other parts follow a label on
-/// theirs.
+/// checked where the content is read. The options, the ground and the rest
+/// need none of this, since each follows its label on one line.
 fn paragraph(s: &str, source: Source) -> String {
     if source == Source::Untrusted {
         return untrusted::text(s);
     }
-    let body = s.trim_start_matches(' ');
-    let indent = &s[..s.len() - body.len()];
-    let marks = opening_marks(body);
-    if indent.len() > 3 || marks == 0 {
-        return s.to_string();
+    let body = past_markers(s);
+    let lead = &s[..s.len() - body.len()];
+    let (marks, rest) = body.split_at(opening_marks(body));
+    let escaped: String = marks.chars().flat_map(|c| ['\\', c]).collect();
+    format!("{lead}{escaped}{rest}")
+}
+
+/// `s` from its first character that isn't a space or part of a list or
+/// quote marker.
+fn past_markers(s: &str) -> &str {
+    let mut left = s;
+    loop {
+        let body = left.trim_start_matches(' ');
+        let number = body.trim_start_matches(|c: char| c.is_ascii_digit());
+        let item = if number.len() < body.len() {
+            number.strip_prefix(['.', ')'])
+        } else {
+            body.strip_prefix(['-', '+', '*'])
+        };
+        left = match (body.strip_prefix('>'), item) {
+            (Some(rest), _) => rest,
+            (None, Some(rest)) if rest.starts_with(' ') => rest,
+            _ => return body,
+        };
     }
-    let (open, rest) = body.split_at(marks);
-    let escaped: String = open.chars().flat_map(|c| ['\\', c]).collect();
-    format!("{indent}{escaped}{rest}")
 }
 
 /// How many characters at the start of `s` are a code fence's marks, or the
-/// `<` of an HTML tag or comment. Backquotes with another later on the line
-/// are inline code, not a fence.
+/// `<` of an HTML tag, comment or declaration. Backquotes with another later
+/// on the line are inline code, and a `<` before an address is a link.
 fn opening_marks(s: &str) -> usize {
     let run = |mark: char| s.len() - s.trim_start_matches(mark).len();
     let (ticks, tildes) = (run('`'), run('~'));
@@ -185,8 +201,18 @@ fn opening_marks(s: &str) -> usize {
     if tildes >= 3 {
         return tildes;
     }
-    let tag = |c: char| c.is_ascii_alphabetic() || matches!(c, '/' | '!' | '?');
-    usize::from(s.strip_prefix('<').is_some_and(|r| r.starts_with(tag)))
+    usize::from(s.strip_prefix('<').is_some_and(is_tag))
+}
+
+/// Whether what follows a `<` makes it an HTML tag, comment or declaration.
+fn is_tag(s: &str) -> bool {
+    if s.starts_with(['!', '?']) {
+        return true;
+    }
+    let name = s.strip_prefix('/').unwrap_or(s);
+    let after = name.trim_start_matches(|c: char| c.is_ascii_alphanumeric() || c == '-');
+    name.starts_with(|c: char| c.is_ascii_alphabetic())
+        && (after.is_empty() || after.starts_with([' ', '>', '/']))
 }
 
 /// The plain text of one question or need: one paragraph per part.
