@@ -255,3 +255,7 @@ own-slice	coordinate-takeover-load_engine_test.sh
 # report-questions-slow_engine_test.sh was measured alone in one run (19 user
 # plus 30 system CPU seconds), rounded up.
 cost	report-questions-slow_engine_test.sh	50
+# pick-facts-slow_engine_test.sh was measured in one run beside three other
+# suites (9 user plus 15 system CPU seconds in 110 of wall time, most of it
+# waiting on held-back writes), rounded up.
+cost	pick-facts-slow_engine_test.sh	25

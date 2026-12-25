@@ -76,7 +76,9 @@ YESTERDAY=$(day -1)
 AHEAD=$(day 2)
 DISC=carry
 
-tick() { (cd "$WD" && koto next "$S" "$@" --no-cleanup 2>"$T/tick.err"); }
+# Ticks on while pick_facts reads in the background, so the check that nothing
+# was written to GitHub reads every call that read made.
+tick() { (KTG_SETTLE_TRIES=1200; ktg_settle_background; cd "$WD" && koto next "$S" "$@" --no-cleanup 2>"$T/tick.err"); }
 at() { tick "$@" | jq -r '.state // empty'; }
 agent() { local s=$1; shift; (cd "$WD" && bash "$PS/$s" --session "$S" "$@"); } # a script as the agent runs it
 key() { (cd "$WD" && koto context get "$1" "$2" 2>/dev/null); }

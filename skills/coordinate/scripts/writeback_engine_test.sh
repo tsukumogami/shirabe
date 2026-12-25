@@ -52,7 +52,8 @@ mkdir -p "$WD/.niwa" "$WD/.claude"
 echo '{}' > "$WD/.niwa/instance.json"
 jq -n '{permissions: {defaultMode: "bypassPermissions"}}' > "$WD/.claude/settings.json"
 
-tick() { (cd "$WD" && koto next "$S" "$@" --no-cleanup 2>"$T/tick.err"); }
+# Ticks on while pick_facts reads in the background (testdata/coordinate-engine-lib.sh's tick).
+tick() { (KTG_SETTLE_TRIES=1200; ktg_settle_background; cd "$WD" && koto next "$S" "$@" --no-cleanup 2>"$T/tick.err"); }
 at() { tick "$@" | jq -r '.state // empty'; }
 as_agent() { local s=$1; shift; (cd "$WD" && bash "$PS/$s" --session "$S" "$@" >"$T/w.out" 2>"$T/w.err"); }
 pick_json() { (cd "$WD" && koto context get "$S" coord/pick.json 2>/dev/null); }
