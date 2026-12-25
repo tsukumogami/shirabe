@@ -95,7 +95,17 @@
 #     here passes for it, also through an input of its own. A `runs-on` read
 #     from a job output, a variable or another value this file doesn't show
 #     counts too, and so does a runner that names no system, such as a group
-#     with no labels, since nothing here says it isn't macOS. A job that calls
+#     with no labels, since nothing here says it isn't macOS. Each value
+#     `runs-on` can take is judged on its own, so one that names Linux doesn't
+#     answer for another. From a matrix those are the items of the key it
+#     names and what `include` entries set that key to; the other keys don't
+#     count, and neither does a group's name. A key or an `include` written as
+#     an expression counts as possibly macOS, and so does `matrix` in anything
+#     but a plain `matrix.key`. Other expressions aren't worked out: their text
+#     counts as one value. Callers in other repositories aren't seen: a job
+#     that takes its runner from an input and passes here can still get a
+#     macOS runner from one of them, so validate-docs.yml and pr-body.yml set a
+#     limit although this rule doesn't ask for it. A job that calls
 #     a workflow has no runner and takes no limit; the called workflow's jobs
 #     are held to the rule. Set a limit well above the slowest passing run, on
 #     Linux too when the matrix has it: the macOS runners vary a lot, and a
@@ -370,6 +380,7 @@ if [ -n "$ROOT" ]; then
 fi
 
 python3 - "$T/index.tsv" "$ROOT" "$T/lists.txt" <<'PY'
+import itertools
 import json
 import os
 import re
@@ -600,58 +611,90 @@ OTHER_SYSTEM = re.compile(r"ubuntu|windows|linux", re.I)
 INPUT_NAME = re.compile(r"\binputs\.([\w-]+)")
 
 
-def runner_text(job):
-    """What decides the job's runner, as text: its `runs-on`, and its matrix
-    when `runs-on` names it."""
-    runs_on = json.dumps(job.get("runs-on"))
+# `${{ matrix.key }}` or `${{ matrix.key.field }}`, with nothing else in it.
+MATRIX_VALUE = re.compile(r"\$\{\{\s*matrix\.([\w-]+(?:\.[\w-]+)*)\s*\}\}")
+# Stands in a runner's text for a value this check can't work out.
+UNKNOWN = "<unknown>"
+
+
+def matrix_values(job, path):
+    """Every value the job's matrix gives `matrix.<path>`: the items of that
+    key's list, and what `include` entries set the key to."""
     strategy = job.get("strategy")
-    if re.search(r"\bmatrix\b", runs_on) and isinstance(strategy, dict):
-        return runs_on + json.dumps(strategy.get("matrix"))
-    return runs_on
+    matrix = strategy.get("matrix") if isinstance(strategy, dict) else None
+    if not isinstance(matrix, dict):
+        return [f"{UNKNOWN} {matrix}"]
+    key, *fields = path.split(".")
+    listed, include = matrix.get(key, []), matrix.get("include", [])
+    values = list(listed) if isinstance(listed, list) else [f"{UNKNOWN} {listed}"]
+    if not isinstance(include, list):
+        values.append(f"{UNKNOWN} {include}")
+    else:
+        for entry in include:
+            if not isinstance(entry, dict):
+                values.append(f"{UNKNOWN} {entry}")
+            elif key in entry:
+                values.append(entry[key])
+    for field in fields:
+        values = [v.get(field) if isinstance(v, dict) else f"{UNKNOWN} {v}" for v in values]
+    return values or [UNKNOWN]
 
 
-def input_text(workflows, name, wf, wanted, seen):
-    """Every value a workflow input is given here, as text: its default, its
-    options, and what the jobs that call the workflow pass for it. A caller
-    that passes on an input of its own is followed; `seen` holds the inputs
-    already read, so two workflows that call each other end."""
+def runner_texts(workflows, name, wf, job, runner, seen=frozenset()):
+    """Each value `runner` can take, as text of its own, so a value that names
+    another system doesn't answer for the rest. `runner` is a job's `runs-on`,
+    a matrix value it takes, or what a caller passes for it."""
+    if isinstance(runner, dict):
+        # A group's name says nothing about its runners; their labels do.
+        runner = runner.get("labels")
+    text = json.dumps(runner)
+    options = []
+    for path in set(MATRIX_VALUE.findall(text)):
+        # A matrix can't read itself, so its values are read with no job.
+        options.append([found for value in matrix_values(job, path)
+                        for found in runner_texts(workflows, name, wf, {}, value, seen)])
+    text = MATRIX_VALUE.sub("", text)
+    for wanted in set(INPUT_NAME.findall(text)):
+        options.append(input_texts(workflows, name, wf, wanted, seen))
+    text = INPUT_NAME.sub("", text)
+    if re.search(r"\bmatrix\b", text):
+        text += UNKNOWN
+    return [" ".join((text, *picked)) for picked in itertools.product(*options)]
+
+
+def input_texts(workflows, name, wf, wanted, seen):
+    """Every value a workflow input is given here, each as text: its default,
+    its options, and what the jobs that call the workflow pass for it. A
+    caller that passes on an input of its own is followed; `seen` holds the
+    inputs on the way here, so two workflows that call each other end."""
     if (name, wanted) in seen:
-        return ""
-    seen.add((name, wanted))
-    found = []
+        return []
+    seen = seen | {(name, wanted)}
+    given = []
     on = wf.get("on")
     for trigger in ("workflow_call", "workflow_dispatch"):
         config = on.get(trigger) if isinstance(on, dict) else None
         declared = ((config or {}).get("inputs") or {}).get(wanted) or {}
-        found += [declared.get("default"), declared.get("options")]
-    text = json.dumps(found)
+        given += [declared.get("default"), *(declared.get("options") or [])]
+    texts = [json.dumps(value) for value in given if value is not None]
     for caller_name, _raw, caller in workflows:
         for job in caller["jobs"].values():
             if isinstance(job, dict) and job.get("uses") == LOCAL_CALL + name:
-                passed = json.dumps((job.get("with") or {}).get(wanted))
-                strategy = job.get("strategy")
-                if re.search(r"\bmatrix\b", passed) and isinstance(strategy, dict):
-                    passed += json.dumps(strategy.get("matrix"))
-                text += passed
-                for own in INPUT_NAME.findall(passed):
-                    text += input_text(workflows, caller_name, caller, own, seen)
-    return text
+                passed = (job.get("with") or {}).get(wanted)
+                if passed is not None:
+                    texts += runner_texts(workflows, caller_name, caller, job, passed, seen)
+    return texts or [UNKNOWN]
 
 
 def macos_reason(workflows, name, wf, job):
     """Why the job can run on macOS, or None when it can't."""
-    text = runner_text(job)
-    if "macos" in text.lower():
-        return "can run on macOS"
-    for wanted in INPUT_NAME.findall(text):
-        given = input_text(workflows, name, wf, wanted, set())
-        if "macos" in given.lower():
-            return f"can run on macOS through the input {wanted}"
-        # What an input is given can itself be a value this file doesn't show.
-        text += given
     runs_on = job.get("runs-on")
-    group_only = isinstance(runs_on, dict) and not runs_on.get("labels")
-    if group_only or UNREAD_VALUE.search(text) or not OTHER_SYSTEM.search(text):
+    texts = runner_texts(workflows, name, wf, job, runs_on)
+    if any("macos" in text.lower() for text in texts):
+        wanted = INPUT_NAME.search(json.dumps(runs_on))
+        return "can run on macOS" + (f" through the input {wanted[1]}" if wanted else "")
+    if any(UNKNOWN in text or UNREAD_VALUE.search(text) or not OTHER_SYSTEM.search(text)
+           for text in texts):
         return "may run on macOS (nothing here says its runner is another system)"
     return None
 
