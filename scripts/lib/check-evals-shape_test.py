@@ -497,11 +497,37 @@ class CasePartsTest(unittest.TestCase):
             for i, run in enumerate(runs)]}))
         return case_parts(self.fx.root)
 
+    USAGE = 'usage() { echo "usage: x.sh <a|b|c-d>"; exit 2; }\n'
+    USAGE_CASE = CASE.replace('echo "usage: x.sh <a|b|c-d>"; exit 2', "usage")
+
+    def test_a_script_that_takes_no_part_passes(self):
+        # Beside one that takes a part, since a tree with none is refused.
+        write(self.fx.path("scripts/cases/none.sh"),
+              "#!/usr/bin/env bash\n# not $1\n" + self.NONE + 'ok() { echo "$1"; }\n', 0o755)
+        rc, out = self.check(self.ONE, "a")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("1 parts", out)
+
+    def test_an_argument_read_above_the_parts_line_fails(self):
+        for read in ('[ "${1:-}" = lint ] && exec bash lint.sh', 'if [ "$1" = lint ]; then exit 0; fi',
+                     "PART=$1", 'set -- "$@"', 'main "$*"', "shift", "for part; do", "set -- lint",
+                     "  case $1 in lint) exit 0 ;; esac"):
+            for body, parts in ((self.NONE, ()), (self.ONE, ("a",)), (self.CASE, ("a", "b", "c-d"))):
+                with self.subTest(read=read, body=body):
+                    rc, out = self.check(read + "\n" + body, *parts)
+                    self.assertEqual(rc, 1, out)
+                    self.assertIn("scripts/cases/x.sh: can't tell which parts it takes: %r reads an "
+                                  "argument above" % read.strip(), out)
+
+    def test_an_argument_counted_above_or_read_below_passes(self):
+        body = '[ "$#" -eq 1 ] || { echo "usage: x.sh"; exit 2; }\n# $1 is the part\n' + self.CASE
+        rc, out = self.check(body + 'PART=$1\nok() { echo "$2"; }\n', "a", "b", "c-d")
+        self.assertEqual(rc, 0, out)
+
     def test_a_case_per_part_passes(self):
         for body, parts in ((self.CASE, ("a", "b", "c-d")), (self.ONE, ("a",)),
                             (self.CASE.replace('"$1"', '"${1:-}"'), ("a", "b", "c-d")),
-                            (self.CASE.replace('echo "usage: x.sh <a|b|c-d>"; exit 2', "usage"),
-                             ("a", "b", "c-d"))):
+                            (self.USAGE + self.USAGE_CASE, ("a", "b", "c-d"))):
             with self.subTest(body=body):
                 rc, out = self.check(body, *parts)
                 self.assertEqual(rc, 0, out)
@@ -552,7 +578,15 @@ class CasePartsTest(unittest.TestCase):
                 ("a glob arm", self.CASE.replace("a|b)", "a*)")),
                 ("no refusal", self.CASE.replace(refusal, "")),
                 ("a last arm that accepts", self.CASE.replace("; exit 2 ;;", " ;;")),
-                ("a last arm that exits 0", self.CASE.replace("exit 2", "exit 0"))):
+                ("a last arm that exits 0", self.CASE.replace("exit 2", "exit 0")),
+                ("a last arm that runs a part",
+                 self.CASE.replace("*) echo", '*) [ "$1" = e ] && exec bash e.sh; echo')),
+                ("a no-part line that runs a part",
+                 '[ "$#" -eq 0 ] || { exec bash "$1_test.sh"; exit 1; }\n'),
+                ("a message that runs a command", self.NONE.replace("x.sh", "$(bash $1.sh)")),
+                ("a usage that isn't there", self.USAGE_CASE),
+                ("a usage that returns", 'usage() { echo "usage: x.sh"; }\n' + self.USAGE_CASE),
+                ("a usage that exits 0", self.USAGE.replace("exit 2", "exit 0") + self.USAGE_CASE)):
             with self.subTest(form=name):
                 rc, out = self.check(body, "a", "b", "c-d")
                 self.assertEqual(rc, 1, out)

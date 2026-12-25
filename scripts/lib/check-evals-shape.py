@@ -77,16 +77,23 @@ the checkout, which is what starts it on a pull request.
 The parts are read from the line of the script that refuses any other word. A
 file under scripts/cases/ has exactly one of these, starting in column one:
 
-  - `[ "$#" -eq 0 ] || { ...; exit <n>; }`: it takes no part;
-  - `[ "$#" -eq 1 ] && [ "$1" = <part> ] || { ...; exit <n>; }`: it takes that
-    one;
+  - `[ "$#" -eq 0 ] || { echo "<text>"; exit <n>; }`: it takes no part;
+  - `[ "$#" -eq 1 ] && [ "$1" = <part> ] || { echo "<text>"; exit <n>; }`: it
+    takes that one;
   - `case "$1" in` or `case "${1:-}" in`: it takes the labels of the arms. Each
-    arm is one line, `<part>|<part>) ... ;;`, and the last is `*) usage ;;` or a
-    `*)` arm ending in a non-zero `exit <n> ;;`.
+    arm is one line, `<part>|<part>) ... ;;`, and the last is
+    `*) echo "<text>"; exit <n> ;;`, or `*) usage ;;` under a
+    `usage() { echo "<text>"; exit <n>; }` line.
 
-Anything else fails, naming the file: a script whose parts can't be read is
-never taken for one that has none. The check reads the first word only: a
-script that took a second one would have it go unseen.
+<n> isn't 0 and <text> expands nothing, so no other word gets past that line.
+Above it the script may count its arguments (`$#`) but not read one: a part
+taken there would go unseen, so `$1`, `$@`, `shift` and the like fail the
+script. Any other form fails too, naming the file: a script whose parts can't
+be read is not taken for one that has none.
+
+This is a reading of lines, not of bash. It checks the first word only, so the
+values of a second one go unseen, and it doesn't see an argument read by a file
+the script sources, or a recognised line that bash never runs.
 
 A skill with no evals.json passes only when its SKILL.md declares
 `disable-model-invocation: true`, read the way scripts/check-evals-exist.sh
@@ -122,12 +129,17 @@ GRADERS = ("script", "description")
 CASES_DIR = "scripts/cases"
 # The forms a case script refuses a word it doesn't know in (--case-parts).
 PART = r"[A-Za-z0-9][A-Za-z0-9._-]*"
-REFUSES = r' \|\| \{ .*; exit [1-9][0-9]*; \}\s*$'
+SAY_AND_EXIT = r'echo "[^"$`\\]*"; exit [1-9][0-9]*'
+REFUSES = r' \|\| \{ %s; \}\s*$' % SAY_AND_EXIT
 NO_PART = re.compile(r'\[ "\$#" -eq 0 \]' + REFUSES)
 ONE_PART = re.compile(r'\[ "\$#" -eq 1 \] && \[ "\$1" = (%s) \]' % PART + REFUSES)
 PART_CASE = re.compile(r'case "\$(?:1|\{1:-\})" in\s*$')
 PART_ARM = re.compile(r"\s*(%s(?:\s*\|\s*%s)*)\).*;;\s*$" % (PART, PART))
-REFUSING_ARM = re.compile(r"\s*\*\)\s*(?:usage|(?:.*;\s*)?exit [1-9][0-9]*)\s*;;\s*$")
+REFUSING_ARM = re.compile(r"\s*\*\) (?:(usage)|%s) ;;\s*$" % SAY_AND_EXIT)
+USAGE = re.compile(r"usage\(\) \{ %s; \}\s*$" % SAY_AND_EXIT)
+# Any way to read an argument, a count of them ($#) aside.
+READS_ARG = re.compile(r"\$[1-9@*]|\$\{[!#]?[1-9@*]|\b(?:shift|getopts|BASH_ARGV)\b|\bset --"
+                       r"|\bfor \w+\s*(?:;|do\b|$)")
 
 
 def load_script_cases():
@@ -489,18 +501,26 @@ def script_parts(text):
     """(the parts a case script accepts, None), or (None, why they can't be read)."""
     lines = text.split("\n")
     found = []
+    early = None  # the first line above the recognised one that reads an argument
     for number, line in enumerate(lines):
-        if NO_PART.match(line):
+        no_part, one, case = NO_PART.match(line), ONE_PART.match(line), PART_CASE.match(line)
+        if not found and not (no_part or one or case) and early is None:
+            if READS_ARG.search(line) and not line.lstrip().startswith("#"):
+                early = line.strip()
+        if no_part:
             found.append([])
-        one = ONE_PART.match(line)
         if one:
             found.append([one.group(1)])
-        if PART_CASE.match(line):
+        if case:
             parts = []
             for arm in lines[number + 1:]:
                 if not arm.strip() or arm.lstrip().startswith("#"):
                     continue
-                if REFUSING_ARM.match(arm):
+                refusing = REFUSING_ARM.match(arm)
+                if refusing:
+                    if refusing.group(1) and not any(map(USAGE.match, lines[:number])):
+                        return None, ('no `usage() { echo "<text>"; exit <n>; }` line is above its '
+                                      "`case`")
                     break
                 labels = PART_ARM.match(arm) if arm.count(";;") == 1 else None
                 if labels is None:
@@ -513,6 +533,9 @@ def script_parts(text):
     if len(found) != 1:
         return None, ("it has %d of the lines that say which parts a script takes, not one"
                       % len(found))
+    if early is not None:
+        return None, ("%r reads an argument above the line that says which parts it takes; move "
+                      "it below" % early)
     return found[0], None
 
 
