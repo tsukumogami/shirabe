@@ -648,7 +648,7 @@ assert_lacks "slow dry run: no no-route enumeration" \
 # The bound leaves room for `info` to answer slowly, and stays under the 30
 # seconds the dry run sleeps.
 if [ $(( SLOW_T1 - SLOW_T0 )) -le 20 ]; then
-    pass "slow dry run: the route check returns within the budget and its grace"
+    pass "slow dry run: the route check returns without waiting for the dry run to finish"
 else
     fail "slow dry run: the route check took $(( SLOW_T1 - SLOW_T0 ))s against a 1s budget"
 fi
@@ -1121,6 +1121,8 @@ assert_has "slow tsuku end to end: koto's upgrade command is named" \
 assert_has "slow tsuku end to end: niwa's install command is named" \
     "$RUN_OUT" "
   tsuku install tsukumogami/niwa && . ~/.tsuku/env"
+assert_has "slow tsuku end to end: the report says tsuku did not answer in time" \
+    "$(prose "$RUN_OUT")" "tsuku did not answer within the 1-second budget"
 assert_lacks "slow tsuku end to end: neither block says tsuku does not know the tool" \
     "$(prose "$RUN_OUT")" "does not know"
 
