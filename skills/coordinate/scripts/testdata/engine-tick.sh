@@ -41,7 +41,7 @@ pass_left() {
 pass_next() {
     local s=$1 out rc left n=0
     out=$(koto next "$@"); rc=$?
-    while [ "$(jq -r '.state // empty' <<< "$out" 2>/dev/null)" = reconcile_pass ] && left=$(pass_left "$s"); do
+    while [ "$(jq -r '.state // empty' <<< "$out")" = reconcile_pass ] && left=$(pass_left "$s"); do
         if [ "$n" -ge "$PASS_RETICKS" ]; then
             echo "reconcile_pass still answers pending after $((n + 1)) ticks: $left" >&2
             break

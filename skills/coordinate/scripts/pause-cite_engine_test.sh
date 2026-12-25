@@ -642,12 +642,12 @@ RECORD=$(record_json roadmap pause | jq -c --argjson a "$LA" --argjson b "$LB" -
     | .work = [{item: "Feature 1", kind: "holding", who: "lane-a", next: "scoping, then its execution", updated: "2026-10-07T10:00Z"},
                {item: "Feature 2", kind: "holding", who: "lane-b", next: "scoping, then its execution", updated: "2026-10-07T10:00Z"}]')
 (cd "$WD" && session_seed "$S" "$RECORD" 2026-10-07T10:00:00Z) || stop "the record is seeded into the run" ""
-# told "<exit>/<state>/<the pass's line> ..." [args...]: pass_next on a stand-in
+# pass_on "<exit>/<state>/<the pass's line> ..." [args...]: pass_next on a stand-in
 # koto that gives these answers in turn, one a tick. Prints the state and exit
 # status that came back, then every call koto got.
-told() (
-    d="$T/told"
-    rm -rf "$T/told"
+pass_on() (
+    d="$T/pass-on"
+    rm -rf "$T/pass-on"
     mkdir -p "$d"
     printf '%s\n' "$1" | tr ' ' '\n' > "$d/answers"
     shift
@@ -665,9 +665,9 @@ told() (
 )
 need "the evidence goes once, and the last tick's exit status comes back" \
     'pick 3: next s --with-data {"a":"b"} --no-cleanup;next s --no-cleanup;' \
-    "$(told "0/reconcile_pass/pending:1:1:a 3/pick/-" --with-data '{"a":"b"}')"
-need "a blocked pass isn't ticked again" "reconcile_pass 0: next s --no-cleanup;" "$(told "0/reconcile_pass/blocked:x 0/pick/-")"
-need "another state isn't ticked again" "decide 0: next s --no-cleanup;" "$(told "0/decide/pending:1:1:a 0/pick/-")"
+    "$(pass_on "0/reconcile_pass/pending:1:1:a 3/pick/-" --with-data '{"a":"b"}')"
+need "a blocked pass isn't ticked again" "reconcile_pass 0: next s --no-cleanup;" "$(pass_on "0/reconcile_pass/blocked:x 0/pick/-")"
+need "another state isn't ticked again" "decide 0: next s --no-cleanup;" "$(pass_on "0/decide/pending:1:1:a 0/pick/-")"
 # A pass that never finishes: once the visit has its work file, every look at
 # the clock is 30 seconds after the last, so no pass launches a re-check.
 echo 0 > "$T/ahead"
@@ -687,7 +687,7 @@ AT=$(at)
 let_recheck
 need "one re-check was held back" held "$(cat "$T/held" 2>/dev/null)"
 need "the run reaches reconcile once the pass that was pending is ticked again" reconcile "$AT"
-crit "13. the run's ticks go on while reconcile_pass answers pending, stop after $((PASS_RETICKS + 1)) naming the re-checks left, and stop at once at a pass that failed"
+crit "13. the run's ticks go on while reconcile_pass answers pending, stop after $((PASS_RETICKS + 1)) naming the re-checks left, and stop at once at a pass that failed or is blocked; the evidence goes once and the last exit status comes back"
 reach "the run reaches reconcile" reconcile "$AT"
 reach "and pick" pick "$(at --with-data '{"reconciled":"reported"}')"
 need "before the reversal, pick marks Feature 1 and Feature 2 paused by their cited pauses, Feature 3 free" "s2 s1 free" \
