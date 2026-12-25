@@ -18,8 +18,9 @@
 #       VC_CAUSES, one per line. Sets VC_UNITS to {<unit id>: {entry: <its
 #       suite list entry>, jobs: [{workflow, job}]}}, VC_LISTS to the suite
 #       lists it compared (a JSON array of paths), VC_DEFAULT to the default
-#       branch commit the record was made against and VC_TREE to the tree of
-#       <head> merged into it; the caller holds that pair to its own diff
+#       branch commit the record was made against, VC_BRANCH to that branch's
+#       name and VC_TREE to the tree of <head> merged into the commit; the
+#       pull request has to go into VC_BRANCH, and the caller holds that pair to its own diff
 #       checks too, over every other closing path.
 #
 # The conditions:
@@ -41,7 +42,11 @@
 #      other workflow files, and each local action its own steps use. Not
 #      followed: a workflow the job's workflow calls, and an action outside
 #      .github/ that one of those actions uses; the job's log still has to
-#      show that the entry ran and passed.
+#      show that the entry ran and passed. Every job that ran the entry on the
+#      old side still does on the new one, whatever the entry's paths were
+#      then: with one of two such jobs gone, the other would settle the unit
+#      alone. Only jobs ci-argv-jobs.sh finds are compared, so one it can't
+#      read (behind an `if` it doesn't know, say) can go unseen.
 # 3, 4 and 5 are asked of two pairs: the merge-base and <head>, which is what
 # the commit changes, and the default branch commit of the record and <head>
 # merged into it, which is what the local runner and the hosted job compare.
@@ -59,6 +64,7 @@ VC_CAUSES=""
 VC_UNITS="{}"
 VC_LISTS="[]"
 VC_DEFAULT=""
+VC_BRANCH=""
 VC_TREE=""
 
 vc_cause() {
@@ -243,7 +249,7 @@ vc_record() {
 # vc_check: see the header.
 vc_check() {
     local root=$1 head=$2 mb=$3 rec=$4 ids=$5 dir rc=0
-    VC_CAUSES=""; VC_UNITS="{}"; VC_LISTS="[]"; VC_DEFAULT=""; VC_TREE=""
+    VC_CAUSES=""; VC_UNITS="{}"; VC_LISTS="[]"; VC_DEFAULT=""; VC_BRANCH=""; VC_TREE=""
     vc_record "$head" "$rec" "$ids" || return 1
     dir=$(mktemp -d "${TMPDIR:-/tmp}/verification-changed.XXXXXX") \
         || { vc_cause "could not create a temporary directory"; return 1; }
@@ -253,17 +259,50 @@ vc_check() {
     return "$rc"
 }
 
+# vc_entry_jobs <root> <ref> <dir> <targets json> <changed json>: prints the
+# jobs that run each target at <ref>, as ciaj_jobs does, with every entry's
+# paths read as `*`: a commit that adds paths may be the first to reach the
+# entry, and its jobs before that count too.
+vc_entry_jobs() {
+    git -C "$1" show "$2:$VC_MAP_PATH" > "$3.map" \
+        && ciaj_model "$1" "$2" "$3.map" "$3" >/dev/null \
+        && jq '(.jobs[].list_units[]?.entry.paths) = "*"' "$3/model.json" > "$3/model.new" \
+        && mv "$3/model.new" "$3/model.json" \
+        && ciaj_jobs "$3" "$4" "$5" "$VC_BRANCH"
+}
+
+# vc_kept_jobs <root> <old> <new> <where> <dir> <targets json> <changed json>:
+# condition 5's jobs for one pair: none that ran an entry at <old> is gone. The
+# two lookups run side by side, since koto stops the --record action at 30 s.
+vc_kept_jobs() {
+    local out pid ok=1
+    rm -rf "$5/was" "$5/now"
+    vc_entry_jobs "$1" "$2" "$5/was" "$6" "$7" > "$5/was.jobs" &
+    pid=$!
+    vc_entry_jobs "$1" "$3" "$5/now" "$6" "$7" > "$5/now.jobs" || ok=0
+    wait "$pid" || ok=0
+    if [ "$ok" -eq 0 ] \
+        || ! out=$(jq -rn --slurpfile was "$5/was.jobs" --slurpfile now "$5/now.jobs" --arg where "$4" '
+            $was[0][] | . as $w | ([$now[0][] | select(.key == $w.key) | .jobs[]]) as $n
+            | $w.jobs[] | select(. as $j | $n | index([$j]) | not)
+            | "the hosted job \(.job) of \(.workflow), which ran the entry of unit \($w.key), is gone \($where)"'); then
+        vc_cause "the hosted jobs that ran the changed units could not be compared $4"
+        return 0
+    fi
+    vc_causes "$out"
+}
+
 # vc_compare <root> <head> <mb> <record> <ids json> <dir>: the rest of
 # vc_check, with a scratch directory of its own.
 vc_compare() {
-    local root=$1 head=$2 mb=$3 rec=$4 ids=$5 dir=$6 old new where lists list targets jobs changed branch wfs acts edited bad
+    local root=$1 head=$2 mb=$3 rec=$4 ids=$5 dir=$6 old new where lists list targets jobs changed wfs acts edited bad units
     VC_DEFAULT=$(jq -r .default_commit "$rec")
-    branch=$(jq -r .default_branch "$rec")
-    if ! git -C "$root" cat-file -e "$VC_DEFAULT^{commit}" 2>/dev/null; then
+    VC_BRANCH=$(jq -r .default_branch "$rec")
+    if ! git -C "$root" cat-file -e "$VC_DEFAULT^{commit}"; then
         vc_cause "the default branch commit $VC_DEFAULT the local runner compared with is not in this repository; fetch it"
         return 1
     fi
-    if ! VC_TREE=$(git -C "$root" merge-tree --write-tree "$VC_DEFAULT" "$head" 2>/dev/null) \
+    if ! VC_TREE=$(git -C "$root" merge-tree --write-tree "$VC_DEFAULT" "$head") \
         || ! grep -Eq '^[0-9a-f]{40,64}$' <<<"$VC_TREE"; then
         VC_TREE=""
         vc_cause "$head could not be merged into the default branch commit $VC_DEFAULT (git 2.38 or later does it)"
@@ -314,7 +353,7 @@ EOF
             s=("${PIPESTATUS[@]}"); [ "${s[0]}" = 0 ] && [ "${s[1]}" = 0 ]) \
         || ! git -C "$root" show "$VC_TREE:$VC_MAP_PATH" > "$dir/map.json" \
         || ! ciaj_model "$root" "$VC_TREE" "$dir/map.json" "$dir/m" >/dev/null \
-        || ! jobs=$(ciaj_jobs "$dir/m" "$targets" "$changed" "$branch"); then
+        || ! jobs=$(ciaj_jobs "$dir/m" "$targets" "$changed" "$VC_BRANCH"); then
         vc_cause "the hosted jobs of the changed units could not be looked up"
         return 1
     fi
@@ -345,11 +384,14 @@ EOF
         return 1
     fi
     vc_causes "$bad"
+    vc_kept_jobs "$root" "$mb" "$head" "since the merge-base" "$dir" "$targets" "$changed"
+    vc_kept_jobs "$root" "$VC_DEFAULT" "$VC_TREE" "against the default branch" "$dir" "$targets" "$changed"
     vc_workflows "$root" "$mb" "$head" "since the merge-base" "$dir" "$wfs" "$acts"
     vc_workflows "$root" "$VC_DEFAULT" "$VC_TREE" "against the default branch" "$dir" "$wfs" "$acts"
     [ -z "$VC_CAUSES" ] || return 1
-    VC_UNITS=$(jq -c --argjson t "$targets" '
+    units=$(jq -c --argjson t "$targets" '
         ($t | map({key, value: .argvs[0][4]}) | from_entries) as $e
         | map({key, value: {entry: $e[.key], jobs: (.jobs | map({workflow, job}))}}) | from_entries' <<<"$jobs") \
-        || { VC_UNITS="{}"; vc_cause "the hosted jobs of the changed units could not be read"; return 1; }
+        || { vc_cause "the hosted jobs of the changed units could not be read"; return 1; }
+    VC_UNITS=$units
 }

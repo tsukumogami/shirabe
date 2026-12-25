@@ -148,7 +148,11 @@
 #     since the library has compared them; every other closing path does;
 #   - the run is no child of /execute, whose pull request carries other
 #     children's changes too. --collect refuses such a child's record.
-# --read and --settled then ask one thing more of the green job: its log has to
+# --read and --settled then ask two things more. The pull request goes into the
+# default branch the library compared with, and its base hasn't changed since
+# the job's run was created (vr_base): the job tests the head merged into the
+# base, so another base's own edit of the check would be in no comparison. It is
+# asked each time, since a base can change after the record. And the green job's log has to
 # show that it ran the unit's entry and that the entry passed (vr_ran_entry),
 # since a job is green too when the entry skipped itself or its paths didn't
 # match. A log that can't be read settles nothing. The log is the job's own
@@ -275,6 +279,7 @@ VR_HELD_WHY=""
 VR_HELD_RETRY=0
 VR_UNITS="{}"
 VR_ENTRIES="{}"
+VR_BASE_SINCE=""
 # The changed units of the result last asked about (vr_changed), and the
 # result the library's answer in VC_* is for.
 VR_CHANGED="{}"
@@ -1247,7 +1252,7 @@ vr_pr_object() {
         *) VR_PR_ERR="koto context exists $1 pr_url exited $rc"; return 1 ;;
     esac
     pr_url_parse "$url" || { VR_PR_ERR="[$url] is not a pull request URL"; return 1; }
-    vr_gh_pr view "$url" --json number,url,headRefOid,isDraft,isCrossRepository,body,state,mergedAt,headRefName \
+    vr_gh_pr view "$url" --json number,url,headRefOid,isDraft,isCrossRepository,body,state,mergedAt,headRefName,baseRefName \
         || { VR_PR_ERR="gh pr view $url failed"; return 1; }
     out=$VR_BODY
     jq -e 'type == "object" and (.url | type) == "string" and (.number | type) == "number"
@@ -1453,6 +1458,45 @@ vr_signed_off() {
     VR_SIGNED=$(jq -r --arg p "local-ci/$unit@" \
         '[.[] | select(.state == "success" and (.context | startswith($p))) | .context] | unique | join(", ")' <<<"$VR_STATUSES") \
         || { VR_SIGNED=""; VR_GH_ERR="the statuses at $2 could not be read"; return 1; }
+}
+
+# vr_base: for a record with a changed unit (VR_ENTRIES), whether the pull
+# request in VR_PR goes into the default branch verification-changed.sh compared
+# with (VC_BRANCH). Sets VR_BASE_SINCE to the time its base last changed, empty
+# when it never did, for vr_base_run. Any `base_` event counts, a base GitHub
+# changed by itself among them. Returns 1 with VR_GH_ERR when the base is another
+# branch or can't be read, and VR_QUOTA 1 when GitHub refused the read because a
+# quota is used up. A record of timed-out checks alone asks nothing.
+vr_base() {
+    local base page=1 max count at
+    VR_BASE_SINCE=""; VR_GH_ERR=""; VR_QUOTA=0
+    [ "$VR_ENTRIES" != "{}" ] || return 0
+    base=$(jq -r '.baseRefName | strings' <<<"$VR_PR") || base=""
+    [ -n "$base" ] && [ -n "${VC_BRANCH:-}" ] \
+        || { VR_GH_ERR="the pull request's base could not be read, and a changed unit is settled only on one into the default branch"; return 1; }
+    [ "$base" = "$VC_BRANCH" ] \
+        || { VR_GH_ERR="the pull request goes into $base, not $VC_BRANCH, the default branch the changed unit was compared with"; return 1; }
+    max=$(vr_max_pages)
+    while :; do
+        [ "$page" -le "$max" ] || { VR_GH_ERR="more than $max full pages of the pull request's events"; return 1; }
+        vr_api "repos/$VR_REPO/issues/$VR_PR_NUMBER/events?per_page=100&page=$page" \
+            || { VR_GH_ERR="the pull request's events could not be read, so when its base last changed isn't known"; return 1; }
+        count=$(jq -e 'if type == "array" then length else error("not a listing") end' <<<"$VR_BODY") \
+            && at=$(jq -r '[.[] | select(.event | strings | test("^(automatic_)?base_")) | .created_at | fromdateiso8601 | todateiso8601] | max // ""' <<<"$VR_BODY") \
+            || { VR_GH_ERR="the pull request's events could not be read, so when its base last changed isn't known"; return 1; }
+        [ -z "$at" ] || [[ "$at" < "$VR_BASE_SINCE" ]] || VR_BASE_SINCE=$at
+        [ "$count" -ge 100 ] || return 0
+        page=$((page + 1))
+    done
+}
+
+# vr_base_run <run json>: 0 when the run was created after the base last changed
+# (vr_base), else 1 with VR_GH_ERR. A re-run keeps its run's time and its merge.
+vr_base_run() {
+    [ -n "$VR_BASE_SINCE" ] || return 0
+    jq -e --arg at "$VR_BASE_SINCE" '(.created_at | fromdateiso8601) > ($at | fromdateiso8601)' <<<"$1" >/dev/null && return 0
+    VR_GH_ERR="the pull request's base changed at $VR_BASE_SINCE, and the run is not known to be newer; a new commit starts one"
+    return 1
 }
 
 # vr_ran_entry <repo> <check id>: whether the one job in VR_JOBS ran the
@@ -1699,6 +1743,15 @@ vr_cmd_read() {
         vr_say "hosted_record: $VR_PR_URL comes from another repository; its runs are not the base repository's"
         return 1
     fi
+    if ! vr_base; then
+        if [ "$VR_QUOTA" -eq 1 ]; then
+            vr_refuse "$VR_S" "$rhead" || return 2
+            vr_refused_end "$rhead" "$limit"
+            return "$?"
+        fi
+        vr_say "hosted_record: refused: $VR_GH_ERR"
+        return 1
+    fi
 
     VR_STATUSES=""
     n=$(jq '.checks | length' <<<"$VR_REC")
@@ -1722,6 +1775,10 @@ vr_cmd_read() {
             if [ "$VR_RUN" = null ]; then
                 pending="$pending${pending:+, }$check/$job"
                 continue
+            fi
+            if ! vr_base_run "$VR_RUN"; then
+                vr_say "hosted_record: check $check, job $job, commit $rhead: refused, $VR_GH_ERR"
+                refused=$((refused + 1)); continue
             fi
             run=$(jq -r .id <<<"$VR_RUN")
             attempt=$(jq -r '.run_attempt // 1' <<<"$VR_RUN")
@@ -1876,6 +1933,11 @@ vr_settled_core() {
         vr_say "not settled: the pull request's head is $(jq -r .headRefOid <<<"$VR_PR"), the record is for $rhead"
         return 1
     fi
+    if ! vr_base; then
+        [ "$VR_QUOTA" -eq 0 ] || { vr_settled_refused "$rhead"; return "$?"; }
+        vr_say "not settled: $VR_GH_ERR"
+        return 1
+    fi
     VR_STATUSES=""
     n=$(jq '.checks | length' <<<"$VR_REC")
     i=0
@@ -1920,6 +1982,10 @@ vr_settled_core() {
                 [ "$VR_HOLD" -eq 1 ] || { vr_settled_refused "$rhead"; return "$?"; }
                 vr_say "not settled, holding: $VR_GH_ERR"
                 return 2
+            fi
+            if ! vr_base_run "$rjson"; then
+                vr_say "not settled: check $check, job $job: $VR_GH_ERR"
+                return 1
             fi
             if ! vr_job "$VR_REPO" "$run" "$attempt" "$job"; then
                 [ "$VR_QUOTA" -eq 0 ] || { vr_settled_refused "$rhead"; return "$?"; }

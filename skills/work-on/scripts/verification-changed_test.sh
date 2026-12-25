@@ -544,18 +544,20 @@ route() {
     RC=$?
 }
 # hosted <status> <conclusion>: one run of the workflow at the head, whose job
-# `suites` has this status and conclusion; the log is $LOG when set.
+# `suites` has this status and conclusion; the log is $LOG when set. $ATTEMPT,
+# when set, is the run's attempt, started two hours after the run was created.
 hosted() {
-    local repo=repos/acme/widgets
+    local repo=repos/acme/widgets a=${ATTEMPT:-1}
     rm -rf "$FAKE_GH"
     mkdir -p "$FAKE_GH/api"
     printf '%s\n' "$RECORD" > "$KOTO_STUB_STORE/$OPEN_SESSION/hosted_of_record"
     rm -f "$KOTO_STUB_STORE/$OPEN_SESSION/hosted_read_wait"
     jq -cn --arg h "$OPEN_HEAD" --arg b "$("$ROUTE" --lines --session "$OPEN_SESSION" 2>/dev/null)" \
-        '{number: 12, url: "https://github.com/acme/widgets/pull/12", headRefOid: $h, headRefName: "opens", isDraft: true,
+        '{number: 12, url: "https://github.com/acme/widgets/pull/12", headRefOid: $h, headRefName: "opens", baseRefName: "main", isDraft: true,
           isCrossRepository: false, body: $b}' > "$FAKE_GH/pr.json"
-    jq -cn --arg h "$OPEN_HEAD" --arg st "$1" --arg c "$2" --arg wf "$WF" '
-        {total_count: 1, workflow_runs: [{id: 501, run_number: 7, run_attempt: 1, status: $st,
+    jq -cn --arg h "$OPEN_HEAD" --arg st "$1" --arg c "$2" --arg wf "$WF" --argjson a "$a" '
+        {total_count: 1, workflow_runs: [{id: 501, run_number: 7, run_attempt: $a, status: $st,
+            run_started_at: (if $a > 1 then "2026-12-25T02:00:00Z" else "2026-12-25T00:00:00Z" end),
             conclusion: (if $c == "" then null else $c end), created_at: "2026-12-25T00:00:00Z",
             path: ($wf + "@refs/pull/12/merge"), event: "pull_request", head_sha: $h,
             repository: {full_name: "acme/widgets"}, head_repository: {full_name: "acme/widgets"},
@@ -564,10 +566,13 @@ hosted() {
     jq '.workflow_runs[0]' "$WORKDIR/runs.json" | api_put "$repo/actions/runs/501"
     jq -cn --arg st "$1" --arg c "$2" \
         '{total_count: 1, jobs: [{id: 9001, name: "suites", status: $st, conclusion: (if $c == "" then null else $c end)}]}' \
-        | api_put "$repo/actions/runs/501/attempts/1/jobs?per_page=100&page=1"
+        | api_put "$repo/actions/runs/501/attempts/$a/jobs?per_page=100&page=1"
     echo '[]' | api_put "$repo/commits/$OPEN_HEAD/statuses?per_page=100&page=1"
+    base_events '[{"event": "labeled", "created_at": "2026-12-25T09:00:00Z"}]'
     [ -z "$LOG" ] || log_lines "$LOG" | api_put "$repo/actions/jobs/9001/logs"
 }
+# base_events <json>: the pull request's events, as GitHub lists them.
+base_events() { printf '%s\n' "$1" | api_put "repos/acme/widgets/issues/12/events?per_page=100&page=1"; }
 # log_lines <text>: the text as a job's log: a byte-order mark, then each line
 # after its time, with a colour code in the first.
 log_lines() {
@@ -661,6 +666,39 @@ read_case "a green job at a commit with a local sign-off of the unit" 1 "a local
 hosted completed success
 jq '.headRefOid = "1111111111111111111111111111111111111111"' "$FAKE_GH/pr.json" > "$WORKDIR/p" && cp "$WORKDIR/p" "$FAKE_GH/pr.json"
 read_case "a pull request at a different commit" 1 "a new commit voids the route"
+echo "--- the pull request's base, which the hosted job merges the head into"
+# on_base <label> <text> <pr.json filter> [<events json>]: a green job whose
+# base proves nothing, for --read and, on a filled record, for --settled.
+on_base() {
+    hosted completed success
+    jq "$3" "$FAKE_GH/pr.json" > "$WORKDIR/p" && cp "$WORKDIR/p" "$FAKE_GH/pr.json"
+    [ -z "${4:-}" ] || base_events "$4"
+    read_case "$1" 1 "$2"
+    jq --argjson a "${ATTEMPT:-1}" '(.. | objects | select(has("attempt")) | .attempt) = $a' <<<"$FILLED" \
+        > "$KOTO_STUB_STORE/$OPEN_SESSION/hosted_of_record"
+    rc_is_not_settled "$1"
+    says "$1 (--settled)" "$2"
+}
+on_base "a pull request into another branch" "the pull request goes into rewritten, not main" '.baseRefName = "rewritten"'
+on_base "a pull request whose base can't be read" "the pull request's base could not be read" 'del(.baseRefName)'
+# The runs of the fixture were created at 2026-12-25T00:00:00Z.
+on_base "a base changed back to main after the job ran" "the pull request's base changed at 2026-12-25T01:00:00Z" . \
+    '[{"event": "base_ref_changed", "created_at": "2026-12-24T01:00:00Z"}, {"event": "base_ref_changed", "created_at": "2026-12-25T01:00:00Z"}]'
+on_base "a base GitHub changed by itself after the job ran" "the pull request's base changed at 2026-12-25T01:00:00Z" . \
+    '[{"event": "automatic_base_change_succeeded", "created_at": "2026-12-25T01:00:00Z"}]'
+ATTEMPT=2
+on_base "a job re-run after the base changed back" "the pull request's base changed at 2026-12-25T01:00:00Z" . \
+    '[{"event": "base_ref_changed", "created_at": "2026-12-25T01:00:00Z"}]'
+ATTEMPT=""
+on_base "a base changed in the second the run was created" "the pull request's base changed at 2026-12-25T00:00:00Z" . \
+    '[{"event": "base_ref_changed", "created_at": "2026-12-25T00:00:00Z"}]'
+on_base "a pull request whose events are no listing" "the pull request's events could not be read" . '{}'
+hosted completed success
+base_events '[{"event": "base_ref_changed", "created_at": "2026-12-24T01:00:00Z"}]'
+read_case "a base changed before the job ran" 0 ""
+route --settled --session "$OPEN_SESSION"
+rc_is "a base changed before the job ran (--settled)" 0
+
 hosted completed success
 commit "a commit after the record"
 route --read --session "$OPEN_SESSION"
@@ -698,6 +736,55 @@ mkfix offhost
 sed 's/^\( *runs-on:\).*/\1 self-hosted/' "$WF" > "$WORKDIR/wf.new" && cat "$WORKDIR/wf.new" > "$WF"
 widen
 route_case "a hosted job moved to a runner the lookup doesn't count" 1 "the commit changes $WF, which may be why"
+
+echo "--- a second hosted job that runs the same entry"
+# second_main <name>: a repository whose main runs the list in two workflows,
+# left on main. second <name>: the same, on a branch that widens alpha.
+second_main() {
+    mkfix "$1"
+    git checkout -q main
+    sed 's/^name: suites$/name: second/; s/^  suites:$/  second:/; /workflow_call/d' "$WF" > .github/workflows/second.yml
+    git add -A && git commit -q -m "a second job runs the list"
+}
+second() {
+    second_main "$1"
+    fresh "work-$1"
+    widen
+}
+GONE="the hosted job second of .github/workflows/second.yml, which ran the entry of unit alpha"
+second kept
+route_case "two jobs run the entry, both kept" 5 "hosted_of_record"
+second deleted
+git rm -q .github/workflows/second.yml
+route_case "the branch deletes one of two workflows that run the entry" 1 "$GONE"
+second stopped
+sed 's/^    runs-on:/    if: always()\
+    runs-on:/' .github/workflows/second.yml > "$WORKDIR/wf.new" && cat "$WORKDIR/wf.new" > .github/workflows/second.yml
+route_case "the branch switches one of two such jobs off" 1 "$GONE"
+second renamed
+git mv .github/workflows/second.yml .github/workflows/third.yml
+route_case "the branch renames one of two such workflows" 1 "$GONE"
+# Main dropped it too, so only the merge-base still has it.
+second_main both
+fresh work-both
+git checkout -q main
+git rm -q .github/workflows/second.yml
+git commit -q -m "main drops the second job"
+git checkout -q work-both
+widen
+git rm -q .github/workflows/second.yml
+route_case "the branch deletes a job that main has dropped as well" 1 "$GONE, is gone since the merge-base"
+# The old paths match nothing this change touches, so a lookup that asked them
+# would find no job on the old side.
+second_main unreached
+list_edit 's/^alpha | pr,push | [^|]*|/alpha | pr,push | nowhere\/** |/'
+map_edit '(.coverage[] | select(.id == "alpha") | .paths) = ["nowhere/**"]'
+git commit -q -am "alpha's paths match nothing here"
+fresh unreached-work
+map_edit '(.coverage[] | select(.id == "alpha") | .paths) += ["src/**"]'
+list_edit 's/^alpha | pr,push | [^|]*|/alpha | pr,push | nowhere\/**,src\/** |/'
+git rm -q .github/workflows/second.yml
+route_case "the deleted job's entry had paths this change doesn't match" 1 "$GONE"
 
 echo "--- the default branch moved between the record and the merge-base"
 # The runner compared with the commit before the hosted runner changed on main,
@@ -751,6 +838,9 @@ mkfix moved-workflow
 git checkout -q main
 echo '# a comment' >> "$WF"
 moved_case "the job's workflow changed on main after the record's commit" "$WF changed against the default branch"
+second_main moved-second
+git rm -q .github/workflows/second.yml
+moved_case "main dropped a second job after the record's commit" "$GONE, is gone against the default branch"
 
 echo "verification-changed_test: $PASS_COUNT passed, $FAIL_COUNT failed"
 [ "$FAIL_COUNT" -eq 0 ]

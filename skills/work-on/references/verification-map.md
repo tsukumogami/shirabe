@@ -964,10 +964,18 @@ which wasn't met; anything it can't read counts as not met:
 - a job the pull request starts for this change runs that entry, and it has no matrix and no
   `name` that differs from its id, by which its result is found. The job's workflow is
   unchanged, and so are every workflow that calls it, everything else under `.github/` but the
-  other workflow files, and each local action its own steps use.
+  other workflow files, and each local action its own steps use;
+- every job that ran the entry before still runs it, so a branch can't drop one of two such
+  jobs and be settled by the other. Only the jobs the lookup finds are compared.
 
 The map, the lists and the workflows are compared twice: from the merge-base to the head, and
 from the default branch commit the runner used to the head merged into it.
+
+The hosted job tests the head merged into the pull request's base, so the base counts too.
+`--read` and `--settled` each ask GitHub for it: it has to be the default branch the runner
+compared with, and it can't have changed since the job's run was created. A base that can't be
+read, or a base changed after the run, settles nothing; a new commit starts a new run. The
+route for a timed-out check doesn't ask this.
 
 It also takes that every other check passed, was carried, or was skipped with nothing held,
 and that the pull request is this run's own. A changed check beside a timed-out one or a held
@@ -981,6 +989,8 @@ skip closes the route, and so does a branch shared with other work items (a chil
 | changes the unit's `run`, `env`, tools or any other field | exit 1 |
 | empties the unit's `run`, or adds an exclusion (`!`) to its `paths` | the runner refuses the whole map (exit 2), so every unit of the call runs in the working tree, with the command the merge-base's map gives it. That command reads the suite list as the branch has it, so an edited list entry counts there |
 | removes the unit | exit 1 |
+| deletes, renames or switches off one of several jobs that run the unit's entry | exit 1 |
+| goes into a base other than the default branch, or its base changed after the job's run | the hosted read refuses it |
 
 With the route closed the ways out are a commit that answers the message, landing the
 definition's change on the default branch first, or `blocked`. A re-run at the same head would
