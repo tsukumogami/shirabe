@@ -283,7 +283,7 @@ for n in 13 14 15; do
         /^      [a-z_]*:$/ { gate = $1 }
         /^    default_action:$/ { gate = "action:" }
         /^ *command: .*decide-first-gate.sh/ {
-            sub(/command: .*/, "command: \x27exit " (gate == "decide_from:" ? n : 0) "\x27") }
+            sub(/command: .*/, "command: \047exit " (gate == "decide_from:" ? n : 0) "\047") }
         { print }' "$WORKDIR/stop.md" >"$WORKDIR/stop-$n.md"
 done
 build "$WORKDIR/execute.md" "$EX" merge_route merge_route closing_check run_brief merged
@@ -1685,7 +1685,7 @@ S=$C
 (cd "$REPO" && "$RC" is-child no-such-run) >/dev/null 2>&1; eq "is-child: a role that can't be read" 2 $?
 (cd "$WORKDIR/job" && "$RC" is-child "$C") >/dev/null 2>&1; eq "is-child: asked outside a work tree" 0 $?
 # The shipped gate, with a role that can't be read: a root's answer.
-G=$(awk '/^      is_child:$/ { f = 1 } f && /^        command:/ { sub(/^ *command: \x27/, ""); sub(/\x27$/, ""); print; exit }' "$WO" \
+G=$(awk '/^      is_child:$/ { f = 1 } f && /^        command:/ { sub(/^ *command: \047/, ""); sub(/\047$/, ""); print; exit }' "$WO" \
     | sed "s#{{PLUGIN_ROOT}}#$PLUGIN#g; s#{{SESSION_NAME}}#no-such-run#")
 (cd "$REPO" && bash -c "$G") >/dev/null 2>&1; eq "the is_child gate never takes an unread role for a child" 1 $?
 
