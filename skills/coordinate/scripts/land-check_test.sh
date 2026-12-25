@@ -26,7 +26,15 @@
 # and is level-mismatch for a code path, another kind, a symlink, a rename, a
 # mode change, a removal or a nested path; an unknown jury is
 # malformed:level; a file list or listing that fails or can't settle a file
-# is exit 2. The reviewed head:
+# is exit 2. Whose round it is: for a worker that took a second unit, whose
+# holding still returns on the first unit's leg, the second unit's own round
+# lands from its session or from any of the worker's reports; with none, or an
+# outdated one, the land is refused, naming the other unit or as stale, even
+# when the other unit's round is at the very head; a branch renamed since, a
+# fork, a head repository GitHub doesn't name, a malformed unit and a session
+# that can't be read (exit 2). A round from before rounds named their unit
+# counts only when its session's result or issue, or its report's one pull
+# request, says it is this one's. The reviewed head:
 # fresh one main merge-in behind; stale for a file main didn't touch, a
 # non-merge commit, a second parent not on main, more than ten merge-ins, a
 # comparison at the 300-file limit; a failed read (exit 2). The body: failing
@@ -653,8 +661,148 @@ eq "a leg of the topic opened after the stamp supersedes it: no-evidence" no-evi
 bt_report "$S" w "$(bt_round)"
 eq "  ... and the worker's report is read instead" report "$(token >/dev/null; evsrc)"
 
-echo "== the reviewed head =="
+echo "== a worker with two units =="
 OLD=2222222222222222222222222222222222222222
+why() { "$KOTO_BIN" context get "$S" coord/land.json | jq -r '.evidence.why // ""'; }
+evsession() { "$KOTO_BIN" context get "$S" coord/land.json | jq -r '.evidence.session // ""'; }
+# holding <jq filter>: change the pull request's Holdings row.
+holding() { jq -c ".[0] |= ($1)" "$BT_STATE/holdings" > "$T/h" && mv "$T/h" "$BT_STATE/holdings"; }
+# leg_case [round-json]: pull request #12 is for issue 12, its holding returns
+# on a leg bound to acme_widgets_issue_11, which holds the round when one is
+# given; nothing else is recorded. The head is a plain commit on $OLD.
+FIRST=acme_widgets_issue_11 SECOND=acme_widgets_issue_12
+leg_case() {
+    NOROUND=1 scenario "$PERMIT" "$PERMIT"
+    rm -rf "$KOTO_BOARD_DIR/sessions/$FIRST" "$KOTO_BOARD_DIR/sessions/$SECOND" "$KOTO_BOARD_DIR/status" "$KOTO_BOARD_DIR/unreadable"
+    bt_leg_round "$REQ" work-on "$FIRST" "$@"
+    holding '.unit = "#12"'
+    jq -nc --arg a "$OLD" '{parents: [{sha: $a}]}' > "$GH_BOARD_DIR/commit-$H.out"
+}
+# two_units [head]: the leg's session holds the first unit's round, on its own
+# branch and at $OLD unless given.
+two_units() { leg_case "$(bt_round "${1:-$OLD}" | bt_of feat/first 11)"; }
+two_units
+bt_child "$SECOND" "$(bt_round)"
+eq "the second unit's round, in its own session, lands it" "permit 12 $H" "$(token)"
+eq "  ... naming that session" "session $SECOND" "$(evsrc) $(evsession)"
+two_units
+holding '.unit = "Acme/Widgets#12"'
+bt_child "$SECOND" "$(bt_round)"
+eq "  ... with the unit written owner/repo#N" "permit 12 $H" "$(token)"
+two_units
+eq "no round for the second unit: unready" "unready 12 $H" "$(token)"
+eq "  ... for the other unit's round, by name" other-unit:acme/widgets#11 "$(reason)"
+case "$(why)" in
+    *feat/first*feat/x*) ok "  ... and why names both branches" ;;
+    *) bad "  ... and why names both branches" "$(why)" ;;
+esac
+two_units
+bt_child "$SECOND" "$(bt_round "$OLD")"
+bt_report "$S" w "$(bt_round)"
+eq "an outdated round of the second unit is stale, and nothing after it is read" "stale:not-a-merge $SECOND" \
+    "$(token >/dev/null; reason) $(evsession)"
+two_units
+bt_child "$SECOND" "$(bt_round "$H" fail)"
+eq "a failing seat in the second unit's round is not unanimous" not-unanimous "$(token >/dev/null; reason)"
+two_units "$H"
+eq "the first unit's round at the very head is still another unit's" other-unit:acme/widgets#11 "$(token >/dev/null; reason)"
+two_units
+bt_report "$S" w "$(bt_round)"
+eq "the second unit's round, in the worker's report, lands it" "permit 12 $H" "$(token)"
+eq "  ... read from the report" report "$(evsrc)"
+bt_report "$S" w "$(bt_round "$OLD" | bt_of feat/first 11)"
+eq "  ... and a later report on the first unit doesn't hide it" "permit 12 $H" "$(token)"
+two_units
+bt_report "$S" w "$(bt_round | bt_of feat/first 11)"
+eq "a report on the first unit only: other-unit" other-unit:acme/widgets#11 "$(token >/dev/null; reason)"
+two_units
+bt_child "$SECOND" "$(bt_round)"
+mkdir -p "$KOTO_BOARD_DIR/unreadable"; touch "$KOTO_BOARD_DIR/unreadable/$SECOND"
+bt_report "$S" w "$(bt_round)"
+bash "$LC" --session "$S" --repo acme/widgets --no-seal >/dev/null 2>&1
+eq "the second unit's session can't be read: exit 2, never the next place" 2 $?
+
+echo "== whose round it is =="
+leg_case "$(bt_round | jq -c '.unit.repo = "Acme/Widgets"')"
+eq "the repository's case doesn't matter" "permit 12 $H" "$(token)"
+leg_case "$(bt_round | jq -c '.unit |= {repo, branch}')"
+eq "a round of a unit with no issue lands by its branch" "permit 12 $H" "$(token)"
+leg_case "$(bt_round | jq -c '.unit.repo = "acme/gadgets"')"
+eq "the same branch in another repository is another unit's" "unready 12 $H" "$(token)"
+leg_case "$(bt_round | bt_of feat/X 12)"
+eq "a branch that differs in case is another branch" "unready 12 $H" "$(token)"
+leg_case "$(bt_round | bt_of feat/x-before 12)"
+bt_child_log "$FIRST" 12 "" acme/widgets
+bt_child_result "$FIRST" https://github.com/acme/widgets/pull/12
+eq "a branch renamed after the review is refused, whatever the session's issue and result" "unready 12 $H" "$(token)"
+case "$(reason) $(why)" in
+    other-unit:*feat/x-before*feat/x*) ok "  ... naming both branches" ;;
+    *) bad "  ... naming both branches" "$(reason) $(why)" ;;
+esac
+# head_of <headRepository-json> <owner-json>: the pull request's head as GitHub gives it.
+head_of() {
+    jq -c --argjson r "$1" --argjson o "$2" '.headRepository = $r | .headRepositoryOwner = $o' "$GH_BOARD_DIR/prview-12.out" > "$T/p" \
+        && mv "$T/p" "$GH_BOARD_DIR/prview-12.out"
+}
+FORK='{"name":"widgets","nameWithOwner":"alice/widgets"}' ALICE='{"login":"alice"}'
+leg_case "$(bt_round)"; head_of "$FORK" "$ALICE"
+eq "a fork's pull request: a round of the same branch in the base repository is another unit's" \
+    other-unit:acme/widgets#12 "$(token >/dev/null; reason)"
+leg_case "$(bt_round | jq -c '.unit.repo = "alice/widgets"')"; head_of "$FORK" "$ALICE"
+eq "  ... and one in the fork lands it" "permit 12 $H" "$(token)"
+leg_case "$(bt_round | jq -c '.unit.repo = "alice/widgets"')"; head_of '{"name":"widgets"}' "$ALICE"
+eq "  ... with GitHub naming the head by owner and name" "permit 12 $H" "$(token)"
+leg_case "$(bt_round)"; head_of null null
+eq "a head repository GitHub doesn't name: refused" unit-unknown "$(token >/dev/null; reason)"
+leg_case "$(bt_round | jq -c '.unit = null')"
+eq "a unit that is there but names none is malformed, not missing" malformed:unit "$(token >/dev/null; reason)"
+
+echo "== a round from before rounds named their unit =="
+BARE=$(bt_round | bt_old)
+leg_case "$BARE"; bt_child_log "$FIRST" 12 "" acme/widgets
+eq "its session ran the holding's issue: it lands" "permit 12 $H" "$(token)"
+leg_case "$BARE"; bt_child_log "$FIRST" 12 Acme/widgets
+eq "  ... with the issue's repository given to the run" "permit 12 $H" "$(token)"
+leg_case "$BARE"; bt_child_log "$FIRST" 12 acme/gadgets
+eq "its session ran the same number in another repository: refused" other-unit:acme/gadgets#12 "$(token >/dev/null; reason)"
+leg_case "$BARE"; bt_child_log "$FIRST" 11 "" acme/widgets
+eq "its session ran another issue: refused" other-unit:acme/widgets#11 "$(token >/dev/null; reason)"
+bt_child "$SECOND" "$BARE"; bt_child_log "$SECOND" 12 "" acme/widgets
+eq "  ... and the unit's own session holds one too: it lands" "permit 12 $H" "$(token)"
+leg_case "$BARE"; bt_child_log "$FIRST" 12
+eq "its session's repository isn't known: refused" unit-unknown "$(token >/dev/null; reason)"
+case "$(why)" in
+    *"review-round.sh record --session $FIRST"*) ok "  ... saying how to record it again" ;;
+    *) bad "  ... saying how to record it again" "$(why)" ;;
+esac
+leg_case "$BARE"; bt_child_log "$FIRST" ""; holding '.unit = "Feature 2"'
+eq "a roadmap unit, nothing else to tell by: refused" unit-unknown "$(token >/dev/null; reason)"
+bt_child_result "$FIRST" https://github.com/Acme/widgets/pull/12
+eq "  ... and lands when the session's result names the pull request" "permit 12 $H" "$(token)"
+bt_child_result "$FIRST" https://github.com/acme/widgets/pull/11
+eq "  ... and is another's when the result names another" other-unit:acme/widgets#11 "$(token >/dev/null; reason)"
+touch "$KOTO_BOARD_DIR/status/$FIRST.fail"
+bash "$LC" --session "$S" --repo acme/widgets --no-seal >/dev/null 2>&1
+eq "  ... and a status that can't be read is exit 2" 2 $?
+leg_case; bt_report "$S" w "$BARE"
+eq "a report with one pull request, this one: it lands" "permit 12 $H" "$(token)"
+# report_prs <round-json> <pr-number>...: w's report naming those pull requests.
+report_prs() {
+    local r=$1 n b
+    shift
+    b=$(printf '=== RESULT ===\nsession=%s\n' "$FIRST"
+        for n in "$@"; do printf 'pr=https://github.com/acme/widgets/pull/%s\n' "$n"; done
+        printf 'review_round=%s\n=== END RESULT ===\n' "$r")
+    bt_evidence "$S" wait "$(jq -nc --arg r "$b" '{event: "report", unit: "w", report: $r}')"
+}
+leg_case; report_prs "$BARE" 11
+eq "a report with one pull request, another: refused" other-unit:acme/widgets#11 "$(token >/dev/null; reason)"
+leg_case; report_prs "$BARE" 11 12
+eq "a report with two pull requests: refused" unit-unknown "$(token >/dev/null; reason)"
+leg_case; report_prs "$BARE"
+eq "a report with none: refused" unit-unknown "$(token >/dev/null; reason)"
+
+echo "== the reviewed head =="
 MAINC=3333333333333333333333333333333333333333
 # fresh_case <files-merged-in> <files-main-changed> [parents-count]: the head
 # $H is a merge of $OLD (the reviewed head) and $MAINC (on main).
