@@ -134,6 +134,7 @@ cost	checks-route_engine_test.sh	25
 cost	coordinate-finding_engine_test.sh	25
 cost	land-merge_test.sh	25
 cost	holding-link_test.sh	24
+cost	session-finished_engine_test.sh	24
 cost	teardown-pass_engine_test.sh	24
 cost	teardown-handoff_test.sh	23
 cost	board-land_engine_test.sh	22
@@ -141,6 +142,7 @@ cost	board-record_test.sh	22
 cost	discipline-session_test.sh	22
 cost	session-store_engine_test.sh	22
 cost	decision-archive_test.sh	21
+cost	session-finished_test.sh	21
 cost	state-read_test.sh	21
 cost	dispatch-path_engine_test.sh	20
 cost	legacy-records_engine_test.sh	20

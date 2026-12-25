@@ -1,0 +1,362 @@
+#!/usr/bin/env bash
+# session-finished_test.sh -- session-finished.sh against a stand-in koto and a
+# stand-in listing: every refusal, each named by its key and a piece of its
+# text, both repeated runs, and what is written (nothing, on a refusal).
+# session-finished_engine_test.sh makes the cases that rest on koto's own
+# answers with the real koto.
+#
+# The stand-in koto answers from files under $F: `origin`, `list`, `judg` (the
+# dispatcher's judgments) and store/<session>/, which holds a session's
+# `status`, `open` (its open questions), `keys/` (its context) and log. A file
+# fail-<command>-<subcommand> makes that command fail, no-<command>-<subcommand>
+# makes koto lack it, `hook` is run by `decisions open`, and `late` by
+# `decisions record` once it has written.
+#
+# Usage: bash skills/coordinate/scripts/session-finished_test.sh
+# bash 3.2 floor: no associative arrays, no namerefs, no mapfile.
+set -uo pipefail
+. "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
+
+HERE=$(cd "$(dirname "$0")" && pwd)
+. "$HERE/testdata/test-lib.sh"
+T=$(cd -P "$T" && pwd -P) || exit 1
+unset DC_CLAUDE_HOME DC_CLAUDE_CLI CLAUDE_CLI KOTO_BIN SESSION_FINISHED_SEARCH_SECS
+SCRIPT=${SESSION_FINISHED_SCRIPT:-$HERE/session-finished.sh}
+export F="$T/f" TZ=UTC
+
+W=$(printf '%s-0000-4000-8000-%012d' aaaaaaaa 1)
+ME=$(printf '%s-0000-4000-8000-%012d' bbbbbbbb 2)
+OTHER=$(printf '%s-0000-4000-8000-%012d' cccccccc 3)
+RUN=coordinate-alpha-20260101T000000Z
+RUN2=coordinate-beta-20260101T000000Z
+JOB=${W:0:8}
+export CLAUDE_CODE_SESSION_ID=$ME
+
+mkdir -p "$T/bin"
+cat >"$T/bin/koto" <<'EOF'
+#!/usr/bin/env bash
+c="$1-${2:-}"
+case "$1" in status | dashboard) c=$1 ;; esac
+for a in "$@"; do
+    [ "$a" != --help ] || { [ ! -e "$F/no-$c" ]; exit; }
+done
+[ ! -e "$F/fail-$c" ] || { echo '{"error":"the stand-in fails"}'; exit 1; }
+s="$F/store/${3:-none}"
+case "$c" in
+    session-origin) cat "$F/origin" ;;
+    session-list) cat "$F/list"; [ ! -e "$F/list.err" ] || cat "$F/list.err" >&2 ;;
+    session-dir) echo "$s" ;;
+    status) cat "$F/store/$2/status"; ! grep -q '"error"' "$F/store/$2/status" ;;
+    dashboard) if [ -e "$F/store/$2/migrated" ]; then echo '{"migrated":{}}'; else echo '{}'; fi ;;
+    context-list)
+        [ ! -e "$s/fail" ] || exit 1
+        [ -d "$s/keys" ] || { echo '[]'; exit 0; }
+        (cd "$s/keys" && find . -type f | sed 's|^\./||' | jq -Rn --arg p "$5" '[inputs | select(startswith($p))]') ;;
+    context-get) cat "$s/keys/$4" ;;
+    decisions-list) cat "$F/judg" ;;
+    decisions-open)
+        [ ! -e "$F/hook" ] || bash "$F/hook"
+        if [ -e "$F/store/$4/open" ]; then cat "$F/store/$4/open"; else jq -nc --arg a "$4" '{at: $a, questions: [], v: 1}'; fi ;;
+    decisions-record)
+        what=
+        for a in "$@"; do case "$a" in what=*) what=${a#what=} ;; esac; done
+        echo "$*" >>"$F/written"
+        id=$(printf '%012d' "$(($(jq '.decisions | length' "$F/judg") + 1))")
+        [ -e "$F/lost" ] || jq -c --arg i "$id" --arg w "$what" '.decisions += [{id: $i, status: "in-effect", decision:
+            {kind: "judgment", outcome: "settled", subject: {what: $w}, time: (now | todate), decider: {harness: {value: "x"}}}}]' "$F/judg" >"$F/judg.new"
+        [ -e "$F/lost" ] || mv "$F/judg.new" "$F/judg"
+        [ ! -e "$F/late" ] || bash "$F/late"
+        jq -nc --arg i "$id" '{id: $i}' ;;
+    *) echo "stand-in koto: $*" >&2; exit 9 ;;
+esac
+EOF
+cat >"$T/bin/listing" <<'EOF'
+#!/usr/bin/env bash
+[ ! -e "$F/agents.fail" ] || exit 1
+cat "$F/agents"
+EOF
+cat >"$T/bin/rows" <<'EOF'
+#!/usr/bin/env bash
+cat "$F/store/$3/rows"
+EOF
+chmod +x "$T/bin/koto" "$T/bin/listing" "$T/bin/rows"
+export KOTO_BIN="$T/bin/koto" DC_CLAUDE_CLI="$T/bin/listing" DC_RECORD_HOLDING="$T/bin/rows" DC_CLAUDE_HOME="$T/claude"
+
+ago() { jq -rn --argjson n "$1" 'now - $n | todate'; }
+# aged <seconds> <file>...: the files as last changed that long ago.
+aged() { local at; at=$(jq -rn --argjson n "$1" 'now - $n | strftime("%Y%m%d%H%M.%S")'); shift; touch -t "$at" "$@"; }
+origin() { jq -nc --arg s "anchor-$W" --arg d "anchor-${1:-$ME}" '{session: $s, via: "x", origin: {state: "dispatched", dispatcher: $d, dispatcher_kind: "anchor"}}' >"$F/origin"
+    jq -nc --arg d "anchor-${1:-$ME}" '{session: $d, v: 1, decisions: []}' >"$F/judg"; }
+# judged <what> <seconds ago> [status]: one more judgment in the dispatcher's anchor.
+judged() {
+    jq -c --arg w "$1" --arg t "$(ago "$2")" --arg s "${3:-in-effect}" --arg who "$OTHER" '.decisions += [{id: "0000000000\(.decisions | length + 10)",
+        status: $s, decision: {kind: "judgment", outcome: "settled", subject: {what: $w}, time: $t, decider: {harness: {value: $who}}}}]' "$F/judg" >"$F/j" && mv "$F/j" "$F/judg"
+}
+# state <jq program>, turns <line>..., stands <state> <seconds ago>: the job's
+# record, one more line of the transcript, one more timeline entry; all aged.
+settle() { aged 60 "$DIR/state.json" "$DIR/timeline.jsonl"; }
+state() { jq -c "$1" "$DIR/state.json" >"$F/s" && mv "$F/s" "$DIR/state.json" && settle; }
+turns() { printf '%s\n' "$@" >>"$LOG"; }
+stands() { jq -nc --arg s "$1" --arg t "$(ago "$2")" '{state: $s, at: $t}' >>"$DIR/timeline.jsonl"; settle; }
+says() { jq -nc --arg t "$(ago "$1")" --arg r "${2:-end_turn}" '{type: "assistant", timestamp: $t, message: {stop_reason: $r, content: []}}'; }
+asks() { jq -nc --arg t "$(ago "$1")" '{type: "user", timestamp: $t, message: {content: "go on"}}'; }
+queued() { jq -nc --arg t "$(ago 80)" --arg o "$1" '{type: "queue-operation", operation: $o, timestamp: $t}'; }
+# run_of <run> [driver] [row object]...: a live coordinator run and its rows.
+run_of() {
+    local r=$1 s="$F/store/$1"
+    mkdir -p "$s/keys/record"
+    echo '{"is_terminal":false}' >"$s/status"
+    echo '{"schema_version":1}' >"$s/koto-$r.state.jsonl"
+    if [ -n "${2:-}" ]; then jq -nc --arg d "$2" '{driver: $d}'; else echo '{}'; fi >"$s/keys/record/meta"
+    shift; [ $# -eq 0 ] || shift
+    printf '%s\n' "$@" | jq -cs . >"$s/rows"
+    jq -c --arg r "$r" '. + [{id: $r, parent_workflow: null}]' "$F/list" >"$F/l" && mv "$F/l" "$F/list"
+}
+row() { jq -nc --arg i "${1:-}" --arg p "${2:-message}" '{worker: "w", return_path: $p} + (if $i == "" then {} else {identity: {session_id: $i}} end)'; }
+leg() { mkdir -p "$F/store/$1/keys/legs/req"; jq -nc --arg h "$2" '{request: "req", leg: "l", topic: "w", harness_id: $h}' >"$F/store/$1/keys/legs/req/l"; }
+coordinator() { jq -nc --arg v "$2" '[{key: "coordinator", value: $v}]' >"$F/store/$1/keys/record/run"; }
+name_me() { mkdir -p "$DC_CLAUDE_HOME/jobs/${ME:0:8}"; jq -nc --arg s "$ME" --arg n "$1" '{sessionId: $s, name: $n, state: "working"}' >"$DC_CLAUDE_HOME/jobs/${ME:0:8}/state.json"; }
+# broken <program> <pattern> <exit>: that program, failing when its arguments
+# match the pattern. It names the real one by its path.
+broken() { printf '#!/usr/bin/env bash\ncase "$*" in %s) exit %s ;; esac\nexec "%s" "$@"\n' "$2" "$3" "$(command -v "$1")" >"$T/bin/$1.new"; mv "$T/bin/$1.new" "$T/bin/$1"; chmod +x "$T/bin/$1"; }
+# question <session> <harness id> [open]: a question's record in that session.
+question() {
+    mkdir -p "$F/store/$1/ctx/koto/decisions"
+    jq -n --arg h "$2" '{kind: "escalate", decider: {harness: {value: $h}}}' >"$F/store/$1/ctx/koto/decisions/000000000007"
+    [ -z "${3:-}" ] || jq -nc --arg a "$1" '{at: $a, v: 1, questions: [{id: "000000000007", session: $a, identity: "q7"}]}' >"$F/store/$1/open"
+}
+
+# fresh: a worker this session dispatched, stopped a minute ago with nothing
+# open: the case in which the script records.
+fresh() {
+    chmod -R u+rwx "$F" "$DC_CLAUDE_HOME" 2>/dev/null
+    rm -rf "${F:?}" "${DC_CLAUDE_HOME:?}"
+    DIR=$DC_CLAUDE_HOME/jobs/$JOB
+    LOG=$DC_CLAUDE_HOME/projects/p/$W.jsonl
+    mkdir -p "$F/store/anchor-$W" "$DIR" "${LOG%/*}"
+    echo '[]' >"$F/list"
+    origin
+    jq -nc --arg j "$JOB" '[{id: "00000000"}, {id: $j}]' >"$F/agents"
+    jq -nc --arg s "$W" --arg t "$(ago 60)" '{state: "done", tempo: "idle", updatedAt: $t, sessionId: $s, needs: null}' >"$DIR/state.json"
+    : >"$DIR/timeline.jsonl"
+    stands working 90
+    stands done 60
+    turns "$(asks 90)" "$(says 61)"
+}
+OUT= ERR= RC=
+call() { OUT=$(bash "$SCRIPT" "${1-$W}" 2>"$T/stderr"); RC=$?; ERR=$(cat "$T/stderr"); }
+writes() { if [ -e "$F/written" ]; then wc -l <"$F/written" | tr -d ' '; else echo 0; fi; }
+# refused <name> <exit> <key> [text]: the call refuses so and writes nothing.
+refused() {
+    call
+    if [ "$RC" = "$2" ] && [ "$(writes)" = 0 ] && case "$ERR" in *"session-finished: refused: $3: "*"${4:-}"*) true ;; *) false ;; esac; then ok "$1"
+    else bad "$1" "want exit $2, $3 [${4:-}], no write; got exit $RC, $(writes) write(s), [$OUT] [$ERR]"; fi
+}
+# recorded <name> [text on stderr]: the call records once, into that anchor.
+recorded() {
+    call
+    if [ "$RC" = 0 ] && [ "$(writes)" = 1 ] && case "$OUT" in "session-finished: recorded: anchor-"*) true ;; *) false ;; esac \
+        && case "$ERR" in *"${2:-}"*) true ;; *) false ;; esac; then ok "$1"
+    else bad "$1" "want one record, [${2:-}]; got exit $RC, $(writes) write(s), [$OUT] [$ERR]"; fi
+}
+
+# ---- the call itself --------------------------------------------------------
+fresh; recorded "a worker this session dispatched, stopped with nothing open, is recorded"
+eq "the record is a settled judgment in the dispatcher's anchor" \
+    "decisions record anchor-$ME --kind judgment --outcome settled --subject what=finished:$W" "$(cat "$F/written")"
+eq "a record that counts prints nothing on stderr" "" "$ERR"
+fresh; call not-an-id; eq "an argument that isn't a session id is a usage error" 64 "$RC"
+bash "$SCRIPT" >/dev/null 2>&1; eq "no argument is a usage error" 64 "$?"
+bash "$SCRIPT" "$W" "$W" >/dev/null 2>&1; eq "two arguments are a usage error" 64 "$?"
+fresh; KOTO_BIN=$T/none refused "without koto" 2 koto-missing "not on PATH"
+for c in session-origin session-list session-dir context-list context-get decisions-list decisions-open decisions-record; do
+    fresh; touch "$F/no-$c"; refused "a koto without ${c/-/ }" 2 koto-missing "${c/-/ }"
+done
+mkdir -p "$T/nojq"
+for b in bash dirname readlink sed cat; do ln -sf "$(command -v $b)" "$T/nojq/$b"; done
+fresh; call_path=$PATH; PATH=$T/nojq; bash "$SCRIPT" "$W" >/dev/null 2>"$T/nojq.err"; RC=$?; PATH=$call_path
+eq "without jq" "2 jq is not on PATH" "$RC $(sed -n 's/.*refused: tools: \(jq is not on PATH\).*/\1/p' "$T/nojq.err")"
+fresh; TMPDIR=$T/none refused "without a place for temporary files" 2 tools "mktemp failed"
+fresh; CLAUDE_CODE_SESSION_ID='' refused "a caller with no session id" 1 caller-id
+fresh; CLAUDE_CODE_SESSION_ID='a b' refused "a caller whose session id isn't one" 1 caller-id
+
+# ---- the dispatcher ---------------------------------------------------------
+fresh; touch "$F/fail-session-origin"; refused "koto can't say who dispatched it" 2 origin "can't say"
+fresh; echo '{"session":"x"}' >"$F/origin"; refused "an answer on the dispatcher about another session" 2 origin "isn't one"
+fresh; jq -c '.origin.dispatcher_kind = "session"' "$F/origin" >"$F/o"; mv "$F/o" "$F/origin"; refused "a dispatcher that isn't an anchor" 2 origin "isn't one"
+for s in none unrecorded; do
+    fresh; jq -nc --arg s "anchor-$W" --arg o $s '{session: $s, origin: {state: $o}}' >"$F/origin"; refused "no dispatcher ($s)" 1 no-dispatcher
+done
+
+# ---- who may record ---------------------------------------------------------
+fresh; origin "$OTHER"; refused "another session dispatched it, and no run holds it" 1 not-dispatcher
+fresh; touch "$F/fail-session-list"; refused "koto can't list its sessions" 2 runs "can't list"
+fresh; echo '{}' >"$F/list"; refused "a list of sessions that isn't one" 2 runs "isn't one"
+
+fresh; origin "$OTHER"; run_of $RUN "$ME" "$(row "$W")"; recorded "the driver of the run whose row keeps the id"
+eq "it goes into the dispatcher's anchor, not the driver's" 1 "$(grep -c "record anchor-$OTHER " "$F/written")"
+fresh; run_of $RUN "$ME" "$(row "" "leg req:l")"; leg $RUN "$W"; recorded "the id is kept by the leg alone"
+fresh; run_of $RUN "$ME" "$(row "$W" "leg req:l")"; leg $RUN "$W"; recorded "the row and its leg agree"
+fresh; run_of $RUN "$ME" "$(row "$W" "leg req:l")"; leg $RUN "$OTHER"; refused "the row and its leg differ" 1 row-ids
+fresh; run_of $RUN "$ME" "$(row "$OTHER" "leg req:l")"; leg $RUN "$W"; refused "the leg and its row differ" 1 row-ids
+fresh; run_of $RUN "$ME" "$(row)"; refused "the caller's run has a row that keeps no id" 1 no-row
+fresh; run_of $RUN "$ME" "$(row "$OTHER")"; refused "the caller's run has only another worker's row" 1 no-row
+fresh; run_of $RUN "" "$(row "$OTHER")"; name_me me; coordinator $RUN me; refused "the caller drives a run by its coordinator row" 1 no-row
+fresh; run_of $RUN "$OTHER" "$(row "$W")"; refused "the run has another driver" 10 driver "$RUN is driven by"
+fresh; run_of $RUN "$ME" "$(row "$W")"; run_of $RUN2 "$ME" "$(row "$W")"; refused "two live runs hold it" 1 several-runs "$RUN $RUN2"
+
+# The cases the driver check lets pass (no caller id is above).
+fresh; run_of $RUN "$ME"; rm "$F/store/$RUN/keys/record/meta"; leg $RUN "$W"; refused "the run has no record" 1 no-record
+fresh; run_of $RUN "" "$(row "$W")"; coordinator $RUN me; refused "no driver, and the caller's name can't be read" 1 caller-name
+fresh; run_of $RUN "" "$(row "$W")"; name_me me; refused "no driver, and no coordinator row" 1 coordinator-row
+fresh; run_of $RUN "" "$(row "$W")"; name_me me; coordinator $RUN ""; refused "no driver, and an empty coordinator row" 1 coordinator-row
+fresh; run_of $RUN "" "$(row "$W")"; name_me me; coordinator $RUN other; refused "no driver, and a coordinator row naming another" 10 driver
+fresh; run_of $RUN "" "$(row "$W")"; name_me me; coordinator $RUN me; recorded "no driver, and a coordinator row naming the caller"
+
+# Runs that ended speak for nobody; one that was taken over stops its driver.
+ends() { jq -nc --arg t "$2" '{type: $t}' >>"$F/store/$1/koto-$1.state.jsonl"; }
+fresh; run_of $RUN "$ME" "$(row "$W")"; ends $RUN session_superseded; refused "the former driver of a run that was taken over" 1 run-taken-over "$RUN"
+fresh; run_of $RUN "$OTHER" "$(row "$W")"; ends $RUN session_superseded; run_of $RUN2 "$ME" "$(row "$W")"; recorded "the successor's run counts, not the one it took over"
+fresh; run_of $RUN "$OTHER" "$(row "$W")"; ends $RUN workflow_cancelled; recorded "a cancelled run holds nobody"
+fresh; run_of $RUN "$OTHER" "$(row "$W")"; echo '{"is_terminal":true}' >"$F/store/$RUN/status"; recorded "a finished run holds nobody"
+fresh; run_of $RUN "$OTHER" "$(row "$W")"; touch "$F/store/$RUN/migrated"; recorded "a run moved to another host holds nobody"
+fresh; run_of $RUN "$OTHER" "$(row "$W")"; touch "$F/store/$RUN/migrated"; echo '{"error":"session_migrated"}' >"$F/store/$RUN/status"; recorded "so does a run whose status names the move"
+
+# A run that can't be read, with and without another that holds the worker.
+unreadable() {
+    case "$1" in
+        status) rm "$F/store/$RUN2/status" ;;
+        log) echo '{"type":' >>"$F/store/$RUN2/koto-$RUN2.state.jsonl" ;;
+        keys) touch "$F/store/$RUN2/fail" ;;
+        rows) rm "$F/store/$RUN2/rows" ;;
+        leg) echo '[' >"$F/store/$RUN2/rows"; row "" "leg req:l" | jq -cs . >"$F/store/$RUN2/rows"; mkdir -p "$F/store/$RUN2/keys/legs/req"; echo x >"$F/store/$RUN2/keys/legs/req/l" ;;
+        listed) echo "warning: the header of session $RUN2 can't be read, so it isn't listed" >"$F/list.err"
+            jq -c --arg r $RUN2 'map(select(.id != $r))' "$F/list" >"$F/l" && mv "$F/l" "$F/list" ;;
+    esac
+}
+for how in status log keys rows leg listed; do
+    fresh; run_of $RUN2 "$OTHER"; unreadable $how; refused "a run that can't be read ($how), and none holds the worker" 2 run-unreadable "$RUN2"
+    fresh; run_of $RUN "$ME" "$(row "$W")"; run_of $RUN2 "$OTHER"; unreadable $how
+    recorded "a run that can't be read ($how), and another holds the worker" "session-finished: warning: run-unreadable: the coordinator run $RUN2 can't be read"
+done
+fresh; run_of $RUN "$OTHER" "$(row "$W")"; run_of $RUN2 "$OTHER"; unreadable status; refused "an unreadable run opens nothing for a caller who isn't the driver" 10 driver
+fresh; run_of $RUN ""; coordinator $RUN someone; refused "who drives a run can't be read" 2 run-unreadable "who drives"
+fresh; echo "warning: something else" >"$F/list.err"; refused "a warning that names no session" 2 run-unreadable "something else"
+fresh; echo "warning: the header of session other can't be read, so it isn't listed" >"$F/list.err"; recorded "a session that isn't a coordinator run can't hold a worker"
+
+# ---- the dispatcher's judgments ---------------------------------------------
+fresh; touch "$F/fail-decisions-list"; refused "the judgments can't be listed" 2 decisions
+fresh; judged "other:x" 50 unreadable; refused "one judgment can't be read" 2 decisions
+fresh; judged "keep:$W" 50; jq -c '.decisions[0].decision = null' "$F/judg" >"$F/j"; mv "$F/j" "$F/judg"; refused "a keep whose content can't be read" 2 decisions
+fresh; judged "keep:$W" 50; refused "a keep in effect" 1 keep "$OTHER asked at"
+case "$ERR" in *"koto decisions reverse --in anchor-$ME anchor-$ME 000000000010 --reason"*) ok "the refusal gives the command that takes it back" ;; *) bad "the refusal gives the command that takes it back" "$ERR" ;; esac
+fresh; judged "keep:$W" 50; judged "finished:$W" 40; refused "a keep older than a finished" 1 keep
+fresh; judged "keep:$W" 50 reversed; recorded "a keep that was taken back"
+fresh; judged "keep:$OTHER" 50; recorded "a keep for another session"
+fresh; judged "finished:$W" -100; refused "a record from the future" 2 decisions
+
+# ---- the job's folder and the program ---------------------------------------
+fresh; rm "$DIR/state.json"; refused "no state.json" 2 job-files state.json
+fresh; rm "$DIR/timeline.jsonl"; refused "no timeline.jsonl" 2 job-files timeline.jsonl
+fresh; mv "$DIR/state.json" "$F/real"; ln -s "$F/real" "$DIR/state.json"; refused "state.json is a link" 2 job-files "isn't a file"
+fresh; echo x >"$DIR/state.json"; settle; refused "state.json isn't JSON" 2 job-files "can't be read"
+fresh; cat "$DIR/state.json" >"$F/s"; cat "$F/s" >>"$DIR/state.json"; settle; refused "state.json holds two documents" 2 job-files "can't be read"
+fresh; state 'del(.tempo)'; refused "state.json without a field the script needs" 2 job-files "isn't as this script knows it"
+fresh; state '.sessionId = "x"'; refused "the job is another session's" 1 other-id
+fresh; state '.resumeSessionId = "x"'; refused "the job went on under another id" 1 other-id
+fresh; state ".resumeSessionId = \"$W\""; recorded "a resume under the same id"
+fresh; touch "$F/agents.fail"; refused "the listing fails" 2 listing "can't be read"
+fresh; echo '{}' >"$F/agents"; refused "the listing isn't one" 2 listing "can't be read"
+fresh; echo '[]' >"$F/agents"; refused "the listing is empty" 1 listing-empty
+fresh; echo '[{"id":"00000000"}]' >"$F/agents"; refused "the listing doesn't name the job" 1 not-listed "$JOB"
+fresh; jq -nc --arg j "$JOB" --argjson p $$ '[{id: $j, pid: $p}]' >"$F/agents"; refused "the program runs, though the job says done" 1 running "still running"
+fresh; state '.state = "working"'; refused "the job says working" 1 running "reads working"
+
+# ---- the last turn ----------------------------------------------------------
+fresh; rm "$LOG"; refused "no transcript" 2 transcript "no transcript"
+fresh; mv "$LOG" "$F/real"; ln -s "$F/real" "$LOG"; refused "the transcript is a link" 2 transcript "isn't a file"
+fresh; turns '{"type":'; refused "a line of the transcript doesn't parse" 2 transcript "can't be read"
+if [ "$(id -u)" != 0 ]; then
+    fresh; mkdir "$DC_CLAUDE_HOME/projects/q"; chmod 000 "$DC_CLAUDE_HOME/projects/q"; refused "a transcript folder that can't be opened" 2 transcript "/q/"
+fi
+fresh; turns "$(asks 30)"; refused "a prompt with no answer" 1 turn
+fresh; turns "$(says 30 tool_use)"; refused "a turn cut off at a tool" 1 turn
+fresh; turns "$(says 30 | jq -c '.isApiErrorMessage = true')"; refused "a turn that ended in an error" 1 turn
+fresh; turns '{"type":"system"}' "$(says 5 tool_use | jq -c '.isSidechain = true')"; recorded "lines the harness adds, and a side conversation, aren't turns"
+fresh; turns "$(says 30 | jq -c 'del(.timestamp)')"; refused "a turn without a time" 2 times
+fresh; turns "$(says -100)"; refused "a turn in the future" 2 times "in the future"
+fresh; state '.updatedAt = "yesterday"'; refused "a job record without a real time" 2 times
+fresh; turns "$(queued enqueue)" "$(queued enqueue)" "$(queued dequeue)" "$(says 61)"; refused "a message that was never read" 1 waiting "1 message"
+fresh; turns "$(queued enqueue)" "$(queued popAll)" "$(says 61)"; recorded "messages that were all read"
+fresh; turns "$(queued shuffle)" "$(says 61)"; refused "a queue operation the script doesn't know" 2 transcript "queue"
+broken grep '*queue-operation*' 2
+fresh; PATH="$T/bin:$PATH" refused "the search for unread messages fails" 2 transcript "queue"
+rm "$T/bin/grep"
+fresh; { jq -nc '{type: "system", pad: ("x" * 1100000)}'; cat "$LOG"; } >"$F/big"; mv "$F/big" "$LOG"; recorded "a transcript longer than the part that is read"
+
+# ---- something open for a person --------------------------------------------
+for p in '.state = "blocked"' '.tempo = "blocked"' '.needs = "an answer"' '.needsAsk = {a: 1}' '.block = true'; do
+    fresh; state "$p"; case "$p" in .state*) refused "the job record: $p" 1 running ;; *) refused "the job record: $p" 1 open-for-person ;; esac
+done
+fresh; stands blocked 95; stands done 60; recorded "blocked before the last turn"
+fresh; stands blocked 61; stands done 60; refused "blocked as the last turn ended" 1 blocked
+fresh; stands blocked 95; refused "the timeline ends blocked" 1 blocked
+fresh; echo x >>"$DIR/timeline.jsonl"; settle; refused "a timeline line that doesn't parse" 2 job-files timeline.jsonl
+fresh; : >"$DIR/timeline.jsonl"; settle; refused "an empty timeline" 2 job-files timeline.jsonl
+
+# ---- its questions ----------------------------------------------------------
+fresh; question "anchor-$W" "$W" open; refused "a question open at the worker's anchor" 1 question q7
+fresh; question "anchor-$W" "$W"; recorded "a question that was answered"
+fresh; touch "$F/fail-decisions-open"; refused "the questions can't be listed" 2 question-list "$W"
+fresh; jq -nc --arg a "anchor-$W" '{at: $a, v: 1, questions: [], unread: ["x"]}' >"$F/store/anchor-$W/open"; refused "koto couldn't read part of the list" 2 question-list "$W"
+fresh; question "anchor-$W" "$W"; echo x >"$F/store/anchor-$W/ctx/koto/decisions/000000000008"; refused "a question record that isn't JSON" 2 question-records 000000000008
+fresh; question "anchor-$W" "$W"; ln -s /dev/null "$F/store/anchor-$W/ctx/koto/decisions/000000000008"; refused "a question record that is a link" 2 question-records 000000000008
+fresh; question "anchor-$W" "$W"; jq -n '{kind: ("x" * 17000)}' >"$F/store/anchor-$W/ctx/koto/decisions/000000000008"; refused "a question record too large for koto" 2 question-records 000000000008
+
+fresh; question lone "$W" open; refused "a question from a run without the anchor" 1 question "in lone"
+fresh; question lone "$W"; recorded "one from such a run that was answered"
+fresh; question lone "$OTHER" open; recorded "another session's question"
+fresh; question lone "$W"; jq -nc '{at: "lone", v: 1, questions: [{id: "000000000008", session: "lone"}]}' >"$F/store/lone/open"; recorded "an answered one, where another is open"
+fresh; question lone "$W"; jq -nc '{at: "lone", v: 1, questions: [{id: "000000000007", session: "below"}]}' >"$F/store/lone/open"; recorded "an answered one, where a session below has an open one with its number"
+fresh; question lone "$W"; jq -c '.kind = "judgment"' "$F/store/lone/ctx/koto/decisions/000000000007" >"$F/o"; mv "$F/o" "$F/store/lone/ctx/koto/decisions/000000000007"; echo x >"$F/store/lone/open"; recorded "a record of the worker's that is no question asks koto for nothing"
+fresh; question lone "$W" open; jq -c '.unread = ["x"]' "$F/store/lone/open" >"$F/o"; mv "$F/o" "$F/store/lone/open"; refused "that run's questions can't be fully read" 2 question-list lone
+fresh; question lone "$W"; jq -c '.kind = 1' "$F/store/lone/ctx/koto/decisions/000000000007" >"$F/o"; mv "$F/o" "$F/store/lone/ctx/koto/decisions/000000000007"; refused "that question's record isn't one" 2 question-search lone/ctx/koto/decisions/000000000007
+fresh; question "anchor-$ME" "$ME" open; jq -c --arg w "keep:$W" '.subject.what = $w | .also = "'"$W"'"' "$F/store/anchor-$ME/ctx/koto/decisions/000000000007" >"$F/o"; mv "$F/o" "$F/store/anchor-$ME/ctx/koto/decisions/000000000007"
+recorded "the dispatcher's own open question that mentions the worker"
+if [ "$(id -u)" != 0 ]; then
+    fresh; question lone "$OTHER"; chmod 000 "$F/store/lone/ctx/koto/decisions/000000000007"; refused "a record that can't be searched" 2 question-search lone/ctx/koto/decisions/000000000007
+    fresh; question lone "$OTHER"; chmod 000 "$F/store/lone/ctx/koto/decisions"; refused "a folder of records that can't be searched" 2 question-search lone/ctx/koto/decisions
+    fresh; mkdir "$F/store/anchor-$W/ctx" "$F/store/anchor-$W/ctx/koto" "$F/store/anchor-$W/ctx/koto/decisions"; chmod 000 "$F/store/anchor-$W/ctx/koto/decisions"; refused "the worker's own folder of records" 2 question-records decisions
+fi
+printf '#!/usr/bin/env bash\nexec sleep 5\n' >"$T/bin/find"; chmod +x "$T/bin/find"
+fresh; PATH="$T/bin:$PATH" SESSION_FINISHED_SEARCH_SECS=1 refused "a search that runs into its limit" 2 question-search "longer than 1"
+rm "$T/bin/find"
+fresh; touch "$F/fail-session-dir"; refused "koto can't say where its sessions are" 2 question-search "where its sessions are"
+
+# ---- settling, the write and what it reads back as ---------------------------
+fresh; state ".updatedAt = \"$(ago 4)\""; refused "the job record changed 4 seconds ago" 1 settling "try again shortly"
+fresh; aged 4 "$DIR/state.json"; refused "state.json was written 4 seconds ago" 1 settling
+fresh; aged 4 "$DIR/timeline.jsonl"; refused "timeline.jsonl was written 4 seconds ago" 1 settling
+fresh; turns "$(asks 5)" "$(says 4)"; refused "the last turn ended 4 seconds ago" 1 settling
+fresh; aged -100 "$DIR/state.json"; refused "a file from the future" 2 times "in the future"
+fresh; printf 'echo "{}" >>"%s"\n' "$LOG" >"$F/hook"; refused "the transcript grew during the checks" 1 changed
+fresh; printf 'echo " " >>"%s"; TZ=UTC touch -t 202601010000 "%s"\n' "$DIR/state.json" "$DIR/state.json" >"$F/hook"; refused "the job record changed during the checks" 1 changed
+broken stat '*timeline.jsonl' 1
+fresh; PATH="$T/bin:$PATH" refused "when a file changed can't be read" 2 times "when "
+rm "$T/bin/stat"
+fresh; touch "$F/fail-decisions-record"; refused "koto refuses the write" 2 record
+fresh; touch "$F/lost"; call; eq "a record that doesn't read back" "3 1" "$RC $(printf '%s' "$ERR" | grep -c 'refused: read-back: ')"
+fresh; printf 'echo "{}" >>"%s"\n' "$LOG" >"$F/late"; call; eq "a transcript that grew while the record was written" "3 1" "$RC $(printf '%s' "$ERR" | grep -c 'refused: read-back: ')"
+
+# ---- running it again -------------------------------------------------------
+fresh; judged "finished:$W" 50; call
+eq "a record that still counts: nothing is written" "0 0 session-finished: counts: anchor-$ME 000000000010" "$RC $(writes) ${OUT% *}"
+fresh; judged "finished:$W" 50; question lone "$W" open; refused "a question opened since the record" 1 question
+fresh; judged "finished:$W" 70; recorded "a record older than the last change: a new one is written"
+call; eq "and the new one counts" "0 1" "$RC $(writes)"
+fresh; judged "finished:$W" 59; state ".updatedAt = \"$(ago 60)\""; recorded "a record only one second later doesn't count"
+fresh; judged "finished:$W" 50; turns "$(asks 40)" "$(says 30)"; recorded "a turn since the record: a new one is written"
+fresh; judged "finished:$W" 50 reversed; recorded "a record that was taken back"
+
+chmod -R u+rwx "$F" "$DC_CLAUDE_HOME" 2>/dev/null
+done_tests session-finished
