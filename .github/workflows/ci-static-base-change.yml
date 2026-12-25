@@ -14,7 +14,9 @@ name: Static checks on a new base
 # it reports as `base-change`, skipped, and with a new base the called jobs
 # report as `base-change / new-base-merge` and
 # `base-change / static-checks / static-checks`. None of these names is
-# `static-checks`, so none replaces the result of ci-static.yml's own run.
+# `static-checks`, so none replaces the result of ci-static.yml's own run:
+# that one, made against the old base, stays at the head until the next push,
+# red or green, beside the new run's.
 
 on:
   pull_request:

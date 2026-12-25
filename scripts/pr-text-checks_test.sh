@@ -11,8 +11,10 @@
 #     other workflow, so not the full static checks; the second runs its job
 #     only when the edit set a new base; no job an edit can skip reports its
 #     real result under the name it reports as skipped, where the next edit
-#     would replace it; and nothing the static checks run reads the pull
-#     request's text;
+#     would replace it; and neither ci-static.yml nor its list names the
+#     pull request's text;
+#   - ci-static.yml still starts on opening, reopening, a push and a push to
+#     main;
 #   - the `public-text` job refuses a planted description and a planted line
 #     in the diff, on an edit as on a push, and passes once the description is
 #     corrected with no new commit;
@@ -133,11 +135,25 @@ edit_mutant "a full run that doesn't wait for new-base-merge fails" "a new base 
 edit_mutant "an if in the called file fails" "a job of ci-static-new-base.yml has an if" \
     ci-static-new-base.yml '.jobs."static-checks".if = "always()"'
 
-# no_text <ci-static.yml> <list>: nothing there reads the title or description.
+# full_events <ci-static.yml>: what still starts the static checks.
+full_events() {
+    local got
+    got=$(yq -r '(.on.pull_request.types | sort | join(" ")) + " | " + (.on.push.branches | join(" "))' "$1")
+    [ "$got" = "opened reopened synchronize | main" ] || { echo "the static checks start on: $got"; return 1; }
+}
+expect_ok "the static checks start on opening, reopening, a push and a push to main" full_events "$WF/ci-static.yml"
+yq '.on.pull_request.types -= ["synchronize"]' "$WF/ci-static.yml" >"$T/static-no-push.yml"
+expect_refused "static checks a push doesn't start fail" "the static checks start on: opened reopened | main" \
+    full_events "$T/static-no-push.yml"
+yq 'del(.on.push)' "$WF/ci-static.yml" >"$T/static-no-main.yml"
+expect_refused "static checks a push to main doesn't start fail" "the static checks start on: opened reopened synchronize | " \
+    full_events "$T/static-no-main.yml"
+
+# no_text <ci-static.yml> <list>: neither names the title or description.
 no_text() {
     ! grep -nE 'PR_BODY|PR_TITLE|pull_request\.(body|title)' "$1" "$2"
 }
-expect_ok "the static checks read no pull request text" no_text "$WF/ci-static.yml" "$LIST"
+expect_ok "ci-static.yml and its list name no pull request text" no_text "$WF/ci-static.yml" "$LIST"
 { cat "$LIST"; printf '%s\n' "x | pr | * | - | printf '%s' \"\$PR_BODY\" | cat"; } >"$T/text.list"
 expect_refused "an entry that reads the description fails" PR_BODY no_text "$WF/ci-static.yml" "$T/text.list"
 
