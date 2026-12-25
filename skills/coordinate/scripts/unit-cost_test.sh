@@ -779,19 +779,28 @@ P1=$!
 CAPTURE=2 PATH="$T/barrier:$PATH" UNIT_COST_LIST_SECS=40 UNIT_COST_POST_SECS=20 \
     bash "$UC" capture --session "$S" --archive "$T/c/2026-10-04-feat-x-0a1b2c3d" --topic feat-x --prs-file "$T/prs" 2>"$T/cap2.err" &
 P2=$!
+# read_notes: how many lines each file holds, and the first list's process id,
+# read by builtins, so a program that fails to start on a busy host can't lose one.
+read_notes() {
+    local l
+    LISTING=0; WAITING=0; FIRST_LIST=
+    while read -r l; do [ "$LISTING" -gt 0 ] || FIRST_LIST=$l; LISTING=$((LISTING + 1)); done <"$T/listing"
+    while read -r l; do WAITING=$((WAITING + 1)); done <"$T/waiting"
+}
 i=0
 # Until the second keeps waiting for the lock or, without one, is at the barrier too.
-until [ "$(grep -c . "$T/waiting")" -ge 4 ] || [ "$(grep -c . "$T/listing")" -ge 2 ] || [ "$i" -ge 1200 ]; do sleep 0.1; i=$((i + 1)); done
+until read_notes; [ "$WAITING" -ge 4 ] || [ "$LISTING" -ge 2 ] || [ "$i" -ge 1200 ]; do sleep 0.1; i=$((i + 1)); done
 # The first sits in its list until the list's limit, 40 seconds at most, and then
 # goes on and gives the lock up. A second that comes later than that finds the
 # lock free, which looks like no lock.
-FIRST_LIST=$(head -n 1 "$T/listing"); LATE=
+LATE=
 if [ -n "$FIRST_LIST" ] && ! kill -0 "$FIRST_LIST" 2>/dev/null; then
     LATE=" (inconclusive: the first's list hit its time limit before the second reached the lock, as on a slow host; run it again)"
 fi
+read_notes
+if [ "$WAITING" -ge 4 ]; then HELD=waiting; else HELD="not seen waiting"; fi
 eq "two captures of one unit: one is at the barrier inside the lock, the other held out of it" \
-    "1 at the barrier, the other waiting for the lock" \
-    "$(grep -c . "$T/listing") at the barrier, the other $([ "$(grep -c . "$T/waiting")" -ge 4 ] && echo waiting || echo "not seen waiting") for the lock$LATE"
+    "1 at the barrier, the other waiting for the lock" "$LISTING at the barrier, the other $HELD for the lock$LATE"
 touch "$T/go"
 wait "$P1"; wait "$P2"
 POSTED=$((POSTED + 1))

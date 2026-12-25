@@ -289,24 +289,48 @@ OUT=$(dc_with_deadline 30 echo hi); eq "deadline: output passes through a \$(...
 # deadline_when_ready <file> <command...>: the command under a one-second
 # deadline that starts to run only once the command has written <file>, so a
 # slow start holds the deadline back instead of racing it. The watcher's sleep
-# does the waiting (its subshell inherits the function) and notes in $T/armed
-# when the second began. A command that never writes the file gets the
-# deadline after a minute.
+# does the waiting (its subshell inherits the function). A command that never
+# writes the file gets the deadline after a minute.
+# Each step leaves a line in $T/deadline, in the order they happen, with the
+# test's own $SECONDS. The lines are written and read by builtins alone: a
+# `date` or `cat` that failed on a busy host would lose one, and nothing would
+# say so, since the watcher's streams go nowhere.
 deadline_when_ready() {
-    local ready="$1" rc
+    local ready="$1" rc start=$SECONDS
     shift
-    rm -f "$ready" "$T/armed"
+    rm -f "$ready"
+    echo "called at $start" >"$T/deadline"
     sleep() {
         local i=0
         [ "$1" = 1 ] || { command sleep "$@"; return; }
+        echo "sleep entered at $SECONDS" >>"$T/deadline"
         until [ -s "$ready" ] || [ "$i" -ge 600 ]; do command sleep 0.1; i=$((i + 1)); done
-        date +%s >"$T/armed"
-        exec sleep 1
+        if [ -s "$ready" ]; then echo "file seen after $i rounds" >>"$T/deadline"; else echo "file not seen in $i rounds" >>"$T/deadline"; fi
+        echo "second started at $SECONDS" >>"$T/deadline"
+        command sleep 1 || return
+        echo "second over at $SECONDS" >>"$T/deadline"
+        return 0
     }
     dc_with_deadline 1 "$@"
     rc=$?
+    echo "status $rc after $((SECONDS - start)) s, returned at $SECONDS" >>"$T/deadline"
     unset -f sleep
     return "$rc"
+}
+# deadline_notes: reads those lines after a call. NOTES is all of them, for a
+# failure. AFTER is the seconds from the end of the deadline's second to the
+# return, and empty when the call returned before that second was over.
+deadline_notes() {
+    local line over=""
+    NOTES=""
+    AFTER=""
+    while read -r line; do
+        NOTES="$NOTES${NOTES:+; }$line"
+        case "$line" in
+            "second over at "*) over=${line##* } ;;
+            *", returned at "*) [ -z "$over" ] || AFTER=$((${line##* } - over)) ;;
+        esac
+    done <"$T/deadline"
 }
 cat >"$T/forks.sh" <<EOF
 #!/usr/bin/env bash
@@ -315,15 +339,16 @@ EOF
 chmod +x "$T/forks.sh"
 OUT=$(deadline_when_ready "$T/child" dc_tree "$T/forks.sh"); RC=$?
 eq  "deadline under dc_tree: a command past it is 124" 124 "$RC"
-ARMED=$(cat "$T/armed" 2>/dev/null)
-if [ -z "$ARMED" ]; then
-    bad "deadline under dc_tree: returns at the deadline" "the deadline's sleep 1 was never reached"
-elif [ $(($(date +%s) - ARMED)) -lt 10 ]; then
+deadline_notes
+if [ -z "$AFTER" ]; then
+    bad "deadline under dc_tree: returns at the deadline" "it returned before the deadline's second was over: $NOTES"
+elif [ "$AFTER" -lt 10 ]; then
     ok "deadline under dc_tree: returns at the deadline"
 else
-    bad "deadline under dc_tree: returns at the deadline" "$(($(date +%s) - ARMED)) s after the deadline started"
+    bad "deadline under dc_tree: returns at the deadline" "it returned $AFTER s after the deadline: $NOTES"
 fi
-CHILD=$(cat "$T/child" 2>/dev/null)
+CHILD=
+[ ! -s "$T/child" ] || read -r CHILD <"$T/child"
 # A child the TERM reached may take a while to end and be reaped, so it gets
 # up to 30 seconds. One the TERM missed runs its whole 120, so it is still
 # there after them.
@@ -351,8 +376,9 @@ dc_with_deadline 1 sleep 20; eq "deadline: still 124 when the caller's TERM reac
 # stopped would exit 0 too.
 rm -f "$T/trapped.ran"
 deadline_when_ready "$T/trapped" sh -c 'trap "kill \$!; echo x >\"\$1.ran\"; exit 0" TERM; sleep 20 & echo x >"$1"; wait' _ "$T/trapped"; RC=$?
-eq "deadline: a command that exits 0 as the deadline stops it keeps 0" "0, stopped" \
-    "$RC, $([ -s "$T/trapped.ran" ] && echo stopped || echo "not stopped")"
+if [ -s "$T/trapped.ran" ]; then GOT="$RC, stopped"; else GOT="$RC, not stopped"; fi
+if [ "$GOT" != "0, stopped" ]; then deadline_notes; GOT="$GOT ($NOTES)"; fi
+eq "deadline: a command that exits 0 as the deadline stops it keeps 0" "0, stopped" "$GOT"
 unset -f kill
 
 # --- the invocation and the holding's mode ---------------------------------------------
