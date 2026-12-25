@@ -144,7 +144,8 @@
 #   - through a library it sources or another script it starts;
 #   - by its path, from a variable, or as an argument of a function of its own
 #     (`need yq`);
-#   - inside a heredoc or a quoted command (`bash -c 'yq ...'`);
+#   - inside a heredoc, even one a shell reads, or a quoted command
+#     (`bash -c 'yq ...'`);
 #   - after a `case` arm inside a `$(...)`, whose `)` it takes for the end.
 # Nor does it look at a macOS job that starts a suite without the floor runner.
 #
@@ -494,24 +495,27 @@ def list_scripts(suite):
 # yq where a command starts: first on the line, after an operator, a keyword or
 # a `case` arm, with any assignments and wrappers before it; or looked for; or a
 # word of a `for` list (`for tool in git python3 yq; do`).
-ASSIGN = r"(?:[A-Za-z_]\w*=\S*\s+)*"
+ASSIGN = r"(?:[A-Za-z_]\w*=(?:\((?:[^()]|\([^()]*\))*\)|`[^`]*`|[^\s()`])*\s+)*"
 YQ_CALL = re.compile(
-    r"(?:(?:^|[;&|({!`]|^\s*[^\s()][^()\n]*\)|\b(?:then|do|else|if|elif|while|until)\b)\s*" + ASSIGN +
-    r"(?:(?:command|exec|env|time|timeout|nice|nohup|xargs|sudo)\s+(?:(?:-\S+|\d\S*|\{\})\s+)*" + ASSIGN + r")*"
+    r"(?:(?:^|[;&|({!`]|(?:^|;;|\bin\b)\s*[^\s();][^();\n]*\)"
+    r"|\b(?:then|do|else|if|elif|while|until)\b)\s*" + ASSIGN +
+    r"(?:(?:command|exec|env|time|timeout|nice|nohup|xargs|sudo)\s+"
+    r"(?:(?:-\S+(?:\s+[\w.]+)?|\d\S*|\{\})\s+)*" + ASSIGN + r")*"
     r"|(?<![\w-])(?:command\s+-[vV]|type|hash|which)\s+(?:[^\s;&|<>()]+\s+)*"
     r"|\bfor\s+\w+\s+in\s(?:[^;\n]*\s)?)yq(?=$|[\s;)&|<>`])", re.M)
 SKILL_GATE = "scripts/skill-gate.sh"
 
 
-HEREDOC = re.compile(r"(?<!<)<<-?[ \t]*([\"']?)(\w+)\1([^\n]*)\n(?:.*?\n)??[ \t]*\2$", re.M | re.S)
+HEREDOC = re.compile(r"<<(-?)[ \t]*(?:\\?([\w.-]+)|'([^'\n]+)'|\"([^\"\n]+)\")")
 
 
 def shell_code(text):
     """The commands of a shell script: its text without comments, heredocs and
     what its strings say. A command substitution in a string stays, and so does
     a string that is only `yq`."""
-    text = HEREDOC.sub(r"\3", re.sub(r"(?m)^\s*#.*$", "", text))
-    out, inside, i = [], [], 0  # inside: the open (, ` and " around text[i]
+    out, i = [], 0
+    inside = []  # the open (, ` and " around text[i]; "((" is arithmetic
+    ends = []    # the end lines of the heredocs this line opens
     while i < len(text):
         c, quoted = text[i], inside[-1:] == ['"']
         if c == "\\":
@@ -546,11 +550,23 @@ def shell_code(text):
         elif c == "#" and (i == 0 or text[i - 1] in " \t\n;&|("):
             end = text.find("\n", i)
             i = end - 1 if end >= 0 else len(text)
+        elif text.startswith("<<<", i):
+            out.append("<<<")
+            i += 2
+        elif "((" not in inside and (here := HEREDOC.match(text, i)):
+            ends.append(("\\t*" if here[1] else "") + re.escape(here[2] or here[3] or here[4]))
+            out.append("<<")
+            i = here.end() - 1
         else:
             if c == "(":
-                inside.append(c)
-            elif c == ")" and inside[-1:] == ["("]:
+                inside.append("((" if text[i - 1:i] == "(" else c)
+            elif c == ")" and inside[-1:] in (["("], ["(("]):
                 inside.pop()
+            elif c == "\n":
+                for line in ends:
+                    end = re.compile(rf"^{line}$", re.M).search(text, i + 1)
+                    i = end.end() if end else i
+                ends = []
             out.append(c)
         i += 1
     return "".join(out)

@@ -713,6 +713,9 @@ yq is needed here too"
 cat <<TEXT
 yq isn't run here
 TEXT
+cat <<\END-OF
+yq . isn't run here either
+END-OF
 echo "the end"
 EOF
     printf 'true\n' >"$ROOT/scripts/short_test.sh"
@@ -789,6 +792,12 @@ uses "a yq after a string that runs a command counts" scripts/other_test.sh '[ "
 uses "a yq in a case arm counts" scripts/other_test.sh '  a|b) yq . x.yml ;;'
 uses "a yq behind wrappers counts" scripts/other_test.sh 'timeout 5 env A=1 yq . x.yml'
 uses "a yq looked for beside other tools counts" scripts/other_test.sh 'command -v jq yq >/dev/null || exit 1'
+uses "a yq after an assignment that runs a command counts" scripts/other_test.sh 'AT="$(date +%s)" yq -n .'
+uses "a yq in a later case arm counts" scripts/other_test.sh 'case $x in a) f ;; b) yq . ;; esac'
+uses "a yq after a heredoc with a quote in it counts" scripts/other_test.sh "$(printf "cat <<%sEOF\nit isn't\nEOF\nyq . x.yml" "\\")"
+uses "a yq after a string that names a heredoc counts" scripts/other_test.sh \
+    "$(printf "grep '<<EOF' f\nyq . x.yml\ncat <<EOF\nEOF")"
+uses "a yq after a shift counts" scripts/other_test.sh "$(printf 'a=$((1<<n))\nyq . x.yml\nn')"
 uses "a yq looked for with type counts" scripts/other_test.sh 'type "yq" >/dev/null 2>&1 || exit 1'
 yq_tree
 mkdir -p "$ROOT/skills/some/scripts"
