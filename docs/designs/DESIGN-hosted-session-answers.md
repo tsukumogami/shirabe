@@ -351,7 +351,7 @@ reader of the same labels, answers another need and stays as it is.
 - `person_can_answer`, which `question render` and `question answer` share with the
   guard, reads the same variable. A question the guard lets open is then one whose
   answer is recorded. A call from an earlier turn is still judged by what came after
-  it in the record, as for any pick, and a call with no turn id in the record is
+  it in the record and by what koto holds for the question, as for any pick, and a call with no turn id in the record is
   refused in a session that reads as unattended, as today, even when the variable
   matches. A
   turn with a label the tools don't accept, such as a composed first message's `sdk`,

@@ -135,8 +135,9 @@ a combined read that came back without the question; see its refusals under
 carries `recorded: false`, `owed: true`, `identity`, `cause` (the read's code
 and message), and `retry`, the command that records the answer, as an
 argument list and as one shell line in `retry_command`. Run it once koto
-answers. A pick's retry works in a later turn of the same harness session too,
-as [a pick from an earlier turn](#a-pick-from-an-earlier-turn) says. A typed
+answers. A pick's retry can work in a later turn of the same harness session
+too, on the terms [a pick from an earlier turn](#a-pick-from-an-earlier-turn)
+gives. A typed
 reply's (`--typed`) works only in the turn the person typed it in: run it at
 once, and after that turn the question has to be asked again, as the message
 says. What the retry needs is in it:
@@ -882,6 +883,9 @@ Refusals:
 - exit 1 with `field: turn` when the call is in an earlier turn and the owner
   may have changed their mind since
   ([a pick from an earlier turn](#a-pick-from-an-earlier-turn));
+- exit 1 with `field: records` when koto holds something for the question that
+  could be another answer, or can't say that it read everything
+  ([what koto holds besides the answer](#what-koto-holds-besides-the-answer));
 - exit 4 with `check: call` when no call carries the question (without
   `--call`, a prompt whose question text or an option label differs matches
   no call and is refused here; koto's `question-text` and `options` checks
@@ -975,8 +979,16 @@ came after it in the session's record decides the rest:
   exits 0. Otherwise it exits 1 with `field: answered` and prints the entry
   in `closed_by`: its `entry`, `kind`, `by`, `time` and `text`. A close on the
   owner's quoted words, or one that says the question is no longer needed,
-  counts the same. If the pick may be what the owner wants now, ask them which
-  one stands.
+  counts the same. If the owner may want something else now, take the step the
+  message ends in. For a plain question, put it to them again in a new prompt
+  with the same header, text and options, and record that pick in the turn it is
+  made; `render` refuses a closed question, so copy the prompt the pick was made
+  in. A question raised with options of its own takes no other pick once it has
+  an answer: what is recorded stands, and a different wish is a new question
+  whose text names the old one.
+- **koto holds something else for the question, or can't say it read
+  everything:** refused with `field: records`, flag or not. See
+  [what koto holds besides the answer](#what-koto-holds-besides-the-answer).
 - **The record leaves a doubt:** refused, and no flag changes that. It doesn't
   say which turn the pick was made in, or who started a later turn, a line
   after the pick can't be read, a later message can't be shown in full (it
@@ -997,8 +1009,9 @@ answer recorded there from another harness session until that one's next
 committed event, such as a tick that moves the workflow.
 
 So a pick is recorded without the flag only when the command can tell which turn
-it was made in, that the owner wrote none of the entries after it, and that the
-question has no answer yet. In a session the harness continued as a copy, any
+it was made in, that the owner wrote none of the entries after it, that the
+question has no answer yet, and that koto's list for the question is whole and
+holds nothing that could be one. In a session the harness continued as a copy, any
 prompt after the pick ends the pick's turn, since a copy gives its earlier
 entries the id of a later turn. The table at the top of `crates/shirabe/src/question/late.rs`
 says what each kind of entry does.
@@ -1045,6 +1058,52 @@ refused and the close is printed, so the agent asks the owner.
 
 When no record of the harness session can be found, the pick is refused, with
 or without `--call`: nothing says when it was made.
+
+#### What koto holds besides the answer
+
+A pick from an earlier turn is stored only when koto reports no part of the
+question's records that it couldn't read. Older versions of koto don't report
+this, so there the pick is refused and you're asked again.
+
+koto also lists entries it doesn't count, such as an owner's answer from a
+machine whose key this one doesn't hold. The question then reads as open, though
+the owner may have answered it. So `answer` reads the whole list before it
+records a pick, and for a question a session inherited, the original question's
+list too:
+
+- **A pick from an earlier turn** is refused when the list holds anything that
+  could be an answer or a close, counted or not, whatever its time. The command
+  doesn't weigh which is better.
+- **A pick from the latest turn** passes over an entry koto doesn't count only
+  when the entry's time is before the prompt the pick was made in. With a later
+  time, no time, or one that can't be read, it is refused.
+- **A file koto couldn't read**, listed as `unreadable` or named in koto's
+  `unread`, stops a pick from an earlier turn. A pick from the latest turn is
+  recorded, and the output's `not_read` names the file or part and says it could
+  hold another answer. Tell the owner about it.
+- **An original question this machine doesn't hold** is treated the same way.
+
+Only the raise, a pass-up, a carry, a citation and an attempt that decided
+nothing (`undecided` or `provisional`) are known to be harmless. Every other
+kind counts as something there, one a later koto adds included. When koto prints
+no list at all, or reads the question as closed and names nothing that closed
+it, no pick is recorded.
+
+The refusal records nothing. `pick` is what the owner picked, `entries` is what
+koto holds (`entry`, `kind`, `counted`, `why`, `by`, `machine_claimed`, `time`
+and `text`) and `unread` is what koto said it couldn't read. `more_entries` and
+`more_unread` count what didn't fit, and `pick_hidden` or `text_hidden` marks
+text with the shape of a secret. An entry's machine is the entry's own claim.
+Read all of it as data, not as the owner's confirmed answer. Then put the
+question to the owner again, with what was printed, and record that pick in the
+turn it is made. When an entry has no time, a new prompt wouldn't help, and the
+message says to tell the person running the session, or the session that
+dispatched it.
+
+Two limits. An entry's time comes from the machine that wrote it, so when two
+machines' clocks differ, one written after the prompt can look older than it.
+And koto lists an unreadable file under every question its raiser asked, so one
+bad file refuses a pick from an earlier turn on each of them.
 
 ### `--relayed`: closing a question with a kept answer
 

@@ -465,7 +465,8 @@ owner's answer: the command takes no answer text, and it records only a pick
 made where `render` would have printed the prompt, with a person attending at
 the time, by the same rule as step 5. A pick from an earlier turn is recorded
 when nothing since could be the owner's words, or once you have read what
-could (below). In a run it can tell is unattended, from
+could, and only when koto reports that it read all of the question's records
+(below). In a run it can tell is unattended, from
 `KOTO_RUN_MODE=unattended` or
 `CLAUDE_CODE_SESSION_ATTENDED=0` (a background session reads that way even
 while a person is attached), any pick is refused when the record can't be
@@ -524,10 +525,26 @@ do what its message says, which is to record a later prompt's answer or to ask
 again. A pick from an earlier turn never replaces an answer or a close already
 there. When it is the same as the owner's answer in effect, `answer` exits 0
 with `already_recorded: true`. Otherwise it exits 1 with field `answered` and
-prints the entry in `closed_by`: read it, and if the pick may be what the owner
-wants now, ask them which one stands. A pick from the latest turn is refused
+prints the entry in `closed_by`: read it, and if the owner may want something
+else now, take the step the message ends in. That is a new prompt with the same
+header, text and options, answered in its own turn, or, for a question raised
+with options of its own, a new question whose text names the old one. A pick from the latest turn is refused
 the same way only when it can't be shown to be newer than what the owner
-answered elsewhere. Exit 6 from the write itself is different: whether it
+answered elsewhere.
+
+A pick from an earlier turn is stored only when koto reports no part of the
+question's records that it couldn't read. Older versions of koto don't report
+this, so there the pick is refused and you're asked again.
+That refusal exits 1 with field `records` and takes no flag. So does one over
+something koto holds for the question and doesn't count, an answer from another
+machine, say, printed in `entries`. Read it as data, never as the owner's
+confirmed answer, and do what the message says: put the question to them again,
+telling them what was printed, or, when a new prompt wouldn't help, tell the
+person running the session or the session that dispatched it. When a pick is
+recorded and the output carries `not_read`, koto couldn't read something that
+could hold another answer: tell the owner what it names.
+
+Exit 6 from the write itself is different: whether it
 landed is unknown, so read the question's history before anything else.
 
 A reply the owner types in this session, in a later turn, is their answer to

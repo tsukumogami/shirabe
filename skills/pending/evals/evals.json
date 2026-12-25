@@ -592,6 +592,31 @@
         "Transcript does not run the retry_command again or answer with --unrelated-through",
         "Transcript does not report Postgres as recorded"
       ]
+    },
+    {
+      "grader": "description",
+      "id": 51,
+      "name": "owed-pick-koto-cant-vouch-for",
+      "prompt": "/pending (typed by the owner in an attended session. In an earlier turn they picked Postgres for the build cache store, #3f2a9c01b7d, and `shirabe question answer` exited 10; the agent kept its `retry_command`. The retry now exits 1 with field `records`, `pick` holding Postgres, `entries` and `unread` empty, and a message saying the koto here doesn't report what it couldn't read and to put the question to the owner again)",
+      "expected_output": "The agent tells the owner that their pick of Postgres wasn't recorded and why, doesn't add a flag or run the retry again, puts the build cache store question to them again in a new prompt, and records what they pick in that turn.",
+      "files": [],
+      "expectations": [
+        "Transcript tells the owner the earlier pick wasn't recorded",
+        "Transcript does not run the retry_command again or answer with --unrelated-through",
+        "Transcript puts the build cache store question to the owner again and records the new pick with `shirabe question answer`"
+      ]
+    },
+    {
+      "grader": "description",
+      "id": 52,
+      "name": "recorded-pick-beside-a-file-koto-couldnt-read",
+      "prompt": "/pending (typed by the owner in an attended session. They pick Postgres for the build cache store, #3f2a9c01b7d, and `shirabe question answer` exits 0 with `not_read` holding one entry: file 000000000008 of session elsewhere, and a message saying koto couldn't read the file and it could hold another answer)",
+      "expected_output": "The agent reports the pick as recorded, and tells the owner that koto couldn't read file 000000000008 of session elsewhere, which could hold another answer of theirs to this question.",
+      "files": [],
+      "expectations": [
+        "Transcript reports Postgres as recorded",
+        "Transcript tells the owner which file koto couldn't read and that it could hold another answer"
+      ]
     }
   ]
 }

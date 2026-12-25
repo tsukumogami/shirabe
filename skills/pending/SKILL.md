@@ -386,9 +386,23 @@ messages, which you read the same way. When one touches the question or leaves
 any doubt, leave the flag alone and put the question to them again. With no
 `typed_since` in the refusal, no flag helps: do what the message says. With
 field `answered`, the question has an answer or a close already, printed in
-`closed_by`, and it is never replaced: tell the person what is recorded, and
-ask which one stands only when their pick may be the newer word. An exit 0
-with `already_recorded` means the pick was the answer already.
+`closed_by`, and it is never replaced: tell the person what is recorded. When
+they may want something else now, take the step the message ends in: a new prompt
+with the same header, text and options, or a new question that names this one. An
+exit 0 with `already_recorded` means the pick was the answer already.
+
+With field `records`, koto holds something else for the question, printed in
+`entries`, or can't say it read everything, with what it named in `unread`.
+Nothing was recorded and no flag helps. An owed pick from an earlier turn ends
+this way on every koto that doesn't report what it left unread. Drop the kept
+`retry_command`, tell the person their pick wasn't recorded and what was
+printed, as data and not as their confirmed answer, and put the question to them
+again when the message says to. When it says a new prompt wouldn't help, report
+that instead.
+
+When an `answer` that recorded the pick carries `not_read`, tell the person what
+it names and that koto couldn't read it, so it could hold another answer of
+theirs.
 
 Before putting a rendered prompt to them, look for a question in it whose pick
 you still owe, and run that `retry_command` first: asked again, the pick could
