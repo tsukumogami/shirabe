@@ -536,7 +536,11 @@ fn parse(bytes: &[u8], source: Source) -> Result<Content, Refusal> {
             let c = text_field(obj, "command", "command")?;
             // A command holds printable ASCII only, so it's shown exactly as
             // it will run.
-            if let Some((at, ch)) = c.chars().enumerate().find(|(_, ch)| !matches!(ch, ' '..='~')) {
+            if let Some((at, ch)) = c
+                .chars()
+                .enumerate()
+                .find(|(_, ch)| !matches!(ch, ' '..='~'))
+            {
                 return Err(refuse(
                     "command",
                     format!(
@@ -1320,7 +1324,11 @@ mod tests {
         let mut v = good();
         v["command"] = serde_json::json!("cat a\u{e9}\u{e9}\n");
         let r = parse_input(v.to_string().as_bytes()).unwrap_err();
-        assert!(r.message.contains("U+00E9 at character 6,"), "{}", r.message);
+        assert!(
+            r.message.contains("U+00E9 at character 6,"),
+            "{}",
+            r.message
+        );
         // Every printable ASCII character is taken.
         let all: String = (' '..='~').collect();
         v["command"] = serde_json::json!(all);
