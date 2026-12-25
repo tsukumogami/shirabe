@@ -6,9 +6,10 @@
 # engine suites' (testdata/coordinate-engine-lib.sh).
 #
 # koto ends a foreground default action at 30 seconds, so case 1 holds the
-# write just past that, the least that shows the fault. Case 2 runs a copy of
-# the template whose limit is cut to 12 seconds, which still leaves a visit
-# that isn't held back the time to do its whole work.
+# write just past that, the least that shows the fault. Case 2 cuts
+# the limit with koto's own host setting, and only while the write is held, to
+# three times what a visit took on this machine a moment before (12 seconds at
+# least): a fixed cut stops an ordinary visit when the machine is busy.
 #
 # Needs koto, jq and git; skips itself (exit 87) without them.
 # Usage: bash skills/coordinate/scripts/pick-facts-slow_engine_test.sh
@@ -71,24 +72,21 @@ else
 fi
 
 echo "== 2. a script that outlasts its limit: the way back to wait =="
-# The limit cut to 12 seconds in a plugin directory of this suite's own: $PR is
-# a link to the repository, so the skill is copied, never edited.
-mkdir -p "$T/short/skills"
-for f in "$REPO_ROOT"/* "$REPO_ROOT"/.claude-plugin; do
-    [ "${f##*/}" = skills ] || ln -s "$f" "$T/short/${f##*/}"
-done
-for f in "$REPO_ROOT"/skills/*; do
-    [ "${f##*/}" = coordinate ] || ln -s "$f" "$T/short/skills/${f##*/}"
-done
-cp -R "$REPO_ROOT/skills/coordinate" "$T/short/skills/coordinate"
-sed '/^  pick_facts:$/,/^    gates:$/s/^      timeout_secs: 300$/      timeout_secs: 12/' "$TPL" > "$T/short/skills/coordinate/koto-templates/coordinate.md"
-PR="$T/short" PS="$T/short/skills/coordinate/scripts" TPL="$T/short/skills/coordinate/koto-templates/coordinate.md"
-eq "2: one limit was cut" 1 "$(grep -c '^      timeout_secs: 12$' "$TPL")"
+# cut <seconds>: background runs koto starts from now on end at this limit, a
+# setting of this suite's own HOME. uncut: the template's limit again.
+cut() { mkdir -p "$HOME/.koto" && printf '[background]\nmax_timeout_secs = %s\n' "$1" > "$HOME/.koto/config.toml"; }
+uncut() { rm -f "$HOME/.koto/config.toml"; }
+[ ! -e "$HOME/.koto/config.toml" ] || bad "2: this suite's koto has no config to overwrite" "$(cat "$HOME/.koto/config.toml")"
 if empty_run stuckpick; then
     BEFORE=$(record)
-    echo 120 > "$T/write-wait"
+    VISIT=$(jq -rs '[.[] | select(.type == "default_action_executed" and .payload.state == "pick_facts") | .payload.duration_ms] | last | . / 1000 | ceil' "$(logf)")
+    LIMIT=$((VISIT * 3)); [ "$LIMIT" -ge 12 ] || LIMIT=12
+    cut "$LIMIT"
+    echo $((LIMIT * 10)) > "$T/write-wait"
     raw --with-data "$RESUME"
     eq "2: the tick that starts the read answers running" "pick_facts running" "$(state) $(action)"
+    eq "2: under the cut limit (a visit took $VISIT s)" "$LIMIT true" \
+        "$(printf '%s' "$OUT" | jq -r '.blocking_conditions[] | select(.name == "__action__") | .output // . | "\(.timeout_secs) \(.timeout_capped)"')"
     case "$(why)" in *330000*--hold*) ok "2: the directive names the one-call wait and the timeout to give it" ;;
         *) bad "2: the directive names the one-call wait and the timeout to give it" "$(why)" ;; esac
     for n in 1 2 3; do
@@ -122,6 +120,7 @@ if empty_run stuckpick; then
         settle --with-data "$RESUME"
         eq "2: resume tries again, its tries counted from one" "pick_facts timed_out 1" "$(state) $(action) $(runs | jq -r '.failed')"
         rm -f "$T/write-wait"
+        uncut
         settle
         eq "2: once the store answers in time, that visit reaches pick" "pick pick" "$(state) $(sealed)"
     else

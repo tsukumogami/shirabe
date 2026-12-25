@@ -4764,14 +4764,14 @@ Then `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/wait-watch.sh" --check --sessio
 Tick on each message or notification and name the `event`, with the `unit` it is
 about; never poll. `progress` for a worker's checkpoint report that only says
 where it is (its brief asks for one at each checkpoint, and it is never the
-worker's result), with the message as `report` and its pull request, once it
-names one, as `pull_request`; `report` for any other message from a worker
+worker's result), with the message as `report` and its pull request, if
+named, as `pull_request`; `report` for any other message from a worker
 (done, blocked, a problem, a question), the same way; `leg` when a notification says a worker's request leg may have
 resolved, or when a leg-bound worker has been quiet; `quiet` when a worker has
 been silent; `decision` or `deferral` for a new decision from whoever
-dispatched you that isn't the answer to an escalation; `answer` when an answer
+dispatched you that answers no escalation; `answer` when an answer
 to an escalated decision arrives, naming its `decision` and `round` as the
-answer names them; `evidence` when a fact arrives that bears on a decision
+answer does; `evidence` when a fact arrives that bears on a decision
 entry, naming its `decision` (a held entry's fact included); `raise` when you
 need a decision made that no entry holds yet; `merged` when the human merged a
 pull request you handed over; `landed`, with the feature's tag as `unit`, when a
@@ -4782,9 +4782,8 @@ seen done (it goes to its verdict, never to Done by itself); `failure`, with
 the milestone's tag as `unit`, when a person or you find that a milestone
 reading Done on a milestone roadmap no longer meets a clause of its Evidence
 (a failed dispatch is never this: that is `redispatch`); `retire` to finish with a worker; `resume` when a pause has ended
-or its condition may be met, so pick reads the pauses again, and when you came
-from `pick_unread`, once no report is waiting, so pick is tried again; `redispatch`, with
-the unit, to take up again a re-dispatch a pause held; `end` when the
+or its condition may be met, or, after `pick_unread`, once no report waits, so
+pick reads again; `redispatch`, with the unit, to resume a re-dispatch a pause held; `end` when the
 rotation or the scope ends; `moved` when the check above exits 3 (the opener
 prints `tick=moved` when an import finds the run here), so a full reconcile
 reads this host before anything acts; `director-hold` for your director's message.
