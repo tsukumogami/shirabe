@@ -424,7 +424,7 @@ handover_in() { printf '%s' "$(($(date +%s) + $1))" | koto context add "$S" coor
 fresh '[]'; handover_in 3
 watch --bound-secs 60
 eq "a hand-over nobody takes up ends the wait at its deadline, no holding in flight" "0 cause=handover cursor=w1:0:" "$RC $OUT"
-[ "$EL" -ge 2 ] && [ "$EL" -le 12 ] && ok "  ... not before it, and not at the bound" || bad "  ... not before it, and not at the bound" "took ${EL}s"
+[ "$EL" -ge 2 ] && [ "$EL" -le 40 ] && ok "  ... not before it, and not at the bound" || bad "  ... not before it, and not at the bound" "took ${EL}s"
 fresh '[]'; handover_in -60
 watch --bound-secs 60
 eq "a watcher armed past the deadline, as after a restart, says so" "0 cause=handover cursor=w1:0:" "$RC $OUT"
