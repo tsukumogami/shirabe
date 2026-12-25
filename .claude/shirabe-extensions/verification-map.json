@@ -1,7 +1,7 @@
 {
   "schema": "shirabe-verification-map/v1",
   "commands": {
-    "cargo-test": {"run": ["cargo", "test", "--workspace", "--", "--skip", "host_shell_"], "timeout_secs": 1200,
+    "cargo-test": {"run": ["cargo", "test", "--workspace", "--no-fail-fast", "--", "--skip", "host_shell_"], "timeout_secs": 1200,
                    "units": ["cargo-test"]},
     "cargo-test-host-shell": {"run": ["cargo", "test", "--workspace", "--", "host_shell_"], "timeout_secs": 1200,
                               "units": ["cargo-test-host-shell"]},
@@ -86,7 +86,7 @@
     {"id": "cargo-test",
      "run": ["scripts/run-suites.sh", "--list", "scripts/ci/build-and-test.list", "--only", "build-and-test@cargo-test"],
      "class": "neutral",
-     "reason": "cargo test --workspace -- --skip host_shell_, the command of the cargo-test row: every Rust test of the workspace but the five that depend on the host's shell, which are named host_shell_ and are excluded by that name (the cargo-test-host-shell unit runs them). The rest pass on Linux and on macOS alike, as a run on Apple silicon macOS with bash 3.2 showed in issue #2469 (2,198 passed, none failed), so the operating system does not change their result. The job's steps before the list touch nothing the tests read: the release build writes target/release, which the test profile does not use; niwa, the pinned and floor koto releases and the latest released shirabe go under the runner's temporary directory, and the variables those steps export are read by no test; the tests reach koto only through a stand-in or a PATH with none. The cargo cache holds artifacts cargo checks by fingerprint before reusing them.",
+     "reason": "cargo test --workspace --no-fail-fast -- --skip host_shell_, the command of the cargo-test row: every Rust test of the workspace but the five that depend on the host's shell, which are named host_shell_ and are excluded by that name (the cargo-test-host-shell unit runs them). The rest pass on Linux and on macOS alike, as a run on Apple silicon macOS with bash 3.2 showed in issue #2469 (2,198 passed, none failed), so the operating system does not change their result. The job's steps before the list touch nothing the tests read: the release build writes target/release, which the test profile does not use; niwa, the pinned and floor koto releases and the latest released shirabe go under the runner's temporary directory, and the variables those steps export are read by no test; the tests reach koto only through a stand-in or a PATH with none. The cargo cache holds artifacts cargo checks by fingerprint before reusing them.",
      "tools": ["jq", "rustc"],
      "suites_inputs": ["rust", "cargo-cache", "koto"],
      "list_setup": [

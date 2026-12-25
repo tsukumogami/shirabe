@@ -32,8 +32,10 @@ unset SHIRABE_BIN
 # sets them for its own run must not reach these cases, which set them where
 # they test them.
 unset SKILL_GATE_PART SUITE_SLICE SUITE_SLICE_COSTS
-# An author who shares a machine may export CHECK_SKILL_JOBS; the cases where
-# the host decides need it unset, and the others set their own.
+# An author who shares a machine may export CHECK_SKILL_JOBS; the cases about
+# the host's choice need it unset. A case that needs several suites or script
+# cases at once sets its own number, or its own host: on a host with little
+# memory the choice is one at a time.
 unset CHECK_SKILL_JOBS
 # A suite that skips itself fails under a non-empty CI; a case that wants CI
 # names it.
@@ -761,6 +763,11 @@ SUITE
     sed -i.bak -e "s/@SECONDS@/$2/" -e "s/@NAME@/$(basename "$1")/" -e "s/@EXIT@/${3:-0}/" "$1" && rm -f "$1.bak"
 }
 max_seen() { sort -n "$MARKS/seen" 2>/dev/null | tail -1; }
+# HOSTBIN, first on PATH, holds an nproc that says there are $FAKE_CPUS.
+HOSTBIN="$WORK/hostbin"
+mkdir -p "$HOSTBIN"
+printf '#!/bin/sh\necho "$FAKE_CPUS"\n' > "$HOSTBIN/nproc"
+chmod +x "$HOSTBIN/nproc"
 
 new_tree
 mkdir -p "$ROOT/skills/demo/scripts"
@@ -769,7 +776,8 @@ marked_suite "$ROOT/skills/demo/scripts/a_test.sh" 2
 marked_suite "$ROOT/skills/demo/scripts/b_test.sh" 0
 marked_suite "$ROOT/skills/demo/scripts/c_test.sh" 0 1
 marked_suite "$ROOT/skills/demo/scripts/d_test.sh" 1
-run_check
+printf 'MemAvailable: 15728640 kB\n' > "$WORK/meminfo"
+FAKE_CPUS=4 CHECK_SKILL_MEMINFO="$WORK/meminfo" run_check "$HOSTBIN:$STUBS:$PATH"
 expect "a failing suite among parallel ones fails the check, showing its output" 1 \
     "bash skills/demo/scripts/c_test.sh" "c_test.sh output"
 if closing_has "bash skills/demo/scripts/c_test.sh"; then
@@ -821,12 +829,8 @@ done
 
 # With CHECK_SKILL_JOBS unset the host decides: half its processors, from 4 to
 # 14 for suites and from 1 to 14 for script cases, then no more than one per GiB
-# of memory available. A fake nproc and a fake meminfo stand in for hosts of
-# other sizes.
-HOSTBIN="$WORK/hostbin"
-mkdir -p "$HOSTBIN"
-printf '#!/bin/sh\necho "$FAKE_CPUS"\n' > "$HOSTBIN/nproc"
-chmod +x "$HOSTBIN/nproc"
+# of memory available. HOSTBIN's nproc and a fake meminfo stand in for hosts
+# of other sizes.
 new_tree
 mkdir -p "$ROOT/skills/demo/scripts"
 printf 'exit 0\n' > "$ROOT/skills/demo/scripts/a_test.sh"
@@ -849,6 +853,32 @@ EOF
 FAKE_CPUS=junk CHECK_SKILL_MEMINFO=/dev/null run_check "$HOSTBIN:$STUBS:$PATH"
 expect "a host whose figures can't be read runs the floors" 0 \
     "check-skill: suites at once: up to 4, script cases at once: up to 1 (processors: unknown, MiB of memory: unknown)"
+# Without a working nproc the count comes from getconf, then from sysctl, and
+# without a meminfo the memory comes from sysctl, in bytes, as on macOS.
+MACBIN="$WORK/macbin"
+mkdir -p "$MACBIN"
+printf '#!/bin/sh\nexit 1\n' > "$MACBIN/nproc"
+cat > "$MACBIN/getconf" <<'EOF'
+#!/bin/sh
+[ "$1" = _NPROCESSORS_ONLN ] && [ -n "$FAKE_CONF" ] && echo "$FAKE_CONF"
+EOF
+cat > "$MACBIN/sysctl" <<'EOF'
+#!/bin/sh
+case "$*" in
+    "-n hw.ncpu") echo "$FAKE_CPUS" ;;
+    "-n hw.memsize") echo "$FAKE_BYTES" ;;
+    *) exit 1 ;;
+esac
+EOF
+chmod +x "$MACBIN/nproc" "$MACBIN/getconf" "$MACBIN/sysctl"
+FAKE_CONF=20 FAKE_CPUS=99 FAKE_BYTES=6442450944 CHECK_SKILL_MEMINFO="$WORK/no-meminfo" \
+    run_check "$MACBIN:$STUBS:$PATH"
+expect "with no nproc and no meminfo, getconf gives the processors and sysctl the memory" 0 \
+    "check-skill: suites at once: up to 6, script cases at once: up to 6 (processors: 20, MiB of memory: 6144)"
+FAKE_CONF="" FAKE_CPUS=10 FAKE_BYTES=17179869184 CHECK_SKILL_MEMINFO="$WORK/no-meminfo" \
+    run_check "$MACBIN:$STUBS:$PATH"
+expect "  ... and with no getconf either, sysctl gives both" 0 \
+    "check-skill: suites at once: up to 5, script cases at once: up to 5 (processors: 10, MiB of memory: 16384)"
 CHECK_SKILL_JOBS=3 run_check
 expect "CHECK_SKILL_JOBS wins over the host for both" 0 \
     "check-skill: suites at once: up to 3, script cases at once: up to 3 (CHECK_SKILL_JOBS)"
@@ -871,7 +901,7 @@ mkdir -p "$ROOT/skills/demo/scripts"
 printf 'sleep 2\nexit 0\n' > "$ROOT/skills/demo/scripts/a_test.sh"
 printf 'exit 1\n' > "$ROOT/skills/demo/scripts/b_test.sh"
 printf 'echo "SUITE-SKIPPED: no tool"\nexit 87\n' > "$ROOT/skills/demo/scripts/c_test.sh"
-run_check
+CHECK_SKILL_JOBS=3 run_check
 ended=$(printf '%s\n' "$OUT" | sed -n 's/^check-skill: ended bash skills\/demo\/scripts\///p')
 if [ "$(printf '%s\n' "$ended" | grep -cE '^(b_test\.sh: failed|c_test\.sh: skipped itself) in [01] s$')" = 2 ] \
     && [ "$(printf '%s\n' "$ended" | tail -n 1 | grep -cE '^a_test\.sh: passed in [234] s$')" = 1 ]; then
@@ -880,6 +910,25 @@ else
     fail "the check prints how long each suite took, as it ends: got [$ended]"
 fi
 expect "  ... and the suites' whole time closes the step" 1 "check-skill: suites took "
+
+# The line is there while another suite still runs, also in a run with no
+# summary to keep: b_test.sh passes only once it has read a_test.sh's line.
+new_tree
+mkdir -p "$ROOT/skills/demo/scripts"
+printf 'exit 0\n' > "$ROOT/skills/demo/scripts/a_test.sh"
+cat > "$ROOT/skills/demo/scripts/b_test.sh" <<EOF
+n=0
+until grep -q '^check-skill: ended bash skills/demo/scripts/a_test\.sh: passed in ' "$WORK/at-once.out"; do
+    n=\$((n + 1))
+    [ "\$n" -lt 100 ] || exit 1
+    sleep 0.1
+done
+EOF
+(cd "$WORK" && CHECK_SKILL_ROOT="$ROOT" PATH="$STUBS:$PATH" CHECK_SKILL_JOBS=2 \
+    "$BASH_BIN" "$CHECK_SH" demo >"$WORK/at-once.out" 2>&1)
+RC=$?
+OUT=$(cat "$WORK/at-once.out")
+expect "a suite's line is in the log while another suite still runs" 0 "ok: bash skills/demo/scripts/b_test.sh"
 
 # A suite whose wrapper dies before writing its status (here the suite kills
 # its own parent) fails the check by name; the suites after it still report.
@@ -912,7 +961,7 @@ for s in a b; do
 done
 # The check itself runs in the background, so $CHECKER is its own pid.
 cd "$WORK" || exit 1
-CHECK_SKILL_ROOT="$ROOT" PATH="$STUBS:$PATH" "$BASH_BIN" "$CHECK_SH" demo >/dev/null 2>&1 &
+CHECK_SKILL_JOBS=2 CHECK_SKILL_ROOT="$ROOT" PATH="$STUBS:$PATH" "$BASH_BIN" "$CHECK_SH" demo >/dev/null 2>&1 &
 CHECKER=$!
 cd - >/dev/null || exit 1
 n=0
@@ -964,7 +1013,7 @@ stopped_tree() {
     fi
     cd "$WORK" || exit 1
     [ "$mode" = leader ] && set -m
-    CHECK_SKILL_ROOT="$ROOT" PATH="$STUBS:$PATH" "$BASH_BIN" "$CHECK_SH" demo >/dev/null 2>&1 &
+    CHECK_SKILL_JOBS=3 CHECK_SKILL_ROOT="$ROOT" PATH="$STUBS:$PATH" "$BASH_BIN" "$CHECK_SH" demo >/dev/null 2>&1 &
     CHECKER=$!
     set +m
     cd - >/dev/null || exit 1
@@ -1871,7 +1920,8 @@ for c in \
     "--for demo --jobs 100|--jobs" \
     "--for demo --times-fd x|--times-fd" \
     "demo --jobs 2|--for only" \
-    "--all --times-fd 3|--for only"; do
+    "--all --times-fd 3|--for only" \
+    "--all --stop-file x|--for only"; do
     args=${c%%|*}
     # shellcheck disable=SC2086 # the arguments are words
     OUT=$(python3 "$RUNNER" $args 2>&1); RC=$?
@@ -1917,9 +1967,20 @@ rm -f "$ROOT"/met.*
 FAKE_CPUS=4 CHECK_SKILL_MEMINFO="$WORK/meminfo" run_check "$HOSTBIN:$STUBS:$PATH"
 expect "a host with 4 processors runs two script cases at once" 0 "ok: script cases (2 of 2 passed)"
 
-# However the cases finish, their results print in the listed order.
+# However the cases finish, their results print in the listed order: the first
+# one ends well after the second.
 rm -f "$ROOT"/met.*
-printf '#!/bin/sh\nsleep 1\n' > "$ROOT/scripts/cases/meet.sh"
+cat > "$ROOT/scripts/cases/meet.sh" <<'EOF'
+#!/bin/sh
+[ "$1" = a ] || { : > met.last; exit 0; }
+n=0
+while [ ! -f met.last ]; do
+    n=$((n + 1))
+    [ "$n" -lt 100 ] || { echo "the second case never ended"; exit 1; }
+    sleep 0.1
+done
+sleep 0.5
+EOF
 OUT=$(python3 "$ROOT/scripts/lib/script-cases.py" --for demo --jobs 2 2>&1); RC=$?
 if [ "$RC" = 0 ] && [ "$OUT" = "== demo
 PASS 2 own-check
@@ -2560,6 +2621,10 @@ cp -R "$SCRIPT_DIR/lib" "$SCRIPT_DIR/check-pipe-readers.sh" "$SCRIPT_DIR/check-m
 # which is whatever group the script is in: a group has that id only when the
 # script leads it, so a copy that shares this test's group reaches nothing. It
 # then leaves stop.refused and TERMs itself alone, and the case fails by saying so.
+# cases_here sends it once both of the script cases stop_cases sets are running,
+# and, with KILL_AFTER, a KILL to the copy's own group so many seconds later.
+# printing_here waits, in the middle of a failed suite's output, for the next
+# suite to end, and half a second more.
 # list_read notes whether the first list of what to stop held anything. ps_after
 # fails PS_FAILS times before it is ps.
 cat > "$STOPS/placed-functions.sh" <<'EOF'
@@ -2580,6 +2645,21 @@ stop_again() {
     [ ! -f "$MARKS/stop.again" ] || return 0
     : > "$MARKS/stop.again"
     send_stop
+}
+cases_here() {
+    local n=0
+    while { [ ! -s pid.one ] || [ ! -s pid.two ]; } && [ "$n" -lt 300 ]; do sleep 0.1; n=$((n + 1)); done
+    if [ -n "${KILL_AFTER:-}" ]; then
+        (trap '' TERM INT; : > "$MARKS/killer.ready"; sleep "$KILL_AFTER"; kill -KILL -- "-$$") &
+        while [ ! -f "$MARKS/killer.ready" ]; do sleep 0.1; done
+    fi
+    send_stop
+}
+printing_here() {
+    local n=0
+    : > "$MARKS/printing"
+    while [ ! -f "$RUNS/1.rc" ] && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
+    sleep 0.5
 }
 list_read() {
     [ ! -f "$MARKS/list.first" ] || return 0
@@ -2676,6 +2756,45 @@ if grep -q '^ .*FAIL: case b: expected 3, got 4' "$WORK/summary.out"; then
 else
     fail "  ... with that suite's failure line"
     sed 's/^/    /' "$WORK/summary.out"
+fi
+
+# A suite that ^C ended was only cut off, so no line says that it ended.
+STOP_GROUP=INT stop_placed ""
+stopped_once "a ^C while a suite runs is handled once" 0 130
+if grep -q '^check-skill: ended bash skills/demo/scripts/fail_test\.sh: failed in ' "$WORK/summary.out" \
+    && ! grep -q '^check-skill: ended bash skills/demo/scripts/slow_test\.sh' "$WORK/summary.out"; then
+    pass "  ... and the suite it cut off isn't said to have ended"
+else
+    fail "  ... and the suite it cut off isn't said to have ended"
+    sed 's/^/    /' "$WORK/summary.out"
+fi
+# A suite that passed just before the stop, so its line wasn't out yet, still
+# gets it. This copy prints none until then.
+placed_copy ended-late -e "$AT_COUNT" -e 's/^    report_ended$/    :/'
+stop_placed ""
+if [ "$(grep '^check-skill: ended ' "$WORK/summary.out" | sed 's/ in [0-9]* s$//')" = "check-skill: ended bash skills/demo/scripts/pass_test.sh: passed" ]; then
+    pass "a stop prints the line of a suite that had passed, and of no other"
+else
+    fail "a stop prints the line of a suite that had passed, and of no other"
+    sed 's/^/    /' "$WORK/summary.out"
+fi
+# No suite's line lands inside another's failure output: b_test.sh ends while
+# a_test.sh's failure is being printed.
+placed_copy printing -e 's/echo "    every FAIL line:"/&; printing_here/'
+new_tree
+mkdir -p "$ROOT/skills/demo/scripts"
+rm -rf "$MARKS"; mkdir -p "$MARKS"
+printf 'echo "FAIL: case a"\nexit 1\n' > "$ROOT/skills/demo/scripts/a_test.sh"
+printf 'n=0\nwhile [ ! -f "$MARKS/printing" ] && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done\n' \
+    > "$ROOT/skills/demo/scripts/b_test.sh"
+CHECK_SH="$PLACED" CHECK_SKILL_JOBS=2 SHIRABE_SUITE_SUMMARY="$SUMF" run_check
+inside=$(printf '%s\n' "$OUT" | sed -n '/^    every FAIL line:$/,/^FAIL: bash /p' | grep -c '^check-skill: ')
+if [ "$RC" = 1 ] && [ -f "$MARKS/printing" ] && [ "$inside" = 0 ] \
+    && below "FAIL: bash skills/demo/scripts/a_test.sh" "check-skill: ended bash skills/demo/scripts/b_test.sh: passed in "; then
+    pass "a suite that ends while another's failure prints gets its line after it"
+else
+    fail "a suite that ends while another's failure prints gets its line after it: exit $RC, $inside lines inside"
+    printf '%s\n' "$OUT" | sed 's/^/    /'
 fi
 
 # Any other substitution in the main shell while a suite runs. Only a bash that
@@ -2809,7 +2928,8 @@ bad_count "$PLACED" "is empty"
 # the two cases run at once, one of them hang.sh. The stop is sent once hang.sh
 # is running and <file>, the check's own output by default, has a line that
 # matches <pattern>. When that hasn't happened after 30 seconds, it fails the
-# case by saying so, ends the check and returns 1, so no stop is judged.
+# case by saying so, ends the check and returns 1, so no stop is judged. RC is the
+# check's exit status and LEFT hang.sh's processes that are still there.
 stopping_cases() {
     local n=0 seen=0 file="${4:-$WORK/summary.out}"
     case_repo
@@ -2827,6 +2947,10 @@ stopping_cases() {
     done
     kill -TERM "$CHECKER" 2>/dev/null
     wait "$CHECKER" 2>/dev/null
+    RC=$?
+    sleep 0.5
+    LEFT=$(case_alive)
+    for n in $LEFT; do kill -KILL "$n" 2>/dev/null; done
     if [ "$seen" = 0 ]; then
         fail "script cases $1 and $2: hang.sh running and a line matching [$3] not both seen in 30 seconds, so the stop wasn't tested"
         sed 's/^/    /' "$WORK/summary.out"
@@ -2840,35 +2964,158 @@ STOP_LOG="$WORK/stop.log"
 placed_copy log-in-reach -e "s|^LOG=\"\\\$(mktemp)\"|LOG=\"$STOP_LOG\"|"
 if ! CHECK_SH="$PLACED" stopping_cases broken.sh hang.sh '^FAIL 2 own-check: exited 1$' "$STOP_LOG"; then
     : # stopping_cases has said why
-elif [ "$SUM_LISTS" = "passed=eval shape,plain_test.sh failed=script cases self_skipped= running= not_started=mktemp guards,pipe readers" ] \
+elif [ "$RC" = 143 ] && [ -z "$LEFT" ] && [ "$SUM_LISTS" = "passed=eval shape,plain_test.sh failed=script cases self_skipped= running= not_started=mktemp guards,pipe readers" ] \
     && grep -q '^FAIL: script cases (still running; had failed before the stop)$' "$WORK/summary.out" \
     && grep -q '^ .*FAIL: script case: demo 2 own-check: exited 1$' "$WORK/summary.out"; then
     pass "a script case that had failed when the check is stopped is in the summary and the log, with its reason"
 else
-    fail "a script case's failure or its reason is lost at a stop: lists [$SUM_LISTS]"
+    fail "a script case's failure or its reason is lost at a stop: exit $RC, left running:${LEFT:- none}, lists [$SUM_LISTS]"
     sed 's/^/    /' "$WORK/summary.out"
 fi
 # The failed case's own FAIL line waits here for the case before it, which is
 # still running, so the line that says it ended stands in for it.
 if ! stopping_cases hang.sh broken.sh '^script case ended: caller 7 handoff-demo: fail, '; then
     : # stopping_cases has said why
-elif [ "$SUM_LISTS" = "passed=eval shape,plain_test.sh failed=script cases self_skipped= running= not_started=mktemp guards,pipe readers" ] \
+elif [ "$RC" = 143 ] && [ -z "$LEFT" ] && [ "$SUM_LISTS" = "passed=eval shape,plain_test.sh failed=script cases self_skipped= running= not_started=mktemp guards,pipe readers" ] \
     && [ "$(grep -c '^ .*FAIL: script case: ' "$WORK/summary.out")" = 1 ] \
     && grep -q '^ .*FAIL: script case: caller 7 handoff-demo: fail, ' "$WORK/summary.out"; then
     pass "a script case that had failed behind one still running is in the summary and the log at a stop"
 else
-    fail "a script case's failure behind a running one is lost at a stop: lists [$SUM_LISTS]"
+    fail "a script case's failure behind a running one is lost at a stop: exit $RC, left running:${LEFT:- none}, lists [$SUM_LISTS]"
     sed 's/^/    /' "$WORK/summary.out"
 fi
 if ! stopping_cases ok.sh hang.sh '^script case ended: demo 2 own-check: pass, '; then
     : # stopping_cases has said why
-elif [ "$SUM_LISTS" = "passed=eval shape,plain_test.sh failed= self_skipped= running=script cases not_started=mktemp guards,pipe readers" ] \
+elif [ "$RC" = 143 ] && [ -z "$LEFT" ] && [ "$SUM_LISTS" = "passed=eval shape,plain_test.sh failed= self_skipped= running=script cases not_started=mktemp guards,pipe readers" ] \
     && ! grep -q '^ *FAIL' "$WORK/summary.out"; then
     pass "a stop while the script cases run, none failed, says what was cut off and what never started"
 else
-    fail "a stop while the script cases run, none failed: lists [$SUM_LISTS]"
+    fail "a stop while the script cases run, none failed: exit $RC, left running:${LEFT:- none}, lists [$SUM_LISTS]"
     sed 's/^/    /' "$WORK/summary.out"
 fi
+
+# Stopped by a signal to the whole process group while both script cases run.
+# Each case has a session of its own, so the signal reaches the check and the
+# case runner but no case: the runner ends them, and must not call them failed.
+# stop_cases <sed program for the case runner, or "">: run $PLACED on two cases
+# that wait, until the stop it sends itself ends it. When STOP_GROUP names a
+# signal, $PLACED leads a process group of its own and the whole group gets that
+# signal. Sets RC, the summary's lists, LEFT (the cases' processes still there)
+# and LEFT_FILES (what stays in its TMPDIR). A check still running after 45
+# seconds is `lost`.
+stop_cases() {
+    local n=0 p
+    case_repo
+    printf '#!/bin/sh\nsleep 300 &\necho $! > "pid.$1.child"\necho $$ > "pid.$1"\nwait\n' > "$ROOT/scripts/cases/many.sh"
+    chmod +x "$ROOT/scripts/cases/many.sh"
+    (cd "$ROOT" && git add -A) >/dev/null 2>&1
+    set_case demo 2 run "scripts/cases/many.sh one"
+    set_case caller 7 run "scripts/cases/many.sh two"
+    if [ -n "$1" ]; then
+        sed -i.bak "$1" "$ROOT/scripts/lib/script-cases.py"
+        if cmp -s "$ROOT/scripts/lib/script-cases.py" "$ROOT/scripts/lib/script-cases.py.bak"; then
+            fail "a stop with script cases running: script-cases.py has no line for: $1"
+        fi
+    fi
+    rm -rf "$MARKS" "$WORK/stop-tmp"; mkdir -p "$MARKS" "$WORK/stop-tmp"
+    rm -f "$SUMF"
+    [ -z "${STOP_GROUP:-}" ] || set -m
+    TMPDIR="$WORK/stop-tmp" CHECK_SH="$PLACED" SUM_START="$STOPS/with-int" SUM_JOBS=2 \
+        SUM_CHANGED=skills/demo/scripts/plain_test.sh start_summarized
+    set +m
+    while kill -0 "$CHECKER" 2>/dev/null && [ "$n" -lt 450 ]; do sleep 0.1; n=$((n + 1)); done
+    if kill -0 "$CHECKER" 2>/dev/null; then
+        kill -KILL "$CHECKER"
+        wait "$CHECKER" 2>/dev/null
+        RC=lost
+    else
+        wait "$CHECKER" 2>/dev/null
+        RC=$?
+    fi
+    sleep 0.5
+    LEFT=""
+    for p in "$ROOT"/pid.*; do
+        [ -s "$p" ] && process_running "$(cat "$p")" && LEFT="$LEFT ${p##*/}" && kill -KILL "$(cat "$p")"
+    done
+    LEFT_FILES=$(ls "$WORK/stop-tmp")
+    read_summary "$SUMF"
+}
+# cases_stopped <name> <exit>: both cases ran and are gone, the check said once
+# what it was running, and called neither case failed.
+cases_stopped() {
+    if [ -f "$MARKS/stop.refused" ]; then
+        fail "$1: the copy doesn't lead a process group of its own, so its group was sent nothing"
+    elif [ "$RC" = "$2" ] && [ "$(ls "$ROOT" | grep -c '^pid\.')" = 4 ] && [ -z "$LEFT" ] \
+        && [ "$SUM_LISTS" = "passed=eval shape,plain_test.sh failed= self_skipped= running=script cases not_started=mktemp guards,pipe readers" ] \
+        && [ "$(grep -c '^check-skill: stopped while running the check: script cases; never started: pipe readers, mktemp guards$' "$WORK/summary.out")" = 1 ] \
+        && ! grep -qE '^ *FAIL|: fail, |Traceback' "$WORK/summary.out"; then
+        pass "$1"
+    else
+        fail "$1: exit $RC, left running:${LEFT:- none}, lists [$SUM_LISTS], $(ls "$ROOT" | grep '^pid\.' | tr '\n' ' ')"
+        sed 's/^/    /' "$WORK/summary.out"
+    fi
+}
+no_files_left() {
+    if [ -z "$LEFT_FILES" ]; then pass "  ... and no temporary file"; else fail "  ... and no temporary file: [$LEFT_FILES]"; fi
+}
+AT_CASES='s/^    wait "\$!"$/    cases_here; &/'
+placed_copy at-cases -e "$AT_CASES"
+export STOP_GROUP=TERM
+stop_cases ""
+cases_stopped "a TERM to the whole group while two script cases run ends both and calls neither failed" 143
+no_files_left
+STOP_GROUP=INT
+stop_cases ""
+cases_stopped "an INT to the whole group while two script cases run does the same" 130
+no_files_left
+# The second stop comes as the first is taken up. The runner is slow to remove
+# its cases' folders here, so the stop finds it doing that, and mustn't cut it
+# short.
+SLOW_CLEANUP='s/^        shutil\.rmtree(scratch, .*/        time.sleep(0.7)\
+&/'
+placed_copy at-cases-twice -e "$AT_CASES" -e "s/^    trap '' TERM INT\$/&; stop_again/"
+for sig in TERM:143 INT:130; do
+    STOP_GROUP=${sig%:*}
+    stop_cases "$SLOW_CLEANUP"
+    cases_stopped "a second ${sig%:*} to the whole group while two script cases run changes nothing" "${sig#*:}"
+    sent_again
+    no_files_left
+done
+unset STOP_GROUP
+# A stop to the check alone reaches the runner through the check, along with the
+# cases. This runner is slow to take it up, so the cases end first, and it
+# mustn't call them failed.
+placed_copy at-cases -e "$AT_CASES"
+stop_cases 's/^def stop_on_signal(.*/&\
+    time.sleep(1)/'
+cases_stopped "a TERM to the check alone calls no case failed, though each ends before the runner takes it up" 143
+no_files_left
+# A runner that dies of the stop without ending its cases leaves none behind.
+stop_cases 's/^def stop_on_signal(.*/&\
+    os._exit(9)/'
+cases_stopped "a case runner that dies of the stop without ending its cases leaves none running" 143
+# The check can't make its stop file here: the runner has put a folder in its
+# place. The stop must go on, in bash's POSIX mode too, where a redirection that
+# fails on a special builtin ends the shell.
+placed_copy at-cases-posix -e "$AT_CASES" -e "s/^    trap '' TERM INT\$/&; set -o posix/"
+stop_cases 's/^def run_for(.*/&\
+    os.mkdir(stop_file)/'
+cases_stopped "a stop file that can't be made doesn't end the stop" 143
+if grep -q 'stopping: Is a directory$' "$WORK/summary.out"; then
+    pass "  ... and it really couldn't be made"
+else
+    fail "  ... and it really couldn't be made"
+    sed 's/^/    /' "$WORK/summary.out"
+fi
+placed_copy at-cases -e "$AT_CASES"
+# The verification gate sends its KILL to the check's group a second after the
+# TERM. That ends the check and the runner but no case, so the cases must have
+# had their own TERM by then, also when the runner does nothing on its.
+STOP_GROUP=TERM KILL_AFTER=1
+export STOP_GROUP KILL_AFTER
+stop_cases 's/^    signal\.signal(signal\.SIGTERM, stop_on_signal)$/    signal.signal(signal.SIGTERM, lambda *_: None)/'
+unset STOP_GROUP KILL_AFTER
+cases_stopped "a KILL to the group a second after the TERM leaves no script case running" 137
 
 # A run that finishes: nothing running or not started, the same total.
 summary_tree 1
