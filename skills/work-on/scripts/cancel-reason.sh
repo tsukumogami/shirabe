@@ -10,7 +10,8 @@
 # The rule is skills/release/scripts/head-ci.sh's (why_cancelled there), whose
 # header quotes the texts GitHub writes. It is a copy, since a release script
 # doesn't load work-on's files: change one and change the other.
-# cancel-reason_test.sh fails when they differ.
+# cancel-reason_test.sh fails when the lines that match the texts differ; it
+# doesn't compare the lookup of the job that ran, or the retries.
 #
 # Function:
 #
@@ -23,7 +24,8 @@
 #     Always returns 0, prints nothing, and sets CANCEL_REASON to one of:
 #       limit       the job was stopped at its time limit
 #       called-off  a newer run, a person or a failed job of its matrix
-#       no-reason   no failure annotation: a job it needs was cancelled
+#       no-reason   no failure annotation: a job it needs was cancelled. A job
+#                   that ended moments ago may still be waiting for its own
 #       unknown     none of those, or the read failed; CANCEL_WHY says which,
 #                   on one line. It never means called off.
 #     CANCEL_WHY is empty unless the reason is unknown.

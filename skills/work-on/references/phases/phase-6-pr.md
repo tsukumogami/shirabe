@@ -351,7 +351,7 @@ only non-green checks are cancelled runs of the repo's macOS floor workflows:
 the gate passes it, and `ci_cancelled_after_merge.txt` in context names the
 cancelled checks for the final report. A failed or pending check, a cancel on
 an open pull request, and a job stopped at its time limit (which GitHub also
-reports as cancelled) still fail it.
+reports as cancelled) or cancelled for an unknown reason still fail it.
 
 When the merge-base's verification map carries `always_required`, "every check"
 is the relevant set: the selected commands' hosted twins and that list, from the
