@@ -1920,7 +1920,8 @@ for c in \
     "--for demo --jobs 100|--jobs" \
     "--for demo --times-fd x|--times-fd" \
     "demo --jobs 2|--for only" \
-    "--all --times-fd 3|--for only"; do
+    "--all --times-fd 3|--for only" \
+    "--all --stop-file x|--for only"; do
     args=${c%%|*}
     # shellcheck disable=SC2086 # the arguments are words
     OUT=$(python3 "$RUNNER" $args 2>&1); RC=$?
@@ -2618,7 +2619,8 @@ cp -R "$SCRIPT_DIR/lib" "$SCRIPT_DIR/check-pipe-readers.sh" "$SCRIPT_DIR/check-m
 # which is whatever group the script is in: a group has that id only when the
 # script leads it, so a copy that shares this test's group reaches nothing. It
 # then leaves stop.refused and TERMs itself alone, and the case fails by saying so.
-# cases_here sends it once both of the script cases stop_cases sets are running.
+# cases_here sends it once both of the script cases stop_cases sets are running,
+# and, with KILL_AFTER, a KILL to the copy's own group so many seconds later.
 # printing_here waits, in the middle of a failed suite's output, for the next
 # suite to end, and half a second more.
 # list_read notes whether the first list of what to stop held anything. ps_after
@@ -2645,6 +2647,10 @@ stop_again() {
 cases_here() {
     local n=0
     while { [ ! -s pid.one ] || [ ! -s pid.two ]; } && [ "$n" -lt 300 ]; do sleep 0.1; n=$((n + 1)); done
+    if [ -n "${KILL_AFTER:-}" ]; then
+        (trap '' TERM INT; : > "$MARKS/killer.ready"; sleep "$KILL_AFTER"; kill -KILL -- "-$$") &
+        while [ ! -f "$MARKS/killer.ready" ]; do sleep 0.1; done
+    fi
     send_stop
 }
 printing_here() {
@@ -3049,7 +3055,7 @@ cases_stopped() {
 no_files_left() {
     if [ -z "$LEFT_FILES" ]; then pass "  ... and no temporary file"; else fail "  ... and no temporary file: [$LEFT_FILES]"; fi
 }
-AT_CASES='s/^    wait "\$CASES_PID"$/    cases_here; &/'
+AT_CASES='s/^    wait "\$!"$/    cases_here; &/'
 placed_copy at-cases -e "$AT_CASES"
 export STOP_GROUP=TERM
 stop_cases ""
@@ -3073,18 +3079,26 @@ for sig in TERM:143 INT:130; do
     no_files_left
 done
 unset STOP_GROUP
-# A stop to the check alone reaches the runner through the check, and the cases
-# only after the runner: this runner is slow to take it up, and a case TERMed
-# meanwhile would end while it is still judged, and print as failed.
+# A stop to the check alone reaches the runner through the check, along with the
+# cases. This runner is slow to take it up, so the cases end first, and it
+# mustn't call them failed.
 placed_copy at-cases -e "$AT_CASES"
 stop_cases 's/^def stop_on_signal(.*/&\
     time.sleep(1)/'
-cases_stopped "a TERM to the check alone reaches no case before the case runner has taken it up" 143
+cases_stopped "a TERM to the check alone calls no case failed, though each ends before the runner takes it up" 143
 no_files_left
 # A runner that dies of the stop without ending its cases leaves none behind.
 stop_cases 's/^def stop_on_signal(.*/&\
     os._exit(9)/'
 cases_stopped "a case runner that dies of the stop without ending its cases leaves none running" 143
+# The verification gate sends its KILL to the check's group a second after the
+# TERM. That ends the check and the runner but no case, so the cases must have
+# had their own TERM by then, also when the runner does nothing on its.
+STOP_GROUP=TERM KILL_AFTER=1
+export STOP_GROUP KILL_AFTER
+stop_cases 's/^    signal\.signal(signal\.SIGTERM, stop_on_signal)$/    signal.signal(signal.SIGTERM, lambda *_: None)/'
+unset STOP_GROUP KILL_AFTER
+cases_stopped "a KILL to the group a second after the TERM leaves no script case running" 137
 
 # A run that finishes: nothing running or not started, the same total.
 summary_tree 1
