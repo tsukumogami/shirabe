@@ -347,7 +347,7 @@ assert_gone "the args file is removed on a koto refusal" "$A"
 # koto-open.sh sends its koto TERM and exits without waiting for it, so a
 # signal case can find the stand-in dead and not yet reaped, or still ending.
 # process_running (scripts/lib/process-running-testlib.sh) counts the first as
-# stopped; the cases below hold it for every suite that uses it.
+# stopped; the cases below test it for every suite that uses it.
 
 # stub_stopped <pid> [<looks>] -- true once the process isn't running, looked at
 # every 0.1 s, 50 times (about 5 s) unless told otherwise. The stand-in sleeps
@@ -392,6 +392,14 @@ assert_eq "a live process whose state can't be read counts as running" running \
     "$(ps() { return 1; }; stopped_or_running "$KEEPER" 3)"
 assert_eq "a dead process whose state can't be read counts as running" running \
     "$(ps() { return 1; }; stopped_or_running "$DEAD" 3)"
+# SIGSTOP suspends a process: it is still there, and can go on.
+suspended() { case "$(ps -o stat= -p "$1" 2>/dev/null | tr -d ' ')" in T*) echo suspended ;; esac; }
+kill -STOP "$KEEPER"
+i=0
+until [ -n "$(suspended "$KEEPER")" ] || [ "$i" -ge 100 ]; do sleep 0.1; i=$((i + 1)); done
+assert_eq "a suspended process counts as running" "suspended running" \
+    "$(suspended "$KEEPER") $(stopped_or_running "$KEEPER" 3)"
+kill -CONT "$KEEPER"
 kill "$KEEPER"
 wait "$KEEPER" 2>/dev/null
 

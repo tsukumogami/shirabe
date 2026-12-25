@@ -7,11 +7,12 @@
 # processes it isn't the parent of leaves them to whatever adopts them, which
 # may take a while to reap them, so a case can meet one.
 #
-# scripts/koto-open_test.sh holds the cases for process_running.
+# The cases for process_running are in scripts/koto-open_test.sh.
 
 # process_running <pid> -- true unless the process is gone, or is a zombie. A
 # state ps doesn't give counts as running for as long as `kill -0` answers. ps
-# rather than /proc, which macOS lacks.
+# rather than /proc, which macOS lacks. An empty <pid> reads as not running, so
+# a caller checks first that it has one.
 process_running() {
     local state
     kill -0 "$1" 2>/dev/null || return 1
