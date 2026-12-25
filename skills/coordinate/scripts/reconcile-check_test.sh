@@ -62,6 +62,9 @@ if [ "$name" = git ]; then
         if [ "$skip" = 1 ]; then skip=0; continue; fi
         case "$a" in -c|-C) skip=1 ;; --*) ;; *) sub=$a; break ;; esac
     done
+    # A git-<subcommand>.sleep file delays each such read by the real git, the
+    # way a loaded runner does, without loading the host.
+    if [ -f "$STUB_DIR/git-$sub.sleep" ]; then sleep "$(cat "$STUB_DIR/git-$sub.sleep")"; fi
     [ "$sub" = ls-remote ] || exec "$REAL_GIT" "$@"
     # A private repository (the case holds a "private" file) answers ls-remote
     # only when the call's own credential config yields the gh login's token,
@@ -183,6 +186,21 @@ run() {
 }
 expect() {  # expect <label> <jq predicate> <output>
     if printf '%s' "$3" | jq -e "$2" >/dev/null 2>&1; then ok "$1"; else bad "$1" "$3 | log: $(cat "$CASE/log")"; fi
+}
+# A case with a slow or hung read runs beside the cases after it, so its wait
+# adds little to the file's time: later <run's arguments> starts it for the
+# current case, and collect <case directory> waits for it, makes that case the
+# current one again and leaves its output in $out. A case started with later
+# reads a fixture nothing changes afterwards. later's caller sets DL or a PATH
+# for the one call; the output, the exit time and the process id are the case's.
+later() {
+    { run "$@" 2>/dev/null; date +%s > "$CASE/ended"; } > "$CASE/later.out" &
+    echo $! > "$CASE/later.pid"
+}
+collect() {
+    CASE=$1
+    wait "$(cat "$CASE/later.pid")"
+    out=$(cat "$CASE/later.out")
 }
 
 VH=1111111111111111111111111111111111111111
@@ -730,6 +748,13 @@ lazy_case inventory-lazy-clean
 out=$(run inventory --path "$I6")
 expect "a clean clone lists nothing" '.status == "ok" and (.items | length) == 0' "$out"
 [ "$(tree_reads)" = 0 ] && ok "a clean clone: the default branch's tree is not read" || bad "a clean clone: the default branch's tree is not read" "$(tree_reads) reads"
+# The same clone as it stands now, its refs read taking 6s as on a loaded
+# runner (shirabe#2091). A copy, since the cases below change the clone.
+cp -R "$I6" "$T/inst6-slow"
+lazy_case inventory-lazy-clean-slow
+LAZY_SLOW=$CASE
+echo 6 > "$CASE/ls-remote.sleep.1"
+later inventory --path "$T/inst6-slow"
 echo edited >> "$R6/a.txt"
 lazy_case inventory-lazy-dirty
 out=$(run inventory --path "$I6")
@@ -813,6 +838,12 @@ mkdir -p "$I7/r"; ln -s "$T/elsewhere/real/.git" "$I7/r/.git"
 new_case inventory-gitlink
 out=$(run inventory --path "$I7")
 expect "a clone whose .git is a symlink out of the instance is unchecked" '.items | any(.kind == "unchecked" and (.path | test("symlink")))' "$out"
+# The only read this case makes is the clone search, here taking 6s.
+new_case inventory-gitlink-slow
+GITLINK_SLOW=$CASE
+mkdir -p "$CASE/bin"
+printf '#!/bin/sh\nsleep 6\nexec "%s" "$@"\n' "$(command -v find)" > "$CASE/bin/find"; chmod +x "$CASE/bin/find"
+PATH="$CASE/bin:$PATH" later inventory --path "$I7"
 I8="$T/inst8"; mkdir -p "$I8/r" "$T/wt-elsewhere"
 git -C "$I8/r" init -q -b main; git -C "$I8/r" remote add origin https://github.com/acme/widgets.git
 git -C "$I8/r" config core.worktree "$T/wt-elsewhere"
@@ -821,6 +852,13 @@ printf 'ref: refs/heads/main\tHEAD\n%s\trefs/heads/main\n' "$M6" > "$CASE/ls-rem
 mktree "$R6" "$M6"
 out=$(run inventory --path "$I8")
 expect "a clone whose working tree is set outside is unchecked" '.items | any(.kind == "unchecked" and (.path | test("core.worktree")))' "$out"
+# Its rev-parse reads take 6s each (shirabe#1837).
+new_case inventory-coreworktree-slow
+COREWT_SLOW=$CASE
+printf 'ref: refs/heads/main\tHEAD\n%s\trefs/heads/main\n' "$M6" > "$CASE/ls-remote.out.all"
+mktree "$R6" "$M6"
+echo 6 > "$CASE/git-rev-parse.sleep"
+later inventory --path "$I8"
 
 echo "== inventory: round-3 cases =="
 I9="$T/inst9"; R9="$I9/repo"; mkdir -p "$R9"
@@ -1067,6 +1105,16 @@ printf 'ref: refs/heads/main\tHEAD\n%s\tHEAD\n%s\trefs/heads/main\n' "$M14" "$M1
 mktree "$R14" "$M14"
 out=$(TMPDIR="$CASE/tmp" run inventory --path "$I14" 2>/dev/null)
 expect "working files removed while the clones are read: the inventory is not taken" '.status == "not_verified" and (.reason | test("working files")) and (.taken != true)' "$out"
+
+echo "== inventory: slow reads =="
+# What each case above expects still holds when a read takes 6s: the cases
+# decide on what the script concludes, not on how fast the host is.
+collect "$LAZY_SLOW"
+expect "a clean clone lists nothing, its refs read taking 6s" '.status == "ok" and (.items | length) == 0' "$out"
+collect "$GITLINK_SLOW"
+expect "a clone whose .git is a symlink out of the instance is unchecked, the clone search taking 6s" '.items | any(.kind == "unchecked" and (.path | test("symlink")))' "$out"
+collect "$COREWT_SLOW"
+expect "a clone whose working tree is set outside is unchecked, its git reads taking 6s" '.items | any(.kind == "unchecked" and (.path | test("core.worktree")))' "$out"
 
 echo "== close =="
 new_case close-closed
