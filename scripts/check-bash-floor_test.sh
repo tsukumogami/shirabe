@@ -792,16 +792,17 @@ test_list_filter_rule_on_fixtures() {
 }
 
 # The smoke suite (run in macos-floor.yml's floor matrix) runs the scripts of
-# the skill-session and koto-open suites with koto installed, and the two
+# the skill-session and koto-open suites with koto installed, and the three
 # scope-shared suites whose koto cases run on macOS nowhere else. Its list names
 # exactly those, so a script added to either list, or dropped from this one,
 # fails here.
 test_smoke_list_names_exactly_its_scripts() {
-    local name="the smoke list names exactly the skill-session and koto-open lists' scripts and two scope-shared suites"
+    local name="the smoke list names exactly the skill-session and koto-open lists' scripts and three scope-shared suites"
     local want got
 
     want=$({ $RUNNER --scripts skill-session; $RUNNER --scripts koto-open
-        printf '%s\n' scripts/review-events_test.sh scripts/doc-criteria-wiring_test.sh
+        printf '%s\n' scripts/review-events_test.sh scripts/doc-criteria-wiring_test.sh \
+            scripts/doc-criteria_test.sh
     } | LC_ALL=C sort -u | tr '\n' ' ')
     got=$($RUNNER --scripts smoke | LC_ALL=C sort | tr '\n' ' ')
     if [ -n "$want" ] && [ "$got" = "$want" ]; then
