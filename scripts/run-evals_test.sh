@@ -73,13 +73,14 @@ git_in() { # git_in <dir> <git args...>
   git -C "$dir" -c user.email=test@example.invalid -c user.name=test "$@" >/dev/null
 }
 mkdir -p "$TREE/scripts/cases" "$TREE/skills/fx/evals" "$TREE/skills/two/evals" "$TREE/skills/deliver" \
-  "$TREE/skills/desc/evals"
+  "$TREE/skills/desc/evals" "$TREE/skills/lone/evals"
 cp "$RUNNER" "$REPO_ROOT/scripts/check-handoff.sh" "$TREE/scripts/"
 cp -R "$SCRIPT_DIR/lib" "$TREE/scripts/lib"
 echo "# deliver" > "$TREE/skills/deliver/SKILL.md"
 echo "# fx" > "$TREE/skills/fx/SKILL.md"
 echo "# two" > "$TREE/skills/two/SKILL.md"
 echo "# desc" > "$TREE/skills/desc/SKILL.md"
+echo "# lone" > "$TREE/skills/lone/SKILL.md"
 
 case_script() { # case_script <path under the tree> <body>
   printf '#!/bin/sh\n%s\n' "$2" > "$TREE/$1"
@@ -138,6 +139,12 @@ cat > "$TREE/skills/desc/evals/evals.json" <<'EOF'
   {"grader": "description", "id": 1, "name": "described-one", "prompt": "do it", "expectations": ["it is done"]},
   {"grader": "description", "id": 2, "name": "described-two", "prompt": "do it", "expectations": ["it is done"],
    "run": "scripts/cases/marker.sh described"}
+]}
+EOF
+# lone: only a description, and an exemption saying why it needs no more.
+cat > "$TREE/skills/lone/evals/evals.json" <<'EOF'
+{"skill_name": "lone", "script_case_exemption": "It hands work to no other skill.", "evals": [
+  {"grader": "description", "id": 1, "name": "described-lone", "prompt": "do it", "expectations": ["it is done"]}
 ]}
 EOF
 git_in "$TREE" init -q
@@ -291,20 +298,22 @@ fi
 
 SUM3="$T/summary-desc.json"
 run_tree desc --summary-out "$SUM3"
-if [ "$RC" -eq 0 ] && has "DESCRIBED 1 described-one" && has "DESCRIBED 2 described-two" \
+if [ "$RC" -eq 1 ] && has "DESCRIBED 1 described-one" && has "DESCRIBED 2 described-two" \
   && has "no case ran: desc: only description cases" \
+  && has "UNCOVERED desc: no script case and no exemption" \
   && ! has "script cases:" && ! has "REFUSED" && [ ! -e "$TREE/ran-described" ] \
   && [ "$(sfield "$SUM3" desc "e['cases_run'], e['cases'], e['refused'], e['uncovered']")" = "(0, [], [], True)" ]; then
-  pass "runner: a skill with only description cases says no case ran, naming it and why, runs nothing and exits 0"
+  pass "runner: a skill with only description cases and no exemption runs nothing, is named as uncovered and exits 1"
 else
   fail "description-only skill (rc=$RC): $OUT"
 fi
 
 run_tree --scenario described-two desc
-if [ "$RC" -eq 0 ] && has "DESCRIBED 2 described-two" && ! has "described-one" \
+if [ "$RC" -eq 1 ] && has "DESCRIBED 2 described-two" && ! has "described-one" \
   && has "no case ran: desc: the selection holds only description cases" \
+  && has "UNCOVERED desc: " \
   && ! has "script cases:" && [ ! -e "$TREE/ran-described" ]; then
-  pass "runner: a --scenario selection of description cases says no case ran, naming the skill and why, and exits 0"
+  pass "runner: a --scenario selection of an uncovered skill's description cases exits 1, naming the skill"
 else
   fail "--scenario of description cases (rc=$RC): $OUT"
 fi
@@ -313,7 +322,7 @@ run_tree --scenario graded-case,no-grader-case fx
 if [ "$RC" -eq 0 ] && has "REFUSED 3 graded-case" && has "REFUSED 4 no-grader-case" \
   && has "no case ran: fx: no script case in the selection (0 description, 2 refused)" \
   && [ ! -e "$TREE/ran-graded" ] && [ ! -e "$TREE/ran-nograder" ]; then
-  pass "runner: a selection of refused cases says no case ran, naming the skill and why, and exits 0"
+  pass "runner: a selection of a covered skill's refused cases says no case ran, naming the skill and why, and exits 0"
 else
   fail "--scenario of refused cases (rc=$RC): $OUT"
 fi
@@ -327,10 +336,268 @@ fi
 
 run_tree
 if [ "$RC" -eq 1 ] && has "== fx" && has "== two" && has "script cases: 3 of 16 passed" \
-  && has "warning: uncovered: desc" && ! has "warning: uncovered: fx" && ! has "no case ran:"; then
-  pass "default: no skill name runs every skill's script cases, as --all, and warns that desc is uncovered"
+  && has "UNCOVERED desc: no script case and no exemption" && ! has "UNCOVERED fx" && ! has "UNCOVERED lone" \
+  && has "exempt: lone: It hands work to no other skill." && ! has "no case ran:"; then
+  pass "default: no skill name runs every skill's script cases, as --all, names desc as uncovered and prints lone's exemption"
 else
   fail "default run (rc=$RC): $OUT"
+fi
+
+# -- exemptions -----------------------------------------------------------------
+# COVER is a tree of its own: `done`, covered by a passing script case, `lone`,
+# exempt, and `maker`, exempt too, whose files each case below changes.
+COVER="$T/cover"
+mkdir -p "$COVER/scripts/cases" "$COVER/skills/done/evals" "$COVER/skills/lone/evals" "$COVER/skills/maker/evals"
+cp "$RUNNER" "$REPO_ROOT/scripts/check-handoff.sh" "$COVER/scripts/"
+cp -R "$SCRIPT_DIR/lib" "$COVER/scripts/lib"
+cp "$TREE/scripts/cases/pass.sh" "$COVER/scripts/cases/"
+echo "# done" > "$COVER/skills/done/SKILL.md"
+echo "# lone" > "$COVER/skills/lone/SKILL.md"
+printf '%s\n' '{"evals": [{"id": 1, "name": "done-pass", "grader": "script", "handoff": "done", "run": "scripts/cases/pass.sh"}]}' \
+  > "$COVER/skills/done/evals/evals.json"
+cp "$TREE/skills/lone/evals/evals.json" "$COVER/skills/lone/evals/evals.json"
+git_in "$COVER" init -q
+git_in "$COVER" add -A
+DESCRIBED='{"grader": "description", "id": 1, "name": "d", "prompt": "p", "expectations": ["e"]}'
+REASON='"It hands work to nothing."'
+
+# maker <exemption, as JSON> [<case, as JSON>]: maker as it hands nothing over,
+# with that exemption and case.
+maker() {
+  rm -rf "$COVER/skills/maker/koto-templates" "$COVER/skills/maker/references"
+  rm -f "$COVER/scripts/check-handoff.routes.tsv"
+  printf '# maker\n\nUse `/done` instead when it is finished. A person starts `/maker`.\n' \
+    > "$COVER/skills/maker/SKILL.md"
+  printf '{"script_case_exemption": %s, "evals": [%s]}\n' "$1" "${2:-$DESCRIBED}" \
+    > "$COVER/skills/maker/evals/evals.json"
+}
+run_cover() {
+  RC=0
+  OUT=$(cd "$T" && PATH="$FIXTURES/bin:$PATH" bash "$COVER/scripts/run-evals.sh" "$@" 2>&1) || RC=$?
+}
+run_for() {
+  RC=0
+  OUT=$(cd "$T" && python3 "$COVER/scripts/lib/script-cases.py" --for "$@" 2>&1) || RC=$?
+}
+
+maker "$REASON"
+run_cover maker
+if [ "$RC" -eq 0 ] && has "exempt: maker: It hands work to nothing." && has "no case ran: maker:" && ! has "UNCOVERED"; then
+  pass "exemption: a skill that hands work to nothing prints its reason and exits 0, though it names another skill"
+else
+  fail "exemption accepted (rc=$RC): $OUT"
+fi
+run_cover --all --summary-out "$T/cover.json"
+if [ "$RC" -eq 0 ] && has "exempt: maker: It hands work to nothing." && has "script cases: 1 of 1 passed" \
+  && [ "$(sfield "$T/cover.json" maker "e['uncovered'], e['exempt']")" = "(False, 'It hands work to nothing.')" ] \
+  && [ "$(sfield "$T/cover.json" done "e['uncovered'], 'exempt' in e")" = "(False, False)" ]; then
+  pass "exemption: --all passes with every skill covered or exempt, and the summary holds the reason"
+else
+  fail "exemption --all (rc=$RC): $OUT"
+fi
+run_for maker
+if [ "$RC" -eq 0 ] && has "exempt: maker: It hands work to nothing."; then
+  pass "exemption: --for prints it and exits 0"
+else
+  fail "exemption --for (rc=$RC): $OUT"
+fi
+
+printf '{"evals": [%s]}\n' "$DESCRIBED" > "$COVER/skills/maker/evals/evals.json"
+run_for maker
+if [ "$RC" -eq 1 ] && has "UNCOVERED maker: no script case and no exemption"; then
+  pass "coverage: --for, which the pull request gate runs, fails an uncovered skill and names it"
+else
+  fail "coverage --for (rc=$RC): $OUT"
+fi
+run_cover --all
+if [ "$RC" -eq 1 ] && has "script cases: 1 of 1 passed" && has "UNCOVERED maker: "; then
+  pass "coverage: --all fails on one uncovered skill though every script case passed"
+else
+  fail "coverage --all (rc=$RC): $OUT"
+fi
+
+# refused_exemption <label> <text the refusal holds>: the pull request gate's
+# selection and run-evals.sh both refuse maker's exemption as it stands.
+refused_exemption() {
+  local label="$1" want="$2" how ok=1 all=""
+  for how in run_for run_cover; do
+    "$how" maker
+    all="$all$how (rc=$RC): $OUT
+"
+    if [ "$RC" -ne 1 ] || ! has "UNCOVERED maker: its exemption is refused: " \
+      || ! has "$want" || has "exempt: maker"; then
+      ok=0
+    fi
+  done
+  if [ "$ok" -eq 1 ]; then
+    pass "exemption refused: $label"
+  else
+    fail "exemption refused: $label: $all"
+  fi
+}
+maker '""'
+refused_exemption "an empty reason" "reason"
+maker 'true'
+refused_exemption "a reason that isn't text" "reason"
+maker "$REASON" '{"id": 1, "name": "m", "grader": "script", "handoff": "done", "run": "scripts/cases/pass.sh"}'
+refused_exemption "a skill that has a script case" "script case"
+maker "$REASON"
+mkdir -p "$COVER/skills/maker/references"
+printf 'When the draft is ready, invoke\n`/shirabe:done <topic>` with the path.\n' > "$COVER/skills/maker/references/phase.md"
+refused_exemption "text that starts another skill, across a line break" "skills/maker/references/phase.md:1"
+while IFS= read -r wording; do
+  maker "$REASON"
+  printf '%s\n' "$wording" >> "$COVER/skills/maker/SKILL.md"
+  refused_exemption "text that starts another skill: $wording" "text that starts another skill (skills/maker/SKILL.md:4)"
+done <<'EOF'
+Invoke the `/done` skill with the path.
+Run the /shirabe:done skill.
+Then invoke the done skill.
+Launch `shirabe:done` with the path.
+It delegates each question to the `done` skill.
+Invoke the Skill tool with skill `done` and the path.
+Skill(skill="shirabe:done", args="<topic>")
+EOF
+maker "$REASON"
+printf '%s\n' 'Run the done checks, then call it done. A skill tool may load.' \
+  'It was invoked by the done skill. See the done skill for more.' >> "$COVER/skills/maker/SKILL.md"
+run_for maker
+if [ "$RC" -eq 0 ] && has "exempt: maker: It hands work to nothing."; then
+  pass "exemption: text that names another skill without starting it is no mark"
+else
+  fail "exemption: a plain mention refused (rc=$RC): $OUT"
+fi
+maker "$REASON"
+echo 'koto context add done-<topic> work/verdict.md' >> "$COVER/skills/maker/SKILL.md"
+refused_exemption "a key written into another skill's session" "skills/maker/SKILL.md:4"
+maker "$REASON"
+echo 'koto context add maker-<topic> chain/done-scope' >> "$COVER/skills/maker/SKILL.md"
+refused_exemption "a chain/ context key" "chain/"
+maker "$REASON"
+echo 'scripts/skill-session.sh dispatch write maker <topic> done' >> "$COVER/skills/maker/SKILL.md"
+refused_exemption "a dispatch note" "dispatch write"
+maker "$REASON"
+echo 'docs(maker): discard MAKER draft for <topic>' >> "$COVER/skills/maker/SKILL.md"
+refused_exemption "a discard commit a parent reads" "discard"
+maker "$REASON"
+mkdir -p "$COVER/skills/maker/koto-templates"
+printf '%s\n' '---' 'name: maker' 'states:' '  wait:' '    gates:' '      leg_result:' \
+  '        type: request-leg' '        leg: done' '---' > "$COVER/skills/maker/koto-templates/maker.md"
+refused_exemption "a template's request-leg gate" "request-leg"
+maker "$REASON"
+printf 'maker\tdone\tskills/maker/scripts/a_test.sh\n' > "$COVER/scripts/check-handoff.routes.tsv"
+refused_exemption "a row in check-handoff.routes.tsv" "check-handoff.routes.tsv"
+
+# --for runs its cases side by side, and prints the coverage line itself, after
+# the last of them. maker has no script case and no exemption; two other skills
+# keep three passing cases on their hand-offs to it. With `together` in the
+# tree the first case ends only once the other two have, so the run passes only
+# if several jobs really overlap.
+maker "$REASON"
+printf '{"evals": [%s]}\n' "$DESCRIBED" > "$COVER/skills/maker/evals/evals.json"
+mkdir -p "$COVER/skills/early/evals" "$COVER/skills/later/evals"
+echo "# early" > "$COVER/skills/early/SKILL.md"
+echo "# later" > "$COVER/skills/later/SKILL.md"
+printf '%s\n' '{"evals": [' \
+  '{"id": 1, "name": "ends-last", "grader": "script", "handoff": "maker", "run": "scripts/cases/last.sh"},' \
+  '{"id": 2, "name": "second", "grader": "script", "handoff": "maker", "run": "scripts/cases/mark.sh second"}]}' \
+  > "$COVER/skills/early/evals/evals.json"
+printf '%s\n' '{"evals": [' \
+  '{"id": 1, "name": "third", "grader": "script", "handoff": "maker", "run": "scripts/cases/mark.sh third"}]}' \
+  > "$COVER/skills/later/evals/evals.json"
+cat > "$COVER/scripts/cases/last.sh" <<'EOF'
+#!/bin/sh
+[ -e together ] || exit 0
+n=0
+until [ -e ended-second ] && [ -e ended-third ]; do
+  n=$((n + 1))
+  [ "$n" -le 300 ] || { echo "the other cases never ran beside this one"; exit 1; }
+  sleep 0.1
+done
+EOF
+printf '#!/bin/sh\n: > "ended-$1"\n' > "$COVER/scripts/cases/mark.sh"
+chmod +x "$COVER/scripts/cases/last.sh" "$COVER/scripts/cases/mark.sh"
+git_in "$COVER" add -A
+for jobs in 1 4; do
+  rm -f "$COVER/together" "$COVER/ended-second" "$COVER/ended-third"
+  [ "$jobs" -eq 1 ] || : > "$COVER/together"
+  run_for maker --jobs "$jobs"
+  # The last two lines, so the coverage line follows every case's own.
+  ENDING=$(tail -n 2 <<<"$OUT")
+  case "$ENDING" in
+    "UNCOVERED maker: no script case and no exemption"*"
+script cases: 3 of 3 passed") ended=1 ;;
+    *) ended=0 ;;
+  esac
+  if [ "$RC" -eq 1 ] && [ "$ended" -eq 1 ] && has "PASS 1 ends-last" && has "PASS 2 second" && has "PASS 1 third" \
+    && [ "$(grep -c '^UNCOVERED ' <<<"$OUT")" -eq 1 ]; then
+    pass "coverage: --for --jobs $jobs fails an uncovered skill whose three hand-off cases passed, naming it after the last of them"
+  else
+    fail "coverage --for --jobs $jobs beside passing cases (rc=$RC): $OUT"
+  fi
+  if [ "$jobs" -eq 1 ]; then
+    ONE_JOB=$OUT
+  elif [ "$OUT" = "$ONE_JOB" ]; then
+    pass "coverage: --for prints the same lines at one job and at $jobs"
+  else
+    fail "coverage: --jobs $jobs printed: $OUT -- and one job: $ONE_JOB"
+  fi
+done
+# The control: the same cases, with maker covered by one of its own.
+printf '%s\n' '{"evals": [{"id": 1, "name": "own", "grader": "script", "handoff": "done", "run": "scripts/cases/pass.sh"}]}' \
+  > "$COVER/skills/maker/evals/evals.json"
+for jobs in 1 4; do
+  rm -f "$COVER/together" "$COVER/ended-second" "$COVER/ended-third"
+  run_for maker --jobs "$jobs"
+  if [ "$RC" -eq 0 ] && has "script cases: 4 of 4 passed" && ! has "UNCOVERED"; then
+    pass "coverage: --for --jobs $jobs passes the same cases once the skill has one of its own"
+  else
+    fail "coverage --for --jobs $jobs, covered (rc=$RC): $OUT"
+  fi
+done
+
+# The real skills: each one that hands work over is given an exemption in place
+# of its script cases and must be refused it for the hand-off, and each declared
+# exemption stands.
+cat > "$T/real-exemptions.py" <<'EOF'
+import importlib.util, json, os, sys
+sys.dont_write_bytecode = True
+root = sys.argv[1]
+spec = importlib.util.spec_from_file_location("sc", os.path.join(root, "scripts/lib/script-cases.py"))
+sc = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(sc)
+wrong, seen, exempt = [], [], []
+# The skills shirabe#3003 names as handing work over.
+known = ["brief", "charter", "plan", "prd", "review-plan", "strategy"]
+for name in sorted(os.listdir(os.path.join(root, "skills"))):
+    path = os.path.join(root, "skills", name, "evals", "evals.json")
+    if not os.path.isfile(path):
+        continue
+    with open(path, encoding="utf-8") as fh:
+        suite = json.load(fh)
+    routed = any(str(c.get("run")).startswith("scripts/check-handoff.sh ")
+                 for c in suite["evals"] if c.get("grader") == "script")
+    if name in known or routed:
+        seen.append(name)
+        swapped = {"script_case_exemption": "It hands work to nothing.",
+                   "evals": [{"grader": "description", "name": "d"}]}
+        state, why = sc.coverage(name, swapped)
+        if state != "uncovered" or "the skill hands work to another one: " not in why:
+            wrong.append("%s hands work over, and an exemption on it is %s: %s" % (name, state, why))
+    if "script_case_exemption" in suite:
+        exempt.append(name)
+        if sc.coverage(name, suite)[0] != "exempt":
+            wrong.append("%s: %s" % (name, sc.coverage(name, suite)))
+print("handing over: %s; exempt: %s" % (", ".join(seen), ", ".join(exempt)))
+print("\n".join(wrong))
+sys.exit(1 if wrong or len(seen) <= len(known) or not exempt else 0)
+EOF
+RC=0
+OUT=$(python3 "$T/real-exemptions.py" "$REPO_ROOT" 2>&1) || RC=$?
+if [ "$RC" -eq 0 ]; then
+  pass "exemption: each real skill that hands work over is refused one, and each declared one is accepted ($OUT)"
+else
+  fail "exemption on the real skills: $OUT"
 fi
 
 # The graded path's options are gone: each is an unknown option, exit 1, and
@@ -928,8 +1195,8 @@ else
   fail "arguments --list (rc=$RC): $OUT"
 fi
 run_tree_sh desc
-if [ "$RC" -eq 0 ] && has "no case ran: desc:" && ! has "script cases:"; then
-  pass "arguments: desc, only descriptions, says no case ran, exit 0"
+if [ "$RC" -eq 1 ] && has "UNCOVERED desc: no script case and no exemption" && ! has "script cases:"; then
+  pass "arguments: desc, only descriptions, is uncovered, exit 1"
 else
   fail "arguments desc (rc=$RC): $OUT"
 fi

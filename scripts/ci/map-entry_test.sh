@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # map-entry_test.sh -- the verification map's entry for workflows and CI
-# scripts: a change limited to its files selects the five checks that test
+# scripts: a change limited to its files selects the six checks that test
 # them and no `cargo test`, and one file outside it brings the whole default
 # list back.
 #
@@ -32,7 +32,7 @@ FAILED=0
 pass() { PASSED=$((PASSED + 1)); printf 'PASS: %s\n' "$1"; }
 fail() { FAILED=$((FAILED + 1)); printf 'FAIL: %s\n      %s\n' "$1" "${2-}"; }
 
-FIVE="check-ci-coverage check-ci-layout check-macos-floor-legs check-suite-slices release-required-checks"
+SIX="check-ci-coverage check-ci-layout check-macos-floor-legs check-macos-suites check-suite-slices release-required-checks"
 
 git -C "$REPO" ls-files >"$T/tracked" && [ -s "$T/tracked" ] \
     || { echo "map-entry_test: no tracked files in $REPO" >&2; exit 2; }
@@ -77,25 +77,25 @@ rule_globs_match() {
     [ -z "$bad" ] || { echo "no tracked file matches:$bad"; return 1; }
 }
 
-# The files the entry covers select exactly the five, one per glob on its own
+# The files the entry covers select exactly the six, one per glob on its own
 # and all of them together.
-rule_five() {
+rule_six() {
     local g f got files=()
     while IFS= read -r g; do
         f=$(matches "$g" | sed -n 1p)
         [ -n "$f" ] || continue
         files+=("$f")
         got=$(selected "$1" "$f")
-        [ "$got" = "$FIVE" ] || { echo "$f selects: $got"; return 1; }
+        [ "$got" = "$SIX" ] || { echo "$f selects: $got"; return 1; }
     done < <(entry_globs "$1")
     [ "${#files[@]}" -gt 0 ] || { echo "the entry covers no file"; return 1; }
     got=$(selected "$1" "${files[@]}")
-    [ "$got" = "$FIVE" ] || { echo "all of them together select: $got"; return 1; }
+    [ "$got" = "$SIX" ] || { echo "all of them together select: $got"; return 1; }
 }
 
 # One file outside every entry adds the whole default list of the committed
-# map to the five.
-WANT_MIXED=$(jq -r --arg five "$FIVE" '[.default[], ($five | split(" "))[]] | unique | join(" ")' "$MAP")
+# map to the six.
+WANT_MIXED=$(jq -r --arg six "$SIX" '[.default[], ($six | split(" "))[]] | unique | join(" ")' "$MAP")
 rule_outside() {
     local f got
     for f in README.md crates/shirabe/src/main.rs .claude/shirabe-extensions/verification-map.json; do
@@ -106,7 +106,7 @@ rule_outside() {
 }
 
 # Files left out on purpose get the default list: skills or the release check
-# rely on them, the default checks run through them, or none of the five tests
+# rely on them, the default checks run through them, or none of the six tests
 # them.
 WANT_DEFAULT=$(jq -r '.default | sort | join(" ")' "$MAP")
 rule_left_out() {
@@ -116,7 +116,7 @@ rule_left_out() {
         scripts/pr-workflow-content.sh scripts/ci/build-and-test.list scripts/run-suites.sh \
         scripts/lib/suite-run.sh scripts/lib/suite-slice.sh scripts/lib/suite-skip.sh \
         scripts/ci/declared-skips.tsv scripts/ci/skill-paths.tsv scripts/check-bash-floor.sh \
-        scripts/ci/macos-exemptions.tsv .github/actions/setup-suites/retry-download.sh \
+        .github/actions/setup-suites/retry-download.sh \
         .claude/shirabe-extensions/release.md; do
         grep -Fqx -- "$f" "$T/tracked" || { echo "$f is not a tracked file"; return 1; }
         got=$(selected "$1" "$f")
@@ -124,10 +124,10 @@ rule_left_out() {
     done
 }
 
-# Each of the five runs its own row of the suite list, and the row is there.
+# Each of the six runs its own row of the suite list, and the row is there.
 rule_rows() {
     local id
-    for id in $FIVE; do
+    for id in $SIX; do
         jq -e --arg id "$id" --arg l "$LIST" \
             '.commands[$id].run == ["scripts/run-suites.sh", "--list", $l, "--only", $id]' "$1" >/dev/null \
             || { echo "$id does not run its row of $LIST"; return 1; }
@@ -135,11 +135,11 @@ rule_rows() {
     done
 }
 
-# Each script the entry names has its suite run by a row of the five, so a
+# Each script the entry names has its suite run by a row of the six, so a
 # script added without one, or a row that drops a suite, is caught. The two
 # release suites are named here because the entry names no script of theirs:
 # it relies on them to read the workflows.
-FIVE_ROWS=$(for id in $FIVE; do grep "^$id |" "$REPO/$LIST"; done)
+SIX_ROWS=$(for id in $SIX; do grep "^$id |" "$REPO/$LIST"; done)
 rule_tested() {
     local f suite n=0
     while IFS= read -r f; do
@@ -150,16 +150,16 @@ rule_tested() {
             *) continue ;;
         esac
         n=$((n + 1))
-        case "$FIVE_ROWS " in
+        case "$SIX_ROWS " in
             *"bash $suite "* | *"bash $suite"$'\n'*) ;;
-            *) echo "none of the five runs $suite, for $f"; return 1 ;;
+            *) echo "none of the six runs $suite, for $f"; return 1 ;;
         esac
     done < <(entry_globs "$1")
     [ "$n" -gt 0 ] || { echo "the entry names no script"; return 1; }
     for suite in required-checks_test.sh required-checks-run_test.sh; do
-        case "$FIVE_ROWS " in
+        case "$SIX_ROWS " in
             *"bash skills/release/scripts/$suite "* | *"bash skills/release/scripts/$suite"$'\n'*) ;;
-            *) echo "none of the five runs $suite"; return 1 ;;
+            *) echo "none of the six runs $suite"; return 1 ;;
         esac
     done
 }
@@ -169,11 +169,11 @@ holds() { # holds <label> <rule>
     if why=$("$2" "$MAP"); then pass "$1"; else fail "$1" "$why"; fi
 }
 holds "every path of the entry matches a tracked file" rule_globs_match
-holds "a change limited to the entry selects exactly the five checks" rule_five
+holds "a change limited to the entry selects exactly the six checks" rule_six
 holds "one file outside the entry adds the whole default list" rule_outside
 holds "the files left out on purpose get the default list" rule_left_out
-holds "each of the five runs its row of $LIST" rule_rows
-holds "each script in the entry has its suite run by one of the five" rule_tested
+holds "each of the six runs its row of $LIST" rule_rows
+holds "each script in the entry has its suite run by one of the six" rule_tested
 
 # The same rules on altered maps have to fail.
 jq . "$MAP" >"$T/committed.json" || exit 2
@@ -187,22 +187,22 @@ breaks() { # breaks <label> <rule> <jq edit>
 }
 ENTRY='(.entries[] | select(.commands | index("check-ci-layout")))'
 breaks "a path that matches nothing is caught" rule_globs_match "$ENTRY.paths += [\"scripts/gone.sh\"]"
-breaks "cargo-test in the entry is caught" rule_five "$ENTRY.commands += [\"cargo-test\"]"
-breaks "a check missing from the entry is caught" rule_five "$ENTRY.commands -= [\"check-suite-slices\"]"
+breaks "cargo-test in the entry is caught" rule_six "$ENTRY.commands += [\"cargo-test\"]"
+breaks "a check missing from the entry is caught" rule_six "$ENTRY.commands -= [\"check-suite-slices\"]"
 breaks "an entry that swallows an outside file is caught" rule_outside "$ENTRY.paths += [\"*.md\"]"
 breaks "a default list that lost a check is caught" rule_outside '.default -= ["cargo-test"]'
 breaks "an entry widened to scripts/** is caught" rule_left_out "$ENTRY.paths += [\"scripts/**\"]"
-breaks "a script whose suite none of the five runs is caught" rule_tested "$ENTRY.paths += [\"scripts/signoff-check.sh\"]"
-ROWS=$FIVE_ROWS
-FIVE_ROWS=${ROWS/bash skills\/release\/scripts\/required-checks-run_test.sh/true}
-if [ "$FIVE_ROWS" != "$ROWS" ] && why=$(rule_tested "$MAP"); then
+breaks "a script whose suite none of the six runs is caught" rule_tested "$ENTRY.paths += [\"scripts/signoff-check.sh\"]"
+ROWS=$SIX_ROWS
+SIX_ROWS=${ROWS/bash skills\/release\/scripts\/required-checks-run_test.sh/true}
+if [ "$SIX_ROWS" != "$ROWS" ] && why=$(rule_tested "$MAP"); then
     fail "a row that drops a suite is caught" "the rule still holds"
-elif [ "$FIVE_ROWS" = "$ROWS" ]; then
+elif [ "$SIX_ROWS" = "$ROWS" ]; then
     fail "a row that drops a suite is caught" "the edit did not change the rows"
 else
     pass "a row that drops a suite is caught ($why)"
 fi
-FIVE_ROWS=$ROWS
+SIX_ROWS=$ROWS
 breaks "a check pointed at another row is caught" rule_rows '.commands["check-ci-layout"].run[4] = "signoff"'
 
 echo
