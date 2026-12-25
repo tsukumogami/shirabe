@@ -116,6 +116,8 @@ esac
 koto_legacy_env_enable
 # session_seed and koto_store_ready.
 . "$HERE/testdata/engine-session.sh"
+# tick_why and stored_verdict: why a tick stopped where it did.
+. "$HERE/testdata/engine-why.sh"
 
 ln -s "$REPO_ROOT" "$T/plugin"
 PR="$T/plugin"
@@ -134,7 +136,11 @@ jq -n '{permissions: {defaultMode: "bypassPermissions"}}' > "$WD/.claude/setting
 WHY=
 need() { [ "$2" = "$3" ] || WHY="$WHY; $1: want [$2], got [$3]"; }
 needf() { WHY="$WHY; $1"; }
-crit() { local n=${1%%.*}; printf -v "CM_$n" '%s' "$1"; printf -v "CW_$n" '%s' "$WHY"; WHY=; }
+# reach is need for the state or verdict a tick led to: a miss also keeps why the
+# run stands where it does, the criterion's first only, since later ones follow.
+STUCK=
+reach() { need "$@"; [ "$2" = "$3" ] || [ -n "$STUCK" ] || STUCK=$'\n'$(tick_why "$S"); }
+crit() { local n=${1%%.*}; printf -v "CM_$n" '%s' "$1"; printf -v "CW_$n" '%s' "$WHY$STUCK"; WHY='' STUCK=''; }
 UNRUN=
 report() {
     local n m w
@@ -561,7 +567,6 @@ S=
 tick() { (cd "$WD" && koto next "$S" "$@" --no-cleanup 2>"$T/tick.err"); }
 at() { tick "$@" | tee "$T/tick.out" | jq -r '.state // empty'; }
 pick_json() { (cd "$WD" && koto context get "$S" coord/pick.json 2>/dev/null); }
-check_json() { (cd "$WD" && koto context get "$S" coord/dispatch_check.json 2>/dev/null); }
 paused_of() { pick_json | jq -r --arg u "$1" '.units[] | select(.unit == $u) | .paused // "free"'; }
 send() { at --with-data "$(jq -nc --arg u "$1" '{choice: "send_execution", unit: $u, rationale: "its blocker landed"}')"; }
 RM=docs/roadmaps/ROADMAP-pause.md
@@ -589,13 +594,13 @@ RECORD=$(record_json roadmap pause | jq -c --argjson a "$LA" --argjson b "$LB" -
     | .work = [{item: "Feature 1", kind: "holding", who: "lane-a", next: "scoping, then its execution", updated: "2026-10-07T10:00Z"},
                {item: "Feature 2", kind: "holding", who: "lane-b", next: "scoping, then its execution", updated: "2026-10-07T10:00Z"}]')
 (cd "$WD" && session_seed "$S" "$RECORD" 2026-10-07T10:00:00Z) || stop "the record is seeded into the run" ""
-need "the run reaches reconcile" reconcile "$(at)"
-need "and pick" pick "$(at --with-data '{"reconciled":"reported"}')"
+reach "the run reaches reconcile" reconcile "$(at)"
+reach "and pick" pick "$(at --with-data '{"reconciled":"reported"}')"
 need "before the reversal, pick marks Feature 1 and Feature 2 paused by their cited pauses, Feature 3 free" "s2 s1 free" \
     "$(paused_of "Feature 1") $(paused_of "Feature 2") $(paused_of "Feature 3")"
-need "it holds to wait" wait "$(at --with-data '{"choice":"hold"}')"
-P2_BEFORE=$WHY
-WHY=
+reach "it holds to wait" wait "$(at --with-data '{"choice":"hold"}')"
+P2_BEFORE=$WHY P2_STUCK=$STUCK
+WHY='' STUCK=''
 # the record's Standing, as pause-read's callers read it.
 stand() { (cd "$WD" && bash "$PS/state-stored-set.sh" --session "$S" --list) | jq '{standing}' > "$T/live.json"; }
 stand
@@ -605,10 +610,10 @@ need "  ... covers names it for Feature 1" s2 "$(pr -r '.covers["Feature 1"]')"
 need "  ... pick marks Feature 1 paused by it" s2 "$(paused_of "Feature 1")"
 crit "3. a cited pause whose only reversal stands asserted (koto's chain broken) still holds: in pauses in-force, covers names it for Feature 1, and pick marks Feature 1 paused"
 
-WHY=$P2_BEFORE
+WHY=$P2_BEFORE STUCK=$P2_STUCK
 reverse "$S" "$SJ" "$S" --by person:owner --surface relay
 need "the owner's reversal in the run's newest member stands verified" verified "$REV"
-need "a resume tick brings pick" pick "$(at --with-data '{"event":"resume"}')"
+reach "a resume tick brings pick" pick "$(at --with-data '{"event":"resume"}')"
 need "pick marks Feature 2 free, Feature 1 still paused" "free s2" "$(paused_of "Feature 2") $(paused_of "Feature 1")"
 stand
 pread "$T/live.json" "Feature 1" "Feature 2" -- --session "$S"
@@ -619,8 +624,8 @@ need "the handover lists the pause under superseded, with its reversal and reaso
     "$(jq -r '[.rule_lists[] | select(.list == "superseded") | .rows[]] | map("\(.standing) \(.kind) \(.reversal.session // "none") \(.reversal.standing // "none") \(.reversal.reason // "none")") | join(",")' "$T/handover.json" 2>&1)"
 need "  ... the asserted one under asserted-reversal" s2 \
     "$(jq -r '[.rule_lists[] | select(.list == "asserted-reversal") | .rows[].standing] | join(",")' "$T/handover.json" 2>&1)"
-need "sending Feature 2's lane its execution goes ahead" dispatch "$(send lane-b)"
-need "  ... the dispatch check's verdict is ok, not paused" ok "$(check_json | jq -r .verdict)"
+reach "sending Feature 2's lane its execution goes ahead" dispatch "$(send lane-b)"
+reach "  ... the dispatch check's verdict is ok, not paused" ok "$(stored_verdict "$S" coord/dispatch_check.json)"
 crit "2. once the owner reverses the cited pause on Feature 2 in the run's newest member (a reversal standing verified), the read lists no pause for it, covers gives null, pick marks Feature 2 free and the dispatch check sends it; on a record holding a rule row the handover lists the pause as superseded, with its reversal"
 
 # ---- 12 ---------------------------------------------------------------------
