@@ -93,7 +93,8 @@
 #     doesn't count it on this machine, precedent leaves it out, seen and
 #     settle refuse it, and the question is open again
 #   an ask with a command is raised, stored, rendered, listed and read back
-#     with it; a command that breaks a check is refused naming the field,
+#     with it, in a code block whose fence is longer than any run of
+#     backquotes in it; a command that breaks a check is refused naming the field,
 #     nothing recorded; a stored key this version doesn't know is named and
 #     the ask still rendered, and one that opens with must_ is not rendered,
 #     with no command to withdraw it
@@ -1527,12 +1528,48 @@ if [ -n "$Q_CMD" ] && [ "$(jq -r '.command' "$T/cmd.bytes")" = "$COMMAND" ] \
 else
     fail "raise of an ask with a command: $(cat "$T/raise.out" "$T/raise.err" "$T/cmd.bytes" "$T/cmd.err")"
 fi
-if jq -e --arg q "$Q_CMD" --arg c "$COMMAND" '.prompts[0] | .commands[$q] == $c and (.text | contains("Command: " + $c))' "$T/cmd-render.out" >/dev/null \
+if jq -e --arg q "$Q_CMD" --arg c "$COMMAND" '.prompts[0] | .commands[$q] == $c and (.text | contains("\n\nCommand:\n\n```\n" + $c + "\n```\n\n"))' "$T/cmd-render.out" >/dev/null \
     && jq -e --arg q "$Q_CMD" --arg c "$COMMAND" '[.questions[] | select(.identity == $q and .command == $c)] | length == 1' "$T/cmd-pending.out" >/dev/null; then
     pass "render and pending show the command as it was raised"
 else
     fail "the command is not shown as raised: $(cat "$T/cmd-render.out" "$T/cmd-pending.out" "$T/cmd.err")"
 fi
+# The fence is longer than the command's longest run of backquotes, the run it
+# ends in included, and the command is the one line between the two.
+# shellcheck disable=SC2016
+TICKED='ls *.md `cat list` # ```'
+jq --arg c "$TICKED" '. + {command: $c}' "$T/plain.json" >"$T/ticked.json"
+raise asker "$T/ticked.json" --attempt "$(attempt asker)"
+Q_TICKED=$(jq -r '.identity // empty' "$T/raise.out")
+"$SHIRABE" question render "$Q_TICKED" >"$T/ticked-render.out" 2>"$T/ticked.err"
+if [ -n "$Q_TICKED" ] && jq -e --arg q "$Q_TICKED" --arg c "$TICKED" '.prompts[0] | .commands[$q] == $c and (.text | contains("\n\nCommand:\n\n````\n" + $c + "\n````\n\n"))' "$T/ticked-render.out" >/dev/null; then
+    pass "a command holding backquotes and an asterisk is shown whole in a code block with a longer fence"
+else
+    fail "a command holding backquotes and an asterisk: $(cat "$T/raise.out" "$T/raise.err" "$T/ticked-render.out" "$T/ticked.err")"
+fi
+# A code fence at the start of a part of the ask's text is shown as typed, by
+# identity and with --need, and the command stays alone in its block.
+# shellcheck disable=SC2016
+FENCE_IN='```sh is the first word.'
+# shellcheck disable=SC2016
+FENCE_OUT='\`\`\`sh is the first word.'
+jq --arg c "$TICKED" --arg x "$FENCE_IN" '. + {command: $c, context: $x}' "$T/plain.json" >"$T/fence-ask.json"
+raise asker "$T/fence-ask.json" --attempt "$(attempt asker)"
+Q_FENCE=$(jq -r '.identity // empty' "$T/raise.out")
+"$SHIRABE" question render "$Q_FENCE" >"$T/fence-ask.out" 2>"$T/fence-ask.err"
+jq 'del(.options) + {need: "reserved-step", needed: "Run the listing.", label: "fence need"}' "$T/fence-ask.json" >"$T/fence-need.json"
+raise asker "$T/fence-need.json"
+Q_FENCE_NEED=$(jq -r '.identity // empty' "$T/raise.out")
+"$SHIRABE" question render --need "$Q_FENCE_NEED" >"$T/fence-need.out" 2>>"$T/fence-ask.err"
+for form in fence-ask fence-need; do
+    if jq -e --arg c "$TICKED" --arg x "$FENCE_OUT" --arg in "$FENCE_IN" '.prompts[0]
+        | (.text | contains("\n\n" + $x + "\n\n") and contains("\n\nCommand:\n\n````\n" + $c + "\n````\n\n"))
+        and (.questions[0].question | startswith($in + "\n\n"))' "$T/$form.out" >/dev/null; then
+        pass "a code fence at the start of a part of the ask's text is shown as typed, with the command in a code block ($form)"
+    else
+        fail "a code fence at the start of a part of the ask's text ($form): $(cat "$T/raise.out" "$T/raise.err" "$T/$form.out" "$T/fence-ask.err")"
+    fi
+done
 BAD_ATTEMPT=$(attempt asker)
 before=$(koto decisions list asker --format v1 2>/dev/null | cksum)
 jq '. + {command: "gh pr merge 12\nrm notes"}' "$T/plain.json" >"$T/bad-cmd.json"
