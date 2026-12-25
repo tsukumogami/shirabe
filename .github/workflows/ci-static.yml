@@ -56,7 +56,7 @@ on:
         type: boolean
         required: false
         default: false
-  # ci-static-new-base.yml calls this when a pull request's base branch
+  # ci-static-base-change.yml calls this when a pull request's base branch
   # changes. build-and-test.yml's proof run calls it with
   # inject-download-failure set, so every tool download here fails its first
   # attempt on purpose.
@@ -116,6 +116,17 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # After a base change the checkout can be the merge with the old base.
+      # This builds the merge with the new one, or fails the job; on any other
+      # event it changes nothing. It comes before everything that reads
+      # `HEAD^1` or the tree. It has no `if:`: the script decides.
+      - name: Build the merge with a new base
+        env:
+          BASE_CHANGED: ${{ github.event.changes.base && 'true' || '' }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: bash scripts/ci/merge-new-base.sh
+
       # Before any setup: is any entry left once local sign-offs are counted
       # (docs/guides/local-ci.md, "How a sign-off is used in hosted CI")? It
       # never waits and never fails the job. When every entry is signed off,
@@ -165,7 +176,7 @@ jobs:
           git config --global user.name ci
 
       # What the runner diffs against to skip an entry no changed path
-      # reaches. On a pull request the checkout is the merge commit, and its
+      # reaches. On a pull request HEAD is the merge commit, and its
       # first parent is the commit the pull request merges into;
       # pull_request.base.sha can be older than that. On a push it is the
       # commit the push replaced. A base the clone doesn't have skips nothing.
