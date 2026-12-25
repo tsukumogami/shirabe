@@ -103,6 +103,34 @@ ln -s "$(command -v python3)" "$TOOLBIN/python3"
 ln -s "$(command -v git)" "$TOOLBIN/git"
 ln -s "$BASH_BIN" "$TOOLBIN/bash"
 
+# path_without <path> <tool>...: <path> with none of the tools on it. A folder
+# that holds one is replaced by a folder of links to everything else in it, one
+# that doesn't exist is dropped, and the others stay as they are.
+path_without() {
+    local path=$1 out="" dir tool links
+    shift
+    while IFS= read -r dir; do
+        [ -n "$dir" ] && [ -d "$dir" ] || continue
+        for tool in "$@"; do
+            [ -e "$dir/$tool" ] || continue
+            links=$(mktemp -d "$WORK/links.XXXXXX") || return 1
+            ln -s "$dir"/* "$links/" || return 1
+            # Every tool goes, not only the one found first.
+            (cd "$links" && rm -f "$@") || return 1
+            dir=$links
+            break
+        done
+        out="$out${out:+:}$dir"
+    done <<EOF
+$(printf '%s\n' "$path" | tr ':' '\n')
+EOF
+    printf '%s\n' "$out"
+}
+# The system's folders, for the cases that need cargo, koto or shirabe to be
+# missing: a distribution can install any of them there.
+SYSTEM_PATH=$(path_without /usr/bin:/bin cargo koto shirabe) \
+    || { echo "FAIL: cannot build a system path without cargo, koto and shirabe" >&2; exit 1; }
+
 SHIRABE_LOG="$WORK/shirabe.log"
 CLAUDE_LOG="$WORK/claude.log"
 export SHIRABE_LOG CLAUDE_LOG
@@ -118,11 +146,11 @@ new_tree() {
     mkdir -p "$ROOT/skills/demo/evals"
     # The script-case check runs the tree's own runner, so each tree has a copy.
     mkdir -p "$ROOT/scripts/lib"
-    cp "$SCRIPT_DIR/lib/script-cases.py" "$ROOT/scripts/lib/"
+    cp "$SCRIPT_DIR/lib/script-cases.py" "$SCRIPT_DIR/lib/check-evals-shape.py" "$ROOT/scripts/lib/"
     printf -- '---\nname: demo\ndescription: A demo skill.\n---\n\n# Demo\n' \
         > "$ROOT/skills/demo/SKILL.md"
     cat > "$ROOT/skills/demo/evals/evals.json" <<'EOF'
-{"skill_name": "demo", "evals": [
+{"skill_name": "demo", "script_case_exemption": "It hands work to nothing.", "evals": [
   {"grader": "description", "id": 1, "name": "first", "prompt": "do the thing", "expectations": ["it does the thing"]}
 ]}
 EOF
@@ -132,6 +160,17 @@ EOF
 
 write_evals() {
     printf '%s\n' "$1" > "$ROOT/skills/demo/evals/evals.json"
+}
+# track_tree: make $ROOT a git repository holding everything in it, which a
+# script case needs: its program has to be a tracked file.
+track_tree() { (cd "$ROOT" && git init -q . && git add -A) >/dev/null 2>&1; }
+
+# closing_has <text>: whether the closing `check-skill: <skill> failed:` list
+# holds <text>.
+closing_has() {
+    awk -v t="$1" '/^check-skill: .* failed:$/ { s = 1; next } s && index($0, t) { f = 1 } END { exit !f }' <<EOF
+$OUT
+EOF
 }
 
 # run_check [<path>] -- runs the script on skill `demo` (or $SKILL_ARG),
@@ -199,6 +238,18 @@ expect() {
 
 # -- Cases ---------------------------------------------------------------------
 
+mkdir -p "$WORK/distro" "$WORK/plain"
+for f in distro/cargo distro/other plain/tool; do
+    printf '#!/bin/sh\nexit 0\n' > "$WORK/$f"
+    chmod +x "$WORK/$f"
+done
+got=$(path_without "$WORK/distro:$WORK/plain" cargo koto)
+if [ ! -e "${got%%:*}/cargo" ] && [ -x "${got%%:*}/other" ] && [ "${got#*:}" = "$WORK/plain" ]; then
+    pass "path_without leaves cargo out, and keeps the rest of its folder and the other folders"
+else
+    fail "path_without leaves cargo out, and keeps the rest of its folder and the other folders: got $got"
+fi
+
 new_tree
 run_check
 expect "clean skill with no templates or scripts passes" 0 "check-skill: demo passed"
@@ -230,7 +281,7 @@ expect "an eval with neither list non-empty fails, naming it" 1 \
     "eval 'bare' (#2): needs a non-empty \`expectations\` or \`assertions\` list"
 
 new_tree
-write_evals '{"evals": [{"grader": "description", "name": "a", "prompt": "p", "assertions": [{"text": "t"}]}]}'
+write_evals '{"script_case_exemption": "It hands work to nothing.", "evals": [{"grader": "description", "name": "a", "prompt": "p", "assertions": [{"text": "t"}]}]}'
 run_check
 expect "assertions is accepted in place of expectations" 0
 
@@ -305,6 +356,11 @@ printf '#!/bin/sh\nexit 1\n' > "$ROOT/skills/demo/scripts/broken_test.sh"
 printf '#!/bin/sh\nexit 1\n' > "$ROOT/skills/demo/scripts/helper.sh"
 run_check
 expect "a *_test.sh exiting 1 fails, naming it" 1 "bash skills/demo/scripts/broken_test.sh"
+if closing_has "bash skills/demo/scripts/broken_test.sh"; then
+    pass "  ... in the closing list"
+else
+    fail "  ... in the closing list: $OUT"
+fi
 if out_has 'helper.sh'; then
     fail "a script that is not *_test.sh was run"
 else
@@ -378,9 +434,16 @@ run_check
 expect "every failure is reported, not only the first" 1 \
     "koto template compile: skills/demo/koto-templates/t.md" \
     "bash skills/demo/scripts/a_test.sh" "eval shape: skills/demo/evals/evals.json"
+if closing_has "koto template compile: skills/demo/koto-templates/t.md" \
+    && closing_has "bash skills/demo/scripts/a_test.sh" \
+    && closing_has "eval shape: skills/demo/evals/evals.json"; then
+    pass "  ... all three in the closing list"
+else
+    fail "  ... all three in the closing list: $OUT"
+fi
 
 new_tree
-run_check "$NOKOTO:$TOOLBIN:/usr/bin:/bin"
+run_check "$NOKOTO:$TOOLBIN:$SYSTEM_PATH"
 expect "koto missing from PATH exits 2, naming it" 2 "not on PATH: koto"
 
 # Which shirabe validates (shirabe#860). The fixture tree here is shirabe's
@@ -399,23 +462,235 @@ branch_tree() { # branch_tree [stale]
     [ "${1:-}" = stale ] && touch "$ROOT/crates/shirabe/src/main.rs"
     printf 'STUB-REJECT\n' > "$ROOT/skills/demo/references/v2.md"
 }
+unset CARGO_TARGET_DIR CARGO_BUILD_TARGET_DIR CARGO_BUILD_TARGET
 branch_tree
-run_check "$STUBS:$TOOLBIN:/usr/bin:/bin"
+run_check "$STUBS:$TOOLBIN:$SYSTEM_PATH"
 expect "the tree's fresh build validates what the installed release rejects" 0 \
     "validating with $ROOT/target/release/shirabe (the tree's build)" "ok: shirabe validate"
 branch_tree stale
-run_check "$STUBS:$TOOLBIN:/usr/bin:/bin"
-expect "a stale build with no cargo falls back to the installed shirabe, and says so" 1 \
-    "validating with $STUBS/shirabe (the installed release)" "shirabe validate rejected"
+run_check "$STUBS:$TOOLBIN:$SYSTEM_PATH"
+expect "a stale build with no cargo stops the run rather than use the installed shirabe" 2 \
+    "no shirabe from this tree: the build at $ROOT/target/release/shirabe is older than the sources" "SHIRABE_BIN"
+# CARGO_BUILD_TARGET puts a build in a folder of its own, so the one in
+# target/release isn't the one cargo would name.
+branch_tree
+export CARGO_BUILD_TARGET=some-triple
+run_check "$STUBS:$TOOLBIN:$SYSTEM_PATH"
+expect "with CARGO_BUILD_TARGET and no cargo, target/release isn't taken for the build" 2 \
+    "no shirabe from this tree: there is no build at $ROOT/target/some-triple/release/shirabe"
+mkdir -p "$ROOT/target/some-triple"
+mv "$ROOT/target/release" "$ROOT/target/some-triple/release"
+run_check "$STUBS:$TOOLBIN:$SYSTEM_PATH"
+expect "  ... and the triple's own build validates" 0 \
+    "validating with $ROOT/target/some-triple/release/shirabe (the tree's build)"
+unset CARGO_BUILD_TARGET
 branch_tree stale
 OUT=$(cd "$WORK" && CHECK_SKILL_ROOT="$ROOT" SHIRABE_BIN="$ROOT/target/release/shirabe" PATH="$STUBS:$TOOLBIN:/usr/bin:/bin" \
     "$BASH_BIN" "$CHECK_SH" demo 2>&1); RC=$?
 expect "SHIRABE_BIN, when set, is the validator" 0 "validating with $ROOT/target/release/shirabe (SHIRABE_BIN)"
+# With cargo on PATH, cargo builds the binary and says where it is
+# (shirabe#3058). The fake one builds into CARGO_TARGET_DIR, or the tree's
+# target/, a validator that logs "new validator", and prints real cargo's
+# message for it when asked for messages. CARGO_FAIL=1 fails with a compile
+# error; CARGO_SILENT=1 builds nothing and says nothing. Every fake build
+# logs its arguments.
+CARGO_STUBS="$WORK/stubs-cargo"
+CARGO_LOG="$WORK/cargo.log"
+MOVED="$WORK/moved-target"
+mkdir -p "$CARGO_STUBS"
+cat > "$CARGO_STUBS/cargo" <<'EOF'
+#!/bin/sh
+echo "cargo $*" >> "$CARGO_LOG"
+[ "${CARGO_FAIL:-}" != 1 ] || { echo "error: stub compile error" >&2; exit 101; }
+[ "${CARGO_SILENT:-}" != 1 ] || exit 0
+dir=${CARGO_TARGET_DIR:-$PWD/target}/release
+mkdir -p "$dir" || exit 1
+printf '#!/bin/sh\n[ "$1" = validate ] || exit 2\necho "new validator" >> "$SHIRABE_LOG"\nexit 0\n' > "$dir/shirabe"
+chmod +x "$dir/shirabe"
+case " $* " in
+    *" --message-format=json-render-diagnostics "*)
+        printf '{"reason":"compiler-artifact","target":{"name":"shirabe","kind":["bin"]},"fresh":false,"executable":"%s"}\n' "$dir/shirabe" ;;
+esac
+EOF
+chmod +x "$CARGO_STUBS/cargo"
+export CARGO_LOG
+CARGO_PATH="$CARGO_STUBS:$STUBS:$TOOLBIN:/usr/bin:/bin"
+# judged_by <label> <word>: the validate step ran the <word> validator only.
+judged_by() {
+    if [ "$(sort -u "$SHIRABE_LOG")" = "$2 validator" ]; then
+        pass "$1"
+    else
+        fail "$1: the validator's log: $(cat "$SHIRABE_LOG")"
+    fi
+}
+
+branch_tree stale
+rm -f "$ROOT/target/release/shirabe"
+export CARGO_TARGET_DIR="$MOVED"
+run_check "$CARGO_PATH"
+expect "cargo's build folder elsewhere: the build cargo names validates" 0 \
+    "validating with $MOVED/release/shirabe (a build of the tree)" "ok: shirabe validate"
+judged_by "  ... and nothing else does" new
+
+# The case that hid longest: an old build is left in target/release, so a
+# runner that looks only there finds a file and calls it the new build.
+branch_tree stale
+mkdir -p "$ROOT/skills/demo/scripts" "$ROOT/scripts/cases"
+printf 'echo "suite got $SHIRABE_BIN"; [ "$SHIRABE_BIN" = "%s" ]\n' "$MOVED/release/shirabe" \
+    > "$ROOT/skills/demo/scripts/bin_test.sh"
+printf '#!/bin/sh\necho "case got $SHIRABE_BIN"; [ "$SHIRABE_BIN" = "%s" ]\n' "$MOVED/release/shirabe" \
+    > "$ROOT/scripts/cases/bin.sh"
+chmod +x "$ROOT/scripts/cases/bin.sh"
+write_evals '{"skill_name": "demo", "evals": [{"id": 1, "name": "bin", "grader": "script", "handoff": "demo", "run": "scripts/cases/bin.sh"}]}'
+track_tree
+run_check "$CARGO_PATH"
+expect "an old build in target/release beside a build elsewhere: the new one validates, and reaches the suites and script cases" 0 \
+    "validating with $MOVED/release/shirabe (a build of the tree)" \
+    "ok: bash skills/demo/scripts/bin_test.sh" "ok: script cases (1 of 1 passed)"
+judged_by "  ... and the old one judges nothing" new
+if grep -q "branch validator" "$ROOT/target/release/shirabe" 2>/dev/null; then
+    pass "  ... and the old file is left as it was"
+else
+    fail "  ... and the old file is left as it was"
+fi
+
+# script-cases.py run by itself, with no SHIRABE_BIN: it knows only
+# target/release, so it stops rather than run the old file, or the shirabe on
+# PATH when there is no file.
+run_cases() {
+    : > "$CARGO_LOG"
+    OUT=$(cd "$ROOT" && env -u SHIRABE_BIN PATH="$CARGO_PATH" python3 scripts/lib/script-cases.py --all 2>&1)
+    RC=$?
+}
+run_cases
+expect "script-cases.py by itself stops when the build went elsewhere, with an old file there" 2 \
+    "cargo's build folder is somewhere else" "set SHIRABE_BIN"
+if [ ! -e "$ROOT/target/release/shirabe" ]; then
+    pass "  ... having deleted the old file"
+else
+    fail "  ... having deleted the old file"
+fi
+run_cases
+expect "  ... and with no file there" 2 "cargo's build folder is somewhere else" "set SHIRABE_BIN"
+unset CARGO_TARGET_DIR
+branch_tree
+cat > "$ROOT/skills/demo/evals/evals.json" <<'EOF'
+{"skill_name": "demo", "evals": [{"id": 1, "name": "ok", "grader": "script", "handoff": "demo", "run": "scripts/cases/ok.sh"}]}
+EOF
+mkdir -p "$ROOT/scripts/cases"
+printf '#!/bin/sh\nexit 0\n' > "$ROOT/scripts/cases/ok.sh"
+chmod +x "$ROOT/scripts/cases/ok.sh"
+track_tree
+run_cases
+expect "script-cases.py uses a current build as it is" 0 "$ROOT/target/release/shirabe (the tree's build)"
+if [ ! -s "$CARGO_LOG" ] && [ -x "$ROOT/target/release/shirabe" ]; then
+    pass "  ... with no build, and the file still there"
+else
+    fail "  ... with no build, and the file still there: $(cat "$CARGO_LOG")"
+fi
+# This records what script-cases.py does today, and doesn't call it right: a
+# file in target/release that no source is newer than is used without asking
+# cargo, even when cargo builds somewhere else. It is not a requirement.
+export CARGO_TARGET_DIR="$MOVED"
+run_cases
+unset CARGO_TARGET_DIR
+expect "script-cases.py today: a newer target/release is used though cargo builds elsewhere" 0 \
+    "$ROOT/target/release/shirabe (the tree's build)"
+if [ ! -s "$CARGO_LOG" ]; then
+    pass "  ... and cargo isn't asked"
+else
+    fail "  ... and cargo isn't asked: $(cat "$CARGO_LOG")"
+fi
+
+# Code that doesn't compile is never judged by another shirabe, in either part.
+for part in "" suites; do
+    branch_tree stale
+    mkdir -p "$ROOT/skills/demo/scripts"
+    printf 'exit 0\n' > "$ROOT/skills/demo/scripts/a_test.sh"
+    export CARGO_FAIL=1 SKILL_GATE_PART="$part"
+    run_check "$CARGO_PATH"
+    unset CARGO_FAIL SKILL_GATE_PART
+    expect "a failed build stops the run (SKILL_GATE_PART='$part')" 2 \
+        "stub compile error" "no shirabe from this tree: the build failed"
+    if out_has "started bash" || [ -s "$SHIRABE_LOG" ]; then
+        fail "  ... before any suite or validator runs"
+    else
+        pass "  ... before any suite or validator runs"
+    fi
+done
+for old in an no; do
+    branch_tree stale
+    [ "$old" = an ] || rm -f "$ROOT/target/release/shirabe"
+    export CARGO_SILENT=1
+    run_check "$CARGO_PATH"
+    unset CARGO_SILENT
+    expect "a build that names no binary stops the run, with $old old file there" 2 \
+        "no shirabe from this tree: cargo built it but named no shirabe binary"
+done
+
+# -- The gh guard --------------------------------------------------------------
+# A suite, a validator or a script case that reaches the real gh fails the
+# check even when it takes the refusal and exits 0 (shirabe#3059). REALGH is a
+# pretend real gh that records its calls and must never get one.
+REALGH="$WORK/realgh"
+mkdir -p "$REALGH"
+printf '#!/bin/sh\necho "$*" >> "%s/calls"\n' "$REALGH" > "$REALGH/gh"
+chmod +x "$REALGH/gh"
+: > "$REALGH/calls"
+GH_CHECK_PATH="$REALGH:$STUBS:$PATH"
+export GH_TOKEN=t-one GITHUB_TOKEN=t-two
+new_tree
+mkdir -p "$ROOT/skills/demo/scripts"
+printf 'gh auth status >/dev/null 2>&1; echo "went on"\n' > "$ROOT/skills/demo/scripts/quiet_test.sh"
+printf 'gh api user >/dev/null 2>&1; echo "SUITE-SKIPPED: nothing here"; exit 87\n' > "$ROOT/skills/demo/scripts/skips_test.sh"
+printf 'PATH="%s/lib/stand-in-gh:$PATH"; ! gh auth status 2>/dev/null\n' "$SCRIPT_DIR" > "$ROOT/skills/demo/scripts/stands_test.sh"
+printf '[ -z "${GH_TOKEN-}${GITHUB_TOKEN-}" ]\n' > "$ROOT/skills/demo/scripts/token_test.sh"
+run_check "$GH_CHECK_PATH"
+expect "a suite that calls gh and exits 0 or skips itself fails, naming the suite and the call" 1 \
+    "quiet_test.sh exited 0 and reached the real gh" "    gh auth status" \
+    "skips_test.sh exited 87 and reached the real gh" "    gh api user" \
+    "ok: bash skills/demo/scripts/stands_test.sh" "ok: bash skills/demo/scripts/token_test.sh"
+if closing_has "bash skills/demo/scripts/quiet_test.sh" && closing_has "bash skills/demo/scripts/skips_test.sh"; then
+    pass "  ... and both are in the closing list"
+else
+    fail "  ... and both are in the closing list"
+fi
+
+GH_VALIDATOR="$WORK/gh-validator"
+printf '#!/bin/sh\ngh auth status >/dev/null 2>&1\nexit 0\n' > "$GH_VALIDATOR"
+chmod +x "$GH_VALIDATOR"
+new_tree
+export SHIRABE_BIN="$GH_VALIDATOR"
+run_check "$GH_CHECK_PATH"
+expect "a validator that calls gh and exits 0 fails the check, naming the call" 1 \
+    "    gh auth status" "shirabe validate reached the real gh"
+mkdir -p "$ROOT/scripts/lib/stand-in-gh"
+cp "$SCRIPT_DIR/lib/stand-in-gh/gh" "$ROOT/scripts/lib/stand-in-gh/gh"
+run_check "$GH_CHECK_PATH"
+expect "  ... and passes in a tree that has the stand-in" 0 "ok: shirabe validate"
+unset SHIRABE_BIN
+
+new_tree
+mkdir -p "$ROOT/scripts/cases"
+printf '#!/bin/sh\ngh pr list >/dev/null 2>&1\nexit 0\n' > "$ROOT/scripts/cases/calls.sh"
+chmod +x "$ROOT/scripts/cases/calls.sh"
+write_evals '{"skill_name": "demo", "evals": [{"id": 1, "name": "calls", "grader": "script", "handoff": "demo", "run": "scripts/cases/calls.sh"}]}'
+track_tree
+run_check "$GH_CHECK_PATH"
+expect "a script case that calls gh and exits 0 fails the check, naming the call" 1 \
+    "    gh pr list" "a script case reached the real gh"
+unset GH_TOKEN GITHUB_TOKEN
+if [ ! -s "$REALGH/calls" ]; then
+    pass "no call got past the guard"
+else
+    fail "no call got past the guard: $(cat "$REALGH/calls")"
+fi
+
 new_tree
 NOSHIRABE="$WORK/stubs-noshirabe"
 mkdir -p "$NOSHIRABE"
 cp "$STUBS/koto" "$STUBS/claude" "$NOSHIRABE/"
-run_check "$NOSHIRABE:$TOOLBIN:/usr/bin:/bin"
+run_check "$NOSHIRABE:$TOOLBIN:$SYSTEM_PATH"
 expect "no shirabe on PATH and none in the tree exits 2, naming it" 2 "not on PATH: shirabe"
 
 new_tree
@@ -496,6 +771,11 @@ marked_suite "$ROOT/skills/demo/scripts/d_test.sh" 1
 run_check
 expect "a failing suite among parallel ones fails the check, showing its output" 1 \
     "bash skills/demo/scripts/c_test.sh" "c_test.sh output"
+if closing_has "bash skills/demo/scripts/c_test.sh"; then
+    pass "  ... and the closing list names it"
+else
+    fail "  ... and the closing list names it: $OUT"
+fi
 order=$(printf '%s\n' "$OUT" | grep -E '^(ok|FAIL): bash ' | sed 's/.*scripts\///' | tr '\n' ' ')
 if [ "$order" = "a_test.sh b_test.sh c_test.sh d_test.sh " ]; then
     pass "results print in the glob's order, whichever suite finishes first"
@@ -1309,6 +1589,12 @@ else
     pass "  ... and prints no 0 of 0 count"
 fi
 
+if out_has "exempt: demo: It hands work to nothing."; then
+    pass "  ... and shows the exemption it passes by"
+else
+    fail "  ... and shows the exemption it passes by"
+fi
+
 new_tree
 rm "$ROOT/skills/demo/evals/evals.json"
 printf -- '---\nname: demo\ndescription: d\ndisable-model-invocation: true\n---\n' \
@@ -1316,6 +1602,19 @@ printf -- '---\nname: demo\ndescription: d\ndisable-model-invocation: true\n---\
 run_check
 expect "a skill with no evals.json has no script cases of its own" 0 \
     "no case ran: demo: no script case of its own and none hands off to it"
+
+new_tree
+write_evals '{"evals": [{"grader": "description", "name": "a", "prompt": "p", "expectations": ["e"]}]}'
+run_check
+expect "a skill with no script case and no exemption fails the check, named" 1 \
+    "FAIL: script cases: demo is uncovered: no script case and no exemption"
+
+new_tree
+echo 'Then invoke `/caller <topic>`.' >> "$ROOT/skills/demo/SKILL.md"
+mkdir -p "$ROOT/skills/caller"
+run_check
+expect "an exemption on a skill that makes a hand-off fails the check" 1 \
+    "FAIL: script cases: demo is uncovered: its exemption is refused" "skills/demo/SKILL.md:"
 
 new_tree
 rm "$ROOT/scripts/lib/script-cases.py"
@@ -1384,13 +1683,6 @@ EOF
     (cd "$ROOT" && git init -q . && git add -A) >/dev/null 2>&1
 }
 
-# closing_has <text>: whether the closing `check-skill: <skill> failed:` list
-# holds <text>.
-closing_has() {
-    awk -v t="$1" '/^check-skill: .* failed:$/ { s = 1; next } s && index($0, t) { f = 1 } END { exit !f }' <<EOF
-$OUT
-EOF
-}
 # below <first> <second>: whether a line holding <second> comes after the
 # first line holding <first>.
 below() {
@@ -1420,6 +1712,22 @@ if [ -e "$ROOT/mark.ran" ]; then
 else
     pass "  ... and no graded case's run is executed"
 fi
+
+# demo loses its own case: caller's still passes, so only the coverage check
+# can fail the gate, at one case at a time and at several.
+for jobs in 1 4; do
+    case_repo
+    write_evals '{"evals": [{"grader": "description", "name": "a", "prompt": "p", "expectations": ["e"]}]}'
+    CHECK_SKILL_JOBS=$jobs run_check
+    expect "an uncovered skill fails the check beside a passing hand-off case, at CHECK_SKILL_JOBS=$jobs" 1 \
+        "script cases at once: up to $jobs " \
+        "FAIL: script cases: demo is uncovered: no script case and no exemption"
+    if out_has "script case: caller"; then
+        fail "  ... but blames the case that passed"
+    else
+        pass "  ... and blames no case that passed"
+    fi
+done
 
 case_repo
 set_case caller 7 run scripts/cases/broken.sh
@@ -1948,11 +2256,11 @@ DELIVER_PARTS="coordinate 70 handoff-deliver-contract;coordinate 137 handoff-del
 for c in \
     "execute|execute 86 handoff-work-on-contract;execute 91 decide-first-routes;execute 95 decide-first-park-walk;execute 101 claim-check;execute 104 held-adopt;execute 105 held-plan-flow;coordinate 71 handoff-execute-contract;coordinate 136 roadmap-held-pull-request;coordinate 151 roadmap-held-fleet;coordinate 152 roadmap-held-walk;deliver 34 handoff-execute-contract" \
     "work-on|work-on 86 decide-first-gate;work-on 87 decide-first-routes;work-on 97 record-choice;work-on 101 review-level-local-rules;work-on 110 claim-decline;work-on 111 take-release;work-on 113 held-pr-push;coordinate 73 handoff-work-on-contract;coordinate 109 blocked-rows-backed-by-needs;coordinate 113 take-release;execute 86 handoff-work-on-contract;execute 91 decide-first-routes;execute 95 decide-first-park-walk;execute 101 claim-check;execute 104 held-adopt;execute 105 held-plan-flow;scope 72 decide-first-routes;scope 74 held-take;scope 75 held-publish" \
-    "scope|scope 72 decide-first-routes;scope 74 held-take;scope 75 held-publish;brief 20 rejection-subject-read-by-scope;coordinate 72 handoff-scope-contract;deliver 35 handoff-scope-contract;prd 27 rejection-subject-read-by-scope" \
+    "scope|scope 72 decide-first-routes;scope 74 held-take;scope 75 held-publish;scope 77 scope-hands-to-brief;scope 78 scope-hands-to-prd;scope 79 scope-hands-to-design;scope 80 scope-hands-to-plan;brief 20 rejection-subject-read-by-scope;coordinate 72 handoff-scope-contract;deliver 35 handoff-scope-contract;design 31 design-rejection-reaches-scope;explore 21 explore-hands-to-scope;prd 27 rejection-subject-read-by-scope" \
     "deliver|deliver 34 handoff-execute-contract;deliver 35 handoff-scope-contract;$DELIVER_PARTS;coordinate 108 unpaired-unit-refused-at-dispatch" \
     "coordinate|$DELIVER_PARTS;coordinate 71 handoff-execute-contract;coordinate 72 handoff-scope-contract;coordinate 73 handoff-work-on-contract;coordinate 116 handoff-coordinate-contract;coordinate 108 unpaired-unit-refused-at-dispatch;coordinate 109 blocked-rows-backed-by-needs;coordinate 113 take-release;coordinate 136 roadmap-held-pull-request;coordinate 151 roadmap-held-fleet;coordinate 152 roadmap-held-walk" \
     "pending|pending 7 listing-five-sessions;pending 8 no-prompt-path;pending 9 bare-session-anchor;pending 45 run-and-anchor-children;pending 10 provisional-review;pending 11 thin-skill;pending 24 question-lifecycle-engine;pending 27 attending-turns;pending 29 kept-answer-relay;pending 30 need-options-and-answer;pending 35 need-met-recheck" \
-    "plan|plan 61 handoff-review-plan-inputs;review-plan 18 handoff-plan-verdict"; do
+    "plan|plan 61 handoff-review-plan-inputs;review-plan 18 handoff-plan-verdict;scope 80 scope-hands-to-plan"; do
     skill=${c%%|*}
     want=${c#*|}
     OUT=$(cd "$REPO_ROOT" && PATH="$STUBS:$PATH" CHECK_SKILL_CHANGED="skills/$skill/evals/evals.json" \
@@ -2926,9 +3234,12 @@ cp "$SCRIPT_DIR/lib/suite-run.sh" "$SCRIPT_DIR/lib/suite-slice.sh" "$SCRIPT_DIR/
 printf '#schema\tskill-requires/v1\nkoto\tnext\t-\talways\ngh\t-\t-\talways\n' > "$RT/skills/coordinate/requires.tsv"
 printf '#!/bin/sh\necho real-koto\n' > "$WORK/rt-koto/koto"
 chmod +x "$WORK/rt-koto/koto"
+# gh=<n> is the exit the gh on the suite's PATH refuses with, read from that
+# file and not by calling it: the gh guard fails a suite that calls it
+# (scripts/lib/suite-run_test.sh has that case).
 rt_suite() { # rt_suite <name> <last lines>
     {
-        printf 'gh >/dev/null 2>&1; g=$?\nk=$(koto 2>/dev/null); kr=$?\n'
+        printf 'g=none; while read -r w n; do [ "$w" != exit ] || g=$n; done < "$(command -v gh)"\nk=$(koto 2>/dev/null); kr=$?\n'
         printf 'echo "%s tokens=${GH_TOKEN-unset}/${GITHUB_TOKEN-unset}/${GH_ENTERPRISE_TOKEN-unset} gh=$g koto=$kr:$k slice=${SUITE_SLICE-unset}" >> "$RT_MARKS"\n' "$1"
         printf '%s\n' "$2"
     } > "$RT_DIR/$1"

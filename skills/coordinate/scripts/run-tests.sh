@@ -4,10 +4,13 @@
 # Every *_test.sh beside this script runs with the GitHub tokens unset and
 # with a PATH built from nothing but the tools skills/coordinate/requires.tsv
 # declares and the POSIX utilities every script assumes (the COMMON list
-# below). `gh` and `koto` on that PATH are stubs that refuse to run, so a test
+# below). `koto` on that PATH is a stub that refuses to run, and `gh` is the
+# recorder of the suite runners' gh guard (scripts/lib/suite-run.sh), which
+# refuses and records the call: a suite that reached it fails, naming the call,
+# even when the program under test took the refusal and carried on. So a test
 # that reached the real GitHub or the real koto instead of its own stand-ins
-# fails loudly rather than passing on a network read, and a script that calls
-# an undeclared tool fails with "command not found". Engine suites
+# doesn't pass on a network read, and a script that calls an undeclared tool
+# fails with "command not found". Engine suites
 # (*_engine_test.sh), which drive real koto on purpose, get the real koto,
 # python3, which runs the fake S3 server (testdata/fake-s3.py) the cloud
 # suites share a bucket through, and flock or perl, whichever is installed,
@@ -116,15 +119,12 @@ fi
 T=$(mktemp -d "${TMPDIR:-/tmp}/coordinate-tests.XXXXXX") || { echo "run-tests: no temporary directory" >&2; exit 1; }
 trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/stubs"
-for tool in gh koto; do
-    printf '#!/bin/sh\necho "offline: a test reached the real %s; use a stand-in" >&2\nexit 97\n' "$tool" > "$T/stubs/$tool"
-    chmod +x "$T/stubs/$tool"
-done
 # The one koto call the stub answers is scripts/lib/koto-test-guard.sh's probe,
 # which every suite makes before its first case: with no real koto on this
 # PATH, nothing can reach a store, so it gets a session directory under the
 # guard's scratch HOME. Every other koto call still refuses.
 printf '#!/bin/sh\n[ "$*" = "session dir koto-test-guard-probe" ] && { echo "$HOME/.koto/sessions/koto-test-guard-probe"; exit 0; }\necho "offline: a test reached the real koto; use a stand-in" >&2\nexit 97\n' > "$T/stubs/koto"
+chmod +x "$T/stubs/koto"
 [ "$ENGINE" = 1 ] && rm -f "$T/stubs/koto"
 
 # The restricted PATH: declared tools plus the POSIX utilities.
@@ -148,6 +148,8 @@ EXTRA=
 [ "$ENGINE" = 1 ] && EXTRA="koto python3 flock perl"
 for tool in $COMMON $DECLARED $EXTRA; do
     [ -e "$T/stubs/$tool" ] && continue
+    # The gh guard's recorder is the only gh a suite gets (run_suite).
+    [ "$tool" = gh ] && continue
     p=$(command -v "$tool" 2>/dev/null) || continue
     case "$p" in /*) ln -sf "$p" "$T/path/$tool" ;; esac
 done
@@ -172,12 +174,13 @@ stopped() {
 trap 'stopped; exit 143' TERM
 trap 'stopped; exit 130' INT
 
-# One suite, on the restricted PATH with the tokens unset, started through
+# One suite, on the restricted PATH behind the gh guard's recorder, which the
+# library made and named in SR_GH_DIR, with the tokens unset, started through
 # the library's suite_run_direct so it has SIGINT and SIGQUIT at their
 # defaults, as when it is run by hand.
 run_suite() {
     suite_run_direct env -u GH_TOKEN -u GITHUB_TOKEN -u GH_ENTERPRISE_TOKEN \
-        PATH="$T/stubs:$T/path" "$T/path/bash" "$2"
+        PATH="$SR_GH_DIR:$T/stubs:$T/path" "$T/path/bash" "$2"
 }
 SUITE_RUN_EXEC=run_suite
 # A malformed row of the declared skips stops the run before any suite runs.

@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """check-evals-shape.py - check the shape of a skill's evals/evals.json.
 
-Usage: scripts/lib/check-evals-shape.py <evals.json> <SKILL.md>
+Usage:
+  scripts/lib/check-evals-shape.py <evals.json> <SKILL.md>
+  scripts/lib/check-evals-shape.py --case-parts [<root>]
 
 The pull request gate (scripts/check-skill.sh) runs this on every changed
 skill. It checks the file the eval harness reads without running it:
@@ -64,6 +66,35 @@ six-space key under that and its `type:` and `leg:` eight-space keys. A
 template laid out otherwise derives no gate target, and the `shape ok` line,
 which lists the targets, shows it.
 
+--case-parts checks the parts of the scripts under scripts/cases/ instead. A
+script that takes a part has one script case per part, and a case pointed at
+another valid part still passes, so this fails when a part a script accepts is
+named by no `grader: script` case, or by more than one. It reads every skill's
+evals.json under <root> (default: this checkout), since one script's cases can
+be spread over several skills. scripts/lib/check-evals-shape_test.py runs it on
+the checkout, which is what starts it on a pull request.
+
+The parts are read from the line of the script that refuses any other word. A
+file under scripts/cases/ has exactly one of these, starting in column one:
+
+  - `[ "$#" -eq 0 ] || { echo "<text>"; exit <n>; }`: it takes no part;
+  - `[ "$#" -eq 1 ] && [ "$1" = <part> ] || { echo "<text>"; exit <n>; }`: it
+    takes that one;
+  - `case "$1" in` or `case "${1:-}" in`: it takes the labels of the arms. Each
+    arm is one line, `<part>|<part>) ... ;;`, and the last is
+    `*) echo "<text>"; exit <n> ;;`, or `*) usage ;;` under a
+    `usage() { echo "<text>"; exit <n>; }` line.
+
+<n> isn't 0 and <text> expands nothing, so no other word gets past that line.
+Above it the script may count its arguments (`$#`) but not read one: a part
+taken there would go unseen, so `$1`, `$@`, `shift` and the like fail the
+script. Any other form fails too, naming the file: a script whose parts can't
+be read is not taken for one that has none.
+
+This is a reading of lines, not of bash. It checks the first word only, so the
+values of a second one go unseen, and it doesn't see an argument read by a file
+the script sources, or a recognised line that bash never runs.
+
 A skill with no evals.json passes only when its SKILL.md declares
 `disable-model-invocation: true`, read the way scripts/check-evals-exist.sh
 reads it (the phrase anywhere in the file). Otherwise the missing file fails.
@@ -75,8 +106,10 @@ Needs git when the file has a script case (containment reads git's index).
 Standard library only.
 
 Exit codes:
-  0 - the file is sound, or absent from a reference-only skill
-  1 - the file is malformed or missing; every problem is printed
+  0 - the file is sound, or absent from a reference-only skill; with
+      --case-parts, each part is named by exactly one case
+  1 - the file is malformed or missing, or --case-parts found a problem; every
+      problem is printed
   2 - usage error
 """
 
@@ -93,6 +126,21 @@ TEMPLATED = re.compile(r"\{\{[A-Za-z_][A-Za-z0-9_]*\}\}")
 LEG_FLAG = re.compile(r"--koto-leg=[^\s`'\":]+:([A-Za-z0-9][A-Za-z0-9._-]*|\{\{[A-Za-z_][A-Za-z0-9_]*\}\})")
 DECLARED_NOTE = "declared for the templated leg"
 GRADERS = ("script", "description")
+CASES_DIR = "scripts/cases"
+# The forms a case script refuses a word it doesn't know in (--case-parts).
+PART = r"[A-Za-z0-9][A-Za-z0-9._-]*"
+SAY_AND_EXIT = r'echo "[^"$`\\]*"; exit [1-9][0-9]*'
+REFUSES = r' \|\| \{ %s; \}\s*$' % SAY_AND_EXIT
+NO_PART = re.compile(r'\[ "\$#" -eq 0 \]' + REFUSES)
+ONE_PART = re.compile(r'\[ "\$#" -eq 1 \] && \[ "\$1" = (%s) \]' % PART + REFUSES)
+PART_CASE = re.compile(r'case "\$(?:1|\{1:-\})" in\s*$')
+PART_ARM = re.compile(r"\s*(%s(?:\s*\|\s*%s)*)\).*;;\s*$" % (PART, PART))
+REFUSING_ARM = re.compile(r"\s*\*\) (?:(usage)|%s) ;;\s*$" % SAY_AND_EXIT)
+USAGE = re.compile(r"usage\(\) \{ %s; \}\s*$" % SAY_AND_EXIT)
+# The ways a script reads an argument, a count of them ($#) aside. `${!` is one
+# whatever follows it, since ${!#} and ${!n} name an argument by its number.
+READS_ARG = re.compile(r"\$[1-9@*]|\$\{!|\$\{#?[1-9@*]|\b(?:shift|getopts|BASH_ARGV)\b|\bset --"
+                       r"|\b(?:for|select) \w+\s*(?:;|do\b|$)")
 
 
 def load_script_cases():
@@ -450,9 +498,110 @@ def check_release_subset(path, evals):
     return problems
 
 
+def script_parts(text):
+    """(the parts a case script accepts, None), or (None, why they can't be read)."""
+    lines = text.split("\n")
+    found = []
+    early = None  # the first line above the recognised one that reads an argument
+    for number, line in enumerate(lines):
+        no_part, one, case = NO_PART.match(line), ONE_PART.match(line), PART_CASE.match(line)
+        if not found and not (no_part or one or case) and early is None:
+            if READS_ARG.search(line) and not line.lstrip().startswith("#"):
+                early = line.strip()
+        if no_part:
+            found.append([])
+        if one:
+            found.append([one.group(1)])
+        if case:
+            parts = []
+            for arm in lines[number + 1:]:
+                if not arm.strip() or arm.lstrip().startswith("#"):
+                    continue
+                refusing = REFUSING_ARM.match(arm)
+                if refusing:
+                    if refusing.group(1) and not any(map(USAGE.match, lines[:number])):
+                        return None, ('no `usage() { echo "<text>"; exit <n>; }` line is above its '
+                                      "`case`")
+                    break
+                labels = PART_ARM.match(arm) if arm.count(";;") == 1 else None
+                if labels is None:
+                    return None, ("the line %r of its `case` on $1 is neither a one-line arm nor "
+                                  "a `*)` arm that refuses" % arm.strip())
+                parts.extend(re.split(r"\s*\|\s*", labels.group(1)))
+            else:
+                return None, "its `case` on $1 has no `*)` arm that refuses"
+            found.append(parts)
+    if len(found) != 1:
+        return None, ("it has %d of the lines that say which parts a script takes, not one"
+                      % len(found))
+    if early is not None:
+        return None, ("%r reads an argument above the line that says which parts it takes; move "
+                      "it below" % early)
+    return found[0], None
+
+
+def check_case_parts(root):
+    """Each part of each script under scripts/cases/ has one case; (problems, parts seen)."""
+    problems = []
+    named = {}  # (script, part) -> the cases naming it
+    for path in sorted(glob.glob(os.path.join(glob.escape(root), "skills", "*", "evals",
+                                              "evals.json"))):
+        rel = os.path.relpath(path, root)
+        try:
+            with open(path, encoding="utf-8") as fh:
+                evals = json.load(fh)["evals"]
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            problems.append("%s: its cases can't be read: %s" % (rel, exc))
+            continue
+        for index, entry in enumerate(evals if isinstance(evals, list) else []):
+            if not isinstance(entry, dict) or entry.get("grader") != "script":
+                continue
+            run = entry.get("run")
+            words = run.split() if isinstance(run, str) else []
+            if len(words) > 1:
+                named.setdefault((os.path.normpath(words[0]), words[1]), []).append(
+                    "%s: %s" % (rel, label(index, entry)))
+    seen = 0
+    for folder, dirs, files in os.walk(os.path.join(root, CASES_DIR)):
+        dirs.sort()
+        for name in sorted(files):
+            path = os.path.join(folder, name)
+            script = os.path.relpath(path, root)
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                parts, why = script_parts(fh.read())
+            if why is not None:
+                problems.append("%s: can't tell which parts it takes: %s; see --case-parts in "
+                                "scripts/lib/check-evals-shape.py for the forms it reads"
+                                % (script, why))
+                continue
+            for part in parts:
+                seen += 1
+                cases = named.get((script, part), [])
+                if not cases:
+                    problems.append("%s: no case runs its part `%s`; add a `grader: script` case "
+                                    "whose `run` is `%s %s`" % (script, part, script, part))
+                elif len(cases) > 1:
+                    problems.append("%s: %d cases run its part `%s`, not one: %s"
+                                    % (script, len(cases), part, "; ".join(cases)))
+    if not seen and not problems:
+        problems.append("%s: no script there takes a part, so nothing was checked"
+                        % os.path.join(root, CASES_DIR))
+    return problems, seen
+
+
 def main(argv):
+    if argv[1:2] == ["--case-parts"] and len(argv) <= 3:
+        root = argv[2] if len(argv) == 3 else os.path.dirname(os.path.dirname(
+            os.path.dirname(os.path.realpath(__file__))))
+        problems, seen = check_case_parts(root)
+        for problem in problems:
+            sys.stderr.write(problem + "\n")
+        if not problems:
+            print("case parts ok: %d parts, each run by one case" % seen)
+        return 1 if problems else 0
     if len(argv) != 3:
-        sys.stderr.write("usage: check-evals-shape.py <evals.json> <SKILL.md>\n")
+        sys.stderr.write("usage: check-evals-shape.py <evals.json> <SKILL.md>\n"
+                         "       check-evals-shape.py --case-parts [<root>]\n")
         return 2
     evals_path, skill_md = argv[1], argv[2]
 

@@ -537,5 +537,165 @@ eq "an 8000-line fenced log is skipped, the question after it kept" "Should the 
 [ "$ELAPSED" -lt 15 ] && ok "an 8000-line report is read in ${ELAPSED}s, well inside koto's action timeout" ||
     bad "an 8000-line report is read inside koto's action timeout" "${ELAPSED}s"
 
+# --- what is read, and when a read fails (shirabe#2270) ------------------------------------
+
+# again: the extraction once more on the session as it stands.
+again() {
+    : > "$KOTO_STORE/calls"
+    OUT=$(bash "$Q" --session "$S" 2>"$T/err")
+    RC=$?
+    cp "$KOTO_STORE/calls" "$T/q.calls"
+    seen "$OUT" >/dev/null
+}
+record_reads() { grep -c "^context get $S record/" "$T/q.calls"; }
+owner_reads() { grep -c '^decisions open --person owner' "$T/q.calls"; }
+# failed_run [exit code]: a run of the step that ended badly, as koto logs it.
+failed_run() {
+    log_ev "$S" default_action_executed "{\"state\":\"report_questions\",\"exit_code\":${1:-2},\"stderr\":\"report-questions: reading the open questions\",\"stdout\":\"\"}"
+}
+unread_word() { printf '%s' "$OUT" | tr ' ' '\n' | grep '^unread:'; }
+OPEN= UNREAD= WAITS= PRE=open_pre
+run "holding none w1" "The loader is in review." "$WORKER"
+again
+eq "reads: a report that asks nothing, with nothing open here, is none" "0 none" "$RC $(word)"
+eq "reads: it takes koto's open questions and nothing of the record" "1 0" "$(owner_reads) $(record_reads)"
+run "holding none w1" "Should it ship?" "$WORKER"
+again
+[ "$(record_reads)" -gt 0 ] && ok "reads: a question in the text brings the record's reads back" || bad "reads: a question in the text brings the record's reads back" "$(cat "$T/q.calls")"
+# koto's combined read fails, as open_pre's fixtures are laid down anew each run.
+fail_pre() { open_pre; : > "$KOTO_STORE/decisions/open-fail"; }
+PRE=fail_pre
+run "holding none w1" "The loader is in review." "$WORKER"
+eq "failed read: it stops the step, with no verdict" "2 " "$RC $OUT"
+failed_run 2; failed_run -1; again
+eq "failed read: so does the third" "2 " "$RC $OUT"
+failed_run 137; again
+eq "spent: after three bad runs, one item and no verdict of none" "0 questions 1|unread:koto-questions" "$RC $(printf '%s' "$OUT" | cut -d' ' -f1-2)|$(unread_word)"
+eq "spent: neither koto's questions nor the record are read" "0 0" "$(owner_reads) $(record_reads)"
+eq "spent: the item is the script's own, held by no identity" "question|self|true||2" \
+    "$(list | jq -r '.[0] | "\(.kind)|\(.source)|\(.unread)|\(.identity // "")|\(.options | length)"')"
+run "holding 12 w1" "Should it ship?" "$WORKER"
+failed_run; failed_run; failed_run; again
+eq "spent: a question in the text is kept beside it" "questions 2|Should it ship?" \
+    "$(printf '%s' "$OUT" | cut -d' ' -f1-2)|$(list | jq -r '[.[] | select(.unread != true) | .text] | join("|")')"
+case "$(list | jq -r '.[] | select(.unread) | .text')" in *"about pull request #12"*) ok "spent: the item names the report's pull request" ;;
+    *) bad "spent: the item names the report's pull request" "$(list)" ;; esac
+# The normal read also takes a question that worker's own coordinate session
+# passed up, whoever raised it, so the reader by hand is told to look for one.
+case "$(list | jq -r '.[] | select(.unread) | .text')" in *"latest pass-up in koto decisions history <identity> was made by its session, coordinate-...-w1-<stamp>"*) ok "spent: the item tells how to know a passed-up question" ;;
+    *) bad "spent: the item tells how to know a passed-up question" "$(list)" ;; esac
+log_to "$S" report_questions wait; log_to "$S" report_facts report_questions; again
+eq "spent: a later visit reads koto again, and its failure stops the step" "2 1" "$RC $(owner_reads)"
+# The part the item names is the last run's own, never an earlier one's.
+said() { list | jq -r '.[] | select(.unread) | .text' | grep -o ', the last one while reading [^.]*'; }
+run "holding none w1" "The loader is in review." "$WORKER"
+failed_run; failed_run; failed_run; again
+eq "spent: the item names the part the last run stopped at" ", the last one while reading the open questions" "$(said)"
+run "holding none w1" "The loader is in review." "$WORKER"
+failed_run; failed_run
+log_ev "$S" default_action_executed '{"state":"report_questions","exit_code":-1,"stderr":"background run r3 was lost","stdout":""}'
+again
+eq "spent: when the last run named no part, neither does the item" "0 questions 1|" "$RC $(printf '%s' "$OUT" | cut -d' ' -f1-2)|$(said)"
+# Over the cap with the tries spent: back to the worker, and nothing is lost,
+# since its next report reads koto again.
+PRE=open_pre OPEN="$QA:w1"
+run "holding none w1" "$(for i in 1 2 3 4 5 6 7 8 9 10 11; do echo "Question $i?"; done)" "$WORKER"
+failed_run; failed_run; failed_run; again
+eq "spent: a text over the cap is overflow, with no list stored" "0 overflow|unread:koto-questions|1" \
+    "$RC $(word)|$(unread_word)|$(list > /dev/null 2>&1; echo $?)"
+log_to "$S" report_questions rebrief; log_to "$S" report_facts report_questions
+printf 'Shorter now.' > "$T/report"; koto context add "$S" worker_report --from-file "$T/report"
+again
+eq "spent: the worker's next report reads koto again and finds its question" "0 questions 1|$QA" \
+    "$RC $(printf '%s' "$OUT" | cut -d' ' -f1-2)|$(list | jq -r '.[0].identity')"
+PRE=fail_pre OPEN=
+run "holding none rr" "$(escalation 4 1)" "$COORD"
+failed_run; failed_run; failed_run; again
+eq "spent: a coordinator's escalation, which can't be checked unread, goes to the human" "0 unreadable" "$RC $(word)"
+run "unknown w1" "The loader is in review."
+failed_run; failed_run; failed_run; again
+eq "spent: a report with no holding opens the item too" "0 questions 1" "$RC $(printf '%s' "$OUT" | cut -d' ' -f1-2)"
+PRE=open_pre
+# A count that can't be read, on a log that can still be sealed against.
+run "holding none w1" "The loader is in review." "$WORKER"
+log_ev "$S" default_action_executed '"not an object"'
+again
+eq "count: one that can't be read is taken as spent, never as none" "0 questions 1|unread:koto-questions" "$RC $(printf '%s' "$OUT" | cut -d' ' -f1-2)|$(unread_word)"
+case "$(list | jq -r '.[0].text')" in *"failed tries can't be counted"*) ok "count: and the item says so" ;; *) bad "count: and the item says so" "$(list)" ;; esac
+eq "hold: when the visit's runs can't be read it hands back to the tick" "0 this visit's runs can't be read, so there is nothing to wait on: tick" \
+    "$(bash "$Q" --hold --session "$S" 2>/dev/null > "$T/hold"; echo "$? $(cat "$T/hold")")"
+run "holding none w1" "The loader is in review." "$WORKER"
+eq "hold: with no background run in this visit it returns at once" "0 no background run in this visit: tick" \
+    "$(bash "$Q" --hold --session "$S" 2>/dev/null > "$T/hold"; echo "$? $(cat "$T/hold")")"
+# A runner that is gone while what it started lives on. The stand-ins below
+# only wait for a file, and are found by their command line as the real ones
+# are; no process is killed.
+held() { bash "$Q" --hold --session "$S" --at-most "$1" > "$T/hold" 2>/dev/null; echo "$? $(cat "$T/hold")"; }
+log_ev "$S" background_started '{"state":"report_questions","run_id":"r1"}'
+RUND="$(bash "$HERE/coord-log.sh" action-runs --session "$S" --state report_questions | jq -r '.dir')/runs/r1"
+mkdir -p "$RUND" "$T/left"
+( : ) & GONE=$!
+wait "$GONE"
+jq -nc --argjson p "$GONE" '{runner_pid: $p}' > "$RUND/run.json"
+printf 'while [ ! -f "%s" ]; do sleep 0.2; done\n' "$T/left/stop" > "$T/left/report-questions.sh"
+cp "$T/left/report-questions.sh" "$T/left/koto"
+bash "$T/left/report-questions.sh" --session "$S-other" &
+eq "hold: a lost run, with nothing of it left, returns at once" "0 the run's runner is gone: tick" "$(held 20)"
+bash "$T/left/report-questions.sh" --session "$S" &
+eq "hold: a read that outlives its runner is waited for, within the bound" "0 still running after 2 seconds: tick" "$(held 2)"
+( sleep 2; : > "$T/left/stop" ) &
+eq "hold: and once that read has ended it returns" "0 the run's runner is gone: tick" "$(held 60)"
+wait
+rm -f "$T/left/stop"
+bash "$T/left/koto" decisions open --person owner --at "$S" --format v1 &
+eq "hold: koto's read left on its own is waited for too" "0 still running after 2 seconds: tick" "$(held 2)"
+: > "$T/left/stop"; wait
+
+# --- a run stopped past koto's listing --------------------------------------------------------
+
+# cut_run <pattern>: the script killed as it makes the first koto call the
+# pattern matches, a write being made first. Sets OUT and RC.
+cat > "$T/koto-cut" <<'CUT'
+#!/usr/bin/env bash
+PAT=$(cat "$CUT_DIR/cut-at")
+# shellcheck disable=SC2254 # the pattern is one on purpose
+case "$*" in
+    $PAT)
+        case "$1 $2" in "context add") koto "$@" ;; esac
+        : > "$CUT_DIR/cut-made"
+        kill -9 "$(cat "$CUT_DIR/cut-pid")"
+        exit 1 ;;
+esac
+exec koto "$@"
+CUT
+chmod +x "$T/koto-cut"
+cut_run() {
+    printf '%s' "$1" > "$T/cut-at"
+    rm -f "$T/cut-made"
+    OUT=$(CUT_DIR="$T" TMPDIR="$T" KOTO_BIN="$T/koto-cut" bash -c 'echo $$ > "$1"; exec bash "$2" --session "$3"' _ "$T/cut-pid" "$Q" "$S" 2>"$T/err")
+    RC=$?
+    [ -f "$T/cut-made" ] || bad "cut: the run reaches [$1]" "$(cat "$T/err")"
+}
+OPEN="$QA:w1 $QB:w1"
+run "holding none w1" "The loader is in review." "$WORKER"
+koto context remove "$S" coord/questions.json > /dev/null 2>&1; rm -f "$KOTO_STORE/context/$S/coord/questions.json"
+cut_run "decisions content read $QB"
+eq "cut: stopped at the second question's content, no verdict and no list" "137 |1" "$RC $OUT|$(list > /dev/null 2>&1; echo $?)"
+again
+eq "cut: the next run has both questions" "0 questions 2|$QA $QB" "$RC $(printf '%s' "$OUT" | cut -d' ' -f1-2)|$(list | jq -r 'map(.identity) | join(" ")')"
+cut_run "context add * coord/questions.json *"
+eq "cut: stopped between storing the list and sealing it, no verdict" "137 " "$RC $OUT"
+again
+eq "cut: the next run seals the whole list" "0 questions 2" "$RC $(printf '%s' "$OUT" | cut -d' ' -f1-2)"
+PRE=round_pre OPEN="$QA:w7"
+run "holding none rr" "Done." "$COORD"
+rm -f "$KOTO_STORE/context/$S/coord/questions.json"
+cut_run "decisions history $QA"
+eq "cut: stopped at a question's history, no verdict and no list" "137 |1" "$RC $OUT|$(list > /dev/null 2>&1; echo $?)"
+again
+eq "cut: the next run has it" "0 questions 1|$QA" "$RC $(printf '%s' "$OUT" | cut -d' ' -f1-2)|$(list | jq -r '.[0].identity')"
+OPEN=
+PRE=
+
 tokens_ok report-questions
 done_tests report-questions

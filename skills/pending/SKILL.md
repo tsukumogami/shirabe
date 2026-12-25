@@ -53,6 +53,10 @@ position, the session's anchor when it has one, and `also_at` any further
 anchors read), across every machine koto reaches: a question raised on another
 machine is listed like one raised here.
 
+Allow `pending` and `render --person owner` 90 seconds each. Add what
+`SHIRABE_KOTO_READ_TIMEOUT` has above 25, and six seconds for each second
+`SHIRABE_KOTO_CALL_TIMEOUT` has above 10. A call cut off early prints nothing.
+
 When `unread` names `tree`, this machine's own store was read as well, and a
 question or need only that read found has `store_only: true`: say beside it
 that it was found in this machine's store and may be outside this session's
@@ -151,7 +155,8 @@ empty when there is none): questions the owner already answered in the
 prompt whose answer koto refused. Each answer is kept on this machine, and
 the question is never put to the owner again. Show each with the owner's
 `reply`, when they gave it (`kept_at`) and the `root` session that closes it
-with its `relay_command`. After that print `held`, `provisional`, `answered`, `unseen` and
+with its `relay_command`; when both are null the root couldn't be read just
+now, and a later pass may give it. After that print `held`, `provisional`, `answered`, `unseen` and
 `incomplete`, each under its heading and each marked empty when there is
 nothing.
 
@@ -329,7 +334,9 @@ shirabe question answer <identity>
 ```
 
 Allow that call 150 seconds, or 60 more than `SHIRABE_KOTO_READ_TIMEOUT` when
-that is set above 80: cut off early, it prints no retry.
+that is set above 80: cut off early, it prints no retry. Where
+`SHIRABE_KOTO_CALL_TIMEOUT` is set above 10, add five seconds to either for
+each second above it.
 
 A pick, or a reply typed as "Other", is recorded as the owner's own words,
 verified. A reply the owner types in chat instead is their answer too, but
@@ -365,13 +372,16 @@ root. A question whose answer is kept refuses a new answer (`field` is
 answer is owed, not done. Tell the person it isn't
 recorded yet, and run the printed `retry_command` once, as printed, from this
 same session and in this same turn, since an answer can't be recorded once its
-turn ends. Allow the call the seconds the message names: 370 for a default
-retry, longer than a two-minute call, and never more than 590. If the retry
+turn ends. The retry itself gives koto longer, so add nothing to it. Allow the
+call the seconds the message names: 440 after a default run, longer than
+a two-minute call, and never more than 590 unless the first run gave each koto
+call more than 10 seconds. If the retry
 doesn't record it either, tell the person their answer couldn't be recorded,
 that the question stays open and that a later pass asks it again; don't put it to them
 again in this one. A `settle` in step 2 that exits 10 is owed too, but isn't
 tied to the turn: keep its `retry_command` and run it before the pass ends or
-at the next pass. While the pass goes on, run `render --person owner` again
+at the next pass, with the `SHIRABE_KOTO_CALL_TIMEOUT` its message names set
+in front, since that retry doesn't carry it. While the pass goes on, run `render --person owner` again
 before the next prompt, since an answer can free a question `held` behind it
 and another session may have closed one. When it prints no prompt, move on to
 the needs, unless the Order rule above ends an unscoped pass in a looping

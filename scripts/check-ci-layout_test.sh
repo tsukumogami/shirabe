@@ -417,6 +417,235 @@ else
     fail "job-level block on its own group (rc=$RC): $OUT"
 fi
 
+# A job that can run on macOS needs a limit of its own. runner_job <dir>
+# <runs-on> [<limit>] [<matrix line>] writes runner.yml with one job.
+runner_job() {
+    good "$1"
+    {
+        printf 'name: Runner\n%s\n' "$ON_PR"
+        printf 'concurrency:\n  group: %s\n  cancel-in-progress: %s\n' "$GROUP" "$CANCEL"
+        printf 'jobs:\n  suite:\n'
+        [ -z "${4:-}" ] || printf '    strategy:\n      matrix:\n        %s\n' "$4"
+        printf '    runs-on: %s\n' "$2"
+        [ -z "${3:-}" ] || printf '    timeout-minutes: %s\n' "$3"
+        printf '    steps:\n      - run: "true"\n'
+    } >"$1/runner.yml"
+}
+# limit_case <fails|passes> <what> <runs-on> [<limit>] [<matrix line>]
+LIMIT_CASE=0
+limit_case() {
+    local dir
+    LIMIT_CASE=$((LIMIT_CASE + 1))
+    dir="$T/limit-$LIMIT_CASE"
+    runner_job "$dir" "$3" "${4:-}" "${5:-}"
+    guard "$dir"
+    if [ "$1" = fails ] && [ "$RC" -eq 1 ] && has "runner.yml: macos-time-limit: job suite " \
+        && [ "$(count ': macos-time-limit: ')" -eq 1 ]; then
+        pass "time limit: $2 fails, naming the job"
+    elif [ "$1" = passes ] && [ "$RC" -eq 0 ]; then
+        pass "time limit: $2 passes"
+    else
+        fail "time limit: $2 should be: $1 (rc=$RC): $OUT"
+    fi
+}
+
+READY_OS='os: ${{ fromJSON(github.event.pull_request.draft && '"'"'["ubuntu-latest"]'"'"' || '"'"'["ubuntu-latest", "macos-latest"]'"'"') }}'
+limit_case fails "a macOS job with no limit" macos-latest
+limit_case passes "a macOS job with a limit" macos-latest 20
+limit_case passes "a Linux job with no limit" ubuntu-latest
+limit_case fails "a matrix that names macOS" '${{ matrix.os }}' "" 'os: [ubuntu-latest, macos-latest]'
+limit_case passes "a matrix that names macOS, with a limit," '${{ matrix.os }}' 90 'os: [ubuntu-latest, macos-latest]'
+limit_case passes "a matrix of Linux runners" '${{ matrix.os }}' "" 'os: [ubuntu-latest, ubuntu-24.04]'
+limit_case fails "a macOS runner in a matrix include" '${{ matrix.runner }}' "" 'include: [{arch: x64, runner: ubuntu-latest}, {arch: arm64, runner: macos-14}]'
+limit_case fails "a macOS runner in a matrix written as fromJSON" '${{ matrix.os }}' "" "$READY_OS"
+limit_case fails "a runner taken from another job's output" '${{ needs.plan.outputs.os }}'
+limit_case fails "a matrix taken from another job's output" '${{ matrix.os }}' "" 'os: ${{ fromJSON(needs.plan.outputs.os) }}'
+limit_case fails "a runner taken from a repository variable" '${{ vars.RUNNER }}'
+limit_case fails "a runner taken from a variable in brackets" "\${{ vars['RUNNER'] }}"
+limit_case fails "a runner group with no labels" '{group: big}'
+limit_case fails "a runner group with no labels in a matrix" '${{ matrix.r }}' "" 'r: [{group: big}]'
+# These name Linux too, so only the reading of the value itself can fail them:
+# the fallback or the group's name says nothing about the runner a job gets.
+limit_case fails "a job output with a Linux fallback" "\${{ needs.plan.outputs.os || 'ubuntu-latest' }}"
+limit_case fails "a repository variable with a Linux fallback" "\${{ vars.RUNNER || 'ubuntu-latest' }}"
+limit_case fails "a variable in brackets with a Linux fallback" "\${{ vars['RUNNER'] || 'ubuntu-latest' }}"
+limit_case fails "a dispatch payload with a Linux fallback" "\${{ github.event.client_payload.os || 'ubuntu-latest' }}"
+limit_case fails "an input in brackets with a Linux fallback" "\${{ inputs['os'] || 'ubuntu-latest' }}"
+limit_case fails "a matrix from a job output with a Linux fallback" '${{ matrix.os }}' "" \
+    "os: \${{ fromJSON(needs.plan.outputs.os || '[\"ubuntu-latest\"]') }}"
+limit_case fails "a runner group with no labels whose name says Linux" '{group: linux-big}'
+limit_case fails "a label list that names no system" '[self-hosted, arm64]'
+limit_case passes "a label list that names Linux" '[self-hosted, linux, arm64]'
+limit_case passes "a runner group with a Linux label" '{group: big, labels: ubuntu-latest}'
+# Only the values `runs-on` takes count, each on its own. NEXT starts another
+# matrix key under the first.
+NEXT=$'\n        '
+limit_case fails "a runner that names no system beside target: [linux-x64, darwin-arm64]" \
+    '${{ matrix.host }}' "" "host: [self-hosted]${NEXT}target: [linux-x64, darwin-arm64]"
+limit_case passes "a matrix whose runners all name Linux, beside a target that names macOS," \
+    '${{ matrix.host }}' "" "host: [ubuntu-latest, [self-hosted, linux]]${NEXT}target: [linux-x64, macos-arm64]"
+limit_case fails "a runner that names no system beside one that names Linux" \
+    '${{ matrix.host }}' "" 'host: [ubuntu-latest, self-hosted]'
+limit_case fails "a runner group with no labels in a matrix whose name says Linux" \
+    '${{ matrix.r }}' "" 'r: [{group: linux-big}]'
+limit_case passes "a runner group with a Linux label in a matrix" \
+    '${{ matrix.r }}' "" 'r: [{group: big, labels: [self-hosted, linux]}]'
+limit_case fails "a runner group whose name says Linux and whose label names no system" \
+    '{group: linux-big, labels: self-hosted}'
+limit_case fails "an include entry whose runner names no system and whose target names Linux" \
+    '${{ matrix.host }}' "" "host: [ubuntu-latest]${NEXT}include: [{host: self-hosted, target: linux-x64}]"
+limit_case passes "an include entry that adds no runner" \
+    '${{ matrix.host }}' "" "host: [ubuntu-latest]${NEXT}include: [{host: ubuntu-24.04}, {target: arm64}]"
+limit_case fails "an include given as an expression" \
+    '${{ matrix.host }}' "" "host: [ubuntu-latest]${NEXT}include: \${{ fromJSON(inputs.more) }}"
+limit_case fails "a runner key the matrix doesn't have" '${{ matrix.host }}' "" 'target: [linux-x64]'
+limit_case fails "a matrix list written as an expression that names Linux" \
+    '${{ matrix.host }}' "" "host: \${{ fromJSON('[\"ubuntu-latest\", \"self-hosted\"]') }}"
+limit_case fails "a matrix value with a Linux fallback" "\${{ matrix.host || 'ubuntu-latest' }}" "" 'host: [self-hosted]'
+limit_case fails "an expression that picks between a runner that names Linux and one that names no system" \
+    "\${{ github.event_name == 'push' && 'ubuntu-latest' || 'self-hosted' }}"
+limit_case passes "a field of a matrix value that names Linux" \
+    '${{ matrix.box.runner }}' "" 'box: [{runner: ubuntu-latest, arch: x64}]'
+limit_case fails "a field of a matrix value that names no system" \
+    '${{ matrix.box.runner }}' "" 'box: [{runner: self-hosted, target: linux-x64}]'
+limit_case passes "a label list that names Linux beside a matrix value" \
+    '[self-hosted, linux, "${{ matrix.arch }}"]' "" 'arch: [x64, arm64]'
+limit_case fails "a limit given as a boolean" macos-latest true
+limit_case fails "a limit in quotes" macos-latest '"20"'
+limit_case fails "GitHub's own default written out" macos-latest 360
+limit_case fails "a limit of 0" macos-latest 0
+limit_case fails "a limit given as an expression" macos-latest '${{ fromJSON(vars.LIMIT) }}'
+limit_case fails "a limit picked by a matrix value" macos-latest "\${{ matrix.suite == 'big' && 120 || 90 }}" 'suite: [big, small]'
+
+# The workflows as committed, macos-floor.yml's own limits among them.
+guard "$SCRIPT_DIR/../.github/workflows"
+if [ -f "$SCRIPT_DIR/../.github/workflows/macos-floor.yml" ] && [ "$RC" -eq 0 ]; then
+    pass "time limit: the committed workflows pass, macos-floor.yml among them"
+else
+    fail "time limit: the committed workflows should pass (rc=$RC): $OUT"
+fi
+
+# input_runner <dir> <input default> [<value a caller passes>]: a reusable
+# workflow whose job takes its runner from an input.
+input_runner() {
+    good "$1"
+    {
+        printf 'name: Reusable\non:\n  workflow_call:\n    inputs:\n      runs-on:\n'
+        printf '        type: string\n        default: %s\n' "$2"
+        printf 'jobs:\n  suite:\n    runs-on: ${{ inputs.runs-on }}\n    steps:\n      - run: "true"\n'
+    } >"$1/reusable.yml"
+    [ -z "${3:-}" ] || {
+        printf 'name: Caller\non: workflow_dispatch\njobs:\n  call:\n'
+        printf '    uses: ./.github/workflows/reusable.yml\n    with:\n      runs-on: %s\n' "$3"
+    } >"$1/caller.yml"
+}
+input_runner "$T/input-linux" ubuntu-latest ubuntu-24.04
+guard "$T/input-linux"
+LINUX_RC=$RC LINUX_OUT=$OUT
+input_runner "$T/input-default" macos-latest
+guard "$T/input-default"
+DEFAULT_RC=$RC DEFAULT_OUT=$OUT
+input_runner "$T/input-caller" ubuntu-latest macos-latest
+guard "$T/input-caller"
+WANT="reusable.yml: macos-time-limit: job suite can run on macOS through the input runs-on and has no"
+if [ "$LINUX_RC" -eq 0 ] && [ "$DEFAULT_RC" -eq 1 ] && [ "$RC" -eq 1 ] && has "$WANT" \
+    && grep -qF -- "$WANT" <<<"$DEFAULT_OUT" && [ "$(count ': macos-time-limit: ')" -eq 1 ]; then
+    pass "time limit: a runner input fails when its default or a caller here names macOS, and passes when neither does"
+else
+    fail "runner input: linux (rc=$LINUX_RC) $LINUX_OUT; default (rc=$DEFAULT_RC) $DEFAULT_OUT; caller (rc=$RC) $OUT"
+fi
+
+# input_case <what> <dir>: a runner input that can be macOS, one finding.
+input_case() {
+    guard "$2"
+    if [ "$RC" -eq 1 ] && has "$WANT" && [ "$(count ': macos-time-limit: ')" -eq 1 ]; then
+        pass "time limit: a runner input fails when $1"
+    else
+        fail "time limit: a runner input should fail when $1 (rc=$RC): $OUT"
+    fi
+}
+input_runner "$T/input-options" ubuntu-latest
+sed 's/^  workflow_call:/  workflow_dispatch:/; s/^        type: string/        type: choice\n        options: [ubuntu-latest, macos-latest]/' \
+    "$T/input-options/reusable.yml" >"$T/options.yml" && mv "$T/options.yml" "$T/input-options/reusable.yml"
+input_case "one of its options is macOS" "$T/input-options"
+input_runner "$T/input-matrix" ubuntu-latest '${{ matrix.os }}'
+{
+    printf 'name: Caller\non: workflow_dispatch\njobs:\n  call:\n    strategy:\n      matrix:\n'
+    printf '        os: [ubuntu-latest, macos-latest]\n    uses: ./.github/workflows/reusable.yml\n'
+    printf '    with:\n      runs-on: ${{ matrix.os }}\n'
+} >"$T/input-matrix/caller.yml"
+input_case "a caller here passes macOS from its matrix" "$T/input-matrix"
+input_runner "$T/input-fallback" self-hosted
+sed "s/{{ inputs.runs-on }}/{{ inputs.runs-on || 'ubuntu-latest' }}/" \
+    "$T/input-fallback/reusable.yml" >"$T/fallback.yml" && mv "$T/fallback.yml" "$T/input-fallback/reusable.yml"
+guard "$T/input-fallback"
+if grep -qF "|| 'ubuntu-latest'" "$T/input-fallback/reusable.yml" && [ "$RC" -eq 1 ] \
+    && has "reusable.yml: macos-time-limit: job suite may run on macOS"; then
+    pass "time limit: a runner input that names no system fails, whatever its fallback names"
+else
+    fail "time limit: a runner input with a Linux fallback should fail (rc=$RC): $OUT"
+fi
+# array_case <fails|passes> <default>: the input is read as one label or a JSON
+# array of them, the way validate-docs.yml, pr-body.yml and lifecycle.yml do.
+array_case() {
+    local dir="$T/input-array-$1"
+    input_runner "$dir" "$2"
+    sed "s/{{ inputs.runs-on }}/{{ startsWith(inputs.runs-on, '[') \&\& fromJSON(inputs.runs-on) || inputs.runs-on }}/" \
+        "$dir/reusable.yml" >"$T/array.yml" && mv "$T/array.yml" "$dir/reusable.yml"
+    guard "$dir"
+    if grep -qF "'[') && fromJSON(inputs.runs-on) || inputs.runs-on }}" "$dir/reusable.yml" \
+        && { { [ "$1" = fails ] && [ "$RC" -eq 1 ] && has "reusable.yml: macos-time-limit: job suite may run on macOS"; } \
+            || { [ "$1" = passes ] && [ "$RC" -eq 0 ]; }; }; then
+        pass "time limit: a runner input read as a JSON array, given $2, $1"
+    else
+        fail "time limit: a runner input read as a JSON array, given $2, should be: $1 (rc=$RC): $OUT"
+    fi
+}
+array_case fails "'[\"self-hosted\", \"arm64\"]'"
+array_case passes "'[\"self-hosted\", \"linux\"]'"
+# caller_case <fails|passes> <what> <matrix.host list>: a caller here passes
+# matrix.host to the input, and its matrix has a target that names Linux.
+caller_case() {
+    local dir="$T/input-caller-matrix-$1"
+    input_runner "$dir" ubuntu-latest
+    {
+        printf 'name: Caller\non: workflow_dispatch\njobs:\n  call:\n    strategy:\n      matrix:\n'
+        printf '        host: %s\n        target: [linux-x64]\n' "$3"
+        printf '    uses: ./.github/workflows/reusable.yml\n    with:\n      runs-on: ${{ matrix.host }}\n'
+    } >"$dir/caller.yml"
+    guard "$dir"
+    if [ "$1" = fails ] && [ "$RC" -eq 1 ] && has "reusable.yml: macos-time-limit: job suite may run on macOS" \
+        && [ "$(count ': macos-time-limit: ')" -eq 1 ]; then
+        pass "time limit: a runner input fails when $2"
+    elif [ "$1" = passes ] && [ "$RC" -eq 0 ]; then
+        pass "time limit: a runner input passes when $2"
+    else
+        fail "time limit: a runner input should be: $1 when $2 (rc=$RC): $OUT"
+    fi
+}
+caller_case fails "a caller's matrix has a runner that names no system" '[ubuntu-latest, self-hosted]'
+caller_case passes "a caller's matrix has only Linux runners" '[ubuntu-latest, ubuntu-24.04]'
+# The caller passes on an input of its own, whose default is the second
+# argument; it also calls itself, which has to end.
+forwarded() {
+    input_runner "$1" ubuntu-latest
+    {
+        printf 'name: Forward\non:\n  workflow_call:\n    inputs:\n      os:\n'
+        printf '        type: string\n        default: %s\njobs:\n' "$2"
+        printf '  call:\n    uses: ./.github/workflows/reusable.yml\n    with:\n      runs-on: ${{ inputs.os }}\n'
+        printf '  again:\n    uses: ./.github/workflows/forward.yml\n    with:\n      os: ${{ inputs.os }}\n'
+    } >"$1/forward.yml"
+}
+forwarded "$T/input-forward" macos-latest
+input_case "a caller here passes on an input that can be macOS" "$T/input-forward"
+forwarded "$T/input-forward-linux" ubuntu-24.04
+guard "$T/input-forward-linux"
+if [ "$RC" -eq 0 ]; then
+    pass "time limit: a runner input passed on from an input that is Linux passes"
+else
+    fail "time limit: a Linux runner input passed on should pass (rc=$RC): $OUT"
+fi
+
 # Malformed input is exit 2 with one line naming the file, never a traceback.
 one_line_refusal() { # <file name>
     [ "$RC" -eq 2 ] && [ "$(printf '%s\n' "$OUT" | wc -l)" -eq 1 ] && has "$1" && ! has "Traceback"
@@ -803,7 +1032,7 @@ macos_job() { # <root> <runs-on value>
         printf 'name: Old\n%s\n' "$ON_PR"
         printf 'concurrency:\n  group: %s\n  cancel-in-progress: %s\n' "$GROUP" "$CANCEL"
         printf 'jobs:\n  lint:\n    strategy:\n      matrix:\n        os: %s\n' "$2"
-        printf '    runs-on: ${{ matrix.os }}\n    steps:\n      - run: "true"\n'
+        printf '    runs-on: ${{ matrix.os }}\n    timeout-minutes: 20\n    steps:\n      - run: "true"\n'
     } >"$1/.github/workflows/old.yml"
 }
 tree "$T/tree-macos-kept"
@@ -1340,6 +1569,9 @@ gate_workflow "$T/gated-filter" "on:
     paths:
       - 'skills/**'
       - 'scripts/**'"
+# The two lists differ here, which rule filter-pairs wants a row for.
+printf 'gate.yml\t%s\ta reason\n' 'scripts/lib/**' 'scripts/**' \
+    >"$T/gated-filter/scripts/ci/path-pair-exemptions.tsv"
 tree_guard "$T/gated-filter"
 if [ "$RC" -eq 0 ]; then
     pass "a gate workflow whose pull_request and push filters cover the row's globs passes"
@@ -1547,6 +1779,158 @@ if [ "$TRACKED_RC" -eq 1 ] && grep -qF 'filter `later/out.txt` matches no tracke
     pass "a file on disk that git doesn't track keeps no filter alive"
 else
     fail "untracked file (rc=$TRACKED_RC: $TRACKED_OUT; tracked rc=$RC: $OUT)"
+fi
+
+# --- A workflow's two path filters (rule filter-pairs) ------------------------
+#
+# paired <root> <pull request's lines> <push's lines>: the good tree, a few
+# more files and gate.yml with those lines under its two triggers.
+paired() {
+    tree "$1"
+    mkdir -p "$1/docs/guides"
+    touch "$1/README.md" "$1/page.js" "$1/docs/README.md" "$1/docs/guides/a.md"
+    gate_workflow "$1" "on:
+  pull_request:$2
+  push:$3"
+    tree_guard "$1"
+}
+# paths <key> <filter>...: one filter list, for paired.
+paths() {
+    printf '\n    %s:' "$1"
+    shift
+    printf "\n      - '%s'" "$@"
+}
+pair_row() { # <root> <workflow> <path>
+    printf '%s\t%s\ta reason\n' "$2" "$3" >>"$1/scripts/ci/path-pair-exemptions.tsv"
+}
+MAIN='
+    branches: [main]'
+PAIR_TABLE=scripts/ci/path-pair-exemptions.tsv
+
+paired "$T/pair-pr-only" "$(paths paths README.md page.js)" "$MAIN$(paths paths README.md)"
+if [ "$RC" -eq 1 ] && [ "$(count ': filter-pairs: ')" -eq 1 ] \
+    && has 'gate.yml: filter-pairs: the push `paths` list lacks `page.js`, which the pull_request list has' \
+    && has "add a row for \`page.js\` with the reason to $PAIR_TABLE"; then
+    pass "a path only the pull request has fails, naming the workflow, the side, the path and the table"
+else
+    fail "path on the pull request only (rc=$RC): $OUT"
+fi
+
+paired "$T/pair-push-only" "$(paths paths README.md)" "$MAIN$(paths paths README.md page.js 'docs/**')"
+if [ "$RC" -eq 1 ] && [ "$(count ': filter-pairs: ')" -eq 2 ] \
+    && has 'the pull_request `paths` list lacks `page.js`, which the push list has' \
+    && has 'the pull_request `paths` list lacks `docs/**`, which the push list has'; then
+    pass "paths only the push has fail, each named"
+else
+    fail "paths on the push only (rc=$RC): $OUT"
+fi
+
+paired "$T/pair-same" "$(paths paths README.md page.js 'docs/**' '!docs/README.md')" \
+    "$MAIN
+    # why
+    paths:
+      - 'docs/**'
+      # a comment
+      - 'page.js'
+      - 'README.md'
+      - 'page.js'
+      - '!docs/README.md'"
+if [ "$RC" -eq 0 ]; then
+    pass "the same filters in another order, with comments and a repeat, are a match"
+else
+    fail "same filters (rc=$RC): $OUT"
+fi
+
+# The same three filters; on the push the last one takes the file in again.
+paired "$T/pair-negated" "$(paths paths page.js 'docs/**' '!docs/guides/**')" \
+    "$MAIN$(paths paths page.js '!docs/guides/**' 'docs/**')"
+NEGATED_RC=$RC
+NEGATED_OUT=$OUT
+pair_row "$T/pair-negated" gate.yml -
+tree_guard "$T/pair-negated"
+if [ "$NEGATED_RC" -eq 1 ] && [ "$(grep -c ': filter-pairs: ' <<<"$NEGATED_OUT")" -eq 1 ] \
+    && grep -qF 'the pull_request and push `paths` lists have a `!` filter in a different place' <<<"$NEGATED_OUT" \
+    && grep -qF "add a row for \`-\` with the reason to $PAIR_TABLE" <<<"$NEGATED_OUT" && [ "$RC" -eq 0 ]; then
+    pass "a ! filter in another place fails, and passes with a - row"
+else
+    fail "order of a ! filter (rc=$NEGATED_RC: $NEGATED_OUT; with a row rc=$RC: $OUT)"
+fi
+
+paired "$T/pair-negated-missing" "$(paths paths 'docs/**' '!docs/guides/**')" "$MAIN$(paths paths 'docs/**')"
+if [ "$RC" -eq 1 ] && [ "$(count ': filter-pairs: ')" -eq 1 ] && has 'the push `paths` list lacks `!docs/guides/**`'; then
+    pass "a ! filter only one side has fails"
+else
+    fail "missing ! filter (rc=$RC): $OUT"
+fi
+
+# main-job-watch.yml and macos-floor-watchdog.yml are written this way.
+paired "$T/pair-push-open" "$(paths paths README.md)" "$MAIN"
+if [ "$RC" -eq 0 ]; then
+    pass "a push with no filter passes, whatever the pull request filters"
+else
+    fail "unfiltered push (rc=$RC): $OUT"
+fi
+
+paired "$T/pair-pr-open" "" "$MAIN$(paths paths README.md)"
+OPEN_RC=$RC
+OPEN_OUT=$OUT
+paired "$T/pair-kinds" "$(paths paths README.md)" "$MAIN$(paths paths-ignore 'docs/**')"
+KINDS_RC=$RC
+KINDS_OUT=$OUT
+paired "$T/pair-ignore" "$(paths paths-ignore 'docs/**' page.js)" "$MAIN$(paths paths-ignore 'docs/**')"
+if [ "$OPEN_RC" -eq 1 ] && grep -qF 'filter-pairs: the pull_request trigger has no path filter and the push trigger has `paths`' <<<"$OPEN_OUT" \
+    && [ "$KINDS_RC" -eq 1 ] && grep -qF 'the pull_request trigger has `paths` and the push trigger has `paths-ignore`' <<<"$KINDS_OUT" \
+    && [ "$RC" -eq 1 ] && has 'the push `paths-ignore` list lacks `page.js`, which the pull_request list has'; then
+    pass "a filter on the push alone and paths against paths-ignore fail, and two paths-ignore lists are compared"
+else
+    fail "kinds of filter (open rc=$OPEN_RC: $OPEN_OUT; kinds rc=$KINDS_RC: $KINDS_OUT; ignore rc=$RC: $OUT)"
+fi
+
+# Which pushes reach main.
+NOT_MAIN=""
+for push in "
+    tags: ['v*']" "
+    branches: ['release/**']" "
+    branches: ['**', '!main']" "
+    branches-ignore: [main]"; do
+    paired "$T/pair-elsewhere" "$(paths paths README.md)" "$push$(paths paths page.js)"
+    [ "$RC" -eq 0 ] || NOT_MAIN="$NOT_MAIN$push: $OUT"
+done
+TO_MAIN=""
+for push in "" "
+    branches: ['m*']" "
+    branches-ignore: [old]"; do
+    paired "$T/pair-to-main" "$(paths paths README.md)" "$push$(paths paths page.js)"
+    { [ "$RC" -eq 1 ] && [ "$(count ': filter-pairs: ')" -eq 2 ]; } || TO_MAIN="$TO_MAIN$push: $OUT"
+done
+if [ -z "$NOT_MAIN" ] && [ -z "$TO_MAIN" ]; then
+    pass "a push of tags or of other branches makes no pair; one whose branches reach main any other way does"
+else
+    fail "pushes that reach main (no pair wanted: $NOT_MAIN; a pair wanted: $TO_MAIN)"
+fi
+
+paired "$T/pair-row" "$(paths paths README.md page.js)" "$MAIN$(paths paths README.md)"
+pair_row "$T/pair-row" gate.yml page.js
+tree_guard "$T/pair-row"
+ROW_RC=$RC
+pair_row "$T/pair-row" gate.yml README.md
+pair_row "$T/pair-row" gate.yml -
+pair_row "$T/pair-row" gone.yml page.js
+tree_guard "$T/pair-row"
+if [ "$ROW_RC" -eq 0 ] && [ "$RC" -eq 1 ] && [ "$(count ': filter-pairs: ')" -eq 3 ] \
+    && has "$PAIR_TABLE: filter-pairs: the row of gate.yml \`README.md\` exempts nothing" \
+    && has 'the row of gate.yml `-` exempts nothing' && has 'the row of gone.yml `page.js` exempts nothing'; then
+    pass "a row with a reason exempts its path, and a row for no difference fails"
+else
+    fail "pair rows (rc=$ROW_RC, then rc=$RC): $OUT"
+fi
+
+printf 'gate.yml\tpage.js\n' >"$T/pair-row/$PAIR_TABLE"
+tree_guard "$T/pair-row"
+if one_line_refusal "path-pair-exemptions.tsv:1: not a row of 3 tab-separated fields"; then
+    pass "a pair row with no reason exits 2 with one line"
+else
+    fail "pair row with no reason (rc=$RC): $OUT"
 fi
 
 guard --root

@@ -458,12 +458,14 @@ expect "event: a retried step's child is handed out again" 0 "step=step-1 child=
 check "event: a retried step sends nothing more" '[ "$(sent)" = 1 ]'
 
 # A record that can't be read or written: a koto in front of the real one
-# fails that one call.
+# fails that one call. It reads its input to the end first: `next` pipes date
+# into the add, and a date that finds the pipe closed writes an error to
+# next's stderr where SIGPIPE is ignored.
 REAL_KOTO=$(command -v koto)
 mkdir -p "$WORK/badkoto"
 cat > "$WORK/badkoto/koto" <<EOF
 #!/usr/bin/env bash
-case "\$1 \$2 \$4" in "context \$BAD_CALL child_opened/"*) echo broken; echo broken >&2; exit 3 ;; esac
+case "\$1 \$2 \$4" in "context \$BAD_CALL child_opened/"*) cat >/dev/null; echo broken; echo broken >&2; exit 3 ;; esac
 exec "$REAL_KOTO" "\$@"
 EOF
 chmod +x "$WORK/badkoto/koto"
@@ -471,9 +473,15 @@ for call in exists add; do
     setup "ev-bad-$call" "$FOUR"
     RC=0
     OUT=$(cd "$REPO" && BAD_CALL=$call PATH="$WORK/badkoto:$PATH" bash "$SG" next "$SESSION" 2 "$TASKS" 2>"$ERR") || RC=$?
-    check "event: when the record's $call fails, next hands the child out as before and sends nothing" \
-        '[ "$RC" = 0 ] && [ "$OUT" = "group=1 mode=checkout
-step=step-1 child=ev-bad-'"$call"'.step-1" ] && [ ! -s "$ERR" ] && [ "$(sent)" = 0 ]'
+    label="event: when the record's $call fails, next hands the child out as before and sends nothing"
+    # Each condition that doesn't hold is named in the failure.
+    broken=""
+    [ "$RC" = 0 ] || broken="$broken; exit $RC, not 0"
+    [ "$OUT" = "group=1 mode=checkout
+step=step-1 child=ev-bad-$call.step-1" ] || broken="$broken; stdout [$(printf '%s' "$OUT" | tr '\n' '|')]"
+    [ ! -s "$ERR" ] || broken="$broken; stderr not empty [$(head -c 400 "$ERR" | tr '\n' '|')]"
+    [ "$(sent)" = 0 ] || broken="$broken; $(sent) event(s) sent, not 0"
+    if [ -z "$broken" ]; then pass "$label"; else fail "$label: ${broken#; }"; fi
 done
 # A group is recorded before its events: when the events don't go out with it,
 # the next `next`, which finds the group open, sends them.

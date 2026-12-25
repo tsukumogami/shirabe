@@ -695,11 +695,83 @@ else
     fail "this repository's left-out lists: [$left]"
 fi
 
+# -- a suite in slices ---------------------------------------------------------
+
+# sliced_tree: demo, which needs jq, runs in two slices in a job of its own.
+sliced_tree() {
+    fresh
+    yq -i '.env.FLOOR_SLICED_SUITES = "demo"
+        | .jobs.floor.strategy.matrix.suite = ["other"]
+        | .jobs.demo = {
+            "name": "macOS floor: demo (${{ matrix.slice }}/2)",
+            "strategy": {"fail-fast": false, "matrix": {"slice": [1, 2]}},
+            "runs-on": "macos-latest",
+            "env": {"SUITE_SLICE": "${{ matrix.slice }}/2"},
+            "steps": [
+              {"uses": "actions/checkout@v4", "with": {"fetch-depth": 0}},
+              {"uses": "./.github/actions/setup-suites", "with": {"jq": true}},
+              {"env": {"SUITE": "demo"}, "run": "scripts/check-bash-floor.sh --backend system \"$SUITE\""}]}' \
+        "$CASE/macos-floor.yml"
+    set_input floor jq false
+}
+sliced_tree
+check
+if [ "$RC" -eq 0 ] && has "1 in a job each and 1 in the folded job; in slices: demo"; then
+    pass "a suite run in slices by a job of its own, with its own setup, passes"
+else
+    fail "sliced suite (rc=$RC): $OUT"
+fi
+# sliced_fails <label> <yq edit> <text>
+sliced_fails() {
+    sliced_tree
+    yq -i "$2" "$CASE/macos-floor.yml"
+    check
+    if [ "$RC" -eq 1 ] && has "$3"; then pass "$1 fails"; else fail "$1 (rc=$RC): $OUT"; fi
+}
+sliced_fails "a sliced suite with no job" 'del(.jobs.demo)' \
+    "suite demo: is in FLOOR_SLICED_SUITES, but 0 jobs of macos-floor.yml with a slice matrix run it"
+sliced_fails "a sliced suite with two jobs" '.jobs.demo2 = .jobs.demo' \
+    "suite demo: is in FLOOR_SLICED_SUITES, but 2 jobs"
+sliced_fails "a sliced job whose suite the list doesn't name" 'del(.env.FLOOR_SLICED_SUITES)' \
+    "suite demo: runs in slices in macos-floor.yml job demo, but isn't a floor suite FLOOR_SLICED_SUITES names"
+sliced_fails "a sliced suite no workflow runs" '.env.FLOOR_SLICED_SUITES = "demo gone"' \
+    "suite gone: is in FLOOR_SLICED_SUITES, but no workflow runs it"
+sliced_fails "a suite both sliced and folded" '.env.FLOOR_SLICED_SUITES = "demo short"' \
+    "suite short: is in FLOOR_SLICED_SUITES and in FLOOR_FOLDED_SUITES"
+sliced_fails "a sliced job whose name has another slice count" \
+    '.jobs.demo.name = "macOS floor: demo (${{ matrix.slice }}/3)"' "suite demo: macos-floor.yml job demo is named"
+sliced_fails "a sliced job that sets no SUITE_SLICE" 'del(.jobs.demo.env)' "sets SUITE_SLICE to ''"
+sliced_fails "a condition on a sliced job's floor step" '.jobs.demo.steps[2].if = "matrix.slice != 2"' \
+    "the floor step of macos-floor.yml job demo has a condition"
+sliced_fails "a sliced job without a tool the suite's own job installs" '.jobs.demo.steps[1].with.jq = false' \
+    "suite demo: setup differs from floor-a.yml job test"
+
+# The suites job of this repository's macos-floor.yml, run here: the suites it
+# gives the floor matrix, the folded job and the slices are every floor suite,
+# each once, and the sliced ones are recorded in the notice.
+FLOOR_YML="$SCRIPT_DIR/../.github/workflows/macos-floor.yml"
+yq -r '.jobs.suites.steps[] | select(.id == "list") | .run' "$FLOOR_YML" >"$T/list-step.sh"
+: >"$T/list-out"
+list_log=$(cd "$SCRIPT_DIR/.." && GITHUB_OUTPUT="$T/list-out" \
+    FLOOR_FOLDED_SUITES=$(yq -r '.env.FLOOR_FOLDED_SUITES' "$FLOOR_YML") \
+    FLOOR_SLICED_SUITES=$(yq -r '.env.FLOOR_SLICED_SUITES' "$FLOOR_YML") bash "$T/list-step.sh" 2>&1)
+placed=$({ sed -n 's/^alone=//p' "$T/list-out" | jq -r '.[]'
+    sed -n 's/^folded=//p' "$T/list-out" | tr ' ' '\n'
+    yq -r '.env.FLOOR_SLICED_SUITES' "$FLOOR_YML" | tr ' ' '\n'; } | LC_ALL=C sort)
+want=$(sed -n 's/^suites=//p' "$T/list-out" | jq -r '.[]' | LC_ALL=C sort)
+if [ -n "$want" ] && [ "$placed" = "$want" ] \
+    && grep -qxF "::notice title=macOS floor: sliced::coordinate" <<<"$list_log"; then
+    pass "this repository's suites job places every floor suite once, coordinate in the slices"
+else
+    fail "suites job: placed [$placed], want [$want], log: $list_log"
+fi
+
 fresh
 rm "$CASE/macos-floor.yml"
 check
-if [ "$RC" -eq 1 ] && has "macos-floor.yml is missing"; then
-    pass "no macos-floor.yml fails"
+if [ "$RC" -eq 1 ] && has "macos-floor.yml is missing, so the suites it runs lose their daily macOS run on main" \
+    && has "the lists in NOT_DAILY run in their own workflows" && ! has "no suite runs after merge"; then
+    pass "no macos-floor.yml fails, saying which macOS runs are lost and which aren't"
 else
     fail "no safety net (rc=$RC): $OUT"
 fi

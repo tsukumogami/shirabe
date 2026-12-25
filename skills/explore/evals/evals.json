@@ -281,6 +281,20 @@
       "grader": "script",
       "handoff": "explore",
       "run": "scripts/cases/skill-leg-result.sh explore"
+    },
+    {
+      "id": 21,
+      "name": "explore-hands-to-scope",
+      "grader": "script",
+      "handoff": "scope",
+      "run": "scripts/cases/explore-handoff.sh scope"
+    },
+    {
+      "id": 22,
+      "name": "explore-hands-to-charter",
+      "grader": "script",
+      "handoff": "charter",
+      "run": "scripts/cases/explore-handoff.sh charter"
     }
   ]
 }

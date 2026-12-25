@@ -602,6 +602,36 @@ fn a_record_koto_cannot_find_is_refused_before_koto_is_asked() {
 }
 
 #[test]
+fn a_typed_reply_whose_flag_check_ran_out_of_time_is_owed_with_a_retry_that_records_it() {
+    // A slow `decisions answer --help` says nothing about --typed, so koto
+    // isn't reported as too old: the reply can be given in this turn only.
+    let s = Standin::new();
+    typed_koto(&s);
+    s.write("slow-help", "2");
+    let h = harness(&s, Some("typed-later-turn"));
+    let mut env = ATTENDED.to_vec();
+    env.push(("SHIRABE_KOTO_CALL_TIMEOUT", "1"));
+    let out = answer_typed(&s, &h, &["--words"], &env);
+    let j = json(&out.stdout);
+    assert_eq!(out.status.code(), Some(10), "{j}");
+    let retry = j["error"]["retry_command"].as_str().unwrap();
+    assert!(
+        retry.contains("--typed") && retry.contains("--call-timeout 3"),
+        "{j}"
+    );
+    assert!(answers(&s).is_empty(), "{:?}", s.log());
+
+    // The limit the retry carries is long enough for the same slow koto.
+    let again = answer_typed(&s, &h, &["--words", "--call-timeout", "3"], &ATTENDED);
+    assert!(
+        again.status.success(),
+        "{}",
+        String::from_utf8_lossy(&again.stdout)
+    );
+    assert_eq!(answers(&s).len(), 1);
+}
+
+#[test]
 fn a_test_account_home_naming_no_usable_directory_is_ignored() {
     // Debug builds read KOTO_TEST_ACCOUNT_HOME only when it names an
     // existing absolute directory; otherwise the user database's home, never

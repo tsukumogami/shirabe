@@ -20,8 +20,20 @@ When adding or modifying a skill:
      templates.
 
    Coverage counts script-graded cases only. A skill with none is
-   **uncovered**: `scripts/check-evals-exist.sh` and `run-evals.sh --all` name
-   it in a warning, `warning: uncovered: <skill>`, and neither fails on it.
+   **uncovered** and fails every check that reads it: `run-evals.sh`, the pull
+   request's skill gate and `scripts/check-evals-exist.sh` each name it,
+   `UNCOVERED <skill>: <why>`, and exit 1. A skill that hands work to no other
+   skill is exempt instead: put `"script_case_exemption": "<reason>"` beside
+   `evals` in its `evals.json`, and each run prints
+   `exempt: <skill>: <reason>`. An exemption is refused, and the skill
+   uncovered, when it gives no reason, when the skill has a script case, or
+   when the skill carries a mark of a hand-off: a leg or a child template in
+   its koto templates, a row in `scripts/check-handoff.routes.tsv`, or
+   Markdown that starts another skill, writes a key into another skill's
+   session or under `chain/`, writes a dispatch note, or makes the discard
+   commit a parent reads. The refusal names each mark and its line. The marks
+   are text, so a hand-off made some other way isn't found: a reviewer still
+   checks the reason (`handoff_marks()` in `scripts/lib/script-cases.py`).
 
 2. **Pass the skill gate.** A pull request's definition of done for a skill
    change is `scripts/check-skill.sh --changed <skill-name>`: `shirabe
@@ -73,14 +85,14 @@ description is listed as `DESCRIBED` and never run or counted; a case with
 no or an unknown `grader` is listed as refused, and no flag or environment
 variable changes that. A selection that runs no script-graded case (a skill
 whose cases are all descriptions, or a `--scenario` that matches none) prints
-one line in place of the total and exits 0:
+one line in place of the total:
 
 ```text
 no case ran: <skill>: <why>
 ```
 
-`--all` keeps its total, and adds `warning: uncovered: <skill>` for each
-uncovered skill. It needs `python3`, `git` and whatever its cases' scripts need (koto, for the
+Whatever it selects, a run exits 1 when a skill it names is uncovered, and
+prints an exempt skill's reason. It needs `python3`, `git` and whatever its cases' scripts need (koto, for the
 hand-off cases), and it runs on any host, macOS's `/bin/bash` 3.2 included.
 
 ```bash
@@ -98,7 +110,8 @@ scripts/run-evals.sh --scenario <case-name> <skill-name>
 ```
 
 Exit status: 0 every script-graded case run passed, or the selection ran
-none; 1 a script-graded case failed or was refused, or a usage error in the
+none, and no skill is uncovered; 1 a script-graded case failed or was refused,
+a skill is uncovered, or a usage error in the
 arguments `run-evals.sh` reads itself; 2 a usage error `script-cases.py`
 caught or a file it could not read or write; 3 a missing prerequisite
 (`python3`, `git`). The header of `scripts/run-evals.sh` lists every option.
@@ -293,14 +306,18 @@ policy, the same as a change to the case's assertions.
 
 ## Tests and GitHub
 
-Tests don't depend on GitHub or on the caller's sign-in. A suite started through
-`scripts/run-suites.sh`, and a test program started by cargo, begins with the
-GitHub tokens unset and a `gh` that records its arguments and refuses. A
-recorded call fails the suite or the test program afterwards, even when every
-case passed, and the report names the call. `shirabe validate` runs
-`gh auth status` at its first GitHub read, which a plan or roadmap can need when
-the environment names a pull request, as it does in CI. A test that validates
-one can pass on your machine without a stand-in and fail there.
+Tests don't depend on GitHub or on the caller's sign-in. Every suite runner here
+(`scripts/run-suites.sh`, `scripts/check-skill.sh`, `scripts/check-bash-floor.sh`
+and `skills/coordinate/scripts/run-tests.sh`) starts a suite with the GitHub
+tokens unset and a `gh` that records its arguments and refuses, and so does cargo
+a test program. A recorded call fails the suite or the test program afterwards,
+even when every case passed, and the report names the call. `check-skill.sh` runs
+its script cases the same way, and its validate step with
+`scripts/lib/stand-in-gh` in front, whose answers aren't recorded.
+`shirabe validate` runs `gh auth status` at its first GitHub read, which a plan
+or roadmap can need when the environment names a pull request, as it does in CI.
+A test that validates one can pass on your machine without a stand-in and fail
+there.
 
 - **A script suite** puts `scripts/lib/stand-in-gh` first on PATH, or a fake
   of its own that gives the answers it needs.
@@ -314,21 +331,17 @@ one can pass on your machine without a stand-in and fail there.
   one test under a name the test chooses.
 
 The guard is in `scripts/lib/suite-run.sh` and
-`scripts/lib/cargo-test-runner.sh`. These have no guard, so a call to the real
-`gh` there goes unreported:
+`scripts/lib/cargo-test-runner.sh`. A call to the real `gh` goes unreported from:
 
-- A suite that `scripts/check-skill.sh` or `scripts/check-bash-floor.sh` starts
-  itself. A skill whose row in `scripts/ci/skill-paths.tsv` names
-  `scripts/run-suites.sh` as its runner is guarded under `check-skill.sh` too.
 - A suite or a test program you start directly. Use
   `scripts/run-suites.sh <suite>` or `cargo test`.
+- A script case that `scripts/run-evals.sh` starts, or `scripts/skill-gate.sh`
+  in its own run of `script-cases.py --all`. The case doesn't get the GitHub
+  tokens, but nothing records its `gh` calls.
 - `cargo test --manifest-path <path>` run from outside the checkout, where cargo
   doesn't read `.cargo/config.toml`.
 - A `gh` that isn't found through the PATH the test was given: one named by its
   full path, or found on a PATH the test sets itself, such as `/usr/bin:/bin`.
-
-`skills/coordinate/scripts/run-tests.sh` puts its own `gh` first. That one
-refuses but doesn't record, so a suite that ignores the refusal still passes.
 
 Run `scripts/lib/suite-run_test.sh`, the suite runner's own suite, directly with
 `bash` and not through `scripts/run-suites.sh`: its output says "command not

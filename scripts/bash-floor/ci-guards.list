@@ -7,6 +7,7 @@ scripts/check-disabled-cases_test.sh
 scripts/check-former-filters_test.sh
 scripts/check-koto-test-guard_test.sh
 scripts/check-macos-floor-legs_test.sh
+scripts/check-macos-floor-limit_test.sh
 scripts/check-macos-floor-setup_test.sh
 scripts/check-setup-script-copy_test.sh
 scripts/check-suite-slices_test.sh

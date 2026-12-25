@@ -7,6 +7,10 @@ name: Check koto-open
 # skip cannot pass as green. The macOS leg runs the suite on the bash 3.2 floor
 # through scripts/check-bash-floor.sh; koto is absent there, so the stand-in
 # cases run on 3.2 and the engine cases run on Linux.
+# On macOS the engine cases run in macos-floor.yml's smoke job
+# (scripts/bash-floor/smoke.list), daily and before a release, with the newest
+# koto. koto is left out of this leg to save macOS minutes on each pull request,
+# so a break that shows only on macOS with koto is found after the merge.
 
 on:
   # The two paths lists below must match; edit both together.
@@ -97,6 +101,7 @@ jobs:
         # scripts/check-macos-floor-legs.sh holds the one copy of this line.
         os: ${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.draft && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
