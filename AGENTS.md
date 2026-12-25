@@ -31,9 +31,11 @@ When adding or modifying a skill:
    its koto templates, a row in `scripts/check-handoff.routes.tsv`, or
    Markdown that starts another skill, writes a key into another skill's
    session or under `chain/`, writes a dispatch note, or makes the discard
-   commit a parent reads. The refusal names each mark and its line. The marks
-   are text, so a hand-off made some other way isn't found: a reviewer still
-   checks the reason (`handoff_marks()` in `scripts/lib/script-cases.py`).
+   commit a parent reads. The refusal names each mark: one in Markdown with its
+   file and line, one in a template with its state and file, and a row in
+   `scripts/check-handoff.routes.tsv` with only that file. The marks are text,
+   so a hand-off made some other way isn't found: a reviewer still checks the
+   reason (`handoff_marks()` in `scripts/lib/script-cases.py`).
 
 2. **Pass the skill gate.** A pull request's definition of done for a skill
    change is `scripts/check-skill.sh --changed <skill-name>`: `shirabe
