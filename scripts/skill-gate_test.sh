@@ -693,7 +693,8 @@ run_gate_on() {
 same() { if [ "$2" = "$3" ]; then pass "$1"; else fail "$1" "got [$2], want [$3]"; fi; }
 TREE_BIN="$(cd "$REPO" && pwd)/target/release/shirabe"
 
-# Without cargo the gate judges a build in the tree by its time. The installed
+# Not the suites part yet, but it needs BARE too: without cargo the gate judges
+# a build in the tree by its time before script cases get it. The installed
 # shirabe on PATH is never used in its place.
 commit_case edit:crates/shirabe/Cargo.toml edit:scripts/check-handoff.sh
 touch -t 200001010000 "$REPO/crates/shirabe/Cargo.toml"
@@ -738,13 +739,14 @@ unset CARGO_FAIL
 expect "suites part: a failed build ends the run before any suite" 2 "$BUILD" \
     "skill-gate: no build of shirabe (the build failed)"
 for old in an no; do
-    stale
-    [ "$old" = an ] || rm -f "$REPO/target/release/shirabe"
+    # Set before each run, so neither rests on what the other left there.
+    if [ "$old" = an ]; then stale; else rm -f "$REPO/target/release/shirabe"; fi
     export CARGO_SILENT=1
     run_gate_on "$CARGO_BIN:$BARE"
     unset CARGO_SILENT
     expect "suites part: a build that names no binary ends the run too, with $old old file there" 2 "$BUILD" \
         "skill-gate: no build of shirabe (cargo built it but named no shirabe binary)"
+    if [ "$old" = an ]; then stale; else rm -f "$REPO/target/release/shirabe"; fi
     run_gate_on "$BARE"
     expect "suites part: so does having no cargo, with $old old file there" 2 "" \
         "skill-gate: no build of shirabe (cargo is not on PATH)"

@@ -104,22 +104,22 @@ ln -s "$(command -v git)" "$TOOLBIN/git"
 ln -s "$BASH_BIN" "$TOOLBIN/bash"
 
 # path_without <path> <tool>...: <path> with none of the tools on it. A folder
-# that holds one is replaced by a folder of links to everything else in it; the
-# others stay as they are.
+# that holds one is replaced by a folder of links to everything else in it, one
+# that doesn't exist is dropped, and the others stay as they are.
 path_without() {
     local path=$1 out="" dir tool links
     shift
     while IFS= read -r dir; do
         [ -n "$dir" ] && [ -d "$dir" ] || continue
-        links=""
         for tool in "$@"; do
             [ -e "$dir/$tool" ] || continue
             links=$(mktemp -d "$WORK/links.XXXXXX") || return 1
             ln -s "$dir"/* "$links/" || return 1
+            # Every tool goes, not only the one found first.
+            (cd "$links" && rm -f "$@") || return 1
             dir=$links
             break
         done
-        [ "$dir" != "$links" ] || (cd "$links" && rm -f "$@") || return 1
         out="$out${out:+:}$dir"
     done <<EOF
 $(printf '%s\n' "$path" | tr ':' '\n')
@@ -771,6 +771,11 @@ marked_suite "$ROOT/skills/demo/scripts/d_test.sh" 1
 run_check
 expect "a failing suite among parallel ones fails the check, showing its output" 1 \
     "bash skills/demo/scripts/c_test.sh" "c_test.sh output"
+if closing_has "bash skills/demo/scripts/c_test.sh"; then
+    pass "  ... and the closing list names it"
+else
+    fail "  ... and the closing list names it: $OUT"
+fi
 order=$(printf '%s\n' "$OUT" | grep -E '^(ok|FAIL): bash ' | sed 's/.*scripts\///' | tr '\n' ' ')
 if [ "$order" = "a_test.sh b_test.sh c_test.sh d_test.sh " ]; then
     pass "results print in the glob's order, whichever suite finishes first"
