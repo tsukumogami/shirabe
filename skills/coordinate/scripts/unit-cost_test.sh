@@ -780,9 +780,15 @@ P2=$!
 i=0
 # Until the second is waiting for the lock or, without one, at the barrier too.
 until [ -s "$T/waiting" ] || [ "$(grep -c . "$T/listing")" -ge 2 ] || [ "$i" -ge 1200 ]; do sleep 0.1; i=$((i + 1)); done
+# The first holds the lock only until its list is cut off at its limit. A second
+# that comes later than that finds the lock free, which looks like no lock.
+FIRST_LIST=$(head -n 1 "$T/listing"); LATE=
+if [ -n "$FIRST_LIST" ] && ! kill -0 "$FIRST_LIST" 2>/dev/null; then
+    LATE=" (the first's list was cut off at its 40 s limit before the second reached the lock: a slow host, not a missing lock)"
+fi
 eq "two captures of one unit: one is at the barrier inside the lock, the other held out of it" \
     "1 at the barrier, the other waiting for the lock" \
-    "$(grep -c . "$T/listing") at the barrier, the other $([ -s "$T/waiting" ] && echo waiting || echo "not seen waiting") for the lock"
+    "$(grep -c . "$T/listing") at the barrier, the other $([ -s "$T/waiting" ] && echo waiting || echo "not seen waiting") for the lock$LATE"
 touch "$T/go"
 wait "$P1"; wait "$P2"
 POSTED=$((POSTED + 1))
