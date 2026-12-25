@@ -6,9 +6,9 @@
 #       Run from the session's checkout. Leaves the session as a run whose
 #       worktree is closed and whose run-end brief is written: the baseline
 #       the opener records, and the head and brief the run records later. A
-#       fixture branch is pushed nowhere and has no pull request to name, so
-#       those two are put in place here. run-close_test.sh covers the real
-#       ones.
+#       fixture branch usually is pushed nowhere and has no pull request to
+#       name, so those two are put in place here. run-close_test.sh covers the
+#       real ones.
 #
 #   brief_asked <session>
 #       Run from the session's checkout, after a tick. Entering closing_check
@@ -42,7 +42,9 @@ closed_run() {
 
 brief_asked() {
     [ "$(koto status "$1" 2>/dev/null | jq -r '.current_state')" = run_brief ] || return 1
-    printf 'event: end\n' | koto context add "$1" brief/brief.md >/dev/null
+    printf 'event: end\n' | koto context add "$1" brief/brief.md >/dev/null || return 1
+    # A commit made at the closing step moved the head since closed_run.
+    git rev-parse HEAD | koto context add "$1" closing_brief_head >/dev/null
 }
 
 before_closing() {

@@ -71,7 +71,8 @@
 #               their names hold; a record that can't be read or compared exits
 #               2; more older files start no more programs to compare them; a
 #               name or a commit subject that ends in half a UTF-8 character
-#               hides and excuses no other
+#               hides and excuses no other; log.showSignature adds no line to
+#               the commits named
 #   parts       every ending is in one part, and one script case runs each part
 #
 # Usage: bash scripts/run-close_test.sh [work-on|execute|coordinated|shared]
@@ -231,13 +232,14 @@ build() {
             '  SHARED_BRANCH:' '    description: branch' '    required: false' \
             '  ISSUE_REPO:' '    description: repository' '    required: false' \
             '  ISSUE_NUMBER:' '    description: issue' '    required: false' \
+            '  PLAN_SLUG:' '    description: plan' '    required: false' \
             'states:' '  start:' '    accepts:' '      go:' '        type: enum' '        values: [now]' \
             '        required: true' '    transitions:' "      - target: $entry" '        when:' '          go: now'
         printf '%s' "$blocks"
         for t in $(targets "$blocks"); do
             case " $* " in *" $t "*) continue ;; esac
             case "$t" in
-                ci_monitor|coord_verdict)
+                ci_monitor|coord_loop)
                     # The way back: `go` re-enters the closing state.
                     printf '%s\n' "  $t:" '    accepts:' '      go:' '        type: enum' '        values: [again]' \
                         '        required: true' '    transitions:' '      - target: closing_check' '        when:' '          go: again' ;;
@@ -434,7 +436,7 @@ done
 echo "--- the head"
 for e in $(mine work-on awaiting coordinated); do
     back=ci_monitor
-    [ "$e" != coordinated ] || back=coord_verdict
+    [ "$e" != coordinated ] || back=coord_loop
     new_repo
     ending "$e"
     (cd "$REPO" && git commit -q --allow-empty -m "fix: late")
@@ -1330,6 +1332,24 @@ exec "$REAL" "$@"'
     eq "and each is named" 2 "$(LC_ALL=C grep -c '^::koto-finding::.*"message":"unpushed: ' <<<"$OUT")"
 fi
 
+# With log.showSignature on, git log prints what gpg.program says of a signed
+# commit among the commits. The signature is no real one, and the stand-in only
+# says a line. The branch has no upstream, so run-close.sh lists the commits.
+new_repo
+open workon
+(cd "$REPO" && "$RC" baseline "$S") >/dev/null 2>&1
+printf '#!/bin/sh\nprintf "a line from gpg\\n" >&2\nexit 1\n' >"$WORKDIR/gpg.sh"
+chmod +x "$WORKDIR/gpg.sh"
+(cd "$REPO" && git checkout -q -b feature/signed --no-track && git commit -q --allow-empty -m "fix: signed" \
+    && c=$(git cat-file commit HEAD | awk '{ print } /^committer / && !d {
+        print "gpgsig -----BEGIN PGP SIGNATURE-----"; print " "; print " -----END PGP SIGNATURE-----"; d = 1 }' \
+        | git hash-object -t commit -w --stdin) \
+    && git reset -q --hard "$c" && git config log.showSignature true && git config gpg.program "$WORKDIR/gpg.sh")
+has "the fixture's own log prints the stand-in's line" "a line from gpg" "$(git -C "$REPO" log -1 2>&1)"
+OUT=$(cd "$REPO" && "$RC" check "$S" 2>&1); eq "a signed commit only here stops it" 1 $?
+eq "log.showSignature adds no line to the commits named" 1 "$(grep -c '^::koto-finding::.*"message":"unpushed: ' <<<"$OUT")"
+rm -f "$WORKDIR/gpg.sh"
+
 # --- no unreviewed commit -----------------------------------------------------------------
 
 echo "--- no unreviewed commit"
@@ -1350,8 +1370,11 @@ for p in "$WO closing_check" "$WO exit_closing" "$EX closing_check" "$CO closing
 done
 has "exit_closing: and starts with the verdict the stop replaces" \
     '`closing_detail` then starts with the verdict' "$(directive "$WO" exit_closing | tr '\n' ' ')"
-has "coordinated: an outline commit isn't pushed as the cascade" \
-    "node-push.sh coordination\` for it, which would record the cascade as done" "$(directive "$CO" closing_check)"
+T=$(directive "$CO" closing_check | tr '\n' ' ' | tr -s ' ')
+has "coordinated: with no cascade recorded, a commit isn't pushed as one" \
+    'Push with a plain `git push`, never with the command below, which would record the cascade as done' "$T"
+has "coordinated: a record that can't be read means no push" \
+    "the record can't be read. Push nothing and submit \`closing_status: blocked\`" "$T"
 
 # --- children ---------------------------------------------------------------------------------------
 

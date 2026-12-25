@@ -430,6 +430,7 @@ states:
     # printed a stopping line; which terminal the run reaches is decided by
     # coord_verdict from live reads, never from this evidence. The line is kept
     # as loop_line for one purpose: naming the step when the loop stopped early.
+    # A run comes back here from closing_check after a push there.
     accepts:
       loop_exit:
         type: enum
@@ -583,7 +584,9 @@ states:
   # an uncommitted change or an unpushed commit named, 2 when it can't tell,
   # and 3 when the head isn't the one the remote branch had as the run got
   # here, which enter recorded. A commit pushed to clear the check goes back to
-  # coord_verdict, which reads the pull requests again. A gate that timed out
+  # coord_loop, not to coord_verdict: its checks are still running, and only the
+  # loop waits for them. The verdict reads a loop with a step left to do as one
+  # that stopped early, and would end the run as blocked. A gate that timed out
   # answers -1. Nothing here deletes, commits or pushes. A coordination pull
   # request that was seen merged comes here too, but `blocked` then goes on to
   # run_brief with what is left named: landed work never ends as blocked. A
@@ -638,7 +641,7 @@ states:
         context_assignments:
           closing_left: ""
       # The empty value makes enter record the head again on the next lap.
-      - target: coord_verdict
+      - target: coord_loop
         when:
           closing_status: pushed
           gates.verdict_merged.matches: false
@@ -1155,7 +1158,7 @@ ATTEMPTS=$(koto context get {{SESSION_NAME}} merge_attempts) || ATTEMPTS=""
 - `evaluate:<node>/follow-up-<n>` — a follow-up PR's checks are still running. Wait for them only: read them with `{{PLUGIN_ROOT}}/skills/work-on/scripts/pr-checks.sh <n> --repo <the node's REPO>` and read again until none is pending, polling rather than watching, since pr-checks.sh refuses `--watch` when GitHub refuses the check read and it has to fall back. Never mark a follow-up ready and never push to it: it is a person's PR.
 - `merge:<node>` — only ever printed with `--merge true`. Run `{{PLUGIN_ROOT}}/skills/execute/scripts/coord-merge.sh --session {{SESSION_NAME}} --slug {{PLAN_SLUG}} --home-repo "$HOME_REPO" --coord-branch "$CB" --node <node>`; for `merge:<node>/follow-up-<n>`, pass that whole id as `--node`: a follow-up merges only once GitHub reports its node MERGED (else `merge-refused:predecessor-unmerged`), and only while it still passes the follow-up rule (else `merge-refused:follow-up-<base|author|closed>`). It merges only through `merge-exec.sh`, at the head the run record holds: for a node the commit its push recorded, for a follow-up the head setup read live when it was recorded (never the body's `head=`), with a squash message built from the PR's title and Part 1, and confirms with a live read (an exit 72 is a GitHub read that failed, the coordination PR's visibility read included: stop with `loop_exit: error` and `loop_line: error:execute:status-read`). A merge it did not see land, and a `merge-refused:<...>` line (no recorded head, the merge-last gate, or `merge-refused:squash-message`: a message it couldn't build), are recorded so the merge isn't tried again in this run; run `coordinated-next.sh` again. After a node's or a follow-up's `merged` (including a follow-up a person already merged) it renders the body (its `body=` line). An exit 77 is the render refusing a record that would name a private repository in a public coordination PR: stop with `loop_exit: error` and `loop_line: error:execute:visibility`.
 - `cascade` — every node PR and every recorded follow-up (one not removed) reports `MERGED`. First bring the coordination PR's body up to date: `{{PLUGIN_ROOT}}/skills/execute/scripts/node-push.sh order --session {{SESSION_NAME}} --slug {{PLAN_SLUG}} --home-repo "$HOME_REPO" --coord-branch "$CB"` (it pushes nothing, records nothing, and takes no PLAN: the body lists the PRs the record holds, so it survives the cascade's deletion of the PLAN). If it exits nonzero, stop with `loop_exit: error`, before the cascade, and `loop_line` set by the exit code: `error:execute:status-read` for 72, `error:execute:pr-adopt` for 73, `error:execute:visibility` for 77, `error:execute:cascade` for any other. In this checkout, run the finalization cascade once, on the coordination branch: `{{PLUGIN_ROOT}}/skills/work-on/scripts/run-cascade.sh --push {{PLAN_DOC}}` (skip it when the PLAN is already gone), then record the cascade's pushed head: `{{PLUGIN_ROOT}}/skills/execute/scripts/node-push.sh coordination --session {{SESSION_NAME}} --slug {{PLAN_SLUG}} --home-repo "$HOME_REPO" --coord-branch "$CB"`. It pushes the coordination branch, records the cascade's pushed head in the run record (`run/cascade`), the head the coordination PR's merge is pinned to, and renders the body (the coordination PR has no index line of its own); an exit 70 means the record write failed: stop with `loop_exit: error` and `loop_line: error:execute:push`, and an exit 77 `loop_line: error:execute:visibility`. If the cascade fails, or this push exits with any other nonzero code, stop with `loop_exit: error` and `loop_line: error:execute:cascade`: the verdict records the failed cascade in the run record (`run/cascade`), and the next invocation runs the cascade again.
-- `evaluate-coordination` — first bring the body CI's merge-last gate reads up to date with the record, keeping the body it posts so the gate below reads that and never a re-read of the live body: `BODY=$(mktemp "${TMPDIR:-/tmp}/coord-body.XXXXXX")` (if it fails, stop with `loop_exit: error` and `loop_line: error:execute:coord-loop`), then `{{PLUGIN_ROOT}}/skills/execute/scripts/coord-render.sh --session {{SESSION_NAME}} --slug {{PLAN_SLUG}} --home-repo "$HOME_REPO" --coord-branch "$CB" --before-coordination --rendered-out "$BODY"`. When it prints a `merge-refused:` line (`merge-refused:body-stale` or `merge-refused:body-full`: the body couldn't be posted, and it has recorded that), skip the gate and the ready call and run `coordinated-next.sh` again, which then won't print `evaluate-coordination` in this run. An exit 77 means the record would name a private repository in a public coordination PR: stop with `loop_exit: error` and `loop_line: error:execute:visibility`; an exit 70 is a context write that failed, and any other nonzero exit is a call that could not run: stop with `loop_line: error:execute:coord-loop` for either. Otherwise run the merge-last gate over every indexed PR (the body never indexes the coordination PR itself), then mark the coordination PR ready: `{{PLUGIN_ROOT}}/scripts/coordination-gate-refs.sh "$HOME_REPO" <n> < "$BODY"` gives the refs, from the body just posted; pass each as `--pr <ref>` to `shirabe validate --merge-gate --mode=ready`, adding `--visibility private` when `{{PLUGIN_ROOT}}/skills/execute/scripts/repo-visibility.sh --home-repo "$HOME_REPO"` prints `home=private` (a private coordination PR may index private nodes; without the flag the gate treats it as public and refuses them), and only when it passes, `gh pr ready <n> --repo "$HOME_REPO"`. If the visibility read exits 72, stop with `loop_exit: error` and `loop_line: error:execute:status-read`. Whichever way the step ends, remove the body file: `rm -f "$BODY"`.
+- `evaluate-coordination` — first bring the body CI's merge-last gate reads up to date with the record, keeping the body it posts so the gate below reads that and never a re-read of the live body: `BODY=$(mktemp "${TMPDIR:-/tmp}/coord-body.XXXXXX")` (if it fails, stop with `loop_exit: error` and `loop_line: error:execute:coord-loop`), then `{{PLUGIN_ROOT}}/skills/execute/scripts/coord-render.sh --session {{SESSION_NAME}} --slug {{PLAN_SLUG}} --home-repo "$HOME_REPO" --coord-branch "$CB" --before-coordination --rendered-out "$BODY"`. When it prints a `merge-refused:` line (`merge-refused:body-stale` or `merge-refused:body-full`: the body couldn't be posted, and it has recorded that), skip the gate and the ready call and run `coordinated-next.sh` again, which then won't print `evaluate-coordination` in this run. An exit 77 means the record would name a private repository in a public coordination PR: stop with `loop_exit: error` and `loop_line: error:execute:visibility`; an exit 70 is a context write that failed, and any other nonzero exit is a call that could not run: stop with `loop_line: error:execute:coord-loop` for either. Otherwise run the merge-last gate over every indexed PR (the body never indexes the coordination PR itself), then mark the coordination PR ready: `{{PLUGIN_ROOT}}/scripts/coordination-gate-refs.sh "$HOME_REPO" <n> < "$BODY"` gives the refs, from the body just posted; pass each as `--pr <ref>` to `shirabe validate --merge-gate --mode=ready`, adding `--visibility private` when `{{PLUGIN_ROOT}}/skills/execute/scripts/repo-visibility.sh --home-repo "$HOME_REPO"` prints `home=private` (a private coordination PR may index private nodes; without the flag the gate treats it as public and refuses them), and only when it passes, `gh pr ready <n> --repo "$HOME_REPO"`. If the visibility read exits 72, stop with `loop_exit: error` and `loop_line: error:execute:status-read`. Whichever way the step ends, remove the body file: `rm -f "$BODY"`. `coordinated-next.sh` prints this action again while the coordination PR's own checks are running, as after the ready call or a push to its branch. Before running it again, wait for them: read `{{PLUGIN_ROOT}}/skills/work-on/scripts/pr-checks.sh <n> --repo "$HOME_REPO"` again until none is pending, polling rather than watching. After half an hour run `coordinated-next.sh` even so: past its limit it prints `error:execute:ci-timeout`.
 - `merge-coordination` — only with `--merge true`: `coord-merge.sh` as above with `--node coordination`. It renders the body first (with `--before-coordination`; a `merge-refused:body-stale` or `merge-refused:body-full` line means no merge was called, and it is recorded) and runs the merge-last gate itself before merging; its squash message is the coordination PR's title and Part 1, never its index or run lines.
 
 When it prints a stopping line, submit it: `loop_exit: done` for `done:<outcome>`, `pause` for `pause`, `error` for `error:<step>`, with the line as `loop_line`. What you submit doesn't pick the ending; `coord_verdict` recomputes it from GitHub.
@@ -1205,17 +1208,36 @@ First run `koto context get {{SESSION_NAME}} coord_verdict`. When it prints `mer
   it if it's this run's work and changes no behaviour; undo it only if this run made
   it by accident.
 - `unpushed: <commit>`, `no-upstream` or `detached`: commits only this checkout has.
-  Push them the way this run pushes, unless it was told not to.
+  Push them as below, unless this run was told not to.
 
 No reviewer sees a commit made here. So commit only what changes no behaviour, such as
 a document. Code, a test, a script, a skill, a template or configuration changes
 behaviour: don't commit it here, stop as below and name it.
 
-This is the coordination checkout. An outline commit the loop left here is this run's: unless the verdict is `merged` or the run was told not to push, push the branch with a plain `git push`. Never use `node-push.sh coordination` for it, which would record the cascade as done when it hasn't run. A node's own worktree isn't checked here.
+This is the coordination checkout. An outline commit the loop left here is this run's to push, unless the verdict is `merged` or the run was told not to push. A node's own worktree isn't checked here. How to push depends on whether the cascade is recorded as pushed, since the coordination PR merges only at the head recorded with it. Before any push here, run:
+
+```bash
+koto context list {{SESSION_NAME}} --prefix run/cascade && koto context get {{SESSION_NAME}} run/cascade
+```
+
+- It prints `["run/cascade"]`, then an object with `"verdict":"pushed"`: the cascade is
+  recorded as pushed. Push with the command below, which also records the new head. When
+  it exits nonzero, submit `closing_status: blocked` with its message in `closing_detail`.
+- It prints `[]`, whatever error follows, or an object with another verdict: the cascade
+  isn't recorded as pushed. Push with a plain `git push`, never with the command below,
+  which would record the cascade as done when it hasn't run.
+- Anything else: the record can't be read. Push nothing and submit
+  `closing_status: blocked`, saying so in `closing_detail`.
+
+```bash
+HOME_REPO=$(koto context get {{SESSION_NAME}} home_repo)
+CB=$(koto context get {{SESSION_NAME}} coord_branch)
+{{PLUGIN_ROOT}}/skills/execute/scripts/node-push.sh coordination --session {{SESSION_NAME}} --slug {{PLAN_SLUG}} --home-repo "$HOME_REPO" --coord-branch "$CB"
+```
 
 Then tick with no evidence, and the check runs again. A line `there before this run` stops nothing, but nothing checks whether this run changed that file too: if it did, say so in the brief, and in `closing_detail` when you submit `blocked`.
 
-`head-moved` means HEAD isn't the commit the remote branch had when the run got here, as after pushing a commit here, so the verdict may not be about it. When the branch on GitHub is ahead of HEAD, run `git pull --ff-only` first, or the same line comes back. Submit `closing_status: pushed`, and koto reads the coordinated verdict again.
+`head-moved` means HEAD isn't the commit the remote branch had when the run got here, as after pushing a commit here, so the verdict may not be about it. When the branch on GitHub is ahead of HEAD, run `git pull --ff-only` first, or the same line comes back. Submit `closing_status: pushed`, and the run goes back to the loop, which waits for the pushed commit's checks.
 
 A run that was told not to push doesn't push to get past this. When that leaves a commit only here, or
 something can't be settled, submit `closing_status: blocked` with `closing_detail`

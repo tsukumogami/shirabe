@@ -8,8 +8,8 @@
 # both are resolved, with the instance root, the worktree still there at the
 # pushed head, and done=yes only from outside the worktree; the instance root of
 # a linked worktree and from --instance; a repository's core.fsmonitor and hooks
-# never running; and exit 2 with git off PATH or a directory that is no work
-# tree.
+# never running, nor its gpg.program under log.showSignature; and exit 2 with
+# git off PATH or a directory that is no work tree.
 #
 # Usage: bash scripts/closing-step_test.sh
 set -uo pipefail
@@ -151,6 +151,28 @@ chmod +x "$T/fsmonitor.sh"
 OUT=$(run "$REPO" 2>&1); rc=$?
 check "core.fsmonitor did not run" '[ "$rc" -eq 0 ] && [ ! -e "$T/fsmonitor-ran" ]'
 git -C "$REPO" config --unset core.fsmonitor
+# With log.showSignature on, git log starts gpg.program for a signed commit and
+# prints what it says among the commits. The signature here is no real one, and
+# the stand-in only says a line.
+printf '#!/bin/sh\n: >"%s/gpg-ran"\nprintf "a line from gpg\\n" >&2\nexit 1\n' "$T" >"$T/gpg.sh"
+chmod +x "$T/gpg.sh"
+git -C "$REPO" config log.showSignature true
+git -C "$REPO" config gpg.program "$T/gpg.sh"
+git -C "$REPO" commit -q --allow-empty -m signed || exit 1
+SIGNED=$(git -C "$REPO" cat-file commit HEAD | awk '{ print } /^committer / && !d {
+    print "gpgsig -----BEGIN PGP SIGNATURE-----"; print " "; print " -----END PGP SIGNATURE-----"; d = 1 }' \
+    | git -C "$REPO" hash-object -t commit -w --stdin) || exit 1
+git -C "$REPO" reset -q --hard "$SIGNED" || exit 1
+git -C "$REPO" log -1 >/dev/null 2>&1
+check "the fixture's own log starts the stand-in" '[ -e "$T/gpg-ran" ]'
+rm -f "$T/gpg-ran"
+OUT=$(run "$REPO" 2>&1); rc=$?
+check "log.showSignature adds no line to the unpushed commits" \
+    '[ "$rc" -eq 1 ] && [ "$(grep "^unpushed: " <<<"$OUT")" = "unpushed: $SIGNED signed" ]'
+check "and gpg.program did not run" '[ ! -e "$T/gpg-ran" ]'
+git -C "$REPO" config --unset log.showSignature
+git -C "$REPO" config --unset gpg.program
+git -C "$REPO" reset -q --hard origin/main || exit 1
 
 echo "== environment faults exit 2 =="
 OUT=$(cd "$T" && PATH="$T/bin-nogit" "$BASH" "$SCRIPT" "$REPO" 2>&1); rc=$?

@@ -3,7 +3,7 @@ stateDiagram-v2
     direction LR
     [*] --> coord_setup
     closing_check --> run_brief : gates.worktree_closed.exit_code: 0
-    closing_check --> coord_verdict : closing_status: pushed, gates.verdict_merged.matches: false, gates.worktree_closed.exit_code: 3
+    closing_check --> coord_loop : closing_status: pushed, gates.verdict_merged.matches: false, gates.worktree_closed.exit_code: 3
     closing_check --> done_blocked : closing_status: blocked, gates.verdict_merged.matches: false, gates.worktree_closed.exit_code: 1
     closing_check --> done_blocked : closing_status: blocked, gates.verdict_merged.matches: false, gates.worktree_closed.exit_code: 2
     closing_check --> done_blocked : closing_status: blocked, gates.verdict_merged.matches: false, gates.worktree_closed.exit_code: 3

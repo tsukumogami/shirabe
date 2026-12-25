@@ -367,6 +367,7 @@ holds() { jq -e "$2" "$1" >/dev/null 2>&1; }
 CHECKS=(
 "the states are exactly the envelope's nine and the closing two|.states | keys == [\"closing_check\",\"coord_loop\",\"coord_merge_confirm\",\"coord_setup\",\"coord_verdict\",\"done_blocked\",\"done_error\",\"merged\",\"paused_awaiting_merges\",\"ready_awaiting_merge\",\"run_brief\"]"
 "a ready or merged verdict goes to closing_check, and nothing else enters it but run_brief|[.states | to_entries[] | .key as \$s | (.value.transitions // [])[] | select(.target == \"closing_check\") | \$s] | unique == [\"coord_verdict\",\"run_brief\"]"
+"a commit pushed at closing_check goes back to the loop, which waits for its checks|[.states.closing_check.transitions[] | select(.when.closing_status == \"pushed\") | .target] == [\"coord_loop\"]"
 "ready_awaiting_merge is entered only from run_brief and coord_merge_confirm|[.states | to_entries[] | .key as \$s | (.value.transitions // [])[] | select(.target == \"ready_awaiting_merge\") | \$s] | unique == [\"coord_merge_confirm\",\"run_brief\"]"
 "no closing gate can be overridden|[.states.closing_check.gates[], .states.run_brief.gates[]] | length == 8 and all(.overridable == false)"
 "a leftover on a merge nobody saw goes to the confirm read, never on as landed|[.states.closing_check.transitions[] | select(.when.closing_status == \"blocked\" and .when[\"gates.verdict_merged.matches\"] == true) | [.target, .when[\"gates.merge_unseen.matches\"]]] | length == 8 and all(. == [\"run_brief\", false] or . == [\"coord_merge_confirm\", true])"
@@ -501,6 +502,9 @@ mutate() { # mutate <label> <expected failing check> <perl substitution>
 mutate "a second edge into merged (from coord_verdict)" \
     "every edge into merged comes from coord_merge_confirm" \
     's/(      - target: )closing_check(\n        when:\n          gates.verdict_merged.matches: true)/${1}merged$2/'
+mutate "the pushed commit sent to coord_verdict" \
+    "a commit pushed at closing_check goes back to the loop, which waits for its checks" \
+    's/(      - target: )coord_loop(\n        when:\n          closing_status: pushed)/${1}coord_verdict$2/'
 mutate "a command gate on coord_merge_confirm" \
     "coord_merge_confirm declares no command gate" \
     's/(    gates:\n      confirmed_merged:\n)/$1        type: context-matches\n        key: confirm_verdict\n        pattern: x\n        overridable: false\n      confirm_exit:\n        type: command\n        command: "true"\n        overridable: false\n      confirmed_merged_2:\n/'

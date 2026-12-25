@@ -34,6 +34,13 @@
 #                           run_brief and merged, the file named in left, and
 #                           a failed read after that, or one that says OPEN,
 #                           doesn't undo it. No brief and still OPEN: done_blocked too
+#   a commit pushed at closing_check   before the cascade and after it, its
+#                           checks still running: back to coord_loop, never
+#                           done_blocked, then ready_awaiting_merge once they
+#                           pass. After the cascade the push records its head,
+#                           so a later --merge merges it. The directive's own
+#                           command tells the two apart, and a record it can't
+#                           read from both
 #   done_error             coord_setup blocked: outcome=error,
 #                           step=execute:coord_setup; a typed setup stop
 #                           (store-mismatch) assigns its code as the reason
@@ -687,6 +694,139 @@ at ucread coord_merge_confirm "the brief is written and the confirm read fails: 
 tick execute-ucread --with-data '{"confirm_status":"unreadable"}' --no-cleanup
 expect_terminal ucread ready_awaiting_merge outcome=ready-awaiting-merge reason=merge-not-observed "pr=$COORD_URL" waiting=+
 if has_brief ucread; then pass "ucread: the run keeps its brief"; else fail "ucread: the run has no brief"; fi
+
+# --- a commit pushed at the closing step --------------------------------------------
+#
+# The branch is really pushed to the fixture's origin here, so the check itself
+# tells a commit that is only here from one that was pushed. gh's model reads
+# the coordination PR's head from that origin.
+
+# checks_10 <pending|pass> -- the state of the coordination PR's one check.
+checks_10() {
+    local db="$GH_CALL_LOG.d/db.json"
+    jq --arg b "$1" '(.prs[] | select(.number == 10) | .checks[0].bucket) = $b' "$db" > "$db.tmp" && mv "$db.tmp" "$db"
+}
+# loop_line <slug> <merge> -- what coordinated-next.sh prints for the run now.
+loop_line() {
+    (cd "$REPO" && bash "$SCRIPT_DIR/coordinated-next.sh" --session "execute-$1" --plan "docs/plans/PLAN-$1.md" \
+        --slug "$1" --repos "$(koto context get "execute-$1" repos)" \
+        --home-repo "$(koto context get "execute-$1" home_repo)" --coord-branch "$CT_CB" \
+        --merge "$2" --attempts "" </dev/null 2>>"$CASE/next.err")
+}
+# push_cascade <slug> -- the push that records the head it pushed as the
+# cascade's, as the cascade step and the closing directive have it.
+push_cascade() {
+    (cd "$REPO" && bash "$SCRIPT_DIR/node-push.sh" coordination --session "execute-$1" --slug "$1" \
+        --home-repo "$(koto context get "execute-$1" home_repo)" --coord-branch "$CT_CB" </dev/null) \
+        >>"$CASE/push.out" 2>&1 || fail "$1: node-push.sh coordination: $(tail -3 "$CASE/push.out")"
+}
+# cascade_read <slug> -- runs the closing directive's own command for whether
+# the cascade is recorded as pushed, and says what it printed.
+CASCADE_CMD=$(sed -n '/^## closing_check$/,/^## run_brief$/p' "$TEMPLATE" \
+    | sed -n 's/^\(koto context list {{SESSION_NAME}} .*\)$/\1/p')
+cascade_read() {
+    local cmd="${CASCADE_CMD//\{\{SESSION_NAME\}\}/execute-$1}"
+    [ -n "$cmd" ] || { echo "the directive has no such command"; return; }
+    (cd "$REPO" && bash -c "$cmd" 2>/dev/null) | tr -d ' \n'
+}
+# commit_leftover <slug> -- the stray file, committed as this run's own.
+commit_leftover() {
+    (cd "$REPO" && git add leftover.txt && git commit -q -m "docs: a note the run left")
+    tick "execute-$1" --no-cleanup
+    if grep -q 'unpushed: ' "$CASE/next.json"; then pass "$1: the commit is only here, and named"
+    else fail "$1: an unpushed commit: at $(state_of "$1"): $(head -c 600 "$CASE/next.json")"; fi
+}
+# back_to_loop <slug> -- the commit is pushed and its checks are running: the
+# run says so and goes back to the loop, which knows how to wait for them.
+back_to_loop() {
+    checks_10 pending
+    tick "execute-$1" --no-cleanup
+    if grep -q 'head-moved: ' "$CASE/next.json"; then pass "$1: pushed, the moved head is named"
+    else fail "$1: a pushed commit: at $(state_of "$1"): $(head -c 600 "$CASE/next.json")"; fi
+    tick "execute-$1" --with-data '{"closing_status":"pushed"}' --no-cleanup
+    at "$1" coord_loop "$1: with its checks still running, the run goes back to the loop"
+}
+
+# Before the cascade: node PRs still open, so nothing pins the head.
+ct_case pushed-before-cascade
+fixture pbefore two-repo
+ct_pr acme/repo-a 11 impl/pbefore-pr-repo-a-default
+ct_pr acme/repo-b 21 impl/pbefore-pr-repo-b-default
+ct_write_db
+if open_run pbefore false; then
+    record pbefore ct_record_node pr-repo-a-default acme/repo-a 11
+    record pbefore ct_record_node pr-repo-b-default acme/repo-b 21
+    (cd "$REPO" && git push -q -u origin "$CT_CB" 2>/dev/null && closed_run execute-pbefore)
+    echo x > "$REPO/leftover.txt"
+    tick execute-pbefore --with-data '{"loop_exit":"done","loop_line":"done:ready-awaiting-merge"}' --no-cleanup
+    commit_leftover pbefore
+    got=$(cascade_read pbefore)
+    case "$got" in
+        "[]"*) pass "pbefore: the directive's command prints [] first, so the push is a plain one" ;;
+        *) fail "pbefore: the directive's command printed [$got]" ;;
+    esac
+    (cd "$REPO" && git push -q origin "$CT_CB" 2>/dev/null)
+    back_to_loop pbefore
+    checks_10 pass
+    got=$(loop_line pbefore false)
+    if [ "$got" = done:ready-awaiting-merge ]; then pass "pbefore: the loop ends as it did before"; else fail "pbefore: the loop printed [$got]"; fi
+    tick execute-pbefore --with-data "{\"loop_exit\":\"done\",\"loop_line\":\"$got\"}" --no-cleanup
+    write_brief execute-pbefore --no-cleanup
+fi
+expect_terminal pbefore ready_awaiting_merge outcome=ready-awaiting-merge "pr=$COORD_URL" reason=merge-not-requested
+
+# After it: every node PR merged, the coordination PR ready, and its merge
+# pinned to the head run/cascade records.
+ct_case pushed-after-cascade
+fixture pafter
+ct_pr "$CT_REPO" 11 "impl/pafter-$CT_CORE" 'state="MERGED"'
+ct_pr "$CT_REPO" 12 "impl/pafter-$CT_CLI" 'state="MERGED"'
+CT_COORD_DRAFT=false
+ct_write_db
+if open_run pafter false; then
+    record pafter ct_record_node "$CT_CORE" "$CT_REPO" 11
+    record pafter ct_record_node "$CT_CLI" "$CT_REPO" 12
+    (cd "$REPO" && git rm -q docs/plans/PLAN-pafter.md && git commit -q -m "chore: cascade" \
+        && git push -q -u origin "$CT_CB" 2>/dev/null && closed_run execute-pafter)
+    push_cascade pafter
+    CASCADE_HEAD=$(git -C "$REPO" rev-parse HEAD)
+    echo x > "$REPO/leftover.txt"
+    tick execute-pafter --with-data '{"loop_exit":"done","loop_line":"done:ready-awaiting-merge"}' --no-cleanup
+    commit_leftover pafter
+    got=$(cascade_read pafter)
+    case "$got" in
+        '["run/cascade"]{'*'"verdict":"pushed"'*) pass "pafter: the directive's command shows the cascade recorded as pushed" ;;
+        *) fail "pafter: the directive's command printed [$got]" ;;
+    esac
+    CTX_DIR="$(k session dir execute-pafter)/ctx"
+    if [ "$(id -u)" -eq 0 ] || [ ! -d "$CTX_DIR" ]; then
+        echo "  skip pafter: no context folder this user can be kept from reading"
+    else
+        chmod 000 "$CTX_DIR"
+        got=$(cascade_read pafter)
+        chmod 700 "$CTX_DIR"
+        case "$got" in
+            '['*|"the directive has no such command") fail "pafter: an unreadable record: the command printed [$got]" ;;
+            *) pass "pafter: an unreadable record prints no list, so it can't pass for an absent one" ;;
+        esac
+    fi
+    push_cascade pafter
+    back_to_loop pafter
+    got=$(loop_line pafter false)
+    if [ "$got" = evaluate-coordination ]; then pass "pafter: the loop waits for the pushed commit's checks"; else fail "pafter: the loop printed [$got]"; fi
+    checks_10 pass
+    got=$(loop_line pafter true)
+    if [ "$got" = merge-coordination ]; then pass "pafter: a later --merge merges the pushed commit"; else fail "pafter: with --merge the loop printed [$got]"; fi
+    # The same with the head a plain push would have left in the record.
+    record pafter ct_record_cascade pushed "$CASCADE_HEAD"
+    got=$(loop_line pafter true)
+    if [ "$got" = done:ready-awaiting-merge ]; then pass "pafter: with the older head still recorded, --merge would stop"; else fail "pafter: with the older head the loop printed [$got]"; fi
+    push_cascade pafter
+    got=$(loop_line pafter false)
+    tick execute-pafter --with-data "{\"loop_exit\":\"done\",\"loop_line\":\"$got\"}" --no-cleanup
+    write_brief execute-pafter --no-cleanup
+fi
+expect_terminal pafter ready_awaiting_merge outcome=ready-awaiting-merge "pr=$COORD_URL" reason=merge-not-requested
 
 # --- a render refusal, and a body that couldn't be posted -------------------------
 

@@ -122,7 +122,7 @@ usage() {
 }
 
 g() {
-    git -c core.fsmonitor=false -c core.hooksPath=/dev/null "$@"
+    git -c core.fsmonitor=false -c core.hooksPath=/dev/null -c log.showSignature=false "$@"
 }
 
 # clean <text>: control characters shown as ?, as closing-step.sh prints them.

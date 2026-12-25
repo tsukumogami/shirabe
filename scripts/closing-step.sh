@@ -77,7 +77,7 @@ command -v git >/dev/null 2>&1 || fault "git is not on PATH"
 [ -d "$wt" ] || fault "[$wt] is not a directory"
 
 g() {
-    git -c core.fsmonitor=false -c core.hooksPath=/dev/null -C "$wt" "$@"
+    git -c core.fsmonitor=false -c core.hooksPath=/dev/null -c log.showSignature=false -C "$wt" "$@"
 }
 
 top=$(g rev-parse --show-toplevel) || fault "[$wt] is not inside a git work tree"
