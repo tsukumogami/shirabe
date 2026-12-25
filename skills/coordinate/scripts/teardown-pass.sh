@@ -225,11 +225,12 @@
 #       ask. An act that could not read what a clone holds (teardown-act.sh
 #       exit 5) ends it `incomplete at ask`, exit 5, as a could-not-check:
 #       nothing more is done, nothing is removed, and the unit is asked again
-#       on a later pass. Like niwa's could-not-check this is bounded: the third
-#       such pass in a row writes one `Teardown defect:` entry and ends
-#       incomplete, exit 2 (coord/teardown_unchecked/<unit>.json holds the
-#       count; a pass that ends removed or kept resets it). A second held answer after the acts goes on to the accounting
-#       (account_and_discard): each held item gets a reason or none. A commits
+#       on a later pass. Unlike an instance niwa didn't reach, this is bounded,
+#       as an answer that can't be read is: the third such pass in a row
+#       writes one `Teardown defect:` entry and ends incomplete, exit 2
+#       (coord/teardown_unchecked/<unit>.json holds the count; a pass that
+#       ends removed or kept resets it). A second held answer after the acts
+#       goes on to the accounting (account_and_discard): each held item gets a reason or none. A commits
 #       item has one when its pull request, read again from GitHub, merged at
 #       the verdict's commit and its head is the branch's head (the merged
 #       diff carries the item's changes, a squash included); an untracked file

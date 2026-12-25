@@ -225,8 +225,7 @@ setup() {
     seed_session "$SR" "$(record_json roadmap plugin-system | jq -c --argjson a "$(holding w5 '{"verified_head":"3333333333333333333333333333333333333333","pull_request":""}')" '.holdings = [$a]')"
 }
 # pass [flags]: one pass, with stdin holding a typed confirmation niwa must
-# not read. RC, OUT, LAST, ARCHD, RES.
-# shellcheck disable=SC2034 # ERR is there to read when a case fails
+# not read. RC, OUT, ERR, LAST, ARCHD, RES.
 pass() {
     OUT=$(printf 'tsuku+w5\n' | (cd "$T/ws" && bash "$PLUGIN/teardown-pass.sh" run --cleanup --session "$SR" --keyseal "$KS" 2>"$STUB/err"))
     RC=$?
@@ -532,7 +531,17 @@ echo held >"$STUB/qmode"
 asked_at 7450
 eq "an answer that checked the instance stops it" "{}" "$(wait_of tojson)"
 eq "  ... and nothing is overdue any more" "" "$(overdue_at 111700)"
+# The cleanup after `removed` answers nothing readable, so no teardown is
+# confirmed and only the answer itself can have stopped the clock.
+echo unreached-gate >"$STUB/qmode"
+asked_at 7460
+eq "a later unreached answer starts it again, from that answer" "$((T0 + 7460))" "$(wait_of '.["tsuku+w5"].since')"
 echo removed >"$STUB/qmode"
+echo garbage >"$STUB/mode"
+asked_at 7470
+eq "an answer of removed stops it before any removal is confirmed" "{} w5" "$(wait_of tojson) $(rows)"
+[ -d "$IP" ] && ok "  ... with the instance still there" || bad "  ... with the instance still there" "$IP"
+echo removed >"$STUB/mode"
 asked_at 7500
 jq -nc '{"tsuku+w5": {topic: "w5", since: 1790000000, out_of_time: "gate"}, "tsuku+w6": {topic: "w6", since: 1790000000, out_of_time: ""}}' >"$T/two.json"
 koto context add "$SR" coord/teardown_waiting.json --from-file "$T/two.json"

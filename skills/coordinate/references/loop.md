@@ -427,10 +427,10 @@ a notice, not a defect, and asks for no cleanup. It ends by itself once a
 teardown finds the instance removed or held. A stranded unit whose row is
 retired gets no further teardown, so end the line yourself with
 `scripts/teardown-waiting.sh clear --session <session> --instance <instance>`,
-but only once niwa has answered `removed` or `held` for it (not
-`could-not-check`, and not `reached: false`), or a `niwa list --json` that
-succeeded at this workspace's root no longer names it and its directory is
-gone. Do the same when retiring a unit said that its wait for a check wasn't
+but only while no teardown of this run is under way, and once niwa has
+answered `removed` or `held` for it (not `could-not-check`, and not
+`reached: false`), or a `niwa list --json` that succeeded at this workspace's
+root no longer names it and its directory is gone. Do the same when retiring a unit said that its wait for a check wasn't
 cleared: that teardown is confirmed, so the line can end at once.
 
 ## The Shape of an Escalation

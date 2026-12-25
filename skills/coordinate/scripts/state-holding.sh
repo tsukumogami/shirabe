@@ -180,6 +180,12 @@
 # was removed but the entry wasn't written, it exits 14 with the entry's text,
 # as it does for a holding torn down outside the run.
 #
+# --retire also ends the unit's wait for a check (teardown-waiting.sh clear,
+# shirabe#3017) once the row is gone: its teardown was confirmed, or its
+# dispatch failed and no worker exists. A stranded row's wait stays, since
+# nobody checked that instance. A wait that can't be cleared is said on stderr;
+# the unit stays retired and the exit stays 0.
+#
 # --off-path is the manager's one write at `record` after off_path_facts
 # (docs/designs/current/DESIGN-cf2-off-path-exit.md). It reads the facts the latest
 # visit to off_path_facts stored, only through their key seal (unit-prs.sh
@@ -868,9 +874,10 @@ else
     RC=$?
 fi
 [ "$RC" = 0 ] || exit "$RC"
-# A confirmed teardown leaves no instance to wait for (teardown-waiting.sh). A
-# stranded row is retired with no such check, so its instance stays named. A
-# wait that can't be cleared is said, and the unit stays retired.
+# A confirmed teardown leaves no instance to wait for (teardown-waiting.sh),
+# and neither does a failed dispatch, whose row goes only when no worker
+# exists. A stranded row is retired with no such check, so its instance stays
+# named. A wait that can't be cleared is said, and the unit stays retired.
 if [ "$MODE" = retire ] && [ "$ST" != stranded ] && [ -n "${RS_SESSION:-$SESSION}" ]; then
     KOTO="$KOTO" bash "$HERE/teardown-waiting.sh" clear --session "${RS_SESSION:-$SESSION}" --topic "$TOPIC" </dev/null \
         || echo "$PROG: $TOPIC is retired, but its wait for a check wasn't cleared" >&2

@@ -137,6 +137,8 @@ case "$MODE" in
         esac
         if [ "$MODE" = md ]; then
             "$BASH" "$HERE/reconcile-report.sh" md --record-line "$RL" < "$T/report.json" || fail 2 "the report could not be rendered"
+            # The rendered report ends with a blank line, so the notice below
+            # it is a paragraph of its own.
             UNCHECKED=$("$BASH" "$HERE/teardown-waiting.sh" overdue --session "$SESSION") || UNCHECKED=
             [ -z "$UNCHECKED" ] || printf '%s\n' "$UNCHECKED"
             exit 0

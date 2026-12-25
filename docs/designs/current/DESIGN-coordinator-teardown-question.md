@@ -81,7 +81,7 @@ a coordinator's workers sit.
 
 From the cleanup's answer the coordinator reads three fields and nothing else: `schema` (`niwa.cleanup/v1` or
 `niwa.refusal/v1`), `removal_answer`, and the item lists (`losses` and `checks`). The verdict-only question adds
-`reached`, `gone` and `out_of_time`. Unparseable output, an unknown schema or an unknown answer word is treated as
+`judgment`, `reached`, `gone` and `out_of_time`. Unparseable output, an unknown schema or an unknown answer word is treated as
 could-not-check (R2). niwa's words are shown in the defect entry, as quoted data, and in the line for an instance it
 didn't reach, which names the check that ran out of time, cleaned and capped.
 
@@ -200,7 +200,7 @@ instance still counts as could-not-check.
 
 How long an instance has waited is measured, not counted: `teardown-waiting.sh` keeps the time of the first unreached
 answer in `coord/teardown_waiting.json`, and an answer of removed or held, or a retiring that rests on a confirmed
-teardown, drops it. Any other answer leaves it running, one saying the instance is gone among them, since the next
+teardown or on a failed dispatch that left no worker, drops it. Any other answer leaves it running, one saying the instance is gone among them, since the next
 teardown confirms that. Retiring a stranded row leaves it too: nobody checked or removed that instance, and no later
 teardown will, so the coordinator clears it by name once the instance is checked or gone. After 24 hours the progress
 view and the reconcile report name the instance, as a notice that points at no cleanup. A run that takes over keeps
@@ -369,7 +369,7 @@ Steps 2 to 3 don't depend on each other. Step 4 needs both, and step 5 needs ste
 
 The call sends one instance name to niwa. The name is validated against the plain-name pattern before the command is
 built and never starts with `-`, and the command is built as an argument list, never a shell string. niwa's output is
-data: the coordinator branches on the answer word, the held items, the failed checks, `reached`, `gone` and a closed
+data: the coordinator branches on the answer word, the held items, the failed checks, `judgment`, `reached`, `gone` and a closed
 schema list. It shows any other text only as cleaned, capped words, quoted in a defect entry or, for `out_of_time`, in
 the ask's line and the 24-hour notice, never as an instruction and never as a command. Push and release take the
 repository path, branch and pull request number from niwa's structured fields, each checked against a fixed pattern,

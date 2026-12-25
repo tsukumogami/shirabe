@@ -592,6 +592,7 @@ successor agent
           --carry record/ --carry legs/ --carry taken_legs --carry leg_children
           --carry brief_input.json --carry wait_target --carry leg_consumed
           --carry telemetry/ --carry coord/set-aside.json
+          --carry coord/teardown_waiting.json
           1 check   P's log: fenced? by whom? state still s?
           2 fence   P log += session_superseded{by:S, id, actor}  (per-append flock /
                     conditional push: first wins; nothing written on failure)
