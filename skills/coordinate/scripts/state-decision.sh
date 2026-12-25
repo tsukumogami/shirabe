@@ -65,6 +65,9 @@
 #       `question <identity>`, with koto's ask and option labels. An identity
 #       that already has an entry adds only a stamped `reported again` line
 #       there, so a re-report opens nothing and releases nothing twice.
+#       The item marked `unread` (report-questions.sh adds it when koto's
+#       questions couldn't be read) needs no wording either and refuses one:
+#       it opens a proposed entry, Source `self`, in the script's own words.
 #   --take                                         decision_take
 #       The routed proposed entry to coordinator-verdict.
 #   --settle --outcome O --reason R [--accepts "<pr> <head> <check>"]... | [--accepts-file PATH]
@@ -763,14 +766,16 @@ open-from-report)
       # An item held by a question identity is worded by koto alone.
       | ([$items[] | select((.identity // "") != "") | select($words[(.index | tostring)] != null)] | first) as $worded
       | if $worded != null then error("item \($worded.index) is question \($worded.identity), worded by its content in koto; a wording for it is refused") else . end
-      | ([$items[] | select(.kind != "withdrawal" and (.identity // "") == "") | .index | tostring]) as $need
+      | ([$items[] | select(.unread == true) | select($words[(.index | tostring)] != null)] | first) as $said
+      | if $said != null then error("item \($said.index) says which questions weren'"'"'t read, in report-questions.sh'"'"'s words; a wording for it is refused") else . end
+      | ([$items[] | select(.kind != "withdrawal" and (.identity // "") == "" and .unread != true) | .index | tostring]) as $need
       | if ($words | keys | sort) != ($need | sort) then
           error("the wording covers items [\($words | keys | sort | join(","))], and the list needs [\($need | sort | join(","))], each once") else . end
       # No wording may hold a line break: it could forge an Evidence line.
       | if any($words[] | (.question // ""), (.options // [])[]; test("[\\n\\r]")) then error("a wording holds a line break") else . end
       | reduce $items[] as $i (.;
           "\($run) report \($seq).\($i.index)" as $st
-          | ($words[($i.index | tostring)] // {}) as $wd
+          | (if $i.unread == true then {question: $i.text, options: $i.options} else $words[($i.index | tostring)] // {} end) as $wd
           | if $i.kind == "withdrawal" then
               # A withdrawal naming a question identity reaches the entry held
               # by it; any other, the entry opened from its source.

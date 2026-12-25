@@ -217,7 +217,8 @@ seed_decisions() { edit_record "$1" '.decisions = $d' --argjson d "$2"; }    # <
 
 # --- the driver --------------------------------------------------------------------------
 
-tick() { local s=$1; shift; koto next "$s" --no-cleanup "$@" > "$T/next.json" 2>&1; }
+# Ticks on while report_questions reads in the background (testdata/coordinate-engine-lib.sh's tick).
+tick() { local s=$1; shift; (KTG_SETTLE_TRIES=1200; ktg_settle_background; koto next "$s" --no-cleanup "$@") > "$T/next.json" 2>&1; }
 at() { koto status "$1" | jq -r '.current_state // "gone"'; }
 section() { bash "$S/state-decision.sh" --session "$1" --list; }
 entry() { section "$1" | jq -c --arg n "$2" '.entries[] | select(.decision == $n)'; }
