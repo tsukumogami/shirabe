@@ -511,6 +511,7 @@ class CasePartsTest(unittest.TestCase):
     def test_an_argument_read_above_the_parts_line_fails(self):
         for read in ('[ "${1:-}" = lint ] && exec bash lint.sh', 'if [ "$1" = lint ]; then exit 0; fi',
                      "PART=$1", 'set -- "$@"', 'main "$*"', "shift", "for part; do", "set -- lint",
+                     '[ "${!#}" = lint ] && exit 0', 'n=1; PART=${!n}', "select part; do",
                      "  case $1 in lint) exit 0 ;; esac"):
             for body, parts in ((self.NONE, ()), (self.ONE, ("a",)), (self.CASE, ("a", "b", "c-d"))):
                 with self.subTest(read=read, body=body):

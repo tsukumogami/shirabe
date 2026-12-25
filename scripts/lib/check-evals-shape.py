@@ -137,9 +137,10 @@ PART_CASE = re.compile(r'case "\$(?:1|\{1:-\})" in\s*$')
 PART_ARM = re.compile(r"\s*(%s(?:\s*\|\s*%s)*)\).*;;\s*$" % (PART, PART))
 REFUSING_ARM = re.compile(r"\s*\*\) (?:(usage)|%s) ;;\s*$" % SAY_AND_EXIT)
 USAGE = re.compile(r"usage\(\) \{ %s; \}\s*$" % SAY_AND_EXIT)
-# Any way to read an argument, a count of them ($#) aside.
-READS_ARG = re.compile(r"\$[1-9@*]|\$\{[!#]?[1-9@*]|\b(?:shift|getopts|BASH_ARGV)\b|\bset --"
-                       r"|\bfor \w+\s*(?:;|do\b|$)")
+# The ways a script reads an argument, a count of them ($#) aside. `${!` is one
+# whatever follows it, since ${!#} and ${!n} name an argument by its number.
+READS_ARG = re.compile(r"\$[1-9@*]|\$\{!|\$\{#?[1-9@*]|\b(?:shift|getopts|BASH_ARGV)\b|\bset --"
+                       r"|\b(?:for|select) \w+\s*(?:;|do\b|$)")
 
 
 def load_script_cases():
