@@ -1798,7 +1798,7 @@ fn a_combined_read_stopped_at_its_cap_names_a_retry_that_records_the_answer() {
     let s = Standin::new();
     let mut c = answer_across(&s, "here", Value::Null);
     c.env("SHIRABE_KOTO_READ_TIMEOUT", "2");
-    s.write("slow", "decisions open --person|4\n");
+    s.write("slow", "decisions open --person|3\n");
     let e = not_recorded(&s, &mut c, "koto_timeout");
     let line = e["retry_command"].as_str().unwrap();
     assert!(line.ends_with("--read-timeout 8"), "{e}");
@@ -1824,7 +1824,7 @@ fn a_retry_with_a_longer_read_makes_the_same_check() {
     let s = Standin::new();
     let mut c = answer_across(&s, "there", Value::Null);
     c.env("SHIRABE_KOTO_READ_TIMEOUT", "2");
-    s.write("slow", "decisions open --person|4\n");
+    s.write("slow", "decisions open --person|3\n");
     let e = not_recorded(&s, &mut c, "koto_timeout");
     let out = retry_of(&s, &c, &e).code(1).get_output().clone();
     let j = json(&out.stdout);
