@@ -3,7 +3,8 @@ name: Check work-on scripts
 # The suites under skills/work-on on the bash 3.2 floor without koto, on the
 # push a merge makes to main, and only when this job's own setup changes: its
 # list, the runner, the skips CI expects, this file, or the review-level rules
-# one of its suites reads. The job runs its whole list or doesn't start.
+# (review-level_test.sh and verification-plan_test.sh read them; the first is on
+# the list). The job runs its whole list or doesn't start.
 #
 # A merge that changes /work-on or a file its suites use is checked on macOS by
 # the skill gate's push run (the skill-gate-suites job of check-skill-gate.yml),
@@ -21,8 +22,9 @@ on:
       # The runner reads the skips CI expects from this table, so declaring
       # one has to re-run the floor leg it is declared for.
       - 'scripts/ci/declared-skips.tsv'
-      # review-level_test.sh reads shirabe's local review-level rules, which
-      # the skill gate doesn't select /work-on on.
+      # review-level_test.sh and verification-plan_test.sh read shirabe's
+      # local review-level rules, and the skill gate doesn't select /work-on on
+      # that file. Only the first is on this job's list.
       - '.claude/shirabe-extensions/review-level-rules.tsv'
       - '.github/workflows/check-work-on-scripts.yml'
 

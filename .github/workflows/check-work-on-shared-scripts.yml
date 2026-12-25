@@ -3,7 +3,7 @@ name: Check work-on shared scripts
 # The work-on floor's suites outside skills/work-on, on macOS, on a ready pull
 # request and on the push to main. On Linux they run from the suite lists
 # (scripts/ci/). The suites under skills/work-on are
-# check-work-on-shared-scripts.yml's, which starts on fewer paths.
+# check-work-on-scripts.yml's, which starts on fewer paths.
 #
 # The path lists are the ones both jobs had while they shared a workflow, so
 # some comments name a suite under skills/work-on. This job starts on every

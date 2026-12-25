@@ -1951,13 +1951,14 @@ floor_job() { # <root> <file> <name> <list> <path>...
         printf '      - run: scripts/check-bash-floor.sh --backend system %s\n' "$list"
     } >"$root/.github/workflows/$file"
 }
-gate_job() { # <root> <on block> [<group> [<a line for the job>]]
+gate_job() { # <root> <on block> [<group> [<a line for the job> [<runner> [<step if>]]]]
     {
         printf 'name: Gate\n%s\npermissions:\n  contents: read\n' "$2"
         printf 'concurrency:\n  group: %s\n  cancel-in-progress: %s\n' "${3:-$GROUP}" "$CANCEL"
-        printf 'jobs:\n  gate:\n    runs-on: macos-latest\n    timeout-minutes: 60\n'
+        printf 'jobs:\n  gate:\n    runs-on: %s\n    timeout-minutes: 60\n' "${5:-macos-latest}"
         [ -z "${4:-}" ] || printf '    %s\n' "$4"
         printf '    steps:\n      - run: scripts/check-bash-floor.sh --backend system skill-gate\n'
+        [ -z "${6:-}" ] || printf '        if: %s\n' "$6"
     } >"$1/.github/workflows/gate.yml"
 }
 FLOOR_SETUP="scripts/check-bash-floor.sh scripts/ci/declared-skips.tsv"
@@ -2062,18 +2063,63 @@ floor_case "a list that names no workflow" "$T/floors-nolist" \
 floors "$T/floors-nopush"
 gate_job "$T/floors-nopush" "$ON_PR"
 floor_case "a gate with no push trigger" "$T/floors-nopush" \
-    "gate.yml: gate-floors: no workflow that runs the skill gate's suites on macOS starts on a push to main"
+    "gate.yml: gate-floors: no workflow runs the skill gate's suites on macOS on every push to main"
 floors "$T/floors-checks"
 gate_job "$T/floors-checks" "$ON_PR_PUSH" "$GROUP" 'env: {SKILL_GATE_PART: checks}'
 floor_case "a gate whose macOS job runs no suites" "$T/floors-checks" \
-    "no workflow that runs the skill gate's suites on macOS starts on a push to main"
+    "no workflow runs the skill gate's suites on macOS on every push to main"
+# The trigger alone isn't the run: the gate starts on the push and its macOS
+# leg, its job, a job it needs or its step leaves the push out.
+MATRIX_OS='${{ matrix.os }}'
+# os_for <event test> <the value when it's false>, as the workflows write it.
+os_for() { printf "\${{ fromJSON(%s && '[\"ubuntu-latest\"]' || '%s') }}" "$1" "$2"; }
+BOTH='["ubuntu-latest", "macos-latest"]'
+ON_PULL="github.event_name == 'pull_request'"
+NARROWED=$(os_for "$ON_PULL" "$BOTH")
+matrix() { printf 'strategy: {matrix: {os: %s}}' "$1"; }
+floors "$T/floors-narrowed"
+gate_job "$T/floors-narrowed" "$ON_PR_PUSH" "$GROUP" "strategy:
+      matrix:
+        os: $NARROWED" "$MATRIX_OS" "runner.os == 'macOS'"
+tree_guard "$T/floors-narrowed"
+if [ "$RC" -eq 0 ]; then
+    pass "a gate whose matrix only a pull request narrows, with a macOS step, passes"
+else
+    fail "narrowed matrix (rc=$RC): $OUT"
+fi
+# off_push <what> <name> <gate_job arguments after the group>...
+off_push() {
+    local what=$1 root="$T/floors-off-$2"
+    shift 2
+    floors "$root"
+    gate_job "$root" "$ON_PR_PUSH" "$GROUP" "$@"
+    floor_case "$what" "$root" \
+        "gate.yml: gate-floors: no workflow runs the skill gate's suites on macOS on every push to main"
+}
+off_push "a gate job that skips a push" job "if: github.event_name == 'pull_request'"
+off_push "a gate step that skips a push" step "" "" "runner.os == 'macOS' && github.event_name == 'pull_request'"
+off_push "a gate matrix with no macOS" linux "$(matrix '[ubuntu-latest]')" "$MATRIX_OS"
+off_push "a gate matrix that excludes macOS" exclude \
+    'strategy: {matrix: {os: [ubuntu-latest, macos-latest], exclude: [{os: macos-latest}]}}' "$MATRIX_OS"
+off_push "a gate matrix whose value on a push has no macOS" value "strategy:
+      matrix:
+        os: $(os_for "$ON_PULL" '["ubuntu-latest"]')" "$MATRIX_OS"
+off_push "a gate matrix that a push narrows too" narrow "strategy:
+      matrix:
+        os: $(os_for "($ON_PULL || github.event_name == 'push')" "$BOTH")" "$MATRIX_OS"
+floors "$T/floors-off-needs"
+gate_job "$T/floors-off-needs" "$ON_PR_PUSH" "$GROUP" 'needs: [first]'
+printf "  first:\n    if: github.event_name == 'pull_request'\n    runs-on: ubuntu-latest\n    steps:\n      - run: \"true\"\n" \
+    >>"$T/floors-off-needs/.github/workflows/gate.yml"
+floor_case "a job the gate needs that skips a push" "$T/floors-off-needs" \
+    "no workflow runs the skill gate's suites on macOS on every push to main"
 floors "$T/floors-branch"
 gate_job "$T/floors-branch" 'on:
   pull_request:
   push:
     branches: [release]'
 floor_case "a gate that starts on pushes to another branch" "$T/floors-branch" \
-    "starts on a push to main"
+    "on every push to main"
 floors "$T/floors-paths"
 gate_job "$T/floors-paths" "on:
   pull_request:

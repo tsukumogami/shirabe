@@ -289,11 +289,16 @@
 #         the workflow itself, and any file of an exception: the suite, what it
 #         tests and what it sources. An exception for a suite that isn't on the
 #         list fails.
-#       - That workflow starts on a push to main, and no two of its push runs share
-#         a concurrency group: the workflow's own group is the run ID on a
-#         push, and no job has a block. In a shared group a second merge would
-#         cancel or displace the first one's macOS run, and nothing else runs
-#         these suites before the daily floor.
+#       - That workflow starts on a push to main and runs the suites on macOS
+#         there. The job that calls the floor on `skill-gate` has a macOS leg
+#         on a push, which its `runs-on`, or its matrix's `os`, has to show as
+#         a list or as a value that only a pull request narrows. The job and
+#         the jobs it needs have no `if:`, since a skipped one skips those
+#         behind it, and the step has none but `runner.os == 'macOS'`.
+#       - No two push runs of that workflow share a concurrency group: its own
+#         group is the run ID on a push, and no job has a block. In a shared
+#         group a second merge would cancel or displace the first one's macOS
+#         run, and nothing else runs these suites before the daily floor.
 #
 # Usage: scripts/check-ci-layout.sh
 #            every rule, on this repository
@@ -1473,9 +1478,9 @@ def starts_suite(tree, wrapper, suite):
     return folder in code and name in code
 
 
-def runs_mac_gate(wf):
-    """A job runs the gate's suites on the macOS floor: a step calls the floor
-    runner on `skill-gate`, and the job isn't the gate's `checks` part."""
+def gate_floor_jobs(wf):
+    """(job, step) for each step that runs the gate's suites on the bash 3.2
+    floor: a floor call on `skill-gate` outside the gate's `checks` part."""
     for job in wf["jobs"].values():
         steps = job.get("steps") if isinstance(job, dict) else None
         for step in steps or []:
@@ -1484,8 +1489,54 @@ def runs_mac_gate(wf):
             env = {**(job.get("env") or {}), **(step.get("env") or {})}
             if env.get("SKILL_GATE_PART") != "checks" and re.search(
                     r"check-bash-floor\.sh .*\bskill-gate(\s|$)", str(step.get("run", ""))):
-                return True
-    return False
+                yield job, step
+
+
+# A matrix value that only a pull request narrows: on any other event the
+# first test is false, so the list after the one `||` is the value.
+PULL_NARROWED = re.compile(
+    r"\$\{\{\s*fromJSON\(github\.event_name == 'pull_request' && [^|]*"
+    r"\|\| '(\[[^']*\])'\)\s*\}\}")
+
+
+def macos_on_push(job):
+    """The job has a macOS leg on a push. Any runner or matrix this can't read
+    has none."""
+    systems = job.get("runs-on")
+    if unspaced(systems) == "${{matrix.os}}":
+        matrix = (job.get("strategy") or {}).get("matrix")
+        if not isinstance(matrix, dict) or "exclude" in matrix:
+            return False
+        systems = matrix.get("os")
+        narrowed = PULL_NARROWED.fullmatch(str(systems).strip())
+        if narrowed:
+            systems = json.loads(narrowed[1])
+    return any(re.fullmatch(r"macos-[a-z0-9.-]+", str(system))
+               for system in (systems if isinstance(systems, list) else [systems]))
+
+
+def skips_nothing(wf, job):
+    """Neither the job nor any job it needs has an `if:`. A needed job that is
+    skipped skips the jobs behind it."""
+    seen, todo = set(), [job]
+    while todo:
+        job = todo.pop()
+        if not isinstance(job, dict) or "if" in job:
+            return False
+        needs = job.get("needs") or []
+        for need in needs if isinstance(needs, list) else [needs]:
+            if need not in seen:
+                seen.add(need)
+                todo.append(wf["jobs"].get(need))
+    return True
+
+
+def runs_gate_on_push(wf):
+    """A push to main runs the gate's suites on macOS."""
+    return pushes_main(wf) and any(
+        macos_on_push(job) and skips_nothing(wf, job)
+        and unspaced(step.get("if", "runner.os=='macOS'")) == "runner.os=='macOS'"
+        for job, step in gate_floor_jobs(wf))
 
 
 def check_gate_floors(workflows, tree):
@@ -1495,14 +1546,15 @@ def check_gate_floors(workflows, tree):
     if not floors:
         return
     # Not gate_workflows: a suite list may run the gate too, on Linux alone.
-    gates = [(name, wf) for name, _raw, wf in workflows if runs_mac_gate(wf)]
-    pushed = [(name, wf) for name, wf in gates if pushes_main(wf)]
+    gates = [(name, wf) for name, _raw, wf in workflows if any(gate_floor_jobs(wf))]
+    pushed = [(name, wf) for name, wf in gates if runs_gate_on_push(wf)]
     if not pushed:
         yield (gates[0][0] if gates else floors[0]["list"], "gate-floors",
-               "no workflow that runs the skill gate's suites on macOS starts on a push to "
-               "main, and the jobs of "
-               + " and ".join(floor["list"] for floor in floors)
-               + " leave their suites' macOS run after a merge to it")
+               "no workflow runs the skill gate's suites on macOS on every push to main, and "
+               "the jobs of " + " and ".join(floor["list"] for floor in floors)
+               + " leave their suites' macOS run after a merge to it. The workflow has to "
+               "start on the push, and its matrix, the job, the jobs it needs and the step "
+               "that calls the floor on skill-gate must not leave the push out")
     for name, wf in pushed:
         for where, block in concurrency_blocks(wf):
             group = unspaced(block.get("group") if isinstance(block, dict) else block)
