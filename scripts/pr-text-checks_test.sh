@@ -4,8 +4,8 @@
 #
 # Usage: bash scripts/pr-text-checks_test.sh
 #
-# It reads the committed workflows and runs the steps of two of their jobs in
-# a scratch repository:
+# It reads the committed workflows and runs, in scratch repositories, the steps
+# of `public-text` and the merge step of `static-checks`:
 #
 #   - an edit starts validate-pr-body.yml and ci-static-base-change.yml and no
 #     other workflow, so not the full static checks; the second runs its job
@@ -76,6 +76,12 @@ edit_starts() {
     if [ "$found" != " ci-static-base-change.yml validate-pr-body.yml" ]; then
         echo "an edit starts:$found"
         echo "only ci-static-base-change.yml and validate-pr-body.yml may list edited; a new check of the text goes into validate-pr-body.yml"
+        return 1
+    fi
+    cond=$(yq -r '.jobs | keys | sort | join(" ")' "$dir/validate-pr-body.yml")
+    if [ "$cond" != "pr-body public-text" ]; then
+        echo "validate-pr-body.yml runs these jobs on every edit: $cond"
+        echo "a new one has to read the text; then add it here"
         return 1
     fi
     cond=$(yq -r '[.jobs[] | select(has("uses")) | .uses] | join(" ")' "$dir/validate-pr-body.yml")
@@ -156,7 +162,10 @@ expect_refused "static checks a push to main doesn't start fail" "the static che
 edit_mutant "a branches filter on ci-static-base-change.yml fails" "doesn't start on every new base" \
     ci-static-base-change.yml '.on.pull_request.branches = ["main"]'
 edit_mutant "a job of validate-pr-body.yml that calls the static checks fails" "calls more than pr-body.yml" \
-    validate-pr-body.yml '.jobs.more.uses = "./.github/workflows/ci-static.yml"'
+    validate-pr-body.yml '.jobs."pr-body".uses = "./.github/workflows/ci-static.yml"'
+edit_mutant "a job added to validate-pr-body.yml, which may run the whole list on every edit, fails" \
+    "runs these jobs on every edit: more pr-body public-text" \
+    validate-pr-body.yml '.jobs.more = {"runs-on": "ubuntu-latest", "steps": [{"run": "bash scripts/run-suites.sh --list scripts/ci/static-checks.list"}]}'
 edit_mutant "a pull_request_target workflow an edit starts fails" "an edit starts: ci-static-base-change.yml ci-static.yml" \
     ci-static.yml '.on.pull_request_target.types = ["edited"]'
 
@@ -334,6 +343,7 @@ merge_step() {
     echo "  $got"
     echo "and this suite expects"
     echo "  $STEP_WIRING"
+    echo "if the step moved on purpose, update STEP_WIRING here and the step in list_setup of the job's units in .claude/shirabe-extensions/verification-map.json"
     return 1
 }
 expect_ok "ci-static.yml builds the merge with a new base right after the checkout" merge_step "$STATIC"
@@ -436,6 +446,11 @@ fi
 NONE="No static check ran on the new base: "
 expect_refused "a conflict fails and names the file" "${NONE}the pull request conflicts with main in: m. Merge main into" \
     build "$B2" true main "$CLASH"
+if [ -z "$(m status --porcelain)" ] && [ "$(m rev-parse HEAD)" = "$M2" ]; then
+    pass "after a conflict the job's last steps read the new base's files, without conflict markers"
+else
+    fail "after a conflict: HEAD $(m rev-parse HEAD), $(m status --porcelain)"
+fi
 expect_refused "a base branch that wasn't fetched fails" "${NONE}the branch gone was not fetched" build "$B2" true gone "$HEAD_SHA"
 expect_refused "a head that wasn't fetched fails" "was not fetched. Push" \
     build "$B2" true main 1111111111111111111111111111111111111111

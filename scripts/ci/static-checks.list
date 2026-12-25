@@ -50,7 +50,7 @@ check-status-words | pr,push | * | - | bash scripts/check-status-words_test.sh &
 check-emit-event@sender-names | pr | * | - | bash scripts/check-event-sender-names_test.sh
 check-emit-event@emit-event | pr | * | - | bash scripts/emit-event_test.sh
 shipped-paths | pr | * | - | bash scripts/ablation/check-public-content_test.sh && scripts/ablation/check-public-content.sh --diff "${CI_BASE_SHA:-origin/main}" --head "${CI_HEAD_SHA:-HEAD}" -- docs skills references .claude .claude-plugin ':(glob)*.md'
-pr-text-checks | pr | .github/workflows/**,scripts/ablation/check-public-content.sh,scripts/ablation/check-public-content.allow,scripts/ci/merge-new-base.sh,scripts/ci/static-checks.list,scripts/pr-text-checks_test.sh | - | bash scripts/pr-text-checks_test.sh
+pr-text-checks | pr | .github/workflows/**,scripts/ablation/check-public-content.sh,scripts/ablation/check-public-content.allow,scripts/ci/merge-new-base.sh,scripts/ci/static-checks.list,scripts/pr-text-checks_test.sh,scripts/signoff-decide.sh | - | bash scripts/pr-text-checks_test.sh
 check-sentinel | pr | .claude-plugin/** | - | scripts/check-sentinel.sh
 check-skill-injection | pr | skills/**/SKILL.md,scripts/check-skill-injection.sh,scripts/check-skill-injection_test.sh,.github/workflows/check-skill-injection.yml | - | bash scripts/check-skill-injection_test.sh
 check-inline-evidence | pr | skills/**/*.md,references/**/*.md,koto-templates/**/*.md,scripts/check-inline-evidence.sh,scripts/check-inline-evidence_test.sh,.github/workflows/check-inline-evidence.yml | - | bash scripts/check-inline-evidence_test.sh

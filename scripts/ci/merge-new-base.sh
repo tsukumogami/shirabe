@@ -61,6 +61,9 @@ main() {
     if ! git -c user.name=ci -c user.email=ci@example.com -c commit.gpgsign=false \
         merge -q --no-ff -m "Merge $head into $base" "$head"; then
         conflicts=$(git diff --name-only --diff-filter=U | tr '\n' ' ')
+        # The job's last steps still read the suite list and its runner, so
+        # they get the new base's files and none with conflict markers.
+        git merge --abort || true
         [ -n "$conflicts" ] || refuse "git could not merge the head into $BASE_REF; its message is above."
         refuse "the pull request conflicts with $BASE_REF in: ${conflicts% }. Merge $BASE_REF into the pull request's branch, resolve the conflict and push."
     fi
@@ -68,7 +71,7 @@ main() {
     # --no-ff makes no commit when the base already holds the head.
     if [ "$(git rev-parse --verify 'HEAD^1')" != "$base" ] \
         || [ "$(git rev-parse -q --verify 'HEAD^2' || true)" != "$head" ]; then
-        refuse "$BASE_REF already holds the pull request's head, so there is nothing to merge."
+        refuse "$BASE_REF already holds the pull request's head, so there is nothing to merge. Move the pull request back to its old base, or push a commit that $BASE_REF doesn't have."
     fi
     echo "tree left:  $(git rev-parse --verify 'HEAD^{tree}')"
 }
