@@ -12,10 +12,24 @@
 # It reads the floor runs on main and takes the newest one titled
 # "macOS floor on main" (the scheduled run, and a dispatch on main) that
 # finished with a verdict. A run that ended success is one. A run that ended
-# failure is one only when scripts/macos-floor-verdict.sh calls it red: every
-# suite ran and at least one failed. A failure run with a suite that was not
-# run (its job never got a runner, say) is not the floor's word on main, and
-# neither is a cancelled, timed-out or never-started run.
+# failure or cancelled is one only when scripts/macos-floor-verdict.sh calls
+# it red: every suite ran and at least one failed. GitHub ends a job that hit
+# its time limit as cancelled, and so its run; the verdict script tells that
+# job from one that was cancelled earlier, and counts its suite as failed. A
+# run with a suite that was not run (its job never got a runner, or a person
+# or a newer run cancelled it first) is not the floor's word on main, and
+# neither is a cancelled run with no failed suite, or a run that ended any
+# other way. Who cancelled a run doesn't matter: once every suite has
+# answered and one failed, it is red.
+#
+# When the verdict of one of those runs can't be read, the pass says which
+# run and what it couldn't read, and exits 1 without writing anything: it
+# may be a red run, so an older one must not make the floor current or close
+# the issue, and no run is started in its place. The next pass reads it again.
+# This holds until STALE_HOURS after the run finished. From then on it
+# couldn't make the floor current whatever it says, so it is skipped with a
+# warning, and a run that never becomes readable can't stop the watchdog for
+# good.
 #
 # The newest completed run titled "macOS floor on main" gets one more try
 # when it ended failure on its first attempt with no failed suite and at
@@ -109,8 +123,9 @@
 #   0 -- the floor is current, or the gap was flagged; with --push-failures,
 #        the issue is up to date. A run whose jobs can't be read is a warning,
 #        and the next pass reads it again
-#   1 -- an API call failed, a failure run's verdict among them; a refused
-#        re-run is not one
+#   1 -- an API call failed, among them the verdict of a failure or cancelled
+#        run that finished less than STALE_HOURS ago; a refused re-run is not
+#        one
 #   2 -- the environment is incomplete, or an argument is unknown
 
 set -uo pipefail
@@ -441,18 +456,20 @@ jq -r '.completed[] | [.id, .conclusion, .html_url, .finished, .age_h] | @tsv' "
 
 # The last verdict run: the completed runs titled for main, newest first, up
 # to the first one that counts. A success run counts without a call, since a
-# run ends success only when every suite job passed. A failure run is read
-# with the verdict script and counts only as red, so only the failure runs
-# newer than the last verdict cost a read. The read is the verdict script's
-# four lines, verdict=, failed=, not_run= and attempt=. A read that fails is
-# tried once more, and a run still unreadable after that is skipped with a
-# warning naming it: it neither counts nor can be the run a re-run is asked
-# for, and the walk goes on to the next older run. GitHub's jobs listings
-# fail with a 5xx now and then; the verdict script already retries those, and
-# a run it still can't read must not stop every later pass. Skipping only ever looks further back, so at worst
-# the last verdict looks older than it is. The newest completed run, and no other, is the one
-# a re-run can be asked for; a cancelled run after it means the floor has
-# moved on from it, and the dispatch rules below cover that case.
+# run ends success only when every suite job passed. A failure or cancelled
+# run is read with the verdict script and counts only as red, so only such
+# runs newer than the last verdict cost a read. The read is the verdict
+# script's four lines, verdict=, failed=, not_run= and attempt=. A read that
+# fails is tried once more. GitHub's jobs listings fail with a 5xx now and
+# then, and the verdict script already retries those, so a run still
+# unreadable after that ends the pass, before any write: the walk may have
+# found a newer red run, and going on to an older one would hide it. A run
+# that finished STALE_HOURS ago or more is skipped instead, since no answer
+# about it could make the floor current: it neither counts nor can be the run
+# a re-run is asked for. The newest completed run, and no other, is the one a
+# re-run can be asked for, and only when it ended failure; a cancelled run
+# after it means the floor has moved on from it, and the dispatch rules below
+# cover that case.
 # The "Last completed floor run on main" line and the last-completed marker
 # keep their wording and name this last verdict run.
 last_id=none
@@ -464,12 +481,16 @@ rerun_not_run=""
 newest=1
 while IFS=$'\t' read -r id conclusion url finished age; do
     counts=""
+    ended=$conclusion
     case "$conclusion" in
         success) counts=1 ;;
-        failure)
+        failure|cancelled)
             if ! bash "$VERDICT" "$id" >"$T/verdict" </dev/null \
                     && ! bash "$VERDICT" "$id" >"$T/verdict" </dev/null; then
-                echo "::warning::could not read the verdict of floor run $id after one retry; skipping it: $url"
+                unread="could not read the verdict of floor run $id ($conclusion) after one retry"
+                [ "$age" -ge "$STALE_HOURS" ] \
+                    || fail "$unread; it may be main's last verdict, so nothing is decided without it: $url"
+                echo "::warning::$unread; skipping it: $url"
                 newest=0
                 continue
             fi
@@ -479,9 +500,10 @@ while IFS=$'\t' read -r id conclusion url finished age; do
             attempt=$(sed -n 's/^attempt=//p' "$T/verdict")
             if [ "$verdict" = red ]; then
                 counts=1
+                [ "$conclusion" = cancelled ] && ended="cancelled, but red: $failed"
             else
-                echo "Not a verdict on main: $url (failure, attempt ${attempt:-unknown}; failed: ${failed:-none}; not run: ${not_run:-none})"
-                if [ "$newest" = 1 ] && [ "$attempt" = 1 ] && [ -z "$failed" ] && [ -n "$not_run" ]; then
+                echo "Not a verdict on main: $url ($conclusion, attempt ${attempt:-unknown}; failed: ${failed:-none}; not run: ${not_run:-none})"
+                if [ "$conclusion" = failure ] && [ "$newest" = 1 ] && [ "$attempt" = 1 ] && [ -z "$failed" ] && [ -n "$not_run" ]; then
                     rerun_id=$id
                     rerun_url=$url
                     rerun_not_run=$not_run
@@ -492,7 +514,7 @@ while IFS=$'\t' read -r id conclusion url finished age; do
     if [ -n "$counts" ]; then
         last_id=$id
         last_age=$age
-        last_desc="$url ($conclusion, finished $finished, ${age}h ago)"
+        last_desc="$url ($ended, finished $finished, ${age}h ago)"
         break
     fi
 done <"$T/completed"

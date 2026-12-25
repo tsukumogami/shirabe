@@ -377,10 +377,14 @@ repository, as the watchdog's job already shows. Its trigger condition, the
 schedule and the concurrency block stay as they are.
 
 **`scripts/macos-floor-watchdog.sh` (changed).** Two edits. When it looks
-for the last completed run on main, a run that ended `failure` counts only
-if the verdict script calls it `red`; a `success` run counts as before,
-without a call, because a run ends `success` only when every suite job
-passed (R2).
+for the last completed run on main, a run that ended `failure` or `cancelled`
+counts only if the verdict script calls it `red`; a `success` run counts as
+before, without a call, because a run ends `success` only when every suite job
+passed (R2). `cancelled` is included because GitHub ends a job at its time limit
+that way, and so its run. A cancelled run is never retried. When a run that
+finished under 36 hours ago can't be read, the pass exits 1 and writes nothing,
+so an older run can't stand in for it; an older unreadable run can't make the
+floor current whatever it says, and is skipped with a warning.
 And the retry of Decision 1. Which runs it looks at doesn't change: runs of
 `macos-floor.yml` on main titled `macOS floor on main`. Its 36-hour rule,
 its one dispatch a day and its missing-run issue are unchanged. In its
@@ -498,10 +502,12 @@ replaced it.
   start them again from the beginning once the floor is done.
 - The job token's right to call `rerun-failed-jobs` from the watchdog is
   taken from GitHub's reference until the first lost job after merge.
-- Whether GitHub records a job stopped by `timeout-minutes` as `cancelled`
-  or `timed_out` isn't confirmed, and neither is whether such a job's
-  `started_at` to `completed_at` reads a full 90 minutes. A job that reads
-  short is called not run and retried once, never called green.
+- GitHub records a job stopped by `timeout-minutes` as `cancelled`, and its
+  `started_at` to `completed_at` covers the whole limit: the one such job read
+  ran 45 minutes and 32 seconds on a 45-minute limit (koto run 50674883714).
+  None of the four cancelled floor runs on main, read on 2026-12-25, held such
+  a job. A job that reads short is called not run, never green, and its run
+  isn't counted.
 
 ### Mitigations
 
