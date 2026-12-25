@@ -2626,7 +2626,8 @@ cp -R "$SCRIPT_DIR/lib" "$SCRIPT_DIR/check-pipe-readers.sh" "$SCRIPT_DIR/check-m
 # With LOSE_RUNNER, a signal, it first ends the case runner alone with it, the
 # copy's own child, and waits until it is gone; with LOSE_LOG it then removes the
 # check's log, and with STOP_LATER it leaves the stop to a later place. runner_gone
-# waits until the runner has ended by itself and leaves runner.gone.
+# waits until the runner has ended by itself and leaves runner.gone. With ONE_ENDS
+# the first case ends by itself, and cases_here waits until the log says so.
 # printing_here waits, in the middle of a failed suite's output, for the next
 # suite to end, and half a second more.
 # list_read notes whether the first list of what to stop held anything. ps_after
@@ -2653,6 +2654,8 @@ stop_again() {
 cases_here() {
     local n=0
     while { [ ! -s pid.one ] || [ ! -s pid.two ]; } && [ "$n" -lt 300 ]; do sleep 0.1; n=$((n + 1)); done
+    while [ -n "${ONE_ENDS:-}" ] && ! grep -q '^script case ended: demo 2 own-check: pass, ' "$LOG" \
+        && [ "$n" -lt 300 ]; do sleep 0.1; n=$((n + 1)); done
     if [ -n "${LOSE_RUNNER:-}" ]; then
         kill -s "$LOSE_RUNNER" "$!"
         while kill -0 "$!" 2>/dev/null && [ "$n" -lt 600 ]; do sleep 0.1; n=$((n + 1)); done
@@ -3019,9 +3022,11 @@ fi
 # which it then ends) and LEFT_FILES (what stays in its TMPDIR). A check still
 # running after 45 seconds is `lost`.
 stop_cases() {
-    local n=0 p pid
+    local n=0 p pid ends=""
     case_repo
-    printf '#!/bin/sh\nsleep 300 &\necho $! > "pid.$1.child"\necho $$ > "pid.$1"\nwait\n' > "$ROOT/scripts/cases/many.sh"
+    [ -z "${ONE_ENDS:-}" ] || ends='[ "$1" != one ] || { kill "$!"; exit 0; }'
+    printf '#!/bin/sh\nsleep 300 &\necho $! > "pid.$1.child"\necho $$ > "pid.$1"\n%s\nwait\n' "$ends" \
+        > "$ROOT/scripts/cases/many.sh"
     chmod +x "$ROOT/scripts/cases/many.sh"
     (cd "$ROOT" && git add -A) >/dev/null 2>&1
     set_case demo 2 run "scripts/cases/many.sh one"
@@ -3185,6 +3190,23 @@ export LOSE_LOG
 stop_cases ""
 unset LOSE_LOG
 cases_left "a stop that can't read which cases ran says that cases may still be running" 143 unknown
+# A case that had ended before the runner was lost isn't named.
+export ONE_ENDS=1
+stop_cases ""
+unset ONE_ENDS
+if [ "$RC" = 143 ] && [ "$LEFT" = " pid.two pid.two.child" ] \
+    && grep -q 'script cases may still be running: caller 7 handoff-demo; their' "$WORK/summary.out"; then
+    pass "a stop after the case runner was killed names only the case that hadn't ended"
+else
+    fail "a stop after the case runner was killed and one case had ended: exit $RC, left running:${LEFT:- none}"
+    sed 's/^/    /' "$WORK/summary.out"
+fi
+# Nor does a process list that can't be read keep the stop from saying it.
+placed_copy at-cases-unlisted -e "$AT_CASES" -e 's/ps -A -o/ps_after -A -o/'
+export PS_FAILS=99
+stop_cases ""
+unset PS_FAILS
+cases_left "a stop that can't list the processes says that cases may still be running" 143 named
 # A stop that comes in the next check has the same cases left behind.
 placed_copy at-later-check -e "$AT_CASES" -e 's/^CHECK_NOW="pipe readers"$/&; send_stop/'
 export STOP_LATER=1
@@ -3203,7 +3225,8 @@ if [ -f "$MARKS/runner.gone" ]; then pass "  ... and it was gone when the check 
 # ended, but the check can't tell, and says so rather than nothing.
 placed_copy at-cases-no-jobs -e "$AT_CASES" -e 's/(jobs -rp)/(:)/'
 stop_cases ""
-if [ "$RC" = 143 ] && [ -z "$LEFT" ] && [ "$(grep -c 'script cases may still be running: ' "$WORK/summary.out")" = 1 ]; then
+if [ "$RC" = 143 ] && [ -z "$LEFT" ] && [ "$(ls "$ROOT" | grep -c '^pid\.')" = 4 ] \
+    && [ "$(grep -c "^check-skill: the script case runner can't be told from another process; script cases may still be running: .*demo 2 own-check" "$WORK/summary.out")" = 1 ]; then
     pass "a stop that can't tell whether the case runner is alive says that cases may still be running, and ends them"
 else
     fail "a stop that can't tell whether the case runner is alive: exit $RC, left running:${LEFT:- none}"

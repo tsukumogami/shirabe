@@ -520,6 +520,7 @@ stop_suites() {
         n=$((n + 1))
         if [ "$n" -ge 3 ]; then
             echo "check-skill: cannot list the processes to stop; suites may still be running" >&2
+            report_lost_cases
             return 0
         fi
         sleep 0.1
@@ -570,18 +571,20 @@ find_lost_cases() {
 # process's by now. When the table doesn't list a runner whose pid answers all
 # the same, nobody can tell, and the cases are named too.
 report_lost_cases() {
-    local rc=unknown
+    local rc=unknown how="was gone before this stop"
     if [ -n "$CASES_PID" ]; then
         # shellcheck disable=SC2046,SC2005 # one line of pids
         case " $(echo $(jobs -rp)) " in *" $CASES_PID "*) return 0 ;; esac
         if ! kill -0 "$CASES_PID" 2>/dev/null; then
             wait "$CASES_PID" 2>/dev/null
             rc=$?
+        else
+            how="can't be told from another process"
         fi
         find_lost_cases "$rc"
     fi
     [ -n "$CASES_LOST" ] || return 0
-    echo "check-skill: the script case runner was gone before this stop; script cases may still be running: $CASES_LOST; their temporary folders (script-case.*) may remain too"
+    echo "check-skill: the script case runner $how; script cases may still be running: $CASES_LOST; their temporary folders (script-case.*) may remain too"
 }
 LAUNCHED=0
 # report_ended [stopped]: the line of each suite that has ended and has none
