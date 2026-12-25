@@ -183,7 +183,9 @@ containers must be rootless, pass `--require-rootless` (or set
 `SHIRABE_FLOOR_REQUIRE_ROOTLESS=1`) and a rootful daemon is refused.
 
 Every macOS CI leg reaches the floor that way, as
-`scripts/check-bash-floor.sh --backend system <suite>`. On a macOS runner a bare
+`scripts/check-bash-floor.sh --backend system <suite>`. The Rust test job,
+`check-rust-tests-macos.yml`, puts `/bin` first on `PATH` instead, because it
+runs cargo and not a floor suite. On a macOS runner a bare
 `bash`, and a script run by path through `#!/usr/bin/env bash`, are Homebrew's
 bash 5, and `/bin/bash` on a harness leaves its nested `bash` calls there too.
 `scripts/check-macos-floor-legs.sh` fails a workflow whose macOS leg runs a
