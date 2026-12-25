@@ -1069,9 +1069,20 @@ the old leg's, and prints `brief=`, `leg=`, `old_flags=`, `new_flags=` and
 
 The fresh run gets the flags in `run_mode` and `entry_args`, and the holding
 keeps them from then on. They replace the old ones, so give every flag the run
-needs; an empty `run_mode` means none. With no `run_mode`, and only the
-positional argument in `entry_args`, the run gets the holding's. Check
-`new_flags=` before you message the brief.
+needs; an empty `run_mode` means none, for an entry point that needs no run
+mode. With no `run_mode`, and only the positional argument in `entry_args`, the
+run gets the holding's. Give `review_level` again too if the worker had one: it
+comes only from the brief input, and neither `new_flags=` nor the holding shows
+it.
+
+Check `new_flags=` before you message the brief. If it's wrong, correct
+`brief_input.json` and run the same command again: it replaces the leg it just
+opened. By then `old_flags=` is the wrong set, so take a flag you dropped from
+the first run's output.
+
+Plain `--releg` always gives the run the holding's flags. If a worker whose
+flags you meant to correct got its new leg that way, because its old run had
+already ended, run `--releg --live` before you message the brief.
 
 The order is the new leg first, then the old
 run: don't have the worker cancel its run before the brief reaches it. The brief

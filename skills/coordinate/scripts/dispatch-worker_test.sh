@@ -2507,6 +2507,15 @@ eq  "live flags: ... and so does the holding" "--auto --intent=stop" "$(row mode
 has "live flags: prints the old ones" "$OUT" "old_flags=$SCOPE_FLAGS"
 has "live flags: prints the new ones" "$OUT" "new_flags=--auto --intent=stop"
 
+# Wrong again: a second run replaces the leg the first one opened.
+spent abandoned ""; mv "$ST/request_get.json" "$ST/on_abandon.json"; spent open ""
+input_edit '.entry_args = ["plugin-api", "--intent=continue"]'
+OUT=$(run --releg --live 2>/dev/null); eq "live flags: corrected again: exit 0" 0 "$?"
+has "live flags: corrected again: the invocation carries the last ones" "$(invocation)" "/shirabe:scope plugin-api $SCOPE_FLAGS --koto-leg=req_3:scope"
+eq  "live flags: corrected again: so does the holding, on the last leg" "leg req_3:scope $SCOPE_FLAGS" "$(row return_path) $(row mode)"
+eq  "live flags: corrected again: the last leg's key holds the identity" "$LHID" "$(jq -r .harness_id "$ST/ctx/legs/req_3/scope")"
+has "live flags: corrected again: the old ones are the first run's" "$OUT" "old_flags=--auto --intent=stop"
+
 # No flags field at all keeps the holding's, and says so.
 live; input_edit 'del(.run_mode) | .entry_args = ["plugin-api"]'
 OUT=$(run --releg --live 2>"$ST/err"); eq "live flags: none given: exit 0" 0 "$?"

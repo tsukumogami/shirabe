@@ -570,7 +570,8 @@
 # (and `session=<name>` when the listing finds it) for --releg, a sent
 # execution, a --rebrief of a leg-bound /work-on worker and a --rebrief of a
 # waiting unit whose question was answered, or `leg=<request>:<leg>` and `child=<session>` for
-# --releg-imported; reasons on stderr.
+# --releg-imported; reasons on stderr. --releg --live also prints
+# `old_flags=<flags>` and `new_flags=<flags>`, `none` when there are none.
 #
 # Exit codes:
 #   0  dispatched, confirmed, already dispatched, re-briefed, a leg
