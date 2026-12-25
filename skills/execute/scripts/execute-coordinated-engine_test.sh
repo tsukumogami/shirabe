@@ -933,7 +933,7 @@ expect_terminal plost ready_awaiting_merge outcome=ready-awaiting-merge "pr=$COO
 # fetch fails: the run ends as blocked, and its reason doesn't say the push failed.
 ct_case pushed-answer-lost-fetch-fails
 UNCONFIRMED=$(sed -n '/^## closing_check$/,/^## run_brief$/p' "$TEMPLATE" | tr '\n' ' ' | tr -s ' ' \
-    | grep -o "GitHub has the commit and this clone couldn't confirm it" | head -1)
+    | grep -o "GitHub has the commit and this clone couldn't confirm it")
 if [ -n "$UNCONFIRMED" ]; then pass "the directive has the words for a commit only GitHub can confirm"
 else fail "the directive has no words for a commit only GitHub can confirm"; fi
 if after_cascade plostf; then

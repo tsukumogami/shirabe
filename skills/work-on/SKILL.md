@@ -1233,11 +1233,12 @@ here, so commit only a leftover that changes no behaviour; an uncommitted change
 stray file of the run's in code, a test, a script or configuration ends the run as
 blocked. A commit pushed to clear the
 check goes back through `ci_monitor` (`closing_status: pushed`). A pull request
-merged from the run's branch settles a missing upstream, an unpushed commit and a moved
-head for every commit its merged head holds, its branch deleted or not; a stray file or
-an uncommitted change still stops the run, and nothing is committed or pushed after the
-merge. A run that can't settle something, a commit it was told not to push included,
-submits `closing_status: blocked` with the reason and ends at `done_blocked`; it doesn't push to get past the check.
+from the run's branch that GitHub reports `MERGED` settles a missing upstream, an
+unpushed commit and a moved head, for every commit the pull request held when it landed,
+its branch deleted or not; a stray file or an uncommitted change still stops the run, and
+nothing is committed or pushed after the merge. A run that can't settle something, a
+commit it was told not to push included, submits `closing_status: blocked` with
+the reason and ends at `done_blocked`; it doesn't push to get past the check.
 `result_report` then holds until the brief is written, with
 `scripts/run-close.sh write <WF> <scratch>/reasoning.md`. A run stopped by its own
 verdict passes both at `exit_closing`, before `validation_exit`. A child of
