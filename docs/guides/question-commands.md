@@ -707,7 +707,8 @@ can't read may come from a newer one, so read **The stored content** before
 withdrawing it. An ask holding a key a reader has to understand, and this
 release doesn't, has `needs_newer_shirabe` set to true and no `withdraw`: nothing
 is wrong with it, and a newer shirabe presents it. `answered` lists, with
-koto's answer entry unchanged (`text`, `decider`, `session`, `reading`), each answer to a question this
+koto's answer entry (`text`, `decider`, `session`, `reading`) unchanged except
+that an app's name is made safe to print, each answer to a question this
 session raised and each owner answer given at or below it or to a question
 raised at or below it, until a decision in its run cites the answer. `unseen`
 lists the owner answers alone, the ones given at or below the session or to a
@@ -921,8 +922,9 @@ Each prompt's `text`, and each request's `text` and `needed`, is the
 question made safe to print: every part its raiser wrote (the context, the
 problem, the question, each option's label and reason, the ground, what
 waits on it) is escaped and cut at 500 characters with ` [truncated]`, while
-the heading and the option phrases around them stay as written. The prompt's
-`questions` are the exception: the question text and option labels there stay
+the heading and the option phrases around them stay as written. A command is
+neither escaped nor cut: its `Command:` line holds it as stored. The prompt's
+`questions` are the other exception: the question text and option labels there stay
 the stored bytes, because koto refuses an answer whose prompt differs from
 the question it holds. They aren't trusted on that account. `raise` refused
 any control character and any field over its bound, the stored form is read
@@ -1001,8 +1003,8 @@ by its question's identity, whole and as stored, and one with a question whose
 stored content has keys this release doesn't know holds `unknown_keys`, their
 names by identity. A request holds its own `command` and `unknown_keys`. They sit
 beside `questions`, never in it, because koto compares that with the stored
-bytes. The `text` has the command as a `Command:` line after the question, and
-ends with a `Not shown:` line naming the unknown keys.
+bytes. The `text` has the command, as stored, on a `Command:` line after the
+question, and ends with a `Not shown:` line naming the unknown keys.
 
 With `--person owner` the output also has `incomplete`: each open question
 for the owner that can't be presented (raised with no stored content, content
@@ -1980,8 +1982,8 @@ Output: `at`, `awaiting_review`, `decisions` and `unreadable`. Each decision
 carries `entry` (`<session>:<id>`), `session` (the session that decided it),
 `id`, `identity`, `what`, `chosen` and `undo_reason` (read from the recorded
 reason, null when it isn't in the layout `attempt` writes), `reason`, `time`,
-`age_seconds`, `below`, `review_state` and `review` as koto prints them, and
-`overturned`.
+`age_seconds`, `below`, `review_state` and `review` as koto prints them, except
+that an app's name in `review` is made safe to print, and `overturned`.
 
 koto moves a review from `awaiting` to `reviewed` when the owner answers the
 review question, whatever the answer says, so `overturned` is read from the

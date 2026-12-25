@@ -3297,7 +3297,7 @@ fn finish(g: Gathered, position: Option<&str>, passed_at: Option<Option<&str>>) 
         let mut untrusted_fields: Vec<&str> = UNTRUSTED_FIELDS.to_vec();
         // Both only where the ask has them. The command is text to read or
         // copy, never one to run, and is given as it is stored: the stored
-        // read refuses one with a control or invisible character.
+        // read refuses one holding anything but printable ASCII.
         if let Some(cmd) = content.as_ref().and_then(|c| c.command.as_deref()) {
             e.insert("command".into(), json!(cmd));
             untrusted_fields.push("command");

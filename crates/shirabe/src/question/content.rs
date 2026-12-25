@@ -73,8 +73,10 @@ const DECLARED_KEYS: [&str; 4] = ["asks", "matter", "checks", "unit"];
 
 /// What opens the name of a stored key a reader has to understand before it
 /// presents the question, such as one that changes what an answer does. A
-/// version that doesn't know such a key refuses the question; it passes over
-/// any other top-level key it doesn't know and says so ([`Content::unknown_keys`]).
+/// version that doesn't know such a key doesn't present the question (`render`
+/// and `pending` refuse it); `answer` doesn't check it yet, so the prefix alone
+/// doesn't stop an answer. Any other top-level key a version doesn't know it
+/// passes over, and says so ([`Content::unknown_keys`]).
 /// A key added later is written after every key here, and takes this prefix
 /// when an older reader would mislead the person by leaving it out.
 pub const MUST_KNOW: &str = "must_";
