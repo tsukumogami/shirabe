@@ -1064,8 +1064,16 @@ still open: a setting its run was opened with is wrong and can't be changed,
 say. Put its brief input in context as `brief_input.json`, with the holding's
 topic and unit, and run `dispatch-worker.sh --session <run> --releg --live`. It
 closes the open leg, opens a new one whose key keeps the worker's identity from
-the old leg's, and prints `brief=`, `leg=` and `session=`; message that session
-the brief. The order is the new leg first, then the old
+the old leg's, and prints `brief=`, `leg=`, `old_flags=`, `new_flags=` and
+`session=`; message that session the brief.
+
+The fresh run gets the flags in `run_mode` and `entry_args`, and the holding
+keeps them from then on. They replace the old ones, so give every flag the run
+needs; an empty `run_mode` means none. With no `run_mode`, and only the
+positional argument in `entry_args`, the run gets the holding's. Check
+`new_flags=` before you message the brief.
+
+The order is the new leg first, then the old
 run: don't have the worker cancel its run before the brief reaches it. The brief
 has it cancel the old run and only then start the new one, since some skills
 reopen a live run of the same name onto the new leg. A worker

@@ -87,8 +87,10 @@
 # --releg --live (shirabe#3091): a live worker's open leg replaced on the
 # topic the brief input names, the new key keeping the identity the old one
 # holds, and refused when it holds none, as on a leg opened by hand; every
-# refusal writes nothing; a result that beats the abandon is kept; a run
-# stopped part way is finished by the same command; plain --releg gives a
+# refusal writes nothing; the fresh run's flags are the brief input's, checked
+# as at a first dispatch, and become the holding's with its new leg, while
+# plain --releg and --rebrief keep the holding's; a result that beats the
+# abandon is kept; a run stopped part way is finished by the same command; plain --releg gives a
 # superseded leg's replacement no identity, whatever state that leg is in.
 # A --rebrief of a waiting unit (a recorded leg payload whose `question`
 # names a question, testdata/waiting-leg/): while koto's history reads it
@@ -2493,6 +2495,86 @@ eq  "live: ... the old key still holds the identity" "$LHID" "$(jq -r .harness_i
 unset KOTO_READD_FAIL_KEY
 run --releg --live >/dev/null 2>&1; eq "live: ... the same command finishes it" 0 "$?"
 eq  "live: ... on a leg whose key holds the identity" "leg req_3:scope $LHID" "$(row return_path) $(jq -r .harness_id "$ST/ctx/legs/req_3/scope")"
+
+# The fresh run's flags are the brief input's, and they become the holding's.
+input_edit() { jq -c "$1" "$ST/ctx/brief_input.json" >"$ST/b" && mv "$ST/b" "$ST/ctx/brief_input.json"; }
+invocation() { grep -o '`/shirabe:[^`]*`' "$W/.niwa/dispatch-briefs/plugin-api.md" | head -1; }
+SCOPE_FLAGS="--auto --intent=continue"
+live; input_edit '.entry_args = ["plugin-api", "--intent=stop"]'
+OUT=$(run --releg --live 2>/dev/null); eq "live flags: corrected ones: exit 0" 0 "$?"
+has "live flags: the invocation carries the corrected ones" "$(invocation)" '/shirabe:scope plugin-api --auto --intent=stop --koto-leg=req_2:scope'
+eq  "live flags: ... and so does the holding" "--auto --intent=stop" "$(row mode)"
+has "live flags: prints the old ones" "$OUT" "old_flags=$SCOPE_FLAGS"
+has "live flags: prints the new ones" "$OUT" "new_flags=--auto --intent=stop"
+
+# No flags field at all keeps the holding's, and says so.
+live; input_edit 'del(.run_mode) | .entry_args = ["plugin-api"]'
+OUT=$(run --releg --live 2>"$ST/err"); eq "live flags: none given: exit 0" 0 "$?"
+has "live flags: none given: the invocation carries the holding's" "$(invocation)" "/shirabe:scope plugin-api $SCOPE_FLAGS --koto-leg=req_2:scope"
+eq  "live flags: none given: the holding keeps them" "$SCOPE_FLAGS" "$(row mode)"
+has "live flags: none given: prints what the fresh run gets" "$OUT" "new_flags=$SCOPE_FLAGS"
+has "live flags: none given: says they are the holding's" "$(cat "$ST/err")" "gives no flags, so the fresh run of plugin-api gets the holding's: $SCOPE_FLAGS"
+
+# A run_mode that is there and empty means none.
+live '.entry_point = "release" | .mode = "--dry-run"'; input_edit '.run_mode = "" | .entry_args = ["plugin-api"]'
+OUT=$(run --releg --live 2>/dev/null); eq "live flags: an empty run_mode: exit 0" 0 "$?"
+has "live flags: an empty run_mode: the invocation carries none" "$(invocation)" '/shirabe:release plugin-api --koto-leg='
+eq  "live flags: an empty run_mode: the holding has none" "" "$(row mode)"
+has "live flags: an empty run_mode: prints the old ones" "$OUT" "old_flags=--dry-run"
+eq  "live flags: an empty run_mode: prints none" "new_flags=none" "$(grep '^new_flags=' <<<"$OUT")"
+
+# What a first dispatch refuses is refused here, before the leg is touched.
+live_flags_refused() { # live_flags_refused <title> <jq edit of the input> <stderr text>
+    live; input_edit "$2"
+    live_refused "flags: $1" 1 "$3"
+    reset "$(jq -c "$2" <<<"$INPUT_SCOPE")"
+    has "live: flags: $1: a first dispatch refuses it too" "$(run 2>&1 >/dev/null)" "$3"
+}
+live_flags_refused "one the entry point doesn't take" '.entry_args = ["plugin-api", "--no-merge"]' "scope doesn't allow --no-merge"
+live_flags_refused "a review level outside review_level" '.run_mode = "--auto --review-floor=full"' "goes in review_level"
+live_flags_refused "both run modes" '.run_mode = "--auto --interactive"' "--auto and --interactive together"
+live_flags_refused "an empty run_mode on an entry point that needs one" '.run_mode = ""' "run_mode: required for scope"
+live_flags_refused "flags in entry_args and no run_mode" 'del(.run_mode)' "run_mode: required"
+
+# The holding's flags change with its leg and not before.
+for stop in KOTO_CREATE_FAIL=1 RECORD_WRITE_MODE=refuse KOTO_READD_FAIL_KEY=legs/req_2/scope; do
+    live; input_edit '.entry_args = ["plugin-api", "--intent=stop"]'
+    export "${stop?}"
+    OUT=$(run --releg --live 2>/dev/null); RC=$?
+    unset "${stop%%=*}"
+    if [ "$RC" != 0 ]; then ok "live flags: stopped by ${stop%%=*}"; else bad "live flags: stopped by ${stop%%=*}" "exit 0"; fi
+    eq  "live flags: ... the holding keeps its leg and its flags" "leg req_1:scope $SCOPE_FLAGS" "$(row return_path) $(row mode)"
+    lacks "live flags: ... no change is printed" "$OUT" "new_flags="
+    OUT=$(run --releg --live 2>/dev/null); eq "live flags: ... the same command finishes it" 0 "$?"
+    eq  "live flags: ... the holding has the new flags" "--auto --intent=stop" "$(row mode)"
+    has "live flags: ... and the old ones are still printed" "$OUT" "old_flags=$SCOPE_FLAGS"
+done
+
+# Plain --releg and --rebrief take the holding's flags, whatever the input says.
+live; printf 'plugin-api' >"$ST/ctx/report_topic"; rm -f "$ST/on_abandon.json"; spent resolved refused
+input_edit '.entry_args = ["plugin-api", "--intent=stop"]'
+OUT=$(run --releg 2>/dev/null); eq "releg flags: exit 0" 0 "$?"
+has "releg flags: the invocation carries the holding's" "$(invocation)" "/shirabe:scope plugin-api $SCOPE_FLAGS --koto-leg=req_2:scope"
+eq  "releg flags: the holding keeps them" "$SCOPE_FLAGS" "$(row mode)"
+lacks "releg flags: prints no change" "$OUT" "_flags="
+live '.return_path = "message"'; printf 'plugin-api' >"$ST/ctx/report_topic"
+input_edit '.entry_args = ["plugin-api", "--intent=stop"]'
+OUT=$(run --rebrief 2>/dev/null); eq "rebrief flags: exit 0" 0 "$?"
+has "rebrief flags: the invocation carries the holding's" "$(invocation)" "/shirabe:scope plugin-api $SCOPE_FLAGS"
+eq  "rebrief flags: the holding keeps them" "$SCOPE_FLAGS" "$(row mode)"
+lacks "rebrief flags: prints no change" "$OUT" "_flags="
+
+# The case the issue starts from: a /work-on worker whose run was opened to
+# close its issue, when its pull request delivers only a part of it.
+live '.entry_point = "work-on" | .mode = "--auto" | .return_path = "leg req_1:work-on"'
+mv "$ST/ctx/legs/req_1/scope" "$ST/ctx/legs/req_1/work-on"
+for f in request_get on_abandon; do
+    jq -c '.legs = {"work-on": (.legs.scope | .name = "work-on")}' "$ST/$f.json" >"$ST/r" && mv "$ST/r" "$ST/$f.json"
+done
+input_edit '.entry_point = "work-on" | .entry_args = ["#12", "--delivery=partial", "--delivery-reason=step-1-of-2"]'
+OUT=$(run --releg --live 2>"$ST/err"); eq "live flags: /work-on's delivery: exit 0" 0 "$?"
+has "live flags: /work-on's delivery is in the invocation" "$(invocation)" '/shirabe:work-on #12 --auto --delivery=partial --delivery-reason=step-1-of-2 --koto-leg=req_2:work-on'
+eq  "live flags: /work-on's delivery is on the holding" "--auto --delivery=partial --delivery-reason=step-1-of-2" "$(row mode)"
 
 # A leg that replaced a superseded session's: the holding still keeps that
 # session's id, so --live would hand it a leg on which its own result is

@@ -403,8 +403,12 @@
 # (find_worker). Then the old request is abandoned by its id and read again: a
 # result that got in first is kept, with no new leg opened. The rest is
 # --releg's, except that the brief says that this leg replaces the old one
-# (render-brief.sh `moved_leg`), and that a new key left without the identity
-# carried from the old one stops the run, exit 2, before the holding moves.
+# (render-brief.sh `moved_leg`), that a new key left without the identity
+# carried from the old one stops the run, exit 2, before the holding moves, and
+# that the fresh run's flags are the brief input's (live_input), checked as at
+# a first dispatch and written to the holding with its new return path. An
+# input that gives none keeps the holding's, which stderr says; `old_flags=`
+# and `new_flags=` print both sets, `none` for an empty one.
 # A holding that links a pull request keeps it.
 # The coordinator messages the worker the brief, and the worker cancels its old
 # run after that: the new leg first, then the old run. A run stopped part way
@@ -1981,15 +1985,16 @@ leg_keeps_identity() {
 # rebind <input> <why> <row-jq> <need-leg>: never returns. Open the worker's new
 # return path for the input's entry point, render its brief with it, and
 # rewrite the holding through <row-jq> (given $rp, $ep, $mode, $d). Prints
-# brief=, leg= and, when the listing finds the worker, session=. Launches
-# nothing: the coordinator messages the worker's session the brief.
+# brief=, leg=, under --live old_flags= and new_flags=, and, when the listing
+# finds the worker, session=. Launches nothing: the coordinator messages the
+# worker's session the brief.
 # LEG_IDENTITY decides what the new leg key holds: empty carries the old
 # key's ids (the same worker), `none` carries nothing (a stranded leg, whose
 # worker is gone), and a harness id writes that id (a handed_over leg: the
 # successor's).
 LEG_IDENTITY=""
 rebind() {
-    local input=$1 why=$2 rowjq=$3 needleg=$4 ep pos mode brief name
+    local input=$1 why=$2 rowjq=$3 needleg=$4 ep pos mode brief name old
     ep=$(jq -r '.entry_point // "" | strings' "$input")
     pos=$(jq -r '.entry_args[0] // "" | strings' "$input")
     mode=$(dc_mode "$input")
@@ -2031,6 +2036,10 @@ rebind() {
     mark_leg "$(dc_rp_from_row "$(printf '%s' "$ROW" | jq -r '.return_path // "" | strings')")" replaced
     printf 'brief=%s\n' "$brief"
     [ "$RETURN_PATH" = message ] || printf 'leg=%s\n' "$RETURN_PATH"
+    if [ "$LIVE" = 1 ]; then
+        old=$(jq -r '.mode // "" | strings' <<<"$ROW")
+        printf 'old_flags=%s\nnew_flags=%s\n' "${old:-none}" "${mode:-none}"
+    fi
     open_step
     if name=$(find_worker); then printf 'session=%s\n' "$name"; fi
     exit 0
@@ -2436,7 +2445,7 @@ releg_live() {
         3) die 9 "more than one worker pairs with the holding for $TOPIC: its leg isn't replaced" ;;
         *) die 9 "the worker of $TOPIC could not be read: its leg isn't replaced" ;;
     esac
-    releg_input '| .moved_leg = true'
+    live_input
     leg=$(dispatch_leg "$(jq -r '.entry_point // "" | strings' "$WORK/releg.json")" "$(jq -r '.entry_args[0] // "" | strings' "$WORK/releg.json")") ||
         die 2 "cannot read the entry point of $TOPIC"
     # rebind makes this check and renders the brief too, but the abandon below
@@ -2464,7 +2473,29 @@ releg_live() {
             *) die 2 "the leg $OLD_RP of $TOPIC still reads $view after the abandon: no new leg is opened" ;;
         esac
     fi
-    rebind "$WORK/releg.json" "$RELEG_WHY" '.return_path = $rp | .dispatched = $d' yes
+    rebind "$WORK/releg.json" "$RELEG_WHY" '.return_path = $rp | .dispatched = $d | .mode = $mode' yes
+}
+
+# live_input: $WORK/releg.json for --live, as releg_input writes it, but with
+# the brief input's flags, since a wrong flag can be why the worker needs a
+# fresh run. The input gives flags when it has a run_mode, an empty one
+# included, or more than the positional in entry_args; without either the
+# holding's stay.
+live_input() {
+    local given
+    given=$(jq -r 'has("run_mode") or ((.entry_args | arrays | length) > 1)' "$INPUT") ||
+        die 2 "cannot read the flags in brief_input.json"
+    releg_input '| .moved_leg = true'
+    if [ "$given" != true ]; then
+        printf '%s: brief_input.json gives no flags, so the fresh run of %s gets the holding'"'"'s: %s\n' "$PROG" "$TOPIC" \
+            "$(jq -r '.mode // "" | strings | if . == "" then "none" else . end' <<<"$ROW")" >&2
+        return 0
+    fi
+    # A run_mode the input lacks stays out, so that render-brief.sh refuses it.
+    jq --slurpfile in "$INPUT" '.entry_args = $in[0].entry_args
+        | if ($in[0] | has("run_mode")) then .run_mode = $in[0].run_mode else del(.run_mode) end' \
+        "$WORK/releg.json" >"$WORK/live.json" && mv "$WORK/live.json" "$WORK/releg.json" ||
+        die 2 "cannot build the re-bound brief input"
 }
 
 # --- --releg ----------------------------------------------------------------------------------
