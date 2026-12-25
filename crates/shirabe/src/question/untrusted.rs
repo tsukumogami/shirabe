@@ -45,16 +45,6 @@ pub fn text(s: &str) -> String {
     out
 }
 
-/// `s` escaped as [`text`] escapes it, and never cut: for text whose own
-/// bound is checked where it is read, and that would mislead cut short.
-pub fn whole(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() * 2);
-    for c in s.chars() {
-        push_escaped(&mut out, c);
-    }
-    out
-}
-
 fn push_escaped(out: &mut String, c: char) {
     if c.is_control() || is_format(c) {
         out.push_str(&format!("\\u{{{:x}}}", c as u32));
@@ -106,6 +96,24 @@ pub fn value(v: &Value) -> Value {
     }
 }
 
+/// Put every app name in `v` (a `program` key, at any depth) through the same
+/// text check as the other text: koto takes that name on the app's word.
+pub fn programs(v: &mut Value) {
+    match v {
+        Value::Array(a) => a.iter_mut().for_each(programs),
+        Value::Object(m) => {
+            for (k, x) in m.iter_mut() {
+                if k == "program" {
+                    *x = value(x);
+                } else {
+                    programs(x);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -149,10 +157,21 @@ mod tests {
     }
 
     #[test]
-    fn whole_text_is_escaped_and_never_cut() {
-        let s = whole(&"*".repeat(MAX_CHARS + 1));
-        assert_eq!(s, "\\*".repeat(MAX_CHARS + 1));
-        assert_eq!(whole("a\u{202e}b"), "a\\u{202e}b");
+    fn an_app_name_is_made_safe_at_any_depth_and_nothing_else_changes() {
+        let mut v = serde_json::json!({
+            "program": "a*b", "text": "c*d",
+            "decider": {"program": "e\nf", "handle": "g*h"},
+            "entries": [{"program": null}, {"program": "plain-app"}],
+        });
+        programs(&mut v);
+        assert_eq!(
+            v,
+            serde_json::json!({
+                "program": "a\\*b", "text": "c*d",
+                "decider": {"program": "e\\u{a}f", "handle": "g*h"},
+                "entries": [{"program": null}, {"program": "plain-app"}],
+            })
+        );
     }
 
     #[test]

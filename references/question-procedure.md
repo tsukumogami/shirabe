@@ -338,10 +338,10 @@ with every part a question must contain:
   (another question's identity).
 
 There is one more optional part, `command`: the one command the ask is about,
-on one line, for the person to read or copy. Nothing runs it. This version
-shows it, but don't raise an ask with it yet, because an older version can't
-present an ask that has it. Until every machine has this version, the command
-goes into the ask's text as now.
+on one line of printable ASCII, for the person to read or copy. Nothing runs
+it. This version shows it, but don't raise an ask with it yet, because an older
+version can't present an ask that has it. Until every machine has this version,
+the command goes into the ask's text as now.
 
 A need (a credential, or a step reserved to the owner) gives `need` and
 `needed`, takes no attempt and always goes to `person:owner`. It is still a

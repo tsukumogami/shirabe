@@ -769,8 +769,9 @@ fn shown_everywhere(stored: &[u8]) -> (String, Value, Value, Value) {
 
 #[test]
 fn a_command_is_shown_beside_the_prompt_and_in_the_listing_as_stored() {
-    // Past the 500 characters other text is cut at, with markup to escape.
-    let command = format!("echo '*{}*' > out_file", "x".repeat(600));
+    // Past the 500 characters other text is cut at, with the markup other
+    // text has escaped.
+    let command = format!("grep '*_`|<' {} > out_file", "x".repeat(600));
     let mut v = good();
     v["command"] = json!(command);
     let (identity, one, owner, pending) = shown_everywhere(&stored_of(&v));
@@ -790,15 +791,17 @@ fn a_command_is_shown_beside_the_prompt_and_in_the_listing_as_stored() {
         text.contains(&format!("\n\nCommand: {command}\n\n")),
         "{text}"
     );
-    // Another session's text is escaped, and the command never cut.
-    let text = owner["prompts"][0]["text"].as_str().unwrap();
-    assert!(
-        text.contains(&format!(
-            "Command: echo '\\*{}\\*' \\> out\\_file",
-            "x".repeat(600)
-        )),
-        "{text}"
-    );
+    // Another session's reads the same: the command in the text is the
+    // structured field, character by character.
+    let p = &owner["prompts"][0];
+    let shown = p["text"]
+        .as_str()
+        .unwrap()
+        .split("\n\n")
+        .find_map(|l| l.strip_prefix("Command: "))
+        .unwrap();
+    let field = p["commands"][identity.as_str()].as_str().unwrap();
+    assert!(shown.chars().eq(field.chars()), "{shown}\n{field}");
     let names = |v: &Value, f: &str| v["untrusted"].as_array().unwrap().contains(&json!(f));
     assert!(names(&owner["prompts"][0], "commands"), "{owner}");
     let q = &pending["questions"][0];

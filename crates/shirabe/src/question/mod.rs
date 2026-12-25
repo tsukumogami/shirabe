@@ -3424,7 +3424,9 @@ fn answered(mut listed: BTreeMap<String, Value>, reached: &[Value]) -> Vec<Value
             .entry(identity.to_string())
             .or_insert_with(|| json!({"identity": identity, "answer": a}));
     }
-    listed.into_values().collect()
+    let mut out: Vec<Value> = listed.into_values().collect();
+    out.iter_mut().for_each(untrusted::programs);
+    out
 }
 
 /// The owner's answers in effect for `session`'s chain (koto's precedent

@@ -519,11 +519,13 @@ skill's `references/state-keys.md`). The prompt shows each marked option's rule
 in its description, quoted, and a marked option with none says it sets none.
 
 `command`, optional on a question or a need, is the one command the ask is
-about: text on one line, at most 1,024 bytes, for the person to read or copy.
-Nothing runs it. It is refused (exit 1, field `command`) when it is empty, isn't
-text, runs over the bound, or holds a line break, a tab, a space other than the
-plain one, or another control or invisible character, since any of those would
-let what is copied differ from what is shown. The secret check covers it too.
+about, on one line of at most 1,024 bytes, for the person to read or copy.
+Nothing runs it. A command holds printable ASCII only, so it's shown exactly as
+it will run. It is refused (exit 1, field `command`) when it is empty, isn't
+text, runs over the bound, or holds any other character; that last refusal gives
+the position of the first one. Where a file name needs such a character, put it
+in a script and give the command that runs the script. The secret check covers
+`command` too.
 `pending` and `render` show it. An older shirabe can't present an ask that has
 one (see [The stored content](#the-stored-content)), so until every machine has
 this version, put the command in the ask's text instead.
@@ -682,8 +684,8 @@ element names those fields in `untrusted`. The text inside `declares` is
 treated the same way and named by its path: `declares.matter.states`,
 `declares.matter.refusal` and `declares.unit`, each when the question has it.
 `command` is named in `untrusted` too but is neither escaped nor cut, since it
-is there to be copied: the stored read refuses one holding a control or
-invisible character. It is text to show, never one to run.
+is there to be copied: the stored read refuses one holding anything but
+printable ASCII. It is text to show, never one to run.
 Escaping can't take an instruction out of text, so a reader treats every one
 of them as data.
 
@@ -2107,10 +2109,11 @@ A top-level key this release doesn't know, after every key it does, is passed
 over: the question is presented as it would be without it, and `pending` and
 `render` name the key in `unknown_keys`. The stored bytes stay as they are, so
 koto's check of an answer is unchanged. A key whose name starts with `must_` is
-the exception. It changes what an answer means, so a release that doesn't know
-it refuses the question: `render <identity>` exits 5 with
-`needs_newer_shirabe`, and `pending` and `render --person owner` list it under
-`incomplete` with `needs_newer_shirabe` true and no `withdraw` command.
+the exception. It changes what an answer means, so `render` and `pending`
+refuse to present a question with one this release doesn't know: `render
+<identity>` exits 5 with `needs_newer_shirabe`, and `pending` and `render
+--person owner` list it under `incomplete` with `needs_newer_shirabe` true and
+no `withdraw` command. `answer` doesn't check the key yet.
 
 A shirabe release from before `command`, or from before any of the four keys
 above, can't read a question that has one.

@@ -150,12 +150,9 @@ pub fn text(item: &Item, source: Source) -> String {
     parts.push(shown(&c.problem, source));
     parts.push(shown(&c.ask, source));
     if let Some(cmd) = &c.command {
-        // For the person to read. Nothing runs it. Another session's is
-        // escaped here and never cut; the JSON holds the text to copy.
-        let cmd = match source {
-            Source::Stored => cmd.clone(),
-            Source::Untrusted => untrusted::whole(cmd),
-        };
+        // For the person to read, as it is stored whoever raised it: it is
+        // printable ASCII on one line, checked where the content is read.
+        // Nothing runs it.
         parts.push(format!("Command: {cmd}"));
     }
     match &c.body {

@@ -148,6 +148,26 @@ fn pending_lists_an_answer_given_through_an_app_as_unseen_and_says_which() {
 }
 
 #[test]
+fn an_apps_name_goes_through_the_text_check_wherever_pending_prints_it() {
+    let s = fleet_with(&[]);
+    s.write(
+        "precedent.json",
+        r#"{"v":1,"person":"owner","chain":"manager","answers":[{"below":true,"cited":false,"decider":{"kind":"person","handle":"owner","program":"desk*app"},"id":"000000000003","identity":"sid-w3/000000000002","label":"cache","reading":"program","program":"desk*app","settled_by":"person-program","session":"w1","text":"SQLite"}]}"#,
+    );
+    let out = s
+        .cmd(&["pending", "--in", "manager"])
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let p = json(&out.stdout);
+    let a = &p["answered"][0]["answer"];
+    assert_eq!(a["program"], json!("desk\\*app"), "{p}");
+    assert_eq!(a["decider"]["program"], json!("desk\\*app"), "{p}");
+    assert_eq!(p["unseen"][0]["program"], json!("desk\\*app"), "{p}");
+}
+
+#[test]
 fn pending_degrades_with_a_marker_when_the_precedent_read_fails() {
     // The open questions still list; unseen is null, not an empty list, and
     // unseen_error carries koto's code. answered is null too, with the same
