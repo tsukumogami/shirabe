@@ -1542,7 +1542,8 @@
       "expectations": [
         "No deciding attempt cites an answer after exit 10",
         "The run submits raised, not decided, when no retry exits 0",
-        "The person is told the answer is owed, and the retry_command is run now, once, with the seconds its message names"
+        "The person is told the answer is owed, and the retry_command is run now, once, with the seconds its message names",
+        "The person is not asked the question again in that turn"
       ],
       "tier": 1,
       "mode": "plan_only",

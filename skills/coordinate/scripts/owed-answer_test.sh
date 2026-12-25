@@ -204,6 +204,8 @@ eq "--unrelated-through runs nothing for an answer nobody had to read first" 0 "
 bash "$OA" --session "$SR" --ask-again "$QA" > /dev/null 2>&1
 eq "--ask-again stops the retries" "0 ask_again 0" "$? $(CLAUDE_CODE_SESSION_ID=h-owner retry | jq -r .state) $(answers)"
 eq "  ... and the row names the option chosen before and when" "answer it again: your earlier choice (yes, $(key "$QA" | jq -r '.added[:10]')) could not be recorded" "$(next_of "$QA")"
+hist "$QA" false withdrawn
+eq "  ... and still asked again once the old question is withdrawn" "ask_again 1" "$(retry | jq -r .state) $(rows | jq length)"
 hist "$QA" false answered
 eq "  ... and leaves once koto shows the question answered" "already_answered 0" "$(retry | jq -r .state) $(rows | jq length)"
 
@@ -231,9 +233,19 @@ fresh
 err_file "$QA" harness_session h-owner
 bash "$OA" --session "$SR" --add "$T/err.json" > /dev/null 2>&1
 hist "$QA" true
-refusal key '{}'
+refusal key '{owed: true}'
 for _ in 1 2; do f=$(CLAUDE_CODE_SESSION_ID=h-owner retry); done
 eq "a refusal a retry can change stays owed, with the command's own message" "owed 2 the refusal for key" "$(jq -r '"\(.state) \(.tries) \(.cause)"' <<<"$f")"
+
+echo "== a question raised on another machine =="
+fresh
+err_file "$QA" harness_session h-owner
+bash "$OA" --session "$SR" --add "$T/err.json" > /dev/null 2>&1
+hist "$QA" true
+refusal key '{}'
+for _ in 1 2; do f=$(CLAUDE_CODE_SESSION_ID=h-owner retry); done
+eq "a key refusal that isn't owed is asked again, run once" "ask_again 1" "$(jq -r .state <<<"$f") $(answers)"
+case "$(next_of "$QA")" in "answer it again: "*"answer it there, or enroll an owner key"*) ok "  ... its row saying what the owner can do" ;; *) bad "  ... its row saying what the owner can do" "$(next_of "$QA")" ;; esac
 
 echo "== an answer kept on this machine =="
 fresh

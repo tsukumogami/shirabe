@@ -4756,8 +4756,8 @@ First, each time, check that this run has reconciled on this host:
 Exit 3 means it was imported here and hasn't reconciled since: tick `moved`
 first, and take the event you came with on the tick after that. Then run
 `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/owed-answer.sh" --session {{SESSION_NAME}} --retry`
-for owed answers, allowing 600 seconds for each owed row, and doing what it
-prints for one that is `needs_reading`, `ask_again` or `kept`
+for owed answers, in the background when `--list` prints a row, since each may
+take 600 seconds, and doing what it prints for one that is `needs_reading`, `ask_again` or `kept`
 (`references/loop.md`, An answer koto didn't record), and `shirabe question
 recheck --in {{SESSION_NAME}}`, which
 withdraws a need of yours already met. Run any `withdraw` it prints whose
@@ -5350,8 +5350,11 @@ the answer: tell the owner it is owed, not yet
 recorded, keep what it printed in a file and
 run `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/owed-answer.sh" --session
 {{SESSION_NAME}} --add <file> --label <the option the owner chose>`, then the
-same script with `--retry --identity <identity>` once, allowing it 600 seconds,
-then submit `answered: recorded`. Do the same with a refusal of field `key` that
+same script with `--retry --identity <identity>` once, in the background since
+it may take 600 seconds,
+then submit `answered: recorded`. For a reply the owner typed (`--typed`), run
+the printed `retry_command` yourself first, once, at once, allowing the seconds
+its message names, and keep the error only if that doesn't exit 0 or 7. Do the same with a refusal of field `key` that
 prints a `retry`. The answer is owed from then on, and every wait turn and
 every reconcile retries it until koto holds it or the answer command refuses it
 for good: then the question is asked again (`references/loop.md`, An answer koto

@@ -45,9 +45,13 @@
 #          typed something since the pick, so an agent reads it first.
 #        exit 1, field `turn` without `typed_since`, `records` or `reply`, and
 #          exit 9: ask_again. No retry changes these.
+#        exit 1, field `key` without `owed: true`: ask_again. The question was
+#          raised on another machine, and only the owner can change what
+#          stands in the way, so the Next line says what they can do.
 #        a refusal carrying `kept`: kept. The answer is on this machine, and
 #          the root of the question's tree closes it with `relay_command`.
-#        anything else (10, 6, a timeout, field `key`, another refusal): owed,
+#        anything else (10, 6, a timeout, field `key` with `owed: true`,
+#          another refusal): owed,
 #          and tried again, the command's own message kept as the cause.
 #   4. after 0 or 7, the same bounded history read must show the question
 #      closed with an answer before the row leaves; a read that fails leaves
@@ -119,6 +123,8 @@ STORED_SET=${OWED_ANSWER_STORED_SET:-$HERE/state-stored-set.sh}
 # reconcile-read.sh write the same pattern; a change to it goes in all three.
 RE_IDENTITY='^[A-Za-z0-9][A-Za-z0-9._-]{0,127}/[0-9]{12}$'
 RE_SESSION='^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'
+# The cause that tells the ask_again Next line what stands in the way.
+ELSEWHERE="the question was raised on another machine"
 RE_MESSAGE='^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$'
 
 usage() { awk '/^# Usage:/{on=1} on&&/^# --add takes/{exit} on' "$0" | sed 's/^# \{0,1\}//' >&2; exit 64; }
@@ -200,9 +206,10 @@ next_line() { # next_line <state> <label>
     case "$1" in
         ask_again)
             when=$(jq -r '(.added // "")[:10]' "$T/key.json" 2> /dev/null)
-            printf 'answer it again: your earlier choice (%s%s) could not be recorded' "$2" "${when:+, $when}" ;;
+            printf 'answer it again: your earlier choice (%s%s) could not be recorded' "$2" "${when:+, $when}"
+            [ "$CAUSE" != "$ELSEWHERE" ] || printf ', since the question was raised on another machine: answer it there, or enroll an owner key on this one first (koto owner trust)' ;;
         needs_reading)
-            printf 'nothing to do yet: your answer (%s) is not recorded, and the coordinator reads what you typed after it before going on' "$2" ;;
+            printf 'nothing to do yet: your answer (%s) is not recorded, and the coordinator reads what you typed after it before going on; if the session you answered in has ended, you are asked again' "$2" ;;
         kept)
             if [ -n "$RELAY" ]; then
                 printf 'nothing to do: your answer (%s) is kept on this machine, and session %s closes the question with it: %s' "$2" "$ROOT" "$RELAY"
@@ -337,7 +344,13 @@ refusal() {
                 AS=needs_reading CAUSE="something was typed after it"
                 jq -c '{messages: .typed_since, left: (.typed_since_left // 0)}' "$T/refusal.json" > "$T/typed.json"
             else
-                AS=ask_again CAUSE="refused for good (turn)"
+                AS=ask_again CAUSE=${message:-refused for good (turn)}
+            fi ;;
+        1:key)
+            if jq -e '.owed == true' "$T/refusal.json" > /dev/null 2>&1; then
+                CAUSE=${message:-the retry exited $rc}
+            else
+                AS=ask_again CAUSE=$ELSEWHERE
             fi ;;
         1:records | 1:reply) AS=ask_again CAUSE="refused for good ($field)" ;;
         9:*) AS=ask_again CAUSE="refused for good (no person was attending)" ;;
@@ -375,6 +388,11 @@ attempt() {
     if [ "$H_OK" = 0 ]; then unlock; fact not_verified "$H_WHY"; return; fi
     if [ "$H_OPEN" = false ]; then
         if [ "$H_OUTCOME" = withdrawn ]; then
+            # Withdrawn to be asked again: it waits on the owner until the row
+            # is ended, which is once the new question is raised.
+            if [ "$(jq -r '.state // ""' "$T/key.json")" = ask_again ]; then
+                NEXT=$(next_line ask_again "$label"); unlock; fact ask_again; return
+            fi
             [ "$(jq -r '.state // ""' "$T/key.json")" = withdrawn ] || {
                 set_state "$id" "$holder" withdrawn "$label"; }
             unlock; fact withdrawn; return
@@ -482,6 +500,7 @@ add)
     ID=$(jq -r '.identity // ""' "$T/owed.json")
     [[ $ID =~ $RE_IDENTITY ]] || refuse "the error names no question identity"
     [ -n "$LABEL" ] || LABEL=$(jq -r '.chosen // ((.retry | index("--option")) as $i | if $i == null then "" else .retry[$i + 1] end) // ""' "$T/owed.json")
+    [ -n "$LABEL" ] || ! jq -e '.retry | index("--typed") != null' "$T/owed.json" > /dev/null || LABEL="the reply you typed"
     [ -n "$LABEL" ] || LABEL="as recorded in the coordinate record"
     WHY=$(jq -r '.cause.code // .message // ""' "$T/owed.json" | one_line)
     jq -c --arg l "$LABEL" --arg c "$WHY" --arg t "$(rd_now)" '{owed: ., label: $l, added: $t, tries: 0, cause: $c, state: "owed"}' \

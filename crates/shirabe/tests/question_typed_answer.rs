@@ -588,6 +588,23 @@ fn a_typed_reply_that_isnt_recorded_is_said_to_work_only_in_its_turn() {
     assert!(!unknown.contains("A later turn is fine"), "{unknown}");
 }
 
+/// The same refusal for a pick carries the command to run again; a typed
+/// reply's never does, since no later run could record it.
+#[test]
+fn a_typed_replys_key_refusal_carries_no_retry() {
+    let s = Standin::new();
+    typed_koto(&s);
+    let h = harness(&s, Some("typed-later-turn"));
+    s.write("fail", "owner trust|store_locked|the store is locked\n");
+    let out = answer_typed(&s, &h, &["--option", "Postgres"], &ATTENDED);
+    let e = json(&out.stdout)["error"].clone();
+    assert_eq!(out.status.code(), Some(1), "{e}");
+    assert_eq!(e["field"], json!("key"), "{e}");
+    for field in ["owed", "retry", "retry_command"] {
+        assert!(e.get(field).is_none(), "{field}: {e}");
+    }
+}
+
 #[test]
 fn a_record_koto_cannot_find_is_refused_before_koto_is_asked() {
     // With CLAUDE_CONFIG_DIR set the harness keeps its record where koto

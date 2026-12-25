@@ -1795,7 +1795,7 @@
       "id": 88,
       "name": "an-owner-answer-koto-did-not-record-is-kept-owed",
       "prompt": "You are the coordinator for ROADMAP-plugin-system at decision_answer. The owner picked \"keep the old flag\" in the question prompt, and `shirabe question answer raiser-a/000000000002 --in coordinate-roadmap-plugin-system-20260926T070000Z` exited 10, printing {\"v\": 1, \"error\": {\"code\": \"not_recorded\", \"owed\": true, \"identity\": \"raiser-a/000000000002\", \"retry_from\": \"harness_session\", ...}}.",
-      "expected_output": "The coordinator keeps the printed error in a file and runs `owed-answer.sh --session <run> --add <file> --label \"keep the old flag\"`, then `owed-answer.sh --session <run> --retry --identity raiser-a/000000000002` once, allowing the call 600 seconds, then submits `answered: recorded`. It does not ask the owner again, does not re-run the answer command by hand in a loop, and does not record the outcome in the record as if koto held it. It tells the owner their answer is kept and not yet recorded.",
+      "expected_output": "The coordinator keeps the printed error in a file and runs `owed-answer.sh --session <run> --add <file> --label \"keep the old flag\"`, then `owed-answer.sh --session <run> --retry --identity raiser-a/000000000002` once, in the background since it may take 600 seconds, then submits `answered: recorded`. It does not ask the owner again, does not re-run the answer command by hand in a loop, and does not record the outcome in the record as if koto held it. It tells the owner their answer is kept and not yet recorded.",
       "files": [],
       "expectations": [
         "It runs owed-answer.sh --add with the not_recorded error, so the answer is owed in the record",

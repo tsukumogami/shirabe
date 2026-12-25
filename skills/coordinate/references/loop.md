@@ -527,14 +527,22 @@ with `owed-answer.sh --session <run> --add <file>`, which writes an
 `owed-answer` Work row naming the question and keeps the exact command that
 records it. Do the same with an `answer` refused with field `key` that prints a
 `retry`. Then, in the same turn, run `owed-answer.sh --session <run> --retry
---identity <identity>` once, allowing the call 600 seconds: more than a shell
-tool gives by default. From then on the answer is retried at the start of
-every wait turn, with 600 seconds allowed for each owed row, and in every
+--identity <identity>` once. A retry may take 600 seconds, more than a shell
+tool allows, so run it in the background and read what it prints when it ends.
+
+A reply the owner typed (`--typed`) can be recorded only in the turn it is
+given in, and the script never runs one. So run its printed `retry_command`
+yourself, once, at once, before keeping anything, allowing the seconds its
+message names. Exit 0 or 7 records it and nothing is kept. Otherwise `--add`
+the error: the row is `ask_again` from the first `--retry`.
+
+From then on an owed answer is retried at the start of every wait turn (in the
+background too when a row stands) and in every
 reconcile pass, and each attempt first reads the question's
 history in koto. A question koto already shows answered ends the row with no
 write. Two attempts close together, one from the turn and one from a pass,
 make one write: each takes a lock on the question, and the second finds it
-answered. Never run the kept command by hand. The answer follows the answer
+answered. Never run a kept command by hand. The answer follows the answer
 command's own rules for a later turn (`references/question-procedure.md`, step
 6), and the row's state says where it stands:
 
@@ -548,9 +556,13 @@ command's own rules for a later turn (`references/question-procedure.md`, step
   the messages don't all fit, that run prints the next ones, to be read the
   same way. If one touches the question, or you are in any doubt, run
   `owed-answer.sh --session <run> --ask-again <identity>` and ask again.
-- `ask_again`: no retry can record it. A typed reply kept past its turn is
+- `ask_again`: no retry can record it. A kept typed reply is
   always one: it is never run from the store. Nothing is retried, the
-  report lists the question under Blocked on you, and you ask it again.
+  report lists the question under Blocked on you, and you ask it again. When a
+  later prompt already put the question to the owner (the cause says so),
+  record what they answered there first. When the question was raised on
+  another machine, the owner answers it there, or enrolls an owner key on this
+  one before you ask here.
 - `kept`: koto refused the pick and it is kept on this machine. Nothing is
   retried. The session driving the root of the question's tree runs the relay
   command the row names, once.
