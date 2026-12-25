@@ -10,7 +10,7 @@
 # run is written by its age in hours, so the cases read as the gap they test.
 # Requires jq, like the script.
 #
-# The stub also records each re-run asked for, and serves each failure run's
+# The stub also records each re-run asked for, and serves each failure or cancelled run's
 # jobs and attempt to scripts/macos-floor-verdict.sh, which the watchdog runs
 # for real. The --push-failures cases run several passes over one stub
 # directory, each reading the issue the pass before it wrote. The last three
@@ -36,8 +36,16 @@ trap cleanup EXIT
 
 # The scripts wait 2, 5 and 10 seconds between retries of a 5xx; not here.
 export GH_RETRY_DELAYS="0 0 0"
+# The watchdog waits between its tries at a run's verdict; not here either.
+export WATCHDOG_READ_DELAYS="0 0"
 
 mkdir "$T/bin" || exit 1
+# The stub sleep: records the seconds asked for and never waits.
+cat >"$T/bin/sleep" <<'SLEEP'
+#!/usr/bin/env bash
+echo "$1" >>"$STUB_DIR/slept"
+SLEEP
+chmod +x "$T/bin/sleep" || exit 1
 cat >"$T/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 # The stub gh: answers the calls macos-floor-watchdog.sh makes from the files
@@ -67,6 +75,11 @@ for a in "$@"; do
 done
 out() { if [ -n "$jqf" ]; then jq -r "$jqf"; else cat; fi; }
 fails() { # fails <key>: refuse the call when the case asked for it
+    # flaky-<key> holds how many more calls fail, and not with a 5xx.
+    if [ -f "$STUB_DIR/flaky-$1" ] && [ "$(cat "$STUB_DIR/flaky-$1")" -gt 0 ]; then
+        echo $(( $(cat "$STUB_DIR/flaky-$1") - 1 )) >"$STUB_DIR/flaky-$1"
+        echo "gh: connection reset by peer" >&2; exit 1
+    fi
     if [ -f "$STUB_DIR/fail-$1" ]; then echo "gh: stub refusal (HTTP 500)" >&2; exit 1; fi
 }
 case "$*" in
@@ -745,10 +758,10 @@ add 2 6 conclusion=failure
 add 3 10
 : >"$CASE/fail-jobs"
 run
-if [ "$RC" -eq 1 ] && has "could not read the verdict of floor run 2 (failure) after one retry" \
-    && [ "$(grep -c 'actions/runs/2/jobs' "$CASE/calls")" = 8 ] \
+if [ "$RC" -eq 1 ] && has "could not read floor run 2 (failure)" \
+    && [ "$(grep -c 'actions/runs/2/jobs' "$CASE/calls")" = 12 ] \
     && ! has "The floor is current" && wrote_nothing; then
-    pass "a failure run whose jobs can't be read after one retry ends the pass with exit 1: the older run isn't taken for the last verdict"
+    pass "a failure run whose jobs can't be read in three tries ends the pass with exit 1: the older run isn't taken for the last verdict"
 else
     fail "verdict read failure (rc=$RC): $OUT"
 fi
@@ -886,9 +899,9 @@ add 3 6 status=in_progress
 run
 if [ "$RC" -eq 0 ] && grep -q 'runs/1 (success' <<<"$(last_line)" && wrote_nothing \
     && has "Not a verdict on main: https://github.com/owner/repo/actions/runs/2 (cancelled"; then
-    pass "a run a newer one cancelled before its jobs got a runner doesn't count"
+    pass "a run cancelled before its jobs got a runner, as when a newer run replaces one, doesn't count"
 else
-    fail "a newer run's cancel (rc=$RC): $OUT"
+    fail "cancelled before a runner (rc=$RC): $OUT"
 fi
 
 # No run is unfinished here, so only the rule against re-running a cancelled
@@ -937,7 +950,7 @@ issue 12
 run
 if [ "$RC" -eq 1 ] && wrote_nothing && ! has "The floor is current" \
     && has "could not list the jobs of run 2" \
-    && has "could not read the verdict of floor run 2 (cancelled) after one retry"; then
+    && has "could not read floor run 2 (cancelled), so this check stopped"; then
     pass "a cancelled run whose jobs can't be read: exit 1, both named, and an older green run doesn't close the issue"
 else
     fail "cancelled, jobs unreadable (rc=$RC): $OUT"
@@ -956,10 +969,66 @@ issue 12
 run
 if [ "$RC" -eq 1 ] && wrote_nothing && ! has "The floor is current" \
     && has "could not read the annotations of run 2's suites job" \
-    && has "could not read the verdict of floor run 2 (cancelled) after one retry"; then
+    && has "could not read floor run 2 (cancelled), so this check stopped"; then
     pass "a cancelled run whose annotations can't be read: exit 1, both named, nothing closed"
 else
     fail "cancelled, annotations unreadable (rc=$RC): $OUT"
+fi
+
+# A short failure at GitHub that isn't a 5xx, which the verdict script doesn't
+# retry, is waited out here.
+fresh
+add 1 20
+add 2 6 conclusion=cancelled
+suites 2 plan=limit scope=passed
+echo 1 >"$CASE/flaky-run"
+run
+if [ "$RC" -eq 0 ] && grep -q 'runs/2 (cancelled, but red: plan' <<<"$(last_line)"; then
+    pass "a read of the run's attempt that fails once and then answers: the run counts, exit 0"
+else
+    fail "attempt read fails once (rc=$RC): $OUT"
+fi
+
+fresh
+add 1 20
+add 2 6 conclusion=failure
+suites 2 plan=failed scope=passed
+jq -c 'if .name == "suites" then . + {id: 21} else . end' "$CASE/jobs-2" >"$CASE/jobs-2.next" \
+    && mv "$CASE/jobs-2.next" "$CASE/jobs-2"
+: >"$CASE/notes-21"
+echo 2 >"$CASE/flaky-annotations"
+run WATCHDOG_READ_DELAYS=
+if [ "$RC" -eq 0 ] && grep -q 'runs/2 (failure' <<<"$(last_line)" \
+    && [ "$(tr '\n' ' ' <"$CASE/slept")" = "15 45 " ]; then
+    pass "a read of the annotations that fails twice and then answers, 15 and 45 seconds apart: the run counts, exit 0"
+else
+    fail "annotations read fails twice (rc=$RC): $OUT"
+fi
+
+fresh
+add 1 20
+add 2 6 conclusion=failure
+suites 2 plan=failed scope=passed
+issue 12
+echo 99 >"$CASE/flaky-run"
+run
+if [ "$RC" -eq 1 ] && wrote_nothing && ! has "The floor is current" \
+    && [ "$(cat "$CASE/flaky-run")" = 96 ] \
+    && has "could not read floor run 2 (failure), so this check stopped and wrote nothing. That doesn't mean the floor failed." \
+    && has "re-running this check is enough. Last error: gh: connection reset by peer macos-floor-verdict: could not read run 2" \
+    && has "Run: https://github.com/owner/repo/actions/runs/2"; then
+    pass "a read that fails in all three tries: exit 1, nothing written, and the message says that doesn't mean the floor failed"
+else
+    fail "attempt read always fails (rc=$RC): $OUT"
+fi
+
+fresh
+add 1 11
+run WATCHDOG_READ_DELAYS="15 soon"
+if [ "$RC" -eq 2 ] && has "WATCHDOG_READ_DELAYS is not a list of seconds"; then
+    pass "a delay that isn't a number is refused with exit 2"
+else
+    fail "bad delays (rc=$RC): $OUT"
 fi
 
 # 36 hours after it finished, no answer about a run could make the floor
@@ -972,7 +1041,8 @@ issue 12
 : >"$CASE/fail-jobs"
 run
 if [ "$RC" -eq 0 ] && did dispatched && did commented && none closed reran \
-    && has "::warning::could not read the verdict of floor run 2 (cancelled) after one retry; skipping it"; then
+    && [ "$(grep -c 'actions/runs/2/jobs' "$CASE/calls")" = 8 ] \
+    && has "::warning::could not read floor run 2 (cancelled); skipping it"; then
     pass "an unreadable run that finished 36h ago is skipped with a warning: the stale rules go on, and nothing is closed"
 else
     fail "unreadable, 36h (rc=$RC): $OUT"

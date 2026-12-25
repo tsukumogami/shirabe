@@ -22,10 +22,13 @@
 # other way. Who cancelled a run doesn't matter: once every suite has
 # answered and one failed, it is red.
 #
-# When the verdict of one of those runs can't be read, the pass says which
-# run and what it couldn't read, and exits 1 without writing anything: it
-# may be a red run, so an older one must not make the floor current or close
-# the issue, and no run is started in its place. The next pass reads it again.
+# When the verdict of one of those runs can't be read, the pass tries again
+# after each of WATCHDOG_READ_DELAYS, so that a short failure at GitHub
+# doesn't turn a push to main red, which a release from it would stop on. A
+# run still unreadable after that ends the pass: it says which run and what it
+# couldn't read, and exits 1 without writing anything. The run may be red, so
+# an older one must not make the floor current or close the issue, and no run
+# is started in its place. The next pass reads it again.
 # This holds until STALE_HOURS after the run finished. From then on it
 # couldn't make the floor current whatever it says, so it is skipped with a
 # warning, and a run that never becomes readable can't stop the watchdog for
@@ -113,6 +116,8 @@
 #                       start seen from GitHub's scheduler, plus the run)
 #   PUSH_HOURS          --push-failures: how far back a push run may have
 #                       been created and still be found; default 48
+#   WATCHDOG_READ_DELAYS  seconds to wait before each new try at a run's
+#                       verdict; default "15 45", so three tries
 #   WATCHDOG_DRY_RUN    1 to decide and print without writing; default 0
 #   WATCHDOG_NOW        the current time in epoch seconds (the tests)
 #
@@ -142,6 +147,7 @@ MISSING_TITLE="CI: the macOS floor run is missing"
 STALE_HOURS=${STALE_HOURS:-36}
 PUSH_TITLE="CI: a macOS job failed on main"
 PUSH_HOURS=${PUSH_HOURS:-48}
+READ_DELAYS=${WATCHDOG_READ_DELAYS:-15 45}
 # How many of a workflow's newest completed runs are searched for a success of
 # a job that has an entry. Each costs a call, and the watchdog runs after every
 # push, so a few are enough.
@@ -162,6 +168,7 @@ esac
 case "$STALE_HOURS" in ''|*[!0-9]*) die "STALE_HOURS is not a number: $STALE_HOURS" ;; esac
 case "$PUSH_HOURS" in ''|*[!0-9]*) die "PUSH_HOURS is not a number: $PUSH_HOURS" ;; esac
 case "$NOW" in ''|*[!0-9]*) die "WATCHDOG_NOW is not a number: $NOW" ;; esac
+case "$READ_DELAYS" in *[!0-9\ ]*) die "WATCHDOG_READ_DELAYS is not a list of seconds: $READ_DELAYS" ;; esac
 case "$DRY_RUN" in 0|1) ;; *) die "WATCHDOG_DRY_RUN is not 0 or 1: $DRY_RUN" ;; esac
 command -v gh >/dev/null 2>&1 || die "gh is required"
 command -v jq >/dev/null 2>&1 || die "jq is required"
@@ -454,22 +461,38 @@ fi
 jq -r '.completed[] | [.id, .conclusion, .html_url, .finished, .age_h] | @tsv' "$T/state" >"$T/completed" \
     || fail "could not read the $FLOOR_WORKFLOW runs listed"
 
+# read_verdict <run id> <delay...>: the run's four lines into $T/verdict,
+# tried once and once more after each delay. When every try failed it returns
+# 1, with the last try's error on one line in $T/unread.
+read_verdict() {
+    local id=$1 d
+    shift
+    for d in "$@" last; do
+        bash "$VERDICT" "$id" >"$T/verdict" 2>"$T/verdict-err" </dev/null && return 0
+        cat "$T/verdict-err" >&2
+        [ "$d" = last ] || sleep "$d"
+    done
+    tr '\n' ' ' <"$T/verdict-err" | cut -c1-400 >"$T/unread"
+    return 1
+}
+
 # The last verdict run: the completed runs titled for main, newest first, up
 # to the first one that counts. A success run counts without a call, since a
 # run ends success only when every suite job passed. A failure or cancelled
 # run is read with the verdict script and counts only as red, so only such
 # runs newer than the last verdict cost a read. The read is the verdict
-# script's four lines, verdict=, failed=, not_run= and attempt=. A read that
-# fails is tried once more. GitHub's jobs listings fail with a 5xx now and
-# then, and the verdict script already retries those, so a run still
-# unreadable after that ends the pass, before any write: the walk may have
-# found a newer red run, and going on to an older one would hide it. A run
-# that finished STALE_HOURS ago or more is skipped instead, since no answer
-# about it could make the floor current: it neither counts nor can be the run
-# a re-run is asked for. The newest completed run, and no other, is the one a
-# re-run can be asked for, and only when it ended failure; a cancelled run
-# after it means the floor has moved on from it, and the dispatch rules below
-# cover that case.
+# script's four lines, verdict=, failed=, not_run= and attempt=. The verdict
+# script retries a jobs listing that answers 5xx and nothing else, so a read
+# that fails is tried again here, after a pause, whatever the error. A run
+# still unreadable after that ends the pass, before any write: it may itself
+# be red, and going on to an older run would hide it. A run that finished
+# STALE_HOURS ago or more is tried once more with no pause and then skipped,
+# since no answer about it could make the floor current: it neither counts nor
+# can be the run a re-run is asked for. The waits for one run, these pauses and
+# the verdict script's own, come to under two minutes of the job's ten. The
+# newest completed run, and no other, is the one a re-run can be asked for, and
+# only when it ended failure; a cancelled run after it means the floor has
+# moved on from it, and the dispatch rules below cover that case.
 # The "Last completed floor run on main" line and the last-completed marker
 # keep their wording and name this last verdict run.
 last_id=none
@@ -485,11 +508,13 @@ while IFS=$'\t' read -r id conclusion url finished age; do
     case "$conclusion" in
         success) counts=1 ;;
         failure|cancelled)
-            if ! bash "$VERDICT" "$id" >"$T/verdict" </dev/null \
-                    && ! bash "$VERDICT" "$id" >"$T/verdict" </dev/null; then
-                unread="could not read the verdict of floor run $id ($conclusion) after one retry"
+            delays=$READ_DELAYS
+            [ "$age" -lt "$STALE_HOURS" ] || delays=0
+            # shellcheck disable=SC2086  # one word per delay
+            if ! read_verdict "$id" $delays; then
+                unread="could not read floor run $id ($conclusion)"
                 [ "$age" -ge "$STALE_HOURS" ] \
-                    || fail "$unread; it may be main's last verdict, so nothing is decided without it: $url"
+                    || fail "$unread, so this check stopped and wrote nothing. That doesn't mean the floor failed. Once GitHub answers, re-running this check is enough. Last error: $(cat "$T/unread") Run: $url"
                 echo "::warning::$unread; skipping it: $url"
                 newest=0
                 continue
