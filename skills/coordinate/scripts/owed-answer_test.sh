@@ -204,6 +204,8 @@ eq "--unrelated-through runs nothing for an answer nobody had to read first" 0 "
 bash "$OA" --session "$SR" --ask-again "$QA" > /dev/null 2>&1
 eq "--ask-again stops the retries" "0 ask_again 0" "$? $(CLAUDE_CODE_SESSION_ID=h-owner retry | jq -r .state) $(answers)"
 eq "  ... and the row names the option chosen before and when" "answer it again: your earlier choice (yes, $(key "$QA" | jq -r '.added[:10]')) could not be recorded" "$(next_of "$QA")"
+prefix=$(sed -n 's/.*startswith("\(answer it again[^"]*\)").*/\1/p' "$HERE/reconcile-report.sh")
+case "$(next_of "$QA")" in "${prefix:-none}"*) ok "  ... in the words the reconcile report finds such a row by" ;; *) bad "  ... in the words the reconcile report finds such a row by" "$prefix" ;; esac
 hist "$QA" false withdrawn
 eq "  ... and still asked again once the old question is withdrawn" "ask_again 1" "$(retry | jq -r .state) $(rows | jq length)"
 hist "$QA" false answered

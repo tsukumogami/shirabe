@@ -89,10 +89,12 @@
 # --identity names, whose retry H holds (default: the row's Who, else S);
 # --unrelated-through runs a needs_reading pick with that message id, the last
 # one read; it is refused with --json, so no unattended pass can say an agent
-# read anything. --ask-again stops an owed or needs_reading answer's retries
-# because the question is put to the owner again. The retry may take
-# --retry-deadline seconds, 600 by default: the longest retry the answer
-# command prints at its default limits asks for 590.
+# read anything. That id isn't kept: when the run doesn't record the pick, the
+# messages are read again, since more may have been typed by then. --ask-again
+# stops an owed, waiting_session or needs_reading answer's retries because the
+# question is put to the owner again. The retry may take --retry-deadline
+# seconds, 600 by default: the longest retry the answer command prints at its
+# default limits asks for 590.
 # --json prints one fact per question in reconcile-report.sh's shape,
 # {kind: owed, status: ok|not_verified, state, tries, cause, reason, next,
 # read_at}, state one of recorded, already_answered, owed, unconfirmed,

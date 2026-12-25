@@ -734,7 +734,8 @@ def changes_of($written):
       | answer_unit + ": " + (if .fact.state == "recorded" then "recorded in koto by this pass" else "koto already held it" end) + "; its Work row left"]
   # An answer that has to be given again waits on the person. Its state comes
   # from the attempt of this pass or, when that did not read it, from the
-  # Next line of the row, in the words owed-answer.sh writes for that state.
+  # Next line of the row, in the words owed-answer.sh writes for that state. A
+  # fact of owed can stand beside that line when another attempt held the lock.
   | def asks_again: (.fact.state // "") as $s
       | $s == "ask_again" or (($s == "" or $s == "owed") and ((.next // "") | startswith("answer it again: ")));
   # The question in the words its decision entry has, else by identity.
