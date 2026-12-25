@@ -24,11 +24,12 @@
 # them:
 #
 #   preflight_probe_returns_at_call_speed. A watchdog that inherits the capture
-#   pipe holds it open for the whole budget, so every probe costs the budget
-#   even against a binary that answers in 3ms. Measured on this host with the
-#   defect present: 2.017s for one `shirabe --help`. A test that only asks
-#   whether a hung binary times out passes with that defect, because the defect
-#   makes everything time out. This one asserts the fast path is fast.
+#   pipe can hold it open for the whole budget, so every probe costs the budget
+#   even against a binary that answers in 3ms. A test that only asks whether a
+#   hung binary times out passes with that defect, because the defect makes
+#   everything time out. These cases ask that no probe of a fast binary waits
+#   out its budget, that the watchdog's sleep can't write to the capture, and
+#   that a probe costs about what the bare call does.
 #
 #   preflight_probe_kills_a_hung_binary. The other half: the budget is real,
 #   the report says inconclusive rather than naming a missing surface, and
@@ -40,6 +41,12 @@
 #   preflight_probe_extracts_both_short_and_long. clap renders `-h, --help` on
 #   one line, so a literal first-token reading yields `-h,` and drops `--help`,
 #   which is the form every declaration names.
+#
+# The bounded-probe cases compare no time with a fixed limit. How long a program
+# takes to start is the host's business, and a limit in milliseconds failed on
+# hosts where that is slow (#787). They go by order instead: what had already
+# happened when the probe returned. The one that does read a clock compares the
+# probe with a bare call made next to it.
 
 set -uo pipefail
 . "$(dirname "$0")/../../scripts/lib/koto-test-guard.sh" || exit 1
@@ -82,9 +89,11 @@ OWN_DIR=$(mktemp -d) || exit 1
 OWN_SLEEP="$OWN_DIR/sleep"
 ln -s "$(command -v sleep)" "$OWN_SLEEP" || exit 1
 
-# The two lengths: the hanging fixture's sleep and the watchdog case's budget.
+# The lengths: the hanging fixture's sleep, the watchdog case's budget, and how
+# long the hung probe may hold the suite before its case gives up on it.
 HANG_SECS=3733
 WATCHDOG_SECS=9.31337
+GUARD_SECS=30.7331
 
 # own_sleeps <secs>: the ids of this run's sleeps of that length. The command
 # line is compared whole and as plain text, so neither a character in the path
@@ -109,6 +118,7 @@ stop_own_sleeps() {
 cleanup() {
     stop_own_sleeps "$HANG_SECS"
     stop_own_sleeps "$WATCHDOG_SECS"
+    stop_own_sleeps "$GUARD_SECS"
     rm -rf "$OWN_DIR"
 }
 ktg_on_exit cleanup
@@ -452,39 +462,108 @@ PROBE_DATA=""
 preflight_probe_capture "$FIX/reader"
 assert_eq "a probe that reads stdin sees EOF instead of blocking" "ok" "$PREFLIGHT_PROBE_OUTCOME"
 
+# A stand-in for the watchdog's sleep that says what happened. It logs `start`
+# and `end` around the wait, so an `end` in the log means that wait ran out
+# before the probe returned; the watchdog is killed in the middle of it
+# otherwise. It also writes one line to its standard output, before the `start`:
+# a watchdog that still holds the capture pipe puts that line into the probe's
+# text.
+WAIT_LOG="$FIX/waits"
+REC_SLEEP="$FIX/recorded-sleep"
+{
+    printf '#!/bin/bash\n'
+    printf 'printf "watchdog-output\\n"\n'
+    printf 'printf "start %%s\\n" "$1" >>%q\n' "$WAIT_LOG"
+    printf '%q "$1" || exit\n' "$OWN_SLEEP"
+    printf 'printf "end %%s\\n" "$1" >>%q\n' "$WAIT_LOG"
+} >"$REC_SLEEP"
+chmod +x "$REC_SLEEP"
+waited_out() { grep -q '^end ' "$WAIT_LOG"; }
+
 # preflight_probe_returns_at_call_speed
 #
-# Two assertions over the same property, because neither alone is both precise
-# and portable. The millisecond one is the AC's 250ms bound on one probe. The
-# coarse one runs eight probes and asserts the whole batch inside a second,
-# which with the inherited-descriptor defect would take the whole budget each.
+# Three questions, because each sees a break the others miss. The first
+# compares one probe with the same program run bare, so it catches a stall of
+# any origin that is large next to a call on this host. The second runs eight
+# probes and asks whether any of them waited out its budget. The third asks
+# whether the watchdog's sleep still had the capture pipe: the KILL that stops
+# the watchdog hides that defect from every clock.
 PROBE_KEYS=""
 PROBE_DATA=""
-T0=$(now_ms)
 preflight_probe_capture "$FIX/fast"
-T1=$(now_ms)
-FAST_MS=$(( T1 - T0 ))
 assert_eq "preflight_probe_returns_at_call_speed: the fast probe is usable" "ok" "$PREFLIGHT_PROBE_OUTCOME"
-if [ -n "$PY" ]; then
-    if [ "$FAST_MS" -lt 250 ]; then
-        pass "preflight_probe_returns_at_call_speed: one probe of a fast binary took ${FAST_MS}ms, under the 250ms bound"
+
+# bare_call: the programs a probe starts, with no watchdog to wait for.
+bare_call() {
+    : "$(
+        {
+            "$PREFLIGHT_PROBE_SLEEP" 0 >/dev/null 2>&1 &
+            "$FIX/fast" --help </dev/null 2>/dev/null &
+            wait
+        } | "$PREFLIGHT_PROBE_HEAD" -c 65537
+    )"
+}
+# One round in which the probe took less than four times the bare call is
+# enough. A stall in the probe is there in every round; a busy moment on the
+# host isn't. Both sides hold one start of the clock's own python3. The bare call
+# has no time limit, so it's made only once the bounded one above has answered.
+if [ -n "$PY" ] && [ "$PREFLIGHT_PROBE_OUTCOME" = "ok" ]; then
+    ROUND=0
+    IN_STEP=0
+    PAIRS=""
+    while [ "$ROUND" -lt 5 ] && [ "$IN_STEP" -eq 0 ]; do
+        T0=$(now_ms)
+        bare_call
+        T1=$(now_ms)
+        preflight_probe_capture "$FIX/fast"
+        T2=$(now_ms)
+        BARE_MS=$(( T1 - T0 ))
+        FAST_MS=$(( T2 - T1 ))
+        PAIRS="$PAIRS ${FAST_MS}/${BARE_MS}"
+        ROUND=$(( ROUND + 1 ))
+        [ "$PREFLIGHT_PROBE_OUTCOME" = "ok" ] || break
+        [ "$FAST_MS" -lt $(( BARE_MS * 4 )) ] && IN_STEP=1
+    done
+    if [ "$IN_STEP" -eq 1 ]; then
+        pass "preflight_probe_returns_at_call_speed: one probe of a fast binary took ${FAST_MS}ms, against ${BARE_MS}ms for the bare call"
     else
-        fail "preflight_probe_returns_at_call_speed: one probe of a fast binary took ${FAST_MS}ms; the watchdog is holding the capture descriptors for the whole budget"
+        fail "preflight_probe_returns_at_call_speed: in $ROUND round(s) no probe of a fast binary came within four times the bare call; probe/bare in ms:$PAIRS; last outcome $PREFLIGHT_PROBE_OUTCOME"
     fi
 fi
 
-BATCH_START=$SECONDS
+SAVED_SLEEP=$PREFLIGHT_PROBE_SLEEP
+PREFLIGHT_PROBE_SLEEP=$REC_SLEEP
+: >"$WAIT_LOG"
 I=0
-while [ "$I" -lt 8 ]; do
+while [ "$I" -lt 8 ] && ! waited_out; do
     preflight_probe_capture "$FIX/fast"
     I=$(( I + 1 ))
 done
-BATCH=$(( SECONDS - BATCH_START ))
-if [ "$BATCH" -le 1 ]; then
-    pass "preflight_probe_returns_at_call_speed: eight probes finished in ${BATCH}s, so no probe waited on the budget"
+if waited_out; then
+    fail "preflight_probe_returns_at_call_speed: probe $I of a fast binary returned only after its whole budget ran out"
 else
-    fail "preflight_probe_returns_at_call_speed: eight probes took ${BATCH}s; a probe that waits out the budget is the defect"
+    pass "preflight_probe_returns_at_call_speed: eight probes returned and none waited out its budget"
 fi
+
+# This stand-in answers once the watchdog's sleep has started, so that sleep
+# has had its chance to write to the capture. The count only ends a loop that
+# no watchdog would.
+{
+    printf '#!/bin/bash\n'
+    printf 'i=0\n'
+    printf 'while [ ! -s %q ] && [ "$i" -lt 500 ]; do sleep 0.05; i=$(( i + 1 )); done\n' "$WAIT_LOG"
+    printf 'printf "Options:\\n  -h, --help  Print help\\n"\n'
+} >"$FIX/after-watchdog"
+chmod +x "$FIX/after-watchdog"
+: >"$WAIT_LOG"
+preflight_probe_capture "$FIX/after-watchdog"
+assert_eq "preflight_probe_returns_at_call_speed: the watchdog's sleep was running when that probe returned" \
+    "start $PREFLIGHT_PROBE_BUDGET" "$(cat "$WAIT_LOG")"
+assert_has "preflight_probe_returns_at_call_speed: that probe captured the stand-in's text" \
+    "$PREFLIGHT_PROBE_TEXT" "--help"
+assert_lacks "preflight_probe_returns_at_call_speed: the watchdog doesn't hold the capture pipe" \
+    "$PREFLIGHT_PROBE_TEXT" "watchdog-output"
+PREFLIGHT_PROBE_SLEEP=$SAVED_SLEEP
 
 # preflight_probe_leaves_no_sleep
 #
@@ -520,15 +599,28 @@ PREFLIGHT_PROBE_SLEEP=$SAVED_SLEEP
 # preflight_probe_kills_a_hung_binary
 PROBE_KEYS=""
 PROBE_DATA=""
+#
+# A probe whose child still holds the pipe returns only when that child ends.
+# The guard ends it, well after the 1s budget, and leaves a mark: a probe that
+# needed the guard is the defect, and the suite goes on.
 PREFLIGHT_PROBE_BUDGET=1
-HANG_START=$SECONDS
+PREFLIGHT_PROBE_SLEEP=$REC_SLEEP
+: >"$WAIT_LOG"
+GUARD_MARK="$FIX/guard-fired"
+( "$OWN_SLEEP" "$GUARD_SECS"; : >"$GUARD_MARK"; stop_own_sleeps "$HANG_SECS" ) &
+GUARD=$!
 preflight_probe_capture "$FIX/hang"
-HANG=$(( SECONDS - HANG_START ))
+kill "$GUARD" 2>/dev/null
+wait "$GUARD" 2>/dev/null
+stop_own_sleeps "$GUARD_SECS"
+PREFLIGHT_PROBE_SLEEP=$SAVED_SLEEP
 assert_eq "preflight_probe_kills_a_hung_binary: the outcome is a timeout" "timeout" "$PREFLIGHT_PROBE_OUTCOME"
-if [ "$HANG" -le 3 ]; then
-    pass "preflight_probe_kills_a_hung_binary: bounded at ${HANG}s against a 1s budget"
+assert_eq "preflight_probe_kills_a_hung_binary: the watchdog waited the 1s budget it was given" \
+    "start 1 end 1" "$(squash_ws "$(head -n 2 "$WAIT_LOG")")"
+if [ ! -e "$GUARD_MARK" ]; then
+    pass "preflight_probe_kills_a_hung_binary: the probe returned by itself once the watchdog fired"
 else
-    fail "preflight_probe_kills_a_hung_binary: took ${HANG}s against a 1s budget; a descendant is still holding the capture pipe"
+    fail "preflight_probe_kills_a_hung_binary: the probe returned only once the guard stopped its child; a descendant is still holding the capture pipe"
 fi
 sleep 1
 if [ -n "$(own_sleeps "$HANG_SECS")" ]; then
@@ -543,15 +635,16 @@ PREFLIGHT_PROBE_BUDGET=$SAVED_BUDGET
 # that could be read as a level advertising nothing.
 PROBE_KEYS=""
 PROBE_DATA=""
-FLOOD_START=$SECONDS
+PREFLIGHT_PROBE_SLEEP=$REC_SLEEP
+: >"$WAIT_LOG"
 preflight_probe_capture "$FIX/flood"
-FLOOD=$(( SECONDS - FLOOD_START ))
+PREFLIGHT_PROBE_SLEEP=$SAVED_SLEEP
 assert_eq "a probe that writes past the cap is inconclusive" "overcap" "$PREFLIGHT_PROBE_OUTCOME"
 assert_eq "an over-cap read keeps no text, so nothing can be extracted from it" "" "$PREFLIGHT_PROBE_TEXT"
-if [ "$FLOOD" -le 3 ]; then
-    pass "the byte cap bounds a runaway writer at ${FLOOD}s"
+if waited_out; then
+    fail "the byte cap did not bound a runaway writer: the probe returned only after its whole budget ran out"
 else
-    fail "the byte cap did not bound a runaway writer: ${FLOOD}s"
+    pass "the byte cap bounds a runaway writer before its budget runs out"
 fi
 
 echo
