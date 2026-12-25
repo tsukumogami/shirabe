@@ -234,8 +234,7 @@ coordination checkout it was opened in. `PLAN_DOC_MOVED` is a rebind variable
 that only this hand-off passes: `plan_context_injection`'s directive and the
 `step_detail` gate read the PLAN there when it is set and at `PLAN_DOC`
 otherwise.
-`plan_validation`'s decider input stays `PLAN_DOC`, since koto sends it as text
-and never opens it. The coordinated template above has the step agent attach a
+The coordinated template above has the step agent attach a
 moved child with every variable it was opened with, `PLAN_DOC` as recorded, and
 `PLAN_DOC_MOVED` set to the run's current `plan_abs`. It does that only when the
 recorded PLAN is gone and the current one is an existing file with the same file

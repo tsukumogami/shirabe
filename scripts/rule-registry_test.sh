@@ -1004,7 +1004,8 @@ rsn=$(jq '[.rules[] | select(.id | test("^rs-"))] | length' "$REG")
 # probe/ack-value and probe/value-absent, the /work-on probe's gates, to 132
 # rules and 56 gates; rs-073 and rs-074, the document criteria's new rubric
 # ids, to 134 rules and 75 rs- ids; review/observation-not-shown (prose), the
-# panels' judgment of a fix's observation pair, to 135 rules.
+# panels' judgment of a fix's observation pair, to 135 rules. A retired entry
+# stays in the file and in these counts.
 [ "$n" = 135 ] && [ "$gates" = 56 ] && [ "$rsn" = 75 ] && pass "the registry has 135 rules: 56 gates and 75 rs- ids" \
     || fail "registry shape" "n=$n gates=$gates rs=$rsn"
 

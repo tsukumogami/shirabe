@@ -38,6 +38,7 @@ on:
       - 'skills/plan/scripts/**'
       - 'scripts/assert-koto-floor.sh'
       - 'scripts/check-koto-release.sh'
+      - 'scripts/fixtures/koto-release/**'
       - 'scripts/koto-open.sh'
       - 'scripts/koto-open_test.sh'
       - 'scripts/plan-mode.sh'

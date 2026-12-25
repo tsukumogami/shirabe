@@ -15,17 +15,10 @@
 # A decider-check gate's criteria aren't rows here: a check has no declared
 # values, only a pass, a fail and an escape, and its mode lives in the
 # template. Its slice's contract is in references/jev-criteria.md too:
-# work-on's review_level_check runs level_fits_facts on review-level.sh slice,
-# under work-on/review-level-fits-facts there.
+# work-on's scrutiny runs scrutiny_decider on decision-reasons.sh slice, under
+# work-on/scrutiny-decision-reasons there.
 #
 # Columns, tab-separated: template path, state, field, value, mode.
-skills/work-on/koto-templates/work-on.md	plan_validation	verdict	proceed	shadow
-skills/work-on/koto-templates/work-on.md	plan_validation	verdict	exit	never
-skills/work-on/koto-templates/work-on.md	issue_type_routing	issue_type	code	shadow
-skills/work-on/koto-templates/work-on.md	issue_type_routing	issue_type	docs	never
-skills/work-on/koto-templates/work-on.md	issue_type_routing	issue_type	task	never
-skills/execute/koto-templates/execute.md	worktree_discipline_check	impact	informational	never
-skills/execute/koto-templates/execute.md	worktree_discipline_check	impact	intent-changing	never
 skills/coordinate/koto-templates/coordinate.md	pick	choice	dispatch	shadow
 skills/coordinate/koto-templates/coordinate.md	pick	choice	scope	shadow
 skills/coordinate/koto-templates/coordinate.md	pick	choice	scope_ahead	shadow

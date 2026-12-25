@@ -896,18 +896,6 @@ states:
           failure_reason: "plan_context_injection blocked: ${evidence.detail}"
 
   plan_validation:
-    # verdict is decider-eligible. The decider block lives inside the field,
-    # and a user without a decider sees this state exactly as before. `proceed`
-    # is shadow and `exit` is never: exit
-    # routes to decide_first, in front of the validation_exit terminal, and a
-    # run may not stop there on a model's word. koto's floor no longer forces
-    # this mode, since the edge is no longer a terminal's; it is kept by
-    # choice. scripts/check-koto-release.sh proves the floor on `proceed`,
-    # whose edge tests a gate. Golden fixtures sit beside this template as
-    # work-on.plan_validation.verdict.decider.jsonl, and
-    # scripts/check-decider-declarations.sh holds the modes to
-    # scripts/decider-declarations.tsv.
-    #
     # step_detail stops a plan/v2 step that is still a one-line outline before
     # any implementation. plan-to-tasks.sh names every plan/v2 task step-<N>,
     # and the check reads that step from the PLAN as committed now, through
@@ -929,17 +917,6 @@ states:
         values: [proceed, exit]
         required: true
         description: Is the plan outline item clear and scoped enough to implement?
-        decider:
-          answers:
-            proceed: {description: "Names a concrete change with checkable criteria."}
-            exit:    {description: "Vague, contradictory, or needs design first.", mode: never}
-          escape:  {value: unclear, description: "Missing, truncated, or unjudgeable."}
-          inputs:
-            - {context: context.md, label: outline_item, max_bytes: 12000}
-            # PLAN_DOC, not PLAN_DOC_MOVED: koto sends a var input as its text
-            # and never opens it, so a moved PLAN can't change the verdict,
-            # and a changed input would reset this declaration's evidence.
-            - {var: PLAN_DOC, label: plan_path}
       rationale:
         type: string
         description: Reasoning behind the validation verdict
@@ -1664,25 +1641,14 @@ states:
     # it needs no local branch named main and ignores commits the run didn't
     # make; an unrecorded impl_base fails it (scripts/has-commits.sh).
     #
-    # issue_type is decider-eligible: `code` is shadow, and `docs` and `task`
-    # are never. `code` can't be promoted to auto while its edge tests
-    # code_route (koto's floor refuses an auto answer along a gated edge), and
-    # it doesn't need to be: code_route below decides the common code case
-    # from facts for every user, where a decider in auto would act only for a
-    # user who switched the decider on (koto applies the lowest of the
-    # template's mode and the user's, which is off by default). The decider
-    # still records its answer for the cases the facts leave open. The inputs
-    # are the two keys the directive already points the agent at, both gated
-    # upstream. Fixtures: work-on.issue_type_routing.issue_type.decider.jsonl.
-    #
-    # code_route decides the common case from facts, whatever the decider's
-    # mode: a `code` hint (ISSUE_TYPE) and a recorded diff that names a path
-    # review-level.sh doesn't class as plain documentation take the code route
-    # on entry, with nothing asked (issue-type-route.sh). Code is the route
-    # that reviews the most, so the facts only ever add review. Every other
-    # case, a docs or task hint, a documentation-only or empty diff, asks as
-    # before, and every evidence edge requires code_route to have exited 1 so
-    # the two kinds of edge never both match.
+    # code_route decides the common case from facts: a `code` hint
+    # (ISSUE_TYPE) and a recorded diff that names a path review-level.sh
+    # doesn't class as plain documentation take the code route on entry, with
+    # nothing asked (issue-type-route.sh). Code is the route that reviews the
+    # most, so the facts only ever add review. Every other case, a docs or
+    # task hint, a documentation-only or empty diff, asks the agent, and every
+    # evidence edge requires code_route to have exited 1 so the two kinds of
+    # edge never both match.
     gates:
       code_route:
         type: command
@@ -1703,15 +1669,6 @@ states:
           structural documentation changes that skip the panels. task:
           operational work with no reviewable change set. Use code when
           unsure; it is the route that checks the most.
-        decider:
-          answers:
-            code: {description: "Changes behaviour: source, tests, build or CI logic, or a skill or koto template that drives a workflow, even when every changed path ends in .md."}
-            docs: {description: "Changes only writing or structural documentation that no workflow executes, such as READMEs, guides, and design or planning docs.", mode: never}
-            task: {description: "Operational work, such as running scripts or commands, that left no reviewable change set.", mode: never}
-          escape: {value: unclear, description: "The issue context or the changed paths are missing, truncated, or contradict each other too much to judge."}
-          inputs:
-            - {context: context.md, label: issue_context}
-            - {context: changed_paths.txt, label: changed_paths}
     transitions:
       # A code change passes the review-level check before its first panel.
       - target: review_level_check
@@ -1778,8 +1735,8 @@ states:
     # the action just wrote to the ledger and answers in its exit status: 11
     # light, 12 standard, 13 full, 4 none recorded, 66 a read that failed.
     # The routes test it, so the tick that entered the state leaves it and a
-    # run doesn't stop here on the passing path. level_floor and the
-    # level_fits_facts slice judge the ledger's level too (--ledger).
+    # run doesn't stop here on the passing path. level_floor judges the
+    # ledger's level too (--ledger).
     #
     # On a SHARED_BRANCH the action measures impl_base alone: the merge-base
     # diff there holds every earlier sibling's commits, so a late step would
@@ -1792,24 +1749,6 @@ states:
     # holds with a `hold:` line, as it does when no level is recorded. Every
     # route needs it, so set-from-facts can't route a run it got wrong. koto's
     # override record is the only way past a hold without a raise.
-    #
-    # level_fits_facts is a veto-mode decider check, active only for a user
-    # whose decider mode is auto; for anyone else koto treats it as not
-    # declared. Its slice is a fixed projection of the facts and the level,
-    # with the level definitions rendered from the stored rules copy, never a
-    # path, a reason or issue text. A fail blocks the state like a
-    # hold; no route reads it, so a wrong answer can hold the run but never
-    # route it or lower the level.
-    #
-    # A criterion the decider can't answer falls back to the agent (koto
-    # 0.20.0): the check is pending, with level_fits_facts under its
-    # output.awaiting, until `koto decider answer` records the agent's answer.
-    # That holds a shadow user here too, where an older koto passed the
-    # criterion unjudged, so the directive gives the command. The answer is
-    # the agent's, never a decider verdict: koto writes it as
-    # decider_check_answered, not as decider_checked or a ledger line, and the
-    # raise an agent fail calls for is a plain `set`, since a `veto` ledger
-    # line records only a raise the decider asked for.
     #
     # The blocked route carries the gate's exit 1: an evidence-only route
     # shares no field with the gate routes and fails koto's exclusivity check.
@@ -1840,19 +1779,6 @@ states:
       level_floor:
         type: command
         command: '"{{PLUGIN_ROOT}}/skills/work-on/scripts/review-level.sh" check "{{SESSION_NAME}}" --ledger'
-      level_fits_facts:
-        type: decider-check
-        command: '"{{PLUGIN_ROOT}}/skills/work-on/scripts/review-level.sh" slice "{{SESSION_NAME}}" --ledger'
-        max_bytes: 2048
-        label: review_facts
-        criteria:
-          level_fits_facts:
-            rule_ref: "https://github.com/tsukumogami/shirabe/blob/main/skills/work-on/references/review-levels.md"
-            question: "Given these facts about a change and the review level definitions, is the chosen level too light?"
-            pass: "The chosen level is at least as thorough as these facts call for under the level definitions."
-            fail: "The facts call for a more thorough level than the one chosen: the chosen level is too light."
-            escape: "The facts are missing or empty, or don't say enough to judge the level."
-            mode: veto
     accepts:
       level_status:
         type: enum
@@ -6127,42 +6053,6 @@ Read the `hold:` line in the `level_floor` gate's output. It names why:
   (past the ceiling with `--reason`).
 - **the facts were gathered at another commit**: commits landed while the
   state held. Tick again; the action re-gathers them.
-
-When the `level_fits_facts` check fails on the decider's verdict, the decider
-judged the level too light for these facts. Raise it with
-`set ... <level> --cause veto:level_fits_facts`, or, when you're sure the
-verdict is wrong, record why with
-`koto overrides record {{SESSION_NAME}} --gate level_fits_facts --rationale "<why>"`.
-A fail on your own answer (the criterion is under the output's
-`agent_answered`) is different; see below.
-
-When the `level_fits_facts` check is `pending` with `level_fits_facts` under
-its output's `awaiting` list, answer it yourself: the decider gave no verdict,
-so the question falls back to you. Judge the level against the facts in
-`review_facts.json` and the definitions in `references/review-levels.md`,
-record your answer, and tick again with nothing submitted:
-
-```bash
-koto decider answer {{SESSION_NAME}} --gate level_fits_facts --criterion level_fits_facts --answer <pass|fail|unclear>
-```
-
-The check's warning finding gives the reason the decider couldn't answer (an
-error or timeout, an unreadable answer, an over-budget slice, a spent per-call
-cap, or another tick holding the lock), the question, and what each answer
-means. This happens when the decider runs in shadow too, so the check can hold
-the run here even though a shadow check never fails it.
-
-`pass` (the level is thorough enough) and `unclear` (the facts don't say
-enough) let the check through. On `fail` (the level is too light), raise the
-level with a plain `set ... <level>`, without `--cause`, before you tick again.
-Raise first whichever mode the check runs in, since the response doesn't say:
-in veto your `fail` holds the run until the level changes, but in shadow it's
-only recorded and the next tick moves on. No `--cause`, because a `veto` line
-in the ledger means the decider asked for the raise, and this one is yours.
-The tick after the raise asks the decider about the raised level and falls
-back to you again if it still can't answer. Your answer is recorded as yours, never as the
-decider's verdict. Don't record an override to get past a waiting check, and
-answer only a criterion the response lists under `awaiting`.
 
 After a raise, tick again with nothing submitted: the action keeps the raised
 level, records a `check` line at it, and the gate passes. `koto overrides record` on

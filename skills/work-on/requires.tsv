@@ -148,10 +148,10 @@
 # The koto floor. /work-on needs koto 0.59.1, shirabe's koto minimum
 # (scripts/assert-koto-floor.sh). 0.37.0 is the release whose `overrides
 # record` takes a decider (`--by`, `--surface`, `--link`, declared below).
-# 0.15.0 is the release whose value routing and
-# decider checks the review level states use, and 0.20.0 the one whose decider
+# 0.15.0 is the release whose value routing the review level states use and
+# whose decider checks scrutiny uses, and 0.20.0 the one whose decider
 # check hands a criterion the decider couldn't answer back to the agent: the
-# review_level_check directive tells the agent to answer it with
+# scrutiny directive tells the agent to answer it with
 # `koto decider answer`, declared below. 0.21.0 returns a passing gate's
 # warn-stage findings to the agent as advisories (tsukumogami/koto#393), so a
 # rule at warn in /work-on's gates reaches the agent. 0.31.0 compiles the probe

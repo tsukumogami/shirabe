@@ -11,21 +11,20 @@
 #      compiles, with no E-DECIDER-* error. The declarations are valid where
 #      they are read.
 #
-#   2. The floor bites. In a temp copy of skills/, plan_validation.verdict's
-#      `proceed` is set to `mode: auto`. `proceed` routes to
-#      setup_plan_backed along a when clause that tests the step_detail gate,
-#      which no auto answer may take, so that copy must fail to compile with
-#      E-DECIDER-FLOOR, while the unmodified copy compiles. (`exit` routes to
-#      decide_first, which tests no gate and is not a terminal, so the floor
-#      has nothing to refuse there.) A
-#      koto that let the mutation through would be a koto whose floor this
-#      repository could not rely on.
+#   2. The floor bites, and says where. The proof runs on a sample template,
+#      scripts/fixtures/koto-release/gated-answer.md, so it doesn't rest on a
+#      skill keeping a decider it may drop. The sample's `proceed`
+#      leaves along a when clause that tests a gate, which no auto answer may
+#      take. As committed the sample compiles; in a temp copy where `proceed`
+#      is set to `mode: auto` it must fail with E-DECIDER-FLOOR, naming the
+#      answer and the state its route reaches. A koto that let the mutation
+#      through would be a koto whose floor this repository could not rely on.
 #
 # The koto it runs is the koto minimum, read from scripts/assert-koto-floor.sh,
 # the one place that value is defined, and its version is asserted to be
 # exactly that release. It does not install koto: check-koto-entry-floor.yml
 # installs the minimum through tsuku and runs this after it. The checkout is
-# never modified: both compiles run on copies, in an isolated HOME.
+# never modified: every compile runs on a copy, in an isolated HOME.
 #
 # Usage:
 #   scripts/check-koto-release.sh [--keep]
@@ -51,12 +50,12 @@ set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-# The declaration the floor proof mutates, and the terminal its route reaches.
-PROOF_TEMPLATE="skills/work-on/koto-templates/work-on.md"
-PROOF_STATE="plan_validation"
+# The declaration the floor proof mutates, and the state its route reaches.
+PROOF_TEMPLATE="scripts/fixtures/koto-release/gated-answer.md"
+PROOF_STATE="judge"
 PROOF_FIELD="verdict"
 PROOF_VALUE="proceed"
-PROOF_TARGET="setup_plan_backed"
+PROOF_TARGET="work"
 
 KEEP=0
 
@@ -193,16 +192,17 @@ echo ""
 echo "=== $PROOF_STATE.$PROOF_FIELD $PROOF_VALUE in auto is refused ==="
 
 PROOF_PATH=".states.$PROOF_STATE.accepts.$PROOF_FIELD.decider.answers.$PROOF_VALUE"
-MUTANT_TREE="$WORK/mutant"
-copy_tree "$MUTANT_TREE" || { err "could not copy the tree into $MUTANT_TREE"; exit 1; }
-mutant="$MUTANT_TREE/$PROOF_TEMPLATE"
+sample="$WORK/sample.md"
+mutant="$WORK/mutant.md"
+cp "$REPO_ROOT/$PROOF_TEMPLATE" "$sample" && cp "$sample" "$mutant" \
+    || { err "could not copy $PROOF_TEMPLATE into $WORK"; exit 1; }
 
 before=$(yq --front-matter=extract "$PROOF_PATH | tag" "$mutant" 2>/dev/null)
 if [ "$before" != "!!map" ]; then
     failed "$PROOF_TEMPLATE declares no $PROOF_VALUE answer on $PROOF_STATE.$PROOF_FIELD; the floor proof has nothing to mutate"
 else
     unmodified_log="$WORK/unmodified.log"
-    if compile "$TREE/$PROOF_TEMPLATE" "$unmodified_log"; then
+    if compile "$sample" "$unmodified_log"; then
         echo "  unmodified copy: compiles"
     else
         failed "the unmodified copy of $PROOF_TEMPLATE does not compile:"
@@ -219,11 +219,12 @@ else
     elif ! grep -q 'E-DECIDER-FLOOR' "$mutant_log"; then
         failed "with $PROOF_VALUE in auto, compilation failed, but not with E-DECIDER-FLOOR:"
         sed 's/^/    /' "$mutant_log" >&2
-    elif ! grep -q "$PROOF_TARGET" "$mutant_log"; then
-        failed "E-DECIDER-FLOOR was reported, but not for the route to $PROOF_TARGET:"
+    elif ! sed 's/\\"/"/g' "$mutant_log" | grep -F 'E-DECIDER-FLOOR' \
+        | grep -F "value \"$PROOF_VALUE\"" | grep -F "transition to \"$PROOF_TARGET\"" >/dev/null; then
+        failed "E-DECIDER-FLOOR was reported, but not for the answer $PROOF_VALUE on the route to $PROOF_TARGET:"
         sed 's/^/    /' "$mutant_log" >&2
     else
-        echo "  $PROOF_VALUE in auto: refused with E-DECIDER-FLOOR on the route to $PROOF_TARGET"
+        echo "  $PROOF_VALUE in auto: refused with E-DECIDER-FLOOR, naming $PROOF_VALUE and the route to $PROOF_TARGET"
     fi
 fi
 

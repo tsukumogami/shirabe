@@ -566,9 +566,6 @@ stateDiagram-v2
         gate: review_verdict
     end note
     note left of review_level_check
-        gate: level_fits_facts
-    end note
-    note left of review_level_check
         gate: level_floor
     end note
     note left of review_level_check

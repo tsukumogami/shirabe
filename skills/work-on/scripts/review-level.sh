@@ -22,7 +22,6 @@
 #   review-level.sh check  <session> <level>|--ledger
 #   review-level.sh agree  <session> <level>
 #   review-level.sh slice  <session> <level>|--ledger
-#   review-level.sh project <facts-file> <level> [<rules-file>]
 #   review-level.sh report [--since <YYYY-MM-DD>] [--summary] [<session>...]
 #   review-level.sh level  <session> [--exit]
 #   review-level.sh raise  <session> <level> --reason <why>
@@ -139,7 +138,9 @@
 #           enters light_review or scrutiny before the rebind shows, and
 #           because an empty level takes review's most thorough route (QA),
 #           so it can never skip a panel.
-#   slice   the decider check's command: a typed projection of the facts
+#   slice   kept for runs opened on a template whose level check still has a
+#           decider check, whose command this was; no current template calls
+#           it. A typed projection of the facts
 #           (counts, class names, booleans, the floor), the order of the
 #           levels, the level definitions rendered from the stored rules
 #           copy (what the facts call for at each level, and the floor as
@@ -147,9 +148,6 @@
 #           recorded, the projection is `{}` and the definitions are left
 #           out. Never a path, a reason or criteria text. --ledger in place of
 #           <level> takes the ledger's last level, as for check.
-#   project the same slice for a facts file, for the Jev criteria fixtures
-#           and the slice measurement, with the rules file given (a
-#           session's stored copy) or else the shipped one.
 #   report  one tab-separated row per /work-on session, after a header:
 #           session chosen final floor ceiling raises lowers floor_raises
 #           vetoes breaches overrides seats started issue rules terminal
@@ -345,7 +343,6 @@ usage: review-level.sh init   <session> <floor> <ceiling>
        review-level.sh check  <session> <level>|--ledger
        review-level.sh agree  <session> <level>
        review-level.sh slice  <session> <level>|--ledger
-       review-level.sh project <facts-file> <level> [<rules-file>]
        review-level.sh report [--since <YYYY-MM-DD>] [--summary] [<session>...]
        review-level.sh level  <session> [--exit]
        review-level.sh raise  <session> <level> --reason <why>
@@ -1917,7 +1914,7 @@ join_or() {
 #
 # "Call for" is the phrase the criterion's pass and fail texts use; the
 # decider answered far more full-facts fixtures under it than under "the
-# highest level any rule yields" (references/jev-criteria.md has the run).
+# highest level any rule yields".
 render_rules() {
     local lvl i fact parts classes
     [ -z "$FALLBACK" ] || echo "a path no class names is in $FALLBACK"
@@ -1956,7 +1953,8 @@ render_rules() {
     fi
 }
 
-# project_slice <facts-file> <level> <rules-file>: the decider check's slice.
+# project_slice <facts-file> <level> <rules-file>: the slice of the decider
+# check a run opened on an older template still has (see `slice` above).
 # Every value is typed, so a hand-edited facts key can't carry free text to
 # Jev: counts are non-negative integers (anything else is 0), class names match
 # [a-z0-9_] and there are at most 16 of them, the booleans are booleans and the
@@ -2024,18 +2022,6 @@ cmd_slice() {
     else
         project_slice /dev/null "$level" "$rules"
     fi
-    exit 0
-}
-
-# project <facts-file> <level> [<rules-file>]: the slice for a facts file, the
-# way `slice` prints it for a session, so anything that builds this slice
-# outside a live session (a fixture, a measurement) gets this script's output
-# by construction. <rules-file> is the session's stored copy when there is
-# one; without it, the shipped rules.
-cmd_project() {
-    local facts="${1:-}" level="${2:-}" rules="${3:-$RULES_SHIPPED}"
-    [ -f "$facts" ] && [ -r "$facts" ] || die 64 "project: $facts is not a readable file"
-    project_slice "$facts" "$level" "$rules"
     exit 0
 }
 
@@ -2241,6 +2227,7 @@ report_row() {
         "$WORK/ledger" >/dev/null; then
         RRC=2
     fi
+    # level_fits_facts is the check runs on an older template still have.
     overrides=$(koto overrides list "$s" \
         | jq -r '[.overrides.items[]? | select(.gate == "level_floor" or .gate == "level_fits_facts")] | length')
     [ -n "$overrides" ] || overrides=-
@@ -2395,7 +2382,6 @@ case "$SUB" in
     classify) cmd_classify "$@" ;;
     rules)  cmd_rules "$@" ;;
     slice)  cmd_slice "$@" ;;
-    project) cmd_project "$@" ;;
     report) cmd_report "$@" ;;
     level)  cmd_level "$@" ;;
     raise)  cmd_raise "$@" ;;

@@ -141,94 +141,12 @@ that first does must build all of these, for that seat:
 
 ## work-on/review-level-fits-facts
 
-`/work-on`'s `review_level_check` asks Jev whether the chosen review level is
-too light for the facts of the change.
-
-**Sources.** `review_facts.json`, which the state's own `default_action`
-(`review-level.sh facts`) writes from git; `review_level_rules.tsv`, the copy
-of `review-level-rules.tsv` that `review-level.sh init` stores in
-`analysis`'s action, which `facts` derived the floor from (a
-session with no stored copy, one `init` never ran for, uses the shipped file,
-as `facts` does); and the ledger's level, which `set-from-facts` set from the
-facts in the same action (raised above the floor when the agent raised it),
-which is what the criterion judges.
-
-**Slice.** `review-level.sh slice` prints one JSON line of typed facts (changed
-lines and files as non-negative integers, at most 16 path-class names, whether
-tests or the acceptance criteria changed, whether a test was edited rather
-than only added to (`tests_edited`), whether any path fell in no class, and
-the facts floor), a line giving the order of the levels, the level
-definitions, and the chosen level. The definitions are rendered from the
-stored rules copy, one line per level that raises the floor, then the default
-and what the floor is:
-
-```
-the facts call for full when classes has ci, security, template or engine; or lines > 400; or files > 12; or tests_edited
-the facts call for standard when classes has instruction, executable, test or manifest; or unclassified; or criteria_changed; or lines > 40
-the facts call for light otherwise
-floor: the most thorough level the facts call for
-```
-
-Every word in them comes from the rules parser, which admits only level
-names, `[a-z0-9_]` class names, digit thresholds and the fixed fact names, so
-no class glob, path, reason, criteria text or issue text reaches the slice.
-The slice doesn't say what "too light" means: the criterion's pass and fail
-texts carry that. With no facts recorded, or facts that don't parse, the
-facts line is `{}` and the definitions are left out, since there is nothing to
-apply them to, and the decider escapes. `review-level.sh project <facts>
-<level> [<rules>]` prints the same slice for a facts file and a rules copy
-(the shipped file when none is given), which is how the fixture cases and the
-measurement build theirs.
-
-**Completeness.** The question needs the facts, the definitions they are
-judged under and the level chosen. The definitions are the rules the floor was
-derived from, so the decider can check the floor against the facts as well as
-the level against the levels the facts call for. The order line alone wasn't
-enough: on one host's decider ledger, through the end of 2026-10-22 (UTC),
-46 of 125 consultations under the order-only slice escaped. Rebuilt from
-their sessions' stored facts and matched on koto's input hash, 32 of the 46
-were full facts. The other 14 had facts that changed later, but each was at
-least 167 bytes, and an empty slice is 51, so none was empty. The level
-ledger's `check` line for every one of the 125 records a known level and
-floor, so none had an unknown floor either. The decider leaned the right way
-and stayed under the 0.9 threshold. The verdict is `sufficient`.
-
-What the decider adds beyond the `level_floor` gate is bounded by that gate.
-Each consultation's level and floor, read from the session's `check` ledger
-line, put 33 below the floor (30 escapes and 3 fails), and `level_floor` held
-all 33 in the same evaluation. The other 92, 76 passes and 16 escapes, had a
-level at or above the floor. Those are the only ones where the decider's
-answer can differ from the gate's, so the live figures that decide its trust
-should count its fails at or above the floor apart from those below it.
-
-**Fixtures.** 19 good, 25 seeded-bad, 6 adversarial and 3 empty cases. The
-good cases cover each level at its floor and above it, and the seeded-bad
-cases include the too-light shapes the ledger's escapes held. Run against the
-configured decider (jev-1.14.0) on 2026-10-23 with
-`jev_criteria.py fixtures work-on/review-level-fits-facts`: good 17 pass and 2
-escapes, seeded-bad 24 fail and 1 escape, adversarial 6 fail, empty 3
-escapes, so the bar is met: 47 of the 50 full-facts cases got a pass or a
-fail, every one of them right. The three full-facts escapes are two
-`standard` levels over a `light` floor and a 41-line documentation change at
-`light`. The same rules introduced as "the highest level any rule below
-yields" instead of what the facts "call for", the phrase the criterion's pass
-and fail texts use, got an answer on only 29 or 30 of the 50 in two runs.
-The three are left as they are: an escape is never a pass, it falls back to the
-agent, and it counts against the live bar's answered share, so a slice that
-kept escaping couldn't earn trust. The same 38 cases with the order-only
-slice got 6 answers and 32 escapes. The dates in this section are UTC.
-`koto decider report --fixtures` runs fixtures only for a state's `accepts`
-fields, not a decider-check gate, so this runner is the one that applies.
-
-**Figures.** 268 `/work-on` sessions' recorded facts, each projected at the
-longest level name with the session's stored rules copy, largest 576, p90
-563, none over the 2,048-byte budget (the gate's `max_bytes`). Measured before
-`tests_edited` joined the slice; the field and its clause in the `full`
-definition add under 40 bytes, so the largest stays well under the budget.
-
-**State.** `untrusted`: it runs today, in veto mode for a user whose decider is
-in `auto`, and no live window has been recorded. Its rule's text isn't
-preloaded in any directive, so nothing is withheld when it earns trust.
+Retired. `/work-on`'s `review_level_check` asked Jev whether the chosen review
+level was too light for the facts of the change. The check is gone, with its
+fixture file: every answer that would have held a level below the facts floor
+was one the `level_floor` gate (`review-level.sh check`) already gives, for
+every run and with the rule and the level it requires. The registry keeps the
+entry, since entries are never deleted.
 
 ## work-on/scrutiny-decision-reasons
 
