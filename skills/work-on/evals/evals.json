@@ -1832,7 +1832,14 @@
       "name": "run-end-closing-step-and-brief",
       "grader": "script",
       "handoff": "work-on",
-      "run": "scripts/cases/run-end.sh"
+      "run": "scripts/cases/run-end.sh work-on"
+    },
+    {
+      "id": 121,
+      "name": "run-end-shared-checks",
+      "grader": "script",
+      "handoff": "execute",
+      "run": "scripts/cases/run-end.sh shared"
     }
   ]
 }

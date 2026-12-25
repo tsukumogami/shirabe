@@ -1321,8 +1321,10 @@ cmd_read() {
     brief=$(koto context get "$session" "$BRIEF_KEY") || fault "koto context get $session $BRIEF_KEY failed"
 
     # Split the brief into its fixed places. A section heading counts only in
-    # its own order; anything out of place is kept and flagged.
-    while IFS= read -r line; do
+    # its own order; anything out of place is kept and flagged. The read is
+    # bytewise: in a UTF-8 locale bash 5 joins the line after an `older:` name
+    # that ends in half a character to it, and the last one is before `## Files`.
+    while IFS= LC_ALL=C read -r line; do
         case "$section:$line" in
             "header:# Handoff brief") continue ;;
             header:written_at:\ *) [ -z "$written_at" ] && { written_at="${line#written_at: }"; continue; } ;;

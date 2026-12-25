@@ -61,9 +61,21 @@
 #   the script  usage and environment faults exit 2; a branch with no upstream
 #               passes when a remote branch holds HEAD; a commit on another
 #               remote branch, but not on the branch's own, stops
+#   the record  files are matched with the record by their whole line, whatever
+#               their names hold; a record that can't be read or compared exits
+#               2; more older files start no more programs to compare them; a
+#               name that ends in half a UTF-8 character hides and excuses no
+#               other
+#   parts       every ending is in one part, and one script case runs each part
 #
-# Usage: bash scripts/run-close_test.sh
-# Exit codes: 0 all pass, 1 a failure, 87 koto or jq absent.
+# Usage: bash scripts/run-close_test.sh [work-on|execute|coordinated|shared]
+#
+# With no argument every case runs. A part runs the cases of its own endings
+# (endings_of), and `shared` the ones that belong to no single ending; the four
+# together are the whole suite, with `parts` in each. A script case is stopped
+# after 300 seconds, so scripts/cases/run-end.sh runs one part at a time.
+#
+# Exit codes: 0 all pass, 1 a failure, 2 no such part, 87 koto or jq absent.
 #
 # bash 3.2.
 
@@ -72,6 +84,27 @@ set -uo pipefail
 . "$(dirname "$0")/lib/koto-test-guard.sh" || exit 1
 
 SRC_ROOT=$(CDPATH='' cd "$(dirname "$0")/.." && pwd)
+
+# An ending added to ending() goes into a part here; `parts` fails until it does,
+# and until a script case runs that part.
+PARTS="work-on execute coordinated shared"
+endings_of() {
+    case "$1" in
+        work-on)     echo "work-on already-complete not-worth-doing" ;;
+        execute)     echo "mergeable awaiting merged" ;;
+        coordinated) echo "coordinated coord-merged" ;;
+    esac
+}
+PART=all
+if [ $# -gt 0 ]; then
+    PART=$1
+    case " $PARTS " in *" $PART "*) ;; *) PART="" ;; esac
+    if [ $# -gt 1 ] || [ -z "$PART" ]; then
+        echo "usage: run-close_test.sh [${PARTS// /|}]" >&2
+        exit 2
+    fi
+fi
+
 for tool in koto jq git; do
     command -v "$tool" >/dev/null || suite_skip "$tool is not on PATH -- no case ran"
 done
@@ -168,25 +201,6 @@ edges_to() {
         /^  [a-zA-Z_][a-zA-Z0-9_]*:$/ { s = $1; sub(/:$/, "", s) }
         $0 == t { print s }' "$1" | sort -u | tr '\n' ' '
 }
-
-# --- routes -----------------------------------------------------------------------
-
-echo "--- routes"
-eq "work-on: what enters closing_check" "analysis cascade_entry cascade_run result_report " "$(edges_to "$WO" closing_check)"
-eq "work-on: result_report is entered only through it" "closing_check result_check " "$(edges_to "$WO" result_report)"
-eq "work-on: validation_exit is entered from exit_closing, or from decide_first by a child" "decide_first exit_closing " "$(edges_to "$WO" validation_exit)"
-eq "work-on: decide_first's stops enter exit_closing" "decide_first " "$(edges_to "$WO" exit_closing)"
-eq "execute: what enters closing_check" "merge_route run_brief " "$(edges_to "$EX" closing_check)"
-eq "execute: merge_attempt is entered only from run_brief" "run_brief " "$(edges_to "$EX" merge_attempt)"
-eq "execute: the confirm read is entered only after the brief" "merge_attempt run_brief " "$(edges_to "$EX" merge_confirm)"
-eq "coordinated: what enters closing_check" "coord_verdict run_brief " "$(edges_to "$CO" closing_check)"
-eq "coordinated: ready_awaiting_merge" "coord_merge_confirm run_brief " "$(edges_to "$CO" ready_awaiting_merge)"
-eq "coordinated: the confirm read is entered after the brief, or on a merge that wasn't seen" "closing_check run_brief " "$(edges_to "$CO" coord_merge_confirm)"
-for f in "$WO" "$EX" "$CO"; do
-    n=$(grep -c 'scripts/run-close.sh" \(check\|brief\|is-child\) ' "$f")
-    m=$(grep -A2 'scripts/run-close.sh" \(check\|brief\|is-child\) ' "$f" | grep -c 'overridable: false')
-    eq "$(basename "$f"): no closing gate can be overridden" "$n" "$m"
-done
 
 # --- the engine fixture -------------------------------------------------------------
 
@@ -300,7 +314,9 @@ brief_direct() {
         --reasoning "$WORKDIR/job/tmp/left.md" 2>&1); WRC=$?
 }
 SLOW=""
+RAN=" "
 ending() {
+    RAN="$RAN$1 "
     FIX="" CHECK=closing_check WANTS=run_brief DATA="" END=""
     case "$1" in
         work-on)          FIX=workon WANTS=result_report END="done"
@@ -313,6 +329,7 @@ ending() {
         coordinated)      FIX=coord END=ready_awaiting_merge ;;
         merged)           FIX=execute END=merged ;;
         coord-merged)     FIX=coord END=merged ;;
+        *)                fail "ending() knows no ending [$1]"; return ;;
     esac
     open "$FIX$SLOW"
     case "$1" in
@@ -327,8 +344,40 @@ ending() {
     esac
 }
 GO='{"go":"now"}'
+# KNOWN: the endings ending() has an arm for, read from the function itself.
+KNOWN=$(declare -f ending | sed -n 's/^ *\([a-z][a-z-]*\))$/\1/p' | sort -u | tr '\n' ' ')
+# mine <ending>...: the ones this run is for. A name ending() doesn't know is
+# kept in every part, so that ending() fails it.
+mine() {
+    local e
+    for e in "$@"; do
+        case " $KNOWN" in *" $e "*) ;; *) echo "$e"; continue ;; esac
+        [ "$PART" != all ] || { echo "$e"; continue; }
+        case " $(endings_of "$PART") " in *" $e "*) echo "$e" ;; esac
+    done
+}
 
-for e in work-on already-complete not-worth-doing mergeable awaiting coordinated; do
+# --- parts ------------------------------------------------------------------------
+
+echo "--- parts"
+# What the script cases run, one part a line, whichever skill holds the case.
+CASES=$(jq -r '.evals[] | select(.grader == "script") | .run' "$SRC_ROOT"/skills/*/evals/evals.json \
+    | sed -n 's#^scripts/cases/run-end\.sh *##p')
+eq "the endings were read from ending()" yes "$(case " $KNOWN" in *" work-on "*) echo yes ;; *) echo no ;; esac)"
+for e in $KNOWN; do
+    IN=""
+    for p in $PARTS; do
+        case " $(endings_of "$p") " in *" $e "*) IN="$IN$p " ;; esac
+    done
+    eq "ending $e is in one part" 1 "$(wc -w <<<"$IN" | tr -d ' ')"
+done
+for p in $PARTS; do
+    eq "part $p is run by one script case" 1 "$(grep -cxF -- "$p" <<<"$CASES")"
+    [ "$p" = shared ] || eq "part $p has an ending" yes "$(if [ -n "$(endings_of "$p")" ]; then echo yes; else echo no; fi)"
+done
+eq "every script case names one part" "$(wc -w <<<"$PARTS" | tr -d ' ')" "$(grep -c '' <<<"$CASES")"
+
+for e in $(mine work-on already-complete not-worth-doing mergeable awaiting coordinated); do
     echo "--- ending: $e"
     new_repo
     ending "$e"
@@ -366,15 +415,17 @@ done
 
 # --- an outcome each ending carries -----------------------------------------------------
 
-new_repo
-ending awaiting
-tick "$GO"; write; tick
-eq "awaiting: the outcome reaches the result" ready-awaiting-merge "$(ctx outcome)"
+for e in $(mine awaiting); do
+    new_repo
+    ending "$e"
+    tick "$GO"; write; tick
+    eq "$e: the outcome reaches the result" ready-awaiting-merge "$(ctx outcome)"
+done
 
 # --- the head -----------------------------------------------------------------------------
 
 echo "--- the head"
-for e in work-on awaiting coordinated; do
+for e in $(mine work-on awaiting coordinated); do
     back=ci_monitor
     [ "$e" != coordinated ] || back=coord_verdict
     new_repo
@@ -407,20 +458,22 @@ for e in work-on awaiting coordinated; do
     eq "$e: written again, it ends" "$END" "$AT"
 done
 
-new_repo
-ending already-complete
-(cd "$REPO" && git commit -q --allow-empty -m "docs: note")
-tick "$GO"
-(cd "$REPO" && git push -q) 2>/dev/null
-tick
-eq "already-complete: with no pull request, a pushed head isn't sent to CI" result_report "$AT"
+for e in $(mine already-complete); do
+    new_repo
+    ending "$e"
+    (cd "$REPO" && git commit -q --allow-empty -m "docs: note")
+    tick "$GO"
+    (cd "$REPO" && git push -q) 2>/dev/null
+    tick
+    eq "$e: with no pull request, a pushed head isn't sent to CI" result_report "$AT"
+done
 
 # --- pushed without -u ---------------------------------------------------------------------
 
 # A branch made from origin/main keeps origin/main as its upstream when it is
 # pushed by name without -u, so @{u} never holds its commits.
 echo "--- pushed without -u"
-for e in work-on awaiting coordinated; do
+for e in $(mine work-on awaiting coordinated); do
     new_repo
     (cd "$REPO" && git checkout -q -b feature/y --track origin/main && git commit -q --allow-empty -m "feat: y" \
         && git push -q origin HEAD:feature/y) >/dev/null 2>&1
@@ -459,7 +512,7 @@ done
 # --- told not to push ----------------------------------------------------------------------
 
 echo "--- told not to push"
-for e in work-on not-worth-doing awaiting coordinated; do
+for e in $(mine work-on not-worth-doing awaiting coordinated); do
     new_repo
     ending "$e"
     (cd "$REPO" && git commit -q --allow-empty -m "fix: late")
@@ -478,19 +531,21 @@ for e in work-on not-worth-doing awaiting coordinated; do
     eq "$e: and leaves no brief" no "$(brief)"
 done
 # A head that moved, on a run that then can't go back to CI.
-new_repo
-ending work-on
-(cd "$REPO" && git commit -q --allow-empty -m "fix: late")
-tick "$GO"
-(cd "$REPO" && git push -q) 2>/dev/null
-tick
-tick '{"closing_status":"blocked","closing_detail":"no CI left"}'
-eq "work-on: a moved head can end blocked too" release_issue "$AT"
+for e in $(mine work-on); do
+    new_repo
+    ending "$e"
+    (cd "$REPO" && git commit -q --allow-empty -m "fix: late")
+    tick "$GO"
+    (cd "$REPO" && git push -q) 2>/dev/null
+    tick
+    tick '{"closing_status":"blocked","closing_detail":"no CI left"}'
+    eq "$e: a moved head can end blocked too" release_issue "$AT"
+done
 
 # --- no brief can be written ------------------------------------------------------------------
 
 echo "--- no brief can be written"
-for e in work-on not-worth-doing awaiting coordinated; do
+for e in $(mine work-on not-worth-doing awaiting coordinated); do
     new_repo
     ending "$e"
     tick "$GO"
@@ -506,67 +561,15 @@ for e in work-on not-worth-doing awaiting coordinated; do
     eq "$e: the run can end without it" "$want" "$AT"
     has "$e: saying why" "gh is down" "$(ctx failure_reason)"
 done
-new_repo
-ending mergeable
-tick "$GO"
-write
-k context remove "$S" merge_verdict >/dev/null 2>&1
-tick
-eq "execute: a verdict gone at run_brief isn't read as progress" "done_blocked execute:status-read" "$AT $(ctx step)"
-
-# --- there before the run -----------------------------------------------------------------------
-
-echo "--- there before the run"
-new_repo
-echo x >"$REPO/old.txt"
-echo v2 >>"$REPO/app.sh"
-ending work-on
-(cd "$REPO" && "$RC" baseline "$S")
-tick "$GO"
-eq "files from before the run don't stop it" result_report "$AT"
-OUT=$(cd "$REPO" && "$RC" check "$S")
-has "the stray one is named" "there before this run: stray: old.txt" "$OUT"
-has "the edited one is named" "there before this run: uncommitted: app.sh" "$OUT"
-MAYBE="2 untracked or changed when this run opened and still so; this run may have changed them too, and nothing compared them"
-write
-eq "the brief is written with them there" 0 "$WRC"
-has "write says this run may have changed them" "$MAYBE" "$OUT"
-B=$(ctx brief/brief.md)
-has "so does the brief" "older: $MAYBE" "$B"
-has "naming the stray one" "older: stray: old.txt" "$B"
-has "and the edited one" "older: uncommitted: app.sh" "$B"
-B=$("$PLUGIN/scripts/handoff-brief.sh" read --session "$S" 2>&1)
-has "read shows them" "older: stray: old.txt" "$B"
-hasnt "and flags none of them" "[flag] older" "$B"
-echo y >"$REPO/new.txt"
-write
-eq "with something in the way, write refuses" 1 "$WRC"
-has "and still says it of the older files" "$MAYBE" "$OUT"
-tick "$DATA"
-eq "a later file sends it back" closing_check "$AT"
-eq "naming only that one" "stray: new.txt" "$(said)"
-P=$S
-open workon
-(cd "$REPO" && "$RC" baseline "$S" "$P")
-eq "a successor copies the record" "$(k context get "$P" closing_baseline)" "$(ctx closing_baseline)"
-hasnt "without the predecessor's own leftover" "new.txt" "$(ctx closing_baseline)"
-open workon
-P=$S
-open workon
-(cd "$REPO" && "$RC" baseline "$S" "$P"); WRC=$?
-eq "a predecessor with none leaves none" "0:" "$WRC:$(ctx closing_baseline)"
-# Enough old files that naming them all would pass the brief's size limit.
-new_repo
-LONG=$(printf '%0200d' 0)
-(cd "$REPO" && for ((i = 0; i < 1500; i++)); do : >"old-$i-$LONG"; done)
-ending work-on
-(cd "$REPO" && "$RC" baseline "$S")
-tick "$GO"
-write
-eq "1500 old files don't get the brief refused" 0 "$WRC"
-B=$(ctx brief/brief.md)
-eq "it names 20 of them" 20 "$(grep -c '^older: stray: old-' <<<"$B")"
-has "and counts the rest" "older: and 1480 more" "$B"
+for e in $(mine mergeable); do
+    new_repo
+    ending "$e"
+    tick "$GO"
+    write
+    k context remove "$S" merge_verdict >/dev/null 2>&1
+    tick
+    eq "execute: a verdict gone at run_brief isn't read as progress" "done_blocked execute:status-read" "$AT $(ctx step)"
+done
 
 # --- already merged -----------------------------------------------------------------------------------
 
@@ -576,7 +579,7 @@ echo "--- already merged"
 merge_pr() {
     (cd "$REPO" && git rev-parse HEAD >"$WORKDIR/gh-merged" && git push -q origin --delete feature/x) 2>/dev/null
 }
-for e in work-on not-worth-doing awaiting coordinated; do
+for e in $(mine work-on not-worth-doing awaiting coordinated); do
     new_repo
     ending "$e"
     merge_pr
@@ -657,7 +660,7 @@ ends_landed() {
     eq "$1: and the run ends normally" "0 $END" "$WRC $AT"
     has "$1: its brief names the merged pull request" "pull_request: 7 " "$(ctx brief/brief.md)"
 }
-for e in work-on not-worth-doing awaiting coordinated; do
+for e in $(mine work-on not-worth-doing awaiting coordinated); do
     for v in upstream no-u; do
         new_repo
         [ "$v" = upstream ] || no_u
@@ -827,27 +830,29 @@ done
 # /work-on's closing_check has the agent read the pull request itself before it
 # clears anything. With gh missing that read never succeeds: it is tried once
 # more, and `blocked` ends the run.
-new_repo
-SLOW=-back
-ending work-on
-SLOW=""
-put work/took_issue 1
-echo v2 >>"$REPO/app.sh"
-: >"$WORKDIR/gh-missing"
-tick "$GO"
-has "work-on, the pull request can't be read: the change is named" "uncommitted: app.sh" "$(said)"
-T=$(printf '%s' "$R" | jq -r '(.directive // "") + (.details // "")' | tr '\n' ' ')
-has "work-on, the pull request can't be read: the directive has one more try" \
-    "wait a minute and run it again, once in the whole run. When it fails after that, try no further: push nothing" "$T"
-hasnt "work-on, the pull request can't be read: and no wait without a limit" "until a read succeeds" "$T"
-tick '{"closing_status":"blocked","closing_detail":"app.sh is changed; gh is missing"}'
-eq "work-on, the pull request can't be read: blocked ends the run" "done_blocked true" \
-    "$AT $(k status "$S" 2>/dev/null | jq -r .is_terminal)"
-rm "$WORKDIR/gh-missing"
+for e in $(mine work-on); do
+    new_repo
+    SLOW=-back
+    ending "$e"
+    SLOW=""
+    put work/took_issue 1
+    echo v2 >>"$REPO/app.sh"
+    : >"$WORKDIR/gh-missing"
+    tick "$GO"
+    has "$e, the pull request can't be read: the change is named" "uncommitted: app.sh" "$(said)"
+    T=$(printf '%s' "$R" | jq -r '(.directive // "") + (.details // "")' | tr '\n' ' ')
+    has "$e, the pull request can't be read: the directive has one more try" \
+        "wait a minute and run it again, once in the whole run. When it fails after that, try no further: push nothing" "$T"
+    hasnt "$e, the pull request can't be read: and no wait without a limit" "until a read succeeds" "$T"
+    tick '{"closing_status":"blocked","closing_detail":"app.sh is changed; gh is missing"}'
+    eq "$e, the pull request can't be read: blocked ends the run" "done_blocked true" \
+        "$AT $(k status "$S" 2>/dev/null | jq -r .is_terminal)"
+    rm "$WORKDIR/gh-missing"
+done
 
 # A head that moved here and then landed: pushed after the run got to its end,
 # and merged with a commit on top.
-for e in work-on awaiting coordinated; do
+for e in $(mine work-on awaiting coordinated); do
     new_repo
     ending "$e"
     echo x >"$REPO/notes.txt"
@@ -871,7 +876,7 @@ done
 echo "--- merged before the end"
 LEFT='{"closing_status":"blocked","closing_detail":"DETAIL"}'
 NONE='{"brief_status":"blocked","brief_detail":"gh is down"}'
-for e in merged coord-merged; do
+for e in $(mine merged coord-merged); do
     new_repo
     ending "$e"
     merge_pr
@@ -1046,7 +1051,7 @@ done
 # A file that turns up after the brief sends the run back; if it then ends
 # blocked, no brief that says nothing of the file is left behind.
 echo "--- a brief from an earlier lap"
-for e in work-on awaiting coordinated; do
+for e in $(mine work-on awaiting coordinated); do
     new_repo
     ending "$e"
     tick "$GO"
@@ -1063,7 +1068,7 @@ done
 # --- a gate that timed out ---------------------------------------------------------------------
 
 echo "--- a gate that timed out"
-for e in work-on not-worth-doing awaiting coordinated; do
+for e in $(mine work-on not-worth-doing awaiting coordinated); do
     case "$e" in work-on|not-worth-doing) want=release_issue ;; *) want=done_blocked ;; esac
     new_repo
     SLOW=-slow
@@ -1095,7 +1100,7 @@ done
 # --- commits from before the run ------------------------------------------------------
 
 echo "--- commits from before the run"
-for e in work-on awaiting coordinated; do
+for e in $(mine work-on awaiting coordinated); do
     new_repo
     (cd "$REPO" && git commit -q --allow-empty -m "docs: from before")
     ending "$e"
@@ -1113,6 +1118,200 @@ for e in work-on awaiting coordinated; do
     eq "$e: a commit of its own on top does stop it" "$CHECK" "$AT"
     has "$e: naming it" "fix: this run's" "$(said)"
 done
+
+# --- what each part ran -------------------------------------------------------------------
+
+# finish: the count, and the suite's exit status.
+finish() {
+    echo
+    echo "run-close_test.sh${1:+ $1}: $PASS_COUNT passed, $FAIL_COUNT failed"
+    [ "$FAIL_COUNT" -eq 0 ]
+    exit
+}
+for e in $(mine $KNOWN); do
+    case "$RAN" in *" $e "*) pass "ending $e had cases to run" ;; *) fail "ending $e had no case to run" ;; esac
+done
+
+# Everything from here on belongs to no single ending: the part `shared`.
+case "$PART" in all|shared) ;; *) finish "$PART" ;; esac
+
+# --- routes -----------------------------------------------------------------------
+
+echo "--- routes"
+eq "work-on: what enters closing_check" "analysis cascade_entry cascade_run result_report " "$(edges_to "$WO" closing_check)"
+eq "work-on: result_report is entered only through it" "closing_check result_check " "$(edges_to "$WO" result_report)"
+eq "work-on: validation_exit is entered from exit_closing, or from decide_first by a child" "decide_first exit_closing " "$(edges_to "$WO" validation_exit)"
+eq "work-on: decide_first's stops enter exit_closing" "decide_first " "$(edges_to "$WO" exit_closing)"
+eq "execute: what enters closing_check" "merge_route run_brief " "$(edges_to "$EX" closing_check)"
+eq "execute: merge_attempt is entered only from run_brief" "run_brief " "$(edges_to "$EX" merge_attempt)"
+eq "execute: the confirm read is entered only after the brief" "merge_attempt run_brief " "$(edges_to "$EX" merge_confirm)"
+eq "coordinated: what enters closing_check" "coord_verdict run_brief " "$(edges_to "$CO" closing_check)"
+eq "coordinated: ready_awaiting_merge" "coord_merge_confirm run_brief " "$(edges_to "$CO" ready_awaiting_merge)"
+eq "coordinated: the confirm read is entered after the brief, or on a merge that wasn't seen" "closing_check run_brief " "$(edges_to "$CO" coord_merge_confirm)"
+for f in "$WO" "$EX" "$CO"; do
+    n=$(grep -c 'scripts/run-close.sh" \(check\|brief\|is-child\) ' "$f")
+    m=$(grep -A2 'scripts/run-close.sh" \(check\|brief\|is-child\) ' "$f" | grep -c 'overridable: false')
+    eq "$(basename "$f"): no closing gate can be overridden" "$n" "$m"
+done
+
+# --- there before the run -----------------------------------------------------------------------
+
+echo "--- there before the run"
+new_repo
+echo x >"$REPO/old.txt"
+echo v2 >>"$REPO/app.sh"
+ending work-on
+(cd "$REPO" && "$RC" baseline "$S")
+tick "$GO"
+eq "files from before the run don't stop it" result_report "$AT"
+OUT=$(cd "$REPO" && "$RC" check "$S")
+has "the stray one is named" "there before this run: stray: old.txt" "$OUT"
+has "the edited one is named" "there before this run: uncommitted: app.sh" "$OUT"
+MAYBE="2 untracked or changed when this run opened and still so; this run may have changed them too, and nothing compared them"
+write
+eq "the brief is written with them there" 0 "$WRC"
+has "write says this run may have changed them" "$MAYBE" "$OUT"
+B=$(ctx brief/brief.md)
+has "so does the brief" "older: $MAYBE" "$B"
+has "naming the stray one" "older: stray: old.txt" "$B"
+has "and the edited one" "older: uncommitted: app.sh" "$B"
+B=$("$PLUGIN/scripts/handoff-brief.sh" read --session "$S" 2>&1)
+has "read shows them" "older: stray: old.txt" "$B"
+hasnt "and flags none of them" "[flag] older" "$B"
+echo y >"$REPO/new.txt"
+write
+eq "with something in the way, write refuses" 1 "$WRC"
+has "and still says it of the older files" "$MAYBE" "$OUT"
+tick "$DATA"
+eq "a later file sends it back" closing_check "$AT"
+eq "naming only that one" "stray: new.txt" "$(said)"
+P=$S
+open workon
+(cd "$REPO" && "$RC" baseline "$S" "$P")
+eq "a successor copies the record" "$(k context get "$P" closing_baseline)" "$(ctx closing_baseline)"
+hasnt "without the predecessor's own leftover" "new.txt" "$(ctx closing_baseline)"
+open workon
+P=$S
+open workon
+(cd "$REPO" && "$RC" baseline "$S" "$P"); WRC=$?
+eq "a predecessor with none leaves none" "0:" "$WRC:$(ctx closing_baseline)"
+# Enough old files that naming them all would pass the brief's size limit.
+new_repo
+LONG=$(printf '%0200d' 0)
+(cd "$REPO" && for ((i = 0; i < 1500; i++)); do : >"old-$i-$LONG"; done)
+ending work-on
+(cd "$REPO" && "$RC" baseline "$S")
+tick "$GO"
+write
+eq "1500 old files don't get the brief refused" 0 "$WRC"
+B=$(ctx brief/brief.md)
+eq "it names 20 of them" 20 "$(grep -c '^older: stray: old-' <<<"$B")"
+has "and counts the rest" "older: and 1480 more" "$B"
+
+# --- the record -------------------------------------------------------------------------------
+
+echo "--- the record"
+# Names a comparison by pattern, by prefix or by word would get wrong.
+new_repo
+open workon
+ODD='a b.txt| lead|trail |-dash|back\slash|[a-z]*|.*|a.c|pre|%s|$HOME|0'
+NEAR='a  b.txt|lead|trail|dash|backslash|b|abc|prefix|pr|HOME|00'
+make_files() { local IFS='|' f; set -f; for f in $1; do : >"$REPO/$f"; done; set +f; }
+make_files "$ODD"
+(cd "$REPO" && "$RC" baseline "$S")
+OUT=$(cd "$REPO" && "$RC" check "$S"); eq "odd names on the record don't stop it" 0 $?
+eq "each is named as there before" 12 "$(grep -c '^there before this run: stray: ' <<<"$OUT")"
+make_files "$NEAR"
+OUT=$(cd "$REPO" && "$RC" check "$S"); eq "names close to them do" 1 $?
+eq "and only those are in the way" "$(tr '|' '\n' <<<"$NEAR" | sed 's/^/stray: /' | LC_ALL=C sort)" \
+    "$(sed -n 's/^::koto-finding:://p' <<<"$OUT" | jq -r .message | LC_ALL=C sort)"
+# macOS's file system takes no name that isn't UTF-8.
+if (: >"$REPO/$(printf 'bad\377')") 2>/dev/null; then
+    OUT=$(cd "$REPO" && "$RC" check "$S")
+    has "a name that isn't UTF-8 is named" "stray: bad" "$OUT"
+    (cd "$REPO" && LC_ALL=C.UTF-8 "$RC" baseline "$S")
+    (cd "$REPO" && LC_ALL=C.UTF-8 "$RC" check "$S") >/dev/null; eq "a name that isn't UTF-8 is recorded too" 0 $?
+else
+    echo "skip a name that isn't UTF-8 (this file system takes none)"
+fi
+
+# shim <program> <body>: a stand-in that runs before the rest of PATH does, in
+# which $REAL is the program itself by its full path.
+shim() {
+    mkdir -p "$WORKDIR/shim"
+    printf '#!/bin/bash\nREAL=%q\n%s\n' "$(PATH="$PATH" command -v "$1")" "$2" >"$WORKDIR/shim/$1"
+    chmod +x "$WORKDIR/shim/$1"
+}
+# shellcheck disable=SC2016 # the stand-ins' own text
+shim koto 'if [ "$1 $2 $4" = "context get closing_baseline" ]; then "$REAL" "$@" | head -c 60; exit 1; fi; exec "$REAL" "$@"'
+OUT=$(cd "$REPO" && PATH="$WORKDIR/shim:$PATH" "$RC" check "$S" 2>&1); eq "a record that can't be read to its end can't tell" 2 $?
+has "saying so" "could not read closing_baseline" "$OUT"
+rm -r "$WORKDIR/shim"
+shim awk 'exit 1'
+OUT=$(cd "$REPO" && PATH="$WORKDIR/shim:$PATH" "$RC" check "$S" 2>&1); eq "neither can one that can't be compared" 2 $?
+has "saying that" "could not compare the worktree with closing_baseline" "$OUT"
+rm -r "$WORKDIR/shim"
+
+# starts <count>: sets STARTS to how many programs check starts to read and
+# compare the record of that many older files.
+starts() {
+    local i p
+    new_repo
+    open workon
+    for ((i = 0; i < $1; i++)); do : >"$REPO/old-$i"; done
+    (cd "$REPO" && "$RC" baseline "$S")
+    for p in koto grep awk sed; do shim "$p" "echo $p >>'$WORKDIR/starts'; exec \"\$REAL\" \"\$@\""; done
+    : >"$WORKDIR/starts"
+    (cd "$REPO" && PATH="$WORKDIR/shim:$PATH" "$RC" check "$S") >/dev/null
+    rm -r "$WORKDIR/shim"
+    STARTS=$(grep -c '' "$WORKDIR/starts")
+}
+starts 2
+FEW=$STARTS
+eq "the stand-ins count" yes "$(if [ "$FEW" -gt 2 ]; then echo yes; else echo no; fi)"
+starts 40
+eq "40 older files take no more programs to compare than 2" "$FEW" "$STARTS"
+
+# Names that end in half a UTF-8 character. The lists come from a stand-in
+# `git status`, since macOS's file system takes no such name.
+UTF8=""
+for l in C.UTF-8 en_US.UTF-8; do
+    # shellcheck disable=SC2016 # expanded by the bash it starts
+    [ -n "$UTF8" ] || [ "$(LC_ALL=$l bash -c 's=$(printf "\303\251"); echo "${#s}"' 2>/dev/null)" != 1 ] || UTF8=$l
+done
+if [ -z "$UTF8" ]; then
+    echo "skip names that end in half a UTF-8 character (no UTF-8 locale here)"
+else
+    new_repo
+    open workon
+    # shellcheck disable=SC2016 # the stand-in's own text
+    shim git 'LIST=${0%/*}/list
+case " $* " in
+    *" --untracked-files=all "*) exec /bin/cat "$LIST-all" ;;
+    *" --untracked-files=no "*) exec /bin/cat "$LIST-no" ;;
+esac
+exec "$REAL" "$@"'
+    # listed <untracked> <changed>: what the stand-in lists, as printf formats.
+    # shellcheck disable=SC2059
+    listed() { printf "$1" >"$WORKDIR/shim/list-all"; printf "$2" >"$WORKDIR/shim/list-no"; }
+    half() { OUT=$(cd "$REPO" && LC_ALL=$UTF8 PATH="$WORKDIR/shim:$PATH" "$RC" "$@" 2>&1); }
+    listed '?? old\351\0' ' M gone\351\0'
+    half baseline "$S"
+    half check "$S"; eq "a name ending in half a character is on the record" 0 $?
+    listed '?? old\351\0?? new.txt\0' ' M gone\351\0 M new.sh\0'
+    half check "$S"; eq "a file listed after one stops the run" 1 $?
+    has "the untracked one is named, not excused with it" '"message":"stray: new.txt"' "$OUT"
+    has "and the edited one" '"message":"uncommitted: new.sh"' "$OUT"
+    listed '?? old\351\0' ' M gone\351\0 M last\351\0'
+    half check "$S"; eq "so does such a name when it's the last" 1 $?
+    has "and it is named" '"message":"uncommitted: last' "$OUT"
+    listed '?? old\351\0' ' M gone\351\0'
+    half write "$S" "$WORKDIR/job/tmp/reasoning.md"; eq "a brief is written with them in it" 0 $?
+    B=$(LC_ALL=$UTF8 "$PLUGIN/scripts/handoff-brief.sh" read --session "$S" 2>&1)
+    has "read shows the last of them" "older: uncommitted: gone" "$B"
+    hasnt "and still finds the sections after it" "[flag]" "$B"
+    rm -r "$WORKDIR/shim"
+fi
 
 # --- no unreviewed commit -----------------------------------------------------------------
 
@@ -1295,6 +1494,5 @@ put closing_head "$H"
 (cd "$REPO" && "$RC" enter "$S")
 eq "enter keeps a head already recorded" "$H" "$(ctx closing_head)"
 
-echo
-echo "run-close_test.sh: $PASS_COUNT passed, $FAIL_COUNT failed"
-[ "$FAIL_COUNT" -eq 0 ]
+[ "$PART" = all ] || finish "$PART"
+finish

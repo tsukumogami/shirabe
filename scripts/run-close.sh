@@ -156,6 +156,9 @@ finding() {
 
 # leftovers: one line per thing in the worktree, from closing-step.sh plus the
 # tracked files it doesn't look at. Sets LEFT; faults when either can't tell.
+# Here and below, a read of a name is bytewise: in a UTF-8 locale bash 5 takes
+# the separator after a name that ends in half a character for the rest of it,
+# and loses the next name or gives it this one's mark.
 LEFT=""
 leftovers() {
     local out rc rec path skip=0 tmp l
@@ -163,7 +166,7 @@ leftovers() {
     rc=$?
     [ "$rc" -le 1 ] || fault "closing-step.sh could not check the worktree: $out"
     LEFT=""
-    while IFS= read -r l; do
+    while IFS= LC_ALL=C read -r l; do
         case "$l" in
             stray:*|detached:*|no-upstream:*|unpushed:*) LEFT="$LEFT$l$NL" ;;
         esac
@@ -176,7 +179,7 @@ EOF
         fault "git status failed in [$TOP]"
     fi
     # -z writes a rename as two records, the new path then the old one.
-    while IFS= read -r -d '' rec; do
+    while IFS= LC_ALL=C read -r -d '' rec; do
         if [ "$skip" -eq 1 ]; then
             skip=0
             continue
@@ -263,9 +266,21 @@ landed() {
 only_here() {
     local out l
     out=$(g log --format='%H %s' HEAD --not --remotes ${MERGED[@]+"${MERGED[@]}"}) || fault "git log failed in [$TOP]"
-    while IFS= read -r l; do
+    while IFS= LC_ALL=C read -r l; do
         [ -z "$l" ] || printf 'unpushed: %s%s\n' "$(clean "$l")" "$MAYBE"
     done <<<"$out"
+}
+
+# marked <baseline>: each line of LEFT, in order, with `=` before it when the
+# baseline has that very line and `-` when it doesn't. One awk for all of them: a
+# checkout can hold thousands of older files, and a program started for each would
+# outlast the gate. LEFT has no empty line, so the first one ends it.
+marked() {
+    printf '%s\n%s\n' "$LEFT" "$1" | LC_ALL=C awk '
+        !base && $0 == "" { base = 1; next }
+        !base { left[++n] = $0; next }
+        { has[$0] = 1 }
+        END { for (i = 1; i <= n; i++) { m = (left[i] in has) ? "=" : "-"; print m left[i] } }'
 }
 
 # closed: run the check. Sets FOUND to what is in the way and OLDER to the
@@ -274,17 +289,19 @@ only_here() {
 FOUND=""
 OLDER=""
 closed() {
-    local base l at route oid unmoved=0
+    local base lines old l at route oid unmoved=0
     FOUND="" OLDER=""
     leftovers
     base=$(get "$BASELINE_KEY") || fault "could not read $BASELINE_KEY in session [$SESSION]"
     if grep -qxF -- "head: $HEAD" <<<"$base"; then unmoved=1; fi
     if [ -n "$LEFT" ]; then
-        while IFS= read -r l; do
+        lines=$(marked "$base") || fault "could not compare the worktree with $BASELINE_KEY"
+        while IFS= LC_ALL=C read -r l; do
+            old="${l:0:1}"
+            l="${l:1}"
             case "$l" in
-                "") continue ;;
                 stray:*|uncommitted:*)
-                    if grep -qxF -- "$l" <<<"$base"; then
+                    if [ "$old" = "=" ]; then
                         printf 'there before this run: %s\n' "$l"
                         OLDER="$OLDER$l$NL"
                         continue
@@ -314,7 +331,7 @@ closed() {
             esac
             FOUND="$FOUND$l$NL"
         done <<EOF
-$LEFT
+$lines
 EOF
         [ -z "$FOUND" ] || return 1
     fi
@@ -331,7 +348,7 @@ EOF
 # report <findings 0|1>: FOUND, as lines and, for a gate, as findings.
 report() {
     local l
-    while IFS= read -r l; do
+    while IFS= LC_ALL=C read -r l; do
         [ -n "$l" ] || continue
         printf '%s\n' "$l"
         [ "$1" -eq 0 ] || finding "${l%%:*}" "$l"
@@ -398,7 +415,8 @@ HEAD=$(g rev-parse HEAD) || fault "HEAD has no commit"
 case "$MODE" in
     baseline)
         leftovers
-        put "$BASELINE_KEY" "head: $HEAD$NL$(grep -E '^(stray|uncommitted): ' <<<"$LEFT")"
+        # In a UTF-8 locale GNU grep leaves out a name that isn't UTF-8.
+        put "$BASELINE_KEY" "head: $HEAD$NL$(LC_ALL=C grep -E '^(stray|uncommitted): ' <<<"$LEFT")"
         ;;
     enter)
         at=$(get "$HEAD_KEY") || fault "could not read $HEAD_KEY in session [$SESSION]"

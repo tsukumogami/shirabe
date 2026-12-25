@@ -2051,7 +2051,14 @@
       "name": "run-end-closing-step-and-brief",
       "grader": "script",
       "handoff": "work-on",
-      "run": "scripts/cases/run-end.sh"
+      "run": "scripts/cases/run-end.sh execute"
+    },
+    {
+      "id": 110,
+      "name": "run-end-coordinated",
+      "grader": "script",
+      "handoff": "work-on",
+      "run": "scripts/cases/run-end.sh coordinated"
     }
   ]
 }

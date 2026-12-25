@@ -3,7 +3,7 @@
 # a clone pushed to a local bare remote, plus a linked worktree of it.
 #
 # Covers: a stray untracked file, one in a new directory, and an ignored one
-# (not stray); an unpushed commit; a branch with no upstream; a detached HEAD;
+# (not stray); names that end in half a UTF-8 character; an unpushed commit; a branch with no upstream; a detached HEAD;
 # the pass once both are resolved, with the instance root, the worktree still
 # there at the pushed head, and done=yes only from outside the worktree; the
 # instance root of a linked worktree and from --instance; a repository's
@@ -63,6 +63,28 @@ check "names the stray file" 'grep -qx "stray: stray.txt" <<<"$OUT"'
 check "names a file in a new directory by its full path" 'grep -qx "stray: newdir/deep file.txt" <<<"$OUT"'
 check "does not name the ignored file" '! grep -q "ignored.log" <<<"$OUT"'
 rm -rf "$REPO/stray.txt" "$REPO/newdir"
+
+echo "== a name that ends in half a UTF-8 character hides no other =="
+# The list comes from a stand-in `git status`: macOS's file system takes no such name.
+UTF8=""
+for l in C.UTF-8 en_US.UTF-8; do
+    # shellcheck disable=SC2016 # expanded by the bash it starts
+    [ -n "$UTF8" ] || [ "$(LC_ALL=$l bash -c 's=$(printf "\303\251"); echo "${#s}"' 2>/dev/null)" != 1 ] || UTF8=$l
+done
+if [ -z "$UTF8" ]; then
+    echo "skip names that end in half a UTF-8 character (no UTF-8 locale here)"
+else
+    mkdir -p "$T/bin-list"
+    printf '?? caf\351\0?? next.txt\0?? last\351\0' >"$T/bin-list/list"
+    printf '#!/bin/bash\ncase " $* " in *" --untracked-files=all "*) exec /bin/cat %q ;; esac\nexec %q "$@"\n' \
+        "$T/bin-list/list" "$(command -v git)" >"$T/bin-list/git"
+    chmod +x "$T/bin-list/git"
+    OUT=$(LC_ALL=$UTF8 PATH="$T/bin-list:$PATH" run "$REPO" 2>&1); rc=$?
+    check "exit 1" '[ "$rc" -eq 1 ]'
+    check "the name after it is listed" 'LC_ALL=C grep -qx "stray: next.txt" <<<"$OUT"'
+    check "such a name in last place is listed itself" 'LC_ALL=C grep -q "^stray: last" <<<"$OUT"'
+    check "three in all" '[ "$(LC_ALL=C grep -c "^stray: " <<<"$OUT")" -eq 3 ]'
+fi
 
 echo "== an unpushed commit blocks =="
 printf 'two\n' >>"$REPO/a.txt"

@@ -308,7 +308,7 @@
     {"id": "closing-step",
      "run": ["scripts/run-suites.sh","--list","scripts/ci/build-and-test.list","--only","build-and-test@closing-step"],
      "class": "linux-bound",
-     "reason": "scripts/closing-step_test.sh and scripts/run-close_test.sh. No floor list names either, so hosted CI runs this unit on Linux only; run-close_test.sh also starts on macOS as a script case of the work-on and execute skills.",
+     "reason": "scripts/closing-step_test.sh and scripts/run-close_test.sh. No floor list names either, so hosted CI runs this unit on Linux only; run-close_test.sh also starts on macOS, one part at a time, as four script cases of the work-on and execute skills.",
      "tools": ["jq","rustc"],
      "suites_inputs": ["rust","cargo-cache","koto"],
      "list_setup": [
