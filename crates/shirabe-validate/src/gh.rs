@@ -377,9 +377,9 @@ const GH_BIN: &str = "gh";
 const GH_BIN: &str = "/does/not/exist/gh";
 
 /// Production [`IssueStateClient`] backed by `gh api`. The first read in
-/// the process asks whether the account `gh` uses is signed in; when it isn't, it and
-/// every later `fetch_*` return `Err(ClientError::Auth)` without spawning
-/// `gh api`.
+/// the process asks whether the account `gh` uses is signed in; when it
+/// isn't, it and every later `fetch_*` return `Err(ClientError::Auth)`
+/// without spawning `gh api`.
 pub struct GhSubprocessClient {
     timeout: Duration,
     gh_bin: String,

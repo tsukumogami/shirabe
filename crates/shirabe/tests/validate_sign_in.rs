@@ -1,8 +1,11 @@
-//! How often `shirabe validate` asks `gh` whether anyone is signed in.
+//! How often `shirabe validate` asks `gh` whether it is signed in, and which
+//! account the answer is about.
 //!
 //! `gh auth status` calls GitHub, so each one spends the account's hourly
 //! quota. A run asks at most once however many documents it validates, and
-//! not at all when no document needs a GitHub read. These tests put a
+//! not at all when no document needs a GitHub read. The question is about the
+//! account `gh` uses, so a stale one beside it changes nothing; a `gh` too old
+//! to know `--active` is asked a second time, without it. These tests put a
 //! stand-in `gh` first on the PATH that logs the kind of each call.
 #![cfg(unix)]
 

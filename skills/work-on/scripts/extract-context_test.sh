@@ -351,7 +351,9 @@ stops_saying "a token kept in a file" "The stored token is invalid" "$CHECK_FIRS
 run_auth 1 '  - The token in keyring gho_MADEUPabc is invalid.' 1 ""
 stops_saying "a token where the source should be" "The stored token is invalid" "$CHECK_FIRST"
 run_auth 1 'made-up-user gho_MADEUPabc: words gh has never used' 1 ""
-stops_saying "words this script does not know" "gh gave no reason this script knows" "$CHECK_FIRST"
+stops_saying "words this script does not know" "gh gave no reason this script knows. Run gh auth status --active to read it" "$CHECK_FIRST"
+run_auth 1 "$UNKNOWN_FLAG" 1 'made-up-user gho_MADEUPabc: words gh has never used'
+stops_saying "an older gh, words this script does not know" "gh gave no reason this script knows. Run gh auth status to read it" "$CHECK_FIRST"
 run_auth 1 "" 1 ""
 stops_saying "no words at all" "gh gave no reason this script knows" "$CHECK_FIRST"
 

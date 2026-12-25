@@ -48,7 +48,9 @@
 #     "context_key": "context.md" (on success),
 #     "session": "<name>" (on success),
 #     "tier": "simple|testable|critical",
-#     "warnings": ["warning1", "warning2"]
+#     "warnings": ["warning1", "warning2"],
+#     "error": "<fixed text>" (on failed; a reason, when there is one, is in
+#                             warnings)
 #   }
 #
 # Functions:
@@ -148,16 +150,21 @@ json_failed() {
 # Whether the account gh uses is signed in. Plain `gh auth status` fails when
 # any stored account does, so one nobody uses would stop every run. gh has had
 # --active since 2.57.0; an older gh refuses the flag, and is asked about all
-# its accounts instead. Leaves gh's answer in AUTH_OUT.
+# its accounts instead. Leaves gh's answer in AUTH_OUT and the command that gave
+# it in AUTH_CMD.
 AUTH_OUT=""
+AUTH_CMD=""
 gh_signed_in() {
+  AUTH_CMD="gh auth status --active"
   if AUTH_OUT=$(gh auth status --active 2>&1); then
     return 0
   fi
   case "$AUTH_OUT" in
-    *"unknown flag: --active"*) AUTH_OUT=$(gh auth status 2>&1) ;;
+    *"unknown flag: --active"*) ;;
     *) return 1 ;;
   esac
+  AUTH_CMD="gh auth status"
+  AUTH_OUT=$(gh auth status 2>&1) || return 1
 }
 
 # gh's reason for a failed check, from AUTH_OUT, and what to check. gh's lines
@@ -167,11 +174,11 @@ gh_signed_in() {
 # invalid when it couldn't check it, too, so signing in again comes last there.
 auth_reason() {
   local line place
-  local first="check the network and that the system keyring is unlocked before replacing the token or signing in again."
+  local check_first="check the network and that the system keyring is unlocked before replacing the token or signing in again."
   while IFS= read -r line; do
     case "$line" in
       *"Timeout trying to log in to "*)
-        echo "Timeout trying to log in. Check the network, then run this again."
+        echo "Timeout trying to log in. Check the network."
         return 0
         ;;
       *"You are not logged into any "*)
@@ -187,12 +194,12 @@ auth_reason() {
             ;;
           *) place="The stored token" ;;
         esac
-        echo "$place is invalid, for one of the hosts gh knows. gh also says so when it can't reach GitHub or read the keyring: $first"
+        echo "$place is invalid, for one of the hosts gh knows. gh also says so when it can't reach GitHub or read the keyring: $check_first"
         return 0
         ;;
     esac
   done <<<"$AUTH_OUT"
-  echo "gh gave no reason this script knows. Run gh auth status --active to read it, and $first"
+  echo "gh gave no reason this script knows. Run $AUTH_CMD to read it, and $check_first"
 }
 
 # Check prerequisites
