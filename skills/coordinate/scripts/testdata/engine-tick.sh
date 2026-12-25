@@ -15,9 +15,15 @@
 #       made and what the pass named as left. Any other answer (`blocked:...`,
 #       a pass that failed) comes back at once.
 #
-# The answers of the ticks before the last are dropped. A suite that has to see
-# the pending answer calls `koto next` itself.
+# The answers of the ticks before the last are dropped, and the ticks it adds
+# always carry --no-cleanup. A suite that has to see the pending answer calls
+# `koto next` itself, and so does one that runs koto on a chosen stand-in host
+# (testdata/cloud-hosts.sh's host_on): env starts koto there, and this is a
+# shell function.
 
+# A pass on a slow host leaves a re-check or two, which the next one or two
+# read; five leaves room. A pass takes up to half a minute, so a run that never
+# gets through costs a suite about three minutes.
 PASS_RETICKS=5
 
 # pass_left <session>: whether the session's last reconcile pass answered

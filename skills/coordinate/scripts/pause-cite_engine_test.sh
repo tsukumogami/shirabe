@@ -35,7 +35,9 @@
 #  13. the run's own ticks (testdata/engine-tick.sh): a reconcile pass that
 #      answers pending because a re-check hung is ticked again, one that
 #      never finishes fails after a fixed number of ticks naming what was
-#      left, and one that fails isn't ticked again.
+#      left, and one that fails isn't ticked again; on a stand-in koto, the
+#      evidence goes with the first tick only, the last tick's exit status
+#      comes back, and a blocked pass or another state isn't ticked again.
 #
 # The dispatcher-said go-ahead needs koto's cross-session decision read: the
 # suite probes it with a show of the director's decision from outside it, and
@@ -570,7 +572,8 @@ crit "11. the read exits 2 for a file it can't read and for a condition read out
 
 # ---- 13, 3 and 2: the run ----------------------------------------------------
 S=
-# A date 25 seconds ahead: past the time reconcile-pass.sh gives its reads.
+# A date 25 seconds ahead: past the time reconcile-pass.sh gives its reads
+# (READS_END, 24) and past the end of the findings read, 20 seconds and 2 more.
 . "$HERE/testdata/date-stand-in.sh"
 set_clock 25
 mv "$T/bin/date" "$T/late-date"
@@ -596,7 +599,8 @@ EOF
     chmod +x "$T/fake/gh"
 }
 let_recheck() { rm -f "$T/fake/gh" "$T/fake/date" "$T/hold"; }
-# clock_as <shell line>: `date +%s` runs the line; every other date is real.
+# clock_as <shell line>: `date +%s` runs the line, which has to end in `exit`,
+# since the real date runs after it; every other date is real.
 clock_as() {
     printf '#!/usr/bin/env bash\n[ "$*" != +%%s ] || { %s; }\nexec "%s" "$@"\n' "$1" "$REAL_DATE" > "$T/fake/date"
     chmod +x "$T/fake/date"
@@ -638,6 +642,32 @@ RECORD=$(record_json roadmap pause | jq -c --argjson a "$LA" --argjson b "$LB" -
     | .work = [{item: "Feature 1", kind: "holding", who: "lane-a", next: "scoping, then its execution", updated: "2026-10-07T10:00Z"},
                {item: "Feature 2", kind: "holding", who: "lane-b", next: "scoping, then its execution", updated: "2026-10-07T10:00Z"}]')
 (cd "$WD" && session_seed "$S" "$RECORD" 2026-10-07T10:00:00Z) || stop "the record is seeded into the run" ""
+# told "<exit>/<state>/<the pass's line> ..." [args...]: pass_next on a stand-in
+# koto that gives these answers in turn, one a tick. Prints the state and exit
+# status that came back, then every call koto got.
+told() (
+    d="$T/told"
+    rm -rf "$T/told"
+    mkdir -p "$d"
+    printf '%s\n' "$1" | tr ' ' '\n' > "$d/answers"
+    shift
+    koto() {
+        local rc st line
+        [ "$1 $2" != "session dir" ] || { echo "$d"; return; }
+        echo "$*" >> "$d/calls"
+        IFS=/ read -r rc st line < <(sed -n "$(($(wc -l < "$d/calls")))p" "$d/answers")
+        jq -nc --arg l "$line" '{type: "default_action_executed", payload: {state: "reconcile_pass", stdout: $l, stderr: "left"}}' >> "$d/koto-s.state.jsonl"
+        jq -nc --arg s "$st" '{state: $s}'
+        return "$rc"
+    }
+    out=$(pass_next s "$@" --no-cleanup); rc=$?
+    echo "$(jq -r .state <<< "$out") $rc: $(tr '\n' ';' < "$d/calls")"
+)
+need "the evidence goes once, and the last tick's exit status comes back" \
+    'pick 3: next s --with-data {"a":"b"} --no-cleanup;next s --no-cleanup;' \
+    "$(told "0/reconcile_pass/pending:1:1:a 3/pick/-" --with-data '{"a":"b"}')"
+need "a blocked pass isn't ticked again" "reconcile_pass 0: next s --no-cleanup;" "$(told "0/reconcile_pass/blocked:x 0/pick/-")"
+need "another state isn't ticked again" "decide 0: next s --no-cleanup;" "$(told "0/decide/pending:1:1:a 0/pick/-")"
 # A pass that never finishes: once the visit has its work file, every look at
 # the clock is 30 seconds after the last, so no pass launches a re-check.
 echo 0 > "$T/ahead"

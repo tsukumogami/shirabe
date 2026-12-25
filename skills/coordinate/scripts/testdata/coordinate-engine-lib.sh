@@ -202,6 +202,7 @@ open_run() {
 # for 1,200 ticks at most, which is two minutes of pauses and the ticks' own
 # time on top; it stays in the subshell, since `command -v koto`
 # is read elsewhere (scripts/lib/koto-test-guard.sh, ktg_settle_background).
+# pass_next ticks on past a reconcile pass that ran out of time.
 tick() { # tick [koto next args...]: one advance of $S from $WD; stdout is koto's JSON
     (KTG_SETTLE_TRIES=1200; ktg_settle_background; cd "$WD" && pass_next "$S" "$@" --no-cleanup 2>"$T/tick.err")
 }
