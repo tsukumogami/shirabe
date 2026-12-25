@@ -27,15 +27,16 @@
 # opened since then refuses.
 #
 # Who may record. When exactly one live coordinator run holds the worker, that
-# is the run's driver (lib_driver_check, plus the cases that check lets pass:
-# no record, no caller id, and, with no driver stored, a caller with no
-# readable name or a run with no coordinator row). A run holds the worker when
-# a Holdings row keeps the session id, or the leg that row returns on does;
-# either is enough, and both have to agree when both are there. When no live
-# run holds it, only the worker's own dispatcher may record, and not while it
-# drives a live run (its row for the worker is missing or keeps no id) or was
-# the driver of a run that was taken over. A run that can't be read is a
-# warning on stderr when another run holds the worker, and a refusal otherwise.
+# is the run's driver (lib_driver_check, plus cases that check lets pass: no
+# record, an empty record or row file, no caller id, and, with no driver
+# stored, a caller with no readable name or a run with no coordinator row). A
+# run holds the worker when a Holdings row keeps the session id, or the leg
+# that row returns on does; either is enough, and both have to agree when both
+# are there. When no live run holds it, only the worker's own dispatcher may
+# record, and not while it drives a live run (its row for the worker is missing
+# or keeps no id) or was the driver of a run that was taken over. A run that
+# can't be read is a warning on stderr when another run holds the worker, and a
+# refusal otherwise.
 #
 # Limits. A question raised from a koto run opened with neither the worker's
 # anchor nor a session id in its environment can't be tied to the worker, so
@@ -123,10 +124,6 @@ lib_caller
 T=$(mktemp -d "${TMPDIR:-/tmp}/session-finished.XXXXXX") || unread tools "mktemp failed"
 trap 'rm -rf "${T:?}"' EXIT
 
-# jq prints nothing and exits 0 for an empty file, which would look like a
-# "no". So whatever koto or a file answers is read with -s and has to be exactly
-# one document, unless a helper already checked it with jq -e.
-#
 # A time as whole seconds. Anything else is an error, never a "no".
 JQ_TIME='def t: if type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z$")
     then sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601 else error("not a time") end;
@@ -165,10 +162,11 @@ run_state() {
 }
 # run_driven <run>: 0 when the caller drives it, by the driver its record
 # stores or, with none, by its coordinator row; 1 when not; 2 unreadable.
-# lib_driver_check exits instead of answering, so it can't be asked in passing.
-# This reads the driver and the row as it does, but is stricter with a caller
-# whose name can't be read: that check lets them pass, and here they may be the
-# one the row names, so it is unreadable.
+# lib_driver_check exits instead of answering, so it can't be asked in passing,
+# and it lets a caller pass when the run names nobody. Here the run has to name
+# the caller. A caller whose own name can't be read may be the one the row
+# names, so that is unreadable. So is an empty file: jq prints nothing for it
+# and exits 0, which would look like a run that names nobody.
 run_driven() {
     local drv row
     rs_key "$1" record/meta "$T/meta"
@@ -199,6 +197,7 @@ run_holds() {
     rs_key "$1" record/meta "$T/meta"
     case $? in
         0)
+            # lib_driver_check would take an empty record for one with no driver.
             jq -es 'length == 1 and (.[0] | type) == "object"' "$T/meta" >/dev/null 2>&1 || return 2
             rows=$(dc_record_list "$1") || return 2
             ;;
@@ -273,6 +272,7 @@ elif [ ${#HOLDS[@]} -eq 1 ]; then
     lib_driver_check
     if ! jq -e 'has("driver")' "$T/held" >/dev/null; then
         [ -n "$LIB_CALLER_NAME" ] || refuse caller-name "$SESSION stores no driver, and this session's name can't be read"
+        # Read again, since lib_driver_check takes an empty row file for no row.
         ROW=$(coordinator_row "$SESSION") || unread run-unreadable "the coordinator row of $SESSION can't be read"
         [ -n "$ROW" ] || refuse coordinator-row "$SESSION stores no driver and has no coordinator row, so nothing says who drives it"
     fi
@@ -406,8 +406,8 @@ open_at "$ANCHOR" || unread question-list "koto's list of the open questions of 
 # without it. That question's own record still names the worker, so the store's
 # records are searched for the id, in linked folders too. grep and find name on
 # stderr what they couldn't read, and anything named there fails the search.
-# The walk goes down only <session>/ctx/koto/decisions/<number> and prunes the
-# rest, so an unreadable folder that holds no records can't fail it.
+# In a session's folder the walk enters only ctx/koto/decisions and the records
+# there, so a folder beside that path that can't be read doesn't fail it.
 search() {
     find -L "$STORE" -mindepth 2 -maxdepth 5 \( -path "$STORE/*/ctx" -o -path "$STORE/*/ctx/koto" -o -path "$STORE/*/ctx/koto/decisions" \
         -o -path "$STORE/*/ctx/koto/decisions/[0-9]*" -o -prune \) -path "$STORE/*/ctx/koto/decisions/[0-9]*" -print0 >"$T/files" 2>"$T/search.err"

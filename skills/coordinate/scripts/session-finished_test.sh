@@ -249,11 +249,11 @@ fresh; for r in $RUN $RUN2; do run_of $r "$OTHER"; rm "$F/store/$r/status"; done
 eq "and the line has no empty part" 0 "$(printf '%s\n' "$ERR" | grep -c '; ;')"
 fresh; run_of $RUN ""; coordinator $RUN someone; refused "who drives a run can't be read" 2 run-unreadable "who drives"
 for m in '{"driver":""}' '{"driver":null}' '[]' '{} {}' ''; do
-    fresh; run_of $RUN "$OTHER"; printf '%s' "$m" >"$F/store/$RUN/keys/record/meta"; refused "a run whose record is [$m]" 2 run-unreadable
+    fresh; run_of $RUN "$OTHER"; printf '%s' "$m" >"$F/store/$RUN/keys/record/meta"; refused "a run whose record is ${m:-an empty file}" 2 run-unreadable
 done
-fresh; run_of $RUN "$ME" "$(row "$W")"; : >"$F/store/$RUN/keys/record/meta"; refused "an empty record of the run that would hold it" 2 run-unreadable "$RUN"
-fresh; run_of $RUN "$OTHER"; ends $RUN session_superseded; : >"$F/store/$RUN/keys/record/meta"; refused "an empty record of a run that was taken over" 2 run-unreadable "who drives"
-fresh; run_of $RUN ""; name_me me; : >"$F/store/$RUN/keys/record/run"; refused "a run whose coordinator row is empty" 2 run-unreadable "who drives"
+fresh; run_of $RUN "$ME" "$(row "$W")"; : >"$F/store/$RUN/keys/record/meta"; refused "the record of the run that would hold it is an empty file" 2 run-unreadable "$RUN"
+fresh; run_of $RUN "$OTHER"; ends $RUN session_superseded; : >"$F/store/$RUN/keys/record/meta"; refused "the record of a run that was taken over is an empty file" 2 run-unreadable "who drives"
+fresh; run_of $RUN ""; name_me me; : >"$F/store/$RUN/keys/record/run"; refused "a run whose row file is an empty file" 2 run-unreadable "who drives"
 fresh; run_of $RUN "" "$(row "$W")"; name_me me; : >"$F/store/$RUN/keys/record/run"; refused "the same in the run that holds it" 2 run-unreadable "the coordinator row of $RUN"
 fresh; : >"$F/list"; refused "koto's list of sessions is empty text" 2 runs "isn't one"
 fresh; run_of $RUN ""; name_me me; echo '{}' >"$F/store/$RUN/keys/record/run"; refused "a run whose coordinator row can't be read" 2 run-unreadable "who drives"
