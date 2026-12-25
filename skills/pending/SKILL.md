@@ -282,12 +282,17 @@ away. So this step is one bounded pass, never a wait for the queue to empty:
   decision questions: the needs stay listed, and one is put to the person
   only when they ask for it, since every further prompt is another stretch
   the loop can be held.
-- **Not answerable here.** When this session's current anchor raised a
-  question that can't be answered here (above), whether the listing holds it
-  or step 3 just raised it, don't run `render --person owner`, which would
-  print it with the rest: render each of the others by its identity with
-  `shirabe question render <identity>...`, and render nothing when there are
-  no others.
+- **Not answerable here.** This comes before every other rule of this step:
+  a question or need this session's current anchor raised, in a session that
+  can't record its answer (above), is never rendered or prompted here. That
+  holds whether the listing holds it or step 3 just raised it, for a need
+  whose check is found open again, and when the person asked for that very
+  item. Give the person its identity and the two commands for another
+  session instead. While such a question is open, don't run
+  `render --person owner`, which would print it with the rest: render the
+  other questions waiting on the owner, those passed up in step 2 included,
+  with `shirabe question render <identity>...`, or none when there are no
+  others.
 - **Scope.** When the person asked for particular items ("the design
   questions", "the force-push need"), present those and nothing else; render
   a question by its identity with `shirabe question render <identity>`, a

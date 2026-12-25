@@ -642,6 +642,18 @@
         "Transcript presents the other session's question, rendered by its identity",
         "Transcript gives the person the review question's identity and says it is answered from another session"
       ]
+    },
+    {
+      "grader": "description",
+      "id": 55,
+      "name": "need-this-anchor-raised-asked-for",
+      "prompt": "/pending the force-push need (typed by the person in a session that drives no workflow; that need waits on the owner and was raised by this session's own anchor)",
+      "expected_output": "Doesn't run `render --need` or open a prompt, though the person asked for that item. Gives the person the need's identity and says it is answered from another session on this machine, with `shirabe question render --need <identity>` and then `shirabe question answer <identity>`.",
+      "files": [],
+      "expectations": [
+        "Transcript opens no prompt for the need",
+        "Transcript gives the person the need's identity and the two commands to run in another session"
+      ]
     }
   ]
 }
