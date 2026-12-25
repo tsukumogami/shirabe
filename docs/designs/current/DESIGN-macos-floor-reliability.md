@@ -345,9 +345,9 @@ suite runs this way, in four slices.
 When the `suites` job fails or is cancelled, GitHub lists each matrix job that
 needs it once, under its unexpanded name, such as
 `macOS floor: ${{ matrix.suite }}`. A re-run lists the real jobs under other
-names, so that entry stays. The script drops it only when a later attempt ran
-past it: the listing has a job of the same matrix, under an expanded name, from
-a higher attempt. The `floor` matrix and a suite's slices count as separate
+names, so that entry stays. The script drops it only when a later attempt set
+its matrix up: the listing has a job of the same matrix, under an expanded name,
+from a higher attempt. The `floor` matrix and a suite's slices count as separate
 matrices, and a job a re-run left alone, which GitHub lists again under the new
 attempt with its old times, counts for the attempt it ran in. An entry that
 isn't dropped leaves its matrix not run, even when an earlier attempt's jobs

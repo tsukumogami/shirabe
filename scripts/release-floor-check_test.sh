@@ -519,7 +519,8 @@ for left in floor slices both; do
     job 7 1 failure suites
     [ "$left" = slices ] || job 7 1 skipped "$RAW_FLOOR"
     [ "$left" = floor ] || job 7 1 skipped "$RAW_SLICES"
-    job 7 2 success suites "macOS floor: plan" "$S1" "$S2" "$S3" "$S4"
+    job 7 1 skipped "macOS floor (folded)"
+    job 7 2 success suites "macOS floor: plan" "$S1" "$S2" "$S3" "$S4" "macOS floor (folded)"
     run
     if [ "$RC" -eq 0 ] && none dispatched reran && has "verdict green, attempt 2" \
         && has "The macOS floor is green on $SHA"; then
@@ -594,13 +595,15 @@ for left in floor slices; do
 done
 
 # A newer run on the commit that this check never reads: a suite that failed
-# there stops the release, whether or not that run also left an unexpanded name;
-# a run that never set up its jobs tested nothing, so it replaces no result.
-for newer in failure skipped; do
+# there stops the release, whether or not that run also left an unexpanded name.
+# A run whose suites job failed set up nothing, and its folded job, skipped
+# under its own name, stops the release too. An unexpanded name by itself tested
+# nothing, so it replaces no result.
+for newer in failure unset folded; do
     fresh; bare 7 3 2
     job 7 1 failure suites
-    job 7 1 skipped "$RAW_FLOOR" "$RAW_SLICES"
-    job 7 2 success suites "macOS floor: plan" "$S1" "$S2" "$S3" "$S4"
+    job 7 1 skipped "$RAW_FLOOR" "$RAW_SLICES" "macOS floor (folded)"
+    job 7 2 success suites "macOS floor: plan" "$S1" "$S2" "$S3" "$S4" "macOS floor (folded)"
     bare 8 1 1 title="macOS floor on main"
     if [ "$newer" = failure ]; then
         job 8 1 success suites; job 8 1 failure "macOS floor: plan"; job 8 1 cancelled "$RAW_SLICES"
@@ -610,13 +613,21 @@ for newer in failure skipped; do
         else
             fail "newer failure beside a leftover (rc=$RC): $OUT"
         fi
+    elif [ "$newer" = unset ]; then
+        job 8 1 failure suites; job 8 1 skipped "$RAW_FLOOR" "$RAW_SLICES" "macOS floor (folded)"
+        run
+        if [ "$RC" -eq 1 ] && has "failed: macOS floor (folded) (skipped)" && ! has "The macOS floor is green"; then
+            pass "a newer run that set up none of its jobs still stops the release, by its skipped folded job"
+        else
+            fail "newer run that set up nothing (rc=$RC): $OUT"
+        fi
     else
-        job 8 1 failure suites; job 8 1 skipped "$RAW_FLOOR" "$RAW_SLICES"
+        job 8 1 success suites "macOS floor (folded)"; job 8 1 cancelled "$RAW_FLOOR" "$RAW_SLICES"
         run
         if [ "$RC" -eq 0 ] && has "The macOS floor is green on $SHA"; then
-            pass "a newer run that never set up its jobs tested nothing and replaces no result"
+            pass "a newer run's unexpanded names tested nothing and replace no result"
         else
-            fail "newer run that expanded nothing (rc=$RC): $OUT"
+            fail "newer run whose matrices were never expanded (rc=$RC): $OUT"
         fi
     fi
 done

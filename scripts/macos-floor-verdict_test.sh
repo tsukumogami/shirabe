@@ -691,7 +691,8 @@ done
 # When the suites job fails or is cancelled, GitHub lists each matrix job once,
 # under its unexpanded name. A re-run lists the real jobs under other names, so
 # the entry stays in the filter=all listing. It counts for nothing only once a
-# later attempt really ran a job of the same matrix.
+# later attempt set the same matrix up, so that its jobs are listed by name. A
+# job set up there and then skipped still counts, as not run under its own name.
 
 RAW_FLOOR='macOS floor: ${{ matrix.suite }}'
 RAW_SLICES='macOS floor: coordinate (${{ matrix.slice }}/4)'

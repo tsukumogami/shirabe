@@ -98,8 +98,8 @@ the run's `macOS floor*` job names go through
 `skills/release/scripts/required-checks.sh` on the commit, which reads each
 one's newest result through `scripts/signoff-read.sh`. The names come from
 `scripts/macos-floor-verdict.sh --jobs`, which leaves out the unexpanded matrix
-name an attempt that ended early left behind, once a later attempt ran that
-matrix's jobs. A newer result on the
+name an attempt that ended early left behind, once a later attempt set
+that matrix up. A newer result on the
 commit that isn't green, such as a later run that failed, replaces the run's
 own, and the check exits 1 naming the job.
 
