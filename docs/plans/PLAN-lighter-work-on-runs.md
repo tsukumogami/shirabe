@@ -217,8 +217,9 @@ since been removed, and the agent answers whatever `code_route` doesn't.
       --exit`) and leaves in the tick that entered it, to `reproduce` for a
       fix and `implementation` for a change; the "declare a fix" directive
       moves to `analysis`.
-- [x] The gate's own suite, `issue-type-route_test.sh`, sends a code run
-      through with no question, and a compiled template has no
+- [x] A code run passes `issue_type_routing` with no question
+      (`review-level-routes_test.sh`, through the engine; the gate's own suite
+      is `issue-type-route_test.sh`), and a compiled template has no
       `review_level_choice` or `pre_pr_evidence` state.
 - [x] `skills/work-on/SKILL.md` no longer tells the agent to choose a level
       up front or to answer at `pre_pr_evidence`, and says where to declare

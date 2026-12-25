@@ -81,7 +81,8 @@ The machinery in question, as it stands on main:
 - `skills/work-on/references/review-level-rules.tsv` raises the floor on any
   matching rule and never lowers it. `class:test` floors at `standard` and
   `tests_edited` at `full`; `light` is reachable only for documentation.
-- `issue_type_routing` declares a decider whose `code` answer is in shadow.
+- `issue_type_routing` declares a decider whose `code` answer is in shadow
+  (since removed, see Q12).
   `pre_pr_evidence` repeats `finalization`'s four gates. `fix_determination`
   routes on `vars.UNIT_KIND`, which its own default action rebinds, and koto
   resolves a tick's routes with the values the tick started with, so a fresh
@@ -283,8 +284,9 @@ branch's, so a branch can't loosen the rules it is judged by;
 file is already listed in the security class, so a change to the cap itself
 floors at `full`.
 
-The rules file stays the one source the decider prompt is built from, so the
-decider fixtures are regenerated in the same change.
+The rules file was also the source of the level check's decider prompt, whose
+fixtures were regenerated with it. That check has since been removed; the
+`level_floor` gate alone holds the level.
 
 Alternative: move test, executable and instruction paths out of their
 classes. Rejected: it would also change the middle band, and the classes
@@ -368,8 +370,8 @@ the full panel would catch.
 
 Resolved inline. **Chosen: remove the state.** Its default action
 (`review-level.sh init`, which records the bound and the merge-base rules
-copy) moves to `analysis`'s exit, and `review_level_check` sets `REVIEW_LEVEL` from the
-facts floor through `review-level.sh set-from-facts`, which still honours a
+copy) moves to `analysis`, where #2095 runs it in the entry action, and
+`review_level_check` sets `REVIEW_LEVEL` from the facts floor through `review-level.sh set-from-facts`, which still honours a
 coordinator's bound and logs a breach when the floor exceeds the ceiling.
 The agent keeps `review-level.sh raise` from `analysis` on, so a change whose
 risk the paths don't show can still be lifted above its floor.

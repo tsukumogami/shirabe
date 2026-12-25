@@ -3374,7 +3374,7 @@
       "withhold": "never",
       "baseline_keys": [],
       "aliases": [],
-      "notes": "Retired: the decider check that asked this is gone. review_level_check's level_floor gate (review-level.sh check) holds a level lighter than the facts for every run. Registered after the baseline pin, so it has no baseline key.",
+      "notes": "Retired: the decider check that asked this is gone. review_level_check's level_floor gate (review-level.sh check) holds a level lighter than the facts for every run. The fixture file and the measuring command below are kept as recorded; both are gone. Registered after the baseline pin, so it has no baseline key.",
       "jev": {
         "state": "untrusted",
         "sources": [

@@ -145,8 +145,11 @@ Retired. `/work-on`'s `review_level_check` asked Jev whether the chosen review
 level was too light for the facts of the change. The check is gone, with its
 fixture file: every answer that would have held a level below the facts floor
 was one the `level_floor` gate (`review-level.sh check`) already gives, for
-every run and with the rule and the level it requires. The registry keeps the
-entry, since entries are never deleted.
+every run and with the rule and the level it requires. At or above the floor,
+where its answer could have added something, 92 recorded consultations gave 76
+passes, 16 escapes and no fail. The registry keeps the entry as it was
+measured, since entries are never deleted; the fixture file, slice and command
+it names are gone from the runner.
 
 ## work-on/scrutiny-decision-reasons
 

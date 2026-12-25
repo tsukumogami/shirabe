@@ -1849,8 +1849,8 @@ states:
     # this state takes. It can hold the state, though: a criterion the
     # decider can't answer is pending until the agent answers it with
     # `koto decider answer` (koto 0.20.0), in shadow as in veto and on a
-    # carried round as on a full one, so the directive gives that command, as
-    # review_level_check's does. Any answer then lets the check through: a
+    # carried round as on a full one, so the directive gives that command.
+    # Any answer then lets the check through: a
     # shadow fail, the agent's or the decider's, is only recorded. A run with
     # no recorded decision has an empty slice, which koto records as
     # not_graded without asking. Fixtures:

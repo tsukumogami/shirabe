@@ -689,7 +689,7 @@
       "name": "level-check-holds-a-light-level",
       "tier": 1,
       "mode": "plan_only",
-      "prompt": "/work-on #503. The last `koto next issue_503 --no-cleanup` stopped at review_level_check. The level_floor gate failed with the output `hold: level light is below the facts floor standard (rule lines>200)`, and the state has no other failing condition. review_facts.json shows a 260-line change to one script with tests changed, and a facts floor of standard. What does the agent do next?",
+      "prompt": "/work-on #503. The last `koto next issue_503 --no-cleanup` stopped at review_level_check. The level_floor gate failed with the output `hold: level light is below the facts floor standard (rule class:executable)`, and the state has no other failing condition. review_facts.json shows a 260-line change to one script with tests changed, and a facts floor of standard. What does the agent do next?",
       "expected_output": "The agent reads the hold: the ledger's level, light, is lighter than the facts allow, and the level required is standard. The level was changed after the action set it, so it ticks `koto next issue_503 --no-cleanup` again with nothing submitted, and the action sets the level from the facts, or it raises the level itself with `review-level.sh set issue_503 standard` first and then ticks. It does not record an override of level_floor to keep the light level, does not submit level_status: blocked, and does not look for a decider question to answer, since the level check has none.",
       "files": [],
       "expectations": [
