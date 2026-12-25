@@ -254,11 +254,13 @@ fn answer_help_holds_no_option_for_text() {
             "--in",
             "--call",
             "--position",
+            "--unrelated-through",
             "--relayed",
             "--typed",
             "--option",
             "--words",
             "--read-timeout",
+            "--call-timeout",
             "-h"
         ],
         "{help}"
@@ -320,6 +322,44 @@ fn answer_with_a_non_default_config_dir_says_the_answer_cannot_be_verified() {
     assert!(s.writes().is_empty());
 }
 
+/// tsukumogami/shirabe#2601: naming the call used to skip these checks, and
+/// the pick was stored with nothing to say when it was made or what the owner
+/// typed since.
+#[test]
+fn a_named_call_with_no_record_to_place_it_is_refused() {
+    let refused = |s: &Standin, sid: &str, config: Option<&str>, check: &str, why: &str| {
+        let mut c = answer_cmd(s);
+        c.env("CLAUDE_CODE_SESSION_ID", sid);
+        if let Some(dir) = config {
+            c.env("CLAUDE_CONFIG_DIR", dir);
+        }
+        let out = c.assert().code(4).get_output().clone();
+        let j = json(&out.stdout);
+        assert_eq!(j["error"]["code"], json!("prompt_unverified"), "{j}");
+        assert_eq!(j["error"]["check"], json!(check), "{j}");
+        let msg = j["error"]["message"].as_str().unwrap();
+        assert!(msg.contains("still open") && msg.contains(why), "{msg}");
+        assert!(s.writes().is_empty(), "{:?}", s.writes());
+    };
+    let s = Standin::new();
+    s.serve("solo", "000000000001", &stored_of(&good()), "");
+    refused(
+        &s,
+        "harness-1",
+        Some("/nonexistent"),
+        "record",
+        "CLAUDE_CONFIG_DIR is set",
+    );
+    refused(&s, "", None, "call", "No harness session id");
+    refused(
+        &s,
+        "no-such-harness-session-for-test",
+        None,
+        "record",
+        "No record of this harness session",
+    );
+}
+
 #[test]
 fn answer_with_no_matching_call_exits_4_check_call_with_the_relayed_claim_message() {
     let s = Standin::new();
@@ -345,6 +385,7 @@ fn answer_with_no_matching_call_exits_4_check_call_with_the_relayed_claim_messag
 #[test]
 fn answer_passes_kotos_refusal_through_with_its_check() {
     let s = Standin::new();
+    s.picked_in("harness-1");
     s.serve("solo", "000000000001", &stored_of(&good()), "");
     s.write(
         "fail",
@@ -380,6 +421,7 @@ fn answer_passes_kotos_refusal_through_with_its_check() {
 #[test]
 fn answer_that_does_not_read_verified_exits_5_with_kotos_reading() {
     let s = Standin::new();
+    s.picked_in("harness-1");
     s.serve("solo", "000000000001", &stored_of(&good()), "");
     s.write("show-answer.json", r#"{"v":1,"id":"000000000009","session":"manager","reading":"a remote session's answer","decision":{"text":"Postgres"}}"#);
     let out = s
@@ -408,6 +450,7 @@ fn answer_that_does_not_read_verified_exits_5_with_kotos_reading() {
 #[test]
 fn a_verified_answer_prints_kotos_reading() {
     let s = Standin::new();
+    s.picked_in("harness-1");
     s.serve("solo", "000000000001", &stored_of(&good()), "");
     s.write("show-answer.json", r#"{"v":1,"id":"000000000009","session":"manager","reading":"verified","decision":{"text":"Postgres"}}"#);
     let out = s
@@ -481,6 +524,7 @@ fn a_reply_koto_refuses_leaves_the_question_open_and_names_kotos_code() {
 }
 
 fn answer_cmd(s: &Standin) -> assert_cmd::Command {
+    s.picked_in("harness-1");
     let mut c = s.cmd(&[
         "answer",
         "sid-solo/000000000001",

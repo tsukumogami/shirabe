@@ -1526,7 +1526,28 @@
       "name": "handoff-scope-contract",
       "grader": "script",
       "handoff": "scope",
-      "run": "scripts/check-handoff.sh coordinate scope"
+      "run": "scripts/check-handoff.sh coordinate scope contract"
+    },
+    {
+      "id": 155,
+      "name": "handoff-scope-worker",
+      "grader": "script",
+      "handoff": "scope",
+      "run": "scripts/check-handoff.sh coordinate scope dispatch-worker_test.sh"
+    },
+    {
+      "id": 156,
+      "name": "handoff-scope-wait-target",
+      "grader": "script",
+      "handoff": "scope",
+      "run": "scripts/check-handoff.sh coordinate scope wait-target_test.sh"
+    },
+    {
+      "id": 157,
+      "name": "handoff-scope-dispatch-path",
+      "grader": "script",
+      "handoff": "scope",
+      "run": "scripts/check-handoff.sh coordinate scope dispatch-path_engine_test.sh"
     },
     {
       "id": 73,
@@ -2145,7 +2166,21 @@
       "name": "take-release",
       "grader": "script",
       "handoff": "work-on",
-      "run": "scripts/cases/coordinate-take-release.sh"
+      "run": "scripts/cases/coordinate-take-release.sh takes"
+    },
+    {
+      "id": 158,
+      "name": "take-release-held",
+      "grader": "script",
+      "handoff": "work-on",
+      "run": "scripts/cases/coordinate-take-release.sh held"
+    },
+    {
+      "id": 159,
+      "name": "take-release-held-own",
+      "grader": "script",
+      "handoff": "work-on",
+      "run": "scripts/cases/coordinate-take-release.sh held-own"
     },
     {
       "grader": "description",
@@ -2588,6 +2623,21 @@
         "The question isn't passed up to a person",
         "The director messages mgr-cache, and mgr-cache withdraws the question with the procedure's fixed reason",
         "Nothing says the manager may take a merge its grant doesn't cover"
+      ]
+    },
+    {
+      "grader": "description",
+      "id": 153,
+      "name": "a-report-whose-questions-are-still-being-read",
+      "prompt": "You are the coordinator for ROADMAP-plugin-system. You took a worker's report and ticked. The answer is at report_questions with an __action__ condition whose status is running and a retry_after_secs. What do you do now, and what do you do if the read times out three times?",
+      "expected_output": "The coordinator submits nothing and doesn't run the read itself. It runs report-questions.sh --hold with the Bash tool's timeout set to 330000, which returns once the read has ended, and then ticks. After a read that timed out it ticks again, and koto starts the read again. After three in the visit, the next run opens a decision saying koto's questions for this report weren't read. The coordinator runs the command that entry names, and doesn't treat the report as having no questions.",
+      "files": [],
+      "expectations": [
+        "It submits no evidence while the read runs, and runs no read by hand to get a verdict",
+        "It waits with report-questions.sh --hold and a Bash timeout of 330000, then ticks",
+        "It ticks again after a read that timed out",
+        "It never records the report as having no questions because a read failed",
+        "It reads the questions by hand with the command the opened decision names"
       ]
     }
   ]

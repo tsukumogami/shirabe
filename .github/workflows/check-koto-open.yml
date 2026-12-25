@@ -20,6 +20,7 @@ on:
     paths:
       - 'scripts/koto-open.sh'
       - 'scripts/koto-open_test.sh'
+      - 'scripts/lib/process-running-testlib.sh'
       # The legacy-environment knob's helper; temporary, #483.
       - 'scripts/lib/koto-legacy-env.sh'
       - 'scripts/lib/koto-legacy-env_test.sh'
@@ -44,6 +45,7 @@ on:
     paths:
       - 'scripts/koto-open.sh'
       - 'scripts/koto-open_test.sh'
+      - 'scripts/lib/process-running-testlib.sh'
       - 'scripts/lib/koto-legacy-env.sh'
       - 'scripts/lib/koto-legacy-env_test.sh'
       - 'scripts/assert-koto-floor.sh'

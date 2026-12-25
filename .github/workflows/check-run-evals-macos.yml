@@ -20,6 +20,7 @@ on:
       - 'scripts/lib/check-evals-shape.py'
       - 'scripts/lib/check-handoff.py'
       - 'scripts/lib/koto-test-guard.sh'
+      - 'scripts/lib/process-running-testlib.sh'
       - 'scripts/lib/script-cases.py'
       - 'scripts/lib/suite-skip.sh'
       - 'scripts/run-evals.sh'

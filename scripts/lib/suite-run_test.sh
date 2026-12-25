@@ -629,6 +629,7 @@ H=0123456789abcdef
 prog() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$T/progs/$1"; chmod +x "$T/progs/$1"; }
 prog "clean-$H" 'echo "args=$*"; exit 0'
 prog "calls-$H" 'gh auth status 2>/dev/null; exit 0'
+prog "stands-$H" "PATH=\"$HERE/stand-in-gh:\$PATH\"; gh auth status 2>/dev/null; echo went on; exit 0"
 prog "fails-$H" 'exit 101'
 prog "dies-$H" 'kill -TERM $$; sleep 5'
 prog shirabe 'gh auth status; echo "token=$GH_TOKEN"; exit 7'
@@ -647,6 +648,7 @@ runner_case() {
 }
 runner_case "cargo's runner: a test program that makes no call keeps its arguments and passes" 0 "args=a b" "clean-$H" a b
 runner_case "cargo's runner: one that calls gh and exits 0 fails, naming the call" 1 "gh auth status" "calls-$H"
+runner_case "cargo's runner: one that calls a stand-in passes" 0 "went on" "stands-$H"
 runner_case "cargo's runner: a failing test program keeps its exit status" 101 "" "fails-$H"
 runner_case "cargo's runner: one a signal ended ends the runner by that signal" 143 "" "dies-$H"
 if [ ! -s "$T/realgh/calls" ] && ! ls -d "$T"/cargo-test-gh.* >/dev/null 2>&1; then
@@ -659,6 +661,25 @@ if [ "$(cat "$T/realgh/calls")" = "auth status" ]; then
     ok "cargo's runner: and reaches the real gh"
 else
     bad "cargo's runner: and reaches the real gh" "$(cat "$T/realgh/calls")"
+fi
+
+# coordinate's runner gives its suites a PATH of its own, and keeps the
+# recorder first on it. The fixture is the runner, its library and two suites.
+CO="$T/coord/skills/coordinate/scripts"
+mkdir -p "$CO" "$T/coord/scripts/lib"
+cp "$REPO/skills/coordinate/scripts/run-tests.sh" "$CO/"
+cp "$HERE/suite-run.sh" "$HERE/suite-slice.sh" "$HERE/suite-skip.sh" "$T/coord/scripts/lib/"
+printf 'gh\t2.0\tpretend\n' > "$T/coord/skills/coordinate/requires.tsv"
+echo 'gh auth status >/dev/null 2>&1; echo "quiet went on"' > "$CO/quiet_test.sh"
+printf 'PATH="%s/stand-in-gh:$PATH"\nif gh auth status 2>/dev/null; then exit 1; fi\necho "token=${GH_TOKEN-}"\n' "$HERE" > "$CO/stands_test.sh"
+: > "$T/realgh/calls"
+PATH="$T/realgh:$PATH" GH_TOKEN=t-one bash "$CO/run-tests.sh" >"$T/out" 2>&1
+RC=$?
+if [ $RC -eq 1 ] && grep -q 'quiet_test.sh reached the real gh' "$T/out" && grep -q '^    gh auth status$' "$T/out" \
+    && grep -qx 'run-tests: failed: *quiet_test.sh' "$T/out" && grep -qx 'token=' "$T/out" && [ ! -s "$T/realgh/calls" ]; then
+    ok "coordinate's runner: a suite that calls gh and exits 0 fails, naming the call; one with a stand-in passes"
+else
+    bad "coordinate's runner: a suite that calls gh and exits 0 fails, naming the call; one with a stand-in passes" "exit $RC; $(cat "$T/out"); got past: $(cat "$T/realgh/calls")"
 fi
 
 echo "== alone =="

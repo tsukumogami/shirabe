@@ -8,12 +8,14 @@ name: macOS floor watchdog
 # hours after their cron (shirabe#993). This notices a day with no completed
 # floor run on main, files or comments on "CI: the macOS floor run is
 # missing", and dispatches one floor run to replace the missing one. A run
-# that ended failure counts as completed only when every suite in it ran,
+# that ended failure, or cancelled as GitHub ends a run with a job at its time
+# limit, counts as completed only when every suite in it ran and one failed,
 # which scripts/macos-floor-verdict.sh decides; when the newest completed run
-# only lost jobs to runners that never came, on its first attempt, this asks
-# once for a re-run of its failed jobs. The rules (36 hours, at most one
-# dispatch a day, never while a floor run is queued or running, the one
-# re-run, one open issue closed by the next completed run) are in
+# ended failure and only lost jobs to runners that never came, on its first
+# attempt, this asks once for a re-run of its failed jobs. When a recent run
+# can't be read, the step fails and nothing is written. The rules (36 hours,
+# at most one dispatch a day, never while a floor run is queued or running,
+# the one re-run, one open issue closed by the next completed run) are in
 # scripts/macos-floor-watchdog.sh, and its harness pins each one.
 #
 # A second step reports the macOS jobs that fail in a push run on main.

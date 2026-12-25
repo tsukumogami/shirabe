@@ -352,8 +352,10 @@ workflow that has no run at the head ten minutes after the head's newest run
 A failing check outside that set doesn't hold the green edge. The gate posts one pull
 request comment carrying only the check's name and link, mentions and markup
 neutralised, once per check per head, and lists it in `ci_outside_failures.txt`:
-name every check there in the final report. Merging is unchanged: `/execute`'s merge
-readiness still needs every check green.
+name every check there in the final report. A job stopped at its time limit is a
+failing one, and a line ending in `reason-unknown` is a cancelled check that may
+have been (`scripts/cancel-reason.sh`, under **Scripts**). Merging is unchanged:
+`/execute`'s merge readiness still needs every check green.
 
 `CI_WAIT=all`, the opt-out, waits on every check whatever the map says: pass
 `--ci-wait=all` in the invocation (see **Initialize**). koto refuses any other value
@@ -917,8 +919,9 @@ leg, since one leg answers one session.
   `ci_cancelled_after_merge.txt`; otherwise 1. It matches by workflow and the
   PR's state, not by when the cancel happened, and close-cancel cancels whole
   runs, so a Linux job of a floor workflow counts too; a failed one still
-  blocks. A repo without that script gets a quiet 1. `/execute`'s
-  `owned_ci_passing` runs the same script with `--owned <held-own.sh arguments>`,
+  blocks, and so does one stopped at its time limit or cancelled for an
+  unknown reason (`cancel-reason.sh`, below). A repo without that script gets
+  a quiet 1. `/execute`'s `owned_ci_passing` runs the same script with `--owned <held-own.sh arguments>`,
   which judges the PR that run owns instead of the current branch's, so the
   rule has one copy. `scripts/ci-cancel-after-merge_test.sh` is its harness, and
   `skills/execute/scripts/owned-ci-cancel_test.sh` covers `--owned`.
@@ -946,6 +949,18 @@ leg, since one leg answers one session.
   match a line of the relevant set, listing one not reported yet as pending;
   `--outside <file>` keeps the others. gh never sees either flag, and both
   work on the fallback too. `scripts/pr-checks_test.sh` is its harness.
+- `scripts/checks-superseded.sh --repo <r> --head <sha>`: filters a
+  `pr-checks.sh` list on stdin. A cancelled check is dropped when another
+  check of its name and workflow is pending or started later. One left over
+  is judged by the newest later run of the same workflow, for the same event,
+  at the head, that wasn't skipped: dropped when that run passed and its own
+  jobs named `<name>` or `<name> (...)` (a matrix job cancelled before it
+  expanded) all passed,
+  rewritten to `pending` from that run's start while it is still going, and
+  kept otherwise. By this second rule a run that skipped the job answers
+  nothing: a job that timed out reads as cancelled too. Whatever it can't
+  settle stays cancelled. `/execute`'s merge-verdict.sh and `/coordinate`'s
+  roadmap-held.sh read through it, and `merge-verdict_test.sh` holds its cases.
 - `scripts/twin-jobs.sh [--cancelled <file>] [--any-event] <twins.json>` —
   run by `run-verification.sh --twins` and `--relevant`, never by the agent. Prints,
   for each hosted job it is given, whether it `passed`, `failed`, is still `waiting`
@@ -970,6 +985,14 @@ leg, since one leg answers one session.
   exception is `ci-none-declared.sh --owned`, whose declaration read comes
   before the lookup and stays on gh's default host, the one held-own.sh
   searches. `scripts/pr-url_test.sh` is its harness.
+- `scripts/cancel-reason.sh` — sourced, never run: `cancel_reason` says why
+  GitHub ended a job as cancelled, from the job's annotations. A job that
+  reached its `timeout-minutes` also ends as cancelled, and it counts as
+  failed; one that a person or a newer run called off doesn't. When the
+  annotations can't be read or say nothing known, the reason is unknown and
+  never taken as called off. `ci-cancel-after-merge.sh` and `ci-relevant.sh`
+  ask it once for each cancelled check they judge, and the token needs
+  `checks: read`. `scripts/cancel-reason_test.sh` is its harness.
 - `scripts/record-changed-paths.sh --base <session-name> [--shared-branch <b>]|--write <session-name>`
   — run by koto itself, never by the agent: `analysis` runs `--base` on entry
   to record `impl_base` once (the merge-base with the default branch off a

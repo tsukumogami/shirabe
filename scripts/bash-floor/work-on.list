@@ -27,6 +27,9 @@ skills/work-on/scripts/ci-passing-timeout_test.sh
 # Needs no engine: it sources the pull request URL parse and checks its
 # answers, so every case runs on the floor.
 skills/work-on/scripts/pr-url_test.sh
+# Sources the cancel-reason read against a gh stand-in, so its two callers and
+# the 3.2 string handling are covered on the floor too.
+skills/work-on/scripts/cancel-reason_test.sh
 # Needs no engine: it runs the ci_passing fallback, and the live gate
 # expression, against stubbed gh and koto, so every case runs on the floor.
 skills/work-on/scripts/ci-cancel-after-merge_test.sh
@@ -128,6 +131,10 @@ skills/work-on/scripts/verification-route_test.sh
 # The verification runner and verdict against git fixtures and a
 # koto stand-in; its real-koto case skips without koto.
 skills/work-on/scripts/run-verification_test.sh
+# The runner's start against a hosted record it can't remove or can't see:
+# git fixtures and a koto stand-in with two stores, so every case runs on
+# the floor.
+skills/work-on/scripts/stale-hosted-record_test.sh
 # The library the runner sources, alone: jq, ps and awk, a koto stub that
 # must not be called, and no repository, so every case runs on the floor.
 skills/work-on/scripts/verification-lib_test.sh
@@ -224,6 +231,7 @@ cost: skills/work-on/scripts/verification-pool_test.sh 25
 cost: skills/work-on/scripts/red-first-routes_test.sh 15
 cost: skills/work-on/scripts/red-first_test.sh 11
 cost: skills/work-on/scripts/pr-checks_test.sh 11
+cost: skills/work-on/scripts/stale-hosted-record_test.sh 11
 cost: skills/work-on/scripts/decide-first-gate_test.sh 10
 cost: skills/work-on/scripts/verification-hosted-coverage_test.sh 9
 cost: skills/work-on/scripts/pre-pr-evidence_test.sh 8
@@ -249,6 +257,7 @@ cost: skills/work-on/scripts/verify-cascade-commit_test.sh 1
 cost: skills/work-on/scripts/verification-map-schema_test.sh 1
 cost: skills/work-on/scripts/terminal-retention_test.sh 1
 cost: skills/work-on/scripts/pr-url_test.sh 1
+cost: skills/work-on/scripts/cancel-reason_test.sh 3
 cost: skills/work-on/scripts/extract-context_test.sh 1
 cost: skills/work-on/scripts/decision-reasons_test.sh 1
 cost: skills/work-on/scripts/cascade-chaining_test.sh 1

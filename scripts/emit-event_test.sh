@@ -608,6 +608,15 @@ while [ "$i" -lt 20 ] && [ -z "$(own_sleeps 47)" ]; do sleep 0.1; i=$((i + 1)); 
 found=$(own_sleeps 47)
 [ "$found" = "$control" ] && ok "the search for leftovers finds a sleep the suite started, by its id" || bad "the search for leftovers finds a sleep the suite started, by its id" "started $control, found [$found]"
 stop_own_sleeps 47
+# Whether the stop worked is read from the sleep itself, by its own id, so a
+# broken search can't answer for it. After that the sleep is killed by its id,
+# whatever ps said: without the kill, a ps, a search or a stop that does
+# nothing would leave the wait below to last as long as the sleep.
+control_runs() { [ "$(ps -ww -o args= -p "$control" 2>/dev/null)" = "$OWN_SLEEP 47" ]; }
+i=0
+while [ "$i" -lt 20 ] && control_runs; do sleep 0.1; i=$((i + 1)); done
+control_runs && bad "and stops it through that search" "$control still runs" || ok "and stops it through that search"
+kill -KILL "$control" 2>/dev/null
 wait "$control" 2>/dev/null
 for nt in 0 1; do
     if [ "$nt" = 0 ] && [ ! -e "$BIN/timeout" ]; then

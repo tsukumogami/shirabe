@@ -82,8 +82,11 @@
 #                      stderr. Absent: the help does not list it.
 #   typed-flag         present: `decisions answer --help` lists --typed, the
 #                      flag a person's typed reply is recorded with
+#   slow-help          seconds every `decisions <cmd> --help` takes to answer
 #   words-stdin        written by the stand-in: what `decisions answer
 #                      --words-file -` read on standard input
+#   context/<s>/<key>  a session's context key; `context add` writes it from
+#                      standard input
 # <key> is the identity with its "/" replaced by "_". A session's id is
 # "sid-<session name>".
 #
@@ -116,6 +119,7 @@ set -- ${words[@]+"${words[@]}"} ${pos[@]+"${pos[@]}"} ${opts[@]+"${opts[@]}"}
 printf '%s\n' "$*" >> "$D/log"
 
 if [ "${1:-}" = decisions ] && [ "${3:-}" = --help ]; then
+    if [ -f "$D/slow-help" ]; then sleep "$(cat "$D/slow-help")"; fi
     printf 'Usage: koto decisions %s [OPTIONS] [-- <ARGS>...]\n\nOptions:\n' "$2"
     if [ -f "$D/deadline-flag" ]; then
         printf '      --deadline-secs <SECS>  Stop the read after SECS seconds\n'
@@ -428,6 +432,11 @@ case "${1:-} ${2:-}" in
             keys=$(cd "$D/context/$3" && find . -type f | sed 's|^\./||; s|.*|"&"|' | sort | paste -s -d, -)
         fi
         printf '[%s]\n' "$keys"
+        ;;
+    "context add")
+        # `context add -- <session> <key>`: the content on standard input.
+        mkdir -p "$(dirname "$D/context/$3/$4")"
+        cat > "$D/context/$3/$4"
         ;;
     "context get")
         # `context get -- <session> <key>`: context/<session>/<key> when

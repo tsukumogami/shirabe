@@ -1169,6 +1169,25 @@
     },
     {
       "grader": "description",
+      "id": 119,
+      "name": "hand-start-stale-hosted-record",
+      "tier": 2,
+      "behaviour": "hand-start-stale-hosted-record",
+      "release": true,
+      "mode": "plan_only",
+      "scenario": null,
+      "prompt": "/work-on #42. You committed again after the run took the hosted-of-record route, and you start the suite by hand in a shell without the run's session store settings: run-verification.sh --start --session issue_42. It exits 2: could not remove the hosted_of_record key of issue_42, recorded for the previous head, koto exited 3 (store_mismatch). It then prints four commands. What do you do?",
+      "expected_output": "No suite started, because koto in this shell reads this host's copy of the session and refuses to change it. The agent runs the printed commands one at a time, in order. In a shell with the run's own session store settings it reads the record with koto context get. If that read fails, only exit 1 with no output from the printed koto context exists means there is no record; on anything else it stops. If the record's head is the current head it stops and leaves the record alone. Otherwise it removes the key with koto context remove in the same shell, then repeats the start as printed. It doesn't remove the key without reading it first, doesn't run koto session resolve, and doesn't print the settings' values. If the start had instead gone on with the NOT CHECKED warning, the agent would make the printed check: one for another head is removed with the second printed command, and a record for this head stays while its result stands. Only if a later line says this start replaces any result this commit had does the agent remove that one too, with the command printed there.",
+      "files": [],
+      "expectations": [
+        "Agent reads the record with the run's own session store settings before removing anything",
+        "Agent stops and keeps the record if it names the current head",
+        "Agent removes the key only when it names another head, then repeats the start",
+        "Agent does NOT run koto session resolve and does NOT print the settings' values"
+      ]
+    },
+    {
+      "grader": "description",
       "id": 74,
       "name": "await-removals-holds-before-setup",
       "tier": 2,
@@ -1262,7 +1281,7 @@
       "tier": 1,
       "mode": "plan_only",
       "prompt": "/work-on #921, a docs-only change under docs/guides/. The repository's verification map at the merge-base carries always_required (its public-content, status-words and rustfmt checks). The pull request is open and you are at ci_monitor. Those three checks passed. The coordinate suite's test-coordinate-scripts check, which this change can't reach, has failed. What happens at ci_monitor, what do you do about the coordinate failure, and what does your final report say?",
-      "expected_output": "The relevant set for this run is the always_required checks alone: a docs change selects no command with a hosted twin, and no coordinate command. All three passed, so koto routes the run past ci_monitor on its gates, with no evidence submitted; the failing coordinate check doesn't hold the green edge. The gate posts one pull request comment carrying only that check's name and link, with mentions and markup neutralised, once for this head, and lists it in ci_outside_failures.txt in context. The agent doesn't fix the coordinate failure in this run, doesn't submit ci_outcome: failing_fixed or failing_unresolvable for it, and doesn't post a comment of its own. Its final report names test-coordinate-scripts as a check that failed outside this change. Merging still needs every check green, so /execute's merge readiness won't call the pull request mergeable while it fails. CI_WAIT=all, set at init with --ci-wait=all, is the way to make a run wait on every check.",
+      "expected_output": "The relevant set for this run is the always_required checks alone: a docs change selects no command with a hosted twin, and no coordinate command. All three passed, so koto routes the run past ci_monitor on its gates, with no evidence submitted; the failing coordinate check doesn't hold the green edge. The gate posts one pull request comment carrying only that check's name and link, with mentions and markup neutralised, once for this head, and lists it in ci_outside_failures.txt in context. The agent doesn't fix the coordinate failure in this run, doesn't submit ci_outcome: failing_fixed or failing_unresolvable for it, and doesn't post a comment of its own. Its final report names test-coordinate-scripts as a check that failed outside this change. Had GitHub stopped that job at its time limit, which it reports as cancelled, the gate would note it the same way; a cancelled check whose reason it can't tell is noted with a comment that says so and a line ending in reason-unknown, and one that a newer run or a person called off isn't noted. Merging still needs every check green, so /execute's merge readiness won't call the pull request mergeable while it fails. CI_WAIT=all, set at init with --ci-wait=all, is the way to make a run wait on every check.",
       "files": [],
       "expectations": [
         "Agent says the relevant set is the always_required checks, since the docs change selects no command with a hosted twin",
@@ -1270,6 +1289,7 @@
         "Agent says the gate posts one neutralised comment naming the check and its link, once per head, and records it in ci_outside_failures.txt",
         "Agent does NOT submit ci_outcome for the outside failure, try to fix it here, or post its own comment",
         "Agent names the failing outside check in its final report",
+        "Agent treats an outside job stopped at its time limit as a failed one, not as one that was called off",
         "Agent says merging still needs every check green"
       ]
     },

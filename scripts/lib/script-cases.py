@@ -5,6 +5,7 @@ Usage:
   scripts/lib/script-cases.py <skill> [--scenario <a,b,...>] [--summary-out <file>]
   scripts/lib/script-cases.py --all [--summary-out <file>]
   scripts/lib/script-cases.py --for <skill> [--list] [--jobs <n>] [--times-fd <fd>]
+                              [--stop-file <path>]
   scripts/lib/script-cases.py --coverage <skill>
 
 Reads skills/<skill>/evals/evals.json (or every skill's, with --all) and runs
@@ -42,7 +43,10 @@ stopped partway still has the times of the cases that finished:
 
 With it, a failing case's line goes to standard output too, at once: its FAIL
 line waits for every case before it, and a caller stopped in between would lose
-the failure. A case cut off by a stop has no such line. Both go with --for only.
+the failure. A case cut off by a stop has no such line. --stop-file <path> names
+a file the caller makes before it stops the cases itself: a case that ends once
+the file is there has no such line either, though this script may not have had
+its own signal yet. All three go with --for only.
 
 The repository is the directory two levels above this file, so a copied tree
 runs its own cases against its own scripts.
@@ -164,7 +168,7 @@ Exit codes:
       the cases: a SHIRABE_BIN that isn't executable, or a source tree whose
       build can't be had
   3 - a missing prerequisite (git)
-  130, 143 - stopped by INT or TERM; the running case's group is killed
+  130, 143 - stopped by INT or TERM; every running case's group is killed
 """
 
 import hashlib
@@ -411,10 +415,15 @@ def resolve_shirabe():
       2. in a tree that is shirabe's source (crates/shirabe/Cargo.toml), its
          target/release/shirabe when nothing under crates/ and no Cargo.toml
          or Cargo.lock is newer than it;
-      3. else a build of it (cargo build --release --locked -p shirabe).
-    Unlike check-skill.sh, a source tree whose build can't be had (no cargo,
-    or a failed build) is refused, never run against the shirabe on PATH:
-    that fallback is the #2709 failure. A tree that isn't shirabe's source
+      3. else a build of it (cargo build --release --locked -p shirabe). The
+         old file is deleted first, so when the build goes elsewhere
+         (CARGO_TARGET_DIR, or a cargo config) nothing is left to be taken for
+         it, and the runner stops, naming SHIRABE_BIN as the way on. The shell
+         runners follow the path cargo reports instead
+         (scripts/lib/tree-shirabe.sh); a change to one belongs in the other.
+    A source tree whose build can't be had (no cargo, or a failed build) is
+    refused, never run against the shirabe on PATH: that fallback is the
+    #2709 failure. A tree that isn't shirabe's source
     (a copied fixture tree) gets no SHIRABE_BIN and its cases find shirabe on
     PATH. Says on stderr which shirabe it used. Returns the path, or None;
     raises ShirabeUnavailable for a refusal.
@@ -444,6 +453,13 @@ def resolve_shirabe():
                              % " ".join(SHIRABE_BUILD))
             sys.stderr.flush()
             try:
+                os.unlink(binary)
+            except FileNotFoundError:
+                pass
+            except OSError as exc:
+                raise ShirabeUnavailable("could not delete the old %s before building: %s"
+                                         % (label(binary), exc.strerror))
+            try:
                 proc = subprocess.run(SHIRABE_BUILD, cwd=ROOT, stdin=subprocess.DEVNULL,
                                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
                 built, text = proc.returncode == 0, proc.stdout.decode("utf-8", "replace")
@@ -452,6 +468,12 @@ def resolve_shirabe():
             if not (built and os.access(binary, os.X_OK)):
                 for line in tail_lines(strip_controls(text), BUILD_LINES):
                     sys.stderr.write("    %s\n" % line)
+                if built:
+                    raise ShirabeUnavailable(
+                        "the build of shirabe from this tree left no "
+                        "target/release/shirabe, so cargo's build folder is somewhere else "
+                        "(CARGO_TARGET_DIR, or a cargo config); set SHIRABE_BIN to the "
+                        "binary it built")
                 raise ShirabeUnavailable(
                     "the build of shirabe from this tree failed or left no "
                     "target/release/shirabe; the cases would run another shirabe")
@@ -514,8 +536,11 @@ def stop_on_signal(signum, _frame):
     """TERM or INT: kill every running case's group, then exit 128+signal.
 
     SystemExit unwinds through execute()'s finally, or waits for the threads
-    running it, so each case's scratch directory is removed too.
+    running it, so each case's scratch directory is removed too. A second
+    signal is ignored: it would cut that removal short.
     """
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
     with LOCK:
         STOPPING.set()
         for pgid in list(RUNNING):
@@ -755,11 +780,15 @@ def run_case(case, index):
     return result
 
 
-def timed_case(skill, case, index, times_fd):
-    """judge_case, with the case's time written to times_fd as it ends."""
+def timed_case(skill, case, index, times_fd, stop_file):
+    """judge_case, with the case's time written to times_fd as it ends.
+
+    Not for a case that ended once a stop was on: the stop may have ended it.
+    """
     started = time.monotonic()
     result, lines = judge_case(case, index)
-    if times_fd is not None and not STOPPING.is_set():
+    stopping = STOPPING.is_set() or (stop_file is not None and os.path.exists(stop_file))
+    if times_fd is not None and not stopping:
         line = "script case ended: %s %s %s: %s, %.1f s\n" % (
             skill, label(case.get("id")), label(case.get("name")), result["verdict"],
             time.monotonic() - started)
@@ -803,7 +832,7 @@ def select_for(skill):
     return selected
 
 
-def run_for(skill, listing, jobs=1, times_fd=None):
+def run_for(skill, listing, jobs=1, times_fd=None, stop_file=None):
     """--for <skill>, run or listed; returns the exit code."""
     try:
         if not os.path.isdir(os.path.join(ROOT, "skills", skill)):
@@ -842,7 +871,8 @@ def run_for(skill, listing, jobs=1, times_fd=None):
     # Leaving the block waits for the threads. On a stop the running cases'
     # groups are already killed and execute() starts no other, so that is short.
     with ThreadPoolExecutor(max_workers=jobs) as pool:
-        started = [(name, [pool.submit(timed_case, name, case, index, times_fd) for case in cases])
+        started = [(name, [pool.submit(timed_case, name, case, index, times_fd, stop_file)
+                           for case in cases])
                    for name, cases in selected]
         for name, futures in started:
             with PRINTING:
@@ -938,19 +968,20 @@ def no_case_why(selected, described, narrowed):
 
 
 def parse(argv):
-    """Returns (target, summary, scenario, for_skill, listing, jobs, times_fd);
+    """Returns (target, summary, scenario, for_skill, listing, jobs, times_fd,
+    stop_file);
     --coverage <skill> has "--coverage" as its target and the skill as
     for_skill."""
     if argv[:1] == ["--coverage"]:
         if len(argv) != 2 or not ARG.fullmatch(argv[1]):
             raise UsageError("--coverage takes one skill name and nothing else")
-        return "--coverage", None, None, argv[1], False, 1, None
+        return "--coverage", None, None, argv[1], False, 1, None, None
     target, summary, scenario, for_skill, listing = None, None, None, None, False
-    jobs, times_fd = None, None
+    jobs, times_fd, stop_file = None, None, None
     i = 0
     while i < len(argv):
         arg = argv[i]
-        if arg in ("--summary-out", "--scenario", "--for", "--jobs", "--times-fd"):
+        if arg in ("--summary-out", "--scenario", "--for", "--jobs", "--times-fd", "--stop-file"):
             if i + 1 >= len(argv) or argv[i + 1] == "":
                 raise UsageError("%s needs a value" % arg)
             value = argv[i + 1]
@@ -985,6 +1016,8 @@ def parse(argv):
             if not re.fullmatch(r"[0-9]{1,3}", value):
                 raise UsageError("--times-fd must be the number of an open file descriptor")
             times_fd = int(value)
+        elif arg == "--stop-file":
+            stop_file = value
         elif arg == "--for":
             if for_skill is not None:
                 raise UsageError("--for names one skill; give it once")
@@ -1000,29 +1033,30 @@ def parse(argv):
             raise UsageError("--for writes no summary; it takes no --summary-out")
         if not ARG.fullmatch(for_skill):
             raise UsageError("skill name %r does not match [A-Za-z0-9][A-Za-z0-9._-]*" % for_skill)
-        return None, None, None, for_skill, listing, jobs or 1, times_fd
+        return None, None, None, for_skill, listing, jobs or 1, times_fd, stop_file
     if listing:
         raise UsageError("--list lists what --for selects; use it with --for")
-    if jobs is not None or times_fd is not None:
-        raise UsageError("--jobs and --times-fd go with --for only")
+    if jobs is not None or times_fd is not None or stop_file is not None:
+        raise UsageError("--jobs, --times-fd and --stop-file go with --for only")
     if target is None:
         raise UsageError("name one skill, or --all")
     if target == "--all" and scenario is not None:
         raise UsageError("--scenario names cases in one skill; use it with a skill name, not --all")
     if target != "--all" and not ARG.fullmatch(target):
         raise UsageError("skill name %r does not match [A-Za-z0-9][A-Za-z0-9._-]*" % target)
-    return target, summary, scenario, None, False, 1, None
+    return target, summary, scenario, None, False, 1, None, None
 
 
 USAGE = ("usage: script-cases.py <skill> [--scenario <a,b,...>] [--summary-out <file>]\n"
          "       script-cases.py --all [--summary-out <file>]\n"
          "       script-cases.py --for <skill> [--list] [--jobs <n>] [--times-fd <fd>]\n"
+         "                       [--stop-file <path>]\n"
          "       script-cases.py --coverage <skill>\n")
 
 
 def main(argv):
     try:
-        target, summary_path, scenario, for_skill, listing, jobs, times_fd = parse(argv[1:])
+        target, summary_path, scenario, for_skill, listing, jobs, times_fd, stop_file = parse(argv[1:])
     except UsageError as exc:
         if exc.args[0]:
             sys.stderr.write("script-cases: %s\n" % exc.args[0])
@@ -1033,7 +1067,7 @@ def main(argv):
     if target == "--coverage":
         return run_coverage(for_skill)
     if for_skill is not None:
-        return run_for(for_skill, listing, jobs, times_fd)
+        return run_for(for_skill, listing, jobs, times_fd, stop_file)
     if shutil.which("git") is None:
         sys.stderr.write("script-cases: git not found; it is needed to check that a case's "
                          "script is tracked\n")
