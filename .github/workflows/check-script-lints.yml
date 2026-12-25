@@ -10,6 +10,7 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
+      - '.github/actions/setup-suites/action.yml'
       - 'references/template-waits.md'
       - 'references/template-waits.tsv'
       - 'scripts/ablation/check-normal-runs-unchanged.sh'
@@ -68,6 +69,7 @@ on:
   push:
     branches: [main]
     paths:
+      - '.github/actions/setup-suites/action.yml'
       - 'references/template-waits.md'
       - 'references/template-waits.tsv'
       - 'scripts/ablation/check-normal-runs-unchanged.sh'
