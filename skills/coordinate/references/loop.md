@@ -523,7 +523,8 @@ An answer koto didn't record. When `shirabe question answer` or `settle`
 exits 10 (`not_recorded`), koto couldn't read the question in time and
 nothing was written. The owner's answer is owed, not lost: tell the owner it
 is kept and not yet recorded, and keep the error
-with `owed-answer.sh --session <run> --add <file>`, which writes an
+with `owed-answer.sh --session <run> --add <file> --label <the option the
+owner chose>`, which writes an
 `owed-answer` Work row naming the question and keeps the exact command that
 records it. Do the same with an `answer` refused with field `key` that prints a
 `retry`. Then, in the same turn, run `owed-answer.sh --session <run> --retry

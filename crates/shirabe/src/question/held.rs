@@ -135,6 +135,8 @@ pub fn check(
     loop {
         let now = earlier.as_ref().unwrap_or(h);
         let Some(entries) = now.listed() else {
+            // Without `entries`: owed-answer.sh tells this refusal, which a
+            // retry can change, from the final one below by that field.
             return Err(Failure::refused(
                 "records",
                 format!("`koto decisions history {}` printed no list of entries, so whether {identity} has another answer can't be told and nothing was recorded. The pick isn't lost: run this command again once that read prints its `entries`", untrusted::text(&read[read.len() - 1])),

@@ -94,7 +94,7 @@ err_file "$QA" any
 out=$(bash "$OA" --session "$SR" --add "$T/err.json" 2>&1); rc=$?
 eq "a not_recorded settle is kept" 0 "$rc"
 eq "  ... as an owed-answer Work row naming the question and its holder" "[{\"item\":\"$QA\",\"who\":\"$SR\"}]" "$(rows)"
-eq "  ... with a Next line in the owner's words" "nothing to do: your answer (yes) is kept and will be recorded when koto answers" "$(next_of "$QA")"
+eq "  ... with a Next line in the owner's words" "nothing to do: your answer (yes) is kept and is tried again until koto holds it" "$(next_of "$QA")"
 eq "  ... and its retry stored on the session" "settle any 0" "$(key "$QA" | jq -r '"\(.owed.retry[2]) \(.owed.retry_from) \(.tries)"')"
 printf '{"v":1,"error":{"code":"koto_timeout"}}\n' > "$T/other.json"
 bash "$OA" --session "$SR" --add "$T/other.json" > /dev/null 2>&1
@@ -217,7 +217,7 @@ for c in turn records reply; do
     err_file "$QA" harness_session h-owner
     bash "$OA" --session "$SR" --add "$T/err.json" > /dev/null 2>&1
     hist "$QA" true
-    refusal "$c" '{}'
+    refusal "$c" '{entries: []}'
     for _ in 1 2; do f=$(CLAUDE_CODE_SESSION_ID=h-owner retry); done
     eq "a pick refused for good ($c) is asked again, run once" "ask_again 1" "$(jq -r .state <<<"$f") $(answers)"
 done
@@ -230,14 +230,27 @@ echo 9 > "$D/retry-exit"
 for _ in 1 2; do f=$(CLAUDE_CODE_SESSION_ID=h-owner retry); done
 eq "a pick made with no person attending is asked again, run once" "ask_again 1" "$(jq -r .state <<<"$f") $(answers)"
 
+for c in call-position-reused:ask_again:1 record:owed:2; do
+    fresh
+    err_file "$QA" harness_session h-owner
+    bash "$OA" --session "$SR" --add "$T/err.json" > /dev/null 2>&1
+    hist "$QA" true
+    refusal prompt "{exit: 4, code: \"prompt_unverified\", check: \"${c%%:*}\"}"
+    echo 4 > "$D/retry-exit"
+    for _ in 1 2; do f=$(CLAUDE_CODE_SESSION_ID=h-owner retry); done
+    eq "a pick koto can't verify (${c%%:*}) goes to $(cut -d: -f2 <<<"$c")" "$(cut -d: -f2,3 <<<"$c" | tr : ' ')" "$(jq -r .state <<<"$f") $(answers)"
+done
+
 echo "== a refusal a retry can change =="
-fresh
-err_file "$QA" harness_session h-owner
-bash "$OA" --session "$SR" --add "$T/err.json" > /dev/null 2>&1
-hist "$QA" true
-refusal key '{}'
-for _ in 1 2; do f=$(CLAUDE_CODE_SESSION_ID=h-owner retry); done
-eq "a refusal a retry can change stays owed, with the command's own message" "owed 2 the refusal for key" "$(jq -r '"\(.state) \(.tries) \(.cause)"' <<<"$f")"
+for c in key records; do
+    fresh
+    err_file "$QA" harness_session h-owner
+    bash "$OA" --session "$SR" --add "$T/err.json" > /dev/null 2>&1
+    hist "$QA" true
+    refusal "$c" '{}'
+    for _ in 1 2; do f=$(CLAUDE_CODE_SESSION_ID=h-owner retry); done
+    eq "a refusal a retry can change ($c) stays owed, with the command's own message" "owed 2 the refusal for $c" "$(jq -r '"\(.state) \(.tries) \(.cause)"' <<<"$f")"
+done
 
 echo "== a question raised on another machine =="
 fresh

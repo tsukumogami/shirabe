@@ -43,16 +43,20 @@
 #        0 written, 7 already recorded: step 4.
 #        exit 1, field `turn`, with `typed_since`: needs_reading. The owner
 #          typed something since the pick, so an agent reads it first.
-#        exit 1, field `turn` without `typed_since`, `records` or `reply`, and
-#          exit 9: ask_again. No retry changes these.
+#        exit 1, field `turn` without `typed_since`, `records` with the
+#          `entries` in the way, or `reply`, and exit 9: ask_again. No retry
+#          changes these. A `records` refusal without `entries` is over a
+#          history that came back without its list, and stays owed.
+#        exit 4, check `call-position-reused`: ask_again. koto refuses that
+#          pick every time, and it isn't kept on this machine.
 #        exit 1, field `key` with `raised_on`: ask_again. The question was
 #          raised on another machine, and only the owner can change what
 #          stands in the way, so the Next line says what they can do.
 #        a refusal carrying `kept`: kept. The answer is on this machine, and
 #          the root of the question's tree closes it with `relay_command`.
-#        anything else (10, 6, a timeout, field `key` over a read that
-#          failed, another refusal): owed,
-#          and tried again, the command's own message kept as the cause.
+#        anything else (10, 6, a timeout, field `key` or `records` over a
+#          read that failed, another refusal): owed, and tried again, the
+#          command's own message kept as the cause.
 #   4. after 0 or 7, the same bounded history read must show the question
 #      closed with an answer before the row leaves; a read that fails leaves
 #      it `unconfirmed`, and the next attempt starts again at 1. If koto
@@ -223,7 +227,7 @@ next_line() { # next_line <state> <label>
         withdrawn)
             printf 'koto shows this question withdrawn while your answer (%s) was owed: tell the coordinator whether your answer still stands' "$2" ;;
         *)
-            printf 'nothing to do: your answer (%s) is kept and will be recorded when koto answers' "$2" ;;
+            printf 'nothing to do: your answer (%s) is kept and is tried again until koto holds it' "$2" ;;
     esac
 }
 
@@ -354,8 +358,17 @@ refusal() {
             else
                 CAUSE=${message:-the retry exited $rc}
             fi ;;
-        1:records | 1:reply) AS=ask_again CAUSE="refused for good ($field)" ;;
+        1:records)
+            if jq -e '.entries | type == "array"' "$T/refusal.json" > /dev/null 2>&1; then
+                AS=ask_again CAUSE="refused for good (records)"
+            else
+                CAUSE=${message:-the retry exited $rc}
+            fi ;;
+        1:reply) AS=ask_again CAUSE="refused for good (reply)" ;;
         9:*) AS=ask_again CAUSE="refused for good (no person was attending)" ;;
+        4:*)
+            CAUSE=${message:-the retry exited $rc}
+            ! jq -e '.check == "call-position-reused"' "$T/refusal.json" > /dev/null 2>&1 || AS=ask_again ;;
         *) CAUSE=${message:-the retry exited $rc} ;;
     esac
 }
