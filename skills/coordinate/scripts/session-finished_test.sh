@@ -248,6 +248,10 @@ fresh; run_of $RUN "$OTHER" "$(row "$W")"; run_of $RUN2 "$OTHER"; unreadable sta
 fresh; for r in $RUN $RUN2; do run_of $r "$OTHER"; rm "$F/store/$r/status"; done; refused "two runs that can't be read are both named" 2 run-unreadable "one of these may: the coordinator run $RUN can't be read; the coordinator run $RUN2 can't be read"
 eq "and the line has no empty part" 0 "$(printf '%s\n' "$ERR" | grep -c '; ;')"
 fresh; run_of $RUN ""; coordinator $RUN someone; refused "who drives a run can't be read" 2 run-unreadable "who drives"
+for m in '{"driver":""}' '{"driver":null}' '[]'; do
+    fresh; run_of $RUN "$OTHER"; echo "$m" >"$F/store/$RUN/keys/record/meta"; refused "a run whose record is $m" 2 run-unreadable
+done
+fresh; run_of $RUN ""; name_me me; echo '{}' >"$F/store/$RUN/keys/record/run"; refused "a run whose coordinator row can't be read" 2 run-unreadable "who drives"
 fresh; run_of $RUN "not-an-id"; refused "a run whose driver isn't a session id" 2 run-unreadable "who drives"
 fresh; echo "warning: something else" >"$F/list.err"; refused "a warning that names no session" 2 run-unreadable "something else"
 fresh; echo "warning: the header of session other can't be read, so it isn't listed" >"$F/list.err"; recorded "a session that isn't a coordinator run can't hold a worker"
@@ -285,6 +289,8 @@ fresh; echo '[]' >"$F/agents"; refused "the listing is empty" 1 listing-empty
 fresh; echo '[{"id":"00000000"}]' >"$F/agents"; refused "the listing doesn't name the job" 1 not-listed "$JOB"
 fresh; jq -nc --arg j "$JOB" --argjson p $$ '[{id: $j, pid: $p}]' >"$F/agents"; refused "the program runs, though the job says done" 1 running "still running"
 fresh; state '.state = "working"'; refused "the job says working" 1 running "reads working"
+
+fresh; jq -c '. + [.[1] + {pid: 1}]' "$F/agents" >"$F/a"; mv "$F/a" "$F/agents"; refused "a listing that names the job twice" 2 listing "more than once"
 
 # ---- the last turn ----------------------------------------------------------
 fresh; rm "$LOG"; refused "no transcript" 2 transcript "no transcript"

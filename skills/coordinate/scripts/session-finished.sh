@@ -79,17 +79,17 @@
 #   2   something couldn't be read, nothing written:
 #         tools, koto-missing, origin, runs, run-unreadable, decisions,
 #         job-files, listing, transcript, times, question-records,
-#         question-search (names the record's path when it is about one),
-#         question-list
+#         question-list, question-search (names the record's path when it is
+#         about one; it covers any session's records, the dispatcher's too)
 #       or koto refused the write: record
 #   3   read-back: recorded, but the record doesn't read back as counting
 #   10  driver: lib_driver_check's refusal, nothing written
 #   64  usage
 #
-# Environment: KOTO_BIN names koto; DC_CLAUDE_HOME (default ~/.claude) and
-# DC_CLAUDE_CLI (else CLAUDE_CLI, else claude) name its folder and program;
-# SESSION_FINISHED_SEARCH_SECS (default 30) bounds the search of the question
-# records. Requires bash 3.2+, jq, koto.
+# Environment: KOTO_BIN names koto; DC_CLAUDE_HOME (default ~/.claude) is
+# Claude Code's folder and DC_CLAUDE_CLI (else CLAUDE_CLI, else claude) its
+# program; SESSION_FINISHED_SEARCH_SECS (default 30) bounds the search of the
+# question records. Requires bash 3.2+, jq, koto.
 set -uo pipefail
 
 PROG=session-finished
@@ -160,14 +160,16 @@ run_state() {
     if [ "$(cat "$T/kind")" = live ] && rs_migrated "$1" 2>/dev/null; then echo past; else cat "$T/kind"; fi
 }
 # run_driven <run>: 0 when the caller drives it, by the driver its record
-# stores or, with none, by its coordinator row; 1 when not; 2 unreadable. The
-# order and what counts as unreadable are lib_driver_check's, which exits
-# instead of answering and so can't be asked about a run in passing.
+# stores or, with none, by its coordinator row; 1 when not; 2 unreadable.
+# lib_driver_check exits instead of answering, so it can't be asked in passing.
+# This reads the driver and the row as it does, but is stricter with a caller
+# whose name can't be read: that check lets them pass, and here they may be the
+# one the row names, so it is unreadable.
 run_driven() {
     local drv row
     rs_key "$1" record/meta "$T/meta"
     case $? in 0) ;; 1) return 1 ;; *) return 2 ;; esac
-    drv=$(jq -r 'if type != "object" then error("odd") else .driver // "" | strings // error("odd") end' "$T/meta" 2>/dev/null) || return 2
+    drv=$(jq -r 'if type != "object" then error("odd") else if has("driver") then .driver | if type == "string" and . != "" then . else error("odd") end else "" end end' "$T/meta" 2>/dev/null) || return 2
     if [ -n "$drv" ]; then
         [[ $drv =~ $RE_CLAUDE_ID ]] || return 2
         [ "$drv" = "$LIB_CALLER_ID" ]
@@ -181,11 +183,12 @@ run_driven() {
 coordinator_row() {
     rs_key "$1" record/run "$T/run"
     case $? in 0) ;; 1) return 0 ;; *) return 2 ;; esac
-    jq -r '([.[] | select(.key == "coordinator") | .value][0] // "") | strings // error("odd")' "$T/run" 2>/dev/null || return 2
+    jq -r 'if type != "array" then error("odd") else . end
+        | ([.[] | select(.key == "coordinator") | .value][0] // "") | strings // error("odd")' "$T/run" 2>/dev/null || return 2
 }
 # run_holds <run>: prints yes, no, differ (the row and its leg keep different
 # ids) or no-record (only a leg names the worker). Returns 2 unreadable. It
-# leaves the run's record in $T/meta, except with no-record, where there is none.
+# leaves the run's record in $T/meta, unless the run has none.
 run_holds() {
     local rows row key rp leg found said=no a b
     rs_key "$1" record/meta "$T/meta"
@@ -270,8 +273,8 @@ else
         ALL=$(printf '%s; ' "${UNREAD[@]}")
         unread run-unreadable "no readable run holds $ID, and one of these may: ${ALL%; }"
     fi
-    [ -z "$DRIVES" ] || refuse no-row "this session drives $DRIVES, whose Holdings have no row that keeps $ID; put the session id in its row first"
-    [ -z "$FORMER" ] || refuse run-taken-over "this session drove $FORMER, which was taken over, and a run's former driver records nothing"
+    [ -z "$DRIVES" ] || refuse no-row "this session drives $DRIVES, whose Holdings have no row that keeps $ID; if it is one of that run's units, put its session id in the row first, and otherwise record it once that run has ended"
+    [ -z "$FORMER" ] || refuse run-taken-over "this session drove $FORMER, which was taken over, and a run's former driver records nothing; if $ID is a unit of the run that took over, that run's driver records it once a row there keeps the session id"
     [ "$DISPATCHER" = "anchor-$LIB_CALLER_ID" ] || refuse not-dispatcher "no coordinator run holds $ID, and $DISPATCHER dispatched it, not this session"
 fi
 
@@ -309,7 +312,9 @@ dc_with_deadline 10 "${DC_CLAUDE_CLI:-${CLAUDE_CLI:-claude}}" agents --json --al
     && jq -es 'length == 1 and (.[0] | type) == "array" and all(.[0][]; type == "object")' "$T/agents" >/dev/null 2>&1 \
     || unread listing "Claude Code's listing of its jobs can't be read, so nothing says whether $ID still runs"
 [ "$(jq length "$T/agents")" -gt 0 ] || refuse listing-empty "Claude Code lists no jobs at all, though $FOLDER exists, so nothing says whether $ID still runs"
-jq -ec --arg j "$JOB" 'first(.[] | select(.id == $j))' "$T/agents" >"$T/row" \
+[ "$(jq --arg j "$JOB" 'map(select(.id == $j)) | length' "$T/agents")" -le 1 ] \
+    || unread listing "Claude Code's listing names job $JOB more than once, so nothing says which entry is $ID"
+jq -ec --arg j "$JOB" '.[] | select(.id == $j)' "$T/agents" >"$T/row" \
     || refuse not-listed "Claude Code's listing doesn't name job $JOB, so nothing says whether $ID still runs"
 WHY=$(dc_job_finished "$CLAUDE_HOME" "$JOB" "$(cat "$T/row")") || refuse running "$WHY"
 
@@ -348,7 +353,7 @@ BLOCKED=$(jq -Rnr --slurpfile a "$T/turn" "$JQ_TIME"'
     | [.[] | select(.state == "blocked") | .at | t] as $at
     | .[-1].state == "blocked" or any($at[]; . + 1 >= ($a[0].ended | t))' "$FOLDER/timeline.jsonl" 2>/dev/null) \
     || unread job-files "$FOLDER/timeline.jsonl isn't as this script knows it"
-[ "$BLOCKED" = false ] || refuse blocked "the timeline of $ID ends at a question for a person, or stood at one when its last turn ended; once that is answered and a later turn has ended normally, try again"
+[ "$BLOCKED" = false ] || refuse blocked "the timeline of $ID ends at a question for a person, or stood at one at or after the end of its last turn; once that is answered and a later turn has ended normally, try again"
 
 # Messages it never read, over the whole transcript. grep's 1 is no such line;
 # above that it failed, which mustn't look like a queue with nothing in it.
@@ -357,7 +362,7 @@ WAITING=$(queue | jq -s 'reduce (.[] | select(.type? == "queue-operation") | .op
         if $o == "enqueue" then . + 1 elif $o == "popAll" then 0
         elif $o == "dequeue" or $o == "remove" then ([. - 1, 0] | max) else error("odd") end)' 2>/dev/null) \
     || unread transcript "$LOG has a message queue this script can't follow"
-[ "$WAITING" -eq 0 ] || refuse waiting "$WAITING message(s) to $ID were never read; once it has read them and that turn has ended normally, try again"
+[ "$WAITING" -eq 0 ] || refuse waiting "$WAITING message(s) to $ID were never read; its transcript has to show that they were read or removed before this can record"
 
 # ---- its questions ----------------------------------------------------------
 # open_at <session>: koto's open questions there, as a JSON array in $T/open. A
