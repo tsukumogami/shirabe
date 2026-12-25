@@ -260,3 +260,7 @@ cost	report-questions-slow_engine_test.sh	50
 # waiting on held-back writes), rounded up.
 cost	pick-facts-slow_engine_test.sh	25
 cost	app-answer_engine_test.sh	17
+# pick-facts-owed_engine_test.sh was measured beside three other suites (23
+# user plus 13 system CPU seconds in 80 of wall time, most of it waiting on the
+# background reads), rounded up.
+cost	pick-facts-owed_engine_test.sh	40
