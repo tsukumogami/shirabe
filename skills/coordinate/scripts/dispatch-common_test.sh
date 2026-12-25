@@ -283,9 +283,6 @@ else
     bad "deadline: a watcher that won't stop is killed and the call returns" "status $RC after $(( $(date +%s) - START ))s"
 fi
 OUT=$(dc_with_deadline 30 echo hi); eq "deadline: output passes through a \$(...) promptly" hi "$OUT"
-# The deadline's TERM reaches only the command's own pid; under dc_tree it
-# reaches the command's children too. The child's stdout goes nowhere, as a
-# git remote helper's goes to git, so nothing holds the $(...) open.
 # deadline_when_ready <file> <command...>: the command under a one-second
 # deadline that starts to run only once the command has written <file>, so a
 # slow start holds the deadline back instead of racing it. The watcher's sleep
@@ -316,11 +313,13 @@ deadline_when_ready() {
     unset -f sleep
     return "$rc"
 }
-# deadline_notes: reads those lines after a call. NOTES is all of them, for a
-# failure. AFTER is the seconds from the start of the deadline's second to the
-# return, and empty unless that second was over by then.
+# deadline_notes: reads those lines right after a call. NOTES is all of them,
+# for a failure. AFTER is the seconds from the start of the deadline's second
+# until the test has the call back, so a process that holds a $(...) open counts.
+# It is empty unless that second was over when the function returned.
 deadline_notes() {
-    local line started="" over=""
+    local line started="" over="" returned=""
+    echo "back in the test at $SECONDS" >>"$T/deadline"
     NOTES=""
     AFTER=""
     while read -r line; do
@@ -328,10 +327,14 @@ deadline_notes() {
         case "$line" in
             "second started at "*) started=${line##* } ;;
             "second over at "*) over=yes ;;
-            *", returned at "*) [ -z "$over" ] || AFTER=$((${line##* } - started)) ;;
+            *", returned at "*) returned=$over ;;
+            "back in the test at "*) [ -z "$returned" ] || AFTER=$((${line##* } - started)) ;;
         esac
     done <"$T/deadline"
 }
+# The deadline's TERM reaches only the command's own pid; under dc_tree it
+# reaches the command's children too. The child's stdout goes nowhere, as a
+# git remote helper's goes to git, so nothing holds the $(...) open.
 cat >"$T/forks.sh" <<EOF
 #!/usr/bin/env bash
 sleep 120 >/dev/null & echo \$! >"$T/child"; wait
