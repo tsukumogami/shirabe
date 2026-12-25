@@ -358,6 +358,7 @@ fresh narrowed
 map_edit '(.coverage[] | select(.id == "alpha") | .paths) = ["src/**"]'
 list_edit 's/^alpha | pr,push | src\/\*\*,scripts\/alpha.sh/alpha | pr,push | src\/**/'
 route_case "a narrowed path" 1 "it lost scripts/alpha.sh"
+says_not "a narrowed path: the map edit itself is no cause" "touches $MAP"
 fresh exclusion
 map_edit '(.coverage[] | select(.id == "alpha") | .paths) += ["!src/gen/**"]'
 # The real runner refuses a map with a `!` in paths, as it does an emptied run
@@ -670,6 +671,24 @@ fresh nojob
 widen
 route_case "an entry that no pull request job runs" 1 "no job a pull request starts for this change runs unit alpha"
 
+echo "--- a job GitHub reports under another name than its id"
+mkfix named
+git checkout -q main
+sed 's/^  suites:$/  suites:\
+    name: all suites/' "$WF" > "$WORKDIR/wf.new" && cat "$WORKDIR/wf.new" > "$WF"
+git commit -q -am "the job has a name"
+fresh namedjob
+widen
+route_case "a hosted job with a name of its own" 1 "the hosted job suites of $WF reports under another name"
+mkfix matrix
+git checkout -q main
+sed 's/^  suites:$/  suites:\
+    strategy: {matrix: {part: [a, b]}}/' "$WF" > "$WORKDIR/wf.new" && cat "$WORKDIR/wf.new" > "$WF"
+git commit -q -am "the job has a matrix"
+fresh matrixjob
+widen
+route_case "a hosted job with a matrix" 1 "the hosted job suites of $WF reports under another name"
+
 echo "--- the default branch moved between the record and the merge-base"
 # The runner compared with the commit before the hosted runner changed on main,
 # so only the record's own pair of commits shows that change.
@@ -686,7 +705,8 @@ jq --arg b "$OLD_MAIN" '.default_commit = $b' "$STUB_RECORD" > "$WORKDIR/record.
 cat "$WORKDIR/record.new" > "$STUB_RECORD"
 verify s-moved
 rc_is "a record made before the hosted runner changed on main" 1
-says "a record made before the hosted runner changed on main" "touches scripts/run-suites.sh"
+says "a record made before the hosted runner changed on main" "the diff from the default branch commit the local runner used, $OLD_MAIN, touches scripts/run-suites.sh"
+says_not "a record made before the hosted runner changed on main" "the diff from the merge-base"
 
 # moved_case <label> <text>: main as edited in the working tree is committed,
 # the branch starts there, and the record is against the commit before. Nothing

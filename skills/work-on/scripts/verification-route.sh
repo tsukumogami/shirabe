@@ -549,7 +549,7 @@ vr_route_checks() {
            then {was: "was skipped after it \($h.last) in attempt \($h.attempt)"}
            elif .outcome == "definition-changed" then {was: "has a definition the commit changes"}
            else empty end
-         | if .was == "has a definition the commit changes"
+         | if $c.outcome == "definition-changed"
            then . + {id: $c.check, row: $c.id, unit: $c.id, jobs: ($changed[$c.id].jobs // []), entry: $changed[$c.id].entry}
            else . + {id: $c.check, row: $c.id, entry: null,
                 unit: (if $map.commands[$c.id].signoff_only == true or any(($map.coverage // [])[]; .id == $c.id)
@@ -606,6 +606,8 @@ EOF
 # The known outcomes are listed here, in vr_validate_record, in
 # verification-eligibility.sh (VE_KIND_JQ) and in check-verification.sh's
 # ranking. Each refuses one it doesn't know, so a new outcome goes in all four.
+# check-pr-output.sh's `skipped` lists the ones that never ran and refuses none:
+# such an outcome goes there too.
 vr_open_check() {
     local head=$2 mb=$3 result=$4 root="" inv=null runf facts checks dirty c units=0 held="[]" caller_holds=false changed=false
     VR_CAUSES=""
@@ -695,7 +697,11 @@ EOF
         # pairs; the rest of the closing paths are asked over the same two.
         if [ "$changed" = true ] && [ "$VR_CHANGED" != "{}" ]; then
             vr_diff_check "$root" "$mb" "$head" changed
-            vr_diff_check "$root" "$VC_DEFAULT" "$VC_TREE" changed
+            vr_diff_check "$root" "$VC_DEFAULT" "$VC_TREE" changed "the default branch commit the local runner used, $VC_DEFAULT,"
+        elif [ "$changed" = true ] && [ -n "$VR_CAUSES" ]; then
+            # Closed already, and the causes say why. The plain check would add
+            # the map as one more, which every changed unit's commit edits.
+            :
         else
             vr_diff_check "$root" "$mb" "$head" "$units"
         fi
@@ -704,7 +710,7 @@ EOF
     [ -z "$VR_CAUSES" ]
 }
 
-# vr_diff_check <root> <mb> <head> <units>: the diff checks every route runs, a
+# vr_diff_check <root> <mb> <head> <units> [<from>]: the diff checks every route runs, a
 # /work-on run's over its own diff (vr_open_check) and /execute's over a
 # shared or node pull request's whole diff (--collect): a path that decides
 # what the hosted job runs (vr_closing_paths, and VR_CLOSING_UNITS when
@@ -713,10 +719,11 @@ EOF
 # the map, .github/ and the suite lists in VC_LISTS, which
 # verification-changed.sh compares itself; any other list still closes the
 # route. <mb> and <head> may then be the default branch's commit and the tree
-# of the head merged into it. Adds one cause per finding to VR_CAUSES (it does
-# not clear it); 0 when it added none.
+# of the head merged into it; <from> says in the causes what <mb> is, without
+# it the merge-base. Adds one cause per finding to VR_CAUSES (it does not clear
+# it); 0 when it added none.
 vr_diff_check() {
-    local root=$1 mb=$2 head=$3 units=$4 before=$VR_CAUSES changed closing hits tsv c st p add del
+    local root=$1 mb=$2 head=$3 units=$4 from=${5:-the merge-base} before=$VR_CAUSES changed closing hits tsv c st p add del
     # Paths only, never renames: a moved file is a deletion and an addition.
     if changed=$(git -C "$root" diff --name-only --no-renames -z "$mb" "$head" \
             | jq -Rsc 'split("\u0000") | map(select(length > 0))'
@@ -727,17 +734,17 @@ vr_diff_check() {
                 split("\n") | map(select(length > 0))
                 | if $units == "changed" then . - ([".github/", $map] + $lists) else . end'
             s=("${PIPESTATUS[@]}"); [ "${s[0]}" = 0 ] && [ "${s[1]}" = 0 ]); then
-        hits=$(jq -rn --argjson changed "$changed" --argjson closing "$closing" '
+        hits=$(jq -rn --argjson changed "$changed" --argjson closing "$closing" --arg from "$from" '
             $changed[] | . as $p
             | select(any($closing[]; . as $c | if $c | endswith("/") then $p | startswith($c) else $p == $c end))
-            | "the diff from the merge-base touches \($p), which decides what the hosted job runs"')
+            | "the diff from \($from) touches \($p), which decides what the hosted job runs"')
         while IFS= read -r c; do
             [ -n "$c" ] && vr_cause "$c"
         done <<EOF
 $hits
 EOF
     else
-        vr_cause "could not read the diff from the merge-base $mb, or the paths that close the route"
+        vr_cause "could not read the diff from $from ($mb), or the paths that close the route"
     fi
 
     # A check-skill.tsv may only gain rows: an edited or deleted row could
@@ -747,7 +754,7 @@ EOF
             [ -n "$st" ] || continue
             case "$st" in
                 A|M) ;;
-                *) vr_cause "the diff changes $p (status $st); only added rows keep the route open" ;;
+                *) vr_cause "the diff from $from changes $p (status $st); only added rows keep the route open" ;;
             esac
         done <<EOF
 $tsv
@@ -758,7 +765,7 @@ EOF
     if tsv=$(git -C "$root" diff --numstat --no-renames "$mb" "$head" -- ':(glob)skills/*/check-skill.tsv'); then
         while IFS="$(printf '\t')" read -r add del p; do
             [ -n "$add" ] || continue
-            [ "$del" = 0 ] || vr_cause "the diff edits or deletes rows of $p; only added rows keep the route open"
+            [ "$del" = 0 ] || vr_cause "the diff from $from edits or deletes rows of $p; only added rows keep the route open"
         done <<EOF
 $tsv
 EOF

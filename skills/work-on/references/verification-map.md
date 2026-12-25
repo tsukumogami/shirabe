@@ -938,7 +938,9 @@ definition, and the runner exits 16. `run-verification.sh` reads the runner's re
 unit: one that passed is `passed`, one that failed is `failed`, and the changed one is
 `definition-changed`, which is neither. It is the same when the runner exits 1 because
 another unit failed. The changed unit isn't started in the working tree instead, since only
-the old definition could be run there.
+the old definition could be run there. The exception is a run that exits 1 or 13 and leaves no
+readable record: nothing says then that a unit changed, and every unit of the call runs in the
+working tree, held to its old command.
 
 At exit 16 nothing passes without a line that says so. With a record that can't be read,
 every unit of the call is `failed`; a unit the record has no line for is `failed`; and a
@@ -959,7 +961,8 @@ which wasn't met; anything it can't read counts as not met:
 - the unit's `run` starts one entry of a suite list, and that list still has the same entries
   in the same order, with the same events, flags and commands. Their paths may only have
   gained globs, none starting with `!`, and an entry that ran on every change (`*`) still does;
-- a job the pull request starts for this change runs that entry. The job's workflow is
+- a job the pull request starts for this change runs that entry, and it has no matrix and no
+  `name` that differs from its id, by which its result is found. The job's workflow is
   unchanged, and so are every workflow that calls it, everything else under `.github/` but the
   other workflow files, and each local action its own steps use.
 
@@ -1066,8 +1069,8 @@ needs.
 
 A changed unit has rules of its own, which stand in for some of those below. It needs no
 `hosted` in its row: its jobs are the ones that run its suite-list entry, found in the
-workflows. It closes the route under the conditions
-[above](#a-unit-the-commit-changes), so the map and its own suite list may change, and other
+workflows. The route is open for it only when every condition
+[above](#a-unit-the-commit-changes) holds, so the map and its own suite list may change, and other
 workflow files too; every other path below still closes it, in both comparisons.
 
 `--open` decides whether the route is open, for the stored result at this head and

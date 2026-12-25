@@ -34,7 +34,8 @@
 #      name. That list has the same entries in the same order, each with the
 #      same events, flags and command; its paths may only have gained globs, as
 #      in 3, and one that ran on every change (`*`) still does.
-#   5. A job the pull request starts runs the entry (ci-argv-jobs.sh). The
+#   5. A job the pull request starts runs the entry (ci-argv-jobs.sh), and
+#      reports under its own id: no `name` that differs, no matrix. The
 #      job's workflow is unchanged, and so are every workflow that calls it,
 #      directly or through another, everything else under .github/ but the
 #      other workflow files, and each local action its own steps use. Not
@@ -328,6 +329,16 @@ EOF
         vc_cause "the workflows of the hosted jobs could not be read"
         return 1
     fi
+    # The lookup answers with job ids, and GitHub reports a job by its name.
+    if ! bad=$(jq -rn --argjson jobs "$jobs" --slurpfile w "$dir/m/wfs.jsonl" '
+            [$jobs[].jobs[] | {w: (.workflow | ltrimstr("./")), job}] | unique[] as $j
+            | $w[] | select((.workflow | ltrimstr("./")) == $j.w) | .doc.jobs[$j.job]
+            | select((.name != null and .name != $j.job) or .strategy.matrix != null)
+            | "the hosted job \($j.job) of \($j.w) reports under another name (it has a name or a matrix), so its result could not be found"'); then
+        vc_cause "the names of the hosted jobs could not be read"
+        return 1
+    fi
+    vc_causes "$bad"
     vc_workflows "$root" "$mb" "$head" "since the merge-base" "$dir" "$wfs" "$acts"
     vc_workflows "$root" "$VC_DEFAULT" "$VC_TREE" "against the default branch" "$dir" "$wfs" "$acts"
     [ -z "$VC_CAUSES" ] || return 1
