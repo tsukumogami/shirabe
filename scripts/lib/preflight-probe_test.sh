@@ -478,21 +478,23 @@ waited_out() { grep -q '^end ' "$WAIT_LOG"; }
 
 # preflight_probe_returns_at_call_speed
 #
-# Three questions, because each sees a break the others miss. The first
-# compares one probe with the same program run bare, so it catches a stall of
-# any origin that is large next to a call on this host. The second runs eight
-# probes and asks whether any of them waited out its budget. The third asks
-# whether the watchdog's sleep still had the capture pipe: the KILL that stops
-# the watchdog hides that defect from every clock.
+# Three questions, because each sees a break the others miss. The first asks
+# whether any of eight probes waited out its budget, which it can tell however
+# slow the host is. The second asks whether the watchdog's sleep still had the
+# capture pipe: the KILL that stops the watchdog hides that defect from every
+# clock. The third compares eight probes with eight bare calls, so it catches a
+# stall of any origin that is large next to a call on this host, in every probe
+# or in some of them. It comes last, and only when the first found nothing: five
+# rounds of probes that each wait out a budget would take the suite 20 minutes.
 PROBE_KEYS=""
 PROBE_DATA=""
 preflight_probe_capture "$FIX/fast"
 assert_eq "preflight_probe_returns_at_call_speed: the fast probe is usable" "ok" "$PREFLIGHT_PROBE_OUTCOME"
 
 # guard_on, guard_off: a hung probe whose child outlives the kill returns only
-# when that child ends. The guard ends it, after GUARD_SECS, and leaves a mark, so
-# the suite goes on. Keep work between the two calls: a subshell killed as it
-# starts can still run this suite's own EXIT trap.
+# when that child ends. The guard ends the child of $FIX/hang, after GUARD_SECS,
+# and leaves a mark, so the suite goes on. It is stopped with a KILL: a subshell
+# that gets a TERM as it starts can still run this suite's own EXIT trap.
 GUARD_MARK="$FIX/guard-fired"
 guard_on() {
     rm -f "$GUARD_MARK"
@@ -500,14 +502,15 @@ guard_on() {
     GUARD=$!
 }
 guard_off() {
-    kill "$GUARD" 2>/dev/null
+    kill -KILL "$GUARD" 2>/dev/null
     wait "$GUARD" 2>/dev/null
     stop_own_sleeps "$GUARD_SECS"
 }
 
-# bare_call <ms>: the programs a probe starts, with no watchdog to wait for. A
-# probe that waits out its budget, <ms> above 0, runs `ps` as well, and what that
-# costs grows with the number of processes on the host.
+# bare_call <ms>: the programs a probe starts, with no watchdog to wait for, and
+# always with $FIX/fast. It doesn't wait <ms>, the wait its probe is meant to
+# make: above 0 that probe runs out its budget and then runs `ps`, whose cost
+# grows with the number of processes on the host, so the bare call runs it too.
 bare_call() {
     if [ "$1" -gt 0 ] && [ -n "$PREFLIGHT_PROBE_PS" ]; then
         "$PREFLIGHT_PROBE_PS" -o pgid= -p "$$" >/dev/null 2>&1
@@ -521,41 +524,53 @@ bare_call() {
     )"
 }
 
-# keeps_pace <case> <fixture> <outcome> <ms>: passes when a probe of the fixture
-# takes less than <ms> plus four times the bare call. <ms> is the wait the probe
-# is meant to make. Four leaves room for the subshells and signals the bare call
-# doesn't have.
+# keeps_pace <case> <fixture> <outcome> <ms> <count>: passes when <count> probes of
+# the fixture take less than <ms> plus four times as many bare calls. <ms> is the
+# wait the probes are meant to make. Four leaves room for the subshells and
+# signals the bare call doesn't have.
 #
-# One such round is enough. A stall in the probe is there in every round; a busy
-# moment on the host isn't. Both sides hold one start of the clock's own python3.
-# The bare call has no time limit, so nothing is compared unless the bounded
-# probe above has answered.
-FAST_ANSWERED=$PREFLIGHT_PROBE_OUTCOME
+# One such round is enough. A stall that recurs within <count> probes is there in
+# every round; a busy moment on the host isn't. Both sides hold one start of the
+# clock's own python3. The bare call has no time limit, so nothing is compared
+# unless the bounded probes above have answered in time (PACE_READY). Only a
+# probe with a wait to make, <ms> above 0, is one of $FIX/hang and needs the
+# guard.
+PACE_READY=$PREFLIGHT_PROBE_OUTCOME
 keeps_pace() {
-    local name="$1" fixture="$2" want="$3" allowed="$4"
-    local round=0 pairs="" t0 t1 t2 bare probe
-    [ -n "$PY" ] && [ "$FAST_ANSWERED" = "ok" ] || return 0
-    while [ "$round" -lt 5 ]; do
-        guard_on
+    local name="$1" fixture="$2" want="$3" allowed="$4" count="$5"
+    local round=0 pairs="" why="" i t0 t1 t2 bare probe
+    [ -n "$PY" ] && [ "$PACE_READY" = "ok" ] || return 0
+    while [ "$round" -lt 5 ] && [ -z "$why" ]; do
         t0=$(now_ms)
-        bare_call "$allowed"
+        i=0
+        while [ "$i" -lt "$count" ]; do
+            bare_call "$allowed"
+            i=$(( i + 1 ))
+        done
         t1=$(now_ms)
-        preflight_probe_capture "$fixture"
+        [ "$allowed" -eq 0 ] || guard_on
+        i=0
+        while [ "$i" -lt "$count" ] && [ -z "$why" ]; do
+            preflight_probe_capture "$fixture"
+            [ "$PREFLIGHT_PROBE_OUTCOME" = "$want" ] || why="a probe's outcome was $PREFLIGHT_PROBE_OUTCOME, not $want"
+            i=$(( i + 1 ))
+        done
         t2=$(now_ms)
-        guard_off
+        if [ "$allowed" -gt 0 ]; then
+            guard_off
+            [ ! -e "$GUARD_MARK" ] || why="the guard had to end the probe's child"
+        fi
         bare=$(( t1 - t0 ))
         probe=$(( t2 - t1 ))
         pairs="$pairs $probe/$bare"
         round=$(( round + 1 ))
-        [ "$PREFLIGHT_PROBE_OUTCOME" = "$want" ] && [ ! -e "$GUARD_MARK" ] || break
-        if [ "$probe" -lt $(( allowed + bare * 4 )) ]; then
-            pass "$name: the probe took ${probe}ms, against ${bare}ms for a bare call"
+        if [ -z "$why" ] && [ "$probe" -lt $(( allowed + bare * 4 )) ]; then
+            pass "$name: $count probe(s) took ${probe}ms, against ${bare}ms for as many bare calls"
             return 0
         fi
     done
-    fail "$name: in $round round(s) no probe took less than ${allowed}ms plus four times a bare call; probe/bare in ms:$pairs; last outcome $PREFLIGHT_PROBE_OUTCOME"
+    fail "$name: ${why:-in $round rounds $count probe(s) never took less than ${allowed}ms plus four times as many bare calls}; probe/bare in ms:$pairs"
 }
-keeps_pace "preflight_probe_returns_at_call_speed" "$FIX/fast" ok 0
 
 SAVED_SLEEP=$PREFLIGHT_PROBE_SLEEP
 PREFLIGHT_PROBE_SLEEP=$REC_SLEEP
@@ -567,6 +582,7 @@ while [ "$I" -lt 8 ] && ! waited_out; do
 done
 if waited_out; then
     fail "preflight_probe_returns_at_call_speed: probe $I of a fast binary returned only after its whole budget ran out"
+    PACE_READY=no
 else
     pass "preflight_probe_returns_at_call_speed: eight probes returned and none waited out its budget"
 fi
@@ -590,6 +606,8 @@ assert_has "preflight_probe_returns_at_call_speed: that probe captured the stand
 assert_lacks "preflight_probe_returns_at_call_speed: the watchdog doesn't hold the capture pipe" \
     "$PREFLIGHT_PROBE_TEXT" "watchdog-output"
 PREFLIGHT_PROBE_SLEEP=$SAVED_SLEEP
+
+keeps_pace "preflight_probe_returns_at_call_speed" "$FIX/fast" ok 0 8
 
 # preflight_probe_leaves_no_sleep
 #
@@ -650,7 +668,7 @@ case "$WAITS" in
 esac
 if [ ! -e "$GUARD_MARK" ]; then
     pass "preflight_probe_kills_a_hung_binary: the probe returned by itself once the watchdog fired"
-    keeps_pace "preflight_probe_kills_a_hung_binary" "$FIX/hang" timeout 1000
+    keeps_pace "preflight_probe_kills_a_hung_binary" "$FIX/hang" timeout 1000 1
 else
     fail "preflight_probe_kills_a_hung_binary: the probe returned only once the guard stopped its child; either a descendant still holds the capture pipe or the watchdog never signalled"
 fi
@@ -677,7 +695,7 @@ if waited_out; then
     fail "the byte cap did not bound a runaway writer: the probe returned only after its whole budget ran out"
 else
     pass "the byte cap bounds a runaway writer before its budget runs out"
-    keeps_pace "the byte cap" "$FIX/flood" overcap 0
+    keeps_pace "the byte cap" "$FIX/flood" overcap 0 1
 fi
 
 echo
