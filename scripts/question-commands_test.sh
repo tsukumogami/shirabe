@@ -93,7 +93,8 @@
 #     doesn't count it on this machine, precedent leaves it out, seen and
 #     settle refuse it, and the question is open again
 #   an ask with a command is raised, stored, rendered, listed and read back
-#     with it; a command that breaks a check is refused naming the field,
+#     with it, in a code block whose fence is longer than any run of
+#     backquotes in it; a command that breaks a check is refused naming the field,
 #     nothing recorded; a stored key this version doesn't know is named and
 #     the ask still rendered, and one that opens with must_ is not rendered,
 #     with no command to withdraw it
@@ -314,10 +315,10 @@ fi
 
 # --- pending -----------------------------------------------------------------
 
-before=$(koto decisions list manager 2>/dev/null | cksum)
+before=$(koto decisions list manager --format v1 2>/dev/null) || before=
 "$SHIRABE" question pending --in manager >"$T/pending.out" 2>"$T/pending.err"
 RC=$?
-after=$(koto decisions list manager 2>/dev/null | cksum)
+after=$(koto decisions list manager --format v1 2>/dev/null)
 n_worker=$(jq --arg q "$Q_WORKER" '[.questions[], .held[] | select(.identity == $q)] | length' "$T/pending.out" 2>/dev/null)
 n_solo=$(jq --arg q "$Q_SOLO" '[.questions[], .held[] | select(.identity == $q)] | length' "$T/pending.out" 2>/dev/null)
 "$SHIRABE" question pending --in solo >"$T/pending-solo.out" 2>>"$T/pending.err"
@@ -329,7 +330,7 @@ if [ "$RC" -eq 0 ] && [ "$n_worker" = 1 ] && [ "$n_solo" = 0 ] && [ "$n_own" = 1
 else
     fail "pending exited $RC, worker $n_worker, solo at manager $n_solo, solo at solo $n_own: $(cat "$T/pending.out" "$T/pending-solo.out" "$T/pending.err")"
 fi
-if [ "$before" = "$after" ]; then
+if [ -n "$before" ] && [ "$before" = "$after" ]; then
     pass "pending recorded nothing in the session it read from"
 else
     fail "pending left a decision in manager"
@@ -379,11 +380,11 @@ if [ "$(jq -cS --arg q "$Q_KEYED" '.questions[] | select(.identity == $q) | .dec
 else
     fail "pending does not show the keys: $(cat "$T/keyed-pending.out" "$T/keyed.err")"
 fi
-before=$(koto decisions list keyed 2>/dev/null | cksum)
+before=$(koto decisions list keyed --format v1 2>/dev/null) || before=
 jq --argjson k "{$KEYS}" '. + $k' "$T/c1.json" >"$T/keyed-in.json"
 raise keyed "$T/keyed-in.json"
 if [ "$RC" -eq 1 ] && jq -e '.error.message | contains("`asks`")' "$T/raise.out" >/dev/null 2>&1 \
-    && [ "$before" = "$(koto decisions list keyed 2>/dev/null | cksum)" ]; then
+    && [ -n "$before" ] && [ "$before" = "$(koto decisions list keyed --format v1 2>/dev/null)" ]; then
     pass "raise refuses content holding those keys and records nothing"
 else
     fail "raise of content with the keys exited $RC: $(cat "$T/raise.out" "$T/raise.err")"
@@ -1494,6 +1495,22 @@ app_settle
 [ "$RC" -eq 0 ] && pass "settle takes an answer given through an app as its basis" \
     || fail "settle on an app's answer exited $RC: $(cat "$T/settle.out" "$T/settle.err")"
 
+# The gate's own test of whose answer it is, on an app's answer in the exact
+# form the koto release with koto#1286 prints: no `meaning`, the label as the
+# text. The function is run from its own text, with that form for `show`.
+gate_takes() {
+    (
+        eval "$(awk '$0 == "person_answer() {" { on = 1 } on { print } on && $0 == "}" { exit }' "$REPO/skills/work-on/scripts/decide-first-gate.sh")"
+        show() { jq "$1" "$REPO/scripts/fixtures/app-answer/show.json"; }
+        person_answer "$1" x
+    )
+}
+if gate_takes . && ! gate_takes '.counted = false' && ! gate_takes 'del(.counted)'; then
+    pass "decide-first-gate takes an app's answer with no meaning as the owner's only where koto counts it"
+else
+    fail "decide-first-gate's person_answer on an app's answer with no meaning"
+fi
+
 # --- an ask's command, and keys this version doesn't know --------------------
 
 koto init asker --template "$T/two.md" >/dev/null 2>"$T/init.err" || fail "koto init asker: $(cat "$T/init.err")"
@@ -1511,12 +1528,48 @@ if [ -n "$Q_CMD" ] && [ "$(jq -r '.command' "$T/cmd.bytes")" = "$COMMAND" ] \
 else
     fail "raise of an ask with a command: $(cat "$T/raise.out" "$T/raise.err" "$T/cmd.bytes" "$T/cmd.err")"
 fi
-if jq -e --arg q "$Q_CMD" --arg c "$COMMAND" '.prompts[0] | .commands[$q] == $c and (.text | contains("Command: " + $c))' "$T/cmd-render.out" >/dev/null \
+if jq -e --arg q "$Q_CMD" --arg c "$COMMAND" '.prompts[0] | .commands[$q] == $c and (.text | contains("\n\nCommand:\n\n```\n" + $c + "\n```\n\n"))' "$T/cmd-render.out" >/dev/null \
     && jq -e --arg q "$Q_CMD" --arg c "$COMMAND" '[.questions[] | select(.identity == $q and .command == $c)] | length == 1' "$T/cmd-pending.out" >/dev/null; then
     pass "render and pending show the command as it was raised"
 else
     fail "the command is not shown as raised: $(cat "$T/cmd-render.out" "$T/cmd-pending.out" "$T/cmd.err")"
 fi
+# The fence is longer than the command's longest run of backquotes, the run it
+# ends in included, and the command is the one line between the two.
+# shellcheck disable=SC2016
+TICKED='ls *.md `cat list` # ```'
+jq --arg c "$TICKED" '. + {command: $c}' "$T/plain.json" >"$T/ticked.json"
+raise asker "$T/ticked.json" --attempt "$(attempt asker)"
+Q_TICKED=$(jq -r '.identity // empty' "$T/raise.out")
+"$SHIRABE" question render "$Q_TICKED" >"$T/ticked-render.out" 2>"$T/ticked.err"
+if [ -n "$Q_TICKED" ] && jq -e --arg q "$Q_TICKED" --arg c "$TICKED" '.prompts[0] | .commands[$q] == $c and (.text | contains("\n\nCommand:\n\n````\n" + $c + "\n````\n\n"))' "$T/ticked-render.out" >/dev/null; then
+    pass "a command holding backquotes and an asterisk is shown whole in a code block with a longer fence"
+else
+    fail "a command holding backquotes and an asterisk: $(cat "$T/raise.out" "$T/raise.err" "$T/ticked-render.out" "$T/ticked.err")"
+fi
+# A code fence at the start of a part of the ask's text is shown as typed, by
+# identity and with --need, and the command stays alone in its block.
+# shellcheck disable=SC2016
+FENCE_IN='```sh is the first word.'
+# shellcheck disable=SC2016
+FENCE_OUT='\`\`\`sh is the first word.'
+jq --arg c "$TICKED" --arg x "$FENCE_IN" '. + {command: $c, context: $x}' "$T/plain.json" >"$T/fence-ask.json"
+raise asker "$T/fence-ask.json" --attempt "$(attempt asker)"
+Q_FENCE=$(jq -r '.identity // empty' "$T/raise.out")
+"$SHIRABE" question render "$Q_FENCE" >"$T/fence-ask.out" 2>"$T/fence-ask.err"
+jq 'del(.options) + {need: "reserved-step", needed: "Run the listing.", label: "fence need"}' "$T/fence-ask.json" >"$T/fence-need.json"
+raise asker "$T/fence-need.json"
+Q_FENCE_NEED=$(jq -r '.identity // empty' "$T/raise.out")
+"$SHIRABE" question render --need "$Q_FENCE_NEED" >"$T/fence-need.out" 2>>"$T/fence-ask.err"
+for form in fence-ask fence-need; do
+    if jq -e --arg c "$TICKED" --arg x "$FENCE_OUT" --arg in "$FENCE_IN" '.prompts[0]
+        | (.text | contains("\n\n" + $x + "\n\n") and contains("\n\nCommand:\n\n````\n" + $c + "\n````\n\n"))
+        and (.questions[0].question | startswith($in + "\n\n"))' "$T/$form.out" >/dev/null; then
+        pass "a code fence at the start of a part of the ask's text is shown as typed, with the command in a code block ($form)"
+    else
+        fail "a code fence at the start of a part of the ask's text ($form): $(cat "$T/raise.out" "$T/raise.err" "$T/$form.out" "$T/fence-ask.err")"
+    fi
+done
 BAD_ATTEMPT=$(attempt asker)
 before=$(koto decisions list asker --format v1 2>/dev/null | cksum)
 jq '. + {command: "gh pr merge 12\nrm notes"}' "$T/plain.json" >"$T/bad-cmd.json"

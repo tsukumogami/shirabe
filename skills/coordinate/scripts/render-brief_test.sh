@@ -1098,6 +1098,10 @@ UA='[{"identity": "'"$QID"'", "answer": "coord-a:12", "text": "Pin v2.1.0.\nKeep
 UB=$(bash "$S" --input "$(variant unseen "$COORD"' | .role = "manager" | .unseen_answers = '"$UA")" --stdout)
 has "unseen: its own section" "$UB" "## Owner answers not yet marked seen"
 has "unseen: one line with the identity, label, text and answer" "$UB" "- \`$QID\` (loader-pin): Pin v2.1.0. Keep main out. (answer \`coord-a:12\`)"
+UP=$(bash "$S" --input "$(variant unseen-app "$COORD"' | .role = "manager" | .unseen_answers = ('"$UA"' | .[0].program = "desk-app")')" --stdout)
+has "unseen: an answer given through an app names the app" "$UP" "Keep main out. (answer \`coord-a:12\`, given through the app desk-app)"
+refused "unseen: an app's name on two lines" "$(variant unseen-app2 "$COORD"' | .role = "manager" | .unseen_answers = ('"$UA"' | .[0].program = "desk\napp")')" \
+    'unseen_answers[0].program: one line'
 has "unseen: how to mark it" "$UB" 'mark it with `shirabe question seen <answer> --in <your session>`'
 eq  "unseen: the section sits before Keep-alive" "## Owner answers not yet marked seen|## Keep-alive|" \
     "$(printf '%s\n' "$UB" | grep '^## ' | tail -2 | tr '\n' '|')"
