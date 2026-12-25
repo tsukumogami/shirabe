@@ -1966,7 +1966,7 @@ for p in "$ROOT"/pid.*; do
     [ -s "$p" ] && process_running "$(cat "$p")" && alive="$alive ${p##*/}=$(cat "$p")"
 done
 if [ "$RC" = 143 ] && [ -s "$ROOT/pid.two" ] && [ -s "$ROOT/pid.two.child" ] \
-    && [ ! -e "$ROOT/pid.three" ] && [ -z "$alive" ] \
+    && [ ! -e "$ROOT/pid.three.child" ] && [ ! -e "$ROOT/pid.three" ] && [ -z "$alive" ] \
     && [ -z "$(ls "$WORK/many-tmp")" ]; then
     pass "TERM with two cases running kills both, starts no third and leaves no scratch directory"
 else
