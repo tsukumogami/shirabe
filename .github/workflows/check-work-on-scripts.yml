@@ -97,6 +97,9 @@ on:
       - 'scripts/check-skill.sh'
       - '.github/workflows/check-skill-gate.yml'
       - 'skills/*/check-skill.tsv'
+      # The macOS jobs install yq through this action, so a change to it
+      # alone has to run them.
+      - '.github/actions/setup-suites/action.yml'
       # An edit to this workflow changes what runs, so it has to run the suite.
       - '.github/workflows/check-work-on-scripts.yml'
   # Also on main, so a change that breaks the suite shows on the push that
@@ -161,6 +164,9 @@ on:
       - 'scripts/check-skill.sh'
       - '.github/workflows/check-skill-gate.yml'
       - 'skills/*/check-skill.tsv'
+      # The macOS jobs install yq through this action, so a change to it
+      # alone has to run them.
+      - '.github/actions/setup-suites/action.yml'
       - '.github/workflows/check-work-on-scripts.yml'
 
 env:
