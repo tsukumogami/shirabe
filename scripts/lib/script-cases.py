@@ -164,7 +164,7 @@ Exit codes:
       the cases: a SHIRABE_BIN that isn't executable, or a source tree whose
       build can't be had
   3 - a missing prerequisite (git)
-  130, 143 - stopped by INT or TERM; the running case's group is killed
+  130, 143 - stopped by INT or TERM; every running case's group is killed
 """
 
 import hashlib
@@ -532,8 +532,11 @@ def stop_on_signal(signum, _frame):
     """TERM or INT: kill every running case's group, then exit 128+signal.
 
     SystemExit unwinds through execute()'s finally, or waits for the threads
-    running it, so each case's scratch directory is removed too.
+    running it, so each case's scratch directory is removed too. A second
+    signal is ignored: it would cut that removal short.
     """
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
     with LOCK:
         STOPPING.set()
         for pgid in list(RUNNING):
