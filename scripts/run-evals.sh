@@ -28,18 +28,21 @@
 #                         Accepted and ignored: a script case runs once
 #
 # A selection that runs no script case (a skill with only descriptions, or a
-# --scenario that matches none) prints `no case ran: <skill>: <why>` and
-# exits 0; --all also prints `warning: uncovered: <skill>` for each skill
-# with no script case.
+# --scenario that matches none) prints `no case ran: <skill>: <why>`. A skill
+# with no script case is uncovered, whatever was selected: the run prints
+# `UNCOVERED <skill>: <why>` and exits 1, unless the skill's evals.json
+# declares an exemption script-cases.py accepts, which it prints with its
+# reason (`exempt: <skill>: <reason>`).
 #
 # A run needs python3, git (script-cases.py checks a case's script is
 # tracked) and whatever its cases' scripts need (koto, for the hand-off
 # checks). --list needs python3 only. Every path runs on macOS /bin/bash 3.2.
 #
 # Exit codes (a selection's are script-cases.py's):
-#   0  Every script case run passed, or the selection ran none; --list
-#   1  A script case failed or was refused, a usage error in the arguments
-#      this script reads, or --help
+#   0  Every script case run passed, or the selection ran none, and no skill
+#      is uncovered; --list
+#   1  A script case failed or was refused, a skill is uncovered, a usage error
+#      in the arguments this script reads, or --help
 #   2  A usage error script-cases.py caught, a file it could not read or
 #      write, or no shirabe for the cases (a SHIRABE_BIN that isn't an
 #      executable, or shirabe's source tree with no build it can make)
@@ -84,7 +87,7 @@ usage() {
   echo "  --summary-out <file>  Write a script-cases-summary/v1 JSON summary of the skills run"
   echo "  --runs, --release-subset, --no-baseline  Accepted and ignored: a script case runs once"
   echo ""
-  echo "  Description cases never run; a selection that runs no case says so and exits 0."
+  echo "  Description cases never run; a skill with no script case and no exemption exits 1."
   exit 1
 }
 

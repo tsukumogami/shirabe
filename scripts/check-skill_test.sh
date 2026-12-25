@@ -118,11 +118,11 @@ new_tree() {
     mkdir -p "$ROOT/skills/demo/evals"
     # The script-case check runs the tree's own runner, so each tree has a copy.
     mkdir -p "$ROOT/scripts/lib"
-    cp "$SCRIPT_DIR/lib/script-cases.py" "$ROOT/scripts/lib/"
+    cp "$SCRIPT_DIR/lib/script-cases.py" "$SCRIPT_DIR/lib/check-evals-shape.py" "$ROOT/scripts/lib/"
     printf -- '---\nname: demo\ndescription: A demo skill.\n---\n\n# Demo\n' \
         > "$ROOT/skills/demo/SKILL.md"
     cat > "$ROOT/skills/demo/evals/evals.json" <<'EOF'
-{"skill_name": "demo", "evals": [
+{"skill_name": "demo", "script_case_exemption": "It hands work to nothing.", "evals": [
   {"grader": "description", "id": 1, "name": "first", "prompt": "do the thing", "expectations": ["it does the thing"]}
 ]}
 EOF
@@ -230,7 +230,7 @@ expect "an eval with neither list non-empty fails, naming it" 1 \
     "eval 'bare' (#2): needs a non-empty \`expectations\` or \`assertions\` list"
 
 new_tree
-write_evals '{"evals": [{"grader": "description", "name": "a", "prompt": "p", "assertions": [{"text": "t"}]}]}'
+write_evals '{"script_case_exemption": "It hands work to nothing.", "evals": [{"grader": "description", "name": "a", "prompt": "p", "assertions": [{"text": "t"}]}]}'
 run_check
 expect "assertions is accepted in place of expectations" 0
 
@@ -1309,6 +1309,12 @@ else
     pass "  ... and prints no 0 of 0 count"
 fi
 
+if out_has "exempt: demo: It hands work to nothing."; then
+    pass "  ... and shows the exemption it passes by"
+else
+    fail "  ... and shows the exemption it passes by"
+fi
+
 new_tree
 rm "$ROOT/skills/demo/evals/evals.json"
 printf -- '---\nname: demo\ndescription: d\ndisable-model-invocation: true\n---\n' \
@@ -1316,6 +1322,19 @@ printf -- '---\nname: demo\ndescription: d\ndisable-model-invocation: true\n---\
 run_check
 expect "a skill with no evals.json has no script cases of its own" 0 \
     "no case ran: demo: no script case of its own and none hands off to it"
+
+new_tree
+write_evals '{"evals": [{"grader": "description", "name": "a", "prompt": "p", "expectations": ["e"]}]}'
+run_check
+expect "a skill with no script case and no exemption fails the check, named" 1 \
+    "FAIL: script cases: demo is uncovered: no script case and no exemption"
+
+new_tree
+echo 'Then invoke `/caller <topic>`.' >> "$ROOT/skills/demo/SKILL.md"
+mkdir -p "$ROOT/skills/caller"
+run_check
+expect "an exemption on a skill that makes a hand-off fails the check" 1 \
+    "FAIL: script cases: demo is uncovered: its exemption is refused" "skills/demo/SKILL.md:"
 
 new_tree
 rm "$ROOT/scripts/lib/script-cases.py"
@@ -1420,6 +1439,22 @@ if [ -e "$ROOT/mark.ran" ]; then
 else
     pass "  ... and no graded case's run is executed"
 fi
+
+# demo loses its own case: caller's still passes, so only the coverage check
+# can fail the gate, at one case at a time and at several.
+for jobs in 1 4; do
+    case_repo
+    write_evals '{"evals": [{"grader": "description", "name": "a", "prompt": "p", "expectations": ["e"]}]}'
+    CHECK_SKILL_JOBS=$jobs run_check
+    expect "an uncovered skill fails the check beside a passing hand-off case, at CHECK_SKILL_JOBS=$jobs" 1 \
+        "script cases at once: up to $jobs " \
+        "FAIL: script cases: demo is uncovered: no script case and no exemption"
+    if out_has "script case: caller"; then
+        fail "  ... but blames the case that passed"
+    else
+        pass "  ... and blames no case that passed"
+    fi
+done
 
 case_repo
 set_case caller 7 run scripts/cases/broken.sh

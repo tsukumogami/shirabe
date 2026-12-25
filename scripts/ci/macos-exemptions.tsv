@@ -15,6 +15,7 @@
 # Remove a suite's row in the change that puts it on macOS or deletes it: the
 # check fails on a row whose suite now has a route or no longer exists.
 
+scripts/check-rule-registry-clear_test.sh	it tests one function of scripts/check-rule-registry.sh, a check that runs only in CI, on Linux; no skill, hook or gate runs it (scripts/bash-floor/rule-registry.list)
 scripts/check-rule-registry_1_test.sh	the check it tests runs only in CI, on Linux; no skill, hook or gate runs it, and its four suites take 43 minutes on macOS (scripts/bash-floor/rule-registry.list)
 scripts/check-rule-registry_2_test.sh	the check it tests runs only in CI, on Linux; no skill, hook or gate runs it, and its four suites take 43 minutes on macOS (scripts/bash-floor/rule-registry.list)
 scripts/check-rule-registry_3_test.sh	the check it tests runs only in CI, on Linux; no skill, hook or gate runs it, and its four suites take 43 minutes on macOS (scripts/bash-floor/rule-registry.list)

@@ -3,7 +3,8 @@
 # suite runner filters its list through when a CI job sets SUITE_SLICE=i/n.
 #
 # Proves the partition (for lists of 1, 2 and 127 suites, with and without a
-# cost table, every suite lands in exactly one slice for n from 1 to 8), the
+# cost table, and for the coordinate floor list with its own, every suite
+# lands in exactly one slice for n from 1 to 8), the
 # balance bound (the heaviest slice exceeds the lightest by no more than the
 # costliest suite), determinism across runs and locales, the pass-through
 # when no slice is set, empty slices, and every refusal.
@@ -109,6 +110,15 @@ for count in 1 2 127; do
     check_partition "$count suites, no cost table" "$T/list$count" ""
     check_partition "$count suites, with a cost table" "$T/list$count" "$T/costs$count"
 done
+
+# The macOS floor's coordinate list with its own cost table, as
+# macos-floor.yml's coordinate slices run it, plus a test file that has no
+# cost row yet: every file still lands in exactly one slice.
+ROOT="$HERE/../.."
+sed -e '/^#/d' -e '/^workflow:/d' -e '/^$/d' "$ROOT/scripts/bash-floor/coordinate.list" > "$T/coordinate"
+printf 'skills/coordinate/scripts/no-cost-row_test.sh\n' >> "$T/coordinate"
+check_partition "the coordinate floor list and a file with no cost row" "$T/coordinate" \
+    "$ROOT/skills/coordinate/check-skill.tsv"
 
 # Balance is by cost, not by count: one suite as costly as eight others
 # together gets a slice to itself.

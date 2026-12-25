@@ -68,11 +68,12 @@ consistency | pr | scripts/**,README.md,CLAUDE.md,.tsuku.toml,docs/guides/**,ref
 check-cost-rows | pr,push | skills/*/scripts/*_test.sh,skills/*/check-skill.tsv,scripts/check-cost-rows.sh,scripts/check-cost-rows_test.sh,.github/workflows/check-cost-rows.yml | - | bash scripts/check-cost-rows_test.sh && bash scripts/check-cost-rows.sh
 test | pr | scripts/coordination-gate-refs.sh,scripts/coordination-gate-refs_test.sh,skills/execute/scripts/testdata/rendered-body-*.md,.github/workflows/lifecycle.yml,.github/workflows/check-coordination-gate-refs.yml,scripts/lifecycle-merge-gate-detect_test.sh | - | bash scripts/coordination-gate-refs_test.sh && bash scripts/lifecycle-merge-gate-detect_test.sh
 check-tool-diagnostic-discards | pr | skills/**,references/tool-diagnostic-discards.md,scripts/check-tool-diagnostic-discards.sh,scripts/check-tool-diagnostic-discards_test.sh,.github/workflows/check-tool-diagnostic-discards.yml | - | bash scripts/check-tool-diagnostic-discards_test.sh
-check-evals | pr | skills/** | - | scripts/check-evals-exist.sh
+check-evals | pr | skills/**,scripts/check-evals-exist.sh,scripts/lib/script-cases.py,scripts/lib/check-evals-shape.py,scripts/check-handoff.routes.tsv | - | scripts/check-evals-exist.sh
 # The coverage check's own suite, on fixture skill trees: no record row, so a
-# name of its own. It warns about uncovered skills and fails only on a missing
-# evals.json, and the suite holds both.
-test-check-evals-exist | pr | scripts/check-evals-exist.sh,scripts/check-evals-exist_test.sh,scripts/lib/koto-test-guard.sh | - | bash scripts/check-evals-exist_test.sh
+# name of its own. The check fails on a missing evals.json and on an uncovered
+# skill, by the runner's rule, so the suite copies the runner and the shape
+# check it loads.
+test-check-evals-exist | pr | scripts/check-evals-exist.sh,scripts/check-evals-exist_test.sh,scripts/lib/script-cases.py,scripts/lib/check-evals-shape.py,scripts/lib/koto-test-guard.sh | - | bash scripts/check-evals-exist_test.sh
 # The finding reader's suite, on fixture issues a stubbed gh serves: it needs
 # jq and no network. No workflow ran it before this entry (shirabe#2358), so
 # the record has no row for it; the paths are what the reader loads.
@@ -106,7 +107,8 @@ decider-declarations | pr | skills/*/koto-templates/**,skills/*/scripts/**,scrip
 check-template-consistency | pr | skills/*/koto-templates/**,skills/*/koto-templates/*.mermaid.md,koto-templates/doc-criteria/**,scripts/validate-template-mermaid.sh,scripts/validate-template-mermaid_test.sh,scripts/ci-gate-expression_test.sh,scripts/lib/koto-gates.sh,.github/workflows/check-template-consistency.yml | - | bash scripts/validate-template-mermaid.sh && bash scripts/validate-template-mermaid_test.sh && bash scripts/ci-gate-expression_test.sh && bash scripts/lib/koto-gates_test.sh
 
 # -- the workflow guards ------------------------------------------------------
-check-ci-layout | pr | * | - | bash scripts/check-ci-layout_test.sh && bash scripts/check-ci-layout.sh && bash scripts/check-former-filters_test.sh && bash scripts/check-former-filters.sh
+# On a push too: two pull requests that each pass can break a rule together.
+check-ci-layout | pr,push | * | - | bash scripts/check-ci-layout_test.sh && bash scripts/check-ci-layout.sh && bash scripts/check-former-filters_test.sh && bash scripts/check-former-filters.sh
 # The skill gate's path table against the shared helpers the skills' suites
 # source: a row that misses one would let a change to it pass unrun.
 skill-paths-helpers | pr | skills/*/scripts/**,scripts/lib/**,scripts/ci/skill-paths.tsv,scripts/ci/skill-paths_test.sh | - | bash scripts/ci/skill-paths_test.sh
@@ -193,6 +195,7 @@ test-rule-registry@check-rule-registry_1 | pr | references/**,skills/**,scripts/
 test-rule-registry@check-rule-registry_2 | pr | references/**,skills/**,scripts/**,scripts/bash-floor/rule-registry.list,hooks/**,koto-templates/**,crates/**,docs/guides/**,docs/designs/current/DESIGN-output-gates.md,docs/measurement/offload-baseline/template-pin.json,CLAUDE.md,.claude-plugin/plugin.json,.github/workflows/check-rule-registry.yml | - | bash scripts/check-rule-registry_2_test.sh
 test-rule-registry@check-rule-registry_3 | pr | references/**,skills/**,scripts/**,scripts/bash-floor/rule-registry.list,hooks/**,koto-templates/**,crates/**,docs/guides/**,docs/designs/current/DESIGN-output-gates.md,docs/measurement/offload-baseline/template-pin.json,CLAUDE.md,.claude-plugin/plugin.json,.github/workflows/check-rule-registry.yml | - | bash scripts/check-rule-registry_3_test.sh
 test-rule-registry@check-rule-registry_4 | pr | references/**,skills/**,scripts/**,scripts/bash-floor/rule-registry.list,hooks/**,koto-templates/**,crates/**,docs/guides/**,docs/designs/current/DESIGN-output-gates.md,docs/measurement/offload-baseline/template-pin.json,CLAUDE.md,.claude-plugin/plugin.json,.github/workflows/check-rule-registry.yml | - | bash scripts/check-rule-registry_4_test.sh
+test-rule-registry@check-rule-registry-clear | pr | references/**,skills/**,scripts/**,scripts/bash-floor/rule-registry.list,hooks/**,koto-templates/**,crates/**,docs/guides/**,docs/designs/current/DESIGN-output-gates.md,docs/measurement/offload-baseline/template-pin.json,CLAUDE.md,.claude-plugin/plugin.json,.github/workflows/check-rule-registry.yml | - | bash scripts/check-rule-registry-clear_test.sh
 test-rule-registry@rule-registry | pr | references/**,skills/**,scripts/**,scripts/bash-floor/rule-registry.list,hooks/**,koto-templates/**,crates/**,docs/guides/**,docs/designs/current/DESIGN-output-gates.md,docs/measurement/offload-baseline/template-pin.json,CLAUDE.md,.claude-plugin/plugin.json,.github/workflows/check-rule-registry.yml | - | bash scripts/rule-registry_test.sh
 test-rule-registry@rule-lifecycle | pr | references/**,skills/**,scripts/**,scripts/bash-floor/rule-registry.list,hooks/**,koto-templates/**,crates/**,docs/guides/**,docs/designs/current/DESIGN-output-gates.md,docs/measurement/offload-baseline/template-pin.json,CLAUDE.md,.claude-plugin/plugin.json,.github/workflows/check-rule-registry.yml | - | bash scripts/rule-lifecycle_test.sh
 test-rule-registry@rule-dispute | pr | references/**,skills/**,scripts/**,scripts/bash-floor/rule-registry.list,hooks/**,koto-templates/**,crates/**,docs/guides/**,docs/designs/current/DESIGN-output-gates.md,docs/measurement/offload-baseline/template-pin.json,CLAUDE.md,.claude-plugin/plugin.json,.github/workflows/check-rule-registry.yml | - | bash scripts/rule-dispute_test.sh

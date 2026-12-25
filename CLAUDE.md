@@ -273,8 +273,11 @@ declares which with its `grader`. Its descriptions (`"grader": "description"`)
 describe its behaviour and never run: no path runs one, not the pull request,
 the release or a schedule. Its script-graded cases (`"grader": "script"`) run
 a command and need no model. Coverage counts script-graded cases only: a
-skill with none is uncovered, and the eval tooling names it in a warning,
-`warning: uncovered: <skill>`, not a failure. A skill whose koto templates
+skill with none is uncovered, and the eval run, the pull request's skill gate
+and `scripts/check-evals-exist.sh` fail, naming it. A skill that hands work to
+no other skill declares `"script_case_exemption": "<reason>"` in its
+`evals.json` instead; the run prints it, and refuses it on a skill that does
+make a hand-off (`AGENTS.md`, Eval Requirement). A skill whose koto templates
 hand off to another skill needs a script-graded case per hand-off target,
 which the shape check derives from the templates and requires.
 
@@ -299,7 +302,7 @@ case until a person confirms it.
 For a local run, use `scripts/run-evals.sh <skill>`. It runs the skill's
 script-graded cases on any host, macOS's bash 3.2 included, and lists its
 descriptions without running them. A skill with only descriptions prints
-`no case ran: <skill>: <why>` and exits 0.
+`no case ran: <skill>: <why>`, and exits 0 only when it is exempt.
 
 ## Suites That Skip Themselves
 
