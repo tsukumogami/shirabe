@@ -943,10 +943,17 @@ Refusals:
 
 A pick the owner made in a prompt can still be recorded after its turn ends,
 from the same harness session, with the command that failed or its `retry`. A
-person has to have been able to answer in the turn the pick was made. What
-came after it in the session's record decides the rest:
+person has to have been able to answer in the turn the pick was made.
 
-- **The owner typed nothing since:** the pick is recorded. A background
+A pick from an earlier turn is stored only when koto reports no part of the
+question's records that it couldn't read. Older versions of koto don't report
+this, so there the pick is refused and you're asked again.
+
+What came after the pick in the session's record, and what koto holds for the
+question, decide the rest:
+
+- **The owner typed nothing since:** the pick is recorded, unless one of the
+  cases below holds. A background
   notice, a wake-up, another session's message or a pick in a prompt for
   another question isn't typing.
 - **The owner typed something since:** the command records nothing and exits 1
@@ -1060,10 +1067,6 @@ When no record of the harness session can be found, the pick is refused, with
 or without `--call`: nothing says when it was made.
 
 #### What koto holds besides the answer
-
-A pick from an earlier turn is stored only when koto reports no part of the
-question's records that it couldn't read. Older versions of koto don't report
-this, so there the pick is refused and you're asked again.
 
 koto also lists entries it doesn't count, such as an owner's answer from a
 machine whose key this one doesn't hold. The question then reads as open, though
