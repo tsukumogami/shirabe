@@ -680,7 +680,7 @@ fn the_flag_goes_with_no_typed_or_relayed_answer() {
 #[test]
 fn what_was_typed_in_a_copied_session_is_shown() {
     let s = session(&[]);
-    let mut rows = vec![
+    let mut rows = [
         typed("P2", 2, "m2", "what is pending?"),
         ask(CALL, QUESTION),
         picked("P3", CALL),
