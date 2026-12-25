@@ -121,7 +121,9 @@ mkdir -p "$KOTO_STUB_STORE"
 # appended to $FIX/comments, one record per comment; $FIX/comment.fail makes
 # it fail), api repos/acme/widgets/actions/runs?head_sha=... ($FIX/runs.json,
 # --jq applied; a 502 without it), api repos/<r>/contents/... (404: no
-# hosted-CI declaration). Every
+# hosted-CI declaration). A job's annotations are $FIX/notes-<job id>.json
+# (.fail: an error to answer instead; .502: how many reads answer 502 first;
+# none of them: a 404), a run's jobs $FIX/jobs-<run id>.json. Every
 # call is logged to $FIX/gh.log. The fixture's path is written in, since koto
 # runs a gate in a cleared environment.
 FIX="$WORKDIR/fix"
@@ -147,6 +149,22 @@ case "$1 ${2:-}" in
         { cat "$body"; echo "----"; } >> "$FIX/comments" ;;
     "api repos/acme/widgets/actions/runs?head_sha="*)
         if [ -f "$FIX/runs.json" ]; then out < "$FIX/runs.json"; else echo "gh: HTTP 502" >&2; exit 1; fi ;;
+    "api repos/acme/widgets/check-runs/"*/annotations*)
+        id=${2#*/check-runs/}
+        id=${id%%/*}
+        if [ -f "$FIX/notes-$id.fail" ]; then cat "$FIX/notes-$id.fail" >&2; exit 1; fi
+        if [ -f "$FIX/notes-$id.502" ] && [ "$(cat "$FIX/notes-$id.502")" -gt 0 ]; then
+            echo $(($(cat "$FIX/notes-$id.502") - 1)) > "$FIX/notes-$id.502"
+            echo "gh: Server Error (HTTP 502)" >&2
+            exit 1
+        fi
+        [ -f "$FIX/notes-$id.json" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+        cat "$FIX/notes-$id.json" ;;
+    "api repos/acme/widgets/actions/runs/"*/jobs*)
+        id=${2#*/actions/runs/}
+        id=${id%%/*}
+        [ -f "$FIX/jobs-$id.json" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+        cat "$FIX/jobs-$id.json" ;;
     "api repos/"*) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
     *) echo "gh stub: unexpected call: $*" >&2; exit 1 ;;
 esac
@@ -467,6 +485,112 @@ run_gate g7
 eq "gate: the next green read posts it" 1 "$(comments)"
 eq "gate: and the line now says posted, once" "1 0" \
     "$(key_of g7 ci_outside_failures.txt | grep -c "${TAB}posted\$") $(key_of g7 ci_outside_failures.txt | grep -c 'not-posted$')"
+
+# A cancelled check outside the set (#3211). GitHub ends a job at its time
+# limit as cancelled, like one that was called off, and only the job's
+# annotations differ. At its limit it gets the failed check's note; not known
+# why, a note that says so; called off, nothing. The gate stays green.
+JOBS=https://github.com/acme/widgets/actions/runs/20/job
+AT_LIMIT="The job has exceeded the maximum execution time of 45m0s"
+GENERIC="The operation was canceled."
+# notes <job id> [<level> <message>]...: the job's annotations.
+notes() {
+    local f="$FIX/notes-$1.json"
+    shift
+    while [ $# -gt 0 ]; do
+        jq -cn --arg l "$1" --arg m "$2" '{annotation_level: $l, message: $m}'
+        shift 2
+    done | jq -s . > "$f"
+}
+# outside <check json>...: a green relevant set and these checks beside it.
+outside() {
+    rm -f "$FIX/comments" "$FIX"/notes-*
+    checks "$C_LINT_PASS" "$C_SCAN_PASS" "$C_GATE_PASS" "$@"
+}
+note_reads() { grep -c "check-runs/$1" "$FIX/gh.log"; }
+export GH_RETRY_DELAYS="0 0 0"
+
+outside "$(ck slow-check Slow fail "$JOBS/500")"
+run_gate gc0
+FAILED_BODY=$(cat "$FIX/comments" 2>/dev/null)
+
+# Slow rather than stuck, and it would have failed later: before it had a
+# limit it ended as failed, and was noted.
+outside "$(ck slow-check Slow cancel "$JOBS/500")"
+notes 500 failure "$AT_LIMIT" failure "$GENERIC"
+run_gate gc1
+eq "gate: an outside job stopped at its time limit doesn't hold" 0 "$GOT"
+eq "gate: a job at its time limit gets the failed check's note" "$FAILED_BODY" "$(cat "$FIX/comments" 2>/dev/null)"
+eq "gate: a job at its time limit is recorded as a failed one is" "$H1${TAB}Slow${TAB}slow-check${TAB}$JOBS/500${TAB}posted" "$(key_of gc1 ci_outside_failures.txt)"
+run_gate gc1
+eq "gate: a job at its time limit gets no second note at the same head" 1 "$(comments)"
+eq "gate: a noted job's annotations aren't read again" 1 "$(note_reads 500)"
+
+for text in "Canceling since a higher priority waiting request for Slow-7 exists" \
+    "The run was canceled by @someone." \
+    "The run was canceled forcefully by @someone." \
+    'The strategy configuration was canceled because "slow.x" failed'; do
+    outside "$(ck slow-check Slow cancel "$JOBS/500")"
+    notes 500 failure "$text" failure "$GENERIC"
+    run_gate gc2
+    eq "gate: an outside check cancelled with [$text] is green with no note" "0 0 " "$GOT $(comments) $(key_of gc2 ci_outside_failures.txt)"
+done
+outside "$(ck slow-check Slow cancel "$JOBS/500")"
+notes 500
+echo '{"jobs": [{"id": 500, "run_attempt": 1, "name": "t", "conclusion": "cancelled", "started_at": "a", "completed_at": "b"}]}' > "$FIX/jobs-20.json"
+run_gate gc2
+eq "gate: an outside check with no failure annotation is green with no note" "0 0 " "$GOT $(comments) $(key_of gc2 ci_outside_failures.txt)"
+
+# unknown_note <session> <label>: green, one note that says the reason isn't known.
+unknown_note() {
+    run_gate "$1"
+    eq "gate: $2 doesn't hold" 0 "$GOT"
+    eq "gate: $2 gets one note" 1 "$(comments)"
+    case "$(cat "$FIX/comments" 2>/dev/null)" in
+        *"was cancelled"*"known why"*"at its time limit"*'`slow-check`'*) pass "gate: $2: the note says it isn't known why" ;;
+        *) fail "gate: $2: the note: $(cat "$FIX/comments" 2>/dev/null)" ;;
+    esac
+    eq "gate: $2 is recorded as not known" 1 "$(key_of "$1" ci_outside_failures.txt | grep -c "${TAB}slow-check${TAB}.*${TAB}posted${TAB}reason-unknown\$")"
+}
+outside "$(ck slow-check Slow cancel "$JOBS/500")"
+echo "gh: Resource not accessible by personal access token (HTTP 403)" > "$FIX/notes-500.fail"
+unknown_note gc3 "a cancelled outside check whose annotations are refused"
+eq "gate: a 403 isn't tried again" 1 "$(note_reads 500)"
+case "$ERR" in *slow-check*"HTTP 403"*) pass "gate: stderr says why the reason isn't known" ;; *) fail "gate: stderr doesn't name the check and the 403: $ERR" ;; esac
+cp "$FIX/comments" "$WORKDIR/comment-body" 2>/dev/null || : > "$WORKDIR/comment-body"
+eq "gate: that note names nothing of the toolkit and says nothing of a run" "" "$(tool_words "$WORKDIR/comment-body")"
+run_gate gc3
+eq "gate: a check of unknown reason gets no second note at the same head" 1 "$(comments)"
+
+outside "$(ck slow-check Slow cancel "$JOBS/500")"
+echo 99 > "$FIX/notes-500.502"
+unknown_note gc4 "a cancelled outside check whose annotations answer 502 on every try"
+outside "$(ck slow-check Slow cancel "$JOBS/500")"
+notes 500 failure "The job ran longer than its limit of 45m0s"
+unknown_note gc5 "a cancelled outside check with an unknown text"
+n=0
+for answer in '' 'not json' '{"message": "odd"}'; do
+    n=$((n + 1))
+    outside "$(ck slow-check Slow cancel "$JOBS/500")"
+    printf '%s' "$answer" > "$FIX/notes-500.json"
+    unknown_note "gc6-$n" "a cancelled outside check whose annotations answer [$answer]"
+done
+outside "$(ck slow-check Slow cancel "https://github.com/acme/widgets/actions/runs/20")"
+unknown_note gc7 "a cancelled outside check whose link names no job"
+
+# One read for each cancelled outside check, none for any other.
+outside "$(ck slow-check Slow cancel "$JOBS/500")" "$(ck off-check Off cancel "$JOBS/501")" "$(ck bad-check Bad fail "$JOBS/502")"
+notes 500 failure "$AT_LIMIT"
+notes 501 failure "The run was canceled by @someone."
+run_gate gc8
+eq "gate: a job at its time limit and a failed one are noted, the one called off isn't" "0 2" "$GOT $(comments)"
+eq "gate: each cancelled outside check's annotations are read once, and no other's" "1 1 2" "$(note_reads 500) $(note_reads 501) $(note_reads "")"
+rm -f "$FIX/comments"
+checks "$(ck lint Lint cancel "$JOBS/503")" "$C_SCAN_PASS" "$C_GATE_PASS" "$(ck slow-check Slow cancel "$JOBS/500")"
+run_gate gc9
+eq "gate: a cancelled relevant check holds, with nothing read or noted" "1 0 0" "$GOT $(comments) $(note_reads "")"
+rm -f "$FIX/comments" "$FIX"/notes-* "$FIX/jobs-20.json"
+unset GH_RETRY_DELAYS
 
 # Not green: nothing is commented, however the outside checks read.
 rm -f "$FIX/comments"

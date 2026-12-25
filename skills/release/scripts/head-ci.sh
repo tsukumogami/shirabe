@@ -189,6 +189,7 @@ trap 'rm -rf "$TMPD"' EXIT
 # not counted either) or `unknown <texts>`. An answer already there is kept, so
 # --watch doesn't ask again, except `no-reason`: the annotations may still be on
 # their way. Returns 1, naming the job on stderr, when the reason isn't known.
+# skills/work-on/scripts/cancel-reason.sh holds a copy of the rule: change both.
 why_cancelled() {
     local why
     if [ ! -f "$TMPD/why.$1" ] || [ "$(cat "$TMPD/why.$1")" = no-reason ]; then
