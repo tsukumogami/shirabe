@@ -53,10 +53,11 @@ CONFIG
 RESOLVED=$(cd "$T/work" && echo "$(koto config get session.backend) $(koto config get session.cloud.endpoint) $(koto config get session.cloud.bucket)")
 [ "$RESOLVED" = "cloud $S3_ENDPOINT $S3_BUCKET" ] || { echo "FAIL: koto doesn't resolve the fake S3 server; stopping before it writes a session"; exit 1; }
 
-# The uploads that fail while this file is there, by the end of their key: the
-# session's records (.json, .jsonl), and a context key's own name.
+# While this file is there the store refuses every upload whose key ends as one
+# of its lines says: the session's records and the context keys alike. So the
+# write refused is the one made while the file is there.
 FAULT="$T/s3/port.fail-put"
-refuse() { printf '%s\n' .json .jsonl "$@" > "$FAULT"; }
+refuse() { printf '%s\n' .json .jsonl > "$FAULT"; }
 confirm() { rm -f "$FAULT"; }
 
 # koto, with files in $T steering a `context add`; every other call goes
@@ -80,7 +81,7 @@ key= n=0
 [ ! -f "$T/owe" ] || read -r key n < "$T/owe"
 [ "\$4" = "\$key" ] && [ "\$n" -gt 0 ] || exec "$REAL_KOTO" "\$@"
 echo "\$key \$((n - 1))" > "$T/owe"
-printf '%s\n' .json .jsonl "\${key##*/}" > "$FAULT"
+printf '%s\n' .json .jsonl > "$FAULT"
 "$REAL_KOTO" "\$@" > "$T/owed.out"; rc=\$?
 rm -f "$FAULT"
 echo "\$rc \$(jq -r '"\(.code) applied=\(.applied)"' "$T/owed.out")" >> "$T/owed.log"
@@ -100,7 +101,7 @@ owed() { (cd "$WD" && koto status "$S" | jq -c '.owed'); }
 failed() { (cd "$WD" && bash "$PS/coord-log.sh" action-runs --session "$S" --state pick_facts | jq -r '.failed'); }
 started() { jq -s '[.[] | select(.type == "background_started" and .payload.state == "pick_facts")] | length' "$(logf)"; }
 adds() { grep -cxF "$1" "$T/adds"; }
-pr_state() { pickf | jq -r '[(.holdings // .)[]? | objects | select(.worker == "feat-1") | .pr_state] | join(",")'; }
+pr_state() { pickf | jq -r '[.holdings[] | select(.worker == "feat-1") | .pr_state] | join(",")'; }
 merged_entries() { (cd "$WD" && bash "$PS/state-entry.sh" --session "$S" --list | jq '[.[] | select(.text | test("#12.*merged on GitHub outside the run"))] | length'); }
 merged_told() { (cd "$WD" && koto context get "$S" coord/merged_told.json 2>/dev/null) | jq 'if type == "array" then length else "none" end' 2>/dev/null; }
 
@@ -111,7 +112,7 @@ read_on() {
     local n
     SEEN=
     for n in 1 2 3 4 5 6 7 8 9 10; do
-        (cd "$WD" && bash "$PS/pick-facts.sh" --hold --session "$S" --at-most 120) > "$T/hold.out" 2>&1
+        (cd "$WD" && bash "$PS/pick-facts.sh" --hold --session "$S" --at-most 120) > /dev/null 2>&1
         raw
         [ "$RC" = 0 ] || { SEEN="$SEEN $(answer)"; break; }
         [ "$(state)" = pick_facts ] || { SEEN="$SEEN $(state)"; break; }
@@ -127,10 +128,11 @@ visit() {
     : > "$T/adds"; : > "$T/owed.log"; rm -f "$T/owe"
     [ $# -eq 0 ] || echo "$1 $2" > "$T/owe"
     raw --with-data "$RESUME"
+    [ "$RC $(state)" = "0 pick_facts" ] || bad "the resume reaches pick_facts" "$OUT"
     read_on
 }
-# back <case>: to wait for the next visit, from whichever state this one ended
-# at, so a case that fails doesn't take the ones after it along.
+# back <case>: to wait for the next visit, from pick or pick_unread, whichever
+# of the two this one ended at.
 back() {
     case "$(state)" in pick_unread) raw --with-data '{"go":"wait"}' ;; *) raw --with-data "$HOLD" ;; esac
     [ "$(state)" = wait ] || bad "$1: back to wait" "$OUT"
@@ -172,7 +174,7 @@ eq "1: the next tick starts the read" "0 pick_facts running" "$RC $(state) $(act
 # At its last write the read has no other left that could meet the fault. The
 # wait ends well before its limit, which is the read's own, 300 seconds.
 for _ in $(seq 1 3000); do [ ! -f "$T/held" ] || break; sleep 0.1; done
-if [ -f "$T/held" ]; then ok "1: the read is held at its last write"; else bad "1: the read is held at its last write" "$OUT"; fi
+if [ -f "$T/held" ]; then ok "1: the read is held at its last write"; else bad "1: the read is held at its last write" "it wrote: $(paste -sd ' ' "$T/adds")"; fi
 refuse
 raw
 eq "1: a tick during the read is answered push_owed, its write applied" "3 push_owed applied=true pick_facts" "$(answer)"
@@ -194,7 +196,7 @@ visit coord/pick.json 1
 eq "2: koto answered that write push_owed" "3 push_owed applied=true" "$(cat "$T/owed.log")"
 eq "2: the read counts as failed, the next tick starts it again, and it reaches pick" "failed running pick" "$SEEN"
 eq "2: one failed read" 1 "$(failed)"
-eq "2: the second read wrote the facts again" "2 OPEN" "$(adds coord/pick.json) $(pr_state)"
+eq "2: the facts are written again" "2 OPEN" "$(adds coord/pick.json) $(pr_state)"
 eq "2: nothing is owed at the end" null "$(owed)"
 back 2
 
