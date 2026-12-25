@@ -3456,8 +3456,9 @@ states:
     # unmet criterion becomes a question there, and the person's decision is
     # its answer. answer_cited holds approved and rejected until the run's
     # record has, for this arrival, a deciding attempt citing the answer in
-    # effect to the question raised for it, given by a verified person or by
-    # a session the run's dispatch chain names above it
+    # effect to the question raised for it, given by a person (in a prompt,
+    # typed or through an app, where koto counts it on this machine) or by a
+    # session the run's dispatch chain names above it
     # (decide-first-gate.sh --approval):
     #   approved -> record the deferral via `koto decisions record`, then proceed to PR
     #               with the deferral recorded in the audit trail (and PR body).
@@ -6567,8 +6568,8 @@ Then submit:
   withdraw it with `shirabe question withdraw <identity> --in {{SESSION_NAME}}
   --reason <why>`. An arrival from `deferral_approval` has no stop: resume,
   and settle the deferral there, where only an answer to the question raised
-  for it, from a verified person or from a session above this run, approves
-  or rejects it.
+  for it, from a person (an answer given through an app included) or from a
+  session above this run, approves or rejects it.
 - `decide_outcome: raised` once the undecided attempt and its open question are
   on the record. The run ends at `done_waiting`, waiting on that question.
 

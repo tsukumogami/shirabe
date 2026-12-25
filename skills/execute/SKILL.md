@@ -928,9 +928,10 @@ answered. For a child's question that means `retry_failed` with
 child goes back to its first state with its context kept, and from there to
 `resume_waiting`, which holds until an attempt in the child cites the answer.
 `park.sh clear` then drops the step's key. Only an answer that carries
-authority over the run counts: a verified person's answer, a session answer
+authority over the run counts: a person's answer koto counts on this machine
+(given to a prompt, typed, or given through an app), a session answer
 from the run's dispatcher linked before the question was raised, or a settle
-resting on a verified person's answer. The run's own answer never counts, and
+resting on such a person's answer. The run's own answer never counts, and
 neither does an unrelated session's; `park.sh` asks /work-on's
 `decide-first-gate.sh --answer` for that rule rather than keeping a copy.
 Leaving a parked step's child alone until then is an instruction to the

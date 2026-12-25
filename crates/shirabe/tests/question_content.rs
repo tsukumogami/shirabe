@@ -833,3 +833,54 @@ fn raise_refuses_a_secret_in_such_a_key_without_printing_it() {
     assert!(all.contains("secret"));
     assert!(s.writes().is_empty());
 }
+
+#[test]
+fn a_command_is_stored_last_and_content_without_one_keeps_its_bytes() {
+    let plain = stored_of(&good());
+    assert!(!String::from_utf8_lossy(&plain).contains("command"));
+    let longest = "x".repeat(1024);
+    for c in ["gh pr merge 12 --squash && echo \"done\"", longest.as_str()] {
+        let key = serde_json::to_string(c).unwrap();
+        assert_eq!(
+            stored_of(&with("command", json!(c))),
+            stored_with(&plain, &[("command", &key)])
+        );
+    }
+}
+
+#[test]
+fn refuses_a_command_that_breaks_a_check_naming_the_field() {
+    for bad in [
+        json!(""),
+        json!("  "),
+        json!(null),
+        json!(["gh", "pr"]),
+        json!("one\ntwo"),
+        json!("one\ttwo"),
+        json!("one\u{200b}two"),
+        json!("one\u{a0}two"),
+        json!("x".repeat(1025)),
+    ] {
+        refused(with("command", bad), "command");
+    }
+}
+
+#[test]
+fn raise_refuses_a_secret_in_the_command_without_printing_it() {
+    let token = format!("ghp_{}", "A1b2C3d4E5f6G7h8I9j0K1l2");
+    let s = Standin::new();
+    undecided_attempt(&s, "solo");
+    let v = with("command", json!(format!("curl -H 'token: {token}' x")));
+    let out = raise_value(&s, &v, &["--attempt", "000000000001"])
+        .code(1)
+        .get_output()
+        .clone();
+    let all = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(!all.contains(&token), "the secret was printed");
+    assert!(all.contains("secret"));
+    assert!(s.writes().is_empty());
+}

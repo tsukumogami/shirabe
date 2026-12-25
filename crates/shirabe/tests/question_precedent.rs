@@ -162,6 +162,31 @@ fn precedent_prints_byte_identical_output_on_two_runs() {
 }
 
 #[test]
+fn precedent_lists_an_answer_given_through_an_app_and_says_which() {
+    let s = Standin::new();
+    let mut through = answer(
+        "sid-worker/000000000005",
+        "cache",
+        "SQLite",
+        "worker",
+        "000000000006",
+        "program",
+    );
+    through["program"] = json!("desk-app");
+    through["settled_by"] = json!("person-program");
+    serve(&s, "precedent.json", vec![through]);
+    let out = precedent(&s, &[]).assert().success().get_output().clone();
+    assert_eq!(
+        json(&out.stdout)["answers"],
+        json!([{
+            "identity": "sid-worker/000000000005", "label": "cache", "text": "SQLite",
+            "session": "worker", "id": "000000000006", "basis": "worker:000000000006",
+            "reading": "program", "program": "desk-app",
+        }])
+    );
+}
+
+#[test]
 fn precedent_leaves_out_an_answer_that_does_not_read_as_verified() {
     let s = Standin::new();
     serve(

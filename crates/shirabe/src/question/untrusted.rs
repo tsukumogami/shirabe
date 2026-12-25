@@ -37,19 +37,33 @@ pub fn text(s: &str) -> String {
             cut = true;
             break;
         }
-        if c.is_control() || is_format(c) {
-            out.push_str(&format!("\\u{{{:x}}}", c as u32));
-        } else if MARKUP.contains(&c) {
-            out.push('\\');
-            out.push(c);
-        } else {
-            out.push(c);
-        }
+        push_escaped(&mut out, c);
     }
     if cut {
         out.push_str(TRUNCATED);
     }
     out
+}
+
+/// `s` escaped as [`text`] escapes it, and never cut: for text whose own
+/// bound is checked where it is read, and that would mislead cut short.
+pub fn whole(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() * 2);
+    for c in s.chars() {
+        push_escaped(&mut out, c);
+    }
+    out
+}
+
+fn push_escaped(out: &mut String, c: char) {
+    if c.is_control() || is_format(c) {
+        out.push_str(&format!("\\u{{{:x}}}", c as u32));
+    } else if MARKUP.contains(&c) {
+        out.push('\\');
+        out.push(c);
+    } else {
+        out.push(c);
+    }
 }
 
 /// A name from another session (an identity, a session or anchor name, a
@@ -72,7 +86,7 @@ pub fn name(s: &str) -> String {
 /// Characters that are invisible or reorder text without being control
 /// characters: bidirectional overrides and isolates, zero-width joiners and
 /// the byte-order mark. They are written out like control characters.
-fn is_format(c: char) -> bool {
+pub fn is_format(c: char) -> bool {
     matches!(c,
         '\u{200b}'..='\u{200f}'
         | '\u{202a}'..='\u{202e}'
@@ -132,6 +146,13 @@ mod tests {
         assert_eq!(s.chars().count(), MAX_CHARS + TRUNCATED.chars().count());
         // Exactly the cap is not cut.
         assert!(!text(&"y".repeat(MAX_CHARS)).ends_with(TRUNCATED));
+    }
+
+    #[test]
+    fn whole_text_is_escaped_and_never_cut() {
+        let s = whole(&"*".repeat(MAX_CHARS + 1));
+        assert_eq!(s, "\\*".repeat(MAX_CHARS + 1));
+        assert_eq!(whole("a\u{202e}b"), "a\\u{202e}b");
     }
 
     #[test]

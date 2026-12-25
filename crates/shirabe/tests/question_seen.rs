@@ -181,6 +181,36 @@ fn a_remote_sessions_answer_is_refused() {
     assert_eq!(j["error"]["reading"], json!("a remote session's answer"));
 }
 
+/// `show` of an answer given through an app, which koto prints with whether
+/// it counts on this host.
+fn through_app(counted: &str) -> String {
+    show(OWNER, "answer", "program").replacen('{', &format!("{{{counted}"), 1)
+}
+
+#[test]
+fn an_answer_given_through_an_app_is_marked_where_it_counts() {
+    let s = setup(
+        &through_app(r#""counted":true,"#),
+        &precedent(false).replace("\"verified\"", "\"program\""),
+    );
+    let out = seen(&s).assert().success().get_output().clone();
+    assert_eq!(json(&out.stdout)["recorded"], json!(true));
+    assert_eq!(s.writes().len(), 1, "{:?}", s.writes());
+}
+
+#[test]
+fn an_answer_given_through_an_app_is_refused_where_it_does_not_count() {
+    // koto says it doesn't count, or doesn't say.
+    for counted in [r#""counted":false,"#, ""] {
+        let s = setup(
+            &through_app(counted),
+            &precedent(false).replace("\"verified\"", "\"program\""),
+        );
+        let j = refused(&s, "given through an app");
+        assert_eq!(j["error"]["reading"], json!("program"));
+    }
+}
+
 #[test]
 fn an_answer_koto_does_not_hold_exits_4_decision_not_found() {
     let s = Standin::new();

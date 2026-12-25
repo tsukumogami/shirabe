@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 
 use guard_records::{now_ms, stamp};
 use question_support::{good, json, stored_of, Standin};
-use question_support::{stored_with, DECLARED_KEYS};
+use question_support::{stored_with, DECLARED_KEYS, LATER_KEYS};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
@@ -725,4 +725,5 @@ fn a_prompt_for_a_question_that_says_what_it_asks_for_is_found_by_its_words() {
     let want = of(&plain);
     assert!(want.1.contains("toolu_1"), "{}", want.1);
     assert_eq!(of(&stored_with(&plain, &DECLARED_KEYS)), want);
+    assert_eq!(of(&stored_with(&plain, &LATER_KEYS)), want);
 }

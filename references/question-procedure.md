@@ -92,7 +92,11 @@ shirabe question precedent --in <session> [--label <label>]
 ```
 
 It reads `koto decisions precedent --person owner --chain <session>` and
-lists each verified answer with the `basis` to cite. When an earlier answer
+lists each of the owner's answers that counts on this machine, with the
+`basis` to cite. An answer given through an app counts the same as one given in
+a prompt or typed: its `reading` is `program`, not `verified`, and `program`
+names the app. koto counts it only on the machine that recorded it, and the
+list leaves it out anywhere else. When an earlier answer
 covers the case, settle the question from it with a decision whose `--basis`
 names that answer: a deciding attempt for a matter not yet raised, and, for a
 question the session holds,
@@ -107,7 +111,7 @@ it, and a `settled` one when the session raised it (koto then takes the
 settle only on a basis it accepts: for a question waiting on the owner, an
 owner answer in effect with the same label). A `--basis` that names an owner
 answer is checked before koto is asked: the precedent read above has to list
-it in the session's chain, reading `verified`, or the settle is refused. A
+it in the session's chain, or the settle is refused. A
 basis naming the session's own decision is checked for its shape only.
 Deciding that an answer covers the case is the session's own judgment;
 reusing it binds nobody else.
@@ -333,6 +337,12 @@ with every part a question must contain:
 - optionally `standing` (on the question or an option) and `depends_on`
   (another question's identity).
 
+There is one more optional part, `command`: the one command the ask is about,
+on one line, for the person to read or copy. Nothing runs it. This version
+shows it, but don't raise an ask with it yet, because an older version can't
+present an ask that has it. Until every machine has this version, the command
+goes into the ask's text as now.
+
 A need (a credential, or a step reserved to the owner) gives `need` and
 `needed`, takes no attempt and always goes to `person:owner`. It is still a
 fork for the person, so give it the same parts as any question: `context`,
@@ -492,7 +502,8 @@ shirabe question answer <identity> --relayed --in <root>
 
 That records the session's settle on the owner's intent with the prompt it
 came from as its source, which koto counts only from the root of the tree. A
-later verified answer from the owner replaces it. From any other session the
+later answer from the owner, one given through an app included, replaces it.
+From any other session the
 relay is refused naming the root, and so is `--in <root>` run from a session
 that doesn't drive the root: run it from the root's own session.
 
