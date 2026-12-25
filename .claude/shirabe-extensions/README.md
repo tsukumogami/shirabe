@@ -152,7 +152,7 @@ to go too.
 
 Before you add a unit for an entry with koto cases, run the entry with `CI=true` and no koto
 on `PATH`; if it exits 0, leave the unit out. `scripts/check-ci-coverage_test.sh` fails when
-one of the first four gets a unit again.
+one of the five in the table gets a unit.
 
 ### `--changed`: the suites a change touches
 

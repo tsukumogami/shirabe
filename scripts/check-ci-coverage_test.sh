@@ -1311,7 +1311,7 @@ fi
 # for one of them would let a local run sign the entry off, and the hosted job
 # would skip cases nobody ran. .claude/shirabe-extensions/README.md, "Suite-list
 # entries whose koto cases need the hosted job", has the reasons.
-for entry in test-skill-session test-hop-complete test-koto-open@open test-work-on-scripts@step-detail-check; do
+for entry in test-skill-session test-hop-complete test-koto-open@open test-work-on-scripts@step-detail-check test-held-record; do
     ENTRY_CMD=$(awk -F ' [|] ' -v n="$entry" '$1 == n { print $5 }' "$REPO_LIST")
     NAMED_BY=$(jq -r --arg e "$entry" '[.coverage[]
         | select(.run == ["scripts/run-suites.sh", "--list", "scripts/ci/build-and-test.list", "--only", $e]) | .id]
