@@ -25,7 +25,9 @@
 # the suite ends. The scope names, and so the session names, carry this run's
 # process id: coordinate-open.sh looks through every process on the host for a
 # watch on the session it takes over, and a session is named by its scope and
-# the second it opened, which another copy of this suite could share. Needs koto, jq and git; skips itself (exit 87) without one, which
+# the second it opened, which another copy of this suite could share.
+#
+# Needs koto, jq and git; skips itself (exit 87) without one, which
 # run-tests.sh --engine turns into a failure. On a koto without --supersede
 # every case is left out.
 set -uo pipefail
