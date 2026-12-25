@@ -20,8 +20,20 @@ When adding or modifying a skill:
      templates.
 
    Coverage counts script-graded cases only. A skill with none is
-   **uncovered**: `scripts/check-evals-exist.sh` and `run-evals.sh --all` name
-   it in a warning, `warning: uncovered: <skill>`, and neither fails on it.
+   **uncovered** and fails every check that reads it: `run-evals.sh`, the pull
+   request's skill gate and `scripts/check-evals-exist.sh` each name it,
+   `UNCOVERED <skill>: <why>`, and exit 1. A skill that hands work to no other
+   skill is exempt instead: put `"script_case_exemption": "<reason>"` beside
+   `evals` in its `evals.json`, and each run prints
+   `exempt: <skill>: <reason>`. An exemption is refused, and the skill
+   uncovered, when it gives no reason, when the skill has a script case, or
+   when the skill carries a mark of a hand-off: a leg or a child template in
+   its koto templates, a row in `scripts/check-handoff.routes.tsv`, or
+   Markdown that starts another skill, writes a key into another skill's
+   session or under `chain/`, writes a dispatch note, or makes the discard
+   commit a parent reads. The refusal names each mark and its line. The marks
+   are text, so a hand-off made some other way isn't found: a reviewer still
+   checks the reason (`handoff_marks()` in `scripts/lib/script-cases.py`).
 
 2. **Pass the skill gate.** A pull request's definition of done for a skill
    change is `scripts/check-skill.sh --changed <skill-name>`: `shirabe
@@ -73,14 +85,14 @@ description is listed as `DESCRIBED` and never run or counted; a case with
 no or an unknown `grader` is listed as refused, and no flag or environment
 variable changes that. A selection that runs no script-graded case (a skill
 whose cases are all descriptions, or a `--scenario` that matches none) prints
-one line in place of the total and exits 0:
+one line in place of the total:
 
 ```text
 no case ran: <skill>: <why>
 ```
 
-`--all` keeps its total, and adds `warning: uncovered: <skill>` for each
-uncovered skill. It needs `python3`, `git` and whatever its cases' scripts need (koto, for the
+Whatever it selects, a run exits 1 when a skill it names is uncovered, and
+prints an exempt skill's reason. It needs `python3`, `git` and whatever its cases' scripts need (koto, for the
 hand-off cases), and it runs on any host, macOS's `/bin/bash` 3.2 included.
 
 ```bash
@@ -98,7 +110,8 @@ scripts/run-evals.sh --scenario <case-name> <skill-name>
 ```
 
 Exit status: 0 every script-graded case run passed, or the selection ran
-none; 1 a script-graded case failed or was refused, or a usage error in the
+none, and no skill is uncovered; 1 a script-graded case failed or was refused,
+a skill is uncovered, or a usage error in the
 arguments `run-evals.sh` reads itself; 2 a usage error `script-cases.py`
 caught or a file it could not read or write; 3 a missing prerequisite
 (`python3`, `git`). The header of `scripts/run-evals.sh` lists every option.
@@ -201,6 +214,20 @@ list, or, if it stays on Linux, add a row to `scripts/ci/macos-exemptions.tsv`
 with the reason. Remove the row in the change that puts the suite on macOS or
 deletes it. `scripts/check-macos-suites.sh --routes` prints how each suite gets
 there.
+
+`macos-floor.yml` runs every list a macOS job runs, daily and before a release,
+and a new list joins it with nothing to edit. Six lists are left out because of
+their macOS time, by name and with a reason, in `NOT_DAILY` in
+`scripts/check-macos-floor-setup.sh`: `shipped-scripts`, `ci-guards`,
+`script-lints`, `run-evals`, `handoff` and `slow-guards`. The check fails a row
+whose list doesn't exist, has no reason, is run by no macOS job that starts on
+a push to main when the list's files change, or is run by `macos-floor.yml`
+too. Adding a row takes a list out of what a release waits for.
+
+Four of those lists run on a ready pull request that changes their files. The
+other two, `run-evals` and `handoff`, are slow and run only on the push to main,
+so a break shows there as a failed run of `Check run-evals` or
+`Check hand-off checker` on that commit, and no pull request waits for it.
 
 Do not rely on a grep for `declare -A` and friends. A pattern list only catches
 what its author remembered - the sweep that fixed `plan-to-tasks.sh` found

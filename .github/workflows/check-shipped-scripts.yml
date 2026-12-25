@@ -1,0 +1,131 @@
+name: Check shipped scripts
+
+# Suites of scripts that skills run on a user's machine, which may be a Mac.
+# This workflow runs them on the bash 3.2 floor, on macOS. On Linux they run
+# from the lists in scripts/ci/. macos-floor.yml leaves this
+# list out on purpose (NOT_DAILY in scripts/check-macos-floor-setup.sh) and doesn't run them.
+
+on:
+  # The two paths lists below must match; edit both together.
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - 'references/handoff-brief.md'
+      - 'scripts/ablation/check-public-content.allow'
+      - 'scripts/ablation/check-public-content.sh'
+      - 'scripts/check-template-compat.sh'
+      - 'scripts/check-template-compat_test.sh'
+      - 'scripts/ci/template-compat-table.sh'
+      - 'scripts/closing-step.sh'
+      - 'scripts/closing-step_test.sh'
+      - 'scripts/context-size.sh'
+      - 'scripts/context-size_test.sh'
+      - 'scripts/emit-event.sh'
+      - 'scripts/emit-event_test.sh'
+      - 'scripts/fleet-id.sh'
+      - 'scripts/handoff-brief.sh'
+      - 'scripts/handoff-brief_test.sh'
+      - 'scripts/held-issue.sh'
+      - 'scripts/held-setting.sh'
+      - 'scripts/lib/claim-state.sh'
+      - 'scripts/lib/claim-state_test.sh'
+      - 'scripts/lib/coordination-body.sh'
+      - 'scripts/lib/gh-issue-testlib.sh'
+      - 'scripts/lib/koto-test-guard.sh'
+      - 'scripts/lib/misbehavior*'
+      - 'scripts/lib/suite-skip.sh'
+      - 'scripts/lib/test-account-home.sh'
+      - 'scripts/lib/tmp-input.sh'
+      - 'scripts/misbehavior-session_test.sh'
+      - 'scripts/misbehavior-structure_test.sh'
+      - 'scripts/misbehavior-writer_test.sh'
+      - 'scripts/misbehavior.sh'
+      - 'scripts/misbehavior_test.sh'
+      - 'scripts/question-commands_test.sh'
+      - 'scripts/secret-shapes-consistency_test.sh'
+      - 'scripts/thrash-check.sh'
+      - 'scripts/thrash-check_test.sh'
+      - 'scripts/unit-claim.sh'
+      - 'scripts/unit-claim_test.sh'
+      - 'skills/coordinate/scripts/state-stored-set.sh'
+      - 'skills/coordinate/scripts/template-fingerprint.jq'
+      - 'skills/coordinate/scripts/template-fingerprint.sh'
+      - 'skills/execute/scripts/held/**'
+      - 'skills/execute/scripts/run-id.sh'
+      - 'skills/work-on/scripts/held-pr-push.sh'
+      - 'scripts/bash-floor/shipped-scripts.list'
+      - '.github/workflows/check-shipped-scripts.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'references/handoff-brief.md'
+      - 'scripts/ablation/check-public-content.allow'
+      - 'scripts/ablation/check-public-content.sh'
+      - 'scripts/check-template-compat.sh'
+      - 'scripts/check-template-compat_test.sh'
+      - 'scripts/ci/template-compat-table.sh'
+      - 'scripts/closing-step.sh'
+      - 'scripts/closing-step_test.sh'
+      - 'scripts/context-size.sh'
+      - 'scripts/context-size_test.sh'
+      - 'scripts/emit-event.sh'
+      - 'scripts/emit-event_test.sh'
+      - 'scripts/fleet-id.sh'
+      - 'scripts/handoff-brief.sh'
+      - 'scripts/handoff-brief_test.sh'
+      - 'scripts/held-issue.sh'
+      - 'scripts/held-setting.sh'
+      - 'scripts/lib/claim-state.sh'
+      - 'scripts/lib/claim-state_test.sh'
+      - 'scripts/lib/coordination-body.sh'
+      - 'scripts/lib/gh-issue-testlib.sh'
+      - 'scripts/lib/koto-test-guard.sh'
+      - 'scripts/lib/misbehavior*'
+      - 'scripts/lib/suite-skip.sh'
+      - 'scripts/lib/test-account-home.sh'
+      - 'scripts/lib/tmp-input.sh'
+      - 'scripts/misbehavior-session_test.sh'
+      - 'scripts/misbehavior-structure_test.sh'
+      - 'scripts/misbehavior-writer_test.sh'
+      - 'scripts/misbehavior.sh'
+      - 'scripts/misbehavior_test.sh'
+      - 'scripts/question-commands_test.sh'
+      - 'scripts/secret-shapes-consistency_test.sh'
+      - 'scripts/thrash-check.sh'
+      - 'scripts/thrash-check_test.sh'
+      - 'scripts/unit-claim.sh'
+      - 'scripts/unit-claim_test.sh'
+      - 'skills/coordinate/scripts/state-stored-set.sh'
+      - 'skills/coordinate/scripts/template-fingerprint.jq'
+      - 'skills/coordinate/scripts/template-fingerprint.sh'
+      - 'skills/execute/scripts/held/**'
+      - 'skills/execute/scripts/run-id.sh'
+      - 'skills/work-on/scripts/held-pr-push.sh'
+      - 'scripts/bash-floor/shipped-scripts.list'
+      - '.github/workflows/check-shipped-scripts.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test-shipped-scripts:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up the suites' tools
+        uses: ./.github/actions/setup-suites
+        with:
+          rust: 'true'
+          cargo-cache: 'true'
+          shirabe: 'true'
+          koto: 'true'
+
+      - name: Run the suites on the bash 3.2 floor (macOS, system bash)
+        run: scripts/check-bash-floor.sh --backend system shipped-scripts

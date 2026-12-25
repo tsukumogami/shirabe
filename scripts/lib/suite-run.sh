@@ -141,6 +141,13 @@
 #   `::error title=<name>::` line naming it and its exit code. Every suite
 #   runs whatever the ones before it did.
 #
+#   Two more lines are printed as they happen, outside any group:
+#     <label>: <UTC time> start <name>; running: <names>
+#     <label>: <UTC time> end <name>, <result> in <n> s; running: <names>
+#   `running` lists the suites running just after the event, or `none`, so
+#   the last such line of a job cut off at its time limit names what it was
+#   waiting for (shirabe#3231).
+#
 # What a suite starts with
 #   The same as when it is run by hand, at any SUITE_JOBS, but for its stdin
 #   and what the gh guard below changes (PATH, the GitHub tokens and
@@ -664,6 +671,20 @@ _sr_launch() {
     ) &
     SR_PID[$i]=$!
     SR_RUNNING="$SR_RUNNING $i"
+    _sr_event "start ${SR_NAME[$i]}"
+}
+
+# _sr_event <text>: print one start or end line. A suite in SR_RUNNING whose
+# state is no longer `pending` has been reported, and only waits for
+# _sr_collect to drop it. Without a `date` the line goes out without a time.
+_sr_event() {
+    local i now names=""
+    now=$(date -u +%H:%M:%SZ 2>/dev/null)
+    for i in $SR_RUNNING; do
+        [ "${SR_STATE[$i]}" = pending ] || continue
+        names="$names${names:+, }${SR_NAME[$i]}"
+    done
+    echo "$(_sr_label): ${now:+$now }$1; running: ${names:-none}"
 }
 
 # _sr_title <name>: the name as an annotation's title property, where GitHub
@@ -757,6 +778,7 @@ EOF
     else
         SR_STATE[$i]=passed
     fi
+    _sr_event "end $name, ${SR_STATE[$i]} in ${secs:-?} s"
 }
 
 # _sr_collect: report every running suite that has ended.

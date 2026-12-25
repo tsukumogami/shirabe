@@ -117,6 +117,18 @@ row scripts/beta_test.sh 'waits for a list'
 put scripts/beta_test.sh
 expect "a row lets it through" 0 "2 are exempt"
 
+# --- a list macos-floor.yml leaves out ---------------------------------------
+# The guard's --suites hasn't got it and --all-suites has, while a job runs it.
+tree
+put scripts/bash-floor/left.list scripts/left_test.sh
+put scripts/left_test.sh
+expect "a left-out list that no job runs is no route" 1 \
+    "scripts/bash-floor/left.list names it, but no macOS job runs that list"
+put scripts/check-macos-floor-setup.sh 'case "$1" in' \
+    "    --all-suites) echo '[\"demo\",\"left\",\"skill-gate\"]' ;;" \
+    "    *) echo '[\"demo\",\"skill-gate\"]' ;;" 'esac'
+expect "one that a job runs is a route" 0 "4 suites: 3 run on macOS"
+
 # --- the likely list ---------------------------------------------------------
 # near <suite> <label> <text>...: a tree with three lists and that one suite
 # unrouted, whose failure holds each text.
@@ -297,6 +309,9 @@ then
     put .github/workflows/brand-new.yml 'on: pull_request' 'jobs:' '  t:' '    runs-on: macos-latest' '    steps:' \
         '      - run: scripts/check-bash-floor.sh --backend system brand-new'
     expect "a new list with a macOS job needs no edit here" 0
+    drop .github/workflows/check-slow-guards.yml
+    expect "a left-out list stops counting once its job is gone" 1 \
+        "scripts/check-template-directives_test.sh: never runs on macOS"
 else
     bad "this repository could be copied"
 fi

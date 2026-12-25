@@ -485,10 +485,15 @@ can't skip the read.
 `head` concluded success (fills `run_id` and `conclusion`); 1 a job
 concluded anything else, or the pull request head is not `head`, or a
 result can't be read (names each refusing job and the commit); 75 a job is
-pending, queued or absent and fewer than 120 minutes have passed since
-`taken_at`; 3 the same past 120 minutes (names the pending jobs and the
-commit). It takes the repository and pull request number from the pull
-request object, not from the branch, and reads `actions/runs?head_sha=<head>`
+pending, queued or absent, or GitHub refused a call because a quota is used
+up, and fewer than 120 minutes have passed since `taken_at`; 3 the same past
+120 minutes (names the pending jobs or the refusal, and the commit). Once
+a read has filled every run id, a refusal's 120 minutes run from the first one
+in a row, not from `taken_at`. A read
+that ends in 75 saves its time, or the time before which GitHub takes no call,
+in `hosted_read_wait`; a tick before that waits without a call, and a saved
+read never passes or fails a job. It takes the repository and pull request
+number from the pull request object, not from the branch, and reads `actions/runs?head_sha=<head>`
 filtered to the declared workflow path, the `pull_request` event, that pull
 request number, the base repository and a head repository equal to it,
 paginating; takes the newest such run and its

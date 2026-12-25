@@ -211,6 +211,56 @@ else
     bad "a list command that pipes a failing suite into another command fails, with the suite's exit code, and a passing pipeline passes" "exit $RC; $(cat "$T/out")"
 fi
 
+echo "== start and end lines =="
+# events: the start and end lines of $T/out, without the label and the time.
+events() { sed -n -E 's/^run-suites: [0-9]{2}:[0-9]{2}:[0-9]{2}Z (start|end) /\1 /p' "$T/out"; }
+cat > "$LIST" <<EOF
+one | pr | * | - | echo "one ran"
+two | pr | * | - | echo "two ran"; exit 3
+last | pr | * | alone | echo "last ran"
+EOF
+run_list
+got=$(events | sed 's/ in [0-9][0-9]* s;/ in N s;/')
+want='start one; running: one
+end one, passed in N s; running: none
+start two; running: two
+end two, failed in N s; running: none
+start last; running: last
+end last, passed in N s; running: none'
+if [ $RC -eq 1 ] && [ "$got" = "$want" ]; then
+    ok "each suite's start and end are printed with the time, its result, its seconds and what is still running"
+else
+    bad "each suite's start and end are printed with the time, its result, its seconds and what is still running" "exit $RC; $(cat "$T/out")"
+fi
+# `held` ends only once the end line of `quick` is in the log: the lines come
+# as things happen, not when the run is over.
+cat > "$LIST" <<EOF
+held | pr | * | - | i=0; while ! grep -q ' end quick,' "$T/out" && [ \$i -lt 100 ]; do sleep 0.1; i=\$((i + 1)); done; [ \$i -lt 100 ]
+quick | pr | * | - | echo "quick ran"
+EOF
+run_list SUITE_JOBS=2
+if [ $RC -eq 0 ] && events | grep '^start quick; running: held, quick$' >/dev/null &&
+    events | grep '^end quick, passed in [0-9]* s; running: held$' >/dev/null; then
+    ok "a suite's end is printed while another still runs, and names that one"
+else
+    bad "a suite's end is printed while another still runs, and names that one" "exit $RC; $(cat "$T/out")"
+fi
+# check-skill.sh looks for a nested runner's failures with these two
+# functions. A suite named like a failure is the hard case.
+cat > "$LIST" <<EOF
+FAIL | pr | * | - | echo "ran"
+not-ok | pr | * | - | echo "ran"; exit 1
+EOF
+run_list
+events_only=$(grep '; running: ' "$T/out")
+printf '%s\n' "$events_only" > "$T/events-only"
+found=$(. "$HERE/suite-run.sh"; suite_run_failure_lines "$T/events-only"; ! suite_run_failed_before_stop "$T/events-only" || echo "failed before a stop")
+if [ "$(printf '%s\n' "$events_only" | wc -l | tr -d ' ')" = 4 ] && [ -z "$found" ]; then
+    ok "no start or end line reads as a suite's failure"
+else
+    bad "no start or end line reads as a suite's failure" "$found; $(cat "$T/out")"
+fi
+
 echo "== a stopped run =="
 # A job that hits its time limit, or is cancelled, stops the runner with TERM.
 # The run still writes its table: the suite that ended keeps its result, and
@@ -236,6 +286,14 @@ if [ -s "$MARKS/running.pid" ] && [ $RC -eq 143 ] && [ "$got" = "ended passed,ru
     ok "a runner stopped by TERM exits 143 and still writes the table: the ended suite passed, the running and the waiting ones not run"
 else
     bad "a runner stopped by TERM exits 143 and still writes the table: the ended suite passed, the running and the waiting ones not run" "exit $RC; table: $got; $(cat "$T/out")"
+fi
+# What a job cut off at its limit leaves is the log up to that moment, so its
+# last start or end line has to name the suite that was still running.
+last=$(events | tail -n 1)
+if [ "$last" = "start running; running: running" ]; then
+    ok "the last start or end line of a stopped run names the suite that was running"
+else
+    bad "the last start or end line of a stopped run names the suite that was running" "last: $last; $(cat "$T/out")"
 fi
 i=0
 pid=$(cat "$MARKS/running.pid" 2>/dev/null)
