@@ -6,9 +6,14 @@ name: Static checks on a new base
 #
 # GitHub reports a new base as `edited`, the event an edit to the title or the
 # description sends too, and no trigger tells them apart. So this workflow
-# starts on both, and its jobs run only when `changes.base` is set. On a text
-# edit its two checks, `new-base-merge` and `base-change`, report as skipped.
-# The full run reports as `base-change / static-checks`. No name here is
+# starts on both, and its job runs only when `changes.base` is set.
+#
+# Every job here only calls another workflow. A skipped job reports under its
+# own name and counts as passed, so a job with steps would have a red result
+# replaced by the next text edit's skip. A calling job doesn't: on a text edit
+# it reports as `base-change`, skipped, and with a new base the called jobs
+# report as `base-change / new-base-merge` and
+# `base-change / static-checks / static-checks`. None of these names is
 # `static-checks`, so none replaces the result of ci-static.yml's own run.
 
 on:
@@ -26,42 +31,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # The run checks the merge commit GitHub made for the event. GitHub makes a
-  # new one when the base changes; a merge with the old base would pass
-  # without the files the new base brings into the diff. So this fails, and
-  # the full run doesn't start, unless the merge's first parent is the new
-  # base's commit at the event or a later one of that branch.
-  new-base-merge:
-    if: github.event.changes.base
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Check that the merge commit is on the new base
-        env:
-          BASE_REF: ${{ github.event.pull_request.base.ref }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          set -euo pipefail
-          merged_with=$(git rev-parse --verify 'HEAD^1')
-          echo "the merge commit is on $merged_with; the new base $BASE_REF was at $BASE_SHA"
-          if [ "$(git rev-parse --verify 'HEAD^2')" = "$HEAD_SHA" ] \
-              && git merge-base --is-ancestor "$BASE_SHA" "$merged_with" \
-              && git merge-base --is-ancestor "$merged_with" "refs/remotes/origin/$BASE_REF"; then
-            exit 0
-          fi
-          echo "::error::The merge commit is not on the new base, so the static checks would not see this pull request's files. Push to the pull request to start them on a new merge."
-          exit 1
-
   base-change:
-    needs: new-base-merge
     if: github.event.changes.base
     # The scopes ci-static.yml declares, and nothing more.
     permissions:
@@ -69,4 +39,4 @@ jobs:
       statuses: read
       checks: read
       issues: read
-    uses: ./.github/workflows/ci-static.yml
+    uses: ./.github/workflows/ci-static-new-base.yml

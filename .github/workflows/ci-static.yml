@@ -56,7 +56,7 @@ on:
         type: boolean
         required: false
         default: false
-  # ci-static-base-change.yml calls this when a pull request's base branch
+  # ci-static-new-base.yml calls this when a pull request's base branch
   # changes. build-and-test.yml's proof run calls it with
   # inject-download-failure set, so every tool download here fails its first
   # attempt on purpose.
@@ -84,9 +84,10 @@ permissions:
 # written out, not github.workflow, which a called workflow reads as its
 # caller's.
 #
-# `changes.base` is set only when ci-static-base-change.yml calls this file.
-# That run groups on its run ID, so it and a push's run never cancel each
-# other; its caller cancels it when the base changes again.
+# `changes.base` is set only when ci-static-base-change.yml started the run
+# that calls this file. That run groups on its run ID, so it and a push's run
+# never cancel each other; ci-static-base-change.yml's own group cancels it
+# when the base changes again.
 concurrency:
   group: Static checks-${{ !github.event.changes.base && github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}

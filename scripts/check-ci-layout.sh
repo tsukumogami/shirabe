@@ -52,7 +52,7 @@
 #
 #         group: ${{ github.workflow }}-${{ github.event.changes.base && github.event.pull_request.number || github.run_id }}
 #
-#     ci-static.yml, which that file calls: a called run has the pull
+#     ci-static.yml, which that file reaches by a call: a called run has the pull
 #     request's number too, so under the standard block it and a push's run
 #     would cancel each other. With a new base it groups on its run ID:
 #

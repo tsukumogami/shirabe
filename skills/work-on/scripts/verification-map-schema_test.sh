@@ -499,13 +499,13 @@ twin_expect "public-text scans the description of every pull request" public_tex
 sed 's/^    types: \[opened, edited, /    types: [opened, /' "$TEXT_WF" > "$WORKDIR/no-edit.yml"
 twin_refused "negative: a public-text job an edit doesn't start fails" "doesn't start on edited" \
     public_text_always "$WORKDIR/no-edit.yml"
-sed 's/^    types: .*/&\n    paths: [docs]/' "$TEXT_WF" > "$WORKDIR/text-paths.yml"
+awk '{ print } /^    types: / { print "    paths: [docs]" }' "$TEXT_WF" > "$WORKDIR/text-paths.yml"
 twin_refused "negative: a public-text workflow with a paths filter fails" "has a paths filter" \
     public_text_always "$WORKDIR/text-paths.yml"
 grep -v 'PR_BODY" |' "$TEXT_WF" > "$WORKDIR/no-scan.yml"
 twin_refused "negative: a public-text job that doesn't scan the description fails" "has no unconditional public-text job" \
     public_text_always "$WORKDIR/no-scan.yml"
-sed 's/^  public-text:$/&\n    if: github.event.action != '"'edited'"'/' "$TEXT_WF" > "$WORKDIR/text-if.yml"
+awk '{ print } /^  public-text:$/ { print "    if: github.event.action" }' "$TEXT_WF" > "$WORKDIR/text-if.yml"
 twin_refused "negative: a public-text job under an if fails" "has no unconditional public-text job" \
     public_text_always "$WORKDIR/text-if.yml"
 

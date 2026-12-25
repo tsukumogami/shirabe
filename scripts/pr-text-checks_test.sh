@@ -8,9 +8,11 @@
 # a scratch repository:
 #
 #   - an edit starts validate-pr-body.yml and ci-static-base-change.yml and no
-#     other workflow, so not the full static checks; the second runs its jobs
-#     only when the edit set a new base; and nothing the static checks run
-#     reads the pull request's text;
+#     other workflow, so not the full static checks; the second runs its job
+#     only when the edit set a new base; no job an edit can skip reports its
+#     real result under the name it reports as skipped, where the next edit
+#     would replace it; and nothing the static checks run reads the pull
+#     request's text;
 #   - the `public-text` job refuses a planted description and a planted line
 #     in the diff, on an edit as on a push, and passes once the description is
 #     corrected with no new commit;
@@ -81,8 +83,22 @@ edit_starts() {
             return 1
         fi
     done < <(yq -r '.jobs[] | .if // "none"' "$dir/ci-static-base-change.yml")
-    if [ "$(yq -r '.jobs."base-change".uses' "$dir/ci-static-base-change.yml")" != ./.github/workflows/ci-static.yml ]; then
-        echo "a new base doesn't start ci-static.yml"
+    # A job that only calls a workflow reports as `<job>` when skipped and as
+    # `<job> / <called job>` when it runs. Any other job has one name for both.
+    for f in ci-static-base-change.yml validate-pr-body.yml; do
+        cond=$(yq -r '.jobs | to_entries | .[] | select((.value | has("if") or has("needs")) and (.value | has("uses") | not)) | .key' "$dir/$f")
+        if [ -n "$cond" ]; then
+            echo "$f: an edit that skips job $cond replaces its real result"
+            return 1
+        fi
+    done
+    if [ "$(yq -r '.jobs."base-change".uses' "$dir/ci-static-base-change.yml")" != ./.github/workflows/ci-static-new-base.yml ] \
+        || [ "$(yq -r '.jobs."static-checks" | .uses + " " + .needs' "$dir/ci-static-new-base.yml")" != "./.github/workflows/ci-static.yml new-base-merge" ]; then
+        echo "a new base doesn't start ci-static.yml after new-base-merge"
+        return 1
+    fi
+    if [ "$(yq -r '[.jobs[] | select(has("if"))] | length' "$dir/ci-static-new-base.yml")" != 0 ]; then
+        echo "a job of ci-static-new-base.yml has an if: a new base may start no check"
         return 1
     fi
 }
@@ -106,6 +122,16 @@ edit_mutant "a base-change job that runs on a text edit fails" "runs on an edit 
     ci-static-base-change.yml 'del(.jobs."base-change".if)'
 edit_mutant "a base-change job that calls another workflow fails" "a new base doesn't start ci-static.yml" \
     ci-static-base-change.yml '.jobs."base-change".uses = "./.github/workflows/pr-body.yml"'
+edit_mutant "a job with steps beside the call, whose red a text edit's skip would replace, fails" \
+    "ci-static-base-change.yml: an edit that skips job guard replaces its real result" \
+    ci-static-base-change.yml '.jobs.guard = {"if": "github.event.changes.base", "runs-on": "ubuntu-latest", "steps": [{"run": "true"}]}'
+edit_mutant "the same under an if in validate-pr-body.yml fails" \
+    "validate-pr-body.yml: an edit that skips job public-text replaces its real result" \
+    validate-pr-body.yml '.jobs."public-text".if = "github.event.action != '"'edited'"'"'
+edit_mutant "a full run that doesn't wait for new-base-merge fails" "a new base doesn't start ci-static.yml after new-base-merge" \
+    ci-static-new-base.yml 'del(.jobs."static-checks".needs)'
+edit_mutant "an if in the called file fails" "a job of ci-static-new-base.yml has an if" \
+    ci-static-new-base.yml '.jobs."static-checks".if = "always()"'
 
 # no_text <ci-static.yml> <list>: nothing there reads the title or description.
 no_text() {
@@ -234,7 +260,7 @@ merged() { m checkout -q --detach "$1" && m merge -q --no-ff -m merge "$HEAD_SHA
 # base_job <first parent> <new base> <its commit at the event>
 base_job() {
     merged "$1" || return 2
-    BASE_REF=$2 BASE_SHA=$3 HEAD_SHA=$HEAD_SHA job_steps "$WF/ci-static-base-change.yml" new-base-merge "$M"
+    BASE_REF=$2 BASE_SHA=$3 HEAD_SHA=$HEAD_SHA job_steps "$WF/ci-static-new-base.yml" new-base-merge "$M"
 }
 NOT_NEW="The merge commit is not on the new base"
 expect_ok "a merge on the new base's tip passes" base_job "$M2" main "$M2"
@@ -243,16 +269,11 @@ expect_refused "a merge on the old base fails" "$NOT_NEW" base_job "$B2" main "$
 expect_refused "a merge on an old base that is ahead of the new one fails" "$NOT_NEW" base_job "$B2" main "$M1"
 expect_refused "a merge on an old base that is behind the new one fails" "$NOT_NEW" base_job "$M1" other "$B1"
 merged "$M2"
-OUT=$(BASE_REF=main BASE_SHA=$M2 HEAD_SHA=$B2 job_steps "$WF/ci-static-base-change.yml" new-base-merge "$M" 2>&1)
+OUT=$(BASE_REF=main BASE_SHA=$M2 HEAD_SHA=$B2 job_steps "$WF/ci-static-new-base.yml" new-base-merge "$M" 2>&1)
 if [ $? -eq 1 ] && grep -qF "$NOT_NEW" <<<"$OUT"; then
     pass "a merge of another head fails"
 else
     fail "a merge of another head: $OUT"
-fi
-if [ "$(yq -r '.jobs."base-change".needs' "$WF/ci-static-base-change.yml")" = new-base-merge ]; then
-    pass "the full run waits for that check"
-else
-    fail "base-change does not need new-base-merge"
 fi
 
 printf '\nResults: %d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"
