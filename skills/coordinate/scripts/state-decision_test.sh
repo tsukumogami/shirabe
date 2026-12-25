@@ -563,6 +563,15 @@ rd --answer; wrote "--answer: koto's closed question settles the entry"
 eq "--answer: outcome and decider from koto" "settled|SQLite; reason: one file is enough|session director" "$(f 1 state)|$(f 1 outcome)|$(f 1 decided_by)"
 case "$(f 1 evidence)" in *"koto answer director:000000000001: SQLite"*) ok "--answer: koto's answer is cited as evidence" ;; *) bad "--answer: koto's answer is cited as evidence" "$(f 1 evidence)" ;; esac
 setup "[$(E 1 escalated "$HELD_ESC")]"
+qready; answered "$QA" answered SQLite
+# The answer given through an app, in the exact form the koto release with
+# koto#1286 prints. koto shows the question closed by it only where it counts.
+cp "$HERE/../../../scripts/fixtures/app-answer/show.json" "$(KD show)/director_000000000001.json"
+route "unrecorded-answer 1 koto" decision_answer
+rd --answer; wrote "--answer: an answer given through an app settles the entry"
+case "$(f 1 evidence)" in *"koto answer director:000000000001 (given through an app, desk-app): SQLite"*) ok "  ... and its evidence names the app" ;; *) bad "  ... and its evidence names the app" "$(f 1 evidence)" ;; esac
+eq "  ... decided by the owner, through the app" "settled|person owner (given through an app, desk-app)" "$(f 1 state)|$(f 1 decided_by)"
+setup "[$(E 1 escalated "$HELD_ESC")]"
 qready; answered "$QA" withdrawn ""
 route "unrecorded-answer 1 koto" decision_answer
 rd --answer --outcome withdrawn
@@ -773,6 +782,14 @@ answered "$QA" answered SQLite
 refused "--settle: an --outcome other than koto's answer is refused" --settle --outcome Postgres --reason r
 rd --settle; wrote "--settle: once koto shows the question closed, the entry settles"
 eq "  ... with koto's answer, reason and decider" "settled|SQLite; reason: one file is enough|session director" "$(f 1 state)|$(f 1 outcome)|$(f 1 decided_by)"
+# The same settle on an answer given through an app: the record names the app.
+setup "[$(E 1 coordinator-verdict "$HELD_A")]"
+qready
+route "verdict 1" decision_verdict
+answered "$QA" answered SQLite
+cp "$HERE/../../../scripts/fixtures/app-answer/show.json" "$(KD show)/director_000000000001.json"
+rd --settle; wrote "--settle: an answer given through an app settles the entry"
+eq "  ... decided by the owner, through the app" "settled|person owner (given through an app, desk-app)" "$(f 1 state)|$(f 1 decided_by)"
 
 # A reserved ground keeps a decision for the owner: the coordinator passes it up.
 setup "[$(E 1 coordinator-verdict '{grounds: "changes-scope"}')]"

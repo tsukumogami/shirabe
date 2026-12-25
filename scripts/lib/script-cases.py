@@ -41,9 +41,11 @@ stopped partway still has the times of the cases that finished:
 
   script case ended: <skill> <id> <name>: pass, 14.6 s
 
-With it, a failing case's line goes to standard output too, at once: its FAIL
-line waits for every case before it, and a caller stopped in between would lose
-the failure. A case cut off by a stop has no such line. --stop-file <path> names
+With it, each of those lines goes to standard output too, at once, and so does
+`script case started: <skill> <id> <name>` as a case starts. A failing case's
+FAIL line waits for every case before it, and a caller stopped in between would
+lose the failure; and when this script is killed, a case that started and has no
+line that it ended may still be running. A case cut off by a stop has no such line. --stop-file <path> names
 a file the caller makes before it stops the cases itself: a case that ends once
 the file is there has no such line either, though this script may not have had
 its own signal yet. All three go with --for only.
@@ -784,22 +786,26 @@ def timed_case(skill, case, index, times_fd, stop_file):
     """judge_case, with the case's time written to times_fd as it ends.
 
     Not for a case that ended once a stop was on: the stop may have ended it.
+    Standard output has a line as the case starts and the same one as it ends.
     """
+    named = "%s %s %s" % (skill, label(case.get("id")), label(case.get("name")))
+    if times_fd is not None:
+        with PRINTING:
+            sys.stdout.write("script case started: %s\n" % named)
+            sys.stdout.flush()
     started = time.monotonic()
     result, lines = judge_case(case, index)
     stopping = STOPPING.is_set() or (stop_file is not None and os.path.exists(stop_file))
     if times_fd is not None and not stopping:
-        line = "script case ended: %s %s %s: %s, %.1f s\n" % (
-            skill, label(case.get("id")), label(case.get("name")), result["verdict"],
-            time.monotonic() - started)
+        line = "script case ended: %s: %s, %.1f s\n" % (
+            named, result["verdict"], time.monotonic() - started)
         try:
             os.write(times_fd, line.encode("utf-8", "replace"))
         except OSError:
             pass  # The times are a report; a closed reader fails no case.
-        if result["verdict"] == "fail":
-            with PRINTING:
-                sys.stdout.write(line)
-                sys.stdout.flush()
+        with PRINTING:
+            sys.stdout.write(line)
+            sys.stdout.flush()
     return result, lines
 
 

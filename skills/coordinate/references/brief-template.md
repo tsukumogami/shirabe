@@ -123,7 +123,8 @@ a fix, which then re-legs the /work-on worker.
 `unseen_answers`, on a coordinate brief only, lists the owner answers in
 effect at or below the run that no decision in it cites yet, as
 `state-handover.sh` prints them under `unseen`: each `{identity, answer,
-text, label}`, the label optional. A successor's brief carries them so the
+text, label, program}`, the label optional and `program`, the app's name,
+only on an answer given through an app. A successor's brief carries them so the
 run that takes over reads them; they render as an "Owner answers not yet
 marked seen" section before Keep-alive, which tells the successor to mark
 each with `shirabe question seen <answer> --in <its session>` once it has

@@ -4974,9 +4974,11 @@ accept alone), refuse goes to `leg_spent`.
 
 `origin_answer` reads the question's answer. It waits (exit 1) while no
 question is raised, while the question is open, and while an answer is
-there that `settle` hasn't recorded. It counts a verified person's answer in
-effect, or a settle whose basis holds one; anything else (withdrawn, answered
-by a session, or text that is neither `accept` nor `refuse`) is exit 4: raise
+there that `settle` hasn't recorded. It counts a person's answer in effect
+that counts on this machine (one koto reads verified, or one given through an
+app that koto counts here), or a settle whose basis holds one; anything else
+(withdrawn, answered by a session, or text that is neither `accept` nor
+`refuse`) is exit 4: raise
 the question again and submit `owner: raised` with the new identity. `settle`
 on accept writes `origin_answer accept` on the leg key and a record entry
 that the owner accepted the result, its status kept; on refuse it abandons
@@ -6239,7 +6241,8 @@ the last step: the trace named no product source, or one reads `unknown`.
 Only a person's answer to that question, given after it was raised, closes
 the finding locally or dismisses it; `coord/finding.json`'s `person_answer`
 carries it once it binds, read from the latest question to a person, so an
-answer to an earlier one never counts. A write that printed `refused=` is
+answer to an earlier one never counts, and a person's answer to a finding is
+taken only when koto says it counts on this machine. A write that printed `refused=` is
 read again at `finding_facts`; submit the outcome the ask had.
 
 ## finding_trace
@@ -7314,7 +7317,7 @@ you haven't marked seen: the `unseen` field of `state-handover.sh --session
 {{SESSION_NAME}}`, each with the question's identity and the answer's
 `<session>:<id>`. They never hold the handover. Put them in
 `successor_input.json` as `unseen_answers` (each one's `identity`, `answer`,
-`text` and `label`) so the successor's brief lists them, and mark one you
+`text` and `label`, and its `program` when it has one) so the successor's brief lists them, and mark one you
 have acted on with `shirabe question seen <session>:<id> --in
 {{SESSION_NAME}}`.
 
