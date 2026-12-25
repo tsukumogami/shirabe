@@ -352,6 +352,10 @@ fresh sibling
 widen
 echo '# a comment' >> .github/workflows/other.yml
 route_case "another workflow changed, which neither is the job's nor calls it" 5 "hosted_of_record"
+fresh skillpaths
+widen
+printf 'demo\tdocs/**\n' >> scripts/ci/skill-paths.tsv
+route_case "the skill-paths table changed beside the unit" 5 "hosted_of_record"
 
 echo "--- the route: what keeps it closed"
 fresh narrowed

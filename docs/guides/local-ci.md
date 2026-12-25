@@ -127,8 +127,10 @@ run is what covers that unit. `--list` shows such a unit as `changed`.
 
 `/work-on` reads that record unit by unit. The units that passed stay
 passed, one that failed stays failed, and the changed one is recorded as
-`definition-changed`, which is neither. A unit without a line in the record,
-or a record that can't be read, never counts as passed. The run may then rest
+`definition-changed`, which is neither. At exit 16 a unit without a line in
+the record, or a record that can't be read, never counts as passed. (At exit 1
+or 13 with no readable record, every unit runs in the working tree instead,
+with the command the map has at the merge-base.) The run may then rest
 the changed unit, and only that one, on its hosted job at the same commit,
 and only when the unit's `paths` gained entries and nothing else about the
 check changed. A commit that takes a path away, changes the unit's `run` or
