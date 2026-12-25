@@ -100,6 +100,9 @@ answer() { printf '%s' "$OUT" | jq -r --arg rc "$RC" '"\($rc) \(.code) applied=\
 owed() { (cd "$WD" && koto status "$S" | jq -c '.owed'); }
 failed() { (cd "$WD" && bash "$PS/coord-log.sh" action-runs --session "$S" --state pick_facts | jq -r '.failed'); }
 started() { jq -s '[.[] | select(.type == "background_started" and .payload.state == "pick_facts")] | length' "$(logf)"; }
+# joined <separator>: the lines of stdin in one. In bash, as is the counting loop
+# in visit 1: run-tests.sh gives a suite a PATH with no paste and no seq.
+joined() { local line all=; while IFS= read -r line; do all="$all${all:+$1}$line"; done; printf '%s' "$all"; }
 adds() { grep -cxF "$1" "$T/adds"; }
 pr_state() { pickf | jq -r '[.holdings[] | select(.worker == "feat-1") | .pr_state] | join(",")'; }
 merged_entries() { (cd "$WD" && bash "$PS/state-entry.sh" --session "$S" --list | jq '[.[] | select(.text | test("#12.*merged on GitHub outside the run"))] | length'); }
@@ -173,8 +176,8 @@ raw
 eq "1: the next tick starts the read" "0 pick_facts running" "$RC $(state) $(action)"
 # At its last write the read has no other left that could meet the fault. The
 # wait ends well before its limit, which is the read's own, 300 seconds.
-for _ in $(seq 1 3000); do [ ! -f "$T/held" ] || break; sleep 0.1; done
-if [ -f "$T/held" ]; then ok "1: the read is held at its last write"; else bad "1: the read is held at its last write" "it wrote: $(paste -sd ' ' "$T/adds")"; fi
+for ((n = 0; n < 3000; n++)); do [ ! -f "$T/held" ] || break; sleep 0.1; done
+if [ -f "$T/held" ]; then ok "1: the read is held at its last write"; else bad "1: the read is held at its last write" "it wrote: $(joined ' ' < "$T/adds")"; fi
 refuse
 raw
 eq "1: a tick during the read is answered push_owed, its write applied" "3 push_owed applied=true pick_facts" "$(answer)"
@@ -202,7 +205,7 @@ back 2
 
 echo "== 3. three reads in a row answered push_owed =="
 visit coord/pick.json 3
-eq "3: koto answered each push_owed" "3 push_owed applied=true|3 push_owed applied=true|3 push_owed applied=true" "$(paste -sd '|' "$T/owed.log")"
+eq "3: koto answered each push_owed" "3 push_owed applied=true|3 push_owed applied=true|3 push_owed applied=true" "$(joined '|' < "$T/owed.log")"
 eq "3: after the third the run goes to pick_unread" "failed running failed running failed running pick_unread" "$SEEN"
 eq "3: three failed reads" 3 "$(failed)"
 eq "3: nothing is owed at the end" null "$(owed)"
@@ -214,7 +217,7 @@ db '.prs[0].state = "MERGED"'
 visit coord/pick_slice.json 1
 eq "4: koto answered that write push_owed" "3 push_owed applied=true" "$(cat "$T/owed.log")"
 eq "4: the refused read had told the merge first" "coord/merged_told.json coord/pick_slice.json" \
-    "$(grep -xE 'coord/(merged_told|pick_slice)\.json' "$T/adds" | head -n 2 | paste -sd ' ' -)"
+    "$(grep -xE 'coord/(merged_told|pick_slice)\.json' "$T/adds" | head -n 2 | joined ' ')"
 eq "4: the read starts again and reaches pick" "failed running pick" "$SEEN"
 eq "4: with the facts of a complete read" MERGED "$(pr_state)"
 eq "4: the merge is told once, in one entry" "1 1 1" "$(merged_entries) $(merged_told) $(adds coord/merged_told.json)"
