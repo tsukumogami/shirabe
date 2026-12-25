@@ -429,8 +429,8 @@ recorded. The question tool shows neither a prompt's `commands` nor its
 whole and as it stands, never run, and the keys by name, saying this version
 of shirabe doesn't show what they hold. A need renders with
 `shirabe question render --need <identity>`, whose options are the ones the
-need was raised with; it holds its own `command` and `unknown_keys`, printed
-the same way. A need `pending` lists as `unanswerable` was raised before needs
+need was raised with. An entry under `requests` holds its own `command` and
+`unknown_keys`; print them the same way. A need `pending` lists as `unanswerable` was raised before needs
 carried options and koto would refuse any answer to it: it is never put to the
 person, and its raiser withdraws it and raises it again. A session that cannot
 open a prompt leaves the question waiting and carries on with work that does
