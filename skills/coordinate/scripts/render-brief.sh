@@ -214,6 +214,20 @@
 #                                 naming the leg. On the message
 #                                 path it renders nothing. Refused unless
 #                                 true, and on any other entry point.
+#   moved_leg           written by dispatch-worker.sh --releg --live and
+#                                 never by hand: true on the brief that gives
+#                                 a live worker a new leg in place of its open
+#                                 one (shirabe#3091). On a leg return path it
+#                                 renders a few lines, after the invocation,
+#                                 in the order the worker follows: cancel the
+#                                 old run (and, except for work-on, its own
+#                                 runs at every level, since koto refuses the
+#                                 new run while one is going and the refusal
+#                                 uses up the leg), then run the invocation as
+#                                 a new run, stopping if it is refused; report
+#                                 here even if the old run had ended; keep the
+#                                 branch and the pull request. On the message
+#                                 path it renders nothing. Refused unless true.
 #   unseen_answers      coordinate only, optional: the owner answers in
 #                                 effect at or below the run that no decision
 #                                 in it cites yet, as state-handover.sh's
@@ -489,6 +503,8 @@ def uuid: test("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9
   elif has("fix_round") and (.entry_point // "" | tostring | ltrimstr("/shirabe:")) != "work-on"
   then "fix_round: only on a work-on brief, not on \(.entry_point // "" | tostring | .[0:40])"
   else empty end ),
+( if has("moved_leg") and .moved_leg != true
+  then "moved_leg: true or absent, never \(shown(.moved_leg))" else empty end ),
 ( if has("unseen_answers") then
     ( if .entry_point != "coordinate" then "unseen_answers: only on a coordinate brief, not on \(.entry_point)"
       elif (.unseen_answers | type) != "array" then "unseen_answers: an array, not \(shown(.unseen_answers))"
@@ -791,6 +807,18 @@ def bullets($a; $none): if ($a | length) > 0 then ($a | map("- " + .) | join("\n
     else empty end ),
   ( if .fix_round == true and ($message | not) then
       "If your run of this unit already reached `done` or `done_already_complete`, that invocation is refused, since a finished run binds no new leg. Start a fix round bound to this leg instead, from your run'"'"'s branch, naming your run and the finding this brief asks you to fix (in koto'"'"'s variable characters): `${CLAUDE_PLUGIN_ROOT}/skills/work-on/scripts/fix-round.sh start --from <your run> --koto-leg \($return_path) --fix-report <the finding>`. The round keeps the verdicts your run was given; drive it as `/shirabe:work-on`'"'"'s A Fix Round After Done says, and record your review round in it, since it is the session this leg reads.",
+      ""
+    else empty end ),
+  ( if .moved_leg == true and ($message | not) then
+      "This leg replaces the one you were on, which is closed. It is already open, so cancelling your old run can'"'"'t put anything on it: cancel first, then run again and finish on `\($return_path)`.",
+      ( "If your old run is still going, cancel it with `koto cancel <your old run>`."
+        + ( if .entry_point == "work-on" then ""
+            else " Then, even if it had already ended, list its own runs with `koto workflows --children <your old run>`, cancel each one, and do the same for each of those, at every level (koto refuses to cancel a run that has ended, which is fine): while one is going at any level, the invocation is refused, and a refusal uses up this leg. A cancelled run'"'"'s unpushed work stays in its checkout." end ) ),
+      ( "Then run the invocation above as a new run"
+        + ( if .entry_point == "work-on" then ", under a new session name (your old one with `-2` added, say), since a finished run binds no new leg."
+            else ". If it is refused, cancel nothing else: stop and tell your coordinator, naming the runs the refusal names." end ) ),
+      "If your run has already ended, or its last tick showed `leg_abandoned`, its result did not arrive. A message doesn'"'"'t stand in for it: run again as above and report here.",
+      "Keep what you have: the same branch and the same pull request. Don'"'"'t start the unit over, and don'"'"'t open a second pull request.",
       ""
     else empty end ),
   ( if $opener_kind == "" then empty else

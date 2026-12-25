@@ -1319,8 +1319,14 @@ each only when it matches its pattern in dispatch-common.sh; a launch with no
 worker moves to a new leg (a re-leg, a re-leg after an import, a re-brief, an
 execution sent), the new
 key gets both ids copied from the old one; a dispatch to a new worker writes
-that worker's own. Neither id goes into the brief, the holding or the record,
-and no niwa caller key, nor a hash of one, is ever written to a leg key.
+that worker's own. Neither id goes into the brief, the holding's row or the
+record document, and no niwa caller key, nor a hash of one, is ever written to a leg key.
+
+A leg is trusted only through the identity in its own key. The key of a leg
+that replaced a superseded session's holds none, nor does that of a leg opened
+by hand, and the identity kept beside the holding never stands in for it, since
+it may still be the superseded session's. `--releg --live` refuses such a leg
+with exit 9.
 
 `wait_leg` compares them with koto's stamps on the leg before a promoted
 result lands (`leg-origin.sh`, shirabe#2682): `promoted_by`, and on a leg the

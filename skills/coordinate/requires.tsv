@@ -161,6 +161,10 @@ koto	context history	-	always
 # `koto request attach --session`; koto checks the session against the leg's
 # template and inputs. koto's minimum has the verb.
 koto	request attach	--session	always
+# The brief render-brief.sh writes for a live worker's new leg names
+# `koto workflows --children <run>`, which that worker runs to find the runs
+# below its old one; no script here runs it.
+koto	workflows	--children	always
 #
 # Citations, not calls: state-decision.sh's --settle refusal names the
 # shirabe question settle the operator runs. (`--to` and `--reason` no longer

@@ -28,7 +28,8 @@
 #                      with nothing written
 #   brief_input.json   the brief input (see render-brief.sh); its topic must
 #                      equal that sealed topic, or report_topic under
-#                      --rebrief and --releg.
+#                      --rebrief and --releg. Under --releg --live it names
+#                      the holding, whose unit must equal the input's.
 #                      Its optional `grant` is what the worker is dispatched
 #                      holding: the authorities for the landing steps the
 #                      brief hands it (merge-pr, close-issue, cut-release),
@@ -111,7 +112,8 @@
 #                      (render-brief.sh), so a re-brief names the run that
 #                      rendered it
 #   report_topic       --rebrief: the worker whose report needs a fix;
-#                      --releg: the worker whose leg was spent
+#                      --releg: the worker whose leg was spent; not read
+#                      under --live, whose worker has reported nothing
 #   coord/pick.json    the units pick_facts listed; the brief input's unit
 #                      must be a form pick reads as covering one of them
 #                      (dispatch-common.sh dc_unit_forms: a feature's tag or
@@ -380,12 +382,37 @@
 # stays on koto's record and the unit goes out on a new leg. The other two are
 # legs a nested coordinator answers (shirabe#2681): one koto reads
 # `bound_superseded`, whose request is abandoned with the rationale
-# `superseded` and whose new leg's key holds no identity, and one whose
+# `superseded` and whose new leg's key holds no identity, also when a run that
+# stopped after that abandon is run again (leg_superseded), and one whose
 # promoted result is `outcome: handed_over` naming a valid successor topic and
 # harness id, whose new leg's key holds the successor's id and which prints
 # `successor=<topic>` before `brief=`. A refused result is re-legged as
 # refused, even when it names a successor. A coordinate holding is re-rendered
 # as held, so its brief takes no role.
+#
+# --releg --live replaces the open leg of a live worker that needs a fresh run
+# of the same unit (shirabe#3091): a setting its run was opened with is wrong
+# and can't be changed, say. The topic is the brief input's. Before anything is
+# written, each of these refuses with exit 9: the input's unit isn't the
+# holding's; the holding keeps no identity for its worker; the old leg's own
+# key can't be read, names another worker, or doesn't hold that same identity,
+# as on a leg opened by hand or one that replaced a superseded session's (the
+# holding's id alone never counts: it may be the superseded session's); the
+# old leg holds a result, whoever wrote it, is superseded or missing, or shares
+# its request with another open leg; the worker doesn't read live
+# (find_worker). Then the old request is abandoned by its id and read again: a
+# result that got in first is kept, with no new leg opened. The rest is
+# --releg's, except that the brief says that this leg replaces the old one
+# (render-brief.sh `moved_leg`), that a new key left without the identity
+# carried from the old one stops the run, exit 2, before the holding moves, and
+# that the fresh run's flags are the brief input's (live_input), checked as at
+# a first dispatch and written to the holding with its new return path. An
+# input that gives none keeps the holding's, which stderr says; `old_flags=`
+# and `new_flags=` print both sets, `none` for an empty one.
+# A holding that links a pull request keeps it.
+# The coordinator messages the worker the brief, and the worker cancels its old
+# run after that: the new leg first, then the old run. A run stopped part way
+# is finished by the same command.
 #
 # Every leg this script opens is written to the coordinator's own session as
 # the key legs/<request>/<leg> (dispatch-common.sh dc_leg_put), state `open`,
@@ -532,7 +559,7 @@
 # dispatched event is sent.
 #
 # Usage:
-#   dispatch-worker.sh --session <koto-session> [--rebrief | --releg]
+#   dispatch-worker.sh --session <koto-session> [--rebrief | --releg [--live]]
 #   dispatch-worker.sh --session <koto-session> --releg-imported <topic>
 #   dispatch-worker.sh --session <koto-session> --successor
 #
@@ -543,7 +570,8 @@
 # (and `session=<name>` when the listing finds it) for --releg, a sent
 # execution, a --rebrief of a leg-bound /work-on worker and a --rebrief of a
 # waiting unit whose question was answered, or `leg=<request>:<leg>` and `child=<session>` for
-# --releg-imported; reasons on stderr.
+# --releg-imported; reasons on stderr. --releg --live also prints
+# `old_flags=<flags>` and `new_flags=<flags>`, `none` when there are none.
 #
 # Exit codes:
 #   0  dispatched, confirmed, already dispatched, re-briefed, a leg
@@ -577,8 +605,10 @@
 #      holding that links a pull request unless its leg is spent and its
 #      worker reads live, or for an entry point that takes no leg; a send_execution whose scoping leg a worker is still bound to;
 #      a --rebrief of a unit whose leg's result waits on a question koto
-#      still reads open; nothing written. --releg-imported refused: the holding isn't
-#      dispatched on a leg, its leg key is missing, names another worker or
+#      still reads open; a --releg --live that any of its checks refuses, or
+#      whose worker's result arrived first; nothing written, except that a
+#      leg superseded during --releg --live is closed. --releg-imported
+#      refused: the holding isn't dispatched on a leg, its leg key is missing, names another worker or
 #      is in no state to re-leg, its request is held on this host, no child
 #      is recorded, the child's name fails the grammar, it isn't on this
 #      host, it is bound to another leg, its template or pinned inputs differ
@@ -625,11 +655,12 @@ EMIT="$HERE/../../../scripts/emit-event.sh"
 FLEET_ID_SH="$HERE/../../../scripts/fleet-id.sh"
 
 die() { printf '%s: %s\n' "$PROG" "$2" >&2; exit "$1"; }
-usage() { die 2 "usage: $PROG --session <koto-session> [--rebrief | --releg | --releg-imported <topic> | --successor]"; }
+usage() { die 2 "usage: $PROG --session <koto-session> [--rebrief | --releg [--live] | --releg-imported <topic> | --successor]"; }
 
 SESSION=""
 REBRIEF=0
 RELEG=0
+LIVE=0
 IMPORTED=""
 SUCCESSOR=0
 while [ $# -gt 0 ]; do
@@ -638,12 +669,14 @@ while [ $# -gt 0 ]; do
         --successor) SUCCESSOR=1; shift ;;
         --rebrief) REBRIEF=1; shift ;;
         --releg) RELEG=1; shift ;;
+        --live) LIVE=1; shift ;;
         --releg-imported) [ $# -ge 2 ] || usage; IMPORTED="$2"; shift 2 ;;
         *) usage ;;
     esac
 done
 [ -n "$SESSION" ] || usage
 [ "$REBRIEF$RELEG" != 11 ] || usage
+[ "$LIVE$RELEG" != 10 ] || usage
 [ -z "$IMPORTED" ] || [ "$REBRIEF$RELEG" = 00 ] || usage
 [ "$SUCCESSOR" = 0 ] || { [ "$REBRIEF$RELEG" = 00 ] && [ -z "$IMPORTED" ]; } || usage
 command -v jq >/dev/null || die 2 "jq is not on PATH"
@@ -672,7 +705,13 @@ read_inputs() {
     ctx brief_input.json >"$INPUT" || die 2 "cannot read brief_input.json from the session's context"
     jq -e 'type == "object"' "$INPUT" >/dev/null || die 2 "brief_input.json is not a JSON object"
 
-    if [ "$REBRIEF" = 1 ] || [ "$RELEG" = 1 ]; then
+    if [ "$LIVE" = 1 ]; then
+        # report_topic names the worker that reported last, and a worker
+        # whose leg is still open has reported nothing. This topic picks the
+        # holding, and releg_live checks the unit and the leg's key against it.
+        IN_TOPIC=$(jq -r '.topic // "" | strings' "$INPUT")
+        TOPIC=$IN_TOPIC
+    elif [ "$REBRIEF" = 1 ] || [ "$RELEG" = 1 ]; then
         IN_TOPIC=$(jq -r '.topic // "" | strings' "$INPUT")
         TOPIC=$(ctx report_topic) || die 2 "cannot read report_topic from the session's context"
     else
@@ -720,10 +759,10 @@ read_inputs() {
     # or once a carried or imported run has taken over, it names the run that
     # rendered the new brief, whatever an older input said. A new leg's
     # --requested-by is read from the same field, so it names this run too.
-    # answered_question, fix_round and reasons_unpassed are this script's
-    # alone (rebrief_waiting, from koto, the /work-on re-leg, and
-    # resolve_reasons), so an input's own are deleted.
-    jq --arg a "$ADDRESS" --arg s "$SESSION" '.reports_to = $a | .dispatcher_session = $s | del(.answered_question, .fix_round, .reasons_unpassed)' "$INPUT" >"$WORK/in.json" \
+    # answered_question, fix_round, moved_leg and reasons_unpassed are this
+    # script's alone (rebrief_waiting, from koto, the /work-on re-leg,
+    # releg_live, and resolve_reasons), so an input's own are deleted.
+    jq --arg a "$ADDRESS" --arg s "$SESSION" '.reports_to = $a | .dispatcher_session = $s | del(.answered_question, .fix_round, .moved_leg, .reasons_unpassed)' "$INPUT" >"$WORK/in.json" \
         && mv "$WORK/in.json" "$INPUT" || die 2 "jq failed"
     input_role
 }
@@ -1934,18 +1973,29 @@ carry_identity() {
     [ "$n" = 1 ] && dc_leg_put "$SESSION" "${RETURN_PATH%%:*}" "${RETURN_PATH#*:}" "$nkey" && return 0
     printf '%s: could not carry the worker identity to the leg key for %s\n' "$PROG" "$RETURN_PATH" >&2
 }
+
+# leg_keeps_identity: whether the key of the leg open_leg just opened holds a
+# harness id, read back after carry_identity, which only reports its failures.
+leg_keeps_identity() {
+    local key id
+    key=$(dc_leg_get "$SESSION" "${RETURN_PATH%%:*}" "${RETURN_PATH#*:}") || return 1
+    id=$(dc_leg_field "$key" harness_id) || return 1
+    [[ $id =~ $DC_RE_HARNESS_ID ]]
+}
+
 # rebind <input> <why> <row-jq> <need-leg>: never returns. Open the worker's new
 # return path for the input's entry point, render its brief with it, and
 # rewrite the holding through <row-jq> (given $rp, $ep, $mode, $d). Prints
-# brief=, leg= and, when the listing finds the worker, session=. Launches
-# nothing: the coordinator messages the worker's session the brief.
+# brief=, leg=, under --live old_flags= and new_flags=, and, when the listing
+# finds the worker, session=. Launches nothing: the coordinator messages the
+# worker's session the brief.
 # LEG_IDENTITY decides what the new leg key holds: empty carries the old
 # key's ids (the same worker), `none` carries nothing (a stranded leg, whose
-# worker is gone), and a harness id writes that id (a handed_over leg: the
+# worker is gone, or a superseded session's), and a harness id writes that id (a handed_over leg: the
 # successor's).
 LEG_IDENTITY=""
 rebind() {
-    local input=$1 why=$2 rowjq=$3 needleg=$4 ep pos mode brief name
+    local input=$1 why=$2 rowjq=$3 needleg=$4 ep pos mode brief name old
     ep=$(jq -r '.entry_point // "" | strings' "$input")
     pos=$(jq -r '.entry_args[0] // "" | strings' "$input")
     mode=$(dc_mode "$input")
@@ -1961,7 +2011,13 @@ rebind() {
     esac
     open_leg "$ep" "$pos" "$why"
     case "$LEG_IDENTITY" in
-        '') carry_identity "$(dc_rp_from_row "$(printf '%s' "$ROW" | jq -r '.return_path // "" | strings')")" ;;
+        '')
+            carry_identity "$(dc_rp_from_row "$(printf '%s' "$ROW" | jq -r '.return_path // "" | strings')")"
+            # Without it a live worker's new leg could never be confirmed.
+            # Stopping before write_row keeps the holding on the old leg,
+            # whose key still has it, so the same command can run again.
+            [ "$LIVE" = 0 ] || leg_keeps_identity ||
+                die 2 "the worker identity is not on the new leg $RETURN_PATH: the holding for $TOPIC stays on its old leg, so run this again" ;;
         none) ;;
         *) keep_successor_identity "$LEG_IDENTITY" ;;
     esac
@@ -1981,6 +2037,10 @@ rebind() {
     mark_leg "$(dc_rp_from_row "$(printf '%s' "$ROW" | jq -r '.return_path // "" | strings')")" replaced
     printf 'brief=%s\n' "$brief"
     [ "$RETURN_PATH" = message ] || printf 'leg=%s\n' "$RETURN_PATH"
+    if [ "$LIVE" = 1 ]; then
+        old=$(jq -r '.mode // "" | strings' <<<"$ROW")
+        printf 'old_flags=%s\nnew_flags=%s\n' "${old:-none}" "${mode:-none}"
+    fi
     open_step
     if name=$(find_worker); then printf 'session=%s\n' "$name"; fi
     exit 0
@@ -2306,6 +2366,154 @@ fi
 
 # --- --releg ----------------------------------------------------------------------------------
 
+# leg_superseded: whether the session on the old leg of a --releg was
+# superseded, from VIEW (request_view), whatever state the leg is in by now.
+# koto says so of the bound session, and the abandon of an earlier --releg
+# that stopped part way left the rationale `superseded`.
+leg_superseded() {
+    jq -e --arg l "$OLD_LEG" '(.request // .) | .legs[$l] // {}
+        | .bound_superseded == true or .abandoned_rationale == "superseded"' <<<"$VIEW" >/dev/null 2>&1
+}
+
+# live_view: the old leg of a --releg --live as koto holds it, one word, from
+# VIEW (request_view): result (resolved, whoever wrote it), superseded (with no
+# result, abandoned since or not), abandoned (or open on a closed request),
+# shared (open, with another leg of its request open too), open or missing.
+live_view() {
+    local v
+    v=$(jq -r --arg l "$OLD_LEG" '(.request // .) as $r | ($r.legs[$l] // null) as $g
+        | if $g == null then "missing"
+          elif $g.disposition == "resolved" or $g.result != null then "result"
+          elif $g.disposition != "open" or ($r.request_state // "open") != "open" then "abandoned"
+          elif any($r.legs | to_entries[]; .key != $l and .value.disposition == "open") then "shared"
+          else "open" end' <<<"$VIEW") || die 2 "koto's record of request $OLD_REQ is not JSON"
+    case "$v" in open | abandoned) leg_superseded && v=superseded ;; esac
+    printf '%s\n' "$v"
+}
+
+# releg_live: never returns. The holding's worker is live, needs a fresh run,
+# and its leg is still open (shirabe#3091). Everything --releg --live checks is
+# read here before the old request is abandoned, which is the first write.
+releg_live() {
+    local okey id kid leg view next
+    # A brief input left over from another unit of the same topic.
+    [ "$(jq -r '.unit // "" | strings' "$INPUT")" = "$(jq -r '.unit // "" | strings' <<<"$ROW")" ] ||
+        die 9 "brief_input.json names another unit than the holding for $TOPIC: write this worker's brief input first"
+    # The session the holding keeps for its worker.
+    id=$(jq -r '.identity | objects | .session_id // "" | strings' <<<"$ROW")
+    [[ $id =~ $DC_RE_HARNESS_ID ]] ||
+        die 9 "the holding for $TOPIC keeps no identity for its worker, so the one in its leg's key can't be checked against it: its leg isn't replaced"
+    # koto's record of the leg comes before its key, so that a refusal over the
+    # key is only made about a leg this command could otherwise replace.
+    request_view "$OLD_REQ"
+    case "$?" in
+        0) view=$(live_view) || exit 2 ;;
+        1) view=missing ;;
+        *) die 2 "cannot read request $OLD_REQ for $TOPIC" ;;
+    esac
+    case "$view" in
+        # abandoned: an earlier run of this command stopped after its abandon.
+        open | abandoned) ;;
+        result) die 9 "the leg $OLD_RP of $TOPIC already holds a result: it stays there for the wait to read, and no new leg is opened" ;;
+        shared) die 9 "request $OLD_REQ has another open leg, which abandoning it would end too: the leg $OLD_RP of $TOPIC isn't replaced" ;;
+        # superseded or missing: plain --releg's to replace, or to refuse.
+        *) die 9 "the leg $OLD_RP of $TOPIC is $view, which --live doesn't replace: put $TOPIC in report_topic and run --releg without --live, which replaces it or says why not" ;;
+    esac
+    # The old leg's own key has to hold the same one: it is what the new key
+    # carries. The holding's alone doesn't count, since after a superseded leg
+    # it is still the replaced session's, whose result would then be confirmed.
+    okey=$(dc_leg_get "$SESSION" "$OLD_REQ" "$OLD_LEG")
+    case "$?" in
+        0)
+            [ "$(jq -r '.topic // "" | strings' <<<"$okey")" = "$TOPIC" ] ||
+                die 9 "the leg key for $OLD_RP names another worker than $TOPIC"
+            kid=$(dc_leg_field "$okey" harness_id) || die 9 "the leg key for $OLD_RP can't be read: its leg isn't replaced" ;;
+        1) kid="" ;;
+        *) die 9 "the leg key for $OLD_RP can't be read: its leg isn't replaced" ;;
+    esac
+    if ! [[ $kid =~ $DC_RE_HARNESS_ID ]]; then
+        if [ "$view" = open ]; then
+            next="the result on this leg goes to the owner at origin_hold"
+        else
+            next="this leg is closed, so put $TOPIC in report_topic and run --releg without --live, which replaces it or says why not; the result on the new leg goes to the owner at origin_hold"
+        fi
+        die 9 "no identity is kept with the leg $OLD_RP of $TOPIC, as on one opened by hand or one that replaced a superseded session's, so a result on a new leg could not be confirmed either. Nothing is replaced, and no other command gives this worker a leg that is confirmed: $next. Another time, run --releg --live while the worker is still on the leg its dispatch opened, and open none by hand"
+    fi
+    [ "$kid" = "$id" ] ||
+        die 9 "the leg key for $OLD_RP and the holding for $TOPIC disagree on which session the worker is: its leg isn't replaced, so put it to the owner"
+    find_worker >/dev/null
+    case "$?" in
+        0) ;;
+        1) die 9 "the worker of $TOPIC is gone: its leg isn't replaced" ;;
+        3) die 9 "more than one worker pairs with the holding for $TOPIC: its leg isn't replaced" ;;
+        *) die 9 "the worker of $TOPIC could not be read: its leg isn't replaced" ;;
+    esac
+    live_input
+    leg=$(dispatch_leg "$(jq -r '.entry_point // "" | strings' "$WORK/releg.json")" "$(jq -r '.entry_args[0] // "" | strings' "$WORK/releg.json")") ||
+        die 2 "cannot read the entry point of $TOPIC"
+    # rebind makes this check and renders the brief too, but the abandon below
+    # can't be taken back, so both are done here before it.
+    [ "$leg" != - ] || die 9 "the entry point of $TOPIC takes no request leg: there is no leg to replace"
+    bash "$HERE/render-brief.sh" --input "$WORK/releg.json" --return-path "$OLD_RP" --stdout >/dev/null
+    case "$?" in
+        0) ;;
+        1) exit 1 ;;
+        *) die 2 "rendering the brief failed" ;;
+    esac
+    RELEG_WHY="the leg $OLD_RP of $TOPIC is replaced: its live worker needs a fresh run"
+    # The old request is abandoned here, not left to open_leg, which doesn't
+    # read it again. koto settles a race with the worker's own result under
+    # one lock: whichever came first stands, and the read after it says which.
+    if [ "$view" = open ]; then
+        "$KOTO" request abandon-request "$OLD_REQ" --rationale "$RELEG_WHY" </dev/null >/dev/null ||
+            printf '%s: koto did not abandon request %s\n' "$PROG" "$OLD_REQ" >&2
+        request_view "$OLD_REQ" || die 2 "cannot read request $OLD_REQ after abandoning it: run this again"
+        view=$(live_view) || exit 2
+        case "$view" in
+            abandoned) ;;
+            result) die 9 "a result on the leg $OLD_RP of $TOPIC arrived first: it stays there for the wait to read, and no new leg is opened" ;;
+            superseded) die 9 "the leg $OLD_RP of $TOPIC was superseded while it was being replaced: it is closed and no new leg is opened. Go back to the wait, which reads it" ;;
+            *) die 2 "the leg $OLD_RP of $TOPIC still reads $view after the abandon: no new leg is opened" ;;
+        esac
+    fi
+    rebind "$WORK/releg.json" "$RELEG_WHY" '.return_path = $rp | .dispatched = $d | .mode = $mode' yes
+}
+
+# live_input: $WORK/releg.json for --live, as releg_input writes it, but with
+# the brief input's flags, since a wrong flag can be why the worker needs a
+# fresh run. The input gives flags when it has a run_mode, an empty one
+# included, or more than the positional in entry_args; without either the
+# holding's stay.
+live_input() {
+    local given
+    given=$(jq -r 'has("run_mode") or ((.entry_args | arrays | length) > 1)' "$INPUT") ||
+        die 2 "cannot read the flags in brief_input.json"
+    releg_input '| .moved_leg = true'
+    if [ "$given" != true ]; then
+        printf '%s: brief_input.json gives no flags, so the fresh run of %s gets the holding'"'"'s: %s\n' "$PROG" "$TOPIC" \
+            "$(jq -r '.mode // "" | strings | if . == "" then "none" else . end' <<<"$ROW")" >&2
+        return 0
+    fi
+    # A run_mode the input lacks stays out, so that render-brief.sh refuses it.
+    jq --slurpfile in "$INPUT" '.entry_args = $in[0].entry_args
+        | if ($in[0] | has("run_mode")) then .run_mode = $in[0].run_mode else del(.run_mode) end' \
+        "$WORK/releg.json" >"$WORK/live.json" && mv "$WORK/live.json" "$WORK/releg.json" ||
+        die 2 "cannot build the re-bound brief input"
+}
+
+# releg_input [<jq>]: the brief input a re-leg renders from, as
+# $WORK/releg.json: entry point, repository and flags from the holding, as for
+# --rebrief. A coordinate lane on a leg (shirabe#2681) is re-rendered as a held
+# lane, with held_rerender and no role, so its next start continues the role
+# its record holds; any other worker renders no role field.
+releg_input() {
+    jq --argjson row "$ROW" '.repo = $row.repo | .entry_point = $row.entry_point
+        | .run_mode = $row.mode | .entry_args = [.entry_args[0]]
+        | del(.role, .role_change_by, .held_rerender, .role_change)
+        | if ($row.entry_point // "" | ltrimstr("/shirabe:")) == "coordinate" then .held_rerender = true else . end '"${1:-}" "$INPUT" >"$WORK/releg.json" ||
+        die 2 "cannot build the re-bound brief input"
+}
+
 if [ "$RELEG" = 1 ]; then
     [ "$HAVE_ROW" = 1 ] || die 2 "no holding for $TOPIC to re-bind"
     [ "$STATUS" = dispatched ] || die 2 "the holding for $TOPIC is $STATUS, not dispatched"
@@ -2317,11 +2525,20 @@ if [ "$RELEG" = 1 ]; then
     esac
     OLD_REQ=${OLD_RP%%:*}
     OLD_LEG=${OLD_RP#*:}
+    [ "$LIVE" = 0 ] || releg_live
     # The spent leg, as koto holds it: open or bound is not spent, a
     # promoted result is the worker's report, and a hand-made success means
     # the work was done another way. A leg koto no longer has is missing,
     # which counts as spent.
     SPENT=$(leg_state "$OLD_REQ" "$OLD_LEG") || exit 2
+    # A superseded session's id never goes onto the new key, in whatever state
+    # its leg is by now: abandoned by a run of this command that stopped, say.
+    request_view "$OLD_REQ"
+    case "$?" in
+        0) ! leg_superseded || LEG_IDENTITY=none ;;
+        1) ;;
+        *) die 2 "cannot read request $OLD_REQ for $TOPIC" ;;
+    esac
     # A promoted result the owner refused at origin_hold (origin-hold.sh
     # settle wrote origin_answer refuse on the coordinator's own leg key) is
     # not the delegate's report as far as the run goes: the unit goes out on
@@ -2391,15 +2608,7 @@ if [ "$RELEG" = 1 ]; then
             printf 'successor=%s\n' "$SUCC_TOPIC" ;;
         succeeded) die 9 "the leg $OLD_RP of $TOPIC was resolved as a success: the work was done, so its leg isn't spent early" ;;
     esac
-    # Entry point, repository and flags from the holding, as for --rebrief.
-    # A coordinate lane on a leg (shirabe#2681) is re-rendered as a held lane,
-    # with held_rerender and no role, so its next start continues the role its
-    # record holds; any other worker renders no role field.
-    jq --argjson row "$ROW" '.repo = $row.repo | .entry_point = $row.entry_point
-        | .run_mode = $row.mode | .entry_args = [.entry_args[0]]
-        | del(.role, .role_change_by, .held_rerender, .role_change)
-        | if ($row.entry_point // "" | ltrimstr("/shirabe:")) == "coordinate" then .held_rerender = true else . end' "$INPUT" >"$WORK/releg.json" ||
-        die 2 "cannot build the re-bound brief input"
+    releg_input
     rebind "$WORK/releg.json" "$RELEG_WHY" \
         '.return_path = $rp | .dispatched = $d' yes
 fi
