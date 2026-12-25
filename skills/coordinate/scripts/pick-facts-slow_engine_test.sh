@@ -6,9 +6,9 @@
 # engine suites' (testdata/coordinate-engine-lib.sh).
 #
 # koto ends a foreground default action at 30 seconds, so case 1 holds the
-# write just past that, the least that shows the fault. Case 2 cuts
-# the limit with koto's own host setting, and only while the write is held, to
-# three times what a visit took on this machine a moment before (12 seconds at
+# write just past that, the least that shows the fault. Case 2 cuts the limit
+# with koto's own host setting, and only while the write is held, to three
+# times what a visit took on this machine a moment before (12 seconds at
 # least): a fixed cut stops an ordinary visit when the machine is busy.
 #
 # Needs koto, jq and git; skips itself (exit 87) without them.
@@ -72,16 +72,16 @@ else
 fi
 
 echo "== 2. a script that outlasts its limit: the way back to wait =="
-# cut <seconds>: background runs koto starts from now on end at this limit, a
-# setting of this suite's own HOME. uncut: the template's limit again.
-cut() { mkdir -p "$HOME/.koto" && printf '[background]\nmax_timeout_secs = %s\n' "$1" > "$HOME/.koto/config.toml"; }
-uncut() { rm -f "$HOME/.koto/config.toml"; }
+# limit_runs <seconds>: background runs koto starts from now on end at this
+# limit, a setting of this suite's own HOME. unlimit_runs: the template's again.
+limit_runs() { mkdir -p "$HOME/.koto" && printf '[background]\nmax_timeout_secs = %s\n' "$1" > "$HOME/.koto/config.toml"; }
+unlimit_runs() { rm -f "$HOME/.koto/config.toml"; }
 [ ! -e "$HOME/.koto/config.toml" ] || bad "2: this suite's koto has no config to overwrite" "$(cat "$HOME/.koto/config.toml")"
 if empty_run stuckpick; then
     BEFORE=$(record)
     VISIT=$(jq -rs '[.[] | select(.type == "default_action_executed" and .payload.state == "pick_facts") | .payload.duration_ms] | last | . / 1000 | ceil' "$(logf)")
     LIMIT=$((VISIT * 3)); [ "$LIMIT" -ge 12 ] || LIMIT=12
-    cut "$LIMIT"
+    limit_runs "$LIMIT"
     echo $((LIMIT * 10)) > "$T/write-wait"
     raw --with-data "$RESUME"
     eq "2: the tick that starts the read answers running" "pick_facts running" "$(state) $(action)"
@@ -120,7 +120,7 @@ if empty_run stuckpick; then
         settle --with-data "$RESUME"
         eq "2: resume tries again, its tries counted from one" "pick_facts timed_out 1" "$(state) $(action) $(runs | jq -r '.failed')"
         rm -f "$T/write-wait"
-        uncut
+        unlimit_runs
         settle
         eq "2: once the store answers in time, that visit reaches pick" "pick pick" "$(state) $(sealed)"
     else
