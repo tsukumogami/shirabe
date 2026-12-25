@@ -123,8 +123,9 @@ floor runs shows a need:
 - A new notice for a main that has gone unread. The watchdog's existing
   missing-run issue is unchanged.
 - One concurrency group shared by every floor run. A scheduled run and a
-  release run can still overlap and ask for six macOS jobs against five; the
-  retry covers a job lost that way.
+  release run can still overlap and ask for more macOS jobs than are free (six
+  against the five the account allowed when this was written); the retry
+  covers a job lost that way.
 - Starting floor runs from pushes to main, or more often than the daily
   schedule. The schedule and its lateness stay as they are.
 - A bound on API requests, caps on how long anything waits, and limits on
@@ -501,8 +502,10 @@ replaced it.
 ### Negative
 
 - The retry waits for the watchdog's next run, up to four hours.
-- A scheduled run and a release run can still overlap and ask for six macOS
-  jobs against five.
+- A scheduled run and a release run can still overlap. When this was written
+  that asked for six macOS jobs against a limit of five. Since December 2026
+  one run has at most eight macOS jobs running at once, and two at once ask
+  for 16 of about 50.
 - During a release, open pull requests lose their running floor jobs and
   start them again from the beginning once the floor is done.
 - The job token's right to call `rerun-failed-jobs` from the watchdog is
