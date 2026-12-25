@@ -242,5 +242,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # The local CI runner's suites and the coverage check's use yq.
+      - name: Install the pinned yq
+        uses: ./.github/actions/setup-suites
+        with:
+          yq: 'true'
+
       - name: Run work-on's shared suites on the bash 3.2 floor (macOS, system bash)
         run: scripts/check-bash-floor.sh --backend system work-on-shared

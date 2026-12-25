@@ -37,16 +37,20 @@
 #    path-filtered workflow holds the run ten minutes at most once the head
 #    has any run; a head with no runs at all holds it until one appears.
 # 3. Green: the checks outside the set that failed are noted, then exit 0.
-#    A failing check outside the set never holds the green edge. Each one
+#    A failing check outside the set never holds the green edge. A job stopped
+#    at its time limit, which GitHub reports as cancelled, is a failed one
+#    here (cancel-reason.sh, #3211); one that was called off isn't noted; one
+#    whose reason isn't known is noted, and the comment says so. Each one
 #    gets one pull request comment per head, carrying only its name and its
 #    link, both neutral (verification-route.sh's VR_NEUTRAL_JQ: control
 #    characters, backticks, @, #, <, >, [ and ] can't mention, reference,
 #    link or render anything), and a line in the koto key
 #    ci_outside_failures.txt:
 #
-#      <head>\t<workflow>\t<check name>\t<link>\t<posted|not-posted>
+#      <head>\t<workflow>\t<check name>\t<link>\t<posted|not-posted>[\treason-unknown]
 #
-#    (all neutral). A check whose line at this head says `posted` is never
+#    (all neutral; the last field only on a cancelled check whose reason isn't
+#    known). A check whose line at this head says `posted` is never
 #    commented on again; a `not-posted` one is tried again on the next green
 #    read at the head. The run's final report names every check the key
 #    lists. A failure anywhere in this step is said on stderr and leaves the
@@ -210,13 +214,19 @@ fi
 # ---- 3. the failing checks outside the set ------------------------------------
 # notice: never changes the exit; every failure is said and returns.
 notice() {
-    local head pr_url n i check name wf link status
+    local head pr_url n i check name wf link status unknown lead what why
     "$HERE/pr-checks.sh" ${SEL:+"$SEL"} --outside "$TMP/set" --json name,workflow,bucket,link >"$TMP/out.json" \
         || { note "the checks outside the relevant set could not be read, so none is noted"; return 0; }
     # shellcheck source=verification-route.sh
     . "$HERE/verification-route.sh" || { note "cannot load verification-route.sh, so no outside check is noted"; return 0; }
-    jq -c "$VR_NEUTRAL_JQ"' [.[] | select(.bucket == "fail")
-        | {name: (.name // "" | neutral), workflow: (.workflow // "" | neutral), link: (.link // "" | neutral)}]' \
+    # shellcheck source=pr-url.sh
+    . "$HERE/pr-url.sh" || { note "cannot load pr-url.sh, so no outside check is noted"; return 0; }
+    # shellcheck source=cancel-reason.sh
+    . "$HERE/cancel-reason.sh" || { note "cannot load cancel-reason.sh, so no outside check is noted"; return 0; }
+    # raw is the link as GitHub gave it, for the annotation read alone.
+    jq -c "$VR_NEUTRAL_JQ"' [.[] | select(.bucket == "fail" or .bucket == "cancel")
+        | {name: (.name // "" | neutral), workflow: (.workflow // "" | neutral), link: (.link // "" | neutral),
+           cancelled: (.bucket == "cancel"), raw: (.link // "")}]' \
         "$TMP/out.json" >"$TMP/failed.json" || { note "the outside checks could not be read"; return 0; }
     [ "$(jq 'length' "$TMP/failed.json")" -gt 0 ] || return 0
 
@@ -224,6 +234,9 @@ notice() {
         || { note "the pull request could not be read, so no outside check is noted"; return 0; }
     IFS=$'\t' read -r head pr_url <"$TMP/pr"
     [[ ${head:-} =~ ^[0-9a-f]{40}$ ]] || { note "the pull request's head [${head:-}] is not a sha, so no outside check is noted"; return 0; }
+    # A URL that can't be parsed leaves the parts empty, and a cancelled
+    # check's reason is then unknown.
+    pr_url_parse "${pr_url:-}"
 
     : >"$TMP/key"
     koto context exists "$SESSION" "$OUTSIDE_KEY"
@@ -248,8 +261,23 @@ notice() {
         name=$(jq -r '.name' <<<"$check")
         wf=$(jq -r '.workflow' <<<"$check")
         link=$(jq -r '.link' <<<"$check")
+        i=$((i + 1))
+        unknown="" what=failed why=""
+        lead='A check outside the ones this change can reach failed, and it was not waited on.'
+        if [ "$(jq -r '.cancelled' <<<"$check")" = true ]; then
+            cancel_reason "$TMP" "$PR_HOST" "$PR_OWNER/$PR_REPO" "$(jq -r '.raw' <<<"$check")"
+            case "$CANCEL_REASON" in
+                called-off|no-reason) continue ;;
+                limit) what="stopped at its time limit" ;;
+                *)
+                    unknown=$'\treason-unknown'
+                    what="cancelled, not known why"
+                    why=": $CANCEL_WHY"
+                    lead="A check outside the ones this change can reach was cancelled, and it isn't known why. It may have been stopped at its time limit. It was not waited on." ;;
+            esac
+        fi
         {
-            printf 'A check outside the ones this change can reach failed, and it was not waited on.\n\n'
+            printf '%s\n\n' "$lead"
             printf '`%s` `%s`\n' "$name" "$link"
         } >"$TMP/body"
         status=not-posted
@@ -258,9 +286,8 @@ notice() {
         else
             note "the comment on $name could not be posted: $(head -n 1 "$TMP/comment.err")"
         fi
-        printf '%s\t%s\t%s\t%s\t%s\n' "$head" "$wf" "$name" "$link" "$status" >>"$TMP/new"
-        note "outside the relevant set, failed: $name ($link), comment $status on ${pr_url:-the pull request}"
-        i=$((i + 1))
+        printf '%s\t%s\t%s\t%s\t%s%s\n' "$head" "$wf" "$name" "$link" "$status" "$unknown" >>"$TMP/new"
+        note "outside the relevant set, $what: $name ($link), comment $status on ${pr_url:-the pull request}$why"
     done
     [ -s "$TMP/new" ] || return 0
     # The key: every line kept but the ones just retried, then the new ones.

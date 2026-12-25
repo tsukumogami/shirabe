@@ -3456,8 +3456,9 @@ states:
     # unmet criterion becomes a question there, and the person's decision is
     # its answer. answer_cited holds approved and rejected until the run's
     # record has, for this arrival, a deciding attempt citing the answer in
-    # effect to the question raised for it, given by a verified person or by
-    # a session the run's dispatch chain names above it
+    # effect to the question raised for it, given by a person (in a prompt,
+    # typed or through an app, where koto counts it on this machine) or by a
+    # session the run's dispatch chain names above it
     # (decide-first-gate.sh --approval):
     #   approved -> record the deferral via `koto decisions record`, then proceed to PR
     #               with the deferral recorded in the audit trail (and PR body).
@@ -4235,8 +4236,9 @@ states:
       # scripts/check-macos-floor-setup.sh --workflows lists, the runs
       # cancel-closed-pr-macos-runs.yml cancels when a PR closes (#952). It
       # records those checks in context as ci_cancelled_after_merge.txt. A
-      # repo without that script, an open PR, a failed or pending check, and
-      # a cancel outside those workflows all still fail.
+      # repo without that script, an open PR, a failed or pending check, a
+      # cancel outside those workflows, and a job stopped at its time limit or
+      # cancelled for an unknown reason (cancel-reason.sh) all still fail.
       #
       # The checks are read through pr-checks.sh, which is `gh pr checks`
       # unchanged wherever the token can read checks. Where GitHub refuses the
@@ -6567,8 +6569,8 @@ Then submit:
   withdraw it with `shirabe question withdraw <identity> --in {{SESSION_NAME}}
   --reason <why>`. An arrival from `deferral_approval` has no stop: resume,
   and settle the deferral there, where only an answer to the question raised
-  for it, from a verified person or from a session above this run, approves
-  or rejects it.
+  for it, from a person (an answer given through an app included) or from a
+  session above this run, approves or rejects it.
 - `decide_outcome: raised` once the undecided attempt and its open question are
   on the record. The run ends at `done_waiting`, waiting on that question.
 
@@ -6856,8 +6858,10 @@ passes once GitHub reports the pull request MERGED and every check that isn't
 green is a cancelled run of one of the workflows that script's `--workflows`
 lists. The run then routes as green, and `ci_cancelled_after_merge.txt` in
 context names those checks: mention them in your final report. A cancel on an
-open pull request, a failed or pending check, and a cancel outside those
-workflows still fail the gate.
+open pull request, a failed or pending check, a cancel outside those
+workflows, and a job stopped at its time limit still fail the gate. When it
+can't tell why a job was cancelled, it fails too, and its stderr names the job
+and what to do next.
 
 When the merge-base's verification map carries `always_required`, `ci_passing`
 waits only on the checks this change can reach: the hosted twins of the
@@ -6868,7 +6872,8 @@ pass; a skipped one is not passed, and one not reported yet is pending. A
 check outside that set doesn't hold the run. When one fails, the gate posts
 one pull request comment naming it and its link, once per head, and lists it
 in `ci_outside_failures.txt` in context: name every check that key lists in
-your final report, as failing outside this change, and don't fix it or wait
+your final report, as failing outside this change (or, on a line ending in
+`reason-unknown`, as cancelled and not known why), and don't fix it or wait
 for it here. Merging still needs every check green. `CI_WAIT=all` (set at
 init) waits on every check, as does a map with no `always_required`.
 

@@ -92,7 +92,11 @@ shirabe question precedent --in <session> [--label <label>]
 ```
 
 It reads `koto decisions precedent --person owner --chain <session>` and
-lists each verified answer with the `basis` to cite. When an earlier answer
+lists each of the owner's answers that counts on this machine, with the
+`basis` to cite. An answer given through an app counts the same as one given in
+a prompt or typed: its `reading` is `program`, not `verified`, and `program`
+names the app. koto counts it only on the machine that recorded it, and the
+list leaves it out anywhere else. When an earlier answer
 covers the case, settle the question from it with a decision whose `--basis`
 names that answer: a deciding attempt for a matter not yet raised, and, for a
 question the session holds,
@@ -107,7 +111,7 @@ it, and a `settled` one when the session raised it (koto then takes the
 settle only on a basis it accepts: for a question waiting on the owner, an
 owner answer in effect with the same label). A `--basis` that names an owner
 answer is checked before koto is asked: the precedent read above has to list
-it in the session's chain, reading `verified`, or the settle is refused. A
+it in the session's chain, or the settle is refused. A
 basis naming the session's own decision is checked for its shape only.
 Deciding that an answer covers the case is the session's own judgment;
 reusing it binds nobody else.
@@ -333,6 +337,12 @@ with every part a question must contain:
 - optionally `standing` (on the question or an option) and `depends_on`
   (another question's identity).
 
+There is one more optional part, `command`: the one command the ask is about,
+on one line of printable ASCII, for the person to read or copy. Nothing runs
+it. This version shows it, but don't raise an ask with it yet, because an older
+version can't present an ask that has it. Until every machine has this version,
+the command goes into the ask's text as now.
+
 A need (a credential, or a step reserved to the owner) gives `need` and
 `needed`, takes no attempt and always goes to `person:owner`. It is still a
 fork for the person, so give it the same parts as any question: `context`,
@@ -394,19 +404,37 @@ attached to counts the same. A dispatched brief is not the person typing, and
 a subagent never opens a prompt. The question guard's rule decides it, and
 every form of `shirabe question render` and `shirabe question answer` apply
 the same rule and exit 9 (`no_person_turn`) where it would deny (`README.md`,
-The question guard). List what is open with
+The question guard).
+
+One question isn't put to the owner here, in a prompt or in chat: one whose
+`raised_by` is this session's current anchor (`anchor-<harness session id>`,
+or the newest `-s<n>` after that name), unless the session now drives exactly
+one workflow. koto refuses that answer until it has
+[koto#1282](https://github.com/tsukumogami/koto/issues/1282), and the owner
+would have replied for nothing. Give the owner its identity and
+have them answer it from another session on this machine, with
+`shirabe question render <identity>` (`render --need <identity>` for a need)
+and then `shirabe question answer <identity>`. When other questions wait too,
+render those by identity, since `--person owner` would print this one with
+them.
+
+List what is open with
 `shirabe question pending --in <session>` and render it with
 `shirabe question render <identity>...` or
 `shirabe question render --person owner`. Put each prompt's `questions` to
 the question tool as they stand, up to four at a time, and change nothing in
 them: koto compares them with the stored question when the answer is
-recorded. A need renders with `shirabe question render --need <identity>`,
-whose options are the ones the need was raised with. A need `pending` lists
-as `unanswerable` was raised before needs carried options and koto would
-refuse any answer to it: it is never put to the person, and its raiser
-withdraws it and raises it again. A session that cannot open a prompt
-leaves the question waiting and carries on with work that does not depend on
-it; the `text` form is for reading, not for asking. `/shirabe:pending` runs
+recorded. The question tool shows neither a prompt's `commands` nor its
+`unknown_keys`, both by identity, so print them with the question: the command
+whole and as it stands, never run, and the keys by name, saying this version
+of shirabe doesn't show what they hold. A need renders with
+`shirabe question render --need <identity>`, whose options are the ones the
+need was raised with. An entry under `requests` holds its own `command` and
+`unknown_keys`; print them the same way. A need `pending` lists as `unanswerable` was raised before needs
+carried options and koto would refuse any answer to it: it is never put to the
+person, and its raiser withdraws it and raises it again. A session that cannot
+open a prompt leaves the question waiting and carries on with work that does
+not depend on it; the `text` form is for reading, not for asking. `/shirabe:pending` runs
 this step, with the listing and the provisional review, as one pass.
 
 A listed question's `about` is a note on the pull request or issue it names:
@@ -458,7 +486,10 @@ record the answer and says so (`recorded_in`). Outside its `--relayed` form,
 one that raised the question: koto records an answer where it was given.
 Naming the raiser records it in this harness session's anchor instead
 (`redirected_from` names the raiser it stepped around), so a person in the
-raising session answers there too. It finds the question-tool call in this
+raising session answers there too, unless the question was raised in that
+anchor itself: then koto refuses the answer (exit 4), the question stays open,
+and `next` says how the owner answers it from another session. It finds the
+question-tool call in this
 harness session's record that carried the question's text and options and
 hands koto the pointer; koto checks the call against the stored question and
 records `person:owner` only if it matches. Nothing else can record the
@@ -492,7 +523,8 @@ shirabe question answer <identity> --relayed --in <root>
 
 That records the session's settle on the owner's intent with the prompt it
 came from as its source, which koto counts only from the root of the tree. A
-later verified answer from the owner replaces it. From any other session the
+later answer from the owner, one given through an app included, replaces it.
+From any other session the
 relay is refused naming the root, and so is `--in <root>` run from a session
 that doesn't drive the root: run it from the root's own session.
 

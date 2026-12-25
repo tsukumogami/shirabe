@@ -51,14 +51,9 @@
 #  15. (disabled until shirabe#2546 is fixed) a reconcile pass settles a
 #      pending successor row and names it.
 #
-# The suite is one of four that share their setup and helpers
-# (testdata/successor-handover-lib.sh) and run side by side under
-# scripts/check-skill.sh. The case numbers run across all four:
-#   successor-handover_engine_test.sh             1 to 6, 14, 15 (a roadmap)
-#   successor-handover-discipline_engine_test.sh  7 to 9, 13 (a discipline)
-#   successor-handover-scopes_engine_test.sh      10 to 12, 16 (both scopes)
-#   successor-handover-end_engine_test.sh         17 (how the predecessor ends)
-# A case that names another case's run stays in that case's suite.
+# The suite is one of four that share their setup and helpers and run side by
+# side under scripts/check-skill.sh. The case numbers run across all four;
+# testdata/successor-handover-lib.sh says which suite has which.
 #
 # Every koto call runs under koto-test-guard.sh: a scratch HOME, every
 # KOTO_SESSION_* name, KOTO_SESSIONS_BASE and KOTO_HOME unset, and the store

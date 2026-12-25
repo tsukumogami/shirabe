@@ -250,11 +250,12 @@ jobs:
   # and criteria scripts), which the skill gate doesn't run. They need bash,
   # git and jq only; the cases that need koto or shirabe skip here and run on
   # Linux. koto is left out to save macOS minutes on each pull request. On macOS
-  # the koto cases of review-events_test.sh and doc-criteria-wiring_test.sh run
-  # in macos-floor.yml's smoke job (scripts/bash-floor/smoke.list), daily and
-  # before a release. doc-criteria_test.sh needs koto for every case and has no
-  # macOS run with it (scripts/ci/declared-skips.tsv declares the skip). One
-  # job, unsliced: it finishes well inside a pull request's longest Linux job.
+  # the koto cases of review-events_test.sh, doc-criteria-wiring_test.sh and
+  # doc-criteria_test.sh run in macos-floor.yml's smoke job
+  # (scripts/bash-floor/smoke.list), daily and before a release. The last needs
+  # koto for every case, so here it skips itself whole
+  # (scripts/ci/declared-skips.tsv declares the skip). One job, unsliced: it
+  # finishes well inside a pull request's longest Linux job.
   test-scope-shared-scripts:
     # macOS only. A ready pull request runs it and a draft doesn't; a newer
     # push cancels the run. The push to main and macos-floor.yml run it too.
