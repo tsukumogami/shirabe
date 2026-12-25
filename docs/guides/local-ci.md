@@ -387,9 +387,10 @@ default commands that exist only for sign-off this way: `pre-action-hook`,
 Most other entries of that list are units too, with the cargo units' env,
 setup-suites inputs and `list_setup`. An entry no unit names runs only in the
 hosted job. Most of those, `test-skill-session` among them, have no unit because
-they pass without koto and leave out their koto cases, and this runner puts no
-koto on a unit's `PATH`: a local sign-off would make the hosted job skip cases
-nobody ran. One, `template-waits-engine`, can't pass without koto at all.
+they pass without koto and leave out their koto cases, and a unit's `PATH`
+has a koto only where one of its directories happens to hold one: a local
+sign-off could make the hosted job skip cases nobody ran. One,
+`template-waits-engine`, can't pass without koto at all.
 [The map's README](../../.claude/shirabe-extensions/README.md#suite-list-entries-whose-koto-cases-need-the-hosted-job)
 names them all.
 

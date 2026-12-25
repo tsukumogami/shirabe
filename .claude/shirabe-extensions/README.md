@@ -127,11 +127,13 @@ that passes without koto and leaves out its koto cases. The first four had a uni
 | `test-held-record` | `skills/execute/scripts/held/held-lib_test.sh` |
 
 The sixth, `template-waits-engine`, reads the templates' waits back from koto itself. Without
-koto its suite skips itself (exit 87), which fails under `CI=true`, so a unit for it could
-never pass here and would sign nothing off.
+koto its suite skips itself (exit 87), which fails under `CI=true`, so a unit for it would
+sign nothing off on most hosts. On a host that happens to have a koto it would sign off
+against that version, not the one the hosted job installs.
 
 A local unit's `PATH` holds the directories of the tools the map pins and the system's own.
-koto isn't one of those tools, so a local run of the first four passed with the koto cases
+koto isn't one of those tools, so a unit finds one only where one of those directories
+happens to hold it. On a host without one, a local run of the first four passed with the koto cases
 left out, and the sign-off it posted made the hosted job, which installs koto, skip them. A
 unit for `test-held-record` would do the same.
 Pinning koto in the map wouldn't fix that for long: the hosted job installs the newest
@@ -139,7 +141,8 @@ release at each run, and a local pass against an older one could hide a failure 
 one shows.
 
 An entry that fails without koto can keep its unit, because a failed run signs nothing off.
-`test-scope-substrate@doc-criteria` is the closest call. Its first suite,
+`template-waits-engine` gets none all the same: koto is all it tests.
+Of those that keep one, `test-scope-substrate@doc-criteria` is the closest call. Its first suite,
 `doc-criteria-wiring_test.sh`, passes without koto and leaves out its sessions. The entry
 fails only because its second suite, `doc-criteria_test.sh`, then skips itself (exit 87),
 and an undeclared skip is a failure under `CI=true`. So its unit is safe only because the
