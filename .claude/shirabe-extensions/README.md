@@ -104,7 +104,8 @@ and **fails closed** (never reads as "verified").
   still matches a tracked file, and that one of the six runs the suite of each script it
   names.
 
-- **Default** (no entry matches) — every one of `cargo test --workspace -- --skip host_shell_`
+- **Default** (no entry matches) — every one of
+  `cargo test --workspace --no-fail-fast -- --skip host_shell_`
   and `cargo test --workspace -- host_shell_` (each with a 1200-second deadline; the second
   runs the tests that depend on the host's shell, the first everything else),
   `skills/plan/scripts/plan-to-tasks_test.sh`, and
