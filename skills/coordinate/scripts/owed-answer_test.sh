@@ -10,7 +10,9 @@
 # attempts close together making one write; an answer's retry held for the
 # harness session it belongs to; a question withdrawn while owed; a koto read
 # that fails or times out leaving the row as it was; a write koto doesn't
-# confirm, recorded once a later read does; --end with a reason. Every koto
+# confirm, recorded once a later read does; --end with a reason; a pick
+# refused for what was typed since, and a typed reply kept from an earlier
+# turn, neither of them run again. Every koto
 # and shirabe call is a stand-in's, on a scratch store and a scratch HOME.
 #
 # Usage: bash skills/coordinate/scripts/owed-answer_test.sh
@@ -60,6 +62,25 @@ err_file() { # err_file <identity> <retry_from> [harness session]: a not_recorde
         retry_command: "shirabe question ...", retry_from: $f, chosen: "yes"}
         + (if $h == "" then {} else {harness_session: $h, call: "c1", position: 1} end))}' > "$T/err.json"
 }
+hist_file() { printf '%s/history/%s.json' "$D" "$(printf '%s' "$1" | tr '/' '_')"; }
+refusal() { # refusal <field> [extra fields, jq over $q]: the retry exits 1 with this refusal, as shirabe prints one
+    local extra=$2
+    echo 1 > "$D/retry-exit"
+    jq -nc --arg q "$QA" --arg f "$1" '{v: 1, error: ({exit: 1, code: "refused", field: $f, identity: $q, message: ("the refusal for " + $f)} + ('"$extra"'))}' > "$D/retry-out"
+}
+typed_err() { # typed_err <identity> <--words|--option LABEL>: a not_recorded error for a typed reply
+    local q=$1
+    shift
+    jq -nc --arg q "$q" '{v: 1, error: {code: "not_recorded", recorded: false, owed: true, identity: $q,
+        message: "the answer is not recorded", cause: {code: "koto_timeout", message: "koto did not answer in time"},
+        retry: (["shirabe", "question", "answer", $q, "--in", "coordinate-x", "--typed"] + $ARGS.positional),
+        retry_command: "shirabe question ...", retry_from: "harness_session", harness_session: "h-owner"}}' --args -- "$@" > "$T/err.json"
+}
+turn_is() { # turn_is <the session's message>: the person then typed something else
+    mkdir -p "$D"
+    jq -nc --arg a "$1" '{header: "#0123456789a", asked: $a, text: "run the linter too"}' > "$D/typed-turn.json"
+}
+typed_now() { "$SHIRABE_BIN" question answer "$QA" --in coordinate-x --typed --option Postgres; }
 rows() { bash "$T/stored-set" --list | jq -c '[.work[] | select(.kind == "owed-answer") | {item, who}]'; }
 next_of() { bash "$T/stored-set" --list | jq -r --arg i "$1" '[.work[] | select(.item == $i) | .next][0] // ""'; }
 key() { koto context get "$SR" "coord/owed-answer/$1.json" 2>/dev/null; }
@@ -152,6 +173,34 @@ eq "an answer's retry isn't run from another harness session" "waiting_session 0
 case "$(next_of "$QA")" in "nothing to do while the session you answered in is open"*) ok "  ... and its row says what it waits on" ;; *) bad "  ... and its row says what it waits on" "$(next_of "$QA")" ;; esac
 f=$(CLAUDE_CODE_SESSION_ID=h-owner retry)
 eq "  ... it runs from the one it belongs to" "recorded 1" "$(jq -r .state <<<"$f") $(answers)"
+
+echo "== a pick the command refuses because something was typed since =="
+fresh
+err_file "$QA" harness_session h-owner
+bash "$OA" --session "$SR" --add "$T/err.json" > /dev/null 2>&1
+hist "$QA" true
+refusal turn '{typed_since: [{id: "m1", time: "2026-12-25T10:00:00Z", text: "run the linter too"}], retry: ["shirabe", "question", "answer", $q, "--in", "coordinate-x", "--call", "c1", "--position", "1", "--unrelated-through", "m1", "--call-timeout", "15"]}'
+for _ in 1 2 3; do f=$(CLAUDE_CODE_SESSION_ID=h-owner retry); done
+eq "the pass stops retrying a pick refused for what was typed since" "needs_reading 1" "$(jq -r .state <<<"$f") $(answers)"
+
+echo "== a typed reply kept from an earlier turn =="
+# A typed reply is recorded only in the turn it is given in, so the pass asks
+# for it again. The stand-in applies koto's checks on a typed reply too.
+fresh
+typed_err "$QA" --option Postgres
+bash "$OA" --session "$SR" --add "$T/err.json" > /dev/null 2>&1
+hist "$QA" true
+turn_is "Carrying on with the release."
+typed_now > "$T/checked"
+eq "koto refuses a typed reply to a message that doesn't name the question" "4 named" "$? $(jq -r .error.check "$T/checked")"
+turn_is "Still owed: question #0123456789a."
+typed_now > "$T/checked"
+eq "  ... and one to a message that doesn't name the option" "4 offered" "$? $(jq -r .error.check "$T/checked")"
+turn_is "Still owed: your answer Postgres to question #0123456789a."
+: > "$KOTO_STORE/shirabe-calls"
+f=$(CLAUDE_CODE_SESSION_ID=h-owner retry)
+eq "a typed reply is not rerun from the store" "ask_again 0 open=true" \
+    "$(jq -r .state <<<"$f") $(answers) open=$(jq -r .open "$(hist_file "$QA")")"
 
 echo "== withdrawn while owed =="
 fresh

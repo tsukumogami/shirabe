@@ -985,6 +985,36 @@ if koto decisions answer --help 2>&1 | grep -q -- '--typed'; then
     else
         fail "typed words: exit $RC: $(cat "$T/t.out" "$T/t.err")"
     fi
+
+    # A typed reply koto didn't record in its own turn, kept by a coordinator.
+    # It works only in that turn, so in a later one it is asked for again.
+    content "$T/typed4.json" "case typed kept" "Which store, case typed kept?"
+    raise solo "$T/typed4.json" --attempt "$(attempt solo)"
+    Q_KEPT=$(jq -r '.identity' "$T/raise.out")
+    H_KEPT=$(jq -r '.prompt_header' "$T/raise.out")
+    sleep 1
+    h=$(harness_id)
+    jq -nc --arg q "$Q_KEPT" --arg h "$h" '{v: 1, error: {code: "not_recorded", recorded: false, owed: true, identity: $q,
+        cause: {code: "koto_timeout"}, retry: ["shirabe", "question", "answer", $q, "--in", "manager", "--typed", "--option", "Postgres"],
+        retry_from: "harness_session", harness_session: $h}}' > "$T/kept.json"
+    # The coordinate record's own writer isn't under test here.
+    printf '#!/usr/bin/env bash\nexit 0\n' > "$T/stored-set"
+    chmod +x "$T/stored-set"
+    owed_answer() {
+        OWED_ANSWER_STORED_SET="$T/stored-set" SHIRABE_BIN="$SHIRABE" CLAUDE_CODE_SESSION_ATTENDED=1 CLAUDE_CODE_SESSION_ID="$h" \
+            bash "$REPO/skills/coordinate/scripts/owed-answer.sh" --session manager "$@"
+    }
+    owed_answer --add "$T/kept.json" >"$T/k.out" 2>"$T/k.err"
+    RC=$?
+    typed_record "$h" "run the linter too" "Still owed to koto: your answer Postgres to question $H_KEPT."
+    before=$(entries manager)
+    owed_answer --retry --identity "$Q_KEPT" --json --retry-deadline 60 >"$T/t.out" 2>"$T/t.err"
+    if [ "$RC" -eq 0 ] && [ "$(entries manager)" = "$before" ] && [ "$(jq -r .state "$T/t.out")" = ask_again ] \
+        && koto decisions history "$Q_KEPT" 2>/dev/null | jq -e '.open == true' >/dev/null; then
+        pass "a typed reply kept from an earlier turn is not rerun in a later one, and its question stays open"
+    else
+        fail "a typed reply kept from an earlier turn: add exit $RC: $(cat "$T/k.out" "$T/k.err" "$T/t.out" "$T/t.err"; koto decisions history "$Q_KEPT" 2>&1 | jq -c '{open, answer}' | head -c 800)"
+    fi
 else
     echo "SKIP: this koto's decisions answer has no --typed -- the typed-answer cases did not run"
     not_run "the typed-answer cases" "this koto's decisions answer has no --typed"
