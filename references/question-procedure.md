@@ -449,7 +449,8 @@ shirabe question answer <identity>
 Allow the call 150 seconds, longer than a two-minute call: on a machine with
 no owner key its reads can take up to 130, and a call cut off before it ends
 prints no retry. Where `SHIRABE_KOTO_READ_TIMEOUT` is set above 80, allow that
-many seconds and 60 more.
+many seconds and 60 more. Where `SHIRABE_KOTO_CALL_TIMEOUT` is set above 10,
+add five seconds to either for each second above it.
 
 Leave `--in` off: the command finds this harness session's own place to
 record the answer and says so (`recorded_in`). Outside its `--relayed` form,
@@ -497,13 +498,16 @@ the write ran out of time and nothing was written. The answer is owed, never
 done, and the question isn't answered until a retry exits 0. For `answer`, tell
 the person it isn't recorded yet and run the printed `retry_command` once, at
 once, from the same session and in the same turn, allowing the call the seconds
-its message names (up to 590): a reply can't be recorded once its turn ends. If
+its message names (up to 590, or more when the first run gave each koto call
+more than 10): a reply can't be recorded once its turn ends. That retry gives koto
+longer by itself, so run it as printed. If
 that doesn't record it either, tell them the question has to be asked again,
 and present it again in a later turn. An `answer` refused with exit 1 and field
 `key` because the raising machine can't be told (koto left part of its tree
 unread, say) isn't owed and has no retry: tell them the same, and present the
 question again in a later turn. For `settle`, keep the command and run it once
-koto answers. Exit 6 from the
+koto answers, with the `SHIRABE_KOTO_CALL_TIMEOUT` its message names set in
+front when koto is no quicker. Exit 6 from the
 write itself is different: whether it landed is unknown, so read the
 question's history before anything else.
 
@@ -628,7 +632,9 @@ When a read past what waits on the owner fails or runs out of time,
 it couldn't read (`in`, `below`, `provisional`, `answered`, `unseen`) is null,
 named in `unread`, with its own `<part>_error` saying why. When the precedent
 read fails, `answered` and `unseen` are both null. Treat a null part as
-unknown, not as none, and read again before acting on an answer. When koto's
+unknown, not as none, and read again before acting on an answer. Allow it,
+and `render --person owner`, 90 seconds each, plus what `SHIRABE_KOTO_READ_TIMEOUT` has above 25 and six
+for each second `SHIRABE_KOTO_CALL_TIMEOUT` has above 10. When koto's
 combined read of the tree (what waits on the owner) is partial, is refused or
 runs past its cap, `pending` lists what this machine's store holds waiting on
 the owner as well, marked `store_only` when only that read found it: among the

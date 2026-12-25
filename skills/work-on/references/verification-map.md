@@ -1033,6 +1033,33 @@ does it. Any
 commit after the route was taken voids it: the record's head no longer matches, the read
 refuses and the new head is verified afresh.
 
+A start by hand often runs in a shell without the run's session store settings, where koto
+reads this host's copy of the session and refuses to change it. `--start` keeps a record for
+the current head while the result it was taken for stands, and does one of four things there:
+
+- It sees a key from an earlier head and can't remove it: it exits 2 and prints the commands
+  to run, one per line: read the record with the run's own settings, stop if it names the
+  current head, otherwise remove it, then go back to the first shell and repeat the start
+  with the same environment settings as before. A read that fails isn't yet "no record":
+  `koto context exists`, also printed, says so with exit 1 and no output, and then the
+  removal still clears this host's copy, which would refuse the next start too. When koto answers `push_owed`, the first command is the
+  flush that pushes what this host still holds. If that answer says the store refused the
+  push (`reason: refused`, or a null `push_command`), a flush can't clear it, so no command
+  is printed: whoever owns the run decides how it goes on. The start isn't repeated then,
+  since the run's store may still hold a record that this host's copy no longer shows.
+- It sees a key for the current head whose result a new run replaces, and can't remove it: it
+  exits 2 and starts nothing. The record goes with the result, so there is nothing to read
+  first: the printed commands remove it with the run's own settings and repeat the start.
+  `push_owed` is answered as above.
+- It sees no key: it warns on stderr that the run's own store wasn't checked, prints the
+  command that checks it and the one that removes an earlier head's record, and goes on. A
+  record for this head stays while its result stands, and the run can stall at it otherwise.
+  When the start replaces that result, a second message says that the record goes too.
+- koto can't answer at all: it exits 2, since that isn't the same as no record, and prints
+  the command that has to work, in the shell the start runs in, before the start is
+  repeated. The suite itself is never sent to a shell with the run's store settings, where a
+  test could reach a real session.
+
 Both reads count only this pull request's runs, by the pull request numbers GitHub lists on
 each run. After a merge that also deletes the branch, those lists are empty. So once the pull
 request reads merged, a run with an empty list counts too, when it is of the pull request's
