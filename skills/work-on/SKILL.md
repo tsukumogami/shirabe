@@ -432,7 +432,8 @@ Either decision rests on the answer to a question the run raised for this
 deferral, from someone with authority over the run. The `answer_cited` gate,
 which can't be overridden, holds `approved` and `rejected` until a deciding
 attempt for the deferral cites such an answer, or a settle whose basis holds a
-verified person's answer; whether that answer speaks to this deferral is the
+person's answer that counts on this machine (given to a prompt, typed, or given
+through an app); whether that answer speaks to this deferral is the
 settling session's judgment, and the gate checks only what the settle rests
 on. An answer the run gave itself, one given in a session it continues, and an
 answer to a question some other session raised approve nothing.

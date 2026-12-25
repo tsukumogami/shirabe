@@ -64,6 +64,12 @@
 #     person's answer printed; a late-linked dispatcher's answer and a
 #     withdrawn question print nothing (exit 0); no identity, or koto
 #     failing (2)
+#   an answer given through an app (koto's `--program`)  --approval citing it
+#     (0), and citing a settle whose basis it is (0); --answer prints it;
+#     --resume once it is cited (11). Each again where koto doesn't count the
+#     answer on this machine: --approval 1 both times, --answer prints
+#     nothing, --resume 1. The question is recorded with koto directly, with
+#     options in koto's own record, which koto needs to take such an answer
 #   --resume  no decide_question: 0, with no shirabe call; the question open,
 #     answered but not cited, and withdrawn (1 each); cited by a deciding
 #     attempt (11, the code of the state the question names); cited, but
@@ -733,6 +739,95 @@ attempt set2 --result decided --chosen "defer it" --basis "set2:$SET" --state de
 gate --approval set2
 expect "--approval citing a settle whose basis is the owner's verified answer" 0
 
+# --- an answer given through an app -------------------------------------------------
+
+jq -n '{
+    need_kind: "ask",
+    context: "The build cache is lost on every runner restart.",
+    problem: "Two stores fit, and they differ in what an operator has to run.",
+    options: [
+        {label: "SQLite", meaning: "confirmed", description: "One file.", reason: "No server to run."},
+        {label: "Postgres", meaning: "declined", description: "A server.", reason: "Shared across runners."}
+    ]
+}' > "$T/app-need.json"
+# app_asks <session> <state>:<n>: an undecided attempt, and a question for the
+# owner resting on it with its options in koto's record -> $Q
+app_asks() {
+    attempt "$1" --result undecided --state "$2"
+    koto decisions record "$1" --kind escalate --outcome escalated --subject question=store \
+        --subject text="Which store should the build cache use?" --subject label="build cache store" \
+        --subject recipient=person:owner --subject need=decision --subject state="$2" \
+        --basis "$1:$A" --need-file "$T/app-need.json" --by session > "$T/app.out" 2>"$T/app.err"
+    Q=$(jq -r 'select(.id) | "\(.decision.session.id)/\(.id)"' "$T/app.out")
+    [ -n "$Q" ] || { fail "$1 could not record a question with options: $(cat "$T/app.out" "$T/app.err")"; finish; }
+}
+# app_answers <session>: the owner's answer to $Q, given through an app -> $ANS
+app_answers() {
+    ANS=$(env -u CLAUDE_CODE_SESSION_ID -u KOTO_ANCHOR koto decisions answer "$1" "${Q##*/}" \
+        --by person:owner --program desk-app --option SQLite 2>"$T/ans.err" | jq -r '.decision.id // .id // empty')
+    [ -n "$ANS" ] || { fail "no answer through an app to $Q: $(cat "$T/ans.err")"; finish; }
+    ANS="$1:$ANS"
+}
+# uncount <session> and recount <session>: take away, and put back, koto's own
+# note of the answers <session> recorded on this machine. Without it koto
+# still reads the answer as program, and counts it for nothing.
+uncount() {
+    NOTE="$(koto session dir "$1")/koto-verified-here"
+    mv "$NOTE" "$T/note.aside" || { fail "$1 has no koto-verified-here to move aside"; finish; }
+    koto decisions show "$1" "${ANS#*:}" | jq -e '.reading == "program" and .counted == false' > /dev/null \
+        || fail "koto still counts $ANS with its note gone: $(koto decisions show "$1" "${ANS#*:}")"
+}
+recount() { mv "$T/note.aside" "$NOTE" || fail "could not put $NOTE back"; }
+
+open app1
+at app1 deferral_approval deferral_approval:1
+app_asks app1 deferral_approval:1
+Q_APP1=$Q
+app_answers app1
+APP1=$ANS
+gate --approval app1
+expect "--approval with an answer given through an app not cited" 1
+finding_says "--approval with an answer given through an app not cited" "is not cited yet"
+attempt app1 --result decided --chosen "defer it" --basis "$APP1" --state deferral_approval:1
+gate --approval app1
+expect "--approval citing an answer given through an app" 0
+gate --answer app1 "$Q_APP1"
+[ "$RC:$G" = "0:$APP1" ] && pass "--answer prints an answer given through an app" \
+    || fail "--answer app1 printed [$G], exit $RC: $(cat "$T/gate.err")"
+open set3 --dispatched-by manager
+at set3 deferral_approval deferral_approval:1
+attempt set3 --result undecided --state deferral_approval:1
+raise set3 --content "$T/q.json" --attempt "$A" --state deferral_approval:1
+settle set3 "$Q" "$APP1"
+attempt set3 --result decided --chosen "defer it" --basis "set3:$SET" --state deferral_approval:1
+gate --approval set3
+expect "--approval citing a settle whose basis is an answer given through an app" 0
+uncount app1
+gate --approval app1
+expect "--approval citing an app's answer that doesn't count on this machine" 1
+finding_says "--approval citing an app's answer that doesn't count on this machine" "approves nothing"
+gate --approval set3
+expect "--approval citing a settle whose basis is an app's answer that doesn't count here" 1
+gate --answer app1 "$Q_APP1"
+[ "$RC:$G" = "0:" ] && pass "--answer prints nothing for an app's answer that doesn't count here" \
+    || fail "--answer app1 with its note gone printed [$G], exit $RC: $(cat "$T/gate.err")"
+recount
+gate --approval app1
+expect "--approval once koto counts the app's answer again" 0
+# Only the boolean true counts: the same answer, with koto's `counted` replaced.
+mkdir -p "$T/oddcounted"
+for v in null '"true"'; do
+    {
+        echo '#!/bin/sh'
+        printf 'if [ "$1 $2" = "decisions show" ]; then "%s" "$@" | jq -c '"'"'if has("counted") then .counted = %s else . end'"'"'; exit; fi\n' "$(command -v koto)" "$v"
+        printf 'exec "%s" "$@"\n' "$(command -v koto)"
+    } > "$T/oddcounted/koto"
+    chmod +x "$T/oddcounted/koto"
+    G=$(PATH="$T/oddcounted:$PATH" bash "$GATE" --approval app1 2>"$T/gate.err")
+    RC=$?
+    expect "--approval citing an app's answer whose counted is $v" 1
+done
+
 # koto's own refusals: the run answering itself, and a person's answer with
 # no prompt evidence.
 open worker8 --dispatched-by manager
@@ -790,6 +885,24 @@ open worker5b --continues worker5 --supersede
 put worker5b decide_question "$Q5"
 gate --resume worker5b
 expect "--resume after the question was withdrawn" 1
+
+# A question answered through an app, in the run a successor continues.
+open app2
+at app2 implementation implementation:1
+app_asks app2 implementation:1
+Q_APP2=$Q
+app_answers app2
+open app2b --continues app2 --supersede
+put app2b decide_question "$Q_APP2"
+gate --resume app2b
+expect "--resume with an app's answer not cited" 1
+attempt app2b --result decided --chosen SQLite --basis "$ANS"
+gate --resume app2b
+expect "--resume once a deciding attempt cites an app's answer (implementation)" 11
+uncount app2
+gate --resume app2b
+expect "--resume citing an app's answer that doesn't count on this machine" 1
+recount
 
 # An answer from a dispatcher linked only after the raise carries no authority:
 # the continuing run is not resumed on it, even once its attempt cites it.
