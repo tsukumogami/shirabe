@@ -687,12 +687,150 @@ for concl in skipped cancelled; do
     slice_case "the one unexpanded entry of a slice matrix GitHub $concl leaves the suite not run" none "" coordinate
 done
 
-# The unexpanded entry of a first attempt stays in the filter=all listing, and
-# must not hold the verdict once a re-run's four slices passed.
-fresh; build 70; suite plan success
-suite 'coordinate (${{ matrix.slice }}/4)' cancelled ""
-slices success
-slice_case "an earlier attempt's unexpanded entry doesn't outlast four passed slices" green "" ""
+# --- A matrix job's unexpanded entry, left by an attempt that ended early ---
+# When the suites job fails or is cancelled, GitHub lists each matrix job once,
+# under its unexpanded name. A re-run lists the real jobs under other names, so
+# the entry stays in the filter=all listing. It counts for nothing only once a
+# later attempt set the same matrix up, so that its jobs are listed by name. A
+# job set up there and then skipped still counts, as not run under its own name.
+
+RAW_FLOOR='macOS floor: ${{ matrix.suite }}'
+RAW_SLICES='macOS floor: coordinate (${{ matrix.slice }}/4)'
+
+ran() { # ran <attempt> <conclusion> <suite>...: jobs of the run being built
+    # that got a runner in that attempt, for <attempt> * 5 minutes
+    local attempt=$1 concl=$2 s; shift 2
+    for s in "$@"; do record "macOS floor: $s" "$concl" "GitHub Actions 2" $((attempt * 5)) "$attempt"; done
+}
+ran_slices() { # ran_slices <attempt> [conclusion of slice 3]
+    ran "$1" success "coordinate (1/4)" "coordinate (2/4)"
+    ran "$1" "${2:-success}" "coordinate (3/4)"
+    ran "$1" success "coordinate (4/4)"
+}
+leftover_case() { # leftover_case <label> <verdict> <failed> <not run>
+    # <attempt>: the run just built, read by the verdict script
+    verdict "$RUN_ID"
+    if [ "$RC" -eq 0 ] && is "verdict=$2
+failed=$3
+not_run=$4
+attempt=$5"; then
+        pass "$1"
+    else
+        fail "$1 (rc=$RC): $OUT $ERR"
+    fi
+}
+
+for concl in skipped cancelled; do
+    fresh; build 700 2 failure; record "$RAW_FLOOR" "$concl" "" 0
+    record suites success "GitHub Actions 1" 1 2; ran 2 success plan scope
+    leftover_case "the floor matrix's unexpanded entry, $concl in attempt 1, counts for nothing once attempt 2 ran its suites" green "" "" 2
+    fresh; build 701 2 failure; record "$RAW_SLICES" "$concl" "" 0
+    record suites success "GitHub Actions 1" 1 2; ran 2 success plan; ran_slices 2
+    leftover_case "the slices' unexpanded entry, $concl in attempt 1, counts for nothing once attempt 2 ran four slices" green "" "" 2
+    fresh; build 702 2 failure; record "$RAW_FLOOR" "$concl" "" 0; record "$RAW_SLICES" "$concl" "" 0
+    record "macOS floor (folded)" "$concl" "" 0
+    record suites success "GitHub Actions 1" 1 2
+    annotate suites notice "macOS floor: folded" "comp release"
+    annotate suites notice "macOS floor: sliced" "coordinate"
+    ran 2 success plan; ran_slices 2; record "macOS floor (folded)" success "GitHub Actions 3" 5 2
+    leftover_case "both unexpanded entries and the folded job, $concl in attempt 1: the re-run's results are the run's" green "" "" 2
+done
+
+# Never set up in any attempt.
+fresh; build 703 2; record "$RAW_FLOOR" cancelled "" 0; record "$RAW_FLOOR" cancelled "" 0 2; ran 2 success "coordinate-reconcile (1/1)"
+leftover_case "a floor matrix no attempt expanded is not run" none "" '${{ matrix.suite }}' 2
+fresh; build 704 2; ran 1 success plan; record "$RAW_SLICES" cancelled "" 0; record "$RAW_SLICES" cancelled "" 0 2
+leftover_case "a slice matrix no attempt expanded leaves its suite not run" none "" coordinate 2
+fresh; build 705 2 failure; record "$RAW_FLOOR" skipped "" 0; record "$RAW_SLICES" skipped "" 0
+record suites failure "GitHub Actions 1" 1 2; record "$RAW_FLOOR" skipped "" 0 2; record "$RAW_SLICES" skipped "" 0 2
+leftover_case "a run whose suites job failed in both attempts ran nothing" none "" '${{ matrix.suite }} coordinate' 2
+
+# The leftover hides no failure.
+fresh; build 706 3 failure; record "$RAW_FLOOR" skipped "" 0; record "$RAW_SLICES" skipped "" 0
+record suites success "GitHub Actions 1" 1 2; ran 2 failure plan; ran 2 success scope; ran_slices 2 failure
+record suites success "GitHub Actions 1" 1 3; ran 3 failure plan; ran 3 success scope; ran_slices 3 failure
+leftover_case "a suite and a slice that failed in both attempts that ran them are failed, leftovers or not" red "coordinate plan" "" 3
+fresh; build 707 2; ran 1 success plan; ran_slices 1 failure
+record suites success "GitHub Actions 1" 1 2; ran 2 success plan; record "$RAW_SLICES" cancelled "" 0 2
+leftover_case "a slice that failed in attempt 1 stays failed when attempt 2 ended before the slices were set up" red coordinate "" 2
+
+# The other direction: the unexpanded entry is the newest word on its matrix.
+fresh; build 708 2; ran 1 success plan scope; ran_slices 1
+record suites success "GitHub Actions 1" 1 2; record "$RAW_FLOOR" cancelled "" 0 2; ran_slices 2
+leftover_case "suites that passed in attempt 1 don't stand in for a floor matrix attempt 2 never expanded" none "" '${{ matrix.suite }}' 2
+fresh; build 709 2; ran 1 success plan; ran_slices 1
+record suites success "GitHub Actions 1" 1 2; ran 2 success plan; record "$RAW_SLICES" cancelled "" 0 2
+leftover_case "slices that passed in attempt 1 don't stand in for a slice matrix attempt 2 never expanded" none "" coordinate 2
+
+# Each matrix by itself.
+fresh; build 710 2; record "$RAW_FLOOR" cancelled "" 0; record "$RAW_SLICES" cancelled "" 0; ran_slices 2
+leftover_case "slices run in attempt 2 say nothing of the floor matrix's unexpanded entry" none "" '${{ matrix.suite }}' 2
+fresh; build 711 2; record "$RAW_FLOOR" cancelled "" 0; record "$RAW_SLICES" cancelled "" 0; ran 2 success plan
+leftover_case "suites run in attempt 2 say nothing of the slices' unexpanded entry" none "" coordinate 2
+fresh; build 716 2; record "$RAW_SLICES" cancelled "" 0; record 'macOS floor: other (${{ matrix.slice }}/2)' cancelled "" 0
+ran_slices 2
+leftover_case "one suite's slices run in attempt 2 say nothing of another suite's unexpanded entry" none "" other 2
+
+# Only a later attempt counts, by the attempt a job really ran in: GitHub lists
+# a job a re-run left alone again, under the new attempt, with its old times.
+fresh; build 712; record "$RAW_SLICES" cancelled "" 0; ran_slices 1
+leftover_case "slices of the same attempt don't clear the unexpanded entry" none "" coordinate 1
+fresh; build 713 3; ran_slices 1; record "$RAW_SLICES" cancelled "" 0 2
+for i in 1 2 3 4; do record "macOS floor: coordinate ($i/4)" success "GitHub Actions 2" 5 3; done
+leftover_case "slices of attempt 1 listed again under attempt 3 don't clear attempt 2's unexpanded entry" none "" coordinate 3
+fresh; build 714 2; record "$RAW_FLOOR" cancelled "" 0; ran 2 cancelled plan; ran 2 success scope
+leftover_case "a suite cancelled in the attempt that set its matrix up is not run, under its own name" none "" plan 2
+fresh; build 715 2; record "$RAW_FLOOR" cancelled "" 0; record "macOS floor: plan" skipped "" 0 2
+leftover_case "a set-up job that never got a runner is not run, under its own name" none "" plan 2
+
+# --- --jobs: the names of the floor jobs the verdict counts ---
+
+jobs_of() { # jobs_of <run id>: the verdict script's --jobs over $CASE
+    RC=0
+    OUT=$(env PATH="$T/bin:$PATH" STUB_DIR="$CASE" GITHUB_REPOSITORY=owner/repo \
+        bash "$VERDICT" --jobs "$1" 2>"$CASE/stderr") || RC=$?
+    ERR=$(cat "$CASE/stderr")
+}
+fresh; build 720 2 failure; record "$RAW_FLOOR" skipped "" 0; record "$RAW_SLICES" skipped "" 0
+record "macOS floor (folded)" skipped "" 0
+record suites success "GitHub Actions 1" 1 2; ran 2 success plan; ran_slices 2
+record "macOS floor (folded)" success "GitHub Actions 3" 5 2
+record report success "GitHub Actions 1" 1 2
+jobs_of 720
+if [ "$RC" -eq 0 ] && is "macOS floor: plan
+macOS floor: coordinate (1/4)
+macOS floor: coordinate (2/4)
+macOS floor: coordinate (3/4)
+macOS floor: coordinate (4/4)
+macOS floor (folded)"; then
+    pass "--jobs names each floor job once, without the leftovers or the run's other jobs"
+else
+    fail "--jobs after a re-run (rc=$RC): $OUT $ERR"
+fi
+fresh; build 721 2; ran_slices 1; record "$RAW_SLICES" cancelled "" 0 2; record "$RAW_FLOOR" cancelled "" 0 2
+jobs_of 721
+if [ "$RC" -eq 0 ] && grep -qxF "$RAW_SLICES" <<<"$OUT" && grep -qxF "$RAW_FLOOR" <<<"$OUT"; then
+    pass "--jobs keeps an unexpanded name that is the newest word on its matrix"
+else
+    fail "--jobs, newest unexpanded (rc=$RC): $OUT $ERR"
+fi
+fresh; build 722; : >"$CASE/fail-jobs"
+jobs_of 722
+if [ "$RC" -eq 2 ] && [ -z "$OUT" ]; then
+    pass "--jobs exits 2 and prints nothing when the jobs can't be listed"
+else
+    fail "--jobs, refused listing (rc=$RC): $OUT $ERR"
+fi
+for args in "--jobs" "--names 1" "1 2" "--jobs 1 2" "--jobs x"; do
+    RC=0
+    # shellcheck disable=SC2086 # split on purpose: one argument a word
+    OUT=$(env PATH="$T/bin:$PATH" STUB_DIR="$CASE" GITHUB_REPOSITORY=owner/repo bash "$VERDICT" $args 2>/dev/null) || RC=$?
+    if [ "$RC" -eq 2 ] && [ -z "$OUT" ]; then
+        pass "the arguments \"$args\" are refused with exit 2"
+    else
+        fail "the arguments \"$args\" (rc=$RC): $OUT"
+    fi
+done
 
 fresh; build 71; suite plan success; suite coordinate success
 slice_case "a run from before the slices, one coordinate job and no notice, reads as before" green "" ""
