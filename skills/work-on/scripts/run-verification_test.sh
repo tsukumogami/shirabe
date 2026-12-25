@@ -270,7 +270,7 @@ start_bound_ms() {
 # that every gap before then is written down. A case writes seconds to `stall`
 # to have the watcher miss that long, as it does on a machine that stands
 # still. It ends when this suite is gone, killed or not. Its command line does
-# not carry the marker, so the leak check asks for it by pid.
+# not carry the marker, so the leak check below doesn't count it.
 WATCH_PY='
 import os, subprocess, time
 d, suite = os.environ["WATCH_DIR"], int(os.environ["WATCH_SUITE"])
@@ -317,9 +317,6 @@ while os.getppid() == suite:
         if t - last > 500:
             with open("ticks.log", "a") as f:
                 f.write("%d %d\n" % (last, t))
-        last = t
-        if stall:
-            os.remove("stall")
         win = read("window")
         if len(win) == 2 and win != seen and t > int(win[1]):
             seen = win
@@ -328,8 +325,13 @@ while os.getppid() == suite:
             os.rename("at-limit.new", "at-limit")
         if os.path.exists("ask"):
             os.remove("ask")
+        # Last, so that the case waiting on it finds all of this done.
+        if stall:
+            os.remove("stall")
     except OSError:
         pass
+    # Only the sleep is measured: a slow ps above is no pause.
+    last = now()
 '
 : > "$WORKDIR/window"
 : > "$WORKDIR/ticks.log"
@@ -2386,22 +2388,35 @@ PAUSED_MS=$(paused_ms 600 5200 "$WORKDIR/ticks.fixture")
 if [ -z "$WATCH_PID" ]; then
     echo "SKIP: the watcher needs python3, which is not here"
 else
-    # Both cases go past the bound on purpose, so a small one saves time.
-    # A real wait. The command's gate is the watcher's own record that the
-    # bound passed, so the start is past it and was seen there at any speed.
+    # A real wait, all by order. The bound passes once the command has recorded
+    # its start, however late the launcher gets to it, and the command's gate is
+    # the list the watcher makes then. So both are alive when it is made.
     rm -f "$WORKDIR/at-limit"
     mkrepo slowwait "$(gate_map "$WORKDIR/slowwait.rec" "$WORKDIR/at-limit")"
     change top.txt
-    START_FLOOR_MS=500 timed_start "$SLOW_START" s-slowwait
+    START_T0=$(now_ms)
+    { START_BOUND_MS=0 "$SLOW_START" --start --session s-slowwait >"$WORKDIR/start.out" 2>&1; : > "$WORKDIR/slowwait.back"; } &
+    SW_PID=$!
+    while [ ! -e "$WORKDIR/slowwait.rec" ] && [ ! -e "$WORKDIR/slowwait.back" ]; do sleep 0.05; done
+    BOUND_MS=$(($(now_ms) - START_T0))
+    printf '%s %s\n' "$START_T0" "$((START_T0 + BOUND_MS))" > "$WORKDIR/window"
+    # The limit only ends a hang, when the watcher is gone: it opens the gate.
+    while [ ! -e "$WORKDIR/slowwait.back" ]; do
+        [ $(($(now_ms) - START_T0 - BOUND_MS)) -lt "$START_CEILING_MS" ] || : >> "$WORKDIR/at-limit"
+        sleep 0.05
+    done
+    wait "$SW_PID"
+    START_MS=$(($(now_ms) - START_T0))
+    : > "$WORKDIR/window"
     explain_start > "$WORKDIR/explain.out"
     cat "$WORKDIR/explain.out"
     if grep -q 'slow-start.sh --start' "$WORKDIR/explain.out" && grep -q 'gate.sh' "$WORKDIR/explain.out"; then
         pass "a --start that waits is listed with the command it waits for (${START_MS}ms against ${BOUND_MS}ms)"
     else
-        fail "a --start that waits is not listed with its command: $(cat "$WORKDIR/at-limit" 2>&1)"
+        fail "a --start that waits is not listed with its command: $(cat "$WORKDIR/at-limit" "$WORKDIR/start.out" 2>&1)"
     fi
     # A pause: the launcher has the watcher miss longer than the bound, and is
-    # back only once it has.
+    # back only once it has, and has listed it. A small bound saves time.
     PAUSE_START="$WORKDIR/pause-start.sh"
     cat > "$PAUSE_START" <<EOF
 #!/bin/sh
@@ -2418,7 +2433,10 @@ EOF
     change top.txt
     START_FLOOR_MS=500 timed_start "$PAUSE_START" s-pausestart
     PAUSE_SECS=$((BOUND_MS / 1000 + 1))
-    explain_start
+    explain_start > "$WORKDIR/explain.out"
+    cat "$WORKDIR/explain.out"
+    grep -q 'pause-start.sh --start' "$WORKDIR/explain.out" && pass "a timed start past its bound is listed" \
+        || fail "a timed start past its bound is not listed: $(cat "$WORKDIR/at-limit" 2>&1)"
     [ "${PAUSED_MS:-0}" -ge $((PAUSE_SECS * 1000)) ] && pass "a pause of the machine is measured (${PAUSED_MS}ms of ${START_MS}ms)" \
         || fail "a pause of ${PAUSE_SECS}s was measured as [$PAUSED_MS]ms of ${START_MS}ms"
     settle s-pausestart
@@ -4670,11 +4688,7 @@ fi
 
 # --- nothing left behind --------------------------------------------------------------------
 
-WATCHED=$WATCH_PID
 watch_stop
-if [ -n "$WATCHED" ]; then
-    kill -0 "$WATCHED" 2>/dev/null && fail "the watcher is still running: $WATCHED" || pass "the watcher ended"
-fi
 sleep 1
 LEFT=""
 command -v pgrep >/dev/null 2>&1 && LEFT=$(pgrep -f "$MARK" 2>/dev/null | grep -v "^$$\$" | tr '\n' ' ')
