@@ -633,9 +633,10 @@ fn exec_bounded(args: &[&str], input: Option<&[u8]>) -> Result<Output, ExecError
 /// answered. [`pooled`] and the listing's side-by-side reads start koto from
 /// several threads, so every start goes through [`start`].
 ///
-/// Any code that starts a process with pipes while these reads may be running
-/// has to hold this too: a start that doesn't take it can still inherit a
-/// pipe, or leave one of its own to a koto started here.
+/// Any code that starts a process while these reads may be running, with pipes
+/// of its own or without, has to hold this too: a start that doesn't take it
+/// can still inherit a pipe, or leave one of its own to a koto started here.
+/// It is private because nothing outside this file does that today.
 static START: Mutex<()> = Mutex::new(());
 
 /// Start `cmd` with [`START`] held for the start alone. It is released on
@@ -1647,13 +1648,18 @@ mod tests {
         // The process is running and hung. With this end closed, nothing
         // holds the pipe open, so its reader reaches the end.
         drop(write);
-        let end = drain(std::fs::File::from(read)).recv_timeout(Duration::from_secs(5));
+        let end = drain(std::fs::File::from(read));
+        let open = end.recv_timeout(Duration::from_secs(5)).is_err();
         std::fs::write(&release, "").unwrap();
         let finished = hung.join().unwrap();
+        // Another test in this program can start a process in the gap too, and
+        // that one doesn't take START. The hung process held the pipe only if
+        // its own end is what closes it.
+        let held = open && end.recv_timeout(Duration::from_secs(5)).is_ok();
         let _ = std::fs::remove_dir_all(&dir);
         assert!(ran, "the hung process never started");
         assert!(matches!(finished, Ok(true)), "the hung process was stopped");
-        assert!(end.is_ok(), "the hung process holds the other read's pipe");
+        assert!(!held, "the hung process holds the other read's pipe");
         assert!(!early, "a process started while a pipe was being opened");
     }
 
