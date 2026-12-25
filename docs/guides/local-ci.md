@@ -384,13 +384,18 @@ default commands that exist only for sign-off this way: `pre-action-hook`,
 `question-guard`, `shirabe-pre-commit`, `handoff-brief`,
 `question-commands`, `pending` and `check-rustfmt`.
 
-Every other entry of that list is a unit too, with the cargo units' env,
-setup-suites inputs and `list_setup`. Those that also name the same tools
-(`jq` and `rustc`) share one tree with the cargo units when a run selects
-them. The four that pin `yq` or `python3` as well (`check-template-compat`,
-`test-koto-open`, `test-run-evals` and `test-evals-shape`) get a tree of
-their own; none of them reads the release binary. The
-ones that read `target/release/shirabe` start with the job's own release
+Most other entries of that list are units too, with the cargo units' env,
+setup-suites inputs and `list_setup`. An entry no unit names runs only in the
+hosted job. Some, `test-skill-session` among them, have no unit because they
+pass without koto and leave out their koto cases, and this runner puts no koto
+on a unit's `PATH`: a local sign-off would make the hosted job skip cases
+nobody ran. `.claude/shirabe-extensions/README.md` names them.
+
+Units that also name the same tools (`jq` and `rustc`) share one tree with
+the cargo units when a run selects them. The four that pin `yq` or `python3`
+as well (`check-template-compat`, `test-koto-open-release`, `test-run-evals`
+and `test-evals-shape`) get a tree of their own; none of them reads the
+release binary. The ones that read `target/release/shirabe` start with the job's own release
 build of the binary: the job's release step has already built it there,
 so the hosted run finds the build current, and since this runner runs none
 of the job's steps, the first such unit in the shared tree builds the binary
