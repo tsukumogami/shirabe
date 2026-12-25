@@ -19,6 +19,8 @@
 #   - the mode record's flags are the ones /scope, /execute and /deliver
 #     declare for the same call, --replace-terminal aside, which /work-on
 #     never passes
+#   - a koto that runs past the probe budget is reported as not checked, and
+#     no flag is called missing
 #
 # and, when a real koto with --koto-leg is installed, that the mode run prints
 # nothing.
@@ -27,6 +29,13 @@
 # Exit codes: 0 all pass; 1 a failure.
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
+
+# The probe budget for this suite. The preflight gives each probe 2 seconds
+# unless this variable says otherwise, and on a loaded host even a stand-in
+# can need longer than that to start. Here the budget only ends a hang, so it is
+# generous; the case that tests the timeout sets a small one.
+SHIRABE_PREFLIGHT_BUDGET=30
+export SHIRABE_PREFLIGHT_BUDGET
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$HERE/../../.." && pwd)
@@ -104,6 +113,24 @@ OUT=$(cd "$T/cwd" && KOTO_STUB_VERSION="$MINIMUM" PATH="$T/bin:$PATH" bash "$PRE
 case "$OUT" in
     *--koto-leg*) ok "--mode koto-leg on an older koto names --koto-leg" ;;
     *) bad "--mode koto-leg on an older koto names --koto-leg" "$OUT" ;;
+esac
+
+# A koto slower than the budget: the probe is ended and the report says so,
+# rather than calling a flag missing. The stand-in gives the answers of the one
+# above, 5 seconds late, so without an enforced budget this case fails instead of
+# hanging.
+mkdir -p "$T/slowbin"
+printf '#!/usr/bin/env bash\nsleep 5\nexec "%s" "$@"\n' "$T/bin/koto" >"$T/slowbin/koto"
+chmod +x "$T/slowbin/koto"
+OUT=$(cd "$T/cwd" && SHIRABE_PREFLIGHT_BUDGET=1 KOTO_STUB_VERSION="$MINIMUM" PATH="$T/slowbin:$PATH" \
+    bash "$PREFLIGHT" work-on --mode koto-leg 2>&1 | tr '\n' ' ' | tr -s ' ')
+case "$OUT" in
+    *"did not finish within the 1-second budget"*) ok "--mode koto-leg on a koto slower than the budget says the probe did not finish" ;;
+    *) bad "--mode koto-leg on a koto slower than the budget says the probe did not finish" "$OUT" ;;
+esac
+case "$OUT" in
+    *"does not advertise"*|*"does not have"*) bad "--mode koto-leg on a koto slower than the budget calls nothing missing" "$OUT" ;;
+    *) ok "--mode koto-leg on a koto slower than the budget calls nothing missing" ;;
 esac
 
 # The case needs a koto at or above the floor: one below it is named by the
