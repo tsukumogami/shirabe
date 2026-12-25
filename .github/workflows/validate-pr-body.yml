@@ -66,7 +66,7 @@ jobs:
       - name: Scan the description
         run: printf '%s\n' "$PR_BODY" | scripts/ablation/check-public-content.sh -
 
-      # The same command as the `shipped-paths` entry. It runs when the
+      # The same paths as the `shipped-paths` entry. It runs when the
       # description was refused too, so one run names every finding.
       - name: Scan the lines the pull request adds
         if: ${{ !cancelled() }}

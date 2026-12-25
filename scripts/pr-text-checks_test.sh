@@ -18,7 +18,9 @@
 #   - the `public-text` job refuses a planted description and a planted line
 #     in the diff, on an edit as on a push, and passes once the description is
 #     corrected with no new commit;
-#   - the `new-base-merge` job refuses a merge commit made with the old base.
+#   - after a base change ci-static.yml's job builds the merge with the new
+#     base before anything reads the tree or its parents, or fails; on any
+#     other event it leaves the checkout as it is.
 #
 # Each rule also runs over copies with a fault planted, which it must refuse.
 #
@@ -73,11 +75,17 @@ edit_starts() {
     done
     if [ "$found" != " ci-static-base-change.yml validate-pr-body.yml" ]; then
         echo "an edit starts:$found"
+        echo "only ci-static-base-change.yml and validate-pr-body.yml may list edited; a new check of the text goes into validate-pr-body.yml"
+        return 1
+    fi
+    cond=$(yq -r '[.jobs[] | select(has("uses")) | .uses] | join(" ")' "$dir/validate-pr-body.yml")
+    if [ "$cond" != ./.github/workflows/pr-body.yml ]; then
+        echo "validate-pr-body.yml calls more than pr-body.yml on every edit: $cond"
         return 1
     fi
     cond=$(yq -o=json -I=0 '.on' "$dir/ci-static-base-change.yml")
     if [ "$cond" != '{"pull_request":{"types":["edited"]}}' ]; then
-        echo "ci-static-base-change.yml doesn't start on every new base: $cond"
+        echo "ci-static-base-change.yml doesn't start on every new base, and on nothing else: $cond"
         return 1
     fi
     if [ "$(yq -r '.jobs."static-checks" | has("if")' "$dir/ci-static.yml")" != false ]; then
@@ -99,13 +107,8 @@ edit_starts() {
             return 1
         fi
     done
-    if [ "$(yq -r '.jobs."base-change".uses' "$dir/ci-static-base-change.yml")" != ./.github/workflows/ci-static-new-base.yml ] \
-        || [ "$(yq -r '.jobs."static-checks" | .uses + " " + .needs' "$dir/ci-static-new-base.yml")" != "./.github/workflows/ci-static.yml new-base-merge" ]; then
-        echo "a new base doesn't start ci-static.yml after new-base-merge"
-        return 1
-    fi
-    if [ "$(yq -r '[.jobs[] | select(has("if"))] | length' "$dir/ci-static-new-base.yml")" != 0 ]; then
-        echo "a job of ci-static-new-base.yml has an if: a new base may start no check"
+    if [ "$(yq -r '.jobs."base-change".uses' "$dir/ci-static-base-change.yml")" != ./.github/workflows/ci-static.yml ]; then
+        echo "a new base doesn't start ci-static.yml"
         return 1
     fi
 }
@@ -135,10 +138,6 @@ edit_mutant "a job with steps beside the call, whose red a text edit's skip woul
 edit_mutant "the same under an if in validate-pr-body.yml fails" \
     "validate-pr-body.yml: an edit that skips job public-text replaces its real result" \
     validate-pr-body.yml '.jobs."public-text".if = "github.event.action != '"'edited'"'"'
-edit_mutant "a full run that doesn't wait for new-base-merge fails" "a new base doesn't start ci-static.yml after new-base-merge" \
-    ci-static-new-base.yml 'del(.jobs."static-checks".needs)'
-edit_mutant "an if in the called file fails" "a job of ci-static-new-base.yml has an if" \
-    ci-static-new-base.yml '.jobs."static-checks".if = "always()"'
 
 # full_events <ci-static.yml>: what still starts the static checks.
 full_events() {
@@ -156,6 +155,8 @@ expect_refused "static checks a push to main doesn't start fail" "the static che
 
 edit_mutant "a branches filter on ci-static-base-change.yml fails" "doesn't start on every new base" \
     ci-static-base-change.yml '.on.pull_request.branches = ["main"]'
+edit_mutant "a job of validate-pr-body.yml that calls the static checks fails" "calls more than pr-body.yml" \
+    validate-pr-body.yml '.jobs.more.uses = "./.github/workflows/ci-static.yml"'
 edit_mutant "a pull_request_target workflow an edit starts fails" "an edit starts: ci-static-base-change.yml ci-static.yml" \
     ci-static.yml '.on.pull_request_target.types = ["edited"]'
 
@@ -180,6 +181,7 @@ text_events() {
     case " $types " in *" reopened "*) ;; *) echo "not on reopened: $types"; return 1 ;; esac
     case " $types " in *" synchronize "*) ;; *) echo "not on a push: $types"; return 1 ;; esac
     case " $types " in *" edited "*) ;; *) echo "not on an edit: $types"; return 1 ;; esac
+    [ "$(yq -r '.on.pull_request | keys | join(" ")' "$1")" = types ] || { echo "a filter beside types: some pull requests start no scan"; return 1; }
     [ "$(yq -r '.jobs."public-text" | has("if")' "$1")" = false ] || { echo "public-text has an if"; return 1; }
     [ "$(yq -r '.jobs."public-text".env | [.PR_BODY, .CI_BASE_SHA, .CI_HEAD_SHA] | join(" ")' "$1")" = \
         '${{ github.event.pull_request.body }} ${{ github.event.pull_request.base.sha }} ${{ github.event.pull_request.head.sha }}' ] \
@@ -189,6 +191,10 @@ expect_ok "public-text runs on opening, reopening, a push and an edit, over the 
     text_events "$WF/validate-pr-body.yml"
 yq '.on.pull_request.types -= ["synchronize"]' "$WF/validate-pr-body.yml" >"$T/no-push.yml"
 expect_refused "a public-text job a push doesn't start fails" "not on a push" text_events "$T/no-push.yml"
+yq '.on.pull_request.paths = ["docs/**"]' "$WF/validate-pr-body.yml" >"$T/filter.yml"
+expect_refused "a public-text job with a paths filter fails" "a filter beside types" text_events "$T/filter.yml"
+yq '.on.pull_request.types -= ["edited"]' "$WF/validate-pr-body.yml" >"$T/no-edit.yml"
+expect_refused "a public-text job an edit doesn't start fails" "not on an edit" text_events "$T/no-edit.yml"
 yq '.jobs."public-text".env.PR_BODY = ""' "$WF/validate-pr-body.yml" >"$T/no-text.yml"
 expect_refused "a public-text job that isn't handed the description fails" "reads something other" \
     text_events "$T/no-text.yml"
@@ -265,85 +271,181 @@ yq '(.jobs."public-text".steps[] | select(.name == "Scan the description")).if =
 expect_refused "a scan of the description an edit skips fails" "step under an if: Scan the description" \
     text_job "$T/step-if.yml" "A clean text." "$CLEAN"
 
-# The two scans of the diff are one command.
-PATHS_JOB=$(yq -r '.jobs."public-text".steps[] | select(.run // "" | test("--diff")) | .run' "$V" | sed 's/.* -- //')
-PATHS_LIST=$(sed -n 's/^shipped-paths | .* -- //p' "$LIST")
-if [ -n "$PATHS_JOB" ] && [ "$PATHS_JOB" = "$PATHS_LIST" ]; then
-    pass "public-text and the shipped-paths entry scan the same paths"
-else
-    fail "public-text scans [$PATHS_JOB], shipped-paths [$PATHS_LIST]"
-fi
+# The two scans of the diff read the same paths.
+same_paths() {
+    local job list
+    job=$(yq -r '.jobs."public-text".steps[] | select(.run // "" | test("--diff")) | .run' "$1" | sed 's/.* -- //')
+    list=$(sed -n 's/^shipped-paths | .* -- //p' "$2")
+    [ -n "$job" ] && [ "$job" = "$list" ] || { echo "public-text scans [$job], shipped-paths [$list]"; return 1; }
+}
+expect_ok "public-text and the shipped-paths entry scan the same paths" same_paths "$V" "$LIST"
+sed '/^shipped-paths /s/$/ more/' "$LIST" >"$T/paths.list"
+expect_refused "a shipped-paths entry that scans another path fails" "more]" same_paths "$V" "$T/paths.list"
 
-# wiring <workflow> <job>: all of the job but its commands, runner and time
-# limit. job_steps hands the commands their variables itself, so what the
+# wiring <workflow> <job>: all of the job, keys sorted, but its commands, the
+# actions it uses, its runner and its time limit. job_steps hands the commands their variables itself, so what the
 # workflow gives them, and what it does with a failure, is held here.
 wiring() {
-    J=$2 yq -o=json -I=0 '.jobs[env(J)] | del(.steps[].run) | del(.steps[].uses) | del(."runs-on") | del(."timeout-minutes")' "$1"
+    J=$2 yq -o=json -I=0 '.jobs[env(J)] | del(.steps[].run) | del(.steps[].uses) | del(."runs-on") | del(."timeout-minutes") | sort_keys(..)' "$1"
 }
 # wired <workflow> <job> <expected>
 wired() {
-    local got
+    local got want
     got=$(wiring "$1" "$2")
-    [ "$got" = "$3" ] || { echo "job $2 is wired as $got"; return 1; }
+    want=$(yq -p=json -o=json -I=0 'sort_keys(..)' <<<"$3")
+    [ "$got" = "$want" ] && return 0
+    echo "job $2 is wired as"
+    echo "  $got"
+    echo "and this suite expects"
+    echo "  $want"
+    echo "If the change is meant, and a failed step still fails the job, update TEXT_WIRING here."
+    return 1
 }
 CHECKOUT='{"with":{"fetch-depth":0,"persist-credentials":false}}'
 TEXT_WIRING='{"permissions":{"contents":"read"},"env":{"CI_BASE_SHA":"${{ github.event.pull_request.base.sha }}","CI_HEAD_SHA":"${{ github.event.pull_request.head.sha }}","PR_BODY":"${{ github.event.pull_request.body }}"},"steps":['"$CHECKOUT"',{"name":"Scan the description"},{"name":"Scan the lines the pull request adds","if":"${{ !cancelled() }}"}]}'
-MERGE_WIRING='{"permissions":{"contents":"read"},"steps":['"$CHECKOUT"',{"name":"Check that the merge commit is on the new base","env":{"BASE_REF":"${{ github.event.pull_request.base.ref }}","BASE_SHA":"${{ github.event.pull_request.base.sha }}","HEAD_SHA":"${{ github.event.pull_request.head.sha }}"}}]}'
-NB="$WF/ci-static-new-base.yml"
 expect_ok "public-text is wired to the event's description, base and head" wired "$V" public-text "$TEXT_WIRING"
-expect_ok "new-base-merge is wired to the event's base and head" wired "$NB" new-base-merge "$MERGE_WIRING"
 yq '.jobs."public-text".steps[1].env.PR_BODY = "${{ github.event.pull_request.title }}"' "$V" >"$T/title.yml"
 expect_refused "a scan handed the title in place of the description fails" "pull_request.title" \
     wired "$T/title.yml" public-text "$TEXT_WIRING"
 yq '.jobs."public-text".steps[1]."continue-on-error" = true' "$V" >"$T/go-on.yml"
 expect_refused "a scan whose failure doesn't count fails" '"continue-on-error":true' \
     wired "$T/go-on.yml" public-text "$TEXT_WIRING"
-yq '.jobs."new-base-merge"."continue-on-error" = true' "$NB" >"$T/merge-go-on.yml"
-expect_refused "a new-base-merge whose failure doesn't count fails" '"continue-on-error":true' \
-    wired "$T/merge-go-on.yml" new-base-merge "$MERGE_WIRING"
-yq '.jobs."new-base-merge".steps[1].env.BASE_REF = "${{ github.event.pull_request.head.ref }}"' "$NB" >"$T/head-ref.yml"
-expect_refused "a new-base-merge handed the head's branch fails" "pull_request.head.ref" \
-    wired "$T/head-ref.yml" new-base-merge "$MERGE_WIRING"
+# --- the merge with a new base ------------------------------------------------------
 
-# --- new-base-merge ---------------------------------------------------------------
+STATIC="$WF/ci-static.yml"
+# merge_step <ci-static.yml>: the step that builds the merge is the first after
+# the checkout, so nothing has read the old merge or its parents (the look for
+# sign-offs takes the base from `HEAD^1`), it runs on every event, and its
+# failure fails the job.
+STEP_WIRING='{"env":{"BASE_CHANGED":"${{ github.event.changes.base && '"'true' || ''"' }}","BASE_REF":"${{ github.event.pull_request.base.ref }}","HEAD_SHA":"${{ github.event.pull_request.head.sha }}"},"name":"Build the merge with a new base","run":"bash scripts/ci/merge-new-base.sh"}'
+merge_step() {
+    local got
+    if [ "$(yq -r '.jobs."static-checks".steps[0].uses // "" | sub("@.*", "")' "$1")" != actions/checkout ]; then
+        echo "the job doesn't start with the checkout"
+        return 1
+    fi
+    if [ "$(yq -r '.jobs."static-checks" | has("continue-on-error")' "$1")" != false ]; then
+        echo "a failed step doesn't fail the job"
+        return 1
+    fi
+    got=$(yq -o=json -I=0 '.jobs."static-checks".steps[1] | sort_keys(..)' "$1")
+    [ "$got" = "$STEP_WIRING" ] && return 0
+    echo "the step after the checkout is"
+    echo "  $got"
+    echo "and this suite expects"
+    echo "  $STEP_WIRING"
+    return 1
+}
+expect_ok "ci-static.yml builds the merge with a new base right after the checkout" merge_step "$STATIC"
+step_mutant() { # step_mutant <label> <text> <yq expression>
+    yq "$3" "$STATIC" >"$T/step.yml"
+    expect_refused "$1" "$2" merge_step "$T/step.yml"
+}
+step_mutant "a look for sign-offs before the merge fails" 'is
+  {"env":{"SUITE_SIGNOFF_REPO"' '.jobs."static-checks".steps |= [.[0], .[2], .[1]] + .[3:]'
+step_mutant "an if on the step fails" '"if":' '.jobs."static-checks".steps[1].if = "github.event.changes.base"'
+step_mutant "a step whose failure doesn't count fails" '"continue-on-error":true' '.jobs."static-checks".steps[1]."continue-on-error" = true'
+step_mutant "a job whose failure doesn't count fails" "doesn't fail the job" '.jobs."static-checks"."continue-on-error" = true'
+step_mutant "a step handed the head's branch as the base fails" "pull_request.head.ref" \
+    '.jobs."static-checks".steps[1].env.BASE_REF = "${{ github.event.pull_request.head.ref }}"'
 
-# main (M1, M2) and a branch the pull request can move to or from, which is
-# ahead of M1 (B1, B2). The pull request's head is on B1.
+# A clone as the checkout leaves it: main (M1, M2) and a branch the pull
+# request moves from (B1, B2), each with its tip under origin/. The pull
+# request's head is on B1; CLASH is a head that conflicts with M2.
 M="$T/merge"
 m() { git -C "$M" -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false "$@"; }
-step() { printf '%s\n' "$1" >"$M/$1" && m add -A && m commit -qm "$1" && m rev-parse HEAD; }
+# put <file> <line>: commits the file and prints the commit.
+put() { printf '%s\n' "$2" >"$M/$1" && m add -A && m commit -qm "$2" && m rev-parse HEAD; }
 git init -q -b main "$M" || exit 1
-M1=$(step m1)
+mkdir -p "$M/scripts/ci"
+cp "$ROOT/scripts/ci/merge-new-base.sh" "$M/scripts/ci/"
+M1=$(put m m1)
 m checkout -q -b other
-B1=$(step b1)
+B1=$(put b b1)
 m checkout -q -b change
-HEAD_SHA=$(step change)
+HEAD_SHA=$(put change change)
+m checkout -q -b clash "$B1"
+CLASH=$(put m clash)
 m checkout -q other
-B2=$(step b2)
+B2=$(put b b2)
 m checkout -q main
-M2=$(step m2)
+M2=$(put m m2)
 m update-ref refs/remotes/origin/main "$M2"
 m update-ref refs/remotes/origin/other "$B2"
-# merged <first parent>: checks out a merge of the head into it.
-merged() { m checkout -q --detach "$1" && m merge -q --no-ff -m merge "$HEAD_SHA"; }
-# base_job <first parent> <new base> <its commit at the event>
-base_job() {
-    merged "$1" || return 2
-    BASE_REF=$2 BASE_SHA=$3 HEAD_SHA=$HEAD_SHA job_steps "$WF/ci-static-new-base.yml" new-base-merge "$M"
+# The base branches are known only as the checkout fetches them.
+m checkout -q --detach
+m branch -q -D main other
+
+# build <first parent of the merge found> <BASE_CHANGED> <BASE_REF> <HEAD_SHA>:
+# checks out GitHub's merge of the head and runs the step's own command.
+build() {
+    m checkout -q -f --detach "$1" && m merge -q --no-ff -m merge "$HEAD_SHA" || return 2
+    FOUND=$(m rev-parse HEAD)
+    yq -r '.jobs."static-checks".steps[1].run' "$STATIC" >"$T/build.sh"
+    (cd "$M" && BASE_CHANGED=$2 BASE_REF=$3 HEAD_SHA=$4 bash -e "$T/build.sh")
 }
-NOT_NEW="The merge commit is not on the new base"
-expect_ok "a merge on the new base's tip passes" base_job "$M2" main "$M2"
-expect_ok "a merge on a newer commit of the new base than the event's passes" base_job "$M2" main "$M1"
-expect_refused "a merge on the old base fails" "$NOT_NEW" base_job "$B2" main "$M2"
-expect_refused "a merge on an old base that is ahead of the new one fails" "$NOT_NEW" base_job "$B2" main "$M1"
-expect_refused "a merge on an old base that is behind the new one fails" "$NOT_NEW" base_job "$M1" other "$B1"
-merged "$M2"
-OUT=$(BASE_REF=main BASE_SHA=$M2 HEAD_SHA=$B2 job_steps "$WF/ci-static-new-base.yml" new-base-merge "$M" 2>&1)
-if [ $? -eq 1 ] && grep -qF "$NOT_NEW" <<<"$OUT"; then
-    pass "a merge of another head fails"
+parents() { m rev-parse HEAD^1 HEAD^2 | tr '\n' ' '; }
+# built <base>: the checkout is the merge of the head into it, and the log
+# names both commits and both trees.
+built() {
+    [ "$(parents)" = "$1 $HEAD_SHA " ] || { echo "HEAD's parents are $(parents)"; return 1; }
+    grep -qF "merging the head $HEAD_SHA" <<<"$OUT" && grep -q "^into .* at  $1\$" <<<"$OUT" \
+        && grep -qF "tree found: $(m rev-parse "$FOUND^{tree}")" <<<"$OUT" \
+        && grep -qF "tree left:  $(m rev-parse 'HEAD^{tree}')" <<<"$OUT" || { echo "the log: $OUT"; return 1; }
+}
+# build_ok <label> <base expected> <build's arguments...>
+build_ok() {
+    local label=$1 want=$2
+    shift 2
+    if build "$@" >"$T/out" 2>&1; then
+        OUT=$(cat "$T/out")
+        expect_ok "$label" built "$want"
+    else
+        fail "$label: $(cat "$T/out")"
+    fi
+}
+build_ok "an old merge is replaced by the merge with the new base" "$M2" "$B2" true main "$HEAD_SHA"
+if [ -f "$M/b" ] && [ "$(cat "$M/m")" = m2 ] && [ -f "$M/change" ]; then
+    pass "the files are the new merge's"
 else
-    fail "a merge of another head: $OUT"
+    fail "the files after the build: $(ls "$M") m=$(cat "$M/m")"
 fi
+: >"$T/env"
+(cd "$M" && env -u GITHUB_OUTPUT -u SUITE_SIGNOFF_TOKEN GITHUB_ENV="$T/env" bash "$ROOT/scripts/signoff-decide.sh" scripts/ci/static-checks.list) >/dev/null 2>&1
+if [ "$(cat "$T/env")" = "SUITE_SIGNOFF_BASE=$M2" ]; then
+    pass "the look for sign-offs then judges them against the new base"
+else
+    fail "the look for sign-offs reads: $(cat "$T/env")"
+fi
+build_ok "a merge on an older commit of the new base is replaced by one on its tip" "$M2" "$M1" true main "$HEAD_SHA"
+build_ok "a merge that is right already is built again as it was" "$M2" "$M2" true main "$HEAD_SHA"
+
+if build "$B2" "" main "$HEAD_SHA" >"$T/out" 2>&1 && [ "$(m rev-parse HEAD)" = "$FOUND" ] \
+    && [ "$(sed -n 's/^tree found: //p' "$T/out")" = "$(sed -n 's/^tree left:  \([0-9a-f]*\) .*/\1/p' "$T/out")" ] \
+    && [ "$(sed -n 's/^tree found: //p' "$T/out")" = "$(m rev-parse 'HEAD^{tree}')" ]; then
+    pass "with no new base the checkout stays, and the log names one tree twice"
+else
+    fail "no new base: $(cat "$T/out")"
+fi
+if build "$B2" "" "" "" >"$T/out" 2>&1 && [ "$(m rev-parse HEAD)" = "$FOUND" ]; then
+    pass "a push, whose event names no base, changes nothing either"
+else
+    fail "a push: $(cat "$T/out")"
+fi
+
+NONE="No static check ran on the new base: "
+expect_refused "a conflict fails and names the file" "${NONE}the pull request conflicts with main in: m. Merge main into" \
+    build "$B2" true main "$CLASH"
+expect_refused "a base branch that wasn't fetched fails" "${NONE}the branch gone was not fetched" build "$B2" true gone "$HEAD_SHA"
+expect_refused "a head that wasn't fetched fails" "was not fetched. Push" \
+    build "$B2" true main 1111111111111111111111111111111111111111
+expect_refused "a base that already holds the head fails" "${NONE}main already holds" build "$B2" true main "$M1"
+sed '/git checkout -q --detach/d' "$ROOT/scripts/ci/merge-new-base.sh" >"$T/left.sh"
+left() {
+    m checkout -q -f --detach "$B2" && m merge -q --no-ff -m merge "$HEAD_SHA" || return 2
+    (cd "$M" && BASE_CHANGED=true BASE_REF=main HEAD_SHA=$HEAD_SHA bash "$T/left.sh")
+}
+expect_refused "a script that leaves the old merge in place fails" "$NONE" left
 
 printf '\nResults: %d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]
