@@ -28,8 +28,8 @@
 #
 # enter records, in closing_head, the head the remote branch has as the run
 # reaches its end, as this checkout last saw it: the upstream's commit, or
-# `none` without an upstream; and HEAD in place of either when it was pushed
-# somewhere else, as check reads that below. It stands in for
+# `none` without an upstream; and HEAD in place of either when it was pushed all
+# the same, as check finds that out below. It stands in for
 # the head CI passed on. It keeps a value already there, so ticking again
 # changes nothing; an empty value, which the route back to CI writes, is
 # recorded afresh.
@@ -52,6 +52,15 @@
 # branch this one was made from. With nothing in the way, a
 # head other than closing_head is head-moved: CI may not have passed on it. A
 # head the run opened on is never head-moved, since the run committed nothing.
+#
+# What this clone knows of the remote can be missing or old: a single-branch
+# clone keeps no ref for a new branch, and a push whose answer was lost leaves
+# the old one. So before no-upstream or unpushed stops the run, and before enter
+# records a head other than HEAD, the remote is asked once with `git ls-remote`
+# where the branch stands. A commit is pushed when the branch stands at it, or
+# at a commit this clone has with it in its history. When the remote can't be
+# asked, or stands at a commit this clone doesn't have, the run stays stopped and
+# the line says so. The read ends after 10 seconds and asks for no password.
 #
 # A pull request merged from this branch settles no-upstream, unpushed and
 # head-moved for each commit its head holds: a merge often deletes the branch,
@@ -211,6 +220,114 @@ pushed() {
     [ -n "$(g for-each-ref --contains "$1" "$where")" ]
 }
 
+# limited <seconds> <command>...: run the command, and kill it with everything
+# it started once the seconds are up. macOS has no timeout(1). Job control gives
+# the command and the watcher a process group each.
+limited() {
+    local secs="$1" pid w rc
+    shift
+    set -m
+    "$@" </dev/null &
+    pid=$!
+    (exec >/dev/null 2>&1 </dev/null; sleep "$secs"; kill -KILL -- "-$pid") &
+    w=$!
+    set +m
+    wait "$pid"
+    rc=$?
+    kill -KILL -- "-$w" 2>/dev/null
+    wait "$w" 2>/dev/null
+    return "$rc"
+}
+
+# read_heads <remote> <own ref> [<other ref>]: where those branches stand on the
+# remote now; <own ref> can be empty. REMOTE_HEADS gets each head this clone has,
+# and REMOTE_NOTE the words for one it doesn't have, or for a remote that didn't
+# answer. The remote is asked at the address it is pushed to. Nothing asks for a
+# password: git doesn't prompt or start an askpass program, and ssh runs in batch
+# mode unless an ssh command is set already. git's own message isn't shown, since
+# it can hold an address with a sign-in in it, and neither is a remote that is
+# given as an address and not by name.
+read_heads() {
+    local remote="$1" own="$2" other="${3:-}" from="$1" name="" url out oid ref
+    [[ ! "$remote" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || name=$remote
+    if url=$(g remote get-url --push "$remote" 2>/dev/null) \
+        && [ "$url" != "$(g remote get-url "$remote" 2>/dev/null)" ]; then
+        from=$url
+    fi
+    if ! out=$(
+        export GIT_TERMINAL_PROMPT=0 GIT_ASKPASS='' SSH_ASKPASS=''
+        [ -n "${GIT_SSH_COMMAND:-}${GIT_SSH:-}" ] || g config --get core.sshCommand >/dev/null \
+            || export GIT_SSH_COMMAND="ssh -o BatchMode=yes"
+        limited 10 git -c core.fsmonitor=false -c core.hooksPath=/dev/null -c credential.interactive=false \
+            ls-remote -- "$from" ${own:+"$own"} ${other:+"$other"} 2>/dev/null
+    ); then
+        REMOTE_NOTE="$REMOTE_NOTE (${name:-the remote} couldn't be asked whether it has this)"
+        return 0
+    fi
+    while IFS=$'\t' read -r oid ref; do
+        # ls-remote also lists a branch whose name only ends the same way.
+        [ -n "$ref" ] || continue
+        [ "$ref" = "$own" ] || [ "$ref" = "$other" ] || continue
+        [[ "$oid" =~ ^[0-9a-f]+$ ]] || continue
+        if GIT_NO_LAZY_FETCH=1 g cat-file -e "$oid^{commit}" 2>/dev/null; then
+            REMOTE_HEADS+=("$oid")
+        elif [ "$ref" = "$own" ] && [ -n "$name" ]; then
+            REMOTE_NOTE="$REMOTE_NOTE (may have landed: $name has ${ref#refs/heads/} at $oid, which this clone doesn't have; run git fetch $name $oid; then tick again)"
+        else
+            REMOTE_NOTE="$REMOTE_NOTE (${name:-the remote} has ${ref#refs/heads/} at $oid, which this clone doesn't have)"
+        fi
+    done <<<"$out"
+}
+
+# ask_remote: ask, once, where the branch this run pushes stands on the remote.
+# This clone's own copy can be missing or old: a single-branch clone keeps none
+# of a new branch, and a push whose answer was lost leaves the old one. Two
+# branches count, the one of this branch's own name where a push goes, and the
+# one it tracks, which can have another name or be on another remote. It can
+# also be the main branch this one was made from, so a head of it that this clone
+# lacks is no sign that the commit was pushed. Nothing is fetched and no ref moves.
+REMOTE_HEADS=()
+REMOTE_NOTE=""
+REMOTE_ASKED=0
+ask_remote() {
+    local branch to up merge
+    [ "$REMOTE_ASKED" -eq 0 ] || return 0
+    REMOTE_ASKED=1
+    branch=$(g symbolic-ref --quiet --short HEAD) || return 0
+    up=$(g config --get "branch.$branch.remote") || up=""
+    merge=$(g config --get "branch.$branch.merge") || merge=""
+    # A `.` is this repository: the branch tracks a local one.
+    [ "$up" != . ] && [ -n "$merge" ] || up=""
+    to=$(g config --get "branch.$branch.pushRemote") || to=$(g config --get remote.pushDefault) || to=origin
+    if [ "$up" = "$to" ] && [ "$merge" != "refs/heads/$branch" ]; then
+        read_heads "$to" "refs/heads/$branch" "$merge"
+        return 0
+    fi
+    if [ "$up" = "$to" ] || g config --get "remote.$to.url" >/dev/null; then
+        read_heads "$to" "refs/heads/$branch"
+    fi
+    if [ -n "$up" ] && [ "$up" != "$to" ]; then
+        if [ "$merge" = "refs/heads/$branch" ]; then read_heads "$up" "$merge"; else read_heads "$up" "" "$merge"; fi
+    fi
+}
+
+# at_remote <commit>: the remote has the commit, as asked just now: the branch
+# stands at it, or at a commit this clone has with it in its history. False also
+# when that can't be told; REMOTE_NOTE then says why.
+at_remote() {
+    local oid
+    ask_remote
+    for oid in ${REMOTE_HEADS[@]+"${REMOTE_HEADS[@]}"}; do
+        g merge-base --is-ancestor "$1" "$oid"
+        case $? in
+            0) return 0 ;;
+            1) ;;
+            *) fault "git could not compare $1 with the remote head $oid" ;;
+        esac
+    done
+    return 1
+}
+
 # ask_merged: ask GitHub, once, for the pull requests merged from this branch.
 # MERGED gets the head of each one this clone has. MAYBE gets the words that go
 # after a commit when the answer can't be had or compared: gh failed, or a
@@ -261,13 +378,15 @@ landed() {
 }
 
 # only_here: one `unpushed:` line per commit that no remote branch has and no
-# merged pull request held. With no upstream, closing-step.sh names none.
-# Call ask_merged first: this runs in a subshell and only reads what it set.
+# merged pull request held. With no upstream, closing-step.sh names none. Call
+# ask_remote and ask_merged first: this runs in a subshell and only reads what
+# they set.
 only_here() {
     local out l
-    out=$(g log --format='%H %s' HEAD --not --remotes ${MERGED[@]+"${MERGED[@]}"}) || fault "git log failed in [$TOP]"
+    out=$(g log --format='%H %s' HEAD --not --remotes ${REMOTE_HEADS[@]+"${REMOTE_HEADS[@]}"} \
+        ${MERGED[@]+"${MERGED[@]}"}) || fault "git log failed in [$TOP]"
     while IFS= LC_ALL=C read -r l; do
-        [ -z "$l" ] || printf 'unpushed: %s%s\n' "$(clean "$l")" "$MAYBE"
+        [ -z "$l" ] || printf 'unpushed: %s%s%s\n' "$(clean "$l")" "$REMOTE_NOTE" "$MAYBE"
     done <<<"$out"
 }
 
@@ -317,12 +436,14 @@ closed() {
                         unpushed:*)
                             oid="${l#unpushed: }"
                             pushed "${oid%% *}" && continue
+                            at_remote "${oid%% *}" && continue
                             landed "${oid%% *}" && continue
-                            l="$l$MAYBE"
+                            l="$l$REMOTE_NOTE$MAYBE"
                             ;;
                     esac
                     case "$l" in
                         no-upstream:*)
+                            at_remote "$HEAD" && continue
                             landed "$HEAD" && continue
                             l="$l$NL$(only_here)" || exit 2
                             ;;
@@ -422,8 +543,8 @@ case "$MODE" in
         at=$(get "$HEAD_KEY") || fault "could not read $HEAD_KEY in session [$SESSION]"
         [ -z "$at" ] || exit 0
         if ! at=$(g rev-parse --verify --quiet '@{u}'); then
-            if on_remote; then at=$HEAD; else at=none; fi
-        elif ! g merge-base --is-ancestor HEAD "$at" && pushed "$HEAD"; then
+            if on_remote || at_remote "$HEAD"; then at=$HEAD; else at=none; fi
+        elif ! g merge-base --is-ancestor HEAD "$at" && { pushed "$HEAD" || at_remote "$HEAD"; }; then
             at=$HEAD
         fi
         put "$HEAD_KEY" "$at"

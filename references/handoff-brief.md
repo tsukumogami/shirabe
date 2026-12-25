@@ -556,8 +556,15 @@ change that isn't committed (`uncommitted: <path>`), which `closing-step.sh`
 doesn't look at. A commit `closing-step.sh` calls unpushed doesn't block when the
 remote branch of the same name has it, or, with none of that name, any remote
 branch: a branch made from `origin/main` and pushed without `-u` still has
-`origin/main` as its upstream. The check deletes, commits and pushes nothing. What was in the
-worktree when the run opened is recorded then, named at the end and not blocked
+`origin/main` as its upstream. This clone's own copy of the remote can be missing or
+old, as in a single-branch clone, or after a push whose answer was lost. So before a
+commit or a missing upstream stops the run, the check asks the remote once, with
+`git ls-remote`, where the run's branch stands: at the commit, or at one this clone has
+with it in its history, it's pushed. The read ends after 10 seconds and asks for no
+password. When the remote can't be asked, or stands at a commit this clone doesn't have,
+the run stays stopped and the line says so. When that is still so after a push that
+worked and one more tick, the agent submits `closing_status: blocked`. The check
+deletes, commits, pushes and fetches nothing. What was in the worktree when the run opened is recorded then, named at the end and not blocked
 on. The record holds paths, not contents, so a change the run made to such a file
 isn't seen: `run-close.sh write` says so, and the brief names the first 20 of them,
 counts the rest, and says this run may have changed them too. A run that ends as

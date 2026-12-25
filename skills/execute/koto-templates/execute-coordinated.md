@@ -1208,7 +1208,11 @@ First run `koto context get {{SESSION_NAME}} coord_verdict`. When it prints `mer
   it if it's this run's work and changes no behaviour; undo it only if this run made
   it by accident.
 - `unpushed: <commit>`, `no-upstream` or `detached`: commits only this checkout has.
-  Push them as below, unless this run was told not to.
+  Push them as below, unless this run was told not to. When a push worked and
+  the line comes back saying the remote `couldn't be asked`, don't push again: wait a
+  minute and tick with no evidence, once. When it comes back after that, submit
+  `closing_status: blocked`, with `closing_detail` saying that the push worked and the
+  check couldn't confirm it.
 
 No reviewer sees a commit made here. So commit only what changes no behaviour, such as
 a document. Code, a test, a script, a skill, a template or configuration changes
@@ -1237,20 +1241,10 @@ git ls-remote origin "refs/heads/$CB"
 
 `git ls-remote` prints the commit the branch on GitHub stands at before the push. When `node-push.sh` exits nonzero, run the same `git ls-remote` again before anything else, and compare the commit it prints with `git rev-parse HEAD`:
 
-- It's HEAD: the push landed, so don't push again. When its answer was lost, this clone
-  doesn't know that yet, and the check goes by what this clone knows. Run this once, then
-  tick with no evidence:
-
-  ```bash
-  CB=$(koto context get {{SESSION_NAME}} coord_branch)
-  git fetch origin "refs/heads/$CB:refs/remotes/origin/$CB"
-  ```
-
-  If the check then still names the commit, whether or not the fetch failed, submit
-  `closing_status: blocked`, with `closing_detail` saying that GitHub has the commit and
-  this clone couldn't confirm it, not that the push failed. The run's record may still name
-  the older head, and then a run with `--merge` leaves the merge to a person: say so in
-  the brief.
+- It's HEAD: the push landed and worked, so don't push again. Tick with no evidence: the
+  check asks the remote itself. The run's record may still name the older head, and then a
+  run with `--merge` leaves the merge to a person. When the run goes on to its brief, say
+  so there.
 - It's the commit printed before the push: nothing was pushed. Run `node-push.sh` once
   more. If that fails too, read the branch once more: at HEAD, that push landed, and the
   first point holds; anywhere else, submit `closing_status: blocked` with the message

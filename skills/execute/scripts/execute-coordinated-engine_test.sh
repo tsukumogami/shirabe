@@ -42,10 +42,12 @@
 #                           command tells the two apart, and a record it can't
 #                           read from both; its read of the branch tells a push
 #                           that was refused from one that landed. A push that
-#                           lands with its answer lost: the directive's fetch
-#                           gets the run past the check to the same ending; when
-#                           that fails too, done_blocked with a reason that
-#                           says GitHub has the commit
+#                           lands with its answer lost: the check asks the
+#                           remote itself, and the run does what the directive
+#                           says for the line it then prints, to the same
+#                           ending; when the check can't ask, done_blocked with
+#                           a reason that says the push worked. A single-branch
+#                           clone, with its push answered: the same ending
 #   done_error             coord_setup blocked: outcome=error,
 #                           step=execute:coord_setup; a typed setup stop
 #                           (store-mismatch) assigns its code as the reason
@@ -741,13 +743,13 @@ remote_head() {
     [ -n "$REMOTE_CMD" ] || { echo "the directive has no such command"; return; }
     (cd "$REPO" && CB="$CT_CB" bash -c "$REMOTE_CMD" 2>/dev/null) | cut -f1
 }
-# fetch_landed -- runs the closing directive's own fetch, the one for a push that
-# landed and reported a failure.
-FETCH_CMD=$(sed -n '/^## closing_check$/,/^## run_brief$/p' "$TEMPLATE" | sed -n 's/^ *\(git fetch origin .*\)$/\1/p')
-fetch_landed() {
-    [ -n "$FETCH_CMD" ] || { echo "the directive has no such command"; return 1; }
-    (cd "$REPO" && CB="$CT_CB" bash -c "$FETCH_CMD") >>"$CASE/push.out" 2>&1
-}
+# The closing directive's text on one line, and the two answers the cases below
+# take from it: what it has a run submit for a `head-moved` line, and what it has
+# a run say when a push worked and the check couldn't confirm it.
+CLOSING_TEXT=$(sed -n '/^## closing_check$/,/^## run_brief$/p' "$TEMPLATE" | tr '\n' ' ' | tr -s ' ')
+MOVED_STATUS=$(sed -n '/^## closing_check$/,/^## run_brief$/p' "$TEMPLATE" \
+    | sed -n 's/^`head-moved` means .* Submit `closing_status: \([a-z]*\)`.*$/\1/p')
+UNCONFIRMED=$(grep -o "the push worked and the check couldn't confirm it" <<<"$CLOSING_TEXT")
 # failed_push <slug> refused|lost -- a push node-push.sh reports as failed, for
 # real: the origin turns it down, or takes it and dies before it answers, which
 # leaves this clone's origin/<branch> at the older commit. Returns its exit code.
@@ -773,7 +775,7 @@ failed_push() {
     return "$rc"
 }
 # lost_answer <slug> -- a push whose answer is lost: the branch on GitHub is at
-# HEAD, this clone's copy of it isn't, and the check still calls it unpushed.
+# HEAD, and this clone's copy of it isn't.
 lost_answer() {
     local rc head seen
     failed_push "$1" lost
@@ -806,21 +808,33 @@ after_cascade() {
     tick "execute-$1" --with-data '{"loop_exit":"done","loop_line":"done:ready-awaiting-merge"}' --no-cleanup
     commit_leftover "$1"
 }
+# check_lines -- what the closing check found on the last tick, a line each. The
+# response also holds the directive, whose text names every kind of line, so a
+# search of the whole response would always match.
+check_lines() {
+    jq -r '.blocking_conditions // [] | .[] | select(.name == "worktree_closed") | .failure.findings[]?.message' \
+        "$CASE/next.json" 2>/dev/null
+}
 # commit_leftover <slug> -- the stray file, committed as this run's own.
 commit_leftover() {
     (cd "$REPO" && git add leftover.txt && git commit -q -m "docs: a note the run left")
     tick "execute-$1" --no-cleanup
-    if grep -q 'unpushed: ' "$CASE/next.json"; then pass "$1: the commit is only here, and named"
+    if grep -q '^unpushed: ' <<<"$(check_lines)"; then pass "$1: the commit is only here, and named"
     else fail "$1: an unpushed commit: at $(state_of "$1"): $(head -c 600 "$CASE/next.json")"; fi
 }
 # back_to_loop <slug> -- the commit is pushed and its checks are running: the
-# run says so and goes back to the loop, which knows how to wait for them.
+# run says so and goes back to the loop, which knows how to wait for them. What
+# it submits is what the directive says for the one line the check prints.
 back_to_loop() {
     checks_10 pending
     tick "execute-$1" --no-cleanup
-    if grep -q 'head-moved: ' "$CASE/next.json"; then pass "$1: pushed, the moved head is named"
-    else fail "$1: a pushed commit: at $(state_of "$1"): $(head -c 600 "$CASE/next.json")"; fi
-    tick "execute-$1" --with-data '{"closing_status":"pushed"}' --no-cleanup
+    if grep -q '^head-moved: ' <<<"$(check_lines)" && [ "$(check_lines | grep -c '')" -eq 1 ]; then
+        pass "$1: pushed, only the moved head is named"
+    else
+        fail "$1: a pushed commit: at $(state_of "$1"): $(head -c 600 "$CASE/next.json")"
+        return
+    fi
+    tick "execute-$1" --with-data "{\"closing_status\":\"$MOVED_STATUS\"}" --no-cleanup
     at "$1" coord_loop "$1: with its checks still running, the run goes back to the loop"
 }
 
@@ -901,27 +915,16 @@ if after_cascade pafter; then
 fi
 expect_terminal pafter ready_awaiting_merge outcome=ready-awaiting-merge "pr=$COORD_URL" reason=merge-not-requested
 
-# The push lands and its answer is lost. The check reads this clone's copy of
-# the branch, so nothing but the directive's fetch gets the run past it.
+# The push lands and its answer is lost. The run only ticks again, as the
+# directive has it: this clone's copy of the branch still stands at the older
+# commit, so nothing but the check's own read of the remote gets it further.
 ct_case pushed-answer-lost
 if after_cascade plost; then
     lost_answer plost
-    tick execute-plost --no-cleanup
-    if grep -q 'unpushed: ' "$CASE/next.json"; then pass "plost: the check still calls the commit unpushed"
-    else fail "plost: after a lost answer: at $(state_of plost): $(head -c 600 "$CASE/next.json")"; fi
-    # As in a single-branch clone, whose own fetch setting leaves this branch
-    # out: the command has to name the ref it moves.
-    git -C "$REPO" config remote.origin.fetch '+refs/heads/main:refs/remotes/origin/main'
-    fetch_landed
-    rc=$?
-    git -C "$REPO" config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
-    got=$(git -C "$REPO" rev-parse "refs/remotes/origin/$CT_CB")
-    if [ "$rc" -eq 0 ] && [ "$got" = "$(git -C "$REPO" rev-parse HEAD)" ]; then
-        pass "plost: the directive's fetch moves origin/$CT_CB to HEAD, also where the clone's setting leaves the branch out"
-    else
-        fail "plost: the directive's fetch exited $rc and origin/$CT_CB is [$got]"
-    fi
     back_to_loop plost
+    got=$(git -C "$REPO" rev-parse "refs/remotes/origin/$CT_CB")
+    if [ "$got" = "$CASCADE_HEAD" ]; then pass "plost: the check moved no ref of this clone"
+    else fail "plost: origin/$CT_CB is [$got], not [$CASCADE_HEAD]"; fi
     checks_10 pass
     got=$(loop_line plost false)
     tick execute-plost --with-data "{\"loop_exit\":\"done\",\"loop_line\":\"$got\"}" --no-cleanup
@@ -929,13 +932,33 @@ if after_cascade plost; then
 fi
 expect_terminal plost ready_awaiting_merge outcome=ready-awaiting-merge "pr=$COORD_URL" reason=merge-not-requested
 
+# A checkout with a single-branch clone's settings: its fetch setting leaves the
+# branch out, so a push that worked leaves no ref for it and no upstream.
+ct_case pushed-single-branch
+if after_cascade psingle; then
+    git -C "$REPO" config remote.origin.fetch '+refs/heads/main:refs/remotes/origin/main'
+    git -C "$REPO" update-ref -d "refs/remotes/origin/$CT_CB"
+    push_cascade psingle
+    if [ "$(remote_head)" = "$(git -C "$REPO" rev-parse HEAD)" ] \
+        && ! git -C "$REPO" rev-parse --verify --quiet '@{u}' >/dev/null; then
+        pass "psingle: the push worked, and the clone has no upstream to show it"
+    else
+        fail "psingle: GitHub [$(remote_head)], upstream [$(git -C "$REPO" rev-parse '@{u}' 2>&1)]"
+    fi
+    back_to_loop psingle
+    checks_10 pass
+    got=$(loop_line psingle false)
+    tick execute-psingle --with-data "{\"loop_exit\":\"done\",\"loop_line\":\"$got\"}" --no-cleanup
+    write_brief execute-psingle --no-cleanup
+fi
+expect_terminal psingle ready_awaiting_merge outcome=ready-awaiting-merge "pr=$COORD_URL" reason=merge-not-requested
+
 # The first try is refused, the second lands and its answer is lost, and the
-# fetch fails: the run ends as blocked, and its reason doesn't say the push failed.
-ct_case pushed-answer-lost-fetch-fails
-UNCONFIRMED=$(sed -n '/^## closing_check$/,/^## run_brief$/p' "$TEMPLATE" | tr '\n' ' ' | tr -s ' ' \
-    | grep -o "GitHub has the commit and this clone couldn't confirm it")
-if [ -n "$UNCONFIRMED" ]; then pass "the directive has the words for a commit only GitHub can confirm"
-else fail "the directive has no words for a commit only GitHub can confirm"; fi
+# check can't ask the remote: the run ends as blocked, and its reason doesn't say
+# the push failed.
+ct_case pushed-answer-lost-remote-silent
+if [ -n "$MOVED_STATUS" ] && [ -n "$UNCONFIRMED" ]; then pass "the directive says what to submit for a moved head and for a push the check can't confirm"
+else fail "the directive: moved head [$MOVED_STATUS], unconfirmed push [$UNCONFIRMED]"; fi
 if after_cascade plostf; then
     failed_push plostf refused
     rc=$?
@@ -944,16 +967,21 @@ if after_cascade plostf; then
     else fail "plostf: a refused push exited $rc and the directive's read printed [$got]"; fi
     lost_answer plostf
     git -C "$REPO" config remote.origin.uploadpack false
-    if fetch_landed; then fail "plostf: the fetch was meant to fail"; else pass "plostf: the fetch fails"; fi
-    tick execute-plostf --no-cleanup
-    if grep -q 'unpushed: ' "$CASE/next.json"; then pass "plostf: the check still calls the commit unpushed"
-    else fail "plostf: after a failed fetch: at $(state_of plostf): $(head -c 600 "$CASE/next.json")"; fi
+    # The directive has the run tick once more before it gives up.
+    for n in first second; do
+        tick execute-plostf --no-cleanup
+        if grep -q "^unpushed: .*(origin couldn't be asked whether it has this)" <<<"$(check_lines)"; then
+            pass "plostf: on the $n tick the line says the remote couldn't be asked"
+        else
+            fail "plostf: with a remote that can't be asked: at $(state_of plostf): $(head -c 600 "$CASE/next.json")"
+        fi
+    done
     tick execute-plostf --with-data "{\"closing_status\":\"blocked\",\"closing_detail\":\"$UNCONFIRMED\"}" --no-cleanup
 fi
 expect_terminal plostf done_blocked outcome=error step=execute:closing "pr=$COORD_URL"
 got=$(k context get execute-plostf failure_reason 2>/dev/null)
 if [ -n "$UNCONFIRMED" ] && [ "$got" = "closing_check blocked: $UNCONFIRMED" ]; then
-    pass "plostf: the reason says GitHub has the commit, not that the push failed"
+    pass "plostf: the reason says the push worked, not that it failed"
 else
     fail "plostf: failure_reason [$got]"
 fi

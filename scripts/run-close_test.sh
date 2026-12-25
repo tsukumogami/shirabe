@@ -28,6 +28,15 @@
 #               its pushed commits don't stop the run and the brief names its
 #               own pushed head; a commit that is only here stops it, is the
 #               only one named, and takes one lap through CI once pushed
+#   single-     in a single-branch clone, which keeps no ref for the branch, a
+#   branch      pushed branch doesn't stop the run; a commit that is only here
+#               does, and once pushed it takes one lap through CI
+#   the remote  before a commit stops the run the remote is asked once where the
+#   is asked    branch stands, and not at all when everything is pushed. A push
+#               whose answer was lost counts, also under another branch name or
+#               on a fork. A branch whose name only ends the same way, a read
+#               that fails or hangs, and a head this clone lacks don't, and the
+#               line says which. No address is shown and no password asked for
 #   no push     a run told not to push ends at done_blocked with that reason,
 #               and the directive says it doesn't push; no brief
 #   no brief    a brief that can't be written ends the run at done_blocked
@@ -516,6 +525,50 @@ for e in $(mine work-on awaiting coordinated); do
     (cd "$REPO" && git rev-parse HEAD >"$WORKDIR/gh-merged")
     tick
     eq "$e: merged at HEAD, it goes on" "$WANTS" "$AT"
+done
+
+# --- a single-branch clone ------------------------------------------------------------------
+
+# `git clone --single-branch`, which --depth implies, keeps no remote ref for a
+# new branch, not even after `git push -u`: @{u} never resolves, and no remote
+# ref holds HEAD.
+single_repo() {
+    new_repo
+    rm -rf "$REPO"
+    git clone -q --single-branch --branch main "file://$WORKDIR/remote.git" "$REPO" 2>/dev/null
+    (cd "$REPO" && git push -q origin --delete feature/x && git checkout -q -b feature/x \
+        && git commit -q --allow-empty -m "feat: x" && git push -q -u origin feature/x) >/dev/null 2>&1
+}
+echo "--- a single-branch clone"
+for e in $(mine work-on awaiting coordinated); do
+    single_repo
+    H=$(git -C "$REPO" rev-parse HEAD)
+    eq "$e: the remote has the branch, and the clone has no ref for it" "$H " \
+        "$(git -C "$WORKDIR/remote.git" rev-parse feature/x) $(git -C "$REPO" rev-parse --verify --quiet refs/remotes/origin/feature/x)"
+    ending "$e"
+    tick "$GO"
+    eq "$e: a pushed branch doesn't stop it" "$WANTS" "$AT"
+    write
+    has "$e: the brief names the pushed head" "pushed_head: $H" "$(ctx brief/brief.md)"
+    tick_data
+    eq "$e: and it ends" "$END" "$AT"
+
+    ending "$e"
+    (cd "$REPO" && git commit -q --allow-empty -m "fix: only here")
+    tick "$GO"
+    eq "$e: a commit that is only here stops it" "$CHECK" "$AT"
+    has "$e: naming it" "fix: only here" "$(said)"
+    hasnt "$e: and not the pushed one" "feat: x" "$(said)"
+    (cd "$REPO" && git push -q -u origin feature/x) >/dev/null 2>&1
+    tick
+    has "$e: once pushed, only the moved head is named" "head-moved: " "$(said)"
+    hasnt "$e: and not the commit" "unpushed: " "$(said)"
+    tick '{"closing_status":"pushed"}'
+    tick '{"go":"again"}'
+    eq "$e: and the second lap passes" "$WANTS" "$AT"
+    write
+    tick_data
+    eq "$e: and that run ends too" "$END" "$AT"
 done
 
 # --- told not to push ----------------------------------------------------------------------
@@ -1350,6 +1403,123 @@ OUT=$(cd "$REPO" && "$RC" check "$S" 2>&1); eq "a signed commit only here stops 
 eq "log.showSignature adds no line to the commits named" 1 "$(grep -c '^::koto-finding::.*"message":"unpushed: ' <<<"$OUT")"
 rm -f "$WORKDIR/gpg.sh"
 
+# --- the remote is asked --------------------------------------------------------------------
+
+echo "--- the remote is asked"
+# lost <branch>: HEAD is pushed to that branch, and this clone's copy of
+# feature/x still stands at the commit before, as when a push's answer is lost.
+lost() {
+    (cd "$REPO" && old=$(git rev-parse HEAD) && git commit -q --allow-empty -m "fix: late" \
+        && git push -q origin "HEAD:refs/heads/$1" && git update-ref refs/remotes/origin/feature/x "$old" \
+        && if [ "$1" != feature/x ]; then git update-ref -d "refs/remotes/origin/$1"; fi) >/dev/null 2>&1
+    H=$(git -C "$REPO" rev-parse HEAD)
+}
+look() { OUT=$(cd "$REPO" && "$RC" check "$S" 2>&1); }
+
+# What each read is given, from a stand-in git that writes it down.
+new_repo
+open workon
+# shellcheck disable=SC2016 # the stand-in's own text
+shim git 'case " $* " in *" ls-remote "*)
+    echo "prompt=[${GIT_TERMINAL_PROMPT-unset}] askpass=[${GIT_ASKPASS-unset}] ssh=[${GIT_SSH_COMMAND-unset}]" >>"${0%/*}/../asked" ;;
+esac
+exec "$REAL" "$@"'
+asked() { (cd "$REPO" && PATH="$WORKDIR/shim:$PATH" "$RC" "$@") >/dev/null 2>&1; }
+: >"$WORKDIR/asked"
+asked enter "$S"
+asked check "$S"; eq "a run with everything pushed passes" 0 $?
+eq "and never asks the remote" "" "$(cat "$WORKDIR/asked")"
+(cd "$REPO" && git commit -q --allow-empty -m "fix: one" && git commit -q --allow-empty -m "fix: two")
+asked check "$S"; eq "two commits that are only here stop it" 1 $?
+eq "the remote is asked once for both, with no prompt and ssh in batch mode" \
+    "prompt=[0] askpass=[] ssh=[ssh -o BatchMode=yes]" "$(cat "$WORKDIR/asked")"
+git -C "$REPO" config core.sshCommand "ssh -v"
+: >"$WORKDIR/asked"
+asked check "$S"
+eq "an ssh command that is set stays" "prompt=[0] askpass=[] ssh=[unset]" "$(cat "$WORKDIR/asked")"
+rm -r "$WORKDIR/shim"
+
+new_repo
+open workon
+OLD=$(git -C "$REPO" rev-parse HEAD)
+lost feature/x
+look; eq "a push whose answer was lost counts as pushed" 0 $?
+eq "and this clone's copy of the branch hasn't moved" "$OLD" "$(git -C "$REPO" rev-parse refs/remotes/origin/feature/x)"
+(cd "$REPO" && "$RC" enter "$S")
+eq "enter records the head the remote has" "$H" "$(ctx closing_head)"
+
+new_repo
+open workon
+lost other/feature/x
+look; eq "a branch whose name only ends the same way doesn't count" 1 $?
+has "the commit is named" "unpushed: $H" "$OUT"
+
+# The read fails. The address has a sign-in in it, which no line may show.
+new_repo
+open workon
+lost feature/x
+git -C "$REPO" remote set-url origin "file://user:hush@localhost$WORKDIR/gone.git"
+look; eq "a remote that can't be asked settles nothing" 1 $?
+has "the line stays and says so" "unpushed: $H fix: late (origin couldn't be asked whether it has this)" "$OUT"
+hasnt "without the address" "hush" "$OUT"
+git -C "$REPO" config branch.feature/x.pushRemote "file://user:hush@localhost$WORKDIR/gone.git"
+git -C "$REPO" config branch.feature/x.remote "file://user:hush@localhost$WORKDIR/gone.git"
+look
+has "a remote given as an address isn't shown either" "(the remote couldn't be asked whether it has this)" "$OUT"
+hasnt "nor is its sign-in" "hush" "$OUT"
+
+# The read hangs, with a program of its own underneath it.
+new_repo
+open workon
+lost feature/x
+printf '#!/bin/sh\necho $$ >"%s"\nexec sleep 120\n' "$WORKDIR/hung" >"$WORKDIR/hang.sh"
+chmod +x "$WORKDIR/hang.sh"
+git -C "$REPO" config remote.origin.uploadpack "$WORKDIR/hang.sh"
+T0=$SECONDS
+look; eq "a read that hangs settles nothing" 1 $?
+eq "and is over well inside the gate's 60 seconds" yes "$(if [ $((SECONDS - T0)) -lt 40 ]; then echo yes; else echo "$((SECONDS - T0)) s"; fi)"
+has "the line says the remote couldn't be asked" "origin couldn't be asked whether it has this" "$OUT"
+eq "what it started is gone" gone "$(if [ -s "$WORKDIR/hung" ] && ! kill -0 "$(cat "$WORKDIR/hung")" 2>/dev/null; then echo gone; else echo "still there, or never started"; fi)"
+
+# Somebody else pushed on top: the remote stands at a commit this clone lacks.
+new_repo
+open workon
+lost feature/x
+rm -rf "$WORKDIR/theirs"
+git clone -q --branch feature/x "$WORKDIR/remote.git" "$WORKDIR/theirs" 2>/dev/null
+(cd "$WORKDIR/theirs" && git commit -q --allow-empty -m "fix: theirs" && git push -q origin feature/x) 2>/dev/null
+AHEAD=$(git -C "$WORKDIR/theirs" rev-parse HEAD)
+look; eq "a remote head this clone doesn't have settles nothing" 1 $?
+has "the line names it and the way out" \
+    "(may have landed: origin has feature/x at $AHEAD, which this clone doesn't have; run git fetch origin $AHEAD; then tick again)" "$OUT"
+(cd "$REPO" && git fetch -q origin "$AHEAD") 2>/dev/null
+look; eq "after that fetch, a head on top of the commit counts" 0 $?
+rm -rf "$WORKDIR/theirs"
+
+# The remote branch has another name, and this clone has no ref for it.
+new_repo
+open workon
+lost topic
+(cd "$REPO" && git update-ref -d refs/remotes/origin/feature/x && git push -q origin --delete feature/x \
+    && git config branch.feature/x.merge refs/heads/topic) >/dev/null 2>&1
+look; eq "the branch it tracks counts under its own name" 0 $?
+
+# The branch is pushed to a fork, and tracks main on origin.
+new_repo
+open workon
+git clone -q --bare "$WORKDIR/remote.git" "$WORKDIR/fork.git" 2>/dev/null
+(cd "$REPO" && git remote add fork "$WORKDIR/fork.git" && git config branch.feature/x.pushRemote fork \
+    && git config branch.feature/x.merge refs/heads/main && git commit -q --allow-empty -m "fix: late" \
+    && git push -q fork HEAD:refs/heads/feature/x && git update-ref -d refs/remotes/fork/feature/x) >/dev/null 2>&1
+look; eq "the remote the branch is pushed to is asked" 0 $?
+rm -rf "$WORKDIR/fork.git"
+
+for p in "$WO closing_check" "$WO exit_closing" "$EX closing_check" "$CO closing_check"; do
+    has "$(basename "${p% *}") ${p##* }: a push that worked and can't be confirmed has an end" \
+        "When a push worked and the line comes back saying the remote \`couldn't be asked\`, don't push again: wait a minute and tick with no evidence, once. When it comes back after that, submit \`closing_status: blocked\`" \
+        "$(directive "${p% *}" "${p##* }" | tr '\n' ' ' | tr -s ' ')"
+done
+
 # --- no unreviewed commit -----------------------------------------------------------------
 
 echo "--- no unreviewed commit"
@@ -1377,11 +1547,9 @@ has "coordinated: a record that can't be read means no push" \
     "the record can't be read. Push nothing and submit \`closing_status: blocked\`" "$T"
 has "coordinated: after a failed push, the branch on GitHub is read before a second try" \
     'When `node-push.sh` exits nonzero, run the same `git ls-remote` again before anything else' "$T"
-has "coordinated: a push that landed isn't repeated" "It's HEAD: the push landed, so don't push again" "$T"
-has "coordinated: after it, one fetch moves this clone's copy of the branch" \
-    'Run this once, then tick with no evidence: ```bash CB=$(koto context get {{SESSION_NAME}} coord_branch) git fetch origin "refs/heads/$CB:refs/remotes/origin/$CB" ```' "$T"
-has "coordinated: a check that still names the commit after it ends the run, with what is known" \
-    "If the check then still names the commit, whether or not the fetch failed, submit \`closing_status: blocked\`, with \`closing_detail\` saying that GitHub has the commit and this clone couldn't confirm it, not that the push failed" "$T"
+has "coordinated: a push that landed isn't repeated, and the check finds it out" \
+    "It's HEAD: the push landed and worked, so don't push again. Tick with no evidence: the check asks the remote itself" "$T"
+hasnt "coordinated: the agent fetches nothing for it" "git fetch origin \"" "$T"
 has "coordinated: only a branch still at the older commit gets one more try" \
     "It's the commit printed before the push: nothing was pushed. Run \`node-push.sh\` once more. If that fails too, read the branch once more: at HEAD, that push landed, and the first point holds; anywhere else, submit \`closing_status: blocked\`" "$T"
 has "coordinated: two pushes at most" "Never push a third time" "$T"

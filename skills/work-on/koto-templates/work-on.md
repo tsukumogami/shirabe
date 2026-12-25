@@ -5574,7 +5574,11 @@ Otherwise clear what is this run's:
   it if it's this run's work and changes no behaviour; undo it only if this run made
   it by accident.
 - `unpushed: <commit>`, `no-upstream` or `detached`: commits only this checkout has.
-  Push them the way this run pushes, unless it was told not to.
+  Push them the way this run pushes, unless it was told not to. When a push worked and
+  the line comes back saying the remote `couldn't be asked`, don't push again: wait a
+  minute and tick with no evidence, once. When it comes back after that, submit
+  `closing_status: blocked`, with `closing_detail` saying that the push worked and the
+  check couldn't confirm it.
 
 No reviewer sees a commit made here. So commit only what changes no behaviour, such as
 a document. Code, a test, a script, a skill, a template or configuration changes
@@ -7513,7 +7517,11 @@ couldn't be checked. Otherwise clear what is this run's:
   it if it's this run's work and changes no behaviour; undo it only if this run made
   it by accident.
 - `unpushed: <commit>`, `no-upstream` or `detached`: commits only this checkout has.
-  Push them the way this run pushes, unless it was told not to.
+  Push them the way this run pushes, unless it was told not to. When a push worked and
+  the line comes back saying the remote `couldn't be asked`, don't push again: wait a
+  minute and tick with no evidence, once. When it comes back after that, submit
+  `closing_status: blocked`, with `closing_detail` saying that the push worked and the
+  check couldn't confirm it.
 
 No reviewer sees a commit made here. So commit only what changes no behaviour, such as
 a document. Code, a test, a script, a skill, a template or configuration changes
