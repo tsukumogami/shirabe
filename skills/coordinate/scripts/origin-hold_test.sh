@@ -312,6 +312,22 @@ eq  "settled on an app's answer not counted here: 4" 4 "$RC"
 raised; history answered sid-owner 000000000004 accept; show sid-owner 000000000004 person verified superseded
 run answer
 eq  "an answer no longer in effect: 4" 4 "$RC"
+# An app's answer read reversed settles nothing, even were koto to say it
+# still counts here.
+reversed_app() {
+    show_app sid-owner 000000000004 true accept
+    jq -c '.status = "reversed"' "$ST/show/sid-owner_000000000004.json" >"$ST/reversed.json" &&
+        mv "$ST/reversed.json" "$ST/show/sid-owner_000000000004.json"
+}
+raised; history answered sid-owner 000000000004 accept; reversed_app
+run settle
+eq  "a reversed answer given through an app: settle records nothing" "1||0" "$RC|$OUT|$(nentries)"
+has "  ... and says it is no longer in effect" "$ERR" "is no longer in effect"
+run answer
+eq  "  ... and answer reads 4" 4 "$RC"
+raised; history settled sid-mgr 000000000005 accept; show sid-mgr 000000000005 session verified "" "sid-owner:000000000004"; reversed_app
+run settle
+eq  "settled on a reversed app's answer: settle records nothing" "1||0" "$RC|$OUT|$(nentries)"
 raised; history answered sid-owner 000000000004 "land it"; show sid-owner 000000000004 person verified
 run answer
 eq  "text neither accept nor refuse: 4" 4 "$RC"

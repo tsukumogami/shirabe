@@ -12,7 +12,8 @@
 # form of the koto release with koto#1286 (testdata/app-answer.sh):
 #
 #   origin-hold.sh          settle takes the owner's accept of a held result,
-#                           and the record's entry names the app
+#                           and the record's entry names the app; a reversed
+#                           answer settles nothing
 #   standing-provenance.sh  prints the app and `counted`; state-schema.jq's
 #                           rule_class reads the rule row owner-said or not
 #   unit-prs.sh             up_decision, run from its own text: an answer is
@@ -118,6 +119,28 @@ for form in released coming; do
     eq "$form: origin-hold takes the owner's accept given through an app" "0|settled=accept" "$rc|$out"
     eq "$form:   ... and the hold records it" accept "$(koto context get "$s" origin_hold | jq -r .answer)"
     has "$form:   ... and the entry names the app" "$(cat "$T/entries-$form")" "The answer came through an app, desk-app."
+
+    # A reversed answer never settles a hold. koto refuses to reverse an
+    # answer, so the answer stays the owner's; a koto that records the
+    # reversal instead must leave the hold as it was.
+    s="reversed-$form"
+    setup session "$s"
+    setup app_ask "$s" "Accept this result?" accept refuse
+    setup app_give "$s" accept
+    setup ctx_put "$s" origin_question "$AQI"
+    setup ctx_put "$s" origin_hold '{"topic":"alpha","request":"req_a","leg":"work-on","status":"not_confirmed","reason":"id_differs","phrase":"not confirmed as the delegate'"'"'s"}'
+    : > "$T/entries-$form"
+    koto decisions reverse "$s" "$AA" --in "$s" --by person:owner --surface relay --reason "changed my mind" > "$T/rev" 2>&1
+    rc=$?
+    echo "measured, $form: reverse exit $rc; the answer reads $(koto decisions show "$s" "$AA" | jq -c '[.status, .reading, .counted]'), its question open=$(koto decisions history "$AQI" | jq -c .open)"
+    if [ "$rc" = 0 ]; then
+        out=$(settle); rc=$?
+        eq "$form: origin-hold settles nothing on a reversed app's answer" "1||" "$rc|$out|$(cat "$T/entries-$form")"
+        eq "$form:   ... and the hold records no answer" null "$(koto context get "$s" origin_hold | jq -r .answer)"
+    else
+        has "$form: koto refuses to reverse an app's answer" "$(cat "$T/rev")" reverses_answer
+        eq "$form:   ... which stays in effect" in-effect "$(koto decisions show "$s" "$AA" | jq -r .status)"
+    fi
 
     # ---- standing-provenance.sh and the class of the row ----------------------
     s="rule-$form"
