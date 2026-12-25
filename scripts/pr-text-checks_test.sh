@@ -67,12 +67,17 @@ expect_refused() {
 edit_starts() {
     local dir=$1 f found="" cond
     for f in "$dir"/*.yml; do
-        if [ "$(yq -r '[.on.pull_request.types // [] | .[] | select(. == "edited")] | length' "$f")" != 0 ]; then
+        if [ "$(yq -r '[.on.pull_request.types, .on.pull_request_target.types] | flatten | map(select(. == "edited")) | length' "$f")" != 0 ]; then
             found="$found $(basename "$f")"
         fi
     done
     if [ "$found" != " ci-static-base-change.yml validate-pr-body.yml" ]; then
         echo "an edit starts:$found"
+        return 1
+    fi
+    cond=$(yq -o=json -I=0 '.on' "$dir/ci-static-base-change.yml")
+    if [ "$cond" != '{"pull_request":{"types":["edited"]}}' ]; then
+        echo "ci-static-base-change.yml doesn't start on every new base: $cond"
         return 1
     fi
     if [ "$(yq -r '.jobs."static-checks" | has("if")' "$dir/ci-static.yml")" != false ]; then
@@ -148,6 +153,11 @@ expect_refused "static checks a push doesn't start fail" "the static checks star
 yq 'del(.on.push)' "$WF/ci-static.yml" >"$T/static-no-main.yml"
 expect_refused "static checks a push to main doesn't start fail" "the static checks start on: opened reopened synchronize | " \
     full_events "$T/static-no-main.yml"
+
+edit_mutant "a branches filter on ci-static-base-change.yml fails" "doesn't start on every new base" \
+    ci-static-base-change.yml '.on.pull_request.branches = ["main"]'
+edit_mutant "a pull_request_target workflow an edit starts fails" "an edit starts: ci-static-base-change.yml ci-static.yml" \
+    ci-static.yml '.on.pull_request_target.types = ["edited"]'
 
 # no_text <ci-static.yml> <list>: neither names the title or description.
 no_text() {
@@ -263,6 +273,37 @@ if [ -n "$PATHS_JOB" ] && [ "$PATHS_JOB" = "$PATHS_LIST" ]; then
 else
     fail "public-text scans [$PATHS_JOB], shipped-paths [$PATHS_LIST]"
 fi
+
+# wiring <workflow> <job>: all of the job but its commands, runner and time
+# limit. job_steps hands the commands their variables itself, so what the
+# workflow gives them, and what it does with a failure, is held here.
+wiring() {
+    J=$2 yq -o=json -I=0 '.jobs[env(J)] | del(.steps[].run) | del(.steps[].uses) | del(."runs-on") | del(."timeout-minutes")' "$1"
+}
+# wired <workflow> <job> <expected>
+wired() {
+    local got
+    got=$(wiring "$1" "$2")
+    [ "$got" = "$3" ] || { echo "job $2 is wired as $got"; return 1; }
+}
+CHECKOUT='{"with":{"fetch-depth":0,"persist-credentials":false}}'
+TEXT_WIRING='{"permissions":{"contents":"read"},"env":{"CI_BASE_SHA":"${{ github.event.pull_request.base.sha }}","CI_HEAD_SHA":"${{ github.event.pull_request.head.sha }}","PR_BODY":"${{ github.event.pull_request.body }}"},"steps":['"$CHECKOUT"',{"name":"Scan the description"},{"name":"Scan the lines the pull request adds","if":"${{ !cancelled() }}"}]}'
+MERGE_WIRING='{"permissions":{"contents":"read"},"steps":['"$CHECKOUT"',{"name":"Check that the merge commit is on the new base","env":{"BASE_REF":"${{ github.event.pull_request.base.ref }}","BASE_SHA":"${{ github.event.pull_request.base.sha }}","HEAD_SHA":"${{ github.event.pull_request.head.sha }}"}}]}'
+NB="$WF/ci-static-new-base.yml"
+expect_ok "public-text is wired to the event's description, base and head" wired "$V" public-text "$TEXT_WIRING"
+expect_ok "new-base-merge is wired to the event's base and head" wired "$NB" new-base-merge "$MERGE_WIRING"
+yq '.jobs."public-text".steps[1].env.PR_BODY = "${{ github.event.pull_request.title }}"' "$V" >"$T/title.yml"
+expect_refused "a scan handed the title in place of the description fails" "pull_request.title" \
+    wired "$T/title.yml" public-text "$TEXT_WIRING"
+yq '.jobs."public-text".steps[1]."continue-on-error" = true' "$V" >"$T/go-on.yml"
+expect_refused "a scan whose failure doesn't count fails" '"continue-on-error":true' \
+    wired "$T/go-on.yml" public-text "$TEXT_WIRING"
+yq '.jobs."new-base-merge"."continue-on-error" = true' "$NB" >"$T/merge-go-on.yml"
+expect_refused "a new-base-merge whose failure doesn't count fails" '"continue-on-error":true' \
+    wired "$T/merge-go-on.yml" new-base-merge "$MERGE_WIRING"
+yq '.jobs."new-base-merge".steps[1].env.BASE_REF = "${{ github.event.pull_request.head.ref }}"' "$NB" >"$T/head-ref.yml"
+expect_refused "a new-base-merge handed the head's branch fails" "pull_request.head.ref" \
+    wired "$T/head-ref.yml" new-base-merge "$MERGE_WIRING"
 
 # --- new-base-merge ---------------------------------------------------------------
 
