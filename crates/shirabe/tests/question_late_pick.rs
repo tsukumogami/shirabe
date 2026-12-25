@@ -237,7 +237,7 @@ fn what_the_owner_typed_since_is_printed_and_nothing_is_written() {
         assert_eq!(e["typed_since"][0]["text"], json!("while you work"));
         assert_eq!(e["typed_since"][1]["text"], json!("thanks"));
         // Both ways on: the flag, and asking again.
-        let retry = format!("shirabe question answer {QUESTION} --in manager --call {CALL} --position 1 --unrelated-through m4");
+        let retry = format!("shirabe question answer {QUESTION} --in manager --call {CALL} --position 1 --unrelated-through m4 --call-timeout 10");
         assert_eq!(e["retry_command"], json!(retry), "{e}");
         let msg = e["message"].as_str().unwrap();
         assert!(msg.contains(&retry), "{msg}");
@@ -505,7 +505,9 @@ fn messages_that_dont_fit_one_refusal_are_printed_by_the_next_run() {
         let msg = e["message"].as_str().unwrap();
         assert_eq!(msg.contains("more didn't fit here"), left > 0, "{msg}");
         // The retry names the last one printed, never one still to come.
-        assert!(e["retry_command"].as_str().unwrap().ends_with(&last), "{e}");
+        let through = format!("--unrelated-through {last} --call-timeout 10");
+        let line = e["retry_command"].as_str().unwrap();
+        assert!(line.ends_with(&through), "{e}");
         flag = vec!["--unrelated-through".into(), last];
     };
     assert!(runs > 1, "they all fitted, so this tested nothing");
