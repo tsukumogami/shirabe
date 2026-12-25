@@ -173,7 +173,7 @@ RUNNING=$(check_run '"in_progress"' null null)
 
 echo "== a ring =="
 fresh "$ONE"; pr "acme/widgets#12" OPEN "$SHA_HEAD" "$RUNNING"
-( sleep 2; echo 1 > "$WW/rings" ) &
+echo 2 > "$WW/ring_at"
 watch --bound-secs 60
 eq "a ring exits 0 with cause=ring and the cursor of the slice that heard it; a check still running is no finish" \
     "0 cause=ring cursor=w1:1:" "$RC $OUT"

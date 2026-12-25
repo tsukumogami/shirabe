@@ -161,18 +161,24 @@ kill() {
     echo sent >>"$T/terms"
 }
 gh() { gh_until -e "$T/ignoring"; }
-# dropped_term <TERMS>: one read whose watcher drops the first TERM. Sets RC.
+# dropped_term <TERMS>: one read whose watcher drops the first TERM. Sets RC
+# and TOOK, in whole seconds.
 dropped_term() {
+    local start=$SECONDS
     TERMS=$1
     rm -f "$T/ignoring" "$T/termed"
     : >"$T/terms"
     BL_START=$SECONDS
     bl_gh "$T/out" api x
     RC=$?
+    TOOK=$((SECONDS - start))
 }
 dropped_term all
 eq "a TERM the watcher drops as its trap goes in is sent again" "0 arrived" \
     "$RC $([ -e "$T/termed" ] && echo arrived || echo "no TERM arrived")"
+# The read's deadline is 20 s off, so one the watcher held to the end is late.
+[ "$TOOK" -lt 10 ] && ok "a TERM the watcher drops as its trap goes in doesn't hold the read" \
+    || bad "a TERM the watcher drops as its trap goes in doesn't hold the read" "took ${TOOK}s"
 # The control: a caller that sends TERM once. The read returns all the same.
 # The TERMs held back reach no one, so nothing is lost by not pausing.
 sleep() { no_pause "$1" || "$SLEEP" "$@"; }
