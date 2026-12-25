@@ -56,7 +56,9 @@
 #                           raise the check keeps
 #             higher        floor_raise when the new level is the facts floor
 #                           and the current level is below it; veto with
-#                           --cause veto:<c>; raise otherwise. Above the
+#                           --cause veto:<c>, which only a run opened on a
+#                           template that still has the level's decider check
+#                           passes; raise otherwise. Above the
 #                           ceiling a floor_raise passes and adds `breach`;
 #                           any other raise needs --reason and adds `breach`
 #             lower         needs --reason; refused below the facts floor or

@@ -1025,7 +1025,7 @@ FIRST=${OUT%%$'\n'*}
 [ "${FIRST#*	}" = corex ] && pass "  ... the glob matches its own text" \
     || fail "  ... output [$OUT]"
 
-# carry lines and light off load in facts, slice and project. carry lines
+# carry lines and light off load in facts and slice. carry lines
 # changes nothing yet; light off makes a documentation change standard.
 fixture lr-light-off
 run init "$SESSION" "" ""

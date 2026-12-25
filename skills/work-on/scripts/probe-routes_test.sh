@@ -171,9 +171,10 @@ FLOOR=$(bash "$REAL_ROOT/scripts/assert-koto-floor.sh" --print-floor 2>/dev/null
 check "shirabe's koto minimum is 0.59.1, which has directive_rules and capture_allow_empty (koto 0.31.0 and later)" "$FLOOR" 0.59.1
 
 # The template sets one decider mode, scrutiny_decider's, and it is shadow, so
-# no decider's answer acts on a run. A change to that is a change to this pin.
-MODES=$(grep -E '^ +mode: (shadow|never|veto|auto) *$' "$TEMPLATE" | sort | uniq -c | tr -s ' ' | tr '\n' ';')
-check "the only decider mode work-on.md sets is one shadow" "$MODES" " 1 mode: shadow;"
+# no decider's answer acts on a run. A change to that is a change to this pin,
+# on a line of its own or inline in an answer's braces.
+MODES=$(grep -vE '^ *#' "$TEMPLATE" | grep -oE '\bmode: (shadow|never|veto|auto)\b' | tr '\n' ';')
+check "the only decider mode work-on.md sets is one shadow" "$MODES" "mode: shadow;"
 
 # Every existing registry stage, against the base branch when it can be read.
 BASE_REF=""
