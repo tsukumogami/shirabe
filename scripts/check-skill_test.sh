@@ -2450,7 +2450,7 @@ else
     : > "$CLAUDE_LOG"
     run_copy execute
     n=$(printf '%s\n' "$EXECUTE_CASES" | tr ';' '\n' | grep -c .)
-    if [ "$RC" = 0 ] && out_has "ok: script cases ($n of $n passed)" && cases_ran "$EXECUTE_CASES"; then
+    if [ "$RC" = 0 ] && cases_ran "$EXECUTE_CASES" && out_has "ok: script cases ($n of $n passed)"; then
         pass "real-tree copy, unchanged: execute's check passes deliver 34 among its $n script cases"
     else
         fail "real-tree copy, unchanged: execute's check: exit $RC${WHY:+, $WHY}"
