@@ -1284,10 +1284,7 @@ mod tests {
             ("command before unit", vec![COMMAND_KEY, UNIT_KEY]),
             ("a blank command", vec![r#""command":" ""#]),
             ("a list as the command", vec![r#""command":["gh"]"#]),
-            (
-                "a command with a line break",
-                vec![r#""command":"a\nb""#],
-            ),
+            ("a command with a line break", vec![r#""command":"a\nb""#]),
             ("a repeated key", vec![ASKS_KEY, ASKS_KEY]),
             ("asks after matter", vec![MATTER_KEY, ASKS_KEY]),
             ("matter after checks", vec![CHECKS_KEY, MATTER_KEY]),
@@ -1319,8 +1316,17 @@ mod tests {
     #[test]
     fn a_command_that_would_not_read_as_what_is_copied_is_refused() {
         for c in [
-            "a\nb", "a\tb", "a\u{1b}[0mb", "a\u{200b}b", "a\u{202e}b", "a\u{a0}b", "a\u{2028}b",
-            "a\u{ad}b", "a\u{3164}b", "a\u{fe0f}b", "a\u{e0041}b",
+            "a\nb",
+            "a\tb",
+            "a\u{1b}[0mb",
+            "a\u{200b}b",
+            "a\u{202e}b",
+            "a\u{a0}b",
+            "a\u{2028}b",
+            "a\u{ad}b",
+            "a\u{3164}b",
+            "a\u{fe0f}b",
+            "a\u{e0041}b",
         ] {
             let mut v = good();
             v["command"] = serde_json::json!(c);
@@ -1350,7 +1356,8 @@ mod tests {
 
     #[test]
     fn a_key_a_reader_must_know_is_refused_as_needing_a_newer_shirabe() {
-        let r = Content::from_stored(&stored_with(&good(), &[r#""must_confirm":true"#])).unwrap_err();
+        let r =
+            Content::from_stored(&stored_with(&good(), &[r#""must_confirm":true"#])).unwrap_err();
         assert!(r.needs_newer, "{r:?}");
         assert_eq!(r.field, "must_confirm");
         // Any other refusal doesn't say so.

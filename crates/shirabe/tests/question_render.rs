@@ -786,10 +786,19 @@ fn a_command_is_shown_beside_the_prompt_and_in_the_listing_as_stored() {
         assert!(p.get("unknown_keys").is_none(), "{p}");
     }
     let text = one["prompts"][0]["text"].as_str().unwrap();
-    assert!(text.contains(&format!("\n\nCommand: {command}\n\n")), "{text}");
+    assert!(
+        text.contains(&format!("\n\nCommand: {command}\n\n")),
+        "{text}"
+    );
     // Another session's text is escaped, and the command never cut.
     let text = owner["prompts"][0]["text"].as_str().unwrap();
-    assert!(text.contains(&format!("Command: echo '\\*{}\\*' \\> out\\_file", "x".repeat(600))), "{text}");
+    assert!(
+        text.contains(&format!(
+            "Command: echo '\\*{}\\*' \\> out\\_file",
+            "x".repeat(600)
+        )),
+        "{text}"
+    );
     let names = |v: &Value, f: &str| v["untrusted"].as_array().unwrap().contains(&json!(f));
     assert!(names(&owner["prompts"][0], "commands"), "{owner}");
     let q = &pending["questions"][0];
@@ -878,9 +887,15 @@ fn a_key_a_reader_must_know_refuses_that_ask_and_offers_no_withdrawal() {
     assert_eq!(e["identity"], json!(identity));
     assert_eq!(e["needs_newer_shirabe"], json!(true));
     let reason = e["reason"].as_str().unwrap();
-    assert!(reason.contains("newer shirabe") && reason.contains("must\\_confirm"), "{reason}");
+    assert!(
+        reason.contains("newer shirabe") && reason.contains("must\\_confirm"),
+        "{reason}"
+    );
     assert!(!e.to_string().contains("withdraw"), "{e}");
     let owner = render(&s, &["--person", "owner", "--in", "solo"]);
     assert_eq!(owner["prompts"][0]["identities"], json!([fine]));
-    assert!(!owner["incomplete"].to_string().contains("withdraw"), "{owner}");
+    assert!(
+        !owner["incomplete"].to_string().contains("withdraw"),
+        "{owner}"
+    );
 }
