@@ -5880,8 +5880,14 @@ fn asked_here_hint(
     if resolved.name != raiser || r.field.as_deref() != Some("in") {
         return None;
     }
+    // A need named without --need prints no prompt.
+    let stored = History::read(identity).and_then(|h| read_stored(identity, h.packet().as_deref()));
+    let render = match stored {
+        Ok(Stored::Good(c)) if matches!(c.body, Body::Need { .. }) => "render --need",
+        _ => "render",
+    };
     Some(format!(
-        "The owner's answer was not recorded and {identity} is still open: it was raised in {raiser}, which is also where an answer given in this session would be recorded. Tell the owner, and have them answer it from another session on this machine: there, run `shirabe question render {identity}`, put that prompt to them, then run `shirabe question answer {identity}`. Asking again in this session ends the same way."
+        "The owner's answer was not recorded and {identity} is still open: it was raised in {raiser}, which is also where an answer given in this session would be recorded. Tell the owner, and have them answer it from another session on this machine: there, run `shirabe question {render} {identity}`, put that prompt to them, then run `shirabe question answer {identity}`. Asking again here ends the same way unless this session drives exactly one workflow by then."
     ))
 }
 

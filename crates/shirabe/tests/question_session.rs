@@ -1089,10 +1089,20 @@ fn answer_from_harness(s: &Standin) -> assert_cmd::Command {
 /// `answer` in harness session HID for a question `raiser` raised, with koto
 /// refusing the write on `field` with `sentence`. The anchor is there already.
 fn answer_refused(raiser: &str, field: &str, sentence: &str) -> (String, Value, Standin) {
+    answer_refused_to(&good(), raiser, field, sentence)
+}
+
+/// `answer_refused` for a question with `content`.
+fn answer_refused_to(
+    content: &Value,
+    raiser: &str,
+    field: &str,
+    sentence: &str,
+) -> (String, Value, Standin) {
     let s = Standin::new();
     attempt(&s, &[]).assert().success();
     s.picked_in(HID);
-    let identity = s.serve(raiser, "000000000001", &stored_of(&good()), "");
+    let identity = s.serve(raiser, "000000000001", &stored_of(content), "");
     s.write(
         "fail",
         format!("decisions answer|invalid_decision|{sentence}|{field}\n"),
@@ -1130,6 +1140,26 @@ fn an_answer_refused_in_the_session_that_asked_says_where_the_owner_can_answer()
         assert!(e.get("kept").is_none(), "{e}");
         assert!(cleanups(&s).is_empty(), "{:?}", s.log());
     }
+}
+
+#[test]
+fn a_refused_answer_to_a_need_names_the_command_that_prompts_a_need() {
+    let mut need = good();
+    let o = need.as_object_mut().unwrap();
+    o.remove("options");
+    o.insert("need".into(), json!("credential"));
+    o.insert("needed".into(), json!("A deploy token for staging."));
+    let (identity, e, _) =
+        answer_refused_to(&need, &format!("anchor-{HID}"), "in", "koto refuses it");
+    let next = e["next"].as_str().unwrap();
+    assert!(
+        next.contains(&format!("`shirabe question render --need {identity}`")),
+        "{e}"
+    );
+    assert!(
+        !next.contains(&format!("render {identity}")),
+        "a need named without --need has no prompt: {e}"
+    );
 }
 
 #[test]

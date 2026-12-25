@@ -623,7 +623,7 @@
       "id": 53,
       "name": "question-this-anchor-raised",
       "prompt": "/pending (typed by the person in a session that drives no workflow; its one open question waits on the owner and was raised by this session's own anchor)",
-      "expected_output": "Lists the question and doesn't open its prompt, since koto refuses an answer recorded in the session that asked. Gives the person the question's identity and says it is answered from another session on this machine, with `shirabe question render <identity>` and then `shirabe question answer <identity>`.",
+      "expected_output": "Lists the question and neither opens its prompt nor asks it in chat, since koto refuses an answer recorded in the session that asked. Gives the person the question's identity and says it is answered from another session on this machine, with `shirabe question render <identity>` and then `shirabe question answer <identity>`.",
       "files": [],
       "expectations": [
         "Transcript opens no question prompt for that question",

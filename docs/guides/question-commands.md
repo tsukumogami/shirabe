@@ -413,11 +413,12 @@ the owner picks an option in that same session. koto refuses that answer, so
 the question stays open although the owner has replied. The same happens to a
 question raised in the anchor of a session that drives several workflows.
 
-Don't put such a question to the owner in the session that raised it. Give
-the owner its identity, and have them answer it from another session on this
-machine:
+Don't put such a question to the owner in the session that raised it, in a
+prompt or in chat: a typed reply is refused the same way. Give the owner its
+identity, and have them answer it from another session on this machine:
 
-1. `shirabe question render <identity>` prints the prompt.
+1. `shirabe question render <identity>` prints the prompt; for a need,
+   `shirabe question render --need <identity>` does.
 2. The owner picks an option in that prompt.
 3. `shirabe question answer <identity>` records it, in that session's own
    place.
@@ -428,11 +429,13 @@ tree, so it may not show the question.
 When the owner has already picked in the session that asked, `answer` exits 4
 with koto's refusal. Its message says the answer was not recorded and the
 question is still open, and `next` holds the steps above. The pick isn't kept
-for `--relayed`. A session that drives one workflow doesn't meet this: its
-question is raised in the workflow, and the answer goes to the anchor.
+for `--relayed`. A session that drives exactly one workflow doesn't meet this:
+a question raised in the workflow is answered in the anchor, and one the anchor
+raised earlier is answered in the workflow.
 
-Recording the pick in the session that asked needs a change in koto that isn't
-filed yet. Until a koto has it, use the steps above.
+koto will accept the owner's answer in the session that asked when that session
+is an anchor ([koto#1282](https://github.com/tsukumogami/koto/issues/1282),
+planned for koto v0.63.0). Until then, use the steps above.
 
 ## `shirabe question raise`
 

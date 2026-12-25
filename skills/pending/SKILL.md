@@ -35,12 +35,17 @@ settled or passed up from that anchor (step 2). Leave `--in` off `answer`: it
 finds this session's own place to record the answer. Outside its `--relayed`
 form, which names the root, it takes `--in` only as the session the prompt
 was opened from, never the one that raised the question, since koto never
-records an answer there. So a question this session raised while driving no
-workflow (its `raised_by` is this session's own anchor) can't be answered
-here: don't open its prompt. Give the person its identity and say it is
-answered from another session on this machine, with
-`shirabe question render <identity>` and then
-`shirabe question answer <identity>`.
+records an answer there.
+
+So a question or need whose `raised_by` is this session's own anchor
+(`anchor-<harness session id>`) can't be answered here, unless this session
+now drives exactly one workflow. Don't open its prompt, and don't ask it in
+chat. Give the person its identity and say it is answered from another session
+on this machine, with `shirabe question render <identity>`
+(`render --need <identity>` for a need) and then
+`shirabe question answer <identity>`. When one is listed, step 2 renders the
+other questions by identity in place of `render --person owner`, which would
+print this one with them.
 
 ## 1. List
 

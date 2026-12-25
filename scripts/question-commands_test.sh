@@ -589,7 +589,10 @@ record "$T/ao.render" "$AH" "SQLite" none
 before=$(entries "anchor-$AH")
 CLAUDE_CODE_SESSION_ID="$AH" "$SHIRABE" question answer "$Q_AO" >"$T/ao.out" 2>>"$T/ao.err"
 RC=$?
-if [ "$RC" -eq 0 ] && [ "$(jq -r '.reading' "$T/ao.out")" = verified ]; then
+if [ "$RC" -eq 0 ] && [ "$(jq -r '.reading' "$T/ao.out")" = verified ] \
+    && [ "$(jq -r '.text' "$T/ao.out")" = SQLite ] \
+    && [ "$(jq -r '.recorded_in' "$T/ao.out")" = "anchor-$AH" ] \
+    && [ "$(koto decisions history "$Q_AO" | jq -r '.open')" = false ]; then
     pass "the owner's pick is recorded in the session that asked"
 else
     if [ "$RC" -eq 4 ] && [ "$(jq -r '.error.field' "$T/ao.out")" = in ] \

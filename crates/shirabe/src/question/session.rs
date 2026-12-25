@@ -527,8 +527,9 @@ pub fn latest_turn_in(path: &Path) -> question_guard::Turn {
 
 /// Whether a person can answer a prompt opened in `turn`: the one rule
 /// `render` (every form), `answer` and the question guard share, so a prompt
-/// is put to a person only where their answer can be recorded, and an answer
-/// is recorded wherever the prompt could open.
+/// is put to a person only where one is there to answer it. Whether koto then
+/// records the answer is koto's: it refuses one to a question this session's
+/// own anchor raised.
 ///
 /// It asks whether a person is attending the session, not what started the
 /// turn: it is the guard's own rule (`question_guard::turn_allows_prompt`).
