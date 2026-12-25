@@ -41,7 +41,11 @@
 #                           so a later --merge merges it. The directive's own
 #                           command tells the two apart, and a record it can't
 #                           read from both; its read of the branch tells a push
-#                           that was refused from one that landed
+#                           that was refused from one that landed. A push that
+#                           lands with its answer lost: the directive's fetch
+#                           gets the run past the check to the same ending; when
+#                           that fails too, done_blocked with a reason that
+#                           says GitHub has the commit
 #   done_error             coord_setup blocked: outcome=error,
 #                           step=execute:coord_setup; a typed setup stop
 #                           (store-mismatch) assigns its code as the reason
@@ -737,6 +741,71 @@ remote_head() {
     [ -n "$REMOTE_CMD" ] || { echo "the directive has no such command"; return; }
     (cd "$REPO" && CB="$CT_CB" bash -c "$REMOTE_CMD" 2>/dev/null) | cut -f1
 }
+# fetch_landed -- runs the closing directive's own fetch, the one for a push that
+# landed and reported a failure.
+FETCH_CMD=$(sed -n '/^## closing_check$/,/^## run_brief$/p' "$TEMPLATE" | sed -n 's/^ *\(git fetch origin .*\)$/\1/p')
+fetch_landed() {
+    [ -n "$FETCH_CMD" ] || { echo "the directive has no such command"; return 1; }
+    (cd "$REPO" && CB="$CT_CB" bash -c "$FETCH_CMD") >>"$CASE/push.out" 2>&1
+}
+# failed_push <slug> refused|lost -- a push node-push.sh reports as failed, for
+# real: the origin turns it down, or takes it and dies before it answers, which
+# leaves this clone's origin/<branch> at the older commit. Returns its exit code.
+failed_push() {
+    local hook rc
+    hook="$(git -C "$REPO" remote get-url origin)/hooks"
+    mkdir -p "$hook"
+    if [ "$2" = refused ]; then
+        hook="$hook/pre-receive"
+        printf '#!/bin/sh\nexit 1\n' > "$hook"
+    else
+        # Runs once the branch has moved; its parent is the git receive-pack
+        # that would send the answer.
+        hook="$hook/reference-transaction"
+        printf '#!/bin/sh\n[ "$1" = committed ] && kill -9 "$PPID"\nexit 0\n' > "$hook"
+    fi
+    chmod +x "$hook"
+    (cd "$REPO" && bash "$SCRIPT_DIR/node-push.sh" coordination --session "execute-$1" --slug "$1" \
+        --home-repo "$(koto context get "execute-$1" home_repo)" --coord-branch "$CT_CB" </dev/null) \
+        >>"$CASE/push.out" 2>&1
+    rc=$?
+    rm -f "$hook"
+    return "$rc"
+}
+# lost_answer <slug> -- a push whose answer is lost: the branch on GitHub is at
+# HEAD, this clone's copy of it isn't, and the check still calls it unpushed.
+lost_answer() {
+    local rc head seen
+    failed_push "$1" lost
+    rc=$?
+    head=$(git -C "$REPO" rev-parse HEAD)
+    seen=$(git -C "$REPO" rev-parse "refs/remotes/origin/$CT_CB")
+    if [ "$rc" -eq 68 ] && [ "$(remote_head)" = "$head" ] && [ "$seen" = "$CASCADE_HEAD" ]; then
+        pass "$1: a push whose answer is lost exits 68, with GitHub at HEAD and origin/$CT_CB still at the older commit"
+    else
+        fail "$1: a push whose answer is lost: exit $rc, GitHub [$(remote_head)], origin/$CT_CB [$seen], HEAD [$head]"
+    fi
+}
+# after_cascade <slug> -- a run whose node PRs are merged and whose cascade is
+# recorded as pushed, at closing_check with one commit that is only here. Sets
+# CASCADE_HEAD, the commit the cascade was pushed at.
+after_cascade() {
+    fixture "$1"
+    ct_pr "$CT_REPO" 11 "impl/$1-$CT_CORE" 'state="MERGED"'
+    ct_pr "$CT_REPO" 12 "impl/$1-$CT_CLI" 'state="MERGED"'
+    CT_COORD_DRAFT=false
+    ct_write_db
+    open_run "$1" false || return 1
+    record "$1" ct_record_node "$CT_CORE" "$CT_REPO" 11
+    record "$1" ct_record_node "$CT_CLI" "$CT_REPO" 12
+    (cd "$REPO" && git rm -q "docs/plans/PLAN-$1.md" && git commit -q -m "chore: cascade" \
+        && git push -q -u origin "$CT_CB" 2>/dev/null && closed_run "execute-$1")
+    push_cascade "$1"
+    CASCADE_HEAD=$(git -C "$REPO" rev-parse HEAD)
+    echo x > "$REPO/leftover.txt"
+    tick "execute-$1" --with-data '{"loop_exit":"done","loop_line":"done:ready-awaiting-merge"}' --no-cleanup
+    commit_leftover "$1"
+}
 # commit_leftover <slug> -- the stray file, committed as this run's own.
 commit_leftover() {
     (cd "$REPO" && git add leftover.txt && git commit -q -m "docs: a note the run left")
@@ -786,21 +855,7 @@ expect_terminal pbefore ready_awaiting_merge outcome=ready-awaiting-merge "pr=$C
 # After it: every node PR merged, the coordination PR ready, and its merge
 # pinned to the head run/cascade records.
 ct_case pushed-after-cascade
-fixture pafter
-ct_pr "$CT_REPO" 11 "impl/pafter-$CT_CORE" 'state="MERGED"'
-ct_pr "$CT_REPO" 12 "impl/pafter-$CT_CLI" 'state="MERGED"'
-CT_COORD_DRAFT=false
-ct_write_db
-if open_run pafter false; then
-    record pafter ct_record_node "$CT_CORE" "$CT_REPO" 11
-    record pafter ct_record_node "$CT_CLI" "$CT_REPO" 12
-    (cd "$REPO" && git rm -q docs/plans/PLAN-pafter.md && git commit -q -m "chore: cascade" \
-        && git push -q -u origin "$CT_CB" 2>/dev/null && closed_run execute-pafter)
-    push_cascade pafter
-    CASCADE_HEAD=$(git -C "$REPO" rev-parse HEAD)
-    echo x > "$REPO/leftover.txt"
-    tick execute-pafter --with-data '{"loop_exit":"done","loop_line":"done:ready-awaiting-merge"}' --no-cleanup
-    commit_leftover pafter
+if after_cascade pafter; then
     got=$(cascade_read pafter)
     case "$got" in
         '["run/cascade"]{'*'"verdict":"pushed"'*) pass "pafter: the directive's command shows the cascade recorded as pushed" ;;
@@ -820,14 +875,8 @@ if open_run pafter false; then
     fi
     # A push GitHub refuses leaves the branch at the older commit, so the
     # directive allows one more try; after one that landed it reads as HEAD.
-    HOOK="$(git -C "$REPO" remote get-url origin)/hooks/pre-receive"
-    mkdir -p "${HOOK%/*}"
-    printf '#!/bin/sh\nexit 1\n' > "$HOOK" && chmod +x "$HOOK"
-    (cd "$REPO" && bash "$SCRIPT_DIR/node-push.sh" coordination --session execute-pafter --slug pafter \
-        --home-repo "$(koto context get execute-pafter home_repo)" --coord-branch "$CT_CB" </dev/null) \
-        >>"$CASE/push.out" 2>&1
+    failed_push pafter refused
     rc=$?
-    rm -f "$HOOK"
     got=$(remote_head)
     if [ "$rc" -eq 68 ] && [ "$got" = "$CASCADE_HEAD" ]; then pass "pafter: after a refused push the directive's read prints the older commit"
     else fail "pafter: a refused push exited $rc and the directive's read printed [$got]"; fi
@@ -851,6 +900,63 @@ if open_run pafter false; then
     write_brief execute-pafter --no-cleanup
 fi
 expect_terminal pafter ready_awaiting_merge outcome=ready-awaiting-merge "pr=$COORD_URL" reason=merge-not-requested
+
+# The push lands and its answer is lost. The check reads this clone's copy of
+# the branch, so nothing but the directive's fetch gets the run past it.
+ct_case pushed-answer-lost
+if after_cascade plost; then
+    lost_answer plost
+    tick execute-plost --no-cleanup
+    if grep -q 'unpushed: ' "$CASE/next.json"; then pass "plost: the check still calls the commit unpushed"
+    else fail "plost: after a lost answer: at $(state_of plost): $(head -c 600 "$CASE/next.json")"; fi
+    # As in a single-branch clone, whose own fetch setting leaves this branch
+    # out: the command has to name the ref it moves.
+    git -C "$REPO" config remote.origin.fetch '+refs/heads/main:refs/remotes/origin/main'
+    fetch_landed
+    rc=$?
+    git -C "$REPO" config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
+    got=$(git -C "$REPO" rev-parse "refs/remotes/origin/$CT_CB")
+    if [ "$rc" -eq 0 ] && [ "$got" = "$(git -C "$REPO" rev-parse HEAD)" ]; then
+        pass "plost: the directive's fetch moves origin/$CT_CB to HEAD, also where the clone's setting leaves the branch out"
+    else
+        fail "plost: the directive's fetch exited $rc and origin/$CT_CB is [$got]"
+    fi
+    back_to_loop plost
+    checks_10 pass
+    got=$(loop_line plost false)
+    tick execute-plost --with-data "{\"loop_exit\":\"done\",\"loop_line\":\"$got\"}" --no-cleanup
+    write_brief execute-plost --no-cleanup
+fi
+expect_terminal plost ready_awaiting_merge outcome=ready-awaiting-merge "pr=$COORD_URL" reason=merge-not-requested
+
+# The first try is refused, the second lands and its answer is lost, and the
+# fetch fails: the run ends as blocked, and its reason doesn't say the push failed.
+ct_case pushed-answer-lost-fetch-fails
+UNCONFIRMED=$(sed -n '/^## closing_check$/,/^## run_brief$/p' "$TEMPLATE" | tr '\n' ' ' | tr -s ' ' \
+    | grep -o "GitHub has the commit and this clone couldn't confirm it" | head -1)
+if [ -n "$UNCONFIRMED" ]; then pass "the directive has the words for a commit only GitHub can confirm"
+else fail "the directive has no words for a commit only GitHub can confirm"; fi
+if after_cascade plostf; then
+    failed_push plostf refused
+    rc=$?
+    got=$(remote_head)
+    if [ "$rc" -eq 68 ] && [ "$got" = "$CASCADE_HEAD" ]; then pass "plostf: the first try is refused, so there is a second"
+    else fail "plostf: a refused push exited $rc and the directive's read printed [$got]"; fi
+    lost_answer plostf
+    git -C "$REPO" config remote.origin.uploadpack false
+    if fetch_landed; then fail "plostf: the fetch was meant to fail"; else pass "plostf: the fetch fails"; fi
+    tick execute-plostf --no-cleanup
+    if grep -q 'unpushed: ' "$CASE/next.json"; then pass "plostf: the check still calls the commit unpushed"
+    else fail "plostf: after a failed fetch: at $(state_of plostf): $(head -c 600 "$CASE/next.json")"; fi
+    tick execute-plostf --with-data "{\"closing_status\":\"blocked\",\"closing_detail\":\"$UNCONFIRMED\"}" --no-cleanup
+fi
+expect_terminal plostf done_blocked outcome=error step=execute:closing "pr=$COORD_URL"
+got=$(k context get execute-plostf failure_reason 2>/dev/null)
+if [ -n "$UNCONFIRMED" ] && [ "$got" = "closing_check blocked: $UNCONFIRMED" ]; then
+    pass "plostf: the reason says GitHub has the commit, not that the push failed"
+else
+    fail "plostf: failure_reason [$got]"
+fi
 
 # --- a render refusal, and a body that couldn't be posted -------------------------
 

@@ -585,14 +585,14 @@ states:
   # and 3 when the head isn't the one the remote branch had as the run got
   # here, which enter recorded. A commit pushed to clear the check goes back to
   # coord_loop, not to coord_verdict: its checks are still running, and only the
-  # loop waits for them. The verdict reads a loop with a step left to do as one
-  # that stopped early, and would end the run as blocked. A gate that timed out
-  # answers -1. Nothing here deletes, commits or pushes. A coordination pull
-  # request that was seen merged comes here too, but `blocked` then goes on to
-  # run_brief with what is left named: landed work never ends as blocked. A
-  # merge that was called and not seen is recorded as merged too, with its pull
-  # request still in `waiting`; `blocked` then goes to coord_merge_confirm,
-  # whose read decides whether the work has landed.
+  # loop can wait for them, once every node PR is merged. The verdict reads a
+  # loop with a step left to do as one that stopped early, and would end the run
+  # as blocked. A gate that timed out answers -1. Nothing here deletes, commits
+  # or pushes. A coordination pull request that was seen merged comes here too,
+  # but `blocked` then goes on to run_brief with what is left named: landed work
+  # never ends as blocked. A merge that was called and not seen is recorded as
+  # merged too, with its pull request still in `waiting`; `blocked` then goes to
+  # coord_merge_confirm, whose read decides whether the work has landed.
   # `blocked` has an edge per code, here and at run_brief, because a `when`
   # matches one value: a code with no edge would hold the run with no way out.
   closing_check:
@@ -1237,12 +1237,24 @@ git ls-remote origin "refs/heads/$CB"
 
 `git ls-remote` prints the commit the branch on GitHub stands at before the push. When `node-push.sh` exits nonzero, run the same `git ls-remote` again before anything else, and compare the commit it prints with `git rev-parse HEAD`:
 
-- It's HEAD: the push landed, so don't push again, and go on. The record may still name
+- It's HEAD: the push landed, so don't push again. When its answer was lost, this clone
+  doesn't know that yet, and the check goes by what this clone knows. Run this once, then
+  tick with no evidence:
+
+  ```bash
+  CB=$(koto context get {{SESSION_NAME}} coord_branch)
+  git fetch origin "refs/heads/$CB:refs/remotes/origin/$CB"
+  ```
+
+  If the check then still names the commit, whether or not the fetch failed, submit
+  `closing_status: blocked`, with `closing_detail` saying that GitHub has the commit and
+  this clone couldn't confirm it, not that the push failed. The run's record may still name
   the older head, and then a run with `--merge` leaves the merge to a person: say so in
   the brief.
 - It's the commit printed before the push: nothing was pushed. Run `node-push.sh` once
-  more. If that fails too, submit `closing_status: blocked` with its message in
-  `closing_detail`.
+  more. If that fails too, read the branch once more: at HEAD, that push landed, and the
+  first point holds; anywhere else, submit `closing_status: blocked` with the message
+  `node-push.sh` printed in `closing_detail`. Never push a third time.
 - It's any other commit, or it prints nothing or fails: don't try again. Submit
   `closing_status: blocked`, saying so in `closing_detail`.
 

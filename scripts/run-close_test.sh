@@ -1378,8 +1378,13 @@ has "coordinated: a record that can't be read means no push" \
 has "coordinated: after a failed push, the branch on GitHub is read before a second try" \
     'When `node-push.sh` exits nonzero, run the same `git ls-remote` again before anything else' "$T"
 has "coordinated: a push that landed isn't repeated" "It's HEAD: the push landed, so don't push again" "$T"
+has "coordinated: after it, one fetch moves this clone's copy of the branch" \
+    'Run this once, then tick with no evidence: ```bash CB=$(koto context get {{SESSION_NAME}} coord_branch) git fetch origin "refs/heads/$CB:refs/remotes/origin/$CB" ```' "$T"
+has "coordinated: a check that still names the commit after it ends the run, with what is known" \
+    "If the check then still names the commit, whether or not the fetch failed, submit \`closing_status: blocked\`, with \`closing_detail\` saying that GitHub has the commit and this clone couldn't confirm it, not that the push failed" "$T"
 has "coordinated: only a branch still at the older commit gets one more try" \
-    "It's the commit printed before the push: nothing was pushed. Run \`node-push.sh\` once more. If that fails too, submit \`closing_status: blocked\`" "$T"
+    "It's the commit printed before the push: nothing was pushed. Run \`node-push.sh\` once more. If that fails too, read the branch once more: at HEAD, that push landed, and the first point holds; anywhere else, submit \`closing_status: blocked\`" "$T"
+has "coordinated: two pushes at most" "Never push a third time" "$T"
 has "coordinated: a branch anywhere else, or one that can't be read, gets none" \
     "It's any other commit, or it prints nothing or fails: don't try again. Submit \`closing_status: blocked\`" "$T"
 has "coordinated: no push is forced" "Never push with force." "$T"
