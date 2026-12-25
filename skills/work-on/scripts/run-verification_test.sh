@@ -56,7 +56,16 @@ reap_ours() {
     done
     return 0
 }
+WATCH_PID=""
+# watch_stop: end the watcher (see "how long --start may take").
+watch_stop() {
+    [ -n "$WATCH_PID" ] || return 0
+    kill -KILL "$WATCH_PID" 2>/dev/null
+    wait "$WATCH_PID" 2>/dev/null
+    WATCH_PID=""
+}
 cleanup() {
+    watch_stop
     reap_ours
     [ -n "${WORKDIR:-}" ] && chmod -R u+rwX "$WORKDIR" 2>/dev/null
     [ -n "${WORKDIR:-}" ] && rm -rf "$WORKDIR"
@@ -248,8 +257,131 @@ start_bound_ms() {
     printf '%s\n' "$b"
 }
 
+# The watcher: one process for the whole suite that looks on while --start is
+# timed, so that a start past its bound can say why. It wakes every 100ms and
+# keeps two facts, in $WORKDIR:
+#   ticks.log  the times it was not run for more than half a second, as
+#              `<from ms> <to ms>`. It waits for nothing but its own sleep, so
+#              such a gap is the machine's (or a clock that jumped).
+#   at-limit   the processes of this suite when a timed start passed its
+#              bound: the start's t0 on the first line, then one line each.
+# timed_start writes `window` (t0 and the time the bound passes) and empties it
+# after. The watcher removes `ask` when it sees it, which tells explain_start
+# that every gap before then is written down. A case writes seconds to `stall`
+# to have the watcher miss that long, as it does on a machine that stands
+# still. It ends when this suite is gone, killed or not. Its command line does
+# not carry the marker, so the leak check below doesn't count it.
+WATCH_PY='
+import os, subprocess, time
+d, suite = os.environ["WATCH_DIR"], int(os.environ["WATCH_SUITE"])
+os.chdir(d)
+
+def now():
+    return int(time.time() * 1000)
+
+def read(name):
+    try:
+        with open(name) as f:
+            return f.read().split()
+    except OSError:
+        return []
+
+def processes():
+    out = subprocess.run(["ps", "-A", "-ww", "-o", "pid=", "-o", "ppid=", "-o", "stat=", "-o", "command="],
+                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout.decode("utf-8", "replace")
+    procs = [l.split(None, 3) for l in out.splitlines()]
+    ours = {f[0] for f in procs if len(f) == 4 and d in f[3]}
+    procs = [f for f in procs if len(f) == 4 and int(f[0]) not in (os.getpid(), suite) and int(f[1]) != os.getpid()]
+    lines, shown = [], set()
+    def under(pid, depth):
+        for f in procs:
+            if f[1] == pid and f[0] not in shown:
+                shown.add(f[0])
+                lines.append("%s%s  %s" % ("  " * depth, f[2], f[3].replace(d + "/", "")[:200]))
+                under(f[0], depth + 1)
+    under(str(suite), 0)
+    # A supervisor whose --start is gone is no longer under this suite.
+    for f in procs:
+        if f[0] not in shown and f[0] in ours:
+            shown.add(f[0])
+            lines.append("(detached) %s  %s" % (f[2], f[3].replace(d + "/", "")[:200]))
+            under(f[0], 1)
+    return lines
+
+last, seen = now(), None
+while os.getppid() == suite:
+    stall = read("stall")
+    time.sleep(float(stall[0]) if stall else 0.1)
+    t = now()
+    try:
+        if t - last > 500:
+            with open("ticks.log", "a") as f:
+                f.write("%d %d\n" % (last, t))
+        win = read("window")
+        if len(win) == 2 and win != seen and t > int(win[1]):
+            seen = win
+            with open("at-limit.new", "w") as f:
+                f.write("\n".join([win[0]] + processes()) + "\n")
+            os.rename("at-limit.new", "at-limit")
+        if os.path.exists("ask"):
+            os.remove("ask")
+        # Last, so that the case waiting on it finds all of this done.
+        if stall:
+            os.remove("stall")
+    except OSError:
+        pass
+    # Only the sleep is measured: a slow ps above is no pause.
+    last = now()
+'
+: > "$WORKDIR/window"
+: > "$WORKDIR/ticks.log"
+if [ -n "$PY" ]; then
+    WATCH_DIR="$WORKDIR" WATCH_SUITE=$$ "$PY" -I -c "$WATCH_PY" >/dev/null 2>&1 &
+    WATCH_PID=$!
+fi
+
+# paused_ms <from> <to> <ticks file>: how much of that time its gaps cover.
+paused_ms() {
+    awk -v a="$1" -v b="$2" '{ s = $1 > a ? $1 : a; e = $2 < b ? $2 : b; if (e > s) t += e - s }
+        END { printf "%d\n", t }' "$3"
+}
+
+# reads_as <start ms> <paused ms> <bound ms>: `pause` when the start would have
+# been within its bound without the time the machine stood still, `wait` when
+# it would not.
+reads_as() {
+    if [ $(($1 - $2)) -le "$3" ]; then echo pause; else echo wait; fi
+}
+
+# explain_start: where the time of the last timed start went, for one past its
+# bound. Sets PAUSED_MS, empty when nothing was watching.
+explain_start() {
+    local n=0
+    PAUSED_MS=""
+    : > "$WORKDIR/ask"
+    while [ -n "$WATCH_PID" ] && [ -e "$WORKDIR/ask" ] && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
+    if [ -e "$WORKDIR/ask" ]; then
+        echo "  where the time went is not known: no watcher answered (it needs python3)"
+        return 0
+    fi
+    PAUSED_MS=$(paused_ms "$START_T0" "$((START_T0 + START_MS))" "$WORKDIR/ticks.log")
+    if [ "$(reads_as "$START_MS" "$PAUSED_MS" "$BOUND_MS")" = pause ]; then
+        echo "  reads as a pause of the machine: the watcher beside --start was not run either for ${PAUSED_MS}ms of the ${START_MS}ms"
+    else
+        echo "  does not read as a pause of the machine: the watcher beside --start missed only ${PAUSED_MS}ms of the ${START_MS}ms"
+    fi
+    if [ "$(sed -n 1p "$WORKDIR/at-limit" 2>/dev/null)" = "$START_T0" ] && [ -n "$(sed 1d "$WORKDIR/at-limit")" ]; then
+        echo "  this suite's processes as the bound passed (state, command):"
+        sed '1d; s/^/    /' "$WORKDIR/at-limit"
+        echo "  a slow disk, a starved process and a wait inside --start can look alike here: the innermost process is where to look"
+    else
+        echo "  --start ended before the watcher could list its processes"
+    fi
+}
+
 # timed_start <launcher> <session>: time the reference, then the launcher's
 # --start. Sets START_RC, REF_MS, START_MS and BOUND_MS.
+# START_T0, when --start began, is for explain_start.
 timed_start() {
     local t0 t1
     t0=$(now_ms)
@@ -258,9 +390,12 @@ timed_start() {
     REF_MS=$((t1 - t0))
     BOUND_MS=$(start_bound_ms "$REF_MS")
     t0=$(now_ms)
+    START_T0=$t0
+    printf '%s %s\n' "$t0" "$((t0 + BOUND_MS))" > "$WORKDIR/window"
     START_BOUND_MS=$BOUND_MS "$1" --start --session "$2" >"$WORKDIR/start.out" 2>&1
     START_RC=$?
     t1=$(now_ms)
+    : > "$WORKDIR/window"
     START_MS=$((t1 - t0))
 }
 
@@ -272,7 +407,59 @@ start() {
         pass "$1: --start returned in ${START_MS}ms, within its bound of ${BOUND_MS}ms (reference ${REF_MS}ms)"
     else
         fail "$1: --start took ${START_MS}ms, past its bound of ${BOUND_MS}ms (reference ${REF_MS}ms)"
+        explain_start
     fi
+}
+
+# --- --start returns before its commands end ------------------------------------------
+#
+# What the bound above stands for, checked by order instead of by time: the
+# command can't end until this suite opens its gate, and the gate stays shut
+# until --start has returned. A slow machine makes that late, never wrong.
+
+# gate.sh <record> <gate> <suite pid> [<command>...]: record the start, wait
+# until <gate> exists, then run the command, if any. It has no time limit of
+# its own; without the gate it ends only when the suite is gone.
+GATE_CMD="$WORKDIR/gate.sh"
+cat > "$GATE_CMD" <<'EOF'
+#!/bin/sh
+printf 'started\n' >> "$1"
+while [ ! -e "$2" ]; do
+    kill -0 "$3" 2>/dev/null || exit 1
+    sleep 0.1
+done
+shift 3
+[ $# -eq 0 ] || exec "$@"
+EOF
+chmod +x "$GATE_CMD"
+
+# gate_map <record> <gate>: a map whose one command waits at the gate.
+gate_map() {
+    map "$(jq -cn --arg c "$GATE_CMD" --arg r "$1" --arg g "$2" --arg p "$$" \
+        '{gate: {run: [$c, $r, $g, $p], timeout_secs: 600}}')" '[]' '["gate"]'
+}
+
+# returns_first <launcher> <session> <gate> <limit ms>: run the launcher's
+# --start with the gate shut, and open it once --start has returned or the
+# limit has passed. True when it returned first. The limit only ends a hang:
+# a launcher that waits for the command can't return before the gate opens,
+# whatever the limit is. --start is read through a pipe, as koto reads it, so
+# a command that keeps its output open holds it too. Sets RF_RC, its exit.
+returns_first() {
+    local t0 pid first=1 back="$WORKDIR/back-$2"
+    {
+        START_BOUND_MS=0 "$1" --start --session "$2" 2>&1 | cat > "$WORKDIR/start.out"
+        echo "${PIPESTATUS[0]}" > "$back.new"
+        mv "$back.new" "$back"
+    } &
+    pid=$!
+    t0=$(now_ms)
+    while [ ! -e "$back" ] && [ $(($(now_ms) - t0)) -lt "$4" ]; do sleep 0.05; done
+    [ -e "$back" ] && first=0
+    : > "$3"
+    wait "$pid"
+    RF_RC=$(cat "$back")
+    return "$first"
 }
 
 # verdict <session>: one --verdict run; sets RC and OUT.
@@ -2163,6 +2350,98 @@ else
     fail "a --start that waits for its commands took ${START_MS}ms, within its bound of ${BOUND_MS}ms"
 fi
 
+# What the bound stands for, checked by order (returns_first).
+echo "--- --start returns before its command ends"
+mkrepo gate "$(gate_map "$WORKDIR/gate.rec" "$WORKDIR/gate.go")"
+change top.txt
+if returns_first "$START" s-gate "$WORKDIR/gate.go" "$START_CEILING_MS"; then
+    pass "gate: --start returned while its command could not end"
+else
+    fail "gate: --start had not returned after ${START_CEILING_MS}ms, with its command held at the gate"
+fi
+[ "$RF_RC" -eq 0 ] || fail "gate: --start exited $RF_RC: $(cat "$WORKDIR/start.out")"
+settle s-gate
+expect_rc "gate: the command ends once the gate is open" 0
+[ "$(grep -c . "$WORKDIR/gate.rec")" = 1 ] && pass "gate: the command ran once" \
+    || fail "gate: the command ran $(grep -c . "$WORKDIR/gate.rec") times"
+# The regression: this launcher can't be back before the gate opens, so a
+# second is long enough to see it, on any machine.
+mkrepo gatewait "$(gate_map "$WORKDIR/gatewait.rec" "$WORKDIR/gatewait.go")"
+change top.txt
+if returns_first "$SLOW_START" s-gatewait "$WORKDIR/gatewait.go" 1000; then
+    fail "gate: a --start that waits for its command read as returning first (exit $RF_RC: $(cat "$WORKDIR/start.out"))"
+else
+    pass "gate: a --start that waits for its command is not back when the gate opens"
+fi
+
+echo "--- where the time of a slow --start went"
+[ "$(reads_as 3042 2900 2000)" = pause ] && pass "a start within its bound but for a pause reads as a pause" \
+    || fail "3042ms with a 2900ms pause reads as $(reads_as 3042 2900 2000)"
+[ "$(reads_as 3042 0 2000)" = wait ] && pass "a slow start with no pause reads as a wait" \
+    || fail "3042ms with no pause reads as $(reads_as 3042 0 2000)"
+[ "$(reads_as 3042 600 2000)" = wait ] && pass "a pause too short to explain it reads as a wait" \
+    || fail "3042ms with a 600ms pause reads as $(reads_as 3042 600 2000)"
+printf '100 1100\n5000 6000\n' > "$WORKDIR/ticks.fixture"
+PAUSED_MS=$(paused_ms 600 5200 "$WORKDIR/ticks.fixture")
+[ "$PAUSED_MS" = 700 ] && pass "only the part of a pause inside the start counts" \
+    || fail "pauses 100-1100 and 5000-6000 count as ${PAUSED_MS}ms of 600-5200, want 700ms"
+if [ -z "$WATCH_PID" ]; then
+    echo "SKIP: the watcher needs python3, which is not here"
+else
+    # A real wait, all by order. The bound passes once the command has recorded
+    # its start, however late the launcher gets to it, and the command's gate is
+    # the list the watcher makes then. So both are alive when it is made.
+    rm -f "$WORKDIR/at-limit"
+    mkrepo slowwait "$(gate_map "$WORKDIR/slowwait.rec" "$WORKDIR/at-limit")"
+    change top.txt
+    START_T0=$(now_ms)
+    { START_BOUND_MS=0 "$SLOW_START" --start --session s-slowwait >"$WORKDIR/start.out" 2>&1; : > "$WORKDIR/slowwait.back"; } &
+    SW_PID=$!
+    while [ ! -e "$WORKDIR/slowwait.rec" ] && [ ! -e "$WORKDIR/slowwait.back" ]; do sleep 0.05; done
+    BOUND_MS=$(($(now_ms) - START_T0))
+    printf '%s %s\n' "$START_T0" "$((START_T0 + BOUND_MS))" > "$WORKDIR/window"
+    # The limit only ends a hang, when the watcher is gone: it opens the gate.
+    while [ ! -e "$WORKDIR/slowwait.back" ]; do
+        [ $(($(now_ms) - START_T0 - BOUND_MS)) -lt "$START_CEILING_MS" ] || : >> "$WORKDIR/at-limit"
+        sleep 0.05
+    done
+    wait "$SW_PID"
+    START_MS=$(($(now_ms) - START_T0))
+    : > "$WORKDIR/window"
+    explain_start > "$WORKDIR/explain.out"
+    cat "$WORKDIR/explain.out"
+    if grep -q 'slow-start.sh --start' "$WORKDIR/explain.out" && grep -q 'gate.sh' "$WORKDIR/explain.out"; then
+        pass "a --start that waits is listed with the command it waits for (${START_MS}ms against ${BOUND_MS}ms)"
+    else
+        fail "a --start that waits is not listed with its command: $(cat "$WORKDIR/at-limit" "$WORKDIR/start.out" 2>&1)"
+    fi
+    # A pause: the launcher has the watcher miss longer than the bound, and is
+    # back only once it has, and has listed it. A small bound saves time.
+    PAUSE_START="$WORKDIR/pause-start.sh"
+    cat > "$PAUSE_START" <<EOF
+#!/bin/sh
+"$START" "\$@" || exit \$?
+echo \$(( START_BOUND_MS / 1000 + 1 )) > "$WORKDIR/stall.new"
+mv "$WORKDIR/stall.new" "$WORKDIR/stall"
+while [ -e "$WORKDIR/stall" ]; do
+    kill -0 $WATCH_PID 2>/dev/null || exit 1
+    sleep 0.1
+done
+EOF
+    chmod +x "$PAUSE_START"
+    mkrepo pausestart "$(map "{\"ok\": $(rec "$WORKDIR/pausestart.rec" ok)}" '[]' '["ok"]')"
+    change top.txt
+    START_FLOOR_MS=500 timed_start "$PAUSE_START" s-pausestart
+    PAUSE_SECS=$((BOUND_MS / 1000 + 1))
+    explain_start > "$WORKDIR/explain.out"
+    cat "$WORKDIR/explain.out"
+    grep -q 'pause-start.sh --start' "$WORKDIR/explain.out" && pass "a timed start past its bound is listed" \
+        || fail "a timed start past its bound is not listed: $(cat "$WORKDIR/at-limit" 2>&1)"
+    [ "${PAUSED_MS:-0}" -ge $((PAUSE_SECS * 1000)) ] && pass "a pause of the machine is measured (${PAUSED_MS}ms of ${START_MS}ms)" \
+        || fail "a pause of ${PAUSE_SECS}s was measured as [$PAUSED_MS]ms of ${START_MS}ms"
+    settle s-pausestart
+fi
+
 # --- what the scripts must not use -----------------------------------------------------------
 
 echo "--- portability"
@@ -3315,6 +3594,25 @@ LCI_MAP=$(jq -cn --arg c "$WORKDIR/cov.rec" --arg o "$WORKDIR/other.rec" '{
     coverage: [{id: "cov", run: ["bin/rec.sh", $c, "cov"], class: "neutral"}]}')
 mkrepo lci "$LCI_MAP"
 
+echo "--- coverage units: --start returns before the runner ends"
+change top.txt
+LCI_GATED="$WORKDIR/lci-gated.sh"
+cat > "$LCI_GATED" <<EOF
+#!/bin/sh
+exec "$GATE_CMD" "$WORKDIR/lci-gate.rec" "$WORKDIR/lci-gate.go" $$ "$LCI_STUB" "\$@"
+EOF
+chmod +x "$LCI_GATED"
+export LCI_STUB_CALLS="$WORKDIR/lci-gate.calls" LCI_STUB_EXIT=0 LCI_STUB_UNITS='[{"id":"cov","outcome":"passed","reason":null}]'
+if SHIRABE_LOCAL_CI_RUNNER=$LCI_GATED returns_first "$START" s-lci-gate "$WORKDIR/lci-gate.go" "$START_CEILING_MS"; then
+    pass "lci gate: --start returned while the runner could not end"
+else
+    fail "lci gate: --start had not returned after ${START_CEILING_MS}ms, with the runner held at the gate"
+fi
+[ "$RF_RC" -eq 0 ] || fail "lci gate: --start exited $RF_RC: $(cat "$WORKDIR/start.out")"
+settle s-lci-gate
+expect_rc "lci gate: the runner ends once the gate is open" 0
+[ -s "$WORKDIR/lci-gate.rec" ] && pass "lci gate: the runner was the one held" || fail "lci gate: the runner never ran"
+
 echo "--- coverage units: a unit the runner passes"
 lci_case s-lci-pass 0 '[{"id":"cov","outcome":"passed","reason":null}]'
 expect_rc "lci pass" 0
@@ -4390,6 +4688,7 @@ fi
 
 # --- nothing left behind --------------------------------------------------------------------
 
+watch_stop
 sleep 1
 LEFT=""
 command -v pgrep >/dev/null 2>&1 && LEFT=$(pgrep -f "$MARK" 2>/dev/null | grep -v "^$$\$" | tr '\n' ' ')
