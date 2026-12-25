@@ -7,6 +7,13 @@
 # release's own read of it, declared as a release check in
 # .claude/shirabe-extensions/release.md.
 #
+# The floor run leaves some suite lists out, so a green floor says nothing
+# about those. They run on macOS in their own workflows, on the pushes to main
+# that touch their files and, for most of them, on ready pull requests.
+# NOT_DAILY in scripts/check-macos-floor-setup.sh names each one, when it runs
+# and why it's left out. This check neither reads nor waits for them, and
+# "every suite" below means every suite of the floor run.
+#
 # The commit is RELEASE_COMMIT when /release was given --commit, else HEAD,
 # the commit /release cuts the release from, by its full sha. The release
 # workflow's required-checks gate reads the floor jobs' results on that exact
@@ -33,8 +40,9 @@
 #
 #   a suite failed                          exit 1, naming each; no variable
 #                                           changes this
-#   every suite passed                      the run's floor job names go
-#                                           through skills/release/scripts/
+#   every suite passed                      the run's floor job names, as the
+#                                           verdict script's --jobs lists them,
+#                                           go through skills/release/scripts/
 #                                           required-checks.sh on the commit,
 #                                           the gate's own read: exit 0 when
 #                                           each one's newest result there is
@@ -208,19 +216,6 @@ find_run() {
     case "$RUN" in ''|*[!0-9]*) fail "a listed run has no id: $line" ;; esac
 }
 
-# gh_retry <out> <err> <gh args...>: gh into <out>, its stderr into <err>.
-# GitHub's jobs listings fail with a 5xx now and then, on every form of the
-# call, so a 5xx is tried again after 2, 5 and 10 seconds (GH_RETRY_DELAYS
-# overrides the waits). Any other failure, a 4xx included, returns at once.
-gh_retry() {
-    local out=$1 err=$2 d; shift 2
-    for d in ${GH_RETRY_DELAYS:-2 5 10} last; do
-        gh "$@" >"$out" 2>"$err" && return 0
-        if [ "$d" = last ] || ! grep -qE 'HTTP 5[0-9][0-9]' "$err"; then return 1; fi
-        sleep "$d"
-    done
-}
-
 # clock: the time now, in seconds since the epoch, into NOW_S.
 NOW_S=""
 clock() {
@@ -363,14 +358,11 @@ CONFIRM_OUT=""
 # green check run, 1 when one isn't; a read that fails stops the check.
 confirm() {
     local names rc
-    # filter=all, since GitHub answers the default latest-attempt view with
-    # HTTP 502 often, and through gh_retry. Every attempt lists the
-    # run's job names, so each name is kept once; the gate reads each one's
-    # newest result itself.
-    gh_retry "$T/names" "$T/err" api --paginate -X GET "repos/$R/actions/runs/$RUN/jobs" -f filter=all -f per_page=100 \
-            --jq '.jobs[].name' \
-        || { cat "$T/err" >&2; fail "could not list the jobs of floor run $RUN"; }
-    names=$(grep '^macOS floor' "$T/names" | awk '!seen[$0]++' || true)
+    # The verdict script lists the names, so a job name an attempt left behind
+    # counts here exactly when it counts in the verdict. The gate reads each
+    # one's newest result itself.
+    names=$(bash "$VERDICT" --jobs "$RUN" </dev/null) \
+        || fail "could not list the jobs of floor run $RUN"
     [ -n "$names" ] || fail "floor run $RUN has no floor jobs to confirm"
     [ -f "$GATE" ] || die "skills/release/scripts/required-checks.sh is not in this repository"
     CONFIRM_OUT=$(printf '%s\n' "$names" | bash "$GATE" "$R" "$SHA" 2>&1)

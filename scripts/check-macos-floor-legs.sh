@@ -50,7 +50,9 @@
 #     reach on a push to main, as long as each finishes within the pull
 #     request's Linux wall time; a leg that runs longer is sliced, or stays
 #     after merge, on the push to main and in macos-floor.yml, which runs
-#     every floor suite daily and on the commit a release is cut from. A job
+#     every floor suite but those of the lists in NOT_DAILY in
+#     check-macos-floor-setup.sh, daily and on the commit a release is cut
+#     from. A job
 #     with a Linux leg takes its runner from a matrix whose `os` matches one
 #     of four expressions below exactly:
 #       - READY_PR_MATRIX drops macOS on a draft pull request and keeps it on
@@ -299,7 +301,8 @@ def concurrency_for(wf):
 PROOF_IF = "github.event_name == 'workflow_dispatch' && inputs.inject-download-failure"
 
 # The rule: a suite's macOS leg runs on a ready pull request, on the push to
-# main and in macos-floor.yml, and on no draft. A newer push to the pull
+# main and in macos-floor.yml (unless its list is in NOT_DAILY in
+# check-macos-floor-setup.sh), and on no draft. A newer push to the pull
 # request cancels the run through CONCURRENCY above.
 READY_PR_MATRIX = (
     "${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.draft"
@@ -339,8 +342,9 @@ SKILL_GATE_MATRIX = (
 # PUSH_ONLY_IF on every pull request run, FLOOR_ONLY_IF on every pull request
 # and push run. The condition is the same for every slice of a sliced job, so
 # it skips all of them or none. scripts/check-suite-slices.sh holds a copy of
-# READY_PR_IF and PUSH_ONLY_IF, to let a sliced macOS-only job carry them; a
-# change to either string belongs in both files.
+# READY_PR_IF and PUSH_ONLY_IF, to let a sliced macOS-only job carry them, and
+# scripts/check-macos-floor-setup.sh another, for the jobs of the NOT_DAILY
+# lists; a change to either string belongs in all three files.
 READY_PR_IF = "github.event_name != 'pull_request' || github.event.pull_request.draft == false"
 PUSH_ONLY_IF = "github.event_name != 'pull_request'"
 FLOOR_ONLY_IF = "github.event_name != 'pull_request' && github.event_name != 'push'"

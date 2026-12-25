@@ -27,14 +27,16 @@
 #      order: the set scripts/lib/script-cases.py --all runs.
 #   5. Runs python3 scripts/lib/script-cases.py --all --summary-out
 #      <state>/summary.json once, from the repository root, with its output
-#      passing through. A runner exit of 0, or 1 (a case failed), goes on and
-#      writes the marker naming HEAD, the last tag and the selected skills;
-#      any other exit is an infrastructure failure and writes no record.
+#      passing through. A runner exit of 0, or 1 (a case failed or a skill is
+#      uncovered), goes on and writes the marker naming HEAD, the last tag and
+#      the selected skills; any other exit is an infrastructure failure and
+#      writes no record.
 #   6. Prints "script cases: <P> of <N> passed", the totals over the saved
 #      summary, and "model-graded cases: not run": the two lines the release
 #      notes copy. Then "uncovered skills: <a, b>", the skills whose summary
-#      entry is marked uncovered (no script case at all), in name order, or
-#      "uncovered skills: none". It is a warning, never a failure.
+#      entry is marked uncovered (no script case and no accepted exemption),
+#      in name order, or "uncovered skills: none". It never stops a release:
+#      the pull request's skill gate is what fails on one.
 #   7. With a non-empty last tag, downloads eval-pass-rates.json with gh into a
 #      mktemp -d directory from that release and from the older v* releases
 #      merged into HEAD, newest first, ten releases at most. A release or asset

@@ -35,9 +35,13 @@
 #      fixture paths have a safe shape and stay in the repository; an active
 #      entry's check path, decider template, backstop checks and fixtures
 #      exist; a review-shadow check names a criterion in criteria.json
-#   4  pointers: every active entry's anchors resolve, through
+#   4  pointers: every active entry's anchors resolve, by
 #      rule-registry.sh's own lookup, to a range with no marker line and no
-#      control character but tab; a retired entry is exempt
+#      control character but tab; a retired entry is exempt. The lookup costs
+#      eight processes an entry, so clear_plain first drops the entries that
+#      are plainly fine; it reports nothing, and every other entry goes to
+#      rule-registry.sh, whose answer is the verdict.
+#      scripts/check-rule-registry-clear_test.sh holds the two together
 #   5  review-shadow agreement: the rs- ids of the registry and criteria.json
 #      are one set, and each entry's text.path is its criterion's rule_ref;
 #      an rs- entry with check.kind `none` is a jury rubric item, judged by a
@@ -100,6 +104,8 @@
 #   --root  the repository to check (default: this script's repository); the
 #           tests point it at a scratch copy
 #   --base  also run check 11 against <ref>
+#   --cleared  print the ids clear_plain clears, one per line, and check
+#           nothing; for its test
 #
 # Exit codes: 0 no problems, 1 problems listed on stdout, 2 could not run.
 
@@ -116,6 +122,7 @@ SELF_DIR=$(CDPATH='' cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P) \
     || die2 "cannot find its own directory"
 ROOT=$(CDPATH='' cd -P -- "$SELF_DIR/.." && pwd -P) || die2 "cannot find the repository root"
 BASE=""
+CLEARED_ONLY=""
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -126,7 +133,8 @@ while [ $# -gt 0 ]; do
         --base)
             [ $# -ge 2 ] || die2 "--base needs a ref"
             BASE=$2; shift 2 ;;
-        *) die2 "usage: check-rule-registry.sh [--root <dir>] [--base <ref>]" ;;
+        --cleared) CLEARED_ONLY=1; shift ;;
+        *) die2 "usage: check-rule-registry.sh [--root <dir>] [--base <ref>] [--cleared]" ;;
     esac
 done
 
@@ -193,6 +201,73 @@ jqf() {
 repo_git() {
     git -C "$ROOT" "$@"
 }
+
+# clear_plain: print the id of each active entry whose text resolves and is
+# clean, in one jq and one awk for the whole registry. It may only leave an
+# entry out, never pass one rule-registry.sh would refuse, so it takes the
+# plainest form alone: one JSON document of objects, an id used once, no field
+# it doesn't know, string anchors with no control character, a path with no
+# symlink anywhere in it. No field but the last may be empty: `read` would take
+# the next one in its place. The awk finds a range as rule-registry.sh's range()
+# does. It is here and not in rule-registry.sh because only this check looks up
+# every entry; hooks and skills run that script for one id at a time. Whatever
+# goes wrong in here clears nothing.
+clear_plain() {
+    local id p first last rest dir
+    jq -s -r --arg shape "$ID_SHAPE" '
+        def plain: type == "string" and (explode | all(.[]; . >= 32 and . != 127));
+        select(length == 1) | .[0].rules
+        | select(type == "array" and all(.[]; type == "object"))
+        | group_by(.id)[] | select(length == 1) | .[0]
+        | select(.status == "active" and (.id | plain and test($shape)))
+        | select(keys - ["aliases","backstop","baseline_keys","check","deny","fixtures",
+              "gates","guards","held_by","id","jev","level","notes","stage",
+              "stage_backstops","stage_since","status","summary","text","timing",
+              "withhold"] == [])
+        | .id as $id | .text
+        | select(type == "object" and keys - ["first","last","path"] == [])
+        | select((.path | plain and . != "") and (.first | plain and . != ""))
+        | select((has("last") | not) or (.last | plain))
+        | [$id, .path, .first, .last // ""] | join("\t")' "$REG" > "$TMP/plain" 2>/dev/null || return 0
+    : > "$TMP/plain-specs"
+    while IFS='	' read -r id p first last; do
+        [[ $p =~ $PATH_SHAPE ]] || continue
+        case "/$p/" in */../*|*/./*|*//*) continue ;; esac
+        [ -f "$ROOT/$p" ] && [ -r "$ROOT/$p" ] || continue
+        rest=$p dir=$ROOT
+        while [ -n "$rest" ]; do
+            dir="$dir/${rest%%/*}"
+            [ ! -L "$dir" ] || continue 2
+            case "$rest" in */*) rest=${rest#*/} ;; *) rest="" ;; esac
+        done
+        printf '%s\t%s\t%s\t%s\n' "$id" "$ROOT/$p" "$first" "$last" >> "$TMP/plain-specs"
+    done < "$TMP/plain"
+    [ -s "$TMP/plain-specs" ] || return 0
+    set --
+    while IFS= read -r p; do set -- "$@" "$p"; done <<EOF
+$(cut -f 2 "$TMP/plain-specs" | LC_ALL=C sort -u)
+EOF
+    LC_ALL=C awk '
+        NR == FNR { split($0, x, "\t"); id[++n] = x[1]; path[n] = x[2]; first[n] = x[3]; last[n] = x[4]; next }
+        FNR == 1 { c = 0; for (i = 1; i <= n; i++) if (path[i] == FILENAME) here[++c] = i }
+        {
+            for (k = 1; k <= c; k++) {
+                i = here[k]
+                if (index($0, first[i]) && ++seen[i] == 1) open[i] = 1
+                if (!open[i]) continue
+                if (index($0, "::shirabe-rule") || $0 ~ /[\001-\010\013-\037\177]/) dirty[i] = 1
+                if (last[i] == "" || index($0, last[i])) { open[i] = 0; closed[i] = 1 }
+            }
+        }
+        END { for (i = 1; i <= n; i++) if (closed[i] && seen[i] == 1 && !dirty[i]) print id[i] }
+    ' "$TMP/plain-specs" "$@" > "$TMP/plain-ids" 2>/dev/null || return 0
+    cat "$TMP/plain-ids"
+}
+
+if [ -n "$CLEARED_ONLY" ]; then
+    clear_plain
+    exit 0
+fi
 
 # ---------------------------------------------------------------- 1 and 2
 
@@ -455,8 +530,14 @@ jqf "$TMP/active" -r '.rules[] | objects | select(.status == "active") | .id | s
 # Every check below reads the active entries; with none, each would pass on
 # nothing.
 [ -s "$TMP/active" ] || problem "the registry has no active entries"
+CLEARED=$(clear_plain)
 while IFS= read -r id; do
     [[ $id =~ $ID_SHAPE ]] || continue
+    case "
+$CLEARED
+" in *"
+$id
+"*) continue ;; esac
     if ! "$HELPER" --root "$ROOT" text "$id" > "$TMP/text" 2> "$TMP/text.err"; then
         problem "$id: its text does not resolve: $(head -n 1 "$TMP/text.err")"
         continue

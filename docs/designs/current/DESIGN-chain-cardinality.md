@@ -499,8 +499,8 @@ validated slug, and the parents' security contract requires an addition of autho
 handling to re-state the interpolation discipline explicitly rather than silently broaden the
 surface. Stated in the repository's own terms: the value is canonicalized to an absolute path
 and rejected if it resolves outside the working tree, then quoted and passed after `--` in
-any emitted command, so neither a leading dash nor a shell metacharacter in a filename can
-change what runs. Validation alone is not the guarantee — the argument boundary is.
+any emitted command, or straight after `--upstream` in a child invocation, so neither a
+leading dash nor a shell metacharacter in a filename can change what runs. Validation alone is not the guarantee — the argument boundary is.
 
 This must be re-stated in both parents' own Security Considerations. One of the two has no
 such section today, so this design creates it rather than assuming a home exists.

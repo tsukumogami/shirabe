@@ -9,7 +9,10 @@
 #   fail               one line per call prefix that fails, e.g.
 #                      "decisions content write", optionally followed by
 #                      "|<code>|<error>" and "|<field>"; a matching call
-#                      prints a koto-shaped refusal and exits 2
+#                      prints a koto-shaped refusal and exits 2; the combined
+#                      read (`decisions open --at ... --format v1`) prints
+#                      koto's nested shape instead, without the field, and
+#                      exits 1
 #   fail-exit          the exit every refusal the stand-in prints gives
 #                      instead of 2 (koto itself refuses with 4)
 #   origin/<session>   the JSON `session origin <session>` prints
@@ -79,8 +82,11 @@
 #                      stderr. Absent: the help does not list it.
 #   typed-flag         present: `decisions answer --help` lists --typed, the
 #                      flag a person's typed reply is recorded with
+#   slow-help          seconds every `decisions <cmd> --help` takes to answer
 #   words-stdin        written by the stand-in: what `decisions answer
 #                      --words-file -` read on standard input
+#   context/<s>/<key>  a session's context key; `context add` writes it from
+#                      standard input
 # <key> is the identity with its "/" replaced by "_". A session's id is
 # "sid-<session name>".
 #
@@ -113,6 +119,7 @@ set -- ${words[@]+"${words[@]}"} ${pos[@]+"${pos[@]}"} ${opts[@]+"${opts[@]}"}
 printf '%s\n' "$*" >> "$D/log"
 
 if [ "${1:-}" = decisions ] && [ "${3:-}" = --help ]; then
+    if [ -f "$D/slow-help" ]; then sleep "$(cat "$D/slow-help")"; fi
     printf 'Usage: koto decisions %s [OPTIONS] [-- <ARGS>...]\n\nOptions:\n' "$2"
     if [ -f "$D/deadline-flag" ]; then
         printf '      --deadline-secs <SECS>  Stop the read after SECS seconds\n'
@@ -202,7 +209,17 @@ if [ -f "$D/fail" ]; then
                 ;;
         esac
         case "$*" in
-            "$prefix"*) refuse "$code" "$error" "$field" ;;
+            "$prefix"*)
+                # The combined read's refusal, in the shape koto prints it.
+                case "$*" in
+                    "decisions open --person owner --at "*)
+                        printf '{"error":{"code":"%s","message":"%s"},"v":1}\n' "$code" "$error"
+                        if [ -f "$D/fail-exit" ]; then exit "$(cat "$D/fail-exit")"; fi
+                        exit 1
+                        ;;
+                esac
+                refuse "$code" "$error" "$field"
+                ;;
         esac
     done < "$D/fail"
 fi
@@ -415,6 +432,11 @@ case "${1:-} ${2:-}" in
             keys=$(cd "$D/context/$3" && find . -type f | sed 's|^\./||; s|.*|"&"|' | sort | paste -s -d, -)
         fi
         printf '[%s]\n' "$keys"
+        ;;
+    "context add")
+        # `context add -- <session> <key>`: the content on standard input.
+        mkdir -p "$(dirname "$D/context/$3/$4")"
+        cat > "$D/context/$3/$4"
         ;;
     "context get")
         # `context get -- <session> <key>`: context/<session>/<key> when

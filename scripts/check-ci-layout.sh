@@ -85,6 +85,35 @@
 #     runs. A file with no `name:` is known to GitHub by its path, which is
 #     what is compared.
 #
+#   - macos-time-limit: every job that can run on macOS has a
+#     `timeout-minutes` of its own, a whole number below 360 and not an
+#     expression. Without a limit
+#     GitHub lets a hung job run for 360 minutes, and it holds one of the few
+#     macOS runners all that time. A job can run on macOS when its `runs-on`
+#     names a macOS runner, or takes its value from a matrix or a workflow
+#     input that does: an input's default, its options, or what a workflow
+#     here passes for it, also through an input of its own. A `runs-on` read
+#     from a job output, a variable or another value this file doesn't show
+#     counts too, and so does a runner that names no system, such as a group
+#     with no labels, since nothing here says it isn't macOS. Each value
+#     `runs-on` can take is judged on its own, so one that names Linux doesn't
+#     answer for another. From a matrix those are the items of the key it
+#     names and what `include` entries set that key to; the other keys don't
+#     count, and neither does a group's name. A key or an `include` written as
+#     an expression counts as possibly macOS. So does any expression in
+#     `runs-on` but a plain `matrix.key`, `matrix.key.field` or `inputs.name`,
+#     or an input read as a JSON array when it starts with `[`. Callers in
+#     other repositories aren't seen: a job
+#     that takes its runner from an input and passes here can still get a
+#     macOS runner from one of them, so validate-docs.yml and pr-body.yml set a
+#     limit although this rule doesn't ask for it. A job that calls
+#     a workflow has no runner and takes no limit; the called workflow's jobs
+#     are held to the rule. Set a limit well above the slowest passing run, on
+#     Linux too when the matrix has it: the macOS runners vary a lot, and a
+#     limit that is too low stops a healthy job. GitHub ends a job at its limit
+#     as `cancelled`, not as failed, which some scripts here overlook
+#     (shirabe#3211).
+#
 # Rules on the whole tree, which read the suite lists (scripts/ci/*.list, in
 # the format scripts/lib/suite-run.sh defines and through its parser, so a
 # list `run-suites.sh --list` accepts is accepted here) and the record of
@@ -195,6 +224,56 @@
 #     cancel-closed-pr-macos-runs.yml and macos-floor-watchdog.yml need write
 #     scopes and are left out.
 #
+#   - filter-matches: every `paths` and `paths-ignore` filter of every
+#     workflow matches a tracked file. One that matches nothing starts
+#     nothing, and no check goes red to say so. Filters are read by GitHub's
+#     rules: `*` stops at `/` and `**` doesn't, `**/` may match no directory
+#     at all, `?` is none or one and `+` one or more of the plain character
+#     before it, `[]` is one letter or digit of a set, and a filter with a
+#     leading `!` takes files out again. Those are the forms GitHub's "Filter
+#     pattern cheat sheet" states for paths. A filter that uses the characters
+#     any other way (a backslash, `[!a]`, `[ab]+`, `*?`, a `!` under
+#     `paths-ignore`) fails, since what it matches would be a guess. A filter
+#     whose every file a later `!` filter takes out fails too, and so does a
+#     `paths` list of `!` filters alone, since neither starts anything.
+#     "Tracked" is git's index, so `git add` a new file before running this;
+#     a tree with no `.git` (the suite's) is read from disk.
+#
+#     A filter that has to name a file that isn't in the tree has a row in
+#     scripts/ci/filter-exemptions.tsv with its reason. A row whose filter is
+#     gone from its workflow, or matches a file by now, fails.
+#
+#   - filter-directory: a filter whose last part has a single `*` doesn't stop
+#     at a directory it seems to name. `dir/held*` matches dir/held-plan.sh
+#     and nothing under dir/held/, so a change there would start nothing. It
+#     fails when it matches a directory's path, unless every tracked file
+#     under that directory is matched by some filter of the same list. A `!`
+#     filter counts: `!dir/held/**` says the directory is left out on purpose,
+#     so this rule needs no exemption row. A `!` filter isn't held to the rule
+#     itself, since stopping early there costs no start. Under `paths-ignore`, where a `!`
+#     can't be judged, name the files one by one instead.
+#
+#   - filter-pairs: a workflow that starts on a pull request and on a push to
+#     main has the same path filters for both. A merge cancels the pull
+#     request's unfinished macOS jobs, and the run on main makes up for them,
+#     so a path only the pull request has can end with no finished run at all.
+#     A path only the push has goes red after the merge instead of before it.
+#     What counts:
+#
+#       - Comments, repeats and the order of the filters don't. A `!` filter
+#         does, and so does its place: which filters come before it and which
+#         after decides what it takes out.
+#       - A push with no path filter passes whatever the pull request has,
+#         since every merge starts it.
+#       - A push with a filter fails when the pull request has none, or when
+#         one has `paths` and the other `paths-ignore`.
+#       - A push that names only tags, or branches without main, is no push to
+#         main, so there is no pair.
+#
+#     A difference that has to stay has a row in
+#     scripts/ci/path-pair-exemptions.tsv with its reason. A row for a
+#     difference that is gone fails.
+#
 # Usage: scripts/check-ci-layout.sh
 #            every rule, on this repository
 #        scripts/check-ci-layout.sh --root <dir>
@@ -207,8 +286,8 @@
 # Exit codes:
 #   0 -- no violations
 #   1 -- one or more violations, each printed as "<file>: <rule>: <what>"
-#   2 -- usage; a workflow, a suite list or the record could not be read or is
-#        malformed (a list line `run-suites.sh --list` would refuse, a file
+#   2 -- usage; a workflow, a suite list, the record or a table could not be
+#        read or is malformed (a list line `run-suites.sh --list` would refuse, a file
 #        of several YAML documents, `jobs` that is not a mapping); the
 #        directory is missing or holds no workflow; or a prerequisite is
 #        missing. One line names the file.
@@ -302,9 +381,11 @@ if [ -n "$ROOT" ]; then
 fi
 
 python3 - "$T/index.tsv" "$ROOT" "$T/lists.txt" <<'PY'
+import itertools
 import json
 import os
 import re
+import subprocess
 import sys
 
 GROUP = "${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}"
@@ -521,6 +602,129 @@ def check_unique_names(workflows):
                    "groups are keyed on the name, so the two would cancel each other's runs")
 
 
+# GitHub's own limit for a job that sets none, in minutes.
+DEFAULT_LIMIT = 360
+# A runner that is another system says so in one of its labels.
+OTHER_SYSTEM = re.compile(r"ubuntu|windows|linux", re.I)
+# An input an expression reads by name.
+INPUT_NAME = re.compile(r"\binputs\.([\w-]+)")
+
+
+# `${{ matrix.key }}` or `${{ matrix.key.field }}`, with nothing else in it.
+MATRIX_VALUE = re.compile(r"\$\{\{\s*matrix\.([\w-]+(?:\.[\w-]+)*)\s*\}\}")
+# `${{ inputs.name }}`, with nothing else in it.
+INPUT_VALUE = re.compile(r"\$\{\{\s*inputs\.([\w-]+)\s*\}\}")
+# An input that is one label or a JSON array of them, as the reusable
+# workflows here read theirs. It takes the values the input does.
+ARRAY_INPUT = re.compile(r"startsWith\(inputs\.([\w-]+), '\['\) && "
+                         r"fromJSON\(inputs\.\1\) \|\| inputs\.\1(?![\w-])")
+# Stands in a runner's text for a value this check can't work out.
+UNKNOWN = "<unknown>"
+
+
+def matrix_values(job, path):
+    """Every value the job's matrix gives `matrix.<path>`: the items of that
+    key's list, and what `include` entries set the key to."""
+    strategy = job.get("strategy")
+    matrix = strategy.get("matrix") if isinstance(strategy, dict) else None
+    if not isinstance(matrix, dict):
+        return [f"{UNKNOWN} {matrix}"]
+    key, *fields = path.split(".")
+    listed, include = matrix.get(key, []), matrix.get("include", [])
+    values = list(listed) if isinstance(listed, list) else [f"{UNKNOWN} {listed}"]
+    if not isinstance(include, list):
+        values.append(f"{UNKNOWN} {include}")
+    else:
+        for entry in include:
+            if not isinstance(entry, dict):
+                values.append(f"{UNKNOWN} {entry}")
+            elif key in entry:
+                values.append(entry[key])
+    for field in fields:
+        values = [v.get(field) if isinstance(v, dict) else f"{UNKNOWN} {v}" for v in values]
+    return values or [UNKNOWN]
+
+
+def runner_texts(workflows, name, wf, job, runner, seen=frozenset()):
+    """Each value `runner` can take, as text of its own, so a value that names
+    another system doesn't answer for the rest. `runner` is a job's `runs-on`,
+    a matrix value it takes, or what a caller passes for it."""
+    if isinstance(runner, dict):
+        # A group's name says nothing about its runners; their labels do.
+        runner = runner.get("labels")
+    text = ARRAY_INPUT.sub(r"inputs.\1", json.dumps(runner))
+    options = []
+    for path in set(MATRIX_VALUE.findall(text)):
+        # A matrix can't read itself, so its values are read with no job.
+        options.append([found for value in matrix_values(job, path)
+                        for found in runner_texts(workflows, name, wf, {}, value, seen)])
+    text = MATRIX_VALUE.sub("", text)
+    for wanted in set(INPUT_VALUE.findall(text)):
+        options.append(input_texts(workflows, name, wf, wanted, seen))
+    text = INPUT_VALUE.sub("", text)
+    if "${{" in text:
+        text += UNKNOWN
+    return [" ".join((text, *picked)) for picked in itertools.product(*options)]
+
+
+def input_texts(workflows, name, wf, wanted, seen):
+    """Every value a workflow input is given here, each as text: its default,
+    its options, and what the jobs that call the workflow pass for it. A
+    caller that passes on an input of its own is followed; `seen` holds the
+    inputs on the way here, so two workflows that call each other end."""
+    if (name, wanted) in seen:
+        return []
+    seen = seen | {(name, wanted)}
+    given = []
+    on = wf.get("on")
+    for trigger in ("workflow_call", "workflow_dispatch"):
+        config = on.get(trigger) if isinstance(on, dict) else None
+        declared = ((config or {}).get("inputs") or {}).get(wanted) or {}
+        given += [declared.get("default"), *(declared.get("options") or [])]
+    texts = [json.dumps(value) for value in given if value is not None]
+    for caller_name, _raw, caller in workflows:
+        for job in caller["jobs"].values():
+            if isinstance(job, dict) and job.get("uses") == LOCAL_CALL + name:
+                passed = (job.get("with") or {}).get(wanted)
+                if passed is not None:
+                    texts += runner_texts(workflows, caller_name, caller, job, passed, seen)
+    return texts or [UNKNOWN]
+
+
+def macos_reason(workflows, name, wf, job):
+    """Why the job can run on macOS, or None when it can't."""
+    runs_on = job.get("runs-on")
+    texts = runner_texts(workflows, name, wf, job, runs_on)
+    if any("macos" in text.lower() for text in texts):
+        wanted = INPUT_NAME.search(json.dumps(runs_on))
+        return "can run on macOS" + (f" through the input {wanted[1]}" if wanted else "")
+    if any(UNKNOWN in text or not OTHER_SYSTEM.search(text) for text in texts):
+        return "may run on macOS (nothing here says its runner is another system)"
+    return None
+
+
+def check_macos_time_limit(workflows):
+    for name, _raw, wf in workflows:
+        for job_name, job in wf["jobs"].items():
+            if not isinstance(job, dict) or "uses" in job:
+                continue
+            reason = macos_reason(workflows, name, wf, job)
+            if reason is None:
+                continue
+            limit = job.get("timeout-minutes")
+            if limit is None:
+                what = "has no `timeout-minutes`"
+            elif type(limit) is not int or not 0 < limit < DEFAULT_LIMIT:
+                what = (f"sets `timeout-minutes: {limit}`, which is not a whole number "
+                        f"from 1 to {DEFAULT_LIMIT - 1}")
+            else:
+                continue
+            yield (name, "macos-time-limit",
+                   f"job {job_name} {reason} and {what}; a job that hangs would hold a macOS "
+                   f"runner for up to {DEFAULT_LIMIT} minutes. Set a limit well above its "
+                   "slowest passing run, on every runner its matrix names")
+
+
 def glob_covers(entry_glob, recorded):
     """The list glob matches at least what the recorded glob names."""
     if entry_glob in ("*", "**") or entry_glob == recorded:
@@ -634,27 +838,45 @@ def check_recorded_job(workflows, tree):
                + ", so nothing answers for what the job ran")
 
 
+# One piece of a path filter: `**/` at the start of a part, a star, a set, or
+# a plain character that `?` or `+` may repeat.
+FILTER_PIECE = re.compile(
+    r"(?P<dirs>(?<![^/])\*\*/)|(?P<star>\*\*?)(?!\*)|"
+    r"(?P<set>\[(?:[a-z]-[a-z]|[A-Z]-[A-Z]|[0-9]-[0-9]|[A-Za-z0-9])+\])|"
+    r"(?P<plain>[^][*?+\\])(?P<repeat>[?+]?)")
+
+
+def filter_regex(glob):
+    """A workflow path filter, without its leading `!`, as a compiled regular
+    expression for a whole path; the header has GitHub's rules. None for a
+    filter made of anything else, whose meaning would be a guess."""
+    pattern = ""
+    end = 0
+    for piece in FILTER_PIECE.finditer(glob):
+        if piece.start() != end:
+            return None
+        end = piece.end()
+        if piece["dirs"]:
+            pattern += "(?:.*/)?"
+        elif piece["star"]:
+            pattern += ".*" if piece["star"] == "**" else "[^/]*"
+        elif piece["set"]:
+            pattern += piece["set"]
+        else:
+            pattern += re.escape(piece["plain"]) + piece["repeat"]
+    try:
+        return re.compile(pattern, re.S) if end == len(glob) else None
+    except re.error:  # a range that runs backwards, such as [z-a]
+        return None
+
+
 def filter_covers(workflow_glob, recorded):
     """A workflow path filter's glob matches at least what the recorded glob
-    names. In a filter `*` stops at `/` and `**` crosses it."""
-    if workflow_glob == "**" or workflow_glob == recorded:
+    names."""
+    if workflow_glob == recorded:
         return True
-    pattern = ""
-    i = 0
-    while i < len(workflow_glob):
-        if workflow_glob.startswith("**", i):
-            pattern += ".*"
-            i += 2
-        elif workflow_glob[i] == "*":
-            pattern += "[^/]*"
-            i += 1
-        elif workflow_glob[i] == "?":
-            pattern += "[^/]"
-            i += 1
-        else:
-            pattern += re.escape(workflow_glob[i])
-            i += 1
-    return re.fullmatch(pattern, recorded) is not None
+    regex = filter_regex(workflow_glob)
+    return regex is not None and regex.fullmatch(recorded) is not None
 
 
 def trigger_paths(wf, trigger):
@@ -775,6 +997,188 @@ def check_list_paths(_workflows, tree):
                                f"entry {entry['name']} has paths narrower than the recorded "
                                f"{which} of {row['workflow']} job {row['job']}: no glob of the "
                                f"entry matches {recorded}")
+
+
+def path_filters(wf):
+    """(trigger, key, its filters) for each `paths` and `paths-ignore` list."""
+    on = wf.get("on")
+    for trigger, config in (on.items() if isinstance(on, dict) else ()):
+        for key in ("paths", "paths-ignore"):
+            globs = config.get(key) if isinstance(config, dict) else None
+            if globs:
+                yield trigger, key, [str(g) for g in (
+                    globs if isinstance(globs, list) else [globs])]
+
+
+def matching(glob, paths):
+    """The paths a filter matches, whether it takes them in or, with a leading
+    `!`, out. A filter that can't be read matches none."""
+    regex = filter_regex(glob[1:] if glob.startswith("!") else glob)
+    return {path for path in paths if regex.fullmatch(path)} if regex else set()
+
+
+def filter_files(tree, glob):
+    """The tracked files a filter matches."""
+    if glob not in tree["matched"]:
+        tree["matched"][glob] = matching(glob, tree["files"])
+    return tree["matched"][glob]
+
+
+EXEMPTIONS = "scripts/ci/filter-exemptions.tsv"
+
+
+def check_filter_matches(workflows, tree):
+    exempt = set(tree["filter_exemptions"])
+    unmatched = set()
+    for name, _raw, wf in workflows:
+        for trigger, key, globs in path_filters(wf):
+            where = f"the {trigger} `{key}` filter"
+            # The last filter that matches a file decides it, so the list is
+            # read backwards, and a decided file stays as it was decided.
+            decided, taken_out = set(), set()
+            faults = []
+            for glob in reversed(globs):
+                files = filter_files(tree, glob)
+                if key == "paths-ignore" and glob.startswith("!"):
+                    faults.append(
+                        f"{where} `{glob}` can't be judged: GitHub's documentation doesn't say "
+                        "what a leading `!` does under `paths-ignore`; use a `paths` list")
+                elif filter_regex(glob[1:] if glob.startswith("!") else glob) is None:
+                    faults.append(
+                        f"{where} `{glob}` can't be judged: it uses `*`, `?`, `+`, `[]` or "
+                        "`\\` in a way GitHub's documentation doesn't describe for paths; "
+                        "write it with the forms the header of scripts/check-ci-layout.sh lists")
+                elif not files:
+                    unmatched.add((name, glob))
+                    effect = ("ignores no change" if key == "paths-ignore" else
+                              "takes nothing out" if glob.startswith("!") else "starts nothing")
+                    if (name, glob) not in exempt:
+                        faults.append(
+                            f"{where} `{glob}` matches no tracked file, so it {effect}; "
+                            "correct the path or remove the filter, or, "
+                            f"if it has to name a file that isn't here, add a row to {EXEMPTIONS}")
+                elif glob.startswith("!"):
+                    taken_out |= files - decided
+                elif files <= taken_out:
+                    faults.append(
+                        f"{where} `{glob}` matches only files that a later `!` filter takes "
+                        "out again; remove it, or move it after that filter")
+                decided |= files
+            if key == "paths" and all(glob.startswith("!") for glob in globs):
+                faults.append(
+                    f"the {trigger} `paths` list has only `!` filters, so no change starts "
+                    "the workflow by it; add a filter without `!`, or use `paths-ignore`")
+            for fault in reversed(faults):
+                yield name, "filter-matches", fault
+    for name, glob in tree["filter_exemptions"]:
+        if (name, glob) not in unmatched:
+            yield (EXEMPTIONS, "filter-matches",
+                   f"the row of {name} `{glob}` exempts nothing: a row is for a filter the "
+                   "workflow has, that can be judged and matches no tracked file; remove the row")
+
+
+def check_filter_directory(workflows, tree):
+    for name, _raw, wf in workflows:
+        for trigger, key, globs in path_filters(wf):
+            for glob in globs:
+                # A `!` filter that stops at a directory loses nothing: files
+                # under it that no other filter matches weren't selected.
+                last = glob.rsplit("/", 1)[-1]
+                if glob.startswith("!") or re.search(r"(?<!\*)\*(?!\*)", last) is None:
+                    continue
+                for folder in sorted(matching(glob, tree["folders"])):
+                    missed = tree["folders"][folder].difference(
+                        *(filter_files(tree, g) for g in globs))
+                    if missed:
+                        advice = (
+                            f"or `!{folder}/**` if the directory is left out on purpose"
+                            if key == "paths" else
+                            "or name the files one by one if the directory isn't to be ignored")
+                        yield (name, "filter-directory",
+                               f"the {trigger} `{key}` filter `{glob}` also matches the "
+                               f"directory {folder}/, and its `*` stops at the `/`, so no "
+                               f"filter of the list matches {min(missed)}; add `{folder}/**`, "
+                               f"{advice}")
+
+
+PAIR_EXEMPTIONS = "scripts/ci/path-pair-exemptions.tsv"
+
+
+def pushes_main(wf):
+    """The workflow starts on a push to main, its path filters aside."""
+    on = wf.get("on")
+    if "push" not in triggers(wf):
+        return False
+    config = on["push"] if isinstance(on, dict) else None
+    if not isinstance(config, dict):
+        return True
+    key = next((key for key in ("branches", "branches-ignore") if key in config), None)
+    if key is None:
+        return not {"tags", "tags-ignore"} & set(config)
+    named = False
+    # The last pattern that matches decides, as it does for paths.
+    for glob in config[key] if isinstance(config[key], list) else [config[key]]:
+        if matching(str(glob), {"main"}):
+            named = not str(glob).startswith("!")
+    return named == (key == "branches")
+
+
+def filter_runs(globs):
+    """The list cut wherever plain filters and `!` filters change places. Two
+    lists with the same runs match the same files; inside a run the order
+    changes nothing."""
+    runs = []
+    for glob in globs:
+        out = glob.startswith("!")
+        if not runs or runs[-1][0] != out:
+            runs.append((out, set()))
+        runs[-1][1].add(glob)
+    return runs
+
+
+def pair_faults(event, pull, push):
+    """(row, what is wrong) for each difference between the two events' path
+    filters, each given as {key: its list}. The row is the path the exemption
+    table names the difference by, `-` for one that isn't about a single path."""
+    if not push:
+        return
+    if set(pull) != set(push):
+        have = " and ".join(f"`{key}`" for key in sorted(pull)) or "no path filter"
+        want = " and ".join(f"`{key}`" for key in sorted(push))
+        yield "-", f"the {event} trigger has {have} and the push trigger has {want}"
+        return
+    for key in sorted(pull):
+        both = set(pull[key]) & set(push[key])
+        for lacks, has, globs in (("push", event, pull[key]), (event, "push", push[key])):
+            for glob in sorted(set(globs) - both):
+                yield glob, f"the {lacks} `{key}` list lacks `{glob}`, which the {has} list has"
+        if (filter_runs([g for g in pull[key] if g in both])
+                != filter_runs([g for g in push[key] if g in both])):
+            yield "-", (f"the {event} and push `{key}` lists have a `!` filter in a different "
+                        "place, so they may not match the same files")
+
+
+def check_filter_pairs(workflows, tree):
+    exempt = set(tree["pair_exemptions"])
+    used = set()
+    for name, _raw, wf in workflows:
+        if not pushes_main(wf):
+            continue
+        filters = {}
+        for trigger, key, globs in path_filters(wf):
+            filters.setdefault(trigger, {})[key] = globs
+        for event in sorted(PR_TRIGGERS & triggers(wf)):
+            for row, fault in pair_faults(event, filters.get(event, {}), filters.get("push", {})):
+                used.add((name, row))
+                if (name, row) not in exempt:
+                    yield (name, "filter-pairs",
+                           f"{fault}; make the two lists match, or, if they have to differ, "
+                           f"add a row for `{row}` with the reason to {PAIR_EXEMPTIONS}")
+    for name, row in tree["pair_exemptions"]:
+        if (name, row) not in used:
+            yield (PAIR_EXEMPTIONS, "filter-pairs",
+                   f"the row of {name} `{row}` exempts nothing: the workflow's pull request "
+                   "and push filters have no such difference; remove the row")
 
 
 # A list's event names and the workflow triggers that start them.
@@ -1009,10 +1413,12 @@ CHECKS = [
     check_reusable_concurrency,
     check_reusable_calls,
     check_unique_names,
+    check_macos_time_limit,
 ]
 
 # Every rule on the whole tree: the same, with the tree (the suite lists, the
-# record, the suites found and the bash-floor lists) as a second argument.
+# record, the suites found, the bash-floor lists and the tracked files) as a
+# second argument.
 TREE_CHECKS = [
     check_suite_coverage,
     check_recorded_job,
@@ -1021,6 +1427,9 @@ TREE_CHECKS = [
     check_list_events,
     check_list_conditions,
     check_permissions,
+    check_filter_matches,
+    check_filter_directory,
+    check_filter_pairs,
 ]
 
 
@@ -1035,9 +1444,54 @@ def refuse(message):
     sys.exit(2)
 
 
+def tracked_files(root):
+    """The files git tracks in the tree, or every file of a tree with no
+    `.git`."""
+    if not os.path.exists(os.path.join(root, ".git")):
+        return {os.path.relpath(os.path.join(folder, name), root).replace(os.sep, "/")
+                for folder, _dirs, names in os.walk(root) for name in names}
+    try:
+        done = subprocess.run(["git", "-C", root, "ls-files", "-z"],
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    except OSError as err:
+        refuse(f"could not run git to list the files of {root}: {err}")
+    if done.returncode != 0:
+        why = " ".join(done.stderr.decode("utf-8", "replace").split())
+        refuse(f"git could not list the files of {root}: {why}")
+    return set(done.stdout.decode("utf-8", "surrogateescape").split("\0")) - {""}
+
+
+def read_exemptions(root, table):
+    """The (workflow, filter or `-`) of each row of the table, when the tree has one."""
+    path = os.path.join(root, *table.split("/"))
+    rows = []
+    if os.path.isfile(path):
+        with open(path, encoding="utf-8") as fh:
+            for number, line in enumerate(fh.read().split("\n"), 1):
+                if not line.strip() or line.startswith("#"):
+                    continue
+                fields = line.split("\t")
+                if len(fields) != 3 or any(not f.strip() for f in fields):
+                    refuse(f"{path}:{number}: not a row of 3 tab-separated fields "
+                           "(workflow, path filter, reason)")
+                if (fields[0], fields[1]) in rows:
+                    refuse(f"{path}:{number}: {fields[0]} `{fields[1]}` has a row already")
+                rows.append((fields[0], fields[1]))
+    return rows
+
+
 def read_tree(root, lists_path):
     tree = {"lists": [], "record": [], "suites": [], "floor_lists": [],
-            "skill_paths": [], "skills": set(), "root": root}
+            "skill_paths": [], "skills": set(), "root": root,
+            "files": tracked_files(root), "folders": {}, "matched": {},
+            "filter_exemptions": read_exemptions(root, EXEMPTIONS),
+            "pair_exemptions": read_exemptions(root, PAIR_EXEMPTIONS)}
+    # Every directory that holds a tracked file, with all the files under it.
+    for path in tree["files"]:
+        folder = os.path.dirname(path)
+        while folder:
+            tree["folders"].setdefault(folder, set()).add(path)
+            folder = os.path.dirname(folder)
     # The skill gate's path table, when the tree has one: skill, runner, the
     # former jobs the row answers for, and the path globs. A jobs field of
     # `-` is a row that answers for no former job: a skill no workflow of its

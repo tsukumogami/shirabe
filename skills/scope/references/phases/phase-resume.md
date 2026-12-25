@@ -343,7 +343,9 @@ output whether or not anyone is watching.
 The re-validation is a second interpolation site, not a repeat of
 the first, and carries the same discipline: the recorded value is
 canonicalized, bounds-checked, and quoted and passed after `--` in
-every command the ladder emits with it. A session key is data
+every command the ladder emits with it. In the `/brief` and `/plan`
+invocations it feeds, it comes straight after `--upstream`, quoted
+as one argument, with no `--` between them. A session key is data
 that an edit can change between sessions, so the value
 read back is treated as untrusted input exactly as the flag's
 original value was.

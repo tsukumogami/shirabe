@@ -1,0 +1,11 @@
+# Workflow path filters that match no tracked file, and why each has to stay.
+# scripts/check-ci-layout.sh (its filter-matches rule) reads this file.
+#
+# One row per filter, 3 tab-separated fields:
+#
+#   workflow   the file's name under .github/workflows/
+#   filter     the filter as the workflow writes it, without its quotes
+#   reason     why it names a file that isn't in the tree
+#
+# A row covers the filter under every trigger of its workflow. Remove the row
+# when the filter goes or its file arrives: a row nothing needs fails.
