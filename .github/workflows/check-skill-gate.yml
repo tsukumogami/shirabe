@@ -279,13 +279,15 @@ jobs:
           fetch-depth: 0
 
       # check-skill.sh compiles each skill's templates with koto, and the
-      # script cases attach templates with it.
-      # tsuku and the newest koto, each download retried
+      # script cases attach templates with it. The release and work-on suites
+      # and script cases use yq.
+      # tsuku, the newest koto and the pinned yq, each download retried
       # (.github/actions/setup-suites).
-      - name: Install tsuku and koto
+      - name: Install tsuku, koto and yq
         uses: ./.github/actions/setup-suites
         with:
           koto: 'true'
+          yq: 'true'
 
       - name: Assert koto meets the floor
         run: |
@@ -389,13 +391,15 @@ jobs:
           fetch-depth: 0
 
       # check-skill.sh compiles each skill's templates with koto, and the
-      # script cases attach templates with it.
-      # tsuku and the newest koto, each download retried
+      # script cases attach templates with it. The release and work-on suites
+      # and script cases use yq.
+      # tsuku, the newest koto and the pinned yq, each download retried
       # (.github/actions/setup-suites).
-      - name: Install tsuku and koto
+      - name: Install tsuku, koto and yq
         uses: ./.github/actions/setup-suites
         with:
           koto: 'true'
+          yq: 'true'
 
       - name: Assert koto meets the floor
         run: |

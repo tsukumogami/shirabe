@@ -280,8 +280,10 @@ and the unit's own setup:
   one exception: `./.github/actions/setup-suites` before the unit, given no
   input but `jq` and `yq`. With `yq` it installs yq at the version its
   `action.yml` names, and the map has to pin yq at that version, with a
-  `linux-x86_64` download whose sha256 is the action's `YQ_SHA256`; the
-  check reads both from the tree under test. jq is not pinned by that action: on the
+  `linux-x86_64` download whose sha256 is the action's `YQ_SHA256`. The
+  action's macOS digest, `YQ_SHA256_DARWIN_ARM64`, is held to the pin's
+  `darwin-arm64` download the same way, and one without the other is a
+  finding; the check reads them all from the tree under test. jq is not pinned by that action: on the
   hosted runner it comes from the runner image or apt, as any unpinned tool
   does, and a unit that needs it names the map's `jq` pin. The action may
   also be given `rust`, `cargo-cache` and `koto`, each only for a unit that
