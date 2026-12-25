@@ -151,11 +151,14 @@ expect_refused "static checks a push to main doesn't start fail" "the static che
 
 # no_text <ci-static.yml> <list>: neither names the title or description.
 no_text() {
+    [ -f "$1" ] && [ -f "$2" ] || { echo "no such file: $1 or $2"; return 1; }
     ! grep -nE 'PR_BODY|PR_TITLE|pull_request\.(body|title)' "$1" "$2"
 }
 expect_ok "ci-static.yml and its list name no pull request text" no_text "$WF/ci-static.yml" "$LIST"
 { cat "$LIST"; printf '%s\n' "x | pr | * | - | printf '%s' \"\$PR_BODY\" | cat"; } >"$T/text.list"
 expect_refused "an entry that reads the description fails" PR_BODY no_text "$WF/ci-static.yml" "$T/text.list"
+
+expect_refused "a list that isn't there fails" "no such file" no_text "$WF/ci-static.yml" "$T/none.list"
 
 # --- public-text ----------------------------------------------------------------
 
@@ -201,7 +204,8 @@ ELSEWHERE=$(commit bad-file-elsewhere)
 
 # job_steps <workflow> <job> <repository>: runs each `run:` step of the job as
 # Actions does (`bash -e`), the later ones too when one failed and they are
-# marked to run then. Prints each failed step's name; 1 when there is one.
+# marked to run then. Prints each failed step's name; 1 when there is one. A
+# step under any other `if:` fails: it may not run on every event.
 job_steps() {
     local wf=$1 job=$2 dir=$3 i n name cond failed=0
     n=$(J=$job yq -r '.jobs[env(J)].steps | length' "$wf")
@@ -210,6 +214,10 @@ job_steps() {
         if [ "$(J=$job I=$i yq -r '.jobs[env(J)].steps[env(I)] | has("run")' "$wf")" = true ]; then
             name=$(J=$job I=$i yq -r '.jobs[env(J)].steps[env(I)].name' "$wf")
             cond=$(J=$job I=$i yq -r '.jobs[env(J)].steps[env(I)].if // ""' "$wf")
+            case $cond in
+                '' | '${{ !cancelled() }}') ;;
+                *) echo "step under an if: $name"; failed=1 ;;
+            esac
             if [ "$failed" = 0 ] || [ "$cond" = '${{ !cancelled() }}' ]; then
                 J=$job I=$i yq -r '.jobs[env(J)].steps[env(I)].run' "$wf" >"$T/step.sh"
                 (cd "$dir" && bash -e "$T/step.sh") || { echo "failed step: $name"; failed=1; }
@@ -242,6 +250,10 @@ else
 fi
 expect_ok "a planted line outside the shipped paths passes, as in the shipped-paths entry" \
     text_job "$V" "A clean text." "$ELSEWHERE"
+
+yq '(.jobs."public-text".steps[] | select(.name == "Scan the description")).if = "github.event.action != '"'edited'"'"' "$V" >"$T/step-if.yml"
+expect_refused "a scan of the description an edit skips fails" "step under an if: Scan the description" \
+    text_job "$T/step-if.yml" "A clean text." "$CLEAN"
 
 # The two scans of the diff are one command.
 PATHS_JOB=$(yq -r '.jobs."public-text".steps[] | select(.run // "" | test("--diff")) | .run' "$V" | sed 's/.* -- //')
