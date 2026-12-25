@@ -1,6 +1,8 @@
 # engine-why.sh -- why a tick left a run where it did, for the engine suites that
-# set up their own run and don't source coordinate-engine-lib.sh, whose run_why
-# answers the same question for the suites that do. Not shipped behaviour.
+# set up their own run and don't source coordinate-engine-lib.sh, which builds a
+# whole harness of its own on load. Its run_why starts at the run's last step, so
+# an action that ran before a refused dispatch went back to wait is outside it;
+# tick_why starts at the last evidence instead. Not shipped behaviour.
 #
 # Source it after test-lib.sh, with the real koto on PATH, $T the suite's
 # scratch directory and $WD the directory its ticks run in. A suite's tick
@@ -9,12 +11,14 @@
 #
 #   tick_why <session>
 #       At most 20 indented lines: the state the run is at, koto's stderr, the
-#       error in koto's answer if there is one, then each step, action and
-#       failed gate koto logged since the evidence the last tick carried. An
-#       action's line has its exit code, how long it took, why koto ended it
-#       (`timed_out` past koto's limit) and the end of its stderr. Only koto's
-#       log has all four, and it goes with the scratch directory, so call this
-#       when the check fails, not at the end of the suite.
+#       error in koto's answer if $T/tick.out holds one, then the steps,
+#       actions and failed gates koto logged since the run last took evidence,
+#       the last 14 of them. A tick without evidence, or one koto refused, still
+#       shows the earlier tick's lines. An action's line has its exit code, how
+#       long it took, why koto ended it (`timed_out` past koto's limit) and the
+#       end of its stderr. Only koto's log has all four, and it goes with the
+#       scratch directory, so call this when the check fails, not at the end of
+#       the suite.
 #
 #   stored_verdict <session> <key> [jq program]
 #       What the program (default .verdict) reads from the stored JSON. A key
@@ -30,14 +34,16 @@ tick_why() {
         [ ! -s "$T/tick.err" ] || tail -n 4 "$T/tick.err" | cut -c1-300 | sed 's/^/koto stderr: /'
         [ ! -s "$T/tick.out" ] || jq -r 'select(.error != null) | "koto error: \(.error | tojson | .[0:300])"' "$T/tick.out" 2>/dev/null
         if [ -f "$log" ]; then
-            # The log's first line is a header with no type.
-            jq -rs '
+            # The log's first line is a header with no type. A line koto was
+            # still writing doesn't parse and is left out.
+            jq -rRn '
                 def ending: (. // "") | sub("\\s+$"; "") | split("\n") | .[-4:] | join(" | ")
                     | if length > 400 then "..." + .[-400:] else . end;
                 def field($name): ending | if . == "" then "" else "; \($name): \(.)" end;
                 def ended: "exit \(.exit_code // .output.exit_code // "unknown") after \(.duration_ms // "?") ms"
                     + (if (.reason // "no_finding") == "no_finding" then "" else ", \(.reason)" end);
-                (map((.type // "") == "evidence_submitted") | rindex(true) // -1) as $in
+                [inputs | fromjson?]
+                | (map((.type // "") == "evidence_submitted") | rindex(true) // -1) as $in
                 | .[$in + 1:][]
                 | .payload as $p
                 | if .type == "transitioned" or .type == "directed_transition" then "step: \($p.from) -> \($p.to)"
