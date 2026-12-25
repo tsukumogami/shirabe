@@ -139,8 +139,9 @@
 # the runner has, or on none. A yq in a comment, a quoted message or a heredoc
 # isn't a use.
 #
-# What the yq rule can't see: it reads those scripts' text and follows nothing
-# else. It doesn't find a suite that reaches yq only
+# What the yq rule can't see: it reads those scripts' text, not as fully as bash
+# does, and follows nothing else. The likeliest suites it doesn't find are those
+# that reach yq only
 #   - through a library it sources or another script it starts;
 #   - by its path, from a variable, or as an argument of a function of its own
 #     (`need yq`);
