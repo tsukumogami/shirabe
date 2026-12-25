@@ -720,8 +720,9 @@ summary_tick() {
 # (3.2 has no BASHPID). Further signals are ignored, and so they are by every
 # program started here: a second one to the whole process group would otherwise
 # end the ps or awk that lists what to stop, and the suites would run on. The
-# price is a ps that hangs: it ignores a second TERM or ^C as well, so only a
-# signal not ignored here, such as KILL, ends the script then.
+# price is a ps that hangs: a second ^C doesn't end it, nor does a TERM unless
+# that ps handles TERM itself (procps's does), so only a signal not ignored
+# here, such as KILL, is sure to end the script then.
 on_stop() {
     [ "$BASH_SUBSHELL" = 0 ] || return 0
     trap '' TERM INT

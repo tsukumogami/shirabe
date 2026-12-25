@@ -2380,11 +2380,12 @@ summary_tree() {
     printf 'exit 0\n' > "$d/unpicked_test.sh"
 }
 # start_summarized: the check on demo with --changed and a summary file, in the
-# background; CHECKER is its pid.
+# background; CHECKER is its pid. SUM_START, when set, is a command that execs
+# the check, so the pid stays the same.
 start_summarized() {
     cd "$WORK" || exit 1
     CHECK_SKILL_ROOT="$ROOT" PATH="$STUBS:$PATH" CHECK_SKILL_CHANGED="$SUM_CHANGED" CHECK_SKILL_JOBS="${SUM_JOBS:-1}" \
-        SHIRABE_SUITE_SUMMARY="$SUMF" "$BASH_BIN" "$CHECK_SH" --changed demo >"$WORK/summary.out" 2>&1 &
+        SHIRABE_SUITE_SUMMARY="$SUMF" "${SUM_START:-env}" "$BASH_BIN" "$CHECK_SH" --changed demo >"$WORK/summary.out" 2>&1 &
     CHECKER=$!
     cd - >/dev/null || exit 1
 }
@@ -2587,6 +2588,14 @@ ps_after() {
     [ "$(grep -c x "$MARKS/ps.asked")" -gt "$PS_FAILS" ] && ps "$@"
 }
 EOF
+# with-int <command>...: exec the command with INT at its default. When this test
+# is itself started with INT ignored, as a background command of a script is, a
+# copy would inherit that, and bash can't trap a signal it started with ignored.
+cat > "$STOPS/with-int" <<'EOF'
+#!/bin/sh
+exec perl -e '$SIG{INT} = "DEFAULT"; exec { $ARGV[0] } @ARGV; exit 127' -- "$@"
+EOF
+chmod +x "$STOPS/with-int"
 # placed_copy <name> <sed argument>...: $PLACED, a copy of check-skill.sh that
 # starts with those functions and has the sed edits made, to call them. Edits
 # that change nothing are a failed case: the place they name is gone.
@@ -2601,8 +2610,8 @@ placed_copy() {
 }
 # stop_placed <line slow_test.sh prints at once, or ""> [deaf]: run $PLACED on
 # the summary tree until its own stop ends it, with STOP_GROUP in a process group
-# of its own. slow_test.sh prints a failure line when it is stopped, or, deaf, ignores TERM
-# with all it starts. Sets RC, the summary's lists, STOPS_SAID (how many times
+# of its own. slow_test.sh prints a failure line when it is stopped, or, deaf,
+# ignores TERM and INT with all it starts. Sets RC, the summary's lists, STOPS_SAID (how many times
 # the log says where the check stood), SLOW_FAILED (how many times it names
 # slow_test.sh as failed) and LEFT (slow_test.sh's processes still there). A
 # check still running after 20 seconds lost its stop: RC is `lost`.
@@ -2612,11 +2621,11 @@ stop_placed() {
     printf '[ -z "%s" ] || echo "%s"\ntrap '\''echo "FAIL: case c: the process went away"; exit 1'\'' TERM\necho $$ > "$MARKS/pid.slow"\nsleep 30 &\necho $! > "$MARKS/pid.slow.child"\n: > "$MARKS/slow.started"\nwait\n' "$1" "$1" \
         > "$ROOT/skills/demo/scripts/slow_test.sh"
     if [ "${2:-}" = deaf ]; then
-        sed -i.bak "s/^trap .* TERM\$/trap '' TERM/" "$ROOT/skills/demo/scripts/slow_test.sh"
+        sed -i.bak "s/^trap .* TERM\$/trap '' TERM INT/" "$ROOT/skills/demo/scripts/slow_test.sh"
         rm -f "$ROOT/skills/demo/scripts/slow_test.sh.bak"
     fi
     [ -z "${STOP_GROUP:-}" ] || set -m
-    CHECK_SH="$PLACED" start_summarized
+    CHECK_SH="$PLACED" SUM_START="$STOPS/with-int" start_summarized
     set +m
     while kill -0 "$CHECKER" 2>/dev/null && [ "$n" -lt 200 ]; do sleep 0.1; n=$((n + 1)); done
     if kill -0 "$CHECKER" 2>/dev/null; then
@@ -2740,7 +2749,8 @@ stopped_once "a second INT to the whole group, as from a repeated ^C, leaves no 
 sent_again
 first_list read "  ... and the first list was read through it"
 # A script that handles the second stop rather than ignoring it does lose that
-# first list, so the two checks above can tell.
+# first list, so the two checks above can tell. If on_stop's trap line is
+# reworded, this copy's edit misses it and the first list is read here too.
 placed_copy twice-group-heard -e "$AT_COUNT" -e "$TO_GROUP" -e "s/^    trap '' TERM INT\$/    trap : TERM INT/"
 STOP_GROUP=TERM
 stop_placed "" deaf
