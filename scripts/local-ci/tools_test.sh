@@ -3,8 +3,8 @@
 # version, and tell a met pin from a missing tool and from another version?
 #
 # Sources the library (and verification-lib.sh, whose bounded execution a
-# probe runs under) and calls its functions against stub tools; no repository
-# and no network. One case reads this repository's verification map: a host
+# probe runs under) and calls its functions against stub tools, with no network.
+# One case reads this repository's verification map, and nothing else does: a host
 # with macOS's own jq (jq-1.7.1-apple) gets the jq the map pins. A NOTE line
 # says which jq this host has beside the map's pin, and never fails the suite.
 #

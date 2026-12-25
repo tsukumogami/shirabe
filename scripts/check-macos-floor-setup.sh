@@ -205,8 +205,8 @@
 #   0 -- the setups match and every suite runs in one job (or, with --suites,
 #        --all-suites or --workflows, the list was printed)
 #   1 -- one or more mismatches, each printed with the suite and the steps
-#   2 -- a workflow or the setup-suites action could not be read, no floor
-#        suite was found, or a prerequisite is missing
+#   2 -- a workflow, the setup-suites action or scripts/check-bash-floor.sh could
+#        not be read, no floor suite was found, or a prerequisite is missing
 
 set -uo pipefail
 
@@ -501,7 +501,7 @@ YQ_CALL = re.compile(
     r"(?:(?:^|[;&|({!`]|(?:^|;;|\bin\b)\s*[^\s();][^();\n]*\)"
     r"|\b(?:then|do|else|if|elif|while|until)\b)\s*" + ASSIGN +
     r"(?:(?:command|exec|env|time|timeout|nice|nohup|xargs|sudo)\s+"
-    r"(?:(?:-\S+(?:\s+[\w.]+)?|\d\S*|\{\})\s+)*" + ASSIGN + r")*"
+    r"(?:(?:-[knsuILP]\s+[\w.{}]+|-\S+|\d\S*)\s+)*" + ASSIGN + r")*"
     r"|(?<![\w-])(?:command\s+-[vV]|type|hash|which)\s+(?:[^\s;&|<>()]+\s+)*"
     r"|\bfor\s+\w+\s+in\s(?:[^;\n]*\s)?)yq(?=$|[\s;)&|<>`])", re.M)
 SKILL_GATE = "scripts/skill-gate.sh"

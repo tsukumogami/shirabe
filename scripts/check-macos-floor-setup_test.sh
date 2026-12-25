@@ -706,6 +706,7 @@ yq_tree() {
   # yq again; yq
 echo "other: yq is required" # not yq either
 echo "install the tools; yq is one ($x)"
+xargs -0 grep -l yq <"$x"
 printf '%s\n' 'needs jq (yq is optional)'
 true # it reads x; yq is what it reads it with
 echo "run $(date) first; yq is needed
@@ -791,6 +792,7 @@ uses "a list of the tools a suite checks for counts" scripts/other_test.sh 'for 
 uses "a yq after a string that runs a command counts" scripts/other_test.sh '[ "$(uname)" = "Darwin" ] && yq . "$f"'
 uses "a yq in a case arm counts" scripts/other_test.sh '  a|b) yq . x.yml ;;'
 uses "a yq behind wrappers counts" scripts/other_test.sh 'timeout 5 env A=1 yq . x.yml'
+uses "a yq behind a wrapper's own options counts" scripts/other_test.sh 'xargs -0 -n 1 yq . <x'
 uses "a yq looked for beside other tools counts" scripts/other_test.sh 'command -v jq yq >/dev/null || exit 1'
 uses "a yq after an assignment that runs a command counts" scripts/other_test.sh 'AT="$(date +%s)" yq -n .'
 uses "a yq in a later case arm counts" scripts/other_test.sh 'case $x in a) f ;; b) yq . ;; esac'
