@@ -491,9 +491,11 @@ assert_eq "preflight_probe_returns_at_call_speed: the fast probe is usable" "ok"
 
 # guard_on, guard_off: a hung probe whose child outlives the kill returns only
 # when that child ends. The guard ends it, after GUARD_SECS, and leaves a mark, so
-# the suite goes on.
+# the suite goes on. Keep work between the two calls: a subshell killed as it
+# starts can still run this suite's own EXIT trap.
 GUARD_MARK="$FIX/guard-fired"
 guard_on() {
+    rm -f "$GUARD_MARK"
     ( "$OWN_SLEEP" "$GUARD_SECS"; : >"$GUARD_MARK"; stop_own_sleeps "$HANG_SECS" ) &
     GUARD=$!
 }
@@ -503,11 +505,13 @@ guard_off() {
     stop_own_sleeps "$GUARD_SECS"
 }
 
-# bare_call: the programs a probe starts, with no watchdog to wait for. A probe
-# runs `ps` only once its budget is out, but what `ps` costs grows with the number
-# of processes on the host, so the bare call has to hold one too.
+# bare_call <ms>: the programs a probe starts, with no watchdog to wait for. A
+# probe that waits out its budget, <ms> above 0, runs `ps` as well, and what that
+# costs grows with the number of processes on the host.
 bare_call() {
-    [ -z "$PREFLIGHT_PROBE_PS" ] || "$PREFLIGHT_PROBE_PS" -o pgid= -p "$$" >/dev/null 2>&1
+    if [ "$1" -gt 0 ] && [ -n "$PREFLIGHT_PROBE_PS" ]; then
+        "$PREFLIGHT_PROBE_PS" -o pgid= -p "$$" >/dev/null 2>&1
+    fi
     : "$(
         {
             "$PREFLIGHT_PROBE_SLEEP" 0 >/dev/null 2>&1 &
@@ -516,6 +520,7 @@ bare_call() {
         } | "$PREFLIGHT_PROBE_HEAD" -c 65537
     )"
 }
+
 # keeps_pace <case> <fixture> <outcome> <ms>: passes when a probe of the fixture
 # takes less than <ms> plus four times the bare call. <ms> is the wait the probe
 # is meant to make. Four leaves room for the subshells and signals the bare call
@@ -531,9 +536,9 @@ keeps_pace() {
     local round=0 pairs="" t0 t1 t2 bare probe
     [ -n "$PY" ] && [ "$FAST_ANSWERED" = "ok" ] || return 0
     while [ "$round" -lt 5 ]; do
-        t0=$(now_ms)
-        bare_call
         guard_on
+        t0=$(now_ms)
+        bare_call "$allowed"
         t1=$(now_ms)
         preflight_probe_capture "$fixture"
         t2=$(now_ms)
@@ -542,7 +547,7 @@ keeps_pace() {
         probe=$(( t2 - t1 ))
         pairs="$pairs $probe/$bare"
         round=$(( round + 1 ))
-        [ "$PREFLIGHT_PROBE_OUTCOME" = "$want" ] || break
+        [ "$PREFLIGHT_PROBE_OUTCOME" = "$want" ] && [ ! -e "$GUARD_MARK" ] || break
         if [ "$probe" -lt $(( allowed + bare * 4 )) ]; then
             pass "$name: the probe took ${probe}ms, against ${bare}ms for a bare call"
             return 0
