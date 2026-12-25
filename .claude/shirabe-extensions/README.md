@@ -110,23 +110,46 @@ and **fails closed** (never reads as "verified").
   `skills/plan/scripts/plan-to-tasks_test.sh`, and
   `skills/work-on/scripts/run-cascade_test.sh` must pass.
 
-### Suite-list entries with no unit
+### Suite-list entries whose koto cases need the hosted job
 
-Every entry of `scripts/ci/build-and-test.list` but two has a unit in the map's `coverage`,
-so a passed local run can stand in for the hosted one. These two always run hosted, because
-they need the real koto. The hosted job installs its newest release. A local unit's `PATH`
-holds only the directories of the tools the map pins and the system's own, so a koto is there
-only by chance, and then at whatever version the host has. A pass against an older koto
-would hide a failure the hosted koto shows.
+Six entries of `scripts/ci/build-and-test.list` have no unit in the map's `coverage`, so no
+sign-off can make the hosted job skip them: it runs each one whenever a change touches its
+paths. `scripts/check-ci-coverage.sh` lists them as entries no unit names. Five hold a suite
+that passes without koto and leaves out its koto cases. The first four had a unit and lost it;
+`test-held-record` never had one.
 
-- `template-waits-engine` reads the templates' waits back from koto itself. Without koto the
-  suite skips itself, which fails under `CI`.
-- `test-held-record` still passes without koto, but `held-lib_test.sh` then leaves out its
-  real-koto cases. A sign-off would let the hosted job skip cases that no local run had run.
+| Entry | Suite that passes without koto |
+|-------|--------------------------------|
+| `test-skill-session` | `scripts/skill-session_test.sh` |
+| `test-hop-complete` | `scripts/review-events_test.sh` |
+| `test-koto-open@open` | `scripts/koto-open_test.sh` |
+| `test-work-on-scripts@step-detail-check` | `skills/work-on/scripts/step-detail-check_test.sh` |
+| `test-held-record` | `skills/execute/scripts/held/held-lib_test.sh` |
 
-Either can have a unit once a unit's `PATH` has the koto version the hosted job uses.
-Some entries that do have a unit leave out real-koto cases in the same way; #3295 tracks them.
-`scripts/check-ci-coverage.sh` goes on reporting both as entries no unit names.
+The sixth, `template-waits-engine`, reads the templates' waits back from koto itself. Without
+koto its suite skips itself (exit 87), which fails under `CI=true`, so a unit for it could
+never pass here and would sign nothing off.
+
+A local unit's `PATH` holds the directories of the tools the map pins and the system's own.
+koto isn't one of those tools, so a local run of the first four passed with the koto cases
+left out, and the sign-off it posted made the hosted job, which installs koto, skip them. A
+unit for `test-held-record` would do the same.
+Pinning koto in the map wouldn't fix that for long: the hosted job installs the newest
+release at each run, and a local pass against an older one could hide a failure the newest
+one shows.
+
+An entry that fails without koto can keep its unit, because a failed run signs nothing off.
+`test-scope-substrate@doc-criteria` is the closest call. Its first suite,
+`doc-criteria-wiring_test.sh`, passes without koto and leaves out its sessions. The entry
+fails only because its second suite, `doc-criteria_test.sh`, then skips itself (exit 87),
+and an undeclared skip is a failure under `CI=true`. So its unit is safe only because the
+local runner sets `CI=true` (`scripts/local-ci/env.sh`). If the second suite or that setting
+changes, or `scripts/ci/declared-skips.tsv` declares that skip for the entry, the unit has
+to go too.
+
+Before you add a unit for an entry with koto cases, run the entry with `CI=true` and no koto
+on `PATH`; if it exits 0, leave the unit out. `scripts/check-ci-coverage_test.sh` fails when
+one of the first four gets a unit again.
 
 ### `--changed`: the suites a change touches
 

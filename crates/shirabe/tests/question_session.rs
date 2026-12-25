@@ -935,6 +935,7 @@ fn the_need_prompt_refuses_a_decision_question_and_one_not_for_the_owner() {
 #[test]
 fn an_answer_whose_in_names_the_raiser_records_in_the_harness_anchor() {
     let s = Standin::new();
+    s.picked_in(HID);
     s.serve("solo", "000000000001", &stored_of(&good()), "");
     let anchor = format!("anchor-{HID}");
     s.write(
@@ -1071,6 +1072,7 @@ fn cleanups(s: &Standin) -> Vec<String> {
 
 /// `answer` for a served question raised by solo, in harness session HID.
 fn answer_from_harness(s: &Standin) -> assert_cmd::Command {
+    s.picked_in(HID);
     s.serve("solo", "000000000001", &stored_of(&good()), "");
     let mut c = s.cmd(&[
         "answer",
@@ -1293,6 +1295,7 @@ fn refusing_question(s: &Standin) -> String {
 }
 
 fn answer_pick(s: &Standin, identity: &str) -> assert_cmd::Command {
+    s.picked_in(HID);
     let mut c = s.cmd(&[
         "answer",
         identity,
@@ -1843,16 +1846,12 @@ fn not_recorded(s: &Standin, c: &mut assert_cmd::Command, cause: &str) -> Value 
     assert_eq!(e["code"], json!("not_recorded"), "{e}");
     assert_eq!(e["cause"]["code"], json!(cause), "{e}");
     assert!(s.writes().is_empty(), "{:?}", s.writes());
-    // Whatever stopped it, the message says this turn is the only chance.
+    // Whatever stopped it, the pick isn't lost with the turn.
     let msg = e["message"].as_str().unwrap();
     assert!(
-        msg.contains("It works only in this turn")
-            && msg.contains("the question has to be asked again"),
-        "{msg}"
-    );
-    // So it never says to wait, whichever read stopped it.
-    assert!(
-        msg.contains("` now") && !msg.contains("once koto answers") && !msg.contains("not lost"),
+        msg.contains("owed, not lost")
+            && msg.contains("It works in a later turn too")
+            && !msg.contains("only in this turn"),
         "{msg}"
     );
     e
@@ -1907,7 +1906,7 @@ fn a_combined_read_stopped_at_its_cap_names_a_retry_that_records_the_answer() {
         msg.contains("2-second cap")
             && msg.contains(line)
             && msg.contains("8 seconds instead of 2")
-            && msg.contains("Allow the command 128 seconds"),
+            && msg.contains("Allow the command 138 seconds"),
         "{msg}"
     );
     // One combined read per run, never a second.
@@ -1927,7 +1926,7 @@ fn the_seconds_to_allow_are_summed_from_the_limits_in_force() {
     c.env("SHIRABE_KOTO_CALL_TIMEOUT", "20");
     s.write("slow", "decisions open --person|4\n");
     let e = not_recorded(&s, &mut c, "koto_timeout");
-    // The retry's 8 for the combined read, 180 for the reads that share a
+    // The retry's 8 for the combined read, 200 for the reads that share a
     // limit, and three calls of 20. It carries the 20, so it takes as long
     // from a shell without the variable.
     let line = e["retry_command"].as_str().unwrap();
@@ -1936,7 +1935,7 @@ fn the_seconds_to_allow_are_summed_from_the_limits_in_force() {
         "{line}"
     );
     let msg = e["message"].as_str().unwrap();
-    assert!(msg.contains("Allow the command 248 seconds. "), "{msg}");
+    assert!(msg.contains("Allow the command 268 seconds. "), "{msg}");
 }
 
 #[test]
@@ -1950,9 +1949,9 @@ fn the_seconds_to_allow_are_the_longer_ones_the_retry_carries() {
     assert!(msg.contains("set SHIRABE_KOTO_CALL_TIMEOUT=6 "), "{msg}");
     let line = e["retry_command"].as_str().unwrap();
     assert!(line.ends_with("--call-timeout 6"), "{line}");
-    // 80 for the combined read, 54 for the reads that share a limit, and
+    // 80 for the combined read, 60 for the reads that share a limit, and
     // three calls of 6.
-    assert!(msg.contains("Allow the command 152 seconds. "), "{msg}");
+    assert!(msg.contains("Allow the command 158 seconds. "), "{msg}");
 }
 
 #[test]
@@ -1965,8 +1964,7 @@ fn a_trust_list_out_of_time_names_the_longer_limit_and_never_a_safe_repeat() {
     let e = json(&out.stdout)["error"].clone();
     let msg = e["message"].as_str().unwrap();
     assert!(
-        msg.contains("set SHIRABE_KOTO_CALL_TIMEOUT=6 ")
-            && msg.contains("the question has to be asked again"),
+        msg.contains("set SHIRABE_KOTO_CALL_TIMEOUT=6 ") && msg.contains("it isn't lost"),
         "{msg}"
     );
     assert!(!msg.contains("running the command again is safe"), "{msg}");
@@ -1998,7 +1996,7 @@ fn no_printed_retry_can_outlast_ten_minutes() {
     let line = e["retry_command"].as_str().unwrap();
     // The longer calls come out of the combined read's 540.
     assert!(
-        line.ends_with("--call-timeout 30 --read-timeout 230"),
+        line.ends_with("--call-timeout 30 --read-timeout 200"),
         "{e}"
     );
     let msg = e["message"].as_str().unwrap();
@@ -2052,22 +2050,24 @@ fn a_timeout_flag_outside_its_range_is_refused_before_any_koto_call() {
     }
 }
 
-/// A keyless `answer` refused naming `read`, its message saying the answer
-/// isn't recorded and the question has to be asked again, never a retry.
-fn assert_asked_again(s: &Standin, c: &mut assert_cmd::Command, read: &str) {
+/// A keyless `answer` refused naming `read`, its message saying the pick
+/// isn't recorded and that the same command can record it later.
+fn assert_run_again(s: &Standin, c: &mut assert_cmd::Command, read: &str) {
     assert_refused_naming(s, c, read);
     let e = json(&c.output().unwrap().stdout)["error"].clone();
     assert!(e.get("retry_command").is_none(), "{e}");
     let msg = e["message"].as_str().unwrap();
     assert!(
-        msg.contains("The owner's answer isn't recorded, and the question has to be asked again"),
+        msg.contains(
+            "The owner's pick isn't recorded, and it isn't lost: run the same command again"
+        ),
         "{msg}"
     );
-    assert!(!msg.contains("Answer again"), "{msg}");
+    assert!(!msg.contains("has to be asked again"), "{msg}");
 }
 
 #[test]
-fn a_partial_tree_without_the_question_says_to_ask_it_again() {
+fn a_partial_tree_without_the_question_says_to_run_it_again() {
     // koto ended its own walk early and named the part it left out, which is
     // the one the question is in.
     let s = Standin::new();
@@ -2077,7 +2077,7 @@ fn a_partial_tree_without_the_question_says_to_ask_it_again() {
         &[],
         &[json!({"machine": "here", "part": "solo", "reason": "the listing passed its 20 s deadline before this was read"})],
     );
-    assert_asked_again(&s, &mut c, "couldn't reach solo on here");
+    assert_run_again(&s, &mut c, "couldn't reach solo on here");
 }
 
 #[test]
@@ -2099,11 +2099,11 @@ fn a_partial_tree_that_lists_the_question_records_the_answer() {
 }
 
 #[test]
-fn a_trust_list_that_runs_out_of_time_says_to_ask_the_question_again() {
+fn a_trust_list_that_runs_out_of_time_says_to_run_it_again() {
     let s = Standin::new();
     let mut c = answer_across(&s, "here", Value::Null);
     s.write("sleep", "owner trust\n");
-    assert_asked_again(&s, &mut c, "koto owner trust --list");
+    assert_run_again(&s, &mut c, "koto owner trust --list");
 }
 
 #[test]

@@ -177,6 +177,7 @@ const ANSWER: [&str; 8] = [
 /// reads as verified.
 fn answer_store() -> Standin {
     let s = Standin::new();
+    s.picked_in("harness-1");
     s.serve("solo", "000000000001", &stored_of(&good()), "");
     s.write(
         "show-answer.json",
@@ -258,10 +259,10 @@ fn an_answer_stopped_before_its_write_is_owed_and_its_retry_records_it() {
         msg.contains("not recorded") && msg.contains("owed"),
         "{msg}"
     );
-    // 80 for the combined read, 270 for the reads that share a limit, and
+    // 80 for the combined read, 300 for the reads that share a limit, and
     // three calls of 30: the time the retry itself may take.
     assert!(
-        msg.contains("30 seconds instead of 10") && msg.contains("Allow the command 440 seconds."),
+        msg.contains("30 seconds instead of 10") && msg.contains("Allow the command 470 seconds."),
         "{msg}"
     );
 
@@ -276,6 +277,7 @@ fn an_answer_whose_write_stalls_keeps_exit_6() {
     // Whether a write that ran past its bound landed is unknown, so it is
     // never reported as owed.
     let s = Standin::new();
+    s.picked_in("harness-1");
     s.serve("solo", "000000000001", &stored_of(&good()), "");
     s.write("sleep", "decisions answer\n");
     let out = s
@@ -1029,7 +1031,8 @@ fn a_printed_retry_records_it_with_neither_in_nor_call_though_every_call_is_slow
         .position(|l| l.starts_with("decisions answer"))
         .unwrap_or_else(|| panic!("{calls:?}"));
     assert!(calls[write].contains("toolu_1"), "{calls:?}");
-    // What the limit those calls share is counted for.
+    // With the one more a question handed on takes, what the limit those
+    // calls share is counted for.
     assert_eq!(write, 9, "{calls:?}");
 }
 

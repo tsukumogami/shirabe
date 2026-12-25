@@ -1306,6 +1306,25 @@ else
     fail "the map's default runs '$ROWS_IN_DEFAULT' of the two cargo rows"
 fi
 
+# These entries exit 0 without koto and leave out their koto cases, and a
+# local unit's PATH has no koto unless the host happens to provide one. A unit
+# for one of them would let a local run sign the entry off, and the hosted job
+# would skip cases nobody ran. .claude/shirabe-extensions/README.md, "Suite-list
+# entries whose koto cases need the hosted job", has the reasons.
+for entry in test-skill-session test-hop-complete test-koto-open@open test-work-on-scripts@step-detail-check; do
+    ENTRY_CMD=$(awk -F ' [|] ' -v n="$entry" '$1 == n { print $5 }' "$REPO_LIST")
+    NAMED_BY=$(jq -r --arg e "$entry" '[.coverage[]
+        | select(.run == ["scripts/run-suites.sh", "--list", "scripts/ci/build-and-test.list", "--only", $e]) | .id]
+        | join(" ")' "$REPO_MAP")
+    if [ -z "$ENTRY_CMD" ]; then
+        fail "build-and-test.list has no entry $entry, which this case names"
+    elif [ -n "$NAMED_BY" ]; then
+        fail "the unit $NAMED_BY can sign off $entry, whose suite passes without koto and leaves out its koto cases"
+    else
+        pass "no unit names $entry, so no sign-off can make the hosted job skip its koto cases"
+    fi
+done
+
 echo
 echo "Results: $PASS_COUNT passed, $FAIL_COUNT failed"
 [ "$FAIL_COUNT" -eq 0 ] || exit 1
