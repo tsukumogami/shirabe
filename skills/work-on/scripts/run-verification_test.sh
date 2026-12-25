@@ -503,7 +503,9 @@ start() {
     local first
     rm -rf "$WORKDIR/before"
     mkdir -p "$WORKDIR/before" "$XDG_STATE_HOME"
-    # A supervisor may be writing beside this; what it removes meanwhile is no loss.
+    # All of it, not only this session's: a --start in a fix round reads the state
+    # of the session it follows. A supervisor may be writing beside this; what it
+    # removes meanwhile is no loss.
     cp -Rp "$XDG_STATE_HOME" "$WORKDIR/before/state" 2>/dev/null
     cp -Rp "$KOTO_STUB_STORE" "$WORKDIR/before/kotostore" 2>/dev/null
     timed_start "$START" "$1"
