@@ -169,9 +169,10 @@
 # (docs/designs/DESIGN-shirabe-seat-progress.md, "The staleness line"). To
 # date them it reads the run's own session twice, `koto context history
 # <session> coord/pick.json` and `koto context history <session>
-# record/meta`, and nothing else: no other session, no store scan, no write
-# (the decision rows' question reads, below, are reads by question identity
-# only). The input must be
+# record/meta`. Beyond those it reads the two keys named below,
+# coord/authority_read.json and coord/teardown_waiting.json, and nothing else:
+# no other session, no store scan, no write (the decision rows' question reads,
+# below, are reads by question identity only). The input must be
 # the newest coord/pick.json that session wrote (its sha256 equals that
 # write's hash), or the table is refused. A first line dates the facts by
 # that write's time, `Pick facts as of <UTC time>.` When the log holds a

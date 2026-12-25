@@ -105,9 +105,9 @@
 # <why>` or `teardown-ask: could-not-check: <why>`.
 #
 # Exit codes: 0 removed; 10 held; 11 could-not-check; 12 defect (a forced ask
-# niwa refused or that left items, a third consecutive could-not-check from an
-# instance niwa reached or couldn't answer for, or a defect already on the
-# record for this answer); 13 the lineage doesn't match
+# niwa refused or that left items, a third consecutive could-not-check, not
+# counting answers that niwa didn't reach the instance or found it gone, or a
+# defect already on the record for this answer); 13 the lineage doesn't match
 # (nothing asked); 2 the answer could not be stored or the workspace root could
 # not be found; 64 usage.
 #
@@ -297,7 +297,8 @@ if [ "$DISCARD" = 0 ]; then
         QSTOP=1
         # The held items the acts (teardown-act.sh) and the accounting read,
         # from niwa's structured fields only; see the header. "removal-question",
-        # "not-reached" and "already-gone" are shirabe's own words, not niwa's.
+        # "not-reached" and "already-gone" are shirabe's own reasons, not words
+        # read from niwa (a cleanup record's outcome can be already-gone too).
         jq -c --arg i "$INSTANCE" '
             def detail: if (.evidence // "") != "" then .evidence else "\(.answer): \(.paths | join(", "))" end;
             def items:

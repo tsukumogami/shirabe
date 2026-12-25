@@ -430,7 +430,8 @@ retired gets no further teardown, so end the line yourself with
 but only once niwa has answered `removed` or `held` for it (not
 `could-not-check`, and not `reached: false`), or a `niwa list --json` that
 succeeded at this workspace's root no longer names it and its directory is
-gone.
+gone. Do the same when retiring a unit said that its wait for a check wasn't
+cleared: that teardown is confirmed, so the line can end at once.
 
 ## The Shape of an Escalation
 

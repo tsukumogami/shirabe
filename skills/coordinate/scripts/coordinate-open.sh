@@ -2675,7 +2675,8 @@ if [ -n "$CARRY_FROM" ]; then
         exit 1
     }
     # carry_verify: the carry landed when every record/ and legs/ key of the
-    # source, and coord/set-aside.json when it holds one, is listed in the new run (each copy's write has exited 0), the
+    # source, and coord/set-aside.json and coord/teardown_waiting.json when it
+    # holds them, is listed in the new run (each copy's write has exited 0), the
     # new run's record/meta reads back, not pending, at the source's written
     # time, and the source's record/meta still carries that time, so nothing
     # wrote the source during the carry. A listing per prefix and one read of
@@ -2683,7 +2684,7 @@ if [ -n "$CARRY_FROM" ]; then
     # cloud backend each call is a bucket round trip. Sets WHY on failure.
     carry_verify() {
         local p
-        for p in record/ legs/ coord/set-aside.json; do
+        for p in record/ legs/ coord/set-aside.json coord/teardown_waiting.json; do
             rs_list "$CARRY_FROM" "$p" "$T/src-keys" && rs_list "$SESSION" "$p" "$T/new-keys" \
                 || { WHY="the $p keys couldn't be listed to check the carry"; return 1; }
             jq -e --slurpfile n "$T/new-keys" 'all(.[]; . as $k | $n[0] | index($k) != null)' "$T/src-keys" > /dev/null \

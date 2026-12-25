@@ -181,7 +181,7 @@ with `--discard-unpushed`, which is R6. When any item has none, the unit stays k
 coordinator writes the unaccounted items as a finding in its report up, not as a question and not as a reserved step.
 Unaccounted work is never discarded. A check the coordinator can't run is not a reason either: when the act can't read
 what a clone holds, or the list of the unit's deliverables couldn't be read, the pass ends could-not-check, discards
-nothing, and counts toward the same three passes as niwa's could-not-check. The archive must already hold the unpushed commits (a bundle of them is written at archive time), so a discard
+nothing, and is a defect on the third such pass in a row, counted apart from niwa's could-not-check. The archive must already hold the unpushed commits (a bundle of them is written at archive time), so a discard
 loses nothing the record can't restore. If it can't, it records the defect. The forced ask has its own state, `teardown_force`, which exits 0 removed, 12 defect (niwa refused the forced ask, or
 items remain that the flag can't clear, such as a live session) and 13 refused-for-lineage. A held answer for a unit not dispatched by this coordinator is never forced:
 `teardown-ask.sh` reads the instance's dispatch id from `niwa list --json` and refuses a force or discard unless the
