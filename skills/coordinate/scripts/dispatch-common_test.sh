@@ -287,23 +287,38 @@ OUT=$(dc_with_deadline 30 echo hi); eq "deadline: output passes through a \$(...
 # deadline that starts to run only once the command has written <file>, so a
 # slow start holds the deadline back instead of racing it. The watcher's sleep
 # does the waiting (its subshell inherits the function). A command that never
-# writes the file gets the deadline after a minute.
+# writes the file gets the deadline after 600 rounds, a minute or more. The real
+# sleep is called by its path, never as `command sleep`: in a background
+# function, bash 3.2 (macOS) lets that program replace the shell, so the stand-in
+# ended with its first sleep and the deadline came at once.
+# A command that writes <file>.started first has its start noted too, in rounds
+# of 0.1 s. Every round starts a program, as the command's start does, so a slow
+# host makes the rounds longer rather than more.
 # Each step leaves a line in $T/deadline, in the order they happen, timed by
 # the test's own $SECONDS. The lines are written and read by builtins alone, so
 # a program that fails to run on a busy host can't lose one.
+SLEEP=$(type -P sleep)
 deadline_when_ready() {
     local ready="$1" rc start=$SECONDS
     shift
-    rm -f "$ready"
+    rm -f "$ready" "$ready.started"
     echo "called at $start" >"$T/deadline"
     sleep() {
-        local i=0
-        [ "$1" = 1 ] || { command sleep "$@"; return; }
+        local i=0 up="" seen=""
+        [ "$1" = 1 ] || { "$SLEEP" "$@"; return; }
         echo "sleep entered at $SECONDS" >>"$T/deadline"
-        until [ -s "$ready" ] || [ "$i" -ge 600 ]; do command sleep 0.1; i=$((i + 1)); done
-        if [ -s "$ready" ]; then echo "file seen after $i rounds" >>"$T/deadline"; else echo "file not seen in $i rounds" >>"$T/deadline"; fi
+        while :; do
+            # Looked at before the start mark, which is written first: once the
+            # file is seen, the mark is there too, however slow this shell is.
+            [ ! -s "$ready" ] || seen=yes
+            if [ -z "$up" ] && [ -e "$ready.started" ]; then up=yes; echo "command started after $i rounds" >>"$T/deadline"; fi
+            if [ -n "$seen" ] || [ "$i" -ge 600 ]; then break; fi
+            "$SLEEP" 0.1
+            i=$((i + 1))
+        done
+        if [ -n "$seen" ]; then echo "file seen after $i rounds" >>"$T/deadline"; else echo "file not seen in $i rounds" >>"$T/deadline"; fi
         echo "second started at $SECONDS" >>"$T/deadline"
-        command sleep 1 || return
+        "$SLEEP" 1 || return
         echo "second over at $SECONDS" >>"$T/deadline"
         return 0
     }
@@ -316,15 +331,18 @@ deadline_when_ready() {
 # deadline_notes: reads those lines right after a call. NOTES is all of them,
 # for a failure. AFTER is the seconds from the start of the deadline's second
 # until the test has the call back, so a process that holds a $(...) open counts.
-# It is empty unless that second was over when the function returned.
+# It is empty unless that second was over when the function returned. ROUNDS is
+# the rounds until the command started, and empty when no start was noted.
 deadline_notes() {
     local line started="" over="" returned=""
+    ROUNDS=""
     echo "back in the test at $SECONDS" >>"$T/deadline"
     NOTES=""
     AFTER=""
     while read -r line; do
         NOTES="$NOTES${NOTES:+; }$line"
         case "$line" in
+            "command started after "*) ROUNDS=${line#command started after }; ROUNDS=${ROUNDS% rounds} ;;
             "second started at "*) started=${line##* } ;;
             "second over at "*) over=yes ;;
             *", returned at "*) returned=$over ;;
@@ -337,6 +355,7 @@ deadline_notes() {
 # git remote helper's goes to git, so nothing holds the $(...) open.
 cat >"$T/forks.sh" <<EOF
 #!/usr/bin/env bash
+: >"$T/child.started"
 sleep 120 >/dev/null & echo \$! >"$T/child"; wait
 EOF
 chmod +x "$T/forks.sh"
@@ -349,6 +368,14 @@ elif [ "$AFTER" -lt 10 ]; then
     ok "deadline under dc_tree: returns at the deadline"
 else
     bad "deadline under dc_tree: returns at the deadline" "it returned $AFTER s after the deadline started: $NOTES"
+fi
+# dc_tree must not hold the command back. On a busy macOS host the command had
+# started after 1 round in 200 of 200 runs, and with a planted 1.5 s delay after
+# 10 to 12, so 8 leaves room on both sides.
+if [ -n "$ROUNDS" ] && [ "$ROUNDS" -le 8 ]; then
+    ok "deadline under dc_tree: the command starts at once"
+else
+    bad "deadline under dc_tree: the command starts at once" "rounds until its start: ${ROUNDS:-none noted}, limit 8: $NOTES"
 fi
 CHILD=
 [ ! -s "$T/child" ] || read -r CHILD <"$T/child"
