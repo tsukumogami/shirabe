@@ -8,6 +8,10 @@
 # silence, injection, escaping, and that a command argument never reaches the
 # helper's own output. Also runs the executed form for exit status and usage.
 #
+# Then runs the setup-suites action's yq step against a stubbed download: the
+# file and checksum tool each runner gets, a wrong checksum, and the runners
+# it refuses.
+#
 # Usage: bash scripts/retry-download_test.sh   (exit 0 when every case passes)
 
 set -euo pipefail
@@ -156,6 +160,126 @@ for args in "--version v -- true" "--tool t -- true" "--tool t --version v true"
   # shellcheck disable=SC2086 # the cases are word lists on purpose
   bash "$helper" $args >/dev/null 2>&1 || status=$?
   expect_eq "executed usage error for [$args]" "$status" 64
+done
+
+# The setup-suites action's own yq step, run as the action has it: its script
+# is cut out of action.yml (with awk, so the check of the yq install needs no
+# yq), with a stub `curl` that writes a stand-in binary, and the digests given
+# in the step's own variables. The checksum tool is real: each name is a
+# wrapper that records its use and runs whichever of the two this host has.
+action="$root/.github/actions/setup-suites/action.yml"
+awk '
+  /^    - name: / { in_step = ($0 == "    - name: Install pinned mikefarah yq"); in_run = 0 }
+  in_step && $0 == "      run: |" { in_run = 1; next }
+  in_run && $0 != "" && substr($0, 1, 8) != "        " { exit }
+  in_run { sub(/^        /, ""); print }
+' "$action" > "$work/yq-step.sh"
+if grep -q 'retry_download' "$work/yq-step.sh"; then
+  pass "the yq step's script was read from the action"
+else
+  fail "the yq step's script was not found in $action"
+fi
+
+real_shasum=$(command -v shasum || true)
+real_sha256sum=$(command -v sha256sum || true)
+mkdir -p "$work/bin"
+cat > "$work/bin/curl" <<'EOF'
+#!/usr/bin/env bash
+out=""
+for arg in "$@"; do
+  [ "${prev:-}" = -o ] && out=$arg
+  prev=$arg
+done
+echo "$prev" >> "$STUB_LOG/urls"
+cp "$STUB_LOG/download" "$out"
+EOF
+cat > "$work/bin/sha256sum" <<'EOF'
+#!/usr/bin/env bash
+echo sha256sum >> "$STUB_LOG/sums"
+[ -n "$REAL_SHA256SUM" ] && exec "$REAL_SHA256SUM" "$@"
+exec "$REAL_SHASUM" -a 256 "$@"
+EOF
+cat > "$work/bin/shasum" <<'EOF'
+#!/usr/bin/env bash
+echo "shasum $1 $2" >> "$STUB_LOG/sums"
+[ -n "$REAL_SHASUM" ] && exec "$REAL_SHASUM" "$@"
+shift 2
+exec "$REAL_SHA256SUM" "$@"
+EOF
+chmod +x "$work/bin/curl" "$work/bin/sha256sum" "$work/bin/shasum"
+cat > "$work/download" <<'EOF'
+#!/bin/sh
+echo "yq (https://github.com/mikefarah/yq/) version v4.47.1"
+EOF
+if [ -n "$real_shasum" ]; then
+  good=$("$real_shasum" -a 256 "$work/download")
+else
+  good=$("$real_sha256sum" "$work/download")
+fi
+good=${good%% *}
+bad=$(printf '%064d' 0)
+
+# yq_step <runner os> <runner arch> <linux digest> <macOS digest>
+# Sets: out, status, urls (the downloads asked for, space-joined), sums (the
+# checksum commands used, each once) and on_path (what the step added to PATH).
+yq_step() {
+  rm -rf "$work/runner"
+  mkdir -p "$work/runner"
+  : > "$work/urls"
+  : > "$work/sums"
+  : > "$work/github-path"
+  status=0
+  out=$(PATH="$work/bin:$PATH" STUB_LOG="$work" \
+    REAL_SHASUM="$real_shasum" REAL_SHA256SUM="$real_sha256sum" \
+    RUNNER_OS_NAME="$1" RUNNER_ARCH_NAME="$2" YQ_VERSION=v4.47.1 \
+    YQ_SHA256="$3" YQ_SHA256_DARWIN_ARM64="$4" \
+    RUNNER_TEMP="$work/runner" GITHUB_PATH="$work/github-path" \
+    GITHUB_ACTION_PATH="$(dirname "$helper")" RETRY_DOWNLOAD_PAUSES="0 0" \
+    bash "$work/yq-step.sh" 2>&1) || status=$?
+  urls=$(paste -s -d ' ' "$work/urls")
+  sums=$(sort -u "$work/sums" | paste -s -d ',' -)
+  on_path=$(cat "$work/github-path")
+}
+release=https://github.com/mikefarah/yq/releases/download/v4.47.1
+
+yq_step macOS ARM64 "$bad" "$good"
+expect_eq "yq on macOS arm64: status" "$status" 0
+expect_eq "yq on macOS arm64: the download" "$urls" "$release/yq_darwin_arm64"
+expect_eq "yq on macOS arm64: the checksum tool" "$sums" "shasum -a 256"
+expect_eq "yq on macOS arm64: on PATH" "$on_path" "$work/runner/yq-bin"
+case "$out" in
+  *"version v4.47.1"*) pass "yq on macOS arm64: the log names the version" ;;
+  *) fail "yq on macOS arm64: the log doesn't name the version: $out" ;;
+esac
+
+# The Linux digest is the good one here, so passing would mean the step
+# checked against the wrong platform's.
+yq_step macOS ARM64 "$good" "$bad"
+expect_eq "yq on macOS arm64, wrong checksum: status" "$status" 1
+expect_eq "yq on macOS arm64, wrong checksum: tried three times" "$urls" \
+  "$release/yq_darwin_arm64 $release/yq_darwin_arm64 $release/yq_darwin_arm64"
+expect_eq "yq on macOS arm64, wrong checksum: nothing on PATH" "$on_path" ""
+case "$out" in
+  *"::error title=download::downloading yq v4.47.1 failed after 3 attempts"*) pass "yq on macOS arm64, wrong checksum: the error names the download" ;;
+  *) fail "yq on macOS arm64, wrong checksum: no error line: $out" ;;
+esac
+
+yq_step Linux X64 "$good" "$bad"
+expect_eq "yq on Linux x86-64: status" "$status" 0
+expect_eq "yq on Linux x86-64: the download" "$urls" "$release/yq_linux_amd64"
+expect_eq "yq on Linux x86-64: the checksum tool" "$sums" "sha256sum"
+expect_eq "yq on Linux x86-64: on PATH" "$on_path" "$work/runner/yq-bin"
+yq_step Linux X64 "$bad" "$good"
+expect_eq "yq on Linux x86-64, wrong checksum: status" "$status" 1
+expect_eq "yq on Linux x86-64, wrong checksum: nothing on PATH" "$on_path" ""
+
+for runner in "macOS X64" "Linux ARM64" "Windows X64"; do
+  yq_step "${runner% *}" "${runner#* }" "$good" "$good"
+  expect_eq "yq on $runner: refused before any download" "$status/$urls/$on_path" "1//"
+  case "$out" in
+    *"pinned for Linux X64 and macOS ARM64 only; this runner is $runner"*) pass "yq on $runner: the message names the runner" ;;
+    *) fail "yq on $runner: unclear message: $out" ;;
+  esac
 done
 
 if [ "$failures" -ne 0 ]; then

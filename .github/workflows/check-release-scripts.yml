@@ -160,5 +160,11 @@ jobs:
       - name: Install jq (macOS)
         run: brew install jq
 
+      # required-checks_test.sh reads the workflows with yq.
+      - name: Install the pinned yq
+        uses: ./.github/actions/setup-suites
+        with:
+          yq: 'true'
+
       - name: Run release script tests on the bash 3.2 floor (macOS, system bash)
         run: scripts/check-bash-floor.sh --backend system release

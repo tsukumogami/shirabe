@@ -90,7 +90,7 @@ TODAY=$(date -u +%Y-%m-%d)
 YESTERDAY=$(day -1)
 WEEK_AGO=$(day -7)
 
-tick() { (cd "$WD" && koto next "$S" "$@" --no-cleanup 2>"$T/tick.err"); }
+tick() { (KTG_SETTLE_TRIES=1200; ktg_settle_background; cd "$WD" && koto next "$S" "$@" --no-cleanup 2>"$T/tick.err"); }
 at() { tick "$@" | jq -r '.state // empty'; }
 agent() { local s=$1; shift; (cd "$WD" && bash "$PS/$s" --session "$S" "$@"); } # a script as the agent runs it
 key() { (cd "$WD" && koto context get "$1" "$2" 2>/dev/null); }

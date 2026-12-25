@@ -305,16 +305,26 @@ impl Standin {
     }
 }
 
-/// Run `act` on a question with no such key and on the same question with
-/// all four, and require the same exit, output and koto writes of both.
+/// A command, and a key this version doesn't know, as a stored form has them
+/// after every other key.
+pub const LATER_KEYS: [(&str, &str); 2] = [
+    ("command", r#""gh pr merge 12 --squash""#),
+    ("later", r#"{"a": 1}"#),
+];
+
+/// Run `act` on a question with no such key, on the same question with all
+/// four and on the same with [`LATER_KEYS`], and require the same exit,
+/// output and koto writes of each.
 /// `act` serves its question with the stored content it is given.
 pub fn same_with_declared_keys(act: impl Fn(&[u8]) -> (std::process::Output, Vec<String>)) {
     let plain = stored_of(&good());
     let (want, want_writes) = act(&plain);
-    let (got, got_writes) = act(&stored_with(&plain, &DECLARED_KEYS));
     assert!(want.status.success(), "{want:?}");
     assert!(!want_writes.is_empty(), "nothing was written");
-    assert_eq!(got.status.code(), want.status.code(), "{got:?}");
-    assert_eq!(json(&got.stdout), json(&want.stdout));
-    assert_eq!(got_writes, want_writes);
+    for keys in [&DECLARED_KEYS[..], &LATER_KEYS[..]] {
+        let (got, got_writes) = act(&stored_with(&plain, keys));
+        assert_eq!(got.status.code(), want.status.code(), "{got:?}");
+        assert_eq!(json(&got.stdout), json(&want.stdout));
+        assert_eq!(got_writes, want_writes);
+    }
 }

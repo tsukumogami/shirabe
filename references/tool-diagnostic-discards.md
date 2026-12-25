@@ -482,6 +482,12 @@ skills/coordinate/scripts/state-holding.sh	if JCWD=$(jq -er 'select(type == "obj
 # shirabe#1910 -- --reroot-plan asks whether the run was rebound into this
 # checkout. A session bound to a directory that is not a git checkout is not.
 skills/execute/scripts/record-coord-setup.sh	exec_dir=$(git -C "$exec_dir" rev-parse --show-toplevel 2>/dev/null) || return 1	1	128	A session whose execution_dir isn't a git checkout, such as a workspace root, isn't bound here, and that keep is meant to be quiet; the recorded plan_abs is kept and the caller prints plan_abs=kept.	shirabe#1910
+# The two background reads of /coordinate (report_questions, pick_facts): the
+# count they share, and the two keys pick_facts reads back to save itself a
+# read or a write, neither of which exists on a first visit.
+skills/coordinate/scripts/background-lib.sh	STOPPED=$(printf '%s' "$runs" | jq -r '.stderr' | sed -n "s/^$PROG: reading //p" | tail -1)	1	5	Nothing is discarded: jq reads the failed run's stored stderr as a field, its own stderr isn't redirected, and the same JSON was parsed three times just above.	shirabe#2270
+skills/coordinate/scripts/pick-facts.sh	|| ! "$KOTO" context get "$DRIFT_SESSION" coord/merged_told.json < /dev/null 2>/dev/null \	1	1	A key that isn't there yet is the ordinary case on a first visit, and any other failed read is taken the same way: the visit goes to the record's entries, whose own read reports its failure.	shirabe#3007
+skills/coordinate/scripts/pick-facts.sh	"$KOTO" context get "$SESSION" coord/pick_slice.json < /dev/null 2>/dev/null | cmp -s - "$T/pick_slice.json" \	1	1	A slice that is missing or can't be read compares as different, so it is written, and a store that is really down fails that write, which is reported.	shirabe#3041
 # The build-output cleanup: clean-build-output.sh and the records library it
 # shares with the verification runner. The script's output is one line per
 # declared path plus its own build-output: lines, and it exits 0 on every

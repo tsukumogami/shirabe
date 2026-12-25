@@ -212,6 +212,7 @@ skills/coordinate/koto-templates/coordinate.md	off_path_facts	not-waiting
 skills/coordinate/koto-templates/coordinate.md	origin_hold	marked	[{"kind":"need","needs":["context:origin_question"]}]		
 skills/coordinate/koto-templates/coordinate.md	pick	not-waiting			
 skills/coordinate/koto-templates/coordinate.md	pick_facts	not-waiting			
+skills/coordinate/koto-templates/coordinate.md	pick_unread	not-waiting			
 skills/coordinate/koto-templates/coordinate.md	posture_ask	marked	[{"kind":"next-instruction"}]		
 skills/coordinate/koto-templates/coordinate.md	predecessor_carry	not-waiting			
 skills/coordinate/koto-templates/coordinate.md	quiet_check	not-waiting			
