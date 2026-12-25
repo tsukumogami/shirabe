@@ -23,6 +23,7 @@
 
 set -uo pipefail
 . "$(dirname "$0")/../scripts/lib/koto-test-guard.sh" || exit 1
+. "$(dirname "$0")/../scripts/lib/process-running-testlib.sh" || exit 1
 # check-skill validates with SHIRABE_BIN when it is set (CI sets it for some
 # suites); these fixtures exercise the stubs, so it is cleared here and set
 # only by the case that tests it.
@@ -922,7 +923,7 @@ sleep 0.5
 alive=""
 for f in "$MARKS"/pid.*; do
     [ -f "$f" ] || continue
-    kill -0 "$(cat "$f")" 2>/dev/null && alive="$alive $(cat "$f")"
+    process_running "$(cat "$f")" && alive="$alive $(cat "$f")"
 done
 if [ "$(ls "$MARKS" | grep -c '^pid\.')" = 4 ] && [ -z "$alive" ]; then
     pass "a stopped check stops the suites it started, and what they started"
@@ -973,7 +974,7 @@ stopped_tree() {
     sleep 0.5
     for f in "$MARKS"/pid.*; do
         [ -f "$f" ] || continue
-        kill -0 "$(cat "$f")" 2>/dev/null && alive="$alive $(basename "$f")=$(cat "$f")"
+        process_running "$(cat "$f")" && alive="$alive $(basename "$f")=$(cat "$f")"
     done
     if [ "$(ls "$MARKS" | grep -c '^pid\.')" = "$want" ] && [ -z "$alive" ]; then
         pass "a plain TERM to the check ($mode group) stops its suites' deepest descendants and a suite ignoring TERM${2:+, $2}"
@@ -1971,7 +1972,7 @@ wait_for_case() {
 case_alive() {
     local f alive=""
     for f in "$ROOT/case.pid" "$ROOT/child.pid"; do
-        [ -s "$f" ] && kill -0 "$(cat "$f")" 2>/dev/null && alive="$alive $(cat "$f")"
+        [ -s "$f" ] && process_running "$(cat "$f")" && alive="$alive $(cat "$f")"
     done
     printf '%s' "$alive"
 }
@@ -2011,9 +2012,11 @@ else
 fi
 
 # With several cases running, a TERM kills each one's group and starts none of
-# those still waiting. many.sh leaves its pid in pid.<name>.
+# those still waiting. many.sh leaves its pid in pid.<name> and its child's in
+# pid.<name>.child. The runner reaps many.sh itself but not the child, so only
+# the child can be found dead and not yet reaped.
 case_repo
-printf '#!/bin/sh\necho $$ > "pid.$1"\nsleep 300\n' > "$ROOT/scripts/cases/many.sh"
+printf '#!/bin/sh\nsleep 300 &\necho $! > "pid.$1.child"\necho $$ > "pid.$1"\nwait\n' > "$ROOT/scripts/cases/many.sh"
 chmod +x "$ROOT/scripts/cases/many.sh"
 cat > "$ROOT/skills/demo/evals/evals.json" <<'EOF'
 {"skill_name": "demo", "evals": [
@@ -2036,14 +2039,15 @@ RC=$?
 sleep 0.5
 alive=""
 for p in "$ROOT"/pid.*; do
-    [ -s "$p" ] && kill -0 "$(cat "$p")" 2>/dev/null && alive="$alive $(cat "$p")"
+    [ -s "$p" ] && process_running "$(cat "$p")" && alive="$alive ${p##*/}=$(cat "$p")"
 done
-if [ "$RC" = 143 ] && [ -s "$ROOT/pid.two" ] && [ ! -e "$ROOT/pid.three" ] && [ -z "$alive" ] \
+if [ "$RC" = 143 ] && [ -s "$ROOT/pid.two" ] && [ -s "$ROOT/pid.two.child" ] \
+    && [ ! -e "$ROOT/pid.three.child" ] && [ ! -e "$ROOT/pid.three" ] && [ -z "$alive" ] \
     && [ -z "$(ls "$WORK/many-tmp")" ]; then
     pass "TERM with two cases running kills both, starts no third and leaves no scratch directory"
 else
     fail "TERM with two cases running: exit $RC, alive:${alive:- none}, left [$(ls "$WORK/many-tmp")], $(ls "$ROOT" | grep pid | tr '\n' ' ')"
-    for p in $alive; do kill -KILL "$p" 2>/dev/null; done
+    for p in $alive; do kill -KILL "${p#*=}" 2>/dev/null; done
 fi
 
 # -- The coordinate skill's own selection ----------------------------------------
@@ -2608,7 +2612,7 @@ stop_placed() {
     LEFT=""
     for f in "$MARKS/pid.slow" "$MARKS/pid.slow.child"; do
         p=$(cat "$f" 2>/dev/null) || continue
-        kill -0 "$p" 2>/dev/null && LEFT="$LEFT ${f##*/}"
+        process_running "$p" && LEFT="$LEFT ${f##*/}"
     done
     kill_slow
     read_summary "$SUMF"
