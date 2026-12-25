@@ -1388,6 +1388,9 @@ else
 fi
 
 # A need already met is not raised at all.
+# The mode is set, not left to the umask: under 0002 the directory would be
+# group-writable and the need open.
+chmod 755 "$T/host/b"
 OUT=$(bash "$NR" --session rc --need "reserved-step host $T/host/b" 2>"$T/rc-raise.err")
 q pending --in rc >"$T/rc-pb.out" 2>>"$T/stderr.log"
 if [ "${OUT%% *}" = met ] \
