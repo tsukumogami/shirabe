@@ -130,7 +130,8 @@ skills/work-on/scripts/verification-hosted-coverage_test.sh
 skills/work-on/scripts/verification-route_test.sh
 # A unit whose definition the branch changes, from the runner's exit 16 to its
 # hosted job, against git fixtures: stubs koto, gh and the local runner. The
-# cases that look a hosted job up need yq, and the suite skips there without it.
+# cases that look a hosted job up need yq, which the macOS jobs install; the
+# floor image has it too, and without it the suite skips there.
 skills/work-on/scripts/verification-changed_test.sh
 # The verification runner and verdict against git fixtures and a
 # koto stand-in; its real-koto case skips without koto.

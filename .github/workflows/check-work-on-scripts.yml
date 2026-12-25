@@ -220,6 +220,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # The changed-unit suite looks its hosted jobs up with yq.
+      - name: Install the pinned yq
+        uses: ./.github/actions/setup-suites
+        with:
+          yq: 'true'
+
       # The floor check. It goes through the runner rather than calling
       # /bin/bash directly so the whole process tree stays on 3.2, and so it
       # is the same command a developer runs locally. It runs slice
