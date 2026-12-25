@@ -92,7 +92,7 @@ mkfix() {
     mkdir -p "$dir"
     cd "$dir" || exit 2
     git init -q -b main .
-    mkdir -p .claude/shirabe-extensions .github/workflows .github/actions/setup scripts/ci src docs
+    mkdir -p .claude/shirabe-extensions .github/workflows .github/actions/setup tools/prep scripts/ci src docs
     # In the working tree a unit only says that it ran there.
     cat > scripts/run-suites.sh <<'EOF'
 #!/bin/sh
@@ -113,6 +113,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: ./.github/actions/setup
+      - uses: ./tools/prep
       - run: scripts/run-suites.sh --list scripts/ci/t.list
 EOF
     cat > .github/workflows/caller.yml <<'EOF'
@@ -135,6 +136,7 @@ jobs:
       - run: echo other
 EOF
     printf 'name: setup\nruns:\n  using: composite\n  steps: []\n' > .github/actions/setup/action.yml
+    cp .github/actions/setup/action.yml tools/prep/action.yml
     echo base > src/main.txt
     echo base > docs/a.md
     jq -n '
@@ -412,6 +414,14 @@ fresh action
 widen
 echo '# a comment' >> .github/actions/setup/action.yml
 route_case "an action the job uses changed" 1 ".github/actions/setup/action.yml changed since the merge-base"
+fresh action-elsewhere
+widen
+echo '# a comment' >> tools/prep/action.yml
+route_case "an action the job uses from outside .github changed" 1 "tools/prep/action.yml changed since the merge-base"
+fresh dot-github
+widen
+echo 'self-hosted-runner: {}' > .github/actionlint.yaml
+route_case "another file under .github changed" 1 ".github/actionlint.yaml changed since the merge-base"
 fresh runner
 widen
 echo '# a comment' >> scripts/run-suites.sh
