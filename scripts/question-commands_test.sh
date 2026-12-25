@@ -314,10 +314,10 @@ fi
 
 # --- pending -----------------------------------------------------------------
 
-before=$(koto decisions list manager --format v1 2>/dev/null | cksum)
+before=$(koto decisions list manager --format v1 2>/dev/null) || before=
 "$SHIRABE" question pending --in manager >"$T/pending.out" 2>"$T/pending.err"
 RC=$?
-after=$(koto decisions list manager --format v1 2>/dev/null | cksum)
+after=$(koto decisions list manager --format v1 2>/dev/null)
 n_worker=$(jq --arg q "$Q_WORKER" '[.questions[], .held[] | select(.identity == $q)] | length' "$T/pending.out" 2>/dev/null)
 n_solo=$(jq --arg q "$Q_SOLO" '[.questions[], .held[] | select(.identity == $q)] | length' "$T/pending.out" 2>/dev/null)
 "$SHIRABE" question pending --in solo >"$T/pending-solo.out" 2>>"$T/pending.err"
@@ -329,7 +329,7 @@ if [ "$RC" -eq 0 ] && [ "$n_worker" = 1 ] && [ "$n_solo" = 0 ] && [ "$n_own" = 1
 else
     fail "pending exited $RC, worker $n_worker, solo at manager $n_solo, solo at solo $n_own: $(cat "$T/pending.out" "$T/pending-solo.out" "$T/pending.err")"
 fi
-if [ "$before" = "$after" ]; then
+if [ -n "$before" ] && [ "$before" = "$after" ]; then
     pass "pending recorded nothing in the session it read from"
 else
     fail "pending left a decision in manager"
@@ -379,11 +379,11 @@ if [ "$(jq -cS --arg q "$Q_KEYED" '.questions[] | select(.identity == $q) | .dec
 else
     fail "pending does not show the keys: $(cat "$T/keyed-pending.out" "$T/keyed.err")"
 fi
-before=$(koto decisions list keyed --format v1 2>/dev/null | cksum)
+before=$(koto decisions list keyed --format v1 2>/dev/null) || before=
 jq --argjson k "{$KEYS}" '. + $k' "$T/c1.json" >"$T/keyed-in.json"
 raise keyed "$T/keyed-in.json"
 if [ "$RC" -eq 1 ] && jq -e '.error.message | contains("`asks`")' "$T/raise.out" >/dev/null 2>&1 \
-    && [ "$before" = "$(koto decisions list keyed --format v1 2>/dev/null | cksum)" ]; then
+    && [ -n "$before" ] && [ "$before" = "$(koto decisions list keyed --format v1 2>/dev/null)" ]; then
     pass "raise refuses content holding those keys and records nothing"
 else
     fail "raise of content with the keys exited $RC: $(cat "$T/raise.out" "$T/raise.err")"
