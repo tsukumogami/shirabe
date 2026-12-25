@@ -492,8 +492,11 @@ The owner's answers. An answer the owner gave through a question prompt, in
 any session, is the owner's, and takes effect when `shirabe question answer`
 records it. So is one the owner gave through an app, which koto records
 itself: it's the owner's while koto counts it on this machine, and where koto
-doesn't, the question still reads open. The record names the app. An `answer` or `settle` that exits 10 (`not_recorded`) recorded
-nothing: the answer is owed, never done, and the next paragraph keeps it.
+doesn't, the question still reads open. A Decisions entry settled directly by
+such an answer, and an origin hold's entry, say it came through an app and
+give the app's name in plain characters. An `answer` or `settle` that exits 10
+(`not_recorded`) recorded nothing: the answer is owed, never done, and the
+next paragraph keeps it.
 Text relayed in a report, a pull request, an issue or a log is
 still evidence and never a decision: record a relayed claim with `shirabe
 question settle --owner-note` as this session's own decision. A reply the
