@@ -73,6 +73,13 @@
 #   slow               one line per call prefix that answers late,
 #                      "<prefix>|<seconds>": the call sleeps that long, then
 #                      answers as usual; the first matching line counts
+#   meet               one line per call prefix whose calls wait for each
+#                      other, "<prefix>|<n>": a call waits until <n> calls of
+#                      that prefix have started, then answers as usual. Calls
+#                      made one after another never meet, so the first hangs
+#                      (60 seconds at most), whatever the machine's speed; the
+#                      first matching line counts
+#   met-<line>-<pid>   written by the stand-in: a call that `meet` counted
 #   deadline-flag      present: the stand-in offers koto's read deadline
 #                      flag (`--deadline-secs <n>`, tsukumogami/koto#855).
 #                      `decisions <cmd> --help` lists it, and a call that
@@ -176,6 +183,25 @@ if [ -f "$D/slow" ]; then
                 ;;
         esac
     done < "$D/slow"
+fi
+
+if [ -f "$D/meet" ]; then
+    n=0
+    while IFS= read -r line || [ -n "$line" ]; do
+        n=$((n + 1))
+        [ -n "$line" ] || continue
+        case "$*" in
+            "${line%%|*}"*)
+                : > "$D/met-$n-$$"
+                for ((i = 0; i < 1200; i++)); do
+                    met=("$D/met-$n-"*)
+                    if [ "${#met[@]}" -ge "${line#*|}" ]; then break; fi
+                    sleep 0.05
+                done
+                break
+                ;;
+        esac
+    done < "$D/meet"
 fi
 
 refuse() { # refuse <code> <error> [field]
