@@ -256,7 +256,7 @@ vc_check() {
 # vc_compare <root> <head> <mb> <record> <ids json> <dir>: the rest of
 # vc_check, with a scratch directory of its own.
 vc_compare() {
-    local root=$1 head=$2 mb=$3 rec=$4 ids=$5 dir=$6 old new where lists list targets jobs changed branch wfs acts bad
+    local root=$1 head=$2 mb=$3 rec=$4 ids=$5 dir=$6 old new where lists list targets jobs changed branch wfs acts edited bad
     VC_DEFAULT=$(jq -r .default_commit "$rec")
     branch=$(jq -r .default_branch "$rec")
     if ! git -C "$root" cat-file -e "$VC_DEFAULT^{commit}" 2>/dev/null; then
@@ -318,8 +318,14 @@ EOF
         vc_cause "the hosted jobs of the changed units could not be looked up"
         return 1
     fi
-    bad=$(jq -r '.[] | select((.jobs | length) == 0 or (.missing | length) > 0)
-                 | "no job a pull request starts for this change runs unit \(.key)"' <<<"$jobs") \
+    # The workflow comparison below needs a job to start from, so a workflow
+    # edit that takes the unit's job out of the lookup is named here.
+    edited=$(jq -r '[.[] | select(startswith(".github/workflows/"))][:5] | join(", ")' <<<"$changed") \
+        || { vc_cause "the changed paths could not be read"; return 1; }
+    bad=$(jq -r --arg edited "$edited" '
+            .[] | select((.jobs | length) == 0 or (.missing | length) > 0)
+            | "no job a pull request starts for this change runs unit \(.key), by the rules of ci-argv-jobs.sh"
+              + (if $edited == "" then "" else "; the commit changes \($edited), which may be why" end)' <<<"$jobs") \
         || { vc_cause "the hosted jobs of the changed units could not be read"; return 1; }
     [ -z "$bad" ] || { vc_causes "$bad"; return 1; }
     if ! wfs=$(jq -c '[.[].jobs[].workflow | ltrimstr("./")] | unique' <<<"$jobs") \

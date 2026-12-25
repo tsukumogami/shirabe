@@ -689,6 +689,12 @@ fresh matrixjob
 widen
 route_case "a hosted job with a matrix" 1 "the hosted job suites of $WF reports under another name"
 
+echo "--- a workflow edit that takes the job out of the lookup"
+mkfix offhost
+sed 's/^\( *runs-on:\).*/\1 self-hosted/' "$WF" > "$WORKDIR/wf.new" && cat "$WORKDIR/wf.new" > "$WF"
+widen
+route_case "a hosted job moved to a runner the lookup doesn't count" 1 "the commit changes $WF, which may be why"
+
 echo "--- the default branch moved between the record and the merge-base"
 # The runner compared with the commit before the hosted runner changed on main,
 # so only the record's own pair of commits shows that change.

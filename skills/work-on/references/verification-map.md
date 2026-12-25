@@ -979,7 +979,7 @@ skip closes the route, and so does a branch shared with other work items (a chil
 | adds entries to the unit's `paths`, and to its suite-list entry | exit 5: its hosted job may settle it, at the same head |
 | removes an entry from `paths`, or reorders them | exit 1 |
 | changes the unit's `run`, `env`, tools or any other field | exit 1 |
-| empties the unit's `run`, or adds an exclusion (`!`) to its `paths` | the runner refuses the whole map (exit 2), so every unit of the call runs in the working tree, with the command the merge-base's map gives it: the unit is held to its old command |
+| empties the unit's `run`, or adds an exclusion (`!`) to its `paths` | the runner refuses the whole map (exit 2), so every unit of the call runs in the working tree, with the command the merge-base's map gives it. That command reads the suite list as the branch has it, so an edited list entry counts there |
 | removes the unit | exit 1 |
 
 With the route closed the ways out are a commit that answers the message, landing the

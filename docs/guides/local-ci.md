@@ -136,7 +136,8 @@ any other field, or removes the unit gets no such leave, and neither does one
 that changes the hosted job's workflow. The job has to have passed, and its
 log has to show that it ran the unit. An empty `run`, or a `!` in `paths`, is
 a map error, which exits 2, and `/work-on` then runs the unit in the working
-tree with the command the map has at the merge-base. The conditions are listed in
+tree with the command the map has at the merge-base, which reads the suite
+list as the branch has it. The conditions are listed in
 `skills/work-on/references/verification-map.md` (A unit the commit changes).
 
 What is compared is the unit as it would run on each side: here, under the
