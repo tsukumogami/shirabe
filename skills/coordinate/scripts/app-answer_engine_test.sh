@@ -257,7 +257,7 @@ SH
 } > "$T/stored/koto"
 chmod +x "$T/stored/koto"
 for c in true false; do
-    jq -c --argjson c "$c" '.counted = $c | .option = "Yes" | .decision.subject = {text: "Yes", option: "Yes"}' \
+    jq -c --argjson c "$c" '.counted = $c | .governs = $c | .option = "Yes" | .decision.subject = {text: "Yes", option: "Yes"}' \
         "$REPO_ROOT/scripts/fixtures/app-answer/show.json" > "$T/stored/show.json"
     PATH="$T/stored:$PATH" bash "$HERE/standing-provenance.sh" asker 000000000004 > "$T/facts" 2> "$T/err"
     want=inferred

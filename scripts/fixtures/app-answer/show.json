@@ -5,6 +5,7 @@
   "status": "in-effect",
   "reading": "program",
   "counted": true,
+  "governs": true,
   "settled_by": "person-program",
   "program": "desk-app",
   "option": "SQLite",

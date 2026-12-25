@@ -567,6 +567,7 @@ qready; answered "$QA" answered SQLite
 # The answer given through an app, in the exact form the koto release with
 # koto#1286 prints. koto shows the question closed by it only where it counts.
 cp "$HERE/../../../scripts/fixtures/app-answer/show.json" "$(KD show)/director_000000000001.json"
+route "unrecorded-answer 1 koto" decision_answer
 rd --answer; wrote "--answer: an answer given through an app settles the entry"
 case "$(f 1 evidence)" in *"koto answer director:000000000001 (given through an app, desk-app): SQLite"*) ok "  ... and its evidence names the app" ;; *) bad "  ... and its evidence names the app" "$(f 1 evidence)" ;; esac
 eq "  ... decided by the owner" "settled|person owner" "$(f 1 state)|$(f 1 decided_by)"

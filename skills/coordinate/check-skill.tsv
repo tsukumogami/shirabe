@@ -95,7 +95,6 @@ cost	coordinate-outcome_engine_test.sh	66
 cost	discipline-session_engine_test.sh	62
 cost	state-narrowing_test.sh	61
 cost	findings-owed_test.sh	60
-cost	app-answer_engine_test.sh	60
 cost	alignment-call_test.sh	55
 cost	off-path_engine_test.sh	55
 cost	standing-rules_engine_test.sh	54
@@ -256,3 +255,4 @@ own-slice	coordinate-takeover-load_engine_test.sh
 # report-questions-slow_engine_test.sh was measured alone in one run (19 user
 # plus 30 system CPU seconds), rounded up.
 cost	report-questions-slow_engine_test.sh	50
+cost	app-answer_engine_test.sh	17
