@@ -22,6 +22,10 @@
 # issue there, an empty one reads it here, and a missing or malformed one is a
 # failed summary with no gh call.
 #
+# And it checks the sign-in: only the account gh uses counts, an older gh
+# without --active is asked the old way, and a failed check's warning gives
+# gh's reason with no account name, path or token in it.
+#
 # Usage: extract-context_test.sh
 #
 # Exit codes:
@@ -240,6 +244,116 @@ check_no_guess "an --issue-repo with a character outside owner/repo"
 run_xrepo --session xrepo --issue-repo 'acme/tracker
 evil/x'
 check_no_guess "an --issue-repo with a newline"
+
+# The sign-in check. This gh stub answers `auth status --active` and plain
+# `auth status` from files, in gh's own words, and logs every call. A GH_TOKEN
+# in the environment is the account gh uses, so --active passes with one, as
+# the real gh does. Every name, path and token here is made up.
+AUTH="$WORKDIR/auth"
+mkdir -p "$AUTH/bin"
+cat >"$AUTH/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+echo "$*" >> "$AUTH_DIR/calls"
+case "$*" in
+    "auth status --active") which=active ;;
+    "auth status") which=all ;;
+    "issue view "*) echo "the issue body"; exit 0 ;;
+    *) exit 64 ;;
+esac
+if [ "$which" = active ] && [ "${GH_TOKEN:-}" = "ghp_MADEUPgood" ]; then exit 0; fi
+cat "$AUTH_DIR/$which.text" >&2
+exit "$(cat "$AUTH_DIR/$which.rc")"
+EOF
+chmod +x "$AUTH/bin/gh"
+
+STALE_ACCOUNT='github.com
+  X Failed to log in to github.com account made-up-user (/home/made-up-user/.config/gh/hosts.yml)
+  - Active account: true
+  - Token: gho_MADEUPabc************
+  - The token in keyring is invalid.
+  - To re-authenticate, run: gh auth login -h github.com
+  - To forget about this account, run: gh auth logout -h github.com -u made-up-user'
+UNKNOWN_FLAG='unknown flag: --active
+
+Usage:  gh auth status [flags]'
+
+# run_auth <active rc> <active text> <all rc> <all text> [<GH_TOKEN>]: sets OUT
+# (the JSON summary), PRINTED (all the script printed, stderr included), CALLS
+# (the sign-in calls, one per line) and STORED.
+run_auth() {
+    printf '%s\n' "$1" > "$AUTH/active.rc"
+    printf '%s\n' "$2" > "$AUTH/active.text"
+    printf '%s\n' "$3" > "$AUTH/all.rc"
+    printf '%s\n' "$4" > "$AUTH/all.text"
+    rm -f "$AUTH/calls" "$AUTH/stored"
+    PRINTED=$(cd "$RUN" && unset GITHUB_TOKEN && GH_TOKEN="${5:-}" AUTH_DIR="$AUTH" \
+        KOTO_LOG="$AUTH/koto.log" KOTO_STORED="$AUTH/stored" KOTO_BIN="$STUBS/koto-store" \
+        PATH="$BIN:$AUTH/bin:/usr/bin:/bin" "$BASH" "$SCRIPT" 123 --session auth --issue-repo "" 2>&1)
+    OUT=$(printf '%s\n' "$PRINTED" | sed -n '/^{/,$p')
+    CALLS=$(grep '^auth ' "$AUTH/calls" 2>/dev/null)
+    STORED=$(cat "$AUTH/stored" 2>/dev/null)
+}
+goes_on() { # goes_on <label>
+    if [ "$STORED" = "the issue body" ]; then pass "$1: the issue is read and stored"; else fail "$1: the script stopped: $OUT"; fi
+}
+# stops_saying <label> <text>: the check failed as it always has, and the one
+# warning holds the text and nothing that names an account, a path or a token.
+stops_saying() {
+    local label="$1" warning
+    expect "$label: status is failed" "failed" "$(printf '%s' "$OUT" | jq -r '.status' 2>/dev/null)"
+    expect "$label: the error is the one callers know" "gh CLI not authenticated" "$(printf '%s' "$OUT" | jq -r '.error' 2>/dev/null)"
+    expect "$label: nothing stored" "" "$STORED"
+    warning=$(printf '%s' "$OUT" | jq -r '.warnings | if length == 1 then .[0] else empty end' 2>/dev/null)
+    case "$warning" in *"$2"*) pass "$label: the warning says why" ;; *) fail "$label: expected a warning with [$2], got: $OUT" ;; esac
+    case "$warning" in
+        *network*keyring*"signing in again"*) pass "$label: the warning names other causes before signing in again" ;;
+        *) fail "$label: signing in again is not the last of several remedies: $warning" ;;
+    esac
+    if grep -qiE 'made-up|MADEUP|gh[a-z]_|github_pat|/home|hosts\.yml' <<<"$PRINTED"; then
+        fail "$label: an account, path or token came out: $PRINTED"
+    else
+        pass "$label: no account, path or token comes out"
+    fi
+}
+
+run_auth 0 "" 1 "$STALE_ACCOUNT"
+goes_on "a stale account gh does not use"
+expect "a stale account gh does not use: one sign-in call" "auth status --active" "$CALLS"
+
+run_auth 1 "$STALE_ACCOUNT" 1 "$STALE_ACCOUNT"
+stops_saying "a stale account gh uses" "The token in keyring is invalid."
+expect "a stale account gh uses: not asked again the old way" "auth status --active" "$CALLS"
+
+run_auth 1 "$UNKNOWN_FLAG" 0 ""
+goes_on "an older gh without --active, signed in"
+expect "an older gh without --active: asked the old way" "auth status --active
+auth status" "$CALLS"
+run_auth 1 "$UNKNOWN_FLAG" 1 "$STALE_ACCOUNT"
+stops_saying "an older gh without --active, not signed in" "The token in keyring is invalid."
+
+run_auth 1 "$STALE_ACCOUNT" 1 "$STALE_ACCOUNT" ghp_MADEUPgood
+goes_on "a GH_TOKEN that works beside a stale stored account"
+run_auth 1 'github.com
+  X Failed to log in to github.com using token (GH_TOKEN)
+  - Active account: true
+  - The token in GH_TOKEN is invalid.' 1 "" ghp_MADEUPbad
+stops_saying "a GH_TOKEN that fails" "The token in GH_TOKEN is invalid."
+
+run_auth 1 'You are not logged into any GitHub hosts. To log in, run: gh auth login' 1 ""
+stops_saying "no account at all" "You are not logged into any GitHub hosts."
+run_auth 1 'github.com
+  X Timeout trying to log in to github.com account made-up-user (keyring)
+  - Active account: true' 1 ""
+stops_saying "a timeout" "Timeout trying to log in."
+# What the token is in is copied only when it is a name gh itself uses.
+run_auth 1 '  - The token in /home/made-up-user/.config/gh/hosts.yml is invalid.' 1 ""
+stops_saying "a token kept in a file" "The stored token is invalid."
+run_auth 1 '  - The token in keyring gho_MADEUPabc is invalid.' 1 ""
+stops_saying "a token where the source should be" "The stored token is invalid."
+run_auth 1 'made-up-user gho_MADEUPabc: words gh has never used' 1 ""
+stops_saying "words this script does not know" "gh gave no reason this script knows"
+run_auth 1 "" 1 ""
+stops_saying "no words at all" "gh gave no reason this script knows"
 
 # The header, usage line and JSON contract carry no fallback. The old file's
 # name is built from two pieces so this file doesn't name it either.

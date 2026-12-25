@@ -41,7 +41,11 @@ impl Sandbox {
             "#!/bin/sh\n\
              printf '%s\\n' \"$1\" >> \"$GH_CALLS\"\n\
              case \"$1 $2\" in\n\
-             'auth status') exit \"$GH_AUTH_EXIT\" ;;\n\
+             'auth status')\n\
+             if [ \"$3\" != --active ]; then exit \"$GH_ALL_EXIT\"; fi\n\
+             if [ -n \"$GH_OLD\" ]; then echo 'unknown flag: --active' >&2; exit 1; fi\n\
+             if [ \"$GH_TOKEN\" = made-up ]; then exit 0; fi\n\
+             exit \"$GH_ACTIVE_EXIT\" ;;\n\
              'api repos/'*/pulls/*) printf '{\"body\":\"No closing line.\"}' ;;\n\
              'api repos/'*/issues/*) printf '{\"state\":\"open\"}' ;;\n\
              *) exit 64 ;;\n\
@@ -55,9 +59,17 @@ impl Sandbox {
         Self { dir }
     }
 
-    /// Validate the three documents. `pr` sets the pull request context,
-    /// without which none of them needs a GitHub read.
+    /// Validate the three documents with every account of `gh` answering
+    /// alike. `pr` sets the pull request context, without which none of them
+    /// needs a GitHub read.
     fn validate(&self, auth_exit: &str, pr: bool) -> Output {
+        self.validate_as(auth_exit, auth_exit, &[], pr)
+    }
+
+    /// The same, with `active` the exit of `gh auth status --active` and `all`
+    /// that of plain `gh auth status`, which fails when any stored account
+    /// does.
+    fn validate_as(&self, active: &str, all: &str, env: &[(&str, &str)], pr: bool) -> Output {
         let path = format!(
             "{}:{}",
             self.dir.join("bin").display(),
@@ -74,7 +86,11 @@ impl Sandbox {
             ])
             .env("PATH", path)
             .env("GH_CALLS", self.dir.join("calls"))
-            .env("GH_AUTH_EXIT", auth_exit)
+            .env("GH_ACTIVE_EXIT", active)
+            .env("GH_ALL_EXIT", all)
+            .env_remove("GH_OLD")
+            .env_remove("GH_TOKEN")
+            .env_remove("GITHUB_TOKEN")
             .env_remove("GITHUB_REF")
             .env_remove("GITHUB_EVENT_PATH")
             .env_remove("GITHUB_REPOSITORY")
@@ -83,7 +99,7 @@ impl Sandbox {
             cmd.env("GITHUB_REPOSITORY", "tsukumogami/shirabe")
                 .env("SHIRABE_PR_NUMBER", "153");
         }
-        cmd.output().unwrap()
+        cmd.envs(env.iter().copied()).output().unwrap()
     }
 
     /// How many calls of one kind (`auth` or `api`) the stand-in logged.
@@ -152,4 +168,42 @@ fn nobody_signed_in_is_still_reported_for_each_document() {
         text(&out)
     );
     sb.assert_calls(1, 0);
+}
+
+#[test]
+fn a_stale_account_gh_does_not_use_stops_no_read() {
+    let sb = Sandbox::new("stale-inactive");
+    let out = sb.validate_as("0", "1", &[], true);
+    assert!(!text(&out).contains(NO_CREDENTIALS), "{}", text(&out));
+    sb.assert_calls(1, 6);
+}
+
+#[test]
+fn an_older_gh_without_the_flag_is_asked_the_old_way() {
+    let sb = Sandbox::new("old-gh");
+    let out = sb.validate_as("0", "0", &[("GH_OLD", "1")], true);
+    assert!(!text(&out).contains(NO_CREDENTIALS), "{}", text(&out));
+    // The refused flag, then the old check, once for the whole run.
+    sb.assert_calls(2, 6);
+}
+
+#[test]
+fn an_older_gh_with_nobody_signed_in_is_still_reported() {
+    let sb = Sandbox::new("old-gh-signed-out");
+    let out = sb.validate_as("0", "1", &[("GH_OLD", "1")], true);
+    assert_eq!(
+        text(&out).matches(NO_CREDENTIALS).count(),
+        3,
+        "{}",
+        text(&out)
+    );
+    sb.assert_calls(2, 0);
+}
+
+#[test]
+fn a_token_in_the_environment_counts_as_signed_in() {
+    let sb = Sandbox::new("env-token");
+    let out = sb.validate_as("1", "1", &[("GH_TOKEN", "made-up")], true);
+    assert!(!text(&out).contains(NO_CREDENTIALS), "{}", text(&out));
+    sb.assert_calls(1, 6);
 }
