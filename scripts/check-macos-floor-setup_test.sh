@@ -688,8 +688,9 @@ done
 # -- yq comes from setup-suites ------------------------------------------------
 
 # yq_tree: a clean tree whose demo suite runs yq. Its own job and
-# macos-floor.yml's matrix job both get yq from setup-suites. other only names
-# yq, in comments, messages and a heredoc, and gets none.
+# macos-floor.yml's matrix job both get yq from setup-suites. other has yq only
+# in full-line comments, inside longer words and in the message that it's
+# required, and gets none.
 yq_tree() {
     fresh
     NOT_DAILY=""
@@ -704,20 +705,8 @@ yq_tree() {
     cat >"$ROOT/scripts/other_test.sh" <<'EOF'
 # yq reads the file here
   # yq again; yq
-echo "other: yq is required" # not yq either
-echo "install the tools; yq is one ($x)"
-xargs -0 grep -l yq <"$x"
-printf '%s\n' 'needs jq (yq is optional)'
-true # it reads x; yq is what it reads it with
-echo "run $(date) first; yq is needed
-yq is needed here too"
-cat <<TEXT
-yq isn't run here
-TEXT
-cat <<\END-OF
-yq . isn't run here either
-END-OF
-echo "the end"
+echo "$yqs and myyq"
+echo "other: yq is required" >&2
 EOF
     printf 'true\n' >"$ROOT/scripts/short_test.sh"
     yq -i '.jobs.test.steps |= [.[0], {"uses": "./.github/actions/setup-suites", "with": {"yq": "true"}}] + .[1:]' \
@@ -733,7 +722,7 @@ yq_fails() {
 yq_tree
 check
 if [ "$RC" -eq 0 ]; then
-    pass "a suite that runs yq, given it by setup-suites in both its jobs, passes, and one that only names yq needs none"
+    pass "a suite that runs yq, given it by setup-suites in both its jobs, passes, and one that only comments on yq or says it's required needs none"
 else
     fail "yq clean (rc=$RC): $OUT"
 fi
@@ -741,14 +730,14 @@ fi
 yq_tree
 yq -i 'del(.jobs.test.steps[1])' "$CASE/floor-a.yml"
 yq_fails "a macOS job that drops its suite's yq fails, naming the job" \
-    "suite demo: scripts/demo_test.sh runs yq, but floor-a.yml job test doesn't get it from setup-suites"
+    "suite demo: scripts/demo_test.sh names yq, but floor-a.yml job test doesn't get it from setup-suites"
 
 # Both jobs without it match each other, so only the yq rule can catch them.
 yq_tree
 yq -i '.jobs.test.steps[1].with.yq = "false"' "$CASE/floor-a.yml"
 set_input floor yq false
 yq_fails "both jobs with yq off fail, though their setups match" \
-    "scripts/demo_test.sh runs yq, but floor-a.yml job test doesn't"
+    "scripts/demo_test.sh names yq, but floor-a.yml job test doesn't"
 if has "but macos-floor.yml job floor doesn't get it" && ! has "setup differs"; then
     pass "  ... macos-floor.yml's job is named too"
 else
@@ -783,30 +772,23 @@ uses() {
     yq_tree
     mkdir -p "$ROOT/skills/some/scripts"
     printf '%s\n' "$3" >"$ROOT/$2"
-    yq_fails "$1" "$2 runs yq, but floor-b.yml job test doesn't get it"
+    yq_fails "$1" "$2 names yq, but floor-b.yml job test doesn't get it"
 }
 uses "the script a suite tests counts" scripts/other.sh 'if ! yq . x.yml; then exit 1; fi'
-uses "a yq in a pipe counts" scripts/other_test.sh 'cat x.yml | A=1 yq .'
-uses "a yq in a string's command substitution counts" scripts/other_test.sh 'echo "is $(yq .a x.yml)"'
-uses "a list of the tools a suite checks for counts" scripts/other_test.sh 'for tool in git python3 yq; do'
-uses "a yq after a string that runs a command counts" scripts/other_test.sh '[ "$(uname)" = "Darwin" ] && yq . "$f"'
-uses "a yq in a case arm counts" scripts/other_test.sh '  a|b) yq . x.yml ;;'
-uses "a yq behind wrappers counts" scripts/other_test.sh 'timeout 5 env A=1 yq . x.yml'
-uses "a yq behind a wrapper's own options counts" scripts/other_test.sh 'xargs -0 -n 1 yq . <x'
-uses "a yq looked for beside other tools counts" scripts/other_test.sh 'command -v jq yq >/dev/null || exit 1'
-uses "a yq after an assignment that runs a command counts" scripts/other_test.sh 'AT="$(date +%s)" yq -n .'
-uses "a yq in a later case arm counts" scripts/other_test.sh 'case $x in a) f ;; b) yq . ;; esac'
-uses "a yq after a heredoc with a quote in it counts" scripts/other_test.sh "$(printf "cat <<%sEOF\nit isn't\nEOF\nyq . x.yml" "\\")"
-uses "a yq after a string that names a heredoc counts" scripts/other_test.sh \
-    "$(printf "grep '<<EOF' f\nyq . x.yml\ncat <<EOF\nEOF")"
-uses "a yq after a shift counts" scripts/other_test.sh "$(printf 'a=$((1<<n))\nyq . x.yml\nn')"
-uses "a yq looked for with type counts" scripts/other_test.sh 'type "yq" >/dev/null 2>&1 || exit 1'
+uses "a yq after other commands counts" scripts/other_test.sh 'cat x.yml | A=1 yq .'
+uses "a yq handed to a function counts" scripts/other_test.sh '  need yq'
+uses "a yq in a quoted command counts" scripts/other_test.sh "bash -c 'yq . x.yml'"
+uses "a yq in a heredoc counts" scripts/other_test.sh "$(printf 'bash <<EOF\nyq . x.yml\nEOF')"
+uses "a script that says yq is required and also runs it counts" scripts/other_test.sh \
+    "$(printf 'echo "yq is required" >&2\nyq . x.yml')"
+uses "another message that names yq counts" scripts/other_test.sh 'echo "install yq"'
+uses "a yq before a comment on its line counts" scripts/other_test.sh 'yq . x.yml # reads it'
 yq_tree
 mkdir -p "$ROOT/skills/some/scripts"
 printf 'scripts/skill-gate.sh\n' >"$LISTS/other.list"
 printf 'yq . x.yml\n' >"$ROOT/skills/some/scripts/some_test.sh"
 yq_fails "the skill gate's list stands for the skills' script suites" \
-    "skills/some/scripts/some_test.sh runs yq, but floor-b.yml job test doesn't get it"
+    "skills/some/scripts/some_test.sh names yq, but floor-b.yml job test doesn't get it"
 
 # macos-floor.yml's own suite, whose setup is compared with nothing.
 yq_tree
@@ -814,7 +796,7 @@ printf 'scripts/hooks_test.sh\n' >"$LISTS/hooks.list"
 printf 'yq . x.yml\n' >"$ROOT/scripts/hooks_test.sh"
 NET_SUITES="hooks"
 yq_fails "a suite of macos-floor.yml's own that runs yq and gets none fails" \
-    "scripts/hooks_test.sh runs yq, but macos-floor.yml job floor doesn't get it"
+    "scripts/hooks_test.sh names yq, but macos-floor.yml job floor doesn't get it"
 set_input floor yq "\${{ matrix.suite == 'demo' || matrix.suite == 'hooks' }}"
 check
 if [ "$RC" -eq 0 ]; then pass "  ... and passes once the job gives it yq"; else fail "own suite with yq (rc=$RC): $OUT"; fi

@@ -128,27 +128,17 @@
 # --suites until the row is fixed, so a broken row costs macOS time and never a
 # suite's macOS run.
 #
-# yq comes from one place. A suite uses yq when a script its list names, or the
-# script such a `<name>_test.sh` tests (`<name>.sh` beside it), runs yq as a
-# command, plainly or behind a wrapper such as `timeout 5` or `env A=1`, looks
-# for it (`command -v`, `type`, `hash`, `which`), or names it in a `for` list,
-# the way a suite checks its tools. The skill gate's list stands for every
-# skill's script suites too, since the gate runs them. Every macOS job that
-# hands such a list to the floor runner, macos-floor.yml's included, must take
-# yq from a setup-suites step with `yq: 'true'`, so no job runs on whatever yq
-# the runner has, or on none. A yq in a comment, a quoted message or a heredoc
-# isn't a use.
-#
-# What the yq rule can't see: it reads those scripts' text, not as fully as bash
-# does, and follows nothing else. The likeliest suites it doesn't find are those
-# that reach yq only
-#   - through a library it sources or another script it starts;
-#   - by its path, from a variable, or as an argument of a function of its own
-#     (`need yq`);
-#   - inside a heredoc, even one a shell reads, or a quoted command
-#     (`bash -c 'yq ...'`);
-#   - after a `case` arm inside a `$(...)`, whose `)` it takes for the end.
-# Nor does it look at a macOS job that starts a suite without the floor runner.
+# yq comes from one place. A suite needs yq when a script its list names, or the
+# script such a `<name>_test.sh` tests (`<name>.sh` beside it), has the word `yq`
+# on a line that isn't a full-line comment and doesn't say `yq is required`. The
+# skill gate's list stands for every skill's script suites too, since the gate
+# runs them. Every macOS job that hands such a list to the floor runner,
+# macos-floor.yml's included, must take yq from a setup-suites step with
+# `yq: 'true'`, so no job runs on whatever yq the runner has, or on none. Any
+# other line that only names yq counts: one suite too many costs a small
+# download, and one too few is the drift this is here to stop. A suite that
+# reaches yq only through a library it sources or another script it starts
+# isn't found, nor is one a job starts without the floor runner.
 #
 # The yq scripts/check-bash-floor.sh puts in its Linux image must be the
 # action's as well: FLOOR_YQ_VERSION is the action's YQ_VERSION and
@@ -493,96 +483,22 @@ def list_scripts(suite):
             and not re.match(r"(?:workflow|needs|cost|slice):", l)]
 
 
-# yq where a command starts: first on the line, after an operator, a keyword or
-# a `case` arm, with any assignments and wrappers before it; or looked for; or a
-# word of a `for` list (`for tool in git python3 yq; do`).
-ASSIGN = r"(?:[A-Za-z_]\w*=(?:\((?:[^()]|\([^()]*\))*\)|`[^`]*`|[^\s()`])*\s+)*"
-YQ_CALL = re.compile(
-    r"(?:(?:^|[;&|({!`]|(?:^|;;|\bin\b)\s*[^\s();][^();\n]*\)"
-    r"|\b(?:then|do|else|if|elif|while|until)\b)\s*" + ASSIGN +
-    r"(?:(?:command|exec|env|time|timeout|nice|nohup|xargs|sudo)\s+"
-    r"(?:(?:-[knsuILP]\s+[\w.{}]+|-\S+|\d\S*)\s+)*" + ASSIGN + r")*"
-    r"|(?<![\w-])(?:command\s+-[vV]|type|hash|which)\s+(?:[^\s;&|<>()]+\s+)*"
-    r"|\bfor\s+\w+\s+in\s(?:[^;\n]*\s)?)yq(?=$|[\s;)&|<>`])", re.M)
+# The word yq on a line that isn't a full-line comment and doesn't say `yq is
+# required`: such a line tells the user about yq and doesn't run it. A script
+# that does run yq has it on another line too.
+YQ_LINE = re.compile(r"^(?![ \t]*#)(?!.*\byq is required\b).*\byq\b", re.M)
 SKILL_GATE = "scripts/skill-gate.sh"
 
 
-HEREDOC = re.compile(r"<<(-?)[ \t]*(?:\\?([\w.-]+)|'([^'\n]+)'|\"([^\"\n]+)\")")
-
-
-def shell_code(text):
-    """The commands of a shell script: its text without comments, heredocs and
-    what its strings say. A command substitution in a string stays, and so does
-    a string that is only `yq`."""
-    out, i = [], 0
-    inside = []  # the open (, ` and " around text[i]; "((" is arithmetic
-    ends = []    # the end lines of the heredocs this line opens
-    while i < len(text):
-        c, quoted = text[i], inside[-1:] == ['"']
-        if c == "\\":
-            out.append("" if quoted else " " if text[i + 1:i + 2] == "\n" else "_")
-            i += 1
-        elif c == '"':
-            if quoted:
-                inside.pop()
-                out.append('""')
-            elif text.startswith('"yq"', i):
-                out.append("yq")
-                i += 3
-            else:
-                inside.append(c)
-        elif c == "`":
-            if inside[-1:] == [c]:
-                inside.pop()
-            else:
-                inside.append(c)
-            out.append(c)
-        elif quoted:
-            if text.startswith("$(", i):
-                inside.append("(")
-                out.append("$(")
-                i += 1
-        elif c == "'":
-            ansi = i > 0 and text[i - 1] == "$"
-            end = re.compile(r"(?:[^'\\]|\\.)*'" if ansi else r"[^']*'", re.S).match(text, i + 1)
-            said = end.group()[:-1] if end else ""
-            out.append("yq" if said == "yq" else '""')
-            i = end.end() - 1 if end else len(text)
-        elif c == "#" and (i == 0 or text[i - 1] in " \t\n;&|("):
-            end = text.find("\n", i)
-            i = end - 1 if end >= 0 else len(text)
-        elif text.startswith("<<<", i):
-            out.append("<<<")
-            i += 2
-        elif "((" not in inside and (here := HEREDOC.match(text, i)):
-            ends.append(("\\t*" if here[1] else "") + re.escape(here[2] or here[3] or here[4]))
-            out.append("<<")
-            i = here.end() - 1
-        else:
-            if c == "(":
-                inside.append("((" if text[i - 1:i] == "(" else c)
-            elif c == ")" and inside[-1:] in (["("], ["(("]):
-                inside.pop()
-            elif c == "\n":
-                for line in ends:
-                    end = re.compile(rf"^{line}$", re.M).search(text, i + 1)
-                    i = end.end() if end else i
-                ends = []
-            out.append(c)
-        i += 1
-    return "".join(out)
-
-
-def calls_yq(path):
+def names_yq(path):
     try:
         with open(os.path.join(root, path), errors="replace") as fh:
-            text = fh.read()
+            return bool(YQ_LINE.search(fh.read()))
     except OSError:
         return False
-    return "yq" in text and bool(YQ_CALL.search(shell_code(text)))
 
 
-def uses_yq(suite):
+def needs_yq(suite):
     """The first script that makes this suite one that needs yq, or None."""
     if not os.path.isfile(os.path.join(lists_dir, f"{suite}.list")):
         return None
@@ -593,7 +509,7 @@ def uses_yq(suite):
     for script in scripts:
         tested = re.sub(r"_test\.sh$", ".sh", script)
         for path in dict.fromkeys((script, tested)):
-            if calls_yq(path):
+            if names_yq(path):
                 return path
     return None
 
@@ -629,7 +545,7 @@ def why_not_run(suite, wf_name, job_name, step):
     if odd:
         return f"its workflow's push paths hold {odd[0]!r}, which this check doesn't read"
     wanted = [f"scripts/bash-floor/{suite}.list", f".github/workflows/{wf_name}"]
-    if uses_yq(suite):
+    if needs_yq(suite):
         wanted.append(f"{SETUP_SUITES[2:]}/action.yml")
     for path in wanted + list_scripts(suite):
         if not any(path_matches(str(p), path) for p in paths):
@@ -816,9 +732,9 @@ def gives_yq(job, floor_at, suite):
 
 
 def need_yq(suite, wf_name, job_name, job, floor_at):
-    script = uses_yq(suite)
+    script = needs_yq(suite)
     if script and not gives_yq(job, floor_at, suite):
-        problems.append((suite, f"{script} runs yq, but {wf_name} job {job_name} doesn't get it from "
+        problems.append((suite, f"{script} names yq, but {wf_name} job {job_name} doesn't get it from "
                          "setup-suites: give the job a setup-suites step with yq: 'true' before "
                          "its floor step"))
 
