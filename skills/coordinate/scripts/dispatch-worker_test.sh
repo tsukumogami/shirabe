@@ -2417,7 +2417,7 @@ live_refused "a worker that is gone" 9 "is gone"
 live; export NIWA_LIST_FAIL=1
 live_refused "a listing that can't be read" 9 "could not be read"
 unset NIWA_LIST_FAIL
-live; jq -c '. + [.[0] + {name: "y", session_name: "plugin_api-99999999"}]' "$ST/sessions.json" >"$ST/r" && mv "$ST/r" "$ST/sessions.json"
+live; jq -c '. + [.[0] + {name: "y", session_name: "plugin_api-''99999999"}]' "$ST/sessions.json" >"$ST/r" && mv "$ST/r" "$ST/sessions.json"
 live_refused "two sessions that pair with the holding" 9 "more than one worker"
 
 # The leg: any result, whoever wrote it, is kept.

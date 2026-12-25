@@ -2374,7 +2374,7 @@ live_view() {
           elif $g.disposition == "resolved" or $g.result != null then "result"
           elif $g.disposition != "open" or ($r.request_state // "open") != "open" then "abandoned"
           elif any($r.legs | to_entries[]; .key != $l and .value.disposition == "open") then "shared"
-          else "open" end' <<<"$VIEW" 2>/dev/null) || die 2 "koto's record of request $OLD_REQ is not JSON"
+          else "open" end' <<<"$VIEW") || die 2 "koto's record of request $OLD_REQ is not JSON"
     case "$v" in open | abandoned) leg_superseded && v=superseded ;; esac
     printf '%s\n' "$v"
 }
