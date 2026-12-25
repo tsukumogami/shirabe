@@ -75,19 +75,38 @@ jobs:
           git config --global user.email ci@example.com
           git config --global user.name ci
 
-      # The tests of the bash completion script in dashboard_seats.rs need bash
-      # 4.4 or later and return early without it, which cargo reports as a
-      # pass. macOS ships 3.2, so install a newer one where they look, and stop
-      # here if it isn't there. /bin goes first on PATH, so a script that asks
-      # for `bash` still gets the 3.2 a user's Mac has.
-      - name: Install a newer bash for the completion tests
+      # Two tests of the bash completion script in dashboard_seats.rs need bash
+      # 4.4 or later. They look for it in /opt/homebrew/bin themselves, and
+      # without one they leave their bash part out and still count as passed.
+      # macOS ships 3.2, so install a newer bash there unless the image has one.
+      - name: Install bash 4.4 or later with Homebrew
         run: |
-          brew install bash || { sleep 10; brew install bash; }
+          newer() {
+            [ -x /opt/homebrew/bin/bash ] &&
+              /opt/homebrew/bin/bash -c '((BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 404))'
+          }
+          if newer; then
+            echo "the image already has it"
+          elif ! { brew install bash || { sleep 10; brew install bash; }; }; then
+            echo "::error::Homebrew could not install bash. The install failed, not a test: no test has run."
+            exit 1
+          elif ! newer; then
+            echo "::error::Homebrew's install left no bash 4.4 or later at /opt/homebrew/bin/bash. The install failed, not a test: no test has run."
+            exit 1
+          fi
           echo /bin >> "$GITHUB_PATH"
-          echo "scripts run on bash $(/bin/bash -c 'echo "$BASH_VERSION"')"
-          echo "completion tests run on bash $(/opt/homebrew/bin/bash -c 'echo "$BASH_VERSION"')"
-          if ! /opt/homebrew/bin/bash -c '((BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 404))'; then
-            echo "::error::no bash 4.4 or later at /opt/homebrew/bin/bash: the completion tests would return early"
+
+      # Only those two tests get the newer bash. /bin is first on PATH from here
+      # on, so every script they or the other tests start by name, or through
+      # `env bash`, runs on the 3.2 a user's Mac has.
+      - name: Check that only the full path gives the newer bash
+        id: bash
+        run: |
+          bash -c 'echo "bash: $BASH_VERSION"'
+          /usr/bin/env bash -c 'echo "env bash: $BASH_VERSION"'
+          /opt/homebrew/bin/bash -c 'echo "/opt/homebrew/bin/bash: $BASH_VERSION"'
+          if ! bash -c '((BASH_VERSINFO[0] == 3))' || ! /usr/bin/env bash -c '((BASH_VERSINFO[0] == 3))'; then
+            echo "::error::a bare bash is not macOS's own 3.2, so the tests would run their scripts on another one"
             exit 1
           fi
 
@@ -97,8 +116,9 @@ jobs:
       - name: Run the Rust tests
         run: scripts/run-suites.sh --list scripts/ci/build-and-test.list --only build-and-test@cargo-test
 
-      # The tests that depend on the host's shell. They run after a failure
-      # above too, so one run shows both results.
+      # The tests that depend on the host's shell. They run after a failed
+      # test above too, so one run shows both results, but not when the setup
+      # failed.
       - name: Run the Rust tests that use the host's shell
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.bash.outcome == 'success' }}
         run: scripts/run-suites.sh --list scripts/ci/build-and-test.list --only build-and-test@cargo-test-host-shell
