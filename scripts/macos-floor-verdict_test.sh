@@ -13,10 +13,9 @@
 # unacquired-failure, is written by hand in the same shape: two jobs GitHub
 # ended as failure without ever giving them a runner. The other cases build
 # their job list a job at a time, so each reads as the record it tests.
-# The last cases read the two workflows back: the floor job's timeouts, the
-# lower of which the rule's 90 minutes mirrors, the report job's step and
-# permissions, and the path filter and step that run this harness on a pull
-# request.
+# The last cases read the two workflows back: the floor job's timeout, which
+# the rule's 90 minutes mirrors, the report job's step and permissions, and
+# the path filter and step that run this harness on a pull request.
 # Requires jq, like the scripts.
 #
 # Exit codes:
@@ -636,6 +635,72 @@ else
     fail "report, folded failed (rc=$RC): $OUT $(cat "$CASE/commented" 2>/dev/null)"
 fi
 
+# --- A sliced suite ---
+# coordinate runs in four slices, each a job of its own; the suites job's
+# notice names it.
+
+slices() { # slices <conclusion of slice 3> [runner] [minutes]: four slices,
+    # the third as given; "absent" leaves it out of the list
+    local i runner="GitHub Actions 2"
+    [ "$#" -ge 2 ] && runner=$2
+    annotate suites notice "macOS floor: sliced" "coordinate"
+    for i in 1 2 4; do suite "coordinate ($i/4)" success; done
+    [ "$1" = absent ] || suite "coordinate (3/4)" "$1" "$runner" "${3:-5}"
+}
+slice_case() { # slice_case <label> <verdict> <failed> <not run>: the run just
+    # built, read by the verdict script
+    verdict "$RUN_ID"
+    if [ "$RC" -eq 0 ] && is "verdict=$2
+failed=$3
+not_run=$4
+attempt=1"; then
+        pass "$1"
+    else
+        fail "$1 (rc=$RC): $OUT $ERR"
+    fi
+}
+
+fresh; build 60; suite plan success; slices success
+slice_case "four passed slices are one passed suite" green "" ""
+fresh; build 61; suite plan success; slices failure
+slice_case "one failed slice beside three passed ones fails the suite" red coordinate ""
+fresh; build 62; suite plan success; slices cancelled "GitHub Actions 2" 30
+slice_case "one slice cancelled before its time limit leaves the suite not run" none "" coordinate
+fresh; build 63; suite plan success; slices cancelled "GitHub Actions 2" 90
+slice_case "one slice stopped at the time limit, which GitHub ends as cancelled, fails the suite" red coordinate ""
+fresh; build 64; suite plan success; slices skipped ""
+slice_case "one skipped slice leaves the suite not run" none "" coordinate
+fresh; build 65; suite plan success; slices cancelled ""
+slice_case "one slice that never got a runner leaves the suite not run" none "" coordinate
+fresh; build 66; suite plan success; slices null ""
+slice_case "one slice that never started, still unfinished, leaves the suite not run" none "" coordinate
+fresh; build 67; suite plan success; slices absent
+slice_case "one slice missing from the run's job list leaves the suite not run" none "" coordinate
+
+fresh; build 68; suite plan success
+annotate suites notice "macOS floor: sliced" "coordinate"
+slice_case "with no slice in the job list at all, the suite is not run" none "" coordinate
+for concl in skipped cancelled; do
+    fresh; build 69; suite plan success
+    annotate suites notice "macOS floor: sliced" "coordinate"
+    suite 'coordinate (${{ matrix.slice }}/4)' "$concl" ""
+    slice_case "the one unexpanded entry of a slice matrix GitHub $concl leaves the suite not run" none "" coordinate
+done
+
+# The unexpanded entry of a first attempt stays in the filter=all listing, and
+# must not hold the verdict once a re-run's four slices passed.
+fresh; build 70; suite plan success
+suite 'coordinate (${{ matrix.slice }}/4)' cancelled ""
+slices success
+slice_case "an earlier attempt's unexpanded entry doesn't outlast four passed slices" green "" ""
+
+fresh; build 71; suite plan success; suite coordinate success
+slice_case "a run from before the slices, one coordinate job and no notice, reads as before" green "" ""
+fresh; build 72; suite plan success; suite coordinate failure
+slice_case "  ... and its failed coordinate job is a failed suite" red coordinate ""
+fresh; build 73; suite coordinate-reconcile failure; slices success
+slice_case "coordinate's slices say nothing of coordinate-reconcile" red coordinate-reconcile ""
+
 fresh
 load "lost-runners-$LOST" "$LOST"
 : >"$CASE/fail-jobs"
@@ -834,28 +899,34 @@ LEGS_LIST="$SCRIPT_DIR/ci/static-checks.list"
 # match as no match (shirabe#2459).
 floor_block=$(job_block "$FLOOR_YML" floor)
 folded_block=$(job_block "$FLOOR_YML" folded)
-if grep -qxF "    timeout-minutes: \${{ matrix.suite == 'coordinate' && 120 || 90 }}" <<<"$floor_block"; then
-    pass "macos-floor.yml's floor job declares 120 minutes for coordinate and 90, the rule's, for every other suite"
+slice_block=$(job_block "$FLOOR_YML" coordinate)
+if grep -qx "    timeout-minutes: 90" <<<"$floor_block" \
+    && grep -qx "    timeout-minutes: 90" <<<"$folded_block" \
+    && grep -qx "    timeout-minutes: 90" <<<"$slice_block"; then
+    pass "macos-floor.yml's floor, folded and coordinate jobs declare timeout-minutes: 90 at job level, the rule's 90 minutes"
 else
-    fail "macos-floor.yml's floor job doesn't give coordinate 120 minutes and every other suite 90: $(grep -n 'timeout-minutes' <<<"$floor_block")"
-fi
-if grep -qx "    timeout-minutes: 90" <<<"$folded_block"; then
-    pass "macos-floor.yml's folded job declares timeout-minutes: 90 at job level, the rule's 90 minutes"
-else
-    fail "macos-floor.yml's folded job has no job-level timeout-minutes: 90"
+    fail "macos-floor.yml's floor, folded or coordinate job has no job-level timeout-minutes: 90"
 fi
 
-# The names the rule reads: the folded job's, the suites job's notice and
+# The names the rule reads: the folded job's, the suites job's notices and
 # check-bash-floor.sh's annotation title.
 if grep -qxF "    name: 'macOS floor (folded)'" <<<"$folded_block" \
     && grep -qF 'echo "::notice title=macOS floor: folded::$folded"' "$FLOOR_YML" \
+    && grep -qF 'echo "::notice title=macOS floor: sliced::$sliced"' "$FLOOR_YML" \
+    && grep -qxF "    name: 'macOS floor: coordinate (\${{ matrix.slice }}/4)'" <<<"$slice_block" \
     && grep -qF '::error title=bash 3.2 floor: failed suites::' "$SCRIPT_DIR/check-bash-floor.sh"; then
-    pass "the folded job's name, the suites job's notice and the failed-suite annotation are the ones the rule reads"
+    pass "the folded and sliced jobs' names, the suites job's notices and the failed-suite annotation are the ones the rule reads"
 else
-    fail "macos-floor.yml's folded job name, its notice, or check-bash-floor.sh's annotation title changed without the rule"
+    fail "macos-floor.yml's folded or sliced job name, its notices, or check-bash-floor.sh's annotation title changed without the rule"
 fi
 
 report_block=$(job_block "$FLOOR_YML" report)
+if grep -qxF "    needs: [suites, floor, coordinate, folded]" <<<"$report_block" \
+    && grep -qF "needs.coordinate.result != 'success'" <<<"$report_block"; then
+    pass "the report job waits for the coordinate slices and runs when one didn't pass"
+else
+    fail "macos-floor.yml's report job doesn't wait for the coordinate slices, or doesn't run on them"
+fi
 report_perms=$(awk '
     /^    permissions:/ { on = 1; next }
     on && /^      [^ ]/ { sub(/^ +/, ""); print; next }

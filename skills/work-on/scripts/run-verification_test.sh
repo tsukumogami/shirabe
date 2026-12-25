@@ -82,6 +82,7 @@ git config --global init.defaultBranch main
 # 9 when there is none (session-role.sh then answers child). Every call is
 # logged to $KOTO_STUB_STORE/calls. KOTO_STUB_FAIL=<subcommand> makes that
 # subcommand exit 7.
+# `status` answers as koto does for a session in the store it reads.
 # KOTO_STUB_LOCK=<path> also logs each call to $KOTO_STUB_STORE/lockcalls as
 # `lock[<the path's symlink target>] <args>`, so a case can see which process
 # held a lock at each call; KOTO_STUB_FAIL_KEY=<key> makes any `context` call
@@ -104,6 +105,7 @@ case "$1 ${2-}" in
     "context exists") [ -f "$KOTO_STUB_STORE/$3/$4" ] ;;
     "context get") [ -f "$KOTO_STUB_STORE/$3/$4" ] || exit 1; cat "$KOTO_STUB_STORE/$3/$4" ;;
     "context remove") rm -f "$KOTO_STUB_STORE/$3/$4"; echo "remove $3 $4" >> "$KOTO_STUB_STORE/log" ;;
+    "status "*) echo '{}' ;;
     "session list") [ -f "$KOTO_STUB_STORE/sessions.json" ] || exit 9; cat "$KOTO_STUB_STORE/sessions.json" ;;
     *) exit 9 ;;
 esac
@@ -233,6 +235,8 @@ reference_work() {
     jq -cn --arg mb "$mb" --argjson sel "$json" '{merge_base: $mb, sel: $sel}' >/dev/null 2>&1
     # --start's stale-record step asks koto whether the session holds one.
     koto context exists "$1" hosted_of_record >/dev/null 2>&1
+    # With none, it asks whose store the session belongs to.
+    koto status "$1" 2>/dev/null | jq -r '.store // empty' >/dev/null 2>&1
     return 0
 }
 
