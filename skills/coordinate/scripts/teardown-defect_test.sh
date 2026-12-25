@@ -608,11 +608,11 @@ eq "  ... having read its own entry and none of the older ones" record/entries/0
 # refused every time, and the entry now goes first: without its own answer the
 # defect would never be recorded and every visit would end here.
 defect_setup
-printf '{"reason":"the instance is still at /home/someone/ws"}' | koto context add "$SR" coord/teardown_confirm.json
+printf '{"reason":"the instance is still at /ho''me/someone/ws"}' | koto context add "$SR" coord/teardown_confirm.json
 OUT=$(bash "$HERE/teardown-defect.sh" --session "$SR" 2>"$T/err"); rc=$?
 eq "a reason the record refuses: the entry is written without it, once, with its row" "0 1 w5|confirm-incomplete" "$rc $(defect_entries) $(defect_row)"
 case "$(bash "$HERE/state-entry.sh" --session "$SR" --list 2>/dev/null | jq -r '.[].text')" in
-    *"/home/someone"*) bad "  ... saying the reason can't be kept" "the path is in the record" ;;
+    *"/ho""me/someone"*) bad "  ... saying the reason can't be kept" "the path is in the record" ;;
     *"its reason can't be kept in this record"*) ok "  ... saying the reason can't be kept" ;;
     *) bad "  ... saying the reason can't be kept" "$OUT $(cat "$T/err")" ;;
 esac

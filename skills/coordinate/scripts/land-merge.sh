@@ -223,7 +223,7 @@ HOLDS=$(bl_holds_on "$SESSION" "$REPO" "$PR") || no_merge "the record's holds co
 STANDING=$(printf '%s' "$HOLDS" | jq -r '[.[] | select(.state != "met") | "\(.hold) (\(.until), \(.state))"] | join(", ")')
 [ -z "$STANDING" ] || no_merge "a hold stands on #$PR now: $STANDING; go back through verify"
 # The pauses, re-read the same way; a merge can't be undone.
-PD=$(mktemp -d "${TMPDIR:-/tmp}/land-merge-pauses.XXXXXX") || refuse "no temporary directory"
+PD=$(mktemp -d "${TMPDIR:-/tmp}/land-merge-pauses.XXXXXX") || no_merge "no temporary directory"
 rs_record_api "$PD/rec" "$SESSION" || { rm -rf "$PD"; no_merge "the record's pauses couldn't be re-read"; }
 PAUSES=$(bl_pauses_on "$PD/rec" "$REPO" "$PR" "$SESSION") || { rm -rf "$PD"; no_merge "the record's pauses couldn't be re-read"; }
 rm -rf "$PD"

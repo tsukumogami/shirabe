@@ -2666,7 +2666,9 @@ pick_sends_execution() {
 # until all of it is done. The marker names the return path and the session it
 # was written for: a run confirming a listed session uses it only when both
 # match, and a run on a `dispatched` holding only when the return path matches
-# the row's.
+# the row's. `launched` says whether the run that wrote it had niwa's output to
+# read, not whether a worker was started: a run that confirmed the worker from
+# the listing writes false.
 # A marker that can't be written or read is never fatal: the worker is
 # launched either way, as keep_identity treats a key it can't write.
 OWED_KEY="coord/dispatch_owed/$TOPIC.json"
