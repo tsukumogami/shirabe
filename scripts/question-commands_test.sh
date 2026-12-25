@@ -1531,6 +1531,29 @@ if [ -n "$Q_TICKED" ] && jq -e --arg q "$Q_TICKED" --arg c "$TICKED" '.prompts[0
 else
     fail "a command holding backquotes and an asterisk: $(cat "$T/raise.out" "$T/raise.err" "$T/ticked-render.out" "$T/ticked.err")"
 fi
+# The ask's text is shown as plain text, by identity and with --need, and the
+# command stays alone in its block.
+# shellcheck disable=SC2016
+PLAIN_IN='```sh is the first word.'
+# shellcheck disable=SC2016
+PLAIN_OUT='\`\`\`sh is the first word.'
+jq --arg c "$TICKED" --arg x "$PLAIN_IN" '. + {command: $c, context: $x}' "$T/plain.json" >"$T/as-plain.json"
+raise asker "$T/as-plain.json" --attempt "$(attempt asker)"
+Q_PLAIN=$(jq -r '.identity // empty' "$T/raise.out")
+"$SHIRABE" question render "$Q_PLAIN" >"$T/as-plain.out" 2>"$T/as-plain.err"
+jq 'del(.options) + {need: "reserved-step", needed: "Run the listing.", label: "plain need"}' "$T/as-plain.json" >"$T/plain-need.json"
+raise asker "$T/plain-need.json"
+Q_PLAIN_NEED=$(jq -r '.identity // empty' "$T/raise.out")
+"$SHIRABE" question render --need "$Q_PLAIN_NEED" >"$T/plain-need.out" 2>>"$T/as-plain.err"
+for form in as-plain plain-need; do
+    if jq -e --arg c "$TICKED" --arg x "$PLAIN_OUT" --arg in "$PLAIN_IN" '.prompts[0]
+        | (.text | contains("\n\n" + $x + "\n\n") and contains("\n\nCommand:\n\n````\n" + $c + "\n````\n\n"))
+        and (.questions[0].question | startswith($in + "\n\n"))' "$T/$form.out" >/dev/null; then
+        pass "the ask's text is shown as plain text with its command in a code block ($form)"
+    else
+        fail "the ask's text as plain text ($form): $(cat "$T/raise.out" "$T/raise.err" "$T/$form.out" "$T/as-plain.err")"
+    fi
+done
 BAD_ATTEMPT=$(attempt asker)
 before=$(koto decisions list asker --format v1 2>/dev/null | cksum)
 jq '. + {command: "gh pr merge 12\nrm notes"}' "$T/plain.json" >"$T/bad-cmd.json"

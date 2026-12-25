@@ -71,8 +71,8 @@ fn prompt_question(item: &Item, opts: &[Opt]) -> Value {
 /// How the plain text prints what the question's raiser wrote.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Source {
-    /// As stored: the raiser is the session rendering it, or a caller that
-    /// presents it itself.
+    /// As stored, but for the escapes [`paragraph`] makes: the raiser is the
+    /// session rendering it, or a caller that presents it itself.
     Stored,
     /// From another session: each part the raiser wrote is escaped and cut
     /// with [`untrusted::text`], except the command, which is shown as stored
@@ -151,6 +151,44 @@ fn code_block(command: &str) -> String {
     format!("{fence}\n{command}\n{fence}")
 }
 
+/// The context, the problem or the question as its own paragraph. Another
+/// session's goes through [`untrusted::text`]. With [`Source::Stored`] it is
+/// shown as plain text: a code fence or an HTML tag or comment at its start,
+/// after up to three spaces, is escaped, and every other character stays as
+/// written, so a path or a quote reads as it was stored. Each is one line,
+/// checked where the content is read, and the other parts follow a label on
+/// theirs.
+fn paragraph(s: &str, source: Source) -> String {
+    if source == Source::Untrusted {
+        return untrusted::text(s);
+    }
+    let body = s.trim_start_matches(' ');
+    let indent = &s[..s.len() - body.len()];
+    let marks = opening_marks(body);
+    if indent.len() > 3 || marks == 0 {
+        return s.to_string();
+    }
+    let (open, rest) = body.split_at(marks);
+    let escaped: String = open.chars().flat_map(|c| ['\\', c]).collect();
+    format!("{indent}{escaped}{rest}")
+}
+
+/// How many characters at the start of `s` are a code fence's marks, or the
+/// `<` of an HTML tag or comment. Backquotes with another later on the line
+/// are inline code, not a fence.
+fn opening_marks(s: &str) -> usize {
+    let run = |mark: char| s.len() - s.trim_start_matches(mark).len();
+    let (ticks, tildes) = (run('`'), run('~'));
+    if ticks >= 3 && !s[ticks..].contains('`') {
+        return ticks;
+    }
+    if tildes >= 3 {
+        return tildes;
+    }
+    let tag = |c: char| c.is_ascii_alphabetic() || matches!(c, '/' | '!' | '?');
+    usize::from(s.strip_prefix('<').is_some_and(|r| r.starts_with(tag)))
+}
+
 /// The plain text of one question or need: one paragraph per part.
 pub fn text(item: &Item, source: Source) -> String {
     let c = &item.content;
@@ -160,9 +198,9 @@ pub fn text(item: &Item, source: Source) -> String {
         head = format!("{STANDING_PHRASE}{head}");
     }
     parts.push(head);
-    parts.push(shown(&c.context, source));
-    parts.push(shown(&c.problem, source));
-    parts.push(shown(&c.ask, source));
+    parts.push(paragraph(&c.context, source));
+    parts.push(paragraph(&c.problem, source));
+    parts.push(paragraph(&c.ask, source));
     if let Some(cmd) = &c.command {
         // For the person to read, as it is stored whoever raised it: it is
         // printable ASCII on one line, checked where the content is read.

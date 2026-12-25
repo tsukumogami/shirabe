@@ -847,6 +847,11 @@ fn a_commands_fence_is_longer_than_any_run_of_backquotes_in_it() {
         // The run that ends the command counts too.
         ("ls *.md `cat list`", 3),
         ("ls *.md # ````", 5),
+        // So does one that starts it, or is all of it.
+        ("`date`", 3),
+        ("```` ls", 5),
+        ("`", 3),
+        ("```", 4),
     ] {
         let mut v = good();
         v["command"] = json!(command);
@@ -862,6 +867,82 @@ fn a_commands_fence_is_longer_than_any_run_of_backquotes_in_it() {
             );
             // The field holds the command alone, with no fence.
             assert_eq!(p["commands"][identity.as_str()], json!(command));
+        }
+    }
+}
+
+/// `v` rendered by identity as a question, and with `--need` as a need for
+/// the owner: the one prompt of each.
+fn by_identity_and_as_a_need(v: &Value) -> [Value; 2] {
+    let s = Standin::new();
+    let identity = s.serve("solo", "000000000003", &stored_of(v), "");
+    let question = render(&s, &[&identity]);
+    let mut need = v.clone();
+    let o = need.as_object_mut().unwrap();
+    o.remove("options");
+    o.insert("need".into(), json!("reserved-step"));
+    o.insert("needed".into(), json!("Run the production migration."));
+    let s = Standin::new();
+    let identity = s.serve("solo", "000000000004", &stored_of(&need), "");
+    let owner = json!({"kind": "person", "handle": "owner"});
+    s.write(
+        "open-person.json",
+        json!({"v": 1, "questions": [{"identity": identity, "session": "solo", "id": "000000000004", "need": "reserved-step", "time": "2026-11-27T09:00:00Z", "recipient": owner, "addressee": owner}]}).to_string(),
+    );
+    let need = render(&s, &["--need", &identity]);
+    [question, need].map(|r| r["prompts"][0].clone())
+}
+
+#[test]
+fn the_asks_text_is_shown_as_plain_text() {
+    let command = "ls *.md `cat list`";
+    for (written, shown) in [
+        ("```sh is the first word.", "\\`\\`\\`sh is the first word."),
+        (
+            "   ~~~~ is the first word.",
+            "   \\~\\~\\~\\~ is the first word.",
+        ),
+        ("<!-- is the first word.", "\\<!-- is the first word."),
+        ("  <pre> is the first word.", "  \\<pre> is the first word."),
+    ] {
+        for part in ["context", "problem", "question"] {
+            let mut v = good();
+            v[part] = json!(written);
+            v["command"] = json!(command);
+            for p in by_identity_and_as_a_need(&v) {
+                let text = p["text"].as_str().unwrap();
+                assert!(text.contains(&format!("\n\n{shown}\n\n")), "{part}: {text}");
+                assert_eq!(command_in_block(text), command);
+                // The question tool's input holds the part as stored.
+                let asked = p["questions"][0]["question"].as_str().unwrap();
+                assert!(asked.split("\n\n").any(|x| x == written), "{asked}");
+            }
+        }
+    }
+}
+
+#[test]
+fn an_ordinary_sentence_in_the_asks_text_reads_as_written() {
+    let command = "make migrate";
+    for sentence in [
+        r#"Don't move "docs/my_notes.md" to $HOME/old_docs yet: it's #12's."#,
+        "`docs/my_notes.md` is *not* read when a < b.",
+        "```docs/my_notes.md``` is the file to read.",
+        "~/my_notes.md is the file to read.",
+        "<3 days are left.",
+    ] {
+        for part in ["context", "problem", "question"] {
+            let mut v = good();
+            v[part] = json!(sentence);
+            v["command"] = json!(command);
+            for p in by_identity_and_as_a_need(&v) {
+                let text = p["text"].as_str().unwrap();
+                assert!(
+                    text.contains(&format!("\n\n{sentence}\n\n")),
+                    "{part}: {text}"
+                );
+                assert_eq!(command_in_block(text), command);
+            }
         }
     }
 }

@@ -1010,9 +1010,9 @@ by its question's identity, whole and as stored, and one with a question whose
 stored content has keys this release doesn't know holds `unknown_keys`, their
 names by identity. A request holds its own `command` and `unknown_keys`. They sit
 beside `questions`, never in it, because koto compares that with the stored
-bytes. The `text` has the command, as stored, alone in a fenced code block under
-a `Command:` line after the question, and ends with a `Not shown:` line naming
-the unknown keys.
+bytes. In `text`, the ask's text is shown as plain text. The `text` has the
+command, as stored, alone in a fenced code block under a `Command:` line after
+the question, and ends with a `Not shown:` line naming the unknown keys.
 
 With `--person owner` the output also has `incomplete`: each open question
 for the owner that can't be presented (raised with no stored content, content
