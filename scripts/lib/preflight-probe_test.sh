@@ -489,8 +489,25 @@ PROBE_DATA=""
 preflight_probe_capture "$FIX/fast"
 assert_eq "preflight_probe_returns_at_call_speed: the fast probe is usable" "ok" "$PREFLIGHT_PROBE_OUTCOME"
 
-# bare_call: the programs a probe starts, with no watchdog to wait for.
+# guard_on, guard_off: a hung probe whose child outlives the kill returns only
+# when that child ends. The guard ends it, after GUARD_SECS, and leaves a mark, so
+# the suite goes on.
+GUARD_MARK="$FIX/guard-fired"
+guard_on() {
+    ( "$OWN_SLEEP" "$GUARD_SECS"; : >"$GUARD_MARK"; stop_own_sleeps "$HANG_SECS" ) &
+    GUARD=$!
+}
+guard_off() {
+    kill "$GUARD" 2>/dev/null
+    wait "$GUARD" 2>/dev/null
+    stop_own_sleeps "$GUARD_SECS"
+}
+
+# bare_call: the programs a probe starts, with no watchdog to wait for. A probe
+# runs `ps` only once its budget is out, but what `ps` costs grows with the number
+# of processes on the host, so the bare call has to hold one too.
 bare_call() {
+    [ -z "$PREFLIGHT_PROBE_PS" ] || "$PREFLIGHT_PROBE_PS" -o pgid= -p "$$" >/dev/null 2>&1
     : "$(
         {
             "$PREFLIGHT_PROBE_SLEEP" 0 >/dev/null 2>&1 &
@@ -501,8 +518,8 @@ bare_call() {
 }
 # keeps_pace <case> <fixture> <outcome> <ms>: passes when a probe of the fixture
 # takes less than <ms> plus four times the bare call. <ms> is the wait the probe
-# is meant to make. Four leaves room for what a probe starts and the bare call
-# doesn't, a `ps` and the subshells, and stays far below a budget.
+# is meant to make. Four leaves room for the subshells and signals the bare call
+# doesn't have.
 #
 # One such round is enough. A stall in the probe is there in every round; a busy
 # moment on the host isn't. Both sides hold one start of the clock's own python3.
@@ -516,9 +533,11 @@ keeps_pace() {
     while [ "$round" -lt 5 ]; do
         t0=$(now_ms)
         bare_call
+        guard_on
         t1=$(now_ms)
         preflight_probe_capture "$fixture"
         t2=$(now_ms)
+        guard_off
         bare=$(( t1 - t0 ))
         probe=$(( t2 - t1 ))
         pairs="$pairs $probe/$bare"
@@ -601,20 +620,16 @@ PREFLIGHT_PROBE_SLEEP=$SAVED_SLEEP
 # preflight_probe_kills_a_hung_binary
 #
 # A probe whose child still holds the pipe returns only when that child ends.
-# The guard ends it, well after the 1s budget, and leaves a mark: a probe that
-# needed the guard is the defect, and the suite goes on.
+# The guard ends it, well after the 1s budget: a probe that needed the guard is
+# the defect.
 PROBE_KEYS=""
 PROBE_DATA=""
 PREFLIGHT_PROBE_BUDGET=1
 PREFLIGHT_PROBE_SLEEP=$REC_SLEEP
 : >"$WAIT_LOG"
-GUARD_MARK="$FIX/guard-fired"
-( "$OWN_SLEEP" "$GUARD_SECS"; : >"$GUARD_MARK"; stop_own_sleeps "$HANG_SECS" ) &
-GUARD=$!
+guard_on
 preflight_probe_capture "$FIX/hang"
-kill "$GUARD" 2>/dev/null
-wait "$GUARD" 2>/dev/null
-stop_own_sleeps "$GUARD_SECS"
+guard_off
 PREFLIGHT_PROBE_SLEEP=$SAVED_SLEEP
 assert_eq "preflight_probe_kills_a_hung_binary: the outcome is a timeout" "timeout" "$PREFLIGHT_PROBE_OUTCOME"
 # The whole log: the budget, and after the TERM the grace, which may be cut
