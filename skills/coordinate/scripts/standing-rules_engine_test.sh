@@ -287,13 +287,13 @@ readers() {
         || { needf "$l: lane-a's dispatch goes back to wait:"$'\n'"$(tick_why "$s")"; return 1; }
     ctx "$s" coord/dispatch_check.json > "$T/$l.dc-lane-a"
     stored_verdict "$s" coord/dispatch_check.json > "$T/$l.verdict-lane-a"
-    [ "$(at "$s" --with-data '{"event":"resume"}')" = pick ] || { needf "$l: a resume brings pick again"; return 1; }
+    [ "$(at "$s" --with-data '{"event":"resume"}')" = pick ] || { needf "$l: a resume brings pick again:"$'\n'"$(tick_why "$s")"; return 1; }
     [ "$(at "$s" --with-data '{"choice":"send_execution","unit":"feat-2","rationale":"its blocker landed"}')" = wait ] \
         || { needf "$l: feat-2's dispatch goes back to wait:"$'\n'"$(tick_why "$s")"; return 1; }
     ctx "$s" coord/dispatch_check.json > "$T/$l.dc-feat-2"
     stored_verdict "$s" coord/dispatch_check.json '"\(.verdict) \(.topic)"' > "$T/$l.verdict-feat-2"
     [ "$(at "$s" --with-data '{"event":"resume"}')" = pick ] && [ "$(at "$s" --with-data '{"choice":"hold"}')" = wait ] \
-        || { needf "$l: the run holds to wait"; return 1; }
+        || { needf "$l: the run holds to wait:"$'\n'"$(tick_why "$s")"; return 1; }
     [ "$(at "$s" --with-data "$(jq -nc --arg r "PR #12 is ready; CI is green.
 $(bt_result "$(bt_round)")" '{event: "report", unit: "feat-2", report: $r}')")" = classify_report ] \
         || { needf "$l: feat-2's report reaches classify_report: $(cat "$T/tick.err")"; return 1; }
