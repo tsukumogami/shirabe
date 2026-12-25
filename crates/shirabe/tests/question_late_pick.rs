@@ -1151,6 +1151,7 @@ fn an_original_question_this_machine_doesnt_hold_stops_a_late_pick() {
     let e = in_the_way_flag_or_not(&s);
     let msg = e["message"].as_str().unwrap();
     assert!(msg.contains(ORIGINAL), "{msg}");
+    assert!(msg.contains("or more than one session claims it"), "{msg}");
     let s = gone(&[]);
     let out = stored(&s, &answer(&s, "1", &[]));
     assert_eq!(out["not_read"][0]["question"], json!(ORIGINAL), "{out}");
@@ -1322,6 +1323,77 @@ fn what_koto_counts_is_judged_by_the_entry_in_effect() {
     let s = closed(&[], "answer", &effect);
     with_entries(&s, &[other]);
     in_the_way(&s, &answer(&s, "1", &[]));
+}
+
+/// An answer koto counts, recorded `ms` after the pick, that isn't the one in
+/// effect.
+fn beside_the_effect(ms: i64) -> Value {
+    let mut e = uncounted(ms);
+    e["counted"] = json!(true);
+    e["id"] = json!("000000000006");
+    e
+}
+
+/// The pick from the latest turn is refused over [`beside_the_effect`], and the
+/// message ends in a step that works for a closed question.
+#[track_caller]
+fn stopped_beside_the_effect(s: &Standin) {
+    let e = in_the_way(s, &answer(s, "1", &[]));
+    assert_eq!(e["entries"].as_array().unwrap().len(), 1, "{e}");
+    let shown = &e["entries"][0];
+    assert_eq!(shown["entry"], json!("elsewhere:000000000006"), "{e}");
+    assert_eq!(shown["counted"], json!(true), "{e}");
+    let msg = e["message"].as_str().unwrap();
+    assert!(
+        msg.contains("in a new prompt with the header, text and options"),
+        "{msg}"
+    );
+}
+
+#[test]
+fn a_counted_entrys_time_is_checked() {
+    let effect = owners("SQLite", -5 * MINUTE);
+    // After the prompt was put and before the pick.
+    let s = closed(&[], "answer", &effect);
+    with_entries(&s, &[beside_the_effect(-MINUTE)]);
+    stored(&s, &answer(&s, "1", &[]));
+    let s = closed(&[], "answer", &effect);
+    with_entries(&s, &[beside_the_effect(MINUTE)]);
+    stopped_beside_the_effect(&s);
+    // No time to compare: a new prompt wouldn't have one either.
+    for time in [Value::Null, json!("yesterday")] {
+        let mut undated = beside_the_effect(-MINUTE);
+        undated["time"] = time;
+        let s = closed(&[], "answer", &effect);
+        with_entries(&s, &[undated]);
+        let e = in_the_way(&s, &answer(&s, "1", &[]));
+        let msg = e["message"].as_str().unwrap();
+        assert!(msg.contains("A new prompt wouldn't change that"), "{msg}");
+    }
+}
+
+#[test]
+fn a_counted_entry_of_the_same_time_as_the_pick_is_in_the_way() {
+    let rows = pick_rows("Postgres", &[]);
+    let s = closed(&[], "answer", &owners("SQLite", -5 * MINUTE));
+    write_rows(&s, &rows);
+    let mut same = beside_the_effect(0);
+    same["time"] = rows[2]["timestamp"].clone();
+    with_entries(&s, &[same]);
+    stopped_beside_the_effect(&s);
+}
+
+#[test]
+fn a_counted_entrys_time_is_checked_on_the_original_question_too() {
+    let on_the_original = |ms: i64| {
+        let s = closed(&[], "answer", &owners("SQLite", -5 * MINUTE));
+        let entries = [moved_to(QUESTION), beside_the_effect(ms)];
+        handed_on(&s, &entries, Some(json!([])));
+        s
+    };
+    let s = on_the_original(-MINUTE);
+    stored(&s, &answer(&s, "1", &[]));
+    stopped_beside_the_effect(&on_the_original(MINUTE));
 }
 
 #[test]
