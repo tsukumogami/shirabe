@@ -303,7 +303,14 @@
       "name": "question-lifecycle-engine",
       "grader": "script",
       "handoff": "pending",
-      "run": "scripts/cases/pending.sh lifecycle"
+      "run": "scripts/cases/pending.sh lifecycle-tree"
+    },
+    {
+      "id": 57,
+      "name": "question-lifecycle-machines",
+      "grader": "script",
+      "handoff": "pending",
+      "run": "scripts/cases/pending.sh lifecycle-machines"
     },
     {
       "grader": "description",
