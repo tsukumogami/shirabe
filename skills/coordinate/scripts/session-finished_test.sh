@@ -207,6 +207,7 @@ fresh; run_of $RUN "$ME" "$(row "$W")"; run_of $RUN2 "$ME" "$(row "$W")"; refuse
 
 # The cases the driver check lets pass (no caller id is above).
 fresh; run_of $RUN "$ME"; rm "$F/store/$RUN/keys/record/meta"; leg $RUN "$W"; refused "the run has no record" 1 no-record
+eq "and that is all it prints" 1 "$(printf '%s\n' "$ERR" | wc -l | tr -d ' ')"
 fresh; run_of $RUN "" "$(row "$W")"; coordinator $RUN me; refused "no driver, and the caller's name can't be read" 1 caller-name
 fresh; run_of $RUN "" "$(row "$W")"; name_me me; refused "no driver, and no coordinator row" 1 coordinator-row
 fresh; run_of $RUN "" "$(row "$W")"; name_me me; coordinator $RUN ""; refused "no driver, and an empty coordinator row" 1 coordinator-row
@@ -240,6 +241,7 @@ for how in status log keys rows leg listed; do
     recorded "a run that can't be read ($how), and another holds the worker" "session-finished: warning: run-unreadable: the coordinator run $RUN2 can't be read"
 done
 fresh; run_of $RUN "$OTHER" "$(row "$W")"; run_of $RUN2 "$OTHER"; unreadable status; refused "an unreadable run opens nothing for a caller who isn't the driver" 10 driver
+fresh; for r in $RUN $RUN2; do run_of $r "$OTHER"; rm "$F/store/$r/status"; done; refused "two runs that can't be read are both named" 2 run-unreadable "one of these may: the coordinator run $RUN can't be read; the coordinator run $RUN2 can't be read"
 fresh; run_of $RUN ""; coordinator $RUN someone; refused "who drives a run can't be read" 2 run-unreadable "who drives"
 fresh; echo "warning: something else" >"$F/list.err"; refused "a warning that names no session" 2 run-unreadable "something else"
 fresh; echo "warning: the header of session other can't be read, so it isn't listed" >"$F/list.err"; recorded "a session that isn't a coordinator run can't hold a worker"
@@ -251,6 +253,10 @@ fresh; judged "keep:$W" 50; jq -c '.decisions[0].decision = null' "$F/judg" >"$F
 fresh; judged "keep:$W" 50; refused "a keep in effect" 1 keep "$OTHER asked at"
 case "$ERR" in *"koto decisions reverse --in anchor-$ME anchor-$ME 000000000010 --reason"*) ok "the refusal gives the command that takes it back" ;; *) bad "the refusal gives the command that takes it back" "$ERR" ;; esac
 fresh; judged "keep:$W" 50; judged "finished:$W" 40; refused "a keep older than a finished" 1 keep
+fresh; judged "keep:$W" 50; mv "$F/judg" "$F/kept"; origin; printf 'cp "%s" "%s"\n' "$F/kept" "$F/judg" >"$F/hook"; refused "a keep recorded during the checks" 1 keep
+fresh; judged "keep:$W" 50; mv "$F/judg" "$F/kept"; origin
+printf 'jq -cs ".[1].decisions += .[0].decisions | .[1]" "%s" "%s" >"%s" && mv "%s" "%s"\n' "$F/kept" "$F/judg" "$F/j" "$F/j" "$F/judg" >"$F/late"
+call; eq "a keep recorded beside the record" "3 1" "$RC $(printf '%s' "$ERR" | grep -c 'refused: read-back: ')"
 fresh; judged "keep:$W" 50 reversed; recorded "a keep that was taken back"
 fresh; judged "keep:$OTHER" 50; recorded "a keep for another session"
 fresh; judged "finished:$W" -100; refused "a record from the future" 2 decisions
@@ -283,6 +289,10 @@ fresh; turns "$(asks 30)"; refused "a prompt with no answer" 1 turn
 fresh; turns "$(says 30 tool_use)"; refused "a turn cut off at a tool" 1 turn
 fresh; turns "$(says 30 | jq -c '.isApiErrorMessage = true')"; refused "a turn that ended in an error" 1 turn
 fresh; turns '{"type":"system"}' "$(says 5 tool_use | jq -c '.isSidechain = true')"; recorded "lines the harness adds, and a side conversation, aren't turns"
+fresh; turns "$(asks 5 | jq -c '.isMeta = true')"; refused "a user line after the last turn, whoever wrote it" 1 turn "a short message to it starts a new turn"
+fresh; turns "$(asks 50 | jq -c '.isMeta = true')" "$(asks 40)" "$(says 30)"; recorded "such a line, then a message and a turn that ended normally"
+fresh; turns "$(says 50 tool_use)" "$(asks 40)" "$(says 30)"; recorded "a turn that was cut off, then one that ended normally"
+fresh; judged "finished:$W" 50; turns '{"type":"system"}'; call; eq "a line the harness adds leaves an earlier record counting" "0 0" "$RC $(writes)"
 fresh; turns "$(says 30 | jq -c 'del(.timestamp)')"; refused "a turn without a time" 2 times
 fresh; turns "$(says -100)"; refused "a turn in the future" 2 times "in the future"
 fresh; state '.updatedAt = "yesterday"'; refused "a job record without a real time" 2 times
@@ -315,6 +325,7 @@ fresh; question "anchor-$W" "$W"; jq -n '{kind: ("x" * 17000)}' >"$F/store/ancho
 
 fresh; question lone "$W" open; refused "a question from a run without the anchor" 1 question "in lone"
 fresh; question lone "$W"; recorded "one from such a run that was answered"
+fresh; question lone "$W" open; mv "$F/store/lone" "$F/moved"; ln -s "$F/moved" "$F/store/lone"; refused "a question from a run whose folder is a link" 1 question "in lone"
 fresh; question lone "$OTHER" open; recorded "another session's question"
 fresh; question lone "$W"; jq -nc '{at: "lone", v: 1, questions: [{id: "000000000008", session: "lone"}]}' >"$F/store/lone/open"; recorded "an answered one, where another is open"
 fresh; question lone "$W"; jq -nc '{at: "lone", v: 1, questions: [{id: "000000000007", session: "below"}]}' >"$F/store/lone/open"; recorded "an answered one, where a session below has an open one with its number"
@@ -356,6 +367,8 @@ fresh; judged "finished:$W" 70; recorded "a record older than the last change: a
 call; eq "and the new one counts" "0 1" "$RC $(writes)"
 fresh; judged "finished:$W" 59; state ".updatedAt = \"$(ago 60)\""; recorded "a record only one second later doesn't count"
 fresh; judged "finished:$W" 50; turns "$(asks 40)" "$(says 30)"; recorded "a turn since the record: a new one is written"
+fresh; judged "finished:$W" 50; turns "$(jq -nc --arg t "$(ago 40)" '{type: "attachment", timestamp: $t, attachment: {type: "queued_command"}}')"; recorded "a message since the record, after the last turn: a new one is written"
+fresh; judged "finished:$W" 50; printf 'echo "{}" >>"%s"\n' "$LOG" >"$F/hook"; refused "a transcript that grew while an earlier record was checked" 1 changed
 fresh; judged "finished:$W" 50 reversed; recorded "a record that was taken back"
 
 chmod -R u+rwx "$F" "$DC_CLAUDE_HOME" 2>/dev/null

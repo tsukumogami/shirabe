@@ -20,9 +20,11 @@
 # The record counts until the session gets something new to do: its time has to
 # be at least two seconds later than the session's last prompt or message, the
 # end of its last turn and the last change of its job record (updatedAt).
-# Lines the harness adds to the transcript afterwards don't count. Run again
+# Lines the harness adds to the transcript afterwards don't count, unless one
+# is of the type `user`: that may have begun a turn, so it refuses. Run again
 # while the record counts, the script writes nothing and exits 0; the checks on
-# the session itself come first, so a question opened since then refuses.
+# the session itself come first, all but the settling time, so a question
+# opened since then refuses.
 #
 # Who may record. When exactly one live coordinator run holds the worker, that
 # is the run's driver (lib_driver_check, plus the cases that check lets pass:
@@ -230,7 +232,7 @@ while IFS= read -r run; do
     [ "$kind" != past ] || continue
     if [ "$kind" = live ]; then
         how=$(run_holds "$run" 2>"$T/why") || { UNREAD+=("the coordinator run $run can't be read ($(oneline "$T/why"))"); continue; }
-        if [ "$how" != no ]; then HOLDS+=("$run"); HOW=$how; cp "$T/meta" "$T/held"; continue; fi
+        if [ "$how" != no ]; then HOLDS+=("$run"); HOW=$how; [ "$how" = no-record ] || cp "$T/meta" "$T/held"; continue; fi
     fi
     run_driven "$run"
     case $? in
@@ -253,31 +255,11 @@ elif [ ${#HOLDS[@]} -eq 1 ]; then
     fi
     for line in ${UNREAD[@]+"${UNREAD[@]}"}; do echo "$PROG: warning: run-unreadable: $line" >&2; done
 else
-    [ ${#UNREAD[@]} -eq 0 ] || unread run-unreadable "no readable run holds $ID, and ${UNREAD[0]}, so it may hold it"
+    [ ${#UNREAD[@]} -eq 0 ] || unread run-unreadable "no readable run holds $ID, and one of these may: $(printf '%s; ' "${UNREAD[@]}")"
     [ -z "$DRIVES" ] || refuse no-row "this session drives $DRIVES, whose Holdings have no row that keeps $ID"
     [ -z "$FORMER" ] || refuse run-taken-over "this session drove $FORMER, which was taken over: its driver now is the one to record"
     [ "$DISPATCHER" = "anchor-$LIB_CALLER_ID" ] || refuse not-dispatcher "no coordinator run holds $ID, and $DISPATCHER dispatched it, not this session"
 fi
-
-# ---- what the dispatcher's anchor says --------------------------------------
-# judgments: the settled keep and finished judgments on this session that are
-# in effect, as a JSON array in $T/said, oldest first. Any record there that
-# can't be read may be one of them, so it fails the read.
-judgments() {
-    "$KOTO" decisions list "$DISPATCHER" --format v1 --kind judgment >"$T/judg" 2>"$T/err" </dev/null || return 1
-    jq -cs --arg d "$DISPATCHER" --arg w "$ID" "$JQ_TIME"'
-        if length != 1 or .[0].session != $d or (.[0].decisions | type) != "array" then error("odd") else .[0].decisions end
-        | map(if (.status | type) != "string" or .status == "unreadable" or (.decision | type) != "object" then error("odd") else . end
-            | select(.status == "in-effect" and .decision.kind == "judgment" and .decision.outcome == "settled")
-            | .id as $id | .decision | select(.subject.what == "finished:" + $w or .subject.what == "keep:" + $w)
-            | {what: (.subject.what | split(":")[0]), id: $id, time, t: (.time | past),
-               who: ([.decider.harness.value?, .decider.session.value?, "an unknown session"] | map(strings | select(. != ""))[0])})
-        | sort_by(.t)' "$T/judg" >"$T/said" 2>>"$T/err"
-}
-judgments || unread decisions "what $DISPATCHER recorded can't be fully read, and a record there may ask to keep $ID: $(oneline "$T/err")"
-KEEPS=$(jq -r --arg d "$DISPATCHER" --arg me "anchor-$LIB_CALLER_ID" '[.[] | select(.what == "keep")
-    | "\(.who) asked at \(.time) to keep it; koto decisions reverse --in \($me) \($d) \(.id) --reason \"<why>\" takes that back"] | join("; ")' "$T/said")
-[ -z "$KEEPS" ] || refuse keep "$KEEPS"
 
 # ---- the session itself -----------------------------------------------------
 JOB=${ID:0:8}
@@ -317,24 +299,21 @@ jq -ec --arg j "$JOB" 'first(.[] | select(.id == $j))' "$T/agents" >"$T/row" \
     || refuse not-listed "Claude Code's listing doesn't name job $JOB, so nothing says whether $ID still runs"
 WHY=$(dc_job_finished "$CLAUDE_HOME" "$JOB" "$(cat "$T/row")") || refuse running "$WHY"
 
-# The last turn: how it ended, when, and when the last prompt or message came.
+# The last turn: how it ended, when, and when the last message came. A prompt
+# needs no look of its own: one after the last answer is itself the end.
 # Only the first line may be half a one, where the tail begins inside it.
 HALF=false
 [ "$(wc -c <"$LOG")" -le 1048576 ] || HALF=true
 tail -c 1048576 "$LOG" | jq -cnR --argjson half "$HALF" '
-    def text: (.message.content | type) as $t
-        | $t == "string" or ($t == "array" and (.message.content | any(.type? != "tool_result")));
     [inputs] | [to_entries[] | select(.value != "") | .key as $k | .value
         | if $k == 0 and $half then fromjson? else fromjson end | objects | select(.isSidechain != true)] as $all
     | ([$all[] | select(.type == "user" or .type == "assistant")] | last) as $end
-    | [$all[] | select((.type == "user" and text
-            and (.isMeta != true or .turnOrigin != null or .promptSource != null or .origin.kind? != null))
-        or (.type == "attachment" and .attachment.type? == "queued_command")
+    | [$all[] | select((.type == "attachment" and .attachment.type? == "queued_command")
         or (.type == "queue-operation" and .operation == "enqueue"))] as $prompts
     | {clean: ($end.type == "assistant" and $end.isApiErrorMessage != true and $end.message.stop_reason == "end_turn"),
        ended: $end.timestamp, told: (($prompts | last) // $end).timestamp}' >"$T/turn" 2>/dev/null \
     || unread transcript "$LOG can't be read"
-jq -e .clean "$T/turn" >/dev/null || refuse turn "the last turn of $ID didn't end normally"
+jq -e .clean "$T/turn" >/dev/null || refuse turn "the last turn of $ID didn't end normally, or a user line came after it; a short message to it starts a new turn, and once that has ended normally this no longer refuses"
 
 jq -cs "$JQ_TIME"'def word: if type == "string" and . != "" then . else error("odd") end;
     if length != 1 then error("odd") else .[0] end
@@ -394,10 +373,10 @@ open_at "$ANCHOR" || unread question-list "koto's list of the open questions of 
 
 # koto lists nothing at the anchor for a question from a run the worker opened
 # without it. That question's own record still names the worker, so the store's
-# records are searched for the id. grep and find name on stderr what they
-# couldn't read, and anything named there fails the search.
+# records are searched for the id, in linked folders too. grep and find name on
+# stderr what they couldn't read, and anything named there fails the search.
 search() {
-    find "$STORE" -mindepth 2 -maxdepth 5 \( -path "$STORE/*/ctx" -o -path "$STORE/*/ctx/koto" -o -path "$STORE/*/ctx/koto/decisions" \
+    find -L "$STORE" -mindepth 2 -maxdepth 5 \( -path "$STORE/*/ctx" -o -path "$STORE/*/ctx/koto" -o -path "$STORE/*/ctx/koto/decisions" \
         -o -path "$STORE/*/ctx/koto/decisions/[0-9]*" -o -prune \) -path "$STORE/*/ctx/koto/decisions/[0-9]*" -print0 >"$T/files" 2>"$T/search.err"
     [ ! -s "$T/files" ] || xargs -0 grep -lF -e "\"$ID\"" <"$T/files" >"$T/found" 2>>"$T/search.err"
     return 0
@@ -417,6 +396,33 @@ while IFS= read -r f; do
 done <"$T/found"
 
 # ---- the record -------------------------------------------------------------
+# What the dispatcher's anchor says is read last, so a keep recorded during the
+# checks above is seen too.
+#
+# judgments: the settled keep and finished judgments on this session that are
+# in effect, as a JSON array in $T/said, oldest first. Any record there that
+# can't be read may be one of them, so it fails the read.
+judgments() {
+    "$KOTO" decisions list "$DISPATCHER" --format v1 --kind judgment >"$T/judg" 2>"$T/err" </dev/null || return 1
+    jq -cs --arg d "$DISPATCHER" --arg w "$ID" "$JQ_TIME"'
+        if length != 1 or .[0].session != $d or (.[0].decisions | type) != "array" then error("odd") else .[0].decisions end
+        | map(if (.status | type) != "string" or .status == "unreadable" or (.decision | type) != "object" then error("odd") else . end
+            | select(.status == "in-effect" and .decision.kind == "judgment" and .decision.outcome == "settled")
+            | .id as $id | .decision | select(.subject.what == "finished:" + $w or .subject.what == "keep:" + $w)
+            | {what: (.subject.what | split(":")[0]), id: $id, time, t: (.time | past),
+               who: ([.decider.harness.value?, .decider.session.value?, "an unknown session"] | map(strings | select(. != ""))[0])})
+        | sort_by(.t)' "$T/judg" >"$T/said" 2>>"$T/err"
+}
+judgments || unread decisions "what $DISPATCHER recorded can't be fully read, and a record there may ask to keep $ID: $(oneline "$T/err")"
+# keeps: who asked to keep the session, when, and how to take that back.
+keeps() {
+    jq -r --arg d "$DISPATCHER" --arg me "anchor-$LIB_CALLER_ID" '[.[] | select(.what == "keep")
+        | "\(.who) asked at \(.time) to keep it; koto decisions reverse --in \($me) \($d) \(.id) --reason \"<why>\" takes that back"] | join("; ")' "$T/said"
+}
+KEEPS=$(keeps)
+[ -z "$KEEPS" ] || refuse keep "$KEEPS"
+[ "$(print_files)" = "$BEFORE" ] || refuse changed "the files of $ID changed during the checks; read what is new and try again"
+
 # standing: the latest finished judgment that is later than LAST by the rule in
 # the header, as "<id> <time>", or nothing.
 standing() {
@@ -440,11 +446,10 @@ NOW=$(date +%s)
 [ "$NEWEST" -le "$NOW" ] || unread times "something in $ID has a time in the future"
 [ $((NOW - NEWEST)) -ge $SETTLE_SECS ] || refuse settling "something in $ID changed $((NOW - NEWEST)) seconds ago; try again shortly"
 
-[ "$(print_files)" = "$BEFORE" ] || refuse changed "the files of $ID changed during the checks; read what is new and try again"
 "$KOTO" decisions record "$DISPATCHER" --kind judgment --outcome settled --subject "what=finished:$ID" >"$T/new" 2>"$T/err" </dev/null \
     || unread record "koto refused the record: $(oneline "$T/new" "$T/err")"
 NEW=$(jq -r '.id' "$T/new" 2>/dev/null)
-judgments && [ -n "$NEW" ] && GOT=$(standing) && [ "${GOT%% *}" = "$NEW" ] && [ "$(print_files)" = "$BEFORE" ] || {
+judgments && [ -n "$NEW" ] && GOT=$(standing) && [ "${GOT%% *}" = "$NEW" ] && [ -z "$(keeps)" ] && [ "$(print_files)" = "$BEFORE" ] || {
     say read-back "the record ${NEW:-of unknown id} in $DISPATCHER doesn't read back as one that counts" "it was written"
     exit 3
 }
