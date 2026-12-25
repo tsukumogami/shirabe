@@ -801,7 +801,10 @@ text, the brief-template `role` paragraph, and the directive text, inside
 the `wait` ceiling that `directive-ceiling_engine_test.sh` enforces.
 
 Deliverables:
-- `successor-handover_engine_test.sh`
+- `successor-handover_engine_test.sh` (a roadmap),
+  `successor-handover-discipline_engine_test.sh` (a discipline),
+  `successor-handover-scopes_engine_test.sh` (both) and
+  `successor-handover-end_engine_test.sh` (how the predecessor ends)
 - `SKILL.md`, `references/brief-template.md`, `koto-templates/coordinate.md`
 
 ## Security Considerations
