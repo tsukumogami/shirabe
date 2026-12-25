@@ -315,7 +315,14 @@ EOF
 chmod +x "$T/forks.sh"
 OUT=$(deadline_when_ready "$T/child" dc_tree "$T/forks.sh"); RC=$?
 eq  "deadline under dc_tree: a command past it is 124" 124 "$RC"
-if [ $(( $(date +%s) - $(cat "$T/armed" 2>/dev/null || echo 0) )) -lt 10 ]; then ok "deadline under dc_tree: returns at the deadline"; else bad "deadline under dc_tree: returns at the deadline" ""; fi
+ARMED=$(cat "$T/armed" 2>/dev/null)
+if [ -z "$ARMED" ]; then
+    bad "deadline under dc_tree: returns at the deadline" "the deadline's sleep 1 was never reached"
+elif [ $(($(date +%s) - ARMED)) -lt 10 ]; then
+    ok "deadline under dc_tree: returns at the deadline"
+else
+    bad "deadline under dc_tree: returns at the deadline" "$(($(date +%s) - ARMED)) s after the deadline started"
+fi
 CHILD=$(cat "$T/child" 2>/dev/null)
 # A child the TERM reached may take a while to end and be reaped, so it gets
 # up to 30 seconds. One the TERM missed runs its whole 120, so it is still
@@ -340,8 +347,12 @@ kill() { builtin kill "$@"; local rc=$?; [ "${1-}" = -TERM ] && sleep 0.5; retur
 dc_with_deadline 1 sleep 20; eq "deadline: still 124 when the caller's TERM reaches the watcher right after its kill" 124 "$?"
 # A command that exits 0 from its own TERM trap keeps its 0 (its trap stops
 # the sleep it started, so nothing outlives the case). The deadline waits for
-# the trap to be in.
-deadline_when_ready "$T/trapped" sh -c 'trap "kill \$!; exit 0" TERM; sleep 20 & echo x >"$1"; wait' _ "$T/trapped"; eq "deadline: a command that exits 0 as the deadline stops it keeps 0" 0 "$?"
+# the trap to be in. The trap notes that it ran, since a command no deadline
+# stopped would exit 0 too.
+rm -f "$T/trapped.ran"
+deadline_when_ready "$T/trapped" sh -c 'trap "kill \$!; echo x >\"\$1.ran\"; exit 0" TERM; sleep 20 & echo x >"$1"; wait' _ "$T/trapped"; RC=$?
+eq "deadline: a command that exits 0 as the deadline stops it keeps 0" "0, stopped" \
+    "$RC, $([ -s "$T/trapped.ran" ] && echo stopped || echo "not stopped")"
 unset -f kill
 
 # --- the invocation and the holding's mode ---------------------------------------------

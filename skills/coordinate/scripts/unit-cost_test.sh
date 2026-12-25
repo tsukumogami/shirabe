@@ -740,8 +740,10 @@ echo "== the post lock =="
 # rename of its archive copy: an mv ahead of the real one holds the first there
 # until the second has come as far, and the second until the first is listing,
 # so inside the lock. ac_lock waits in steps of `sleep 1`: a sleep ahead of the
-# real one notes the second's in $T/waiting. Each wait has a limit, and running
-# into one fails the first check.
+# real one notes the second's in $T/waiting. The fourth means it has waited three
+# seconds, longer than ac_lock gives a lock whose owner it can't read, so a lock
+# that is only paused at and then passed doesn't count. Each wait has a limit,
+# so a hang ends.
 PL="$HOME/.local/state/shirabe/removals/.post-lock"
 seed; fresh; prs "acme/widgets#21 $MERGE"
 rm -rf "$T/c" "$T/barrier" "$T/go" "$T/at-lock"; : >"$T/listing"; : >"$T/waiting"; mkdir -p "$T/c" "$T/barrier"; cp -R "$A" "$T/c/2026-10-04-feat-x-0a1b2c3d"
@@ -778,17 +780,18 @@ CAPTURE=2 PATH="$T/barrier:$PATH" UNIT_COST_LIST_SECS=40 UNIT_COST_POST_SECS=20 
     bash "$UC" capture --session "$S" --archive "$T/c/2026-10-04-feat-x-0a1b2c3d" --topic feat-x --prs-file "$T/prs" 2>"$T/cap2.err" &
 P2=$!
 i=0
-# Until the second is waiting for the lock or, without one, at the barrier too.
-until [ -s "$T/waiting" ] || [ "$(grep -c . "$T/listing")" -ge 2 ] || [ "$i" -ge 1200 ]; do sleep 0.1; i=$((i + 1)); done
-# The first holds the lock only until its list is cut off at its limit. A second
-# that comes later than that finds the lock free, which looks like no lock.
+# Until the second keeps waiting for the lock or, without one, is at the barrier too.
+until [ "$(grep -c . "$T/waiting")" -ge 4 ] || [ "$(grep -c . "$T/listing")" -ge 2 ] || [ "$i" -ge 1200 ]; do sleep 0.1; i=$((i + 1)); done
+# The first sits in its list until the list's limit, 40 seconds at most, and then
+# goes on and gives the lock up. A second that comes later than that finds the
+# lock free, which looks like no lock.
 FIRST_LIST=$(head -n 1 "$T/listing"); LATE=
 if [ -n "$FIRST_LIST" ] && ! kill -0 "$FIRST_LIST" 2>/dev/null; then
-    LATE=" (the first's list was cut off at its 40 s limit before the second reached the lock: a slow host, not a missing lock)"
+    LATE=" (inconclusive: the first's list hit its time limit before the second reached the lock, as on a slow host; run it again)"
 fi
 eq "two captures of one unit: one is at the barrier inside the lock, the other held out of it" \
     "1 at the barrier, the other waiting for the lock" \
-    "$(grep -c . "$T/listing") at the barrier, the other $([ -s "$T/waiting" ] && echo waiting || echo "not seen waiting") for the lock$LATE"
+    "$(grep -c . "$T/listing") at the barrier, the other $([ "$(grep -c . "$T/waiting")" -ge 4 ] && echo waiting || echo "not seen waiting") for the lock$LATE"
 touch "$T/go"
 wait "$P1"; wait "$P2"
 POSTED=$((POSTED + 1))
