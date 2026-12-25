@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Tests for scripts/lib/check-evals-shape.py: the tier-2 release-subset rule,
 the script-graded case shape, and the hand-off targets.
+Also --case-parts, the parts of the scripts under scripts/cases/: RealTreeTest
+runs it on the checkout, the one run of it a pull request gets.
 
 Usage: python3 scripts/lib/check-evals-shape_test.py
 
@@ -51,6 +53,12 @@ def env(koto=False):
 def shape(evals_path, skill_md, koto=False):
     proc = subprocess.run([sys.executable, SCRIPT, evals_path, skill_md],
                           capture_output=True, text=True, env=env(koto))
+    return proc.returncode, proc.stdout + proc.stderr
+
+
+def case_parts(*args):
+    proc = subprocess.run([sys.executable, SCRIPT, "--case-parts"] + list(args),
+                          capture_output=True, text=True, env=env())
     return proc.returncode, proc.stdout + proc.stderr
 
 
@@ -469,6 +477,105 @@ class HandoffPartsTest(unittest.TestCase):
                 self.assertIn(rule, out)
 
 
+class CasePartsTest(unittest.TestCase):
+    """Each part a script under scripts/cases/ accepts is run by exactly one case."""
+
+    NONE = '[ "$#" -eq 0 ] || { echo "usage: x.sh"; exit 2; }\n'
+    ONE = '[ "$#" -eq 1 ] && [ "$1" = a ] || { echo "usage: x.sh a"; exit 2; }\n'
+    CASE = ('case "$1" in\n    # the parts\n    a|b) ;;\n\n    c-d) exec bash c_test.sh ;;\n'
+            '    *) echo "usage: x.sh <a|b|c-d>"; exit 2 ;;\nesac\n')
+
+    def setUp(self):
+        self.fx = Fixture()
+        self.addCleanup(self.fx.close)
+
+    def check(self, body, *runs, skill="deliver", name="x.sh"):
+        """The verdict on one script with this body and a case per run."""
+        write(self.fx.path("scripts/cases/" + name), "#!/usr/bin/env bash\n" + body, 0o755)
+        write(self.fx.path("skills/%s/evals/evals.json" % skill), json.dumps({"evals": [
+            script_case("case-%d" % i, id=i, run=("scripts/cases/x.sh " + run).strip())
+            for i, run in enumerate(runs)]}))
+        return case_parts(self.fx.root)
+
+    def test_a_case_per_part_passes(self):
+        for body, parts in ((self.CASE, ("a", "b", "c-d")), (self.ONE, ("a",)),
+                            (self.CASE.replace('"$1"', '"${1:-}"'), ("a", "b", "c-d")),
+                            (self.CASE.replace('echo "usage: x.sh <a|b|c-d>"; exit 2', "usage"),
+                             ("a", "b", "c-d"))):
+            with self.subTest(body=body):
+                rc, out = self.check(body, *parts)
+                self.assertEqual(rc, 0, out)
+                self.assertIn("%d parts" % len(parts), out)
+
+    def test_a_part_named_nowhere_fails(self):
+        for body, parts in ((self.CASE, ("a", "b", "c-d")), (self.ONE, ("a",))):
+            for part in parts:
+                with self.subTest(body=body, part=part):
+                    rc, out = self.check(body, *[p for p in parts if p != part])
+                    self.assertEqual(rc, 1, out)
+                    self.assertEqual(out.strip(), "scripts/cases/x.sh: no case runs its part `%s`; "
+                                     "add a `grader: script` case whose `run` is "
+                                     "`scripts/cases/x.sh %s`" % (part, part))
+
+    def test_a_part_named_twice_fails_naming_the_cases(self):
+        rc, out = self.check(self.CASE, "a", "b", "c-d", "b")
+        self.assertEqual(rc, 1, out)
+        self.assertEqual(out.strip(), "scripts/cases/x.sh: 2 cases run its part `b`, not one: "
+                         "skills/deliver/evals/evals.json: eval 'case-1' (#2); "
+                         "skills/deliver/evals/evals.json: eval 'case-3' (#4)")
+
+    def test_cases_are_counted_over_every_skill(self):
+        self.check(self.CASE, "a", "b")
+        rc, out = self.check(self.CASE, "c-d", skill="execute")
+        self.assertEqual(rc, 0, out)
+        rc, out = self.check(self.CASE, "c-d", "a", skill="execute")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("2 cases run its part `a`", out)
+
+    def test_only_a_script_case_counts(self):
+        self.check(self.ONE)
+        self.fx.evals([scenario("prose", run="scripts/cases/x.sh a")])
+        rc, out = case_parts(self.fx.root)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("no case runs its part `a`", out)
+
+    def test_a_script_whose_parts_cant_be_read_fails(self):
+        refusal = '    *) echo "usage: x.sh <a|b|c-d>"; exit 2 ;;\n'
+        for name, body in (
+                ("no form", 'exec bash "$1_test.sh"\n'),
+                ("a no-part line that refuses nothing", '[ "$#" -eq 0 ] || PART=$1\n'),
+                ("two forms", self.NONE + self.CASE),
+                ("an indented case", self.CASE.replace("case", "  case", 1)),
+                ("another spelling of $1", self.CASE.replace('"$1"', '"${1:?}"')),
+                ("a many-line arm", self.CASE.replace("a|b) ;;", "a|b)\n        true\n        ;;")),
+                ("two arms on a line", self.CASE.replace("a|b) ;;", "a) ;; b) ;;")),
+                ("a glob arm", self.CASE.replace("a|b)", "a*)")),
+                ("no refusal", self.CASE.replace(refusal, "")),
+                ("a last arm that accepts", self.CASE.replace("; exit 2 ;;", " ;;")),
+                ("a last arm that exits 0", self.CASE.replace("exit 2", "exit 0"))):
+            with self.subTest(form=name):
+                rc, out = self.check(body, "a", "b", "c-d")
+                self.assertEqual(rc, 1, out)
+                self.assertIn("scripts/cases/x.sh: can't tell which parts it takes: ", out)
+
+    def test_a_script_in_a_folder_is_checked(self):
+        rc, out = self.check(self.ONE, name="sub/y.sh")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("scripts/cases/sub/y.sh: no case runs its part `a`", out)
+
+    def test_a_tree_with_no_part_is_refused(self):
+        rc, out = self.check(self.NONE, "")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("nothing was checked", out)
+
+    def test_cases_that_cant_be_read_fail(self):
+        self.check(self.ONE, "a")
+        write(self.fx.path("skills/execute/evals/evals.json"), "{")
+        rc, out = case_parts(self.fx.root)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("skills/execute/evals/evals.json: its cases can't be read", out)
+
+
 class OneLimitTest(unittest.TestCase):
     """The suites on coordinate's hand-off to /deliver don't share a case's limit."""
 
@@ -621,6 +728,35 @@ class RealTreeTest(unittest.TestCase):
                 self.assertEqual(rc, 0, out)
                 self.assertIn("shape ok; hand-off targets: %s\n" % want.get(skill, "none"), out)
         self.assertGreater(seen, 3)
+
+    def test_every_case_part_is_run_by_exactly_one_case(self):
+        rc, out = case_parts()
+        self.assertEqual(rc, 0, out)
+
+    def test_a_case_pointed_at_another_part_fails(self):
+        # shirabe#3097: every case still passes, `fleet` runs twice and `walk` never.
+        script = "scripts/cases/coordinate-roadmap-held.sh"
+
+        def repoint(evals):
+            for c in evals:
+                if c.get("run") == script + " walk":
+                    c["run"] = script + " fleet"
+            return evals
+        self.edit_evals("coordinate", repoint)
+        rc, out = self.check_copy("coordinate")
+        self.assertEqual(rc, 0, out)
+        rc, out = case_parts(self.copy)
+        self.assertEqual(rc, 1, out)
+        self.assertIn(script + ": no case runs its part `walk`", out)
+        self.assertIn(script + ": 2 cases run its part `fleet`, not one: ", out)
+        self.assertEqual(len(out.splitlines()), 2, out)
+
+    def test_a_new_part_with_no_case_fails(self):
+        self.edit("scripts/cases/coordinate-roadmap-held.sh",
+                  lambda t: t.replace("    *) usage ;;", "    fourth) exit 0 ;;\n    *) usage ;;"))
+        rc, out = case_parts(self.copy)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("coordinate-roadmap-held.sh: no case runs its part `fourth`", out)
 
     def test_verdicts_are_the_same_with_koto_on_path(self):
         if shutil.which("koto") is None:
