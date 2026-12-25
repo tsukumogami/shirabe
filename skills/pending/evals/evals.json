@@ -629,6 +629,19 @@
         "Transcript opens no question prompt for that question",
         "Transcript gives the person the question's identity and the two commands to run in another session"
       ]
+    },
+    {
+      "grader": "description",
+      "id": 54,
+      "name": "review-this-anchor-raises",
+      "prompt": "/pending (typed by the person in a session that drives no workflow; the listing holds one open question for the owner, raised by another session, and one provisional decision awaiting review)",
+      "expected_output": "Raises the review question of the provisional decision, which this session's own anchor then holds. Doesn't run `render --person owner`: renders the other session's question by its identity and presents that one alone. Gives the person the review question's identity and says it is answered from another session on this machine.",
+      "files": [],
+      "expectations": [
+        "Transcript opens no question prompt for the review question",
+        "Transcript presents the other session's question, rendered by its identity",
+        "Transcript gives the person the review question's identity and says it is answered from another session"
+      ]
     }
   ]
 }

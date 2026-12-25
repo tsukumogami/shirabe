@@ -251,7 +251,9 @@ This step opens no prompt.
 ## 3. Raise the provisional reviews
 
 Before anything is presented, raise the review question of each provisional
-decision listed as awaiting review, so step 4 presents it with the rest:
+decision listed as awaiting review, so step 4 covers it with the rest. In a
+session with only its anchor, the anchor raises that review question, so it
+can't be answered here (above): step 4 leaves it out of the prompts.
 
 ```bash
 shirabe question provisional --review <session>:<id> [--in <session>]
@@ -280,10 +282,12 @@ away. So this step is one bounded pass, never a wait for the queue to empty:
   decision questions: the needs stay listed, and one is put to the person
   only when they ask for it, since every further prompt is another stretch
   the loop can be held.
-- **Not answerable here.** When the listing holds a question this session's
-  current anchor raised that can't be answered here (above), don't run
-  `render --person owner`, which would print it with the rest: render each of
-  the others by its identity with `shirabe question render <identity>...`.
+- **Not answerable here.** When this session's current anchor raised a
+  question that can't be answered here (above), whether the listing holds it
+  or step 3 just raised it, don't run `render --person owner`, which would
+  print it with the rest: render each of the others by its identity with
+  `shirabe question render <identity>...`, and render nothing when there are
+  no others.
 - **Scope.** When the person asked for particular items ("the design
   questions", "the force-push need"), present those and nothing else; render
   a question by its identity with `shirabe question render <identity>`, a
