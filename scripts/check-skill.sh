@@ -500,9 +500,13 @@ our_processes() {
 # the runner instead would hold the cases' TERM back past the verification
 # gate's KILL, which reaches this script and the runner but no case: each has a
 # session of its own.
+#
+# The stop goes on when that file can't be made: at worst a case it ended has an
+# "ended" line that says it failed. The line is `true >`, not `: >`, because in
+# POSIX mode bash exits when a redirection fails on a special builtin.
 stop_suites() {
     local first p alive n=0
-    : > "$RUNS/stopping"
+    true > "$RUNS/stopping"
     # The list always holds the ps that made it, so an empty one is a failed
     # read, never "nothing is running": read it again, three times at most.
     while first=$(our_processes); [ -z "$first" ]; do
@@ -529,10 +533,6 @@ stop_suites() {
     # shellcheck disable=SC2086,SC2046 # lists of pids
     kill -KILL $first $(our_processes) 2>/dev/null
 }
-# report_stopped: once suites have launched, says how many finished and which
-# are still running (a log but no status yet). on_stop runs it early, because
-# the verification gate sends KILL a second after TERM; when a KILL comes with
-# no trap run, the launch lines are what's left.
 LAUNCHED=0
 # report_ended [stopped]: the line of each suite that has ended and has none
 # yet (ENDED holds the indexes of those that do). With `stopped`, only for one
@@ -555,6 +555,10 @@ report_ended() {
         i=$((i + 1))
     done
 }
+# report_stopped: once suites have launched, says how many finished and which
+# are still running (a log but no status yet). on_stop runs it early, because
+# the verification gate sends KILL a second after TERM; when a KILL comes with
+# no trap run, the launch lines are what's left.
 report_stopped() {
     local i=0 finished=0 running=""
     [ "$LAUNCHED" -gt 0 ] || return 0
