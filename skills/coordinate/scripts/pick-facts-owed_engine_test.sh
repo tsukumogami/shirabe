@@ -16,7 +16,12 @@
 #   3. the same, three times in a row;
 #   4. a merge told, then the write of coord/pick_slice.json answered push_owed;
 #   5. an ordinary visit after it, which must not tell the merge again.
-# Each ends with an explicit check that the run owes the store nothing.
+# Each ends with an explicit check that the run owes the store nothing; visit 1
+# also shows that check seeing a write that is owed.
+#
+# The two writes refused are the ones that end a read. The merge's entry and
+# coord/merged_told.json aren't refused here: the read goes on after a failure
+# of either, and pick-facts_test.sh covers that with a stand-in koto.
 #
 # Needs koto, jq, git and python3; skips itself (exit 87) without them.
 # Usage: bash skills/coordinate/scripts/pick-facts-owed_engine_test.sh
@@ -164,12 +169,14 @@ confirm
 eq "1: the resume tick is answered push_owed, its write applied" "3 push_owed applied=true resume_read" "$(answer)"
 raw
 eq "1: the next tick starts the read" "0 pick_facts running" "$RC $(state) $(action)"
-# At its last write the read has no other left that could meet the fault.
-for _ in $(seq 1 600); do [ ! -f "$T/held" ] || break; sleep 0.1; done
+# At its last write the read has no other left that could meet the fault. The
+# wait ends well before its limit, which is the read's own, 300 seconds.
+for _ in $(seq 1 3000); do [ ! -f "$T/held" ] || break; sleep 0.1; done
 if [ -f "$T/held" ]; then ok "1: the read is held at its last write"; else bad "1: the read is held at its last write" "$OUT"; fi
 refuse
 raw
 eq "1: a tick during the read is answered push_owed, its write applied" "3 push_owed applied=true pick_facts" "$(answer)"
+eq "1: that write is owed" true "$(owed | jq '. != null')"
 raw
 eq "1: the one after it changes nothing, the store still refusing" "3 push_owed applied=false" "$(answer | cut -d' ' -f1-3)"
 confirm
