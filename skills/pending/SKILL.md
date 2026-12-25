@@ -430,8 +430,8 @@ Before putting a rendered prompt to them, look for a question in it whose pick
 you still owe, and run that `retry_command` first: asked again, the pick could
 never be recorded. If it is still owed, leave that prompt for a later pass.
 
-While the pass goes on, run `render --person owner` again
-before the next prompt, since an answer can free a question `held` behind it
+While the pass goes on, run `render --person owner` again (or the render by
+identity, under Not answerable here) before the next prompt, since an answer can free a question `held` behind it
 and another session may have closed one. When it prints no prompt, move on to
 the needs, unless the Order rule above ends an unscoped pass in a looping
 session here; end the pass sooner when the stop above says so.
