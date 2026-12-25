@@ -16,8 +16,8 @@
 //!   2  a usage error
 //!   3  koto is missing or below shirabe's koto minimum
 //!   4  koto refused; its code, field and check are passed through
-//!   5  a question that cannot be presented, or an answer that does not read
-//!      as verified
+//!   5  a question that cannot be presented, or an answer that does not count
+//!      here as the owner's
 //!   6  a koto call ran past its time bound and was stopped
 //!   7  koto recorded the owner's answer, but reading it back failed
 //!   8  `render` was given a question that is no longer open
@@ -6100,6 +6100,8 @@ fn answer_write(a: &AnswerArgs, r: AnswerReady) -> Result<Value, Failure> {
             .with("prompt", json!(pointer))));
         }
     };
+    // This command records a pick or typed words itself, never an app's answer,
+    // so `program` here would mean something else was recorded.
     let reading = reading_of(&shown);
     if reading.as_str() != Some("verified") {
         let reads_as = match &reading {

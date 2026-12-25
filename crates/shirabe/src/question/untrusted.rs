@@ -86,7 +86,7 @@ pub fn name(s: &str) -> String {
 /// Characters that are invisible or reorder text without being control
 /// characters: bidirectional overrides and isolates, zero-width joiners and
 /// the byte-order mark. They are written out like control characters.
-pub fn is_format(c: char) -> bool {
+fn is_format(c: char) -> bool {
     matches!(c,
         '\u{200b}'..='\u{200f}'
         | '\u{202a}'..='\u{202e}'

@@ -211,7 +211,8 @@ pub fn text(item: &Item, source: Source) -> String {
 /// goes in it.
 pub const NEED_FREE_TEXT: &str = "Or answer in your own words. A credential is supplied outside the prompt, never typed into it.";
 
-/// Name `field` in an output's `untrusted` list, when it has one.
+/// Name `field` in an output's `untrusted` list. The list has to be there
+/// already: without one this does nothing.
 fn mark_untrusted(v: &mut Value, field: &str) {
     if let Some(list) = v.get_mut("untrusted").and_then(Value::as_array_mut) {
         list.push(json!(field));
