@@ -814,6 +814,19 @@ gate --answer app1 "$Q_APP1"
 recount
 gate --approval app1
 expect "--approval once koto counts the app's answer again" 0
+# Only the boolean true counts: the same answer, with koto's `counted` replaced.
+mkdir -p "$T/oddcounted"
+for v in null '"true"'; do
+    {
+        echo '#!/bin/sh'
+        printf 'if [ "$1 $2" = "decisions show" ]; then "%s" "$@" | jq -c '"'"'if has("counted") then .counted = %s else . end'"'"'; exit; fi\n' "$(command -v koto)" "$v"
+        printf 'exec "%s" "$@"\n' "$(command -v koto)"
+    } > "$T/oddcounted/koto"
+    chmod +x "$T/oddcounted/koto"
+    G=$(PATH="$T/oddcounted:$PATH" bash "$GATE" --approval app1 2>"$T/gate.err")
+    RC=$?
+    expect "--approval citing an app's answer whose counted is $v" 1
+done
 
 # koto's own refusals: the run answering itself, and a person's answer with
 # no prompt evidence.

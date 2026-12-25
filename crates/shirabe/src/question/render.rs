@@ -75,8 +75,9 @@ pub enum Source {
     /// presents it itself.
     Stored,
     /// From another session: each part the raiser wrote is escaped and cut
-    /// with [`untrusted::text`], while the frame around it (the heading, the
-    /// option phrases, the paragraph breaks) stays as written.
+    /// with [`untrusted::text`], except the command, which is shown as stored,
+    /// while the frame around it (the heading, the option phrases, the
+    /// paragraph breaks) stays as written.
     Untrusted,
 }
 
@@ -150,12 +151,9 @@ pub fn text(item: &Item, source: Source) -> String {
     parts.push(shown(&c.problem, source));
     parts.push(shown(&c.ask, source));
     if let Some(cmd) = &c.command {
-        // For the person to read. Nothing runs it. Another session's is
-        // escaped here and never cut; the JSON holds the text to copy.
-        let cmd = match source {
-            Source::Stored => cmd.clone(),
-            Source::Untrusted => untrusted::whole(cmd),
-        };
+        // For the person to read, as it is stored whoever raised it: it is
+        // printable ASCII on one line, checked where the content is read.
+        // Nothing runs it.
         parts.push(format!("Command: {cmd}"));
     }
     match &c.body {
@@ -224,8 +222,8 @@ fn mark_untrusted(v: &mut Value, field: &str) {
 /// carries one, and `unknown_keys`, the stored keys this version doesn't
 /// know, both by identity. Neither key is there when no question has any.
 /// A command is given as it is stored, so what is copied is what was asked
-/// about: the stored read refuses one with a control or invisible character
-/// or over its bound, and `untrusted` names it where another session wrote it.
+/// about: the stored read refuses one holding anything but printable ASCII or
+/// over its bound, and `untrusted` names it where another session wrote it.
 fn set_beside(prompt: &mut Value, batch: &[&Item]) {
     let mut commands = serde_json::Map::new();
     let mut unknown = serde_json::Map::new();

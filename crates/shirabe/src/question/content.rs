@@ -18,7 +18,7 @@
 use regex::Regex;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
-use std::sync::{LazyLock, OnceLock};
+use std::sync::OnceLock;
 
 /// The most bytes a question's stored content may hold (koto's own cap).
 pub const MAX_STORED: usize = 16 * 1024;
@@ -73,8 +73,10 @@ const DECLARED_KEYS: [&str; 4] = ["asks", "matter", "checks", "unit"];
 
 /// What opens the name of a stored key a reader has to understand before it
 /// presents the question, such as one that changes what an answer does. A
-/// version that doesn't know such a key refuses the question; it passes over
-/// any other top-level key it doesn't know and says so ([`Content::unknown_keys`]).
+/// version that doesn't know such a key doesn't present the question (`render`
+/// and `pending` refuse it); `answer` doesn't check it yet, so the prefix alone
+/// doesn't stop an answer. Any other top-level key a version doesn't know it
+/// passes over, and says so ([`Content::unknown_keys`]).
 /// A key added later is written after every key here, and takes this prefix
 /// when an older reader would mislead the person by leaving it out.
 pub const MUST_KNOW: &str = "must_";
@@ -305,16 +307,6 @@ fn text_field(obj: &Map<String, Value>, key: &str, path: &str) -> Result<String,
     }
 }
 
-/// A character that could make a command read differently from what is copied.
-/// Whole Unicode classes, so a character a later table adds to one is refused
-/// without a change here: control, format and default-ignorable characters, and
-/// every space but the plain one. U+2800, the blank Braille pattern, is a
-/// symbol that shows nothing and is in none of them.
-static HIDES: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"[[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\s\x{2800}]--[ ]]")
-        .expect("hidden character class compiles")
-});
-
 fn plain_text(obj: &Map<String, Value>, key: &str, path: &str) -> Result<String, Refusal> {
     let s = text_field(obj, key, path)?;
     if has_control(&s) {
@@ -544,12 +536,20 @@ fn parse(bytes: &[u8], source: Source) -> Result<Content, Refusal> {
         None => None,
         Some(_) => {
             let c = text_field(obj, "command", "command")?;
-            // Any of these would let what is copied differ from what is
-            // shown.
-            if HIDES.is_match(&c) {
+            // A command holds printable ASCII only, so it's shown exactly as
+            // it will run.
+            if let Some((at, ch)) = c
+                .chars()
+                .enumerate()
+                .find(|(_, ch)| !matches!(ch, ' '..='~'))
+            {
                 return Err(refuse(
                     "command",
-                    "`command` holds a line break, a tab, a space other than the plain one, or another control or invisible character; give one command on one line",
+                    format!(
+                        "`command` holds U+{:04X} at character {}, and a command holds printable ASCII only, on one line; put the part that needs it, such as a file name, in a script and give the command that runs the script",
+                        ch as u32,
+                        at + 1
+                    ),
                 ));
             }
             if c.len() > MAX_COMMAND {
@@ -1300,7 +1300,7 @@ mod tests {
     }
 
     #[test]
-    fn a_command_that_would_not_read_as_what_is_copied_is_refused() {
+    fn a_command_holding_anything_but_printable_ascii_is_refused_by_position() {
         for c in [
             "a\nb",
             "a\tb",
@@ -1319,11 +1319,27 @@ mod tests {
             let r = parse_input(v.to_string().as_bytes()).unwrap_err();
             assert_eq!(r.field, "command", "{c:?}");
             assert!(r.message.contains("`command`"), "{}", r.message);
+            assert!(r.message.contains(" at character 2,"), "{}", r.message);
+            assert!(r.message.contains("script"), "{}", r.message);
         }
+        // The position counts characters, and names the first one refused.
+        let mut v = good();
+        v["command"] = serde_json::json!("cat a\u{e9}\u{e9}\n");
+        let r = parse_input(v.to_string().as_bytes()).unwrap_err();
+        assert!(
+            r.message.contains("U+00E9 at character 6,"),
+            "{}",
+            r.message
+        );
+        // Every printable ASCII character is taken.
+        let all: String = (' '..='~').collect();
+        v["command"] = serde_json::json!(all);
+        let c = parse_input(v.to_string().as_bytes()).unwrap();
+        assert_eq!(c.command, Some(all));
     }
 
     #[test]
-    fn a_command_holding_a_character_of_any_hidden_class_is_refused() {
+    fn a_command_holding_a_character_of_any_other_class_is_refused() {
         for (class, chars) in [
             ("control", "\u{0}\u{1b}\u{7f}\u{85}"),
             (
@@ -1336,6 +1352,7 @@ mod tests {
             ),
             ("space", "\u{a0}\u{2003}\u{2028}\u{2029}\u{3000}"),
             ("blank symbol", "\u{2800}"),
+            ("letter or symbol outside ASCII", "\u{e9}\u{430}\u{65e5}\u{2192}"),
         ] {
             for c in chars.chars() {
                 let key = format!(r#""command":{}"#, serde_json::json!(format!("a{c}b")));
@@ -1352,10 +1369,6 @@ mod tests {
                 }
             }
         }
-        // Letters outside ASCII are shown as they are, so they pass.
-        let mut v = good();
-        v["command"] = serde_json::json!("gh pr edit --title 'Orçamento é 日本語 → ok'");
-        assert!(parse_input(v.to_string().as_bytes()).is_ok());
     }
 
     #[test]

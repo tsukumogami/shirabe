@@ -201,7 +201,13 @@ fn an_answer_given_through_an_app_is_marked_where_it_counts() {
 #[test]
 fn an_answer_given_through_an_app_is_refused_where_it_does_not_count() {
     // koto says it doesn't count, or doesn't say.
-    for counted in [r#""counted":false,"#, ""] {
+    // Only the boolean true counts.
+    for counted in [
+        r#""counted":false,"#,
+        "",
+        r#""counted":null,"#,
+        r#""counted":"true","#,
+    ] {
         let s = setup(
             &through_app(counted),
             &precedent(false).replace("\"verified\"", "\"program\""),

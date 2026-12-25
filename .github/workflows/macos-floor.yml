@@ -249,6 +249,7 @@ jobs:
           cargo-cache: ${{ matrix.suite == 'plan' || matrix.suite == 'preflight' || matrix.suite == 'hooks' || matrix.suite == 'smoke' }}
           shirabe: ${{ matrix.suite == 'preflight' || matrix.suite == 'hooks' || matrix.suite == 'smoke' }}
           koto: ${{ matrix.suite == 'check-skill' || matrix.suite == 'preflight' || matrix.suite == 'skill-gate' || matrix.suite == 'hooks' || matrix.suite == 'smoke' }}
+          yq: ${{ matrix.suite == 'work-on-shared' || matrix.suite == 'skill-gate' || matrix.suite == 'smoke' }}
 
       # preflight's own job installs niwa through setup-suites' tools
       # input, after koto; the action installs tsuku once per job, so this
@@ -338,11 +339,12 @@ jobs:
           fetch-depth: 0
 
       # Every tool a folded suite's own job installs: jq, for comp, explore,
-      # koto-open, release and skill-session.
+      # koto-open, release and skill-session, and yq, for koto-open and release.
       - name: Set up the folded suites' tools
         uses: ./.github/actions/setup-suites
         with:
           jq: true
+          yq: true
 
       - name: Run the folded suites on the bash 3.2 floor (macOS, system bash)
         env:

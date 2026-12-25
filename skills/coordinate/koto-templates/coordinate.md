@@ -498,10 +498,22 @@ states:
 
   pick_facts:
     default_action:
-      command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/pick-facts.sh" --session "{{SESSION_NAME}}"'
+      command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/pick-facts.sh" --session "{{SESSION_NAME}}" --give-up'
       capture_stdout_as: PICK
+      # In the background for report_questions' reason: one koto write or
+      # read on a shared store takes seconds, and the script makes several,
+      # so a foreground action's 30 seconds can stop it on every tick
+      # (shirabe#3041, whose slowest visit took 61). 300 is that state's
+      # limit too, so a coordinator waits for both in the same way.
+      background: true
+      timeout_secs: 300
       fallback: >-
-        The read failed or could not reach a verdict; the action's own output above says why. Fix the cause (a gh or koto error, a network failure) and tick again with no evidence: the action re-runs on entry. There is no evidence to submit here and no override.
+        The read of what pick needs ended badly, so what can be picked is
+        unknown, not nothing; the message above says why. Tick again with
+        nothing submitted: koto starts the read again. After three such runs
+        the next one reads nothing and leads back to wait, where reports are
+        taken. If a run after that ends badly too, stop ticking and take the
+        message above to whoever dispatched you.
     gates:
       pick_facts_verdict:
         type: command
@@ -545,6 +557,25 @@ states:
       - target: release_milestone
         when:
           gates.pick_facts_verdict.exit_code: 34  # release-owed
+      # Three runs in this visit ended badly: back to the hub, by way of the
+      # one state that says so, since wait can't tell this from nothing-free.
+      - target: pick_unread
+        when:
+          gates.pick_facts_verdict.exit_code: 35  # pick-unread
+
+  # Only pick_facts leads here, so its capture is always set when the
+  # directive names it; koto refuses a directive naming an unset one.
+  pick_unread:
+    accepts:
+      go:
+        type: enum
+        values: [wait]
+        required: true
+        description: wait, to go back to the hub and take what is waiting there.
+    transitions:
+      - target: wait
+        when:
+          go: wait
 
   pick:
     # choice carries a decider in shadow mode: its answer is recorded beside the
@@ -555,8 +586,9 @@ states:
     # Run section's `cap` and `parked-bound` rows, when it has them, over the
     # CAP and PARKED_BOUND variables), so neither variable is a separate input:
     # one would show the decider a bound the row has replaced.
-    # pick_facts stores the slice and the facts before it seals its verdict, so
-    # a sealed verdict means both are this visit's; its pick_slice_input and
+    # pick_facts stores the facts, and the slice when it changed, before it
+    # seals its verdict, so a sealed `pick` means both hold what this visit
+    # read (`pick-unread` writes neither); its pick_slice_input and
     # pick_input gates only say each exists. The directive reads the full
     # coord/pick.json. Fixtures:
     # coordinate.pick.choice.decider.jsonl; declarations:
@@ -1552,7 +1584,10 @@ states:
       # `unread` decision. When this number changes, change AT_MOST and the
       # header's 300 and 310 in report-questions.sh, the 300, 310 and 330000 in
       # the state's directive, the design's 300, the 330000 in evals.json, and
-      # the 300 and 330000 in report-questions-slow_engine_test.sh.
+      # the 300 and 330000 in report-questions-slow_engine_test.sh. pick_facts
+      # has the same limit: change it there too, with AT_MOST and the header in
+      # pick-facts.sh, the numbers in its directive and in loop.md, and those
+      # in pick-facts-slow_engine_test.sh.
       background: true
       timeout_secs: 300
       fallback: >-
@@ -4231,7 +4266,22 @@ Computing what pick needs. koto runs `pick-facts.sh` itself: the scope's units
 in order with what blocks each, the holdings with their phase, and the active
 and parked counts.
 
+When the answer's `__action__` condition is `running` (or `orphaned`), koto is
+still reading and nothing will wake you when it ends. Submit nothing, don't
+run the script yourself to get a verdict, and wait with one call, giving the
+Bash tool a `timeout` of 330000:
+`"{{PLUGIN_ROOT}}/skills/coordinate/scripts/pick-facts.sh" --hold
+--session {{SESSION_NAME}}`. It returns as soon as the read has ended, usually
+within seconds and after 310 at the latest. Then tick. The call changes
+nothing: when it is cut off, run it again; when it is moved to the background,
+tick once it ends.
+
 <!-- details -->
+
+A read that fails or runs past its 300 seconds says nothing about what is
+free: the next tick starts it again. After three in this visit the run reads
+nothing more and goes back to `wait` by way of `pick_unread`, so a report that
+came in meanwhile can be taken. Nothing a worker sent is lost on the way.
 
 It also decides whether the scope is done: every roadmap feature Done or Dropped
 goes to the roadmap close-out; a rotation whose end date has passed goes to the
@@ -4240,6 +4290,26 @@ rotation close-out. Before either, owed decision work (`decisions`) goes to
 entry or one waiting for your verdict. A held entry, and an escalation that
 owes nothing, don't count. The facts also carry the record's unsettled decision
 entries, the rows the progress table renders.
+
+## pick_unread
+
+Three reads of what pick needs ended badly, so what is free is unknown and
+nothing was picked: submit `go: wait`, take the reports waiting there, then
+tick `resume` to read again ({{PICK}}).
+
+<!-- details -->
+
+This is not "nothing free": units may well be free, so don't report the scope
+as held or idle. The words in brackets are the verdict, with the number of bad
+runs and the part the last one stopped at. `uncounted` in place of the number
+means koto's log couldn't be read for it: fewer than three may have ended badly,
+and `resume` may lead straight back here. What the last one said is in koto's
+log, printed by
+`"{{PLUGIN_ROOT}}/skills/coordinate/scripts/coord-log.sh" action-runs --session {{SESSION_NAME}} --state pick_facts`.
+A cause you can mend (a `gh` login, a roadmap path) is mended before the
+`resume`; slowness is not yours to mend, so just try later. `resume` counts
+the bad runs from none and reads everything again. When that visit ends here
+too, tell whoever dispatched you, with what the last run said.
 
 ## pick
 
@@ -4694,14 +4764,14 @@ Then `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/wait-watch.sh" --check --sessio
 Tick on each message or notification and name the `event`, with the `unit` it is
 about; never poll. `progress` for a worker's checkpoint report that only says
 where it is (its brief asks for one at each checkpoint, and it is never the
-worker's result), with the message as `report` and its pull request, once it
-names one, as `pull_request`; `report` for any other message from a worker
+worker's result), with the message as `report` and its pull request, if
+named, as `pull_request`; `report` for any other message from a worker
 (done, blocked, a problem, a question), the same way; `leg` when a notification says a worker's request leg may have
 resolved, or when a leg-bound worker has been quiet; `quiet` when a worker has
 been silent; `decision` or `deferral` for a new decision from whoever
-dispatched you that isn't the answer to an escalation; `answer` when an answer
+dispatched you that answers no escalation; `answer` when an answer
 to an escalated decision arrives, naming its `decision` and `round` as the
-answer names them; `evidence` when a fact arrives that bears on a decision
+answer does; `evidence` when a fact arrives that bears on a decision
 entry, naming its `decision` (a held entry's fact included); `raise` when you
 need a decision made that no entry holds yet; `merged` when the human merged a
 pull request you handed over; `landed`, with the feature's tag as `unit`, when a
@@ -4712,8 +4782,8 @@ seen done (it goes to its verdict, never to Done by itself); `failure`, with
 the milestone's tag as `unit`, when a person or you find that a milestone
 reading Done on a milestone roadmap no longer meets a clause of its Evidence
 (a failed dispatch is never this: that is `redispatch`); `retire` to finish with a worker; `resume` when a pause has ended
-or its condition may be met, so pick reads the pauses again; `redispatch`, with
-the unit, to take up again a re-dispatch a pause held; `end` when the
+or its condition may be met, or, after `pick_unread`, once no report waits, so
+pick reads again; `redispatch`, with the unit, to resume a re-dispatch a pause held; `end` when the
 rotation or the scope ends; `moved` when the check above exits 3 (the opener
 prints `tick=moved` when an import finds the run here), so a full reconcile
 reads this host before anything acts; `director-hold` for your director's message.

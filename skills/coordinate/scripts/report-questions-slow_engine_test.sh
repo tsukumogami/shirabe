@@ -246,7 +246,7 @@ for f in "$REPO_ROOT"/skills/*; do
     [ "${f##*/}" = coordinate ] || ln -s "$f" "$T/short/skills/${f##*/}"
 done
 cp -R "$REPO_ROOT/skills/coordinate" "$T/short/skills/coordinate"
-sed 's/^      timeout_secs: 300$/      timeout_secs: 12/' "$TPL" > "$T/short/skills/coordinate/koto-templates/coordinate.md"
+sed '/^  report_questions:$/,/^    gates:$/s/^      timeout_secs: 300$/      timeout_secs: 12/' "$TPL" > "$T/short/skills/coordinate/koto-templates/coordinate.md"
 PR="$T/short" PS="$T/short/skills/coordinate/scripts" TPL="$T/short/skills/coordinate/koto-templates/coordinate.md"
 eq "3: one limit was cut" 1 "$(grep -c '^      timeout_secs: 12$' "$TPL")"
 if empty_run timedout; then

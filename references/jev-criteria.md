@@ -300,8 +300,9 @@ session variable. The agent writes neither.
 
 **Slice.** `pick-facts.sh` runs `pick-slice.jq`'s `pick_slice` over the
 `coord/pick.json` it built on that visit and stores the result as
-`coord/pick_slice.json`, before it seals its verdict, so a sealed verdict
-means both keys came from that visit. The decider reads the slice; the agent
+`coord/pick_slice.json` when it changed, before it seals its verdict, so a
+sealed `pick` means both keys hold what that visit read (`pick-unread` writes
+neither, and doesn't lead to `pick`). The decider reads the slice; the agent
 keeps reading the full facts. A unit whose `done` is true, with no holding
 covering it, `verdict_owed` false and `rework` unset becomes its tag in a
 `done` list. Every other unit keeps its row, and every holding keeps its row,
