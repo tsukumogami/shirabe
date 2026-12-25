@@ -79,14 +79,15 @@
 #   2   something couldn't be read, nothing written:
 #         tools, koto-missing, origin, runs, run-unreadable, decisions,
 #         job-files, listing, transcript, times, question-records,
-#         question-search (names the record's path), question-list
+#         question-search (names the record's path when it is about one),
+#         question-list
 #       or koto refused the write: record
 #   3   read-back: recorded, but the record doesn't read back as counting
 #   10  driver: lib_driver_check's refusal, nothing written
 #   64  usage
 #
 # Environment: KOTO_BIN names koto; DC_CLAUDE_HOME (default ~/.claude) and
-# DC_CLAUDE_CLI (default claude) name Claude Code's folder and program;
+# DC_CLAUDE_CLI (else CLAUDE_CLI, else claude) name its folder and program;
 # SESSION_FINISHED_SEARCH_SECS (default 30) bounds the search of the question
 # records. Requires bash 3.2+, jq, koto.
 set -uo pipefail
@@ -100,7 +101,8 @@ SETTLE_SECS=10
 SEARCH_SECS=${SESSION_FINISHED_SEARCH_SECS:-30}
 CLAUDE_HOME=${DC_CLAUDE_HOME:-$HOME/.claude}
 
-say() { echo "$PROG: refused: $1: $2; ${3:-nothing was written}" >&2; }
+# say prints one line, whatever a record or a file name it quotes holds.
+say() { local line="$PROG: refused: $1: $2; ${3:-nothing was written}"; printf '%s\n' "${line//[[:cntrl:]]/ }" >&2; }
 refuse() { say "$1" "$2"; exit 1; }
 unread() { say "$1" "$2"; exit 2; }
 oneline() { cat "$@" 2>/dev/null | lib_scrub | tr -s '\n\t' '  ' | cut -c1-300; }
@@ -158,13 +160,19 @@ run_state() {
     if [ "$(cat "$T/kind")" = live ] && rs_migrated "$1" 2>/dev/null; then echo past; else cat "$T/kind"; fi
 }
 # run_driven <run>: 0 when the caller drives it, by the driver its record
-# stores or, with none, by its coordinator row; 1 when not; 2 unreadable.
+# stores or, with none, by its coordinator row; 1 when not; 2 unreadable. The
+# order and what counts as unreadable are lib_driver_check's, which exits
+# instead of answering and so can't be asked about a run in passing.
 run_driven() {
     local drv row
     rs_key "$1" record/meta "$T/meta"
     case $? in 0) ;; 1) return 1 ;; *) return 2 ;; esac
     drv=$(jq -r 'if type != "object" then error("odd") else .driver // "" | strings // error("odd") end' "$T/meta" 2>/dev/null) || return 2
-    if [ -n "$drv" ]; then [ "$drv" = "$LIB_CALLER_ID" ]; return; fi
+    if [ -n "$drv" ]; then
+        [[ $drv =~ $RE_CLAUDE_ID ]] || return 2
+        [ "$drv" = "$LIB_CALLER_ID" ]
+        return
+    fi
     row=$(coordinator_row "$1") || return 2
     [ -n "$row" ] || return 1
     [ -n "$LIB_CALLER_NAME" ] || return 2
@@ -176,9 +184,10 @@ coordinator_row() {
     jq -r '([.[] | select(.key == "coordinator") | .value][0] // "") | strings // error("odd")' "$T/run" 2>/dev/null || return 2
 }
 # run_holds <run>: prints yes, no, differ (the row and its leg keep different
-# ids) or no-record (only a leg names the worker). Returns 2 unreadable.
+# ids) or no-record (only a leg names the worker). Returns 2 unreadable. It
+# leaves the run's record in $T/meta, except with no-record, where there is none.
 run_holds() {
-    local rows row key rp leg said=no a b
+    local rows row key rp leg found said=no a b
     rs_key "$1" record/meta "$T/meta"
     case $? in
         0) rows=$(dc_record_list "$1") || return 2 ;;
@@ -186,7 +195,7 @@ run_holds() {
             rs_list "$1" legs/ "$T/legs" || return 2
             for key in $(jq -r '.[]' "$T/legs"); do
                 leg=${key#legs/}
-                key=$(dc_leg_get "$1" "${leg%%/*}" "${leg#*/}") && b=$(dc_leg_field "$key" harness_id) || return 2
+                found=$(dc_leg_get "$1" "${leg%%/*}" "${leg#*/}") && b=$(dc_leg_field "$found" harness_id) || return 2
                 [ "$b" != "$ID" ] || said=no-record
             done
             echo "$said"
@@ -220,6 +229,8 @@ run_holds() {
 jq -r --arg re "$DC_RE_COORD_SLUG" 'if type == "array" then .[] else error("odd") end
     | select(.parent_workflow == null) | .id | select(test($re))' "$T/list" >"$T/runs" 2>/dev/null \
     || unread runs "koto's list of sessions isn't one this script knows"
+# HOW is what run_holds said of the run that holds the worker, and $T/held is
+# that run's record, kept because the next run's overwrites $T/meta.
 HOLDS=() UNREAD=() DRIVES= FORMER= HOW=
 # koto leaves a session it can't read out of the list and names it on stderr.
 while IFS= read -r line; do
@@ -245,9 +256,9 @@ done <"$T/runs"
 if [ ${#HOLDS[@]} -gt 1 ]; then
     refuse several-runs "more than one live run holds $ID (${HOLDS[*]}), so nothing says whose word counts"
 elif [ ${#HOLDS[@]} -eq 1 ]; then
-    SESSION=${HOLDS[0]}
+    SESSION=${HOLDS[0]} # lib_driver_check reads it
     [ "$HOW" != no-record ] || refuse no-record "$SESSION holds a leg of $ID but no record, so nothing says who drives it"
-    [ "$HOW" != differ ] || refuse row-ids "in $SESSION the row and the leg of $ID keep different session ids"
+    [ "$HOW" != differ ] || refuse row-ids "in $SESSION the row and the leg of $ID keep different session ids; correct the wrong one first"
     lib_driver_check
     if ! jq -e 'has("driver")' "$T/held" >/dev/null; then
         [ -n "$LIB_CALLER_NAME" ] || refuse caller-name "$SESSION stores no driver, and this session's name can't be read"
@@ -259,8 +270,8 @@ else
         ALL=$(printf '%s; ' "${UNREAD[@]}")
         unread run-unreadable "no readable run holds $ID, and one of these may: ${ALL%; }"
     fi
-    [ -z "$DRIVES" ] || refuse no-row "this session drives $DRIVES, whose Holdings have no row that keeps $ID"
-    [ -z "$FORMER" ] || refuse run-taken-over "this session drove $FORMER, which was taken over: its driver now is the one to record"
+    [ -z "$DRIVES" ] || refuse no-row "this session drives $DRIVES, whose Holdings have no row that keeps $ID; put the session id in its row first"
+    [ -z "$FORMER" ] || refuse run-taken-over "this session drove $FORMER, which was taken over, and a run's former driver records nothing"
     [ "$DISPATCHER" = "anchor-$LIB_CALLER_ID" ] || refuse not-dispatcher "no coordinator run holds $ID, and $DISPATCHER dispatched it, not this session"
 fi
 
@@ -323,19 +334,21 @@ jq -cs "$JQ_TIME"'def word: if type == "string" and . != "" then . else error("o
     | {open: ((.state | word) == "blocked" or (.tempo | word) == "blocked" or (any(.needs, .needsAsk, .block; nothing | not))),
        updated: .updatedAt}' "$FOLDER/state.json" >"$T/state" 2>/dev/null \
     || unread job-files "$FOLDER/state.json isn't as this script knows it"
-jq -e '.open | not' "$T/state" >/dev/null || refuse open-for-person "the job record of $ID shows something open for a person"
+jq -e '.open | not' "$T/state" >/dev/null || refuse open-for-person "the job record of $ID shows something open for a person; once that is settled and a later turn has ended normally, try again"
 
 # LAST: the latest of the times a record has to be later than.
 LAST=$(jq -rn --slurpfile a "$T/turn" --slurpfile b "$T/state" "$JQ_TIME"'[$a[0].ended, $a[0].told, $b[0].updated | t] | max' 2>/dev/null) \
     || unread times "a time in the files of $ID can't be read"
 
+# Both times are cut to whole seconds, so a blocked entry a second before the
+# end of the last turn may belong to that end: it counts as not before it.
 BLOCKED=$(jq -Rnr --slurpfile a "$T/turn" "$JQ_TIME"'
     [inputs | fromjson | if type == "object" and (.state | type) == "string" and .state != "" then . else error("odd") end]
     | if length == 0 then error("odd") else . end
     | [.[] | select(.state == "blocked") | .at | t] as $at
     | .[-1].state == "blocked" or any($at[]; . + 1 >= ($a[0].ended | t))' "$FOLDER/timeline.jsonl" 2>/dev/null) \
     || unread job-files "$FOLDER/timeline.jsonl isn't as this script knows it"
-[ "$BLOCKED" = false ] || refuse blocked "$ID stood at a question for a person, and no turn has ended since"
+[ "$BLOCKED" = false ] || refuse blocked "the timeline of $ID ends at a question for a person, or stood at one when its last turn ended; once that is answered and a later turn has ended normally, try again"
 
 # Messages it never read, over the whole transcript. grep's 1 is no such line;
 # above that it failed, which mustn't look like a queue with nothing in it.
@@ -344,7 +357,7 @@ WAITING=$(queue | jq -s 'reduce (.[] | select(.type? == "queue-operation") | .op
         if $o == "enqueue" then . + 1 elif $o == "popAll" then 0
         elif $o == "dequeue" or $o == "remove" then ([. - 1, 0] | max) else error("odd") end)' 2>/dev/null) \
     || unread transcript "$LOG has a message queue this script can't follow"
-[ "$WAITING" -eq 0 ] || refuse waiting "$WAITING message(s) to $ID were never read"
+[ "$WAITING" -eq 0 ] || refuse waiting "$WAITING message(s) to $ID were never read; once it has read them and that turn has ended normally, try again"
 
 # ---- its questions ----------------------------------------------------------
 # open_at <session>: koto's open questions there, as a JSON array in $T/open. A
@@ -378,6 +391,8 @@ open_at "$ANCHOR" || unread question-list "koto's list of the open questions of 
 # without it. That question's own record still names the worker, so the store's
 # records are searched for the id, in linked folders too. grep and find name on
 # stderr what they couldn't read, and anything named there fails the search.
+# The walk goes down only <session>/ctx/koto/decisions/<number> and prunes the
+# rest, so an unreadable folder that holds no records can't fail it.
 search() {
     find -L "$STORE" -mindepth 2 -maxdepth 5 \( -path "$STORE/*/ctx" -o -path "$STORE/*/ctx/koto" -o -path "$STORE/*/ctx/koto/decisions" \
         -o -path "$STORE/*/ctx/koto/decisions/[0-9]*" -o -prune \) -path "$STORE/*/ctx/koto/decisions/[0-9]*" -print0 >"$T/files" 2>"$T/search.err"
@@ -392,7 +407,9 @@ while IFS= read -r f; do
     from=${from%%/*}
     [ "$from" != "$ANCHOR" ] || continue
     sound "$f" || unread question-search "$f names $ID and isn't a record that can be read"
-    jq -e --arg id "$ID" '.kind == "escalate" and .decider.harness.value? == $id' "$f" >/dev/null || continue
+    MINE=$(jq --arg id "$ID" '.kind == "escalate" and .decider.harness.value == $id' "$f" 2>/dev/null) \
+        || unread question-search "$f names $ID, and who raised it can't be read"
+    [ "$MINE" = true ] || continue
     open_at "$from" || unread question-list "koto's list of the open questions of $from, where $ID raised one, can't be fully read: $(oneline "$T/asked" "$T/err")"
     jq -e --arg s "$from" --arg n "${f##*/}" 'any(.[]; .session == $s and .id == $n) | not' "$T/open" >/dev/null \
         || refuse question "a question that $ID raised in $from is open: ${f##*/}"
@@ -438,7 +455,9 @@ if [ -n "$OLD" ]; then
 fi
 
 # Claude Code still writes to a job's folder for some seconds after a stop, and
-# a record older than those writes wouldn't count.
+# such a write can set updatedAt later than the record. So nothing is recorded
+# until the files have been still for a while. Their times decide only that,
+# never whether a record counts.
 NEWEST=$LAST
 for f in "$FOLDER/state.json" "$FOLDER/timeline.jsonl"; do
     at=$(stat -c %Y "$f" 2>/dev/null) || at=$(stat -f %m "$f" 2>/dev/null) || at=
@@ -453,7 +472,7 @@ NOW=$(date +%s)
     || unread record "koto refused the record: $(oneline "$T/new" "$T/err")"
 NEW=$(jq -r '.id' "$T/new" 2>/dev/null)
 judgments && [ -n "$NEW" ] && GOT=$(standing) && [ "${GOT%% *}" = "$NEW" ] && [ -z "$(keeps)" ] && [ "$(print_files)" = "$BEFORE" ] || {
-    say read-back "the record ${NEW:-of unknown id} in $DISPATCHER doesn't read back as one that counts" "it was written"
+    say read-back "the record ${NEW:-of unknown id} in $DISPATCHER doesn't read back as one that counts" "it was written; run this again to see whether it counts"
     exit 3
 }
 echo "$PROG: recorded: $DISPATCHER $GOT"

@@ -7,10 +7,13 @@
 #
 # The stand-in koto answers from files under $F: `origin`, `list`, `judg` (the
 # dispatcher's judgments) and store/<session>/, which holds a session's
-# `status`, `open` (its open questions), `keys/` (its context) and log. A file
-# fail-<command>-<subcommand> makes that command fail, no-<command>-<subcommand>
-# makes koto lack it, `hook` is run by `decisions open`, and `late` by
-# `decisions record` once it has written.
+# `status`, `open` (its open questions), `keys/` (its context), `rows` (its
+# Holdings) and log; `fail` there breaks its context, `migrated` moves it to
+# another host. `agents` is Claude Code's listing, and agents.fail breaks it. A
+# file fail-<command>-<subcommand> makes that command fail,
+# no-<command>-<subcommand> makes koto lack it, `hook` is run by `decisions
+# open`, and `late` by `decisions record` once it has written; with `lost`,
+# that write is lost.
 #
 # Usage: bash skills/coordinate/scripts/session-finished_test.sh
 # bash 3.2 floor: no associative arrays, no namerefs, no mapfile.
@@ -93,7 +96,8 @@ judged() {
         status: $s, decision: {kind: "judgment", outcome: "settled", subject: {what: $w}, time: $t, decider: {harness: {value: $who}}}}]' "$F/judg" >"$F/j" && mv "$F/j" "$F/judg"
 }
 # state <jq program>, turns <line>..., stands <state> <seconds ago>: the job's
-# record, one more line of the transcript, one more timeline entry; all aged.
+# record, more lines of the transcript, one more timeline entry. The first and
+# last leave the job's files as last changed a minute ago (settle).
 settle() { aged 60 "$DIR/state.json" "$DIR/timeline.jsonl"; }
 state() { jq -c "$1" "$DIR/state.json" >"$F/s" && mv "$F/s" "$DIR/state.json" && settle; }
 turns() { printf '%s\n' "$@" >>"$LOG"; }
@@ -230,7 +234,7 @@ unreadable() {
         log) echo '{"type":' >>"$F/store/$RUN2/koto-$RUN2.state.jsonl" ;;
         keys) touch "$F/store/$RUN2/fail" ;;
         rows) rm "$F/store/$RUN2/rows" ;;
-        leg) echo '[' >"$F/store/$RUN2/rows"; row "" "leg req:l" | jq -cs . >"$F/store/$RUN2/rows"; mkdir -p "$F/store/$RUN2/keys/legs/req"; echo x >"$F/store/$RUN2/keys/legs/req/l" ;;
+        leg) row "" "leg req:l" | jq -cs . >"$F/store/$RUN2/rows"; mkdir -p "$F/store/$RUN2/keys/legs/req"; echo x >"$F/store/$RUN2/keys/legs/req/l" ;;
         listed) echo "warning: the header of session $RUN2 can't be read, so it isn't listed" >"$F/list.err"
             jq -c --arg r $RUN2 'map(select(.id != $r))' "$F/list" >"$F/l" && mv "$F/l" "$F/list" ;;
     esac
@@ -244,6 +248,7 @@ fresh; run_of $RUN "$OTHER" "$(row "$W")"; run_of $RUN2 "$OTHER"; unreadable sta
 fresh; for r in $RUN $RUN2; do run_of $r "$OTHER"; rm "$F/store/$r/status"; done; refused "two runs that can't be read are both named" 2 run-unreadable "one of these may: the coordinator run $RUN can't be read; the coordinator run $RUN2 can't be read"
 eq "and the line has no empty part" 0 "$(printf '%s\n' "$ERR" | grep -c '; ;')"
 fresh; run_of $RUN ""; coordinator $RUN someone; refused "who drives a run can't be read" 2 run-unreadable "who drives"
+fresh; run_of $RUN "not-an-id"; refused "a run whose driver isn't a session id" 2 run-unreadable "who drives"
 fresh; echo "warning: something else" >"$F/list.err"; refused "a warning that names no session" 2 run-unreadable "something else"
 fresh; echo "warning: the header of session other can't be read, so it isn't listed" >"$F/list.err"; recorded "a session that isn't a coordinator run can't hold a worker"
 
@@ -253,6 +258,8 @@ fresh; judged "other:x" 50 unreadable; refused "one judgment can't be read" 2 de
 fresh; judged "keep:$W" 50; jq -c '.decisions[0].decision = null' "$F/judg" >"$F/j"; mv "$F/j" "$F/judg"; refused "a keep whose content can't be read" 2 decisions
 fresh; judged "keep:$W" 50; refused "a keep in effect" 1 keep "$OTHER asked at"
 case "$ERR" in *"koto decisions reverse --in anchor-$ME anchor-$ME 000000000010 --reason"*) ok "the refusal gives the command that takes it back" ;; *) bad "the refusal gives the command that takes it back" "$ERR" ;; esac
+fresh; judged "keep:$W" 50; jq -c '.decisions[0].decision.decider.harness.value = "two\nlines"' "$F/judg" >"$F/j"; mv "$F/j" "$F/judg"; refused "a keep by a name of two lines" 1 keep "two lines asked at"
+eq "the refusal is still one line" 1 "$(printf '%s\n' "$ERR" | wc -l | tr -d ' ')"
 fresh; judged "keep:$W" 50; judged "finished:$W" 40; refused "a keep older than a finished" 1 keep
 fresh; judged "keep:$W" 50; mv "$F/judg" "$F/kept"; origin; printf 'cp "%s" "%s"\n' "$F/kept" "$F/judg" >"$F/hook"; refused "a keep recorded during the checks" 1 keep
 fresh; judged "keep:$W" 50; mv "$F/judg" "$F/kept"; origin
@@ -313,6 +320,7 @@ done
 fresh; stands blocked 95; stands done 60; recorded "blocked before the last turn"
 fresh; stands blocked 61; stands done 60; refused "blocked as the last turn ended" 1 blocked
 fresh; stands blocked 95; refused "the timeline ends blocked" 1 blocked
+fresh; stands blocked 50; stands done 30; turns "$(asks 40)" "$(says 30)"; recorded "blocked, then answered in a later turn"
 fresh; echo x >>"$DIR/timeline.jsonl"; settle; refused "a timeline line that doesn't parse" 2 job-files timeline.jsonl
 fresh; : >"$DIR/timeline.jsonl"; settle; refused "an empty timeline" 2 job-files timeline.jsonl
 
@@ -334,6 +342,7 @@ fresh; question lone "$W"; jq -nc '{at: "lone", v: 1, questions: [{id: "00000000
 fresh; question lone "$W"; jq -c '.kind = "judgment"' "$F/store/lone/ctx/koto/decisions/000000000007" >"$F/o"; mv "$F/o" "$F/store/lone/ctx/koto/decisions/000000000007"; echo x >"$F/store/lone/open"; recorded "a record of the worker's that is no question asks koto for nothing"
 fresh; question lone "$W" open; jq -c '.unread = ["x"]' "$F/store/lone/open" >"$F/o"; mv "$F/o" "$F/store/lone/open"; refused "that run's questions can't be fully read" 2 question-list lone
 fresh; question lone "$W"; jq -c '.kind = 1' "$F/store/lone/ctx/koto/decisions/000000000007" >"$F/o"; mv "$F/o" "$F/store/lone/ctx/koto/decisions/000000000007"; refused "that question's record isn't one" 2 question-search lone/ctx/koto/decisions/000000000007
+fresh; question lone "$W"; jq -c --arg w "$W" '.decider.harness = $w' "$F/store/lone/ctx/koto/decisions/000000000007" >"$F/o"; mv "$F/o" "$F/store/lone/ctx/koto/decisions/000000000007"; refused "who raised a question can't be read" 2 question-search "who raised it"
 fresh; question "anchor-$ME" "$ME" open; jq -c --arg w "keep:$W" '.subject.what = $w | .also = "'"$W"'"' "$F/store/anchor-$ME/ctx/koto/decisions/000000000007" >"$F/o"; mv "$F/o" "$F/store/anchor-$ME/ctx/koto/decisions/000000000007"
 recorded "the dispatcher's own open question that mentions the worker"
 if [ "$(id -u)" != 0 ]; then
