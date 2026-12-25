@@ -286,20 +286,42 @@ OUT=$(dc_with_deadline 30 echo hi); eq "deadline: output passes through a \$(...
 # The deadline's TERM reaches only the command's own pid; under dc_tree it
 # reaches the command's children too. The child's stdout goes nowhere, as a
 # git remote helper's goes to git, so nothing holds the $(...) open.
+# deadline_when_ready <file> <command...>: the command under a one-second
+# deadline that starts to run only once the command has written <file>, so a
+# slow start holds the deadline back instead of racing it. The watcher's sleep
+# does the waiting (its subshell inherits the function) and notes in $T/armed
+# when the second began. A command that never writes the file gets the
+# deadline after a minute.
+deadline_when_ready() {
+    local ready="$1" rc
+    shift
+    rm -f "$ready" "$T/armed"
+    sleep() {
+        local i=0
+        [ "$1" = 1 ] || { command sleep "$@"; return; }
+        until [ -s "$ready" ] || [ "$i" -ge 600 ]; do command sleep 0.1; i=$((i + 1)); done
+        date +%s >"$T/armed"
+        exec sleep 1
+    }
+    dc_with_deadline 1 "$@"
+    rc=$?
+    unset -f sleep
+    return "$rc"
+}
 cat >"$T/forks.sh" <<EOF
 #!/usr/bin/env bash
-sleep 30 >/dev/null & echo \$! >"$T/child"; wait
+sleep 120 >/dev/null & echo \$! >"$T/child"; wait
 EOF
 chmod +x "$T/forks.sh"
-START=$(date +%s)
-OUT=$(dc_with_deadline 1 dc_tree "$T/forks.sh"); RC=$?
+OUT=$(deadline_when_ready "$T/child" dc_tree "$T/forks.sh"); RC=$?
 eq  "deadline under dc_tree: a command past it is 124" 124 "$RC"
-if [ $(( $(date +%s) - START )) -lt 10 ]; then ok "deadline under dc_tree: returns at the deadline"; else bad "deadline under dc_tree: returns at the deadline" ""; fi
+if [ $(( $(date +%s) - $(cat "$T/armed" 2>/dev/null || echo 0) )) -lt 10 ]; then ok "deadline under dc_tree: returns at the deadline"; else bad "deadline under dc_tree: returns at the deadline" ""; fi
 CHILD=$(cat "$T/child" 2>/dev/null)
-# A child the TERM reached may not be reaped yet; one that outlived the TERM
-# runs its whole 30 seconds, so a second's grace still catches it.
-i=0
-while [ -n "$CHILD" ] && [ "$i" -lt 20 ] && kill -0 "$CHILD" 2>/dev/null; do sleep 0.05; i=$((i + 1)); done
+# A child the TERM reached may take a while to end and be reaped, so it gets
+# up to 30 seconds. One the TERM missed runs its whole 120, so it is still
+# there after them.
+END=$((SECONDS + 30))
+while [ -n "$CHILD" ] && [ "$SECONDS" -lt "$END" ] && kill -0 "$CHILD" 2>/dev/null; do sleep 0.05; done
 if [ -z "$CHILD" ]; then
     bad "deadline under dc_tree: the command's child is stopped too" "the command never started its child"
 elif kill -0 "$CHILD" 2>/dev/null; then
@@ -317,8 +339,9 @@ fi
 kill() { builtin kill "$@"; local rc=$?; [ "${1-}" = -TERM ] && sleep 0.5; return $rc; }
 dc_with_deadline 1 sleep 20; eq "deadline: still 124 when the caller's TERM reaches the watcher right after its kill" 124 "$?"
 # A command that exits 0 from its own TERM trap keeps its 0 (its trap stops
-# the sleep it started, so nothing outlives the case).
-dc_with_deadline 1 sh -c 'trap "kill \$!; exit 0" TERM; sleep 20 & wait'; eq "deadline: a command that exits 0 as the deadline stops it keeps 0" 0 "$?"
+# the sleep it started, so nothing outlives the case). The deadline waits for
+# the trap to be in.
+deadline_when_ready "$T/trapped" sh -c 'trap "kill \$!; exit 0" TERM; sleep 20 & echo x >"$1"; wait' _ "$T/trapped"; eq "deadline: a command that exits 0 as the deadline stops it keeps 0" 0 "$?"
 unset -f kill
 
 # --- the invocation and the holding's mode ---------------------------------------------
