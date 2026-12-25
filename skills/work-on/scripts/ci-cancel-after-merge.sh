@@ -193,6 +193,9 @@ else
 fi
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/ci-cancel-after-merge.XXXXXX") || no "mktemp failed"
 trap 'rm -rf "$TMP"' EXIT
+# no-reason passes: a job that never started has no annotation and never gets
+# one, so holding on it would hold for good. The cost is a job that ended just
+# before this read, whose annotation may still be on its way.
 while IFS="$US" read -r _ name _ link; do
     cancel_reason "$TMP" "$HOST" "$REPO" "$link"
     case "$CANCEL_REASON" in
