@@ -287,9 +287,10 @@
 #       - The list's `workflow:` starts on a push to main that changes the
 #         list, scripts/check-bash-floor.sh, scripts/ci/declared-skips.tsv or
 #         the workflow itself, the action.yml of any action of this repository
-#         its jobs use, and any file of an exception: the suite, what it tests
-#         and what it sources. An exception for a suite that isn't on the list
-#         fails.
+#         its jobs use, any file in `reads`, whose content a suite checks and
+#         the gate doesn't select the skill on, and any file of an exception:
+#         the suite, what it tests and what it sources. An exception for a
+#         suite that isn't on the list fails.
 #       - The gate's workflow starts on a push to main and runs the suites on
 #         macOS there. The job that calls the floor on `skill-gate` has a macOS
 #         leg on a push, which its `runs-on`, or its matrix's `os`, has to show
@@ -1434,16 +1435,21 @@ def check_permissions(workflows, tree):
 # own jobs start only when their setup changes. `wrapped` is a suite outside
 # skills/<skill>/scripts/ and the suite there that starts it. An exception is a
 # suite the gate doesn't run, with the files that have to start the list's job:
-# the suite, what it tests and what it sources.
+# the suite, what it tests and what it sources. `reads` are files outside the
+# skill whose content a suite checks and on which the gate doesn't select the
+# skill (its row in scripts/ci/skill-paths.tsv), so they start the job too.
 GATE_FLOORS = [
     {"skill": "coordinate", "list": "scripts/bash-floor/coordinate.list",
      "wrapped": {"skills/coordinate/legacy-import/legacy-import_test.sh":
                  "skills/coordinate/scripts/legacy-import_test.sh"},
      "exceptions": {"scripts/lib/squash-message_test.sh": [
          "scripts/lib/squash-message_test.sh", "scripts/lib/squash-message.sh",
-         "scripts/lib/suite-skip.sh"]}},
+         "scripts/lib/suite-skip.sh"]},
+     "reads": []},
     {"skill": "work-on", "list": "scripts/bash-floor/work-on.list",
-     "wrapped": {}, "exceptions": {}},
+     "wrapped": {}, "exceptions": {},
+     # review-level_test.sh and verification-plan_test.sh.
+     "reads": [".claude/shirabe-extensions/review-level-rules.tsv"]},
 ]
 FLOOR_SETUP = ["scripts/check-bash-floor.sh", "scripts/ci/declared-skips.tsv"]
 
@@ -1589,7 +1595,7 @@ def check_gate_floors(workflows, tree):
         workflow, text = texts[path]
         suites = [line.strip() for line in text.splitlines()
                   if line.strip() and not re.match(r"\s*(#|[a-z]+:)", line)]
-        needed = [path, *FLOOR_SETUP, workflow]
+        needed = [path, *FLOOR_SETUP, workflow, *floor["reads"]]
         for suite in suites:
             if suite in floor["exceptions"]:
                 needed.extend(floor["exceptions"][suite])

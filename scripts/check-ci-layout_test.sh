@@ -1964,12 +1964,14 @@ gate_job() { # <root> <on block> [<group> [<a line for the job> [<runner> [<step
 FLOOR_SETUP="scripts/check-bash-floor.sh scripts/ci/declared-skips.tsv"
 SQUASH_FILES="scripts/lib/squash-message.sh $SQUASH scripts/lib/suite-skip.sh"
 COORD_PATHS="scripts/bash-floor/coordinate.list $FLOOR_SETUP $SQUASH_FILES .github/workflows/coord.yml"
-WORK_PATHS="scripts/bash-floor/work-on.list $FLOOR_SETUP .github/workflows/work.yml"
+RULES=.claude/shirabe-extensions/review-level-rules.tsv
+WORK_PATHS="scripts/bash-floor/work-on.list $FLOOR_SETUP $RULES .github/workflows/work.yml"
 floors() {
     local root=$1 file
     tree "$root"
     mkdir -p "$root/skills/coordinate/scripts" "$root/skills/coordinate/legacy-import" \
-        "$root/skills/work-on/scripts" "$root/scripts/lib"
+        "$root/skills/work-on/scripts" "$root/scripts/lib" "$root/${RULES%/*}"
+    printf 'class\tdocs\tdocs/**\n' >"$root/$RULES"
     for file in $FLOOR_SETUP $SQUASH_FILES skills/coordinate/legacy-import/legacy-import_test.sh \
             skills/coordinate/scripts/d_test.sh skills/work-on/scripts/e_test.sh; do
         printf '#!/usr/bin/env bash\nexit 0\n' >"$root/$file"
@@ -2027,20 +2029,29 @@ printf '#!/usr/bin/env bash\n# legacy-import/legacy-import_test.sh\nexit 0\n' \
 floor_case "a wrapper that names its suite only in a comment" "$T/floors-wrap" "which doesn't start it"
 
 # Each file that has to start a list's job, taken out of its paths in turn.
-for gone in $COORD_PATHS; do
-    root="$T/floors-gone-$(basename "$gone")"
-    floors "$root"
-    keep=""
-    for path in $COORD_PATHS; do [ "$path" = "$gone" ] || keep="$keep $path"; done
-    # shellcheck disable=SC2086
-    floor_job "$root" coord.yml "Coord floor" coordinate $keep
-    floor_case "a coordinate job that doesn't start on $gone" "$root" \
-        "coord.yml: gate-floors: a push to main that changes $gone doesn't start the workflow"
-done
+# start_without <list> <file> <path>...: the list's job in <file>, one case for
+# each path, with the others alone in its filter.
+start_without() {
+    local list=$1 file=$2 gone path root
+    shift 2
+    for gone in "$@"; do
+        root="$T/floors-gone-$list-$(basename "$gone")"
+        floors "$root"
+        local keep=()
+        for path in "$@"; do [ "$path" = "$gone" ] || keep+=("$path"); done
+        floor_job "$root" "$file" "The floor" "$list" "${keep[@]}"
+        floor_case "a $list job that doesn't start on $gone" "$root" \
+            "$file: gate-floors: a push to main that changes $gone doesn't start the workflow"
+    done
+}
+# shellcheck disable=SC2086
+start_without coordinate coord.yml $COORD_PATHS
+# shellcheck disable=SC2086
+start_without work-on work.yml $WORK_PATHS
 
 floors "$T/floors-out"
 # shellcheck disable=SC2086
-floor_job "$T/floors-out" work.yml "Work floor" work-on 'scripts/**' .github/workflows/work.yml \
+floor_job "$T/floors-out" work.yml "Work floor" work-on 'scripts/**' "$RULES" .github/workflows/work.yml \
     '!scripts/check-bash-floor.sh'
 floor_case "a setup file that a later ! filter takes out" "$T/floors-out" \
     "changes scripts/check-bash-floor.sh doesn't start the workflow"

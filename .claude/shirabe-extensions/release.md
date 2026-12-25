@@ -61,12 +61,14 @@ Pull requests merge without waiting for their macOS legs, so a commit on
 main may never have run every suite on the bash 3.2 floor. When a pull
 request merges or closes, `cancel-closed-pr-macos-runs.yml` cancels its
 macOS floor runs that are still queued or running, so a merged change's
-own macOS result is often never reported. After the merge, two kinds of run
-cover macOS: a floor workflow's own run on the push to main, when the merge
-touches its files, and the `macos-floor.yml` run, once a day and on the commit
-a release is cut from. Not every floor workflow starts a macOS job on a push;
+own macOS result is often never reported. After the merge, three kinds of run
+cover macOS: the skill gate's run on the push to main, for the suites of the
+skills the merge touches; a floor workflow's own run on that push, when the
+merge touches its files; and the `macos-floor.yml` run, once a day and on the
+commit a release is cut from. Not every floor workflow starts a macOS job on a push;
 for the suites of one that doesn't, only the `macos-floor.yml` run covers macOS
-after the merge.
+after the merge. The coordinate and work-on floor workflows start on a push
+only when their own setup changes, because the skill gate runs their suites.
 
 The `macos-floor.yml` run leaves some suite lists out. Those run on macOS only
 in their own workflows, on the pushes to main that touch their files and, for
