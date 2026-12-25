@@ -37,6 +37,16 @@ form, which names the root, it takes `--in` only as the session the prompt
 was opened from, never the one that raised the question, since koto never
 records an answer there.
 
+So a question or need whose `raised_by` is this session's current anchor
+(`anchor-<harness session id>`, or the newest `-s<n>` after that name) can't be
+answered here until koto has
+[koto#1282](https://github.com/tsukumogami/koto/issues/1282), unless this
+session now drives exactly one workflow. Don't open its prompt, and don't ask it in
+chat. Give the person its identity and say it is answered from another session
+on this machine, with `shirabe question render <identity>`
+(`render --need <identity>` for a need) and then
+`shirabe question answer <identity>`. Step 4 says how to present the others.
+
 ## 1. List
 
 ```bash
@@ -252,7 +262,9 @@ This step opens no prompt.
 ## 3. Raise the provisional reviews
 
 Before anything is presented, raise the review question of each provisional
-decision listed as awaiting review, so step 4 presents it with the rest:
+decision listed as awaiting review, so step 4 covers it with the rest. In a
+session with only its anchor, the anchor raises that review question, so it
+can't be answered here (above): step 4 leaves it out of the prompts.
 
 ```bash
 shirabe question provisional --review <session>:<id> [--in <session>]
@@ -281,6 +293,17 @@ away. So this step is one bounded pass, never a wait for the queue to empty:
   decision questions: the needs stay listed, and one is put to the person
   only when they ask for it, since every further prompt is another stretch
   the loop can be held.
+- **Not answerable here.** This comes before every other rule of this step:
+  a question or need this session's current anchor raised, in a session that
+  can't record its answer (above), is never rendered or prompted here. That
+  holds whether the listing holds it or step 3 just raised it, for a need
+  whose check is found open again, and when the person asked for that very
+  item. Give the person its identity and the two commands for another
+  session instead. While such a question is open, don't run
+  `render --person owner`, which would print it with the rest: render what
+  else that command would present, the other questions waiting on the owner
+  and those this session sent up, with
+  `shirabe question render <identity>...`, or none when there are no others.
 - **Scope.** When the person asked for particular items ("the design
   questions", "the force-push need"), present those and nothing else; render
   a question by its identity with `shirabe question render <identity>`, a
@@ -429,8 +452,8 @@ Before putting a rendered prompt to them, look for a question in it whose pick
 you still owe, and run that `retry_command` first: asked again, the pick could
 never be recorded. If it is still owed, leave that prompt for a later pass.
 
-While the pass goes on, run `render --person owner` again
-before the next prompt, since an answer can free a question `held` behind it
+While the pass goes on, run `render --person owner` again (or the render by
+identity, under Not answerable here) before the next prompt, since an answer can free a question `held` behind it
 and another session may have closed one. When it prints no prompt, move on to
 the needs, unless the Order rule above ends an unscoped pass in a looping
 session here; end the pass sooner when the stop above says so.
