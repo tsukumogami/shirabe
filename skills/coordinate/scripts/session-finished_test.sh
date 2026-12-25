@@ -13,7 +13,7 @@
 # file fail-<command>-<subcommand> makes that command fail,
 # no-<command>-<subcommand> makes koto lack it, `hook` is run by `decisions
 # open`, and `late` by `decisions record` once it has written; with `lost`,
-# that write is lost.
+# that write is lost, and with `nodir`, `session dir` prints nothing.
 #
 # Usage: bash skills/coordinate/scripts/session-finished_test.sh
 # bash 3.2 floor: no associative arrays, no namerefs, no mapfile.
@@ -48,7 +48,7 @@ s="$F/store/${3:-none}"
 case "$c" in
     session-origin) cat "$F/origin" ;;
     session-list) cat "$F/list"; [ ! -e "$F/list.err" ] || cat "$F/list.err" >&2 ;;
-    session-dir) echo "$s" ;;
+    session-dir) [ -e "$F/nodir" ] || echo "$s" ;;
     status) cat "$F/store/$2/status"; ! grep -q '"error"' "$F/store/$2/status" ;;
     dashboard) if [ -e "$F/store/$2/migrated" ]; then echo '{"migrated":{}}'; else echo '{}'; fi ;;
     context-list)
@@ -248,9 +248,14 @@ fresh; run_of $RUN "$OTHER" "$(row "$W")"; run_of $RUN2 "$OTHER"; unreadable sta
 fresh; for r in $RUN $RUN2; do run_of $r "$OTHER"; rm "$F/store/$r/status"; done; refused "two runs that can't be read are both named" 2 run-unreadable "one of these may: the coordinator run $RUN can't be read; the coordinator run $RUN2 can't be read"
 eq "and the line has no empty part" 0 "$(printf '%s\n' "$ERR" | grep -c '; ;')"
 fresh; run_of $RUN ""; coordinator $RUN someone; refused "who drives a run can't be read" 2 run-unreadable "who drives"
-for m in '{"driver":""}' '{"driver":null}' '[]'; do
-    fresh; run_of $RUN "$OTHER"; echo "$m" >"$F/store/$RUN/keys/record/meta"; refused "a run whose record is $m" 2 run-unreadable
+for m in '{"driver":""}' '{"driver":null}' '[]' '{} {}' ''; do
+    fresh; run_of $RUN "$OTHER"; printf '%s' "$m" >"$F/store/$RUN/keys/record/meta"; refused "a run whose record is [$m]" 2 run-unreadable
 done
+fresh; run_of $RUN "$ME" "$(row "$W")"; : >"$F/store/$RUN/keys/record/meta"; refused "an empty record of the run that would hold it" 2 run-unreadable "$RUN"
+fresh; run_of $RUN "$OTHER"; ends $RUN session_superseded; : >"$F/store/$RUN/keys/record/meta"; refused "an empty record of a run that was taken over" 2 run-unreadable "who drives"
+fresh; run_of $RUN ""; name_me me; : >"$F/store/$RUN/keys/record/run"; refused "a run whose coordinator row is empty" 2 run-unreadable "who drives"
+fresh; run_of $RUN "" "$(row "$W")"; name_me me; : >"$F/store/$RUN/keys/record/run"; refused "the same in the run that holds it" 2 run-unreadable "the coordinator row of $RUN"
+fresh; : >"$F/list"; refused "koto's list of sessions is empty text" 2 runs "isn't one"
 fresh; run_of $RUN ""; name_me me; echo '{}' >"$F/store/$RUN/keys/record/run"; refused "a run whose coordinator row can't be read" 2 run-unreadable "who drives"
 fresh; run_of $RUN "not-an-id"; refused "a run whose driver isn't a session id" 2 run-unreadable "who drives"
 fresh; echo "warning: something else" >"$F/list.err"; refused "a warning that names no session" 2 run-unreadable "something else"
@@ -340,6 +345,7 @@ fresh; question "anchor-$W" "$W"; ln -s /dev/null "$F/store/anchor-$W/ctx/koto/d
 fresh; question "anchor-$W" "$W"; jq -n '{kind: ("x" * 17000)}' >"$F/store/anchor-$W/ctx/koto/decisions/000000000008"; refused "a question record too large for koto" 2 question-records 000000000008
 
 fresh; question lone "$W" open; refused "a question from a run without the anchor" 1 question "in lone"
+fresh; question lone "$W" open; touch "$F/nodir"; refused "koto prints no folder for its sessions" 2 question-search "where its sessions are"
 fresh; question lone "$W"; recorded "one from such a run that was answered"
 fresh; question lone "$W" open; mv "$F/store/lone" "$F/moved"; ln -s "$F/moved" "$F/store/lone"; refused "a question from a run whose folder is a link" 1 question "in lone"
 fresh; question lone "$OTHER" open; recorded "another session's question"

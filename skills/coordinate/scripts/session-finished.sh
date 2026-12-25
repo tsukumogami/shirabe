@@ -123,6 +123,10 @@ lib_caller
 T=$(mktemp -d "${TMPDIR:-/tmp}/session-finished.XXXXXX") || unread tools "mktemp failed"
 trap 'rm -rf "${T:?}"' EXIT
 
+# jq prints nothing and exits 0 for an empty file, which would look like a
+# "no". So whatever koto or a file answers is read with -s and has to be exactly
+# one document, unless a helper already checked it with jq -e.
+#
 # A time as whole seconds. Anything else is an error, never a "no".
 JQ_TIME='def t: if type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z$")
     then sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601 else error("not a time") end;
@@ -169,7 +173,8 @@ run_driven() {
     local drv row
     rs_key "$1" record/meta "$T/meta"
     case $? in 0) ;; 1) return 1 ;; *) return 2 ;; esac
-    drv=$(jq -r 'if type != "object" then error("odd") else if has("driver") then .driver | if type == "string" and . != "" then . else error("odd") end else "" end end' "$T/meta" 2>/dev/null) || return 2
+    drv=$(jq -rs 'if length != 1 or (.[0] | type) != "object" then error("odd") else .[0] end
+        | if has("driver") | not then "" elif (.driver | type) == "string" and .driver != "" then .driver else error("odd") end' "$T/meta" 2>/dev/null) || return 2
     if [ -n "$drv" ]; then
         [[ $drv =~ $RE_CLAUDE_ID ]] || return 2
         [ "$drv" = "$LIB_CALLER_ID" ]
@@ -183,7 +188,7 @@ run_driven() {
 coordinator_row() {
     rs_key "$1" record/run "$T/run"
     case $? in 0) ;; 1) return 0 ;; *) return 2 ;; esac
-    jq -r 'if type != "array" then error("odd") else . end
+    jq -rs 'if length != 1 or (.[0] | type) != "array" then error("odd") else .[0] end
         | ([.[] | select(.key == "coordinator") | .value][0] // "") | strings // error("odd")' "$T/run" 2>/dev/null || return 2
 }
 # run_holds <run>: prints yes, no, differ (the row and its leg keep different
@@ -193,7 +198,10 @@ run_holds() {
     local rows row key rp leg found said=no a b
     rs_key "$1" record/meta "$T/meta"
     case $? in
-        0) rows=$(dc_record_list "$1") || return 2 ;;
+        0)
+            jq -es 'length == 1 and (.[0] | type) == "object"' "$T/meta" >/dev/null 2>&1 || return 2
+            rows=$(dc_record_list "$1") || return 2
+            ;;
         1)
             rs_list "$1" legs/ "$T/legs" || return 2
             for key in $(jq -r '.[]' "$T/legs"); do
@@ -229,7 +237,7 @@ run_holds() {
 }
 
 "$KOTO" session list >"$T/list" 2>"$T/list.err" </dev/null || unread runs "koto can't list its sessions: $(oneline "$T/list" "$T/list.err")"
-jq -r --arg re "$DC_RE_COORD_SLUG" 'if type == "array" then .[] else error("odd") end
+jq -rs --arg re "$DC_RE_COORD_SLUG" 'if length == 1 and (.[0] | type) == "array" then .[0][] else error("odd") end
     | select(.parent_workflow == null) | .id | select(test($re))' "$T/list" >"$T/runs" 2>/dev/null \
     || unread runs "koto's list of sessions isn't one this script knows"
 # HOW is what run_holds said of the run that holds the worker, and $T/held is
@@ -265,7 +273,8 @@ elif [ ${#HOLDS[@]} -eq 1 ]; then
     lib_driver_check
     if ! jq -e 'has("driver")' "$T/held" >/dev/null; then
         [ -n "$LIB_CALLER_NAME" ] || refuse caller-name "$SESSION stores no driver, and this session's name can't be read"
-        [ -n "$(coordinator_row "$SESSION")" ] || refuse coordinator-row "$SESSION stores no driver and has no coordinator row, so nothing says who drives it"
+        ROW=$(coordinator_row "$SESSION") || unread run-unreadable "the coordinator row of $SESSION can't be read"
+        [ -n "$ROW" ] || refuse coordinator-row "$SESSION stores no driver and has no coordinator row, so nothing says who drives it"
     fi
     for line in ${UNREAD[@]+"${UNREAD[@]}"}; do echo "$PROG: warning: run-unreadable: $line" >&2; done
 else
@@ -379,7 +388,8 @@ sound() {
     [ -f "$1" ] && [ ! -L "$1" ] && [ -r "$1" ] && [ "$(wc -c <"$1")" -le 16384 ] \
         && jq -es 'length == 1 and (.[0] | type == "object" and (.kind | type) == "string")' "$1" >/dev/null 2>&1
 }
-STORE=$("$KOTO" session dir "$ANCHOR" 2>/dev/null </dev/null) && STORE=$(dirname "$STORE") && [ -d "$STORE" ] \
+# Not dirname, which makes the current folder of an empty answer.
+STORE=$("$KOTO" session dir "$ANCHOR" 2>/dev/null </dev/null) && STORE=${STORE%/*} && [ -d "$STORE" ] \
     || unread question-search "koto can't say where its sessions are"
 OWN=$STORE/$ANCHOR/ctx/koto/decisions
 if [ -e "$OWN" ]; then
