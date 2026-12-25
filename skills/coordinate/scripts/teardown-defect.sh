@@ -41,10 +41,12 @@ clean() { LC_ALL=C tr -d '\000-\037\177' | cut -c1-"${1:-200}"; }
 TOPIC=$("$KOTO" context get "$SESSION" teardown_topic 2>/dev/null) || TOPIC=""
 dc_valid_topic "$TOPIC" || TOPIC=unknown
 
-E=$(bash "$HERE/coord-log.sh" entry --session "$SESSION" --state teardown_defect 2>/dev/null)
+E=$(bash "$HERE/coord-log.sh" entry --session "$SESSION" --state teardown_defect --with-time 2>/dev/null)
 [ $? -ne 2 ] || die2 "cannot read the session log"
 [ -n "$E" ] || die2 "the log has no entry into teardown_defect"
-FROM=${E#* }
+# <seq> <from> <timestamp>; ARRIVED is when this visit began.
+FROM=${E#* } ARRIVED=${E##* }
+FROM=${FROM% *}
 
 CAUSE="" WHY=""
 case "$FROM" in
@@ -83,8 +85,10 @@ if [ "$NEW" = 1 ]; then
     # The entry first, then the row that says it exists, so a run cut between
     # the two leaves no row for an entry nobody wrote. What such a run leaves is
     # an entry with no row: this unit's latest defect entry already being this
-    # one means only the row is owed.
-    bash "$HERE/state-entry.sh" --session "$SESSION" --list </dev/null >"$T/entries.json" 2>"$T/entry.err" \
+    # one means only the row is owed. The run doesn't leave this state until the
+    # row is there, so only an entry written since it arrived can be that one,
+    # and a long record on a slow store doesn't take the action past koto's limit.
+    bash "$HERE/state-entry.sh" --session "$SESSION" --list --written-since "$ARRIVED" </dev/null >"$T/entries.json" 2>"$T/entry.err" \
         || die2 "cannot list the record's entries: $(tail -n 1 "$T/entry.err" | clean 200)"
     HAVE=$(jq -r --arg t "Teardown defect: key $TOPIC|" --arg k "Teardown defect: key $KEY. " \
         '[.[].text | select(startswith($t))] | last // "" | startswith($k)' "$T/entries.json" 2>/dev/null) || die2 "the entry list is not JSON"

@@ -593,6 +593,17 @@ eq "a run that isn't cut leaves one entry and one row" "0 1 w5|confirm-incomplet
 bash "$HERE/teardown-defect.sh" --session "$SR" >/dev/null 2>&1
 eq "  ... and a second visit adds no second entry" "0 1" "$? $(defect_entries)"
 
+# The step has koto's 30 seconds and each entry is a koto process, so neither
+# it nor a run again after a cut reads the entries written before it arrived.
+defect_setup
+old_entries "$SR" 20
+entry_reader "$T/reader"
+PATH="$T/reader:$PATH" CUT_NTH=1 cut_run after 'koto context add * record/entries/*' bash "$HERE/teardown-defect.sh" --session "$SR"
+cut_hit && ok "a defect on a record of 20 older entries is cut after its entry" || bad "a defect on a record of 20 older entries is cut after its entry" "$(cat "$T/cut/err")"
+PATH="$T/reader:$PATH" bash "$HERE/teardown-defect.sh" --session "$SR" >/dev/null 2>"$T/err"; rc=$?
+eq "  ... and run again: one entry and one row" "0 1 w5|confirm-incomplete" "$rc $(defect_entries) $(defect_row)"
+eq "  ... having read its own entry and none of the older ones" record/entries/000021 "$(LC_ALL=C sort -u "$T/reader/entry-reads")"
+
 # A reason the record refuses (a home-directory path, on a public host) is
 # refused every time, and the entry now goes first: without its own answer the
 # defect would never be recorded and every visit would end here.

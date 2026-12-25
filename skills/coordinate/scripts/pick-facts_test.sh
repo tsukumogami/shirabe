@@ -142,7 +142,8 @@ REC=$(record_json roadmap plugin-system | jq -c --argjson h "$HOLDINGS" '.holdin
 N=0
 session() { # session <vars-json> <name>: a run at pick_facts, holding the seeded record (and a rotation's window)
     N=$((N + 1))
-    S="coordinate-$2-20260926T08$(printf %02d "$N")00Z"
+    # The count runs into the hour, so the stamp stays a time past 59 runs.
+    S="coordinate-$2-20260926T$(printf '%02d%02d' $((8 + N / 60)) $((N % 60)))00Z"
     found_session "$S" "$1"
     seed_session "$S" "$SEED"
     [ -z "$ROT" ] || printf '%s' "$ROT" | koto context add "$S" record/rotation
