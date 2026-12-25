@@ -1442,6 +1442,106 @@ fn render_and_pending_list_a_kept_answer_and_never_prompt_it() {
     );
 }
 
+/// The walk to a kept answer's root is a koto call for each dispatcher, so it
+/// runs in the time the listing's reads share: 4 seconds here, against a walk
+/// of 10. The answer is still listed, with its root unknown.
+#[test]
+fn a_kept_answers_root_is_looked_for_only_in_the_listings_time() {
+    let s = Standin::new();
+    let identity = refusing_question(&s);
+    answer_pick(&s, &identity).assert().code(4);
+    std::fs::remove_file(s.data.join("fail")).unwrap();
+    let run = |n: usize| match n {
+        0 => "solo".to_string(),
+        n => format!("up-{n}"),
+    };
+    for n in 0..10 {
+        s.write(
+            &format!("origin/{}", run(n)),
+            json!({"session": run(n), "via": null, "origin": {"state": "dispatched", "dispatcher": run(n + 1)}}).to_string(),
+        );
+    }
+    s.fleet_koto();
+    s.fleet(
+        None,
+        &[item(&identity, "solo", "this-host", "person:owner")],
+        &[],
+    );
+    s.write("slow", "session origin|1\n");
+    let commands: [&[&str]; 2] = [
+        &["pending", "--in", "solo"],
+        &["render", "--person", "owner", "--in", "solo"],
+    ];
+    for args in commands {
+        let before = s.log().len();
+        let out = s
+            .cmd(args)
+            .env("CLAUDE_CODE_SESSION_ID", HID)
+            .env("SHIRABE_KOTO_CALL_TIMEOUT", "2")
+            .assert()
+            .success()
+            .get_output()
+            .clone();
+        let j = json(&out.stdout);
+        let kept = j["kept"].as_array().unwrap();
+        assert_eq!(kept.len(), 1, "{j}");
+        assert_eq!(kept[0]["identity"], json!(identity), "{j}");
+        assert_eq!(kept[0]["root"], Value::Null, "{j}");
+        assert_eq!(kept[0]["relay_command"], Value::Null, "{j}");
+        let walked = s.log()[before..]
+            .iter()
+            .filter(|l| l.starts_with("session origin"))
+            .count();
+        assert!(walked < 10, "{args:?} walked {walked} dispatchers");
+    }
+}
+
+/// The notes on what each question is about are what a listing can do
+/// without, so a kept answer's root is read before them.
+#[test]
+fn a_kept_answers_root_is_read_before_the_notes() {
+    let s = Standin::new();
+    let identity = refusing_question(&s);
+    answer_pick(&s, &identity).assert().code(4);
+    std::fs::remove_file(s.data.join("fail")).unwrap();
+    let open = s.serve("other", "000000000004", &stored_of(&good()), "");
+    s.fleet_koto();
+    s.fleet(
+        None,
+        &[
+            item(&identity, "solo", "this-host", "person:owner"),
+            item(&open, "other", "this-host", "person:owner"),
+        ],
+        &[],
+    );
+    let commands: [&[&str]; 2] = [
+        &["pending", "--in", "solo"],
+        &["render", "--person", "owner", "--in", "solo"],
+    ];
+    for args in commands {
+        let before = s.log().len();
+        let out = s
+            .cmd(args)
+            .env("CLAUDE_CODE_SESSION_ID", HID)
+            .assert()
+            .success()
+            .get_output()
+            .clone();
+        let j = json(&out.stdout);
+        assert_eq!(j["kept"][0]["root"], json!("solo"), "{j}");
+        let log = s.log()[before..].to_vec();
+        let root = log
+            .iter()
+            .rposition(|l| l.starts_with("session origin solo"))
+            .unwrap_or_else(|| panic!("{args:?} read no origin: {log:#?}"));
+        let note = log
+            .iter()
+            .rposition(|l| l.starts_with("decisions list other"))
+            .unwrap_or_else(|| panic!("{args:?} read no note: {log:#?}"));
+        assert!(root < note, "{args:?}: {log:#?}");
+    }
+}
+
 #[test]
 fn only_the_root_of_the_tree_relays_a_kept_answer() {
     let s = Standin::new();
@@ -1800,13 +1900,13 @@ fn a_combined_read_stopped_at_its_cap_names_a_retry_that_records_the_answer() {
     s.write("slow", "decisions open --person|4\n");
     let e = not_recorded(&s, &mut c, "koto_timeout");
     let line = e["retry_command"].as_str().unwrap();
-    assert!(line.ends_with("--read-timeout 8"), "{e}");
+    assert!(line.ends_with("--call-timeout 10 --read-timeout 8"), "{e}");
     let msg = e["message"].as_str().unwrap();
     assert!(
         msg.contains("2-second cap")
             && msg.contains(line)
             && msg.contains("8 seconds instead of 2")
-            && msg.contains("Allow the command 58 seconds"),
+            && msg.contains("Allow the command 138 seconds"),
         "{msg}"
     );
     // One combined read per run, never a second.
@@ -1816,6 +1916,58 @@ fn a_combined_read_stopped_at_its_cap_names_a_retry_that_records_the_answer() {
     retry_of(&s, &c, &e).success();
     assert_eq!(the_answer(&s), the_quick_answer());
     assert_eq!(fleet_reads(&s), 2);
+}
+
+#[test]
+fn the_seconds_to_allow_are_summed_from_the_limits_in_force() {
+    let s = Standin::new();
+    let mut c = answer_across(&s, "here", Value::Null);
+    c.env("SHIRABE_KOTO_READ_TIMEOUT", "2");
+    c.env("SHIRABE_KOTO_CALL_TIMEOUT", "20");
+    s.write("slow", "decisions open --person|4\n");
+    let e = not_recorded(&s, &mut c, "koto_timeout");
+    // The retry's 8 for the combined read, 200 for the reads that share a
+    // limit, and three calls of 20. It carries the 20, so it takes as long
+    // from a shell without the variable.
+    let line = e["retry_command"].as_str().unwrap();
+    assert!(
+        line.ends_with("--call-timeout 20 --read-timeout 8"),
+        "{line}"
+    );
+    let msg = e["message"].as_str().unwrap();
+    assert!(msg.contains("Allow the command 268 seconds. "), "{msg}");
+}
+
+#[test]
+fn the_seconds_to_allow_are_the_longer_ones_the_retry_carries() {
+    let s = Standin::new();
+    let mut c = answer_across(&s, "here", Value::Null);
+    c.env("SHIRABE_KOTO_CALL_TIMEOUT", "2");
+    s.write("sleep", "session list\n");
+    let e = not_recorded(&s, &mut c, "koto_timeout");
+    let msg = e["message"].as_str().unwrap();
+    assert!(msg.contains("set SHIRABE_KOTO_CALL_TIMEOUT=6 "), "{msg}");
+    let line = e["retry_command"].as_str().unwrap();
+    assert!(line.ends_with("--call-timeout 6"), "{line}");
+    // 80 for the combined read, 60 for the reads that share a limit, and
+    // three calls of 6.
+    assert!(msg.contains("Allow the command 158 seconds. "), "{msg}");
+}
+
+#[test]
+fn a_trust_list_out_of_time_names_the_longer_limit_and_never_a_safe_repeat() {
+    let s = Standin::new();
+    let mut c = answer_across(&s, "here", Value::Null);
+    c.env("SHIRABE_KOTO_CALL_TIMEOUT", "2");
+    s.write("sleep", "owner trust\n");
+    let out = c.assert().code(1).get_output().clone();
+    let e = json(&out.stdout)["error"].clone();
+    let msg = e["message"].as_str().unwrap();
+    assert!(
+        msg.contains("set SHIRABE_KOTO_CALL_TIMEOUT=6 ") && msg.contains("it isn't lost"),
+        "{msg}"
+    );
+    assert!(!msg.contains("running the command again is safe"), "{msg}");
 }
 
 #[test]
@@ -1842,7 +1994,11 @@ fn no_printed_retry_can_outlast_ten_minutes() {
     s.write("sleep", "session list\n");
     let e = not_recorded(&s, &mut c, "koto_timeout");
     let line = e["retry_command"].as_str().unwrap();
-    assert!(line.ends_with("--read-timeout 540"), "{e}");
+    // The longer calls come out of the combined read's 540.
+    assert!(
+        line.ends_with("--call-timeout 30 --read-timeout 200"),
+        "{e}"
+    );
     let msg = e["message"].as_str().unwrap();
     assert!(msg.contains("Allow the command 590 seconds"), "{msg}");
     s.write("sleep", "");
@@ -1883,12 +2039,14 @@ fn a_combined_read_koto_stops_at_its_deadline_leaves_the_answer_owed() {
 }
 
 #[test]
-fn a_read_timeout_outside_its_range_is_refused_before_any_koto_call() {
-    for bad in ["0", "541", "1.5", "soon"] {
-        let s = Standin::new();
-        let mut c = answer_across(&s, "here", Value::Null);
-        c.args(["--read-timeout", bad]).assert().code(2);
-        assert!(s.log().is_empty(), "{bad}: {:?}", s.log());
+fn a_timeout_flag_outside_its_range_is_refused_before_any_koto_call() {
+    for (flag, past) in [("--read-timeout", "541"), ("--call-timeout", "3601")] {
+        for bad in ["0", past, "1.5", "soon"] {
+            let s = Standin::new();
+            let mut c = answer_across(&s, "here", Value::Null);
+            c.args([flag, bad]).assert().code(2);
+            assert!(s.log().is_empty(), "{flag} {bad}: {:?}", s.log());
+        }
     }
 }
 

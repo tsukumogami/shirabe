@@ -296,6 +296,51 @@ fn a_refused_review_reverses_the_attempt_it_recorded() {
 }
 
 #[test]
+fn a_review_stopped_at_its_attempt_says_to_run_again_and_that_raises_the_question() {
+    // The attempt is the first of two writes: stopped there, no question
+    // exists, whether or not the attempt landed.
+    let s = Standin::new();
+    three(&s);
+    s.write("sleep", "decisions record manager --kind judgment\n");
+    let review = [
+        "provisional",
+        "--review",
+        "worker:000000000003",
+        "--in",
+        "manager",
+    ];
+    let out = s
+        .cmd(&review)
+        .env("SHIRABE_KOTO_CALL_TIMEOUT", "1")
+        .assert()
+        .code(6)
+        .get_output()
+        .clone();
+    let j = json(&out.stdout);
+    let msg = j["error"]["message"].as_str().unwrap();
+    assert!(
+        msg.contains("no question was raised")
+            && msg.contains("running the command again is safe")
+            && msg.contains("SHIRABE_KOTO_CALL_TIMEOUT")
+            && !msg.contains("only if the record isn't there"),
+        "{msg}"
+    );
+    let asked = |s: &Standin| {
+        s.log()
+            .iter()
+            .filter(|l| l.starts_with("decisions record manager --kind escalate "))
+            .count()
+    };
+    assert_eq!(asked(&s), 0);
+
+    // koto answers again: the same command raises the one question.
+    s.write("sleep", "");
+    let out = s.cmd(&review).assert().success().get_output().clone();
+    assert_eq!(json(&out.stdout)["raised"], json!(true));
+    assert_eq!(asked(&s), 1);
+}
+
+#[test]
 fn a_second_review_returns_the_same_question_and_raises_nothing() {
     let s = Standin::new();
     let awaiting = provisional(

@@ -306,10 +306,10 @@ fn no_printed_retry_with_the_flag_can_outlast_ten_minutes() {
     // Storing the later words is one more call after the pick is stored, and
     // a retry cut off there wouldn't say the pick was stored.
     let s = session(&[typed("P3", 3, "m3", "thanks")]);
-    let held = |e: &Value| {
+    let held = |e: &Value, limits: &str| {
         let line = e["retry_command"].as_str().unwrap();
         assert!(
-            line.ends_with("--unrelated-through m3 --read-timeout 530"),
+            line.ends_with(&format!("--unrelated-through m3 {limits}")),
             "{e}"
         );
         let msg = e["message"].as_str().unwrap();
@@ -320,13 +320,17 @@ fn no_printed_retry_with_the_flag_can_outlast_ten_minutes() {
         c.env("SHIRABE_KOTO_READ_TIMEOUT", "3600");
         c.output().unwrap()
     };
-    held(&refused(&s, &long(&[])));
-    held(&refused(&s, &long(&["--read-timeout", "540"])));
+    let as_it_was = "--call-timeout 10 --read-timeout 450";
+    held(&refused(&s, &long(&[])), as_it_was);
+    held(&refused(&s, &long(&["--read-timeout", "540"])), as_it_was);
     // A read that stops before the write prints the other retry.
     s.write("sleep", "decisions history\n");
     let out = long(&["--unrelated-through", "m3"]);
     assert_eq!(out.status.code(), Some(10), "{out:?}");
-    held(&json(&out.stdout)["error"]);
+    held(
+        &json(&out.stdout)["error"],
+        "--call-timeout 30 --read-timeout 170",
+    );
     assert!(s.writes().is_empty(), "{:?}", s.writes());
 }
 
@@ -667,6 +671,25 @@ fn a_pick_stays_stored_when_the_later_words_cant_be_kept() {
         why.contains("is recorded") && why.contains("the store is full"),
         "{why}"
     );
+}
+
+/// koto's advice after a stopped write is to run the command again unless the
+/// record is there. Here the pick is recorded, so the output never says it.
+#[test]
+fn later_words_whose_keeping_stopped_never_say_to_run_the_command_again() {
+    let s = session(&[typed("P3", 3, "m3", "thanks")]);
+    s.write("sleep", "context add\n");
+    let mut c = command(&s, "1", &["--unrelated-through", "m3"]);
+    c.env("SHIRABE_KOTO_CALL_TIMEOUT", "2");
+    let out = stored(&s, &c.output().unwrap());
+    let kept = &out["typed_since_kept"];
+    assert_eq!(kept["kept"], json!(false), "{out}");
+    let why = kept["message"].as_str().unwrap();
+    assert!(
+        why.contains("is recorded") && why.contains("within 2 seconds"),
+        "{why}"
+    );
+    assert!(!why.contains("again"), "{why}");
 }
 
 #[test]
@@ -1043,6 +1066,59 @@ fn a_question_handed_on_needs_koto_to_have_read_both() {
         handed_on(&s, &[], empty());
         holds(&s, |h| h["unread"] = unread);
         in_the_way_flag_or_not(&s);
+    }
+}
+
+/// A read koto was stopped in says nothing about what koto holds, so it never
+/// counts as an empty list. The retry gives that read longer and judges what
+/// it finds.
+#[test]
+fn a_stopped_read_of_either_history_stores_nothing_until_a_retry_reads_it() {
+    let late = || vec![notice("P3", 3)];
+    let runs = [
+        (QUESTION, late(), vec![]),
+        (ORIGINAL, late(), vec![]),
+        (ORIGINAL, vec![], vec![]),
+        (ORIGINAL, late(), vec![uncounted(-60 * MINUTE)]),
+    ];
+    let runs = runs.map(|(stops, after, holds)| {
+        std::thread::spawn(move || {
+            let s = replied("Postgres", &after);
+            handed_on(&s, &holds, Some(json!([])));
+            let read = format!("decisions history {stops}");
+            s.write("slow", format!("{read}|3\n"));
+            let limited = |more: &[&str]| {
+                let mut c = command(&s, "1", more);
+                c.env("SHIRABE_KOTO_CALL_TIMEOUT", "2");
+                c.output().unwrap()
+            };
+            let out = limited(&[]);
+            assert_eq!(out.status.code(), Some(10), "{out:?}");
+            assert!(s.writes().is_empty(), "{:?}", s.writes());
+            let e = json(&out.stdout)["error"].clone();
+            let cause = e["cause"]["message"].as_str().unwrap();
+            assert!(
+                cause.contains(stops)
+                    && cause.contains("within 2 seconds")
+                    && cause.contains("nothing was written"),
+                "{cause}"
+            );
+            let line = e["retry_command"].as_str().unwrap();
+            assert!(line.ends_with("--call-timeout 6"), "{line}");
+            let msg = e["message"].as_str().unwrap();
+            assert!(msg.contains("6 seconds instead of 2"), "{msg}");
+
+            // koto is no quicker: the limit the retry carries is enough.
+            let again = limited(&["--call-timeout", "6"]);
+            if holds.is_empty() {
+                stored(&s, &again);
+            } else {
+                in_the_way(&s, &again);
+            }
+        })
+    });
+    for run in runs {
+        run.join().unwrap();
     }
 }
 

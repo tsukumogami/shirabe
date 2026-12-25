@@ -12,6 +12,9 @@ use serde_json::{json, Value};
 
 const HID: &str = "harness-partial";
 
+/// The variable that sets the limit of one koto call.
+const CALL_VAR: &str = "SHIRABE_KOTO_CALL_TIMEOUT";
+
 /// One question open for the owner, raised in `worker`, served by the
 /// combined read for every position, and an anchor for the harness session
 /// in koto's session list.
@@ -768,6 +771,65 @@ fn store_questions_are_listed_when_the_tree_read_times_out() {
     assert_eq!(p["unread"], json!(["tree"]), "{p}");
     assert_stopped_at_cap(&p["tree_error"], 2, true);
     assert_tree_lists_unknown(&p);
+}
+
+/// The tree read is stopped at its cap, and the store read that follows takes
+/// 12 seconds. The store read has the whole limit of one call to itself: it
+/// finishes at 30, and is stopped at the default 10 and at 2. The runs go at
+/// once, so the test takes as long as the slowest.
+#[test]
+fn the_store_read_after_a_stopped_tree_read_keeps_to_the_call_limit() {
+    const COMMANDS: [&[&str]; 2] = [&["pending"], &["render", "--person", "owner"]];
+    let runs: Vec<_> = COMMANDS
+        .into_iter()
+        .flat_map(|args| [Some(30), None, Some(2)].map(|limit| (args, limit)))
+        .map(|(args, limit)| {
+            std::thread::spawn(move || {
+                let s = Standin::new();
+                let (_, far, _) = tree_and_store(&s);
+                s.write("sleep", TREE_ONLY);
+                s.write("slow", "decisions open --person owner|12\n");
+                let mut c = s.cmd(args);
+                c.env("CLAUDE_CODE_SESSION_ID", HID).env(CAP_VAR, "2");
+                if let Some(l) = limit {
+                    c.env(CALL_VAR, l.to_string());
+                }
+                let t = std::time::Instant::now();
+                let out = c.assert().success().get_output().clone();
+                (args, limit, far, json(&out.stdout), t.elapsed().as_secs())
+            })
+        })
+        .collect();
+    for run in runs {
+        let (args, limit, far, j, took) = run.join().unwrap();
+        let what = format!("{args:?}, limit {limit:?}, {took} seconds: {j}");
+        assert_eq!(j["tree_error"]["code"], json!("koto_timeout"), "{what}");
+        if limit == Some(30) {
+            // The tree's 2 seconds and the store's 12, one after the other.
+            assert!(took >= 14, "{what}");
+            let list = if args[0] == "pending" {
+                "questions"
+            } else {
+                "listed"
+            };
+            assert!(marks(&j["store"], list).contains(&(far, true)), "{what}");
+            assert_eq!(j["unread"], json!(["tree"]), "{what}");
+            continue;
+        }
+        let secs = limit.unwrap_or(10);
+        assert!(took >= 2 + secs, "{what}");
+        if secs == 2 {
+            assert!(took < 12, "the store read was waited out: {what}");
+        }
+        assert_eq!(j["unread"], json!(["tree", "store"]), "{what}");
+        assert_eq!(j["store"], Value::Null, "{what}");
+        assert_eq!(j["store_error"]["code"], json!("koto_timeout"), "{what}");
+        let msg = j["store_error"]["message"].as_str().unwrap();
+        assert!(
+            msg.contains(&format!("within {secs} seconds")) && msg.contains(CALL_VAR),
+            "{what}"
+        );
+    }
 }
 
 #[test]

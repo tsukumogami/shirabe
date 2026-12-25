@@ -60,6 +60,7 @@ impl Standin {
             .env_remove("KOTO_ANCHOR")
             .env_remove("NIWA_SESSION_STATE_DIR")
             .env_remove("SHIRABE_KOTO_READ_TIMEOUT")
+            .env_remove("SHIRABE_KOTO_CALL_TIMEOUT")
             .arg("question")
             .args(args);
         c

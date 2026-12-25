@@ -387,7 +387,9 @@ pub fn keep(session: &str, key: &str, identity: &str, since: &[Typed]) -> Value 
             "kept": false,
             "session": session,
             "key": key,
-            "message": format!("the owner's pick is recorded, but koto didn't confirm keeping what they typed since beside it: {}", r.error),
+            // What stopped, without koto's advice for a stopped write, which
+            // would have this command run again: the pick is recorded.
+            "message": format!("the owner's pick is recorded, but koto didn't confirm keeping what they typed since beside it: {}", r.stopped.as_ref().unwrap_or(&r.error)),
         }),
     }
 }

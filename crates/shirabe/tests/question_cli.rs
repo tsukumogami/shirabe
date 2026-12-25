@@ -260,6 +260,7 @@ fn answer_help_holds_no_option_for_text() {
             "--option",
             "--words",
             "--read-timeout",
+            "--call-timeout",
             "-h"
         ],
         "{help}"
