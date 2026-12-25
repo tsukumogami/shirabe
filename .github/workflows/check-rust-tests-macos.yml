@@ -1,0 +1,73 @@
+name: Check Rust tests on macOS
+
+# The workspace's Rust tests on macOS, the platform a release also ships a
+# binary for. No pull request waits for them: they run when a push to main
+# changes the Rust code, so a change that breaks shirabe on a Mac is seen
+# before a release carries it. On Linux the same tests run on every pull
+# request, in build-and-test.yml.
+#
+# A red run is reported by scripts/macos-floor-watchdog.sh --push-failures,
+# which reads the failed macOS jobs of every push to main.
+#
+# Four paths below aren't Rust but decide what the tests run on a Mac:
+# .cargo/config.toml starts every test program through cargo-test-runner.sh,
+# and shirabe carries local-ci-pre-push.sh and local-ci-post.sh, which it
+# installs as a repository's pre-push hook and that hook's sign-off poster.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '**/*.rs'
+      - 'crates/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - '.cargo/config.toml'
+      - 'scripts/lib/cargo-test-runner.sh'
+      - 'scripts/local-ci-pre-push.sh'
+      - 'scripts/local-ci-post.sh'
+      - '.github/workflows/check-rust-tests-macos.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test-rust-macos:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # No koto and no release build: the tests use a koto stand-in and the
+      # binary cargo builds for them.
+      - name: Set up the tests' tools
+        uses: ./.github/actions/setup-suites
+        with:
+          jq: 'true'
+          rust: 'true'
+          cargo-cache: 'true'
+
+      # Some tests commit in repositories they make, as in build-and-test.yml.
+      - name: Set a git identity
+        run: |
+          git config --global user.email ci@example.com
+          git config --global user.name ci
+
+      # Both steps run the entries build-and-test.yml runs on Linux, by name,
+      # so the two platforms run the same commands. TMPDIR is the runner's
+      # own, which sits behind the /var symlink as it does on a user's Mac.
+      - name: Run the Rust tests
+        run: scripts/run-suites.sh --list scripts/ci/build-and-test.list --only build-and-test@cargo-test
+
+      # The tests that depend on the host's shell. They run after a failure
+      # above too, so one run shows both results.
+      - name: Run the Rust tests that use the host's shell
+        if: ${{ !cancelled() }}
+        run: scripts/run-suites.sh --list scripts/ci/build-and-test.list --only build-and-test@cargo-test-host-shell
