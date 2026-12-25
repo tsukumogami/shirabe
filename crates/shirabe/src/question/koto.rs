@@ -395,11 +395,11 @@ static OFFERED: OnceLock<bool> = OnceLock::new();
 /// reads: asked once per process, from `koto decisions show --help`, and
 /// only of a koto newer than [`DEADLINE_UNOFFERED_THROUGH`]. The ask is
 /// held to the same bound as any other call (`bound_now`), so under [`by`]
-/// it spends the shared budget rather than adding to it, unless a combined
-/// read run [`outside`] that budget is the first to ask. A koto whose
-/// version was not read, or whose help can't be read in time, is taken not
-/// to.
-fn deadline_offered() -> bool {
+/// it spends the shared budget rather than adding to it, as long as a caller
+/// about to run a combined read [`outside`] that budget asks first. A koto
+/// whose version was not read, or whose help can't be read in time, is taken
+/// not to.
+pub fn deadline_offered() -> bool {
     *OFFERED.get_or_init(|| {
         let Some(&(have, _)) = INSTALLED.get() else {
             return false;
@@ -980,7 +980,12 @@ pub fn run_input(args: &[&str], input: Option<&[u8]>) -> Result<Value, Refused> 
 
 /// Run koto and return its stdout unchanged (for `content read`).
 pub fn run_raw(args: &[&str]) -> Result<Vec<u8>, Refused> {
-    let out = exec(args, None).map_err(|e| not_run(args, e))?;
+    run_raw_input(args, None)
+}
+
+/// [`run_raw`], with `input` written to koto's standard input.
+pub fn run_raw_input(args: &[&str], input: Option<&[u8]>) -> Result<Vec<u8>, Refused> {
+    let out = exec(args, input).map_err(|e| not_run(args, e))?;
     if out.ok {
         Ok(out.stdout)
     } else {
@@ -1314,12 +1319,33 @@ impl History {
     pub fn answer(&self) -> Option<&Value> {
         self.raw.get("answer").filter(|a| !a.is_null())
     }
+    /// The entry in effect that closed the question: an answer, or a close
+    /// koto keeps apart from answers (settled on the owner's quoted words, or
+    /// no longer needed).
+    pub fn closing(&self) -> Option<&Value> {
+        self.answer()
+            .or_else(|| self.raw.get("closed_by").filter(|c| !c.is_null()))
+    }
     pub fn entries(&self) -> &[Value] {
+        self.listed().unwrap_or(&[])
+    }
+    /// As [`History::entries`], with `None` where koto printed no list, for a
+    /// caller an empty list would mislead.
+    pub fn listed(&self) -> Option<&[Value]> {
         self.raw
             .get("entries")
             .and_then(Value::as_array)
             .map(Vec::as_slice)
-            .unwrap_or(&[])
+    }
+    /// The identity of the question this one was handed on from, when a
+    /// session inherited it.
+    pub fn adopted_from(&self) -> Option<&str> {
+        self.q("adopted_from").and_then(Value::as_str)
+    }
+    /// Whether the question was raised with options of its own. koto takes no
+    /// later pick on one that has an answer.
+    pub fn has_options(&self) -> bool {
+        self.q("options").is_some_and(Value::is_array)
     }
 
     /// Whether any counted carry moved the question while it waited on

@@ -31,6 +31,7 @@
 
 set -uo pipefail
 . "$(dirname "$0")/../scripts/lib/koto-test-guard.sh" || exit 1
+. "$(dirname "$0")/../scripts/lib/process-running-testlib.sh" || exit 1
 
 # The cases set these themselves; a value from the caller's shell would change
 # what the runner does.
@@ -254,11 +255,15 @@ else
   fail "environment: the case's HOME [$case_home] is still there"
 fi
 
+# The runner kills the case's group but reaps only its leader. The child can
+# still be waiting for whatever adopted it to reap it, and then it's gone too.
 child=$(cat "$TREE/child-pid" 2>/dev/null)
-if has "FAIL 16 timeout-case: timed out after 2s" && [ -n "$child" ] && ! kill -0 "$child" 2>/dev/null; then
+alive=no
+[ -n "$child" ] && process_running "$child" && alive=yes
+if has "FAIL 16 timeout-case: timed out after 2s" && [ -n "$child" ] && [ "$alive" = no ]; then
   pass "timeout: a case past its shortened timeout fails as timed out, and its background child is gone"
 else
-  fail "timeout: child=[$child] alive=$([ -n "$child" ] && kill -0 "$child" 2>/dev/null && echo yes || echo no) -- $OUT"
+  fail "timeout: child=[$child] alive=$alive -- $OUT"
   [ -n "$child" ] && kill -9 "$child" 2>/dev/null
 fi
 
@@ -484,6 +489,21 @@ mkdir -p "$COVER/skills/maker/koto-templates"
 printf '%s\n' '---' 'name: maker' 'states:' '  wait:' '    gates:' '      leg_result:' \
   '        type: request-leg' '        leg: done' '---' > "$COVER/skills/maker/koto-templates/maker.md"
 refused_exemption "a template's request-leg gate" "request-leg"
+# The next two match the refusal's whole list of marks, which shows that the
+# one under test is the only one.
+maker "$REASON"
+mkdir -p "$COVER/skills/maker/koto-templates"
+printf '%s\n' '---' 'name: maker' 'states:' '  spawn:' '    materialize_children:' \
+  '      from_field: tasks' '      default_template: ../../done/koto-templates/done.md' '---' \
+  > "$COVER/skills/maker/koto-templates/maker.md"
+refused_exemption "a template's step that starts child runs from another skill's template" \
+  "hands work to another one: the \`default_template: ../../done/koto-templates/done.md\` reference in state spawn of skills/maker/koto-templates/maker.md; give it a script case"
+maker "$REASON"
+mkdir -p "$COVER/skills/maker/koto-templates"
+printf '%s\n' '---' 'name: maker' 'states:' '  wait:' '    terminal: true' '---' '' '## wait' '' \
+  'The worker was given `--koto-leg={{REQ}}:done`.' > "$COVER/skills/maker/koto-templates/maker.md"
+refused_exemption "a --koto-leg in the text of a template's step" \
+  "hands work to another one: --koto-leg=<req>:done in the directive of state wait of skills/maker/koto-templates/maker.md; give it a script case"
 maker "$REASON"
 printf 'maker\tdone\tskills/maker/scripts/a_test.sh\n' > "$COVER/scripts/check-handoff.routes.tsv"
 refused_exemption "a row in check-handoff.routes.tsv" "check-handoff.routes.tsv"

@@ -342,6 +342,18 @@ passed, and not run otherwise. The `suites` job names the sliced suites in a
 notice, so one with no slice listed at all is not run too. The coordinate
 suite runs this way, in four slices.
 
+When the `suites` job fails or is cancelled, GitHub lists each matrix job that
+needs it once, under its unexpanded name, such as
+`macOS floor: ${{ matrix.suite }}`. A re-run lists the real jobs under other
+names, so that entry stays. The script drops it only when a later attempt set
+its matrix up: the listing has a job of the same matrix, under an expanded name,
+from a higher attempt. The `floor` matrix and a suite's slices count as separate
+matrices, and a job a re-run left alone, which GitHub lists again under the new
+attempt with its old times, counts for the attempt it ran in. An entry that
+isn't dropped leaves its matrix not run, even when an earlier attempt's jobs
+passed; a slice that failed still fails its suite. The folded job isn't a
+matrix, so a re-run's job has its name and replaces it.
+
 The 90 minutes is the job's own timeout, so a job GitHub stops at the
 timeout has run at least that long and there is no tolerance to choose. Not
 run is the wide class on purpose: a job a person cancels at 80 minutes gave
@@ -412,8 +424,11 @@ the stub, which is what covers that script on the bash 3.2 floor.
 
 ### Key Interfaces
 
-Callers read the verdict script's four lines and nothing else. The release
-contract is exit 0 pass, 1 stop.
+Callers read the verdict script's four lines. The release check also reads
+`macos-floor-verdict.sh --jobs <run-id>`, the names of the floor jobs the
+verdict counts, one per line, to look up each one's newest result on the
+commit; it keeps no list of its own, so the two can't disagree about a leftover
+name. The release contract is exit 0 pass, 1 stop.
 
 ### Data Flow
 
