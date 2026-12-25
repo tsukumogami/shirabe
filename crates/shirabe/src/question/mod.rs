@@ -5272,6 +5272,44 @@ fn answer_owed(a: &AnswerArgs, known: &AnswerKnown, cause: &Failure) -> Failure 
     f
 }
 
+/// The `key` refusal for a pick, with the command that records it once the
+/// read works, in the fields [`answer_owed`] prints it in, so a caller can
+/// keep it the same way. It stays a refusal: a longer wait alone may not help.
+/// Only a refusal marked `owed` gets it, which leaves out a typed reply and a
+/// question raised on another machine, and only when the pick's prompt is
+/// found: with no prompt there is nothing to run again.
+fn key_owed(
+    a: &AnswerArgs,
+    known: &AnswerKnown,
+    h: &History,
+    record: Option<&std::path::Path>,
+    mut f: Failure,
+) -> Failure {
+    if f.extra.get("owed") != Some(&json!(true)) {
+        return f;
+    }
+    let call = known
+        .call
+        .clone()
+        .or_else(|| record.and_then(|p| locate_call(p, h, &a.identity).ok().flatten()));
+    let sid = std::env::var("CLAUDE_CODE_SESSION_ID").unwrap_or_default();
+    let Some(call) = call.filter(|_| !sid.is_empty()) else {
+        f.extra.remove("owed");
+        return f;
+    };
+    let through = a.unrelated_through.as_deref();
+    let (retry, _, whole) = answer_retry(a, Some(&call), through, koto::call_timeout(), None);
+    let line: Vec<String> = retry.iter().map(|w| shell_word(w)).collect();
+    f.message.push_str(&format!(
+        ". `retry_command` is that command; allow it {whole} seconds."
+    ));
+    f.with("identity", json!(a.identity))
+        .with("retry", json!(retry))
+        .with("retry_command", json!(line.join(" ")))
+        .with("retry_from", json!("harness_session"))
+        .with("harness_session", json!(sid))
+}
+
 /// Where the question was put in the record: found by its question text and
 /// option labels from the stored content, what koto's `question-text` and
 /// `options` checks compare. koto's prompt header is read (`decisions show`,
@@ -5352,10 +5390,16 @@ fn cross_machine_key(
         } else {
             "The owner's pick isn't recorded, and it isn't lost: run the same command again from this harness session once that read works or a key is enrolled here (`koto owner trust`). A later turn is fine, unless the question has been put to them again, but it records the pick only when koto reports no part of the question's records that it couldn't read: otherwise the owner is asked again"
         };
-        Err(Failure::refused(
+        let f = Failure::refused(
             "key",
             format!("{why}, so whether this machine needs an enrolled owner key to answer {identity} can't be told; nothing was recorded. {next}"),
-        ))
+        );
+        // The caller adds the retry (`key_owed`), which only a pick has.
+        Err(if typed {
+            f
+        } else {
+            f.with("owed", json!(true))
+        })
     };
     if !name_ok(at) {
         return refuse(format!(
@@ -5564,7 +5608,8 @@ fn answer_reads(a: &AnswerArgs, known: &mut AnswerKnown) -> Result<Ready, Failur
         a.typed,
         a.read_timeout,
         &mut known.read_time,
-    )?;
+    )
+    .map_err(|f| key_owed(a, known, &h, record.as_deref(), f))?;
     let unverifiable = |check: &str, why: &str| {
         let mut f = Failure::new(
             EXIT_KOTO_REFUSED,
