@@ -18,9 +18,7 @@
 use regex::Regex;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
-use std::sync::OnceLock;
-
-use super::untrusted::is_format;
+use std::sync::{LazyLock, OnceLock};
 
 /// The most bytes a question's stored content may hold (koto's own cap).
 pub const MAX_STORED: usize = 16 * 1024;
@@ -307,27 +305,15 @@ fn text_field(obj: &Map<String, Value>, key: &str, path: &str) -> Result<String,
     }
 }
 
-/// Whether a command holding `c` could read differently from what is copied:
-/// a control character, any space but the plain one, or a character that shows
-/// nothing or reorders what is around it.
-fn hides(c: char) -> bool {
-    c.is_control()
-        || is_format(c)
-        || (c.is_whitespace() && c != ' ')
-        || matches!(c,
-            '\u{ad}'
-            | '\u{34f}'
-            | '\u{61c}'
-            | '\u{115f}'
-            | '\u{1160}'
-            | '\u{180b}'..='\u{180f}'
-            | '\u{2800}'
-            | '\u{3164}'
-            | '\u{fe00}'..='\u{fe0f}'
-            | '\u{ffa0}'
-            | '\u{fff9}'..='\u{fffb}'
-            | '\u{e0000}'..='\u{e0fff}')
-}
+/// A character that could make a command read differently from what is copied.
+/// Whole Unicode classes, so a character a later table adds to one is refused
+/// without a change here: control, format and default-ignorable characters, and
+/// every space but the plain one. U+2800, the blank Braille pattern, is a
+/// symbol that shows nothing and is in none of them.
+static HIDES: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"[[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\s\x{2800}]--[ ]]")
+        .expect("hidden character class compiles")
+});
 
 fn plain_text(obj: &Map<String, Value>, key: &str, path: &str) -> Result<String, Refusal> {
     let s = text_field(obj, key, path)?;
@@ -560,7 +546,7 @@ fn parse(bytes: &[u8], source: Source) -> Result<Content, Refusal> {
             let c = text_field(obj, "command", "command")?;
             // Any of these would let what is copied differ from what is
             // shown.
-            if c.chars().any(hides) {
+            if HIDES.is_match(&c) {
                 return Err(refuse(
                     "command",
                     "`command` holds a line break, a tab, a space other than the plain one, or another control or invisible character; give one command on one line",
@@ -1334,6 +1320,42 @@ mod tests {
             assert_eq!(r.field, "command", "{c:?}");
             assert!(r.message.contains("`command`"), "{}", r.message);
         }
+    }
+
+    #[test]
+    fn a_command_holding_a_character_of_any_hidden_class_is_refused() {
+        for (class, chars) in [
+            ("control", "\u{0}\u{1b}\u{7f}\u{85}"),
+            (
+                "format",
+                "\u{ad}\u{61c}\u{202e}\u{2066}\u{206a}\u{206f}\u{feff}\u{fff9}\u{1d173}\u{1d17a}\u{e0041}",
+            ),
+            (
+                "default-ignorable, not format",
+                "\u{34f}\u{115f}\u{17b4}\u{17b5}\u{180b}\u{2065}\u{3164}\u{fe0f}\u{ffa0}\u{e0100}\u{e0fff}",
+            ),
+            ("space", "\u{a0}\u{2003}\u{2028}\u{2029}\u{3000}"),
+            ("blank symbol", "\u{2800}"),
+        ] {
+            for c in chars.chars() {
+                let key = format!(r#""command":{}"#, serde_json::json!(format!("a{c}b")));
+                let mut v = good();
+                v["command"] = serde_json::json!(format!("a{c}b"));
+                // Refused at raise, and again when a stored copy is read.
+                for got in [
+                    parse_input(v.to_string().as_bytes()),
+                    Content::from_stored(&stored_with(&good(), &[&key])),
+                ] {
+                    let r = got.err();
+                    let field = r.as_ref().map(|r| r.field.as_str());
+                    assert_eq!(field, Some("command"), "U+{:04X} ({class})", c as u32);
+                }
+            }
+        }
+        // Letters outside ASCII are shown as they are, so they pass.
+        let mut v = good();
+        v["command"] = serde_json::json!("gh pr edit --title 'Orçamento é 日本語 → ok'");
+        assert!(parse_input(v.to_string().as_bytes()).is_ok());
     }
 
     #[test]

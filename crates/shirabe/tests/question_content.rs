@@ -859,6 +859,9 @@ fn refuses_a_command_that_breaks_a_check_naming_the_field() {
         json!("one\ttwo"),
         json!("one\u{200b}two"),
         json!("one\u{a0}two"),
+        json!("one\u{206a}two"),
+        json!("one\u{17b4}two"),
+        json!("one\u{1d173}two"),
         json!("x".repeat(1025)),
     ] {
         refused(with("command", bad), "command");
