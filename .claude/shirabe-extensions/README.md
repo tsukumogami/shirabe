@@ -110,6 +110,41 @@ and **fails closed** (never reads as "verified").
   `skills/plan/scripts/plan-to-tasks_test.sh`, and
   `skills/work-on/scripts/run-cascade_test.sh` must pass.
 
+### Suite-list entries whose koto cases need the hosted job
+
+These four entries of `scripts/ci/build-and-test.list` had a unit in the map's `coverage` and
+lost it, so no local run can sign them off and the hosted job always runs them. Each holds a
+suite that passes without koto and leaves out its koto cases. They aren't the only entries
+without a unit: `test-held-record` never had one, and `held-lib_test.sh` in it leaves out its
+koto cases the same way.
+
+| Entry | Suite that passes without koto |
+|-------|--------------------------------|
+| `test-skill-session` | `scripts/skill-session_test.sh` |
+| `test-hop-complete` | `scripts/review-events_test.sh` |
+| `test-koto-open@open` | `scripts/koto-open_test.sh` |
+| `test-work-on-scripts@step-detail-check` | `skills/work-on/scripts/step-detail-check_test.sh` |
+
+A local unit's `PATH` holds the directories of the tools the map pins and the system's own.
+koto isn't one of those tools, so a local run of these entries passed with the koto cases
+left out, and the sign-off it posted made the hosted job, which installs koto, skip them.
+Pinning koto in the map wouldn't fix that for long: the hosted job installs the newest
+release at each run, and a local pass against an older one could hide a failure the newest
+one shows.
+
+An entry that fails without koto can keep its unit, because a failed run signs nothing off.
+`test-scope-substrate@doc-criteria` is the closest call. Its first suite,
+`doc-criteria-wiring_test.sh`, passes without koto and leaves out its sessions. The entry
+fails only because its second suite, `doc-criteria_test.sh`, then skips itself (exit 87),
+and an undeclared skip is a failure under `CI=true`. So its unit is safe only because the
+local runner sets `CI=true` (`scripts/local-ci/env.sh`). If the second suite or that setting
+changes, or `scripts/ci/declared-skips.tsv` declares that skip for the entry, the unit has
+to go too.
+
+Before you add a unit for an entry with koto cases, run the entry with `CI=true` and no koto
+on `PATH`; if it exits 0, leave the unit out. `scripts/check-ci-coverage_test.sh` fails when
+one of the four gets a unit again.
+
 ### `--changed`: the suites a change touches
 
 A skill opts in with a `check-skill.tsv` beside its `SKILL.md`; a skill without one runs

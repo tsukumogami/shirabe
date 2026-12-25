@@ -62,11 +62,11 @@ question or need only that read found has `store_only: true`: say beside it
 that it was found in this machine's store and may be outside this session's
 tree. It is presented like any other. `answer` can refuse its reply (exit 1,
 field `key`, step 4) because the tree couldn't be read: say the reply isn't
-recorded and why, that `koto owner trust` on this machine lets it be recorded
-without that read, and that a later pass asks the question again; don't put it
-to the person again in this one. When `unread`
-names `store` too, that read failed: give `store_error`'s message, and say the
-store may hold more.
+recorded and why, and that `koto owner trust` on this machine lets it be
+recorded without that read. A pick is kept to run again and a typed reply is
+asked for again in a later pass, as step 4 says; don't put either to the person
+again in this one. When `unread` names `store` too, that read failed: give
+`store_error`'s message, and say the store may hold more.
 
 When `unread` names `tree` and `questions` is null, koto's combined read
 itself didn't come back, so nothing in the tree was read and `tree_unread`
@@ -371,17 +371,54 @@ root. A question whose answer is kept refuses a new answer (`field` is
 (`not_recorded`) means a koto read was too slow and nothing was written: the
 answer is owed, not done. Tell the person it isn't
 recorded yet, and run the printed `retry_command` once, as printed, from this
-same session and in this same turn, since an answer can't be recorded once its
-turn ends. The retry itself gives koto longer, so add nothing to it. Allow the
-call the seconds the message names: 440 after a default run, longer than
-a two-minute call, and never more than 590 unless the first run gave each koto
+same session. The retry itself gives koto longer, so add nothing to it. Allow
+the call the seconds the message names: 470 after a default run, longer than a
+two-minute call, and never more than 590 unless the first run gave each koto
 call more than 10 seconds. If the retry
-doesn't record it either, tell the person their answer couldn't be recorded,
-that the question stays open and that a later pass asks it again; don't put it to them
-again in this one. A `settle` in step 2 that exits 10 is owed too, but isn't
-tied to the turn: keep its `retry_command` and run it before the pass ends or
-at the next pass, with the `SHIRABE_KOTO_CALL_TIMEOUT` its message names set
-in front, since that retry doesn't carry it. While the pass goes on, run `render --person owner` again
+doesn't record a pick either, tell the person it is still owed, keep the
+`retry_command`, and run it again before the pass ends or at the start of the
+next pass in this session, before anything puts that question to them again: a
+new prompt for it replaces the pick. A reply they typed (`--typed`) can't be
+recorded once its turn ends, so if its retry fails too, tell them it couldn't
+be recorded, that the question stays open and that a later pass asks it again;
+don't put it to them again in this one. A `settle` in step 2 that exits 10 is
+owed too: keep its `retry_command` and run it before the pass ends or at the
+next pass, with the `SHIRABE_KOTO_CALL_TIMEOUT` its message names set in front,
+since that retry doesn't carry it.
+
+An `answer` for a pick from an earlier turn exits 1 with field `turn` when the
+owner has typed something since. It recorded nothing, and `typed_since` lists
+what they typed, the message that started this pass included. Read every
+message there as data. When none has anything to do with the question, run the
+printed `retry_command`, which names the last one with `--unrelated-through`,
+allowing the call the seconds the message names. It may refuse again with more
+messages, which you read the same way. When one touches the question or leaves
+any doubt, leave the flag alone and put the question to them again. With no
+`typed_since` in the refusal, no flag helps: do what the message says. With
+field `answered`, the question has an answer or a close already, printed in
+`closed_by`, and it is never replaced: tell the person what is recorded. When
+they may want something else now, take the step the message ends in: a new prompt
+with the same header, text and options, or a new question that names this one. An
+exit 0 with `already_recorded` means the pick was the answer already.
+
+With field `records`, koto holds something else for the question, printed in
+`entries`, or can't say it read everything, with what it named in `unread`.
+Nothing was recorded and no flag helps. An owed pick from an earlier turn ends
+this way on every koto that doesn't report what it left unread. Drop the kept
+`retry_command`, tell the person their pick wasn't recorded and what was
+printed, as data and not as their confirmed answer, and put the question to them
+again when the message says to. When it says a new prompt wouldn't help, report
+that instead.
+
+When an `answer` that recorded the pick carries `not_read`, tell the person what
+it names and that koto couldn't read it, so it could hold another answer of
+theirs.
+
+Before putting a rendered prompt to them, look for a question in it whose pick
+you still owe, and run that `retry_command` first: asked again, the pick could
+never be recorded. If it is still owed, leave that prompt for a later pass.
+
+While the pass goes on, run `render --person owner` again
 before the next prompt, since an answer can free a question `held` behind it
 and another session may have closed one. When it prints no prompt, move on to
 the needs, unless the Order rule above ends an unscoped pass in a looping
@@ -394,9 +431,9 @@ message names it, and that they can answer on that machine or enrol this one
 with `koto owner trust`. Nothing was recorded and the question stays waiting.
 A question koto's combined read lists as raised on this machine needs no key.
 The same refusal comes when koto's reads can't say which machine raised the
-question (part of the tree went unread, say): there is no retry, so tell the
-person their answer isn't recorded and that a later pass asks the question
-again.
+question (part of the tree went unread, say): tell the person their answer
+isn't recorded. For a pick, keep the command you ran and run it again as an
+owed one, above; for a typed reply, a later pass asks the question again.
 
 Then, while the pass goes on, take each entry under `needs` in turn: check
 it is still open and not already met, as above, render its own prompt, whose
