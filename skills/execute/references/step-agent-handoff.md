@@ -133,7 +133,7 @@ push, `gh` write and run-record write (`repo-visibility.sh`, `node-cut.sh`,
 | `{{ISSUE_SOURCE}}` | the node entry's `ISSUE_SOURCE`, `plan_outline` or `github` |
 | `{{ISSUE_NUMBER}}` | the work item, as `ISSUES` lists it |
 | `{{PLAN_DOC}}` | the `plan_abs` value, the PLAN in the coordination checkout |
-| `{{PLAN_SLUG}}` | the run's plan slug, so `execute-{{PLAN_SLUG}}` is the owning session's own name: the session that dispatched the child, which the child's `koto init` records with `--dispatched-by` |
+| `{{PLAN_SLUG}}` | the run's plan slug, so `execute-{{PLAN_SLUG}}` is the owning session's own name: the session that dispatched the child, which the child's open records with `--dispatched-by` |
 | `{{BOUND_VARS}}` | `--var REVIEW_FLOOR=<floor>` and `--var REVIEW_CEILING=<ceiling>` for the run's review-level bound, leaving out whichever is empty |
 | `{{DEFERRAL_VARS}}` | `--var VERIFICATION=hosted-ci --var 'VERIFICATION_DEFERRAL_REASON=<reason>'` when the run's `VERIFICATION` is `hosted-ci`, the reason its `VERIFICATION_DEFERRAL_REASON` holds, verbatim inside the single quotes (safe: koto's value allowlist admits no quote); empty when it is `local` |
 
@@ -156,7 +156,7 @@ How to drive it:
 - Read {{PLUGIN_ROOT}}/skills/work-on/SKILL.md and follow its Plan-Backed Child
   Mode. Run `koto status {{CHILD}}` first. When the session does not exist yet,
   open it in the checkout with exactly these variables:
-  koto init {{CHILD}} --template {{PLUGIN_ROOT}}/skills/work-on/koto-templates/work-on.md
+  {{PLUGIN_ROOT}}/skills/execute/scripts/child-open.sh {{CHILD}} --template {{PLUGIN_ROOT}}/skills/work-on/koto-templates/work-on.md
     --var ARTIFACT_PREFIX={{CHILD}} --var ISSUE_SOURCE={{ISSUE_SOURCE}}
     --var ISSUE_NUMBER={{ISSUE_NUMBER}} --var PLAN_DOC={{PLAN_DOC}}
     --var SHARED_BRANCH={{SHARED_BRANCH}} --var PLUGIN_ROOT={{PLUGIN_ROOT}}
@@ -168,10 +168,9 @@ How to drive it:
   it was opened with (at plan_context_injection the PLAN its directive names
   doesn't exist; at plan_validation the step_detail gate refuses with `plan
   not found`), the run's checkout may have moved after the child was opened.
-  Run the open line above with `--attach-live` added: koto refuses it with
-  code `var_mismatch` on `PLAN_DOC` and gives the path the child recorded as
-  `recorded`, in the JSON object on the last line of its output (any
-  template warnings come before it). When that path doesn't exist and {{PLAN_DOC}} is an existing
+  Run the open line above with `--attach-live` added: koto refuses it, the
+  script prints `refused=var_mismatch`, and the last line of its output is
+  `recorded=<path>`, the path the child recorded. When that path doesn't exist and {{PLAN_DOC}} is an existing
   file with the same file name, run the open line again with `--attach-live`,
   `--var PLAN_DOC=<the recorded path>` in place of `--var PLAN_DOC={{PLAN_DOC}}`
   and `--var PLAN_DOC_MOVED={{PLAN_DOC}}` added, every other variable

@@ -38,8 +38,11 @@
 #                                             was the step that failed, and
 #                                             record-coordination-verdict.sh
 #                                             records it in run/cascade
+#   seen=merged                               only when the coordination PR
+#                                             was read as MERGED here, never
+#                                             when its merge was only called
 #
-# The routes:
+# The routes (merged and ready pass closing_check and run_brief first):
 #
 #   merged  the coordination PR is MERGED, or this run called its merge and
 #           did not see it land (the confirm read decides) -> coord_merge_confirm
@@ -131,7 +134,7 @@ case "$SEEN" in
     *" --run-id "*) [[ $COORD_RUN_ID =~ $RE_COORD_RUN_ID ]] || usage_error "--run-id [$COORD_RUN_ID] is not a run id" ;;
 esac
 
-emit() { # emit <verdict> <waiting> <resume> <reason> <step> [<cascade>]
+emit() { # emit <verdict> <waiting> <resume> <reason> <step> [<cascade> [<seen>]]
     printf 'coord_verdict=%s\n' "$1"
     printf 'pr=%s\n' "$CC_COORD_URL"
     printf 'waiting=%s\n' "$2"
@@ -139,6 +142,7 @@ emit() { # emit <verdict> <waiting> <resume> <reason> <step> [<cascade>]
     printf 'reason=%s\n' "$4"
     printf 'step=%s\n' "$5"
     [ -n "${6:-}" ] && printf 'cascade=%s\n' "$6"
+    [ -n "${7:-}" ] && printf 'seen=%s\n' "$7"
     exit 0
 }
 
@@ -180,7 +184,7 @@ RESUME="/execute $CC_PLAN"
 
 case "$CC_ACTION" in
     done:merged)
-        emit merged "" "" "" ""
+        emit merged "" "" "" "" "" merged
         ;;
     error:*)
         step="${CC_ACTION#error:}"

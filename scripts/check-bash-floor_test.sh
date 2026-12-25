@@ -218,12 +218,15 @@ test_no_suite_is_refused() {
 
 # "the floor could not be reached" and "your code fails on the floor" are
 # different answers and must not share an exit code. A missing shirabe binary
-# is the first kind: the suite never ran.
+# is the first kind: the suite never ran. The runner looks for docker before it
+# looks for the binary, so the stub docker below stands in for it and the case
+# reaches the binary on a host with no docker too (macOS).
 test_unreachable_floor_is_not_reported_as_a_suite_failure() {
     local name="a shirabe binary that cannot be produced exits 2, not 1"
     local out rc=0
 
-    out=$(SHIRABE_BIN=/nonexistent/shirabe $RUNNER --backend docker plan 2>&1) || rc=$?
+    out=$(PATH="$STUB_BIN:$PATH" STUB_LOG="$STUB_ROOT/log-nobin" SHIRABE_BIN=/nonexistent/shirabe \
+        $RUNNER --backend docker plan 2>&1) || rc=$?
     if [ $rc -eq 1 ]; then
         fail "$name" "reported the suite as failing on the floor; it never ran: $out"
         return
@@ -314,12 +317,23 @@ case "${1:-}" in
         # With STUB_EXEC set it runs the harness as well, on this host's bash,
         # in the container's working directory and with the stdin it was
         # handed: a docker that forwards stdin, the worst case for the loop.
+        # The gh guard's recorder is the one thing taken from the container's
+        # PATH: when that PATH starts with it, and its mount is writable, its
+        # host directory goes first here too.
         if [ -n "${STUB_EXEC:-}" ]; then
-            wd=.
+            wd=. gh_dir="" gh_first=0
             while [ $# -gt 1 ]; do
-                [ "$1" = -w ] && wd="$2"
+                case "$1 $2" in
+                    "-w "*) wd="$2" ;;
+                    "--mount type=bind,source="*",target=/floor/gh")
+                        gh_dir=${2#type=bind,source=}
+                        gh_dir=${gh_dir%,target=/floor/gh}
+                        ;;
+                    "-e PATH=/floor/gh:"*) gh_first=1 ;;
+                esac
                 shift
             done
+            [ -z "$gh_dir" ] || [ "$gh_first" = 0 ] || PATH="$gh_dir:$PATH"
             cd "$wd" && bash "$1"
         fi
         ;;
@@ -778,18 +792,23 @@ test_list_filter_rule_on_fixtures() {
 }
 
 # The smoke suite (run in macos-floor.yml's floor matrix) runs the scripts of
-# the skill-session and koto-open suites with koto installed, so its list
-# names exactly theirs.
-test_smoke_list_is_skill_session_and_koto_open() {
-    local name="the smoke list names exactly the skill-session and koto-open lists' scripts"
+# the skill-session and koto-open suites with koto installed, and the three
+# scope-shared suites whose koto cases run on macOS nowhere else. Its list names
+# exactly those, so a script added to either list, or dropped from this one,
+# fails here.
+test_smoke_list_names_exactly_its_scripts() {
+    local name="the smoke list names exactly the skill-session and koto-open lists' scripts and three scope-shared suites"
     local want got
 
-    want=$({ $RUNNER --scripts skill-session; $RUNNER --scripts koto-open; } | LC_ALL=C sort -u | tr '\n' ' ')
+    want=$({ $RUNNER --scripts skill-session; $RUNNER --scripts koto-open
+        printf '%s\n' scripts/review-events_test.sh scripts/doc-criteria-wiring_test.sh \
+            scripts/doc-criteria_test.sh
+    } | LC_ALL=C sort -u | tr '\n' ' ')
     got=$($RUNNER --scripts smoke | LC_ALL=C sort | tr '\n' ' ')
     if [ -n "$want" ] && [ "$got" = "$want" ]; then
         pass "$name"
     else
-        fail "$name" "smoke: [$got]; skill-session and koto-open: [$want]"
+        fail "$name" "smoke: [$got]; expected: [$want]"
     fi
 }
 
@@ -892,6 +911,7 @@ mkdir -p "$STDIN_REPO/scripts/lib"
 cp "$SCRIPT_DIR/lib/suite-slice.sh" "$STDIN_REPO/scripts/lib/suite-slice.sh"
 cp "$SCRIPT_DIR/lib/suite-run.sh" "$STDIN_REPO/scripts/lib/suite-run.sh"
 cp "$SCRIPT_DIR/lib/suite-skip.sh" "$STDIN_REPO/scripts/lib/suite-skip.sh"
+cp "$SCRIPT_DIR/lib/tree-shirabe.sh" "$STDIN_REPO/scripts/lib/tree-shirabe.sh"
 cp "$RUNNER" "$STDIN_REPO/scripts/check-bash-floor.sh"
 sed "s#/bin/bash#$FLOOR_STANDIN#g" "$RUNNER" >"$STDIN_REPO/scripts/check-bash-floor-system.sh"
 chmod +x "$STDIN_REPO/scripts/check-bash-floor-system.sh"
@@ -938,6 +958,21 @@ printf '%s\n' 'workflow: .github/workflows/none.yml' scripts/skip-one.sh scripts
 printf '%s\n' 'echo "SUITE-SKIPPED: no docker on this host"' 'exit 87' >"$STDIN_REPO/scripts/skip-one.sh"
 printf '%s\n' 'echo "DISABLED case-a: #12 flaky" >&2' 'echo after >>"$FLOOR_STDIN_MARKS"' \
     >"$STDIN_REPO/scripts/after-skip.sh"
+
+# The gh guard's fixtures: two harnesses that call gh and exit 0 or skip
+# themselves, and one with a stand-in, which also says whether it saw a token.
+printf '%s\n' 'workflow: .github/workflows/none.yml' scripts/gh-quiet.sh scripts/gh-skips.sh scripts/gh-stands-in.sh \
+    >"$STDIN_REPO/scripts/bash-floor/gh.list"
+echo 'gh auth status >/dev/null 2>&1; echo quiet >>"$FLOOR_STDIN_MARKS"' >"$STDIN_REPO/scripts/gh-quiet.sh"
+printf '%s\n' 'gh api user >/dev/null 2>&1' 'echo "SUITE-SKIPPED: nothing here"' 'exit 87' >"$STDIN_REPO/scripts/gh-skips.sh"
+cat >"$STDIN_REPO/scripts/gh-stands-in.sh" <<EOF
+PATH="$SCRIPT_DIR/lib/stand-in-gh:\$PATH"
+if gh auth status 2>/dev/null; then exit 1; fi
+echo "token:\${GH_TOKEN-}\${GITHUB_TOKEN-}" >>"\$FLOOR_STDIN_MARKS"
+EOF
+# A list whose harness needs shirabe, so the docker backend looks for a static one.
+printf '%s\n' 'workflow: .github/workflows/none.yml' 'needs: shirabe' scripts/stdin-second.sh \
+    >"$STDIN_REPO/scripts/bash-floor/needs.list"
 
 STDIN_OUT=""
 STDIN_RC=0
@@ -1226,6 +1261,116 @@ test_a_harness_that_skips_itself() {
     done
 }
 
+# A harness that reaches the real gh fails its suite, whatever it exits with,
+# and the report names the harness and the call (shirabe#3059). The pretend
+# real gh on the caller's PATH records its calls and must never get one.
+test_a_harness_that_reaches_gh_fails() {
+    local backend runner want name
+    mkdir -p "$STUB_ROOT/realgh"
+    printf '#!/bin/sh\necho "$*" >>"%s/realgh/calls"\n' "$STUB_ROOT" >"$STUB_ROOT/realgh/gh"
+    chmod +x "$STUB_ROOT/realgh/gh"
+    : >"$STUB_ROOT/realgh/calls"
+    for backend in system docker; do
+        name="$backend backend: a harness that calls gh and exits 0 or skips itself fails, naming the call; one with a stand-in passes"
+        runner=check-bash-floor.sh
+        [ "$backend" = system ] && runner=check-bash-floor-system.sh
+        rm -f "$STDIN_MARKS" "$STUB_ROOT/log.run" "$STUB_ROOT/log.build"
+        STDIN_RC=0
+        STDIN_OUT=$(env -u SHIRABE_FLOOR_REQUIRE_ROOTLESS -u SUITE_SLICE -u SUITE_SLICE_COSTS -u CI \
+            PATH="$STUB_ROOT/realgh:$STUB_BIN:$PATH" GH_TOKEN=t-one GITHUB_TOKEN=t-two \
+            STUB_DAEMON=rootless STUB_LOG="$STUB_ROOT/log" STUB_EXEC=1 FLOOR_STDIN_MARKS="$STDIN_MARKS" \
+            "$STDIN_REPO/scripts/$runner" --backend "$backend" gh </dev/null 2>&1) || STDIN_RC=$?
+        if [ "$STDIN_RC" -eq 1 ] \
+            && grep -qF "check-bash-floor: gh: scripts/gh-quiet.sh exited 0 and reached the real gh" <<<"$STDIN_OUT" \
+            && grep -qxF "    gh auth status" <<<"$STDIN_OUT" \
+            && grep -qF "check-bash-floor: gh: scripts/gh-skips.sh exited 87 and reached the real gh" <<<"$STDIN_OUT" \
+            && grep -qxF "    gh api user" <<<"$STDIN_OUT" \
+            && ! grep -qF "gh-stands-in.sh exited" <<<"$STDIN_OUT"; then
+            pass "$name"
+        else
+            fail "$name" "exit $STDIN_RC: $STDIN_OUT"
+        fi
+        # A container sees no variable of the host's that it isn't passed.
+        if [ "$backend" = system ]; then
+            want="quiet token: "
+            name="system backend: a harness starts with no GitHub token"
+            if [ "$(stdin_marks)" = "$want" ]; then pass "$name"; else fail "$name" "marks: $(stdin_marks)"; fi
+        else
+            name="docker backend: no GitHub token is passed to the container, and only the gh record is writable"
+            other_mounts=$(awk '/^type=bind/ && !/,readonly$/ && !/,target=\/floor\/gh$/' "$STUB_ROOT/log.run")
+            if ! grep -qE 't-one|t-two' "$STUB_ROOT/log.run" && [ -z "$other_mounts" ]; then
+                pass "$name"
+            else
+                fail "$name" "$(cat "$STUB_ROOT/log.run")"
+            fi
+        fi
+    done
+    name="no floor harness's call got past the guard"
+    if [ ! -s "$STUB_ROOT/realgh/calls" ]; then pass "$name"; else fail "$name" "$(cat "$STUB_ROOT/realgh/calls")"; fi
+}
+
+# Without the library the floor still runs, and says it has no guard.
+test_no_library_says_no_guard() {
+    local name="a checkout without the runners' library runs with no gh guard, and says so"
+    run_stubbed "$FIX_MAIN" rootless
+    if [ $STUB_RC -eq 0 ] && grep -qF "so no gh guard" <<<"$STUB_OUT"; then
+        pass "$name"
+    else
+        fail "$name" "exit $STUB_RC: $STUB_OUT"
+    fi
+}
+
+# The static shirabe is the one cargo names, never an old file at the usual
+# path, and a build that fails or names nothing exits 2 (shirabe#3058).
+test_static_shirabe_is_the_one_cargo_names() {
+    local moved="$STUB_ROOT/moved-target" cargo_bin="$STUB_ROOT/cargo-bin" old triple name mode
+    triple="$(uname -m)-unknown-linux-musl"
+    case "$(uname -m)" in arm64) triple=aarch64-unknown-linux-musl ;; esac
+    mkdir -p "$STDIN_REPO/crates/shirabe" "$cargo_bin"
+    printf '[package]\nname = "shirabe"\n' >"$STDIN_REPO/crates/shirabe/Cargo.toml"
+    old="$STDIN_REPO/target/$triple/release/shirabe"
+    mkdir -p "${old%/*}"
+    printf '#!/bin/sh\n' >"$old"
+    chmod +x "$old"
+    cat >"$cargo_bin/cargo" <<'STUB'
+#!/bin/sh
+echo "cargo $*" >>"$STUB_LOG.cargo"
+[ "${CARGO_MODE:-}" != fail ] || exit 101
+[ "${CARGO_MODE:-}" != silent ] || exit 0
+while [ $# -gt 0 ]; do [ "$1" != --target ] || t=$2; shift; done
+dir="$CARGO_TARGET_DIR/$t/release"
+mkdir -p "$dir" && printf '#!/bin/sh\n' >"$dir/shirabe" && chmod +x "$dir/shirabe"
+printf '{"reason":"compiler-artifact","target":{"name":"shirabe","kind":["bin"]},"fresh":false,"executable":"%s"}\n' "$dir/shirabe"
+STUB
+    chmod +x "$cargo_bin/cargo"
+    for mode in moved fail silent; do
+        rm -f "$STUB_ROOT/log.run" "$STUB_ROOT/log.build" "$STUB_ROOT/log.cargo"
+        STDIN_RC=0
+        STDIN_OUT=$(env -u SHIRABE_FLOOR_REQUIRE_ROOTLESS -u SHIRABE_BIN -u CI \
+            PATH="$cargo_bin:$STUB_BIN:$PATH" CARGO_TARGET_DIR="$moved" CARGO_MODE="$mode" \
+            STUB_DAEMON=rootless STUB_LOG="$STUB_ROOT/log" \
+            "$STDIN_REPO/scripts/check-bash-floor.sh" --backend docker needs </dev/null 2>&1) || STDIN_RC=$?
+        if [ "$mode" = moved ]; then
+            name="docker backend: with an old static build in target/, the container gets the one cargo names"
+            if [ "$STDIN_RC" -eq 0 ] && run_has "type=bind,source=$moved/$triple/release/shirabe,target=/floor/shirabe,readonly" \
+                && ! grep -qF "source=$old" "$STUB_ROOT/log.run"; then
+                pass "$name"
+            else
+                fail "$name" "exit $STDIN_RC: $STDIN_OUT; $(cat "$STUB_ROOT/log.run" 2>/dev/null)"
+            fi
+        else
+            name="docker backend: a static build that ends in '$mode' exits 2 with the way on, and runs no harness"
+            if [ "$STDIN_RC" -eq 2 ] && grep -qF "rustup target add $triple" <<<"$STDIN_OUT" \
+                && grep -qF "check-bash-floor: no static shirabe: " <<<"$STDIN_OUT" && [ ! -e "$STUB_ROOT/log.run" ]; then
+                pass "$name"
+            else
+                fail "$name" "exit $STDIN_RC: $STDIN_OUT"
+            fi
+        fi
+    done
+    rm -rf "$STDIN_REPO/target" "$STDIN_REPO/crates"
+}
+
 test_an_ambient_slice_does_not_reach_a_fixture_run() {
     local name="an ambient SUITE_SLICE doesn't slice a fixture run"
     (
@@ -1247,7 +1392,7 @@ test_machine_readable_registry
 test_every_list_names_a_workflow_and_scripts
 test_every_macos_workflow_names_its_list
 test_list_filter_rule_on_fixtures
-test_smoke_list_is_skill_session_and_koto_open
+test_smoke_list_names_exactly_its_scripts
 test_every_floor_call_names_a_list
 test_floor_calls_reads_every_suite
 test_suite_name_is_not_a_path
@@ -1281,6 +1426,9 @@ test_a_cost_line_moves_a_harness
 test_a_malformed_slice_fails_the_suite
 test_an_ambient_slice_does_not_reach_a_fixture_run
 test_a_harness_that_skips_itself
+test_a_harness_that_reaches_gh_fails
+test_no_library_says_no_guard
+test_static_shirabe_is_the_one_cargo_names
 
 echo ""
 echo "Results: $PASS_COUNT passed, $FAIL_COUNT failed"

@@ -84,6 +84,7 @@ jobs:
         os: ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'push') && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
         slice: [1, 2, 3, 4]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     env:
       SUITE_SLICE: ${{ matrix.slice }}/4
     steps:

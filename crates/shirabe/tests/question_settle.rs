@@ -363,6 +363,15 @@ fn a_basis_naming_an_owner_answer_in_effect_in_the_chain_is_taken() {
 }
 
 #[test]
+fn a_basis_naming_an_answer_given_through_an_app_is_taken() {
+    let s = setup("session:manager");
+    show_answer(&s, OWNER_DECIDER);
+    precedent_row(&s, "program");
+    settle_on_owner_answer(&s).assert().success();
+    assert!(the_write(&s).contains("--basis w1:000000000003"));
+}
+
+#[test]
 fn a_basis_naming_an_owner_answer_not_in_effect_in_the_chain_is_refused() {
     let s = setup("session:manager");
     show_answer(&s, OWNER_DECIDER);
@@ -421,13 +430,13 @@ fn a_basis_naming_a_sessions_decision_is_only_shape_checked() {
 fn entry(kind: &str, session: &str, id: &str) -> String {
     match kind {
         "attempt" => format!(
-            r#"{{"entry":"attempt","session":"{session}","id":"{id}","kind":"judgment","result":"undecided","status":"in-effect"}}"#
+            r#"{{"entry":"attempt","session":"{session}","session_id":"sid-{session}","id":"{id}","kind":"judgment","result":"undecided","status":"in-effect"}}"#
         ),
         "reversed-attempt" => format!(
-            r#"{{"entry":"attempt","session":"{session}","id":"{id}","kind":"judgment","result":"undecided","status":"reversed"}}"#
+            r#"{{"entry":"attempt","session":"{session}","session_id":"sid-{session}","id":"{id}","kind":"judgment","result":"undecided","status":"reversed"}}"#
         ),
         _ => format!(
-            r#"{{"entry":"pass-up","session":"{session}","id":"{id}","kind":"readdress","outcome":"passed","counted":true}}"#
+            r#"{{"entry":"pass-up","session":"{session}","session_id":"sid-{session}","id":"{id}","kind":"readdress","outcome":"passed","counted":true}}"#
         ),
     }
 }
@@ -437,7 +446,7 @@ fn show_reason(s: &Standin, session: &str, id: &str, reason: &str) {
     s.write(
         &format!("show/{session}_{id}"),
         format!(
-            r#"{{"v":1,"id":"{id}","session":"{session}","status":"in-effect","decision":{{"id":"{id}","kind":"judgment","outcome":"settled","reason":"{reason}"}}}}"#
+            r#"{{"v":1,"id":"{id}","session":"{session}","status":"in-effect","decision":{{"id":"{id}","session":{{"name":"{session}","id":"sid-{session}"}},"kind":"judgment","outcome":"settled","reason":"{reason}"}}}}"#
         ),
     );
 }
@@ -467,6 +476,8 @@ fn a_reserved_ground_recorded_below_refuses_the_settle_and_says_pass_it_up() {
     let j = refused(&out, "ground");
     assert_eq!(j["error"]["ground"], json!("changes-scope"));
     assert_eq!(j["error"]["recorded_by"], json!("w2:000000000004"));
+    // Only an entry whose run was moved is read under another name.
+    assert!(j["error"].get("readable_as").is_none(), "{j}");
     let msg = j["error"]["message"].as_str().unwrap();
     assert!(msg.contains("shirabe question pass-up"), "{msg}");
     assert!(s.writes().is_empty(), "{:?}", s.writes());
@@ -666,24 +677,1094 @@ fn a_moot_close_with_no_ruling_is_refused_before_koto() {
     assert!(s.writes().is_empty(), "{:?}", s.writes());
 }
 
+// ---------------------------------------------------------------------------
+// A ground the settling session's chain doesn't reach
+
+/// The chain koto prints for `manager` and `manager2`, which superseded it.
+const TAKEN_OVER: &str = r#"{"stretches":[{"complete":true,"stop":null,"members":[{"name":"manager"},{"name":"manager2","joined_by":"supersede"}]}]}"#;
+
+/// `setup_with` after `manager2` took `manager`'s place through koto's fence:
+/// `w2`'s origin still names `manager`, and `manager2` has none of its own.
+fn taken_over(addressee: &str, entries: &str) -> Standin {
+    let s = setup_with(addressee, entries);
+    s.write("chain/manager", TAKEN_OVER);
+    s.write("chain/manager2", TAKEN_OVER);
+    s
+}
+
+fn settle_in(s: &Standin, session: &str) -> assert_cmd::Command {
+    settle(s, session, &["--chosen", "SQLite", "--reason", "r"])
+}
+
+fn origins(s: &Standin) -> Vec<String> {
+    s.log()
+        .into_iter()
+        .filter(|l| l.starts_with("session origin"))
+        .collect()
+}
+
 #[test]
-fn an_attempt_by_a_session_off_the_question_chains_is_skipped_without_a_read() {
-    // `sibling` sits under manager but never raised, held or passed up the
-    // question: its attempt is not how the question reached manager, so the
-    // walk neither reads its origin nor shows its entry.
+fn after_a_takeover_each_reserved_ground_refuses_the_new_coordinator_as_it_did_the_old() {
+    // The question waits on manager2 (raised after the takeover) or on
+    // manager (raised before it).
+    for addressee in ["session:manager2", "session:manager"] {
+        for ground in [
+            "contradicts-answer",
+            "changes-scope",
+            "outward-facing",
+            "reserved-step",
+        ] {
+            let s = taken_over(addressee, &entry("attempt", "w2", "000000000004"));
+            show_reason(&s, "w2", "000000000004", &format!("ground: {ground}"));
+            let of = |session: &str| {
+                let out = settle_in(&s, session).output().unwrap();
+                (out.status.code() == Some(1)).then(|| refused(&out, "ground")["error"].clone())
+            };
+            let old = of("manager").expect("settle refuses the old coordinator");
+            let new = of("manager2").unwrap_or_else(|| {
+                panic!("settle no longer refuses the new coordinator on {ground}, {addressee}")
+            });
+            for e in [&old, &new] {
+                assert_eq!(e["ground"], json!(ground), "{e}");
+                assert_eq!(e["recorded_by"], json!("w2:000000000004"), "{e}");
+            }
+            assert_eq!(old["code"], new["code"]);
+            assert_eq!(
+                old["moot_command"]
+                    .as_str()
+                    .unwrap()
+                    .replace("manager", "manager2"),
+                new["moot_command"].as_str().unwrap()
+            );
+            let msg = new["message"].as_str().unwrap();
+            assert!(msg.contains("w2:000000000004"), "{msg}");
+            assert!(
+                msg.contains(&format!("shirabe question pass-up {Q} --in manager2")),
+                "{msg}"
+            );
+            assert!(s.writes().is_empty(), "{:?}", s.writes());
+        }
+    }
+}
+
+#[test]
+fn after_a_takeover_the_old_coordinators_own_ground_refuses_the_new_one() {
+    let s = taken_over(
+        "session:manager2",
+        &entry("attempt", "manager", "000000000006"),
+    );
+    show_reason(&s, "manager", "000000000006", "ground: reserved-step");
+    let out = settle_in(&s, "manager2")
+        .assert()
+        .code(1)
+        .get_output()
+        .clone();
+    assert_eq!(
+        refused(&out, "ground")["error"]["recorded_by"],
+        json!("manager:000000000006")
+    );
+    assert!(s.writes().is_empty(), "{:?}", s.writes());
+}
+
+#[test]
+fn after_a_takeover_a_question_with_no_reserved_ground_is_settled() {
+    for (kind, session, reason) in [
+        ("attempt", "w2", "undo: cheap: one file"),
+        ("pass-up", "manager", "ground: outside-scope"),
+        ("reversed-attempt", "w2", "ground: changes-scope"),
+    ] {
+        let s = taken_over("session:manager2", &entry(kind, session, "000000000004"));
+        show_reason(&s, session, "000000000004", reason);
+        settle_in(&s, "manager2").assert().success();
+        assert!(
+            the_write(&s).contains("--in manager2 --outcome answered"),
+            "{:?}",
+            s.writes()
+        );
+    }
+}
+
+#[test]
+fn after_a_takeover_a_moot_close_reads_no_ground() {
+    let s = taken_over("session:manager2", &entry("attempt", "w2", "000000000004"));
+    show_reason(&s, "w2", "000000000004", "ground: changes-scope");
+    moot(
+        &s,
+        "manager2",
+        &[
+            "--owner-note",
+            RULING,
+            "--reason",
+            "the owner ruled it moot",
+        ],
+    )
+    .assert()
+    .success();
+    assert!(the_write(&s).contains("--text moot: no option chosen "));
+    assert!(!s.log().iter().any(|l| l.starts_with("decisions show")));
+}
+
+#[test]
+fn a_reserved_ground_by_a_session_off_the_question_chains_refuses_the_settle() {
+    // `sibling` never raised, held or passed up the question, so no chain
+    // that is walked ties it to manager. Its ground still holds.
     let s = setup_with(
         "session:manager",
         &entry("attempt", "sibling", "000000000009"),
     );
-    dispatched(&s, "sibling", "manager");
     show_reason(&s, "sibling", "000000000009", "ground: changes-scope");
-    plain_settle(&s).assert().success();
-    let log = s.log();
+    let out = plain_settle(&s).assert().code(1).get_output().clone();
+    let j = refused(&out, "ground");
+    assert_eq!(j["error"]["ground"], json!("changes-scope"));
+    assert_eq!(j["error"]["recorded_by"], json!("sibling:000000000009"));
+    let msg = j["error"]["message"].as_str().unwrap();
     assert!(
-        !log.iter().any(|l| l.contains("sibling")),
-        "the off-chain session was read: {log:?}"
+        msg.contains("doesn't show above manager and still running"),
+        "{msg}"
     );
+    assert!(s.writes().is_empty(), "{:?}", s.writes());
+}
+
+#[test]
+fn a_session_off_the_question_chains_with_no_reserved_ground_is_read_and_never_walked() {
+    let s = setup_with(
+        "session:manager",
+        &entry("attempt", "sibling", "000000000009"),
+    );
+    show_reason(&s, "sibling", "000000000009", "undo: cheap: one file");
+    plain_settle(&s).assert().success();
+    assert!(s
+        .log()
+        .iter()
+        .any(|l| l.starts_with("decisions show sibling")));
+    assert_eq!(origins(&s), vec!["session origin w2"]);
     assert_eq!(s.writes().len(), 1, "{:?}", s.writes());
+}
+
+#[test]
+fn a_ground_above_the_session_refuses_once_the_session_that_recorded_it_was_replaced() {
+    // director recorded the ground and manager's origin names it, so while
+    // director stands there it is above manager and doesn't stop the settle
+    // (grounds_that_do_not_reserve_the_question_leave_the_settle_to_koto).
+    // A run another run took over from, or a cancelled one, may be the
+    // settling session's own predecessor, so its ground holds.
+    let cases = [
+        (
+            "superseded",
+            "chain/director",
+            r#"{"stretches":[{"complete":true,"stop":null,"members":[{"name":"director"},{"name":"manager","joined_by":"supersede"}]}]}"#,
+        ),
+        (
+            "continued",
+            "chain/director",
+            r#"{"stretches":[{"complete":true,"stop":null,"members":[{"name":"director"},{"name":"director2","joined_by":"continues"}]}]}"#,
+        ),
+        (
+            "cancelled",
+            "hierarchy/director",
+            r#"{"v":1,"root":"director","members":[{"name":"director","close_kind":"cancelled"}]}"#,
+        ),
+    ];
+    for (case, file, served) in cases {
+        let s = setup_with(
+            "session:manager",
+            &entry("attempt", "director", "000000000007"),
+        );
+        show_reason(&s, "director", "000000000007", "ground: changes-scope");
+        plain_settle(&s).assert().success();
+        s.write(file, served);
+        let before = s.writes().len();
+        let out = plain_settle(&s).assert().code(1).get_output().clone();
+        assert_eq!(
+            refused(&out, "ground")["error"]["recorded_by"],
+            json!("director:000000000007"),
+            "{case}"
+        );
+        assert_eq!(s.writes().len(), before, "{case}: {:?}", s.writes());
+    }
+}
+
+#[test]
+fn a_ground_counts_as_above_only_when_every_read_shows_it() {
+    // As above, director's ground lets manager settle while koto shows
+    // director above manager and in place. A link that is missing, a listing
+    // that leaves director out and a read that fails each leave the ground
+    // standing, named.
+    let fail = |prefix: &str| {
+        (
+            "fail",
+            format!("{prefix}|bucket_unreachable|the bucket could not be reached\n"),
+        )
+    };
+    // koto prints a chain it couldn't follow to its end with exit 0, director
+    // last in it and the run that replaced it left out.
+    let cut = |stop: &str| {
+        (
+            "chain/director",
+            format!(
+                r#"{{"stretches":[{{"complete":false,"stop":"{stop}","members":[{{"name":"director"}}]}}]}}"#
+            ),
+        )
+    };
+    let listed = |unreadable: &str, member: &str| {
+        (
+            "hierarchy/director",
+            format!(
+                r#"{{"v":1,"root":"director","unreadable":[{unreadable}],"members":[{{"name":"director"{member}}}]}}"#
+            ),
+        )
+    };
+    let cases: [(&str, (&str, String)); 20] = [
+        ("the chain is cut at a broken hop", cut("broken_hop")),
+        (
+            "the chain may miss an older successor",
+            cut("pointers_predate_record"),
+        ),
+        ("the chain read ran out of budget", cut("request_budget")),
+        (
+            "the chain doesn't say it is complete",
+            (
+                "chain/director",
+                r#"{"stretches":[{"members":[{"name":"director"}]}]}"#.to_string(),
+            ),
+        ),
+        ("the origin read fails", fail("session origin manager")),
+        (
+            "manager has no recorded dispatcher",
+            (
+                "origin/manager",
+                r#"{"session":"manager","via":"init","origin":{"state":"none"}}"#.to_string(),
+            ),
+        ),
+        (
+            "the origin names no dispatcher",
+            (
+                "origin/manager",
+                r#"{"session":"manager","via":"init","origin":{"state":"dispatched"}}"#.to_string(),
+            ),
+        ),
+        ("the chain read fails", fail("session chain")),
+        (
+            "the chain doesn't hold director",
+            ("chain/director", r#"{"stretches":[]}"#.to_string()),
+        ),
+        ("the hierarchy read fails", fail("session hierarchy")),
+        (
+            "the hierarchy doesn't list director",
+            (
+                "hierarchy/director",
+                r#"{"v":1,"root":"director","members":[]}"#.to_string(),
+            ),
+        ),
+        (
+            "the hierarchy doesn't say whether director was closed",
+            listed("", r#","alive":true"#),
+        ),
+        (
+            "koto can't read director's log, and prints it as alive",
+            listed(
+                r#"{"name":"director","reason":"its log can't be read"}"#,
+                r#","alive":true,"close_kind":null"#,
+            ),
+        ),
+        (
+            "koto doesn't hold director, and prints no close kind",
+            listed("", r#","alive":false,"close_kind":null,"absent":true"#),
+        ),
+        (
+            "the hierarchy doesn't say whether director is alive",
+            listed("", r#","close_kind":null"#),
+        ),
+        (
+            "the hierarchy doesn't say what it couldn't read",
+            (
+                "hierarchy/director",
+                r#"{"v":1,"root":"director","members":[{"name":"director","alive":true,"close_kind":null}]}"#.to_string(),
+            ),
+        ),
+        (
+            "director finished",
+            listed("", r#","alive":false,"close_kind":"terminal""#),
+        ),
+        (
+            "the hierarchy's close kind isn't one koto prints",
+            listed("", r#","alive":true,"close_kind":7"#),
+        ),
+        ("the key listing fails", fail("context list")),
+        (
+            "a carry names the run that took director over",
+            ("context/director/coord/carried-by", "manager".to_string()),
+        ),
+    ];
+    for (case, (file, served)) in cases {
+        let s = setup_with(
+            "session:manager",
+            &entry("attempt", "director", "000000000007"),
+        );
+        show_reason(&s, "director", "000000000007", "ground: changes-scope");
+        plain_settle(&s).assert().success();
+        s.write(file, served);
+        let before = s.writes().len();
+        let out = plain_settle(&s).output().unwrap();
+        assert_eq!(out.status.code(), Some(1), "{case}");
+        let e = refused(&out, "ground")["error"].clone();
+        assert_eq!(e["recorded_by"], json!("director:000000000007"), "{case}");
+        let msg = e["message"].as_str().unwrap();
+        assert!(msg.contains("director:000000000007"), "{case}: {msg}");
+        assert_eq!(
+            msg.contains("a read failed: ") && msg.contains("the bucket could not be reached"),
+            case.ends_with(" fails"),
+            "{case}: {msg}"
+        );
+        assert_eq!(s.writes().len(), before, "{case}: {:?}", s.writes());
+    }
+}
+
+#[test]
+fn a_raiser_closes_its_question_on_an_owner_answer_past_its_dispatchers_ground() {
+    // What the exemption is for: manager passed w2's question up on a
+    // ground, and w2 then finds the owner's answer that covers it. w2 chooses
+    // nothing itself, and koto checks the basis.
+    let s = setup_with("person:owner", &entry("pass-up", "manager", "000000000006"));
+    show_reason(&s, "manager", "000000000006", "ground: changes-scope");
+    settle(
+        &s,
+        "w2",
+        &[
+            "--chosen",
+            "SQLite",
+            "--reason",
+            "the owner's answer to the same label",
+            "--basis",
+            "w1:000000000001",
+        ],
+    )
+    .assert()
+    .success();
+    assert!(the_write(&s).contains("--outcome settled"));
+}
+
+#[test]
+fn a_raiser_refused_on_a_ground_is_told_to_leave_a_question_that_moved_up() {
+    // The session a question waits on is the one to pass it on, so its
+    // raiser is told where it waits; a raiser still holding it passes it up. Nobody is told to pass up a question already waiting on a person,
+    // and nobody is given a moot close that settle would refuse.
+    for (session, addressee, holds) in [
+        ("w2", "person:owner", false),
+        ("manager", "person:owner", false),
+        ("w2", "session:manager", false),
+        ("w2", "session:w2", true),
+        ("w2", "anchor:w2", true),
+    ] {
+        let s = setup_with(addressee, &entry("attempt", "w2", "000000000004"));
+        show_reason(&s, "w2", "000000000004", "ground: changes-scope");
+        let out = settle_in(&s, session).output().unwrap();
+        let j = refused(&out, "ground");
+        let msg = j["error"]["message"].as_str().unwrap();
+        assert_eq!(msg.contains("pass-up"), holds, "{addressee}: {msg}");
+        assert_eq!(
+            msg.contains(&format!("already waits on {addressee}")),
+            !holds,
+            "{addressee}: {msg}"
+        );
+        assert!(
+            msg.contains(&format!("question withdraw {Q} --in w2")),
+            "{addressee}: {msg}"
+        );
+        assert!(!msg.contains("--moot"), "{addressee}: {msg}");
+        assert!(j["error"].get("moot_command").is_none(), "{addressee}: {j}");
+        assert!(s.writes().is_empty(), "{:?}", s.writes());
+    }
+}
+
+#[test]
+fn a_session_the_question_waits_on_is_told_to_pass_it_up_by_name_or_as_an_anchor() {
+    for addressee in ["session:manager", "anchor:manager"] {
+        let s = setup_with(addressee, &entry("attempt", "w2", "000000000004"));
+        show_reason(&s, "w2", "000000000004", "ground: changes-scope");
+        let out = plain_settle(&s).output().unwrap();
+        let j = refused(&out, "ground");
+        let msg = j["error"]["message"].as_str().unwrap();
+        assert!(msg.contains("Pass it up"), "{addressee}: {msg}");
+        assert!(!msg.contains("leave it there"), "{addressee}: {msg}");
+        assert!(j["error"]["moot_command"].is_string(), "{addressee}: {j}");
+    }
+}
+
+#[test]
+fn a_binding_ground_after_an_exempt_one_still_refuses_the_settle() {
+    // director stands above manager and is running, so its ground alone
+    // leaves the settle to koto. The raiser's, listed after it, does not.
+    let s = setup_with(
+        "session:manager",
+        &[
+            entry("attempt", "director", "000000000007"),
+            entry("attempt", "w2", "000000000004"),
+        ]
+        .join(","),
+    );
+    show_reason(&s, "director", "000000000007", "ground: changes-scope");
+    plain_settle(&s).assert().success();
+    let before = s.writes().len();
+    show_reason(&s, "w2", "000000000004", "ground: outward-facing");
+    let out = plain_settle(&s).output().unwrap();
+    let e = refused(&out, "ground")["error"].clone();
+    assert_eq!(e["recorded_by"], json!("w2:000000000004"), "{e}");
+    assert_eq!(s.writes().len(), before, "{:?}", s.writes());
+}
+
+#[test]
+fn a_session_neither_holding_nor_raising_is_told_who_the_commands_are_for() {
+    let s = setup_with("session:director", &entry("attempt", "w2", "000000000004"));
+    show_reason(&s, "w2", "000000000004", "ground: changes-scope");
+    let out = plain_settle(&s).output().unwrap();
+    let j = refused(&out, "ground");
+    let msg = j["error"]["message"].as_str().unwrap();
+    assert!(msg.contains("It waits on session:director"), "{msg}");
+    assert!(msg.contains("otherwise leave it there"), "{msg}");
+}
+
+/// A question waiting on the anchor `anchor-h1`, `w2`'s ground on it, and the
+/// refusal `session`'s settle gets. koto names an anchor either way: as an
+/// anchor when it was raised to one, as a session when a dispatch link names it.
+fn refused_on_an_anchor(kind: &str, session: &str) -> (String, Value) {
+    let s = setup_with(
+        &format!("{kind}:anchor-h1"),
+        &entry("attempt", "w2", "000000000004"),
+    );
+    show_reason(&s, "w2", "000000000004", "ground: changes-scope");
+    let out = settle_in(&s, session).output().unwrap();
+    let e = refused(&out, "ground")["error"].clone();
+    assert_eq!(e["ground"], json!("changes-scope"), "{e}");
+    assert_eq!(e["recorded_by"], json!("w2:000000000004"), "{e}");
+    assert!(s.writes().is_empty(), "{:?}", s.writes());
+    (e["message"].as_str().unwrap().to_string(), e)
+}
+
+#[test]
+fn a_session_that_took_over_an_anchor_is_told_to_act_as_the_anchor() {
+    // koto always takes a pass-up in the name of the anchor the question waits
+    // on, and only sometimes in the name of the run that took it over, so each
+    // command has to name the anchor.
+    for kind in ["anchor", "session"] {
+        let (msg, e) = refused_on_an_anchor(kind, "manager2");
+        assert!(
+            msg.contains(&format!(
+                "shirabe question pass-up {Q} --in anchor-h1 --ground changes-scope"
+            )),
+            "the refusal doesn't say how: {msg}"
+        );
+        assert!(msg.contains("a session that took over"), "{msg}");
+        assert!(
+            msg.contains("recorded with --in anchor-h1 --basis w2:000000000005"),
+            "{msg}"
+        );
+        assert!(
+            msg.contains(&format!(
+                "shirabe question settle {Q} --in anchor-h1 --moot "
+            )),
+            "{msg}"
+        );
+        assert!(!msg.contains("--in manager2"), "{msg}");
+        assert!(e.get("moot_command").is_none(), "{e}");
+    }
+}
+
+#[test]
+fn an_unrelated_session_is_told_to_leave_a_question_that_waits_on_an_anchor() {
+    // It reads the same refusal, so that has to say who the commands are for
+    // before it gives them, and give none in the unrelated session's name.
+    for kind in ["anchor", "session"] {
+        let (msg, _) = refused_on_an_anchor(kind, "unrelated");
+        let leave = msg
+            .find(". Any other session leaves it there. ")
+            .unwrap_or_else(|| panic!("an unrelated session isn't told to leave it: {msg}"));
+        assert!(leave < msg.find("pass-up").unwrap(), "{msg}");
+        assert!(!msg.contains("--in unrelated"), "{msg}");
+    }
+}
+
+#[test]
+fn an_unrelated_session_is_handed_no_moot_close_without_its_condition() {
+    // koto takes the anchor's name from any caller, so a command that names
+    // the anchor never stands alone: no field carries it, and the message
+    // says who may run it in the sentence that gives it.
+    for kind in ["anchor", "session"] {
+        let (msg, e) = refused_on_an_anchor(kind, "unrelated");
+        for (field, value) in e.as_object().unwrap() {
+            assert!(
+                field == "message" || !value.to_string().contains("shirabe question"),
+                "{field} hands over a command: {e}"
+            );
+        }
+        let close = msg.split(". ").find(|s| s.contains("--moot")).unwrap();
+        assert!(
+            close.contains("a session that took over anchor-h1 or the run it drives"),
+            "{close}"
+        );
+    }
+}
+
+#[test]
+fn a_question_on_an_anchor_is_passed_up_by_the_anchor_and_left_by_its_raiser() {
+    for kind in ["anchor", "session"] {
+        let (msg, e) = refused_on_an_anchor(kind, "anchor-h1");
+        assert!(msg.contains("Pass it up"), "{msg}");
+        assert!(!msg.contains("leaves it there"), "{msg}");
+        let moot = e["moot_command"].as_str().unwrap();
+        assert!(
+            moot.starts_with(&format!(
+                "shirabe question settle {Q} --in anchor-h1 --moot "
+            )),
+            "{moot}"
+        );
+        assert!(msg.contains(moot), "{msg}");
+        let (msg, e) = refused_on_an_anchor(kind, "w2");
+        assert!(msg.contains("leave it there until it is answered"), "{msg}");
+        assert!(!msg.contains("pass-up"), "{msg}");
+        assert!(e.get("moot_command").is_none(), "{e}");
+    }
+}
+
+#[test]
+fn an_anchor_that_raised_the_question_it_holds_is_given_no_moot_close() {
+    // A moot close is refused for a raiser, so acting as this anchor can only
+    // pass the question up or withdraw it.
+    let s = setup("session:anchor-h1");
+    s.write(
+        "history/sid-w2_000000000005",
+        format!(
+            r#"{{"v":1,"identity":"{Q}","raiser":{{"name":"anchor-h1","id":"sid-w2"}},"question":{{"id":"000000000005","need":"decision","label":"cache"}},"addressee":{{"kind":"session","name":"anchor-h1","typed":true}},"open":true,"answer":null,"entries":[{}]}}"#,
+            entry("attempt", "w2", "000000000004")
+        ),
+    );
+    show_reason(&s, "w2", "000000000004", "ground: changes-scope");
+    let out = settle_in(&s, "manager2").output().unwrap();
+    let e = refused(&out, "ground")["error"].clone();
+    let msg = e["message"].as_str().unwrap();
+    assert!(e.get("moot_command").is_none(), "{e}");
+    assert!(!msg.contains("--moot"), "{msg}");
+    assert!(
+        msg.contains("--in anchor-h1 --ground changes-scope"),
+        "{msg}"
+    );
+    assert!(
+        msg.contains(&format!("shirabe question withdraw {Q} --in anchor-h1")),
+        "{msg}"
+    );
+}
+
+#[test]
+fn a_history_with_no_session_id_or_no_entries_stops_the_settle() {
+    let bare = r#"{"entry":"attempt","session":"w2","id":"000000000004","kind":"judgment","result":"undecided","status":"in-effect"}"#;
+    let s = setup_with("session:manager", bare);
+    let out = plain_settle(&s).output().unwrap();
+    let e = refused(&out, "ground")["error"].clone();
+    assert_eq!(e["entry"], json!("w2:000000000004"), "{e}");
+    assert!(s.writes().is_empty(), "{:?}", s.writes());
+
+    let s = setup("session:manager");
+    let file = "history/sid-w2_000000000005";
+    let with = std::fs::read_to_string(s.data.join(file)).unwrap();
+    for entries in ["", r#","entries":null"#] {
+        s.write(file, with.replace(r#","entries":[]"#, entries));
+        let out = plain_settle(&s).output().unwrap();
+        let msg = refused(&out, "ground")["error"]["message"].to_string();
+        assert!(msg.contains("no list of entries"), "{entries}: {msg}");
+        assert!(msg.contains(UNREAD_NEXT), "{entries}: {msg}");
+        assert!(s.writes().is_empty(), "{:?}", s.writes());
+    }
+}
+
+#[test]
+fn a_history_entry_with_a_malformed_id_stops_the_settle_and_is_named() {
+    let s = setup_with("session:manager", &entry("attempt", "w2", "not-an-id"));
+    let out = plain_settle(&s).output().unwrap();
+    let j = refused(&out, "ground");
+    let msg = j["error"]["message"].as_str().unwrap();
+    assert!(msg.contains("not-an-id"), "{msg}");
+    assert!(s.writes().is_empty(), "{:?}", s.writes());
+}
+
+#[test]
+fn after_a_second_takeover_the_newest_coordinator_is_refused_the_same_way() {
+    // By koto's fence: manager3 superseded manager2, which superseded
+    // manager, and none of them has an origin that leads to another.
+    let fenced = |addressee: &str, entries: &str| {
+        let s = setup_with(addressee, entries);
+        for m in ["manager", "manager2", "manager3"] {
+            s.write(
+                &format!("chain/{m}"),
+                r#"{"stretches":[{"complete":true,"stop":null,"members":[{"name":"manager"},{"name":"manager2","joined_by":"supersede"},{"name":"manager3","joined_by":"supersede"}]}]}"#,
+            );
+        }
+        s
+    };
+    // By a carry: each new run is dispatched by the run it took over from,
+    // which is cancelled, so every replaced run is above manager3.
+    let carried = |addressee: &str, entries: &str| {
+        let s = setup_with(addressee, entries);
+        dispatched(&s, "manager2", "manager");
+        dispatched(&s, "manager3", "manager2");
+        for (old, new) in [("manager", "manager2"), ("manager2", "manager3")] {
+            s.write(
+                &format!("hierarchy/{old}"),
+                format!(r#"{{"v":1,"root":"{old}","members":[{{"name":"{old}","close_kind":"cancelled"}}]}}"#),
+            );
+            s.write(&format!("context/{old}/coord/carried-by"), new);
+        }
+        s
+    };
+    type Taken<'a> = &'a dyn Fn(&str, &str) -> Standin;
+    for (how, taken) in [("fence", &fenced as Taken), ("carry", &carried as Taken)] {
+        for addressee in ["session:manager", "session:manager2", "session:manager3"] {
+            for by in ["w2", "manager", "manager2"] {
+                let case = format!("{how}, waiting on {addressee}, recorded by {by}");
+                let s = taken(addressee, &entry("attempt", by, "000000000004"));
+                show_reason(&s, by, "000000000004", "ground: reserved-step");
+                let out = settle_in(&s, "manager3").output().unwrap();
+                assert_eq!(out.status.code(), Some(1), "{case}");
+                assert_eq!(
+                    refused(&out, "ground")["error"]["recorded_by"],
+                    json!(format!("{by}:000000000004")),
+                    "{case}"
+                );
+                assert!(s.writes().is_empty(), "{case}: {:?}", s.writes());
+            }
+            let s = taken(addressee, &entry("attempt", "w2", "000000000004"));
+            show_reason(&s, "w2", "000000000004", "undo: cheap: one file");
+            settle_in(&s, "manager3").assert().success();
+            assert_eq!(s.writes().len(), 1, "{how}, {addressee}");
+        }
+    }
+}
+
+#[test]
+fn an_entry_koto_answers_for_without_its_decision_stops_the_settle_and_is_named() {
+    // koto exits 0 for an entry it can't read, and prints no decision. An
+    // answer that holds another session's decision, or another id's, says
+    // nothing about this one either.
+    let shown = [
+        (
+            "unreadable",
+            r#"{"v":1,"session":"w2","id":"000000000004","status":"unreadable","reason":"integrity","detail":"the bucket listing failed"}"#,
+        ),
+        (
+            "no decision",
+            r#"{"v":1,"session":"w2","id":"000000000004","status":"in-effect"}"#,
+        ),
+        (
+            "not an object",
+            r#"{"v":1,"decision":"ground: changes-scope"}"#,
+        ),
+        (
+            "another session's",
+            r#"{"v":1,"decision":{"id":"000000000004","session":{"name":"w9","id":"sid-w9"},"kind":"judgment","reason":"r"}}"#,
+        ),
+        (
+            "a later session's of the same name",
+            r#"{"v":1,"decision":{"id":"000000000004","session":{"name":"w2","id":"sid-w2-later"},"kind":"judgment","reason":"r"}}"#,
+        ),
+        (
+            "one that names no session id",
+            r#"{"v":1,"decision":{"id":"000000000004","session":{"name":"w2"},"kind":"judgment","reason":"r"}}"#,
+        ),
+        (
+            "another id's",
+            r#"{"v":1,"decision":{"id":"000000000005","session":{"name":"w2","id":"sid-w2"},"kind":"judgment","reason":"r"}}"#,
+        ),
+    ];
+    for kind in ["attempt", "pass-up"] {
+        for (case, body) in shown {
+            let s = setup_with("session:manager", &entry(kind, "w2", "000000000004"));
+            plain_settle(&s).assert().success();
+            let before = s.writes().len();
+            s.write("show/w2_000000000004", body);
+            let out = plain_settle(&s).output().unwrap();
+            assert_eq!(out.status.code(), Some(1), "{kind}, {case}");
+            let e = refused(&out, "ground")["error"].clone();
+            assert_eq!(e["entry"], json!("w2:000000000004"), "{kind}, {case}");
+            let msg = e["message"].as_str().unwrap();
+            assert!(msg.contains("w2:000000000004"), "{kind}, {case}: {msg}");
+            assert_eq!(s.writes().len(), before, "{kind}, {case}");
+        }
+    }
+}
+
+#[test]
+fn an_entry_that_cannot_be_read_for_a_ground_stops_the_settle_and_is_named() {
+    // koto refuses the read of the entry.
+    let s = setup_with(
+        "session:manager",
+        &entry("attempt", "sibling", "000000000009"),
+    );
+    s.write(
+        "fail",
+        "decisions show sibling|decision_not_found|no such decision\n",
+    );
+    let out = plain_settle(&s).assert().code(4).get_output().clone();
+    let j = json(&out.stdout);
+    let msg = j["error"]["message"].as_str().unwrap();
+    assert!(msg.contains("sibling:000000000009"), "{msg}");
+    assert!(s.writes().is_empty(), "{:?}", s.writes());
+
+    // The entry names no session koto could be asked about.
+    let s = setup_with(
+        "session:manager",
+        &entry("attempt", "-sibling", "000000000009"),
+    );
+    let out = plain_settle(&s).assert().code(1).get_output().clone();
+    let msg = refused(&out, "ground")["error"]["message"].to_string();
+    assert!(msg.contains("-sibling"), "{msg}");
+    assert!(msg.contains(UNREAD_NEXT), "{msg}");
+    assert!(s.writes().is_empty(), "{:?}", s.writes());
+}
+
+// ---------------------------------------------------------------------------
+// An entry of a run whose name passed to a new one
+
+/// The id of the entry `lead` left in the question's history.
+const LEFT: &str = "000000000004";
+
+/// `koto decisions show <name> LEFT` answering with the decision `lead`
+/// recorded as session `sid`. koto prints a moved run's decision under the
+/// name it was recorded in, not the one it was read by.
+fn show_lead(s: &Standin, name: &str, sid: &str, reason: &str) {
+    s.write(
+        &format!("show/{name}_{LEFT}"),
+        format!(
+            r#"{{"v":1,"id":"{LEFT}","session":"lead","status":"in-effect","decision":{{"id":"{LEFT}","session":{{"name":"lead","id":"{sid}"}},"kind":"judgment","outcome":"settled","reason":"{reason}"}}}}"#
+        ),
+    );
+}
+
+/// What `koto session list` prints for `rows`, each a name and a session id.
+fn sessions(rows: &[(&str, &str)]) -> String {
+    let rows: Vec<Value> = rows
+        .iter()
+        .map(|(name, sid)| json!({"id": name, "session_id": sid}))
+        .collect();
+    json!(rows).to_string()
+}
+
+/// `w2`'s question, with an entry `lead` left in its history before `koto
+/// init lead --replace-terminal` moved it to `lead_r1`. The new `lead` holds
+/// a decision of its own with the same id, and the old one's reason is
+/// `reason`.
+fn reused(kind: &str, reason: &str) -> Standin {
+    let s = setup_with("session:manager", &entry(kind, "lead", LEFT));
+    show_lead(&s, "lead", "sid-lead-later", "r");
+    show_lead(&s, "lead_r1", "sid-lead", reason);
+    s.write(
+        "session-list.json",
+        sessions(&[("lead", "sid-lead-later"), ("lead_r1", "sid-lead")]),
+    );
+    s
+}
+
+/// The new `lead` holds no decision with the entry's id, so koto refuses the
+/// read by its name.
+const NOT_HELD: &str =
+    "decisions show lead 000000000004|decision_not_found|'lead' holds no decision 000000000004\n";
+
+/// How a refusal over an entry koto can't show ends.
+const UNREAD_NEXT: &str = "The question stays open. The session it waits on, or one that continues it, passes it up (shirabe question pass-up), not on outside-scope, which reserves nothing. When it waits on an anchor, the run that took the anchor over or that it drives does so, with --in <anchor>. Any other session leaves it there";
+
+fn listings(s: &Standin) -> usize {
+    s.log()
+        .iter()
+        .filter(|l| l.starts_with("session list"))
+        .count()
+}
+
+#[test]
+fn a_reused_name_whose_run_recorded_no_reserved_ground_is_settled() {
+    for kind in ["attempt", "pass-up"] {
+        for reason in ["r", "undo: cheap; ground: outside-scope"] {
+            for new_run_holds_the_id in [true, false] {
+                let s = reused(kind, reason);
+                if !new_run_holds_the_id {
+                    s.write("fail", NOT_HELD);
+                }
+                plain_settle(&s).assert().success();
+                assert_eq!(s.writes().len(), 1, "{:?}", s.writes());
+            }
+        }
+    }
+}
+
+#[test]
+fn a_reused_name_is_looked_up_when_the_run_that_took_it_is_gone_too() {
+    // koto answers a read by a name nothing holds with no code.
+    for (reason, settles) in [("r", true), ("ground: outward-facing", false)] {
+        let s = reused("attempt", reason);
+        s.write(
+            "fail",
+            "decisions show lead 000000000004|koto_failed|no state file found for workflow 'lead'\n",
+        );
+        s.write("session-list.json", sessions(&[("lead_r1", "sid-lead")]));
+        let out = plain_settle(&s).output().unwrap();
+        if settles {
+            assert_eq!(out.status.code(), Some(0), "{:?}", json(&out.stdout));
+        } else {
+            let e = refused(&out, "ground")["error"].clone();
+            assert_eq!(e["ground"], json!("outward-facing"), "{e}");
+        }
+        assert_eq!(s.writes().len(), usize::from(settles), "{:?}", s.writes());
+    }
+}
+
+#[test]
+fn a_reused_name_whose_run_recorded_a_reserved_ground_refuses_the_settle() {
+    for kind in ["attempt", "pass-up"] {
+        for new_run_holds_the_id in [true, false] {
+            let s = reused(kind, "undo: cheap; ground: outward-facing");
+            if !new_run_holds_the_id {
+                s.write("fail", NOT_HELD);
+            }
+            let out = plain_settle(&s).output().unwrap();
+            assert_eq!(out.status.code(), Some(1));
+            let e = refused(&out, "ground")["error"].clone();
+            assert_eq!(e["ground"], json!("outward-facing"), "{e}");
+            assert_eq!(e["recorded_by"], json!("lead:000000000004"), "{e}");
+            let msg = e["message"].as_str().unwrap();
+            // The recorded name shows the new run's decision, so the refusal
+            // gives the one that shows this entry too.
+            assert_eq!(e["readable_as"], json!("lead_r1:000000000004"), "{e}");
+            assert!(
+                msg.contains("recorded by lead:000000000004 (its run has another name now, so read the entry with koto decisions show lead_r1 000000000004) in a session koto doesn't show above manager and still running in its own place: that ground reserves the question for the owner"),
+                "{msg}"
+            );
+            assert!(s.writes().is_empty(), "{:?}", s.writes());
+        }
+    }
+}
+
+#[test]
+fn a_name_reused_twice_is_read_from_the_run_with_the_entrys_session_id() {
+    // lead_r1 is the older run, and the entry is its. lead_r2 and the newest
+    // lead each hold a decision with the same id. Only the older one's
+    // ground counts, whichever way round the listing puts them.
+    for newest_first in [true, false] {
+        for (older, newer, settles) in [
+            ("r", "ground: outward-facing", true),
+            ("ground: outward-facing", "r", false),
+        ] {
+            let s = reused("attempt", older);
+            show_lead(&s, "lead_r2", "sid-lead-second", newer);
+            let mut rows = vec![
+                ("lead", "sid-lead-later"),
+                ("lead_r1", "sid-lead"),
+                ("lead_r2", "sid-lead-second"),
+            ];
+            if newest_first {
+                rows.reverse();
+            }
+            s.write("session-list.json", sessions(&rows));
+            let out = plain_settle(&s).output().unwrap();
+            if settles {
+                assert_eq!(out.status.code(), Some(0), "{:?}", json(&out.stdout));
+                assert_eq!(s.writes().len(), 1, "{:?}", s.writes());
+            } else {
+                let e = refused(&out, "ground")["error"].clone();
+                assert_eq!(e["recorded_by"], json!("lead:000000000004"), "{e}");
+                assert!(s.writes().is_empty(), "{:?}", s.writes());
+            }
+        }
+    }
+}
+
+#[test]
+fn a_reused_names_ground_gets_no_exception_from_the_run_that_holds_the_name_now() {
+    // director stands above manager, so a ground it recorded leaves the
+    // settle to koto. The ground here is an earlier director's, and the new
+    // one's place says nothing about it.
+    let s = setup_with(
+        "session:manager",
+        &entry("attempt", "director", "000000000007"),
+    );
+    show_reason(&s, "director", "000000000007", "ground: changes-scope");
+    plain_settle(&s).assert().success();
+    let before = s.writes().len();
+    let shown = std::fs::read_to_string(s.data.join("show/director_000000000007")).unwrap();
+    s.write("show/director_r1_000000000007", &shown);
+    s.write(
+        "show/director_000000000007",
+        shown
+            .replace("sid-director", "sid-director-later")
+            .replace("ground: changes-scope", "r"),
+    );
+    s.write(
+        "session-list.json",
+        sessions(&[
+            ("director", "sid-director-later"),
+            ("director_r1", "sid-director"),
+        ]),
+    );
+    let out = plain_settle(&s).output().unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let e = refused(&out, "ground")["error"].clone();
+    assert_eq!(e["recorded_by"], json!("director:000000000007"), "{e}");
+    assert_eq!(s.writes().len(), before, "{:?}", s.writes());
+}
+
+#[test]
+fn a_reused_name_whose_entry_cannot_be_read_refuses_the_settle_and_says_why() {
+    // Each case spoils one thing in a history that settles without it.
+    let listed = |rows: &[(&str, &str)]| ("session-list.json", sessions(rows));
+    let moved = "show/lead_r1_000000000004";
+    let cases = [
+        (
+            "the old run was removed",
+            listed(&[("lead", "sid-lead-later")]),
+            "lists no run with the session id sid-lead",
+        ),
+        (
+            "the old run is only on another machine, so koto lists no id for it",
+            (
+                "session-list.json",
+                r#"[{"id":"lead","session_id":"sid-lead-later"},{"id":"lead_r1","session_id":null}]"#
+                    .to_string(),
+            ),
+            "another machine",
+        ),
+        (
+            "two runs have the id",
+            listed(&[("lead_r1", "sid-lead"), ("lead_r2", "sid-lead")]),
+            "lists 2 runs with the session id sid-lead",
+        ),
+        (
+            "the name isn't one koto can be asked about",
+            listed(&[("-lead", "sid-lead")]),
+            "can't be asked about",
+        ),
+        (
+            "the listing fails",
+            (
+                "fail",
+                "session list|bucket_unreachable|the bucket could not be reached\n".to_string(),
+            ),
+            "the bucket could not be reached",
+        ),
+        (
+            "the listing is cut short",
+            (
+                "session-list.json",
+                r#"[{"id":"lead_r1","session_id":"sid-lead"},{"id":"#.to_string(),
+            ),
+            "not JSON",
+        ),
+        (
+            "the listing isn't a list",
+            ("session-list.json", r#"{"sessions":[]}"#.to_string()),
+            "not a list",
+        ),
+        (
+            "the read under the new name fails",
+            (
+                "fail",
+                "decisions show lead_r1|bucket_unreachable|the bucket could not be reached\n"
+                    .to_string(),
+            ),
+            "the bucket could not be reached",
+        ),
+        (
+            "koto can't read the entry under the new name",
+            (
+                moved,
+                r#"{"v":1,"session":"lead","id":"000000000004","status":"unreadable","detail":"its file is damaged"}"#
+                    .to_string(),
+            ),
+            "its file is damaged",
+        ),
+        (
+            "the new name shows another session's decision",
+            (
+                moved,
+                r#"{"v":1,"decision":{"id":"000000000004","session":{"name":"lead","id":"sid-other"},"reason":"r"}}"#
+                    .to_string(),
+            ),
+            "lead_r1 now, and doesn't show the decision there either: what it shows is another decision",
+        ),
+        (
+            "the new name shows another decision",
+            (
+                moved,
+                r#"{"v":1,"decision":{"id":"000000000005","session":{"name":"lead","id":"sid-lead"},"reason":"r"}}"#
+                    .to_string(),
+            ),
+            "lead_r1 now, and doesn't show the decision there either: what it shows is another decision",
+        ),
+    ];
+    for (case, (file, served), says) in cases {
+        let s = reused("attempt", "r");
+        plain_settle(&s).assert().success();
+        let before = s.writes().len();
+        s.write(file, served);
+        let out = plain_settle(&s).output().unwrap();
+        assert_eq!(out.status.code(), Some(1), "{case}");
+        let e = refused(&out, "ground")["error"].clone();
+        assert_eq!(e["entry"], json!("lead:000000000004"), "{case}: {e}");
+        let msg = e["message"].as_str().unwrap();
+        assert!(msg.contains("lead:000000000004"), "{case}: {msg}");
+        assert!(msg.contains(says), "{case}: {msg}");
+        assert!(msg.ends_with(UNREAD_NEXT), "{case}: {msg}");
+        assert_eq!(s.writes().len(), before, "{case}: {:?}", s.writes());
+    }
+}
+
+#[test]
+fn an_entry_koto_will_not_show_keeps_its_refusal_when_the_lookup_finds_no_other_name() {
+    // The read by name is refused and the run still holds its name, or is
+    // gone: koto's refusal stands, with its code and exit.
+    for (rows, says) in [
+        // The lookup adds nothing to what koto said.
+        (
+            vec![("lead", "sid-lead")],
+            "'lead' holds no decision 000000000004 (reading lead:000000000004, an entry of the question's history that may hold a ground reserved for the owner). ",
+        ),
+        (vec![], "lists no run with the session id sid-lead"),
+    ] {
+        let s = reused("attempt", "r");
+        s.write("fail", NOT_HELD);
+        s.write("session-list.json", sessions(&rows));
+        let out = plain_settle(&s).output().unwrap();
+        assert_eq!(out.status.code(), Some(4));
+        let e = json(&out.stdout)["error"].clone();
+        assert_eq!(e["code"], json!("decision_not_found"), "{e}");
+        let msg = e["message"].as_str().unwrap();
+        assert!(
+            msg.contains("lead:000000000004") && msg.contains(says),
+            "{msg}"
+        );
+        assert!(msg.ends_with(UNREAD_NEXT), "{msg}");
+        assert!(s.writes().is_empty(), "{:?}", s.writes());
+    }
+}
+
+#[test]
+fn the_session_listing_is_read_once_and_only_when_an_entry_is_not_shown() {
+    // Every entry shown: no listing, whatever they hold.
+    let s = setup_with(
+        "session:manager",
+        &[
+            entry("attempt", "w2", "000000000003"),
+            entry("pass-up", "lead", LEFT),
+        ]
+        .join(","),
+    );
+    plain_settle(&s).assert().success();
+    assert_eq!(listings(&s), 0, "{:?}", s.log());
+
+    // Two entries of the moved run, one listing.
+    let s = reused("attempt", "r");
+    let file = "history/sid-w2_000000000005";
+    let one = std::fs::read_to_string(s.data.join(file)).unwrap();
+    let left = entry("attempt", "lead", LEFT);
+    let both = format!("{left},{}", entry("pass-up", "lead", LEFT));
+    s.write(file, one.replace(&left, &both));
+    plain_settle(&s).assert().success();
+    assert_eq!(listings(&s), 1, "{:?}", s.log());
 }
 
 #[test]
@@ -746,4 +1827,27 @@ fn moot_with_chosen_or_without_an_identity_is_a_usage_error() {
     .assert()
     .code(2);
     assert!(s.writes().is_empty(), "{:?}", s.writes());
+}
+
+#[test]
+fn a_question_that_says_what_it_asks_for_is_settled_as_any_other() {
+    let chosen = ["--chosen", "SQLite", "--reason", "one file, no server"];
+    let moot = ["--moot", "--owner-note", RULING, "--reason", "ruled moot"];
+    // The session it waits on, the raiser, and a moot close.
+    for (session, rest) in [
+        ("manager", &chosen[..]),
+        ("w2", &chosen[..]),
+        ("manager", &moot[..]),
+    ] {
+        same_with_declared_keys(|stored| {
+            let s = setup("session:manager");
+            s.attach_content(Q, stored);
+            let mut rest = rest.to_vec();
+            if session == "w2" {
+                rest.extend(["--basis", "w1:000000000001"]);
+            }
+            let out = settle(&s, session, &rest).output().unwrap();
+            (out, s.writes())
+        });
+    }
 }

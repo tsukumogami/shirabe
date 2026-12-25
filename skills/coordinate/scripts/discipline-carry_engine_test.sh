@@ -71,9 +71,14 @@ jq -n '{permissions: {defaultMode: "bypassPermissions"}}' > "$WD/.claude/setting
 day() { jq -rn --argjson n "$1" 'now + ($n * 86400) | strftime("%Y-%m-%d")'; }
 TODAY=$(date -u +%Y-%m-%d)
 YESTERDAY=$(day -1)
+# Two days ahead, read once: still after the next rotation's start when the run
+# crosses midnight UTC before that rotation opens.
+AHEAD=$(day 2)
 DISC=carry
 
-tick() { (cd "$WD" && koto next "$S" "$@" --no-cleanup 2>"$T/tick.err"); }
+# Ticks on while pick_facts reads in the background, so the check that nothing
+# was written to GitHub reads every call that read made.
+tick() { (KTG_SETTLE_TRIES=1200; ktg_settle_background; cd "$WD" && koto next "$S" "$@" --no-cleanup 2>"$T/tick.err"); }
 at() { tick "$@" | jq -r '.state // empty'; }
 agent() { local s=$1; shift; (cd "$WD" && bash "$PS/$s" --session "$S" "$@"); } # a script as the agent runs it
 key() { (cd "$WD" && koto context get "$1" "$2" 2>/dev/null); }
@@ -143,9 +148,9 @@ agent state-hold.sh --add --row-file "$T/hold.json" > /dev/null 2> "$T/w.err" \
 eq "  ... and sets a hold and a go-ahead" 0 $?
 # The go-ahead dated after the next rotation's start, so only its being carried
 # keeps it from acknowledging that rotation's carry.
-key "$R1" record/standing | jq -c --arg s "$(day 1)T00:00Z" 'map(if .kind == "go-ahead" then .set = $s else . end)' > "$T/standing.json"
+key "$R1" record/standing | jq -c --arg s "${AHEAD}T00:00Z" 'map(if .kind == "go-ahead" then .set = $s else . end)' > "$T/standing.json"
 (cd "$WD" && koto context add "$R1" record/standing --from-file "$T/standing.json") > /dev/null 2>&1
-eq "  ... dated tomorrow" "$(day 1)T00:00Z" "$(key "$R1" record/standing | jq -r '.[] | select(.kind == "go-ahead") | .set')"
+eq "  ... dated two days ahead" "${AHEAD}T00:00Z" "$(key "$R1" record/standing | jq -r '.[] | select(.kind == "go-ahead") | .set')"
 rotation_end_date "$R1" "$YESTERDAY"; eq "  ... and its window ended yesterday" 0 $?
 
 echo "== 2. the next rotation, with an unacknowledged carry =="
@@ -153,7 +158,12 @@ open_run '[]' || { bad "the next rotation's run opens" "$(cat "$T/open.err")"; d
 R2=$S
 [ "$R2" != "$R1" ] && ok "a start with no --role opens the next rotation" || bad "a start with no --role opens the next rotation" "$OPEN_OUT"
 eq "  ... printing role=manager, the ended rotation's" "0 manager" "$OPEN_RC $(oline role)"
+BEFORE=$(day 0)
 eq "  ... and the carry reaches reconcile" "predecessor_carry reconcile" "$(to_reconcile)"
+# The day the carry ran: the one read before it or, across midnight, after it.
+R2_START=$(key "$R2" record/rotation | jq -r .start)
+case "$R2_START" in "$BEFORE"|"$(day 0)") ok "  ... its window starting the day it was opened" ;;
+    *) bad "  ... its window starting the day it was opened" "$R2_START" ;; esac
 eq "  ... with the role row manager" manager "$(role_row "$R2")"
 eq "  ... and the predecessor named" "$R1" "$(key "$R2" record/rotation | jq -r .predecessor)"
 eq "the carry reports the hold and the go-ahead" "after-cutover|go-ahead:the human" \
@@ -166,7 +176,7 @@ w --run reports-to "the human" --by "the human" && w --run coordinator "$R2" --b
 eq "the other gaps are closed, and this run's address written" 0 $?
 eq "  ... --check then lists carry-unacknowledged alone" "carry-unacknowledged" "$(check)"
 agent state-handover.sh --check > /dev/null 2>&1; eq "  ... and exits 1" 1 $?
-eq "  ... though the carry brought a go-ahead dated after this run's start" "go-ahead $(day 1)T00:00Z" \
+eq "  ... though the carry brought a go-ahead dated after this run's start" "go-ahead ${AHEAD}T00:00Z" \
     "$(key "$R2" record/standing | jq -r '.[] | select(.kind == "go-ahead") | "\(.kind) \(.set)"')"
 eq "  ... which the handover read counts as carried, not acknowledged" "true false" \
     "$(agent state-handover.sh | jq -r '"\(.carry.carried) \(.carry.acknowledged)"')"

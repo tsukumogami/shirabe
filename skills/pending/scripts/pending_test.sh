@@ -26,6 +26,15 @@
 #     machine, waiting_on and raised_by, and the groups come owner, passed_up,
 #     below; the listing writes nothing (decisions, state and anchors
 #     unchanged); two runs match apart from ages
+#   anchors: coord is a run one harness session drives, with one child
+#     dispatched by the run and one by that session's anchor. `pending --in
+#     coord` and `render --person owner --in coord` give both children's
+#     questions, each once, and the listing is complete. Once a second
+#     harness session ticks coord and its anchor dispatches a third child,
+#     the listing gives all three, `at` naming one anchor and `also_at` the
+#     other; so does the second session's own `pending` with no --in. A question
+#     that waits on an anchor is listed at the run as passed up, and settled
+#     from that anchor, not from the run
 #   settle or pass up: manager settles one question addressed to it and
 #     passes another up after an undecided attempt; a pass-up with no attempt
 #     is refused
@@ -94,9 +103,9 @@
 #
 # Usage: bash skills/pending/scripts/pending_test.sh [PART]
 #   PART runs the shared setup (the sessions, qw, qm and qs) and one group:
-#   listing, settle, no-prompt, attending, four-then-two, bare, answer,
-#   provisional, need, kept, stale or recheck. With none, every group runs, in that
-#   order.
+#   listing, anchors, settle, no-prompt, attending, four-then-two, bare,
+#   answer, provisional, need, kept, stale or recheck. With none, every group
+#   runs, in that order.
 #   shirabe from SHIRABE_BIN, the tree's target/release/shirabe, or PATH;
 #   koto on PATH, at least the minimum assert-koto-floor.sh names; jq.
 #
@@ -108,7 +117,7 @@
 # bash 3.2 floor: no associative arrays, no namerefs, no mapfile.
 
 set -uo pipefail
-PARTS="listing settle no-prompt attending four-then-two bare answer provisional need kept stale recheck"
+PARTS="listing anchors settle no-prompt attending four-then-two bare answer provisional need kept stale recheck"
 ONLY=${1:-}
 if [ -n "$ONLY" ]; then
     case " $PARTS " in
@@ -395,6 +404,102 @@ else
 fi
 
 fi
+
+# --- a run and its anchor ------------------------------------------------------
+if want anchors; then
+
+# open_anchor <harness id> -> the anchor's name
+open_anchor() { koto session anchor open --harness-session="$1" --source=startup 2>>"$T/stderr.log" | sed -n 's/^anchor=//p'; }
+# child <name> <dispatcher>: a session with one question for the owner -> $RID
+child() {
+    koto init "$1" --template "$T/two.md" --dispatched-by "$2" >/dev/null 2>"$T/init.err" \
+        || { fail "koto init $1: $(cat "$T/init.err")"; finish; }
+    content "$T/c.json" "$1 store" "Which store should $1 use?"
+    RID=$(q raise --in "$1" --content "$T/c.json" --attempt "$(attempt "$1" store)" --to person:owner 2>"$T/raise.err" | jq -r '.identity // empty')
+    [ -n "$RID" ] || { fail "raise in $1: $(cat "$T/raise.err")"; finish; }
+}
+# lists_each_once <file> <identity>...: the open questions are exactly these
+lists_each_once() {
+    local f=$1
+    shift
+    [ "$(jq -r '.questions[].identity' "$f" | sort)" = "$(printf '%s\n' "$@" | sort)" ]
+}
+
+AN1=$(open_anchor "$(hid)")
+[ -n "$AN1" ] || { fail "koto session anchor open: $(cat "$T/stderr.log")"; finish; }
+KOTO_ANCHOR=$AN1 koto init coord --template "$T/two.md" >/dev/null 2>"$T/init.err" || { fail "koto init coord: $(cat "$T/init.err")"; finish; }
+child via-run coord
+ON_RUN=$RID
+child via-anchor "$AN1"
+ON_ANCHOR=$RID
+q pending --in coord >"$T/an.out" 2>"$T/an.err"
+RC=$?
+if [ "$RC" -eq 0 ] && lists_each_once "$T/an.out" "$ON_RUN" "$ON_ANCHOR" \
+    && jq -e --arg a "$AN1" '.listing == "complete" and .in == "coord" and .at == $a and (has("also_at") | not)' "$T/an.out" >/dev/null; then
+    pass "a listing at a run gives the questions below the run and below its anchor, each once"
+else
+    fail "pending at a run with a child on its anchor: exit $RC: $(jq -c '{in, at, also_at, listing, questions: [.questions[]?.identity]}' "$T/an.out") $(cat "$T/an.err")"
+fi
+q render --person owner --in coord >"$T/an.out" 2>"$T/an.err"
+RC=$?
+if [ "$RC" -eq 0 ] && [ "$(jq -r '.prompts[].identities[]' "$T/an.out" | sort)" = "$(printf '%s\n' "$ON_RUN" "$ON_ANCHOR" | sort)" ]; then
+    pass "render --person owner at a run presents both children's questions, each once"
+else
+    fail "render at a run with a child on its anchor: exit $RC: $(jq -c '[.prompts[]?.identities]' "$T/an.out") $(cat "$T/an.err")"
+fi
+
+AN2=$(open_anchor "$(hid)")
+KOTO_ANCHOR=$AN2 koto next coord --no-cleanup >/dev/null 2>"$T/next.err" || fail "koto next coord: $(cat "$T/next.err")"
+child via-later "$AN2"
+q pending --in coord >"$T/an.out" 2>"$T/an.err"
+RC=$?
+if [ "$RC" -eq 0 ] && lists_each_once "$T/an.out" "$ON_RUN" "$ON_ANCHOR" "$RID" \
+    && jq -e --arg a "$AN1" --arg b "$AN2" '.listing == "complete" and ([.at] + .also_at | sort) == ([$a, $b] | sort)' "$T/an.out" >/dev/null; then
+    pass "a run two harness sessions ticked is listed from both anchors, each question once"
+else
+    fail "pending at a run with two anchors: exit $RC: $(jq -c '{at, also_at, listing, questions: [.questions[]?.identity]}' "$T/an.out") $(cat "$T/an.err")"
+fi
+
+CLAUDE_CODE_SESSION_ID=${AN2#anchor-} q pending >"$T/an.out" 2>"$T/an.err"
+RC=$?
+if [ "$RC" -eq 0 ] && lists_each_once "$T/an.out" "$ON_RUN" "$ON_ANCHOR" "$RID" \
+    && jq -e --arg a "$AN1" --arg b "$AN2" '.resolved == "driven" and .in == "coord" and .listing == "complete" and .at == $b and .also_at == [$a]' "$T/an.out" >/dev/null; then
+    pass "the harness session now driving the run gets the same questions with --in left off"
+else
+    fail "pending with no --in in a session driving a run with two anchors: exit $RC: $(jq -c '{resolved, in, at, also_at, listing, questions: [.questions[]?.identity]}' "$T/an.out") $(cat "$T/an.err")"
+fi
+
+# A child on the anchor asks its dispatcher, the anchor: the run's listing
+# shows it as passed up to this session, and the anchor's name settles it.
+koto init asks-up --template "$T/two.md" --dispatched-by "$AN2" >/dev/null 2>"$T/init.err" || { fail "koto init asks-up: $(cat "$T/init.err")"; finish; }
+raise asks-up "asks-up store" "Which store should asks-up use?"
+[ "$RC" -eq 0 ] || { fail "raise in asks-up: $(cat "$T/raise.out" "$T/raise.err")"; finish; }
+q pending --in coord >"$T/an.out" 2>"$T/an.err"
+WAITS=$(jq -r --arg q "$RID" '.questions[] | select(.identity == $q) | .waiting_on_now // .waiting_on' "$T/an.out" 2>>"$T/stderr.log")
+UP=$(jq --arg q "$RID" '[.groups[] | select(.name == "passed_up") | .items[] | select(. == $q)] | length' "$T/an.out" 2>>"$T/stderr.log")
+q settle "$RID" --in coord --chosen SQLite --reason "One runner." >"$T/st-run.out" 2>&1
+RUN_RC=$?
+q settle "$RID" --in "${WAITS#*:}" --chosen SQLite --reason "One runner." >"$T/st-an.out" 2>&1
+RC=$?
+if [ "${WAITS#*:}" = "$AN2" ] && [ "$UP" = 1 ] && [ "$RUN_RC" -ne 0 ] && [ "$RC" -eq 0 ]; then
+    pass "a question that waits on the run's anchor is listed at the run as passed up, and settled from the anchor it waits on, not from the run"
+else
+    fail "a question on the run's anchor: waits on '$WAITS', passed_up $UP, settle --in coord exit $RUN_RC, settle at the anchor exit $RC: $(cat "$T/st-an.out" "$T/an.err")"
+fi
+
+# A moot withdrawal follows the raiser's dispatcher chain, which holds the
+# anchor for a child of the anchor and not the run.
+q withdraw "$ON_ANCHOR" --in coord --moot --reason "Not needed any more." >"$T/wd-run.out" 2>&1
+RUN_RC=$?
+q withdraw "$ON_ANCHOR" --in "$AN1" --moot --reason "Not needed any more." >"$T/wd-an.out" 2>&1
+RC=$?
+if [ "$RUN_RC" -eq 1 ] && grep -q "dispatcher chain" "$T/wd-run.out" && [ "$RC" -eq 0 ]; then
+    pass "a question below the run's anchor is withdrawn as moot from the anchor, and refused from the run"
+else
+    fail "a moot withdrawal below the run's anchor: --in coord exit $RUN_RC: $(cat "$T/wd-run.out"); --in the anchor exit $RC: $(cat "$T/wd-an.out")"
+fi
+
+fi # anchors
 
 # --- settle or pass up what is addressed to manager --------------------------
 if want settle; then
@@ -1283,6 +1388,9 @@ else
 fi
 
 # A need already met is not raised at all.
+# The mode is set, not left to the umask: under 0002 the directory would be
+# group-writable and the need open.
+chmod 755 "$T/host/b"
 OUT=$(bash "$NR" --session rc --need "reserved-step host $T/host/b" 2>"$T/rc-raise.err")
 q pending --in rc >"$T/rc-pb.out" 2>>"$T/stderr.log"
 if [ "${OUT%% *}" = met ] \

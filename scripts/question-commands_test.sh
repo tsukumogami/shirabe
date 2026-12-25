@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# question-commands_test.sh -- `shirabe question raise`, `pending`, `render`
-# and `answer` against the real koto.
+# question-commands_test.sh -- `shirabe question raise`, `pending`, `render`,
+# `answer` and `settle` against the real koto.
 #
 # The Rust suites (crates/shirabe/tests/question_*.rs) drive the commands
 # against a koto stand-in. This one runs them against the koto on PATH, so
@@ -28,6 +28,10 @@
 #   render prints the same bytes from another directory under env -i, and its
 #     header is koto's prompt_header; a question renders the same bytes after
 #     the session that raised it reached its terminal state
+#   a stored question that says what it asks for (asks, matter, checks, unit)
+#     renders as the same question without the keys, pending lists it with
+#     them under declares, raise refuses content holding them with nothing
+#     recorded, and an answered prompt for it reads verified
 #   an answered prompt is recorded as the owner's, reads verified and is
 #     listed under answered until a decision cites it
 #   each check koto makes of the prompt refuses with its own name, nothing
@@ -38,25 +42,74 @@
 #     question (exit 8); a second answer from a new prompt, opened from the
 #     first render, names the first in its basis; an identity no question has is refused
 #     with decision_not_found
+#   a pick from an earlier turn needs koto to report that it left nothing of
+#     the question's records unread (`unread` in decisions history,
+#     tsukumogami/koto#1245). Under a koto that prints no such field the pick
+#     is refused, and the cases that record one run with an empty list added to
+#     what the real koto prints; under a koto that prints an empty list they
+#     run as they are. The output says which. Any other form fails
+#   such a pick is recorded after a notice ended its turn; one the owner typed
+#     something after is refused, printing it, and recorded with
+#     --unrelated-through, the later words kept in koto context
+#   a late pick never replaces an answer: one that is the answer already exits
+#     0, and one over an answer given elsewhere is refused, printing it. The
+#     step that refusal names works: a new prompt, answered in its own turn
+#   koto takes no second pick on a question raised with options of its own;
+#     answer refuses it first, and the step it names works: a new question
+#     whose text names the old one
 #   an answer the owner typed in a later turn (answer --typed) is recorded as
 #     theirs, reads verified with the typed text stored, and pending stops
 #     listing the question; from the opening turn it is refused (exit 9);
 #     a reply to a message that didn't name the question's header is refused;
 #     the owner's words (--words) reach koto and are stored.
 #     Skipped, saying so, under a koto whose decisions answer has no --typed
+#   what the owner typed about a unit the session holds (ruling) is recorded
+#     as their settled decision on it, with the text and the turn; the same
+#     turn is refused (exit 9) for a unit carried into a run that started
+#     after it
 #   every answer case installs harness records under a stand-in account home
 #     (KOTO_TEST_ACCOUNT_HOME, read only by debug builds of koto and
 #     shirabe); with release builds, under the real one only on a
 #     GitHub-hosted Actions runner, and otherwise all of them are skipped,
 #     saying so
+#   settle refuses a coordinator on each ground reserved for the owner, and
+#     refuses the run that took its place through koto's fence on the same
+#     ones, as it does after a second takeover; the new run settles a
+#     question with no such ground, and is refused on one a session of
+#     another tree recorded. A raiser may close its question past a ground
+#     its dispatcher passed it up on. An entry of a finished run whose name
+#     passed to a new one is read under the name koto moved the run to: a
+#     reserved ground there still refuses the settle, none lets it go ahead,
+#     and a run koto doesn't list refuses it. A run that carried the one before it is
+#     refused on that one's ground. A run that took over an anchor is told to
+#     pass the question up in the anchor's name, which koto takes. For a
+#     recipient typed as a session, koto refuses that run's own name, as it
+#     refuses the name of an unrelated run
+#   an answer the owner gave through an app (koto's `--program`), to a question
+#     whose options are in koto's own record: precedent lists it with its
+#     reading and the app's name, pending lists it as unseen and answered and
+#     the question no longer as open, render refuses the closed question
+#     (exit 8), seen marks it and settle takes it as a basis. Where koto
+#     doesn't count it on this machine, precedent leaves it out, seen and
+#     settle refuse it, and the question is open again
+#   an ask with a command is raised, stored, rendered, listed and read back
+#     with it; a command that breaks a check is refused naming the field,
+#     nothing recorded; a stored key this version doesn't know is named and
+#     the ask still rendered, and one that opens with must_ is not rendered,
+#     with no command to withdraw it
 #   a twenty-first question for the owner is refused by koto
 #
 # Usage: bash scripts/question-commands_test.sh
 #   shirabe from SHIRABE_BIN, or PATH; a koto on PATH with the combined read, which shipped in 0.48.0; jq.
+#   QUESTION_COMMANDS_REQUIRE_ALL=1 fails a run that can't run every case,
+#   such as one with release builds on a developer's machine. It is set by
+#   itself in GitHub Actions. Without it, the last line names the cases that
+#   were skipped and why.
 #
 # Exit codes:
-#   0 -- all cases pass
-#   1 -- one or more cases failed, or a tool is missing
+#   0 -- all cases that ran pass
+#   1 -- one or more cases failed, a tool is missing, or a case was skipped
+#        with QUESTION_COMMANDS_REQUIRE_ALL=1
 #
 # bash 3.2 floor: no associative arrays, no namerefs, no mapfile.
 
@@ -76,9 +129,18 @@ PASS_COUNT=0
 FAIL_COUNT=0
 pass() { printf 'PASS: %s\n' "$*"; PASS_COUNT=$((PASS_COUNT + 1)); }
 fail() { printf 'FAIL: %s\n' "$*"; FAIL_COUNT=$((FAIL_COUNT + 1)); }
+[ "${GITHUB_ACTIONS:-}" = true ] && QUESTION_COMMANDS_REQUIRE_ALL=1
+SKIPPED=""
+# not_run <cases> <why>: cases this run can't run, named in its last line.
+not_run() {
+    if [ "${QUESTION_COMMANDS_REQUIRE_ALL:-}" = 1 ]; then
+        fail "$1 can't run, and QUESTION_COMMANDS_REQUIRE_ALL=1 asks for them: $2"
+    fi
+    SKIPPED="$SKIPPED; skipped $1: $2"
+}
 finish() {
     echo
-    echo "question-commands_test.sh: $PASS_COUNT passed, $FAIL_COUNT failed"
+    echo "question-commands_test.sh: $PASS_COUNT passed, $FAIL_COUNT failed$SKIPPED"
     [ "$FAIL_COUNT" -eq 0 ]
     exit $?
 }
@@ -109,6 +171,14 @@ case $? in
     1) fail "$RECORDS_WHY" ;;
     *) fail "$RECORDS_WHY"; finish ;;
 esac
+if [ -z "$RECORDS_HOME" ]; then
+    not_run "the answer and typed-answer cases" \
+        "they need a harness record, which takes debug builds of koto and shirabe or a GitHub-hosted runner"
+    if [ "${QUESTION_COMMANDS_REQUIRE_ALL:-}" = 1 ]; then
+        rm -rf "$T"
+        finish
+    fi
+fi
 cleanup() {
     [ -n "${T:-}" ] && rm -rf "$T"
     [ -n "$RECORDS" ] && rm -rf "$RECORDS"
@@ -166,7 +236,7 @@ Do the work.
 
 Done.
 EOF
-for s in manager solo many; do
+for s in manager solo many late; do
     koto init "$s" --template "$T/two.md" >/dev/null 2>"$T/init.err" || { fail "koto init $s: $(cat "$T/init.err")"; finish; }
 done
 koto init worker --template "$T/two.md" --dispatched-by manager >/dev/null 2>"$T/init.err" \
@@ -244,10 +314,10 @@ fi
 
 # --- pending -----------------------------------------------------------------
 
-before=$(koto decisions list manager 2>/dev/null | cksum)
+before=$(koto decisions list manager --format v1 2>/dev/null) || before=
 "$SHIRABE" question pending --in manager >"$T/pending.out" 2>"$T/pending.err"
 RC=$?
-after=$(koto decisions list manager 2>/dev/null | cksum)
+after=$(koto decisions list manager --format v1 2>/dev/null)
 n_worker=$(jq --arg q "$Q_WORKER" '[.questions[], .held[] | select(.identity == $q)] | length' "$T/pending.out" 2>/dev/null)
 n_solo=$(jq --arg q "$Q_SOLO" '[.questions[], .held[] | select(.identity == $q)] | length' "$T/pending.out" 2>/dev/null)
 "$SHIRABE" question pending --in solo >"$T/pending-solo.out" 2>>"$T/pending.err"
@@ -259,7 +329,7 @@ if [ "$RC" -eq 0 ] && [ "$n_worker" = 1 ] && [ "$n_solo" = 0 ] && [ "$n_own" = 1
 else
     fail "pending exited $RC, worker $n_worker, solo at manager $n_solo, solo at solo $n_own: $(cat "$T/pending.out" "$T/pending-solo.out" "$T/pending.err")"
 fi
-if [ "$before" = "$after" ]; then
+if [ -n "$before" ] && [ "$before" = "$after" ]; then
     pass "pending recorded nothing in the session it read from"
 else
     fail "pending left a decision in manager"
@@ -279,6 +349,44 @@ if [ "$(jq -r '.prompts[0].questions[0].header' "$T/render1.out")" = "$SOLO_HEAD
     pass "the rendered header is koto's prompt_header ($SOLO_HEADER)"
 else
     fail "rendered header $(jq -r '.prompts[0].questions[0].header' "$T/render1.out"), koto's $SOLO_HEADER"
+fi
+
+# A question that says what it asks for. raise writes none of those keys, so
+# koto is handed the stored bytes directly, made from solo's.
+KEYS='"asks":"merge","matter":{"kind":"denied-step","states":"The host refused it.","refusal":"merge denied"},"checks":"read","unit":"cache-store"'
+koto init keyed --template "$T/two.md" >/dev/null 2>"$T/init.err" || fail "koto init keyed: $(cat "$T/init.err")"
+koto decisions content read "$Q_SOLO" >"$T/plain.bytes" 2>"$T/keyed.err"
+{ printf '%s' "$(sed 's/}$//' "$T/plain.bytes")"; printf ',%s}' "$KEYS"; } >"$T/keyed.bytes"
+K_HASH=$( (sha256sum "$T/keyed.bytes" 2>/dev/null || shasum -a 256 "$T/keyed.bytes") | cut -d' ' -f1)
+K_ID=$(koto decisions record keyed --kind escalate --outcome escalated --subject question=q \
+    --subject text="$(jq -r '.ask' "$T/keyed.bytes")" --subject recipient=person:owner \
+    --subject label="$(jq -r '.label' "$T/keyed.bytes")" --subject need=decision \
+    --subject packet="sha256:$K_HASH" --basis "keyed:$(attempt keyed)" --by session \
+    2>>"$T/keyed.err" | tee -a "$T/keyed.err" | jq -r '.id // empty')
+Q_KEYED=$(koto decisions content write --file "$T/keyed.bytes" keyed "$K_ID" \
+    2>>"$T/keyed.err" | tee -a "$T/keyed.err" | jq -r '.question // empty')
+"$SHIRABE" question render "$Q_KEYED" >"$T/keyed.out" 2>>"$T/keyed.err"
+RC=$?
+"$SHIRABE" question pending --in keyed >"$T/keyed-pending.out" 2>>"$T/keyed.err"
+if [ "$RC" -eq 0 ] && [ -n "$Q_KEYED" ] \
+    && [ "$(jq -c '.prompts[0].questions[0] | del(.header)' "$T/keyed.out")" = "$(jq -c '.prompts[0].questions[0] | del(.header)' "$T/render1.out")" ]; then
+    pass "a question that says what it asks for renders as the same question without the keys"
+else
+    fail "render of a question with the keys exited $RC: $(cat "$T/keyed.out" "$T/keyed.err")"
+fi
+if [ "$(jq -cS --arg q "$Q_KEYED" '.questions[] | select(.identity == $q) | .declares' "$T/keyed-pending.out")" = "$(printf '{%s}' "$KEYS" | jq -cS .)" ]; then
+    pass "pending lists it with what it asks for"
+else
+    fail "pending does not show the keys: $(cat "$T/keyed-pending.out" "$T/keyed.err")"
+fi
+before=$(koto decisions list keyed --format v1 2>/dev/null) || before=
+jq --argjson k "{$KEYS}" '. + $k' "$T/c1.json" >"$T/keyed-in.json"
+raise keyed "$T/keyed-in.json"
+if [ "$RC" -eq 1 ] && jq -e '.error.message | contains("`asks`")' "$T/raise.out" >/dev/null 2>&1 \
+    && [ -n "$before" ] && [ "$before" = "$(koto decisions list keyed --format v1 2>/dev/null)" ]; then
+    pass "raise refuses content holding those keys and records nothing"
+else
+    fail "raise of content with the keys exited $RC: $(cat "$T/raise.out" "$T/raise.err")"
 fi
 
 # A question renders to the same bytes after the session that raised it has
@@ -464,6 +572,66 @@ answer_fresh() {
     RC=$?
 }
 
+# The question that says what it asks for: with no --call, answer finds the
+# prompt by the words it reads from the stored content.
+answer_fresh "$Q_KEYED" "SQLite"
+if [ "$RC" -eq 0 ] && [ "$(jq -r '.text' "$T/a.out")" = "SQLite" ] && [ "$(jq -r '.reading' "$T/a.out")" = verified ]; then
+    pass "a question that says what it asks for takes the owner's answer as any other"
+else
+    fail "answer to a question with the keys exited $RC: $(cat "$T/a.out" "$T/a.err")"
+fi
+
+# A harness session that drives no workflow raises in its anchor, which is
+# also where it would record the answer. koto refuses that one, and the output
+# says how the owner answers from another session. A koto that takes it records
+# the owner's pick, and that passes too.
+AH=$(harness_id)
+content "$T/anchor-only.json" "case anchor only" "Which store, case anchor only?"
+AA=$(CLAUDE_CODE_SESSION_ID="$AH" "$SHIRABE" question attempt --what "which store" --result undecided 2>"$T/ao.err" | jq -r '.id // empty')
+CLAUDE_CODE_SESSION_ID="$AH" "$SHIRABE" question raise --content "$T/anchor-only.json" --attempt "$AA" >"$T/ao-raise.out" 2>>"$T/ao.err"
+Q_AO=$(jq -r '.identity // empty' "$T/ao-raise.out")
+if [ -n "$Q_AO" ] && [ "$(jq -r '.recorded_in' "$T/ao-raise.out")" = "anchor-$AH" ]; then
+    pass "a session that drives no workflow raises its question in its anchor"
+else
+    fail "raise with only an anchor: $(cat "$T/ao-raise.out" "$T/ao.err")"
+fi
+"$SHIRABE" question render "$Q_AO" >"$T/ao.render" 2>>"$T/ao.err"
+sleep 1
+record "$T/ao.render" "$AH" "SQLite" none
+before=$(entries "anchor-$AH")
+CLAUDE_CODE_SESSION_ID="$AH" "$SHIRABE" question answer "$Q_AO" >"$T/ao.out" 2>>"$T/ao.err"
+RC=$?
+if [ "$RC" -eq 0 ] && [ "$(jq -r '.reading' "$T/ao.out")" = verified ] \
+    && [ "$(jq -r '.text' "$T/ao.out")" = SQLite ] \
+    && [ "$(jq -r '.recorded_in' "$T/ao.out")" = "anchor-$AH" ] \
+    && [ "$(koto decisions history "$Q_AO" | jq -r '.open')" = false ]; then
+    pass "the owner's pick is recorded in the session that asked"
+else
+    if [ "$RC" -eq 4 ] && [ "$(jq -r '.error.field' "$T/ao.out")" = in ] \
+        && jq -e --arg q "$Q_AO" '.error.next | contains("`shirabe question render \($q)`") and contains("`shirabe question answer \($q)`")' "$T/ao.out" >/dev/null \
+        && [ "$(entries "anchor-$AH")" = "$before" ] \
+        && [ "$(koto decisions history "$Q_AO" | jq -r '.open')" = true ]; then
+        pass "the pick is refused in the session that asked, which says where the owner can answer"
+    else
+        fail "answer with only an anchor exited $RC: $(cat "$T/ao.out" "$T/ao.err")"
+    fi
+    # What the output names, done as named in a second harness session.
+    BH=$(harness_id)
+    CLAUDE_CODE_SESSION_ID="$BH" "$SHIRABE" question render "$Q_AO" >"$T/ao2.render" 2>"$T/ao2.err"
+    sleep 1
+    record "$T/ao2.render" "$BH" "SQLite" none
+    CLAUDE_CODE_SESSION_ID="$BH" "$SHIRABE" question answer "$Q_AO" >"$T/ao2.out" 2>>"$T/ao2.err"
+    RC=$?
+    if [ "$RC" -eq 0 ] && [ "$(jq -r '.reading' "$T/ao2.out")" = verified ] \
+        && [ "$(jq -r '.text' "$T/ao2.out")" = SQLite ] \
+        && [ "$(jq -r '.recorded_in' "$T/ao2.out")" = "anchor-$BH" ] \
+        && [ "$(koto decisions history "$Q_AO" | jq -r '.open')" = false ]; then
+        pass "the owner answers that question from another session"
+    else
+        fail "answering from another session exited $RC: $(cat "$T/ao2.out" "$T/ao2.err")"
+    fi
+fi
+
 # A reply typed into the prompt rather than chosen is recorded as typed.
 content "$T/free.json" "case free text" "Which store, case free text?"
 raise solo "$T/free.json" --attempt "$(attempt solo)"
@@ -496,6 +664,210 @@ if [ "$RC" -eq 0 ] && [ -n "$SECOND" ] \
     pass "a second owner answer from a new prompt names the first in its basis"
 else
     fail "second answer: exit $RC, first $FIRST: $(cat "$T/a.out" "$T/a.err"; koto decisions show manager "$SECOND" 2>&1 | head -c 800)"
+fi
+
+# --- a pick from an earlier turn ----------------------------------------------
+
+# late_pick <question>: the owner types a turn, picks SQLite in a prompt there,
+# and a background notice then starts a turn of its own. Harness id in $LATE.
+late_pick() {
+    "$SHIRABE" question render "$1" >"$T/l.render" 2>/dev/null
+    sleep 1
+    LATE=$(harness_id)
+    record "$T/l.render" "$LATE" "SQLite" none
+    jq -c --arg h "$LATE" 'if .type == "user" then .promptId = "pick-turn" | .turnPromptId = "pick-turn" else . end' \
+        "$RECORDS/$LATE.jsonl" > "$T/l.pick"
+    {
+        late_turn pick-turn 2 human human typed "what is pending?"
+        cat "$T/l.pick"
+        late_turn notice-turn 3 task_notification task-notification system "a task finished"
+    } > "$RECORDS/$LATE.jsonl"
+}
+
+# late_turn <turn> <index> <turnOrigin> <origin kind> <promptSource> <text>: a
+# user entry starting a turn, now, in $LATE's record. Its uuid is <turn>-id.
+late_turn() {
+    jq -nc --arg h "$LATE" --arg now "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" --arg id "$1" --argjson i "$2" \
+        --arg turn "$3" --arg kind "$4" --arg source "$5" --arg text "$6" \
+        '{type: "user", isSidechain: false, promptId: $id, turnPromptId: $id, sessionId: $h,
+          timestamp: $now, uuid: ($id + "-id"), origin: {kind: $kind}, promptSource: $source,
+          turnOrigin: $turn, turnPosition: {promptIndex: $i, turnIndex: $i},
+          message: {role: "user", content: $text}}'
+}
+
+# late_answer <question> [args]: output in $T/l.out, exit in $RC. It answers in
+# a session of its own: keeping the later words makes koto record the harness
+# session as that session's driver, and koto then takes answers there from no
+# other one.
+late_answer() {
+    PATH="${LATE_PATH:-$PATH}" CLAUDE_CODE_SESSION_ATTENDED=1 CLAUDE_CODE_SESSION_ID="$LATE" \
+        "$SHIRABE" question answer "$1" --in late "${@:2}" >"$T/l.out" 2>"$T/l.err"
+    RC=$?
+}
+
+content "$T/late1.json" "case late notice" "Which store, case late notice?"
+raise solo "$T/late1.json" --attempt "$(attempt solo)"
+Q_LATE=$(jq -r '.identity' "$T/raise.out")
+late_pick "$Q_LATE"
+
+# What this koto says of the records it couldn't read decides how the cases
+# that record a late pick run. LATE_PATH stays empty when it says there are none.
+LATE_PATH=""
+LATE_BY="this koto's own word that nothing was left unread"
+case "$(koto decisions history "$Q_LATE" 2>/dev/null \
+    | jq -r 'if has("unread") | not then "missing" elif .unread == [] then "empty" else "other" end')" in
+    empty)
+        echo "NOTE: this koto reports what it couldn't read: the late picks below are recorded on its own word"
+        ;;
+    missing)
+        echo "NOTE: this koto doesn't report what it couldn't read: its late pick is refused, and those recorded below have an empty list added to its history"
+        before=$(entries late)
+        late_answer "$Q_LATE"
+        if [ "$RC" -eq 1 ] && [ "$(entries late)" = "$before" ] \
+            && jq -e '.error.field == "records" and .error.pick == "SQLite" and .error.unread == []' "$T/l.out" >/dev/null; then
+            pass "a late pick is refused, printed, under a koto that doesn't report what it couldn't read"
+        else
+            fail "a late pick under this koto: exit $RC: $(cat "$T/l.out" "$T/l.err")"
+        fi
+        LATE_BY="an empty unread list added to this koto's history"
+        mkdir "$T/reporting"
+        cat > "$T/reporting/koto" <<EOF
+#!/usr/bin/env bash
+# The real koto, with the empty list a later one prints added to its history.
+if [ "\$1 \$2" = "decisions history" ]; then
+    out=\$("$(command -v koto)" "\$@") || { rc=\$?; printf '%s' "\$out"; exit "\$rc"; }
+    printf '%s\n' "\$out" | jq -c '. + {unread: []}'
+else
+    exec "$(command -v koto)" "\$@"
+fi
+EOF
+        chmod +x "$T/reporting/koto"
+        LATE_PATH="$T/reporting:$PATH"
+        ;;
+    *)
+        fail "koto decisions history prints an unread this test doesn't know, or nothing: $(koto decisions history "$Q_LATE" 2>&1 | head -c 800)"
+        ;;
+esac
+late_answer "$Q_LATE"
+if [ "$RC" -eq 0 ] && [ "$(jq -r '.reading' "$T/l.out")" = verified ] && [ "$(jq -r '.text' "$T/l.out")" = SQLite ]; then
+    pass "a pick is recorded, verified, after a notice ended its turn (on $LATE_BY)"
+else
+    fail "a pick after a notice: exit $RC: $(cat "$T/l.out" "$T/l.err")"
+fi
+
+content "$T/late2.json" "case late typed" "Which store, case late typed?"
+raise solo "$T/late2.json" --attempt "$(attempt solo)"
+Q_LATE=$(jq -r '.identity' "$T/raise.out")
+late_pick "$Q_LATE"
+LATER_WORDS="run the linter ZQXLATER too"
+late_turn later-turn 4 human human typed "$LATER_WORDS" >> "$RECORDS/$LATE.jsonl"
+before=$(entries late)
+late_answer "$Q_LATE"
+if [ "$RC" -eq 1 ] && [ "$(entries late)" = "$before" ] \
+    && jq -e --arg w "$LATER_WORDS" '.error.field == "turn" and (.error.typed_since | map(.text) == [$w])' "$T/l.out" >/dev/null; then
+    pass "a pick the owner typed something after is refused, printing it, with nothing recorded"
+else
+    fail "a pick after typing: exit $RC: $(cat "$T/l.out" "$T/l.err")"
+fi
+late_answer "$Q_LATE" --unrelated-through later-turn-id
+LATE_ID=$(jq -r '.id // empty' "$T/l.out")
+LATE_IN=$(jq -r '.session // empty' "$T/l.out")
+LATE_KEY=$(jq -r '.typed_since_kept.key // empty' "$T/l.out")
+if [ "$RC" -eq 0 ] && [ "$(jq -r '.reading' "$T/l.out")" = verified ] \
+    && [ "$(jq -r '.typed_since_kept.kept' "$T/l.out")" = true ] \
+    && koto decisions show "$LATE_IN" "$LATE_ID" 2>/dev/null \
+        | jq -e '[.. | strings | select(contains("later-turn-id"))] | length >= 1' >/dev/null \
+    && koto context get "$LATE_IN" "$LATE_KEY" 2>/dev/null \
+        | jq -e --arg w "$LATER_WORDS" '.ids == ["later-turn-id"] and .messages[0].text == $w' >/dev/null; then
+    pass "with --unrelated-through the pick is recorded, and the later words are kept in koto context (on $LATE_BY)"
+else
+    fail "a pick with --unrelated-through: exit $RC: $(cat "$T/l.out" "$T/l.err"; koto decisions show "$LATE_IN" "$LATE_ID" 2>&1 | head -c 800)"
+fi
+
+# The same pick once more: it is the answer already, so nothing is written.
+# From here on this koto's own history is read, with nothing added.
+LATE_PATH=""
+before=$(entries late)
+late_answer "$Q_LATE"
+if [ "$RC" -eq 0 ] && [ "$(entries late)" = "$before" ] \
+    && jq -e --arg id "$LATE_ID" '.already_recorded == true and .id == $id and .text == "SQLite"' "$T/l.out" >/dev/null; then
+    pass "a late pick that is the answer already exits 0 and records nothing"
+else
+    fail "a late pick recorded already: exit $RC: $(cat "$T/l.out" "$T/l.err")"
+fi
+
+# The owner picked SQLite here, then answered Postgres in another session.
+content "$T/late3.json" "case late answered" "Which store, case late answered?"
+raise solo "$T/late3.json" --attempt "$(attempt solo)"
+Q_LATE=$(jq -r '.identity' "$T/raise.out")
+late_pick "$Q_LATE"
+answer_fresh "$Q_LATE" "Postgres"
+ELSEWHERE=$(jq -r '.id // empty' "$T/a.out")
+before=$(entries late)
+late_answer "$Q_LATE"
+if [ "$RC" -eq 1 ] && [ -n "$ELSEWHERE" ] && [ "$(entries late)" = "$before" ] \
+    && jq -e --arg id "$ELSEWHERE" '.error.field == "answered" and .error.closed_by.text == "Postgres"
+        and (.error.closed_by.entry | endswith(":" + $id))' "$T/l.out" >/dev/null \
+    && koto decisions history "$Q_LATE" 2>/dev/null | jq -e --arg id "$ELSEWHERE" '.answer.id == $id' >/dev/null; then
+    pass "a late pick over an answer given elsewhere is refused, printing it, and the answer stays"
+else
+    fail "a late pick over an answer: exit $RC, elsewhere $ELSEWHERE: $(cat "$T/l.out" "$T/l.err")"
+fi
+# The step that refusal ends in.
+STEP=$(jq -r '.error.message | contains("in a new prompt with the header, text and options")' "$T/l.out")
+answer_fresh "$Q_LATE" "SQLite" "$T/l.render"
+if [ "$STEP" = true ] && [ "$RC" -eq 0 ] && [ "$(jq -r '.reading' "$T/a.out")" = verified ]; then
+    pass "the step that refusal names, a new prompt answered in its own turn, is recorded"
+else
+    fail "the step after a refused late pick: named $STEP, exit $RC: $(cat "$T/a.out" "$T/a.err")"
+fi
+
+# A question raised with options of its own, which shirabe doesn't raise or
+# render: koto records it, and its prompt is built from koto's own content.
+jq -n '{need_kind: "ask", context: "The build cache is lost on every runner restart.",
+    problem: "Two stores fit.", options: [
+        {label: "SQLite", meaning: "confirmed", description: "One file.", reason: "No server to run."},
+        {label: "Postgres", meaning: "declined", description: "A server.", reason: "Shared across runners."}]}' > "$T/need.json"
+OPT_ID=$(koto decisions record solo --kind escalate --outcome escalated --subject question="Which store, case own options?" \
+    --subject text="Which store, case own options?" --subject label="case own options" \
+    --subject recipient=person:owner --subject need=decision --basis "solo:$(attempt solo)" \
+    --need-file "$T/need.json" --by session 2>"$T/opt.err" | jq -r '.id // .decision.id // empty')
+Q_OPT="${Q_LATE%/*}/$OPT_ID"
+koto decisions content read "$Q_OPT" > "$T/opt.content" 2>>"$T/opt.err"
+jq --slurpfile c "$T/opt.content" --arg h "$(koto decisions show solo "$OPT_ID" 2>>"$T/opt.err" | jq -r .prompt_header)" '
+    .prompts[0].questions[0] |= (.header = $h | .question = $c[0].question
+        | .options = [$c[0].options[] | {label, description}])' "$T/l.render" > "$T/opt.render"
+answer_fresh "$Q_OPT" "SQLite" "$T/opt.render"
+OPT_FIRST=$(jq -r '.id // empty' "$T/a.out")
+answer_fresh "$Q_OPT" "Postgres" "$T/opt.render"
+if [ -n "$OPT_FIRST" ] && [ "$RC" -eq 1 ] \
+    && jq -e --arg q "$Q_OPT" '.error.field == "answered" and .error.closed_by.text == "SQLite"
+        and (.error.message | contains("raise a new question whose text names " + $q))' "$T/a.out" >/dev/null; then
+    pass "another pick on a question with options of its own is refused, and what is recorded stands"
+else
+    fail "another pick on a question with options: first $OPT_FIRST, exit $RC: $(cat "$T/opt.err" "$T/a.out" "$T/a.err")"
+fi
+# koto's own answer to that pick, which the refusal goes by.
+OPT_H=$(harness_id)
+record "$T/opt.render" "$OPT_H" "Postgres" none
+OPT_CALL=$(jq -r 'select(.type == "assistant") | .message.content[]? | select(.type == "tool_use") | .id' "$RECORDS/$OPT_H.jsonl" | head -1)
+CLAUDE_CODE_SESSION_ID="$OPT_H" koto decisions answer solo "$OPT_ID" --in manager --by person:owner \
+    --prompt "$OPT_H/$OPT_CALL/1" >"$T/k.out" 2>"$T/k.err"
+RC=$?
+if [ "$RC" -ne 0 ] && grep -q "already closed" "$T/k.out" "$T/k.err" \
+    && koto decisions history "$Q_OPT" 2>/dev/null | jq -e --arg id "$OPT_FIRST" '.answer.id == $id' >/dev/null; then
+    pass "koto itself takes no second pick on a question with options of its own"
+else
+    fail "koto on a second pick on a question with options: exit $RC: $(cat "$T/k.out" "$T/k.err")"
+fi
+content "$T/optnew.json" "case own options again" "The store recorded for $Q_OPT is SQLite. Which store now?"
+raise solo "$T/optnew.json" --attempt "$(attempt solo)"
+Q_NEW=$(jq -r '.identity // empty' "$T/raise.out")
+answer_fresh "$Q_NEW" "Postgres"
+if [ -n "$Q_NEW" ] && [ "$RC" -eq 0 ] && [ "$(jq -r '.reading' "$T/a.out")" = verified ]; then
+    pass "the step that refusal names, a new question naming the old one, takes the owner's answer"
+else
+    fail "a new question naming the old one: exit $RC: $(cat "$T/raise.err" "$T/a.out" "$T/a.err")"
 fi
 
 # An identity no question has.
@@ -614,10 +986,595 @@ if koto decisions answer --help 2>&1 | grep -q -- '--typed'; then
     fi
 else
     echo "SKIP: this koto's decisions answer has no --typed -- the typed-answer cases did not run"
+    not_run "the typed-answer cases" "this koto's decisions answer has no --typed"
+fi
+
+# --- the owner's typed word on a unit -----------------------------------------
+
+printf '%s' '[{"unit":"#12","worker":"store-choice","repo":"acme/app","pull_request":""}]' > "$T/holdings.json"
+koto context add manager record/holdings --from-file "$T/holdings.json" >/dev/null 2>"$T/ctx.err" \
+    || fail "koto context add record/holdings: $(cat "$T/ctx.err")"
+sleep 1
+h=$(harness_id)
+RULING_TEXT='--store-choice aside, store-choice is handled elsewhere.'
+typed_record "$h" "$RULING_TEXT" ""
+CLAUDE_CODE_SESSION_ATTENDED=1 CLAUDE_CODE_SESSION_ID="$h" "$SHIRABE" question ruling \
+    --in manager --unit store-choice >"$T/t.out" 2>"$T/t.err"
+RC=$?
+read -r R_IN R_ID < "$T/t.out"
+if [ "$RC" -eq 0 ] && [ "$R_IN" = manager ] \
+    && koto decisions show manager "$R_ID" 2>/dev/null \
+        | jq -e --arg t "$RULING_TEXT" --arg e "$h/typed-turn" '
+            ([.. | strings] | (index([$t]) != null) and (index(["unit:store-choice"]) != null)
+                and any(.[]; endswith($e)))
+            and ([.. | objects | select(.kind? == "person")] | length >= 1)' >/dev/null; then
+    pass "what the owner typed about a unit is recorded as their decision on it, with the text and the turn"
+else
+    fail "ruling: exit $RC: $(cat "$T/t.out" "$T/t.err"; koto decisions show manager "$R_ID" 2>&1 | head -c 800)"
+fi
+
+# The same turn, read by a run that started after it: the unit was carried in.
+sleep 1
+koto init later --template "$T/two.md" >/dev/null 2>"$T/init.err" || fail "koto init later: $(cat "$T/init.err")"
+koto context add later record/holdings --from-file "$T/holdings.json" >/dev/null 2>"$T/ctx.err" \
+    || fail "koto context add record/holdings: $(cat "$T/ctx.err")"
+before=$(entries later)
+CLAUDE_CODE_SESSION_ATTENDED=1 CLAUDE_CODE_SESSION_ID="$h" "$SHIRABE" question ruling \
+    --in later --unit store-choice >"$T/t.out" 2>"$T/t.err"
+RC=$?
+if [ "$RC" -eq 9 ] && [ "$(jq -r '.error.check' "$T/t.out")" = before-dispatch ] \
+    && [ "$(entries later)" = "$before" ]; then
+    pass "a turn typed before a carried unit's run started is refused (exit 9) with nothing recorded"
+else
+    fail "ruling before the run started: exit $RC: $(cat "$T/t.out" "$T/t.err")"
 fi
 
 else
     skip_record "the answer and typed-answer cases"
+fi
+
+# --- a ground reserved for the owner, across a takeover ----------------------
+
+# crew raises to boss, one question per reserved ground and one with none;
+# boss2 then takes boss's place through koto's fence. crew's origin still
+# names boss, so nothing on crew's chain leads to boss2.
+start() { # start <session> [koto init flags...]
+    local s=$1
+    shift
+    koto init "$s" --template "$T/two.md" "$@" >/dev/null 2>"$T/init.err" \
+        || { fail "koto init $s: $(cat "$T/init.err")"; finish; }
+}
+# grounded <session> <ground> [more args...] -> the id of its undecided attempt
+grounded() {
+    local s=$1 g=$2
+    shift 2
+    "$SHIRABE" question attempt --in "$s" --what "which store" --result undecided --ground "$g" "$@" 2>"$T/att.err" \
+        | jq -r '.id // empty'
+}
+# settled <identity> <session>: settle it there, output in $T/settle.out, exit in $RC
+settled() {
+    "$SHIRABE" question settle "$1" --in "$2" --chosen SQLite --reason "one file" >"$T/settle.out" 2>"$T/settle.err"
+    RC=$?
+}
+# holds <ground> <entry>: the last settle was refused on that ground and entry
+holds() {
+    [ "$RC" -eq 1 ] && jq -e --arg g "$1" --arg by "$2" \
+        '.error | .field == "ground" and .ground == $g and .recorded_by == $by and (.message | contains($by))' "$T/settle.out" >/dev/null
+}
+
+start top
+start boss --dispatched-by top
+start crew --dispatched-by boss
+RESERVED="contradicts-answer changes-scope outward-facing reserved-step"
+: > "$T/grounded.tsv"
+for g in $RESERVED; do
+    a=$(grounded crew "$g")
+    content "$T/g.json" "store $g" "Which store, on $g?"
+    raise crew "$T/g.json" --attempt "$a"
+    [ -n "$a" ] && [ "$RC" -eq 0 ] || { fail "crew's question on $g: $(cat "$T/att.err" "$T/raise.out")"; finish; }
+    printf '%s %s crew:%s\n' "$g" "$(jq -r '.identity' "$T/raise.out")" "$a" >> "$T/grounded.tsv"
+done
+content "$T/g.json" "store plain" "Which store, on no ground?"
+raise crew "$T/g.json" --attempt "$(attempt crew)"
+PLAIN=$(jq -r '.identity' "$T/raise.out")
+content "$T/g.json" "store aside" "Which store, with a bystander's ground?"
+raise crew "$T/g.json" --attempt "$(attempt crew)"
+ASIDE=$(jq -r '.identity' "$T/raise.out")
+content "$T/g.json" "store above" "Which store, with a ground above?"
+raise crew "$T/g.json" --attempt "$(attempt crew)"
+ABOVE=$(jq -r '.identity' "$T/raise.out")
+
+while read -r g q by; do
+    settled "$q" boss
+    if holds "$g" "$by"; then pass "before a takeover, settle refuses boss on $g"
+    else fail "before a takeover, boss's settle on $g exited $RC: $(cat "$T/settle.out" "$T/settle.err")"; fi
+done < "$T/grounded.tsv"
+
+# A dispatcher passes a question up to top on a ground, and its raiser then
+# closes it on a decision of top's that covers it. The dispatcher's ground
+# doesn't stop the raiser once koto calls the dispatcher's chain complete,
+# which it does only for a session newer than the first successor the store
+# recorded. boss is older than that; lead isn't.
+C_TOP=$(koto decisions record top --kind judgment --outcome settled --subject what="which store" --by session 2>/dev/null \
+    | jq -r '.id // .decision.id // empty')
+# past <identity> <raiser> <dispatcher>: pass it up from one, settle it in the other
+past() {
+    PASSED=$(grounded "$3" changes-scope --basis "$2:${1#*/}")
+    "$SHIRABE" question pass-up "$1" --in "$3" --ground changes-scope --attempt "$PASSED" >"$T/up.out" 2>&1 \
+        || fail "$3's pass-up: $(cat "$T/up.out")"
+    "$SHIRABE" question settle "$1" --in "$2" --chosen SQLite --reason "top decided it" --basis "top:$C_TOP" \
+        >"$T/settle.out" 2>"$T/settle.err"
+    RC=$?
+}
+past "$ABOVE" crew boss
+if holds changes-scope "boss:$PASSED"; then
+    pass "a ground above the raiser holds while koto can't say its session was never replaced"
+else
+    fail "crew's settle past boss's ground exited $RC: $(cat "$T/settle.out" "$T/settle.err")"
+fi
+
+start spare
+start spare2 --continues spare --supersede --expect-state "$(koto status spare 2>/dev/null | jq -r .current_state)"
+start lead --dispatched-by top
+start hand --dispatched-by lead
+content "$T/g.json" "store hand" "Which store, with lead's ground above?"
+raise hand "$T/g.json" --attempt "$(attempt hand)"
+past "$(jq -r '.identity' "$T/raise.out")" hand lead
+if [ "$RC" -eq 0 ]; then pass "a raiser closes its question past a ground its dispatcher passed it up on"
+else fail "hand's settle past lead's ground exited $RC: $(cat "$T/settle.out" "$T/settle.err")"; fi
+
+# lead2 records a ground on its worker's question and finishes; its name then
+# passes to a new run, whose own decision takes the same id. The old run's
+# ground still holds.
+start lead2 --dispatched-by top
+start hand2 --dispatched-by lead2
+content "$T/g.json" "store hand2" "Which store, with a ground by a run whose name was reused?"
+raise hand2 "$T/g.json" --attempt "$(attempt hand2)"
+REUSED=$(jq -r '.identity' "$T/raise.out")
+OLD=$(grounded lead2 outward-facing --basis "hand2:${REUSED#*/}")
+printf '{"done":"yes"}\n' > "$T/done.json"
+koto next lead2 --no-cleanup --with-data "@$T/done.json" >"$T/next.out" 2>&1 || fail "lead2's finish: $(cat "$T/next.out")"
+start lead2 --dispatched-by top --replace-terminal
+NEW=$(attempt lead2)
+settled "$REUSED" lead2
+if [ -n "$OLD" ] && [ "$OLD" = "$NEW" ] && holds outward-facing "lead2:$OLD"; then
+    pass "a ground by a finished run holds after its name passed to a new one"
+else
+    fail "lead2's settle past the old lead2's ground (ids $OLD, $NEW) exited $RC: $(cat "$T/settle.out" "$T/settle.err")"
+fi
+# The name the refusal gives for the entry shows it, where lead2 shows the new
+# run's decision.
+AT=$(jq -r '.error.readable_as // empty' "$T/settle.out")
+if [ -n "$AT" ] && koto decisions show "${AT%%:*}" "${AT#*:}" 2>/dev/null \
+    | jq -e '.decision.reason | contains("ground: outward-facing")' >/dev/null; then
+    pass "and the refusal gives a name koto shows that ground under"
+else
+    fail "the name lead2's refusal gives ($AT) doesn't show the ground: $(cat "$T/settle.out")"
+fi
+
+# The same reuse, with no reserved ground on the old run's entry: koto lists
+# the old run under another name with the same session id, and settle reads
+# the entry there.
+# reuse <session>: finish it and start a new run under its name. The name the
+# old run has now is left in $MOVED.
+reuse() {
+    koto next "$1" --no-cleanup --with-data "@$T/done.json" >"$T/next.out" 2>&1 || fail "$1's finish: $(cat "$T/next.out")"
+    MOVED=$(koto init "$1" --template "$T/two.md" --dispatched-by top --replace-terminal 2>"$T/init.err" | jq -r '.moved_to // empty')
+    [ -n "$MOVED" ] || { fail "koto moved no run aside for $1: $(cat "$T/init.err")"; finish; }
+}
+# asked_of <session>: start it with a worker whose question it holds, and record
+# its attempt on that question, with no ground. Sets $REUSED and $OLD.
+asked_of() {
+    start "$1" --dispatched-by top
+    start "$1-hand" --dispatched-by "$1"
+    content "$T/g.json" "store $1" "Which store, asked of $1?"
+    raise "$1-hand" "$T/g.json" --attempt "$(attempt "$1-hand")"
+    REUSED=$(jq -r '.identity' "$T/raise.out")
+    OLD=$("$SHIRABE" question attempt --in "$1" --what "which store" --result undecided \
+        --basis "$1-hand:${REUSED#*/}" 2>"$T/att.err" | jq -r '.id // empty')
+    [ -n "$OLD" ] || { fail "$1's attempt on its worker's question: $(cat "$T/att.err")"; finish; }
+}
+# went_ahead: the last settle was recorded and the question is closed
+went_ahead() {
+    [ "$RC" -eq 0 ] && [ "$(koto decisions history "$REUSED" 2>/dev/null | jq -r '.open')" = false ]
+}
+
+asked_of lead3
+reuse lead3
+NEW=$(attempt lead3)
+# What the real koto keeps under the new name: the old run's decision, by its
+# old name and its own session id, where the name shows the new run's.
+if [ "$OLD" = "$NEW" ] && [ "$(koto decisions show "$MOVED" "$OLD" 2>/dev/null | jq -r '.decision.session.name')" = lead3 ] \
+    && [ "$(koto decisions show "$MOVED" "$OLD" 2>/dev/null | jq -r '.decision.session.id')" \
+        != "$(koto decisions show lead3 "$OLD" 2>/dev/null | jq -r '.decision.session.id')" ]; then
+    pass "koto keeps a replaced run's decision under the name it moved the run to"
+else
+    fail "lead3's old decision under $MOVED: $(koto decisions show "$MOVED" "$OLD" 2>&1)"
+fi
+settled "$REUSED" lead3
+if went_ahead; then pass "a finished run's entry with no reserved ground is settled past after its name passed to a new one"
+else fail "lead3's settle past the old lead3's entry exited $RC: $(cat "$T/settle.out" "$T/settle.err")"; fi
+
+asked_of lead4
+reuse lead4
+settled "$REUSED" lead4
+if went_ahead; then pass "so is one whose id the new run holds no decision for"
+else fail "lead4's settle, the new run holding no decision, exited $RC: $(cat "$T/settle.out" "$T/settle.err")"; fi
+
+# The run that took the name is gone too, so the name shows nothing at all.
+asked_of lead7
+reuse lead7
+koto session cleanup lead7 >"$T/cleanup.out" 2>&1 || fail "lead7's removal: $(cat "$T/cleanup.out")"
+"$SHIRABE" question settle "$REUSED" --in lead7-hand --basis "$MOVED:$OLD" --chosen SQLite --reason "one file" \
+    >"$T/settle.out" 2>"$T/settle.err"
+RC=$?
+if went_ahead; then pass "so is one whose name no run holds any more"
+else fail "the settle past lead7's entry, lead7 being gone, exited $RC: $(cat "$T/settle.out" "$T/settle.err")"; fi
+
+# Reused twice: the entry is the oldest run's. The middle run and the newest
+# each hold a decision with the same id, the middle one's with a ground.
+asked_of lead5
+reuse lead5
+OLDEST=$MOVED
+MID=$(grounded lead5 outward-facing)
+reuse lead5
+NEW=$(attempt lead5)
+settled "$REUSED" lead5
+if [ "$OLDEST" != "$MOVED" ] && [ "$OLD" = "$MID" ] && [ "$OLD" = "$NEW" ] && went_ahead; then
+    pass "a name reused twice is read from the run that recorded the entry"
+else
+    fail "lead5's settle after two reuses ($OLDEST, $MOVED, ids $OLD, $MID, $NEW) exited $RC: $(cat "$T/settle.out" "$T/settle.err")"
+fi
+
+# The old run goes between koto's answer about the history, which still lists
+# its entry, and the lookup: a wrapper leaves it out of `koto session list`
+# and hands every other call to the real koto.
+asked_of lead6
+reuse lead6
+attempt lead6 >/dev/null
+mkdir -p "$T/unlisted"
+KOTO_REAL=$(command -v koto)
+{
+    printf '#!/bin/sh\n'
+    printf 'if [ "$1 $2" = "session list" ]; then\n'
+    printf '    "%s" "$@" | jq --arg gone "%s" '\''map(select(.id != $gone))'\''\n' "$KOTO_REAL" "$MOVED"
+    printf 'else\n    exec "%s" "$@"\nfi\n' "$KOTO_REAL"
+} > "$T/unlisted/koto"
+chmod +x "$T/unlisted/koto"
+PATH="$T/unlisted:$PATH" "$SHIRABE" question settle "$REUSED" --in lead6 --chosen SQLite --reason "one file" \
+    >"$T/settle.out" 2>"$T/settle.err"
+RC=$?
+if [ "$RC" -eq 1 ] \
+    && jq -e --arg e "lead6:$OLD" '.error | .field == "ground" and .entry == $e and (.message | contains("lists no run with the session id"))' "$T/settle.out" >/dev/null; then
+    pass "an entry whose run koto no longer lists still refuses the settle, saying so"
+else
+    fail "lead6's settle with its old run unlisted exited $RC: $(cat "$T/settle.out" "$T/settle.err")"
+fi
+settled "$REUSED" lead6
+if went_ahead; then pass "and is settled once koto lists the run again"
+else fail "lead6's settle with its old run listed exited $RC: $(cat "$T/settle.out" "$T/settle.err")"; fi
+
+BS=$(koto status boss 2>/dev/null | jq -r '.current_state')
+start boss2 --continues boss --supersede --expect-state "$BS"
+
+while read -r g q by; do
+    settled "$q" boss2
+    if holds "$g" "$by" && koto decisions history "$q" 2>/dev/null | jq -e '.open' >/dev/null; then
+        pass "after a takeover, settle refuses the new coordinator on $g, the question still open"
+    else
+        fail "after a takeover, boss2's settle on $g exited $RC: $(cat "$T/settle.out" "$T/settle.err")"
+    fi
+done < "$T/grounded.tsv"
+
+settled "$PLAIN" boss2
+if [ "$RC" -eq 0 ] && [ "$(koto decisions history "$PLAIN" 2>/dev/null | jq -r '.open')" = false ]; then
+    pass "after a takeover, the new coordinator settles a question with no reserved ground"
+else
+    fail "boss2's settle of the plain question exited $RC: $(cat "$T/settle.out" "$T/settle.err")"
+fi
+
+# A second takeover on top of the first.
+BS=$(koto status boss2 2>/dev/null | jq -r '.current_state')
+start boss3 --continues boss2 --supersede --expect-state "$BS"
+while read -r g q by; do
+    settled "$q" boss3
+    if holds "$g" "$by"; then pass "after a second takeover, settle refuses the newest coordinator on $g"
+    else fail "after a second takeover, boss3's settle on $g exited $RC: $(cat "$T/settle.out" "$T/settle.err")"; fi
+done < "$T/grounded.tsv"
+
+# solo is in another tree; its attempt names the question, which ties it.
+a=$(grounded solo outward-facing --basis "crew:${ASIDE#*/}")
+settled "$ASIDE" boss3
+if [ -n "$a" ] && holds outward-facing "solo:$a"; then
+    pass "a ground recorded by a session outside the settling session's chain refuses the settle and is named"
+else
+    fail "boss3's settle past solo's ground exited $RC: $(cat "$T/settle.out" "$T/settle.err")"
+fi
+
+# A takeover by carry: haul2 is dispatched by haul, the run it carried, and
+# haul's coord/carried-by key is all that says haul was taken over. haul is
+# newer than the first successor the store recorded, so without the key its
+# ground reads as one above haul2, and the settle goes to koto.
+start haul --dispatched-by top
+start mate --dispatched-by haul
+content "$T/g.json" "store mate" "Which store, across a carry?"
+raise mate "$T/g.json" --attempt "$(attempt mate)"
+CARRIED=$(jq -r '.identity' "$T/raise.out")
+a=$(grounded haul reserved-step --basis "mate:${CARRIED#*/}")
+start haul2 --dispatched-by haul
+settled "$CARRIED" haul2
+if [ -n "$a" ] && [ "$RC" -eq 4 ]; then
+    pass "before a carry, a ground recorded above the settling session leaves the settle to koto"
+else
+    fail "haul2's settle under a running haul exited $RC: $(cat "$T/settle.out" "$T/settle.err")"
+fi
+printf 'haul2' | koto context add haul coord/carried-by >/dev/null 2>"$T/ctx.err" \
+    || fail "haul's coord/carried-by: $(cat "$T/ctx.err")"
+settled "$CARRIED" haul2
+if [ -n "$a" ] && holds reserved-step "haul:$a"; then
+    pass "after a takeover by carry, settle refuses the new coordinator on the old one's ground"
+else
+    fail "haul2's settle after the carry exited $RC: $(cat "$T/settle.out" "$T/settle.err")"
+fi
+
+# A question that waits on an anchor. The refusal's commands are what a
+# session that took the anchor over runs, so koto has to take them.
+koto session anchor open --harness-session qct --source startup >"$T/anchor.out" 2>&1 \
+    || fail "koto session anchor open: $(cat "$T/anchor.out")"
+koto session anchor open --harness-session qct2 --source startup >"$T/anchor.out" 2>&1 \
+    || fail "koto session anchor open: $(cat "$T/anchor.out")"
+# held <anchor> <session> [koto init flags...]: start a session the anchor holds
+held() {
+    local a=$1
+    shift
+    KOTO_ANCHOR=$a
+    export KOTO_ANCHOR
+    start "$@"
+    unset KOTO_ANCHOR
+}
+held anchor-qct helm
+start deck --dispatched-by anchor-qct
+# helm2 takes over what helm drove, under an anchor of its own.
+held anchor-qct2 helm2 --continues helm --supersede --expect-state "$BS"
+a=$(grounded deck changes-scope)
+content "$T/g.json" "store deck" "Which store, asked of an anchor?"
+raise deck "$T/g.json" --attempt "$a"
+ANCHORED=$(jq -r '.identity' "$T/raise.out")
+settled "$ANCHORED" helm2
+if holds changes-scope "deck:$a" \
+    && jq -e --arg up "shirabe question pass-up $ANCHORED --in anchor-qct --ground changes-scope" \
+        --arg basis "--in anchor-qct --basis deck:${ANCHORED#*/}" \
+        '.error | (.message | contains($up) and contains($basis) and contains("Any other session leaves it there.")
+                and contains("--in anchor-qct --moot"))
+            and (has("moot_command") | not)' "$T/settle.out" >/dev/null; then
+    pass "a session that took over an anchor is told to pass the question up in the anchor's name"
+else
+    fail "helm2's settle of the anchor's question exited $RC: $(cat "$T/settle.out" "$T/settle.err")"
+fi
+# anchored_up <session>: pass the anchor's question up from it, exit in $RC.
+# The attempt is named with its session: a continued run's list holds its
+# predecessors' attempts too, whose ids repeat.
+anchored_up() {
+    local own
+    own=$(grounded "$1" changes-scope --basis "deck:${ANCHORED#*/}")
+    "$SHIRABE" question pass-up "$ANCHORED" --in "$1" --ground changes-scope --attempt "$1:$own" >"$T/up.out" 2>"$T/up.err"
+    RC=$?
+}
+for who in helm2 boss3; do
+    anchored_up "$who"
+    if [ "$RC" -eq 4 ] && jq -e '.error.field == "in"' "$T/up.out" >/dev/null; then
+        pass "koto refuses the anchor's pass-up in the name of $who (helm2 took the anchor over, boss3 is unrelated)"
+    else
+        fail "$who's pass-up in its own name exited $RC: $(cat "$T/up.out" "$T/up.err")"
+    fi
+done
+anchored_up anchor-qct
+if [ "$RC" -eq 0 ] && [ "$(jq -r '.addressee' "$T/up.out")" = "person:owner" ]; then
+    pass "koto takes the pass-up the refusal names, in the anchor's name"
+else
+    fail "the pass-up in the anchor's name exited $RC: $(cat "$T/up.out" "$T/up.err")"
+fi
+content "$T/g.json" "store moot" "Which store, ruled moot?"
+raise deck "$T/g.json" --attempt "$(attempt deck)"
+MOOT=$(jq -r '.identity' "$T/raise.out")
+# mooted <session>: close that question as moot from it, exit in $RC
+mooted() {
+    "$SHIRABE" question settle "$MOOT" --in "$1" --moot --owner-note "not needed" --reason "ruled moot" >"$T/settle.out" 2>"$T/settle.err"
+    RC=$?
+}
+for who in helm2 boss3; do
+    mooted "$who"
+    if [ "$RC" -eq 4 ] && jq -e '.error.field == "in"' "$T/settle.out" >/dev/null; then
+        pass "koto refuses the anchor's moot close in the name of $who"
+    else
+        fail "$who's moot close in its own name exited $RC: $(cat "$T/settle.out" "$T/settle.err")"
+    fi
+done
+mooted anchor-qct
+if [ "$RC" -eq 0 ] && jq -e '.moot == true' "$T/settle.out" >/dev/null; then
+    pass "koto takes the moot close the refusal names, in the anchor's name"
+else
+    fail "the moot close in the anchor's name exited $RC: $(cat "$T/settle.out" "$T/settle.err")"
+fi
+
+# --- an answer given through an app ------------------------------------------
+
+koto init app --template "$T/two.md" >/dev/null 2>"$T/init.err" || fail "koto init app: $(cat "$T/init.err")"
+# koto takes such an answer only by an option in its own record, and raise
+# puts none there, so the question is recorded with koto directly.
+jq -n '{
+    need_kind: "ask",
+    context: "The build cache is lost on every runner restart.",
+    problem: "Two stores fit, and they differ in what an operator has to run.",
+    options: [
+        {label: "SQLite", meaning: "confirmed", description: "One file.", reason: "No server to run."},
+        {label: "Postgres", meaning: "declined", description: "A server.", reason: "Shared across runners."}
+    ]
+}' >"$T/need-app.json"
+koto decisions record app --kind escalate --outcome escalated --subject question=store \
+    --subject text="Which store should the build cache use?" --subject label="app store" \
+    --subject recipient=person:owner --subject need=decision --basis "app:$(attempt app)" \
+    --need-file "$T/need-app.json" --by session >"$T/app.out" 2>"$T/app.err"
+Q_APP=$(jq -r 'select(.id) | "\(.decision.session.id)/\(.id)"' "$T/app.out")
+env -u CLAUDE_CODE_SESSION_ID -u KOTO_ANCHOR koto decisions answer app "${Q_APP##*/}" \
+    --by person:owner --program desk-app --option SQLite >"$T/app-ans.out" 2>>"$T/app.err"
+APP_ANS=$(jq -r '.decision.id // .id // empty' "$T/app-ans.out")
+[ -n "$APP_ANS" ] || fail "koto took no answer through an app: $(cat "$T/app.out" "$T/app-ans.out" "$T/app.err")"
+APP_NOTE="$(koto session dir app)/koto-verified-here"
+# app_reads: every read of that question and its answer, in $T/app-*.out
+app_reads() {
+    "$SHIRABE" question precedent --in app --label "app store" >"$T/app-prec.out" 2>"$T/app.err"
+    "$SHIRABE" question pending --in app >"$T/app-pending.out" 2>>"$T/app.err"
+    "$SHIRABE" question render "$Q_APP" >"$T/app-render.out" 2>>"$T/app.err"
+    RENDER_RC=$?
+    APP_OPEN=$(jq --arg q "$Q_APP" '[.questions[], .needs[], .held[], .incomplete[] | select(.identity == $q)] | length' "$T/app-pending.out" 2>/dev/null)
+}
+# app_settle: settle a second question under the label on that answer, exit in $RC
+content "$T/app2.json" "app store" "Which store should the second cache use?"
+raise app "$T/app2.json" --attempt "$(attempt app)"
+Q_APP2=$(jq -r '.identity // empty' "$T/raise.out")
+app_settle() {
+    "$SHIRABE" question settle "$Q_APP2" --in app --chosen SQLite --reason "the owner chose SQLite" \
+        --basis "app:$APP_ANS" >"$T/settle.out" 2>"$T/settle.err"
+    RC=$?
+}
+app_seen() {
+    "$SHIRABE" question seen "app:$APP_ANS" --in app >"$T/seen.out" 2>"$T/seen.err"
+    RC=$?
+}
+
+app_reads
+if jq -e --arg q "$Q_APP" --arg b "app:$APP_ANS" '.answers | length == 1 and .[0].identity == $q and .[0].basis == $b
+        and .[0].reading == "program" and .[0].program == "desk-app" and .[0].text == "SQLite"' "$T/app-prec.out" >/dev/null; then
+    pass "precedent lists an answer given through an app, with its reading and the app's name"
+else
+    fail "precedent of an app's answer: $(cat "$T/app-prec.out" "$T/app.err")"
+fi
+if [ "$APP_OPEN" = 0 ] \
+    && jq -e --arg q "$Q_APP" '[.unseen[] | select(.identity == $q and .reading == "program" and .program == "desk-app")] | length == 1' "$T/app-pending.out" >/dev/null \
+    && jq -e --arg q "$Q_APP" '[.answered[] | select(.identity == $q)] | length == 1' "$T/app-pending.out" >/dev/null; then
+    pass "pending lists that question as answered and unseen, saying which way the answer came, and not as open"
+else
+    fail "pending of a question answered through an app lists it open $APP_OPEN times: $(cat "$T/app-pending.out" "$T/app.err")"
+fi
+[ "$RENDER_RC" -eq 8 ] && pass "render refuses the question answered through an app as closed (exit 8)" \
+    || fail "render of a question answered through an app exited $RENDER_RC: $(cat "$T/app-render.out")"
+
+mv "$APP_NOTE" "$T/app-note" || fail "no $APP_NOTE to move aside"
+before=$(koto decisions list app --format v1 2>/dev/null | cksum)
+app_reads
+if jq -e '.answers == []' "$T/app-prec.out" >/dev/null && [ "$APP_OPEN" = 1 ] && [ "$RENDER_RC" -ne 8 ] \
+    && jq -e --arg q "$Q_APP" '[.unseen[], .answered[] | select(.identity == $q)] == []' "$T/app-pending.out" >/dev/null; then
+    pass "where koto doesn't count the app's answer, precedent and pending leave it out and the question is open"
+else
+    fail "an app's answer koto doesn't count: open $APP_OPEN times, render $RENDER_RC: $(cat "$T/app-prec.out" "$T/app-pending.out" "$T/app.err")"
+fi
+app_seen
+if [ "$RC" -eq 1 ] && jq -e '.error.field == "answer" and .error.reading == "program"' "$T/seen.out" >/dev/null; then
+    pass "seen refuses an app's answer koto doesn't count here"
+else
+    fail "seen of an app's answer koto doesn't count exited $RC: $(cat "$T/seen.out" "$T/seen.err")"
+fi
+app_settle
+if [ "$RC" -eq 1 ] && jq -e '.error.field == "basis"' "$T/settle.out" >/dev/null \
+    && [ "$before" = "$(koto decisions list app --format v1 2>/dev/null | cksum)" ]; then
+    pass "settle refuses it as a basis, and nothing was recorded"
+else
+    fail "settle on an app's answer koto doesn't count exited $RC: $(cat "$T/settle.out" "$T/settle.err")"
+fi
+mv "$T/app-note" "$APP_NOTE" || fail "could not put $APP_NOTE back"
+
+app_seen
+if [ "$RC" -eq 0 ] && jq -e '.recorded == true' "$T/seen.out" >/dev/null; then
+    pass "seen marks an answer given through an app"
+else
+    fail "seen of an app's answer exited $RC: $(cat "$T/seen.out" "$T/seen.err")"
+fi
+app_settle
+[ "$RC" -eq 0 ] && pass "settle takes an answer given through an app as its basis" \
+    || fail "settle on an app's answer exited $RC: $(cat "$T/settle.out" "$T/settle.err")"
+
+# The gate's own test of whose answer it is, on an app's answer in the exact
+# form the koto release with koto#1286 prints: no `meaning`, the label as the
+# text. The function is run from its own text, with that form for `show`.
+gate_takes() {
+    (
+        eval "$(awk '$0 == "person_answer() {" { on = 1 } on { print } on && $0 == "}" { exit }' "$REPO/skills/work-on/scripts/decide-first-gate.sh")"
+        show() { jq "$1" "$REPO/scripts/fixtures/app-answer/show.json"; }
+        person_answer "$1" x
+    )
+}
+if gate_takes . && ! gate_takes '.counted = false' && ! gate_takes 'del(.counted)'; then
+    pass "decide-first-gate takes an app's answer with no meaning as the owner's only where koto counts it"
+else
+    fail "decide-first-gate's person_answer on an app's answer with no meaning"
+fi
+
+# --- an ask's command, and keys this version doesn't know --------------------
+
+koto init asker --template "$T/two.md" >/dev/null 2>"$T/init.err" || fail "koto init asker: $(cat "$T/init.err")"
+COMMAND='gh pr merge 12 --squash && echo "merged *12*"'
+content "$T/plain.json" "merge step" "Shall the merge go ahead?"
+jq --arg c "$COMMAND" '. + {command: $c}' "$T/plain.json" >"$T/cmd.json"
+raise asker "$T/cmd.json" --attempt "$(attempt asker)"
+Q_CMD=$(jq -r '.identity // empty' "$T/raise.out")
+koto decisions content read "$Q_CMD" >"$T/cmd.bytes" 2>"$T/cmd.err"
+"$SHIRABE" question render "$Q_CMD" >"$T/cmd-render.out" 2>>"$T/cmd.err"
+"$SHIRABE" question pending --in asker >"$T/cmd-pending.out" 2>>"$T/cmd.err"
+if [ -n "$Q_CMD" ] && [ "$(jq -r '.command' "$T/cmd.bytes")" = "$COMMAND" ] \
+    && [ "$(jq -r 'keys_unsorted | last' "$T/cmd.bytes")" = command ]; then
+    pass "an ask with a command is raised, and koto holds the command after every other key"
+else
+    fail "raise of an ask with a command: $(cat "$T/raise.out" "$T/raise.err" "$T/cmd.bytes" "$T/cmd.err")"
+fi
+if jq -e --arg q "$Q_CMD" --arg c "$COMMAND" '.prompts[0] | .commands[$q] == $c and (.text | contains("Command: " + $c))' "$T/cmd-render.out" >/dev/null \
+    && jq -e --arg q "$Q_CMD" --arg c "$COMMAND" '[.questions[] | select(.identity == $q and .command == $c)] | length == 1' "$T/cmd-pending.out" >/dev/null; then
+    pass "render and pending show the command as it was raised"
+else
+    fail "the command is not shown as raised: $(cat "$T/cmd-render.out" "$T/cmd-pending.out" "$T/cmd.err")"
+fi
+BAD_ATTEMPT=$(attempt asker)
+before=$(koto decisions list asker --format v1 2>/dev/null | cksum)
+jq '. + {command: "gh pr merge 12\nrm notes"}' "$T/plain.json" >"$T/bad-cmd.json"
+raise asker "$T/bad-cmd.json" --attempt "$BAD_ATTEMPT"
+if [ "$RC" -eq 1 ] && jq -e '.error.field == "command" and (.error.message | contains("`command`"))' "$T/raise.out" >/dev/null \
+    && [ "$before" = "$(koto decisions list asker --format v1 2>/dev/null | cksum)" ]; then
+    pass "a command that breaks a check is refused naming the field, and nothing is recorded"
+else
+    fail "raise of a command with a line break exited $RC: $(cat "$T/raise.out" "$T/raise.err")"
+fi
+
+# by_hand <keys>: hand koto that ask's stored bytes with <keys> after its
+# own, as a newer shirabe would store them -> its identity in $Q_HAND
+by_hand() {
+    { printf '%s' "$(sed 's/}$//' "$T/cmd.bytes")"; printf ',%s}' "$1"; } >"$T/hand.bytes"
+    local hash id
+    hash=$( (sha256sum "$T/hand.bytes" 2>/dev/null || shasum -a 256 "$T/hand.bytes") | cut -d' ' -f1)
+    id=$(koto decisions record asker --kind escalate --outcome escalated --subject question=q \
+        --subject text="Shall the merge go ahead?" --subject recipient=person:owner \
+        --subject label="merge step" --subject need=decision --subject packet="sha256:$hash" \
+        --basis "asker:$(attempt asker)" --by session 2>"$T/hand.err" | jq -r '.id // empty')
+    Q_HAND=$(koto decisions content write --file "$T/hand.bytes" asker "$id" 2>>"$T/hand.err" | jq -r '.question // empty')
+    [ -n "$Q_HAND" ] || fail "koto did not take the stored bytes with $1: $(cat "$T/hand.err")"
+}
+by_hand '"later":{"a": 1}'
+"$SHIRABE" question render "$Q_HAND" >"$T/hand.out" 2>>"$T/hand.err"
+RC=$?
+if [ "$RC" -eq 0 ] && jq -e --arg q "$Q_HAND" '.prompts[0] | .unknown_keys[$q] == ["later"] and (.text | contains("Not shown: this ask also holds later"))' "$T/hand.out" >/dev/null \
+    && [ "$(jq -c '.prompts[0].questions[0] | del(.header)' "$T/hand.out")" = "$(jq -c '.prompts[0].questions[0] | del(.header)' "$T/cmd-render.out")" ]; then
+    pass "an ask with a key this version doesn't know is rendered as the same question, the key named"
+else
+    fail "render of an ask with an unknown key exited $RC: $(cat "$T/hand.out" "$T/hand.err")"
+fi
+by_hand '"must_confirm":true'
+"$SHIRABE" question render "$Q_HAND" >"$T/hand.out" 2>>"$T/hand.err"
+RC=$?
+"$SHIRABE" question pending --in asker >"$T/hand-pending.out" 2>>"$T/hand.err"
+if [ "$RC" -eq 5 ] && jq -e '.error.code == "needs_newer_shirabe"' "$T/hand.out" >/dev/null \
+    && jq -e --arg q "$Q_HAND" '[.incomplete[] | select(.identity == $q)] | length == 1 and .[0].needs_newer_shirabe == true and (.[0] | has("withdraw") | not)' "$T/hand-pending.out" >/dev/null; then
+    pass "an ask with a must_ key is not rendered: it needs a newer shirabe, and no command to withdraw it is offered"
+else
+    fail "an ask with a must_ key: render exited $RC: $(cat "$T/hand.out" "$T/hand-pending.out" "$T/hand.err")"
 fi
 
 # --- the twenty-question limit ---------------------------------------------

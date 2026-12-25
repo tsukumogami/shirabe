@@ -75,8 +75,9 @@ pub enum Source {
     /// presents it itself.
     Stored,
     /// From another session: each part the raiser wrote is escaped and cut
-    /// with [`untrusted::text`], while the frame around it (the heading, the
-    /// option phrases, the paragraph breaks) stays as written.
+    /// with [`untrusted::text`], except the command, which is shown as stored,
+    /// while the frame around it (the heading, the option phrases, the
+    /// paragraph breaks) stays as written.
     Untrusted,
 }
 
@@ -99,6 +100,25 @@ fn shown(s: &str, source: Source) -> String {
         Source::Stored => s.to_string(),
         Source::Untrusted => untrusted::text(s),
     }
+}
+
+/// The paragraph that names the stored keys this version doesn't know, so an
+/// ask that holds one is never shown as if it were whole.
+fn unknown_line(keys: &[String]) -> String {
+    let named: Vec<String> = keys.iter().map(|k| untrusted::text(k)).collect();
+    format!(
+        "Not shown: this ask also holds {}, which this version of shirabe doesn't know. A newer one may show it.",
+        named.join(", ")
+    )
+}
+
+/// The unknown keys of an ask as the JSON lists them.
+pub fn unknown_json(c: &Content) -> Value {
+    json!(c
+        .unknown_keys
+        .iter()
+        .map(|k| untrusted::text(k))
+        .collect::<Vec<_>>())
 }
 
 fn option_line(o: &Opt, first: bool, marked: bool, ruled: bool, source: Source) -> String {
@@ -130,6 +150,12 @@ pub fn text(item: &Item, source: Source) -> String {
     parts.push(shown(&c.context, source));
     parts.push(shown(&c.problem, source));
     parts.push(shown(&c.ask, source));
+    if let Some(cmd) = &c.command {
+        // For the person to read, as it is stored whoever raised it: it is
+        // printable ASCII on one line, checked where the content is read.
+        // Nothing runs it.
+        parts.push(format!("Command: {cmd}"));
+    }
     match &c.body {
         Body::Options(opts) => {
             for (i, o) in opts.iter().enumerate() {
@@ -172,6 +198,9 @@ pub fn text(item: &Item, source: Source) -> String {
             .collect();
         parts.push(format!("Waiting on it: {}", w.join(", ")));
     }
+    if !c.unknown_keys.is_empty() {
+        parts.push(unknown_line(&c.unknown_keys));
+    }
     parts.join(PARAGRAPH)
 }
 
@@ -179,6 +208,40 @@ pub fn text(item: &Item, source: Source) -> String {
 /// offers a free-text answer beside them, and a credential's value never
 /// goes in it.
 pub const NEED_FREE_TEXT: &str = "Or answer in your own words. A credential is supplied outside the prompt, never typed into it.";
+
+/// Name `field` in an output's `untrusted` list. The list has to be there
+/// already: without one this does nothing.
+fn mark_untrusted(v: &mut Value, field: &str) {
+    if let Some(list) = v.get_mut("untrusted").and_then(Value::as_array_mut) {
+        list.push(json!(field));
+    }
+}
+
+/// Add what the prompt's `questions` can't hold, since koto compares them
+/// with the stored bytes: `commands`, the command of each question that
+/// carries one, and `unknown_keys`, the stored keys this version doesn't
+/// know, both by identity. Neither key is there when no question has any.
+/// A command is given as it is stored, so what is copied is what was asked
+/// about: the stored read refuses one holding anything but printable ASCII or
+/// over its bound, and `untrusted` names it where another session wrote it.
+fn set_beside(prompt: &mut Value, batch: &[&Item]) {
+    let mut commands = serde_json::Map::new();
+    let mut unknown = serde_json::Map::new();
+    for i in batch {
+        if let Some(c) = &i.content.command {
+            commands.insert(i.identity.clone(), json!(c));
+        }
+        if !i.content.unknown_keys.is_empty() {
+            unknown.insert(i.identity.clone(), unknown_json(&i.content));
+        }
+    }
+    for (field, by_identity) in [("commands", commands), ("unknown_keys", unknown)] {
+        if !by_identity.is_empty() {
+            prompt[field] = Value::Object(by_identity);
+            mark_untrusted(prompt, field);
+        }
+    }
+}
 
 /// The prompt input for one owner-addressed need: its stored question text
 /// (the context, the problem and the question) with its stored options, each
@@ -191,13 +254,15 @@ pub fn need_prompt(item: &Item) -> Option<Value> {
         return None;
     }
     let question = prompt_question(item, &item.content.prompt_options());
+    let mut prompt = json!({
+        "questions": [question],
+        "identities": [item.identity],
+        "text": text(item, Source::Stored),
+    });
+    set_beside(&mut prompt, &[item]);
     Some(json!({
         "v": 1,
-        "prompts": [{
-            "questions": [question],
-            "identities": [item.identity],
-            "text": text(item, Source::Stored),
-        }],
+        "prompts": [prompt],
         "requests": [],
         "held": [],
     }))
@@ -229,6 +294,7 @@ pub fn render(items: &[Item], held: &[String], source: Source) -> Value {
         if source == Source::Untrusted {
             prompt["untrusted"] = json!(UNTRUSTED_PROMPT);
         }
+        set_beside(&mut prompt, batch);
         prompts.push(prompt);
         batch.clear();
     };
@@ -250,6 +316,14 @@ pub fn render(items: &[Item], held: &[String], source: Source) -> Value {
                 });
                 if source == Source::Untrusted {
                     request["untrusted"] = json!(UNTRUSTED_REQUEST);
+                }
+                if let Some(cmd) = &item.content.command {
+                    request["command"] = json!(cmd);
+                    mark_untrusted(&mut request, "command");
+                }
+                if !item.content.unknown_keys.is_empty() {
+                    request["unknown_keys"] = unknown_json(&item.content);
+                    mark_untrusted(&mut request, "unknown_keys");
                 }
                 // As in `pending`: koto would refuse any answer to it.
                 if item.content.need_without_options() {

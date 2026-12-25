@@ -903,8 +903,8 @@ def check_state($sec; $rows; $private):
 #   owner-said  `decision ...` citing a person decision whose facts (the
 #               row's `cited`, standing-provenance.sh's object, put there by
 #               rule_cite at read and never stored) owner_said_gap finds
-#               nothing wrong with: the owner's answer, through a prompt this
-#               host checked (`reading` verified), to a question carrying the
+#               nothing wrong with: the owner's answer, one that counts on this
+#               machine (`reading` and `counted`), to a question carrying the
 #               standing mark on the question or on the option chosen
 #               (`standing`), the chosen option setting a rule (`rule`) that
 #               the row's What says under norm_match, and koto reading the
@@ -912,10 +912,11 @@ def check_state($sec; $rows; $private):
 #               reversed answer keeps its class and reads superseded
 #               (rule_view). Wherever it was given
 #   inferred    also `decision ...` citing any other person decision: a
-#               verified answer to an unmarked question, with a marked option
+#               counted answer to an unmarked question, with a marked option
 #               not chosen, choosing an option that sets no rule (a "No"), or
 #               whose rule the What doesn't say; an answer koto reads refused,
-#               or one that no longer governs its question; a remote session's
+#               or one that no longer governs its question; an answer given
+#               through an app that koto doesn't count here; a remote session's
 #               answer; a person judgment with no answered prompt behind it.
 #               Where it was entered isn't read, so being the top coordinator
 #               makes no row the owner's
@@ -953,9 +954,14 @@ def rule_classes: ["relayed", "owner-said", "dispatcher-said", "inferred", "skil
 # owner_said_gap: over a `decision` row whose `cited` is a person decision's
 # facts, null when they make the row owner-said, else why not, the first test
 # failed in this order.
+# An answer counts as the person's when koto reads it verified, or reads it as
+# given through an app (`program`) and says it counts on this machine; the
+# reading alone is never enough.
 def owner_said_gap:
   .cited as $c
-  | if $c.reading != "verified" then
+  | if $c.reading == "program" and $c.counted != true then
+      "koto reads it as given through an app and doesn't count it on this machine"
+    elif $c.reading != "verified" and $c.reading != "program" then
       "koto doesn't read it as an answer given through a prompt this host checked (its reading: \($c.reading // "none"))"
     elif $c.standing != true then
       "it answers no question marked standing, or chose an option the mark doesn't cover"

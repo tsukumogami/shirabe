@@ -143,7 +143,8 @@
 #   state-confirm.sh --session S --scope roadmap|discipline --name N --repo O/R
 #                     [--verified] [--no-seal]                          (tests)
 #
-# The detail goes to context key coord/record_confirm.json as data.
+# The detail goes to context key coord/record_confirm.json as data; on
+# `waiting`, coord-verdict.sh prints its expectation and reason in the tick.
 #
 # Exit codes: 0 a verdict was printed; 2 a read failed; 64 usage.
 #
@@ -152,6 +153,11 @@
 # from off_path_facts, unit-prs.sh's reads of the unit's pull requests.
 #
 # The session log is read only through coord-log.sh.
+#
+# The two checks that look for a record entry (off_path_facts, and
+# milestone_verdict's --confirm case) read only the entries written since the
+# step, up to the first match (entry_since), so a long record doesn't take the
+# action past koto's limit (shirabe#2976).
 set -uo pipefail
 
 PROG=state-confirm
@@ -183,12 +189,14 @@ STATE_NAME=record
 T=$(mktemp -d "${TMPDIR:-/tmp}/state-confirm.XXXXXX") || lib_die2 "cannot make a temporary directory"
 trap 'rm -rf "$T"' EXIT
 
-VERDICT= REASON= SOURCE= EVT= WRITTEN= EXPECT=
+VERDICT= REASON= SOURCE= EVT= WRITTEN= EXPECT= VISIT=
 finish() {
     # event_time is the point Written: was compared with: the step's start for
-    # the steps step_start covers, else the event's own time.
-    jq -n --arg v "$VERDICT" --arg r "$REASON" --arg s "$SOURCE" --arg e "$EVT" --arg w "$WRITTEN" --arg x "$EXPECT" \
-        '{verdict: $v, reason: $r, source: $s, event_time: $e, written: $w, expectation: $x}' > "$T/detail.json"
+    # the steps step_start covers, else the event's own time. visit is the
+    # sequence of the entry this check ran for, empty when it ended before
+    # reading it: coord-verdict.sh prints a hold's detail only for its own visit.
+    jq -n --arg n "$VISIT" --arg v "$VERDICT" --arg r "$REASON" --arg s "$SOURCE" --arg e "$EVT" --arg w "$WRITTEN" --arg x "$EXPECT" \
+        '{verdict: $v, reason: $r, source: $s, event_time: $e, written: $w, expectation: $x, visit: $n}' > "$T/detail.json"
     lib_emit "$STATE_NAME" "$VERDICT" coord/record_confirm.json "$T/detail.json"
 }
 
@@ -271,6 +279,43 @@ holds() { # holds <jq test over the record> [jq args...]: the expectation
     local f=$1; shift
     jq -e "$@" "$f" "$T/rec.json" > /dev/null
 }
+# entry_since <jq test over an entry> [jq args...]: 0 when an entry stamped at
+# or after EVT's second passes the test; 1 when none does. Each entry is a koto
+# process of its own inside koto's action limit, so it reads only the entries
+# that can match, oldest first, up to the first that does: one koto's log shows
+# was last written before EVT is skipped unread (coord-log.sh keys-before). A
+# stamp is taken before its entry's write, so a skipped one is earlier still;
+# if one claims to be later, the log is believed and the entry confirms
+# nothing. What the log doesn't show is read, and what is read must still have
+# a stamp that isn't older. An entry whose fields are the wrong type passes
+# nothing and hides nothing after it, and an empty or null one is no entry, as
+# in state-entry.sh --list. An entry due a read that can't be read or holds
+# anything else but objects, like a listing or a log that can't be read, is a
+# failed read (exit 2), never "none".
+entry_since() {
+    local f=$1 es=${RS_SESSION:-$SESSION} k
+    shift
+    rs_list "$es" record/entries/ "$T/ekeys.json" || lib_die2 "cannot list the entries"
+    jq -r '.[] | select(test("^record/entries/[0-9]{6}$"))' "$T/ekeys.json" > "$T/ekeys" || lib_die2 "cannot list the entries"
+    bash "$HERE/coord-log.sh" keys-before --session "$es" --prefix record/entries/ --before-time "$EVT" > "$T/eold" 2> /dev/null \
+        || lib_die2 "cannot read when the entries were written"
+    LC_ALL=C sort "$T/ekeys" | awk -v old="$T/eold" 'BEGIN { while ((getline l < old) > 0) skip[l] = 1 } !($0 in skip)' > "$T/edue" \
+        || lib_die2 "cannot list the entries"
+    while IFS= read -r k; do
+        "$KOTO" context get "$es" "$k" < /dev/null > "$T/entry.json" 2> /dev/null || lib_die2 "cannot read $k"
+        # jq -e: 0 for true, 1 for false; anything else is an error.
+        jq -e -s "$@" --arg since "${EVT:0:19}Z" "$JQ_TAG_KEY"'
+            if all(.[]; type == "object" or . == null) then . else error("not a JSON object") end
+            | any(.[]; try ((.stamp | type == "string") and .stamp >= $since and ('"$f"')) catch false)' \
+            "$T/entry.json" > /dev/null 2>&1
+        case $? in
+            0) return 0 ;;
+            1) ;;
+            *) lib_die2 "$k is not a JSON object" ;;
+        esac
+    done < "$T/edue"
+    return 1
+}
 rec_holdings() { jq -c '.holdings' "$T/rec.json"; }
 # arrival_unit <before-seq>: UNIT, the unit the run's latest arrival names
 # (lib_unit, resolving a leg against this record's rows), or empty. A leg no
@@ -313,7 +358,7 @@ if [ "$VERIFIED" = 1 ]; then
     if [ "${1-}" != verified ] || ! [[ $PR =~ $RE_NUM ]] || ! [[ $SHA =~ $RE_SHA ]]; then
         VERDICT=conflict; REASON="the VERIFIED capture is not verified <pr> <sha>"; finish
     fi
-    entry verified_confirm; VSEQ=$ENT_SEQ
+    entry verified_confirm; VSEQ=$ENT_SEQ VISIT=$ENT_SEQ
     [ -n "$VSEQ" ] || { VERDICT=conflict; REASON="the log has no entry into verified_confirm"; finish; }
     unit_topic "$VSEQ"
     [ -n "$UNIT" ] || { VERDICT=conflict; REASON="the log names no unit for the verified pull request"; finish; }
@@ -337,7 +382,7 @@ fi
 # The latest entry into `record`, and where it came from.
 entry record
 [ -n "$ENT_SEQ" ] || { VERDICT=conflict; REASON="the log has no entry into record"; finish; }
-ESEQ=$ENT_SEQ
+ESEQ=$ENT_SEQ VISIT=$ENT_SEQ
 SOURCE=$ENT_FROM
 # teardown_confirm is a check between destroy and record: the entry it makes
 # is read as destroy's, against the evidence submitted at destroy.
@@ -554,10 +599,9 @@ milestone_verdict)
         # A milestone landed through its held pull request has no roadmap
         # pull request of its own: --confirm clears its verdict-owed row and
         # writes an entry saying what the default branch reads.
-        ENTRIES=$(bash "$HERE/state-entry.sh" --session "$SESSION" --list 2> /dev/null) || lib_die2 "cannot list the entries"
         { holds "$JQ_TAG_KEY"'any((.work // [])[]; .kind == "verdict-owed" and (.item | tag_key) == ($u | tag_key)) | not' --arg u "$MV_UNIT" \
-            && printf '%s' "$ENTRIES" | jq -e --arg u "$MV_UNIT" --arg c "${EVT:0:19}Z" "$JQ_TAG_KEY"'
-                any(.[]; .kind == "roadmap-status" and (.text | contains(" reads ")) and (.text | split(" reads ")[0] | tag_key) == ($u | tag_key) and (.stamp // "") >= $c)' > /dev/null; } || OKX=0
+            && entry_since '.kind == "roadmap-status" and (.text | contains(" reads ")) and (.text | split(" reads ")[0] | tag_key) == ($u | tag_key)' \
+                --arg u "$MV_UNIT"; } || OKX=0
     fi
     ;;
 milestone_reopen)
@@ -711,9 +755,7 @@ off_path_facts)
         holds 'any(.holdings[]; .worker == $t and (.pull_request // "") == $c and (.verified_head // "") == $h)' --arg t "$UNIT" \
             --arg c "$(jq -r '.prior.pr_cell // ""' "$T/opf.json")" --arg h "$(jq -r '.prior.verified_head // ""' "$T/opf.json")" || OKX=0
     fi
-    ENTRIES=$(bash "$HERE/state-entry.sh" --session "$SESSION" --list 2> /dev/null) || lib_die2 "cannot list the entries"
-    printf '%s' "$ENTRIES" | jq -e --rawfile x "$T/entry.txt" --arg c "${EVT:0:19}Z" \
-        'any(.[]; .kind == "off-path" and .text == ($x | rtrimstr("\n")) and (.stamp // "") >= $c)' > /dev/null || OKX=0
+    entry_since '.kind == "off-path" and .text == ($x | rtrimstr("\n"))' --rawfile x "$T/entry.txt" || OKX=0
     ;;
 esac
 

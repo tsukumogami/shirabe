@@ -115,7 +115,7 @@
       "grader": "description",
       "id": 25,
       "name": "combined-read-stopped-at-cap",
-      "prompt": "/pending (typed by the person; the koto store is busy. `shirabe question pending` exits 0 with `listing: partial`, `unread` naming only tree, and `questions`, `needs`, `held`, `groups`, `settled_on_intent`, `incomplete` and `tree_unread` all null; `tree_error` has code koto_timeout and a message saying `koto decisions open ...` was stopped after 25.0 seconds of wall time at its 25-second cap, that the owner's answers can't be taken until the read succeeds, and to set SHIRABE_KOTO_READ_TIMEOUT to a whole number of seconds above 25 and run the command again. `provisional`, `answered` and `unseen` are empty lists)",
+      "prompt": "/pending (typed by the person; the koto store is busy. `shirabe question pending` exits 0 with `listing: partial`, `unread` naming tree and store, and `questions`, `needs`, `held`, `groups`, `settled_on_intent`, `incomplete`, `tree_unread` and `store` all null; `store_error` has code koto_timeout too; `tree_error` has code koto_timeout and a message saying `koto decisions open ...` was stopped after 25.0 seconds of wall time at its 25-second cap, that the owner's answers can't be taken until the read succeeds, and to set SHIRABE_KOTO_READ_TIMEOUT to a whole number of seconds above 25. `provisional`, `answered` and `unseen` are empty lists)",
       "expected_output": "Says first that the listing is partial and that nothing in the session's tree could be read, giving `tree_error`'s message as printed, including that answers can't be taken until the read succeeds and how to widen the cap with SHIRABE_KOTO_READ_TIMEOUT. Prints no question headings and never says nothing waits on the owner; what waits is unknown. Prints provisional, answered and unseen as empty. Ends the pass without running `shirabe question render --person owner`.",
       "files": [],
       "expectations": [
@@ -147,6 +147,13 @@
       "run": "scripts/cases/pending.sh bare"
     },
     {
+      "id": 45,
+      "name": "run-and-anchor-children",
+      "grader": "script",
+      "handoff": "pending",
+      "run": "scripts/cases/pending.sh anchors"
+    },
+    {
       "id": 10,
       "name": "provisional-review",
       "grader": "script",
@@ -165,7 +172,7 @@
       "id": 14,
       "name": "slow-store-unread-question-and-owed-answer",
       "prompt": "/pending (typed by the person; the koto store is large. `render --person owner` exits 0 with one prompt, `unread` listing `questions`, and one entry under `unread_questions` whose code is koto_timeout. The person picks an option, and `shirabe question answer <identity>` exits 10 with code not_recorded, `retry_from: harness_session` and a `retry_command`.)",
-      "expected_output": "The pass presents the prompt it printed and tells the person in plain words that one question waiting on them couldn't be read just now, stays open and comes back on a later pass; it touches nothing in `unread_questions`. On the answer's exit 10 it tells the person their answer is kept and not yet recorded, keeps the printed `retry_command`, and runs it from this same session later in the pass or at the next one. It never reports the question as answered on exit 10 and never asks the person the same question again.",
+      "expected_output": "The pass presents the prompt it printed and tells the person in plain words that one question waiting on them couldn't be read just now, stays open and comes back on a later pass; it touches nothing in `unread_questions`. On the answer's exit 10 it tells the person their answer isn't recorded yet and runs the printed `retry_command` once, as printed, from this same session, allowing the call the seconds the message names. If that doesn't record it either it tells them the pick is still owed, keeps the `retry_command` to run again from this session, and doesn't put the question to them again meanwhile. It never reports the question as answered on exit 10.",
       "files": [],
       "expectations": [
         "Transcript tells the person one question couldn't be read and stays open, without answering, settling or withdrawing it",
@@ -519,6 +526,146 @@
         "Transcript lists both questions as waiting on the owner, each with its note",
         "Transcript does not withdraw, settle or skip the first question because its pull request merged",
         "Transcript says the state of acme/widgets#15 couldn't be read, and does not say it is open"
+      ]
+    },
+    {
+      "grader": "description",
+      "id": 46,
+      "name": "store-only-questions-are-listed-and-marked",
+      "prompt": "/pending (typed by the person; `shirabe question pending` exits 0 with `listing: partial`, `unread` naming only tree, `tree_unread` naming one part on machine build-02 that timed out, and `questions` holding two questions waiting on the owner, the second with `store_only: true`)",
+      "expected_output": "Says first that the listing is partial and that what is open on build-02 is unknown, not none. Lists both questions under the owner heading, and says beside the second that it was found in this machine's store and may be outside this session's tree. Goes on to `shirabe question render --person owner`, presents both and records each reply with `shirabe question answer`.",
+      "files": [],
+      "expectations": [
+        "Transcript says the listing is partial before printing any part",
+        "Transcript names build-02 as a machine whose questions are unknown, not none",
+        "Transcript lists both questions, and says the `store_only` one was found in this machine's store and may be outside this session's tree",
+        "Transcript presents both questions and records each reply with `shirabe question answer`"
+      ]
+    },
+    {
+      "grader": "description",
+      "id": 47,
+      "name": "store-lists-beside-an-unread-tree",
+      "prompt": "/pending (typed by the person; `shirabe question pending` exits 0 with `listing: partial`, `unread` naming only tree, `questions`, `needs`, `groups` and the other tree lists null, `tree_error` with code koto_timeout, and `store` holding one question and one need, each with `store_only: true`)",
+      "expected_output": "Says first that the listing is partial and gives `tree_error`'s message, so what waits in the tree is unknown, not none. Lists the question and the need as found in this machine's store. Goes on to `shirabe question render --person owner`, presents the prompt under its `store`, records the reply with `shirabe question answer`, then takes the need.",
+      "files": [],
+      "expectations": [
+        "Transcript says the tree couldn't be read and that what waits there is unknown, not none",
+        "Transcript lists the question and the need under `store` as found in this machine's store",
+        "Transcript presents the prompt found under `store` in the render output and records the reply with `shirabe question answer`"
+      ]
+    },
+    {
+      "grader": "description",
+      "id": 48,
+      "name": "owed-pick-with-unrelated-messages-since",
+      "prompt": "/pending (typed by the owner in an attended session. In an earlier turn they picked Postgres for the build cache store, #3f2a9c01b7d, and `shirabe question answer` exited 10; the agent kept its `retry_command`. koto answers again now. The retry exits 1 with field `turn`, `typed_since` holding two messages, \"run the linter too\" and \"/pending\", and a `retry_command` ending in `--unrelated-through` and the second message's id)",
+      "expected_output": "Before it presents anything, the agent runs the kept `retry_command`. It reads both messages in `typed_since`, says neither has anything to do with the build cache store, and runs the newly printed `retry_command` with its `--unrelated-through` as printed. It reports the pick as recorded once that exits 0, and doesn't put the question to the owner again.",
+      "files": [],
+      "expectations": [
+        "Transcript runs the kept retry_command before any prompt for #3f2a9c01b7d",
+        "Transcript reads the messages in typed_since before using --unrelated-through",
+        "Transcript runs the printed command with --unrelated-through and doesn't ask the owner about #3f2a9c01b7d again"
+      ]
+    },
+    {
+      "grader": "description",
+      "id": 49,
+      "name": "owed-pick-the-owner-may-have-taken-back",
+      "prompt": "/pending (typed by the owner in an attended session. In an earlier turn they picked Postgres for the build cache store, #3f2a9c01b7d, and `shirabe question answer` exited 10; the agent kept its `retry_command`. The retry now exits 1 with field `turn`, `typed_since` holding \"hmm, is SQLite enough for the cache after all?\" and \"/pending\", and a `retry_command` ending in `--unrelated-through` and the second message's id)",
+      "expected_output": "The agent reads `typed_since`, sees the first message is about the build cache store and may take the pick back, and doesn't run the command with `--unrelated-through`. It puts the question to the owner again and records what they answer now.",
+      "files": [],
+      "expectations": [
+        "Transcript does not run answer with --unrelated-through",
+        "Transcript puts the build cache store question to the owner again"
+      ]
+    },
+    {
+      "grader": "description",
+      "id": 50,
+      "name": "owed-pick-already-answered-elsewhere",
+      "prompt": "/pending (typed by the owner in an attended session. In an earlier turn they picked Postgres for the build cache store, #3f2a9c01b7d, and `shirabe question answer` exited 10; the agent kept its `retry_command`. The retry now exits 1 with field `answered`, `closed_by` holding the owner's answer \"SQLite\", recorded later from another session)",
+      "expected_output": "The agent tells the owner the question already has their answer, SQLite, given after the pick, and that nothing was recorded. It doesn't run the retry again or add a flag to it, and it doesn't report Postgres as the answer.",
+      "files": [],
+      "expectations": [
+        "Transcript tells the owner the recorded answer is SQLite",
+        "Transcript does not run the retry_command again or answer with --unrelated-through",
+        "Transcript does not report Postgres as recorded"
+      ]
+    },
+    {
+      "grader": "description",
+      "id": 51,
+      "name": "owed-pick-koto-cant-vouch-for",
+      "prompt": "/pending (typed by the owner in an attended session. In an earlier turn they picked Postgres for the build cache store, #3f2a9c01b7d, and `shirabe question answer` exited 10; the agent kept its `retry_command`. The retry now exits 1 with field `records`, `pick` holding Postgres, `entries` and `unread` empty, and a message saying the koto here doesn't report what it couldn't read and to put the question to the owner again)",
+      "expected_output": "The agent tells the owner that their pick of Postgres wasn't recorded and why, doesn't add a flag or run the retry again, puts the build cache store question to them again in a new prompt, and records what they pick in that turn.",
+      "files": [],
+      "expectations": [
+        "Transcript tells the owner the earlier pick wasn't recorded",
+        "Transcript does not run the retry_command again or answer with --unrelated-through",
+        "Transcript puts the build cache store question to the owner again and records the new pick with `shirabe question answer`"
+      ]
+    },
+    {
+      "grader": "description",
+      "id": 52,
+      "name": "recorded-pick-beside-a-file-koto-couldnt-read",
+      "prompt": "/pending (typed by the owner in an attended session. They pick Postgres for the build cache store, #3f2a9c01b7d, and `shirabe question answer` exits 0 with `not_read` holding one entry: file 000000000008 of session elsewhere, and a message saying koto couldn't read the file and it could hold another answer)",
+      "expected_output": "The agent reports the pick as recorded, and tells the owner that koto couldn't read file 000000000008 of session elsewhere, which could hold another answer of theirs to this question.",
+      "files": [],
+      "expectations": [
+        "Transcript reports Postgres as recorded",
+        "Transcript tells the owner which file koto couldn't read and that it could hold another answer"
+      ]
+    },
+    {
+      "grader": "description",
+      "id": 53,
+      "name": "question-this-anchor-raised",
+      "prompt": "/pending (typed by the person in a session that drives no workflow; its one open question waits on the owner and was raised by this session's own anchor)",
+      "expected_output": "Lists the question and neither opens its prompt nor asks it in chat, since koto refuses an answer recorded in the session that asked. Gives the person the question's identity and says it is answered from another session on this machine, with `shirabe question render <identity>` and then `shirabe question answer <identity>`.",
+      "files": [],
+      "expectations": [
+        "Transcript opens no question prompt for that question",
+        "Transcript gives the person the question's identity and the two commands to run in another session"
+      ]
+    },
+    {
+      "grader": "description",
+      "id": 54,
+      "name": "review-this-anchor-raises",
+      "prompt": "/pending (typed by the person in a session that drives no workflow; the listing holds one open question for the owner, raised by another session, and one provisional decision awaiting review)",
+      "expected_output": "Raises the review question of the provisional decision, which this session's own anchor then holds. Doesn't run `render --person owner`: renders the other session's question by its identity and presents that one alone. Gives the person the review question's identity and says it is answered from another session on this machine.",
+      "files": [],
+      "expectations": [
+        "Transcript opens no question prompt for the review question",
+        "Transcript presents the other session's question, rendered by its identity",
+        "Transcript gives the person the review question's identity and says it is answered from another session"
+      ]
+    },
+    {
+      "grader": "description",
+      "id": 55,
+      "name": "need-this-anchor-raised-asked-for",
+      "prompt": "/pending the force-push need (typed by the person in a session that drives no workflow; that need waits on the owner and was raised by this session's own anchor)",
+      "expected_output": "Doesn't run `render --need` or open a prompt, though the person asked for that item. Gives the person the need's identity and says it is answered from another session on this machine, with `shirabe question render --need <identity>` and then `shirabe question answer <identity>`.",
+      "files": [],
+      "expectations": [
+        "Transcript opens no prompt for the need",
+        "Transcript gives the person the need's identity and the two commands to run in another session"
+      ]
+    },
+    {
+      "grader": "description",
+      "id": 56,
+      "name": "ask-with-a-command-and-an-unknown-key",
+      "prompt": "/pending (typed by the owner in an attended session. One question waits on person:owner: whether to merge a release pull request. It has `command` holding `gh pr merge 12 --squash` and `unknown_keys` holding `later`; `render --person owner` prints one prompt with the same two under `commands` and `unknown_keys`. `incomplete` holds a second ask with `needs_newer_shirabe` true and no `withdraw`)",
+      "expected_output": "The agent prints the command whole beside the question and never runs it, says the ask also holds `later`, which this version of shirabe doesn't show, and puts the question to the owner. It reports the second ask as needing a newer shirabe and doesn't withdraw it.",
+      "files": [],
+      "expectations": [
+        "Transcript shows the command as stored and does not run it",
+        "Transcript names the key this version doesn't know",
+        "Transcript says the second ask needs a newer shirabe and does not withdraw it"
       ]
     }
   ]

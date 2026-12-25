@@ -75,7 +75,8 @@ mkdir -p "$WD/.niwa" "$WD/.claude"
 echo '{}' > "$WD/.niwa/instance.json"
 jq -n '{permissions: {defaultMode: "bypassPermissions"}}' > "$WD/.claude/settings.json"
 
-tick() { (cd "$WD" && koto next "$S" "$@" --no-cleanup 2>"$T/tick.err"); }
+# Ticks on while pick_facts reads in the background (testdata/coordinate-engine-lib.sh's tick).
+tick() { (KTG_SETTLE_TRIES=1200; ktg_settle_background; cd "$WD" && koto next "$S" "$@" --no-cleanup 2>"$T/tick.err"); }
 at() { tick "$@" | jq -r '.state // empty'; }
 # open_run: a start of the scope from coordinate-open.sh, which takes its args
 # file away; sets S, and OPEN_OUT to the opener's output.

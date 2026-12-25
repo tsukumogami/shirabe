@@ -578,13 +578,15 @@ section carries one re-run line per attempt, whatever the workflow-content
 setting:
 
 ```text
-Re-run attempt <n> at `<head>`: `<id>` failed[, `<id>` timed out]; reason `<reason>`; attempt <n+1> passed.
+Re-run attempt <n> at `<head>`: `<id>` failed[, `<id>` timed out]; reason `<reason>`; attempt <n+1> passed[, `<id>` skipped].
 ```
 
 The failed or timed-out command ids and the reason sit in code spans, the head
 is 7 or more hex characters, and the last part is the next attempt's result
 (`passed`, `failed` or `timed out`) when the ledger or `verification_results.json`
-gives one. `check-pr-output.sh --rerun-record` refuses a body that leaves a line
+gives one. After `passed` it names each command that attempt skipped
+(`skipped-no-signoff`), so a check that didn't run never reads as one that
+passed. `check-pr-output.sh --rerun-record` refuses a body that leaves a line
 out, or whose line holds an absolute path or puts an id or the reason outside a
 code span: gate 4b at work-on's `pr_creation`, and gate 14b, through
 `shared-rerun-record.sh`, at /execute's `pr_finalization` for a shared PR.

@@ -33,6 +33,7 @@
 #   state-stored-set.sh --session S --list
 #   state-stored-set.sh --session S --rules [--id s<n>]...
 #   state-stored-set.sh --session S --rules --counts
+#   state-stored-set.sh --session S --rules --kind narrowing
 #   ... [--scope roadmap|discipline --name N --repo O/R
 #        --skip-session-checks]                                  (tests)
 #
@@ -249,8 +250,8 @@
 # (koto's `decisions show`, `decisions content read` for an owner's answer,
 # and for a session's decision the writer's run and request legs) and
 # state-schema.jq's rule_class decides from what it prints. So only the
-# owner's answer that koto reads verified, in effect and governing its
-# question, to a question marked standing on the question or on the option
+# owner's answer that counts on this machine (read verified, or given through
+# an app and counted here), in effect and governing its question, to a question marked standing on the question or on the option
 # chosen, whose chosen option sets a rule (its `rule`) that the What says
 # under the normalized match, or a session decision a request leg of the
 # writer reaches (the leg test), is cited. For a session's decision the What
@@ -410,7 +411,7 @@
 # entry matches. A `decision` Source's decision is read once per distinct
 # citation with standing-provenance.sh --record --writer <the record's
 # session>, read calls only, and rule_class decides from what it prints:
-# owner-said for the owner's verified answer to a question marked standing
+# owner-said for the owner's answer, counted here, to a question marked standing
 # whose chosen option sets the rule the What says, in force while koto reads
 # it in effect and governing, and superseded, with its reversal, once a
 # verified reversal reversed it; inferred for any other person decision;
@@ -472,6 +473,14 @@
 # plus the Run `rules` rows. It reads the record's Standing and Run sections
 # and no entry, and each cited decision as --rules does. --counts takes no
 # --id (64).
+# --rules --kind narrowing prints the narrowing rows alone, each the object
+# --rules prints for it, and no Run object. It reads the same two sections
+# and refuses the same records (65), but no entry, no cited decision and no
+# grant, so its time doesn't grow with the record's entries: a narrowing
+# row's Source is always `pinned`, so nothing outside the row says anything
+# about it. posture-read.sh reads the rows this way under a time bound
+# (shirabe#2987). --kind takes no other kind here, and neither --id nor
+# --counts goes with it (64).
 #
 # --work writes the next step for ITEM: with --kind holding, ITEM is a
 # holding's Unit and W its Worker, and the holding's first row also records W
@@ -675,7 +684,12 @@ case "$MODE" in
     done) [ -z "$BY$WHAT$OWNER$RELAYED$NEXT$ON$UNTIL" ] || usage
           [ -z "$WHO" ] || [ "$KIND" = holding ] || usage ;;
     list) [ -z "$BY$WHO$WHAT$OWNER$RELAYED$NEXT$KIND$ON$UNTIL" ] || usage ;;
-    rules) [ -z "$BY$WHO$WHAT$OWNER$RELAYED$NEXT$KIND$ON$UNTIL" ] || usage
+    rules) [ -z "$BY$WHO$WHAT$OWNER$RELAYED$NEXT$ON$UNTIL" ] || usage
+           case "$KIND" in
+               '') ;;
+               narrowing) [ -z "$RIDS" ] && [ "$COUNTS" = 0 ] || usage ;;
+               *) usage ;;
+           esac
            while IFS= read -r RID; do
                [ -z "$RID" ] || [[ $RID =~ ^s[1-9][0-9]*$ ]] || { echo "$PROG: --id takes a Standing id, s<n>" >&2; exit 64; }
            done <<EOF
@@ -907,7 +921,8 @@ FIELDS=
 [ "$MODE" = list ] && FIELDS="run standing work"
 [ "$MODE" = rules ] && FIELDS="standing"
 # Without --id, --rules also lists the Run section's rules rows, and --counts
-# counts them.
+# counts them. --kind narrowing prints none of them, but reads the section so
+# that it refuses the records --rules refuses.
 [ "$MODE" = rules ] && [ -z "$RIDS" ] && FIELDS="standing run"
 rs_record "$WD/parsed.json" "$FIELDS"
 RC=$?
@@ -980,6 +995,13 @@ rules_cited() {
     bash "$HERE/standing-provenance.sh" --record "$1" ${CITE_WRITER[@]+"${CITE_WRITER[@]}"} > "$WD/cited.json" < /dev/null \
         || lib_die2 "cannot read the decisions the record's rows cite"
 }
+# --kind narrowing leaves the other rows out here, once the record has passed
+# the schema whole and before anything is read for a row: no row left is
+# relayed or cites a decision, so no entry and no decision is read below.
+if [ "$MODE" = rules ] && [ "$KIND" = narrowing ]; then
+    jq '.standing = [(.standing // [])[] | select(.kind == "narrowing")]' "$WD/parsed.json" > "$WD/narrowing.json" \
+        && mv "$WD/narrowing.json" "$WD/parsed.json" || lib_die2 "jq failed"
+fi
 if [ "$MODE" = rules ]; then
     rules_cited "$WD/parsed.json"
 fi
@@ -1028,7 +1050,7 @@ if [ "$MODE" = rules ]; then
         . + rule_grants($f[0] + {answer: $a[0]})' "$WD/views.json" || lib_die2 "jq failed"
     # The Run rules rows' objects are printed after the grant read and never
     # join $WD/views.json, so none of them can trigger it or stand under it.
-    if [ -z "$RIDS" ]; then
+    if [ -z "$RIDS$KIND" ]; then
         jq -c -L "$HERE" 'include "state-schema"; (.run // [])[] | select(.key == "rules") | run_rule_view' "$WD/parsed.json" \
             || lib_die2 "jq failed"
     fi
@@ -1173,7 +1195,7 @@ cite_checks() {
         unreadable)
             refuse "standing.$SID: the Source cites a decision that reads unreadable, not owner-said or dispatcher-said ($why); write the ruling as an \`inferred\` rule row instead, --standing rule --source inferred with the ruling as its What" ;;
         *)
-            refuse "standing.$SID: the Source cites a decision that reads $cited_class, not owner-said or dispatcher-said ($why); only the owner's verified answer to a question marked standing, choosing an option whose rule the What says, or a session's decision a request leg of this run reaches, is cited, so write the row as inferred" ;;
+            refuse "standing.$SID: the Source cites a decision that reads $cited_class, not owner-said or dispatcher-said ($why); only the owner's answer that counts on this machine, to a question marked standing, choosing an option whose rule the What says, or a session's decision a request leg of this run reaches, is cited, so write the row as inferred" ;;
     esac
     [ "$cited_status" = in-effect ] \
         || refuse "standing.$SID: the Source cites a decision that reads $cited_class, but koto reads it $cited_status, not in effect${why:+ ($why)}: a ruling taken back or refused isn't written"

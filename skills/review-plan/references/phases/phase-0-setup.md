@@ -132,6 +132,9 @@ following values:
 - Complexity breakdown (simple / testable / critical counts; a `plan/v2` step
   has none)
 
+After a loop-back the key may also end with a "Review Answers" section, which
+Category D reads (`phase-4-sequencing.md`). It is no part of the issue count.
+
 **From `work/manifest.json`:**
 - List of issue bodies: each entry's `file` (`issue_<id>_body.md`) names key
   `work/issue_<id>_body.md`. Under `plan/v2` each body is a step's block, and

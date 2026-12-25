@@ -71,8 +71,9 @@ A suite stopped by the timeout counts as failed.
 passed, failed or not run. A suite whose job never got a runner is not run.
 A run is a verdict only when no suite is not run: green when every suite
 passed, red when one failed. A not-run suite is never reported as a failure.
-A run on main whose only fault is not-run suites is retried once, re-running
-only those jobs; a run in which a suite failed is not retried. The watchdog
+A run on main that ended `failure` and whose only fault is not-run suites is
+retried once, re-running only those jobs; a run in which a suite failed is not
+retried, and neither is a cancelled one. The watchdog
 counts a run as the floor's current word on main only when it is a verdict.
 
 **R3.** The report fires on a real failure (F1). The floor writes to its
@@ -122,8 +123,9 @@ floor runs shows a need:
 - A new notice for a main that has gone unread. The watchdog's existing
   missing-run issue is unchanged.
 - One concurrency group shared by every floor run. A scheduled run and a
-  release run can still overlap and ask for six macOS jobs against five; the
-  retry covers a job lost that way.
+  release run can still overlap and ask for more macOS jobs than are free (six
+  against the five the account allowed when this was written); the retry
+  covers a job lost that way.
 - Starting floor runs from pushes to main, or more often than the daily
   schedule. The schedule and its lateness stay as they are.
 - A bound on API requests, caps on how long anything waits, and limits on
@@ -333,10 +335,29 @@ each job named `macOS floor: <suite>` one result:
 | failed | conclusion `failure` with a non-empty `runner_name`, or `timed_out`; or `cancelled` with a non-empty `runner_name` and at least 90 minutes between `started_at` and `completed_at` |
 | not run | anything else: never given a runner (empty `runner_name`, whether it ended `cancelled` or `failure`), cancelled before the timeout, skipped or unfinished |
 
+A suite too long for one job runs in slices, one job per slice, named
+`macOS floor: <suite> (<i>/<n>)`. The slices give the suite one result: failed
+when any slice failed, passed when every slice from 1 to n is listed and
+passed, and not run otherwise. The `suites` job names the sliced suites in a
+notice, so one with no slice listed at all is not run too. The coordinate
+suite runs this way, in four slices.
+
+When the `suites` job fails or is cancelled, GitHub lists each matrix job that
+needs it once, under its unexpanded name, such as
+`macOS floor: ${{ matrix.suite }}`. A re-run lists the real jobs under other
+names, so that entry stays. The script drops it only when a later attempt set
+its matrix up: the listing has a job of the same matrix, under an expanded name,
+from a higher attempt. The `floor` matrix and a suite's slices count as separate
+matrices, and a job a re-run left alone, which GitHub lists again under the new
+attempt with its old times, counts for the attempt it ran in. An entry that
+isn't dropped leaves its matrix not run, even when an earlier attempt's jobs
+passed; a slice that failed still fails its suite. The folded job isn't a
+matrix, so a re-run's job has its name and replaces it.
+
 The 90 minutes is the job's own timeout, so a job GitHub stops at the
 timeout has run at least that long and there is no tolerance to choose. Not
 run is the wide class on purpose: a job a person cancels at 80 minutes gave
-no answer either, so it is not run and gets the one retry.
+no answer either, so it is not run.
 
 It prints `verdict=<green|red|none>`, `failed=<suites>`, `not_run=<suites>`
 and `attempt=<n>`. `green` needs the `suites` job to have succeeded, at
@@ -370,10 +391,18 @@ repository, as the watchdog's job already shows. Its trigger condition, the
 schedule and the concurrency block stay as they are.
 
 **`scripts/macos-floor-watchdog.sh` (changed).** Two edits. When it looks
-for the last completed run on main, a run that ended `failure` counts only
-if the verdict script calls it `red`; a `success` run counts as before,
-without a call, because a run ends `success` only when every suite job
-passed (R2).
+for the last completed run on main, a run that ended `failure` or `cancelled`
+counts only if the verdict script calls it `red`; a `success` run counts as
+before, without a call, because a run ends `success` only when every suite job
+passed (R2). `cancelled` is included because GitHub ends a job at its time limit
+that way, and so its run. A cancelled run is never retried, even when it only
+lost jobs: a person may have stopped it on purpose, and the dispatch rule
+already replaces a floor run that is missing. When a run that finished under 36
+hours ago can't be read, the pass tries twice more, after 15 and 45 seconds, so
+a short failure at GitHub doesn't turn main red. If it still can't, it exits 1
+and writes nothing, so an older run can't stand in for it; an older unreadable
+run can't make the floor current whatever it says, and is skipped with a
+warning.
 And the retry of Decision 1. Which runs it looks at doesn't change: runs of
 `macos-floor.yml` on main titled `macOS floor on main`. Its 36-hour rule,
 its one dispatch a day and its missing-run issue are unchanged. In its
@@ -395,8 +424,11 @@ the stub, which is what covers that script on the bash 3.2 floor.
 
 ### Key Interfaces
 
-Callers read the verdict script's four lines and nothing else. The release
-contract is exit 0 pass, 1 stop.
+Callers read the verdict script's four lines. The release check also reads
+`macos-floor-verdict.sh --jobs <run-id>`, the names of the floor jobs the
+verdict counts, one per line, to look up each one's newest result on the
+commit; it keeps no list of its own, so the two can't disagree about a leftover
+name. The release contract is exit 0 pass, 1 stop.
 
 ### Data Flow
 
@@ -485,16 +517,20 @@ replaced it.
 ### Negative
 
 - The retry waits for the watchdog's next run, up to four hours.
-- A scheduled run and a release run can still overlap and ask for six macOS
-  jobs against five.
+- A scheduled run and a release run can still overlap. When this was written
+  that asked for six macOS jobs against a limit of five. Since December 2026
+  one run has at most eight macOS jobs running at once, and two at once ask
+  for 16 of about 50.
 - During a release, open pull requests lose their running floor jobs and
   start them again from the beginning once the floor is done.
 - The job token's right to call `rerun-failed-jobs` from the watchdog is
   taken from GitHub's reference until the first lost job after merge.
-- Whether GitHub records a job stopped by `timeout-minutes` as `cancelled`
-  or `timed_out` isn't confirmed, and neither is whether such a job's
-  `started_at` to `completed_at` reads a full 90 minutes. A job that reads
-  short is called not run and retried once, never called green.
+- GitHub records a job stopped by `timeout-minutes` as `cancelled`, and its
+  `started_at` to `completed_at` covers the whole limit: the one such job read
+  ran 45 minutes and 32 seconds on a 45-minute limit (koto run 50674883714).
+  None of the four cancelled floor runs on main, read on 2026-12-25, held such
+  a job. A job that reads short is called not run, never green, and its run
+  isn't counted.
 
 ### Mitigations
 
@@ -513,6 +549,9 @@ macOS minutes, three at a time, plus the release-commit run about daily at
 about 222 minutes. The only addition is the retry: at most once per run,
 lost jobs only. A release that finds a green run for its commit starts
 none.
+
+These figures predate the coordinate slices, which add three jobs and an
+expected ten or so macOS minutes to each run.
 
 ### Considered and left out
 

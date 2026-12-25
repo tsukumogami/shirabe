@@ -20,6 +20,8 @@
 
 set -uo pipefail
 . "$(dirname "$0")/lib/koto-test-guard.sh" || exit 1
+# `answer` reads a job entry from this directory, and must never read the caller's.
+unset CLAUDE_JOB_DIR
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 SCRIPT="$HERE/misbehavior.sh"
@@ -287,7 +289,7 @@ export MBT_ANSWERS
 # answer <id> <decider kind> <kind> <choice> <target decision> <time>
 answer() {
     jq -n --arg dk "$2" --arg k "$3" --arg c "$4" --arg td "$5" --arg t "$6" \
-        '{id: "x", status: "in-effect", decision: {kind: $k, decider: {kind: $dk}, subject: {text: $c},
+        '{id: "x", status: "in-effect", reading: "verified", decision: {kind: $k, decider: {kind: $dk}, subject: {text: $c},
           target: {id: "anchor-coord", decision: $td}, time: $t}}' >"$T/answers/$1.json"
 }
 answer 000000000101 session answer local-close 000000000005 2099-06-01T10:00:00.000Z
@@ -296,6 +298,19 @@ answer 000000000103 person answer local-close 000000000006 2099-06-01T10:00:00.0
 answer 000000000104 person answer local-close 000000000005 2000-01-01T00:00:00.000Z
 answer 000000000105 person answer local-close 000000000005 2099-06-01T10:00:00.000Z
 answer 000000000106 person answer dismiss 000000000005 2099-06-01T11:00:00.000Z
+# app_answer <id> <counted> <choice>: one given through an app, in the exact
+# form the koto release with koto#1286 prints.
+app_answer() {
+    jq --argjson c "$2" --arg l "$3" '.counted = $c | .option = $l | .decision.subject = {text: $l, option: $l}
+        | .decision.target = {id: "anchor-coord", decision: "000000000005"}
+        | .decision.time = "2099-06-01T10:00:00.000Z"' "$HERE/fixtures/app-answer/show.json" >"$T/answers/$1.json"
+}
+app_answer 000000000107 false local-close
+app_answer 000000000108 true local-close
+app_answer 000000000109 false dismiss
+app_answer 000000000110 true dismiss
+answer 000000000111 person answer local-close 000000000005 2099-06-01T10:00:00.000Z
+jq '.reading = "a remote session'"'"'s answer"' "$T/answers/000000000111.json" >"$T/remote.json" && mv "$T/remote.json" "$T/answers/000000000111.json"
 as_person() { PATH="$T/fakekoto:$PATH" "$SCRIPT" "$@"; }
 
 L1=$(MB open --repo "$G" --observed "Closed the run without a report." --subject worker-one --opener coord-one)
@@ -323,6 +338,24 @@ mbt_search "$G" "$L1" "$L2"
 jq -e '.closed_local == 1 and .dismissed == 1' "$T/window.json" >/dev/null \
     && ok "close --local and dismiss: step 1's window read counts them under closed_local and dismissed" \
     || bad "window read" "$(head -c 600 "$T/window.json")"
+
+# The same two writes on an answer given through an app.
+A1=$(MB open --repo "$G" --observed "Closed a second run without a report." --subject worker-one --opener coord-one)
+A1=${A1#opened=}
+A2=$(MB open --repo "$G" --observed "Reported ready twice with CI red." --subject worker-one --opener coord-one)
+A2=${A2#opened=}
+MB asked --repo "$G" --finding "$A1" --to person --outcome raised --question anchor-coord/000000000005 >/dev/null
+MB asked --repo "$G" --finding "$A2" --to person --outcome raised --question anchor-coord/000000000005 >/dev/null
+expect "close --local: an app's answer koto doesn't count here" 1 refused=answer-mismatch \
+    as_person close --repo "$G" --finding "$A1" --local --answer anchor-owner/000000000107
+expect "close --local: a remote session's answer" 1 refused=answer-mismatch \
+    as_person close --repo "$G" --finding "$A1" --local --answer anchor-owner/000000000111
+expect "dismiss: an app's answer koto doesn't count here" 1 refused=answer-mismatch \
+    as_person dismiss --repo "$G" --finding "$A2" --answer anchor-owner/000000000109
+expect "close --local: an app's answer koto counts here closes it" 0 "close=local answered_at=2099-06-01T10:00:00.000Z" \
+    as_person close --repo "$G" --finding "$A1" --local --answer anchor-owner/000000000108
+expect "dismiss: an app's answer koto counts here dismisses it" 0 "dismissed answered_at=2099-06-01T10:00:00.000Z" \
+    as_person dismiss --repo "$G" --finding "$A2" --answer anchor-owner/000000000110
 
 # ---- reopen ---------------------------------------------------------------------------------
 

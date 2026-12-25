@@ -100,7 +100,8 @@
 #       as absent.
 #   64  usage error
 #
-# The reply table. `koto context exists`: 0 present; 1 absent; 127 (koto
+# The reply table. A key of a session name koto can't have is absent without
+# asking koto. `koto context exists`: 0 present; 1 absent; 127 (koto
 # absent from PATH: no session can exist) absent; exit 2, or exit 3 with code
 # session_lookup_failed, refused; anything else cannot tell. has-work: 0 a
 # partial; 1 or 127 none; 7 refused (koto refused the child's status or
@@ -155,6 +156,9 @@ PROG=resume-probe
 HERE=$(cd -P -- "$(dirname -- "$0")" && pwd -P)
 SKILL_SESSION="$HERE/../../../scripts/skill-session.sh"
 BASH_BIN="${BASH:-bash}"
+
+# shellcheck source=../../../scripts/lib/session-name.sh
+. "$HERE/../../../scripts/lib/session-name.sh" || { echo "row=2 cannot-tell"; exit 2; }
 
 RE_TOPIC='^[a-z0-9][a-z0-9-]*$'
 RE_PR_URL='^https://github\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/pull/[1-9][0-9]*$'
@@ -265,6 +269,18 @@ start_job() {
         : >"$LOOKUP_DIR/$n.done"
     ) 2>/dev/null &
     JOBS="$JOBS $n:$!"
+}
+
+# start_exists <name> <session> <key> -- start the key's `context exists`. A
+# session name koto can't have is absent, and koto isn't asked: some versions
+# refuse one, which would hold the run (tsukumogami/shirabe#2953).
+start_exists() {
+    if session_name_ok "$2"; then
+        start_job "$1" "$KOTO" context exists "$2" "$3"
+    else
+        printf '1\n' >"$LOOKUP_DIR/$1.rc"
+        : >"$LOOKUP_DIR/$1.done"
+    fi
 }
 
 done_job() { [ -e "$LOOKUP_DIR/$1.done" ]; }
@@ -831,14 +847,14 @@ walk() {
 # --- the poll loop -------------------------------------------------------------------------
 
 START=$SECONDS
-start_job st "$KOTO" context exists "$SESSION" "$STATE"
-start_job pr "$KOTO" context exists "$SESSION" "$PRIOR"
+start_exists st "$SESSION" "$STATE"
+start_exists pr "$SESSION" "$PRIOR"
 if [ "$HAVE_SKILL_SESSION" -eq 1 ]; then
     for c in plan design prd brief; do
         start_job "$c" "$BASH_BIN" "$SKILL_SESSION" has-work "$c" "$TOPIC"
     done
 fi
-start_job ho "$KOTO" context exists "$HANDOFF_SESSION" "$HANDOFF"
+start_exists ho "$HANDOFF_SESSION" "$HANDOFF"
 
 while :; do
     walk

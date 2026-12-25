@@ -62,6 +62,7 @@
 # Usage: bash skills/coordinate/scripts/state-stored-set_test.sh
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
+. "$(dirname "$0")/../../../scripts/lib/test-day.sh" || exit 1
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH"
@@ -778,6 +779,36 @@ eq "--rules --counts prints each class's count, in the fixed order, zeros includ
 bash "$RS" "${RM[@]}" --rules --counts --id s1 > "$T/counts.out" 2>/dev/null; rc=$?
 eq "--rules --counts --id is a usage error, printing nothing on stdout" "64 0" "$rc $(wc -c < "$T/counts.out" | tr -d ' ')"
 bash "$RS" "${RM[@]}" --list --counts > /dev/null 2>&1; eq "  ... and --counts belongs to --rules alone" 64 $?
+# --rules --kind narrowing: the narrowing rows as --rules prints them, from a
+# record that also holds relayed, inferred, skill, pinned and decision rows,
+# with no read of an entry, a decision or the grant (shirabe#2987).
+jq -c '. + [("merge", "teardown") | {standing: (if . == "merge" then "s10" else "s11" end), kind: "narrowing", on: ., until: "",
+    what: "Keep \(.) for the dispatcher.", owner: "", relayed_by: "", set: "2026-10-20T09:04Z", source: ("pinned worker sha256:" + ("3" * 64))}]' \
+    "$T/with-rules.json" > "$T/with-narrowing.json"
+put_standing "$T/with-narrowing.json"
+bash "$RS" "${RM[@]}" --rules > "$T/all.out" 2>"$T/err"
+rm -f "$T/niwa.calls"; : > "$KOTO_STORE/calls"
+(cd "$T/inst/repo" && CLAUDE_CODE_SESSION_ID=$GSID bash "$RS" "${RM[@]}" --rules --kind narrowing) > "$T/narrowing.out" 2>"$T/err"; rc=$?
+eq "--rules --kind narrowing prints the narrowing rows alone" "0 s10 s11" "$rc $(jq -r .standing "$T/narrowing.out" | tr '\n' ' ' | sed 's/ $//')"
+eq "  ... each exactly as --rules prints it" "$(jq -c 'select(.kind == "narrowing")' "$T/all.out")" "$(cat "$T/narrowing.out")"
+eq "  ... from no read of an entry, a decision or the grant" "0 0 " \
+    "$(grep -c 'record/entries' "$KOTO_STORE/calls") $(grep -c '^decisions' "$KOTO_STORE/calls") $(cat "$T/niwa.calls" 2>/dev/null)"
+bash "$RS" "${W[@]}" --end s10 --by "the human" > /dev/null 2>"$T/err"
+eq "  ... and an ended one is gone" "s11" "$(bash "$RS" "${RM[@]}" --rules --kind narrowing 2>/dev/null | jq -r .standing)"
+for f in '(.[] | select(.kind == "narrowing")).source = ""' '(.[] | select(.standing == "s7")).source = ""'; do
+    jq -c "$f" "$T/with-narrowing.json" > "$T/broken.json"
+    put_standing "$T/broken.json"
+    bash "$RS" "${RM[@]}" --rules > /dev/null 2> "$T/full.err"; rc=$?
+    bash "$RS" "${RM[@]}" --rules --kind narrowing > "$T/narrowing.out" 2> "$T/err"; rc2=$?
+    eq "--rules --kind narrowing refuses a broken row as --rules does ($f)" "65 65 0 $(cat "$T/full.err")" \
+        "$rc $rc2 $(wc -c < "$T/narrowing.out" | tr -d ' ') $(cat "$T/err")"
+done
+put_standing "$T/with-rules.json"
+eq "a record with no narrowing row prints nothing, exit 0" "0 " "$(bash "$RS" "${RM[@]}" --rules --kind narrowing 2>/dev/null; echo "$? ")"
+for a in "--kind pause" "--kind narrowing --id s1" "--kind narrowing --counts"; do
+    # shellcheck disable=SC2086
+    bash "$RS" "${RM[@]}" --rules $a > /dev/null 2>&1; eq "--rules $a is a usage error" 64 $?
+done
 # A rule row whose What reads like a pause holds nothing.
 jq '{standing: .}' "$SK" > "$T/st.json"; printf '["Feature 2", "Feature 3"]' > "$T/units.json"
 bash "$HERE/pause-read.sh" --standing "$T/st.json" --units "$T/units.json" > "$T/pauses.json" 2>"$T/err"
@@ -920,7 +951,7 @@ rule_case "  ... naming koto's own why for it" 65 "(koto can't read the decision
 # Only the chosen option's rule is the owner's word, and only while koto
 # reads the answer in effect and governing.
 rule_case "the owner's No to the marked question is refused, 65: the option sets no rule" 65 \
-    "reads inferred, not owner-said or dispatcher-said (the option the owner chose sets no rule); only the owner's verified answer to a question marked standing, choosing an option whose rule the What says, or a session's decision a request leg of this run reaches, is cited, so write the row as inferred" \
+    "reads inferred, not owner-said or dispatcher-said (the option the owner chose sets no rule); only the owner's answer that counts on this machine, to a question marked standing, choosing an option whose rule the What says, or a session's decision a request leg of this run reaches, is cited, so write the row as inferred" \
     --standing rule --what "$RULE_YES" --source "decision director-a 000000000006"
 rule_case "  ... and so is the owner's Yes to a standing question whose option stores no rule" 65 "(the option the owner chose sets no rule)" \
     --standing rule --what "From now on, the lane that lands a change writes its release note." --source "decision director-a 000000000011"
@@ -1111,6 +1142,18 @@ echo "== briefs-digest:<label>: the digest the opener records beside a brief =="
 # in one --host write; the intake refuses a brief whose contents no longer
 # match the recorded digest, and one over 262144 bytes.
 BHK="$KOTO_STORE/context/$SR/record/host"
+# host_put <jq args...>: record/host as jq makes it from the stored one. Never
+# one pipeline: both ends of a pipe start together, so the stand-in's write
+# could empty the file before jq has read it (#3133). A record that can't be
+# built fails here, and nothing is stored.
+host_put() {
+    local new
+    if new=$(jq -c "$@" "$BHK") && [ -n "$new" ]; then
+        printf '%s' "$new" | koto context add "$SR" record/host || bad "record/host is stored for the next case" "koto context add failed"
+    else
+        bad "record/host is built for the next case" "jq gave [$new] from $BHK"
+    fi
+}
 seed "$TWO"
 BSUM=$(shasum -a 256 < "$T/intake/brief.md" | cut -d' ' -f1)
 bash "$RS" "${W[@]}" --host briefs:worker "$T/intake/brief.md" --host briefs-digest:worker "sha256:$BSUM" >/dev/null 2>"$T/err"
@@ -1121,13 +1164,12 @@ rule_case "  ... a digest that isn't sha256:<64 hex> is refused, 65" 65 "briefs-
 rule_case "  ... and so is a digest key with a label -x" 65 "refused" --host briefs-digest:-x "sha256:$DA64"
 bash "$RS" "${W[@]}" --intake worker --by coord >/dev/null 2>"$T/err"
 eq "  ... the intake takes the brief whose digest matches" 0 "$?"
-printf '%s' "$(jq -c --arg p "$T/intake/brief.md" '.["briefs:moved"] = $p | .["briefs-digest:moved"] = "sha256:'"$DA64"'"' "$BHK")" \
-    | koto context add "$SR" record/host
+host_put --arg p "$T/intake/brief.md" '.["briefs:moved"] = $p | .["briefs-digest:moved"] = "sha256:'"$DA64"'"'
 rule_case "  ... and refuses one whose contents changed after it was recorded, 65" 65 \
     "the brief briefs:moved changed after it was recorded" --intake moved --by coord
 grep -qF "$T/intake" "$T/err" && bad "  ... its stderr never names the path" "$(cat "$T/err")" || ok "  ... its stderr never names the path"
 head -c 262145 /dev/zero | tr '\0' a > "$T/intake/big.md"
-printf '%s' "$(jq -c --arg p "$T/intake/big.md" '.["briefs:big"] = $p' "$BHK")" | koto context add "$SR" record/host
+host_put --arg p "$T/intake/big.md" '.["briefs:big"] = $p'
 rule_case "  ... a brief over 262144 bytes is refused, 65" 65 "the brief briefs:big is larger than 262144 bytes" --intake big --by coord
 bash "$RS" "${W[@]}" --host briefs:worker "$T/intake/brief.md" >/dev/null 2>"$T/err"
 eq "  ... a --host briefs:<label> write without its digest drops that label's digest alone" "0 null sha256:$DA64" \
@@ -1284,9 +1326,9 @@ echo "== --successor: the pending successor's Run row =="
 # The row a successor dispatch writes (dispatch-worker.sh --successor): its
 # value grammar, the moves each status takes from the row as read, the entry
 # naming the brief and the role, the clear, and --run successor refused.
-DAY=$(date -u +%Y-%m-%d)
+DAY=$SHIRABE_TEST_DAY
 PRED=coordinate-roadmap-plugin-system-20260925T070000Z
-succ_of() { live | jq -c '[(.run // [])[] | select(.key == "successor") | {value, set_by}]'; }
+succ_of() { live | jq -c '[(.run // [])[] | select(.key == "successor") | {value, set_by}]' | day_fold; }
 seed "$(printf '%s' "$TWO" | jq -c '.run = [{key: "role", value: "manager", set_by: "the human", set: "2026-09-26T08:00Z"}]')"
 SNAP=$(session_snapshot "$SR")
 bash "$RS" "${W[@]}" --run successor "dispatching plugin-system-successor-1 $DAY" --by "$PRED" >/dev/null 2>"$T/err"
@@ -1308,9 +1350,9 @@ eq "dispatching with no row is written" 0 $?
 eq "  ... one row, its value and Set by" "[{\"value\":\"dispatching plugin-system-successor-1 $DAY\",\"set_by\":\"$PRED\"}]" "$(succ_of)"
 eq "  ... told as an entry naming the topic, the brief and the role" \
     "Run successor dispatching plugin-system-successor-1 $DAY set by $PRED: the brief .niwa/dispatch-briefs/plugin-system-successor-1.md, role manager." \
-    "$(entries | jq -r '.[-1].text')"
+    "$(entries | jq -r '.[-1].text' | day_fold)"
 bash "$RS" "${RM[@]}" --list > "$T/list" 2>"$T/err"
-eq "  ... and --list reads it back" "0 dispatching plugin-system-successor-1 $DAY" "$? $(jq -r '.run[] | select(.key == "successor") | .value' "$T/list")"
+eq "  ... and --list reads it back" "0 dispatching plugin-system-successor-1 $DAY" "$? $(jq -r '.run[] | select(.key == "successor") | .value' "$T/list" | day_fold)"
 SNAP=$(session_snapshot "$SR")
 bash "$RS" "${W[@]}" --successor dispatching plugin-system-successor-2 --by "$PRED" >/dev/null 2>"$T/err"
 eq "a second dispatching while one is pending is refused" 65 $?
@@ -1323,10 +1365,10 @@ bash "$RS" "${W[@]}" --successor dispatched plugin-system-successor-1 --by "$PRE
 eq "dispatched from dispatching of the same topic is written" "0 [{\"value\":\"dispatched plugin-system-successor-1 $DAY\",\"set_by\":\"$PRED\"}]" "$? $(succ_of)"
 eq "  ... its entry naming the brief and the role" \
     "Run successor dispatched plugin-system-successor-1 $DAY set by $PRED: the brief .niwa/dispatch-briefs/plugin-system-successor-1.md, role manager." \
-    "$(entries | jq -r '.[-1].text')"
+    "$(entries | jq -r '.[-1].text' | day_fold)"
 bash "$RS" "${W[@]}" --successor stranded plugin-system-successor-1 --by "$PRED" >/dev/null 2>"$T/err"
 eq "stranded from dispatched is written" "0 [{\"value\":\"stranded plugin-system-successor-1 $DAY\",\"set_by\":\"$PRED\"}]" "$? $(succ_of)"
-eq "  ... its entry naming the row" "Run successor stranded plugin-system-successor-1 $DAY set by $PRED." "$(entries | jq -r '.[-1].text')"
+eq "  ... its entry naming the row" "Run successor stranded plugin-system-successor-1 $DAY set by $PRED." "$(entries | jq -r '.[-1].text' | day_fold)"
 bash "$RS" "${W[@]}" --successor dispatching plugin-system-successor-1 --by "$PRED" >/dev/null 2>"$T/err"
 eq "a new attempt under the stranded row's topic is refused" 65 $?
 bash "$RS" "${W[@]}" --successor dispatching plugin-system-successor-2 --by "$PRED" >/dev/null 2>"$T/err"
@@ -1337,7 +1379,7 @@ bash "$RS" "${W[@]}" --successor dispatching plugin-system-successor-3 --by "$PR
 eq "a dispatch-failed row takes a new attempt under a new topic" 0 $?
 bash "$RS" "${W[@]}" --successor clear --by "the successor" >/dev/null 2>"$T/err"
 eq "clear removes the row" "0 []" "$? $(succ_of)"
-eq "  ... told as an entry" "Run successor dispatching plugin-system-successor-3 $DAY cleared by the successor." "$(entries | jq -r '.[-1].text')"
+eq "  ... told as an entry" "Run successor dispatching plugin-system-successor-3 $DAY cleared by the successor." "$(entries | jq -r '.[-1].text' | day_fold)"
 SNAP=$(session_snapshot "$SR")
 OUT=$(bash "$RS" "${W[@]}" --successor clear --by "the successor" 2>"$T/err")
 eq "clear with no row exits 0, printing nothing" "0 " "$? $OUT"

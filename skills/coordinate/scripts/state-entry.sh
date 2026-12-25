@@ -142,6 +142,11 @@
 # sequence order: {id, created, stamp, author, kind, text, edited}, id the
 # sequence number, created the stamp, author the address the record's
 # `coordinator` Run row names (empty when it names none), edited always false.
+# It reads up to LIST_READS entries at once, since one koto call after another
+# outran koto's 30-second action limit on a long record (shirabe#3011), and
+# prints what reading them in turn would. A read that fails, or half an entry,
+# fails the whole list with exit 2, naming the entry, rather than leaving it
+# out. A key koto answers with nothing isn't a failed read: it adds no entry.
 #
 # An append prints the entry's key, record/entries/<n>, or, for an outward
 # kind posted on an item, the comment's URL. A post that fails keeps the
@@ -155,7 +160,8 @@
 # session that isn't the record's driver); 11 a write failed (the
 # entry's key, or record/posted/<n> after its comment was posted); 14 the
 # session entry was written but its post failed (`--repost <n> --on` finishes
-# it); 64 usage; 65 the entry was refused (the reason on stderr).
+# it); 64 usage; 65 the entry was refused (the reason on stderr); 129, 130 and
+# 143 a --list stopped by HUP, INT or TERM.
 #
 # GitHub calls:
 #   reads:  gh api --method GET repos/<repo> --jq .private   (the host, then each repository the text names)
@@ -518,6 +524,45 @@ s_entries() {
         || lib_die2 "cannot list $ES's entries: $(lib_scrub < "$WD/k.err")"
     jq -r '.[] | select(test("^record/entries/[0-9]{6}$"))' "$WD/keys.json" | LC_ALL=C sort > "$1" || lib_die2 "the key list is not JSON"
 }
+# s_read_entries <keys> <out>: the entry of each key in <keys>, one after the
+# other in that order. A window of LIST_READS reads moves along the keys: the
+# oldest is waited for before the next one starts, so the failure reported is
+# the first in sequence, and each key asked for has its read's exit status
+# checked. An entry koto answers with nothing is an empty line, not a failure.
+# TAKEN is how many are read, READ_KEYS keeps their keys, and $WD/entry-<i>.out
+# what the i-th one's read gave: s_not_json goes back over all three.
+LIST_READS=8
+s_read_entries() {
+    local k sent=0
+    TAKEN=0 READ_KEYS=()
+    : > "$2"
+    while IFS= read -r k; do
+        [ $((sent - TAKEN)) -lt "$LIST_READS" ] || s_take_entry "$2"
+        READ_KEYS[sent]=$k
+        lib_job_start "$WD" "entry-$sent" "$KOTO" context get "$ES" "$k"
+        sent=$((sent + 1))
+    done < "$1"
+    while [ "$TAKEN" -lt "$sent" ]; do s_take_entry "$2"; done
+    # A loop that left <keys> early would otherwise give a short list.
+    [ "$TAKEN" -eq "$(wc -l < "$1")" ] || lib_die2 "read $TAKEN entries of the $(($(wc -l < "$1"))) listed"
+}
+# s_take_entry <out>: wait for the oldest read still out and add its entry.
+s_take_entry() {
+    local k=${READ_KEYS[TAKEN]} f="$WD/entry-$TAKEN"
+    lib_job_wait "entry-$TAKEN"
+    [ "$JOB_RC" -eq 0 ] || lib_die2 "cannot read $k: $(lib_scrub < "$f.err")"
+    { cat "$f.out" && echo; } >> "$1" || lib_die2 "cannot read $k"
+    TAKEN=$((TAKEN + 1))
+}
+# s_not_json: the list's entries didn't parse: name the first that doesn't.
+s_not_json() {
+    local i=0
+    while [ "$i" -lt "$TAKEN" ]; do
+        jq . "$WD/entry-$i.out" > /dev/null 2>&1 || lib_die2 "${READ_KEYS[i]} is not JSON"
+        i=$((i + 1))
+    done
+    lib_die2 "an entry key is not JSON"
+}
 # s_record_posted <n> <url>: keeps an outward entry's comment URL, which must be
 # a comment on its --on item.
 s_record_posted() {
@@ -528,19 +573,20 @@ s_record_posted() {
 }
 
 if [ "$MODE" = list ]; then
+    # However the list ends, its reads end before its directory goes. Each
+    # signal gives its own exit status, which bash 3.2 left to itself doesn't
+    # (an INT there exited 129).
+    trap 'trap "" HUP INT TERM; lib_jobs_stop; rm -rf "$WD"' EXIT
+    trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
     s_entries "$WD/keys"
-    : > "$WD/entries.jsonl"
-    while IFS= read -r k; do
-        "$KOTO" context get "$ES" "$k" < /dev/null >> "$WD/entries.jsonl" 2> "$WD/k.err" || lib_die2 "cannot read $k: $(lib_scrub < "$WD/k.err")"
-        printf '\n' >> "$WD/entries.jsonl"
-    done < "$WD/keys"
+    s_read_entries "$WD/keys" "$WD/entries.jsonl"
     if rs_key "$ES" record/run "$WD/run.json"; then
         AUTHOR=$(jq -r '[.[] | select(.key == "coordinator") | .value][0] // ""' "$WD/run.json") || lib_die2 "record/run is not JSON"
     else
         AUTHOR=
     fi
     jq -s -c --arg a "$AUTHOR" 'map({id: .n, created: .stamp, stamp, author: $a, kind, text, edited: false})' "$WD/entries.jsonl" \
-        || lib_die2 "an entry key is not JSON"
+        || s_not_json
     exit 0
 fi
 

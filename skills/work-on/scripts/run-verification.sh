@@ -17,8 +17,13 @@
 #          written by verification-route.sh --record) whose head is not this
 #          HEAD is removed (`koto context remove`), so a record left from an
 #          earlier head never changes what a run at this head does. A key at
-#          this head is kept. koto failing is exit 2; koto not on PATH skips
-#          the step, since no key can exist without koto to hold it.
+#          this head is kept while the result it was written for stands, and
+#          removed when a new run replaces that result. koto refusing either
+#          removal, or failing to answer, is exit 2 with the next commands to
+#          run on stderr. No key visible while the session belongs to another
+#          store than this shell's (or koto can't say) is a WARNING on stderr,
+#          and the start goes on. koto not on PATH skips the step, since no key
+#          can exist without koto to hold it.
 #       1. Resolve HEAD and the merge-base of HEAD and the default branch. With
 #          koto on PATH, take the head's lock and, holding it, read the context
 #          key `verification_rerun_request` (its text is the reason for a
@@ -34,7 +39,9 @@
 #          When another live process holds the lock, a suite is running at this
 #          head, so a request names a result that is no longer current: the key
 #          is removed without the lock and nothing is archived.
-#       2. A result for this head and merge-base already on disk: exit 0.
+#       2. A result for this head and merge-base already on disk: exit 0,
+#          unless it holds only what a hosted plan left here (step 5c) and the
+#          plan no longer leaves the rest to hosted jobs (result_stands).
 #       3. Tracked files with uncommitted changes: write a `dirty-tree` result.
 #       4. Read the map at the merge-base
 #          (`git show <merge-base>:.claude/shirabe-extensions/verification-map.json`),
@@ -107,11 +114,11 @@
 #          "log": "attempts/<n>/<index>-<name>.log", or null for any other
 #          path}]}
 #
-#       `exit` is the gate exit the result came through, worked out from its
+#       `exit` says whether a command failed in the result, worked out from its
 #       records the way check-verification.sh ranks them
 #       (verification-eligibility.sh's verification_gate_exit): 1 when a
 #       command failed, beside a timed-out one or not, and 5 for a timeout
-#       with nothing failed, held at the timed-out hold.
+#       with nothing failed, whatever was skipped beside it.
 #   --hold --session <s> [--at-most <secs>] [--base-ref <ref>]
 #       Wait while a supervisor of this head is running, then exit 0. Without
 #       --at-most this is the action's form, and it waits
@@ -149,6 +156,9 @@
 #       again on the next tick, with no limit and no template setting for
 #       one. So the launcher is tried at most 3 times, and then the action
 #       succeeds without launching, the gates run, and the verdict exits 7.
+#       At the cap it also removes a result that holds only the commands a
+#       hosted plan left here: --start decides whether one still stands, and
+#       it didn't get that far, so the verdict must not pass on it.
 #       The file lives in the head's own directory, so a new head starts at
 #       0; --start removes it once it has released a supervisor, and on every
 #       exit where none was needed (a result for the head stands, or a live
@@ -190,12 +200,18 @@
 #       twin is not at the head: <check>: <workflow>/<job>[; ...]`: nothing
 #       on the pull request runs that command, and running it here would
 #       hide a map that names a job CI no longer has, so the run holds until
-#       the map or the workflows agree. When the coverage reader can't run,
-#       only the workflow file is checked: a missing one holds the same way,
-#       and a present one keeps the command on its twin, the placement's
-#       reason saying the job wasn't checked.
+#       the map or the workflows agree. A twin that is there but that this
+#       change doesn't start is no twin for it: the workflow's trigger filters
+#       are read against the whole change, and the job's `if`, its `needs` and
+#       a reusable workflow it calls by the rules an inferred twin is found
+#       by. Its command is local_only, the reason naming the workflow, the job
+#       and what stops it, and so is one whose job can't be told to run. When
+#       the coverage reader can't run, only the workflow file is checked: a
+#       missing one holds the same way, and a present one's command is
+#       local_only.
 #       Nothing hosted: `local` (exit 1), reason `no hosted twin, declared
-#       or inferred, for: <checks>`. Otherwise `hosted-ci`: exit 0 with the
+#       or inferred, for: <checks>`, a check whose row names a job followed by
+#       why it isn't left to it. Otherwise `hosted-ci`: exit 0 with the
 #       reason `hosted twins cover every selected command` when nothing is
 #       local_only, else exit 1, the reason naming the local-only checks,
 #       which --start then runs alone. A row whose `units` or `local_only`
@@ -213,9 +229,11 @@
 #       A repository with no map at the merge-base, or a map that selects
 #       nothing for the change, is one of three cases (plan_nomap):
 #         - a pull-request workflow at the merge-base reaches the change (its
-#           pull_request or pull_request_target trigger admits the target
-#           branch and the changed paths, and raises the default activity
-#           types; a trigger it can't parse counts as reaching):
+#           pull_request trigger admits the target branch and the changed
+#           paths, and a types filter lists opened and synchronize; a paths
+#           filter on more files than GitHub compares doesn't count, nor
+#           does a trigger it can't parse, nor pull_request_target, since
+#           its run usually checks out the base branch):
 #           `hosted-ci` (exit 0), reason `no verification map: hosted CI is
 #           the build of record`, the workflow in the record's `workflow`;
 #         - otherwise, a test entry point (see --start step 4): `local`
@@ -240,8 +258,9 @@
 #       prints `<resolution>: <reason>`, then one line a placement. A
 #       placement is {"check", "place": "unit|hosted|local_only", "units",
 #       "job": "<workflow file>/<job>" or null, "reason"}, with "twin":
-#       "declared|inferred" on a hosted or unit one and the "argvs" an
-#       inferred one was found by. A twins resolution's reason is `hosted twins
+#       "declared|inferred" on a hosted or unit one, the "argvs" an
+#       inferred one was found by, and "declared": "<workflow file>/<job>" on
+#       a local_only one whose row names a job it isn't left to. A twins resolution's reason is `hosted twins
 #       cover every selected command` when nothing is left here, and `hosted
 #       jobs run <n> of <m> started commands; the local-only ones run here:
 #       <ids>` when some are placed local_only. Without koto on PATH it resolves to
@@ -275,8 +294,13 @@
 #       a failure is said on stderr and exits 0. It reads the plan's record
 #       first and the checks only when it could route: 3 is possible for a
 #       hosted-ci resolution with no `zero_checks` key, 5 for none, or for
-#       local with `zero_checks` recorded or an `entry_point`; anything else
-#       exits 0 unread. It reads the pull request for the branch
+#       local with `zero_checks` recorded, an `entry_point`, or a placement
+#       with a `declared` twin it wasn't left to (3 instead when that plan was
+#       made for another head: what it decided never saw this one; 0 when the
+#       result at this head has a check that was skipped or timed out, which
+#       then passed nowhere;
+#       3 when a local plan has no result at this head); anything
+#       else exits 0 unread, a run whose map keeps its checks here among them. It reads the pull request for the branch
 #       (`gh pr list --head`) and its checks (pr-checks.sh --json bucket).
 #       Any check: 0. None: the first read at a head records
 #       `zero_checks_seen` ({"head", "at"}) and exits 0; a later one exits 0
@@ -298,9 +322,23 @@
 #       skipped; and one with an inferred twin (hosted or unit) is looked up
 #       again in the default branch's workflows, where one job must still
 #       run every argv it was placed by.
-#       Exit 1, naming each check on stderr, when one has none (or the
-#       map is gone or isn't a map), which sends the run back to local
-#       verification. Exit 2 when koto, the fetch or git can't answer.
+#       Then each job a check was left to has to have reported at the pull
+#       request's head and passed (twin-jobs.sh), every leg of a matrix the
+#       twin names bare included; a skipped or neutral job ran nothing and is
+#       not a pass. While a run of its workflow at the head is queued or in
+#       progress the run holds. Once nothing there can still report the job,
+#       a window of SHIRABE_ZERO_CHECKS_WINDOW seconds (600 by default) runs
+#       from the first read that finds it so, kept per job and head in the
+#       koto key `verification_twins_seen`; past it the check has nowhere
+#       hosted to run. While HEAD isn't in the pull request no job has seen
+#       it, so the run holds, whatever the jobs say. It holds too while the
+#       pull request is ahead of HEAD: no check that ran here saw the newer
+#       commits, and they may need one the plan never selected.
+#       Exit 1, naming each check or job on stderr, when a twin is gone (or
+#       the map is gone or isn't a map) or a job's window has passed, which
+#       sends the run back to local verification. Exit 2, which holds the
+#       run, for a job still to come, one that failed, one inside its window,
+#       a HEAD that isn't the pull request's head, and when koto, the fetch, git or GitHub can't answer.
 #   --relevant --session <s> [--ci-wait <all|>] [--base-ref <ref>]
 #       ci_monitor's relevant set: the checks the run waits on before its
 #       green edge (ci-relevant.sh runs this on every read of ci_passing).
@@ -319,7 +357,18 @@
 #       the merge-base's map, and one of the current default branch's,
 #       fetched first when it is a remote-tracking ref, as --twins does. A
 #       current map that is absent or doesn't parse adds nothing, and says
-#       so; the union never drops a merge-base entry. Each check of the set is
+#       so; the union never drops a merge-base entry. Two kinds of twin are
+#       left out, said on stderr, since nothing would ever report them: one
+#       whose command the plan placed local_only over it (`declared`, above)
+#       and that can't report at this head, and one --twins found out of
+#       reach for its window at this head, which --twins then sends back to
+#       local. Both are asked again on every read (rel_unreportable). The
+#       first goes at once when no event starts its workflow at this head and
+#       the default branch has the same workflow file (GitHub reads it from
+#       the merge of the two), and otherwise only after nothing there could report it for the same
+#       window, kept in the koto key `verification_relevant_seen`. A job
+#       that does run is waited on, whatever the plan recorded. An
+#       always_required entry is never left out. Each check of the set is
 #       one line per display name its workflow file has at HEAD, the
 #       merge-base or the default branch (`name:`, or the file's path when it
 #       has none, which is what GitHub shows): `<workflow file>\t<job>\t
@@ -409,8 +458,40 @@
 # when the base or no parent result at or before it can be read; each but
 # the first says so on stderr. koto runs this launcher in a cleared
 # environment, so SHIRABE_VERIFY_FULL=1 takes effect on a --start run by
-# hand. A koto failure reading the keys is exit 2, as in step 0. A result
-# already at this head stands either way: move it aside to run again.
+# hand. A koto failure reading the keys is exit 2, as in step 0. None of this
+# runs a result already at this head again: move it aside for that.
+#
+# When a result is reused, and when a run goes on with no hosted checks. Where
+# the answer isn't clear, the checks run here.
+#
+#   --start finds a result for this head and merge-base:
+#     of everything selected, or settled without a run     it stands, passed
+#                                                          or not
+#     dirty-tree                                           decided again
+#     of only what a hosted plan left here, and the plan,
+#     made for this head, still leaves the rest hosted     it stands
+#     the same, and that plan now leaves more here         all it leaves here
+#                                                          runs
+#     the same, and there is no such plan any more         everything runs here
+#   Three launches in a row that failed drop such a partial result, so the
+#   verdict holds. A result for another head or merge-base is never reused; a fix round
+#   carries single checks from one (above), never a skipped sign-off.
+#
+#   --zero-checks, once the start window has passed with no checks:
+#     the plan says hosted (twins, no map, undecided)      back, to run here;
+#                                                          once zero_checks is
+#                                                          set, the run waits
+#     it says none, or everything ran here because
+#     - no checks came before (zero_checks),
+#     - the repository's own test entry point ran, or
+#     - a row's hosted job isn't started, or can't be
+#       told to be                                         the run goes on
+#     the same, but the plan was made for another head     back, to plan again
+#     the same, but there is no result at this head        back, to run here
+#     the same, but a check was skipped or timed out here  the run waits
+#     any other local plan: the map keeps the checks here,
+#     no row names a job, a path class, a twin gone        the run waits
+#   A map that doesn't parse ends the run at verification, so it never asks.
 #
 # Where things go: ${XDG_STATE_HOME:-$HOME/.local/state}/shirabe/verification/
 # <session>/<head>/, every directory created with mode 0700, outside every
@@ -419,7 +500,8 @@
 # one folder per attempt, attempts/<n>/, numbered from 1, holding that
 # attempt's command logs (<index>-<id>.log, mode 0600, the id with every
 # character outside [A-Za-z0-9._-] replaced) and, once archived, its
-# result.json and run.json. A run.json from before attempt folders, with no
+# result.json and run.json, and units.json, the note of what the local runner
+# answered (below). A run.json from before attempt folders, with no
 # "attempt", keeps its command logs in the head directory itself. result.json
 # is written atomically:
 #
@@ -428,10 +510,22 @@
 #    timed-out|supervisor-error|removal-running", "detail": "...", "finished_at": "<UTC
 #    ISO-8601>", "commands": [{"id", "check", "argv", "exit_status",
 #    "duration_secs", "timed_out", "runaway", "not_started", "pgid", "log",
-#    "outcome", "suites", "carried_from", "local_ci"}]}
+#    "outcome", "suites", "progress", "carried_from", "local_ci"}]}
 #
 # `carried_from` ({session, head}) is on a carried record only. `local_ci` is
 # on a coverage unit's record only (below).
+#
+# The note, attempts/<n>/units.json, outlives a supervisor that is killed, or
+# whose result is moved aside, so a later attempt that skips a check can tell
+# whether this one ran it (verification-eligibility.sh's
+# verification_held_skips reads it for a folder with no result.json). It is
+# {"head", "merge_base", "state", "commands": [the coverage units' records]},
+# `state` one of: waiting, written by --start, when nothing has run; running,
+# from before the runner's call until it has answered; answered. While it says
+# running, local-ci.log beside it is what the runner had said so far. A unit
+# with no record in an answered note went to the working tree, was carried, was
+# placed on a hosted job, or was never reached, so the note doesn't say how it
+# ended.
 #
 # The plan log. The koto session ends and takes verification_plan with it, so
 # each record --plan writes is also appended, as one JSON line, to a file per
@@ -484,8 +578,13 @@
 #     unit's definition) or 17 (the drift check found the workflows and the
 #     map disagree): every unit of the call failed, exit_status the runner's
 #     exit, since hosted CI would fail the same way;
-#   - the runner stopped at its bound: timed-out-limit, or failed for a
-#     runaway, as a command;
+#   - the runner stopped at its bound: it leaves no record, so its log says
+#     how each unit stood (unit_stood). A unit it had failed, or one it was
+#     running whose output already showed a failure: failed, and so is
+#     every unit when its drift check had a finding. Otherwise one it had
+#     passed, was running or never started: timed-out-limit, with `progress`
+#     and `local_ci.reason` saying which. For a runaway, every unit is failed,
+#     as a command;
 #   - anything else (the runner missing, exit 2 such as no network to fetch
 #     the default branch, 10, 11, 14, 15, a signal, no readable record, or no
 #     line for the unit): the runner refused for a reason outside the change,
@@ -511,16 +610,34 @@
 #                     could not run on this host (above); the verdict counts
 #                     it neither as a failure nor as a pass, and a fix round
 #                     never carries it;
-#   timed-out-limit   stopped at its timeout_secs (or the run's budget), unless
-#                     its suite summary lists a finished-failed suite;
+#   timed-out-limit   stopped at its timeout_secs (or the run's budget), with
+#                     no failure before the stop: none in its suite summary
+#                     and no failure line in its log;
 #   timed-out-inside  a nonzero exit from a row that declares `timeout_form`,
 #                     where the log reports at least one failure line and every
 #                     failure line matches the form;
 #   failed            anything else: a nonzero exit, a stop at the limit with
-#                     a finished-failed suite, a runaway, a command that never
-#                     started (whose flags still say which).
-# A failure line is one check-skill.sh's own report counts as one: optional
-# leading space and a colour code, then FAIL or `not ok` (FAILURE_LINE_RE).
+#                     a failed suite in the summary or a failure line in the
+#                     log, a runaway, a command that never started (whose
+#                     flags still say which).
+# For timed-out-inside, a failure line is one check-skill.sh's own report
+# counts as one: optional leading space and a colour code, then FAIL or
+# `not ok` (FAILURE_LINE_RE). For a stop at the limit, which leaves no exit
+# status, it is any line of VL_FAILURE_RE (verification-lib.sh), which holds
+# those and the forms of go test and cargo test; a line the row's own
+# timeout_form matches is how that row says it ran out of time, so it is
+# passed over.
+#
+# `progress` is on a record whose timed_out is true, and says how far the
+# check got: {known, passed, failed, cut_off, not_started, note}, with
+# self_skipped too when the summary has it. With a suite summary (or, for a
+# coverage unit, from the runner's log) `known` is true and each list names
+# suites (or the unit). With neither, `known` is false and the lists are null:
+# nobody can tell what passed, was cut off or never started. `note` says which
+# it is, and that a failure before the stop may be missing from the log. `go
+# test` is why: over several packages it holds back a package's output until
+# the package ends, so a stopped run's log has nothing of a failure in one
+# still running. `go test -json` prints each result as it comes.
 # `suites` is the summary the command left at $SHIRABE_SUITE_SUMMARY, which the
 # supervisor sets to <head dir>/<index>-<id>.suites.json for each command and
 # clears before it starts, so a file an earlier run left is never read: an
@@ -598,7 +715,7 @@ HOSTED_REASON="hosted twins cover every selected command"
 # read (see plan_nomap).
 NOMAP_HOSTED_REASON="no verification map: hosted CI is the build of record"
 UNDECIDED_REASON="the verification plan could not decide: hosted CI is the build of record"
-NONE_NOTICE="notice: nothing will verify this change. The repository has no $MAP_PATH at the merge-base, no pull-request workflow whose on: block reaches the change, and no test entry point (a Makefile test target, scripts/test.sh, go.mod, Cargo.toml, or a package.json test script). The run goes on to its pull request, whose body must say the repository has no verification. A one-line map names a command for the next run."
+NONE_NOTICE="notice: nothing will verify this change. The repository has no $MAP_PATH at the merge-base, no pull-request workflow known to reach the change, and no test entry point (a Makefile test target, scripts/test.sh, go.mod, Cargo.toml, or a package.json test script). The run goes on to its pull request, whose body must say the repository has no verification. A one-line map names a command for the next run."
 ENTRY_ID=entry-point
 WORKFLOW_DIR=.github/workflows
 # ci_monitor's zero-checks edge (--zero-checks): the key that edge writes, which
@@ -608,8 +725,16 @@ WORKFLOW_DIR=.github/workflows
 ZERO_KEY=zero_checks
 ZERO_SEEN_KEY=zero_checks_seen
 ZERO_WINDOW=${SHIRABE_ZERO_CHECKS_WINDOW:-600}
-# ci_monitor's relevant set (--relevant).
+# --twins' own window, of the same length: when each job a check was left to
+# was first found out of reach. Only --twins writes it; --relevant reads it too,
+# so a job --twins gave up on stops holding ci_passing, whose green the edge
+# back to local verification needs. CANCELLED_KEY is ci-cancel-after-merge.sh's.
+TWINS_SEEN_KEY=verification_twins_seen
+CANCELLED_KEY=ci_cancelled_after_merge.txt
+# ci_monitor's relevant set (--relevant), and the window it keeps for a job
+# whose command ran here.
 REL_KEY=relevant_checks.txt
+REL_SEEN_KEY=verification_relevant_seen
 # The job of a relevant line that stands for every check of its workflow.
 REL_EVERY_JOB='*'
 PLAN_RISKY_CLASSES="ci security template engine"
@@ -1208,8 +1333,8 @@ archive_attempt() {
     if [ "$mode" = normal ]; then
         k=$((at + 1))
         status=$(jq -r .status "$RESULT")
-        # The gate exit the result came through: 1 beside any failed command, 5
-        # for a timed-out check with nothing failed, held at the timed-out hold.
+        # 1 beside any failed command, 5 for a timed-out check with nothing
+        # failed (verification_gate_exit).
         gexit=$(verification_gate_exit "$RESULT") \
             || { archive_refuse "could not build the ledger line"; return 1; }
         # Command ids get the reason's cleaning. A log path is kept only in the
@@ -1345,17 +1470,33 @@ suites_of() {
     printf '%s\n' "${s:-null}"
 }
 
+# stopped_failure <log> <timeout_form>: 0 when the log of a command stopped at
+# its limit has a failure line that the row's timeout_form, when it has one,
+# doesn't match.
+stopped_failure() {
+    [ -f "$1" ] || return 1
+    if [ -z "$2" ]; then
+        LC_ALL=C grep -qaE "$VL_FAILURE_RE" "$1"
+    else
+        LC_ALL=C grep -aE "$VL_FAILURE_RE" "$1" \
+            | jq -Rne --arg form "$2" 'any(inputs; test($form) | not)' >/dev/null
+    fi
+}
+
 # outcome_of <exit status> <timed_out> <runaway> <suites json> <timeout_form> <log>:
 # the record's outcome (see the header). A stop at the limit with a
 # finished-failed suite is failed: the change broke a check before the clock
-# ran out. A nonzero exit counts as timed-out-inside only when the row
+# ran out. So is one whose log has a failure line (stopped_failure), whatever
+# the summary says: a suite can fail and still be running, and most commands
+# write no summary. A nonzero exit counts as timed-out-inside only when the row
 # declares a form and the log has at least one failure line, all of which
 # match it; an empty set of failures never reads as a timeout.
 outcome_of() {
     if [ "$3" = true ]; then
         echo failed
     elif [ "$2" = true ]; then
-        if printf '%s' "$4" | jq -e '. != null and (.failed | length) > 0' >/dev/null; then
+        if printf '%s' "$4" | jq -e '. != null and (.failed | length) > 0' >/dev/null \
+            || stopped_failure "$6" "$5"; then
             echo failed
         else
             echo timed-out-limit
@@ -1370,18 +1511,50 @@ outcome_of() {
     fi
 }
 
-# unit_record <index> <outcome> <exit status> <local_ci json>: one coverage
-# unit's record, from the runner's run (see the header), written to
+# progress_of <suites json>: the `progress` of a command stopped at its limit
+# (see the header), from its suite summary, or null.
+progress_of() {
+    printf '%s' "$1" | jq -c '
+        "a failure before the stop may be missing from the log" as $missing
+        | if . == null then
+            {known: false, passed: null, failed: null, cut_off: null, not_started: null,
+             note: "no suite summary, so what passed, was cut off or never started is not known, and \($missing)"}
+          else
+            {known: true, passed, failed, cut_off: .running, not_started}
+            + (if has("self_skipped") then {self_skipped} else {} end)
+            + {note: "the lists hold only what the check reports on; what was cut off or never started is not known to pass, and \($missing)"}
+          end'
+}
+
+# unit_record <index> <outcome> <exit status> <local_ci json> [<progress json>]:
+# one coverage unit's record, from the runner's run (see the header), written to
 # <dir>/.unit-<index>.json for the loop to take in order. Reads RUN, the
 # runner's VL_ variables and LCI_LOG.
 unit_record() {
     jq -cn --argjson i "$1" --slurpfile run "$RUN" --arg outcome "$2" --argjson status "$3" \
         --argjson dur "$VL_DURATION_SECS" --argjson to "$VL_TIMED_OUT" --argjson ra "$VL_RUNAWAY" \
-        --argjson pgid "${VL_PID:-null}" --arg log "$LCI_LOG" --argjson lci "$4" \
+        --argjson pgid "${VL_PID:-null}" --arg log "$LCI_LOG" --argjson lci "$4" --argjson progress "${5:-null}" \
         '$run[0].invocations[$i] as $inv
          | {id: $inv.id, check: $inv.check, argv: $inv.argv, exit_status: $status, duration_secs: $dur,
             timed_out: $to, runaway: $ra, not_started: false, pgid: $pgid, log: $log,
-            outcome: $outcome, suites: null, local_ci: $lci}' > "$SUP_DIR/.unit-$1.json"
+            outcome: $outcome, suites: null, local_ci: $lci}
+           + (if $progress == null then {} else {progress: $progress} end)' > "$SUP_DIR/.unit-$1.json"
+}
+
+# unit_note <state>: replace this attempt's note (units.json, see the header)
+# with <state> and the unit records there are now. A note that can't be written
+# is removed, since an older one would claim less than has run.
+unit_note() {
+    local f tmp
+    [ "$SUP_NOTE" ] || return 0
+    tmp="$SUP_NOTE.new"
+    (umask 077 && for f in "$SUP_DIR"/.unit-*.json; do
+        [ ! -f "$f" ] || cat "$f"
+    done | jq -cs --arg head "$HEAD_SHA" --arg mb "$MB" --arg state "$1" \
+        '{head: $head, merge_base: $mb, state: $state, commands: .}' > "$tmp") \
+        && mv -f "$tmp" "$SUP_NOTE" && return 0
+    echo "run-verification: could not write $SUP_NOTE" >&2
+    rm -f "$tmp" "$SUP_NOTE"
 }
 
 # run_units <logdir>: run every coverage unit of run.json (an invocation with
@@ -1389,8 +1562,7 @@ unit_record() {
 # leave each unit's record, or its fallback reason in .unit-<index>.fallback,
 # for the loop (see the header). Uses the supervisor's sup_start and budget.
 run_units() {
-    local logdir=$1 idx i id runner rc rec lcirec unit outcome reason left maxp mp args ustatus
-    rm -f "$SUP_DIR"/.unit-*
+    local logdir=$1 idx i id runner rc rec lcirec unit outcome reason left maxp mp args ustatus stood
     idx=$(jq -r '.invocations | to_entries[] | select(.value.unit == true and .value.carried == null) | .key' "$RUN")
     [ -n "$idx" ] || return 0
     runner=${SHIRABE_LOCAL_CI_RUNNER:-$LIB_DIR/../../../scripts/local-ci.sh}
@@ -1425,12 +1597,38 @@ EOF
         else
             rec=""
         fi
-        if [ "$VL_TIMED_OUT" = true ] || [ "$VL_RUNAWAY" = true ]; then
-            outcome=failed
-            [ "$VL_TIMED_OUT" = true ] && [ "$VL_RUNAWAY" != true ] && outcome=timed-out-limit
+        if [ "$VL_RUNAWAY" = true ]; then
             while IFS= read -r i; do
-                unit_record "$i" "$outcome" "$rc" "$(jq -cn --argjson e "$rc" --argjson r "$lcirec" \
+                unit_record "$i" failed "$rc" "$(jq -cn --argjson e "$rc" --argjson r "$lcirec" \
                     '{exit: $e, outcome: null, reason: "the local runner was stopped", record: $r}')"
+            done <<EOF
+$idx
+EOF
+            return 0
+        fi
+        if [ "$VL_TIMED_OUT" = true ]; then
+            while IFS= read -r i; do
+                id=$(jq -r --argjson i "$i" '.invocations[$i].id' "$RUN")
+                stood=$(unit_stood "$id" "$LCI_LOG")
+                outcome=timed-out-limit
+                case "$stood" in
+                    failed) outcome=failed; reason="its log shows this unit had failed" ;;
+                    passed) reason="it had passed this unit" ;;
+                    cut_off) reason="it was running this unit, whose output showed no failure" ;;
+                    unread)
+                        reason="it was running this unit, and did not say whether the output showed a failure"
+                        stood=cut_off ;;
+                    *) reason="it had not started this unit, or not all of it" ;;
+                esac
+                if [ "$stood" != failed ] && drift_found "$LCI_LOG"; then
+                    outcome=failed
+                    reason="its drift check found the hosted workflows and the map disagree, and $reason"
+                fi
+                unit_record "$i" "$outcome" "$rc" "$(jq -cn --argjson e "$rc" --argjson r "$lcirec" --arg why "$reason" \
+                    '{exit: $e, outcome: null, reason: "the local runner was stopped: \($why)", record: $r}')" \
+                    "$(progress_of "$(jq -cn --arg id "$id" --arg stood "$stood" \
+                        '{passed: [], failed: [], running: [], not_started: []}
+                         | .[if $stood == "cut_off" then "running" else $stood end] = [$id]')")"
             done <<EOF
 $idx
 EOF
@@ -1537,16 +1735,28 @@ supervise() {
     SUP_DIR=$dir
     SUP_ENTRIES="$dir/.entries"
     SUP_WRITTEN=0
+    SUP_NOTE=""
     : > "$SUP_ENTRIES"
+    # What a killed supervisor left is an earlier attempt's, never this one's.
+    rm -f "$SUP_ENTRIES.units" "$SUP_DIR"/.unit-*
 
     # Whatever stops the supervisor, a result gets written, so the verdict
     # never waits on a supervisor that is gone.
     finish() {
+        local f
         [ "$SUP_WRITTEN" -eq 1 ] && return 0
+        # A coverage unit the runner answered for keeps its record, though the
+        # loop hadn't reached it: a failure left out would be lost. A record
+        # cut short by the signal is left out, and the note then says running.
+        for f in "$SUP_DIR"/.unit-*.json; do
+            [ -f "$f" ] && jq -c --slurpfile have "$SUP_ENTRIES" \
+                '(.check // .id) as $c | select(any($have[]; (.check // .id) == $c) | not)' "$f" >> "$SUP_ENTRIES.units"
+        done
+        [ ! -f "$SUP_ENTRIES.units" ] || cat "$SUP_ENTRIES.units" >> "$SUP_ENTRIES"
         write_result "$RESULT" "$(jq -cs --arg schema "$RESULT_SCHEMA" --arg head "$HEAD_SHA" --arg mb "$MB" --arg fin "$(now_iso)" \
             '{schema: $schema, head: $head, merge_base: $mb, status: "supervisor-error",
               detail: "the supervisor stopped before every command ran", finished_at: $fin, commands: .}' "$SUP_ENTRIES")"
-        rm -f "$SUP_LOCK" "$SUP_ENTRIES" "$SUP_DIR"/.unit-*
+        rm -f "$SUP_LOCK" "$SUP_ENTRIES" "$SUP_ENTRIES.units" "$SUP_DIR"/.unit-*
     }
     trap finish EXIT
     # A signal that stops the supervisor stops the running command too. The
@@ -1563,7 +1773,7 @@ supervise() {
     verification_exec_probe_scope
 
     local n i id safe limit maxp prog log pid status timed_out runaway carried vbase
-    local budget sup_start left capped=0 over=0 stopped="" sumf form suites outcome attempt logdir fallback
+    local budget sup_start left capped=0 over=0 stopped="" sumf form suites outcome progress attempt logdir fallback
     # The attempt's folder holds its logs; a run.json without one (written
     # before attempt folders) keeps them in the head directory.
     logdir=$dir
@@ -1575,6 +1785,7 @@ supervise() {
             if [ ! -d "$logdir" ]; then
                 (umask 077 && mkdir -p "$logdir") || { echo "could not create $logdir" >&2; exit 1; }
             fi
+            SUP_NOTE="$logdir/units.json"
             ;;
     esac
     budget=$(jq -r ".budget_secs // $BUDGET_SECS" "$RUN")
@@ -1606,7 +1817,9 @@ supervise() {
     fi
     # The coverage units, all in one call of the local runner, before the
     # commands that run here.
+    unit_note running
     run_units "$logdir"
+    unit_note answered
     n=$(jq '.invocations | length' "$RUN")
     i=0
     while [ "$i" -lt "$n" ]; do
@@ -1677,12 +1890,16 @@ supervise() {
         pid=$VL_PID; status=$VL_STATUS; timed_out=$VL_TIMED_OUT; runaway=$VL_RUNAWAY
         suites=$(suites_of "$sumf")
         outcome=$(outcome_of "$status" "$timed_out" "$runaway" "$suites" "$form" "$log")
+        progress=null
+        [ "$timed_out" = true ] && progress=$(progress_of "$suites")
         jq -cn --arg id "$id" --argjson i "$i" --slurpfile run "$RUN" --argjson status "$status" \
             --argjson dur "$VL_DURATION_SECS" --argjson to "$timed_out" --argjson ra "$runaway" \
             --argjson pgid "$pid" --arg log "$log" --arg outcome "$outcome" --argjson suites "$suites" --arg fb "$fallback" \
+            --argjson progress "${progress:-null}" \
             '{id: $id, check: $run[0].invocations[$i].check, argv: $run[0].invocations[$i].argv, exit_status: $status, duration_secs: $dur,
               timed_out: $to, runaway: $ra, not_started: false, pgid: $pgid, log: $log,
               outcome: $outcome, suites: $suites}
+             + (if $progress == null then {} else {progress: $progress} end)
              + (if $fb == "" then {} else {local_ci: {fallback: $fb}} end)' >> "$SUP_ENTRIES"
         i=$((i + 1))
         if [ "$timed_out" = true ] && [ "$capped" -eq 1 ]; then
@@ -1816,7 +2033,14 @@ if [ "$MODE" = --launch ] || [ "$MODE" = --launch-check ]; then
         n=$(grep -c . "$HEAD_DIR/launches")
         [ -n "$n" ] || exit 2
     fi
-    [ "$n" -ge "$LAUNCH_CAP" ] && exit 1
+    if [ "$n" -ge "$LAUNCH_CAP" ]; then
+        if [ "$MODE" = --launch ] && [ -f "$RESULT" ] && [ -f "$HEAD_DIR/run.json" ] \
+            && ! jq -e '.placed_only != true' "$HEAD_DIR/run.json" >/dev/null; then
+            echo "run-verification: removing $RESULT: it holds only the commands a hosted plan left here, and no --start got far enough to say it still stands" >&2
+            rm -f "$RESULT" || exit 2
+        fi
+        exit 1
+    fi
     [ "$MODE" = --launch-check ] && exit 0
     (umask 077 && mkdir -p "$HEAD_DIR") || exit 2
     printf 'launch\n' >> "$HEAD_DIR/launches" || exit 2
@@ -1985,9 +2209,11 @@ carry() {
     # Shared code: a path outside one skill's directory, or one no map entry
     # matches, selects no check for the skills whose suites may run it, so a
     # pass carried for them would be a pass made with the old code.
-    shared=$(printf '%s' "$round_sel" | jq -r --argjson changed "$round_changed" '
-        ([$changed[] | select(test("^skills/[^/]+/.") | not)] + (.unmatched // [])) | unique
-        | if length == 0 then "" else "\(.[0:5] | join(", "))\(if length > 5 then " and \(length - 5) more" else "" end)" end')
+    shared=$(printf '%s\n%s\n' "$round_changed" "$round_sel" | jq -rn '
+        input as $changed | input
+        | ([$changed[] | select(test("^skills/[^/]+/.") | not)] + (.unmatched // [])) | unique
+        | if length == 0 then "" else "\(.[0:5] | join(", "))\(if length > 5 then " and \(length - 5) more" else "" end)" end') \
+        || die "could not read the round's diff for shared code"
     if [ -n "$shared" ]; then
         note "the round's diff since $cbase touches shared code ($shared): a path outside one skill's directory or matched by no map entry. A round that touches shared code reruns the full selection, so nothing is carried"
         return 0
@@ -2016,11 +2242,15 @@ carry() {
 # way, as a one-command map.
 
 # The on: block of one workflow file, as lines "<event>\ton\t" for each
-# pull_request or pull_request_target trigger and "<event>\t<filter>\t<value>"
+# pull_request trigger and "<event>\t<filter>\t<value>"
 # for each value of its types, branches, branches-ignore, paths and
 # paths-ignore filters (a filter with no value yet is "<event>\t<filter>\t").
-# A shape this reader doesn't follow (a flow mapping, a tab indent, an
-# indentation it can't place) prints "unparsed", which counts as reaching.
+# A shape this reader doesn't follow (a flow mapping, a tab indent, a
+# filter list spread over lines in brackets, a YAML anchor or alias, a key that
+# is no filter, a quote it can't pair, an indentation it can't place) prints
+# nothing, so the workflow doesn't count as reaching: its filters may
+# leave the change out, and a green check of another workflow would then stand
+# for the tests nobody ran.
 # shellcheck disable=SC2016 # an awk program: its $names are awk's
 NOMAP_ON_AWK='
 function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
@@ -2033,25 +2263,34 @@ function unq(s) {
 }
 function keyof(s) { sub(/:.*$/, "", s); return unq(s) }
 function valof(s) { if (index(s, ":") == 0) return ""; return trim(substr(s, index(s, ":") + 1)) }
-function isev(s) { return s == "pull_request" || s == "pull_request_target" }
+function isev(s) { return s == "pull_request" }
+function row(s) { rows = rows s "\n" }
+# A filter value as GitHub would read it. An anchor, an alias or a block scalar
+# stands for other text, a tag changes how it is read, and half a quoted value
+# was cut at a comma or a #. Each sets bad, so the whole block prints nothing.
+function val(s,   v) {
+    s = trim(s); v = unq(s)
+    if (s ~ /^([&*|>{]|!!)/ || (v == s && (s ~ /^"/ || s ~ /"$/ || substr(s, 1, 1) == q || substr(s, length(s), 1) == q))) bad = 1
+    return v
+}
 function flow(s, e, k,   n, a, i, v) {
     s = trim(s)
-    if (substr(s, 1, 1) != "[" || substr(s, length(s), 1) != "]") { print "unparsed"; return }
+    if (substr(s, 1, 1) != "[" || substr(s, length(s), 1) != "]") { bad = 1; return }
     n = split(substr(s, 2, length(s) - 2), a, ",")
     for (i = 1; i <= n; i++) {
-        v = unq(a[i])
+        v = val(a[i])
         if (v == "") continue
-        if (k == "") { if (isev(v)) print v "\ton\t" }
-        else print e "\t" k "\t" v
+        if (k == "") { if (isev(v)) row(v "\ton\t") }
+        else row(e "\t" k "\t" v)
     }
 }
-BEGIN { inon = 0; onind = -1; ev = ""; evind = -1; key = "" }
+BEGIN { rows = ""; bad = 0; inon = 0; onind = -1; ev = ""; evind = -1; key = "" }
 {
     line = $0
     sub(/\r$/, "", line)
     if (line ~ /^[ \t]*(#|$)/) next
     sub(/[ \t]+#.*$/, "", line)
-    if (line ~ /^ *\t/) { if (inon) print "unparsed"; next }
+    if (line ~ /^ *\t/) { if (inon) bad = 1; next }
     match(line, /^ */)
     ind = RLENGTH
     body = substr(line, ind + 1)
@@ -2062,79 +2301,64 @@ BEGIN { inon = 0; onind = -1; ev = ""; evind = -1; key = "" }
         rest = valof(body)
         if (rest == "") { inon = 1; onind = -1; next }
         if (substr(rest, 1, 1) == "[") flow(rest, "", "")
-        else if (substr(rest, 1, 1) == "{") print "unparsed"
-        else if (isev(unq(rest))) print unq(rest) "\ton\t"
+        else if (substr(rest, 1, 1) == "{") bad = 1
+        else if (isev(unq(rest))) row(unq(rest) "\ton\t")
         next
     }
     if (!inon) next
     if (onind < 0) onind = ind
-    if (ind < onind) { print "unparsed"; next }
+    if (ind < onind) { bad = 1; next }
     if (ind == onind) {
         ev = ""; key = ""
         if (substr(body, 1, 2) == "- ") {
-            if (isev(unq(substr(body, 3)))) print unq(substr(body, 3)) "\ton\t"
+            if (isev(unq(substr(body, 3)))) row(unq(substr(body, 3)) "\ton\t")
             next
         }
         k = keyof(body)
         if (!isev(k)) next
         ev = k; evind = -1
-        print ev "\ton\t"
+        row(ev "\ton\t")
         rest = valof(body)
-        if (rest != "" && rest != "null" && rest != "~" && rest != "{}") print "unparsed"
+        if (rest != "" && rest != "null" && rest != "~" && rest != "{}") bad = 1
         next
     }
     if (ev == "") next
     if (evind < 0) evind = ind
-    if (ind < evind) { print "unparsed"; next }
+    if (ind < evind) { bad = 1; next }
     if (ind == evind && substr(body, 1, 2) != "- ") {
         key = ""
         k = keyof(body)
-        if (k != "branches" && k != "branches-ignore" && k != "paths" && k != "paths-ignore" && k != "types") next
-        print ev "\t" k "\t"
+        if (k != "branches" && k != "branches-ignore" && k != "paths" && k != "paths-ignore" && k != "types") { bad = 1; next }
+        row(ev "\t" k "\t")
         rest = valof(body)
         if (rest == "") { key = k; next }
         if (substr(rest, 1, 1) == "[") flow(rest, ev, k)
-        else print ev "\t" k "\t" unq(rest)
+        else row(ev "\t" k "\t" val(rest))
         next
     }
     if (key == "") next
     if (substr(body, 1, 2) == "- ") {
-        v = unq(substr(body, 3))
-        if (v != "") print ev "\t" key "\t" v
+        v = val(substr(body, 3))
+        if (v != "") row(ev "\t" key "\t" v)
         next
     }
-    print "unparsed"
-}'
+    bad = 1
+}
+END { if (!bad) printf "%s", rows }'
 
-# Whether the on: lines above reach this change: a trigger with no types
-# filter, or one listing an event a pull request from this run raises
-# (opened, synchronize, reopened, ready_for_review), whose branches filters
-# admit the target branch, and
-# whose paths filters admit at least one changed path. Filter patterns are
-# GitHub's: `**` crosses `/`, `*` does not, `?` and `+` act on the character
-# before them, and a pattern starting `!` excludes, the last match deciding.
+# Whether the on: lines above reach this change. They are put back into a
+# pull_request trigger and read by ci-argv-jobs.sh's `reaches`, the rule a
+# mapped job is held to, so both routes read a trigger alike (a job's own `if`
+# and `needs` aren't read here): a types filter has to
+# list opened and synchronize, or a push would leave the new head untested, and
+# a paths filter can't be judged past the files GitHub compares.
 # shellcheck disable=SC2016 # a jq program: its $names are jq's
-NOMAP_REACH_JQ='
-def gh_re: "^" + (split("**")
-                  | map(gsub("(?<c>[.(){}|^$\\\\])"; "\\\(.c)") | gsub("\\*"; "[^/]*"))
-                  | join(".*")) + "$";
-def admits($s): reduce .[] as $p (false;
-    if ($p | startswith("!")) then (if ($s | test($p[1:] | gh_re)) then false else . end)
-    else (if ($s | test($p | gh_re)) then true else . end) end);
-def raised: ["opened", "synchronize", "reopened", "ready_for_review"];
+NOMAP_REACH_JQ="${CIAJ_FILTER_JQ:-}"'
 split("\n") | map(select(length > 0) | split("\t")) as $rows
-| if any($rows[]; .[0] == "unparsed") then true
-  else
-    ([$rows[] | select(.[1] == "on") | .[0]] | unique) as $events
-    | any($events[]; . as $e
-        | ([$rows[] | select(.[0] == $e and .[1] != "on")] | group_by(.[1])
-           | map({key: .[0][1], value: [.[] | (.[2] // "") | select(. != "")]}) | from_entries) as $f
-        | (($f | has("types") | not) or any($f.types[]; . as $t | raised | index([$t]) != null))
-          and (($f | has("branches") | not) or ($f.branches | admits($target)))
-          and (($f | has("branches-ignore") | not) or ($f["branches-ignore"] | admits($target) | not))
-          and (($f | has("paths") | not) or any($changed[]; . as $c | $f.paths | admits($c)))
-          and (($f | has("paths-ignore") | not) or any($changed[]; . as $c | $f["paths-ignore"] | admits($c) | not)))
-  end'
+| ($rows | length) > 0
+  and ({on: {pull_request: ([$rows[] | select(.[1] != "on")] | group_by(.[1])
+           | map({key: .[0][1], value: [.[] | (.[2] // "") | select(. != "")]}) | from_entries)}}
+       | reaches($changed; $target))'
 
 # nomap_changed: sets CHANGED, the change's paths as a JSON array, when it is
 # not set yet. Returns 1 when they can't be listed.
@@ -2144,11 +2368,13 @@ nomap_changed() {
 }
 
 # nomap_workflow: sets NOMAP_WF to the first workflow at the merge-base whose
-# on: block reaches this change through pull_request or pull_request_target
-# (NOMAP_REACH_JQ), or to "" when none does. A workflow directory that can't
-# be listed, a file that can't be read and an on: block the reader doesn't
-# follow all count as reaching: the route then resolves hosted, and a head that
-# gets no checks comes back through ci_monitor's zero-checks edge.
+# on: block reaches this change through pull_request (NOMAP_REACH_JQ), or to ""
+# when none does. pull_request_target is passed over: its run usually checks
+# out the base branch, so its pass says nothing about the change. An on: block
+# the reader doesn't follow doesn't count either, and without ci-argv-jobs.sh
+# to read the filters none does. A workflow directory that can't be listed and a
+# file that can't be read count as reaching: the route then resolves hosted, and
+# a head that gets no checks comes back through ci_monitor's zero-checks edge.
 nomap_workflow() {
     local list path text lines target
     NOMAP_WF=""
@@ -2158,14 +2384,18 @@ nomap_workflow() {
     list=$(git -C "$ROOT" ls-tree --name-only "$MB" -- "$WORKFLOW_DIR/") \
         || { NOMAP_WF="$WORKFLOW_DIR (could not be listed)"; return 0; }
     nomap_changed || { NOMAP_WF="$WORKFLOW_DIR (the changed paths could not be listed)"; return 0; }
+    [ "$CIAJ_OK" -eq 1 ] || return 0
     while IFS= read -r path; do
         case "$path" in
             *.yml|*.yaml) ;;
             *) continue ;;
         esac
         text=$(git -C "$ROOT" show "$MB:$path") || { NOMAP_WF="$path (could not be read)"; return 0; }
-        lines=$(printf '%s\n' "$text" | awk -v q="'" "$NOMAP_ON_AWK") || lines=unparsed
-        if printf '%s' "$lines" | jq -Rse --arg target "$target" --argjson changed "$CHANGED" "$NOMAP_REACH_JQ" >/dev/null; then
+        lines=$(printf '%s\n' "$text" | awk -v q="'" "$NOMAP_ON_AWK") || lines=""
+        # The changed list goes in on stdin, being too long for an argument on
+        # a change of a few thousand files; an on: block never is.
+        if printf '%s\n' "$CHANGED" | jq -ne --arg target "$target" --arg lines "$lines" \
+                'input as $changed | $lines | '"$NOMAP_REACH_JQ" >/dev/null; then
             NOMAP_WF=$path
             return 0
         fi
@@ -2249,7 +2479,7 @@ plan_nomap() {
             PLAN_WORKFLOW=$NOMAP_WF
             return 0
         fi
-        why="$why, and no pull-request workflow at the merge-base reaches the change"
+        why="$why, and no pull-request workflow at the merge-base is known to reach the change"
     fi
     nomap_entry_point
     if [ -n "$NOMAP_ENTRY" ]; then
@@ -2323,8 +2553,11 @@ def place_pre:
 # argvs in, as the tree at <ref> says (ci-argv-jobs.sh). Sets PLACE_FOUND,
 # one {key, jobs, missing} per target, and PLACE_TWINS, each declared twin
 # {key, workflow, job} with `present` saying whether its workflow and job
-# are at <ref>. Returns 1, the reason in PLACE_WHY, when the lookup can't be
-# made.
+# are at <ref>, `starts` whether the pull request runs the job, `why` what
+# stops it, `never` whether no event can start its workflow at this head,
+# `checks` the names its checks report by, and `many` whether those may be
+# more than one. Returns 1, the reason in PLACE_WHY, when the lookup can't
+# be made.
 place_lookup() {
     local dir rc=0 err
     PLACE_FOUND="[]"
@@ -2344,7 +2577,7 @@ place_lookup() {
                 || { rc=1; err=$(head -n 1 "$dir/err"); }
         fi
         if [ "$rc" -eq 0 ] && [ -n "${5-}" ]; then
-            PLACE_TWINS=$(ciaj_twins "$dir/m" "$5" 2>"$dir/err") \
+            PLACE_TWINS=$(ciaj_twins "$dir/m" "$5" "$4" "${BASE_RESOLVED#origin/}" 2>"$dir/err") \
                 || { rc=1; err=$(head -n 1 "$dir/err"); }
         fi
         [ "$rc" -eq 0 ] || PLACE_WHY="the coverage reader could not read the workflows at $1: $(head -n 1 <<<"$err")"
@@ -2381,13 +2614,16 @@ place_twin_files() {
 # workflows at HEAD, which are the merge-base's: a change that edits one is
 # in the ci class and never gets here. A declared twin is checked against
 # the workflows at HEAD: one whose workflow or job isn't there is listed in
-# PLAN_HELD ("<check>: <workflow>/<job>" items joined by "; "), which holds the run. When
+# PLAN_HELD ("<check>: <workflow>/<job>" items joined by "; "), which holds the run.
+# One that is there but that this change doesn't start (a trigger filter that
+# leaves the change out), or that can't be told to run (an `if`, a need or a
+# called workflow the reader can't follow), runs nothing here, so its command
+# is placed local_only, the reason naming the twin and what stops it. When
 # the coverage reader can't run (no mikefarah yq v4, a workflow it can't
 # read), only the workflow file is checked: a missing one still holds, and a
-# present one keeps its command on the twin, the reason saying its job wasn't
-# checked. Nothing checks that job later: ci_monitor's --twins re-reads only
-# the map row and the workflow file. When not even the files can be listed,
-# a command on a declared twin is placed local_only. Only a row's first
+# present one's command is placed local_only too, as it is when not even the
+# files can be listed. Such a placement carries the twin it wasn't left to in
+# `declared`, which --relevant reads to ask whether the job can still report. Only a row's first
 # `hosted` entry is checked, the one placement uses. A held plan's
 # placements keep the twin they name, for the record's reader to see which
 # one is missing; they place nothing, since a held run never leaves
@@ -2432,12 +2668,16 @@ plan_place() {
     PLAN_PLACEMENTS=$(jq -c --argjson found "$found" --argjson checked "$checked" --arg why "$PLACE_WHY" --arg twhy "$twin_why" '[.[]
         | . as $p
         | if .twin == "declared" and $checked == null then
-            {check, place: "local_only", units, job: null,
+            {check, place: "local_only", units, job: null, declared: .job,
              reason: "its declared twin \(.job) could not be checked at the head: \($twhy)"}
           elif .twin == "declared" and any($checked[]; .key == $p.check and .present == false) then
             . + {reason: "its declared twin \(.job) is not at the head, so the run holds"}
           elif .twin == "declared" and any($checked[]; .key == $p.check and .present == null) then
-            . + {reason: "\(.reason); its workflow is at the head, but its job could not be checked: \($why)"}
+            {check, place: "local_only", units, job: null, declared: .job,
+             reason: "its declared twin \(.job) could not be checked at the head: \($why)"}
+          elif .twin == "declared" and any($checked[]; .key == $p.check and .starts == false) then
+            {check, place: "local_only", units, job: null, declared: .job,
+             reason: "its declared twin \(.job) can\u0027t be left the check on this change: \(first($checked[] | select(.key == $p.check)) | .why)"}
           elif .need == null then .
           else . as $p | (first($found[] | select(.key == $p.check)) // null) as $f
             | if $f != null and ($f.jobs | length) > 0 and ($f.missing | length) == 0 then
@@ -2479,7 +2719,7 @@ plan_decide() {
     rc=$?
     case "$rc" in
         0)
-            plan_local "a hosted twin left the default branch's map while this run waited at ci_monitor ($GONE_KEY), so it verifies locally from here"
+            plan_local "a hosted twin left the default branch's map, or its job never reported at the head, while this run waited at ci_monitor ($GONE_KEY), so it verifies locally from here"
             return 0
             ;;
         1) ;;
@@ -2595,7 +2835,9 @@ plan_decide() {
         PLAN_REASON="a declared twin is not at the head: $PLAN_HELD"
         return 0
     fi
-    untwinned=$(jq -r '[.[] | select(.place == "local_only") | .check] | join(", ")' <<<"$PLAN_PLACEMENTS")
+    # A command whose map row names a job is said with why it isn't left to it.
+    untwinned=$(jq -r '[.[] | select(.place == "local_only")
+        | if .declared != null then "\(.check) (\(.reason))" else .check end] | join(", ")' <<<"$PLAN_PLACEMENTS")
     if [ "$(jq '[.[] | select(.place != "local_only")] | length' <<<"$PLAN_PLACEMENTS")" -eq 0 ]; then
         plan_local "no hosted twin, declared or inferred, for: $untwinned"
         return 0
@@ -2782,6 +3024,10 @@ if [ "$MODE" = --zero-checks ]; then
         exit 0
     fi
     RES=$(printf '%s' "$CTX_VALUE" | jq -R -s -r '(try fromjson catch null) | if type == "object" and (.resolution | type) == "string" then .resolution else "" end')
+    # A check ran here because this change doesn't start the job its row names.
+    # A row the map keeps here (`local_only`, `signoff_only`) doesn't count: it
+    # says nothing of whether hosted checks are coming.
+    TURNED_DOWN=$(printf '%s' "$CTX_VALUE" | jq -R -s -r '(try fromjson catch null) | if type == "object" and (.placements | type) == "array" and any(.placements[]; type == "object" and (.declared | type) == "string") then "yes" else "" end')
     ENTRY=$(printf '%s' "$CTX_VALUE" | jq -R -s -r '(try fromjson catch null) | if type == "object" and (.entry_point | type) == "object" then "yes" else "" end')
     koto context exists "$SESSION" "$ZERO_KEY"
     rc=$?
@@ -2793,10 +3039,25 @@ if [ "$MODE" = --zero-checks ]; then
     ROUTE=0
     if [ "$RES" = hosted-ci ] && [ "$ZERO_SET" -eq 0 ]; then
         ROUTE=3
-    elif [ "$RES" = none ]; then
+    elif [ "$RES" = none ] \
+        || { [ "$RES" = local ] && { [ "$ZERO_SET" -eq 1 ] || [ -n "$ENTRY" ] || [ -n "$TURNED_DOWN" ]; }; }; then
+        # What the plan decided, and what ran here, count only for the head it
+        # was made at: a later commit can select a check this one didn't. The
+        # new plan records this head, so the edge can't send the run back twice.
+        PLANNED=$(printf '%s' "$CTX_VALUE" | jq -R -s -r '(try fromjson catch null) | if type == "object" and (.head | type) == "string" then .head else "" end')
         ROUTE=5
-    elif [ "$RES" = local ] && { [ "$ZERO_SET" -eq 1 ] || [ -n "$ENTRY" ]; }; then
-        ROUTE=5
+        [ "$PLANNED" = "$HEAD_SHA" ] || ROUTE=3
+        # A local plan is the record only with a result to show for it.
+        [ "$RES" = none ] || [ -f "$RESULT" ] || ROUTE=3
+        # A check that was skipped here (a sign-off this host couldn't make)
+        # or timed out and was left to its hosted job: with no hosted checks
+        # nothing else ran it either. Exit 0 also leaves ci_monitor's evidence
+        # edges open, the only way out for a hosted record that can't settle.
+        if [ "$ROUTE" -eq 5 ] && [ -f "$RESULT" ] \
+            && ! jq -e 'all(.commands[]?; .outcome == "passed" or .outcome == "carried")' "$RESULT" >/dev/null; then
+            echo "run-verification: a check was skipped or didn't pass on this host and $HEAD_SHA has no hosted checks, so nothing passed it (or $RESULT can't be read); the run waits" >&2
+            exit 0
+        fi
     fi
     # Nothing to route on: no read of the checks at all.
     [ "$ROUTE" -ne 0 ] || exit 0
@@ -2842,7 +3103,126 @@ if [ "$MODE" = --zero-checks ]; then
     exit "$ROUTE"
 fi
 
+# twin_windows <key> <twins json> [<twin-jobs.sh flag>...]: what each job did at
+# the pull request's head (twin-jobs.sh), and since when nothing there can
+# report it. Prints twin-jobs.sh's object, each twin with `since` (an epoch, or
+# null when the job isn't absent) and `expired` (absent for ZERO_WINDOW seconds)
+# added. Exits 2 when anything can't be read or recorded; run it in a command
+# substitution, which its traps and that exit then end.
+#
+# The window is per job and starts at the first read that finds nothing at the
+# head can still report it, so the time a workflow spends queued or running
+# never counts. The koto key <key> holds the start of each: {"head", "pr_head",
+# "absent": {"<workflow>/<job>": <epoch>}}. A job that turns up again, or a new
+# head, starts over. --twins and --relevant ask about different jobs, so each
+# keeps a key of its own.
+twin_windows() {
+    local key=$1 twins=$2 dir now seen absent_now
+    shift 2
+    dir=$(mktemp -d "${TMPDIR:-/tmp}/run-verification-twins.XXXXXX") || die "could not create a temporary directory"
+    # shellcheck disable=SC2064 # the directory is this call's, so it is expanded now
+    trap "rm -rf '$dir'" EXIT
+    printf '%s\n' "$twins" > "$dir/twins.json" || die "could not write the twins"
+    ctx_read "$CANCELLED_KEY" || die "could not read $CANCELLED_KEY for session $SESSION"
+    printf '%s\n' "$CTX_VALUE" > "$dir/cancelled" || die "could not write $CANCELLED_KEY's copy"
+    "$HERE/twin-jobs.sh" --cancelled "$dir/cancelled" "$@" "$dir/twins.json" > "$dir/states.json" \
+        || die "the hosted jobs at the pull request's head could not be read"
+    now=$(date +%s)
+    ctx_read "$key" || die "could not read $key for session $SESSION"
+    ctx_malformed && echo "run-verification: $key is not one JSON object; it is recorded again" >&2
+    seen=$(printf '%s' "$CTX_VALUE" | jq -R -s -c --arg h "$HEAD_SHA" --slurpfile st "$dir/states.json" '
+        (try fromjson catch null)
+        | if type == "object" and .head == $h and .pr_head == $st[0].head and (.absent | type) == "object"
+          then .absent | with_entries(select(.value | type == "number")) else {} end') \
+        || die "could not read $key"
+    absent_now=$(jq -c --argjson seen "$seen" --argjson now "$now" --arg h "$HEAD_SHA" '
+        {head: $h, pr_head: .head,
+         absent: ([.twins[] | select(.state == "absent") | {key, value: ($seen[.key] // $now)}] | from_entries)}' \
+        "$dir/states.json") || die "could not read the jobs' states"
+    if [ "$(jq -c '.absent' <<<"$absent_now")" != "$seen" ]; then
+        printf '%s\n' "$absent_now" > "$dir/seen.json" \
+            && koto context add "$SESSION" "$key" --from-file "$dir/seen.json" >/dev/null \
+            || die "could not record $key"
+    fi
+    jq -c --argjson seen "$absent_now" --argjson now "$now" --argjson w "$ZERO_WINDOW" '
+        .twins |= map((if .state == "absent" then $seen.absent[.key] else null end) as $since
+            | . + {since: $since, expired: ($since != null and $now - $since >= $w)})' "$dir/states.json" \
+        || die "could not read the jobs' windows"
+}
+
+# twins_reported: whether every job this run left a check to reported at the
+# pull request's head and passed. Returns 0 when each did, 1 when one can't any
+# more and has been out of reach for the start window, so its check has to run
+# here, and 2, which holds the run, for everything else: a job still to come,
+# one that failed, one inside its window, a HEAD that isn't the pull request's
+# head, or a read that failed. PLACED and CTX_VALUE are --twins' reads of the
+# plan.
+#
+# The jobs come from the placements: a declared twin is its row's first
+# `hosted` entry, the one placement used, and an inferred one its placement's
+# job. A record from before placements left every started command to its
+# declared twin.
+twins_reported() {
+    local twins targets rc=0 states expired held pr_head
+    twins=$(printf '%s' "$CTX_VALUE" | jq -c --argjson placed "$PLACED" '
+        [.started // [] | .[] | . as $s
+         | (first($placed[] | select(.check == $s.check)) // null) as $p
+         | if $p != null and $p.place == "local_only" then empty
+           elif $p != null and $p.twin == "inferred" then
+             $p.job | capture("^(?<workflow>\\.github/workflows/[^/]+)/(?<job>.*)$")
+           else ($s.hosted // [])[0] // empty | {workflow, job} end
+         | {key: "\(.workflow)/\(.job)", workflow, job}] | unique_by(.key)') \
+        || die "could not read the jobs this run left its checks to from $PLAN_KEY"
+    [ "$(jq 'length' <<<"$twins")" -gt 0 ] || return 0
+    CHANGED=$(git -C "$ROOT" diff --name-only -z "$MB..HEAD" | jq -Rs 'split("\u0000") | map(select(length > 0))') \
+        || die "could not list the changed paths"
+    # The names those jobs' checks report by, from the workflows at HEAD. When
+    # they can't be read, a job is matched by the name the map gives it.
+    targets="[]"
+    if place_lookup HEAD "$CUR_MAP" "$targets" "$CHANGED" "$twins"; then
+        twins=$PLACE_TWINS
+    else
+        echo "run-verification: twins: $PLACE_WHY; each job is looked for by the name it was recorded with" >&2
+    fi
+    states=$(twin_windows "$TWINS_SEEN_KEY" "$twins") \
+        || die "the jobs this run left its checks to could not be read, so it holds"
+    # The jobs ran on the pull request's head. When HEAD isn't in it, none of
+    # them saw this commit: it isn't pushed yet, or the head is a commit this
+    # checkout has to fetch first.
+    pr_head=$(jq -r '.head' <<<"$states") || die "could not read the pull request's head"
+    if [ "$pr_head" != "$HEAD_SHA" ] && ! git -C "$ROOT" merge-base --is-ancestor "$HEAD_SHA" "$pr_head" 2>/dev/null; then
+        echo "run-verification: twins: HEAD $HEAD_SHA is not in the pull request, whose head is $pr_head, so no job has checked it: push it, or fetch the pull request's branch and move this one to its head; then run again the checks no hosted job covers, when they last ran on another commit" >&2
+        return 2
+    fi
+    # The pull request has commits this checkout doesn't: the jobs saw them, no
+    # check that ran here did, and they may need one the plan never selected.
+    if [ "$pr_head" != "$HEAD_SHA" ]; then
+        echo "run-verification: twins: the pull request's head $pr_head has commits HEAD $HEAD_SHA doesn't, and no check that ran here saw them: move this branch to that head and run again the checks no hosted job covers" >&2
+        return 2
+    fi
+    held=$(jq -r '[.twins[] | select(.state == "failed" or .state == "waiting") | "\(.key): \(.why)"] | join("; ")' <<<"$states") \
+        && expired=$(jq -r '[.twins[] | select(.expired) | "\(.key) (\(.why))"] | join("; ")' <<<"$states") \
+        || die "could not read the states of the jobs this run left its checks to"
+    if jq -e 'any(.twins[]; .state == "failed")' <<<"$states" >/dev/null; then
+        echo "run-verification: twins: a job this run left a check to did not pass: $held" >&2
+        rc=2
+    elif [ -n "$expired" ]; then
+        echo "run-verification: twins: a job this run left a check to can't report at the head any more, ${ZERO_WINDOW}s after that was first seen: $expired; the run goes back to local verification" >&2
+        rc=1
+    elif [ -n "$held" ]; then
+        echo "run-verification: twins: a job this run left a check to has not reported yet: $held" >&2
+        rc=2
+    elif jq -e 'any(.twins[]; .state == "absent")' <<<"$states" >/dev/null; then
+        echo "run-verification: twins: nothing at the head can report a job this run left a check to; the run waits ${ZERO_WINDOW}s from when that was first seen: $(jq -r '[.twins[] | select(.state == "absent") | "\(.key) (\(.why))"] | join("; ")' <<<"$states")" >&2
+        rc=2
+    fi
+    return "$rc"
+}
+
 if [ "$MODE" = --twins ]; then
+    case "$ZERO_WINDOW" in
+        ''|*[!0-9]*) die "SHIRABE_ZERO_CHECKS_WINDOW [$ZERO_WINDOW] is not a number of seconds" ;;
+    esac
     plan_hosted || exit 0
     # A hosted record that started no command has no twin to lose: the
     # no-map hosted case (a pull-request workflow reaches the change) and an
@@ -2922,7 +3302,8 @@ EOF
         echo "run-verification: twins: the default branch ($BASE_RESOLVED) no longer has a hosted twin this run resolved with for: $GONE; the run goes back to local verification" >&2
         exit 1
     fi
-    exit 0
+    twins_reported
+    exit $?
 fi
 
 # --- --relevant -------------------------------------------------------------------------
@@ -2956,8 +3337,9 @@ REL_ALWAYS_JQ='
 
 # rel_set <map json> <1 when always_required must be there, else 0>: sets
 # REL_SET, a JSON array of {workflow, job}: the twins of the commands the
-# selection picks for CHANGED, plus always_required. Returns 1, the reason in
-# REL_WHY, when the map can't give one.
+# selection picks for CHANGED, less those REL_DROP lists, plus
+# always_required. Returns 1, the reason in REL_WHY, when the map can't give
+# one.
 rel_set() {
     local sel err always twins
     REL_SET="[]"
@@ -2982,7 +3364,8 @@ rel_set() {
         REL_WHY="it does not parse: $err"
         return 1
     fi
-    twins=$(printf '%s' "$sel" | jq -c '[.invocations[].hosted[] | {workflow, job}
+    twins=$(printf '%s' "$sel" | jq -c --argjson drop "$REL_DROP" '[.invocations[].hosted[] | {workflow, job}
+        | select("\(.workflow)/\(.job)" as $k | $drop | index([$k]) == null)
         | select((.workflow + .job) | test("[\\t\\n\\r]") | not)]') \
         || { REL_WHY="its twins could not be read"; return 1; }
     REL_SET=$(jq -cn --argjson a "$always" --argjson t "$twins" '$a + $t | unique') \
@@ -3010,6 +3393,64 @@ wf_display() {
     printf '%s\n' "$name"
 }
 
+# rel_unreportable <keys json>: sets REL_DROP to the twins with nothing to wait
+# for at this head, out of those the plan ran the command of here (`declared`)
+# and those in <keys json>, which --twins found out of reach for their whole
+# window at this head. Neither record is enough: the plan placed a command here
+# on a doubt too, a fix pushed since may start the job, and --twins stops
+# reading the head once the run is back here, so a job may still come, and its
+# failure must hold the run. So each is asked again:
+#
+#   - no event can start its workflow at this head, by the workflow at HEAD and
+#     the whole change, and the default branch has the same file: dropped at
+#     once. GitHub runs a pull request's workflow from its merge with the
+#     default branch, so a copy that differs there may start it all the same;
+#   - otherwise nothing at the head can report it now, or has been able to for
+#     the window (twin_windows, over the newest run of every event; a window
+#     --twins saw run out isn't waited for again), and none of those
+#     runs of its workflow failed: a job is skipped too when one it needs
+#     failed. When the names its checks report by can't be read, a
+#     workflow with a run is never enough to say the job isn't there.
+#
+# A read that fails drops nothing, so the run waits. Reads PLAN_VALUE, MB_MAP
+# and CHANGED, and BASE_RESOLVED, which --relevant has fetched by then.
+rel_unreportable() {
+    local gone=$1 twins states dropped wf moved="[]"
+    twins=$(printf '%s' "$PLAN_VALUE" | jq -R -s -c --argjson gone "$gone" '
+        [((try (fromjson | .placements) catch null) | if type == "array" then .[] else empty end
+          | select(.place == "local_only" and (.declared | type) == "string") | .declared), $gone[]
+         | {key: .} + capture("^(?<workflow>(\\./)?\\.github/workflows/[^/]+)/(?<job>.*)$")] | unique_by(.key)' 2>/dev/null) \
+        || return 0
+    [ "$(jq 'length' <<<"$twins")" -gt 0 ] || return 0
+    if place_lookup HEAD "$MB_MAP" "[]" "$CHANGED" "$twins"; then
+        twins=$PLACE_TWINS
+    else
+        echo "run-verification: relevant: $PLACE_WHY; a job that hasn't reported is waited on while its workflow has a run" >&2
+    fi
+    while IFS= read -r wf; do
+        [ -n "$wf" ] || continue
+        git -C "$ROOT" diff --quiet HEAD "$BASE_RESOLVED" -- "$wf" 2>/dev/null \
+            || moved=$(jq -c --arg w "$wf" '. + [$w]' <<<"$moved") || return 0
+    done <<EOF
+$(jq -r '[.[] | select(.never == true) | .workflow] | unique | .[]' <<<"$twins")
+EOF
+    twins=$(jq -c --argjson moved "$moved" 'map(if .workflow as $w | $moved | index([$w]) != null then .never = false else . end)' <<<"$twins") \
+        || return 0
+    REL_DROP=$(jq -c '[.[] | select(.never == true) | .key]' <<<"$twins") || { REL_DROP="[]"; return 0; }
+    twins=$(jq -c '[.[] | select(.never != true)]' <<<"$twins") || return 0
+    [ "$(jq 'length' <<<"$twins")" -gt 0 ] || return 0
+    if ! states=$(twin_windows "$REL_SEEN_KEY" "$twins" --any-event); then
+        echo "run-verification: relevant: so each of these jobs is waited on: $(jq -r '[.[].key] | join(", ")' <<<"$twins")" >&2
+        return 0
+    fi
+    dropped=$(jq -c --argjson drop "$REL_DROP" --argjson gone "$gone" '
+        $drop + [.twins[] | select((.expired or (.state == "absent" and (.key as $k | $gone | index([$k]) != null)))
+            and (.ended == []
+            or (.checks != null and .ended - ["success", "skipped", "neutral"] == []))) | .key]' <<<"$states") \
+        && REL_DROP=$dropped
+    return 0
+}
+
 if [ "$MODE" = --relevant ]; then
     command -v koto >/dev/null || die "koto is not on PATH, so the relevant set can't be recorded"
     MB_ENTRY=$(git -C "$ROOT" ls-tree "$MB" -- "$MAP_PATH") || die "could not list $MAP_PATH at $MB"
@@ -3017,9 +3458,9 @@ if [ "$MODE" = --relevant ]; then
     MB_MAP=$(git -C "$ROOT" show "$MB:$MAP_PATH") || die "could not read $MAP_PATH at $MB"
     CHANGED=$(git -C "$ROOT" diff --name-only -z "$MB..HEAD" | jq -Rs 'split("\u0000") | map(select(length > 0))') \
         || die "could not list the changed paths"
+    # Whether the filter is on at all, before anything is read to narrow it.
+    REL_DROP="[]"
     rel_set "$MB_MAP" 1 || rel_off "$MAP_PATH at the merge-base $MB: $REL_WHY"
-    MB_SET=$REL_SET
-
     # The current default branch, fetched first as --twins does, so an entry
     # added there since the run began is waited on too.
     case "$BASE_RESOLVED" in
@@ -3028,6 +3469,29 @@ if [ "$MODE" = --relevant ]; then
                 || die "could not fetch ${BASE_RESOLVED#origin/} from origin"
             ;;
     esac
+    # The twins with nothing to wait for at this head (rel_unreportable): one
+    # whose command the plan ran here, and one --twins found out of reach for
+    # its whole window, when nothing can report them now. Waiting on either
+    # would hold ci_passing for good, and the second kind keeps the edge that
+    # sends the run back to local verification shut. Dropping the second turns
+    # nothing green: --twins judges the same job on its own. An always_required
+    # entry is never dropped.
+    INFERRED="[]"
+    ctx_read "$PLAN_KEY" || die "could not read $PLAN_KEY for session $SESSION"
+    PLAN_VALUE=$CTX_VALUE
+    PLAN_PRESENT=$CTX_PRESENT
+    REL_GONE="[]"
+    ctx_read "$TWINS_SEEN_KEY" || die "could not read $TWINS_SEEN_KEY for session $SESSION"
+    if [ "$CTX_PRESENT" -eq 1 ]; then
+        REL_GONE=$(printf '%s' "$CTX_VALUE" | jq -c --arg h "$HEAD_SHA" --argjson w "$ZERO_WINDOW" '
+            if .head == $h then [.absent | to_entries[] | select(now - .value >= $w) | .key] else [] end' 2>/dev/null) \
+            || die "$TWINS_SEEN_KEY for session $SESSION could not be read"
+    fi
+    rel_unreportable "$REL_GONE"
+    [ "$REL_DROP" = "[]" ] || echo "run-verification: relevant: not waited on, since nothing at the head will report it: $(jq -r 'join(", ")' <<<"$REL_DROP")" >&2
+    rel_set "$MB_MAP" 1 || rel_off "$MAP_PATH at the merge-base $MB: $REL_WHY"
+    MB_SET=$REL_SET
+
     CUR_SET="[]"
     CUR_ENTRY=$(git -C "$ROOT" ls-tree "$BASE_RESOLVED" -- "$MAP_PATH") \
         || die "could not list $MAP_PATH at $BASE_RESOLVED"
@@ -3044,10 +3508,8 @@ if [ "$MODE" = --relevant ]; then
     # An inferred twin the plan placed a command on: its job id is not the
     # check's name (a job's `name:` or matrix renames the check), so every
     # check of its workflow is waited on.
-    INFERRED="[]"
-    ctx_read "$PLAN_KEY" || die "could not read $PLAN_KEY for session $SESSION"
-    if [ "$CTX_PRESENT" -eq 1 ]; then
-        INFERRED=$(printf '%s' "$CTX_VALUE" | jq -c --arg every "$REL_EVERY_JOB" '
+    if [ "$PLAN_PRESENT" -eq 1 ]; then
+        INFERRED=$(printf '%s' "$PLAN_VALUE" | jq -c --arg every "$REL_EVERY_JOB" '
             [(.placements // []) | if type == "array" then .[] else empty end
              | select(.twin == "inferred" and .place != "local_only" and (.job | type) == "string")
              | .job | capture("^(?<workflow>\\.github/workflows/[^/\\t\\n\\r]+)/") | {workflow, job: $every}] | unique' 2>/dev/null) \
@@ -3099,28 +3561,192 @@ fi
 
 # 0. A hosted-of-record key from another head is no record for this one.
 #    Removed before anything else, so a result reused below, or one that then
-#    passes, never meets a record the head it is for didn't take.
+#    passes, never meets a record the head it is for didn't take. A start by
+#    hand often runs in a shell without the run's session store settings: koto
+#    then reads this host's copy of the session and refuses to write it.
+
+# koto_error_name <koto's output>: the name koto gives its error, or nothing.
+# It is `code`, `error.code`, or the `name:` an `error` string begins with. Any
+# lowercase word before a colon counts as that name, and a caller that gets a
+# name doesn't print the rest.
+koto_error_name() {
+    printf '%s' "$1" | jq -Rrs '
+        [ (fromjson? // empty), (split("\n")[] | fromjson? // empty)
+          | select(type == "object")
+          | (.code?, (.error? | objects | .code?),
+             (.error? | strings | capture("^(?<n>[a-z][a-z0-9_]*):") | .n))
+          | strings | select(test("^[a-z][a-z0-9_]*$")) ] | .[0] // empty' 2>/dev/null
+}
+
+# koto_push_refused <koto's output>: koto says the store refused the push for
+# good, so a flush can't clear it: its `push_owed` answer has the reason
+# `refused`, or a `push_command` that is null. An older koto's answer without
+# those fields doesn't count.
+koto_push_refused() {
+    printf '%s' "$1" | jq -Rrse '
+        [ (fromjson? // empty), (split("\n")[] | fromjson? // empty)
+          | select(type == "object" and .code == "push_owed")
+          | .reason == "refused" or (has("push_command") and .push_command == null) ] | any' >/dev/null 2>&1
+}
+
+# say_steps <line>...: the lines on stderr. One that begins with `$ ` is a
+# command, printed alone on its line so it can be run as it stands.
+say_steps() {
+    local l
+    for l in "$@"; do
+        case "$l" in
+            '$ '*) printf '         %s\n' "${l#??}" ;;
+            *) printf '   %s\n' "$l" ;;
+        esac
+    done >&2
+}
+
+# record_not_removed <recorded head> <exit> <koto's output>: koto wouldn't
+# remove the key. At another head it is stale, and not every reader of the key
+# compares heads (vr_any_child_record in verification-route.sh asks only whether
+# a child has one), so the start can't go on past it. At this head it is spent
+# (drop_spent_record), so the steps don't say to keep it. An error with a name
+# is passed on by that name alone, since koto's own text can name a store's
+# settings. Without a name that text is all there is to go by, so it is printed,
+# less any line with a `session resolve` command. Like store_unread, it prints
+# REPEAT and AGAIN, which drop_stale_record sets.
+record_not_removed() {
+    local name own="In a shell on this host with the run's own session store settings"
+    local what="recorded for [$1], not $HEAD_SHA"
+    [ "$1" != "$HEAD_SHA" ] || what="recorded for this commit, $HEAD_SHA, for a result that a new run replaces"
+    name=$(koto_error_name "$3")
+    [ -n "$name" ] || [ -z "$3" ] || grep -v 'session resolve' <<<"$3" >&2
+    echo "run-verification: could not remove the hosted_of_record key of $SESSION, $what: koto exited $2${name:+ ($name)}. No suite was started. Next:" >&2
+    if [ "$name" = push_owed ] && koto_push_refused "$3"; then
+        # koto may have made the removal in this host's copy all the same
+        # (`applied: true`), and then a repeated start would see no key.
+        say_steps "A flush can't clear this: this host holds a change to the session that koto won't send to the run's store." \
+            "Don't repeat the start: that store may still hold the record, even if this host's copy no longer shows it." \
+            "Leave the session as it is and ask whoever owns the run how it goes on. koto's release notes say to continue in a new session."
+        exit 2
+    fi
+    if [ "$name" = push_owed ]; then
+        say_steps "1. This host holds a change to the session that the run's store doesn't have yet. $own, push it:" \
+            "\$ koto session flush $SESSION" \
+            "2. $REPEAT" "\$ $AGAIN"
+        exit 2
+    fi
+    [ "$name" != session_conflict ] \
+        || say_steps "The session's copies differ, so first ask whoever owns the run to settle which one stands. Then:"
+    if [ "$1" = "$HEAD_SHA" ]; then
+        say_steps "1. A new run replaces the result this record was taken for, so the record goes too. $own, remove it:" \
+            "\$ koto context remove $SESSION hosted_of_record" \
+            "2. $REPEAT" "\$ $AGAIN"
+        exit 2
+    fi
+    say_steps "1. $own, read the record:" \
+        "\$ koto context get $SESSION hosted_of_record" \
+        "If its \"head\" is $HEAD_SHA, stop: that record is for this commit and must stay. The run goes on from it with the hosted checks it names." \
+        "If that read fails, ask in the same shell whether there is a record at all:" \
+        "\$ koto context exists $SESSION hosted_of_record" \
+        "Exit 1 with nothing printed means there is none: go on to step 2, which also clears this host's copy. Anything else: stop, and first fix what koto reported." \
+        "2. If the record isn't for this commit, or there is none, remove it in the same shell:" \
+        "\$ koto context remove $SESSION hosted_of_record" \
+        "3. $REPEAT" "\$ $AGAIN"
+    exit 2
+}
+
+# store_unread <verb> <exit> <koto's output>: koto couldn't answer, which is
+# not the same as no record. The answer has to come in the shell the start runs
+# in. Never send the start to a shell with the run's store settings: the suite
+# would run with them too, and a test could reach a real session.
+store_unread() {
+    local name until="exits 0, or exits 1 and prints nothing (no record)"
+    [ "$1" != get ] || until="prints the record (if another shell has removed the record since, go on to step 2)"
+    name=$(koto_error_name "$3")
+    [ -n "$name" ] || [ -z "$3" ] || grep -v 'session resolve' <<<"$3" >&2
+    echo "run-verification: koto context $1 $SESSION hosted_of_record exited $2${name:+ ($name)}, so it isn't known whether the session holds a hosted record, or for which commit. No suite was started. Next:" >&2
+    say_steps "1. Fix what koto reported, until, in the shell the start will run in, this command $until:" \
+        "\$ koto context $1 $SESSION hosted_of_record" \
+        "2. $REPEAT" "\$ $AGAIN"
+    exit 2
+}
+
+# warn_unseen_store: no key is visible. That is an answer only when koto reads
+# the store the session belongs to; `koto status` has a `store` object when it
+# doesn't. Otherwise the start goes on and says what it didn't check, and
+# UNSEEN_STORE=1 tells drop_spent_record, which knows whether the result stands.
+UNSEEN_STORE=0
+warn_unseen_store() {
+    local status why="koto here couldn't say which store the session belongs to"
+    if status=$(koto status "$SESSION" 2>/dev/null) \
+        && status=$(jq -r 'if type == "object" then (if .store then "other" else "own" end) else empty end' <<<"$status" 2>/dev/null); then
+        [ "$status" != own ] || return 0
+        [ "$status" != other ] || why="the session belongs to another store than the one this shell uses"
+    fi
+    UNSEEN_STORE=1
+    echo "run-verification: WARNING: NOT CHECKED: whether the run's own session store holds a hosted_of_record key" >&2
+    say_steps "No key is visible here, but $why. The start goes on." \
+        "To check, in a shell with the run's own session store settings:" \
+        "\$ koto context get $SESSION hosted_of_record" \
+        "If its \"head\" is this commit, $HEAD_SHA, leave it while the result it was taken for stands: the run can stall at the record otherwise. If this start replaces that result, a line below says so, and the record goes too." \
+        "If its \"head\" is any other commit, remove it in the same shell:" \
+        "\$ koto context remove $SESSION hosted_of_record"
+}
+
 drop_stale_record() {
-    local rc key head
+    local rc out key head
     command -v koto >/dev/null 2>&1 || return 0
-    koto context exists "$SESSION" hosted_of_record
+    AGAIN="$(printf '%q' "$SELF") --start --session $SESSION"
+    [ -z "$BASE_REF" ] || AGAIN="$AGAIN --base-ref $(printf '%q' "$BASE_REF")"
+    REPEAT="Go back to the shell this start ran in. There, in $ROOT, repeat the start with the same environment settings as before (a TMPDIR or a toolchain's home set in front of it, for one):"
+    # As in ctx_read, only exit 1 with nothing on stdout is an absent key. koto
+    # prints a read's error on stdout; stderr stays out of both reads, since a
+    # warning there is neither an error nor part of the key's JSON.
+    out=$(koto context exists "$SESSION" hosted_of_record)
     rc=$?
-    case "$rc" in
-        0) ;;
-        1) return 0 ;;
-        *) die "koto context exists $SESSION hosted_of_record exited $rc" ;;
-    esac
-    key=$(koto context get "$SESSION" hosted_of_record) \
-        || die "could not read the hosted_of_record key of $SESSION"
+    if [ "$rc" -eq 1 ] && [ -z "$out" ]; then
+        warn_unseen_store
+        return 0
+    fi
+    [ "$rc" -eq 0 ] || store_unread exists "$rc" "$out"
+    key=$(koto context get "$SESSION" hosted_of_record)
+    rc=$?
+    [ "$rc" -eq 0 ] || store_unread get "$rc" "$key"
     # A key that doesn't parse names no head, so it is stale too; jq's
     # message stays on stderr.
     head=$(printf '%s' "$key" | jq -r 'if type == "object" and (.head | type) == "string" then .head else "" end') || head=""
     [ "$head" = "$HEAD_SHA" ] && return 0
-    koto context remove "$SESSION" hosted_of_record \
-        || die "could not remove the hosted_of_record key of $SESSION, recorded for [$head], not $HEAD_SHA"
+    out=$(koto context remove "$SESSION" hosted_of_record 2>&1)
+    rc=$?
+    [ "$rc" -eq 0 ] || record_not_removed "$head" "$rc" "$out"
     echo "run-verification: removed the hosted_of_record key recorded for [$head]; this head is $HEAD_SHA" >&2
 }
 drop_stale_record
+
+# drop_spent_record: a hosted_of_record key at this head was written for the
+# result this start replaces. It can never be valid for the new one (its
+# taken_at is before that finishes), so once the new run passes, ci_monitor
+# would send it back here for good. A new result that needs the route takes it
+# again. Called with the lock held, so a koto that fails here first lets the
+# held supervisor go (held_abort) and then ends the start with the next steps.
+drop_spent_record() {
+    local rc out
+    command -v koto >/dev/null 2>&1 || return 0
+    # Read as in drop_stale_record.
+    out=$(koto context exists "$SESSION" hosted_of_record)
+    rc=$?
+    if [ "$rc" -eq 1 ] && [ -z "$out" ]; then
+        [ "$UNSEEN_STORE" -eq 0 ] \
+            || say_steps "This start replaces any result this commit had, so a record for this commit in the run's own store goes too, as one for another commit does. Before this suite ends, in a shell with that store's settings:" \
+                "\$ koto context remove $SESSION hosted_of_record"
+        return 0
+    fi
+    if [ "$rc" -ne 0 ]; then
+        held_abort
+        echo "run-verification: could not remove the hosted_of_record key of $SESSION, if it has one for the result that a new run replaces" >&2
+        store_unread exists "$rc" "$out"
+    fi
+    out=$(koto context remove "$SESSION" hosted_of_record 2>&1)
+    rc=$?
+    [ "$rc" -eq 0 ] || { held_abort; record_not_removed "$HEAD_SHA" "$rc" "$out"; }
+    echo "run-verification: removed the hosted_of_record key: the result it was recorded for at $HEAD_SHA is replaced by a new run. If the pull request was opened as a draft for it, mark it ready once that run passes" >&2
+}
 
 (umask 077 && mkdir -p "$HEAD_DIR") || die "could not create $HEAD_DIR"
 touch "$HEAD_DIR"
@@ -3130,10 +3756,36 @@ prune
 #    result is not reused.
 consume_request
 
+# placed_here: set PLACED_HERE to the checks a hosted plan made for this head
+# and merge-base leaves to this host, [] when there is no such plan. Step 1 and
+# step 5d both decide by it.
+placed_here() {
+    local here
+    PLACED_HERE="[]"
+    command -v koto >/dev/null 2>&1 || return 0
+    plan_hosted || return 0
+    here=$(printf '%s' "$CTX_VALUE" | jq -c --arg head "$HEAD_SHA" --arg mb "$MB" '
+        if .head == $head and .merge_base == $mb and (.placements | type) == "array"
+        then [.placements[] | select(.place == "local_only") | .check] else [] end' 2>/dev/null) \
+        || return 0
+    PLACED_HERE=$here
+}
+
 # 1. A result for this head and merge-base stands, except a dirty-tree one,
-#    which the next start re-checks once the tree is clean.
+#    which the next start re-checks once the tree is clean, and one that holds
+#    only the commands a hosted plan left here (`placed_only` in run.json, from
+#    start_placed) once the plan no longer leaves the rest to hosted jobs:
+#    after zero_checks or a twin that is gone, those ran nowhere.
+result_stands() {
+    jq -e --arg mb "$MB" '.merge_base == $mb and .status != "dirty-tree"' "$RESULT" >/dev/null || return 1
+    [ -f "$HEAD_DIR/run.json" ] || return 0
+    jq -e '.placed_only != true' "$HEAD_DIR/run.json" >/dev/null && return 0
+    placed_here
+    jq -e --argjson here "$PLACED_HERE" '($here | length) > 0 and ($here - [.invocations[]?.check]) == []' \
+        "$HEAD_DIR/run.json" >/dev/null
+}
 if [ -f "$RESULT" ]; then
-    if jq -e --arg mb "$MB" '.merge_base == $mb and .status != "dirty-tree"' "$RESULT" >/dev/null; then
+    if result_stands; then
         start_settled
     fi
     # Another process's lock, not one this process holds: consume_request
@@ -3219,14 +3871,12 @@ INVOCATIONS=$(printf '%s' "$INVOCATIONS" | jq -c --argjson units "$COVERAGE_IDS"
 #     hosted job runs there and not here: only the local_only ones start (a
 #     carried one still writes its record). A plan with no local_only command
 #     never sends the run here, so an empty set runs everything, as before.
+#     PLACED_ONLY marks the run, so its result isn't reused for a whole one.
+PLACED_ONLY=false
 start_placed() {
     local local_checks kept
-    command -v koto >/dev/null 2>&1 || return 0
-    plan_hosted || return 0
-    local_checks=$(printf '%s' "$CTX_VALUE" | jq -c --arg head "$HEAD_SHA" --arg mb "$MB" '
-        if .head == $head and .merge_base == $mb and (.placements | type) == "array"
-        then [.placements[] | select(.place == "local_only") | .check] else [] end' 2>/dev/null) \
-        || return 0
+    placed_here
+    local_checks=$PLACED_HERE
     [ "$(jq 'length' <<<"$local_checks")" -gt 0 ] || return 0
     kept=$(jq -c --argjson local "$local_checks" \
         '[.[] | select(.carried != null or (.check as $c | $local | index([$c]) != null))]' <<<"$INVOCATIONS") \
@@ -3234,6 +3884,7 @@ start_placed() {
     [ "$(jq '[.[] | select(.carried == null)] | length' <<<"$kept")" -gt 0 ] || return 0
     echo "run-verification: hosted jobs run the rest of the selection; starting only the local-only commands: $(jq -r 'join(", ")' <<<"$local_checks")" >&2
     INVOCATIONS=$kept
+    PLACED_ONLY=true
 }
 start_placed
 
@@ -3297,10 +3948,12 @@ fi
 
 # A supervisor that finished after step 1's check wrote its result before it
 # removed its lock, so the check made again under the lock is exact.
-if [ -f "$RESULT" ] && jq -e --arg mb "$MB" '.merge_base == $mb and .status != "dirty-tree"' "$RESULT" >/dev/null; then
+if [ -f "$RESULT" ] && result_stands; then
     held_abort
     start_settled
 fi
+
+drop_spent_record
 
 # This run's attempt folder: the next free number, created here under the
 # lock, so two starts can't share one.
@@ -3311,11 +3964,17 @@ ATTEMPT=$(next_attempt)
 (umask 077 && mkdir -p "$HEAD_DIR/attempts" && mkdir "$HEAD_DIR/attempts/$ATTEMPT") \
     || { held_abort; die "could not create $HEAD_DIR/attempts/$ATTEMPT"; }
 
+# Until the supervisor's first command, the note says nothing has run.
+(umask 077 && jq -cn --arg head "$HEAD_SHA" --arg mb "$MB" \
+    '{head: $head, merge_base: $mb, state: "waiting", commands: []}' > "$HEAD_DIR/attempts/$ATTEMPT/units.json") \
+    || { held_abort; die "could not write $HEAD_DIR/attempts/$ATTEMPT/units.json"; }
+
 # The invocations are the selection's after step 5b, a fix round's carried
 # records included.
 jq -cn --arg root "$ROOT" --arg head "$HEAD_SHA" --arg mb "$MB" --argjson inv "$INVOCATIONS" --argjson budget "$BUDGET" \
-    --argjson attempt "$ATTEMPT" \
-    '{root: $root, head: $head, merge_base: $mb, budget_secs: $budget, attempt: $attempt, invocations: $inv}' \
+    --argjson attempt "$ATTEMPT" --argjson placed "$PLACED_ONLY" \
+    '{root: $root, head: $head, merge_base: $mb, budget_secs: $budget, attempt: $attempt, invocations: $inv}
+     + (if $placed then {placed_only: true} else {} end)' \
     > "$HEAD_DIR/run.json" \
     || { held_abort; die "could not write run.json"; }
 

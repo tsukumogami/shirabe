@@ -43,6 +43,10 @@ ORIG_PATH=$PATH
 T=$(cd -P "$T" && pwd -P) || exit 1
 unset KOTO_STORE KOTO_COMPILED_HASH
 . "$HERE/testdata/engine-session.sh"
+# tick_why and stored_verdict: why a tick stopped where it did.
+. "$HERE/testdata/engine-why.sh"
+# bad replaces test-lib.sh's: the same FAIL line, then why the run is where it is.
+bad() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n     %s\n' "$1" "${2-}"; [ -z "${S:-}" ] || tick_why "$S"; }
 mkdir -p "$T/bin"
 ln -sf "$HERE/testdata/gh" "$T/bin/gh"
 ln -sf "$HERE/testdata/board/stand-in-shirabe" "$T/bin/shirabe"
@@ -59,11 +63,12 @@ mkdir -p "$WD/.niwa" "$WD/.claude"
 echo '{}' > "$WD/.niwa/instance.json"
 jq -n '{permissions: {defaultMode: "bypassPermissions"}}' > "$WD/.claude/settings.json"
 
-tick() { (cd "$WD" && koto next "$S" "$@" --no-cleanup 2>"$T/tick.err"); }
+# Ticks on while report_questions reads in the background (testdata/coordinate-engine-lib.sh's tick).
+tick() { (KTG_SETTLE_TRIES=1200; ktg_settle_background; cd "$WD" && koto next "$S" "$@" --no-cleanup 2>"$T/tick.err"); }
 at() { tick "$@" | jq -r '.state // empty'; }
 state() { (cd "$WD" && bash "$PS/state-stored-set.sh" --session "$S" "$@" >"$T/w.out" 2>"$T/w.err"); }
 pick_json() { (cd "$WD" && koto context get "$S" coord/pick.json 2>/dev/null); }
-check_json() { (cd "$WD" && koto context get "$S" coord/dispatch_check.json 2>/dev/null); }
+verdict() { stored_verdict "$S" coord/dispatch_check.json "$@"; }
 paused_of() { pick_json | jq -r --arg u "$1" '.units[] | select(.unit == $u) | .paused // "free"'; }
 sid() { state --list; jq -r --arg k "$1" --arg o "$2" '[.standing[] | select(.kind == $k and .on == $o) | .standing][-1] // ""' "$T/w.out"; }
 send() { at --with-data "$(jq -nc --arg u "$1" '{choice: "send_execution", unit: $u, rationale: "its blocker landed"}')"; }
@@ -110,9 +115,9 @@ eq "a resume tick brings pick" pick "$(at --with-data '{"event":"resume"}')"
 eq "pick's facts mark both lanes paused and the third unit free" "$P1 $P2 free" "$(paused_of "Feature 1") $(paused_of "Feature 2") $(paused_of "Feature 3")"
 eq "the holdings carry their pauses too" "lane-a:$P1 lane-b:$P2" "$(pick_json | jq -r '[.holdings[] | "\(.worker):\(.paused)"] | join(" ")')"
 eq "sending the first lane its execution is refused, back to wait" wait "$(send lane-a)"
-eq "  ... as paused, naming the pause" "paused $P1" "$(check_json | jq -r '"\(.verdict) \(.reason | capture("held by pause (?<s>s[0-9]+)").s)"')"
+eq "  ... as paused, naming the pause" "paused $P1" "$(verdict '"\(.verdict) \(.reason | capture("held by pause (?<s>s[0-9]+)").s)"')"
 eq "and the second lane too" wait "$(at --with-data '{"event":"resume"}' >/dev/null; send lane-b)"
-eq "  ... by its own pause" "paused $P2" "$(check_json | jq -r '"\(.verdict) \(.reason | capture("held by pause (?<s>s[0-9]+)").s)"')"
+eq "  ... by its own pause" "paused $P2" "$(verdict '"\(.verdict) \(.reason | capture("held by pause (?<s>s[0-9]+)").s)"')"
 
 echo "== 1a. what arrives while paused is taken, not refused =="
 eq "a worker's checkpoint is taken and recorded, back to wait" wait "$(at --with-data '{"event":"progress","unit":"lane-a","report":"checkpoint: the scoping pull request is open"}')"
@@ -134,7 +139,7 @@ state --end "$P1" --by "the human"; eq "the first lane's pause is ended through 
 eq "a resume tick brings pick" pick "$(at --with-data '{"event":"resume"}')"
 eq "the first lane is free, the second still paused" "free $P2" "$(paused_of "Feature 1") $(paused_of "Feature 2")"
 eq "the second lane is still refused" wait "$(send lane-b)"
-eq "  ... by its pause" paused "$(check_json | jq -r .verdict)"
+eq "  ... by its pause" paused "$(verdict)"
 
 echo "== 3. a pause on all, and a resume of the whole =="
 state --standing pause --on all --until lifted --what "all lanes, until a resume" --owner "the human" --relayed-by "the process owner"
@@ -142,7 +147,7 @@ PA=$(sid pause all)
 eq "pick sees the whole coordinator paused" "pick $PA" "$(at --with-data '{"event":"resume"}') $(pick_json | jq -r '.paused_all')"
 eq "every unit is held, the lane with a pause of its own by that earlier one" "$PA $P2 $PA" "$(paused_of "Feature 1") $(paused_of "Feature 2") $(paused_of "Feature 3")"
 eq "the first lane, free a moment ago, is refused" wait "$(send lane-a)"
-eq "  ... by the pause on all" "paused" "$(check_json | jq -r .verdict)"
+eq "  ... by the pause on all" "paused" "$(verdict)"
 state --standing go-ahead --on "Feature 3" --what "one dispatch while the rest stays paused" --owner "the human"
 PG=$(sid go-ahead "Feature 3")
 eq "a go-ahead on one unit releases it from the pause on all at pick" "pick free $PA" "$(at --with-data '{"event":"resume"}') $(paused_of "Feature 3") $(paused_of "Feature 1")"
@@ -179,16 +184,16 @@ eq "it reaches reconcile" reconcile "$(at)"
 eq "and pick" pick "$(at --with-data '{"reconciled":"reported"}')"
 eq "its first pick finds the pause standing, from the record alone" "$PR5 $PR5" "$(pick_json | jq -r '.paused_all') $(paused_of "Feature 1")"
 eq "and the dispatch is refused" wait "$(send lane-a)"
-eq "  ... as paused" paused "$(check_json | jq -r .verdict)"
+eq "  ... as paused" paused "$(verdict)"
 eq "a re-dispatch is taken up through the failure branch" failure "$(at --with-data '{"event":"redispatch","unit":"lane-b"}')"
 eq "  ... and while the pause stands it is refused too, back to wait" wait "$(at --with-data '{"move":"redispatch"}')"
-eq "  ... as paused, for that unit" "paused redispatch lane-b" "$(check_json | jq -r '"\(.verdict) \(.choice) \(.topic)"')"
+eq "  ... as paused, for that unit" "paused redispatch lane-b" "$(verdict '"\(.verdict) \(.choice) \(.topic)"')"
 state --end "$PR5" --by "the human"; eq "the pause ends" 0 $?
 at --with-data '{"event":"resume"}' >/dev/null
 eq "the resume brings pick, which holds to wait" wait "$(at --with-data '{"choice":"hold"}')"
 eq "after the resume the held re-dispatch is taken up again" failure "$(at --with-data '{"event":"redispatch","unit":"lane-b"}')"
 eq "  ... and goes ahead" dispatch "$(at --with-data '{"move":"redispatch"}')"
-eq "  ... clear, for that unit" "ok lane-b" "$(check_json | jq -r '"\(.verdict) \(.topic)"')"
+eq "  ... clear, for that unit" "ok lane-b" "$(verdict '"\(.verdict) \(.topic)"')"
 
 echo "== the account =="
 ENTRIES=$(cd "$WD" && bash "$PS/state-entry.sh" --session "$S" --list)

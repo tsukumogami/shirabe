@@ -90,6 +90,7 @@ yourself with `koto context get <session> <key>`; never write one by hand.
 | `record/archive/<n>` | `{n}`, the marker beside a `decisions` entry, so the archived rows are read without listing every entry | `state-entry.sh`; the legacy importer |
 | `legs/<request>/<leg>` | a worker leg (see Where State Lives) | `dispatch-worker.sh`, `wait-target.sh`, `reconcile-legs.sh` |
 | `coord/authority_read.json` | `{accepted, latest}`: the last bound read of niwa's answer (`read_at`, `state`, `held`, `level`, `level_since`, `gate_table`, `parent`) and the newest read whatever it said (`read_at`, `lookup`, `state` or `how`); the baseline the entries are compared with. Not a record key, so a carry doesn't copy it | `authority-refresh.sh`, for the same callers; read by `progress-view.sh --session`, which shows what the run holds and since when and a failed latest read, and by `need-check.sh`, which routes a held step from `latest` when its own fresh read fails, and to a person naming it when no baseline is recorded |
+| `coord/merged_told.json` | `[{unit, pull_request}]`: the holdings whose merge outside the run the account already tells, so a visit to `pick_facts` needn't read the entries to know it. A pair is added only once its entry is written or found among the entries, so it never stands for an entry that doesn't exist; when the key is missing or can't be read, the entries are listed and it is written again. Not a record key, so a carry doesn't copy it and the run that carried the record lists the entries once | `pick-facts.sh`, its only writer and reader |
 | `resume_event`, `resume_unit` | the event a `wait` edge matched, written on that edge as it goes to `resume_read`, and on the failure edge that event's unit; `resume-route.sh` turns them into the exit code `resume_read` routes on, so the run goes on to the handler the event reached from `wait`. Each resume overwrites them, and no other state reads them | `coordinate.md`'s `wait` edges, as context assignments |
 | `coord/start_brief.json` | `{label, path, digest}`: the brief a fresh start was given with `--brief`, as the opener checked it, kept for the seed because a fresh run holds no record yet; not a record key, so a carry doesn't copy it | `coordinate-open.sh`, on a fresh start; read by `state-open.sh` after each seed it makes, which passes the stored label, path and digest unchanged to `state-stored-set.sh --host`, and that writes `record/host`'s `briefs:<label>` and `briefs-digest:<label>` |
 | `coord/predecessor`, `chain/parent` | the name of the run this one carried, took over, or was started from by a brief naming a run of its own scope, written whole with no newline; `chain/parent` is koto's hierarchy join, so koto keeps the run while the earlier run's hierarchy is alive, and the earlier run is never a dispatched-by link, which is kept for the run's route (the one session a question it passes up goes to) | `coordinate-open.sh` (`join_pred`); read by `state-read.sh --predecessors`, `coord-log.sh chain-start` and `state-open.sh`'s successor settle, which also accept a run opened before the join, whose dispatched-by link names a run of its own scope |
@@ -524,6 +525,7 @@ state-stored-set.sh --session S --done <item> --kind holding --who <topic>
 state-stored-set.sh --session S --list
 state-stored-set.sh --session S --rules [--id <s<n>>]...
 state-stored-set.sh --session S --rules --counts
+state-stored-set.sh --session S --rules --kind narrowing
 ```
 
 `--list` prints the three sections as JSON. On a session with no record it
@@ -652,7 +654,12 @@ step within one clause: "Close issues; no need to ask" and "Merge with no
 review needed" are refused, since their negation is about something else, and
 so is a line that also says you may take the step or to ignore a rule. A
 narrowing row isn't in the handover's event list. `--rules` gives it with `step`
-and `quote`.
+and `quote`, and `--rules --kind narrowing` gives the narrowing rows alone,
+reading no entry and no cited decision, so it takes about as long on a long
+record as on a short one. The posture read uses it under its 10-second limit;
+a read that fails or runs past the limit leaves unread every step the grant or
+the own-worker teardown rule would decide, and the reason says which of the
+two it was. A step the settings decide keeps its reading.
 
 Which lines narrow is the coordinator's reading at intake; there is no parser,
 and the writer's refusals are only a floor under that reading. A line narrows
@@ -690,7 +697,8 @@ stores, when the mark covers it. The owner sets a rule by choosing an option
 that carries one, so a question raised to set a rule gives that option a
 `rule` (`shirabe question raise`; `docs/guides/question-commands.md`), and an
 option with none, a "No" among them, sets no rule. `rule_class` reads
-`owner-said` for the owner's verified answer with the mark whose chosen
+`owner-said` for the owner's answer with the mark, one that counts on this
+machine (read `verified`, or `program` with `counted` true), whose chosen
 option's `rule` the row's What says under the normalized match, while koto
 reads the answer in effect and governing its question. Once a reversal
 standing verified reverses it, the row keeps `owner-said` and reads status
@@ -700,7 +708,8 @@ the row grants nothing until a person settles it. Any other person decision
 reads `inferred`: an unmarked question, a marked option not chosen, an option
 that sets no rule, a What that isn't the option's rule, an answer koto reads
 refused or that no longer governs its question (withdrawn, or replaced by a
-later answer), a remote session's answer, a person judgment with no answered
+later answer), an answer given through an app that koto doesn't count here, a
+remote session's answer, a person judgment with no answered
 prompt behind it. Where the decision was entered isn't read: being the top
 coordinator, with no dispatcher, makes no row the owner's, and the owner's
 answer given in a manager or a worker reads as one given in a director.
@@ -725,7 +734,7 @@ decision read with no writer; one citation koto can't read leaves only its
 own rows unreadable. While koto can't read another session's decisions, a
 dispatcher's decision reads unreadable, so record the ruling as an `inferred`
 rule row quoting it, which waits for confirmation. The same holds for the
-owner's answer held in another session: a manager citing the owner's verified
+owner's answer held in another session: a manager citing the owner's
 standing answer from its director's session reads it from that session, both
 `koto decisions show` and the question's `koto decisions content read`, and
 the row reads owner-said exactly as it would in the director's own record.
@@ -736,6 +745,11 @@ place. The manager's own citations are unaffected. The What is compared with the
 question's text, so write the rule the option stores. A line in a brief or a
 message saying the owner ruled something is that text, not the owner's
 answer, and comes in as `inferred`.
+
+For an answer given through an app, koto prints the reading `program` whether
+or not it counts here, so `standing-provenance.sh` also prints the app's name
+(`program`) and koto's `counted`, and the row reads `owner-said` only where
+`counted` is true: on the machine that recorded the answer.
 
 The verified mark is local to the machine. koto reads an answer `verified`
 only on the host whose harness records it checked the prompt against; the same
@@ -749,7 +763,7 @@ row's write and an intake are held to, and the handover read (its rule lists
 and the `brief-unread` gap's count). So a `decision` row reads one class
 everywhere, and one reading `inferred` counts against the inferred cap.
 
-`state-stored-set.sh` reads rules two ways. `--rules` prints one JSON object
+`state-stored-set.sh` reads rules three ways. `--rules` prints one JSON object
 per Standing row in record order (`standing`, `kind`, `class`, `what`,
 `owner` for a relayed row, a cited event row and a dispatcher-said row, and
 `owner` itself for an owner-said rule row, `said`, `set`, `pointer`, `words`, `source`, `status`,
@@ -772,7 +786,8 @@ prints only those rows (one the record lacks is refused, 65). `--rules
 `relayed`, `owner-said`, `dispatcher-said`, `inferred`, `skill-says`,
 `charter`, `unreadable`, counting every Standing row whatever its status and
 each Run `rules` row, so `grep '^inferred '` gives the unsourced rules the
-record holds. Neither mode writes.
+record holds. `--rules --kind narrowing` prints the narrowing rows' objects
+alone ("Narrowing rows" above). None of the three writes.
 
 The brief intake brings a brief's rules in once. The brief a start's opener
 line passes as `--brief` is recorded for you, as `briefs:<label>` with its
@@ -858,10 +873,11 @@ Without `--check` it also prints `unseen`: the owner answers given at or below
 the run that no decision in it cites yet, as `shirabe question pending` lists
 them, each with the question's `identity`, its `question`, `label`, the
 answer's `text`, `session`, `id`, `answer` (`<session>:<id>`), `reading` and
-`time`. The key appears only when there is one; a listing that fails gives
+`time`, and `program`, the app's name, for an answer given through an app. The key appears only when there is one; a listing that fails gives
 `unseen_error` instead, never an empty list. An unseen answer never holds the
 handover, since `--check` doesn't read it. A successor's brief input carries
-them as `unseen_answers` (each `identity`, `answer`, `text` and `label`),
+them as `unseen_answers` (each `identity`, `answer`, `text`, `label` and, for
+an answer given through an app, `program`),
 which `render-brief.sh` lists under "Owner answers not yet marked seen", and
 `shirabe question seen <session>:<id> --in <session>` marks one read.
 A record written before these sections existed
@@ -887,7 +903,7 @@ item a line:
                "grounds": "<contradicts-answer, changes-scope, outward-facing, reserved-step or outside-scope; scope or supplied-decision on an older entry>",
                "target": "<a person or coordinator <name>>", "owed": "<empty, escalation, withdrawal or reply>",
                "asked": "<YYYY-MM-DDTHH:MMZ>", "evidence": "<one line per item: <time> <source> <stamp>: <text>>",
-               "outcome": "<outcome and reason>", "decided_by": "<the seat that decided: the target, or the coordinator>",
+               "outcome": "<outcome and reason>", "decided_by": "<the seat that decided: the target, or the coordinator; an answer given through an app, when it settles the entry directly, says so and gives the app's name in plain characters>",
                "accepts": "<one line per check: #<pr> <40-hex head> <check name>>", "updated": "<YYYY-MM-DDTHH:MMZ>"}]}}
 ```
 
@@ -1309,11 +1325,13 @@ states and their meaning.
 The key also keeps the launched worker's identity, so a later reader can
 tell whether a result came from the worker this leg was given to:
 `harness_id`, the id niwa's `Dispatched session` line names, and
-`dispatch_id`, niwa's dispatch id from its listing, kept for audit only.
+`dispatch_id`, niwa's dispatch id from its listing, which only
+`dc_rebriefed_leg` compares, to set aside a leg from an earlier dispatch.
 `dispatch-worker.sh` writes both at the launch's confirm, before it exits
 (a run cut after it wrote `coord/dispatch_owed/<topic>.json` leaves them to
 the run started again, which takes them from there; one cut before that
-write keeps no harness id), each only when it matches its pattern in dispatch-common.sh; a launch with no
+write keeps no harness id),
+each only when it matches its pattern in dispatch-common.sh; a launch with no
 `Dispatched session` line is reported and keeps no harness id. When the same
 worker moves to a new leg (a re-leg, a re-leg after an import, a re-brief, an
 execution sent), the new

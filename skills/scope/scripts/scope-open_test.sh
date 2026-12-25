@@ -900,7 +900,9 @@ if [ -e "$T/garbage.json" ]; then bad "a malformed args file is removed too"; el
 # the question open when KOTO_STUB_OPEN is set; `koto rewind` exits
 # KOTO_STUB_REWIND_RC on its first call and KOTO_STUB_REWIND2_RC on its second.
 # It logs and refuses `init`, so nothing is opened, and hands every other call
-# to the real koto.
+# to the real koto. For any other name `status` answers not found, or with
+# KOTO_STUB_STATUS=guarded refuses it as koto does a name no session can have
+# from tsukumogami/koto#1169 on.
 
 STUB="$T/wait-bin/koto"
 mkdir -p "$T/wait-bin"
@@ -923,6 +925,13 @@ case "${1-} ${2-}" in
         echo '{"name":"scope-wait","current_state":"done_waiting","is_terminal":true,"result":{"status":"failure","payload":{"outcome":"waiting","question":"q1-aaaa/000000000001"}}}'
     fi
     exit 0 ;;
+"status "*)
+    if [ "${KOTO_STUB_STATUS-}" = guarded ]; then
+        printf '{"code":"invalid_session","command":"status","error":"invalid session name: %s"}\n' "$2"
+    else
+        printf '{"command":"status","error":"workflow '"'%s'"' not found"}\n' "$2"
+    fi
+    exit 2 ;;
 "decisions history")
     if [ -n "${KOTO_STUB_OPEN-}" ]; then echo '{"open":true}'; else echo '{"open":false}'; fi
     exit 0 ;;
@@ -933,11 +942,12 @@ exec "${SCOPE_TEST_REAL_KOTO:?}" "$@"
 STUBEOF
 chmod +x "$STUB"
 
-# wait_scope [VAR=value...] -- scope-open for topic `wait` through the stub.
+# wait_scope [VAR=value...] -- scope-open for topic $WAIT_TOPIC through the stub.
+WAIT_TOPIC=wait
 wait_scope() {
     ARGS_DIR=$(bash "$KOTO_OPEN" --alloc-dir)
     ARGS="$ARGS_DIR/args.json"
-    printf '%s' '["wait"]' >"$ARGS"
+    printf '["%s"]' "$WAIT_TOPIC" >"$ARGS"
     : >"$T/wait.log"
     (cd "$R" && env HOME="$KH" KOTO_BIN="$STUB" KOTO_STUB_LOG="$T/wait.log" "$@" \
         bash "$OPEN" --plugin-root "$PLUGIN" "$ARGS" >"$T/out" 2>"$T/err")
@@ -1032,6 +1042,40 @@ wait_scope KOTO_STUB_STATUS=lookalike
 eq "another code whose message names no_local_copy: exit 70" "70" "$RC"
 has "another code whose message names no_local_copy: the failed-read message" "koto status scope-wait failed (exit 3)" "$STDERR"
 hasnt "another code whose message names no_local_copy: read from the fields, not the text" "under another directory" "$STDERR"
+
+# A topic whose scope-<topic> no session can have has nothing waiting, on a
+# koto that answers not found and on one that refuses the name: koto init is
+# what refuses it (tsukumogami/shirabe#2953). A letter outside ASCII passes
+# the topic pattern on some hosts only: a host can have en_US.UTF-8 and still
+# refuse it, as macOS does, so LETTER_PASSES asks the pattern itself. Refused, the
+# open goes to koto init under the placeholder name for an invalid topic.
+LETTER=$(printf 'caf\303\251')
+LETTER_PASSES=""
+if LC_ALL=en_US.UTF-8 bash -c '[[ $1 =~ ^[a-z0-9][a-z0-9-]*$ ]]' _ "$LETTER" 2>/dev/null; then LETTER_PASSES=1; fi
+[ -n "$LETTER_PASSES" ] || echo "note: the topic pattern refuses a letter outside ASCII here, so its cases expect the placeholder name"
+for status in absent guarded; do
+    for case in "an over-long topic|$(printf '%0300d' 0)|C" "a letter outside ASCII|$LETTER|en_US.UTF-8"; do
+        label="${case%%|*}, koto status $status"
+        loc=${case##*|}
+        WAIT_TOPIC=${case#*|}
+        WAIT_TOPIC=${WAIT_TOPIC%|*}
+        if [ "$WAIT_TOPIC" = "$LETTER" ] && [ -z "$LETTER_PASSES" ]; then
+            # The placeholder is a name koto accepts, so no koto refuses it.
+            [ "$status" = absent ] || continue
+            wait_scope KOTO_STUB_STATUS="$status" LC_ALL="$loc"
+            has "$label: refused by the pattern, so init gets the placeholder name" "init scope-invalid-topic " "$(cat "$T/wait.log")"
+            hasnt "$label: refused by the pattern, so koto never sees the name" "scope-$LETTER" "$(cat "$T/wait.log")"
+            continue
+        fi
+        wait_scope KOTO_STUB_STATUS="$status" LC_ALL="$loc"
+        eq "$label: nothing about waiting is printed" "outcome=error
+step=scope:refused" "$(printf '%s\n' "$STDOUT" | tail -n 2)"
+        hasnt "$label: not failed=waiting" "failed=waiting" "$STDOUT"
+        has "$label: the open goes on to koto init" "init scope-$WAIT_TOPIC " "$(cat "$T/wait.log")"
+        hasnt "$label: koto status isn't asked" "status scope-" "$(cat "$T/wait.log")"
+    done
+done
+WAIT_TOPIC=wait
 
 EVAL_HITS=$(grep -n 'eval' "$OPEN" | grep -v '^[0-9]*:[[:space:]]*#')
 if grep -q . <<<"$EVAL_HITS"; then

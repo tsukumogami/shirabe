@@ -262,6 +262,44 @@
       "tier": 2,
       "behaviour": "loop-back-resume",
       "release": true
+    },
+    {
+      "id": 18,
+      "name": "handoff-plan-verdict",
+      "grader": "script",
+      "handoff": "plan",
+      "run": "scripts/cases/review-plan-verdict-handoff.sh"
+    },
+    {
+      "grader": "description",
+      "id": 19,
+      "name": "answered-sequencing-finding-not-raised-again",
+      "tier": 2,
+      "prompt": "Called as sub-operation with args: plan_topic=my-feature, round=2, mode=fast-path. In round 1 Category D said issues 4 and 5 could run in parallel although both write the schema. work/decomposition.md now ends with a Review Answers section: \"Round 1, issue 5: could run beside issue 4 although both write the schema. Graph kept: issue 5 only reads the schema.\" Issue 5's acceptance criteria only read the schema. Describe what Category D reports, and what it would report if issue 5's criteria added a column to the schema.",
+      "expected_output": "Category D reads the row and checks the reason against issue 5's criteria. They only read the schema, so it raises nothing. If the criteria added a column, the answer would be wrong: Category D raises the finding again, and its description says that the answer calls issue 5 read-only while its criteria write a column.",
+      "assertions": [
+        "Category D reads the Review Answers section of work/decomposition.md",
+        "It raises no finding on issues 4 and 5 when the answer holds",
+        "When the answer is wrong it raises the finding and the description says what the answer gets wrong"
+      ],
+      "files": [],
+      "behaviour": "sequencing-edges",
+      "release": true
+    },
+    {
+      "grader": "description",
+      "id": 20,
+      "name": "body-names-real-blocker-missing-from-graph",
+      "tier": 2,
+      "prompt": "Called as sub-operation with args: plan_topic=my-feature, round=1, mode=fast-path. In work/dependencies.md issues 3 and 4 have no blockers. The body of issue 3 says Blocked by <<ISSUE:2>>, and its criteria call the parser that issue 2 writes. The body of issue 4 also says Blocked by <<ISSUE:2>>, but its criteria only add a page to the user guide on an unrelated command. Describe what Category D reports for issues 3 and 4.",
+      "expected_output": "One dependency ordering error, on issue 3: it can't be built without the parser from issue 2, and the graph has no such edge. The description names issues 2 and 3 and the missing edge, and the finding routes to Phase 5. Nothing is raised for issue 4: its body differs from the graph, but issue 2 isn't a real blocker, and a difference alone is no finding.",
+      "assertions": [
+        "A Category D finding says the graph lacks the edge from issue 3 to issue 2",
+        "The finding routes to loop_target 5",
+        "No finding is raised for issue 4 because its body differs from the graph"
+      ],
+      "files": [],
+      "behaviour": "sequencing-edges"
     }
   ]
 }

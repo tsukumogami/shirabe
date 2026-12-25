@@ -42,9 +42,9 @@
 #       (its koto/links/held-by/ link), and whose basis names a question S
 #       raised, by that harness, on the visit the move leaves, that its
 #       escalation target answered `go on to <to>` before the move: a
-#       verified person, or an anchor above S's holder along koto's
-#       dispatched-by links (or a session such an anchor holds), answered by
-#       a harness behind that anchor (target_said). The harness checks catch
+#       person whose answer counts on this machine, or an anchor above S's
+#       holder along koto's dispatched-by links (or a session such an anchor
+#       holds), answered by a harness behind that anchor (target_said). The harness checks catch
 #       mistakes, not a hostile caller (target_said says why).
 #       Only a check on the caller's own run passes --cited; a check on
 #       another session's run never does.
@@ -223,6 +223,14 @@
 #       Prints {"seq","timestamp","value"} for every engine-written capture of N
 #       in that window, oldest first, one per line; no seal is checked. Exit 0;
 #       1 none; 2 read failure.
+#   coord-log.sh keys-before --session S --prefix P --before-time T
+#       Prints the context keys under P that the log shows were last written
+#       before T (an ISO-8601 UTC time), one a line: those whose every logged
+#       write is in an earlier second than T's. A key written in T's own second
+#       or later, or whose write the log doesn't show, isn't printed, so a
+#       caller that skips the printed keys skips only what can't have been
+#       written since T. The writes are koto's `context_added` events, logged
+#       since koto 0.9.0. Exit 0, printing nothing for none; 2 read failure.
 #   coord-log.sh unit --session S [--before SEQ] [--event E]
 #       The unit the run's latest arrival names, before SEQ when given. An
 #       arrival is a `wait` evidence naming a unit (with --event, any `wait`
@@ -234,6 +242,18 @@
 #       WAIT_LEG captures before that entry), whichever arrival is later.
 #       Exit 0; 1 no arrival; 3 a leg whose captures are not a request id and a
 #       leg; 2 read failure.
+#   coord-log.sh action-runs --session S --state ST
+#       The runs of ST's default action since the latest entry into ST, as
+#       koto logged them: {"entry","entered","failed","stderr","run","dir"}.
+#       entry and entered are that entry's sequence and timestamp. failed
+#       counts the default_action_executed events whose exit_code isn't 0:
+#       koto writes one for every run that ended badly (a non-zero exit, a
+#       signal, its time limit, a runner that is gone with no result, a runner
+#       that couldn't start) on the tick that reports it, so before the next
+#       run starts; a run still going isn't in it. stderr is what the last of
+#       those runs wrote there. run is the latest background run's id, ""
+#       when none started, and dir the session's directory, whose runs/<run>/
+#       holds that run's files. Exit 0; 2 no readable log or no entry into ST.
 #   coord-log.sh count --session S
 #       Prints how many events the log holds. Exit 0; 2 read failure.
 #   coord-log.sh wakes --session S [--after-time T]
@@ -486,8 +506,8 @@ escalation_chain() {
 # question <session> raised as <question id>, by one of <openers> (a JSON
 # array of harness ids: every harness koto recorded opening the run's holder,
 # more than one when the anchor was opened again), answered by the run's
-# escalation target. That is a verified person when a person is the addressee;
-# otherwise the addressee must be in <chain> (escalation_chain of the run's
+# escalation target. That is a person whose answer counts on this machine when
+# a person is the addressee; otherwise the addressee must be in <chain> (escalation_chain of the run's
 # holder, so never the opener's own anchor or a sibling's), or a session held
 # by an anchor in it, and the answer's observed harness one behind that
 # anchor. The answer, in effect, reads `go on to <to>`, case and outer spaces
@@ -541,9 +561,14 @@ target_said() {
     jq -e '.status == null or .status == "in-effect"' <<<"$shown" >/dev/null || return 1
     case "$kind" in
         person)
+            # An answer counts as the person's when koto reads it verified, or
+            # reads it as given through an app (`program`) and says it counts
+            # on this machine; the reading alone is never enough.
             # koto shows reading at the top level; older shows kept it inside
             # the decision, which origin-hold.sh reads the same way.
-            jq -e '(.reading // .decision.reading) == "verified" and .decision.decider.kind == "person"' <<<"$shown" >/dev/null || return 1 ;;
+            jq -e '((.reading // .decision.reading) as $r
+                    | $r == "verified" or ($r == "program" and .counted == true))
+                and (.decision.decider.kind == "person")' <<<"$shown" >/dev/null || return 1 ;;
         anchor | session)
             if [ "$kind" = anchor ]; then held=$name; else held=$(holder_anchor "$name"); fi
             [ -n "$held" ] || return 1
@@ -613,6 +638,7 @@ default_template() { printf '%s/skills/coordinate/koto-templates/coordinate.md' 
 
 SESSION= STATE= TOKEN= FILE= KEY= SEALED= NAME= FOR= FROM= TEMPLATE= SLUG= AFTER= BEFORE=
 SCOPE= EVENT= HAS= AFTER_TIME= STATES= UNIT= LINE= BACK_TO= DEADLINE= FINGERPRINT= EXEC_DIR=
+PREFIX= BEFORE_TIME=
 WHERE='[]'
 ANY=0 ALL=0 WITH_TIME=0 WANT_ID=0 CITED=0
 CMD=${1-}
@@ -633,6 +659,8 @@ while [ $# -gt 0 ]; do
         --after) [ $# -ge 2 ] || usage; AFTER=$2; shift 2 ;;
         --after-time) [ $# -ge 2 ] || usage; AFTER_TIME=$2; shift 2 ;;
         --before) [ $# -ge 2 ] || usage; BEFORE=$2; shift 2 ;;
+        --before-time) [ $# -ge 2 ] || usage; BEFORE_TIME=$2; shift 2 ;;
+        --prefix) [ $# -ge 2 ] || usage; PREFIX=$2; shift 2 ;;
         --template) [ $# -ge 2 ] || usage; TEMPLATE=$2; shift 2 ;;
         --fingerprint) [ $# -ge 2 ] || usage; FINGERPRINT=$2; shift 2 ;;
         --scope-slug) [ $# -ge 2 ] || usage; SLUG=$2; shift 2 ;;
@@ -763,8 +791,8 @@ directed-since)
         # written into, not the writer, so it proves nothing). Its basis names
         # a question this run raised on the visit the move leaves, which its
         # escalation target answered `go on to <that state>` before the move
-        # (target_said): a verified person, or an anchor above the run's
-        # holder as koto links them, never the opener's own anchor or a
+        # (target_said): a person whose answer counts on this machine, or an
+        # anchor above the run's holder as koto links them, never the opener's own anchor or a
         # sibling's. A run with no holder, an entry with no harness, and an
         # entry citing no such answer cite nothing. OPENERS is a set on
         # purpose: an anchor opened again records its harness again. The
@@ -1100,6 +1128,21 @@ slug)
     SLUG=$(printf '%s-%s' "$SCOPE" "$NAME" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9-\n' '-' | tr -s '-')
     printf '%s\n' "${SLUG%-}"
     ;;
+action-runs)
+    need SESSION STATE
+    LOG=$(session_log "$SESSION") || die "no readable log for $SESSION"
+    OUT=$(jq -nc --arg s "$STATE" --arg dir "${LOG%/*}" '
+        reduce (inputs | select(.type != null)) as $e (null;
+            if ($e.type == "transitioned" or $e.type == "directed_transition" or $e.type == "rewound") and $e.payload.to == $s then
+                {entry: $e.seq, entered: $e.timestamp, failed: 0, stderr: "", run: "", dir: $dir}
+            elif . == null or $e.payload.state != $s then .
+            elif $e.type == "default_action_executed" and $e.payload.exit_code != 0 then
+                .failed += 1 | .stderr = ($e.payload.stderr // "")
+            elif $e.type == "background_started" then .run = ($e.payload.run_id // "")
+            else . end) // empty' "$LOG") || die "cannot read $LOG"
+    [ -n "$OUT" ] || die "the log has no entry into $STATE"
+    printf '%s\n' "$OUT"
+    ;;
 count)
     need SESSION
     LOG=$(session_log "$SESSION") || die "no readable log for $SESSION"
@@ -1139,6 +1182,19 @@ entries)
                 and (.payload.to as $t | $want | index([$t]) != null))) as $e
             ({}; .[$e.payload.to] = "\($e.seq) \($e.payload.from // "")")
         | . as $m | $want[] | if $m[.] then "\(.) \($m[.])" else "\(.) 0" end' "$LOG" || die "cannot read $LOG"
+    ;;
+keys-before)
+    need SESSION PREFIX BEFORE_TIME
+    re='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?Z$'
+    [[ $BEFORE_TIME =~ $re ]] || usage
+    LOG=$(session_log "$SESSION") || die "no readable log for $SESSION"
+    # Each key's latest write, to the second. A write with no readable time
+    # counts as later than any T, so its key is never printed.
+    jq -nr --arg p "$PREFIX" --arg t "${BEFORE_TIME:0:19}" --arg re "$re" '
+        reduce (inputs | select(.type == "context_added" and (.payload.key | type == "string" and startswith($p)))) as $e
+            ({}; .[$e.payload.key] = ([.[$e.payload.key] // "",
+                ($e.timestamp | if type == "string" and test($re) then .[0:19] else "~" end)] | max))
+        | to_entries[] | select(.value < $t) | .key' "$LOG" || die "cannot read $LOG"
     ;;
 entry|evidence|captures)
     if [ "$CMD" = captures ]; then need SESSION NAME; else need SESSION STATE; fi

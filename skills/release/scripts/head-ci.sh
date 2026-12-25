@@ -28,34 +28,61 @@
 #      filter=latest lists; GitHub answers filter=latest with HTTP 502 often.
 #      Any jobs listing can 502 now and then, so a 5xx is tried again after
 #      2, 5 and 10 seconds before the read counts as failed.
-#   3. repos/R/commits/<sha>/status, the latest status of each context.
+#   3. repos/R/check-runs/<job id>/annotations, paginated, for every job
+#      that completed cancelled, with the same retries. --watch reads each
+#      such job's annotations until they hold a text to judge by, known or
+#      not, then not again. A re-run lists the jobs it leaves alone again
+#      under new ids, so the id is the one from the attempt the job ran in.
+#      The token needs checks: read.
+#   4. repos/R/commits/<sha>/status, the latest status of each context.
 #
 # What counts:
-#   failed   a job that completed failure or timed_out; a run that completed
-#            failure, timed_out or startup_failure with no such job to name
-#            (a run that never started has no jobs); a status in failure or
-#            error.
+#   failed   a job that completed failure or timed_out; a job stopped at its
+#            time limit (below); a run that completed failure, timed_out or
+#            startup_failure with no such job to name (a run that never
+#            started has no jobs); a status in failure or error.
 #   pending  a job queued, waiting, in progress or otherwise not completed,
 #            and a run not completed with no job listed yet. Never a failure.
-#   noted    a cancelled job, listed and not counted. A push run is never
-#            cancelled by concurrency, so one is a person's cancel.
+#   noted    a cancelled job that was called off (below), listed and not
+#            counted.
 #   no run   a commit with no push run at all (a squash-merge commit whose
 #            paths matched no push workflow) is no failure.
 #
+# GitHub ends a job that reached its timeout-minutes as cancelled, the same as
+# one that was called off (shirabe#3211). Only the job's annotations differ:
+#   - "The job has exceeded the maximum execution time of 45m0s": failed, also
+#     when the job has one of the next texts too.
+#   - "Canceling since a higher priority waiting request for <group> exists" (a
+#     newer run replaced it), "The run was canceled by @<login>." or "The run
+#     was canceled forcefully by @<login>." (a person), "The strategy
+#     configuration was canceled because "<job>" failed" (another job of its
+#     matrix failed, and counts by itself): not counted.
+#   - no annotation of level failure (a job it needs was cancelled): not
+#     counted. Should GitHub list a job before its annotations, --watch finds
+#     them at its next read, if it makes one; a one-shot read, which asks once,
+#     would miss them.
+#   - any other failure annotation, "The operation was canceled." alone
+#     included, or annotations that can't be read: exit 2, naming the job on
+#     stderr, unless something else failed. So if GitHub rewords the first
+#     text, the job is refused rather than passed.
+#
 # Output on stdout, one line each, then a summary line:
 #   failed: <workflow> / <job> (<conclusion>) <url>
+#   failed: <workflow> / <job> (hit its time limit) <url>
 #   failed: <workflow> (run <conclusion>, no failed job listed) <url>
 #   failed: status <context> (<state>) <url>
 #   pending: <workflow> / <job> (<status>, <runner labels>)
 #   pending: <workflow> (run <status>, no job listed yet)
 #   cancelled: <workflow> / <job> (not counted)
+#   cancelled: <workflow> / <job> (unknown why)   only beside a failed: line
 #   head-ci: <sha>: <n> push runs, <m> jobs read: <f> failed, <p> pending
 #   head-ci: <sha>: no push run at this commit
 #
 # Exit codes (one-shot):
 #   0  nothing failed and nothing pending, or no push run at all
 #   1  something failed
-#   2  a read failed, or bad usage; never read it as green
+#   2  a read failed, it's unknown why a job was cancelled, or bad usage;
+#      never read it as green
 #   3  nothing failed yet, something still pending
 #
 # --watch repeats the read every --interval seconds (default 120) and stops:
@@ -65,13 +92,15 @@
 #      run created late, or a job listed only once the jobs it `needs:`
 #      finished, has a read in which to appear;
 #   3  at --deadline seconds (default 10200) with something still waited on;
-#   2  after three reads in a row failed.
+#   2  after three reads in a row ended in 2, a job cancelled for an unknown
+#      reason included, or when the last read before the deadline did.
 # It waits only on the non-macOS jobs of a run that has a macOS job, and on a
 # run with no job listed yet or whose listed jobs all finished while the run
 # hasn't (a job that `needs:` others is listed late). A run with no macOS leg
 # concludes on its own, and a queued macOS leg is the wait this exists to not
-# make, so neither is waited on. A macOS job is one whose runner labels
-# include one starting `macos`.
+# make, so neither is waited on. A job of either that hits its time limit after
+# the watch has ended leaves its run cancelled, not red, and only a later read
+# finds it. A macOS job is one whose runner labels include one starting `macos`.
 #
 # Needs gh and jq. bash 3.2 floor: no associative arrays, no namerefs, no
 # mapfile.
@@ -91,7 +120,7 @@ SHA=""
 is_uint() { case "$1" in ''|*[!0-9]*) return 1 ;; *) return 0 ;; esac; }
 
 # gh_retry <out> <err> <gh args...>: gh into <out>, its stderr into <err>.
-# GitHub's jobs listings fail with a 5xx now and then, on every form of the
+# GitHub's listings fail with a 5xx now and then, on every form of the
 # call, so a 5xx is tried again after 2, 5 and 10 seconds (GH_RETRY_DELAYS
 # overrides the waits). Any other failure, a 4xx included, returns at once.
 gh_retry() {
@@ -155,6 +184,41 @@ TMPD=$(mktemp -d "${TMPDIR:-/tmp}/head-ci.XXXXXX") || { echo "head-ci: mktemp fa
 case "$TMPD" in */head-ci.*) ;; *) echo "head-ci: mktemp gave '$TMPD'" >&2; exit 2 ;; esac
 trap 'rm -rf "$TMPD"' EXIT
 
+# why_cancelled <job id> <name> -- why GitHub ended this job as cancelled, in
+# $TMPD/why.<job id>: `limit`, `called-off`, `no-reason` (no failure annotation,
+# not counted either) or `unknown <texts>`. An answer already there is kept, so
+# --watch doesn't ask again, except `no-reason`: the annotations may still be on
+# their way. Returns 1, naming the job on stderr, when the reason isn't known.
+# skills/work-on/scripts/cancel-reason.sh holds a copy of the rule: change both.
+why_cancelled() {
+    local why
+    if [ ! -f "$TMPD/why.$1" ] || [ "$(cat "$TMPD/why.$1")" = no-reason ]; then
+        if ! gh_retry "$TMPD/notes.raw" "$TMPD/err" api --method GET \
+                "repos/$REPO/check-runs/$1/annotations?per_page=100" --paginate; then
+            echo "head-ci: $2 was cancelled, and reading its annotations failed: $(head -c 300 "$TMPD/err")" >&2
+            return 1
+        fi
+        if ! jq -r -s '
+                if length == 0 or any(.[]; type != "array") then error("not a list") else add end
+                | map({level: .annotation_level, text: (.message // "")})
+                | if any(.[]; .text | contains("exceeded the maximum execution time")) then "limit"
+                  elif any(.[]; .text | test("^(Canceling since a higher priority waiting request|The run was canceled (forcefully )?by |The strategy configuration was canceled because )")) then "called-off"
+                  else map(select(.level == "failure") | .text | gsub("[[:space:][:cntrl:]]+"; " "))
+                    | if length == 0 then "no-reason" else "unknown " + (join(" | ") | .[0:300]) end
+                  end' "$TMPD/notes.raw" >"$TMPD/why.next" 2>"$TMPD/err"; then
+            echo "head-ci: $2 was cancelled, and its annotations did not parse" >&2
+            return 1
+        fi
+        mv "$TMPD/why.next" "$TMPD/why.$1"
+    fi
+    why=$(cat "$TMPD/why.$1")
+    case "$why" in
+        limit|called-off|no-reason) return 0 ;;
+    esac
+    echo "head-ci: $2 was cancelled for a reason this script doesn't know, so it has to run again: ${why#unknown }" >&2
+    return 1
+}
+
 # read_head -- one read of the commit. Writes the report to $TMPD/report and
 # the number of runs waited on (for --watch) to $TMPD/waiting. Returns the
 # one-shot exit code.
@@ -184,17 +248,44 @@ read_head() {
             echo "head-ci: reading the jobs of run $id failed: $(head -c 300 "$TMPD/err")" >&2
             return 2
         fi
+        # ran_id: a re-run's copy of a job it left alone has a new id but the
+        # same name, conclusion and times. The first of those is the job that
+        # ran, and the one that holds the annotations.
         if ! jq -s --argjson run "$id" --slurpfile acc "$TMPD/jobs.json" '
                 [ .[].jobs[]? ] as $all
                 | ($all | group_by(.name) | map(max_by(.run_attempt // 1) | .id)) as $keep
-                | $acc[0] + [ $all[] | select(.id | IN($keep[]))
-                    | {run: $run, name, status, conclusion, html_url, labels: (.labels // [])} ]' \
+                | $acc[0] + [ $all[] | select(.id | IN($keep[])) | . as $j
+                    | {run: $run, name, status, conclusion, html_url, labels: (.labels // []),
+                       ran_id: ([ $all[] | select(.name == $j.name and .conclusion == $j.conclusion
+                                    and .started_at == $j.started_at and .completed_at == $j.completed_at) ]
+                                | min_by(.run_attempt // 1) | .id)} ]' \
                 "$TMPD/jobs.raw" >"$TMPD/jobs.next" 2>"$TMPD/err"; then
             echo "head-ci: the jobs of run $id did not parse" >&2
             return 2
         fi
         mv "$TMPD/jobs.next" "$TMPD/jobs.json"
     done
+
+    if ! jq -r --slurpfile runs "$TMPD/runs.json" '
+            ($runs[0] | map({key: (.id | tostring), value: .name}) | from_entries) as $wf
+            | .[] | select(.status == "completed" and .conclusion == "cancelled")
+            | "\(.ran_id) \($wf[.run | tostring]) / \(.name)"' \
+            "$TMPD/jobs.json" >"$TMPD/cancelled" 2>"$TMPD/err"; then
+        echo "head-ci: listing the cancelled jobs at $SHA failed" >&2
+        return 2
+    fi
+    # Ids with a space on each side. Every cancelled job is asked about, so
+    # stderr names each one whose reason isn't known. The list comes in on fd 3
+    # so that gh can't eat it through stdin.
+    limit=" "
+    unknown=" "
+    while read -r id name <&3; do
+        if ! why_cancelled "$id" "$name"; then
+            unknown="$unknown$id "
+        elif [ "$(cat "$TMPD/why.$id")" = limit ]; then
+            limit="$limit$id "
+        fi
+    done 3<"$TMPD/cancelled"
 
     if ! gh api --method GET "repos/$REPO/commits/$SHA/status?per_page=100" >"$TMPD/status.raw" 2>"$TMPD/err"; then
         echo "head-ci: reading the statuses at $SHA failed: $(head -c 300 "$TMPD/err")" >&2
@@ -205,16 +296,19 @@ read_head() {
         return 2
     fi
 
-    if ! jq -r -n --arg sha "$SHA" \
+    if ! jq -r -n --arg sha "$SHA" --arg limit "$limit" --arg unknown "$unknown" \
             --slurpfile runs "$TMPD/runs.json" \
             --slurpfile jobs "$TMPD/jobs.json" \
             --slurpfile st "$TMPD/status.json" '
         def mac: any(.labels[]?; ascii_downcase | startswith("macos"));
         def done: .status == "completed";
-        def bad: done and ((.conclusion // "") | IN("failure", "timed_out"));
+        def cancelled_in($ids): " \(.ran_id) " as $id
+            | done and .conclusion == "cancelled" and ($ids | contains($id));
+        def at_limit: cancelled_in($limit);
+        def bad: at_limit or (done and ((.conclusion // "") | IN("failure", "timed_out")));
         $runs[0] as $R | $jobs[0] as $J | $st[0] as $S
         | ($R | map({key: (.id | tostring), value: .name}) | from_entries) as $wf
-        | [ $J[] | select(bad) | "failed: \($wf[.run | tostring]) / \(.name) (\(.conclusion)) \(.html_url // "")" ] as $fj
+        | [ $J[] | select(bad) | "failed: \($wf[.run | tostring]) / \(.name) (\(if at_limit then "hit its time limit" else .conclusion end)) \(.html_url // "")" ] as $fj
         | [ $R[] | . as $r
             | select(done and ((.conclusion // "") | IN("failure", "timed_out", "startup_failure")))
             | select([ $J[] | select(.run == $r.id and bad) ] | length == 0)
@@ -226,8 +320,8 @@ read_head() {
         | [ $R[] | . as $r | select(done | not)
             | select([ $J[] | select(.run == $r.id) ] | length == 0)
             | "pending: \(.name) (run \(.status), no job listed yet)" ] as $pr
-        | [ $J[] | select(done and .conclusion == "cancelled")
-            | "cancelled: \($wf[.run | tostring]) / \(.name) (not counted)" ] as $cj
+        | [ $J[] | select(done and .conclusion == "cancelled" and (at_limit | not))
+            | "cancelled: \($wf[.run | tostring]) / \(.name) (\(if cancelled_in($unknown) then "unknown why" else "not counted" end))" ] as $cj
         | [ $R[] | . as $r | select(done | not)
             | [ $J[] | select(.run == $r.id) ] as $rj
             | select(($rj | length) == 0
@@ -247,10 +341,12 @@ read_head() {
         echo "head-ci: judging the read failed: $(head -c 300 "$TMPD/err")" >&2
         return 2
     fi
-    sed -n '2,$p' "$TMPD/out" >"$TMPD/report"
     code=2
     waiting=0
     read -r code waiting <"$TMPD/out"
+    # A failure already found stands; anything less rests on the unknown jobs.
+    [ "$code" = 1 ] || [ "$unknown" = " " ] || return 2
+    sed -n '2,$p' "$TMPD/out" >"$TMPD/report"
     printf '%s\n' "$waiting" >"$TMPD/waiting"
     return "$code"
 }
@@ -272,7 +368,7 @@ while :; do
     if [ "$rc" -eq 2 ]; then
         errors=$((errors + 1))
         if [ "$errors" -ge 3 ]; then
-            echo "head-ci: watch: three reads in a row failed; giving up" >&2
+            echo "head-ci: watch: three reads in a row failed or found a job cancelled for an unknown reason; giving up" >&2
             exit 2
         fi
     else
@@ -294,6 +390,11 @@ while :; do
         fi
     fi
     if [ "$elapsed" -ge "$DEADLINE" ]; then
+        # 3 says nothing failed, which a read that ended in 2 can't.
+        if [ "$rc" -eq 2 ]; then
+            echo "head-ci: watch: the last read before the deadline of ${DEADLINE}s could not be judged" >&2
+            exit 2
+        fi
         [ -f "$TMPD/report" ] && cat "$TMPD/report"
         echo "head-ci: watch: still waiting after ${DEADLINE}s" >&2
         exit 3

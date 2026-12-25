@@ -31,6 +31,8 @@ impl Standin {
         let bin = root.join("bin");
         std::fs::create_dir_all(&data).unwrap();
         std::fs::create_dir_all(&bin).unwrap();
+        // The account's home for these commands, so none reads the real one.
+        std::fs::create_dir_all(root.join("account")).unwrap();
         std::os::unix::fs::symlink(fixture("koto-standin.sh"), bin.join("koto")).unwrap();
         Standin { root, data, bin }
     }
@@ -49,16 +51,42 @@ impl Standin {
         c.env("PATH", path)
             .env("KOTO_STANDIN", &self.data)
             .env("XDG_STATE_HOME", self.root.join("state"))
+            .env("KOTO_TEST_ACCOUNT_HOME", self.root.join("account"))
             .env_remove("KOTO_RUN_MODE")
             .env_remove("CLAUDE_CODE_SESSION_ATTENDED")
             .env_remove("NIWA_DISPATCH_MODE")
             .env_remove("CLAUDE_CONFIG_DIR")
             .env_remove("CLAUDE_CODE_SESSION_ID")
             .env_remove("KOTO_ANCHOR")
+            .env_remove("NIWA_SESSION_STATE_DIR")
             .env_remove("SHIRABE_KOTO_READ_TIMEOUT")
+            .env_remove("SHIRABE_KOTO_CALL_TIMEOUT")
             .arg("question")
             .args(args);
         c
+    }
+
+    /// Harness session `sid`'s record, where `answer` reads it: the owner
+    /// typed, was asked in call `toolu_1` and picked, all in its latest turn.
+    /// Fewer fields than the harness writes, and no question text.
+    pub fn picked_in(&self, sid: &str) {
+        let rows = [
+            serde_json::json!({"type": "user", "isSidechain": false, "uuid": "m1",
+                "promptId": "P1", "turnPromptId": "P1", "turnPosition": {"promptIndex": 1, "turnIndex": 1},
+                "turnOrigin": "human", "origin": {"kind": "human"}, "promptSource": "typed",
+                "message": {"role": "user", "content": "what is pending?"}}),
+            serde_json::json!({"type": "assistant", "isSidechain": false, "uuid": "m2",
+                "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_1",
+                    "name": "AskUserQuestion", "input": {"questions": []}}]}}),
+            serde_json::json!({"type": "user", "isSidechain": false, "uuid": "m3",
+                "promptId": "P1", "toolUseResult": {"questions": [], "answers": {}},
+                "message": {"role": "user", "content": [{"type": "tool_result",
+                    "tool_use_id": "toolu_1", "content": "answered"}]}}),
+        ];
+        let text: String = rows.iter().map(|r| format!("{r}\n")).collect();
+        let dir = self.root.join("account/.claude/projects/p");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(format!("{sid}.jsonl")), text).unwrap();
     }
 
     /// A `PATH` holding no koto at all.
@@ -68,6 +96,7 @@ impl Standin {
         let mut c = Command::cargo_bin("shirabe").unwrap();
         c.env("PATH", &empty)
             .env("XDG_STATE_HOME", self.root.join("state"))
+            .env("KOTO_TEST_ACCOUNT_HOME", self.root.join("account"))
             .env_remove("KOTO_RUN_MODE")
             .env_remove("CLAUDE_CODE_SESSION_ATTENDED")
             .env_remove("NIWA_DISPATCH_MODE")
@@ -236,4 +265,66 @@ pub fn stored_of(v: &Value) -> Vec<u8> {
 /// good.json as a JSON value, for tests that change one part.
 pub fn good() -> Value {
     serde_json::from_slice(&std::fs::read(fixture("good.json")).unwrap()).unwrap()
+}
+
+/// The keys that say what a question asks for, each as its stored form has
+/// it, in the stored order.
+pub const DECLARED_KEYS: [(&str, &str); 4] = [
+    ("asks", r#""merge""#),
+    (
+        "matter",
+        r#"{"kind":"denied-step","states":"The *host* refused the merge.","refusal":"merge denied: *owner* only"}"#,
+    ),
+    ("checks", r#""read""#),
+    ("unit", r#""cache-store""#),
+];
+
+/// Stored content with `keys` written after every key it has. `raise` takes
+/// none of them yet, so the bytes are made by hand.
+pub fn stored_with(stored: &[u8], keys: &[(&str, &str)]) -> Vec<u8> {
+    let mut out = stored.to_vec();
+    assert_eq!(out.pop(), Some(b'}'));
+    for (k, v) in keys {
+        out.extend_from_slice(format!(",\"{k}\":{v}").as_bytes());
+    }
+    out.push(b'}');
+    out
+}
+
+impl Standin {
+    /// Give a question whose history is served already the stored content
+    /// `stored`, and its packet.
+    pub fn attach_content(&self, identity: &str, stored: &[u8]) {
+        let key = identity.replace('/', "_");
+        self.write(&format!("content/{key}"), stored);
+        let path = self.data.join("history").join(&key);
+        let mut h: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        h["question"]["packet"] = Value::String(packet(stored));
+        h["question"]["content_stored"] = Value::Bool(true);
+        self.write(&format!("history/{key}"), h.to_string());
+    }
+}
+
+/// A command, and a key this version doesn't know, as a stored form has them
+/// after every other key.
+pub const LATER_KEYS: [(&str, &str); 2] = [
+    ("command", r#""gh pr merge 12 --squash""#),
+    ("later", r#"{"a": 1}"#),
+];
+
+/// Run `act` on a question with no such key, on the same question with all
+/// four and on the same with [`LATER_KEYS`], and require the same exit,
+/// output and koto writes of each.
+/// `act` serves its question with the stored content it is given.
+pub fn same_with_declared_keys(act: impl Fn(&[u8]) -> (std::process::Output, Vec<String>)) {
+    let plain = stored_of(&good());
+    let (want, want_writes) = act(&plain);
+    assert!(want.status.success(), "{want:?}");
+    assert!(!want_writes.is_empty(), "nothing was written");
+    for keys in [&DECLARED_KEYS[..], &LATER_KEYS[..]] {
+        let (got, got_writes) = act(&stored_with(&plain, keys));
+        assert_eq!(got.status.code(), want.status.code(), "{got:?}");
+        assert_eq!(json(&got.stdout), json(&want.stdout));
+        assert_eq!(got_writes, want_writes);
+    }
 }

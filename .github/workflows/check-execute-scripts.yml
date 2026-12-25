@@ -36,6 +36,7 @@ on:
       # The verification deferral's opener checks, which execute-open.sh
       # shares with /work-on's opener.
       - 'scripts/lib/verification-deferral.sh'
+      - 'scripts/lib/session-name.sh'
       # The job reaches bash 3.2 through the runner, so a change to it has to
       # re-run this suite.
       - 'scripts/check-bash-floor.sh'
@@ -89,6 +90,7 @@ jobs:
     # scripts/check-macos-floor-legs.sh holds the one copy of this line.
     if: github.event_name != 'pull_request'
     runs-on: macos-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 

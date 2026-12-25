@@ -78,11 +78,82 @@ and **fails closed** (never reads as "verified").
   maintainer confirms it. `scripts/run-evals.sh <skill>` runs a skill's script cases on an
   author's host.
 
-- **Default** (no entry matches) — every one of `cargo test --workspace -- --skip host_shell_`
+- **Workflows and CI files -> six checks**: `check-ci-layout`, `check-ci-coverage`,
+  `check-macos-floor-legs`, `check-macos-suites`, `check-suite-slices` and
+  `release-required-checks`, each run as its row of `scripts/ci/static-checks.list`. They
+  read every workflow, and they run the
+  suites of the CI scripts the entry names. The default list tests none of that. A change
+  that also touches a file outside the entries still adds the whole default list.
+
+  The entry names its scripts one by one. Add a file only when at least one of the six
+  checks tests it. Leave out:
+  - a script that skills or the release check rely on, even though the default list doesn't
+    run its suite either: a mistake there breaks runs, so it gets the wider list
+    (`check-ci-coverage.sh`, `ci-coverage-lib.sh`, `macos-floor-verdict.sh`,
+    `release-floor-check.sh`, `signoff-read.sh`, `pr-workflow-content.sh`).
+    `check-macos-floor-setup.sh` is the one exception: a work-on script calls it, but
+    `check-macos-floor-legs` runs its suite and no default check runs it or its caller;
+  - a file the default list's own checks run through (`build-and-test.list`,
+    `run-suites.sh`, and `scripts/lib/suite-run.sh` with what it sources);
+  - a file whose own suite none of the six runs (`retry-download.sh`, `skill-paths.tsv`,
+    `check-bash-floor.sh`).
+
+  `check-macos-suites` takes seconds, and it catches a workflow or `scripts/bash-floor/`
+  edit that stops a suite from reaching macOS. The six need mikefarah yq v4 and python3.
+  `scripts/ci/map-entry_test.sh` holds the entry: what it selects, that every path in it
+  still matches a tracked file, and that one of the six runs the suite of each script it
+  names.
+
+- **Default** (no entry matches) — every one of
+  `cargo test --workspace --no-fail-fast -- --skip host_shell_`
   and `cargo test --workspace -- host_shell_` (each with a 1200-second deadline; the second
   runs the tests that depend on the host's shell, the first everything else),
   `skills/plan/scripts/plan-to-tasks_test.sh`, and
   `skills/work-on/scripts/run-cascade_test.sh` must pass.
+
+### Suite-list entries whose koto cases need the hosted job
+
+Six entries of `scripts/ci/build-and-test.list` have no unit in the map's `coverage`, so no
+sign-off can make the hosted job skip them: it runs each one whenever a change touches its
+paths. `scripts/check-ci-coverage.sh` lists them as entries no unit names. Five hold a suite
+that passes without koto and leaves out its koto cases. The first four had a unit and lost it;
+`test-held-record` never had one.
+
+| Entry | Suite that passes without koto |
+|-------|--------------------------------|
+| `test-skill-session` | `scripts/skill-session_test.sh` |
+| `test-hop-complete` | `scripts/review-events_test.sh` |
+| `test-koto-open@open` | `scripts/koto-open_test.sh` |
+| `test-work-on-scripts@step-detail-check` | `skills/work-on/scripts/step-detail-check_test.sh` |
+| `test-held-record` | `skills/execute/scripts/held/held-lib_test.sh` |
+
+The sixth, `template-waits-engine`, reads the templates' waits back from koto itself. Without
+koto its suite skips itself (exit 87), which fails under `CI=true`, so a unit for it would
+sign nothing off on most hosts. On a host that happens to have a koto it would sign off
+against that version, not the one the hosted job installs.
+
+A local unit's `PATH` holds the directories of the tools the map pins and the system's own.
+koto isn't one of those tools, so a unit finds one only where one of those directories
+happens to hold it. On a host without one, a local run of the first four passed with the koto cases
+left out, and the sign-off it posted made the hosted job, which installs koto, skip them. A
+unit for `test-held-record` would do the same.
+Pinning koto in the map wouldn't fix that for long: the hosted job installs the newest
+release at each run, and a local pass against an older one could hide a failure the newest
+one shows.
+
+An entry that fails without koto can keep its unit, because a failed run signs nothing off.
+`template-waits-engine` gets none all the same: koto is all it tests.
+Of those that keep one, `test-scope-substrate@doc-criteria` is the closest call. Its first suite,
+`doc-criteria-wiring_test.sh`, passes without koto and leaves out its sessions. The entry
+fails only because its second suite, `doc-criteria_test.sh`, then skips itself (exit 87),
+and an undeclared skip is a failure under `CI=true`. So its unit is safe only because the
+local runner sets `CI=true` (`scripts/local-ci/env.sh`). If the second suite or that setting
+changes, or `scripts/ci/declared-skips.tsv` declares that skip for the entry, the unit has
+to go too.
+
+Before you add a unit for an entry with koto cases, run the entry with `CI=true` and no koto
+on `PATH`; if it exits 0, leave the unit out. `scripts/check-ci-coverage_test.sh` fails when
+one of the five in the table gets a unit.
 
 ### `--changed`: the suites a change touches
 
@@ -170,7 +241,20 @@ almost every chain reaches `scripts/testdata/test-lib.sh`, which most suites nam
 paths still select about 119 to 121 of the 127 suites. A plain script selects far fewer,
 the walking suites among them. Measured with the `cost` rows: the CPU seconds summed, and
 the shortest wall time those rows allow at four suites at a time (the sum over four, or the
-costliest suite when that's longer). A loaded host takes far longer than that.
+costliest suite when that's longer). A loaded host takes far longer than that. The table was
+taken at 127 suites, with the `cost` rows as they stood then (9c720f9f7, November 2026).
+The skill has more suites now and its rows were measured again on another scale, so read
+the table for the proportions and don't set its seconds beside today's rows.
+
+`check-skill.sh` picks how many suites run at once from the host: half the processors, at
+least 4 and at most 14, and no more than one per GiB of memory. Script cases follow the same
+rule with a minimum of 1 instead of 4, since each has its own 300-second limit. On a machine
+you share, set `CHECK_SKILL_JOBS` for a run you start yourself. It sets both numbers to its
+value, so on a small machine it can raise the script cases: 4 processors give 4 suites and
+2 cases, and `CHECK_SKILL_JOBS=3` runs 3 of each. To lower both, set it below the number of
+script cases the run prints at its start; where that is 1 already, `CHECK_SKILL_JOBS=1` lowers the
+suites alone. A run that a koto gate starts doesn't see it: koto clears the environment for its
+gates and actions.
 
 | Changed path | Suites | CPU seconds | At 4 jobs |
 |--------------|--------|-------------|-----------|
@@ -221,6 +305,10 @@ Keeping `check-skill.tsv` current:
   `static-checks` job (`ci-static.yml`) runs it on every pull request that adds or
   removes a skill suite or edits a `check-skill.tsv`, and `scripts/check-skill_test.sh`
   runs it for coordinate on the macOS floor.
+- Add an `own-slice` row (`own-slice<TAB><suite>`) for a suite that loads the whole host,
+  so it never shares a CI runner with the skill's other suites. Under `SUITE_SLICE` i/n the
+  skill gate gives it slice n alone and splits the rest over slices 1 to n-1. A cost row
+  can't do this: re-weighting only changes which suite lands beside it.
 - A skill opts in by adding the file. Until it has one, its suites have never been
   classified, so `--changed` runs them all.
 - A suite that drives a script only through a variable, never by name, can't be found by

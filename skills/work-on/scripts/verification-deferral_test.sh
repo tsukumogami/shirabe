@@ -380,7 +380,7 @@ NOMAP_REASON=$(sed -n 's/^NOMAP_HOSTED_REASON="\(.*\)"$/\1/p' "$SCRIPT_DIR/run-v
 UNDECIDED_REASON=$(sed -n 's/^UNDECIDED_REASON="\(.*\)"$/\1/p' "$SCRIPT_DIR/run-verification.sh")
 [ -n "$NOMAP_REASON" ] && [ -n "$UNDECIDED_REASON" ] \
     || fail "run-verification.sh declares no NOMAP_HOSTED_REASON or UNDECIDED_REASON"
-NONE_REASON="no verification: the repository has no verification map, no pull-request workflow that reaches the change and no test entry point"
+NONE_REASON="no verification: the repository has no verification map, no pull-request workflow known to reach the change and no test entry point"
 # One edge per answer of deferral_reason, each writing the reason
 # run-verification.sh holds for it, so the body record checks the same words.
 # deferral_reason_edge <exit>: the reason the auto edge on <exit> writes.
@@ -457,11 +457,17 @@ if [ -f "$RC_DIR/review-level.sh\${1-}" ]; then rc=\$(cat "$RC_DIR/review-level.
 elif [ -f "$RC_DIR/review-level.sh" ]; then rc=\$(cat "$RC_DIR/review-level.sh"); fi
 exit "\$rc"
 EOF
+# pr_creation's pr_url_exact reads the fixture's own session log, so it is the
+# real script.
+cp "$SCRIPT_DIR/check-pr-url.sh" "$FAKE_ROOT/skills/work-on/scripts/check-pr-url.sh"
 cat > "$FAKE_ROOT/skills/work-on/scripts/session-role.sh" <<'EOF'
 #!/usr/bin/env bash
 echo root
 EOF
-chmod +x "$FAKE_ROOT"/skills/work-on/scripts/*
+mkdir -p "$FAKE_ROOT/scripts"
+# Passes the closing step; is-child answers no, as session-role.sh does above.
+printf '#!/usr/bin/env bash\n[ "${1:-}" != is-child ]\n' > "$FAKE_ROOT/scripts/run-close.sh"
+chmod +x "$FAKE_ROOT"/skills/work-on/scripts/* "$FAKE_ROOT/scripts/run-close.sh"
 set_rc() { printf '%s\n' "$2" > "$RC_DIR/$1"; }
 set_out() { printf '%s\n' "$2" > "$RC_DIR/$1.out"; }
 reset_rc() { rm -f "$RC_DIR"/*; }
@@ -1114,8 +1120,9 @@ echo "--- a deferred run's pull request"
 
 URL=https://github.com/o/r/pull/7
 CREATED="{\"pr_status\":\"created\",\"pr_url\":\"$URL\"}"
-# A root run states its leg result's fields at result_report on the way to
-# done; result_check's gate is stubbed to pass (leg-result_test.sh and
+# A root run passes closing_check, whose run-close.sh passes here
+# (scripts/run-close_test.sh drives the real one), and states its leg result's
+# fields at result_report on the way to done; result_check's gate is stubbed to pass (leg-result_test.sh and
 # result-fields_test.sh check the fields themselves).
 FIELDS='{"outcome":"pr_ready","step":"ci_green","reason":"CI passed on the pull request"}'
 
@@ -1128,7 +1135,7 @@ open_leg() {
     S="vd-leg-$N"
     mkdir -p "$DIR"
     build "$DIR/work-on.md" work-on pr_creation \
-        "pr_creation ci_monitor ci_pass_counting cascade_entry result_report result_check done done_already_complete done_blocked" \
+        "pr_creation ci_monitor ci_pass_counting cascade_entry closing_check result_report result_check done done_already_complete done_blocked" \
         closing_keyword=0 ci_passing=0 merge_state_clean=0 result_fields=0
     REQ=$(cd "$REPO" && koto request create \
         --with-data '{"legs":[{"name":"work-on","role":"work-on","template":"work-on.md","inputs":{}}]}' \

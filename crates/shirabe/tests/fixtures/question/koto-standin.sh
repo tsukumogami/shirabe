@@ -9,7 +9,10 @@
 #   fail               one line per call prefix that fails, e.g.
 #                      "decisions content write", optionally followed by
 #                      "|<code>|<error>" and "|<field>"; a matching call
-#                      prints a koto-shaped refusal and exits 2
+#                      prints a koto-shaped refusal and exits 2; the combined
+#                      read (`decisions open --at ... --format v1`) prints
+#                      koto's nested shape instead, without the field, and
+#                      exits 1
 #   fail-exit          the exit every refusal the stand-in prints gives
 #                      instead of 2 (koto itself refuses with 4)
 #   origin/<session>   the JSON `session origin <session>` prints
@@ -24,8 +27,12 @@
 #                      running session, is_terminal false)
 #   session-list.json  the JSON `session list` prints (default: [])
 #   hierarchy/<name>   the JSON `session hierarchy --json <name>` prints
+#                      (default: <name> alone, running)
 #   context/<session>/<key> the bytes `context get -- <session> <key>`
-#                      prints (default: a refusal, as for a missing key)
+#                      prints (default: a refusal, as for a missing key);
+#                      `context list -- <session>` lists the keys written
+#   context-list/<session> the bytes `context list` prints instead, for a
+#                      reply that is not a list of keys
 #   chain/<name>       the JSON `session chain --json <name>` prints
 #                      (default: one stretch holding only <name>); a
 #                      `fail` line makes it fail
@@ -49,7 +56,10 @@
 #                      precedent/<label>.json when it exists (default: none)
 #   show-answer.json   the JSON `decisions show` of an answer entry prints
 #   show/<session>_<id> the JSON `decisions show <session> <id>` prints, ahead
-#                      of the other `show` answers
+#                      of the other `show` answers (default: a judgment
+#                      of <session>'s with no ground; koto prints an entry
+#                      it can't read with status unreadable, no decision
+#                      and exit 0)
 #   (`decisions settle-on-intent` prints a closing record numbered from the
 #   counter, in the session its --in names)
 #   readdress.json     the JSON `decisions readdress` prints; without it, a
@@ -63,6 +73,15 @@
 #   slow               one line per call prefix that answers late,
 #                      "<prefix>|<seconds>": the call sleeps that long, then
 #                      answers as usual; the first matching line counts
+#   meet               one line per call prefix whose calls wait for each
+#                      other, "<prefix>|<n>": a call waits until <n> calls of
+#                      that prefix are running at once, and from then on every
+#                      call of that prefix answers as usual. Calls made one
+#                      after another never meet, whatever the machine's speed:
+#                      each hangs until its caller stops it, or fails after 60
+#                      seconds; the first matching line counts
+#   met-<line>         written by the stand-in: the line's calls have met
+#   met-<line>-<pid>   written by the stand-in: a call that waits, or did
 #   deadline-flag      present: the stand-in offers koto's read deadline
 #                      flag (`--deadline-secs <n>`, tsukumogami/koto#855).
 #                      `decisions <cmd> --help` lists it, and a call that
@@ -72,8 +91,11 @@
 #                      stderr. Absent: the help does not list it.
 #   typed-flag         present: `decisions answer --help` lists --typed, the
 #                      flag a person's typed reply is recorded with
+#   slow-help          seconds every `decisions <cmd> --help` takes to answer
 #   words-stdin        written by the stand-in: what `decisions answer
 #                      --words-file -` read on standard input
+#   context/<s>/<key>  a session's context key; `context add` writes it from
+#                      standard input
 # <key> is the identity with its "/" replaced by "_". A session's id is
 # "sid-<session name>".
 #
@@ -106,6 +128,7 @@ set -- ${words[@]+"${words[@]}"} ${pos[@]+"${pos[@]}"} ${opts[@]+"${opts[@]}"}
 printf '%s\n' "$*" >> "$D/log"
 
 if [ "${1:-}" = decisions ] && [ "${3:-}" = --help ]; then
+    if [ -f "$D/slow-help" ]; then sleep "$(cat "$D/slow-help")"; fi
     printf 'Usage: koto decisions %s [OPTIONS] [-- <ARGS>...]\n\nOptions:\n' "$2"
     if [ -f "$D/deadline-flag" ]; then
         printf '      --deadline-secs <SECS>  Stop the read after SECS seconds\n'
@@ -164,6 +187,34 @@ if [ -f "$D/slow" ]; then
     done < "$D/slow"
 fi
 
+if [ -f "$D/meet" ]; then
+    n=0
+    while IFS= read -r line || [ -n "$line" ]; do
+        n=$((n + 1))
+        [ -n "$line" ] || continue
+        case "$*" in
+            "${line%%|*}"*)
+                : > "$D/met-$n-$$"
+                for ((i = 0; i < 1200; i++)); do
+                    if [ -f "$D/met-$n" ]; then break 2; fi
+                    running=0
+                    for f in "$D/met-$n-"*; do
+                        # A stopped call leaves its file behind; it's not running.
+                        if kill -0 "${f##*-}" 2>/dev/null; then running=$((running + 1)); fi
+                    done
+                    if [ "$running" -ge "${line#*|}" ]; then
+                        : > "$D/met-$n"
+                        break 2
+                    fi
+                    sleep 0.05
+                done
+                echo "koto-standin: no other call met this one: $*" >&2
+                exit 1
+                ;;
+        esac
+    done < "$D/meet"
+fi
+
 refuse() { # refuse <code> <error> [field]
     if [ -n "${3:-}" ]; then
         printf '{"code":"%s","command":"standin","error":"%s","field":"%s"}\n' "$1" "$2" "$3"
@@ -195,7 +246,17 @@ if [ -f "$D/fail" ]; then
                 ;;
         esac
         case "$*" in
-            "$prefix"*) refuse "$code" "$error" "$field" ;;
+            "$prefix"*)
+                # The combined read's refusal, in the shape koto prints it.
+                case "$*" in
+                    "decisions open --person owner --at "*)
+                        printf '{"error":{"code":"%s","message":"%s"},"v":1}\n' "$code" "$error"
+                        if [ -f "$D/fail-exit" ]; then exit "$(cat "$D/fail-exit")"; fi
+                        exit 1
+                        ;;
+                esac
+                refuse "$code" "$error" "$field"
+                ;;
         esac
     done < "$D/fail"
 fi
@@ -243,12 +304,12 @@ case "${1:-} ${2:-}" in
         # a run no other run replaced or was replaced by, the one stretch
         # holding only it.
         if [ -f "$D/chain/$3" ]; then cat "$D/chain/$3"; else
-            printf '{"stretches":[{"members":[{"name":"%s"}]}]}\n' "$3"
+            printf '{"stretches":[{"complete":true,"stop":null,"members":[{"name":"%s"}]}]}\n' "$3"
         fi
         ;;
     "session hierarchy")
         if [ -f "$D/hierarchy/$3" ]; then cat "$D/hierarchy/$3"; else
-            printf '{"v":1,"root":"%s","members":[]}\n' "$3"
+            printf '{"v":1,"root":"%s","unreadable":[],"members":[{"name":"%s","alive":true,"close_kind":null}]}\n' "$3" "$3"
         fi
         ;;
     "session anchor")
@@ -323,7 +384,8 @@ case "${1:-} ${2:-}" in
     "decisions show")
         if [ -f "$D/show/${3}_$4" ]; then cat "$D/show/${3}_$4"; exit 0; fi
         if [ -f "$D/show-answer.json" ] && [ -f "$D/answered" ]; then cat "$D/show-answer.json"; exit 0; fi
-        printf '{"v":1,"id":"%s","session":"%s","prompt_header":"%s"}\n' "$4" "$3" "$(header_of "sid-$3/$4")"
+        printf '{"v":1,"id":"%s","session":"%s","status":"in-effect","prompt_header":"%s","decision":{"id":"%s","session":{"name":"%s","id":"sid-%s"},"kind":"judgment","outcome":"settled","reason":"r"}}\n' \
+            "$4" "$3" "$(header_of "sid-$3/$4")" "$4" "$3" "$3"
         ;;
     "decisions open")
         # The combined read: --person, --at and --format v1 together.
@@ -397,6 +459,21 @@ case "${1:-} ${2:-}" in
         id=$(next_id)
         printf '{"v":1,"id":"%s","session":"%s","question":"sid-%s/%s","status":"in-effect","addressee":"%s"}\n' \
             "$id" "$in" "$raiser" "$qid" "$to"
+        ;;
+    "context list")
+        # `context list -- <session>`: the keys under context/<session>/, a
+        # JSON array of their names.
+        [ -f "$D/context-list/$3" ] && { cat "$D/context-list/$3"; exit 0; }
+        keys=""
+        if [ -d "$D/context/$3" ]; then
+            keys=$(cd "$D/context/$3" && find . -type f | sed 's|^\./||; s|.*|"&"|' | sort | paste -s -d, -)
+        fi
+        printf '[%s]\n' "$keys"
+        ;;
+    "context add")
+        # `context add -- <session> <key>`: the content on standard input.
+        mkdir -p "$(dirname "$D/context/$3/$4")"
+        cat > "$D/context/$3/$4"
         ;;
     "context get")
         # `context get -- <session> <key>`: context/<session>/<key> when

@@ -532,6 +532,133 @@ its working directory and records `none` for each when that isn't the
 worktree. Only then move to the instance root and run the closing step again,
 which now prints `done=yes`.
 
+### Inside a /work-on or /execute run
+
+A run doesn't follow that order by hand. Its template stops it, and
+`scripts/run-close.sh` wraps the two scripts:
+
+| Run | Closing check | Brief |
+| --- | --- | --- |
+| `/work-on`, a root run on its way to `done` or `done_already_complete` | `closing_check` | `result_report` |
+| `/work-on`, a root run on its way to `validation_exit` | `exit_closing` | `exit_closing` |
+| `/execute`, before it merges or ends at `ready_awaiting_merge` | `closing_check` | `run_brief` |
+| `/execute`, on its way to `merged` when the pull request had already merged | `closing_check` | `run_brief` |
+
+A child run isn't stopped by either and writes no brief (the list below says
+which runs are children), unless it was opened without `SHARED_BRANCH` and its
+role can't be read: then the check, if the run gets there, holds it. A
+`/work-on` run, root or child, whose role can't be read once its CI has passed
+isn't stopped either: `ci_pass_counting` takes it for a child and sends it
+straight to `done`.
+
+The check blocks on what `closing-step.sh` names, and on a tracked file with a
+change that isn't committed (`uncommitted: <path>`), which `closing-step.sh`
+doesn't look at. A commit `closing-step.sh` calls unpushed doesn't block when the
+remote branch of the same name has it, or, with none of that name, any remote
+branch: a branch made from `origin/main` and pushed without `-u` still has
+`origin/main` as its upstream. This clone's own copy of the remote can be missing or
+old, as in a single-branch clone, or after a push whose answer was lost. So before a
+commit or a missing upstream stops the run, the check asks the remote once, with
+`git ls-remote`, where the run's branch stands: at the commit, or at one this clone has
+with it in its history, it's pushed. The read ends after 10 seconds and asks for no
+password. When the remote can't be asked, or stands at a commit this clone doesn't have,
+the run stays stopped and the line says so. When that is still so after a push that
+worked and one more tick, the agent submits `closing_status: blocked`. The check
+deletes, commits, pushes and fetches nothing. What was in the worktree when the run opened is recorded then, named at the end and not blocked
+on. The record holds paths, not contents, so a change the run made to such a file
+isn't seen: `run-close.sh write` says so, and the brief names the first 20 of them,
+counts the rest, and says this run may have changed them too. A run that ends as
+blocked usually writes no brief, so the agent names in `closing_detail` each such file
+the run did change. A run that carries
+on another's work takes that run's record instead: a fix round, a run that continues a waiting one, and an `/execute` run that replaces a
+finished one. So a file that appeared since the earlier run opened stops it. When
+the earlier run has no record, a replacing `/execute` run records what is there
+as it opens, and for the other two every leftover counts. A `/work-on` run opened
+fresh after an earlier one on the same issue takes no record from it, so a
+stray file or uncommitted change the earlier run left counts as there before. Its
+commits that were never pushed do too, but only while HEAD is still the commit
+the new run opened at. A run that was opened before this existed keeps its own
+template and ends as it did. When HEAD isn't the head the remote branch had as
+the run reached its end, the run goes back to read CI again (a coordinated run:
+to its loop, which waits for the checks once every node pull request is merged)
+rather than end on an unchecked commit. A run whose issue was already complete has no CI result to go back for, nor has one whose pull
+request merged with HEAD in it; an `/execute` run that has seen its merge goes on.
+
+No reviewer sees a commit made at the check, so only a leftover that changes no
+behaviour is committed there. One that does change behaviour ends the run as
+blocked, except on an `/execute` run that has seen its merge. A pull request
+merged from the run's branch settles a missing upstream, an unpushed commit and a moved head for
+every commit its merged head holds, so a branch the merge deleted doesn't stop the
+run, also when "Update branch" on GitHub put a commit on top of HEAD first. A stray
+file, an uncommitted change, a commit made after the merge or a rewritten one still
+does. The check says that a pull request's merge held the commit, not that the commit
+is on the default branch. When GitHub can't be asked, or the checkout doesn't have the
+merged head, the run stops and the line says the commit may have landed and how to find
+out: tick again, or a `git fetch` for each head it lacks, which `run-close.sh` doesn't
+run itself. In the whole run the agent ticks again once for GitHub, and runs each fetch
+once. When a cause comes back after its try, it pushes nothing and submits
+`closing_status: blocked`, naming every file and commit still in the way and what
+couldn't be checked; past 20, it names 20 of them and gives both numbers.
+
+A pull request can be merged before `/execute` reaches its end, as on a
+coordinated run whose `--merge` landed: its loop merges the coordination pull
+request before the check. An `/execute` run that has seen its merge never ends as blocked: it ends
+as `merged`, also when its last read of the pull request gets no answer. A run
+that saw the merge before `closing_check` ends at `ready_awaiting_merge` only
+when GitHub then says the pull request is open or closed, or when the step that
+reads it keeps failing. The agent moves its own scratch away and
+commits and pushes nothing. Anything else stays where it is: the result's `left`
+names it, and the directive has the brief name it too, though no gate reads the
+brief for that. `run-close.sh write` refuses while
+something is left, so there the brief is written with `handoff-brief.sh write`, and
+the directive has the reasoning name the files from before the run. The brief names
+the merged pull request only when its merged head holds HEAD. When no brief can be written, as with GitHub down or the worktree gone, the result's `no_brief`
+says why. It is also set when a brief is there and its gate couldn't check it,
+and then says that.
+
+On a coordinated run a merge can be called and not seen to land. With nothing
+left, that run writes its brief and reads the pull request once more: it ends as
+`merged`, or at `ready_awaiting_merge` when that read doesn't confirm the merge.
+With something left, or a brief it couldn't write or check, that read decides
+more: merged, the run isn't blocked, and one with something left goes on to its
+brief; not confirmed, it ends at `done_blocked` with
+`reason=merge-not-observed`, since the pull request may still be open.
+
+The brief is written with `run-close.sh write <session> <reasoning-file>`,
+which runs the check again first. It has no `--keep-record`: with no path set,
+no keep record is written.
+
+A run that goes back to `closing_check` loses the brief it wrote before, which
+describes the worktree as it was. It writes a new one when it leaves the check for
+its brief: with nothing left, or, on an `/execute` run that has seen its merge,
+with what is left named. A run that ends as blocked there writes none.
+`exit_closing` drops nothing.
+
+These endings write no brief, each for its own reason:
+
+- `done_blocked` and `done_error`: the run stopped on something it couldn't
+  settle, which can be the closing check itself or the brief, and its reason is
+  in koto's record: the result, or the `failure_reason` context key. At a
+  closing check a brief would have to be written over the stray file or the
+  unpushed commit it describes. A run that wrote its brief and was blocked
+  after that, without going back to `closing_check`, keeps it.
+- `done_waiting`, `paused_for_review` and `paused_awaiting_merges`: the run
+  isn't over. The same session or its successor goes on from koto's record.
+- `skipped_due_to_dep_failure`, and any child run: the run that owns its branch
+  checks the checkout it runs in itself and, when it finishes, writes the brief.
+  A child stopped by its own verdict doesn't enter `exit_closing` at all: `/execute` rewinds a child whose
+  step was an outline, and the rewind has to land where the child can go on,
+  at `decide_first`. A child is a run with a koto parent, or one opened with
+  `SHARED_BRANCH`, as a coordinated run opens its work items: another session
+  owns that branch and pushes it, so an item's commits are only local when it
+  ends. A child in a worktree of its own, which is a coordinated node or a step
+  of a group, isn't covered by the closing check, and no brief names what is in
+  that worktree. Landing a grouped step refuses uncommitted changes to tracked
+  files there, and untracked files keep the worktree, with a warning.
+- A root `/work-on` run whose role can't be read at `ci_pass_counting`: it is
+  taken for a child and ends at `done`, with neither step.
+- `/execute`'s `done`: only a run opened on an older template reaches it.
+
 ## The brief at a run's end
 
 ```
@@ -545,8 +672,9 @@ scripts/handoff-brief.sh read [--session <name>]
 `write` stores one brief as `brief/brief.md` in the session's koto session,
 and the exact bytes of each named file that fits the inline size at
 `brief/files/<sha256>`. `end` is a run's end, `stop` a session stopping
-before its run ends, and `park` a stop that holds the instance until a later
-`resume`. The brief has a fixed layout:
+before its run ends, and `park` a stop until a later `resume`, which holds the
+instance where a cleanup tool reads the keep record. The brief has a fixed
+layout:
 
 ```markdown
 # Handoff brief
@@ -558,6 +686,8 @@ event: end
 koto_session: <name>
 branch: <name>   pull_request: <number|none>   pushed_head: <sha|none>
 watch: <label> = <re-arm command>
+older: <n> untracked or changed when this run opened and still so; this run may have changed them too, and nothing compared them
+older: stray: <path>
 ## Files
 scratch:<path under the job's scratch directory><TAB>sha256:<hex><TAB>bytes:<n><TAB>inline:yes|no
 instance:<path under --instance><TAB>sha256:<hex><TAB>bytes:<n><TAB>inline:yes|no
@@ -565,11 +695,17 @@ instance:<path under --instance><TAB>sha256:<hex><TAB>bytes:<n><TAB>inline:yes|n
 None stated.
 ```
 
-Pointers are read, not passed. The branch is `git branch --show-current`
+The `older:` lines are there only when `run-close.sh write` found such files, and
+the `watch:` lines come from `--watch`. The branch, the pull request and the pushed
+head are read, not passed. The branch is `git branch --show-current`
 (`none` outside a repository or on a detached HEAD). The pull request is the
-first number from `gh pr list --head <branch> --state open`, or `none` when
-gh runs and finds none. The pushed head is the commit `git ls-remote` reports
-for the branch's upstream, looked up by remote name and never by URL. When
+first number from `gh pr list --head <branch> --state open`. With none open,
+an `end` brief names the one merged at local HEAD, or else one whose merged head has
+local HEAD in its history, when this checkout has that head. It's `none` when gh runs
+and finds none of these. The pushed head is the commit `git ls-remote` reports
+for the remote branch of the same name, when this checkout has seen one on the
+upstream's remote, and else for the branch's upstream. It's looked up by remote
+name and never by URL. When
 local HEAD is ahead of it, the brief still shows the remote's commit. The
 Files section reads `None named.` with no `--file`, and Standing rules reads
 `None stated.` with no `--standing-rules`. `written_at` is taken before any
@@ -625,7 +761,12 @@ scratch:
 - the job's scratch directory, `$CLAUDE_JOB_DIR/tmp`;
 - with `--instance <root>`, loose files at that root, outside every repository
   worktree and every dot-directory there (`.git/`, `.claude/` and the like);
-- for the reasoning and rules files only, the job directory itself.
+- for the reasoning and rules files only, the job directory itself, or a koto
+  run's scratch directory, as `scripts/skill-session.sh scratch` makes it:
+  `koto-open-args.<6 characters>` directly under `$TMPDIR` or `/tmp`, owned by
+  the caller, mode 0700 and not a link. A run outside a job has no other
+  private place for them. The name doesn't say which run made it, so another
+  run's directory of the same user is taken too.
 
 `--instance` must be an existing directory that encloses the working
 directory and doesn't itself sit inside a git worktree.
@@ -676,8 +817,8 @@ Each of these exits 1, names the cause, and writes no key:
   over the record cap;
 - a keep record path that is relative with no `--instance`, whose directory
   doesn't exist or is a symlink, or that is itself a symlink or not a regular
-  file, and an existing record that isn't one JSON object (left byte for byte
-  as it was);
+  file, and an existing record that isn't one JSON object or that has a
+  `schema` field (left byte for byte as it was);
 - a keep record lock another writer holds (see the keep record below).
 
 A 40-hex git commit id or a 64-hex sha256 is not a secret shape and is never
@@ -710,7 +851,7 @@ which means it marks an earlier park than the brief shown.
 Control and format characters are shown as `<U+XXXX>`, newlines aside. A
 line inside the free text or a file that looks like a heading or a brief
 field (`#...`, `written_at:`, `event:`, `koto_session:`, `branch:`,
-`watch:`) is prefixed `[flag]`, as is any line outside its section. `read`
+`watch:`, `older:`) is prefixed `[flag]`, as is any line outside its section. `read`
 writes no file bytes to disk and sets no executable bit. A matching hash
 proves a file is unchanged since the write, not that it is safe to run, and
 the Standing rules section is the earlier session's claim until someone
@@ -718,15 +859,53 @@ checks it against each rule's source.
 
 ### The keep record
 
-The keep record tells whatever removes instances what a brief still needs. It
-is optional and has no fixed place: `write` and `resume` touch one only when
-given a path, by `--keep-record <path>` or by `HANDOFF_KEEP_RECORD`, and the
-argument wins over the environment. A workspace opts in by setting
-`HANDOFF_KEEP_RECORD` once in its own configuration, for example to the file
-its instance cleanup reads. A relative path resolves against `--instance`,
-and is refused when there is no `--instance`. With no path, no record is
-written anywhere, the brief's Files section is the one list, and a park
-holds nothing outside koto.
+The keep record tells a cleanup tool that reads it what a brief still needs.
+It is optional and has no fixed place: `write` and `resume` touch one only
+when given a path, by `--keep-record <path>` or by `HANDOFF_KEEP_RECORD`, and
+the argument wins over the environment. A workspace opts in by setting
+`HANDOFF_KEEP_RECORD` once in its own configuration. A relative path resolves
+against `--instance`, and is refused when there is no `--instance`. With no
+path, no record is written anywhere, the brief's Files section is the one
+list, and a park holds nothing outside koto.
+
+The record has its own shape, shown below, and it works only with a tool
+written or configured to read that shape. Set a path only when your
+workspace's cleanup is such a tool, and test the pair before you rely on it:
+a tool that expects another format may refuse the record, and one that
+refuses it may keep every instance that holds one. We know of no released
+cleanup tool that reads it today.
+
+**niwa can't read this record.** niwa's instance cleanup reads
+`.niwa/keep.json` in its own format, `niwa.keep/v1` (as of niwa v0.67.12),
+and keeps an instance whose record it can't read, even after the work is
+finished. In a niwa workspace, leave `HANDOFF_KEEP_RECORD` unset. Don't point
+it at another file in the instance either: niwa counts a loose file there as
+work to keep. The brief still carries its inline files in koto. It doesn't
+carry a file it names by reference, and by default niwa may delete one in the
+job's scratch directory along with the session. Copy such a file somewhere
+durable, or name it in niwa's own record, which can also hold the whole
+instance. Neither lasts forever: niwa keeps a named file for a limited time
+after it removes the instance, and a hold ends once someone works in the
+session again after the record's `written_at`. See "The keep record" in
+niwa's `docs/guides/ephemeral-session-instances.md`.
+
+If an instance is already kept this way, look at its `.niwa/keep.json` before
+you change it:
+
+- **It has fields this script doesn't write**, such as `schema`, `owner` or
+  `reason`. Someone else wrote a record there first, and an earlier version of
+  this script may have replaced its `protects` and `files`. Copy any file under
+  `files` with `"inline": false` that you still need somewhere durable. Ask
+  whoever wrote the record, then correct it to niwa's format. If it held the instance, put
+  `"protects": ["instance"]` back and set `written_at` to the current time.
+  With an older time, niwa treats the hold as ended if someone has worked in
+  the session since.
+- **It has only this script's fields**, and `written_by` is
+  `handoff-brief.sh`. Before you delete it, check that you no longer need the
+  instance, any file under `files` with `"inline": false`, or anything else in
+  the job's scratch directory. niwa keeps all of that scratch while a record
+  is there. Once the record is gone, niwa judges the instance without it, and
+  by default it may delete the scratch.
 
 The record is a JSON object. These are the fields the script owns:
 
@@ -756,9 +935,12 @@ fields, keeping every other field another tool put there. It writes the
 result with jq to a temporary file in the record's own directory under
 `umask 077`, sets it to mode 0600 and renames it over the record, so a reader
 sees the old record or the new one and never a part. An existing record that
-isn't one JSON object is refused and left byte for byte as it was. jq and
-perl are needed only when a record path is given; without either on `PATH`
-that call exits 2.
+isn't one JSON object is refused and left byte for byte as it was. So is one
+with a top-level `schema` field: it declares another tool's format, and these
+fields could make it unreadable to that tool or release a hold it states. The
+whole call is refused, so rerun it with no record path (or another one) to
+store the brief. jq and perl are needed only when a record path is given;
+without either on `PATH` that call exits 2.
 
 The record lock is a directory, `<record>.lock`, made with `mkdir` beside the
 record (macOS has no `flock`). It holds one line, `<pid> <host>`, for the
@@ -801,7 +983,9 @@ session as working again:
   `protects` unless the record's `files` names a by-reference file, and
   leaves `files` as written, since the named files stay named after the work
   resumes. If the record write fails, `resume` exits 2 and puts
-  `brief/resumed` back as it was.
+  `brief/resumed` back as it was. A record with a `schema` field is refused
+  as `write` refuses it, and nothing is stored; run `resume` with no record
+  path to mark the session.
 
 The record isn't deleted to void a hold: that would drop the named files.
 
@@ -836,6 +1020,8 @@ boundaries: 2
 boundary_turns: 361 742
 window: 280000
 hard_stop: 350000
+turns: 760
+after_tokens: 61204 58990
 ```
 
 - `context_tokens` is the input total (`input_tokens` plus
@@ -852,6 +1038,13 @@ hard_stop: 350000
   Code won't use it.
 - `hard_stop` is 1.25 times the window, rounded down, and is printed only
   when the window is an integer.
+- `turns` is the assistant turns so far.
+- `after_tokens` is what each of the latest five compactions at most left: the
+  input total of the first assistant turn after it, in the order of
+  `boundary_turns`. It is `noturn` for one that another compaction followed
+  before any turn, and the whole line is `none` when there is no boundary. A
+  message that began before the boundary carries the size from before it, so
+  its figure stands only until a new message comes.
 
 An assistant turn is one message id. Claude Code writes a record per content
 block, so records sharing an id count as one turn, and the figure comes from
@@ -871,25 +1064,61 @@ boundary), and 2 when `jq` isn't on `PATH` or fails.
 
 `scripts/thrash-check.sh [<report-file>]` reads that report, on stdin or from
 a file, and never a transcript, so a supervisor on another host runs it on
-what the session sent. It reports `status: cant_continue` and exits 1 when
-three boundaries fall within 30 assistant turns (a `boundary_turns` entry and
-the one two after it differ by 30 or less: `reason: thrash` with the three
-turns), or when `context_tokens` is above `hard_stop` (`reason: hard_stop`
-with both figures); both reasons print when both hold. Otherwise it prints
-`status: continue` and exits 0. It parses integers only. It refuses a report
+what the session sent. It has three answers:
+
+- `status: cant_continue`, exit 1, on either of two reasons, both printed when
+  both hold. `reason: hard_stop` with both figures: `context_tokens` is above
+  `hard_stop`. `reason: thrash` with the turns: the last three compactions fall
+  within 30 assistant turns, or the last five within 240, and every one of
+  them left the session above 3/8 of its window (105,000 of 280,000, and
+  105,000 when the window isn't an integer). A `noturn` counts as above.
+- `status: continue` and an `advice:` line, exit 0: the last three fall within
+  30 turns, but not all of them are known to have left the session above that
+  limit. A replacement isn't known to gain room, so the session does its large
+  reads through local agents that return short answers, and goes on.
+- `status: continue` alone, exit 0, otherwise.
+
+Compactions count only while the newest is at most 30 turns old, so the advice
+and a thrash stop both end once the stretch is over. The advice is a line and
+not a status of its own, so a caller that knows only the two statuses, or reads
+the exit code, goes on as it should. The check keeps nothing between runs: a
+session that ignores the advice keeps getting it, and is not stopped while its
+compactions leave it small.
+
+**Exit 2 is not a stop.** It means the check refused the report and knows
+nothing about the session, and it prints no status. The two scripts can come
+from different releases when a supervisor runs the check on what a session
+sent:
+
+- A report without `turns` and `after_tokens` comes from an older reader. The
+  check takes it: its newest compaction counts as recent, and three within 30
+  turns gives the advice, never a stop, since nothing says what they left. The
+  hard stop still applies.
+- An older check doesn't know those two lines and refuses the report with exit
+  2. Go by the status lines the session sent with it. Don't drop the two lines
+  to get an answer: that check stops a session on pace alone.
+
+A refusal leaves the hard stop unchecked too, so when the report has a
+`hard_stop` line, compare `context_tokens` with it by hand.
+
+It parses integers only. It refuses a report
 with exit 2 and no status, naming the cause but never a line's text (and the
 line number, for a cause found on one line, or the `boundaries` and
 `boundary_turns` lines when the count differs), when a line isn't of the form
 `key: value`, a key is unknown, repeated or missing, a figure isn't a plain
 whole number of at most fifteen digits, the `boundaries` count differs from
 the turns listed, the turns are out of order, a `hard_stop` line doesn't
-match whether the window is an integer, or the report is over 65,536 bytes
-or holds a NUL byte. The size and the NUL test are taken on the bytes
+match whether the window is an integer, only one of `turns` and
+`after_tokens` is there, `turns` is below the newest boundary, `after_tokens`
+doesn't hold one entry for each of the latest five boundaries at most, or the
+report is over 65,536 bytes or holds a NUL byte. The size and the NUL test are taken on the bytes
 received, before any line is read.
 
-The values are the design's: three within 30 sits far from both the one
-thrashing session on hand, which put three boundaries within 2 turns, and
-the tightest healthy three-boundary span, 284 turns. The hard stop is 1.25
+The values are the design's (`docs/designs/DESIGN-handoff-brief.md`, Decision
+4): three within 30, and five within 240, both sit far from the tightest
+healthy three-boundary span, 284 turns, and 3/8 of the window is just above
+the 103,851 tokens one replacement session stood at by its first report. The
+hard stop is 1.25
 times the window, and every role runs the same window and stop: 350K over
 280K (`docs/designs/DESIGN-compaction-default-dispatch.md`). Compaction fires
 below the window, not at it: the measured cuts at 280K sit at about 88% to

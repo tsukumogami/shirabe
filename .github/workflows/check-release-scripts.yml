@@ -37,6 +37,11 @@ name: Check release scripts
 # test-release-scripts@release-floor-check entry, and the review-level rules
 # check's its test-release-scripts@release-review-rules entry, and the
 # plugin check's its test-release-scripts@release-plugin-pin-check entry.
+# The engine cases run on macOS in check-skill-gate.yml's skill-gate-suites job,
+# which has koto: on a ready pull request that changes skills/** and selects
+# /release, and on a push to main that selects it. koto is left out here to save
+# macOS minutes, so when a pull request changes nothing under skills/**, a break
+# that shows only on macOS with koto is found after the merge.
 
 on:
   # The two paths lists below must match; edit both together.
@@ -81,6 +86,7 @@ on:
       - '.claude/shirabe-extensions/review-level-rules.tsv'
       - 'scripts/lib/test-classify.sh'
       - 'scripts/lib/default-merge.sh'
+      - 'scripts/lib/session-name.sh'
       # The release gate, skills/release/scripts/required-checks.sh, and the
       # floor check through it, read the commit's results with this.
       - 'scripts/signoff-read.sh'
@@ -121,6 +127,7 @@ on:
       - '.claude/shirabe-extensions/review-level-rules.tsv'
       - 'scripts/lib/test-classify.sh'
       - 'scripts/lib/default-merge.sh'
+      - 'scripts/lib/session-name.sh'
       - 'scripts/signoff-read.sh'
       - '.tsuku.toml'
       - '.github/workflows/check-release-scripts.yml'
@@ -146,11 +153,18 @@ jobs:
     # scripts/check-macos-floor-legs.sh holds the one copy of this line.
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: macos-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
       - name: Install jq (macOS)
         run: brew install jq
+
+      # required-checks_test.sh reads the workflows with yq.
+      - name: Install the pinned yq
+        uses: ./.github/actions/setup-suites
+        with:
+          yq: 'true'
 
       - name: Run release script tests on the bash 3.2 floor (macOS, system bash)
         run: scripts/check-bash-floor.sh --backend system release

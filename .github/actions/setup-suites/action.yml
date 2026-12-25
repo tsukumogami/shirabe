@@ -47,7 +47,7 @@ inputs:
     required: false
     default: 'false'
   yq:
-    description: Install mikefarah yq at the pinned version, checksum verified. Linux x86-64 only.
+    description: Install mikefarah yq at the pinned version, checksum verified. Linux x86-64 and macOS arm64 only.
     required: false
     default: 'false'
   rust:
@@ -115,7 +115,9 @@ runs:
     # image moving to another yq can't change what a check parses. The binary
     # lands in $RUNNER_TEMP/yq-bin, which a job may keep in the Actions cache
     # so it isn't downloaded on every run. A proof run downloads it whatever
-    # the cache holds, so the retry is exercised.
+    # the cache holds, so the retry is exercised. The version and both
+    # checksums are also in .claude/shirabe-extensions/verification-map.json,
+    # and scripts/check-ci-coverage.sh fails when the two places differ.
     - name: Install pinned mikefarah yq
       if: inputs.yq == 'true'
       shell: bash
@@ -124,25 +126,31 @@ runs:
         RUNNER_ARCH_NAME: ${{ runner.arch }}
         YQ_VERSION: v4.47.1
         YQ_SHA256: 0fb28c6680193c41b364193d0c0fc4a03177aecde51cfc04d506b1517158c2fb
+        YQ_SHA256_DARWIN_ARM64: 99aae3a7c9ddfe76bb339f0e7acd8224324b6527436fb6a5d890079bf5fcc590
       run: |
         set -euo pipefail
-        if [ "$RUNNER_OS_NAME" != Linux ] || [ "$RUNNER_ARCH_NAME" != X64 ]; then
-          echo "setup-suites: the pinned yq is the Linux x86-64 build; this runner is $RUNNER_OS_NAME $RUNNER_ARCH_NAME" >&2
-          exit 1
-        fi
+        # macOS has shasum; sha256sum isn't on every macOS image.
+        case "$RUNNER_OS_NAME $RUNNER_ARCH_NAME" in
+          'Linux X64') asset=yq_linux_amd64; sha=$YQ_SHA256; sha_tool=(sha256sum) ;;
+          'macOS ARM64') asset=yq_darwin_arm64; sha=$YQ_SHA256_DARWIN_ARM64; sha_tool=(shasum -a 256) ;;
+          *)
+            echo "setup-suites: yq is pinned for Linux X64 and macOS ARM64 only; this runner is $RUNNER_OS_NAME $RUNNER_ARCH_NAME" >&2
+            exit 1
+            ;;
+        esac
         dir="$RUNNER_TEMP/yq-bin"
         mkdir -p "$dir"
         # One attempt: the download and its checksum check, so a corrupt
         # download is retried like a failed one.
         fetch_yq() {
-          curl -fsSL -o "$dir/yq" "https://github.com/mikefarah/yq/releases/download/${YQ_VERSION}/yq_linux_amd64" || return 1
-          echo "${YQ_SHA256}  $dir/yq" | sha256sum -c - || return 1
+          curl -fsSL -o "$dir/yq" "https://github.com/mikefarah/yq/releases/download/${YQ_VERSION}/${asset}" || return 1
+          echo "${sha}  $dir/yq" | "${sha_tool[@]}" -c - || return 1
         }
         # A job that restored this directory from its cache has the binary
         # already; it is used only when it is the pinned build, and anything
         # else there is downloaded over.
         if [ "${CI_INJECT_DOWNLOAD_FAILURE:-}" != true ] && [ -f "$dir/yq" ] \
-          && echo "${YQ_SHA256}  $dir/yq" | sha256sum -c - >/dev/null 2>&1; then
+          && echo "${sha}  $dir/yq" | "${sha_tool[@]}" -c - >/dev/null 2>&1; then
           echo "the pinned yq is already at $dir/yq"
         else
           . "$GITHUB_ACTION_PATH/retry-download.sh"
@@ -154,6 +162,7 @@ runs:
           *mikefarah/yq*" version ${YQ_VERSION}") ;;
           *) echo "unexpected yq version: $out" >&2; exit 1 ;;
         esac
+        echo "$out"
         echo "$dir" >> "$GITHUB_PATH"
 
     # The Rust toolchain, through dtolnay/rust-toolchain, as a guarded pair.

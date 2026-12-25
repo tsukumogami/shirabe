@@ -103,15 +103,28 @@ written; the unit waits on them. An input's own value is deleted.
 sets it to `true` when it re-legs a leg-bound /work-on worker for a fix, and
 the renderer refuses it on any other entry point. On a leg it adds one Goal
 line after the invocation: a worker whose run of the unit already reached
-`done` can't take the new leg with that invocation, so it starts a fix round
-bound to the leg, `fix-round.sh start --from <its run> --koto-leg <the leg>
---fix-report <the finding>`, which keeps the verdicts its run was given. An
-input's own value is deleted.
+`done` or `done_already_complete` can't take the new leg with that
+invocation, so it starts a fix round bound to the leg, `fix-round.sh start
+--from <its run> --koto-leg <the leg> --fix-report <the finding>`, which keeps
+the verdicts its run was given. The new leg's request names the worker's run
+as `owner_run`, and `fix-round.sh` refuses a round of any other run onto it.
+An input's own value is deleted.
+
+`report_only` is the coordinator's, on a re-brief only: `true` when the
+re-brief asks the worker for a report and no change, such as naming its pull
+request or sending its ready report again after a pause. `dispatch-worker.sh
+--rebrief` then moves a leg-bound /work-on worker to the message path, as it
+does every other entry point's worker, rather than re-legging it, so the
+worker sends a message instead of running a fix round. Anything but `true` or
+absent is refused. The script deletes it before rendering, so no brief shows
+it, but the stored input keeps it: delete it there before a later re-brief for
+a fix, which then re-legs the /work-on worker.
 
 `unseen_answers`, on a coordinate brief only, lists the owner answers in
 effect at or below the run that no decision in it cites yet, as
 `state-handover.sh` prints them under `unseen`: each `{identity, answer,
-text, label}`, the label optional. A successor's brief carries them so the
+text, label, program}`, the label optional and `program`, the app's name,
+only on an answer given through an app. A successor's brief carries them so the
 run that takes over reads them; they render as an "Owner answers not yet
 marked seen" section before Keep-alive, which tells the successor to mark
 each with `shirabe question seen <answer> --in <its session>` once it has
@@ -140,9 +153,16 @@ exactly those authorities, or says the worker holds none (always so with a
 niwa that takes no `--grant`). When the worker holds an authority, the line
 then tells it two things: report its finished work to you for review before
 it merges anything, and merge only after your own message clears that pull
-request at a head it names, pinned to that head. It bans nothing the grant
+request at a head it names, pinned to that head. A `coordinate` brief's line
+says which decisions are the reader's own when it runs one lane, that the
+grant was read at dispatch, that the `niwa authority check` answer replaces
+that grant and nothing else (a brief line that narrows the grant, or your word,
+still decides), that a pull
+request the reader wrote itself, and only that, merges once you have cleared it
+at a commit you name, and that a step its
+grant doesn't cover comes to you with the decision made. No line bans what the grant
 allows: whether a merge is allowed is the grant's to say, not the brief's.
-Either way the line ends by telling the worker
+Either way a worker's line ends by telling it
 that a merge, close or release its grant doesn't cover goes back to you in a
 report. The
 grant is never wider than your own: niwa refuses one that is, and the
@@ -229,8 +249,8 @@ starts, except that a manager's brief may name the director it reports to as
 its reviewer, and a director's brief the managers it dispatched or reviews.
 The role travels only as `--role` on the invocation line, and the started
 coordinator reads its duties from the skill's Roles list for that role. A
-coordinate brief says "commit" where a worker brief says "head" (the grant
-and review round lines), and tells the started coordinator to fill its
+coordinate brief says "commit" where a worker brief says "head" (the review
+round line), and tells the started coordinator to fill its
 `no-reports-to` gap with `<the dispatcher's name> at <reports_to>`, never a
 bare name.
 
@@ -345,7 +365,7 @@ is where the land step reads it for a worker with no leg, and a
 skill's text asks the worker to pass either on: the script does.
 
 A worker moved to the message path later (a re-brief of any entry point but
-/work-on, an execution sent to an entry point with no leg, a leg found unwatchable after an import) is
+/work-on, a `report_only` re-brief of any entry point, an execution sent to an entry point with no leg, a leg found unwatchable after an import) is
 re-briefed through `dispatch-worker.sh`, so its new brief carries the command
 when its entry point takes one, and its `dispatcher_session` names the run
 that rendered it.
@@ -532,10 +552,12 @@ for a surface, put the problem in your report to the coordinator above.
 <Worker briefs only, fixed text the renderer writes: the section wins over
 any context-size line in the brief; the worker compacts in place and runs
 `context-size.sh` piped to `thrash-check.sh` on its first turn, after each
-compaction and before each report, putting both outputs in the report; it
-hands over only on `cant_continue`, a lost instance, a block, authority that
-no longer covers the work, or a new shirabe release, through the closing
-step and `handoff-brief.sh write --event stop`, then reports
+compaction and before each report, putting both outputs in the report; an
+advice line isn't a stop, and neither is a report the check refuses, where
+the worker compares `context_tokens` with `hard_stop` itself; it hands over
+only on `cant_continue`, `context_tokens` above `hard_stop`, a lost instance,
+a block, authority that no longer covers the work, or a new shirabe release,
+through the closing step and `handoff-brief.sh write --event stop`, then reports
 `cant_continue`. Its coordinator continues the unit; it never dispatches its
 own continuation.>
 ```

@@ -90,7 +90,7 @@ TODAY=$(date -u +%Y-%m-%d)
 YESTERDAY=$(day -1)
 WEEK_AGO=$(day -7)
 
-tick() { (cd "$WD" && koto next "$S" "$@" --no-cleanup 2>"$T/tick.err"); }
+tick() { (KTG_SETTLE_TRIES=1200; ktg_settle_background; cd "$WD" && koto next "$S" "$@" --no-cleanup 2>"$T/tick.err"); }
 at() { tick "$@" | jq -r '.state // empty'; }
 agent() { local s=$1; shift; (cd "$WD" && bash "$PS/$s" --session "$S" "$@"); } # a script as the agent runs it
 key() { (cd "$WD" && koto context get "$1" "$2" 2>/dev/null); }
@@ -171,9 +171,17 @@ eq "  ... whose find reads its own rotation" "reconcile" "$(to_reconcile)"
 eq "  ... with no second rotation" found "$(token)"
 
 echo "== 3. a start on the end date =="
+# The end date is the day the suite started, so for this case the day the window
+# rule reads, `date -u +%Y-%m-%d`, answers that day: past midnight UTC the real
+# one would make this a start on the day after. Every other call goes to the
+# real date.
+REAL_DATE=$(command -v date)
+printf '#!/bin/sh\n[ "$*" = "-u +%%Y-%%m-%%d" ] && { echo "%s"; exit 0; }\nexec "%s" "$@"\n' "$TODAY" "$REAL_DATE" > "$T/bin/date"
+chmod +x "$T/bin/date"; hash -r
 rotation_end_date "$S2" "$TODAY"; eq "the window now ends today" 0 $?
 open_run ops
 eq "a start on the end date is a restart" "outcome=resumed resumed=1 session=$S2 role=manager" "$(printf '%s' "$OPEN_OUT" | tr '\n' ' ' | sed 's/ $//')"
+rm -f "$T/bin/date"; hash -r
 
 echo "== 4. a start on the day after the end date =="
 rotation_end_date "$S2" "$YESTERDAY"; eq "the window ended yesterday" 0 $?

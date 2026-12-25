@@ -68,9 +68,8 @@ other session, person or published artifact has seen. Every other choice is
   `--undo costly` and the reason, raise the question (step 4) and continue with
   work that does not depend on the answer.
 - A cheap choice that one of the grounds in step 3 still keeps from the
-  session (it would contradict an answer, change the scope, be outward-facing
-  or cannot be undone, or take a reserved step) is raised as a costly one is,
-  with `--undo cheap --ground <ground>` on the attempt.
+  session is raised as a costly one is, with `--undo cheap --ground <ground>`
+  on the attempt.
 - **An attended run decides nothing provisionally.** It asks the person, while
   the person is there to answer (step 5), or leaves the question waiting.
 
@@ -93,7 +92,11 @@ shirabe question precedent --in <session> [--label <label>]
 ```
 
 It reads `koto decisions precedent --person owner --chain <session>` and
-lists each verified answer with the `basis` to cite. When an earlier answer
+lists each of the owner's answers that counts on this machine, with the
+`basis` to cite. An answer given through an app counts the same as one given in
+a prompt or typed: its `reading` is `program`, not `verified`, and `program`
+names the app. koto counts it only on the machine that recorded it, and the
+list leaves it out anywhere else. When an earlier answer
 covers the case, settle the question from it with a decision whose `--basis`
 names that answer: a deciding attempt for a matter not yet raised, and, for a
 question the session holds,
@@ -108,16 +111,22 @@ it, and a `settled` one when the session raised it (koto then takes the
 settle only on a basis it accepts: for a question waiting on the owner, an
 owner answer in effect with the same label). A `--basis` that names an owner
 answer is checked before koto is asked: the precedent read above has to list
-it in the session's chain, reading `verified`, or the settle is refused. A
+it in the session's chain, or the settle is refused. A
 basis naming the session's own decision is checked for its shape only.
 Deciding that an answer covers the case is the session's own judgment;
 reusing it binds nobody else.
 
 `settle` also refuses a question whose history holds one of the grounds in
-step 3, recorded by the settling session or a session below it in an attempt
-or a pass-up: that question is the owner's and is passed up (step 4). Only a
-recorded ground is found. A ground nobody wrote down, or one recorded only
-above the settling session, doesn't stop the settle, so the sorting in step 3
+step 3, in an attempt or a pass-up: that question is the owner's. The session
+it waits on passes it up (step 4). A question that already waits on a person
+stays there, and a raiser whose question waits on another session leaves it to
+that session. Step 3 says when such a question is returned, has its ground
+corrected, or stays open instead. It doesn't matter which session recorded the
+ground, so a coordinator that took over from another is refused as the old one was. Only a
+recorded ground is found. A ground nobody wrote down doesn't stop the settle.
+A ground recorded only above the settling session doesn't stop it either, but
+only when koto shows that the session that recorded it is above and still
+running in its own place; when koto can't show both, the ground holds. So the sorting in step 3
 still rests on the session applying it.
 
 A ground reserves the choice for the owner, not the question's closing. When
@@ -141,12 +150,177 @@ which withdraws its own question instead (step 5).
 
 ### 3. Sort the question by who it belongs to
 
+**Six decisions belong to the lane's manager.** A lane is the units in one
+manager's record, with the repositories, branches and files those units name.
+Inside it the manager decides whether a pull request or an issue is reviewed,
+merged, closed or left open, in what order the work goes, and who does a piece
+of it, running a check included. The manager asks nobody first and reports the
+decision afterwards. Deciding a step isn't taking it: a merge or a close needs
+the same authority as before, and a manager without it hands up the step with
+its decision made.
+
+**A question about one of the six leaves the lane only for a person's
+matter.** The next two lists are a person's matters, and there are no others.
+These go to a person:
+
+- a credential or an access;
+- a denied step: one that a live `niwa authority check` shows neither this
+  session nor any coordinator that dispatched it, at any level, may take, or
+  one refused in a way only a person can lift;
+- reversing an answer the owner gave that is still in effect;
+- spending money: buying something, or starting a paid plan or service the work
+  doesn't already use. Hosted checks and agent sessions the lane already runs
+  don't count;
+- an outward-facing action, or one that can't be taken back, other than the
+  merge or close itself.
+
+These go first to the manager's director: the coordinator that dispatched the
+manager, or the person who started it when no session did:
+
+- scope outside the lane;
+- the review of a manager's own work;
+- a result that can't be tied to its worker. Only a person accepts one; the
+  director refuses it or passes it up.
+
+Only a person can lift these refusals:
+
+- a GitHub rule that asks for a person's review or approval;
+- a merge, close, release or teardown that the workspace's gate table marks
+  refused, or any of them while that table can't be read, whoever dispatched
+  the session;
+- a refusal by the gate or the harness, when the session it refused was
+  started by a person and not by another session.
+
+Any other refusal goes to the dispatcher of the session it refused. These
+limits are for the six decisions; every other question keeps the grounds below.
+
+**A failing check is fixed, never asked about.** One that ran and
+failed is always fixed, whatever the cause. The one exception is a check that
+never started, for billing or access say: only the account's holder can clear
+it.
+
+**A worker names the unit its question is about**, in the question's
+`context`, so its manager can tell whether the answer stays in the lane. In an
+unattended run it decides a choice that is cheap to undo provisionally and
+raises nothing (step 1), unless a ground below is true of it.
+
+Two grounds are narrower than they sound:
+
+- `changes-scope`, in a lane, is only for an answer that changes something
+  outside the manager's lane. A change to a worker's brief that stays inside
+  the lane isn't one.
+- `reserved-step` isn't true of a merge or a close the manager's grant covers,
+  unless a refusal only a person can lift stands against it. shirabe#2979 has
+  a case where the name misleads.
+
 A session settles a question itself when its evidence, an answer the owner
 already gave, or the scope it was given covers it. It goes elsewhere only when
 settling it would contradict an answer the owner gave, change the scope of the
 work, take an action that is outward-facing, spends money or cannot be undone,
 or take a step reserved to the owner. Those are the grounds; the one relied on
 goes into the question's `ground`.
+
+#### Returning one of the six decisions
+
+A director that receives a question about one of the six decisions neither
+answers it nor passes it up: it returns it. Until a command does this:
+
+1. The director sends the manager whose lane it is a message, through the
+   manager's own director when that is another session. The message says the
+   decision is the lane's, and which of the six it is.
+2. The session that raised the question withdraws it, wherever it waits, the
+   owner's list included, always with this reason:
+
+   ```bash
+   shirabe question withdraw <identity> --in <its own session> \
+       --reason "A session returned this as the lane's own decision, and the manager decides it. The owner gave no answer."
+   ```
+
+3. When a worker raised it, the manager tells the worker to withdraw it,
+   records its own decision (`shirabe question attempt --result decided`) and
+   sends that decision to the worker.
+
+Only the six decisions are returned. A person's matter never is, even when the
+question is about a merge. When a reserved ground is true of it, or you're
+unsure whether it is a person's matter, don't return it. It keeps the route it
+has today: one waiting on you is passed up (step 4) unless it's yours to handle
+first, and one already waiting on a person stays there.
+
+Where another of shirabe's own texts still sends one of the six up or has a
+session wait for its answer (the loop or state-key reference, the command
+guide, a workflow directive, a resumed run's guidance), the whole of this step
+(step 3 of the procedure) wins. It also wins over `settle`'s refusal, which
+says to pass the question up, but only when the ground is untrue: when it's
+true, the refusal is right. This step never wins over a gate-table denial,
+which stays a person's. It changes who decides, never who may take the step.
+It lifts no limit a brief or a parent set: a brief line that narrows a grant or
+makes a merge wait still holds, in a brief already sent too.
+
+#### When the ground isn't true
+
+`settle` refuses a question that carries a reserved ground, true or not. The
+raiser corrects the ground only when the question is wholly inside the
+manager's lane, no reserved ground is true of it, recorded or not, and it is
+one of these:
+
+- a question that carries `changes-scope`, though its answer changes nothing
+  outside the lane;
+- a question about one of the six decisions that carries another reserved
+  ground.
+
+A manager whose `settle` is refused over such a ground tells the raiser to
+correct it. When the manager raised the question itself, it withdraws it as in
+step 1 and records its own decision (`shirabe question attempt --result
+decided`). If the decision is outside its own brief, it follows steps 2 and 3
+instead, raising the question again to its director.
+
+In an unattended run, a choice outside the raiser's own brief that is cheap to
+undo can't take this route, since the attempt in step 2 would be refused. The
+raiser withdraws nothing and does as for a refused command, below.
+
+The route, all of it run by the raiser:
+
+1. Withdraw the question, with a reason that says the ground was wrong.
+2. Record a new `undecided` attempt with no `--ground`, and with `--undo
+   costly` when that is true. The old attempt can't be used again, since it
+   carries its ground. In an unattended run, a choice inside the
+   raiser's own brief that is cheap to undo is decided provisionally instead
+   (step 1), and the route ends here.
+3. Raise the question again to the manager on the new attempt. Give
+   `outside-scope` as the content's `ground` when the decision really is
+   outside the raiser's own brief.
+
+The manager's `settle` then records a real answer.
+
+Nobody picks a ground, or drops one, to get past a check. Stop, and leave the
+question open, when:
+
+- the matter reaches outside the lane, or you're unsure whether it does or
+  whether a reserved ground is true: a worker tells its manager, which takes it
+  to its director;
+- a command of the route is refused: a worker tells its manager, which takes
+  the refusal to its director unless the next section keeps the question open.
+  Nobody tries another way.
+
+A question of which a reserved ground is true stays with the person it's for,
+even when the ground recorded on it is a different, untrue one.
+
+#### When a scope question stays open
+
+A question stays open for now, and goes to no person, when all of these hold:
+
+- it is wholly inside the manager's lane;
+- `changes-scope` is its only reserved ground, and no other is true of it;
+- its raiser can't raise it again, or `settle` was refused because koto
+  records no takeover by this manager.
+
+A dispatched manager reports it to its director by message and records no
+undecided attempt at it. A manager no session dispatched sends it to nobody.
+Either way the manager records its decision, which stands, and sends it to the
+worker if the worker is still running, so the open question holds up no decision.
+Every other question keeps the route it has today. One whose untrue ground is
+any other than `changes-scope`, and whose raiser can't raise it again, goes to
+the manager's director.
 
 ### 4. Raise it, or pass one up
 
@@ -162,6 +336,12 @@ with every part a question must contain:
 - `label`: a short subject label, the key earlier answers are read by;
 - optionally `standing` (on the question or an option) and `depends_on`
   (another question's identity).
+
+There is one more optional part, `command`: the one command the ask is about,
+on one line of printable ASCII, for the person to read or copy. Nothing runs
+it. This version shows it, but don't raise an ask with it yet, because an older
+version can't present an ask that has it. Until every machine has this version,
+the command goes into the ask's text as now.
 
 A need (a credential, or a step reserved to the owner) gives `need` and
 `needed`, takes no attempt and always goes to `person:owner`. It is still a
@@ -224,19 +404,37 @@ attached to counts the same. A dispatched brief is not the person typing, and
 a subagent never opens a prompt. The question guard's rule decides it, and
 every form of `shirabe question render` and `shirabe question answer` apply
 the same rule and exit 9 (`no_person_turn`) where it would deny (`README.md`,
-The question guard). List what is open with
+The question guard).
+
+One question isn't put to the owner here, in a prompt or in chat: one whose
+`raised_by` is this session's current anchor (`anchor-<harness session id>`,
+or the newest `-s<n>` after that name), unless the session now drives exactly
+one workflow. koto refuses that answer until it has
+[koto#1282](https://github.com/tsukumogami/koto/issues/1282), and the owner
+would have replied for nothing. Give the owner its identity and
+have them answer it from another session on this machine, with
+`shirabe question render <identity>` (`render --need <identity>` for a need)
+and then `shirabe question answer <identity>`. When other questions wait too,
+render those by identity, since `--person owner` would print this one with
+them.
+
+List what is open with
 `shirabe question pending --in <session>` and render it with
 `shirabe question render <identity>...` or
 `shirabe question render --person owner`. Put each prompt's `questions` to
 the question tool as they stand, up to four at a time, and change nothing in
 them: koto compares them with the stored question when the answer is
-recorded. A need renders with `shirabe question render --need <identity>`,
-whose options are the ones the need was raised with. A need `pending` lists
-as `unanswerable` was raised before needs carried options and koto would
-refuse any answer to it: it is never put to the person, and its raiser
-withdraws it and raises it again. A session that cannot open a prompt
-leaves the question waiting and carries on with work that does not depend on
-it; the `text` form is for reading, not for asking. `/shirabe:pending` runs
+recorded. The question tool shows neither a prompt's `commands` nor its
+`unknown_keys`, both by identity, so print them with the question: the command
+whole and as it stands, never run, and the keys by name, saying this version
+of shirabe doesn't show what they hold. A need renders with
+`shirabe question render --need <identity>`, whose options are the ones the
+need was raised with. An entry under `requests` holds its own `command` and
+`unknown_keys`; print them the same way. A need `pending` lists as `unanswerable` was raised before needs
+carried options and koto would refuse any answer to it: it is never put to the
+person, and its raiser withdraws it and raises it again. A session that cannot
+open a prompt leaves the question waiting and carries on with work that does
+not depend on it; the `text` form is for reading, not for asking. `/shirabe:pending` runs
 this step, with the listing and the provisional review, as one pass.
 
 A listed question's `about` is a note on the pull request or issue it names:
@@ -273,25 +471,39 @@ person's ruling (`settle --moot`, step 2).
 After the owner chose in the prompt:
 
 ```bash
-shirabe question answer <identity> --in <session>
+shirabe question answer <identity>
 ```
 
-`--in` is the session the prompt was opened from, never the one that raised
-the question: koto records an answer where it was given. Left off, or naming
-the raiser, the command records it in this harness session's anchor and says
-so (`redirected_from` names the raiser it stepped around), so a person in
-the raising session answers there too. It finds the
-question-tool call in this harness session's record that carried
-the question's text and options and hands koto the pointer; koto checks the call against
-the stored question and records `person:owner` only if it matches. Nothing
-else can record the owner's answer: the command takes no answer text, and it
-records only a pick made in the session's latest turn, where `render` would
-have printed the prompt, and only while a person is attending, by the same
-rule as step 5. In a run it can tell is unattended, from
-`KOTO_RUN_MODE=unattended` or `CLAUDE_CODE_SESSION_ATTENDED=0` (a background
-session reads that way even while a person is attached), any pick is refused
-when the record can't be read. It doesn't read koto's recorded run mode, and it can't see a skill's own
-non-interactive flag (`--auto`), so a session run that way doesn't call
+Allow the call 150 seconds, longer than a two-minute call: on a machine with
+no owner key its reads can take up to 130, and a call cut off before it ends
+prints no retry. Where `SHIRABE_KOTO_READ_TIMEOUT` is set above 80, allow that
+many seconds and 60 more. Where `SHIRABE_KOTO_CALL_TIMEOUT` is set above 10,
+add five seconds to either for each second above it.
+
+Leave `--in` off: the command finds this harness session's own place to
+record the answer and says so (`recorded_in`). Outside its `--relayed` form,
+`answer` takes `--in` as the session the prompt was opened from, never the
+one that raised the question: koto records an answer where it was given.
+Naming the raiser records it in this harness session's anchor instead
+(`redirected_from` names the raiser it stepped around), so a person in the
+raising session answers there too, unless the question was raised in that
+anchor itself: then koto refuses the answer (exit 4), the question stays open,
+and `next` says how the owner answers it from another session. It finds the
+question-tool call in this
+harness session's record that carried the question's text and options and
+hands koto the pointer; koto checks the call against the stored question and
+records `person:owner` only if it matches. Nothing else can record the
+owner's answer: the command takes no answer text, and it records only a pick
+made where `render` would have printed the prompt, with a person attending at
+the time, by the same rule as step 5. A pick from an earlier turn is recorded
+when nothing since could be the owner's words, or once you have read what
+could, and only when koto reports that it read all of the question's records
+(below). In a run it can tell is unattended, from
+`KOTO_RUN_MODE=unattended` or
+`CLAUDE_CODE_SESSION_ATTENDED=0` (a background session reads that way even
+while a person is attached), any pick is refused when the record can't be
+read. It doesn't read koto's recorded run mode, and it can't see a skill's
+own non-interactive flag (`--auto`), so a session run that way doesn't call
 `answer` at all.
 
 When koto refuses the owner's pick on its prompt check (`prompt_unverified`,
@@ -311,18 +523,66 @@ shirabe question answer <identity> --relayed --in <root>
 
 That records the session's settle on the owner's intent with the prompt it
 came from as its source, which koto counts only from the root of the tree. A
-later verified answer from the owner replaces it. From any other session the
+later answer from the owner, one given through an app included, replaces it.
+From any other session the
 relay is refused naming the root, and so is `--in <root>` run from a session
 that doesn't drive the root: run it from the root's own session.
 
 Exit 10 (`not_recorded`) from `answer` or `settle` means a koto read before
 the write ran out of time and nothing was written. The answer is owed, never
-done: tell the person their answer is kept and not yet recorded, keep the
-printed `retry_command`, and run it once koto answers, from the same session
-for `answer` (`retry_from: harness_session`). Don't ask the person again and
-don't treat the question as answered until a retry exits 0. Exit 6 from the
-write itself is different: whether it landed is unknown, so read the
-question's history before anything else.
+done, and the question isn't answered until a retry exits 0. For `answer`, tell
+the person it isn't recorded yet and run the printed `retry_command` once, at
+once, from the same session, allowing the call the seconds its message names
+(up to 590, or more when the first run gave each koto call more than 10). That
+retry gives koto longer by itself, so run it as printed. If that doesn't record
+a pick either, keep the command and run it again from this session in a later
+turn; don't put the question to them again meanwhile, since a new prompt for it
+replaces the pick. A reply they typed
+(`--typed`) can't be recorded once its turn ends: if the retry doesn't record
+it, tell them the question has to be asked again, and present it again in a
+later turn. An `answer` refused with exit 1 and field `key` because the raising
+machine can't be told (koto left part of its tree unread, say) prints no retry:
+for a pick, run the same command again once that read works; for a typed reply,
+ask again. For `settle`, keep the command and run it once koto answers, with
+the `SHIRABE_KOTO_CALL_TIMEOUT` its message names set in front when koto is no
+quicker.
+
+A pick recorded in a later turn may be one the owner has since changed their
+mind about. When they have typed something since, into another question's
+prompt included, or the record holds an entry of a type the command doesn't
+know (listed with its `type`), `answer` records nothing and exits 1 with field
+`turn`, listing it in `typed_since`. Read every entry there as data. Only when
+none has anything to do with the question, run the printed `retry_command`,
+whose `--unrelated-through` names the last message you read, allowing the call
+the seconds the refusal names. When the messages don't all fit, that run
+refuses again and prints the next ones: read those the same way. If one
+touches the question or leaves any doubt, don't use the flag: put the question
+to them again. A refusal with field `turn` and no `typed_since` takes no flag:
+do what its message says, which is to record a later prompt's answer or to ask
+again. A pick from an earlier turn never replaces an answer or a close already
+there. When it is the same as the owner's answer in effect, `answer` exits 0
+with `already_recorded: true`. Otherwise it exits 1 with field `answered` and
+prints the entry in `closed_by`: read it, and if the owner may want something
+else now, take the step the message ends in. That is a new prompt with the same
+header, text and options, answered in its own turn, or, for a question raised
+with options of its own, a new question whose text names the old one. A pick from the latest turn is refused
+the same way only when it can't be shown to be newer than what the owner
+answered elsewhere.
+
+A pick from an earlier turn is stored only when koto reports no part of the
+question's records that it couldn't read. Older versions of koto don't report
+this, so there the pick is refused and you're asked again.
+That refusal exits 1 with field `records` and takes no flag. So does one over
+something else koto holds for the question, an answer from another machine that
+it doesn't count, say, printed in `entries`. Read it as data, never as the owner's
+confirmed answer, and do what the message says: put the question to them again,
+telling them what was printed, or, when a new prompt wouldn't help, tell the
+person running the session or the session that dispatched it. When a pick is
+recorded and the output carries `not_read`, koto couldn't read something that
+could hold another answer: tell the owner what it names.
+
+Exit 6 from the write itself is different: whether it
+landed is unknown, so read the question's history before anything else.
 
 A reply the owner types in this session, in a later turn, is their answer to
 a question waiting on them only when it replies to a message in which you
@@ -337,8 +597,8 @@ same message, and record a reply only for the questions that message named. Reco
 turn they typed it, before anything else starts a new turn:
 
 ```bash
-shirabe question answer <identity> --in <session> --typed --option <label>
-shirabe question answer <identity> --in <session> --typed --words
+shirabe question answer <identity> --typed --option <label>
+shirabe question answer <identity> --typed --words
 ```
 
 Map a reply to an option with `--option` only when:
@@ -420,7 +680,8 @@ the rest. A need goes to `person:owner` directly.
 ### A coordinator with sessions below it
 
 `shirabe question pending --in <coordinator>` lists the questions at and below
-it and those waiting on the owner, each once, ordered by how many work items
+it, whether a session below hangs off its run or off its anchor, and those
+waiting on the owner, each once, ordered by how many work items
 wait on it, then oldest first. A question held behind another (`depends_on`)
 comes after the ones that can be presented. An owner answer given at or below
 the coordinator, or to a question raised there, is listed under `unseen`,
@@ -444,12 +705,22 @@ When a read past what waits on the owner fails or runs out of time,
 it couldn't read (`in`, `below`, `provisional`, `answered`, `unseen`) is null,
 named in `unread`, with its own `<part>_error` saying why. When the precedent
 read fails, `answered` and `unseen` are both null. Treat a null part as
-unknown, not as none, and read again before acting on an answer. When koto's
-combined read of the tree (what waits on the owner) runs past its cap, the
-listing is still partial rather than failed: `unread` names `tree`, the lists
-read from the tree (`questions`, `needs`, `held`, `groups` and the rest) are
-null, and `tree_error` says how long the read ran against its cap, that the
-owner's answers can't be taken until it succeeds, and that
-`SHIRABE_KOTO_READ_TIMEOUT` widens the cap. Act on no question then: what
-waits is unknown, not none. Only koto refusing that read, or a failure of
-`--at` when it's given, fails the listing itself.
+unknown, not as none, and read again before acting on an answer. Allow it,
+and `render --person owner`, 90 seconds each, plus what `SHIRABE_KOTO_READ_TIMEOUT` has above 25 and six
+for each second `SHIRABE_KOTO_CALL_TIMEOUT` has above 10. When koto's
+combined read of the tree (what waits on the owner) is partial, is refused or
+runs past its cap, `pending` lists what this machine's store holds waiting on
+the owner as well, marked `store_only` when only that read found it: among the
+tree's lists when that read was partial, else under `store`, with `unread`
+naming `tree`, the lists read from the tree (`questions`, `needs`, `held`,
+`groups` and the rest) null, and `tree_error` saying why. Those can be
+presented; what else is open, on this machine or another, stays unknown. On a
+machine with no enrolled owner key `answer` makes a tree read of its own, and
+when that doesn't say which machine raised the question the reply isn't
+recorded (exit 10 or exit 1 with field `key`, as above). When the read ran past its cap and
+the store can't be read either, `store` is null too, and `tree_error` says how
+long the read ran against its cap, that the owner's answers can't be taken
+until it succeeds, and that `SHIRABE_KOTO_READ_TIMEOUT` widens the cap. Act on
+no question then: what waits is unknown, not none. The listing itself fails
+only when koto holds no such position, when it refuses the tree's read and the
+store can't be read either, or when `--at` fails, if given.

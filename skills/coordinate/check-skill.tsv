@@ -48,259 +48,215 @@ walk	coordinate-template-structure_engine_test.sh	SKILL.md
 walk	coordinate-template-structure_engine_test.sh	references/*.md
 walk	coordinate-template-structure_engine_test.sh	koto-templates/*.md
 
-# cost <suite> <seconds>: the suite's CPU seconds (user plus system), measured
-# on main at 05d3a50 with four suites at a time on a loaded host. Suites
+# cost <suite> <seconds>: the suite's CPU seconds (user plus system). Suites
 # launch costliest first; a suite with no row launches after the rest. The
-# rows of the suites #830 cut are scaled by each suite's measured after/before
-# ratio, so they stay on the same scale as the rest. Five later suites are
-# costed differently: coordinate-outcome_engine_test.sh measured alone on an
-# idle host, coordinate-open-carry-window_engine_test.sh and
-# state-carry_test.sh each measured alone in one run on main at 214a06cb, and
-# coordinate-takeover-load_engine_test.sh at the cost of its skip, since it
-# runs on CI only (CI set) and SKIPs anywhere check-skill.sh runs it;
-# rule-sources_engine_test.sh, brief-intake_engine_test.sh,
-# discipline-carry_engine_test.sh, review-round-telemetry_engine_test.sh,
-# review-round-audit_engine_test.sh,
-# driver-check_engine_test.sh, directive-ceiling_engine_test.sh,
-# entry-ceiling_test.sh, coordinate-open-guidance_engine_test.sh,
-# successor-handover_engine_test.sh, standing-provenance_engine_test.sh,
-# state-write-race_test.sh, legacy-import-takeover_engine_test.sh,
-# off-path_engine_test.sh and coordinate-fleet_engine_test.sh were each
-# measured alone in one run;
-# lib-status_test.sh, reconcile-owe_test.sh, roadmap-status-v4_test.sh,
-# roadmap-status-v4-verdict_test.sh and alignment_engine_test.sh were each
-# measured alone in one run on a loaded host.
-cost	driver-check_engine_test.sh	527
-cost	alignment_engine_test.sh	433
-cost	coordinate_1_engine_test.sh	271
-cost	state-carry_test.sh	262
-cost	coordinate_2_engine_test.sh	255
-cost	coordinate_3_engine_test.sh	237
-cost	coordinate_4_engine_test.sh	200
-cost	decision-next_test.sh	196
-cost	deferral-check_test.sh	195
-cost	pick-facts_test.sh	193
-cost	decision-archive_test.sh	191
-cost	state-decision_test.sh	186
-cost	decisions-replay_engine_test.sh	176
-cost	unit-cost_test.sh	164
-cost	land-check_test.sh	141
-cost	state-confirm_test.sh	157
-cost	roadmap-status_test.sh	135
-cost	successor-handover_engine_test.sh	134
-cost	pause_engine_test.sh	118
-cost	reconcile-check_test.sh	113
-cost	state-stored-set_test.sh	112
-cost	milestone-verdicts_test.sh	106
-cost	report-questions_test.sh	100
-cost	state-narrowing_test.sh	90
-cost	milestone-verdict_engine_test.sh	71
-cost	roadmap-status-entry_test.sh	71
-cost	report-facts_test.sh	63
-cost	reconcile-pass_test.sh	59
-cost	state-write_test.sh	57
-cost	dispatch-worker_test.sh	56
-cost	coordinate-outcome_engine_test.sh	56
-cost	teardown-pass_engine_test.sh	55
-cost	question-ladder_engine_test.sh	55
-cost	discipline-session_engine_test.sh	55
-cost	land-merge_test.sh	53
-cost	coordinate-fleet_engine_test.sh	75
-cost	take-release_engine_test.sh	52
-cost	holding-link_test.sh	48
-cost	board-land_engine_test.sh	47
-cost	quiet-check_test.sh	46
-cost	coordinate-watch-handover_engine_test.sh	46
-cost	decision-render_test.sh	42
-cost	board-verdict_test.sh	40
-cost	discipline-session_test.sh	40
-cost	coordinate-takeover_engine_test.sh	40
-cost	legs-move_engine_test.sh	39
-cost	session-store_engine_test.sh	32
-cost	closeout-read_test.sh	30
-cost	state-read_test.sh	30
-cost	board-record_test.sh	29
-cost	handover_engine_test.sh	29
-cost	writeback_engine_test.sh	25
-cost	state-schema_test.sh	24
-cost	legacy-import_test.sh	23
-cost	rebrief-record_engine_test.sh	22
-cost	read-once_test.sh	20
-cost	render-brief_test.sh	19
-cost	handover-classify_engine_test.sh	19
-cost	state-holding_test.sh	32
-cost	state-write-race_test.sh	17
-cost	legacy-import-takeover_engine_test.sh	17
-cost	off-path_engine_test.sh	18
-cost	state-find_test.sh	16
-cost	dispatch-path_engine_test.sh	15
-cost	merged-facts_test.sh	15
-cost	state-hold_test.sh	15
-cost	reconcile-read_test.sh	14
-cost	state-entry_test.sh	14
+# rows come from one survey on a 32-core host in December 2026, of the suites
+# as they stood at 9d9f7d931, each through `run-tests.sh --suite`, several at a
+# time, so they are on one scale. The four successor-handover* suites,
+# state-entry_test.sh and state-carry_test.sh were timed again after they
+# changed. To add or update a row on any host, time the suite and one whose row
+# stands, both the same way, and scale: the new row is the suite's seconds
+# times the other's row over the other's seconds.
+# coordinate-takeover-load_engine_test.sh stands at the cost of its skip,
+# which is all it does where CI is unset. With CI set it runs in full, for
+# minutes, and its own-slice row below, not its cost, decides which gate slice
+# runs it.
+cost	coordinate-import-takeover_engine_test.sh	311
+cost	handover-deadline_engine_test.sh	264
+cost	driver-check_engine_test.sh	256
+cost	cut-capture_engine_test.sh	250
+cost	brief-intake_engine_test.sh	248
+cost	state-stored-set_test.sh	237
+cost	alignment_engine_test.sh	236
+cost	dispatch-worker_test.sh	191
+cost	state-confirm_test.sh	183
+cost	coordinate-takeover_engine_test.sh	168
+cost	pick-facts_test.sh	144
+cost	land-check_test.sh	138
+cost	state-decision_test.sh	137
+cost	handover_engine_test.sh	123
+cost	successor-handover-scopes_engine_test.sh	123
+cost	successor-handover-discipline_engine_test.sh	122
+cost	roadmap-status_test.sh	104
+cost	successor-handover_engine_test.sh	104
+cost	unit-cost_test.sh	104
+cost	coordinate_3_engine_test.sh	100
+cost	deferral-check_test.sh	100
+cost	reconcile-pass_test.sh	95
+cost	take-release_engine_test.sh	93
+cost	coordinate-open_engine_test.sh	86
+cost	coordinate_4_engine_test.sh	85
+cost	state-holding_test.sh	83
+cost	state-carry_test.sh	78
+cost	successor-handover-end_engine_test.sh	78
+cost	coordinate_2_engine_test.sh	69
+cost	decisions-replay_engine_test.sh	69
+cost	coordinate-outcome_engine_test.sh	66
+cost	discipline-session_engine_test.sh	62
+cost	state-narrowing_test.sh	61
+cost	findings-owed_test.sh	60
+cost	alignment-call_test.sh	55
+cost	off-path_engine_test.sh	55
+cost	standing-rules_engine_test.sh	54
+cost	milestone-verdict_engine_test.sh	53
+cost	coordinate_1_engine_test.sh	51
+cost	decision-next_test.sh	51
+cost	standing-rule-write_engine_test.sh	51
+cost	posture-read_test.sh	48
+cost	pause_engine_test.sh	47
+cost	legs-move_engine_test.sh	46
+cost	report-questions_test.sh	43
+cost	roadmap-status-entry_test.sh	40
+cost	state-handover_test.sh	38
+cost	teardown-pass_test.sh	38
+cost	need-check_test.sh	36
+cost	cut-capture_perf_test.sh	35
+cost	milestone-verdicts_test.sh	35
+cost	coordinate-watch-handover_engine_test.sh	33
+cost	standing-cite_engine_test.sh	33
+cost	state-write_test.sh	32
+cost	reconcile-check_test.sh	31
+cost	board-verdict_test.sh	30
+cost	handover-classify_engine_test.sh	30
+cost	roadmap-held_test.sh	30
+cost	standing-counts_engine_test.sh	30
+cost	coordinate-fleet_engine_test.sh	29
+cost	discipline-carry_engine_test.sh	29
+cost	rule-sources_engine_test.sh	29
+cost	rule-files_engine_test.sh	28
+cost	coordinate-roadmap-held_engine_test.sh	27
+cost	decision-render_test.sh	27
+cost	fresh-run-calls_engine_test.sh	26
+cost	rebrief-record_engine_test.sh	26
+cost	report-facts_test.sh	26
+cost	state-open_test.sh	26
+cost	checks-route_engine_test.sh	25
+cost	coordinate-finding_engine_test.sh	25
+cost	land-merge_test.sh	25
+cost	holding-link_test.sh	24
+cost	teardown-pass_engine_test.sh	24
+cost	teardown-handoff_test.sh	23
+cost	board-land_engine_test.sh	22
+cost	board-record_test.sh	22
+cost	discipline-session_test.sh	22
+cost	session-store_engine_test.sh	22
+cost	decision-archive_test.sh	21
+cost	state-read_test.sh	21
+cost	dispatch-path_engine_test.sh	20
+cost	legacy-records_engine_test.sh	20
+cost	authority-resume_engine_test.sh	19
+cost	coordinate-question-leg_engine_test.sh	19
+cost	owed-answer_test.sh	19
+cost	reader-agreement_test.sh	19
+cost	teardown-ask_test.sh	19
+cost	teardown-defect_test.sh	19
+cost	alignment-sources_test.sh	18
+cost	off-path-facts_test.sh	18
+cost	quiet-check_test.sh	18
+cost	render-brief_test.sh	18
+cost	coordinate-open-guidance_engine_test.sh	17
+cost	importer-call_engine_test.sh	17
+cost	pause-cite_engine_test.sh	17
+cost	state-entry_test.sh	17
+cost	wait-watch_test.sh	17
+cost	roadmap-status-v4-verdict_test.sh	15
+cost	session-fixture_engine_test.sh	15
+cost	state-schema_test.sh	15
 cost	unit-cost-on_test.sh	14
-cost	coord-log_test.sh	13
-cost	roadmap-features_test.sh	13
-cost	unit-removed_test.sh	12
-cost	posture-read_test.sh	11
-cost	state-entry-on_test.sh	11
-cost	merge-confirm_test.sh	10
-cost	state-open_test.sh	10
-cost	skill-hygiene_test.sh	10
-cost	teardown-pass_test.sh	10
-cost	coordinate-open-carry-window_engine_test.sh	10
-cost	reconcile-settle_test.sh	7
-cost	decision-phrasings_test.sh	6
-cost	milestone_test.sh	6
-cost	need-check_test.sh	6
-cost	need-raise_engine_test.sh	3
-cost	progress-view_test.sh	6
-cost	reconcile-pass_engine_test.sh	6
-cost	reconcile-legs_test.sh	6
-cost	coordinate-open_engine_test.sh	5
-cost	fresh-run-calls_engine_test.sh	5
-cost	importer-call_engine_test.sh	5
-cost	legacy-records_engine_test.sh	5
-cost	session-fixture_engine_test.sh	5
-cost	session-start_engine_test.sh	5
-cost	reconcile-report_test.sh	5
-cost	wait-target_test.sh	5
-cost	find-reads_test.sh	4
-cost	state-structure_test.sh	4
-cost	teardown-handoff_test.sh	4
-cost	teardown-ask_test.sh	8
-cost	teardown-act_test.sh	25
-cost	teardown-defect_test.sh	15
-cost	teardown-three_test.sh	11
-cost	teardown-rerun_test.sh	8
-cost	state-handover_test.sh	4
-cost	coord-log_engine_test.sh	3
-cost	coord-log-chain_engine_test.sh	3
-cost	coord-verdict-table_test.sh	3
-cost	normalize_test.sh	3
-cost	state-file_test.sh	3
-cost	rule-coverage_test.sh	3
-cost	coordinate-template-structure_engine_test.sh	2
-cost	report-pr_test.sh	2
-cost	start-check_test.sh	2
-cost	newest-member_engine_test.sh	2
-cost	dispatch-common_test.sh	1
-cost	report-item_test.sh	1
-cost	panel-evidence_test.sh	1
-cost	review-round_test.sh	1
-cost	pause-read_test.sh	1
-cost	cloud-hosts_engine_test.sh	1
-cost	resolve-coordinator_engine_test.sh	1
-cost	coordinate-report_test.sh	0
-cost	skill-states_test.sh	0
-cost	board-lib_test.sh	0
-cost	render-result_engine_test.sh	0
-cost	coordinate-takeover-load_engine_test.sh	0
-cost	takeover-flags_test.sh	0
-cost	coordinate-import-takeover_engine_test.sh	60
-cost	standing-rules_engine_test.sh	53
-cost	rule-grants_engine_test.sh	14
-cost	standing-counts_engine_test.sh	31
-cost	rule-files_engine_test.sh	31
-cost	rule-files_test.sh	1
-cost	standing-rule-write_engine_test.sh	45
-cost	rule-sources_engine_test.sh	22
-cost	brief-intake_engine_test.sh	36
-cost	alignment-call_test.sh	37
+cost	unit-removed_test.sh	14
+cost	teardown-act_test.sh	13
+cost	cut-capture_test.sh	12
+cost	rule-grants_engine_test.sh	12
+cost	closeout-read_test.sh	11
+cost	merged-facts_test.sh	11
+cost	dispatch-common_test.sh	10
+cost	roadmap-status-v4_test.sh	10
+cost	writeback_engine_test.sh	10
+cost	legacy-import-takeover_engine_test.sh	9
+cost	legacy-import_test.sh	9
+cost	lib-status_test.sh	9
+cost	session-start_engine_test.sh	9
+cost	standing-cite-manager_engine_test.sh	9
+cost	standing-covers_engine_test.sh	9
+cost	state-entry-on_test.sh	9
+cost	wait-target_test.sh	9
+cost	progress-view_test.sh	8
+cost	blocked-report_engine_test.sh	7
+cost	coord-log_test.sh	7
+cost	origin-hold_test.sh	7
+cost	read-once_test.sh	7
+cost	state-write-race_test.sh	7
+cost	teardown-three_test.sh	7
 cost	alignment-read_test.sh	6
-cost	alignment-sources_test.sh	15
-cost	discipline-carry_engine_test.sh	23
-cost	review-round-telemetry_engine_test.sh	0
-cost	review-round-audit_engine_test.sh	8
-cost	directive-ceiling_engine_test.sh	3
-cost	entry-ceiling_test.sh	2
-cost	coordinate-open-guidance_engine_test.sh	10
-cost	standing-provenance_engine_test.sh	4
-cost	cloud-hosts-start_test.sh	0
-cost	lib-status_test.sh	21
-cost	reconcile-owe_test.sh	13
-cost	roadmap-status-v4_test.sh	25
-cost	roadmap-status-v4-verdict_test.sh	37
-# coordinate-question-leg_engine_test.sh carries an estimate, the cost of
-# the nearest comparable suite (legs-move), until its first measured run.
-cost	coordinate-question-leg_engine_test.sh	40
-# The cut-capture suites carry estimates until their first measured run:
-# cut-capture_test.sh the cost of a comparable offline unit suite
-# (reconcile-legs), cut-capture_engine_test.sh that of the takeover suite,
-# whose runs and takeovers it repeats. The estimates grow with the one-cut
-# checks (every fixture computed once per cut), the engine suite's 100 MB
-# transcript and its overrun passes, and the timing suite's six computes
-# over 16 and 32 MB intervals, estimated from local timings of those
-# computes.
-cost	cut-capture_test.sh	20
-cost	cut-capture_engine_test.sh	100
-cost	cut-capture_perf_test.sh	30
-# cut-records_test.sh measured alone on an idle host, under a second.
+cost	coord-log-chain_engine_test.sh	6
+cost	reconcile-read_test.sh	6
+cost	reconcile-report_test.sh	6
+cost	report-item_test.sh	6
+cost	skill-hygiene_test.sh	6
+cost	state-hold_test.sh	6
+cost	worker-join_test.sh	6
+cost	coord-log_engine_test.sh	5
+cost	merge-confirm_test.sh	5
+cost	reconcile-legs_test.sh	5
+cost	reconcile-owe_test.sh	5
+cost	roadmap-features_test.sh	5
+cost	teardown-rerun_test.sh	5
+cost	reconcile-settle_test.sh	4
+cost	state-find_test.sh	4
+cost	unit-prs_test.sh	4
+cost	coordinate-open-carry-window_engine_test.sh	3
+cost	coordinate-template-structure_engine_test.sh	3
+cost	milestone_test.sh	3
+cost	question-ladder_engine_test.sh	3
+cost	standing-provenance_engine_test.sh	3
+cost	authority-refresh_test.sh	2
+cost	coord-verdict-table_test.sh	2
+cost	decision-phrasings_test.sh	2
+cost	leg-origin_test.sh	2
+cost	need-raise_engine_test.sh	2
+cost	reconcile-pass_engine_test.sh	2
+cost	review-round-audit_engine_test.sh	2
+cost	state-file_test.sh	2
+cost	board-lib_test.sh	1
+cost	cloud-hosts-start_test.sh	1
+cost	cloud-hosts_engine_test.sh	1
+cost	coordinate-report_test.sh	1
 cost	cut-records_test.sh	1
-# standing-cite_engine_test.sh carries an estimate, the cost of the nearest
-# comparable suite (standing-rule-write), until its first measured run.
-cost	standing-cite_engine_test.sh	45
-# standing-covers_engine_test.sh carries an estimate, the cost of the nearest
-# comparable suite (standing-rule-write), until its first measured run.
-cost	standing-covers_engine_test.sh	45
-# standing-cite-manager_engine_test.sh carries an estimate, the cost of the
-# nearest comparable suite (standing-cite), until its first measured run.
-cost	standing-cite-manager_engine_test.sh	45
-# owed-answer_test.sh was measured alone in one run, beside one serial cargo
-# run on an otherwise idle host.
-cost	owed-answer_test.sh	40
-# findings-owed_test.sh and coordinate-finding_engine_test.sh were each
-# measured in one run on a loaded host.
-cost	findings-owed_test.sh	152
-cost	coordinate-finding_engine_test.sh	50
-# teardown-questions_engine_test.sh was measured alone in one run on a lightly
-# loaded host (1.2 CPU seconds once it carried), rounded up.
-cost	teardown-questions_engine_test.sh	2
-# pause-cite_engine_test.sh was measured alone in one run (11.9 user plus
-# 23.4 system CPU seconds), rounded.
-cost	pause-cite_engine_test.sh	35
-# unit-prs_test.sh (3.8 user plus 5.8 system CPU seconds) and
-# off-path-facts_test.sh (8.2 user plus 13.5 system) were each measured alone
-# in one run on a loaded host, rounded up. off-path-facts_test.sh was measured
-# again once it covered the Side effects merge row (9.1 user plus 14.9
-# system). The off-path withdrawal grew three rows above by each suite's
-# after/before ratio, both measured alone on one host: state-holding_test.sh
-# by 1.89, state-confirm_test.sh by 1.13 and off-path_engine_test.sh by 1.06,
-# rounded up.
-cost	unit-prs_test.sh	10
-cost	off-path-facts_test.sh	25
-# checks-route_engine_test.sh and wait-watch_test.sh were each measured
-# alone in one run, and again once the checks read moved to REST routes and
-# covered refusals (11.0 user plus 18.7 system, and 7.7 user plus 14.0
-# system CPU seconds), rounded up.
-cost	checks-route_engine_test.sh	30
-cost	wait-watch_test.sh	22
-# leg-origin_test.sh and origin-hold_test.sh were each measured alone in one
-# run (1.3 user plus 2.4 system, and 3.3 user plus 6.1 system CPU seconds),
-# rounded.
-cost	leg-origin_test.sh	4
-cost	origin-hold_test.sh	9
-# blocked-report_engine_test.sh and manager-role_test.sh were each measured in
-# one run on a loaded host (12 and under 1 wall seconds), rounded up.
-cost	blocked-report_engine_test.sh	12
+cost	directive-ceiling_engine_test.sh	1
+cost	entry-ceiling_test.sh	1
+cost	find-reads_test.sh	1
 cost	manager-role_test.sh	1
-# reader-agreement_test.sh was measured alone in one run (8.5 user plus 10.9
-# system CPU seconds), rounded up.
-cost	reader-agreement_test.sh	20
-# worker-join_test.sh was measured alone in one run (2.1 user plus 2.8
-# system CPU seconds), rounded up.
-cost	worker-join_test.sh	5
-# roadmap-held_test.sh and coordinate-roadmap-held_engine_test.sh were each
-# measured alone in one run on a loaded host (12.3 user plus 22.5 system, and
-# 21.5 user plus 34.2 system CPU seconds), rounded up.
-cost	roadmap-held_test.sh	35
-cost	coordinate-roadmap-held_engine_test.sh	56
-# handover-deadline_engine_test.sh was measured in one run beside several other
-# suites (215.5 user plus 257.3 system CPU seconds), rounded up.
-cost	handover-deadline_engine_test.sh	480
-# authority-refresh_test.sh, resume-route_test.sh and
-# authority-resume_engine_test.sh were each measured alone in one run on a
-# lightly loaded host, rounded.
-cost	authority-refresh_test.sh	5
+cost	newest-member_engine_test.sh	1
+cost	normalize_test.sh	1
+cost	panel-evidence_test.sh	1
+cost	pause-read_test.sh	1
+cost	render-result_engine_test.sh	1
+cost	report-pr_test.sh	1
+cost	resolve-coordinator_engine_test.sh	1
 cost	resume-route_test.sh	1
-cost	authority-resume_engine_test.sh	47
+cost	review-round-telemetry_engine_test.sh	1
+cost	review-round_test.sh	1
+cost	rule-coverage_test.sh	1
+cost	rule-files_test.sh	1
+cost	skill-states_test.sh	1
+cost	start-check_test.sh	1
+cost	state-structure_test.sh	1
+cost	takeover-flags_test.sh	1
+cost	teardown-questions_engine_test.sh	1
+cost	coordinate-takeover-load_engine_test.sh	0
+
+# own-slice <suite>: the suite takes the last skill-gate slice to itself, so no
+# other suite of this skill runs on its runner. The takeover load suite raises
+# the host's load average to 25 or more for minutes, and a suite sharing its
+# runner can run past a time limit: land-check.sh's 30 seconds, reached by
+# every engine suite that drives a run through land. Re-weighting its cost row
+# only moves which suite lands beside it.
+own-slice	coordinate-takeover-load_engine_test.sh
+# report-questions-slow_engine_test.sh was measured alone in one run (19 user
+# plus 30 system CPU seconds), rounded up.
+cost	report-questions-slow_engine_test.sh	50
+# pick-facts-slow_engine_test.sh was measured in one run beside three other
+# suites (9 user plus 15 system CPU seconds in 110 of wall time, most of it
+# waiting on held-back writes), rounded up.
+cost	pick-facts-slow_engine_test.sh	25
+cost	app-answer_engine_test.sh	17

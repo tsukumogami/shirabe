@@ -44,7 +44,8 @@
 # session before the first koto command, or the suite stops.
 #
 # Needs koto, jq and git; skips itself (exit 87) without koto, which
-# run-tests.sh --engine turns into a failure.
+# run-tests.sh --engine turns into a failure. Needs the branch's shirabe too,
+# SHIRABE_BIN or else target/release/shirabe, and fails without one.
 # Usage: bash skills/coordinate/scripts/standing-counts_engine_test.sh
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
@@ -137,6 +138,12 @@ unset -f has; unset key p i
 EOF
 chmod +x "$T/bin/gh"
 ln -sf "$HERE/testdata/board/stand-in-shirabe" "$T/bin/shirabe"
+# The handover read runs `shirabe question pending`, which that stand-in hands
+# to SHIRABE_BIN; engine-questions.sh sets it to the tree's build when the
+# caller didn't. Without one the read carries an unseen_error key, so case 6
+# would fail for a reason that isn't its own (shirabe#3288).
+. "$HERE/testdata/engine-questions.sh"
+q_have || { echo "FAIL: no shirabe with the question commands: set SHIRABE_BIN or build target/release/shirabe; no case ran"; exit 1; }
 # The logging koto: each call's arguments, one line, in the file KOTO_LOG
 # names, and then the real koto.
 cat > "$T/bin/koto-logged" <<EOF
@@ -177,7 +184,8 @@ report() {
 stop() { bad "$1" "${2-}"; done_tests standing-counts-engine; exit 1; }
 
 # ---- helpers ---------------------------------------------------------------
-tick() { local s=$1; shift; (cd "$WD" && koto next "$s" "$@" --no-cleanup 2>"$T/tick.err"); }
+# Ticks on while pick_facts reads in the background (testdata/coordinate-engine-lib.sh's tick).
+tick() { local s=$1; shift; (KTG_SETTLE_TRIES=1200; ktg_settle_background; cd "$WD" && koto next "$s" "$@" --no-cleanup 2>"$T/tick.err"); }
 at() { tick "$@" | jq -r '.state // empty'; }
 ctx() { (cd "$WD" && koto context get "$1" "$2" 2>/dev/null); }
 put() { (cd "$WD" && koto context add "$1" "$2" --from-file "$3"); }

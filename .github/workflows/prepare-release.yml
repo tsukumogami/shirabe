@@ -61,7 +61,10 @@ jobs:
         ci-static.yml: static-checks
         check-skill-requires.yml: check-skill-requires
         macos-floor.yml: macOS floor: check-skill
-        macos-floor.yml: macOS floor: coordinate
+        macos-floor.yml: macOS floor: coordinate (1/4)
+        macos-floor.yml: macOS floor: coordinate (2/4)
+        macos-floor.yml: macOS floor: coordinate (3/4)
+        macos-floor.yml: macOS floor: coordinate (4/4)
         macos-floor.yml: macOS floor: coordinate-reconcile
         macos-floor.yml: macOS floor: execute
         macos-floor.yml: macOS floor: hooks
@@ -69,9 +72,11 @@ jobs:
         macos-floor.yml: macOS floor: preflight
         macos-floor.yml: macOS floor: rule-registry
         macos-floor.yml: macOS floor: scope
+        macos-floor.yml: macOS floor: scope-shared
         macos-floor.yml: macOS floor: skill-gate
         macos-floor.yml: macOS floor: smoke
         macos-floor.yml: macOS floor: work-on
+        macos-floor.yml: macOS floor: work-on-shared
         macos-floor.yml: macOS floor (folded)
     secrets:
       token: ${{ secrets.RELEASE_PAT }}

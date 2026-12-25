@@ -272,6 +272,8 @@ PRINT_EXIT="$SELF_DIR/print-exit.sh"
 . "$SELF_DIR/run-record-lib.sh"
 # shellcheck source=../../../scripts/lib/verification-deferral.sh
 . "$PLUGIN_DIR/scripts/lib/verification-deferral.sh" || exit 64
+# shellcheck source=../../../scripts/lib/session-name.sh
+. "$PLUGIN_DIR/scripts/lib/session-name.sh" || exit 64
 
 TOKENS_FILE="${1:-}"
 own_refusal() {
@@ -400,8 +402,10 @@ case "$SLUG" in
 esac
 HAVE_KOTO=0
 command -v koto >/dev/null && HAVE_KOTO=1
+# A name no koto session can have (too long, say) is no session: nothing is
+# locked or read for it, and koto init refuses it (tsukumogami/shirabe#2953).
 NAMED=0
-[ "$SESSION" != "execute-unnamed" ] && [ "$HAVE_KOTO" -eq 1 ] && NAMED=1
+[ "$SESSION" != "execute-unnamed" ] && [ "$HAVE_KOTO" -eq 1 ] && session_name_ok "$SESSION" && NAMED=1
 CR="${SHIRABE_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/shirabe}/execute-carry"
 
 # mode_of -- the execution_mode of the PLAN text on stdin (its frontmatter).
@@ -741,6 +745,14 @@ fi
 PRIOR_FLEET=""
 [ "$NAMED" -eq 1 ] && PRIOR_FLEET=$(bash "$FLEET_ID_SH" get "$SESSION" 2>/dev/null | sed -n 's/^fleet_id=//p')
 
+# What the worktree held before the finished run (scripts/run-close.sh), read
+# the same loose way: the run that replaces it is held to the same record, so
+# what the finished run left behind isn't taken for something older.
+PRIOR_BASELINE=""
+if [ "$NAMED" -eq 1 ] && koto context exists "$SESSION" closing_baseline >/dev/null; then
+    PRIOR_BASELINE=$(koto context get "$SESSION" closing_baseline) || PRIOR_BASELINE=""
+fi
+
 # The finished run's review round, read here beside its identity and written
 # into the replacement after the open (see the header). ROUND_DIR is the
 # private directory the round file sits in; on_exit removes both, and
@@ -998,6 +1010,19 @@ case "$OUT" in
         FLEET_FOR="${FLEET:-$PRIOR_FLEET}"
         bash "$FLEET_ID_SH" ensure "$SESSION" ${FLEET_FOR:+"$FLEET_FOR"} </dev/null >/dev/null 2>&1 \
             || echo "$PROG: could not record a fleet id in $SESSION; run fleet-id.sh ensure $SESSION to record one" >&2
+        # What the worktree held as this run opened, for its closing step: the
+        # replaced run's record when it had one, else what is there now. An
+        # attached session keeps its own, or none. A failure is a warning: the
+        # run then stops at its end on files that were there before it.
+        case "${OUT%%$'\n'*}" in
+            opened=new|opened=replaced)
+                if [ "${OUT%%$'\n'*}" = opened=replaced ] && [ -n "$PRIOR_BASELINE" ]; then
+                    printf '%s\n' "$PRIOR_BASELINE" | koto context add "$SESSION" closing_baseline >/dev/null
+                else
+                    bash "$SELF_DIR/../../../scripts/run-close.sh" baseline "$SESSION" </dev/null >/dev/null 2>&1
+                fi || echo "$PROG: could not record what the worktree held before $SESSION opened; its closing step will name those files as the run's own" >&2
+                ;;
+        esac
         # A resumed run adopts, once, a pull request it opened before the
         # fleet record existed (held/held-adopt.sh, which reads its old run
         # marker). A new session has no such pull request. Best effort: a

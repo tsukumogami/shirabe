@@ -311,6 +311,20 @@ bytes to a visit, and prints `questions`, `none`, `overflow` or `unreadable`. A 
 it with `coord-log.sh check --key`, so the list a later write reads is the one the check
 produced, not a copy the coordinator edited.
 
+koto runs the script in the background with a limit of 300 seconds, because its own read of the
+open questions (`koto decisions open`) may take 120 and a foreground action is stopped at 30
+(shirabe#2270). So a report takes one tick to start the read and one after it ends. The
+holding's row and the Decisions section are read only when the text holds something that needs
+them or koto lists a question waiting on this run. A run that fails, times out or is lost seals
+nothing and starts again on the next tick. After three in one visit the next run leaves koto's
+questions unread and adds one item marked `unread`, which opens as a `proposed` entry, Source
+`self`, naming the worker, the report, the part that wasn't read and the command that reads it.
+The question itself stays open in koto and in `wait_target`'s `unentered`. A text over the cap
+is `overflow` on that run too, with no such entry: the worker's next report reads koto again.
+A report with a holding that carries a coordinator's fixed line is `unreadable` on that run,
+also with no such entry, since the line can't be checked without the holding: it goes to
+`surface`.
+
 On `questions` the run goes to `decision_open`. There the coordinator words each question for
 the public record and runs `record-decision.sh --open-from-report --text-file <file>`, a JSON
 map from each extracted item's index to `{question, options}` in the coordinator's words. The
@@ -880,7 +894,7 @@ reaches a person.
 | `need-check.sh` | `surface_check`'s action | Reads the need from the latest `surface` evidence, refuses one outside the need kinds or matching the phrasing list, seals the rest |
 | `phrasing-lib.sh` | sourced by `progress-view.sh`, `report-questions.sh` and `need-check.sh` | The phrasing list's one reader: `phrase_match <decision\|addressed> <text>` exits 0, 1, or 2 for "can't check" (never read as no match); rows of kind `both` count for each |
 | `deferral-check.sh` (changed) | `dispatch_check`'s action | The `decision-owed` verdict, from `decision-next.sh --owed dispatch` |
-| `pick-facts.sh` (changed) | `pick_facts`'s action | Adds unsettled entries to `coord/pick.json`; the `decisions` verdict from `decision-next.sh --owed pick` |
+| `pick-facts.sh` (changed) | `pick_facts`'s action | Adds unsettled entries to `coord/pick.json`; the `decisions` verdict from `decision-next.sh --owed pick`. koto runs it in the background, as it runs `report-questions.sh`; after three runs that ended badly it seals `pick-unread`, which leads through `pick_unread` back to `wait` |
 | `progress-view.sh` (changed) | the coordinator | Decision rows from the record; `--blocked` takes need kinds; `--next` refuses decision phrasings |
 | `coordinate-open.sh` (changed) | the coordinator | `--reports-to <topic>` to `REPORTS_TO` |
 | `coord-log.sh` (changed) | the scripts | `current`, the state the session is in now |
@@ -894,7 +908,7 @@ free block is 150:
 | State | Words and codes |
 |---|---|
 | `dispatch_check` | `decision-owed` 45 |
-| `pick_facts` | `decisions` 136, the code `roadmap_close` already routes |
+| `pick_facts` | `decisions` 136, the code `roadmap_close` already routes; `pick-unread` 35 (shirabe#3041) |
 | `decision_next` | `carry` 150, `unrecorded-open` 151, `unrecorded-answer` 152, `unrecorded-evidence` 153, `unrecorded-raise` 154, `withdraw` 155, `reply` 156, `redirect` 157, `escalate` 158, `take` 159, `verdict` 160, `clear` 161, `clear-report` 162, `record-full` 163 |
 | `report_questions` | `questions` 170, `overflow` 171, `unreadable` 172, `none` 11 |
 | the render states | `message` 180, `refused` 62 |
@@ -917,6 +931,7 @@ global and each state has its own arms. `rendered` is already `predecessor_hando
 | `escalate`, `decision_withdraw`, `decision_reply`, `decision_redirect` | check | `decision-render.sh --kind escalation`, `withdrawal`, `reply` or `redirect` | the matching `*_send` on `message`; `record_conflict` on `refused` |
 | `escalate_send`, `decision_withdraw_send`, `decision_reply_send`, `decision_redirect_send` | agent | send the rendered text, then `--sent`; for a person target, `escalate_send` asks with AskUserQuestion when the person is in conversation (see "Asking a person") | `decision_next` on `sent`; `escalate_send` also `decision_answer` on `answered` |
 | `report_questions` | check | `report-questions.sh` | `decision_open` on `questions`; on `none`, `classify_report` after a holding and `wait` otherwise; `rebrief` on `overflow`; `surface` on `unreadable` |
+| `pick_unread` | agent | says that three reads at `pick_facts` ended badly, so what is free is unknown | `wait` on `go: wait` |
 | `decision_open` | agent | `--open-from-report` | `decision_next` |
 | `decision_raise` | agent | `--open` | `decision_next` |
 | `decision_answer` | agent | `--answer` | `decision_next`; `decision_apply` when the answer reverses or extends a supplied decision |
@@ -924,7 +939,8 @@ global and each state has its own arms. `rendered` is already `predecessor_hando
 | `surface_check` | check | `need-check.sh` | `wait` on `accepted`; `surface` on `refused` |
 
 Changed edges: `wait` gains the events `answer`, `evidence` and `raise` and the fields
-`decision` and `round`; `pick_facts` gains `decisions` to `decision_next`; `roadmap_close`
+`decision` and `round`; `pick_facts` gains `decisions` to `decision_next` and `pick-unread`
+to `pick_unread`; `roadmap_close`
 gains its `decisions` stage to `roadmap_blocked`, as its other four blockers go, whose `noted`
 returns to `wait`, where an answer arrives; `report_facts`' three arms go to `report_questions`;
 `failure: escalate` goes to `decision_raise`, since escalating a failure asks the dispatcher to

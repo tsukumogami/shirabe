@@ -20,9 +20,14 @@
 # the remote branch's commit, and each --watch), Files (one line per named
 # file: its path under its scratch root, sha256, byte count, and inline:yes or
 # inline:no) and Standing rules (the --standing-rules file, or `None stated.`).
-# Pointers are read, never passed: the branch from git, the pull request from
-# `gh pr list --head <branch> --state open`, the pushed head from
-# `git ls-remote <remote name>`. write refuses a brief whose named files total
+# The branch, the pull request and the pushed head are read, never passed: the
+# branch from git, the pull request from
+# `gh pr list --head <branch> --state open` (at a run's end with none open, the
+# one merged with HEAD in it), the pushed head from `git ls-remote <remote name>`.
+# Only run-close.sh passes write an --older text: the files that were already
+# untracked or changed when the run opened. Each line goes under Pointers as an
+# `older: ` line.
+# write refuses a brief whose named files total
 # over 2,097,152 bytes (the record cap), by-reference files included, or whose
 # rendered brief/brief.md is over the inline size.
 #
@@ -39,8 +44,11 @@
 # fields (unit, written_by, written_at, brief, files, protects, resumed_at)
 # and keeps every other field, through a temporary file in the record's own
 # directory renamed over it, under a mkdir lock <path>.lock holding the
-# owner's pid and host. A lock whose pid is alive on this host, or that is
-# younger than ten minutes, is never taken over: the call refuses, naming it.
+# owner's pid and host. The record is this script's own shape, for tools that
+# read it; an existing record with a top-level `schema` field is in another
+# tool's format, so write and resume refuse it and leave it as it was. A lock
+# whose pid is alive on this host, or that is younger than ten minutes, is
+# never taken over: the call refuses, naming it.
 # protects is ["instance", "files", "transcript"] for --event park or when a
 # file is named by reference, else ["files", "transcript"].
 #
@@ -57,7 +65,10 @@
 # regular file with link count 1 and no symlink anywhere in its path, inside
 # scratch: the job's scratch directory ($CLAUDE_JOB_DIR/tmp), or loose files
 # at --instance outside every repository worktree and every dot-directory at
-# that root. The reasoning and rules files may also sit in the job directory.
+# that root. The reasoning and rules files may also sit in the job directory,
+# or in a koto run's scratch directory, as `skill-session.sh scratch` makes it
+# (koto-open-args.* under $TMPDIR or /tmp, owned by the caller, 0700). The name
+# doesn't say which run made it, so any run's of the same user is taken.
 # write refuses, writing nothing: empty reasoning; a line beginning `## ` in
 # the reasoning, the rules or a watch; a credential basename; a transcript; a
 # token-shaped string, a private key block, a JWT, a bearer header, a URL with
@@ -330,6 +341,25 @@ scan_file() {
 
 # --- named paths -----------------------------------------------------------------
 
+# plain_path <path> -- sets PLAIN to the path made absolute, with repeated
+# slashes squeezed. Roots and named paths both go through it, so they match
+# whoever wrote them: a $TMPDIR ending in a slash, macOS's default, puts `//`
+# in every path made from it. The slash is in a variable because a quoted `\/`
+# keeps its backslash in the new text on bash 4.2 and older, macOS's 3.2 among
+# them.
+PLAIN=""
+plain_path() {
+    local s=/
+    PLAIN="$1"
+    case "$PLAIN" in /*) ;; *) PLAIN="$PWD/$PLAIN" ;; esac
+    while :; do
+        case "$PLAIN" in
+            *//*) PLAIN="${PLAIN//$s$s/$s}" ;;
+            *) break ;;
+        esac
+    done
+}
+
 # Scratch roots, each with its logical and physical spelling and its kind:
 # scratch (the job's scratch directory), job (the job directory, for the
 # reasoning and rules files only) and instance (--instance).
@@ -340,9 +370,36 @@ add_root() {
     local p
     [ -d "$1" ] || return 0
     p=$(cd "$1" && pwd -P) || return 0
-    ROOT_L+=("$1")
+    plain_path "$1"
+    [ "$PLAIN" = / ] || PLAIN="${PLAIN%/}"
+    ROOT_L+=("$PLAIN")
     ROOT_P+=("$p")
     ROOT_K+=("$2")
+}
+
+# add_run_scratch <file> -- a koto run's own scratch directory, the one
+# `skill-session.sh scratch` makes, is a place for the reasoning and rules
+# files, as the job directory is: a run outside a job has no other. It counts
+# only in that exact shape: koto-open-args.<6 characters> directly under
+# $TMPDIR or /tmp, a real directory, the caller's own, mode 0700. The shape
+# doesn't say which run made it, so another run's directory of the same user
+# is taken too.
+add_run_scratch() {
+    local d up mode t
+    case "$1" in /*) ;; *) return 0 ;; esac
+    plain_path "$1"
+    d="${PLAIN%/*}"
+    [[ "${d##*/}" =~ ^koto-open-args\.[A-Za-z0-9]{6}$ ]] || return 0
+    [ -d "$d" ] && [ ! -L "$d" ] && [ -O "$d" ] || return 0
+    mode=$(stat -c '%a' -- "$d" 2>/dev/null || stat -f '%Lp' -- "$d" 2>/dev/null)
+    [ "$mode" = 700 ] || return 0
+    up=$(cd "${d%/*}/" && pwd -P) || return 0
+    for t in "${TMPDIR:-/tmp}" /tmp; do
+        if [ -d "$t" ] && [ "$(cd "$t" && pwd -P)" = "$up" ]; then
+            add_root "$d" job
+            return 0
+        fi
+    done
 }
 
 # in_git <dir> -- true when the directory is inside a git work tree or a git
@@ -364,16 +421,8 @@ check_path() {
     if has_bad_chars "$p"; then
         refuse "$what [$(shown "$p")]: the path holds a tab, a control or a format character"
     fi
-    case "$p" in
-        /*) ;;
-        *) p="$PWD/$p" ;;
-    esac
-    while :; do
-        case "$p" in
-            *//*) p="${p//\/\//\/}" ;;
-            *) break ;;
-        esac
-    done
+    plain_path "$p"
+    p="$PLAIN"
     case "/$p/" in
         */../*|*/./*) refuse "$what [$p]: the path holds a . or .. component" ;;
     esac
@@ -403,7 +452,7 @@ check_path() {
         root="$rp"
         break
     done
-    [ -n "$kind" ] || refuse "$what [$p]: outside scratch (the job's scratch directory, or loose files at --instance)"
+    [ -n "$kind" ] || refuse "$what [$p]: outside scratch (the job's scratch directory, loose files at --instance or, for the reasoning and rules, a directory made by $(printf '%q' "$HERE/skill-session.sh") scratch)"
     # Every component under the root, the last included, must not be a link.
     pre="$root"
     rest="$rel"
@@ -632,9 +681,11 @@ take_lock() {
 
 # record_base -- the record at RECORD, or {} when there is none, copied to
 # $PRIV/record.old. A record that isn't one JSON object is refused and left
-# byte for byte as it was.
+# byte for byte as it was. So is one that declares a schema: it is in another
+# tool's format, and this script's fields could make it unreadable to that
+# tool or overwrite the protects of a hold it states.
 record_base() {
-    local rc
+    local rc schema
     if [ ! -e "$RECORD" ]; then
         printf '{}\n' >"$PRIV/record.old" || fault "cannot write the private directory"
         return 0
@@ -647,6 +698,10 @@ record_base() {
         1) refuse "the keep record [$RECORD] is not one JSON object; it was left as it was" ;;
         *) refuse "the keep record [$RECORD] is not valid JSON ($(shown "$(head -n 1 "$PRIV/jq.err")")); it was left as it was" ;;
     esac
+    schema=$(jq -r 'if has("schema") then .schema | tojson else "" end' "$PRIV/record.old") \
+        || fault "jq could not read the keep record [$RECORD]"
+    [ -z "$schema" ] \
+        || refuse "the keep record [$RECORD] declares another tool's format (schema: $(shown "$schema")), which this script doesn't write; it was left as it was. Run again with another record path, or with none (leave out --keep-record and unset HANDOFF_KEEP_RECORD)"
 }
 
 # put_record -- $PRIV/record.new renamed over the record from a temporary
@@ -772,8 +827,8 @@ store_keys() {
 # --- write -----------------------------------------------------------------------
 
 cmd_write() {
-    local reasoning="" rules="" event="" instance="" keep="" f w label cmd opened=0
-    local branch=none pr=none head=none remote merge out prs line i written_at sha bytes copy src_sha
+    local reasoning="" rules="" event="" instance="" keep="" older="" f w label cmd opened=0
+    local branch=none pr=none head=none remote merge out prs num oid line i written_at sha bytes copy src_sha
     local size total=0 byref=0 protects
     local files=() watches=()
     local F_REL=() F_KIND=() F_SHA=() F_BYTES=() F_COPY=() F_PHYS=() F_INLINE=()
@@ -786,6 +841,7 @@ cmd_write() {
             --event)          [ "$#" -ge 2 ] || refuse "--event needs end, park or stop"; event="$2"; shift ;;
             --instance)       [ "$#" -ge 2 ] || refuse "--instance needs a directory"; instance="$2"; shift ;;
             --keep-record)    [ "$#" -ge 2 ] || refuse "--keep-record needs a path"; keep="$2"; shift ;;
+            --older)          [ "$#" -ge 2 ] || refuse "--older needs a list"; older="$2"; shift ;;
             -h|--help)        usage; exit 0 ;;
             *) refuse "unknown argument: $(shown "$1")" ;;
         esac
@@ -813,6 +869,8 @@ cmd_write() {
         check_instance "$instance"
         add_root "$instance" instance
     fi
+    add_run_scratch "$reasoning"
+    [ -z "$rules" ] || add_run_scratch "$rules"
     record_path "$keep"
 
     make_priv
@@ -910,6 +968,31 @@ cmd_write() {
         command -v gh >/dev/null 2>&1 || fault "gh is not on PATH"
         prs=$(gh pr list --head "$branch" --state open --json number --jq '.[].number' 2>"$PRIV/gh.err") \
             || fault "gh pr list --head $branch failed: $(shown "$(cat "$PRIV/gh.err")")"
+        # An end brief can come after the merge: then the one whose merged head
+        # holds HEAD, the one merged at HEAD first. A head this clone doesn't
+        # have can't be compared, so that one isn't named, and nothing is fetched.
+        if [ -z "$prs" ] && [ "$event" = end ] && line=$("${G[@]}" rev-parse --verify --quiet HEAD); then
+            out=$(gh pr list --head "$branch" --state merged --json number,headRefOid \
+                --jq '.[] | "\(.number) \(.headRefOid)"' 2>"$PRIV/gh.err") \
+                || fault "gh pr list --head $branch failed: $(shown "$(cat "$PRIV/gh.err")")"
+            while read -r num oid; do
+                [[ "$oid" =~ ^[0-9a-f]+$ ]] || continue
+                if [ "$oid" = "$line" ]; then
+                    prs="$num"
+                    break
+                fi
+                [ -z "$prs" ] || continue
+                GIT_NO_LAZY_FETCH=1 "${G[@]}" cat-file -e "$oid^{commit}" 2>/dev/null || continue
+                "${G[@]}" merge-base --is-ancestor "$line" "$oid"
+                case $? in
+                    0) prs="$num" ;;
+                    1) ;;
+                    *) fault "git could not compare HEAD with the merged head $oid" ;;
+                esac
+            done <<EOF
+$out
+EOF
+        fi
         line="${prs%%$'\n'*}"
         if [ -n "$line" ]; then
             [[ "$line" =~ ^[0-9]{1,10}$ ]] || fault "gh pr list returned [$(shown "$line")], not a pull request number"
@@ -917,6 +1000,11 @@ cmd_write() {
         fi
         remote=$("${G[@]}" config --get "branch.$branch.remote") || remote=""
         merge=$("${G[@]}" config --get "branch.$branch.merge") || merge=""
+        # Pushed without -u, a branch made from origin/main keeps main as its
+        # upstream: the remote branch of its own name is the one it pushed.
+        if "${G[@]}" show-ref --verify --quiet "refs/remotes/$remote/$branch"; then
+            merge="refs/heads/$branch"
+        fi
         if [[ "$remote" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] && [[ "$merge" =~ ^refs/heads/ ]] \
             && "${G[@]}" config --get "remote.$remote.url" >/dev/null; then
             out=$(GIT_TERMINAL_PROMPT=0 "${G[@]}" ls-remote "$remote" "$merge" 2>"$PRIV/git.err") \
@@ -951,6 +1039,7 @@ EOF
                 printf 'watch: %s = %s\n' "${w%%=*}" "${w#*=}"
             done
         fi
+        [ -z "$older" ] || LC_ALL=C sed 's/^/older: /' <<<"$older"
         printf '## Files\n'
         if [ "${#F_SHA[@]}" -eq 0 ]; then
             printf 'None named.\n'
@@ -1125,7 +1214,7 @@ cmd_resume() {
 mark() {
     LC_ALL=C od -An -v -tx1 | LC_ALL=C awk -v flag="$1" '
         function emit(s) {
-            if (flag == 1 && s ~ /^(#|written_at:|event:|koto_session:|watch:|branch:)/) printf "[flag] "
+            if (flag == 1 && s ~ /^(#|written_at:|event:|koto_session:|watch:|branch:|older:)/) printf "[flag] "
             print s
         }
         BEGIN {
@@ -1232,8 +1321,10 @@ cmd_read() {
     brief=$(koto context get "$session" "$BRIEF_KEY") || fault "koto context get $session $BRIEF_KEY failed"
 
     # Split the brief into its fixed places. A section heading counts only in
-    # its own order; anything out of place is kept and flagged.
-    while IFS= read -r line; do
+    # its own order; anything out of place is kept and flagged. The read is
+    # bytewise: in a UTF-8 locale bash 5 joins the line after an `older:` name
+    # that ends in half a character to it, and the last one is before `## Files`.
+    while IFS= LC_ALL=C read -r line; do
         case "$section:$line" in
             "header:# Handoff brief") continue ;;
             header:written_at:\ *) [ -z "$written_at" ] && { written_at="${line#written_at: }"; continue; } ;;
@@ -1287,7 +1378,7 @@ EOF
         for line in "${pointers[@]}"; do
             case "$line" in
                 'watch: '*) printf 'watch, printed as text and not run: %s\n' "$(printf '%s' "${line#watch: }" | mark 0)" ;;
-                'koto_session: '*|'branch: '*) printf '%s\n' "$(printf '%s' "$line" | mark 0)" ;;
+                'koto_session: '*|'branch: '*|'older: '*) printf '%s\n' "$(printf '%s' "$line" | mark 0)" ;;
                 *) printf '[flag] %s\n' "$(printf '%s' "$line" | mark 0)" ;;
             esac
         done
