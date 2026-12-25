@@ -58,6 +58,7 @@ g() { git -C "$REPO" -c user.name=skill-gate-test -c user.email=test@example.inv
 mkdir -p "$REPO/scripts/lib" || exit 1
 git init -q "$REPO" || exit 1
 cp "$GATE" "$REPO/scripts/skill-gate.sh" || exit 1
+cp "$HERE/lib/tree-shirabe.sh" "$REPO/scripts/lib/" || exit 1
 
 cat >"$REPO/scripts/check-skill.sh" <<'STUB'
 #!/usr/bin/env bash
@@ -329,6 +330,15 @@ else
     fail "--list prints the checks in run order and runs nothing" "rc=$RC record=$(record) output: $OUT"
 fi
 
+mv "$REPO/scripts/lib/tree-shirabe.sh" "$T/tree-shirabe.held" || exit 1
+run_gate --list
+if [ "$RC" = 0 ] && [ "$OUT" = "$want" ]; then
+    pass "--list builds nothing, so it works without scripts/lib/tree-shirabe.sh"
+else
+    fail "--list builds nothing, so it works without scripts/lib/tree-shirabe.sh" "rc=$RC output: $OUT"
+fi
+mv "$T/tree-shirabe.held" "$REPO/scripts/lib/tree-shirabe.sh" || exit 1
+
 for args in "--bogus" "--list --list" "alpha"; do
     # Word splitting is the point: each entry is an argument list.
     # shellcheck disable=SC2086
@@ -517,10 +527,11 @@ SKILL_GATE_BASE=$BASE
 # target/release/shirabe, then PATH. Before the fix only check-skill.sh built
 # the tree's binary, so a change that selected no skill ran every case
 # against whatever shirabe was on PATH. A tree is shirabe's source when it
-# has crates/shirabe/Cargo.toml; the fake cargo records its call and leaves
-# an executable target/release/shirabe in the directory it runs in, or, with
-# CARGO_FAIL=1, exits 1 and leaves nothing, or, with CARGO_ELSEWHERE=1, exits 0
-# and leaves nothing.
+# has crates/shirabe/Cargo.toml; the fake cargo records its call, leaves an
+# executable release/shirabe in CARGO_TARGET_DIR, or in target/ of the directory
+# it runs in, and names it in the message real cargo prints for it. With
+# CARGO_FAIL=1 it exits 1 and leaves nothing; with CARGO_SILENT=1 it exits 0,
+# leaves nothing and names nothing.
 CARGO_BIN="$T/cargo-bin"
 mkdir -p "$CARGO_BIN"
 cat >"$CARGO_BIN/cargo" <<'STUB'
@@ -529,10 +540,13 @@ printf 'cargo %s\n' "$*" >>"$STUB_RECORD"
 if [ "${CARGO_FAIL:-}" = 1 ]; then
     exit 1
 fi
-[ "${CARGO_ELSEWHERE:-}" = 1 ] && exit 0
-mkdir -p target/release
-printf '#!/bin/sh\nexit 0\n' >target/release/shirabe
-chmod +x target/release/shirabe
+[ "${CARGO_SILENT:-}" = 1 ] && exit 0
+dir=${CARGO_TARGET_DIR:-$PWD/target}/release
+mkdir -p "$dir"
+printf '#!/bin/sh\nexit 0\n' >"$dir/shirabe"
+chmod +x "$dir/shirabe"
+echo '{"reason":"compiler-artifact","target":{"name":"serde","kind":["lib"]},"fresh":true,"executable":null}'
+printf '{"reason":"compiler-artifact","target":{"name":"shirabe","kind":["bin"]},"fresh":false,"executable":"%s"}\n' "$dir/shirabe"
 STUB
 chmod +x "$CARGO_BIN/cargo"
 
@@ -543,8 +557,10 @@ run_gate_cargo() {
     RC=$?
 }
 
-BUILD="cargo build --release --locked -p shirabe"
+BUILD="cargo build --release --locked -p shirabe --message-format=json-render-diagnostics"
 SKILL_GATE_BASE=$BASE STUB_FAIL=""
+unset CARGO_TARGET_DIR CARGO_BUILD_TARGET_DIR CARGO_BUILD_TARGET
+MOVED="$T/moved-target"
 
 commit_case edit:crates/shirabe/Cargo.toml edit:scripts/check-handoff.sh
 run_gate_cargo
@@ -569,13 +585,21 @@ printf '#!/bin/sh\nexit 0\n' >"$REPO/target/release/shirabe"
 chmod +x "$REPO/target/release/shirabe"
 touch -t 200001010000 "$REPO/crates/shirabe/Cargo.toml"
 run_gate_cargo
-expect "a tree build newer than the crates is used as SHIRABE_BIN with no build" 0 \
-    "script-cases --all SHIRABE_BIN=tree"
+expect "with cargo, cargo decides whether a build in the tree is current, whatever its time" 0 \
+    "$BUILD|script-cases --all SHIRABE_BIN=tree"
 touch -t 200001010000 "$REPO/target/release/shirabe"
 touch "$REPO/crates/shirabe/Cargo.toml"
 run_gate_cargo
 expect "a tree build older than the crates is rebuilt before script cases get SHIRABE_BIN" 0 \
     "$BUILD|script-cases --all SHIRABE_BIN=tree"
+# The build folder is elsewhere, and target/release holds an old build: the
+# script cases get the new one (shirabe#3058).
+touch -t 200001010000 "$REPO/target/release/shirabe"
+export CARGO_TARGET_DIR="$MOVED"
+run_gate_cargo
+unset CARGO_TARGET_DIR
+expect "with cargo's build folder elsewhere, script cases get the new build, not the old file in the tree" 0 \
+    "$BUILD|script-cases --all SHIRABE_BIN=$MOVED/release/shirabe"
 
 commit_case edit:crates/shirabe/Cargo.toml edit:scripts/check-handoff.sh
 mkdir -p "$T/preset"
@@ -592,8 +616,14 @@ expect "a preset executable SHIRABE_BIN reaches script cases as it is, with no b
 OUT=$(cd "$REPO" && STUB_RECORD="$RECORD" CARGO_FAIL=1 PATH="$CARGO_BIN:$PATH" \
     "$BASH_BIN" scripts/skill-gate.sh 2>&1)
 RC=$?
-expect "a failed build still runs script cases, without SHIRABE_BIN, and says the build failed" 0 \
-    "$BUILD|script-cases --all" "skill-gate: the build of shirabe failed" "skill-gate: 1 of 1 checks passed"
+expect "a failed build fails the script cases without running them, and says the build failed" 1 \
+    "$BUILD" "skill-gate: no shirabe from this tree: the build failed" "script-cases --all"
+: >"$RECORD"
+OUT=$(cd "$REPO" && STUB_RECORD="$RECORD" CARGO_SILENT=1 PATH="$CARGO_BIN:$PATH" \
+    "$BASH_BIN" scripts/skill-gate.sh 2>&1)
+RC=$?
+expect "so does a build that names no binary" 1 \
+    "$BUILD" "skill-gate: no shirabe from this tree: cargo built it but named no shirabe binary"
 
 commit_case edit:scripts/check-handoff.sh
 run_gate_cargo
@@ -680,15 +710,25 @@ export CARGO_FAIL=1
 run_gate_on "$CARGO_BIN:$BARE"
 unset CARGO_FAIL
 expect "suites part: a failed build ends the run before any suite" 2 "$BUILD" \
-    "skill-gate: no build of shirabe at $TREE_BIN"
+    "skill-gate: no build of shirabe (the build failed)"
 stale
-export CARGO_ELSEWHERE=1
+export CARGO_SILENT=1
 run_gate_on "$CARGO_BIN:$BARE"
-unset CARGO_ELSEWHERE
-expect "suites part: a build that leaves no file there ends the run too, an old file or not" 2 "$BUILD" \
-    "skill-gate: no build of shirabe at $TREE_BIN"
+unset CARGO_SILENT
+expect "suites part: a build that names no binary ends the run too, an old file or not" 2 "$BUILD" \
+    "skill-gate: no build of shirabe (cargo built it but named no shirabe binary)"
+stale
 run_gate_on "$BARE"
-expect "suites part: so does having no cargo" 2 "" "skill-gate: no build of shirabe at $TREE_BIN"
+expect "suites part: so does having no cargo, an old file or not" 2 "" \
+    "skill-gate: no build of shirabe (cargo is not on PATH)"
+stale
+export CARGO_TARGET_DIR="$MOVED"
+run_gate_on "$CARGO_BIN:$BARE"
+unset CARGO_TARGET_DIR
+expect "suites part: with cargo's build folder elsewhere the suites run" 0 \
+    "$BUILD|check-skill alpha part=suites|check-skill beta part=suites" \
+    "skill-gate: the suites find shirabe at $MOVED/release/shirabe"
+same "  ... and find the new build, not the old file in the tree" "$FOUND" "$MOVED/release/shirabe"
 
 run_gate_on "$CARGO_BIN:$INSTALLED:$BARE"
 expect "suites part, a shirabe on PATH (the Linux legs): nothing is built" 0 \
