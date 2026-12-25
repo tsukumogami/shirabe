@@ -281,7 +281,7 @@ cp "$T/niwa.calls" "$T/A.rules.calls" 2>/dev/null || : > "$T/A.rules.calls"
 # #12; each reader's output in $T/<label>.*.
 readers() {
     local s=$1 l=$2
-    [ "$(at "$s" --with-data '{"event":"resume"}')" = pick ] || { needf "$l: a resume brings pick: $(cat "$T/tick.err")"; return 1; }
+    [ "$(at "$s" --with-data '{"event":"resume"}')" = pick ] || { needf "$l: a resume brings pick:"$'\n'"$(tick_why "$s")"; return 1; }
     ctx "$s" coord/pick.json > "$T/$l.pick"
     [ "$(at "$s" --with-data '{"choice":"send_execution","unit":"lane-a","rationale":"its blocker landed"}')" = wait ] \
         || { needf "$l: lane-a's dispatch goes back to wait:"$'\n'"$(tick_why "$s")"; return 1; }
@@ -296,10 +296,10 @@ readers() {
         || { needf "$l: the run holds to wait:"$'\n'"$(tick_why "$s")"; return 1; }
     [ "$(at "$s" --with-data "$(jq -nc --arg r "PR #12 is ready; CI is green.
 $(bt_result "$(bt_round)")" '{event: "report", unit: "feat-2", report: $r}')")" = classify_report ] \
-        || { needf "$l: feat-2's report reaches classify_report: $(cat "$T/tick.err")"; return 1; }
-    [ "$(at "$s" --with-data '{"classification":"done"}')" = verify ] || { needf "$l: done reaches verify"; return 1; }
+        || { needf "$l: feat-2's report reaches classify_report:"$'\n'"$(tick_why "$s")"; return 1; }
+    [ "$(at "$s" --with-data '{"classification":"done"}')" = verify ] || { needf "$l: done reaches verify:"$'\n'"$(tick_why "$s")"; return 1; }
     [ "$(at "$s" --with-data '{"predicted":"recorded","prediction":"every job green"}')" = verified_confirm ] \
-        || { needf "$l: verify_board reaches verified_confirm: $(cat "$T/tick.err")"; return 1; }
+        || { needf "$l: verify_board reaches verified_confirm:"$'\n'"$(tick_why "$s")"; return 1; }
     (cd "$WD" && bash "$PS/land-check.sh" --session "$s" --pr 12 --no-seal) > "$T/$l.land" 2>&1
     echo "exit $?" >> "$T/$l.land"
     merge_pause_read "$s" > "$T/$l.merge" 2>&1
