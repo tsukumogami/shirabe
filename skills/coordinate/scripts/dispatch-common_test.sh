@@ -291,10 +291,9 @@ OUT=$(dc_with_deadline 30 echo hi); eq "deadline: output passes through a \$(...
 # slow start holds the deadline back instead of racing it. The watcher's sleep
 # does the waiting (its subshell inherits the function). A command that never
 # writes the file gets the deadline after a minute.
-# Each step leaves a line in $T/deadline, in the order they happen, with the
-# test's own $SECONDS. The lines are written and read by builtins alone: a
-# `date` or `cat` that failed on a busy host would lose one, and nothing would
-# say so, since the watcher's streams go nowhere.
+# Each step leaves a line in $T/deadline, in the order they happen, timed by
+# the test's own $SECONDS. The lines are written and read by builtins alone, so
+# a program that fails to run on a busy host can't lose one.
 deadline_when_ready() {
     local ready="$1" rc start=$SECONDS
     shift
@@ -318,17 +317,18 @@ deadline_when_ready() {
     return "$rc"
 }
 # deadline_notes: reads those lines after a call. NOTES is all of them, for a
-# failure. AFTER is the seconds from the end of the deadline's second to the
-# return, and empty when the call returned before that second was over.
+# failure. AFTER is the seconds from the start of the deadline's second to the
+# return, and empty unless that second was over by then.
 deadline_notes() {
-    local line over=""
+    local line started="" over=""
     NOTES=""
     AFTER=""
     while read -r line; do
         NOTES="$NOTES${NOTES:+; }$line"
         case "$line" in
-            "second over at "*) over=${line##* } ;;
-            *", returned at "*) [ -z "$over" ] || AFTER=$((${line##* } - over)) ;;
+            "second started at "*) started=${line##* } ;;
+            "second over at "*) over=yes ;;
+            *", returned at "*) [ -z "$over" ] || AFTER=$((${line##* } - started)) ;;
         esac
     done <"$T/deadline"
 }
@@ -338,14 +338,14 @@ sleep 120 >/dev/null & echo \$! >"$T/child"; wait
 EOF
 chmod +x "$T/forks.sh"
 OUT=$(deadline_when_ready "$T/child" dc_tree "$T/forks.sh"); RC=$?
-eq  "deadline under dc_tree: a command past it is 124" 124 "$RC"
 deadline_notes
+if [ "$RC" -eq 124 ]; then ok "deadline under dc_tree: a command past it is 124"; else bad "deadline under dc_tree: a command past it is 124" "$NOTES"; fi
 if [ -z "$AFTER" ]; then
-    bad "deadline under dc_tree: returns at the deadline" "it returned before the deadline's second was over: $NOTES"
+    bad "deadline under dc_tree: returns at the deadline" "the deadline's second wasn't seen to end before the return: $NOTES"
 elif [ "$AFTER" -lt 10 ]; then
     ok "deadline under dc_tree: returns at the deadline"
 else
-    bad "deadline under dc_tree: returns at the deadline" "it returned $AFTER s after the deadline: $NOTES"
+    bad "deadline under dc_tree: returns at the deadline" "it returned $AFTER s after the deadline started: $NOTES"
 fi
 CHILD=
 [ ! -s "$T/child" ] || read -r CHILD <"$T/child"
@@ -355,10 +355,10 @@ CHILD=
 END=$((SECONDS + 30))
 while [ -n "$CHILD" ] && [ "$SECONDS" -lt "$END" ] && kill -0 "$CHILD" 2>/dev/null; do sleep 0.05; done
 if [ -z "$CHILD" ]; then
-    bad "deadline under dc_tree: the command's child is stopped too" "the command never started its child"
+    bad "deadline under dc_tree: the command's child is stopped too" "the command never started its child: $NOTES"
 elif kill -0 "$CHILD" 2>/dev/null; then
     kill -KILL "$CHILD" 2>/dev/null
-    bad "deadline under dc_tree: the command's child is stopped too" "pid $CHILD still running"
+    bad "deadline under dc_tree: the command's child is stopped too" "pid $CHILD still running: $NOTES"
 else
     ok "deadline under dc_tree: the command's child is stopped too"
 fi
