@@ -419,7 +419,7 @@
     {"id": "test-skill-result",
      "run": ["scripts/run-suites.sh","--list","scripts/ci/build-and-test.list","--only","test-skill-result"],
      "class": "linux-bound",
-     "reason": "scripts/skill-result_test.sh, which reads its context keys from a fake koto of its own and builds nothing. No floor list names it, so no macOS run of it exists; hosted CI runs it on Linux only.",
+     "reason": "scripts/skill-result_test.sh, which reads its context keys from a fake koto of its own and builds nothing; rustc and the Rust inputs are here so the unit shares one tree with the cargo units. No floor list names it, so no macOS run of it exists; hosted CI runs it on Linux only.",
      "tools": ["jq","rustc"],
      "suites_inputs": ["rust","cargo-cache","koto"],
      "paths": ["scripts/skill-result.sh","scripts/skill-result_test.sh","koto-templates/skill-session.md","scripts/lib/koto-test-guard.sh","scripts/ci/build-and-test.list","scripts/lib/suite-run.sh","scripts/lib/suite-slice.sh","scripts/lib/suite-skip.sh","scripts/ci/declared-skips.tsv","scripts/run-suites.sh","scripts/check-skill.sh","scripts/check-bash-floor.sh","skills/coordinate/scripts/run-tests.sh","scripts/ci/skill-paths.tsv",".github/actions/**",".github/workflows/**"],
