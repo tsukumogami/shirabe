@@ -77,6 +77,10 @@ echo "== 2. a script that outlasts its limit: the way back to wait =="
 limit_runs() { mkdir -p "$HOME/.koto" && printf '[background]\nmax_timeout_secs = %s\n' "$1" > "$HOME/.koto/config.toml"; }
 unlimit_runs() { rm -f "$HOME/.koto/config.toml"; }
 [ ! -e "$HOME/.koto/config.toml" ] || bad "2: this suite's koto has no config to overwrite" "$(cat "$HOME/.koto/config.toml")"
+# The shipped limit, which --hold's 310 seconds and the directive's 330000 ms
+# are set from.
+eq "2: pick_facts ships with 300 seconds" 300 \
+    "$(sed -n '/^  pick_facts:$/,/^    gates:$/s/^      timeout_secs: //p' "$TPL")"
 if empty_run stuckpick; then
     BEFORE=$(record)
     VISIT=$(jq -rs '[.[] | select(.type == "default_action_executed" and .payload.state == "pick_facts") | .payload.duration_ms] | last | . / 1000 | ceil' "$(logf)")
