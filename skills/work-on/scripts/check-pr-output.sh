@@ -145,8 +145,8 @@
 #           own. <word> is `passed` (status done, every command that wasn't
 #           skipped exit 0, none timed out), `timed out` (one timed out) or
 #           `failed`. A command is skipped when its outcome is
-#           skipped-no-signoff, which the verdict counts as neither a pass nor
-#           a failure. With neither source, only the ids and the reason are
+#           skipped-no-signoff or definition-changed, neither of which was
+#           started, so neither is a pass or a failure. With neither source, only the ids and the reason are
 #           asked for;
 #         - when the next result passed with commands skipped, each of them
 #           appears as a code span holding its id followed by `skipped`, so

@@ -131,12 +131,12 @@ passed, one that failed stays failed, and the changed one is recorded as
 or a record that can't be read, never counts as passed. The run may then rest
 the changed unit, and only that one, on its hosted job at the same commit,
 and only when the unit's `paths` gained entries and nothing else about the
-check changed. A commit that takes a path away, adds an exclusion, changes
-the unit's `run` or any other field, or removes the unit gets no such leave,
-and neither does one that changes the hosted job's workflow. The job has to
-have passed, and its log has to show that it ran the unit. An empty `run` is
-a map error, which exits 2, and `/work-on` then runs the default branch's
-command in the working tree. The conditions are listed in
+check changed. A commit that takes a path away, changes the unit's `run` or
+any other field, or removes the unit gets no such leave, and neither does one
+that changes the hosted job's workflow. The job has to have passed, and its
+log has to show that it ran the unit. An empty `run`, or a `!` in `paths`, is
+a map error, which exits 2, and `/work-on` then runs the unit in the working
+tree with the command the map has at the merge-base. The conditions are listed in
 `skills/work-on/references/verification-map.md` (A unit the commit changes).
 
 What is compared is the unit as it would run on each side: here, under the

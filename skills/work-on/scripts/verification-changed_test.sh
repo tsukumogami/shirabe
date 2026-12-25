@@ -80,7 +80,7 @@ mkdir -p "$KOTO_STUB_STORE"
 export PATH="$WORKDIR/bin:$PATH"
 
 MAP=.claude/shirabe-extensions/verification-map.json
-LIST=scripts/ci/t.list
+LIST=scripts/ci/build-and-test.list
 WF=.github/workflows/suites.yml
 
 # --- fixtures ----------------------------------------------------------------
@@ -114,7 +114,7 @@ jobs:
     steps:
       - uses: ./.github/actions/setup
       - uses: ./tools/prep
-      - run: scripts/run-suites.sh --list scripts/ci/t.list
+      - run: scripts/run-suites.sh --list scripts/ci/build-and-test.list
 EOF
     cat > .github/workflows/caller.yml <<'EOF'
 name: caller
@@ -140,7 +140,7 @@ EOF
     echo base > src/main.txt
     echo base > docs/a.md
     jq -n '
-        def run($n): ["scripts/run-suites.sh", "--list", "scripts/ci/t.list", "--only", $n];
+        def run($n): ["scripts/run-suites.sh", "--list", "scripts/ci/build-and-test.list", "--only", $n];
         {schema: "shirabe-verification-map/v1",
          commands: {alpha: {run: run("alpha")}, beta: {run: run("beta")}, gamma: {run: run("gamma")}},
          entries: [{paths: ["src/**"], commands: ["alpha", "beta", "gamma"]}],
@@ -360,6 +360,8 @@ list_edit 's/^alpha | pr,push | src\/\*\*,scripts\/alpha.sh/alpha | pr,push | sr
 route_case "a narrowed path" 1 "it lost scripts/alpha.sh"
 fresh exclusion
 map_edit '(.coverage[] | select(.id == "alpha") | .paths) += ["!src/gen/**"]'
+# The real runner refuses a map with a `!` in paths, as it does an emptied run
+# (below), so it never writes this record. The library holds without that.
 route_case "an added exclusion" 1 "it gained the exclusion !src/gen/**"
 fresh list-exclusion
 map_edit '(.coverage[] | select(.id == "alpha") | .paths) += ["docs/**"]'
@@ -399,6 +401,18 @@ fresh list-command
 widen
 list_edit 's/scripts\/alpha.sh$/scripts\/beta.sh/'
 route_case "a command changed in the suite list alone" 1 "entry alpha of $LIST changed its command"
+fresh list-events
+widen
+list_edit 's/^alpha | pr,push |/alpha | pr |/'
+route_case "an entry's events changed" 1 "entry alpha of $LIST changed its events"
+fresh list-flags
+widen
+list_edit 's/^\(beta .*\) | - |/\1 | ready-only |/'
+route_case "another entry's flags changed" 1 "entry beta of $LIST changed its flags"
+fresh other-list
+widen
+echo '# another list' > scripts/ci/entry-floor.list
+route_case "a suite list that no changed unit names changed" 1 "touches scripts/ci/entry-floor.list"
 fresh new-entry
 widen
 echo 'delta | pr,push | src/** | - | scripts/beta.sh' >> "$LIST"
@@ -444,6 +458,16 @@ edited() {
 edited "a check that timed out beside it" 1 "another check timed out" "$OPEN_RESULT" \
     '(.commands[] | select(.id == "beta")) += {outcome: "timed-out-limit", timed_out: true, exit_status: 143}'
 says "a check that timed out beside it" "implementation_status: verification_rerun"
+# beta failed in an earlier attempt and was skipped in this one: a held skip.
+mkdir -p "$(dirname "$OPEN_RESULT")/attempts/1"
+jq '(.commands[] | select(.id == "beta")) += {outcome: "failed", exit_status: 1}' "$OPEN_RESULT" \
+    > "$(dirname "$OPEN_RESULT")/attempts/1/result.json"
+jq -c '{attempt: 1, folder: 1, head, merge_base, exit: 1, status, reason: "x", archived_at: .finished_at,
+        commands: [.commands[] | {id, exit_status, timed_out, duration_secs, log}]}' \
+    "$(dirname "$OPEN_RESULT")/attempts/1/result.json" > "$KOTO_STUB_STORE/$OPEN_SESSION/verification_attempts"
+edited "a check skipped after it failed beside it" 1 "another check timed out or was skipped without having passed" "$OPEN_RESULT" \
+    '(.commands[] | select(.id == "beta")) += {outcome: "skipped-no-signoff", exit_status: null}'
+rm -rf "$(dirname "$OPEN_RESULT")/attempts" "$KOTO_STUB_STORE/$OPEN_SESSION/verification_attempts"
 OUT=$("$VERDICT" --verdict --session "$OPEN_SESSION" --shared-branch docs/x 2>"$WORKDIR/verdict.err")
 RC=$?
 rc_is "a branch shared with other work items" 1
@@ -460,6 +484,7 @@ edited "a record whose maps are not the ones the commits hold" 1 "are not the on
 edited "a record that names no changed definition for the unit" 1 "names no changed definition for unit alpha" "$LOCAL_CI" \
     '(.units[] | select(.id == "alpha") | .definition_changed) = null'
 edited "a record whose drift check says nothing" 1 "does not say how the drift check ended" "$LOCAL_CI" '.drift_check = {}'
+edited "a record whose drift check did not run" 1 "it ended not-run" "$LOCAL_CI" '.drift_check.outcome = "not-run"'
 edited "a record that isn't one" 1 "the local runner's record could not be read" "$LOCAL_CI" '{}'
 edited "a result that says no record was stored" 1 "the local runner's record for a changed unit was not stored" "$OPEN_RESULT" \
     '(.commands[] | select(.id == "alpha") | .local_ci.record) = null'
@@ -568,6 +593,19 @@ if jq -e --arg wf "$WF" '.checks | length == 1 and .[0].id == "alpha" and (.[0].
 else
     fail "--record wrote $RECORD"
 fi
+# /execute's own record for a shared pull request takes no such part: its
+# --collect refuses the diff, and a record written anyway isn't valid.
+route --collect --session p-shared --head "$OPEN_HEAD" --base main --child "$OPEN_SESSION"
+rc_is "--collect over a child whose changed unit is on its record" 1
+says "--collect over a child whose changed unit is on its record" "touches $MAP"
+if [ ! -e "$KOTO_STUB_STORE/p-shared/hosted_of_record" ]; then pass "--collect: nothing recorded for the shared pull request"
+else fail "--collect recorded $(cat "$KOTO_STUB_STORE/p-shared/hosted_of_record")"; fi
+mkdir -p "$KOTO_STUB_STORE/p-shared"
+jq -c --arg s "$OPEN_SESSION" --arg h "$OPEN_HEAD" '.checks |= map(. + {session: $s, result_head: $h})' <<<"$RECORD" \
+    > "$KOTO_STUB_STORE/p-shared/hosted_of_record"
+route --check-record --session p-shared --head "$OPEN_HEAD"
+rc_is "a shared pull request's record that holds a changed unit" 1
+says "a shared pull request's record that holds a changed unit" "a pull request shared with other work items can't settle"
 RAN='run-suites: 20:53:50Z start beta; running: beta
 run-suites: 20:53:59Z end alpha, passed in 3 s; running: none
 run-suites: 20:53:59Z end alpha-two, failed in 3 s; running: none'
@@ -649,6 +687,40 @@ cat "$WORKDIR/record.new" > "$STUB_RECORD"
 verify s-moved
 rc_is "a record made before the hosted runner changed on main" 1
 says "a record made before the hosted runner changed on main" "touches scripts/run-suites.sh"
+
+# moved_case <label> <text>: main as edited in the working tree is committed,
+# the branch starts there, and the record is against the commit before. Nothing
+# but the added path differs since the merge-base, so only the second pair can
+# close the route.
+moved_case() {
+    local old name
+    name=$(basename "$PWD")
+    old=$(git rev-parse main)
+    git commit -q -am "$1"
+    fresh "work-$name"
+    widen
+    commit
+    record 16 agree "$ALPHA_CHANGED" "$BETA_OK" "$GAMMA_OK"
+    jq --arg b "$old" --arg m "$(git rev-parse "$old:$MAP")" '.default_commit = $b | .maps.default_branch = $m' \
+        "$STUB_RECORD" > "$WORKDIR/record.new"
+    cat "$WORKDIR/record.new" > "$STUB_RECORD"
+    verify "s-$name"
+    rc_is "$1" 1
+    says "$1" "$2"
+    says_not "$1" "since the merge-base"
+}
+mkfix moved-map
+git checkout -q main
+map_edit '.commands.beta.timeout_secs = 9'
+moved_case "the map changed on main after the record's commit" "the verification map changed against the default branch in more than the paths"
+mkfix moved-list
+git checkout -q main
+list_edit 's/^beta | pr,push |/beta | pr |/'
+moved_case "the suite list changed on main after the record's commit" "entry beta of $LIST changed its events against the default branch"
+mkfix moved-workflow
+git checkout -q main
+echo '# a comment' >> "$WF"
+moved_case "the job's workflow changed on main after the record's commit" "$WF changed against the default branch"
 
 echo "verification-changed_test: $PASS_COUNT passed, $FAIL_COUNT failed"
 [ "$FAIL_COUNT" -eq 0 ]

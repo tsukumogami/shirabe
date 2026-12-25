@@ -37,8 +37,8 @@
 #       (both vr_diff_check); a changed unit that misses one of its
 #       conditions.
 #       A child of /execute is not refused: /execute collects its record for
-#       the shared or node pull request (--collect). --shared-branch is
-#       accepted and no longer read.
+#       the shared or node pull request (--collect). The one exception is a
+#       changed unit: with --shared-branch the route is closed for it.
 #   --record [--reason <text>] [--head <sha> --child <session>@<head>]...
 #       Writes the koto key hosted_of_record, replacing any earlier one. The
 #       reason is --reason, else the context key hosted_route_reason, cleaned
@@ -144,14 +144,17 @@
 #     runs that entry from an unchanged workflow. The jobs come from that
 #     lookup, not from the map row's `hosted`;
 #   - vr_diff_check passes over both pairs that library compares. The map, the
-#     suite lists and the workflow files don't close it here, since the library
-#     has compared them entry by entry; every other closing path does;
+#     suite lists the units name and the workflow files don't close it here,
+#     since the library has compared them; every other closing path does;
 #   - the run is no child of /execute, whose pull request carries other
 #     children's changes too. --collect refuses such a child's record.
 # --read and --settled then ask one thing more of the green job: its log has to
 # show that it ran the unit's entry and that the entry passed (vr_ran_entry),
 # since a job is green too when the entry skipped itself or its paths didn't
-# match. A log that can't be read settles nothing.
+# match. A log that can't be read settles nothing. The log is the job's own
+# word: the suites' output is in it too, so a suite written to forge the
+# runner's line could. That can't turn a failure into a pass, since an entry
+# that failed fails the job, and one that skipped itself leaves its own line.
 #
 # The key hosted_of_record:
 #   {"head", "taken_at", "reason",
@@ -707,8 +710,9 @@ EOF
 # what the hosted job runs (vr_closing_paths, and VR_CLOSING_UNITS when
 # <units> is 1, a check being a coverage unit), and a check-skill.tsv edited
 # other than by added rows. <units> `changed` is for changed units: as 1, less
-# the map, the suite lists and .github/, which verification-changed.sh compares
-# itself. <mb> and <head> may then be the default branch's commit and the tree
+# the map, .github/ and the suite lists in VC_LISTS, which
+# verification-changed.sh compares itself; any other list still closes the
+# route. <mb> and <head> may then be the default branch's commit and the tree
 # of the head merged into it. Adds one cause per finding to VR_CAUSES (it does
 # not clear it); 0 when it added none.
 vr_diff_check() {
@@ -719,10 +723,9 @@ vr_diff_check() {
             s=("${PIPESTATUS[@]}"); [ "${s[0]}" = 0 ] && [ "${s[1]}" = 0 ]) \
         && closing=$({ vr_closing_paths "$root" "$mb" || exit 1
                        [ "$units" = 0 ] || printf '%s\n' "$VR_CLOSING_UNITS"; } \
-            | jq -Rsc --arg units "$units" --arg map "$VR_MAP_PATH" 'split("\n") | map(select(length > 0))
-                | if $units == "changed"
-                  then map(select(. != ".github/" and . != $map and (test("^scripts/ci/[^/]+[.]list$") | not)))
-                  else . end'
+            | jq -Rsc --arg units "$units" --arg map "$VR_MAP_PATH" --argjson lists "${VC_LISTS:-[]}" '
+                split("\n") | map(select(length > 0))
+                | if $units == "changed" then . - ([".github/", $map] + $lists) else . end'
             s=("${PIPESTATUS[@]}"); [ "${s[0]}" = 0 ] && [ "${s[1]}" = 0 ]); then
         hits=$(jq -rn --argjson changed "$changed" --argjson closing "$closing" '
             $changed[] | . as $p

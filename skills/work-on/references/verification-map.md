@@ -651,7 +651,9 @@ runaway, a command that could not start, a budget stop that left commands unstar
 pass and every other status are not. A command skipped as `skipped-no-signoff` counts
 neither way: beside a failure or a timeout the result is as eligible as without it, and
 the fresh suite asks the local runner about it again. A result in which nothing failed or
-timed out and something was skipped is `ineligible skipped-no-signoff`.
+timed out and something was skipped is `ineligible skipped-no-signoff`. A unit the commit
+changes counts neither way too, and with nothing failed or timed out beside it the result is
+`ineligible definition-changed`: a fresh suite would refuse the unit again.
 
 Archiving appends one line to the `verification_attempts` context key, a JSON Lines
 ledger, then moves `result.json` and `run.json` into `attempts/<n>/` next to that
@@ -735,7 +737,7 @@ n+1 at the same head and merge-base. For the last archived attempt there, it com
 archived attempt's own. It reads `passed` when the status is `done` and every command
 that wasn't skipped exited 0, `timed out` when a command timed out, and `failed`
 otherwise. After `passed`, the line names each command whose `outcome` in that result is
-`skipped-no-signoff`, as `` `<id>` skipped ``, so a check that didn't run never reads as
+`skipped-no-signoff` or `definition-changed`, as `` `<id>` skipped ``, so a check that didn't run never reads as
 one that passed. When neither source holds, the line needs only the ids and the reason.
 
 `check-pr-output.sh --rerun-record --session <session>` is the check, and
@@ -805,8 +807,8 @@ before it.
   |-----------|------|
   | `passed` | The command exited 0 inside its limit. |
   | `carried` | It didn't run: the session is a fix round, the run it follows passed this check (same `check`, same `argv`) at the carry base, the round's own diff doesn't select it, and that diff touches no shared code. See **A fix round's carry**. |
-  | `skipped-no-signoff` | It didn't run: the row is `signoff_only`, its id is a coverage unit, and the local runner reported the unit not run here (exit 0, 1 or 13, a readable record whose lines for the unit hold no failure and no pass). `exit_status` is `null`, `log` is the runner's log, and `local_ci.reason` holds the runner's reasons. |
-  | `definition-changed` | It didn't run: it is a coverage unit whose definition the commit changes, so the local runner started it under neither definition (exit 16, or 1 when another unit failed). `exit_status` is `null`, `log` is the runner's log, and `local_ci` holds the runner's `definition_changed` list for it. See [A unit the commit changes](#a-unit-the-commit-changes). |
+  | `skipped-no-signoff` | It didn't run: the row is `signoff_only`, its id is a coverage unit, and the local runner reported the unit not run here (exit 0, 1, 13 or 16, a readable record whose lines for the unit hold no failure and no pass). `exit_status` is `null`, `log` is the runner's log, and `local_ci.reason` holds the runner's reasons. |
+  | `definition-changed` | It didn't run: it is a coverage unit whose definition the commit changes, so the local runner started it under neither definition (exit 16, or 1 when another unit failed). `exit_status` is `null`, `log` is the runner's log, and `local_ci.reason` names the fields that changed. See [A unit the commit changes](#a-unit-the-commit-changes). |
   | `timed-out-limit` | The supervisor stopped it at its `timeout_secs` (or at the run's budget), and nothing shows a failure before the stop: its suite summary, if it wrote one, lists no failed suite, and its log has no failure line. `timed_out` is `true`. |
   | `timed-out-inside` | It exited nonzero inside its limit, its row declares `timeout_form`, its log reports at least one failure line, and every failure line matches the form. `timed_out` is `false`. |
   | `failed` | Anything else: a nonzero exit that isn't `timed-out-inside`, a stop at the limit whose summary lists a failed suite or whose log has a failure line, a runaway, or a command that never started. The `runaway` and `not_started` flags still say which of the last two it was, and neither is ever a timeout. |
@@ -899,7 +901,7 @@ With the route closed, a held skip exits as the check last did: 1 after a failur
 timeout. An attempt in which nothing failed or timed out isn't eligible for a re-run, so none
 is offered for a held skip alone.
 
-An `outcome` that the verdict doesn't know never passes either. Nothing says what it means for the
+An `outcome` the verdict doesn't know never passes either. Nothing says what it means for the
 change, so the verdict holds at exit 2, unless another command already refuses the result
 with 1, 3 or 4.
 
@@ -949,9 +951,9 @@ allowed for one change alone, a unit whose `paths` gained entries, since every o
 could make the check easier to pass. `verification-changed.sh` asks for all of these, and says
 which wasn't met; anything it can't read counts as not met:
 
-- the runner's record was made at the head, its drift check found nothing, the two maps it
-  names are the ones the commits hold, and `paths` is the one field it lists as changed for the
-  unit;
+- the runner's record was made at the head, its drift check ran and found the workflows and
+  the map agree, the two maps it names are the ones the commits hold, and `paths` is the one
+  field it lists as changed for the unit;
 - the map changed in nothing but the `paths` of units. In each of them the old entries are
   all still there, in their order, and no new one starts with `!`;
 - the unit's `run` starts one entry of a suite list, and that list still has the same entries
@@ -959,7 +961,7 @@ which wasn't met; anything it can't read counts as not met:
   gained globs, none starting with `!`, and an entry that ran on every change (`*`) still does;
 - a job the pull request starts for this change runs that entry. The job's workflow is
   unchanged, and so are every workflow that calls it, everything else under `.github/` but the
-  other workflow files, and each local action the workflow uses.
+  other workflow files, and each local action its own steps use.
 
 The map, the lists and the workflows are compared twice: from the merge-base to the head, and
 from the default branch commit the runner used to the head merged into it.
@@ -972,9 +974,9 @@ skip closes the route, and so does a branch shared with other work items (a chil
 | The commit | What happens |
 |------------|--------------|
 | adds entries to the unit's `paths`, and to its suite-list entry | exit 5: its hosted job may settle it, at the same head |
-| removes an entry from `paths`, reorders them, or adds an exclusion | exit 1 |
+| removes an entry from `paths`, or reorders them | exit 1 |
 | changes the unit's `run`, `env`, tools or any other field | exit 1 |
-| empties the unit's `run` | the runner refuses the whole map (exit 2), so every unit of the call runs in the working tree, with the command the merge-base's map gives it: the unit is held to its old command |
+| empties the unit's `run`, or adds an exclusion (`!`) to its `paths` | the runner refuses the whole map (exit 2), so every unit of the call runs in the working tree, with the command the merge-base's map gives it: the unit is held to its old command |
 | removes the unit | exit 1 |
 
 With the route closed the ways out are a commit that answers the message, landing the
@@ -1065,8 +1067,8 @@ needs.
 A changed unit has rules of its own, which stand in for some of those below. It needs no
 `hosted` in its row: its jobs are the ones that run its suite-list entry, found in the
 workflows. It closes the route under the conditions
-[above](#a-unit-the-commit-changes), so its own map and list may change, and other workflow
-files too; every other path below still closes it, in both comparisons.
+[above](#a-unit-the-commit-changes), so the map and its own suite list may change, and other
+workflow files too; every other path below still closes it, in both comparisons.
 
 `--open` decides whether the route is open, for the stored result at this head and
 merge-base. It is closed, with each cause on stderr, by any of: a timed-out check or a held
@@ -1170,7 +1172,8 @@ included. The exception is `/execute`'s read refused before it knows the pull re
 or one that finds such a wait saved: that limit runs from the first refusal too. Marking the
 pull request ready and `--settled` always read afresh, and refuse while such a wait is on.
 
-A child of `/execute` takes the route like any run, and still ends with `pr_status: shared`:
+A child of `/execute` takes the route like any run, except for a
+[changed unit](#a-unit-the-commit-changes), and still ends with `pr_status: shared`:
 the pull request it would have read is `/execute`'s. `/execute` writes its own record for the
 pull request it owns (`--collect`), at that pull request's head, from the children's records:
 the union of their checks, each part naming its child, one reason built from theirs, and its

@@ -16,14 +16,16 @@
 #   vc_check <root> <head> <merge-base> <local-ci record> <unit ids json>
 #       0 when the hosted job may settle every one of the units, else 1 with
 #       VC_CAUSES, one per line. Sets VC_UNITS to {<unit id>: {entry: <its
-#       suite list entry>, jobs: [{workflow, job}]}}, VC_DEFAULT to the default
+#       suite list entry>, jobs: [{workflow, job}]}}, VC_LISTS to the suite
+#       lists it compared (a JSON array of paths), VC_DEFAULT to the default
 #       branch commit the record was made against and VC_TREE to the tree of
 #       <head> merged into it; the caller holds that pair to its own diff
-#       checks too.
+#       checks too, over every other closing path.
 #
 # The conditions:
-#   1. The record is a local runner's, made at <head>, its drift check found
-#      nothing, and the two maps it read are the ones the commits hold now.
+#   1. The record is a local runner's, made at <head>, its drift check ran and
+#      found the hosted workflows and the map agree, and the two maps it read
+#      are the ones the commits hold now.
 #   2. It names a changed definition for each unit, in the field `paths` alone.
 #   3. The verification map differs only in units' `paths`, and each such list
 #      only gained entries: the old ones are all there, in their order, and
@@ -35,7 +37,10 @@
 #   5. A job the pull request starts runs the entry (ci-argv-jobs.sh). The
 #      job's workflow is unchanged, and so are every workflow that calls it,
 #      directly or through another, everything else under .github/ but the
-#      other workflow files, and each local action the workflow uses.
+#      other workflow files, and each local action its own steps use. Not
+#      followed: a workflow the job's workflow calls, and an action outside
+#      .github/ that one of those actions uses; the job's log still has to
+#      show that the entry ran and passed.
 # 3, 4 and 5 are asked of two pairs: the merge-base and <head>, which is what
 # the commit changes, and the default branch commit of the record and <head>
 # merged into it, which is what the local runner and the hosted job compare.
@@ -51,6 +56,7 @@ VC_DIR=${BASH_SOURCE[0]%/*}
 VC_MAP_PATH=.claude/shirabe-extensions/verification-map.json
 VC_CAUSES=""
 VC_UNITS="{}"
+VC_LISTS="[]"
 VC_DEFAULT=""
 VC_TREE=""
 
@@ -211,8 +217,10 @@ vc_record() {
     if [ ! -f "$2" ] || ! out=$(jq -r --arg head "$1" --argjson ids "$3" '
             if .schema != "shirabe-local-ci-record/v1" or (.units | type) != "array" then error("no record") else . end
             | (if .commit != $head then "the local runner'"'"'s record is for commit \(.commit), not \($head)" else empty end),
-              (if .drift_check.outcome == "findings" then "the drift check found the hosted workflows and the map disagree"
-               elif (.drift_check.outcome | type) != "string" then "the local runner'"'"'s record does not say how the drift check ended" else empty end),
+              (if .drift_check.outcome == "agree" then empty
+               elif .drift_check.outcome == "findings" then "the drift check found the hosted workflows and the map disagree"
+               elif (.drift_check.outcome | type) != "string" then "the local runner'"'"'s record does not say how the drift check ended"
+               else "the drift check did not find that the hosted workflows and the map agree: it ended \(.drift_check.outcome)" end),
               (if ([.default_commit, .maps.default_branch, .maps.merge_commit] | all(type == "string" and test("^[0-9a-f]{40,64}$")))
                   and (.default_branch | type) == "string" and .default_branch != ""
                then empty else "the local runner'"'"'s record does not name the default branch commit and the maps it compared" end),
@@ -234,7 +242,7 @@ vc_record() {
 # vc_check: see the header.
 vc_check() {
     local root=$1 head=$2 mb=$3 rec=$4 ids=$5 dir rc=0
-    VC_CAUSES=""; VC_UNITS="{}"; VC_DEFAULT=""; VC_TREE=""
+    VC_CAUSES=""; VC_UNITS="{}"; VC_LISTS="[]"; VC_DEFAULT=""; VC_TREE=""
     vc_record "$head" "$rec" "$ids" || return 1
     dir=$(mktemp -d "${TMPDIR:-/tmp}/verification-changed.XXXXXX") \
         || { vc_cause "could not create a temporary directory"; return 1; }
@@ -280,7 +288,8 @@ vc_compare() {
         return 1
     fi
     [ -z "$bad" ] || { vc_causes "$bad"; return 1; }
-    lists=$(jq -r '[.[].argvs[0][2]] | unique[]' <<<"$targets")
+    VC_LISTS=$(jq -c '[.[].argvs[0][2]] | unique' <<<"$targets")
+    lists=$(jq -r '.[]' <<<"$VC_LISTS")
 
     while read -r old new where; do
         vc_maps "$root" "$old" "$new" "$where" "$dir"
