@@ -23,7 +23,13 @@
 # Exit codes: the suite's (0 pass, 1 fail, 87 skipped), 2 usage.
 
 set -uo pipefail
-[ "$#" -eq 1 ] || { echo "usage: run-end.sh work-on | execute | coordinated | shared"; exit 2; }
+usage() { echo "usage: run-end.sh work-on | execute | coordinated | shared"; exit 2; }
+[ "$#" -eq 1 ] || usage
+# scripts/lib/check-evals-shape.py --case-parts reads the parts from this case.
+case "$1" in
+    work-on | execute | coordinated | shared) ;;
+    *) usage ;;
+esac
 # The path is spelled from the root so scripts/check-macos-suites.sh sees the
 # suite start here, which is its way onto macOS.
 exec bash "$(dirname "$0")/../../scripts/run-close_test.sh" "$1"

@@ -1344,7 +1344,7 @@ for p in "$WO closing_check" "$WO exit_closing" "$EX closing_check" "$CO closing
     has "$(basename "${p% *}") ${p##* }: past 20 lines, 20 of them and both numbers" \
         'Whenever `closing_detail` would name more than 20 lines, it names 20 and says how many files and how many commits there are; when there are both, the 20 hold at least one of each' "$T"
     has "$(basename "${p% *}") ${p##* }: a list koto cut is read from the check itself" \
-        'When the gate says `findings_truncated: true`, koto shows only part of the list: run `{{PLUGIN_ROOT}}/scripts/run-close.sh check {{SESSION_NAME}}` for all of it' "$T"
+        'When the gate says `findings_truncated: true`, koto shows only part of the list: from the worktree, run `{{PLUGIN_ROOT}}/scripts/run-close.sh check {{SESSION_NAME}}` for all of it' "$T"
     has "$(basename "${p% *}") ${p##* }: an older file this run changed is named without a brief too" \
         'if it did, say so in the brief, and in `closing_detail` when you submit `blocked`' "$T"
 done

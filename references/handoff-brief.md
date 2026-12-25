@@ -560,7 +560,9 @@ branch: a branch made from `origin/main` and pushed without `-u` still has
 worktree when the run opened is recorded then, named at the end and not blocked
 on. The record holds paths, not contents, so a change the run made to such a file
 isn't seen: `run-close.sh write` says so, and the brief names the first 20 of them,
-counts the rest, and says this run may have changed them too. A run that carries
+counts the rest, and says this run may have changed them too. A run that ends as
+blocked usually writes no brief, so the agent names in `closing_detail` each such file
+the run did change. A run that carries
 on another's work takes that run's record instead: a fix round, a run that continues a waiting one, and an `/execute` run that replaces a
 finished one. So a file that appeared since the earlier run opened stops it. When
 the earlier run has no record, a replacing `/execute` run records what is there

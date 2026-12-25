@@ -5560,8 +5560,9 @@ what couldn't be checked. Scratch you moved away and the `there before this run`
 don't stand in the way. Whenever `closing_detail` would name more than 20 lines, it names
 20 and says how many files and how many commits there are; when there are both, the 20
 hold at least one of each. When the gate says `findings_truncated: true`, koto shows only
-part of the list: run `{{PLUGIN_ROOT}}/scripts/run-close.sh check {{SESSION_NAME}}` for
-all of it, which prints each line twice, the second time as a finding.
+part of the list: from the worktree, run
+`{{PLUGIN_ROOT}}/scripts/run-close.sh check {{SESSION_NAME}}` for all of it, which prints
+everything in the way twice, the second time as a finding.
 
 Otherwise clear what is this run's:
 
@@ -7491,9 +7492,9 @@ files first, then commits, and what couldn't be checked. Scratch you moved away 
 `there before this run` lines don't stand in the way. Whenever `closing_detail` would name
 more than 20 lines, it names 20 and says how many files and how many commits there are;
 when there are both, the 20 hold at least one of each. When the gate says
-`findings_truncated: true`, koto shows only part of the list: run
+`findings_truncated: true`, koto shows only part of the list: from the worktree, run
 `{{PLUGIN_ROOT}}/scripts/run-close.sh check {{SESSION_NAME}}` for all of it, which prints
-each line twice, the second time as a finding.
+everything in the way twice, the second time as a finding.
 
 First run `gh pr view --json state --jq .state`. When it prints `MERGED`, commit nothing
 and push nothing: a commit made or pushed now is in no pull request, and a push can bring
