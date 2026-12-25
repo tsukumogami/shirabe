@@ -152,10 +152,10 @@ fn code_block(command: &str) -> String {
 }
 
 /// The context, the problem or the question as its own paragraph. Another
-/// session's goes through [`untrusted::text`]. With [`Source::Stored`] it is
-/// shown as plain text: the [`opening_marks`] at its start, past any spaces
-/// and list or quote markers, are escaped, and every other character stays as
-/// written, so a path or a quote reads as it was stored. Each is one line,
+/// session's goes through [`untrusted::text`]. With [`Source::Stored`], a code
+/// fence or an HTML tag at its start is shown as typed: the [`opening_marks`]
+/// there, past any spaces and list or quote markers, are escaped, and every
+/// other character stays as written. Each is one line,
 /// checked where the content is read. The options, the ground and the rest
 /// need none of this, since each follows its label on one line.
 fn paragraph(s: &str, source: Source) -> String {

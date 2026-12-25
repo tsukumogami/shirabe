@@ -1531,27 +1531,27 @@ if [ -n "$Q_TICKED" ] && jq -e --arg q "$Q_TICKED" --arg c "$TICKED" '.prompts[0
 else
     fail "a command holding backquotes and an asterisk: $(cat "$T/raise.out" "$T/raise.err" "$T/ticked-render.out" "$T/ticked.err")"
 fi
-# The ask's text is shown as plain text, by identity and with --need, and the
-# command stays alone in its block.
+# A code fence at the start of a part of the ask's text is shown as typed, by
+# identity and with --need, and the command stays alone in its block.
 # shellcheck disable=SC2016
-PLAIN_IN='```sh is the first word.'
+FENCE_IN='```sh is the first word.'
 # shellcheck disable=SC2016
-PLAIN_OUT='\`\`\`sh is the first word.'
-jq --arg c "$TICKED" --arg x "$PLAIN_IN" '. + {command: $c, context: $x}' "$T/plain.json" >"$T/as-plain.json"
-raise asker "$T/as-plain.json" --attempt "$(attempt asker)"
-Q_PLAIN=$(jq -r '.identity // empty' "$T/raise.out")
-"$SHIRABE" question render "$Q_PLAIN" >"$T/as-plain.out" 2>"$T/as-plain.err"
-jq 'del(.options) + {need: "reserved-step", needed: "Run the listing.", label: "plain need"}' "$T/as-plain.json" >"$T/plain-need.json"
-raise asker "$T/plain-need.json"
-Q_PLAIN_NEED=$(jq -r '.identity // empty' "$T/raise.out")
-"$SHIRABE" question render --need "$Q_PLAIN_NEED" >"$T/plain-need.out" 2>>"$T/as-plain.err"
-for form in as-plain plain-need; do
-    if jq -e --arg c "$TICKED" --arg x "$PLAIN_OUT" --arg in "$PLAIN_IN" '.prompts[0]
+FENCE_OUT='\`\`\`sh is the first word.'
+jq --arg c "$TICKED" --arg x "$FENCE_IN" '. + {command: $c, context: $x}' "$T/plain.json" >"$T/fence-ask.json"
+raise asker "$T/fence-ask.json" --attempt "$(attempt asker)"
+Q_FENCE=$(jq -r '.identity // empty' "$T/raise.out")
+"$SHIRABE" question render "$Q_FENCE" >"$T/fence-ask.out" 2>"$T/fence-ask.err"
+jq 'del(.options) + {need: "reserved-step", needed: "Run the listing.", label: "fence need"}' "$T/fence-ask.json" >"$T/fence-need.json"
+raise asker "$T/fence-need.json"
+Q_FENCE_NEED=$(jq -r '.identity // empty' "$T/raise.out")
+"$SHIRABE" question render --need "$Q_FENCE_NEED" >"$T/fence-need.out" 2>>"$T/fence-ask.err"
+for form in fence-ask fence-need; do
+    if jq -e --arg c "$TICKED" --arg x "$FENCE_OUT" --arg in "$FENCE_IN" '.prompts[0]
         | (.text | contains("\n\n" + $x + "\n\n") and contains("\n\nCommand:\n\n````\n" + $c + "\n````\n\n"))
         and (.questions[0].question | startswith($in + "\n\n"))' "$T/$form.out" >/dev/null; then
-        pass "the ask's text is shown as plain text with its command in a code block ($form)"
+        pass "a code fence at the start of a part of the ask's text is shown as typed, with the command in a code block ($form)"
     else
-        fail "the ask's text as plain text ($form): $(cat "$T/raise.out" "$T/raise.err" "$T/$form.out" "$T/as-plain.err")"
+        fail "a code fence at the start of a part of the ask's text ($form): $(cat "$T/raise.out" "$T/raise.err" "$T/$form.out" "$T/fence-ask.err")"
     fi
 done
 BAD_ATTEMPT=$(attempt asker)

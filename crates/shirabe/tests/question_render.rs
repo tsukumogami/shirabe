@@ -894,7 +894,7 @@ fn by_identity_and_as_a_need(v: &Value) -> [Value; 2] {
 }
 
 #[test]
-fn the_asks_text_is_shown_as_plain_text() {
+fn a_fence_or_a_tag_at_the_start_of_the_asks_text_is_shown_as_typed() {
     let command = "ls *.md `cat list`";
     for (written, shown) in [
         ("```sh is the first word.", "\\`\\`\\`sh is the first word."),
