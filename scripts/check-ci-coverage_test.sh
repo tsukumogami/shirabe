@@ -818,6 +818,11 @@ suites_action "$ROOT" "        YQ_VERSION: v4.47.1" "$YQ_SUMS$YQ_SHA_MAC"
 list_ci "$ROOT" "" "$SUITES_STEP" "" "" ""
 bound "the suites setup action with a macOS yq digest, and a pin with no darwin-arm64 download, is a finding" "rule 2" "job checks" "setup-suites" "$YQ_SHA_MAC" "no download"
 ROOT=$(build list-agree)
+list_map "$YQ_PIN"
+suites_action "$ROOT" "        YQ_VERSION: v4.47.1"
+list_ci "$ROOT" "" "$SUITES_STEP" "" "" ""
+agrees "the suites setup action with no macOS yq digest, and a pin with no darwin-arm64 download, agrees"
+ROOT=$(build list-agree)
 suites_action "$ROOT" "        YQ_VERSION: v4.47.1"
 list_ci "$ROOT" "" "$SUITES_STEP" "" "" ""
 bound "the suites setup action's yq with no pin is a finding" "rule 2" "job checks" "setup-suites" "pins no yq"
