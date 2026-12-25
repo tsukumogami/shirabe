@@ -72,7 +72,7 @@ use std::path::Path;
 
 use serde_json::{json, Value};
 
-use super::{content, koto, Failure};
+use super::{content, koto, CauseKind, Failure};
 use crate::question_guard::{
     parse_timestamp, NOT_TYPED_ORIGIN_KINDS, NOT_TYPED_TURN_ORIGINS, QUESTION_TOOL,
     TYPED_PROMPT_SOURCES,
@@ -263,6 +263,21 @@ impl Doubt {
     /// The refusal for a pick this doubt keeps from being recorded. It never
     /// says what a later message held.
     pub fn refusal(self, identity: &str) -> Failure {
+        let kind = match self {
+            Doubt::Record => CauseKind::Unread,
+            // It covers both a record that doesn't say and one that can't be
+            // read as far as the pick.
+            Doubt::Place => CauseKind::Unclear,
+            Doubt::AskedAgain
+            | Doubt::Secret
+            | Doubt::Origin
+            | Doubt::Unshowable
+            | Doubt::TooLong => CauseKind::Refused,
+        };
+        self.message(identity).cause_kind(kind)
+    }
+
+    fn message(self, identity: &str) -> Failure {
         let why = match self {
             Doubt::AskedAgain => return Failure::refused(
                 "turn",
@@ -1023,7 +1038,17 @@ fn is(v: &Value, key: &str, want: &str) -> bool {
 /// the bound, or a failed read, counts anywhere.
 /// A pick the record can't place has an empty `turn` and doubt `Place`.
 pub fn read(path: &Path, call: &str, position: usize) -> Option<Pick> {
-    let mut reader = BufReader::with_capacity(1 << 16, File::open(path).ok()?);
+    look(path, call, position).0
+}
+
+/// [`read`], and whether the record could be opened and read: when it
+/// couldn't, another read may find what this one didn't.
+pub fn look(path: &Path, call: &str, position: usize) -> (Option<Pick>, bool) {
+    let Ok(file) = File::open(path) else {
+        return (None, false);
+    };
+    let mut reader = BufReader::with_capacity(1 << 16, file);
+    let mut failed = false;
     let mut line = Vec::new();
     let mut end = 0u64;
     let mut called = false;
@@ -1042,7 +1067,11 @@ pub fn read(path: &Path, call: &str, position: usize) -> Option<Pick> {
         {
             Ok(0) => break false,
             Ok(n) if n as u64 <= MAX_LINE => n,
-            _ => break true,
+            Ok(_) => break true,
+            Err(_) => {
+                failed = true;
+                break true;
+            }
         };
         let from = end;
         end += n as u64;
@@ -1116,12 +1145,12 @@ pub fn read(path: &Path, call: &str, position: usize) -> Option<Pick> {
     let (turn, end, at) = match pick {
         Some(p) if !p.0.is_empty() => p,
         // Placed nowhere: read past, but in no turn, or not reached.
-        Some((_, end, at)) => return Some(Pick::unplaced(end, at)),
-        None if unread => return Some(Pick::unplaced(end, None)),
-        None => return None,
+        Some((_, end, at)) => return (Some(Pick::unplaced(end, at)), !failed),
+        None if unread => return (Some(Pick::unplaced(end, None)), !failed),
+        None => return (None, !failed),
     };
     let ended = unread || since.prompted || since.turns.iter().any(|t| t.turn != turn);
-    Some(Pick {
+    let pick = Pick {
         end,
         at,
         asked_at,
@@ -1132,7 +1161,8 @@ pub fn read(path: &Path, call: &str, position: usize) -> Option<Pick> {
             since.settle(&turn)
         },
         turn,
-    })
+    };
+    (Some(pick), !failed)
 }
 
 #[cfg(test)]
@@ -1219,6 +1249,25 @@ mod tests {
 
     fn ids(want: &[&str]) -> Result<Vec<String>, Doubt> {
         Ok(want.iter().map(|s| s.to_string()).collect())
+    }
+
+    #[test]
+    fn a_doubts_refusal_says_whether_another_run_could_differ() {
+        for (doubt, kind) in [
+            (Doubt::Record, "unread"),
+            (Doubt::Place, "unclear"),
+            (Doubt::AskedAgain, "refused"),
+            (Doubt::Secret, "refused"),
+            (Doubt::Origin, "refused"),
+            (Doubt::Unshowable, "refused"),
+            (Doubt::TooLong, "refused"),
+        ] {
+            let f = doubt.refusal("sid-a/000000000001");
+            assert_eq!(f.extra.get("cause_kind"), Some(&json!(kind)), "{doubt:?}");
+            assert_eq!(f.field.as_deref(), Some("turn"), "{doubt:?}");
+        }
+        let f = typed_since("sid-a/000000000001", &[], 0, false, "retry", 1);
+        assert!(!f.extra.contains_key("cause_kind"));
     }
 
     #[test]

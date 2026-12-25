@@ -256,15 +256,19 @@ a combined read that came back without the question; see its refusals under
 [`shirabe question answer`](#shirabe-question-answer).) The error
 carries `recorded: false`, `owed: true`, `identity`, `cause` (the read's code
 and message), and `retry`, the command that records the answer, as an
-argument list and as one shell line in `retry_command`. Run an answer's retry
+argument list and as one shell line in `retry_command`. An `answer` error also
+carries `chosen`, the reply the owner picked or the option a typed reply chose,
+and `picked_at`, when they picked or typed it (UTC). Each is left out when it
+isn't known, and a picked reply with the shape of a secret is never printed. Run an answer's retry
 now, once, allowing the seconds the message names. A pick's retry can work in a
 later turn of the same harness session
 too, only on the terms [a pick from an earlier turn](#a-pick-from-an-earlier-turn)
 gives; otherwise the question is asked again. A settle's can run whenever koto
 answers. A typed
-reply's (`--typed`) works only in the turn the person typed it in: run it at
-once, and after that turn the question has to be asked again, as the message
-says. What the retry needs is in it:
+reply's (`--typed`) works only in the turn the person typed it in, which
+`--typed-turn` in it names: run it at
+once, and after that turn it is refused (exit 1, `field: turn`) and the question
+has to be asked again. What the retry needs is in it:
 
 - for `answer`, the identity, `--in` when given, and `--call` and
   `--position` once the call was found (also as `call`, `position` and
@@ -1076,6 +1080,12 @@ Output: `identity`, `session`, `id`, `prompt`, `reading` (as koto prints it)
 and `text`, with `recorded_in` and `resolved` when `--in` was left off or
 redirected.
 
+A refusal of a pick can carry `cause_kind`, which says whether running the same
+command again could change it: `refused` when it can't, `unread` when something
+couldn't be read just now, so a later run may record the pick, and `unclear`
+when the command can't tell which. Read a refusal without it as `unclear`. A
+typed reply's refusal carries only `refused`.
+
 Refusals:
 
 - exit 3 first, whatever else is wrong, when koto is missing or below the
@@ -1095,7 +1105,8 @@ Refusals:
   the owner picked. Nothing is recorded and the question stays open;
 - exit 1 with `field: turn` when the call is in an earlier turn and the owner
   may have changed their mind since
-  ([a pick from an earlier turn](#a-pick-from-an-earlier-turn));
+  ([a pick from an earlier turn](#a-pick-from-an-earlier-turn)), or when
+  `--typed-turn` names a turn that can't be shown to be the session's latest;
 - exit 1 with `field: records` when koto holds something for the question that
   could be another answer, or can't say that it read everything
   ([what koto holds besides the answer](#what-koto-holds-besides-the-answer));
@@ -1145,8 +1156,8 @@ Refusals:
   other than the owner isn't listed. Nothing is recorded. When the machine
   can't be told, a pick's refusal carries `owed: true` and the command to run
   again once the read works, in this turn or a later one, in the fields the
-  exit-10 error has: `retry`, `retry_command`, `retry_from` and
-  `harness_session`. It still exits 1. A typed reply's says the question has to
+  exit-10 error has: `retry`, `retry_command`, `retry_from`,
+  `harness_session`, `chosen` and `picked_at`. It still exits 1. A typed reply's says the question has to
   be asked again and carries no `retry`, and neither does the refusal for a
   question raised on another machine, which names that machine in `raised_on`. Enrolling an owner key on
   this machine (`koto owner trust`) makes the combined read unnecessary;

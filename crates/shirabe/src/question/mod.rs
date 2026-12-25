@@ -596,6 +596,11 @@ struct AnswerArgs {
     /// words: the turn's whole text, read from the record.
     #[arg(long, requires = "typed")]
     words: bool,
+    /// With --typed: the turn the owner typed the reply in, which the printed
+    /// retry names. When the session's latest turn isn't that one, or can't be
+    /// shown to be, nothing is recorded and the question has to be asked again.
+    #[arg(long, value_name = "TURN_ID", requires = "typed")]
+    typed_turn: Option<String>,
     /// How long koto's combined read may take, in whole seconds from 1 to
     /// 540, in place of SHIRABE_KOTO_READ_TIMEOUT and the default of 80. The
     /// retry printed when that read ran out of time carries it. `answer`
@@ -758,6 +763,19 @@ pub struct Failure {
     pub extra: Box<Map<String, Value>>,
 }
 
+/// What a refusal of `answer` shows about running the same command again,
+/// printed as `cause_kind`. A refusal printed without one shows neither.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CauseKind {
+    /// Running it again can't change the refusal.
+    Refused,
+    /// Something couldn't be read just now, so running it again may record
+    /// the pick.
+    Unread,
+    /// What was read doesn't tell which of the two it is.
+    Unclear,
+}
+
 impl Failure {
     fn new(exit: u8, code: &str, message: impl Into<String>) -> Self {
         Failure {
@@ -799,6 +817,14 @@ impl Failure {
     fn with(mut self, key: &str, v: Value) -> Self {
         self.extra.insert(key.to_string(), v);
         self
+    }
+    fn cause_kind(self, kind: CauseKind) -> Self {
+        let kind = match kind {
+            CauseKind::Refused => "refused",
+            CauseKind::Unread => "unread",
+            CauseKind::Unclear => "unclear",
+        };
+        self.with("cause_kind", json!(kind))
     }
 }
 
@@ -5084,6 +5110,8 @@ fn withdraw_cmd(a: &WithdrawArgs, in_: &str) -> Result<Value, Failure> {
 struct AnswerKnown {
     call: Option<(String, usize)>,
     in_: Option<String>,
+    /// With --typed: the turn the reply was read from, and when it was typed.
+    typed: Option<(String, Option<i64>)>,
     /// Set when koto's combined read was stopped at its cap.
     read_time: Option<ReadTime>,
 }
@@ -5127,6 +5155,7 @@ fn answer_cmd(a: &AnswerArgs) -> Result<Value, Failure> {
     let mut known = AnswerKnown {
         call: a.call.clone().zip(a.position.map(|p| p as usize)),
         in_: a.in_.clone(),
+        typed: None,
         read_time: None,
     };
     let reads = match a.call_timeout {
@@ -5145,10 +5174,12 @@ fn answer_cmd(a: &AnswerArgs) -> Result<Value, Failure> {
 }
 
 /// The argv that runs this `answer` again, with the call and position once
-/// found and `through` as its --unrelated-through.
+/// found, `typed_turn` as its --typed-turn and `through` as its
+/// --unrelated-through.
 fn answer_argv(
     a: &AnswerArgs,
     call: Option<&(String, usize)>,
+    typed_turn: Option<&str>,
     through: Option<&str>,
     call_timeout: u64,
     read_timeout: Option<u64>,
@@ -5168,6 +5199,9 @@ fn answer_argv(
         }
     }
     let mut flag = |name: &str, value: String| argv.extend([name.to_string(), value]);
+    if let Some(turn) = typed_turn {
+        flag("--typed-turn", turn.to_string());
+    }
     if let Some((c, p)) = call {
         flag("--call", c.clone());
         flag("--position", p.to_string());
@@ -5192,6 +5226,7 @@ fn answer_argv(
 fn answer_retry(
     a: &AnswerArgs,
     call: Option<&(String, usize)>,
+    typed_turn: Option<&str>,
     through: Option<&str>,
     longest: Duration,
     stopped: Option<u64>,
@@ -5199,8 +5234,43 @@ fn answer_retry(
     let set = koto::fleet_read_timeout_set().ok().flatten();
     let given = stopped.or(a.read_timeout).or(set.map(|d| d.as_secs()));
     let (read, whole) = answer_retry_secs(koto::call_timeout(), longest, given, through.is_some());
-    let argv = answer_argv(a, call, through, longest.as_secs(), given.map(|_| read));
+    let secs = longest.as_secs();
+    let argv = answer_argv(a, call, typed_turn, through, secs, given.map(|_| read));
     (argv, read, whole)
+}
+
+/// What the owner chose (`chosen`) and when (`picked_at`), for an error that
+/// prints a retry: from the record for the pick at `call`, and from --option
+/// and the turn it was typed in for a typed reply. Each is left out when it
+/// isn't known, and a picked reply with the shape of a secret always is.
+fn owners_choice(
+    a: &AnswerArgs,
+    known: &AnswerKnown,
+    call: Option<&(String, usize)>,
+) -> Map<String, Value> {
+    let (chosen, at) = if a.typed {
+        (a.option.clone(), known.typed.as_ref().and_then(|t| t.1))
+    } else {
+        match call.zip(session::answer_record()) {
+            Some(((c, p), path)) => (
+                answer::reply_text(&path, c, *p).filter(|r| !content::holds_secret(r)),
+                late::read(&path, c, *p).and_then(|pick| pick.at),
+            ),
+            None => (None, None),
+        }
+    };
+    let at = at.and_then(|ms| u64::try_from(ms).ok()).map(|ms| {
+        let at = std::time::UNIX_EPOCH + Duration::from_millis(ms);
+        shirabe::dashboard::time::Timestamp::from_system(at).to_rfc3339()
+    });
+    let mut fields = Map::new();
+    if let Some(c) = chosen {
+        fields.insert("chosen".into(), json!(c));
+    }
+    if let Some(at) = at {
+        fields.insert("picked_at".into(), json!(at));
+    }
+    fields
 }
 
 /// The not-recorded result for `answer`. The retry repeats what was given,
@@ -5210,7 +5280,7 @@ fn answer_retry(
 /// that harness session can run it.
 fn answer_owed(a: &AnswerArgs, known: &AnswerKnown, cause: &Failure) -> Failure {
     let sid = std::env::var("CLAUDE_CODE_SESSION_ID").unwrap_or_default();
-    let mut fields = Map::new();
+    let mut fields = owners_choice(a, known, known.call.as_ref());
     fields.insert(
         "harness_session".into(),
         if sid.is_empty() {
@@ -5234,7 +5304,9 @@ fn answer_owed(a: &AnswerArgs, known: &AnswerKnown, cause: &Failure) -> Failure 
     };
     let through = a.unrelated_through.as_deref();
     let stopped = known.read_time.map(|t| t.retry);
-    let (retry, read, whole) = answer_retry(a, known.call.as_ref(), through, longer, stopped);
+    let typed_turn = known.typed.as_ref().map(|t| t.0.as_str());
+    let (retry, read, whole) =
+        answer_retry(a, known.call.as_ref(), typed_turn, through, longer, stopped);
     let when = match known.read_time {
         // The seconds the retry carries, which may be fewer than it asked for.
         Some(w) => ReadTime { retry: read, ..w }.advice(),
@@ -5298,11 +5370,13 @@ fn key_owed(
         return f;
     };
     let through = a.unrelated_through.as_deref();
-    let (retry, _, whole) = answer_retry(a, Some(&call), through, koto::call_timeout(), None);
+    let limit = koto::call_timeout();
+    let (retry, _, whole) = answer_retry(a, Some(&call), None, through, limit, None);
     let line: Vec<String> = retry.iter().map(|w| shell_word(w)).collect();
     f.message.push_str(&format!(
         ". `retry_command` is that command; allow it {whole} seconds."
     ));
+    f.extra.extend(owners_choice(a, known, Some(&call)));
     f.with("identity", json!(a.identity))
         .with("retry", json!(retry))
         .with("retry_command", json!(line.join(" ")))
@@ -5381,7 +5455,7 @@ fn cross_machine_key(
     read_timeout: Option<u64>,
     read_time: &mut Option<ReadTime>,
 ) -> Result<(), Failure> {
-    let refuse = |why: String| -> Result<(), Failure> {
+    let refuse = |kind: CauseKind, why: String| -> Result<(), Failure> {
         if unlisted_ok {
             return Ok(());
         }
@@ -5398,13 +5472,14 @@ fn cross_machine_key(
         Err(if typed {
             f
         } else {
-            f.with("owed", json!(true))
+            f.with("owed", json!(true)).cause_kind(kind)
         })
     };
     if !name_ok(at) {
-        return refuse(format!(
-            "{at:?} is not a session name the combined read can start at"
-        ));
+        return refuse(
+            CauseKind::Unclear,
+            format!("{at:?} is not a session name the combined read can start at"),
+        );
     }
     let trust = match koto::run(&["owner", "trust", "--list"]) {
         Ok(t) => t,
@@ -5415,11 +5490,17 @@ fn cross_machine_key(
                 Some(what) => format!("{what}. {}", koto::give_longer()),
                 None => r.error,
             };
-            return refuse(format!("`koto owner trust --list` failed ({why})"));
+            return refuse(
+                CauseKind::Unread,
+                format!("`koto owner trust --list` failed ({why})"),
+            );
         }
     };
     let Some(here) = trust.get("machine").and_then(Value::as_str) else {
-        return refuse("`koto owner trust --list` named no machine for this one".to_string());
+        return refuse(
+            CauseKind::Unclear,
+            "`koto owner trust --list` named no machine for this one".to_string(),
+        );
     };
     if trust.get("own").is_some_and(|o| !o.is_null()) {
         return Ok(());
@@ -5428,7 +5509,7 @@ fn cross_machine_key(
         Ok(Some(Duration::from_secs(s)))
     }) {
         Ok(c) => c.unwrap_or(ANSWER_FLEET_READ_TIMEOUT),
-        Err(f) => return refuse(f.message),
+        Err(f) => return refuse(CauseKind::Unclear, f.message),
     };
     let unknown = format!("which machine raised {identity}, and so whether an answer given here can be verified, can't be told");
     // Asked here so its call spends READ_BUDGET: the seconds a printed retry
@@ -5448,7 +5529,7 @@ fn cross_machine_key(
             ));
         }
         Err(r) => {
-            return refuse(format!(
+            return refuse(CauseKind::Unread, format!(
                 "koto's combined read at {at} (koto decisions open --person {OWNER} --at {at} --format v1) failed ({})",
                 r.error
             ))
@@ -5485,13 +5566,13 @@ fn cross_machine_key(
                 .collect();
             // Refused, not owed: a longer wait doesn't help with a machine
             // that can't be reached, and a typed reply can't wait for one.
-            return refuse(format!(
+            return refuse(CauseKind::Unread, format!(
                 "koto's combined read at {at} doesn't list {identity} and couldn't reach {} (with an owner key enrolled on this machine, `koto owner trust`, `answer` doesn't need this read)",
                 names.join(", ")
             ));
         }
         if open {
-            return refuse(format!(
+            return refuse(CauseKind::Unclear, format!(
                 "koto's combined read at {at} doesn't list {identity}, which is still open, and koto names no machine for it"
             ));
         }
@@ -5510,10 +5591,12 @@ fn cross_machine_key(
         )
         // What tells this refusal, which no retry changes, from one over a
         // read that failed.
-        .with("raised_on", json!(untrusted::text(m)))),
-        _ => refuse(format!(
-            "koto's combined read at {at} names no machine for {identity}"
-        )),
+        .with("raised_on", json!(untrusted::text(m)))
+        .cause_kind(CauseKind::Refused)),
+        _ => refuse(
+            CauseKind::Unclear,
+            format!("koto's combined read at {at} names no machine for {identity}"),
+        ),
     }
 }
 
@@ -5528,8 +5611,24 @@ fn answer_reads(a: &AnswerArgs, known: &mut AnswerKnown) -> Result<Ready, Failur
                 "--typed takes --option <label>, the option the owner's reply chose, or --words, when the reply is the answer in their own words",
             ));
         }
-        match session::owner_typed_turn() {
-            Ok(t) => Some(t),
+        let latest = session::owner_typed_turn();
+        // A retry records the reply of the turn it names, never one the owner
+        // typed after it.
+        if let Some(turn) = &a.typed_turn {
+            if !latest.as_ref().is_ok_and(|t| t.turn == *turn) {
+                return Err(Failure::refused(
+                    "turn",
+                    format!("the owner's reply to {} was typed in another turn, or this session's latest turn can't be shown to be the one it was typed in, so nothing was recorded: a typed reply is recorded only in its own turn. The question stays open and has to be asked again", a.identity),
+                )
+                .with("identity", json!(a.identity))
+                .cause_kind(CauseKind::Refused));
+            }
+        }
+        match latest {
+            Ok(t) => {
+                known.typed = Some((t.turn.clone(), t.at));
+                Some(t)
+            }
             Err(why) => {
                 return Err(session::no_person_failure(
                     why.why(),
@@ -5572,7 +5671,8 @@ fn answer_reads(a: &AnswerArgs, known: &mut AnswerKnown) -> Result<Ready, Failur
         return Err(session::no_person_failure(
             "no person can be shown to be attending this session: it runs unattended and its record can't be read",
             &format!("nothing was recorded and {} stays open", a.identity),
-        ));
+        )
+        .cause_kind(CauseKind::Unread));
     }
     // A question raised on another machine may not be in this machine's
     // store at all; the combined read at the answering session still names
@@ -5632,7 +5732,8 @@ fn answer_reads(a: &AnswerArgs, known: &mut AnswerKnown) -> Result<Ready, Failur
                 "reply",
                 format!("the owner's typed reply has the shape of a secret, so it is not recorded and {} stays open; a credential is supplied outside the session's conversation", a.identity),
             )
-            .with("identity", json!(a.identity)));
+            .with("identity", json!(a.identity))
+            .cause_kind(CauseKind::Refused));
         }
         if sid.is_empty() {
             return Err(unverifiable(
@@ -5714,10 +5815,11 @@ fn answer_reads(a: &AnswerArgs, known: &mut AnswerKnown) -> Result<Ready, Failur
     )
     .map_err(|why| {
         match why {
-            session::NotAnswered::NoPerson => session::no_person_failure(
+            session::NotAnswered::NoPerson(kind) => session::no_person_failure(
                 "no person had typed in this session recently enough to answer a prompt",
                 &format!("the prompt for {} was answered in a turn where no person was attending, so the pick is not recorded as a person's answer and the question stays open", a.identity),
-            ),
+            )
+            .cause_kind(kind),
             session::NotAnswered::NoRecord => unverifiable(
                 "record",
                 "No record of this harness session was found, so nothing says when the pick was made or what the owner typed since.",
@@ -5733,6 +5835,7 @@ fn answer_reads(a: &AnswerArgs, known: &mut AnswerKnown) -> Result<Ready, Failur
         let (retry, _, allow) = answer_retry(
             a,
             known.call.as_ref(),
+            None,
             Some(&last.id),
             koto::call_timeout(),
             None,
@@ -5756,7 +5859,8 @@ fn answer_reads(a: &AnswerArgs, known: &mut AnswerKnown) -> Result<Ready, Failur
                 "reply",
                 format!("the reply to {} has the shape of a secret, so it is not recorded and the question stays open; a credential is supplied outside the prompt, and the prompt records only whether it was provided", a.identity),
             )
-            .with("identity", json!(a.identity)));
+            .with("identity", json!(a.identity))
+            .cause_kind(CauseKind::Refused));
         }
     }
     // Where the answer is recorded: --in, else the session resolved for the
@@ -5869,7 +5973,8 @@ fn against_close(
             "time": close["time"],
             "text": text.filter(|_| !hidden).map(untrusted::text),
         }),
-    ))
+    )
+    .cause_kind(CauseKind::Refused))
 }
 
 /// Each kept answer's listing entry, with the root that closes it and the
@@ -6142,6 +6247,9 @@ fn answer_write(a: &AnswerArgs, r: AnswerReady) -> Result<Value, Failure> {
             }
             if r.check.as_deref() == Some("record") || r.check.as_deref() == Some("call") {
                 f.message = format!("{} The owner's answer cannot be verified from this session, and {} is still open. {RELAYED}", f.message, a.identity);
+            }
+            if r.code == "prompt_unverified" && r.check.as_deref() == Some("call-position-reused") {
+                f = f.cause_kind(CauseKind::Refused);
             }
             return Err(discarded(f, &resolved));
         }

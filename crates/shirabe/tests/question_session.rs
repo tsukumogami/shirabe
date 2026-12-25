@@ -1460,7 +1460,9 @@ fn a_pointer_an_earlier_answer_already_cites_keeps_nothing() {
         .code(4)
         .get_output()
         .clone();
-    assert!(json(&out.stdout)["error"].get("kept").is_none());
+    let e = json(&out.stdout)["error"].clone();
+    assert!(e.get("kept").is_none(), "{e}");
+    assert_eq!(e["cause_kind"], json!("refused"), "{e}");
     std::fs::remove_file(s.data.join("fail")).unwrap();
     s.write(
         "show-answer.json",
@@ -2148,6 +2150,7 @@ fn assert_run_again(s: &Standin, c: &mut assert_cmd::Command, read: &str) -> Val
     assert_eq!(e["code"], json!("refused"), "{e}");
     assert_eq!(e["owed"], json!(true), "{e}");
     assert_eq!(e["identity"], json!("sid-solo/000000000001"), "{e}");
+    assert_eq!(e["cause_kind"], json!("unread"), "{e}");
     assert_eq!(e["retry_from"], json!("harness_session"), "{e}");
     assert_eq!(e["harness_session"], json!(HID), "{e}");
     assert!(e["retry_command"].is_string(), "{e}");
@@ -2189,6 +2192,7 @@ fn a_key_refusal_no_retry_can_change_carries_none() {
     let e = json(&out.stdout)["error"].clone();
     assert_eq!(e["field"], json!("key"), "{e}");
     assert_eq!(e["raised_on"], json!("there"), "{e}");
+    assert_eq!(e["cause_kind"], json!("refused"), "{e}");
     for field in ["owed", "retry", "retry_command"] {
         assert!(e.get(field).is_none(), "{field}: {e}");
     }
