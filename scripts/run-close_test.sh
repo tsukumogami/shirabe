@@ -6,8 +6,8 @@
 # execute-coordinated.md run under a real koto with the real run-close.sh,
 # closing-step.sh, handoff-brief.sh and session-role.sh, in a real repository
 # with a real (bare) remote. The states around them are stubs, and gh is a
-# stand-in that answers `pr list` with one pull request: its number, or the
-# head it was merged at.
+# stand-in for `pr list`: it answers with the number of one open pull request or
+# with the merged ones and their heads, and it can fail, be slow or be missing.
 #
 # Cases:
 #   routes      in each template, every edge that ends a finished run enters the
@@ -46,6 +46,12 @@
 #               names the fetch that settles it. An uncommitted change, a commit
 #               made after the merge, a rewritten branch, and a merged pull
 #               request of another branch still stop it
+#   the limit   what can't be told doesn't hold a run for good: two missing
+#               heads get a fetch each; with gh missing, a head nobody has, or
+#               the two causes in turn, `blocked` ends the run with the commit
+#               in its reason. The directives say to stop then, and to name
+#               every line, or past 20 the first 20 and the total. Nothing
+#               here counts an agent's tries
 #   timeout     a closing gate that timed out has a way out in every template
 #   children    a child passes both gates, and one whose issue was already
 #               complete ends with no brief beside another run's file; one
@@ -64,8 +70,8 @@
 #   the record  files are matched with the record by their whole line, whatever
 #               their names hold; a record that can't be read or compared exits
 #               2; more older files start no more programs to compare them; a
-#               name that ends in half a UTF-8 character hides and excuses no
-#               other
+#               name or a commit subject that ends in half a UTF-8 character
+#               hides and excuses no other
 #   parts       every ending is in one part, and one script case runs each part
 #
 # Usage: bash scripts/run-close_test.sh [work-on|execute|coordinated|shared]
@@ -363,7 +369,8 @@ echo "--- parts"
 # What the script cases run, one part a line, whichever skill holds the case.
 CASES=$(jq -r '.evals[] | select(.grader == "script") | .run' "$SRC_ROOT"/skills/*/evals/evals.json \
     | sed -n 's#^scripts/cases/run-end\.sh *##p')
-eq "the endings were read from ending()" yes "$(case " $KNOWN" in *" work-on "*) echo yes ;; *) echo no ;; esac)"
+# bash 3.2 can't read a `case` inside "$(...)", so this is an `if`.
+eq "the endings were read from ending()" yes "$(if [ "${KNOWN#*work-on }" != "$KNOWN" ]; then echo yes; else echo no; fi)"
 for e in $KNOWN; do
     IN=""
     for p in $PARTS; do
@@ -682,7 +689,7 @@ for e in $(mine work-on not-worth-doing awaiting coordinated); do
         has "$e, $v: the directive says to find out first, and not to push" \
             'comes before anything else. Push nothing yet. When GitHub couldn'"'"'t be asked, wait a minute and tick again with no evidence, once in the whole run. When the line names a `git fetch`, run each one it names, each once in the whole run' "$T"
         has "$e, $v: and then to stop" \
-            'When a cause comes back after its try, also with the other in between, try no further: push nothing and submit `closing_status: blocked`' "$T"
+            'When a cause comes back after its try, also with the other in between, try no further: commit nothing, push nothing, move your own scratch to the job'"'"'s scratch directory and submit `closing_status: blocked`' "$T"
         has "$e, $v: saying the commit may have landed" "(may have landed: this clone doesn't have the merged head" "$(said)"
         M=$(cat "$WORKDIR/gh-merged")
         eq "$e, $v: the check fetched nothing itself" no \
@@ -1310,7 +1317,17 @@ exec "$REAL" "$@"'
     B=$(LC_ALL=$UTF8 "$PLUGIN/scripts/handoff-brief.sh" read --session "$S" 2>&1)
     has "read shows the last of them" "older: uncommitted: gone" "$B"
     hasnt "and still finds the sections after it" "[flag]" "$B"
+    listed '?? old\351\0?? one\351\0?? two\351\0' ' M gone\351\0'
+    half check "$S"; eq "two such files one after the other stop the run" 1 $?
+    eq "each with a finding of its own" 2 "$(LC_ALL=C grep -c '^::koto-finding::.*"message":"stray: ' <<<"$OUT")"
     rm -r "$WORKDIR/shim"
+    # The same end on the subjects of commits, on a branch with no upstream: git
+    # prints the last letter as that one byte when its log is set to Latin-1.
+    (cd "$REPO" && git checkout -q -b feature/z --no-track && git config i18n.logOutputEncoding ISO-8859-1 \
+        && git commit -q --allow-empty -m "$(printf 'fix: one\303\251')" \
+        && git commit -q --allow-empty -m "$(printf 'fix: two\303\251')")
+    OUT=$(cd "$REPO" && LC_ALL=$UTF8 "$RC" check "$S" 2>&1); eq "two commits with such subjects stop it" 1 $?
+    eq "and each is named" 2 "$(LC_ALL=C grep -c '^::koto-finding::.*"message":"unpushed: ' <<<"$OUT")"
 fi
 
 # --- no unreviewed commit -----------------------------------------------------------------
@@ -1320,7 +1337,15 @@ for p in "$WO closing_check" "$WO exit_closing" "$EX closing_check" "$CO closing
     T=$(directive "${p% *}" "${p##* }" | tr '\n' ' ')
     has "$(basename "${p% *}") ${p##* }: only what changes no behaviour is committed" \
         "No reviewer sees a commit made here. So commit only what changes no behaviour" "$T"
+    # A stop over a commit that may have landed names every line, or, past 20,
+    # the first 20 and the total.
+    has "$(basename "${p% *}") ${p##* }: a stop at the limit names every line, not only the commit" \
+        "every line the check printed except the \`there before this run\` ones, the commits that may have landed first, and what couldn't be checked" "$T"
+    has "$(basename "${p% *}") ${p##* }: past 20 lines, the first 20 and the total" \
+        'Whenever `closing_detail` would name more than 20 lines, it names the first 20 and says how many there are' "$T"
 done
+has "exit_closing: and starts with the verdict the stop replaces" \
+    '`closing_detail` then starts with the verdict' "$(directive "$WO" exit_closing | tr '\n' ' ')"
 has "coordinated: an outline commit isn't pushed as the cascade" \
     "node-push.sh coordination\` for it, which would record the cascade as done" "$(directive "$CO" closing_check)"
 

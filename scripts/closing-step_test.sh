@@ -3,12 +3,13 @@
 # a clone pushed to a local bare remote, plus a linked worktree of it.
 #
 # Covers: a stray untracked file, one in a new directory, and an ignored one
-# (not stray); names that end in half a UTF-8 character; an unpushed commit; a branch with no upstream; a detached HEAD;
-# the pass once both are resolved, with the instance root, the worktree still
-# there at the pushed head, and done=yes only from outside the worktree; the
-# instance root of a linked worktree and from --instance; a repository's
-# core.fsmonitor and hooks never running; and exit 2 with git off PATH or a
-# directory that is no work tree.
+# (not stray); names and commit subjects that end in half a UTF-8 character; an
+# unpushed commit; a branch with no upstream; a detached HEAD; the pass once
+# both are resolved, with the instance root, the worktree still there at the
+# pushed head, and done=yes only from outside the worktree; the instance root of
+# a linked worktree and from --instance; a repository's core.fsmonitor and hooks
+# never running; and exit 2 with git off PATH or a directory that is no work
+# tree.
 #
 # Usage: bash scripts/closing-step_test.sh
 set -uo pipefail
@@ -84,6 +85,16 @@ else
     check "the name after it is listed" 'LC_ALL=C grep -qx "stray: next.txt" <<<"$OUT"'
     check "such a name in last place is listed itself" 'LC_ALL=C grep -q "^stray: last" <<<"$OUT"'
     check "three in all" '[ "$(LC_ALL=C grep -c "^stray: " <<<"$OUT")" -eq 3 ]'
+    # The same end on the subjects of two commits: git stores them as UTF-8, and
+    # prints the last letter as that one byte when its log is set to Latin-1.
+    git -C "$REPO" config i18n.logOutputEncoding ISO-8859-1 || exit 1
+    git -C "$REPO" commit -q --allow-empty -m "$(printf 'one\303\251')" || exit 1
+    git -C "$REPO" commit -q --allow-empty -m "$(printf 'two\303\251')" || exit 1
+    OUT=$(LC_ALL=$UTF8 run "$REPO" 2>&1); rc=$?
+    check "exit 1 on two commits with such subjects" '[ "$rc" -eq 1 ]'
+    check "each is named" '[ "$(LC_ALL=C grep -c "^unpushed: " <<<"$OUT")" -eq 2 ]'
+    git -C "$REPO" config --unset i18n.logOutputEncoding || exit 1
+    git -C "$REPO" reset -q --hard origin/main || exit 1
 fi
 
 echo "== an unpushed commit blocks =="

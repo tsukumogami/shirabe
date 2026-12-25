@@ -1184,9 +1184,12 @@ A line that says `may have landed` comes before anything else. Push nothing yet.
 GitHub couldn't be asked, wait a minute and tick again with no evidence, once in the
 whole run. When the line names a `git fetch`, run each one it names, each once in the
 whole run, then tick again with no evidence. When a cause comes back after its try, also
-with the other in between, try no further: push nothing and submit
-`closing_status: blocked`, with `closing_detail` naming the commit that may have landed
-and what couldn't be checked.
+with the other in between, try no further: commit nothing, push nothing, move your own
+scratch to the job's scratch directory and submit `closing_status: blocked`.
+`closing_detail` then names every line the check printed except the
+`there before this run` ones, the commits that may have landed first, and what couldn't
+be checked. Whenever `closing_detail` would name more than 20 lines, it names the first
+20 and says how many there are.
 
 First run `koto context get {{SESSION_NAME}} coord_verdict`. When it prints `merged`, commit nothing and push nothing, and go to the paragraph on a merged pull request below. Otherwise clear what is this run's:
 
