@@ -30,8 +30,8 @@
 # processes leaving the newest, and re-reading a pid before signalling it.
 #
 # Usage: [WW_SLOW_READ=<seconds>] bash skills/coordinate/scripts/wait-watch_test.sh
-# WW_SLOW_READ makes each gh call of the sections on when a read is due take
-# that long, which is what a loaded host does to them (shirabe#3336).
+# WW_SLOW_READ makes each gh call of the sections that call slow_reads take that
+# long, which is what a loaded host does to them (shirabe#3336).
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 
@@ -44,7 +44,8 @@ export WW="$T/ww" TESTDATA="$HERE/testdata"
 mkdir -p "$WW" "$T/bin" "$T/psbin" "$T/fake"
 
 # koto stand-in: `request watch` served from $WW/rings (a count; the cursor is
-# w1:<count>:; $WW/ring_at holds the number of a slice that rings), $WW/superseded (koto's takeover refusal), $WW/kotofail (any
+# w1:<count>:; each call is a slice, and adds a line with its start time to
+# $WW/slices; $WW/ring_at holds the number of a slice that rings), $WW/superseded (koto's takeover refusal), $WW/kotofail (any
 # other failure) and $WW/badcursor (a cursor outside koto's alphabet); every
 # other call goes to testdata/koto.
 cat > "$T/bin/koto" <<'EOF'
@@ -55,7 +56,7 @@ to=1 since=
 while [ $# -gt 0 ]; do
     case "$1" in --timeout-secs) to=$2; shift 2 ;; --since) since=$2; shift 2 ;; *) shift ;; esac
 done
-echo slice >> "$WW/slices"
+date +%s >> "$WW/slices"
 [ -e "$WW/ring_at" ] && [ "$(grep -c . "$WW/slices")" -ge "$(cat "$WW/ring_at")" ] && echo 1 > "$WW/rings"
 [ -e "$WW/superseded" ] && { echo '{"error":{"code":"session_superseded","message":"superseded by a newer session"}}'; exit 1; }
 [ -e "$WW/kotofail" ] && { echo "koto stub: watch failed" >&2; exit 5; }
@@ -165,8 +166,8 @@ watch() {
     EL=$((SECONDS - t0))
 }
 # slow_reads: under WW_SLOW_READ=<seconds>, every gh call from here to the next
-# `fresh` takes that long, as on a loaded host. The sections that check when a
-# read is due call it, so their checks can be run against slow reads.
+# `fresh` takes that long, as on a loaded host. The two sections on a failed and
+# a refused read call it, so their checks can be run against slow reads.
 slow_reads() { [ -z "${WW_SLOW_READ:-}" ] || echo "$WW_SLOW_READ" > "$WW/ghslow"; }
 ONE=$(jq -nc --argjson a "$(holding alpha)" '[$a]')
 RUNNING=$(check_run '"in_progress"' null null)
@@ -420,11 +421,19 @@ eq "a pull request linked while the watcher runs is read at the next re-read" "0
 
 echo "== a hand-over's deadline =="
 # handover_in <seconds>: the run's hand-over deadline, that far from now.
-handover_in() { printf '%s' "$(($(date +%s) + $1))" | koto context add "$S" coord/handover_by > /dev/null; }
+handover_in() { HANDOVER_AT=$(($(date +%s) + $1)); printf '%s' "$HANDOVER_AT" | koto context add "$S" coord/handover_by > /dev/null; }
+# The 40 s leave room for a slow host to start up and stay under the 60 s bound.
 fresh '[]'; handover_in 3
 watch --bound-secs 60
 eq "a hand-over nobody takes up ends the wait at its deadline, no holding in flight" "0 cause=handover cursor=w1:0:" "$RC $OUT"
 [ "$EL" -ge 2 ] && [ "$EL" -le 40 ] && ok "  ... not before it, and not at the bound" || bad "  ... not before it, and not at the bound" "took ${EL}s"
+# Told late shows in slices, whatever the host's speed. wait-watch.sh looks at the
+# deadline before each slice, and once it has passed takes one last slice to hear
+# a takeover that has landed. So two slices at most start at or past it: that
+# last one, and one whose look came just before the deadline and whose start,
+# on a slow host, came after.
+LATE=$(awk -v at="$HANDOVER_AT" '$1 >= at { n++ } END { print n + 0 }' "$WW/slices")
+[ "$LATE" -le 2 ] && ok "  ... with at most two slices started once it passed" || bad "  ... with at most two slices started once it passed" "$LATE started once it passed"
 fresh '[]'; handover_in -60
 watch --bound-secs 60
 eq "a watcher armed past the deadline, as after a restart, says so" "0 cause=handover cursor=w1:0:" "$RC $OUT"
