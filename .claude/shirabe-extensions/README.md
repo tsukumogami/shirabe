@@ -207,8 +207,9 @@ rule with a minimum of 1 instead of 4, since each has its own 300-second limit. 
 you share, set `CHECK_SKILL_JOBS` for a run you start yourself. It sets both numbers to its
 value, so on a small machine it can raise the script cases: 4 processors give 4 suites and
 2 cases, and `CHECK_SKILL_JOBS=3` runs 3 of each. To lower both, set it below the number of
-script cases the run prints at its start. A run that a koto gate starts doesn't see it: koto
-clears the environment for its gates and actions.
+script cases the run prints at its start; where that is 1 already, `CHECK_SKILL_JOBS=1` lowers the
+suites alone. A run that a koto gate starts doesn't see it: koto clears the environment for its
+gates and actions.
 
 | Changed path | Suites | CPU seconds | At 4 jobs |
 |--------------|--------|-------------|-----------|
