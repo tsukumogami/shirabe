@@ -183,6 +183,81 @@ refusal turn '{typed_since: [{id: "m1", time: "2026-12-25T10:00:00Z", text: "run
 for _ in 1 2 3; do f=$(CLAUDE_CODE_SESSION_ID=h-owner retry); done
 eq "the pass stops retrying a pick refused for what was typed since" "needs_reading 1" "$(jq -r .state <<<"$f") $(answers)"
 
+eq "  ... its Next line saying the coordinator reads first" "nothing to do yet" "$(next_of "$QA" | cut -c1-17)"
+eq "  ... and nothing that was typed is stored" "" "$({ key "$QA"; bash "$T/stored-set" --list; } | grep -o 'run the linter too' | head -1)"
+bash "$OA" --session "$SR" --retry --identity "$QA" --json --unrelated-through m1 > /dev/null 2>&1
+eq "the unattended form can't say the messages were read" "64 1" "$? $(answers)"
+out=$(CLAUDE_CODE_SESSION_ID=h-owner bash "$OA" --session "$SR" --retry 2>&1)
+eq "an agent's own turn prints what was typed" "1 1" "$(grep -c 'run the linter too' <<<"$out") $(grep -c -- '--unrelated-through m1' <<<"$out")"
+rm -f "$D/retry-exit" "$D/retry-out"
+out=$(CLAUDE_CODE_SESSION_ID=h-owner bash "$OA" --session "$SR" --retry --identity "$QA" --unrelated-through m1 2>&1)
+eq "  ... and records the pick once the messages were read as unrelated" "$QA: recorded" "$(head -1 <<<"$out" | cut -d' ' -f1,2)"
+eq "  ... passing the id it was given" 1 "$(grep -c -- '--unrelated-through m1$' "$KOTO_STORE/shirabe-calls")"
+
+echo "== the agent asks again =="
+fresh
+err_file "$QA" harness_session h-owner
+bash "$OA" --session "$SR" --add "$T/err.json" > /dev/null 2>&1
+hist "$QA" true
+CLAUDE_CODE_SESSION_ID=h-owner bash "$OA" --session "$SR" --retry --identity "$QA" --unrelated-through m1 > /dev/null 2>&1
+eq "--unrelated-through runs nothing for an answer nobody had to read first" 0 "$(answers)"
+bash "$OA" --session "$SR" --ask-again "$QA" > /dev/null 2>&1
+eq "--ask-again stops the retries" "0 ask_again 0" "$? $(CLAUDE_CODE_SESSION_ID=h-owner retry | jq -r .state) $(answers)"
+eq "  ... and the row names the option chosen before and when" "answer it again: your earlier choice (yes, $(key "$QA" | jq -r '.added[:10]')) could not be recorded" "$(next_of "$QA")"
+hist "$QA" false answered
+eq "  ... and leaves once koto shows the question answered" "already_answered 0" "$(retry | jq -r .state) $(rows | jq length)"
+
+echo "== refusals no retry can change =="
+for c in turn records reply; do
+    fresh
+    err_file "$QA" harness_session h-owner
+    bash "$OA" --session "$SR" --add "$T/err.json" > /dev/null 2>&1
+    hist "$QA" true
+    refusal "$c" '{}'
+    for _ in 1 2; do f=$(CLAUDE_CODE_SESSION_ID=h-owner retry); done
+    eq "a pick refused for good ($c) is asked again, run once" "ask_again 1" "$(jq -r .state <<<"$f") $(answers)"
+done
+fresh
+err_file "$QA" harness_session h-owner
+bash "$OA" --session "$SR" --add "$T/err.json" > /dev/null 2>&1
+hist "$QA" true
+refusal session '{exit: 9, code: "no_person_turn"}'
+echo 9 > "$D/retry-exit"
+for _ in 1 2; do f=$(CLAUDE_CODE_SESSION_ID=h-owner retry); done
+eq "a pick made with no person attending is asked again, run once" "ask_again 1" "$(jq -r .state <<<"$f") $(answers)"
+
+echo "== a refusal a retry can change =="
+fresh
+err_file "$QA" harness_session h-owner
+bash "$OA" --session "$SR" --add "$T/err.json" > /dev/null 2>&1
+hist "$QA" true
+refusal key '{}'
+for _ in 1 2; do f=$(CLAUDE_CODE_SESSION_ID=h-owner retry); done
+eq "a refusal a retry can change stays owed, with the command's own message" "owed 2 the refusal for key" "$(jq -r '"\(.state) \(.tries) \(.cause)"' <<<"$f")"
+
+echo "== an answer kept on this machine =="
+fresh
+err_file "$QA" harness_session h-owner
+bash "$OA" --session "$SR" --add "$T/err.json" > /dev/null 2>&1
+hist "$QA" true
+refusal kept '{kept: {reply: "yes"}, root: "coordinate-root", relay_command: ("shirabe question answer " + $q + " --relayed --in coordinate-root")}'
+for _ in 1 2; do f=$(CLAUDE_CODE_SESSION_ID=h-owner retry); done
+eq "a refusal carrying the kept answer stops the retries" "kept 1" "$(jq -r .state <<<"$f") $(answers)"
+case "$(next_of "$QA")" in *"session coordinate-root closes"*"shirabe question answer $QA --relayed --in coordinate-root") ok "  ... its row naming the root and the relay command" ;; *) bad "  ... its row naming the root and the relay command" "$(next_of "$QA")" ;; esac
+
+echo "== a key refusal that carries the retry =="
+fresh
+err_file "$QA" harness_session h-owner
+jq -c '.error |= (.code = "refused" | .field = "key" | .exit = 1 | .message = "which machine raised it can'"'"'t be told" | del(.cause, .recorded))' "$T/err.json" > "$T/key-err.json"
+bash "$OA" --session "$SR" --add "$T/key-err.json" > /dev/null 2>&1
+eq "a key refusal that carries the retry is kept" "0 1" "$? $(rows | jq length)"
+jq -c 'del(.error.retry)' "$T/key-err.json" > "$T/other.json"
+bash "$OA" --session "$SR" --add "$T/other.json" > /dev/null 2>&1
+eq "  ... and one with no retry is refused" 1 $?
+
+echo "== the default limit of a retry in the agent's turn =="
+eq "the default limit covers the longest retry the answer command prints" 600 "$(sed -n 's/^READ_SECS=[0-9]* RETRY_SECS=\([0-9]*\)$/\1/p' "$OA")"
+
 echo "== a typed reply kept from an earlier turn =="
 # A typed reply is recorded only in the turn it is given in, so the pass asks
 # for it again. The stand-in applies koto's checks on a typed reply too.
