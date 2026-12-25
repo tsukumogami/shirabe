@@ -29,7 +29,9 @@
 # a takeover that landed or a settle that came first; --stop-extra on real
 # processes leaving the newest, and re-reading a pid before signalling it.
 #
-# Usage: bash skills/coordinate/scripts/wait-watch_test.sh
+# Usage: [WW_SLOW_READ=<seconds>] bash skills/coordinate/scripts/wait-watch_test.sh
+# WW_SLOW_READ makes each gh call of the sections on when a read is due take
+# that long, which is what a loaded host does to them (shirabe#3336).
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 
@@ -79,7 +81,7 @@ EOF
 # (HTTP 403 naming it, with a body after the status); $WW/gh502 a server
 # error; $WW/ghrefuse refuses the check-runs route as a token GitHub won't
 # let read checks is refused (HTTP 403, no rate limit), the pull request
-# route still answering.
+# route still answering. $WW/ghslow holds how many seconds every call takes.
 cat > "$T/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 [ "${1:-} ${2:-} ${3:-}" = "api --method GET" ] || { echo "gh stub: unexpected: $*" >&2; exit 9; }
@@ -87,6 +89,7 @@ shift 3
 [ "${1:-}" = --paginate ] && shift
 route=$1
 echo "$SECONDS $route" >> "$WW/gh.calls"
+[ -e "$WW/ghslow" ] && sleep "$(cat "$WW/ghslow")"
 if [ -e "$WW/ghfail" ]; then
     echo "gh: API rate limit exceeded for user. secret-body-text (HTTP 403)" >&2
     exit 1
@@ -159,6 +162,10 @@ watch() {
     RC=$?
     EL=$((SECONDS - t0))
 }
+# slow_reads: under WW_SLOW_READ=<seconds>, every gh call from here to the next
+# `fresh` takes that long, as on a loaded host. The sections that check when a
+# read is due call it, so their checks can be run against slow reads.
+slow_reads() { [ -z "${WW_SLOW_READ:-}" ] || echo "$WW_SLOW_READ" > "$WW/ghslow"; }
 ONE=$(jq -nc --argjson a "$(holding alpha)" '[$a]')
 RUNNING=$(check_run '"in_progress"' null null)
 
@@ -237,6 +244,7 @@ done
 
 echo "== a GitHub failure =="
 fresh "$ONE"; pr "acme/widgets#12" OPEN "$SHA_HEAD" "$(run_check success 2026-09-26T09:00:00Z)"
+slow_reads
 touch "$WW/ghfail"
 watch --bound-secs 9
 eq "a rate limit that lasts to the bound ends with cause=bound" "0 cause=bound cursor=w1:0:" "$RC $OUT"
@@ -262,6 +270,7 @@ eq "after the failure clears, the finish is read" "0 cause=checks" "$RC ${OUT%% 
 
 echo "== a refused checks read =="
 fresh "$ONE"; pr "acme/widgets#12" OPEN "$SHA_HEAD" "$(run_check success 2026-09-26T09:00:00Z)"
+slow_reads
 touch "$WW/ghrefuse"
 watch --bound-secs 20
 eq "checks GitHub refuses (HTTP 403, no rate limit) are a checks-error line, never silence" \
