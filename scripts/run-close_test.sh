@@ -21,7 +21,7 @@
 #               names the run, the branch and the pull request
 #   the head    for work-on, awaiting and coordinated: an unpushed commit holds
 #               the run and is named; once pushed it sends the run back to CI
-#               (coordinated: to a new verdict), and so does one pushed after
+#               (coordinated: to its loop), and so does one pushed after
 #               the check passed; the second lap records the head afresh. An
 #               already_complete run has no head to hold to
 #   without -u  a branch whose upstream is still origin/main, pushed by name:

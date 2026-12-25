@@ -1222,7 +1222,9 @@ koto context list {{SESSION_NAME}} --prefix run/cascade && koto context get {{SE
 
 - It prints `["run/cascade"]`, then an object with `"verdict":"pushed"`: the cascade is
   recorded as pushed. Push with the command below, which also records the new head. When
-  it exits nonzero, submit `closing_status: blocked` with its message in `closing_detail`.
+  it exits nonzero, run it once more, since a failed read or record write may pass the
+  second time. If that fails too, submit `closing_status: blocked` with its message in
+  `closing_detail`.
 - It prints `[]`, whatever error follows, or an object with another verdict: the cascade
   isn't recorded as pushed. Push with a plain `git push`, never with the command below,
   which would record the cascade as done when it hasn't run.
@@ -1237,7 +1239,7 @@ CB=$(koto context get {{SESSION_NAME}} coord_branch)
 
 Then tick with no evidence, and the check runs again. A line `there before this run` stops nothing, but nothing checks whether this run changed that file too: if it did, say so in the brief, and in `closing_detail` when you submit `blocked`.
 
-`head-moved` means HEAD isn't the commit the remote branch had when the run got here, as after pushing a commit here, so the verdict may not be about it. When the branch on GitHub is ahead of HEAD, run `git pull --ff-only` first, or the same line comes back. Submit `closing_status: pushed`, and the run goes back to the loop, which waits for the pushed commit's checks.
+`head-moved` means HEAD isn't the commit the remote branch had when the run got here, as after pushing a commit here, so the verdict may not be about it. When the branch on GitHub is ahead of HEAD, run `git pull --ff-only` first, or the same line comes back. Submit `closing_status: pushed`, and the run goes back to the loop, which waits for the pushed commit's checks once every node PR is merged.
 
 A run that was told not to push doesn't push to get past this. When that leaves a commit only here, or
 something can't be settled, submit `closing_status: blocked` with `closing_detail`

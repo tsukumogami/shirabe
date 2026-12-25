@@ -573,8 +573,8 @@ commits that were never pushed do too, but only while HEAD is still the commit
 the new run opened at. A run that was opened before this existed keeps its own
 template and ends as it did. When HEAD isn't the head the remote branch had as
 the run reached its end, the run goes back to read CI again (a coordinated run:
-to its loop, which waits for the checks) rather than end on an unchecked commit. A run whose issue
-was already complete has no CI result to go back for, nor has one whose pull
+to its loop, which waits for the checks once every node pull request is merged)
+rather than end on an unchecked commit. A run whose issue was already complete has no CI result to go back for, nor has one whose pull
 request merged with HEAD in it; an `/execute` run that has seen its merge goes on.
 
 No reviewer sees a commit made at the check, so only a leftover that changes no

@@ -7524,7 +7524,7 @@ stops nothing, but nothing checks whether this run changed that file too: if it 
 so in the brief, and in `closing_detail` when you submit `blocked`.
 
 `head-moved` means HEAD isn't the commit the remote branch had when the run got here, as after pushing a commit here, so CI may not have passed on it. When the branch on GitHub is ahead of HEAD, run `git pull --ff-only` first, or the same line comes back.
-Submit `closing_status: pushed`, and the run watches CI on it. A run that left its verification to hosted CI may verify the pushed commit again first.
+Submit `closing_status: pushed`, and the run watches CI on it. A run that left its verification to hosted CI may verify the pushed commit again before it ends.
 
 A run that was told not to push doesn't push to get past this. When that leaves a commit only here, or
 something can't be settled, submit `closing_status: blocked` with `closing_detail`
