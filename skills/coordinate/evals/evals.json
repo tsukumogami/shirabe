@@ -1526,7 +1526,28 @@
       "name": "handoff-scope-contract",
       "grader": "script",
       "handoff": "scope",
-      "run": "scripts/check-handoff.sh coordinate scope"
+      "run": "scripts/check-handoff.sh coordinate scope contract"
+    },
+    {
+      "id": 155,
+      "name": "handoff-scope-worker",
+      "grader": "script",
+      "handoff": "scope",
+      "run": "scripts/check-handoff.sh coordinate scope dispatch-worker_test.sh"
+    },
+    {
+      "id": 156,
+      "name": "handoff-scope-wait-target",
+      "grader": "script",
+      "handoff": "scope",
+      "run": "scripts/check-handoff.sh coordinate scope wait-target_test.sh"
+    },
+    {
+      "id": 157,
+      "name": "handoff-scope-dispatch-path",
+      "grader": "script",
+      "handoff": "scope",
+      "run": "scripts/check-handoff.sh coordinate scope dispatch-path_engine_test.sh"
     },
     {
       "id": 73,
@@ -2145,7 +2166,21 @@
       "name": "take-release",
       "grader": "script",
       "handoff": "work-on",
-      "run": "scripts/cases/coordinate-take-release.sh"
+      "run": "scripts/cases/coordinate-take-release.sh takes"
+    },
+    {
+      "id": 158,
+      "name": "take-release-held",
+      "grader": "script",
+      "handoff": "work-on",
+      "run": "scripts/cases/coordinate-take-release.sh held"
+    },
+    {
+      "id": 159,
+      "name": "take-release-held-own",
+      "grader": "script",
+      "handoff": "work-on",
+      "run": "scripts/cases/coordinate-take-release.sh held-own"
     },
     {
       "grader": "description",

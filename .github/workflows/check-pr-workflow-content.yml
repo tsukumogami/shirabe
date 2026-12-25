@@ -17,7 +17,7 @@ name: Check PR workflow content switch
 
 on:
   pull_request:
-    # ready_for_review starts a Linux-only run like any other pull request event.
+    # ready_for_review starts the run that adds the macOS leg a draft skipped.
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'scripts/pr-workflow-content.sh'

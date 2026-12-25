@@ -44,6 +44,14 @@
 set -uo pipefail
 . "$(dirname "$0")/../../scripts/lib/koto-test-guard.sh" || exit 1
 
+# The probe budget for this suite. The preflight gives each probe 2 seconds
+# unless this variable says otherwise, and on a loaded host even a stand-in
+# can need longer than that to start. Here the budget only ends a hang, so it is
+# generous; the cases that test the timeout set a small one, and one
+# case unsets it to test the default.
+SHIRABE_PREFLIGHT_BUDGET=30
+export SHIRABE_PREFLIGHT_BUDGET
+
 # The entry point runs under LC_ALL=C and the helper's character classes are
 # byte ranges, so the harness runs there too. A unit case under the developer's
 # UTF-8 locale would be testing collation semantics the check never sees.
@@ -449,7 +457,7 @@ assert_eq "a probe that reads stdin sees EOF instead of blocking" "ok" "$PREFLIG
 # Two assertions over the same property, because neither alone is both precise
 # and portable. The millisecond one is the AC's 250ms bound on one probe. The
 # coarse one runs eight probes and asserts the whole batch inside a second,
-# which with the inherited-descriptor defect would take sixteen.
+# which with the inherited-descriptor defect would take the whole budget each.
 PROBE_KEYS=""
 PROBE_DATA=""
 T0=$(now_ms)
@@ -475,7 +483,7 @@ BATCH=$(( SECONDS - BATCH_START ))
 if [ "$BATCH" -le 1 ]; then
     pass "preflight_probe_returns_at_call_speed: eight probes finished in ${BATCH}s, so no probe waited on the budget"
 else
-    fail "preflight_probe_returns_at_call_speed: eight probes took ${BATCH}s; with the budget inherited that is sixteen, which is the defect"
+    fail "preflight_probe_returns_at_call_speed: eight probes took ${BATCH}s; a probe that waits out the budget is the defect"
 fi
 
 # preflight_probe_leaves_no_sleep
@@ -512,8 +520,6 @@ PREFLIGHT_PROBE_SLEEP=$SAVED_SLEEP
 # preflight_probe_kills_a_hung_binary
 PROBE_KEYS=""
 PROBE_DATA=""
-SHIRABE_PREFLIGHT_BUDGET=1
-export SHIRABE_PREFLIGHT_BUDGET
 PREFLIGHT_PROBE_BUDGET=1
 HANG_START=$SECONDS
 preflight_probe_capture "$FIX/hang"
@@ -531,6 +537,7 @@ if [ -n "$(own_sleeps "$HANG_SECS")" ]; then
 else
     pass "preflight_probe_kills_a_hung_binary: no child of the probe survived the run"
 fi
+PREFLIGHT_PROBE_BUDGET=$SAVED_BUDGET
 
 # The byte cap, and that hitting it is inconclusive rather than empty output
 # that could be read as a level advertising nothing.
@@ -547,9 +554,6 @@ else
     fail "the byte cap did not bound a runaway writer: ${FLOOD}s"
 fi
 
-unset SHIRABE_PREFLIGHT_BUDGET
-PREFLIGHT_PROBE_BUDGET=2
-
 echo
 echo "--- inconclusive is not a finding ---"
 
@@ -565,7 +569,7 @@ assert_lacks "an inconclusive probe never reports a missing subcommand" \
 assert_lacks "an inconclusive probe never reports a missing flag" \
     "$OUT" "does not advertise the flag"
 assert_has "the inconclusive block says no surface claim is made" "$OUT" "makes no claim"
-PREFLIGHT_PROBE_BUDGET=2
+PREFLIGHT_PROBE_BUDGET=$SAVED_BUDGET
 
 PROBE_KEYS=""
 PROBE_DATA=""
@@ -846,6 +850,39 @@ assert_eq "a hung tool named by three records produces one block" "1" "$BLOCKS"
 assert_lacks "a hung tool never produces a missing-subcommand finding" \
     "$RUN_OUT" "does not have the subcommand"
 stop_own_sleeps "$HANG_SECS"
+
+# The default budget, with SHIRABE_PREFLIGHT_BUDGET unset: every other case sets
+# the variable, so only this one sees what a skill's load really uses. The
+# stand-in answers after 10 seconds, so with the default gone or far larger this
+# case fails instead of hanging.
+SLOWBIN=$(mktmp)
+{
+    printf '#!/bin/bash\n'
+    printf 'sleep 10\n'
+    printf 'printf "Commands:\\n  init  Init\\n\\nOptions:\\n  -h, --help  Print help\\n"\n'
+} >"$SLOWBIN/koto"
+chmod +x "$SLOWBIN/koto"
+ROOT=$(new_root)
+# Without the minimum check the --help probe is the first one made, and its
+# report is the one that names the number of seconds.
+rm -f "$ROOT/scripts/lib/preflight-minimum.sh"
+write_decl "$ROOT" "work-on" 'koto\tinit\t-\talways'
+RUN_RC=0
+CAPTURE=$(mktmp)/capture
+(
+    cd "$REPO" || exit 111
+    PATH="$SLOWBIN:/usr/bin:/bin"
+    export PATH
+    SHIRABE_PREFLIGHT_ROOTS="/nonexistent"
+    export SHIRABE_PREFLIGHT_ROOTS
+    unset SHIRABE_PREFLIGHT_BUDGET
+    CLAUDE_PLUGIN_ROOT="$ROOT"
+    export CLAUDE_PLUGIN_ROOT
+    "$BASH_BIN" "$ROOT/scripts/skill-preflight.sh" "work-on"
+) >"$CAPTURE" 2>&1 || RUN_RC=$?
+assert_eq "the default budget: the check exits 0" "0" "$RUN_RC"
+assert_has "the default budget ends a probe that doesn't answer in time" \
+    "$(cat "$CAPTURE")" "\`koto --help\` did not finish within the 2-second budget"
 
 # --- the koto floor /scope and /execute declare ------------------------------
 #
