@@ -529,6 +529,10 @@ case "${1-} ${2-}" in
             *"--allow-escape-sequences "*) [ ! -e "$FAKE_GH/old" ] || { echo "unknown flag: --allow-escape-sequences" >&2; exit 1; } ;;
             *"/logs "*) [ -e "$FAKE_GH/old" ] || { echo "refusing to print escape sequences" >&2; exit 1; } ;;
         esac
+        [ ! -f "$FAKE_GH/api/$name.quota" ] || {
+            printf 'HTTP/2.0 403 Forbidden\r\nX-Ratelimit-Remaining: 0\r\nX-Ratelimit-Reset: %s\r\n\r\n' "$(($(date +%s) + 600))"
+            echo '{"message": "API rate limit exceeded for user ID 1."}'
+            exit 1; }
         [ -f "$FAKE_GH/api/$name" ] || { echo "gh: HTTP 404: Not Found ($2)" >&2; exit 1; }
         printf 'HTTP/2.0 200 OK\r\nX-Ratelimit-Remaining: 4000\r\n\r\n'
         cat "$FAKE_GH/api/$name" ;;
@@ -693,6 +697,22 @@ ATTEMPT=""
 on_base "a base changed in the second the run was created" "the pull request's base changed at 2026-12-25T00:00:00Z" . \
     '[{"event": "base_ref_changed", "created_at": "2026-12-25T00:00:00Z"}]'
 on_base "a pull request whose events are no listing" "the pull request's events could not be read" . '{}'
+hosted completed success
+jq -cn '[range(100) | {event: "labeled", created_at: "2026-12-24T01:00:00Z"}]' > "$WORKDIR/events"
+base_events "$(cat "$WORKDIR/events")"
+echo '[{"event": "base_ref_changed", "created_at": "2026-12-25T01:00:00Z"}]' \
+    | api_put "repos/acme/widgets/issues/12/events?per_page=100&page=2"
+read_case "a base change on the second page of events" 1 "the pull request's base changed at 2026-12-25T01:00:00Z"
+# GitHub's quota used up is a wait, not a refused job.
+hosted completed success
+: | api_put "repos/acme/widgets/issues/12/events?per_page=100&page=1.quota"
+printf '%s\n' "$FILLED" > "$KOTO_STUB_STORE/$OPEN_SESSION/hosted_of_record"
+route --settled --session "$OPEN_SESSION"
+rc_is "the events refused for quota (--settled)" 1
+says "the events refused for quota (--settled)" "quota"
+hosted completed success
+: | api_put "repos/acme/widgets/issues/12/events?per_page=100&page=1.quota"
+read_case "the events refused for quota is a wait" 75 "quota"
 hosted completed success
 base_events '[{"event": "base_ref_changed", "created_at": "2026-12-24T01:00:00Z"}]'
 read_case "a base changed before the job ran" 0 ""

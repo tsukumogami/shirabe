@@ -60,7 +60,8 @@
 #       refusal (a job concluded anything else, zero or two jobs of the
 #       declared name in a completed run, an unreadable response, the pull
 #       request's head is not the record's, a cross-repository pull request,
-#       an invalid record), one stderr line per refusing job naming check, job
+#       an invalid record, or for a changed unit a base that isn't the default
+#       branch, can't be read or changed after the run), one stderr line per refusing job naming check, job
 #       and commit. 75 a job is pending, queued or absent, or GitHub refused a
 #       call because a quota is used up, and 120 minutes have not passed since
 #       taken_at. 3 the same past 120 minutes: failure_reason is written to
@@ -77,7 +78,8 @@
 #       run, re-read from the API, is the declared workflow's pull_request run
 #       for this pull request at the record's head, at the recorded attempt,
 #       holding exactly one job of the declared name concluded success, and
-#       no check's unit has a local sign-off at that commit. 1 any
+#       no check's unit has a local sign-off at that commit; for a changed
+#       unit, the pull request's base is asked as --read does. 1 any
 #       of that fails (a hand-filled key fails here, which sends the run to
 #       the read), or GitHub refused a call because a quota is used up. 2 the
 #       key or the pull request can't be read, or --read's last case. Draft or
@@ -217,15 +219,16 @@
 #
 # Functions (the contract for check-verification.sh, check-pr-output.sh and
 # /execute parity): vr_now, vr_locate, vr_map_at, vr_held, vr_changed, vr_route_checks,
-# vr_signed_off, vr_ran_entry, vr_closing_paths, vr_diff_check, vr_open_check, vr_sanitize_reason,
+# vr_signed_off, vr_base, vr_base_run, vr_ran_entry, vr_closing_paths, vr_diff_check,
+# vr_open_check, vr_sanitize_reason,
 # vr_validate_record, vr_body_line, vr_neutral, vr_reason_line, vr_body_check,
 # vr_pr_object, vr_runs, vr_job, vr_child_checks. Each sets VR_* globals
 # rather than printing where a caller needs more than one value; VR_CAUSES is
 # a newline list of causes.
 #
 # Seams: SHIRABE_ROUTE_NOW (epoch seconds; the clock) and
-# SHIRABE_ROUTE_MAX_PAGES (default 10; pages of runs or jobs read before the
-# answer counts as unreadable). koto's cleared gate environment never carries
+# SHIRABE_ROUTE_MAX_PAGES (default 10; pages of runs, jobs or the pull
+# request's events read before the answer counts as unreadable). koto's cleared gate environment never carries
 # either.
 #
 # Sourceable: everything is a vr_* function and every global is VR_*; the CLI

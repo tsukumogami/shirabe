@@ -271,25 +271,32 @@ vc_entry_jobs() {
         && ciaj_jobs "$3" "$4" "$5" "$VC_BRANCH"
 }
 
-# vc_kept_jobs <root> <old> <new> <where> <dir> <targets json> <changed json>:
-# condition 5's jobs for one pair: none that ran an entry at <old> is gone. The
-# two lookups run side by side, since koto stops the --record action at 30 s.
+# vc_kept_jobs <root> <mb> <head> <dir> <targets json> <changed json>:
+# condition 5's jobs for both pairs: none that ran an entry on the old side is
+# gone. The four lookups run side by side: the gates and the --record action
+# that ask this end at koto's 30 s.
 vc_kept_jobs() {
-    local out pid ok=1
-    rm -rf "$5/was" "$5/now"
-    vc_entry_jobs "$1" "$2" "$5/was" "$6" "$7" > "$5/was.jobs" &
-    pid=$!
-    vc_entry_jobs "$1" "$3" "$5/now" "$6" "$7" > "$5/now.jobs" || ok=0
-    wait "$pid" || ok=0
-    if [ "$ok" -eq 0 ] \
-        || ! out=$(jq -rn --slurpfile was "$5/was.jobs" --slurpfile now "$5/now.jobs" --arg where "$4" '
-            $was[0][] | . as $w | ([$now[0][] | select(.key == $w.key) | .jobs[]]) as $n
-            | $w.jobs[] | select(. as $j | $n | index([$j]) | not)
-            | "the hosted job \(.job) of \(.workflow), which ran the entry of unit \($w.key), is gone \($where)"'); then
-        vc_cause "the hosted jobs that ran the changed units could not be compared $4"
-        return 0
-    fi
-    vc_causes "$out"
+    local out ref old where i=0 ok=1 pids=()
+    for ref in "$2" "$3" "$VC_DEFAULT" "$VC_TREE"; do
+        vc_entry_jobs "$1" "$ref" "$4/side$i" "$5" "$6" > "$4/side$i.jobs" &
+        pids[$i]=$!
+        i=$((i + 1))
+    done
+    for i in 0 1 2 3; do wait "${pids[$i]}" || ok=0; done
+    while read -r old where; do
+        if [ "$ok" -eq 0 ] \
+            || ! out=$(jq -rn --slurpfile was "$4/side$old.jobs" --slurpfile now "$4/side$((old + 1)).jobs" --arg where "$where" '
+                $was[0][] | . as $w | ([$now[0][] | select(.key == $w.key) | .jobs[]]) as $n
+                | $w.jobs[] | select(. as $j | $n | index([$j]) | not)
+                | "the hosted job \(.job) of \(.workflow), which ran the entry of unit \($w.key), is gone \($where)"'); then
+            vc_cause "the hosted jobs that ran the changed units could not be compared $where"
+            continue
+        fi
+        vc_causes "$out"
+    done <<EOF
+0 since the merge-base
+2 against the default branch
+EOF
 }
 
 # vc_compare <root> <head> <mb> <record> <ids json> <dir>: the rest of
@@ -384,8 +391,7 @@ EOF
         return 1
     fi
     vc_causes "$bad"
-    vc_kept_jobs "$root" "$mb" "$head" "since the merge-base" "$dir" "$targets" "$changed"
-    vc_kept_jobs "$root" "$VC_DEFAULT" "$VC_TREE" "against the default branch" "$dir" "$targets" "$changed"
+    vc_kept_jobs "$root" "$mb" "$head" "$dir" "$targets" "$changed"
     vc_workflows "$root" "$mb" "$head" "since the merge-base" "$dir" "$wfs" "$acts"
     vc_workflows "$root" "$VC_DEFAULT" "$VC_TREE" "against the default branch" "$dir" "$wfs" "$acts"
     [ -z "$VC_CAUSES" ] || return 1
