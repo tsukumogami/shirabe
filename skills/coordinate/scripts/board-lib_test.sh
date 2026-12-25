@@ -45,6 +45,10 @@ gh_until() {
         i=$((i + 1))
     done
 }
+# no_pause <seconds>: the pauses a control skips, since nothing in it happens
+# while they last: bl_gh's second before its retry, and the 0.05 s between
+# the TERMs of dc_with_deadline.
+no_pause() { case "$1" in 1 | 0.05) return 0 ;; esac; return 1; }
 # gave_up <case> <file>: the read before it failed, and because gh waited for
 # <file> in vain, on both of bl_gh's attempts.
 gave_up() {
@@ -97,7 +101,7 @@ sleeps_left "no deadline sleep left running when it ignores TERM"
 # place, for longer than gh waits), so gh waits in vain and gives up.
 sleep() {
     if is_deadline_sleep "$1"; then exec "$SLEEP" 5; fi
-    "$SLEEP" "$@"
+    no_pause "$1" || "$SLEEP" "$@"
 }
 : >"$T/sleeps"
 : >"$T/gave_up"
@@ -133,8 +137,8 @@ sleeps_left "30 quick reads leave no deadline sleep running"
 # and the read ends once the watcher ignores it, so the first TERM to the
 # watcher is always the one dropped. The caller has to send another: the
 # handler notes in $T/termed that one arrived. A caller that sends no second
-# one still returns, once it kills the watcher some five seconds later, so how
-# long the read took says nothing.
+# one still returns, once it kills the watcher some five seconds later, so the
+# time the read took wouldn't tell the two apart.
 export BOARD_DEADLINE_SECS=20
 BL_DEADLINE=20
 # Only the watcher's first trap is held back. Its handler's own `trap "" TERM`
@@ -170,6 +174,8 @@ dropped_term all
 eq "a TERM the watcher drops as its trap goes in is sent again" "0 arrived" \
     "$RC $([ -e "$T/termed" ] && echo arrived || echo "no TERM arrived")"
 # The control: a caller that sends TERM once. The read returns all the same.
+# The TERMs held back reach no one, so nothing is lost by not pausing.
+sleep() { no_pause "$1" || "$SLEEP" "$@"; }
 dropped_term once
 eq "control: no TERM arrives when the caller sends only one" "0 no TERM arrived, 1 sent, some held" \
     "$RC $([ -e "$T/termed" ] && echo arrived || echo "no TERM arrived"), $(grep -c sent "$T/terms") sent, $(grep -q held "$T/terms" && echo some || echo none) held"
@@ -183,7 +189,7 @@ BL_START=$SECONDS
 bl_gh "$T/out" api x 2>/dev/null
 RC=$?
 GH_TURNS=50
-unset -f gh kill
+unset -f gh kill sleep
 gave_up "control: the read fails when its watcher never gets there" "$T/ignoring"
 
 # --- a read past the deadline ---------------------------------------------------------
