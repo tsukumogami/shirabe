@@ -132,9 +132,11 @@ check is failing on it, the run names the check.
 A check that's still running isn't a reason to hand the merge to a person.
 Writing the title and body starts new runs of any workflow that listens for
 edits, and those runs cancel the ones they replace. The close-out waits for
-the newest run of each check and merges on a later pass. A cancelled run that
-a newer run replaced doesn't count as failing, there or at the land step. A
-check whose latest run was cancelled still does.
+the newest run of each check and merges on a later pass. A cancelled check
+that a newer run of it replaced doesn't count as failing, there or at the land
+step. A check whose latest run was cancelled still does, and so does one whose
+newer run doesn't list its job at all, or skipped it under a different name or
+before the cancelled one started.
 
 ## Taking a unit that was handed back
 

@@ -50,9 +50,15 @@ pub const RECHECK_SECS: i64 = 5 * 60;
 /// How many sessions' records are read at once for what their asks name.
 pub const POOL: usize = 4;
 /// How long those reads may take together.
-const REFERENCE_BUDGET: Duration = Duration::from_secs(8);
-/// How long the notes may take where no listing's deadline bounds them.
-pub const NOTE_BUDGET: Duration = Duration::from_secs(10);
+pub const REFERENCE_BUDGET: koto::Shared = koto::Shared::secs(8);
+/// How long GitHub then has for the notes, whatever koto's limit is.
+const GITHUB_BUDGET: Duration = Duration::from_secs(2);
+
+/// How long the notes may take where no listing's deadline bounds them. The
+/// part koto's reads may use grows with koto's limit; GitHub's doesn't.
+pub fn note_budget() -> Duration {
+    REFERENCE_BUDGET.now() + GITHUB_BUDGET
+}
 /// The largest number GitHub's request takes (a GraphQL `Int`). A larger one
 /// would fail the whole request, the other references in it included.
 const MAX_NUMBER: u64 = i32::MAX as u64;
@@ -569,7 +575,7 @@ pub fn notes_on(
 /// The note on each ask, by identity. Both reads end by `deadline`, and a
 /// read that fails is in its own ask's note, never an error.
 pub fn notes(asks: &[Ask], deadline: Instant) -> Map<String, Value> {
-    let refs = references(asks, deadline.min(Instant::now() + REFERENCE_BUDGET));
+    let refs = references(asks, deadline.min(Instant::now() + REFERENCE_BUDGET.now()));
     notes_on(&refs, needcheck::FRESH_SECS, deadline)
 }
 

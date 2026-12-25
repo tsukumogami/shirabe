@@ -305,7 +305,19 @@ pub fn record_undecided(session: &str, what: &str, ground: &str) -> Result<Strin
     args.push("--".into());
     args.push(session.to_string());
     let argv: Vec<&str> = args.iter().map(String::as_str).collect();
-    let rec = koto::run(&argv)?;
+    // The question comes after this write, so none is raised yet when it
+    // stops. The usual advice, not to run again if the record is there, would
+    // leave the question unraised for good.
+    let rec = koto::run(&argv).map_err(|r| {
+        let mut f = Failure::koto(&r);
+        if let Some(what) = &r.stopped {
+            f.message = format!(
+                "{what}. It was the attempt recorded ahead of the question, and whether it landed isn't known, but no question was raised, so running the command again is safe and raises it. An attempt left behind asks nobody anything. {}",
+                koto::give_longer()
+            );
+        }
+        f
+    })?;
     let id = rec.get("id").and_then(Value::as_str).ok_or_else(|| {
         Failure::new(
             super::EXIT_KOTO_REFUSED,

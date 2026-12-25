@@ -50,6 +50,15 @@ REPORT='{"event":"report","unit":"feat-1","report":"The loader is in review."}'
 # waits a background run out. Sets OUT, koto's answer.
 raw() { OUT=$(cd "$WD" && command koto next "$S" "$@" --no-cleanup 2>"$T/tick.err"); }
 hold() { (cd "$WD" && bash "$PS/report-questions.sh" --hold --session "$S" "$@"); }
+# hold_is <label> <exit code and stdout wanted> <hold's arguments...>: stderr
+# is kept apart, so a warning from ps or jq fails no case, and is printed when
+# a case does fail.
+hold_is() {
+    local label=$1 want=$2 got; shift 2
+    hold "$@" > "$T/hold.out" 2> "$T/hold.err"; got="$? $(cat "$T/hold.out")"
+    if [ "$got" = "$want" ]; then ok "$label"
+    else bad "$label" "wanted: $want; got: $got; stderr: $(cat "$T/hold.err")"; fi
+}
 action() { printf '%s' "$OUT" | jq -r '(.blocking_conditions // [])[] | select(.name == "__action__") | .status' 2>/dev/null; }
 state() { printf '%s' "$OUT" | jq -r '.state // empty'; }
 why() { printf '%s' "$OUT" | jq -c '{state, directive, blocking_conditions}' 2>/dev/null | cut -c1-6000; }
@@ -120,8 +129,7 @@ if empty_run badruns; then
     eq "2: the tick that starts the read answers running" "report_questions running" "$(state) $(action)"
     case "$(why)" in *330000*--hold*) ok "2: the directive names the one-call wait and the timeout to give it" ;;
         *) bad "2: the directive names the one-call wait and the timeout to give it" "$(why)" ;; esac
-    hold --at-most 1 > "$T/hold.out" 2>&1
-    eq "2: the wait gives up at its bound while the read runs" "0 still running after 1 seconds: tick" "$? $(cat "$T/hold.out")"
+    hold_is "2: the wait gives up at its bound while the read runs" "0 still running after 1 seconds: tick" --at-most 1
     # The runner this test started, by the pid koto recorded for it, and every
     # process under it, listed once the read is under way. First the runner
     # alone goes, then the rest, as when a host goes away.
@@ -133,12 +141,10 @@ if empty_run badruns; then
     kill -9 "$RPID"
     raw
     eq "2: with the runner gone and its read alive, the tick says so" "report_questions orphaned" "$(state) $(action)"
-    hold --at-most 2 > "$T/hold.out" 2>&1
-    eq "2: and the wait still waits" "0 still running after 2 seconds: tick" "$? $(cat "$T/hold.out")"
+    hold_is "2: and the wait still waits" "0 still running after 2 seconds: tick" --at-most 2
     # shellcheck disable=SC2086 # one pid a word
     [ -z "$KIDS" ] || kill -9 $KIDS 2>/dev/null
-    hold > "$T/hold.out" 2>&1
-    eq "2: the wait returns once nothing of the run is left" "0 the run's runner is gone: tick" "$? $(cat "$T/hold.out")"
+    hold_is "2: the wait returns once nothing of the run is left" "0 the run's runner is gone: tick"
     raw
     case "$(state) $(why)" in "report_questions "*"was lost: its runner is gone"*) ok "2: koto reports that run as lost" ;;
         *) bad "2: koto reports that run as lost" "$(why)" ;; esac

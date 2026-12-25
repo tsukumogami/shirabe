@@ -129,7 +129,7 @@ mkdir -p "$d"
 case "$2" in
     add) [ "${KOTO_FAIL_ADD:-}" = "$4" ] && exit 3; mkdir -p "$(dirname "$d/$4")"; cat > "$d/$4" ;;
     get) [ "${KOTO_FAIL_GET:-}" = "$4" ] && exit 3; [ -f "$d/$4" ] || exit 3; cat "$d/$4" ;;
-    remove) rm -f "$d/$4" ;;
+    remove) [ "${KOTO_FAIL_REMOVE:-}" = "$4" ] && exit 3; rm -f "$d/$4" ;;
     exists) [ "${KOTO_FAIL_EXISTS:-}" = "$4" ] && exit 2; [ -f "$d/$4" ] ;;
     *) exit 9 ;;
 esac
@@ -200,7 +200,7 @@ ct_case() {
     export GH_CALL_LOG="$CASE/gh.log"
     export KOTO_STORE="$CASE"
     unset CT_GATE_FAIL CT_BODY_FAIL KOTO_FAIL_ADD KOTO_FAIL_GET KOTO_FAIL_EXISTS KOTO_FAIL_LIST
-    unset KOTO_FAIL_SESSION_LIST
+    unset KOTO_FAIL_SESSION_LIST KOTO_FAIL_REMOVE
     unset CT_RECORD_REPOS GH_SHIM_FAIL CT_GH_HOOK
     CT_PRS='[]'
     CT_INDEX=""

@@ -185,14 +185,20 @@ that selects nothing, with no test entry point to run in its place (or a map tha
 not parse) and 4 a command that needs a person, timed
 out with the hosted-of-record route closed, grew past its process bound, could not
 start, or a dirty tree — both of the last two cannot-verify, ending at `done_blocked`.
+A check this attempt skipped, after an earlier attempt at the same head and
+merge-base ran it without passing, is never a pass: it exits 5 with the route open,
+else 1 or 4 as it last ended.
 Exit 6 is a head with no result and no run in flight, as after the head moved while
 an older head's finished run sat unread: the run goes back to `verification_ready`,
 and the go there starts the run for the current head, so the gate never waits on a
 head nothing is verifying. Exit 7 is the same with a launcher that keeps failing: the third try in a
 row launched no supervisor, so the state holds instead of trying again, and
 `verification_status: blocked` ends the run at `done_blocked`.
-Exit 5 is the timed-out hold: a check timed out, none failed, and the route is open, so
-the run may run the suite again at the same head (`rerun`, with a reason), settle the
+Exit 5 is the timed-out hold: a check timed out, or this attempt skipped one that didn't
+pass when last run at the same head and merge-base, none failed in this attempt, and the
+route is open, so
+the run may, when a check timed out in this attempt, run the suite again at the same head
+(`rerun`, with a reason), settle the
 timed-out checks on the hosted jobs their map rows declare (`hosted_of_record`, with a
 public reason), return to fix them, or stop. On the hosted route, what was cut off or
 never started locally rests on the hosted checks alone. A `rerun` archives the timed-out attempt
@@ -222,7 +228,10 @@ definition-of-done gate runs, set at init with `--verification=<value>` (see
   (`references/verification-map.md`, **Placement**). A declared twin whose
   workflow or job isn't at the head holds the run at `verification_plan` (exit 5,
   the reason naming each missing twin) until the map or the workflows agree;
-  `plan_status: blocked` ends it at `done_blocked`. Hosted
+  `plan_status: blocked` ends it at `done_blocked`. One that is there but that this
+  change doesn't start (a `paths` filter that matches nothing it touches, an `if` that
+  isn't known to pass) leaves its command `local_only`, the reason naming the workflow
+  and why. Hosted
   CI is the build of record when every command is placed on a hosted job and no
   changed path, either
   side of a rename, is in the ci, security, template or engine class of
@@ -239,7 +248,9 @@ definition-of-done gate runs, set at init with `--verification=<value>` (see
   left to start. A repository with no map at the merge-base, or a map that selects
   nothing for the change, is one of three cases. A pull-request workflow that
   reaches the change makes hosted CI the build of record, with the reason
-  `no verification map: hosted CI is the build of record`. Otherwise the
+  `no verification map: hosted CI is the build of record`; one only
+  `pull_request_target` starts doesn't count, since its run usually checks out the
+  base branch, and neither does one whose trigger the plan can't parse. Otherwise the
   repository's own test entry point (a Makefile `test` target, `scripts/test.sh`,
   `go.mod`, `Cargo.toml` or a `package.json` test script) runs here in the map's
   place. With neither, the plan resolves `none`: the run goes on through
@@ -251,13 +262,22 @@ definition-of-done gate runs, set at init with `--verification=<value>` (see
   edge, `hosted_twins` (`run-verification.sh --twins`) fetches the default branch
   and re-reads the twins from its current map: a twin that is gone sends the run
   back to local verification and keeps it local from then on
-  (`verification_twin_gone`). A failing twin is a failing check, fixed at
+  (`verification_twin_gone`). It also needs each job the run left a check to to have
+  reported at the head and passed, skipped and neutral not counting. The gate holds
+  while a run of that job's workflow is queued or in progress; once nothing at the
+  head can report the job, it holds ten minutes more and then sends the run back to
+  local verification the same way. It holds too while HEAD isn't the pull request's
+  head. A failing twin is a failing check, fixed at
   `ci_monitor` like any other. A hosted resolution whose pull request still has no
   checks ten minutes after `ci_monitor` first read none at the head
   (`SHIRABE_ZERO_CHECKS_WINDOW`, in seconds) goes back to `verification_plan`,
   which records `zero_checks` and never resolves hosted again. A run that
-  resolved `none`, or verified here after that return or through an entry point,
-  goes on past `ci_monitor` with no checks.
+  resolved `none`, or verified here after that return, through an entry point or
+  because the change doesn't start the job a map row names, goes on past
+  `ci_monitor` with no checks, unless the head has moved since it was planned:
+  then it goes back and is planned, and verified, at the new head. It waits instead
+  when a check was skipped here, or timed out and was left to its hosted job, since
+  nothing passed that check.
 - **`local`, the opt-out.** `--verification=local` always runs the gate described
   above, here, and never asks where.
 - **`hosted-ci`, an explicit deferral.** Some hosts must not run a repository's
@@ -312,7 +332,11 @@ silent skip:
 `ci_monitor` waits on every check of the pull request unless the verification map
 at the merge-base carries `always_required` (`references/verification-map.md`,
 **Waiting only on relevant checks**). With it, `ci_passing` waits only on the
-checks the change can reach: the `hosted` twins of the commands the change selects,
+checks the change can reach: the `hosted` twins of the commands the change selects
+(less a twin the plan checked that can't report at the head: no event starts its
+workflow there and the default branch has the same workflow file, or nothing there has
+been able to report it for ten minutes; one that does run is waited on, wherever its
+command ran),
 and the `always_required` list, read from the merge-base's map and again from the
 current default branch's on every read, keeping the union
 (`run-verification.sh --relevant`, recorded as `relevant_checks.txt`). Checks match
@@ -922,6 +946,26 @@ leg, since one leg answers one session.
   match a line of the relevant set, listing one not reported yet as pending;
   `--outside <file>` keeps the others. gh never sees either flag, and both
   work on the fallback too. `scripts/pr-checks_test.sh` is its harness.
+- `scripts/checks-superseded.sh --repo <r> --head <sha>`: filters a
+  `pr-checks.sh` list on stdin. A cancelled check is dropped when another
+  check of its name and workflow is pending or started later. One left over
+  is judged by the newest later run of the same workflow, for the same event,
+  at the head, that wasn't skipped: dropped when that run passed and its own
+  jobs named `<name>` or `<name> (...)` (a matrix job cancelled before it
+  expanded) all passed,
+  rewritten to `pending` from that run's start while it is still going, and
+  kept otherwise. By this second rule a run that skipped the job answers
+  nothing: a job that timed out reads as cancelled too. Whatever it can't
+  settle stays cancelled. `/execute`'s merge-verdict.sh and `/coordinate`'s
+  roadmap-held.sh read through it, and `merge-verdict_test.sh` holds its cases.
+- `scripts/twin-jobs.sh [--cancelled <file>] [--any-event] <twins.json>` —
+  run by `run-verification.sh --twins` and `--relevant`, never by the agent. Prints,
+  for each hosted job it is given, whether it `passed`, `failed`, is still `waiting`
+  or is `absent` at the pull request's head, from the newest run of its workflow
+  that the pull request started (`--any-event`: over the newest run of each event). Exit 2
+  when GitHub can't be read. `scripts/twin-jobs_test.sh` and
+  `scripts/twins-reported_test.sh` are its harnesses, and
+  `scripts/workflow-start_test.sh` covers which jobs a change starts.
 - `scripts/ci-relevant.sh --session <s> [--ci-wait <all|>] [<pr>]` — run by
   koto, never by the agent, as `ci_passing`'s first read (see **Waiting Only on
   Relevant Checks**). It reads the relevant set with `run-verification.sh

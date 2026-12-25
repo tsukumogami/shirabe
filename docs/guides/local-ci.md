@@ -374,20 +374,31 @@ in the map: it exists only so its unit can be signed off locally, and a host
 that can't sign it off would spend local time on it without saving the
 hosted run. `/work-on` skips such a command: it runs nothing, its record's
 outcome is `skipped-no-signoff`, which the verdict counts as neither a
-failure nor a pass, and the run's log says so in one line. A runner that is
+failure nor a pass, and the run's log says so in one line. The exception is
+a check that failed or timed out when it last ran at the same commit and
+merge-base: the skip is held, and the verdict doesn't pass until the check's
+hosted job does, or a new commit is verified. A runner that is
 missing, refuses the call or leaves no readable record still sends the
 command to the working tree, flag or not. shirabe's map marks the seven
 default commands that exist only for sign-off this way: `pre-action-hook`,
 `question-guard`, `shirabe-pre-commit`, `handoff-brief`,
 `question-commands`, `pending` and `check-rustfmt`.
 
-Every other entry of that list is a unit too, with the cargo units' env,
-setup-suites inputs and `list_setup`. Those that also name the same tools
-(`jq` and `rustc`) share one tree with the cargo units when a run selects
-them. The four that pin `yq` or `python3` as well (`check-template-compat`,
-`test-koto-open`, `test-run-evals` and `test-evals-shape`) get a tree of
-their own; none of them reads the release binary. The
-ones that read `target/release/shirabe` start with the job's own release
+Most other entries of that list are units too, with the cargo units' env,
+setup-suites inputs and `list_setup`. An entry no unit names runs only in the
+hosted job. Most of those, `test-skill-session` among them, have no unit because
+they pass without koto and leave out their koto cases, and a unit's `PATH`
+has a koto only where one of its directories happens to hold one: a local
+sign-off could make the hosted job skip cases nobody ran. One,
+`template-waits-engine`, can't pass without koto at all.
+[The map's README](../../.claude/shirabe-extensions/README.md#suite-list-entries-whose-koto-cases-need-the-hosted-job)
+names them all.
+
+Units that also name the same tools (`jq` and `rustc`) share one tree with
+the cargo units when a run selects them. The four that pin `yq` or `python3`
+as well (`check-template-compat`, `test-koto-open-release`, `test-run-evals`
+and `test-evals-shape`) get a tree of their own; none of them reads the
+release binary. The ones that read `target/release/shirabe` start with the job's own release
 build of the binary: the job's release step has already built it there,
 so the hosted run finds the build current, and since this runner runs none
 of the job's steps, the first such unit in the shared tree builds the binary

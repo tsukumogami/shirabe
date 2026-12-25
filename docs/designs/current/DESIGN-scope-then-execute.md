@@ -1389,6 +1389,11 @@ arguments, and neither reads koto context or state files:
   comma-joined `repos` write set, which the script doesn't read. Single-pr
   passes its one repository and the run's branch; the coordinated
   envelope's confirm read passes `home_repo` and the coordination branch.
+  When the verdict read the PR as `MERGED`, it also records the PR's URL and
+  branch as `seen_merged` (`record-coordination-verdict.sh` does the same for
+  the coordination PR), and a confirm in which no read answered rests on that
+  record. When the confirm's PR lookup itself fails, it reads the recorded PR
+  once. Each new verdict clears the record first.
 - `owned-pr.sh` is the one shared ownership-filtered lookup, added by
   `/execute`'s single-pr work and called unchanged by `/scope` and
   `/deliver`. It keeps only PRs that pass the ownership filter below (same
@@ -1424,7 +1429,7 @@ already run `gh pr ready`):
 | 2 | `state == CLOSED` | `error:execute:pr-closed` | `error` |
 | 3 | `isDraft` | `error:execute:ready` | `error` |
 | 4 | `mergeStateStatus == DIRTY` | `awaiting:merge-state:DIRTY` | `ready-awaiting-merge` |
-| 5 | any check failed or cancelled | `error:execute:ci` | `error` |
+| 5 | any check failed, or cancelled with no other check of its name and workflow pending or started later, and no newest later unskipped run of its workflow for the same event that is running or passed that job | `error:execute:ci` | `error` |
 | 6 | any check pending, a required check (from the base's rules) not yet reported, or no checks yet within a 120 s grace window | `pending:checks` | wait; past the per-head-commit deadline (1800 s, `EXECUTE_CI_WAIT_LIMIT_SECS`, bounded integer), `error:execute:ci-timeout` |
 | 7 | merge not requested for this invocation | `awaiting:merge-not-requested` | `ready-awaiting-merge` (no protection or method reads happen on this path) |
 | 8 | `headRefOid` differs from the commit this run recorded as pushed, or no pushed commit is recorded | `awaiting:head-moved` | `ready-awaiting-merge` |
@@ -1436,9 +1441,10 @@ already run `gh pr ready`):
 | 14 | the PR changes `.github/workflows/`, `.github/actions/`, or a CODEOWNERS file and `reviewDecision` isn't `APPROVED`, read from the complete paginated file list (`repos/<repo>/pulls/<n>/files`), not the first page of the snapshot; a list that can't be read, or is shorter than the PR's `changedFiles`, gives `error:execute:status-read`, never a clean result | `awaiting:workflow-change` | `ready-awaiting-merge` |
 | 15 | requested, no allowed method readable | `awaiting:merge-method-unresolved` | `ready-awaiting-merge` |
 | 16 | `CLEAN`, requested | `mergeable:<method>:<headRefOid>` | run `merge-exec.sh` |
-| 17 | after 16, confirm read `MERGED` | `merged` | `merged` |
+| 17 | after 1 or 16, confirm read `MERGED` | `merged` | `merged` |
 | 18 | after 16, merge call failed, or the fresh verdict `merge-exec.sh` computes differs | `not-merged:merge-call-failed` | `ready-awaiting-merge` |
-| 19 | after 16, not `MERGED` within 20 s | `not-merged:merge-not-observed` | `ready-awaiting-merge`; the report says the PR may still be queued |
+| 19 | after 1 or 16, not `MERGED` within 20 s, and a read said `OPEN` or `CLOSED` | `not-merged:merge-not-observed` | `ready-awaiting-merge`; the report says the PR may still be queued |
+| 20 | after 1 or 16, no read within 20 s said `MERGED`, `OPEN` or `CLOSED` | `not-merged:confirm-unreadable` | `merged` when the verdict had read this PR as `MERGED` (`seen_merged`), otherwise as row 19 |
 
 Rows 12 to 14 check the requirements themselves rather than trusting
 `mergeStateStatus`, so a token that could bypass protection (an administrator

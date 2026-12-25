@@ -249,6 +249,75 @@ else
     fail "the gate read another commit: $(cat "$FIX/gh.log")"
 fi
 
+# -- the slices of one suite ------------------------------------------------------
+
+# Four slice names, with a slash and parentheses, are four checks to the gate
+# and to scripts/signoff-read.sh behind it: all four green pass, and one slice
+# that failed, was cancelled (at the time limit too), was skipped, never got a
+# runner or isn't on the commit at all refuses the release, by its name.
+SLICES="macOS floor: coordinate (1/4)
+macOS floor: coordinate (2/4)
+macOS floor: coordinate (3/4)
+macOS floor: coordinate (4/4)"
+# slices <conclusion of slice 3, or absent>: the commit's four slice checks.
+slices() {
+    local i c
+    for i in 1 2 3 4; do
+        c=success
+        [ "$i" = 3 ] && c=$1
+        [ "$c" = absent ] || check "$SHA" "macOS floor: coordinate ($i/4)" completed "$c" \
+            2026-01-01T10:00:00Z 2026-01-01T10:25:00Z
+    done
+}
+new_case slices-green
+slices success
+run_gate "$SHA" "$SLICES"
+if [ "$RC" -eq 0 ] && [ "$(grep -c '^pass: macOS floor: coordinate ([1-4]/4)$' <<<"$OUT")" -eq 4 ]; then
+    pass "four green slices pass, each read under its own whole name"
+else
+    fail "slices green: rc=$RC out=[$OUT] err=[$(cat "$FIX/stderr")]"
+fi
+for concl in failure cancelled skipped; do
+    new_case "slices-$concl"
+    slices "$concl"
+    run_gate "$SHA" "$SLICES"
+    if [ "$RC" -eq 1 ] && has_line "failed: macOS floor: coordinate (3/4) ($concl)" \
+            && [ "$(grep -c '^pass:' <<<"$OUT")" -eq 3 ]; then
+        pass "one slice that ended $concl beside three green ones refuses the release"
+    else
+        fail "slices $concl: rc=$RC out=[$OUT]"
+    fi
+done
+new_case slices-queued
+slices absent
+check "$SHA" "macOS floor: coordinate (3/4)" queued "" 2026-01-01T10:00:00Z ""
+run_gate "$SHA" "$SLICES"
+if [ "$RC" -eq 1 ] && has_line "pending: macOS floor: coordinate (3/4) (queued)"; then
+    pass "one slice that never started, still queued, refuses the release"
+else
+    fail "slices queued: rc=$RC out=[$OUT]"
+fi
+new_case slices-absent
+slices absent
+run_gate "$SHA" "$SLICES"
+if [ "$RC" -eq 1 ] && out_has '^missing: macOS floor: coordinate (3/4)'; then
+    pass "one slice missing from the commit altogether refuses the release"
+else
+    fail "slices absent: rc=$RC out=[$OUT]"
+fi
+# No slice at all, and the one entry GitHub lists for a matrix job it skipped
+# or cancelled before expanding it.
+for concl in skipped cancelled; do
+    new_case "slices-unexpanded-$concl"
+    check "$SHA" 'macOS floor: coordinate (${{ matrix.slice }}/4)' completed "$concl" 2026-01-01T10:00:00Z 2026-01-01T10:00:00Z
+    run_gate "$SHA" "$SLICES"
+    if [ "$RC" -eq 1 ] && [ "$(grep -c '^missing: macOS floor: coordinate ([1-4]/4)' <<<"$OUT")" -eq 4 ]; then
+        pass "no slice, only the unexpanded job, $concl, refuses the release for all four"
+    else
+        fail "unexpanded $concl: rc=$RC out=[$OUT]"
+    fi
+done
+
 # -- a commit status under a required name ----------------------------------------
 
 new_case status-newest
@@ -346,13 +415,20 @@ required_names() {
     required_lines "$1" | sed "s/$PREFIX_RE//"
 }
 # floor_names <workflows dir> <suites, space-separated>: the macOS floor's job
-# names: "macOS floor: <suite>" for each suite with a job of its own, and
-# "macOS floor (folded)" when FLOOR_FOLDED_SUITES folds any. The matrix job's
-# name is an expression, so its names come from the suites, not the file.
+# names: "macOS floor: <suite>" for each suite with a job of its own, one name
+# per slice for each job with a slice matrix, and "macOS floor (folded)" when
+# FLOOR_FOLDED_SUITES folds any. The matrix job's name is an expression, so its
+# names come from the suites, not the file; a sliced job's come from its own
+# `name:` and its matrix, as GitHub expands them.
 floor_names() {
-    local folded s any=""
+    local folded sliced s any=""
     folded=$(yq -r '.env.FLOOR_FOLDED_SUITES // ""' "$1/macos-floor.yml" 2>/dev/null)
+    sliced=$(yq -r '.env.FLOOR_SLICED_SUITES // ""' "$1/macos-floor.yml" 2>/dev/null)
+    yq -o=json '.jobs' "$1/macos-floor.yml" 2>/dev/null \
+        | jq -r '.[] | (.strategy?.matrix?.slice? // empty) as $slices | .name as $n
+            | $slices[] as $i | $n | sub("\\$\\{\\{ matrix\\.slice \\}\\}"; "\($i)")'
     for s in $2; do
+        case " $sliced " in *" $s "*) continue ;; esac
         case " $(printf "%s" "$folded" | tr "\n" " ") " in
             *" $s "*) any=1 ;;
             *) echo "macOS floor: $s" ;;
@@ -447,6 +523,28 @@ $have"
         pass "a floor suite that no longer has its own job, the list unchanged, is reported by name"
     else
         fail "the floor suite plan was not reported alone: [$missing]"
+    fi
+
+    # The same for a sliced job: a slice renamed, or one more slice in its
+    # matrix, the list unchanged, is a difference the exact-list case above
+    # fails on, and a renamed slice's old name is reported as no job's.
+    COPY="$T/workflows-slices"
+    mkdir -p "$COPY" && cp "$WF"/*.yml "$COPY/"
+    sed 's|macOS floor: coordinate (\${{ matrix.slice }}/4)|macOS floor: coordinate slice ${{ matrix.slice }}|' "$WF/macos-floor.yml" >"$COPY/macos-floor.yml"
+    missing=$(undefined "$COPY/prepare-release.yml" "$COPY" "$suites" | tr '\n' ',')
+    have_slices=""
+    for i in 1 2 3 4; do have_slices="${have_slices}macos-floor.yml: macOS floor: coordinate ($i/4),"; done
+    if [ "$missing" = "$have_slices" ]; then
+        pass "a renamed sliced job, the list unchanged, is reported slice by slice"
+    else
+        fail "the renamed coordinate slices were not reported alone: [$missing]"
+    fi
+    sed 's|slice: \[1, 2, 3, 4\]|slice: [1, 2, 3, 4, 5]|' "$WF/macos-floor.yml" >"$COPY/macos-floor.yml"
+    extra=$(floor_names "$COPY" "$suites" | LC_ALL=C sort | LC_ALL=C comm -23 - <(printf '%s\n' "$have"))
+    if [ "$extra" = "macOS floor: coordinate (5/4)" ]; then
+        pass "a slice added to the matrix, the list unchanged, is a floor job the list lacks"
+    else
+        fail "the added slice was not the one difference: [$extra]"
     fi
 
     # Every line names its workflow, so the release can dispatch any check the

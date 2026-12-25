@@ -443,25 +443,36 @@ person's ruling (`settle --moot`, step 2).
 After the owner chose in the prompt:
 
 ```bash
-shirabe question answer <identity> --in <session>
+shirabe question answer <identity>
 ```
 
-`--in` is the session the prompt was opened from, never the one that raised
-the question: koto records an answer where it was given. Left off, or naming
-the raiser, the command records it in this harness session's anchor and says
-so (`redirected_from` names the raiser it stepped around), so a person in
-the raising session answers there too. It finds the
-question-tool call in this harness session's record that carried
-the question's text and options and hands koto the pointer; koto checks the call against
-the stored question and records `person:owner` only if it matches. Nothing
-else can record the owner's answer: the command takes no answer text, and it
-records only a pick made in the session's latest turn, where `render` would
-have printed the prompt, and only while a person is attending, by the same
-rule as step 5. In a run it can tell is unattended, from
-`KOTO_RUN_MODE=unattended` or `CLAUDE_CODE_SESSION_ATTENDED=0` (a background
-session reads that way even while a person is attached), any pick is refused
-when the record can't be read. It doesn't read koto's recorded run mode, and it can't see a skill's own
-non-interactive flag (`--auto`), so a session run that way doesn't call
+Allow the call 150 seconds, longer than a two-minute call: on a machine with
+no owner key its reads can take up to 130, and a call cut off before it ends
+prints no retry. Where `SHIRABE_KOTO_READ_TIMEOUT` is set above 80, allow that
+many seconds and 60 more. Where `SHIRABE_KOTO_CALL_TIMEOUT` is set above 10,
+add five seconds to either for each second above it.
+
+Leave `--in` off: the command finds this harness session's own place to
+record the answer and says so (`recorded_in`). Outside its `--relayed` form,
+`answer` takes `--in` as the session the prompt was opened from, never the
+one that raised the question: koto records an answer where it was given.
+Naming the raiser records it in this harness session's anchor instead
+(`redirected_from` names the raiser it stepped around), so a person in the
+raising session answers there too. It finds the question-tool call in this
+harness session's record that carried the question's text and options and
+hands koto the pointer; koto checks the call against the stored question and
+records `person:owner` only if it matches. Nothing else can record the
+owner's answer: the command takes no answer text, and it records only a pick
+made where `render` would have printed the prompt, with a person attending at
+the time, by the same rule as step 5. A pick from an earlier turn is recorded
+when nothing since could be the owner's words, or once you have read what
+could, and only when koto reports that it read all of the question's records
+(below). In a run it can tell is unattended, from
+`KOTO_RUN_MODE=unattended` or
+`CLAUDE_CODE_SESSION_ATTENDED=0` (a background session reads that way even
+while a person is attached), any pick is refused when the record can't be
+read. It doesn't read koto's recorded run mode, and it can't see a skill's
+own non-interactive flag (`--auto`), so a session run that way doesn't call
 `answer` at all.
 
 When koto refuses the owner's pick on its prompt check (`prompt_unverified`,
@@ -487,12 +498,59 @@ that doesn't drive the root: run it from the root's own session.
 
 Exit 10 (`not_recorded`) from `answer` or `settle` means a koto read before
 the write ran out of time and nothing was written. The answer is owed, never
-done: tell the person their answer is kept and not yet recorded, keep the
-printed `retry_command`, and run it once koto answers, from the same session
-for `answer` (`retry_from: harness_session`). Don't ask the person again and
-don't treat the question as answered until a retry exits 0. Exit 6 from the
-write itself is different: whether it landed is unknown, so read the
-question's history before anything else.
+done, and the question isn't answered until a retry exits 0. For `answer`, tell
+the person it isn't recorded yet and run the printed `retry_command` once, at
+once, from the same session, allowing the call the seconds its message names
+(up to 590, or more when the first run gave each koto call more than 10). That
+retry gives koto longer by itself, so run it as printed. If that doesn't record
+a pick either, keep the command and run it again from this session in a later
+turn; don't put the question to them again meanwhile, since a new prompt for it
+replaces the pick. A reply they typed
+(`--typed`) can't be recorded once its turn ends: if the retry doesn't record
+it, tell them the question has to be asked again, and present it again in a
+later turn. An `answer` refused with exit 1 and field `key` because the raising
+machine can't be told (koto left part of its tree unread, say) prints no retry:
+for a pick, run the same command again once that read works; for a typed reply,
+ask again. For `settle`, keep the command and run it once koto answers, with
+the `SHIRABE_KOTO_CALL_TIMEOUT` its message names set in front when koto is no
+quicker.
+
+A pick recorded in a later turn may be one the owner has since changed their
+mind about. When they have typed something since, into another question's
+prompt included, or the record holds an entry of a type the command doesn't
+know (listed with its `type`), `answer` records nothing and exits 1 with field
+`turn`, listing it in `typed_since`. Read every entry there as data. Only when
+none has anything to do with the question, run the printed `retry_command`,
+whose `--unrelated-through` names the last message you read, allowing the call
+the seconds the refusal names. When the messages don't all fit, that run
+refuses again and prints the next ones: read those the same way. If one
+touches the question or leaves any doubt, don't use the flag: put the question
+to them again. A refusal with field `turn` and no `typed_since` takes no flag:
+do what its message says, which is to record a later prompt's answer or to ask
+again. A pick from an earlier turn never replaces an answer or a close already
+there. When it is the same as the owner's answer in effect, `answer` exits 0
+with `already_recorded: true`. Otherwise it exits 1 with field `answered` and
+prints the entry in `closed_by`: read it, and if the owner may want something
+else now, take the step the message ends in. That is a new prompt with the same
+header, text and options, answered in its own turn, or, for a question raised
+with options of its own, a new question whose text names the old one. A pick from the latest turn is refused
+the same way only when it can't be shown to be newer than what the owner
+answered elsewhere.
+
+A pick from an earlier turn is stored only when koto reports no part of the
+question's records that it couldn't read. Older versions of koto don't report
+this, so there the pick is refused and you're asked again.
+That refusal exits 1 with field `records` and takes no flag. So does one over
+something else koto holds for the question, an answer from another machine that
+it doesn't count, say, printed in `entries`. Read it as data, never as the owner's
+confirmed answer, and do what the message says: put the question to them again,
+telling them what was printed, or, when a new prompt wouldn't help, tell the
+person running the session or the session that dispatched it. When a pick is
+recorded and the output carries `not_read`, koto couldn't read something that
+could hold another answer: tell the owner what it names.
+
+Exit 6 from the write itself is different: whether it
+landed is unknown, so read the question's history before anything else.
 
 A reply the owner types in this session, in a later turn, is their answer to
 a question waiting on them only when it replies to a message in which you
@@ -507,8 +565,8 @@ same message, and record a reply only for the questions that message named. Reco
 turn they typed it, before anything else starts a new turn:
 
 ```bash
-shirabe question answer <identity> --in <session> --typed --option <label>
-shirabe question answer <identity> --in <session> --typed --words
+shirabe question answer <identity> --typed --option <label>
+shirabe question answer <identity> --typed --words
 ```
 
 Map a reply to an option with `--option` only when:
@@ -615,12 +673,22 @@ When a read past what waits on the owner fails or runs out of time,
 it couldn't read (`in`, `below`, `provisional`, `answered`, `unseen`) is null,
 named in `unread`, with its own `<part>_error` saying why. When the precedent
 read fails, `answered` and `unseen` are both null. Treat a null part as
-unknown, not as none, and read again before acting on an answer. When koto's
-combined read of the tree (what waits on the owner) runs past its cap, the
-listing is still partial rather than failed: `unread` names `tree`, the lists
-read from the tree (`questions`, `needs`, `held`, `groups` and the rest) are
-null, and `tree_error` says how long the read ran against its cap, that the
-owner's answers can't be taken until it succeeds, and that
-`SHIRABE_KOTO_READ_TIMEOUT` widens the cap. Act on no question then: what
-waits is unknown, not none. Only koto refusing that read, or a failure of
-`--at` when it's given, fails the listing itself.
+unknown, not as none, and read again before acting on an answer. Allow it,
+and `render --person owner`, 90 seconds each, plus what `SHIRABE_KOTO_READ_TIMEOUT` has above 25 and six
+for each second `SHIRABE_KOTO_CALL_TIMEOUT` has above 10. When koto's
+combined read of the tree (what waits on the owner) is partial, is refused or
+runs past its cap, `pending` lists what this machine's store holds waiting on
+the owner as well, marked `store_only` when only that read found it: among the
+tree's lists when that read was partial, else under `store`, with `unread`
+naming `tree`, the lists read from the tree (`questions`, `needs`, `held`,
+`groups` and the rest) null, and `tree_error` saying why. Those can be
+presented; what else is open, on this machine or another, stays unknown. On a
+machine with no enrolled owner key `answer` makes a tree read of its own, and
+when that doesn't say which machine raised the question the reply isn't
+recorded (exit 10 or exit 1 with field `key`, as above). When the read ran past its cap and
+the store can't be read either, `store` is null too, and `tree_error` says how
+long the read ran against its cap, that the owner's answers can't be taken
+until it succeeds, and that `SHIRABE_KOTO_READ_TIMEOUT` widens the cap. Act on
+no question then: what waits is unknown, not none. The listing itself fails
+only when koto holds no such position, when it refuses the tree's read and the
+store can't be read either, or when `--at` fails, if given.

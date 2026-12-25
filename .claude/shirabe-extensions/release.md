@@ -61,8 +61,19 @@ Pull requests merge without waiting for their macOS legs, so a commit on
 main may never have run every suite on the bash 3.2 floor. When a pull
 request merges or closes, `cancel-closed-pr-macos-runs.yml` cancels its
 macOS floor runs that are still queued or running, so a merged change's
-own macOS result is often never reported. The `macos-floor.yml` run is the
-only macOS check after merge.
+own macOS result is often never reported. After the merge, two kinds of run
+cover macOS: a floor workflow's own run on the push to main, when the merge
+touches its files, and the `macos-floor.yml` run, once a day and on the commit
+a release is cut from. Not every floor workflow starts a macOS job on a push;
+for the suites of one that doesn't, only the `macos-floor.yml` run covers macOS
+after the merge.
+
+The `macos-floor.yml` run leaves some suite lists out. Those run on macOS only
+in their own workflows, on the pushes to main that touch their files and, for
+most of them, on ready pull requests. `NOT_DAILY` in
+`scripts/check-macos-floor-setup.sh` names each list, when it runs and why it's
+left out. The release neither reads nor waits for them, so a green floor says
+nothing about those lists.
 
 The `scripts/release-floor-check.sh` check puts a green floor on the commit
 the release is cut from, where the release workflow's required-checks gate
@@ -85,7 +96,10 @@ because its job never got a runner.
 A green verdict is then confirmed the way the release workflow will read it:
 the run's `macOS floor*` job names go through
 `skills/release/scripts/required-checks.sh` on the commit, which reads each
-one's newest result through `scripts/signoff-read.sh`. A newer result on the
+one's newest result through `scripts/signoff-read.sh`. The names come from
+`scripts/macos-floor-verdict.sh --jobs`, which leaves out the unexpanded matrix
+name an attempt that ended early left behind, once a later attempt set
+that matrix up. A newer result on the
 commit that isn't green, such as a later run that failed, replaces the run's
 own, and the check exits 1 naming the job.
 

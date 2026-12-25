@@ -5,7 +5,8 @@ workflow: .github/workflows/check-rule-registry.yml
 # case runs on 3.2.
 #
 # Not here: check-rule-registry_1_test.sh to _4_test.sh, the suite of
-# scripts/check-rule-registry.sh. That check runs only in CI, on ubuntu
+# scripts/check-rule-registry.sh, and check-rule-registry-clear_test.sh, the
+# test of its clear_plain. That check runs only in CI, on ubuntu
 # runners; no skill, hook or koto gate runs it, so it never reaches a
 # macOS /bin/bash, and its suite uses no tool whose GNU and BSD forms
 # differ. It took 43 minutes on the floor for nothing the floor can
