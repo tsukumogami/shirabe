@@ -23,12 +23,13 @@
 #   3. runs `koto template compile` on each koto-templates/*.md that is not a
 #      *.mermaid.md;
 #   4. runs each scripts/*_test.sh with `bash`, from the repository root, the
-#      way the CI workflows invoke them, up to CHECK_SKILL_JOBS of them at
-#      once, the costliest first, reporting each in the order a serial run
-#      would. A failed suite is reported with every FAIL line in its log (and
-#      the indented lines under each), the 1-minute load when it ended, and
-#      its last 60 lines; the run opens with the load at its start. Each
-#      suite's time is printed as it ends (see "Times" below);
+#      way the CI workflows invoke them, several at once (CHECK_SKILL_JOBS,
+#      or what the host allows when it's unset), the costliest first,
+#      reporting each in the order a serial run would. A failed suite is
+#      reported with every FAIL line in its log (and the indented lines under
+#      each), the 1-minute load when it ended, and its last 60 lines; the run
+#      opens with the load at its start. Each suite's time is printed as it
+#      ends (see "Times" below);
 #   5. runs scripts/lib/check-evals-shape.py on evals/evals.json (a skill whose
 #      SKILL.md declares disable-model-invocation: true may have none);
 #   6. runs the script cases that check the skill's hand-offs, with the
@@ -143,9 +144,12 @@
 # Times. Each suite prints `check-skill: ended bash <suite>: <verdict> in <n>
 # s` as it ends, and each script case of step 6 `script case ended: <skill>
 # <id> <name>: <pass|fail>, <n> s`, both in the order they end, so a run cut
-# short still says what the finished ones cost. The `ok:` and `FAIL:` lines
-# keep the glob's order. `check-skill: suites took <n> s` closes step 4, and
-# the same line for the script cases closes step 6.
+# short still says what the finished ones cost. The main shell prints the
+# suites' lines, so none lands inside another suite's failure output; it looks
+# five times a second. Once a stop is handled, only a suite that passed or
+# skipped itself still gets its line: any other may just have been cut off. The
+# `ok:` and `FAIL:` lines keep the glob's order. `check-skill: suites took <n>
+# s` closes step 4, and the same line for the script cases closes step 6.
 #
 # check-skill.tsv sits at skills/<skill>/check-skill.tsv, tab-separated, with
 # `#` comments, and has five kinds of row:
@@ -409,13 +413,15 @@ fi
 # 4 is what every host ran before this was computed, CI's small runners
 # included. Script cases have no such floor: they ran one at a time before, and
 # each has a time limit of its own (300 s in script-cases.py). Four at once on
-# a runner with 3 processors took two of coordinate's cases, 203 s and 232 s
-# alone, past it. The ceiling of 14 leaves room under the verification gate,
-# which stops a check at 256 processes: with 16 at once, coordinate's suites
-# peaked at 168. Memory only lowers the numbers: a suite needs far less than
-# 1 GiB, and a host with less than that per job is one that would swap. With no
-# readable processor count each number is its floor, and memory that can't be
-# read lowers nothing.
+# the hosted macOS runner, with 3 processors, took two of coordinate's cases
+# past it; one at a time they took 139 to 232 s there (the hosted runs of
+# shirabe#3089, December 2026). The ceiling of 14 leaves room under the
+# verification gate, which stops a check at 256 processes: with 16 at once,
+# coordinate's suites peaked at 168. Memory only lowers the numbers: a host with
+# less than 1 GiB per job is taken to be one that would swap. That a suite needs
+# far less than that is an estimate; nobody has measured it. With no readable
+# processor count each number is its floor, and memory that can't be read lowers
+# nothing.
 default_jobs() {
     local cpus mib most info="${CHECK_SKILL_MEMINFO:-/proc/meminfo}"
     cpus=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null)
@@ -488,8 +494,19 @@ our_processes() {
                 if (pid[i] != me && ((pid[i] in under) || (mine == me && grp[i] == me))) print pid[i]
         }'
 }
+# stop_suites TERMs the script cases along with their runner, so one can end
+# before the runner has taken its own TERM up. The file it makes first tells the
+# runner that a case ending from then on was stopped, not failed. Waiting for
+# the runner instead would hold the cases' TERM back past the verification
+# gate's KILL, which reaches this script and the runner but no case: each has a
+# session of its own.
+#
+# The stop goes on when that file can't be made: at worst a case it ended has an
+# "ended" line that says it failed. The line is `true >`, not `: >`, because in
+# POSIX mode bash exits when a redirection fails on a special builtin.
 stop_suites() {
     local first p alive n=0
+    true > "$RUNS/stopping"
     # The list always holds the ps that made it, so an empty one is a failed
     # read, never "nothing is running": read it again, three times at most.
     while first=$(our_processes); [ -z "$first" ]; do
@@ -516,11 +533,32 @@ stop_suites() {
     # shellcheck disable=SC2086,SC2046 # lists of pids
     kill -KILL $first $(our_processes) 2>/dev/null
 }
+LAUNCHED=0
+# report_ended [stopped]: the line of each suite that has ended and has none
+# yet (ENDED holds the indexes of those that do). With `stopped`, only for one
+# that passed or skipped itself, which no stop makes a suite do.
+ENDED=" "
+report_ended() {
+    local i=0 kind secs
+    [ "$LAUNCHED" -gt 0 ] || return 0
+    while [ "$i" -lt "${#suites[@]}" ]; do
+        if [ -f "$RUNS/$i.rc" ] && [[ "$ENDED" != *" $i "* ]]; then
+            kind="" secs=""
+            [ ! -f "$RUNS/$i.verdict" ] || read -r kind _ < "$RUNS/$i.verdict"
+            [ ! -f "$RUNS/$i.secs" ] || read -r secs < "$RUNS/$i.secs"
+            case "$kind" in passed) ;; skip*|declared) kind="skipped itself" ;; *) kind=failed ;; esac
+            if [ "$kind" != failed ] || [ -z "${1:-}" ]; then
+                ENDED="$ENDED$i "
+                echo "check-skill: ended bash ${suites[$i]}: $kind in ${secs:-?} s"
+            fi
+        fi
+        i=$((i + 1))
+    done
+}
 # report_stopped: once suites have launched, says how many finished and which
 # are still running (a log but no status yet). on_stop runs it early, because
 # the verification gate sends KILL a second after TERM; when a KILL comes with
 # no trap run, the launch lines are what's left.
-LAUNCHED=0
 report_stopped() {
     local i=0 finished=0 running=""
     [ "$LAUNCHED" -gt 0 ] || return 0
@@ -718,15 +756,18 @@ summary_tick() {
 # which the main shell then reads as a failure from before the stop. There the
 # trap's own exit is all that's left to do. BASH_SUBSHELL tells the two apart
 # (3.2 has no BASHPID). Further signals are ignored, and so they are by every
-# program started here: a second one to the whole process group would otherwise
-# end the ps or awk that lists what to stop, and the suites would run on. The
+# program started here that sets no handler of its own: a second one to the
+# whole process group would otherwise end the ps or awk that lists what to stop,
+# and the suites would run on. procps's ps does handle TERM, so a second TERM
+# can still end it; that list is then empty, and stop_suites reads it again. The
 # price is a ps that hangs: a second ^C doesn't end it, nor does a TERM unless
-# that ps handles TERM itself (procps's does), so only a signal not ignored
-# here, such as KILL, is sure to end the script then.
+# that ps handles TERM itself, so only a signal not ignored here, such as KILL,
+# is sure to end the script then.
 on_stop() {
     [ "$BASH_SUBSHELL" = 0 ] || return 0
     trap '' TERM INT
     write_summary
+    report_ended stopped
     report_stopped
     report_failing
     report_stopped_check
@@ -1575,12 +1616,13 @@ suite_verdict() {
     dis=$(suite_run_disabled "$RUNS/$1.log" | awk 'END { print NR }')
     printf '%s\t%s\t%s\n' "$kind" "${dis:-0}" "$(printf '%s' "$SUITE_SKIP_REASON" | tr '\t' ' ')"
 }
-# report_ready: print, in order, every result whose suite and predecessors
-# are done: `ok:` for a pass, `skip:` for a suite that skipped itself, with
-# its reason, and a failure otherwise. A run's DISABLED lines are named
-# whatever its result.
+# report_ready: print the line of each suite that has ended, then, in order,
+# every result whose suite and predecessors are done: `ok:` for a pass, `skip:`
+# for a suite that skipped itself, with its reason, and a failure otherwise. A
+# run's DISABLED lines are named whatever its result.
 report_ready() {
     local kind dis reason
+    report_ended
     while [ "$NEXT" -lt "${#suites[@]}" ] && [ -f "$RUNS/$NEXT.rc" ]; do
         kind=failed dis=0 reason=""
         [ ! -f "$RUNS/$NEXT.verdict" ] || IFS='	' read -r kind dis reason < "$RUNS/$NEXT.verdict"
@@ -1646,7 +1688,7 @@ for i in "${ORDER[@]+"${ORDER[@]}"}"; do
     LAUNCHED=$((LAUNCHED + 1))
     echo "check-skill: started bash ${suites[$i]} ($LAUNCHED of ${#suites[@]})"
     : > "$RUNS/$i.log"
-    # SECONDS, not `date`, times the suite, for the line it prints as it ends
+    # SECONDS, not `date`, times the suite, for the line that says it ended
     # and for the step summary's table: the wrapper then needs no command at
     # all.
     # This subshell is a background command, which bash starts with SIGINT
@@ -1656,7 +1698,7 @@ for i in "${ORDER[@]+"${ORDER[@]}"}"; do
     # A suite that left a record in its gh guard failed, whatever it exited
     # with, a skip included; its log then says so, so every report made from
     # the log and the status names the calls.
-    ( started=$SECONDS kind="" rc=1
+    ( started=$SECONDS rc=1
       if suite_run_gh_guard "$RUNS/$i.gh" >"$RUNS/$i.log" 2>&1; then
           suite_run_direct bash ${SUITE_RUNNER[@]+"${SUITE_RUNNER[@]}"} "${suites[$i]}" </dev/null >"$RUNS/$i.log" 2>&1
           rc=$?
@@ -1672,21 +1714,16 @@ for i in "${ORDER[@]+"${ORDER[@]}"}"; do
       echo "$took" > "$RUNS/$i.secs"
       [ "$rc" = 0 ] || [ "$rc" = "$SUITE_SKIP_CODE" ] || load1 > "$RUNS/$i.load"
       suite_verdict "$i" "$rc" > "$RUNS/$i.verdict"
-      echo "$rc" > "$RUNS/$i.rc.tmp" && mv "$RUNS/$i.rc.tmp" "$RUNS/$i.rc"
-      read -r kind _ < "$RUNS/$i.verdict"
-      case "$kind" in passed) ;; skip*|declared) kind="skipped itself" ;; *) kind=failed ;; esac
-      echo "check-skill: ended bash ${suites[$i]}: $kind in $took s" ) &
+      echo "$rc" > "$RUNS/$i.rc.tmp" && mv "$RUNS/$i.rc.tmp" "$RUNS/$i.rc" ) &
     summary_tick
 done
-# With a summary asked for, the last suites are polled rather than waited on,
-# so the summary records each as it ends; without one, the plain wait as before.
-if [ -n "$SUMMARY" ]; then
-    while count_running; [ "$RUNNING" -gt 0 ]; do
-        report_ready
-        summary_tick
-        sleep 0.2
-    done
-fi
+# The last suites are polled rather than waited on, so the log and the summary
+# have each as it ends: bash 3.2 has no `wait -n` to wait for the next one.
+while count_running; [ "$RUNNING" -gt 0 ]; do
+    report_ready
+    summary_tick
+    sleep 0.2
+done
 wait
 report_ready
 # A suite with no status after every job has ended (its wrapper killed before
@@ -1825,7 +1862,8 @@ if [ ! -f "$CASE_RUNNER" ]; then
 else
     CASES_AT=$SECONDS
     ( suite_run_gh_guard "$RUNS/cases.gh" || exit 2
-      exec python3 "$CASE_RUNNER" --for "$SKILL" --jobs "$CASE_JOBS" --times-fd 3 ) 3>&1 >"$LOG" 2>&1 &
+      exec python3 "$CASE_RUNNER" --for "$SKILL" --jobs "$CASE_JOBS" --times-fd 3 \
+          --stop-file "$RUNS/stopping" ) 3>&1 >"$LOG" 2>&1 &
     wait "$!"
     report_script_cases "$?"
     fail_on_gh_calls "$RUNS/cases.gh" "a script case"

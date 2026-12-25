@@ -2,13 +2,13 @@
 # repository.
 # Part of the work-on skill
 #
-# Sourced, never run. ci-none-declared.sh and ci-cancel-after-merge.sh both
-# take the repository a pull request lives in from its URL and read more from
-# that repository through `gh api`. gh api sends a request to gh's default
+# Sourced, never run. ci-none-declared.sh, ci-cancel-after-merge.sh and
+# ci-relevant.sh take the repository a pull request lives in from its URL and
+# read more from that repository through `gh api`. gh api sends a request to gh's default
 # host unless it is told otherwise, so the host has to come from the URL too:
 # on a GitHub Enterprise host, or anywhere the default host isn't the pull
 # request's, a read built from owner/repo alone goes to the wrong server
-# (#1051). Both scripts parse here, so a fix to the parse reaches both.
+# (#1051). All three parse here, so a fix to the parse reaches each.
 #
 # The URL is the one gh answers for a pull request:
 #

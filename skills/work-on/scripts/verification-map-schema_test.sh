@@ -59,7 +59,7 @@ Q_SCHEMA='.schema == "shirabe-verification-map/v1"'
 # that are short enough to run on every change: each is one entry of the
 # list, and the release build the first of them makes serves the rest.
 Q_DEFAULT='. as $m | [$m.default[] | $m.commands[.].run | join(" ")]
-    == ["cargo test --workspace -- --skip host_shell_",
+    == ["cargo test --workspace --no-fail-fast -- --skip host_shell_",
         "cargo test --workspace -- host_shell_",
         "skills/plan/scripts/plan-to-tasks_test.sh",
         "skills/work-on/scripts/run-cascade_test.sh",

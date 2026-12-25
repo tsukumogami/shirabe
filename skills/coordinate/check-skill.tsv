@@ -49,12 +49,14 @@ walk	coordinate-template-structure_engine_test.sh	references/*.md
 walk	coordinate-template-structure_engine_test.sh	koto-templates/*.md
 
 # cost <suite> <seconds>: the suite's CPU seconds (user plus system). Suites
-# launch costliest first; a suite with no row launches after the rest. Every
-# row was measured in one survey on a 32-core host in December 2026, of the
-# suites as they stood at 9d9f7d931, each through `run-tests.sh --suite`,
-# several at a time, so the rows are on one scale. The hand-over suites,
+# launch costliest first; a suite with no row launches after the rest. The
+# rows come from one survey on a 32-core host in December 2026, of the suites
+# as they stood at 9d9f7d931, each through `run-tests.sh --suite`, several at a
+# time, so they are on one scale. The four successor-handover* suites,
 # state-entry_test.sh and state-carry_test.sh were timed again after they
-# changed.
+# changed. To add or update a row on any host, time the suite and one whose row
+# stands, both the same way, and scale: the new row is the suite's seconds
+# times the other's row over the other's seconds.
 # coordinate-takeover-load_engine_test.sh stands at the cost of its skip,
 # which is all it does where CI is unset. With CI set it runs in full, for
 # minutes, and its own-slice row below, not its cost, decides which gate slice

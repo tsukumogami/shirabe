@@ -365,10 +365,12 @@ named by `CLAUDE_CODE_SESSION_ID`:
 
 A command that only reads (`pending`, `precedent`, `provisional` without
 `--review`) opens nothing; with no session and no anchor yet, `pending` has
-no tree to list and fails naming `--in`. `answer` never records
-in the question's own raiser, since koto refuses it: when the resolution lands
-there, or `--in` names the raiser, it records in the harness session's anchor
+no tree to list and fails naming `--in`. koto refuses an answer recorded in
+the question's own raiser: when the one driven session is the raiser, or
+`--in` names the raiser, `answer` records in the harness session's anchor
 instead, and an explicit `--in` redirected that way prints `redirected_from`.
+When the raiser is that anchor, there is nowhere else to go and the answer is
+refused (see [A session with only its anchor](#a-session-with-only-its-anchor)).
 With no harness session to give an anchor, `answer --in <raiser>` exits 1.
 With no `--in` and no harness session, a write exits 2.
 
@@ -402,6 +404,38 @@ Removing it with `--force` loses the answer: the question reads open again in
 A command that resolved its session adds `recorded_in` (the session it ran
 in) and `resolved` (`driven` or `anchor`) to its output. With `--in` neither
 is printed.
+
+### A session with only its anchor
+
+A harness session that drives no workflow has one place to record, its
+anchor. A question it raises is recorded there, and so would the answer be if
+the owner picks an option in that same session. koto refuses that answer, so
+the question stays open although the owner has replied. The same happens to a
+question raised in the anchor of a session that drives several workflows.
+
+Don't put such a question to the owner in the session that raised it, in a
+prompt or in chat: a typed reply is refused the same way. Give the owner its
+identity, and have them answer it from another session on this machine:
+
+1. `shirabe question render <identity>` prints the prompt; for a need,
+   `shirabe question render --need <identity>` does.
+2. The owner picks an option in that prompt.
+3. `shirabe question answer <identity>` records it, in that session's own
+   place.
+
+Name the identity: `pending` in the other session lists only that session's
+tree, so it may not show the question.
+
+When the owner has already picked in the session that asked, `answer` exits 4
+with koto's refusal. Its message says the answer was not recorded and the
+question is still open, and `next` holds the steps above. The pick isn't kept
+for `--relayed`. A session that drives exactly one workflow doesn't meet this:
+a question raised in the workflow is answered in the anchor, and one the anchor
+raised earlier is answered in the workflow.
+
+koto will accept the owner's answer in the session that asked when that session
+is an anchor ([koto#1282](https://github.com/tsukumogami/koto/issues/1282),
+planned for koto v0.63.0). Until then, use the steps above.
 
 ## `shirabe question raise`
 
@@ -993,7 +1027,9 @@ question, so `--in` naming the raiser is redirected: the command records the
 answer in this harness session's anchor instead and prints
 `redirected_from` with the raiser's name. That is how a person in a worker
 answers the worker's own question, wherever it waits now. Left off, `--in`
-resolves as described above, and never to the raiser.
+resolves as described above. When the question was raised in the anchor
+itself, koto refuses the answer, and `next` says where the owner can give it
+([A session with only its anchor](#a-session-with-only-its-anchor)).
 Output: `identity`, `session`, `id`, `prompt`, `reading` (as koto prints it)
 and `text`, with `recorded_in` and `resolved` when `--in` was left off or
 redirected.
