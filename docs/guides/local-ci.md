@@ -1228,9 +1228,10 @@ holds the checksums equal for both) and python-build-standalone's
 `install_only` build of CPython 3.15.2.
 So a workstation with another `yq` or `python3` provisions the pinned one
 and runs these units instead of leaving them not run. `rustc` is pinned at
-1.95.0 with a rustup route. `shipped-paths` is the diff half of that entry; the half that
-reads the pull request's description, `shipped-paths@body`, needs the
-description and has no unit. The other hosted checks have no unit yet, so a
+1.95.0 with a rustup route. `shipped-paths` scans the lines a pull request
+adds. The scan of its description is the `public-text` job of
+`validate-pr-body.yml`, which every edit to the text starts, and has no unit;
+that job scans the added lines too, and reads no sign-off. The other hosted checks have no unit yet, so a
 green local run says these pass and nothing about the rest.
 
 `scripts/check-ci-coverage.sh` compares the units with the workflows and lists

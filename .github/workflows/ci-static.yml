@@ -19,11 +19,14 @@ name: Static checks
 # changed, reporting it `skipped`. A change to the list, the runner, a
 # composite action or a workflow file skips nothing.
 #
-# `edited` is among the pull_request types because shipped-paths reads the
-# pull request's description, and an edit to it has to be checked. The run
-# an edit starts is a whole run: the check reports one result per head
-# commit, so a run of the description check alone would replace the result
-# of the last full run.
+# `edited` is not among the pull_request types: no entry reads the pull
+# request's title or description, so an edit to them changes no result here.
+# The description is read by the `public-text` job of validate-pr-body.yml.
+# Don't add `edited` back behind an `if:` on the job: a skipped job reports
+# under the job's name and counts as passed, so it would replace the result
+# of the last full run. A new base branch, which GitHub also reports as
+# `edited`, starts this file through ci-static-base-change.yml, under a check
+# name of its own.
 #
 # A push to main runs the entries listed for `push`, against the commit the
 # push replaced.
@@ -40,7 +43,7 @@ name: Static checks
 
 on:
   pull_request:
-    types: [opened, edited, reopened, synchronize]
+    types: [opened, reopened, synchronize]
   push:
     branches: [main]
   # The release dispatches this on its ref when the release commit lacks one
@@ -53,8 +56,10 @@ on:
         type: boolean
         required: false
         default: false
-  # build-and-test.yml's proof run calls this with inject-download-failure
-  # set, so every tool download here fails its first attempt on purpose.
+  # ci-static-base-change.yml calls this when a pull request's base branch
+  # changes. build-and-test.yml's proof run calls it with
+  # inject-download-failure set, so every tool download here fails its first
+  # attempt on purpose.
   workflow_call:
     inputs:
       inject-download-failure:
@@ -78,8 +83,12 @@ permissions:
 # other event groups on its own run and is never cancelled. The name is
 # written out, not github.workflow, which a called workflow reads as its
 # caller's.
+#
+# `changes.base` is set only when ci-static-base-change.yml calls this file.
+# That run groups on its run ID, so it and a push's run never cancel each
+# other; its caller cancels it when the base changes again.
 concurrency:
-  group: Static checks-${{ github.event.pull_request.number || github.run_id }}
+  group: Static checks-${{ !github.event.changes.base && github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # What the retried downloads in .github/actions/setup-suites read: `true`
@@ -182,7 +191,6 @@ jobs:
         env:
           CI_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
           CI_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-          PR_BODY: ${{ github.event.pull_request.body }}
           SUITE_SIGNOFF: ${{ github.event_name == 'pull_request' && '1' || '0' }}
           SUITE_SIGNOFF_SHA: ${{ github.event.pull_request.head.sha }}
           SUITE_SIGNOFF_REPO: ${{ github.repository }}
