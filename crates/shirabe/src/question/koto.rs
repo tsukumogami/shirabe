@@ -10,9 +10,9 @@
 
 use std::cell::Cell;
 use std::io::{ErrorKind, Read};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, OnceLock};
+use std::sync::{mpsc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -486,7 +486,6 @@ pub const READ_POOL: usize = 8;
 /// item or fewer runs on the calling thread.
 pub fn pooled<T: Sync, R: Send>(items: &[T], limit: usize, f: impl Fn(&T) -> R + Sync) -> Vec<R> {
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::Mutex;
     let n = items.len();
     if n <= 1 || limit <= 1 {
         return items.iter().map(&f).collect();
@@ -625,25 +624,55 @@ fn exec_bounded(args: &[&str], input: Option<&[u8]>) -> Result<Output, ExecError
     Ok(out)
 }
 
-/// Run koto with `args`, stopping it after `bound`. The output is read
+/// Held while a process with pipes is started, so no two starts overlap.
+///
+/// macOS can't open a pipe already marked close-on-exec: Rust's standard
+/// library opens it, then marks it. A process another thread starts between
+/// the two inherits the pipe, and if it hangs, the read that owns the pipe
+/// never reaches its end and is reported as timed out, though its koto
+/// answered. [`pooled`] and the listing's side-by-side reads start koto from
+/// several threads, so every start goes through [`start`].
+///
+/// Any code that starts a process with pipes while these reads may be running
+/// has to hold this too: a start that doesn't take it can still inherit a
+/// pipe, or leave one of its own to a koto started here.
+static START: Mutex<()> = Mutex::new(());
+
+/// Start `cmd` with [`START`] held for the start alone. It is released on
+/// return, whether or not the process started, so the reads still overlap.
+fn start(cmd: &mut Command) -> std::io::Result<Child> {
+    let _alone = START.lock().unwrap_or_else(|e| e.into_inner());
+    cmd.spawn()
+}
+
+/// Run koto with `args`, as [`run_bounded`] does.
+fn exec_for(args: &[&str], bound: Duration, input: Option<&[u8]>) -> Result<Output, ExecError> {
+    run_bounded("koto", args, bound, input)
+}
+
+/// Run `program` with `args`, stopping it after `bound`. The output is read
 /// on threads, so a koto that fills a pipe never stalls the wait, and the
 /// threads are never joined: a child koto left holding a pipe cannot keep the
 /// call past its deadline.
-fn exec_for(args: &[&str], bound: Duration, input: Option<&[u8]>) -> Result<Output, ExecError> {
-    let mut child = Command::new("koto")
-        .args(args)
+fn run_bounded(
+    program: &str,
+    args: &[&str],
+    bound: Duration,
+    input: Option<&[u8]>,
+) -> Result<Output, ExecError> {
+    let mut cmd = Command::new(program);
+    cmd.args(args)
         .stdin(if input.is_some() {
             Stdio::piped()
         } else {
             Stdio::null()
         })
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| match e.kind() {
-            ErrorKind::NotFound => ExecError::NotFound,
-            _ => ExecError::Spawn(e),
-        })?;
+        .stderr(Stdio::piped());
+    let mut child = start(&mut cmd).map_err(|e| match e.kind() {
+        ErrorKind::NotFound => ExecError::NotFound,
+        _ => ExecError::Spawn(e),
+    })?;
     if let (Some(bytes), Some(mut pipe)) = (input, child.stdin.take()) {
         // Written on a thread and closed, so a koto that reads late never
         // stalls the wait.
@@ -1560,6 +1589,91 @@ mod tests {
         assert_eq!(out, items.iter().map(|i| i * 2).collect::<Vec<_>>());
         let p = peak.load(Ordering::SeqCst);
         assert!((2..=4).contains(&p), "peak {p}");
+    }
+
+    /// Wait for `path` to exist, at most `within`.
+    fn appears(path: &std::path::Path, within: Duration) -> bool {
+        let until = Instant::now() + within;
+        while !path.exists() {
+            if Instant::now() >= until {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        true
+    }
+
+    #[test]
+    fn a_process_started_beside_an_opening_pipe_does_not_hold_it() {
+        // macOS opens a pipe and marks it close-on-exec in two steps. This
+        // test stands between them, holding START as a start does, while
+        // another thread starts a process that hangs. If that start doesn't
+        // wait, the process inherits the pipe and keeps it open while it
+        // lives. Linux runs it too, since the pipe here is opened in two
+        // steps on both.
+        use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+        let dir = std::env::temp_dir().join(format!("shirabe-start-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (started, release) = (dir.join("started"), dir.join("release"));
+        let hang = r#": > "$1"; while [ ! -e "$2" ]; do sleep 0.05; done"#;
+
+        let opening = START.lock().unwrap_or_else(|e| e.into_inner());
+        let mut fds = [0; 2];
+        assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+        let (read, write) = unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
+
+        let hung = {
+            let (started, release) = (started.clone(), release.clone());
+            std::thread::spawn(move || {
+                let args = [
+                    "-c",
+                    hang,
+                    "sh",
+                    started.to_str().unwrap(),
+                    release.to_str().unwrap(),
+                ];
+                run_bounded("sh", &args, Duration::from_secs(30), None).map(|o| o.ok)
+            })
+        };
+        // Long enough for a start that doesn't wait to have happened.
+        let early = appears(&started, Duration::from_secs(1));
+        for fd in [&read, &write] {
+            let set = unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) };
+            assert_eq!(set, 0);
+        }
+        drop(opening);
+        let ran = appears(&started, Duration::from_secs(10));
+
+        // The process is running and hung. With this end closed, nothing
+        // holds the pipe open, so its reader reaches the end.
+        drop(write);
+        let end = drain(std::fs::File::from(read)).recv_timeout(Duration::from_secs(5));
+        std::fs::write(&release, "").unwrap();
+        let finished = hung.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(ran, "the hung process never started");
+        assert!(matches!(finished, Ok(true)), "the hung process was stopped");
+        assert!(end.is_ok(), "the hung process holds the other read's pipe");
+        assert!(!early, "a process started while a pipe was being opened");
+    }
+
+    #[test]
+    fn a_start_that_fails_leaves_the_next_one_free() {
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let bound = Duration::from_secs(10);
+            let missing = run_bounded("/nonexistent/koto", &[], bound, None);
+            let next = run_bounded("sh", &["-c", "echo ran"], bound, None);
+            let _ = tx.send((
+                matches!(missing, Err(ExecError::NotFound)),
+                next.ok().map(|o| o.stdout),
+            ));
+        });
+        let (not_found, next) = rx
+            .recv_timeout(Duration::from_secs(30))
+            .expect("the start after a failed one never ran");
+        assert!(not_found);
+        assert_eq!(next.as_deref(), Some(&b"ran\n"[..]));
     }
 
     #[test]
