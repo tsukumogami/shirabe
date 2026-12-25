@@ -262,8 +262,9 @@ including a unit the commit adds. A unit may not set `changed`, `tested_paths` o
 `tool_pins` itself: the runner keeps those three names for what it works out about a unit,
 and a map that sets one is refused.
 A unit with any difference isn't run under either definition: it is reported as not run with
-each changed field and both values, and the run exits 16. A changed `reason` alone is no
-change. Each unit starts from a clone of its own at the merge commit and an empty `HOME` and
+each changed field and both values, and the run exits 16. What `/work-on` does with such a
+unit is under [A unit the commit changes](#a-unit-the-commit-changes). A changed `reason`
+alone is no change. Each unit starts from a clone of its own at the merge commit and an empty `HOME` and
 `TMPDIR`, so no unit depends on what another left, in the tree or in its repository.
 
 ### `hosted_only`
@@ -798,13 +799,14 @@ record is: the row id for a plain row, and `<row id>:<last argv>` for an `each` 
 `finished_at`, the UTC time it was written; a hosted-of-record record can't be taken
 before it.
 
-- `outcome` — one of six values:
+- `outcome` — one of seven values:
 
   | `outcome` | When |
   |-----------|------|
   | `passed` | The command exited 0 inside its limit. |
   | `carried` | It didn't run: the session is a fix round, the run it follows passed this check (same `check`, same `argv`) at the carry base, the round's own diff doesn't select it, and that diff touches no shared code. See **A fix round's carry**. |
   | `skipped-no-signoff` | It didn't run: the row is `signoff_only`, its id is a coverage unit, and the local runner reported the unit not run here (exit 0, 1 or 13, a readable record whose lines for the unit hold no failure and no pass). `exit_status` is `null`, `log` is the runner's log, and `local_ci.reason` holds the runner's reasons. |
+  | `definition-changed` | It didn't run: it is a coverage unit whose definition the commit changes, so the local runner started it under neither definition (exit 16, or 1 when another unit failed). `exit_status` is `null`, `log` is the runner's log, and `local_ci` holds the runner's `definition_changed` list for it. See [A unit the commit changes](#a-unit-the-commit-changes). |
   | `timed-out-limit` | The supervisor stopped it at its `timeout_secs` (or at the run's budget), and nothing shows a failure before the stop: its suite summary, if it wrote one, lists no failed suite, and its log has no failure line. `timed_out` is `true`. |
   | `timed-out-inside` | It exited nonzero inside its limit, its row declares `timeout_form`, its log reports at least one failure line, and every failure line matches the form. `timed_out` is `false`. |
   | `failed` | Anything else: a nonzero exit that isn't `timed-out-inside`, a stop at the limit whose summary lists a failed suite or whose log has a failure line, a runaway, or a command that never started. The `runaway` and `not_started` flags still say which of the last two it was, and neither is ever a timeout. |
@@ -831,8 +833,8 @@ before it.
   failure; otherwise it is `timed-out-limit`, and `local_ci.reason` says whether the runner
   had passed it, was running it or never started it.
   A finding of the runner's drift check, which it makes before any unit, fails every unit,
-  as it does in a run that ends with no unit failed. A unit whose definition the commit
-  changes is never started, and is recorded so.
+  as it does in a run that ends with no unit failed. In a stopped run a unit whose definition
+  the commit changes is never started, and is recorded so.
 
 - `progress` — on a record whose `timed_out` is `true`: how far the check got, as `known`,
   the lists `passed`, `failed`, `cut_off` and `not_started` (and `self_skipped` when the
@@ -882,7 +884,8 @@ the newest one that ran the check, past any that skipped it too:
 Attempts at another head or merge-base are never compared. When the earlier attempts can't be
 read (the ledger doesn't parse or lacks a line, an attempt's result is missing or doesn't
 parse, or the ledger and the results on disk disagree on how many there were), the verdict
-holds at exit 2 and says which: a missing record is not a clean one.
+holds at exit 2 and says which: a missing record is not a clean one. An attempt that recorded
+the check `definition-changed` counts as one that failed it.
 
 A held skip has three ways out on a host that still can't run the check:
 
@@ -896,7 +899,7 @@ With the route closed, a held skip exits as the check last did: 1 after a failur
 timeout. An attempt in which nothing failed or timed out isn't eligible for a re-run, so none
 is offered for a held skip alone.
 
-An `outcome` the verdict doesn't know never passes either. Nothing says what it means for the
+An `outcome` that the verdict doesn't know never passes either. Nothing says what it means for the
 change, so the verdict holds at exit 2, unless another command already refuses the result
 with 1, 3 or 4.
 
@@ -925,6 +928,59 @@ attempt's whole folder, when it has no line in the ledger, removes the only sign
 launcher does that itself to old heads: it keeps the ten newest, so going back to an older one
 starts with no memory of a stopped attempt there.
 
+### A unit the commit changes
+
+The local runner takes a unit's definition from the default branch, so that a branch can't
+rewrite the check it is held to. A unit the commit changes is therefore started under neither
+definition, and the runner exits 16. `run-verification.sh` reads the runner's record unit by
+unit: one that passed is `passed`, one that failed is `failed`, and the changed one is
+`definition-changed`, which is neither. It is the same when the runner exits 1 because
+another unit failed. The changed unit isn't started in the working tree instead, since only
+the old definition could be run there.
+
+At exit 16 nothing passes without a line that says so. With a record that can't be read,
+every unit of the call is `failed`; a unit the record has no line for is `failed`; and a
+drift finding in the record fails every unit, as exit 17 does. Exits 12 and 17 fail every unit
+of the call.
+
+A `definition-changed` check never passes the verdict. It exits 1 (`verification/definition-changed`),
+or 5 when its hosted job may settle it, which runs the commit's own definition. That is
+allowed for one change alone, a unit whose `paths` gained entries, since every other change
+could make the check easier to pass. `verification-changed.sh` asks for all of these, and says
+which wasn't met; anything it can't read counts as not met:
+
+- the runner's record was made at the head, its drift check found nothing, the two maps it
+  names are the ones the commits hold, and `paths` is the one field it lists as changed for the
+  unit;
+- the map changed in nothing but the `paths` of units. In each of them the old entries are
+  all still there, in their order, and no new one starts with `!`;
+- the unit's `run` starts one entry of a suite list, and that list still has the same entries
+  in the same order, with the same events, flags and commands. Their paths may only have
+  gained globs, none starting with `!`, and an entry that ran on every change (`*`) still does;
+- a job the pull request starts for this change runs that entry. The job's workflow is
+  unchanged, and so are every workflow that calls it, everything else under `.github/` but the
+  other workflow files, and each local action the workflow uses.
+
+The map, the lists and the workflows are compared twice: from the merge-base to the head, and
+from the default branch commit the runner used to the head merged into it.
+
+It also takes that every other check passed, was carried, or was skipped with nothing held,
+and that the pull request is this run's own. A changed check beside a timed-out one or a held
+skip closes the route, and so does a branch shared with other work items (a child of
+`/execute`). What a branch can try, then:
+
+| The commit | What happens |
+|------------|--------------|
+| adds entries to the unit's `paths`, and to its suite-list entry | exit 5: its hosted job may settle it, at the same head |
+| removes an entry from `paths`, reorders them, or adds an exclusion | exit 1 |
+| changes the unit's `run`, `env`, tools or any other field | exit 1 |
+| empties the unit's `run` | the runner refuses the whole map (exit 2), so every unit of the call runs in the working tree, with the command the merge-base's map gives it: the unit is held to its old command |
+| removes the unit | exit 1 |
+
+With the route closed the ways out are a commit that answers the message, landing the
+definition's change on the default branch first, or `blocked`. A re-run at the same head would
+refuse the unit again, so none is offered unless a check timed out beside it.
+
 ## Verdicts
 
 `skills/work-on/scripts/check-verification.sh --verdict --session <s>` reads the result
@@ -939,6 +995,7 @@ for the current head. A settled result is also recorded in koto context as
 | 7 | as 6, but the third try in a row launched no supervisor; the state holds for `verification_status: blocked` | none |
 | 0 | every selected command ran and passed, or was carried, or was skipped as `skipped-no-signoff` with no earlier attempt that last ran it without passing | none |
 | 1 | a check failed (`outcome: failed`), including a stop at its limit with a failure before it; or a skipped check failed when last run at this head and merge-base, and the hosted-of-record route is closed | `verification/command-failed` |
+| 1 | the commit changes a coverage unit's definition (`outcome: definition-changed`), and the hosted-of-record route is closed | `verification/definition-changed` |
 | 3 | no map at the merge-base, or a map that selects nothing | `verification/no-map` |
 | 3 | a map that does not parse | `verification/bad-map` |
 | 4 | a selected command is `unattended: false`; nothing was started | `verification/needs-person` |
@@ -947,6 +1004,7 @@ for the current head. A settled result is also recorded in koto context as
 | 4 | a command's `run[0]` is not an executable program | `verification/not-started` |
 | 4 | tracked files had uncommitted changes | `verification/dirty-tree` |
 | 5 | a check timed out, or was skipped after an attempt that ran it without passing; no check failed in this attempt; and the hosted-of-record route is open: the timed-out hold | `verification/timed-out` or `verification/command-failed`, as the check last ended |
+| 5 | the commit changes a coverage unit's definition, every other check passed, and the hosted-of-record route is open for the unit: the same hold | `verification/definition-changed`, as at exit 1 |
 | 2 | the result could not be read | none; the gate holds |
 | 2 | a record has an `outcome` the verdict doesn't know, and nothing else refuses the result | none; the gate holds |
 | 2 | a check was skipped and the earlier attempts at this head and merge-base can't be read, and nothing else refuses the result; when only koto's read failed, ticking again may answer | none; the gate holds |
@@ -959,9 +1017,9 @@ implementation; they stop the run for a person. A timeout doesn't say the change
 either, so it exits 5 or 4, never 1. The order between them: a not-started command, a
 runaway, a command that needs a person and a dirty tree outrank everything (4); then no map
 or a bad one (3); then a failed check (1), so a failed check beside a timed-out one goes back
-to implementation; and only then a timeout or a held skip (5 with the route open; with it
-closed, 4 for a timeout of this attempt whose own route is closed, else 1 or 4 as the held
-check last ended).
+to implementation; and only then a changed unit, a timeout or a held skip (5 with the route
+open; with it closed, 1 when there is a changed unit, else 4 for a timeout of this attempt
+whose own route is closed, else 1 or 4 as the held check last ended).
 
 A supervisor that stopped before every command ran is not a verdict at all. A memory guard
 or a person may have killed it, or it could not run, and either way the result says nothing
@@ -992,7 +1050,8 @@ commands after it are not started.
 A check that timed out locally, with no check failed, may be settled by the hosted jobs its
 row declares in `hosted`, run at the same head on the pull request. So may a check this
 attempt skipped after an earlier attempt ran it without passing (a held skip,
-[above](#a-skip-after-a-failure)): below, a "recorded check" is either. What was cut off or
+[above](#a-skip-after-a-failure)), and a coverage unit whose definition the commit changes
+([above](#a-unit-the-commit-changes)): below, a "recorded check" is any of the three. What was cut off or
 never started here then rests on those hosted checks alone: the local run says nothing
 about it, and no failure found in its log doesn't mean nothing failed (`progress`, above).
 At exit 5 the work-on
@@ -1002,6 +1061,12 @@ attempt**), take the route
 (`verification_status: hosted_of_record`, with a reason in `detail`), go back to
 implementation (`fix`), or stop (`blocked`). `skills/work-on/scripts/verification-route.sh` makes every decision the route
 needs.
+
+A changed unit has rules of its own, which stand in for some of those below. It needs no
+`hosted` in its row: its jobs are the ones that run its suite-list entry, found in the
+workflows. It closes the route under the conditions
+[above](#a-unit-the-commit-changes), so its own map and list may change, and other workflow
+files too; every other path below still closes it, in both comparisons.
 
 `--open` decides whether the route is open, for the stored result at this head and
 merge-base. It is closed, with each cause on stderr, by any of: a timed-out check or a held
@@ -1077,6 +1142,12 @@ reason other than quota, refuses too. The run then stays held, and a new head is
 from a sign-off. This holds for every run the reads count, a merged pull request's runs with
 an empty list included. A merged pull request takes no new head, so there the run ends
 `blocked`.
+
+A green job can also have left a changed unit's entry out, because no changed path reached
+it or because the suite skipped itself. So for a changed unit `--read`, and each `--settled`,
+reads the job's log too, one more call per job, and the job counts only when the log has the suite runner's own line saying that the
+entry ended and passed, and none saying it ended another way. A log that can't be read, or
+that has no such line, refuses the job.
 
 The hosted wait is measured from `taken_at` and lasts up to 120 minutes. It isn't charged to
 the run's 115-minute budget, which only bounds the local commands.

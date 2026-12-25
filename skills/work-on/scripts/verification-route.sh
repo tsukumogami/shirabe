@@ -9,7 +9,9 @@
 # head on the pull request. So may a check this attempt skipped
 # (skipped-no-signoff) that failed or timed out in the newest earlier attempt
 # at the same head and merge-base that ran it: a held skip
-# (verification-eligibility.sh's verification_held_skips). This script holds
+# (verification-eligibility.sh's verification_held_skips). So may a coverage
+# unit whose definition the commit changes (definition-changed), which nothing
+# ran locally, under conditions of its own: "A changed unit" below. This script holds
 # every decision the route makes, so the verdict, the gates and the body check
 # share one implementation:
 # check-verification.sh sources it for --open's check (in-process, never a
@@ -24,14 +26,16 @@
 #       bad-map or attended result; a result that predates the route (no
 #       finished_at, or a record without outcome or check); a not-started or
 #       runaway command; a failed check; a budget stop that left commands
-#       unstarted; no timed-out check and no held skip; one whose row in the
+#       unstarted; no timed-out check, no held skip and no changed unit; one
+#       of the first two whose row in the
 #       merge-base's map declares no hosted jobs; a skipped check whose
 #       earlier attempts can't be read; an outcome this script doesn't know; a
 #       missing or bad map at the merge-base; a dirty tree; a diff from the
 #       merge-base touching a path that decides what the hosted job runs
 #       (vr_closing_paths, with the suite list's own paths when a check is a
 #       coverage unit), or a check-skill.tsv edited other than by added rows
-#       (both vr_diff_check).
+#       (both vr_diff_check); a changed unit that misses one of its
+#       conditions.
 #       A child of /execute is not refused: /execute collects its record for
 #       the shared or node pull request (--collect). --shared-branch is
 #       accepted and no longer read.
@@ -128,6 +132,27 @@
 # was posted at that commit, which may have let the job skip the unit
 # (vr_signed_off).
 #
+# A changed unit. The local runner takes a unit's definition from the default
+# branch and never starts one the commit changes, so its record is neither a
+# pass nor a failure, and only the hosted job, which runs the commit's own
+# definition, has a result at this head. The route is open for it when all of
+# these hold, and a condition that can't be read is one that doesn't:
+#   - every check to settle is a changed unit: one beside a timed-out check or
+#     a held skip waits for a run in which those pass;
+#   - verification-changed.sh finds that the unit's paths only gained entries,
+#     in the map and in its suite list, and that a job the pull request starts
+#     runs that entry from an unchanged workflow. The jobs come from that
+#     lookup, not from the map row's `hosted`;
+#   - vr_diff_check passes over both pairs that library compares. The map, the
+#     suite lists and the workflow files don't close it here, since the library
+#     has compared them entry by entry; every other closing path does;
+#   - the run is no child of /execute, whose pull request carries other
+#     children's changes too. --collect refuses such a child's record.
+# --read and --settled then ask one thing more of the green job: its log has to
+# show that it ran the unit's entry and that the entry passed (vr_ran_entry),
+# since a job is green too when the entry skipped itself or its paths didn't
+# match. A log that can't be read settles nothing.
+#
 # The key hosted_of_record:
 #   {"head", "taken_at", "reason",
 #    "checks": [{"id", "session"?, "result_head"?,
@@ -184,8 +209,8 @@
 # never use a saved read. --dry-run heeds the key and doesn't write it.
 #
 # Functions (the contract for check-verification.sh, check-pr-output.sh and
-# /execute parity): vr_now, vr_locate, vr_map_at, vr_held, vr_route_checks,
-# vr_signed_off, vr_closing_paths, vr_diff_check, vr_open_check, vr_sanitize_reason,
+# /execute parity): vr_now, vr_locate, vr_map_at, vr_held, vr_changed, vr_route_checks,
+# vr_signed_off, vr_ran_entry, vr_closing_paths, vr_diff_check, vr_open_check, vr_sanitize_reason,
 # vr_validate_record, vr_body_line, vr_neutral, vr_reason_line, vr_body_check,
 # vr_pr_object, vr_runs, vr_job, vr_child_checks. Each sets VR_* globals
 # rather than printing where a caller needs more than one value; VR_CAUSES is
@@ -246,6 +271,12 @@ VR_HELD="[]"
 VR_HELD_WHY=""
 VR_HELD_RETRY=0
 VR_UNITS="{}"
+VR_ENTRIES="{}"
+# The changed units of the result last asked about (vr_changed), and the
+# result the library's answer in VC_* is for.
+VR_CHANGED="{}"
+VR_CHANGED_FOR=""
+VR_CHANGED_RC=1
 VR_STATUSES=""
 VR_SESSION_RE='^[A-Za-z0-9._][A-Za-z0-9._-]*$'
 VR_SHA_RE='^[0-9a-f]{40}$'
@@ -306,8 +337,15 @@ vr_say() {
     echo "verification-route: $*" >&2
 }
 
-# vr_cause <text>: add a cause to VR_CAUSES.
+# vr_cause <text>: add a cause to VR_CAUSES, once.
 vr_cause() {
+    case "
+$VR_CAUSES
+" in
+        *"
+$1
+"*) return 0 ;;
+    esac
     if [ -z "$VR_CAUSES" ]; then
         VR_CAUSES=$1
     else
@@ -454,24 +492,66 @@ vr_held() {
     VR_HELD=$VE_HELD
 }
 
-# vr_route_checks <result file> <map json> <held json>: the checks the route
-# would settle, a JSON array, one object per timed-out record and per held
-# skip: {id: its check id, row: its row id, was: "timed out" or, for a held
-# skip, what it did in which earlier attempt, unit: its coverage unit's id or
-# null, jobs: the row's declared [{workflow, job}] ([] when the row declares
-# none)}.
+# vr_changed <root> <result file> <head> <mb>: sets VR_CHANGED to the
+# result's changed units, {<unit id>: {entry, jobs}} (verification-changed.sh),
+# `{}` when it has none; adds a cause per condition not met to VR_CAUSES and
+# returns 1 then. A result is compared once in this process.
+vr_changed() {
+    local ids c key="$2 $3 $4"
+    VR_CHANGED="{}"
+    ids=$(jq -c '[.commands[] | select(type == "object" and .outcome == "definition-changed") | .id] | unique' "$2") \
+        || { vr_cause "the changed units of the result $2 could not be read"; return 1; }
+    [ "$ids" != "[]" ] || return 0
+    if ! jq -e 'all(.commands[] | select(.outcome == "definition-changed"); (.local_ci.record | type) == "string")' "$2" >/dev/null; then
+        vr_cause "the local runner's record for a changed unit was not stored"
+        return 1
+    fi
+    if [ "$VR_CHANGED_FOR" != "$key" ]; then
+        if ! command -v vc_check >/dev/null 2>&1; then
+            # shellcheck source=verification-changed.sh
+            . "$VR_HERE/verification-changed.sh" \
+                || { vr_cause "cannot load $VR_HERE/verification-changed.sh"; return 1; }
+        fi
+        vc_check "$1" "$3" "$4" "$(dirname "$2")/local-ci.json" "$ids"
+        VR_CHANGED_RC=$?
+        VR_CHANGED_FOR=$key
+    fi
+    if [ "$VR_CHANGED_RC" -ne 0 ]; then
+        while IFS= read -r c; do
+            [ -n "$c" ] && vr_cause "a changed unit can't be settled by its hosted job: $c"
+        done <<EOF
+$VC_CAUSES
+EOF
+        return 1
+    fi
+    VR_CHANGED=$VC_UNITS
+}
+
+# vr_route_checks <result file> <map json> <held json> [<changed json>]: the
+# checks the route would settle, a JSON array, one object per timed-out record,
+# held skip and changed unit: {id: its check id, row: its row id, was: "timed
+# out", for a held skip what it did in which earlier attempt, or for a changed
+# unit that the commit changes its definition, unit: its coverage unit's id or
+# null, jobs: the row's declared [{workflow, job}], or for a changed unit the
+# ones VR_CHANGED (<changed json>) found ([] when there are none), entry: a
+# changed unit's suite list entry, else null}.
 vr_route_checks() {
-    jq -c --argjson map "$2" --argjson held "$3" '
+    local changed=${4:-}
+    [ -n "$changed" ] || changed="{}"
+    jq -c --argjson map "$2" --argjson held "$3" --argjson changed "$changed" '
         [.commands[] | . as $c
          | (first($held[] | select(.check == ($c.check // $c.id))) // null) as $h
          | if .outcome == "timed-out-limit" or .outcome == "timed-out-inside" then {was: "timed out"}
            elif $h != null and .outcome == "skipped-no-signoff"
            then {was: "was skipped after it \($h.last) in attempt \($h.attempt)"}
+           elif .outcome == "definition-changed" then {was: "has a definition the commit changes"}
            else empty end
-         | . + {id: $c.check, row: $c.id,
+         | if .was == "has a definition the commit changes"
+           then . + {id: $c.check, row: $c.id, unit: $c.id, jobs: ($changed[$c.id].jobs // []), entry: $changed[$c.id].entry}
+           else . + {id: $c.check, row: $c.id, entry: null,
                 unit: (if $map.commands[$c.id].signoff_only == true or any(($map.coverage // [])[]; .id == $c.id)
                        then $c.id else null end),
-                jobs: (($map.commands[$c.id].hosted // []) | map({workflow, job}))}]' "$1"
+                jobs: (($map.commands[$c.id].hosted // []) | map({workflow, job}))} end]' "$1"
 }
 
 # vr_closing_paths <root> <mb>: one path per line (a trailing `/` is a
@@ -512,8 +592,9 @@ EOF
 
 # vr_open_check <session> <head> <mb> <result> [<shared-branch> [<held json>]]:
 # sets VR_CAUSES; 0 the route is open, 1 it is closed. Every cause is
-# collected. The shared branch is no longer read: a child of /execute takes
-# the route like any run, and /execute collects its record. Without the held
+# collected. The shared branch is read for a changed unit alone, which a child
+# of /execute can't have settled ("A changed unit" in the header); otherwise a
+# child takes the route like any run, and /execute collects its record. Without the held
 # skips it works them out (vr_held), and a history that can't be read and an
 # outcome this script doesn't know are causes. check-verification.sh passes the
 # held skips, and holds on both of those itself (exit 2), so here they don't
@@ -523,7 +604,7 @@ EOF
 # verification-eligibility.sh (VE_KIND_JQ) and in check-verification.sh's
 # ranking. Each refuses one it doesn't know, so a new outcome goes in all four.
 vr_open_check() {
-    local head=$2 mb=$3 result=$4 root="" inv=null runf facts checks dirty c units=0 held="[]" caller_holds=false
+    local head=$2 mb=$3 result=$4 root="" inv=null runf facts checks dirty c units=0 held="[]" caller_holds=false changed=false
     VR_CAUSES=""
     if [ $# -ge 6 ]; then
         held=$6
@@ -562,11 +643,15 @@ vr_open_check() {
                  | "check \(.check // .id) failed"),
                 (.commands[] | select($caller_holds | not) | select((.outcome | type) == "string")
                  | select(.outcome as $o | ["passed", "failed", "carried", "timed-out-limit", "timed-out-inside",
-                                            "skipped-no-signoff"] | index([$o]) | not)
+                                            "skipped-no-signoff", "definition-changed"] | index([$o]) | not)
                  | "check \(.check // .id) has an outcome this script does not know"),
                 (if .status == "timed-out" and $inv != null and (.commands | length) < $inv
                  then "\($inv - (.commands | length)) later command(s) were not started" else empty end),
-                (if any(.commands[]; tout) or ($held | length) > 0 then empty else "no check timed out" end)
+                (select(any(.commands[]; tout) or ($held | length) > 0)
+                 | .commands[] | select(.outcome == "definition-changed")
+                 | "the commit changes the definition of check \(.check // .id), and another check timed out or was skipped without having passed; a changed one is settled only when every other check passed"),
+                (if any(.commands[]; tout or .outcome == "definition-changed") or ($held | length) > 0
+                 then empty else "no check timed out" end)
             end' "$result"); then
             while IFS= read -r c; do
                 [ -n "$c" ] && vr_cause "$c"
@@ -578,10 +663,16 @@ EOF
         fi
     fi
 
+    if [ -f "$result" ] && jq -e 'any(.commands[]?; type == "object" and .outcome == "definition-changed")' "$result" >/dev/null; then
+        changed=true
+        [ -z "${5:-}" ] || vr_cause "the commit changes a unit's definition on a branch shared with other work items, where the hosted job runs their changes too"
+    fi
     if [ -n "$root" ]; then
         if ! vr_map_at "$root" "$mb"; then
             vr_cause "missing or bad map: $VR_MAP_ERR"
-        elif [ -f "$result" ] && checks=$(vr_route_checks "$result" "$VR_MAP" "$held"); then
+        elif [ "$changed" = true ] && ! vr_changed "$root" "$result" "$head" "$mb"; then
+            :
+        elif [ -f "$result" ] && checks=$(vr_route_checks "$result" "$VR_MAP" "$held" "$VR_CHANGED"); then
             while IFS= read -r c; do
                 [ -n "$c" ] && vr_cause "$c"
             done <<EOF
@@ -597,7 +688,14 @@ EOF
             vr_cause "tracked files have uncommitted changes"
         fi
 
-        vr_diff_check "$root" "$mb" "$head" "$units"
+        # The changed units' own files were compared by vr_changed, over two
+        # pairs; the rest of the closing paths are asked over the same two.
+        if [ "$changed" = true ] && [ "$VR_CHANGED" != "{}" ]; then
+            vr_diff_check "$root" "$mb" "$head" changed
+            vr_diff_check "$root" "$VC_DEFAULT" "$VC_TREE" changed
+        else
+            vr_diff_check "$root" "$mb" "$head" "$units"
+        fi
     fi
 
     [ -z "$VR_CAUSES" ]
@@ -608,7 +706,10 @@ EOF
 # shared or node pull request's whole diff (--collect): a path that decides
 # what the hosted job runs (vr_closing_paths, and VR_CLOSING_UNITS when
 # <units> is 1, a check being a coverage unit), and a check-skill.tsv edited
-# other than by added rows. Adds one cause per finding to VR_CAUSES (it does
+# other than by added rows. <units> `changed` is for changed units: as 1, less
+# the map, the suite lists and .github/, which verification-changed.sh compares
+# itself. <mb> and <head> may then be the default branch's commit and the tree
+# of the head merged into it. Adds one cause per finding to VR_CAUSES (it does
 # not clear it); 0 when it added none.
 vr_diff_check() {
     local root=$1 mb=$2 head=$3 units=$4 before=$VR_CAUSES changed closing hits tsv c st p add del
@@ -617,7 +718,11 @@ vr_diff_check() {
             | jq -Rsc 'split("\u0000") | map(select(length > 0))'
             s=("${PIPESTATUS[@]}"); [ "${s[0]}" = 0 ] && [ "${s[1]}" = 0 ]) \
         && closing=$({ vr_closing_paths "$root" "$mb" || exit 1
-                       [ "$units" != 1 ] || printf '%s\n' "$VR_CLOSING_UNITS"; } | jq -Rsc 'split("\n") | map(select(length > 0))'
+                       [ "$units" = 0 ] || printf '%s\n' "$VR_CLOSING_UNITS"; } \
+            | jq -Rsc --arg units "$units" --arg map "$VR_MAP_PATH" 'split("\n") | map(select(length > 0))
+                | if $units == "changed"
+                  then map(select(. != ".github/" and . != $map and (test("^scripts/ci/[^/]+[.]list$") | not)))
+                  else . end'
             s=("${PIPESTATUS[@]}"); [ "${s[0]}" = 0 ] && [ "${s[1]}" = 0 ]); then
         hits=$(jq -rn --argjson changed "$changed" --argjson closing "$closing" '
             $changed[] | . as $p
@@ -674,11 +779,13 @@ vr_sanitize_reason() {
 
 # vr_validate_record <record json> <head> <session>: sets VR_CAUSES; 0 the
 # record is valid for <head>, 1 it isn't. Sets VR_UNITS to {<check id>: <its
-# coverage unit's id>} for the checks that are units.
+# coverage unit's id>} for the checks that are units, and VR_ENTRIES to {<check
+# id>: <its suite list entry>} for the changed ones.
 vr_validate_record() {
     local rec=$1 head=$2 session=$3 shape reason clean now taken groups g gs gh res fin mb part timed out root c
     VR_CAUSES=""
     VR_UNITS="{}"
+    VR_ENTRIES="{}"
     if ! shape=$(jq -r '
         def pos_or_null: . == null or (type == "number" and . == floor and . > 0);
         if type != "object" then "the record is not a JSON object"
@@ -771,6 +878,8 @@ EOF
                 | if .not_started == true then "command \(.check // .id) did not start"
                   elif .runaway == true then "command \(.check // .id) grew past its max_procs"
                   elif .outcome == "failed" then "check \(.check // .id) failed"
+                  elif .outcome == "definition-changed"
+                  then "the commit changes the definition of check \(.check // .id), which a pull request shared with other work items can'"'"'t settle"
                   elif .outcome as $o | ["passed", "carried", "timed-out-limit", "timed-out-inside",
                                          "skipped-no-signoff"] | index([$o]) then empty
                   else "check \(.check // .id) has an outcome this script does not know" end' "$res") \
@@ -790,9 +899,15 @@ EOF
             vr_cause "session $gs at $gh: the earlier attempts can't be read: $VR_HELD_WHY"
             continue
         fi
-        timed=$(vr_route_checks "$res" "$VR_MAP" "$VR_HELD") || { vr_cause "could not read the result for session $gs at $gh"; continue; }
+        VR_CHANGED="{}"
+        if [ "$gs" = "$session" ] && [ "$gh" = "$head" ]; then
+            vr_changed "$root" "$res" "$gh" "$mb" || continue
+        fi
+        timed=$(vr_route_checks "$res" "$VR_MAP" "$VR_HELD" "$VR_CHANGED") || { vr_cause "could not read the result for session $gs at $gh"; continue; }
         VR_UNITS=$(jq -c --argjson u "$VR_UNITS" '$u + (map(select(.unit != null) | {(.id): .unit}) | add // {})' <<<"$timed") \
             || { VR_UNITS="{}"; vr_cause "could not read the result for session $gs at $gh"; continue; }
+        VR_ENTRIES=$(jq -c --argjson e "$VR_ENTRIES" '$e + (map(select(.entry != null) | {(.id): .entry}) | add // {})' <<<"$timed") \
+            || { VR_ENTRIES="{}"; vr_cause "could not read the result for session $gs at $gh"; continue; }
         part=$(jq -c --arg s "$session" --arg h "$head" --arg gs "$gs" --arg gh "$gh" \
             '[.checks[] | select((.session // $s) == $gs and (.result_head // $h) == $gh)
               | {id, jobs: (.jobs | map({workflow, job}))}]' <<<"$rec")
@@ -801,10 +916,12 @@ EOF
             | ($timed | map({(.id): .was}) | add // {}) as $was
             | ($ids | group_by(.) | map(select(length > 1) | .[0])[] | "the record lists check \(.) twice"),
               ($want - $ids | .[] | "check \(.) \($was[.]) in the result for \($where) and is missing from the record"),
-              ($ids - $want | .[] | "the record lists check \(.), which did not time out in the result for \($where) and is no held skip there"),
+              ($ids - $want | .[] | "the record lists check \(.), which did not time out in the result for \($where) and is no held skip there and no changed unit"),
               ($part[] | . as $p | ($timed | map(select(.id == $p.id)) | first) as $t
                | select($t != null)
                | if ($t.jobs | length) == 0 then "check \($p.id): its row declares no hosted jobs in the map"
+                 elif $p.jobs != $t.jobs and $t.entry != null
+                 then "check \($p.id): the record names jobs \($p.jobs | map(.job) | tojson), and \($t.jobs | map(.job) | tojson) run its suite list entry"
                  elif $p.jobs != $t.jobs then "check \($p.id): the record names jobs \($p.jobs | map(.job) | tojson), the map declares \($t.jobs | map(.job) | tojson)"
                  else empty end)') \
             || { vr_cause "could not compare the record with the result for session $gs at $gh"; continue; }
@@ -912,20 +1029,32 @@ EOF
 
 # --- GitHub -------------------------------------------------------------------------------
 
-# vr_api <path>: one `gh api` read. Sets VR_BODY to the reply's body; returns
+# vr_api <path> [log]: one `gh api` read. Sets VR_BODY to the reply's body; returns
 # 1 when the call failed, with VR_QUOTA 1 when GitHub refused it because a
 # quota is used up, and VR_QUOTA_UNTIL then the epoch second the reply says to
 # wait for, empty when it names none. gh prints the headers of a refused reply
 # too; a reply without a status line is all body, and is never a quota refusal.
+# `log` is for a job's log, which holds escape sequences: a newer gh refuses to
+# print those unless told to, and an older one doesn't know the flag.
 vr_api() {
     local rc line="" status="" retry="" remaining="" reset="" has_retry=0 k v now
     VR_BODY=""; VR_QUOTA=0; VR_QUOTA_UNTIL=""
     vr_tmp || return 1
-    gh api "$1" --hostname "$VR_HOST" --include > "$VR_TMP/reply"
-    rc=$?
+    if [ "${2:-}" = log ]; then
+        gh api "$1" --hostname "$VR_HOST" --include --allow-escape-sequences > "$VR_TMP/reply" 2> "$VR_TMP/api.err"
+        rc=$?
+        if [ "$rc" -ne 0 ] && grep -q 'unknown flag' "$VR_TMP/api.err"; then
+            gh api "$1" --hostname "$VR_HOST" --include > "$VR_TMP/reply" 2> "$VR_TMP/api.err"
+            rc=$?
+        fi
+        cat "$VR_TMP/api.err" >&2
+    else
+        gh api "$1" --hostname "$VR_HOST" --include > "$VR_TMP/reply"
+        rc=$?
+    fi
     IFS= read -r line < "$VR_TMP/reply" || true
     case "$line" in
-        HTTP/*) VR_BODY=$(awk 'body { print; next } { sub(/\r$/, "") } $0 == "" { body = 1 }' "$VR_TMP/reply") ;;
+        HTTP/*) VR_BODY=$(LC_ALL=C awk 'body { print; next } { sub(/\r$/, "") } $0 == "" { body = 1 }' "$VR_TMP/reply") ;;
         *) VR_BODY=$(cat "$VR_TMP/reply"); return "$((rc != 0))" ;;
     esac
     [ "$rc" -ne 0 ] || return 0
@@ -1270,7 +1399,7 @@ vr_jobs_list() {
             || { VR_GH_ERR="gh api could not read the jobs of run $2, attempt $3"; return 1; }
         count=$(jq -e 'if type == "object" and (.jobs | type) == "array" then .jobs | length else error("not a jobs page") end' <<<"$VR_BODY") \
             || { VR_GH_ERR="the jobs of run $2, attempt $3 are not a jobs listing"; return 1; }
-        jq -c '.jobs[] | select(type == "object") | {name, status, conclusion}' <<<"$VR_BODY" >> "$4" \
+        jq -c '.jobs[] | select(type == "object") | {id, name, status, conclusion}' <<<"$VR_BODY" >> "$4" \
             || { VR_GH_ERR="the jobs of run $2 could not be read"; return 1; }
         [ "$count" -lt 100 ] && break
         page=$((page + 1))
@@ -1314,6 +1443,50 @@ vr_signed_off() {
     VR_SIGNED=$(jq -r --arg p "local-ci/$unit@" \
         '[.[] | select(.state == "success" and (.context | startswith($p))) | .context] | unique | join(", ")' <<<"$VR_STATUSES") \
         || { VR_SIGNED=""; VR_GH_ERR="the statuses at $2 could not be read"; return 1; }
+}
+
+# vr_ran_entry <repo> <check id>: whether the one job in VR_JOBS ran the
+# check's suite list entry and the entry passed, by the job's log. Only a
+# changed unit is asked (VR_ENTRIES): any other check ran locally before, and
+# its hosted job is declared for it. The suite runner prints one line as an
+# entry ends, `run-suites: <time> end <entry>, <how> in <n> s; running: ...`,
+# and none for an entry it skipped. Sets VR_NOT_RAN to why the job is no proof,
+# empty when it is one; returns 1 with VR_GH_ERR when the log can't be read, and
+# VR_QUOTA 1 when GitHub refused it because a quota is used up.
+vr_ran_entry() {
+    local entry job seen
+    VR_NOT_RAN=""; VR_GH_ERR=""; VR_QUOTA=0
+    entry=$(jq -r --arg c "$2" '.[$c] // ""' <<<"$VR_ENTRIES") || { VR_GH_ERR="the check's suite list entry could not be read"; return 1; }
+    [ -n "$entry" ] || return 0
+    job=$(jq -r '.[0].id // "" | tostring' <<<"$VR_JOBS") || job=""
+    case "$job" in
+        ''|*[!0-9]*) VR_GH_ERR="the job has no numeric id, so its log can't be read"; return 1 ;;
+    esac
+    vr_tmp || { VR_GH_ERR="no scratch directory"; return 1; }
+    if [ ! -f "$VR_TMP/log-$job" ]; then
+        vr_api "repos/$1/actions/jobs/$job/logs" log || { VR_GH_ERR="gh api could not read the log of job $job"; return 1; }
+        [ -n "$VR_BODY" ] || { VR_GH_ERR="the log of job $job is empty"; return 1; }
+        printf '%s\n' "$VR_BODY" > "$VR_TMP/log-$job.new" && mv "$VR_TMP/log-$job.new" "$VR_TMP/log-$job" \
+            || { VR_GH_ERR="the log of job $job could not be kept"; return 1; }
+    fi
+    # Each line of a log starts with its time; the first may have a byte-order
+    # mark before it. The entry is compared as text, never as a pattern.
+    seen=$(LC_ALL=C awk -v want="end $entry, " '
+        { sub(/\r$/, ""); sub(/^[^0-9]*[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9:.]+Z /, "") }
+        substr($0, 1, 12) == "run-suites: " {
+            s = substr($0, 13)
+            sub(/^[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z /, "", s)
+            if (index(s, want) != 1) next
+            s = substr(s, length(want) + 1)
+            if (s ~ /^passed in [0-9]+ s; running: /) passed++; else other++
+        }
+        END { print (other ? "other" : passed ? "passed" : "none") }' "$VR_TMP/log-$job") \
+        || { VR_GH_ERR="the log of job $job could not be read"; return 1; }
+    case "$seen" in
+        passed) ;;
+        other) VR_NOT_RAN="its log says the suite list entry $entry ended without passing" ;;
+        *) VR_NOT_RAN="its log does not show that it ran the suite list entry $entry" ;;
+    esac
 }
 
 # --- the modes ------------------------------------------------------------------------------
@@ -1425,7 +1598,7 @@ vr_cmd_record() {
         fi
         root=$(vr_root) || return 2
         vr_map_at "$root" "$mb" || { vr_say "$VR_MAP_ERR"; return 2; }
-        timed=$(vr_route_checks "$res" "$VR_MAP" "$VR_HELD") || return 2
+        timed=$(vr_route_checks "$res" "$VR_MAP" "$VR_HELD" "$VR_CHANGED") || return 2
         checks=$(jq -c 'map({id, jobs: (.jobs | map(. + {run_id: null, conclusion: null, attempt: null}))})' <<<"$timed") || return 2
     else
         head=$VR_HEAD_OPT
@@ -1582,6 +1755,15 @@ vr_cmd_read() {
             fi
             if [ -n "$VR_SIGNED" ]; then
                 vr_say "hosted_record: check $check, job $job, commit $rhead: refused, a local sign-off was posted at this commit ($VR_SIGNED), so the green job may have skipped the check; a new commit has no sign-off"
+                refused=$((refused + 1)); continue
+            fi
+            if ! vr_ran_entry "$VR_REPO" "$check"; then
+                [ "$VR_QUOTA" -eq 0 ] || { quota=1; break; }
+                vr_say "hosted_record: check $check, job $job, commit $rhead: refused, unreadable: $VR_GH_ERR"
+                refused=$((refused + 1)); continue
+            fi
+            if [ -n "$VR_NOT_RAN" ]; then
+                vr_say "hosted_record: check $check, job $job, commit $rhead: refused, the job is green but $VR_NOT_RAN"
                 refused=$((refused + 1)); continue
             fi
             fills=$(jq -c --argjson f "$fills" --argjson i "$i" --argjson j "$((j - 1))" --argjson run "$run" --argjson a "$attempt" \
@@ -1745,6 +1927,15 @@ vr_settled_core() {
             fi
             if [ -n "$VR_SIGNED" ]; then
                 vr_say "not settled: check $check: a local sign-off was posted at $rhead ($VR_SIGNED), so the green job $job may have skipped it"
+                return 1
+            fi
+            if ! vr_ran_entry "$VR_REPO" "$check"; then
+                [ "$VR_QUOTA" -eq 0 ] || { vr_settled_refused "$rhead"; return "$?"; }
+                vr_say "not settled: check $check, job $job: $VR_GH_ERR"
+                return 1
+            fi
+            if [ -n "$VR_NOT_RAN" ]; then
+                vr_say "not settled: check $check, job $job is green but $VR_NOT_RAN"
                 return 1
             fi
         done

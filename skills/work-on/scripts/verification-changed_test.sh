@@ -25,6 +25,7 @@ set -u
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 START="$SCRIPT_DIR/run-verification.sh"
 VERDICT="$SCRIPT_DIR/check-verification.sh"
+ROUTE="$SCRIPT_DIR/verification-route.sh"
 
 PASS_COUNT=0
 FAIL_COUNT=0
@@ -34,7 +35,7 @@ fail() { printf 'FAIL: %s\n' "$*"; FAIL_COUNT=$((FAIL_COUNT + 1)); }
 for tool in git jq; do
     command -v "$tool" >/dev/null 2>&1 || { echo "$tool is required to run this suite" >&2; exit 2; }
 done
-[ -x "$START" ] && [ -x "$VERDICT" ] || { echo "the scripts under test are missing or not executable" >&2; exit 2; }
+[ -x "$START" ] && [ -x "$VERDICT" ] && [ -x "$ROUTE" ] || { echo "the scripts under test are missing or not executable" >&2; exit 2; }
 
 WORKDIR=$(mktemp -d "${TMPDIR:-/tmp}/verification-changed-test.XXXXXX") || exit 2
 WORKDIR=$(cd "$WORKDIR" && pwd -P) || exit 2
@@ -297,6 +298,326 @@ verify s-drift
 rc_is "a drift finding beside the changed unit" 1
 is "a drift finding beside the changed unit: every unit failed, as with exit 17" 'all($r[]; .outcome == "failed")'
 nothing_ran_here "a drift finding beside the changed unit"
+
+# --- the hosted job, and when it may settle the changed unit ------------------------
+#
+# From here on the job lookup reads workflow files, which takes yq. It comes
+# last, so a host without yq has still run everything above.
+case "$(yq --version 2>&1)" in
+    *mikefarah/yq*' version v4.'* | *mikefarah/yq*' version 4.'*) ;;
+    *)
+        echo "verification-changed_test: $PASS_COUNT passed, $FAIL_COUNT failed"
+        [ "$FAIL_COUNT" -eq 0 ] || exit 1
+        suite_skip "mikefarah yq v4 not on PATH -- no hosted job can be looked up, so the cases that settle a changed unit cannot run"
+        ;;
+esac
+
+# fresh <branch>: a branch at main.
+fresh() { git checkout -q -B "$1" main; }
+
+# route_case <label> <verdict exit> <text> [<fields json>]: commit, a record in
+# which alpha is changed (in <fields>) and the others passed, and the verdict,
+# whose stderr has to hold <text>. The session is named after the branch.
+route_case() {
+    commit
+    record 16 agree "$(changed alpha "${4:-[\"paths\"]}")" "$BETA_OK" "$GAMMA_OK"
+    S="s-$(git symbolic-ref --short HEAD)"
+    verify "$S"
+    rc_is "$1" "$2"
+    says "$1" "$3"
+}
+# says <label> <text>: the last verdict's stderr holds the text.
+says() {
+    if grep -qF -- "$2" "$WORKDIR/verdict.err"; then pass "$1: says [$2]"
+    else fail "$1: does not say [$2]: $(cat "$WORKDIR/verdict.err")"; fi
+}
+says_not() {
+    if grep -qF -- "$2" "$WORKDIR/verdict.err"; then fail "$1: says [$2]"
+    else pass "$1: does not say [$2]"; fi
+}
+
+echo "--- the route: paths that only gained entries"
+fresh opens
+widen
+route_case "a path added in the map and in the suite list" 5 "verification_status: hosted_of_record"
+says "a path added" "the commit changes the definition of alpha"
+says_not "a path added" "verification_status: rerun"
+if grep -q '"rule_id":"verification/definition-changed"' <<<"$OUT"; then pass "a path added: the finding names verification/definition-changed"
+else fail "a path added: the findings are $OUT"; fi
+OPEN_SESSION=$S OPEN_RESULT=$RESULT OPEN_HEAD=$(git rev-parse HEAD)
+fresh sibling
+widen
+echo '# a comment' >> .github/workflows/other.yml
+route_case "another workflow changed, which neither is the job's nor calls it" 5 "hosted_of_record"
+
+echo "--- the route: what keeps it closed"
+fresh narrowed
+map_edit '(.coverage[] | select(.id == "alpha") | .paths) = ["src/**"]'
+list_edit 's/^alpha | pr,push | src\/\*\*,scripts\/alpha.sh/alpha | pr,push | src\/**/'
+route_case "a narrowed path" 1 "it lost scripts/alpha.sh"
+fresh exclusion
+map_edit '(.coverage[] | select(.id == "alpha") | .paths) += ["!src/gen/**"]'
+route_case "an added exclusion" 1 "it gained the exclusion !src/gen/**"
+fresh list-exclusion
+map_edit '(.coverage[] | select(.id == "alpha") | .paths) += ["docs/**"]'
+list_edit 's/^\(alpha .*scripts\/alpha.sh\) | - |/\1,!src\/gen\/** | - |/'
+route_case "an exclusion added in the suite list alone" 1 "the paths of entry alpha of $LIST did not only gain globs"
+fresh reordered
+map_edit '(.coverage[] | select(.id == "alpha") | .paths) = ["docs/**", "scripts/alpha.sh", "src/**"]'
+route_case "paths whose order changed" 1 "its entries changed order"
+fresh star
+widen
+list_edit 's/^gamma | pr,push | \* |/gamma | pr,push | src\/**,docs\/** |/'
+route_case "an entry that ran on every change and gets a list of globs" 1 "it ran on every change and no longer does"
+fresh run
+widen
+map_edit '(.coverage[] | select(.id == "alpha") | .run) = ["true"]'
+route_case "a changed command" 1 "the commit changes run of unit alpha" '["paths", "run"]'
+fresh emptied
+map_edit '(.coverage[] | select(.id == "alpha") | .run) = []'
+route_case "an emptied run" 1 "the commit changes run of unit alpha" '["run"]'
+# The real runner refuses such a map as a whole (exit 2, no record), and the
+# units then run in the working tree by the merge-base's map.
+: > "$REC"
+record 2 agree
+unset STUB_RECORD
+verify s-emptied-map
+rc_is "an emptied run the runner refuses the map for: alpha's old command passed" 0
+if grep -qx alpha "$REC"; then pass "an emptied run: alpha's old command ran"
+else fail "an emptied run: the working tree ran only [$(tr '\n' ' ' < "$REC")]"; fi
+fresh removed
+map_edit 'del(.coverage[] | select(.id == "alpha"))'
+route_case "a removed check" 1 "the commit removes unit alpha" '["coverage entry"]'
+fresh other-map
+widen
+map_edit '.commands.beta.timeout_secs = 9'
+route_case "a map that changed in more than the paths" 1 "in more than the paths of its units"
+fresh list-command
+widen
+list_edit 's/scripts\/alpha.sh$/scripts\/beta.sh/'
+route_case "a command changed in the suite list alone" 1 "entry alpha of $LIST changed its command"
+fresh new-entry
+widen
+echo 'delta | pr,push | src/** | - | scripts/beta.sh' >> "$LIST"
+route_case "a new entry in the same list" 1 "the entries of $LIST are not the same ones"
+fresh workflow
+widen
+echo '# a comment' >> "$WF"
+route_case "the job's workflow changed" 1 "$WF changed since the merge-base"
+fresh caller
+widen
+echo '# a comment' >> .github/workflows/caller.yml
+route_case "a workflow that calls the job's changed" 1 ".github/workflows/caller.yml changed since the merge-base"
+fresh action
+widen
+echo '# a comment' >> .github/actions/setup/action.yml
+route_case "an action the job uses changed" 1 ".github/actions/setup/action.yml changed since the merge-base"
+fresh runner
+widen
+echo '# a comment' >> scripts/run-suites.sh
+route_case "the hosted runner itself changed" 1 "scripts/run-suites.sh"
+
+echo "--- the route: what stands beside the changed unit, and whose pull request it is"
+# A stored result or record edited in place: the verdict reads both again.
+# edited <label> <exit> <text> <file> <jq filter>: the verdict on the open
+# case with <file> edited, then <file> put back.
+git checkout -q opens
+edited() {
+    cp "$4" "$WORKDIR/kept"
+    jq "$5" "$WORKDIR/kept" > "$4"
+    verdict "$OPEN_SESSION"
+    cp "$WORKDIR/kept" "$4"
+    rc_is "$1" "$2"
+    says "$1" "$3"
+}
+edited "a check that timed out beside it" 1 "another check timed out" "$OPEN_RESULT" \
+    '(.commands[] | select(.id == "beta")) += {outcome: "timed-out-limit", timed_out: true, exit_status: 143}'
+says "a check that timed out beside it" "implementation_status: verification_rerun"
+OUT=$("$VERDICT" --verdict --session "$OPEN_SESSION" --shared-branch docs/x 2>"$WORKDIR/verdict.err")
+RC=$?
+rc_is "a branch shared with other work items" 1
+says "a branch shared with other work items" "shared with other work items"
+
+echo "--- the route: the runner's record"
+LOCAL_CI="$(dirname "$OPEN_RESULT")/local-ci.json"
+edited "a record for another commit" 1 "the local runner's record is for commit 1111" "$LOCAL_CI" \
+    '.commit = "1111111111111111111111111111111111111111"'
+edited "a record against a default branch commit that isn't here" 1 "is not in this repository" "$LOCAL_CI" \
+    '.default_commit = "1111111111111111111111111111111111111111"'
+edited "a record whose maps are not the ones the commits hold" 1 "are not the ones the commits hold" "$LOCAL_CI" \
+    '.maps.merge_commit = .maps.default_branch'
+edited "a record that names no changed definition for the unit" 1 "names no changed definition for unit alpha" "$LOCAL_CI" \
+    '(.units[] | select(.id == "alpha") | .definition_changed) = null'
+edited "a record whose drift check says nothing" 1 "does not say how the drift check ended" "$LOCAL_CI" '.drift_check = {}'
+edited "a record that isn't one" 1 "the local runner's record could not be read" "$LOCAL_CI" '{}'
+mv "$LOCAL_CI" "$WORKDIR/kept"
+verdict "$OPEN_SESSION"
+mv "$WORKDIR/kept" "$LOCAL_CI"
+rc_is "no stored record" 1
+says "no stored record" "the local runner's record could not be read"
+
+echo "--- a suite list reads ! as a plain character"
+# So an exclusion there takes nothing away: the hosted job still runs the
+# entry. The library refuses one all the same.
+if (
+    . "$SCRIPT_DIR/../../../scripts/lib/suite-run.sh"
+    SR_CHANGED=src/gen/a.txt
+    _sr_reached 'src/**,!src/gen/**' && ! _sr_reached '!src/gen/**'
+); then pass "an exclusion in a suite list matches only a path that starts with !"
+else fail "an exclusion in a suite list is no longer a plain character: say in verification-changed.sh what it does"; fi
+
+# --- the hosted job's answer ---------------------------------------------------------
+#
+# gh is a stand-in over $FAKE_GH: `pr view` prints pr.json and `pr edit`
+# stores the body there; `api <path>` prints api/<path with / ? & = as _>. Like
+# the real one it refuses a log unless told --allow-escape-sequences, and with
+# $FAKE_GH/old it is a gh that doesn't know the flag and prints the log.
+cat > "$WORKDIR/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+case "${1-} ${2-}" in
+    "pr view") cat "$FAKE_GH/pr.json" ;;
+    "pr edit")
+        prev=""
+        for a in "$@"; do [ "$prev" != --body-file ] || f=$a; prev=$a; done
+        jq --rawfile b "$f" '.body = $b' "$FAKE_GH/pr.json" > "$FAKE_GH/pr.new" && mv "$FAKE_GH/pr.new" "$FAKE_GH/pr.json" ;;
+    api\ *)
+        name=$(printf '%s' "$2" | tr '/?&=' '____')
+        case "$* " in
+            *"--allow-escape-sequences "*) [ ! -e "$FAKE_GH/old" ] || { echo "unknown flag: --allow-escape-sequences" >&2; exit 1; } ;;
+            *"/logs "*) [ -e "$FAKE_GH/old" ] || { echo "refusing to print escape sequences" >&2; exit 1; } ;;
+        esac
+        [ -f "$FAKE_GH/api/$name" ] || { echo "gh: HTTP 404: Not Found ($2)" >&2; exit 1; }
+        printf 'HTTP/2.0 200 OK\r\nX-Ratelimit-Remaining: 4000\r\n\r\n'
+        cat "$FAKE_GH/api/$name" ;;
+    *) echo "gh stand-in: unexpected call: $*" >&2; exit 9 ;;
+esac
+EOF
+chmod +x "$WORKDIR/bin/gh"
+export FAKE_GH="$WORKDIR/gh"
+api_put() { cat > "$FAKE_GH/api/$(printf '%s' "$1" | tr '/?&=' '____')"; }
+
+route() {
+    OUT=$("$ROUTE" "$@" 2>"$WORKDIR/verdict.err")
+    RC=$?
+}
+# hosted <status> <conclusion>: one run of the workflow at the head, whose job
+# `suites` has this status and conclusion; the log is $LOG when set.
+hosted() {
+    local repo=repos/acme/widgets
+    rm -rf "$FAKE_GH"
+    mkdir -p "$FAKE_GH/api"
+    printf '%s\n' "$RECORD" > "$KOTO_STUB_STORE/$OPEN_SESSION/hosted_of_record"
+    rm -f "$KOTO_STUB_STORE/$OPEN_SESSION/hosted_read_wait"
+    jq -cn --arg h "$OPEN_HEAD" --arg b "$("$ROUTE" --lines --session "$OPEN_SESSION" 2>/dev/null)" \
+        '{number: 12, url: "https://github.com/acme/widgets/pull/12", headRefOid: $h, headRefName: "opens", isDraft: true,
+          isCrossRepository: false, body: $b}' > "$FAKE_GH/pr.json"
+    jq -cn --arg h "$OPEN_HEAD" --arg st "$1" --arg c "$2" --arg wf "$WF" '
+        {total_count: 1, workflow_runs: [{id: 501, run_number: 7, run_attempt: 1, status: $st,
+            conclusion: (if $c == "" then null else $c end), created_at: "2026-12-25T00:00:00Z",
+            path: ($wf + "@refs/pull/12/merge"), event: "pull_request", head_sha: $h,
+            repository: {full_name: "acme/widgets"}, head_repository: {full_name: "acme/widgets"},
+            pull_requests: [{number: 12}]}]}' > "$WORKDIR/runs.json"
+    api_put "$repo/actions/runs?head_sha=$OPEN_HEAD&event=pull_request&per_page=100&page=1" < "$WORKDIR/runs.json"
+    jq '.workflow_runs[0]' "$WORKDIR/runs.json" | api_put "$repo/actions/runs/501"
+    jq -cn --arg st "$1" --arg c "$2" \
+        '{total_count: 1, jobs: [{id: 9001, name: "suites", status: $st, conclusion: (if $c == "" then null else $c end)}]}' \
+        | api_put "$repo/actions/runs/501/attempts/1/jobs?per_page=100&page=1"
+    echo '[]' | api_put "$repo/commits/$OPEN_HEAD/statuses?per_page=100&page=1"
+    [ -z "$LOG" ] || log_lines "$LOG" | api_put "$repo/actions/jobs/9001/logs"
+}
+# log_lines <text>: the text as a job's log: a byte-order mark, then each line
+# after its time, with a colour code in the first.
+log_lines() {
+    printf '\357\273\277'
+    printf '\033[36;1mrun\033[0m\n%s\n' "$1" | sed 's/^/2026-12-25T20:53:59.1234567Z /'
+}
+# read_case <label> <exit> <text>: --read over what hosted set, with a --settled
+# that must agree on whether the check is settled.
+read_case() {
+    route --read --session "$OPEN_SESSION"
+    rc_is "$1 (--read)" "$2"
+    [ -z "$3" ] || says "$1 (--read)" "$3"
+}
+rc_is_not_settled() {
+    route --settled --session "$OPEN_SESSION"
+    if [ "$RC" -ne 0 ]; then pass "$1: --settled refuses it (exit $RC)"; else fail "$1: --settled took it"; fi
+}
+
+echo "--- the hosted job: the one answer that settles"
+echo "[{\"id\": \"$OPEN_SESSION\"}]" > "$KOTO_STUB_STORE/sessions.json"
+verdict "$OPEN_SESSION"
+rc_is "the open case once more" 5
+route --record --session "$OPEN_SESSION" --reason "the branch adds a path to the unit"
+rc_is "--record takes the route" 0
+RECORD=$(cat "$KOTO_STUB_STORE/$OPEN_SESSION/hosted_of_record")
+if jq -e --arg wf "$WF" '.checks | length == 1 and .[0].id == "alpha" and (.[0].jobs | map([.workflow, .job])) == [[$wf, "suites"]]' <<<"$RECORD" >/dev/null; then
+    pass "--record: the changed unit alone, on the job that runs its entry"
+else
+    fail "--record wrote $RECORD"
+fi
+RAN='run-suites: 20:53:50Z start beta; running: beta
+run-suites: 20:53:59Z end alpha, passed in 3 s; running: none
+run-suites: 20:53:59Z end alpha-two, failed in 3 s; running: none'
+LOG=$RAN
+hosted completed success
+read_case "a green job whose log shows the entry passed" 0 ""
+route --settled --session "$OPEN_SESSION"
+rc_is "a green job whose log shows the entry passed (--settled)" 0
+FILLED=$(cat "$KOTO_STUB_STORE/$OPEN_SESSION/hosted_of_record")
+hosted completed success
+touch "$FAKE_GH/old"
+read_case "the same with a gh that has no --allow-escape-sequences" 0 ""
+
+echo "--- the hosted job: what settles nothing"
+for c in skipped cancelled timed_out failure; do
+    hosted completed "$c"
+    read_case "a job that concluded $c" 1 "concluded $c"
+done
+hosted in_progress ""
+read_case "a job still running" 75 ""
+# unproven <label> <text>: a green job whose log proves nothing, for --read and,
+# on the record a read had filled before, for --settled.
+unproven() {
+    hosted completed success
+    read_case "$1" 1 "$2"
+    printf '%s\n' "$FILLED" > "$KOTO_STUB_STORE/$OPEN_SESSION/hosted_of_record"
+    rc_is_not_settled "$1"
+    says "$1 (--settled)" "$2"
+}
+LOG='run-suites: 20:53:59Z end alpha-two, passed in 3 s; running: none
+run-suites: skipped alpha (no changed path matches src/**)'
+unproven "a green job that skipped the entry" "does not show that it ran the suite list entry alpha"
+LOG='run-suites: 20:53:59Z end alpha, self-skipped in 1 s; running: none'
+unproven "a green job whose entry skipped itself" "ended without passing"
+LOG='the suite printed: run-suites: 20:53:59Z end alpha, passed in 3 s; running: none'
+unproven "a green job that only quotes such a line" "does not show that it ran the suite list entry alpha"
+LOG="$RAN
+run-suites: 20:54:59Z end alpha, failed in 3 s; running: none"
+unproven "a green job whose log has the entry both ways" "ended without passing"
+LOG=""
+unproven "a green job whose log can't be read" "could not read the log of job 9001"
+LOG=$RAN
+
+hosted completed success
+jq -c '.[0] = {context: "local-ci/alpha@linux", state: "success"}' <<<'[]' \
+    | api_put "repos/acme/widgets/commits/$OPEN_HEAD/statuses?per_page=100&page=1"
+read_case "a green job at a commit with a local sign-off of the unit" 1 "a local sign-off was posted"
+hosted completed success
+jq '.headRefOid = "1111111111111111111111111111111111111111"' "$FAKE_GH/pr.json" > "$WORKDIR/p" && cp "$WORKDIR/p" "$FAKE_GH/pr.json"
+read_case "a pull request at a different commit" 1 "a new commit voids the route"
+hosted completed success
+commit "a commit after the record"
+route --read --session "$OPEN_SESSION"
+if [ "$RC" -ne 0 ]; then pass "a new head: the record settles nothing there (exit $RC)"; else fail "a new head: the old record was taken"; fi
+
+echo "--- no job of the pull request runs the entry"
+mkfix nopr
+git checkout -q main
+list_edit 's/^alpha | pr,push/alpha | push/'
+git commit -q -am "alpha on push alone"
+fresh nojob
+widen
+route_case "an entry that no pull request job runs" 1 "no job a pull request starts for this change runs unit alpha"
 
 echo "verification-changed_test: $PASS_COUNT passed, $FAIL_COUNT failed"
 [ "$FAIL_COUNT" -eq 0 ]

@@ -856,8 +856,9 @@ def hexes: [scan("[0-9A-Fa-f]{7,}") | ascii_downcase];
 def abspath:
     test("(^|[\\s`(\\[=\"'"'"'])(~/|/)[^\\s]")
     or test("(^|[\\s`(\\[=\"'"'"'])[A-Za-z]:[\\\\/]");
-# The same test as skipped_rec in verification-eligibility.sh: keep the two in step.
-def skipped: .outcome == "skipped-no-signoff" and .runaway != true and .not_started != true;
+# The same test as skipped_rec and changed_rec in verification-eligibility.sh: keep them in
+# step. The local runner started neither, so the line says `skipped` of both.
+def skipped: (.outcome == "skipped-no-signoff" or .outcome == "definition-changed") and .runaway != true and .not_started != true;
 def word:
     if ((.commands // []) | any(.[]; .timed_out == true)) then "timed out"
     elif .status == "done" and ((.commands // []) | all(.[]; skipped or (.exit_status == 0 and .timed_out != true))) then "passed"
