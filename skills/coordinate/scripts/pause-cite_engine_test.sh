@@ -564,6 +564,32 @@ crit "11. the read exits 2 for a file it can't read and for a condition read out
 
 # ---- 3 and 2: the run --------------------------------------------------------
 S=
+# A date 25 seconds ahead: past the time reconcile-pass.sh gives its reads.
+. "$HERE/testdata/date-stand-in.sh"
+set_clock 25
+mv "$T/bin/date" "$T/late-date"
+hash -r
+# hold_recheck: the next read of the open findings, one of the pass's re-checks,
+# hangs and moves the clock past the pass's window, so that pass stops it and
+# answers pending. It holds once; a later pass reads as usual.
+hold_recheck() {
+    touch "$T/hold"
+    cat > "$T/fake/gh" <<EOF
+#!/usr/bin/env bash
+case "\$*" in
+    *misbehavior-finding*)
+        if rm "$T/hold" 2>/dev/null; then
+            sleep 1    # until the pass has noted when it started this read
+            echo held >> "$T/held"
+            cp "$T/late-date" "$T/fake/date"
+            exec sleep 30
+        fi ;;
+esac
+exec "$T/bin/gh" "\$@"
+EOF
+    chmod +x "$T/fake/gh"
+}
+let_recheck() { rm -f "$T/fake/gh" "$T/fake/date" "$T/hold"; }
 # Ticks on while pick_facts reads in the background (testdata/coordinate-engine-lib.sh's tick).
 tick() { (KTG_SETTLE_TRIES=1200; ktg_settle_background; cd "$WD" && koto next "$S" "$@" --no-cleanup 2>"$T/tick.err"); }
 at() { tick "$@" | tee "$T/tick.out" | jq -r '.state // empty'; }
@@ -595,7 +621,10 @@ RECORD=$(record_json roadmap pause | jq -c --argjson a "$LA" --argjson b "$LB" -
     | .work = [{item: "Feature 1", kind: "holding", who: "lane-a", next: "scoping, then its execution", updated: "2026-10-07T10:00Z"},
                {item: "Feature 2", kind: "holding", who: "lane-b", next: "scoping, then its execution", updated: "2026-10-07T10:00Z"}]')
 (cd "$WD" && session_seed "$S" "$RECORD" 2026-10-07T10:00:00Z) || stop "the record is seeded into the run" ""
+hold_recheck
 reach "the run reaches reconcile" reconcile "$(at)"
+let_recheck
+need "one re-check was held back" held "$(cat "$T/held" 2>/dev/null)"
 reach "and pick" pick "$(at --with-data '{"reconciled":"reported"}')"
 need "before the reversal, pick marks Feature 1 and Feature 2 paused by their cited pauses, Feature 3 free" "s2 s1 free" \
     "$(paused_of "Feature 1") $(paused_of "Feature 2") $(paused_of "Feature 3")"
