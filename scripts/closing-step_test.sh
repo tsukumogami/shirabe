@@ -73,7 +73,7 @@ for l in C.UTF-8 en_US.UTF-8; do
     [ -n "$UTF8" ] || [ "$(LC_ALL=$l bash -c 's=$(printf "\303\251"); echo "${#s}"' 2>/dev/null)" != 1 ] || UTF8=$l
 done
 if [ -z "$UTF8" ]; then
-    echo "skip names that end in half a UTF-8 character (no UTF-8 locale here)"
+    echo "skip names and commit subjects that end in half a UTF-8 character (no UTF-8 locale here)"
 else
     mkdir -p "$T/bin-list"
     printf '?? caf\351\0?? next.txt\0?? last\351\0' >"$T/bin-list/list"

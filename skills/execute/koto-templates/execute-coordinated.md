@@ -1186,10 +1186,14 @@ whole run. When the line names a `git fetch`, run each one it names, each once i
 whole run, then tick again with no evidence. When a cause comes back after its try, also
 with the other in between, try no further: commit nothing, push nothing, move your own
 scratch to the job's scratch directory and submit `closing_status: blocked`.
-`closing_detail` then names every line the check printed except the
-`there before this run` ones, the commits that may have landed first, and what couldn't
-be checked. Whenever `closing_detail` would name more than 20 lines, it names the first
-20 and says how many there are.
+`closing_detail` then names every line the check printed that still stands in the way,
+files first, then commits, and what couldn't be checked. Scratch you moved away and the
+`there before this run` lines don't stand in the way. Whenever `closing_detail` would name
+more than 20 lines, it names 20 and says how many files and how many commits there are;
+when there are both, the 20 hold at least one of each. When the gate says
+`findings_truncated: true`, koto shows only part of the list: run
+`{{PLUGIN_ROOT}}/scripts/run-close.sh check {{SESSION_NAME}}` for all of it, which prints
+each line twice, the second time as a finding.
 
 First run `koto context get {{SESSION_NAME}} coord_verdict`. When it prints `merged`, commit nothing and push nothing, and go to the paragraph on a merged pull request below. Otherwise clear what is this run's:
 
@@ -1209,7 +1213,7 @@ behaviour: don't commit it here, stop as below and name it.
 
 This is the coordination checkout. An outline commit the loop left here is this run's: unless the verdict is `merged` or the run was told not to push, push the branch with a plain `git push`. Never use `node-push.sh coordination` for it, which would record the cascade as done when it hasn't run. A node's own worktree isn't checked here.
 
-Then tick with no evidence, and the check runs again. A line `there before this run` stops nothing, but nothing checks whether this run changed that file too: if it did, say so in the brief.
+Then tick with no evidence, and the check runs again. A line `there before this run` stops nothing, but nothing checks whether this run changed that file too: if it did, say so in the brief, and in `closing_detail` when you submit `blocked`.
 
 `head-moved` means HEAD isn't the commit the remote branch had when the run got here, as after pushing a commit here, so the verdict may not be about it. When the branch on GitHub is ahead of HEAD, run `git pull --ff-only` first, or the same line comes back. Submit `closing_status: pushed`, and koto reads the coordinated verdict again.
 

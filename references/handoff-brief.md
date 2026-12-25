@@ -588,7 +588,8 @@ merged head, the run stops and the line says the commit may have landed and how 
 out: tick again, or a `git fetch` for each head it lacks, which `run-close.sh` doesn't
 run itself. In the whole run the agent ticks again once for GitHub, and runs each fetch
 once. When a cause comes back after its try, it pushes nothing and submits
-`closing_status: blocked`, naming the commit and what couldn't be checked.
+`closing_status: blocked`, naming every file and commit still in the way and what
+couldn't be checked; past 20, it names 20 of them and gives both numbers.
 
 A pull request can be merged before `/execute` reaches its end, as on a
 coordinated run whose `--merge` landed: its loop merges the coordination pull

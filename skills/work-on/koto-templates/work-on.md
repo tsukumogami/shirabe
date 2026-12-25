@@ -5555,9 +5555,13 @@ whole run, then tick again with no evidence. When a cause comes back after its t
 with the other in between, try no further: commit nothing, push nothing, move your own
 scratch to the job's scratch directory and submit `closing_status: blocked`.
 `closing_detail` then starts with the verdict, as the last paragraph here says, and names
-every line the check printed except the `there before this run` ones, the commits that
-may have landed first, and what couldn't be checked. Whenever `closing_detail` would name
-more than 20 lines, it names the first 20 and says how many there are.
+every line the check printed that still stands in the way, files first, then commits, and
+what couldn't be checked. Scratch you moved away and the `there before this run` lines
+don't stand in the way. Whenever `closing_detail` would name more than 20 lines, it names
+20 and says how many files and how many commits there are; when there are both, the 20
+hold at least one of each. When the gate says `findings_truncated: true`, koto shows only
+part of the list: run `{{PLUGIN_ROOT}}/scripts/run-close.sh check {{SESSION_NAME}}` for
+all of it, which prints each line twice, the second time as a finding.
 
 Otherwise clear what is this run's:
 
@@ -5574,6 +5578,10 @@ Otherwise clear what is this run's:
 No reviewer sees a commit made here. So commit only what changes no behaviour, such as
 a document. Code, a test, a script, a skill, a template or configuration changes
 behaviour: don't commit it here, stop as below and name it.
+
+A line `there before this run` stops nothing, but nothing checks whether this run changed
+that file too: if it did, say so in the brief, and in `closing_detail` when you submit
+`blocked`.
 
 When `brief_written` fails, write the brief. Write a few plain lines to `reasoning.md` in the run's scratch directory: what the run
 did, what was decided and why, and what is left for whoever comes next. No tokens or
@@ -7478,10 +7486,14 @@ whole run. When the line names a `git fetch`, run each one it names, each once i
 whole run, then tick again with no evidence. When a cause comes back after its try, also
 with the other in between, try no further: commit nothing, push nothing, move your own
 scratch to the job's scratch directory and submit `closing_status: blocked`.
-`closing_detail` then names every line the check printed except the
-`there before this run` ones, the commits that may have landed first, and what couldn't
-be checked. Whenever `closing_detail` would name more than 20 lines, it names the first
-20 and says how many there are.
+`closing_detail` then names every line the check printed that still stands in the way,
+files first, then commits, and what couldn't be checked. Scratch you moved away and the
+`there before this run` lines don't stand in the way. Whenever `closing_detail` would name
+more than 20 lines, it names 20 and says how many files and how many commits there are;
+when there are both, the 20 hold at least one of each. When the gate says
+`findings_truncated: true`, koto shows only part of the list: run
+`{{PLUGIN_ROOT}}/scripts/run-close.sh check {{SESSION_NAME}}` for all of it, which prints
+each line twice, the second time as a finding.
 
 First run `gh pr view --json state --jq .state`. When it prints `MERGED`, commit nothing
 and push nothing: a commit made or pushed now is in no pull request, and a push can bring
@@ -7508,7 +7520,7 @@ behaviour: don't commit it here, stop as below and name it.
 
 Then tick with no evidence, and the check runs again. A line `there before this run`
 stops nothing, but nothing checks whether this run changed that file too: if it did, say
-so in the brief.
+so in the brief, and in `closing_detail` when you submit `blocked`.
 
 `head-moved` means HEAD isn't the commit the remote branch had when the run got here, as after pushing a commit here, so CI may not have passed on it. When the branch on GitHub is ahead of HEAD, run `git pull --ff-only` first, or the same line comes back.
 Submit `closing_status: pushed`, and the run watches CI on it.

@@ -50,8 +50,8 @@
 #               heads get a fetch each; with gh missing, a head nobody has, or
 #               the two causes in turn, `blocked` ends the run with the commit
 #               in its reason. The directives say to stop then, and to name
-#               every line, or past 20 the first 20 and the total. Nothing
-#               here counts an agent's tries
+#               every file and commit in the way, or past 20 lines 20 of
+#               them and both numbers. Nothing here counts an agent's tries
 #   timeout     a closing gate that timed out has a way out in every template
 #   children    a child passes both gates, and one whose issue was already
 #               complete ends with no brief beside another run's file; one
@@ -370,7 +370,7 @@ echo "--- parts"
 CASES=$(jq -r '.evals[] | select(.grader == "script") | .run' "$SRC_ROOT"/skills/*/evals/evals.json \
     | sed -n 's#^scripts/cases/run-end\.sh *##p')
 # bash 3.2 can't read a `case` inside "$(...)", so this is an `if`.
-eq "the endings were read from ending()" yes "$(if [ "${KNOWN#*work-on }" != "$KNOWN" ]; then echo yes; else echo no; fi)"
+eq "the endings were read from ending()" yes "$(K=" $KNOWN"; if [ "${K#* work-on }" != "$K" ]; then echo yes; else echo no; fi)"
 for e in $KNOWN; do
     IN=""
     for p in $PARTS; do
@@ -1287,7 +1287,7 @@ for l in C.UTF-8 en_US.UTF-8; do
     [ -n "$UTF8" ] || [ "$(LC_ALL=$l bash -c 's=$(printf "\303\251"); echo "${#s}"' 2>/dev/null)" != 1 ] || UTF8=$l
 done
 if [ -z "$UTF8" ]; then
-    echo "skip names that end in half a UTF-8 character (no UTF-8 locale here)"
+    echo "skip names and commit subjects that end in half a UTF-8 character (no UTF-8 locale here)"
 else
     new_repo
     open workon
@@ -1337,12 +1337,16 @@ for p in "$WO closing_check" "$WO exit_closing" "$EX closing_check" "$CO closing
     T=$(directive "${p% *}" "${p##* }" | tr '\n' ' ')
     has "$(basename "${p% *}") ${p##* }: only what changes no behaviour is committed" \
         "No reviewer sees a commit made here. So commit only what changes no behaviour" "$T"
-    # A stop over a commit that may have landed names every line, or, past 20,
-    # the first 20 and the total.
-    has "$(basename "${p% *}") ${p##* }: a stop at the limit names every line, not only the commit" \
-        "every line the check printed except the \`there before this run\` ones, the commits that may have landed first, and what couldn't be checked" "$T"
-    has "$(basename "${p% *}") ${p##* }: past 20 lines, the first 20 and the total" \
-        'Whenever `closing_detail` would name more than 20 lines, it names the first 20 and says how many there are' "$T"
+    # A stop over a commit that may have landed names everything in the way, or,
+    # past 20 lines, 20 with some of each kind, and both numbers.
+    has "$(basename "${p% *}") ${p##* }: a stop at the limit names everything in the way, not only the commit" \
+        "every line the check printed that still stands in the way, files first, then commits, and what couldn't be checked" "$T"
+    has "$(basename "${p% *}") ${p##* }: past 20 lines, 20 of them and both numbers" \
+        'Whenever `closing_detail` would name more than 20 lines, it names 20 and says how many files and how many commits there are; when there are both, the 20 hold at least one of each' "$T"
+    has "$(basename "${p% *}") ${p##* }: a list koto cut is read from the check itself" \
+        'When the gate says `findings_truncated: true`, koto shows only part of the list: run `{{PLUGIN_ROOT}}/scripts/run-close.sh check {{SESSION_NAME}}` for all of it' "$T"
+    has "$(basename "${p% *}") ${p##* }: an older file this run changed is named without a brief too" \
+        'if it did, say so in the brief, and in `closing_detail` when you submit `blocked`' "$T"
 done
 has "exit_closing: and starts with the verdict the stop replaces" \
     '`closing_detail` then starts with the verdict' "$(directive "$WO" exit_closing | tr '\n' ' ')"
