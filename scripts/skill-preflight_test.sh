@@ -30,6 +30,13 @@
 set -euo pipefail
 . "$(dirname "$0")/../scripts/lib/koto-test-guard.sh" || exit 1
 
+# The probe budget for this suite. The preflight gives each probe 2 seconds
+# unless this variable says otherwise, and on a loaded host an installed tool
+# can need longer than that to start. Here the budget only ends a hang, so it is
+# generous; only the case that runs against this checkout probes one.
+SHIRABE_PREFLIGHT_BUDGET=30
+export SHIRABE_PREFLIGHT_BUDGET
+
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$SCRIPT_DIR/.." && pwd)
 ENTRY="$SCRIPT_DIR/skill-preflight.sh"
