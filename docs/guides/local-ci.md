@@ -385,7 +385,10 @@ default commands that exist only for sign-off this way: `pre-action-hook`,
 `question-commands`, `pending` and `check-rustfmt`.
 
 Every other entry of that list is a unit too, with the cargo units' env,
-setup-suites inputs and `list_setup`. Those that also name the same tools
+setup-suites inputs and `list_setup`, except `template-waits-engine` and
+`test-held-record`, which always run hosted
+([why](../../.claude/shirabe-extensions/README.md#suite-list-entries-with-no-unit)).
+Those that also name the same tools
 (`jq` and `rustc`) share one tree with the cargo units when a run selects
 them. The four that pin `yq` or `python3` as well (`check-template-compat`,
 `test-koto-open`, `test-run-evals` and `test-evals-shape`) get a tree of

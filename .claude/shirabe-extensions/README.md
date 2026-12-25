@@ -110,6 +110,21 @@ and **fails closed** (never reads as "verified").
   `skills/plan/scripts/plan-to-tasks_test.sh`, and
   `skills/work-on/scripts/run-cascade_test.sh` must pass.
 
+### Suite-list entries with no unit
+
+Every entry of `scripts/ci/build-and-test.list` but two has a unit in the map's `coverage`,
+so a passed local run can stand in for the hosted one. These two always run hosted, because
+they need the real koto: the hosted job installs its newest release, while a local unit's
+`PATH` holds only the tools the map pins and the system's own directories, so it has no koto.
+
+- `template-waits-engine` reads the templates' waits back from koto itself. Without koto the
+  suite skips itself, which fails under `CI`, so the unit could never be signed off.
+- `test-held-record` still passes without koto, but `held-lib_test.sh` then leaves out its
+  real-koto cases. A sign-off would let the hosted job skip cases that no local run had run.
+
+Either can have a unit once a unit's `PATH` has the koto version the hosted job uses.
+`scripts/check-ci-coverage.sh` goes on reporting both as entries no unit names.
+
 ### `--changed`: the suites a change touches
 
 A skill opts in with a `check-skill.tsv` beside its `SKILL.md`; a skill without one runs

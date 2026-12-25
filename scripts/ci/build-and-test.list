@@ -142,7 +142,7 @@ test-held-record | pr,push | scripts/held-setting.sh,scripts/held-setting_test.s
 # claim-check_test.sh's `plan outline --plan` case reads a PLAN through the
 # shirabe binary. The unit-claim entry of static-checks.list runs the suite
 # with no binary, where that case is skipped; here a missing one fails it.
-claim-check | pr,push | skills/execute/scripts/claim-check.sh,skills/execute/scripts/claim-check_test.sh,skills/plan/scripts/plan-to-tasks.sh,skills/execute/evals/fixtures/plans/PLAN-diamond-test.md,scripts/unit-claim.sh,scripts/lib/claim-state.sh,scripts/lib/gh-issue-testlib.sh,scripts/lib/koto-test-guard.sh,scripts/lib/suite-skip.sh,crates/**,Cargo.toml,Cargo.lock | - | cargo build --release --quiet || exit 1; export PATH="${SHIRABE_BIN_DIR:-$PWD/target/release}:$PATH"; CLAIM_CHECK_REQUIRE_SHIRABE=1 bash skills/execute/scripts/claim-check_test.sh
+claim-check | pr,push | skills/execute/scripts/claim-check.sh,skills/execute/scripts/claim-check_test.sh,skills/plan/scripts/plan-to-tasks.sh,skills/execute/evals/fixtures/plans/PLAN-diamond-test.md,scripts/unit-claim.sh,scripts/lib/claim-state.sh,scripts/lib/gh-issue-testlib.sh,scripts/lib/koto-test-guard.sh,scripts/lib/suite-skip.sh,crates/**,Cargo.toml,Cargo.lock,rust-toolchain.toml | - | cargo build --release --quiet || exit 1; export PATH="${SHIRABE_BIN_DIR:-$PWD/target/release}:$PATH"; CLAIM_CHECK_REQUIRE_SHIRABE=1 bash skills/execute/scripts/claim-check_test.sh
 
 # -- the finding writer and its session modes ---------------------------------
 # Both suites record judgments with the newest koto in a scratch koto home and
