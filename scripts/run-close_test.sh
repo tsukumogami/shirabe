@@ -1372,9 +1372,17 @@ has "exit_closing: and starts with the verdict the stop replaces" \
     '`closing_detail` then starts with the verdict' "$(directive "$WO" exit_closing | tr '\n' ' ')"
 T=$(directive "$CO" closing_check | tr '\n' ' ' | tr -s ' ')
 has "coordinated: with no cascade recorded, a commit isn't pushed as one" \
-    'Push with a plain `git push`, never with the command below, which would record the cascade as done' "$T"
+    'Push with a plain `git push`, never with the commands below, which would record the cascade as done' "$T"
 has "coordinated: a record that can't be read means no push" \
     "the record can't be read. Push nothing and submit \`closing_status: blocked\`" "$T"
+has "coordinated: after a failed push, the branch on GitHub is read before a second try" \
+    'When `node-push.sh` exits nonzero, run the same `git ls-remote` again before anything else' "$T"
+has "coordinated: a push that landed isn't repeated" "It's HEAD: the push landed, so don't push again" "$T"
+has "coordinated: only a branch still at the older commit gets one more try" \
+    "It's the commit printed before the push: nothing was pushed. Run \`node-push.sh\` once more. If that fails too, submit \`closing_status: blocked\`" "$T"
+has "coordinated: a branch anywhere else, or one that can't be read, gets none" \
+    "It's any other commit, or it prints nothing or fails: don't try again. Submit \`closing_status: blocked\`" "$T"
+has "coordinated: no push is forced" "Never push with force." "$T"
 
 # --- children ---------------------------------------------------------------------------------------
 

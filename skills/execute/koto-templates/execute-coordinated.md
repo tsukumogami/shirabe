@@ -1221,12 +1221,9 @@ koto context list {{SESSION_NAME}} --prefix run/cascade && koto context get {{SE
 ```
 
 - It prints `["run/cascade"]`, then an object with `"verdict":"pushed"`: the cascade is
-  recorded as pushed. Push with the command below, which also records the new head. When
-  it exits nonzero, run it once more, since a failed read or record write may pass the
-  second time. If that fails too, submit `closing_status: blocked` with its message in
-  `closing_detail`.
+  recorded as pushed. Push with the commands below, which also record the new head.
 - It prints `[]`, whatever error follows, or an object with another verdict: the cascade
-  isn't recorded as pushed. Push with a plain `git push`, never with the command below,
+  isn't recorded as pushed. Push with a plain `git push`, never with the commands below,
   which would record the cascade as done when it hasn't run.
 - Anything else: the record can't be read. Push nothing and submit
   `closing_status: blocked`, saying so in `closing_detail`.
@@ -1234,10 +1231,22 @@ koto context list {{SESSION_NAME}} --prefix run/cascade && koto context get {{SE
 ```bash
 HOME_REPO=$(koto context get {{SESSION_NAME}} home_repo)
 CB=$(koto context get {{SESSION_NAME}} coord_branch)
+git ls-remote origin "refs/heads/$CB"
 {{PLUGIN_ROOT}}/skills/execute/scripts/node-push.sh coordination --session {{SESSION_NAME}} --slug {{PLAN_SLUG}} --home-repo "$HOME_REPO" --coord-branch "$CB"
 ```
 
-Then tick with no evidence, and the check runs again. A line `there before this run` stops nothing, but nothing checks whether this run changed that file too: if it did, say so in the brief, and in `closing_detail` when you submit `blocked`.
+`git ls-remote` prints the commit the branch on GitHub stands at before the push. When `node-push.sh` exits nonzero, run the same `git ls-remote` again before anything else, and compare the commit it prints with `git rev-parse HEAD`:
+
+- It's HEAD: the push landed, so don't push again, and go on. The record may still name
+  the older head, and then a run with `--merge` leaves the merge to a person: say so in
+  the brief.
+- It's the commit printed before the push: nothing was pushed. Run `node-push.sh` once
+  more. If that fails too, submit `closing_status: blocked` with its message in
+  `closing_detail`.
+- It's any other commit, or it prints nothing or fails: don't try again. Submit
+  `closing_status: blocked`, saying so in `closing_detail`.
+
+Never push with force. Then tick with no evidence, and the check runs again. A line `there before this run` stops nothing, but nothing checks whether this run changed that file too: if it did, say so in the brief, and in `closing_detail` when you submit `blocked`.
 
 `head-moved` means HEAD isn't the commit the remote branch had when the run got here, as after pushing a commit here, so the verdict may not be about it. When the branch on GitHub is ahead of HEAD, run `git pull --ff-only` first, or the same line comes back. Submit `closing_status: pushed`, and the run goes back to the loop, which waits for the pushed commit's checks once every node PR is merged.
 

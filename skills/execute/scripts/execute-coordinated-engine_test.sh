@@ -40,7 +40,8 @@
 #                           pass. After the cascade the push records its head,
 #                           so a later --merge merges it. The directive's own
 #                           command tells the two apart, and a record it can't
-#                           read from both
+#                           read from both; its read of the branch tells a push
+#                           that was refused from one that landed
 #   done_error             coord_setup blocked: outcome=error,
 #                           step=execute:coord_setup; a typed setup stop
 #                           (store-mismatch) assigns its code as the reason
@@ -729,6 +730,13 @@ cascade_read() {
     [ -n "$cmd" ] || { echo "the directive has no such command"; return; }
     (cd "$REPO" && bash -c "$cmd" 2>/dev/null) | tr -d ' \n'
 }
+# remote_head -- runs the closing directive's own read of the branch on GitHub,
+# which decides whether a failed push may be tried again, and prints the commit.
+REMOTE_CMD=$(sed -n '/^## closing_check$/,/^## run_brief$/p' "$TEMPLATE" | sed -n '/^git ls-remote /p')
+remote_head() {
+    [ -n "$REMOTE_CMD" ] || { echo "the directive has no such command"; return; }
+    (cd "$REPO" && CB="$CT_CB" bash -c "$REMOTE_CMD" 2>/dev/null) | cut -f1
+}
 # commit_leftover <slug> -- the stray file, committed as this run's own.
 commit_leftover() {
     (cd "$REPO" && git add leftover.txt && git commit -q -m "docs: a note the run left")
@@ -810,7 +818,23 @@ if open_run pafter false; then
             *) pass "pafter: an unreadable record prints no list, so it can't pass for an absent one" ;;
         esac
     fi
+    # A push GitHub refuses leaves the branch at the older commit, so the
+    # directive allows one more try; after one that landed it reads as HEAD.
+    HOOK="$(git -C "$REPO" remote get-url origin)/hooks/pre-receive"
+    mkdir -p "${HOOK%/*}"
+    printf '#!/bin/sh\nexit 1\n' > "$HOOK" && chmod +x "$HOOK"
+    (cd "$REPO" && bash "$SCRIPT_DIR/node-push.sh" coordination --session execute-pafter --slug pafter \
+        --home-repo "$(koto context get execute-pafter home_repo)" --coord-branch "$CT_CB" </dev/null) \
+        >>"$CASE/push.out" 2>&1
+    rc=$?
+    rm -f "$HOOK"
+    got=$(remote_head)
+    if [ "$rc" -eq 68 ] && [ "$got" = "$CASCADE_HEAD" ]; then pass "pafter: after a refused push the directive's read prints the older commit"
+    else fail "pafter: a refused push exited $rc and the directive's read printed [$got]"; fi
     push_cascade pafter
+    got=$(remote_head)
+    if [ "$got" = "$(git -C "$REPO" rev-parse HEAD)" ]; then pass "pafter: after a push that landed it prints HEAD"
+    else fail "pafter: after a push that landed the directive's read printed [$got]"; fi
     back_to_loop pafter
     got=$(loop_line pafter false)
     if [ "$got" = evaluate-coordination ]; then pass "pafter: the loop waits for the pushed commit's checks"; else fail "pafter: the loop printed [$got]"; fi
