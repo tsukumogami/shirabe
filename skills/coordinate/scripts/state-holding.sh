@@ -534,6 +534,7 @@ strand|retire)
         fi
         if [ "$RETIRE_OWED" = true ]; then
             lib_write_guard
+            [ "$OVERRIDE" = 1 ] || lib_driver_check
             ROW=$(jq -c '.row' "$T/retired.json") && CHECK_OUT=$(jq -r '.check' "$T/retired.json") \
                 && OUTSIDE_TEXT=$(jq -r '.outside_text' "$T/retired.json") && NOPR_END=$(jq -r '.nopr_end' "$T/retired.json") \
                 && OFFPATH_END=$(jq -r '.offpath_end' "$T/retired.json") && RETIRE_AT=$(jq -r '.at' "$T/retired.json") \

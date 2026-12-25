@@ -95,7 +95,8 @@ if [ "$NEW" = 1 ]; then
     if [ "$HAVE" != true ]; then
         post "$WHY"; RC=$?
         # A reason the record can't hold (it names a private repository on a
-        # public host) is refused every time, so the entry goes without it.
+        # public host, or one whose visibility can't be read) would stop the
+        # step at every visit, so the entry goes without it.
         [ "$RC" != 65 ] || { post "its reason can't be kept in this record"; RC=$?; }
         [ "$RC" = 0 ] || die2 "no record entry: $(tail -n 1 "$T/entry.err" | clean 200)"
     fi

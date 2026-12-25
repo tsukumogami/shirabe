@@ -3372,9 +3372,9 @@ for help in json lineage; do
         reset "$INPUT_DELIVER"
         export NIWA_HELP=$help NIWA_HID=$JHID NIWA_DID=$JDID
         mkdir -p "$ST/requests"
-        # The writes from the marker on: the marker, the leg key, the marker
-        # marked done. The row's own write goes through the record's stand-in,
-        # cut below.
+        # The marker's two writes: kept before the holding reads dispatched,
+        # and marked done after the event. The row's own write goes through the
+        # record's stand-in, cut below.
         CUT_NTH=$n cut_dispatch after "koto context add $CS coord/dispatch_owed/* *"
         cut_hit || break
         OUT=$(crun 2>"$T/err"); RC=$?
@@ -3389,6 +3389,19 @@ for help in json lineage; do
         n=$((n + 1))
     done
     eq "cut, $help: both writes of the marker were cut" 3 "$n"
+
+    # Cut between the event and the marker's second write: nothing says the
+    # event went out, so it goes out again, never not at all.
+    reset "$INPUT_DELIVER"
+    export NIWA_HELP=$help NIWA_HID=$JHID NIWA_DID=$JDID
+    mkdir -p "$ST/requests"
+    CUT_NTH=2 cut_dispatch before "koto context add $CS coord/dispatch_owed/* *"
+    cut_hit && ok "cut, $help: cut between the event and its marker" || bad "cut, $help: cut between the event and its marker" "$(cat "$T/cut/err")"
+    eq "  ... the event went out" "$WANT_EMIT" "$(emits | sed '/^unit\.requested_at=/d')"
+    OUT=$(crun 2>"$T/err"); RC=$?
+    eq "  ... and run again, it finishes" "0 already-dispatched" "$RC $OUT"
+    eq "  ... the event went out a second time" "$(printf '%s\n%s' "$WANT_EMIT" "$WANT_EMIT")" "$(emits | sed '/^unit\.requested_at=/d')"
+    eq "  ... niwa was asked to launch once" 1 "$(launches)"
 done
 
 # Cut as soon as the holding reads dispatched: a stand-in for the record's

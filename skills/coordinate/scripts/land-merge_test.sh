@@ -26,7 +26,9 @@
 # and run again, with the real merge-exec.sh: one merge call and one event over
 # the runs, and the pull request reported landed. Cut between the event and its
 # marker, the run again sends the event a second time, never none. One merged at another commit than
-# the verified one, or whose state can't be read, is still refused.
+# the verified one, or whose state can't be read, is still refused. The same
+# holds when the posture changed, or a hold or a pause was recorded, between the
+# cut and the run after it.
 #
 # Runs offline on the gh-board and koto stand-ins in a localized plugin tree.
 # Usage: bash skills/coordinate/scripts/land-merge_test.sh
@@ -353,6 +355,50 @@ at_cut
 jq -nc --arg h "$H" '{state: "MERGED", headRefOid: $h}' > "$BT_STATE/pr-state"; : > "$BT_STATE/view-fails"
 again
 eq "merged at a head that can't be read: refused, no event" "11 merge-refused:merged  " "$rc $OUT $(merges) $(landed)"
+
+echo "== cut after the merge, then paused, held or no longer permitted =="
+# since <what>: what is recorded between the cut and the run after it.
+since() {
+    case "$1" in
+        posture) printf '%s\n' "readable merge:deny close:permit teardown:permit release:permit" > "$BT_STATE/posture" ;;
+        hold) bt_record_body '[]' "[$HOLD_GO]" ;;
+        pause) bt_record_paused "[$(bt_pause s1 pause all lifted)]" ;;
+    esac
+}
+for what in posture hold pause; do
+    case "$what" in pause) REFUSED=12 ;; *) REFUSED=10 ;; esac
+
+    at_cut
+    cut_run after 'gh pr merge *' bash "$LM" --session "$S" --repo acme/widgets
+    cut_hit && ok "$what: cut just after gh pr merge" || bad "$what: cut just after gh pr merge" "$(cat "$T/cut/err")"
+    eq "  ... merged, with no event sent" "1 " "$(merges) $(landed)"
+    since "$what"
+    again
+    eq "  ... and run again: landed, one gh pr merge over both runs, one event" "0 already-merged:$H 1 1" "$rc $OUT $(merges) $(landed)"
+    again
+    eq "  ... and a third run sends no second event" "0 already-merged:$H 1 1" "$rc $OUT $(merges) $(landed)"
+
+    at_cut; since "$what"
+    jq -nc --arg h "$MOVED" '{state: "MERGED", headRefOid: $h}' > "$BT_STATE/pr-state"
+    again
+    eq "$what: merged at another commit than the verified one: refused, no event" "$REFUSED   " "$rc $OUT $(merges) $(landed)"
+
+    at_cut; since "$what"
+    jq -nc --arg h "$H" '{state: "MERGED", headRefOid: $h}' > "$BT_STATE/pr-state"; : > "$BT_STATE/view-fails"
+    again
+    eq "$what: merged at a head that can't be read: refused, no event" "$REFUSED   " "$rc $OUT $(merges) $(landed)"
+
+    at_cut; since "$what"
+    jq -nc --arg h "$H" '{state: "OPEN", headRefOid: $h}' > "$BT_STATE/pr-state"
+    again
+    eq "$what: still open at the verified head: refused, nothing merged" "$REFUSED   " "$rc $OUT $(merges) $(landed)"
+
+    at_cut; since "$what"
+    jq -nc --arg h "$H" '{state: "MERGED", headRefOid: $h}' > "$BT_STATE/pr-state"
+    bt_append "$S" session_superseded '{"by":"coordinate-demo-20260926T115900Z"}'
+    again
+    eq "$what: merged, but another session has taken the run over: refused, no event" "$REFUSED   " "$rc $OUT $(merges) $(landed)"
+done
 
 echo
 echo "land-merge: $PASS passed, $FAIL failed"

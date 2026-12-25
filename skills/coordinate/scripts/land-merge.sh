@@ -5,7 +5,7 @@
 # Usage: land-merge.sh --session S [--repo R]
 #
 # Before anything is merged, in order, each refusal exiting 10 with nothing
-# called (4b exits 12):
+# merged (4b exits 12):
 #   1. provenance: coord-log.sh provenance (the session came from this
 #      plugin's coordinate.md);
 #   2. no directed transition anywhere in the run (coord-log.sh
@@ -61,10 +61,18 @@
 # Run again after a cut: when merge-exec.sh finds the pull request already
 # merged, its state and head are read from GitHub. Merged at the verified head,
 # it has landed: `already-merged:<sha>` is printed, the event is sent unless
-# coord/land_merge.json says it was, and nothing is merged twice. Merged at any other commit,
-# it is refused as merge-exec.sh's other refusals are. A run another session
-# has taken over since the cut stops at the fence first (exit 10), so it prints
-# no `already-merged` line and sends no event.
+# coord/land_merge.json says it was, and nothing is merged twice. Checks 4 to 5
+# ask the same before they refuse: each guards making a merge, so a posture, a
+# hold, a pause or a body that changed after the cut says nothing about a merge
+# already made. Such a run reports the merge and sends its event, and does
+# nothing else past the pause or hold. Only a run about to be refused pays for
+# that read. Merged at any other commit, or with a state that can't be read,
+# the refusal stands. A run another session has taken over since the cut prints
+# no `already-merged` line and sends no event: the fence is read first.
+#
+# Nothing is written before the merge call, so this can't tell the run's own
+# merge from one somebody else made at the verified head. Both print
+# `already-merged` and send the event: that head has landed either way.
 #
 # Exit codes: 0 merge-exec.sh reported merge-called (its line on stdout), or the
 # pull request was already merged at the verified head (`already-merged:<sha>`);
@@ -130,41 +138,8 @@ if [ -z "$REPO" ]; then
     REPO=$(bl_unit_repo "$SESSION" "$PR" "$ROWS") || refuse "can't tell pull request #$PR's repository from the record"
 fi
 
-# The read's detail goes to AUTH for the authority record below. When no temp
-# file can be made, AUTH is empty: bl_merge_posture then keeps no detail, the
-# merge goes on, and the read just goes unrecorded.
-AUTH=$(mktemp "${TMPDIR:-/tmp}/land-merge-authority.XXXXXX") || AUTH=""
-P=$(bl_merge_posture "$SESSION" "$AUTH") || { [ -z "$AUTH" ] || rm -f "$AUTH"; refuse "the posture re-read failed"; }
-# What that read held and since when goes on the run's authority entries
-# (authority-refresh.sh --from-detail, which asks niwa nothing more). A side
-# record: its failure never changes the merge.
-[ -z "$AUTH" ] || { bash "$HERE/authority-refresh.sh" --session "$SESSION" --from-detail "$AUTH" < /dev/null > /dev/null 2>&1; rm -f "$AUTH"; }
-[ "$P" = permit ] || refuse "the merge posture is $P now; hand the merge to the human"
-
-# The holds, re-read now as the posture is: one recorded after the land check
-# still stops the merge.
-HOLDS=$(bl_holds_on "$SESSION" "$REPO" "$PR") || refuse "the record's holds couldn't be re-read"
-STANDING=$(printf '%s' "$HOLDS" | jq -r '[.[] | select(.state != "met") | "\(.hold) (\(.until), \(.state))"] | join(", ")')
-[ -z "$STANDING" ] || refuse "a hold stands on #$PR now: $STANDING; go back through verify"
-# The pauses, re-read the same way; a merge can't be undone.
-PD=$(mktemp -d "${TMPDIR:-/tmp}/land-merge-pauses.XXXXXX") || refuse "no temporary directory"
-rs_record_api "$PD/rec" "$SESSION" || { rm -rf "$PD"; refuse "the record's pauses couldn't be re-read"; }
-PAUSES=$(bl_pauses_on "$PD/rec" "$REPO" "$PR" "$SESSION") || { rm -rf "$PD"; refuse "the record's pauses couldn't be re-read"; }
-rm -rf "$PD"
-PAUSED=$(printf '%s' "$PAUSES" | jq -r '.paused // empty')
-if [ -n "$PAUSED" ]; then
-    echo "$PROG: paused: pause $PAUSED holds #$PR now ($(printf '%s' "$PAUSES" | jq -r --arg s "$PAUSED" '.pauses[] | select(.standing == $s) | "on \(.on), until \(.until)"')); submit merge: paused" >&2
-    exit 12
-fi
-
-# The squash message, built again from the live title and Part 1, so the
-# commit carries Part 1 and never the reviewer context below it.
 MS=$(mktemp "${TMPDIR:-/tmp}/land-merge.XXXXXX") || refuse "no temporary file"
 trap 'rm -f "$MS" "$MS".* ${ROWS:+"$ROWS"}' EXIT
-bl_gh "$MS" pr view "$PR" --repo "$REPO" --json title,body || refuse "the pull request's title and body couldn't be read"
-jq -r '.body // ""' "$MS" > "$MS.body" || refuse "the pull request's body couldn't be read"
-bash "$HERE/../../../scripts/lib/squash-message.sh" --title "$(jq -r '.title // ""' "$MS")" "$MS.body" > "$MS.msg" \
-    || refuse "the squash message couldn't be built from the title and Part 1"
 
 # send_landed: the landed event (the header's), from what the run already
 # holds. The topic and request come from the one Holdings row linking the pull
@@ -209,8 +184,64 @@ landed_already() {
     bl_gh "$MS.live" pr view "$PR" --repo "$REPO" --json state,headRefOid \
         && jq -e --arg s "$SHA" '.state == "MERGED" and .headRefOid == $s' "$MS.live" >/dev/null 2>&1
 }
+# report_landed: say the merge is made, send the event unless it went out, and
+# exit 0.
+report_landed() {
+    printf 'already-merged:%s\n' "$SHA"
+    was_sent || { send_landed; keep_sent; }
+    exit 0
+}
+# read_fence: coord-log.sh fence's answer, 0 when another session has taken the
+# run over (FENCE then names it), 1 when none has, anything else unread.
+read_fence() {
+    FENCE=$(bash "$HERE/coord-log.sh" fence --session "$SESSION" 2>/dev/null)
+}
+# landed_before_gate: called where a check that only guards making a merge is
+# about to refuse. When the merge is already made and the run is still this
+# session's, report it and exit; otherwise return, and the refusal stands.
+landed_before_gate() {
+    read_fence
+    [ $? -eq 1 ] || return 0
+    ! landed_already || report_landed
+}
+no_merge() { landed_before_gate; refuse "$@"; }
 
-FENCE=$(bash "$HERE/coord-log.sh" fence --session "$SESSION" 2>/dev/null)
+# The read's detail goes to AUTH for the authority record below. When no temp
+# file can be made, AUTH is empty: bl_merge_posture then keeps no detail, the
+# merge goes on, and the read just goes unrecorded.
+AUTH=$(mktemp "${TMPDIR:-/tmp}/land-merge-authority.XXXXXX") || AUTH=""
+P=$(bl_merge_posture "$SESSION" "$AUTH") || { [ -z "$AUTH" ] || rm -f "$AUTH"; no_merge "the posture re-read failed"; }
+# What that read held and since when goes on the run's authority entries
+# (authority-refresh.sh --from-detail, which asks niwa nothing more). A side
+# record: its failure never changes the merge.
+[ -z "$AUTH" ] || { bash "$HERE/authority-refresh.sh" --session "$SESSION" --from-detail "$AUTH" < /dev/null > /dev/null 2>&1; rm -f "$AUTH"; }
+[ "$P" = permit ] || no_merge "the merge posture is $P now; hand the merge to the human"
+
+# The holds, re-read now as the posture is: one recorded after the land check
+# still stops the merge.
+HOLDS=$(bl_holds_on "$SESSION" "$REPO" "$PR") || no_merge "the record's holds couldn't be re-read"
+STANDING=$(printf '%s' "$HOLDS" | jq -r '[.[] | select(.state != "met") | "\(.hold) (\(.until), \(.state))"] | join(", ")')
+[ -z "$STANDING" ] || no_merge "a hold stands on #$PR now: $STANDING; go back through verify"
+# The pauses, re-read the same way; a merge can't be undone.
+PD=$(mktemp -d "${TMPDIR:-/tmp}/land-merge-pauses.XXXXXX") || refuse "no temporary directory"
+rs_record_api "$PD/rec" "$SESSION" || { rm -rf "$PD"; no_merge "the record's pauses couldn't be re-read"; }
+PAUSES=$(bl_pauses_on "$PD/rec" "$REPO" "$PR" "$SESSION") || { rm -rf "$PD"; no_merge "the record's pauses couldn't be re-read"; }
+rm -rf "$PD"
+PAUSED=$(printf '%s' "$PAUSES" | jq -r '.paused // empty')
+if [ -n "$PAUSED" ]; then
+    landed_before_gate
+    echo "$PROG: paused: pause $PAUSED holds #$PR now ($(printf '%s' "$PAUSES" | jq -r --arg s "$PAUSED" '.pauses[] | select(.standing == $s) | "on \(.on), until \(.until)"')); submit merge: paused" >&2
+    exit 12
+fi
+
+# The squash message, built again from the live title and Part 1, so the
+# commit carries Part 1 and never the reviewer context below it.
+bl_gh "$MS" pr view "$PR" --repo "$REPO" --json title,body || no_merge "the pull request's title and body couldn't be read"
+jq -r '.body // ""' "$MS" > "$MS.body" || no_merge "the pull request's body couldn't be read"
+bash "$HERE/../../../scripts/lib/squash-message.sh" --title "$(jq -r '.title // ""' "$MS")" "$MS.body" > "$MS.msg" \
+    || no_merge "the squash message couldn't be built from the title and Part 1"
+
+read_fence
 case $? in
     1) ;;
     0) refuse "$(jq -r '.by' <<<"$FENCE") has taken the run over; stop, and merge nothing" ;;
@@ -222,9 +253,7 @@ RC=$?
 # state was cut after its merge call, or someone else merged it. At the
 # verified head it has landed either way.
 if [ "$RC" -eq 0 ] && [ "$OUT" = merge-refused:merged ] && landed_already; then
-    printf 'already-merged:%s\n' "$SHA"
-    was_sent || { send_landed; keep_sent; }
-    exit 0
+    report_landed
 fi
 [ -n "$OUT" ] && printf '%s\n' "$OUT"
 if [ "$RC" -eq 0 ]; then
