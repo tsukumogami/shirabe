@@ -1584,7 +1584,10 @@ states:
       # `unread` decision. When this number changes, change AT_MOST and the
       # header's 300 and 310 in report-questions.sh, the 300, 310 and 330000 in
       # the state's directive, the design's 300, the 330000 in evals.json, and
-      # the 300 and 330000 in report-questions-slow_engine_test.sh.
+      # the 300 and 330000 in report-questions-slow_engine_test.sh. pick_facts
+      # has the same limit: change it there too, with AT_MOST and the header in
+      # pick-facts.sh, the numbers in its directive and in loop.md, and those
+      # in pick-facts-slow_engine_test.sh.
       background: true
       timeout_secs: 300
       fallback: >-
