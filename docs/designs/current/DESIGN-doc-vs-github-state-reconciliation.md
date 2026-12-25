@@ -602,7 +602,8 @@ three env vars in priority order:
 The token fallback chain (PRD R4: `GITHUB_TOKEN` first, `gh auth status`
 second, neither = self-disable) is not implemented inside
 `detect_pr_context`; it lives inside `GhSubprocessClient`. The client
-runs `gh auth status` at the first read in the process and remembers
+runs `gh auth status --active` (plain `gh auth status` when `gh` doesn't
+know the flag) at the first read in the process and remembers
 the answer for every later client; if it exits 0, the token
 is available (either via env var or via gh-config) and the client
 proceeds; if it exits non-zero, the client returns

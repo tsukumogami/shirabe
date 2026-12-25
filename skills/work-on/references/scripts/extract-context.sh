@@ -58,7 +58,8 @@
 #   json_success()          - Emit success JSON summary
 #   json_failed()           - Emit failure JSON summary
 #   gh_signed_in()          - Ask gh about the account it uses
-#   auth_reason()           - Say why that failed, naming no account or token
+#   auth_reason()           - Say why that failed and what to check, naming no
+#                             account or token
 #   check_prerequisites()   - Verify gh and jq are available and gh is signed in
 #   find_design_doc()       - Search docs/ for design doc referencing the issue
 #   parse_table_agent()     - Parse implementation issues table via agent
@@ -159,20 +160,22 @@ gh_signed_in() {
   esac
 }
 
-# gh's reason for a failed check, from AUTH_OUT. gh's lines can hold an account
-# name, a path with a user name and part of a token, so none is copied: a line
-# this knows is answered with fixed words, and what the token is in is named
-# only when it is one of gh's own names for it.
+# gh's reason for a failed check, from AUTH_OUT, and what to check. gh's lines
+# can hold an account name, a path with a user name and part of a token, so none
+# is copied: a line this knows is answered with fixed words, and what the token
+# is in is named only when it is one of gh's own names for it. gh calls a token
+# invalid when it couldn't check it, too, so signing in again comes last there.
 auth_reason() {
   local line place
+  local first="check the network and that the system keyring is unlocked before replacing the token or signing in again."
   while IFS= read -r line; do
     case "$line" in
       *"Timeout trying to log in to "*)
-        echo "Timeout trying to log in."
+        echo "Timeout trying to log in. Check the network, then run this again."
         return 0
         ;;
       *"You are not logged into any "*)
-        echo "You are not logged into any GitHub hosts."
+        echo "You are not logged into any GitHub hosts. Set GH_TOKEN, or run gh auth login."
         return 0
         ;;
       *"The token in "*" is invalid."*)
@@ -180,15 +183,16 @@ auth_reason() {
         place=${place%% is invalid.*}
         case "$place" in
           keyring|GH_TOKEN|GITHUB_TOKEN|GH_ENTERPRISE_TOKEN|GITHUB_ENTERPRISE_TOKEN)
-            echo "The token in $place is invalid."
+            place="The token in $place"
             ;;
-          *) echo "The stored token is invalid." ;;
+          *) place="The stored token" ;;
         esac
+        echo "$place is invalid, for one of the hosts gh knows. gh also says so when it can't reach GitHub or read the keyring: $first"
         return 0
         ;;
     esac
   done <<<"$AUTH_OUT"
-  echo "gh gave no reason this script knows; run gh auth status to read it."
+  echo "gh gave no reason this script knows. Run gh auth status --active to read it, and $first"
 }
 
 # Check prerequisites
@@ -202,8 +206,7 @@ check_prerequisites() {
     exit 0
   fi
   if ! gh_signed_in; then
-    # gh calls a token invalid when it couldn't check it, too.
-    json_failed "gh CLI not authenticated" "gh auth status failed: $(auth_reason) gh can also say so when it can't reach GitHub or read the system keyring, so check the network and that the keyring is unlocked before replacing a token or signing in again."
+    json_failed "gh CLI not authenticated" "gh auth status failed: $(auth_reason)"
     exit 0
   fi
 }

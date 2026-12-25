@@ -267,7 +267,7 @@ EOF
 chmod +x "$AUTH/bin/gh"
 
 STALE_ACCOUNT='github.com
-  X Failed to log in to github.com account made-up-user (/home/made-up-user/.config/gh/hosts.yml)
+  X Failed to log in to github.com account made-up-user (/srv/made-up-user/.config/gh/hosts.yml)
   - Active account: true
   - Token: gho_MADEUPabc************
   - The token in keyring is invalid.
@@ -296,19 +296,16 @@ run_auth() {
 goes_on() { # goes_on <label>
     if [ "$STORED" = "the issue body" ]; then pass "$1: the issue is read and stored"; else fail "$1: the script stopped: $OUT"; fi
 }
-# stops_saying <label> <text>: the check failed as it always has, and the one
-# warning holds the text and nothing that names an account, a path or a token.
+# stops_saying <label> <text> <advice>: the check failed as it always has, and
+# the one warning holds the text, then the advice, and nothing that names an
+# account, a path or a token.
 stops_saying() {
     local label="$1" warning
     expect "$label: status is failed" "failed" "$(printf '%s' "$OUT" | jq -r '.status' 2>/dev/null)"
     expect "$label: the error is the one callers know" "gh CLI not authenticated" "$(printf '%s' "$OUT" | jq -r '.error' 2>/dev/null)"
     expect "$label: nothing stored" "" "$STORED"
     warning=$(printf '%s' "$OUT" | jq -r '.warnings | if length == 1 then .[0] else empty end' 2>/dev/null)
-    case "$warning" in *"$2"*) pass "$label: the warning says why" ;; *) fail "$label: expected a warning with [$2], got: $OUT" ;; esac
-    case "$warning" in
-        *network*keyring*"signing in again"*) pass "$label: the warning names other causes before signing in again" ;;
-        *) fail "$label: signing in again is not the last of several remedies: $warning" ;;
-    esac
+    case "$warning" in *"$2"*"$3"*) pass "$label: the warning says why and what to do" ;; *) fail "$label: expected a warning with [$2], then [$3], got: $OUT" ;; esac
     if grep -qiE 'made-up|MADEUP|gh[a-z]_|github_pat|/home|hosts\.yml' <<<"$PRINTED"; then
         fail "$label: an account, path or token came out: $PRINTED"
     else
@@ -316,12 +313,15 @@ stops_saying() {
     fi
 }
 
+# Signing in again is never the only thing the warning offers.
+CHECK_FIRST="check the network and that the system keyring is unlocked before replacing the token or signing in again."
+
 run_auth 0 "" 1 "$STALE_ACCOUNT"
 goes_on "a stale account gh does not use"
 expect "a stale account gh does not use: one sign-in call" "auth status --active" "$CALLS"
 
 run_auth 1 "$STALE_ACCOUNT" 1 "$STALE_ACCOUNT"
-stops_saying "a stale account gh uses" "The token in keyring is invalid."
+stops_saying "a stale account gh uses" "The token in keyring is invalid" "$CHECK_FIRST"
 expect "a stale account gh uses: not asked again the old way" "auth status --active" "$CALLS"
 
 run_auth 1 "$UNKNOWN_FLAG" 0 ""
@@ -329,7 +329,7 @@ goes_on "an older gh without --active, signed in"
 expect "an older gh without --active: asked the old way" "auth status --active
 auth status" "$CALLS"
 run_auth 1 "$UNKNOWN_FLAG" 1 "$STALE_ACCOUNT"
-stops_saying "an older gh without --active, not signed in" "The token in keyring is invalid."
+stops_saying "an older gh without --active, not signed in" "The token in keyring is invalid" "$CHECK_FIRST"
 
 run_auth 1 "$STALE_ACCOUNT" 1 "$STALE_ACCOUNT" ghp_MADEUPgood
 goes_on "a GH_TOKEN that works beside a stale stored account"
@@ -337,23 +337,23 @@ run_auth 1 'github.com
   X Failed to log in to github.com using token (GH_TOKEN)
   - Active account: true
   - The token in GH_TOKEN is invalid.' 1 "" ghp_MADEUPbad
-stops_saying "a GH_TOKEN that fails" "The token in GH_TOKEN is invalid."
+stops_saying "a GH_TOKEN that fails" "The token in GH_TOKEN is invalid" "$CHECK_FIRST"
 
 run_auth 1 'You are not logged into any GitHub hosts. To log in, run: gh auth login' 1 ""
-stops_saying "no account at all" "You are not logged into any GitHub hosts."
+stops_saying "no account at all" "You are not logged into any GitHub hosts." "Set GH_TOKEN, or run gh auth login."
 run_auth 1 'github.com
   X Timeout trying to log in to github.com account made-up-user (keyring)
   - Active account: true' 1 ""
-stops_saying "a timeout" "Timeout trying to log in."
+stops_saying "a timeout" "Timeout trying to log in." "Check the network"
 # What the token is in is copied only when it is a name gh itself uses.
-run_auth 1 '  - The token in /home/made-up-user/.config/gh/hosts.yml is invalid.' 1 ""
-stops_saying "a token kept in a file" "The stored token is invalid."
+run_auth 1 '  - The token in /srv/made-up-user/.config/gh/hosts.yml is invalid.' 1 ""
+stops_saying "a token kept in a file" "The stored token is invalid" "$CHECK_FIRST"
 run_auth 1 '  - The token in keyring gho_MADEUPabc is invalid.' 1 ""
-stops_saying "a token where the source should be" "The stored token is invalid."
+stops_saying "a token where the source should be" "The stored token is invalid" "$CHECK_FIRST"
 run_auth 1 'made-up-user gho_MADEUPabc: words gh has never used' 1 ""
-stops_saying "words this script does not know" "gh gave no reason this script knows"
+stops_saying "words this script does not know" "gh gave no reason this script knows" "$CHECK_FIRST"
 run_auth 1 "" 1 ""
-stops_saying "no words at all" "gh gave no reason this script knows"
+stops_saying "no words at all" "gh gave no reason this script knows" "$CHECK_FIRST"
 
 # The header, usage line and JSON contract carry no fallback. The old file's
 # name is built from two pieces so this file doesn't name it either.
