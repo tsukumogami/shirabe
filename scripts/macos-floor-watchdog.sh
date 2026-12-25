@@ -16,8 +16,8 @@
 # it red: every suite ran and at least one failed. GitHub ends a job that hit
 # its time limit as cancelled, and so its run; the verdict script tells that
 # job from one that was cancelled earlier, and counts its suite as failed. A
-# run with a suite that was not run (its job never got a runner, or a person
-# or a newer run cancelled it first) is not the floor's word on main, and
+# run with a suite that was not run (its job never got a runner, or was
+# cancelled before its time limit) is not the floor's word on main, and
 # neither is a cancelled run with no failed suite, or a run that ended any
 # other way. Who cancelled a run doesn't matter: once every suite has
 # answered and one failed, it is red.
