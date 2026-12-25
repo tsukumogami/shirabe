@@ -2068,6 +2068,33 @@ floors "$T/floors-checks"
 gate_job "$T/floors-checks" "$ON_PR_PUSH" "$GROUP" 'env: {SKILL_GATE_PART: checks}'
 floor_case "a gate whose macOS job runs no suites" "$T/floors-checks" \
     "no workflow runs the skill gate's suites on macOS on every push to main"
+# An action of this repository that a floor job uses is part of its setup.
+ACTION=.github/actions/setup-x/action.yml
+# use_action <root> <file>: the job of that workflow uses it before the suites.
+use_action() {
+    local at="$1/.github/workflows/$2"
+    mkdir -p "$1/${ACTION%/*}"
+    printf 'name: x\nruns: {using: composite, steps: []}\n' >"$1/$ACTION"
+    awk '/- run: scripts\/check-bash-floor/ { print "      - uses: ./.github/actions/setup-x" } { print }' \
+        "$at" >"$at.new" && mv "$at.new" "$at"
+}
+for pair in "coord.yml coordinate" "work.yml work-on"; do
+    file=${pair% *} list=${pair#* }
+    floors "$T/floors-action-$list"
+    use_action "$T/floors-action-$list" "$file"
+    floor_case "an action the $list job uses that doesn't start it" "$T/floors-action-$list" \
+        "$file: gate-floors: a push to main that changes $ACTION doesn't start the workflow"
+done
+floors "$T/floors-action-named"
+# shellcheck disable=SC2086
+floor_job "$T/floors-action-named" work.yml "Work floor" work-on $WORK_PATHS "$ACTION"
+use_action "$T/floors-action-named" work.yml
+tree_guard "$T/floors-action-named"
+if [ "$RC" -eq 0 ]; then
+    pass "an action a floor job uses that starts it passes"
+else
+    fail "named action (rc=$RC): $OUT"
+fi
 # The trigger alone isn't the run: the gate starts on the push and its macOS
 # leg, its job, a job it needs or its step leaves the push out.
 MATRIX_OS='${{ matrix.os }}'

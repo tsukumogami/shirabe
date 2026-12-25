@@ -286,19 +286,20 @@
 #         a push to main that changes the suite.
 #       - The list's `workflow:` starts on a push to main that changes the
 #         list, scripts/check-bash-floor.sh, scripts/ci/declared-skips.tsv or
-#         the workflow itself, and any file of an exception: the suite, what it
-#         tests and what it sources. An exception for a suite that isn't on the
-#         list fails.
-#       - That workflow starts on a push to main and runs the suites on macOS
-#         there. The job that calls the floor on `skill-gate` has a macOS leg
-#         on a push, which its `runs-on`, or its matrix's `os`, has to show as
-#         a list or as a value that only a pull request narrows. The job and
+#         the workflow itself, the action.yml of any action of this repository
+#         its jobs use, and any file of an exception: the suite, what it tests
+#         and what it sources. An exception for a suite that isn't on the list
+#         fails.
+#       - The gate's workflow starts on a push to main and runs the suites on
+#         macOS there. The job that calls the floor on `skill-gate` has a macOS
+#         leg on a push, which its `runs-on`, or its matrix's `os`, has to show
+#         as a list or as a value that only a pull request narrows. The job and
 #         the jobs it needs have no `if:`, since a skipped one skips those
 #         behind it, and the step has none but `runner.os == 'macOS'`.
-#       - No two push runs of that workflow share a concurrency group: its own
-#         group is the run ID on a push, and no job has a block. In a shared
-#         group a second merge would cancel or displace the first one's macOS
-#         run, and nothing else runs these suites before the daily floor.
+#       - No two push runs of the gate's workflow share a concurrency group:
+#         its own group is the run ID on a push, and no job has a block. In a
+#         shared group a second merge would cancel or displace the first one's
+#         macOS run, and nothing else runs these suites before the daily floor.
 #
 # Usage: scripts/check-ci-layout.sh
 #            every rule, on this repository
@@ -1539,6 +1540,16 @@ def runs_gate_on_push(wf):
         for job, step in gate_floor_jobs(wf))
 
 
+def local_actions(wf):
+    """The action.yml of each of this repository's actions the jobs use."""
+    for job in wf["jobs"].values():
+        steps = job.get("steps") if isinstance(job, dict) else None
+        for step in steps or []:
+            uses = str(step.get("uses", "")) if isinstance(step, dict) else ""
+            if uses.startswith("./"):
+                yield os.path.normpath(uses) + "/action.yml"
+
+
 def check_gate_floors(workflows, tree):
     texts = {path: (workflow, text) for workflow, text, path in tree["floor_lists"]}
     floors = [floor for floor in GATE_FLOORS
@@ -1606,6 +1617,8 @@ def check_gate_floors(workflows, tree):
                        f"GATE_FLOORS names {suite} as an exception and the list doesn't have "
                        "it; remove the exception")
         wf = files.get(os.path.basename(workflow))
+        if wf is not None:
+            needed = dict.fromkeys([*needed, *local_actions(wf)])
         for need in needed if wf is not None else [workflow]:
             if wf is None or not push_starts(wf, need):
                 yield (workflow, "gate-floors",
