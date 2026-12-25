@@ -820,6 +820,26 @@ fn a_late_pick_never_replaces_an_answer() {
 }
 
 #[test]
+fn an_answer_given_through_an_app_is_named_by_its_text() {
+    // As the koto release with koto#1286 prints it: no `meaning`, and the
+    // label as `text`. `koto decisions raised` shows neither, so it is never
+    // asked.
+    let mut close = owners("SQLite", MINUTE);
+    close["reading"] = json!("program");
+    close["settled_by"] = json!("person-program");
+    close["program"] = json!("desk-app");
+    close["option"] = json!("SQLite");
+    let s = closed(&[typed("P3", 3, "m3", "thanks")], "answer", &close);
+    let e = left_alone(&s, &answer(&s, "1", &[]));
+    assert_eq!(e["closed_by"]["text"], json!("SQLite"), "{e}");
+    assert!(
+        !s.log().iter().any(|l| l.starts_with("decisions raised")),
+        "{:?}",
+        s.log()
+    );
+}
+
+#[test]
 fn a_late_pick_never_replaces_a_close() {
     for kind in ["settled-on-intent", "moot"] {
         for ms in [MINUTE, -MINUTE] {

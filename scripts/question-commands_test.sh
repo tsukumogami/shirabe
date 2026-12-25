@@ -1494,6 +1494,22 @@ app_settle
 [ "$RC" -eq 0 ] && pass "settle takes an answer given through an app as its basis" \
     || fail "settle on an app's answer exited $RC: $(cat "$T/settle.out" "$T/settle.err")"
 
+# The gate's own test of whose answer it is, on an app's answer in the exact
+# form the koto release with koto#1286 prints: no `meaning`, the label as the
+# text. The function is run from its own text, with that form for `show`.
+gate_takes() {
+    (
+        eval "$(awk '$0 == "person_answer() {" { on = 1 } on { print } on && $0 == "}" { exit }' "$ROOT/skills/work-on/scripts/decide-first-gate.sh")"
+        show() { jq "$1" "$ROOT/scripts/fixtures/app-answer/show.json"; }
+        person_answer "$1" x
+    )
+}
+if gate_takes . && ! gate_takes '.counted = false' && ! gate_takes 'del(.counted)'; then
+    pass "decide-first-gate takes an app's answer with no meaning as the owner's only where koto counts it"
+else
+    fail "decide-first-gate's person_answer on an app's answer with no meaning"
+fi
+
 # --- an ask's command, and keys this version doesn't know --------------------
 
 koto init asker --template "$T/two.md" >/dev/null 2>"$T/init.err" || fail "koto init asker: $(cat "$T/init.err")"
