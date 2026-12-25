@@ -31,6 +31,13 @@
 #   - a held answer's losses are only its held checks; checks and paths are
 #     capped at 50 and 20;
 #   - the forced ask (--discard-unpushed) never asks the removal question;
+#   - an instance niwa didn't reach: what ran out of time is stored and
+#     printed, five in a row record no defect and run no cleanup, and the
+#     unreadable answers' count is neither added to nor reset;
+#   - how long it has waited (teardown-waiting.sh): the clock's start, the 24
+#     hours, the notice, and what stops it;
+#   - an instance niwa found already gone: never a defect, and the next
+#     teardown closes the unit;
 #   - a name that could be read as a flag is a usage error and niwa isn't run.
 #
 # Usage: bash skills/coordinate/scripts/teardown-ask_test.sh
@@ -95,6 +102,11 @@ case "$1" in
             unknown-schema) jq -nc "{schema: \"niwa.verdicts/v9\", judgment: $J, units: [$U]}" ;;
             other-instance) doc '{instance: "tsuku+other", reached: true, removal_answer: "removed", checks: []}' ;;
             not-reached) doc '{instance: "tsuku+w5", reached: false, removal_answer: "removed", checks: []}' ;;
+            unreached-gate) doc '{instance: "tsuku+w5", reached: false, removal_answer: "could-not-check", checks: [], out_of_time: "gate"}' ;;
+            unreached-not-a-word) doc '{instance: "tsuku+w5", reached: false, removal_answer: "could-not-check", checks: [], out_of_time: 7}' ;;
+            unreached-control) doc "$(jq -nc '{instance: "tsuku+w5", reached: false, removal_answer: "could-not-check", checks: [], out_of_time: ("g\u001b[31mate\n" + ("x" * 400))}')" ;;
+            reached-missing) doc '{instance: "tsuku+w5", removal_answer: "removed", checks: []}' ;;
+            gone) doc '{instance: "tsuku+w5", reached: false, removal_answer: "could-not-check", checks: [], gone: true}' ;;
             no-judgment) jq -nc "{schema: \"niwa.verdicts/v1\", units: [$U]}" ;;
             few-families) jq -nc "{schema: \"niwa.verdicts/v1\", judgment: [\"scan\",\"hand\",\"gate\"], units: [$U]}" ;;
             judgment-object) jq -nc "{schema: \"niwa.verdicts/v1\", judgment: {scan: [], hand: [], gate: [], session: [], liveness: []}, units: [$U]}" ;;
@@ -441,6 +453,153 @@ eq "  ... held, exit 10" 10 $?
 if LC_ALL=C grep -q '[[:cntrl:]]' "$T/ask.out"; then bad "  ... no control character reaches the output" "$(od -c "$T/ask.out" | head -5)"; else ok "  ... no control character reaches the output"; fi
 if jq -r '.checks[].paths[]' "$STORED" | LC_ALL=C grep -q '[[:cntrl:]]'; then bad "  ... none is stored either" "$(cat "$STORED")"; else ok "  ... none is stored either"; fi
 eq "  ... the item text is otherwise kept" "a[31mredbc" "$(jq -r '.checks[0].paths[0]' "$STORED")"
+
+echo "== an instance niwa hasn't checked yet is not a defect =="
+# tsukumogami/shirabe#3017: `reached: false` is niwa saying it ran out of time
+# before it could check, which says nothing about the instance. defects reads the
+# row a recorded defect leaves; teardown-defect_test.sh counts its entries.
+CTX="$KOTO_STORE/context/$SR"
+WAITING="$CTX/coord/teardown_waiting.json"
+RETRY="$CTX/coord/teardown_retry/tsuku_w5.json"
+defects() { [ -s "$CTX/coord/teardown_defect/tsuku_w5.json" ] && echo 1 || echo 0; }
+wait_of() { jq -r "$1" "$WAITING" 2>/dev/null; }
+asked unreached-gate
+eq "unreached: the pass exits 5" 5 "$RC"
+eq "  ... the stored answer keeps what ran out of time" "could-not-check not-reached false gate" \
+    "$(jq -r '"\(.answer) \(.reason) \(.reached) \(.out_of_time)"' "$STORED")"
+case "$LAST" in *"not checked yet"*"gate ran out of time"*) ok "  ... and so does the printed line" ;; *) bad "  ... and so does the printed line" "$LAST" ;; esac
+no_cleanup "unreached"
+for n in 2 3 4 5; do
+    pass
+    eq "unreached, pass $n: exit 5, never a defect" "5 0" "$RC $(defects)"
+    case "$LAST" in *defect*) bad "  ... and the last line names none" "$LAST" ;; *) ok "  ... and the last line names none" ;; esac
+done
+eq "  ... no cleanup ran in any of the five passes" "0 5" "$(cleanup_calls) $(grep -c '^niwa reap ' "$STUB/log")"
+grep -q 'discard-unpushed\|niwa destroy' "$STUB/log" && bad "  ... and no forced one" "$(cat "$STUB/log")" || ok "  ... and no forced one"
+[ -d "$IP" ] && ok "  ... the instance directory is still there" || bad "  ... the instance directory is still there" "$IP"
+eq "  ... the row stays in the record" w5 "$(rows)"
+
+asked not-reached
+eq "no out_of_time: the stored answer has none" "not-reached none" "$(jq -r '"\(.reason) \(.out_of_time // "none")"' "$STORED")"
+case "$LAST" in *"not checked yet"*"no reason given"*) ok "  ... and the printed line says no reason was given" ;; *) bad "  ... and the printed line says no reason was given" "$LAST" ;; esac
+asked unreached-not-a-word
+case "$LAST" in *"no reason given"*) ok "an out_of_time that isn't a string reads as none given" ;; *) bad "an out_of_time that isn't a string reads as none given" "$LAST" ;; esac
+asked unreached-control
+eq "out_of_time is cleaned and capped" "g[31mate 300" "$(jq -r '"\(.out_of_time[0:8]) \(.out_of_time | length)"' "$STORED")"
+if [ -n "$(printf '%s' "$OUT" | tr -d '\n' | LC_ALL=C tr -cd '[:cntrl:]')" ]; then bad "  ... no control character is printed" "$OUT"; else ok "  ... no control character is printed"; fi
+
+echo "== an unreached answer neither counts nor resets the count =="
+asked garbage
+pass
+eq "two unreadable answers: exit 5, count 2" "5 2" "$RC $(jq -r .count "$RETRY")"
+echo unreached-gate >"$STUB/qmode"
+pass; pass
+eq "two unreached ones: exit 5, count still 2, no defect" "5 2 0" "$RC $(jq -r .count "$RETRY") $(defects)"
+echo garbage >"$STUB/qmode"
+pass
+eq "the third unreadable answer is the one defect" "2 1" "$RC $(defects)"
+echo unreached-gate >"$STUB/qmode"
+pass
+eq "with that defect on the record, an unreached answer is still a retry" "5 1" "$RC $(defects)"
+asked reached-missing
+pass; pass
+eq "a unit that doesn't say whether it was reached is unreadable: a defect on the third" "2 1" "$RC $(defects)"
+
+echo "== how long an instance has waited =="
+T0=1790000000
+asked_at() { TEARDOWN_WAITING_NOW=$((T0 + $1)) pass; }
+overdue_at() { TEARDOWN_WAITING_NOW=$((T0 + $1)) bash "$PLUGIN/teardown-waiting.sh" overdue --session "$SR" 2>&1; }
+setup removed
+echo unreached-gate >"$STUB/qmode"
+asked_at 0
+eq "the first unreached answer starts the clock, with the topic" "$T0 w5 gate" "$(wait_of '.["tsuku+w5"] | "\(.since) \(.topic) \(.out_of_time)"')"
+echo not-reached >"$STUB/qmode"
+asked_at 3600
+eq "a later one keeps the start and takes the newer reason" "$T0 " "$(wait_of '.["tsuku+w5"] | "\(.since) \(.out_of_time)"')"
+echo unreached-gate >"$STUB/qmode"
+asked_at 7200
+eq "at 24 hours nothing is overdue" "" "$(overdue_at 86400)"
+eq "past it one line names the instance, the wait and what ran out of time" \
+    "Not checked yet: tsuku+w5, waiting 31h; gate ran out of time. The wait itself is not a defect." "$(overdue_at 111700)"
+case "$(overdue_at 111700)" in *remov*|*cleanup*|*force*|*discard*) bad "  ... and suggests no removal" "$(overdue_at 111700)" ;; *) ok "  ... and suggests no removal" ;; esac
+echo garbage >"$STUB/qmode"
+asked_at 7300
+eq "an unreadable answer leaves the clock running" "$T0" "$(wait_of '.["tsuku+w5"].since')"
+echo cnc >"$STUB/qmode"
+asked_at 7400
+eq "niwa reaching it without being able to check it leaves the clock running too" "$T0" "$(wait_of '.["tsuku+w5"].since')"
+echo held >"$STUB/qmode"
+asked_at 7450
+eq "an answer that checked the instance stops it" "{}" "$(wait_of tojson)"
+eq "  ... and nothing is overdue any more" "" "$(overdue_at 111700)"
+echo removed >"$STUB/qmode"
+asked_at 7500
+jq -nc '{"tsuku+w5": {topic: "w5", since: 1790000000, out_of_time: "gate"}, "tsuku+w6": {topic: "w6", since: 1790000000, out_of_time: ""}}' >"$T/two.json"
+koto context add "$SR" coord/teardown_waiting.json --from-file "$T/two.json"
+retire; rc=$?
+eq "retiring the unit's row drops its wait and no other" "0 [] tsuku+w6" "$rc [$(rows)] $(wait_of 'keys | join(" ")')"
+eq "a wait with no reason says so" \
+    "Not checked yet: tsuku+w6, waiting 25h; no reason given. The wait itself is not a defect." "$(overdue_at 90000)"
+
+# A start in the future: the clock was ahead when the wait began.
+bash "$PLUGIN/teardown-waiting.sh" clear --session "$SR" --topic w6
+note_at() { TEARDOWN_WAITING_NOW=$((T0 + $1)) bash "$PLUGIN/teardown-waiting.sh" note --session "$SR" --instance tsuku+w5 --topic w5 2>&1; }
+note_at 2592000; note_at 0
+eq "a start in the future moves back to now" "$T0" "$(wait_of '.["tsuku+w5"].since')"
+
+# A key that reads but holds no object names nobody, which is said and never
+# passes for nobody waiting. The next unreached answer starts it over.
+: >"$T/empty"; echo '[1]' >"$T/list"; echo 'not json' >"$T/words"
+for f in empty list words; do
+    koto context add "$SR" coord/teardown_waiting.json --from-file "$T/$f"
+    out=$(overdue_at 90000); rc=$?
+    case "$rc $out" in "2 teardown-waiting: cannot use coord/teardown_waiting.json: "?*) ok "a key holding no object ($f): overdue exits 2 and says so" ;; *) bad "a key holding no object ($f): overdue exits 2 and says so" "$rc $out" ;; esac
+    out=$(note_at 0); rc=$?
+    case "$rc $out" in "0 "*"held no object"*) ok "  ... note says so and starts over" ;; *) bad "  ... note says so and starts over" "$rc $out" ;; esac
+    eq "  ... with the instance on it" "$T0" "$(wait_of '.["tsuku+w5"].since')"
+done
+setup removed
+koto context add "$SR" coord/teardown_waiting.json --from-file "$T/list"
+echo unreached-gate >"$STUB/qmode"
+pass
+case "$RC $ERR" in "5 "*"held no object"*) ok "the pass prints what the ask said about the wait" ;; *) bad "the pass prints what the ask said about the wait" "$RC $ERR" ;; esac
+
+# A stand-in named by KOTO, not on PATH, using only the shell's own commands:
+# the key is there, and reading it fails.
+printf '%s\n' '#!/bin/sh' "printf '%s\n' \"\$2\" >>'$T/noread.calls'" \
+    'case "$2" in exists) exit 0 ;; get) echo "store is down" >&2; exit 1 ;; esac' 'exit 0' >"$T/noread"
+chmod +x "$T/noread"
+for m in "note --instance tsuku+w5" "clear --topic w5" overdue; do
+    : >"$T/noread.calls"
+    # shellcheck disable=SC2086 # the mode and its flags are separate words
+    out=$(KOTO="$T/noread" bash "$PLUGIN/teardown-waiting.sh" $m --session "$SR" 2>&1); rc=$?
+    eq "a key that can't be read, ${m%% *}: exit 2, said, and nothing written over it" \
+        "2 teardown-waiting: cannot read coord/teardown_waiting.json: store is down [exists get]" \
+        "$rc $out [$(tr '\n' ' ' <"$T/noread.calls" | sed 's/ $//')]"
+done
+
+echo "== an instance niwa found already gone =="
+asked unreached-gate
+echo gone >"$STUB/qmode"
+for n in 1 2 3 4; do
+    pass
+    eq "gone, pass $n: exit 5, never a defect" "5 0" "$RC $(defects)"
+done
+case "$LAST" in *"already gone"*) ok "  ... the line says it is already gone" ;; *) bad "  ... the line says it is already gone" "$LAST" ;; esac
+eq "  ... it stays named until a teardown confirms it is gone" "gate" "$(wait_of '.["tsuku+w5"].out_of_time')"
+eq "  ... and no cleanup ran" 0 "$(cleanup_calls)"
+# The next teardown: niwa no longer lists the instance, so the locate step says
+# absent, which teardown-handoff.sh seals as `removed yes`.
+rm -rf "$IP"; echo '[]' >"$STUB/niwa.json"; echo '[]' >"$STUB/agents.json"; : >"$STUB/log"
+printf w5 | koto context add "$SR" teardown_topic >/dev/null
+(cd "$T/ws" && bash "$PLUGIN/teardown-locate.sh" --session "$SR") >"$T/locate.out" 2>/dev/null
+eq "the next teardown finds no instance for the topic" "5 absent" "$? $(head -n 1 "$T/locate.out")"
+printf 'topic w5\ninstance - %s\njob %s %s\ntranscript %s\npr acme/widgets#600 0123456789012345678901234567890123456789\nhandoff https://github.com/acme/widgets/pull/600#issuecomment-1\nremoved yes\nkeyseal %s\n' \
+    "$IP" "$JID" "$SID" "$TR" "$KS" >"$VERDICT_FILE"
+pass
+eq "  ... the pass is done and asks niwa nothing" "0 done 0" "$RC ${RES%% *} $(grep -c '^niwa ' "$STUB/log")"
+retire; rc=$?
+eq "  ... and the row is retired, its wait with it" "0 [] {}" "$rc [$(rows)] $(wait_of tojson)"
 
 echo "== a name read as a flag =="
 setup removed

@@ -96,6 +96,11 @@ case "$1" in
         # The removal question: removable, logged apart from the cleanup calls.
         echo "niwa reap $*" >>"$STUB/reap.log"
         for last; do :; done
+        # unreached-after: niwa runs out of time on the question after the acts.
+        if [ -e "$STUB/unreached-after" ] && [ -e "$STUB/acted" ]; then
+            jq -nc --arg n "$last" '{schema: "niwa.verdicts/v1", judgment: ["scan", "hand", "gate", "session", "liveness"], units: [{instance: $n, reached: false, out_of_time: "gate", checks: []}]}'
+            exit 0
+        fi
         jq -nc --arg n "$last" '{schema: "niwa.verdicts/v1", judgment: ["scan", "hand", "gate", "session", "liveness"], units: [{instance: $n, reached: true, removal_answer: "removed", checks: []}]}' ;;
     cleanup)
         echo "niwa $*" >>"$STUB/log"
@@ -353,6 +358,16 @@ rm -f "$STUB/sticky" "$STUB/acted"
 pass
 eq "run again with the archive reused, the unit is removed" "0 teardown-pass: done $ARCHD" "$RC $LAST"
 eq "  ... one archive" 1 "$(ls -d "$T/archive"/*w5-"$JID" | wc -l | tr -d ' ')"
+
+echo "== held, then not reached after the acts: no second cleanup and no forced one =="
+setup acme/widgets "$LOSS_COMMITS"
+clone widgets
+touch "$STUB/sticky" "$STUB/unreached-after"
+pass
+eq "the pass exits 5 after one release" "5 1" "$RC $(count_log '^niwa release ')"
+case "$LAST" in *"not checked yet"*"gate ran out of time"*) ok "  ... the last line says it isn't checked yet" ;; *) bad "  ... the last line says it isn't checked yet" "$LAST" ;; esac
+eq "  ... only the first ask ran a cleanup, and nothing was forced" "1 0" "$(cleanup_calls) $(count_log 'discard-unpushed')"
+[ -d "$IP" ] && ok "  ... and the instance is still there" || bad "  ... and the instance is still there" "$IP"
 
 echo "== a pass stopped between the act and the second ask finishes when run again =="
 # The act was done and the second ask never made: the next pass's first ask

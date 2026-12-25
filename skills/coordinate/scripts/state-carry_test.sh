@@ -446,6 +446,16 @@ log_new "$ADST" "$(roadmap_vars grants)"
 eq "a carry of a run with a row still set aside lands" 0 $?
 eq "  ... and the new run has the row to settle" "Feature 9" "$(koto context get "$ADST" coord/set-aside.json 2> /dev/null | jq -r '.[0].value.unit')"
 
+echo "== a carry takes along since when an instance waits for niwa's check =="
+rm -rf "$KOTO_STORE/context/$ASRC" "$KOTO_STORE/context/$ADST"
+seed_session "$ASRC" "$(record_json roadmap grants)"
+echo '{"tsuku+w5":{"topic":"w5","since":1790000000,"out_of_time":"gate"}}' | koto context add "$ASRC" coord/teardown_waiting.json
+log_new "$ADST" "$(roadmap_vars grants)"
+( PROG=carry SCOPE=roadmap NAME=grants
+  . "$HERE/state-common.sh"; . "$HERE/state-read.sh"; . "$HERE/state-write-core.sh"; RS_RETRY_PAUSE=0
+  core_carry "$ASRC" "$ADST" ) > /dev/null 2>"$T/err"
+eq "a carry of a run with an instance unchecked lands, its clock kept" "0 1790000000" "$? $(koto context get "$ADST" coord/teardown_waiting.json 2> /dev/null | jq -r '.["tsuku+w5"].since')"
+
 echo "== state-open.sh --carry --role =="
 # A discipline rotation that carries its predecessor: P, an ended rotation
 # holding the given Run rows, and S, the next rotation, its find sealed

@@ -421,6 +421,17 @@ prints (SKILL.md, "Reporting"), from
 `koto context get <session> coord/pick.json | progress-view.sh --session
 <session> --merge-order <sessions> --blocked <session>=<need> --next
 <session>=<step>`.
+Any `Not checked yet:` line it prints above the table goes in the report with
+it, as printed: niwa hasn't checked that instance for more than 24 hours. It's
+a notice, not a defect, and asks for no cleanup. It ends by itself once a
+teardown finds the instance removed or held. A stranded unit whose row is
+retired gets no further teardown, so end the line yourself with
+`scripts/teardown-waiting.sh clear --session <session> --instance <instance>`,
+but only once niwa has answered `removed` or `held` for it (not
+`could-not-check`, and not `reached: false`), or a `niwa list --json` that
+succeeded at this workspace's root no longer names it and its directory is
+gone. Do the same when retiring a unit said that its wait for a check wasn't
+cleared: that teardown is confirmed, so the line can end at once.
 
 ## The Shape of an Escalation
 

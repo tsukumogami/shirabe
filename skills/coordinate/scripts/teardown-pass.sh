@@ -204,7 +204,9 @@
 #       is confirmed against both listings, and RESULT says done. Could-not-
 #       check (11) ends the pass `incomplete at ask`, exit 5, the unit left
 #       live and asked again on a later pass; a defect (12) ends it `incomplete
-#       at ask`, exit 2, with its entry already on the record.
+#       at ask`, exit 2, with its entry already on the record. An instance
+#       niwa hasn't checked yet, or found already gone, is a could-not-check
+#       that never becomes a defect, however many passes in a row it answers.
 #       Before the first ask, unit-files.sh adds the files the unit's pull
 #       requests carry to coord/unit_files/<topic>, the list an act that has to
 #       commit uncommitted work reads.
@@ -303,9 +305,10 @@
 # not asked and nothing is archived); 4 kept (--cleanup only: a held item has
 # no reason to be discarded, the unit stays on disk with a `Teardown kept:`
 # finding); 5 asked again later (--cleanup only: niwa could not check the
-# instance and the third consecutive could-not-check is not yet reached, or
-# an act could not read what a clone holds (teardown-act.sh exit 5); the
-# unit is left live); 64 usage. An incomplete destroy, niwa's refusal among
+# instance and the third consecutive could-not-check is not yet reached, niwa
+# never reached the instance or found it gone, however many times, or an act
+# could not read what a clone holds (teardown-act.sh exit 5); the unit is left
+# live); 64 usage. An incomplete destroy, niwa's refusal among
 # them, leaves the instance and the job in place. (confirm): 0 a verdict
 # printed; 2 a read or the seal failed; 64 usage. (check): 0 confirmed; 1 not confirmed; 2 a
 # listing couldn't be read; 64 usage.
@@ -808,8 +811,10 @@ PASSID="$(date +%s)-$$-$RANDOM"
 # could-not-check answers in it count once.
 ask_niwa() {
     say "asking niwa to clean up $INAME"
-    bash "$HERE/teardown-ask.sh" --session "$SESSION" --instance "$INAME" --pass-id "$PASSID" "$@" </dev/null >"$T/ask.out" 2>"$T/ask.err"
+    bash "$HERE/teardown-ask.sh" --session "$SESSION" --instance "$INAME" --topic "$TOPIC" --pass-id "$PASSID" "$@" </dev/null >"$T/ask.out" 2>"$T/ask.err"
     ARC=$?
+    # What the ask said beside its answer, a wait it couldn't record among it.
+    LC_ALL=C tr -d '\000-\010\013-\037\177' <"$T/ask.err" >&2
     ASKLINE=$(tail -n 1 "$T/ask.out" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-500)
     ASKLINE=${ASKLINE#teardown-ask: }
 }
@@ -1033,7 +1038,7 @@ account_and_discard() {
     bash "$HERE/state-entry.sh" --session "$SESSION" --kind entry --text-file "$T/acct.entry" </dev/null >"$T/acct.out" 2>"$T/acct.err" \
         || incomplete "the accounting could not be written to the record: $(tail -n 1 "$T/acct.err" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-200)"
     say "every held item of $INAME is accounted for; asking niwa with --discard-unpushed"
-    ask_niwa --discard-unpushed --dispatch "${DISPATCH:--}" --path "$IPATH" --topic "$TOPIC" --archive "${ARCH:-/nonexistent}"
+    ask_niwa --discard-unpushed --dispatch "${DISPATCH:--}" --path "$IPATH" --archive "${ARCH:-/nonexistent}"
 }
 
 # cleanup_ask: the ask of --cleanup, and the answer decides. Each ask is the
@@ -1081,8 +1086,9 @@ cleanup_ask() {
     fi
     case $ARC in
         0) unchecked_reset ;;
-        # Could-not-check, not yet a third in a row: the unit is left live and
-        # asked again on a later pass, so it has an exit of its own (5).
+        # Could-not-check, not yet a third in a row, or an instance niwa didn't
+        # reach or found already gone, however many times: the unit is left live
+        # and asked again on a later pass, so it has an exit of its own (5).
         11) incomplete_as 5 incomplete "${ASKLINE:-niwa could not check the instance}" ;;
         10 | 12) incomplete "${ASKLINE:-niwa did not remove the instance (ask status $ARC)}" ;;
         *) incomplete "the ask could not run (status $ARC): $(tail -n 1 "$T/ask.err" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-300)" ;;
