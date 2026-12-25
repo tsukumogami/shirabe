@@ -116,7 +116,8 @@ Every entry of `scripts/ci/build-and-test.list` but two has a unit in the map's 
 so a passed local run can stand in for the hosted one. These two always run hosted, because
 they need the real koto. The hosted job installs its newest release. A local unit's `PATH`
 holds only the directories of the tools the map pins and the system's own, so a koto is there
-only by chance, and then at whatever version the host has.
+only by chance, and then at whatever version the host has. A pass against an older koto
+would hide a failure the hosted koto shows.
 
 - `template-waits-engine` reads the templates' waits back from koto itself. Without koto the
   suite skips itself, which fails under `CI`.
@@ -124,6 +125,7 @@ only by chance, and then at whatever version the host has.
   real-koto cases. A sign-off would let the hosted job skip cases that no local run had run.
 
 Either can have a unit once a unit's `PATH` has the koto version the hosted job uses.
+Some entries that do have a unit leave out real-koto cases in the same way; #3295 tracks them.
 `scripts/check-ci-coverage.sh` goes on reporting both as entries no unit names.
 
 ### `--changed`: the suites a change touches
