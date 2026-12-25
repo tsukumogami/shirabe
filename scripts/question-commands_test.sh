@@ -1464,7 +1464,7 @@ mv "$APP_NOTE" "$T/app-note" || fail "no $APP_NOTE to move aside"
 before=$(koto decisions list app 2>/dev/null | cksum)
 app_reads
 if jq -e '.answers == []' "$T/app-prec.out" >/dev/null && [ "$APP_OPEN" = 1 ] && [ "$RENDER_RC" -ne 8 ] \
-    && jq -e --arg q "$Q_APP" '[.unseen[] | select(.identity == $q)] == []' "$T/app-pending.out" >/dev/null; then
+    && jq -e --arg q "$Q_APP" '[.unseen[], .answered[] | select(.identity == $q)] == []' "$T/app-pending.out" >/dev/null; then
     pass "where koto doesn't count the app's answer, precedent and pending leave it out and the question is open"
 else
     fail "an app's answer koto doesn't count: open $APP_OPEN times, render $RENDER_RC: $(cat "$T/app-prec.out" "$T/app-pending.out" "$T/app.err")"

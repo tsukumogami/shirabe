@@ -176,7 +176,8 @@ the question is never put to the owner again. Show each with the owner's
 with its `relay_command`; when both are null the root couldn't be read just
 now, and a later pass may give it. After that print `held`, `provisional`, `answered`, `unseen` and
 `incomplete`, each under its heading and each marked empty when there is
-nothing. An `unseen` answer with a `program` was given through that app: say so.
+nothing. An `unseen` answer with a `program`, or an `answered` entry whose
+`answer` has one, was given through that app: say so.
 An `incomplete` entry with `needs_newer_shirabe` has nothing wrong with it: say
 the ask needs a newer shirabe to be shown, and don't withdraw it.
 

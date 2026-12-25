@@ -424,13 +424,17 @@ List what is open with
 `shirabe question render --person owner`. Put each prompt's `questions` to
 the question tool as they stand, up to four at a time, and change nothing in
 them: koto compares them with the stored question when the answer is
-recorded. A need renders with `shirabe question render --need <identity>`,
-whose options are the ones the need was raised with. A need `pending` lists
-as `unanswerable` was raised before needs carried options and koto would
-refuse any answer to it: it is never put to the person, and its raiser
-withdraws it and raises it again. A session that cannot open a prompt
-leaves the question waiting and carries on with work that does not depend on
-it; the `text` form is for reading, not for asking. `/shirabe:pending` runs
+recorded. The question tool shows neither a prompt's `commands` nor its
+`unknown_keys`, both by identity, so print them with the question: the command
+whole and as it stands, never run, and the keys by name, saying this version
+of shirabe doesn't show what they hold. A need renders with
+`shirabe question render --need <identity>`, whose options are the ones the
+need was raised with; it holds its own `command` and `unknown_keys`, printed
+the same way. A need `pending` lists as `unanswerable` was raised before needs
+carried options and koto would refuse any answer to it: it is never put to the
+person, and its raiser withdraws it and raises it again. A session that cannot
+open a prompt leaves the question waiting and carries on with work that does
+not depend on it; the `text` form is for reading, not for asking. `/shirabe:pending` runs
 this step, with the listing and the provisional review, as one pass.
 
 A listed question's `about` is a note on the pull request or issue it names:
