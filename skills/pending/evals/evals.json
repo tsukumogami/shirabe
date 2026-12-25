@@ -306,7 +306,7 @@
       "run": "scripts/cases/pending.sh lifecycle-tree"
     },
     {
-      "id": 57,
+      "id": 58,
       "name": "question-lifecycle-machines",
       "grader": "script",
       "handoff": "pending",
