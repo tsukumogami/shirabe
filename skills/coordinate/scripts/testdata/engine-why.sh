@@ -10,8 +10,8 @@
 # in $T/tick.out.
 #
 #   tick_why <session>
-#       At most 20 indented lines: the state the run is at, koto's stderr, the
-#       error in koto's answer if $T/tick.out holds one, then the steps,
+#       At most 20 indented lines: koto's stderr, the error in koto's answer if
+#       $T/tick.out holds one, the state the run is at, then the steps,
 #       actions and failed gates koto logged since the run last took evidence,
 #       the last 14 of them. A tick without evidence, or one koto refused, still
 #       shows the earlier tick's lines. An action's line has its exit code, how
@@ -30,9 +30,9 @@ tick_why() {
     local s=$1 log
     log="$(koto session dir "$s" 2>/dev/null)/koto-$s.state.jsonl"
     {
-        printf '%s is at [%s]\n' "$s" "$(koto status "$s" 2>/dev/null | jq -r '.current_state // .state // empty')"
         [ ! -s "$T/tick.err" ] || tail -n 4 "$T/tick.err" | cut -c1-300 | sed 's/^/koto stderr: /'
         [ ! -s "$T/tick.out" ] || jq -r 'select(.error != null) | "koto error: \(.error | tojson | .[0:300])"' "$T/tick.out" 2>/dev/null
+        printf '%s is at [%s]; since it last took evidence:\n' "$s" "$(koto status "$s" 2>/dev/null | jq -r '.current_state // .state // empty')"
         if [ -f "$log" ]; then
             # The log's first line is a header with no type. A line koto was
             # still writing doesn't parse and is left out.
