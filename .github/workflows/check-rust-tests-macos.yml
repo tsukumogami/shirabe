@@ -9,8 +9,9 @@ name: Check Rust tests on macOS
 # A red run is reported by scripts/macos-floor-watchdog.sh --push-failures,
 # which reads the failed macOS jobs of every push to main. A red run on the
 # commit a release is cut from also stops /release, which reads that commit's
-# push jobs (skills/release/scripts/head-ci.sh). It goes on while this job is
-# still queued or running there, and doesn't look at earlier commits.
+# push jobs (skills/release/scripts/head-ci.sh). /release doesn't wait for this
+# job when it is still queued or running there, and doesn't look at earlier
+# commits.
 #
 # Besides the Rust code and cargo's own files, the paths name the files
 # outside crates/ that the program embeds with include_str!, and the scripts
@@ -61,6 +62,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       # No koto and no release build: the tests use a koto stand-in and the
       # binary cargo builds for them.
