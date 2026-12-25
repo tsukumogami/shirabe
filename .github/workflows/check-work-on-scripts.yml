@@ -6,10 +6,12 @@ name: Check work-on scripts
 # (review-level_test.sh and verification-plan_test.sh read them; the first is on
 # the list). The job runs its whole list or doesn't start.
 #
-# A merge that changes /work-on or a file its suites use is checked on macOS by
-# the skill gate's push run (the skill-gate-suites job of check-skill-gate.yml),
-# which runs every suite on the list (shirabe#3348). macos-floor.yml runs the
-# list once a day and before a release. The gate-floors rule of
+# A merge that changes /work-on, or a file its row in scripts/ci/skill-paths.tsv
+# names, is checked on macOS by the skill gate's push run (the skill-gate-suites
+# job of check-skill-gate.yml), which runs every suite on the list
+# (shirabe#3348). macos-floor.yml runs the list once a day and before a release.
+# probe_test.sh and panel-scope_test.sh also search files outside those paths; a
+# change to one of those is checked by macos-floor.yml alone. The gate-floors rule of
 # scripts/check-ci-layout.sh fails a suite the gate wouldn't run, a setup file
 # missing below, and a gate that stops running on every push to main.
 

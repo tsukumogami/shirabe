@@ -1951,13 +1951,20 @@ floor_job() { # <root> <file> <name> <list> <path>...
         printf '      - run: scripts/check-bash-floor.sh --backend system %s\n' "$list"
     } >"$root/.github/workflows/$file"
 }
+# base_yaml <BEFORE's value> <what the base is set to>: the step before the
+# suites that gives them the push's base commit.
+base_yaml() {
+    printf '      - env:\n          BEFORE: %s\n        run: echo "SKILL_GATE_BASE=%s" >> "$GITHUB_ENV"' "$1" "$2"
+}
+PUSH_BEFORE='${{ github.event.before }}'
+BASE_STEP=$(base_yaml "$PUSH_BEFORE" '$BEFORE')
 gate_job() { # <root> <on block> [<group> [<a line for the job> [<runner> [<step if>]]]]
     {
         printf 'name: Gate\n%s\npermissions:\n  contents: read\n' "$2"
         printf 'concurrency:\n  group: %s\n  cancel-in-progress: %s\n' "${3:-$GROUP}" "$CANCEL"
         printf 'jobs:\n  gate:\n    runs-on: %s\n    timeout-minutes: 60\n' "${5:-macos-latest}"
         [ -z "${4:-}" ] || printf '    %s\n' "$4"
-        printf '    steps:\n      - run: scripts/check-bash-floor.sh --backend system skill-gate\n'
+        printf '    steps:\n%s\n      - run: scripts/check-bash-floor.sh --backend system skill-gate\n' "$BASE_STEP"
         [ -z "${6:-}" ] || printf '        if: %s\n' "$6"
     } >"$1/.github/workflows/gate.yml"
 }
@@ -2056,6 +2063,11 @@ floor_job "$T/floors-out" work.yml "Work floor" work-on 'scripts/**' "$RULES" .g
 floor_case "a setup file that a later ! filter takes out" "$T/floors-out" \
     "changes scripts/check-bash-floor.sh doesn't start the workflow"
 
+floors "$T/floors-nofile"
+rm "$T/floors-nofile/.github/workflows/work.yml"
+floor_case "a list whose workflow file is gone" "$T/floors-nofile" \
+    "names .github/workflows/work.yml, which doesn't exist"
+
 floors "$T/floors-unused"
 printf 'workflow: .github/workflows/coord.yml\nskills/coordinate/scripts/d_test.sh\n' \
     >"$T/floors-unused/scripts/bash-floor/coordinate.list"
@@ -2145,6 +2157,19 @@ off_push "a gate matrix whose value on a push has no macOS" value "strategy:
 off_push "a gate matrix that a push narrows too" narrow "strategy:
       matrix:
         os: $(os_for "($ON_PULL || github.event_name == 'push')" "$BOTH")" "$MATRIX_OS"
+# base_step <what> <name> <the step instead>: the suites without a base commit.
+GOOD_BASE=$BASE_STEP
+base_step() {
+    BASE_STEP=$3
+    off_push "$1" "base-$2"
+    BASE_STEP=$GOOD_BASE
+}
+base_step "a gate with no base step" gone '      - run: "true"'
+base_step "a gate whose base step skips a push" if "$GOOD_BASE
+        if: github.event_name == 'pull_request'"
+base_step "a gate whose base is empty on a push" empty "$(base_yaml '""' '$BEFORE')"
+base_step "a gate whose base step doesn't use the commit" unused "$(base_yaml "$PUSH_BEFORE" '')"
+off_push "a gate job whose own env sets the base" base-env 'env: {SKILL_GATE_BASE: ""}'
 floors "$T/floors-off-needs"
 gate_job "$T/floors-off-needs" "$ON_PR_PUSH" "$GROUP" 'needs: [first]'
 printf "  first:\n    if: github.event_name == 'pull_request'\n    runs-on: ubuntu-latest\n    steps:\n      - run: \"true\"\n" \

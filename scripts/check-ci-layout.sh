@@ -296,7 +296,10 @@
 #         leg on a push, which its `runs-on`, or its matrix's `os`, has to show
 #         as a list or as a value that only a pull request narrows. The job and
 #         the jobs it needs have no `if:`, since a skipped one skips those
-#         behind it, and the step has none but `runner.os == 'macOS'`.
+#         behind it, and the step has none but `runner.os == 'macOS'`. An
+#         earlier step with no `if:` writes SKILL_GATE_BASE from
+#         github.event.before, and nothing overrides it: with no base the gate
+#         selects no suite and passes.
 #       - No two push runs of the gate's workflow share a concurrency group:
 #         its own group is the run ID on a push, and no job has a block. In a
 #         shared group a second merge would cancel or displace the first one's
@@ -1538,11 +1541,32 @@ def skips_nothing(wf, job):
     return True
 
 
+def push_base(job, step):
+    """The floor step gets the commit before the push as SKILL_GATE_BASE:
+    without one scripts/skill-gate.sh selects no suite and passes. A step
+    before it with no `if:` has to write it, from github.event.before."""
+    if "SKILL_GATE_BASE" in {**(job.get("env") or {}), **(step.get("env") or {})}:
+        return False
+    for before in job["steps"]:
+        if before is step:
+            return False
+        if not isinstance(before, dict) or "if" in before:
+            continue
+        run = str(before.get("run", ""))
+        if "SKILL_GATE_BASE=" in run and "GITHUB_ENV" in run and any(
+                unspaced(value) == "${{github.event.before}}"
+                and re.search(rf"\$\{{?{name}\b", run)
+                for name, value in (before.get("env") or {}).items()):
+            return True
+    return False
+
+
 def runs_gate_on_push(wf):
     """A push to main runs the gate's suites on macOS."""
     return pushes_main(wf) and any(
         macos_on_push(job) and skips_nothing(wf, job)
         and unspaced(step.get("if", "runner.os=='macOS'")) == "runner.os=='macOS'"
+        and push_base(job, step)
         for job, step in gate_floor_jobs(wf))
 
 
@@ -1571,7 +1595,9 @@ def check_gate_floors(workflows, tree):
                "the jobs of " + " and ".join(floor["list"] for floor in floors)
                + " leave their suites' macOS run after a merge to it. The workflow has to "
                "start on the push, and its matrix, the job, the jobs it needs and the step "
-               "that calls the floor on skill-gate must not leave the push out")
+               "that calls the floor on skill-gate must not leave the push out, and a step "
+               "before that one with no `if:` has to write SKILL_GATE_BASE to GITHUB_ENV from "
+               "github.event.before")
     for name, wf in pushed:
         for where, block in concurrency_blocks(wf):
             group = unspaced(block.get("group") if isinstance(block, dict) else block)
@@ -1603,7 +1629,8 @@ def check_gate_floors(workflows, tree):
             run = floor["wrapped"].get(suite, suite)
             if run != suite and not starts_suite(tree, run, suite):
                 yield (path, "gate-floors",
-                       f"{suite} is held to run through {run}, which doesn't start it")
+                       f"{suite} is held to run through {run}, which doesn't start it; "
+                       "start it there, or correct `wrapped` in GATE_FLOORS")
             elif not re.fullmatch(rf"skills/{floor['skill']}/scripts/[^/]+_test\.sh", run):
                 yield (path, "gate-floors",
                        f"the skill gate doesn't run {suite} for {floor['skill']}, and the "
@@ -1616,20 +1643,25 @@ def check_gate_floors(workflows, tree):
                                     for _name, wf in pushed):
                 yield (path, "gate-floors",
                        "no workflow that runs the skill gate's suites on macOS starts on a push "
-                       f"to main that changes {suite}")
+                       f"to main that changes {suite}"
+                       + (f", or none on one that changes {run}, which starts it"
+                          if run != suite else "")
+                       + "; add the path to that workflow's on.push.paths")
         for suite in floor["exceptions"]:
             if suite not in suites:
                 yield (path, "gate-floors",
                        f"GATE_FLOORS names {suite} as an exception and the list doesn't have "
                        "it; remove the exception")
         wf = files.get(os.path.basename(workflow))
-        if wf is not None:
-            needed = dict.fromkeys([*needed, *local_actions(wf)])
-        for need in needed if wf is not None else [workflow]:
-            if wf is None or not push_starts(wf, need):
+        if wf is None:
+            yield (path, "gate-floors",
+                   f"its `workflow:` line names {workflow}, which doesn't exist")
+            continue
+        for need in dict.fromkeys([*needed, *local_actions(wf)]):
+            if not push_starts(wf, need):
                 yield (workflow, "gate-floors",
                        f"a push to main that changes {need} doesn't start the workflow, and "
-                       f"the job of {path} reads it")
+                       f"the job of {path} reads it; add it to on.push.paths")
 
 
 # Every rule on the workflow files alone: a function taking the list of
