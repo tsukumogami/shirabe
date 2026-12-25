@@ -1361,8 +1361,24 @@ done
 if [ -z "$LEAK" ]; then pass "no gh or git call carried a fleet id"; else fail "a fleet id reached gh or git:$LEAK"; fi
 
 # A retained paused_for_review session: replaced, and resumed as the finalize
-# invocation.
+# invocation. What the worktree held as the first run opened (run-close.sh
+# baseline) is recorded then, and kept through an attach and the replacement.
+printf 'x\n' > "$FIXREPO/there-before.txt"
 run_open '["docs/plans/PLAN-paused.md"]' CLAUDE_PLUGIN_ROOT="$WALK_ROOT"
+FIRST_BASELINE=$(k context get execute-paused closing_baseline 2>/dev/null)
+if grep -qxF "head: $(git -C "$FIXREPO" rev-parse HEAD)" <<<"$FIRST_BASELINE" \
+    && grep -qxF "stray: there-before.txt" <<<"$FIRST_BASELINE"; then
+    pass "a new run records the head and the stray file that were there before it"
+else
+    fail "a new run's closing_baseline: [$FIRST_BASELINE]; $ERR"
+fi
+printf 'x\n' > "$FIXREPO/left-by-run.txt"
+run_open '["docs/plans/PLAN-paused.md"]' CLAUDE_PLUGIN_ROOT="$WALK_ROOT"
+if line 'opened=attached' && [ "$(k context get execute-paused closing_baseline 2>/dev/null)" = "$FIRST_BASELINE" ]; then
+    pass "an attach keeps the record the run opened with"
+else
+    fail "attach: out [$OUT], closing_baseline [$(k context get execute-paused closing_baseline 2>/dev/null)]; $ERR"
+fi
 FIRST_RUN_ID=$(k context get execute-paused run_id 2>/dev/null)
 FIRST_FLEET=$(k context get execute-paused fleet_id 2>/dev/null)
 if [[ $FIRST_RUN_ID =~ ^[0-9a-f]{32}$ ]]; then
@@ -1404,9 +1420,15 @@ if [ "$(k status execute-paused | jq -r .current_state)" = paused_for_review ]; 
     else
         fail "fleet_id after replacement: [$(k context get execute-paused fleet_id 2>/dev/null)], was [$FIRST_FLEET]"
     fi
+    if [ -n "$FIRST_BASELINE" ] && [ "$(k context get execute-paused closing_baseline 2>/dev/null)" = "$FIRST_BASELINE" ]; then
+        pass "the replacement keeps the finished run's closing_baseline, without the file that run left"
+    else
+        fail "closing_baseline after replacement: [$(k context get execute-paused closing_baseline 2>/dev/null)], was [$FIRST_BASELINE]"
+    fi
 else
     fail "could not walk execute-paused to paused_for_review"
 fi
+rm -f "$FIXREPO/there-before.txt" "$FIXREPO/left-by-run.txt"
 
 # A retained pause its hierarchy holds. From koto 0.23.0 a finished session a
 # live session names is kept, and --replace-terminal moves it aside instead of

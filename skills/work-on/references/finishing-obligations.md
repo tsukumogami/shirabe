@@ -33,6 +33,8 @@ this table exists.
 | The issue has a PLAN behind it, or provably does not | `cascade_entry` | `anchor_present` | Undecidable rather than absent: an ambiguous or unreadable corpus stops the run instead of skipping the cascade in silence. |
 | The run is a root, not a child | `ci_pass_counting` | `is_root` (routing) | Not a failure: an answer. `session-role.sh` prints anything but `root`, so a run whose pass is counted after green CI goes to `done` instead of `cascade_entry`. |
 | The issue is still current | `staleness_check` | `staleness_fresh` (routing) | Not a failure: an answer. `check-staleness.sh` exits 1 (stale), and the run goes to `introspection`; 0, 3 and -1 go to `analysis`. Only exit 2 holds. |
+| A root run leaves nothing behind in its worktree: no stray file, no uncommitted change, no commit the remote branch lacks | `closing_check` / `exit_closing` | `worktree_closed` | `run-close.sh check` names something that wasn't there when the run opened (1), can't tell (2), or finds a head other than the one the run reached its end on (3). The state holds until it's cleared or the run submits `blocked`; on 3, `closing_check` also takes `pushed`, back to `ci_monitor`. A child run passes: the run that owns its branch checks its own checkout. |
+| The run-end brief is written | `result_report` / `exit_closing` | `brief_written` | `run-close.sh brief` finds no brief written at HEAD (1), can't tell (2), or finds the worktree no longer closed (3, from `result_report` back to `closing_check`). A child run passes, and writes none. `done_blocked` and `done_waiting` ask for none. |
 
 ### Routing gates
 

@@ -394,7 +394,14 @@ case "$ACTIONS" in
         pass "B: the loop merges the follow-up and cli, cascades, and merges the coordination PR:$ACTIONS" ;;
     *) fail "B: the loop's actions [$ACTIONS]" ;;
 esac
+# The closing step holds the run until its checkout is closed and the brief is
+# written; run-close_test.sh covers both.
+(cd "$WS_B" && B bash -c '. "$1" && closed_run "$2"' _ "$REPO_ROOT/scripts/lib/closing-testlib.sh" "$S") \
+    || fail "B: could not leave the run closed"
 B koto next "$S" --with-data '{"loop_exit":"done","loop_line":"done:merged"}' --no-cleanup >"$CASE/next.json" 2>&1
+if (cd "$WS_B" && B bash -c '. "$1" && brief_asked "$2"' _ "$REPO_ROOT/scripts/lib/closing-testlib.sh" "$S"); then
+    B koto next "$S" --no-cleanup >"$CASE/next.json" 2>&1
+fi
 if [ "$(state_in B)" = merged ] && [ "$(payload_in B outcome)" = merged ] && [ "$(payload_in B pr)" = "$COORD_URL" ]; then
     pass "B: the run ends merged"
 else

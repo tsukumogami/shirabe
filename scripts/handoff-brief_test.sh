@@ -485,8 +485,10 @@ EOF
 fi
 cat >"$B/bin-g/gh" <<'EOF'
 #!/usr/bin/env bash
-# A gh stand-in: `pr list` prints $GH_STUB_PRS and exits $GH_STUB_RC.
+# A gh stand-in: `pr list` prints $GH_STUB_PRS and exits $GH_STUB_RC. Asked for
+# merged ones it prints $GH_STUB_MERGED, one `<number> <merged head>` a line.
 printf '%s\n' "$*" >>"$GH_STUB_LOG"
+case "$*" in *"--state merged"*) [ -z "${GH_STUB_MERGED-}" ] || printf '%s\n' "$GH_STUB_MERGED"; exit "${GH_STUB_RC:-0}" ;; esac
 [ -n "${GH_STUB_PRS-}" ] && printf '%s\n' "$GH_STUB_PRS"
 exit "${GH_STUB_RC:-0}"
 EOF
@@ -547,7 +549,7 @@ bpath() { printf '%s' "$B/bin-kg:$B/tools"; }
 wr() {
     (cd "$WT" && PATH="${WR_PATH:-$(bpath)}" TMPDIR="$B/systmp" KOTO_STUB_STORE="$B/kstore" \
         GH_STUB_LOG="$B/gh.log" GH_STUB_PRS="${STUB_PRS-}" GH_STUB_RC="${STUB_RC:-0}" \
-        KOTO_STUB_FAIL_KEY="${FAIL_KEY-}" KOTO_STUB_RO_AFTER="${RO_AFTER-}" KOTO_STUB_EXISTS_RC="${EXISTS_RC-}" \
+        GH_STUB_MERGED="${STUB_MERGED-}" KOTO_STUB_FAIL_KEY="${FAIL_KEY-}" KOTO_STUB_RO_AFTER="${RO_AFTER-}" KOTO_STUB_EXISTS_RC="${EXISTS_RC-}" \
         CLAUDE_JOB_DIR="${WR_JOB-$JOB}" CLAUDE_CODE_SESSION_ID="${WR_SID-}" KOTO_SESSION="${WR_KS-}" \
         HANDOFF_KEEP_RECORD="${WR_REC-}" bash "$SCRIPT" "${WR_SUB:-write}" "$@")
 }
@@ -678,6 +680,26 @@ check "pull_request: none" 'grep -q "   pull_request: none   " <<<"$BRIEF"'
 check "Files: None named." 'grep -qx "None named." <<<"$BRIEF"'
 R6=$(rd --session run-nopr 2>&1)
 check "read shows pull_request: none" 'grep -qF "pull_request: none" <<<"$R6"'
+check "an end brief then asked for the ones merged from the branch" \
+    'grep -qF -- "pr list --head work/brief --state merged" "$B/gh.log"'
+
+echo "== with none open, the pull request whose merged head holds HEAD =="
+AHEAD=$(git -C "$WT" commit-tree -p "$LOCAL_HEAD" -m "Merge branch 'main'" "$LOCAL_HEAD^{tree}")
+ABSENT=0123456789012345678901234567890123456789
+# merged_pr <session> <merged heads> -- the pull request the end brief names.
+merged_pr() {
+    mk_session "$1" || exit 1
+    OUT=$(STUB_MERGED="$2" WR_KS="$1" wr --event end --reasoning "$SCR/reasoning.md" 2>&1) || echo "write failed: $OUT"
+    kk context get "$1" brief/brief.md | sed -n 's/.*   pull_request: \([^ ]*\) .*/\1/p'
+}
+check "merged at HEAD: named" '[ "$(merged_pr run-merged-at "11 $LOCAL_HEAD")" = 11 ]'
+check "merged at a commit on top of HEAD: named" '[ "$(merged_pr run-merged-ahead "12 $AHEAD")" = 12 ]'
+check "merged before HEAD's commit: none" '[ "$(merged_pr run-merged-before "13 $PUSHED")" = none ]'
+check "merged at a head this clone doesn't have: none" '[ "$(merged_pr run-merged-absent "14 $ABSENT")" = none ]'
+check "of several, the one merged at HEAD" \
+    '[ "$(merged_pr run-merged-several "14 $ABSENT
+12 $AHEAD
+11 $LOCAL_HEAD")" = 11 ]'
 
 echo "== files at write time, an empty file, and the standing rules =="
 mk_session run-files || exit 1
@@ -786,6 +808,65 @@ refusedp "a file under a dot-directory at the instance root" "dot-directory" "$I
 refusedp "a file outside scratch" "outside scratch" "$B/elsewhere/x.txt"
 refusedp "a transcript" "transcript" "$SCR/session.jsonl"
 chmod 600 "$SCR/unreadable.txt"
+
+echo "== the run's scratch directory is for the reasoning and rules files, not --file =="
+# A koto run's scratch (skill-session.sh scratch) counts only as that script
+# makes it: koto-open-args.<6 characters>, directly under the temp root, a
+# real directory, mode 0700.
+RUNSCR="$B/systmp/koto-open-args.a1B2c3"
+mkdir -p "$RUNSCR/nested" "$B/systmp/koto-open-args.long123" "$B/elsewhere/koto-open-args.d4E5f6"
+chmod 700 "$RUNSCR" "$RUNSCR/nested" "$B/systmp/koto-open-args.long123" "$B/elsewhere/koto-open-args.d4E5f6"
+ln -s "$RUNSCR" "$B/systmp/koto-open-args.l1i2n3"
+for d in "$RUNSCR" "$RUNSCR/nested" "$B/systmp/koto-open-args.long123" "$B/elsewhere/koto-open-args.d4E5f6"; do
+    printf 'RUN-SCRATCH-MARKER-6e20: the run ended with its pull request open.\n' >"$d/brief.md"
+done
+refused1 "reasoning in a directory under the run's scratch" --reasoning "$RUNSCR/nested/brief.md"
+refused1 "reasoning in a directory with a longer name" --reasoning "$B/systmp/koto-open-args.long123/brief.md"
+refused1 "reasoning in a scratch-named directory outside the temp root" --reasoning "$B/elsewhere/koto-open-args.d4E5f6/brief.md"
+refused1 "reasoning through a symlink to the run's scratch" --reasoning "$B/systmp/koto-open-args.l1i2n3/brief.md"
+chmod 755 "$RUNSCR"
+refused1 "reasoning in a scratch directory others can read" --reasoning "$RUNSCR/brief.md"
+check "  says it is outside scratch" 'grep -q "outside scratch" <<<"$OUT"'
+chmod 700 "$RUNSCR"
+# The refusal's command, run as it is printed, from a $TMPDIR as macOS sets it:
+# through a link, with a slash at its end.
+CMD=$(sed -n 's/.*a directory made by \(.*\))$/\1/p' <<<"$OUT")
+ln -s "$B/systmp" "$B/tmplink"
+MADE=$(cd "$WT" && TMPDIR="$B/tmplink/" bash -c "$CMD" 2>&1)
+check "  names a command that makes one, run as printed" '[ -n "$CMD" ] && [ -d "$MADE" ]'
+# Some mktemps join the two with one slash, so the path is spelled here.
+MADE="$B/tmplink//${MADE##*/}"
+check "  and its path, spelled with the double slash, names the same directory" \
+    '[ -d "$MADE" ] && grep -qF "tmplink//koto-open-args." <<<"$MADE"'
+printf 'LINKED-TMPDIR-MARKER-41c7\n' >"$MADE/brief.md"
+mk_session run-linked || exit 1
+OUT=$(WR_JOB="" WR_KS=run-linked wr --event end --reasoning "$MADE/brief.md" 2>&1); rc=$?
+check "a scratch path through a linked \$TMPDIR ending in a slash is accepted" \
+    '[ "$rc" -eq 0 ] && kk context get run-linked brief/brief.md | grep -q LINKED-TMPDIR-MARKER-41c7'
+mk_session run-linked2 || exit 1
+OUT=$(WR_JOB="" WR_KS=run-linked2 wr --event end --reasoning "$MADE//brief.md" 2>&1); rc=$?
+check "and with a double slash before the file's name" '[ "$rc" -eq 0 ]'
+# Under the quoting rules of bash 4.2 and older, which macOS's 3.2 has.
+mk_session run-linked3 || exit 1
+OUT=$(export BASH_COMPAT=4.2; WR_JOB="" WR_KS=run-linked3 wr --event end --reasoning "$MADE///brief.md" 2>&1); rc=$?
+check "and under bash 4.2's rules, with three slashes in a row" \
+    '[ "$rc" -eq 0 ] && kk context get run-linked3 brief/brief.md | grep -q LINKED-TMPDIR-MARKER-41c7'
+# The other roots, spelled the same way.
+ln -s "$JOB" "$B/joblink"
+mk_session run-joblink || exit 1
+OUT=$(WR_JOB="$B//joblink" WR_KS=run-joblink wr --event end --reasoning "$B//joblink/tmp/reasoning.md" 2>&1); rc=$?
+check "so is one under a job directory spelled with a double slash" '[ "$rc" -eq 0 ]'
+ln -s "$INST" "$B/instlink"
+mk_session run-instlink || exit 1
+OUT=$(WR_JOB="" WR_KS=run-instlink wr --event end --reasoning "$B/instlink/loose/fg.md" --instance "$B/instlink/" 2>&1); rc=$?
+check "and one under an --instance ending in a slash" '[ "$rc" -eq 0 ]'
+OUT=$(WR_KS=run-refuse wr --event end --reasoning "$RUNSCR/brief.md" --file "$RUNSCR/brief.md" 2>&1); rc=$?
+check "a file to carry from the run's scratch is refused" \
+    '[ "$rc" -eq 1 ] && no_brief_keys run-refuse && grep -q -- "--file .*outside scratch" <<<"$OUT"'
+mk_session run-scratch || exit 1
+OUT=$(WR_JOB="" WR_KS=run-scratch wr --event end --reasoning "$RUNSCR/brief.md" 2>&1); rc=$?
+check "outside a job, reasoning in the run's scratch is accepted" \
+    '[ "$rc" -eq 0 ] && kk context get run-scratch brief/brief.md | grep -q RUN-SCRATCH-MARKER-6e20'
 
 echo "== credential basenames and secret content =="
 printf 'X=1\n' >"$SCR/.env"

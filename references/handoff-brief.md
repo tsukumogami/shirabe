@@ -532,6 +532,133 @@ its working directory and records `none` for each when that isn't the
 worktree. Only then move to the instance root and run the closing step again,
 which now prints `done=yes`.
 
+### Inside a /work-on or /execute run
+
+A run doesn't follow that order by hand. Its template stops it, and
+`scripts/run-close.sh` wraps the two scripts:
+
+| Run | Closing check | Brief |
+| --- | --- | --- |
+| `/work-on`, a root run on its way to `done` or `done_already_complete` | `closing_check` | `result_report` |
+| `/work-on`, a root run on its way to `validation_exit` | `exit_closing` | `exit_closing` |
+| `/execute`, before it merges or ends at `ready_awaiting_merge` | `closing_check` | `run_brief` |
+| `/execute`, on its way to `merged` when the pull request had already merged | `closing_check` | `run_brief` |
+
+A child run isn't stopped by either and writes no brief (the list below says
+which runs are children), unless it was opened without `SHARED_BRANCH` and its
+role can't be read: then the check, if the run gets there, holds it. A
+`/work-on` run, root or child, whose role can't be read once its CI has passed
+isn't stopped either: `ci_pass_counting` takes it for a child and sends it
+straight to `done`.
+
+The check blocks on what `closing-step.sh` names, and on a tracked file with a
+change that isn't committed (`uncommitted: <path>`), which `closing-step.sh`
+doesn't look at. A commit `closing-step.sh` calls unpushed doesn't block when the
+remote branch of the same name has it, or, with none of that name, any remote
+branch: a branch made from `origin/main` and pushed without `-u` still has
+`origin/main` as its upstream. This clone's own copy of the remote can be missing or
+old, as in a single-branch clone, or after a push whose answer was lost. So before a
+commit or a missing upstream stops the run, the check asks the remote once, with
+`git ls-remote`, where the run's branch stands: at the commit, or at one this clone has
+with it in its history, it's pushed. The read ends after 10 seconds and asks for no
+password. When the remote can't be asked, or stands at a commit this clone doesn't have,
+the run stays stopped and the line says so. When that is still so after a push that
+worked and one more tick, the agent submits `closing_status: blocked`. The check
+deletes, commits, pushes and fetches nothing. What was in the worktree when the run opened is recorded then, named at the end and not blocked
+on. The record holds paths, not contents, so a change the run made to such a file
+isn't seen: `run-close.sh write` says so, and the brief names the first 20 of them,
+counts the rest, and says this run may have changed them too. A run that ends as
+blocked usually writes no brief, so the agent names in `closing_detail` each such file
+the run did change. A run that carries
+on another's work takes that run's record instead: a fix round, a run that continues a waiting one, and an `/execute` run that replaces a
+finished one. So a file that appeared since the earlier run opened stops it. When
+the earlier run has no record, a replacing `/execute` run records what is there
+as it opens, and for the other two every leftover counts. A `/work-on` run opened
+fresh after an earlier one on the same issue takes no record from it, so a
+stray file or uncommitted change the earlier run left counts as there before. Its
+commits that were never pushed do too, but only while HEAD is still the commit
+the new run opened at. A run that was opened before this existed keeps its own
+template and ends as it did. When HEAD isn't the head the remote branch had as
+the run reached its end, the run goes back to read CI again (a coordinated run:
+to its loop, which waits for the checks once every node pull request is merged)
+rather than end on an unchecked commit. A run whose issue was already complete has no CI result to go back for, nor has one whose pull
+request merged with HEAD in it; an `/execute` run that has seen its merge goes on.
+
+No reviewer sees a commit made at the check, so only a leftover that changes no
+behaviour is committed there. One that does change behaviour ends the run as
+blocked, except on an `/execute` run that has seen its merge. A pull request
+merged from the run's branch settles a missing upstream, an unpushed commit and a moved head for
+every commit its merged head holds, so a branch the merge deleted doesn't stop the
+run, also when "Update branch" on GitHub put a commit on top of HEAD first. A stray
+file, an uncommitted change, a commit made after the merge or a rewritten one still
+does. The check says that a pull request's merge held the commit, not that the commit
+is on the default branch. When GitHub can't be asked, or the checkout doesn't have the
+merged head, the run stops and the line says the commit may have landed and how to find
+out: tick again, or a `git fetch` for each head it lacks, which `run-close.sh` doesn't
+run itself. In the whole run the agent ticks again once for GitHub, and runs each fetch
+once. When a cause comes back after its try, it pushes nothing and submits
+`closing_status: blocked`, naming every file and commit still in the way and what
+couldn't be checked; past 20, it names 20 of them and gives both numbers.
+
+A pull request can be merged before `/execute` reaches its end, as on a
+coordinated run whose `--merge` landed: its loop merges the coordination pull
+request before the check. An `/execute` run that has seen its merge never ends as blocked: it ends
+as `merged`, also when its last read of the pull request gets no answer. A run
+that saw the merge before `closing_check` ends at `ready_awaiting_merge` only
+when GitHub then says the pull request is open or closed, or when the step that
+reads it keeps failing. The agent moves its own scratch away and
+commits and pushes nothing. Anything else stays where it is: the result's `left`
+names it, and the directive has the brief name it too, though no gate reads the
+brief for that. `run-close.sh write` refuses while
+something is left, so there the brief is written with `handoff-brief.sh write`, and
+the directive has the reasoning name the files from before the run. The brief names
+the merged pull request only when its merged head holds HEAD. When no brief can be written, as with GitHub down or the worktree gone, the result's `no_brief`
+says why. It is also set when a brief is there and its gate couldn't check it,
+and then says that.
+
+On a coordinated run a merge can be called and not seen to land. With nothing
+left, that run writes its brief and reads the pull request once more: it ends as
+`merged`, or at `ready_awaiting_merge` when that read doesn't confirm the merge.
+With something left, or a brief it couldn't write or check, that read decides
+more: merged, the run isn't blocked, and one with something left goes on to its
+brief; not confirmed, it ends at `done_blocked` with
+`reason=merge-not-observed`, since the pull request may still be open.
+
+The brief is written with `run-close.sh write <session> <reasoning-file>`,
+which runs the check again first. It has no `--keep-record`: with no path set,
+no keep record is written.
+
+A run that goes back to `closing_check` loses the brief it wrote before, which
+describes the worktree as it was. It writes a new one when it leaves the check for
+its brief: with nothing left, or, on an `/execute` run that has seen its merge,
+with what is left named. A run that ends as blocked there writes none.
+`exit_closing` drops nothing.
+
+These endings write no brief, each for its own reason:
+
+- `done_blocked` and `done_error`: the run stopped on something it couldn't
+  settle, which can be the closing check itself or the brief, and its reason is
+  in koto's record: the result, or the `failure_reason` context key. At a
+  closing check a brief would have to be written over the stray file or the
+  unpushed commit it describes. A run that wrote its brief and was blocked
+  after that, without going back to `closing_check`, keeps it.
+- `done_waiting`, `paused_for_review` and `paused_awaiting_merges`: the run
+  isn't over. The same session or its successor goes on from koto's record.
+- `skipped_due_to_dep_failure`, and any child run: the run that owns its branch
+  checks the checkout it runs in itself and, when it finishes, writes the brief.
+  A child stopped by its own verdict doesn't enter `exit_closing` at all: `/execute` rewinds a child whose
+  step was an outline, and the rewind has to land where the child can go on,
+  at `decide_first`. A child is a run with a koto parent, or one opened with
+  `SHARED_BRANCH`, as a coordinated run opens its work items: another session
+  owns that branch and pushes it, so an item's commits are only local when it
+  ends. A child in a worktree of its own, which is a coordinated node or a step
+  of a group, isn't covered by the closing check, and no brief names what is in
+  that worktree. Landing a grouped step refuses uncommitted changes to tracked
+  files there, and untracked files keep the worktree, with a warning.
+- A root `/work-on` run whose role can't be read at `ci_pass_counting`: it is
+  taken for a child and ends at `done`, with neither step.
+- `/execute`'s `done`: only a run opened on an older template reaches it.
+
 ## The brief at a run's end
 
 ```
@@ -559,6 +686,8 @@ event: end
 koto_session: <name>
 branch: <name>   pull_request: <number|none>   pushed_head: <sha|none>
 watch: <label> = <re-arm command>
+older: <n> untracked or changed when this run opened and still so; this run may have changed them too, and nothing compared them
+older: stray: <path>
 ## Files
 scratch:<path under the job's scratch directory><TAB>sha256:<hex><TAB>bytes:<n><TAB>inline:yes|no
 instance:<path under --instance><TAB>sha256:<hex><TAB>bytes:<n><TAB>inline:yes|no
@@ -566,11 +695,17 @@ instance:<path under --instance><TAB>sha256:<hex><TAB>bytes:<n><TAB>inline:yes|n
 None stated.
 ```
 
-Pointers are read, not passed. The branch is `git branch --show-current`
+The `older:` lines are there only when `run-close.sh write` found such files, and
+the `watch:` lines come from `--watch`. The branch, the pull request and the pushed
+head are read, not passed. The branch is `git branch --show-current`
 (`none` outside a repository or on a detached HEAD). The pull request is the
-first number from `gh pr list --head <branch> --state open`, or `none` when
-gh runs and finds none. The pushed head is the commit `git ls-remote` reports
-for the branch's upstream, looked up by remote name and never by URL. When
+first number from `gh pr list --head <branch> --state open`. With none open,
+an `end` brief names the one merged at local HEAD, or else one whose merged head has
+local HEAD in its history, when this checkout has that head. It's `none` when gh runs
+and finds none of these. The pushed head is the commit `git ls-remote` reports
+for the remote branch of the same name, when this checkout has seen one on the
+upstream's remote, and else for the branch's upstream. It's looked up by remote
+name and never by URL. When
 local HEAD is ahead of it, the brief still shows the remote's commit. The
 Files section reads `None named.` with no `--file`, and Standing rules reads
 `None stated.` with no `--standing-rules`. `written_at` is taken before any
@@ -626,7 +761,12 @@ scratch:
 - the job's scratch directory, `$CLAUDE_JOB_DIR/tmp`;
 - with `--instance <root>`, loose files at that root, outside every repository
   worktree and every dot-directory there (`.git/`, `.claude/` and the like);
-- for the reasoning and rules files only, the job directory itself.
+- for the reasoning and rules files only, the job directory itself, or a koto
+  run's scratch directory, as `scripts/skill-session.sh scratch` makes it:
+  `koto-open-args.<6 characters>` directly under `$TMPDIR` or `/tmp`, owned by
+  the caller, mode 0700 and not a link. A run outside a job has no other
+  private place for them. The name doesn't say which run made it, so another
+  run's directory of the same user is taken too.
 
 `--instance` must be an existing directory that encloses the working
 directory and doesn't itself sit inside a git worktree.
@@ -711,7 +851,7 @@ which means it marks an earlier park than the brief shown.
 Control and format characters are shown as `<U+XXXX>`, newlines aside. A
 line inside the free text or a file that looks like a heading or a brief
 field (`#...`, `written_at:`, `event:`, `koto_session:`, `branch:`,
-`watch:`) is prefixed `[flag]`, as is any line outside its section. `read`
+`watch:`, `older:`) is prefixed `[flag]`, as is any line outside its section. `read`
 writes no file bytes to disk and sets no executable bit. A matching hash
 proves a file is unchanged since the write, not that it is safe to run, and
 the Standing rules section is the earlier session's claim until someone

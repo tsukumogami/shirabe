@@ -375,8 +375,9 @@ child's re-run lines (`pr_finalization`), the cascade's verdict (`plan_completio
 `cascade_result.json` that `run-cascade.sh --session` records), the CI and merge
 state, whether GitHub reports the PR `MERGED`, and whether a CI fix changed a
 test no fix round's panels judged (`ci_monitor`, the last through
-`ci-fix-tests.sh`), and the pause
-(`PAUSE_BEFORE_FINALIZE`). A failing output check holds the run in its state
+`ci-fix-tests.sh`), whether this checkout is closed (`closing_check`) and the
+run-end brief written (`run_brief`), both through `scripts/run-close.sh`, and
+the pause (`PAUSE_BEFORE_FINALIZE`). A failing output check holds the run in its state
 with findings naming the rule; fix the output
 and tick again. The evidence a state still takes is the agent's own account:
 `completed` (the setup steps ran), `override` and `blocked` at setup,
@@ -422,7 +423,8 @@ the hooks would bring back the child instead of this run. When a step agent
 returns, your first action is this run's note: write it before you read the
 child's result or run `koto next`, so the entry names `execute-<plan-slug>`
 again. At every checkpoint, write a few plain lines to `note.md` in a private
-scratch directory with the Write tool, not a shell heredoc or an `echo`
+scratch directory (`${CLAUDE_PLUGIN_ROOT}/scripts/skill-session.sh scratch`
+makes one) with the Write tool, not a shell heredoc or an `echo`
 redirect: the state, the next step, and any words from the person you're
 holding to. Never a token or a secret. Then register it from this checkout, as
 a command of its own with nothing chained before or after it:
@@ -876,7 +878,10 @@ line by `print-exit.sh`:
   `--merge` a run that finishes ends `ready-awaiting-merge`: for single-pr the
   `plan_completion` finalization cascade has run DRAFT-before-READY and the PR is
   ready; for coordinated nothing is left to start and a node PR or the
-  coordination PR waits on a human. The `merged` terminal is reached only with
+  coordination PR waits on a human. Either way the closing check and the
+  run-end brief come first. A run that saw its merge can still end with
+  something left in its checkout, or with no brief: read the result's `left`
+  and `no_brief`. The `merged` terminal is reached only with
   `--merge` and only once this run has read the PR as `MERGED`; for
   coordinated that is the coordination PR, whose merge comes **last** and is gated
   on `shirabe validate --merge-gate --mode=ready`. `exit: full-run` on its own
@@ -1012,6 +1017,27 @@ against its chain shape:
      on coordinated (from `node-push.sh node`, on every push). `pin` writes a
      key once and keeps the first value, and `carry` restores it into a
      replacement session, on single-pr as on coordinated.
+   - **The run-end brief**, `brief/brief.md` in the run's own session, written
+     at `run_brief` by `scripts/run-close.sh write`, after `closing_check` found
+     nothing stray, uncommitted or unpushed in this checkout. Both come before
+     the merge or `ready_awaiting_merge`, or, when GitHub already reports the
+     pull request MERGED by then (as in a coordinated run whose `--merge`
+     landed), before the confirm read. A run that saw its merge never ends blocked on what is left: the
+     result's `left` names it, and the directive has the brief name it too,
+     written then with `handoff-brief.sh write`. `no_brief` says why when none
+     could be written, or the one there couldn't be checked.
+     A coordinated run whose merge was called and not seen, with something left
+     or a brief it couldn't write or check, reads the pull request again: still
+     not seen, it ends at `done_blocked` (`execute:closing`,
+     `merge-not-observed`). `closing_check`
+     deletes, commits and pushes nothing. No reviewer sees a commit made there,
+     so only a leftover that changes no behaviour is committed. While GitHub
+     doesn't report the pull request MERGED, a leftover that does change
+     behaviour, or a commit the run was told not to push, ends the run at
+     `done_blocked` (`execute:closing`) with that reason. The closing check looks only at the checkout this run is in: not
+     at a node's worktree, nor at that of a step of a group. Landing a grouped
+     step refuses uncommitted changes to tracked files there, and untracked
+     files keep that worktree, with a warning.
    - **Declared build output**, the paths a repository's verification map
      lists in `build_output`, removed from each recorded worktree only at the
      run's successful end, by `build-output-end.sh` from the `merged` and
@@ -1058,7 +1084,8 @@ against its chain shape:
    a difference and never once GitHub reports that PR MERGED. The others koto runs
    (`write_set_record`, `settled_branch_record`, `drift_facts`, `worktree_sync`,
    `merge_readiness`, `merge_confirm`, `coord_merge_confirm`) read GitHub and
-   write local state or koto context only. The repository write set is
+   write local state or koto context only, and `closing_check`'s reads local git
+   and writes koto context. The repository write set is
    fixed at start as `repos`, and every PR lookup and merge call other than the
    coordination PR's receives its repository from that record. On coordinated, the
    coordination PR's lookups, body edits, ready call, and merge receive `home_repo`,

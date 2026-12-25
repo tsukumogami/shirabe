@@ -3,12 +3,13 @@
 # a clone pushed to a local bare remote, plus a linked worktree of it.
 #
 # Covers: a stray untracked file, one in a new directory, and an ignored one
-# (not stray); an unpushed commit; a branch with no upstream; a detached HEAD;
-# the pass once both are resolved, with the instance root, the worktree still
-# there at the pushed head, and done=yes only from outside the worktree; the
-# instance root of a linked worktree and from --instance; a repository's
-# core.fsmonitor and hooks never running; and exit 2 with git off PATH or a
-# directory that is no work tree.
+# (not stray); names and commit subjects that end in half a UTF-8 character; an
+# unpushed commit; a branch with no upstream; a detached HEAD; the pass once
+# both are resolved, with the instance root, the worktree still there at the
+# pushed head, and done=yes only from outside the worktree; the instance root of
+# a linked worktree and from --instance; a repository's core.fsmonitor and hooks
+# never running, nor its gpg.program under log.showSignature; and exit 2 with
+# git off PATH or a directory that is no work tree.
 #
 # Usage: bash scripts/closing-step_test.sh
 set -uo pipefail
@@ -64,6 +65,38 @@ check "names a file in a new directory by its full path" 'grep -qx "stray: newdi
 check "does not name the ignored file" '! grep -q "ignored.log" <<<"$OUT"'
 rm -rf "$REPO/stray.txt" "$REPO/newdir"
 
+echo "== a name that ends in half a UTF-8 character hides no other =="
+# The list comes from a stand-in `git status`: macOS's file system takes no such name.
+UTF8=""
+for l in C.UTF-8 en_US.UTF-8; do
+    # shellcheck disable=SC2016 # expanded by the bash it starts
+    [ -n "$UTF8" ] || [ "$(LC_ALL=$l bash -c 's=$(printf "\303\251"); echo "${#s}"' 2>/dev/null)" != 1 ] || UTF8=$l
+done
+if [ -z "$UTF8" ]; then
+    echo "skip names and commit subjects that end in half a UTF-8 character (no UTF-8 locale here)"
+else
+    mkdir -p "$T/bin-list"
+    printf '?? caf\351\0?? next.txt\0?? last\351\0' >"$T/bin-list/list"
+    printf '#!/bin/bash\ncase " $* " in *" --untracked-files=all "*) exec /bin/cat %q ;; esac\nexec %q "$@"\n' \
+        "$T/bin-list/list" "$(command -v git)" >"$T/bin-list/git"
+    chmod +x "$T/bin-list/git"
+    OUT=$(LC_ALL=$UTF8 PATH="$T/bin-list:$PATH" run "$REPO" 2>&1); rc=$?
+    check "exit 1" '[ "$rc" -eq 1 ]'
+    check "the name after it is listed" 'LC_ALL=C grep -qx "stray: next.txt" <<<"$OUT"'
+    check "such a name in last place is listed itself" 'LC_ALL=C grep -q "^stray: last" <<<"$OUT"'
+    check "three in all" '[ "$(LC_ALL=C grep -c "^stray: " <<<"$OUT")" -eq 3 ]'
+    # The same end on the subjects of two commits: git stores them as UTF-8, and
+    # prints the last letter as that one byte when its log is set to Latin-1.
+    git -C "$REPO" config i18n.logOutputEncoding ISO-8859-1 || exit 1
+    git -C "$REPO" commit -q --allow-empty -m "$(printf 'one\303\251')" || exit 1
+    git -C "$REPO" commit -q --allow-empty -m "$(printf 'two\303\251')" || exit 1
+    OUT=$(LC_ALL=$UTF8 run "$REPO" 2>&1); rc=$?
+    check "exit 1 on two commits with such subjects" '[ "$rc" -eq 1 ]'
+    check "each is named" '[ "$(LC_ALL=C grep -c "^unpushed: " <<<"$OUT")" -eq 2 ]'
+    git -C "$REPO" config --unset i18n.logOutputEncoding || exit 1
+    git -C "$REPO" reset -q --hard origin/main || exit 1
+fi
+
 echo "== an unpushed commit blocks =="
 printf 'two\n' >>"$REPO/a.txt"
 git -C "$REPO" commit -q -am second || exit 1
@@ -118,6 +151,28 @@ chmod +x "$T/fsmonitor.sh"
 OUT=$(run "$REPO" 2>&1); rc=$?
 check "core.fsmonitor did not run" '[ "$rc" -eq 0 ] && [ ! -e "$T/fsmonitor-ran" ]'
 git -C "$REPO" config --unset core.fsmonitor
+# With log.showSignature on, git log starts gpg.program for a signed commit and
+# prints what it says among the commits. The signature here is no real one, and
+# the stand-in only says a line.
+printf '#!/bin/sh\n: >"%s/gpg-ran"\nprintf "a line from gpg\\n" >&2\nexit 1\n' "$T" >"$T/gpg.sh"
+chmod +x "$T/gpg.sh"
+git -C "$REPO" config log.showSignature true
+git -C "$REPO" config gpg.program "$T/gpg.sh"
+git -C "$REPO" commit -q --allow-empty -m signed || exit 1
+SIGNED=$(git -C "$REPO" cat-file commit HEAD | awk '{ print } /^committer / && !d {
+    print "gpgsig -----BEGIN PGP SIGNATURE-----"; print " "; print " -----END PGP SIGNATURE-----"; d = 1 }' \
+    | git -C "$REPO" hash-object -t commit -w --stdin) || exit 1
+git -C "$REPO" reset -q --hard "$SIGNED" || exit 1
+git -C "$REPO" log -1 >/dev/null 2>&1
+check "the fixture's own log starts the stand-in" '[ -e "$T/gpg-ran" ]'
+rm -f "$T/gpg-ran"
+OUT=$(run "$REPO" 2>&1); rc=$?
+check "log.showSignature adds no line to the unpushed commits" \
+    '[ "$rc" -eq 1 ] && [ "$(grep "^unpushed: " <<<"$OUT")" = "unpushed: $SIGNED signed" ]'
+check "and gpg.program did not run" '[ ! -e "$T/gpg-ran" ]'
+git -C "$REPO" config --unset log.showSignature
+git -C "$REPO" config --unset gpg.program
+git -C "$REPO" reset -q --hard origin/main || exit 1
 
 echo "== environment faults exit 2 =="
 OUT=$(cd "$T" && PATH="$T/bin-nogit" "$BASH" "$SCRIPT" "$REPO" 2>&1); rc=$?

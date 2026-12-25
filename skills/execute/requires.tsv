@@ -184,6 +184,11 @@ koto	decisions list	--format	always
 koto	session origin	-	always
 koto	decisions show	-	always
 koto	session hierarchy	--json	always
+# The closing step of every plan's run (scripts/run-close.sh) asks whether the
+# session is a child: session-role.sh reads `koto session list`, and the log
+# under `koto session dir` holds the variables the session was opened with.
+koto	session list	-	always
+koto	session dir	-	always
 # `/execute <PLAN> --retire-stalled` (execute-open.sh, through retire-batch.sh):
 # the owner's open questions are listed with `koto decisions open --person`,
 # each withdrawn with `shirabe question withdraw` and raised again in the new
@@ -207,7 +212,6 @@ jq	-	-	always
 python3	-	-	always
 shirabe	validate	--coordination-body,--merge-gate,--pr-body,--pr-title	mode:coordinated
 koto	context list	--prefix	mode:coordinated
-koto	session list	-	mode:coordinated
 # A coordinated run's step agent opens each /work-on child itself with
 # `koto init ... --dispatched-by execute-<plan-slug>`
 # (references/step-agent-handoff.md), so the child records the run that

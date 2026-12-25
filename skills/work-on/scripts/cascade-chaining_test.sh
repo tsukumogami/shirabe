@@ -102,6 +102,8 @@ extract_state() {
 
 CASCADE_ENTRY=$(extract_state cascade_entry)
 CASCADE_RUN=$(extract_state cascade_run)
+# The state the cascade hands a finished run to, a terminal stand-in here.
+END_STATE=closing_check
 
 [[ -n "$CASCADE_ENTRY" ]] || { echo "cascade_entry not found in $TEMPLATE"; exit 2; }
 [[ -n "$CASCADE_RUN" ]] || { echo "cascade_run not found in $TEMPLATE"; exit 2; }
@@ -127,7 +129,7 @@ variables:
     description: Issue under test
     required: false
   PLAN_DOC:
-    description: Caller-supplied PLAN, empty in every case here
+    description: Caller-supplied PLAN, empty in every case but Case 7
     required: false
   PLUGIN_ROOT:
     description: >-
@@ -150,11 +152,10 @@ states:
           ci_outcome: passing
 $(if [[ "$anchor_exit" == "real" ]]; then echo "$CASCADE_ENTRY"; else echo "$CASCADE_ENTRY" | sed "s|command: .*|command: \"exit $anchor_exit\"|"; fi)
 $run_block
-  # The shipped cascade states hand a finished run to result_report, which
-  # takes the leg result's fields on the way to done (leg-result_test.sh
-  # drives it). A terminal stands in for it here: these cases assert only
+  # The shipped cascade states hand a finished run to the state in front of
+  # its end (run-close_test.sh and leg-result_test.sh drive what follows). A terminal stands in for it here: these cases assert only
   # where the tick stops, and reaching it is reaching the run's end.
-  result_report:
+  $END_STATE:
     terminal: true
   done:
     terminal: true
@@ -180,8 +181,8 @@ No action.
 ## cascade_run
 Run the cascade and report.
 
-## result_report
-Stand-in for result_report.
+## $END_STATE
+Stand-in for the end of the run.
 
 ## done
 Done.
@@ -309,6 +310,82 @@ elif grep -q '"state":"cascade_entry"' <<<"$OUT5"; then
     fail "shipped gate with an unresolved plugin root held at cascade_entry with no route — the fail-closed guard is gone"
 else
     fail "no-root case: unexpected tick result: $(head -c 300 <<<"$OUT5")"
+fi
+
+# ---------------------------------------------------------------------------
+# Case 6: the states of a run opened before closing_check existed.
+#
+# koto pins a run to the template it was opened on, so its cascade states go
+# straight to result_report. With no anchor the tick must still pass
+# cascade_run and land there, in a fixture that has no closing_check at all.
+# ---------------------------------------------------------------------------
+D6=$(mktemp -d); TMPS+=("$D6")
+CURRENT_ENTRY=$CASCADE_ENTRY
+CASCADE_ENTRY=${CASCADE_ENTRY//closing_check/result_report}
+END_STATE=result_report
+OUT6=$(tick_from_start "$D6" "cascade-chain-before-closing-$$" 1 "${CASCADE_RUN//closing_check/result_report}" || true)
+CASCADE_ENTRY=$CURRENT_ENTRY
+END_STATE=closing_check
+
+if grep -q closing_check "$D6/fixture.md"; then
+    fail "before closing_check: the fixture still names the new state"
+elif grep -q '"state":"result_report"' <<<"$OUT6"; then
+    pass "before closing_check: the no-anchor path still reaches result_report"
+else
+    fail "before closing_check: unexpected tick result: $(head -c 300 <<<"$OUT6")"
+fi
+
+# ---------------------------------------------------------------------------
+# Case 7: the way back from closing_check passes cascade_entry again.
+#
+# The first pass left result_route `done` and deleted the PLAN that PLAN_DOC
+# names. The second must go on to closing_check with no cascade. The same run
+# without result_route is a caller naming a PLAN that isn't there, which still
+# stops. The plugin root is a link: koto takes no `+` in a --var value.
+# ---------------------------------------------------------------------------
+D7=$(mktemp -d); TMPS+=("$D7")
+ln -s "$(cd "$SCRIPT_DIR/../../.." && pwd)" "$D7/plugin"
+build_fixture "$D7" "$CASCADE_RUN" real
+for lap in first second; do
+    S7="cascade-chain-$lap-lap-$$"
+    OUT7=""
+    if koto init "$S7" --template "$D7/fixture.md" --var PLUGIN_ROOT="$D7/plugin" \
+        --var ISSUE_NUMBER=5 --var PLAN_DOC=docs/plans/PLAN-deleted-by-the-cascade.md >/dev/null 2>&1; then
+        SESSIONS+=("$S7")
+        if [[ "$lap" == second ]]; then
+            printf 'done' | koto context add "$S7" result_route >/dev/null 2>&1 || true
+        fi
+        koto next "$S7" >/dev/null 2>&1 || true
+        OUT7=$(koto next "$S7" --with-data '{"ci_outcome":"passing"}' 2>/dev/null || true)
+    fi
+    want=done_blocked
+    [[ "$lap" == first ]] || want=closing_check
+    if grep -q "\"state\":\"$want\"" <<<"$OUT7"; then
+        pass "a named PLAN that is gone, $lap lap: $want"
+    else
+        fail "a named PLAN that is gone, $lap lap: wanted $want, got: $(head -c 300 <<<"$OUT7")"
+    fi
+done
+
+# The record that lets the second lap through is the one a verified cascade
+# writes: the PLAN is there, the shipped cascade_run takes its evidence, and
+# result_route comes from the edge, not from this test.
+printf 'plan\n' > "$D7/PLAN-here.md"
+S7="cascade-chain-record-$$"
+OUT7="" BEFORE7="" AFTER7=""
+if koto init "$S7" --template "$D7/fixture.md" --var PLUGIN_ROOT="$D7/plugin" \
+    --var ISSUE_NUMBER=5 --var PLAN_DOC="$D7/PLAN-here.md" >/dev/null 2>&1; then
+    SESSIONS+=("$S7")
+    koto next "$S7" --no-cleanup >/dev/null 2>&1 || true
+    koto next "$S7" --no-cleanup --with-data '{"ci_outcome":"passing"}' >/dev/null 2>&1 || true
+    koto context exists "$S7" result_route >/dev/null 2>&1 && BEFORE7="set"
+    OUT7=$(koto next "$S7" --no-cleanup --with-data '{"cascade_status":"completed","post_state":"verified"}' 2>/dev/null || true)
+    AFTER7=$(koto context get "$S7" result_route 2>/dev/null || true)
+fi
+if [[ -z "$BEFORE7" && "$AFTER7" == "done" ]] && grep -q '"state":"closing_check"' <<<"$OUT7"; then
+    pass "a verified cascade, and nothing before it, writes the record the second lap reads"
+else
+    fail "the cascade's record: before [$BEFORE7], after [$AFTER7], got: $(head -c 300 <<<"$OUT7")"
 fi
 
 echo
