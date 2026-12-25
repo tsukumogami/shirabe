@@ -95,6 +95,7 @@ cost	coordinate-outcome_engine_test.sh	66
 cost	discipline-session_engine_test.sh	62
 cost	state-narrowing_test.sh	61
 cost	findings-owed_test.sh	60
+cost	app-answer_engine_test.sh	60
 cost	alignment-call_test.sh	55
 cost	off-path_engine_test.sh	55
 cost	standing-rules_engine_test.sh	54

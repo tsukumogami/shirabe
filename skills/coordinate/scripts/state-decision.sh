@@ -663,7 +663,10 @@ reserved_ground() {
 # koto_facts <identity>: koto's answer to a question it shows closed, into
 # KO_AS, KO_AID (the answer's session and id), KO_O (its text, or
 # `withdrawn`), KO_WHY (its reason) and KO_BY (its decider, as the record
-# writes it), and KO_BYS (the deciding session, "" when a person decided).
+# writes it), KO_BYS (the deciding session, "" when a person decided), and
+# KO_VIA (for an answer given through an app, the words that say so and name
+# the app; "" for any other). koto shows a question closed by such an answer
+# only on the machine that counts it, so `open` is the whole test here.
 # Reads koto decisions history into $WD/history.json, then show.
 koto_facts() {
     local id=$1
@@ -682,6 +685,10 @@ koto_facts() {
           elif .kind == "person" then "person \(.handle.value // .handle // .person.value // .person // "")"
           else (.kind // "unknown") end) | gsub("[\\[\\]]"; "") | gsub("@"; "&#64;")' "$WD/show.json")
     KO_BYS=$(jq -r '.decision.decider // {} | if .kind == "session" then (.session.value // .session // "") else "" end' "$WD/show.json")
+    # The app's name is its own word, so only plain characters of it are kept.
+    KO_VIA=$(jq -r 'if (.reading // .decision.reading) != "program" then "" else
+        (.program // "" | strings | gsub("[^A-Za-z0-9 ._-]"; "") | .[0:60]) as $p
+        | " (given through an app" + (if $p == "" then ")" else ", \($p))" end) end' "$WD/show.json")
     case "$KO_O$KO_WHY" in *$'\n'*|*$'\r'*) KO_O=$(printf '%s' "$KO_O" | tr '\r\n' '  '); KO_WHY=$(printf '%s' "$KO_WHY" | tr '\r\n' '  ') ;; esac
     return 0
 }
@@ -927,10 +934,10 @@ evidence|answer)
         [ "$KO_O" = withdrawn ] || [ "$KO_BYS" != "$SESSION" ] || refuse_reserved "$n" "$id" answer
         change 'if stamped("wait"; $seq) then error("this answer is already recorded") else . end
           | .entries |= map(if .decision == $n then
-              add_ev(ev_line($by; "\($run) wait \($seq)"; "koto answer \($as):\($aid): \($o)"))
+              add_ev(ev_line($by; "\($run) wait \($seq)"; "koto answer \($as):\($aid)\($via): \($o)"))
               | (if .state == "settled" then . else settle("\($o); reason: \($why)"; $by) end) else . end)
           | release | compact_except($n)' \
-            --arg n "$n" --arg o "$KO_O" --arg why "$KO_WHY" --arg by "$KO_BY" --arg seq "$seq" --arg as "$KO_AS" --arg aid "$KO_AID"
+            --arg n "$n" --arg o "$KO_O" --arg why "$KO_WHY" --arg by "$KO_BY" --arg seq "$seq" --arg as "$KO_AS" --arg aid "$KO_AID" --arg via "$KO_VIA"
         write
     }
     # decision_next routed `unrecorded-answer <n> koto`: koto shows entry n's

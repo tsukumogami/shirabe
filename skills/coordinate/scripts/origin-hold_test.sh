@@ -168,6 +168,13 @@ show() {
             + (if $b == "" then {} else {basis:[{session:($b | split(":")[0]), id:($b | split(":")[1])}]} end))}
         + (if $st == "" then {} else {status:$st} end)' >"$ST/show/$1_$2.json"
 }
+# show_app <session> <id> <counted> <text>: an answer given through an app, in
+# the exact form the koto release with koto#1286 prints: no `meaning`, the
+# label as the text and as `option`.
+show_app() {
+    jq -c --argjson c "$3" --arg l "$4" '.counted = $c | .option = $l | .decision.subject = {text: $l, option: $l}' \
+        "$HERE/../../../scripts/fixtures/app-answer/show.json" >"$ST/show/$1_$2.json"
+}
 # raised: origin_hold for not_confirmed and Q raised.
 raised() {
     reset; key "$W"; promoted_by "$O"
@@ -290,6 +297,18 @@ eq  "answered by a session: 4" 4 "$RC"
 raised; history answered sid-owner 000000000004 accept; show sid-owner 000000000004 person unverified
 run answer
 eq  "an unverified reading: 4" 4 "$RC"
+raised; history answered sid-owner 000000000004 accept; show_app sid-owner 000000000004 false accept
+run settle
+eq  "given through an app and not counted here: settle records nothing" "1||0" "$RC|$OUT|$(nentries)"
+has "  ... and says it doesn't count here" "$ERR" "is not a person's answer that counts on this machine"
+run answer
+eq  "given through an app and not counted here: 4" 4 "$RC"
+raised; history answered sid-owner 000000000004 accept; show sid-owner 000000000004 person program
+run answer
+eq  "the reading program with no word on whether it counts: 4" 4 "$RC"
+raised; history settled sid-mgr 000000000005 accept; show sid-mgr 000000000005 session verified "" "sid-owner:000000000004"; show_app sid-owner 000000000004 false accept
+run answer
+eq  "settled on an app's answer not counted here: 4" 4 "$RC"
 raised; history answered sid-owner 000000000004 accept; show sid-owner 000000000004 person verified superseded
 run answer
 eq  "an answer no longer in effect: 4" 4 "$RC"
@@ -329,6 +348,19 @@ eq  "accept: one entry" 1 "$(nentries)"
 has "accept: the entry says the owner accepted it" "$(cat "$ST/entries.log")" "the owner accepted the leg result, which stays not confirmed as the delegate's"
 lacks "accept: nothing abandoned" "$(cat "$ST/calls.log")" "abandon-request"
 clean "accept"
+lacks "accept: a prompt's answer names no app" "$(cat "$ST/entries.log")" "through an app"
+raised; history answered sid-owner 000000000004 accept; show_app sid-owner 000000000004 true accept
+run settle
+eq  "accept through an app that koto counts here: exit 0" "0|settled=accept" "$RC|$OUT"
+has "accept through an app: the entry names the app" "$(cat "$ST/entries.log")" "it lands. The answer came through an app, desk-app."
+raised; history answered sid-owner 000000000004 refuse; show_app sid-owner 000000000004 true refuse
+run settle
+has "refuse through an app: the entry names the app" "$(cat "$ST/entries.log")" "a new leg. The answer came through an app, desk-app."
+raised; history settled sid-mgr 000000000005 accept; show sid-mgr 000000000005 session verified "" "sid-owner:000000000004"; show_app sid-owner 000000000004 true accept
+run settle
+has "settled on an app's answer koto counts here: the entry names the app" "$(cat "$ST/entries.log")" "The answer came through an app, desk-app."
+raised; history answered sid-owner 000000000004 accept; show sid-owner 000000000004 person verified
+run settle
 run settle
 eq  "accept again: exit 0" 0 "$RC"
 eq  "accept again: no second entry" 1 "$(nentries)"

@@ -141,8 +141,8 @@ if [ "$SOURCE" = message ]; then
         # here and hasn't reconciled the leg, and koto can't read another
         # host's store (tsukumogami/koto#970). The message is admitted only
         # once origin_hold, for this topic and this leg, recorded the owner's
-        # verified accept (origin-hold.sh settle writes answer accept only on
-        # a verified person's answer); nothing in the message counts.
+        # accept (origin-hold.sh settle writes answer accept only on a
+        # person's answer that counts on this machine); nothing in the message counts.
         # No hold recorded leaves HOLD empty, so the message is held (exit 5);
         # a hold that can't be read is a read failure (exit 2).
         2) HOLD=""

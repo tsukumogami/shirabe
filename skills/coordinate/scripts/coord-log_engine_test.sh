@@ -320,6 +320,36 @@ else
         fail "the person's answer is set up" "$(cat "$T/q.err")"
     fi
 fi
+# The same, answered through an app, in the form this koto prints and in the
+# form of the koto release with koto#1286. An answer koto doesn't count on this
+# machine leaves the question open, and the --to stays uncited.
+. "$HERE/testdata/app-answer.sh"
+if ! app_have; then
+    echo "left out: the owner's answer given through an app (this koto's decisions answer has no --program)"
+elif ! app_forms; then
+    fail "the two forms of koto are made" "$APP_WHY"
+else
+    SAPP=coordinate-app-20260101T000025Z
+    if opened "$SAPP" \
+        && CLAUDE_CODE_SESSION_ID=$H_OPEN app_ask "$SAPP" "Run $SAPP is wedged at hold. Go on to done, or stop the run?" "go on to done" "stop the run" \
+        && app_give "$SAPP" "go on to done"; then
+        judge "$SAPP" done "$H_OPEN" "$AQ"
+        koto next "$SAPP" --to done --no-cleanup >/dev/null 2>&1
+        for form in released coming; do
+            KOTO_BIN="$T/app-$form/koto" cited "$SAPP"
+            eq "$form form: a --to the opener decided on a person's answer through an app is accepted" 0 $?
+            if app_uncount "$SAPP"; then
+                KOTO_BIN="$T/app-$form/koto" cited "$SAPP"
+                eq "$form form: ... and refused where koto doesn't count that answer" 1 $?
+            else
+                fail "$form form: koto stops counting the answer" "$APP_WHY"
+            fi
+            app_recount || fail "$form form: koto counts the answer again" "$APP_WHY"
+        done
+    else
+        fail "the owner's answer through an app is set up" "$APP_WHY"
+    fi
+fi
 SU=coordinate-uncited-20260101T000011Z
 opened "$SU"
 koto next "$SU" --to done --no-cleanup >/dev/null 2>&1

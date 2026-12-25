@@ -42,9 +42,9 @@
 #       (its koto/links/held-by/ link), and whose basis names a question S
 #       raised, by that harness, on the visit the move leaves, that its
 #       escalation target answered `go on to <to>` before the move: a
-#       verified person, or an anchor above S's holder along koto's
-#       dispatched-by links (or a session such an anchor holds), answered by
-#       a harness behind that anchor (target_said). The harness checks catch
+#       person whose answer counts on this machine, or an anchor above S's
+#       holder along koto's dispatched-by links (or a session such an anchor
+#       holds), answered by a harness behind that anchor (target_said). The harness checks catch
 #       mistakes, not a hostile caller (target_said says why).
 #       Only a check on the caller's own run passes --cited; a check on
 #       another session's run never does.
@@ -506,8 +506,8 @@ escalation_chain() {
 # question <session> raised as <question id>, by one of <openers> (a JSON
 # array of harness ids: every harness koto recorded opening the run's holder,
 # more than one when the anchor was opened again), answered by the run's
-# escalation target. That is a verified person when a person is the addressee;
-# otherwise the addressee must be in <chain> (escalation_chain of the run's
+# escalation target. That is a person whose answer counts on this machine when
+# a person is the addressee; otherwise the addressee must be in <chain> (escalation_chain of the run's
 # holder, so never the opener's own anchor or a sibling's), or a session held
 # by an anchor in it, and the answer's observed harness one behind that
 # anchor. The answer, in effect, reads `go on to <to>`, case and outer spaces
@@ -561,9 +561,14 @@ target_said() {
     jq -e '.status == null or .status == "in-effect"' <<<"$shown" >/dev/null || return 1
     case "$kind" in
         person)
+            # An answer counts as the person's when koto reads it verified, or
+            # reads it as given through an app (`program`) and says it counts
+            # on this machine; the reading alone is never enough.
             # koto shows reading at the top level; older shows kept it inside
             # the decision, which origin-hold.sh reads the same way.
-            jq -e '(.reading // .decision.reading) == "verified" and .decision.decider.kind == "person"' <<<"$shown" >/dev/null || return 1 ;;
+            jq -e '((.reading // .decision.reading) as $r
+                    | $r == "verified" or ($r == "program" and .counted == true))
+                and (.decision.decider.kind == "person")' <<<"$shown" >/dev/null || return 1 ;;
         anchor | session)
             if [ "$kind" = anchor ]; then held=$name; else held=$(holder_anchor "$name"); fi
             [ -n "$held" ] || return 1
@@ -786,8 +791,8 @@ directed-since)
         # written into, not the writer, so it proves nothing). Its basis names
         # a question this run raised on the visit the move leaves, which its
         # escalation target answered `go on to <that state>` before the move
-        # (target_said): a verified person, or an anchor above the run's
-        # holder as koto links them, never the opener's own anchor or a
+        # (target_said): a person whose answer counts on this machine, or an
+        # anchor above the run's holder as koto links them, never the opener's own anchor or a
         # sibling's. A run with no holder, an entry with no harness, and an
         # entry citing no such answer cite nothing. OPENERS is a set on
         # purpose: an anchor opened again records its harness again. The
