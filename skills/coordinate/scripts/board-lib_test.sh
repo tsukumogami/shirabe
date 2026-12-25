@@ -7,6 +7,10 @@
 #
 # gh is a shell function here, so nothing leaves the host.
 #
+# Each of these checks waits for something to happen (a sleep to start, a
+# watcher to reach its trap), and each has a control beside it that plants the
+# fault: the thing never happens, and the check has to notice.
+#
 # Usage: bash skills/coordinate/scripts/board-lib_test.sh
 # Exit codes: 0 all pass; 1 a failure. bash 3.2.
 set -uo pipefail
@@ -24,6 +28,28 @@ FAIL=0
 ok()  { PASS=$((PASS + 1)); printf 'ok   %s\n' "$1"; }
 bad() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n     %s\n' "$1" "${2-}"; }
 eq()  { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1" "want [$2], got [$3]"; fi; }
+
+# The stand-ins below run in the background, where bash 3.2 ends a function at
+# `command <program>` with that program's status: nothing after the call runs,
+# and a wait loop reads as a success at its first turn. So they call sleep by
+# its path.
+SLEEP=$(type -P sleep) || { echo "board-lib_test: no sleep on PATH" >&2; exit 1; }
+# gh_until <test> <file>: gh's stand-in body. It ends 0 once `[ <test> <file> ]`
+# holds, and 1, noting it in $T/gave_up, after GH_TURNS turns 0.1 s apart.
+GH_TURNS=50
+gh_until() {
+    local i=0
+    until [ "$1" "$2" ]; do
+        if [ "$i" -ge "$GH_TURNS" ]; then echo "$2" >>"$T/gave_up"; return 1; fi
+        "$SLEEP" 0.1
+        i=$((i + 1))
+    done
+}
+# gave_up <case> <file>: the read before it failed, and because gh waited for
+# <file> in vain, on both of bl_gh's attempts.
+gave_up() {
+    eq "$1" "1 read $2 $2" "$RC $(cat "$T/out.fail" 2>/dev/null) $(tr '\n' ' ' <"$T/gave_up" | sed 's/ $//')"
+}
 
 # --- a quick read leaves no sleep behind ----------------------------------------------
 
@@ -59,19 +85,33 @@ sleeps_left() {
 # it after the read; gh fails the case if the sleep never starts.
 sleep() {
     if is_deadline_sleep "$1"; then exec sh -c 'trap "" TERM; echo $$ >>"$0"; exec sleep "$1"' "$T/sleeps" "$1"; fi
-    command sleep "$@"
+    "$SLEEP" "$@"
 }
-gh() { local i=0; until [ -s "$T/sleeps" ]; do [ "$i" -ge 50 ] && return 1; command sleep 0.1; i=$((i + 1)); done; }
+gh() { gh_until -s "$T/sleeps"; }
 : >"$T/sleeps"
 BL_START=$SECONDS
 bl_gh "$T/out" api x
 eq "a read whose deadline sleep ignores TERM returns 0" 0 "$?"
 sleeps_left "no deadline sleep left running when it ignores TERM"
+# The control: the recording sleep never starts (a plain one runs in its
+# place, for longer than gh waits), so gh waits in vain and gives up.
+sleep() {
+    if is_deadline_sleep "$1"; then exec "$SLEEP" 5; fi
+    "$SLEEP" "$@"
+}
+: >"$T/sleeps"
+: >"$T/gave_up"
+GH_TURNS=3
+BL_START=$SECONDS
+bl_gh "$T/out" api x 2>/dev/null
+RC=$?
+GH_TURNS=50
+gave_up "control: the read fails when its deadline sleep never starts" "$T/sleeps"
 # A gh that returns at once is the case that left the old watchdog's sleep
 # running most often: its TERM landed before the watchdog had the sleep's pid.
 sleep() {
     if is_deadline_sleep "$1"; then exec sh -c 'echo $$ >>"$0"; exec sleep "$1"' "$T/sleeps" "$1"; fi
-    command sleep "$@"
+    "$SLEEP" "$@"
 }
 gh() { :; }
 : >"$T/sleeps"
@@ -89,25 +129,62 @@ sleeps_left "30 quick reads leave no deadline sleep running"
 # --- a TERM dropped as the watcher's trap goes in -------------------------------------
 
 # bash ignores a TERM that reaches a shell while `trap` installs its handler.
-# A watcher that ignores TERM for a second before its trap goes in stands in
-# for that, and the read ends once the watcher is inside that second, so the
-# first TERM to the watcher is the one dropped. The read still returns well
-# before its 20-second deadline. gh fails the case if the watcher never gets
-# there.
+# A watcher that ignores TERM until the caller has sent one stands in for that,
+# and the read ends once the watcher ignores it, so the first TERM to the
+# watcher is always the one dropped. The caller has to send another: the
+# handler notes in $T/termed that one arrived. A caller that sends no second
+# one still returns, once it kills the watcher some five seconds later, so how
+# long the read took says nothing.
 export BOARD_DEADLINE_SECS=20
 BL_DEADLINE=20
-trap() { builtin trap '' TERM; : >"$T/ignoring"; command sleep 1; builtin trap "$@"; }
-gh() { local i=0; until [ -e "$T/ignoring" ]; do [ "$i" -ge 50 ] && return 1; command sleep 0.1; i=$((i + 1)); done; }
+# Only the watcher's first trap is held back. Its handler's own `trap "" TERM`
+# goes straight in.
+trap() {
+    local i=0 handler=$1
+    if [ -z "$handler" ]; then builtin trap "$@"; return; fi
+    shift
+    builtin trap '' TERM
+    : >"$T/ignoring"
+    until [ -s "$T/terms" ] || [ "$i" -ge 100 ]; do "$SLEEP" 0.1; i=$((i + 1)); done
+    builtin trap ": >'$T/termed'; $handler" "$@"
+}
+# kill: logs each TERM in $T/terms once it is sent. With TERMS=once only the
+# first is sent, and each later one is logged as held.
+kill() {
+    if [ "$1" != -TERM ]; then builtin kill "$@"; return; fi
+    if [ "$TERMS" = once ] && [ -s "$T/terms" ]; then echo held >>"$T/terms"; return 0; fi
+    builtin kill "$@"
+    echo sent >>"$T/terms"
+}
+gh() { gh_until -e "$T/ignoring"; }
+# dropped_term <TERMS>: one read whose watcher drops the first TERM. Sets RC.
+dropped_term() {
+    TERMS=$1
+    rm -f "$T/ignoring" "$T/termed"
+    : >"$T/terms"
+    BL_START=$SECONDS
+    bl_gh "$T/out" api x
+    RC=$?
+}
+dropped_term all
+eq "a TERM the watcher drops as its trap goes in is sent again" "0 arrived" \
+    "$RC $([ -e "$T/termed" ] && echo arrived || echo "no TERM arrived")"
+# The control: a caller that sends TERM once. The read returns all the same.
+dropped_term once
+eq "control: no TERM arrives when the caller sends only one" "0 no TERM arrived, 1 sent, some held" \
+    "$RC $([ -e "$T/termed" ] && echo arrived || echo "no TERM arrived"), $(grep -c sent "$T/terms") sent, $(grep -q held "$T/terms" && echo some || echo none) held"
+unset -f trap
+# The control: a watcher that never gets to its trap's stand-in.
+rm -f "$T/ignoring"
+: >"$T/gave_up"
+TERMS=all
+GH_TURNS=3
 BL_START=$SECONDS
-START=$(date +%s)
-bl_gh "$T/out" api x
+bl_gh "$T/out" api x 2>/dev/null
 RC=$?
-unset -f trap gh
-if [ "$RC" -eq 0 ] && [ $(( $(date +%s) - START )) -lt 10 ]; then
-    ok "a TERM the watcher drops as its trap goes in doesn't hold the read"
-else
-    bad "a TERM the watcher drops as its trap goes in doesn't hold the read" "status $RC after $(( $(date +%s) - START ))s"
-fi
+GH_TURNS=50
+unset -f gh kill
+gave_up "control: the read fails when its watcher never gets there" "$T/ignoring"
 
 # --- a read past the deadline ---------------------------------------------------------
 
