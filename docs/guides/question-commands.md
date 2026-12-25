@@ -1220,8 +1220,8 @@ list too:
 - **A pick from the latest turn** passes over an entry koto doesn't count only
   when the entry's time is before the prompt the pick was made in. With a later
   time, no time, or one that can't be read, it is refused. An entry koto
-  counts beside the answer in effect is passed over only when its time is before
-  the pick itself.
+  counts beside the answer or close in effect, a session's own close included,
+  is passed over only when its time is before the pick itself.
 - **A file koto couldn't read**, listed as `unreadable` or named in koto's
   `unread`, stops a pick from an earlier turn. A pick from the latest turn is
   recorded, and the output's `not_read` names the file or part and says it could

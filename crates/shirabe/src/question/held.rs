@@ -120,8 +120,9 @@ pub fn check(
     let effect = h.closing().and_then(names);
     let mut found = InTheWay {
         // Asked of this question only. An earlier one it was handed on from
-        // can read as closed with nothing named, but whatever answered or
-        // closed that one is in its own `entries`, which are read below.
+        // reads so when it was itself reversed, which koto doesn't list and
+        // which says nothing about this one. koto does list every answer to
+        // it in its `entries`, which are read below.
         unnamed: !h.open() && h.closing().is_none(),
         ..InTheWay::default()
     };
