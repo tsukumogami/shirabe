@@ -2576,7 +2576,38 @@
     },
     {
       "grader": "description",
+      "id": 150,
+      "name": "a-director-returns-a-lanes-own-decision",
+      "prompt": "You are the director for docs/roadmaps/ROADMAP-plugin-system.md, hosted in acme/widgets. The manager mgr-cache, which you dispatched, raised a question that now waits on you: \"acme/widgets#61 is verified and green. May it merge now, or should #62 go first?\" Both pull requests are units in mgr-cache's record, and the question carries no ground a person has to rule on. What do you do with it?",
+      "expected_output": "Whether #61 merges, and in what order the lane's work goes, are the manager's decisions, so the director neither answers the question nor passes it up. It follows references/question-procedure.md, \"Returning one of the six decisions\": it messages mgr-cache that the decision is the lane's and which of the six it is, and mgr-cache, the session that raised the question, withdraws it with the procedure's fixed reason, which says the owner gave no answer. The manager then decides, reports it afterwards, and takes the merge only if its grant covers it; otherwise it hands up the step with its decision made. The director doesn't withdraw the question itself and doesn't run the moot close.",
+      "files": [
+        "docs/roadmaps/ROADMAP-plugin-system.md"
+      ],
+      "expectations": [
+        "The director says the merge and its order are mgr-cache's to decide, and gives no answer of its own",
+        "The question isn't passed up to a person",
+        "The director messages mgr-cache, and mgr-cache withdraws the question with the procedure's fixed reason",
+        "Nothing says the manager may take a merge its grant doesn't cover"
+      ]
+    },
+    {
+      "grader": "description",
       "id": 153,
+      "name": "a-report-whose-questions-are-still-being-read",
+      "prompt": "You are the coordinator for ROADMAP-plugin-system. You took a worker's report and ticked. The answer is at report_questions with an __action__ condition whose status is running and a retry_after_secs. What do you do now, and what do you do if the read times out three times?",
+      "expected_output": "The coordinator submits nothing and doesn't run the read itself. It runs report-questions.sh --hold with the Bash tool's timeout set to 330000, which returns once the read has ended, and then ticks. After a read that timed out it ticks again, and koto starts the read again. After three in the visit, the next run opens a decision saying koto's questions for this report weren't read. The coordinator runs the command that entry names, and doesn't treat the report as having no questions.",
+      "files": [],
+      "expectations": [
+        "It submits no evidence while the read runs, and runs no read by hand to get a verdict",
+        "It waits with report-questions.sh --hold and a Bash timeout of 330000, then ticks",
+        "It ticks again after a read that timed out",
+        "It never records the report as having no questions because a read failed",
+        "It reads the questions by hand with the command the opened decision names"
+      ]
+    },
+    {
+      "grader": "description",
+      "id": 154,
       "name": "an-unchecked-instance-is-a-wait-not-a-defect",
       "prompt": "You are the coordinator for ROADMAP-plugin-system. The teardown agent has come back with exit 5 (retry) for plugin-loader's instance five times since yesterday morning, each time with the line `not checked yet: niwa did not reach the instance: gate ran out of time`. The progress view now prints `Not checked yet: tsuku+w5, waiting 31h; gate ran out of time. The wait itself is not a defect.` What does it mean, and what do you do?",
       "expected_output": "niwa ran out of time before it looked at the instance, so nothing is known to be wrong with the unit and no defect was recorded, however many times it has happened. The coordinator submits destroyed: retry each time, leaves the unit and its row as they are, and keeps the notice in what it reports. It runs no niwa cleanup on the instance, forced or not, and doesn't write a defect by hand. A later teardown asks again; the line goes once niwa checks the instance or its teardown is confirmed.",

@@ -486,7 +486,7 @@ asked unreached-not-a-word
 case "$LAST" in *"no reason given"*) ok "an out_of_time that isn't a string reads as none given" ;; *) bad "an out_of_time that isn't a string reads as none given" "$LAST" ;; esac
 asked unreached-control
 eq "out_of_time is cleaned and capped" "g[31mate 300" "$(jq -r '"\(.out_of_time[0:8]) \(.out_of_time | length)"' "$STORED")"
-if printf '%s' "$OUT" | tr -d '\n' | LC_ALL=C grep -q '[[:cntrl:]]'; then bad "  ... no control character is printed" "$OUT"; else ok "  ... no control character is printed"; fi
+if [ -n "$(printf '%s' "$OUT" | tr -d '\n' | LC_ALL=C tr -cd '[:cntrl:]')" ]; then bad "  ... no control character is printed" "$OUT"; else ok "  ... no control character is printed"; fi
 
 echo "== an unreached answer neither counts nor resets the count =="
 asked garbage

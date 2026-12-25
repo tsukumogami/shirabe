@@ -97,6 +97,12 @@
 # `self-skipped (declared)`, and with CI set and not empty an undeclared one
 # fails the suite. Each harness's stderr is merged into its output.
 #
+# A harness that reaches the real gh fails, whatever it exits with, and the
+# report names the call (scripts/lib/suite-run.sh, "The gh guard"): on either
+# backend it starts with the GitHub tokens unset and a `gh` first on PATH that
+# records and refuses. Without that library there is no guard, and the run says
+# so.
+#
 # Exit codes:
 #   0 - the suite passed on the floor
 #   1 - the suite failed on the floor
@@ -414,6 +420,23 @@ harness_verdict() {
     esac
 }
 
+# make_floor_gh: the gh guard's recorder for one suite's harnesses, in
+# FLOOR_GH_DIR, a directory of the host's that the docker backend mounts
+# writable. The backend puts it first on the harnesses' PATH; run_harnesses
+# empties its record before each harness and reads it after. Empty, with a line
+# saying so, without the library.
+FLOOR_GH_DIR=""
+make_floor_gh() {
+    FLOOR_GH_DIR=""
+    if [ "$FLOOR_LIB" != 1 ]; then
+        echo "check-bash-floor: no $SCRIPT_DIR/lib/suite-run.sh, so no gh guard: a harness that reaches the real gh goes unreported" >&2
+        return 0
+    fi
+    mktempdir
+    suite_run_gh_recorder "$MKTEMP_RESULT/gh" || die "could not make the gh guard's recorder"
+    FLOOR_GH_DIR="$MKTEMP_RESULT/gh"
+}
+
 # run_harnesses <suite> <label> <command>...: runs each of the suite's
 # harnesses as `<command>... <script>`, one `--- bash 3.2 (<label>): <script>`
 # line before each, and returns 1 if any of them failed.
@@ -458,12 +481,18 @@ run_harnesses() {
         # The output still streams, stderr merged into it, and a copy is kept
         # for the verdict: a harness that skipped itself says why in it.
         rc=0
+        [ -z "$FLOOR_GH_DIR" ] || : > "$FLOOR_GH_DIR/calls"
         if [ "$sliced" = 1 ]; then
             (unset SUITE_SLICE SUITE_SLICE_COSTS; "$@" "$script" </dev/null 3<&- 2>&1) | tee "$log" || rc=$?
         else
             "$@" "$script" </dev/null 3<&- 2>&1 | tee "$log" || rc=$?
         fi
         harness_verdict "$suite" "$script" "$rc" "$log"
+        if [ -n "$FLOOR_GH_DIR" ] && [ -s "$FLOOR_GH_DIR/calls" ]; then
+            HV_RESULT=failed HV_FAIL=1 HV_REASON=""
+            echo "check-bash-floor: $suite: $script exited $rc and reached the real gh; give it a stand-in (the gh guard, scripts/lib/suite-run.sh):"
+            suite_run_gh_calls "$FLOOR_GH_DIR" | sed 's/^/    /'
+        fi
         [ "$HV_FAIL" = 0 ] || status=1
         case "$HV_RESULT" in
             passed|failed) ran_ids="$ran_ids$script
@@ -533,7 +562,8 @@ musl_triple() {
 }
 
 # The floor image is musl-based and a locally built shirabe is glibc-linked, so
-# the host binary cannot execute inside it. Build (or reuse) a static musl one.
+# the host binary cannot execute inside it. Build a static musl one, found where
+# cargo put it (scripts/lib/tree-shirabe.sh); cargo reuses one that is current.
 #
 # Sets SHIRABE_FLOOR_BIN. Not being able to produce a binary is an exit 2 - the
 # floor was never reached - and must not be reported as the suite failing on
@@ -541,7 +571,7 @@ musl_triple() {
 # would have made of it.
 SHIRABE_FLOOR_BIN=""
 resolve_shirabe_bin() {
-    local triple bin
+    local triple
 
     if [ -n "${SHIRABE_BIN:-}" ]; then
         [ -x "$SHIRABE_BIN" ] || die "SHIRABE_BIN is set but not executable: $SHIRABE_BIN"
@@ -551,25 +581,22 @@ resolve_shirabe_bin() {
     fi
 
     triple=$(musl_triple) || die "no musl target known for $(uname -m); build a static shirabe yourself and pass it in SHIRABE_BIN"
-    bin="$REPO_ROOT/target/$triple/release/shirabe"
-
-    if [ ! -x "$bin" ]; then
-        echo "check-bash-floor: building a static shirabe for the floor container" >&2
-        echo "check-bash-floor: cargo build --release --locked --target $triple -p shirabe" >&2
-        if ! ( cd "$REPO_ROOT" && cargo build --release --locked --target "$triple" -p shirabe ) >&2; then
-            echo "" >&2
-            echo "check-bash-floor: that build is how the plan and execute harnesses get a" >&2
-            echo "  binary the musl floor container can run. If the target is missing:" >&2
-            echo "" >&2
-            echo "    rustup target add $triple" >&2
-            echo "" >&2
-            echo "  Or pass one in directly: SHIRABE_BIN=/path/to/static/shirabe" >&2
-            exit 2
-        fi
+    # shellcheck source=scripts/lib/tree-shirabe.sh
+    . "$SCRIPT_DIR/lib/tree-shirabe.sh" || die "cannot source $SCRIPT_DIR/lib/tree-shirabe.sh"
+    echo "check-bash-floor: building a static shirabe for the floor container, unless its build is current" >&2
+    echo "check-bash-floor: cargo build --release --locked --target $triple -p shirabe" >&2
+    if ! tree_shirabe "$REPO_ROOT" "$triple"; then
+        echo "" >&2
+        echo "check-bash-floor: no static shirabe: $TREE_SHIRABE_WHY" >&2
+        echo "check-bash-floor: that build is how the plan and execute harnesses get a" >&2
+        echo "  binary the musl floor container can run. If the target is missing:" >&2
+        echo "" >&2
+        echo "    rustup target add $triple" >&2
+        echo "" >&2
+        echo "  Or pass one in directly: SHIRABE_BIN=/path/to/static/shirabe" >&2
+        exit 2
     fi
-
-    [ -x "$bin" ] || die "expected a built binary at $bin"
-    SHIRABE_FLOOR_BIN="$bin"
+    SHIRABE_FLOOR_BIN="$TREE_SHIRABE_BIN"
 }
 
 # -- docker backend -----------------------------------------------------------
@@ -772,7 +799,7 @@ bind_ro() {
 
 run_suite_docker() {
     local suite="$1"
-    local shirabe_bin stub_dir d
+    local shirabe_bin stub_dir d inject=""
     # Always non-empty, so `set -u` never meets an empty array expansion -
     # which is itself a bash 3.2 trap, and this script runs on the floor too.
     local args
@@ -805,6 +832,16 @@ EOF
     # 1777 because on a rootful daemon the container user owns nothing here.
     args=("${args[@]}" --tmpfs "$FLOOR_HOME:rw,exec,mode=1777" -e "HOME=$FLOOR_HOME" -e TMPDIR=/tmp)
 
+    # The one writable mount: the record of the harnesses' gh calls, which
+    # this script reads on the host. bind_ro writes the mount; taking its
+    # `readonly` off the end makes it writable.
+    make_floor_gh
+    if [ -n "$FLOOR_GH_DIR" ]; then
+        bind_ro "$FLOOR_GH_DIR" "$INJECT_DIR/gh"
+        args=("${args[@]}" --mount "${BIND_RO_RESULT%,readonly}")
+        inject="$INJECT_DIR/gh:"
+    fi
+
     if suite_needs_shirabe "$suite"; then
         resolve_shirabe_bin
         shirabe_bin="$SHIRABE_FLOOR_BIN"
@@ -830,8 +867,11 @@ EOF
         bind_ro "$stub_dir" "$INJECT_DIR/bin"
         args=("${args[@]}" --mount "$BIND_RO_RESULT")
         args=("${args[@]}" -e "SHIRABE_BIN=$INJECT_DIR/shirabe")
-        args=("${args[@]}" -e "PATH=$INJECT_DIR/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
+        inject="$inject$INJECT_DIR/bin:"
     fi
+    # The image's own PATH, behind what this run puts in front of it.
+    [ -z "$inject" ] \
+        || args=("${args[@]}" -e "PATH=$inject/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
 
     # A list that passes its slice through hands it to the container, which
     # sees no host variable it isn't given.
@@ -857,8 +897,10 @@ system_bash_is_floor() {
 }
 
 run_suite_system() {
-    local suite="$1"
+    local suite="$1" real_gh
     local shim
+    # Always non-empty, for the same reason as run_suite_docker's.
+    local launch
 
     system_bash_is_floor || die "/bin/bash is not 3.2 here ($(/bin/bash -c 'echo $BASH_VERSION' 2>/dev/null || echo absent)); use --backend docker"
     # The full version, once, so a leg that goes red later shows at a glance
@@ -874,7 +916,20 @@ run_suite_system() {
     shim="$MKTEMP_RESULT"
     ln -s /bin/bash "$shim/bash"
 
-    run_harnesses "$suite" /bin/bash in_repo env "PATH=$shim:$PATH" /bin/bash
+    # The gh guard: its recorder goes behind the shim and in front of the
+    # caller's PATH, with the environment suite_run_gh_guard gives.
+    make_floor_gh
+    launch=(env)
+    if [ -n "$FLOOR_GH_DIR" ]; then
+        launch=(env -u GH_TOKEN -u GITHUB_TOKEN -u GH_ENTERPRISE_TOKEN -u GITHUB_ENTERPRISE_TOKEN)
+        if [ -z "${SHIRABE_TEST_REAL_GH+set}" ]; then
+            real_gh=$(type -P gh) || real_gh=""
+            launch=("${launch[@]}" "SHIRABE_TEST_REAL_GH=$real_gh")
+        fi
+    fi
+
+    run_harnesses "$suite" /bin/bash in_repo "${launch[@]}" \
+        "PATH=$shim:${FLOOR_GH_DIR:+$FLOOR_GH_DIR:}$PATH" /bin/bash
 }
 
 # in_repo <command>...: runs the command from the checkout's root, in a

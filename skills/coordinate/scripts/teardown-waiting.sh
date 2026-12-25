@@ -20,13 +20,17 @@
 #       It was checked, or its teardown was confirmed: drop its entry.
 #       Nothing is written when there is none. A stranded unit's row is
 #       retired with nobody having checked its instance, so the coordinator
-#       runs this by hand once that instance is checked or gone.
+#       runs this by hand once niwa has answered `removed` or `held` for it
+#       (not `could-not-check`, and not `reached: false`), or a `niwa list
+#       --json` that succeeded at the workspace's root no longer names it and
+#       its directory is gone.
 #   teardown-waiting.sh overdue --session <s>
 #       One line per instance waiting longer than the limit, nothing for none.
 #
 # A key that can't be read is never written over, so one failed read can't
 # drop the other instances' entries. One that reads but holds no JSON object
 # names nobody: clear and overdue fail on it, and note says so and starts over.
+# Only the run that holds the key ever writes it, so a write takes no lock.
 #
 # Exit codes: 0 done; 2 the key couldn't be read or written; 64 usage.
 #

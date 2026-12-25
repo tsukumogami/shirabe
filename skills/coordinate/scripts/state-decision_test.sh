@@ -415,6 +415,10 @@ ev
 eq "release: a null question list from pending stops it with exit 2, passing nothing up" "2|" "$RC|$(shirabe_calls pass-up)"
 case "$(cat "$T/err")" in *TREE-UNREAD-MARK*"couldn't read what waits on the owner"*) ok "  ... naming pending's tree_error and why it stopped" ;;
     *) bad "  ... naming pending's tree_error and why it stopped" "$(cat "$T/err")" ;; esac
+# The same with what this machine's store holds listed beside the null lists.
+four_and_two '{"questions":null,"needs":null,"store":{"questions":[],"needs":[]},"listing":"partial","unread":["tree"],"tree_unread":null,"tree_error":{"code":"koto_timeout","message":"TREE-UNREAD-MARK"}}'
+ev
+eq "release: a null list beside a store read stops it with exit 2, passing nothing up" "2|" "$RC|$(shirabe_calls pass-up)"
 # A fifth --escalate for the target queues: nothing is passed up until a place frees.
 four_and_two '{"questions":[]}'
 put_decisions "$(sec | jq -c '.entries | map(if .decision == "5" then .verdict = "" | .grounds = "" | .target = "" else . end)')" 10
@@ -691,6 +695,25 @@ listed "[$QITEM]"
 words '{}'
 eq "--open-from-report: an identity already held adds no entry" "1|2" "$(sec | jq -r '"\(.entries | length)|\(.next)"')"
 case "$(f 1 evidence)" in *"reported again"*) ok "  ... only a line saying it was reported again" ;; *) bad "  ... only a line saying it was reported again" "$(f 1 evidence)" ;; esac
+
+# The item for koto's questions that weren't read (report-questions.sh).
+UITEM='{"index":1,"kind":"question","unread":true,"text":"Does worker w1 have a question open at this run?","options":["none open -- a","open -- b"],"source":"self","addressed":false,"cite":null}'
+setup "[]" 1
+listed "[$UITEM]"
+words '{"1":{"question":"in other words","options":["a -- b"]}}'
+eq "--open-from-report: a wording for the unread item is refused" 65 "$RC"
+words '{}'
+eq "--open-from-report: the unread item opens a proposed entry in its own words, Source self" \
+    "proposed|self [$RUN report $RSEQ.1]|Does worker w1 have a question open at this run?" "$(f 1 state)|$(f 1 source)|$(f 1 question)"
+# Beside a question of the report's own, which the coordinator words.
+setup "[]" 1
+listed "[$UITEM,{\"index\":2,\"kind\":\"question\",\"text\":\"ship it?\",\"source\":\"worker w1\",\"addressed\":false,\"cite\":null}]"
+words '{}'
+eq "--open-from-report: beside the unread item, the text's question still needs its wording" 65 "$RC"
+words '{"2":{"question":"Ship now?","options":["ship -- a","hold -- b"]}}'
+eq "--open-from-report: the unread item and a worded question open together, each with its own source" \
+    "0 2|self [$RUN report $RSEQ.1]|Does worker w1 have a question open at this run?|worker w1 [$RUN report $RSEQ.2]|Ship now?" \
+    "$RC $(sec | jq -r '.entries | length')|$(f 1 source)|$(f 1 question)|$(f 2 source)|$(f 2 question)"
 
 # A withdrawal naming a question identity reaches the entry held by it.
 setup "[$(E 1 escalated "$HELD_ESC")]" 2

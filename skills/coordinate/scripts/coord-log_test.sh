@@ -8,7 +8,8 @@
 # state's or session's seal, an unsealed token), seal --file and check --key,
 # capture with and without --for and --state, directed-since, run-facts (the
 # found tokens it accepts, no record number, and no run-store subcommand),
-# run-start, vars, entered, entry, evidence (--where, --has), captures,
+# run-start, action-runs (what counts as a failed run, and only since the
+# latest entry), vars, entered, entry, evidence (--where, --has), captures,
 # keys-before, unit (the message and leg paths), count, slug, live-session --all, live-runs, wakes,
 # wake-record (each cause, a ring resolved to report or question, causes naming a
 # question that arrived beside a report, the unit
@@ -20,7 +21,10 @@
 # plugin root (and, after the plugin is rewritten in place, by the template
 # path koto compiled the run from and the compiled copy it runs), and
 # coord-verdict.sh's exit codes for a valid, a stale and an unknown token,
-# and its refusal of the retired handoff file's `predecessor handoff:<sha>`.
+# its refusal of the retired handoff file's `predecessor handoff:<sha>`, and
+# the detail it prints on a hold at record and verified_confirm: this visit's
+# expectation and reason, and no value when the key is absent, unreadable or
+# from another visit or verdict, the exit code 4 throughout.
 #
 # Usage: bash skills/coordinate/scripts/coord-log_test.sh
 set -uo pipefail
@@ -349,6 +353,47 @@ for w in unauthorized move rendered unparseable handoff-missing title-stale land
     V=$(disc_tok "$w 1")
     bash "$CV" --session "$DS" --state record_find --capture "$V" 2> /dev/null; eq "coord-verdict knows no $w" 3 $?
 done
+echo "== a hold at record or verified_confirm prints its detail =="
+# hold <state> <detail JSON, or none>: coord-verdict.sh on a `waiting` sealed at
+# <state>'s latest visit, with that detail in the key; sets ERR and RC.
+hold() {
+    local k="$KOTO_STORE/context/$HS/coord/record_confirm.json"
+    mkdir -p "${k%/*}"; rm -f "$k"
+    [ "$2" = none ] || printf '%s' "$2" > "$k"
+    bash "$CV" --session "$HS" --state "$1" --capture "$(bash "$CL" seal --session "$HS" --state "$1" --token waiting)" > "$T/out" 2> "$T/err"; RC=$?
+    ERR=$(cat "$T/err")
+}
+HS=coordinate-roadmap-holds-20260926T080000Z
+found_session "$HS" "$(roadmap_vars holds)"
+detail() { jq -nc --arg v "$1" --arg n "$2" '{verdict: $v, visit: $n, expectation: "a row\nfor alpha", reason: "not yet:\ta row"}'; }
+for st in record verified_confirm; do
+    log_to "$HS" wait "$st"
+    OLD=$(bash "$CL" entry --session "$HS" --state "$st"); OLD=${OLD%% *}
+    log_to "$HS" wait "$st"
+    NEW=$(bash "$CL" entry --session "$HS" --state "$st"); NEW=${NEW%% *}
+    hold "$st" "$(detail waiting "$NEW")"
+    eq "$st: a hold still exits 4" 4 "$RC"
+    eq "$st: it prints the expectation, then the reason last, a line each" "$st expects: a row for alpha
+$st not met: not yet: a row" "$(tail -n 2 <<<"$ERR")"
+    eq "$st: and nothing on stdout" "" "$(cat "$T/out")"
+    while IFS='|' read -r what d; do
+        hold "$st" "$d"
+        eq "$st: $what: still exits 4" 4 "$RC"
+        case "$ERR" in *alpha*|*"a row"*) bad "$st: $what: prints no value" "$ERR" ;; *) ok "$st: $what: prints no value" ;; esac
+        case "$(tail -n 1 <<<"$ERR")" in *"couldn't be read"*) ok "$st: $what: says so, last" ;; *) bad "$st: $what: says so, last" "$ERR" ;; esac
+    done <<EOF
+no key|none
+an unreadable key|a row {
+an earlier visit's detail|$(detail waiting "$OLD")
+another verdict's detail|$(detail confirmed "$NEW")
+a detail with no visit|{"verdict":"waiting","expectation":"a row","reason":"a row"}
+EOF
+done
+log_to "$HS" wait land
+hold land "$(detail waiting "$NEW")"
+eq "a hold at another state exits 4" 4 "$RC"
+eq "  ... and prints only its own line" 1 "$(wc -l < "$T/err" | tr -d ' ')"
+
 echo "== wakes =="
 WS=coordinate-roadmap-wakes-20260926T080000Z
 found_session "$WS" "$(roadmap_vars wakes)"
@@ -551,6 +596,28 @@ msg report alpha "$(printf '```\n  === RESULT ===\n  session=issue_8\n  review_r
 eq "an indented block in a fence is read, its lines trimmed" 'issue_8 {"a":7}' "$(rl --unit alpha --line review_round | jq -r '"\(.session) \(.value)"')"
 rl --unit alpha --line Review-Round > /dev/null 2>&1; eq "a key outside [a-z][a-z0-9_]*: usage" 64 $?
 rl --unit alpha > /dev/null 2>&1; eq "no --line: usage" 64 $?
+
+echo "== action-runs =="
+AR=coordinate-runs-20260926T080000Z
+found_session "$AR" "$(roadmap_vars runs)"
+ar() { bash "$CL" action-runs --session "$AR" --state report_questions 2>/dev/null; }
+act() { log_ev "$AR" default_action_executed "$(jq -nc --arg s "$1" --argjson c "$2" --arg e "$3" '{state: $s, exit_code: $c, stderr: $e}')"; }
+ar > /dev/null; eq "action-runs: a state never entered exits 2" 2 $?
+log_to "$AR" reconcile report_questions 2026-09-26T09:30:00.000Z
+eq "action-runs: a fresh entry has no failed run and no run" '0||2026-09-26T09:30:00.000Z' "$(ar | jq -r '"\(.failed)|\(.run)|\(.entered)"')"
+log_ev "$AR" background_started '{"state":"report_questions","run_id":"r1"}'
+act report_questions -1 "first"
+act report_facts 2 "another state's"
+log_ev "$AR" background_started '{"state":"report_questions","run_id":"r2"}'
+act report_questions 137 "second"
+act report_questions 0 ""
+eq "action-runs: a loss and a signal count, a good run and another state's don't; stderr is the last one's" "2|r2|second" "$(ar | jq -r '"\(.failed)|\(.run)|\(.stderr)"')"
+act report_questions -1 ""
+eq "action-runs: a last failed run that wrote nothing leaves stderr empty" "3|" "$(ar | jq -r '"\(.failed)|\(.stderr)"')"
+[ -d "$(ar | jq -r '.dir')" ] && ok "action-runs: dir is the session's directory" || bad "action-runs: dir is the session's directory" "$(ar)"
+log_to "$AR" report_questions wait; log_to "$AR" report_facts report_questions
+eq "action-runs: a new entry starts again" "0|" "$(ar | jq -r '"\(.failed)|\(.run)"')"
+bash "$CL" action-runs --session "$AR" > /dev/null 2>&1; eq "action-runs: no --state: usage" 64 $?
 
 echo "== live-runs --execution-dir =="
 # Only the runs koto lists under the directory, by whole components; with no

@@ -69,6 +69,7 @@ check-koto-entry-floor.yml entry-floor
 check-rule-registry.yml test-rule-registry
 check-skill-gate.yml skill-gate-suites
 check-work-on-scripts.yml test-work-on-scripts
+macos-floor.yml coordinate
 '
 
 ROOT=${CHECK_SUITE_SLICES_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}
@@ -91,7 +92,8 @@ violation() {
 
 # The job-level conditions a sliced job may carry, and only when it runs on
 # macOS alone (see the header). They are scripts/check-macos-floor-legs.sh's
-# READY_PR_IF and PUSH_ONLY_IF; a change to either belongs in both files.
+# READY_PR_IF and PUSH_ONLY_IF, and scripts/check-macos-floor-setup.sh holds
+# them too; a change to either belongs in all three files.
 READY_PR_IF="github.event_name != 'pull_request' || github.event.pull_request.draft == false"
 PUSH_ONLY_IF="github.event_name != 'pull_request'"
 

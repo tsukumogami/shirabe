@@ -186,18 +186,24 @@ attempt write one line in the body's Verification section (a `##` or `###` headi
 named Verification), outside any code fence:
 
 ```text
-Re-run attempt <n> at `<head>`: `<id>` failed[, `<id>` timed out]; reason `<reason>`; attempt <n+1> passed.
+Re-run attempt <n> at `<head>`: `<id>` failed[, `<id>` timed out]; reason `<reason>`; attempt <n+1> passed[, `<id>` skipped].
 ```
 
 - `<n>` is the line's `attempt` and `<head>` is 7 or more hex characters of its
   `head`.
 - Each command whose `exit_status` is non-zero or whose `timed_out` is true is
-  named by its `id`, in its own code span.
+  named by its `id`, in its own code span. A `null` `exit_status` without
+  `timed_out` is a command that was skipped, not one that failed.
 - `<reason>` is the line's `reason`, with backticks removed and runs of whitespace
   made one space, in one code span.
 - The last part says what the next attempt showed, `passed`, `failed` or
   `timed out`: the ledger's line for attempt n+1, or, for the last archived
-  attempt, the run's settled verification result at the same head.
+  attempt, the run's settled verification result at the same head. A command whose
+  `outcome` there is `skipped-no-signoff` is neither a pass nor a failure. When
+  every other command passed, the attempt `passed`, and the line names each skipped
+  one, `` `<id>` skipped ``, after it. Never write `` `<id>` passed `` for a command
+  that passed in neither attempt. The gate refuses it when it has the next attempt's
+  result on record; without one it can't tell, so check the line yourself.
 - No path and no log excerpt: the ledger's log paths stay in the session, and the
   body may be public. Write the reason in your own words when you submit it, since
   it reaches the body.
@@ -213,11 +219,13 @@ the shared PR is checked at the owning `/execute` session's `pr_finalization`, b
 
 ### Verification settled on hosted CI (the hosted-of-record route)
 
-A run whose local verification timed out, with no check failed, may have taken
+A run whose local verification timed out, or skipped a check that hadn't passed when
+last run at the same head and merge-base, with no check failed, may have taken
 the hosted-of-record route at `verification`'s timed-out hold. It then has the
 koto key `hosted_of_record` for this head. What the local run cut off or never
 started rests on the hosted checks alone, so the Verification part never says the
-timed-out check passed locally. The pull request follows a different rule from the
+check passed locally; for a skipped one it says that the check failed or timed out here,
+was then skipped, and rests on its hosted job. The pull request follows a different rule from the
 first push:
 
 - Open it as a draft, with the body passed by file:
@@ -248,10 +256,16 @@ with
 `"${CLAUDE_PLUGIN_ROOT}/skills/work-on/scripts/verification-route.sh" --mark-ready --session <session>`,
 which re-reads
 the pull request's head and runs `gh pr ready` only when it is still the
-record's. Don't run `gh pr ready` by hand, and don't fill the record yourself:
+record's. While the record exists, don't run `gh pr ready` by hand, and never fill the
+record yourself:
 `ci_monitor`'s `hosted_settled` gate re-reads every run and sends a record it
 can't confirm back to the read. Any commit after the route was taken voids it,
 and the run verifies the new head afresh.
+
+A later run at the same head that replaces the result (a re-run, or a twin that is
+gone) removes the record, and `hosted_record` isn't reached. When that run passes and
+the pull request is still a draft opened for the route, take the `Hosted of record:`
+lines and their reason out of its body and mark it ready with `gh pr ready`.
 
 ### A repository with no hosted CI
 
