@@ -155,25 +155,31 @@ fresh() { # a new stub directory in $CASE, with no runs and no issues
     mkdir "$CASE" && : >"$CASE/runs" && : >"$CASE/issues" && : >"$CASE/comments"
 }
 
-# suites <id> [attempt=<n>] <suite>=<passed|failed|lost>...: the jobs of one
-# run as scripts/macos-floor-verdict.sh reads them, and the run's attempt
-# (1 unless given). A lost suite is a job GitHub never gave a runner:
-# cancelled, with an empty runner_name. The watchdog runs the real verdict
-# script, so these records are what decides a failure run's verdict here.
+# suites <id> [attempt=<n>] <suite>=<passed|failed|lost|limit|stopped>...: the
+# jobs of one run as scripts/macos-floor-verdict.sh reads them, and the run's
+# attempt (1 unless given). A lost suite is a job GitHub never gave a runner:
+# cancelled, with an empty runner_name. The last two were cancelled on a
+# runner: limit is a job at its 90-minute time limit, stopped one that ended
+# 40 minutes in, as when someone cancels the run. The watchdog runs the real
+# verdict script, so these records are what decides a run's verdict here.
 suites() {
-    local id=$1 attempt=1 kv conclusion runner; shift
+    local id=$1 attempt=1 kv conclusion runner ended; shift
     jq -n -c '{name: "suites", conclusion: "success", runner_name: "GitHub Actions 1"}' >"$CASE/jobs-$id"
     for kv in "$@"; do
         case "$kv" in attempt=*) attempt=${kv#attempt=}; continue ;; esac
         runner="GitHub Actions 2"
+        ended=""
         case "${kv#*=}" in
             passed) conclusion=success ;;
             failed) conclusion=failure ;;
             lost) conclusion=cancelled; runner="" ;;
+            limit) conclusion=cancelled; ended=2026-10-22T03:30:12Z ;;
+            stopped) conclusion=cancelled; ended=2026-10-22T02:40:00Z ;;
             *) echo "suites: unknown result: $kv" >&2; exit 1 ;;
         esac
-        jq -n -c --arg n "macOS floor: ${kv%%=*}" --arg c "$conclusion" --arg r "$runner" \
-            '{name: $n, conclusion: $c, runner_name: $r, started_at: null, completed_at: null}' >>"$CASE/jobs-$id"
+        jq -n -c --arg n "macOS floor: ${kv%%=*}" --arg c "$conclusion" --arg r "$runner" --arg e "$ended" \
+            '{name: $n, conclusion: $c, runner_name: $r, started_at: null, completed_at: null}
+             + (if $e == "" then {} else {started_at: "2026-10-22T02:00:00Z", completed_at: $e} end)' >>"$CASE/jobs-$id"
     done
     echo "$attempt" >"$CASE/attempt-$id"
 }
@@ -182,7 +188,8 @@ suites() {
 # it, by default a scheduled run on main that succeeded an hour after it was
 # created. finished=<hours ago> sets when it finished.
 # A run that ended failure gets one failed suite and no suite not run, a red
-# verdict; a case that wants another verdict calls suites after adding it.
+# verdict, and one that ended cancelled two suites that never got a runner; a
+# case that wants another verdict calls suites after adding it.
 add() {
     local id=$1 created=$2; shift 2
     local status=completed conclusion=success title="macOS floor on main"
@@ -204,6 +211,8 @@ add() {
           html_url: "https://github.com/owner/repo/actions/runs/\($id)"}' >>"$CASE/runs"
     if [ "$conclusion" = failure ]; then
         suites "$id" plan=failed scope=passed
+    elif [ "$conclusion" = cancelled ]; then
+        suites "$id" plan=lost scope=lost
     fi
 }
 
@@ -530,6 +539,7 @@ fi
 
 last_line() { sed -n 's/^Last completed floor run on main: //p' <<<"$OUT"; }
 posted() { grep -q -- "-X POST" "$CASE/calls"; }
+wrote_nothing() { ! grep -qE -- "-X (POST|PATCH)" "$CASE/calls"; }
 reran_only() { # reran_only <id>: one re-run was asked for, of that run
     [ -f "$CASE/reran" ] && [ "$(cat "$CASE/reran")" = "$1" ] \
         && grep -q -- "-X POST repos/owner/repo/actions/runs/$1/rerun-failed-jobs" "$CASE/calls"
@@ -735,10 +745,10 @@ add 2 6 conclusion=failure
 add 3 10
 : >"$CASE/fail-jobs"
 run
-if [ "$RC" -eq 0 ] && has "::warning::could not read the verdict of floor run 2 after one retry; skipping it" \
+if [ "$RC" -eq 1 ] && has "could not read the verdict of floor run 2 (failure) after one retry" \
     && [ "$(grep -c 'actions/runs/2/jobs' "$CASE/calls")" = 8 ] \
-    && grep -q 'runs/3 (success' <<<"$(last_line)" && ! posted; then
-    pass "a failure run whose jobs can't be read after one retry is skipped with a warning: the older run is the last verdict, nothing re-run"
+    && ! has "The floor is current" && wrote_nothing; then
+    pass "a failure run whose jobs can't be read after one retry ends the pass with exit 1: the older run isn't taken for the last verdict"
 else
     fail "verdict read failure (rc=$RC): $OUT"
 fi
@@ -814,6 +824,170 @@ if [ "$RC" -eq 0 ] && [ -n "$named" ] && none reran dispatched created \
     pass "a failure run with no failed suite and none not run is neither counted nor re-run"
 else
     fail "failure run, nothing failed or lost (rc=$RC): $OUT"
+fi
+
+# --- A cancelled run counts only when the verdict script calls it red --------
+
+# GitHub ends a job at its time limit as cancelled, and so its run.
+fresh
+add 1 20
+add 2 6 conclusion=cancelled
+suites 2 plan=limit scope=passed
+run
+if [ "$RC" -eq 0 ] && has "The floor is current" && wrote_nothing \
+    && grep -q 'runs/2 (cancelled, but red: plan, finished .*, 5h ago)' <<<"$(last_line)"; then
+    pass "a cancelled run whose only problem is a job at its limit is main's current run, by its red verdict"
+else
+    fail "a cancelled run whose only problem is a job at its limit is passed over (rc=$RC): $OUT"
+fi
+
+fresh
+add 1 60 finished=59
+add 2 6 conclusion=cancelled
+suites 2 "coordinate (1/4)=passed" "coordinate (2/4)=passed" "coordinate (3/4)=limit" "coordinate (4/4)=passed" scope=passed
+issue 12
+run
+if [ "$RC" -eq 0 ] && did commented && did closed && none reran dispatched created \
+    && grep -qF "runs/2 (cancelled, but red: coordinate, finished" "$CASE/commented"; then
+    pass "a slice at its limit makes the run red too, and the missing-run issue closes on it"
+else
+    fail "slice at its limit (rc=$RC): $OUT"
+fi
+
+fresh
+add 1 20
+add 2 6 conclusion=cancelled
+suites 2 plan=failed scope=passed
+run
+if [ "$RC" -eq 0 ] && wrote_nothing && grep -q 'runs/2 (cancelled, but red: plan' <<<"$(last_line)"; then
+    pass "a run cancelled after every suite had answered, one of them failed, is red whoever cancelled it"
+else
+    fail "cancelled after a failure (rc=$RC): $OUT"
+fi
+
+fresh
+add 1 60 finished=59
+add 2 30 conclusion=cancelled
+suites 2 plan=stopped scope=passed
+issue 12
+run
+if [ "$RC" -eq 0 ] && grep -q 'runs/1 (success' <<<"$(last_line)" && did dispatched && none reran closed \
+    && has "Not a verdict on main: https://github.com/owner/repo/actions/runs/2 (cancelled, attempt 1; failed: none; not run: plan)"; then
+    pass "a run a person cancelled 40 minutes in doesn't count, isn't re-run and closes nothing"
+else
+    fail "a person's cancel (rc=$RC): $OUT"
+fi
+
+fresh
+add 1 20
+add 2 7 conclusion=cancelled finished=6
+suites 2 plan=lost scope=lost
+add 3 6 status=in_progress
+run
+if [ "$RC" -eq 0 ] && grep -q 'runs/1 (success' <<<"$(last_line)" && wrote_nothing \
+    && has "Not a verdict on main: https://github.com/owner/repo/actions/runs/2 (cancelled"; then
+    pass "a run a newer one cancelled before its jobs got a runner doesn't count"
+else
+    fail "a newer run's cancel (rc=$RC): $OUT"
+fi
+
+# No run is unfinished here, so only the rule against re-running a cancelled
+# run holds the re-run back.
+fresh
+add 1 20
+add 2 6 conclusion=cancelled
+suites 2 plan=lost scope=passed
+run
+if [ "$RC" -eq 0 ] && grep -q 'runs/1 (success' <<<"$(last_line)" && wrote_nothing; then
+    pass "a cancelled run that only lost jobs is not re-run, though a failure run would be"
+else
+    fail "no re-run of a cancelled run (rc=$RC): $OUT"
+fi
+
+fresh
+add 1 20
+add 2 6 conclusion=cancelled
+suites 2 plan=limit scope=lost
+run
+if [ "$RC" -eq 0 ] && grep -q 'runs/1 (success' <<<"$(last_line)" && wrote_nothing \
+    && has "failed: plan; not run: scope"; then
+    pass "a job at its limit beside a suite not run: not main's current run, and no re-run"
+else
+    fail "limit beside lost (rc=$RC): $OUT"
+fi
+
+fresh
+add 1 20
+add 2 6 conclusion=cancelled
+suites 2 plan=passed scope=passed
+run
+if [ "$RC" -eq 0 ] && grep -q 'runs/1 (success' <<<"$(last_line)" && wrote_nothing \
+    && has "Not a verdict on main: https://github.com/owner/repo/actions/runs/2 (cancelled"; then
+    pass "a cancelled run is never counted as green, though every suite passed"
+else
+    fail "cancelled, all passed (rc=$RC): $OUT"
+fi
+
+fresh
+add 1 20
+add 2 6 conclusion=cancelled
+suites 2 plan=limit scope=passed
+issue 12
+: >"$CASE/fail-jobs"
+run
+if [ "$RC" -eq 1 ] && wrote_nothing && ! has "The floor is current" \
+    && has "could not list the jobs of run 2" \
+    && has "could not read the verdict of floor run 2 (cancelled) after one retry"; then
+    pass "a cancelled run whose jobs can't be read: exit 1, both named, and an older green run doesn't close the issue"
+else
+    fail "cancelled, jobs unreadable (rc=$RC): $OUT"
+fi
+
+# The suites job gets an id here, so the verdict script reads its annotations.
+fresh
+add 1 20
+add 2 6 conclusion=cancelled
+suites 2 plan=limit scope=passed
+jq -c 'if .name == "suites" then . + {id: 21} else . end' "$CASE/jobs-2" >"$CASE/jobs-2.next" \
+    && mv "$CASE/jobs-2.next" "$CASE/jobs-2"
+: >"$CASE/notes-21"
+issue 12
+: >"$CASE/fail-annotations"
+run
+if [ "$RC" -eq 1 ] && wrote_nothing && ! has "The floor is current" \
+    && has "could not read the annotations of run 2's suites job" \
+    && has "could not read the verdict of floor run 2 (cancelled) after one retry"; then
+    pass "a cancelled run whose annotations can't be read: exit 1, both named, nothing closed"
+else
+    fail "cancelled, annotations unreadable (rc=$RC): $OUT"
+fi
+
+# 36 hours after it finished, no answer about a run could make the floor
+# current, so one that never becomes readable can't stop the watchdog for good.
+fresh
+add 1 60 finished=59
+add 2 38 finished=36 conclusion=cancelled
+suites 2 plan=limit scope=passed
+issue 12
+: >"$CASE/fail-jobs"
+run
+if [ "$RC" -eq 0 ] && did dispatched && did commented && none closed reran \
+    && has "::warning::could not read the verdict of floor run 2 (cancelled) after one retry; skipping it"; then
+    pass "an unreadable run that finished 36h ago is skipped with a warning: the stale rules go on, and nothing is closed"
+else
+    fail "unreadable, 36h (rc=$RC): $OUT"
+fi
+
+fresh
+add 1 60 finished=59
+add 2 37 finished=35 conclusion=cancelled
+suites 2 plan=limit scope=passed
+: >"$CASE/fail-jobs"
+run
+if [ "$RC" -eq 1 ] && wrote_nothing; then
+    pass "an unreadable run that finished 35h ago dispatches no replacement"
+else
+    fail "unreadable, 35h (rc=$RC): $OUT"
 fi
 
 # --- --push-failures: the macOS jobs of main's push runs ----------------------
