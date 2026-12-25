@@ -5,6 +5,7 @@ Usage:
   scripts/lib/script-cases.py <skill> [--scenario <a,b,...>] [--summary-out <file>]
   scripts/lib/script-cases.py --all [--summary-out <file>]
   scripts/lib/script-cases.py --for <skill> [--list] [--jobs <n>] [--times-fd <fd>]
+                              [--stop-file <path>]
   scripts/lib/script-cases.py --coverage <skill>
 
 Reads skills/<skill>/evals/evals.json (or every skill's, with --all) and runs
@@ -42,7 +43,10 @@ stopped partway still has the times of the cases that finished:
 
 With it, a failing case's line goes to standard output too, at once: its FAIL
 line waits for every case before it, and a caller stopped in between would lose
-the failure. A case cut off by a stop has no such line. Both go with --for only.
+the failure. A case cut off by a stop has no such line. --stop-file <path> names
+a file the caller makes before it stops the cases itself: a case that ends once
+the file is there has no such line either, though this script may not have had
+its own signal yet. All three go with --for only.
 
 The repository is the directory two levels above this file, so a copied tree
 runs its own cases against its own scripts.
@@ -776,11 +780,15 @@ def run_case(case, index):
     return result
 
 
-def timed_case(skill, case, index, times_fd):
-    """judge_case, with the case's time written to times_fd as it ends."""
+def timed_case(skill, case, index, times_fd, stop_file):
+    """judge_case, with the case's time written to times_fd as it ends.
+
+    Not for a case that ended once a stop was on: the stop may have ended it.
+    """
     started = time.monotonic()
     result, lines = judge_case(case, index)
-    if times_fd is not None and not STOPPING.is_set():
+    stopping = STOPPING.is_set() or (stop_file is not None and os.path.exists(stop_file))
+    if times_fd is not None and not stopping:
         line = "script case ended: %s %s %s: %s, %.1f s\n" % (
             skill, label(case.get("id")), label(case.get("name")), result["verdict"],
             time.monotonic() - started)
@@ -824,7 +832,7 @@ def select_for(skill):
     return selected
 
 
-def run_for(skill, listing, jobs=1, times_fd=None):
+def run_for(skill, listing, jobs=1, times_fd=None, stop_file=None):
     """--for <skill>, run or listed; returns the exit code."""
     try:
         if not os.path.isdir(os.path.join(ROOT, "skills", skill)):
@@ -863,7 +871,8 @@ def run_for(skill, listing, jobs=1, times_fd=None):
     # Leaving the block waits for the threads. On a stop the running cases'
     # groups are already killed and execute() starts no other, so that is short.
     with ThreadPoolExecutor(max_workers=jobs) as pool:
-        started = [(name, [pool.submit(timed_case, name, case, index, times_fd) for case in cases])
+        started = [(name, [pool.submit(timed_case, name, case, index, times_fd, stop_file)
+                           for case in cases])
                    for name, cases in selected]
         for name, futures in started:
             with PRINTING:
@@ -959,19 +968,20 @@ def no_case_why(selected, described, narrowed):
 
 
 def parse(argv):
-    """Returns (target, summary, scenario, for_skill, listing, jobs, times_fd);
+    """Returns (target, summary, scenario, for_skill, listing, jobs, times_fd,
+    stop_file);
     --coverage <skill> has "--coverage" as its target and the skill as
     for_skill."""
     if argv[:1] == ["--coverage"]:
         if len(argv) != 2 or not ARG.fullmatch(argv[1]):
             raise UsageError("--coverage takes one skill name and nothing else")
-        return "--coverage", None, None, argv[1], False, 1, None
+        return "--coverage", None, None, argv[1], False, 1, None, None
     target, summary, scenario, for_skill, listing = None, None, None, None, False
-    jobs, times_fd = None, None
+    jobs, times_fd, stop_file = None, None, None
     i = 0
     while i < len(argv):
         arg = argv[i]
-        if arg in ("--summary-out", "--scenario", "--for", "--jobs", "--times-fd"):
+        if arg in ("--summary-out", "--scenario", "--for", "--jobs", "--times-fd", "--stop-file"):
             if i + 1 >= len(argv) or argv[i + 1] == "":
                 raise UsageError("%s needs a value" % arg)
             value = argv[i + 1]
@@ -1006,6 +1016,8 @@ def parse(argv):
             if not re.fullmatch(r"[0-9]{1,3}", value):
                 raise UsageError("--times-fd must be the number of an open file descriptor")
             times_fd = int(value)
+        elif arg == "--stop-file":
+            stop_file = value
         elif arg == "--for":
             if for_skill is not None:
                 raise UsageError("--for names one skill; give it once")
@@ -1021,29 +1033,30 @@ def parse(argv):
             raise UsageError("--for writes no summary; it takes no --summary-out")
         if not ARG.fullmatch(for_skill):
             raise UsageError("skill name %r does not match [A-Za-z0-9][A-Za-z0-9._-]*" % for_skill)
-        return None, None, None, for_skill, listing, jobs or 1, times_fd
+        return None, None, None, for_skill, listing, jobs or 1, times_fd, stop_file
     if listing:
         raise UsageError("--list lists what --for selects; use it with --for")
-    if jobs is not None or times_fd is not None:
-        raise UsageError("--jobs and --times-fd go with --for only")
+    if jobs is not None or times_fd is not None or stop_file is not None:
+        raise UsageError("--jobs, --times-fd and --stop-file go with --for only")
     if target is None:
         raise UsageError("name one skill, or --all")
     if target == "--all" and scenario is not None:
         raise UsageError("--scenario names cases in one skill; use it with a skill name, not --all")
     if target != "--all" and not ARG.fullmatch(target):
         raise UsageError("skill name %r does not match [A-Za-z0-9][A-Za-z0-9._-]*" % target)
-    return target, summary, scenario, None, False, 1, None
+    return target, summary, scenario, None, False, 1, None, None
 
 
 USAGE = ("usage: script-cases.py <skill> [--scenario <a,b,...>] [--summary-out <file>]\n"
          "       script-cases.py --all [--summary-out <file>]\n"
          "       script-cases.py --for <skill> [--list] [--jobs <n>] [--times-fd <fd>]\n"
+         "                       [--stop-file <path>]\n"
          "       script-cases.py --coverage <skill>\n")
 
 
 def main(argv):
     try:
-        target, summary_path, scenario, for_skill, listing, jobs, times_fd = parse(argv[1:])
+        target, summary_path, scenario, for_skill, listing, jobs, times_fd, stop_file = parse(argv[1:])
     except UsageError as exc:
         if exc.args[0]:
             sys.stderr.write("script-cases: %s\n" % exc.args[0])
@@ -1054,7 +1067,7 @@ def main(argv):
     if target == "--coverage":
         return run_coverage(for_skill)
     if for_skill is not None:
-        return run_for(for_skill, listing, jobs, times_fd)
+        return run_for(for_skill, listing, jobs, times_fd, stop_file)
     if shutil.which("git") is None:
         sys.stderr.write("script-cases: git not found; it is needed to check that a case's "
                          "script is tracked\n")

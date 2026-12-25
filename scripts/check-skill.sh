@@ -494,14 +494,15 @@ our_processes() {
                 if (pid[i] != me && ((pid[i] in under) || (mine == me && grp[i] == me))) print pid[i]
         }'
 }
-# stop_suites ends the runner of the script cases, CASES_PID, first. Each case
-# has a session of its own, and the runner KILLs them all when it is told to
-# stop; a case TERMed before that ends while the runner still judges it, and
-# prints as failed. The list is read before, so a case that a runner leaves
-# behind is stopped with the rest.
-CASES_PID=""
+# stop_suites TERMs the script cases along with their runner, so one can end
+# before the runner has taken its own TERM up. The file it makes first tells the
+# runner that a case ending from then on was stopped, not failed. Waiting for
+# the runner instead would hold the cases' TERM back past the verification
+# gate's KILL, which reaches this script and the runner but no case: each has a
+# session of its own.
 stop_suites() {
     local first p alive n=0
+    : > "$RUNS/stopping"
     # The list always holds the ps that made it, so an empty one is a failed
     # read, never "nothing is running": read it again, three times at most.
     while first=$(our_processes); [ -z "$first" ]; do
@@ -512,13 +513,6 @@ stop_suites() {
         fi
         sleep 0.1
     done
-    n=0
-    if [ -n "$CASES_PID" ] && kill -TERM "$CASES_PID" 2>/dev/null; then
-        while [ "$n" -lt 20 ] && kill -0 "$CASES_PID" 2>/dev/null; do
-            sleep 0.1
-            n=$((n + 1))
-        done
-    fi
     n=0
     # shellcheck disable=SC2086 # a list of pids
     kill -TERM $first 2>/dev/null
@@ -1864,12 +1858,10 @@ if [ ! -f "$CASE_RUNNER" ]; then
 else
     CASES_AT=$SECONDS
     ( suite_run_gh_guard "$RUNS/cases.gh" || exit 2
-      exec python3 "$CASE_RUNNER" --for "$SKILL" --jobs "$CASE_JOBS" --times-fd 3 ) 3>&1 >"$LOG" 2>&1 &
-    CASES_PID=$!
-    wait "$CASES_PID"
-    rc=$?
-    CASES_PID=""
-    report_script_cases "$rc"
+      exec python3 "$CASE_RUNNER" --for "$SKILL" --jobs "$CASE_JOBS" --times-fd 3 \
+          --stop-file "$RUNS/stopping" ) 3>&1 >"$LOG" 2>&1 &
+    wait "$!"
+    report_script_cases "$?"
     fail_on_gh_calls "$RUNS/cases.gh" "a script case"
     echo "check-skill: script cases took $((SECONDS - CASES_AT)) s"
 fi
