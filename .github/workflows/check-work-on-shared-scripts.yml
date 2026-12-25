@@ -1,0 +1,215 @@
+name: Check work-on shared scripts
+
+# The work-on floor's suites outside skills/work-on, on macOS, on a ready pull
+# request and on the push to main. On Linux they run from the suite lists
+# (scripts/ci/). The suites under skills/work-on are
+# check-work-on-shared-scripts.yml's, which starts on fewer paths.
+#
+# The path lists are the ones both jobs had while they shared a workflow, so
+# some comments name a suite under skills/work-on. This job starts on every
+# one of these paths all the same.
+
+on:
+  # The two paths: lists below must match; edit both together.
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      # Every file under the skill, not just its scripts: retry-clearing_test.sh
+      # extracts the clearing blocks out of the phase files at run time, the
+      # suite drives the shipped template, terminal-retention_test.sh reads the
+      # retention rule out of SKILL.md, and settled-policy_test.sh reads every
+      # /work-on file for statements a decision record settled. An edit to any
+      # of them can break a suite while leaving the scripts untouched.
+      - 'skills/work-on/**'
+      # review-level_test.sh reads every skill's template for the scripts its
+      # commands name and requires each to be in the engine class, so a
+      # template that starts naming a new script has to re-run it.
+      - 'skills/*/koto-templates/**'
+      # settled-policy_test.sh also reads the shared worktree reference.
+      - 'references/worktree-discipline.md'
+      # panel-scope_test.sh builds a re-check seat's packet from the scope it
+      # plans, so a change to the packet script has to re-run it.
+      - 'scripts/review-packet.sh'
+      # The macOS leg reaches bash 3.2 through the runner, which reads this
+      # suite's scripts from its list, so a change to either has to re-run it.
+      - 'scripts/check-bash-floor.sh'
+      # The runner reads the skips CI expects from this table, so declaring
+      # one has to re-run the floor leg it is declared for.
+      - 'scripts/ci/declared-skips.tsv'
+      - 'scripts/run-suites.sh'
+      - 'scripts/lib/suite-slice.sh'
+      - 'scripts/bash-floor/work-on.list'
+      - 'scripts/bash-floor/work-on-shared.list'
+      # The work-on-shared suites, with the scripts and the guide they test
+      # and the libraries those source, so a change to any of them alone runs
+      # their macOS job. The rest of the suites' libraries are listed below.
+      - 'scripts/local-ci*.sh'
+      - 'scripts/local-ci/**'
+      - 'scripts/signoff-*.sh'
+      - 'scripts/check-ci-coverage*.sh'
+      - 'scripts/check-ci-coverage/**'
+      - 'docs/guides/local-ci.md'
+      - 'scripts/ci-coverage-lib.sh'
+      - 'scripts/lib/suite-run.sh'
+      - 'scripts/lib/suite-skip.sh'
+      - 'scripts/lib/koto-test-guard.sh'
+      # The engine-backed suites run the newest koto 0.x, checked against the floor.
+      - '.tsuku.toml'
+      - 'scripts/assert-koto-floor.sh'
+      # The gate scripts resolve their rules through the registry and its
+      # reader, and the gate tests check each printed rule_ref against the
+      # rule's text in these files; the branch output gate test also runs the
+      # validator built from these sources, so an edit to any can break the
+      # suite.
+      - 'references/rule-registry.json'
+      - 'scripts/rule-registry.sh'
+      - 'scripts/lib/rule-findings.sh'
+      - 'scripts/lib/declared-visibility.sh'
+      - 'scripts/lib/rule-findings-testlib.sh'
+      - 'scripts/lib/panel-round-testlib.sh'
+      - 'references/pr-body-conformance.md'
+      - 'skills/writing-style/rules.yaml'
+      - 'references/wip-hygiene.md'
+      - 'docs/guides/doc-validation.md'
+      - 'crates/**'
+      - 'Cargo.lock'
+      # work-on-open.sh sources the verification deferral's opener checks,
+      # and the link --dispatched-by records.
+      - 'scripts/lib/verification-deferral.sh'
+      # fix-kind.sh and red-first.sh source these, and their tests sit beside
+      # them.
+      - 'scripts/lib/claude-md-header.sh'
+      - 'scripts/lib/claude-md-header_test.sh'
+      - 'scripts/lib/test-classify.sh'
+      - 'scripts/lib/test-classify_test.sh'
+      - 'scripts/lib/default-merge.sh'
+      - 'scripts/lib/default-merge_test.sh'
+      # clean-build-output.sh sources the default-branch ref reader, and its
+      # test sits beside it.
+      - 'scripts/lib/default-remote-ref.sh'
+      - 'scripts/lib/default-remote-ref_test.sh'
+      # The suites that walk work-on.md past fix_determination serve its gh
+      # call from this stand-in.
+      - 'scripts/lib/gh-issue-testlib.sh'
+      - 'scripts/lib/dispatch-link.sh'
+      # The verification map schema test reads shirabe's map and the
+      # extension file that points at it.
+      - '.claude/shirabe-extensions/verification-map.json'
+      - '.claude/shirabe-extensions/work-on.md'
+      # review-level_test.sh and verification-plan_test.sh read shirabe's
+      # local review-level rules, where the engine class lives.
+      - '.claude/shirabe-extensions/review-level-rules.tsv'
+      # The hosted coverage test proves the map's hosted declaration against
+      # the gate's plan, check-skill.sh's suite lists, the gate's workflow and
+      # each skill's selection rows, so a change to any of them re-runs it.
+      - 'scripts/skill-gate.sh'
+      - 'scripts/check-skill.sh'
+      - '.github/workflows/check-skill-gate.yml'
+      - 'skills/*/check-skill.tsv'
+      # An edit to this workflow changes what runs, so it has to run the suite.
+      - '.github/workflows/check-work-on-shared-scripts.yml'
+  # Also on main, so a change that breaks the suite shows on the push that
+  # lands it, not on the next unrelated pull request.
+  push:
+    branches: [main]
+    # Must match the pull_request paths: list above.
+    paths:
+      - 'skills/work-on/**'
+      - 'skills/*/koto-templates/**'
+      - 'references/worktree-discipline.md'
+      - 'scripts/review-packet.sh'
+      - 'scripts/check-bash-floor.sh'
+      # The runner reads the skips CI expects from this table, so declaring
+      # one has to re-run the floor leg it is declared for.
+      - 'scripts/ci/declared-skips.tsv'
+      - 'scripts/run-suites.sh'
+      - 'scripts/lib/suite-slice.sh'
+      - 'scripts/bash-floor/work-on.list'
+      - 'scripts/bash-floor/work-on-shared.list'
+      - 'scripts/local-ci*.sh'
+      - 'scripts/local-ci/**'
+      - 'scripts/signoff-*.sh'
+      - 'scripts/check-ci-coverage*.sh'
+      - 'scripts/check-ci-coverage/**'
+      - 'docs/guides/local-ci.md'
+      - 'scripts/ci-coverage-lib.sh'
+      - 'scripts/lib/suite-run.sh'
+      - 'scripts/lib/suite-skip.sh'
+      - 'scripts/lib/koto-test-guard.sh'
+      - '.tsuku.toml'
+      - 'scripts/assert-koto-floor.sh'
+      - 'references/rule-registry.json'
+      - 'scripts/rule-registry.sh'
+      - 'scripts/lib/rule-findings.sh'
+      - 'scripts/lib/declared-visibility.sh'
+      - 'scripts/lib/rule-findings-testlib.sh'
+      - 'scripts/lib/panel-round-testlib.sh'
+      - 'references/pr-body-conformance.md'
+      - 'skills/writing-style/rules.yaml'
+      - 'references/wip-hygiene.md'
+      - 'docs/guides/doc-validation.md'
+      - 'crates/**'
+      - 'Cargo.lock'
+      - 'scripts/lib/verification-deferral.sh'
+      - 'scripts/lib/claude-md-header.sh'
+      - 'scripts/lib/claude-md-header_test.sh'
+      - 'scripts/lib/test-classify.sh'
+      - 'scripts/lib/test-classify_test.sh'
+      - 'scripts/lib/default-merge.sh'
+      - 'scripts/lib/default-merge_test.sh'
+      - 'scripts/lib/default-remote-ref.sh'
+      - 'scripts/lib/default-remote-ref_test.sh'
+      - 'scripts/lib/gh-issue-testlib.sh'
+      - 'scripts/lib/dispatch-link.sh'
+      - '.claude/shirabe-extensions/verification-map.json'
+      - '.claude/shirabe-extensions/work-on.md'
+      # review-level_test.sh and verification-plan_test.sh read shirabe's
+      # local review-level rules, where the engine class lives.
+      - '.claude/shirabe-extensions/review-level-rules.tsv'
+      - 'scripts/skill-gate.sh'
+      - 'scripts/check-skill.sh'
+      - '.github/workflows/check-skill-gate.yml'
+      - 'skills/*/check-skill.tsv'
+      - '.github/workflows/check-work-on-shared-scripts.yml'
+
+env:
+  # `tsuku install` calls the GitHub API; the token
+  # keeps shared runners from hitting the unauthenticated rate limit.
+  GITHUB_TOKEN: ${{ github.token }}
+
+# The job only checks out and runs suites, so the token it gets on a pull
+# request reads the repository and nothing else.
+permissions:
+  contents: read
+
+# A newer push to the same pull request supersedes this run, so it is
+# cancelled rather than left holding a macOS runner. The group is this
+# workflow plus the pull request; any other event groups on its own run
+# and is never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # The work-on floor's suites outside skills/work-on (the local CI runner,
+  # the sign-off scripts and the shared libraries), which the skill gate
+  # doesn't run. One job, unsliced: it finishes well inside a pull request's
+  # longest Linux job.
+  test-work-on-shared-scripts:
+    # macOS only. A ready pull request runs it and a draft doesn't; a newer
+    # push cancels the run. The push to main and macos-floor.yml run it too.
+    # scripts/check-macos-floor-legs.sh holds the one copy of this line.
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      # The local CI runner's suites and the coverage check's use yq.
+      - name: Install the pinned yq
+        uses: ./.github/actions/setup-suites
+        with:
+          yq: 'true'
+
+      - name: Run work-on's shared suites on the bash 3.2 floor (macOS, system bash)
+        run: scripts/check-bash-floor.sh --backend system work-on-shared

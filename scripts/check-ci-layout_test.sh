@@ -1933,6 +1933,170 @@ else
     fail "pair row with no reason (rc=$RC): $OUT"
 fi
 
+# --- The floor lists the skill gate answers for on main ---------------------
+#
+# floors <root> writes the good tree with the coordinate and work-on skills,
+# their floor lists, a job for each list that starts on its own setup, and a
+# workflow that runs the skill gate on macOS on every push to main. The good
+# tree's suite list runs the gate too, on Linux, which must not count.
+SQUASH="scripts/lib/squash-message_test.sh"
+floor_job() { # <root> <file> <name> <list> <path>...
+    local root=$1 file=$2 name=$3 list=$4 path
+    shift 4
+    {
+        printf 'name: %s\non:\n  push:\n    branches: [main]\n    paths:\n' "$name"
+        for path in "$@"; do printf "      - '%s'\n" "$path"; done
+        printf 'permissions:\n  contents: read\njobs:\n  suites:\n    runs-on: macos-latest\n'
+        printf '    timeout-minutes: 60\n    steps:\n'
+        printf '      - run: scripts/check-bash-floor.sh --backend system %s\n' "$list"
+    } >"$root/.github/workflows/$file"
+}
+gate_job() { # <root> <on block> [<group> [<a line for the job>]]
+    {
+        printf 'name: Gate\n%s\npermissions:\n  contents: read\n' "$2"
+        printf 'concurrency:\n  group: %s\n  cancel-in-progress: %s\n' "${3:-$GROUP}" "$CANCEL"
+        printf 'jobs:\n  gate:\n    runs-on: macos-latest\n    timeout-minutes: 60\n'
+        [ -z "${4:-}" ] || printf '    %s\n' "$4"
+        printf '    steps:\n      - run: scripts/check-bash-floor.sh --backend system skill-gate\n'
+    } >"$1/.github/workflows/gate.yml"
+}
+FLOOR_SETUP="scripts/check-bash-floor.sh scripts/ci/declared-skips.tsv"
+SQUASH_FILES="scripts/lib/squash-message.sh $SQUASH scripts/lib/suite-skip.sh"
+COORD_PATHS="scripts/bash-floor/coordinate.list $FLOOR_SETUP $SQUASH_FILES .github/workflows/coord.yml"
+WORK_PATHS="scripts/bash-floor/work-on.list $FLOOR_SETUP .github/workflows/work.yml"
+floors() {
+    local root=$1 file
+    tree "$root"
+    mkdir -p "$root/skills/coordinate/scripts" "$root/skills/coordinate/legacy-import" \
+        "$root/skills/work-on/scripts" "$root/scripts/lib"
+    for file in $FLOOR_SETUP $SQUASH_FILES skills/coordinate/legacy-import/legacy-import_test.sh \
+            skills/coordinate/scripts/d_test.sh skills/work-on/scripts/e_test.sh; do
+        printf '#!/usr/bin/env bash\nexit 0\n' >"$root/$file"
+    done
+    printf '#!/usr/bin/env bash\nexec bash "$(dirname "$0")/../legacy-import/legacy-import_test.sh"\n' \
+        >"$root/skills/coordinate/scripts/legacy-import_test.sh"
+    printf 'workflow: .github/workflows/coord.yml\n# suites\n%s\n%s\n%s\n' \
+        skills/coordinate/legacy-import/legacy-import_test.sh \
+        skills/coordinate/scripts/d_test.sh "$SQUASH" >"$root/scripts/bash-floor/coordinate.list"
+    printf 'workflow: .github/workflows/work.yml\ncost: skills/work-on/scripts/e_test.sh 9\n%s\n' \
+        skills/work-on/scripts/e_test.sh >"$root/scripts/bash-floor/work-on.list"
+    # Unquoted on purpose: each word is a path.
+    # shellcheck disable=SC2086
+    floor_job "$root" coord.yml "Coord floor" coordinate $COORD_PATHS
+    # shellcheck disable=SC2086
+    floor_job "$root" work.yml "Work floor" work-on $WORK_PATHS
+    gate_job "$root" "$ON_PR_PUSH"
+}
+# floor_case <what> <root> <text>...: the tree fails with one gate-floors
+# finding, which holds each text.
+floor_case() {
+    local what=$1 root=$2 text missing=""
+    shift 2
+    tree_guard "$root"
+    for text in "$@"; do has "$text" || missing="$missing [$text]"; done
+    if [ "$RC" -eq 1 ] && [ "$(count ': gate-floors: ')" -eq 1 ] && [ -z "$missing" ]; then
+        pass "$what fails"
+    else
+        fail "$what (rc=$RC, missing:$missing): $OUT"
+    fi
+}
+
+floors "$T/floors"
+tree_guard "$T/floors"
+if [ "$RC" -eq 0 ]; then
+    pass "floor lists whose suites the gate runs, with one exception and one wrapped suite, pass"
+else
+    fail "good floors (rc=$RC): $OUT"
+fi
+
+# A suite that's only on a floor list: the gate runs none outside
+# skills/<skill>/scripts/, and none of another skill for this one.
+floors "$T/floors-only"
+printf 'scripts/floor_test.sh\n' >>"$T/floors-only/scripts/bash-floor/work-on.list"
+floor_case "a suite outside the skill on the work-on list" "$T/floors-only" \
+    "work-on.list: gate-floors: the skill gate doesn't run scripts/floor_test.sh for work-on"
+floors "$T/floors-other"
+printf 'skills/plan/scripts/c_test.sh\n' >>"$T/floors-other/scripts/bash-floor/coordinate.list"
+floor_case "another skill's suite on the coordinate list" "$T/floors-other" \
+    "coordinate.list: gate-floors: the skill gate doesn't run skills/plan/scripts/c_test.sh for coordinate"
+
+floors "$T/floors-wrap"
+printf '#!/usr/bin/env bash\n# legacy-import/legacy-import_test.sh\nexit 0\n' \
+    >"$T/floors-wrap/skills/coordinate/scripts/legacy-import_test.sh"
+floor_case "a wrapper that names its suite only in a comment" "$T/floors-wrap" "which doesn't start it"
+
+# Each file that has to start a list's job, taken out of its paths in turn.
+for gone in $COORD_PATHS; do
+    root="$T/floors-gone-$(basename "$gone")"
+    floors "$root"
+    keep=""
+    for path in $COORD_PATHS; do [ "$path" = "$gone" ] || keep="$keep $path"; done
+    # shellcheck disable=SC2086
+    floor_job "$root" coord.yml "Coord floor" coordinate $keep
+    floor_case "a coordinate job that doesn't start on $gone" "$root" \
+        "coord.yml: gate-floors: a push to main that changes $gone doesn't start the workflow"
+done
+
+floors "$T/floors-out"
+# shellcheck disable=SC2086
+floor_job "$T/floors-out" work.yml "Work floor" work-on 'scripts/**' .github/workflows/work.yml \
+    '!scripts/check-bash-floor.sh'
+floor_case "a setup file that a later ! filter takes out" "$T/floors-out" \
+    "changes scripts/check-bash-floor.sh doesn't start the workflow"
+
+floors "$T/floors-unused"
+printf 'workflow: .github/workflows/coord.yml\nskills/coordinate/scripts/d_test.sh\n' \
+    >"$T/floors-unused/scripts/bash-floor/coordinate.list"
+printf 'workflow: .github/workflows/pr.yml\n%s\nscripts/floor_test.sh\n%s\n' "$SQUASH" \
+    skills/coordinate/legacy-import/legacy-import_test.sh >"$T/floors-unused/scripts/bash-floor/floor.list"
+floor_case "an exception the list doesn't have" "$T/floors-unused" \
+    "names $SQUASH as an exception and the list doesn't have it"
+
+floors "$T/floors-nolist"
+printf '# no workflow\n' >"$T/floors-nolist/scripts/bash-floor/work-on.list"
+floor_case "a list that names no workflow" "$T/floors-nolist" \
+    "work-on.list: gate-floors: the floor list of work-on is gone or names no"
+
+# The gate's push runs: none, none on main, none on a skill's files, and runs
+# that share a group.
+floors "$T/floors-nopush"
+gate_job "$T/floors-nopush" "$ON_PR"
+floor_case "a gate with no push trigger" "$T/floors-nopush" \
+    "gate.yml: gate-floors: no workflow that runs the skill gate's suites on macOS starts on a push to main"
+floors "$T/floors-checks"
+gate_job "$T/floors-checks" "$ON_PR_PUSH" "$GROUP" 'env: {SKILL_GATE_PART: checks}'
+floor_case "a gate whose macOS job runs no suites" "$T/floors-checks" \
+    "no workflow that runs the skill gate's suites on macOS starts on a push to main"
+floors "$T/floors-branch"
+gate_job "$T/floors-branch" 'on:
+  pull_request:
+  push:
+    branches: [release]'
+floor_case "a gate that starts on pushes to another branch" "$T/floors-branch" \
+    "starts on a push to main"
+floors "$T/floors-paths"
+gate_job "$T/floors-paths" "on:
+  pull_request:
+    paths: ['skills/coordinate/**']
+  push:
+    branches: [main]
+    paths: ['skills/coordinate/**']"
+floor_case "a gate that doesn't start on one skill's files" "$T/floors-paths" \
+    "starts on a push to main that changes skills/work-on/scripts/e_test.sh"
+floors "$T/floors-group"
+gate_job "$T/floors-group" "$ON_PR_PUSH" '${{ github.workflow }}-${{ github.ref }}'
+floor_case "a gate whose push runs share a group" "$T/floors-group" \
+    "gate.yml: gate-floors: the concurrency block of the workflow can put two push runs"
+floors "$T/floors-fallback"
+gate_job "$T/floors-fallback" "$ON_PR_PUSH" \
+    '${{ github.workflow }}-${{ github.event.pull_request.number || github.ref || github.run_id }}'
+floor_case "a gate whose group reaches the run ID only after the branch" "$T/floors-fallback" \
+    "the concurrency block of the workflow can put two push runs"
+floors "$T/floors-jobgroup"
+gate_job "$T/floors-jobgroup" "$ON_PR_PUSH" "$GROUP" 'concurrency: suites'
+floor_case "a gate job with a group of its own" "$T/floors-jobgroup" \
+    "the concurrency block of job gate can put two push runs"
+
 guard --root
 USAGE_RC=$RC
 guard "$T/good" extra
