@@ -1341,10 +1341,9 @@ pick kept on one host can't be relayed from another.
 koto also records an answer the owner gives through an app, by picking one of
 the options in koto's own record of the question. It reads `program`, not
 `verified`, and names the app. These take it as they take a verified answer:
-`precedent`, `settle --basis`, `seen`, `pending`'s `answered` and `unseen`, and
-the gate in /work-on and /execute that holds a deferral or a waiting run for an
-answer. /coordinate's own checks still take only `verified`; that side is
-tracked in [#3315](https://github.com/tsukumogami/shirabe/issues/3315).
+`precedent`, `settle --basis`, `seen`, `pending`'s `answered` and `unseen`, the
+gate in /work-on and /execute that holds a deferral or a waiting run for an
+answer, and /coordinate's own checks.
 Each prints `reading`, so the record shows which way the answer came, and
 `precedent` and `unseen` print the app's name as `program`.
 

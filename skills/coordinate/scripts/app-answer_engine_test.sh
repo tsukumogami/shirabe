@@ -132,7 +132,6 @@ for form in released coming; do
     : > "$T/entries-$form"
     koto decisions reverse "$s" "$AA" --in "$s" --by person:owner --surface relay --reason "changed my mind" > "$T/rev" 2>&1
     rc=$?
-    echo "measured, $form: reverse exit $rc; the answer reads $(koto decisions show "$s" "$AA" | jq -c '[.status, .reading, .counted]'), its question open=$(koto decisions history "$AQI" | jq -c .open)"
     if [ "$rc" = 0 ]; then
         out=$(settle); rc=$?
         eq "$form: origin-hold settles nothing on a reversed app's answer" "1||" "$rc|$out|$(cat "$T/entries-$form")"

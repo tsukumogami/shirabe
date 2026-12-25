@@ -664,7 +664,8 @@ reserved_ground() {
 # KO_AS, KO_AID (the answer's session and id), KO_O (its text, or
 # `withdrawn`), KO_WHY (its reason) and KO_BY (its decider, as the record
 # writes it), KO_BYS (the deciding session, "" when a person decided), and
-# KO_VIA (for an answer given through an app, the words that say so and name
+# KO_VIA (added to decided_by, which a later run's compaction keeps while it
+# drops evidence: for an answer given through an app, the words that say so and name
 # the app; "" for any other). koto shows a question closed by such an answer
 # only on the machine that counts it, so `open` is the whole test here.
 # Reads koto decisions history into $WD/history.json, then show.
@@ -845,7 +846,7 @@ settle|escalate|hold|identity)
             [ "$KO_O" = withdrawn ] || [ "$KO_BYS" != "$SESSION" ] || refuse_reserved "$N" "$ID" settle
             [ -z "$OUTC" ] || [ "$OUTC" = "$KO_O" ] || refuse "--outcome \`$OUTC\` is not koto's answer to question $ID (\`$KO_O\`)"
             change '.entries |= map(if .decision == $n then settle("\($o); reason: \($why)"; $by) | .accepts = $acc else . end) | release | compact_except($n)' \
-                --arg n "$N" --arg o "$KO_O" --arg why "$KO_WHY" --arg by "$KO_BY" --arg acc "$ACC"
+                --arg n "$N" --arg o "$KO_O" --arg why "$KO_WHY" --arg by "$KO_BY$KO_VIA" --arg acc "$ACC"
         else
             [ -n "$OUTC" ] && [ -n "$REASON" ] || refuse "a settle needs an outcome and its reason"
             refuse_reserved "$N" "" settle
@@ -935,7 +936,7 @@ evidence|answer)
         change 'if stamped("wait"; $seq) then error("this answer is already recorded") else . end
           | .entries |= map(if .decision == $n then
               add_ev(ev_line($by; "\($run) wait \($seq)"; "koto answer \($as):\($aid)\($via): \($o)"))
-              | (if .state == "settled" then . else settle("\($o); reason: \($why)"; $by) end) else . end)
+              | (if .state == "settled" then . else settle("\($o); reason: \($why)"; $by + $via) end) else . end)
           | release | compact_except($n)' \
             --arg n "$n" --arg o "$KO_O" --arg why "$KO_WHY" --arg by "$KO_BY" --arg seq "$seq" --arg as "$KO_AS" --arg aid "$KO_AID" --arg via "$KO_VIA"
         write

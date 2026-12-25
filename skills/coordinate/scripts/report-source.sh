@@ -15,8 +15,8 @@
 # gone), it is recorded as progress, linking nothing; and when this host's
 # request store doesn't hold the leg's request (the coordinator moved here and
 # hasn't reconciled), it is held for the owner at origin_hold, and admitted
-# only once the owner's verified answer, settled by origin-hold.sh, accepted
-# it. An earlier leg of the same unit admits nothing (a continuation answers
+# only once an answer that counts as the owner's (origin-hold.sh, which
+# settles it, says which do) accepted it. An earlier leg of the same unit admits nothing (a continuation answers
 # its own leg), and nothing is admitted for a stranded holding. A leg
 # report is admitted only when the holding's return path is the
 # leg the wait state read (wait_target), which wait_leg's gate admitted on a

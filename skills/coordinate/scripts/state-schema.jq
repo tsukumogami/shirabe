@@ -912,7 +912,7 @@ def check_state($sec; $rows; $private):
 #               reversed answer keeps its class and reads superseded
 #               (rule_view). Wherever it was given
 #   inferred    also `decision ...` citing any other person decision: a
-#               verified answer to an unmarked question, with a marked option
+#               counted answer to an unmarked question, with a marked option
 #               not chosen, choosing an option that sets no rule (a "No"), or
 #               whose rule the What doesn't say; an answer koto reads refused,
 #               or one that no longer governs its question; an answer given
