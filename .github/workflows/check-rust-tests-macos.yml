@@ -14,12 +14,12 @@ name: Check Rust tests on macOS
 #
 # Besides the Rust code and cargo's own files, the paths name the files
 # outside crates/ that the program embeds with include_str!, and the scripts
-# the tests start on the Mac: cargo's test runner, the gh stand-in and the
-# rule registry's shell reader. A new file of either kind joins the list. Two
-# kinds are left out on purpose. Files the tests only read hold the same text
-# on Linux, where a pull request already tests them. A fault in the CI scripts
-# that start this job, scripts/lib/suite-run.sh among them, shows on the next
-# push that runs it.
+# the tests start on the Mac: cargo's test runner with the script it sources,
+# the gh stand-in and the rule registry's shell reader. A new file of either
+# kind joins the list. Two kinds are left out on purpose. Files the tests only
+# read hold the same text on Linux, where a pull request already tests them. A
+# fault in the CI scripts that start this job, scripts/run-suites.sh among
+# them, shows on the next push that runs it.
 
 on:
   push:
@@ -41,6 +41,7 @@ on:
       # Started by the tests.
       - 'scripts/lib/cargo-test-runner.sh'
       - 'scripts/lib/stand-in-gh/**'
+      - 'scripts/lib/suite-run.sh'
       - 'scripts/rule-registry.sh'
       - '.github/workflows/check-rust-tests-macos.yml'
 
