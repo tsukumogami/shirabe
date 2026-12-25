@@ -191,7 +191,8 @@
 # below the run that no decision in its run cites yet, as `shirabe question
 # pending --in <the run's session>` lists them under `unseen` (RS_SESSION
 # under the test flags), each {identity, question, label, text, session, id,
-# answer, reading, time}: identity names the question it answers, answer is
+# answer, reading, time}, plus program, the app's name, for an answer given
+# through an app: identity names the question it answers, answer is
 # the <session>:<id> to mark seen with `shirabe question seen`. The key is
 # printed only when there is one, so a run with none reads as it did before
 # the field existed. A listing that fails, or prints no `unseen` array, gives
@@ -371,7 +372,8 @@ US=${RS_SESSION:-$SESSION}
 if [ "$CHECK" = 0 ] && [ -n "$US" ]; then
     if "${SHIRABE_BIN:-shirabe}" question pending --in "$US" < /dev/null > "$WD/pending.json" 2> "$WD/pending.err"; then
         jq -c 'if (.unseen | type) == "array"
-               then [.unseen[] | {identity, question, label, text, session, id, answer, reading, time}]
+               then [.unseen[] | {identity, question, label, text, session, id, answer, reading, time}
+                   + (if (.program | type) == "string" then {program} else {} end)]
                else error("no unseen list") end' "$WD/pending.json" > "$WD/unseen.json" 2> "$WD/unseen.err" || {
             echo null > "$WD/unseen.json"
             UERR="shirabe question pending printed no unseen list: $(head -n 1 "$WD/unseen.err" | lib_scrub)"

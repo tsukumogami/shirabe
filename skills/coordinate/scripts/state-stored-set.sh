@@ -250,8 +250,8 @@
 # (koto's `decisions show`, `decisions content read` for an owner's answer,
 # and for a session's decision the writer's run and request legs) and
 # state-schema.jq's rule_class decides from what it prints. So only the
-# owner's answer that koto reads verified, in effect and governing its
-# question, to a question marked standing on the question or on the option
+# owner's answer that counts on this machine (read verified, or given through
+# an app and counted here), in effect and governing its question, to a question marked standing on the question or on the option
 # chosen, whose chosen option sets a rule (its `rule`) that the What says
 # under the normalized match, or a session decision a request leg of the
 # writer reaches (the leg test), is cited. For a session's decision the What
@@ -411,7 +411,7 @@
 # entry matches. A `decision` Source's decision is read once per distinct
 # citation with standing-provenance.sh --record --writer <the record's
 # session>, read calls only, and rule_class decides from what it prints:
-# owner-said for the owner's verified answer to a question marked standing
+# owner-said for the owner's answer, counted here, to a question marked standing
 # whose chosen option sets the rule the What says, in force while koto reads
 # it in effect and governing, and superseded, with its reversal, once a
 # verified reversal reversed it; inferred for any other person decision;
@@ -1195,7 +1195,7 @@ cite_checks() {
         unreadable)
             refuse "standing.$SID: the Source cites a decision that reads unreadable, not owner-said or dispatcher-said ($why); write the ruling as an \`inferred\` rule row instead, --standing rule --source inferred with the ruling as its What" ;;
         *)
-            refuse "standing.$SID: the Source cites a decision that reads $cited_class, not owner-said or dispatcher-said ($why); only the owner's verified answer to a question marked standing, choosing an option whose rule the What says, or a session's decision a request leg of this run reaches, is cited, so write the row as inferred" ;;
+            refuse "standing.$SID: the Source cites a decision that reads $cited_class, not owner-said or dispatcher-said ($why); only the owner's answer that counts on this machine, to a question marked standing, choosing an option whose rule the What says, or a session's decision a request leg of this run reaches, is cited, so write the row as inferred" ;;
     esac
     [ "$cited_status" = in-effect ] \
         || refuse "standing.$SID: the Source cites a decision that reads $cited_class, but koto reads it $cited_status, not in effect${why:+ ($why)}: a ruling taken back or refused isn't written"

@@ -259,3 +259,4 @@ cost	report-questions-slow_engine_test.sh	50
 # suites (9 user plus 15 system CPU seconds in 110 of wall time, most of it
 # waiting on held-back writes), rounded up.
 cost	pick-facts-slow_engine_test.sh	25
+cost	app-answer_engine_test.sh	17

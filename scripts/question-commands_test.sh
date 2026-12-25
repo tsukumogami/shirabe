@@ -314,10 +314,10 @@ fi
 
 # --- pending -----------------------------------------------------------------
 
-before=$(koto decisions list manager 2>/dev/null | cksum)
+before=$(koto decisions list manager --format v1 2>/dev/null) || before=
 "$SHIRABE" question pending --in manager >"$T/pending.out" 2>"$T/pending.err"
 RC=$?
-after=$(koto decisions list manager 2>/dev/null | cksum)
+after=$(koto decisions list manager --format v1 2>/dev/null)
 n_worker=$(jq --arg q "$Q_WORKER" '[.questions[], .held[] | select(.identity == $q)] | length' "$T/pending.out" 2>/dev/null)
 n_solo=$(jq --arg q "$Q_SOLO" '[.questions[], .held[] | select(.identity == $q)] | length' "$T/pending.out" 2>/dev/null)
 "$SHIRABE" question pending --in solo >"$T/pending-solo.out" 2>>"$T/pending.err"
@@ -329,7 +329,7 @@ if [ "$RC" -eq 0 ] && [ "$n_worker" = 1 ] && [ "$n_solo" = 0 ] && [ "$n_own" = 1
 else
     fail "pending exited $RC, worker $n_worker, solo at manager $n_solo, solo at solo $n_own: $(cat "$T/pending.out" "$T/pending-solo.out" "$T/pending.err")"
 fi
-if [ "$before" = "$after" ]; then
+if [ -n "$before" ] && [ "$before" = "$after" ]; then
     pass "pending recorded nothing in the session it read from"
 else
     fail "pending left a decision in manager"
@@ -379,11 +379,11 @@ if [ "$(jq -cS --arg q "$Q_KEYED" '.questions[] | select(.identity == $q) | .dec
 else
     fail "pending does not show the keys: $(cat "$T/keyed-pending.out" "$T/keyed.err")"
 fi
-before=$(koto decisions list keyed 2>/dev/null | cksum)
+before=$(koto decisions list keyed --format v1 2>/dev/null) || before=
 jq --argjson k "{$KEYS}" '. + $k' "$T/c1.json" >"$T/keyed-in.json"
 raise keyed "$T/keyed-in.json"
 if [ "$RC" -eq 1 ] && jq -e '.error.message | contains("`asks`")' "$T/raise.out" >/dev/null 2>&1 \
-    && [ "$before" = "$(koto decisions list keyed 2>/dev/null | cksum)" ]; then
+    && [ -n "$before" ] && [ "$before" = "$(koto decisions list keyed --format v1 2>/dev/null)" ]; then
     pass "raise refuses content holding those keys and records nothing"
 else
     fail "raise of content with the keys exited $RC: $(cat "$T/raise.out" "$T/raise.err")"
@@ -1493,6 +1493,22 @@ fi
 app_settle
 [ "$RC" -eq 0 ] && pass "settle takes an answer given through an app as its basis" \
     || fail "settle on an app's answer exited $RC: $(cat "$T/settle.out" "$T/settle.err")"
+
+# The gate's own test of whose answer it is, on an app's answer in the exact
+# form the koto release with koto#1286 prints: no `meaning`, the label as the
+# text. The function is run from its own text, with that form for `show`.
+gate_takes() {
+    (
+        eval "$(awk '$0 == "person_answer() {" { on = 1 } on { print } on && $0 == "}" { exit }' "$REPO/skills/work-on/scripts/decide-first-gate.sh")"
+        show() { jq "$1" "$REPO/scripts/fixtures/app-answer/show.json"; }
+        person_answer "$1" x
+    )
+}
+if gate_takes . && ! gate_takes '.counted = false' && ! gate_takes 'del(.counted)'; then
+    pass "decide-first-gate takes an app's answer with no meaning as the owner's only where koto counts it"
+else
+    fail "decide-first-gate's person_answer on an app's answer with no meaning"
+fi
 
 # --- an ask's command, and keys this version doesn't know --------------------
 
