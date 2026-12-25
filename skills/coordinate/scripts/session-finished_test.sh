@@ -242,6 +242,7 @@ for how in status log keys rows leg listed; do
 done
 fresh; run_of $RUN "$OTHER" "$(row "$W")"; run_of $RUN2 "$OTHER"; unreadable status; refused "an unreadable run opens nothing for a caller who isn't the driver" 10 driver
 fresh; for r in $RUN $RUN2; do run_of $r "$OTHER"; rm "$F/store/$r/status"; done; refused "two runs that can't be read are both named" 2 run-unreadable "one of these may: the coordinator run $RUN can't be read; the coordinator run $RUN2 can't be read"
+eq "and the line has no empty part" 0 "$(printf '%s\n' "$ERR" | grep -c '; ;')"
 fresh; run_of $RUN ""; coordinator $RUN someone; refused "who drives a run can't be read" 2 run-unreadable "who drives"
 fresh; echo "warning: something else" >"$F/list.err"; refused "a warning that names no session" 2 run-unreadable "something else"
 fresh; echo "warning: the header of session other can't be read, so it isn't listed" >"$F/list.err"; recorded "a session that isn't a coordinator run can't hold a worker"
@@ -293,6 +294,7 @@ fresh; turns "$(asks 5 | jq -c '.isMeta = true')"; refused "a user line after th
 fresh; turns "$(asks 50 | jq -c '.isMeta = true')" "$(asks 40)" "$(says 30)"; recorded "such a line, then a message and a turn that ended normally"
 fresh; turns "$(says 50 tool_use)" "$(asks 40)" "$(says 30)"; recorded "a turn that was cut off, then one that ended normally"
 fresh; judged "finished:$W" 50; turns '{"type":"system"}'; call; eq "a line the harness adds leaves an earlier record counting" "0 0" "$RC $(writes)"
+fresh; judged "finished:$W" 20; turns "$(asks 15 | jq -c '.isMeta = true')"; refused "a user line since an earlier record" 1 turn
 fresh; turns "$(says 30 | jq -c 'del(.timestamp)')"; refused "a turn without a time" 2 times
 fresh; turns "$(says -100)"; refused "a turn in the future" 2 times "in the future"
 fresh; state '.updatedAt = "yesterday"'; refused "a job record without a real time" 2 times

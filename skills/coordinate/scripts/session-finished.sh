@@ -255,7 +255,10 @@ elif [ ${#HOLDS[@]} -eq 1 ]; then
     fi
     for line in ${UNREAD[@]+"${UNREAD[@]}"}; do echo "$PROG: warning: run-unreadable: $line" >&2; done
 else
-    [ ${#UNREAD[@]} -eq 0 ] || unread run-unreadable "no readable run holds $ID, and one of these may: $(printf '%s; ' "${UNREAD[@]}")"
+    if [ ${#UNREAD[@]} -gt 0 ]; then
+        ALL=$(printf '%s; ' "${UNREAD[@]}")
+        unread run-unreadable "no readable run holds $ID, and one of these may: ${ALL%; }"
+    fi
     [ -z "$DRIVES" ] || refuse no-row "this session drives $DRIVES, whose Holdings have no row that keeps $ID"
     [ -z "$FORMER" ] || refuse run-taken-over "this session drove $FORMER, which was taken over: its driver now is the one to record"
     [ "$DISPATCHER" = "anchor-$LIB_CALLER_ID" ] || refuse not-dispatcher "no coordinator run holds $ID, and $DISPATCHER dispatched it, not this session"
