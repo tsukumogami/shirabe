@@ -151,7 +151,8 @@ prev=""
 for a in "$@"; do [ "$prev" = --jq ] && jqexpr=$a; prev=$a; done
 # An .out.all file answers every call without an .out.<N> of its own. It is
 # read in place: two of the inventory's parallel jobs can draw the same N, and
-# one could then read a copy the other was still writing (shirabe#690).
+# one could then read a copy the other was still writing. That's one way the
+# failure in shirabe#690 could have come about; its cause isn't known.
 served="$STUB_DIR/$key.out.$n"
 [ -f "$served" ] || served="$STUB_DIR/$key.out.all"
 if [ -f "$served" ]; then
@@ -203,14 +204,17 @@ expect() {
 # A case with a slow or hung read runs beside the cases after it, so its wait
 # adds little to the file's time: later <run's arguments> starts it for the
 # current case, and collect <case directory> waits for it, makes that case the
-# current one again and leaves its output in $out. A case started with later
+# current one again and leaves its output in $out and the seconds it ran in
+# $took. A case started with later
 # reads a fixture nothing changes afterwards. later's caller sets DL or a PATH
 # for the one call.
 #
-# A case about a read that never answers in time gives every read HELD_DL
+# A case about a held read that comes after others gives every read HELD_DL
 # seconds, since the script has one deadline for all of them and the reads
-# before the held one have to finish inside it. The held read sleeps HANG
-# seconds, so only the deadline can end it.
+# before the held one have to finish inside it. Where the held read is the first
+# one, or any late read gives the same answer, the case keeps a deadline of a
+# second or two. The held read sleeps HANG seconds, so only the deadline can
+# end it.
 HELD_DL=30
 HANG=90
 later() {
@@ -228,6 +232,9 @@ collect() {
     out=$(cat "$CASE/later.out")
     took=$(cat "$CASE/later.took")
 }
+# was_slow <label>: the collected case really had its 6s read. A stub the
+# script no longer reaches would leave the case passing with nothing slow in it.
+was_slow() { if [ "$took" -ge 6 ]; then ok "$1"; else bad "$1" "took ${took}s"; fi; }
 
 VH=1111111111111111111111111111111111111111
 LH=2222222222222222222222222222222222222222
@@ -862,7 +869,7 @@ mkdir -p "$I7/r"; ln -s "$T/elsewhere/real/.git" "$I7/r/.git"
 new_case inventory-gitlink
 out=$(run inventory --path "$I7")
 expect "a clone whose .git is a symlink out of the instance is unchecked" '.items | any(.kind == "unchecked" and (.path | test("symlink")))' "$out"
-# The only read this case makes is the clone search, here taking 6s.
+# The clone search, the one read whose lateness changes this answer, takes 6s.
 new_case inventory-gitlink-slow
 GITLINK_SLOW=$CASE
 mkdir -p "$CASE/bin"
@@ -1119,14 +1126,17 @@ out=$(TMPDIR="$CASE/tmp" run inventory --path "$I14" 2>/dev/null)
 expect "working files removed while the clones are read: the inventory is not taken" '.status == "not_verified" and (.reason | test("working files")) and (.taken != true)' "$out"
 
 echo "== inventory: slow reads =="
-# What each case above expects still holds when a read takes 6s: the cases
-# decide on what the script concludes, not on how fast the host is.
+# Three of the cases above again, each with a read that takes 6s: the clean
+# clone, the symlinked .git and the core.worktree set outside.
 collect "$LAZY_SLOW"
 expect "a clean clone lists nothing, its refs read taking 6s" '.status == "ok" and (.items | length) == 0' "$out"
+was_slow "  ... and that read was slow"
 collect "$GITLINK_SLOW"
 expect "a clone whose .git is a symlink out of the instance is unchecked, the clone search taking 6s" '.items | any(.kind == "unchecked" and (.path | test("symlink")))' "$out"
+was_slow "  ... and that search was slow"
 collect "$COREWT_SLOW"
 expect "a clone whose working tree is set outside is unchecked, its git reads taking 6s" '.items | any(.kind == "unchecked" and (.path | test("core.worktree")))' "$out"
+was_slow "  ... and those reads were slow"
 
 echo "== reads held past their deadline =="
 collect "$CONTENT_HELD"
@@ -1205,7 +1215,7 @@ done
 
 echo "== deadlines and failures =="
 new_case slow
-# The time is compared with the sleep, not with the deadline, so a slow start
+# The bound is half the sleep, not the deadline plus a little, so a slow start
 # of the script can't fail it: a command left to hold the read takes HANG.
 echo "$HANG" > "$CASE/pr-view.sleep.1"
 serve pr-view 1 '{"state":"OPEN"}'
@@ -1213,7 +1223,7 @@ start=$(date +%s)
 out=$(DL=1 run pr --repo $R --number 7)
 took=$(( $(date +%s) - start ))
 expect "a read past its deadline is not verified, with the reason" '.status == "not_verified" and (.reason | test("timed out after 1s"))' "$out"
-[ "$took" -lt "$HANG" ] && ok "a forking command is ended at its deadline (${took}s for 1s)" || bad "a forking command is ended at its deadline" "took ${took}s"
+[ "$took" -lt $((HANG / 2)) ] && ok "a forking command is ended at its deadline (${took}s for 1s)" || bad "a forking command is ended at its deadline" "took ${took}s"
 for sub in "appeared --repo $R --branch x:pr-list" "branch --repo $R --branch x:ls-remote" "files --repo $R --number 7:api-files" "close --repo $R --kind issue --number 3:issue-view" "board --repo $R --sha $VH --base main:board"; do
     args=${sub%:*}; key=${sub##*:}
     new_case fail

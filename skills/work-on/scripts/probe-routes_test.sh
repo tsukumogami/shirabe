@@ -259,12 +259,14 @@ PASSING="fix_determination changed_paths_record analysis"
 # size_gates: a template on stdin, each gate that runs a real command and has
 # no timeout of its own given 120 s. koto kills a gate at 30 s by default and
 # the kill reads as exit -1, which no edge routes, so on a loaded host a slow
-# gate would hold a case that has nothing wrong. A gate stubbed to `exit N`
-# needs none.
+# gate would hold a case that has nothing wrong. 120 s is four times that
+# default. A gate stubbed to `exit N` needs none. Both functions take a gate's
+# `command:` to be one line with any `timeout:` on the next, as in the shipped
+# template; a block-scalar command is left alone and named by short_gates.
 size_gates() {
     awk 'pend && !/^        timeout:/ { print "        timeout: 120" }
         { pend = 0; print }
-        /^        command: / && !/^        command: "exit [0-9]+"$/ { pend = 1 }'
+        /^        command: [^|>]/ && !/^        command: "exit [0-9]+"$/ { pend = 1 }'
 }
 # short_gates <file>: the gates that run a real command with less than 120 s.
 short_gates() {
@@ -342,6 +344,9 @@ for f in "$FIX" "$NOPROBE"; do
 done
 pass "the fixtures built from the shipped states compile"
 check "every fixture gate that runs a real command has at least 120 s" "$(short_gates "$FIX")$(short_gates "$NOPROBE")" ""
+# Were the layout to change so that neither function sees a gate, the check
+# above would pass on nothing.
+[ "$(grep -c '^        timeout: 120$' "$FIX")" -gt 0 ] && pass "... and the fixture has such gates" || fail "... and the fixture has such gates"
 
 # --- driving --------------------------------------------------------------------
 
