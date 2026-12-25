@@ -241,7 +241,8 @@ fn no_harness() -> Failure {
 /// workflow session the harness session drives, else its anchor, opened when
 /// none exists. `avoid` names a session the command may not record in (the
 /// question's raiser, for an answer): resolving to it falls back to the
-/// anchor.
+/// anchor, which is returned even when it is `avoid` itself, since there is
+/// nowhere further to fall back to.
 pub fn for_write(given: Option<&str>, avoid: Option<&str>) -> Result<Resolved, Failure> {
     if let Some(g) = given {
         return Ok(Resolved {

@@ -1086,6 +1086,65 @@ fn answer_from_harness(s: &Standin) -> assert_cmd::Command {
     c
 }
 
+/// `answer` in harness session HID for a question `raiser` raised, with koto
+/// refusing the write on `field` with `sentence`. The anchor is there already.
+fn answer_refused(raiser: &str, field: &str, sentence: &str) -> (String, Value, Standin) {
+    let s = Standin::new();
+    attempt(&s, &[]).assert().success();
+    s.picked_in(HID);
+    let identity = s.serve(raiser, "000000000001", &stored_of(&good()), "");
+    s.write(
+        "fail",
+        format!("decisions answer|invalid_decision|{sentence}|{field}\n"),
+    );
+    let out = s
+        .cmd(&["answer", &identity, "--call", "toolu_1", "--position", "1"])
+        .env("CLAUDE_CODE_SESSION_ID", HID)
+        .assert()
+        .code(4)
+        .get_output()
+        .clone();
+    (identity, json(&out.stdout)["error"].clone(), s)
+}
+
+#[test]
+fn an_answer_refused_in_the_session_that_asked_says_where_the_owner_can_answer() {
+    let anchor = format!("anchor-{HID}");
+    // koto's words are printed and never decide, so a reworded refusal reads
+    // the same.
+    for sentence in [
+        "an answer is recorded in the session it is given in, never in the asker's",
+        "koto says it another way",
+    ] {
+        let (identity, e, s) = answer_refused(&anchor, "in", sentence);
+        let msg = e["message"].as_str().unwrap();
+        assert!(msg.contains(sentence), "{e}");
+        assert!(msg.contains("not recorded"), "{e}");
+        assert!(msg.contains("still open"), "{e}");
+        let next = e["next"].as_str().unwrap();
+        assert!(next.contains("another session"), "{e}");
+        for command in ["render", "answer"] {
+            let line = format!("`shirabe question {command} {identity}`");
+            assert!(next.contains(&line), "{e}");
+        }
+        assert!(e.get("kept").is_none(), "{e}");
+        assert!(cleanups(&s).is_empty(), "{:?}", s.log());
+    }
+}
+
+#[test]
+fn any_other_refusal_of_an_answer_prints_as_koto_gave_it() {
+    let anchor = format!("anchor-{HID}");
+    // In the session that asked, on another field; and on that field, in a
+    // session that didn't ask.
+    for (raiser, field) in [(anchor.as_str(), "by"), ("solo", "in")] {
+        let (_, e, _) = answer_refused(raiser, field, "koto refuses it");
+        assert_eq!(e["message"], json!("koto refused: koto refuses it"), "{e}");
+        assert_eq!(e["field"], json!(field), "{e}");
+        assert!(e.get("next").is_none(), "{e}");
+    }
+}
+
 /// `settle --what` of a relayed claim, in harness session HID.
 fn settle_what(s: &Standin) -> assert_cmd::Command {
     let mut c = s.cmd(&[

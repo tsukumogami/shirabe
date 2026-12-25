@@ -553,7 +553,8 @@ struct AnswerArgs {
     /// Without it, the session resolved for the harness session. koto never
     /// records an answer in the question's raiser, so an --in naming the
     /// raiser records it in the harness session's anchor instead and says so
-    /// (`redirected_from`).
+    /// (`redirected_from`). When that anchor raised the question, koto
+    /// refuses the answer, and `next` says where it can be given.
     #[arg(long = "in", value_name = "SESSION")]
     in_: Option<String>,
     /// The question-tool call's id in this harness session's record. Without
@@ -5642,7 +5643,9 @@ fn answer_reads(a: &AnswerArgs, known: &mut AnswerKnown) -> Result<Ready, Failur
     // session (koto refuses it), so a resolution that lands there falls back
     // to the harness session's anchor, and so does an --in naming the
     // raiser: a person answering a question in the session that raised it
-    // records the answer beside that session, never in it.
+    // records the answer beside that session, never in it. When the anchor is
+    // the raiser there is nothing beside it, and koto refuses the write
+    // (`asked_here_hint`).
     let given = if redirected { None } else { a.in_.as_deref() };
     let resolved = session::for_write(given, Some(&raiser))?;
     known.in_ = Some(resolved.name.clone());
@@ -5863,6 +5866,25 @@ fn reask_hint(check: &str, identity: &str) -> Option<String> {
     ))
 }
 
+/// What to add when koto refuses an answer because this harness session would
+/// record it in the session that raised the question: that the question is
+/// still open, and where the owner can answer it. Told from the session
+/// resolved here and the field koto refused, never from koto's sentence, so
+/// any other refusal prints as it always did.
+fn asked_here_hint(
+    r: &Refused,
+    resolved: &session::Resolved,
+    raiser: &str,
+    identity: &str,
+) -> Option<String> {
+    if resolved.name != raiser || r.field.as_deref() != Some("in") {
+        return None;
+    }
+    Some(format!(
+        "The owner's answer was not recorded and {identity} is still open: it was raised in {raiser}, which is also where an answer given in this session would be recorded. Tell the owner, and have them answer it from another session on this machine: there, run `shirabe question render {identity}`, put that prompt to them, then run `shirabe question answer {identity}`. Asking again in this session ends the same way."
+    ))
+}
+
 fn answer_write(a: &AnswerArgs, r: AnswerReady) -> Result<Value, Failure> {
     let AnswerReady {
         raiser,
@@ -5913,6 +5935,10 @@ fn answer_write(a: &AnswerArgs, r: AnswerReady) -> Result<Value, Failure> {
         .filter(|_| a.option.is_none())
         .map(|t| t.text.as_bytes());
     let rec = koto::run_input(&args, words);
+    let asked_here = rec
+        .as_ref()
+        .err()
+        .and_then(|r| asked_here_hint(r, &resolved, &raiser, &a.identity));
     let rec = match rec {
         Ok(r) => r,
         // Whether a stopped write landed isn't known, so nothing here says
@@ -5925,6 +5951,12 @@ fn answer_write(a: &AnswerArgs, r: AnswerReady) -> Result<Value, Failure> {
                 ". A later turn records the pick only when koto reports no part of the question's records that it couldn't read, so do this before the turn ends"
             });
             return Err(f);
+        }
+        Err(r) if asked_here.is_some() => {
+            let hint = asked_here.unwrap_or_default();
+            let mut f = Failure::koto(&r);
+            f.message = format!("{}. {hint}", f.message);
+            return Err(discarded(f.with("next", json!(hint)), &resolved));
         }
         Err(r) if typed.is_some() => {
             // koto read the turn from the record and refused it: nothing was

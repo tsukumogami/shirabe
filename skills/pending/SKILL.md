@@ -35,7 +35,12 @@ settled or passed up from that anchor (step 2). Leave `--in` off `answer`: it
 finds this session's own place to record the answer. Outside its `--relayed`
 form, which names the root, it takes `--in` only as the session the prompt
 was opened from, never the one that raised the question, since koto never
-records an answer there.
+records an answer there. So a question this session raised while driving no
+workflow (its `raised_by` is this session's own anchor) can't be answered
+here: don't open its prompt. Give the person its identity and say it is
+answered from another session on this machine, with
+`shirabe question render <identity>` and then
+`shirabe question answer <identity>`.
 
 ## 1. List
 

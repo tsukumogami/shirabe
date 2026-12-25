@@ -394,7 +394,12 @@ attached to counts the same. A dispatched brief is not the person typing, and
 a subagent never opens a prompt. The question guard's rule decides it, and
 every form of `shirabe question render` and `shirabe question answer` apply
 the same rule and exit 9 (`no_person_turn`) where it would deny (`README.md`,
-The question guard). List what is open with
+The question guard). Don't open the prompt in a session that drives no
+workflow for a question it raised itself (`raise` printed `resolved: anchor`):
+koto refuses the answer there, and the owner would have picked for nothing.
+Give the owner the question's identity and have them answer it from another
+session on this machine, with `shirabe question render <identity>` and then
+`shirabe question answer <identity>`. List what is open with
 `shirabe question pending --in <session>` and render it with
 `shirabe question render <identity>...` or
 `shirabe question render --person owner`. Put each prompt's `questions` to
@@ -458,7 +463,10 @@ record the answer and says so (`recorded_in`). Outside its `--relayed` form,
 one that raised the question: koto records an answer where it was given.
 Naming the raiser records it in this harness session's anchor instead
 (`redirected_from` names the raiser it stepped around), so a person in the
-raising session answers there too. It finds the question-tool call in this
+raising session answers there too, unless the question was raised in that
+anchor itself: then koto refuses the answer (exit 4), the question stays open,
+and `next` says how the owner answers it from another session. It finds the
+question-tool call in this
 harness session's record that carried the question's text and options and
 hands koto the pointer; koto checks the call against the stored question and
 records `person:owner` only if it matches. Nothing else can record the
