@@ -205,7 +205,7 @@ the step around it, on their own clock:
 | `need-check.sh`, running `recheck` | `NEED_RECHECK_SECONDS`, 8 seconds |
 | `need-check.sh`, running `need-raise.sh` | `NEED_RAISE_SECONDS`, 10 |
 | `progress-view.sh`, running `pending` | `PROGRESS_QUEUE_DEADLINE`, 8 |
-| `owed-answer.sh`, running a kept `answer` or `settle` again | `--retry-deadline`, 30; the coordinator's reconcile pass gives 10 |
+| `owed-answer.sh`, running a kept `answer` or `settle` again | `--retry-deadline`, 600; the coordinator's reconcile pass gives 10 |
 | a koto template's action or gate | its `timeout`, or koto's own default of about 30 when it names none |
 
 An agent's shell tool has a limit too. So raise the variable for a command you
@@ -256,10 +256,12 @@ a combined read that came back without the question; see its refusals under
 [`shirabe question answer`](#shirabe-question-answer).) The error
 carries `recorded: false`, `owed: true`, `identity`, `cause` (the read's code
 and message), and `retry`, the command that records the answer, as an
-argument list and as one shell line in `retry_command`. Run it once koto
-answers. A pick's retry can work in a later turn of the same harness session
-too, on the terms [a pick from an earlier turn](#a-pick-from-an-earlier-turn)
-gives. A typed
+argument list and as one shell line in `retry_command`. Run an answer's retry
+now, once, allowing the seconds the message names. A pick's retry can work in a
+later turn of the same harness session
+too, only on the terms [a pick from an earlier turn](#a-pick-from-an-earlier-turn)
+gives; otherwise the question is asked again. A settle's can run whenever koto
+answers. A typed
 reply's (`--typed`) works only in the turn the person typed it in: run it at
 once, and after that turn the question has to be asked again, as the message
 says. What the retry needs is in it:
@@ -1140,10 +1142,13 @@ Refusals:
   (tsukumogami/koto#1038). It starts the walk at the session that raised the
   question, from this machine's own store, so a question raised here is listed
   even when a large tree is cut short. An open question waiting on someone
-  other than the owner isn't listed. Nothing is recorded, and there is no
-  `retry`. When the machine can't be told, the message says to run the same
-  command again once the read works, in this turn or a later one; for a typed
-  reply it says the question has to be asked again. Enrolling an owner key on
+  other than the owner isn't listed. Nothing is recorded. When the machine
+  can't be told, a pick's refusal carries `owed: true` and the command to run
+  again once the read works, in this turn or a later one, in the fields the
+  exit-10 error has: `retry`, `retry_command`, `retry_from` and
+  `harness_session`. It still exits 1. A typed reply's says the question has to
+  be asked again and carries no `retry`, and neither does the refusal for a
+  question raised on another machine. Enrolling an owner key on
   this machine (`koto owner trust`) makes the combined read unnecessary;
 - exit 10 when any other read before the write stops on time, the combined
   read at its cap included: nothing is recorded, and `retry` records it from

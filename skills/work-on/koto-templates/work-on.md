@@ -6900,8 +6900,10 @@ naming the session the prompt was opened from, never this run's: koto records
 an answer where it was given. Then record a deciding attempt citing that
 answer and submit `decided`. An `answer` that exits 10 (`not_recorded`)
 recorded nothing: tell the person their answer is owed, not recorded, run its
-`retry_command` from this session once koto answers, and submit `raised` if
-no retry has exited 0. In any other turn, and in
+`retry_command` from this session now, once, allowing the call the seconds its
+message names, and submit `raised` if it doesn't exit 0. A later turn records a
+pick only on the terms `references/question-procedure.md` (step 6) gives;
+otherwise the question is asked again. In any other turn, and in
 every unattended run, open no prompt and submit `raised`.
 
 `attempt_recorded` holds the submission when the record does not match it,
