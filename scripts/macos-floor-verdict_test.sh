@@ -767,6 +767,9 @@ fresh; build 710 2; record "$RAW_FLOOR" cancelled "" 0; record "$RAW_SLICES" can
 leftover_case "slices run in attempt 2 say nothing of the floor matrix's unexpanded entry" none "" '${{ matrix.suite }}' 2
 fresh; build 711 2; record "$RAW_FLOOR" cancelled "" 0; record "$RAW_SLICES" cancelled "" 0; ran 2 success plan
 leftover_case "suites run in attempt 2 say nothing of the slices' unexpanded entry" none "" coordinate 2
+fresh; build 716 2; record "$RAW_SLICES" cancelled "" 0; record 'macOS floor: other (${{ matrix.slice }}/2)' cancelled "" 0
+ran_slices 2
+leftover_case "one suite's slices run in attempt 2 say nothing of another suite's unexpanded entry" none "" other 2
 
 # Only a later attempt counts, by the attempt a job really ran in: GitHub lists
 # a job a re-run left alone again, under the new attempt, with its old times.

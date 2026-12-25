@@ -58,8 +58,8 @@
 # up: the listing has a job of the same matrix, under an expanded name, from a
 # higher attempt. The floor matrix and each sliced suite's are separate
 # matrices. A job a re-run left alone is listed again under the new attempt
-# with its old times, so a job's attempt here is the first one that lists it
-# with those times. An entry that isn't dropped is the newest word on its
+# with its old times, so an expanded job's attempt here is the first one that
+# lists it with those times. An entry that isn't dropped is the newest word on its
 # matrix, which then has not run, whatever an earlier attempt's jobs found; a
 # slice that failed still fails its suite. The folded job is no matrix, so its
 # name is the same in every attempt and a re-run replaces it.
