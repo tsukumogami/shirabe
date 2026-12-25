@@ -25,14 +25,17 @@
 #       that isn't there, or that holds no verdict, is said in words: `koto
 #       context get` answers a missing key with an error object on stdout, which
 #       jq reads as a null verdict.
+#
+# What koto or jq itself says on stderr while they look goes into the report,
+# through $T/why.err where the call's stdout is being read.
 
 tick_why() {
     local s=$1 log
-    log="$(koto session dir "$s" 2>/dev/null)/koto-$s.state.jsonl"
+    log="$(koto session dir "$s" 2> "$T/why.err")/koto-$s.state.jsonl"
     {
         [ ! -s "$T/tick.err" ] || tail -n 4 "$T/tick.err" | cut -c1-300 | sed 's/^/koto stderr: /'
-        [ ! -s "$T/tick.out" ] || jq -r 'select(.error != null) | "koto error: \(.error | tojson | .[0:300])"' "$T/tick.out" 2>/dev/null
-        printf '%s is at [%s]; since it last took evidence:\n' "$s" "$(koto status "$s" 2>/dev/null | jq -r '.current_state // .state // empty')"
+        [ ! -s "$T/tick.out" ] || jq -r 'select(.error != null) | "koto error: \(.error | tojson | .[0:300])"' "$T/tick.out"
+        printf '%s is at [%s]; since it last took evidence:\n' "$s" "$(koto status "$s" | jq -r '.current_state // .state // empty')"
         if [ -f "$log" ]; then
             # The log's first line is a header with no type. A line koto was
             # still writing doesn't parse and is left out.
@@ -51,27 +54,28 @@ tick_why() {
                       $p | "action of \(.state): \(ended)\(.stdout | field("stdout"))\(.stderr | field("stderr"))"
                   elif .type == "gate_evaluated" and $p.outcome != "passed" then
                       $p | "gate \(.gate) of \(.state): \(.outcome), \(ended)\(.stderr | field("stderr"))"
-                  else empty end' "$log" 2>&1 | tail -n 14
+                  else empty end' "$log" | tail -n 14
         else
-            printf 'koto has no log for it\n'
+            printf 'koto has no log for it\n'; cat "$T/why.err"
         fi
-    } | head -n 20 | sed 's/^/     /'
+    } 2>&1 | head -n 20 | sed 's/^/     /'
 }
 
 stored_verdict() {
-    local s=$1 key=$2 prog=${3:-.verdict} j v
-    if ! j=$(cd "$WD" && koto context get "$s" "$key" 2>/dev/null); then
-        if (cd "$WD" && koto context exists "$s" "$key" > /dev/null 2>&1); then
+    local s=$1 key=$2 prog=${3:-.verdict} j v e
+    if ! j=$(cd "$WD" && koto context get "$s" "$key" 2> "$T/why.err"); then
+        if (cd "$WD" && koto context exists "$s" "$key" > "$T/why.err" 2>&1); then
             printf "koto can't read %s: %s\n" "$key" "$(printf '%s' "$j" | cut -c1-300)"
         else
             printf 'no %s in the session\n' "$key"
         fi
         return
     fi
-    v=$(printf '%s' "$j" | jq -r '.verdict // empty' 2>/dev/null)
+    v=$(printf '%s' "$j" | jq -r '.verdict // empty' 2> "$T/why.err")
     if [ -z "$v" ]; then
-        printf '%s holds no verdict\n' "$key"
+        e=$(cat "$T/why.err")
+        printf '%s holds no verdict%s\n' "$key" "${e:+: $e}"
     else
-        printf '%s' "$j" | jq -r "$prog" 2>/dev/null || printf 'verdict %s\n' "$v"
+        printf '%s' "$j" | jq -r "$prog" 2> "$T/why.err" || printf 'verdict %s: %s\n' "$v" "$(cat "$T/why.err")"
     fi
 }
