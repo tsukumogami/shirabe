@@ -31,7 +31,11 @@
 #  11. exit 2 for a file it can't read and a condition read out of time, 64
 #      for usage, and never non-zero for an unreadable citation;
 #  12. scripts/check-template-compat.sh passes against the base branch's
-#      coordinate.compat.json.
+#      coordinate.compat.json;
+#  13. the run's own ticks (testdata/engine-tick.sh): a reconcile pass that
+#      answers pending because a re-check hung is ticked again, one that
+#      never finishes fails after a fixed number of ticks naming what was
+#      left, and one that fails isn't ticked again.
 #
 # The dispatcher-said go-ahead needs koto's cross-session decision read: the
 # suite probes it with a show of the director's decision from outside it, and
@@ -118,6 +122,8 @@ koto_legacy_env_enable
 . "$HERE/testdata/engine-session.sh"
 # tick_why and stored_verdict: why a tick stopped where it did.
 . "$HERE/testdata/engine-why.sh"
+# pass_next: koto next, ticking on while reconcile_pass answers pending.
+. "$HERE/testdata/engine-tick.sh"
 
 ln -s "$REPO_ROOT" "$T/plugin"
 PR="$T/plugin"
@@ -132,7 +138,7 @@ echo '{}' > "$WD/.niwa/instance.json"
 jq -n '{permissions: {defaultMode: "bypassPermissions"}}' > "$WD/.claude/settings.json"
 
 # One line per criterion: need records what failed, crit keeps the line under
-# its number and report prints them, 1 to 12.
+# its number and report prints them, 1 to 13.
 WHY=
 need() { [ "$2" = "$3" ] || WHY="$WHY; $1: want [$2], got [$3]"; }
 needf() { WHY="$WHY; $1"; }
@@ -144,7 +150,7 @@ crit() { local n=${1%%.*}; printf -v "CM_$n" '%s' "$1"; printf -v "CW_$n" '%s' "
 UNRUN=
 report() {
     local n m w
-    for n in 1 2 3 4 5 6 7 8 9 10 11 12; do
+    for n in 1 2 3 4 5 6 7 8 9 10 11 12 13; do
         m="CM_$n" w="CW_$n"
         [ -n "${!m-}" ] || { bad "criterion $n" "no case reached it"; continue; }
         if [ -z "${!w}" ]; then ok "${!m}"; else bad "${!m}" "${!w#; }"; fi
@@ -562,7 +568,7 @@ KOTO_BIN="$T/kbin-showfail" BL_NOW=2026-10-07T15:00Z bash "$PREAD" --standing "$
 need "an unreadable citation, with no --session: 0" 0 $?
 crit "11. the read exits 2 for a file it can't read and for a condition read out of time, 64 for a usage error, and 0 with every citation unreadable"
 
-# ---- 3 and 2: the run --------------------------------------------------------
+# ---- 13, 3 and 2: the run ----------------------------------------------------
 S=
 # A date 25 seconds ahead: past the time reconcile-pass.sh gives its reads.
 . "$HERE/testdata/date-stand-in.sh"
@@ -590,8 +596,19 @@ EOF
     chmod +x "$T/fake/gh"
 }
 let_recheck() { rm -f "$T/fake/gh" "$T/fake/date" "$T/hold"; }
+# clock_as <shell line>: `date +%s` runs the line; every other date is real.
+clock_as() {
+    printf '#!/usr/bin/env bash\n[ "$*" != +%%s ] || { %s; }\nexec "%s" "$@"\n' "$1" "$REAL_DATE" > "$T/fake/date"
+    chmod +x "$T/fake/date"
+    hash -r
+}
+# passes: how many reconcile passes the run has made.
+passes() {
+    jq -rRn '[inputs | fromjson? | select(.type == "default_action_executed" and .payload.state == "reconcile_pass")] | length' \
+        "$(koto session dir "$S")/koto-$S.state.jsonl"
+}
 # Ticks on while pick_facts reads in the background (testdata/coordinate-engine-lib.sh's tick).
-tick() { (KTG_SETTLE_TRIES=1200; ktg_settle_background; cd "$WD" && koto next "$S" "$@" --no-cleanup 2>"$T/tick.err"); }
+tick() { (KTG_SETTLE_TRIES=1200; ktg_settle_background; cd "$WD" && pass_next "$S" "$@" --no-cleanup 2>"$T/tick.err"); }
 at() { tick "$@" | tee "$T/tick.out" | jq -r '.state // empty'; }
 pick_json() { (cd "$WD" && koto context get "$S" coord/pick.json 2>/dev/null); }
 paused_of() { pick_json | jq -r --arg u "$1" '.units[] | select(.unit == $u) | .paused // "free"'; }
@@ -621,10 +638,27 @@ RECORD=$(record_json roadmap pause | jq -c --argjson a "$LA" --argjson b "$LB" -
     | .work = [{item: "Feature 1", kind: "holding", who: "lane-a", next: "scoping, then its execution", updated: "2026-10-07T10:00Z"},
                {item: "Feature 2", kind: "holding", who: "lane-b", next: "scoping, then its execution", updated: "2026-10-07T10:00Z"}]')
 (cd "$WD" && session_seed "$S" "$RECORD" 2026-10-07T10:00:00Z) || stop "the record is seeded into the run" ""
+# A pass that never finishes: once the visit has its work file, every look at
+# the clock is 30 seconds after the last, so no pass launches a re-check.
+echo 0 > "$T/ahead"
+clock_as "[ ! -f \"$(koto session dir "$S")/coordinate-reconcile/visit.json\" ] || echo \$((\$(cat \"$T/ahead\") + 30)) > \"$T/ahead\"; echo \$((\$(\"$REAL_DATE\" +%s) + \$(cat \"$T/ahead\"))); exit"
+LATE=$(WHY='' STUCK=''; reach "the run reaches reconcile" reconcile "$(at)"; printf '%s%s' "$WHY" "$STUCK")
+need "a pass that never finishes is ticked $((PASS_RETICKS + 1)) times" "$((PASS_RETICKS + 1))" "$(passes)"
+for w in "want [reconcile], got [reconcile_pass]" "still answers pending after $((PASS_RETICKS + 1)) ticks" "fo (findings)"; do
+    case "$LATE" in *"$w"*) ;; *) needf "its failure doesn't say [$w]: $LATE" ;; esac
+done
+# A pass that fails, here because it can't read the clock, isn't pending.
+clock_as "exit 1"
+need "a pass that fails leaves the run there" reconcile_pass "$(at)"
+need "  ... after one tick" "$((PASS_RETICKS + 2))" "$(passes)"
+rm -f "$T/fake/date"
 hold_recheck
-reach "the run reaches reconcile" reconcile "$(at)"
+AT=$(at)
 let_recheck
 need "one re-check was held back" held "$(cat "$T/held" 2>/dev/null)"
+need "the run reaches reconcile once the pass that was pending is ticked again" reconcile "$AT"
+crit "13. the run's ticks go on while reconcile_pass answers pending, stop after $((PASS_RETICKS + 1)) naming the re-checks left, and stop at once at a pass that failed"
+reach "the run reaches reconcile" reconcile "$AT"
 reach "and pick" pick "$(at --with-data '{"reconciled":"reported"}')"
 need "before the reversal, pick marks Feature 1 and Feature 2 paused by their cited pauses, Feature 3 free" "s2 s1 free" \
     "$(paused_of "Feature 1") $(paused_of "Feature 2") $(paused_of "Feature 3")"
