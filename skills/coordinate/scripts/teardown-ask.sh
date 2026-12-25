@@ -409,7 +409,8 @@ if [ "$DISCARD" = 0 ]; then
             say "$ANSWER: $WHY"
             exit 11 ;;
         already-gone)
-            # Its wait stays until the teardown that confirms it is gone.
+            # A wait it has stays until the teardown that confirms it is gone.
+            # It starts none: nothing is left there for niwa to check.
             say "$ANSWER: $WHY"
             exit 11 ;;
         checked) waiting clear ;;

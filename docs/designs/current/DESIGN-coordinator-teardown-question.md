@@ -202,10 +202,11 @@ How long an instance has waited is measured, not counted: `teardown-waiting.sh` 
 answer in `coord/teardown_waiting.json`, and an answer of removed or held, or a retiring that rests on a confirmed
 teardown, drops it. Any other answer leaves it running, one saying the instance is gone among them, since the next
 teardown confirms that. Retiring a stranded row leaves it too: nobody checked or removed that instance, and no later
-teardown will, so the coordinator clears it by name once the instance is checked or gone. After 24 hours
-the progress view and the reconcile report name the instance, as a notice that points at no cleanup. A run that takes
-over keeps the time. If the write that starts the time is lost, the next unreached answer starts it and nothing else
-changes. If the drop at retiring fails, the coordinator says so and the notice stays until someone clears it.
+teardown will, so the coordinator clears it by name once the instance is checked or gone. After 24 hours the progress
+view and the reconcile report name the instance, as a notice that points at no cleanup. A run that takes over keeps
+the time; a standing discipline's rotation to a new session doesn't, so its 24 hours start again. If the write that
+starts the time is lost, the next unreached answer starts it and nothing else changes. If the drop at retiring fails,
+the coordinator says so and the notice stays until someone clears it.
 
 A defect is written once per unit and cause: the entry carries a stable key of unit and niwa's reason, and a later pass
 that finds the same defect already recorded appends nothing and does not re-ask a unit whose defect row stands unless
@@ -286,16 +287,16 @@ inventory doesn't.
 
 ### Summary
 
-The coordinator asks `niwa cleanup --json` for each retired unit and reads only the answer word, the held items and
-the failed checks. The teardown becomes archive, ask, confirm. `archive` copies and checks the unit's transcripts and
-sessions into one per-unit directory, reusing a whole one on any day. `teardown_ask` calls niwa and routes on four
-exit codes. Removed confirms and records the unit done. Held moves to an act state that releases a branch by proof of
-its merged pull request, pushes a branch, or stops its own worker, then asks once more; if the unit is still held and
-the coordinator can cite a merged pull request, a handoff comment or a cancellation, it discards with
-`--discard-unpushed` after recording why, otherwise it records a defect. Could-not-check leaves the unit live and asks
-again on later passes, and the third consecutive one is a defect, unless niwa never reached the instance, which is a
-wait that the report names after 24 hours. No exit reaches a person: the surface and
-handed-over edges, the reserved teardown need and the teardown posture are deleted.
+The coordinator asks `niwa cleanup --json` for each retired unit and reads only the answer word, the held items, the
+failed checks and whether niwa reached the instance. The teardown becomes archive, ask, confirm. `archive` copies and
+checks the unit's transcripts and sessions into one per-unit directory, reusing a whole one on any day. `teardown_ask`
+calls niwa and routes on four exit codes. Removed confirms and records the unit done. Held moves to an act state that
+releases a branch by proof of its merged pull request, pushes a branch, or stops its own worker, then asks once more;
+if the unit is still held and the coordinator can cite a merged pull request, a handoff comment or a cancellation, it
+discards with `--discard-unpushed` after recording why, otherwise it records a defect. Could-not-check leaves the unit
+live and asks again on later passes, and the third consecutive one is a defect, unless niwa never reached the
+instance, which is a wait that the report names after 24 hours. No exit reaches a person: the surface and handed-over
+edges, the reserved teardown need and the teardown posture are deleted.
 
 A hand-removed session seals `job -` and still removes, because niwa reports the entry already gone. A report-only unit
 retires on a verified handoff comment. `destroy` refuses `destroyed` while the row stands, so `--retire` can always
@@ -314,10 +315,12 @@ now relies on niwa's refusal schema, which is documented and versioned, and on o
 
 - `teardown-pass.sh archive`: the existing read, verify, preserve and cost steps with the stable archive name and the
   reuse check, ending before any removal. `confirm` is unchanged apart from the already-gone outcome.
-- `teardown-ask.sh`: builds the cleanup command from a name that passed the existing plain-name check, runs it with
-  stdin from `/dev/null` and a deadline, parses the JSON with `jq`, writes `coord/teardown_answer.json` and a record
-  entry, and exits 0, 10, 11 or 12 from the answer and the counts in the record. It takes `--discard-unpushed` only with
-  a judgment entry already recorded and the lineage test passing.
+- `teardown-ask.sh`: a plain ask starts with `niwa reap --verdict-only --json`, which removes nothing and says if niwa
+  reached the instance, and goes on to the cleanup only when that answer is removed. It builds the cleanup command
+  from a name that passed the existing plain-name check, runs it with stdin from `/dev/null` and a deadline, parses
+  the JSON with `jq`, writes `coord/teardown_answer.json` and a record entry, and exits 0, 10, 11 or 12 from the
+  answer and the counts in the record. It takes `--discard-unpushed` only with a judgment entry already recorded and
+  the lineage test passing.
 - `teardown-waiting.sh`: keeps since when each instance has waited for niwa's check, and prints a line for each one past
   24 hours.
 - `teardown-act.sh`: for each held item in the answer, prints the one action it calls for and, with `--do`, runs the
@@ -366,14 +369,16 @@ Steps 2 to 3 don't depend on each other. Step 4 needs both, and step 5 needs ste
 
 The call sends one instance name to niwa. The name is validated against the plain-name pattern before the command is
 built and never starts with `-`, and the command is built as an argument list, never a shell string. niwa's output is
-data: the coordinator branches on three fields and a closed schema list, and shows any other text only quoted inside a
-defect entry, never as an instruction and never as a command. Push and release take the repository path, branch and
-pull request number from niwa's structured fields, each checked against a fixed pattern, and push runs through the
-hardened git form so a worker's repository configuration, hooks, URL rewrites and credential helpers don't run.
-`--discard-unpushed` is the destructive flag: it needs a recorded judgment, the lineage test and a unit row, so a
-confused call can't force an instance the coordinator didn't dispatch. The archive already holds transcripts, so it
-keeps its private umask and directory modes, and the stable name is built from the validated topic and job id only.
-Defect entries quote niwa's text after the same control-character cleaning and length cap the pass uses today.
+data: the coordinator branches on the answer word, the held items, the failed checks, `reached`, `gone` and a closed
+schema list. It shows any other text only as cleaned, capped words, quoted in a defect entry or, for `out_of_time`, in
+the ask's line and the 24-hour notice, never as an instruction and never as a command. Push and release take the
+repository path, branch and pull request number from niwa's structured fields, each checked against a fixed pattern,
+and push runs through the hardened git form so a worker's repository configuration, hooks, URL rewrites and credential
+helpers don't run. `--discard-unpushed` is the destructive flag: it needs a recorded judgment, the lineage test and a
+unit row, so a confused call can't force an instance the coordinator didn't dispatch. The archive already holds
+transcripts, so it keeps its private umask and directory modes, and the stable name is built from the validated topic
+and job id only. Defect entries quote niwa's text after the same control-character cleaning and length cap the pass
+uses today.
 
 ## Consequences
 

@@ -30,7 +30,8 @@
 # A key that can't be read is never written over, so one failed read can't
 # drop the other instances' entries. One that reads but holds no JSON object
 # names nobody: clear and overdue fail on it, and note says so and starts over.
-# Only the run that holds the key ever writes it, so a write takes no lock.
+# Only the run that holds the key ever writes it, so a write takes no lock:
+# clear one by hand while no teardown of that run is under way.
 #
 # Exit codes: 0 done; 2 the key couldn't be read or written; 64 usage.
 #

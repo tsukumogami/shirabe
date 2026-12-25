@@ -1278,7 +1278,8 @@ one's, whose instance nobody checked or removed: the coordinator clears that
 one by name once niwa has answered `removed` or `held` for it, or it is off a
 `niwa list --json` that succeeded and its directory is gone (`loop.md`). The progress view and
 `reconcile-report-get.sh --md` name an instance once it has waited 24 hours: a
-notice, never a defect. A takeover and a carry copy the key on.
+notice, never a defect. A takeover and a carry copy the key on; a standing
+discipline's rotation to a new session doesn't, so its 24 hours start again.
 
 Two more things live only in the session. `record/host` holds host facts, never
 sent to GitHub: where the crash set's files are

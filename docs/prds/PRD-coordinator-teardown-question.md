@@ -106,7 +106,8 @@ person about an instance the coordinator dispatched and can settle itself.
   runs no separate session removal. The coordinator acts on the command's answer alone: it runs no inventory of
   its own over the instance.
 - **R2.** The coordinator reads the answer from niwa's structured output: the answer word (removed, held or
-  could-not-check), the held items and the failed checks. It never reads niwa's or Claude Code's prose to decide.
+  could-not-check), the held items, the failed checks, and whether niwa reached the instance, found it gone or ran
+  out of time first. It never reads niwa's or Claude Code's prose to decide.
   Output it can't parse as one of the three answers counts as could-not-check.
 - **R3.** On removed, the coordinator records the unit done in the unit's record, retires the unit's row, and keeps
   the archive. Removed includes an instance whose Claude session entry niwa found already gone.
@@ -123,7 +124,8 @@ person about an instance the coordinator dispatched and can settle itself.
   known to be wrong, so it neither adds to the count nor resets it, and however many come in a row none is a defect.
   The coordinator says it wasn't checked, with the check niwa names as out of time, or that niwa gave no reason. It
   never answers one with a cleanup, forced or not. An instance unchecked for more than 24 hours is named in the
-  coordinator's report until niwa checks it or its teardown is confirmed. One removed outside the coordinator stops being
+  coordinator's report until niwa checks it or its teardown is confirmed. One niwa found already gone is said to be
+  gone and starts no such wait, since the next teardown confirms it. One removed outside the coordinator stops being
   named once a teardown confirms it is gone: the report itself asks niwa nothing. A stranded unit whose row is retired
   gets no further teardown, so the coordinator ends its line by name once the instance is checked or gone.
 - **R6.** When an instance it dispatched is still held after R4's actions, the coordinator may remove it by
