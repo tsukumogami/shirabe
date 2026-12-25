@@ -386,12 +386,10 @@ default commands that exist only for sign-off this way: `pre-action-hook`,
 
 Most other entries of that list are units too, with the cargo units' env,
 setup-suites inputs and `list_setup`. An entry no unit names runs only in the
-hosted job. Four have no unit on purpose: `test-skill-session`,
-`test-hop-complete`, `test-koto-open@open` and
-`test-work-on-scripts@step-detail-check` pass without koto and leave out their
-koto cases, and this runner puts no koto on a unit's `PATH`, so a local
-sign-off would make the hosted job skip cases nobody ran
-(`.claude/shirabe-extensions/README.md`).
+hosted job. Some, `test-skill-session` among them, have no unit because they
+pass without koto and leave out their koto cases, and this runner puts no koto
+on a unit's `PATH`: a local sign-off would make the hosted job skip cases
+nobody ran. `.claude/shirabe-extensions/README.md` names them.
 
 Units that also name the same tools (`jq` and `rustc`) share one tree with
 the cargo units when a run selects them. The four that pin `yq` or `python3`

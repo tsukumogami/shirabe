@@ -112,9 +112,11 @@ and **fails closed** (never reads as "verified").
 
 ### Suite-list entries whose koto cases need the hosted job
 
-Four entries of `scripts/ci/build-and-test.list` have no unit in the map's `coverage` on
-purpose, so no local run can sign them off and the hosted job always runs them. Each holds a
-suite that passes without koto and leaves out its koto cases:
+These four entries of `scripts/ci/build-and-test.list` had a unit in the map's `coverage` and
+lost it, so no local run can sign them off and the hosted job always runs them. Each holds a
+suite that passes without koto and leaves out its koto cases. They aren't the only entries
+without a unit: `test-held-record` never had one, and `held-lib_test.sh` in it leaves out its
+koto cases the same way.
 
 | Entry | Suite that passes without koto |
 |-------|--------------------------------|
