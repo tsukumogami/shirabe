@@ -48,10 +48,10 @@ D="$KOTO_STORE/decisions"
 
 QA=raiser-a/000000000002
 QB=raiser-a/000000000003
-hist() { # hist <identity> <open> [outcome]
+hist() { # hist <identity> <open> [outcome] [the answer's text, else the choice err_file names]
     mkdir -p "$D/history"
-    jq -nc --arg q "$1" --argjson o "$2" --arg out "${3:-}" \
-        '{identity: $q, open: $o} + (if $out == "" then {} else {answer: {session: "owner-s", id: 4, outcome: $out, text: "x"}} end)' \
+    jq -nc --arg q "$1" --argjson o "$2" --arg out "${3:-}" --arg x "${4:-yes}" \
+        '{identity: $q, open: $o} + (if $out == "" then {} else {answer: {session: "owner-s", id: 4, outcome: $out, text: $x}} end)' \
         > "$D/history/$(printf '%s' "$1" | tr '/' '_').json"
 }
 err_file() { # err_file <identity> <retry_from> [harness session]: a not_recorded error as #2308 prints it
@@ -68,6 +68,18 @@ refusal() { # refusal <field> [extra fields, jq over $q]: the retry exits 1 with
     echo 1 > "$D/retry-exit"
     jq -nc --arg q "$QA" --arg f "$1" '{v: 1, error: ({exit: 1, code: "refused", field: $f, identity: $q, message: ("the refusal for " + $f)} + ('"$extra"'))}' > "$D/retry-out"
 }
+closed_as() { # closed_as <identity> <fields, jq>: the question closed, koto's reading of it built from them
+    mkdir -p "$D/history"
+    jq -nc --arg q "$1" '{identity: $q, status: "in-effect", open: false, answer: null, closed_by: null} + ('"$2"')' > "$(hist_file "$1")"
+}
+owe() { # owe [jq over the error object]: a pick of "yes" made on 2026-09-20 in session h-owner is owed, its question open
+    fresh
+    err_file "$QA" harness_session h-owner
+    jq -c '.error |= (.picked_at = "2026-09-20T10:00:00Z" | '"${1:-.}"')' "$T/err.json" > "$T/owe.json"
+    bash "$OA" --session "$SR" --add "$T/owe.json" > /dev/null 2>&1
+    hist "$QA" true
+}
+owner() { CLAUDE_CODE_SESSION_ID=h-owner retry "$@"; }
 typed_err() { # typed_err <identity> <--words|--option LABEL>: a not_recorded error for a typed reply
     local q=$1
     shift
@@ -94,7 +106,7 @@ err_file "$QA" any
 out=$(bash "$OA" --session "$SR" --add "$T/err.json" 2>&1); rc=$?
 eq "a not_recorded settle is kept" 0 "$rc"
 eq "  ... as an owed-answer Work row naming the question and its holder" "[{\"item\":\"$QA\",\"who\":\"$SR\"}]" "$(rows)"
-eq "  ... with a Next line in the owner's words" "nothing to do: your answer (yes) is kept and is tried again until koto holds it" "$(next_of "$QA")"
+eq "  ... with a Next line in the owner's words" "nothing to do: your answer (yes) is not recorded yet, and it is tried again" "$(next_of "$QA")"
 eq "  ... and its retry stored on the session" "settle any 0" "$(key "$QA" | jq -r '"\(.owed.retry[2]) \(.owed.retry_from) \(.tries)"')"
 printf '{"v":1,"error":{"code":"koto_timeout"}}\n' > "$T/other.json"
 bash "$OA" --session "$SR" --add "$T/other.json" > /dev/null 2>&1
@@ -195,15 +207,12 @@ eq "  ... and records the pick once the messages were read as unrelated" "$QA: r
 eq "  ... passing the id it was given" 1 "$(grep -c -- '--unrelated-through m1$' "$KOTO_STORE/shirabe-calls")"
 
 echo "== the agent asks again =="
-fresh
-err_file "$QA" harness_session h-owner
-bash "$OA" --session "$SR" --add "$T/err.json" > /dev/null 2>&1
-hist "$QA" true
+owe
 CLAUDE_CODE_SESSION_ID=h-owner bash "$OA" --session "$SR" --retry --identity "$QA" --unrelated-through m1 > /dev/null 2>&1
 eq "--unrelated-through runs nothing for an answer nobody had to read first" 0 "$(answers)"
 bash "$OA" --session "$SR" --ask-again "$QA" > /dev/null 2>&1
 eq "--ask-again stops the retries" "0 ask_again 0" "$? $(CLAUDE_CODE_SESSION_ID=h-owner retry | jq -r .state) $(answers)"
-eq "  ... and the row names the option chosen before and when" "answer it again: your earlier choice (yes, $(key "$QA" | jq -r '.added[:10]')) could not be recorded" "$(next_of "$QA")"
+eq "  ... and the row names the option chosen before and when" "answer it again: your earlier choice (yes, 2026-09-20) could not be recorded: koto_timeout" "$(next_of "$QA")"
 prefix=$(sed -n 's/.*startswith("\(answer it again[^"]*\)").*/\1/p' "$HERE/reconcile-report.sh")
 case "$(next_of "$QA")" in "${prefix:-none}"*) ok "  ... in the words the reconcile report finds such a row by" ;; *) bad "  ... in the words the reconcile report finds such a row by" "$prefix" ;; esac
 hist "$QA" false withdrawn
@@ -211,25 +220,23 @@ eq "  ... and still asked again once the old question is withdrawn" "ask_again 1
 hist "$QA" false answered
 eq "  ... and leaves once koto shows the question answered" "already_answered 0" "$(retry | jq -r .state) $(rows | jq length)"
 
-echo "== refusals no retry can change =="
-for c in turn records reply; do
-    fresh
-    err_file "$QA" harness_session h-owner
-    bash "$OA" --session "$SR" --add "$T/err.json" > /dev/null 2>&1
-    hist "$QA" true
-    refusal "$c" '{entries: []}'
-    for _ in 1 2; do f=$(CLAUDE_CODE_SESSION_ID=h-owner retry); done
-    eq "a pick refused for good ($c) is asked again, run once" "ask_again 1" "$(jq -r .state <<<"$f") $(answers)"
+echo "== a refusal is taken by its cause =="
+for c in turn records reply key session:9; do
+    for k in refused:ask_again:1 unread:owed:2 unclear:owed:2 none:owed:2; do
+        IFS=: read -r kind state runs <<<"$k"
+        # The four share one path, so one field shows all of the causes.
+        case "$c:$kind" in records:* | *:refused | *:unread) ;; *) continue ;; esac
+        owe
+        refusal "${c%%:*}" "{entries: [], cause_kind: \"$kind\", code: \"refused\"}"
+        [ "$kind" != none ] || { jq -c 'del(.error.cause_kind)' "$D/retry-out" > "$T/ro" && mv "$T/ro" "$D/retry-out"; }
+        [ "$c" = "${c%%:*}" ] || echo "${c##*:}" > "$D/retry-exit"
+        for _ in 1 2; do f=$(owner); done
+        eq "a refusal over ${c%%:*}, its cause $kind, is $state" "$state $runs" "$(jq -r .state <<<"$f") $(answers)"
+        want="the refusal for ${c%%:*}"
+        case "$kind" in unclear | none) want="it can't be told whether a later try can record it: $want" ;; esac
+        eq "  ... with the command's message" "$want" "$(jq -r .cause <<<"$f")"
+    done
 done
-fresh
-err_file "$QA" harness_session h-owner
-bash "$OA" --session "$SR" --add "$T/err.json" > /dev/null 2>&1
-hist "$QA" true
-refusal session '{exit: 9, code: "no_person_turn"}'
-echo 9 > "$D/retry-exit"
-for _ in 1 2; do f=$(CLAUDE_CODE_SESSION_ID=h-owner retry); done
-eq "a pick made with no person attending is asked again, run once" "ask_again 1" "$(jq -r .state <<<"$f") $(answers)"
-
 for c in call-position-reused:ask_again:1 record:owed:2; do
     fresh
     err_file "$QA" harness_session h-owner
@@ -241,23 +248,51 @@ for c in call-position-reused:ask_again:1 record:owed:2; do
     eq "a pick koto can't verify (${c%%:*}) goes to $(cut -d: -f2 <<<"$c")" "$(cut -d: -f2,3 <<<"$c" | tr : ' ')" "$(jq -r .state <<<"$f") $(answers)"
 done
 
-echo "== a refusal a retry can change =="
-for c in key records; do
-    fresh
-    err_file "$QA" harness_session h-owner
-    bash "$OA" --session "$SR" --add "$T/err.json" > /dev/null 2>&1
-    hist "$QA" true
-    refusal "$c" '{}'
-    for _ in 1 2; do f=$(CLAUDE_CODE_SESSION_ID=h-owner retry); done
-    eq "a refusal a retry can change ($c) stays owed, with the command's own message" "owed 2 the refusal for $c" "$(jq -r '"\(.state) \(.tries) \(.cause)"' <<<"$f")"
-done
+echo "== an answer that stays owed =="
+owe
+refusal records '{cause_kind: "unread"}'
+f=$(owner); f=$(owner)
+eq "the first tries leave the owner nothing to do" "nothing to do: your answer (yes) is not recorded yet, and it is tried again" "$(next_of "$QA")"
+f=$(owner)
+want="your answer (yes) is still not recorded after several tries: the refusal for records; it is tried again, and you can ask the coordinator to put the question to you again instead"
+eq "after three the row says the answer isn't recorded, and why" "owed 3 $want" "$(jq -r '"\(.state) \(.tries)"' <<<"$f") $(next_of "$QA")"
+f=$(owner)
+eq "  ... and it is still tried" "owed 4 $want" "$(jq -r '"\(.state) \(.tries)"' <<<"$f") $(next_of "$QA")"
+eq "no Next line of an answer that isn't recorded says it is kept" 0 "$(sed -n '/^next_line()/,/^}/p' "$OA" | grep -v 'on this machine' | grep -c 'is kept')"
+
+echo "== the question asked again names the option and when it was chosen =="
+owe
+refusal records '{cause_kind: "refused", message: "A new prompt changes nothing. Tell the person running this session"}'
+f=$(owner)
+eq "the row has the owner's day, the option and the command's own message" \
+    "answer it again: your earlier choice (yes, 2026-09-20) could not be recorded: A new prompt changes nothing. Tell the person running this session" "$(next_of "$QA")"
+out=$(CLAUDE_CODE_SESSION_ID=h-owner bash "$OA" --session "$SR" --retry 2>&1)
+eq "the agent is told to say it wasn't recorded, and to offer that option first" 1 \
+    "$(grep -cF "The new question names $QA and says: \"You chose yes on 2026-09-20 before, and that could not be recorded.\" Offer yes first, and never say or suggest that the first choice counts already." <<<"$out")"
+eq "  ... and nothing it prints says that the choice counts" 0 "$(grep -v 'never say or suggest' <<<"$out" | grep -ciE 'counts|stands|is recorded|already')"
+owe 'del(.picked_at)'
+bash "$OA" --session "$SR" --ask-again "$QA" > /dev/null 2>&1
+eq "a day the error doesn't give is left out, never the row's own" "answer it again: your earlier choice (yes) could not be recorded: koto_timeout" "$(next_of "$QA")"
+fresh
+err_file "$QA" harness_session h-owner
+jq -c 'del(.error.chosen)' "$T/err.json" > "$T/unnamed.json"
+bash "$OA" --session "$SR" --add "$T/unnamed.json" > /dev/null 2>&1
+eq "an error that names no option is refused without --label" "1 0" "$? $(rows | jq length)"
+bash "$OA" --session "$SR" --add "$T/unnamed.json" --label "Keep it" > /dev/null 2>&1
+bash "$OA" --session "$SR" --ask-again "$QA" > /dev/null 2>&1
+eq "  ... and with it the row names that option" "answer it again: your earlier choice (Keep it) could not be recorded: koto_timeout" "$(next_of "$QA")"
+owe
+refusal records '{cause_kind: "refused", message: "no file /Users/someone/x"}'
+f=$(owner)
+eq "a message the record can't hold still stops the retries, and is in the stored retry" "ask_again no file /Users/someone/x" "$(jq -r .state <<<"$f") $(key "$QA" | jq -r .cause)"
+case "$(next_of "$QA")" in "answer it again: your earlier choice (yes, 2026-09-20)"*"--list"*) ok "  ... which the row points at" ;; *) bad "  ... which the row points at" "$(next_of "$QA")" ;; esac
 
 echo "== a question raised on another machine =="
 fresh
 err_file "$QA" harness_session h-owner
 bash "$OA" --session "$SR" --add "$T/err.json" > /dev/null 2>&1
 hist "$QA" true
-refusal key '{raised_on: "there"}'
+refusal key '{raised_on: "there", cause_kind: "refused"}'
 for _ in 1 2; do f=$(CLAUDE_CODE_SESSION_ID=h-owner retry); done
 eq "a key refusal naming the other machine is asked again, run once" "ask_again 1" "$(jq -r .state <<<"$f") $(answers)"
 case "$(next_of "$QA")" in "answer it again: "*"answer it there, or enroll an owner key"*) ok "  ... its row saying what the owner can do" ;; *) bad "  ... its row saying what the owner can do" "$(next_of "$QA")" ;; esac
@@ -312,6 +347,77 @@ hist "$QA" false withdrawn
 f=$(retry)
 eq "a question withdrawn while owed keeps its row, marked withdrawn" "withdrawn 0 1" "$(jq -r .state <<<"$f") $(answers) $(rows | jq length)"
 case "$(next_of "$QA")" in "koto shows this question withdrawn"*) ok "  ... its Next line saying so" ;; *) bad "  ... its Next line saying so" "$(next_of "$QA")" ;; esac
+
+echo "== a closed question follows the answer command's rules =="
+# Each reading of a closed question, in the three places the script takes one:
+# before a retry, after one, and with the stored retry gone.
+MOOT='{closed_by: {kind: "moot", session: "s", id: "000000000009", reason: "no longer needed"}}'
+OTHER='{answer: {session: "s", id: "000000000009", outcome: "answered", text: "no"}}'
+GONE='{status: "reversed", answer: {session: "s", id: "000000000009", outcome: "answered", text: "yes"}}'
+SAME='{answer: {session: "s", id: "000000000009", outcome: "answered", text: "yes"}}'
+SETTLED='{answer: {session: "s", id: "000000000009", outcome: "settled", text: "why", option: "yes"}}'
+for c in "MOOT|closed|the question closed without it (moot: no longer needed)" \
+    "OTHER|closed|the question closed with another answer (no)" \
+    "GONE|closed|the question no longer stands in koto (reversed)" \
+    "SAME|done|" "SETTLED|done|"; do
+    IFS='|' read -r v want how <<<"$c"
+    owe
+    closed_as "$QA" "${!v}"
+    f=$(owner)
+    if [ "$want" = done ]; then
+        eq "before a retry ($v) the row is done" "already_answered 0 0" "$(jq -r .state <<<"$f") $(answers) $(rows | jq length)"
+    else
+        f=$(owner)
+        eq "before a retry ($v) the row stays and nothing runs" "closed 0 1 $how" "$(jq -r .state <<<"$f") $(answers) $(rows | jq length) $(jq -r .cause <<<"$f")"
+        eq "  ... saying how the question closed, and the owner's choice" \
+            "nothing to do yet: your answer (yes) is not recorded, and $how; it is not tried again, and a session reads this and ends the row with a reason" "$(next_of "$QA")"
+        eq "  ... the stored retry with it" yes "$(key "$QA" | jq -r .label)"
+    fi
+    owe
+    closed_as "$QA" "${!v}"
+    mv "$(hist_file "$QA")" "$T/after.json"
+    hist "$QA" true
+    cat > "$T/closes" <<EOS
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$KOTO_STORE/shirabe-calls"
+cp "$T/after.json" "$(hist_file "$QA")"
+echo '{"v":1,"session":"stand-in","id":"000000000001"}'
+EOS
+    chmod +x "$T/closes"
+    f=$(SHIRABE_BIN="$T/closes" owner)
+    if [ "$want" = done ]; then
+        eq "after a retry ($v) the row is done" "recorded 1 0" "$(jq -r .state <<<"$f") $(answers) $(rows | jq length)"
+    else
+        f=$(SHIRABE_BIN="$T/closes" owner)
+        eq "after a retry ($v) the row stays, and it isn't run again" "closed 1 1 $how" "$(jq -r .state <<<"$f") $(answers) $(rows | jq length) $(jq -r .cause <<<"$f")"
+    fi
+    [ "$v" != SETTLED ] || continue
+    owe
+    koto context remove "$SR" "coord/owed-answer/$QA.json" > /dev/null 2>&1
+    closed_as "$QA" "${!v}"
+    f=$(owner)
+    eq "with the stored retry gone ($v) the row stays for a session to read" "closed 0 1" "$(jq -r .state <<<"$f") $(answers) $(rows | jq length)"
+done
+fresh
+typed_err "$QA" --words
+bash "$OA" --session "$SR" --add "$T/err.json" > /dev/null 2>&1
+closed_as "$QA" "$OTHER"
+eq "  ... for a reply in the owner's own words too" \
+    "closed the question closed with an answer not shown to be the same (no)" "$(owner | jq -r '"\(.state) \(.cause)"')"
+owe
+closed_as "$QA" "$OTHER"
+f=$(owner)
+bash "$OA" --session "$SR" --ask-again "$QA" > /dev/null 2>&1
+eq "a closed row isn't asked again from here" 1 $?
+bash "$OA" --session "$SR" --end "$QA" --reason "read: the later answer is the owner's" > /dev/null 2>&1
+eq "  ... and a session ends it with a reason" "0 0" "$? $(rows | jq length)"
+owe
+echo 7 > "$D/retry-exit"
+echo '{"v":1,"error":{"exit":7,"code":"answer_unconfirmed","entry":"s:000000000009"}}' > "$D/retry-out"
+f=$(owner)
+closed_as "$QA" '{answer: {session: "s", id: "000000000009", outcome: "answered", text: "Yes, in full"}}'
+f=$(owner)
+eq "the entry the retry itself wrote ends the row, whatever its text" "recorded 1 0" "$(jq -r .state <<<"$f") $(answers) $(rows | jq length)"
 
 echo "== a koto read that fails or times out =="
 fresh

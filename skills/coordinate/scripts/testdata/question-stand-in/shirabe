@@ -95,7 +95,7 @@ case "${2:-}" in
             0)
                 mkdir -p "$D/history"
                 jq -nc --arg q "$id" --arg t "$text" '{identity: $q, open: false, answer: {session: "stand-in", id: 1, outcome: "answered", text: $t}}' > "$f"
-                jq -nc --arg q "$id" '{v: 1, identity: $q, recorded: true}' ;;
+                jq -nc --arg q "$id" '{v: 1, identity: $q, session: "stand-in", id: 1, recorded: true}' ;;
             7) jq -nc --arg q "$id" '{v: 1, error: {code: "already_answered", identity: $q}}' ;;
             10) jq -nc --arg q "$id" '{v: 1, error: {code: "not_recorded", recorded: false, owed: true, identity: $q,
                    cause: {code: "koto_timeout", message: "koto did not answer in time"},

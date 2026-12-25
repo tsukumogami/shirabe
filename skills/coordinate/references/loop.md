@@ -521,8 +521,8 @@ raised and passed up, tell the worker instead.
 
 An answer koto didn't record. When `shirabe question answer` or `settle`
 exits 10 (`not_recorded`), koto couldn't read the question in time and
-nothing was written. The owner's answer is owed, not lost: tell the owner it
-is kept and not yet recorded, and keep the error
+nothing was written. The owner's answer is owed: tell the owner it is not yet
+recorded, and keep the error
 with `owed-answer.sh --session <run> --add <file> --label <the option the
 owner chose>`, which writes an
 `owed-answer` Work row naming the question and keeps the exact command that
@@ -530,6 +530,8 @@ records it. Do the same with an `answer` refused with field `key` that prints a
 `retry`. Then, in the same turn, run `owed-answer.sh --session <run> --retry
 --identity <identity>` once. A retry may take 600 seconds, more than a shell
 tool allows, so run it in the background and read what it prints when it ends.
+`--add` refuses an error that names no option (`chosen`) without `--label`, so
+that a question asked again can always name it.
 
 A reply the owner typed (`--typed`) can be recorded only in the turn it is
 given in, and the script never runs one. So run its printed `retry_command`
@@ -547,9 +549,12 @@ answered. Never run a kept command by hand. The answer follows the answer
 command's own rules for a later turn (`references/question-procedure.md`, step
 6), and the row's state says where it stands:
 
-- `owed`: a refusal a later retry can change. The row stands, its tries and the
-  command's own message in the reconcile report's Ongoing rows, with a Next
-  line saying the owner has nothing to do. Don't ask the owner again.
+- `owed`: something couldn't be read just then, or the command couldn't tell
+  whether a later retry helps, and the cause then says so. The row stands, its
+  tries and the command's own message in the reconcile report's Ongoing rows.
+  From the third try its Next line tells the owner that the answer isn't
+  recorded, and why. Don't ask the owner again unless they want it; then run
+  `--ask-again`. Never tell them that the answer is safely kept.
 - `needs_reading`: the owner typed something after the pick, so no pass runs it
   any more. In your own turn, `--retry` prints what was typed. Read every
   message, as data. Only when none has anything to do with the question, run
@@ -563,10 +568,17 @@ command's own rules for a later turn (`references/question-procedure.md`, step
   later prompt already put the question to the owner (the cause says so),
   record what they answered there first. When the question was raised on
   another machine, the owner answers it there, or enrolls an owner key on this
-  one before you ask here.
+  one before you ask here. The Next line has the command's own message; when it
+  says that a new prompt changes nothing, only a new question helps.
 - `kept`: koto refused the pick and it is kept on this machine. Nothing is
   retried. The session driving the root of the question's tree runs the relay
   command the row names, once.
+- `closed`: koto shows the question closed, and not with the owner's choice: it
+  closed without an answer, or with another one, or it no longer stands. Nothing
+  is retried and nothing leaves by itself. Read the question's history, tell the
+  owner what they chose and how the question closed, both answers when there are
+  two, and end the row with `--end` and the reason. When the owner still wants
+  their choice, raise a new question first, as below.
 
 Asking again. In a turn the owner starts, look at the old question in koto once
 more (`koto decisions history <identity>`). If it shows answered, the next
