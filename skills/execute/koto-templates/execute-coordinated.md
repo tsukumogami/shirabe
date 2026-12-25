@@ -1180,9 +1180,13 @@ You are here because the script failed; the response above carries its exit code
 
 The run is about to end and the closing check didn't pass. The gate names each thing in the way, or says what it couldn't tell. Nothing is deleted for you.
 
-A line that says `may have landed` also says how to find out: run the `git fetch` it
-names, or wait until GitHub answers, and tick again with no evidence. Do that before you
-push anything or submit `closing_status`, on any verdict.
+A line that says `may have landed` comes before anything else. Push nothing yet. When
+GitHub couldn't be asked, wait a minute and tick again with no evidence, once in the
+whole run. When the line names a `git fetch`, run each one it names, each once in the
+whole run, then tick again with no evidence. When a cause comes back after its try, also
+with the other in between, try no further: push nothing and submit
+`closing_status: blocked`, with `closing_detail` naming the commit that may have landed
+and what couldn't be checked.
 
 First run `koto context get {{SESSION_NAME}} coord_verdict`. When it prints `merged`, commit nothing and push nothing, and go to the paragraph on a merged pull request below. Otherwise clear what is this run's:
 

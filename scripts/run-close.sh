@@ -59,7 +59,7 @@
 # HEAD, as after "Update branch" on GitHub. gh is asked only when one of the three
 # would stop the run. When gh fails, or this clone doesn't have the merged head,
 # the run stays stopped and the line says so and names the way out: tick again,
-# or the `git fetch` that brings the head. This script fetches nothing.
+# or one `git fetch` for each head it lacks. This script fetches nothing.
 #
 # write runs the same check, then `handoff-brief.sh write --event end` for the
 # session, and records the head the brief was written at in
@@ -225,18 +225,19 @@ ask_merged() {
         MAYBE=" (may have landed: GitHub couldn't be asked; tick again once it answers)"
         return 0
     fi
+    remote=$(g config --get "branch.$branch.remote") || remote=origin
+    [[ "$remote" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || remote=origin
     while IFS= read -r oid; do
         [[ "$oid" =~ ^[0-9a-f]+$ ]] || continue
         if GIT_NO_LAZY_FETCH=1 g cat-file -e "$oid^{commit}" 2>/dev/null; then
             MERGED+=("$oid")
         else
-            missing="$missing $oid"
+            # One command per head: a head the remote no longer has fails the
+            # whole fetch it is in.
+            missing="$missing git fetch $remote $oid;"
         fi
     done <<<"$heads"
-    [ -n "$missing" ] || return 0
-    remote=$(g config --get "branch.$branch.remote") || remote=origin
-    [[ "$remote" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || remote=origin
-    MAYBE=" (may have landed: this clone doesn't have the merged head; run git fetch $remote$missing, then tick again)"
+    [ -z "$missing" ] || MAYBE=" (may have landed: this clone doesn't have the merged head; run$missing then tick again)"
 }
 
 # landed <commit>: a pull request merged from this branch held the commit: its

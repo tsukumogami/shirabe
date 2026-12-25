@@ -5546,10 +5546,17 @@ Evidence schema:
 The task stops here by its own verdict. Before it ends, the worktree has to be closed
 and the run-end brief written.
 
-When `worktree_closed` fails, it names each thing in the way. A line that says
-`may have landed` also says how to find out: run the `git fetch` it names, or wait until
-GitHub answers, and tick again with no evidence. Do that before you push anything or
-submit `closing_status`. Clear what is this run's:
+When `worktree_closed` fails, it names each thing in the way.
+
+A line that says `may have landed` comes before anything else. Push nothing yet. When
+GitHub couldn't be asked, wait a minute and tick again with no evidence, once in the
+whole run. When the line names a `git fetch`, run each one it names, each once in the
+whole run, then tick again with no evidence. When a cause comes back after its try, also
+with the other in between, try no further: push nothing and submit
+`closing_status: blocked`, with `closing_detail` naming the commit that may have landed
+and what couldn't be checked.
+
+Otherwise clear what is this run's:
 
 - `stray: <path>`: a file git neither tracks nor ignores. If it's scratch, move it to
   the job's scratch directory. If it's this run's work and changes no behaviour,
@@ -7462,15 +7469,22 @@ the commit in local history: fix its cause and run the same command again.
 The run's work is done and the closing check didn't pass. The gate names each thing in
 the way, or says what it couldn't tell. Nothing is deleted for you.
 
-A line that says `may have landed` also says how to find out: run the `git fetch` it
-names, or wait until GitHub answers, and tick again with no evidence. Do that before you
-push anything or submit `closing_status`.
+A line that says `may have landed` comes before anything else. Push nothing yet. When
+GitHub couldn't be asked, wait a minute and tick again with no evidence, once in the
+whole run. When the line names a `git fetch`, run each one it names, each once in the
+whole run, then tick again with no evidence. When a cause comes back after its try, also
+with the other in between, try no further: push nothing and submit
+`closing_status: blocked`, with `closing_detail` naming the commit that may have landed
+and what couldn't be checked.
 
 First run `gh pr view --json state --jq .state`. When it prints `MERGED`, commit nothing
 and push nothing: a commit made or pushed now is in no pull request, and a push can bring
 back a branch the merge deleted. Move your own scratch away, and for anything else submit
 `closing_status: blocked` and name it. When the command fails for any reason but having
-no pull request, push nothing until a read succeeds. Otherwise clear what is this run's:
+no pull request, wait a minute and run it again, once in the whole run. When it fails
+after that, try no further: push nothing, move your own scratch away, and when anything
+else is left submit `closing_status: blocked`, with `closing_detail` naming it and what
+couldn't be checked. Otherwise clear what is this run's:
 
 - `stray: <path>`: a file git neither tracks nor ignores. If it's scratch, move it to
   the job's scratch directory. If it's this run's work and changes no behaviour,

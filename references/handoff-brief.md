@@ -582,9 +582,13 @@ merged from the run's branch settles a missing upstream, an unpushed commit and 
 every commit its merged head holds, so a branch the merge deleted doesn't stop the
 run, also when "Update branch" on GitHub put a commit on top of HEAD first. A stray
 file, an uncommitted change, a commit made after the merge or a rewritten one still
-does. When GitHub can't be asked, or the checkout doesn't have the merged head, the
-run stops and the line says the commit may have landed and how to find out: tick
-again, or the `git fetch` that brings the head, which `run-close.sh` doesn't run itself.
+does. The check says that a pull request's merge held the commit, not that the commit
+is on the default branch. When GitHub can't be asked, or the checkout doesn't have the
+merged head, the run stops and the line says the commit may have landed and how to find
+out: tick again, or a `git fetch` for each head it lacks, which `run-close.sh` doesn't
+run itself. In the whole run the agent ticks again once for GitHub, and runs each fetch
+once. When a cause comes back after its try, it pushes nothing and submits
+`closing_status: blocked`, naming the commit and what couldn't be checked.
 
 A pull request can be merged before `/execute` reaches its end, as on a
 coordinated run whose `--merge` landed: its loop merges the coordination pull

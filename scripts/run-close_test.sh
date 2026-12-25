@@ -108,15 +108,21 @@ cat >"$WORKDIR/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 B="${0%/*}/.."
 [ -f "$B/gh-down" ] && { echo "gh: down" >&2; exit 1; }
+# gh-missing: what a shell answers when there is no gh. The host's own may sit in
+# a system directory that has to stay on PATH.
+[ -f "$B/gh-missing" ] && { echo "gh: command not found" >&2; exit 127; }
 [ -f "$B/gh-slow" ] && sleep 4
-# gh-merged holds the head pull request 7 was merged at; without it, 7 is open.
-# gh-merged-from holds the branch it came from, when that isn't the asked one.
+# gh-merged holds the head pull request 7 was merged at, and on a further line
+# that of 8; without it, 7 is open. gh-merged-from holds the branch they came
+# from, when that isn't the asked one: asked for no branch, gh lists them all.
 if [ -f "$B/gh-merged" ]; then
     if [ -f "$B/gh-merged-from" ]; then
-        case "$*" in *"--head $(cat "$B/gh-merged-from") "*) ;; *) exit 0 ;; esac
+        case "$*" in *"--head $(cat "$B/gh-merged-from") "*) ;; *"--head "*) exit 0 ;; esac
     fi
     case "$*" in
-        *"--state merged"*"--json number,headRefOid "*) echo "7 $(cat "$B/gh-merged")" ;;
+        *"--state merged"*"--json number,headRefOid "*)
+            n=7
+            while read -r h; do echo "$n $h"; n=$((n + 1)); done <"$B/gh-merged" ;;
         *"--state merged"*"--jq .[].headRefOid") cat "$B/gh-merged" ;;
     esac
     exit 0
@@ -203,6 +209,8 @@ build() {
             'description: The shipped closing states.' 'initial_state: start' 'variables:' \
             '  PLUGIN_ROOT:' '    description: root' '    required: true' \
             '  SHARED_BRANCH:' '    description: branch' '    required: false' \
+            '  ISSUE_REPO:' '    description: repository' '    required: false' \
+            '  ISSUE_NUMBER:' '    description: issue' '    required: false' \
             'states:' '  start:' '    accepts:' '      go:' '        type: enum' '        values: [now]' \
             '        required: true' '    transitions:' "      - target: $entry" '        when:' '          go: now'
         printf '%s' "$blocks"
@@ -232,6 +240,9 @@ build() {
 }
 build "$WORKDIR/workon.md" "$WO" closing_check closing_check result_report result_check
 build "$WORKDIR/exit.md" "$WO" exit_closing exit_closing
+# The same two with the shipped hand-back of the issue behind them.
+build "$WORKDIR/workon-back.md" "$WO" closing_check closing_check result_report result_check release_issue
+build "$WORKDIR/exit-back.md" "$WO" exit_closing exit_closing release_issue
 # A decided stop, from the shipped decide_first on: its three decide-first-gate.sh
 # answers and its action are fixed (work-on's own suites drive those), is_child
 # is the shipped gate. stop-<n>.md arrived from the state decide_from codes <n>.
@@ -630,6 +641,8 @@ merged_ahead() {
         && git rev-parse refs/pull/7/head) >"$WORKDIR/gh-merged"
     (cd "$REPO" && git push -q origin --delete "$b") >/dev/null 2>&1
 }
+# A head no remote here has.
+NOWHERE=0123456789012345678901234567890123456789
 fetch_merged() { (cd "$REPO" && git fetch -q origin "$(cat "$WORKDIR/gh-merged")") 2>/dev/null; }
 # no_u: the run's branch is feature/y, pushed by name, with origin/main upstream.
 no_u() {
@@ -664,18 +677,109 @@ for e in work-on not-worth-doing awaiting coordinated; do
         eq "$e, $v: a merged head not in the clone stops it" "$CHECK" "$AT"
         T=$(printf '%s' "$R" | jq -r '(.directive // "") + (.details // "")' | tr '\n' ' ')
         has "$e, $v: the directive says to find out first, and not to push" \
-            'run the `git fetch` it names, or wait until GitHub answers, and tick again with no evidence. Do that before you push' "$T"
+            'comes before anything else. Push nothing yet. When GitHub couldn'"'"'t be asked, wait a minute and tick again with no evidence, once in the whole run. When the line names a `git fetch`, run each one it names, each once in the whole run' "$T"
+        has "$e, $v: and then to stop" \
+            'When a cause comes back after its try, also with the other in between, try no further: push nothing and submit `closing_status: blocked`' "$T"
         has "$e, $v: saying the commit may have landed" "(may have landed: this clone doesn't have the merged head" "$(said)"
         M=$(cat "$WORKDIR/gh-merged")
         eq "$e, $v: the check fetched nothing itself" no \
             "$(if (cd "$REPO" && git cat-file -e "$M") 2>/dev/null; then echo yes; else echo no; fi)"
-        W=$(said | grep -o 'git fetch origin [0-9a-f]*' | head -1)
+        W=$(said | grep -o 'git fetch origin [0-9a-f]*')
+        W=${W%%$'\n'*}
         eq "$e, $v: and naming the way out" "git fetch origin $M" "$W"
         # shellcheck disable=SC2086 # the printed command, split into its words
         [ -z "$W" ] || (cd "$REPO" && $W) >/dev/null 2>&1
         tick
         ends_landed "$e, $v, fetched"
     done
+
+    # Two merged heads missing, and the remote has only one of them: each has a
+    # command of its own, so the one that fails doesn't keep the other away.
+    new_repo
+    ending "$e"
+    merged_ahead
+    M=$(cat "$WORKDIR/gh-merged")
+    echo "$NOWHERE" >>"$WORKDIR/gh-merged"
+    tick "$GO"
+    W=$(said | grep '^unpushed: ')
+    W=$(grep -o 'git fetch origin [0-9a-f]*' <<<"${W%%$'\n'*}")
+    eq "$e: two missing heads, one command each" "git fetch origin $M|git fetch origin $NOWHERE|" "$(printf '%s\n' "$W" | tr '\n' '|')"
+    BAD=0
+    while read -r l; do
+        # shellcheck disable=SC2086 # the printed command, split into its words
+        (cd "$REPO" && $l) >/dev/null 2>&1 || BAD=$((BAD + 1))
+    done <<<"$W"
+    eq "$e: one of them fails" 1 "$BAD"
+    tick
+    ends_landed "$e, one of two fetched"
+
+    # It can't be told, and it stays that way: the second check says the same,
+    # and `blocked` ends the run, on /work-on past the hand-back of an issue it
+    # took itself (it has a pull request, so nothing is asked of GitHub).
+    for v in gh-missing no-such-head; do
+        new_repo
+        case "$e" in work-on|not-worth-doing) SLOW=-back ;; esac
+        ending "$e"
+        SLOW=""
+        put work/took_issue 1
+        put pr_url https://github.com/acme/widgets/pull/7
+        merge_pr
+        if [ "$v" = gh-missing ]; then : >"$WORKDIR/gh-missing"; else echo "$NOWHERE" >"$WORKDIR/gh-merged"; fi
+        tick "$GO"
+        has "$e, $v: it can't tell" "(may have landed: " "$(said)"
+        tick
+        eq "$e, $v: still at the check on the second try" "$CHECK" "$AT"
+        has "$e, $v: still not able to tell" "(may have landed: " "$(said)"
+        H=$(cd "$REPO" && git rev-parse HEAD)
+        tick "{\"closing_status\":\"blocked\",\"closing_detail\":\"$H may have landed; could not check: $v\"}"
+        eq "$e, $v: blocked ends the run" "done_blocked true" "$AT $(k status "$S" 2>/dev/null | jq -r .is_terminal)"
+        has "$e, $v: with the commit and the reason" "$H may have landed; could not check: $v" "$(ctx failure_reason)"
+        rm -f "$WORKDIR/gh-missing"
+    done
+
+    # GitHub is down first and then names a head that can be fetched: two
+    # causes, each with its own try, and the run goes on.
+    new_repo
+    ending "$e"
+    merged_ahead
+    : >"$WORKDIR/gh-down"
+    tick "$GO"
+    has "$e, down first: GitHub couldn't be asked" "(may have landed: GitHub couldn't be asked" "$(said)"
+    rm "$WORKDIR/gh-down"
+    tick
+    has "$e, down first: then it names the fetch" "git fetch origin $(cat "$WORKDIR/gh-merged")" "$(said)"
+    fetch_merged
+    tick
+    ends_landed "$e, down first, then fetched"
+
+    # GitHub fails, answers with a head nobody has, and fails again: both tries
+    # are used, the directive says to stop there, and `blocked` ends the run.
+    new_repo
+    ending "$e"
+    merge_pr
+    echo "$NOWHERE" >"$WORKDIR/gh-merged"
+    : >"$WORKDIR/gh-down"
+    tick "$GO"
+    has "$e, alternating: GitHub couldn't be asked" "(may have landed: GitHub couldn't be asked" "$(said)"
+    rm "$WORKDIR/gh-down"
+    tick
+    has "$e, alternating: then it names a fetch" "git fetch origin $NOWHERE" "$(said)"
+    eq "$e, alternating: which fails" failed "$(if fetch_merged; then echo fetched; else echo failed; fi)"
+    : >"$WORKDIR/gh-down"
+    tick
+    eq "$e, alternating: still at the check" "$CHECK" "$AT"
+    has "$e, alternating: the first cause is back" "(may have landed: GitHub couldn't be asked" "$(said)"
+    # koto gives a state's details once, on arrival; status always has them.
+    has "$e, alternating: and the directive says to stop there" "also with the other in between, try no further" \
+        "$(k status "$S" 2>/dev/null | jq -r '(.directive // "") + (.details // "")' | tr '\n' ' ')"
+    H=$(cd "$REPO" && git rev-parse HEAD)
+    tick "{\"closing_status\":\"blocked\",\"closing_detail\":\"$H may have landed; GitHub failed twice\"}"
+    case "$e" in
+        work-on|not-worth-doing) eq "$e, alternating: it ends blocked, through the hand-back" release_issue "$AT" ;;
+        *) eq "$e, alternating: it ends blocked" done_blocked "$AT" ;;
+    esac
+    has "$e, alternating: with the reason" "$H may have landed; GitHub failed twice" "$(ctx failure_reason)"
+    rm "$WORKDIR/gh-down"
 
     # What still stops it, the merged head in the clone.
     new_repo
@@ -720,6 +824,27 @@ for e in work-on not-worth-doing awaiting coordinated; do
     eq "$e: another branch's merged pull request that holds HEAD doesn't count" "$CHECK" "$AT"
     has "$e: and the commit is named" "unpushed: $(cd "$REPO" && git log -1 --format='%H %s')" "$(said)"
 done
+# /work-on's closing_check has the agent read the pull request itself before it
+# clears anything. With gh missing that read never succeeds: it is tried once
+# more, and `blocked` ends the run.
+new_repo
+SLOW=-back
+ending work-on
+SLOW=""
+put work/took_issue 1
+echo v2 >>"$REPO/app.sh"
+: >"$WORKDIR/gh-missing"
+tick "$GO"
+has "work-on, the pull request can't be read: the change is named" "uncommitted: app.sh" "$(said)"
+T=$(printf '%s' "$R" | jq -r '(.directive // "") + (.details // "")' | tr '\n' ' ')
+has "work-on, the pull request can't be read: the directive has one more try" \
+    "wait a minute and run it again, once in the whole run. When it fails after that, try no further: push nothing" "$T"
+hasnt "work-on, the pull request can't be read: and no wait without a limit" "until a read succeeds" "$T"
+tick '{"closing_status":"blocked","closing_detail":"app.sh is changed; gh is missing"}'
+eq "work-on, the pull request can't be read: blocked ends the run" "done_blocked true" \
+    "$AT $(k status "$S" 2>/dev/null | jq -r .is_terminal)"
+rm "$WORKDIR/gh-missing"
+
 # A head that moved here and then landed: pushed after the run got to its end,
 # and merged with a commit on top.
 for e in work-on awaiting coordinated; do
