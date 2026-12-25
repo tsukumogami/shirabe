@@ -64,8 +64,14 @@ watch_stop() {
     wait "$WATCH_PID" 2>/dev/null
     WATCH_PID=""
 }
+# A timed --start and its timer (timed_start), each a process group. The
+# marker isn't in every command line of theirs.
+START_PID=""
+TIMER_PID=""
 cleanup() {
     watch_stop
+    [ -z "$TIMER_PID" ] || kill -KILL -- "-$TIMER_PID" 2>/dev/null
+    [ -z "$START_PID" ] || kill -KILL -- "-$START_PID" 2>/dev/null
     reap_ours
     [ -n "${WORKDIR:-}" ] && chmod -R u+rwX "$WORKDIR" 2>/dev/null
     [ -n "${WORKDIR:-}" ] && rm -rf "$WORKDIR"
@@ -200,19 +206,41 @@ rec() { jq -cn --arg f "$1" --arg l "$2" '{run: ["bin/rec.sh", $f, $l]}'; }
 
 # --- how long --start may take ------------------------------------------------------
 #
-# --start must return without waiting for the commands it starts. A fixed
-# wall-clock bound turns host load into a failure, so each start is measured
-# against a reference workload timed just before it, in the same repository:
+# --start must return without waiting for the commands it starts. That is
+# checked by order (returns_first, below), not by time: one slow file operation
+# inside --start takes as long as a short wait and can't be told from it. Time
+# is used for three things:
+#   the bound   a start past it says where its time went (explain_start) and is
+#               repeated once (late_again). Late both times, it fails: a delay
+#               built into --start comes back, a stall of the machine rarely. A
+#               delay that comes only now and then passes: no time tells it
+#               from a stall.
+#   the share   more than half of the suite's starts past their bounds fail it
+#               at the end (mostly_late). The repeat stops before --start
+#               releases its supervisor, so it can't see a delay after that.
+#               Every start that launches takes those few lines, and most
+#               starts here launch (171 of 201 when this was written), so a
+#               delay there makes most of them late.
+#               The gate case, which goes past the release, is held to the
+#               bound too, and repeated whole when it is late.
+#   the limit   START_LIMIT_MS. A start still running then is stopped, with
+#               its supervisor, and fails.
+#
+# The bound is measured against a reference workload timed just before each
+# start, in the same repository, since a fixed one would only measure host load:
 # --locate, which is the same script's startup and resolve, then the git and
 # jq calls --start makes after it (status, ls-tree, show, diff, and the map's
 # jq passes). That is about the same number of git and jq processes --start
 # runs, so load slows both alike. --start may take START_MULT times the
 # reference, never less than START_FLOOR_MS, which keeps a quiet host's check
 # as loose as the two seconds it replaced, and never more than
-# START_CEILING_MS, so a real hang still fails however slow the reference was.
+# START_CEILING_MS, half the limit, so that a start which hangs is listed well
+# before it is stopped. On a machine that slow, a start between the two is late,
+# which alone fails nothing.
 START_MULT=4
 START_FLOOR_MS=2000
-START_CEILING_MS=30000
+START_CEILING_MS=15000
+START_LIMIT_MS=30000
 
 # A millisecond clock. bash 3.2 has no EPOCHREALTIME and macOS `date` has no
 # %N, so python3 is used when it is there -- both CI legs have it -- and whole
@@ -249,7 +277,8 @@ reference_work() {
     return 0
 }
 
-# start_bound_ms <reference ms>: how long --start may take.
+# start_bound_ms <reference ms>: how long --start may take before it has to say
+# why.
 start_bound_ms() {
     local b=$(( START_MULT * $1 ))
     [ "$b" -ge "$START_FLOOR_MS" ] || b=$START_FLOOR_MS
@@ -265,11 +294,12 @@ start_bound_ms() {
 #              such a gap is the machine's (or a clock that jumped).
 #   at-limit   the processes of this suite when a timed start passed its
 #              bound: the start's t0 on the first line, then one line each.
-# timed_start writes `window` (t0 and the time the bound passes) and empties it
-# after. The watcher removes `ask` when it sees it, which tells explain_start
-# that every gap before then is written down. A case writes seconds to `stall`
-# to have the watcher miss that long, as it does on a machine that stands
-# still. It ends when this suite is gone, killed or not. Its command line does
+# timed_start writes `window` (t0, the time the bound passes, and the pid of its
+# own timer, which is left out of the list) and empties it after. The watcher
+# removes `ask` when it sees it, which tells explain_start that every gap before
+# then is written down. A case writes seconds to `stall` to have the watcher miss
+# that long, as it does on a machine that stands still. It ends when this suite
+# is gone, killed or not. Its command line does
 # not carry the marker, so the leak check below doesn't count it.
 WATCH_PY='
 import os, subprocess, time
@@ -286,12 +316,13 @@ def read(name):
     except OSError:
         return []
 
-def processes():
+def processes(skip):
     out = subprocess.run(["ps", "-A", "-ww", "-o", "pid=", "-o", "ppid=", "-o", "stat=", "-o", "command="],
                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout.decode("utf-8", "replace")
     procs = [l.split(None, 3) for l in out.splitlines()]
     ours = {f[0] for f in procs if len(f) == 4 and d in f[3]}
-    procs = [f for f in procs if len(f) == 4 and int(f[0]) not in (os.getpid(), suite) and int(f[1]) != os.getpid()]
+    procs = [f for f in procs if len(f) == 4 and int(f[0]) not in (os.getpid(), suite)
+             and int(f[1]) != os.getpid() and f[0] not in skip and f[1] not in skip]
     lines, shown = [], set()
     def under(pid, depth):
         for f in procs:
@@ -318,10 +349,10 @@ while os.getppid() == suite:
             with open("ticks.log", "a") as f:
                 f.write("%d %d\n" % (last, t))
         win = read("window")
-        if len(win) == 2 and win != seen and t > int(win[1]):
+        if len(win) >= 2 and win != seen and t > int(win[1]):
             seen = win
             with open("at-limit.new", "w") as f:
-                f.write("\n".join([win[0]] + processes()) + "\n")
+                f.write("\n".join([win[0]] + processes(win[2:])) + "\n")
             os.rename("at-limit.new", "at-limit")
         if os.path.exists("ask"):
             os.remove("ask")
@@ -379,41 +410,160 @@ explain_start() {
     fi
 }
 
-# timed_start <launcher> <session>: time the reference, then the launcher's
-# --start. Sets START_RC, REF_MS, START_MS and BOUND_MS.
-# START_T0, when --start began, is for explain_start.
-timed_start() {
-    local t0 t1
-    t0=$(now_ms)
-    reference_work "$2"
-    t1=$(now_ms)
-    REF_MS=$((t1 - t0))
-    BOUND_MS=$(start_bound_ms "$REF_MS")
-    t0=$(now_ms)
-    START_T0=$t0
-    printf '%s %s\n' "$t0" "$((t0 + BOUND_MS))" > "$WORKDIR/window"
-    START_BOUND_MS=$BOUND_MS "$1" --start --session "$2" >"$WORKDIR/start.out" 2>&1
-    START_RC=$?
-    t1=$(now_ms)
-    : > "$WORKDIR/window"
-    START_MS=$((t1 - t0))
+# stop_after <ms> <pid> <file>: a timer, in a process group of its own. Once the
+# time is up it creates <file> and kills the process group <pid>. Sets
+# TIMER_PID. It needs no python3.
+stop_after() {
+    set -m
+    (
+        sleep "$(($1 / 1000)).$(printf '%03d' "$(($1 % 1000))")"
+        : > "$3"
+        kill -KILL -- "-$2"
+    ) </dev/null >/dev/null 2>&1 &
+    TIMER_PID=$!
+    set +m
 }
 
-# start <session>: run --start and assert it returned within its bound.
+# timer_stop: end that timer, and its sleep with it.
+timer_stop() {
+    kill -KILL -- "-$TIMER_PID" 2>/dev/null
+    wait "$TIMER_PID" 2>/dev/null
+    TIMER_PID=""
+}
+
+# time_reference <session>: time the reference workload. Sets REF_MS and
+# BOUND_MS, the bound it gives.
+time_reference() {
+    local t0
+    t0=$(now_ms)
+    reference_work "$1"
+    REF_MS=$(($(now_ms) - t0))
+    BOUND_MS=$(start_bound_ms "$REF_MS")
+}
+
+# timed_start <launcher> <session>: time the reference, then the launcher's
+# --start, whose output goes to the file START_OUT. Sets START_RC, REF_MS,
+# START_MS and BOUND_MS, and START_HUNG to 1
+# when the start was still running at START_LIMIT_MS and was stopped, else 0.
+# START_T0, when --start began, is for explain_start. The launcher gets its own
+# process group, as koto gives it, so that a stop reaches whatever it waits on.
+START_OUT="$WORKDIR/start.out"
+timed_start() {
+    local t0 t1
+    time_reference "$2"
+    rm -f "$WORKDIR/hung"
+    t0=$(now_ms)
+    START_T0=$t0
+    set -m
+    START_BOUND_MS=$BOUND_MS "$1" --start --session "$2" </dev/null >"$START_OUT" 2>&1 &
+    START_PID=$!
+    set +m
+    stop_after "$START_LIMIT_MS" "$START_PID" "$WORKDIR/hung"
+    printf '%s %s %s\n' "$t0" "$((t0 + BOUND_MS))" "$TIMER_PID" > "$WORKDIR/window"
+    wait "$START_PID" 2>/dev/null
+    START_RC=$?
+    START_PID=""
+    t1=$(now_ms)
+    timer_stop
+    : > "$WORKDIR/window"
+    START_MS=$((t1 - t0))
+    START_HUNG=0
+    [ ! -e "$WORKDIR/hung" ] || START_HUNG=1
+}
+
+# end_supervisor <session>: end the supervisor of the current head, which ends
+# its command first (its TERM trap). It has a group of its own, so stopping
+# --start leaves it running. Its lock is a symlink whose target is its pid. Only
+# a pid that is a supervisor of this suite's is signalled.
+end_supervisor() {
+    local sup n=0
+    sup=$(readlink "$XDG_STATE_HOME/shirabe/verification/$1/$(git rev-parse HEAD)/lock" 2>/dev/null)
+    case "$sup" in ''|*[!0-9]*) return 0 ;; esac
+    case "$(ps -ww -p "$sup" -o command= 2>/dev/null)" in *"--supervise $WORKDIR/"*) ;; *) return 0 ;; esac
+    kill -TERM "$sup" 2>/dev/null
+    while kill -0 "$sup" 2>/dev/null && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
+    kill -KILL "$sup" 2>/dev/null
+    return 0
+}
+
+# again.sh --start --session <session>: the launcher in $AGAIN_START, stopped
+# where it holds its supervisor (the test hook's point `held`). The supervisor
+# then reads end of file and runs nothing. A --start that launches nothing
+# just ends, and its exit is this one's.
+AGAIN="$WORKDIR/again.sh"
+cat > "$AGAIN" <<'EOF'
+#!/usr/bin/env bash
+"$AGAIN_START" "$@" &
+while [ ! -e "$SHIRABE_VERIFICATION_TEST_PAUSE/held.reached" ]; do
+    kill -0 $! 2>/dev/null || { wait $!; exit $?; }
+    sleep 0.05
+done
+kill -KILL $! 2>/dev/null
+exit 0
+EOF
+chmod +x "$AGAIN"
+
+# late_again <session>: repeat the last start from the state it found (`start`
+# kept a copy), under the same session name, up to where it would release its
+# supervisor, so that no command runs twice. True when it is late again, or when
+# it fails, since a repeat that breaks off early shows nothing. Prints what it
+# saw.
+late_again() (
+    export XDG_STATE_HOME="$WORKDIR/before/state" KOTO_STUB_STORE="$WORKDIR/before/kotostore"
+    export AGAIN_START=$START SHIRABE_VERIFICATION_TEST_PAUSE="$WORKDIR/before"
+    START_OUT="$WORKDIR/again.out" # start.out stays what the first one said
+    : > "$WORKDIR/before/held.wait"
+    timed_start "$AGAIN" "$1"
+    echo "  repeated from the same state, up to the release of its supervisor: ${START_MS}ms, bound ${BOUND_MS}ms (reference ${REF_MS}ms)"
+    [ "$START_RC" -eq 0 ] || { echo "  the repeat exited $START_RC: $(cat "$START_OUT")"; exit 0; }
+    [ "$START_MS" -gt "$BOUND_MS" ]
+)
+
+# mostly_late <late> <all>: true when more than half of the starts were late.
+mostly_late() { [ $(($1 * 2)) -gt "$2" ]; }
+
+# start <session>: run --start and assert that it returned, and that it isn't
+# late twice. A late one is counted in STARTS_LATE, of STARTS_ALL. One that had
+# to be stopped ends the suite, since each later one could take as long.
+STARTS_ALL=0
+STARTS_LATE=0
 start() {
+    local first
+    rm -rf "$WORKDIR/before"
+    mkdir -p "$WORKDIR/before" "$XDG_STATE_HOME"
+    # All of it, not only this session's: a --start in a fix round reads the state
+    # of the session it follows. A supervisor may be writing beside this; what it
+    # removes meanwhile is no loss.
+    cp -Rp "$XDG_STATE_HOME" "$WORKDIR/before/state" 2>/dev/null
+    cp -Rp "$KOTO_STUB_STORE" "$WORKDIR/before/kotostore" 2>/dev/null
     timed_start "$START" "$1"
+    STARTS_ALL=$((STARTS_ALL + 1))
+    if [ "$START_HUNG" -eq 1 ]; then
+        fail "$1: --start had not returned after ${START_LIMIT_MS}ms and was stopped (reference ${REF_MS}ms)"
+        explain_start
+        end_supervisor "$1"
+        echo "run-verification_test: $PASS_COUNT passed, $FAIL_COUNT failed, the rest not run: --start hangs"
+        exit 1
+    fi
     [ "$START_RC" -eq 0 ] || fail "$1: --start exited $START_RC: $(cat "$WORKDIR/start.out")"
     if [ "$START_MS" -le "$BOUND_MS" ]; then
         pass "$1: --start returned in ${START_MS}ms, within its bound of ${BOUND_MS}ms (reference ${REF_MS}ms)"
-    else
-        fail "$1: --start took ${START_MS}ms, past its bound of ${BOUND_MS}ms (reference ${REF_MS}ms)"
-        explain_start
+        return 0
     fi
+    STARTS_LATE=$((STARTS_LATE + 1))
+    first="${START_MS}ms, past its bound of ${BOUND_MS}ms (reference ${REF_MS}ms)"
+    explain_start > "$WORKDIR/late.out"
+    if late_again "$1" >> "$WORKDIR/late.out"; then
+        fail "$1: --start took $first, and was late again when repeated"
+    else
+        pass "$1: --start returned late, once: $first"
+    fi
+    cat "$WORKDIR/late.out"
 }
 
 # --- --start returns before its commands end ------------------------------------------
 #
-# What the bound above stands for, checked by order instead of by time: the
+# What --start must do, checked by order instead of by time: the
 # command can't end until this suite opens its gate, and the gate stays shut
 # until --start has returned. A slow machine makes that late, never wrong.
 
@@ -444,21 +594,33 @@ gate_map() {
 # limit has passed. True when it returned first. The limit only ends a hang:
 # a launcher that waits for the command can't return before the gate opens,
 # whatever the limit is. --start is read through a pipe, as koto reads it, so
-# a command that keeps its output open holds it too. Sets RF_RC, its exit.
+# a command that keeps its output open holds it too. A launcher that still
+# isn't back START_LIMIT_MS after the gate opened waits for something else, and
+# is stopped with its supervisor. Sets RF_RC, its exit, or `stopped`, and RF_MS,
+# how long it took to come back, or to be given up on, with BOUND_MS, the bound
+# a reference timed just before gives it.
 returns_first() {
     local t0 pid first=1 back="$WORKDIR/back-$2"
+    time_reference "$2"
+    set -m
     {
         START_BOUND_MS=0 "$1" --start --session "$2" 2>&1 | cat > "$WORKDIR/start.out"
         echo "${PIPESTATUS[0]}" > "$back.new"
         mv "$back.new" "$back"
-    } &
+    } </dev/null &
     pid=$!
+    set +m
     t0=$(now_ms)
     while [ ! -e "$back" ] && [ $(($(now_ms) - t0)) -lt "$4" ]; do sleep 0.05; done
     [ -e "$back" ] && first=0
+    RF_MS=$(($(now_ms) - t0))
     : > "$3"
-    wait "$pid"
-    RF_RC=$(cat "$back")
+    # That it was stopped shows in the missing $back; the timer's file isn't read.
+    stop_after "$START_LIMIT_MS" "$pid" "$WORKDIR/hung"
+    wait "$pid" 2>/dev/null
+    timer_stop
+    RF_RC=stopped
+    if [ -e "$back" ]; then RF_RC=$(cat "$back"); else end_supervisor "$2"; fi
     return "$first"
 }
 
@@ -2321,9 +2483,9 @@ echo "--- the bound on --start"
 [ "$(start_bound_ms 60000)" -eq "$START_CEILING_MS" ] && pass "however slow the reference, the bound stops at the ceiling" \
     || fail "a 60000ms reference gives a bound of $(start_bound_ms 60000)ms, want ${START_CEILING_MS}ms"
 
-# A --start that waits for the commands it starts, the regression the bound is
-# for. Its command naps a second past the bound timed_start hands it, so it
-# trips the check however loaded the host is.
+# A --start that waits for the commands it starts. Its command naps a second
+# past the bound timed_start hands it, so it is late however loaded the host
+# is. That it waited is for the check by order, below, to say.
 SLOW_START="$WORKDIR/slow-start.sh"
 cat > "$SLOW_START" <<EOF
 #!/bin/sh
@@ -2350,20 +2512,133 @@ else
     fail "a --start that waits for its commands took ${START_MS}ms, within its bound of ${BOUND_MS}ms"
 fi
 
-# What the bound stands for, checked by order (returns_first).
+echo "--- a --start that is late once, late again, or hangs"
+# start's own verdict on each, in a subshell, so that its counts and its exit
+# stay there. The launchers act on --start alone, since the reference calls the
+# same script. The bound is one second, to save time, only where the launcher
+# makes the start late anyway. Where a start has to be on time, which is
+# stall-start's repeat, it gets half the limit: a stall of this machine during
+# these cases must not fail them.
+#   stall-start.sh  one slow file operation: the first --start only
+#   delay-start.sh  a delay built in: every --start
+#   hang-start.sh   never returns, though its command runs
+#
+# The slow operation goes on until the watcher has made its list, so that a
+# stall can't let it end unseen. The cap is for a watcher that is gone.
+cat > "$WORKDIR/slow-touch.sh" <<EOF
+#!/bin/sh
+sleep 2
+n=0
+while [ -n "$WATCH_PID" ] && [ ! -e "$WORKDIR/at-limit" ] && [ "\$n" -lt 200 ]; do sleep 0.1; n=\$((n + 1)); done
+touch "\$1"
+EOF
+cat > "$WORKDIR/stall-start.sh" <<EOF
+#!/bin/sh
+[ "\$1" != --start ] || [ -e "$WORKDIR/stalled" ] || "$WORKDIR/slow-touch.sh" "$WORKDIR/stalled"
+exec "$START" "\$@"
+EOF
+cat > "$WORKDIR/delay-start.sh" <<EOF
+#!/bin/sh
+[ "\$1" != --start ] || sleep 2
+exec "$START" "\$@"
+EOF
+cat > "$WORKDIR/hang-start.sh" <<EOF
+#!/bin/sh
+[ "\$1" = --start ] || exec "$START" "\$@"
+"$START" "\$@" || exit \$?
+while :; do sleep 1; done
+EOF
+chmod +x "$WORKDIR/slow-touch.sh" "$WORKDIR/stall-start.sh" "$WORKDIR/delay-start.sh" "$WORKDIR/hang-start.sh"
+
+# start_says <launcher> <session> <limit ms>: what `start` prints for it, then
+# its counts, in OUT, shown indented; its exit in RC.
+start_says() {
+    OUT=$(START="$WORKDIR/$1"; START_LIMIT_MS=$3; FAIL_COUNT=0; STARTS_LATE=0
+        start_bound_ms() { if [ -e "$WORKDIR/stalled" ]; then echo "$START_CEILING_MS"; else echo 1000; fi; }
+        start "$2"; echo "failed $FAIL_COUNT, late $STARTS_LATE")
+    RC=$?
+    printf '%s\n' "$OUT" | sed 's/^/  | /'
+}
+mkrepo late "$(map "{\"ok\": $(rec "$WORKDIR/late.rec" ok)}" '[]' '["ok"]')"
+change top.txt
+rm -f "$WORKDIR/at-limit"
+start_says stall-start.sh s-stallstart "$START_LIMIT_MS"
+case "$OUT" in
+    *"returned late, once"*"failed 0, late 1") pass "one slow file operation inside --start fails nothing, and is counted" ;;
+    *) fail "one slow file operation inside --start: $OUT" ;;
+esac
+[ -z "$WATCH_PID" ] || case "$OUT" in
+    *"processes as the bound passed"*) pass "a start that is late once still says where its time went" ;;
+    *) fail "a start that is late once does not say where its time went: $OUT" ;;
+esac
+settle s-stallstart
+expect_rc "stallstart: the suite ran" 0
+[ "$(grep -c . "$WORKDIR/late.rec")" = 1 ] && pass "stallstart: the repeat ran no command" \
+    || fail "stallstart: the command ran $(grep -c . "$WORKDIR/late.rec") times"
+rm -f "$WORKDIR/stalled"
+start_says delay-start.sh s-delaystart "$START_LIMIT_MS"
+case "$OUT" in
+    *"was late again when repeated"*"failed 1, late 1") pass "a delay built into --start is late again, and fails" ;;
+    *) fail "a delay built into --start: $OUT" ;;
+esac
+settle s-delaystart
+mostly_late 47 93 && pass "47 late starts of 93 are most of them" || fail "47 late starts of 93 read as few"
+mostly_late 46 93 && fail "46 late starts of 93 read as most of them" || pass "46 late starts of 93 are not most of them"
+mkrepo hang "$(gate_map "$WORKDIR/hang.rec" "$WORKDIR/hang.go")"
+change top.txt
+# Four seconds are enough for the command to start and for the watcher to list
+# the start, unless the machine stalls; then it is done again with the suite's
+# own limit.
+for LIMIT in 4000 "$START_LIMIT_MS"; do
+    T0=$(now_ms)
+    start_says hang-start.sh "s-hangstart-$LIMIT" "$LIMIT"
+    T1=$(now_ms)
+    [ -s "$WORKDIR/hang.rec" ] || continue
+    [ -n "$WATCH_PID" ] || break
+    case "$OUT" in *hang-start.sh*) break ;; esac
+done
+case "$RC $OUT" in
+    *"failed 1, late"*) fail "a --start that hangs did not end the suite: $OUT" ;;
+    "1 "*"had not returned after ${LIMIT}ms and was stopped"*) pass "a --start that hangs is stopped at its limit and ends the suite ($((T1 - T0))ms for a limit of ${LIMIT}ms)" ;;
+    *) fail "a --start that hangs: exit $RC, $OUT" ;;
+esac
+[ -z "$WATCH_PID" ] || case "$OUT" in
+    *hang-start.sh*) pass "a --start that hangs is listed before it is stopped" ;;
+    *) fail "a --start that hangs is not listed: $OUT" ;;
+esac
+LEFT=$(ps -A -ww -o pid= -o command= | grep -F -e "$WORKDIR/hang" -e "$WORKDIR/state/shirabe/verification/s-hangstart-" | grep -v grep)
+[ -s "$WORKDIR/hang.rec" ] && [ -z "$LEFT" ] && pass "a stopped --start leaves neither its supervisor nor its command running" \
+    || fail "after a stopped --start (its command started: $(cat "$WORKDIR/hang.rec" 2>&1)): still running [$LEFT]"
+
+# What --start must do, checked by order (returns_first).
 echo "--- --start returns before its command ends"
 mkrepo gate "$(gate_map "$WORKDIR/gate.rec" "$WORKDIR/gate.go")"
 change top.txt
-if returns_first "$START" s-gate "$WORKDIR/gate.go" "$START_CEILING_MS"; then
+if returns_first "$START" s-gate "$WORKDIR/gate.go" "$START_LIMIT_MS"; then
     pass "gate: --start returned while its command could not end"
 else
-    fail "gate: --start had not returned after ${START_CEILING_MS}ms, with its command held at the gate"
+    fail "gate: --start had not returned after ${START_LIMIT_MS}ms, with its command held at the gate"
 fi
-[ "$RF_RC" -eq 0 ] || fail "gate: --start exited $RF_RC: $(cat "$WORKDIR/start.out")"
+[ "$RF_RC" = 0 ] || fail "gate: --start exited $RF_RC: $(cat "$WORKDIR/start.out")"
 settle s-gate
 expect_rc "gate: the command ends once the gate is open" 0
 [ "$(grep -c . "$WORKDIR/gate.rec")" = 1 ] && pass "gate: the command ran once" \
     || fail "gate: the command ran $(grep -c . "$WORKDIR/gate.rec") times"
+# A --start that waits a while for its command and then gives up is back before
+# the gate opens, so only time shows it. `start` can't: its repeat runs no
+# command. So a late one is repeated here, whole, in a session of its own. One
+# at the limit has failed above.
+if [ "$RF_MS" -gt "$BOUND_MS" ] && [ "$RF_MS" -lt "$START_LIMIT_MS" ]; then
+    GATE_MS="${RF_MS}ms (bound ${BOUND_MS}ms)"
+    rm -f "$WORKDIR/gate.go"
+    returns_first "$START" s-gate-again "$WORKDIR/gate.go" "$START_LIMIT_MS"
+    if [ "$RF_MS" -gt "$BOUND_MS" ]; then
+        fail "gate: --start took $GATE_MS, and ${RF_MS}ms (bound ${BOUND_MS}ms) when repeated, with its command held at the gate"
+    else
+        pass "gate: --start was late once, $GATE_MS, and took ${RF_MS}ms when repeated"
+    fi
+    settle s-gate-again
+fi
 # The regression: this launcher can't be back before the gate opens, so a
 # second is long enough to see it, on any machine.
 mkrepo gatewait "$(gate_map "$WORKDIR/gatewait.rec" "$WORKDIR/gatewait.go")"
@@ -2402,7 +2677,7 @@ else
     printf '%s %s\n' "$START_T0" "$((START_T0 + BOUND_MS))" > "$WORKDIR/window"
     # The limit only ends a hang, when the watcher is gone: it opens the gate.
     while [ ! -e "$WORKDIR/slowwait.back" ]; do
-        [ $(($(now_ms) - START_T0 - BOUND_MS)) -lt "$START_CEILING_MS" ] || : >> "$WORKDIR/at-limit"
+        [ $(($(now_ms) - START_T0 - BOUND_MS)) -lt "$START_LIMIT_MS" ] || : >> "$WORKDIR/at-limit"
         sleep 0.05
     done
     wait "$SW_PID"
@@ -3603,12 +3878,12 @@ exec "$GATE_CMD" "$WORKDIR/lci-gate.rec" "$WORKDIR/lci-gate.go" $$ "$LCI_STUB" "
 EOF
 chmod +x "$LCI_GATED"
 export LCI_STUB_CALLS="$WORKDIR/lci-gate.calls" LCI_STUB_EXIT=0 LCI_STUB_UNITS='[{"id":"cov","outcome":"passed","reason":null}]'
-if SHIRABE_LOCAL_CI_RUNNER=$LCI_GATED returns_first "$START" s-lci-gate "$WORKDIR/lci-gate.go" "$START_CEILING_MS"; then
+if SHIRABE_LOCAL_CI_RUNNER=$LCI_GATED returns_first "$START" s-lci-gate "$WORKDIR/lci-gate.go" "$START_LIMIT_MS"; then
     pass "lci gate: --start returned while the runner could not end"
 else
-    fail "lci gate: --start had not returned after ${START_CEILING_MS}ms, with the runner held at the gate"
+    fail "lci gate: --start had not returned after ${START_LIMIT_MS}ms, with the runner held at the gate"
 fi
-[ "$RF_RC" -eq 0 ] || fail "lci gate: --start exited $RF_RC: $(cat "$WORKDIR/start.out")"
+[ "$RF_RC" = 0 ] || fail "lci gate: --start exited $RF_RC: $(cat "$WORKDIR/start.out")"
 settle s-lci-gate
 expect_rc "lci gate: the runner ends once the gate is open" 0
 [ -s "$WORKDIR/lci-gate.rec" ] && pass "lci gate: the runner was the one held" || fail "lci gate: the runner never ran"
@@ -4687,6 +4962,12 @@ EOF
 fi
 
 # --- nothing left behind --------------------------------------------------------------------
+
+if mostly_late "$STARTS_LATE" "$STARTS_ALL"; then
+    fail "$STARTS_LATE of $STARTS_ALL starts were past their bound: a delay built into --start, or a machine slow throughout"
+else
+    pass "$STARTS_LATE of $STARTS_ALL starts were past their bound, not most of them"
+fi
 
 watch_stop
 sleep 1
