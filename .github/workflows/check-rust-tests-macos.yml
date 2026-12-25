@@ -14,7 +14,7 @@ name: Check Rust tests on macOS
 #
 # Besides the Rust code and cargo's own files, the paths name the files
 # outside crates/ that the program embeds with include_str!, and the scripts
-# the tests start on the Mac: cargo's test runner with the script it sources,
+# the tests start on the Mac: cargo's test runner with the two it loads,
 # the gh stand-in and the rule registry's shell reader. A new file of either
 # kind joins the list. Two kinds are left out on purpose. Files the tests only
 # read hold the same text on Linux, where a pull request already tests them. A
@@ -42,6 +42,7 @@ on:
       - 'scripts/lib/cargo-test-runner.sh'
       - 'scripts/lib/stand-in-gh/**'
       - 'scripts/lib/suite-run.sh'
+      - 'scripts/lib/suite-skip.sh'
       - 'scripts/rule-registry.sh'
       - '.github/workflows/check-rust-tests-macos.yml'
 
@@ -80,6 +81,7 @@ jobs:
       # 4.4 or later. They look for it in /opt/homebrew/bin themselves, and
       # without one they leave their bash part out and still count as passed.
       # macOS ships 3.2, so install a newer bash there unless the image has one.
+      # Two attempts, as setup-suites makes for jq.
       - name: Install bash 4.4 or later with Homebrew
         run: |
           newer() {
