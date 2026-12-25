@@ -133,6 +133,16 @@ env:
   # below that names it. scripts/check-macos-floor-setup.sh fails when a suite
   # named here has no such job, or a sliced job's suite isn't named here.
   FLOOR_SLICED_SUITES: coordinate
+  # The most macOS jobs one run may have running at once. The organization's
+  # repositories share one limit on concurrent macOS jobs, about 50 going by
+  # the most seen running together (December 2026), and with no limit here a
+  # run would take 18 of them. Eight is about a sixth, and by the suites' usual
+  # times a run then takes about 54 minutes in place of about 40; the macOS
+  # minutes it uses are the same. Each max-parallel below limits only its own
+  # job, so they share the number out: floor 5, coordinate 2, and the folded
+  # job. scripts/check-macos-floor-limit.sh fails when a macOS matrix job has
+  # no max-parallel or they come to more than this.
+  FLOOR_MAX_MACOS_JOBS: 8
   # What the retried downloads in .github/actions/setup-suites read: `true`
   # only on a dispatch that asks for it. The floor workflows set it in the
   # same words, and scripts/check-macos-floor-setup.sh compares a suite's env
@@ -206,6 +216,8 @@ jobs:
     name: 'macOS floor: ${{ matrix.suite }}'
     strategy:
       fail-fast: false
+      # Its share of FLOOR_MAX_MACOS_JOBS.
+      max-parallel: 5
       matrix:
         suite: ${{ fromJSON(needs.suites.outputs.alone) }}
     runs-on: macos-latest
@@ -280,6 +292,8 @@ jobs:
     name: 'macOS floor: coordinate (${{ matrix.slice }}/4)'
     strategy:
       fail-fast: false
+      # Its share of FLOOR_MAX_MACOS_JOBS.
+      max-parallel: 2
       matrix:
         slice: [1, 2, 3, 4]
     runs-on: macos-latest
