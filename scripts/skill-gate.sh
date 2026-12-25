@@ -35,8 +35,8 @@
 # Before `script-cases --all` it finds the tree's shirabe, building it when it
 # has to, and hands it to the cases as SHIRABE_BIN (resolve_tree_shirabe,
 # below), since the cases that run `shirabe question` need the tree's build
-# and check-skill.sh, which builds it too, may not have run. A failed build
-# is said and the cases still run.
+# and check-skill.sh, which builds it too, may not have run. When that build
+# can't be had, the script cases fail without running.
 #
 # In the suites part, with no shirabe on PATH, it first builds the tree's and
 # puts it there (put_shirabe_on_path, below), since suites such as scope's
@@ -326,58 +326,56 @@ fi
 # resolve_tree_shirabe: the shirabe `script-cases --all` hands its cases as
 # SHIRABE_BIN, which they read before target/release/shirabe and PATH
 # (shirabe#2264). The twin of resolve_shirabe in scripts/check-skill.sh,
-# which builds the binary only for a run that checks a skill: a change to
-# the order or the build in one belongs in the other. In order:
+# which finds the binary only for a run that checks a skill: a change to
+# the order in one belongs in the other. In order:
 #   1. SHIRABE_BIN, when it names an executable file;
-#   2. the tree's target/release/shirabe, when nothing under crates,
-#      Cargo.toml or Cargo.lock is newer than it;
-#   3. a build of it (cargo build --release --locked -p shirabe), once, when
-#      the tree is shirabe's source and cargo is on PATH.
-# Sets TREE_SHIRABE and returns 0, or returns 1. On 1 the runner resolves
-# again itself: outside shirabe's source tree its cases find shirabe on PATH,
-# and in it the runner refuses (exit 2) rather than run another shirabe.
+#   2. in a tree that is shirabe's source, the shirabe it builds, found where
+#      cargo put it (scripts/lib/tree-shirabe.sh).
+# Sets TREE_SHIRABE and returns 0. Returns 1 outside shirabe's source tree,
+# where the cases find shirabe on PATH, and 2 when the tree's own can't be had:
+# the script cases then fail without running, since they would run another
+# shirabe.
 TREE_SHIRABE=""
+# load_tree_shirabe: read the helper only where a build is wanted, so --list,
+# which builds nothing, works on a copy of this file without it, as the
+# verification map's suites run it.
+load_tree_shirabe() {
+    # shellcheck source=scripts/lib/tree-shirabe.sh
+    . "$SCRIPT_DIR/lib/tree-shirabe.sh" || exit 2
+}
 resolve_tree_shirabe() {
-    local bin="target/release/shirabe" newer
     if [ -n "${SHIRABE_BIN:-}" ] && [ -x "$SHIRABE_BIN" ]; then
         TREE_SHIRABE=$SHIRABE_BIN
         return 0
     fi
     [ -f crates/shirabe/Cargo.toml ] || return 1
-    if [ -x "$bin" ]; then
-        newer=$(find crates Cargo.toml Cargo.lock -newer "$bin" -type f 2>/dev/null)
-        if [ -z "$newer" ]; then
-            TREE_SHIRABE="$REPO_ROOT/$bin"
-            return 0
-        fi
-    fi
-    command -v cargo >/dev/null || return 1
-    echo "skill-gate: building shirabe from the tree (cargo build --release --locked -p shirabe)"
-    if cargo build --release --locked -p shirabe </dev/null >&2 && [ -x "$bin" ]; then
-        TREE_SHIRABE="$REPO_ROOT/$bin"
+    ! command -v cargo >/dev/null \
+        || echo "skill-gate: building shirabe from the tree, unless its build is current (cargo build --release --locked -p shirabe)"
+    load_tree_shirabe
+    if tree_shirabe "$REPO_ROOT"; then
+        TREE_SHIRABE=$TREE_SHIRABE_BIN
         return 0
     fi
-    echo "skill-gate: the build of shirabe failed; the case runner will refuse without it"
-    return 1
+    echo "skill-gate: no shirabe from this tree: $TREE_SHIRABE_WHY; the script cases don't run without it"
+    return 2
 }
 
 # put_shirabe_on_path: build this checkout's shirabe and add its directory to
 # PATH, or end the run. The suites that look for shirabe on PATH would skip
 # without it. The build is check-skill.sh's own command, so that script finds
-# it up to date and hands the same file on as SHIRABE_BIN. The file is removed
-# first: one left by an earlier build, or beside a build that went to another
-# target directory, must not stand in for this one.
+# it up to date and hands the same file on as SHIRABE_BIN. Only the file cargo
+# names is used, never one left by an earlier build or beside a build that went
+# to another target directory, and without cargo the run ends.
 put_shirabe_on_path() {
-    local bin="target/release/shirabe"
-    rm -f "$bin"
     echo "skill-gate: no shirabe on PATH; building it from the tree (cargo build --release --locked -p shirabe)"
-    if ! cargo build --release --locked -p shirabe </dev/null >&2 || [ ! -x "$bin" ]; then
-        echo "skill-gate: no build of shirabe at $REPO_ROOT/$bin, so the suites that need it can't run" >&2
+    load_tree_shirabe
+    if ! tree_shirabe_build "$REPO_ROOT"; then
+        echo "skill-gate: no build of shirabe ($TREE_SHIRABE_WHY), so the suites that need it can't run" >&2
         exit 2
     fi
-    PATH="$PATH:$REPO_ROOT/target/release"
+    PATH="$PATH:${TREE_SHIRABE_BIN%/*}"
     export PATH
-    echo "skill-gate: the suites find shirabe at $REPO_ROOT/$bin"
+    echo "skill-gate: the suites find shirabe at $TREE_SHIRABE_BIN"
 }
 if [ "${SKILL_GATE_PART:-}" = suites ] && ! command -v shirabe >/dev/null 2>&1; then
     put_shirabe_on_path
@@ -397,12 +395,12 @@ while IFS= read -r check <&3; do
             rc=$?
             ;;
         *)
-            if resolve_tree_shirabe; then
-                SHIRABE_BIN="$TREE_SHIRABE" python3 scripts/lib/script-cases.py --all </dev/null
-            else
-                python3 scripts/lib/script-cases.py --all </dev/null
-            fi
+            resolve_tree_shirabe
             rc=$?
+            case "$rc" in
+                0) SHIRABE_BIN="$TREE_SHIRABE" python3 scripts/lib/script-cases.py --all </dev/null; rc=$? ;;
+                1) python3 scripts/lib/script-cases.py --all </dev/null; rc=$? ;;
+            esac
             ;;
     esac
     if [ "$rc" -eq 0 ]; then
