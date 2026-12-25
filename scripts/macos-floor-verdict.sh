@@ -46,12 +46,23 @@
 # one result: failed when any slice failed; passed when every slice from 1 to
 # n is listed and passed; not run otherwise, so a slice that is missing from
 # the list, skipped, cancelled early or never given a runner is never read as
-# passed. GitHub lists a matrix job it skipped or cancelled before expanding
-# it once, under its unexpanded name; that entry counts as no slice. The
-# suites job's notice annotation titled "macOS floor: sliced" names the
-# sliced suites, so one with no job listed at all is not run too. A run from
-# before the slices has no such notice and one job for the suite, which is
-# read like any other.
+# passed. The suites job's notice annotation titled "macOS floor: sliced"
+# names the sliced suites, so one with no job listed at all is not run too. A
+# run from before the slices has no such notice and one job for the suite,
+# which is read like any other.
+#
+# GitHub lists a matrix job it skipped or cancelled before expanding it once,
+# under its unexpanded name ("macOS floor: ${{ matrix.suite }}"), as when the
+# suites job failed. A re-run lists the real jobs under other names, so nothing
+# replaces that entry. It is dropped only when a later attempt ran past it: the
+# listing has a job of the same matrix, under an expanded name, from a higher
+# attempt. The floor matrix and each sliced suite's are separate matrices. A
+# job a re-run left alone is listed again under the new attempt with its old
+# times, so a job's attempt here is the first one that lists it with those
+# times. An entry that isn't dropped is the newest word on its matrix, which
+# then has not run, whatever an earlier attempt's jobs found; a slice that
+# failed still fails its suite. The folded job is no matrix, so its name is
+# the same in every attempt and a re-run replaces it.
 #
 # It prints four lines and nothing else on stdout:
 #
@@ -68,7 +79,13 @@
 # Read-only: it makes two GET calls, and up to two more, for the annotations
 # of the suites job and those of a failed folded job, and writes nothing.
 #
-# Usage: scripts/macos-floor-verdict.sh <run-id>
+# With --jobs it prints instead the names of the floor jobs that count, one per
+# line: every job named "macOS floor..." less the dropped entries. A caller that
+# looks the jobs up by name (scripts/release-floor-check.sh) takes them from
+# here, so the rule for a leftover entry is written once. That is one GET call,
+# and a run with no floor job prints nothing.
+#
+# Usage: scripts/macos-floor-verdict.sh [--jobs] <run-id>
 #
 # Environment:
 #   GITHUB_REPOSITORY   owner/repo (the runner sets it)
@@ -77,7 +94,8 @@
 # Requires gh and jq.
 #
 # Exit codes:
-#   0 -- the four lines were printed, whatever the verdict
+#   0 -- the four lines were printed, whatever the verdict; or, with --jobs,
+#        the names
 #   2 -- a call failed, the answer could not be read, or the usage or the
 #        environment is wrong; nothing is printed on stdout
 
@@ -95,7 +113,9 @@ FOLD_TITLE="macOS floor: folded"
 SLICE_TITLE="macOS floor: sliced"
 FAILED_TITLE="bash 3.2 floor: failed suites"
 
-[ "$#" -eq 1 ] || die "usage: macos-floor-verdict.sh <run-id>"
+NAMES_ONLY=""
+if [ "${1:-}" = --jobs ]; then NAMES_ONLY=1; shift; fi
+[ "$#" -eq 1 ] || die "usage: macos-floor-verdict.sh [--jobs] <run-id>"
 RUN=$1
 case "$RUN" in ''|*[!0-9]*) die "the run id is not a number: $RUN" ;; esac
 [ -n "${GITHUB_REPOSITORY:-}" ] || die "GITHUB_REPOSITORY is not set"
@@ -125,8 +145,28 @@ gh_retry "$T/all-jobs" "$T/gh-err" api --paginate -X GET "repos/$R/actions/runs/
     || { cat "$T/gh-err" >&2; die "could not list the jobs of run $RUN"; }
 # Each job name's latest attempt, in the order GitHub listed them.
 jq -c -s '(group_by(.name) | map(max_by(.run_attempt // 1) | .id)) as $keep
-          | .[] | select(.id | IN($keep[]))' "$T/all-jobs" >"$T/jobs" \
+          | .[] | select(.id | IN($keep[]))' "$T/all-jobs" >"$T/latest" \
     || die "the jobs of run $RUN did not parse"
+
+# Less the unexpanded entries a later attempt ran past. A job's matrix is the
+# suite's name for a slice and null for the floor matrix.
+jq -c -n --arg prefix "$JOB_PREFIX" --slurpfile all "$T/all-jobs" --slurpfile latest "$T/latest" '
+    def unexpanded: .name | contains("${{");
+    def matrix: (.name | ltrimstr($prefix) | capture("^(?<suite>[a-z0-9-]+) \\(.*/[0-9]+\\)$") | .suite) // null;
+    ([$all[] | select((.name | startswith($prefix)) and (unexpanded | not))]
+     | group_by([.name, .started_at, .completed_at])
+     | map({matrix: (.[0] | matrix), attempt: (map(.run_attempt // 1) | min)})) as $ran
+    | $latest[] | . as $job
+    | select(((.name | startswith($prefix)) and unexpanded
+              and any($ran[]; .matrix == ($job | matrix) and .attempt > ($job.run_attempt // 1))) | not)
+    ' >"$T/jobs" || die "the jobs of run $RUN did not parse"
+
+if [ -n "$NAMES_ONLY" ]; then
+    jq -r 'select(.name | startswith("macOS floor")) | .name' "$T/jobs" >"$T/names" \
+        || die "could not read the jobs listed for run $RUN"
+    awk '!seen[$0]++' "$T/names" || die "could not print the jobs of run $RUN"
+    exit 0
+fi
 
 attempt=$(gh api -X GET "repos/$R/actions/runs/$RUN" --jq '.run_attempt') \
     || die "could not read run $RUN"
@@ -206,7 +246,8 @@ if [ -n "$folded_job" ]; then
 fi
 
 # A slice is a job named "<suite> (<i>/<n>)" after the prefix. An unexpanded
-# name has something other than a number for <i>, so it stands for no slice.
+# name has something other than a number for <i>. One still listed here is the
+# newest word on its matrix, so the suite hasn't passed whatever its slices say.
 if ! jq -r -s --arg prefix "$JOB_PREFIX" --argjson timeout "$TIMEOUT_SECONDS" \
     --arg sliced "$sliced" --slurpfile fold "$T/fold" "$RESULT_DEFS"'
     ([.[] | select(.name == "suites") | .conclusion] | any(. == "success")) as $listed
@@ -220,6 +261,7 @@ if ! jq -r -s --arg prefix "$JOB_PREFIX" --argjson timeout "$TIMEOUT_SECONDS" \
              | ([.[] | select(.result == "passed") | "\(.i)/\(.n)"]) as $ok
              | {suite: .[0].suite,
                 result: (if any(.[]; .result == "failed") then "failed"
+                         elif any(.[]; .i | contains("${{")) then "not_run"
                          elif $of > 0 and all(range(1; $of + 1); "\(.)/\($of)" | IN($ok[]))
                          then "passed"
                          else "not_run" end)})) as $slices

@@ -793,12 +793,12 @@ record suites success "GitHub Actions 1" 1 2; ran 2 success plan; ran_slices 2
 record "macOS floor (folded)" success "GitHub Actions 3" 5 2
 record report success "GitHub Actions 1" 1 2
 jobs_of 720
-if [ "$RC" -eq 0 ] && [ "$(sort <<<"$OUT")" = "$(sort <<<"macOS floor: plan
+if [ "$RC" -eq 0 ] && is "macOS floor: plan
 macOS floor: coordinate (1/4)
 macOS floor: coordinate (2/4)
 macOS floor: coordinate (3/4)
 macOS floor: coordinate (4/4)
-macOS floor (folded)")" ]; then
+macOS floor (folded)"; then
     pass "--jobs names each floor job once, without the leftovers or the run's other jobs"
 else
     fail "--jobs after a re-run (rc=$RC): $OUT $ERR"
