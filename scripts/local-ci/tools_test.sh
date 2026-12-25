@@ -4,7 +4,9 @@
 #
 # Sources the library (and verification-lib.sh, whose bounded execution a
 # probe runs under) and calls its functions against stub tools; no repository
-# and no network.
+# and no network. One case reads this repository's verification map: a host
+# with macOS's own jq (jq-1.7.1-apple) gets the jq the map pins. A NOTE line
+# says which jq this host has beside the map's pin, and never fails the suite.
 #
 # Usage: tools_test.sh
 # Exit codes: 0 all pass, 1 any failed, 2 a missing tool.
@@ -16,6 +18,7 @@ set -uo pipefail
 SCRIPT_DIR=$(CDPATH='' cd "$(dirname "$0")" && pwd)
 LIB="$SCRIPT_DIR/tools.sh"
 VLIB="$SCRIPT_DIR/../../skills/work-on/scripts/verification-lib.sh"
+MAP="$SCRIPT_DIR/../../.claude/shirabe-extensions/verification-map.json"
 
 for tool in jq awk; do
     command -v "$tool" >/dev/null 2>&1 || { echo "tools_test: $tool is not on PATH" >&2; exit 2; }
@@ -39,6 +42,9 @@ else fail "sourcing alone: rc $RC, output [$SOURCED]"; fi
 . "$VLIB" || { echo "tools_test: could not source verification-lib.sh" >&2; exit 1; }
 # shellcheck source=tools.sh
 . "$LIB" || { echo "tools_test: could not source tools.sh" >&2; exit 1; }
+# A download is kept in a directory slots.sh's lci_dir_private makes.
+# shellcheck source=slots.sh
+. "$SCRIPT_DIR/slots.sh" || { echo "tools_test: could not source slots.sh" >&2; exit 1; }
 
 echo "--- reading a version"
 # version_is <probe output> <expected>
@@ -51,6 +57,9 @@ version_is() {
 version_is "rustc 1.80.1 (3f5fd8dd4 2024-08-06)" "1.80.1"
 version_is "cargo-nextest 0.9.150 (abc 2026-01-01)" "0.9.150"
 version_is "jq-1.7.1" "1.7.1"
+# macOS's own jq. Its suffix is part of the version, so it meets neither a
+# 1.7 nor a 1.7.1 pin.
+version_is "jq-1.7.1-apple" "1.7.1-apple"
 version_is "tool 2.0.0-beta.1 extra" "2.0.0-beta.1"
 version_is "ShellCheck - shell script analysis tool"$'\n'"version: 0.9.0" "0.9.0"
 version_is "no version here 7" ""
@@ -202,6 +211,52 @@ probe slashed
 if [ "$RC" -eq 1 ] && [ -z "$LCI_TOOL_FOUND" ] && [ ! -e "$WORKDIR/tree-probe-ran" ]; then
     pass "a probe written as a path inside the tree is not started"
 else fail "a script of the tree answered for a tool: rc $RC found [$LCI_TOOL_FOUND]"; fi
+
+echo "--- a Mac's own jq and the map's pin"
+# On a host whose jq is jq-1.7.1-apple, the units that need jq run with the
+# jq the map pins, from its download for that Mac. The pin and its route are
+# the map's own; only the file it fetches is a stand-in here, by a file URL
+# and with that file's digest.
+PIN=$(jq -c '{jq: .tools.jq}' "$MAP") || PIN='{}'
+PINNED=$(jq -r '.jq.version // empty' <<<"$PIN")
+MAC="$WORKDIR/mac"
+stub "$MAC" jq "jq-1.7.1-apple"
+stub "$WORKDIR/release" jq-macos "jq-$PINNED"
+MAC_PATH="$MAC:/usr/bin:/bin"
+lci_tools_probe "$PIN" jq "$CACHE" "$WORKDIR/tree" "$MAC_PATH" "PATH=$MAC_PATH"
+RC=$?
+if [ -n "$PINNED" ] && [ "$RC" -eq 1 ] && [ "$LCI_TOOL_FOUND" = 1.7.1-apple ] && [ "$LCI_TOOL_PINNED" = "$PINNED" ]; then
+    pass "a Mac's jq-1.7.1-apple does not meet the map's jq pin ($PINNED)"
+else fail "the map's pin and jq-1.7.1-apple: rc $RC found [$LCI_TOOL_FOUND] pinned [$LCI_TOOL_PINNED]"; fi
+SUM=$(lci_tools_sha256 "$WORKDIR/release/jq-macos")
+for PLAT in darwin-arm64 darwin-x86_64; do
+    case "$(jq -r --arg p "$PLAT" '.jq.provision[$p].url // empty' <<<"$PIN")" in
+        https://github.com/jqlang/jq/releases/download/jq-"$PINNED"/*) pass "the map downloads its jq for $PLAT from that version's release" ;;
+        *) fail "the map gives no download of jq $PINNED for $PLAT" ;;
+    esac
+    ROUTE=$(jq -c --arg p "$PLAT" --arg u "file://$WORKDIR/release/jq-macos" --arg s "$SUM" \
+        '.jq.provision[$p] |= (. + {url: $u, sha256: $s})' <<<"$PIN")
+    mkdir -p "$WORKDIR/unpack-$PLAT"
+    LOCAL_CI_PROVISION_FILE_URLS=1 lci_tools_provision "$ROUTE" jq "$PLAT" "$WORKDIR/kept" \
+        "$WORKDIR/unpack-$PLAT" "$WORKDIR/provision.log" "$MAC_PATH" "PATH=$MAC_PATH"
+    RC=$?
+    if [ "$RC" -ne 0 ]; then
+        fail "the map's jq for $PLAT was not provisioned: rc $RC [$LCI_PROV_WHY]"
+        continue
+    fi
+    NEW_PATH="$LCI_PROV_DIR:$MAC_PATH"
+    lci_tools_probe "$ROUTE" jq "$CACHE" "$WORKDIR/tree" "$NEW_PATH" "PATH=$NEW_PATH"
+    RC=$?
+    if [ "$RC" -eq 0 ] && [ "$LCI_TOOL_FOUND" = "$PINNED" ]; then
+        pass "a $PLAT host with jq-1.7.1-apple first on its path gets the map's jq $PINNED by its download"
+    else fail "provisioned jq for $PLAT: rc $RC found [$LCI_TOOL_FOUND] why [$LCI_TOOL_WHY]"; fi
+done
+# This host's own jq, for a reader of a hosted Mac's log. The runner image
+# brings that jq and changes when it likes, so a difference is said and never
+# fails: a local run provisions the pin whatever the host has.
+HOST_JQ=$(jq --version 2>/dev/null | lci_tools_version)
+if [ "$HOST_JQ" = "$PINNED" ]; then HOW="the same version"; else HOW="another version"; fi
+echo "NOTE: jq on this host is ${HOST_JQ:-unknown} ($(type -P jq), $(lci_tools_platform)); the map pins $PINNED: $HOW"
 
 echo
 echo "tools_test.sh: $PASS_COUNT passed, $FAIL_COUNT failed"
