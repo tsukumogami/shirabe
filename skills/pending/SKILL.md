@@ -38,14 +38,12 @@ was opened from, never the one that raised the question, since koto never
 records an answer there.
 
 So a question or need whose `raised_by` is this session's own anchor
-(`anchor-<harness session id>`) can't be answered here, unless this session
-now drives exactly one workflow. Don't open its prompt, and don't ask it in
+(`anchor-<harness session id>`, or that name with `-s<n>` after it) can't be
+answered here, unless this session now drives exactly one workflow. Don't open its prompt, and don't ask it in
 chat. Give the person its identity and say it is answered from another session
 on this machine, with `shirabe question render <identity>`
 (`render --need <identity>` for a need) and then
-`shirabe question answer <identity>`. When one is listed, step 2 renders the
-other questions by identity in place of `render --person owner`, which would
-print this one with them.
+`shirabe question answer <identity>`. Step 4 says how to present the others.
 
 ## 1. List
 
@@ -280,6 +278,10 @@ away. So this step is one bounded pass, never a wait for the queue to empty:
   decision questions: the needs stay listed, and one is put to the person
   only when they ask for it, since every further prompt is another stretch
   the loop can be held.
+- **Not answerable here.** When the listing holds a question this session's
+  own anchor raised that can't be answered here (above), don't run
+  `render --person owner`, which would print it with the rest: render each of
+  the others by its identity with `shirabe question render <identity>...`.
 - **Scope.** When the person asked for particular items ("the design
   questions", "the force-push need"), present those and nothing else; render
   a question by its identity with `shirabe question render <identity>`, a
