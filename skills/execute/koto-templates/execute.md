@@ -1214,7 +1214,8 @@ states:
       # says not green, to work-on's ci-cancel-after-merge.sh, the one copy of
       # the rule work-on.md's ci_passing uses: since #950, closing a PR cancels
       # its unfinished macOS floor runs, and a MERGED PR whose only non-green
-      # checks are those cancels passes, with them recorded in context as
+      # checks are those cancels (none stopped at its time limit) passes, with
+      # them recorded in context as
       # ci_cancelled_after_merge.txt. --owned hands it this same lookup, so it
       # judges the run's own PR and never just the branch's. A MERGED PR no
       # longer depends on this pass to leave ci_monitor: owned_pr_merged
@@ -2409,7 +2410,7 @@ PR=$({{PLUGIN_ROOT}}/skills/execute/scripts/held/held-own.sh \
 
 Empty output or a non-zero exit means no single owned PR this run can use, or a failed read; tick with nothing submitted, and `monitor_owned_pr` ends the run.
 
-The lookup follows the PR past its merge: once it is MERGED, the gates read it rather than finding nothing, and a MERGED PR never stops here. koto routes it on `owned_pr_merged` with nothing submitted, even with a failed, cancelled or still-running check, since there is no fix to push to a merged PR. If you do see this state and `gh pr view "$PR" --json state` says MERGED, the gate's read failed: submit `ci_outcome: pending`, never `failing_fixed` or `failing_unresolvable`, and `merge_readiness`'s verdict reads the PR as merged. If the merge-state read failed too, no edge takes it and the run holds here; tick again with nothing submitted. Since a closed PR's unfinished macOS floor runs are cancelled, a MERGED PR whose only non-green checks are those cancels also passes `owned_ci_passing`, and koto records the cancelled checks as `ci_cancelled_after_merge.txt`. The `merged` state says how to report a merged PR's checks.
+The lookup follows the PR past its merge: once it is MERGED, the gates read it rather than finding nothing, and a MERGED PR never stops here. koto routes it on `owned_pr_merged` with nothing submitted, even with a failed, cancelled or still-running check, since there is no fix to push to a merged PR. If you do see this state and `gh pr view "$PR" --json state` says MERGED, the gate's read failed: submit `ci_outcome: pending`, never `failing_fixed` or `failing_unresolvable`, and `merge_readiness`'s verdict reads the PR as merged. If the merge-state read failed too, no edge takes it and the run holds here; tick again with nothing submitted. Since a closed PR's unfinished macOS floor runs are cancelled, a MERGED PR whose only non-green checks are those cancels, none of them stopped at its time limit, also passes `owned_ci_passing`, and koto records the cancelled checks as `ci_cancelled_after_merge.txt`. The `merged` state says how to report a merged PR's checks.
 
 If the gate fails because a check failed, read which failed with `{{PLUGIN_ROOT}}/skills/work-on/scripts/pr-checks.sh "$PR"`, which is `gh pr checks` wherever the token can read checks and reads the Actions jobs and the commit's statuses where GitHub refuses it (a check it lists as `unreadable` is a required one neither answers: a person who can see it settles it, so submit `failing_unresolvable` naming it), and its log with `gh run view <run-id> --log-failed`, fix what you can, push the fix, and submit `ci_outcome: failing_fixed`. **Every fix push goes through `push-and-record.sh`**, which records the pushed commit as the run's expected head. A bare `git push` would leave the record behind the PR's head, and the merge step would then refuse to merge (`head-moved`):
 

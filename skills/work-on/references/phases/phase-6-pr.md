@@ -349,15 +349,17 @@ then sends a root to the cascade and a child to `done` (the `is_root` gate).
 That includes a pull request GitHub reports MERGED whose
 only non-green checks are cancelled runs of the repo's macOS floor workflows:
 the gate passes it, and `ci_cancelled_after_merge.txt` in context names the
-cancelled checks for the final report. A failed or pending check, and a cancel
-on an open pull request, still fail it.
+cancelled checks for the final report. A failed or pending check, a cancel on
+an open pull request, and a job stopped at its time limit (which GitHub also
+reports as cancelled) still fail it.
 
 When the merge-base's verification map carries `always_required`, "every check"
 is the relevant set: the selected commands' hosted twins and that list, from the
 merge-base's map and the current default branch's (`relevant_checks.txt` in
 context). Each must pass; a skipped twin isn't passed. A failing check outside the
 set doesn't hold the run: the gate comments on it once per head and lists it in
-`ci_outside_failures.txt`, which the final report names. Don't fix or wait for it
+`ci_outside_failures.txt`, which the final report names (a line ending in
+`reason-unknown` as cancelled, not known why). Don't fix or wait for it
 in this run. `CI_WAIT=all` waits on every check.
 
 A pull request with no checks at all fails it too. Just after a push, before
