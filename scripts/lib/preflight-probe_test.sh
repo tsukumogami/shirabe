@@ -42,11 +42,11 @@
 #   one line, so a literal first-token reading yields `-h,` and drops `--help`,
 #   which is the form every declaration names.
 #
-# The bounded-probe cases compare no time with a fixed limit. How long a program
-# takes to start is the host's business, and a limit in milliseconds failed on
-# hosts where that is slow (#787). They go by order instead: what had already
-# happened when the probe returned. The one that does read a clock compares the
-# probe with a bare call made next to it.
+# No bounded-probe case holds a probe to a fixed number of milliseconds. How long
+# a program takes to start is the host's business, and such a limit failed on
+# hosts where that is slow (#787). They go by order, what had already happened
+# when the probe returned, and where they read a clock they compare the probe
+# with a bare call made next to it. GUARD_SECS only ends a hang.
 
 set -uo pipefail
 . "$(dirname "$0")/../../scripts/lib/koto-test-guard.sh" || exit 1
@@ -128,16 +128,12 @@ ktg_on_exit cleanup
 mktmp() { mktemp -d "$OWN_DIR/tmp.XXXXXX"; }
 
 # A millisecond clock. bash 3.2 has no EPOCHREALTIME and macOS `date` has no
-# %N, so python3 is used when it is there -- both CI legs have it -- and the
-# coarse integer fallback keeps the case meaningful when it is not.
+# %N, so it is python3's. Both CI legs have it; without it the comparisons with
+# a bare call are left out, since whole seconds can't tell the two apart.
 PY=$(command -v python3 2>/dev/null || true)
-now_ms() {
-    if [ -n "$PY" ]; then
-        "$PY" -c 'import time; print(int(time.time()*1000))'
-    else
-        printf '%s' "$(( SECONDS * 1000 ))"
-    fi
-}
+now_ms() { "$PY" -c 'import time; print(int(time.time()*1000))'; }
+# A python3 that is there and doesn't run, a stub say, is no clock either.
+[ -z "$PY" ] || now_ms >/dev/null 2>&1 || PY=""
 
 assert_eq() {
     local name="$1" want="$2" got="$3"
@@ -503,33 +499,39 @@ bare_call() {
         } | "$PREFLIGHT_PROBE_HEAD" -c 65537
     )"
 }
-# One round in which the probe took less than four times the bare call is
-# enough. A stall in the probe is there in every round; a busy moment on the
-# host isn't. Both sides hold one start of the clock's own python3. The bare call
-# has no time limit, so it's made only once the bounded one above has answered.
-if [ -n "$PY" ] && [ "$PREFLIGHT_PROBE_OUTCOME" = "ok" ]; then
-    ROUND=0
-    IN_STEP=0
-    PAIRS=""
-    while [ "$ROUND" -lt 5 ] && [ "$IN_STEP" -eq 0 ]; do
-        T0=$(now_ms)
+# keeps_pace <case> <fixture> <outcome> <ms>: passes when a probe of the fixture
+# takes less than <ms> plus four times the bare call. <ms> is the wait the probe
+# is meant to make. Four leaves room for what a probe starts and the bare call
+# doesn't, a `ps` and the subshells, and stays far below a budget.
+#
+# One such round is enough. A stall in the probe is there in every round; a busy
+# moment on the host isn't. Both sides hold one start of the clock's own python3.
+# The bare call has no time limit, so nothing is compared unless the bounded
+# probe above has answered.
+FAST_ANSWERED=$PREFLIGHT_PROBE_OUTCOME
+keeps_pace() {
+    local name="$1" fixture="$2" want="$3" allowed="$4"
+    local round=0 pairs="" t0 t1 t2 bare probe
+    [ -n "$PY" ] && [ "$FAST_ANSWERED" = "ok" ] || return 0
+    while [ "$round" -lt 5 ]; do
+        t0=$(now_ms)
         bare_call
-        T1=$(now_ms)
-        preflight_probe_capture "$FIX/fast"
-        T2=$(now_ms)
-        BARE_MS=$(( T1 - T0 ))
-        FAST_MS=$(( T2 - T1 ))
-        PAIRS="$PAIRS ${FAST_MS}/${BARE_MS}"
-        ROUND=$(( ROUND + 1 ))
-        [ "$PREFLIGHT_PROBE_OUTCOME" = "ok" ] || break
-        [ "$FAST_MS" -lt $(( BARE_MS * 4 )) ] && IN_STEP=1
+        t1=$(now_ms)
+        preflight_probe_capture "$fixture"
+        t2=$(now_ms)
+        bare=$(( t1 - t0 ))
+        probe=$(( t2 - t1 ))
+        pairs="$pairs $probe/$bare"
+        round=$(( round + 1 ))
+        [ "$PREFLIGHT_PROBE_OUTCOME" = "$want" ] || break
+        if [ "$probe" -lt $(( allowed + bare * 4 )) ]; then
+            pass "$name: the probe took ${probe}ms, against ${bare}ms for a bare call"
+            return 0
+        fi
     done
-    if [ "$IN_STEP" -eq 1 ]; then
-        pass "preflight_probe_returns_at_call_speed: one probe of a fast binary took ${FAST_MS}ms, against ${BARE_MS}ms for the bare call"
-    else
-        fail "preflight_probe_returns_at_call_speed: in $ROUND round(s) no probe of a fast binary came within four times the bare call; probe/bare in ms:$PAIRS; last outcome $PREFLIGHT_PROBE_OUTCOME"
-    fi
-fi
+    fail "$name: in $round round(s) no probe took less than ${allowed}ms plus four times a bare call; probe/bare in ms:$pairs; last outcome $PREFLIGHT_PROBE_OUTCOME"
+}
+keeps_pace "preflight_probe_returns_at_call_speed" "$FIX/fast" ok 0
 
 SAVED_SLEEP=$PREFLIGHT_PROBE_SLEEP
 PREFLIGHT_PROBE_SLEEP=$REC_SLEEP
@@ -597,12 +599,12 @@ PREFLIGHT_PROBE_BUDGET=$SAVED_BUDGET
 PREFLIGHT_PROBE_SLEEP=$SAVED_SLEEP
 
 # preflight_probe_kills_a_hung_binary
-PROBE_KEYS=""
-PROBE_DATA=""
 #
 # A probe whose child still holds the pipe returns only when that child ends.
 # The guard ends it, well after the 1s budget, and leaves a mark: a probe that
 # needed the guard is the defect, and the suite goes on.
+PROBE_KEYS=""
+PROBE_DATA=""
 PREFLIGHT_PROBE_BUDGET=1
 PREFLIGHT_PROBE_SLEEP=$REC_SLEEP
 : >"$WAIT_LOG"
@@ -615,12 +617,22 @@ wait "$GUARD" 2>/dev/null
 stop_own_sleeps "$GUARD_SECS"
 PREFLIGHT_PROBE_SLEEP=$SAVED_SLEEP
 assert_eq "preflight_probe_kills_a_hung_binary: the outcome is a timeout" "timeout" "$PREFLIGHT_PROBE_OUTCOME"
-assert_eq "preflight_probe_kills_a_hung_binary: the watchdog waited the 1s budget it was given" \
-    "start 1 end 1" "$(squash_ws "$(head -n 2 "$WAIT_LOG")")"
+# The whole log: the budget, and after the TERM the grace, which may be cut
+# short or not reached. Any other wait there delays every timeout.
+WAITS=$(squash_ws "$(cat "$WAIT_LOG")")
+case "$WAITS" in
+    "start 1 end 1" | \
+    "start 1 end 1 start $PREFLIGHT_PROBE_GRACE" | \
+    "start 1 end 1 start $PREFLIGHT_PROBE_GRACE end $PREFLIGHT_PROBE_GRACE")
+        pass "preflight_probe_kills_a_hung_binary: the watchdog waited its 1s budget and nothing else but the grace" ;;
+    *)
+        fail "preflight_probe_kills_a_hung_binary: the watchdog should wait its 1s budget, then at most the ${PREFLIGHT_PROBE_GRACE}s grace; it logged [$WAITS]" ;;
+esac
 if [ ! -e "$GUARD_MARK" ]; then
     pass "preflight_probe_kills_a_hung_binary: the probe returned by itself once the watchdog fired"
+    keeps_pace "preflight_probe_kills_a_hung_binary" "$FIX/hang" timeout 1000
 else
-    fail "preflight_probe_kills_a_hung_binary: the probe returned only once the guard stopped its child; a descendant is still holding the capture pipe"
+    fail "preflight_probe_kills_a_hung_binary: the probe returned only once the guard stopped its child; either a descendant still holds the capture pipe or the watchdog never signalled"
 fi
 sleep 1
 if [ -n "$(own_sleeps "$HANG_SECS")" ]; then
@@ -645,6 +657,7 @@ if waited_out; then
     fail "the byte cap did not bound a runaway writer: the probe returned only after its whole budget ran out"
 else
     pass "the byte cap bounds a runaway writer before its budget runs out"
+    keeps_pace "the byte cap" "$FIX/flood" overcap 0
 fi
 
 echo
