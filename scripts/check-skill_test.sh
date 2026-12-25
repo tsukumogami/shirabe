@@ -2380,11 +2380,12 @@ summary_tree() {
     printf 'exit 0\n' > "$d/unpicked_test.sh"
 }
 # start_summarized: the check on demo with --changed and a summary file, in the
-# background; CHECKER is its pid.
+# background; CHECKER is its pid. SUM_START, when set, is a command that execs
+# the check, so the pid stays the same.
 start_summarized() {
     cd "$WORK" || exit 1
     CHECK_SKILL_ROOT="$ROOT" PATH="$STUBS:$PATH" CHECK_SKILL_CHANGED="$SUM_CHANGED" CHECK_SKILL_JOBS="${SUM_JOBS:-1}" \
-        SHIRABE_SUITE_SUMMARY="$SUMF" "$BASH_BIN" "$CHECK_SH" --changed demo >"$WORK/summary.out" 2>&1 &
+        SHIRABE_SUITE_SUMMARY="$SUMF" "${SUM_START:-env}" "$BASH_BIN" "$CHECK_SH" --changed demo >"$WORK/summary.out" 2>&1 &
     CHECKER=$!
     cd - >/dev/null || exit 1
 }
@@ -2541,47 +2542,76 @@ fi
 # A stop at an exact point of the script (shirabe#3149). What a TERM does
 # depends on where bash is when it lands: one that is pending as bash 3.2 forks
 # a command substitution is copied into the child, which ran the whole stop
-# handler there before the main shell ran it again. bash 5.2 doesn't, so there
-# the first two cases pass without the fix too. A TERM from outside lands there
-# too rarely to test, so these cases run a copy of the script that sends it to
-# itself at one place.
+# handler there before the main shell ran it again. bash 5.2 doesn't. Without
+# the fix the first two cases can still fail there, for another reason: the
+# stop then stands beside the count's own substitution in one word, and bash 5.2
+# can lose a stop placed so ("trap: unexpected EOF"), so the check never ends. A
+# TERM from outside lands there too rarely to test, so these cases run a copy of
+# the script that sends it to itself at one place.
 STOPS="$WORK/stops/scripts"
 mkdir -p "$STOPS"
 cp -R "$SCRIPT_DIR/lib" "$SCRIPT_DIR/check-pipe-readers.sh" "$SCRIPT_DIR/check-mktemp-guards.sh" "$STOPS/"
-# placed_copy <name> <sed argument>...: $PLACED, a copy of check-skill.sh with
-# the sed edits made and three functions to call from them. stop_here TERMs the
-# script once, when slow_test.sh has started; stop_again does so once more; both
-# reach the whole process group with STOP_TO=0. ps_after fails PS_FAILS times
-# before it is ps. An edit that changes nothing is a failed case: the place it
-# names is gone.
-placed_copy() {
-    PLACED="$STOPS/$1.sh"
-    shift
-    cat > "$PLACED" <<'EOF'
+# The functions a placed copy starts with. stop_here stops the script once, when
+# slow_test.sh has started; stop_again does so once more. send_stop sends their
+# signal: TERM to the script, or with STOP_GROUP=TERM or INT that signal to its
+# whole process group. It names the group by the script's own pid, never by 0,
+# which is whatever group the script is in: a group has that id only when the
+# script leads it, so a copy that shares this test's group reaches nothing. It
+# then leaves stop.refused and TERMs itself alone, and the case fails by saying so.
+# list_read notes whether the first list of what to stop held anything. ps_after
+# fails PS_FAILS times before it is ps.
+cat > "$STOPS/placed-functions.sh" <<'EOF'
+send_stop() {
+    case "${STOP_GROUP:-}" in
+        TERM) kill -TERM -- "-$$" 2>/dev/null && return 0 ;;
+        INT) kill -INT -- "-$$" 2>/dev/null && return 0 ;;
+    esac
+    [ -z "${STOP_GROUP:-}" ] || : > "$MARKS/stop.refused"
+    kill -TERM "$$"
+}
 stop_here() {
     [ -f "$MARKS/slow.started" ] && [ ! -f "$MARKS/stop.sent" ] || return 0
     : > "$MARKS/stop.sent"
-    kill -TERM "${STOP_TO:-$$}"
+    send_stop
 }
 stop_again() {
     [ ! -f "$MARKS/stop.again" ] || return 0
     : > "$MARKS/stop.again"
-    kill -TERM "${STOP_TO:-$$}"
+    send_stop
+}
+list_read() {
+    [ ! -f "$MARKS/list.first" ] || return 0
+    if [ -n "$1" ]; then echo read; else echo empty; fi > "$MARKS/list.first"
 }
 ps_after() {
     echo x >> "$MARKS/ps.asked"
     [ "$(grep -c x "$MARKS/ps.asked")" -gt "$PS_FAILS" ] && ps "$@"
 }
 EOF
+# with-int <command>...: exec the command with INT at its default. When this test
+# is itself started with INT ignored, as a background command of a script is, a
+# copy would inherit that, and bash can't trap a signal it started with ignored.
+cat > "$STOPS/with-int" <<'EOF'
+#!/bin/sh
+exec perl -e '$SIG{INT} = "DEFAULT"; exec { $ARGV[0] } @ARGV; exit 127' -- "$@"
+EOF
+chmod +x "$STOPS/with-int"
+# placed_copy <name> <sed argument>...: $PLACED, a copy of check-skill.sh that
+# starts with those functions and has the sed edits made, to call them. Edits
+# that change nothing are a failed case: the place they name is gone.
+placed_copy() {
+    PLACED="$STOPS/$1.sh"
+    shift
+    cp "$STOPS/placed-functions.sh" "$PLACED"
     sed "$@" "$CHECK_SH" >> "$PLACED"
     if sed "$@" "$CHECK_SH" | cmp -s - "$CHECK_SH"; then
         fail "a placed stop: check-skill.sh no longer has the line ${PLACED##*/} edits"
     fi
 }
 # stop_placed <line slow_test.sh prints at once, or ""> [deaf]: run $PLACED on
-# the summary tree until its own stop ends it, with STOP_TO in a process group
-# of its own. slow_test.sh prints a failure line when it is stopped, or, deaf, ignores TERM
-# with all it starts. Sets RC, the summary's lists, STOPS_SAID (how many times
+# the summary tree until its own stop ends it, with STOP_GROUP in a process group
+# of its own. slow_test.sh prints a failure line when it is stopped, or, deaf,
+# ignores TERM and INT with all it starts. Sets RC, the summary's lists, STOPS_SAID (how many times
 # the log says where the check stood), SLOW_FAILED (how many times it names
 # slow_test.sh as failed) and LEFT (slow_test.sh's processes still there). A
 # check still running after 20 seconds lost its stop: RC is `lost`.
@@ -2591,11 +2621,11 @@ stop_placed() {
     printf '[ -z "%s" ] || echo "%s"\ntrap '\''echo "FAIL: case c: the process went away"; exit 1'\'' TERM\necho $$ > "$MARKS/pid.slow"\nsleep 30 &\necho $! > "$MARKS/pid.slow.child"\n: > "$MARKS/slow.started"\nwait\n' "$1" "$1" \
         > "$ROOT/skills/demo/scripts/slow_test.sh"
     if [ "${2:-}" = deaf ]; then
-        sed -i.bak "s/^trap .* TERM\$/trap '' TERM/" "$ROOT/skills/demo/scripts/slow_test.sh"
+        sed -i.bak "s/^trap .* TERM\$/trap '' TERM INT/" "$ROOT/skills/demo/scripts/slow_test.sh"
         rm -f "$ROOT/skills/demo/scripts/slow_test.sh.bak"
     fi
-    [ -z "${STOP_TO:-}" ] || set -m
-    CHECK_SH="$PLACED" start_summarized
+    [ -z "${STOP_GROUP:-}" ] || set -m
+    CHECK_SH="$PLACED" SUM_START="$STOPS/with-int" start_summarized
     set +m
     while kill -0 "$CHECKER" 2>/dev/null && [ "$n" -lt 200 ]; do sleep 0.1; n=$((n + 1)); done
     if kill -0 "$CHECKER" 2>/dev/null; then
@@ -2617,12 +2647,14 @@ stop_placed() {
     STOPS_SAID=$(grep -c 'check-skill: stopped with ' "$WORK/summary.out")
     SLOW_FAILED=$(grep -c '^FAIL: bash skills/demo/scripts/slow_test\.sh' "$WORK/summary.out")
 }
-# stopped_once <name> <times slow_test.sh is named as failed>: the check was
-# stopped, said so once, and left nothing running.
+# stopped_once <name> <times slow_test.sh is named as failed> [exit, 143]: the
+# check was stopped, said so once, and left nothing running.
 stopped_once() {
     local want="passed=pass_test.sh failed=fail_test.sh self_skipped= running=slow_test.sh not_started=later_test.sh"
     [ "$2" = 0 ] || want="passed=pass_test.sh failed=fail_test.sh,slow_test.sh self_skipped= running= not_started=later_test.sh"
-    if [ "$RC" = 143 ] && [ "$STOPS_SAID" = 1 ] && [ "$SLOW_FAILED" = "$2" ] && [ -z "$LEFT" ] \
+    if [ -f "$MARKS/stop.refused" ]; then
+        fail "$1: the copy doesn't lead a process group of its own, so its group was sent nothing"
+    elif [ "$RC" = "${3:-143}" ] && [ "$STOPS_SAID" = 1 ] && [ "$SLOW_FAILED" = "$2" ] && [ -z "$LEFT" ] \
         && [ "$SUM_LISTS" = "$want" ] && ! grep -q 'integer expression expected' "$WORK/summary.out"; then
         pass "$1"
     else
@@ -2646,9 +2678,9 @@ fi
 
 # Any other substitution in the main shell while a suite runs. Only a bash that
 # hands the child its pending signal can show this one. bash 5.2 can lose a stop
-# that lands between the two substitutions this case needs in one word ("trap:
-# unexpected EOF"), which no handler can mend; check-skill.sh's main shell
-# expands no such word while suites run.
+# that lands between the two substitutions this case needs in one command, in
+# one word or in two ("trap: unexpected EOF"), which no handler can mend;
+# check-skill.sh's main shell runs no such command while suites run.
 if [ "$("$BASH_BIN" -c 'echo "${BASH_VERSINFO[0]}"')" = 3 ]; then
     placed_copy at-substitution -e 's/^        sleep 0\.2$/        : "$(stop_here)$(true)"; sleep 0.2/'
     stop_placed ""
@@ -2667,16 +2699,64 @@ sent_again() { # sent_again: the copy did reach its second stop
 }
 sent_again
 
-# The same with both stops sent to the whole process group, as a repeated ^C or
-# a runner's kill is, and the second landing on the pipeline that lists what to
-# stop (awk has had time to start): it finishes all the same, so a suite that
-# ignores TERM is KILLed.
-placed_copy twice-group -e "$AT_COUNT" -e 's/ps -A -o [^|]*/{ sleep 0.2; stop_again; &; } /'
-export STOP_TO=0
+# A stop to a whole process group goes out only from a script that leads one.
+# The inner shell here leads none. The outer one does, and checks that it does
+# before it starts the inner one, so a signal sent all the same ends the outer
+# shell and reaches nothing else.
+cat > "$STOPS/no-leader.sh" <<'EOF'
+. "$1/placed-functions.sh"
+trap 'exit 7' TERM
+send_stop
+EOF
+cat > "$STOPS/leader.sh" <<'EOF'
+kill -0 -- "-$$" 2>/dev/null || { echo "no group of its own"; exit 1; }
+"$BASH" "$1/no-leader.sh" "$1"
+echo "inner shell: exit $?"
+EOF
+rm -f "$MARKS/stop.refused"
+set -m
+STOP_GROUP=TERM "$BASH_BIN" "$STOPS/leader.sh" "$STOPS" > "$WORK/leader.out" 2>&1 &
+CHECKER=$!
+set +m
+wait "$CHECKER" 2>/dev/null
+if [ "$(cat "$WORK/leader.out")" = "inner shell: exit 7" ] && [ -f "$MARKS/stop.refused" ]; then
+    pass "a stop to the whole group isn't sent by a script that doesn't lead one"
+else
+    fail "a stop to the whole group from a script that doesn't lead one: [$(cat "$WORK/leader.out")], refused: $([ -f "$MARKS/stop.refused" ] && echo yes || echo no)"
+fi
+
+# The second stop again, with both sent to the whole process group, as a
+# repeated ^C (INT) or a runner's kill (TERM) is, and the second landing on the
+# pipeline that lists what to stop (awk has had time to start): the list is
+# read all the same, so a suite that ignores TERM is KILLed. An empty list is
+# read again, which would hide a pipeline the signal ended, so the first one has
+# to hold something.
+TO_GROUP='s/ps -A -o [^|]*/{ sleep 0.2; stop_again; &; } /; s/\[ -z "\$first" \]; do/list_read "$first"; &/'
+placed_copy twice-group -e "$AT_COUNT" -e "$TO_GROUP"
+first_list() { # first_list <read or empty> <name>
+    local got
+    got=$(cat "$MARKS/list.first" 2>/dev/null)
+    if [ "$got" = "$1" ]; then pass "$2"; else fail "$2: the first list was [${got:-never read}], want [$1]"; fi
+}
+export STOP_GROUP=TERM
 stop_placed "" deaf
-unset STOP_TO
 stopped_once "a second stop to the whole group while the list is read leaves no suite running" 0
 sent_again
+first_list read "  ... and the first list was read through it"
+STOP_GROUP=INT
+stop_placed "" deaf
+stopped_once "a second INT to the whole group, as from a repeated ^C, leaves no suite running" 0 130
+sent_again
+first_list read "  ... and the first list was read through it"
+# A script that handles the second stop rather than ignoring it does lose that
+# first list, so the two checks above can tell. If on_stop's trap line is
+# reworded, this copy's edit misses it and the first list is read here too.
+placed_copy twice-group-heard -e "$AT_COUNT" -e "$TO_GROUP" -e "s/^    trap '' TERM INT\$/    trap : TERM INT/"
+STOP_GROUP=TERM
+stop_placed "" deaf
+unset STOP_GROUP
+sent_again
+first_list empty "  ... and a script that doesn't ignore it loses the first list"
 
 # A list that can't be read is empty, which is never "nothing to stop": it is
 # read again, and after three tries the log says that suites may still run.
