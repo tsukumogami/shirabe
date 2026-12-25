@@ -28,7 +28,27 @@
 #                           recorded merge call: coord_merge_confirm routes to
 #                           ready_awaiting_merge with reason=merge-not-observed,
 #                           never merged
-#   done_error              coord_setup blocked: outcome=error,
+#   the same with a file left   still OPEN, or a confirm read that fails:
+#                           done_blocked with step=execute:closing and
+#                           reason=merge-not-observed; landed by then: on to
+#                           run_brief and merged, the file named in left, and
+#                           a failed read after that, or one that says OPEN,
+#                           doesn't undo it. No brief and still OPEN: done_blocked too
+#   a commit pushed at closing_check   before the cascade and after it, its
+#                           checks still running: back to coord_loop, never
+#                           done_blocked, then ready_awaiting_merge once they
+#                           pass. After the cascade the push records its head,
+#                           so a later --merge merges it. The directive's own
+#                           command tells the two apart, and a record it can't
+#                           read from both; its read of the branch tells a push
+#                           that was refused from one that landed. A push that
+#                           lands with its answer lost: the check asks the
+#                           remote itself, and the run does what the directive
+#                           says for the line it then prints, to the same
+#                           ending; when the check can't ask, done_blocked with
+#                           a reason that says the push worked. A single-branch
+#                           clone, with its push answered: the same ending
+#   done_error             coord_setup blocked: outcome=error,
 #                           step=execute:coord_setup; a typed setup stop
 #                           (store-mismatch) assigns its code as the reason
 #   the body at each terminal  coord_verdict's default action renders the
@@ -122,6 +142,8 @@ command -v git >/dev/null 2>&1 || { echo "FAIL: git is required" >&2; exit 1; }
 # koto accepts it (scripts/lib/koto-legacy-env.sh; temporary, #483).
 . "$REPO_ROOT/scripts/lib/koto-legacy-env.sh"
 koto_legacy_env_enable
+# shellcheck source=../../../scripts/lib/closing-testlib.sh
+. "$REPO_ROOT/scripts/lib/closing-testlib.sh"
 
 # shellcheck source=coord-test-helpers.sh
 . "$SCRIPT_DIR/coord-test-helpers.sh"
@@ -240,7 +262,17 @@ finish() {
     local s="execute-$1" line="$2" exit_kind flag="--no-cleanup"
     case "$line" in done:*) exit_kind=done ;; pause) exit_kind=pause ;; *) exit_kind=error ;; esac
     [ "${3:-}" = --bare ] && flag=""
+    # The closing step holds a ready run until its checkout is closed and the
+    # run-end brief is written.
+    (cd "$REPO" && closed_run "$s") || fail "$s: could not leave the run closed"
     tick "$s" --with-data "{\"loop_exit\":\"$exit_kind\",\"loop_line\":\"$line\"}" ${flag:+"$flag"}
+    write_brief "$s" ${flag:+"$flag"}
+}
+
+# write_brief <session> [--no-cleanup] -- when the last tick stopped at
+# run_brief, write the brief it asks for and tick again.
+write_brief() {
+    if (cd "$REPO" && brief_asked "$1"); then tick "$@"; fi
 }
 
 # record <slug> <helper> [args...] -- seed the run record of execute-<slug>
@@ -355,6 +387,61 @@ expect_terminal ready ready_awaiting_merge outcome=ready-awaiting-merge "pr=$COO
     reason=merge-not-requested "repos=acme/repo-a,acme/repo-b" body=posted
 body_posts ready 1
 if ct_calls | grep -q '^pr merge'; then fail "a run without --merge called pr merge"; else pass "no pr merge without --merge"; fi
+
+# The same ending with a file left in the coordination checkout: held at
+# closing_check with the file named, then on once it's gone.
+# ready_run <slug> -- a run with both nodes recorded and a stray file, its
+# loop finished.
+ready_run() {
+    fixture "$1" two-repo
+    ct_pr acme/repo-a 11 "impl/$1-pr-repo-a-default"
+    ct_pr acme/repo-b 21 "impl/$1-pr-repo-b-default"
+    ct_write_db
+    open_run "$1" false || return 1
+    record "$1" ct_record_node pr-repo-a-default acme/repo-a 11
+    record "$1" ct_record_node pr-repo-b-default acme/repo-b 21
+    (cd "$REPO" && closed_run "execute-$1") || return 1
+    echo x > "$REPO/leftover.txt"
+    tick "execute-$1" --with-data '{"loop_exit":"done","loop_line":"done:ready-awaiting-merge"}' --no-cleanup
+}
+ct_case ready-stray
+ready_run rstray
+if [ "$(state_of rstray)" = closing_check ] && grep -q 'stray: leftover.txt' "$CASE/next.json"; then
+    pass "a stray file holds a ready run at closing_check, named"
+else
+    fail "a stray file: at $(state_of rstray): $(head -c 600 "$CASE/next.json")"
+fi
+rm -f "$REPO/leftover.txt"
+tick execute-rstray --no-cleanup
+write_brief execute-rstray --no-cleanup
+expect_terminal rstray ready_awaiting_merge outcome=ready-awaiting-merge reason=merge-not-requested
+
+# A run opened before the template had the closing step keeps the states it was
+# opened with, and today's scripts run from them: it reaches its ending with
+# the stray file there.
+ct_case ready-before-closing
+NOW_TPL="$TPL"
+TPL="$CT_WORK/before-closing/skills/execute/koto-templates/execute-coordinated.md"
+mkdir -p "$(dirname "$TPL")"
+before_closing "$NOW_TPL" > "$TPL"
+if grep -qE '^  (closing_check|run_brief):$|target: (closing_check|run_brief)' "$TPL"; then
+    fail "the before-closing copy still has the closing states"
+fi
+ready_run rbefore
+expect_terminal rbefore ready_awaiting_merge outcome=ready-awaiting-merge "pr=$COORD_URL" reason=merge-not-requested
+
+ct_case merged-before-closing
+fixture mbefore
+CT_COORD_STATE=MERGED
+ct_write_db
+if open_run mbefore true; then
+    for key in closing_baseline closing_head closing_brief_head brief/brief.md; do
+        k context remove execute-mbefore "$key" >/dev/null 2>&1
+    done
+    tick execute-mbefore --with-data '{"loop_exit":"done","loop_line":"done:merged"}' --no-cleanup
+fi
+expect_terminal mbefore merged outcome=merged "pr=$COORD_URL"
+TPL="$NOW_TPL"
 
 # --- paused_awaiting_merges -------------------------------------------------------
 
@@ -479,6 +566,424 @@ if grep -q '"coord_merge_confirm"' "$(k session dir execute-cunread)"/*.state.js
     pass "a coordination merge called and never seen went through the confirm read that failed"
 else
     fail "cunread did not pass through coord_merge_confirm"
+fi
+
+# The same merge call, with a file left in the coordination checkout. The
+# recorded verdict is `merged` though nobody saw the merge, so the confirm read
+# decides what the leftover does to the run.
+# unseen_run <slug> [clean] -- a run whose merge call was accepted and not seen,
+# with no brief yet and, unless clean, a stray file; its loop finished.
+unseen_run() {
+    fixture "$1"
+    ct_pr "$CT_REPO" 11 "impl/$1-$CT_CORE" 'state="MERGED"'
+    ct_pr "$CT_REPO" 12 "impl/$1-$CT_CLI" 'state="MERGED"'
+    CT_COORD_DRAFT=false
+    CT_COORD_MERGE=stays-open
+    ct_write_db
+    open_run "$1" true || return 1
+    record "$1" ct_record_node "$CT_CORE" "$CT_REPO" 11
+    record "$1" ct_record_node "$CT_CLI" "$CT_REPO" 12
+    record "$1" ct_record_cascade pushed "$CT_HEAD"
+    (cd "$REPO" && git rm -q "docs/plans/PLAN-$1.md" && git commit -q -m "chore: cascade" \
+        && closed_run "execute-$1") || return 1
+    printf '%s' "coordination:merge-not-observed" | k context add "execute-$1" merge_attempts
+    [ "${2:-}" = clean ] || echo x > "$REPO/leftover.txt"
+    tick "execute-$1" --with-data '{"loop_exit":"done","loop_line":"done:ready-awaiting-merge"}' --no-cleanup
+}
+# at <slug> <state> <label>
+at() { if [ "$(state_of "$1")" = "$2" ]; then pass "$3"; else fail "$3: at $(state_of "$1"): $(head -c 600 "$CASE/next.json")"; fi; }
+# may_be_open <slug> -- the recorded reason says the merge wasn't confirmed.
+may_be_open() {
+    case "$(k context get "execute-$1" failure_reason 2>/dev/null)" in
+        *"could not be confirmed"*"may still be open"*) pass "$1: the reason says the merge wasn't confirmed and the pull request may still be open" ;;
+        *) fail "$1: failure_reason [$(k context get "execute-$1" failure_reason 2>&1)]" ;;
+    esac
+}
+has_brief() { k context exists "execute-$1" brief/brief.md >/dev/null 2>&1; }
+LEFTOVER='{"closing_status":"blocked","closing_detail":"stray: leftover.txt"}'
+
+ct_case unseen-left-open
+unseen_run uopen
+at uopen closing_check "an unseen merge with a stray file stops at closing_check"
+tick execute-uopen --with-data "$LEFTOVER" --no-cleanup
+expect_terminal uopen done_blocked outcome=error step=execute:closing reason=merge-not-observed "pr=$COORD_URL" waiting=+
+may_be_open uopen
+if [ "$(k context get execute-uopen closing_left 2>/dev/null)" = "closing_check: stray: leftover.txt" ]; then
+    pass "uopen: what was left is named in closing_left"
+else
+    fail "uopen: closing_left [$(k context get execute-uopen closing_left 2>&1)]"
+fi
+if has_brief uopen; then fail "uopen: a run that ended blocked has a brief"; else pass "uopen: a run that ended blocked has no brief"; fi
+
+ct_case unseen-left-merged
+unseen_run umerged
+at umerged closing_check "the same run, before its merge lands"
+DB="$GH_CALL_LOG.d/db.json"
+jq '(.prs[] | select(.number == 10) | .state) = "MERGED"' "$DB" > "$DB.tmp" && mv "$DB.tmp" "$DB"
+tick execute-umerged --with-data "$LEFTOVER" --no-cleanup
+at umerged run_brief "landed since: the confirm read sees it, and the run goes on to its brief"
+printf 'event: end\n' | k context add execute-umerged brief/brief.md >/dev/null
+tick execute-umerged --no-cleanup
+expect_terminal umerged merged outcome=merged "pr=$COORD_URL" "left=closing_check: stray: leftover.txt"
+if [ -z "$(payload umerged waiting)" ]; then pass "umerged: nothing is waited on"; else fail "umerged: waiting [$(payload umerged waiting)]"; fi
+
+ct_case unseen-left-merged-then-unreadable
+unseen_run uagain
+DB="$GH_CALL_LOG.d/db.json"
+jq '(.prs[] | select(.number == 10) | .state) = "MERGED"' "$DB" > "$DB.tmp" && mv "$DB.tmp" "$DB"
+tick execute-uagain --with-data "$LEFTOVER" --no-cleanup
+at uagain run_brief "the confirm read saw the merge"
+k context remove execute-uagain home_repo >/dev/null 2>&1
+write_brief execute-uagain --no-cleanup
+at uagain coord_merge_confirm "the read after the brief fails: the run holds"
+tick execute-uagain --with-data '{"confirm_status":"unreadable"}' --no-cleanup
+expect_terminal uagain merged outcome=merged "left=closing_check: stray: leftover.txt"
+
+# A merge doesn't come undone, so a stale OPEN after it is no better than a
+# failed read.
+ct_case unseen-left-merged-then-open
+unseen_run ustale
+DB="$GH_CALL_LOG.d/db.json"
+jq '(.prs[] | select(.number == 10) | .state) = "MERGED"' "$DB" > "$DB.tmp" && mv "$DB.tmp" "$DB"
+tick execute-ustale --with-data "$LEFTOVER" --no-cleanup
+at ustale run_brief "the confirm read saw the merge, before one that says OPEN"
+jq '(.prs[] | select(.number == 10) | .state) = "OPEN"' "$DB" > "$DB.tmp" && mv "$DB.tmp" "$DB"
+READS=$(ct_calls | grep -Ec '^pr view 10 .*--json state$')
+write_brief execute-ustale --no-cleanup
+expect_terminal ustale merged outcome=merged "left=closing_check: stray: leftover.txt"
+if [ "$(ct_calls | grep -Ec '^pr view 10 .*--json state$')" -gt "$READS" ]; then
+    pass "ustale: the read after the brief was made, and answered OPEN"
+else
+    fail "ustale: no read after the brief: $(ct_calls | grep 'pr view 10')"
+fi
+
+ct_case unseen-left-unreadable
+unseen_run uread
+at uread closing_check "the same run, before a confirm read that fails"
+k context remove execute-uread home_repo >/dev/null 2>&1
+tick execute-uread --with-data "$LEFTOVER" --no-cleanup
+at uread coord_merge_confirm "a failed confirm read is neither merged nor not merged: the run holds"
+tick execute-uread --with-data '{"confirm_status":"unreadable"}' --no-cleanup
+expect_terminal uread done_blocked outcome=error step=execute:closing reason=merge-not-observed
+may_be_open uread
+
+ct_case unseen-no-brief
+unseen_run unobrief clean
+at unobrief run_brief "an unseen merge with nothing left asks for the brief"
+tick execute-unobrief --with-data '{"brief_status":"blocked","brief_detail":"gh is down"}' --no-cleanup
+expect_terminal unobrief done_blocked outcome=error step=execute:closing reason=merge-not-observed
+may_be_open unobrief
+
+ct_case unseen-clean-merged
+unseen_run ucmerged clean
+at ucmerged run_brief "nothing left: the run asks for its brief before the merge lands"
+DB="$GH_CALL_LOG.d/db.json"
+jq '(.prs[] | select(.number == 10) | .state) = "MERGED"' "$DB" > "$DB.tmp" && mv "$DB.tmp" "$DB"
+write_brief execute-ucmerged --no-cleanup
+expect_terminal ucmerged merged outcome=merged "pr=$COORD_URL" left= no_brief= waiting=
+if has_brief ucmerged; then pass "ucmerged: the merged run keeps its brief"; else fail "ucmerged: the merged run has no brief"; fi
+
+ct_case unseen-clean-merged-no-brief
+unseen_run ucnobrief clean
+at ucnobrief run_brief "the same run, with no brief to be had"
+DB="$GH_CALL_LOG.d/db.json"
+jq '(.prs[] | select(.number == 10) | .state) = "MERGED"' "$DB" > "$DB.tmp" && mv "$DB.tmp" "$DB"
+tick execute-ucnobrief --with-data '{"brief_status":"blocked","brief_detail":"gh is down"}' --no-cleanup
+expect_terminal ucnobrief merged outcome=merged "pr=$COORD_URL" left= no_brief=+ waiting=
+if has_brief ucnobrief; then fail "ucnobrief: a run that wrote no brief has one"; else pass "ucnobrief: no brief, and the result says why"; fi
+
+ct_case unseen-clean-unreadable
+unseen_run ucread clean
+at ucread run_brief "the same run, before a confirm read that fails"
+k context remove execute-ucread home_repo >/dev/null 2>&1
+write_brief execute-ucread --no-cleanup
+at ucread coord_merge_confirm "the brief is written and the confirm read fails: the run holds"
+tick execute-ucread --with-data '{"confirm_status":"unreadable"}' --no-cleanup
+expect_terminal ucread ready_awaiting_merge outcome=ready-awaiting-merge reason=merge-not-observed "pr=$COORD_URL" waiting=+
+if has_brief ucread; then pass "ucread: the run keeps its brief"; else fail "ucread: the run has no brief"; fi
+
+# --- a commit pushed at the closing step --------------------------------------------
+#
+# The branch is really pushed to the fixture's origin here, so the check itself
+# tells a commit that is only here from one that was pushed. gh's model reads
+# the coordination PR's head from that origin.
+
+# checks_10 <pending|pass> -- the state of the coordination PR's one check.
+checks_10() {
+    local db="$GH_CALL_LOG.d/db.json"
+    jq --arg b "$1" '(.prs[] | select(.number == 10) | .checks[0].bucket) = $b' "$db" > "$db.tmp" && mv "$db.tmp" "$db"
+}
+# loop_line <slug> <merge> -- what coordinated-next.sh prints for the run now.
+loop_line() {
+    (cd "$REPO" && bash "$SCRIPT_DIR/coordinated-next.sh" --session "execute-$1" --plan "docs/plans/PLAN-$1.md" \
+        --slug "$1" --repos "$(koto context get "execute-$1" repos)" \
+        --home-repo "$(koto context get "execute-$1" home_repo)" --coord-branch "$CT_CB" \
+        --merge "$2" --attempts "" </dev/null 2>>"$CASE/next.err")
+}
+# push_cascade <slug> -- the push that records the head it pushed as the
+# cascade's, as the cascade step and the closing directive have it.
+push_cascade() {
+    (cd "$REPO" && bash "$SCRIPT_DIR/node-push.sh" coordination --session "execute-$1" --slug "$1" \
+        --home-repo "$(koto context get "execute-$1" home_repo)" --coord-branch "$CT_CB" </dev/null) \
+        >>"$CASE/push.out" 2>&1 || fail "$1: node-push.sh coordination: $(tail -3 "$CASE/push.out")"
+}
+# cascade_read <slug> -- runs the closing directive's own command for whether
+# the cascade is recorded as pushed, and says what it printed.
+CASCADE_CMD=$(sed -n '/^## closing_check$/,/^## run_brief$/p' "$TEMPLATE" \
+    | sed -n 's/^\(koto context list {{SESSION_NAME}} .*\)$/\1/p')
+cascade_read() {
+    local cmd="${CASCADE_CMD//\{\{SESSION_NAME\}\}/execute-$1}"
+    [ -n "$cmd" ] || { echo "the directive has no such command"; return; }
+    (cd "$REPO" && bash -c "$cmd" 2>/dev/null) | tr -d ' \n'
+}
+# remote_head -- runs the closing directive's own read of the branch on GitHub,
+# which decides whether a failed push may be tried again, and prints the commit.
+REMOTE_CMD=$(sed -n '/^## closing_check$/,/^## run_brief$/p' "$TEMPLATE" | sed -n '/^git ls-remote /p')
+remote_head() {
+    [ -n "$REMOTE_CMD" ] || { echo "the directive has no such command"; return; }
+    (cd "$REPO" && CB="$CT_CB" bash -c "$REMOTE_CMD" 2>/dev/null) | cut -f1
+}
+# The closing directive's text on one line, and the two answers the cases below
+# take from it: what it has a run submit for a `head-moved` line, and what it has
+# a run say when a push worked and the check couldn't confirm it.
+CLOSING_TEXT=$(sed -n '/^## closing_check$/,/^## run_brief$/p' "$TEMPLATE" | tr '\n' ' ' | tr -s ' ')
+MOVED_STATUS=$(sed -n '/^## closing_check$/,/^## run_brief$/p' "$TEMPLATE" \
+    | sed -n 's/^`head-moved` means .* Submit `closing_status: \([a-z]*\)`.*$/\1/p')
+UNCONFIRMED=$(grep -o "the push worked and the check couldn't confirm it" <<<"$CLOSING_TEXT")
+# failed_push <slug> refused|lost -- a push node-push.sh reports as failed, for
+# real: the origin turns it down, or takes it and dies before it answers, which
+# leaves this clone's origin/<branch> at the older commit. Returns its exit code.
+failed_push() {
+    local hook rc
+    hook="$(git -C "$REPO" remote get-url origin)/hooks"
+    mkdir -p "$hook"
+    if [ "$2" = refused ]; then
+        hook="$hook/pre-receive"
+        printf '#!/bin/sh\nexit 1\n' > "$hook"
+    else
+        # Runs once the branch has moved; its parent is the git receive-pack
+        # that would send the answer.
+        hook="$hook/reference-transaction"
+        printf '#!/bin/sh\n[ "$1" = committed ] && kill -9 "$PPID"\nexit 0\n' > "$hook"
+    fi
+    chmod +x "$hook"
+    (cd "$REPO" && bash "$SCRIPT_DIR/node-push.sh" coordination --session "execute-$1" --slug "$1" \
+        --home-repo "$(koto context get "execute-$1" home_repo)" --coord-branch "$CT_CB" </dev/null) \
+        >>"$CASE/push.out" 2>&1
+    rc=$?
+    rm -f "$hook"
+    return "$rc"
+}
+# lost_answer <slug> -- a push whose answer is lost: the branch on GitHub is at
+# HEAD, and this clone's copy of it isn't.
+lost_answer() {
+    local rc head seen
+    failed_push "$1" lost
+    rc=$?
+    head=$(git -C "$REPO" rev-parse HEAD)
+    seen=$(git -C "$REPO" rev-parse "refs/remotes/origin/$CT_CB")
+    if [ "$rc" -eq 68 ] && [ "$(remote_head)" = "$head" ] && [ "$seen" = "$CASCADE_HEAD" ]; then
+        pass "$1: a push whose answer is lost exits 68, with GitHub at HEAD and origin/$CT_CB still at the older commit"
+    else
+        fail "$1: a push whose answer is lost: exit $rc, GitHub [$(remote_head)], origin/$CT_CB [$seen], HEAD [$head]"
+    fi
+}
+# after_cascade <slug> -- a run whose node PRs are merged and whose cascade is
+# recorded as pushed, at closing_check with one commit that is only here. Sets
+# CASCADE_HEAD, the commit the cascade was pushed at.
+after_cascade() {
+    fixture "$1"
+    ct_pr "$CT_REPO" 11 "impl/$1-$CT_CORE" 'state="MERGED"'
+    ct_pr "$CT_REPO" 12 "impl/$1-$CT_CLI" 'state="MERGED"'
+    CT_COORD_DRAFT=false
+    ct_write_db
+    open_run "$1" false || return 1
+    record "$1" ct_record_node "$CT_CORE" "$CT_REPO" 11
+    record "$1" ct_record_node "$CT_CLI" "$CT_REPO" 12
+    (cd "$REPO" && git rm -q "docs/plans/PLAN-$1.md" && git commit -q -m "chore: cascade" \
+        && git push -q -u origin "$CT_CB" 2>/dev/null && closed_run "execute-$1")
+    push_cascade "$1"
+    CASCADE_HEAD=$(git -C "$REPO" rev-parse HEAD)
+    echo x > "$REPO/leftover.txt"
+    tick "execute-$1" --with-data '{"loop_exit":"done","loop_line":"done:ready-awaiting-merge"}' --no-cleanup
+    commit_leftover "$1"
+}
+# check_lines -- what the closing check found on the last tick, a line each. The
+# response also holds the directive, whose text names every kind of line, so a
+# search of the whole response would always match.
+check_lines() {
+    jq -r '.blocking_conditions // [] | .[] | select(.name == "worktree_closed") | .failure.findings[]?.message' \
+        "$CASE/next.json" 2>/dev/null
+}
+# commit_leftover <slug> -- the stray file, committed as this run's own.
+commit_leftover() {
+    (cd "$REPO" && git add leftover.txt && git commit -q -m "docs: a note the run left")
+    tick "execute-$1" --no-cleanup
+    if grep -q '^unpushed: ' <<<"$(check_lines)"; then pass "$1: the commit is only here, and named"
+    else fail "$1: an unpushed commit: at $(state_of "$1"): $(head -c 600 "$CASE/next.json")"; fi
+}
+# back_to_loop <slug> -- the commit is pushed and its checks are running: the
+# run says so and goes back to the loop, which knows how to wait for them. What
+# it submits is what the directive says for the one line the check prints.
+back_to_loop() {
+    checks_10 pending
+    tick "execute-$1" --no-cleanup
+    if grep -q '^head-moved: ' <<<"$(check_lines)" && [ "$(check_lines | grep -c '')" -eq 1 ]; then
+        pass "$1: pushed, only the moved head is named"
+    else
+        fail "$1: a pushed commit: at $(state_of "$1"): $(head -c 600 "$CASE/next.json")"
+        return
+    fi
+    tick "execute-$1" --with-data "{\"closing_status\":\"$MOVED_STATUS\"}" --no-cleanup
+    at "$1" coord_loop "$1: with its checks still running, the run goes back to the loop"
+}
+
+# Before the cascade: node PRs still open, so nothing pins the head.
+ct_case pushed-before-cascade
+fixture pbefore two-repo
+ct_pr acme/repo-a 11 impl/pbefore-pr-repo-a-default
+ct_pr acme/repo-b 21 impl/pbefore-pr-repo-b-default
+ct_write_db
+if open_run pbefore false; then
+    record pbefore ct_record_node pr-repo-a-default acme/repo-a 11
+    record pbefore ct_record_node pr-repo-b-default acme/repo-b 21
+    (cd "$REPO" && git push -q -u origin "$CT_CB" 2>/dev/null && closed_run execute-pbefore)
+    echo x > "$REPO/leftover.txt"
+    tick execute-pbefore --with-data '{"loop_exit":"done","loop_line":"done:ready-awaiting-merge"}' --no-cleanup
+    commit_leftover pbefore
+    got=$(cascade_read pbefore)
+    case "$got" in
+        "[]"*) pass "pbefore: the directive's command prints [] first, so the push is a plain one" ;;
+        *) fail "pbefore: the directive's command printed [$got]" ;;
+    esac
+    (cd "$REPO" && git push -q origin "$CT_CB" 2>/dev/null)
+    back_to_loop pbefore
+    checks_10 pass
+    got=$(loop_line pbefore false)
+    if [ "$got" = done:ready-awaiting-merge ]; then pass "pbefore: the loop ends as it did before"; else fail "pbefore: the loop printed [$got]"; fi
+    tick execute-pbefore --with-data "{\"loop_exit\":\"done\",\"loop_line\":\"$got\"}" --no-cleanup
+    write_brief execute-pbefore --no-cleanup
+fi
+expect_terminal pbefore ready_awaiting_merge outcome=ready-awaiting-merge "pr=$COORD_URL" reason=merge-not-requested
+
+# After it: every node PR merged, the coordination PR ready, and its merge
+# pinned to the head run/cascade records.
+ct_case pushed-after-cascade
+if after_cascade pafter; then
+    got=$(cascade_read pafter)
+    case "$got" in
+        '["run/cascade"]{'*'"verdict":"pushed"'*) pass "pafter: the directive's command shows the cascade recorded as pushed" ;;
+        *) fail "pafter: the directive's command printed [$got]" ;;
+    esac
+    CTX_DIR="$(k session dir execute-pafter)/ctx"
+    if [ "$(id -u)" -eq 0 ] || [ ! -d "$CTX_DIR" ]; then
+        echo "  skip pafter: no context folder this user can be kept from reading"
+    else
+        chmod 000 "$CTX_DIR"
+        got=$(cascade_read pafter)
+        chmod 700 "$CTX_DIR"
+        case "$got" in
+            '['*|"the directive has no such command") fail "pafter: an unreadable record: the command printed [$got]" ;;
+            *) pass "pafter: an unreadable record prints no list, so it can't pass for an absent one" ;;
+        esac
+    fi
+    # A push GitHub refuses leaves the branch at the older commit, so the
+    # directive allows one more try; after one that landed it reads as HEAD.
+    failed_push pafter refused
+    rc=$?
+    got=$(remote_head)
+    if [ "$rc" -eq 68 ] && [ "$got" = "$CASCADE_HEAD" ]; then pass "pafter: after a refused push the directive's read prints the older commit"
+    else fail "pafter: a refused push exited $rc and the directive's read printed [$got]"; fi
+    push_cascade pafter
+    got=$(remote_head)
+    if [ "$got" = "$(git -C "$REPO" rev-parse HEAD)" ]; then pass "pafter: after a push that landed it prints HEAD"
+    else fail "pafter: after a push that landed the directive's read printed [$got]"; fi
+    back_to_loop pafter
+    got=$(loop_line pafter false)
+    if [ "$got" = evaluate-coordination ]; then pass "pafter: the loop waits for the pushed commit's checks"; else fail "pafter: the loop printed [$got]"; fi
+    checks_10 pass
+    got=$(loop_line pafter true)
+    if [ "$got" = merge-coordination ]; then pass "pafter: a later --merge merges the pushed commit"; else fail "pafter: with --merge the loop printed [$got]"; fi
+    # The same with the head a plain push would have left in the record.
+    record pafter ct_record_cascade pushed "$CASCADE_HEAD"
+    got=$(loop_line pafter true)
+    if [ "$got" = done:ready-awaiting-merge ]; then pass "pafter: with the older head still recorded, --merge would stop"; else fail "pafter: with the older head the loop printed [$got]"; fi
+    push_cascade pafter
+    got=$(loop_line pafter false)
+    tick execute-pafter --with-data "{\"loop_exit\":\"done\",\"loop_line\":\"$got\"}" --no-cleanup
+    write_brief execute-pafter --no-cleanup
+fi
+expect_terminal pafter ready_awaiting_merge outcome=ready-awaiting-merge "pr=$COORD_URL" reason=merge-not-requested
+
+# The push lands and its answer is lost. The run only ticks again, as the
+# directive has it: this clone's copy of the branch still stands at the older
+# commit, so nothing but the check's own read of the remote gets it further.
+ct_case pushed-answer-lost
+if after_cascade plost; then
+    lost_answer plost
+    back_to_loop plost
+    got=$(git -C "$REPO" rev-parse "refs/remotes/origin/$CT_CB")
+    if [ "$got" = "$CASCADE_HEAD" ]; then pass "plost: the check moved no ref of this clone"
+    else fail "plost: origin/$CT_CB is [$got], not [$CASCADE_HEAD]"; fi
+    checks_10 pass
+    got=$(loop_line plost false)
+    tick execute-plost --with-data "{\"loop_exit\":\"done\",\"loop_line\":\"$got\"}" --no-cleanup
+    write_brief execute-plost --no-cleanup
+fi
+expect_terminal plost ready_awaiting_merge outcome=ready-awaiting-merge "pr=$COORD_URL" reason=merge-not-requested
+
+# A checkout with a single-branch clone's settings: its fetch setting leaves the
+# branch out, so a push that worked leaves no ref for it and no upstream.
+ct_case pushed-single-branch
+if after_cascade psingle; then
+    git -C "$REPO" config remote.origin.fetch '+refs/heads/main:refs/remotes/origin/main'
+    git -C "$REPO" update-ref -d "refs/remotes/origin/$CT_CB"
+    push_cascade psingle
+    if [ "$(remote_head)" = "$(git -C "$REPO" rev-parse HEAD)" ] \
+        && ! git -C "$REPO" rev-parse --verify --quiet '@{u}' >/dev/null; then
+        pass "psingle: the push worked, and the clone has no upstream to show it"
+    else
+        fail "psingle: GitHub [$(remote_head)], upstream [$(git -C "$REPO" rev-parse '@{u}' 2>&1)]"
+    fi
+    back_to_loop psingle
+    checks_10 pass
+    got=$(loop_line psingle false)
+    tick execute-psingle --with-data "{\"loop_exit\":\"done\",\"loop_line\":\"$got\"}" --no-cleanup
+    write_brief execute-psingle --no-cleanup
+fi
+expect_terminal psingle ready_awaiting_merge outcome=ready-awaiting-merge "pr=$COORD_URL" reason=merge-not-requested
+
+# The first try is refused, the second lands and its answer is lost, and the
+# check can't ask the remote: the run ends as blocked, and its reason doesn't say
+# the push failed.
+ct_case pushed-answer-lost-remote-silent
+if [ -n "$MOVED_STATUS" ] && [ -n "$UNCONFIRMED" ]; then pass "the directive says what to submit for a moved head and for a push the check can't confirm"
+else fail "the directive: moved head [$MOVED_STATUS], unconfirmed push [$UNCONFIRMED]"; fi
+if after_cascade plostf; then
+    failed_push plostf refused
+    rc=$?
+    got=$(remote_head)
+    if [ "$rc" -eq 68 ] && [ "$got" = "$CASCADE_HEAD" ]; then pass "plostf: the first try is refused, so there is a second"
+    else fail "plostf: a refused push exited $rc and the directive's read printed [$got]"; fi
+    lost_answer plostf
+    git -C "$REPO" config remote.origin.uploadpack false
+    # The directive has the run tick once more before it gives up.
+    for n in first second; do
+        tick execute-plostf --no-cleanup
+        if grep -q "^unpushed: .*(origin couldn't be asked whether it has this)" <<<"$(check_lines)"; then
+            pass "plostf: on the $n tick the line says the remote couldn't be asked"
+        else
+            fail "plostf: with a remote that can't be asked: at $(state_of plostf): $(head -c 600 "$CASE/next.json")"
+        fi
+    done
+    tick execute-plostf --with-data "{\"closing_status\":\"blocked\",\"closing_detail\":\"$UNCONFIRMED\"}" --no-cleanup
+fi
+expect_terminal plostf done_blocked outcome=error step=execute:closing "pr=$COORD_URL"
+got=$(k context get execute-plostf failure_reason 2>/dev/null)
+if [ -n "$UNCONFIRMED" ] && [ "$got" = "closing_check blocked: $UNCONFIRMED" ]; then
+    pass "plostf: the reason says the push worked, not that it failed"
+else
+    fail "plostf: failure_reason [$got]"
 fi
 
 # --- a render refusal, and a body that couldn't be posted -------------------------
@@ -645,15 +1150,18 @@ fi
 
 # Hold a run at coord_merge_confirm: held first at coord_verdict (home_repo
 # gone, so the verdict's record script exits 64), then walked along the
-# declared edge into coord_merge_confirm, whose confirm read exits 64 for the
-# same reason and stops the tick there.
+# declared edge into closing_check. The checkout is closed (finish), so a tick
+# goes on to run_brief; with the brief written there (write_brief) the next one
+# reaches coord_merge_confirm, whose confirm read exits 64 for the same reason
+# and stops the tick there.
 #
 # The walk takes the edge through its real input. verdict_merged is
 # overridable: false, and from koto 0.14 (koto#257) a directed hop across it is
 # refused unless the gate's current result satisfies the edge, so the verdict
 # the record script would have written, `merged`, goes into coord_verdict
 # first. A plain tick can't stand in for the hop: it re-runs the record script,
-# which clears the key before failing on the missing home_repo.
+# which clears the key before failing on the missing home_repo. Past
+# coord_verdict a plain tick is enough.
 ct_case confirm-overrides
 fixture cov2
 CT_COORD_STATE=MERGED
@@ -662,7 +1170,9 @@ if open_run cov2 true; then
     k context remove execute-cov2 home_repo >/dev/null 2>&1
     finish cov2 "done:merged"
     printf 'merged' | k context add execute-cov2 coord_verdict >/dev/null 2>&1
-    k next execute-cov2 --to coord_merge_confirm --rationale probe --no-cleanup >"$CASE/next.json" 2>&1
+    k next execute-cov2 --to closing_check --rationale probe --no-cleanup >"$CASE/next.json" 2>&1
+    k next execute-cov2 --no-cleanup >>"$CASE/next.json" 2>&1
+    write_brief execute-cov2 --no-cleanup
 fi
 if [ "$(state_of cov2)" = coord_merge_confirm ]; then
     k overrides record execute-cov2 --gate confirmed_merged --rationale probe >/dev/null 2>&1; r1=$?

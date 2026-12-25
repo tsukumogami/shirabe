@@ -403,6 +403,10 @@ eq "  ... it in a field of its own, with the question's identity and the answer 
     "$(printf '%s' "$H1" | jq -r '.unseen[] | "\(.identity) \(.answer) \(.label) \(.text)"')"
 eq "  ... each with the listing's fields" "answer id identity label question reading session text time" \
     "$(printf '%s' "$H1" | jq -r '.unseen[0] | keys | join(" ")')"
+export UNSEEN_FIXTURE="$UNSEEN_DIR/one-app.json"
+eq "  ... one given through an app also names the app" "desk-app program Pin v2.1.0." \
+    "$(bash "$RH" "${RM[@]}" 2>"$T/err" | jq -r '.unseen[0] | "\(.program) \(.reading) \(.text)"')"
+export UNSEEN_FIXTURE="$UNSEEN_DIR/one.json"
 eq "  ... and everything else as the read without it" "$(printf '%s' "$H0" | jq -cS .)" "$(printf '%s' "$H1" | jq -cS 'del(.unseen)')"
 : > "$UNSEEN_CALLS"
 gate; eq "  ... the gate exits as it does without it: an unseen answer holds nothing" "0 " "$G"

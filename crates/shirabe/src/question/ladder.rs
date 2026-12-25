@@ -17,8 +17,8 @@
 //!   is refused for a question waiting on a person. With no identity and
 //!   `--what`, it records a `judgment` for a claim that answers no recorded
 //!   question. A `--basis` naming an owner answer must be one koto's
-//!   precedent read lists in the session's chain, verified; any other basis
-//!   is only shape-checked. A question whose history holds a ground reserved
+//!   precedent read lists in the session's chain, verified or given through
+//!   an app; any other basis is only shape-checked. A question whose history holds a ground reserved
 //!   for the owner is refused, whoever recorded it. Only a ground koto shows
 //!   was recorded above the settling session, by a run still running in its
 //!   own place, leaves the settle to koto; when koto can't show that, the
@@ -900,9 +900,10 @@ fn reserved_ground(h: &History, session: &str) -> Result<Option<Reserved>, Failu
 }
 
 /// Each `--basis` that names an answer by `person:owner` must be an owner
-/// answer in effect in `session`'s chain that reads as verified here: one
-/// `koto decisions precedent --person owner --chain <session>` lists with
-/// `reading` `verified`. A basis that names any other decision is left to
+/// answer in effect in `session`'s chain that counts here: one `koto
+/// decisions precedent --person owner --chain <session>` lists with a
+/// `reading` of `verified` or `program`. koto leaves out of it an answer that
+/// doesn't count on this host. A basis that names any other decision is left to
 /// koto, which checks only that it exists.
 fn check_owner_basis(session: &str, basis: &[String]) -> Result<(), Failure> {
     let mut prec: Option<Value> = None;
@@ -942,11 +943,11 @@ fn check_owner_basis(session: &str, basis: &[String]) -> Result<(), Failure> {
             ));
         };
         let reading = row.get("reading").and_then(Value::as_str).unwrap_or("");
-        if reading != "verified" {
+        if !super::owners_reading(reading) {
             return Err(Failure::refused(
                 "basis",
                 format!(
-                    "--basis {b} names an owner answer that does not read as verified here (koto reads it as {}); a settle rests only on an owner answer this host verified",
+                    "--basis {b} names an owner answer that does not read as verified here, or as given through an app on this machine (koto reads it as {}); a settle rests only on an owner answer that counts here",
                     if reading.is_empty() { "nothing" } else { reading }
                 ),
             )
@@ -1258,8 +1259,10 @@ pub fn seen(i: &Seen) -> Result<Value, Failure> {
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
-    if reading != "verified" {
-        let why = if reading.contains("remote") {
+    if !super::counted_reading(&shown) {
+        let why = if reading == "program" {
+            "it was given through an app, and koto counts such an answer only on the machine that recorded it, which isn't this one".to_string()
+        } else if reading.contains("remote") {
             "it reads as a remote session's answer, whose prompt this host did not check"
                 .to_string()
         } else if reading.is_empty() {

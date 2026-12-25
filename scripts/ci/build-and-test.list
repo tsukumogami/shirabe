@@ -91,7 +91,7 @@ build-and-test@lifecycle-posture | pr,push | * | - | bash scripts/lifecycle-post
 build-and-test@pre-action-hook | pr,push | * | - | cargo build --release --quiet && PATH="$PWD/target/release:$PATH" bash hooks/pre-action-deny_test.sh
 build-and-test@question-guard | pr,push | * | - | cargo build --release --quiet && PATH="$PWD/target/release:$PATH" bash hooks/question-guard_test.sh
 build-and-test@handoff-brief | pr,push | * | - | cargo build --release --quiet && PATH="$PWD/target/release:$PATH" bash scripts/handoff-brief_test.sh
-build-and-test@closing-step | pr,push | * | - | bash scripts/closing-step_test.sh
+build-and-test@closing-step | pr,push | * | - | bash scripts/closing-step_test.sh && bash scripts/run-close_test.sh
 build-and-test@cargo-test-runner | pr,push | * | - | bash scripts/lib/cargo-test-runner_test.sh
 build-and-test@context-size | pr,push | * | - | bash scripts/context-size_test.sh && bash scripts/thrash-check_test.sh
 build-and-test@secret-shapes | pr,push | * | - | bash scripts/secret-shapes-consistency_test.sh

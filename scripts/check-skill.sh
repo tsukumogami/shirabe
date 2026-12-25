@@ -141,6 +141,12 @@
 # was not reported yet: one that had ended, or one still running whose output
 # already has a failure line (suite_run_failure_lines). The summary lists both under failed.
 #
+# A stop also ends the script cases of step 6, unless something had killed their
+# runner before it: each case has a process group of its own, and without the
+# runner nothing says which ones are this run's. The stop then prints
+# `check-skill: the script case runner was gone before this stop; script cases
+# may still be running: <skill> <id> <name>, ...` and leaves them.
+#
 # Times. Each suite prints `check-skill: ended bash <suite>: <verdict> in <n>
 # s` as it ends, and each script case of step 6 `script case ended: <skill>
 # <id> <name>: <pass|fail>, <n> s`, both in the order they end, so a run cut
@@ -300,7 +306,8 @@
 #       malformed row of scripts/ci/declared-skips.tsv, or the repository
 #       root or a temporary file can't be set up
 #   130, 143 - stopped by INT or TERM; the suites it had started are stopped
-#              too
+#              too, and so are the script cases, or the log says that they may
+#              still be running
 
 set -uo pipefail
 
@@ -513,10 +520,13 @@ stop_suites() {
         n=$((n + 1))
         if [ "$n" -ge 3 ]; then
             echo "check-skill: cannot list the processes to stop; suites may still be running" >&2
+            report_lost_cases
             return 0
         fi
         sleep 0.1
     done
+    # After the list is read: while the runner is alive its cases are on it.
+    report_lost_cases
     n=0
     # shellcheck disable=SC2086 # a list of pids
     kill -TERM $first 2>/dev/null
@@ -533,10 +543,54 @@ stop_suites() {
     # shellcheck disable=SC2086,SC2046 # lists of pids
     kill -KILL $first $(our_processes) 2>/dev/null
 }
+# The script case runner's pid while it is waited for, and the script cases it
+# left behind, once it is known to be gone (empty when it left none).
+CASES_PID=""
+CASES_LOST=""
+# find_lost_cases <the runner's exit status, or "unknown">: set CASES_LOST to the
+# cases that the runner logged as started and not as ended. On 130 and 143 its
+# own handler has ended them, or it had not started any. No other status says
+# that: a runner that crashed exits 1, as it does when a case failed.
+find_lost_cases() {
+    case "$1" in 130|143) return 0 ;; esac
+    CASES_LOST=$(LC_ALL=C awk '
+        /^script case started: / { name[++n] = substr($0, 22) }
+        /^script case ended: .*: (pass|fail), [0-9.]+ s$/ {
+            line = substr($0, 20)
+            sub(/: (pass|fail), [0-9.]+ s$/, "", line)
+            ended[line] = 1
+        }
+        END {
+            for (i = 1; i <= n; i++)
+                if (!(name[i] in ended)) { printf "%s%s", sep, name[i]; sep = ", " }
+        }' "$LOG" 2>/dev/null) || CASES_LOST="which ones isn't known"
+}
+# report_lost_cases: on a stop, name the script cases it can't end because their
+# runner was gone before it. Whether the runner is alive is for the job table to
+# say, which knows this script's own children: a pid alone may be another
+# process's by now. When the table doesn't list a runner whose pid answers all
+# the same, nobody can tell, and the cases are named too.
+report_lost_cases() {
+    local rc=unknown how="was gone before this stop"
+    if [ -n "$CASES_PID" ]; then
+        # shellcheck disable=SC2046,SC2005 # one line of pids
+        case " $(echo $(jobs -rp)) " in *" $CASES_PID "*) return 0 ;; esac
+        if ! kill -0 "$CASES_PID" 2>/dev/null; then
+            wait "$CASES_PID" 2>/dev/null
+            rc=$?
+        else
+            how="can't be told from another process"
+        fi
+        find_lost_cases "$rc"
+    fi
+    [ -n "$CASES_LOST" ] || return 0
+    echo "check-skill: the script case runner $how; script cases may still be running: $CASES_LOST; their temporary folders (script-case.*) may remain too"
+}
 LAUNCHED=0
 # report_ended [stopped]: the line of each suite that has ended and has none
 # yet (ENDED holds the indexes of those that do). With `stopped`, only for one
-# that passed or skipped itself, which no stop makes a suite do.
+# that passed or skipped itself: a stop makes most suites fail. One whose own
+# trap cleans up and doesn't exit can still end with 0, and is named as passed.
 ENDED=" "
 report_ended() {
     local i=0 kind secs
@@ -1864,8 +1918,13 @@ else
     ( suite_run_gh_guard "$RUNS/cases.gh" || exit 2
       exec python3 "$CASE_RUNNER" --for "$SKILL" --jobs "$CASE_JOBS" --times-fd 3 \
           --stop-file "$RUNS/stopping" ) 3>&1 >"$LOG" 2>&1 &
+    CASES_PID=$!
     wait "$!"
-    report_script_cases "$?"
+    rc=$?
+    # Read now, because the checks that follow write their own output to $LOG.
+    find_lost_cases "$rc"
+    CASES_PID=""
+    report_script_cases "$rc"
     fail_on_gh_calls "$RUNS/cases.gh" "a script case"
     echo "check-skill: script cases took $((SECONDS - CASES_AT)) s"
 fi

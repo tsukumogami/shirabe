@@ -2321,8 +2321,8 @@ DELIVER_PARTS="coordinate 70 handoff-deliver-contract;coordinate 137 handoff-del
 SCOPE_PARTS="coordinate 72 handoff-scope-contract;coordinate 155 handoff-scope-worker;coordinate 156 handoff-scope-wait-target;coordinate 157 handoff-scope-dispatch-path"
 TAKE_PARTS="coordinate 113 take-release;coordinate 158 take-release-held;coordinate 159 take-release-held-own"
 for c in \
-    "execute|execute 86 handoff-work-on-contract;execute 91 decide-first-routes;execute 95 decide-first-park-walk;execute 101 claim-check;execute 104 held-adopt;execute 105 held-plan-flow;coordinate 71 handoff-execute-contract;coordinate 136 roadmap-held-pull-request;coordinate 151 roadmap-held-fleet;coordinate 152 roadmap-held-walk;deliver 34 handoff-execute-contract" \
-    "work-on|work-on 86 decide-first-gate;work-on 87 decide-first-routes;work-on 97 record-choice;work-on 101 review-level-local-rules;work-on 110 claim-decline;work-on 111 take-release;work-on 113 held-pr-push;coordinate 73 handoff-work-on-contract;coordinate 109 blocked-rows-backed-by-needs;$TAKE_PARTS;execute 86 handoff-work-on-contract;execute 91 decide-first-routes;execute 95 decide-first-park-walk;execute 101 claim-check;execute 104 held-adopt;execute 105 held-plan-flow;scope 72 decide-first-routes;scope 74 held-take;scope 75 held-publish" \
+    "execute|execute 86 handoff-work-on-contract;execute 91 decide-first-routes;execute 95 decide-first-park-walk;execute 101 claim-check;execute 104 held-adopt;execute 105 held-plan-flow;execute 109 run-end-closing-step-and-brief;execute 110 run-end-coordinated;coordinate 71 handoff-execute-contract;coordinate 136 roadmap-held-pull-request;coordinate 151 roadmap-held-fleet;coordinate 152 roadmap-held-walk;deliver 34 handoff-execute-contract;work-on 121 run-end-shared-checks" \
+    "work-on|work-on 86 decide-first-gate;work-on 87 decide-first-routes;work-on 97 record-choice;work-on 101 review-level-local-rules;work-on 110 claim-decline;work-on 111 take-release;work-on 113 held-pr-push;work-on 120 run-end-closing-step-and-brief;work-on 121 run-end-shared-checks;coordinate 73 handoff-work-on-contract;coordinate 109 blocked-rows-backed-by-needs;$TAKE_PARTS;execute 86 handoff-work-on-contract;execute 91 decide-first-routes;execute 95 decide-first-park-walk;execute 101 claim-check;execute 104 held-adopt;execute 105 held-plan-flow;execute 109 run-end-closing-step-and-brief;execute 110 run-end-coordinated;scope 72 decide-first-routes;scope 74 held-take;scope 75 held-publish" \
     "scope|scope 72 decide-first-routes;scope 74 held-take;scope 75 held-publish;scope 77 scope-hands-to-brief;scope 78 scope-hands-to-prd;scope 79 scope-hands-to-design;scope 80 scope-hands-to-plan;brief 20 rejection-subject-read-by-scope;$SCOPE_PARTS;deliver 35 handoff-scope-contract;design 31 design-rejection-reaches-scope;explore 21 explore-hands-to-scope;prd 27 rejection-subject-read-by-scope" \
     "deliver|deliver 34 handoff-execute-contract;deliver 35 handoff-scope-contract;$DELIVER_PARTS;coordinate 108 unpaired-unit-refused-at-dispatch" \
     "coordinate|$DELIVER_PARTS;coordinate 71 handoff-execute-contract;$SCOPE_PARTS;coordinate 73 handoff-work-on-contract;coordinate 116 handoff-coordinate-contract;coordinate 108 unpaired-unit-refused-at-dispatch;coordinate 109 blocked-rows-backed-by-needs;$TAKE_PARTS;coordinate 136 roadmap-held-pull-request;coordinate 151 roadmap-held-fleet;coordinate 152 roadmap-held-walk" \
@@ -2386,8 +2386,8 @@ else
     : > "$SHIRABE_LOG"
     : > "$CLAUDE_LOG"
     run_copy execute
-    if [ "$RC" = 0 ] && out_has "ok: script cases (11 of 11 passed)" && ! out_has "FAIL: $MERGED_CASE"; then
-        pass "real-tree copy, unchanged: execute's check passes deliver 34 among its 11 script cases"
+    if [ "$RC" = 0 ] && out_has "ok: script cases (14 of 14 passed)" && ! out_has "FAIL: $MERGED_CASE"; then
+        pass "real-tree copy, unchanged: execute's check passes deliver 34 among its 14 script cases"
     else
         fail "real-tree copy, unchanged: execute's check: exit $RC"
         printf '%s\n' "$OUT" | sed 's/^/    /'
@@ -2623,6 +2623,11 @@ cp -R "$SCRIPT_DIR/lib" "$SCRIPT_DIR/check-pipe-readers.sh" "$SCRIPT_DIR/check-m
 # then leaves stop.refused and TERMs itself alone, and the case fails by saying so.
 # cases_here sends it once both of the script cases stop_cases sets are running,
 # and, with KILL_AFTER, a KILL to the copy's own group so many seconds later.
+# With LOSE_RUNNER, a signal, it first ends the case runner alone with it, the
+# copy's own child, and waits until it is gone; with LOSE_LOG it then removes the
+# check's log, and with STOP_LATER it leaves the stop to a later place. runner_gone
+# waits until the runner has ended by itself and leaves runner.gone. With ONE_ENDS
+# the first case ends by itself, and cases_here waits until the log says so.
 # printing_here waits, in the middle of a failed suite's output, for the next
 # suite to end, and half a second more.
 # list_read notes whether the first list of what to stop held anything. ps_after
@@ -2649,11 +2654,24 @@ stop_again() {
 cases_here() {
     local n=0
     while { [ ! -s pid.one ] || [ ! -s pid.two ]; } && [ "$n" -lt 300 ]; do sleep 0.1; n=$((n + 1)); done
+    while [ -n "${ONE_ENDS:-}" ] && ! grep -q '^script case ended: demo 2 own-check: pass, ' "$LOG" \
+        && [ "$n" -lt 300 ]; do sleep 0.1; n=$((n + 1)); done
+    if [ -n "${LOSE_RUNNER:-}" ]; then
+        kill -s "$LOSE_RUNNER" "$!"
+        while kill -0 "$!" 2>/dev/null && [ "$n" -lt 600 ]; do sleep 0.1; n=$((n + 1)); done
+        [ -z "${LOSE_LOG:-}" ] || rm -f "$LOG"
+        [ -z "${STOP_LATER:-}" ] || return 0
+    fi
     if [ -n "${KILL_AFTER:-}" ]; then
         (trap '' TERM INT; : > "$MARKS/killer.ready"; sleep "$KILL_AFTER"; kill -KILL -- "-$$") &
         while [ ! -f "$MARKS/killer.ready" ]; do sleep 0.1; done
     fi
     send_stop
+}
+runner_gone() {
+    local n=0
+    while kill -0 "$CASES_PID" 2>/dev/null && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
+    kill -0 "$CASES_PID" 2>/dev/null || : > "$MARKS/runner.gone"
 }
 printing_here() {
     local n=0
@@ -3000,13 +3018,15 @@ fi
 # stop_cases <sed program for the case runner, or "">: run $PLACED on two cases
 # that wait, until the stop it sends itself ends it. When STOP_GROUP names a
 # signal, $PLACED leads a process group of its own and the whole group gets that
-# signal. Sets RC, the summary's lists, LEFT (the cases' processes still there)
-# and LEFT_FILES (what stays in its TMPDIR). A check still running after 45
-# seconds is `lost`.
+# signal. Sets RC, the summary's lists, LEFT (the cases' processes still there,
+# which it then ends) and LEFT_FILES (what stays in its TMPDIR). A check still
+# running after 45 seconds is `lost`.
 stop_cases() {
-    local n=0 p
+    local n=0 p pid ends=""
     case_repo
-    printf '#!/bin/sh\nsleep 300 &\necho $! > "pid.$1.child"\necho $$ > "pid.$1"\nwait\n' > "$ROOT/scripts/cases/many.sh"
+    [ -z "${ONE_ENDS:-}" ] || ends='[ "$1" != one ] || { kill "$!"; exit 0; }'
+    printf '#!/bin/sh\nsleep 300 &\necho $! > "pid.$1.child"\necho $$ > "pid.$1"\n%s\nwait\n' "$ends" \
+        > "$ROOT/scripts/cases/many.sh"
     chmod +x "$ROOT/scripts/cases/many.sh"
     (cd "$ROOT" && git add -A) >/dev/null 2>&1
     set_case demo 2 run "scripts/cases/many.sh one"
@@ -3035,7 +3055,14 @@ stop_cases() {
     sleep 0.5
     LEFT=""
     for p in "$ROOT"/pid.*; do
-        [ -s "$p" ] && process_running "$(cat "$p")" && LEFT="$LEFT ${p##*/}" && kill -KILL "$(cat "$p")"
+        [ -s "$p" ] || continue
+        pid=$(cat "$p")
+        process_running "$pid" || continue
+        LEFT="$LEFT ${p##*/}"
+        # Each case leads a group of its own, and its child is in it. An id in
+        # any other group isn't this test's any more, and is left alone.
+        [ "$(ps -o pgid= -p "$pid" 2>/dev/null | tr -d ' ')" != "$(cat "${p%.child}")" ] \
+            || kill -KILL "$pid" 2>/dev/null
     done
     LEFT_FILES=$(ls "$WORK/stop-tmp")
     read_summary "$SUMF"
@@ -3048,7 +3075,7 @@ cases_stopped() {
     elif [ "$RC" = "$2" ] && [ "$(ls "$ROOT" | grep -c '^pid\.')" = 4 ] && [ -z "$LEFT" ] \
         && [ "$SUM_LISTS" = "passed=eval shape,plain_test.sh failed= self_skipped= running=script cases not_started=mktemp guards,pipe readers" ] \
         && [ "$(grep -c '^check-skill: stopped while running the check: script cases; never started: pipe readers, mktemp guards$' "$WORK/summary.out")" = 1 ] \
-        && ! grep -qE '^ *FAIL|: fail, |Traceback' "$WORK/summary.out"; then
+        && ! grep -qE '^ *FAIL|: fail, |Traceback|cases may still be running' "$WORK/summary.out"; then
         pass "$1"
     else
         fail "$1: exit $RC, left running:${LEFT:- none}, lists [$SUM_LISTS], $(ls "$ROOT" | grep '^pid\.' | tr '\n' ' ')"
@@ -3110,12 +3137,101 @@ fi
 placed_copy at-cases -e "$AT_CASES"
 # The verification gate sends its KILL to the check's group a second after the
 # TERM. That ends the check and the runner but no case, so the cases must have
-# had their own TERM by then, also when the runner does nothing on its.
+# had their own TERM by then, also when the runner does nothing on its own.
 STOP_GROUP=TERM KILL_AFTER=1
 export STOP_GROUP KILL_AFTER
 stop_cases 's/^    signal\.signal(signal\.SIGTERM, stop_on_signal)$/    signal.signal(signal.SIGTERM, lambda *_: None)/'
 unset STOP_GROUP KILL_AFTER
 cases_stopped "a KILL to the group a second after the TERM leaves no script case running" 137
+
+# The runner is gone before the stop. Its cases have process 1 as their parent
+# then and a group of their own, so the check can't tell them from anybody
+# else's processes: it leaves them, and says so.
+# cases_left <name> <exit> <the cases it names, or "unknown"> [<summary lists>]:
+# both cases ran and are still there, and the stop report says once that they may
+# be and that their folders may remain.
+cases_left() {
+    local said c named=1
+    said=$(grep '^check-skill: the script case runner was gone before this stop; script cases may still be running: ' "$WORK/summary.out")
+    for c in "demo 2 own-check" "caller 7 handoff-demo"; do
+        [ "$3" != unknown ] || c="which ones isn't known"
+        case "$said" in *"$c"*) ;; *) named=0 ;; esac
+    done
+    if [ -f "$MARKS/stop.refused" ]; then
+        fail "$1: the copy doesn't lead a process group of its own, so its group was sent nothing"
+    elif [ "$RC" = "$2" ] && [ "$LEFT" = " pid.one pid.one.child pid.two pid.two.child" ] \
+        && [ "$SUM_LISTS" = "${4:-passed=eval shape,plain_test.sh failed= self_skipped= running=script cases not_started=mktemp guards,pipe readers}" ] \
+        && [ "$(grep -c 'cases may still be running' "$WORK/summary.out")" = 1 ] && [ "$named" = 1 ] \
+        && [ "${said%their temporary folders (script-case.\*) may remain too}" != "$said" ]; then
+        pass "$1"
+    else
+        fail "$1: exit $RC, left running:${LEFT:- none}, lists [$SUM_LISTS], said [$said]"
+        sed 's/^/    /' "$WORK/summary.out"
+    fi
+}
+placed_copy at-cases -e "$AT_CASES"
+export STOP_GROUP LOSE_RUNNER=KILL
+for sig in TERM:143 INT:130; do
+    STOP_GROUP=${sig%:*}
+    stop_cases ""
+    cases_left "a ${sig%:*} after the case runner was killed says which script cases may still be running" "${sig#*:}" named
+done
+# However the runner ended: by another signal, or with the status it also has
+# when a case failed.
+STOP_GROUP=TERM LOSE_RUNNER=USR1
+stop_cases ""
+cases_left "a stop after the case runner died of another signal says that cases may still be running" 143 named
+stop_cases 's/^    signal\.signal(signal\.SIGTERM, stop_on_signal)$/&\
+    signal.signal(signal.SIGUSR1, lambda *_: os._exit(1))/'
+cases_left "a stop after the case runner crashed with exit 1 says that cases may still be running" 143 named
+# Without the log nobody can say which cases had ended.
+LOSE_RUNNER=KILL LOSE_LOG=1
+export LOSE_LOG
+stop_cases ""
+unset LOSE_LOG
+cases_left "a stop that can't read which cases ran says that cases may still be running" 143 unknown
+# A case that had ended before the runner was lost isn't named.
+export ONE_ENDS=1
+stop_cases ""
+unset ONE_ENDS
+if [ "$RC" = 143 ] && [ "$LEFT" = " pid.two pid.two.child" ] \
+    && grep -q 'script cases may still be running: caller 7 handoff-demo; their' "$WORK/summary.out"; then
+    pass "a stop after the case runner was killed names only the case that hadn't ended"
+else
+    fail "a stop after the case runner was killed and one case had ended: exit $RC, left running:${LEFT:- none}"
+    sed 's/^/    /' "$WORK/summary.out"
+fi
+# Nor does a process list that can't be read keep the stop from saying it.
+placed_copy at-cases-unlisted -e "$AT_CASES" -e 's/ps -A -o/ps_after -A -o/'
+export PS_FAILS=99
+stop_cases ""
+unset PS_FAILS
+cases_left "a stop that can't list the processes says that cases may still be running" 143 named
+# A stop that comes in the next check has the same cases left behind.
+placed_copy at-later-check -e "$AT_CASES" -e 's/^CHECK_NOW="pipe readers"$/&; send_stop/'
+export STOP_LATER=1
+stop_cases ""
+unset STOP_LATER LOSE_RUNNER
+cases_left "a stop in the check after a killed case runner says that cases may still be running" 143 named \
+    "passed=eval shape,plain_test.sh failed=script cases self_skipped= running=pipe readers not_started=mktemp guards"
+# A runner that the stop itself ended has ended its cases, so nothing is said,
+# also when it is gone by the time the check looks.
+placed_copy at-cases-over -e "$AT_CASES" -e 's/^    report_lost_cases$/    runner_gone; &/'
+stop_cases ""
+unset STOP_GROUP
+cases_stopped "a case runner that the stop itself ended isn't said to have left cases" 143
+if [ -f "$MARKS/runner.gone" ]; then pass "  ... and it was gone when the check looked"; else fail "  ... and it was gone when the check looked"; fi
+# A job table that doesn't answer: the runner is alive here and its cases are
+# ended, but the check can't tell, and says so rather than nothing.
+placed_copy at-cases-no-jobs -e "$AT_CASES" -e 's/(jobs -rp)/(:)/'
+stop_cases ""
+if [ "$RC" = 143 ] && [ -z "$LEFT" ] && [ "$(ls "$ROOT" | grep -c '^pid\.')" = 4 ] \
+    && [ "$(grep -c "^check-skill: the script case runner can't be told from another process; script cases may still be running: .*demo 2 own-check" "$WORK/summary.out")" = 1 ]; then
+    pass "a stop that can't tell whether the case runner is alive says that cases may still be running, and ends them"
+else
+    fail "a stop that can't tell whether the case runner is alive: exit $RC, left running:${LEFT:- none}"
+    sed 's/^/    /' "$WORK/summary.out"
+fi
 
 # A run that finishes: nothing running or not started, the same total.
 summary_tree 1

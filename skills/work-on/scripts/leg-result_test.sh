@@ -21,9 +21,10 @@
 #      fields, result_report requires outcome, step and reason, and
 #      result_check runs result-fields.sh.
 #   2. Engine: a fixture built from the SHIPPED state blocks (pr_creation,
-#      ci_monitor, ci_pass_counting, cascade_entry, result_report,
-#      result_check and the three terminals, extracted from the template at
-#      run time, with the real result-fields.sh) is opened on a `work-on` leg
+#      ci_monitor, ci_pass_counting, cascade_entry, closing_check,
+#      result_report, result_check and the three terminals, extracted from the
+#      template at run time, with the real result-fields.sh and a run-close.sh
+#      that passes) is opened on a `work-on` leg
 #      and driven to each terminal, and koto's record of the leg is read:
 #        - root, created + pr_url, CI green, fields stated: done, with
 #          outcome, step, reason and pr non-empty and the other seven fields
@@ -190,6 +191,12 @@ if [ -f "$RC_DIR/role" ]; then cat "$RC_DIR/role"; else echo root; fi
 EOF
 # result_check's gate and pr_creation's pr_url_exact are the real scripts, not
 # fakes.
+# run-close.sh passes: scripts/run-close_test.sh drives the closing step and the
+# brief through the shipped states with the real one. Asked is-child, it says
+# no.
+mkdir -p "$FAKE_ROOT/scripts"
+printf '#!/usr/bin/env bash\n[ "${1:-}" != is-child ]\n' > "$FAKE_ROOT/scripts/run-close.sh"
+chmod +x "$FAKE_ROOT/scripts/run-close.sh"
 cp "$SCRIPT_DIR/result-fields.sh" "$FAKE_ROOT/skills/work-on/scripts/result-fields.sh"
 cp "$SCRIPT_DIR/check-pr-url.sh" "$FAKE_ROOT/skills/work-on/scripts/check-pr-url.sh"
 chmod +x "$FAKE_ROOT"/skills/work-on/scripts/*
@@ -211,7 +218,7 @@ stub_block() {
 # build <dir> <gate=exit>...: a fixture named work-on.md, since koto admits a
 # session to a leg by its template's file name. `start` routes to the shipped
 # pr_creation (go: pr) or, as analysis's already-complete edge does, to the
-# shipped result_report with result_route already_complete (go: already); the
+# shipped closing_check with result_route already_complete (go: already); the
 # shipped ci_monitor, ci_pass_counting, cascade_entry, result_report,
 # result_check, done, done_already_complete, release_issue (the hand-back
 # every stop at done_blocked passes; with no issue-take.sh under the fake root
@@ -219,12 +226,27 @@ stub_block() {
 # terminal.
 build() {
     local dir="$1"; shift
-    local s blocks="" t stubs=""
-    local shipped="pr_creation ci_monitor ci_pass_counting cascade_entry result_report result_check done done_already_complete release_issue done_blocked"
-    for s in pr_creation ci_monitor ci_pass_counting cascade_entry result_report result_check; do
+    local s blocks="" t stubs="" already=closing_check
+    local states="pr_creation ci_monitor ci_pass_counting cascade_entry closing_check result_report result_check"
+    # BEFORE_CLOSING=1: the states as a run opened before closing_check has
+    # them, with result_report from its fixture.
+    [ -z "${BEFORE_CLOSING:-}" ] || states="pr_creation ci_monitor ci_pass_counting cascade_entry result_report result_check"
+    local shipped="pr_creation ci_monitor ci_pass_counting cascade_entry closing_check result_report result_check done done_already_complete release_issue done_blocked"
+    for s in $states; do
+        if [ -n "${BEFORE_CLOSING:-}" ] && [ "$s" = result_report ]; then
+            blocks="$blocks$(cat "$SCRIPT_DIR/fixtures/leg-result/result_report.before-closing.txt")
+"
+            continue
+        fi
         blocks="$blocks$(stub_block "$(extract_state "$s")" "$@")
 "
     done
+    if [ -n "${BEFORE_CLOSING:-}" ]; then
+        blocks="$(printf '%s\n' "$blocks" | sed 's/^      - target: closing_check$/      - target: result_report/')
+"
+        shipped=$(printf '%s' "$shipped" | sed 's/ closing_check / /')
+        already=result_report
+    fi
     for t in $(printf '%s\n' "$blocks" | awk '/^      - target:/ { print $3 }' | sort -u); do
         case " $shipped " in *" $t "*) ;; *) stubs="$stubs $t" ;; esac
     done
@@ -247,7 +269,7 @@ build() {
             'states:' '  start:' '    accepts:' '      go:' '        type: enum' \
             '        values: [pr, already]' '        required: true' '    transitions:' \
             '      - target: pr_creation' '        when:' '          go: pr' \
-            '      - target: result_report' '        when:' '          go: already' \
+            "      - target: $already" '        when:' '          go: already' \
             '        context_assignments:' '          result_route: already_complete'
         printf '%s' "$blocks"
         for s in "done" done_already_complete release_issue done_blocked; do
@@ -440,6 +462,32 @@ if open_leg closing_keyword=1 ci_passing=0 merge_state_clean=0; then
     eq "blocked: reason is the failure reason" true "$(leg '.result.payload.reason | startswith("pr_creation:")')"
     eq "blocked: the payload has no pr" false "$(leg '.result.payload // {} | has("pr")')"
 fi
+
+# 10. A run opened before closing_check existed keeps its own states and runs
+# these scripts after an upgrade. It must still end, on both routes, with
+# nothing asking for the new state: run-close.sh fails here if it's called.
+BEFORE_CLOSING=1
+printf '#!/usr/bin/env bash\necho "$*" >> "%s"\nexit 1\n' "$WORKDIR/run-close.calls" > "$FAKE_ROOT/scripts/run-close.sh"
+if open_leg closing_keyword=0 ci_passing=0 merge_state_clean=0; then
+    # Outside its comments: cascade_entry's name the state.
+    grep -v '^ *#' "$DIR/work-on.md" | grep -c closing_check >/dev/null && fail "before closing_check: the fixture holds the new state" ||
+        pass "before closing_check: the fixture holds no closing_check"
+    tick --with-data '{"go":"pr"}'
+    tick --with-data "$CREATED"
+    eq "before closing_check: CI green stops at result_report" result_report "$(state)"
+    tick --with-data "$PR_FIELDS"
+    eq "before closing_check: the run ends at done" "done" "$(state)"
+    eq "before closing_check: the payload carries the pull request" "\"$URL\"" "$(leg .result.payload.pr)"
+    eq "before closing_check: outcome" '"pr_ready"' "$(leg .result.payload.outcome)"
+fi
+if open_leg; then
+    tick --with-data '{"go":"already"}'
+    tick --with-data "$ALREADY"
+    eq "before closing_check: already complete ends at done_already_complete" done_already_complete "$(state)"
+fi
+[ ! -e "$WORKDIR/run-close.calls" ] && pass "before closing_check: nothing called run-close.sh" ||
+    fail "before closing_check: run-close.sh was called: $(cat "$WORKDIR/run-close.calls")"
+BEFORE_CLOSING=
 
 echo
 echo "leg-result_test: $PASS_COUNT passed, $FAIL_COUNT failed"

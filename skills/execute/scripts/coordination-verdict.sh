@@ -42,7 +42,7 @@
 #                                             was read as MERGED here, never
 #                                             when its merge was only called
 #
-# The routes:
+# The routes (merged and ready pass closing_check and run_brief first):
 #
 #   merged  the coordination PR is MERGED, or this run called its merge and
 #           did not see it land (the confirm read decides) -> coord_merge_confirm

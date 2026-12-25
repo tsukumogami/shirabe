@@ -1,0 +1,27 @@
+{
+  "v": 1,
+  "id": "000000000004",
+  "session": "asker",
+  "status": "in-effect",
+  "reading": "program",
+  "counted": true,
+  "governs": true,
+  "settled_by": "person-program",
+  "program": "desk-app",
+  "option": "SQLite",
+  "decision": {
+    "id": "000000000004",
+    "kind": "answer",
+    "outcome": "answered",
+    "decider": {
+      "kind": "person",
+      "handle": {"source": "handed", "value": "owner"},
+      "surface": "program",
+      "program": "desk-app"
+    },
+    "session": {"id": "sid-asker", "name": "asker"},
+    "subject": {"text": "SQLite", "option": "SQLite"},
+    "target": {"id": "sid-asker", "decision": "000000000003"},
+    "time": "2026-12-10T11:00:00.000Z"
+  }
+}

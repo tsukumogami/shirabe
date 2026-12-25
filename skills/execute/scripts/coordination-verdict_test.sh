@@ -10,7 +10,8 @@
 # run record through the test helper and builds a GitHub model for the eval
 # gh shim (see coord-test-helpers.sh), and asserts every field.
 #
-# Cases, one or more per route:
+# Cases, one or more per route (merged and ready pass closing_check and
+# run_brief before the state named):
 #   merged (-> coord_merge_confirm)   the coordination PR MERGED; a coordination
 #                                     merge called and not observed
 #   ready (-> ready_awaiting_merge)   independent roots, --merge false

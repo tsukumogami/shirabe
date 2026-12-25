@@ -6,9 +6,10 @@
 # alone: they commit through the installed git pre-commit hook, or run the
 # rule registry's shell reader. Their names start with host_shell_, which is
 # how scripts/ci/build-and-test.list splits them from the rest of
-# `cargo test --workspace`. Hosted CI runs them on Linux only, so this suite
-# runs them on the macOS floor (scripts/bash-floor/hooks.list), where the
-# shell they reach is bash 3.2.
+# `cargo test --workspace`. Pull requests run them on Linux only. On macOS,
+# where the shell they reach is bash 3.2, check-rust-tests-macos.yml runs them
+# when a push to main touches its paths, and this suite runs them daily on the
+# macOS floor (scripts/bash-floor/hooks.list), whatever changed.
 #
 # The filter matches by substring, so a filter that matches nothing would
 # pass having run nothing. The suite counts what passed and fails when it is

@@ -73,6 +73,15 @@
 #   slow               one line per call prefix that answers late,
 #                      "<prefix>|<seconds>": the call sleeps that long, then
 #                      answers as usual; the first matching line counts
+#   meet               one line per call prefix whose calls wait for each
+#                      other, "<prefix>|<n>": a call waits until <n> calls of
+#                      that prefix are running at once, and from then on every
+#                      call of that prefix answers as usual. Calls made one
+#                      after another never meet, whatever the machine's speed:
+#                      each hangs until its caller stops it, or fails after 60
+#                      seconds; the first matching line counts
+#   met-<line>         written by the stand-in: the line's calls have met
+#   met-<line>-<pid>   written by the stand-in: a call that waits, or did
 #   deadline-flag      present: the stand-in offers koto's read deadline
 #                      flag (`--deadline-secs <n>`, tsukumogami/koto#855).
 #                      `decisions <cmd> --help` lists it, and a call that
@@ -176,6 +185,34 @@ if [ -f "$D/slow" ]; then
                 ;;
         esac
     done < "$D/slow"
+fi
+
+if [ -f "$D/meet" ]; then
+    n=0
+    while IFS= read -r line || [ -n "$line" ]; do
+        n=$((n + 1))
+        [ -n "$line" ] || continue
+        case "$*" in
+            "${line%%|*}"*)
+                : > "$D/met-$n-$$"
+                for ((i = 0; i < 1200; i++)); do
+                    if [ -f "$D/met-$n" ]; then break 2; fi
+                    running=0
+                    for f in "$D/met-$n-"*; do
+                        # A stopped call leaves its file behind; it's not running.
+                        if kill -0 "${f##*-}" 2>/dev/null; then running=$((running + 1)); fi
+                    done
+                    if [ "$running" -ge "${line#*|}" ]; then
+                        : > "$D/met-$n"
+                        break 2
+                    fi
+                    sleep 0.05
+                done
+                echo "koto-standin: no other call met this one: $*" >&2
+                exit 1
+                ;;
+        esac
+    done < "$D/meet"
 fi
 
 refuse() { # refuse <code> <error> [field]

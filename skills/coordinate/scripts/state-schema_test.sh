@@ -373,6 +373,21 @@ eq "  ... and a No as an option that sets no rule" "the option the owner chose s
 eq "  ... and a decision row with no facts read as that" "no facts of the cited decision were read" "$(why "$(jq -c '[.[3]]' "$SD/rule-rows.json")")"
 eq "a verified owner's answer with no mark reads inferred, to confirm" "inferred|unconfirmed|true|$DPTR" "$(cls "$(cited person '"verified"' false)")"
 eq "a remote session's answer, marked, reads inferred" "inferred|unconfirmed|true|$DPTR" "$(cls "$(cited person '"a remote session'"'"'s answer"' true)")"
+# An answer given through an app: koto reads it `program` whether or not it
+# counts here, so `counted` decides.
+APP_YES='.cited.program = "desk-app" | .cited.decider.surface = "program" | .cited.counted = true'
+APP_NO='.cited.program = "desk-app" | .cited.decider.surface = "program" | .cited.counted = false'
+APP_NULL='.cited.program = "desk-app" | .cited.decider.surface = "program" | .cited.counted = null'
+eq "an owner's answer given through an app that koto counts here, marked, reads owner-said" "owner-said|in-force|false|$DPTR" \
+    "$(cls "$(cited person '"program"' true director "$APP_YES")")"
+eq "  ... one koto doesn't count here reads inferred" "inferred|unconfirmed|true|$DPTR" \
+    "$(cls "$(cited person '"program"' true director "$APP_NO")")"
+eq "  ... and says why" "koto reads it as given through an app and doesn't count it on this machine" \
+    "$(why "$(cited person '"program"' true director "$APP_NO")")"
+eq "  ... one koto says nothing on reads inferred" "inferred|unconfirmed|true|$DPTR" \
+    "$(cls "$(cited person '"program"' true director "$APP_NULL")")"
+eq "  ... and a counted one with no mark reads inferred, as a prompt's does" "inferred|unconfirmed|true|$DPTR" \
+    "$(cls "$(cited person '"program"' false director "$APP_YES")")"
 eq "a person judgment with no answered prompt, in a coordinator with no dispatcher, reads inferred" "inferred|unconfirmed|true|$DPTR" \
     "$(cls "$(cited person null false director)")"
 eq "a session's decision read with no writer's run, a settle --owner-note among them, reads unreadable" "unreadable|unreadable|false|$DPTR" \

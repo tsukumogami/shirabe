@@ -951,7 +951,7 @@ rule_case "  ... naming koto's own why for it" 65 "(koto can't read the decision
 # Only the chosen option's rule is the owner's word, and only while koto
 # reads the answer in effect and governing.
 rule_case "the owner's No to the marked question is refused, 65: the option sets no rule" 65 \
-    "reads inferred, not owner-said or dispatcher-said (the option the owner chose sets no rule); only the owner's verified answer to a question marked standing, choosing an option whose rule the What says, or a session's decision a request leg of this run reaches, is cited, so write the row as inferred" \
+    "reads inferred, not owner-said or dispatcher-said (the option the owner chose sets no rule); only the owner's answer that counts on this machine, to a question marked standing, choosing an option whose rule the What says, or a session's decision a request leg of this run reaches, is cited, so write the row as inferred" \
     --standing rule --what "$RULE_YES" --source "decision director-a 000000000006"
 rule_case "  ... and so is the owner's Yes to a standing question whose option stores no rule" 65 "(the option the owner chose sets no rule)" \
     --standing rule --what "From now on, the lane that lands a change writes its release note." --source "decision director-a 000000000011"

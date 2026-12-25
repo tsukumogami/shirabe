@@ -432,7 +432,8 @@ Either decision rests on the answer to a question the run raised for this
 deferral, from someone with authority over the run. The `answer_cited` gate,
 which can't be overridden, holds `approved` and `rejected` until a deciding
 attempt for the deferral cites such an answer, or a settle whose basis holds a
-verified person's answer; whether that answer speaks to this deferral is the
+person's answer that counts on this machine (given to a prompt, typed, or given
+through an app); whether that answer speaks to this deferral is the
 settling session's judgment, and the gate checks only what the settle rests
 on. An answer the run gave itself, one given in a session it continues, and an
 answer to a question some other session raised approve nothing.
@@ -854,9 +855,11 @@ The payload carries the leg result's named fields that a `/work-on` run fills:
 `outcome`, `step` and `reason` at every terminal, `pr` at the success terminals,
 and `artifact` and `record` when the run states them. `version`, `scope`, `host`,
 `successor` and `successor_id` stay empty. A root run reaches `done` or
-`done_already_complete` through `result_report`, whose evidence schema requires
-`outcome` (`pr_ready` or `already_complete`), `step` and `reason`, so koto refuses
-a submission that leaves one out. `result_check` then runs `result-fields.sh
+`done_already_complete` through `closing_check` and `result_report` (see **The End
+of a Run**, which has the one exception). `result_report`'s evidence schema requires `outcome` (`pr_ready`,
+`already_complete` or `blocked`), `step` and `reason`, so koto refuses a submission
+that leaves one out. `blocked` is only for a run-end brief that can't be written or
+checked, and ends the run at `done_blocked`. After the other two, `result_check` runs `result-fields.sh
 check`, which caps `step` at 120 characters, `reason` at 500 and `artifact` and
 `record` at 300, checks that `outcome` matches how the run got there, and requires
 the pull request URL on a `pr_ready` run; a run that breaks a rule holds there
@@ -905,8 +908,9 @@ leg, since one leg answers one session.
 - `scripts/session-role.sh <session-name>` — prints `root` or `child`, from
   koto's `parent_workflow`. The discriminator for any `/work-on` behaviour that
   must differ between a directly-invoked run and one materialized as a child of
-  `/execute`; its one caller today is `ci_pass_counting`'s `is_root` gate, which
-  sends a root to the cascade and a child to `done`. Call it as
+  `/execute`. `ci_pass_counting`'s `is_root` gate calls it, and sends a root to
+  the cascade and a child to `done`; `scripts/run-close.sh` calls it to tell
+  whether the closing check is this run's. Call it as
   `${CLAUDE_PLUGIN_ROOT}/skills/work-on/scripts/session-role.sh <WF>`, and
   **treat any answer that is not exactly `root` as `child`** — that is what
   makes its fail-safe hold. The script's header covers calling it from a
@@ -1237,6 +1241,41 @@ other way, carry on without a note and say so in your next report.
 Use `koto rewind <WF>` to step back. A rewind doesn't reopen a round at `done`;
 see **A Fix Round After Done**.
 
+### The End of a Run
+
+A root run that finishes stops before it ends while its worktree holds a stray file,
+an uncommitted change or a commit only this checkout has, and it ends with a run-end
+brief a later session can read. A run that ends blocked or waiting writes no brief at
+that ending, though it keeps one it wrote just before. Neither check nor brief stops
+a root run whose role can't be read at `ci_pass_counting`: it is taken for a child
+and goes to `done`. `closing_check` runs the check (`scripts/run-close.sh check`)
+and names each thing. Clear what is the run's own and
+tick again; nothing is deleted, committed or pushed for you, and a file that was
+there before the run is named but doesn't stop it, and nothing checks whether this
+run changed it; the brief names the first 20 of those and counts the rest. No reviewer sees a commit made
+here, so commit only a leftover that changes no behaviour; an uncommitted change or a
+stray file of the run's in code, a test, a script or configuration ends the run as
+blocked. A commit pushed to clear the
+check goes back through `ci_monitor` (`closing_status: pushed`). A pull request
+from the run's branch that GitHub reports `MERGED` settles a missing upstream, an
+unpushed commit and a moved head, for every commit the pull request held when it landed,
+its branch deleted or not; a stray file or an uncommitted change still stops the run, and
+nothing is committed or pushed after the merge. A run that can't settle something, a
+commit it was told not to push included, submits `closing_status: blocked` with
+the reason and ends at `done_blocked`; it doesn't push to get past the check.
+`result_report` then holds until the brief is written, with
+`scripts/run-close.sh write <WF> <scratch>/reasoning.md`. A run stopped by its own
+verdict passes both at `exit_closing`, before `validation_exit`. A child of
+`/execute` isn't held: the run that owns its branch checks its own checkout. It
+passes `closing_check` at once, and stopped by its own verdict it goes from
+`decide_first` straight to `validation_exit`, so that `koto rewind` on it lands at
+`decide_first`. A coordinated run's work item counts as a child by its
+`SHARED_BRANCH`, since it has no koto parent. A child in a worktree of its own, a
+coordinated node's or a grouped step's, gets no closing check, though landing a
+grouped step refuses uncommitted changes to tracked files.
+`references/handoff-brief.md` (**Inside a /work-on or /execute run**) lists the
+endings that get no brief, and why.
+
 ### Review Level
 
 Nobody chooses a review level up front. A code change passes
@@ -1475,8 +1514,8 @@ The round's review floor is never below the run's: `review-level.sh facts`
 takes the run's last floor as a rule of its own, `fix_round_parent`, since on a
 shared branch the round's diff is the fix alone. The script refuses
 (`refused=<reason>`, exit 1, nothing started) a run at neither `done` nor
-`done_already_complete` (`not-done`; a run at `done_blocked` walks back with
-`koto rewind`), a second round while one is
+`done_already_complete` (`not-done`; a run at `done_blocked` is taken up
+again as its directive says), a second round while one is
 open (`round-open`), a fourth round (`cap`), which is a person's call, and a start
 from a branch other than the run's `SHARED_BRANCH` (`wrong-branch`).
 

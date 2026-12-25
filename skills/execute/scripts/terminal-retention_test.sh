@@ -250,6 +250,8 @@ command -v koto >/dev/null 2>&1 || skip_engine_cases "koto not on PATH"
 # koto accepts it (scripts/lib/koto-legacy-env.sh; temporary, #483).
 . "$REPO_ROOT/scripts/lib/koto-legacy-env.sh"
 koto_legacy_env_enable
+# shellcheck source=../../../scripts/lib/closing-testlib.sh
+. "$REPO_ROOT/scripts/lib/closing-testlib.sh"
 # jq skips rather than failing, matching koto. A runner with koto but no jq is
 # an environment gap, not a defect in what this suite tests, and the Linux leg
 # installs both so the cases genuinely run where it matters.
@@ -618,6 +620,16 @@ at_ci_monitor() {
         echo "FAIL: the walk to ci_monitor stopped at $(state_of "execute-$1")" >&2
         exit 1
     fi
+    # The closing step holds an ending until the worktree is closed and the
+    # run-end brief is written; a case about that step clears one of them.
+    (cd "$FIXREPO" && closed_run "execute-$1") || fail "execute-$1: could not leave the run closed"
+}
+
+# after_brief <session> <flag|""> — a tick that stopped for the run-end brief
+# gets it, and one more tick decides; sets RESP.
+after_brief() {
+    (cd "$FIXREPO" && brief_asked "$1") || return 0
+    if [ -n "$2" ]; then RESP=$(k next "$1" "$2" 2>/dev/null); else RESP=$(k next "$1" 2>/dev/null); fi
 }
 
 # decide <session> <json> <flag|""> — the deciding tick; sets RESP.
@@ -627,6 +639,7 @@ decide() {
     else
         RESP=$(k next "$1" --with-data "$2" 2>/dev/null)
     fi
+    after_brief "$1" "$3"
 }
 
 # decide_plain <session> <flag|""> — the deciding tick with nothing submitted,
@@ -637,6 +650,7 @@ decide_plain() {
     else
         RESP=$(k next "$1" 2>/dev/null)
     fi
+    after_brief "$1" "$2"
 }
 
 # expect_payload <label> <session> <final state> <outcome> <step> <reason>
@@ -731,8 +745,8 @@ expect_control "the DIRTY done_blocked" execute-payload-dirty-ctl ready-awaiting
 
 # A PR someone else merged while the run watched CI (#917), with a check that
 # failed: ci_monitor's owned_pr_merged gate routes it, with nothing submitted,
-# through merge_readiness (the real verdict reads `merged`) and merge_confirm
-# to merged. MERGE stays false, as for a run that was never going to merge,
+# through merge_readiness (the real verdict reads `merged`), closing_check,
+# run_brief and merge_confirm to merged. MERGE stays false, as for a run that was never going to merge,
 # and no merge call is made. The PR is OPEN for the walk (pr_finalization and
 # plan_completion look it up with --state open) and merges once the run
 # stands at ci_monitor.
@@ -878,12 +892,60 @@ k session cleanup execute-payload-ready-ctl.step-1 >/dev/null 2>&1
 decide execute-payload-ready-ctl '{"ci_outcome":"pending"}' ""
 expect_control "ready_awaiting_merge" execute-payload-ready-ctl ready-awaiting-merge
 
+# The same ending with a file left in the worktree: the run holds at
+# closing_check with the file named, and goes on once it's gone.
+gh_fixture stray
+at_ci_monitor payload-stray false
+echo x > "$FIXREPO/leftover.txt"
+decide execute-payload-stray '{"ci_outcome":"pending"}' --no-cleanup
+if [ "$(state_of execute-payload-stray)" = closing_check ] && grep -q 'stray: leftover.txt' <<<"$RESP"; then
+    pass "a stray file holds the run at closing_check, named"
+else
+    fail "a stray file: state [$(state_of execute-payload-stray)], response [$(head -c 600 <<<"$RESP")]"
+fi
+rm -f "$FIXREPO/leftover.txt"
+decide_plain execute-payload-stray --no-cleanup
+expect_payload "ready_awaiting_merge once the stray file is gone" execute-payload-stray ready_awaiting_merge ready-awaiting-merge "" "merge-not-requested"
+
+# A run opened before the template had the closing step keeps the states it
+# was opened with, and calls today's scripts from them. It reaches both
+# endings without a closing step, the stray file still there; the first of the
+# two runs has nothing recorded for one either.
+NOW_TPL="$TPL"
+TPL="$WORKDIR/before-closing/skills/execute/koto-templates/execute.md"
+mkdir -p "$(dirname "$TPL")"
+ln -s "$REPO_ROOT/skills/work-on" "$WORKDIR/before-closing/skills/work-on"
+before_closing "$NOW_TPL" > "$TPL"
+if grep -qE '^  (closing_check|run_brief):$|target: (closing_check|run_brief)' "$TPL"; then
+    fail "the before-closing copy still has the closing states"
+fi
+echo x > "$FIXREPO/leftover.txt"
+gh_fixture before-ready
+at_ci_monitor before-ready false
+for key in closing_baseline closing_head closing_brief_head brief/brief.md; do
+    k context remove execute-before-ready "$key" >/dev/null 2>&1
+done
+decide execute-before-ready '{"ci_outcome":"pending"}' --no-cleanup
+expect_payload "a run opened before the closing step" execute-before-ready ready_awaiting_merge ready-awaiting-merge "" "merge-not-requested"
+gh_fixture before-merged
+at_ci_monitor before-merged true
+k next execute-before-merged --with-data '{"ci_outcome":"failing_fixed"}' --no-cleanup >/dev/null 2>&1
+if [ "$(state_of execute-before-merged)" = merge_attempt ]; then
+    pass "a run opened before the closing step goes straight to merge_attempt"
+else
+    fail "a run opened before the closing step, mergeable: [$(state_of execute-before-merged)]"
+fi
+decide execute-before-merged '{"merge_exec":"called","merge_line":"merge-called:squash:'"$HEAD_SHA"'"}' --no-cleanup
+expect_payload "a run opened before the closing step, merged" execute-before-merged merged merged "" ""
+rm -f "$FIXREPO/leftover.txt"
+TPL="$NOW_TPL"
+
 # merged: --merge, a mergeable verdict, merge_attempt, and a confirm read of
 # MERGED. The merge call itself is not made here (merge-exec.sh has its own
 # suite); what is under test is that merge_confirm alone leads to merged.
 gh_fixture merged
 at_ci_monitor payload-merged true
-k next execute-payload-merged --with-data '{"ci_outcome":"failing_fixed"}' --no-cleanup >/dev/null 2>&1
+decide execute-payload-merged '{"ci_outcome":"failing_fixed"}' --no-cleanup
 if [ "$(state_of execute-payload-merged)" = "merge_attempt" ]; then
     pass "a mergeable verdict with MERGE=true presents merge_attempt and asks for evidence"
 else
@@ -898,7 +960,7 @@ else
 fi
 gh_fixture merged-ctl
 at_ci_monitor payload-merged-ctl true
-k next execute-payload-merged-ctl --with-data '{"ci_outcome":"failing_fixed"}' --no-cleanup >/dev/null 2>&1
+decide execute-payload-merged-ctl '{"ci_outcome":"failing_fixed"}' --no-cleanup
 k session cleanup execute-payload-merged-ctl.step-1 >/dev/null 2>&1
 decide execute-payload-merged-ctl '{"merge_exec":"called","merge_line":"merge-called:squash:'"$HEAD_SHA"'"}' ""
 expect_control "merged" execute-payload-merged-ctl merged
@@ -910,7 +972,7 @@ expect_control "merged" execute-payload-merged-ctl merged
 gh_fixture stays-open
 echo '{"state":"OPEN"}' > "$GH_FIX/confirm.out"
 at_ci_monitor stays-open true
-k next execute-stays-open --with-data '{"ci_outcome":"failing_fixed"}' --no-cleanup >/dev/null 2>&1
+decide execute-stays-open '{"ci_outcome":"failing_fixed"}' --no-cleanup
 k next execute-stays-open --with-data '{"merge_exec":"called"}' --no-cleanup >/dev/null 2>&1
 expect_payload "merge called, PR still OPEN" execute-stays-open ready_awaiting_merge ready-awaiting-merge "" "merge-not-observed"
 
@@ -920,7 +982,7 @@ gh_fixture called-unreadable
 rm -f "$GH_FIX/confirm.out"
 echo 1 > "$GH_FIX/confirm.rc"
 at_ci_monitor called-unreadable true
-k next execute-called-unreadable --with-data '{"ci_outcome":"failing_fixed"}' --no-cleanup >/dev/null 2>&1
+decide execute-called-unreadable '{"ci_outcome":"failing_fixed"}' --no-cleanup
 k next execute-called-unreadable --with-data '{"merge_exec":"called"}' --no-cleanup >/dev/null 2>&1
 expect_payload "merge called, confirm read failing" execute-called-unreadable ready_awaiting_merge ready-awaiting-merge "" "merge-not-observed"
 
@@ -929,7 +991,7 @@ expect_payload "merge called, confirm read failing" execute-called-unreadable re
 # ends ready-awaiting-merge with the edge's literal reason.
 gh_fixture squash-message
 at_ci_monitor squash-message true
-k next execute-squash-message --with-data '{"ci_outcome":"failing_fixed"}' --no-cleanup >/dev/null 2>&1
+decide execute-squash-message '{"ci_outcome":"failing_fixed"}' --no-cleanup
 k next execute-squash-message --with-data '{"merge_exec":"squash-message","merge_line":"merge-refused:squash-message"}' --no-cleanup >/dev/null 2>&1
 expect_payload "a squash message refused" execute-squash-message ready_awaiting_merge ready-awaiting-merge "" "merge-refused:squash-message"
 if grep -q '^pr merge' "$GH_FIX/gh.log"; then
@@ -943,7 +1005,7 @@ fi
 # fails before any evidence is asked for, and nothing merges.
 gh_fixture resume-without-merge
 at_ci_monitor resume-no-merge true
-k next execute-resume-no-merge --with-data '{"ci_outcome":"failing_fixed"}' --no-cleanup >/dev/null 2>&1
+decide execute-resume-no-merge '{"ci_outcome":"failing_fixed"}' --no-cleanup
 jq -nc --arg root "$PLUGIN_ROOT_VAR" '[["PLAN_DOC","docs/plans/PLAN-resume-no-merge.md"],["PLAN_SLUG","resume-no-merge"],
     ["PLUGIN_ROOT",$root],["PAUSE_BEFORE_FINALIZE","false"],["MERGE","false"]]' > "$ARGS_DIR/vars.json"
 OPEN_OUT=$(cd "$FIXREPO" && bash "$REPO_ROOT/scripts/koto-open.sh" execute-resume-no-merge "$TPL" "$ARGS_DIR/vars.json" \
@@ -989,7 +1051,7 @@ fi
 # the lookup serves the verdict, then starts failing before the confirm read.
 gh_fixture confirm-held
 at_ci_monitor override-confirm true
-k next execute-override-confirm --with-data '{"ci_outcome":"failing_fixed"}' --no-cleanup >/dev/null 2>&1
+decide execute-override-confirm '{"ci_outcome":"failing_fixed"}' --no-cleanup
 rm -f "$GH_FIX/list.out"
 echo 1 > "$GH_FIX/list.rc"
 k next execute-override-confirm --with-data '{"merge_exec":"called"}' --no-cleanup >/dev/null 2>&1

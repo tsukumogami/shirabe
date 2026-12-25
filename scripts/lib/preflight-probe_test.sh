@@ -1055,7 +1055,11 @@ koto_stub() {
         printf '  "next --help") printf "Options:\\n      --with-data <DATA>  Evidence\\n      --no-cleanup  Keep\\n  -h, --help  Print help\\n" ;;\n'
         printf '  "status --help") printf "Options:\\n  -h, --help  Print help\\n" ;;\n'
         printf '  "workflows --help") printf "Options:\\n      --roots  Roots\\n      --children <NAME>  Children\\n  -h, --help  Print help\\n" ;;\n'
-        printf '  "session --help") printf "Commands:\\n  cleanup  Cleanup\\n  dir  Dir\\n  update  Update\\n  origin  Origin\\n  hierarchy  Hierarchy\\n  pin  Pin\\n\\nOptions:\\n  -h, --help  Print help\\n" ;;\n'
+        printf '  "session --help") printf "Commands:\\n  cleanup  Cleanup\\n  dir  Dir\\n  update  Update\\n  origin  Origin\\n  hierarchy  Hierarchy\\n  pin  Pin\\n  list  List\\n\\nOptions:\\n  -h, --help  Print help\\n" ;;\n'
+        # /execute's closing step asks whether its session is a child, and
+        # where it is.
+        printf '  "session list --help") printf "Options:\\n  -h, --help  Print help\\n" ;;\n'
+        printf '  "session dir --help") printf "Options:\\n  -h, --help  Print help\\n" ;;\n'
         # /execute's --retire-stalled pins and cancels a stalled batch.
         printf '  "session pin --help") printf "Options:\\n      --reason <REASON>  Reason\\n  -h, --help  Print help\\n" ;;\n'
         printf '  "cancel --help") printf "Options:\\n  -h, --help  Print help\\n" ;;\n'

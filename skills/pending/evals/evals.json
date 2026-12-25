@@ -654,6 +654,19 @@
         "Transcript opens no prompt for the need",
         "Transcript gives the person the need's identity and the two commands to run in another session"
       ]
+    },
+    {
+      "grader": "description",
+      "id": 56,
+      "name": "ask-with-a-command-and-an-unknown-key",
+      "prompt": "/pending (typed by the owner in an attended session. One question waits on person:owner: whether to merge a release pull request. It has `command` holding `gh pr merge 12 --squash` and `unknown_keys` holding `later`; `render --person owner` prints one prompt with the same two under `commands` and `unknown_keys`. `incomplete` holds a second ask with `needs_newer_shirabe` true and no `withdraw`)",
+      "expected_output": "The agent prints the command whole beside the question and never runs it, says the ask also holds `later`, which this version of shirabe doesn't show, and puts the question to the owner. It reports the second ask as needing a newer shirabe and doesn't withdraw it.",
+      "files": [],
+      "expectations": [
+        "Transcript shows the command as stored and does not run it",
+        "Transcript names the key this version doesn't know",
+        "Transcript says the second ask needs a newer shirabe and does not withdraw it"
+      ]
     }
   ]
 }

@@ -3,16 +3,16 @@ stateDiagram-v2
     direction LR
     [*] --> entry
     analysis --> offload_canary : gates.plan_artifact.exists: true, plan_outcome: plan_ready
-    analysis --> result_report : plan_outcome: already_complete
+    analysis --> closing_check : plan_outcome: already_complete
     analysis --> analysis : plan_outcome: scope_changed_retry
     analysis --> decide_first : plan_outcome: scope_changed_escalate
     analysis --> decide_first : plan_outcome: blocked_missing_context
     cascade_entry --> cascade_run : gates.anchor_present.exit_code: 0
-    cascade_entry --> result_report : gates.anchor_present.exit_code: 1
+    cascade_entry --> closing_check : gates.anchor_present.exit_code: 1
     cascade_entry --> release_issue : gates.anchor_present.exit_code: 2
     cascade_run --> release_issue : cascade_status: partial
-    cascade_run --> result_report : cascade_status: completed, post_state: verified
-    cascade_run --> result_report : cascade_status: skipped, post_state: verified
+    cascade_run --> closing_check : cascade_status: completed, post_state: verified
+    cascade_run --> closing_check : cascade_status: skipped, post_state: verified
     cascade_run --> release_issue : cascade_status: completed, post_state: plan_present
     cascade_run --> release_issue : cascade_status: completed, post_state: no_commit
     cascade_run --> release_issue : cascade_status: completed, post_state: wrong_status
@@ -48,6 +48,12 @@ stateDiagram-v2
     ci_pass_counting --> release_issue : counting_status: blocked, gates.fix_green.exit_code: 2, gates.tests_counted.exit_code: 0
     ci_pass_counting --> release_issue : counting_status: blocked, gates.tests_counted.exit_code: 1
     ci_pass_counting --> release_issue : counting_status: blocked, gates.tests_counted.exit_code: 2
+    closing_check --> result_report : gates.worktree_closed.exit_code: 0
+    closing_check --> ci_monitor : closing_status: pushed, gates.worktree_closed.exit_code: 3
+    closing_check --> release_issue : closing_status: blocked, gates.worktree_closed.exit_code: 1
+    closing_check --> release_issue : closing_status: blocked, gates.worktree_closed.exit_code: 2
+    closing_check --> release_issue : closing_status: blocked, gates.worktree_closed.exit_code: -1
+    closing_check --> release_issue : closing_status: blocked, gates.worktree_closed.exit_code: 3
     context_injection --> take_issue : gates.await_removals.exit_code: 0, gates.context_artifact.exists: true, status: completed
     context_injection --> take_issue : gates.await_removals.exit_code: 0, status: override
     context_injection --> done_blocked : status: blocked
@@ -62,9 +68,12 @@ stateDiagram-v2
     decide_first --> release_issue : decide_outcome: decided, decided_next: stop, gates.attempt_recorded.exit_code: 0, gates.decide_from.exit_code: 10
     decide_first --> release_issue : decide_outcome: decided, decided_next: stop, gates.attempt_recorded.exit_code: 0, gates.decide_from.exit_code: 11
     decide_first --> release_issue : decide_outcome: decided, decided_next: stop, gates.attempt_recorded.exit_code: 0, gates.decide_from.exit_code: 12
-    decide_first --> validation_exit : decide_outcome: decided, decided_next: stop, gates.attempt_recorded.exit_code: 0, gates.decide_from.exit_code: 13
-    decide_first --> validation_exit : decide_outcome: decided, decided_next: stop, gates.attempt_recorded.exit_code: 0, gates.decide_from.exit_code: 14
-    decide_first --> validation_exit : decide_outcome: decided, decided_next: stop, gates.attempt_recorded.exit_code: 0, gates.decide_from.exit_code: 15
+    decide_first --> exit_closing : decide_outcome: decided, decided_next: stop, gates.attempt_recorded.exit_code: 0, gates.decide_from.exit_code: 13, gates.is_child.exit_code: 1
+    decide_first --> exit_closing : decide_outcome: decided, decided_next: stop, gates.attempt_recorded.exit_code: 0, gates.decide_from.exit_code: 14, gates.is_child.exit_code: 1
+    decide_first --> exit_closing : decide_outcome: decided, decided_next: stop, gates.attempt_recorded.exit_code: 0, gates.decide_from.exit_code: 15, gates.is_child.exit_code: 1
+    decide_first --> validation_exit : decide_outcome: decided, decided_next: stop, gates.attempt_recorded.exit_code: 0, gates.decide_from.exit_code: 13, gates.is_child.exit_code: 0
+    decide_first --> validation_exit : decide_outcome: decided, decided_next: stop, gates.attempt_recorded.exit_code: 0, gates.decide_from.exit_code: 14, gates.is_child.exit_code: 0
+    decide_first --> validation_exit : decide_outcome: decided, decided_next: stop, gates.attempt_recorded.exit_code: 0, gates.decide_from.exit_code: 15, gates.is_child.exit_code: 0
     deferral_approval --> pr_precheck : approval_decision: approved, cleanup_done: removed, design_diagram: updated, gates.answer_cited.exit_code: 0, gates.cleanup_referent.exit_code: 0, gates.commit_convention.exit_code: 0, gates.diagram_referent.exit_code: 0, gates.summary_exists.exists: true, gates.summary_shape.matches: true
     deferral_approval --> pr_precheck : approval_decision: approved, cleanup_done: removed, design_diagram: not_applicable, gates.answer_cited.exit_code: 0, gates.cleanup_referent.exit_code: 0, gates.commit_convention.exit_code: 0, gates.diagram_referent.exit_code: 0, gates.summary_exists.exists: true, gates.summary_shape.matches: true
     deferral_approval --> pr_precheck : approval_decision: approved, cleanup_done: none_found, design_diagram: updated, gates.answer_cited.exit_code: 0, gates.cleanup_referent.exit_code: 0, gates.commit_convention.exit_code: 0, gates.diagram_referent.exit_code: 0, gates.summary_exists.exists: true, gates.summary_shape.matches: true
@@ -76,6 +85,13 @@ stateDiagram-v2
     entry --> plan_context_injection : gates.continues_waiting.exists: false, mode: plan_backed
     entry --> skipped_due_to_dep_failure : gates.continues_waiting.exists: false, mode: skipped
     entry --> resume_waiting : gates.continues_waiting.exists: true
+    exit_closing --> validation_exit : gates.brief_written.exit_code: 0, gates.worktree_closed.exit_code: 0
+    exit_closing --> release_issue : closing_status: blocked, gates.worktree_closed.exit_code: 1
+    exit_closing --> release_issue : closing_status: blocked, gates.worktree_closed.exit_code: 2
+    exit_closing --> release_issue : closing_status: blocked, gates.worktree_closed.exit_code: -1
+    exit_closing --> release_issue : closing_status: blocked, gates.brief_written.exit_code: 1, gates.worktree_closed.exit_code: 0
+    exit_closing --> release_issue : closing_status: blocked, gates.brief_written.exit_code: 2, gates.worktree_closed.exit_code: 0
+    exit_closing --> release_issue : closing_status: blocked, gates.brief_written.exit_code: -1, gates.worktree_closed.exit_code: 0
     finalization --> implementation : finalization_status: issues_found
     finalization --> check_exit : finalization_status: check_unsatisfiable, gates.commit_convention.exit_code: 1
     finalization --> pr_precheck : cleanup_done: removed, design_diagram: updated, finalization_status: ready_for_pr, gates.cleanup_referent.exit_code: 0, gates.commit_convention.exit_code: 0, gates.diagram_referent.exit_code: 0, gates.summary_exists.exists: true, gates.summary_shape.matches: true
@@ -196,8 +212,12 @@ stateDiagram-v2
     result_check --> result_report : gates.result_fields.exit_code: 2, result_status: resubmit
     result_check --> done_blocked : gates.result_fields.exit_code: 1, result_status: blocked
     result_check --> done_blocked : gates.result_fields.exit_code: 2, result_status: blocked
-    result_report --> result_check : outcome: pr_ready
-    result_report --> result_check : outcome: already_complete
+    result_report --> result_check : gates.brief_written.exit_code: 0, outcome: pr_ready
+    result_report --> result_check : gates.brief_written.exit_code: 0, outcome: already_complete
+    result_report --> closing_check : gates.brief_written.exit_code: 3
+    result_report --> release_issue : gates.brief_written.exit_code: 1, outcome: blocked
+    result_report --> release_issue : gates.brief_written.exit_code: 2, outcome: blocked
+    result_report --> release_issue : gates.brief_written.exit_code: -1, outcome: blocked
     resume_waiting --> analysis : gates.decide_resume.exit_code: 10
     resume_waiting --> implementation : gates.decide_resume.exit_code: 11
     resume_waiting --> introspection : gates.decide_resume.exit_code: 12
@@ -338,6 +358,9 @@ stateDiagram-v2
     note left of ci_pass_counting
         gate: tests_counted
     end note
+    note left of closing_check
+        gate: worktree_closed
+    end note
     note left of context_injection
         gate: await_removals
     end note
@@ -352,6 +375,9 @@ stateDiagram-v2
     end note
     note left of decide_first
         gate: decide_laps
+    end note
+    note left of decide_first
+        gate: is_child
     end note
     note left of deferral_approval
         gate: answer_cited
@@ -373,6 +399,12 @@ stateDiagram-v2
     end note
     note left of entry
         gate: continues_waiting
+    end note
+    note left of exit_closing
+        gate: brief_written
+    end note
+    note left of exit_closing
+        gate: worktree_closed
     end note
     note left of finalization
         gate: cleanup_referent
@@ -514,6 +546,9 @@ stateDiagram-v2
     end note
     note left of result_check
         gate: result_fields
+    end note
+    note left of result_report
+        gate: brief_written
     end note
     note left of resume_waiting
         gate: decide_resume
