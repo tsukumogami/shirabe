@@ -75,9 +75,9 @@ pub enum Source {
     /// presents it itself.
     Stored,
     /// From another session: each part the raiser wrote is escaped and cut
-    /// with [`untrusted::text`], except the command, which is shown as stored,
-    /// while the frame around it (the heading, the option phrases, the
-    /// paragraph breaks) stays as written.
+    /// with [`untrusted::text`], except the command, which is shown as stored
+    /// in a code block, while the frame around it (the heading, the option
+    /// phrases, the paragraph breaks) stays as written.
     Untrusted,
 }
 
@@ -138,6 +138,19 @@ fn option_line(o: &Opt, first: bool, marked: bool, ruled: bool, source: Source) 
     line
 }
 
+/// A command alone in a fenced code block, so a reply that holds it shows it
+/// exactly as stored. The fence is longer than any run of backquotes in the
+/// command, and never under three.
+fn code_block(command: &str) -> String {
+    let longest = command
+        .split(|c| c != '`')
+        .map(str::len)
+        .max()
+        .unwrap_or_default();
+    let fence = "`".repeat((longest + 1).max(3));
+    format!("{fence}\n{command}\n{fence}")
+}
+
 /// The plain text of one question or need: one paragraph per part.
 pub fn text(item: &Item, source: Source) -> String {
     let c = &item.content;
@@ -154,7 +167,8 @@ pub fn text(item: &Item, source: Source) -> String {
         // For the person to read, as it is stored whoever raised it: it is
         // printable ASCII on one line, checked where the content is read.
         // Nothing runs it.
-        parts.push(format!("Command: {cmd}"));
+        parts.push("Command:".to_string());
+        parts.push(code_block(cmd));
     }
     match &c.body {
         Body::Options(opts) => {

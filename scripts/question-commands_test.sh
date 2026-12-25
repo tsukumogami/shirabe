@@ -93,7 +93,8 @@
 #     doesn't count it on this machine, precedent leaves it out, seen and
 #     settle refuse it, and the question is open again
 #   an ask with a command is raised, stored, rendered, listed and read back
-#     with it; a command that breaks a check is refused naming the field,
+#     with it, in a code block whose fence is longer than any run of
+#     backquotes in it; a command that breaks a check is refused naming the field,
 #     nothing recorded; a stored key this version doesn't know is named and
 #     the ask still rendered, and one that opens with must_ is not rendered,
 #     with no command to withdraw it
@@ -1511,11 +1512,24 @@ if [ -n "$Q_CMD" ] && [ "$(jq -r '.command' "$T/cmd.bytes")" = "$COMMAND" ] \
 else
     fail "raise of an ask with a command: $(cat "$T/raise.out" "$T/raise.err" "$T/cmd.bytes" "$T/cmd.err")"
 fi
-if jq -e --arg q "$Q_CMD" --arg c "$COMMAND" '.prompts[0] | .commands[$q] == $c and (.text | contains("Command: " + $c))' "$T/cmd-render.out" >/dev/null \
+if jq -e --arg q "$Q_CMD" --arg c "$COMMAND" '.prompts[0] | .commands[$q] == $c and (.text | contains("\n\nCommand:\n\n```\n" + $c + "\n```\n\n"))' "$T/cmd-render.out" >/dev/null \
     && jq -e --arg q "$Q_CMD" --arg c "$COMMAND" '[.questions[] | select(.identity == $q and .command == $c)] | length == 1' "$T/cmd-pending.out" >/dev/null; then
     pass "render and pending show the command as it was raised"
 else
     fail "the command is not shown as raised: $(cat "$T/cmd-render.out" "$T/cmd-pending.out" "$T/cmd.err")"
+fi
+# The fence is longer than the command's longest run of backquotes, the run it
+# ends in included, and the command is the one line between the two.
+# shellcheck disable=SC2016
+TICKED='ls *.md `cat list` # ```'
+jq --arg c "$TICKED" '. + {command: $c}' "$T/plain.json" >"$T/ticked.json"
+raise asker "$T/ticked.json" --attempt "$(attempt asker)"
+Q_TICKED=$(jq -r '.identity // empty' "$T/raise.out")
+"$SHIRABE" question render "$Q_TICKED" >"$T/ticked-render.out" 2>"$T/ticked.err"
+if [ -n "$Q_TICKED" ] && jq -e --arg q "$Q_TICKED" --arg c "$TICKED" '.prompts[0] | .commands[$q] == $c and (.text | contains("\n\nCommand:\n\n````\n" + $c + "\n````\n\n"))' "$T/ticked-render.out" >/dev/null; then
+    pass "a command holding backquotes and an asterisk is shown whole in a code block with a longer fence"
+else
+    fail "a command holding backquotes and an asterisk: $(cat "$T/raise.out" "$T/raise.err" "$T/ticked-render.out" "$T/ticked.err")"
 fi
 BAD_ATTEMPT=$(attempt asker)
 before=$(koto decisions list asker --format v1 2>/dev/null | cksum)

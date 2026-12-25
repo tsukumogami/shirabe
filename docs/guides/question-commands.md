@@ -526,9 +526,15 @@ text, runs over the bound, or holds any other character; that last refusal gives
 the position of the first one. Where a file name needs such a character, put it
 in a script and give the command that runs the script. The secret check covers
 `command` too.
-`pending` and `render` show it. An older shirabe can't present an ask that has
-one (see [The stored content](#the-stored-content)), so until every machine has
-this version, put the command in the ask's text instead.
+`pending` and `render` show it. A session that repeats it to the person puts it
+alone in a fenced code block, so the person sees it exactly as stored: the fence
+at the start of its own line, the command on the line between, and the fence
+longer than any run of backquotes in the command, three at least. The `text`
+`render` prints already holds that block, so it is shown as it is, with no other
+fence around it. The `command` and `commands` fields hold the command alone.
+An older shirabe can't present an ask that has one (see
+[The stored content](#the-stored-content)), so until every machine has this
+version, put the command in the ask's text instead.
 
 A question raised only as test data starts its text with "TEST FIXTURE, don't
 answer". Every tool that lists the owner's questions shows it, and without that
@@ -923,7 +929,8 @@ question made safe to print: every part its raiser wrote (the context, the
 problem, the question, each option's label and reason, the ground, what
 waits on it) is escaped and cut at 500 characters with ` [truncated]`, while
 the heading and the option phrases around them stay as written. A command is
-neither escaped nor cut: its `Command:` line holds it as stored. The prompt's
+neither escaped nor cut: the code block under `Command:` holds it as stored.
+The prompt's
 `questions` are the other exception: the question text and option labels there stay
 the stored bytes, because koto refuses an answer whose prompt differs from
 the question it holds. They aren't trusted on that account. `raise` refused
@@ -1003,8 +1010,9 @@ by its question's identity, whole and as stored, and one with a question whose
 stored content has keys this release doesn't know holds `unknown_keys`, their
 names by identity. A request holds its own `command` and `unknown_keys`. They sit
 beside `questions`, never in it, because koto compares that with the stored
-bytes. The `text` has the command, as stored, on a `Command:` line after the
-question, and ends with a `Not shown:` line naming the unknown keys.
+bytes. The `text` has the command, as stored, alone in a fenced code block under
+a `Command:` line after the question, and ends with a `Not shown:` line naming
+the unknown keys.
 
 With `--person owner` the output also has `incomplete`: each open question
 for the owner that can't be presented (raised with no stored content, content

@@ -767,6 +767,21 @@ fn shown_everywhere(stored: &[u8]) -> (String, Value, Value, Value) {
     (identity, one, owner, json(&out.stdout))
 }
 
+/// The command a text shows: the one line between two equal fences, each
+/// alone at the start of its line, of three backquotes or more and longer
+/// than any run of them in the command.
+fn command_in_block(text: &str) -> &str {
+    let (_, block) = text.split_once("\n\nCommand:\n\n").expect(text);
+    let mut lines = block.lines();
+    let open = lines.next().unwrap();
+    let command = lines.next().unwrap();
+    assert!(open.len() >= 3 && open.chars().all(|c| c == '`'), "{text}");
+    assert_eq!(lines.next(), Some(open), "{text}");
+    assert_eq!(lines.next(), Some(""), "{text}");
+    assert!(!command.contains(open), "{text}");
+    command
+}
+
 #[test]
 fn a_command_is_shown_beside_the_prompt_and_in_the_listing_as_stored() {
     // Past the 500 characters other text is cut at, with the markup other
@@ -788,18 +803,13 @@ fn a_command_is_shown_beside_the_prompt_and_in_the_listing_as_stored() {
     }
     let text = one["prompts"][0]["text"].as_str().unwrap();
     assert!(
-        text.contains(&format!("\n\nCommand: {command}\n\n")),
+        text.contains(&format!("\n\nCommand:\n\n```\n{command}\n```\n\n")),
         "{text}"
     );
     // Another session's reads the same: the command in the text is the
     // structured field, character by character.
     let p = &owner["prompts"][0];
-    let shown = p["text"]
-        .as_str()
-        .unwrap()
-        .split("\n\n")
-        .find_map(|l| l.strip_prefix("Command: "))
-        .unwrap();
+    let shown = command_in_block(p["text"].as_str().unwrap());
     let field = p["commands"][identity.as_str()].as_str().unwrap();
     assert!(shown.chars().eq(field.chars()), "{shown}\n{field}");
     let names = |v: &Value, f: &str| v["untrusted"].as_array().unwrap().contains(&json!(f));
@@ -823,10 +833,37 @@ fn a_need_shows_its_command_too() {
     let identity = s.serve("solo", "000000000003", &stored_of(&v), "");
     let request = &render(&s, &[&identity])["requests"][0];
     assert_eq!(request["command"], json!("make migrate"));
-    assert!(request["text"]
-        .as_str()
-        .unwrap()
-        .contains("Command: make migrate"));
+    let text = request["text"].as_str().unwrap();
+    assert_eq!(command_in_block(text), "make migrate");
+}
+
+#[test]
+fn a_commands_fence_is_longer_than_any_run_of_backquotes_in_it() {
+    for (command, fence) in [
+        ("ls *.md", 3),
+        ("echo ``a`` `b` *", 3),
+        ("grep -c '```' *.md", 4),
+        ("grep -c '`````' *.md '``'", 6),
+        // The run that ends the command counts too.
+        ("ls *.md `cat list`", 3),
+        ("ls *.md # ````", 5),
+    ] {
+        let mut v = good();
+        v["command"] = json!(command);
+        let (identity, one, owner, _) = shown_everywhere(&stored_of(&v));
+        for r in [&one, &owner] {
+            let p = &r["prompts"][0];
+            let text = p["text"].as_str().unwrap();
+            assert_eq!(command_in_block(text), command);
+            let fence = "`".repeat(fence);
+            assert!(
+                text.contains(&format!("\n\n{fence}\n{command}\n{fence}\n\n")),
+                "{text}"
+            );
+            // The field holds the command alone, with no fence.
+            assert_eq!(p["commands"][identity.as_str()], json!(command));
+        }
+    }
 }
 
 #[test]
