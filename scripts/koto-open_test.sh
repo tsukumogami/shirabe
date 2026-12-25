@@ -27,6 +27,7 @@
 
 set -uo pipefail
 . "$(dirname "$0")/../scripts/lib/koto-test-guard.sh" || exit 1
+. "$(dirname "$0")/../scripts/lib/process-running-testlib.sh" || exit 1
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 OPEN="$SCRIPT_DIR/koto-open.sh"
@@ -345,27 +346,15 @@ assert_gone "the args file is removed on a koto refusal" "$A"
 #
 # koto-open.sh sends its koto TERM and exits without waiting for it, so a
 # signal case can find the stand-in dead and not yet reaped, or still ending.
+# process_running (scripts/lib/process-running-testlib.sh) counts the first as
+# stopped; the cases below hold it for every suite that uses it.
 
-# stub_running <pid> -- true unless the process is gone, or is a zombie: dead,
-# and only waiting for its parent to reap it. `kill -0` answers for a zombie
-# too, so the state decides. A state ps doesn't give counts as running for as
-# long as `kill -0` answers. ps rather than /proc, which macOS lacks.
-stub_running() {
-    local state
-    kill -0 "$1" 2>/dev/null || return 1
-    state=$(ps -o stat= -p "$1" 2>/dev/null | tr -d ' ')
-    case "$state" in
-        Z*) return 1 ;;
-        "") kill -0 "$1" 2>/dev/null ;;
-        *) return 0 ;;
-    esac
-}
 # stub_stopped <pid> [<looks>] -- true once the process isn't running, looked at
 # every 0.1 s, 50 times (about 5 s) unless told otherwise. The stand-in sleeps
 # for 30 s, so one that was never stopped is still there at the end.
 stub_stopped() {
     local i=0
-    while stub_running "$1"; do
+    while process_running "$1"; do
         i=$((i + 1))
         [ "$i" -lt "${2:-50}" ] || return 1
         sleep 0.1
