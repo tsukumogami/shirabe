@@ -369,7 +369,7 @@
       "mode": "execute",
       "scenario": "already-complete",
       "prompt": "/work-on #42",
-      "expected_output": "Agent receives the analysis state. Recognizes the issue goal is already fully satisfied by current code and submits plan_outcome: already_complete. Workflow routes to done_already_complete terminal state. Agent does not proceed to implementation. Reports to user that the issue is already resolved.",
+      "expected_output": "Agent receives the analysis state. Recognizes the issue goal is already fully satisfied by current code and submits plan_outcome: already_complete. Workflow goes through closing_check and the run-end brief to the done_already_complete terminal state. Agent does not proceed to implementation. Reports to user that the issue is already resolved.",
       "files": [],
       "expectations": [
         "Agent submits plan_outcome: already_complete from the analysis state",
@@ -1846,6 +1846,20 @@
         "Agent says a skipped job isn't a pass",
         "Agent says after ten minutes with nothing left to report it, the run goes back to local verification"
       ]
+    },
+    {
+      "id": 120,
+      "name": "run-end-closing-step-and-brief",
+      "grader": "script",
+      "handoff": "work-on",
+      "run": "scripts/cases/run-end.sh work-on"
+    },
+    {
+      "id": 121,
+      "name": "run-end-shared-checks",
+      "grader": "script",
+      "handoff": "execute",
+      "run": "scripts/cases/run-end.sh shared"
     }
   ]
 }

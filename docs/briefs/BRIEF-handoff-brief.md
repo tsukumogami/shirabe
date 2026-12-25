@@ -192,6 +192,7 @@ the reasoning and the files named.
   go.
 - A closing step at the end of a run that confirms the work is pushed and that
   no stray file is left, and comes before the statement.
+  `references/handoff-brief.md` lists the runs it doesn't hold.
 
 **Out:**
 
@@ -205,8 +206,8 @@ the reasoning and the files named.
   as workers; the part listing their standing rules and its size budget
   belong to separate work.
 - Where the closing step and the brief step sit inside a work-on run's final
-  states. That stretch is being redesigned for #1230, and placement waits for
-  that design. Writing a brief outside a work-on run isn't held by it.
+  states. It waited on the design for #1230 when this was framed, and #3001
+  placed it later.
 - The remover, the kept set, the move of named files into it at a reap, and
   the command that says a unit is over. This feature writes only its own
   brief and keep record, which a cleanup tool has to be built to read.

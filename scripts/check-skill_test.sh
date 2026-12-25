@@ -2321,8 +2321,8 @@ DELIVER_PARTS="coordinate 70 handoff-deliver-contract;coordinate 137 handoff-del
 SCOPE_PARTS="coordinate 72 handoff-scope-contract;coordinate 155 handoff-scope-worker;coordinate 156 handoff-scope-wait-target;coordinate 157 handoff-scope-dispatch-path"
 TAKE_PARTS="coordinate 113 take-release;coordinate 158 take-release-held;coordinate 159 take-release-held-own"
 for c in \
-    "execute|execute 86 handoff-work-on-contract;execute 91 decide-first-routes;execute 95 decide-first-park-walk;execute 101 claim-check;execute 104 held-adopt;execute 105 held-plan-flow;coordinate 71 handoff-execute-contract;coordinate 136 roadmap-held-pull-request;coordinate 151 roadmap-held-fleet;coordinate 152 roadmap-held-walk;deliver 34 handoff-execute-contract" \
-    "work-on|work-on 86 decide-first-gate;work-on 87 decide-first-routes;work-on 97 record-choice;work-on 101 review-level-local-rules;work-on 110 claim-decline;work-on 111 take-release;work-on 113 held-pr-push;coordinate 73 handoff-work-on-contract;coordinate 109 blocked-rows-backed-by-needs;$TAKE_PARTS;execute 86 handoff-work-on-contract;execute 91 decide-first-routes;execute 95 decide-first-park-walk;execute 101 claim-check;execute 104 held-adopt;execute 105 held-plan-flow;scope 72 decide-first-routes;scope 74 held-take;scope 75 held-publish" \
+    "execute|execute 86 handoff-work-on-contract;execute 91 decide-first-routes;execute 95 decide-first-park-walk;execute 101 claim-check;execute 104 held-adopt;execute 105 held-plan-flow;execute 109 run-end-closing-step-and-brief;execute 110 run-end-coordinated;coordinate 71 handoff-execute-contract;coordinate 136 roadmap-held-pull-request;coordinate 151 roadmap-held-fleet;coordinate 152 roadmap-held-walk;deliver 34 handoff-execute-contract;work-on 121 run-end-shared-checks" \
+    "work-on|work-on 86 decide-first-gate;work-on 87 decide-first-routes;work-on 97 record-choice;work-on 101 review-level-local-rules;work-on 110 claim-decline;work-on 111 take-release;work-on 113 held-pr-push;work-on 120 run-end-closing-step-and-brief;work-on 121 run-end-shared-checks;coordinate 73 handoff-work-on-contract;coordinate 109 blocked-rows-backed-by-needs;$TAKE_PARTS;execute 86 handoff-work-on-contract;execute 91 decide-first-routes;execute 95 decide-first-park-walk;execute 101 claim-check;execute 104 held-adopt;execute 105 held-plan-flow;execute 109 run-end-closing-step-and-brief;execute 110 run-end-coordinated;scope 72 decide-first-routes;scope 74 held-take;scope 75 held-publish" \
     "scope|scope 72 decide-first-routes;scope 74 held-take;scope 75 held-publish;scope 77 scope-hands-to-brief;scope 78 scope-hands-to-prd;scope 79 scope-hands-to-design;scope 80 scope-hands-to-plan;brief 20 rejection-subject-read-by-scope;$SCOPE_PARTS;deliver 35 handoff-scope-contract;design 31 design-rejection-reaches-scope;explore 21 explore-hands-to-scope;prd 27 rejection-subject-read-by-scope" \
     "deliver|deliver 34 handoff-execute-contract;deliver 35 handoff-scope-contract;$DELIVER_PARTS;coordinate 108 unpaired-unit-refused-at-dispatch" \
     "coordinate|$DELIVER_PARTS;coordinate 71 handoff-execute-contract;$SCOPE_PARTS;coordinate 73 handoff-work-on-contract;coordinate 116 handoff-coordinate-contract;coordinate 108 unpaired-unit-refused-at-dispatch;coordinate 109 blocked-rows-backed-by-needs;$TAKE_PARTS;coordinate 136 roadmap-held-pull-request;coordinate 151 roadmap-held-fleet;coordinate 152 roadmap-held-walk" \
@@ -2386,8 +2386,8 @@ else
     : > "$SHIRABE_LOG"
     : > "$CLAUDE_LOG"
     run_copy execute
-    if [ "$RC" = 0 ] && out_has "ok: script cases (11 of 11 passed)" && ! out_has "FAIL: $MERGED_CASE"; then
-        pass "real-tree copy, unchanged: execute's check passes deliver 34 among its 11 script cases"
+    if [ "$RC" = 0 ] && out_has "ok: script cases (14 of 14 passed)" && ! out_has "FAIL: $MERGED_CASE"; then
+        pass "real-tree copy, unchanged: execute's check passes deliver 34 among its 14 script cases"
     else
         fail "real-tree copy, unchanged: execute's check: exit $RC"
         printf '%s\n' "$OUT" | sed 's/^/    /'

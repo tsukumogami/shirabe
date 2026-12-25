@@ -4,7 +4,8 @@
 #
 # Prints `root` or `child` for a koto session name: whether a /work-on run was
 # invoked directly or materialized as a child of /execute's `spawn_and_await`.
-# Its one caller is ci_pass_counting's `is_root` gate in work-on.md, which passes
+# Its callers are scripts/run-close.sh, which asks whether the closing check is
+# this run's, and ci_pass_counting's `is_root` gate in work-on.md, which passes
 # only on exactly `root`, sending a root to the cascade and a `child` answer
 # to done. A non-zero exit from this script is no answer at all: the gate
 # exits 2 and ci_pass_counting holds.
