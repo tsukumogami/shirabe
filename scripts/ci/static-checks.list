@@ -136,8 +136,9 @@ check-macos-suites | pr,push | *_test.sh,scripts/bash-floor/**,scripts/ci/macos-
 check-suite-slices | pr | scripts/pr-workflow-content.sh,scripts/pr-workflow-content_test.sh,.github/workflows/check-pr-workflow-content.yml,scripts/check-bash-floor.sh,scripts/bash-floor/pr-workflow-content.list,scripts/lib/suite-run.sh,scripts/lib/suite-run_test.sh,scripts/run-suites.sh,.github/workflows/**,.github/actions/**,scripts/check-suite-slices.sh,scripts/check-suite-slices_test.sh,scripts/lib/suite-slice.sh,scripts/lib/suite-slice_test.sh,scripts/check-tsuku-install-token.sh,scripts/check-tsuku-install-token_test.sh | - | bash scripts/lib/suite-slice_test.sh && bash scripts/check-suite-slices_test.sh && bash scripts/check-suite-slices.sh && bash scripts/check-tsuku-install-token_test.sh && bash scripts/check-tsuku-install-token.sh
 # The helper every covered tool download in CI runs through: attempts,
 # pauses, messages, exit status and the injected failure, with the command
-# and sleep stubbed.
-retry-download | pr | .github/actions/setup-suites/retry-download.sh,scripts/retry-download_test.sh | - | bash scripts/retry-download_test.sh
+# and sleep stubbed; and the setup-suites action's yq step, with the download
+# stubbed.
+retry-download | pr | .github/actions/setup-suites/retry-download.sh,.github/actions/setup-suites/action.yml,scripts/retry-download_test.sh | - | bash scripts/retry-download_test.sh
 inputs-via-env | pr | .github/workflows/release.yml,.github/workflows/finalize-release.yml,.github/workflows/check-release-workflows.yml,scripts/release-workflow-inputs_test.sh | - | shellcheck scripts/release-workflow-inputs_test.sh && bash scripts/release-workflow-inputs_test.sh
 release-named-commit | pr | .github/workflows/release.yml,scripts/release-named-commit_test.sh | - | shellcheck scripts/release-named-commit_test.sh && bash scripts/release-named-commit_test.sh
 # The release gate on the release commit's required checks: its suite also
