@@ -57,7 +57,9 @@
 #   store_context()         - Store content via koto context
 #   json_success()          - Emit success JSON summary
 #   json_failed()           - Emit failure JSON summary
-#   check_prerequisites()   - Verify gh and jq are available
+#   gh_signed_in()          - Ask gh about the account it uses
+#   auth_reason()           - Say why that failed, naming no account or token
+#   check_prerequisites()   - Verify gh and jq are available and gh is signed in
 #   find_design_doc()       - Search docs/ for design doc referencing the issue
 #   parse_table_agent()     - Parse implementation issues table via agent
 #   parse_table_regex()     - Parse implementation issues table via regex fallback
@@ -142,6 +144,53 @@ json_failed() {
   fi
 }
 
+# Whether the account gh uses is signed in. Plain `gh auth status` fails when
+# any stored account does, so one nobody uses would stop every run. gh has had
+# --active since 2.57.0; an older gh refuses the flag, and is asked about all
+# its accounts instead. Leaves gh's answer in AUTH_OUT.
+AUTH_OUT=""
+gh_signed_in() {
+  if AUTH_OUT=$(gh auth status --active 2>&1); then
+    return 0
+  fi
+  case "$AUTH_OUT" in
+    *"unknown flag: --active"*) AUTH_OUT=$(gh auth status 2>&1) ;;
+    *) return 1 ;;
+  esac
+}
+
+# gh's reason for a failed check, from AUTH_OUT. gh's lines can hold an account
+# name, a path with a user name and part of a token, so none is copied: a line
+# this knows is answered with fixed words, and what the token is in is named
+# only when it is one of gh's own names for it.
+auth_reason() {
+  local line place
+  while IFS= read -r line; do
+    case "$line" in
+      *"Timeout trying to log in to "*)
+        echo "Timeout trying to log in."
+        return 0
+        ;;
+      *"You are not logged into any "*)
+        echo "You are not logged into any GitHub hosts."
+        return 0
+        ;;
+      *"The token in "*" is invalid."*)
+        place=${line#*The token in }
+        place=${place%% is invalid.*}
+        case "$place" in
+          keyring|GH_TOKEN|GITHUB_TOKEN|GH_ENTERPRISE_TOKEN|GITHUB_ENTERPRISE_TOKEN)
+            echo "The token in $place is invalid."
+            ;;
+          *) echo "The stored token is invalid." ;;
+        esac
+        return 0
+        ;;
+    esac
+  done <<<"$AUTH_OUT"
+  echo "gh gave no reason this script knows; run gh auth status to read it."
+}
+
 # Check prerequisites
 check_prerequisites() {
   if ! command -v gh &>/dev/null; then
@@ -152,8 +201,9 @@ check_prerequisites() {
     json_failed "jq not found"
     exit 0
   fi
-  if ! gh auth status &>/dev/null; then
-    json_failed "gh CLI not authenticated"
+  if ! gh_signed_in; then
+    # gh calls a token invalid when it couldn't check it, too.
+    json_failed "gh CLI not authenticated" "gh auth status failed: $(auth_reason) gh can also say so when it can't reach GitHub or read the system keyring, so check the network and that the keyring is unlocked before replacing a token or signing in again."
     exit 0
   fi
 }

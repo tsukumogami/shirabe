@@ -49,7 +49,7 @@ pub enum IssueState {
 /// doc-comment).
 #[derive(Clone, Debug)]
 pub enum ClientError {
-    /// `gh auth status` reported no usable token at the first read; every
+    /// `gh auth status --active` reported no usable token at the first read; every
     /// subsequent `fetch_*` returns this variant.
     Auth,
     /// The issue or PR does not exist, or the `(owner, repo, number)`
@@ -377,7 +377,7 @@ const GH_BIN: &str = "gh";
 const GH_BIN: &str = "/does/not/exist/gh";
 
 /// Production [`IssueStateClient`] backed by `gh api`. The first read in
-/// the process runs `gh auth status`; when that exits non-zero, it and
+/// the process asks whether the account `gh` uses is signed in; when it isn't, it and
 /// every later `fetch_*` return `Err(ClientError::Auth)` without spawning
 /// `gh api`.
 pub struct GhSubprocessClient {
@@ -547,16 +547,21 @@ fn classify_stderr(stderr: &str) -> ClientError {
     ClientError::Network
 }
 
-/// Runs `gh auth status` and returns true on a zero exit code.
+/// Whether the account `gh` uses is signed in.
+///
+/// Plain `gh auth status` fails when any stored account does, so one nobody
+/// uses would turn every read off. `gh` has had `--active` since 2.57.0; an
+/// older one refuses the flag, before any call to GitHub, and is asked about
+/// all its accounts instead.
 fn probe_auth(gh_bin: &str) -> bool {
-    Command::new(gh_bin)
-        .arg("auth")
-        .arg("status")
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
+    let ask = |args: &[&str]| Command::new(gh_bin).args(args).output();
+    match ask(&["auth", "status", "--active"]) {
+        Ok(out) if out.status.success() => true,
+        Ok(out) if String::from_utf8_lossy(&out.stderr).contains("unknown flag: --active") => {
+            ask(&["auth", "status"]).is_ok_and(|out| out.status.success())
+        }
+        _ => false,
+    }
 }
 
 /// Extract the value of a top-level JSON string field from a JSON
