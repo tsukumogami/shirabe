@@ -134,9 +134,10 @@ An entry that fails without koto can keep its unit, because a failed run signs n
 `test-scope-substrate@doc-criteria` is the closest call. Its first suite,
 `doc-criteria-wiring_test.sh`, passes without koto and leaves out its sessions. The entry
 fails only because its second suite, `doc-criteria_test.sh`, then skips itself (exit 87),
-and the local runner sets `CI=true`, under which an undeclared skip is a failure. If either
-of those changes, or `scripts/ci/declared-skips.tsv` declares that skip for the entry, its
-unit has to go too.
+and an undeclared skip is a failure under `CI=true`. So its unit is safe only because the
+local runner sets `CI=true` (`scripts/local-ci/env.sh`). If the second suite or that setting
+changes, or `scripts/ci/declared-skips.tsv` declares that skip for the entry, the unit has
+to go too.
 
 Before you add a unit for an entry with koto cases, run the entry with `CI=true` and no koto
 on `PATH`; if it exits 0, leave the unit out. `scripts/check-ci-coverage_test.sh` fails when
