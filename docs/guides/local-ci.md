@@ -342,9 +342,11 @@ uses, and holds the unit to it:
 - the job's steps after the list's step are listed as not covered, as is
   each pull-request entry no unit names.
 
-shirabe's ten static-checks units each declare that job's three preparation
-steps, the look for local sign-offs (see "How a sign-off is used in hosted
-CI"), the git identity and the base for path skipping, in `list_setup`. The
+shirabe's 12 static-checks units each declare that job's four preparation
+steps in `list_setup`: the merge with a new base branch, which changes nothing
+unless the pull request was just moved to one, the look for local sign-offs
+(see "How a sign-off is used in hosted CI"), the git identity and the base for
+path skipping. The
 Rust tests are two units of `scripts/ci/build-and-test.list`, split by test
 name so that together they run every test of the workspace once. The
 `cargo-test` unit, the `build-and-test@cargo-test` entry, runs every test
