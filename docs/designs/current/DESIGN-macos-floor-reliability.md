@@ -381,7 +381,9 @@ for the last completed run on main, a run that ended `failure` or `cancelled`
 counts only if the verdict script calls it `red`; a `success` run counts as
 before, without a call, because a run ends `success` only when every suite job
 passed (R2). `cancelled` is included because GitHub ends a job at its time limit
-that way, and so its run. A cancelled run is never retried. When a run that
+that way, and so its run. A cancelled run is never retried, even when it only
+lost jobs: a person or a newer run may have stopped it on purpose, and the
+dispatch rule already replaces a floor run that is missing. When a run that
 finished under 36 hours ago can't be read, the pass exits 1 and writes nothing,
 so an older run can't stand in for it; an older unreadable run can't make the
 floor current whatever it says, and is skipped with a warning.
