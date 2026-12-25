@@ -477,6 +477,39 @@ limit_case fails "a runner group with no labels whose name says Linux" '{group: 
 limit_case fails "a label list that names no system" '[self-hosted, arm64]'
 limit_case passes "a label list that names Linux" '[self-hosted, linux, arm64]'
 limit_case passes "a runner group with a Linux label" '{group: big, labels: ubuntu-latest}'
+# Only the values `runs-on` takes count, each on its own. NEXT starts another
+# matrix key under the first.
+NEXT=$'\n        '
+limit_case fails "a runner that names no system beside target: [linux-x64, darwin-arm64]" \
+    '${{ matrix.host }}' "" "host: [self-hosted]${NEXT}target: [linux-x64, darwin-arm64]"
+limit_case passes "a matrix whose runners all name Linux, beside a target that names macOS," \
+    '${{ matrix.host }}' "" "host: [ubuntu-latest, [self-hosted, linux]]${NEXT}target: [linux-x64, macos-arm64]"
+limit_case fails "a runner that names no system beside one that names Linux" \
+    '${{ matrix.host }}' "" 'host: [ubuntu-latest, self-hosted]'
+limit_case fails "a runner group with no labels in a matrix whose name says Linux" \
+    '${{ matrix.r }}' "" 'r: [{group: linux-big}]'
+limit_case passes "a runner group with a Linux label in a matrix" \
+    '${{ matrix.r }}' "" 'r: [{group: big, labels: [self-hosted, linux]}]'
+limit_case fails "a runner group whose name says Linux and whose label names no system" \
+    '{group: linux-big, labels: self-hosted}'
+limit_case fails "an include entry whose runner names no system and whose target names Linux" \
+    '${{ matrix.host }}' "" "host: [ubuntu-latest]${NEXT}include: [{host: self-hosted, target: linux-x64}]"
+limit_case passes "an include entry that adds no runner" \
+    '${{ matrix.host }}' "" "host: [ubuntu-latest]${NEXT}include: [{host: ubuntu-24.04}, {target: arm64}]"
+limit_case fails "an include given as an expression" \
+    '${{ matrix.host }}' "" "host: [ubuntu-latest]${NEXT}include: \${{ fromJSON(inputs.more) }}"
+limit_case fails "a runner key the matrix doesn't have" '${{ matrix.host }}' "" 'target: [linux-x64]'
+limit_case fails "a matrix list written as an expression that names Linux" \
+    '${{ matrix.host }}' "" "host: \${{ fromJSON('[\"ubuntu-latest\", \"self-hosted\"]') }}"
+limit_case fails "a matrix value with a Linux fallback" "\${{ matrix.host || 'ubuntu-latest' }}" "" 'host: [self-hosted]'
+limit_case passes "a field of a matrix value that names Linux" \
+    '${{ matrix.box.runner }}' "" 'box: [{runner: ubuntu-latest, arch: x64}]'
+limit_case fails "a field of a matrix value that names no system" \
+    '${{ matrix.box.runner }}' "" 'box: [{runner: self-hosted, target: linux-x64}]'
+limit_case passes "a label list that names Linux beside a matrix value" \
+    '[self-hosted, linux, "${{ matrix.arch }}"]' "" 'arch: [x64, arm64]'
+limit_case fails "a limit given as a boolean" macos-latest true
+limit_case fails "a limit in quotes" macos-latest '"20"'
 limit_case fails "GitHub's own default written out" macos-latest 360
 limit_case fails "a limit of 0" macos-latest 0
 limit_case fails "a limit given as an expression" macos-latest '${{ fromJSON(vars.LIMIT) }}'
@@ -540,6 +573,28 @@ input_runner "$T/input-matrix" ubuntu-latest '${{ matrix.os }}'
     printf '    with:\n      runs-on: ${{ matrix.os }}\n'
 } >"$T/input-matrix/caller.yml"
 input_case "a caller here passes macOS from its matrix" "$T/input-matrix"
+# caller_case <fails|passes> <what> <matrix.host list>: a caller here passes
+# matrix.host to the input, and its matrix has a target that names Linux.
+caller_case() {
+    local dir="$T/input-caller-matrix-$1"
+    input_runner "$dir" ubuntu-latest
+    {
+        printf 'name: Caller\non: workflow_dispatch\njobs:\n  call:\n    strategy:\n      matrix:\n'
+        printf '        host: %s\n        target: [linux-x64]\n' "$3"
+        printf '    uses: ./.github/workflows/reusable.yml\n    with:\n      runs-on: ${{ matrix.host }}\n'
+    } >"$dir/caller.yml"
+    guard "$dir"
+    if [ "$1" = fails ] && [ "$RC" -eq 1 ] && has "reusable.yml: macos-time-limit: job suite may run on macOS" \
+        && [ "$(count ': macos-time-limit: ')" -eq 1 ]; then
+        pass "time limit: a runner input fails when $2"
+    elif [ "$1" = passes ] && [ "$RC" -eq 0 ]; then
+        pass "time limit: a runner input passes when $2"
+    else
+        fail "time limit: a runner input should be: $1 when $2 (rc=$RC): $OUT"
+    fi
+}
+caller_case fails "a caller's matrix has a runner that names no system" '[ubuntu-latest, self-hosted]'
+caller_case passes "a caller's matrix has only Linux runners" '[ubuntu-latest, ubuntu-24.04]'
 # The caller passes on an input of its own, whose default is the second
 # argument; it also calls itself, which has to end.
 forwarded() {
