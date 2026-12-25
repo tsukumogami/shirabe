@@ -116,8 +116,21 @@ fn session(after: &[Value]) -> Standin {
         "show-answer.json",
         r#"{"v":1,"id":"000000000009","session":"manager","reading":"verified","decision":{"text":"Postgres"}}"#,
     );
+    // A pick from an earlier turn needs koto to say it left nothing unread.
+    // koto 0.61.1 prints no such field: this stands for a later one, in the
+    // form tsukumogami/koto#1245 gives it.
+    holds(&s, |h| h["unread"] = json!([]));
     record(&s, after);
     s
+}
+
+/// Change what koto prints for the question.
+fn holds(s: &Standin, change: impl FnOnce(&mut Value)) {
+    const PRINTED: &str = "history/sid-solo_000000000001";
+    let bytes = std::fs::read(s.data.join(PRINTED)).unwrap();
+    let mut h: Value = serde_json::from_slice(&bytes).unwrap();
+    change(&mut h);
+    s.write(PRINTED, h.to_string());
 }
 
 fn record(s: &Standin, after: &[Value]) {
@@ -128,6 +141,10 @@ fn record(s: &Standin, after: &[Value]) {
         picked("P2", CALL),
     ];
     rows.extend_from_slice(after);
+    write_rows(s, &rows);
+}
+
+fn write_rows(s: &Standin, rows: &[Value]) {
     let dir = s.root.join("account/.claude/projects/late-pick");
     std::fs::create_dir_all(&dir).unwrap();
     let text: String = rows.iter().map(|r| format!("{r}\n")).collect();
@@ -695,25 +712,33 @@ fn what_was_typed_in_a_copied_session_is_shown() {
     stored(&s, &answer(&s, "1", &["--unrelated-through", "m3"]));
 }
 
+/// The record of a session where the owner typed, was asked ten minutes
+/// later and picked `reply` ten after that; `after` follows.
+fn pick_rows(reply: &str, after: &[Value]) -> Vec<Value> {
+    let ago = |ms: i64| json!(stamp(now_ms() - AGO_MS - ms));
+    let mut said = typed("P2", 2, "m2", "go");
+    said["timestamp"] = ago(20 * MINUTE);
+    let mut asked = ask(CALL, QUESTION);
+    asked["timestamp"] = ago(10 * MINUTE);
+    let mut pick = picked("P2", CALL);
+    pick["toolUseResult"] = json!({
+        "questions": [{"question": "Which one?", "options": [{"label": "Postgres"}]}],
+        "answers": {"Which one?": reply},
+    });
+    let mut rows = vec![said, asked, pick];
+    rows.extend_from_slice(after);
+    rows
+}
+
 /// The owner picked Postgres in turn P2; `after` follows, and koto holds
 /// `close` under `key`.
 fn closed(after: &[Value], key: &str, close: &Value) -> Standin {
     let s = session(&[]);
-    let mut pick = picked("P2", CALL);
-    pick["toolUseResult"] = json!({
-        "questions": [{"question": "Which one?", "options": [{"label": "Postgres"}]}],
-        "answers": {"Which one?": "Postgres"},
+    write_rows(&s, &pick_rows("Postgres", after));
+    holds(&s, |h| {
+        h["open"] = json!(false);
+        h[key] = close.clone();
     });
-    let mut rows = vec![typed("P2", 2, "m2", "go"), ask(CALL, QUESTION), pick];
-    rows.extend_from_slice(after);
-    let text: String = rows.iter().map(|r| format!("{r}\n")).collect();
-    let dir = s.root.join("account/.claude/projects/late-pick");
-    std::fs::write(dir.join(format!("{HID}.jsonl")), text).unwrap();
-    let path = s.data.join("history/sid-solo_000000000001");
-    let mut h: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-    h["open"] = json!(false);
-    h[key] = close.clone();
-    s.write("history/sid-solo_000000000001", h.to_string());
     s
 }
 
@@ -838,4 +863,454 @@ fn an_answer_with_a_secrets_shape_is_not_printed() {
     assert_eq!(e["closed_by"]["text"], Value::Null, "{e}");
     let said = [out.stdout, out.stderr].concat();
     assert!(!String::from_utf8_lossy(&said).contains(&key));
+}
+
+/// The owner picked `reply` twenty minutes after they typed and ten after
+/// they were asked; `after` follows.
+fn replied(reply: &str, after: &[Value]) -> Standin {
+    let s = session(&[]);
+    write_rows(&s, &pick_rows(reply, after));
+    s
+}
+
+/// An owner's answer koto doesn't count, `ms` after the pick (before it when
+/// negative), as koto 0.61.1's `decisions history` lists it in `entries` on a
+/// machine that doesn't hold the answering machine's key. The field names and
+/// the reason are from that version's source.
+fn uncounted(ms: i64) -> Value {
+    json!({
+        "entry": "answer", "session": "elsewhere", "session_id": "sid-elsewhere",
+        "id": "000000000007", "time": stamp(now_ms() - AGO_MS + ms), "kind": "answer",
+        "outcome": "answered", "decider": {"kind": "person", "handle": "owner"},
+        "written_by": "person", "counted": false, "reason": "waits_on_person",
+        "text": "SQLite", "attestation": {"machine": "other-host", "sequence": 3},
+    })
+}
+
+/// A file koto can't read, as the same version lists it: no time, no text.
+fn unreadable() -> Value {
+    json!({
+        "entry": "unreadable", "session": "elsewhere", "id": "000000000008",
+        "counted": false, "reason": "unreadable", "detail": "cut short",
+    })
+}
+
+fn with_entries(s: &Standin, entries: &[Value]) {
+    holds(s, |h| h["entries"] = json!(entries));
+}
+
+/// The command refused the pick over what koto holds, wrote nothing, and
+/// didn't suggest trusting another machine's key: its error.
+#[track_caller]
+fn in_the_way(s: &Standin, out: &Output) -> Value {
+    let said = String::from_utf8_lossy(&out.stdout).to_string();
+    assert_eq!(out.status.code(), Some(1), "{said}");
+    let e = json(&out.stdout)["error"].clone();
+    assert_eq!(e["code"], json!("refused"), "{e}");
+    assert_eq!(e["field"], json!("records"), "{e}");
+    assert_eq!(e["identity"], json!(QUESTION), "{e}");
+    assert!(e.get("retry_command").is_none(), "{e}");
+    let all = said + &String::from_utf8_lossy(&out.stderr);
+    assert!(!all.to_lowercase().contains("trust"), "{all}");
+    assert!(s.writes().is_empty(), "{:?}", s.writes());
+    assert!(!s.data.join("context/manager").exists());
+    e
+}
+
+/// Refused with the flag and without it.
+#[track_caller]
+fn in_the_way_flag_or_not(s: &Standin) -> Value {
+    in_the_way(s, &answer(s, "1", &["--unrelated-through", "m3"]));
+    in_the_way(s, &answer(s, "1", &[]))
+}
+
+const AGREED: &str = "A pick from an earlier turn is stored only when koto reports no part of the question's records that it couldn't read. Older versions of koto don't report this, so there the pick is refused and you're asked again.";
+
+#[test]
+fn a_late_pick_needs_koto_to_say_nothing_was_left_unread() {
+    // koto 0.61.1 prints no `unread` at all; the other forms aren't lists.
+    for form in [
+        None,
+        Some(json!(null)),
+        Some(json!("none")),
+        Some(json!({})),
+    ] {
+        let s = replied("Postgres", &[typed("P3", 3, "m3", "thanks")]);
+        holds(&s, |h| match &form {
+            Some(f) => h["unread"] = f.clone(),
+            None => {
+                h.as_object_mut().unwrap().remove("unread");
+            }
+        });
+        let e = in_the_way_flag_or_not(&s);
+        assert_eq!(e["pick"], json!("Postgres"), "{e}");
+        assert_eq!(e["unread"], json!([]), "{e}");
+        assert_eq!(e["entries"], json!([]), "{e}");
+        let msg = e["message"].as_str().unwrap();
+        assert!(msg.contains(AGREED), "{msg}");
+        assert!(msg.contains("doesn't report it"), "{msg}");
+        assert!(msg.contains("Put the question to the owner again"), "{msg}");
+    }
+    let s = replied("Postgres", &[notice("P3", 3)]);
+    let out = stored(&s, &answer(&s, "1", &[]));
+    assert!(out.get("not_read").is_none(), "{out}");
+}
+
+#[test]
+fn a_late_pick_is_refused_when_koto_names_a_part_it_left_unread() {
+    let part = json!({"machine": "machine not known", "part": "answer 7", "reason": "cut short"});
+    let s = replied("Postgres", &[typed("P3", 3, "m3", "thanks")]);
+    holds(&s, |h| h["unread"] = json!([part, "odd"]));
+    let e = in_the_way_flag_or_not(&s);
+    assert_eq!(e["unread"], json!([part, "\"odd\""]), "{e}");
+    assert_eq!(e["pick"], json!("Postgres"), "{e}");
+    let msg = e["message"].as_str().unwrap();
+    assert!(msg.contains(AGREED), "{msg}");
+    assert!(!msg.contains("doesn't report it"), "{msg}");
+    // A long list is cut, and says so.
+    holds(&s, |h| h["unread"] = json!(vec![part.clone(); 8]));
+    let e = in_the_way_flag_or_not(&s);
+    assert_eq!(e["unread"].as_array().unwrap().len(), 6, "{e}");
+    assert_eq!(e["more_unread"], json!(2), "{e}");
+}
+
+#[test]
+fn a_pick_from_the_latest_turn_doesnt_need_that_word() {
+    let s = replied("Postgres", &[]);
+    holds(&s, |h| {
+        h.as_object_mut().unwrap().remove("unread");
+    });
+    let out = stored(&s, &answer(&s, "1", &[]));
+    assert!(out.get("not_read").is_none(), "{out}");
+    // A part koto names is passed on, since it could hold another answer.
+    let part = json!({"machine": "machine not known", "part": "answer 7", "reason": "cut short"});
+    let s = replied("Postgres", &[]);
+    holds(&s, |h| h["unread"] = json!([part]));
+    let out = stored(&s, &answer(&s, "1", &[]));
+    assert_eq!(out["not_read"][0]["part"], part, "{out}");
+    let msg = out["not_read"][0]["message"].as_str().unwrap();
+    assert!(msg.contains("tell the owner"), "{msg}");
+    let s = replied("Postgres", &[]);
+    holds(&s, |h| h["unread"] = json!(vec![part.clone(); 8]));
+    let out = stored(&s, &answer(&s, "1", &[]));
+    assert_eq!(out["not_read"].as_array().unwrap().len(), 7, "{out}");
+    assert_eq!(out["not_read"][6]["more"], json!(2), "{out}");
+}
+
+const ORIGINAL: &str = "sid-old/000000000003";
+
+/// The question was handed on from [`ORIGINAL`], for which koto prints
+/// `entries` and, when it says so, `unread`.
+fn handed_on(s: &Standin, entries: &[Value], unread: Option<Value>) {
+    holds(s, |h| h["question"]["adopted_from"] = json!(ORIGINAL));
+    let mut h = json!({
+        "v": 1, "identity": ORIGINAL, "raiser": {"name": "old", "id": "sid-old"},
+        "question": {"id": "000000000003"}, "open": false, "answer": null, "entries": entries,
+    });
+    if let Some(u) = unread {
+        h["unread"] = u;
+    }
+    s.write("history/sid-old_000000000003", h.to_string());
+}
+
+/// The close koto writes on a question it hands on as `item`.
+fn moved_to(item: &str) -> Value {
+    json!({
+        "entry": "moot", "kind": "moot", "session": "solo", "session_id": "sid-solo",
+        "id": "000000000002", "time": stamp(now_ms() - AGO_MS - 60 * MINUTE),
+        "written_by": "session", "counted": true, "disposition": "inherited",
+        "superseded_by": item,
+    })
+}
+
+#[test]
+fn a_question_handed_on_needs_koto_to_have_read_both() {
+    let part = json!({"machine": "other-host", "part": "answer 7", "reason": "cut short"});
+    let empty = || Some(json!([]));
+    let late = || replied("Postgres", &[notice("P3", 3)]);
+    let s = late();
+    handed_on(&s, &[moved_to(QUESTION)], empty());
+    stored(&s, &answer(&s, "1", &[]));
+    // The original's list isn't known to be whole.
+    for unread in [None, Some(json!([part]))] {
+        let s = late();
+        handed_on(&s, &[], unread);
+        in_the_way_flag_or_not(&s);
+    }
+    // This one's isn't.
+    for unread in [json!(null), json!([part])] {
+        let s = late();
+        handed_on(&s, &[], empty());
+        holds(&s, |h| h["unread"] = unread);
+        in_the_way_flag_or_not(&s);
+    }
+}
+
+#[test]
+fn an_answer_koto_holds_for_the_original_question_is_in_the_way_too() {
+    let empty = Some(json!([]));
+    let s = replied("Postgres", &[notice("P3", 3)]);
+    handed_on(&s, &[uncounted(-60 * MINUTE)], empty.clone());
+    let e = in_the_way_flag_or_not(&s);
+    assert_eq!(e["entries"][0]["entry"], json!("elsewhere:000000000007"));
+    let s = replied("Postgres", &[]);
+    handed_on(&s, &[uncounted(MINUTE)], empty.clone());
+    in_the_way(&s, &answer(&s, "1", &[]));
+    // The original moved on to a question other than this one.
+    let s = replied("Postgres", &[notice("P3", 3)]);
+    handed_on(&s, &[moved_to("sid-other/000000000001")], empty);
+    in_the_way_flag_or_not(&s);
+}
+
+#[test]
+fn an_original_question_this_machine_doesnt_hold_stops_a_late_pick() {
+    let gone = |after: &[Value]| {
+        let s = replied("Postgres", after);
+        holds(&s, |h| h["question"]["adopted_from"] = json!(ORIGINAL));
+        s
+    };
+    let s = gone(&[notice("P3", 3)]);
+    let e = in_the_way_flag_or_not(&s);
+    let msg = e["message"].as_str().unwrap();
+    assert!(msg.contains(ORIGINAL), "{msg}");
+    let s = gone(&[]);
+    let out = stored(&s, &answer(&s, "1", &[]));
+    assert_eq!(out["not_read"][0]["question"], json!(ORIGINAL), "{out}");
+}
+
+#[test]
+fn an_answer_koto_doesnt_count_stops_a_late_pick_whatever_its_time() {
+    for ms in [-60 * MINUTE, MINUTE] {
+        let s = replied("Postgres", &[typed("P3", 3, "m3", "thanks")]);
+        with_entries(&s, &[uncounted(ms)]);
+        let e = in_the_way_flag_or_not(&s);
+        assert_eq!(e["pick"], json!("Postgres"), "{e}");
+        let shown = &e["entries"][0];
+        assert_eq!(shown["entry"], json!("elsewhere:000000000007"), "{e}");
+        assert_eq!(shown["counted"], json!(false), "{e}");
+        assert_eq!(shown["why"], json!("waits\\_on\\_person"), "{e}");
+        assert_eq!(shown["machine_claimed"], json!("other-host"), "{e}");
+        assert_eq!(shown["text"], json!("SQLite"), "{e}");
+        let msg = e["message"].as_str().unwrap();
+        assert!(msg.contains("counts none of it"), "{msg}");
+        assert!(msg.contains("not as the owner's confirmed answer"), "{msg}");
+        assert!(msg.contains("Put the question to the owner again"), "{msg}");
+    }
+}
+
+#[test]
+fn a_pick_from_the_latest_turn_passes_only_what_is_older_than_its_prompt() {
+    let s = replied("Postgres", &[]);
+    with_entries(&s, &[uncounted(-15 * MINUTE)]);
+    stored(&s, &answer(&s, "1", &[]));
+    // After the prompt was put, before the pick and after it.
+    for ms in [-5 * MINUTE, MINUTE] {
+        let s = replied("Postgres", &[]);
+        with_entries(&s, &[uncounted(-15 * MINUTE), uncounted(ms)]);
+        let e = in_the_way(&s, &answer(&s, "1", &[]));
+        assert_eq!(e["entries"].as_array().unwrap().len(), 1, "{e}");
+    }
+    // No time to compare: a new prompt wouldn't have one either.
+    for time in [Value::Null, json!("yesterday")] {
+        let s = replied("Postgres", &[]);
+        let mut undated = uncounted(-15 * MINUTE);
+        undated["time"] = time;
+        with_entries(&s, &[undated]);
+        let e = in_the_way(&s, &answer(&s, "1", &[]));
+        let msg = e["message"].as_str().unwrap();
+        assert!(msg.contains("A new prompt wouldn't change that"), "{msg}");
+    }
+    // The record doesn't say when the prompt was put.
+    let s = replied("Postgres", &[]);
+    let mut rows = pick_rows("Postgres", &[]);
+    rows[1].as_object_mut().unwrap().remove("timestamp");
+    write_rows(&s, &rows);
+    with_entries(&s, &[uncounted(-15 * MINUTE)]);
+    in_the_way(&s, &answer(&s, "1", &[]));
+}
+
+#[test]
+fn an_entry_of_a_kind_this_doesnt_know_is_something_there() {
+    for (after, ms) in [(vec![notice("P3", 3)], -60 * MINUTE), (vec![], MINUTE)] {
+        let s = replied("Postgres", &after);
+        let mut odd = uncounted(ms);
+        odd["entry"] = json!("verdict");
+        with_entries(&s, &[odd]);
+        let e = in_the_way(&s, &answer(&s, "1", &[]));
+        assert_eq!(e["entries"][0]["kind"], json!("verdict"), "{e}");
+    }
+    // Not even an object.
+    let s = replied("Postgres", &[]);
+    with_entries(&s, &[json!("odd")]);
+    in_the_way(&s, &answer(&s, "1", &[]));
+}
+
+#[test]
+fn a_list_koto_doesnt_print_isnt_an_empty_one() {
+    for after in [vec![], vec![notice("P3", 3)]] {
+        for list in [None, Some(json!(null)), Some(json!({}))] {
+            let s = replied("Postgres", &after);
+            holds(&s, |h| match &list {
+                Some(l) => h["entries"] = l.clone(),
+                None => {
+                    h.as_object_mut().unwrap().remove("entries");
+                }
+            });
+            in_the_way(&s, &answer(&s, "1", &[]));
+        }
+    }
+}
+
+#[test]
+fn a_question_closed_by_nothing_koto_names_takes_no_pick() {
+    for after in [vec![], vec![notice("P3", 3)]] {
+        let s = replied("Postgres", &after);
+        holds(&s, |h| h["open"] = json!(false));
+        let e = in_the_way(&s, &answer(&s, "1", &[]));
+        let msg = e["message"].as_str().unwrap();
+        assert!(msg.contains("names nothing that closed it"), "{msg}");
+    }
+}
+
+#[test]
+fn a_file_koto_cant_read_stops_a_late_pick_and_is_named_beside_the_latest() {
+    let s = replied("Postgres", &[typed("P3", 3, "m3", "thanks")]);
+    with_entries(&s, &[unreadable()]);
+    let e = in_the_way_flag_or_not(&s);
+    assert_eq!(e["entries"][0]["entry"], json!("elsewhere:000000000008"));
+    let s = replied("Postgres", &[]);
+    with_entries(&s, &[unreadable()]);
+    let named = |v: &Value| {
+        let n = &v["not_read"][0];
+        assert_eq!(n["file"], json!("000000000008"), "{v}");
+        assert_eq!(n["session"], json!("elsewhere"), "{v}");
+        assert_eq!(n["detail"], json!("cut short"), "{v}");
+        let msg = n["message"].as_str().unwrap();
+        assert!(msg.contains("could hold another answer"), "{msg}");
+        assert!(msg.contains("tell the owner"), "{msg}");
+    };
+    named(&stored(&s, &answer(&s, "1", &[])));
+    // An answer that can't be read back still says so.
+    let s = replied("Postgres", &[]);
+    with_entries(&s, &[unreadable()]);
+    s.write("fail", "decisions show|broken|not now\n");
+    let out = answer(&s, "1", &[]);
+    assert_eq!(out.status.code(), Some(7), "{out:?}");
+    named(&json(&out.stdout)["error"]);
+}
+
+#[test]
+fn an_entry_that_cant_be_an_answer_stops_nothing() {
+    let entry = |kind: &str| json!({"entry": kind, "session": "solo", "id": "000000000005"});
+    let attempt = |result: Value| {
+        let mut e = entry("attempt");
+        e["result"] = result;
+        e
+    };
+    let s = replied("Postgres", &[notice("P3", 3)]);
+    let mut none: Vec<Value> = ["raise", "pass-up", "carried", "citing"]
+        .iter()
+        .map(|k| entry(k))
+        .collect();
+    none.extend(["undecided", "provisional"].map(|r| attempt(json!(r))));
+    with_entries(&s, &none);
+    stored(&s, &answer(&s, "1", &[]));
+    for result in [json!("decided"), json!("later"), Value::Null] {
+        let s = replied("Postgres", &[notice("P3", 3)]);
+        with_entries(&s, &[attempt(result)]);
+        in_the_way_flag_or_not(&s);
+    }
+    for kind in ["moot", "settled-on-intent"] {
+        let s = replied("Postgres", &[notice("P3", 3)]);
+        with_entries(&s, &[entry(kind)]);
+        in_the_way_flag_or_not(&s);
+    }
+}
+
+#[test]
+fn what_koto_counts_is_judged_by_the_entry_in_effect() {
+    let effect = owners("SQLite", -MINUTE);
+    let mut listed = uncounted(-MINUTE);
+    listed["counted"] = json!(true);
+    let mut older = uncounted(-2 * MINUTE);
+    older["counted"] = json!(true);
+    older["id"] = json!("000000000006");
+    let s = closed(&[], "answer", &effect);
+    with_entries(&s, &[older, listed]);
+    stored(&s, &answer(&s, "1", &[]));
+    // One it doesn't count still stops the pick.
+    let mut other = uncounted(MINUTE);
+    other["id"] = json!("000000000006");
+    let s = closed(&[], "answer", &effect);
+    with_entries(&s, &[other]);
+    in_the_way(&s, &answer(&s, "1", &[]));
+}
+
+#[test]
+fn a_refusal_prints_six_entries_and_counts_the_rest() {
+    let s = replied("Postgres", &[notice("P3", 3)]);
+    with_entries(&s, &vec![uncounted(MINUTE); 9]);
+    let e = in_the_way_flag_or_not(&s);
+    assert_eq!(e["entries"].as_array().unwrap().len(), 6, "{e}");
+    assert_eq!(e["more_entries"], json!(3), "{e}");
+}
+
+#[test]
+fn neither_a_pick_nor_an_entry_with_a_secrets_shape_is_printed() {
+    let key = format!("AKIA{}", "ABCDEFGHIJKLMNOP");
+    let s = replied(&format!("use {key}"), &[notice("P3", 3)]);
+    let mut held = uncounted(MINUTE);
+    held["text"] = json!(format!("take {key}"));
+    with_entries(&s, &[held]);
+    let out = answer(&s, "1", &[]);
+    let e = in_the_way(&s, &out);
+    assert_eq!(e["pick"], Value::Null, "{e}");
+    assert_eq!(e["pick_hidden"], json!(true), "{e}");
+    assert_eq!(e["entries"][0]["text"], Value::Null, "{e}");
+    assert_eq!(e["entries"][0]["text_hidden"], json!(true), "{e}");
+    let said = [out.stdout, out.stderr].concat();
+    assert!(!String::from_utf8_lossy(&said).contains(&key));
+}
+
+#[test]
+fn a_refusal_over_a_close_ends_in_a_step_that_works() {
+    let message = |s: &Standin| {
+        let e = left_alone(s, &answer(s, "1", &[]));
+        e["message"].as_str().unwrap().to_string()
+    };
+    let s = closed(&[notice("P3", 3)], "answer", &owners("SQLite", -MINUTE));
+    let msg = message(&s);
+    assert!(
+        msg.contains("in a new prompt with the header, text and options"),
+        "{msg}"
+    );
+    assert!(msg.contains("without --call and --position"), "{msg}");
+    // koto takes no second pick on a question with options of its own, so a
+    // new prompt for it would lead nowhere, in this turn or a later one.
+    let options = |s: &Standin| {
+        holds(s, |h| {
+            h["question"]["options"] = json!([{"label": "SQLite", "meaning": "confirmed"}]);
+        });
+    };
+    for after in [vec![notice("P3", 3)], vec![]] {
+        let s = closed(&after, "answer", &owners("SQLite", -MINUTE));
+        options(&s);
+        let msg = message(&s);
+        assert!(msg.contains("what is recorded stands"), "{msg}");
+        assert!(
+            msg.contains(&format!("raise a new question whose text names {QUESTION}")),
+            "{msg}"
+        );
+        assert!(!msg.contains("in a new prompt"), "{msg}");
+    }
+    // koto takes the owner's pick over a session's "no longer needed".
+    let s = closed(&[], "closed_by", &quoted("moot", -MINUTE));
+    options(&s);
+    stored(&s, &answer(&s, "1", &[]));
+    // The same pick is there already.
+    let s = closed(&[], "answer", &owners("Postgres", -MINUTE));
+    options(&s);
+    let out = answer(&s, "1", &[]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(json(&out.stdout)["already_recorded"], json!(true));
 }

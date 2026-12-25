@@ -401,6 +401,8 @@ pub struct Pick {
     pub end: u64,
     /// When the pick was made, in milliseconds since the epoch.
     pub at: Option<i64>,
+    /// When the prompt it was made in was put to the owner, in the same unit.
+    pub asked_at: Option<i64>,
     /// Whether the record holds anything past the turn the pick was made in,
     /// or a line there it can't read or place. False only when the pick's own
     /// turn is still the latest; what came after it is then not judged.
@@ -415,6 +417,7 @@ impl Pick {
             turn: String::new(),
             end,
             at,
+            asked_at: None,
             ended: true,
             since: Err(Doubt::Place),
         }
@@ -993,6 +996,13 @@ fn turn_of(e: &Value) -> Option<&str> {
         .filter(|p| !p.is_empty())
 }
 
+/// When the harness wrote an entry, in milliseconds since the epoch.
+fn time_of(e: &Value) -> Option<i64> {
+    e.get("timestamp")
+        .and_then(Value::as_str)
+        .and_then(parse_timestamp)
+}
+
 /// The items of an entry's message content.
 fn parts(e: &Value) -> &[Value] {
     e.pointer("/message/content")
@@ -1016,6 +1026,7 @@ pub fn read(path: &Path, call: &str, position: usize) -> Option<Pick> {
     let mut end = 0u64;
     let mut called = false;
     let mut asked: Option<Asked> = None;
+    let mut asked_at = None;
     // The pick's turn, the offset past it and its time.
     let mut pick: Option<(String, u64, Option<i64>)> = None;
     let mut since = Since::default();
@@ -1062,6 +1073,7 @@ pub fn read(path: &Path, call: &str, position: usize) -> Option<Pick> {
                     calls.insert(id.to_string(), Call::Question(shown.to_vec()));
                     if id == call {
                         called = true;
+                        asked_at = time_of(&e);
                         asked = position
                             .checked_sub(1)
                             .and_then(|i| shown.get(i))
@@ -1083,11 +1095,8 @@ pub fn read(path: &Path, call: &str, position: usize) -> Option<Pick> {
                         .iter()
                         .any(|p| is(p, "type", "tool_result") && is(p, "tool_use_id", call))
                 {
-                    let at = e
-                        .get("timestamp")
-                        .and_then(Value::as_str)
-                        .and_then(parse_timestamp);
-                    pick = Some((turn_of(&e).unwrap_or_default().to_string(), end, at));
+                    let turn = turn_of(&e).unwrap_or_default().to_string();
+                    pick = Some((turn, end, time_of(&e)));
                 }
             }
             None if pick.is_none() => {}
@@ -1113,6 +1122,7 @@ pub fn read(path: &Path, call: &str, position: usize) -> Option<Pick> {
     Some(Pick {
         end,
         at,
+        asked_at,
         ended,
         since: if unread {
             Err(Doubt::Record)

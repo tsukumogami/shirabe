@@ -41,6 +41,7 @@ pub mod about;
 pub mod answer;
 pub mod attempt;
 pub mod content;
+pub mod held;
 pub mod kept;
 pub mod koto;
 pub mod ladder;
@@ -4968,6 +4969,9 @@ struct AnswerReady {
     /// What the owner typed between the pick and now, read by the caller as
     /// unrelated to the question. Empty for a pick from the latest turn.
     since: Vec<late::Typed>,
+    /// What koto couldn't read that could hold another answer, for the
+    /// output to name.
+    not_read: Vec<Value>,
 }
 
 /// What `answer`'s reads found.
@@ -5088,7 +5092,7 @@ fn answer_owed(a: &AnswerArgs, known: &AnswerKnown, cause: &Failure) -> Failure 
     let until = if a.typed {
         "It works only in this turn: once the turn ends the answer can't be recorded, and the question has to be asked again."
     } else {
-        "It works in a later turn too, unless the question has been put to them again; if the owner has typed something since the pick, it prints that first and says how to go on."
+        "It works in a later turn too, unless the question has been put to them again, but a later turn records the pick only when koto reports no part of the question's records that it couldn't read: otherwise the owner is asked again. If the owner has typed something since the pick, it prints that first and says how to go on."
     };
     f.message
         .push_str(&format!(" Allow the command {whole} seconds. {until}"));
@@ -5173,7 +5177,7 @@ fn cross_machine_key(
         let next = if typed {
             "The owner's answer isn't recorded, and the question has to be asked again: a typed reply can be recorded only in the turn it is given in"
         } else {
-            "The owner's pick isn't recorded, and it isn't lost: run the same command again from this harness session once that read works or a key is enrolled here (`koto owner trust`). A later turn is fine, unless the question has been put to them again"
+            "The owner's pick isn't recorded, and it isn't lost: run the same command again from this harness session once that read works or a key is enrolled here (`koto owner trust`). A later turn is fine, unless the question has been put to them again, but it records the pick only when koto reports no part of the question's records that it couldn't read: otherwise the owner is asked again"
         };
         Err(Failure::refused(
             "key",
@@ -5421,6 +5425,7 @@ fn answer_reads(a: &AnswerArgs, known: &mut AnswerKnown) -> Result<Ready, Failur
             redirected,
             typed: Some(t),
             since: Vec::new(),
+            not_read: Vec::new(),
         })));
     }
     let redirected = a.in_.as_deref() == Some(raiser.as_str());
@@ -5492,6 +5497,8 @@ fn answer_reads(a: &AnswerArgs, known: &mut AnswerKnown) -> Result<Ready, Failur
         }
         .with("identity", json!(a.identity))
     })?;
+    // Before what was typed since: no flag passes over what koto holds.
+    let not_read = held::check(&a.identity, &h, record.as_deref(), &call, position)?;
     let (shown, left) = late::page(&since, a.unrelated_through.as_deref());
     if let Some(last) = shown.last() {
         let flag = retry_read_timeout(a.read_timeout, true);
@@ -5538,6 +5545,7 @@ fn answer_reads(a: &AnswerArgs, known: &mut AnswerKnown) -> Result<Ready, Failur
         redirected,
         typed: None,
         since,
+        not_read,
     })))
 }
 
@@ -5549,7 +5557,9 @@ fn answer_reads(a: &AnswerArgs, known: &mut AnswerKnown) -> Result<Ready, Failur
 /// A pick from an earlier turn replaces no close at all. One from the latest
 /// turn is the owner's newest word only when it was made after their other
 /// one, which may have come from another session: it is held back when that
-/// can't be shown. koto itself refuses the same pick recorded twice.
+/// can't be shown. On a question raised with options, koto takes no later
+/// pick once it is settled, so no pick replaces that. koto itself refuses
+/// the same pick recorded twice.
 ///
 /// The question is read before the write, so an answer recorded elsewhere
 /// between the two isn't seen.
@@ -5567,8 +5577,10 @@ fn against_close(
     let answered = close.pointer("/decider/kind").and_then(Value::as_str) == Some("person");
     let reply = record.and_then(|p| answer::reply_text(p, call, position));
     let same = answered && reply.is_some() && reply.as_deref() == field("text");
+    // koto lets the owner's pick past a session's "no longer needed".
+    let settled = h.has_options() && field("kind") != Some("moot");
     let pick = record.and_then(|p| late::read(p, call, position));
-    if let Some(p) = pick.filter(|p| !p.ended) {
+    if let Some(p) = pick.filter(|p| !p.ended && !settled) {
         let owners = answered || field("kind") == Some("settled-on-intent");
         let closed_at = field("time").and_then(crate::question_guard::parse_timestamp);
         let newer = p.at.zip(closed_at).is_some_and(|(p, c)| p > c);
@@ -5603,9 +5615,14 @@ fn against_close(
     } else {
         ""
     };
+    let next = if settled {
+        format!("The question has options of its own, so what is recorded stands, and koto takes no other pick on it. If the owner wants something else now, raise a new question whose text names {identity} (`shirabe question raise`), and put that one to them")
+    } else {
+        "If the owner may want something else now, put the question to them again in a new prompt with the header, text and options of the one this pick was made in (`render` refuses a closed question), and run this command in the turn they answer, without --call and --position".to_string()
+    };
     Err(Failure::refused(
         "answered",
-        format!("{identity} {what}, printed in closed_by, and this pick can't be shown to be the same or the owner's newer word, so nothing was recorded. No flag changes that: a pick kept back this way never replaces what is there.{unprinted} Read the entry with `koto decisions show {session} {id}`. If the pick may be what the owner wants now, ask them which one stands"),
+        format!("{identity} {what}, printed in closed_by, and this pick can't be shown to be the same or the owner's newer word, so nothing was recorded. No flag changes that: a pick kept back this way never replaces what is there.{unprinted} Read the entry with `koto decisions show {session} {id}`. {next}"),
     )
     .with("identity", json!(identity))
     .with(
@@ -5743,6 +5760,7 @@ fn answer_write(a: &AnswerArgs, r: AnswerReady) -> Result<Value, Failure> {
         redirected,
         typed,
         since,
+        not_read,
     } = r;
     let in_arg = format!("--in={}", resolved.name);
     let by_arg = format!("--by=person:{OWNER}");
@@ -5859,9 +5877,14 @@ fn answer_write(a: &AnswerArgs, r: AnswerReady) -> Result<Value, Failure> {
     // The pick is stored first, since it is what matters; the words are for
     // checking the judgement afterwards, and losing them fails nothing.
     let kept = (!since.is_empty()).then(|| late::keep(&session, &later_key, &a.identity, &since));
-    let with_kept = |f: Failure| match &kept {
-        Some(k) => f.with("typed_since_kept", k.clone()),
-        None => f,
+    let with_kept = |mut f: Failure| {
+        if !not_read.is_empty() {
+            f = f.with("not_read", json!(not_read));
+        }
+        match &kept {
+            Some(k) => f.with("typed_since_kept", k.clone()),
+            None => f,
+        }
     };
     // From here koto holds the answer. A failed read-back is not a refusal:
     // it exits 7 with the entry, so the caller does not answer again and run
@@ -5905,6 +5928,9 @@ fn answer_write(a: &AnswerArgs, r: AnswerReady) -> Result<Value, Failure> {
     let mut out = annotate(out, &resolved);
     if redirected {
         out["redirected_from"] = json!(raiser);
+    }
+    if !not_read.is_empty() {
+        out["not_read"] = json!(not_read);
     }
     if let Some(k) = kept {
         out["typed_since_kept"] = k;

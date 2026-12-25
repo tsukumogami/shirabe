@@ -1105,11 +1105,25 @@ impl History {
             .or_else(|| self.raw.get("closed_by").filter(|c| !c.is_null()))
     }
     pub fn entries(&self) -> &[Value] {
+        self.listed().unwrap_or(&[])
+    }
+    /// As [`History::entries`], with `None` where koto printed no list, for a
+    /// caller an empty list would mislead.
+    pub fn listed(&self) -> Option<&[Value]> {
         self.raw
             .get("entries")
             .and_then(Value::as_array)
             .map(Vec::as_slice)
-            .unwrap_or(&[])
+    }
+    /// The identity of the question this one was handed on from, when a
+    /// session inherited it.
+    pub fn adopted_from(&self) -> Option<&str> {
+        self.q("adopted_from").and_then(Value::as_str)
+    }
+    /// Whether the question was raised with options of its own. koto takes no
+    /// later pick on one that has an answer.
+    pub fn has_options(&self) -> bool {
+        self.q("options").is_some_and(Value::is_array)
     }
 
     /// Whether any counted carry moved the question while it waited on

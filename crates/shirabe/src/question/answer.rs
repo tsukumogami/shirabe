@@ -222,8 +222,9 @@ fn each_question(path: &std::path::Path, mut f: impl FnMut(&str, usize, &Value))
 /// The person's reply to the question at `position` (1-based) of
 /// question-tool call `call`: the answer the harness recorded for that
 /// question's text in the call's result. `None` when the record holds no
-/// result for the call. Read only to refuse a reply that carries a secret's
-/// shape; never printed.
+/// result for the call. Read to refuse a reply that carries a secret's shape,
+/// to tell whether it is the answer already in effect, and to print a pick
+/// that isn't recorded.
 pub fn reply_text(path: &std::path::Path, call: &str, position: usize) -> Option<String> {
     let file = File::open(path).ok()?;
     let mut reader = BufReader::new(file);
