@@ -38,6 +38,13 @@
 set -uo pipefail
 . "$(dirname "$0")/../../scripts/lib/koto-test-guard.sh" || exit 1
 
+# The probe budget for this suite. The preflight gives each probe 2 seconds
+# unless this variable says otherwise, and on a loaded host even a stand-in
+# can need longer than that to start. Here the budget only ends a hang, so it is
+# generous; a case that tests a slow tool gives that tool a small one.
+SHIRABE_PREFLIGHT_BUDGET=30
+export SHIRABE_PREFLIGHT_BUDGET
+
 # The entry point runs under LC_ALL=C and the filter's character classes are
 # byte ranges. A unit case under the developer's UTF-8 locale would be testing
 # collation semantics the check never sees.
@@ -510,7 +517,9 @@ assert_has "tsuku that exits 1 on TERM: update mode keeps its lead-in" \
     printf '#schema\ttool-routes/v1\n'
     printf 'jq\ttsuku\tany\ttsuku tsuku-info\ttsuku install jq@latest\t-\n'
 } >"$ROUTEDIR/tool-routes.tsv"
+PREFLIGHT_PROBE_BUDGET="$SAVED_BUDGET"
 route_case linux "$DRIVERS" jq install
+PREFLIGHT_PROBE_BUDGET=1
 assert_has "fast refusal: the route is still reported as not knowing the tool" \
     "$(prose "$ROUTE_OUT")" "tsuku resolves, but does not know jq"
 assert_lacks "fast refusal: no command is printed" "$ROUTE_OUT" "tsuku install jq"
@@ -528,6 +537,18 @@ assert_lacks "slow tsuku, brew resolves: the unconfirmed command is not printed"
 assert_eq "slow tsuku, brew resolves: exactly one command" "1" "$(indented_lines "$ROUTE_OUT")"
 
 PREFLIGHT_PROBE_BUDGET="$SAVED_BUDGET"
+
+# split_budget <verb>: shell code that gives a route driver's <verb> call a
+# 1-second budget and every other call the suite's. Some cases below need one
+# call ended and another answered, and one small budget for both would make the
+# answered call depend on the host's speed.
+split_budget() {
+    printf 'eval "unsplit_$(declare -f preflight_route_run)"\n'
+    printf 'preflight_route_run() {\n'
+    printf '    if [ "$2" = "%s" ]; then PREFLIGHT_PROBE_BUDGET=1; else PREFLIGHT_PROBE_BUDGET=%s; fi\n' "$1" "$SAVED_BUDGET"
+    printf '    unsplit_preflight_route_run "$@"\n'
+    printf '}\n'
+}
 
 echo
 echo "--- a route from a distributed source tsuku hasn't registered ---"
@@ -607,7 +628,8 @@ SLOWSRC=$(mktmp)
     printf 'exit 6\n'
 } >"$SLOWSRC/tsuku"
 chmod +x "$SLOWSRC/tsuku"
-PREFLIGHT_PROBE_BUDGET=1
+WHOLE_ROUTE_RUN=$(declare -f preflight_route_run)
+eval "$(split_budget install)"
 {
     printf '#schema\ttool-routes/v1\n'
     printf 'niwa\ttsuku\tany\ttsuku tsuku-source tsukumogami/niwa\ttsuku install tsukumogami/niwa\t-\n'
@@ -615,6 +637,7 @@ PREFLIGHT_PROBE_BUDGET=1
 SLOW_T0=$(date +%s)
 route_case linux "$SLOWSRC" niwa install
 SLOW_T1=$(date +%s)
+eval "$WHOLE_ROUTE_RUN"
 PREFLIGHT_PROBE_BUDGET="$SAVED_BUDGET"
 assert_has "slow dry run: the install command is still named" \
     "$ROUTE_OUT" "  tsuku install tsukumogami/niwa"
@@ -622,7 +645,9 @@ assert_has "slow dry run: the report says the dry run did not finish in time" \
     "$(prose "$ROUTE_OUT")" "tsuku did not finish a dry run of tsuku install tsukumogami/niwa within the 1-second budget this check gives it, so whether it knows niwa is unconfirmed."
 assert_lacks "slow dry run: no no-route enumeration" \
     "$(prose "$ROUTE_OUT")" "No install route is available"
-if [ $(( SLOW_T1 - SLOW_T0 )) -le 4 ]; then
+# The bound leaves room for `info` to answer slowly, and stays under the 30
+# seconds the dry run sleeps.
+if [ $(( SLOW_T1 - SLOW_T0 )) -le 20 ]; then
     pass "slow dry run: the route check returns within the budget and its grace"
 else
     fail "slow dry run: the route check took $(( SLOW_T1 - SLOW_T0 ))s against a 1s budget"
@@ -1082,11 +1107,12 @@ cp "$SLOWDRIVER/tsuku" "$SLOWE2E/tsuku"
     printf 'exit 2\n'
 } >"$SLOWE2E/koto"
 chmod +x "$SLOWE2E/koto"
-write_decl "$ROOT" "slowtsuku" 'koto\t-\t-\talways' 'niwa\t-\t-\talways'
-SHIRABE_PREFLIGHT_BUDGET=1
-export SHIRABE_PREFLIGHT_BUDGET
-run_preflight "$ROOT" "slowtsuku" "$SLOWE2E:$OSPATH_LINUX" "/nonexistent"
-unset SHIRABE_PREFLIGHT_BUDGET
+# koto's own version has to be read, so only tsuku's `info` gets the small
+# budget, through this root's copy of the reporter.
+SLOWROOT=$(new_root)
+split_budget info >>"$SLOWROOT/scripts/lib/preflight-report.sh"
+write_decl "$SLOWROOT" "slowtsuku" 'koto\t-\t-\talways' 'niwa\t-\t-\talways'
+run_preflight "$SLOWROOT" "slowtsuku" "$SLOWE2E:$OSPATH_LINUX" "/nonexistent"
 assert_has "slow tsuku end to end: koto below the floor is reported" \
     "$(prose "$RUN_OUT")" "koto 0.30.0 is installed."
 assert_has "slow tsuku end to end: koto's upgrade command is named" \
