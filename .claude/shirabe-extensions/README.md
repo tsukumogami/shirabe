@@ -197,13 +197,18 @@ paths still select about 119 to 121 of the 127 suites. A plain script selects fa
 the walking suites among them. Measured with the `cost` rows: the CPU seconds summed, and
 the shortest wall time those rows allow at four suites at a time (the sum over four, or the
 costliest suite when that's longer). A loaded host takes far longer than that. The table was
-taken at 127 suites; the skill has more now, so read it for the proportions.
+taken at 127 suites, with the `cost` rows as they stood then (9c720f9f7, November 2026).
+The skill has more suites now and its rows were measured again on another scale, so read
+the table for the proportions and don't set its seconds beside today's rows.
 
 `check-skill.sh` picks how many suites run at once from the host: half the processors, at
 least 4 and at most 14, and no more than one per GiB of memory. Script cases follow the same
 rule with a minimum of 1 instead of 4, since each has its own 300-second limit. On a machine
-you share, set `CHECK_SKILL_JOBS` to lower both for a run you start yourself. A run that a
-koto gate starts doesn't see it: koto clears the environment for its gates and actions.
+you share, set `CHECK_SKILL_JOBS` for a run you start yourself. It sets both numbers to its
+value, so on a small machine it can raise the script cases: 4 processors give 4 suites and
+2 cases, and `CHECK_SKILL_JOBS=3` runs 3 of each. To lower both, set it below the number of
+script cases the run prints at its start. A run that a koto gate starts doesn't see it: koto
+clears the environment for its gates and actions.
 
 | Changed path | Suites | CPU seconds | At 4 jobs |
 |--------------|--------|-------------|-----------|
