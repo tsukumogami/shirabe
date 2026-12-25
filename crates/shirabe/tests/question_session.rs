@@ -1897,7 +1897,7 @@ fn a_combined_read_stopped_at_its_cap_names_a_retry_that_records_the_answer() {
     let s = Standin::new();
     let mut c = answer_across(&s, "here", Value::Null);
     c.env("SHIRABE_KOTO_READ_TIMEOUT", "2");
-    s.write("slow", "decisions open --person|4\n");
+    s.write("slow", "decisions open --person|3\n");
     let e = not_recorded(&s, &mut c, "koto_timeout");
     let line = e["retry_command"].as_str().unwrap();
     assert!(line.ends_with("--call-timeout 10 --read-timeout 8"), "{e}");
@@ -1924,7 +1924,7 @@ fn the_seconds_to_allow_are_summed_from_the_limits_in_force() {
     let mut c = answer_across(&s, "here", Value::Null);
     c.env("SHIRABE_KOTO_READ_TIMEOUT", "2");
     c.env("SHIRABE_KOTO_CALL_TIMEOUT", "20");
-    s.write("slow", "decisions open --person|4\n");
+    s.write("slow", "decisions open --person|3\n");
     let e = not_recorded(&s, &mut c, "koto_timeout");
     // The retry's 8 for the combined read, 200 for the reads that share a
     // limit, and three calls of 20. It carries the 20, so it takes as long
