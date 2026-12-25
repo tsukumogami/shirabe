@@ -146,6 +146,13 @@ jobs:
           CHECK_KOTO_RELEASE_REQUIRE_YQ: "1"
         run: bash scripts/check-koto-release_test.sh
 
+      # check-koto-release_test.sh reads the templates with yq.
+      - name: Install the pinned yq (macOS)
+        if: runner.os == 'macOS'
+        uses: ./.github/actions/setup-suites
+        with:
+          yq: 'true'
+
       - name: Run koto-open suite on the bash 3.2 floor (macOS, system bash)
         if: runner.os == 'macOS'
         run: scripts/check-bash-floor.sh --backend system koto-open
