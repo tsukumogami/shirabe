@@ -116,13 +116,34 @@
 #   - calls the floor runner on the list in a step with no `if`, with none of
 #     the variables set that divide a suite's run;
 #   - sits in a workflow that starts on a push to main, whose paths cover the
-#     list, the workflow and every script the list names.
+#     list, the workflow, every script the list names and, when the list's
+#     suites use yq ("yq comes from one place" below), setup-suites'
+#     action.yml: nothing else would run them on macOS with a new yq.
+#     (check-ci-layout.sh holds a workflow's pull request paths to its push
+#     paths.)
 # A row fails the check when its list doesn't exist, when it gives no reason,
 # when no job runs the list so, when macos-floor.yml runs the list too (as a
 # folded, floor-only or own suite, or by name), and when it is repeated. A list
 # whose row fails, and which some macOS job still names, goes back into
 # --suites until the row is fixed, so a broken row costs macOS time and never a
 # suite's macOS run.
+#
+# yq comes from one place. A suite needs yq when a script its list names, or the
+# script such a `<name>_test.sh` tests (`<name>.sh` beside it), has the word `yq`
+# on a line that isn't a full-line comment and doesn't say `yq is required`. The
+# skill gate's list stands for every skill's script suites too, since the gate
+# runs them. Every macOS job that hands such a list to the floor runner,
+# macos-floor.yml's included, must take yq from a setup-suites step with
+# `yq: 'true'`, so no job runs on whatever yq the runner has, or on none. Any
+# other line that only names yq counts: one suite too many costs a small
+# download, and one too few is the drift this is here to stop. A suite that
+# reaches yq only through a library it sources or another script it starts
+# isn't found, nor is one a job starts without the floor runner.
+#
+# The yq scripts/check-bash-floor.sh puts in its Linux image must be the
+# action's as well: FLOOR_YQ_VERSION is the action's YQ_VERSION and
+# FLOOR_YQ_SHA256_AMD64 its YQ_SHA256. FLOOR_YQ_SHA256_ARM64 is compared with
+# nothing, since the action downloads no Linux arm64 yq.
 #
 # The same parse gives macos-floor.yml its suites (--suites), so the suites it
 # runs and the suites this checks can't disagree, and gives
@@ -164,6 +185,9 @@
 #                                 recorded ones (the tests)
 #   CHECK_MACOS_FLOOR_SETUP_LISTS the directory of floor lists (the tests);
 #                                 default scripts/bash-floor
+#   CHECK_MACOS_FLOOR_SETUP_ROOT  the tree the lists' scripts and the floor
+#                                 runner are read from (the tests); default
+#                                 this repository
 #
 # Requires mikefarah yq v4 (to read the YAML) and python3.
 #
@@ -171,8 +195,8 @@
 #   0 -- the setups match and every suite runs in one job (or, with --suites,
 #        --all-suites or --workflows, the list was printed)
 #   1 -- one or more mismatches, each printed with the suite and the steps
-#   2 -- a workflow or the setup-suites action could not be read, no floor
-#        suite was found, or a prerequisite is missing
+#   2 -- a workflow, the setup-suites action or scripts/check-bash-floor.sh could
+#        not be read, no floor suite was found, or a prerequisite is missing
 
 set -uo pipefail
 
@@ -216,10 +240,11 @@ if [ "$MODE" = check ]; then
     fi
 fi
 
-python3 - "$MODE" "$T/json" "$T/action.json" "${CHECK_MACOS_FLOOR_SETUP_LISTS:-$REPO_ROOT/scripts/bash-floor}" <<'PY'
-import json, os, re, sys
+python3 - "$MODE" "$T/json" "$T/action.json" "${CHECK_MACOS_FLOOR_SETUP_LISTS:-$REPO_ROOT/scripts/bash-floor}" \
+    "${CHECK_MACOS_FLOOR_SETUP_ROOT:-$REPO_ROOT}" <<'PY'
+import glob, json, os, re, sys
 
-mode, json_dir, action_file, lists_dir = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+mode, json_dir, action_file, lists_dir, root = sys.argv[1:6]
 # The safety net: the one workflow that runs the floor suites after merge
 # whatever the merge changed, all but the NOT_DAILY lists.
 NET = "macos-floor.yml"
@@ -458,6 +483,37 @@ def list_scripts(suite):
             and not re.match(r"(?:workflow|needs|cost|slice):", l)]
 
 
+# The word yq on a line that isn't a full-line comment and doesn't say `yq is
+# required`: such a line tells the user about yq and doesn't run it. A script
+# that does run yq has it on another line too.
+YQ_LINE = re.compile(r"^(?![ \t]*#)(?!.*\byq is required\b).*\byq\b", re.M)
+SKILL_GATE = "scripts/skill-gate.sh"
+
+
+def names_yq(path):
+    try:
+        with open(os.path.join(root, path), errors="replace") as fh:
+            return bool(YQ_LINE.search(fh.read()))
+    except OSError:
+        return False
+
+
+def needs_yq(suite):
+    """The first script that makes this suite one that needs yq, or None."""
+    if not os.path.isfile(os.path.join(lists_dir, f"{suite}.list")):
+        return None
+    scripts = list_scripts(suite)
+    if SKILL_GATE in scripts:
+        scripts += sorted(os.path.relpath(p, root) for p in
+                          glob.glob(os.path.join(root, "skills/*/scripts/*_test.sh")))
+    for script in scripts:
+        tested = re.sub(r"_test\.sh$", ".sh", script)
+        for path in dict.fromkeys((script, tested)):
+            if names_yq(path):
+                return path
+    return None
+
+
 def why_not_run(suite, wf_name, job_name, step):
     """What keeps this floor call from being a real run of the list after a
     change to it lands on main, or None."""
@@ -489,6 +545,8 @@ def why_not_run(suite, wf_name, job_name, step):
     if odd:
         return f"its workflow's push paths hold {odd[0]!r}, which this check doesn't read"
     wanted = [f"scripts/bash-floor/{suite}.list", f".github/workflows/{wf_name}"]
+    if needs_yq(suite):
+        wanted.append(f"{SETUP_SUITES[2:]}/action.yml")
     for path in wanted + list_scripts(suite):
         if not any(path_matches(str(p), path) for p in paths):
             return f"its workflow's push paths don't cover {path}"
@@ -657,6 +715,54 @@ for entry in suites.values():
         entry["tools"], entry["steps"] = read_setup(entry["setup"])
 
 
+def gives_yq(job, floor_at, suite):
+    """Whether a setup-suites step before the floor call gives this suite yq."""
+    for step in (job.get("steps") or [])[:floor_at]:
+        if not isinstance(step, dict) or str(step.get("uses") or "") != SETUP_SUITES:
+            continue
+        cond = str(step.get("if") or "").strip()
+        if cond and not re.fullmatch(r"runner\.os\s*==\s*'macOS'", cond) and not (
+                SUITE_IF.match(cond) and suite in re.findall(SUITE_CLAUSE, cond)):
+            continue
+        value = (step.get("with") or {}).get("yq")
+        if literal(value) or (SUITE_INPUT.match(str(value))
+                              and suite in re.findall(SUITE_CLAUSE, str(value))):
+            return True
+    return False
+
+
+def need_yq(suite, wf_name, job_name, job, floor_at):
+    script = needs_yq(suite)
+    if script and not gives_yq(job, floor_at, suite):
+        problems.append((suite, f"{script} names yq, but {wf_name} job {job_name} doesn't get it from "
+                         "setup-suites: give the job a setup-suites step with yq: 'true' before "
+                         "its floor step"))
+
+
+for suite, calls in sorted(floor_calls.items()):
+    for wf_name, job_name, step in calls:
+        job = workflows[wf_name]["jobs"][job_name]
+        at = next(i for i, s in enumerate(job["steps"]) if s is step)
+        need_yq(suite, wf_name, job_name, job, at)
+
+# The floor runner's own yq, for its Linux image, against the action's.
+RUNNER = "scripts/check-bash-floor.sh"
+action_yq = next((s["env"] for s in (action.get("runs") or {}).get("steps") or []
+                  if "YQ_VERSION" in (s.get("env") or {})), {})
+try:
+    with open(os.path.join(root, RUNNER)) as fh:
+        runner_text = fh.read()
+except OSError as err:
+    print(f"check-macos-floor-setup: could not read {RUNNER}: {err}", file=sys.stderr)
+    sys.exit(2)
+for ours, theirs in (("FLOOR_YQ_VERSION", "YQ_VERSION"), ("FLOOR_YQ_SHA256_AMD64", "YQ_SHA256")):
+    found = re.search(rf"(?m)^{ours}=[\"']?([^\s\"'#]+)", runner_text)
+    have, want = found and found.group(1), action_yq.get(theirs)
+    if have is None or want is None or have != str(want):
+        problems.append(("(yq pin)", f"{RUNNER} has {ours} {have or 'nowhere'}, and setup-suites' "
+                         f"action.yml has {theirs} {want or 'nowhere'}; the two must be the same yq"))
+
+
 def show(tools, steps):
     return f"tools {json.dumps(sorted(tools))}, steps {json.dumps(steps)}"
 
@@ -815,6 +921,7 @@ if folded and not folded_jobs:
 for job_name, job, floor_at in matrix_jobs:
     have, net_checkout = job_setup(job_name, job, floor_at, alone, per_suite=True)
     for suite in alone:
+        need_yq(suite, NET, job_name, job, floor_at)
         own = suites[suite]
         if own.get("net"):
             continue
@@ -849,6 +956,7 @@ for job_name, job, floor_at in folded_jobs:
                          "      fix: give the folded job's setup-suites step exactly the tools its "
                          "suites' own jobs install, and no other step"))
     for suite in folded:
+        need_yq(suite, NET, job_name, job, floor_at)
         if not suites[suite].get("net"):
             compare_floor_step(suite, job_name, job, floor_at, net_checkout)
 
@@ -875,6 +983,7 @@ for suite in sliced:
         problems.append((suite, f"{NET} job {job_name} is named {job.get('name')!r}, not "
                          f"{want_name!r}, the name scripts/macos-floor-verdict.sh reads"))
     have, net_checkout = job_setup(job_name, job, floor_at, [suite], per_suite=False, kind="sliced")
+    need_yq(suite, NET, job_name, job, floor_at)
     own = suites[suite]
     if own.get("net"):
         continue

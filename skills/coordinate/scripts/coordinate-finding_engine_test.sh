@@ -222,7 +222,7 @@ mb $HC asked --repo "$W" --finding 2 --to person --outcome raised --question "$Q
 eq "5: the raised question returns to wait" wait "$(at --with-data '{"asked": "raised"}')"
 eq "5: unanswered, it is owed nothing yet" "true|null" "$(fact '"\(.verdict != "closable")|\(.person_answer)"')"
 jq -n '{open: false, answer: {session: "anchor-owner", id: "000000000902"}}' > "$KOTO_ANSWERS/history-$(akey "$Q")"
-jq -n --arg s "$S" '{status: "in-effect", decision: {kind: "answer", decider: {kind: "person"},
+jq -n --arg s "$S" '{status: "in-effect", reading: "verified", decision: {kind: "answer", decider: {kind: "person"},
     subject: {text: "local-close"}, target: {id: $s, decision: "000000000901"}, time: "2026-12-06T11:00:00.000Z"}}' \
     > "$KOTO_ANSWERS/show-$(akey "anchor-owner_000000000902")"
 eq "5: the person's answer reaches finding_close" finding_close "$(tickm 2 "answer anchor-owner/000000000902")"

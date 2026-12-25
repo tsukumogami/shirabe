@@ -339,7 +339,8 @@ with every part a question must contain:
 
 There is one more optional part, `command`: the one command the ask is about,
 on one line of printable ASCII, for the person to read or copy. Nothing runs
-it. This version shows it, but don't raise an ask with it yet, because an older
+it. A session shows it alone in a fenced code block, as the render step below
+says. This version shows it, but don't raise an ask with it yet, because an older
 version can't present an ask that has it. Until every machine has this version,
 the command goes into the ask's text as now.
 
@@ -427,7 +428,12 @@ them: koto compares them with the stored question when the answer is
 recorded. The question tool shows neither a prompt's `commands` nor its
 `unknown_keys`, both by identity, so print them with the question: the command
 whole and as it stands, never run, and the keys by name, saying this version
-of shirabe doesn't show what they hold. A need renders with
+of shirabe doesn't show what they hold. Put each command alone in a fenced code
+block, so the person sees it exactly as stored: the fence at the start of its
+own line, the command on the line between, and the fence longer than any run of
+backquotes in the command, three at least. A prompt's or request's `text`
+already holds that block: show the `text` as it is, with no other fence around
+it. A need renders with
 `shirabe question render --need <identity>`, whose options are the ones the
 need was raised with. An entry under `requests` holds its own `command` and
 `unknown_keys`; print them the same way. A need `pending` lists as `unanswerable` was raised before needs

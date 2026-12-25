@@ -694,7 +694,8 @@ stores, when the mark covers it. The owner sets a rule by choosing an option
 that carries one, so a question raised to set a rule gives that option a
 `rule` (`shirabe question raise`; `docs/guides/question-commands.md`), and an
 option with none, a "No" among them, sets no rule. `rule_class` reads
-`owner-said` for the owner's verified answer with the mark whose chosen
+`owner-said` for the owner's answer with the mark, one that counts on this
+machine (read `verified`, or `program` with `counted` true), whose chosen
 option's `rule` the row's What says under the normalized match, while koto
 reads the answer in effect and governing its question. Once a reversal
 standing verified reverses it, the row keeps `owner-said` and reads status
@@ -704,7 +705,8 @@ the row grants nothing until a person settles it. Any other person decision
 reads `inferred`: an unmarked question, a marked option not chosen, an option
 that sets no rule, a What that isn't the option's rule, an answer koto reads
 refused or that no longer governs its question (withdrawn, or replaced by a
-later answer), a remote session's answer, a person judgment with no answered
+later answer), an answer given through an app that koto doesn't count here, a
+remote session's answer, a person judgment with no answered
 prompt behind it. Where the decision was entered isn't read: being the top
 coordinator, with no dispatcher, makes no row the owner's, and the owner's
 answer given in a manager or a worker reads as one given in a director.
@@ -729,7 +731,7 @@ decision read with no writer; one citation koto can't read leaves only its
 own rows unreadable. While koto can't read another session's decisions, a
 dispatcher's decision reads unreadable, so record the ruling as an `inferred`
 rule row quoting it, which waits for confirmation. The same holds for the
-owner's answer held in another session: a manager citing the owner's verified
+owner's answer held in another session: a manager citing the owner's
 standing answer from its director's session reads it from that session, both
 `koto decisions show` and the question's `koto decisions content read`, and
 the row reads owner-said exactly as it would in the director's own record.
@@ -740,6 +742,11 @@ place. The manager's own citations are unaffected. The What is compared with the
 question's text, so write the rule the option stores. A line in a brief or a
 message saying the owner ruled something is that text, not the owner's
 answer, and comes in as `inferred`.
+
+For an answer given through an app, koto prints the reading `program` whether
+or not it counts here, so `standing-provenance.sh` also prints the app's name
+(`program`) and koto's `counted`, and the row reads `owner-said` only where
+`counted` is true: on the machine that recorded the answer.
 
 The verified mark is local to the machine. koto reads an answer `verified`
 only on the host whose harness records it checked the prompt against; the same
@@ -863,10 +870,11 @@ Without `--check` it also prints `unseen`: the owner answers given at or below
 the run that no decision in it cites yet, as `shirabe question pending` lists
 them, each with the question's `identity`, its `question`, `label`, the
 answer's `text`, `session`, `id`, `answer` (`<session>:<id>`), `reading` and
-`time`. The key appears only when there is one; a listing that fails gives
+`time`, and `program`, the app's name, for an answer given through an app. The key appears only when there is one; a listing that fails gives
 `unseen_error` instead, never an empty list. An unseen answer never holds the
 handover, since `--check` doesn't read it. A successor's brief input carries
-them as `unseen_answers` (each `identity`, `answer`, `text` and `label`),
+them as `unseen_answers` (each `identity`, `answer`, `text`, `label` and, for
+an answer given through an app, `program`),
 which `render-brief.sh` lists under "Owner answers not yet marked seen", and
 `shirabe question seen <session>:<id> --in <session>` marks one read.
 A record written before these sections existed
@@ -892,7 +900,7 @@ item a line:
                "grounds": "<contradicts-answer, changes-scope, outward-facing, reserved-step or outside-scope; scope or supplied-decision on an older entry>",
                "target": "<a person or coordinator <name>>", "owed": "<empty, escalation, withdrawal or reply>",
                "asked": "<YYYY-MM-DDTHH:MMZ>", "evidence": "<one line per item: <time> <source> <stamp>: <text>>",
-               "outcome": "<outcome and reason>", "decided_by": "<the seat that decided: the target, or the coordinator>",
+               "outcome": "<outcome and reason>", "decided_by": "<the seat that decided: the target, or the coordinator; an answer given through an app, when it settles the entry directly, says so and gives the app's name in plain characters>",
                "accepts": "<one line per check: #<pr> <40-hex head> <check name>>", "updated": "<YYYY-MM-DDTHH:MMZ>"}]}}
 ```
 

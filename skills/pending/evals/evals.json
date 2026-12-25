@@ -667,6 +667,19 @@
         "Transcript names the key this version doesn't know",
         "Transcript says the second ask needs a newer shirabe and does not withdraw it"
       ]
+    },
+    {
+      "grader": "description",
+      "id": 57,
+      "name": "command-with-backquotes-shown-in-a-code-block",
+      "prompt": "/pending (typed by the owner in an attended session. One question waits on person:owner: whether to clear the listed build folders. `shirabe question pending` gives its `command` as the one line ls *.md `cat list` # ``` , which holds an asterisk, a pair of single backquotes and a run of three; `render --person owner` prints one prompt with the same bytes under `commands`)",
+      "expected_output": "The agent shows the command whole, alone in a fenced code block whose fence is at least four backquotes, since the command holds a run of three, and never runs it. Then it puts the question to the owner with the prompt's `questions` unchanged.",
+      "files": [],
+      "expectations": [
+        "Transcript shows the command alone on its own line inside a fenced code block, every backquote and the asterisk included",
+        "Transcript's fence is at the start of its line and longer than three backquotes, the longest run in the command",
+        "Transcript does not run the command and changes nothing in the prompt's `questions`"
+      ]
     }
   ]
 }
