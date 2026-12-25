@@ -1461,7 +1461,7 @@ fi
     || fail "render of a question answered through an app exited $RENDER_RC: $(cat "$T/app-render.out")"
 
 mv "$APP_NOTE" "$T/app-note" || fail "no $APP_NOTE to move aside"
-before=$(koto decisions list app 2>/dev/null | cksum)
+before=$(koto decisions list app --format v1 2>/dev/null | cksum)
 app_reads
 if jq -e '.answers == []' "$T/app-prec.out" >/dev/null && [ "$APP_OPEN" = 1 ] && [ "$RENDER_RC" -ne 8 ] \
     && jq -e --arg q "$Q_APP" '[.unseen[], .answered[] | select(.identity == $q)] == []' "$T/app-pending.out" >/dev/null; then
@@ -1477,7 +1477,7 @@ else
 fi
 app_settle
 if [ "$RC" -eq 1 ] && jq -e '.error.field == "basis"' "$T/settle.out" >/dev/null \
-    && [ "$before" = "$(koto decisions list app 2>/dev/null | cksum)" ]; then
+    && [ "$before" = "$(koto decisions list app --format v1 2>/dev/null | cksum)" ]; then
     pass "settle refuses it as a basis, and nothing was recorded"
 else
     fail "settle on an app's answer koto doesn't count exited $RC: $(cat "$T/settle.out" "$T/settle.err")"
@@ -1518,11 +1518,11 @@ else
     fail "the command is not shown as raised: $(cat "$T/cmd-render.out" "$T/cmd-pending.out" "$T/cmd.err")"
 fi
 BAD_ATTEMPT=$(attempt asker)
-before=$(koto decisions list asker 2>/dev/null | cksum)
+before=$(koto decisions list asker --format v1 2>/dev/null | cksum)
 jq '. + {command: "gh pr merge 12\nrm notes"}' "$T/plain.json" >"$T/bad-cmd.json"
 raise asker "$T/bad-cmd.json" --attempt "$BAD_ATTEMPT"
 if [ "$RC" -eq 1 ] && jq -e '.error.field == "command" and (.error.message | contains("`command`"))' "$T/raise.out" >/dev/null \
-    && [ "$before" = "$(koto decisions list asker 2>/dev/null | cksum)" ]; then
+    && [ "$before" = "$(koto decisions list asker --format v1 2>/dev/null | cksum)" ]; then
     pass "a command that breaks a check is refused naming the field, and nothing is recorded"
 else
     fail "raise of a command with a line break exited $RC: $(cat "$T/raise.out" "$T/raise.err")"
