@@ -577,3 +577,29 @@ fn a_turn_niwas_ledger_claims_is_denied_when_unattended() {
         "notification",
     );
 }
+
+/// The guard runs under the harness's 5 seconds. The setting that gives the
+/// question commands' koto calls longer changes nothing in it, whatever its
+/// value, and it runs no koto.
+#[test]
+fn the_question_commands_koto_limit_does_not_reach_the_guard() {
+    use std::os::unix::fs::PermissionsExt;
+    let h = Host::new();
+    let ran = h.path("koto-ran");
+    let bin = h.path("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let koto = bin.join("koto");
+    std::fs::write(&koto, format!("#!/bin/sh\n: > '{}'\n", ran.display())).unwrap();
+    std::fs::set_permissions(&koto, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:/usr/bin:/bin", bin.display());
+    for value in ["3600", "not a number"] {
+        let env = [
+            ATT,
+            ("SHIRABE_KOTO_CALL_TIMEOUT", value),
+            ("PATH", path.as_str()),
+        ];
+        assert_eq!(h.run(&h.input("typed-prompt"), &env), "", "{value}");
+        assert_deny(&h.run(&h.input("peer-message"), &env), value);
+        assert!(!ran.exists(), "{value}: the guard ran koto");
+    }
+}
