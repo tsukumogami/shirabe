@@ -515,7 +515,8 @@ Required checks and contracts (R12, R13, R14, R15, R16, R22, R23, R24):
 - Job renames in koto change its dependency-cache keys, so the implementing
   pull request and pull requests opened before the first default-branch run
   after merge start with cold caches.
-- The 20-job and 5-macOS limits are listed by plan in GitHub's documentation.
+- The 20-job limit and the 5-macOS limit of the time are listed by plan in
+  GitHub's documentation.
   That they are shared across the organization's repositories is inferred
   from the measurements, not quoted.
 
@@ -544,7 +545,7 @@ spare for a suite that has to run alone or a group that has to split. A
 
 **macOS legs stay on ready pull requests; fewer jobs is a second stage.**
 None of 51 sampled macOS jobs failed in shirabe, and 27 macOS legs against a
-cap of 5 is the tightest queue in the system. Moving them to push-to-main
+cap of 5 was the tightest queue in the system. Moving them to push-to-main
 plus the existing daily floor run would remove that queue, at the cost of
 seeing a BSD-userland or bash 3.2 regression after merge instead of before.
 One shirabe workflow already works that way. This PRD does not adopt it: R4

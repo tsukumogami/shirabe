@@ -132,10 +132,10 @@ expect "a workflow that is not YAML exits 2" 2 "$T/broken.yml" "cannot read any 
 expect "a workflow that isn't there exits 2" 2 "$T/none.yml" "cannot read any job"
 
 # This repository's own workflow, with no argument, as the pull-request check
-# runs it. Taking out either limit has to fail, so neither rests on the other.
-out=$(bash "$CHECK" 2>&1)
-if [ "$?" -eq 0 ] && grep -qF "(floor 5, coordinate 2, folded 1); the limit is 8" <<<"$out"; then
-    pass "this repository's macos-floor.yml runs at most 8 macOS jobs at once"
+# runs it. The jobs' shares aren't repeated here, so they can change within the
+# limit. Taking out either one has to fail, so neither rests on the other.
+if out=$(bash "$CHECK" 2>&1) && grep -qF "; the limit is 8" <<<"$out"; then
+    pass "this repository's macos-floor.yml keeps to its limit of 8 macOS jobs"
 else
     fail "this repository's macos-floor.yml: $out"
 fi
