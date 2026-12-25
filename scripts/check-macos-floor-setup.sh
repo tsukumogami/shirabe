@@ -130,18 +130,23 @@
 #
 # yq comes from one place. A suite uses yq when a script its list names, or the
 # script such a `<name>_test.sh` tests (`<name>.sh` beside it), runs yq as a
-# command or names it in the `for` list of tools it checks for; the skill
-# gate's list stands for every skill's script suites too, since the gate runs
-# them. Every macOS job that runs such a suite, macos-floor.yml's included,
-# must take yq from a setup-suites step with `yq: 'true'`, so no job runs on
-# whatever yq the runner has, or on none. A yq in a comment or in a quoted
-# message isn't a use.
+# command, plainly or behind a wrapper such as `timeout 5` or `env A=1`, looks
+# for it (`command -v`, `type`, `hash`, `which`), or names it in a `for` list,
+# the way a suite checks its tools. The skill gate's list stands for every
+# skill's script suites too, since the gate runs them. Every macOS job that
+# hands such a list to the floor runner, macos-floor.yml's included, must take
+# yq from a setup-suites step with `yq: 'true'`, so no job runs on whatever yq
+# the runner has, or on none. A yq in a comment, a quoted message or a heredoc
+# isn't a use.
 #
 # What the yq rule can't see: it reads those scripts' text and follows nothing
-# else. A suite that reaches yq only through a library it sources or another
-# script it starts isn't found, nor is a yq started by its path, from a
-# variable or inside a quoted `bash -c` command. Such a suite is found once
-# it checks for yq before it starts, as check-macos-suites_test.sh does.
+# else. It doesn't find a suite that reaches yq only
+#   - through a library it sources or another script it starts;
+#   - by its path, from a variable, or as an argument of a function of its own
+#     (`need yq`);
+#   - inside a heredoc or a quoted command (`bash -c 'yq ...'`);
+#   - after a `case` arm inside a `$(...)`, whose `)` it takes for the end.
+# Nor does it look at a macOS job that starts a suite without the floor runner.
 #
 # The yq scripts/check-bash-floor.sh puts in its Linux image must be the
 # action's as well: FLOOR_YQ_VERSION is the action's YQ_VERSION and
@@ -487,17 +492,68 @@ def list_scripts(suite):
 
 
 # yq where a command starts: first on the line, after an operator, a keyword or
-# assignments, or in `command -v yq`; or as a word of a `for` list, the way a
-# suite checks its prerequisites (`for tool in git python3 yq; do`).
+# a `case` arm, with any assignments and wrappers before it; or looked for; or a
+# word of a `for` list (`for tool in git python3 yq; do`).
+ASSIGN = r"(?:[A-Za-z_]\w*=\S*\s+)*"
 YQ_CALL = re.compile(
-    r"(?:^|[;&|({!`]|\b(?:then|do|else|if|elif|while|until|exec|xargs)\b|\bcommand\s+-v\b)\s*"
-    r"(?:[A-Za-z_]\w*=(?:\"[^\"]*\"|'[^']*'|[^\s\"'])*\s+)*yq(?=$|[\s;)&|])"
-    r"|\bfor\s+\w+\s+in\s(?:[^;\n]*\s)?yq(?=$|[\s;])", re.M)
+    r"(?:(?:^|[;&|({!`]|^\s*[^\s()][^()\n]*\)|\b(?:then|do|else|if|elif|while|until)\b)\s*" + ASSIGN +
+    r"(?:(?:command|exec|env|time|timeout|nice|nohup|xargs|sudo)\s+(?:(?:-\S+|\d\S*|\{\})\s+)*" + ASSIGN + r")*"
+    r"|(?<![\w-])(?:command\s+-[vV]|type|hash|which)\s+(?:[^\s;&|<>()]+\s+)*"
+    r"|\bfor\s+\w+\s+in\s(?:[^;\n]*\s)?)yq(?=$|[\s;)&|<>`])", re.M)
 SKILL_GATE = "scripts/skill-gate.sh"
 
 
-# A string on one line, unless it is double-quoted and runs a command.
-MESSAGE = re.compile(r"'[^'\n]*'|\"(?:[^\"`$\\\n]|\\.|\$(?!\())*\"")
+HEREDOC = re.compile(r"(?<!<)<<-?[ \t]*([\"']?)(\w+)\1([^\n]*)\n(?:.*?\n)??[ \t]*\2$", re.M | re.S)
+
+
+def shell_code(text):
+    """The commands of a shell script: its text without comments, heredocs and
+    what its strings say. A command substitution in a string stays, and so does
+    a string that is only `yq`."""
+    text = HEREDOC.sub(r"\3", re.sub(r"(?m)^\s*#.*$", "", text))
+    out, inside, i = [], [], 0  # inside: the open (, ` and " around text[i]
+    while i < len(text):
+        c, quoted = text[i], inside[-1:] == ['"']
+        if c == "\\":
+            out.append("" if quoted else " " if text[i + 1:i + 2] == "\n" else "_")
+            i += 1
+        elif c == '"':
+            if quoted:
+                inside.pop()
+                out.append('""')
+            elif text.startswith('"yq"', i):
+                out.append("yq")
+                i += 3
+            else:
+                inside.append(c)
+        elif c == "`":
+            if inside[-1:] == [c]:
+                inside.pop()
+            else:
+                inside.append(c)
+            out.append(c)
+        elif quoted:
+            if text.startswith("$(", i):
+                inside.append("(")
+                out.append("$(")
+                i += 1
+        elif c == "'":
+            ansi = i > 0 and text[i - 1] == "$"
+            end = re.compile(r"(?:[^'\\]|\\.)*'" if ansi else r"[^']*'", re.S).match(text, i + 1)
+            said = end.group()[:-1] if end else ""
+            out.append("yq" if said == "yq" else '""')
+            i = end.end() - 1 if end else len(text)
+        elif c == "#" and (i == 0 or text[i - 1] in " \t\n;&|("):
+            end = text.find("\n", i)
+            i = end - 1 if end >= 0 else len(text)
+        else:
+            if c == "(":
+                inside.append(c)
+            elif c == ")" and inside[-1:] == ["("]:
+                inside.pop()
+            out.append(c)
+        i += 1
+    return "".join(out)
 
 
 def calls_yq(path):
@@ -506,8 +562,7 @@ def calls_yq(path):
             text = fh.read()
     except OSError:
         return False
-    text = re.sub(r"(?m)^\s*#.*$", "", text)
-    return bool(YQ_CALL.search(MESSAGE.sub('""', text)))
+    return "yq" in text and bool(YQ_CALL.search(shell_code(text)))
 
 
 def uses_yq(suite):

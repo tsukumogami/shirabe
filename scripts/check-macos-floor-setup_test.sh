@@ -689,7 +689,7 @@ done
 
 # yq_tree: a clean tree whose demo suite runs yq. Its own job and
 # macos-floor.yml's matrix job both get yq from setup-suites. other only names
-# yq, in a comment and in messages, and gets none.
+# yq, in comments, messages and a heredoc, and gets none.
 yq_tree() {
     fresh
     NOT_DAILY=""
@@ -707,6 +707,13 @@ yq_tree() {
 echo "other: yq is required" # not yq either
 echo "install the tools; yq is one ($x)"
 printf '%s\n' 'needs jq (yq is optional)'
+true # it reads x; yq is what it reads it with
+echo "run $(date) first; yq is needed
+yq is needed here too"
+cat <<TEXT
+yq isn't run here
+TEXT
+echo "the end"
 EOF
     printf 'true\n' >"$ROOT/scripts/short_test.sh"
     yq -i '.jobs.test.steps |= [.[0], {"uses": "./.github/actions/setup-suites", "with": {"yq": "true"}}] + .[1:]' \
@@ -778,6 +785,11 @@ uses "the script a suite tests counts" scripts/other.sh 'if ! yq . x.yml; then e
 uses "a yq in a pipe counts" scripts/other_test.sh 'cat x.yml | A=1 yq .'
 uses "a yq in a string's command substitution counts" scripts/other_test.sh 'echo "is $(yq .a x.yml)"'
 uses "a list of the tools a suite checks for counts" scripts/other_test.sh 'for tool in git python3 yq; do'
+uses "a yq after a string that runs a command counts" scripts/other_test.sh '[ "$(uname)" = "Darwin" ] && yq . "$f"'
+uses "a yq in a case arm counts" scripts/other_test.sh '  a|b) yq . x.yml ;;'
+uses "a yq behind wrappers counts" scripts/other_test.sh 'timeout 5 env A=1 yq . x.yml'
+uses "a yq looked for beside other tools counts" scripts/other_test.sh 'command -v jq yq >/dev/null || exit 1'
+uses "a yq looked for with type counts" scripts/other_test.sh 'type "yq" >/dev/null 2>&1 || exit 1'
 yq_tree
 mkdir -p "$ROOT/skills/some/scripts"
 printf 'scripts/skill-gate.sh\n' >"$LISTS/other.list"
