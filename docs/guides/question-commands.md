@@ -1148,7 +1148,7 @@ Refusals:
   exit-10 error has: `retry`, `retry_command`, `retry_from` and
   `harness_session`. It still exits 1. A typed reply's says the question has to
   be asked again and carries no `retry`, and neither does the refusal for a
-  question raised on another machine. Enrolling an owner key on
+  question raised on another machine, which names that machine in `raised_on`. Enrolling an owner key on
   this machine (`koto owner trust`) makes the combined read unnecessary;
 - exit 10 when any other read before the write stops on time, the combined
   read at its cap included: nothing is recorded, and `retry` records it from

@@ -2151,6 +2151,7 @@ fn assert_run_again(s: &Standin, c: &mut assert_cmd::Command, read: &str) -> Val
     assert_eq!(e["retry_from"], json!("harness_session"), "{e}");
     assert_eq!(e["harness_session"], json!(HID), "{e}");
     assert!(e["retry_command"].is_string(), "{e}");
+    assert!(e.get("raised_on").is_none(), "{e}");
     let msg = e["message"].as_str().unwrap();
     assert!(
         msg.contains(
@@ -2187,6 +2188,7 @@ fn a_key_refusal_no_retry_can_change_carries_none() {
         .clone();
     let e = json(&out.stdout)["error"].clone();
     assert_eq!(e["field"], json!("key"), "{e}");
+    assert_eq!(e["raised_on"], json!("there"), "{e}");
     for field in ["owed", "retry", "retry_command"] {
         assert!(e.get(field).is_none(), "{field}: {e}");
     }

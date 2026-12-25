@@ -5507,7 +5507,10 @@ fn cross_machine_key(
                 untrusted::text(here),
                 untrusted::text(m),
             ),
-        )),
+        )
+        // What tells this refusal, which no retry changes, from one over a
+        // read that failed.
+        .with("raised_on", json!(untrusted::text(m)))),
         _ => refuse(format!(
             "koto's combined read at {at} names no machine for {identity}"
         )),

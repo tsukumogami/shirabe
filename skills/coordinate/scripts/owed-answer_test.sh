@@ -233,7 +233,7 @@ fresh
 err_file "$QA" harness_session h-owner
 bash "$OA" --session "$SR" --add "$T/err.json" > /dev/null 2>&1
 hist "$QA" true
-refusal key '{owed: true}'
+refusal key '{}'
 for _ in 1 2; do f=$(CLAUDE_CODE_SESSION_ID=h-owner retry); done
 eq "a refusal a retry can change stays owed, with the command's own message" "owed 2 the refusal for key" "$(jq -r '"\(.state) \(.tries) \(.cause)"' <<<"$f")"
 
@@ -242,9 +242,9 @@ fresh
 err_file "$QA" harness_session h-owner
 bash "$OA" --session "$SR" --add "$T/err.json" > /dev/null 2>&1
 hist "$QA" true
-refusal key '{}'
+refusal key '{raised_on: "there"}'
 for _ in 1 2; do f=$(CLAUDE_CODE_SESSION_ID=h-owner retry); done
-eq "a key refusal that isn't owed is asked again, run once" "ask_again 1" "$(jq -r .state <<<"$f") $(answers)"
+eq "a key refusal naming the other machine is asked again, run once" "ask_again 1" "$(jq -r .state <<<"$f") $(answers)"
 case "$(next_of "$QA")" in "answer it again: "*"answer it there, or enroll an owner key"*) ok "  ... its row saying what the owner can do" ;; *) bad "  ... its row saying what the owner can do" "$(next_of "$QA")" ;; esac
 
 echo "== an answer kept on this machine =="

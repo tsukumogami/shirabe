@@ -45,13 +45,13 @@
 #          typed something since the pick, so an agent reads it first.
 #        exit 1, field `turn` without `typed_since`, `records` or `reply`, and
 #          exit 9: ask_again. No retry changes these.
-#        exit 1, field `key` without `owed: true`: ask_again. The question was
+#        exit 1, field `key` with `raised_on`: ask_again. The question was
 #          raised on another machine, and only the owner can change what
 #          stands in the way, so the Next line says what they can do.
 #        a refusal carrying `kept`: kept. The answer is on this machine, and
 #          the root of the question's tree closes it with `relay_command`.
-#        anything else (10, 6, a timeout, field `key` with `owed: true`,
-#          another refusal): owed,
+#        anything else (10, 6, a timeout, field `key` over a read that
+#          failed, another refusal): owed,
 #          and tried again, the command's own message kept as the cause.
 #   4. after 0 or 7, the same bounded history read must show the question
 #      closed with an answer before the row leaves; a read that fails leaves
@@ -347,10 +347,10 @@ refusal() {
                 AS=ask_again CAUSE=${message:-refused for good (turn)}
             fi ;;
         1:key)
-            if jq -e '.owed == true' "$T/refusal.json" > /dev/null 2>&1; then
-                CAUSE=${message:-the retry exited $rc}
-            else
+            if jq -e '.raised_on | type == "string"' "$T/refusal.json" > /dev/null 2>&1; then
                 AS=ask_again CAUSE=$ELSEWHERE
+            else
+                CAUSE=${message:-the retry exited $rc}
             fi ;;
         1:records | 1:reply) AS=ask_again CAUSE="refused for good ($field)" ;;
         9:*) AS=ask_again CAUSE="refused for good (no person was attending)" ;;
