@@ -100,9 +100,10 @@
 #     answer for another. From a matrix those are the items of the key it
 #     names and what `include` entries set that key to; the other keys don't
 #     count, and neither does a group's name. A key or an `include` written as
-#     an expression counts as possibly macOS, and so does `matrix` in anything
-#     but a plain `matrix.key`. Other expressions aren't worked out: their text
-#     counts as one value. Callers in other repositories aren't seen: a job
+#     an expression counts as possibly macOS. So does any expression in
+#     `runs-on` but a plain `matrix.key`, `matrix.key.field` or `inputs.name`,
+#     or an input read as a JSON array when it starts with `[`. Callers in
+#     other repositories aren't seen: a job
 #     that takes its runner from an input and passes here can still get a
 #     macOS runner from one of them, so validate-docs.yml and pr-body.yml set a
 #     limit although this rule doesn't ask for it. A job that calls
@@ -603,8 +604,6 @@ def check_unique_names(workflows):
 
 # GitHub's own limit for a job that sets none, in minutes.
 DEFAULT_LIMIT = 360
-# Where an expression can take a value this check can't read in the file.
-UNREAD_VALUE = re.compile(r"\b(?:needs|vars|client_payload)\s*[.\[]|\binputs\s*\[")
 # A runner that is another system says so in one of its labels.
 OTHER_SYSTEM = re.compile(r"ubuntu|windows|linux", re.I)
 # An input an expression reads by name.
@@ -613,6 +612,12 @@ INPUT_NAME = re.compile(r"\binputs\.([\w-]+)")
 
 # `${{ matrix.key }}` or `${{ matrix.key.field }}`, with nothing else in it.
 MATRIX_VALUE = re.compile(r"\$\{\{\s*matrix\.([\w-]+(?:\.[\w-]+)*)\s*\}\}")
+# `${{ inputs.name }}`, with nothing else in it.
+INPUT_VALUE = re.compile(r"\$\{\{\s*inputs\.([\w-]+)\s*\}\}")
+# An input that is one label or a JSON array of them, as the reusable
+# workflows here read theirs. It takes the values the input does.
+ARRAY_INPUT = re.compile(r"startsWith\(inputs\.([\w-]+), '\['\) && "
+                         r"fromJSON\(inputs\.\1\) \|\| inputs\.\1(?![\w-])")
 # Stands in a runner's text for a value this check can't work out.
 UNKNOWN = "<unknown>"
 
@@ -647,17 +652,17 @@ def runner_texts(workflows, name, wf, job, runner, seen=frozenset()):
     if isinstance(runner, dict):
         # A group's name says nothing about its runners; their labels do.
         runner = runner.get("labels")
-    text = json.dumps(runner)
+    text = ARRAY_INPUT.sub(r"inputs.\1", json.dumps(runner))
     options = []
     for path in set(MATRIX_VALUE.findall(text)):
         # A matrix can't read itself, so its values are read with no job.
         options.append([found for value in matrix_values(job, path)
                         for found in runner_texts(workflows, name, wf, {}, value, seen)])
     text = MATRIX_VALUE.sub("", text)
-    for wanted in set(INPUT_NAME.findall(text)):
+    for wanted in set(INPUT_VALUE.findall(text)):
         options.append(input_texts(workflows, name, wf, wanted, seen))
-    text = INPUT_NAME.sub("", text)
-    if re.search(r"\bmatrix\b", text):
+    text = INPUT_VALUE.sub("", text)
+    if "${{" in text:
         text += UNKNOWN
     return [" ".join((text, *picked)) for picked in itertools.product(*options)]
 
@@ -693,8 +698,7 @@ def macos_reason(workflows, name, wf, job):
     if any("macos" in text.lower() for text in texts):
         wanted = INPUT_NAME.search(json.dumps(runs_on))
         return "can run on macOS" + (f" through the input {wanted[1]}" if wanted else "")
-    if any(UNKNOWN in text or UNREAD_VALUE.search(text) or not OTHER_SYSTEM.search(text)
-           for text in texts):
+    if any(UNKNOWN in text or not OTHER_SYSTEM.search(text) for text in texts):
         return "may run on macOS (nothing here says its runner is another system)"
     return None
 

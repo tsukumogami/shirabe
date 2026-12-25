@@ -502,6 +502,8 @@ limit_case fails "a runner key the matrix doesn't have" '${{ matrix.host }}' "" 
 limit_case fails "a matrix list written as an expression that names Linux" \
     '${{ matrix.host }}' "" "host: \${{ fromJSON('[\"ubuntu-latest\", \"self-hosted\"]') }}"
 limit_case fails "a matrix value with a Linux fallback" "\${{ matrix.host || 'ubuntu-latest' }}" "" 'host: [self-hosted]'
+limit_case fails "an expression that picks between a runner that names Linux and one that names no system" \
+    "\${{ github.event_name == 'push' && 'ubuntu-latest' || 'self-hosted' }}"
 limit_case passes "a field of a matrix value that names Linux" \
     '${{ matrix.box.runner }}' "" 'box: [{runner: ubuntu-latest, arch: x64}]'
 limit_case fails "a field of a matrix value that names no system" \
@@ -573,6 +575,34 @@ input_runner "$T/input-matrix" ubuntu-latest '${{ matrix.os }}'
     printf '    with:\n      runs-on: ${{ matrix.os }}\n'
 } >"$T/input-matrix/caller.yml"
 input_case "a caller here passes macOS from its matrix" "$T/input-matrix"
+input_runner "$T/input-fallback" self-hosted
+sed "s/{{ inputs.runs-on }}/{{ inputs.runs-on || 'ubuntu-latest' }}/" \
+    "$T/input-fallback/reusable.yml" >"$T/fallback.yml" && mv "$T/fallback.yml" "$T/input-fallback/reusable.yml"
+guard "$T/input-fallback"
+if grep -qF "|| 'ubuntu-latest'" "$T/input-fallback/reusable.yml" && [ "$RC" -eq 1 ] \
+    && has "reusable.yml: macos-time-limit: job suite may run on macOS"; then
+    pass "time limit: a runner input that names no system fails, whatever its fallback names"
+else
+    fail "time limit: a runner input with a Linux fallback should fail (rc=$RC): $OUT"
+fi
+# array_case <fails|passes> <default>: the input is read as one label or a JSON
+# array of them, the way validate-docs.yml, pr-body.yml and lifecycle.yml do.
+array_case() {
+    local dir="$T/input-array-$1"
+    input_runner "$dir" "$2"
+    sed "s/{{ inputs.runs-on }}/{{ startsWith(inputs.runs-on, '[') \&\& fromJSON(inputs.runs-on) || inputs.runs-on }}/" \
+        "$dir/reusable.yml" >"$T/array.yml" && mv "$T/array.yml" "$dir/reusable.yml"
+    guard "$dir"
+    if grep -qF "'[') && fromJSON(inputs.runs-on) || inputs.runs-on }}" "$dir/reusable.yml" \
+        && { { [ "$1" = fails ] && [ "$RC" -eq 1 ] && has "reusable.yml: macos-time-limit: job suite may run on macOS"; } \
+            || { [ "$1" = passes ] && [ "$RC" -eq 0 ]; }; }; then
+        pass "time limit: a runner input read as a JSON array, given $2, $1"
+    else
+        fail "time limit: a runner input read as a JSON array, given $2, should be: $1 (rc=$RC): $OUT"
+    fi
+}
+array_case fails "'[\"self-hosted\", \"arm64\"]'"
+array_case passes "'[\"self-hosted\", \"linux\"]'"
 # caller_case <fails|passes> <what> <matrix.host list>: a caller here passes
 # matrix.host to the input, and its matrix has a target that names Linux.
 caller_case() {
