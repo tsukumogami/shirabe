@@ -2013,9 +2013,12 @@ EOF
 
 # post_entry <kind> <text file> [--before-find]: one entry through
 # state-entry.sh, sourced in a subshell: it shares what this call has read (its
-# header lists it), and its exit, traps and variables end with the entry. The
-# shared directory is in the core's scratch directory and goes with it; when it
-# can't be made, each entry reads everything itself.
+# header lists it), and its exit, traps and variables end with the entry. That
+# is why it is sourced whole rather than split into functions: it exits and
+# sets variables throughout. The shared directory is in the core's scratch
+# directory and goes with it. When it can't be made, each entry reads
+# everything itself: the record is already written, so its entries must still
+# be tried.
 ENTRY_SHARED=$T/entries-shared
 mkdir "$ENTRY_SHARED" 2> /dev/null || ENTRY_SHARED=
 post_entry() {

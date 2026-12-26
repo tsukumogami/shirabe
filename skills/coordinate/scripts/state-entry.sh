@@ -176,15 +176,16 @@
 #   writes: gh api --method POST repos/<item repo>/issues/<n>/comments --input <json> (--on)
 # Sourced by state-stored-set.sh, once per entry and each time in a subshell of
 # its own, it takes what that call has already read as the call's own shell
-# variables: SESSION, SCOPE, NAME, REPO, OVERRIDE and HOST_PRIVATE, with
-# lib_run_found's and lib_caller's answers. ENTRY_SHARED, a directory of the
+# variables: HERE, SESSION, SCOPE, NAME, REPO, OVERRIDE, HOST_PRIVATE and
+# LIB_DRIVER_TAIL, state-common.sh's functions, and lib_run_found's and
+# lib_caller's answers. ENTRY_SHARED, a directory of the
 # call's, turns that on. Run as a command it empties ENTRY_SHARED and reads
 # everything itself, so no caller outside can hand it a fact or skip a check.
 # The driver check runs whole for the call's first entry, which leaves the
-# record/meta it read in ENTRY_SHARED. Each later entry reads record/meta once:
-# the same bytes keep the verdict, and anything else (changed, empty,
-# unreadable) runs the whole check again, so a takeover in the middle of a call
-# refuses the entries after it. The verdict rests on record/meta's driver; the
+# record/meta it read in ENTRY_SHARED, unless a writer's pending mark is on it.
+# Each later entry reads record/meta once: the same text keeps the verdict, and
+# anything else (changed, empty, unreadable) runs the whole check again, so a
+# takeover in the middle of a call refuses the entries after it. The verdict rests on record/meta's driver; the
 # Run coordinator row, whose every write rewrites record/meta; the caller's
 # session id, fixed for the process; and the caller's name, looked up once a
 # call.
@@ -267,6 +268,7 @@ ALIGNMENT_BUDGET=16384
 [ -n "$ENTRY_SHARED" ] || . "$HERE/state-common.sh"
 if [ "$BEFORE_FIND" = 1 ]; then
     [ "$MODE" = append ] && [ "$KIND" = run ] && [ -z "$ON" ] && [ -n "$SESSION" ] || usage
+    # In a shared entry these are the call's facts, not flags someone gave.
     [ -n "$ENTRY_SHARED" ] || [ -z "$SCOPE$NAME$REPO" ] || usage
 fi
 [ -n "$ENTRY_SHARED" ] || lib_facts
@@ -275,7 +277,7 @@ WD=$(mktemp -d "${TMPDIR:-/tmp}/state-entry.XXXXXX") || lib_die2 "cannot make a 
 trap 'rm -rf "$WD"' EXIT
 # checked_before: 0 when an earlier entry of this call, under the same
 # --before-find, passed the checks below on the record/meta the session holds
-# now, byte for byte. A failed or empty read is never a yes.
+# now, text for text. A failed or empty read is never a yes.
 checked_before() {
     local c="$ENTRY_SHARED/checked-$BEFORE_FIND"
     [ -n "$ENTRY_SHARED" ] && [ "$OVERRIDE" = 0 ] && [ -s "$c" ] || return 1
@@ -303,8 +305,12 @@ fi
 if [ "$CHECKED" = 0 ] && [ "$MODE" != list ] && [ "$OVERRIDE" = 0 ]; then
     [ -z "$ENTRY_SHARED" ] || LIB_DRIVER_COPY=$WD/meta.checked
     lib_driver_check
-    # It exits on a refusal, so a copy still here is one that passed.
-    [ ! -s "$WD/meta.checked" ] || mv "$WD/meta.checked" "$ENTRY_SHARED/checked-$BEFORE_FIND"
+    # It exits on a refusal, so a copy still here is one that passed. One with
+    # a pending mark isn't kept: its writer may change the coordinator row
+    # before it writes record/meta again.
+    if [ -s "$WD/meta.checked" ] && jq -e '.pending != true' "$WD/meta.checked" > /dev/null 2>&1; then
+        mv "$WD/meta.checked" "$ENTRY_SHARED/checked-$BEFORE_FIND"
+    fi
 fi
 
 # The session that holds the entries.
@@ -723,6 +729,7 @@ fi
 # An alignment entry stays in the session, so it is scanned here, --on or not.
 PRIVATE=
 [ -n "$ENTRY_SHARED" ] || HOST_PRIVATE=
+if [ -n "$ON" ] && [ "$KIND" != alignment ]; then HOST_PRIVATE=; fi
 [ -n "$HOST_PRIVATE" ] || { [ -n "$ON" ] && [ "$KIND" != alignment ]; } || { HOST_PRIVATE=$(gh api --method GET "repos/$REPO" --jq .private 2> /dev/null < /dev/null) || lib_die2 "cannot read $REPO's visibility"; }
 if [ "$HOST_PRIVATE" = false ]; then
     printf '%s' "$TEXT" | jq -R -s -r -L "$HERE" 'include "state-schema"; text_named_repos | .[]' > "$WD/named" || lib_die2 "jq failed"

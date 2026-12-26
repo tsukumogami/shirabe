@@ -399,7 +399,9 @@ crit "the intake tells a rule entry per row, an end entry per ended row, then th
 # fails the nth entry write; HOOK=take:<n> has another writer take the next
 # number after the entry list read before the nth write; HOOK=drive:<n> has
 # another session take the run over right after the nth write, and HOOK=blank:<n>
-# also answers the next read of record/meta with nothing. The jq beside it
+# also answers the next read of record/meta with nothing, HOOK=unread:<n> with a
+# failure. HOOK=pend:<n> leaves a writer's pending mark on record/meta after the
+# nth write, and that writer's coordinator row after the next. The jq beside it
 # logs each lookup of the caller's name to $T/name.calls.
 SID=0c0c0c0c-1111-4222-8333-444444444444
 OTHER_SID=0d0d0d0d-1111-4222-8333-444444444444
@@ -414,14 +416,22 @@ case "\$*" in
         n=\$((n + 1)); echo "\$n" > "$T/adds"
         if [ "\${HOOK:-}" = "fail:\$n" ]; then echo "the store said no" >&2; exit 1; fi
         "$REAL_KOTO" "\$@"; rc=\$?
-        if [ "\${HOOK:-}" = "drive:\$n" ] || [ "\${HOOK:-}" = "blank:\$n" ]; then
-            [ "\${HOOK%%:*}" = drive ] || : > "$T/blank"
+        if [ "\${HOOK:-}" = "pend:\$n" ]; then
+            "$REAL_KOTO" context get "$G" record/meta < /dev/null | "$REAL_JQ" -c '.pending = true' > "$T/pending.json"
+            "$REAL_KOTO" context add "$G" record/meta --from-file "$T/pending.json" < /dev/null > /dev/null
+        elif [ "\${HOOK:-}" = "pend:\$((n - 1))" ]; then
+            "$REAL_KOTO" context get "$G" record/run < /dev/null \
+                | "$REAL_JQ" -c 'map(select(.key != "coordinator")) + [{key: "coordinator", value: "someone-else"}]' > "$T/theirrow.json"
+            "$REAL_KOTO" context add "$G" record/run --from-file "$T/theirrow.json" < /dev/null > /dev/null
+        fi
+        case "\${HOOK:-}" in "drive:\$n") drive=1 ;; "blank:\$n") drive=1; echo 0 > "$T/blank" ;; "unread:\$n") drive=1; echo 1 > "$T/blank" ;; *) drive= ;; esac
+        if [ -n "\$drive" ]; then
             "$REAL_KOTO" context get "$G" record/meta < /dev/null | "$REAL_JQ" -c '.driver = "$OTHER_SID"' > "$T/driven.json"
             "$REAL_KOTO" context add "$G" record/meta --from-file "$T/driven.json" < /dev/null > /dev/null
         fi
         exit \$rc ;;
     "context get $G record/meta")
-        if [ -e "$T/blank" ]; then rm -f "$T/blank"; exit 0; fi ;;
+        if [ -e "$T/blank" ]; then rc=\$(cat "$T/blank"); rm -f "$T/blank"; exit "\$rc"; fi ;;
     "context list --prefix record/entries/ $G")
         "$REAL_KOTO" "\$@" > "$T/listed"; rc=\$?
         cat "$T/listed"
@@ -527,7 +537,18 @@ need "  ... the other writer's text is unchanged" "another writer" "$(ctx "$G" "
 need "  ... in as many entry writes as entries" 5 "$(cat "$T/adds")"
 crit "a number another writer takes in the middle of a call moves that entry to the next one"
 
-for h in drive blank; do
+# A verdict given while another writer's mark is on the record isn't kept.
+fresh
+ctx "$G" record/meta > "$T/meta.saved"; ctx "$G" record/run > "$T/run.saved"
+rules_brief 4 Jpend > "$T/j2.md"; brief_put lane "$T/j2.md"
+hooked pend:2 --intake lane --by coord
+need "a coordinator row changed under a pending mark: exit" 14 "$RC"
+need "  ... the entries before the row changed are written" "rule rule rule" "$(told | cut -d'|' -f1 | tr '\n' ' ' | sed 's/ $//')"
+need "  ... the two after it are refused" 2 "$(grep -c 'its coordinator row names someone-else, not this Claude session' "$T/err")"
+put "$G" record/meta "$T/meta.saved"; put "$G" record/run "$T/run.saved"
+crit "a driver verdict given while record/meta is marked pending isn't kept for the next entry"
+
+for h in drive blank unread; do
     fresh
     rules_brief 4 "J$h" > "$T/j1.md"; brief_put lane "$T/j1.md"
     ls "$T" "${TMPDIR:-/tmp}" | grep -E '^state-(entry|stored-set|write|driver)' | sort > "$T/left.before"
@@ -540,9 +561,9 @@ for h in drive blank; do
     need "  ... and named with their commands" 3 "$(grep -c 'post it with state-entry.sh --kind' "$T/err")"
     need "  ... leaving no temporary file behind" "" \
         "$(ls "$T" "${TMPDIR:-/tmp}" | grep -E '^state-(entry|stored-set|write|driver)' | sort | comm -13 "$T/left.before" -)"
-    [ "$h" = blank ] || undrive
+    [ "$h" = unread ] || undrive
 done
-crit "a takeover in the middle of a call refuses and names every entry after it, an empty read of record/meta included, and the call exits 14"
+crit "a takeover in the middle of a call refuses and names every entry after it, an empty or failed read of record/meta included, and the call exits 14"
 
 # The record is another session's now. The facts one call shares, set in the
 # environment by someone outside, change nothing for either script.
