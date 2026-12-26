@@ -64,9 +64,12 @@ jobs:
             exit 1
           fi
 
+      # Full history, as the skill gate's jobs have, so a case can't fail or
+      # skip here for want of a commit it finds there.
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.commit || github.sha }}
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Check that the checkout is at the commit
@@ -103,8 +106,9 @@ jobs:
           echo "failed=$(scripts/daily-script-cases.sh failed-cases "$RUNNER_TEMP/script-cases.log")" >> "$GITHUB_OUTPUT"
 
   # Only for main's daily run: one started for a commit is the release's, which
-  # reads it itself.
-  report:
+  # reads it itself. The name is its own: macos-floor.yml has a `report` job, and
+  # both can run on one commit of main.
+  daily-script-cases-report:
     needs: script-cases
     if: always() && needs.script-cases.result != 'success' && inputs.commit == '' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest

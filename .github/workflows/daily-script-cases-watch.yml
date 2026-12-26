@@ -25,7 +25,8 @@ concurrency:
 permissions: {}
 
 jobs:
-  watch:
+  # A name of its own: main-job-watch.yml's `watch` runs on the same pushes.
+  daily-script-cases-watch:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10

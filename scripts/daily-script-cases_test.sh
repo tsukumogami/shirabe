@@ -13,7 +13,7 @@
 # beside each is known to catch it. The rule cases give the same jobs to the
 # real scripts/macos-floor-verdict.sh and fail when the two scripts disagree.
 #
-# Requires jq, git and mikefarah yq v4 (for the workflow cases).
+# Requires jq, git, python3 and mikefarah yq v4 (for the workflow cases).
 #
 # Exit codes: 0 all cases pass, 1 one or more failed.
 #
@@ -28,7 +28,7 @@ FLOOR="$HERE/macos-floor-verdict.sh"
 DAILY="$ROOT/.github/workflows/daily-script-cases.yml"
 WATCH="$ROOT/.github/workflows/daily-script-cases-watch.yml"
 RELEASE_MD="$ROOT/.claude/shirabe-extensions/release.md"
-for tool in jq git yq; do
+for tool in jq git yq python3; do
     command -v "$tool" >/dev/null 2>&1 || { echo "daily-script-cases_test: $tool is required" >&2; exit 1; }
 done
 
@@ -157,6 +157,31 @@ go failed-cases "$D/log"
 if [ "$OUT" = 'scope 21 planted-failure; plan (no script case); plan 3 badname(x)' ]; then
     pass "the failed cases are named with their skill, a case's own output is not read, and markup is dropped"
 else fail "the failed cases are named" "$OUT"; fi
+
+# The real runner over a fixture tree with a case planted to fail, and that log
+# through both steps the workflow runs, to the issue it files.
+mkdir -p "$T/tree/scripts/lib" "$T/tree/scripts/cases" "$T/tree/skills/demo/evals"
+cp "$HERE/lib/script-cases.py" "$T/tree/scripts/lib/"
+printf '#!/bin/sh\nexit 0\n' >"$T/tree/scripts/cases/good.sh"
+printf '#!/bin/sh\necho planted output\nexit 1\n' >"$T/tree/scripts/cases/bad.sh"
+chmod +x "$T/tree/scripts/cases/good.sh" "$T/tree/scripts/cases/bad.sh"
+cat >"$T/tree/skills/demo/evals/evals.json" <<'JSON'
+{"skill_name": "demo", "evals": [
+  {"id": 1, "name": "passes", "grader": "script", "run": "scripts/cases/good.sh"},
+  {"id": 2, "name": "planted-failure", "grader": "script", "run": "scripts/cases/bad.sh"}]}
+JSON
+git init -q "$T/tree" && git -C "$T/tree" add -A
+new
+(cd "$T/tree" && python3 scripts/lib/script-cases.py --all) >"$D/log" 2>&1
+runner_rc=$?
+run 1 "Daily script cases on main" "$SHA" in_progress 1; job 1 failure r 0
+go failed-cases "$D/log"
+named=$OUT
+CASES=$named go report
+if [ "$runner_rc" -ne 0 ] && [ "$named" = "demo 2 planted-failure" ] \
+    && grep -qF -- '- `demo 2 planted-failure`' "$D/body" && grep -qF "$SHA" "$D/body"; then
+    pass "a case planted to fail in the real runner is named in the issue"
+else fail "a case planted to fail in the real runner is named in the issue" "runner exit $runner_rc; named [$named]; log: $(cat "$D/log")"; fi
 
 # -- the rule, held to the floor's ----------------------------------------------
 
@@ -387,12 +412,12 @@ is "the run's name says what it tested, in the two titles the script reads" "$DA
     "Daily script cases \${{ inputs.commit && format('at commit {0}', inputs.commit) || format('on {0}', github.ref_name) }}"
 is "the daily workflow starts on a schedule or by hand and nothing else" "$DAILY" '.on | keys | join(" ")' \
     "schedule workflow_dispatch"
-is "the report job skips a run for a commit and any ref but main" "$DAILY" '.jobs.report.if' \
+is "the report job skips a run for a commit and any ref but main" "$DAILY" '.jobs.daily-script-cases-report.if' \
     "always() && needs.script-cases.result != 'success' && inputs.commit == '' && github.ref == 'refs/heads/main'"
 is "the cases job may only read the repository" "$DAILY" '.jobs.script-cases.permissions | to_json(0)' '{"contents":"read"}'
-is "the report job may read runs and write issues, no more" "$DAILY" '.jobs.report.permissions | to_json(0)' \
+is "the report job may read runs and write issues, no more" "$DAILY" '.jobs.daily-script-cases-report.permissions | to_json(0)' \
     '{"actions":"read","issues":"write"}'
-is "so may the watch" "$WATCH" '.jobs.watch.permissions | to_json(0)' '{"actions":"read","issues":"write"}'
+is "so may the watch" "$WATCH" '.jobs.daily-script-cases-watch.permissions | to_json(0)' '{"actions":"read","issues":"write"}'
 for f in "$DAILY" "$WATCH"; do
     is "$(basename "$f") grants nothing at the workflow level" "$f" '.permissions | to_json(0)' '{}'
     is "$(basename "$f") uses no macOS runner" "$f" '[.jobs[].runs-on] | unique | join(" ")' "ubuntu-latest"
@@ -400,6 +425,14 @@ for f in "$DAILY" "$WATCH"; do
 done
 is "watches never overlap, so two can't both file the issue" "$WATCH" '.concurrency | to_json(0)' \
     '{"group":"Daily script cases watch","cancel-in-progress":false}'
+
+is "the cases job has the gate's full history" "$DAILY" \
+    '.jobs.script-cases.steps[] | select(.uses == "actions/checkout*") | .with.fetch-depth' 0
+# A check on main is read by its job's name, so no other workflow may share one.
+shared=$(yq -r '.jobs | keys | .[]' "$ROOT"/.github/workflows/*.yml | sort | uniq -d \
+    | grep -xF "$(yq -r '.jobs | keys | .[]' "$DAILY" "$WATCH")")
+if [ -z "$shared" ]; then pass "no other workflow has a job of these names"
+else fail "no other workflow has a job of these names" "shared: $shared"; fi
 
 # The two commit steps, run as the job runs them.
 step() { yq -r ".jobs.script-cases.steps[] | select(.name == \"$1\") | .run" "$DAILY" >"$T/step.sh"; }
@@ -421,7 +454,7 @@ else fail "the job fails when the checkout is at another commit"; fi
 
 # The release procedure: started before the floor's check, read after it.
 order=$(sed -n '/^## Release checks/,/^## Release assets/p' "$RELEASE_MD" \
-    | sed -n 's/^- `\(scripts\/daily-script-cases.sh[^`]*\|scripts\/release-floor-check.sh\)`.*/\1/p' | tr '\n' '|')
+    | awk -F'`' '/^- `scripts\/(daily-script-cases|release-floor-check)\.sh/ { print $2 }' | tr '\n' '|')
 if [ "$order" = "scripts/daily-script-cases.sh release --start|scripts/release-floor-check.sh|scripts/daily-script-cases.sh release|" ]; then
     pass "release.md starts the run before the floor's check and reads it after"
 else fail "release.md starts the run before the floor's check and reads it after" "$order"; fi

@@ -174,8 +174,9 @@ tested that commit, whatever commit GitHub recorded the run on.
 | None for this commit | starts one for the commit and waits for it, also when main has moved on |
 | Can't be read, or can't be started | exits 1 |
 
-Like a red floor, a red run holds the release until a person re-runs it green or
-the release moves to a fixed commit; no variable passes it.
+Like a red floor, a red run holds the release. A newer green result for the same
+commit lifts it, from a re-run or a later run, and so does moving the release to
+a fixed commit; no variable passes it.
 
 The check runs twice. `release --start`, just before the floor's check, starts
 the run when the commit has none and doesn't wait, so the 25 minutes it takes
