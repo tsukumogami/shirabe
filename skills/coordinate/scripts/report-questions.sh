@@ -340,9 +340,9 @@ fi
 # items don't count toward the caps. One whose stored content koto refuses as
 # incomplete is an item too, with no options, whose text says so and gives the
 # command that withdraws it; it doesn't stop the others. An empty answer from
-# koto for the open questions or a question's content counts as a failed read,
-# which stops the run. Limit: a worker session named any other way is not matched, and its
-# questions open nothing until it reports them.
+# koto for the open questions, or a question's content or history, counts as a
+# failed read, which stops the run. Limit: a worker session named any other way
+# is not matched, and its questions open nothing until it reports them.
 koto_json() { # koto_json <file> <args...>: a failed koto read stops the run, an empty answer included
     local f=$1; shift
     "$KOTO" "$@" > "$f" 2> "$T/koto.err" || koto_failed "$1" "$2"
