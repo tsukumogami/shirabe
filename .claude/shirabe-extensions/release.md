@@ -7,8 +7,10 @@ shirabe's declarations for `/shirabe:release`, imported by
 
 - `scripts/release-eval-check.sh`
 - `scripts/release-koto-reader.sh`
+- `scripts/daily-script-cases.sh release --start`
 - `scripts/release-floor-check.sh`
 - `scripts/release-review-rules.sh`
+- `scripts/daily-script-cases.sh release`
 
 ## Release assets
 
@@ -145,6 +147,48 @@ green or red for 36 hours, `macos-floor-watchdog.yml` files an issue titled
 "CI: the macOS floor run is missing" and dispatches one; an open one means the
 floor's state on main is unknown. A release run on a commit doesn't close it,
 and the watchdog neither counts nor re-runs it.
+
+## The daily Linux run of the script cases
+
+`daily-script-cases.yml` runs every skill's script cases on Linux against main
+once a day, with the newest koto `.tsuku.toml` resolves to. A red run on main
+files an issue titled "CI: the daily Linux script cases run is red", or
+comments on the open one, naming the run, the commit and the failed cases. When
+no run on main has finished for 36 hours, `daily-script-cases-watch.yml` files
+"CI: the daily Linux script cases run is missing". Read those two for main's
+state before a release.
+
+The release reads its own commit. `scripts/daily-script-cases.sh release` takes
+the newest run that tested exactly the release commit, `RELEASE_COMMIT` or
+`HEAD`: main's run on that commit, or a run titled `Daily script cases at commit
+<full sha>`. A run of any other commit never counts. The job refuses a commit
+that isn't a full sha and a checkout that isn't at it, so a green run so titled
+tested that commit, whatever commit GitHub recorded the run on.
+
+| The run | The check |
+|---------|-----------|
+| Every case passed | exits 0 |
+| A case failed, the setup failed or the job hit its time limit | exits 1 and links the run |
+| The job never got a runner, or was cancelled early | exits 1; re-run its failed jobs on GitHub, then the check |
+| Queued or running | waits, two hours at most (`DAILY_CASES_MAX_WAIT_SECONDS`), then exits 1; run the check again to keep waiting |
+| None for this commit | starts one for the commit and waits for it, also when main has moved on |
+| Can't be read, or can't be started | exits 1 |
+
+Like a red floor, a red run holds the release until a person re-runs it green or
+the release moves to a fixed commit; no variable passes it.
+
+The check runs twice. `release --start`, just before the floor's check, starts
+the run when the commit has none and doesn't wait, so the 25 minutes it takes
+pass while the floor runs; it exits 1 at once on a run that is already red. The
+last check reads the result. If the start step was skipped there is nothing to
+do by hand: the last check starts the run itself, and the release waits those
+minutes then. Neither starts a second run beside one that is queued, running or
+finished for the commit.
+
+Both start a run with the releaser's own `gh` login, and only if that login may
+start workflows. No job of either workflow can start one: their tokens have no
+`actions: write`. With `RELEASE_DRY_RUN=1` they start nothing, print the run
+they found, or that there is none, and exit 0.
 
 ## The koto session reader
 

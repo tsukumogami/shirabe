@@ -1,0 +1,127 @@
+name: Daily script cases
+
+# Every script case of every skill, on Linux, against main once a day. The skill
+# gate runs them all only when a change touches a shared path, and the daily
+# macOS floor run runs them on macOS, so without this a case that breaks on
+# Linux alone could sit on main unseen (shirabe#3377). koto is the newest
+# release .tsuku.toml resolves to, so a new koto reaches the cases within a day
+# too. It uses no macOS runner.
+#
+# A red run on main files an issue, or comments on the open one
+# (scripts/daily-script-cases.sh report). GitHub fires a schedule late and can
+# drop it, so daily-script-cases-watch.yml reports a day with no finished run.
+# That is a workflow of its own so that every run listed here is a run of the
+# cases.
+#
+# The release checks in .claude/shirabe-extensions/release.md start this for the
+# release commit. A run started by hand records on the ref it was started from,
+# not on the commit it was given, so the commit is in the run's name, and the
+# job fails unless it is a full sha and the checkout is at it.
+
+# scripts/daily-script-cases.sh finds a run by these two titles, and
+# scripts/daily-script-cases_test.sh fails when they differ from its own.
+run-name: Daily script cases ${{ inputs.commit && format('at commit {0}', inputs.commit) || format('on {0}', github.ref_name) }}
+
+on:
+  schedule:
+    - cron: '37 3 * * *'
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: 'Full sha of the commit to test; empty tests the commit this is started on'
+        required: false
+        default: ''
+
+# One group per run: nothing cancels a run or takes its place in the queue.
+concurrency:
+  group: Daily script cases-${{ github.run_id }}
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  # scripts/daily-script-cases.sh reads this job by its name, and its
+  # timeout-minutes as the limit after which a cancelled job counts as failed.
+  script-cases:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    outputs:
+      failed: ${{ steps.failed.outputs.failed }}
+    steps:
+      - name: Refuse a commit that is not a full sha
+        if: inputs.commit != ''
+        env:
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          case "$COMMIT" in
+            *[!0-9a-f]*) ok=0 ;;
+            *) ok=1 ;;
+          esac
+          if [ "$ok" = 0 ] || [ "${#COMMIT}" -ne 40 ]; then
+            echo "::error::the commit input is not a full sha"
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.commit || github.sha }}
+          persist-credentials: false
+
+      - name: Check that the checkout is at the commit
+        env:
+          COMMIT: ${{ inputs.commit || github.sha }}
+        run: test "$(git rev-parse HEAD)" = "$COMMIT"
+
+      - name: Install tsuku, koto and yq
+        uses: ./.github/actions/setup-suites
+        with:
+          koto: 'true'
+          yq: 'true'
+
+      - name: Assert koto meets the floor
+        run: |
+          command -v koto
+          scripts/assert-koto-floor.sh
+
+      # What the skill gate runs with no base commit, called directly because
+      # there is no change here for the gate to select by. It builds the tree's
+      # shirabe itself. The limit is under the job's, so a hang ends as a failed
+      # step and the next one still names the cases that failed before it.
+      - name: Run every script case
+        timeout-minutes: 75
+        run: |
+          set -o pipefail
+          python3 scripts/lib/script-cases.py --all 2>&1 | tee "$RUNNER_TEMP/script-cases.log"
+
+      - name: Name the failed cases
+        id: failed
+        if: failure()
+        run: |
+          [ -f "$RUNNER_TEMP/script-cases.log" ] || exit 0
+          echo "failed=$(scripts/daily-script-cases.sh failed-cases "$RUNNER_TEMP/script-cases.log")" >> "$GITHUB_OUTPUT"
+
+  # Only for main's daily run: one started for a commit is the release's, which
+  # reads it itself.
+  report:
+    needs: script-cases
+    if: always() && needs.script-cases.result != 'success' && inputs.commit == '' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # actions: read for the run's jobs, issues: write for the tracking issue.
+    # The checkout needs no contents permission because the repository is
+    # public; a private copy would need contents: read.
+    permissions:
+      actions: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: File or update the tracking issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FAILED_CASES: ${{ needs.script-cases.outputs.failed }}
+        run: scripts/daily-script-cases.sh report

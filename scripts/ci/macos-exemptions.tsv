@@ -20,6 +20,7 @@ scripts/check-rule-registry_1_test.sh	the check it tests runs only in CI, on Lin
 scripts/check-rule-registry_2_test.sh	the check it tests runs only in CI, on Linux; no skill, hook or gate runs it, and its four suites take 43 minutes on macOS (scripts/bash-floor/rule-registry.list)
 scripts/check-rule-registry_3_test.sh	the check it tests runs only in CI, on Linux; no skill, hook or gate runs it, and its four suites take 43 minutes on macOS (scripts/bash-floor/rule-registry.list)
 scripts/check-rule-registry_4_test.sh	the check it tests runs only in CI, on Linux; no skill, hook or gate runs it, and its four suites take 43 minutes on macOS (scripts/bash-floor/rule-registry.list)
+scripts/daily-script-cases_test.sh	it tests the daily Linux run's report, watch and release reads; the workflow's own jobs run on Linux only, and a job here would add macOS minutes to a run meant to use none (shirabe#3377)
 scripts/skill-session-koto-contract_test.sh	needs a macOS MinIO server, and scripts/ci/koto-contract.sh starts the linux-amd64 one
 scripts/ci/map-entry_test.sh	it holds what the committed verification map selects, which is the same data on every system; the selector it calls runs on macOS in the work-on suites
 scripts/lib/cargo-test-runner_test.sh	on macOS scripts/host-shell-cargo_test.sh starts cargo's test programs through the same .cargo/config.toml, and scripts/lib/suite-run_test.sh runs the runner's own cases; only a gh call failing a run through cargo itself isn't shown there
