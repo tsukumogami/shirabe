@@ -468,7 +468,9 @@ done <"$T/also"
 # needs no look of its own: one after the last answer is itself the end.
 # Only the first line may be half a one, where the tail begins inside it.
 # unanswered: when the first message was taken up after that end. It got no turn,
-# so nothing shows it was answered.
+# so nothing shows it was answered. A remove counts: a message taken up in the
+# middle of a turn leaves the queue by one. A popAll doesn't: it gives the
+# messages back to their sender.
 HALF=false
 [ "$SIZE" -le 1048576 ] || HALF=true
 tail -c 1048576 "$LOG" | jq -cnR --argjson half "$HALF" '
@@ -479,7 +481,7 @@ tail -c 1048576 "$LOG" | jq -cnR --argjson half "$HALF" '
         or (.type == "queue-operation" and .operation == "enqueue"))] as $prompts
     | ([$all | to_entries[] | select(.value.type == "user" or .value.type == "assistant") | .key] | last // -1) as $at
     | {unanswered: ([$all[$at + 1:][] | select((.type == "attachment" and .attachment.type? == "queued_command")
-            or (.type == "queue-operation" and .operation == "dequeue"))
+            or (.type == "queue-operation" and (.operation == "dequeue" or .operation == "remove")))
             | (.timestamp | strings | select(. != "")) // "an unknown time"] | first),
        clean: ($end.type == "assistant" and $end.isApiErrorMessage != true and $end.message.stop_reason == "end_turn"),
        ended: $end.timestamp, told: (($prompts | last) // $end).timestamp}' >"$T/turn" 2>"$T/err" \
@@ -619,7 +621,7 @@ case $? in
 esac
 # This refusal names a way to record by hand, and nothing checks a record made
 # so. It comes after the checks that can find another reason against one.
-[ -z "$UNANSWERED" ] || refuse waiting "a message to $ID was taken up at $UNANSWERED, after its last turn, and no turn followed, so nothing shows it was answered; wake the session so it answers, or read that message and record it by hand: koto decisions record $DISPATCHER --kind judgment --outcome settled --subject what=finished:$ID"
+[ -z "$UNANSWERED" ] || refuse waiting "a message to $ID was taken up at $UNANSWERED, after its last turn, and no turn followed, so nothing shows it was answered; wake the session so it answers, or read that message: if it is dealt with, or if it only concerned a subagent of that session, record it by hand: koto decisions record $DISPATCHER --kind judgment --outcome settled --subject what=finished:$ID"
 
 # standing: the latest finished judgment that is later than LAST by the rule in
 # the header, as "<id> <time>", or nothing.

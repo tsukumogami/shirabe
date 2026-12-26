@@ -461,13 +461,17 @@ fresh; turns "$(queued enqueue)" "$(queued popAll)" "$(says 61)"; recorded "mess
 # has no answer, however it left the queue.
 # handed <seconds ago>: the line that says a queued message was handed over.
 handed() { jq -nc --arg t "$(ago "$1")" '{type: "attachment", timestamp: $t, attachment: {type: "queued_command"}}'; }
-fresh; m=$(handed 40); turns "$(queued enqueue)" "$(queued remove)" "$m"; refused "a message handed over after the last turn, with no answer" 1 waiting "at $(jq -r .timestamp <<<"$m")"
-for way in "wake the session so it answers" "or read that message and record it by hand: koto decisions record anchor-$ME --kind judgment --outcome settled --subject what=finished:$W"; do
+fresh; m=$(queued remove); turns "$(queued enqueue)" "$m" "$(handed 40)"; refused "a message handed over after the last turn, with no answer" 1 waiting "at $(jq -r .timestamp <<<"$m")"
+for way in "wake the session so it answers" "or read that message: if it is dealt with, or if it only concerned a subagent of that session, record it by hand: koto decisions record anchor-$ME --kind judgment --outcome settled --subject what=finished:$W"; do
     case "$ERR" in *"$way"*) ok "the refusal says: ${way:0:30}" ;; *) bad "the refusal says: ${way:0:30}" "$ERR" ;; esac
 done
 turns "$(says 30)"; recorded "the same once a turn has followed and ended normally"
 fresh; turns "$(queued enqueue)" "$(queued dequeue)"; refused "a message taken from the queue after the last turn, with no answer" 1 waiting "no turn followed"
 turns "$(asks 40)" "$(says 30)"; recorded "and the same once a turn has followed"
+# A message taken up in the middle of a turn leaves the queue by a remove, and the
+# line that says it was handed over isn't always there.
+fresh; m=$(queued remove); turns "$(queued enqueue)" "$m"; refused "a message removed from the queue after the last turn, with no answer" 1 waiting "at $(jq -r .timestamp <<<"$m")"
+turns "$(says 30)"; recorded "and the same once a turn has followed the remove"
 fresh; turns "$(queued enqueue)" "$(queued popAll)"; recorded "a message its sender took back after the last turn"
 fresh; turns "$(queued enqueue)" "$(queued dequeue | jq -c 'del(.timestamp)')"; refused "such a message without a time" 1 waiting "at an unknown time"
 fresh; turns "$(handed 40 | jq -c 'del(.timestamp)')"; refused "one handed over without a time" 2 times "a time in the files"
