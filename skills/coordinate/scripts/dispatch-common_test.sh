@@ -28,6 +28,10 @@ FAIL=0
 ok()  { PASS=$((PASS + 1)); printf 'ok   %s\n' "$1"; }
 bad() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n     %s\n' "$1" "${2-}"; }
 eq()  { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1" "want [$2], got [$3]"; fi; }
+# Stand-ins that run in the background call sleep by its path: there, bash 3.2
+# ends a function at `command <program>` with that program's status, so nothing
+# after the call runs and a wait loop reads as a success at its first turn.
+SLEEP=$(type -P sleep) || { echo "dispatch-common_test: no sleep on PATH" >&2; exit 1; }
 yes() { if "${@:2}"; then ok "$1"; else bad "$1" "expected success"; fi; }
 no()  { if "${@:2}"; then bad "$1" "expected failure"; else ok "$1"; fi; }
 
@@ -215,12 +219,13 @@ no_watcher_left() {
         [ "$(ps -ww -o args= -p "$p")" = "sleep $LEN" ] && kill -KILL "$p" 2>/dev/null
     done
 }
-# watcher_sleeping: waits up to five seconds for the watcher's sleep to run;
-# 1 when it never does. The same search as no_watcher_left, so a search that
-# finds nothing fails here rather than passing there.
+# watcher_sleeping: waits WATCH_TURNS turns of 0.1 s for the watcher's sleep to
+# run; 1 when it never does. The same search as no_watcher_left, so a search
+# that finds nothing fails here rather than passing there.
+WATCH_TURNS=50
 watcher_sleeping() {
     local i=0
-    until [ -n "$(own_sleeps)" ]; do [ "$i" -ge 50 ] && return 1; sleep 0.1; i=$((i + 1)); done
+    until [ -n "$(own_sleeps)" ]; do [ "$i" -ge "$WATCH_TURNS" ] && return 1; "$SLEEP" 0.1; i=$((i + 1)); done
 }
 # ps isn't on run-tests.sh's PATH, so the check takes the system's and puts it
 # on PATH for this block alone, keeping it out of the cases that read
@@ -241,7 +246,7 @@ else
     # stands in for that one, and the command ends only once the sleep is
     # running, so the watcher has to stop it from its trap. The command fails
     # if it never sees the sleep, so the case can't pass without testing it.
-    sleep() { if [ "$1" = "$LEN" ]; then trap '' TERM; exec sleep "$@"; fi; command sleep "$@"; }
+    sleep() { if [ "$1" = "$LEN" ]; then trap '' TERM; exec sleep "$@"; fi; "$SLEEP" "$@"; }
     dc_with_deadline "$LEN" watcher_sleeping
     RC=$?
     unset -f sleep
@@ -250,24 +255,69 @@ else
     else
         no_watcher_left "deadline: no watcher left behind when its sleep ignores TERM"
     fi
+    # The control: that sleep never starts (one of another length runs in its
+    # place), so watcher_sleeping waits in vain and the command fails.
+    sleep() { if [ "$1" = "$LEN" ]; then exec "$SLEEP" 5; fi; "$SLEEP" "$@"; }
+    WATCH_TURNS=3
+    dc_with_deadline "$LEN" watcher_sleeping
+    eq "control: the command fails when the watcher's sleep never starts" 1 "$?"
+    WATCH_TURNS=50
+    unset -f sleep
     PATH=$SAVED_PATH
 fi
 # bash also drops a TERM that reaches the watcher while `trap` installs its
-# handler. A watcher that ignores TERM for a second before its trap goes in
-# stands in for that; the command ends once the watcher is inside that
-# second, so the caller's first TERM is the one dropped, and the call still
-# returns well before its deadline. As in the case above, the command fails
-# if the watcher never gets there.
-trap() { builtin trap '' TERM; : >"$T/ignoring"; command sleep 1; builtin trap "$@"; }
-START=$(date +%s)
-dc_with_deadline 20 sh -c 'i=0; until [ -e "$1" ]; do [ "$i" -ge 50 ] && exit 1; sleep 0.1; i=$((i + 1)); done' _ "$T/ignoring"
-RC=$?
-unset -f trap
-if [ "$RC" -eq 0 ] && [ $(( $(date +%s) - START )) -lt 10 ]; then
+# handler. A watcher that ignores TERM until the caller has sent one stands in
+# for that, and the command ends once the watcher ignores it, so the caller's
+# first TERM is always the one dropped. The caller has to send another: the
+# handler notes in $T/termed that one arrived. A caller that sends no second
+# one still returns, once it kills the watcher some five seconds later, so the
+# time the call took wouldn't tell the two apart. As in the case above, the
+# command fails if the watcher never gets there.
+# Only the watcher's first trap is held back. Its handler's own `trap "" TERM`
+# goes straight in.
+trap() {
+    local i=0 handler=$1
+    if [ -z "$handler" ]; then builtin trap "$@"; return; fi
+    shift
+    builtin trap '' TERM
+    : >"$T/ignoring"
+    until [ -s "$T/terms" ] || [ "$i" -ge 100 ]; do "$SLEEP" 0.1; i=$((i + 1)); done
+    builtin trap ": >'$T/termed'; $handler" "$@"
+}
+# kill: logs each TERM in $T/terms once it is sent. With TERMS=once only the
+# first is sent, and each later one is logged as held.
+kill() {
+    if [ "$1" != -TERM ]; then builtin kill "$@"; return; fi
+    if [ "$TERMS" = once ] && [ -s "$T/terms" ]; then echo held >>"$T/terms"; return 0; fi
+    builtin kill "$@"
+    echo sent >>"$T/terms"
+}
+# dropped_term <TERMS>: one call whose watcher drops the first TERM. Sets RC,
+# TOOK and TERMED.
+dropped_term() {
+    local start
+    TERMS=$1
+    rm -f "$T/ignoring" "$T/termed"
+    : >"$T/terms"
+    start=$(date +%s)
+    dc_with_deadline 20 sh -c 'i=0; until [ -e "$1" ]; do [ "$i" -ge 50 ] && exit 1; sleep 0.1; i=$((i + 1)); done' _ "$T/ignoring"
+    RC=$?
+    TOOK=$(( $(date +%s) - start ))
+    if [ -e "$T/termed" ]; then TERMED=arrived; else TERMED="no TERM arrived"; fi
+}
+dropped_term all
+if [ "$RC $TERMED" = "0 arrived" ] && [ "$TOOK" -lt 10 ]; then
     ok "deadline: a TERM the watcher drops as its trap goes in still stops it"
 else
-    bad "deadline: a TERM the watcher drops as its trap goes in still stops it" "status $RC after $(( $(date +%s) - START ))s"
+    bad "deadline: a TERM the watcher drops as its trap goes in still stops it" "status $RC after ${TOOK}s, $TERMED"
 fi
+# The control: a caller that sends TERM once. The TERMs held back reach no one,
+# so it skips the 0.05 s between them.
+sleep() { [ "$1" = 0.05 ] || "$SLEEP" "$@"; }
+dropped_term once
+eq "control: no TERM arrives when the caller sends only one" "0 no TERM arrived, 1 sent, some held" \
+    "$RC $TERMED, $(grep -c sent "$T/terms") sent, $(grep -q held "$T/terms" && echo some || echo none) held"
+unset -f trap kill sleep
 # A watcher that never installs its trap ignores every TERM, and stands in for
 # one that won't stop: after about five seconds of TERMs the caller kills it
 # and returns the command's own status, well before the deadline. The
@@ -297,7 +347,6 @@ OUT=$(dc_with_deadline 30 echo hi); eq "deadline: output passes through a \$(...
 # Each step leaves a line in $T/deadline, in the order they happen, timed by
 # the test's own $SECONDS. The lines are written and read by builtins alone, so
 # a program that fails to run on a busy host can't lose one.
-SLEEP=$(type -P sleep)
 deadline_when_ready() {
     local ready="$1" rc start=$SECONDS
     shift
