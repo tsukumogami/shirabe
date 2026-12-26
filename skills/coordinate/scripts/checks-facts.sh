@@ -66,8 +66,11 @@
 # `unreadable_counts`, a count of unreadable verdicts per finish (keyed by
 # the line's `<owner>/<repo>#<number> <head> <result>`, `error` in place of
 # the result on a checks-error line), carried across every write of the key,
-# whatever finish the write is about. On failed, passed-ready and
-# passed-early the signature is appended to the context key
+# whatever finish the write is about. A visit counts once: `unreadable_visit`
+# ({entry, key, n}) is the visit (its entry's sequence number in the log) the
+# last unreadable was counted in and what it counted, so a run cut after that
+# write and run again in the same visit takes the count as it stands. On
+# failed, passed-ready and passed-early the signature is appended to the context key
 # wait/checks_seen, one per line, and its count dropped: the manager took
 # the finish in, and the watcher no longer exits on it. On refused the
 # refusal's signature, `<owner>/<repo>#<number> <head|none> error refused`
@@ -155,14 +158,25 @@ seen_append() {
 # finish <verdict> <reason> [message]: write the detail and, for a finish
 # taken in or given up, the signature; seal the verdict and exit.
 finish() {
-    local v=$1 why=$2 msg=${3-} given_up=false n
+    local v=$1 why=$2 msg=${3-} given_up=false n= visit=
     cp "$D/counts.json" "$D/counts.next"
     case "$v" in
         failed|passed-ready|passed-early|refused)
             [ -z "$KEY" ] || jq -c --arg k "$KEY" 'del(.[$k])' "$D/counts.json" > "$D/counts.next" ;;
         unreadable)
             if [ -n "$KEY" ]; then
-                n=$(jq -r --arg k "$KEY" '(.[$k] // 0) + 1' "$D/counts.json")
+                # One visit counts once: a run of this visit that was cut after
+                # its write left the count it made, and this run takes it as is.
+                if [ "$NO_SEAL" = 0 ]; then
+                    visit=$(bash "$HERE/coord-log.sh" entry --session "$SESSION" --state checks_facts 2>/dev/null) || visit=
+                    visit=${visit%% *}
+                fi
+                n=
+                if [ -n "$visit" ] && [ -s "$D/prev.json" ]; then
+                    n=$(jq -r --arg e "$visit" --arg k "$KEY" '.unreadable_visit // {}
+                        | if .entry == $e and .key == $k and (.n | type == "number") then .n else "" end' "$D/prev.json" 2>/dev/null) || n=
+                fi
+                [ -n "$n" ] || n=$(jq -r --arg k "$KEY" '(.[$k] // 0) + 1' "$D/counts.json")
                 if [ "$n" -ge "$GIVE_UP_AT" ] && [ -n "$SIG" ]; then
                     given_up=true
                     jq -c --arg k "$KEY" 'del(.[$k])' "$D/counts.json" > "$D/counts.next"
@@ -178,7 +192,7 @@ finish() {
         --arg lh "$LINE_HEAD" --arg head "$HEAD" --arg lr "$LINE_RESULT" --arg result "$RESULT" \
         --arg latest "$LATEST" --arg sig "$SIG" --argjson ready "$READY" --slurpfile failed "$D/failed.json" \
         --arg msg "$msg" --arg why "$why" --argjson gu "$given_up" --slurpfile counts "$D/counts.next" \
-        --arg cause "$CAUSE" --arg ld "$DETAIL" --arg rd "$CR_DETAIL" '
+        --arg cause "$CAUSE" --arg ld "$DETAIL" --arg rd "$CR_DETAIL" --arg ve "$visit" --arg vk "$KEY" --arg vn "$n" '
         def nz: if . == "" then null else . end;
         {verdict: $v, cause: ($cause | nz), unit: ($unit | nz), pull_request: ($pr | nz), repo: ($repo | nz),
          number: (if $num == "" then null else ($num | tonumber) end),
@@ -186,7 +200,8 @@ finish() {
          latest: ($latest | nz), signature: ($sig | nz), ready: $ready, failed_checks: $failed[0],
          line_detail: ($ld | nz), read_detail: ($rd | nz),
          need: (if $v == "refused" and $repo != "" then "access " + $repo else null end),
-         message: ($msg | nz), reason: $why, given_up: $gu, unreadable_counts: $counts[0]}' > "$D/detail" || exit 2
+         message: ($msg | nz), reason: $why, given_up: $gu, unreadable_counts: $counts[0]}
+        + (if $ve == "" then {} else {unreadable_visit: {entry: $ve, key: $vk, n: ($vn | tonumber)}} end)' > "$D/detail" || exit 2
     [ "$v" = passed-ready ] || [ "$v" = failed ] || [ "$v" = passed-early ] || echo "$PROG: $v: $why" >&2
     if [ "$NO_SEAL" = 1 ]; then printf '%s\n' "$v"; exit 0; fi
     "$KOTO" context add "$SESSION" coord/checks.json --from-file "$D/detail" </dev/null >/dev/null \
