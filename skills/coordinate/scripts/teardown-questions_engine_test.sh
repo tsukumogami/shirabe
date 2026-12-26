@@ -39,7 +39,9 @@
 #     answer, also when the answer came between a refused run and the next
 #   two listings that disagree on a question's holder, and a read of the
 #     raised questions or of a history that fails, refuse (exit 1) with
-#     nothing carried
+#     nothing carried; a history that can't be read right after the carry
+#     refuses too, and so does a carry koto stored without counting it
+#   a question a session settled isn't named as answered by a person
 #   a question raised below the unit by a session outside it, waiting on
 #     person:owner, isn't the unit's: refuses (exit 1) with nothing carried,
 #     and so it does once a carry has taken it from the owner to the unit
@@ -97,7 +99,7 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/teardown-questions-test.XXXXXX") || { fail "mktem
 T=$(cd -P "$T" && pwd -P)
 ktg_on_exit 'case "$T" in */teardown-questions-test.*) rm -rf "$T" ;; esac'
 export HOME="$T/home"
-mkdir -p "$HOME" "$T/coord" "$T/other" "$T/w1" "$T/w2" "$T/w3" "$T/w3b" "$T/w4" "$T/w5" "$T/w6" "$T/w7" "$T/w7sub" "$T/w8" "$T/w9" "$T/w10" "$T/w11" "$T/peer" "$T/bin"
+mkdir -p "$HOME" "$T/coord" "$T/other" "$T/w1" "$T/w2" "$T/w3" "$T/w3b" "$T/w4" "$T/w5" "$T/w6" "$T/w7" "$T/w7sub" "$T/w8" "$T/w9" "$T/w10" "$T/w11" "$T/w12" "$T/peer" "$T/bin"
 
 cat >"$T/two.md" <<'EOF'
 ---
@@ -196,6 +198,7 @@ start w8 --dispatched-by coord
 start w9 --dispatched-by coord
 start w10 --dispatched-by coord
 start w11 --dispatched-by w10
+start w12 --dispatched-by coord
 start peer --dispatched-by coord
 
 # --- four questions ----------------------------------------------------------
@@ -620,7 +623,62 @@ unread() {
 }
 unread "two listings that disagree on who a question waits on" holder "left $QS waiting on person:owner or session:peer: koto's listings disagree"
 unread "a read of the raised questions that fails" raised "koto decisions raised w10 failed"
-unread "a question's history that can't be read" history "koto decisions history"
+unread "an answered question's history that can't be read" history "refused: koto decisions history"
+
+# w12 has no answered question, so the script reads a history only to follow an
+# open one: before any write, right before its carry and right after it. The
+# stand-in fails the read numbered NTH of READ_Q's history, or stores the
+# carry without counting it.
+raise w12 rotate "Which host should the nightly jobs rotate to?" --to session:peer || finish
+QS=$QID
+raise w12 lock "Which lock should the nightly jobs take?" || finish
+QD=$QID
+history_of "$QS" "$T/s.before"
+cat >"$T/bin/koto" <<EOF
+#!/usr/bin/env bash
+case "\$1 \$2" in
+    "decisions history")
+        if [ "\$3" = "\$READ_Q" ]; then
+            echo x >>"$T/reads"
+            [ "\$(grep -c x "$T/reads")" != "\$NTH" ] || { echo '{"error":{"code":"read_deadline"}}'; exit 4; }
+        fi ;;
+    "decisions carry") [ "\$NTH" != uncounted ] || { echo '{"counts":false,"anomaly":{"reason":"made up"}}'; exit; } ;;
+esac
+exec koto "\$@"
+EOF
+# nth <NTH> <READ_Q>: runs the script on w12 behind that stand-in
+nth() {
+    : >"$T/reads"
+    NTH=$1 READ_Q=$2 KOTO="$T/bin/koto" bash "$TQ" --to coord --reason "$REASON" w12 >"$T/tq.out" 2>"$T/tq.err"
+    RC=$?
+    history_of "$QS" "$T/s.after"
+}
+for q in "$QD" "$QS"; do
+    nth 1 "$q"
+    [ "$RC" -eq 1 ] && grep -qF "left $q waiting on session:" "$T/tq.out" && grep -qF "koto decisions history $q failed" "$T/tq.out" \
+        && case "$(tail -n 1 "$T/tq.out")" in *"nothing was carried: $q") true ;; *) false ;; esac && cmp -s "$T/s.before" "$T/s.after" \
+        && pass "an open question's history that can't be read ($q) refuses with nothing carried" \
+        || fail "the first history read of $q failing, exit $RC: $(cat "$T/tq.out" "$T/tq.err")"
+done
+nth 2 "$QS"
+[ "$RC" -eq 1 ] && grep -qF "could not carry $QS to session:coord; carried before it: none" "$T/tq.out" && cmp -s "$T/s.before" "$T/s.after" \
+    && pass "  ... and when it can't be read right before the carry, the question isn't carried" \
+    || fail "the history read before the carry failing, exit $RC: $(cat "$T/tq.out" "$T/tq.err")"
+nth uncounted "$QS"
+[ "$RC" -eq 1 ] && grep -qF "left $QS waiting on session:peer: koto stored the carry in coord without counting it (made up)" "$T/tq.out" \
+    && ! grep -q '^carried ' "$T/tq.out" \
+    && pass "a carry koto stored without counting it refuses" || fail "an uncounted carry, exit $RC: $(cat "$T/tq.out" "$T/tq.err")"
+nth 3 "$QS"
+[ "$RC" -eq 1 ] && carried_to "$QS" coord \
+    && grep -qF "refused: $QS was carried to session:coord, and koto's history of it can't be read afterwards" "$T/tq.out" \
+    && pass "a history that can't be read right after the carry refuses, saying the carry stands" \
+    || fail "the history read after the carry failing, exit $RC: $(cat "$T/tq.out" "$T/tq.err")"
+"$SHIRABE" question settle "$QD" --in coord --chosen cron --reason "coord keeps the jobs on cron" >"$T/settle.out" 2>&1 || fail "settle of $QD: $(cat "$T/settle.out")"
+KOTO=koto bash "$TQ" --to coord --reason "$REASON" w12 >"$T/tq.out" 2>"$T/tq.err"
+RC=$?
+[ "$RC" -eq 0 ] && ! grep -qF "$QD" "$T/tq.out" \
+    && pass "a question a session settled isn't named as answered by a person" \
+    || fail "w12 after coord settled $QD, exit $RC: $(cat "$T/tq.out" "$T/tq.err")"
 
 # --- raised below the unit, by a session outside it ---------------------------
 

@@ -994,6 +994,14 @@ rm -rf "$T/ksess"
 run_pass
 eq_ "job - and no koto session store to look in: refused, naming it" \
     "1|teardown-pass: refused: the koto session store $T/ksess can't be read, so this can't tell whether the unit left an open question|" "$RC|$LAST|$(emits)"
+setup_run
+removed_verdict 'job -'
+mkdir -p "$T/ksess"
+chmod 000 "$T/ksess"
+run_pass
+chmod 755 "$T/ksess"
+eq_ "  ... and one that is there and can't be read: the same" \
+    "1|teardown-pass: refused: the koto session store $T/ksess can't be read, so this can't tell whether the unit left an open question|" "$RC|$LAST|$(emits)"
 
 setup_run
 open_q issue_7 aaaa/000000000002 aaaa/000000000004 aaaa/000000000006
