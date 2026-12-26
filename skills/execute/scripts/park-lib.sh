@@ -56,11 +56,18 @@ pk_history() {
 
 # pk_content <identity>: the question's stored content. 3 when koto refuses it
 # as incomplete, told from the code and reason it prints and never from its
-# message; 2 when koto could not answer.
+# message; 2 when koto could not answer. An empty answer from koto for a
+# question's content counts as a failed read: 2, with a line on stderr.
 pk_content() {
     local c
     if c=$(koto decisions content read -- "$1"); then
-        printf '%s\n' "$c"
+        case "$c" in
+            *[![:space:]]*) printf '%s\n' "$c" ;;
+            *)
+                echo "park-lib.sh: koto gave an empty answer for the content of $1" >&2
+                return 2
+                ;;
+        esac
     elif [ "$(printf '%s\n' "$c" | jq -r '.code == "invalid_decision" and .reason == "content_mismatch"')" = true ]; then
         return 3
     else

@@ -16,7 +16,8 @@
 #       by a question also carries `content`, koto decisions content read's
 #       JSON for it (its question, options and reasons as koto holds them).
 #       When koto refuses that content as incomplete, `content` is null and
-#       `incomplete` says why
+#       `incomplete` says why. An empty answer from koto for a question's
+#       content counts as a failed read
 #   state-decision.sh --session S --open-questions
 #       every question koto lists open and addressed to this session (koto
 #       decisions open --at S, the addressee this session itself), oldest
@@ -419,6 +420,10 @@ read)
     ID=$(printf '%s' "$E" | jq -r -L "$HERE" 'include "state-schema"; d_identity')
     if [ -n "$ID" ]; then
         if "$KOTO" decisions content read "$ID" > "$WD/content.json" 2> "$WD/koto.err"; then
+            if lib_content_empty "$WD/content.json"; then
+                printf 'koto gave an empty answer for the content of %s\n' "$ID" > "$WD/koto.err"
+                koto_failed decisions content
+            fi
             E=$(printf '%s' "$E" | jq -c --slurpfile c "$WD/content.json" '. + {content: $c[0]}') || lib_die2 "koto's content for $ID is not JSON"
         elif lib_content_incomplete "$WD/content.json"; then
             E=$(printf '%s' "$E" | jq -c '. + {content: null, incomplete: "its stored content does not hash to its packet"}') || lib_die2 "cannot print entry $ENTRY"

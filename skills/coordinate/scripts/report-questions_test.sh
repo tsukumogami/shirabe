@@ -449,6 +449,19 @@ if [ "$RC" != 0 ] && grep -q 'cannot read koto (decisions content)' "$T/err"; th
 else
     bad "incomplete: so does the same refusal for another reason" "exit $RC: $(cat "$T/err")"
 fi
+# An empty answer for a question's content is a failed read, one of white space
+# alone included, also with a readable question beside it.
+for blank in '' ' \n'; do
+    empty_pre() { open_pre; printf "$blank" > "$(KD content)/$(qkey "$QA").json"; }
+    PRE=empty_pre OPEN="$QA:w1 $QB:w1"
+    run "holding none w1" "Done." "$WORKER"
+    if [ "$RC" != 0 ] && [ -z "$OUT" ] && grep -q "koto gave an empty answer for the content of $QA" "$T/err" \
+        && grep -q 'cannot read koto (decisions content)' "$T/err"; then
+        ok "empty content '$blank': a failed read that stops the run"
+    else
+        bad "empty content '$blank': a failed read that stops the run" "exit $RC, [$OUT]: $(cat "$T/err")"
+    fi
+done
 PRE=open_pre
 # The contract with decision-render.sh: an escalation it renders to this
 # coordinator names each identity; the question the lower coordinator passed

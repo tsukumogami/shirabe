@@ -409,6 +409,13 @@ lib_content_incomplete() {
     [ "$(jq -r '.code == "invalid_decision" and .reason == "content_mismatch"' "$1")" = true ]
 }
 
+# lib_content_empty <file>: whether <file>, what a `koto decisions content
+# read` that exited 0 printed, is empty or white space alone. An empty answer
+# from koto for a question's content counts as a failed read.
+lib_content_empty() {
+    ! grep -q '[^[:space:]]' "$1"
+}
+
 # lib_log_readable: the session's log is there and in a schema coord-log.sh
 # knows. A check calls it before its first GitHub read, so a run whose log
 # can't be read reads nothing; every event it needs comes through coord-log.sh.

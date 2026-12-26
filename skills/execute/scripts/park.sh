@@ -68,7 +68,9 @@
 # that content as koto returns it and does not re-check its packet hash. A
 # question whose content koto refuses as incomplete has no list to read:
 # `check` gives a finding asking for it to be withdrawn and raised again, and
-# `mark --own` parks every step, as for a question that names none.
+# `mark --own` parks every step, as for a question that names none. An empty
+# answer from koto for a question's content counts as a failed read: both
+# exit 2.
 #
 # Exit codes: 0 done, 1 refused (a finding or a message says why), 2 koto,
 # jq or the PLAN could not be read, 64 usage.

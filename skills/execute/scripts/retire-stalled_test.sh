@@ -47,6 +47,8 @@
 #                       run, the batch retires and carries the other one. The
 #                       same refusal for another reason is a failed read: it
 #                       stops too, and never calls the question incomplete.
+#                       So is an empty answer for the content (the reason
+#                       `empty`): no snapshot, and nothing changed.
 #   renamed             execute-v, given its tasks twice so that koto 0.59.0
 #                       and later name step a's child execute-v.a-2: its
 #                       question is carried to step a
@@ -112,8 +114,9 @@ printf '%s\n' '#!/usr/bin/env bash' \
     "exec \"$SHIRABE\" \"\$@\"" > "$T/bin/shirabe"
 chmod +x "$T/bin/shirabe"
 # koto, refusing the content of the question named in $T/refused, if any, as
-# koto refuses incomplete content, for the reason in $T/refused-why; every other
-# call goes to the real one.
+# koto refuses incomplete content, for the reason in $T/refused-why, or, when that
+# is `empty`, answering with nothing and exit 0; every other call goes to the
+# real one.
 REAL_KOTO=$(command -v koto)
 : > "$T/refused"
 echo content_mismatch > "$T/refused-why"
@@ -122,6 +125,7 @@ cat > "$T/bin/koto" <<EOF
 if [ "\${1:-} \${2:-} \${3:-}" = "decisions content read" ] && [ -s "$T/refused" ]; then
     for a in "\$@"; do
         if [ "\$a" = "\$(cat "$T/refused")" ]; then
+            [ "\$(cat "$T/refused-why")" != empty ] || exit 0
             printf '{"code":"invalid_decision","command":"decisions content read","field":"identity","reason":"%s"}\\n' "\$(cat "$T/refused-why")"
             exit 2
         fi
@@ -465,6 +469,20 @@ case "$ERR" in
     *) fail "refused for another reason: stderr does not name the failed read: [$ERR]" ;;
 esac
 eq "refused for another reason: the batch is still live at spawn_and_await" spawn_and_await "$(state execute-w)"
+echo empty > "$T/refused-why"
+open '["docs/plans/PLAN-w.md","--retire-stalled"]'
+eq "an empty answer: exit 70, failed=retire" "70 failed=retire" "$RC $OUT"
+case "$ERR" in
+    *"could not read the content of $QA"*"nothing was changed"*) pass "an empty answer: stderr says the content could not be read and nothing was changed" ;;
+    *) fail "an empty answer: stderr does not name the failed read: [$ERR]" ;;
+esac
+if [ ! -e "$SHIRABE_STATE_DIR/execute-carry/execute-w.retire.json" ]; then
+    pass "an empty answer: no snapshot is written"
+else
+    fail "an empty answer: a snapshot was written"
+fi
+eq "an empty answer: the batch is still live at spawn_and_await" spawn_and_await "$(state execute-w)"
+eq "an empty answer: both questions are still open" "true true" "$(question_open "$QA") $(question_open "$QB")"
 echo content_mismatch > "$T/refused-why"
 open '["docs/plans/PLAN-w.md","--retire-stalled"]'
 eq "incomplete: exit 70" 70 "$RC"

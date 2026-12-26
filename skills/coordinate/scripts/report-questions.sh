@@ -338,9 +338,10 @@ fi
 # that already has an entry, or that koto listed twice, adds nothing. These
 # items don't count toward the caps. One whose stored content koto refuses as
 # incomplete is an item too, with no options, whose text says so and gives the
-# command that withdraws it; it doesn't stop the others. Limit: a worker
-# session named any other way is not matched, and its questions open nothing
-# until it reports them.
+# command that withdraws it; it doesn't stop the others. An empty answer from
+# koto for a question's content counts as a failed read, which stops the run.
+# Limit: a worker session named any other way is not matched, and its
+# questions open nothing until it reports them.
 koto_json() { # koto_json <file> <args...>: a failed koto read stops the run
     local f=$1; shift
     "$KOTO" "$@" > "$f" 2> "$T/koto.err" || koto_failed "$1" "$2"
@@ -408,6 +409,10 @@ read_koto_questions() {
                     options: [], source: "question \($q)", addressed: false, cite: null}' >> "$T/kitems" \
                     || fail "cannot build the item for $qid"
                 continue
+            fi
+            if lib_content_empty "$T/content.json"; then
+                printf 'koto gave an empty answer for the content of %s\n' "$qid" > "$T/koto.err"
+                koto_failed decisions content
             fi
             jq -c --arg q "$qid" '{kind: "question", identity: $q,
                 text: ((.ask // .question // $q) | gsub("[\r\n]+"; " ") | gsub("@"; "&#64;")),

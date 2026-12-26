@@ -52,7 +52,11 @@
 #                  uncited answer, clears once the child cites it, and clears
 #                  a withdrawn one at once; questions writes the identities,
 #                  or `none`; reason appends once; cited answers 0 and 1;
-#                  check refuses a step the PLAN does not hold
+#                  check refuses a step the PLAN does not hold; both mark
+#                  --own and check fail on an empty answer for the content
+#   retire-batch   retire fails on an empty answer for the open questions,
+#                  with no snapshot, pin or cancel; a list with no questions
+#                  retires the batch
 #
 # Usage: bash skills/execute/scripts/decide-first-routes_test.sh
 #   The merge-base is taken with DECIDE_FIRST_BASE, else origin/$GITHUB_BASE_REF,
@@ -313,7 +317,7 @@ fi
 # --- the scripts, against the stand-in -----------------------------------------------
 
 mkdir -p "$WORK/tree/skills/execute/scripts" "$WORK/tree/skills/plan/scripts" "$WORK/tree/skills/work-on/scripts" "$WORK/bin"
-for f in park.sh park-lib.sh step-child.sh parked-state.sh; do cp "$SCRIPT_DIR/$f" "$WORK/tree/skills/execute/scripts/"; done
+for f in park.sh park-lib.sh step-child.sh parked-state.sh retire-batch.sh; do cp "$SCRIPT_DIR/$f" "$WORK/tree/skills/execute/scripts/"; done
 # The authority rule is /work-on's decide-first-gate.sh --answer, which reads
 # koto's decision records this stand-in koto does not keep; its stand-in prints
 # what the case wrote to authority/<identity>. The rule itself is walked with
@@ -496,6 +500,24 @@ echo '{"code":"invalid_decision","command":"decisions content read","field":"ide
 bash "$PARK" mark "$RUN" --own --plan "$PLAN" > /dev/null 2> "$WORK/own.err"; RC=$?
 eq "park.sh mark --own on the same refusal for another reason: 2" 2 "$RC"
 has_key "$RUN" parked/step-1 && fail "park.sh mark --own parked a step on a refusal for another reason" || pass "park.sh mark --own parks nothing for that either"
+# An empty answer for the content is a failed read, one of white space alone included.
+for blank in '' ' \n'; do
+    reset
+    key "$RUN" decide_question "$Q1"
+    printf "$blank" > "$KOTO_STUB_DIR/content/$(enc "$Q1").json"
+    bash "$PARK" mark "$RUN" --own --plan "$PLAN" > /dev/null 2> "$WORK/own.err"; RC=$?
+    eq "park.sh mark --own on the content answer '$blank': 2" 2 "$RC"
+    if grep -q "koto gave an empty answer for the content of $Q1" "$WORK/own.err"; then
+        pass "park.sh mark --own says the answer '$blank' was empty"
+    else
+        fail "park.sh mark --own on the content answer '$blank': $(cat "$WORK/own.err")"
+    fi
+    if has_key "$RUN" parked/step-1 || has_key "$RUN" parked_ever; then
+        fail "park.sh mark --own parked a step on the content answer '$blank'"
+    else
+        pass "park.sh mark --own parks nothing on the content answer '$blank'"
+    fi
+done
 reset
 OUT=$(bash "$PARK" mark "$RUN" --own --plan "$PLAN" 2>> "$WORK/err"); RC=$?
 eq "park.sh mark --own with no decide_question parks nothing and says none" "0 none" "$RC $OUT"
@@ -600,6 +622,44 @@ if grep -q "could not read the content of $Q1" "$WORK/check.err"; then
 else
     fail "park.sh check on a refusal for another reason: $(cat "$WORK/check.err")"
 fi
+rm -f "$KOTO_STUB_DIR/content/$(enc "$Q1").refused"
+for blank in '' ' \n'; do
+    printf "$blank" > "$KOTO_STUB_DIR/content/$(enc "$Q1").json"
+    OUT=$(bash "$PARK" check "$RUN" --plan "$PLAN" 2> "$WORK/check.err"); RC=$?
+    eq "park.sh check on the content answer '$blank': 2, with no finding" "2|" "$RC|$OUT"
+    if grep -q "could not read the content of $Q1" "$WORK/check.err"; then
+        pass "park.sh check says it could not read the content answer '$blank'"
+    else
+        fail "park.sh check on the content answer '$blank': $(cat "$WORK/check.err")"
+    fi
+done
+
+# retire-batch.sh retire, on koto's answer for the owner's open questions.
+SNAP="$WORK/retire.json"
+retire_on() {
+    reset
+    rm -f "$SNAP"
+    printf "$1" > "$KOTO_STUB_DIR/open"
+    OUT=$(bash "$WORK/tree/skills/execute/scripts/retire-batch.sh" retire "$RUN" "$SNAP" 2> "$WORK/retire.err"); RC=$?
+}
+for blank in '' ' \n'; do
+    retire_on "$blank"
+    eq "retire-batch.sh retire on the open-questions answer '$blank': 2, nothing on stdout" "2|" "$RC|$OUT"
+    if grep -q "could not list the owner's open questions: koto gave an empty answer" "$WORK/retire.err"; then
+        pass "retire-batch.sh retire says the open-questions answer '$blank' was empty"
+    else
+        fail "retire-batch.sh retire on the open-questions answer '$blank': $(cat "$WORK/retire.err")"
+    fi
+    if [ -e "$SNAP" ] || grep -qE '^(session pin|cancel) ' "$KOTO_STUB_LOG"; then
+        fail "retire-batch.sh retire wrote, pinned or cancelled on the open-questions answer '$blank': $(cat "$KOTO_STUB_LOG")"
+    else
+        pass "retire-batch.sh retire writes no snapshot, pins and cancels nothing on the open-questions answer '$blank'"
+    fi
+done
+retire_on '{"questions":[]}\n'
+eq "retire-batch.sh retire on a list with no questions retires the batch" "0|retired=$RUN" "$RC|$OUT"
+eq "retire-batch.sh retire on a list with no questions writes a snapshot with none" "$RUN 0" "$(jq -r '"\(.batch) \(.questions | length)"' "$SNAP")"
+eq "retire-batch.sh retire on a list with no questions pins, then cancels" "session cancel" "$(grep -E '^(session pin|cancel) ' "$KOTO_STUB_LOG" | cut -d' ' -f1 | tr '\n' ' ' | sed 's/ $//')"
 
 # decide-first-gate.sh derives /execute's arrivals, --from's 20 and the laps
 # from koto's transition writes of decide_origin, which this stand-in koto
