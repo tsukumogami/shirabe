@@ -215,6 +215,7 @@ fn fleet_json(args: &[&str], out: &Output) -> Result<Value, Refused> {
         code: "koto_output".into(),
         field: None,
         check: None,
+        reason: None,
         stopped: None,
         error: format!("{} printed something that is not JSON", command_line(args)),
     })?;
@@ -224,6 +225,7 @@ fn fleet_json(args: &[&str], out: &Output) -> Result<Value, Refused> {
             code: "koto_output".into(),
             field: None,
             check: None,
+            reason: None,
             stopped: None,
             error: format!(
                 "{} printed no `items` and `unread` lists; this koto doesn't give the combined read",
@@ -297,6 +299,7 @@ fn fleet_timed_out(args: &[&str], wall: Duration, cap: Duration) -> Refused {
         code: TIMEOUT_CODE.into(),
         field: None,
         check: None,
+        reason: None,
         stopped: None,
         error: format!(
             "`koto {}` was stopped after {:.1} seconds of wall time, at its {}-second cap: koto didn't finish reading the store in that time, and shirabe can't tell why. Running it by hand shows how long koto takes and anything it prints. To give koto longer, set {FLEET_READ_TIMEOUT_VAR} to a whole number of seconds above {}",
@@ -877,6 +880,7 @@ fn stopped(what: String, next: &str) -> Refused {
         code: TIMEOUT_CODE.into(),
         field: None,
         check: None,
+        reason: None,
         error: format!("{what}. {next}"),
         stopped: Some(what),
     }
@@ -897,6 +901,7 @@ fn not_run(args: &[&str], e: ExecError) -> Refused {
             code: "koto_failed".into(),
             field: None,
             check: None,
+            reason: None,
             stopped: None,
             error: "koto could not be run: no `koto` on PATH".into(),
         },
@@ -904,6 +909,7 @@ fn not_run(args: &[&str], e: ExecError) -> Refused {
             code: "koto_failed".into(),
             field: None,
             check: None,
+            reason: None,
             stopped: None,
             error: format!("koto could not be run: {e}"),
         },
@@ -916,6 +922,8 @@ pub struct Refused {
     pub code: String,
     pub field: Option<String>,
     pub check: Option<String>,
+    /// koto's own word for why, when it gives one beside the code.
+    pub reason: Option<String>,
     /// For a call stopped at a limit, what stopped, without the advice
     /// `error` adds: a caller that already undid the write gives its own.
     pub stopped: Option<String>,
@@ -925,6 +933,14 @@ pub struct Refused {
 impl Refused {
     pub fn timed_out(&self) -> bool {
         self.code == TIMEOUT_CODE
+    }
+
+    /// koto's refusal to print a question's stored content because it is
+    /// incomplete (tsukumogami/koto#1304), read from the `code` and `reason`
+    /// koto printed and never from its message. The caller treats it as it
+    /// treats content whose hash it checked itself.
+    pub fn content_mismatch(&self) -> bool {
+        self.code == "invalid_decision" && self.reason.as_deref() == Some("content_mismatch")
     }
 
     /// koto's own answer that the thing asked for is not there, read from
@@ -982,6 +998,7 @@ fn refusal(args: &[&str], out: &Output) -> Refused {
         code: get("code").unwrap_or_else(|| NO_CODE.into()),
         field: get("field"),
         check: check_of(&error),
+        reason: get("reason"),
         stopped: None,
         error,
     }
@@ -1003,6 +1020,7 @@ pub fn run_input(args: &[&str], input: Option<&[u8]>) -> Result<Value, Refused> 
         code: "koto_output".into(),
         field: None,
         check: None,
+        reason: None,
         stopped: None,
         error: format!("{} printed something that is not JSON", command_line(args)),
     })
@@ -1034,6 +1052,7 @@ pub fn session_ids() -> Result<Vec<(String, String)>, Refused> {
             code: "koto_output".into(),
             field: None,
             check: None,
+            reason: None,
             stopped: None,
             error: format!(
                 "{} printed something that is not a list",
@@ -1291,6 +1310,7 @@ pub fn context_text(session: &str, key: &str) -> Result<Option<String>, Refused>
             code: "koto_output".into(),
             field: None,
             check: None,
+            reason: None,
             stopped: None,
             error: format!("{} printed no list of keys", command_line(&list)),
         });
@@ -1432,6 +1452,7 @@ pub fn prompt_header(raiser: &str, id: &str) -> Result<String, Refused> {
             code: "no_packet".into(),
             field: None,
             check: None,
+            reason: None,
             stopped: None,
             error: format!(
                 "koto shows no prompt_header for {raiser}:{id}: the question carries no packet"

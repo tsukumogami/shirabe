@@ -24,6 +24,10 @@
 #       replace moves it aside rather than removing it, and cancels it. The
 #       snapshot has to come first: once koto moves the batch aside its steps
 #       are renamed, and a question raised in a renamed step no longer reads.
+#       A question whose stored content koto refuses as incomplete can't be
+#       raised again, so unless <file> already holds it, retire stops at it
+#       before it writes or withdraws anything: the message names the
+#       question, the steps it holds and the command that withdraws it.
 #   carry <session> <file> [<moved to>]
 #       After the open. Raises each question in <file> not carried yet again
 #       in the new batch, to the owner, with the same content and `--about`,
@@ -97,7 +101,7 @@ about_of() {
 # snapshot <session> <file>: the open owner questions of the batch and its
 # steps, merged into <file>.
 snapshot() {
-    local run="$1" file="$2" open parked prior ids q raiser need steps content shown about entry out s
+    local run="$1" file="$2" open parked prior ids q raiser need steps content shown about entry out s rc
     open=$(koto decisions open --person owner) || fail "could not list the owner's open questions"
     parked=$(pk_parked "$run") || fail "could not read $run's parked steps"
     local list
@@ -129,7 +133,9 @@ $s"
         steps=$(printf '%s\n' "$steps" | jq -R -s -c 'split("\n") | map(select(length > 0)) | unique')
         # koto stores the asked question as `ask` and rewrites `question` as
         # the whole prompt; raise takes it back as `question`.
-        content=$(koto decisions content read "$q") || fail "could not read the content of $q"
+        content=$(pk_content "$q"); rc=$?
+        [ "$rc" != 3 ] || fail "$q is incomplete: its stored content does not hash to its packet, so it can't be raised again in the new batch. Steps it holds: $(jq -r 'if length == 0 then "none" else join(", ") end' <<<"$steps"). Withdraw it with \`shirabe question withdraw $q --in $raiser --reason 'incomplete question'\`, then run --retire-stalled again; what it asked has to be asked afresh before any step that needs it goes on"
+        [ "$rc" = 0 ] || fail "could not read the content of $q"
         content=$(jq -c 'if has("ask") then .question = .ask | del(.ask) else . end' <<<"$content") \
             || fail "the content of $q is not JSON"
         shown=$(koto decisions show "$raiser" "${q##*/}") || fail "could not read the record of $q"
