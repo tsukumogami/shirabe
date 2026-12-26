@@ -58,7 +58,6 @@ fails() { [ ! -f "$D/fail-$1" ] || { echo "gh: refused (HTTP 403)" >&2; exit 1; 
 id=${url#*/actions/runs/}; id=${id%%/*}
 case "$all" in
     "issue "*)
-        fails write
         echo "$all" >>"$D/writes"
         [ -z "$body" ] || cat "$body" >>"$D/body" ;;
     *POST*"/dispatches"*)
@@ -69,7 +68,7 @@ case "$all" in
         fails jobs
         if [ -f "$D/jobs-502" ]; then rm -f "$D/jobs-502"; echo "gh: Server Error (HTTP 502)" >&2; exit 1; fi
         jq -s '{jobs: .}' "$D/jobs-$id" | out ;;
-    *"/actions/runs/"*) fails run; out <"$D/run-$id" ;;
+    *"/actions/runs/"*) out <"$D/run-$id" ;;
     *"/runs "*)
         fails runs
         jq -s '{workflow_runs: .}' "$D/runs" | out
@@ -194,7 +193,7 @@ same() {
     # The same job under a floor name, beside the suites job the floor needs.
     run 1 floor "$SHA" completed 1
     job 1 success r 1 60 1 suites
-    jq -c 'if .name == "script-cases" then .name = "macOS floor: x" else . end | .id = 1' "$D/jobs-1" >"$D/j" && mv "$D/j" "$D/jobs-1"
+    jq -c 'if .name == "script-cases" then .name = "macOS floor: x" else . end' "$D/jobs-1" >"$D/j" && mv "$D/j" "$D/jobs-1"
     jq '. + {run_attempt: 1}' "$D/run-1" >"$D/j" && mv "$D/j" "$D/run-1"
     # Ids must differ: the floor's script keeps a job by its id.
     jq -c -s 'to_entries[] | .value.id = .key + 1 | .value' "$D/jobs-1" >"$D/j" && mv "$D/j" "$D/jobs-1"
@@ -295,7 +294,7 @@ first_day() { new; jq -n --arg d "$(ago 1)" '[{commit: {committer: {date: $d}}}]
 skipped_over_old; go watch
 want "a green run whose cases job was skipped, over an old red one, is no finished run" 0 1 0 "issue create" "runs/1"
 new; run 2 "$MAIN" "$SHA" completed 1; job 2 skipped "" 1; go watch
-want "  ... nor over none" 0 1 0 "issue create" "Last run to finish: none"
+want "  ... nor over none" 0 1 0 "issue create" "Last run to finish: none found"
 first_day; go watch
 want "the first watch after the merge reports nothing" 0 0 0 "none is due yet"
 new; go watch
@@ -408,6 +407,8 @@ is() {
 limit=$(sed -n 's/^TIMEOUT_SECONDS=\([0-9]*\)$/\1/p' "$SCRIPT")
 is "the cases job's timeout-minutes is the script's TIMEOUT_SECONDS" "$DAILY" \
     '.jobs.script-cases.timeout-minutes' "$((limit / 60))"
+is "the cases job has no name of its own, so GitHub lists it by its key" "$DAILY" \
+    '.jobs.script-cases | has("name")' false
 is "the run's name says what it tested, in the two titles the script reads" "$DAILY" '.run-name' \
     "Daily script cases \${{ inputs.commit && format('at commit {0}', inputs.commit) || format('on {0}', github.ref_name) }}"
 is "the daily workflow starts on a schedule or by hand and nothing else" "$DAILY" '.on | keys | join(" ")' \
@@ -429,9 +430,9 @@ is "watches never overlap, so two can't both file the issue" "$WATCH" '.concurre
 is "the cases job has the gate's full history" "$DAILY" \
     '.jobs.script-cases.steps[] | select(.uses == "actions/checkout*") | .with.fetch-depth' 0
 # A check on main is read by its job's name, so no other workflow may share one.
-shared=$(yq -r '.jobs | keys | .[]' "$ROOT"/.github/workflows/*.yml | sort | uniq -d \
-    | grep -xF "$(yq -r '.jobs | keys | .[]' "$DAILY" "$WATCH")")
-if [ -z "$shared" ]; then pass "no other workflow has a job of these names"
+names=$(yq -r '.jobs | to_entries | .[] | .value.name // .key' "$ROOT"/.github/workflows/*.yml) || names=""
+shared=$(printf '%s\n' "$names" | sort | uniq -d | grep -xF "$(yq -r '.jobs | keys | .[]' "$DAILY" "$WATCH")")
+if [ -n "$names" ] && [ -z "$shared" ]; then pass "no other workflow has a job of these names"
 else fail "no other workflow has a job of these names" "shared: $shared"; fi
 
 # The two commit steps, run as the job runs them.

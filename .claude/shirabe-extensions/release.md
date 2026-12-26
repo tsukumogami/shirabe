@@ -161,9 +161,10 @@ state before a release.
 The release reads its own commit. `scripts/daily-script-cases.sh release` takes
 the newest run that tested exactly the release commit, `RELEASE_COMMIT` or
 `HEAD`: main's run on that commit, or a run titled `Daily script cases at commit
-<full sha>`. A run of any other commit never counts. The job refuses a commit
-that isn't a full sha and a checkout that isn't at it, so a green run so titled
-tested that commit, whatever commit GitHub recorded the run on.
+<full sha>`. Only a run started on main counts, and a run of any other commit
+never does. The job refuses a commit that isn't a full sha and a checkout that
+isn't at it, so a green run so titled tested that commit, whatever commit GitHub
+recorded the run on.
 
 | The run | The check |
 |---------|-----------|
@@ -174,9 +175,10 @@ tested that commit, whatever commit GitHub recorded the run on.
 | None for this commit | starts one for the commit and waits for it, also when main has moved on |
 | Can't be read, or can't be started | exits 1 |
 
-Like a red floor, a red run holds the release. A newer green result for the same
-commit lifts it, from a re-run or a later run, and so does moving the release to
-a fixed commit; no variable passes it.
+Like a red floor, a red run holds the release. Re-running that run green lifts
+it, and so does a green run started later for the same commit, or moving the
+release to a fixed commit. Re-running an older run doesn't, and no variable
+passes it.
 
 The check runs twice. `release --start`, just before the floor's check, starts
 the run when the commit has none and doesn't wait, so the 25 minutes it takes

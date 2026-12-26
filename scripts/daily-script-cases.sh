@@ -5,7 +5,8 @@
 #
 # Usage:
 #   daily-script-cases.sh failed-cases <log>   name the failed cases of a script-cases.py log
-#   daily-script-cases.sh verdict <run-id>     print a run's result
+#   daily-script-cases.sh verdict <run-id>     print a run's result (by hand, and
+#                                              the test that holds the rule)
 #   daily-script-cases.sh report               report this run when it is red
 #   daily-script-cases.sh watch                report a missing run on main
 #   daily-script-cases.sh release [--start]    the release check
@@ -77,7 +78,8 @@
 #
 # Exit codes:
 #   0  nothing to report, or it was written; the release may go on
-#   1  a read or a write failed; the release must not go on
+#   1  a read or a write failed; for release, also a result that isn't green, a
+#      run unfinished at the cap, or a commit that isn't a full sha
 #   2  usage, or the environment is incomplete
 #
 # bash 3.2 floor: no associative arrays, no namerefs, no mapfile. A release
@@ -97,6 +99,9 @@ MISSING_TITLE="CI: the daily Linux script cases run is missing"
 TIMEOUT_SECONDS=5400
 STALE_SECONDS=$((36 * 3600))
 REPEAT_SECONDS=$((24 * 3600))
+# The finished runs watch reads the jobs of, one call each: it runs on every push,
+# and ten daily runs with no result are far past the 36 hours.
+LOOK_BACK=10
 
 usage() { die "usage: daily-script-cases.sh failed-cases <log> | verdict <run-id> | report | watch | release [--start]"; }
 number() { case "$2" in ''|*[!0-9]*) die "$1 is not a number: $2" ;; esac; }
@@ -226,7 +231,7 @@ watch() {
         [ -n "$newest" ] || newest="$url ($status)"
         [ "$status" = completed ] || continue
         looked=$((looked + 1))
-        [ "$looked" -le 10 ] || break
+        [ "$looked" -le "$LOOK_BACK" ] || break
         read_verdict "$id" || fail "could not read run $id; nothing written"
         case "$VERDICT" in green|red) last="$url"; since=$ENDED; break ;; esac
     done <"$T/main-runs"
@@ -262,7 +267,7 @@ watch() {
     fi
     {
         printf 'No daily run of every script case on Linux has finished on main for 36 hours.\n\n'
-        printf -- '- Last run to finish: %s\n- Newest run: %s\n\n' "${last:-none}" "${newest:-none}"
+        printf -- '- Last run to finish: %s\n- Newest run: %s\n\n' "${last:-none found}" "${newest:-none}"
         printf 'A run that never got a runner, or was cancelled early, does not count as finished. '
         printf 'Start one with `gh workflow run %s --ref main`. This issue closes when a run finishes.\n' "$WORKFLOW"
     } >"$T/body"
