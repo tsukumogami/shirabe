@@ -622,7 +622,10 @@ case $? in
     *) unread job-files "nothing says whether the files of $ID changed during the checks$(because "$T/err")" ;;
 esac
 # This refusal names a way to record by hand, and nothing checks a record made
-# so. It comes after the checks that can find another reason against one.
+# so. It comes after the checks that can find a reason against one that lasts;
+# what is left below, files that changed just now or have a time in the future,
+# says only that it's too early. It comes before the look for an earlier record,
+# so a record made by hand doesn't end this refusal; a later turn does.
 [ -z "$UNANSWERED" ] || refuse waiting "a message to $ID was taken up at $UNANSWERED, after its last turn, and no turn followed, so nothing shows it was answered; wake the session so it answers, or read that message: if it is dealt with, or if it only concerned a subagent of that session, record it by hand: koto decisions record $DISPATCHER --kind judgment --outcome settled --subject what=finished:$ID"
 
 # standing: the latest finished judgment that is later than LAST by the rule in

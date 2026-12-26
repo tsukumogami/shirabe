@@ -9,7 +9,8 @@
 # The stand-in koto answers from files under $F: `origin`, `list`, `judg` (the
 # dispatcher's judgments) and store/<session>/, which holds a session's
 # `status`, `open` (its open questions), `keys/` (its context), `rows` (its
-# Holdings) and log; `fail` there breaks its context, `migrated` moves it to
+# Holdings) and log; `fail` there breaks its context, `listing` is what koto
+# says its keys are, `migrated` moves it to
 # another host (with anything in it, that is koto's answer), and `detail-fails`
 # holds what koto says when it can't tell. `agents` is Claude Code's listing, and
 # agents.fail breaks it. A file fail-<command>-<subcommand> makes that command
@@ -62,6 +63,7 @@ case "$c" in
         elif [ -e "$F/store/$2/migrated" ]; then echo '{"migrated":{}}'; else echo '{}'; fi ;;
     context-list)
         [ ! -e "$s/fail" ] || exit 1
+        [ ! -e "$s/listing" ] || { cat "$s/listing"; exit 0; }
         [ -d "$s/keys" ] || { echo '[]'; exit 0; }
         (cd "$s/keys" && find . -type f | sed 's|^\./||' | jq -Rn --arg p "$5" '[inputs | select(startswith($p))]') ;;
     context-get) cat "$s/keys/$4" ;;
@@ -279,7 +281,8 @@ fresh; run_of $RUN "$ME" "$(row "$W")"; : >"$F/store/$RUN/keys/record/run"; reco
 fresh; echo '{' >"$F/list"; refused "koto's list of sessions is cut short" 2 runs "script knows: jq: "
 fresh; : >"$F/list"; refused "koto's list of sessions is empty text" 2 runs "isn't one"
 fresh; run_of $RUN ""; name_me me; echo '{}' >"$F/store/$RUN/keys/record/run"; refused "a run whose coordinator row can't be read" 2 run-unreadable "who drives"
-fresh; run_of $RUN "not-an-id"; refused "a run whose driver isn't a session id" 2 run-unreadable "who drives"
+fresh; run_of $RUN "not-an-id"; refused "a run whose driver isn't a session id" 2 run-unreadable "its driver isn't a Claude session id"
+fresh; run_of $RUN ""; coordinator $RUN me; refused "a run by its coordinator row, and the caller's name can't be read" 2 run-unreadable "this session's name can't be read"
 fresh; echo "warning: something else" >"$F/list.err"; refused "a warning that names no session" 2 run-unreadable "something else"
 fresh; echo "warning: the header of session other can't be read, so it isn't listed" >"$F/list.err"; recorded "a session that isn't a coordinator run can't hold a worker"
 fresh; run_of $RUN "$ME" "$(row "$W")"; echo '{"error":"no detail"}' >"$F/store/$RUN/detail-fails"; refused "whether the caller's own run has moved can't be read" 2 run-unreadable "no detail"
@@ -314,6 +317,10 @@ recorded "a run that never stored a key is as before"
 eq "and gives no warning" "" "$ERR"
 fresh; run_of $RUN "$OTHER"; mkdir -p "$F/store/$RUN/ctx/record"; echo '{}' >"$F/store/$RUN/ctx/record/meta"; recorded "a run whose list names its keys is as before"
 fresh; run_of $RUN "$OTHER"; rm "$F/store/$RUN/keys/record/meta"; coordinator $RUN x; mkdir -p "$F/store/$RUN/ctx/record"; echo '{}' >"$F/store/$RUN/ctx/record/meta"; refused "a list begun again after it was lost, without the record" 2 run-unreadable "it has a file for record/meta"
+fresh; run_of $RUN "$OTHER"; touch "$F/fail-context-list"; refused "koto can't list a run's keys" 2 run-unreadable "$RUN can't be read: {\"error\":\"the stand-in fails"
+for l in '{"record/meta":1}' '[] ["record/meta"]' ''; do
+    fresh; run_of $RUN "$OTHER"; printf '%s' "$l" >"$F/store/$RUN/listing"; refused "a list of keys that is '$l'" 2 run-unreadable "its list of stored keys is not one JSON array"
+done
 broken find '"record ! -type d"*' 1
 fresh; run_of $RUN "$OTHER"; mkdir -p "$F/store/$RUN/ctx/record"; echo '{}' >"$F/store/$RUN/ctx/record/meta"; PATH="$T/bin:$PATH" refused "find fails on the files of a run's keys" 2 run-unreadable "$RUN"
 rm "$T/bin/find"
@@ -363,6 +370,8 @@ unjq '-rs*"coordinator"*'
 fresh; run_of $RUN "" "$(row "$W")"; name_me me; coordinator $RUN me; PATH="$T/bin:$PATH" refused "jq fails on the coordinator row of the run that holds it" 2 run-unreadable "the coordinator row of $RUN can't be read"
 unjq '"-r .[] "*/legs'
 fresh; run_of $RUN "$ME"; rm "$F/store/$RUN/keys/record/meta"; leg $RUN "$W"; PATH="$T/bin:$PATH" refused "jq fails on the legs of a run without a record" 2 run-unreadable "$RUN"
+unjq '*"[inputs] - "*'
+fresh; run_of $RUN "$OTHER" "$(row "$W")"; lost_list $RUN record/meta; PATH="$T/bin:$PATH" refused "jq fails on whether a run's list of keys is lost, and it is" 2 run-unreadable "$RUN can't be read"
 unjq '-c*"select(.id == \$j)"*'
 fresh; PATH="$T/bin:$PATH" refused "jq fails on the job's entry" 2 listing "can't be looked up"
 unjq '*"if . == [] then"*'
@@ -475,9 +484,10 @@ turns "$(says 30)"; recorded "and the same once a turn has followed the remove"
 fresh; turns "$(queued enqueue)" "$(queued popAll)"; recorded "a message its sender took back after the last turn"
 fresh; turns "$(queued enqueue)" "$(queued dequeue | jq -c 'del(.timestamp)')"; refused "such a message without a time" 1 waiting "at an unknown time"
 fresh; turns "$(handed 40 | jq -c 'del(.timestamp)')"; refused "one handed over without a time" 2 times "a time in the files"
-# The way to record by hand is named only when nothing else speaks against it.
+# The way to record by hand is named only when nothing that lasts speaks against it.
 fresh; turns "$(handed 40)"; question lone "$W" open; refused "a message with no answer, and an open question" 1 question "in lone"
 fresh; turns "$(handed 40)"; judged "keep:$W" 50; refused "a message with no answer, and a keep" 1 keep
+fresh; turns "$(handed 40)"; judged "finished:$W" 30; refused "a message with no answer, recorded by hand since" 1 waiting "record it by hand"
 fresh; turns "$(handed 40 | jq -c '.isSidechain = true')"; recorded "a message in a side conversation"
 unjq '*.unanswered*'
 fresh; turns "$(handed 40)"; PATH="$T/bin:$PATH" refused "jq fails on whether a message has no answer" 2 transcript "can't be read"
