@@ -4751,15 +4751,16 @@ write makes the check read `conflict`: the run goes to `record_conflict` with
 
 ## wait
 
-First, each time, check that this run has reconciled here:
+Each time, first check this run has reconciled here:
 `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/reconcile-report-get.sh" --session {{SESSION_NAME}} --check`.
-Exit 3 means it hasn't since it was imported: tick `moved`
+Exit 3 means it hasn't since an import: tick `moved`
 first, then the event you came with. Then run
 `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/owed-answer.sh" --session {{SESSION_NAME}} --retry`
-in the background for owed answers, doing what it prints
-(`references/loop.md`), and `shirabe question recheck --in {{SESSION_NAME}}`, which
-withdraws a need already met. Run any `withdraw` it prints whose
-answer you don't need.
+for owed answers, in the background if `--list` prints a row, doing what it
+prints (`references/loop.md`, An answer koto didn't record), and
+`shirabe question recheck --in {{SESSION_NAME}}`, which
+withdraws a need already met. Run any `withdraw` it prints for
+one you don't need.
 Then `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/wait-watch.sh" --check --session {{SESSION_NAME}}` (Waking, below).
 
 Tick on each message or notification and name the `event`, with the `unit` it is
@@ -4786,8 +4787,8 @@ reading Done on a milestone roadmap no longer meets a clause of its Evidence
 or its condition may be met, or, after `pick_unread`, once no report waits, so
 pick reads again; `redispatch`, with the unit, to resume a re-dispatch a pause held; `end` when the
 rotation or the scope ends; `moved` when the check above exits 3 (the opener
-prints `tick=moved` when an import finds the run here), so a full reconcile
-reads this host before anything acts; `director-hold` for your director's message.
+prints `tick=moved` for an import), so a full reconcile
+runs before anything acts; `director-hold` for your director's message.
 
 Two writes come before acting, whatever event follows. When a person's word
 arrives, on the record's thread or anywhere else (a pause or a resume, a cap, a
