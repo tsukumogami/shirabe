@@ -216,7 +216,8 @@ not_in "  ... and no check runs with --changed" "--changed"
 
 # -- shared paths -------------------------------------------------------------
 
-for p in scripts/check-handoff.sh scripts/lib/new.py references/x.md koto-templates/x.md; do
+for p in scripts/check-handoff.sh scripts/lib/new.py references/x.md koto-templates/x.md \
+    .github/workflows/check-skill-gate.yml; do
     commit_case "edit:$p"
     run_gate
     expect "a change to $p alone runs every script case and no skill" 0 "script-cases --all" \
