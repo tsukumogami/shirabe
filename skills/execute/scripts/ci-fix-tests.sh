@@ -3,8 +3,8 @@
 # a /work-on run's panels?
 # Part of the execute skill
 #
-# A gate script: ci_monitor's ci_fix_tests_judged gate runs it, and koto
-# holds the `failing_fixed` edge until it exits 0. A CI fix /execute makes on
+# ci_monitor's ci_fix_tests_judged gate runs it through pr-head-tests.sh, and
+# koto holds every way on for an open pull request until it exits 0. A CI fix /execute makes on
 # the shared PR is committed after every child reached `done`, so no panel of
 # any child saw it. A fix that edits production files only is fine as it is.
 # A fix that edits a test has to go through a fix round of the step's /work-on
@@ -12,7 +12,13 @@
 # whose counting gate then records the head it counted at. This script is how
 # ci_monitor tells the two apart.
 #
-# Usage: ci-fix-tests.sh <execute session>
+# Usage: ci-fix-tests.sh <execute session> [--head <sha>] [--default <rev>]
+#
+#   --head     the commit to judge, the checkout's HEAD without it. "HEAD" below
+#              means this commit.
+#   --default  where the default branch stood, without it the branch as it is
+#              now. pr-head-tests.sh names it for a merged pull request, whose
+#              commits the default branch may already hold.
 #
 # Counting is by stretch. Each child of the session (`koto workflows
 # --children`, which lists every fix round too, since a round is started under
@@ -70,11 +76,23 @@ START_KEY=impl_base
 RULES_KEY=review_level_rules.tsv
 GROUP_KEY=step_group.jsonl
 
-usage() { echo "usage: ci-fix-tests.sh <execute session>" >&2; exit 64; }
+usage() { echo "usage: ci-fix-tests.sh <execute session> [--head <sha>] [--default <rev>]" >&2; exit 64; }
 undecided() { echo "ci-fix-tests: $*" >&2; exit 2; }
 
-[ $# -eq 1 ] || usage
+[ $# -ge 1 ] || usage
 SESSION=$1
+shift
+AT=HEAD MAIN=""
+while [ $# -gt 0 ]; do
+    [ $# -ge 2 ] || usage
+    case "$1=$2" in
+        --head=|--default=|--*=-*) usage ;;
+        --head=*) AT=$2 ;;
+        --default=*) MAIN=$2 ;;
+        *) usage ;;
+    esac
+    shift 2
+done
 case "$SESSION" in
     ''|-*|*..*|*[!A-Za-z0-9._-]*) usage ;;
 esac
@@ -88,7 +106,7 @@ command -v koto >/dev/null 2>&1 || undecided "koto is not on PATH"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/ci-fix-tests.XXXXXX") || undecided "could not create a temporary directory"
 trap 'rm -rf "$WORK"' EXIT
 
-HEAD=$(git rev-parse -q --verify "HEAD^{commit}" 2>/dev/null) || undecided "HEAD names no commit"
+HEAD=$(git rev-parse -q --verify "$AT^{commit}" 2>/dev/null) || undecided "$AT names no commit"
 
 koto workflows --children "$SESSION" > "$WORK/children.json" 2> "$WORK/koto.err" \
     || undecided "koto workflows --children $SESSION failed: $(tail -n 1 "$WORK/koto.err")"
@@ -195,7 +213,7 @@ esac
 GLOBS=$(awk -F '\t' '$1 == "class" && $2 == "test" && $3 != "" { print $3 }' "$WORK/rules")
 [ -n "$GLOBS" ] || undecided "the rules have no test class"
 
-MAIN=$(_tc_default_ref)
+[ -n "$MAIN" ] || MAIN=$(_tc_default_ref)
 [ -n "$MAIN" ] || undecided "no default branch resolves, so nothing says where the shared branch left it"
 
 # The branch's own commits, oldest first, each followed by what it changed

@@ -282,7 +282,7 @@ FIXREPO="$WORKDIR/repo"
 mkdir -p "$FIXREPO"
 (
     cd "$FIXREPO" || exit 1
-    git init -q .
+    git init -q -b main .
     git config user.email t@example.com
     git config user.name t
     git commit -q --allow-empty -m init
@@ -354,6 +354,7 @@ case "$1 ${2:-}" in
         case " $* " in
             *" --json state --jq .state "*) key=state ;;
             *" --json state "*) key=confirm ;;
+            *" --json headRefOid --jq "*) jq -r .headRefOid "$fix/view.out"; exit ;;
             *) key=view ;;
         esac ;;
     "pr checks") key=checks ;;
@@ -377,7 +378,9 @@ STUB
 chmod +x "$WORKDIR/bin/gh"
 export PATH="$WORKDIR/bin:$PATH"
 
-HEAD_SHA=1111111111111111111111111111111111111111
+# The pull request's head is a commit the fixture has: ci_monitor's
+# ci_fix_tests_judged reads that commit's history.
+HEAD_SHA=$(git -C "$FIXREPO" rev-parse HEAD)
 PR_URL="https://github.com/o/r/pull/7"
 
 # gh_fixture <name> — a fresh fixture set for one session: an owned PR on
@@ -616,6 +619,7 @@ at_ci_monitor() {
     printf '%s' "$HEAD_SHA" | k context add "execute-$1" expected_head >/dev/null 2>&1
     k init "execute-$1.step-1" --template "$WORKDIR/counted-child.md" --parent "execute-$1" >/dev/null 2>&1
     (cd "$FIXREPO" && git rev-parse HEAD) | k context add "execute-$1.step-1" counted_head >/dev/null 2>&1
+    (cd "$FIXREPO" && git rev-parse main) | k context add "execute-$1.step-1" impl_base >/dev/null 2>&1
     if [ "$(state_of "execute-$1")" != "ci_monitor" ]; then
         echo "FAIL: the walk to ci_monitor stopped at $(state_of "execute-$1")" >&2
         exit 1
@@ -1018,6 +1022,48 @@ else
 fi
 expect_payload "resumed at merge_attempt without --merge" execute-resume-no-merge ready_awaiting_merge ready-awaiting-merge "" "merge-not-requested"
 
+# A push while the run waits on pending checks (shirabe#3427): the verdict sees
+# a head ci_monitor didn't judge, and the run goes back there and holds on the
+# test the push edits. Once the pull request is back at a judged head it goes
+# on to the verdict again.
+gh_fixture push-in-wait
+echo '[{"name":"build","bucket":"pending"}]' > "$GH_FIX/checks.out"
+at_ci_monitor push-in-wait true
+k next execute-push-in-wait --with-data '{"ci_outcome":"pending"}' --no-cleanup >/dev/null 2>&1
+got="$(state_of execute-push-in-wait) $(k context get execute-push-in-wait judged_head 2>/dev/null)"
+if [ "$got" = "merge_route $HEAD_SHA" ]; then
+    pass "the wait on pending checks starts at the judged head"
+else
+    fail "the wait on pending checks: want [merge_route $HEAD_SHA], got [$got]"
+fi
+PUSHED=$(cd "$FIXREPO" && blob=$(echo false | git hash-object -w --stdin) \
+    && tree=$(printf '100644 blob %s\ta_test.sh\n' "$blob" | git mktree) \
+    && git commit-tree -p "$HEAD_SHA" -m "fix: a late edit" "$tree")
+cp "$GH_FIX/view.out" "$GH_FIX/view.before"
+jq -c --arg h "$PUSHED" '.headRefOid = $h | .commits[0].oid = $h' "$GH_FIX/view.before" > "$GH_FIX/view.out"
+echo '[{"name":"build","bucket":"pass"}]' > "$GH_FIX/checks.out"
+k next execute-push-in-wait --with-data '{"recheck":"waited"}' --no-cleanup >/dev/null 2>&1
+got="$(state_of execute-push-in-wait) $(k context get execute-push-in-wait merge_verdict 2>/dev/null)"
+if [ "$got" = "merge_route unjudged:head-moved" ]; then
+    pass "a push during the wait: the verdict is unjudged:head-moved, with CI green on the new head"
+else
+    fail "a push during the wait: [$got]"
+fi
+k next execute-push-in-wait --with-data '{"recheck":"waited"}' --no-cleanup >/dev/null 2>&1
+if [ "$(state_of execute-push-in-wait)" = ci_monitor ] && ! grep -q '^pr merge' "$GH_FIX/gh.log"; then
+    pass "the run goes back to ci_monitor and holds there, and nothing merged"
+else
+    fail "after the push the run is at $(state_of execute-push-in-wait)"
+fi
+cp "$GH_FIX/view.before" "$GH_FIX/view.out"
+k next execute-push-in-wait --no-cleanup >/dev/null 2>&1
+got=$(k context get execute-push-in-wait merge_verdict 2>/dev/null)
+if [ "$got" = "mergeable:squash:$HEAD_SHA" ]; then
+    pass "back at a judged head, the run goes on to the verdict"
+else
+    fail "back at a judged head: state $(state_of execute-push-in-wait), verdict [$got]"
+fi
+
 # Overrides on the gates that decide the merge are refused, with and without
 # --with-data. A session held at merge_route by a pending verdict:
 gh_fixture pending
@@ -1029,7 +1075,7 @@ if [ "$(state_of execute-override-route)" = "merge_route" ]; then
 else
     fail "pending verdict: state [$(state_of execute-override-route)]"
 fi
-for g in verdict_merged verdict_mergeable verdict_awaiting verdict_error verdict_pending verdict_present; do
+for g in verdict_merged verdict_mergeable verdict_awaiting verdict_error verdict_pending verdict_unjudged verdict_present; do
     out=$(k overrides record execute-override-route --gate "$g" --rationale probe --with-data '{"matches":true,"exists":true}' 2>&1)
     rc=$?
     out2=$(k overrides record execute-override-route --gate "$g" --rationale probe 2>&1)

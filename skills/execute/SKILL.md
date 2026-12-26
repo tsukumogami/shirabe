@@ -373,9 +373,9 @@ the shared branch's commits and its `docs/` visibility pass, and whether the
 body records every verification deferral the run carries and has each
 child's re-run lines (`pr_finalization`), the cascade's verdict (`plan_completion`, from the
 `cascade_result.json` that `run-cascade.sh --session` records), the CI and merge
-state, whether GitHub reports the PR `MERGED`, and whether a CI fix changed a
-test no fix round's panels judged (`ci_monitor`, the last through
-`ci-fix-tests.sh`), whether this checkout is closed (`closing_check`) and the
+state, whether GitHub reports the PR `MERGED`, and whether every test the PR
+changes was judged by a child's or a fix round's panels (`ci_monitor`, the last
+through `pr-head-tests.sh`), whether this checkout is closed (`closing_check`) and the
 run-end brief written (`run_brief`), both through `scripts/run-close.sh`, and
 the pause (`PAUSE_BEFORE_FINALIZE`). A failing output check holds the run in its state
 with findings naming the rule; fix the output

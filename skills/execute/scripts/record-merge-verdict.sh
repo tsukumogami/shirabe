@@ -15,7 +15,7 @@
 #
 # Usage:
 #   record-merge-verdict.sh --repo <owner/repo> --head-branch <branch>
-#                           [--merge true|false] [--confirm]
+#                           [--merge true|false] [--confirm] [--judged]
 #                           [--session <koto-session>]
 #
 #   --repo         a single ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$, neither half `.`
@@ -26,6 +26,11 @@
 #   --merge        this invocation's merge intent, the session's MERGE
 #                  variable (`{{MERGE}}` in the template). Default false.
 #   --confirm      confirm mode (below)
+#   --judged       verdict mode only: hand merge-verdict.sh the judged_head
+#                  context key (pr-head-tests.sh writes it), or `none` when it
+#                  holds no 40-character sha, so a head ci_monitor didn't judge
+#                  answers `unjudged:head-moved`. A run whose template doesn't
+#                  pass it gets the verdicts it always did.
 #   --session      the koto session to read and write; default
 #                  $KOTO_TICK_SESSION, which koto sets for every command it
 #                  runs. ^[A-Za-z0-9][A-Za-z0-9._-]*$
@@ -76,6 +81,10 @@
 # PR is read once instead, with a window of 0 so the step stays inside koto's
 # 30-second action limit. stderr says so whenever `merged` rests on the
 # verdict's read. An answer of OPEN or CLOSED always wins over seen_merged.
+# With --judged, a `merged` whose head isn't the recorded judged_head (or whose
+# head can't be read) also writes that head, or `unknown`, to
+# merged_head_unjudged, which tells the final report to name the tests nobody
+# judged. It changes no verdict: a failed write is only reported.
 #
 # Exit codes:
 #   0   recorded (in verdict mode this includes the lookup failures of step 3,
@@ -106,6 +115,7 @@ RE_URL='^https://[A-Za-z0-9.-]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*
 # verdict it prints to this list).
 RE_V_MERGED='^merged$'
 RE_V_PENDING='^pending:(checks|merge-state)$'
+RE_V_UNJUDGED='^unjudged:head-moved$'
 RE_V_MERGEABLE='^mergeable:(squash|merge|rebase):[0-9a-f]{40}$'
 RE_V_AWAITING='^awaiting:(merge-not-requested|head-moved|no-checks|base-unprotected|review|workflow-change|merge-method-unresolved)$'
 RE_V_AWAITING_STATE='^awaiting:merge-state:[A-Z_]+(:review=(REVIEW_REQUIRED|CHANGES_REQUESTED))?$'
@@ -121,7 +131,7 @@ RE_CONFIRM='^(merged|not-merged:merge-not-observed)$'
 
 usage_error() {
     echo "$PROG: $*" >&2
-    echo "usage: record-merge-verdict.sh --repo <owner/repo> --head-branch <branch> [--merge true|false] [--confirm] [--session <koto-session>]" >&2
+    echo "usage: record-merge-verdict.sh --repo <owner/repo> --head-branch <branch> [--merge true|false] [--confirm] [--judged] [--session <koto-session>]" >&2
     exit 64
 }
 
@@ -131,7 +141,7 @@ valid_branch() {
     return 0
 }
 
-REPO=""; BRANCH=""; MERGE="false"; CONFIRM=0; SESSION=""
+REPO=""; BRANCH=""; MERGE="false"; CONFIRM=0; JUDGED=0; SESSION=""
 SEEN=" "
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -153,6 +163,7 @@ while [ $# -gt 0 ]; do
             CONFIRM=1
             shift
             ;;
+        --judged) JUDGED=1; shift ;;
         *) usage_error "unexpected argument [$1]" ;;
     esac
 done
@@ -199,8 +210,15 @@ ctx_write() { # ctx_write <key> <value>
 EXPECTED=$(koto context get "$SESSION" expected_head) || EXPECTED=""
 [[ $EXPECTED =~ $RE_SHA ]] || EXPECTED="none"
 
+HEAD_JUDGED=none
+if [ "$JUDGED" -eq 1 ]; then
+    HEAD_JUDGED=$(koto context get "$SESSION" judged_head) || HEAD_JUDGED=""
+    [[ $HEAD_JUDGED =~ $RE_SHA ]] || HEAD_JUDGED="none"
+fi
+
 if [ "$CONFIRM" -eq 1 ]; then
     ctx_clear confirm_verdict
+    [ "$JUDGED" -eq 0 ] || ctx_clear merged_head_unjudged
 else
     ctx_clear seen_merged merge_verdict home_pr reason step waiting
 fi
@@ -274,11 +292,23 @@ if [ "$CONFIRM" -eq 1 ]; then
         exit 1
     fi
     ctx_write confirm_verdict "$LINE"
+    if [ "$JUDGED" -eq 1 ] && [ "$LINE" = merged ]; then
+        MERGED_HEAD=$(gh pr view "$URL" --json headRefOid --jq .headRefOid </dev/null) || MERGED_HEAD=""
+        [[ $MERGED_HEAD =~ $RE_SHA ]] || MERGED_HEAD=unknown
+        if [ "$MERGED_HEAD" != "$HEAD_JUDGED" ]; then
+            printf '%s' "$MERGED_HEAD" | koto context add "$SESSION" merged_head_unjudged >/dev/null \
+                || echo "$PROG: could not write context key merged_head_unjudged in session $SESSION" >&2
+        fi
+    fi
     exit 0
 fi
 
+set --
+if [ "$JUDGED" -eq 1 ]; then
+    set -- --judged-head "$HEAD_JUDGED"
+fi
 LINE=$("$BASH" "$VERDICT_SCRIPT" --repo "$REPO" --pr "$PR_NUMBER" --merge "$MERGE" \
-    --expected-head "$EXPECTED" </dev/null)
+    --expected-head "$EXPECTED" ${1+"$@"} </dev/null)
 RC=$?
 if [ "$RC" -ne 0 ]; then
     echo "$PROG: merge-verdict.sh exited $RC; nothing recorded" >&2
@@ -287,7 +317,7 @@ fi
 
 REASON=""
 STEP=""
-if [[ $LINE =~ $RE_V_MERGED ]] || [[ $LINE =~ $RE_V_PENDING ]] || [[ $LINE =~ $RE_V_MERGEABLE ]]; then
+if [[ $LINE =~ $RE_V_MERGED ]] || [[ $LINE =~ $RE_V_PENDING ]] || [[ $LINE =~ $RE_V_UNJUDGED ]] || [[ $LINE =~ $RE_V_MERGEABLE ]]; then
     :
 elif [[ $LINE =~ $RE_V_AWAITING ]] || [[ $LINE =~ $RE_V_AWAITING_STATE ]]; then
     REASON=${LINE#awaiting:}
