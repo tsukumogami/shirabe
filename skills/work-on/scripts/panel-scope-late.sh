@@ -41,9 +41,9 @@ late_doubt() { LATE_WHY="could not decide: $1"; return 2; }
 late_get() {
     local rc=0
     : > "$2"
-    koto context exists "$SESSION" "$1" >/dev/null 2>&1 || rc=$?
+    koto context exists "$SESSION" "$1" >/dev/null || rc=$?
     case "$rc" in
-        0) koto context get "$SESSION" "$1" > "$2" 2>/dev/null ;;
+        0) koto context get "$SESSION" "$1" > "$2" ;;
         1) return 0 ;;
         *) return 1 ;;
     esac
@@ -60,7 +60,7 @@ late_where() {
     local dir log branch
     [ -z "$LATE_WHERE" ] || return "$LATE_WHERE"
     LATE_WHERE=1
-    dir=$(koto session dir "$SESSION" 2>/dev/null) || return 1
+    dir=$(koto session dir "$SESSION") || return 1
     log="$dir/koto-$SESSION.state.jsonl"
     [ -f "$log" ] || return 1
     jq -rn 'reduce inputs as $e ({to: "", vars: null};
@@ -70,7 +70,7 @@ late_where() {
             then .vars = ($e.payload.variables // {})
             else . end)
         | .to, (if .vars == null then "unknown" elif (.vars.SHARED_BRANCH // "") == "" then "own" else "shared" end),
-          (.vars.VERIFICATION // "")' "$log" > "$WORK/late.where" 2>/dev/null || return 1
+          (.vars.VERIFICATION // "")' "$log" > "$WORK/late.where" || return 1
     { IFS= read -r LATE_STATE && IFS= read -r branch && IFS= read -r LATE_VERIFICATION; } < "$WORK/late.where" || return 1
     [ "$branch" != own ] || LATE_SHARED=0
     LATE_WHERE=0
@@ -88,7 +88,7 @@ late_where() {
 # is the test's now.
 late_judged() {
     local settled=0
-    jq -e '((.late_edits // []) | length) > 0' "$2" >/dev/null 2>&1 || return 0
+    jq -e '((.late_edits // []) | length) > 0' "$2" >/dev/null || return 0
     if late_where; then
         case "$LATE_STATE" in
             pr_precheck|probe_near|pr_creation|check_exit|ci_monitor|hosted_record|ci_pass_counting) settled=1 ;;
@@ -223,11 +223,11 @@ late_verified() {
         elif all(.commands[]; (.outcome == "passed" or .outcome == "carried") and .timed_out != true) then "passed"
         elif all(.commands[]; .outcome == "passed" or .outcome == "carried"
                  or .outcome == "timed-out-limit" or .outcome == "timed-out-inside") then "hosted"
-        else "no" end' "$WORK/late.results" 2>/dev/null) || return 1
+        else "no" end' "$WORK/late.results") || return 1
     case "$got" in
         passed) return 0 ;;
         hosted) [ "${1:-}" = hosted ] \
-            && "$PLUGIN_ROOT_PS/skills/work-on/scripts/verification-route.sh" --check-record --session "$SESSION" >/dev/null 2>&1 ;;
+            && "$PLUGIN_ROOT_PS/skills/work-on/scripts/verification-route.sh" --check-record --session "$SESSION" >/dev/null ;;
         *) return 1 ;;
     esac
 }
@@ -241,14 +241,14 @@ late_pull_request() {
         || [ -s "$WORK/late.checks" ]; then
         n=$(jq -r 'if type != "array" then error("not a list")
             elif any(.[]; .bucket != "pass" and .bucket != "skipping") then "red"
-            else [.[] | select(.bucket == "pass")] | length end' "$WORK/late.checks" 2>/dev/null) \
+            else [.[] | select(.bucket == "pass")] | length end' "$WORK/late.checks") \
             || { late_doubt "the pull request's checks don't parse"; return; }
     elif grep -q 'no checks reported' "$WORK/late.checks.err"; then
         n=0
     else
         late_doubt "the pull request's checks could not be read"; return
     fi
-    pr=$(gh pr view --json headRefOid --jq .headRefOid 2>/dev/null </dev/null) \
+    pr=$(gh pr view --json headRefOid --jq .headRefOid </dev/null) \
         || { late_doubt "the pull request's head could not be read"; return; }
     case "$pr" in *[!0-9a-f]*|"") late_doubt "the pull request's head is not a commit id"; return ;; esac
     [ "$pr" = "$HEAD" ] || { late_no "HEAD is not the pull request's head ($pr), the commit CI ran at"; return; }
@@ -277,19 +277,19 @@ late_basis() {
         hosted-ci) deferred=1 ;;
         local) ;;
         auto|"")
-            res=$("$PLUGIN_ROOT_PS/skills/work-on/scripts/run-verification.sh" --resolved --session "$SESSION" 2>/dev/null) \
+            res=$("$PLUGIN_ROOT_PS/skills/work-on/scripts/run-verification.sh" --resolved --session "$SESSION") \
                 || { late_doubt "the verification plan could not be read"; return; }
             late_get verification_plan "$WORK/late.plan" || { late_doubt "the verification plan could not be read"; return; }
             case "$res" in
                 hosted-ci)
                     jq -e --arg head "$HEAD" '.head == $head and .resolution == "hosted-ci" and .undecided != true' \
-                        "$WORK/late.plan" >/dev/null 2>&1 \
+                        "$WORK/late.plan" >/dev/null \
                         || { late_no "the verification plan did not decide for hosted CI at HEAD"; return; }
                     deferred=1 ;;
                 local)
                     # Part of a hosted plan can run here; the rest is CI's.
                     if [ "$LATE_SHARED" -eq 1 ] && [ -s "$WORK/late.plan" ] \
-                        && ! jq -e '.resolution == "local"' "$WORK/late.plan" >/dev/null 2>&1; then
+                        && ! jq -e '.resolution == "local"' "$WORK/late.plan" >/dev/null; then
                         late_no "part of verification was left to hosted CI, which a run on a shared branch doesn't wait for"; return
                     fi ;;
                 *) late_no "the verification plan found nothing that verifies the change"; return ;;
@@ -399,7 +399,7 @@ late_question() {
         || { late_no "no impl_base is recorded"; return; }
     late_get review_level_rules.tsv "$WORK/late.rules" && [ -s "$WORK/late.rules" ] \
         || { late_no "no stored rules copy says which paths are tests"; return; }
-    panels=$(jq -r '[(.seats // {}) | keys[] | split("/")[0]] | unique | .[]' "$WORK/ledger.json" 2>/dev/null) \
+    panels=$(jq -r '[(.seats // {}) | keys[] | split("/")[0]] | unique | .[]' "$WORK/ledger.json") \
         || { late_doubt "$LEDGER could not be read"; return; }
     [ -n "$panels" ] || { late_no "no panel has judged anything yet"; return; }
 
@@ -424,10 +424,10 @@ late_question() {
             ((.late_edits // [])[].items[] as $i | select($i.judgment != "corrects")
              | $due[] | select(.item == $i.item and .content == $i.content)
              | "\(.item) was already read at this content as \($i.judgment)") ] | first // ""' \
-        "$WORK/ledger.json" 2>/dev/null) || { late_doubt "$LEDGER could not be read"; return; }
+        "$WORK/ledger.json") || { late_doubt "$LEDGER could not be read"; return; }
     [ -z "$item" ] || { late_no "$item"; return; }
     for p in $panels; do
-        n=$(jq -r --arg p "$p" "$JQ_DEFS"'open_blocking($p) | length' "$WORK/ledger.json" 2>/dev/null) \
+        n=$(jq -r --arg p "$p" "$JQ_DEFS"'open_blocking($p) | length' "$WORK/ledger.json") \
             || { late_doubt "the findings of $p could not be read"; return; }
         [ "$n" = 0 ] || { late_no "$p has an open blocking finding"; return; }
     done
@@ -507,7 +507,7 @@ EOF_PACKET
     # The notes the run left on its edits, as the panels' packets show them.
     ctx_get test_change_ledger.jsonl | jq -Rr --slurpfile items "$WORK/late.items" '
         fromjson? | select(type == "object" and .event == "note") | select(.file as $f | any($items[0][]; .item == $f))
-        | "\(.file): \(.reason)"' > "$WORK/late.text" 2>/dev/null
+        | "\(.file): \(.reason)"' > "$WORK/late.text"
     if [ -s "$WORK/late.text" ]; then
         printf '\n## Notes on these edits\n\nThe run'"'"'s own claim about its change, not evidence.\n\n'
         late_fenced
@@ -558,7 +558,9 @@ late_plan() {
         {run: $run, head: $head, state: $state, basis: {kind: $kind, head: $head}, items: .}' \
         "$WORK/late.items" > "$WORK/late.scope" || die 65 "could not build $LATE_SCOPE"
     late_packet "$run" > "$WORK/late.packet" || die 65 "could not build the packet"
-    [ ! -d "$LATE_FILE" ] && [ -z "$(git ls-files -- "$LATE_FILE" 2>/dev/null)" ] \
+    # Never over a tracked file. git's complaint about a path outside the work
+    # tree is the usual case, so it is kept aside.
+    [ ! -d "$LATE_FILE" ] && [ -z "$(git ls-files -- "$LATE_FILE" 2>"$WORK/late.ls")" ] \
         || die 67 "the packet can't be written to [$LATE_FILE]"
     cp "$WORK/late.packet" "$LATE_FILE" || die 64 "could not write the packet to [$LATE_FILE]"
     if [ -n "$(git status --porcelain --untracked-files=normal)" ]; then
@@ -592,7 +594,7 @@ late_record() {
                 (if ([$a1.judgments[].path] | sort) != $want
                  then "the answer must judge each planned test once and nothing else: \($want | join(", "))" else empty end),
                 "")
-          end' 2>/dev/null) || die 65 "the answer [$LATE_FILE] does not parse"
+          end') || die 65 "the answer [$LATE_FILE] does not parse"
     [ -z "$bad" ] || die 65 "$bad"
     late_question || die 65 "the short way is closed: $LATE_WHY"
     jq -e --slurpfile i "$WORK/late.items" --arg state "$LATE_STATE" --arg kind "$LATE_BASIS" '
