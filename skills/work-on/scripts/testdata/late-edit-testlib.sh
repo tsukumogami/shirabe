@@ -199,9 +199,24 @@ full_round() {
         || fixture_bad "$p: panel-scope.sh --record" "$(cat "$W/err")"
 }
 
-# spend <session>: the panel retry budget used up, as panel-retry-budget.sh
-# records three granted retries.
-spend() { printf 'scrutiny 3\nscrutiny 2\nscrutiny 1\n' > "$STORE/$1/panel_retries"; }
+# spend <session>: the panel retry budget used up by three retries that
+# panel-retry-budget.sh grants itself, for three, two and then one open blocking
+# finding. The ledger is put back as it was, so no finding is left behind.
+spend() {
+    local s="$1" n left
+    cp "$STORE/$s/verdict_ledger.json" "$W/ledger.kept"
+    for n in 3 2 1; do
+        jq --argjson n "$n" '.findings = (reduce range($n) as $i ({};
+            ("000000000000000\($i)") as $id
+            | .[$id] = {id: $id, panel: "scrutiny", severity: "blocking", summary: "a finding", round: 1}))' \
+            "$W/ledger.kept" > "$STORE/$s/verdict_ledger.json"
+        bash "$BUDGET" "$s" scrutiny >"$W/out" 2>"$W/err" \
+            || fixture_bad "a retry is granted at $n open findings" "$(cat "$W/out" "$W/err")"
+    done
+    cp "$W/ledger.kept" "$STORE/$s/verdict_ledger.json"
+    left=$(bash "$BUDGET" --remaining "$s" 2>"$W/err")
+    fixture_has "the panel retry budget is spent" "remaining=0 " "$left"
+}
 
 # late_edit: the test gains a check of a second name, in a commit of its own.
 late_edit() {
@@ -238,25 +253,25 @@ stands_at() {
 }
 
 # The state every case starts from: the panels judged the edited test, once,
-# in the session `judged` on the branch b-judged.
+# in the session `judged` on the branch b-judged, and no panel retry is left.
 echo "--- the judged unit"
 start judged
 for p in scrutiny review qa; do full_round judged "$p"; done
 status judged
 fixture_eq "the panels' round counts the edited test: status exits 0" 0 "$RC"
 fixture_eq "status with nothing held makes no gh call" "" "$(cat "$GH_ANSWERS/calls")"
+spend judged
 [ "$FIXTURE_BAD" -eq 0 ] || { echo "the unit every case starts from is wrong: $OUT $(cat "$W/err")"; exit 1; }
 JUDGED=$(git rev-parse HEAD)
 
-# case_of <session>: a copy of the judged unit under a name of its own, with
-# the retry budget spent and gh refusing every call.
+# case_of <session>: a copy of the judged unit, its retry budget spent, under a
+# name of its own, with gh refusing every call.
 case_of() {
     S=$1
     FIXTURE_BAD=0
     echo "--- $S"
     git checkout -q -B "b-$S" "$JUDGED"
     cp -R "$STORE/judged" "$STORE/$S"
-    spend "$S"
     rm -f "$GH_ANSWERS/checks" "$GH_ANSWERS/head" "$GH_ANSWERS/silent"
     : > "$GH_ANSWERS/calls"
 }

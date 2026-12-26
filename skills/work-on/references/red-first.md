@@ -253,13 +253,13 @@ only when all of these hold:
 - **Every removed line is replaced.** Within each hunk of the difference, with no
   context lines, a removed check (an assertion, a failure call, a shell test)
   needs an added check of its own, and any other removed line an added line that
-  starts with the same word, or the same character when it starts with none. A
-  line with a `name`, `desc`, `description` or `title` field needs one with the
-  same field and value too. Blank lines and whole-line comments don't count. So
-  a corrected expected value stays open, in an assertion or in a table row, and
-  a row, a call or an assertion that is gone closes, as does a line that only
-  moved. A case swapped for another in the same place, or dropped from a list on
-  one line, still pairs; the packet asks the reader to look for those.
+  starts with the same word, or with the same text up to its first comma when it
+  starts with punctuation, as a table row does. A removed line with a `name`,
+  `desc`, `description` or `title` field closes whatever replaces it. Blank lines
+  and whole-line comments don't count. So a corrected expected value stays open,
+  in an assertion or in an unnamed table row, and a row, a call or an assertion
+  that is gone closes, as does a line that only moved. The packet asks the reader
+  to look for removed cases as well.
 - **Each due panel had judged the test before.** The panel's record covers the
   test at the content it had when the panel judged, or the panel saw it
   unedited. A test edited then and never judged by that panel closes the short

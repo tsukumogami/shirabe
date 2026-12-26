@@ -205,11 +205,12 @@ LATE_SKIP_RE="$LATE_SKIP_RE"'|(^|[^a-z0-9_])return([[:space:]]+(0|77|87|true|non
 # A block comment or a document nobody reads.
 LATE_SKIP_RE="$LATE_SKIP_RE"'|/[*]|<!--|:[[:space:]]*<<|/dev/null.*<<|<<.*/dev/null|=begin|__end__|__halt_compiler|"""|'"'''"'|[{]-|^[[:space:]]*#[[:space:]]*if(n?def|[[:space:]]+0)'
 # What a removed line looks like when it declared a test case: a function, a
-# case of a test framework, a subtest. A row of a table is read by late_unpaired.
+# case of a test framework, a subtest, a named row of a table. A row with no name
+# is read by late_unpaired.
 LATE_CASE_RE='(^|[^a-z0-9_])(func|def|fn|function|sub|fun|proc)[[:space:]]+[^[:space:]]'
 LATE_CASE_RE="$LATE_CASE_RE"'|(^|[^a-z0-9_])(it|test|describe|context|specify|scenario|suite|feature|example|testcase|test_case|test_[fp]|parametrize)([.][a-z]+)*[[:space:]]*[]["'"'"'({:`]'
 LATE_CASE_RE="$LATE_CASE_RE"'|#[[][^]]*(test|case)|@[a-z.]*(test|theory|case|param)|[[](test|fact|theory)|(^|[^a-z0-9_])test_[a-z0-9_]+'
-LATE_CASE_RE="$LATE_CASE_RE"'|^[[:space:]]*[a-z_][a-z0-9_:.-]*[[:space:]]*[(][)]'
+LATE_CASE_RE="$LATE_CASE_RE"'|^[[:space:]]*[a-z_][a-z0-9_:.-]*[[:space:]]*[(][)]|(^|[^a-z0-9_])"?(name|desc|description|title)"?[[:space:]]*[:=]'
 LATE_CASE_RE="$LATE_CASE_RE"'|(^|[^a-z0-9_])(t|b|s|suite)[.](run|step)[[:space:]]*[(]|[.]run[[:space:]]*[(].*[^a-z0-9_]func([^a-z0-9_]|$)|(^|[^a-z0-9_])(subtests?|subcase|section)[[:space:]]*[(]'
 
 # late_diff <from> <path> [<context-lines>]: the path's diff to HEAD, with no
@@ -228,14 +229,14 @@ late_has() { LC_ALL=C grep -aiqE -- "$1" "$2"; }
 # lines of each key as it removes:
 #
 #   a check (an assertion, a failure call, a shell test)   any other check
-#   any other line                                         its first word, or
-#                                                          its first character
-#                                                          when it isn't one
+#   a line that starts with a word                         the same first word
+#   a line that starts with punctuation, a table row       the same text up to
+#   or a list entry                                        its first comma, or
+#                                                          the same first
+#                                                          character without one
 #
-# and a line with a name, desc, description or title field has that field in
-# its key too, so a named case is replaced only by one of the same name. So a
-# corrected expected value pairs with itself, and a row, a call or an assertion
-# that is gone pairs with nothing. Blank lines and whole-line comments (`# `,
+# So a corrected expected value pairs with itself, and a row, a call or an
+# assertion that is gone pairs with nothing. Blank lines and whole-line comments (`# `,
 # `//`) don't count, unless a tool reads the comment. A line of any other
 # comment form counts, and a line only moved is unpaired: both close.
 late_unpaired() {
@@ -255,19 +256,13 @@ late_unpaired() {
             if (l ~ /(^|[^a-z0-9_])(t|b|tb)[.](fatal|error|fail)|(^|[^a-z0-9_])fail[ \t]*[(]/) return 1
             return l ~ /(^|[;&|!({]|if|while|until)[ \t]*(\[\[?[ \t].*[ \t]\]\]?([ \t;)&|]|$)|test[ \t]+[-"$!])/
         }
-        function key(s, l,    k, rest, n) {
-            k = ""
-            if (match(l, /(^|[^a-z0-9_])"?(name|desc|description|title)"?[ \t]*[:=]/)) {
-                k = substr(s, RSTART, RLENGTH); rest = substr(s, RSTART + RLENGTH)
-                sub(/^[^A-Za-z"]/, "", k)
-                n = match(rest, /["\047`][^"\047`]*["\047`]/) ? RSTART + RLENGTH - 1 : length(rest)
-                k = k substr(rest, 1, n)
-                gsub(/[ \t]+/, " ", k)
-                k = k "\t"
-            }
-            if (check(l)) return k "a check"
-            if (match(s, /^[A-Za-z_][A-Za-z0-9_]*/)) return k substr(s, 1, RLENGTH)
-            return k (s ~ /^[0-9]/ ? "0" : substr(s, 1, 1))
+        function key(s, l) {
+            if (check(l)) return "a check"
+            if (match(s, /^[A-Za-z_][A-Za-z0-9_]*/)) return substr(s, 1, RLENGTH)
+            if (s ~ /^[0-9]/) return "0"
+            # A row of a table is known by its first cell.
+            if (match(s, /^[^,]*,/)) return substr(s, 1, RLENGTH)
+            return substr(s, 1, 1)
         }
         function hunk(    x) {
             for (x in owed) if (owed[x] > 0) lost = 1
@@ -498,18 +493,6 @@ late_since() {
     cp "$WORK/late.paths" "$WORK/late.since.$at" || { late_doubt "the paths changed since $p judged could not be kept"; return; }
 }
 
-# late_panel <panel>: whether the panel's due tests ($WORK/late.due.<panel>)
-# can be judged in its place, by what changed since its newest recorded
-# commit. Adds `<panel>\t<item>\t<content>\t<commit>\t<content there>` rows to
-# $WORK/late.rows. What changed since a commit is read once, for the first
-# panel that judged at it (LATE_CLEARED), and its paths are kept in
-# $WORK/late.since.<commit>. It is asked for every panel that has recorded, one
-# with nothing due included: a test that changed since any of them judged and
-# isn't due for the panel has to be covered as it is now by a late judgment that
-# counts for it (late_covered). A test the unit added is never due, so it never
-# is.
-LATE_CLEARED=""
-
 # late_covered <path>: 0 when a late judgment in $WORK/late.counted, the
 # panel's late_judged rows, was made of the path at its content at HEAD, by a
 # commit in HEAD's history.
@@ -523,6 +506,17 @@ late_covered() {
     return 1
 }
 
+# late_panel <panel>: whether the panel's due tests ($WORK/late.due.<panel>)
+# can be judged in its place, by what changed since its newest recorded
+# commit. Adds `<panel>\t<item>\t<content>\t<commit>\t<content there>` rows to
+# $WORK/late.rows. What changed since a commit is read once, for the first
+# panel that judged at it (LATE_CLEARED), and its paths are kept in
+# $WORK/late.since.<commit>. It is asked for every panel that has recorded, one
+# with nothing due included: a test that changed since any of them judged and
+# isn't due for the panel has to be covered as it is now by a late judgment that
+# counts for it (late_covered). A test the unit added is never due, so it never
+# is.
+LATE_CLEARED=""
 late_panel() {
     local p="$1" c at item content why globs
     recorded_commits "$p" > "$WORK/late.commits" || { late_doubt "the commits $p judged at could not be read"; return; }

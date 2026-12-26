@@ -247,6 +247,10 @@ Go: an unnamed row|{"Ada", "Hello, Ada"}, ;; {"", "Hello, "}, => {"Ada", "Hello,
 Go: a row gone beside a corrected one|{"Ada", "Hello, Ada!"}, ;; {"", "Hello, !"}, => {"Ada", "Hello, Ada"},
 Go: a named row|{name: "empty", want: "Hello, "}, => nothing
 Go: a named row under another name|{name: "empty", want: "Hello, "}, => {name: "bob", want: "Hello, Bob"},
+Go: a corrected named row|{name: "ada", want: "Hello, Ada!"}, => {name: "ada", want: "Hello, Ada"},
+Go: a named row realigned|{name: "ada", want: "Hello, Ada!"}, => {name:   "ada", want: "Hello, Ada"},
+pytest: one that names its argument|assert greet(name="Ada") == "Hello, Ada!" => assert greet(name="Ada") == "Hello, Ada"
+Go: an unnamed row for another|{"", "Hello, "}, => {"Bob", "Hello, Bob"},
 Go: a failure turned into a log|t.Fatalf("got %q", got) => t.Logf("got %q", got)
 Go: a condition and its failure|if got != want { ;; t.Fatal(got) ;; } => nothing
 Go: an example's output|// Output: ;; // Hello, Ada => // Hello, Ada
@@ -267,15 +271,12 @@ shell: a corrected call|check "Ada" "Hello, Ada!" => check "Ada" "Hello, Ada"
 shell: a corrected variable|want="Hello, Ada!" => want="Hello, Ada"
 Go: a corrected row|{"Ada", "Hello, Ada!"}, => {"Ada", "Hello, Ada"},
 Go: two corrected rows|{"Ada", "Hello, Ada!"}, ;; {"", "Hello, !"}, => {"Ada", "Hello, Ada"}, ;; {"", "Hello, "},
-Go: a corrected named row|{name: "ada", want: "Hello, Ada!"}, => {name: "ada", want: "Hello, Ada"},
-Go: a named row realigned|{name: "ada", want: "Hello, Ada!"}, => {name:   "ada", want: "Hello, Ada"},
 Go: a corrected field|want: "Hello, Ada!", => want: "Hello, Ada",
 Go: a corrected condition|if got != "Hello, Ada!" { => if got != "Hello, Ada" {
 Go: a corrected number|3, => 4,
 Go: an example's corrected output|// Hello, Ada! => // Hello, Ada
 pytest: a corrected row|("Ada", "Hello, Ada!"), => ("Ada", "Hello, Ada"),
 pytest: a corrected check|assert greet("Ada") == "Hello, Ada!" => assert greet("Ada") == "Hello, Ada"
-pytest: one that names its argument|assert greet(name="Ada") == "Hello, Ada!" => assert greet(name="Ada") == "Hello, Ada"
 unittest: another assertion|self.assertTrue(greet("Ada") == "x") => assert greet("Ada") == "Hello, Ada"
 Jest: a corrected check|expect(greet("Ada")).toBe("Hello, Ada!"); => expect(greet("Ada")).toBe("Hello, Ada");
 Jest: a corrected matcher on its own line|.toBe("Hello, Ada!"); => .toBe("Hello, Ada");
