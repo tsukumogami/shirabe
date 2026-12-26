@@ -23,6 +23,23 @@
 # --person=<handle>`. One that isn't there, or a list that can't be read
 # whole, refuses before any carry is written.
 #
+# The dispatcher acts on the answer, so koto has to list the question there
+# too (`koto decisions open --at <dispatcher>`): `shirabe question pending`
+# at the dispatcher shows the answer only then. koto lists it for a run that
+# <dispatcher> dispatched, at any depth. For any other run of the unit the
+# script records the dispatcher before the first carry:
+#
+#   koto session link <run> --dispatched-by <dispatcher>
+#
+# <run> is the one that asked, or, when another run of the unit dispatched
+# that one, the topmost of them. koto keeps a run's first link, so a run that
+# a run outside the unit dispatched can't be linked, and neither can the
+# question of an anchor. Those refuse before anything is linked or carried:
+# the question's line says to wait for the answer, act on it and run the
+# teardown again, since an answered question is no longer open. A link that
+# fails, or one after which the dispatcher's list lacks the question, refuses
+# before any carry. A later run finds the question listed and links nothing.
+#
 # A question the unit's sessions raised that a person has already answered is
 # no longer open, so `koto decisions raised <session>` finds it. Its line
 # names it and that person while no decision of any run cites the answer
@@ -93,7 +110,7 @@
 # the dispatcher or left with the person it waits on (or none open); 1
 # refused: a read failed, a question isn't the unit's, its addressee can't be
 # told, a person's question isn't on that person's list or that list can't be
-# read, a question moved while the script ran, a carry took one from a person,
+# read, one can't be brought to the dispatcher's list, a question moved while the script ran, a carry took one from a person,
 # or a carry failed (the carries before it stand); 64 usage.
 #
 # Environment: KOTO names the tool (tests). The open read takes no
@@ -185,6 +202,50 @@ stays_listed() {
     return 1
 }
 
+# at_dispatcher <identity>: whether koto lists the question at the dispatcher.
+# 1 when it doesn't; 2 with the reason in WHY when the list can't be read
+# whole.
+at_dispatcher() {
+    if ! "$KOTO" decisions open --at "$TO" >"$T/at.json" 2>"$T/at.err" \
+        || ! jq -e '(.questions | type) == "array" and ((.unread // []) | length) == 0' "$T/at.json" >/dev/null 2>>"$T/jq.err"; then
+        WHY="koto decisions open --at $TO failed or gave a partial list, so this can't tell whether the answer would show there"
+        return 2
+    fi
+    jq -e --arg q "$1" 'any(.questions[]; .identity == $q)' "$T/at.json" >/dev/null 2>>"$T/jq.err"
+}
+
+# to_link <session> <identity>: the run to link so that koto lists the
+# session's question at the dispatcher, in RUN. 1 with the reason in WHY when
+# no link can do that.
+to_link() {
+    local up seen=" "
+    RUN=$1
+    while :; do
+        if ! "$KOTO" session origin -- "$RUN" >"$T/origin.json" 2>"$T/origin.err" \
+            || ! up=$(jq -er 'if (.origin | type) != "object" then empty
+                elif .via == .session then "anchor"
+                elif .origin.dispatcher_kind == "workflow" then "run \(.origin.dispatcher)"
+                else "none" end' "$T/origin.json" 2>>"$T/jq.err"); then
+            WHY="koto session origin $RUN failed, so this can't tell which run to link to $TO"
+            return 1
+        fi
+        case "$up" in
+            anchor) WHY="it was asked in the anchor $RUN"; break ;;
+            none|"run $TO") return 0 ;;
+        esac
+        up=${up#run }
+        case "$seen" in *" $up "*) WHY="the runs above $1 name each other as dispatcher"; break ;; esac
+        if ! grep -qxF -- "$up" "$T/sessions"; then
+            WHY="its run $RUN belongs to another run, $up"
+            break
+        fi
+        seen="$seen$RUN "
+        RUN=$up
+    done
+    WHY="koto doesn't list it at $TO, and no link can change that, since $WHY; wait for their answer, read it with koto decisions history $2, act on it, then run the teardown again"
+    return 1
+}
+
 # history <identity>: the question's history into $T/history.json. 1 with the
 # reason in WHY when it can't be read.
 history() {
@@ -229,8 +290,10 @@ while read -r id who; do
 done <"$T/raised.once"
 
 # First the questions that stop the script: any one refuses before a carry is
-# written. The rest go to $T/todo.
+# written. The rest go to $T/todo, and the runs to link, each with its
+# question, to $T/links.
 : >"$T/todo"
+: >"$T/links"
 NOT_OURS=""
 UNCLEAR=""
 while IFS= read -r q; do
@@ -262,6 +325,18 @@ while IFS= read -r q; do
         UNCLEAR="$UNCLEAR $id"
         continue
     fi
+    if [ "$kind" = person ] && grep -qxF -- "$raiser" "$T/sessions"; then
+        RUN=""
+        at_dispatcher "$id"
+        rc=$?
+        [ "$rc" != 1 ] || { to_link "$raiser" "$id"; rc=$?; }
+        if [ "$rc" != 0 ]; then
+            say "left $id waiting on $addr: $WHY"
+            UNCLEAR="$UNCLEAR $id"
+            continue
+        fi
+        [ -z "$RUN" ] || printf '%s %s\n' "$RUN" "$id" >>"$T/links"
+    fi
     if [ "$kind" != person ] && { [ "$addr" = "$DEST" ] || grep -qxF -- "$raiser" "$T/sessions" || grep -qxF -- "$to" "$T/sessions"; }; then
         from=unread
         if ! history "$id"; then
@@ -291,6 +366,21 @@ while IFS= read -r q; do
 done <"$T/questions"
 [ -z "$UNCLEAR" ] || refused "$(echo "$UNCLEAR$NOT_OURS" | wc -w | tr -d ' ') open question(s) can't be carried or safely left, nothing was carried:$UNCLEAR$NOT_OURS"
 [ -z "$NOT_OURS" ] || refused "$(echo "$NOT_OURS" | wc -w | tr -d ' ') open question(s) aren't the unit's, nothing was carried:$NOT_OURS"
+
+# The links, before any carry, since one that fails refuses.
+cut -d ' ' -f 1 "$T/links" | sort -u >"$T/runs"
+while IFS= read -r RUN; do
+    "$KOTO" session link "$RUN" --dispatched-by "$TO" >"$T/link.out" 2>"$T/link.err" \
+        || refused "koto session link $RUN --dispatched-by $TO failed: $(jq -r '(.error | strings) // .error.message // empty' "$T/link.out" 2>>"$T/jq.err")$(head -c 300 "$T/link.err" | tr '\n' ' '), so an answer to $(awk -v r="$RUN" '$1 == r { printf "%s%s", (n++ ? ", " : ""), $2 }' "$T/links") wouldn't show at $TO; nothing was carried"
+done <"$T/runs"
+while read -r RUN id; do
+    at_dispatcher "$id"
+    case $? in
+        0) ;;
+        1) refused "koto still doesn't list it at $TO after koto session link $RUN --dispatched-by $TO: $id; nothing was carried" ;;
+        *) refused "$WHY: $id; nothing was carried" ;;
+    esac
+done <"$T/links"
 
 while read -r id who; do
     say "answered $id by $who: no run has used the answer"

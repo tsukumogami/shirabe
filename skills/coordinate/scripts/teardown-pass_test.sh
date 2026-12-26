@@ -349,7 +349,8 @@ echo "koto $*" >>"$ST/log"
 case "$1 $2 $3" in
     "decisions open --at")
         [ -f "$ST/open-fails" ] && { echo '{"error":{"code":"read_deadline"}}'; exit 4; }
-        if [ -f "$ST/open.$4.json" ]; then cat "$ST/open.$4.json"; else echo '{"at":"'"$4"'","questions":[],"v":1}'; fi ;;
+        if [ "$4" = s ]; then cat "$ST"/open.*.json 2>/dev/null | jq -sc '{at: "s", v: 1, questions: [.[].questions[] | select(.addressee.kind == "person")]}'
+        elif [ -f "$ST/open.$4.json" ]; then cat "$ST/open.$4.json"; else echo '{"at":"'"$4"'","questions":[],"v":1}'; fi ;;
     "decisions open --person="*)
         cat "$ST"/open.*.json | jq -sc --arg p "${3#--person=}" --arg none "$([ -f "$ST/not-listed" ] && echo 1)" '{person: $p, v: 1,
             questions: (if $none == "1" then [] else [.[].questions[] | select(.addressee.kind == "person" and .addressee.handle == $p)] end)}' ;;

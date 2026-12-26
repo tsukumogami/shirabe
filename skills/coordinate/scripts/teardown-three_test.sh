@@ -328,7 +328,7 @@ jq -nc --arg q "$QID" '{v: 1, questions: [{identity: $q, id: "000000000004", ses
 cat >"$T/qkoto" <<EOF
 #!/usr/bin/env bash
 case "\$1 \$2 \$3 \$4" in
-    "decisions open --at w6-run"|"decisions open --person=owner ") cat "$T/question.json" ;;
+    "decisions open --at w6-run"|"decisions open --at $SR"|"decisions open --person=owner ") cat "$T/question.json" ;;
     "decisions open --at w10-run") cat "$T/at.json" ;;
     "decisions carry "*) echo "koto \$*" >>"\$STUB/carries"; exit 1 ;;
     "decisions raised "*) echo '{"v":1,"session":"w6-run","needs":[]}' ;;

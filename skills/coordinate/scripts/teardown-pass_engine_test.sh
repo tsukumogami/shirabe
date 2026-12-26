@@ -59,6 +59,10 @@
 # each. An answer given then shows in `shirabe question pending` at the
 # coordinator, under `unseen`; an answer given once another run has replaced
 # the coordinator shows there, and both show in the run that replaces that one.
+# A worker's run with no dispatcher gets a link to the coordinator, so its
+# answer shows there too. One that another run dispatched can't get one: the
+# pass refuses with the instance untouched, and is done once the owner has
+# answered.
 #
 # Needs koto, git and jq; skips itself (exit 87) without koto. shirabe comes
 # from SHIRABE_BIN, else the tree's target/release/shirabe, else PATH.
@@ -851,10 +855,14 @@ Do the work.
 
 Done.
 EOF
-# asks <session> <question>: a worker's run in the instance raises a question
-# for the owner and finishes; the question's identity in AQI, its id in AQ.
+# asks <session> <question> [<dispatcher>|-]: a worker's run in the instance,
+# dispatched by the coordinator unless said otherwise (`-` for nobody), raises
+# a question for the owner and finishes; the question's identity in AQI, its id
+# in AQ.
 asks() {
-    (cd "$INST/repo" && koto init "$1" --template "$T/worker.md" --dispatched-by "$SESS") >"$T/ask.out" 2>&1 \
+    local by=(--dispatched-by "${3:-$SESS}")
+    [ "${3:-}" != - ] || by=()
+    (cd "$INST/repo" && koto init "$1" --template "$T/worker.md" ${by[@]+"${by[@]}"}) >"$T/ask.out" 2>&1 \
         || fail "the worker's run $1 starts" "$(cat "$T/ask.out")"
     app_ask "$1" "$2" "this week" "next week" || fail "$1 asks the owner" "$APP_WHY"
     (cd "$INST/repo" && koto next "$1" --no-cleanup --with-data '{"done":"yes"}') >"$T/ask.out" 2>&1
@@ -901,6 +909,28 @@ else
     replace coord-td-second coord-td-third
     eq  "and so does the run that replaced that one" "next week this week" \
         "$(seen coord-td-third "$Q1") $(seen coord-td-third "$Q2")"
+
+    cfixture
+    rm -f "$ST/entries.log"
+    asks wq-lone "Which host goes first?" -; Q1=$AQI ID1=$AQ
+    export TEARDOWN_KOTO_SESSIONS="$(dirname "$(koto session dir wq-lone)")"
+    eq  "a unit whose run has no dispatcher, with a question for the owner: the pass is done" 0 "$(cleanup_pass removed "$KSEAL")"
+    eq  "  ... the run is linked to the coordinator" "$SESS" "$(koto session origin wq-lone | jq -r .origin.dispatcher)"
+    AQ=$ID1; app_give wq-lone "next week" || fail "the owner answers wq-lone" "$APP_WHY"
+    eq  "  ... and the owner's answer reaches the coordinator" "next week" "$(seen "$SESS" "$Q1")"
+
+    cfixture
+    rm -f "$ST/entries.log"
+    (cd "$W" && koto init wq-stranger --template "$T/worker.md") >"$T/ask.out" 2>&1 || fail "wq-stranger starts" "$(cat "$T/ask.out")"
+    asks wq-theirs "Which host goes last?" wq-stranger; Q1=$AQI ID1=$AQ
+    eq  "a unit whose run another run dispatched, with a question for the owner: the pass refuses" 1 "$(cleanup_pass removed "$KSEAL")"
+    has "  ... naming the question and what to do" "$(cat "$T/pass.out")" "its run wq-theirs belongs to another run, wq-stranger; wait for their answer, read it with koto decisions history $Q1, act on it, then run the teardown again"
+    [ -d "$INST" ] && pass "  ... and the instance is still there" || fail "  ... and the instance is still there" ""
+    eq  "  ... with no record entry" 0 "$(cat "$ST/entries.log" 2>/dev/null | grep -c "$Q1")"
+    AQ=$ID1; app_give wq-theirs "next week" || fail "the owner answers wq-theirs" "$APP_WHY"
+    eq  "  ... and once the owner has answered, the pass is done" 0 "$(cleanup_pass removed "$KSEAL")"
+    eq  "  ... with the answer in one record entry" 1 "$(grep -c "^Answered question $Q1, answered by person:owner: " "$ST/entries.log")"
+    unset TEARDOWN_KOTO_SESSIONS
 fi
 
 echo

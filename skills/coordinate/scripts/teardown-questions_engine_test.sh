@@ -59,6 +59,14 @@
 #   a carry that fails partway: a stand-in KOTO that refuses the carry of
 #     w5's second question refuses (exit 1) naming it and the first one,
 #     carried before it; the second's history is unchanged
+#   a question to the owner that koto doesn't list at coord: its run is linked
+#     to coord, once, and coord then lists it, for a run with no dispatcher,
+#     one held by an anchor, one below another run of the unit (that run gets
+#     the link) and one started with --parent (it gets the link itself). A run
+#     another run dispatched and a question asked in an anchor refuse (exit 1)
+#     with nothing linked or carried, and pass once the owner has answered. So
+#     do a link that fails, one that doesn't bring the question to coord's
+#     list, and a read of that list that fails or is partial
 #
 # Usage: bash skills/coordinate/scripts/teardown-questions_engine_test.sh
 #   koto and jq on PATH; shirabe from SHIRABE_BIN, else the tree's
@@ -99,7 +107,8 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/teardown-questions-test.XXXXXX") || { fail "mktem
 T=$(cd -P "$T" && pwd -P)
 ktg_on_exit 'case "$T" in */teardown-questions-test.*) rm -rf "$T" ;; esac'
 export HOME="$T/home"
-mkdir -p "$HOME" "$T/coord" "$T/other" "$T/w1" "$T/w2" "$T/w3" "$T/w3b" "$T/w4" "$T/w5" "$T/w6" "$T/w7" "$T/w7sub" "$T/w8" "$T/w9" "$T/w10" "$T/w11" "$T/w12" "$T/peer" "$T/bin"
+mkdir -p "$HOME" "$T/coord" "$T/other" "$T/w1" "$T/w2" "$T/w3" "$T/w3b" "$T/w4" "$T/w5" "$T/w6" "$T/w7" "$T/w7sub" "$T/w8" "$T/w9" "$T/w10" "$T/w11" "$T/w12" "$T/peer" "$T/bin" \
+    "$T/lone" "$T/held" "$T/top" "$T/below" "$T/par" "$T/child" "$T/apart" "$T/stuck" "$T/seen"
 
 cat >"$T/two.md" <<'EOF'
 ---
@@ -705,5 +714,119 @@ history_of "$QS" "$T/s.after"
     && ! grep -q '^carried ' "$T/tq.out" && cmp -s "$T/s.before" "$T/s.after" \
     && pass "a question from outside the unit that a carry took from the owner to w7 refuses with nothing carried" \
     || fail "teardown-questions on w7 after that carry exited $RC: $(cat "$T/tq.out" "$T/tq.err")"
+
+# --- a question koto doesn't list at the dispatcher ---------------------------
+
+# at_coord <identity>: 0 when koto lists the question at coord
+at_coord() {
+    koto decisions open --at coord >"$T/at.json" 2>"$T/at.err" || return 1
+    jq -e --arg q "$1" 'any(.questions[]; .identity == $q)' "$T/at.json" >/dev/null
+}
+# What the script links goes to $T/links. SAYS makes one step fail: the link
+# itself, a link that says it worked and wrote nothing, or the read of coord's
+# list.
+cat >"$T/bin/koto" <<EOF
+#!/usr/bin/env bash
+case "\$1 \$2 \$3 \$4" in "session link "*) echo "\$3 \$4 \$5" >>"$T/links" ;; esac
+case "\$SAYS \$1 \$2 \$3 \$4" in
+    "refused session link "*) echo '{"error":"made up"}'; exit 2 ;;
+    "nothing session link "*) echo '{"written":true}'; exit ;;
+    "failed decisions open --at coord") echo '{"error":{"code":"read_deadline"}}'; exit 4 ;;
+    "partial decisions open --at coord") koto "\$@" | jq -c '. + {unread: [{session: "w1"}]}'; exit ;;
+esac
+exec koto "\$@"
+EOF
+# tq [SAYS=<step>] <session>...: the script on those sessions; RC its status
+tq() {
+    local says=
+    case "$1" in SAYS=*) says=${1#SAYS=}; shift ;; esac
+    : >"$T/links"
+    SAYS=$says KOTO="$T/bin/koto" bash "$TQ" --to coord --reason "$REASON" "$@" >"$T/tq.out" 2>"$T/tq.err"
+    RC=$?
+}
+under() { local a=$1; shift; KOTO_ANCHOR=$a "$@"; }
+owner_asks() { app_ask "$1" "What should $1 do next?" "go on" "stop" || { fail "$APP_WHY"; finish; }; }
+
+start lone
+(cd "$T/coord" && koto session anchor open --harness-session cl4 --source startup) >/dev/null 2>"$T/anchor.err" \
+    && (cd "$T/held" && koto session anchor open --harness-session wk4 --source startup --dispatched-by anchor-cl4) >/dev/null 2>"$T/anchor.err" \
+    || fail "anchors for held: $(cat "$T/anchor.err")"
+under anchor-wk4 start held
+start top
+start below --dispatched-by top
+start par
+start child --parent par
+# linked <what> <run that asks> <run that gets the link> [more sessions]
+linked() {
+    local what=$1 s=$2 to=$3 q
+    shift 3
+    owner_asks "$s"
+    q=$AQI
+    at_coord "$q" && fail "$what: coord lists its question before the link, so this shows nothing"
+    history_of "$q" "$T/q.before"
+    tq "$s" "$@"
+    history_of "$q" "$T/q.after"
+    [ "$RC" -eq 0 ] && grep -qxF "left $q waiting on person:owner: $STAYS" "$T/tq.out" \
+        && [ "$(cat "$T/links")" = "$to --dispatched-by coord" ] && at_coord "$q" && on_list "$q" && cmp -s "$T/q.before" "$T/q.after" \
+        && pass "$what: $to is linked to coord, which then lists the question, still on the owner's list and unchanged" \
+        || fail "$what, exit $RC, links $(cat "$T/links"): $(cat "$T/tq.out" "$T/tq.err")"
+    tq "$s" "$@"
+    [ "$RC" -eq 0 ] && [ ! -s "$T/links" ] && pass "  ... and a second run links nothing" \
+        || fail "$what, second run, exit $RC, links $(cat "$T/links"): $(cat "$T/tq.out" "$T/tq.err")"
+    app_give "$s" "go on" || fail "$what: $APP_WHY"
+    "$SHIRABE" question pending --in coord >"$T/pending.json" 2>"$T/pending.err"
+    jq -e --arg q "$q" 'any(.unseen[]?; .identity == $q)' "$T/pending.json" >/dev/null \
+        && pass "  ... and the owner's answer shows at coord" || fail "$what: the answer isn't at coord: $(cat "$T/pending.json" "$T/pending.err")"
+}
+linked "a run with no dispatcher" lone lone
+linked "a run held by an anchor" held held
+linked "a run below another run of the unit" below top top
+linked "a run started with --parent" child child par
+
+# out_of_reach <what> <run that asks> <why>: the question can't be brought to
+# coord. A question of the unit's to peer goes with it, to show that nothing
+# is carried or linked.
+start seen --dispatched-by coord
+raise seen sort2 "Which order should the reports go out in?" --to session:peer || finish
+QS=$QID
+history_of "$QS" "$T/s.before"
+WAIT="wait for their answer, read it with koto decisions history"
+out_of_reach() {
+    owner_asks "$2"
+    tq "$2" seen
+    history_of "$QS" "$T/s.after"
+    [ "$RC" -eq 1 ] && grep -F "left $AQI waiting on person:owner: koto doesn't list it at coord" "$T/tq.out" | grep -F "$3" | grep -qF "$WAIT $AQI, act on it, then run the teardown again" \
+        && [ ! -s "$T/links" ] && cmp -s "$T/s.before" "$T/s.after" && on_list "$AQI" \
+        && pass "$1: refuses with nothing linked or carried, saying why and what to do" \
+        || fail "$1, exit $RC, links $(cat "$T/links"): $(cat "$T/tq.out" "$T/tq.err")"
+    app_give "$2" "go on" || fail "$1: $APP_WHY"
+    tq "$2"
+    [ "$RC" -eq 0 ] && grep -qxF "answered $AQI by person:owner: no run has used the answer" "$T/tq.out" \
+        && pass "  ... and once the owner has answered, the next run passes and names the answer" \
+        || fail "$1, after the answer, exit $RC: $(cat "$T/tq.out" "$T/tq.err")"
+}
+start apart --dispatched-by other
+out_of_reach "a run another run dispatched" apart "its run apart belongs to another run, other"
+out_of_reach "a question asked in an anchor" anchor-wk4 "it was asked in the anchor anchor-wk4"
+
+# A step that fails; the question itself could be brought to coord.
+start stuck
+owner_asks stuck
+# stopped <what> <SAYS> <words> <links made>
+stopped() {
+    tq "SAYS=$2" stuck seen
+    history_of "$QS" "$T/s.after"
+    [ "$RC" -eq 1 ] && grep -F "$AQI" "$T/tq.out" | grep -qF -- "$3" && [ "$(grep -c . "$T/links")" = "$4" ] \
+        && cmp -s "$T/s.before" "$T/s.after" && on_list "$AQI" \
+        && pass "$1: refuses with nothing carried" || fail "$1, exit $RC, links $(cat "$T/links"): $(cat "$T/tq.out" "$T/tq.err")"
+}
+stopped "coord's list can't be read" failed "koto decisions open --at coord failed or gave a partial list" 0
+stopped "coord's list is partial" partial "koto decisions open --at coord failed or gave a partial list" 0
+stopped "the link fails" refused "koto session link stuck --dispatched-by coord failed: made up" 1
+stopped "the link doesn't bring the question to coord's list" nothing "koto still doesn't list it at coord" 1
+tq stuck seen
+[ "$RC" -eq 0 ] && [ "$(cat "$T/links")" = "stuck --dispatched-by coord" ] && at_coord "$AQI" && grep -qxF "carried $QS to session:coord" "$T/tq.out" \
+    && pass "the run after those refusals makes the one link and carries the rest" \
+    || fail "stuck after the refusals, exit $RC, links $(cat "$T/links"): $(cat "$T/tq.out" "$T/tq.err")"
 
 finish

@@ -900,8 +900,7 @@ unread_sessions() {
         [ ! -s "$T/decisions" ] || tr '\n' '\0' <"$T/decisions" | xargs -0 jq -Rrn '
             reduce inputs as $l ({}; .[input_filename] += $l + "\n") | to_entries[]
             | select((.value | try fromjson catch null | type) == "object") | .key' >"$T/decisions.read" 2>"$T/jq.err"
-        LC_ALL=C sort -o "$T/decisions" "$T/decisions"
-        LC_ALL=C sort "$T/decisions.read" | LC_ALL=C comm -23 "$T/decisions" - | while IFS= read -r f; do
+        awk 'FILENAME == ARGV[1] { ok[$0]; next } !($0 in ok)' "$T/decisions.read" "$T/decisions" | while IFS= read -r f; do
             [ ! -e "$f" ] || printf '%s\t\n' "${f%/ctx/koto/decisions/*}"
         done
     } | jq -Rrn '
