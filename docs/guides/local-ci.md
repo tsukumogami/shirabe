@@ -125,6 +125,23 @@ The run exits 16, and the record keeps the same fields under the unit's
 `definition_changed`. Until the change is on the default branch, the hosted
 run is what covers that unit. `--list` shows such a unit as `changed`.
 
+`/work-on` reads that record unit by unit. The units that passed stay
+passed, one that failed stays failed, and the changed one is recorded as
+`definition-changed`, which is neither. At exit 16 a unit without a line in
+the record, or a record that can't be read, never counts as passed. (At exit 1
+or 13 with no readable record, every unit runs in the working tree instead,
+with the command the map has at the merge-base.) The run may then rest
+the changed unit, and only that one, on its hosted job at the same commit,
+and only when the unit's `paths` gained entries and nothing else about the
+check changed. A commit that takes a path away, changes the unit's `run` or
+any other field, or removes the unit gets no such leave, and neither does one
+that changes the hosted job's workflow. The job has to have passed, and its
+log has to show that it ran the unit. An empty `run`, or a `!` in `paths`, is
+a map error, which exits 2, and `/work-on` then runs the unit in the working
+tree with the command the map has at the merge-base, which reads the suite
+list as the branch has it. The conditions are listed in
+`skills/work-on/references/verification-map.md` (A unit the commit changes).
+
 What is compared is the unit as it would run on each side: here, under the
 default branch's map, and on a hosted run, under the tested commit's own.
 That is more than the unit's own entry:
