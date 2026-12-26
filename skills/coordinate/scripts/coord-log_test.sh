@@ -594,6 +594,28 @@ msg report alpha "$(printf '=== RESULT ===\nreview_round={"a":6}\n=== END RESULT
 eq "only the message's last block counts" '{"a":2}' "$(rl --unit alpha --line review_round | jq -r .value)"
 msg report alpha "$(printf '```\n  === RESULT ===\n  session=issue_8\n  review_round={"a":7}  \n  === END RESULT ===\n```\n')"
 eq "an indented block in a fence is read, its lines trimmed" 'issue_8 {"a":7}' "$(rl --unit alpha --line review_round | jq -r '"\(.session) \(.value)"')"
+# Without --all nothing changed: the exact line, for a block with pr= lines.
+msg report gamma "$(printf '=== RESULT ===\nsession=issue_9\npr=https://github.com/acme/widgets/pull/9\npr=https://github.com/acme/widgets/pull/10\nreview_round={"a":9}\n=== END RESULT ===\n')"
+rl --unit gamma --line review_round > "$T/one"
+eq "the line is the four keys, in their order" \
+    '{"seq":N,"timestamp":"T","session":"issue_9","value":"{\"a\":9}"}' \
+    "$(sed -E 's/"seq":[0-9]+/"seq":N/; s/"timestamp":"[^"]*"/"timestamp":"T"/' "$T/one")"
+eq "--all: every report with the line, latest first" '{"a":7} {"a":2} {"a":1}' \
+    "$(rl --unit alpha --line review_round --all | jq -r .value | tr '\n' ' ' | sed 's/ $//')"
+eq "  ... the latest being the one read without it" "$(rl --unit alpha --line review_round)" \
+    "$(rl --unit alpha --line review_round --all | head -n 1 | jq -c 'del(.prs)')"
+eq "  ... each with its block's pr= values" '["https://github.com/acme/widgets/pull/9","https://github.com/acme/widgets/pull/10"]' \
+    "$(rl --unit gamma --line review_round --all | jq -c .prs)"
+eq "  ... and none is []" '[]' "$(rl --unit alpha --line review_round --all | head -n 1 | jq -c .prs)"
+rl --unit beta --line review_round --all > "$T/none"; eq "--all with no such report: exit 1, nothing printed" "1 0" "$? $(wc -c < "$T/none" | tr -d ' ')"
+BROKEN=coordinate-roadmap-broken-20260926T080000Z
+found_session "$BROKEN" "$(roadmap_vars broken)"
+RS=$BROKEN; msg report alpha "$BLOCK"; RS=coordinate-roadmap-results-20260926T080000Z
+printf '{"type": "evidence_sub\n' >> "$KOTO_STORE/sessions/$BROKEN/koto-$BROKEN.state.jsonl"
+bash "$CL" result-line --session "$BROKEN" --unit alpha --line review_round --all > "$T/none" 2>/dev/null
+eq "--all over a log with a line that isn't JSON: exit 2, nothing printed" "2 0" "$? $(wc -c < "$T/none" | tr -d ' ')"
+bash "$CL" result-line --session no-such-run --unit alpha --line review_round --all > /dev/null 2>&1
+eq "--all with no log: exit 2" 2 $?
 rl --unit alpha --line Review-Round > /dev/null 2>&1; eq "a key outside [a-z][a-z0-9_]*: usage" 64 $?
 rl --unit alpha > /dev/null 2>&1; eq "no --line: usage" 64 $?
 

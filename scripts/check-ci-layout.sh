@@ -294,6 +294,37 @@
 #     scripts/ci/path-pair-exemptions.tsv with its reason. A row for a
 #     difference that is gone fails.
 #
+#   - gate-floors: the coordinate and work-on floor lists' own jobs start on a
+#     push to main only when their setup changes, because the skill gate's push
+#     run runs the same suites on macOS (shirabe#3348). For each of the two
+#     (GATE_FLOORS in the Python below):
+#
+#       - Every suite on the list is one the gate runs for that skill,
+#         skills/<skill>/scripts/<name>_test.sh, or one that such a suite
+#         starts (`wrapped`, whose wrapper has to name it), or a named
+#         exception. A workflow that runs the gate's suites on macOS starts on
+#         a push to main that changes the suite.
+#       - The list's `workflow:` starts on a push to main that changes the
+#         list, scripts/check-bash-floor.sh, scripts/ci/declared-skips.tsv or
+#         the workflow itself, the action.yml of any action of this repository
+#         its jobs use, any file in `reads`, which a suite sources or checks
+#         and the gate doesn't select the skill on, and any file of an exception:
+#         the suite, what it tests and what it sources. An exception for a
+#         suite that isn't on the list fails.
+#       - The gate's workflow starts on a push to main and runs the suites on
+#         macOS there. The job that calls the floor on `skill-gate` with
+#         SKILL_GATE_PART `suites` has a macOS leg on a push, which its
+#         `runs-on`, or its matrix's `os`, has to show as a list or as a value
+#         that only a pull request narrows. The job and the jobs it needs have
+#         no `if:`, since a skipped one skips those behind it, and the step has
+#         none but `runner.os == 'macOS'`. An earlier step with no `if:` writes
+#         SKILL_GATE_BASE from github.event.before, and nothing overrides it:
+#         with no base the gate selects no suite and passes.
+#       - No two push runs of the gate's workflow share a concurrency group:
+#         its own group is the run ID on a push, and no job has a block. In a
+#         shared group a second merge would cancel or displace the first one's
+#         macOS run, and nothing else runs these suites before the daily floor.
+#
 # Usage: scripts/check-ci-layout.sh
 #            every rule, on this repository
 #        scripts/check-ci-layout.sh --root <dir>
@@ -807,7 +838,7 @@ def check_suite_coverage(workflows, tree):
     commands = [entry["command"] for entry in tree["lists"]]
     runs = list(run_texts(workflows))
     present = {name for name, _raw, _wf in workflows}
-    floor = "\n".join(text for workflow, text in tree["floor_lists"]
+    floor = "\n".join(text for workflow, text, _list in tree["floor_lists"]
                       if os.path.basename(workflow) in present)
     floor_lines = {line.strip() for line in floor.splitlines()}
     gate = any("scripts/skill-gate.sh" in text for text in commands + runs)
@@ -1433,6 +1464,242 @@ def check_permissions(workflows, tree):
                        "only, and " + "; ".join(faults))
 
 
+# The floor lists whose suites the skill gate runs on a push to main, so their
+# own jobs start only when their setup changes. `wrapped` is a suite outside
+# skills/<skill>/scripts/ and the suite there that starts it. An exception is a
+# suite the gate doesn't run, with the files that have to start the list's job:
+# the suite, what it tests and what it sources. `reads` are files outside the
+# skill that a suite sources or whose content it checks, and on which the gate
+# doesn't select the skill (its row in scripts/ci/skill-paths.tsv), so they
+# start the job too.
+GATE_FLOORS = [
+    {"skill": "coordinate", "list": "scripts/bash-floor/coordinate.list",
+     "wrapped": {"skills/coordinate/legacy-import/legacy-import_test.sh":
+                 "skills/coordinate/scripts/legacy-import_test.sh"},
+     "exceptions": {"scripts/lib/squash-message_test.sh": [
+         "scripts/lib/squash-message_test.sh", "scripts/lib/squash-message.sh",
+         "scripts/lib/suite-skip.sh"]},
+     "reads": []},
+    {"skill": "work-on", "list": "scripts/bash-floor/work-on.list",
+     "wrapped": {}, "exceptions": {},
+     # review-level_test.sh reads the rules; verification-plan_test.sh reads
+     # them too, off the list. verification-changed_test.sh sources the rest,
+     # through ci-argv-jobs.sh.
+     "reads": [".claude/shirabe-extensions/review-level-rules.tsv",
+               "scripts/ci-coverage-lib.sh", "scripts/local-ci/env.sh",
+               "scripts/local-ci/units.sh"]},
+]
+FLOOR_SETUP = ["scripts/check-bash-floor.sh", "scripts/ci/declared-skips.tsv"]
+
+# The groups that give each push run one of its own, spaces removed. On a push
+# there is no pull request number, so the second falls back to the run ID.
+RUN_GROUPS = ("${{github.run_id}}",
+              "${{github.event.pull_request.number||github.run_id}}")
+
+
+def push_starts(wf, path):
+    """A push to main that changes only this path starts the workflow."""
+    if not pushes_main(wf):
+        return False
+    for trigger, key, globs in path_filters(wf):
+        if trigger != "push":
+            continue
+        # The last filter that matches decides.
+        hit = next((g for g in reversed(globs) if matching(g, {path})), None)
+        named = hit is not None and not hit.startswith("!")
+        if named != (key == "paths"):
+            return False
+    return True
+
+
+def starts_suite(tree, wrapper, suite):
+    """The wrapper names the suite's file on a line that isn't a comment."""
+    path = os.path.join(tree["root"], *wrapper.split("/"))
+    if not os.path.isfile(path):
+        return False
+    folder, name = suite.split("/")[-2:]
+    with open(path, encoding="utf-8") as fh:
+        code = "\n".join(line for line in fh if not line.lstrip().startswith("#"))
+    return folder in code and name in code
+
+
+def gate_floor_jobs(wf):
+    """(job, step) for each step that runs the gate's suites on the bash 3.2
+    floor: a floor call on `skill-gate` in the gate's `suites` part, the only
+    one that selects a skill by scripts/ci/skill-paths.tsv."""
+    for job in wf["jobs"].values():
+        steps = job.get("steps") if isinstance(job, dict) else None
+        for step in steps or []:
+            if not isinstance(step, dict):
+                continue
+            env = {**(job.get("env") or {}), **(step.get("env") or {})}
+            if env.get("SKILL_GATE_PART") == "suites" and re.search(
+                    r"check-bash-floor\.sh .*\bskill-gate(\s|$)", str(step.get("run", ""))):
+                yield job, step
+
+
+# A matrix value that only a pull request narrows: on any other event the
+# first test is false, so the list after the one `||` is the value.
+PULL_NARROWED = re.compile(
+    r"\$\{\{\s*fromJSON\(github\.event_name == 'pull_request' && [^|]*"
+    r"\|\| '(\[[^']*\])'\)\s*\}\}")
+
+
+def macos_on_push(job):
+    """The job has a macOS leg on a push. Any runner or matrix this can't read
+    has none."""
+    systems = job.get("runs-on")
+    if unspaced(systems) == "${{matrix.os}}":
+        matrix = (job.get("strategy") or {}).get("matrix")
+        if not isinstance(matrix, dict) or "exclude" in matrix:
+            return False
+        systems = matrix.get("os")
+        narrowed = PULL_NARROWED.fullmatch(str(systems).strip())
+        if narrowed:
+            systems = json.loads(narrowed[1])
+    return any(re.fullmatch(r"macos-[a-z0-9.-]+", str(system))
+               for system in (systems if isinstance(systems, list) else [systems]))
+
+
+def skips_nothing(wf, job):
+    """Neither the job nor any job it needs has an `if:`. A needed job that is
+    skipped skips the jobs behind it."""
+    seen, todo = set(), [job]
+    while todo:
+        job = todo.pop()
+        if not isinstance(job, dict) or "if" in job:
+            return False
+        needs = job.get("needs") or []
+        for need in needs if isinstance(needs, list) else [needs]:
+            if need not in seen:
+                seen.add(need)
+                todo.append(wf["jobs"].get(need))
+    return True
+
+
+def push_base(job, step):
+    """The floor step gets the commit before the push as SKILL_GATE_BASE:
+    without one scripts/skill-gate.sh selects no suite and passes. A step
+    before it with no `if:` has to write it, from github.event.before."""
+    if "SKILL_GATE_BASE" in {**(job.get("env") or {}), **(step.get("env") or {})}:
+        return False
+    for before in job["steps"]:
+        if before is step:
+            return False
+        if not isinstance(before, dict) or "if" in before:
+            continue
+        run = str(before.get("run", ""))
+        if "SKILL_GATE_BASE=" in run and "GITHUB_ENV" in run and any(
+                unspaced(value) == "${{github.event.before}}"
+                and re.search(rf"\$\{{?{name}\b", run)
+                for name, value in (before.get("env") or {}).items()):
+            return True
+    return False
+
+
+def runs_gate_on_push(wf):
+    """A push to main runs the gate's suites on macOS."""
+    return pushes_main(wf) and any(
+        macos_on_push(job) and skips_nothing(wf, job)
+        and unspaced(step.get("if", "runner.os=='macOS'")) == "runner.os=='macOS'"
+        and push_base(job, step)
+        for job, step in gate_floor_jobs(wf))
+
+
+def local_actions(wf):
+    """The action.yml of each of this repository's actions the jobs use."""
+    for job in wf["jobs"].values():
+        steps = job.get("steps") if isinstance(job, dict) else None
+        for step in steps or []:
+            uses = str(step.get("uses", "")) if isinstance(step, dict) else ""
+            if uses.startswith("./"):
+                yield os.path.normpath(uses) + "/action.yml"
+
+
+def check_gate_floors(workflows, tree):
+    texts = {path: (workflow, text) for workflow, text, path in tree["floor_lists"]}
+    floors = [floor for floor in GATE_FLOORS
+              if floor["skill"] in tree["skills"] or floor["list"] in texts]
+    if not floors:
+        return
+    # Not gate_workflows: a suite list may run the gate too, on Linux alone.
+    gates = [(name, wf) for name, _raw, wf in workflows if any(gate_floor_jobs(wf))]
+    pushed = [(name, wf) for name, wf in gates if runs_gate_on_push(wf)]
+    if not pushed:
+        yield (gates[0][0] if gates else floors[0]["list"], "gate-floors",
+               "no workflow runs the skill gate's suites on macOS on every push to main, and "
+               "the jobs of " + " and ".join(floor["list"] for floor in floors)
+               + " leave their suites' macOS run after a merge to it. The workflow has to "
+               "start on the push, and its matrix, the job, the jobs it needs and the step "
+               "that calls the floor on skill-gate must not leave the push out, and a step "
+               "before that one with no `if:` has to write SKILL_GATE_BASE to GITHUB_ENV from "
+               "github.event.before")
+    for name, wf in pushed:
+        for where, block in concurrency_blocks(wf):
+            group = unspaced(block.get("group") if isinstance(block, dict) else block)
+            if where == "the workflow" and group.endswith(RUN_GROUPS):
+                continue
+            yield (name, "gate-floors",
+                   f"the concurrency block of {where} can put two push runs of the skill gate, "
+                   "or two jobs of one, in the same group, so one merge would cancel or "
+                   "displace another's macOS suites; "
+                   + ("end the group with the pull request number or the run ID, as "
+                      "concurrency-block has it" if where == "the workflow" else
+                      "remove the job's block"))
+    files = {name: wf for name, _raw, wf in workflows}
+    for floor in floors:
+        path = floor["list"]
+        if path not in texts:
+            yield (path, "gate-floors",
+                   f"the floor list of {floor['skill']} is gone or names no `workflow:`, and "
+                   "GATE_FLOORS in scripts/check-ci-layout.sh still holds it")
+            continue
+        workflow, text = texts[path]
+        suites = [line.strip() for line in text.splitlines()
+                  if line.strip() and not re.match(r"\s*(#|[a-z]+:)", line)]
+        needed = [path, *FLOOR_SETUP, workflow, *floor["reads"]]
+        for suite in suites:
+            if suite in floor["exceptions"]:
+                needed.extend(floor["exceptions"][suite])
+                continue
+            run = floor["wrapped"].get(suite, suite)
+            if run != suite and not starts_suite(tree, run, suite):
+                yield (path, "gate-floors",
+                       f"{suite} is held to run through {run}, which doesn't start it; "
+                       "start it there, or correct `wrapped` in GATE_FLOORS")
+            elif not re.fullmatch(rf"skills/{floor['skill']}/scripts/[^/]+_test\.sh", run):
+                yield (path, "gate-floors",
+                       f"the skill gate doesn't run {suite} for {floor['skill']}, and the "
+                       "list's job doesn't start when it changes, so no macOS run after a "
+                       "merge would have it; move it to skills/"
+                       f"{floor['skill']}/scripts/ or to a list whose job runs on every "
+                       "change to it, or name it in GATE_FLOORS with the files that start "
+                       "the job")
+            elif pushed and not any(push_starts(wf, suite) and push_starts(wf, run)
+                                    for _name, wf in pushed):
+                yield (path, "gate-floors",
+                       "no workflow that runs the skill gate's suites on macOS starts on a push "
+                       f"to main that changes {suite}"
+                       + (f", or none on one that changes {run}, which starts it"
+                          if run != suite else "")
+                       + "; add the path to that workflow's on.push.paths")
+        for suite in floor["exceptions"]:
+            if suite not in suites:
+                yield (path, "gate-floors",
+                       f"GATE_FLOORS names {suite} as an exception and the list doesn't have "
+                       "it; remove the exception")
+        wf = files.get(os.path.basename(workflow))
+        if wf is None:
+            yield (path, "gate-floors",
+                   f"its `workflow:` line names {workflow}, which doesn't exist")
+            continue
+        for need in dict.fromkeys([*needed, *local_actions(wf)]):
+            if not push_starts(wf, need):
+                yield (workflow, "gate-floors",
+                       f"a push to main that changes {need} doesn't start the workflow, and "
+                       f"the job of {path} reads it; add it to on.push.paths")
+
+
 # Every rule on the workflow files alone: a function taking the list of
 # (file name, raw text, parsed workflow) and yielding (file, rule, what is
 # wrong).
@@ -1460,6 +1727,7 @@ TREE_CHECKS = [
     check_filter_matches,
     check_filter_directory,
     check_filter_pairs,
+    check_gate_floors,
 ]
 
 
@@ -1578,7 +1846,7 @@ def read_tree(root, lists_path):
                 text = fh.read()
             match = re.search(r"^workflow:\s*(\S+)\s*$", text, re.M)
             if match:
-                tree["floor_lists"].append((match.group(1), text))
+                tree["floor_lists"].append((match.group(1), text, f"scripts/bash-floor/{name}"))
     return tree
 
 
