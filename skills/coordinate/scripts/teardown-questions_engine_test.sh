@@ -543,6 +543,23 @@ for to in peer coord; do
         && pass "  ... and still when another carry has moved it to $to since" \
         || fail "the run after a later carry to $to exited $RC: $(cat "$T/tq.out" "$T/tq.err")"
 done
+# Nor does a pass-up koto doesn't count, or one to a session: a stand-in adds
+# the entry to the history koto prints.
+cat >"$T/bin/added" <<EOF
+#!/usr/bin/env bash
+[ "\$1 \$2 \$3" = "decisions history $QS" ] || exec koto "\$@"
+koto "\$@" | jq -c --argjson e "\$ENTRY" '.entries += [\$e]'
+EOF
+chmod +x "$T/bin/added"
+for e in '{"entry":"pass-up","counted":false,"recipient":{"kind":"person","handle":"owner"}}' \
+    '{"entry":"pass-up","counted":true,"recipient":{"kind":"session","name":"coord"}}'; do
+    ENTRY=$e KOTO="$T/bin/added" bash "$TQ" --to coord --reason "$REASON" w9 >"$T/tq.out" 2>"$T/tq.err"
+    RC=$?
+    history_of "$Q8" "$T/s.after"
+    [ "$RC" -eq 1 ] && grep -qF "left $QS waiting on session:coord: a carry took it from person:owner" "$T/tq.out" \
+        && ! grep -q '^carried ' "$T/tq.out" && cmp -s "$T/s.before" "$T/s.after" \
+        && pass "  ... and still with a later $e" || fail "the run with $e exited $RC: $(cat "$T/tq.out" "$T/tq.err")"
+done
 A=$("$SHIRABE" question attempt --in coord --what "which image the nightly jobs start from" --result undecided \
     --ground reserved-step --basis "w9:${QS##*/}" 2>"$T/passup.err" | tee "$T/passup.out" | jq -r '.id // .attempt.id // empty')
 "$SHIRABE" question pass-up "$QS" --in coord --to person:owner --ground reserved-step --attempt "$A" >>"$T/passup.out" 2>>"$T/passup.err" \

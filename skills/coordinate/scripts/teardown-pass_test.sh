@@ -1005,9 +1005,9 @@ eq_ "  ... and one that is there and can't be read: the same" \
     "1|teardown-pass: refused: the koto session store $T/ksess can't be read, so this can't tell whether the unit left an open question|" "$RC|$LAST|$(emits)"
 
 # A session of the store that can't be read may be the unit's, beside others
-# that read well: with a job and without one, nothing is asked, carried,
-# recorded or removed.
-unread_session() { # <case> <what is wrong with it>
+# that read well: with a job and without one, nothing is carried or recorded.
+# Nothing is removed either, which only a unit that is still there can show.
+unread_session() { # <case>
     eq_ "$1" "1|teardown-pass: refused: 1 session of koto's store can't be read ($T/ksess/issue_8), so this can't tell whether the unit left an open question|||0" \
         "$RC|$LAST|$(emits)|$(line_of 'koto decisions carry')|$(entries_for aaaa)"
     no_removal && ok "  ... and nothing was removed" || bad "  ... and nothing was removed" "$OUT"
@@ -1022,6 +1022,17 @@ for v in job nojob; do
     run_pass
     chmod 755 "$T/ksess/issue_8"
     unread_session "$v: a session folder that can't be read refuses the pass, naming it"
+done
+# The folder can be listed but not entered, and the log alone can't be read.
+for m in 'a-x issue_8' '000 issue_8/koto-issue_8.state.jsonl'; do
+    setup_run
+    open_q issue_7 aaaa/000000000002 aaaa/000000000004
+    mkdir -p "$T/ksess/issue_8"
+    cp "$T/ksess/issue_7/koto-issue_7.state.jsonl" "$T/ksess/issue_8/koto-issue_8.state.jsonl"
+    chmod "${m%% *}" "$T/ksess/${m#* }"
+    run_pass
+    chmod u+rwX "$T/ksess/issue_8"
+    unread_session "a session with chmod $m refuses the pass, naming it"
 done
 for h in '' '{"schema_version":1,' '[]'; do
     setup_run

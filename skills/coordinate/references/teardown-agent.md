@@ -70,7 +70,8 @@ removed: one koto refuses to carry (such as a destination outside the
 raiser's fleet tree), one raised and waiting outside the unit, which isn't
 the unit's to carry, one whose addressee has a kind the script doesn't know
 or can't be read, one that waits on a person and isn't on that person's list
-or whose list can't be read, one that moved while the script ran, or one
+or whose list can't be read, one that waits on a person and that koto can't
+list at the coordinator, one that moved while the script ran, or one
 whose record entry can't be written. A question a carry took from a person
 refuses too, until the coordinator has it and passes it back up to them, and
 so does a read of koto's store, any session in it (its log or a decision

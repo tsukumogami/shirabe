@@ -6678,15 +6678,18 @@ the worker's, and `shirabe question pending` here lists it to answer or settle
 session needs no carry. A question that waits on a person stays on that
 person's list, named in a `left <identity> waiting on person:<handle>` line
 and in one record entry. The worker's session is over, so this one acts on the
-answer. Nothing announces it: once the owner answers, `shirabe question pending
+answer; the pass links a run this session didn't dispatch to it, so that koto
+lists the question here. Nothing announces it: once the owner answers, `shirabe question pending
 --in {{SESSION_NAME}}` lists it under `unseen`, here and in a run that replaces
 this one, until a decision cites it (`shirabe question seen`). `koto decisions
 history <identity>` shows any person's answer. A question a person answered
 that no run has used gets such an entry too. The pass refuses before anything
 is carried or removed, with a `left <identity> ...` line, for a question whose
 addressee can't be told, one missing from its person's list, a list that can't
-be read, one whose holder koto's listings disagree on, and one that isn't the
-unit's (raised and waiting outside it). It refuses there too, naming what it
+be read, one whose holder koto's listings disagree on, one that isn't the
+unit's (raised and waiting outside it), and one waiting on a person that koto
+can't list here: leave the unit up, act on the answer once `koto decisions
+history <identity>` shows it, then hand the pass over again. It refuses there too, naming what it
 couldn't read, when koto's session store, any session in it (its log or a
 decision file), a session's questions or a question's history can't be read:
 no unit is torn down until that reads again. It refuses after the carries

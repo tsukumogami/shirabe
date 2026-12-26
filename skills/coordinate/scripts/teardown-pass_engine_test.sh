@@ -868,7 +868,7 @@ asks() {
     (cd "$INST/repo" && koto next "$1" --no-cleanup --with-data '{"done":"yes"}') >"$T/ask.out" 2>&1
 }
 # seen <run> <identity>: the answer `shirabe question pending` shows the run
-# for the question, `none` when it lists the question nowhere.
+# for the question, `none` when its `unseen` list doesn't have it.
 seen() {
     (cd "$W" && "$SHIRABE" question pending --in "$1") >"$T/pending.json" 2>"$T/pending.err" \
         || { echo "exit $?: $(head -c 300 "$T/pending.err")"; return; }

@@ -49,20 +49,25 @@
 #            theirs that waits on a person isn't carried: it stays on that
 #            person's list, the pass names it, and one `entry` on the record
 #            gives its identity and how to read the answer, since the session
-#            that asked is over. One a person has answered while no run has
+#            that asked is over. koto has to list it at <s> too, so a run
+#            <s> didn't dispatch is linked to it first (`koto session link`).
+#            One a person has answered while no run has
 #            used the answer gets an entry too, naming them. A pass that
 #            runs again writes no second entry for it. The pass refuses at
 #            step `questions`, naming the question, before anything is
 #            removed when a carry fails, a question isn't the unit's (raised
 #            and waiting outside it), its addressee can't be told, it isn't
-#            on its person's list or that list can't be read, it moved while
+#            on its person's list or that list can't be read, a person's
+#            question can't be brought to the list at <s>, one moved while
 #            the pass read it, a carry took it from a person who hasn't got
 #            it back, or its entry isn't written. It refuses too, naming what
 #            it couldn't read, when koto's session store, any session in it
 #            (its log or a decision file), a session's questions or a
 #            question's history can't be read. A question not carried keeps
 #            its holder. A carry made before a later
-#            refusal stands: the verdict already says the unit is over;
+#            refusal stands: the verdict already says the unit is over. <s>
+#            is a koto run: a coordinator that is only an anchor has no
+#            sealed verdict to read, so the pass refuses at its first step;
 #         4a. the unit's cost capture (unit-cost.sh capture): one `cost`
 #            entry on the record and unit-cost.json in the archive, under its
 #            own deadline, with no stream of the pass's and its status
