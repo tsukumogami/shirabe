@@ -272,7 +272,7 @@ pub fn moot(
         &rec,
         identity,
         in_,
-        "the session that raised the question, one that continues it, or its dispatchers",
+        "the session that raised the question, or one of its dispatchers as they were when the question was raised",
         "Withdraw it from one of those.",
     )?;
     Ok(json!({
@@ -339,7 +339,7 @@ pub fn settle_on_intent(
         identity,
         in_,
         "the root of the question's tree as it was when the question was raised",
-        "Relayed words don't count here: the owner answers it themselves with /shirabe:pending, in the question prompt or in a reply recorded with `answer --typed`.",
+        "Relayed words don't count here: the owner answers it themselves with /shirabe:pending, in the question prompt. Or record a reply of theirs with `answer --typed`, which counts only for a turn they typed themselves, right after a message that named the question's header.",
     )?;
     Ok(json!({
         "v": 1,

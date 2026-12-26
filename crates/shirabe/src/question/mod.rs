@@ -4195,23 +4195,28 @@ fn needs_newer_words(key: &str) -> String {
     )
 }
 
+/// The refusal for a question koto no longer shows open, naming how it closed;
+/// `so` says what that means for the command.
+fn closed(identity: &str, h: &History, so: &str) -> Failure {
+    let state = h
+        .answer()
+        .and_then(|a| a.get("outcome"))
+        .and_then(Value::as_str)
+        .unwrap_or("closed");
+    Failure::new(
+        EXIT_CLOSED,
+        "question_closed",
+        format!("{identity} is no longer open (it reads as {state}); {so}"),
+    )
+    .with("identity", json!(identity))
+    .with("state", json!(state))
+}
+
 fn render_item(identity: &str) -> Result<render::Item, Failure> {
     let h = History::read(identity)?;
     if !h.open() {
         // Presenting a closed question would ask the owner again.
-        let state = h
-            .answer()
-            .and_then(|a| a.get("outcome"))
-            .and_then(Value::as_str)
-            .unwrap_or("closed")
-            .to_string();
-        return Err(Failure::new(
-            EXIT_CLOSED,
-            "question_closed",
-            format!("{identity} is no longer open (it reads as {state}); a closed question is not presented"),
-        )
-        .with("identity", json!(identity))
-        .with("state", json!(state)));
+        return Err(closed(identity, &h, "a closed question is not presented"));
     }
     match read_stored(identity, h.packet().as_deref())? {
         Stored::Good(c) => {
@@ -6084,6 +6089,13 @@ fn answer_relayed(a: &AnswerArgs) -> Result<Value, Failure> {
     // A prompt the owner closed without answering is kept too, and has no
     // reply: there are no words of theirs to close the question with.
     let Some(reply) = k.reply() else {
+        if !h.open() {
+            return Err(closed(
+                &a.identity,
+                &h,
+                "there is nothing to relay, and nothing was written",
+            ));
+        }
         let note = put_back(&k, "no_reply");
         return Err(Failure::refused(
             "reply",

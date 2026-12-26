@@ -1855,6 +1855,17 @@ fn a_relay_koto_does_not_count_keeps_the_answer_and_the_owner_can_answer() {
     let e = error_of(&mut relay(&s, &identity), 5);
     assert_eq!(e["code"], json!("not_counted"), "{e}");
     assert_eq!(e["reason"], json!("writer_not_allowed"), "{e}");
+    // The way out: the prompt first, then a typed reply and when it counts.
+    let msg = e["message"].as_str().unwrap();
+    let at = |what: &str| msg.find(what).unwrap_or_else(|| panic!("{what}: {msg}"));
+    assert!(
+        at("in the question prompt") < at("`answer --typed`"),
+        "{msg}"
+    );
+    assert!(
+        at("a turn they typed themselves") < at("named the question's header"),
+        "{msg}"
+    );
     assert_eq!(settles(&s), 1);
     let k = json(&std::fs::read(kept_file(&s, &identity)).unwrap());
     assert_eq!(k["reply"], json!("Postgres"), "{k}");
@@ -1932,6 +1943,35 @@ fn a_kept_card_with_no_reply_is_not_relayed_and_the_question_is_asked_again() {
         assert_eq!(settles(&s), 0, "{result}: {:?}", s.writes());
         asked_again_and_answered(&s, &identity);
     }
+}
+
+/// The question was closed another way after the owner closed the card. It
+/// isn't open, so nobody is told to ask it again.
+#[test]
+fn a_kept_card_with_no_reply_says_when_the_question_has_closed() {
+    let s = Standin::new();
+    let identity = kept_pick(&s, None);
+    let key = format!("history/{}", identity.replace('/', "_"));
+    let h = std::fs::read_to_string(s.data.join(&key)).unwrap();
+    let open = "\"open\":true,\"answer\":null";
+    assert!(h.contains(open), "{h}");
+    s.write(
+        &key,
+        h.replace(
+            open,
+            "\"open\":false,\"answer\":{\"outcome\":\"withdrawn\",\"id\":\"000000000009\"}",
+        ),
+    );
+    let before = std::fs::read(kept_file(&s, &identity)).unwrap();
+    let e = error_of(&mut relay(&s, &identity), 8);
+    assert_eq!(e["code"], json!("question_closed"), "{e}");
+    assert_eq!(e["state"], json!("withdrawn"), "{e}");
+    assert!(
+        !e["message"].as_str().unwrap().contains("still open"),
+        "{e}"
+    );
+    assert_eq!(settles(&s), 0, "{:?}", s.writes());
+    assert_eq!(std::fs::read(kept_file(&s, &identity)).unwrap(), before);
 }
 
 /// An empty reply is no reply.

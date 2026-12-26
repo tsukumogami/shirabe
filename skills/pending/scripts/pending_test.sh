@@ -1348,6 +1348,16 @@ for card in closed no-answers; do
     else
         fail "$card prompt: exits $R1, $R2, $R3: $(cat "$T/c1.out" "$T/c2.out" "$T/c3.out")"
     fi
+    q withdraw "$QC" --in solo --reason "not needed any more" >"$T/c4.out" 2>>"$T/stderr.log" || fail "withdraw $QC: $(cat "$T/c4.out")"
+    before=$(koto decisions list solo --format v1 | cksum)
+    CLAUDE_CODE_SESSION_ID="$SOLO_H" q answer "$QC" --relayed --in solo >"$T/c5.out" 2>>"$T/stderr.log"
+    RC=$?
+    if [ "$RC" -eq 8 ] && [ "$(jq -r '.error | "\(.code) \(.state)"' "$T/c5.out")" = "question_closed withdrawn" ] \
+        && [ "$before" = "$(koto decisions list solo --format v1 | cksum)" ]; then
+        pass "  ... and once the question is withdrawn, the relay says it is closed"
+    else
+        fail "$card prompt, question withdrawn: exit $RC: $(cat "$T/c5.out")"
+    fi
 done
 
 fi

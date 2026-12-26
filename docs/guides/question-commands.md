@@ -25,7 +25,7 @@ standard error. `ruling` alone prints a plain line when it succeeds.
 | 5 | a question that can't be presented, an answer that doesn't read as verified, or a close koto doesn't count ([below](#a-close-koto-doesnt-count)) |
 | 6 | a koto call ran past its time bound and was stopped (`code: koto_timeout`) |
 | 7 | koto recorded the owner's answer, but reading it back failed; or koto stored a close and its reply doesn't say whether it counts |
-| 8 | `render`: the question given is no longer open |
+| 8 | `render`, and `answer --relayed` of a kept entry with no reply: the question given is no longer open |
 | 9 | `render` in any form (`--person owner`, `--need`, named identities) or `answer`: no person is attending, where the question guard would deny a prompt (code `no_person_turn`); nothing is printed for a prompt and nothing is recorded. `ruling`: the latest turn isn't the owner's word on the unit, and nothing is recorded; `check` names the case ([below](#shirabe-question-ruling)) |
 | 10 | `answer` or `settle`: a koto read before the write didn't finish in time, so nothing was written and the answer is owed (`code: not_recorded`); the error carries the command that records it |
 
@@ -1382,7 +1382,10 @@ and `answer` take the question as open again:
   when they closed the prompt without answering. Nothing is written.
 
 On exit 7, `count_unread`, the close may have counted: the answer stays kept
-and the question isn't asked again until its history is read.
+and the question isn't asked again. Read `koto decisions history <identity>`,
+and run the relay again when it shows `open` as true. When the kept entry holds
+no reply and the question has closed since, the relay exits 8 and writes
+nothing.
 
 ### Answers given through an app
 
@@ -1785,8 +1788,9 @@ koto's reply says the close counts:
 - exit 5, `code` `not_counted`: the question is still open. The error carries
   `identity`, `entry` and koto's `reason` (`writer_not_allowed`), and says
   whose close koto counts. The stored entry stands in the way of neither a
-  valid close nor the owner's own answer, in a new prompt or a reply recorded
-  with `answer --typed`;
+  valid close nor the owner's own answer: a pick in a new prompt, or a reply
+  recorded with `answer --typed`, which counts only for a turn the owner typed
+  themselves, right after a message that named the question's header;
 - exit 7, `code` `count_unread`: koto's reply doesn't say. Read the question
   with `koto decisions history <identity>` before writing anything else.
 
