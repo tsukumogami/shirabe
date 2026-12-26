@@ -15,6 +15,9 @@ shared	coord-log.sh
 shared	coordinate-open.sh
 shared	coordinate-open.wording.tsv
 shared	state-schema.jq
+# The rule for replaced runs, which board-verdict.sh and checks-read.sh each
+# read as text rather than source.
+shared	runs-superseded.jq
 
 # all <file under scripts/>: the file runs every suite, so a change to it, or
 # to any file it runs directly or through other scripts, runs every suite.
@@ -134,6 +137,7 @@ cost	checks-route_engine_test.sh	25
 cost	coordinate-finding_engine_test.sh	25
 cost	land-merge_test.sh	25
 cost	holding-link_test.sh	24
+cost	session-finished_engine_test.sh	24
 cost	teardown-pass_engine_test.sh	24
 cost	teardown-handoff_test.sh	23
 cost	board-land_engine_test.sh	22
@@ -141,6 +145,7 @@ cost	board-record_test.sh	22
 cost	discipline-session_test.sh	22
 cost	session-store_engine_test.sh	22
 cost	decision-archive_test.sh	21
+cost	session-finished_test.sh	21
 cost	state-read_test.sh	21
 cost	dispatch-path_engine_test.sh	20
 cost	legacy-records_engine_test.sh	20

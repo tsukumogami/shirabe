@@ -740,9 +740,12 @@ blocks in short koto slices on the run's wake file and, between slices,
 reads GitHub for every pull request a holding in flight links, on the REST
 routes `scripts/checks-read.sh` reads (the pull request, its head's check
 runs and its head's combined status), the same read `checks_facts` makes.
-That is three requests a pull request, read once every five minutes for up
+That is three requests a pull request (a fourth, the head's workflow runs,
+when a check looks failed, so that a run a later one replaced isn't taken for
+a failure, by the board's own rule), read once every five minutes for up
 to ten pull requests and five minutes more per further ten: at most 360
-requests an hour, plus one early read after each checks or checks-error line,
+requests an hour, plus 12 for each one listing a red check at that pace, and one
+early read after each checks or checks-error line,
 since the next watcher reads at once unless a used-up quota is being waited
 out or a newly linked pull request just made the interval longer; one armed
 after any other line keeps the pace of the one before. A pull request linked

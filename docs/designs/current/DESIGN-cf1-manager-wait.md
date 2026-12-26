@@ -227,6 +227,22 @@ read too, never a pass. It concerns one pull request and may stay that way,
 so the watcher names it on standard error, reads the others and keeps its
 pace.
 
+**Revised to leave out replaced runs.** An edit of a pull request, or its
+ready mark, starts a new run of a workflow at the same head and may cancel the
+one in flight, whose checks stay listed there. The watcher called such a head
+failed while the board called it verified. When every check is finished and
+one of a GitHub Actions run looks failed, `checks-read.sh` now lists the head's
+workflow runs too, and leaves out what a later run of the same workflow and
+event superseded. The rule is `board-verdict.sh`'s, in one program both use,
+`runs-superseded.jq`. One thing is stricter here: a check that was cancelled,
+or that ended red in a cancelled run, never answers for an earlier failure,
+since the list doesn't say whether the job had started, and a false pass is
+worse than a second look. The script's header names the other differences. A
+finished head that lists a red GitHub Actions check, replaced or not, costs a
+fourth request at each read, about 12 more an hour for each such pull request at
+the five-minute pace, and that part isn't in the 360. Every other head still
+costs three.
+
 Holdings are now read again just before each paced read, which costs no
 GitHub request, so a pull request linked mid-wait is read within about six
 minutes. **Known limit:** above ten pull requests the interval itself is ten
@@ -600,8 +616,8 @@ file, the time of its last read, is the host's own.
 
 - One read every five minutes per manager is a standing GitHub read even
   when no check is running. Mitigation: it is three requests a pull request,
-  36 an hour for one, and it stops until the time GitHub names once the quota
-  is used up.
+  36 an hour for one and 48 while its finished head lists a red check, and it stops until the time
+  GitHub names once the quota is used up.
 - The manager still has to arm the watcher; a session that ignores its own
   directive can still idle. Mitigation: the `--check` line on every visit
   makes the omission visible and the eval suite tests it.
