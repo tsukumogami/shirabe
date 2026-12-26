@@ -401,7 +401,7 @@ bl_review_evidence() {
             '{pr: "\($r)#\($n)", repo: $hr, branch: $hb}' > "$d/want" || { rm -rf "$d"; return 2; }
         if [ -z "$4" ] || [ -z "$5" ]; then
             rm -rf "$d"
-            jq -nc --arg p "$repo#$pr" '{status: "unit-unknown", source: "none",
+            jq -nc --arg p "$repo#$pr" '{status: "unit-unknown", source: "none", session: "",
                 why: "GitHub names no head repository and branch for \($p) (a deleted fork?), so no round can be matched with it, and recording one again doesn\u0027t help: the pull request needs a head repository GitHub can name"}'
             return
         fi
@@ -456,8 +456,9 @@ EOF
 }
 
 # bl_report_round <session> <worker> <holding> <repo> <scratch-dir> [--all]:
-# the round of <worker>'s latest report that carries one, or with --all the
-# latest that is the pull request's own (bl_round_mine). Returns 0 printed; 1
+# the round of <worker>'s latest report that carries one. A caller with a head
+# to match passes --all and has written <scratch-dir>/want (bl_round_mine), and
+# gets the latest that is the pull request's own. Returns 0 printed; 1
 # none; 2 a report couldn't be read or a round couldn't be judged.
 bl_report_round() {
     local s=$1 worker=$2 row=$3 repo=$4 d=$5 lines line ev rc
@@ -485,7 +486,10 @@ LINES
 }
 
 # bl_round_mine <evidence> <holding> <repo> <scratch-dir> [<report line>]: is
-# the round found the pull request's own? 0 yes, or no head was given; 1 no,
+# the round found the pull request's own? bl_review_evidence writes the pull
+# request and its head to <scratch-dir>/want ({pr, repo, branch}) when it was
+# given a head, and only then is there anything to match. 0 yes, or no head
+# was given; 1 no,
 # with the first such round kept in <scratch-dir>/other or /unknown as
 # bl_review_evidence prints it; 2 a read failed.
 bl_round_mine() {
@@ -566,13 +570,13 @@ bl_session_whose() {
     irepo=$(printf '%s' "$vars" | jq -r '.ISSUE_REPO // "" | tostring') || return 2
     if [ -n "$num" ] && [ -z "$irepo" ]; then
         rc=0
-        "$KOTO" context exists "$child" work/take_read </dev/null >/dev/null 2>&1 || rc=$?
+        "$KOTO" context exists "$child" work/take_read </dev/null > "$d/err" 2>&1 || rc=$?
         case "$rc" in
             0) "$KOTO" context get "$child" work/take_read </dev/null > "$d/take" 2>"$d/err" || {
                    echo "$PROG: $child's work/take_read couldn't be read: $(head -1 "$d/err")" >&2; return 2; }
                irepo=$(awk -v n="#$num" '/^issue=/ { v = substr($0, 7); i = index(v, "#"); if (i > 1 && substr(v, i) == n) r = substr(v, 1, i - 1) } END { print r }' "$d/take") ;;
             1) ;;
-            *) echo "$PROG: $child's work/take_read couldn't be checked (koto exited $rc)" >&2; return 2 ;;
+            *) echo "$PROG: $child's work/take_read couldn't be checked (koto exited $rc): $(head -1 "$d/err")" >&2; return 2 ;;
         esac
     fi
     mine=$(bl_holding_issue "$row" "$repo") || return 2
@@ -592,7 +596,8 @@ bl_holding_issue() {
 # bl_own_round <holding> <repo> <scratch-dir>: the review round in the session
 # a /work-on run of the row's Unit has, when the Unit is an issue:
 # `<owner>_<repo>_issue_<n>`, spelled as skills/work-on/scripts/
-# session-name.sh spells a new run's. Returns as bl_child_round, and 1 when
+# session-name.sh spells a new run's (land-check_test.sh holds the two
+# together). Returns as bl_child_round, and 1 when
 # the Unit is no issue or its session was already read for this pull request.
 bl_own_round() {
     local child

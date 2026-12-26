@@ -22,12 +22,13 @@
 #    pull request isn't asked for a fix before its merge could happen anyway
 #    (docs/designs/current/DESIGN-coordinate-paused-state.md, Decision 1).
 # 4. The worker's review round (board-lib.sh's bl_review_evidence): the
-#    review_round.json the worker recorded in its own run session, found
-#    through the leg its holding returns on or by its holding's unit, else the
-#    round a report of the worker carried in its result block, read from this
-#    run's own log. The body is never read for it: a Review panel table there
-#    is not a round. Only a round of this pull request's own unit counts, told
-#    by the repository and branch the round names against the pull request's
+#    review_round.json in the session the leg its holding returns on is bound
+#    to, else the round a report of the worker carried in its result block,
+#    read from this run's own log, else the review_round.json in the session a
+#    /work-on run of the holding's unit has (why that one is last is in
+#    bl_review_evidence's header). The body is never read for it: a Review
+#    panel table there is not a round. Only a round of this pull request's own
+#    unit counts, told by the repository and branch the round names against the pull request's
 #    head: a worker that took a second unit has the first one's round too.
 #    When every round found is another unit's the reason is
 #    `other-unit:<which>`, and when one can't be told `unit-unknown`, with the

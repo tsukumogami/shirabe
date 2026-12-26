@@ -262,7 +262,7 @@ SESSION=$3 IN=$4
 case "$IN" in --*) usage ;; esac
 
 T=$(mktemp "${TMPDIR:-/tmp}/review-round.XXXXXX") || exit 2
-trap 'rm -f "$T" "$T.seats"' EXIT
+trap 'rm -f "$T" "$T.seats" "$T.err"' EXIT
 if [ "$IN" = - ]; then
     cat > "$T" || exit 2
 else
@@ -270,8 +270,10 @@ else
     cat "$IN" > "$T" || exit 2
 fi
 
-# A unit the round came with is dropped before it is judged, too.
-jq -c 'if type == "object" then del(.unit) else . end' "$T" > "$T.seats" 2>/dev/null && cat "$T.seats" > "$T"
+# A unit the round came with is dropped before it is judged, too. Text that is
+# no JSON object stays as given, for panel-evidence.sh to name the fault.
+jq -Rsc 'fromjson? | objects | del(.unit)' "$T" > "$T.seats" || exit 2
+[ ! -s "$T.seats" ] || cat "$T.seats" > "$T"
 EV=$(bash "$HERE/panel-evidence.sh" --round "$T") || { echo "$PROG: the round couldn't be judged" >&2; exit 2; }
 if [ "$(printf '%s' "$EV" | jq -r .status)" != ok ]; then
     echo "$PROG: $(printf '%s' "$EV" | jq -r '"malformed \(.reason) row \(.row)"')" >&2
@@ -281,15 +283,16 @@ fi
 # round_unit <reviewed head>: the unit the checkout says the round is of, as
 # JSON, or nothing with a notice on stderr (the header has the rule).
 round_unit() {
-    local head=$1 slug="^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$" repo branch why="" vars
-    repo=$(git remote get-url origin 2>/dev/null | sed -E 's#/$##; s#\.git$##; s#^.*[:/]([^/:]+/[^/:]+)$#\1#')
-    branch=$(git symbolic-ref --quiet --short HEAD 2>/dev/null)
+    local head=$1 slug="^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$" repo branch why="" said vars
+    repo=$(git remote get-url origin 2>"$T.err" | sed -E 's#/$##; s#\.git$##; s#^.*[:/]([^/:]+/[^/:]+)$#\1#')
     if ! [[ $repo =~ $slug ]]; then why="there is no checkout here whose origin names a repository"
-    elif [ -z "$branch" ]; then why="no branch is checked out here"
-    elif ! git merge-base --is-ancestor "$head" HEAD 2>/dev/null; then why="branch $branch doesn't hold $head"
+    elif ! branch=$(git symbolic-ref --quiet --short HEAD 2>"$T.err"); then why="no branch is checked out here"
+    elif ! git merge-base --is-ancestor "$head" HEAD 2>"$T.err"; then why="branch $branch doesn't hold $head"
     fi
     if [ -n "$why" ]; then
-        echo "$PROG: the round is stored without its unit, because $why; the land step may not be able to tell whose it is. Check out the reviewed branch and record it again" >&2
+        # git's own words, when it had any.
+        said=$(head -1 "$T.err")
+        echo "$PROG: the round is stored without its unit, because $why${said:+ (git: $said)}; the land step may not be able to tell whose it is. Check out the reviewed branch and record it again" >&2
         return
     fi
     vars=$(bash "$HERE/coord-log.sh" vars --session "$SESSION" 2>/dev/null) || vars='{}'

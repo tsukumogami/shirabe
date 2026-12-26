@@ -690,6 +690,15 @@ two_units
 holding '.unit = "Acme/Widgets#12"'
 bt_child "$SECOND" "$(bt_round)"
 eq "  ... with the unit written owner/repo#N" "permit 12 $H" "$(token)"
+# The session name is spelled twice, here and by /work-on's session-name.sh,
+# asked with a koto that knows no session.
+mkdir -p "$T/nokoto"; printf '#!/bin/sh\nexit 1\n' > "$T/nokoto/koto"; chmod +x "$T/nokoto/koto"
+ODD=$(PATH="$T/nokoto:$PATH" bash "$HERE/../../work-on/scripts/session-name.sh" 12 Acme/My_odd.repo)
+two_units
+holding '.unit = "Acme/My_odd.repo#12"'
+bt_child "$ODD" "$(bt_round)"
+eq "  ... and in the session /work-on names for a repository with a dot and an underscore" \
+    "acme_my_uodd_drepo_issue_12 permit 12 $H $ODD" "$ODD $(token) $(evsession)"
 two_units
 eq "no round for the second unit: unready" "unready 12 $H" "$(token)"
 eq "  ... for the other unit's round, by name" other-unit:acme/widgets#11 "$(reason)"
