@@ -1030,6 +1030,43 @@ for h in '' '{"schema_version":1,' '[]'; do
     run_pass
     unread_session "a session whose log starts with [$h] refuses the pass, naming it"
 done
+# koto leaves a question out of its listings, with no error, when the file
+# that holds it can't be read or parsed. The session may be any: a question
+# raised outside the unit can wait on the unit.
+decision_in() { # <session>: its log and one decision file, in DF
+    mkdir -p "$T/ksess/$1/ctx/koto/decisions"
+    [ -f "$T/ksess/$1/koto-$1.state.jsonl" ] || cp "$T/ksess/issue_7/koto-issue_7.state.jsonl" "$T/ksess/$1/koto-$1.state.jsonl"
+    DF="$T/ksess/$1/ctx/koto/decisions/000000000002"
+    printf '{"id":"000000000002",\n "kind":"escalate"}\n' >"$DF"
+}
+for v in job nojob; do
+    for h in '' '{"id":' '[]'; do
+        setup_run
+        open_q issue_7 aaaa/000000000002 aaaa/000000000004
+        [ "$v" = job ] || removed_verdict 'job -'
+        decision_in issue_7
+        decision_in issue_8
+        printf '%s' "$h" >"$DF"
+        run_pass
+        unread_session "$v: a session with a decision file holding [$h] refuses the pass, naming it"
+    done
+done
+for p in ctx ctx/koto ctx/koto/decisions ctx/koto/decisions/000000000002; do
+    setup_run
+    open_q issue_7 aaaa/000000000002 aaaa/000000000004
+    decision_in issue_8
+    chmod 000 "$T/ksess/issue_8/$p"
+    run_pass
+    chmod 755 "$T/ksess/issue_8/$p"
+    unread_session "a session whose $p can't be read refuses the pass, naming it"
+done
+setup_run
+decision_in issue_7
+decision_in issue_8
+run_pass
+[ "$RC" = 0 ] && ok "decision files that read well, over several lines too, don't stop the pass" \
+    || bad "decision files that read well, over several lines too, don't stop the pass" "exit $RC: $OUT"
+
 setup_run
 mkdir -p "$T/ksess/issue_8" "$T/ksess/issue_9"
 printf '{"schema_version":1,"workflow":"issue_8"}\n' >"$T/ksess/issue_8/koto-issue_8.state.jsonl"

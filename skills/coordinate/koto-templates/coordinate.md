@@ -6687,15 +6687,17 @@ is carried or removed, with a `left <identity> ...` line, for a question whose
 addressee can't be told, one missing from its person's list, a list that can't
 be read, one whose holder koto's listings disagree on, and one that isn't the
 unit's (raised and waiting outside it). It refuses there too, naming what it
-couldn't read, when koto's session store, any session in it, a session's
-questions or a question's history can't be read. It refuses after the carries
+couldn't read, when koto's session store, any session in it (its log or a
+decision file), a session's questions or a question's history can't be read:
+no unit is torn down until that reads again. It refuses after the carries
 before it, which stand, when koto refuses a carry, a question moved right
 before its carry, its history can't be read then or a record entry can't be
 written. When a carry took a question from a person, the pass refuses until
 you pass it back up to them (`shirabe question pass-up`,
 `references/question-procedure.md`), after a `koto decisions carry` to this
 session when it waits on another one.
-Resolve what the `left` lines name, then hand the pass to the agent again.
+Resolve what the `left` lines or the refusal name, then hand the pass to the
+agent again.
 
 A verdict that says `removed yes` is a removed pass: the unit was torn down
 outside the pass. The agent runs the same command; the pass checks the pull

@@ -58,9 +58,10 @@
 #            on its person's list or that list can't be read, it moved while
 #            the pass read it, a carry took it from a person who hasn't got
 #            it back, or its entry isn't written. It refuses too, naming what
-#            it couldn't read, when koto's session store, any session in it, a
-#            session's questions or a question's history can't be read. A
-#            question not carried keeps its holder. A carry made before a later
+#            it couldn't read, when koto's session store, any session in it
+#            (its log or a decision file), a session's questions or a
+#            question's history can't be read. A question not carried keeps
+#            its holder. A carry made before a later
 #            refusal stands: the verdict already says the unit is over;
 #         4a. the unit's cost capture (unit-cost.sh capture): one `cost`
 #            entry on the record and unit-cost.json in the archive, under its
@@ -860,26 +861,50 @@ person_entries() {
     done <"$T/person.left"
 }
 
-# unread_sessions: one phrase naming the sessions of koto's store whose
-# directory or log can't be read, or whose log doesn't start with a header;
-# nothing when there are none. ac_koto_find skips those without a word, so a
-# question one of them holds would pass for none.
+# unread_sessions: one phrase naming the sessions of koto's store that can't
+# be read whole; nothing when there are none. That is a directory (the
+# session's, or one down to its decisions) or a log that can't be read, a log
+# that doesn't start with a header, or a decision file that can't be read or
+# isn't one JSON object. ac_koto_find and koto's listings skip those without a
+# word, so a question one of them holds would pass for none. It reads every
+# session: a question raised outside the unit can wait on it.
 unread_sessions() {
     local d f l
-    for d in "$KOTO_SESSIONS"/*/; do
-        [ -d "$d" ] || continue
-        if [ ! -r "$d" ] || [ ! -x "$d" ]; then
-            printf '%s\t\n' "${d%/}"
-            continue
-        fi
-        for f in "$d"koto-*.state.jsonl; do
+    : >"$T/decisions"
+    {
+        for d in "$KOTO_SESSIONS"/*/; do
+            [ -d "$d" ] || continue
             l=""
-            [ -f "$f" ] || continue
-            { IFS= read -r l <"$f"; } 2>/dev/null
-            # One that went away meanwhile is no session of the store.
-            [ -e "$f" ] && printf '%s\t%s\n' "${d%/}" "$l"
+            for f in "$d" "${d}ctx" "${d}ctx/koto" "${d}ctx/koto/decisions"; do
+                [ ! -d "$f" ] || { [ -r "$f" ] && [ -x "$f" ]; } || l=unread
+            done
+            if [ -n "$l" ]; then
+                printf '%s\t\n' "${d%/}"
+                continue
+            fi
+            for f in "$d"koto-*.state.jsonl; do
+                l=""
+                [ -f "$f" ] || continue
+                { IFS= read -r l <"$f"; } 2>/dev/null
+                # One that went away meanwhile is no session of the store.
+                [ ! -e "$f" ] || printf '%s\t%s\n' "${d%/}" "$l"
+            done
+            [ -d "${d}ctx/koto/decisions" ] || continue
+            for f in "${d}ctx/koto/decisions"/*; do
+                [ ! -f "$f" ] || printf '%s\n' "$f" >>"$T/decisions"
+            done
         done
-    done | jq -Rrn '
+        # The decision files jq reads as one object, all in one go; what is
+        # left of the list is what it couldn't.
+        : >"$T/decisions.read"
+        [ ! -s "$T/decisions" ] || tr '\n' '\0' <"$T/decisions" | xargs -0 jq -Rrn '
+            reduce inputs as $l ({}; .[input_filename] += $l + "\n") | to_entries[]
+            | select((.value | try fromjson catch null | type) == "object") | .key' >"$T/decisions.read" 2>"$T/jq.err"
+        LC_ALL=C sort -o "$T/decisions" "$T/decisions"
+        LC_ALL=C sort "$T/decisions.read" | LC_ALL=C comm -23 "$T/decisions" - | while IFS= read -r f; do
+            [ ! -e "$f" ] || printf '%s\t\n' "${f%/ctx/koto/decisions/*}"
+        done
+    } | jq -Rrn '
         [inputs | split("\t") | {d: .[0], h: (.[1:] | join("\t"))}
          | select((.h | try fromjson catch null | type) != "object") | .d] | unique
         | if length == 0 then empty else
