@@ -281,7 +281,11 @@ only when all of these hold:
   there; with no checks at all, verification must have passed here at that
   commit.
 
-Whatever can't be read counts as closed.
+Whatever can't be read counts as closed. One case holds the run instead of
+ending it: when the pull request's checks or head can't be read and no panel
+retry is left, `status` exits 2 and names the read. The run stays at
+`ci_pass_counting`, and the next tick reads again. A failed read never counts as
+a pass, and only a read that answered ends the run.
 
 The reader answers `corrects`, `weakens` or `cant_tell` for each test, each with
 a reason of at most 1000 bytes. Only `corrects` counts. `weakens` and `cant_tell` close the short way
@@ -370,7 +374,9 @@ too. When CI passes, `ci_monitor` goes to `ci_pass_counting`, which runs the
 same `fix_green` and `tests_counted` gates before the run goes on to
 `cascade_entry` (a root) or `done` (a child of `/execute`). A held unit is
 counted there from the panels' record, as at `pass_counting`, and a late edit
-can be judged there in place; `declined`
+can be judged there in place. That needs the pull request's checks and head, so
+a failed read of either, with no retry left, holds the run there until a later
+tick can read them. `declined`
 returns the run to `ci_monitor`, where the edit is reverted and pushed. A
 fix's green recorded before the CI fix no longer matches HEAD: record it
 again.

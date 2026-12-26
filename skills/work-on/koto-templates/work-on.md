@@ -4781,7 +4781,10 @@ states:
     # whose re-verifier finds the test weakened spends a panel retry
     # (panel-retry-budget.sh), so the loop ends: at a spent budget the panel
     # escalates, and a hold here that can't be judged in place exits 3 to
-    # done_blocked. `declined` keeps its route to ci_monitor, for a hold
+    # done_blocked. That judgment rests on the pull request's checks and head,
+    # and a failed read of them is no answer: with no retry left status exits 2,
+    # which no edge takes without evidence, so the run stays here and the next
+    # tick reads again (shirabe#3397). `declined` keeps its route to ci_monitor, for a hold
     # answered with a fix that isn't a test change. The two test_gap edges are pass_counting's: an edit not
     # yet counted (tests_counted 1), and a fix held only on its green
     # (tests_counted 0, fix_green 1); the second names fix_green so it can't
@@ -7459,6 +7462,13 @@ on the passing path you submit nothing.
   hold any more (the panel retry budget is spent and the edit can't be judged in
   place, or the run went back once and still no panel has recorded) and the run
   ends at `done_blocked`.
+
+  When `status` exits 2 with `held: not decided: the pull request could not be read`,
+  a read of GitHub failed and nothing is settled: the `can't be judged in place`
+  line names the read. The run stays here. Submit nothing, wait a minute, and
+  tick: the gate reads again, and the run goes on or ends by that answer. If it still
+  can't be read after five ticks, submit `counting_status: blocked` with the
+  named read in `detail`.
 
 How you answer a hold depends on what the answer is:
 
