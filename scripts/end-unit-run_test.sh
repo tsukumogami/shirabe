@@ -431,6 +431,22 @@ eq "a run whose leg koto can't name is reported in koto's words" \
     "1 cannot-end scope-t1: it ended, but its result didn't reach the request leg it answers: koto cannot say which leg it answers: no such luck" \
     "$? $(printf '%s\n' "$OUT" | tail -n 1)"
 
+# koto answers, but without the leg, or with nothing: neither is an answered leg.
+fresh missing-leg
+tree
+stand_in missing-leg '    "request get "*) echo "{}"; exit 0 ;;'
+OUT=$(KOTO_BIN="$STAND_IN" bash "$S" --session deliver-t1 2>"$T/err")
+eq "a request koto shows without the leg isn't an answered leg" \
+    "1 cannot-end scope-t1: it ended, but its result didn't reach the request leg it answers: leg $REQ:scope is still open, or koto does not show it" \
+    "$? $(printf '%s\n' "$OUT" | tail -n 1)"
+fresh empty-status
+tree
+stand_in empty-status '    "next scope-t1 "*) : >"'"$T/empty-status/ended"'" ;;
+    "status scope-t1") [ ! -e "'"$T/empty-status/ended"'" ] || exit 0 ;;'
+OUT=$(KOTO_BIN="$STAND_IN" bash "$S" --session deliver-t1 2>"$T/err")
+eq "nor is one of a run whose status is empty" "1 cannot-end scope-t1" \
+    "$? $(printf '%s\n' "$OUT" | tail -n 1 | cut -d: -f1)"
+
 fresh unanswered-skill
 deliver_run deliver-t1
 REQ=$(koto request create --with-data '{"legs":[{"name":"decision","role":"decision","template":"skill-session.md","inputs":{}}]}' \
@@ -488,7 +504,7 @@ skill_leg over-unclosed decision
 stand_in over-unclosed "$(ends_but_fails 'next decision-t1 ')"
 OUT=$(KOTO_BIN="$STAND_IN" bash "$S" --session deliver-t1 2>"$T/err")
 eq "a close that fails on a session that is over still has its leg read" \
-    "1 cannot-end decision-t1: it ended, but its result didn't reach the request leg it answers: leg $REQ:decision is still open" \
+    "1 cannot-end decision-t1: it ended, but its result didn't reach the request leg it answers: leg $REQ:decision is still open, or koto does not show it" \
     "$? $(printf '%s\n' "$OUT" | tail -n 1)"
 eq "the leg is open, the session over" "open decision-t1=abandoned deliver-t1=unit_ended" "$(leg_state decision) $(states)"
 
@@ -496,7 +512,7 @@ skill_leg over-uncancelled explore
 stand_in over-uncancelled "$(ends_but_fails 'cancel explore-t1')"
 OUT=$(KOTO_BIN="$STAND_IN" bash "$S" --session deliver-t1 2>"$T/err")
 eq "and so does a cancel" \
-    "1 cannot-end explore-t1: it ended, but its result didn't reach the request leg it answers: leg $REQ:explore is still open" \
+    "1 cannot-end explore-t1: it ended, but its result didn't reach the request leg it answers: leg $REQ:explore is still open, or koto does not show it" \
     "$? $(printf '%s\n' "$OUT" | tail -n 1)"
 eq "with the same left behind" "open deliver-t1=unit_ended explore-t1=(cancelled)" "$(leg_state explore) $(states)"
 
@@ -514,7 +530,7 @@ run_leg over-unended
 stand_in over-unended "$(ends_but_fails 'next scope-t1 ')"
 OUT=$(KOTO_BIN="$STAND_IN" bash "$S" --session deliver-t1 2>"$T/err")
 eq "and so does the directed transition of a run" \
-    "1 cannot-end scope-t1: it ended, but its result didn't reach the request leg it answers: leg $REQ:scope is still open" \
+    "1 cannot-end scope-t1: it ended, but its result didn't reach the request leg it answers: leg $REQ:scope is still open, or koto does not show it" \
     "$? $(printf '%s\n' "$OUT" | tail -n 1)"
 eq "with every run ended and that leg open" "open $ALL_ENDED" "$(leg_state scope) $(states)"
 
@@ -525,7 +541,7 @@ stand_in over-undecided "$(printf '    "decisions record scope-t1 "*) echo "not 
     "$request_log" "$REAL_KOTO" "$kept" "$request_log")"
 OUT=$(KOTO_BIN="$STAND_IN" bash "$S" --session deliver-t1 2>"$T/err")
 eq "and one that was over before its decision could be recorded" \
-    "1 cannot-end scope-t1: it ended, but its result didn't reach the request leg it answers: leg $REQ:scope is still open" \
+    "1 cannot-end scope-t1: it ended, but its result didn't reach the request leg it answers: leg $REQ:scope is still open, or koto does not show it" \
     "$? $(printf '%s\n' "$OUT" | tail -n 1)"
 eq "with the same open" "open $ALL_ENDED" "$(leg_state scope) $(states)"
 

@@ -276,21 +276,22 @@ unanswered() {
 # doesn't settle it: a call can fail although the session is over,
 # skill-session.sh drops the warning, a cancel gives none for a leg a coordinator
 # bound, and koto also warns about a leg of an abandoned request, which nobody
-# waits on. When koto's last call did warn, its words are the reason given.
+# waits on. When koto's last call did warn, its words are the reason given. An
+# answer from koto that can't be read never counts as an answered leg.
 answered() {
     local w leg
     w=$(grep -E '^warning: (leg result promotion skipped|could not promote )' "$W/err" | head -n 1)
     w=${w#warning: }
-    if ! "$KOTO" status "$1" >"$W/out" 2>"$W/err"; then
+    if ! "$KOTO" status "$1" >"$W/out" 2>"$W/err" ||
+        ! leg=$(jq -er 'if .leg then "\(.leg.request_id):\(.leg.leg_name)" else "" end' "$W/out" 2>/dev/null); then
         unanswered "$1" "${w:-koto cannot say which leg it answers: $(message)}"
         return
     fi
-    leg=$(jq -r '.leg // empty | "\(.request_id):\(.leg_name)"' "$W/out" 2>/dev/null)
     [ -n "$leg" ] || return 0
     if ! "$KOTO" request get "${leg%:*}" >"$W/out" 2>"$W/err"; then
         unanswered "$1" "${w:-$(message)}"
-    elif jq -e --arg leg "${leg##*:}" '(.request // .).legs[$leg].disposition == "open"' "$W/out" >/dev/null 2>&1; then
-        unanswered "$1" "${w:-leg $leg is still open}"
+    elif ! jq -e --arg leg "${leg##*:}" '(.request // .).legs[$leg].disposition | strings | . != "open"' "$W/out" >/dev/null 2>&1; then
+        unanswered "$1" "${w:-leg $leg is still open, or koto does not show it}"
     fi
 }
 
