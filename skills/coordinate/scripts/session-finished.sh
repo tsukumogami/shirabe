@@ -29,18 +29,18 @@
 # Who may record. When exactly one live coordinator run holds the worker, that
 # is the run's driver (lib_driver_check, plus cases that check lets pass: no
 # record, no caller id, and, with no driver stored, a caller with no readable
-# name or a run with no coordinator row). A row file that isn't one JSON
-# document counts only when the run stores no driver, since only then is it
-# read. A run holds the worker when a Holdings row keeps the session id, or the leg
-# that row returns on does; either is enough, and both have to agree when both
-# are there. When no live run holds it, only the worker's own dispatcher may
-# record, and not while it drives a live run (its row for the worker is missing
-# or keeps no id) or drove a run here that was taken over or moved to another
-# host. A run that can't be read is a warning on stderr when another run holds
-# the worker, and a refusal otherwise. koto's folder of sessions is looked
-# through for runs its list leaves out; a link there by a run's name isn't
-# followed and counts as a run that can't be read. So does a run with the file
-# of a record or leg key that koto doesn't list for it.
+# name or a run with no coordinator row). An empty row file counts only when
+# the run stores no driver, since only then is it read. A run holds the worker
+# when a Holdings row keeps the session id, or the leg that row returns on
+# does; either is enough, and both have to agree when both are there. When no
+# live run holds it, only the worker's own dispatcher may record, and not while
+# it drives a live run (its row for the worker is missing or keeps no id) or
+# drove a run here that was taken over or moved to another host. A run that
+# can't be read is a warning on stderr when another run holds the worker, and a
+# refusal otherwise. koto's folder of sessions is looked through for runs its
+# list leaves out; a link there by a run's name isn't followed and counts as a
+# run that can't be read. So does a run with the file of a record or leg key
+# that koto doesn't list for it.
 #
 # Limits. A question raised from a koto run opened with neither the worker's
 # anchor nor a session id in its environment can't be tied to the worker, so
