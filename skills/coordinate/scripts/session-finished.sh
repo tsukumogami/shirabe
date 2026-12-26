@@ -118,7 +118,7 @@ command -v jq >/dev/null || unread tools "jq is not on PATH"
 T=$(mktemp -d "${TMPDIR:-/tmp}/session-finished.XXXXXX") || unread tools "mktemp failed"
 trap 'rm -rf "${T:?}"' EXIT
 command -v "$KOTO" >/dev/null || unread koto-missing "koto is not on PATH"
-for c in "session origin" "session list" "session dir" "context list" "context get" "decisions list" "decisions open" "decisions record"; do
+for c in status dashboard "session origin" "session list" "session dir" "context list" "context get" "decisions list" "decisions open" "decisions record"; do
     # shellcheck disable=SC2086
     "$KOTO" $c --help >"$T/help" 2>&1 </dev/null || unread koto-missing "this koto has no \`koto $c\`$(because "$T/help")"
 done
@@ -143,11 +143,25 @@ DISPATCHER=$(jq -rs --arg a "$ANCHOR" 'if length != 1 or .[0].session != $a then
 [ -n "$DISPATCHER" ] || refuse no-dispatcher "koto names no dispatcher for $ID, so there is no anchor to record in"
 
 # ---- may the caller speak for it? -------------------------------------------
+# Below, an answer that is empty or missing because a program failed must never
+# look like "there is none". A read whose failure wouldn't refuse by itself has
+# its exit code checked. A test like [ "" -gt 0 ] or [ "" = true ] is false, and
+# where one stands alone, false refuses.
+#
+# key <run> <key> <file>: rs_key. Its 1, "no such key", is also what it answers
+# when its jq fails, so the listing it leaves is asked again the other way round.
+key() {
+    local rc
+    rs_key "$@"
+    rc=$?
+    [ $rc -ne 1 ] || jq -e --arg k "$2" 'index($k) == null' "$3.keys" >/dev/null || rc=2
+    return $rc
+}
 # run_state <run>: live, over (taken over), past (ended, cancelled or moved to
 # another host) or, returning 2, unreadable, with what koto or jq said on
 # stderr.
 run_state() {
-    local log
+    local log kind
     if ! "$KOTO" status "$1" >"$T/st" 2>"$T/st.err" </dev/null; then
         case "$(cat "$T/st" "$T/st.err")" in *session_migrated* | *session_not_found*) echo past; return 0 ;; esac
         cat "$T/st" "$T/st.err" >&2
@@ -157,12 +171,20 @@ run_state() {
     log=$log/koto-$1.state.jsonl
     # Read whole, so a line that doesn't parse is an error and not a live run.
     # The first line is the log's header.
-    jq -rn --slurpfile s "$T/st" '[inputs | .type?] as $e
+    kind=$(jq -rn --slurpfile s "$T/st" '[inputs | .type?] as $e
         | if ($e | length) == 0 or ($s[0].is_terminal | type) != "boolean" then error("not in a form this script knows")
           elif $e | index("session_superseded") then "over"
           elif $s[0].is_terminal or ($e | index("workflow_cancelled")) then "past"
-          else "live" end' "$log" >"$T/kind" || return 2
-    if [ "$(cat "$T/kind")" = live ] && rs_migrated "$1" 2>/dev/null; then echo past; else cat "$T/kind"; fi
+          else "live" end' "$log") || return 2
+    # Asked here and not through rs_migrated, whose "no" is also its answer when
+    # koto fails: a run that moved to another host would pass for a live one, and
+    # its driver could record for a worker that still runs there.
+    if [ "$kind" = live ]; then
+        "$KOTO" dashboard "$1" --detail >"$T/dash" </dev/null || { cat "$T/dash" >&2; return 2; }
+        kind=$(jq -rs 'if length != 1 or (.[0] | type) != "object" then error("not in a form this script knows") else .[0].migrated end
+            | if . == null then "live" elif type == "object" then "past" else error("not in a form this script knows") end' "$T/dash") || return 2
+    fi
+    echo "$kind"
 }
 # run_driven <run>: 0 when the caller drives it, by the driver its record
 # stores or, with none, by its coordinator row; 1 when not; 2 unreadable.
@@ -173,7 +195,7 @@ run_state() {
 # and exits 0, which would look like a run that names nobody.
 run_driven() {
     local drv row
-    rs_key "$1" record/meta "$T/meta"
+    key "$1" record/meta "$T/meta"
     case $? in 0) ;; 1) return 1 ;; *) return 2 ;; esac
     drv=$(jq -rs 'if length != 1 or (.[0] | type) != "object" then error("not in a form this script knows") else .[0] end
         | if has("driver") | not then "" elif (.driver | type) == "string" and .driver != "" then .driver else error("not in a form this script knows") end' "$T/meta") || return 2
@@ -188,7 +210,7 @@ run_driven() {
     [ "$row" = "$LIB_CALLER_NAME" ]
 }
 coordinator_row() {
-    rs_key "$1" record/run "$T/run"
+    key "$1" record/run "$T/run"
     case $? in 0) ;; 1) return 0 ;; *) return 2 ;; esac
     jq -rs 'if length != 1 or (.[0] | type) != "array" then error("not in a form this script knows") else .[0] end
         | ([.[] | select(.key == "coordinator") | .value][0] // "") | strings // error("not in a form this script knows")' "$T/run" || return 2
@@ -197,8 +219,8 @@ coordinator_row() {
 # ids) or no-record (only a leg names the worker). Returns 2 unreadable. It
 # leaves the run's record in $T/meta, unless the run has none.
 run_holds() {
-    local rows row key rp leg found said=no a b
-    rs_key "$1" record/meta "$T/meta"
+    local rows row name rp leg found said=no a b
+    key "$1" record/meta "$T/meta"
     case $? in
         0)
             # lib_driver_check would take an empty record for one with no driver.
@@ -207,11 +229,12 @@ run_holds() {
             ;;
         1)
             rs_list "$1" legs/ "$T/legs" || return 2
-            for key in $(jq -r '.[]' "$T/legs"); do
-                leg=${key#legs/}
-                found=$(dc_leg_get "$1" "${leg%%/*}" "${leg#*/}") && b=$(dc_leg_field "$found" harness_id) || return 2
+            jq -r '.[]' "$T/legs" >"$T/legnames" || return 2
+            while IFS= read -r name; do
+                leg=${name#legs/}
+                found=$(dc_leg_get "$1" "${leg%%/*}" "${leg#*/}" </dev/null) && b=$(dc_leg_field "$found" harness_id) || return 2
                 [ "$b" != "$ID" ] || said=no-record
-            done
+            done <"$T/legnames"
             echo "$said"
             return 0
             ;;
@@ -219,8 +242,8 @@ run_holds() {
     esac
     printf '%s' "$rows" | jq -c '.[]' >"$T/rows" || return 2
     while IFS= read -r row; do
-        a=$(jq -r '.identity.session_id // ""' <<<"$row") && rp=$(jq -r '.return_path // ""' <<<"$row") || return 2
-        rp=$(dc_rp_from_row "$rp")
+        a=$(jq -r '.identity.session_id // ""' <<<"$row") && rp=$(jq -r '.return_path // ""' <<<"$row") \
+            && rp=$(dc_rp_from_row "$rp") || return 2
         b=
         case "$rp" in
             *:*)
@@ -246,8 +269,9 @@ jq -rs --arg re "$DC_RE_COORD_SLUG" 'if length == 1 and (.[0] | type) == "array"
 # HOW is what run_holds said of the run that holds the worker, and $T/held is
 # that run's record, kept because the next run's overwrites $T/meta.
 HOLDS=() UNREAD=() DRIVES= FORMER= HOW=
-# koto leaves a session it can't read out of the list and names it on stderr.
-while IFS= read -r line; do
+# koto leaves a session it can't read out of the list and names it on stderr. A
+# line no name can be taken from counts as one that names a coordinator run.
+while IFS= read -r line || [ -n "$line" ]; do
     name=$(sed -n 's/.*session \([^ ]*\) .*/\1/p' <<<"$line")
     if [ -z "$name" ]; then UNREAD+=("koto's list of sessions says: $(oneline <<<"$line")")
     elif [[ $name =~ $DC_RE_COORD_SLUG ]]; then UNREAD+=("the coordinator run $name can't be read"); fi
@@ -280,6 +304,9 @@ elif [ ${#HOLDS[@]} -eq 1 ]; then
         ROW=$(coordinator_row "$SESSION" 2>"$T/err") || unread run-unreadable "the coordinator row of $SESSION can't be read$(because "$T/err")"
         [ -n "$ROW" ] || refuse coordinator-row "$SESSION stores no driver and has no coordinator row, so nothing says who drives it"
     fi
+    # lib_driver_check also passes when its own jq fails and the record seems not
+    # to be there, so the caller has to be the driver by this script's reading too.
+    run_driven "$SESSION" 2>"$T/err" || unread run-unreadable "that this session drives $SESSION can't be confirmed$(because "$T/err")"
     for line in ${UNREAD[@]+"${UNREAD[@]}"}; do echo "$PROG: warning: run-unreadable: $line" >&2; done
 else
     if [ ${#UNREAD[@]} -gt 0 ]; then
@@ -332,22 +359,23 @@ SAME=$(jq -rs --arg id "$ID" 'if length != 1 then error("not in a form this scri
 # The program, by Claude Code's own listing: the job's state alone can say
 # done for a session that still runs. dc_job_row prints {} both for a job the
 # listing doesn't name and for an empty listing, and dc_job_finished takes
-# that {} for a program that ended, so the listing is read here.
+# that {} for a program that ended, so the listing is read here. It would take
+# an empty row for one too, so the entry goes to it straight from jq.
 dc_with_deadline 10 "${DC_CLAUDE_CLI:-${CLAUDE_CLI:-claude}}" agents --json --all </dev/null >"$T/agents" 2>"$T/err" \
     && jq -es 'length == 1 and (.[0] | type) == "array" and all(.[0][]; type == "object")' "$T/agents" >/dev/null 2>>"$T/err" \
     || unread listing "Claude Code's listing of its jobs can't be read, so nothing says whether $ID still runs$(because "$T/err")"
 [ "$(jq length "$T/agents")" -gt 0 ] || refuse listing-empty "Claude Code lists no jobs at all, though $FOLDER exists, so nothing says whether $ID still runs"
 [ "$(jq --arg j "$JOB" 'map(select(.id == $j)) | length' "$T/agents")" -le 1 ] \
     || unread listing "Claude Code's listing names job $JOB more than once, so nothing says which entry is $ID"
-jq -ec --arg j "$JOB" '.[] | select(.id == $j)' "$T/agents" >"$T/row" \
+ENTRY=$(jq -ec --arg j "$JOB" '.[] | select(.id == $j)' "$T/agents") \
     || refuse not-listed "Claude Code's listing doesn't name job $JOB, so nothing says whether $ID still runs"
-WHY=$(dc_job_finished "$CLAUDE_HOME" "$JOB" "$(cat "$T/row")") || refuse running "$WHY"
+WHY=$(dc_job_finished "$CLAUDE_HOME" "$JOB" "$ENTRY") || refuse running "$WHY"
 
 # The last turn: how it ended, when, and when the last message came. A prompt
 # needs no look of its own: one after the last answer is itself the end.
 # Only the first line may be half a one, where the tail begins inside it.
 HALF=false
-[ "$(wc -c <"$LOG")" -le 1048576 ] || HALF=true
+[ "$SIZE" -le 1048576 ] || HALF=true
 tail -c 1048576 "$LOG" | jq -cnR --argjson half "$HALF" '
     [inputs] | [to_entries[] | select(.value != "") | .key as $k | .value
         | if $k == 0 and $half then fromjson? else fromjson end | objects | select(.isSidechain != true)] as $all
@@ -423,13 +451,18 @@ open_at "$ANCHOR" || unread question-list "koto's list of the open questions of 
 # koto lists nothing at the anchor for a question from a run the worker opened
 # without it. That question's own record still names the worker, so the store's
 # records are searched for the id, in linked folders too. grep and find name on
-# stderr what they couldn't read, and anything named there fails the search.
+# stderr what they couldn't read, and anything there fails the search, as does
+# their exit code. xargs doesn't pass grep's on, so the shell between them turns
+# its 1, no match, into 0.
 # In a session's folder the walk enters only ctx/koto/decisions and the records
 # there, so a folder beside that path that can't be read doesn't fail it.
 search() {
     find -L "$STORE" -mindepth 2 -maxdepth 5 \( -path "$STORE/*/ctx" -o -path "$STORE/*/ctx/koto" -o -path "$STORE/*/ctx/koto/decisions" \
-        -o -path "$STORE/*/ctx/koto/decisions/[0-9]*" -o -prune \) -path "$STORE/*/ctx/koto/decisions/[0-9]*" -print0 >"$T/files" 2>"$T/search.err"
-    [ ! -s "$T/files" ] || xargs -0 grep -lF -e "\"$ID\"" <"$T/files" >"$T/found" 2>>"$T/search.err"
+        -o -path "$STORE/*/ctx/koto/decisions/[0-9]*" -o -prune \) -path "$STORE/*/ctx/koto/decisions/[0-9]*" -print0 >"$T/files" 2>"$T/search.err" \
+        || echo "find failed" >>"$T/search.err"
+    # shellcheck disable=SC2016
+    [ ! -s "$T/files" ] || xargs -0 bash -c 'grep -lF -e "$0" "$@"; [ $? -le 1 ]' "\"$ID\"" <"$T/files" >"$T/found" 2>>"$T/search.err" \
+        || echo "grep failed" >>"$T/search.err"
     return 0
 }
 : >"$T/found"
@@ -472,7 +505,7 @@ keeps() {
     jq -r --arg d "$DISPATCHER" --arg me "anchor-$LIB_CALLER_ID" '[.[] | select(.what == "keep")
         | "\(.who) asked at \(.time) to keep it; koto decisions reverse --in \($me) \($d) \(.id) --reason \"<why>\" takes that back"] | join("; ")' "$T/said"
 }
-KEEPS=$(keeps)
+KEEPS=$(keeps 2>"$T/err") || unread decisions "whether a record in $DISPATCHER asks to keep $ID can't be read$(because "$T/err")"
 [ -z "$KEEPS" ] || refuse keep "$KEEPS"
 unchanged
 case $? in
@@ -486,7 +519,7 @@ esac
 standing() {
     jq -r --argjson last "$LAST" 'map(select(.what == "finished")) | last | select(. != null and .t > $last + 1) | "\(.id) \(.time)"' "$T/said"
 }
-OLD=$(standing)
+OLD=$(standing 2>"$T/err") || unread decisions "whether $DISPATCHER holds an earlier record of $ID that counts can't be read$(because "$T/err")"
 if [ -n "$OLD" ]; then
     echo "$PROG: counts: $DISPATCHER $OLD"
     exit 0
@@ -495,7 +528,8 @@ fi
 # Claude Code still writes to a job's folder for some seconds after a stop, and
 # such a write can set updatedAt later than the record. So nothing is recorded
 # until the files have been still for a while. Their times decide only that,
-# never whether a record counts.
+# never whether a record counts. The wait can come out up to a second shorter or
+# longer: a stamp holds whole seconds, and on some systems so does -nt.
 #
 # stamp <seconds>: a file as last changed that far from now, for -nt. touch -t
 # reads its time in the local zone, so it runs in UTC, as strftime writes it: a
@@ -520,7 +554,8 @@ NOW=$(date +%s)
 "$KOTO" decisions record "$DISPATCHER" --kind judgment --outcome settled --subject "what=finished:$ID" >"$T/new" 2>"$T/err" </dev/null \
     || unread record "koto refused the record: $(oneline "$T/new" "$T/err")"
 NEW=$(jq -r '.id' "$T/new" 2>"$T/new.err")
-judgments && [ -n "$NEW" ] && GOT=$(standing) && [ "${GOT%% *}" = "$NEW" ] && [ -z "$(keeps)" ] && unchanged || {
+judgments && [ -n "$NEW" ] && GOT=$(standing 2>"$T/err") && [ "${GOT%% *}" = "$NEW" ] \
+    && KEEPS=$(keeps 2>"$T/err") && [ -z "$KEEPS" ] && unchanged || {
     say read-back "the record ${NEW:-of unknown id} in $DISPATCHER doesn't read back as one that counts$(because "$T/new.err" "$T/err")" "it was written; run this again to see whether it counts"
     exit 3
 }

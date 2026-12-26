@@ -50,7 +50,10 @@ case "$c" in
     session-list) cat "$F/list"; [ ! -e "$F/list.err" ] || cat "$F/list.err" >&2 ;;
     session-dir) [ -e "$F/nodir" ] || echo "$s" ;;
     status) cat "$F/store/$2/status"; ! grep -q '"error"' "$F/store/$2/status" ;;
-    dashboard) if [ -e "$F/store/$2/migrated" ]; then echo '{"migrated":{}}'; else echo '{}'; fi ;;
+    dashboard)
+        if [ -e "$F/store/$2/detail-fails" ]; then cat "$F/store/$2/detail-fails"; exit 1
+        elif [ -s "$F/store/$2/migrated" ]; then cat "$F/store/$2/migrated"
+        elif [ -e "$F/store/$2/migrated" ]; then echo '{"migrated":{}}'; else echo '{}'; fi ;;
     context-list)
         [ ! -e "$s/fail" ] || exit 1
         [ -d "$s/keys" ] || { echo '[]'; exit 0; }
@@ -173,7 +176,7 @@ fresh; call not-an-id; eq "an argument that isn't a session id is a usage error"
 bash "$SCRIPT" >/dev/null 2>&1; eq "no argument is a usage error" 64 "$?"
 bash "$SCRIPT" "$W" "$W" >/dev/null 2>&1; eq "two arguments are a usage error" 64 "$?"
 fresh; KOTO_BIN=$T/none refused "without koto" 2 koto-missing "not on PATH"
-for c in session-origin session-list session-dir context-list context-get decisions-list decisions-open decisions-record; do
+for c in status dashboard session-origin session-list session-dir context-list context-get decisions-list decisions-open decisions-record; do
     fresh; touch "$F/no-$c"; refused "a koto without ${c/-/ }" 2 koto-missing "${c/-/ }\`: no such command"
 done
 mkdir -p "$T/nojq"
@@ -231,6 +234,8 @@ fresh; run_of $RUN "$OTHER" "$(row "$W")"; touch "$F/store/$RUN/migrated"; echo 
 unreadable() {
     case "$1" in
         status) rm "$F/store/$RUN2/status" ;;
+        move) echo '{"error":"no detail"}' >"$F/store/$RUN2/detail-fails" ;;
+        detail) echo '{"migrated":true}' >"$F/store/$RUN2/migrated" ;;
         log) echo '{"type":' >>"$F/store/$RUN2/koto-$RUN2.state.jsonl" ;;
         keys) touch "$F/store/$RUN2/fail" ;;
         rows) rm "$F/store/$RUN2/rows" ;;
@@ -239,7 +244,7 @@ unreadable() {
             jq -c --arg r $RUN2 'map(select(.id != $r))' "$F/list" >"$F/l" && mv "$F/l" "$F/list" ;;
     esac
 }
-for how in status log keys rows leg listed; do
+for how in status move detail log keys rows leg listed; do
     fresh; run_of $RUN2 "$OTHER"; unreadable $how; refused "a run that can't be read ($how), and none holds the worker" 2 run-unreadable "$RUN2"
     fresh; run_of $RUN "$ME" "$(row "$W")"; run_of $RUN2 "$OTHER"; unreadable $how
     recorded "a run that can't be read ($how), and another holds the worker" "session-finished: warning: run-unreadable: the coordinator run $RUN2 can't be read"
@@ -262,8 +267,33 @@ fresh; run_of $RUN ""; name_me me; echo '{}' >"$F/store/$RUN/keys/record/run"; r
 fresh; run_of $RUN "not-an-id"; refused "a run whose driver isn't a session id" 2 run-unreadable "who drives"
 fresh; echo "warning: something else" >"$F/list.err"; refused "a warning that names no session" 2 run-unreadable "something else"
 fresh; echo "warning: the header of session other can't be read, so it isn't listed" >"$F/list.err"; recorded "a session that isn't a coordinator run can't hold a worker"
+fresh; run_of $RUN "$ME" "$(row "$W")"; echo '{"error":"no detail"}' >"$F/store/$RUN/detail-fails"; refused "whether the caller's own run has moved can't be read" 2 run-unreadable "no detail"
+fresh; echo "warning: the header of session $RUN can't be read" >"$F/w"; printf '%s' "$(cat "$F/w")" >"$F/list.err"; refused "a warning without a line end" 2 run-unreadable "$RUN"
+
+# A jq that fails must never read as "there is none".
+unjq() { broken jq "$1" 5; }
+unjq '*"index(\$key)"*'
+fresh; run_of $RUN "$OTHER" "$(row "$W")"; PATH="$T/bin:$PATH" refused "jq fails on whether a run has a record" 2 run-unreadable "$RUN"
+unjq '*"index(\$key)"*state-driver*'
+fresh; run_of $RUN "$OTHER" "$(row "$W")"; PATH="$T/bin:$PATH" refused "the same inside the driver check only" 2 run-unreadable "can't be confirmed"
+unjq '"-r .[] "*/legs'
+fresh; run_of $RUN "$ME"; rm "$F/store/$RUN/keys/record/meta"; leg $RUN "$W"; PATH="$T/bin:$PATH" refused "jq fails on the legs of a run without a record" 2 run-unreadable "$RUN"
+unjq '-ec*"select(.id == \$j)"*'
+fresh; PATH="$T/bin:$PATH" refused "jq fails on the job's entry" 1 not-listed
+rm "$T/bin/jq"
 
 # ---- the dispatcher's judgments ---------------------------------------------
+unjq '*"asked at"*'
+fresh; judged "keep:$W" 50; PATH="$T/bin:$PATH" refused "jq fails on who asked to keep it" 2 decisions "asks to keep"
+unjq '*"| last | select(. != null"*'
+fresh; judged "finished:$W" 50; PATH="$T/bin:$PATH" refused "jq fails on an earlier record" 2 decisions "earlier record"
+# after <pattern>: a jq that fails on it only once the record is written.
+after() { unjq "$1"; sed 's,^case,[ ! -e "$F/written" ] || case,' "$T/bin/jq" >"$T/bin/jq.new"; mv "$T/bin/jq.new" "$T/bin/jq"; chmod +x "$T/bin/jq"; }
+for p in '*"asked at"*' '*"| last | select(. != null"*'; do
+    after "$p"
+    fresh; PATH="$T/bin:$PATH" call; eq "jq fails once the record is written: $p" "3 1" "$RC $(printf '%s' "$ERR" | grep -c 'refused: read-back: ')"
+done
+rm "$T/bin/jq"
 fresh; touch "$F/fail-decisions-list"; refused "the judgments can't be listed" 2 decisions
 fresh; judged "other:x" 50 unreadable; refused "one judgment can't be read" 2 decisions
 fresh; judged "keep:$W" 50; jq -c '.decisions[0].decision = null' "$F/judg" >"$F/j"; mv "$F/j" "$F/judg"; refused "a keep whose content can't be read" 2 decisions
@@ -367,6 +397,12 @@ fi
 printf '#!/usr/bin/env bash\nexec sleep 5\n' >"$T/bin/find"; chmod +x "$T/bin/find"
 fresh; PATH="$T/bin:$PATH" SESSION_FINISHED_SEARCH_SECS=1 refused "a search that runs into its limit" 2 question-search "longer than 1"
 rm "$T/bin/find"
+broken find '*decisions*' 1
+fresh; question lone "$W" open; PATH="$T/bin:$PATH" refused "a find that fails without a word" 2 question-search "find failed"
+rm "$T/bin/find"
+broken grep '*-lF*' 2
+fresh; question lone "$W" open; PATH="$T/bin:$PATH" refused "a grep that fails without a word" 2 question-search "grep failed"
+rm "$T/bin/grep"
 fresh; touch "$F/fail-session-dir"; refused "koto can't say where its sessions are" 2 question-search "where its sessions are"
 
 # ---- settling, the write and what it reads back as ---------------------------
@@ -374,9 +410,26 @@ fresh; state ".updatedAt = \"$(ago 4)\""; refused "the job record changed 4 seco
 fresh; aged 4 "$DIR/state.json"; refused "state.json was written 4 seconds ago" 1 settling
 fresh; aged 4 "$DIR/timeline.jsonl"; refused "timeline.jsonl was written 4 seconds ago" 1 settling
 fresh; turns "$(asks 5)" "$(says 4)"; refused "the last turn ended 4 seconds ago" 1 settling
-# back <seconds>: a zone that sets its clocks back an hour that far from now, so
-# that this moment's local time comes twice: later again, or a second time now.
-back() { jq -rn --argjson n "$1" 'now + $n - 14400 | gmtime | "AAA5BBB4,\((.[7] + 180) % 365)/0,\(.[7])/\(.[3]):\(.[4]):\(.[5] | floor)"'; }
+# back <seconds> [now]: a zone that sets its clocks back an hour that far from
+# now, so that this moment's local time comes twice: later again, or a second
+# time now. A zone's rule holds for every calendar year on its own, so the zone
+# lies east of UTC in the morning and west of it later: the change then falls on
+# the same day there as in UTC, at New Year too.
+back() {
+    jq -rn --argjson n "$1" --argjson now "${2:-$(date +%s)}" '($now + $n | gmtime) as $u
+        | (if $u[3] < 12 then {zone: "AAA-4BBB-5", h: 5} else {zone: "AAA5BBB4", h: -4} end) as $z
+        | "\($z.zone),\(($u[7] + 180) % 365)/0,\($u[7])/\($u[3] + $z.h):\($u[4]):\($u[5] | floor)"'
+}
+# zone_at <zone> <time>: its name for that time, by BSD's date or by GNU's.
+zone_at() { TZ=$1 date -r "$2" +%Z 2>"$T/zone.err" || TZ=$1 date -d "@$2" +%Z; }
+for day in 2026-12-31 2027-01-01 2027-12-31 2028-01-01 2028-02-29 2028-12-31 2029-01-01; do
+    GOT=
+    for h in 00:10 03:10 11:40 12:10 23:50; do
+        AT=$(jq -rn --arg t "${day}T$h:00Z" '$t | fromdateiso8601')
+        for n in 1800 -1800; do GOT="$GOT $(zone_at "$(back $n "$AT")" "$AT")"; done
+    done
+    eq "the zones change their clocks where they should on $day" " BBB AAA BBB AAA BBB AAA BBB AAA BBB AAA" "$GOT"
+done
 for n in 1800 -1800; do
     Z=$(back $n)
     eq "the zone changes its clocks $n seconds from now" "$([ $n -gt 0 ] && echo BBB || echo AAA)" "$(TZ=$Z date +%Z)"
