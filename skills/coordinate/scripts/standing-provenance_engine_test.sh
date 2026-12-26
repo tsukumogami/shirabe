@@ -547,7 +547,8 @@ OWNER_SHOW="$HERE/testdata/standing-rules/cited/show/director-a_000000000004.jso
 fake koto-nocontent "case \"\$1 \$2\" in \"decisions show\") cat \"$OWNER_SHOW\" ;; *) exit 3 ;; esac"
 fake koto-badcontent "case \"\$1 \$2\" in \"decisions show\") cat \"$OWNER_SHOW\" ;; *) echo 'not json' ;; esac"
 # koto's refusal of incomplete content: its JSON on stdout, exit 2.
-fake koto-refusedcontent "case \"\$1 \$2\" in \"decisions show\") cat \"$OWNER_SHOW\" ;; *) echo '{"code":"invalid_decision","command":"decisions content read","field":"identity","reason":"content_mismatch"}'; exit 2 ;; esac"
+printf '%s\n' '{"code":"invalid_decision","command":"decisions content read","field":"identity","reason":"content_mismatch"}' > "$T/refusal.json"
+fake koto-refusedcontent "case \"\$1 \$2\" in \"decisions show\") cat \"$OWNER_SHOW\" ;; *) cat \"$T/refusal.json\"; exit 2 ;; esac"
 for f in nocontent badcontent refusedcontent; do
     FAKE_LOG="$T/$f.log" KOTO_BIN="$T/bin/koto-$f" sp "fake-$f" director-a 000000000004
     unread_ok "fake-$f" director-a 000000000004
