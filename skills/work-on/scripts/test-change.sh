@@ -54,14 +54,19 @@
 #             for <panel>`, `observation not shown: an open finding of
 #             <panel>`, and, while no panel has recorded a seat for the unit,
 #             `<item> due: no panel has judged it`. Exit 3 when an item is
-#             held and panel-retry-budget.sh --remaining reports no retry
-#             left, so no further panel round can clear it, or when no panel
+#             held, panel-retry-budget.sh --remaining reports no retry left,
+#             so no further panel round can clear it, and panel-scope.sh
+#             --late-open says no single judgment made here may either, or
+#             when no panel
 #             has recorded and koto's log shows the run already submitted
 #             `counting_status: declined` once (a unit routed as docs or
 #             task that went back and still reached no panel); the template
 #             routes that to done_blocked. Exit 2 when the verdict record,
 #             the retry record or koto's log can't be read, or --due-items
-#             can't decide. A pass (exit 0) stores the commit it classified
+#             can't decide. While --late-open says one judgment may clear the
+#             hold, the exit is 1 whatever the budget, and the held lines name
+#             the commands to run; otherwise one line says why not. A pass
+#             (exit 0) stores the commit it classified
 #             at, 40 hex, as the context key `counted_head`, the one write a
 #             pass makes; /execute's ci-fix-tests.sh reads it to tell which
 #             commits the panels' record covers. A write that fails is 66.
@@ -74,7 +79,9 @@
 #   record    read-only, for a person or a coordinator: the fix source, the
 #             red and green (or the observations), each test file as added or
 #             edited, the notes and relocations with their times, and the
-#             unit's state as status reads it from the panels. Seat, accept,
+#             unit's state as status reads it from the panels, and each late
+#             edit judged in place with the helper that judged it and the seats
+#             it stood in for. Seat, accept,
 #             decline, refuse and overrule lines a run wrote before the panels
 #             took over are listed as legacy history; nothing counts them. It
 #             works while the unit is held and after the run finished, and
@@ -143,7 +150,7 @@
 #       listing that fails or doesn't parse, or a session bound to a work tree
 #       that isn't the run's work
 #   3   status only: an item is held and no further lap can clear it (the
-#       panel retry budget is spent, or the run went back once and still no
+#       panel retry budget is spent and the edit can't be judged in place, or the run went back once and still no
 #       panel has recorded)
 #   64  usage
 #   66  a koto context read or write failed: a ledger write that read back
@@ -888,6 +895,34 @@ budget_spent() {
     [ "$left" -eq 0 ]
 }
 
+# short_way <session>: asks panel-scope.sh --late-open whether one judgment,
+# made where the run stands, may stand in for the panels the held items are
+# due for (red-first.md, A late edit, judged once in place). Sets SHORT_OPEN
+# when it may, and otherwise adds the reason to the held lines. An answer that
+# isn't a plain yes is a no.
+SHORT_OPEN=""
+short_way() {
+    local rc=0 why
+    ( cd "$H_WORKTREE" && "$HERE/panel-scope.sh" --late-open "$1" ) > "$TMP/late" 2>>"$ERRLOG" || rc=$?
+    if [ "$rc" = 0 ]; then
+        SHORT_OPEN=1
+        return 0
+    fi
+    why=$(sed -n 's/^closed: //p' "$TMP/late")
+    echo "can't be judged in place: $(clean "${why:-could not decide}")" >> "$TMP/held"
+}
+
+# short_way_commands <session>: what clears the hold in place, in order, as
+# commands to run from the work tree.
+# shellcheck disable=SC2016  # ${TMPDIR} is for the shell that runs them
+short_way_commands() {
+    local ps="$HERE/panel-scope.sh" f='${TMPDIR:-/tmp}'"/$1-late"
+    printf 'one judgment here can clear this (1): "%s" --late-plan %s "%s-packet.md"\n' "$ps" "$1" "$f"
+    printf 'one judgment here can clear this (2): a fresh helper that did not write the edit reads that packet; save its JSON answer as "%s-answer.json"\n' "$f"
+    printf 'one judgment here can clear this (3): "%s" --late-record %s "%s-answer.json" --reader "<the id of the helper that answered>"\n' "$ps" "$1" "$f"
+    printf 'one judgment here can clear this (4): "%s/test-change.sh" status %s, which passes when the answer is corrects\n' "$HERE" "$1"
+}
+
 # ----------------------------------------------------------------- status ----
 
 cmd_status() {
@@ -921,14 +956,16 @@ cmd_status() {
     fi
     local spent=0
     if [ -s "$TMP/item_held" ]; then
+        [ -n "$NO_PANEL" ] || short_way "$s"
         if budget_spent "$s"; then
-            spent=1
+            [ -n "$SHORT_OPEN" ] || spent=1
             echo "budget spent: panel-retry-budget.sh --remaining reports no retry left, so no further panel round can clear these items" >> "$TMP/held"
         elif [ -n "$NO_PANEL" ] && went_back_unjudged "$s"; then
             spent=1
             echo "no panel reached: the run already went back once with these items held and still no panel has recorded, so its route reaches no panel that can clear them" >> "$TMP/held"
         fi
     fi
+    [ -z "$SHORT_OPEN" ] || short_way_commands "$s" >> "$TMP/held"
     sed 's/^/held: /' "$TMP/held"
     rf_finding test-change/held "$(paste -sd ';' "$TMP/held" | sed 's/;/; /g')"
     if [ "$spent" -eq 1 ]; then
@@ -1048,6 +1085,19 @@ history_rows() {
         | map(tostring | gsub("[\t\n\r]"; " ") | if . == "" then "-" else . end) | join("\t")' "$TMP/ledger"
 }
 
+# late_edits_view <session>: each late edit judged in place, from the panels'
+# record: the read, what it was made on, the helper that judged, each test's
+# judgment and reason, and the seats it stood in for. Prints nothing when there is none.
+late_edits_view() {
+    ctx_get "$1" verdict_ledger.json "$TMP/verdicts" || { echo "late edits: verdict_ledger.json could not be read"; return 0; }
+    [ -s "$TMP/verdicts" ] || return 0
+    jq -r '(.late_edits // []) | if length == 0 then empty else "late edits judged in place:",
+        (.[] | "  \(.run) at \(.head) (\(.state), resting on \(.basis.kind))\(if (.plans // 1) > 1 then ", planned \(.plans) times" else "" end), judged by \(.reader // "a helper with no id recorded" | gsub("[\n\r]"; " "))",
+            (.items[] | "    \(.item) (\(.content)) \(.judgment): \(.reason | gsub("[\n\r]"; " "))",
+                (.stands_in_for[] | "      in place of \(.panel) (\(.seats | join(", "))), which judged \(.from_content) at \(.judged_at)"))) end' \
+        "$TMP/verdicts" 2>>"$ERRLOG" || echo "late edits: verdict_ledger.json does not parse"
+}
+
 cmd_record() {
     [ $# -eq 1 ] || usage "record takes <session>"
     local s="$1" tab
@@ -1113,6 +1163,7 @@ cmd_record() {
         else
             echo "  (nothing recorded)"
         fi
+        late_edits_view "$s"
         if [ -n "$VIEW_REASONS" ]; then
             echo "state: $VIEW_STATE: $VIEW_REASONS"
         else

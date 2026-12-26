@@ -198,16 +198,120 @@ A note's `--reason` is at most 300 bytes. A longer one is a usage error
 recorded, so shorten it and run the command again. A reason is stored whole
 or not at all.
 
-A held run submits `counting_status: declined`: it returns to implementation,
+A held run whose late edit can't be judged in place (below) submits
+`counting_status: declined`: it returns to implementation,
 where a weakening edit is reworked or reverted, and goes through the panels
 again, whose re-verifier judges what is due. A unit routed as `docs` or `task`
 runs no panel, so an edit it makes to a test is held as due until the run is
 routed as `code`. Nothing waits for a person. `status` exits 3 when an item is
 held and no further lap can clear it, and the run ends at `done_blocked`: when
-`panel-retry-budget.sh --remaining` reports no retry left, and when the run
+`panel-retry-budget.sh --remaining` reports no retry left and the edit can't be
+judged in place, and when the run
 already went back once (`counting_status: declined`, read from koto's log of
 the session) and still no panel has recorded, the docs or task route that
 never reaches one.
+
+### A late edit, judged once in place
+
+A test edited after the panels judged is due for every one of them again. While
+the run stands at `pass_counting` or `ci_pass_counting`, one judgment can stand
+in for the panels that are due, so the run needn't go back through them: a fresh
+reader judges the edit there, the run records the answer, and the same gate is
+read again. `status` prints the commands while this is open, and one line saying
+why when it's closed. With no panel on record it asks nothing here and says only
+that no panel has judged the test. It is one judgment in place of up to three, so it's open
+only when all of these hold:
+
+- **The reader is fresh.** It's a new helper that didn't write the edit.
+  `panel-scope.sh --late-plan` writes its packet: each test's whole difference
+  since each panel judged, the code the test covers, and what the change is meant
+  to do (the session's `context.md`, with a line saying so when it holds no
+  acceptance criteria). A `context.md` that can't be read fails the plan. The differences
+  together may take 40 KB (40960 bytes): the reader has to see each one whole,
+  so past that the short way is closed rather than the packet cut.
+- **Only tests changed.** Every path changed since each recorded panel's newest
+  commit is in the `test` class of the stored rules copy. The change is at most
+  200 lines, added and deleted together: past that a panel round runs in full
+  again instead of one re-verifier, and one reader here is no more than a
+  re-verifier. The byte limit above is separate, since a few long lines can pass
+  this one. A clean merge of the default branch is set aside first; one that
+  can't be set aside closes the short way.
+- **Every changed test is judged.** A test that changed since any panel that
+  recorded judged is either due for that panel, and so shown to the reader, or
+  covered by an earlier `corrects` of a late read that still counts for the panel
+  at the test's content now. A test cleared earlier therefore isn't read again
+  when another one is edited. Any other changed test closes the short way, which
+  names it. A test the change itself added is one: it's never due.
+- **No test was deleted, skipped or switched off** since then. That is read from
+  the diff: a deleted file, a changed mode, an added line that looks like a
+  skip, a focus on another case, an expected failure, a condition on the
+  environment, an early exit, a `continue` or `break`, a hidden failure, a removed
+  line commented out, a removed line that declares a test case or a subtest, or a
+  removed line that nothing replaces.
+  `late-test-edit-forms_test.sh` lists the forms. The match is broad on purpose,
+  since a false alarm only sends the run the usual way.
+- **Every removed line is replaced.** Within each hunk of the difference, with no
+  context lines, a removed check (an assertion, a failure call, a shell test)
+  needs an added check of its own. A removed line that starts with a word needs an
+  added line that starts with the same word, and a number alone needs another. Any
+  other line, a table row, a list entry or a comment, needs one with the same text
+  up to its first comma, or through its first word when it has no comma. A removed
+  line with a `name`, `desc`, `description` or `title` field closes whatever
+  replaces it. Only blank lines don't count. So a corrected expected value stays
+  open, in an assertion or in an unnamed table row, and a row, a call, a comment or
+  an assertion that is gone closes, as does a line that only moved. The packet asks
+  the reader to look for removed cases as well.
+- **Each due panel had judged the test before.** The panel's record covers the
+  test at the content it had when the panel judged, or the panel saw it
+  unedited. A test edited then and never judged by that panel closes the short
+  way.
+- **Nothing is held against the test.** An open `weakens` or not-shown finding
+  of any panel closes the short way, wherever it is: it holds the run whatever
+  the reader says of the due tests. A blocking finding of any panel located
+  on a test that is due, or on a directory above it, closes the short way, open
+  or closed. So does an open blocking finding with no location, which may be
+  about the test. A finding on another file doesn't. An observation pair that is
+  due, a dirty work tree and a run no panel has recorded for close it too.
+- **The head is the one that was checked.** At `pass_counting`, with
+  verification run on this machine, HEAD is the commit it passed at. With
+  verification deferred to hosted CI, the judgment is made at the committed
+  HEAD, since CI still has to pass at the final head and `ci_pass_counting`
+  reads the hold again. On a shared branch only verification run here counts.
+  At `ci_pass_counting`, HEAD is the pull request's head and its checks passed
+  there; with no checks at all, verification must have passed here at that
+  commit.
+
+Whatever can't be read counts as closed.
+
+The reader answers `corrects`, `weakens` or `cant_tell` for each test, each with
+a reason of at most 1000 bytes. Only `corrects` counts. `weakens` and `cant_tell` close the short way
+for that test for the rest of the run, whatever its content becomes, with no
+second try, and the run goes back the usual way (`declined` or `test_gap`). An
+earlier `corrects` for the test stops counting too. A renamed test is the same
+test when git sees the rename between the commit it was read at and HEAD, in the
+whole difference or in any commit of it; a commit that is no longer in HEAD's
+history closes the short way. When the short way is closed and the panel
+retry budget is spent, `status` exits 3 and the run ends.
+
+A read is one run. Planning it again before its answer is recorded, for the same
+tests with the same content at the same HEAD, writes the packet anew under the same
+run id and adds one to the run's `plans`. That count stays on the record, so a
+reader asked twice shows there. Any other question gets the next run id, and an
+answer that names an earlier run is refused.
+
+`panel-scope.sh --late-record <session> <answer-file> --reader <id>` keeps each
+read in `verdict_ledger.json` as a `late_edits` entry. The id is that of the
+helper that gave the answer, one line of at most 200 bytes with no control
+character; without it nothing is recorded (exit 67). It says who judged, so the judgment can be traced, and
+nothing more. The answer file stays as the reader wrote it. The entry holds the
+run and its `plans`, the `reader`, the head and state it was made at,
+what the head rests on, and for each test its content, the judgment, the reason
+and the panels and seats it stood in for, with the commit each had judged at.
+`test-change.sh record` prints them.
+
+A later change to the test makes it due again. A later commit that leaves the
+test alone undoes the judgment too while it rests on verification run here and
+the run hasn't reached `pr_precheck`; on a shared branch it always does.
 
 ### The ledger
 
@@ -218,7 +322,7 @@ written only by `test-change.sh`. Its first line, the header, is written by
 with no header holds the unit, and `init` refuses to run twice. After the
 header come the run's notes and relocate lines. No line but the header changes
 whether the unit counts: the only ways past a hold are a judgment the run
-records from a panel or re-verifier, or a change to the code or tests that
+records from a panel, a re-verifier or the reader of a late edit, or a change to the code or tests that
 removes the item. A ledger from a run started before the panels took over may
 hold the acceptance lines that version wrote; the gate never reads them, and
 `record` lists them as legacy history.
@@ -265,7 +369,8 @@ A commit that edits a test while fixing CI on the open pull request is held
 too. When CI passes, `ci_monitor` goes to `ci_pass_counting`, which runs the
 same `fix_green` and `tests_counted` gates before the run goes on to
 `cascade_entry` (a root) or `done` (a child of `/execute`). A held unit is
-counted there from the panels' record, as at `pass_counting`; `declined`
+counted there from the panels' record, as at `pass_counting`, and a late edit
+can be judged there in place; `declined`
 returns the run to `ci_monitor`, where the edit is reverted and pushed. A
 fix's green recorded before the CI fix no longer matches HEAD: record it
 again.

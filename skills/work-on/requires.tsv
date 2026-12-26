@@ -34,7 +34,7 @@
 #                   state from it before reading that sibling's summary
 #   session cleanup the Resume step's recovery once that record has been read
 #   session dir     scripts/panel-scope.sh finds the session's state log with
-#                   it, and so does scripts/record-choice.sh to count a
+#                   it (panel-scope-late.sh reads where the run stands there), and so does scripts/record-choice.sh to count a
 #                   state's visits, no flag
 #   rewind          step back after a failed gate, no flag
 #   context add     --from-file for the file-backed keys (context.md,
@@ -54,7 +54,9 @@
 #   context exists/get/add are also panel-scope.sh's, which koto runs as each
 #                   panel state's default_action and gate: it reads and writes
 #                   verdict_ledger.json and the <panel>_scope.json and
-#                   <panel>_results.json keys, no flag
+#                   <panel>_results.json keys, no flag. panel-scope-late.sh,
+#                   which it sources, writes late_edit_scope.json and reads
+#                   the verification keys the same way
 #   decisions record  --with-data carries the decision object, from the
 #                   directives and from scripts/record-choice.sh
 #   init --attach-live  scripts/review-level.sh set rebinds REVIEW_LEVEL on the

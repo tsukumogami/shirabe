@@ -135,6 +135,7 @@ class	engine	skills/work-on/scripts/issue-type-route.sh
 class	engine	skills/work-on/scripts/offload-canary.sh
 class	engine	skills/work-on/scripts/panel-retry-budget.sh
 class	engine	skills/work-on/scripts/panel-scope.sh
+class	engine	skills/work-on/scripts/panel-scope-late.sh
 class	engine	skills/work-on/scripts/pr-checks.sh
 class	engine	skills/work-on/scripts/probe.sh
 class	engine	skills/work-on/scripts/record-changed-paths.sh

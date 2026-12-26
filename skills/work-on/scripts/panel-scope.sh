@@ -191,6 +191,28 @@
 #                                (or no panel has recorded), 1 when there is
 #                                one, 2 when the ledger or the unit's tests
 #                                can't be read.
+#   --late-open <session>        test-change.sh status, with a test held: whether
+#                                one judgment, made while the run stands at
+#                                pass_counting or ci_pass_counting, may stand in
+#                                for the panels the late edit is due for
+#                                (red-first.md, A late edit, judged once in
+#                                place). Exit 0 open, 1 closed, 2 can't decide;
+#                                the last two print `closed: <reason>`.
+#   --late-plan <session> <packet-file>
+#                                the agent, when it is open: mints the read's
+#                                run id (or keeps it and counts one more plan,
+#                                when the same question was planned and not
+#                                recorded), stores late_edit_scope.json and writes
+#                                the packet a fresh reader judges from. Exit 1,
+#                                with the `closed:` line, when it isn't open.
+#   --late-record <session> <file> --reader <id>
+#                                the agent, with the reader's answer and the id
+#                                of the helper that gave it: appends both to the
+#                                ledger's late_edits, or refuses them whole (65,
+#                                or 67 for an id that is missing, blank, over
+#                                one line or over 200 bytes, or holds a control
+#                                character).
+#                                panel-scope-late.sh holds all three.
 #
 # Usage: panel-scope.sh --plan    <panel> <koto-session-name>
 #        panel-scope.sh --carried <panel> <koto-session-name>
@@ -202,6 +224,9 @@
 #        panel-scope.sh --mark-fixed <panel> <koto-session-name> <id>...
 #        panel-scope.sh --promote <panel> <koto-session-name> <id> <reason>
 #        panel-scope.sh --due-items <koto-session-name>
+#        panel-scope.sh --late-open <koto-session-name>
+#        panel-scope.sh --late-plan <koto-session-name> <packet-file>
+#        panel-scope.sh --late-record <koto-session-name> <file> --reader <id>
 #        panel-scope.sh --escalated light <koto-session-name>
 #
 # <panel> is scrutiny, review, qa (the qa_validation state) or light (the
@@ -340,6 +365,12 @@
 #                          "reverified": {"<panel>": {rev, run, head}},
 #                          "judgments": {"<panel>": [{item, content, judgment,
 #                          by, run, judged_at}]},
+#                          "late_edits": [{run, plans, reader, head, state,
+#                          basis: {kind: verification|hosted_ci|pull_request,
+#                          head},
+#                          items: [{item, content, judgment, reason,
+#                          stands_in_for: [{panel, seats, judged_at,
+#                          from_content}]}]}],
 #                          "decider_events": [...],
 #                          "history": [{"panel", "round", "head", "rev",
 #                          "spawned", "decisions": [{seat, decision, reason,
@@ -471,11 +502,17 @@ session_dir() {
 MODE="${1:-}"
 PANEL="${2:-}"
 SESSION="${3:-}"
-# --due-items reads every panel the session recorded, so it takes no panel.
-if [ "$MODE" = "--due-items" ]; then
-    SESSION="${2:-}"
-    PANEL=""
-fi
+# --due-items and the --late-* modes read every panel the session recorded, so
+# they take no panel.
+LATE_FILE=""
+LATE_ARGS=("$@")
+case "$MODE" in
+    --due-items|--late-open|--late-plan|--late-record)
+        SESSION="${2:-}"
+        PANEL=""
+        LATE_FILE="${3:-}"
+        ;;
+esac
 
 # The gate modes answer every doubt, usage errors included, with one exit: 1
 # for --carried and --recorded, 2 for --verdict, --open-count and --open-ids.
@@ -485,14 +522,15 @@ refuse() {
     case "$MODE" in
         --carried|--recorded) echo "panel-scope: $2" >&2; exit 1 ;;
         --verdict|--open-count|--open-ids|--due-items|--escalated) echo "panel-scope: $2" >&2; exit 2 ;;
+        --late-open) echo "closed: could not decide: $2"; echo "panel-scope: $2" >&2; exit 2 ;;
     esac
     die "$1" "$2"
 }
 
 case "$MODE" in
-    --plan|--carried|--recorded|--verdict|--open-count|--open-ids|--record|--mark-fixed|--promote|--due-items|--escalated) ;;
-    "") die 67 "missing mode: expected --plan, --carried, --recorded, --verdict, --open-count, --open-ids, --record, --mark-fixed, --promote, --due-items or --escalated" ;;
-    *)  die 67 "unrecognised mode [$MODE]: expected --plan, --carried, --recorded, --verdict, --open-count, --open-ids, --record, --mark-fixed, --promote, --due-items or --escalated" ;;
+    --plan|--carried|--recorded|--verdict|--open-count|--open-ids|--record|--mark-fixed|--promote|--due-items|--late-open|--late-plan|--late-record|--escalated) ;;
+    "") die 67 "missing mode: expected --plan, --carried, --recorded, --verdict, --open-count, --open-ids, --record, --mark-fixed, --promote, --due-items, --late-open, --late-plan, --late-record or --escalated" ;;
+    *)  die 67 "unrecognised mode [$MODE]: expected --plan, --carried, --recorded, --verdict, --open-count, --open-ids, --record, --mark-fixed, --promote, --due-items, --late-open, --late-plan, --late-record or --escalated" ;;
 esac
 
 # seats_of <panel>: the panel's real seats, or nothing for a panel that isn't
@@ -506,11 +544,14 @@ seats_of() {
     esac
 }
 SEATS=""
-if [ "$MODE" != "--due-items" ]; then
-    [ -n "$PANEL" ] || refuse 67 "missing panel"
-    SEATS=$(seats_of "$PANEL")
-    [ -n "$SEATS" ] || refuse 67 "unrecognised panel [$PANEL]: expected scrutiny, review, qa or light"
-fi
+case "$MODE" in
+    --due-items|--late-open|--late-plan|--late-record) ;;
+    *)
+        [ -n "$PANEL" ] || refuse 67 "missing panel"
+        SEATS=$(seats_of "$PANEL")
+        [ -n "$SEATS" ] || refuse 67 "unrecognised panel [$PANEL]: expected scrutiny, review, qa or light"
+        ;;
+esac
 [ -n "$SESSION" ] || refuse 67 "missing session argument for $MODE"
 command -v jq >/dev/null || refuse 127 "jq not on PATH"
 
@@ -531,6 +572,8 @@ REGISTRY="$PLUGIN_ROOT_PS/scripts/rule-registry.sh"
 . "$PLUGIN_ROOT_PS/scripts/lib/test-classify.sh" || refuse 64 "cannot load scripts/lib/test-classify.sh"
 # shellcheck source=../../../scripts/lib/default-merge.sh
 . "$PLUGIN_ROOT_PS/scripts/lib/default-merge.sh" || refuse 64 "cannot load scripts/lib/default-merge.sh"
+# shellcheck source=panel-scope-late.sh
+. "$PLUGIN_ROOT_PS/skills/work-on/scripts/panel-scope-late.sh" || refuse 64 "cannot load panel-scope-late.sh"
 
 # range_same <commit> <path> <lines>: whether lines <lines> (n or a-b) of
 # <path> read the same at <commit> and at HEAD. Anything it can't read, or a
@@ -893,7 +936,11 @@ store_ledger() {
     put "$LEDGER" "$1"
 }
 
-# edited_tests: the unit's edited test paths on stdout, one per line, as
+# edited_tests_read <key> <file>: ctx_get into a file, a key koto can't answer
+# for read as an absent one.
+edited_tests_read() { ctx_get "$1" > "$2" || true; }
+
+# edited_tests [strict]: the unit's edited test paths on stdout, one per line, as
 # scripts/lib/test-classify.sh's test_classify_unit labels them, and the same
 # tests with their blob at HEAD (or `deleted`) as `<path>\t<content>` rows in
 # $WORK/tc_edited, the content a judgment is keyed by. TC_BASE is left at the
@@ -903,10 +950,14 @@ store_ledger() {
 # listed) to HEAD, with the session's stored rules copy (else the shipped
 # rules file) and, for a fix, the red's record. Exits 65 when no base resolves
 # or the classifier fails: a round can't be checked for judgments it can't
-# name.
+# name. `strict` also refuses when koto fails to answer for a key, which is
+# read as an absent one otherwise, and prints no paths, so all its stdout can
+# hold is the reason --late-open gives when it refuses.
 edited_tests() {
-    local base="" stored ref
-    stored=$(ctx_get impl_base | tr -d '[:space:]')
+    local base="" stored ref read=edited_tests_read
+    [ "${1:-}" != strict ] || read=late_get
+    "$read" impl_base "$WORK/tc_base" || refuse 66 "impl_base could not be read"
+    stored=$(tr -d '[:space:]' < "$WORK/tc_base")
     if [ -n "$stored" ]; then
         base=$(git rev-parse --verify -q "${stored}^{commit}") || base=""
     fi
@@ -923,13 +974,13 @@ edited_tests() {
     [ -n "$base" ] || refuse 65 "no base to tell the change's edited tests by (no impl_base and no merge-base), so the round's test_edits can't be checked"
     TC_BASE=$base
     : > "$WORK/tc_edited"
-    ctx_get red_first.json > "$WORK/tc_red"
+    "$read" red_first.json "$WORK/tc_red" || refuse 66 "red_first.json could not be read"
     OBS_CONTENT=$(obs_content "$WORK/tc_red") \
         || refuse 65 "red_first.json does not parse, so the observation pair can't be read"
     : > "$WORK/tc_obs"
     [ -z "$OBS_CONTENT" ] || printf 'observation\t%s\n' "$OBS_CONTENT" > "$WORK/tc_obs"
     cp "$WORK/tc_obs" "$WORK/tc_items"
-    ctx_get review_level_rules.tsv > "$WORK/tc_rules"
+    "$read" review_level_rules.tsv "$WORK/tc_rules" || refuse 66 "review_level_rules.tsv could not be read"
     # No stored copy: the effective rules, as init would store them. A
     # non-zero exit is an unreadable rules file.
     [ -s "$WORK/tc_rules" ] || bash "$PLUGIN_ROOT_PS/skills/work-on/scripts/review-level.sh" rules > "$WORK/tc_rules" \
@@ -939,7 +990,7 @@ edited_tests() {
         || refuse 65 "could not classify the change's test files: $(head -n 1 "$WORK/tc.err")"
     awk -F '\t' -v OFS='\t' '$1 == "edited" { print $2, $3 }' "$WORK/tc_rows" > "$WORK/tc_edited"
     cat "$WORK/tc_edited" "$WORK/tc_obs" > "$WORK/tc_items"
-    cut -f 1 "$WORK/tc_edited"
+    [ "$read" = late_get ] || cut -f 1 "$WORK/tc_edited"
 }
 TC_BASE=""
 OBS_CONTENT=""
@@ -960,7 +1011,7 @@ obs_content() {
           then "\($o.before.digest)/\($o.after.digest)" else empty end' "$1" 2>/dev/null || return 1
 }
 
-# due_items <panel> <ledger-file> <out-file>: the panel's edited tests that are
+# due_items <panel> <ledger-file> <out-file> [<items-file>]: the panel's edited tests that are
 # due, as `<path>\t<content>` rows in <out-file>, from the rows edited_tests
 # left in $WORK/tc_edited. A test is due when no judgment of the panel counts
 # at its content now. A judgment counts when it is in `.judgments[<panel>]`
@@ -968,13 +1019,16 @@ obs_content() {
 # decision in the panel's history names it) and the ledger holds as recorded
 # for the panel, and its judged_at is a 40-hex commit that is an ancestor of
 # HEAD. One such judgment is enough, whichever seat or re-verifier made it.
+# A late judgment that stands in for the panel counts the same way
+# (late_judged in panel-scope-late.sh). With <items-file>, the question is
+# asked of its rows, and of the panel's own judgments alone.
 #
 # Two git calls answer for every commit the panel judged at, and one awk pass
 # for every test, so the programs started don't grow with either. A call that
 # fails refuses (65, or 2 under --due-items): it says nothing about whether a
 # judgment counts.
 due_items() {
-    local panel="$1" lf="$2" out="$3"
+    local panel="$1" lf="$2" out="$3" items="${4:-$WORK/tc_items}"
     : > "$out"
     jq -r --arg p "$panel" '
         . as $l
@@ -990,6 +1044,10 @@ due_items() {
                  and (($l.runs // {})[$r].panel // "") == $p)
         | "\(.item)\t\(.content)\t\(.judged_at)"' "$lf" > "$WORK/judged" 2>/dev/null \
         || refuse 65 "could not read the judgments in $LEDGER"
+    if [ $# -lt 4 ]; then
+        late_judged "$panel" "$lf" >> "$WORK/judged" 2>/dev/null \
+            || refuse 65 "could not read the late judgments in $LEDGER"
+    fi
     # The distinct commits judged at, then the commit each one names, in the
     # same order: `<id>^{commit} missing` for one that no longer exists.
     LC_ALL=C awk -F '\t' 'length($3) == 40 && $3 !~ /[^0-9a-f]/ && !($3 in seen) { seen[$3]; print $3 }' \
@@ -1019,7 +1077,7 @@ due_items() {
         { sub(/^\t+/, "") }
         $1 != "" && !(($1 "\t" $2) in judged) { print $1 "\t" $2 }
         END { exit (bad || asked != answers) }' \
-        "$WORK/judged.off" "$WORK/judged.commit" "$WORK/judged.at" "$WORK/judged" "$WORK/tc_items" > "$out" \
+        "$WORK/judged.off" "$WORK/judged.commit" "$WORK/judged.at" "$WORK/judged" "$items" > "$out" \
         || refuse 65 "could not match the panel's judgments to the edited tests"
 }
 
@@ -1710,6 +1768,21 @@ pick_commit() {
     [ -z "$best" ] || printf '%s\n' "$best"
 }
 
+# The commits the ledger recorded: seats' judged_at, the re-verifier markers'
+# heads, and the commits of finding records not written by the agent (its
+# `fixed` records are stamped at HEAD after the fix, and counting them would
+# empty the fix diff). Panel-scoped for the full-round checks, every panel's
+# for the fix-diff review.
+recorded_commits() {
+    printf '%s' "$LEDGER_JSON" | jq -r --arg p "$1" '
+        def mine($k): $p == "" or $k == $p;
+        [ ((.seats // {}) | to_entries[] | select(mine(.key | split("/")[0])) | .value.judged_at),
+          ((.reverified // {}) | to_entries[] | select(mine(.key)) | .value.head),
+          ((.findings // {})[] | select(type == "object" and mine(.panel // "")) | (.records // [])[]
+           | select((.writer.kind // "") != "agent") | .commit) ]
+        | map(select(type == "string" and test("^[0-9a-f]{40}$"))) | unique | .[]'
+}
+
 # changed_lines <from>: added plus deleted lines from <from> to HEAD, a binary
 # file counting 1 per side, with any merge of the default branch made after
 # <from> folded into the base (scripts/lib/default-merge.sh), so the count is
@@ -1761,6 +1834,8 @@ loc_touched() {
     fi
 }
 
+case "$MODE" in --late-*) late_main ;; esac
+
 DIRTY=""
 [ -n "$(git status --porcelain | head -1)" ] && DIRTY=1
 NOCOMMITS=""
@@ -1809,21 +1884,6 @@ ROUND=$(printf '%s' "$LEDGER_JSON" | jq --arg p "$PANEL" --arg head "$HEAD" '
     | ($h | last) as $prev
     | if $prev != null and $prev.head == $head and $prev.rev == (.rev // 0) then $prev.round
       else ($h | length) + 1 end') || die 65 "could not read the ledger history"
-
-# The commits the ledger recorded: seats' judged_at, the re-verifier markers'
-# heads, and the commits of finding records not written by the agent (its
-# `fixed` records are stamped at HEAD after the fix, and counting them would
-# empty the fix diff). Panel-scoped for the full-round checks, every panel's
-# for the fix-diff review.
-recorded_commits() {
-    printf '%s' "$LEDGER_JSON" | jq -r --arg p "$1" '
-        def mine($k): $p == "" or $k == $p;
-        [ ((.seats // {}) | to_entries[] | select(mine(.key | split("/")[0])) | .value.judged_at),
-          ((.reverified // {}) | to_entries[] | select(mine(.key)) | .value.head),
-          ((.findings // {})[] | select(type == "object" and mine(.panel // "")) | (.records // [])[]
-           | select((.writer.kind // "") != "agent") | .commit) ]
-        | map(select(type == "string" and test("^[0-9a-f]{40}$"))) | unique | .[]'
-}
 
 # A ledger a fix round inherited (fix-round.sh copies it from the run the
 # round follows): its seats judged that run's change, up to the round's base.
