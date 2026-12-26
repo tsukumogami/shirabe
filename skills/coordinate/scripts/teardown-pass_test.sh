@@ -341,7 +341,8 @@ EOF
 # writing nothing. A session raised what $ST/raised.<session>.json says, else
 # nothing. A question's history is $ST/history.<decision id>.json when a case
 # wrote one, else the holder its open read gives and no entries, carried or
-# not. Anything else fails as before.
+# not; a carry puts $ST/carried.<decision id>.json in its place when a case
+# wrote that. Anything else fails as before.
 cat >"$B2/koto" <<'EOF'
 #!/usr/bin/env bash
 echo "koto $*" >>"$ST/log"
@@ -364,6 +365,7 @@ case "$1 $2 $3" in
         if [ -f "$ST/carry-refused" ] && grep -qxF -- "$last" "$ST/carry-refused"; then
             echo '{"code":"recipient_outside_tree","command":"decisions carry","error":"outside the fleet tree; nothing was written"}'; exit 2
         fi
+        [ ! -f "$ST/carried.$last.json" ] || cp "$ST/carried.$last.json" "$ST/history.$last.json"
         echo '{"counts":true,"id":"000000000001","session":"s","status":"in-effect","v":1}' ;;
     *) exit 97 ;;
 esac
@@ -566,7 +568,7 @@ eq_ "  ... removed mode sends no outcome" \
 setup_run
 removed_verdict 'job -'
 run_pass
-[ "$RC" = 0 ] && [ "$LAST" = "teardown-pass: done: the unit was removed outside the pass and no session of it survives; nothing archived" ] \
+[ "$RC" = 0 ] && [ "$LAST" = "teardown-pass: done: the unit was removed outside the pass and no Claude Code session of it survives; nothing archived" ] \
     && ok "retired, no session survived: the pass is done, nothing archived" || bad "retired, no session survived: the pass is done, nothing archived" "exit $RC: $OUT $ERR"
 eq_ "  ... still retired, with no archive to name a request and no session" \
     "$(printf '%s\n' event --scope unit-cost --kind retired --koto-dir "$T/ws" unit.topic=w5 unit.koto_session=s \
@@ -948,12 +950,22 @@ run_pass
 # koto's history says after the carry that it took the question from a person.
 setup_run
 open_q issue_7 aaaa/000000000002 aaaa/000000000004 aaaa/000000000006
-jq -c '.questions[2] | {open: true, addressee, entries: [{entry: "carried", counted: true, from: "person:owner", to: "session:s"}]}' "$ST/open.issue_7.json" >"$ST/history.000000000006.json"
+jq -c '.questions[2] | {open: true, addressee, entries: [{entry: "carried", counted: true, from: "person:owner", to: "session:s"}]}' "$ST/open.issue_7.json" >"$ST/carried.000000000006.json"
 run_pass
 [ "$RC" = 1 ] && no_removal && [ "$(entries_for aaaa)" = 0 ] \
     && case "$LAST" in "teardown-pass: refused: "*"aaaa/000000000006 waited on person:owner when it was carried to session:s"*) true ;; *) false ;; esac \
     && ok "a carry that took a question from a person refuses the pass, naming both, with nothing recorded or removed" \
     || bad "a carry that took a question from a person refuses the pass, naming both, with nothing recorded or removed" "exit $RC: $OUT"
+
+# The same history already there when the pass starts: an earlier carry took it.
+setup_run
+open_q issue_7 aaaa/000000000002 aaaa/000000000004 aaaa/000000000006
+jq -c '.questions[2] | {open: true, addressee, entries: [{entry: "carried", counted: true, from: "person:owner", to: "session:other"}]}' "$ST/open.issue_7.json" >"$ST/history.000000000006.json"
+run_pass
+[ "$RC" = 1 ] && no_removal && [ "$(entries_for aaaa)" = 0 ] && [ -z "$(line_of 'koto decisions carry')" ] \
+    && case "$OUT" in *"left aaaa/000000000006 waiting on session:"*": a carry took it from person:owner"*) true ;; *) false ;; esac \
+    && ok "a question an earlier carry took from a person refuses the pass before any carry" \
+    || bad "a question an earlier carry took from a person refuses the pass before any carry" "exit $RC: $OUT"
 
 # No Claude Code session of a removed unit survived, but its koto session did.
 setup_run
@@ -1463,7 +1475,7 @@ setup_run
 none_verdict 'job -'
 run_pass
 eq_ "no handoff comment, no session survived: done, nothing archived" \
-    "0|teardown-pass: done: the unit was removed outside the pass and no session of it survives; nothing archived" "$RC|$LAST"
+    "0|teardown-pass: done: the unit was removed outside the pass and no Claude Code session of it survives; nothing archived" "$RC|$LAST"
 eq_ "  ... the entry stands in for the link" \
     "Teardown of w5 closed without a handoff comment: the unit was removed outside the pass, niwa lists no instance w5, Claude Code lists no job there, no session of the worker survived, and its pull request merged (#600 at $MSHA). No handoff comment exists on the pull request, so this entry stands in for the link." \
     "$(cat "$ST/posted.txt" 2>&1)"
@@ -1548,7 +1560,7 @@ setup_run
 prnone_verdict 'job -'
 run_pass
 eq_ "nothing merged, no session survived: done, nothing archived" \
-    "0|teardown-pass: done: the unit was removed outside the pass and no session of it survives; nothing archived" "$RC|$LAST"
+    "0|teardown-pass: done: the unit was removed outside the pass and no Claude Code session of it survives; nothing archived" "$RC|$LAST"
 eq_ "  ... the entry says no pull request of it merged" \
     "Teardown of w5 closed without a handoff comment: the unit was removed outside the pass, niwa lists no instance w5, Claude Code lists no job there, no session of the worker survived, and no pull request of it merged. No handoff comment exists, so this entry stands in for the link." \
     "$(cat "$ST/posted.txt" 2>&1)"
@@ -1679,7 +1691,7 @@ removed_verdict 'job -'
 nopr_verdict none
 run_pass
 eq_ "removed, no branch, a handoff on the issue: done, nothing archived" \
-    "0|teardown-pass: done: the unit was removed outside the pass and no session of it survives; nothing archived" "$RC|$LAST"
+    "0|teardown-pass: done: the unit was removed outside the pass and no Claude Code session of it survives; nothing archived" "$RC|$LAST"
 [ ! -e "$ST/posted.txt" ] && ok "  ... no entry stands in for the link" || bad "  ... no entry stands in for the link" "$(cat "$ST/posted.txt")"
 run_check_here
 case "$KRC $KOUT" in "0 "*"teardown-confirmed: removed outside the run: "*"; no pull request of it merged; handoff $ILINK") ok "  ... check confirms it, removed, naming the handoff" ;;

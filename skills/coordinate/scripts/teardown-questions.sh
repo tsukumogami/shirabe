@@ -58,8 +58,9 @@
 # still take a question from a person when it's passed up between that read
 # and the carry. The history shows that afterwards, so the script reads it
 # once more after the carry and refuses, naming the question and the person.
-# Every later run refuses too, before it carries anything, until the
-# dispatcher passes the question back up to that person.
+# Every later run refuses too, before it carries anything and also when
+# another carry has moved the question on since, until it's passed back up to
+# a person.
 #
 # The carry answers nothing and chooses no option. Afterwards `shirabe question
 # pending` at the dispatcher (or above it) lists the question waiting on the
@@ -68,8 +69,8 @@
 # question is open, since the question lives in it; the teardown pass only
 # archives that session, it never removes it from koto's store.
 #
-# Any other question listed (raised below one of the sessions by a session
-# outside the unit, and waiting on a session outside it too) is not the
+# Any other question listed (raised by a session outside the unit, below one
+# of its sessions or continued by one, and waiting outside it too) is not the
 # unit's to carry. It is left open and named, and the script refuses before
 # any carry is written.
 #
@@ -85,8 +86,8 @@
 # <identity> by person:<handle>: no run has used the answer` per question a
 # person answered and nobody used, then the last line
 # `teardown-questions: done <n> carried` or `teardown-questions: refused:
-# <why>`. A read that fails refuses, naming the session, since an unread
-# session may hold a question.
+# <why>`. A read that fails refuses, naming the session, the person or the
+# question it was for, since what wasn't read may hold a question.
 #
 # Exit codes: 0 every open question of the unit carried, already waiting on
 # the dispatcher or left with the person it waits on (or none open); 1
@@ -193,16 +194,19 @@ history() {
     return 1
 }
 
-# taken_from: the person (`person:<handle>`) that history's last carry took
-# the question from, or nothing. A pass-up after that carry gives it back. The
-# carry's own `from` says who held it; the holder the entries before it lead
-# to is read as well. Fails when the entries can't be read.
+# taken_from: the person (`person:<handle>`) a carry in history took the
+# question from, or nothing. Only a pass-up to a person after that carry gives
+# it back: a later carry, such as the one that moves a replaced coordinator's
+# questions to its next run, doesn't. The carry's own `from` says who held it;
+# the holder the entries before it lead to is read as well. Fails when the
+# entries can't be read.
 taken_from() {
     jq -r 'def holder: "\(.kind):\(.name // .handle)";
         def person: if type == "string" and startswith("person:") then . else null end;
         reduce (.entries[] | select(.counted != false)) as $e ({};
-            if $e.entry == "raise" or $e.entry == "pass-up" then {to: ($e.recipient | holder)}
-            elif $e.entry == "carried" then {to: $e.to, from: (($e.from | person) // (.to | person))}
+            if $e.entry == "raise" or $e.entry == "pass-up"
+            then ($e.recipient | holder) as $to | {to: $to, from: (if ($to | person) then null else .from end)}
+            elif $e.entry == "carried" then {to: $e.to, from: (($e.from | person) // (.to | person) // .from)}
             else . end)
         | .from // empty' "$T/history.json" 2>>"$T/jq.err"
 }
@@ -258,7 +262,7 @@ while IFS= read -r q; do
         UNCLEAR="$UNCLEAR $id"
         continue
     fi
-    if [ "$addr" = "$DEST" ]; then
+    if [ "$kind" != person ] && { [ "$addr" = "$DEST" ] || grep -qxF -- "$raiser" "$T/sessions" || grep -qxF -- "$to" "$T/sessions"; }; then
         from=unread
         if ! history "$id"; then
             :
@@ -266,7 +270,7 @@ while IFS= read -r q; do
             from=unread
             WHY="koto's history of it can't be read, so this can't tell whether a person held it"
         elif [ -n "$from" ]; then
-            WHY="a carry took it there from $from; pass it back up to them, then run the teardown again"
+            WHY="a carry took it from $from; pass it back up to them, then run the teardown again"
         fi
         if [ -n "$from" ]; then
             say "left $id waiting on $addr: $WHY"

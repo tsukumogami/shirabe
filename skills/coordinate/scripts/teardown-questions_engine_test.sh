@@ -33,15 +33,16 @@
 #   a question that moves while the script runs: passed up to the owner before
 #     its carry, it isn't carried (exit 1) and the next run leaves it with the
 #     owner; passed up as koto carries it, the script refuses (exit 1) naming
-#     it and the owner, and so does every later run until the dispatcher
-#     passes it back up
+#     it and the owner, and so does every later run, also once another carry
+#     has moved it on, until the dispatcher passes it back up
 #   a question the owner answered is named as answered while no run cites the
 #     answer, also when the answer came between a refused run and the next
 #   two listings that disagree on a question's holder, and a read of the
 #     raised questions or of a history that fails, refuse (exit 1) with
 #     nothing carried
 #   a question raised below the unit by a session outside it, waiting on
-#     person:owner, isn't the unit's: refuses (exit 1) with nothing carried
+#     person:owner, isn't the unit's: refuses (exit 1) with nothing carried,
+#     and so it does once a carry has taken it from the owner to the unit
 #   a unit of anchors: anchor-sub2, below anchor-wk2, raises a question that
 #     waits on anchor:anchor-wk2; retiring anchor-wk2 to anchor-mgr2 carries
 #     it to anchor:anchor-mgr2 (exit 0)
@@ -213,6 +214,7 @@ KOTO=koto bash "$TQ" --to coord --reason "$REASON" w1 >"$T/tq.out" 2>"$T/tq.err"
 RC=$?
 if [ "$RC" -eq 0 ] && grep -qxF "carried $Q3 to session:coord" "$T/tq.out" \
     && grep -qxF "left $Q2 waiting on person:owner: $STAYS" "$T/tq.out" \
+    && grep -qxF "left $QA waiting on person:owner: $STAYS" "$T/tq.out" \
     && grep -qxF "left $Q1 waiting on session:coord: it already waits on the dispatcher, so it needs no carry" "$T/tq.out" \
     && [ "$(tail -n 1 "$T/tq.out")" = "teardown-questions: done 1 carried" ]; then
     pass "teardown carries coord's question to w1, leaves w1's question to person:owner with the owner, and names the one already waiting on coord"
@@ -497,7 +499,7 @@ history_of "$Q8" "$T/s.before"
 KOTO=koto bash "$TQ" --to coord --reason "$REASON" w9 >"$T/tq.out" 2>"$T/tq.err"
 RC=$?
 history_of "$Q8" "$T/s.after"
-[ "$RC" -eq 1 ] && grep -qF "left $QS waiting on session:coord: a carry took it there from person:owner" "$T/tq.out" \
+[ "$RC" -eq 1 ] && grep -qF "left $QS waiting on session:coord: a carry took it from person:owner" "$T/tq.out" \
     && cmp -s "$T/s.before" "$T/s.after" \
     && pass "  ... and so does the next run, before it carries anything" || fail "the run after a carry from the owner exited $RC: $(cat "$T/tq.out" "$T/tq.err")"
 "$SHIRABE" question settle "$QS" --in coord --chosen cron --reason "coord keeps the jobs on cron" >"$T/settle.out" 2>"$T/settle.err"
@@ -505,6 +507,19 @@ RC=$?
 [ "$RC" -ne 0 ] && jq -e '.error.carried_from == "person:owner"' "$T/settle.out" >/dev/null \
     && pass "  ... and coord can't settle it as its own: shirabe says it was carried from the owner" \
     || fail "coord's settle of $QS exited $RC: $(cat "$T/settle.out" "$T/settle.err")"
+# A later carry, as when the coordinator's own run is replaced, doesn't hide
+# it: neither at another session nor back at the dispatcher.
+for to in peer coord; do
+    koto decisions carry --in w9 --to "session:$to" --reason "the run was replaced" --by=session -- w9 "${QS##*/}" >"$T/move.out" 2>&1
+    jq -e '.counts == true' "$T/move.out" >/dev/null || fail "moving $QS to $to: $(cat "$T/move.out")"
+    KOTO=koto bash "$TQ" --to coord --reason "$REASON" w9 >"$T/tq.out" 2>"$T/tq.err"
+    RC=$?
+    history_of "$Q8" "$T/s.after"
+    [ "$RC" -eq 1 ] && grep -qF "left $QS waiting on session:$to: a carry took it from person:owner" "$T/tq.out" \
+        && ! grep -q '^carried ' "$T/tq.out" && cmp -s "$T/s.before" "$T/s.after" \
+        && pass "  ... and still when another carry has moved it to $to since" \
+        || fail "the run after a later carry to $to exited $RC: $(cat "$T/tq.out" "$T/tq.err")"
+done
 A=$("$SHIRABE" question attempt --in coord --what "which image the nightly jobs start from" --result undecided \
     --ground reserved-step --basis "w9:${QS##*/}" 2>"$T/passup.err" | tee "$T/passup.out" | jq -r '.id // .attempt.id // empty')
 "$SHIRABE" question pass-up "$QS" --in coord --to person:owner --ground reserved-step --attempt "$A" >>"$T/passup.out" 2>>"$T/passup.err" \
@@ -610,5 +625,16 @@ history_of "$QS" "$T/s.after"
     && cmp -s "$T/s.before" "$T/s.after" && on_list "$QP" \
     && pass "a question to the owner raised by w7sub, below w7 but outside the unit, refuses with nothing carried" \
     || fail "teardown-questions on w7 exited $RC: $(cat "$T/tq.out" "$T/tq.err")"
+
+# The same question, now taken from the owner by a carry to w7 itself.
+koto decisions carry --in w7 --to session:w7 --reason "w7 takes its helper's question" --by=session -- w7sub "${QP##*/}" >"$T/move.out" 2>&1
+jq -e '.counts == true' "$T/move.out" >/dev/null || fail "moving $QP to w7: $(cat "$T/move.out")"
+KOTO=koto bash "$TQ" --to coord --reason "$REASON" w7 >"$T/tq.out" 2>"$T/tq.err"
+RC=$?
+history_of "$QS" "$T/s.after"
+[ "$RC" -eq 1 ] && grep -qF "left $QP waiting on session:w7: a carry took it from person:owner" "$T/tq.out" \
+    && ! grep -q '^carried ' "$T/tq.out" && cmp -s "$T/s.before" "$T/s.after" \
+    && pass "a question from outside the unit that a carry took from the owner to w7 refuses with nothing carried" \
+    || fail "teardown-questions on w7 after that carry exited $RC: $(cat "$T/tq.out" "$T/tq.err")"
 
 finish

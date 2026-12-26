@@ -366,9 +366,10 @@ pass w10
 eq "a question missing from the person's list refuses the pass, before niwa is asked" "1 1 " "$RC $(cleanup_calls tsuku+w10) $(left_entries)"
 cp "$T/at.json" "$T/question.json"
 pass w10
-unset KOTO
 eq "with it there the pass asks niwa and ends as before (held)" "2 2" "$RC $(cleanup_calls tsuku+w10)"
-eq "  ... and the record names the question" \
+pass w10
+unset KOTO
+eq "  ... and after a second pass the record names the question once" \
     "Open question $QID stays with person:owner: its unit, w10, is being torn down and the session that asked is over, so this session acts on the answer. Read it with: koto decisions history $QID" "$(left_entries)"
 grep -q 'destroy\|^claude rm' "$STUB/log" && bad "niwa destroy and claude rm were never called" "$(cat "$STUB/log")" || ok "niwa destroy and claude rm were never called"
 [ -z "$(cat "$T/violations" 2>/dev/null)" ] && ok "nothing was called outside the scratch root" || bad "nothing was called outside the scratch root" "$(cat "$T/violations")"

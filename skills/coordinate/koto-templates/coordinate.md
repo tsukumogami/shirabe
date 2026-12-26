@@ -6682,12 +6682,14 @@ the answer here, so check it with `koto decisions history <identity>` and act
 on it. A question a person answered that no run has used gets such an entry
 too. The pass refuses before anything is carried or removed, with a `left
 <identity> ...` line, for a question whose addressee can't be told, one
-missing from its person's list, a list that can't be read, and one that isn't
-the unit's (raised below one of its sessions by a session outside it, and
-waiting outside it too). It refuses after the carries before it, which stand,
-when koto refuses a carry, a question moved while the pass ran or a record
-entry can't be written. When a carry took a question from a person it had just
-been passed up to, the pass refuses until you pass it back up to them
+missing from its person's list, a list that can't be read, one whose holder
+koto's listings disagree on, and one that isn't the unit's (raised and waiting
+outside it). It refuses there too, naming what it couldn't read, when koto's
+session store, a session's questions or a question's history can't be read. It
+refuses after the carries before it, which stand, when koto refuses a carry, a
+question moved right before its carry or a record entry can't be written. When
+a carry took a question from a person, the pass refuses until you pass it back
+up to them
 (`shirabe question pass-up`, `references/question-procedure.md`).
 Resolve what the `left` lines name, then hand the pass to the agent again.
 

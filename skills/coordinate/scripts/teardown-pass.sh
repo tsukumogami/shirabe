@@ -56,9 +56,10 @@
 #            removed when a carry fails, a question isn't the unit's (raised
 #            and waiting outside it), its addressee can't be told, it isn't
 #            on its person's list or that list can't be read, it moved while
-#            the pass read it, a carry took it from a person who had just
-#            been asked, its entry isn't written, or koto's session store
-#            can't be read (naming the store). A question not carried
+#            the pass read it, a carry took it from a person who hasn't got
+#            it back, or its entry isn't written. It refuses too, naming what
+#            it couldn't read, when koto's session store, a session's
+#            questions or a question's history can't be read. A question not carried
 #            keeps its holder. A carry made before a later refusal stands:
 #            the verdict already says the unit is over;
 #         4a. the unit's cost capture (unit-cost.sh capture): one `cost`
@@ -1213,7 +1214,7 @@ if [ "$NOJOB" = 1 ]; then
     fi
     no_handoff_entry
     send_retired
-    say "done: the unit was removed outside the pass and no session of it survives; nothing archived"
+    say "done: the unit was removed outside the pass and no Claude Code session of it survives; nothing archived"
     exit 0
 fi
 # The archive is named for the unit alone, <topic>-<job id>, never for a day,
