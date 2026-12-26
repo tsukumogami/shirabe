@@ -512,7 +512,8 @@ refuse() {
     # $1 exit code for the other modes, $2 message
     case "$MODE" in
         --carried|--recorded) echo "panel-scope: $2" >&2; exit 1 ;;
-        --verdict|--open-count|--open-ids|--due-items|--late-open|--escalated) echo "panel-scope: $2" >&2; exit 2 ;;
+        --verdict|--open-count|--open-ids|--due-items|--escalated) echo "panel-scope: $2" >&2; exit 2 ;;
+        --late-open) echo "closed: could not decide: $2"; echo "panel-scope: $2" >&2; exit 2 ;;
     esac
     die "$1" "$2"
 }
@@ -936,10 +937,16 @@ store_ledger() {
 # listed) to HEAD, with the session's stored rules copy (else the shipped
 # rules file) and, for a fix, the red's record. Exits 65 when no base resolves
 # or the classifier fails: a round can't be checked for judgments it can't
-# name.
+# name. `strict` also refuses when koto fails to answer for a key, which is
+# read as an absent one otherwise.
+# edited_tests_read <key> <file>: ctx_get into a file, a key koto can't answer
+# for read as an absent one.
+edited_tests_read() { ctx_get "$1" > "$2" || true; }
 edited_tests() {
-    local base="" stored ref
-    stored=$(ctx_get impl_base | tr -d '[:space:]')
+    local base="" stored ref read=edited_tests_read
+    [ "${1:-}" != strict ] || read=late_get
+    "$read" impl_base "$WORK/tc_base" || refuse 66 "impl_base could not be read"
+    stored=$(tr -d '[:space:]' < "$WORK/tc_base")
     if [ -n "$stored" ]; then
         base=$(git rev-parse --verify -q "${stored}^{commit}") || base=""
     fi
@@ -956,13 +963,13 @@ edited_tests() {
     [ -n "$base" ] || refuse 65 "no base to tell the change's edited tests by (no impl_base and no merge-base), so the round's test_edits can't be checked"
     TC_BASE=$base
     : > "$WORK/tc_edited"
-    ctx_get red_first.json > "$WORK/tc_red"
+    "$read" red_first.json "$WORK/tc_red" || refuse 66 "red_first.json could not be read"
     OBS_CONTENT=$(obs_content "$WORK/tc_red") \
         || refuse 65 "red_first.json does not parse, so the observation pair can't be read"
     : > "$WORK/tc_obs"
     [ -z "$OBS_CONTENT" ] || printf 'observation\t%s\n' "$OBS_CONTENT" > "$WORK/tc_obs"
     cp "$WORK/tc_obs" "$WORK/tc_items"
-    ctx_get review_level_rules.tsv > "$WORK/tc_rules"
+    "$read" review_level_rules.tsv "$WORK/tc_rules" || refuse 66 "review_level_rules.tsv could not be read"
     # No stored copy: the effective rules, as init would store them. A
     # non-zero exit is an unreadable rules file.
     [ -s "$WORK/tc_rules" ] || bash "$PLUGIN_ROOT_PS/skills/work-on/scripts/review-level.sh" rules > "$WORK/tc_rules" \

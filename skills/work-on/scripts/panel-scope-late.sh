@@ -271,7 +271,11 @@ late_pull_request() {
         || { late_doubt "the pull request's head could not be read"; return; }
     case "$pr" in *[!0-9a-f]*|"") late_doubt "the pull request's head is not a commit id"; return ;; esac
     [ "$pr" = "$HEAD" ] || { late_no "HEAD is not the pull request's head ($pr), the commit CI ran at"; return; }
-    [ "$n" != red ] || { late_no "not every check of the pull request passed at HEAD"; return; }
+    case "$n" in
+        red) late_no "not every check of the pull request passed at HEAD"; return ;;
+        # An empty answer is not a list of no checks.
+        ""|*[!0-9]*) late_doubt "the pull request's checks could not be counted"; return ;;
+    esac
     # With no check at all the state is reached without CI having passed
     # anything, so only verification here vouches for the head.
     [ "$n" != 0 ] || late_verified \
@@ -431,7 +435,8 @@ late_question() {
         || { late_doubt "$LEDGER could not be read"; return; }
     [ -n "$panels" ] || { late_no "no panel has judged anything yet"; return; }
 
-    edited_tests > /dev/null
+    late_get red_first.json "$WORK/late.red" || { late_doubt "red_first.json could not be read"; return; }
+    edited_tests strict > /dev/null
     : > "$WORK/late.rows"
     : > "$WORK/late.all"
     for p in $panels; do
@@ -499,7 +504,8 @@ late_fenced() {
 }
 
 # late_packet <run>: the reader's packet on stdout. The tests' differences are
-# whole (late_question refused otherwise). What isn't whole says so.
+# whole (late_question refused otherwise), and one that can't be read fails the
+# packet. What else isn't whole says so.
 late_packet() {
     local item at blob n base globs
     cat <<EOF_PACKET
@@ -531,15 +537,17 @@ EOF_PACKET
     jq -r '.[] | "- `\(.item)`, due for \([.stands_in_for[].panel] | join(", "))"' "$WORK/late.items"
     while IFS=$'\t' read -r item at blob; do
         printf '\n### Edited: %s\n\nSince %s, where its content was %s.\n\n' "$item" "$at" "$blob"
-        late_diff "$at" "$item" > "$WORK/late.text"
+        late_diff "$at" "$item" > "$WORK/late.text" && [ -s "$WORK/late.text" ] || return 1
         late_fenced
     done < "$WORK/late.diffs"
 
     # The notes the run left on its edits, as the panels' packets show them.
-    ctx_get test_change_ledger.jsonl | jq -Rr --slurpfile items "$WORK/late.items" '
-        fromjson? | select(type == "object" and .event == "note") | select(.file as $f | any($items[0][]; .item == $f))
-        | "\(.file): \(.reason)"' > "$WORK/late.text"
-    if [ -s "$WORK/late.text" ]; then
+    if ! late_get test_change_ledger.jsonl "$WORK/late.notes" \
+        || ! jq -Rr --slurpfile items "$WORK/late.items" '
+            fromjson? | select(type == "object" and .event == "note") | select(.file as $f | any($items[0][]; .item == $f))
+            | "\(.file): \(.reason)"' "$WORK/late.notes" > "$WORK/late.text"; then
+        printf '\n[not shown: the run'"'"'s notes on these edits could not be read]\n'
+    elif [ -s "$WORK/late.text" ]; then
         printf '\n## Notes on these edits\n\nThe run'"'"'s own claim about its change, not evidence.\n\n'
         late_fenced
     fi
