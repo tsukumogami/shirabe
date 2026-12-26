@@ -40,9 +40,10 @@
 #                       written, the snapshot gone.
 #   incomplete content  execute-w, whose step a's question koto refuses to
 #                       read as incomplete (a wrapped koto answers so for the
-#                       identity in $T/refused): that question is withdrawn
-#                       and not raised again, stderr names it, the batch's is
-#                       carried as ever, and a is not parked
+#                       identity in $T/refused): failed=retire, exit 70, the
+#                       batch and both questions as they were, and stderr has
+#                       the command that withdraws the question. Once that has
+#                       run, the batch retires and carries the other one.
 #   renamed             execute-v, given its tasks twice so that koto 0.59.0
 #                       and later name step a's child execute-v.a-2: its
 #                       question is carried to step a
@@ -451,21 +452,20 @@ submit execute-w.c '{"r":"ok"}'
 koto next execute-w --no-cleanup > /dev/null 2>&1
 printf '%s' "$QA" > "$T/refused"
 open '["docs/plans/PLAN-w.md","--retire-stalled"]'
-eq "incomplete: exit 0" 0 "$RC"
-has_line "incomplete: the batch is replaced" "opened=replaced" "$OUT"
-has_line "incomplete: only the other question is carried" "carried_questions=1" "$OUT"
+eq "incomplete: exit 70" 70 "$RC"
+eq "incomplete: failed=retire, and nothing else on stdout" "failed=retire" "$OUT"
 case "$ERR" in
-    *"$QA was withdrawn and not raised again"*) pass "incomplete: stderr names the question left behind" ;;
-    *) fail "incomplete: stderr does not name $QA: [$ERR]" ;;
+    *"$QA is incomplete"*"these steps: a."*"shirabe question withdraw $QA --in execute-w.a"*) pass "incomplete: stderr names the question, its step and the command that withdraws it" ;;
+    *) fail "incomplete: stderr does not say what to do about $QA: [$ERR]" ;;
 esac
-eq "incomplete: b is parked, open, and a is not parked" "b open" \
-    "$(bash "$P/skills/execute/scripts/park.sh" list execute-w 2>&1 | awk '{ printf "%s%s %s", (NR > 1 ? " " : ""), $1, $3 }')"
-case " $(owner_open) " in
-    *" $QA "*) fail "incomplete: the withdrawn question is still listed to the owner" ;;
-    *) pass "incomplete: the withdrawn question is no longer listed" ;;
-esac
-eq "incomplete: retired_batch.json marks it, with no new identity" "true|" \
-    "$(koto context get execute-w retired_batch.json | jq -r --arg q "$QA" '.questions[] | select(.from == $q) | "\(.incomplete)|\(.to)"')"
+eq "incomplete: the batch is still live at spawn_and_await" spawn_and_await "$(state execute-w)"
+eq "incomplete: both questions are still open" "true true" "$(question_open "$QA") $(question_open "$QB")"
+shirabe question withdraw "$QA" --in execute-w.a --reason 'incomplete question' > "$T/withdraw.out" 2>&1 \
+    || fail "incomplete: the command stderr names fails: $(cat "$T/withdraw.out")"
+open '["docs/plans/PLAN-w.md","--retire-stalled"]'
+eq "incomplete: once it is withdrawn, exit 0" 0 "$RC"
+has_line "incomplete: and the batch is replaced" "opened=replaced" "$OUT"
+has_line "incomplete: and the other question is carried" "carried_questions=1" "$OUT"
 : > "$T/refused"
 
 # --- a step whose child koto named otherwise ----------------------------------------------------

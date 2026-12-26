@@ -61,7 +61,7 @@ pk_content() {
     local c
     if c=$(koto decisions content read -- "$1"); then
         printf '%s\n' "$c"
-    elif printf '%s\n' "$c" | jq -e '.code == "invalid_decision" and .reason == "content_mismatch"' > /dev/null 2>&1; then
+    elif [ "$(printf '%s\n' "$c" | jq -r '.code == "invalid_decision" and .reason == "content_mismatch"' 2> /dev/null)" = true ]; then
         return 3
     else
         return 2

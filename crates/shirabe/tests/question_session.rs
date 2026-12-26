@@ -1166,13 +1166,18 @@ fn a_refused_answer_to_a_need_names_the_command_that_prompts_a_need() {
 /// incomplete, so the hint names `render`, whether koto refuses to print that
 /// content or shirabe finds it.
 #[test]
-fn a_refused_answer_to_a_question_with_incomplete_content_still_says_where_to_answer() {
+fn a_refused_answer_to_a_need_with_incomplete_content_still_says_where_to_answer() {
+    let mut need = good();
+    let o = need.as_object_mut().unwrap();
+    o.remove("options");
+    o.insert("need".into(), json!("credential"));
+    o.insert("needed".into(), json!("A deploy token for staging."));
     for how in [Broken::FoundHere, Broken::Refused] {
         let s = Standin::new();
         attempt(&s, &[]).assert().success();
         s.picked_in(HID);
         let raiser = format!("anchor-{HID}");
-        let identity = s.serve(&raiser, "000000000001", &stored_of(&good()), "");
+        let identity = s.serve(&raiser, "000000000001", &stored_of(&need), "");
         s.write(
             "fail",
             "decisions answer|invalid_decision|koto refuses it|in\n",

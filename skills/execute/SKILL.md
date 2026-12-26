@@ -838,16 +838,16 @@ Step 2's entry (`execute-open.sh`, which calls `koto init ... --attach-live
   record stays readable. Only questions to the owner are carried. Each one is then raised again in the new batch
   with the same content, its steps parked on it, and the opener prints
   `carried_questions=<n>`; the new batch's `retired_batch.json` names where
-  the old one went and each question's old and new identity. A question whose
-  stored content koto refuses as incomplete can't be raised again: it is
-  withdrawn, named on stderr and left out of the count, and its steps aren't
-  parked, so a step that still needs the answer asks again. Go on with the
+  the old one went and each question's old and new identity. Go on with the
   new batch from `spawn_and_await` as for any run with parked steps. The flag
   on a live batch that is not stalled is `error=not-stalled` (exit 64,
   nothing changed), and on a coordinated PLAN `error=usage`. A retirement or a
   carry that fails is `failed=retire` (exit 70, after `retire=pending` once
   the new batch is open): the copy is kept, and `/execute` invoked again
-  finishes it. The old batch stays pinned; once nobody needs its record,
+  finishes it. A question whose stored content koto refuses as incomplete stops
+  the retirement the same way, with nothing changed: stderr names it, the steps
+  it holds and the command that withdraws it. Raise what it asked again before
+  those steps go on. The old batch stays pinned; once nobody needs its record,
   `koto session unpin` it and clean it up as any finished session.
 
 So retention buys a record that can be read after the fact, not a session a

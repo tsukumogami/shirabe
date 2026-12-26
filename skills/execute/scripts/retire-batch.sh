@@ -24,9 +24,10 @@
 #       replace moves it aside rather than removing it, and cancels it. The
 #       snapshot has to come first: once koto moves the batch aside its steps
 #       are renamed, and a question raised in a renamed step no longer reads.
-#       A question whose stored content koto refuses as incomplete is written
-#       with `content` null and `incomplete` true, and is withdrawn like the
-#       others.
+#       A question whose stored content koto refuses as incomplete can't be
+#       raised again, so retire stops at it before it writes or withdraws
+#       anything: the message names the question, the steps it holds and the
+#       command that withdraws it.
 #   carry <session> <file> [<moved to>]
 #       After the open. Raises each question in <file> not carried yet again
 #       in the new batch, to the owner, with the same content and `--about`,
@@ -36,10 +37,7 @@
 #       one, so a carry that stops part way is resumed by the next open. Once
 #       every one is carried, records retired_batch.json in the new batch --
 #       where the old batch went and each question's old and new identity --
-#       and removes <file>. A question written as incomplete has no content to
-#       raise: it is named on stderr and kept in retired_batch.json with
-#       `incomplete` true and no new identity, its steps are not parked, and
-#       a step that still needs the answer raises its question afresh.
+#       and removes <file>.
 #
 # <file> is the snapshot, kept in the opener's private carry directory; the
 # content of each question is written next to it, in a file removed after its
@@ -47,11 +45,10 @@
 #   {"batch": <session>, "moved_to": <name or "">,
 #    "questions": [{"identity", "raiser", "need", "steps": [..], "content": {..},
 #                   "about": <pull request or issue URL, or "">,
-#                   "carried": <new identity or "">,
-#                   "incomplete": true (only on a question with no content)}]}
+#                   "carried": <new identity or "">}]}
 #
 # Output, on stdout: `retired=<session>` after retire; after carry,
-# `carried_questions=<n>`, the ones raised again. Diagnostics go to stderr.
+# `carried_questions=<n>`. Diagnostics go to stderr.
 #
 # Exit codes: 0 done, 2 koto, shirabe or jq could not do what was asked (the
 # message says which; <file> is kept), 64 usage.
@@ -104,7 +101,7 @@ about_of() {
 # snapshot <session> <file>: the open owner questions of the batch and its
 # steps, merged into <file>.
 snapshot() {
-    local run="$1" file="$2" open parked prior ids q raiser need steps content incomplete shown about entry out s rc
+    local run="$1" file="$2" open parked prior ids q raiser need steps content shown about entry out s rc
     open=$(koto decisions open --person owner) || fail "could not list the owner's open questions"
     parked=$(pk_parked "$run") || fail "could not read $run's parked steps"
     local list
@@ -137,20 +134,15 @@ $s"
         # koto stores the asked question as `ask` and rewrites `question` as
         # the whole prompt; raise takes it back as `question`.
         content=$(pk_content "$q"); rc=$?
-        incomplete=false
-        case "$rc" in
-            0) ;;
-            3) incomplete=true content=null ;;
-            *) fail "could not read the content of $q" ;;
-        esac
-        content=$(jq -c 'if . != null and has("ask") then .question = .ask | del(.ask) else . end' <<<"$content") \
+        [ "$rc" != 3 ] || fail "$q is incomplete: its stored content does not hash to its packet, so it can't be raised again in the new batch. It holds these steps: $(jq -r 'join(", ")' <<<"$steps"). Withdraw it with \`shirabe question withdraw $q --in $raiser --reason 'incomplete question'\`, then run --retire-stalled again; what it asked has to be asked afresh before those steps go on"
+        [ "$rc" = 0 ] || fail "could not read the content of $q"
+        content=$(jq -c 'if has("ask") then .question = .ask | del(.ask) else . end' <<<"$content") \
             || fail "the content of $q is not JSON"
         shown=$(koto decisions show "$raiser" "${q##*/}") || fail "could not read the record of $q"
         about=$(about_of <<<"$shown") || fail "could not read what $q is about"
         entry=$(jq -cn --arg q "$q" --arg r "$raiser" --arg n "$need" --argjson s "$steps" --argjson c "$content" \
-            --arg a "$about" --argjson i "$incomplete" \
-            '{identity: $q, raiser: $r, need: $n, steps: $s, content: $c, about: $a, carried: ""}
-             + (if $i then {incomplete: true} else {} end)')
+            --arg a "$about" \
+            '{identity: $q, raiser: $r, need: $n, steps: $s, content: $c, about: $a, carried: ""}')
         out=$(jq -c --argjson e "$entry" '.questions += [$e]' <<<"$out")
     done
     out=$(jq -c --arg r "$run" '.batch = $r | .moved_to = (.moved_to // "")' <<<"$out")
@@ -187,10 +179,7 @@ do_carry() {
     # marked carried in the snapshot right after its raise, so a carry that
     # stops between the two raises that one question again on the next open:
     # the owner sees it twice, and nothing is lost.
-    for q in $(jq -r '.questions[] | select(.incomplete == true) | .identity' "$file"); do
-        echo "$PROG: $q was withdrawn and not raised again: its stored content is incomplete. A step that still needs the answer asks again" >&2
-    done
-    for q in $(jq -r '.questions[] | select(.carried == "" and .incomplete != true) | .identity' "$file"); do
+    for q in $(jq -r '.questions[] | select(.carried == "") | .identity' "$file"); do
         need=$(jq -r --arg q "$q" 'first(.questions[] | select(.identity == $q)) | .need' "$file")
         content_file=$(mktemp "$dir/.question.XXXXXX") || fail "could not write the content of $q"
         jq -c --arg q "$q" 'first(.questions[] | select(.identity == $q)) | .content' "$file" > "$content_file" \
@@ -221,8 +210,8 @@ do_carry() {
         write_file "$file" "$(jq -c --arg q "$q" --arg n "$new" '(.questions[] | select(.identity == $q) | .carried) = $n' "$file")" \
             || fail "could not record that $q was carried as $new"
     done
-    n=$(jq '[.questions[] | select(.incomplete != true)] | length' "$file") || fail "the snapshot for $run is not readable"
-    jq -c '{retired: .batch, moved_to, questions: [.questions[] | {from: .identity, to: .carried, steps} + (if .incomplete then {incomplete} else {} end)]}' "$file" \
+    n=$(jq '.questions | length' "$file") || fail "the snapshot for $run is not readable"
+    jq -c '{retired: .batch, moved_to, questions: [.questions[] | {from: .identity, to: .carried, steps}]}' "$file" \
         | koto context add "$run" retired_batch.json > /dev/null || fail "could not record retired_batch.json in $run"
     rm -f -- "$file"
     printf 'carried_questions=%s\n' "$n"
