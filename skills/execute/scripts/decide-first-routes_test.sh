@@ -52,8 +52,9 @@
 #                  uncited answer, clears once the child cites it, and clears
 #                  a withdrawn one at once; questions writes the identities,
 #                  or `none`; reason appends once; cited answers 0 and 1;
-#                  check refuses a step the PLAN does not hold; both mark
-#                  --own and check fail on an empty answer for the content
+#                  check refuses a step the PLAN does not hold; each
+#                  fails on an empty answer to a read it makes, and an empty
+#                  stored value isn't one
 #   retire-batch   retire fails on an empty answer to a read it makes before
 #                  the snapshot, with no snapshot, pin or cancel; on one for a
 #                  question's history the batch stays live and the next run

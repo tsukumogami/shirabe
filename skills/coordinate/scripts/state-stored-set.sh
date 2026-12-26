@@ -1609,8 +1609,9 @@ standing)
             cite_checks
         fi
         # The questions --covers names must be the run's own and open,
-        # checked before anything is written. Without --covers nothing is
-        # read: the write makes no koto call it didn't make before.
+        # checked before anything is written; when koto can't be read for
+        # that, the row is written and nothing is withdrawn. Without --covers
+        # nothing is read: the write makes no koto call it didn't make before.
         if [ -n "$COVERS" ]; then
             covers_checks
             COVERS_REASON=$(covers_reason)

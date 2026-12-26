@@ -6,7 +6,7 @@
 # exit 2. `decisions open` and `decisions show` print the files open and show, a
 # file keys replaces the listed context keys, and a pin or a cancel does
 # nothing but reach the log. It answers only the calls park.sh,
-# parked-state.sh, retire-batch.sh retire (withdrawing no question) and
+# parked-state.sh, retire-batch.sh retire and
 # decide-first-gate.sh --from make; anything else exits 70 naming it.
 set -u
 D="${KOTO_STUB_DIR:?KOTO_STUB_DIR is not set}"
