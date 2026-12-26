@@ -564,9 +564,8 @@
 #     it neither passed nor failed, and it does not run here either, where only
 #     the old definition is known. Passed lines, the rest not covered: passed. Otherwise
 #     (not run because of this host, such as a tool off its pin, a platform
-#     the unit doesn't cover, no container runtime): the unit runs here as
-#     any command does, as it did before units went through the runner, and
-#     its record gets `local_ci: {fallback: <the runner's reasons>}`. The
+#     the unit doesn't cover, no container runtime): the unit runs here, but
+#     without a GitHub sign-in (below), and its record gets `local_ci: {fallback: <the runner's reasons>}`. The
 #     one exception is a sign-off-only command (`signoff_only: true` on its
 #     map row): it exists only so its unit can be signed off locally, and
 #     this host can't sign it off, so it does not run here. Its record gets
@@ -597,7 +596,7 @@
 #   - anything else (the runner missing, exit 2 such as no network to fetch
 #     the default branch, 10, 11, 14, 15, a signal, no readable record, or no
 #     line for the unit): the runner refused for a reason outside the change,
-#     so each such unit runs here as any command does, and its record gets
+#     so each such unit runs here the same way, and its record gets
 #     `local_ci: {fallback: <reason>}`. A sign-off-only command falls back
 #     here too: nobody knows whether this host could have signed it off.
 # A unit that runs here after falling back has no GitHub sign-in, as it would

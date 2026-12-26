@@ -155,7 +155,9 @@
 # at warn, info at shadow, nothing at retired); the route is the highest exit
 # among the causes printed at block, and 0 when there is none. So a timed-out
 # command whose rule is at warn, beside a failed command whose rule is at
-# block, routes to 1. A non-zero route also prints a line on stderr
+# block, routes to 1. Each command that fell back from the local runner gets
+# one line on stderr, whatever the exit, with the runner's reason and, when it
+# ran, that it ran without a GitHub sign-in. A non-zero route also prints a line on stderr
 # saying how to dispute a finding.
 #
 # Each violation prints one koto finding per cause:

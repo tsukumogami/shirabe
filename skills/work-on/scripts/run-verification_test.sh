@@ -3983,7 +3983,7 @@ mkrepo "lci=so" "$SO_MAP"
 cat > bin/signin.sh <<'EOF'
 #!/usr/bin/env bash
 {
-    for v in GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN GH_HOST BASH_ENV SO_MODE; do
+    for v in GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN GH_HOST BASH_ENV ENV SO_MODE; do
         eval "s=\${$v+set}"
         echo "$v=${s:-unset}"
     done
@@ -4005,7 +4005,7 @@ so_case() {
     rm -f "$WORKDIR/so-cov.rec" "$WORKDIR/so-other.rec"
     export LCI_STUB_CALLS="$WORKDIR/lci-$1.calls" LCI_STUB_EXIT="$3" LCI_STUB_UNITS="$4"
     GH_TOKEN=$SO_TOKEN GITHUB_TOKEN=$SO_TOKEN GH_ENTERPRISE_TOKEN=$SO_TOKEN GITHUB_ENTERPRISE_TOKEN=$SO_TOKEN \
-        GH_HOST=github.example GH_CONFIG_DIR=$SO_CONF BASH_ENV=$WORKDIR/so-bashenv SO_MODE=$2 SHIRABE_LOCAL_CI_RUNNER=$LCI_STUB start "$1"
+        GH_HOST=github.example GH_CONFIG_DIR=$SO_CONF BASH_ENV=$WORKDIR/so-bashenv ENV=$WORKDIR/so-bashenv SO_MODE=$2 SHIRABE_LOCAL_CI_RUNNER=$LCI_STUB start "$1"
     settle "$1"
     SO_HD=$(dirname "$(result_of "$1")")
 }
@@ -4013,13 +4013,13 @@ so_case() {
 # environment, and other saw the caller's sign-in, whole.
 so_signed_out() {
     local want
-    want=$(printf '%s=unset\n' GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN GH_HOST BASH_ENV; echo "SO_MODE=set"; echo "entries=$2")
+    want=$(printf '%s=unset\n' GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN GH_HOST BASH_ENV ENV; echo "SO_MODE=set"; echo "entries=$2")
     if [ "$(grep -v '^dir=' "$WORKDIR/so-cov.rec" 2>/dev/null)" = "$want" ] && ! grep -q -x -F "dir=$SO_CONF" "$WORKDIR/so-cov.rec"; then
         pass "$1: the command that fell back had no token variable and no signed-in config directory"
     else
         fail "$1: a command that falls back runs signed in; it saw: $(tr '\n' ' ' < "$WORKDIR/so-cov.rec" 2>&1)"
     fi
-    want=$(printf '%s=set\n' GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN GH_HOST BASH_ENV SO_MODE; echo "dir=$SO_CONF"; echo "entries=1")
+    want=$(printf '%s=set\n' GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN GH_HOST BASH_ENV ENV SO_MODE; echo "dir=$SO_CONF"; echo "entries=1")
     [ "$(cat "$WORKDIR/so-other.rec" 2>/dev/null)" = "$want" ] \
         && pass "$1: the supervisor's environment is unchanged after it" \
         || fail "$1: the command after it saw: $(tr '\n' ' ' < "$WORKDIR/so-other.rec" 2>&1)"

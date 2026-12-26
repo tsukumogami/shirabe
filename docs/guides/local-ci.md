@@ -392,9 +392,9 @@ container runtime), `/work-on` runs
 the command in the working tree instead, as it did before units went
 through the runner, but without your GitHub sign-in: the variables `gh` takes
 a token from, `GH_HOST`, `BASH_ENV` and `ENV` are unset for that command, and
-`GH_CONFIG_DIR` is an empty directory. (`gh auth token` and `gh auth
-git-credential` can still read a token from the system keyring.) The run's log and the verdict name the command and why it
-fell back. The exception is a command marked `"signoff_only": true`
+`GH_CONFIG_DIR` is an empty directory. (`gh auth token` and
+`gh auth git-credential` can still read a token from the system keyring.) The
+run's log and the verdict name the command and why it fell back. The exception is a command marked `"signoff_only": true`
 in the map: it exists only so its unit can be signed off locally, and a host
 that can't sign it off would spend local time on it without saving the
 hosted run. `/work-on` skips such a command: it runs nothing, its record's
