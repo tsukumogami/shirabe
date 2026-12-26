@@ -299,8 +299,12 @@ while IFS=$'\t' read -r how name dir <&3; do
             [ "$how" = close ] || check_leg "$name"
             continue
         fi
-        over "$name" && continue
         why=$(message)
+        # Over all the same: its result may still not have reached the leg.
+        if over "$name"; then
+            [ "$how" = close ] || check_leg "$name"
+            continue
+        fi
         # When koto refuses its tick, skill-session.sh doesn't say why, so the
         # same tick is asked for once more.
         if grep -q '^failed=koto_error' "$W/out"; then
@@ -325,7 +329,9 @@ while IFS=$'\t' read -r how name dir <&3; do
             check_warning "$name"
             continue
         fi
-        over "$name" || cannot 1 "$name" "$(message)"
+        why=$(message)
+        over "$name" || cannot 1 "$name" "$why"
+        "$KOTO" context exists "$name" session/leg >/dev/null 2>&1 && check_leg "$name"
         continue
     fi
 

@@ -430,6 +430,57 @@ case "$RC $LAST" in
 esac
 eq "with the run above it ended" "decision-t1=abandoned deliver-t1=unit_ended" "$(states)"
 
+# skill_leg <fixture> <skill>: a deliver run with one session of <skill> below
+# it that answers a leg. The request's log is in $request_log, a copy in $kept.
+skill_leg() {
+    fresh "$1"
+    deliver_run deliver-t1
+    REQ=$(koto request create \
+        --with-data '{"legs":[{"name":"'"$2"'","role":"'"$2"'","template":"skill-session.md","inputs":{}}]}' \
+        --requested-by deliver-t1 --coordinator-of-record deliver-t1 2>/dev/null | jq -r '.request_id // empty')
+    must bash "$SKILL_SESSION" open "$2" t1 --koto-leg="$REQ:$2"
+    must koto session link "$2-t1" --dispatched-by deliver-t1
+    request_log=$(find "$HOME/.koto/requests/$REQ" -type f -name '*.jsonl' | head -n 1)
+    [ -f "$request_log" ] || { echo "FAIL: fixture: no log for request $REQ"; exit 1; }
+    kept="$T/$1/kept"
+    cp "$request_log" "$kept" || exit 1
+}
+# leg_state <leg>: its disposition in the request.
+leg_state() { koto request get "$REQ" 2>/dev/null | jq -r --arg l "$1" '(.request // .).legs[$l].disposition'; }
+
+skill_leg unanswered-cancel explore
+stand_in unanswered-cancel '    "cancel explore-t1") echo "not a log" >"'"$request_log"'" ;;'
+OUT=$(KOTO_BIN="$STAND_IN" bash "$S" --session deliver-t1 2>"$T/err")
+RC=$?
+LAST=$(printf '%s\n' "$OUT" | tail -n 1)
+case "$RC $LAST" in
+    "1 cannot-end explore-t1: it ended, but its result didn't reach the request leg it answers: leg result promotion skipped: "*) pass "the same for a session that is cancelled, in koto's words" ;;
+    *) fail "the same for a session that is cancelled, in koto's words" "$RC $LAST" ;;
+esac
+eq "it is cancelled, and the run above it ended" "deliver-t1=unit_ended explore-t1=(cancelled)" "$(states)"
+
+# The call that ends the session fails although the session is over, and the
+# result never reached the leg: the request can be read again by then.
+ends_but_fails() {
+    printf '    "%s"*) echo "not a log" >"%s"; "%s" "$@" >/dev/null 2>&1; cat "%s" >"%s"; echo "{\\"error\\":\\"cut off\\"}"; exit 1 ;;' \
+        "$1" "$request_log" "$REAL_KOTO" "$kept" "$request_log"
+}
+skill_leg over-unclosed decision
+stand_in over-unclosed "$(ends_but_fails 'next decision-t1 ')"
+OUT=$(KOTO_BIN="$STAND_IN" bash "$S" --session deliver-t1 2>"$T/err")
+eq "a close that fails on a session that is over still has its leg read" \
+    "1 cannot-end decision-t1: it ended, but its result didn't reach the request leg it answers: leg $REQ:decision is still open" \
+    "$? $(printf '%s\n' "$OUT" | tail -n 1)"
+eq "the leg is open, the session over" "open decision-t1=abandoned deliver-t1=unit_ended" "$(leg_state decision) $(states)"
+
+skill_leg over-uncancelled explore
+stand_in over-uncancelled "$(ends_but_fails 'cancel explore-t1')"
+OUT=$(KOTO_BIN="$STAND_IN" bash "$S" --session deliver-t1 2>"$T/err")
+eq "and so does a cancel" \
+    "1 cannot-end explore-t1: it ended, but its result didn't reach the request leg it answers: leg $REQ:explore is still open" \
+    "$? $(printf '%s\n' "$OUT" | tail -n 1)"
+eq "with the same left behind" "open deliver-t1=unit_ended explore-t1=(cancelled)" "$(leg_state explore) $(states)"
+
 echo "== a session that isn't a worker's run =="
 fresh not-a-worker
 tree
