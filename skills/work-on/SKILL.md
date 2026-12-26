@@ -1014,12 +1014,14 @@ leg, since one leg answers one session.
   never taken as called off. `ci-cancel-after-merge.sh` and `ci-relevant.sh`
   ask it once for each cancelled check they judge, and the token needs
   `checks: read`. `scripts/cancel-reason_test.sh` is its harness.
-- `scripts/record-changed-paths.sh --base <session-name> [--shared-branch <b>]|--write <session-name>`
+- `scripts/record-changed-paths.sh --base <session-name> [--shared-branch <b>]|--write <session-name>|--check <session-name>`
   — run by koto itself, never by the agent: `analysis` runs `--base` on entry
   to record `impl_base` once (the merge-base with the default branch off a
   shared branch, HEAD on one or in a fix round), and `changed_paths_record` runs `--write` to put
   `changed_paths.txt` in context before `issue_type_routing` asks for the type.
-  Exit codes: 0 written, 64 no base resolves, 66 a context write failed, 67 a
+  Its gate, and `code_route`, run `--check`, which passes only on the record of
+  this base and HEAD, so an earlier round's record that koto failed to remove or
+  replace doesn't. Exit codes: 0 written or matching, 1 `--check` doesn't match, 64 no base resolves, 66 a context write failed, 67 a
   missing argument. The script's header has the base rules and the caps.
 - `scripts/panel-scope.sh --plan|--carried|--recorded|--verdict|--open-count|--open-ids|--record|--mark-fixed|--promote <panel> <session>`
   — the findings ledger and what a panel round runs. koto runs `--plan` on

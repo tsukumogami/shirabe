@@ -26,9 +26,9 @@ stateDiagram-v2
     cascade_run --> release_issue : cascade_status: skipped, post_state: not_in_commit, vars.UNIT_ENDED: {"is_set":false}
     cascade_run --> release_issue : cascade_status: skipped, post_state: undecided, vars.UNIT_ENDED: {"is_set":false}
     cascade_run --> unit_ended : vars.UNIT_ENDED: {"is_set":true}
-    changed_paths_record --> issue_type_routing : gates.changed_paths_recorded.exists: true, vars.UNIT_ENDED: {"is_set":false}
-    changed_paths_record --> issue_type_routing : gates.changed_paths_recorded.exists: false, paths_status: override, vars.UNIT_ENDED: {"is_set":false}
-    changed_paths_record --> release_issue : gates.changed_paths_recorded.exists: false, paths_status: blocked, vars.UNIT_ENDED: {"is_set":false}
+    changed_paths_record --> issue_type_routing : gates.changed_paths_recorded.exit_code: 0, vars.UNIT_ENDED: {"is_set":false}
+    changed_paths_record --> issue_type_routing : gates.changed_paths_recorded.exit_code: 1, paths_status: override, vars.UNIT_ENDED: {"is_set":false}
+    changed_paths_record --> release_issue : gates.changed_paths_recorded.exit_code: 1, paths_status: blocked, vars.UNIT_ENDED: {"is_set":false}
     changed_paths_record --> unit_ended : vars.UNIT_ENDED: {"is_set":true}
     check_exit --> release_issue : vars.UNIT_ENDED: {"is_set":false}
     check_exit --> unit_ended : vars.UNIT_ENDED: {"is_set":true}
