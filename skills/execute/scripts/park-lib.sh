@@ -54,6 +54,20 @@ pk_history() {
     koto decisions history -- "$1"
 }
 
+# pk_content <identity>: the question's stored content. 3 when koto refuses it
+# as incomplete, told from the code and reason it prints and never from its
+# message; 2 when koto could not answer.
+pk_content() {
+    local c
+    if c=$(koto decisions content read -- "$1"); then
+        printf '%s\n' "$c"
+    elif [ "$(printf '%s\n' "$c" | jq -r '.code == "invalid_decision" and .reason == "content_mismatch"')" = true ]; then
+        return 3
+    else
+        return 2
+    fi
+}
+
 # pk_raw_answer <history>: `<session>:<id>` of whatever answer the closed
 # question carries, empty when it was withdrawn without one.
 pk_raw_answer() {

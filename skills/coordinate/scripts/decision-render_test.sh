@@ -329,6 +329,14 @@ PRE_IDS=$QA
 case_run "[$(HELD 3 "$QA"), $SETTLED_W]" "escalate 3" escalate escalation
 eq "read: --read of an entry held by a question carries koto's content as it holds it" "$(printf '%s' "$CONTENT" | jq -cS .)" \
     "$(bash "$HERE/state-decision.sh" --session "$S" --read 3 | jq -cS .content)"
+: > "$(KD content-refused)/$(qkey "$QA")"
+eq "read: --read of an entry whose content koto refuses as incomplete says so" "3|null|its stored content does not hash to its packet" \
+    "$(bash "$HERE/state-decision.sh" --session "$S" --read 3 | jq -r '"\(.decision)|\(.content)|\(.incomplete)"')"
+echo another_reason > "$(KD content-refused)/$(qkey "$QA")"
+OUT=$(bash "$HERE/state-decision.sh" --session "$S" --read 3 2>"$T/err"); RC=$?
+eq "read: --read of an entry whose content koto refuses for another reason is a failed read" "2|" "$RC|$OUT"
+case "$(cat "$T/err")" in *"cannot read koto (decisions content)"*) ok "  ... and says so" ;; *) bad "  ... and says so" "$(cat "$T/err")" ;; esac
+rm -rf "$KOTO_STORE/decisions/content-refused"
 eq "read: --read of an entry with no identity carries no content" null "$(bash "$HERE/state-decision.sh" --session "$S" --read 4 | jq -c .content)"
 eq "read: --list prints the section" '10 3,4' \
     "$(bash "$HERE/state-decision.sh" --session "$S" --list | jq -r '"\(.next) \([.entries[].decision] | join(","))"')"

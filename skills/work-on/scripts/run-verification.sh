@@ -564,9 +564,8 @@
 #     it neither passed nor failed, and it does not run here either, where only
 #     the old definition is known. Passed lines, the rest not covered: passed. Otherwise
 #     (not run because of this host, such as a tool off its pin, a platform
-#     the unit doesn't cover, no container runtime): the unit runs here as
-#     any command does, as it did before units went through the runner, and
-#     its record gets `local_ci: {fallback: <the runner's reasons>}`. The
+#     the unit doesn't cover, no container runtime): the unit runs here, but
+#     without a GitHub sign-in (below), and its record gets `local_ci: {fallback: <the runner's reasons>}`. The
 #     one exception is a sign-off-only command (`signoff_only: true` on its
 #     map row): it exists only so its unit can be signed off locally, and
 #     this host can't sign it off, so it does not run here. Its record gets
@@ -597,9 +596,21 @@
 #   - anything else (the runner missing, exit 2 such as no network to fetch
 #     the default branch, 10, 11, 14, 15, a signal, no readable record, or no
 #     line for the unit): the runner refused for a reason outside the change,
-#     so each such unit runs here as any command does, and its record gets
+#     so each such unit runs here the same way, and its record gets
 #     `local_ci: {fallback: <reason>}`. A sign-off-only command falls back
 #     here too: nobody knows whether this host could have signed it off.
+# A unit that runs here after falling back has no GitHub sign-in, as it would
+# have none under the runner, so a test that reaches the real gh doesn't spend
+# the account's hourly quota. The variables gh takes a token from are unset, and
+# so is GH_HOST, since a named host makes gh look for its token in the system
+# keyring. BASH_ENV and ENV are unset, as the runner does, since the file they
+# name could set a token again. GH_CONFIG_DIR is an empty directory made for the
+# command. The rest of its environment is the caller's, and the supervisor and
+# the other commands keep the sign-in. `gh auth token` and `gh auth
+# git-credential` read the keyring whatever these say. The supervisor's log gets
+# one line, `<id> fell back from the local runner to a run here without a GitHub
+# sign-in: <reason>`, whether or not the command then starts, and the verdict
+# (check-verification.sh) names the command and reason too.
 # A unit is never run both ways. The result for the head is reused as any
 # result is (step 2), so the runner runs once per head and merge-base.
 #
@@ -1746,6 +1757,17 @@ EOF
     return 0
 }
 
+# What a command that fell back is started through (see the header): bash -c
+# with this script, then the gh config directory and the command. It ends in an
+# exec, so the command keeps the pid verification_exec watches, and the
+# supervisor's own environment is never touched. Not `env -u`, which would take
+# a program path holding a `=` for an assignment.
+# shellcheck disable=SC2016 # expanded by the bash that runs it
+SIGNED_OUT_SH='unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN GH_HOST BASH_ENV ENV
+export GH_CONFIG_DIR="$1"
+shift
+exec "$@"'
+
 supervise() {
     local dir=$1 go=""
     # Held until --start writes `go` on fd 3 (its step 6), so run.json is
@@ -1776,7 +1798,7 @@ supervise() {
     SUP_NOTE=""
     : > "$SUP_ENTRIES"
     # What a killed supervisor left is an earlier attempt's, never this one's.
-    rm -f "$SUP_ENTRIES.units" "$SUP_DIR"/.unit-*
+    rm -rf "$SUP_ENTRIES.units" "$SUP_DIR"/.unit-*
 
     # Whatever stops the supervisor, a result gets written, so the verdict
     # never waits on a supervisor that is gone.
@@ -1794,7 +1816,7 @@ supervise() {
         write_result "$RESULT" "$(jq -cs --arg schema "$RESULT_SCHEMA" --arg head "$HEAD_SHA" --arg mb "$MB" --arg fin "$(now_iso)" \
             '{schema: $schema, head: $head, merge_base: $mb, status: "supervisor-error",
               detail: "the supervisor stopped before every command ran", finished_at: $fin, commands: .}' "$SUP_ENTRIES")"
-        rm -f "$SUP_LOCK" "$SUP_ENTRIES" "$SUP_ENTRIES.units" "$SUP_DIR"/.unit-*
+        rm -rf "$SUP_LOCK" "$SUP_ENTRIES" "$SUP_ENTRIES.units" "$SUP_DIR"/.unit-*
     }
     trap finish EXIT
     # A signal that stops the supervisor stops the running command too. The
@@ -1811,7 +1833,7 @@ supervise() {
     verification_exec_probe_scope
 
     local n i id safe limit maxp prog log pid status timed_out runaway carried vbase
-    local budget sup_start left capped=0 over=0 stopped="" sumf form suites outcome progress attempt logdir fallback
+    local budget sup_start left capped=0 over=0 stopped="" sumf form suites outcome progress attempt logdir fallback ghdir
     # The attempt's folder holds its logs; a run.json without one (written
     # before attempt folders) keeps them in the head directory.
     logdir=$dir
@@ -1903,6 +1925,7 @@ supervise() {
         sumf="$dir/$i-$safe.suites.json"
         rm -f "$sumf"
         form=$(jq -r --argjson i "$i" '.invocations[$i].timeout_form // empty' "$RUN")
+        [ -z "$fallback" ] || echo "run-verification: $id fell back from the local runner to a run here without a GitHub sign-in: ${fallback//$'\n'/ }" >&2
         if ! prog=$(verification_exec_resolve "$ROOT" "${argv[0]}"); then
             jq -cn --arg id "$id" --argjson i "$i" --slurpfile run "$RUN" --arg log "$log" --arg fb "$fallback" \
                 '{id: $id, check: $run[0].invocations[$i].check, argv: $run[0].invocations[$i].argv, exit_status: null, duration_secs: 0,
@@ -1913,6 +1936,14 @@ supervise() {
             i=$((i + 1)); continue
         fi
         argv[0]=$prog
+        if [ -n "$fallback" ]; then
+            # Without the directory the command gets a path that can't exist on
+            # any host, never the caller's own config.
+            ghdir="$dir/.unit-$i.gh"
+            rm -rf "$ghdir"
+            (umask 077 && mkdir "$ghdir") || ghdir=/dev/null/gh
+            argv=("$BASH" -c "$SIGNED_OUT_SH" signed-out "$ghdir" "${argv[@]}")
+        fi
 
         # The round's base, for the command the round's diff selects; no other
         # command sees one.
@@ -1926,6 +1957,7 @@ supervise() {
         # stays as it was.
         SHIRABE_SUITE_SUMMARY=$sumf verification_exec "$limit" "$maxp" "$log" "${argv[@]}"
         pid=$VL_PID; status=$VL_STATUS; timed_out=$VL_TIMED_OUT; runaway=$VL_RUNAWAY
+        rm -rf "$dir/.unit-$i.gh"
         suites=$(suites_of "$sumf")
         outcome=$(outcome_of "$status" "$timed_out" "$runaway" "$suites" "$form" "$log")
         progress=null
@@ -1972,7 +2004,7 @@ supervise() {
         '{schema: $schema, head: $head, merge_base: $mb, status: $status, detail: $detail, finished_at: $fin,
           commands: .}' "$SUP_ENTRIES")" \
         && SUP_WRITTEN=1
-    rm -f "$SUP_LOCK" "$SUP_ENTRIES" "$dir"/.unit-*
+    rm -rf "$SUP_LOCK" "$SUP_ENTRIES" "$dir"/.unit-*
     exit 0
 }
 

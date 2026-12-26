@@ -40,7 +40,7 @@
 #   R26-R28. a host-cited doc write reads only the compare and the file more
 #        than an inferred write, a skill write citing another repository its
 #        visibility, the compare and the file, and an inferred write reads the
-#        host twice (the writer's, which the core reuses, and the entry's);
+#        host once (the writer's read, which the core and the entry reuse);
 #   R37-R39, R41. a What's bare repository names: refused when private or a
 #        404 under the host's owner, passed for prose and another owner's
 #        404, one read each, none on a private host, a 502 exiting 2;
@@ -413,8 +413,8 @@ crit "R43. on each host, a path the readable commit doesn't hold is refused, 65,
 # ---- R26, R27, R28 --------------------------------------------------------------
 empty_standing
 try --standing rule --what "$WHAT" --source inferred; written "the inferred write"; cp "$T/calls" "$T/log.inferred"
-need "R28: the inferred write reads the host twice" 2 "$(grep -cxF 'api --method GET repos/acme/widgets --jq .private' "$T/log.inferred")"
-need "  ... and nothing else" 2 "$(grep -c . "$T/log.inferred")"
+need "R28: the inferred write reads the host once" 1 "$(grep -cxF 'api --method GET repos/acme/widgets --jq .private' "$T/log.inferred")"
+need "  ... and nothing else" 1 "$(grep -c . "$T/log.inferred")"
 empty_standing
 try --standing rule --what "$WHAT" --source "$SRC_DOC"; written "the doc write"; cp "$T/calls" "$T/log.doc"
 empty_standing
@@ -425,7 +425,7 @@ need "R26: the doc write's extra reads are the compare, then the contents" \
 need "R27: the skill write's extra reads are the visibility, the compare, then the contents" \
     "> api --method GET repos/acme/gadgets --jq .private|> api --method GET repos/acme/gadgets/compare/$C...HEAD --jq .status|> api --method GET repos/acme/gadgets/contents/$SKILL?ref=$C --jq .content" \
     "$(diff "$T/log.inferred" "$T/log.skill" | grep '^[<>]' | tr '\n' '|' | sed 's/|$//')"
-crit "R26-R28. a host-cited doc write adds only the compare and the file to an inferred write's reads, a skill write citing acme/gadgets its visibility, the compare and the file, and an inferred write reads the host twice, the writer's (which the core reuses) and the entry's"
+crit "R26-R28. a host-cited doc write adds only the compare and the file to an inferred write's reads, a skill write citing acme/gadgets its visibility, the compare and the file, and an inferred write reads the host once, the writer's read, which the core and the entry reuse"
 
 # ---- R37, R38, R39, R41 ---------------------------------------------------------
 for r in acme/secret '`acme/secret`' other/hidden acme/ghost; do
