@@ -1091,7 +1091,7 @@ late_edits_view() {
     ctx_get "$1" verdict_ledger.json "$TMP/verdicts" || { echo "late edits: verdict_ledger.json could not be read"; return 0; }
     [ -s "$TMP/verdicts" ] || return 0
     jq -r '(.late_edits // []) | if length == 0 then empty else "late edits judged in place:",
-        (.[] | "  \(.run) at \(.head) (\(.state), resting on \(.basis.kind))",
+        (.[] | "  \(.run) at \(.head) (\(.state), resting on \(.basis.kind))\(if (.plans // 1) > 1 then ", planned \(.plans) times" else "" end)",
             (.items[] | "    \(.item) (\(.content)) \(.judgment): \(.reason | gsub("[\n\r]"; " "))",
                 (.stands_in_for[] | "      in place of \(.panel) (\(.seats | join(", "))), which judged \(.from_content) at \(.judged_at)"))) end' \
         "$TMP/verdicts" 2>>"$ERRLOG" || echo "late edits: verdict_ledger.json does not parse"

@@ -200,7 +200,9 @@
 #                                the last two print `closed: <reason>`.
 #   --late-plan <session> <packet-file>
 #                                the agent, when it is open: mints the read's
-#                                run id, stores late_edit_scope.json and writes
+#                                run id (or keeps it and counts one more plan,
+#                                when the same question was planned and not
+#                                recorded), stores late_edit_scope.json and writes
 #                                the packet a fresh reader judges from. Exit 1,
 #                                with the `closed:` line, when it isn't open.
 #   --late-record <session> <file>
@@ -359,10 +361,11 @@
 #                          "reverified": {"<panel>": {rev, run, head}},
 #                          "judgments": {"<panel>": [{item, content, judgment,
 #                          by, run, judged_at}]},
-#                          "late_edits": [{run, head, state, basis: {kind:
-#                          verification|hosted_ci|pull_request, head}, items:
-#                          [{item, content, judgment, reason, stands_in_for:
-#                          [{panel, seats, judged_at, from_content}]}]}],
+#                          "late_edits": [{run, plans, head, state, basis:
+#                          {kind: verification|hosted_ci|pull_request, head},
+#                          items: [{item, content, judgment, reason,
+#                          stands_in_for: [{panel, seats, judged_at,
+#                          from_content}]}]}],
 #                          "decider_events": [...],
 #                          "history": [{"panel", "round", "head", "rev",
 #                          "spawned", "decisions": [{seat, decision, reason,

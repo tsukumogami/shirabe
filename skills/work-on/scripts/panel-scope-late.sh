@@ -9,8 +9,11 @@
 #                            session.
 #   --late-plan <session> <packet-file>
 #                            the same question; when open, mints a run,
-#                            stores late_edit_scope.json {run, head, state,
-#                            basis, items} and writes the reader's packet.
+#                            stores late_edit_scope.json {run, plans, head,
+#                            state, basis, items} and writes the reader's
+#                            packet. Asked again for the same tests, content
+#                            and HEAD with no answer recorded, it keeps the run
+#                            and adds one to `plans`, which the record carries.
 #                            Exits 1 with the `closed:` line otherwise.
 #   --late-record <session> <file>
 #                            <file> is {"run", "judgments": [{"path",
@@ -583,18 +586,28 @@ EOF_PACKET
 # --------------------------------------------------------------- the modes ---
 
 late_plan() {
-    local run
+    local run plans
     [ -n "$LATE_FILE" ] || die 67 "--late-plan needs the file to write the reader's packet to"
     late_question || { echo "closed: $LATE_WHY"; exit 1; }
-    # A run id is never minted twice, so an answer to an earlier packet can't
-    # be recorded against this one.
+    # A run id stands for one question: the tests, their content and HEAD. An
+    # answer to a packet about anything else names another run, and is refused.
+    # A plan asked for again before its answer was recorded is the same
+    # question, so it keeps its run and is counted: a reader asked twice shows
+    # on the record.
     late_get "$LATE_SCOPE" "$WORK/late.prev" || die 66 "$LATE_SCOPE could not be read"
     [ -s "$WORK/late.prev" ] || echo null > "$WORK/late.prev"
     run=$(jq -r --slurpfile s "$WORK/late.prev" '
         [((.late_edits // [])[].run), ($s[0].run? // empty) | capture("^late-r(?<n>[0-9]+)$").n | tonumber]
         | "late-r\((max // 0) + 1)"' "$WORK/ledger.json") || die 65 "the earlier late runs could not be read"
-    jq --arg run "$run" --arg head "$HEAD" --arg state "$LATE_STATE" --arg kind "$LATE_BASIS" '
-        {run: $run, head: $head, state: $state, basis: {kind: $kind, head: $head}, items: .}' \
+    plans=$(jq -rn --slurpfile s "$WORK/late.prev" --slurpfile i "$WORK/late.items" --slurpfile l "$WORK/ledger.json" --arg head "$HEAD" '
+        def asked: map({item, content}) | sort;
+        $s[0] as $p
+        | if $p == null or $p.head != $head or ($p.items | asked) != ($i[0] | asked)
+             or any(($l[0].late_edits // [])[]; .run == $p.run) then "1"
+          else "\($p.plans + 1) \($p.run)" end') || die 65 "the earlier plan could not be read"
+    case "$plans" in *" "*) run=${plans#* } plans=${plans%% *} ;; esac
+    jq --arg run "$run" --argjson plans "$plans" --arg head "$HEAD" --arg state "$LATE_STATE" --arg kind "$LATE_BASIS" '
+        {run: $run, plans: $plans, head: $head, state: $state, basis: {kind: $kind, head: $head}, items: .}' \
         "$WORK/late.items" > "$WORK/late.scope" || die 65 "could not build $LATE_SCOPE"
     late_packet "$run" > "$WORK/late.packet" || die 65 "could not build the packet"
     # Never over a tracked file. git's complaint about a path outside the work

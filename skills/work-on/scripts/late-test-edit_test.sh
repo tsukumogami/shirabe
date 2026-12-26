@@ -10,8 +10,9 @@
 #              The record names the seats it stood in for, and a later change
 #              to the test makes it due again
 #   refused    answers --late-record stores nothing of
-# late-test-edit-sent-back_test.sh, late-test-edit-head_test.sh and
-# late-test-edit-git-fails_test.sh cover the edits it isn't open for.
+# late-test-edit-sent-back_test.sh, late-test-edit-head_test.sh,
+# late-test-edit-git-fails_test.sh, late-test-edit-doubts_test.sh and
+# late-test-edit-forms_test.sh cover the edits it isn't open for.
 #
 # Usage: bash skills/work-on/scripts/late-test-edit_test.sh
 set -uo pipefail
@@ -131,6 +132,9 @@ answer corrects; jq '.judgments += [.judgments[0] | .path = "tests/x_test.sh"]' 
 refuses "an extra item" "each planned test once"
 answer corrects
 cp "$W/answer.json" "$W/first.json"
+printf '# a remark\n' >> "$T"
+commit_all "test: a remark"
+verified "$S"
 plan_read
 cp "$W/first.json" "$W/answer.json"
 refuses "an answer to an earlier packet" "names run"
