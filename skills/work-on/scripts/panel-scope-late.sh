@@ -444,21 +444,25 @@ late_question() {
         late_no "the observation pair is due, and only a panel judges it"; return
     fi
     LC_ALL=C sort -u "$WORK/late.all" > "$WORK/late.distinct"
-    item=$(jq -r --rawfile rows "$WORK/late.distinct" '
-        ($rows | split("\n") | map(select(. != "") | split("\t") | {item: .[0], content: .[1]})) as $due
-        | [ ((.findings // {})[] | select(.severity == "blocking")
-             | (.location.path?, .path?, ((.records // [])[] | .location.path?, .path?)) as $at
-             | $due[] | select(.item == $at) | "\(.item) has a blocking finding, open or closed"),
+    # A finding is about a due test when any location it has had is the test or
+    # a directory above it. With no location at all it may be about the test,
+    # so it counts until it is closed. One on another file says nothing here.
+    item=$(jq -r --rawfile rows "$WORK/late.distinct" "$JQ_DEFS"'
+        def places: [.location.path?, .path?, ((.records // [])[] | .location.path?, .path?)]
+            | map(strings | split("/") | map(select(. != "" and . != ".")) | join("/") | select(. != ""));
+        . as $l
+        | ($rows | split("\n") | map(select(. != "") | split("\t") | {item: .[0], content: .[1]})) as $due
+        | [ ((.findings // {})[] | select(.severity == "blocking") | places as $at
+             | $due[].item as $i | select(any($at[]; . as $a | $i == $a or ($i | startswith($a + "/"))))
+             | "\($i) has a blocking finding, open or closed"),
+            ((.findings // {})[] | select(.severity == "blocking" and (places | length) == 0)
+             | select(closed($l.runs // {}) | not)
+             | "\(.panel) has an open blocking finding with no location, which may be about the test"),
             ((.late_edits // [])[].items[] as $i | select($i.judgment != "corrects")
              | $due[] | select(.item == $i.item and .content == $i.content)
              | "\(.item) was already read at this content as \($i.judgment)") ] | first // ""' \
         "$WORK/ledger.json") || { late_doubt "$LEDGER could not be read"; return; }
     [ -z "$item" ] || { late_no "$item"; return; }
-    for p in $panels; do
-        n=$(jq -r --arg p "$p" "$JQ_DEFS"'open_blocking($p) | length' "$WORK/ledger.json") \
-            || { late_doubt "the findings of $p could not be read"; return; }
-        [ "$n" = 0 ] || { late_no "$p has an open blocking finding"; return; }
-    done
 
     for p in $panels; do
         late_panel "$p" || return
