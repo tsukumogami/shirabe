@@ -441,6 +441,14 @@ if [ "$RC" != 0 ] && grep -q 'cannot read koto (decisions content)' "$T/err"; th
 else
     bad "incomplete: a content read that fails otherwise still stops the run" "exit $RC: $(cat "$T/err")"
 fi
+other_pre() { open_pre; echo another_reason > "$(KD content-refused)/$(qkey "$QA")"; }
+PRE=other_pre OPEN="$QA:w1"
+run "holding none w1" "Done." "$WORKER"
+if [ "$RC" != 0 ] && grep -q 'cannot read koto (decisions content)' "$T/err"; then
+    ok "incomplete: so does the same refusal for another reason"
+else
+    bad "incomplete: so does the same refusal for another reason" "exit $RC: $(cat "$T/err")"
+fi
 PRE=open_pre
 # The contract with decision-render.sh: an escalation it renders to this
 # coordinator names each identity; the question the lower coordinator passed

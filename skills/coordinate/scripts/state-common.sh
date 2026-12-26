@@ -397,7 +397,7 @@ lib_run_stamp() {
 # is incomplete. Read from its code and reason, never its message; any other
 # failure is koto not answering.
 lib_content_incomplete() {
-    [ "$(jq -r '.code == "invalid_decision" and .reason == "content_mismatch"' "$1" 2> /dev/null)" = true ]
+    [ "$(jq -r '.code == "invalid_decision" and .reason == "content_mismatch"' "$1")" = true ]
 }
 
 # lib_log_readable: the session's log is there and in a schema coord-log.sh

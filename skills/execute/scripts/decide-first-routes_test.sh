@@ -492,6 +492,10 @@ key "$RUN" decide_question "$Q1"
 bash "$PARK" mark "$RUN" --own --plan "$PLAN" > /dev/null 2> "$WORK/own.err"; RC=$?
 eq "park.sh mark --own when koto can't read the content otherwise: 2" 2 "$RC"
 has_key "$RUN" parked/step-1 && fail "park.sh mark --own parked a step on an unread content" || pass "park.sh mark --own then parks nothing"
+echo '{"code":"invalid_decision","command":"decisions content read","field":"identity","reason":"another_reason"}' > "$KOTO_STUB_DIR/content/$(enc "$Q1").refused"
+bash "$PARK" mark "$RUN" --own --plan "$PLAN" > /dev/null 2> "$WORK/own.err"; RC=$?
+eq "park.sh mark --own on the same refusal for another reason: 2" 2 "$RC"
+has_key "$RUN" parked/step-1 && fail "park.sh mark --own parked a step on a refusal for another reason" || pass "park.sh mark --own parks nothing for that either"
 reset
 OUT=$(bash "$PARK" mark "$RUN" --own --plan "$PLAN" 2>> "$WORK/err"); RC=$?
 eq "park.sh mark --own with no decide_question parks nothing and says none" "0 none" "$RC $OUT"
