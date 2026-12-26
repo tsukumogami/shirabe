@@ -248,7 +248,7 @@ next_line() { # next_line <state> <label>
         closed)
             printf 'nothing to do yet: your answer (%s) is not shown to be recorded: %s; it is not tried again, and a session reads this and ends the row with a reason' "$2" "$CAUSE" ;;
         unconfirmed)
-            printf 'nothing to do: your answer (%s) is waiting for koto to show it: %s; it is looked up again' "$2" "$CAUSE" ;;
+            printf 'nothing to do: your answer (%s) is not confirmed yet: %s; it is looked up again' "$2" "$CAUSE" ;;
         *)
             if [ "${TRIES:-0}" -ge "$UNRECORDED_AFTER" ]; then
                 printf 'your answer (%s) is still not recorded after several tries: %s; it is tried again, and you can ask the coordinator to put the question to you again instead' "$2" "${CAUSE%.}"
@@ -262,7 +262,7 @@ next_line() { # next_line <state> <label>
 # error that was kept, or nothing when it doesn't say. The row's own date is
 # when the answer was added.
 picked_on() {
-    jq -r '.owed.picked_at // "" | strings | select(test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T")) 
+    jq -r '.owed.picked_at // "" | strings | select(test("^[0-9]{4}-[0-9]{2}-[0-9]{2}(T|$)")) 
         | . as $at | (try (sub("\\.[0-9]+"; "") | fromdateiso8601 | strflocaltime("%Y-%m-%d")) catch $at[:10])' "$T/key.json" 2> /dev/null
 }
 
@@ -357,7 +357,8 @@ closing() {
 # <session>:<id>, kept in the key so a later read can tell it is this answer.
 wrote() {
     local e
-    e=$(printf '%s' "$1" | jq -r '(.error.entry // (if .session != null and .id != null then "\(.session):\(.id)" else "" end)) | strings' 2> /dev/null | head -1)
+    e=$(printf '%s' "$1" | jq -r '(.error.entry // (if .session != null and .id != null then "\(.session):\(.id)" else "" end)) | strings' 2> /dev/null)
+    e=${e%%$'\n'*}
     [ -n "$e" ] || return 0
     jq -c --arg e "$e" '.wrote = $e' "$T/key.json" > "$T/key.wrote" && mv "$T/key.wrote" "$T/key.json"
 }
@@ -483,13 +484,19 @@ attempt() {
                     was=$(jq -r --arg id "$id" 'select(.item == $id) | .next' "$T/standing" | head -1)
                     label=$(jq -Rr 'capture("your (earlier choice|answer) \\((?<l>.*?)\\) (is|was|could) ").l
                         | sub(", [0-9]{4}-[0-9]{2}-[0-9]{2}$"; "")' <<< "$was" 2> /dev/null)
-                    label=${label:-its option is not known here}
                     state=closed
                     if [ "$H_OUTCOME" = withdrawn ]; then
-                        # Withdrawn to be asked again: the row already says so.
-                        case "$was" in "answer it again:"*) NEXT=$was; unlock; fact ask_again; return ;; esac
+                        # Withdrawn to be asked again: the row already says
+                        # so, and asking() takes the choice and its day from it.
+                        case "$was" in "answer it again:"*)
+                            jq -n --arg l "$label" --arg w "$was" '{label: $l, owed: {
+                                retry: (if $l == "the reply you typed" then ["--words"] else [] end),
+                                picked_at: ([$w | capture(", (?<d>[0-9]{4}-[0-9]{2}-[0-9]{2})\\) could ").d][0] // "")}}' > "$T/key.json"
+                            NEXT=$was; unlock; fact ask_again; return ;;
+                        esac
                         state=withdrawn CAUSE=""
                     fi
+                    label=${label:-its option is not known here}
                     NEXT=$(next_line "$state" "$label")
                     if [ "$was" != "$NEXT" ] && ! write_row "$id" "$holder" "$state" "$label" 2> "$T/row.err"; then
                         # The record refuses koto's words, so the row says
@@ -628,6 +635,7 @@ asking() {
         printf '  The new question names %s and says: "You typed a reply%s before, and that could not be recorded." Ask the owner to give it again, and never say or suggest that the first reply counts already.\n' "$1" "${when:+ on $when}"
         return
     fi
+    [ -n "$2" ] || return 0
     printf '  The new question names %s and says: "You chose %s%s before, and that could not be recorded." Offer %s first, and never say or suggest that the first choice counts already.\n' \
         "$1" "$2" "${when:+ on $when}" "$2"
 }

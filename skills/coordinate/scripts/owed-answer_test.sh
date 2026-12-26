@@ -196,7 +196,7 @@ for _ in 1 2 3; do f=$(CLAUDE_CODE_SESSION_ID=h-owner retry); done
 eq "the pass stops retrying a pick refused for what was typed since" "needs_reading 1" "$(jq -r .state <<<"$f") $(answers)"
 
 eq "  ... its Next line saying the coordinator reads first" "nothing to do yet" "$(next_of "$QA" | cut -c1-17)"
-eq "  ... and nothing that was typed is stored" "" "$({ key "$QA"; bash "$T/stored-set" --list; } | grep -o 'run the linter too' | head -1)"
+eq "  ... and nothing that was typed is stored" "" "$({ key "$QA"; bash "$T/stored-set" --list; } | grep -o 'run the linter too')"
 bash "$OA" --session "$SR" --retry --identity "$QA" --json --unrelated-through m1 > /dev/null 2>&1
 eq "the unattended form can't say the messages were read" "64 1" "$? $(answers)"
 out=$(CLAUDE_CODE_SESSION_ID=h-owner bash "$OA" --session "$SR" --retry 2>&1)
@@ -444,6 +444,18 @@ koto context remove "$SR" "coord/owed-answer/$QA.json" > /dev/null 2>&1
 hist "$QA" false withdrawn
 f=$(owner)
 eq "  ... and one to be asked again stays so" "ask_again same" "$(jq -r .state <<<"$f") $([ "$n" = "$(next_of "$QA")" ] && echo same || next_of "$QA")"
+out=$(bash "$OA" --session "$SR" --retry --identity "$QA" 2>&1)
+eq "  ... an agent's turn still told the option to offer first, and its day" 1 \
+    "$(grep -cF 'says: "You chose yes on 2026-09-20 before, and that could not be recorded." Offer yes first,' <<<"$out")"
+fresh
+typed_err "$QA" --words
+bash "$OA" --session "$SR" --add "$T/err.json" > /dev/null 2>&1
+bash "$OA" --session "$SR" --ask-again "$QA" > /dev/null 2>&1
+koto context remove "$SR" "coord/owed-answer/$QA.json" > /dev/null 2>&1
+hist "$QA" false withdrawn
+out=$(bash "$OA" --session "$SR" --retry --identity "$QA" 2>&1)
+eq "  ... and told to ask for a typed reply again, offering none" "1 0" \
+    "$(grep -c 'says: "You typed a reply' <<<"$out") $(grep -c 'Offer ' <<<"$out")"
 fresh
 typed_err "$QA" --words
 bash "$OA" --session "$SR" --add "$T/err.json" > /dev/null 2>&1
@@ -494,7 +506,7 @@ f=$(retry)
 eq "a write the confirming read doesn't show is unconfirmed" "unconfirmed 1" "$(jq -r .state <<<"$f") $(rows | jq length)"
 for _ in 1 2 3; do retry > /dev/null; done
 eq "  ... its Next line saying so after any number of tries, and offering nothing the script refuses" \
-    "nothing to do: your answer (yes) is waiting for koto to show it: the command says it is recorded, and koto doesn't show it yet; it is looked up again" "$(next_of "$QA")"
+    "nothing to do: your answer (yes) is not confirmed yet: the command says it is recorded, and koto doesn't show it yet; it is looked up again" "$(next_of "$QA")"
 : > "$KOTO_STORE/shirabe-calls"
 rm -f "$D/retry-exit"
 hist "$QA" false answered
