@@ -393,8 +393,13 @@ def mb_ask_up_owed:
 # was asked. $raiser is the 16-hex ref of the session the answer names as
 # the question's raiser. The writer's close --local and dismiss apply the same
 # test, with the choice they need.
+# An answer counts as the person's when koto reads it verified, or reads it as
+# given through an app (`program`) and says it counts on this machine; the
+# reading alone is never enough.
 def mb_answer_binds($pask; $raiser):
   .status == "in-effect" and .decision.kind == "answer"
+  and ((.reading // .decision.reading) as $r
+    | $r == "verified" or ($r == "program" and .counted == true))
   and .decision.decider.kind == "person"
   and ("\($raiser)/\(.decision.target.decision // "")" == ($pask.question // ""))
   and ((.decision.time | mb_ts) // "") >= (($pask.at | mb_ts) // "~");

@@ -501,6 +501,10 @@ scan_redirects() {
 
   while IFS= read -r line || [ -n "$line" ]; do
     lineno=$((lineno + 1))
+    # Every shape below, and every span the sed removes, holds `>/dev/null`,
+    # so a line without it can't be a site. Asked first because the sed is a
+    # process per line, and about one line in a hundred has it.
+    case "$line" in *'>/dev/null'*) ;; *) continue ;; esac
     # An inline-code span whose ENTIRE content is one of the four shapes is the
     # document naming the redirect, not running it -- prose explaining this
     # rule, or a template paragraph justifying the call in the block above it.

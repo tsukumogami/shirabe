@@ -31,7 +31,13 @@
 #      scratch directory alone: inside a subshell trap -p still prints the
 #      parent's trap, and chaining it ran the parent's cleanup when the
 #      subshell exited (shirabe#2345). The lock taken in the top shell still
-#      chains that shell's trap, which runs once, at its exit.
+#      chains that shell's trap, which runs once, at its exit;
+#   6. a lock's age alone never makes it stale: one 1000 seconds old stays
+#      held while its holder is alive, or while ps can't say when it started,
+#      and is taken over when its process id belongs to a process started
+#      after it;
+#   7. a change held before its first section key, and before its mark is
+#      cleared, is read whole by nobody (12), and finishes when it is let go.
 #
 # Usage: bash skills/coordinate/scripts/state-write-race_test.sh
 set -uo pipefail
@@ -137,6 +143,79 @@ grep -q 'record-changed' "$T/err" && ok "  ... saying so" || bad "  ... saying s
 eq "  ... writing nothing" "$SNAP" "$(session_snapshot "$SR")"
 eq "  ... and leaving the other writer's lock" "$$" "$(cut -d' ' -f1 "$LOCK")"
 rm -f "$LOCK"
+
+echo "== a lock older than five minutes, and one whose process id was given out again =="
+# A ps that says the process has run for $PS_ETIME, first on PATH; empty, it
+# answers nothing and fails, as a ps that can't tell does.
+mkdir -p "$T/ps-bin"
+printf '#!/usr/bin/env bash\n[ -n "${PS_ETIME:-}" ] || exit 1\nprintf "%%s\\n" "$PS_ETIME"\n' > "$T/ps-bin/ps"
+chmod +x "$T/ps-bin/ps"
+db_init; seed_session "$SR" "$TWO"
+bash "$RS" "${W[@]}" --run coordinator lane-v2 --by lane-v2 >/dev/null 2>"$T/err"
+lock_aged() { printf '%s %s\n' "$1" "$(($(date +%s) - $2))" > "$LOCK"; }
+told() { PATH="$T/ps-bin:$PATH" PS_ETIME=$1 CORE_LOCK_WAIT=1 bash "$RS" "${W[@]}" --told worker-f3 --by lane-v2 >/dev/null 2>"$T/err"; }
+lock_aged "$$" 1000
+told 20:00; eq "a lock 1000 seconds old, its holder alive since before it: still held" 12 $?
+eq "  ... and left as it was" "$$" "$(cut -d' ' -f1 "$LOCK" 2>/dev/null)"
+lock_aged "$$" 100000
+told 1-04:00:00; eq "a lock over a day old, its holder alive for longer: still held" 12 $?
+lock_aged "$$" 1000
+told ""; eq "a lock whose holder's start can't be read: still held" 12 $?
+lock_aged "$$" 1000
+told 10:00; eq "a lock whose process id belongs to a process started after it is taken over" 0 $?
+eq "  ... and let go" no "$([ -e "$LOCK" ] && echo yes || echo no)"
+# The same rule with the host's own ps.
+sleep 60 & LATER=$!
+lock_aged "$LATER" 0
+CORE_LOCK_WAIT=1 bash "$RS" "${W[@]}" --told worker-f2 --by lane-v2 >/dev/null 2>"$T/err"; rc=$?
+eq "the host's ps: a process started before the lock holds it" 12 "$rc"
+lock_aged "$LATER" 1000
+CORE_LOCK_WAIT=1 bash "$RS" "${W[@]}" --told worker-f2 --by lane-v2 >/dev/null 2>"$T/err"; rc=$?
+eq "  ... and one started after it doesn't" 0 "$rc"
+kill "$LATER" 2>/dev/null; wait "$LATER" 2>/dev/null
+rm -f "$LOCK"
+
+echo "== a change held between two of its keys =="
+# The writer waits before its first section key, and again before the pending
+# mark is cleared, until it is let go. A reader at either point refuses the
+# record as being written; none takes the half of it for the whole.
+mkdir -p "$T/hold-bin"
+cat > "$T/hold-bin/koto" <<EOF
+#!/usr/bin/env bash
+if [ "\${1:-} \${2:-}" = "context add" ]; then
+    at=
+    case "\${4:-}" in
+        record/holdings) at=before-section ;;
+        record/meta) [ ! -e "$T/race/before-section" ] || at=before-clear ;;
+    esac
+    if [ -n "\$at" ] && [ ! -e "$T/race/\$at" ]; then
+        touch "$T/race/\$at"
+        n=0
+        while [ ! -e "$T/race/go-\$at" ] && [ "\$n" -lt 1200 ]; do sleep 0.1; n=\$((n + 1)); done
+    fi
+fi
+exec "$REAL_KOTO" "\$@"
+EOF
+chmod +x "$T/hold-bin/koto"
+db_init; seed_session "$SR" "$TWO"
+rm -f "$T/race/"*
+state_json "$TWO" | jq -c '.holdings |= map(.phase = "held")' > "$T/held.json"
+( PATH="$T/hold-bin:$PATH" bash "$WR" "${RM[@]}" --skip-session-checks --state-file "$T/held.json" >/dev/null 2>"$T/held.err"; echo $? > "$T/held.rc" ) &
+HELD=$!
+for at in before-section before-clear; do
+    n=0
+    while [ ! -e "$T/race/$at" ] && [ "$n" -lt 300 ]; do sleep 0.1; n=$((n + 1)); done
+    [ -e "$T/race/$at" ] && ok "the change is held $at" || bad "the change is held $at" "$(cat "$T/held.err")"
+    OUT=$(bash "$RS" "${RM[@]}" --list 2>"$T/err"); rc=$?
+    eq "  ... a reader of the whole record refuses it as being written" "12 " "$rc $OUT"
+    OUT=$(bash "$HERE/state-holding.sh" "${RM[@]}" --list 2>"$T/err"); rc=$?
+    eq "  ... and so does a reader of the holdings" "12 " "$rc $OUT"
+    touch "$T/race/go-$at"
+done
+wait "$HELD"
+eq "let go, the change finishes" "0 false held held" \
+    "$(cat "$T/held.rc") $(koto context get "$SR" record/meta | jq -r .pending) $(session_state "$SR" | jq -r '[.holdings[].phase] | join(" ")')"
+bash "$RS" "${RM[@]}" --list >/dev/null 2>&1; eq "  ... and the record reads again" 0 $?
 
 echo "== a write in the same second as its version =="
 db_init

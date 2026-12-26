@@ -15,6 +15,17 @@ stateDiagram-v2
     claim_check --> spawn_and_await : gates.claims_read.exit_code: 2, vars.UNIT_ENDED: {"is_set":false}
     claim_check --> done_blocked : claims_status: blocked, gates.claims_read.exit_code: 3, vars.UNIT_ENDED: {"is_set":false}
     claim_check --> unit_ended : vars.UNIT_ENDED: {"is_set":true}
+    closing_check --> run_brief : gates.worktree_closed.exit_code: 0, vars.UNIT_ENDED: {"is_set":false}
+    closing_check --> ci_monitor : closing_status: pushed, gates.verdict_merged.matches: false, gates.worktree_closed.exit_code: 3, vars.UNIT_ENDED: {"is_set":false}
+    closing_check --> done_blocked : closing_status: blocked, gates.verdict_merged.matches: false, gates.worktree_closed.exit_code: 1, vars.UNIT_ENDED: {"is_set":false}
+    closing_check --> done_blocked : closing_status: blocked, gates.verdict_merged.matches: false, gates.worktree_closed.exit_code: 2, vars.UNIT_ENDED: {"is_set":false}
+    closing_check --> done_blocked : closing_status: blocked, gates.verdict_merged.matches: false, gates.worktree_closed.exit_code: 3, vars.UNIT_ENDED: {"is_set":false}
+    closing_check --> done_blocked : closing_status: blocked, gates.verdict_merged.matches: false, gates.worktree_closed.exit_code: -1, vars.UNIT_ENDED: {"is_set":false}
+    closing_check --> run_brief : closing_status: blocked, gates.verdict_merged.matches: true, gates.worktree_closed.exit_code: 1, vars.UNIT_ENDED: {"is_set":false}
+    closing_check --> run_brief : closing_status: blocked, gates.verdict_merged.matches: true, gates.worktree_closed.exit_code: 2, vars.UNIT_ENDED: {"is_set":false}
+    closing_check --> run_brief : closing_status: blocked, gates.verdict_merged.matches: true, gates.worktree_closed.exit_code: 3, vars.UNIT_ENDED: {"is_set":false}
+    closing_check --> run_brief : closing_status: blocked, gates.verdict_merged.matches: true, gates.worktree_closed.exit_code: -1, vars.UNIT_ENDED: {"is_set":false}
+    closing_check --> unit_ended : vars.UNIT_ENDED: {"is_set":true}
     decide_first --> park_own : decide_outcome: raised, gates.attempt_recorded.exit_code: 3, gates.waiting_steps.exit_code: 0, vars.UNIT_ENDED: {"is_set":false}
     decide_first --> worktree_discipline_check : decide_outcome: decided, decided_next: resume, gates.attempt_recorded.exit_code: 0, gates.decide_from.exit_code: 20, gates.decide_laps.exit_code: 0, vars.UNIT_ENDED: {"is_set":false}
     decide_first --> escalate_upstream_drift : decide_outcome: decided, decided_next: stop, gates.attempt_recorded.exit_code: 0, gates.decide_from.exit_code: 20, vars.UNIT_ENDED: {"is_set":false}
@@ -42,9 +53,9 @@ stateDiagram-v2
     merge_readiness --> merge_route : gates.verdict_recorded.exists: true, vars.UNIT_ENDED: {"is_set":false}
     merge_readiness --> done_blocked : gates.verdict_recorded.exists: false, readiness_status: blocked, vars.UNIT_ENDED: {"is_set":false}
     merge_readiness --> unit_ended : vars.UNIT_ENDED: {"is_set":true}
-    merge_route --> merge_confirm : gates.verdict_awaiting.matches: false, gates.verdict_error.matches: false, gates.verdict_mergeable.matches: false, gates.verdict_merged.matches: true, gates.verdict_pending.matches: false, vars.UNIT_ENDED: {"is_set":false}
-    merge_route --> merge_attempt : gates.verdict_awaiting.matches: false, gates.verdict_error.matches: false, gates.verdict_mergeable.matches: true, gates.verdict_merged.matches: false, gates.verdict_pending.matches: false, vars.UNIT_ENDED: {"is_set":false}
-    merge_route --> ready_awaiting_merge : gates.verdict_awaiting.matches: true, gates.verdict_error.matches: false, gates.verdict_mergeable.matches: false, gates.verdict_merged.matches: false, gates.verdict_pending.matches: false, vars.UNIT_ENDED: {"is_set":false}
+    merge_route --> closing_check : gates.verdict_awaiting.matches: false, gates.verdict_error.matches: false, gates.verdict_mergeable.matches: false, gates.verdict_merged.matches: true, gates.verdict_pending.matches: false, vars.UNIT_ENDED: {"is_set":false}
+    merge_route --> closing_check : gates.verdict_awaiting.matches: false, gates.verdict_error.matches: false, gates.verdict_mergeable.matches: true, gates.verdict_merged.matches: false, gates.verdict_pending.matches: false, vars.UNIT_ENDED: {"is_set":false}
+    merge_route --> closing_check : gates.verdict_awaiting.matches: true, gates.verdict_error.matches: false, gates.verdict_mergeable.matches: false, gates.verdict_merged.matches: false, gates.verdict_pending.matches: false, vars.UNIT_ENDED: {"is_set":false}
     merge_route --> done_blocked : gates.verdict_awaiting.matches: false, gates.verdict_error.matches: true, gates.verdict_mergeable.matches: false, gates.verdict_merged.matches: false, gates.verdict_pending.matches: false, vars.UNIT_ENDED: {"is_set":false}
     merge_route --> merge_readiness : gates.verdict_awaiting.matches: false, gates.verdict_error.matches: false, gates.verdict_mergeable.matches: false, gates.verdict_merged.matches: false, gates.verdict_pending.matches: true, recheck: waited, vars.UNIT_ENDED: {"is_set":false}
     merge_route --> merge_readiness : gates.verdict_awaiting.matches: false, gates.verdict_error.matches: false, gates.verdict_mergeable.matches: false, gates.verdict_merged.matches: false, gates.verdict_pending.matches: false, gates.verdict_present.matches: false, recheck: waited, vars.UNIT_ENDED: {"is_set":false}
@@ -75,6 +86,21 @@ stateDiagram-v2
     pr_finalization --> done_blocked : gates.final_owned_pr.exit_code: 3, vars.UNIT_ENDED: {"is_set":false}
     pr_finalization --> done_blocked : gates.final_owned_pr.exit_code: 2, vars.UNIT_ENDED: {"is_set":false}
     pr_finalization --> unit_ended : vars.UNIT_ENDED: {"is_set":true}
+    run_brief --> merge_attempt : gates.brief_written.exit_code: 0, gates.verdict_awaiting.matches: false, gates.verdict_mergeable.matches: true, gates.verdict_merged.matches: false, vars.UNIT_ENDED: {"is_set":false}
+    run_brief --> ready_awaiting_merge : gates.brief_written.exit_code: 0, gates.verdict_awaiting.matches: true, gates.verdict_mergeable.matches: false, gates.verdict_merged.matches: false, vars.UNIT_ENDED: {"is_set":false}
+    run_brief --> merge_confirm : gates.brief_written.exit_code: 0, gates.verdict_awaiting.matches: false, gates.verdict_mergeable.matches: false, gates.verdict_merged.matches: true, vars.UNIT_ENDED: {"is_set":false}
+    run_brief --> done_blocked : gates.brief_written.exit_code: 0, gates.verdict_awaiting.matches: false, gates.verdict_mergeable.matches: false, gates.verdict_merged.matches: false, vars.UNIT_ENDED: {"is_set":false}
+    run_brief --> closing_check : gates.brief_written.exit_code: 3, gates.verdict_merged.matches: false, vars.UNIT_ENDED: {"is_set":false}
+    run_brief --> closing_check : gates.brief_written.exit_code: 3, gates.left_named.matches: false, gates.verdict_merged.matches: true, vars.UNIT_ENDED: {"is_set":false}
+    run_brief --> merge_confirm : gates.brief_written.exit_code: 3, gates.end_brief.matches: true, gates.left_named.matches: true, gates.verdict_merged.matches: true, vars.UNIT_ENDED: {"is_set":false}
+    run_brief --> merge_confirm : brief_status: blocked, gates.brief_written.exit_code: 3, gates.end_brief.matches: false, gates.left_named.matches: true, gates.verdict_merged.matches: true, vars.UNIT_ENDED: {"is_set":false}
+    run_brief --> merge_confirm : brief_status: blocked, gates.brief_written.exit_code: 1, gates.verdict_merged.matches: true, vars.UNIT_ENDED: {"is_set":false}
+    run_brief --> merge_confirm : brief_status: blocked, gates.brief_written.exit_code: 2, gates.verdict_merged.matches: true, vars.UNIT_ENDED: {"is_set":false}
+    run_brief --> merge_confirm : brief_status: blocked, gates.brief_written.exit_code: -1, gates.verdict_merged.matches: true, vars.UNIT_ENDED: {"is_set":false}
+    run_brief --> done_blocked : brief_status: blocked, gates.brief_written.exit_code: 1, gates.verdict_merged.matches: false, vars.UNIT_ENDED: {"is_set":false}
+    run_brief --> done_blocked : brief_status: blocked, gates.brief_written.exit_code: 2, gates.verdict_merged.matches: false, vars.UNIT_ENDED: {"is_set":false}
+    run_brief --> done_blocked : brief_status: blocked, gates.brief_written.exit_code: -1, gates.verdict_merged.matches: false, vars.UNIT_ENDED: {"is_set":false}
+    run_brief --> unit_ended : vars.UNIT_ENDED: {"is_set":true}
     settled_branch_record --> drift_facts : gates.settled_branch_recorded.matches: true, vars.UNIT_ENDED: {"is_set":false}
     settled_branch_record --> done_blocked : gates.settled_branch_recorded.matches: false, status: blocked, vars.UNIT_ENDED: {"is_set":false}
     settled_branch_record --> unit_ended : vars.UNIT_ENDED: {"is_set":true}
@@ -122,6 +148,12 @@ stateDiagram-v2
     end note
     note left of claim_check
         gate: claims_read
+    end note
+    note left of closing_check
+        gate: verdict_merged
+    end note
+    note left of closing_check
+        gate: worktree_closed
     end note
     note left of decide_first
         gate: attempt_recorded
@@ -218,6 +250,24 @@ stateDiagram-v2
     end note
     note left of pr_finalization
         gate: settled_docs_visibility
+    end note
+    note left of run_brief
+        gate: brief_written
+    end note
+    note left of run_brief
+        gate: end_brief
+    end note
+    note left of run_brief
+        gate: left_named
+    end note
+    note left of run_brief
+        gate: verdict_awaiting
+    end note
+    note left of run_brief
+        gate: verdict_mergeable
+    end note
+    note left of run_brief
+        gate: verdict_merged
     end note
     note left of settled_branch_record
         gate: settled_branch_recorded

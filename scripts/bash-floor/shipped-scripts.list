@@ -1,0 +1,16 @@
+workflow: .github/workflows/check-shipped-scripts.yml
+scripts/handoff-brief_test.sh
+scripts/question-commands_test.sh
+scripts/closing-step_test.sh
+scripts/context-size_test.sh
+scripts/thrash-check_test.sh
+scripts/lib/claim-state_test.sh
+scripts/unit-claim_test.sh
+scripts/misbehavior_test.sh
+scripts/misbehavior-writer_test.sh
+scripts/misbehavior-session_test.sh
+scripts/misbehavior-structure_test.sh
+scripts/emit-event_test.sh
+scripts/secret-shapes-consistency_test.sh
+scripts/check-template-compat_test.sh
+skills/execute/scripts/held/held-retake_test.sh

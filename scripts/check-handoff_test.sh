@@ -145,11 +145,22 @@ fresh_copy() {
     for suite in $ROUTE_SUITES; do stub_suite "$COPY/$suite"; done
 }
 
-# full_copy: the whole tree in $FULL, once.
+# full_copy: the whole tree in $FULL, once. The archive goes to a file and is
+# read back from it: piped straight into a second tar, the first can take a
+# broken pipe when the reader stops at the end-of-archive marker, and pipefail
+# then fails a copy that is whole. COPY_STEP names the step that failed.
+COPY_STEP=""
 full_copy() {
+    local archive="$T/full.tar"
+    COPY_STEP="making its directory"
     mkdir -p "$FULL" || return 1
+    COPY_STEP="archiving the files"
     (cd "$REPO_ROOT" && git ls-files -co --exclude-standard -z | tar -cf - --null -T -) \
-        | tar -xf - -C "$FULL"
+        > "$archive" || return 1
+    COPY_STEP="extracting the archive"
+    tar -xf "$archive" -C "$FULL" || return 1
+    COPY_STEP=""
+    rm -f "$archive"
 }
 
 RC=0
@@ -759,7 +770,7 @@ rm -rf "$COPY"
 # -- the full copy: unchanged, the route breaks, the selectors ------------------------------
 
 if ! full_copy; then
-    fail "could not make the full copy of the tree"
+    fail "could not make the full copy of the tree: $COPY_STEP failed"
 else
     for edge in $EDGES; do
         run_check "$FULL" "${edge%%:*}" "${edge#*:}"

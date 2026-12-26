@@ -3,18 +3,18 @@ stateDiagram-v2
     direction LR
     [*] --> entry
     analysis --> offload_canary : gates.plan_artifact.exists: true, plan_outcome: plan_ready, vars.UNIT_ENDED: {"is_set":false}
-    analysis --> result_report : plan_outcome: already_complete, vars.UNIT_ENDED: {"is_set":false}
+    analysis --> closing_check : plan_outcome: already_complete, vars.UNIT_ENDED: {"is_set":false}
     analysis --> analysis : plan_outcome: scope_changed_retry, vars.UNIT_ENDED: {"is_set":false}
     analysis --> decide_first : plan_outcome: scope_changed_escalate, vars.UNIT_ENDED: {"is_set":false}
     analysis --> decide_first : plan_outcome: blocked_missing_context, vars.UNIT_ENDED: {"is_set":false}
     analysis --> unit_ended : vars.UNIT_ENDED: {"is_set":true}
     cascade_entry --> cascade_run : gates.anchor_present.exit_code: 0, vars.UNIT_ENDED: {"is_set":false}
-    cascade_entry --> result_report : gates.anchor_present.exit_code: 1, vars.UNIT_ENDED: {"is_set":false}
+    cascade_entry --> closing_check : gates.anchor_present.exit_code: 1, vars.UNIT_ENDED: {"is_set":false}
     cascade_entry --> release_issue : gates.anchor_present.exit_code: 2, vars.UNIT_ENDED: {"is_set":false}
     cascade_entry --> unit_ended : vars.UNIT_ENDED: {"is_set":true}
     cascade_run --> release_issue : cascade_status: partial, vars.UNIT_ENDED: {"is_set":false}
-    cascade_run --> result_report : cascade_status: completed, post_state: verified, vars.UNIT_ENDED: {"is_set":false}
-    cascade_run --> result_report : cascade_status: skipped, post_state: verified, vars.UNIT_ENDED: {"is_set":false}
+    cascade_run --> closing_check : cascade_status: completed, post_state: verified, vars.UNIT_ENDED: {"is_set":false}
+    cascade_run --> closing_check : cascade_status: skipped, post_state: verified, vars.UNIT_ENDED: {"is_set":false}
     cascade_run --> release_issue : cascade_status: completed, post_state: plan_present, vars.UNIT_ENDED: {"is_set":false}
     cascade_run --> release_issue : cascade_status: completed, post_state: no_commit, vars.UNIT_ENDED: {"is_set":false}
     cascade_run --> release_issue : cascade_status: completed, post_state: wrong_status, vars.UNIT_ENDED: {"is_set":false}
@@ -55,6 +55,13 @@ stateDiagram-v2
     ci_pass_counting --> release_issue : counting_status: blocked, gates.tests_counted.exit_code: 1, vars.UNIT_ENDED: {"is_set":false}
     ci_pass_counting --> release_issue : counting_status: blocked, gates.tests_counted.exit_code: 2, vars.UNIT_ENDED: {"is_set":false}
     ci_pass_counting --> unit_ended : vars.UNIT_ENDED: {"is_set":true}
+    closing_check --> result_report : gates.worktree_closed.exit_code: 0, vars.UNIT_ENDED: {"is_set":false}
+    closing_check --> ci_monitor : closing_status: pushed, gates.worktree_closed.exit_code: 3, vars.UNIT_ENDED: {"is_set":false}
+    closing_check --> release_issue : closing_status: blocked, gates.worktree_closed.exit_code: 1, vars.UNIT_ENDED: {"is_set":false}
+    closing_check --> release_issue : closing_status: blocked, gates.worktree_closed.exit_code: 2, vars.UNIT_ENDED: {"is_set":false}
+    closing_check --> release_issue : closing_status: blocked, gates.worktree_closed.exit_code: -1, vars.UNIT_ENDED: {"is_set":false}
+    closing_check --> release_issue : closing_status: blocked, gates.worktree_closed.exit_code: 3, vars.UNIT_ENDED: {"is_set":false}
+    closing_check --> unit_ended : vars.UNIT_ENDED: {"is_set":true}
     context_injection --> take_issue : gates.await_removals.exit_code: 0, gates.context_artifact.exists: true, status: completed, vars.UNIT_ENDED: {"is_set":false}
     context_injection --> take_issue : gates.await_removals.exit_code: 0, status: override, vars.UNIT_ENDED: {"is_set":false}
     context_injection --> done_blocked : status: blocked, vars.UNIT_ENDED: {"is_set":false}
@@ -70,9 +77,12 @@ stateDiagram-v2
     decide_first --> release_issue : decide_outcome: decided, decided_next: stop, gates.attempt_recorded.exit_code: 0, gates.decide_from.exit_code: 10, vars.UNIT_ENDED: {"is_set":false}
     decide_first --> release_issue : decide_outcome: decided, decided_next: stop, gates.attempt_recorded.exit_code: 0, gates.decide_from.exit_code: 11, vars.UNIT_ENDED: {"is_set":false}
     decide_first --> release_issue : decide_outcome: decided, decided_next: stop, gates.attempt_recorded.exit_code: 0, gates.decide_from.exit_code: 12, vars.UNIT_ENDED: {"is_set":false}
-    decide_first --> validation_exit : decide_outcome: decided, decided_next: stop, gates.attempt_recorded.exit_code: 0, gates.decide_from.exit_code: 13, vars.UNIT_ENDED: {"is_set":false}
-    decide_first --> validation_exit : decide_outcome: decided, decided_next: stop, gates.attempt_recorded.exit_code: 0, gates.decide_from.exit_code: 14, vars.UNIT_ENDED: {"is_set":false}
-    decide_first --> validation_exit : decide_outcome: decided, decided_next: stop, gates.attempt_recorded.exit_code: 0, gates.decide_from.exit_code: 15, vars.UNIT_ENDED: {"is_set":false}
+    decide_first --> exit_closing : decide_outcome: decided, decided_next: stop, gates.attempt_recorded.exit_code: 0, gates.decide_from.exit_code: 13, gates.is_child.exit_code: 1, vars.UNIT_ENDED: {"is_set":false}
+    decide_first --> exit_closing : decide_outcome: decided, decided_next: stop, gates.attempt_recorded.exit_code: 0, gates.decide_from.exit_code: 14, gates.is_child.exit_code: 1, vars.UNIT_ENDED: {"is_set":false}
+    decide_first --> exit_closing : decide_outcome: decided, decided_next: stop, gates.attempt_recorded.exit_code: 0, gates.decide_from.exit_code: 15, gates.is_child.exit_code: 1, vars.UNIT_ENDED: {"is_set":false}
+    decide_first --> validation_exit : decide_outcome: decided, decided_next: stop, gates.attempt_recorded.exit_code: 0, gates.decide_from.exit_code: 13, gates.is_child.exit_code: 0, vars.UNIT_ENDED: {"is_set":false}
+    decide_first --> validation_exit : decide_outcome: decided, decided_next: stop, gates.attempt_recorded.exit_code: 0, gates.decide_from.exit_code: 14, gates.is_child.exit_code: 0, vars.UNIT_ENDED: {"is_set":false}
+    decide_first --> validation_exit : decide_outcome: decided, decided_next: stop, gates.attempt_recorded.exit_code: 0, gates.decide_from.exit_code: 15, gates.is_child.exit_code: 0, vars.UNIT_ENDED: {"is_set":false}
     decide_first --> unit_ended : vars.UNIT_ENDED: {"is_set":true}
     deferral_approval --> pr_precheck : approval_decision: approved, cleanup_done: removed, design_diagram: updated, gates.answer_cited.exit_code: 0, gates.cleanup_referent.exit_code: 0, gates.commit_convention.exit_code: 0, gates.diagram_referent.exit_code: 0, gates.summary_exists.exists: true, gates.summary_shape.matches: true, vars.UNIT_ENDED: {"is_set":false}
     deferral_approval --> pr_precheck : approval_decision: approved, cleanup_done: removed, design_diagram: not_applicable, gates.answer_cited.exit_code: 0, gates.cleanup_referent.exit_code: 0, gates.commit_convention.exit_code: 0, gates.diagram_referent.exit_code: 0, gates.summary_exists.exists: true, gates.summary_shape.matches: true, vars.UNIT_ENDED: {"is_set":false}
@@ -87,6 +97,14 @@ stateDiagram-v2
     entry --> skipped_due_to_dep_failure : gates.continues_waiting.exists: false, mode: skipped, vars.UNIT_ENDED: {"is_set":false}
     entry --> resume_waiting : gates.continues_waiting.exists: true, vars.UNIT_ENDED: {"is_set":false}
     entry --> unit_ended : vars.UNIT_ENDED: {"is_set":true}
+    exit_closing --> validation_exit : gates.brief_written.exit_code: 0, gates.worktree_closed.exit_code: 0, vars.UNIT_ENDED: {"is_set":false}
+    exit_closing --> release_issue : closing_status: blocked, gates.worktree_closed.exit_code: 1, vars.UNIT_ENDED: {"is_set":false}
+    exit_closing --> release_issue : closing_status: blocked, gates.worktree_closed.exit_code: 2, vars.UNIT_ENDED: {"is_set":false}
+    exit_closing --> release_issue : closing_status: blocked, gates.worktree_closed.exit_code: -1, vars.UNIT_ENDED: {"is_set":false}
+    exit_closing --> release_issue : closing_status: blocked, gates.brief_written.exit_code: 1, gates.worktree_closed.exit_code: 0, vars.UNIT_ENDED: {"is_set":false}
+    exit_closing --> release_issue : closing_status: blocked, gates.brief_written.exit_code: 2, gates.worktree_closed.exit_code: 0, vars.UNIT_ENDED: {"is_set":false}
+    exit_closing --> release_issue : closing_status: blocked, gates.brief_written.exit_code: -1, gates.worktree_closed.exit_code: 0, vars.UNIT_ENDED: {"is_set":false}
+    exit_closing --> unit_ended : vars.UNIT_ENDED: {"is_set":true}
     finalization --> implementation : finalization_status: issues_found, vars.UNIT_ENDED: {"is_set":false}
     finalization --> check_exit : finalization_status: check_unsatisfiable, gates.commit_convention.exit_code: 1, vars.UNIT_ENDED: {"is_set":false}
     finalization --> pr_precheck : cleanup_done: removed, design_diagram: updated, finalization_status: ready_for_pr, gates.cleanup_referent.exit_code: 0, gates.commit_convention.exit_code: 0, gates.diagram_referent.exit_code: 0, gates.summary_exists.exists: true, gates.summary_shape.matches: true, vars.UNIT_ENDED: {"is_set":false}
@@ -233,8 +251,12 @@ stateDiagram-v2
     result_check --> done_blocked : gates.result_fields.exit_code: 1, result_status: blocked, vars.UNIT_ENDED: {"is_set":false}
     result_check --> done_blocked : gates.result_fields.exit_code: 2, result_status: blocked, vars.UNIT_ENDED: {"is_set":false}
     result_check --> unit_ended : vars.UNIT_ENDED: {"is_set":true}
-    result_report --> result_check : outcome: pr_ready, vars.UNIT_ENDED: {"is_set":false}
-    result_report --> result_check : outcome: already_complete, vars.UNIT_ENDED: {"is_set":false}
+    result_report --> result_check : gates.brief_written.exit_code: 0, outcome: pr_ready, vars.UNIT_ENDED: {"is_set":false}
+    result_report --> result_check : gates.brief_written.exit_code: 0, outcome: already_complete, vars.UNIT_ENDED: {"is_set":false}
+    result_report --> closing_check : gates.brief_written.exit_code: 3, vars.UNIT_ENDED: {"is_set":false}
+    result_report --> release_issue : gates.brief_written.exit_code: 1, outcome: blocked, vars.UNIT_ENDED: {"is_set":false}
+    result_report --> release_issue : gates.brief_written.exit_code: 2, outcome: blocked, vars.UNIT_ENDED: {"is_set":false}
+    result_report --> release_issue : gates.brief_written.exit_code: -1, outcome: blocked, vars.UNIT_ENDED: {"is_set":false}
     result_report --> unit_ended : vars.UNIT_ENDED: {"is_set":true}
     resume_waiting --> analysis : gates.decide_resume.exit_code: 10, vars.UNIT_ENDED: {"is_set":false}
     resume_waiting --> implementation : gates.decide_resume.exit_code: 11, vars.UNIT_ENDED: {"is_set":false}
@@ -394,6 +416,9 @@ stateDiagram-v2
     note left of ci_pass_counting
         gate: tests_counted
     end note
+    note left of closing_check
+        gate: worktree_closed
+    end note
     note left of context_injection
         gate: await_removals
     end note
@@ -408,6 +433,9 @@ stateDiagram-v2
     end note
     note left of decide_first
         gate: decide_laps
+    end note
+    note left of decide_first
+        gate: is_child
     end note
     note left of deferral_approval
         gate: answer_cited
@@ -429,6 +457,12 @@ stateDiagram-v2
     end note
     note left of entry
         gate: continues_waiting
+    end note
+    note left of exit_closing
+        gate: brief_written
+    end note
+    note left of exit_closing
+        gate: worktree_closed
     end note
     note left of finalization
         gate: cleanup_referent
@@ -571,6 +605,9 @@ stateDiagram-v2
     note left of result_check
         gate: result_fields
     end note
+    note left of result_report
+        gate: brief_written
+    end note
     note left of resume_waiting
         gate: decide_resume
     end note
@@ -585,9 +622,6 @@ stateDiagram-v2
     end note
     note left of review
         gate: review_verdict
-    end note
-    note left of review_level_check
-        gate: level_fits_facts
     end note
     note left of review_level_check
         gate: level_floor

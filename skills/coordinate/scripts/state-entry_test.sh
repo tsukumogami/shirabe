@@ -428,4 +428,19 @@ for s in TERM:143 HUP:129 INT:130; do
     rm -rf "${LT:?}"/*
 done
 
+echo "== --list --written-since =="
+SL=coordinate-roadmap-since-20260926T080000Z
+found_session "$SL" "$(roadmap_vars plugin-system)"
+old_entries "$SL" 3
+for i in 4 5; do
+    printf '{"n":%d,"stamp":"2026-09-26T10:00:00Z","kind":"entry","text":"note %d"}' "$i" "$i" | koto context add "$SL" "record/entries/00000$i"
+done
+log_ev "$SL" context_added '{"key":"record/entries/000004"}' 2026-09-26T10:00:00.000Z
+since() { bash "$RA" --session "$SL" --list "$@" 2>"$T/err" | jq -c 'map(.id)'; }
+eq "--list alone lists every entry" "[1,2,3,4,5]" "$(unset RS_SESSION; since)"
+eq "--written-since leaves out what the log shows is older, keeping its own second and an entry the log doesn't show" "[4,5]" \
+    "$(unset RS_SESSION; since --written-since 2026-09-26T10:00:00.900Z)"
+(unset RS_SESSION; bash "$RA" --session "$SL" --list --written-since yesterday >/dev/null 2>&1); eq "a time that isn't one is a failed read, never a short list" 2 $?
+bash "$RA" --session "$SL" --written-since 2026-09-26T10:00:00Z --text-file "$T/entry.txt" >/dev/null 2>&1; eq "--written-since without --list" 64 $?
+
 done_tests state-entry_test

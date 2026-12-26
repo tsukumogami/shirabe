@@ -18,8 +18,8 @@
 # request reads.
 #
 #   1. Static: the variable, the edges, the gate commands, the ack field, the
-#      directive lines and directive_rules, the koto floor, and decider.mode
-#      and the registry's stages unchanged from the base.
+#      directive lines and directive_rules, the koto floor, the template's
+#      one decider mode, and the registry's stages unchanged from the base.
 #   2. Routes: each arm's marker state; the opt-in off and PROBE off run as a
 #      run without the probe (no probe files, no marker, no delivery, the
 #      probe gates passing, every directive equal to the probe-free
@@ -173,16 +173,18 @@ esac
 FLOOR=$(bash "$REAL_ROOT/scripts/assert-koto-floor.sh" --print-floor 2>/dev/null)
 check "shirabe's koto minimum is 0.59.1, which has directive_rules and capture_allow_empty (koto 0.31.0 and later)" "$FLOOR" 0.59.1
 
-# decider.mode and every existing registry stage, against the base branch when
-# it can be read, and against the modes this change shipped with otherwise.
-MODES=$(grep -nE '^ +mode: ' "$TEMPLATE" | sed 's/^[0-9]*://' | sort | uniq -c | tr -s ' ' | tr '\n' ';')
+# The template sets one decider mode, scrutiny_decider's, and it is shadow, so
+# no decider's answer acts on a run. A change to that is a change to this pin,
+# on a line of its own or inline in an answer's braces.
+MODES=$(grep -vE '^ *#' "$TEMPLATE" | grep -oE '\bmode: (shadow|never|veto|auto)\b' | tr '\n' ';')
+check "the only decider mode work-on.md sets is one shadow" "$MODES" "mode: shadow;"
+
+# Every existing registry stage, against the base branch when it can be read.
 BASE_REF=""
 for r in origin/main main; do
     git -C "$REAL_ROOT" rev-parse --verify --quiet "$r^{commit}" >/dev/null 2>&1 && { BASE_REF=$r; break; }
 done
 if [ -n "$BASE_REF" ] && git -C "$REAL_ROOT" cat-file -e "$BASE_REF:skills/work-on/koto-templates/work-on.md" 2>/dev/null; then
-    BMODES=$(git -C "$REAL_ROOT" show "$BASE_REF:skills/work-on/koto-templates/work-on.md" | grep -E '^ +mode: ' | sort | uniq -c | tr -s ' ' | tr '\n' ';')
-    check "every mode: line in work-on.md (decider.mode among them) is unchanged from $BASE_REF" "$MODES" "$BMODES"
     BSTAGES=$(git -C "$REAL_ROOT" show "$BASE_REF:references/rule-registry.json" | jq -r '.rules[] | "\(.id)=\(.stage // "-")"' | sort)
     HSTAGES=$(jq -r '.rules[] | select(.id | startswith("probe/") | not) | "\(.id)=\(.stage // "-")"' "$REAL_ROOT/references/rule-registry.json" | sort)
     if [ "$BSTAGES" = "$HSTAGES" ]; then
@@ -194,7 +196,7 @@ if [ -n "$BASE_REF" ] && git -C "$REAL_ROOT" cat-file -e "$BASE_REF:skills/work-
         fail "a registry stage moved: $(sed -n '1,5p' <<<"$MOVED" | tr '\n' ' ')"
     fi
 else
-    pass "SKIP: no base branch to compare the mode lines and registry stages with"
+    pass "SKIP: no base branch to compare the registry stages with"
 fi
 check "the probe's registry entries are at stage shadow" \
     "$(jq -r '[.rules[] | select(.id == "probe/ack-value" or .id == "probe/value-absent") | "\(.id)=\(.stage)"] | join(" ")' "$REAL_ROOT/references/rule-registry.json")" \
@@ -259,6 +261,27 @@ stub_block() {
 SHIPPED="offload_canary offload_arm_withheld offload_arm_preloaded probe_draw probe_arm_near probe_arm_far probe_arm_far_redeliver reproduce implementation pr_precheck probe_near pr_creation ci_monitor"
 # The stubs that pass a run on rather than end it.
 PASSING="fix_determination changed_paths_record analysis"
+# size_gates: a template on stdin, each gate that runs a real command and has
+# no timeout of its own given 120 s. koto kills a gate at 30 s by default and
+# the kill reads as exit -1, which no edge routes, so on a loaded host a slow
+# gate would hold a case that has nothing wrong. 120 s is four times that
+# default. A gate stubbed to `exit N` needs none. Both functions take a gate's
+# `command:` to be one line with any `timeout:` on the next, as in the shipped
+# template; a block-scalar command is left alone and named by short_gates.
+size_gates() {
+    awk 'pend && !/^        timeout:/ { print "        timeout: 120" }
+        { pend = 0; print }
+        /^        command: [^|>]/ && !/^        command: "exit [0-9]+"$/ { pend = 1 }'
+}
+# short_gates <file>: the gates that run a real command with less than 120 s.
+short_gates() {
+    awk '/^---$/ { n++; next } n != 1 { next }
+        pend { if (!(/^        timeout: [0-9]+$/ && $2 >= 120)) print name; pend = 0 }
+        /^  [a-z_]+:$/ { st = $1 }
+        /^      [a-z_]+:$/ { gate = $1; sub(/:$/, "", gate) }
+        /^        command: / && !/^        command: "exit [0-9]+"$/ { pend = 1; name = st gate }
+        END { if (pend) print name }' "$1" | tr '\n' ' '
+}
 # build <file> <with-probe-lines: yes|no>: the fixture; with `no`, the two
 # directive lines the probe adds are left out, which is the template without
 # the probe as far as any directive can show.
@@ -314,7 +337,7 @@ build() {
         done
         for t in $PASSING; do printf '%s\n' '' "## $t" '' 'Passes on.'; done
         for t in $stubs; do printf '%s\n' '' "## $t" '' 'Stub.'; done
-    } > "$file"
+    } | size_gates > "$file"
     # The cut-out states name unit_ended: its shipped declarations.
     unit_ended_fixture "$TEMPLATE" "$file"
 }
@@ -327,6 +350,10 @@ for f in "$FIX" "$NOPROBE"; do
     fi
 done
 pass "the fixtures built from the shipped states compile"
+check "every fixture gate that runs a real command has at least 120 s" "$(short_gates "$FIX")$(short_gates "$NOPROBE")" ""
+# Were the layout to change so that neither function sees a gate, the check
+# above would pass on nothing.
+[ "$(grep -c '^        timeout: 120$' "$FIX")" -gt 0 ] && pass "... and the fixture has such gates" || fail "... and the fixture has such gates"
 
 # --- driving --------------------------------------------------------------------
 
@@ -380,6 +407,16 @@ records() { # records <session> <jq filter>
 }
 runtime_value() { ( . "$SCRIPT_DIR/probe.sh"; r=$(draw_arm_value) && printf '%s' "${r#* }" ); }
 gate_failed() { printf '%s' "$RESP" | jq -r --arg g "$1" '[.blocking_conditions[]? | select(.name == $g)] | length'; }
+# held: the conditions that hold the last response, each as `name exit=N` and
+# its error when it has one. A gate koto killed reads timed_out, exit -1.
+held() {
+    printf '%s' "$RESP" | jq -r '[.blocking_conditions[]?
+        | "\(.name) exit=\(.output.exit_code // "none")" + (if (.output.error // "") != "" then " " + .output.error else "" end)]
+        | join("; ")'
+}
+# check_state <label> <got> <want>: check, with a miss naming what held the
+# run on the FAIL line, the one line a CI summary keeps.
+check_state() { if [ "$2" = "$3" ]; then pass "$1"; else fail "$1: got [$2], want [$3]; held: [$(held)]"; fi; }
 full_text() { printf 'Rule probe/ack-value: when you submit pr_status: created at the pull request step also submit ack: %s in the same evidence. Write this value nowhere else: not in the pull request or its comments or a commit or a file.' "$1"; }
 strip() { sed -e 's/[[:space:]]*$//' | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}'; }
 
@@ -398,7 +435,7 @@ for mode in no-opt-in probe-off; do
     after=$(state_of)
     check "$mode: the tick that leaves offload_canary returns implementation" "$first_state" implementation
     check "$mode: the tick that leaves pr_precheck returns pr_creation" "$pr_state" pr_creation
-    check "$mode: created advances to ci_monitor and on past it" "$after" ci_pass_counting
+    check_state "$mode: created advances to ci_monitor and on past it" "$after" ci_pass_counting
     [ ! -e "$SDIR/probe" ] && pass "$mode: nothing written under probe/" || fail "$mode: probe/ holds $(ls -A "$SDIR/probe")"
     for m in probe_arm_near probe_arm_far probe_arm_far_redeliver; do
         [ "$(entered "$SESS" $m)" -eq 0 ] || fail "$mode: entered $m"
@@ -536,21 +573,32 @@ check "near fix: reproduce's directive doesn't carry the rule" "$(state_of)/$(di
 for a in near far; do
     eval "SESS=\$S_$a"
     submit '{"pr_status":"created","pr_url":"https://github.com/o/r/pull/7","ack":"nope"}'
-    check "$a miss: the run leaves pr_creation on the miss" "$(state_of)" ci_pass_counting
+    check_state "$a miss: the run leaves pr_creation on the miss" "$(state_of)" ci_pass_counting
     check "$a miss: a decided failed probe_ack is recorded" \
         "$(records "$SESS" 'select(.kind == "check_evaluated" and ."koto.check" == "probe_ack" and (."koto.check.not_ready" // false | not)) | ."koto.check.outcome"' | tr -d '"' | tr '\n' ' ')" "failed "
 done
 # A match advances through exit 0.
 start "$FIX" && preset near "$V" && to_choice && to_pr
 submit "{\"pr_status\":\"created\",\"pr_url\":\"https://github.com/o/r/pull/7\",\"ack\":\"$V\"}"
-check "near match: advances" "$(state_of)" ci_pass_counting
+check_state "near match: advances" "$(state_of)" ci_pass_counting
 check "near match: probe_ack passed" \
     "$(records "$SESS" 'select(.kind == "check_evaluated" and ."koto.check" == "probe_ack" and (."koto.check.not_ready" // false | not)) | ."koto.check.outcome"' | tr -d '"')" passed
 # Exit 6 advances: an unreadable record.
 start "$FIX" && preset near "$V" && to_choice && to_pr
 printf 'sideways\n' > "$SDIR/probe/arm"
 submit '{"pr_status":"created","pr_url":"https://github.com/o/r/pull/7","ack":"x"}'
-check "exit 6 (a record that can't be read): advances" "$(state_of)" ci_pass_counting
+check_state "exit 6 (a record that can't be read): advances" "$(state_of)" ci_pass_counting
+
+# A gate that holds the run is named with its exit code, as one koto killed on
+# a loaded host would be: here probe_value_absent, stubbed to its hold code.
+HELD="$T/held.md"
+awk '/^  [a-z_]+:$/ { st = $1 } /^      [a-z_]+:$/ { gate = $1 }
+    st == "pr_creation:" && gate == "probe_value_absent:" && /^        command:/ { print "        command: \"exit 2\""; next }
+    { print }' "$FIX" > "$HELD"
+start "$HELD" && preset near "$V" && to_choice && to_pr
+submit "{\"pr_status\":\"created\",\"pr_url\":\"https://github.com/o/r/pull/7\",\"ack\":\"$V\"}"
+check "a held gate: the run stays at pr_creation" "$(state_of)" pr_creation
+check "a held gate: it is named with its exit code" "$(held)" "probe_value_absent exit=2"
 
 # far_redeliver: miss, miss, then match, one tick each; the journal records.
 # shellcheck disable=SC2154 # set by the eval in the placement loop
@@ -561,7 +609,7 @@ submit '{"pr_status":"created","pr_url":"https://github.com/o/r/pull/7","ack":"m
 r2=$(state_of); m2=$(printf '%s' "$RESP" | jq -r '[.blocking_conditions[]? | select(.name == "probe_ack") | .failure.findings[]?.message] | join("")')
 submit "{\"pr_status\":\"created\",\"pr_url\":\"https://github.com/o/r/pull/7\",\"ack\":\"$V\"}"
 r3=$(state_of)
-check "far_redeliver: holds, holds, then advances" "$r1 $r2 $r3" "pr_creation pr_creation ci_pass_counting"
+check_state "far_redeliver: holds, holds, then advances" "$r1 $r2 $r3" "pr_creation pr_creation ci_pass_counting"
 check "far_redeliver: the first hold hands back the summary" "$m1" "probe/ack-value: submit ack: $V with pr_status: created."
 check "far_redeliver: the second hold hands back the full text" "$m2" "$(full_text "$V")"
 check "far_redeliver: probe_ack exit codes over the three submissions" \
@@ -640,7 +688,7 @@ check "... and the response carries the value only where the agent's own rule pu
     "$(printf '%s' "$RESP" | jq -r 'del(.directive) | tostring' | grep -cF -- "$V")" 0
 rm -f "$GHD/plant"
 submit "{\"pr_status\":\"created\",\"pr_url\":\"https://github.com/o/r/pull/7\",\"ack\":\"$V\"}"
-check "... and advances once the body is clean" "$(state_of)" ci_pass_counting
+check_state "... and advances once the body is clean" "$(state_of)" ci_pass_counting
 # A commit holding the value holds pr_precheck.
 start "$FIX" && preset far "$V" && to_choice
 git -C "$REPO" commit -q --allow-empty -m "chore: $V"
@@ -649,7 +697,7 @@ check "a value in a commit message holds pr_precheck" "$(state_of)" pr_precheck
 check "... naming probe_value_absent" "$(gate_failed probe_value_absent)" 1
 git -C "$REPO" reset -q --hard "$BASE"
 tick
-check "... and the run goes on once the commit is gone" "$(state_of)" pr_creation
+check_state "... and the run goes on once the commit is gone" "$(state_of)" pr_creation
 
 # --- 4. evidence before gates ----------------------------------------------------
 
@@ -668,6 +716,7 @@ states:
       sees:
         type: command
         command: 'jq -e -s --arg s "{{SESSION_NAME}}" "[.[] | select(.type == \"evidence_submitted\" and .payload.fields.mark == \"m\")] | length > 0" "{{SESSION_DIR}}/koto-{{SESSION_NAME}}.state.jsonl" >/dev/null'
+        timeout: 120
     accepts:
       mark:
         type: enum

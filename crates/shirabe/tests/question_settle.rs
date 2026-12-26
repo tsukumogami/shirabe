@@ -363,6 +363,15 @@ fn a_basis_naming_an_owner_answer_in_effect_in_the_chain_is_taken() {
 }
 
 #[test]
+fn a_basis_naming_an_answer_given_through_an_app_is_taken() {
+    let s = setup("session:manager");
+    show_answer(&s, OWNER_DECIDER);
+    precedent_row(&s, "program");
+    settle_on_owner_answer(&s).assert().success();
+    assert!(the_write(&s).contains("--basis w1:000000000003"));
+}
+
+#[test]
 fn a_basis_naming_an_owner_answer_not_in_effect_in_the_chain_is_refused() {
     let s = setup("session:manager");
     show_answer(&s, OWNER_DECIDER);
@@ -1818,4 +1827,27 @@ fn moot_with_chosen_or_without_an_identity_is_a_usage_error() {
     .assert()
     .code(2);
     assert!(s.writes().is_empty(), "{:?}", s.writes());
+}
+
+#[test]
+fn a_question_that_says_what_it_asks_for_is_settled_as_any_other() {
+    let chosen = ["--chosen", "SQLite", "--reason", "one file, no server"];
+    let moot = ["--moot", "--owner-note", RULING, "--reason", "ruled moot"];
+    // The session it waits on, the raiser, and a moot close.
+    for (session, rest) in [
+        ("manager", &chosen[..]),
+        ("w2", &chosen[..]),
+        ("manager", &moot[..]),
+    ] {
+        same_with_declared_keys(|stored| {
+            let s = setup("session:manager");
+            s.attach_content(Q, stored);
+            let mut rest = rest.to_vec();
+            if session == "w2" {
+                rest.extend(["--basis", "w1:000000000001"]);
+            }
+            let out = settle(&s, session, &rest).output().unwrap();
+            (out, s.writes())
+        });
+    }
 }

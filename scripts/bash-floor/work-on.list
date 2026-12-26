@@ -1,7 +1,8 @@
 workflow: .github/workflows/check-work-on-scripts.yml
 # Only suites the skill gate runs on macOS too, skills/work-on/scripts/*_test.sh:
-# this list's job stays off pull requests because the gate covers them on one
-# that changes skills/work-on.
+# the gate covers them on a ready pull request that changes skills/work-on and
+# on the push to main, so this list's job starts only on a push that changes its
+# own setup. The gate-floors rule of scripts/check-ci-layout.sh holds that.
 # A suite anywhere else goes on work-on-shared.list, which pull requests run;
 # scripts/check-macos-floor-legs.sh fails one added here.
 #
@@ -27,6 +28,9 @@ skills/work-on/scripts/ci-passing-timeout_test.sh
 # Needs no engine: it sources the pull request URL parse and checks its
 # answers, so every case runs on the floor.
 skills/work-on/scripts/pr-url_test.sh
+# Sources the cancel-reason read against a gh stand-in, so its two callers and
+# the 3.2 string handling are covered on the floor too.
+skills/work-on/scripts/cancel-reason_test.sh
 # Needs no engine: it runs the ci_passing fallback, and the live gate
 # expression, against stubbed gh and koto, so every case runs on the floor.
 skills/work-on/scripts/ci-cancel-after-merge_test.sh
@@ -38,6 +42,9 @@ skills/work-on/scripts/ci-none-declared_test.sh
 # expressions, against a stubbed gh that refuses the check read, so every
 # case runs on the floor.
 skills/work-on/scripts/pr-checks_test.sh
+# Needs no engine and no yq: it runs the reader of a hosted twin's job at the
+# head against a stubbed gh, so every case runs on the floor.
+skills/work-on/scripts/twin-jobs_test.sh
 # Needs no engine: it runs the gate expression against stubbed gh.
 skills/work-on/scripts/closing-keyword-gate_test.sh
 # Drives real koto sessions, and skips cleanly without them.
@@ -122,9 +129,18 @@ skills/work-on/scripts/verification-hosted-coverage_test.sh
 # jq, stubs koto and gh, and runs no engine, so every case runs on the
 # floor.
 skills/work-on/scripts/verification-route_test.sh
+# A unit whose definition the branch changes, from the runner's exit 16 to its
+# hosted job, against git fixtures: stubs koto, gh and the local runner. The
+# cases that look a hosted job up need yq, which the macOS jobs install; the
+# floor image has it too, and without it the suite skips there.
+skills/work-on/scripts/verification-changed_test.sh
 # The verification runner and verdict against git fixtures and a
 # koto stand-in; its real-koto case skips without koto.
 skills/work-on/scripts/run-verification_test.sh
+# The runner's start against a hosted record it can't remove or can't see:
+# git fixtures and a koto stand-in with two stores, so every case runs on
+# the floor.
+skills/work-on/scripts/stale-hosted-record_test.sh
 # The library the runner sources, alone: jq, ps and awk, a koto stub that
 # must not be called, and no repository, so every case runs on the floor.
 skills/work-on/scripts/verification-lib_test.sh
@@ -174,6 +190,15 @@ skills/work-on/scripts/decide-first-routes_test.sh
 # test-change.sh (the ledger, the notes, the status gate read from the
 # panels' record) through a koto stand-in on git fixtures. No engine.
 skills/work-on/scripts/test-change_test.sh
+# One judgment in place of the panels for a late test edit: the edits it
+# clears, and those a condition on the edit or on the head sends back. koto and
+# gh stand-ins on git fixtures. No engine. The forms suite needs git alone.
+skills/work-on/scripts/late-test-edit_test.sh
+skills/work-on/scripts/late-test-edit-sent-back_test.sh
+skills/work-on/scripts/late-test-edit-head_test.sh
+skills/work-on/scripts/late-test-edit-git-fails_test.sh
+skills/work-on/scripts/late-test-edit-doubts_test.sh
+skills/work-on/scripts/late-test-edit-forms_test.sh
 # An edited test held at pass_counting through a real koto; skips cleanly
 # without it.
 skills/work-on/scripts/test-change-routes_test.sh
@@ -201,6 +226,12 @@ cost: skills/work-on/scripts/check-pr-output_test.sh 91
 cost: skills/work-on/scripts/review-level_test.sh 76
 cost: skills/work-on/scripts/finalization-shape_test.sh 73
 cost: skills/work-on/scripts/test-change_test.sh 57
+cost: skills/work-on/scripts/late-test-edit-sent-back_test.sh 45
+cost: skills/work-on/scripts/late-test-edit-git-fails_test.sh 25
+cost: skills/work-on/scripts/late-test-edit_test.sh 50
+cost: skills/work-on/scripts/late-test-edit-head_test.sh 25
+cost: skills/work-on/scripts/late-test-edit-doubts_test.sh 35
+cost: skills/work-on/scripts/late-test-edit-forms_test.sh 10
 cost: skills/work-on/scripts/review-level-routes_test.sh 55
 cost: skills/work-on/scripts/probe_test.sh 50
 cost: skills/work-on/scripts/decide-first-routes_test.sh 45
@@ -208,6 +239,7 @@ cost: skills/work-on/scripts/test-change-routes_test.sh 41
 cost: skills/work-on/scripts/ci-passing-timeout_test.sh 35
 cost: skills/work-on/scripts/output-gates-routing_test.sh 34
 cost: skills/work-on/scripts/verification-route_test.sh 33
+cost: skills/work-on/scripts/verification-changed_test.sh 30
 cost: skills/work-on/scripts/offload-canary_test.sh 29
 cost: skills/work-on/scripts/closing-keyword-gate_test.sh 25
 cost: skills/work-on/scripts/clean-build-output_test.sh 25
@@ -221,6 +253,7 @@ cost: skills/work-on/scripts/verification-pool_test.sh 25
 cost: skills/work-on/scripts/red-first-routes_test.sh 15
 cost: skills/work-on/scripts/red-first_test.sh 11
 cost: skills/work-on/scripts/pr-checks_test.sh 11
+cost: skills/work-on/scripts/stale-hosted-record_test.sh 11
 cost: skills/work-on/scripts/decide-first-gate_test.sh 10
 cost: skills/work-on/scripts/verification-hosted-coverage_test.sh 9
 cost: skills/work-on/scripts/pre-pr-evidence_test.sh 8
@@ -231,6 +264,7 @@ cost: skills/work-on/scripts/step-detail-check_test.sh 4
 cost: skills/work-on/scripts/fix-kind_test.sh 4
 cost: skills/work-on/scripts/verification-lib_test.sh 4
 cost: skills/work-on/scripts/ci-cancel-after-merge_test.sh 3
+cost: skills/work-on/scripts/twin-jobs_test.sh 3
 cost: skills/work-on/scripts/check-staleness_test.sh 3
 cost: skills/work-on/scripts/verification-deferral_test.sh 2
 cost: skills/work-on/scripts/verification-eligibility_test.sh 1
@@ -245,6 +279,7 @@ cost: skills/work-on/scripts/verify-cascade-commit_test.sh 1
 cost: skills/work-on/scripts/verification-map-schema_test.sh 1
 cost: skills/work-on/scripts/terminal-retention_test.sh 1
 cost: skills/work-on/scripts/pr-url_test.sh 1
+cost: skills/work-on/scripts/cancel-reason_test.sh 3
 cost: skills/work-on/scripts/extract-context_test.sh 1
 cost: skills/work-on/scripts/decision-reasons_test.sh 1
 cost: skills/work-on/scripts/cascade-chaining_test.sh 1

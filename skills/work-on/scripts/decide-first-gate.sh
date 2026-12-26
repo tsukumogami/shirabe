@@ -95,7 +95,9 @@
 #
 # --approval exits 0 when, for a deferral_approval arrival, a question for the
 # arrival has an answer in effect that is one of:
-#   - a person's answer in effect that koto reads as verified;
+#   - a person's answer in effect that counts on this machine: one koto reads
+#     as verified (given to a prompt, or typed), or one given through an app
+#     (koto reads it as program) that koto says counts here;
 #   - a settle whose basis holds such a person's answer (whether that answer
 #     speaks to this deferral is the settling session's judgment; the gate
 #     checks only what the settle rests on);
@@ -126,9 +128,9 @@
 #
 # --answer prints the question's answer in effect as <session>:<id> when it
 # carries authority over <session>'s run, by the rules --approval applies (a
-# verified person's answer, a session answer from the raiser's dispatcher
-# linked before the raise, or a settle whose basis holds a verified person's
-# answer), and nothing otherwise; it exits 0 either way, and 2 when the record
+# person's answer that counts here, a session answer from the raiser's
+# dispatcher linked before the raise, or a settle whose basis holds such a
+# person's answer), and nothing otherwise; it exits 0 either way, and 2 when the record
 # cannot be read. An answer from <session>'s own lineage never counts.
 # <session> is the run the answer has to carry authority over: the raiser, or
 # for a step's question /execute's run, the step's batch parent. A batch
@@ -422,11 +424,14 @@ is_open() {
 }
 
 # person_answer <session> <id>: the entry is a person's answer in effect that
-# koto reads as verified.
+# koto reads as verified, or as given through an app and counted. koto prints
+# the reading `program` whether or not the answer counts on this machine, so
+# that reading alone is never enough.
 person_answer() {
     local s
     s=$(show "$1" "$2") || exit 2
-    printf '%s\n' "$s" | jq -e '((.reading // .decision.reading) == "verified")
+    printf '%s\n' "$s" | jq -e '((.reading // .decision.reading) as $r
+            | $r == "verified" or ($r == "program" and .counted == true))
         and (.decision.decider.kind == "person")
         and (.status == null or .status == "in-effect")' > /dev/null
 }
@@ -643,7 +648,7 @@ approval)
         cited "$ans" && exit 0
         finding "the answer $ans to $q is not cited yet: record shirabe question attempt --in $WF --state $arrival --result decided --basis $ans"
     done
-    finding "no question raised for $arrival has an answer from a verified person, or from the dispatcher the run had when it raised the question: an answer given by this run, a session it continues, a session it did not name as its dispatcher before raising, or a lineage whose dispatcher changed approves nothing"
+    finding "no question raised for $arrival has an answer from a person that counts on this machine, or from the dispatcher the run had when it raised the question: an answer given by this run, a session it continues, a session it did not name as its dispatcher before raising, or a lineage whose dispatcher changed approves nothing"
     ;;
 resume)
     h=$(history "$question") || exit 2

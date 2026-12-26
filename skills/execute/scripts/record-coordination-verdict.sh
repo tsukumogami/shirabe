@@ -41,9 +41,10 @@
 # with `koto context get`, each checked against its pattern before use.
 #
 # In order:
-#   1. clear coord_verdict, pr, waiting, resume, reason, step, and body, so an action
-#      that fails or times out part-way leaves nothing from an earlier entry
-#      for the gates or the result map to read as current;
+#   1. clear seen_merged, coord_verdict, pr, waiting, resume, reason, step, and
+#      body, so an action that fails or times out part-way leaves nothing from
+#      an earlier entry for the gates, the confirm read or the result map to
+#      read as current;
 #   2. read and check the recorded coord_setup values, then run
 #      coordination-verdict.sh with --session, so its lookups name the
 #      session and the fleet's record decides which PR is the run's;
@@ -55,11 +56,14 @@
 #      forms, the pause conditions, and follow-up-closed:<url> (a follow-up
 #      closed unmerged); step ^execute:[a-z-]+$
 #      from the closed step set; cascade only `failed`, with an error and its
-#      step;
+#      step; seen only `merged`, with that verdict and a pr;
 #   4. only when every field passed: record a failed cascade in run/cascade;
 #   5. render the body (coord-render.sh with the recorded home_repo and
 #      coord_branch and --slug), applying a visibility refusal to the verdict;
-#   6. write the non-empty fields, body among them, coord_verdict last.
+#   6. write the non-empty fields, body among them, coord_verdict last. With
+#      `seen=merged` and the verdict still merged, seen_merged is written too,
+#      `<pr> <coord_branch>`, for record-merge-verdict.sh --confirm (its header
+#      says how it's used); a write of it that fails is only reported.
 #
 # Exit codes:
 #   0   recorded
@@ -145,14 +149,17 @@ ctx_get() {
     printf '%s' "$v"
 }
 
+# Every key is tried before a failure ends the step, so one that can't be
+# cleared leaves no other key from an earlier entry for a gate to route on.
 ctx_clear() {
-    local k
+    local k failed=0
     for k in "$@"; do
         koto context remove "$SESSION" "$k" >/dev/null || {
             echo "$PROG: could not clear context key $k in session $SESSION" >&2
-            exit 70
+            failed=1
         }
     done
+    [ "$failed" -eq 0 ] || exit 70
 }
 
 ctx_write() { # ctx_write <key> <value>
@@ -162,7 +169,7 @@ ctx_write() { # ctx_write <key> <value>
     }
 }
 
-ctx_clear coord_verdict pr waiting resume reason step body
+ctx_clear seen_merged coord_verdict pr waiting resume reason step body
 
 REPOS=$(ctx_get repos)
 HOME_REPO=$(ctx_get home_repo)
@@ -196,6 +203,7 @@ RESUME=$(field resume)
 REASON=$(field reason)
 STEP=$(field step)
 CASCADE=$(field cascade)
+SEEN_STATE=$(field seen)
 
 bad() { echo "$PROG: $*; nothing recorded" >&2; exit 1; }
 [[ $V =~ $RE_VERDICT ]] || bad "verdict [$V] is outside ^(merged|ready|paused|dirty|error)\$"
@@ -216,6 +224,10 @@ if [ "$V" = error ] && [ -z "$STEP" ]; then bad "an error verdict carries no ste
 [ -z "$CASCADE" ] || [ "$CASCADE" = failed ] || bad "cascade [$CASCADE] is not failed"
 if [ "$CASCADE" = failed ] && { [ "$V" != error ] || [ -z "$STEP" ]; }; then
     bad "a failed cascade comes only with an error verdict and its step"
+fi
+[ -z "$SEEN_STATE" ] || [ "$SEEN_STATE" = merged ] || bad "seen [$SEEN_STATE] is not merged"
+if [ -n "$SEEN_STATE" ] && { [ "$V" != merged ] || [ -z "$PR" ]; }; then
+    bad "seen=merged comes only with a merged verdict and its pr"
 fi
 
 # A failed cascade, in the run record, before any context key: the next
@@ -261,6 +273,11 @@ esac
 [ -n "$REASON" ] && ctx_write reason "$REASON"
 [ -n "$STEP" ] && ctx_write step "$STEP"
 ctx_write body "$BODY"
+# V again: a render refusal above may have turned the verdict into an error.
+if [ "$SEEN_STATE" = merged ] && [ "$V" = merged ]; then
+    printf '%s' "$PR $CB" | koto context add "$SESSION" seen_merged >/dev/null \
+        || echo "$PROG: could not write context key seen_merged in session $SESSION; the merge will need its confirm read" >&2
+fi
 # Last, so a gate never sees a verdict whose companion keys are missing.
 ctx_write coord_verdict "$V"
 echo "$PROG: recorded coord_verdict=$V" >&2

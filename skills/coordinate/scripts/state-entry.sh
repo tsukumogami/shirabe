@@ -82,7 +82,7 @@
 #
 # Usage:
 #   state-entry.sh --session S --text-file F [--kind K] [--on <owner/repo#n>|none]
-#   state-entry.sh --session S --list
+#   state-entry.sh --session S --list [--written-since T]
 #   state-entry.sh --session S --repost N --on <owner/repo#n>
 #   state-entry.sh --session S --before-find --kind run --text-file F
 #   state-entry.sh --scope roadmap|discipline --name N --repo O/R [...]
@@ -147,6 +147,11 @@
 # prints what reading them in turn would. A read that fails, or half an entry,
 # fails the whole list with exit 2, naming the entry, rather than leaving it
 # out. A key koto answers with nothing isn't a failed read: it adds no entry.
+# The time still grows with the record and with how slow each read is.
+# --written-since T (an ISO-8601 UTC time) leaves out, unread, the entries
+# koto's log shows were last written before T (coord-log.sh keys-before), for
+# a step that asks what was written since then inside that limit. An entry
+# whose write the log doesn't show is read and listed.
 #
 # An append prints the entry's key, record/entries/<n>, or, for an outward
 # kind posted on an item, the comment's URL. A post that fails keeps the
@@ -178,7 +183,7 @@ set -uo pipefail
 
 PROG=state-entry
 HERE=$(cd "$(dirname "$0")" && pwd)
-SESSION= SCOPE= NAME= REPO= TEXTFILE= KIND=entry REPOST= ON=
+SESSION= SCOPE= NAME= REPO= TEXTFILE= KIND=entry REPOST= ON= SINCE=
 MODE=append BEFORE_FIND=0
 
 usage() { sed -n '/^# Usage:/,/^# The session gives/p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 64; }
@@ -191,12 +196,14 @@ while [ $# -gt 0 ]; do
         --text-file) [ $# -ge 2 ] || usage; TEXTFILE=$2; shift 2 ;;
         --kind) [ $# -ge 2 ] || usage; KIND=$2; shift 2 ;;
         --list) MODE=list; shift ;;
+        --written-since) [ $# -ge 2 ] && [ -n "$2" ] || usage; SINCE=$2; shift 2 ;;
         --repost) [ $# -ge 2 ] || usage; MODE=repost; REPOST=$2; shift 2 ;;
         --on) [ $# -ge 2 ] || usage; ON=$2; shift 2 ;;
         --before-find) BEFORE_FIND=1; shift ;;
         *) usage ;;
     esac
 done
+[ -z "$SINCE" ] || [ "$MODE" = list ] || usage
 ENTRY_KINDS=" entry run told pending missing pause go-ahead approval answer assignment rule end work roadmap-status hold moved takeover cost milestone-verdict milestone-failure goal-fit decisions alignment off-path "
 # off-path is reserved: the record step's state-holding.sh --off-path writes
 # it, after it re-read GitHub and wrote the row, and marks the call with
@@ -579,6 +586,12 @@ if [ "$MODE" = list ]; then
     trap 'trap "" HUP INT TERM; lib_jobs_stop; rm -rf "$WD"' EXIT
     trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
     s_entries "$WD/keys"
+    if [ -n "$SINCE" ]; then
+        bash "$HERE/coord-log.sh" keys-before --session "$ES" --prefix record/entries/ --before-time "$SINCE" > "$WD/old" 2> "$WD/k.err" \
+            || lib_die2 "cannot read when the entries were written: $(lib_scrub < "$WD/k.err")"
+        awk -v old="$WD/old" 'BEGIN { while ((getline l < old) > 0) skip[l] = 1 } !($0 in skip)' "$WD/keys" > "$WD/due" \
+            && mv "$WD/due" "$WD/keys" || lib_die2 "cannot list $ES's entries"
+    fi
     s_read_entries "$WD/keys" "$WD/entries.jsonl"
     if rs_key "$ES" record/run "$WD/run.json"; then
         AUTHOR=$(jq -r '[.[] | select(.key == "coordinator") | .value][0] // ""' "$WD/run.json") || lib_die2 "record/run is not JSON"

@@ -143,7 +143,8 @@
 #   state-confirm.sh --session S --scope roadmap|discipline --name N --repo O/R
 #                     [--verified] [--no-seal]                          (tests)
 #
-# The detail goes to context key coord/record_confirm.json as data.
+# The detail goes to context key coord/record_confirm.json as data; on
+# `waiting`, coord-verdict.sh prints its expectation and reason in the tick.
 #
 # Exit codes: 0 a verdict was printed; 2 a read failed; 64 usage.
 #
@@ -188,12 +189,14 @@ STATE_NAME=record
 T=$(mktemp -d "${TMPDIR:-/tmp}/state-confirm.XXXXXX") || lib_die2 "cannot make a temporary directory"
 trap 'rm -rf "$T"' EXIT
 
-VERDICT= REASON= SOURCE= EVT= WRITTEN= EXPECT=
+VERDICT= REASON= SOURCE= EVT= WRITTEN= EXPECT= VISIT=
 finish() {
     # event_time is the point Written: was compared with: the step's start for
-    # the steps step_start covers, else the event's own time.
-    jq -n --arg v "$VERDICT" --arg r "$REASON" --arg s "$SOURCE" --arg e "$EVT" --arg w "$WRITTEN" --arg x "$EXPECT" \
-        '{verdict: $v, reason: $r, source: $s, event_time: $e, written: $w, expectation: $x}' > "$T/detail.json"
+    # the steps step_start covers, else the event's own time. visit is the
+    # sequence of the entry this check ran for, empty when it ended before
+    # reading it: coord-verdict.sh prints a hold's detail only for its own visit.
+    jq -n --arg n "$VISIT" --arg v "$VERDICT" --arg r "$REASON" --arg s "$SOURCE" --arg e "$EVT" --arg w "$WRITTEN" --arg x "$EXPECT" \
+        '{verdict: $v, reason: $r, source: $s, event_time: $e, written: $w, expectation: $x, visit: $n}' > "$T/detail.json"
     lib_emit "$STATE_NAME" "$VERDICT" coord/record_confirm.json "$T/detail.json"
 }
 
@@ -355,7 +358,7 @@ if [ "$VERIFIED" = 1 ]; then
     if [ "${1-}" != verified ] || ! [[ $PR =~ $RE_NUM ]] || ! [[ $SHA =~ $RE_SHA ]]; then
         VERDICT=conflict; REASON="the VERIFIED capture is not verified <pr> <sha>"; finish
     fi
-    entry verified_confirm; VSEQ=$ENT_SEQ
+    entry verified_confirm; VSEQ=$ENT_SEQ VISIT=$ENT_SEQ
     [ -n "$VSEQ" ] || { VERDICT=conflict; REASON="the log has no entry into verified_confirm"; finish; }
     unit_topic "$VSEQ"
     [ -n "$UNIT" ] || { VERDICT=conflict; REASON="the log names no unit for the verified pull request"; finish; }
@@ -379,7 +382,7 @@ fi
 # The latest entry into `record`, and where it came from.
 entry record
 [ -n "$ENT_SEQ" ] || { VERDICT=conflict; REASON="the log has no entry into record"; finish; }
-ESEQ=$ENT_SEQ
+ESEQ=$ENT_SEQ VISIT=$ENT_SEQ
 SOURCE=$ENT_FROM
 # teardown_confirm is a check between destroy and record: the entry it makes
 # is read as destroy's, against the evidence submitted at destroy.

@@ -138,6 +138,10 @@ decided() {
         else empty end' | tr '\n' ' '
 }
 
+# own_keys <run>: the context keys in it, without the ones koto writes for
+# itself (koto/...): ending a run with children adds one of those.
+own_keys() { koto context list "$1" 2>/dev/null | jq -c '[.[] | select(startswith("koto/") | not)]'; }
+
 ALL_ENDED="beside=entry brief-t1=abandoned deliver-t1.step-1-2=unit_ended deliver-t1=unit_ended manager=entry scope-t1=unit_ended"
 
 echo "== a run and everything below it =="
@@ -146,7 +150,7 @@ tree
 before=$(states)
 eq "the fixture's six runs are all going" \
     "beside=entry brief-t1=open deliver-t1.step-1-2=entry deliver-t1=open_request manager=entry scope-t1=intake" "$before"
-keys=$(koto context list deliver-t1 2>/dev/null)
+keys=$(own_keys deliver-t1)
 end --session deliver-t1
 eq "exits 0" 0 "$RC"
 eq "ends the runs deepest first, the given one last" \
@@ -159,7 +163,7 @@ for s in deliver-t1 scope-t1 deliver-t1.step-1-2; do
 done
 eq "the scope run's leg says unit-ended, as a failure" '["promoted","failure","unit-ended"]' \
     "$(koto request get "$REQ" 2>/dev/null | jq -c '(.request // .).legs.scope | [.result_source, .result.status, .result.payload.outcome]')"
-eq "it writes nothing else into the run, a question included" "$keys" "$(koto context list deliver-t1 2>/dev/null)"
+eq "it writes nothing else into the run, a question included" "$keys" "$(own_keys deliver-t1)"
 
 end --session deliver-t1
 eq "a second go exits 0 and has nothing to do" "0 unit-ended deliver-t1" "$RC $OUT"

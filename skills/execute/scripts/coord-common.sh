@@ -694,11 +694,13 @@ cc_rerun_record() {
 #
 # work-on's verification-route.sh decides, over the node's own key and PR:
 # `--read --dry-run` reads each declared job's latest attempt at the record's
-# head and writes nothing (this script writes nothing anywhere), so a refused
-# job (1) or one still pending 120 minutes after the record's taken_at (3) is
-# error:execute:ci, its stderr naming each job and the node head. A pending
-# job (75) leaves the node to be evaluated, never merged. A non-draft node
-# goes to its merge verdict only when `--ready` is 0: the record filled by a
+# head and writes nothing, so a refused job (1), or one still pending 120
+# minutes after the record's taken_at or a quota still refused when the wait
+# ended (3), is error:execute:ci, its stderr naming each job and the node head.
+# The one thing written from here is the node's saved wait, which `--ready`
+# keeps when GitHub refuses it a call and drops once its reads are answered,
+# unless the call refused was a write. A pending job or a refused call (75)
+# leaves the node to be evaluated, never merged. A non-draft node goes to its merge verdict only when `--ready` is 0: the record filled by a
 # real read (the evaluate action's), every run re-read, the PR out of draft
 # and every body line linking its run. A draft node is evaluated as before;
 # the evaluate action reads and marks it ready through the route script,

@@ -332,24 +332,36 @@ prop_pinned_yq() {
 }
 
 # prop_action_pins_yq <action>: the action's yq step names one v4 release and
-# its SHA-256, and checks the download against it.
+# its SHA-256 for Linux and for macOS, names the tool each system checks with,
+# and checks the download with it.
 prop_action_pins_yq() {
-    local f=$1 name version sha run bad=0
+    local f=$1 name version system key sha tool run bad=0
     name=$(basename "$f")
     version=$(yq -r '.runs.steps[] | select(.name == "Install pinned mikefarah yq") | .env.YQ_VERSION // ""' "$f")
-    sha=$(yq -r '.runs.steps[] | select(.name == "Install pinned mikefarah yq") | .env.YQ_SHA256 // ""' "$f")
     run=$(yq -r '.runs.steps[] | select(.name == "Install pinned mikefarah yq") | .run // ""' "$f")
     case "$version" in
         v4.[0-9]*.[0-9]*) ;;
         *) echo "$name: the yq step pins no v4 release (YQ_VERSION is '$version')"; bad=1 ;;
     esac
-    if [ "${#sha}" -ne 64 ] || [ -n "$(printf '%s' "$sha" | tr -d '0-9a-f')" ]; then
-        echo "$name: the yq step's YQ_SHA256 is not a SHA-256"
-        bad=1
-    fi
+    for system in Linux macOS; do
+        case "$system" in
+            Linux) key=YQ_SHA256 tool='sha256sum' ;;
+            macOS) key=YQ_SHA256_DARWIN_ARM64 tool='shasum -a 256' ;;
+        esac
+        sha=$(K=$key yq -r '.runs.steps[] | select(.name == "Install pinned mikefarah yq") | .env[strenv(K)] // ""' "$f")
+        if [ "${#sha}" -ne 64 ] || [ -n "$(printf '%s' "$sha" | tr -d '0-9a-f')" ]; then
+            echo "$name: the yq step's $key, for $system, is not a SHA-256"
+            bad=1
+        fi
+        case "$run" in
+            *"sha=\$$key; sha_tool=($tool)"*) ;;
+            *) echo "$name: the yq step does not check the $system download's $key with $tool"; bad=1 ;;
+        esac
+    done
+    # The line in fetch_yq, not the one that looks at a cached binary.
     case "$run" in
-        *'sha256sum -c'*) ;;
-        *) echo "$name: the yq step does not check the download with sha256sum -c"; bad=1 ;;
+        *'| "${sha_tool[@]}" -c - || return 1'*) ;;
+        *) echo "$name: the yq step does not check the download with its checksum tool"; bad=1 ;;
     esac
     return "$bad"
 }
@@ -485,7 +497,7 @@ real_file() {
 real_file "check-evals runs scripts/check-evals-exist.sh on pull requests touching skills/**" \
     prop_evals_exist "$LIST"
 real_file "an entry runs this test, on changes to the files it reads" prop_runs_this_test "$LIST"
-real_file "the yq step pins one v4 release by SHA-256" prop_action_pins_yq "$SETUP_ACTION"
+real_file "the yq step pins one v4 release by SHA-256 on Linux and macOS" prop_action_pins_yq "$SETUP_ACTION"
 
 # -- mutations ----------------------------------------------------------------
 
@@ -621,7 +633,7 @@ fi
 mutate_file "the check-evals entry removed" "$LIST" check_list "has no check-evals entry" \
     '/^check-evals | /d'
 mutate_file "check-evals narrowed to one skill" "$LIST" check_list "paths do not include skills/**" \
-    's#^check-evals | pr | skills/\*\* |#check-evals | pr | skills/plan/** |#'
+    's#^\(check-evals | pr | \)skills/\*\*#\1skills/plan/**#'
 mutate_file "check-evals moved off pull requests" "$LIST" check_list "entry check-evals is not listed for pr" \
     's#^check-evals | pr |#check-evals | push |#'
 mutate_file "check-evals running another script" "$LIST" check_list "does not run scripts/check-evals-exist.sh" \
@@ -635,7 +647,15 @@ mutate_file "this test's entry no longer starting on ci-static.yml" "$LIST" chec
     "paths do not include .github/workflows/ci-static.yml" \
     '/^test-eval-workflows | /s#,\.github/workflows/ci-static\.yml,#,#'
 mutate_file "the yq step's checksum check dropped" "$SETUP_ACTION" prop_action_pins_yq \
-    "does not check the download" 's/ | sha256sum -c -//'
+    "does not check the download" 's/ | "${sha_tool\[@\]}" -c - || return 1//'
+mutate_file "the yq step's Linux checksum dropped" "$SETUP_ACTION" prop_action_pins_yq \
+    "YQ_SHA256, for Linux, is not a SHA-256" '/YQ_SHA256: /d'
+mutate_file "the yq step's Linux checksum tool replaced" "$SETUP_ACTION" prop_action_pins_yq \
+    "does not check the Linux download" 's/sha_tool=(sha256sum)/sha_tool=(true)/'
+mutate_file "the yq step's macOS checksum dropped" "$SETUP_ACTION" prop_action_pins_yq \
+    "YQ_SHA256_DARWIN_ARM64, for macOS, is not a SHA-256" '/YQ_SHA256_DARWIN_ARM64: /d'
+mutate_file "the yq step's macOS checksum tool replaced" "$SETUP_ACTION" prop_action_pins_yq \
+    "does not check the macOS download" 's/sha_tool=(shasum -a 256)/sha_tool=(true)/'
 mutate_file "the yq step's version unpinned" "$SETUP_ACTION" prop_action_pins_yq \
     "pins no v4 release" 's/YQ_VERSION: v4\.[0-9.]*$/YQ_VERSION: latest/'
 
@@ -658,8 +678,9 @@ mutate "workflow_call alone, with no workflow_dispatch" run-evals.yml prop_dispa
 # run-evals.yml's "Run evals" step, read from the real workflow, runs as the
 # job runs it (bash -eo pipefail, from the checkout's root, SKILL from the
 # input) in a fixture tree holding copies of scripts/run-evals.sh and
-# scripts/lib and one skill whose cases are all descriptions. The job passes,
-# and its log says no case ran, naming the skill, rather than 0 of 0.
+# scripts/lib and one skill whose cases are all descriptions. The job fails,
+# its log naming the skill as uncovered; with an exemption it passes, its log
+# giving the reason.
 EVAL_STEP=$(yq -r '.jobs[].steps[] | select(.name == "Run evals") | .run' "$WF_DIR/run-evals.yml")
 DESC_TREE="$T/desc-tree"
 mkdir -p "$DESC_TREE/scripts" "$DESC_TREE/skills/desc/evals" || exit 1
@@ -671,28 +692,23 @@ printf '%s\n' '{"skill_name": "desc", "evals": [{"grader": "description", "id": 
 # The runner reads the tracked files, as the job's checkout has them.
 git -C "$DESC_TREE" init -q && git -C "$DESC_TREE" add -A || exit 1
 printf '%s\n' "$EVAL_STEP" >"$T/run-evals-step.sh"
-if [ -z "$EVAL_STEP" ]; then
-    fail "run-evals.yml: the Run evals step passes a skill with only description cases" \
-        "no step named Run evals"
-else
-    step_rc=0
-    step_out=$(cd "$DESC_TREE" && SKILL=desc bash --noprofile --norc -eo pipefail "$T/run-evals-step.sh" 2>&1) ||
-        step_rc=$?
-    case "$step_out" in
-        *"no case ran: desc: only description cases"*)
-            if [ "$step_rc" -eq 0 ]; then
-                pass "run-evals.yml: the Run evals step passes a skill with only description cases, its log saying no case ran"
-            else
-                fail "run-evals.yml: the Run evals step passes a skill with only description cases" \
-                    "exit $step_rc: $step_out"
-            fi
-            ;;
-        *)
-            fail "run-evals.yml: the Run evals step passes a skill with only description cases" \
-                "exit $step_rc, no 'no case ran: desc:' line: $step_out"
-            ;;
+# eval_step <label> <want: pass|fail> <text its log must hold>
+eval_step() {
+    local label="run-evals.yml: the Run evals step $1" want=$2 text=$3 got=pass out
+    if [ -z "$EVAL_STEP" ]; then
+        fail "$label" "no step named Run evals"
+        return
+    fi
+    out=$(cd "$DESC_TREE" && SKILL=desc bash --noprofile --norc -eo pipefail "$T/run-evals-step.sh" 2>&1) || got=fail
+    case "$got:$out" in
+        "$want:"*"$text"*) pass "$label" ;;
+        *) fail "$label" "it should $want with '$text' in its log; it did $got: $out" ;;
     esac
-fi
+}
+eval_step "fails a skill with only description cases, naming it" fail "UNCOVERED desc: no script case and no exemption"
+printf '%s\n' '{"skill_name": "desc", "script_case_exemption": "It hands work to nothing.", "evals": [{"grader": "description", "id": 1, "name": "described-one", "prompt": "p", "expectations": ["e"]}]}' \
+    >"$DESC_TREE/skills/desc/evals/evals.json"
+eval_step "passes an exempt skill, printing the reason" pass "exempt: desc: It hands work to nothing."
 
 echo ""
 echo "Results: $PASSED passed, $FAILED failed"

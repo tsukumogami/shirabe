@@ -1097,9 +1097,34 @@ echo "== one reader of niwa's authority =="
 # skills/coordinate/ (comments, tests and eval prompts aside), and nothing
 # opens niwa's own record file.
 SKILL_DIR=$(cd "$HERE/.." && pwd)
+# A coordinator's brief tells its reader to run the command: that one sentence
+# is text in render-brief.sh, so there, and in no other file, that exact
+# wording is taken out before the match. sed writes to a file because `grep -q`
+# leaves a pipe at its first match, which would fail sed, and the match, under
+# pipefail. A file sed can't read counts as a match.
+BRIEF_TEXT='`niwa authority check` gives the live answer'
+names_authority() { # <file>
+    local scanned=$1
+    if [ "${1##*/}" = render-brief.sh ]; then
+        scanned=$T/scanned
+        sed "s/$BRIEF_TEXT//" "$1" > "$scanned" || return 0
+    fi
+    grep -qE '^[^#]*authority (check|show|decide|grant)' "$scanned"
+}
 runners=$(cd "$SKILL_DIR" && find . -type f ! -name '*_test.sh' ! -path '*/testdata/*' ! -path './evals/*' ! -name '*.md' -print0 \
-    | xargs -0 grep -lE '^[^#]*authority (check|show|decide|grant)' | sed 's|.*/||' | sort | tr '\n' ' ')
+    | xargs -0 grep -lE '^[^#]*authority (check|show|decide|grant)' | while IFS= read -r f; do
+        if names_authority "$f"; then printf '%s\n' "${f##*/}"; fi
+    done | sort | tr '\n' ' ')
 eq "niwa authority is run only by posture-read.sh and state-stored-set.sh" "posture-read.sh state-stored-set.sh " "$runners"
+mkdir -p "$T/scan"
+cp "$HERE/render-brief.sh" "$T/scan/render-brief.sh"
+if names_authority "$T/scan/render-brief.sh"; then bad "  ... and a copy of render-brief.sh as it is doesn't match" "matched"; else ok "  ... and a copy of render-brief.sh as it is doesn't match"; fi
+echo 'niwa authority check --json' >> "$T/scan/render-brief.sh"
+if names_authority "$T/scan/render-brief.sh"; then ok "  ... while a call added to it is caught"; else bad "  ... while a call added to it is caught" "not matched"; fi
+sed "s/$BRIEF_TEXT/&; niwa authority check --json/" "$HERE/render-brief.sh" > "$T/scan/render-brief.sh"
+if names_authority "$T/scan/render-brief.sh"; then ok "  ... and one on the brief sentence's own line"; else bad "  ... and one on the brief sentence's own line" "not matched"; fi
+printf 'echo "%s"\n' "$BRIEF_TEXT" > "$T/scan/other.sh"
+if names_authority "$T/scan/other.sh"; then ok "  ... and the brief's sentence in any other script"; else bad "  ... and the brief's sentence in any other script" "not matched"; fi
 eq "no file under skills/coordinate/ opens .niwa/authority.json" "" \
     "$(cd "$SKILL_DIR" && grep -rlF '.niwa/authority.json' . | grep -v '_test\.sh$')"
 

@@ -65,6 +65,9 @@
 #       `question <identity>`, with koto's ask and option labels. An identity
 #       that already has an entry adds only a stamped `reported again` line
 #       there, so a re-report opens nothing and releases nothing twice.
+#       The item marked `unread` (report-questions.sh adds it when koto's
+#       questions couldn't be read) needs no wording either and refuses one:
+#       it opens a proposed entry, Source `self`, in the script's own words.
 #   --take                                         decision_take
 #       The routed proposed entry to coordinator-verdict.
 #   --settle --outcome O --reason R [--accepts "<pr> <head> <check>"]... | [--accepts-file PATH]
@@ -660,7 +663,11 @@ reserved_ground() {
 # koto_facts <identity>: koto's answer to a question it shows closed, into
 # KO_AS, KO_AID (the answer's session and id), KO_O (its text, or
 # `withdrawn`), KO_WHY (its reason) and KO_BY (its decider, as the record
-# writes it), and KO_BYS (the deciding session, "" when a person decided).
+# writes it), KO_BYS (the deciding session, "" when a person decided), and
+# KO_VIA (added to decided_by, which a later run's compaction keeps while it
+# drops evidence: for an answer given through an app, the words that say so and name
+# the app; "" for any other). koto shows a question closed by such an answer
+# only on the machine that counts it, so `open` is the whole test here.
 # Reads koto decisions history into $WD/history.json, then show.
 koto_facts() {
     local id=$1
@@ -679,6 +686,10 @@ koto_facts() {
           elif .kind == "person" then "person \(.handle.value // .handle // .person.value // .person // "")"
           else (.kind // "unknown") end) | gsub("[\\[\\]]"; "") | gsub("@"; "&#64;")' "$WD/show.json")
     KO_BYS=$(jq -r '.decision.decider // {} | if .kind == "session" then (.session.value // .session // "") else "" end' "$WD/show.json")
+    # The app's name is its own word, so only plain characters of it are kept.
+    KO_VIA=$(jq -r 'if (.reading // .decision.reading) != "program" then "" else
+        (.program // "" | strings | gsub("[^A-Za-z0-9 ._-]"; "") | .[0:60]) as $p
+        | " (given through an app" + (if $p == "" then ")" else ", \($p))" end) end' "$WD/show.json")
     case "$KO_O$KO_WHY" in *$'\n'*|*$'\r'*) KO_O=$(printf '%s' "$KO_O" | tr '\r\n' '  '); KO_WHY=$(printf '%s' "$KO_WHY" | tr '\r\n' '  ') ;; esac
     return 0
 }
@@ -763,14 +774,16 @@ open-from-report)
       # An item held by a question identity is worded by koto alone.
       | ([$items[] | select((.identity // "") != "") | select($words[(.index | tostring)] != null)] | first) as $worded
       | if $worded != null then error("item \($worded.index) is question \($worded.identity), worded by its content in koto; a wording for it is refused") else . end
-      | ([$items[] | select(.kind != "withdrawal" and (.identity // "") == "") | .index | tostring]) as $need
+      | ([$items[] | select(.unread == true) | select($words[(.index | tostring)] != null)] | first) as $said
+      | if $said != null then error("item \($said.index) says which questions weren'"'"'t read, in report-questions.sh'"'"'s words; a wording for it is refused") else . end
+      | ([$items[] | select(.kind != "withdrawal" and (.identity // "") == "" and .unread != true) | .index | tostring]) as $need
       | if ($words | keys | sort) != ($need | sort) then
           error("the wording covers items [\($words | keys | sort | join(","))], and the list needs [\($need | sort | join(","))], each once") else . end
       # No wording may hold a line break: it could forge an Evidence line.
       | if any($words[] | (.question // ""), (.options // [])[]; test("[\\n\\r]")) then error("a wording holds a line break") else . end
       | reduce $items[] as $i (.;
           "\($run) report \($seq).\($i.index)" as $st
-          | ($words[($i.index | tostring)] // {}) as $wd
+          | (if $i.unread == true then {question: $i.text, options: $i.options} else $words[($i.index | tostring)] // {} end) as $wd
           | if $i.kind == "withdrawal" then
               # A withdrawal naming a question identity reaches the entry held
               # by it; any other, the entry opened from its source.
@@ -833,7 +846,7 @@ settle|escalate|hold|identity)
             [ "$KO_O" = withdrawn ] || [ "$KO_BYS" != "$SESSION" ] || refuse_reserved "$N" "$ID" settle
             [ -z "$OUTC" ] || [ "$OUTC" = "$KO_O" ] || refuse "--outcome \`$OUTC\` is not koto's answer to question $ID (\`$KO_O\`)"
             change '.entries |= map(if .decision == $n then settle("\($o); reason: \($why)"; $by) | .accepts = $acc else . end) | release | compact_except($n)' \
-                --arg n "$N" --arg o "$KO_O" --arg why "$KO_WHY" --arg by "$KO_BY" --arg acc "$ACC"
+                --arg n "$N" --arg o "$KO_O" --arg why "$KO_WHY" --arg by "$KO_BY$KO_VIA" --arg acc "$ACC"
         else
             [ -n "$OUTC" ] && [ -n "$REASON" ] || refuse "a settle needs an outcome and its reason"
             refuse_reserved "$N" "" settle
@@ -922,10 +935,10 @@ evidence|answer)
         [ "$KO_O" = withdrawn ] || [ "$KO_BYS" != "$SESSION" ] || refuse_reserved "$n" "$id" answer
         change 'if stamped("wait"; $seq) then error("this answer is already recorded") else . end
           | .entries |= map(if .decision == $n then
-              add_ev(ev_line($by; "\($run) wait \($seq)"; "koto answer \($as):\($aid): \($o)"))
-              | (if .state == "settled" then . else settle("\($o); reason: \($why)"; $by) end) else . end)
+              add_ev(ev_line($by; "\($run) wait \($seq)"; "koto answer \($as):\($aid)\($via): \($o)"))
+              | (if .state == "settled" then . else settle("\($o); reason: \($why)"; $by + $via) end) else . end)
           | release | compact_except($n)' \
-            --arg n "$n" --arg o "$KO_O" --arg why "$KO_WHY" --arg by "$KO_BY" --arg seq "$seq" --arg as "$KO_AS" --arg aid "$KO_AID"
+            --arg n "$n" --arg o "$KO_O" --arg why "$KO_WHY" --arg by "$KO_BY" --arg seq "$seq" --arg as "$KO_AS" --arg aid "$KO_AID" --arg via "$KO_VIA"
         write
     }
     # decision_next routed `unrecorded-answer <n> koto`: koto shows entry n's

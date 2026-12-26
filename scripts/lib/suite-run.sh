@@ -141,6 +141,13 @@
 #   `::error title=<name>::` line naming it and its exit code. Every suite
 #   runs whatever the ones before it did.
 #
+#   Two more lines are printed as they happen, outside any group:
+#     <label>: <UTC time> start <name>; running: <names>
+#     <label>: <UTC time> end <name>, <result> in <n> s; running: <names>
+#   `running` lists the suites running just after the event, or `none`, so
+#   the last such line of a job cut off at its time limit names what it was
+#   waiting for (shirabe#3231).
+#
 # What a suite starts with
 #   The same as when it is run by hand, at any SUITE_JOBS, but for its stdin
 #   and what the gh guard below changes (PATH, the GitHub tokens and
@@ -220,29 +227,35 @@
 #
 # The gh guard:
 #   Tests don't depend on GitHub or on the caller's sign-in. Every suite the
-#   engine starts for scripts/run-suites.sh begins with a `gh` first on PATH
-#   that records its arguments and refuses, and with the GitHub tokens unset. A
-#   suite whose run left a record fails, whatever its
-#   own exit status: a program under test can take the refusal as "not signed
-#   in" and carry on. A suite with its own stand-in first on PATH never reaches
+#   engine starts begins with a `gh` first on PATH that records its arguments
+#   and refuses, and with the GitHub tokens unset. A suite whose run left a
+#   record fails, whatever its own exit status: a program under test can take
+#   the refusal as "not signed in" and carry on. A suite with its own stand-in first on PATH never reaches
 #   the recorder. One that needs the real gh runs the one at
 #   SHIRABE_TEST_REAL_GH (its path, empty when there is none), with the reason
 #   written beside the call. It signs in with gh's stored sign-in, or with a
 #   token the person running it sets under a name that test chooses.
 #   scripts/lib/cargo-test-runner.sh gives cargo's test programs the same guard.
 #
-#   What it doesn't cover: suites that scripts/check-skill.sh and
-#   scripts/check-bash-floor.sh start with their own launchers have no guard
-#   (a skill whose runner is scripts/run-suites.sh, as work-on's is, has it).
-#   skills/coordinate/scripts/run-tests.sh replaces PATH, so its suites get that
-#   runner's own `gh`, which refuses and records nothing. And the guard sees only
-#   a `gh` found through the PATH it set: not one named by its full path, nor one
-#   found on a PATH the test sets itself.
+#   scripts/check-skill.sh and scripts/check-bash-floor.sh have launchers of
+#   their own and use the same guard; check-skill.sh runs its validate step and
+#   its script cases under it too. skills/coordinate/scripts/run-tests.sh
+#   replaces PATH, and keeps the recorder first on the one it makes.
 #
+#   What it doesn't cover: the guard sees only a `gh` found through the PATH it
+#   set: not one named by its full path, nor one found on a PATH the test sets
+#   itself.
+#
+#   suite_run_gh_recorder <dir>
+#       Make the recorder, <dir>/gh, in a directory that doesn't exist yet, and
+#       change nothing else: for a runner whose suites don't inherit this
+#       shell's environment. Returns 1, with a reason on stderr, when it can't
+#       be made or doesn't record.
 #   suite_run_gh_guard <dir>
-#       Make the recorder in <dir>, a directory that doesn't exist yet, and
-#       change this shell's environment as above. Returns 1, with a reason on
-#       stderr, when the recorder can't be made or doesn't record.
+#       Make the recorder in <dir> and change this shell's environment as
+#       above. SR_GH_DIR is <dir>, for a SUITE_RUN_EXEC that replaces PATH and
+#       has to keep the recorder first on it. Returns 1 as
+#       suite_run_gh_recorder does.
 #   suite_run_gh_calls <dir>
 #       Print the recorded calls, one `gh <arguments>` line each.
 #
@@ -605,8 +618,8 @@ suite_run_exec_default() {
     suite_run_direct env -u SUITE_SLICE -u SUITE_SLICE_COSTS bash -o pipefail -c "$2"
 }
 
-suite_run_gh_guard() {
-    local dir=$1 real
+suite_run_gh_recorder() {
+    local dir=$1
     if ! mkdir "$dir" || ! : > "$dir/calls"; then
         echo "gh guard: cannot write in $dir" >&2
         return 1
@@ -626,6 +639,11 @@ EOF_GH
         echo "gh guard: the recorder in $dir does not record" >&2
         return 1
     fi
+}
+
+suite_run_gh_guard() {
+    local dir=$1 real
+    suite_run_gh_recorder "$dir" || return 1
     # Under another guard the first gh on PATH is that guard's recorder, so
     # the path it exported stands.
     if [ -z "${SHIRABE_TEST_REAL_GH+set}" ]; then
@@ -634,6 +652,7 @@ EOF_GH
     fi
     unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN
     export PATH="$dir:$PATH"
+    SR_GH_DIR=$dir
 }
 
 suite_run_gh_calls() {
@@ -664,6 +683,20 @@ _sr_launch() {
     ) &
     SR_PID[$i]=$!
     SR_RUNNING="$SR_RUNNING $i"
+    _sr_event "start ${SR_NAME[$i]}"
+}
+
+# _sr_event <text>: print one start or end line. A suite in SR_RUNNING whose
+# state is no longer `pending` has been reported, and only waits for
+# _sr_collect to drop it. Without a `date` the line goes out without a time.
+_sr_event() {
+    local i now names=""
+    now=$(date -u +%H:%M:%SZ 2>/dev/null)
+    for i in $SR_RUNNING; do
+        [ "${SR_STATE[$i]}" = pending ] || continue
+        names="$names${names:+, }${SR_NAME[$i]}"
+    done
+    echo "$(_sr_label): ${now:+$now }$1; running: ${names:-none}"
 }
 
 # _sr_title <name>: the name as an annotation's title property, where GitHub
@@ -757,6 +790,7 @@ EOF
     else
         SR_STATE[$i]=passed
     fi
+    _sr_event "end $name, ${SR_STATE[$i]} in ${secs:-?} s"
 }
 
 # _sr_collect: report every running suite that has ended.

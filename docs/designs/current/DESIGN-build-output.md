@@ -396,7 +396,11 @@ worktree, at either terminal, from its directive, when the owned pull
 request's hosted CI is green, or, in a repo with no hosted checks, at that
 successful end alone (R6). With hosted CI present and not green the tree
 stays. It never cleans at `plan_completion`, or on `done_blocked`, which
-`ci_monitor` and `merge_route` can both reach.
+`ci_monitor` and `merge_route` can both reach. (Amended 2026-12-23:
+`closing_check` and `run_brief` now stand between `merge_route` and those
+states, so it is `run_brief` that hands an already-merged pull request to
+`merge_confirm` and an awaiting one to `ready_awaiting_merge`. `done_blocked`
+can follow either of the two as well.)
 
 The coordinated template, `execute-coordinated.md`, has no
 `plan_completion` state. Its successful ends are `ready_awaiting_merge`,
@@ -417,7 +421,9 @@ another repository, the cancel-after-merge fallback reads the coordination
 checkout's floor list and can't match, so a merged node there whose only
 non-green checks are cancelled floor runs keeps its tree. `paused_awaiting_merges`,
 `done_blocked` and `done_error` aren't successful ends, and none of them
-cleans.
+cleans. (Amended 2026-12-23: a ready or merged verdict passes `closing_check`
+and `run_brief` first here too, so `run_brief`, not `coord_verdict`, routes to
+`ready_awaiting_merge`.)
 
 The call runs after the run has reached one of the two successful
 terminals, `merged` or `ready_awaiting_merge`, in each template: their
@@ -441,6 +447,8 @@ gate does. No state, edge or reason in either template changes, and
 `paused_awaiting_merges` carry no call. No structure-test invariant changes
 either: `merged` is still reached only from `merge_confirm` and
 `coord_merge_confirm`, and the coordinated template keeps its nine states.
+(Amended 2026-12-23: it has eleven since `closing_check` and `run_brief` came
+in; `merged` is still reached only from those two.)
 
 `build-output-end.sh` reads the run record with `run-record-lib.sh` and
 writes none of it. For each `run/cleanup/<id>` it first checks the recorded

@@ -199,7 +199,7 @@ Re-run attempt <n> at `<head>`: `<id>` failed[, `<id>` timed out]; reason `<reas
 - The last part says what the next attempt showed, `passed`, `failed` or
   `timed out`: the ledger's line for attempt n+1, or, for the last archived
   attempt, the run's settled verification result at the same head. A command whose
-  `outcome` there is `skipped-no-signoff` is neither a pass nor a failure. When
+  `outcome` there is `skipped-no-signoff` or `definition-changed` is neither a pass nor a failure. When
   every other command passed, the attempt `passed`, and the line names each skipped
   one, `` `<id>` skipped ``, after it. Never write `` `<id>` passed `` for a command
   that passed in neither attempt. The gate refuses it when it has the next attempt's
@@ -219,11 +219,15 @@ the shared PR is checked at the owning `/execute` session's `pr_finalization`, b
 
 ### Verification settled on hosted CI (the hosted-of-record route)
 
-A run whose local verification timed out, with no check failed, may have taken
+A run whose local verification timed out, or skipped a check that hadn't passed when
+last run at the same head and merge-base, or whose commit changes a coverage unit's
+definition, with no check failed, may have taken
 the hosted-of-record route at `verification`'s timed-out hold. It then has the
 koto key `hosted_of_record` for this head. What the local run cut off or never
 started rests on the hosted checks alone, so the Verification part never says the
-timed-out check passed locally. The pull request follows a different rule from the
+check passed locally; for a skipped one it says that the check failed or timed out here,
+was then skipped, and rests on its hosted job; for a changed unit, that the local runner
+doesn't run a unit whose definition the branch changes. The pull request follows a different rule from the
 first push:
 
 - Open it as a draft, with the body passed by file:
@@ -254,10 +258,16 @@ with
 `"${CLAUDE_PLUGIN_ROOT}/skills/work-on/scripts/verification-route.sh" --mark-ready --session <session>`,
 which re-reads
 the pull request's head and runs `gh pr ready` only when it is still the
-record's. Don't run `gh pr ready` by hand, and don't fill the record yourself:
+record's. While the record exists, don't run `gh pr ready` by hand, and never fill the
+record yourself:
 `ci_monitor`'s `hosted_settled` gate re-reads every run and sends a record it
 can't confirm back to the read. Any commit after the route was taken voids it,
 and the run verifies the new head afresh.
+
+A later run at the same head that replaces the result (a re-run, or a twin that is
+gone) removes the record, and `hosted_record` isn't reached. When that run passes and
+the pull request is still a draft opened for the route, take the `Hosted of record:`
+lines and their reason out of its body and mark it ready with `gh pr ready`.
 
 ### A repository with no hosted CI
 
@@ -341,15 +351,17 @@ then sends a root to the cascade and a child to `done` (the `is_root` gate).
 That includes a pull request GitHub reports MERGED whose
 only non-green checks are cancelled runs of the repo's macOS floor workflows:
 the gate passes it, and `ci_cancelled_after_merge.txt` in context names the
-cancelled checks for the final report. A failed or pending check, and a cancel
-on an open pull request, still fail it.
+cancelled checks for the final report. A failed or pending check, a cancel on
+an open pull request, and a job stopped at its time limit (which GitHub also
+reports as cancelled) or cancelled for an unknown reason still fail it.
 
 When the merge-base's verification map carries `always_required`, "every check"
 is the relevant set: the selected commands' hosted twins and that list, from the
 merge-base's map and the current default branch's (`relevant_checks.txt` in
 context). Each must pass; a skipped twin isn't passed. A failing check outside the
 set doesn't hold the run: the gate comments on it once per head and lists it in
-`ci_outside_failures.txt`, which the final report names. Don't fix or wait for it
+`ci_outside_failures.txt`, which the final report names (a line ending in
+`reason-unknown` as cancelled, not known why). Don't fix or wait for it
 in this run. `CI_WAIT=all` waits on every check.
 
 A pull request with no checks at all fails it too. Just after a push, before

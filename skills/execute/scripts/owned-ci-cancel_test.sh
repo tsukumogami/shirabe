@@ -81,6 +81,9 @@ mkdir -p "$T/bin" || exit 1
 # gh:
 #   api user                          {"login": $ME}
 #   api repos/<R>                     its default branch, main
+#   api repos/<R>/check-runs/<id>/annotations  $FIX/notes-<id>.json, or
+#                                     without one a run the closed PR's own
+#                                     workflow cancelled
 #   api repos/<R>/actions/runs/<id>   the run's path, from $FIX/runs
 #                                     (`<repo> <id> <path>` lines), else a 404
 #   pr list --state <s>               $FIX/prs.json, filtered by state as gh
@@ -111,6 +114,12 @@ pr_file() {
 }
 case "$1 ${2:-}" in
     "api user") echo "{\"login\": \"${GH_LOGIN:-octo}\"}" | out ;;
+    "api repos/"*/check-runs/*/annotations*)
+        id=${2#*/check-runs/}
+        id=${id%%/*}
+        if [ -f "$FIX/notes-$id.json" ]; then cat "$FIX/notes-$id.json"
+        else echo '[{"annotation_level": "failure", "message": "The run was canceled by @github-actions[bot]."}]'; fi
+        ;;
     "api repos/"*/actions/runs/*)
         path="${2#repos/}"
         repo="${path%/actions/runs/*}"
@@ -315,6 +324,22 @@ pr 7 MERGED "$MINE" UNKNOWN -- "$CANCEL_REG"
 run_fallback "$REPO" execute-x --owned --repo "$R" --head "$BRANCH" --state open --session execute-x
 expect_exit "--owned with --state open finds no MERGED PR, so it blocks" 1
 expect_no_note "--owned with --state open records no note"
+
+# --- a floor job stopped at its time limit isn't resolved (#3211) -------------
+fixture
+pr 7 MERGED "$MINE" UNKNOWN -- "$PASS_CHECK" "$CANCEL_REG" "$CANCEL_COORD"
+echo '[{"annotation_level": "failure", "message": "The job has exceeded the maximum execution time of 45m0s"}]' > "$FIX/notes-4.json"
+run_fallback "$REPO" execute-x --owned "${LOOKUP[@]}"
+expect_exit "--owned: a floor job stopped at its time limit blocks" 1
+expect_no_note "--owned: a floor job stopped at its time limit records no note"
+case "$ERR" in
+    *"test-coordinate-scripts (macos-latest)"*"at its time limit"*) pass "--owned: the job is named on stderr" ;;
+    *) fail "--owned: stderr doesn't name the job at its time limit: $ERR" ;;
+esac
+case "$ERR" in
+    *failing_unresolvable*) fail "--owned: stderr offers an outcome /execute's directive rules out for a MERGED PR: $ERR" ;;
+    *) pass "--owned: stderr offers no outcome a MERGED PR can't submit" ;;
+esac
 
 # --- an open PR with a floor cancel: blocks -----------------------------------
 fixture

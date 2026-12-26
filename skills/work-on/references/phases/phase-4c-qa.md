@@ -9,7 +9,7 @@ Run QA validation after code review passes. The tester agent validates that the 
 Spawn the tester agent using the Task tool. The tester:
 1. Reads the implementation's acceptance criteria from the packet
 2. Reads any project test plan
-3. Exercises the implementation against the acceptance criteria
+3. Exercises the implementation against the acceptance criteria, running any real koto by the seat preamble's rule for it, in `review-seat-commissioning.md`
 4. Reports pass/fail per AC with evidence
 5. Judges each test the packet's `## Test changes` section lists as edited: `corrects` when the edit fixes a test that checked the wrong thing, `weakens` when it checks less than before or something easier to pass, running the test against the change where that settles it
 

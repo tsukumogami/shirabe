@@ -363,12 +363,12 @@ pub fn typed_recently(turn: &Turn, run_mode: RunMode, now_ms: Option<i64>) -> bo
 }
 
 /// The labels the capture showed for turns no person typed.
-const NOT_TYPED_TURN_ORIGINS: [&str; 4] = ["task_notification", "scheduled", "peer", "system"];
-const NOT_TYPED_ORIGIN_KINDS: [&str; 2] = ["task-notification", "peer"];
+pub const NOT_TYPED_TURN_ORIGINS: [&str; 4] = ["task_notification", "scheduled", "peer", "system"];
+pub const NOT_TYPED_ORIGIN_KINDS: [&str; 2] = ["task-notification", "peer"];
 /// The prompt sources the capture showed for text a person entered: typed,
 /// typed while a turn was running, and a suggested prompt the person
 /// accepted. A typed slash command carries none.
-const TYPED_PROMPT_SOURCES: [&str; 3] = ["typed", "queued", "suggestion_accepted"];
+pub const TYPED_PROMPT_SOURCES: [&str; 3] = ["typed", "queued", "suggestion_accepted"];
 
 /// The longest record line the guard buffers. A longer line that names the
 /// turn leaves its origin not established.

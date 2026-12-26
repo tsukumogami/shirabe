@@ -11,17 +11,23 @@
 #   status        koto's: in-effect, reversed or refused
 #   decider       {kind} plus, for a session decider, its `session`, and for
 #                 a person, the `entering` session and the `surface`
-#                 (terminal, forge or relay)
+#                 (terminal, forge, relay or program)
 #   time          the decision's time, as koto recorded it
 #   reading       koto's `reading` of the decision, the top-level field
 #                 `decisions show` prints and nothing else: `verified` for a
-#                 person's answer to a prompt this host checked, `a remote
-#                 session's answer` for one read from a store that didn't
+#                 person's answer to a prompt this host checked, `program`
+#                 for one given through an app, `a remote session's answer` for one read from a store that didn't
 #                 check it; koto prints none for a decision with no prompt
 #                 behind it (a session's decision, a person judgment), read
 #                 null. The stored decision body's fields are never read for
 #                 it, since koto puts the verified reading at the top level
 #                 alone
+#   program, counted
+#                 only for a decision koto reads `program`, an answer given
+#                 through an app: the app's name, on its own word, and
+#                 whether koto says the answer counts on this machine (true,
+#                 false, or null when koto doesn't say). The reading is the
+#                 same either way, so a reader needs both
 #   governs       koto's `governs` for an `answer`: true while it is the
 #                 answer in effect on its question, false once another answer
 #                 governs or when koto doesn't count it; null for anything
@@ -433,7 +439,7 @@ jq -c --slurpfile content "$D/content" --slurpfile writer "$D/writer" --arg q "$
         if type != "object" then {kind: null}
         elif .kind == "session" then {kind: "session", session: (.session.value | clean)}
         elif .kind == "person" then {kind: "person", entering: (.entering.session.value | clean),
-            surface: (.surface | if . == "terminal" or . == "forge" or . == "relay" then . else null end)}
+            surface: (.surface | if . == "terminal" or . == "forge" or . == "relay" or . == "program" then . else null end)}
         else {kind: (.kind | clean)} end;
     .decision as $d
     | $content[0] as $c
@@ -471,6 +477,8 @@ jq -c --slurpfile content "$D/content" --slurpfile writer "$D/writer" --arg q "$
             reversal_reason: (if .status == "reversed" then (.reversed_by.reason | clean) else null end)
         }
     }
+    + (if .reading != "program" then {} else
+        {program: (.program | clean), counted: (.counted | if type == "boolean" then . else null end)} end)
     + (if $writer[0] == null then {} else
         {reason_full: ($d.reason | if type == "string" then explode | map(select(. >= 32 and (. < 127 or . > 159))) | implode else null end),
          writer: $writer[0]} end)

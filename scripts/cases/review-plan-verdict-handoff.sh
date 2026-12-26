@@ -15,7 +15,7 @@
 #            give it is the one written in it, with an "On" section to act on.
 #   fields   the verdict's block holds each field Phase 6 logs and, for a
 #            loop-back, each one the loop-back phase Phase 6 executes and
-#            Phases 1, 3 and 4 take from it.
+#            Phases 1, 3, 4 and 5 take from it.
 #   keys     the resume rows, the loop-back phase, the phases it re-enters and
 #            Phase 7 all look for the key that was written.
 #   targets  each loop_target the verdict may name has a removal sequence and
@@ -264,14 +264,17 @@ if hand_back loop-back '## Output: Loop-back'; then
     # names what it takes from it in backticks.
     p3=$(section "$PLAN_PHASES/phase-3-decomposition.md" '### Review Hints on a Loop-back')
     p4=$(awk '/^\*\*Loop-back round\*\*/ { on = 1 } on && /^#/ { exit } on' "$PLAN_PHASES/phase-4-agent-generation.md")
+    p5=$(section "$PLAN_PHASES/phase-5-dependencies.md" "### 5.1a Answer the Review's Findings (every input type)")
     key_in() { printf '%s\n' "$1" | flat | grep -oE 'key `[^`]*` exists' | sed -n 1p | sed 's/^[^`]*`\(.*\)`.*/\1/'; }
     looks_for "loop-back: Phase 1" "$(key_in "$p1")"
     looks_for "loop-back: Phase 3" "$(key_in "$p3")"
     looks_for "loop-back: Phase 4" "$(key_in "$p4")"
+    looks_for "loop-back: Phase 5" "$(key_in "$p5")"
     has_fields "loop-back: the verdict holds the round Phase 1 carries over" "$written" \
         "$(printf '%s\n' "$p1" | flat | grep -oE 'Read `[a-z_]+` from the loopback key' | sed 's/^[^`]*`\(.*\)`.*/\1/')"
     has_fields "loop-back: the verdict holds each field Phase 3 takes" "$written" "$(printf '%s\n' "$p3" | names_in)"
     has_fields "loop-back: the verdict holds each field Phase 4 takes" "$written" "$(printf '%s\n' "$p4" | names_in)"
+    has_fields "loop-back: the verdict holds each field Phase 5 takes" "$written" "$(printf '%s\n' "$p5" | names_in)"
 fi
 
 echo ""

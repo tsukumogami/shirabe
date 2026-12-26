@@ -292,7 +292,7 @@ if [ "$RC" -eq 0 ] && has_line "Eval check host: $HOST" \
   && has_line "PASS 1 one" && has_line "PASS 2 two" \
   && [ "$(grep -c '^PASS ' <<<"$OUT")" = 3 ] \
   && has_line "DESCRIBED 1 described-one" && ! has_text "REFUSED" \
-  && has_line "warning: uncovered: gamma" \
+  && has_text "UNCOVERED gamma: no script case and no exemption" \
   && has_line "script cases: 3 of 3 passed" \
   && [ "$(grep -cx 'script cases: 3 of 3 passed' <<<"$OUT")" = 2 ] \
   && has_line "model-graded cases: not run" \
@@ -333,7 +333,7 @@ new_case
 write_evals gamma "{\"skill_name\": \"gamma\", \"evals\": [{\"grader\": \"description\", \"id\": 1, \"name\": \"described-one\", \"prompt\": \"p\", \"assertions\": [\"a\"]}, $(script_case 2 gamma two)]}"
 commit_all covered
 run_check "" 0.41.0
-if [ "$RC" -eq 0 ] && has_line "uncovered skills: none" && ! has_text "warning: uncovered:" \
+if [ "$RC" -eq 0 ] && has_line "uncovered skills: none" && ! has_text "UNCOVERED" \
   && [ "$(grep -A1 -x 'model-graded cases: not run' <<<"$OUT" | tail -n 1)" = "uncovered skills: none" ]; then
   pass "with a script case in every skill the uncovered line says none"
 else

@@ -62,6 +62,9 @@ if [ "$name" = git ]; then
         if [ "$skip" = 1 ]; then skip=0; continue; fi
         case "$a" in -c|-C) skip=1 ;; --*) ;; *) sub=$a; break ;; esac
     done
+    # A git-<subcommand>.sleep file delays each such read by the real git, the
+    # way a loaded runner does, without loading the host.
+    if [ -f "$STUB_DIR/git-$sub.sleep" ]; then sleep "$(cat "$STUB_DIR/git-$sub.sleep")"; fi
     [ "$sub" = ls-remote ] || exec "$REAL_GIT" "$@"
     # A private repository (the case holds a "private" file) answers ls-remote
     # only when the call's own credential config yields the gh login's token,
@@ -146,12 +149,17 @@ rc=$(cat "$STUB_DIR/$key.rc.$n" 2>/dev/null || echo 0)
 jqexpr=""
 prev=""
 for a in "$@"; do [ "$prev" = --jq ] && jqexpr=$a; prev=$a; done
-[ -f "$STUB_DIR/$key.out.$n" ] || { [ -f "$STUB_DIR/$key.out.all" ] && cp "$STUB_DIR/$key.out.all" "$STUB_DIR/$key.out.$n"; }
-if [ -f "$STUB_DIR/$key.out.$n" ]; then
+# An .out.all file answers every call without an .out.<N> of its own. It is
+# read in place: two of the inventory's parallel jobs can draw the same N, and
+# one could then read a copy the other was still writing. That's one way the
+# failure in shirabe#690 could have come about; its cause isn't known.
+served="$STUB_DIR/$key.out.$n"
+[ -f "$served" ] || served="$STUB_DIR/$key.out.all"
+if [ -f "$served" ]; then
     if [ "$name" = gh ] && [ -n "$jqexpr" ] && [ "$rc" = 0 ]; then
-        jq -r "$jqexpr" < "$STUB_DIR/$key.out.$n" || exit 1
+        jq -r "$jqexpr" < "$served" || exit 1
     else
-        cat "$STUB_DIR/$key.out.$n"
+        cat "$served"
     fi
 fi
 exit "$rc"
@@ -175,15 +183,58 @@ fail_with() { echo "$3" > "$CASE/$1.rc.$2"; [ -n "${4-}" ] && printf '%s' "$4" >
 # manager's own workspace root: they run from $T/ws, a workspace root, with
 # DC_CLAUDE_HOME at an empty job store unless the case names one.
 mkdir -p "$T/ws/.niwa" "$T/claude-empty/jobs" && : > "$T/ws/.niwa/workspace.toml"
+# The read and board deadlines default to 60s, the most the script accepts, so
+# a case decides on what the script concludes and not on how loaded the host
+# is: a read that runs past its deadline gives another answer. A case about a
+# late or hung read sets DL or BDL lower.
 run() {
     local dir=.
     case "$1" in host|teardown) dir=$T/ws ;; esac
     (cd "$dir" && STUB_LOG="$CASE/log" STUB_DIR="$CASE" PATH="$T/bin:$PATH" DC_CLAUDE_HOME="${DC_CLAUDE_HOME:-$T/claude-empty}" \
-      RECONCILE_READ_DEADLINE="${DL:-5}" RECONCILE_BOARD_DEADLINE="${BDL:-5}" "$BASH" "$S" "$@")
+      RECONCILE_READ_DEADLINE="${DL:-60}" RECONCILE_BOARD_DEADLINE="${BDL:-60}" "$BASH" "$S" "$@")
 }
-expect() {  # expect <label> <jq predicate> <output>
-    if printf '%s' "$3" | jq -e "$2" >/dev/null 2>&1; then ok "$1"; else bad "$1" "$3 | log: $(cat "$CASE/log")"; fi
+# expect <label> <jq predicate> <output>. A miss names the output's unchecked
+# clones and their reasons on the FAIL line, the one line a CI summary keeps.
+expect() {
+    local unchecked
+    if printf '%s' "$3" | jq -e "$2" >/dev/null 2>&1; then ok "$1"; return; fi
+    unchecked=$(printf '%s' "$3" | jq -r '[.items[]? | select(.kind == "unchecked") | "\(.clone)=\(.path)"] | join(", ")' 2>/dev/null)
+    bad "$1${unchecked:+ (unchecked: $unchecked)}" "$3 | log: $(cat "$CASE/log")"
 }
+# A case with a slow or hung read runs beside the cases after it, so its wait
+# adds little to the file's time: later <run's arguments> starts it for the
+# current case, and collect <case directory> waits for it, makes that case the
+# current one again and leaves its output in $out and the seconds it ran in
+# $took. A case started with later
+# reads a fixture nothing changes afterwards. later's caller sets DL or a PATH
+# for the one call.
+#
+# A case about a held read that comes after others gives every read HELD_DL
+# seconds, since the script has one deadline for all of them and the reads
+# before the held one have to finish inside it. Where the held read is the first
+# one, or any late read gives the same answer, the case keeps a deadline of a
+# second or two. The held read sleeps HANG seconds, so only the deadline can
+# end it.
+HELD_DL=30
+HANG=90
+later() {
+    {
+        began=$(date +%s)
+        out=$(run "$@" 2>/dev/null)
+        echo $(( $(date +%s) - began )) > "$CASE/later.took"
+        printf '%s' "$out" > "$CASE/later.out"
+    } &
+    echo $! > "$CASE/later.pid"
+}
+collect() {
+    CASE=$1
+    wait "$(cat "$CASE/later.pid")"
+    out=$(cat "$CASE/later.out")
+    took=$(cat "$CASE/later.took")
+}
+# was_slow <label>: the collected case really had its 6s read. A stub the
+# script no longer reaches would leave the case passing with nothing slow in it.
+was_slow() { if [ "$took" -ge 6 ]; then ok "$1"; else bad "$1" "took ${took}s"; fi; }
 
 VH=1111111111111111111111111111111111111111
 LH=2222222222222222222222222222222222222222
@@ -529,10 +580,11 @@ serve koto-history 1 "$OPEN_H"
 fail_with koto-content 1 4 '{"code":"decision_not_found"}'
 expect "a content read koto refuses gives no wording, not a refusal" '.status == "ok" and .open == true and .wording == null' "$(run escalated --identity "$QID")"
 new_case escalated-content-slow
+CONTENT_HELD=$CASE
 serve koto-history 1 "$OPEN_H"
 serve koto-content 1 "$OPTS"
-echo 4 > "$CASE/koto-content.sleep.1"
-expect "a content read past its deadline gives no wording" '.status == "ok" and .open == true and .wording == null' "$(DL=1 run escalated --identity "$QID")"
+echo "$HANG" > "$CASE/koto-content.sleep.1"
+DL=$HELD_DL later escalated --identity "$QID"
 for junk in 'not json' '[1,2]' '{"options":[]}' '{"options":[{"label":"","reason":"r"},{"label":"b","reason":"s"}]}' '{"need":"credential"}' "$OPTS $OPTS"; do
     new_case escalated-junk
     serve koto-history 1 "$OPEN_H"
@@ -628,9 +680,9 @@ expect "an unread private clone lists no verdict on its commits" '[.items[] | se
 [ -e "$CASE/clone-helper-ran" ] && bad "the clone's own credential helper never runs" || ok "the clone's own credential helper never runs"
 # The refs read runs past its deadline: unchecked, naming the timeout.
 inv_case inventory-refs-late
-echo 4 > "$CASE/ls-remote.sleep.1"
-out=$(DL=1 run inventory --path "$I")
-expect "a refs read past its deadline marks the clone unchecked, naming the timeout" '.items | any(.kind == "unchecked" and .clone == "repo" and .path == "remote refs could not be read: the read timed out after 1s")' "$out"
+REFS_HELD=$CASE
+echo "$HANG" > "$CASE/ls-remote.sleep.1"
+DL=$HELD_DL later inventory --path "$I"
 
 new_case inventory-missing
 expect "a missing instance directory: inventory not taken" '.status == "not_verified" and (.reason | test("not found"))' "$(run inventory --path "$T/no-such-instance")"
@@ -703,14 +755,11 @@ pool_case() {
     for k in 1 2 3; do printf 'ref: refs/heads/main\tHEAD\n%s\tHEAD\n%s\trefs/heads/main\n' "$M3" "$M3" > "$CASE/ls-remote.out.$k"; done
     mktree "$R3" "$M3"
 }
-# 60s is the script's clamp maximum, so a loaded runner can't push these reads past it (shirabe#1871).
-DL=60
 pool_case inventory-serial
 SER=$(RECONCILE_INV_PARALLEL=1 run inventory --path "$I3" | jq -c 'del(.read_at)')
 pool_case inventory-pool
 POOL=$(run inventory --path "$I3" | jq -c 'del(.read_at)')
 if [ -n "$SER" ] && [ "$SER" = "$POOL" ]; then ok "the pool lists what a serial read does"; else bad "the pool lists what a serial read does" "serial: $SER | pool: $POOL"; fi
-unset DL
 
 # The default branch's tree is read only when something is compared with it
 # (shirabe#750): never for a clean clone, once for one with a changed file,
@@ -730,6 +779,13 @@ lazy_case inventory-lazy-clean
 out=$(run inventory --path "$I6")
 expect "a clean clone lists nothing" '.status == "ok" and (.items | length) == 0' "$out"
 [ "$(tree_reads)" = 0 ] && ok "a clean clone: the default branch's tree is not read" || bad "a clean clone: the default branch's tree is not read" "$(tree_reads) reads"
+# The same clone as it stands now, its refs read taking 6s as on a loaded
+# runner (shirabe#2091). A copy, since the cases below change the clone.
+cp -R "$I6" "$T/inst6-slow"
+lazy_case inventory-lazy-clean-slow
+LAZY_SLOW=$CASE
+echo 6 > "$CASE/ls-remote.sleep.1"
+later inventory --path "$T/inst6-slow"
 echo edited >> "$R6/a.txt"
 lazy_case inventory-lazy-dirty
 out=$(run inventory --path "$I6")
@@ -813,6 +869,12 @@ mkdir -p "$I7/r"; ln -s "$T/elsewhere/real/.git" "$I7/r/.git"
 new_case inventory-gitlink
 out=$(run inventory --path "$I7")
 expect "a clone whose .git is a symlink out of the instance is unchecked" '.items | any(.kind == "unchecked" and (.path | test("symlink")))' "$out"
+# The clone search, the one read whose lateness changes this answer, takes 6s.
+new_case inventory-gitlink-slow
+GITLINK_SLOW=$CASE
+mkdir -p "$CASE/bin"
+printf '#!/bin/sh\nsleep 6\nexec "%s" "$@"\n' "$(command -v find)" > "$CASE/bin/find"; chmod +x "$CASE/bin/find"
+PATH="$CASE/bin:$PATH" later inventory --path "$I7"
 I8="$T/inst8"; mkdir -p "$I8/r" "$T/wt-elsewhere"
 git -C "$I8/r" init -q -b main; git -C "$I8/r" remote add origin https://github.com/acme/widgets.git
 git -C "$I8/r" config core.worktree "$T/wt-elsewhere"
@@ -821,6 +883,13 @@ printf 'ref: refs/heads/main\tHEAD\n%s\trefs/heads/main\n' "$M6" > "$CASE/ls-rem
 mktree "$R6" "$M6"
 out=$(run inventory --path "$I8")
 expect "a clone whose working tree is set outside is unchecked" '.items | any(.kind == "unchecked" and (.path | test("core.worktree")))' "$out"
+# Its rev-parse reads take 6s each (shirabe#1837).
+new_case inventory-coreworktree-slow
+COREWT_SLOW=$CASE
+printf 'ref: refs/heads/main\tHEAD\n%s\trefs/heads/main\n' "$M6" > "$CASE/ls-remote.out.all"
+mktree "$R6" "$M6"
+echo 6 > "$CASE/git-rev-parse.sleep"
+later inventory --path "$I8"
 
 echo "== inventory: round-3 cases =="
 I9="$T/inst9"; R9="$I9/repo"; mkdir -p "$R9"
@@ -856,18 +925,9 @@ new_case inventory-hang
 printf 'ref: refs/heads/main\tHEAD\n%s\tHEAD\n%s\trefs/heads/main\n' "$M9" "$M9" > "$CASE/ls-remote.out.all"
 mktree "$R9" "$M9"
 # A git that hangs on ls-files: the clone is unchecked, never empty.
-mkdir -p "$T/hangbin"
-cat > "$T/hangbin/git" <<HANG
-#!/usr/bin/env bash
-for a in "\$@"; do [ "\$a" = ls-files ] && sleep 30; done
-exec "$T/bin/git" "\$@"
-HANG
-chmod +x "$T/hangbin/git"
-start=$(date +%s)
-out=$(STUB_LOG="$CASE/log" STUB_DIR="$CASE" PATH="$T/hangbin:$T/bin:$PATH" RECONCILE_READ_DEADLINE=2 "$BASH" "$S" inventory --path "$I9" 2>/dev/null)
-took=$(( $(date +%s) - start ))
-expect "an in-clone git read past its deadline marks the clone unchecked" '.items | any(.kind == "unchecked" and .clone == "repo")' "$out"
-[ "$took" -le 20 ] && ok "a hanging in-clone read is ended by the deadline (${took}s)" || bad "a hanging in-clone read is ended by the deadline" "took ${took}s"
+LSFILES_HELD=$CASE
+echo "$HANG" > "$CASE/git-ls-files.sleep"
+DL=$HELD_DL later inventory --path "$I9"
 
 echo "== inventory: parallel waves =="
 # Clones are read in parallel; the items must come out as a serial read
@@ -891,8 +951,6 @@ new_case inventory-parallel
 # moved-tag is on the remote at main; the clone has it on side's commit.
 printf 'ref: refs/heads/main\tHEAD\n%s\tHEAD\n%s\trefs/heads/main\n%s\trefs/tags/live-tag\n%s\trefs/tags/moved-tag\n' "$M12" "$M12" "$M12" "$M12" > "$CASE/ls-remote.out.all"
 mktree "$R12" "$M12"
-# 60s is the script's clamp maximum, so a loaded runner can't push these reads past it (shirabe#1871).
-DL=60
 ser=$(RECONCILE_INV_PARALLEL=1 run inventory --path "$I12" | jq -c .items)
 par=$(run inventory --path "$I12" | jq -c .items)
 par2=$(RECONCILE_INV_PARALLEL=2 run inventory --path "$I12" | jq -c .items)
@@ -905,10 +963,10 @@ expect "a tag at a live id is not listed" '[.[] | .path] | index("tag live-tag")
 walk=$(RECONCILE_TIP_LOOKUP=0 run inventory --path "$I12" | jq -c .items)
 [ "$walk" = "$par" ] && ok "the tip lookup lists what walking every tip lists" || bad "the tip lookup lists what walking every tip lists" "walk $walk | lookup $par"
 # A read that runs past its deadline lists its clone unchecked, so the listing
-# comparisons above hold only while no read is late. A loaded runner can make
-# one late (shirabe#1871). Here the first refs read of the same fixture takes
-# 7s, as a slow runner might, and the default waves must still list what the
-# serial read did.
+# comparisons above hold only while no read is late. This case isn't about a
+# late read: the first refs read of the same fixture takes 7s, well inside the
+# 60s deadline run gives it, and the default waves must still list what the
+# serial read did. At a deadline under 7s it fails (shirabe#1871).
 new_case inventory-parallel-late
 printf 'ref: refs/heads/main\tHEAD\n%s\tHEAD\n%s\trefs/heads/main\n%s\trefs/tags/live-tag\n%s\trefs/tags/moved-tag\n' "$M12" "$M12" "$M12" "$M12" > "$CASE/ls-remote.out.all"
 mktree "$R12" "$M12"
@@ -941,7 +999,6 @@ for par in 1 8; do
         [ "$n" = 40 ] && ok "compare cap, serially: the whole cap is spent" || bad "compare cap, serially: the whole cap is spent" "$n"
     fi
 done
-unset DL
 
 I10="$T/inst10"; R10="$I10/repo"; mkdir -p "$R10"
 git -C "$R10" init -q -b main; git -C "$R10" remote add origin https://github.com/acme/widgets.git
@@ -1068,6 +1125,29 @@ mktree "$R14" "$M14"
 out=$(TMPDIR="$CASE/tmp" run inventory --path "$I14" 2>/dev/null)
 expect "working files removed while the clones are read: the inventory is not taken" '.status == "not_verified" and (.reason | test("working files")) and (.taken != true)' "$out"
 
+echo "== inventory: slow reads =="
+# Three of the cases above again, each with a read that takes 6s: the clean
+# clone, the symlinked .git and the core.worktree set outside.
+collect "$LAZY_SLOW"
+expect "a clean clone lists nothing, its refs read taking 6s" '.status == "ok" and (.items | length) == 0' "$out"
+was_slow "  ... and that read was slow"
+collect "$GITLINK_SLOW"
+expect "a clone whose .git is a symlink out of the instance is unchecked, the clone search taking 6s" '.items | any(.kind == "unchecked" and (.path | test("symlink")))' "$out"
+was_slow "  ... and that search was slow"
+collect "$COREWT_SLOW"
+expect "a clone whose working tree is set outside is unchecked, its git reads taking 6s" '.items | any(.kind == "unchecked" and (.path | test("core.worktree")))' "$out"
+was_slow "  ... and those reads were slow"
+
+echo "== reads held past their deadline =="
+collect "$CONTENT_HELD"
+expect "a content read past its deadline gives no wording" '.status == "ok" and .open == true and .wording == null' "$out"
+collect "$REFS_HELD"
+expect "a refs read past its deadline marks the clone unchecked, naming the timeout" ".items | any(.kind == \"unchecked\" and .clone == \"repo\" and .path == \"remote refs could not be read: the read timed out after ${HELD_DL}s\")" "$out"
+collect "$LSFILES_HELD"
+expect "an in-clone git read past its deadline marks the clone unchecked" '.items | any(.kind == "unchecked" and .clone == "repo")' "$out"
+# Were the held read left to end by itself, this would take HANG seconds.
+[ "$took" -lt "$HANG" ] && ok "a hanging in-clone read is ended by the deadline (${took}s)" || bad "a hanging in-clone read is ended by the deadline" "took ${took}s"
+
 echo "== close =="
 new_case close-closed
 serve issue-view 1 '{"state":"CLOSED"}'
@@ -1135,13 +1215,15 @@ done
 
 echo "== deadlines and failures =="
 new_case slow
-echo 6 > "$CASE/pr-view.sleep.1"
+# The bound is half the sleep, not the deadline plus a little, so a slow start
+# of the script can't fail it: a command left to hold the read takes HANG.
+echo "$HANG" > "$CASE/pr-view.sleep.1"
 serve pr-view 1 '{"state":"OPEN"}'
 start=$(date +%s)
 out=$(DL=1 run pr --repo $R --number 7)
 took=$(( $(date +%s) - start ))
-expect "a read past its deadline is not verified, with the reason" '.status == "not_verified" and (.reason | test("timed out"))' "$out"
-[ "$took" -le 3 ] && ok "a forking command is ended at its deadline (${took}s for 1s)" || bad "a forking command is ended at its deadline" "took ${took}s"
+expect "a read past its deadline is not verified, with the reason" '.status == "not_verified" and (.reason | test("timed out after 1s"))' "$out"
+[ "$took" -lt $((HANG / 2)) ] && ok "a forking command is ended at its deadline (${took}s for 1s)" || bad "a forking command is ended at its deadline" "took ${took}s"
 for sub in "appeared --repo $R --branch x:pr-list" "branch --repo $R --branch x:ls-remote" "files --repo $R --number 7:api-files" "close --repo $R --kind issue --number 3:issue-view" "board --repo $R --sha $VH --base main:board"; do
     args=${sub%:*}; key=${sub##*:}
     new_case fail

@@ -5,8 +5,9 @@
 #
 # Covers: a well-formed round (a failing seat still ok); each malformed reason
 # in its order; the optional level (each code level and jury ok and echoed, no
-# key without one, a non-string or unknown level malformed) and the jury table
-# --jury reads; stdin and a file argument; a body with a Review panel table
+# key without one, a non-string or unknown level malformed); the optional unit
+# (echoed, its issue optional, no key without one, any other form malformed)
+# and the jury table --jury reads; stdin and a file argument; a body with a Review panel table
 # read as a round (shape) and refused without --round (usage); an unreadable
 # file and usage.
 #
@@ -35,6 +36,10 @@ round() {
          seats: [split("\n")[] | select(. != "") | split(":") | {seat: .[0], model: .[1], run: .[2], verdict: .[3]}]}'
 }
 rparse() { printf '%s' "$1" | bash "$PE" --round -; }
+# rreason <round>: its status, reason and row. A double-quoted object with a
+# comma written inside its braces goes through a variable first: straight in
+# "$(rreason "{...,...}")", bash 3.2 (macOS's /bin/bash) brace-expands it at
+# each comma, and rreason only ever sees a piece, which is `shape` too.
 rreason() { field "$(rparse "$1")" '"\(.status) \(.reason) \(.row)"'; }
 S1=architect:sonnet:agent-a1:pass S2=maintainer:sonnet:agent-a2:pass S3=pragmatic:sonnet:agent-a3:pass
 
@@ -52,8 +57,10 @@ echo "== malformed, by rule =="
 eq "not JSON: shape" "malformed shape 0" "$(rreason "not json")"
 eq "an array: shape" "malformed shape 0" "$(rreason '[]')"
 eq "no reviewed_head: shape" "malformed shape 0" "$(rreason '{"seats":[]}')"
-eq "seats not an array: shape" "malformed shape 0" "$(rreason "{\"reviewed_head\":\"$H\",\"seats\":{}}")"
-eq "a seat field not a string: shape" "malformed shape 0" "$(rreason "{\"reviewed_head\":\"$H\",\"seats\":[{\"seat\":\"a\",\"model\":\"m\",\"run\":\"agent-1\",\"verdict\":true}]}")"
+ROUND="{\"reviewed_head\":\"$H\",\"seats\":{}}"
+eq "seats not an array: shape" "malformed shape 0" "$(rreason "$ROUND")"
+ROUND="{\"reviewed_head\":\"$H\",\"seats\":[{\"seat\":\"a\",\"model\":\"m\",\"run\":\"agent-1\",\"verdict\":true}]}"
+eq "a seat field not a string: shape" "malformed shape 0" "$(rreason "$ROUND")"
 eq "no seats: no-rows" "malformed no-rows 0" "$(rreason "$(round "$H")")"
 eq "a control character: control" "malformed control 1" "$(rreason "$(round "$H" "$(printf 'architect:sonnet:agent-a1:pass\001')")")"
 eq "an empty model: cells" "malformed cells 2" "$(rreason "$(round "$H" "$S1" maintainer::agent-a2:pass)")"
@@ -81,6 +88,23 @@ eq "a null level, written out, reads as none" ok "$(field "$(rparse "$(leveled n
 eq "a jury the table doesn't name (jury:plan): level" "malformed level 0" "$(rreason "$(leveled '"jury:plan"' "$(round "$H" "$S1" "$S2")")")"
 eq "a level case-folded differently (Jury:Design): level" "malformed level 0" "$(rreason "$(leveled '"Jury:Design"' "$(round "$H" "$S1" "$S2")")")"
 eq "seat rules run before the level" "malformed verdict 1" "$(rreason "$(leveled '"jury:plan"' "$(round "$H" architect:sonnet:agent-a1:ok)")")"
+
+echo "== unit =="
+# of_unit <unit-json> [round]: the round with a unit.
+R3=$(round "$H" "$S1" "$S2" "$S3")
+of_unit() { printf '%s' "${2:-$R3}" | jq -c --argjson u "$1" '. + {unit: $u}'; }
+U='{"repo":"acme/wid.gets","branch":"fix/a b","issue":"acme/wid.gets#7"}'
+eq "a unit is echoed" "$U" "$(field "$(rparse "$(of_unit "$U")")" '.unit | tojson')"
+U='{"repo":"acme/widgets","branch":"feat/x"}'
+eq "  ... with no issue, no issue key" "$U" "$(field "$(rparse "$(of_unit "$U")")" '.unit | tojson')"
+eq "a round with no unit prints no unit key" false "$(field "$(rparse "$R3")" 'has("unit")')"
+for U in null '"acme/widgets"' '[]' '{}' '{"repo":"acme/widgets"}' '{"branch":"feat/x"}' \
+    '{"repo":"widgets","branch":"feat/x"}' '{"repo":"a/b/c","branch":"feat/x"}' '{"repo":7,"branch":"feat/x"}' \
+    '{"repo":"acme/widgets","branch":""}' '{"repo":"acme/widgets","branch":"a\nb"}' '{"repo":"acme/widgets","branch":null}' \
+    '{"repo":"acme/widgets","branch":"x","issue":null}' '{"repo":"acme/widgets","branch":"x","issue":"#7"}'; do
+    eq "a unit written $U: unit" "malformed unit 0" "$(rreason "$(of_unit "$U")")"
+done
+eq "the level's rule runs before the unit's" "malformed level 0" "$(rreason "$(of_unit null "$(leveled 2 "$R3")")")"
 
 echo "== the jury table =="
 eq "--jury jury:design: two seats, design documents" '2 ^docs/designs/design-[^/]*\.md$' "$(bash "$PE" --jury jury:design | jq -r '"\(.size) \(.documents)"')"

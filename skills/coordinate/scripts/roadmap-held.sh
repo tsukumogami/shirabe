@@ -90,8 +90,11 @@
 #              is failing on it. A refusal that is only a wait (a pending
 #              verdict: a check still running) exits 11
 #              (held=refresh-pending) instead, and the next close-out merges.
-#              A cancelled run a newer run of its check replaced is neither
-#              failing nor a refusal (work-on's checks-superseded.jq). A pull request already merged with the
+#              A cancelled check is neither failing nor a refusal once a
+#              newer check of its name replaced it, or once the newest
+#              later run of its workflow, for the same event, that wasn't
+#              skipped, passed its job or is still going (work-on's
+#              checks-superseded.sh). A pull request already merged with the
 #              roadmap Done on the default branch is a person's merge: it is
 #              marked merged and reads held=merged; merged with the roadmap
 #              not Done is 7. check's reads can decline it (3).
@@ -149,8 +152,12 @@
 # with expected_head_sha; the roadmap's contents at a ref and, for the Done
 # move, PUT repos/R/contents/<path> (hl_contents_commit); GET
 # repos/R/issues/N/sub_issues; gh pr ready and gh pr ready --undo; and what
-# the held scripts, skills/execute/scripts/merge-exec.sh and
-# skills/work-on/scripts/pr-checks.sh call. hand-back calls none of them.
+# the held scripts, skills/execute/scripts/merge-exec.sh,
+# skills/work-on/scripts/pr-checks.sh and
+# skills/work-on/scripts/checks-superseded.sh (GET repos/R/actions/runs at the
+# head, and the jobs of a later run that passed, only for a cancelled check no
+# newer check of its name answers) call.
+# hand-back calls none of them.
 #
 # Test hooks: HELD_SCRIPTS_DIR names the directory holding held-open.sh,
 # held-read.sh, held-check.sh and held-mark.sh; ROADMAP_HELD_POSTURE_BIN
@@ -170,7 +177,7 @@ POSTURE=${ROADMAP_HELD_POSTURE_BIN:-"$HERE/posture-read.sh"}
 MERGE_EXEC="$HERE/../../execute/scripts/merge-exec.sh"
 HELD_BODY="$HERE/../../execute/scripts/held/held-body.sh"
 PR_CHECKS="$HERE/../../work-on/scripts/pr-checks.sh"
-SUPERSEDED="$HERE/../../work-on/scripts/checks-superseded.jq"
+SUPERSEDED="$HERE/../../work-on/scripts/checks-superseded.sh"
 WAIT=${ROADMAP_HELD_WAIT_SECONDS:-60}
 POLL=${ROADMAP_HELD_POLL_SECONDS:-5}
 # NAME, REPO and NO_SEAL look unused here, but state-common.sh's lib_facts
@@ -611,10 +618,10 @@ describe_pr() {
 # on it is named first, since no person can merge past a required one.
 ready_waiting() {
     local failing
-    # A cancelled run a newer run of its check replaced isn't failing, as in
-    # the merge verdict: checks-superseded.jq drops it first.
-    bash "$PR_CHECKS" "$PRN" --repo "$REPO" --json name,bucket,startedAt,workflow \
-        2> /dev/null < /dev/null | jq -c -f "$SUPERSEDED" \
+    # A cancelled check a newer run answers for isn't failing, as in the merge
+    # verdict: checks-superseded.sh drops it first.
+    bash "$PR_CHECKS" "$PRN" --repo "$REPO" --json name,bucket,startedAt,workflow,link \
+        2> /dev/null < /dev/null | bash "$SUPERSEDED" --repo "$REPO" --head "$PR_HEAD" 2> /dev/null \
         | jq -r '[.[] | select(.bucket == "fail" or .bucket == "cancel") | .name] | unique | .[]' \
         > "$T/checks"
     lib_scrub < "$T/checks" | awk 'NR <= 10 { print "failing=" substr($0, 1, 120) }' >> "$T/out"

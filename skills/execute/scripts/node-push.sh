@@ -747,7 +747,8 @@ if [ "$MODE" = node ]; then
 fi
 
 # 3c. The hosted-of-record route (node mode). A work item whose verification
-# timed out with no check failed may have recorded hosted_of_record in its own
+# timed out, or skipped a check that didn't pass when it last ran at that head,
+# with no check failed in the attempt, may have recorded hosted_of_record in its own
 # session; the node PR is where its hosted jobs run, so the node gets its own
 # record, `run/hosted/<node>` in this run's session, for the head about to be
 # pushed: verification-route.sh --collect validates each child's record

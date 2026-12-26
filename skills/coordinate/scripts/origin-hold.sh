@@ -53,9 +53,10 @@
 #   1  waiting: no question raised yet, the question still open, or an
 #      answer settle hasn't recorded yet (stderr says which)
 #   4  the question closed with no usable answer: withdrawn, answered by
-#      someone other than a verified person (a settle counts when its basis
-#      holds a verified person's answer), no longer in effect, or text that
-#      is neither accept nor refuse. Raise it again.
+#      someone other than a person, or by one koto doesn't count here (a
+#      settle counts when its basis holds a person's answer that counts), no
+#      longer in effect, or text that is neither accept nor refuse. Raise it
+#      again.
 #   2  origin_hold, the question or the answer can't be read
 #
 # settle reads the answer the way `answer` does. accept: writes origin_answer
@@ -64,7 +65,8 @@
 # request (koto request abandon-request; a closed request is fine), writes
 # origin_answer refuse on the key and on origin_hold, and a record entry
 # saying the owner refused it, the result kept on koto's record and the unit
-# going out on a new leg. Running it again after it settled writes nothing.
+# going out on a new leg. Either entry says so when the answer was given
+# through an app, naming the app. Running it again after it settled writes nothing.
 # A held message (reason request_not_on_host) settles the same way, except
 # that its accept leaves the leg key alone: --releg reads origin_answer
 # accept there as the owner's accept of the leg result's origin, and this
@@ -147,18 +149,33 @@ hold() {
 }
 
 # person_answer <shown-json>: the entry is a person's answer in effect that
-# koto reads as verified.
+# counts on this machine.
+# An answer counts as the person's when koto reads it verified, or reads it as
+# given through an app (`program`) and says it counts on this machine; the
+# reading alone is never enough.
 person_answer() {
-    jq -e '((.reading // .decision.reading) == "verified")
+    jq -e '((.reading // .decision.reading) as $r
+            | $r == "verified" or ($r == "program" and .counted == true))
         and (.decision.decider.kind == "person")
         and (.status == null or .status == "in-effect")' <<<"$1" >/dev/null
 }
 
-# owner_answer: sets ANSWER to accept or refuse and returns 0; otherwise
+# app_via <shown-json>: for an answer given through an app, the sentence an
+# entry ends with, naming the app; nothing for any other. The name is the
+# app's own word, so only plain characters of it are kept.
+app_via() {
+    jq -r 'if (.reading // .decision.reading) != "program" then "" else
+        (.program // "" | strings | gsub("[^A-Za-z0-9 ._-]"; "") | .[0:60]) as $p
+        | " The answer came through an app" + (if $p == "" then "." else ", \($p)." end) end' <<<"$1"
+}
+
+# owner_answer: sets ANSWER to accept or refuse, and VIA (app_via) for the
+# person's answer behind it, and returns 0; otherwise
 # returns 1 (waiting), 4 (closed with no usable answer) or 2 (unreadable),
 # saying why on stderr.
 owner_answer() {
     local q h s id outcome shown shown_b text
+    VIA=""
     q=$(ctx origin_question) || { printf '%s: cannot read origin_question\n' "$PROG" >&2; return 2; }
     q=$(printf '%s' "$q" | tr -d '[:space:]')
     if [ -z "$q" ]; then
@@ -181,9 +198,9 @@ owner_answer() {
         return 4
     fi
     shown=$("$KOTO" decisions show "$s" "$id" </dev/null) || { printf '%s: cannot read the answer for %s\n' "$PROG" "$TOPIC" >&2; return 2; }
-    # Whose answer counts, as decide-first-gate.sh reads it: a verified
-    # person's answer in effect, or a settle in effect whose basis holds one
-    # (a session relaying the owner's answer).
+    # Whose answer counts, as decide-first-gate.sh reads it: a person's
+    # answer in effect that counts on this machine, or a settle in effect
+    # whose basis holds one (a session relaying the owner's answer).
     if ! jq -e '.status == null or .status == "in-effect"' <<<"$shown" >/dev/null; then
         printf '%s: the answer for %s is no longer in effect\n' "$PROG" "$TOPIC" >&2
         return 4
@@ -191,18 +208,19 @@ owner_answer() {
     case "$outcome" in
         answered)
             person_answer "$shown" || {
-                printf '%s: the answer for %s is not a verified person'"'"'s answer\n' "$PROG" "$TOPIC" >&2
+                printf '%s: the answer for %s is not a person'"'"'s answer that counts on this machine\n' "$PROG" "$TOPIC" >&2
                 return 4
-            } ;;
+            }
+            VIA=$(app_via "$shown") ;;
         settled)
             local b bs found=""
             bs=$(jq -r '.decision.basis[]? | "\(.session):\(.id)"' <<<"$shown") || bs=""
             for b in $bs; do
                 shown_b=$("$KOTO" decisions show "${b%%:*}" "${b#*:}" </dev/null) || { printf '%s: cannot read the basis of the answer for %s\n' "$PROG" "$TOPIC" >&2; return 2; }
-                person_answer "$shown_b" && { found=1; break; }
+                person_answer "$shown_b" && { found=1; VIA=$(app_via "$shown_b"); break; }
             done
             [ -n "$found" ] || {
-                printf '%s: the question for %s was settled with no verified person'"'"'s answer behind it\n' "$PROG" "$TOPIC" >&2
+                printf '%s: the question for %s was settled with no person'"'"'s answer that counts on this machine behind it\n' "$PROG" "$TOPIC" >&2
                 return 4
             } ;;
         *)
@@ -359,9 +377,9 @@ settle)
     esac
     put origin_hold "$(jq -c --arg a "$ANSWER" '.answer = $a' <<<"$HOLD")" || die 2 "cannot write origin_hold"
     if [ "$ANSWER" = accept ]; then
-        entry "Origin: $TOPIC -- the owner accepted the $WHAT, which stays $PHRASE; it lands."
+        entry "Origin: $TOPIC -- the owner accepted the $WHAT, which stays $PHRASE; it lands.$VIA"
     else
-        entry "Origin: $TOPIC -- the owner refused the $WHAT, which stays $PHRASE and stays on koto's record; its request is abandoned and the unit goes out on a new leg."
+        entry "Origin: $TOPIC -- the owner refused the $WHAT, which stays $PHRASE and stays on koto's record; its request is abandoned and the unit goes out on a new leg.$VIA"
     fi
     printf 'settled=%s\n' "$ANSWER"
     exit 0

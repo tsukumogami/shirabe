@@ -1,0 +1,3 @@
+workflow: .github/workflows/check-slow-guards.yml
+scripts/check-macos-suites_test.sh
+scripts/check-template-directives_test.sh

@@ -51,13 +51,14 @@ Loop target is determined by finding category using a deterministic mapping:
 | A (Scope Gate) | 3 | Decomposition |
 | C (AC Discriminability) | 4 | Agent Generation |
 | D — dependency ordering error | 5 | Dependencies |
-| D — structural deferral (must-run QA deprioritized) | 3 | Decomposition |
+| D — structural deferral (must-run QA deprioritized, or needed work no issue covers) | 3 | Decomposition |
 | E — layer-shaped plan, first step not a walking skeleton, or past the horizon (`plan/v2`) | 3 | Decomposition |
 | E — file-shaped criterion on a detailed step (`plan/v2`) | 4 | Agent Generation |
 
 Category D has two subtypes with different loop targets. Structural deferral
-(a QA scenario classified as low-priority or deferred to the end of the plan)
-maps to Phase 3 because it is a decomposition sequencing decision. Dependency
+(a QA scenario classified as low-priority or deferred to the end of the plan, or a
+blocker that is work the plan needs and no issue covers) maps to Phase 3 because it
+is settled by how the issues are cut. Dependency
 ordering errors (correct issues in the wrong order) map to Phase 5.
 
 Category E (Functional Shape) is critical only under `plan/v2`, and has two
@@ -139,7 +140,8 @@ critical Category E (Functional Shape) findings.**
 
 For Categories A, B and D, and for an advisory Category E finding: leave as empty
 string `""`. The correction is addressed by re-running earlier phases, not by
-changing issue body content directly.
+changing issue body content directly. For Category D, `/plan`'s Phase 5 works from
+the `description`, so name the issues and the edge there.
 
 For a critical Category E finding (`plan/v2`): say what the re-cut plan or the
 rewritten criterion should do, as `phase-4b-functional-shape.md` describes. The

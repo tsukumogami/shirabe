@@ -1,7 +1,7 @@
 //! The question lifecycle commands against the koto stand-in, where real
 //! koto can't show the case cheaply: a koto older than shirabe's minimum, and
-//! the duplicate-key check of `raise --key` failing closed when one of its
-//! reads fails. The cases real koto shows are in
+//! the duplicate-key check of `raise --key` when one of its reads is partial
+//! or fails. The cases real koto shows are in
 //! skills/pending/scripts/question-lifecycle_engine_test.sh.
 
 mod question_support;
@@ -106,38 +106,137 @@ fn an_older_koto_is_refused_naming_the_version_for_moot_on_intent_and_a_cross_ma
     assert!(writes(&s).is_empty(), "{:?}", writes(&s));
 }
 
+/// This machine's open questions at the root, as koto prints them
+/// (`questions`), one of them holding the key being raised.
+fn key_open_here(s: &Standin) -> String {
+    let identity = s.serve("peer", "000000000007", &stored_of(&good()), "");
+    let path = format!("history/{}", identity.replace('/', "_"));
+    let mut h: Value = serde_json::from_slice(&std::fs::read(s.data.join(&path)).unwrap()).unwrap();
+    h["question"]["key"] = json!("unit-9/store");
+    s.write(&path, h.to_string());
+    s.write(
+        "open-at/solo",
+        json!({"v": 1, "at": "solo", "questions": [{"identity": identity}]}).to_string(),
+    );
+    identity
+}
+
+/// Leave the combined read partial, refused or stopped at its cap.
+const TREE_UNREAD: [&str; 3] = ["partial", "refused", "stopped"];
+
+fn leave_tree_unread(s: &Standin, how: &str) {
+    match how {
+        "partial" => s.fleet(
+            None,
+            &[],
+            &[json!({"machine": "host-b", "part": "session leaf-b", "reason": "timed out"})],
+        ),
+        "refused" => s.write(
+            "fail",
+            "decisions open --person|store_locked|the store is locked by another process\n",
+        ),
+        _ => s.write("sleep", "decisions open --person\n"),
+    }
+}
+
+fn raise_key_capped(s: &Standin) -> assert_cmd::Command {
+    let mut c = raise_key(s);
+    c.env("SHIRABE_KOTO_READ_TIMEOUT", "2");
+    c
+}
+
+fn assert_key_open(j: &Value, identity: &str) {
+    assert_eq!(j["error"]["field"], json!("key"), "{j}");
+    assert_eq!(j["error"]["open"], json!(identity), "{j}");
+    let msg = j["error"]["message"].as_str().unwrap();
+    assert!(msg.contains("already open in this tree"), "{msg}");
+}
+
 #[test]
-fn raise_key_is_refused_when_the_combined_read_fails() {
+fn raise_key_is_refused_when_only_the_local_listing_holds_the_key() {
     let s = Standin::new();
     s.fleet_koto();
-    s.write(
-        "fail",
-        "decisions open --person|store_locked|the store is locked by another process\n",
-    );
-    let j = failed(&mut raise_key(&s), 1);
-    assert_eq!(j["error"]["field"], json!("key"), "{j}");
-    let msg = j["error"]["message"].as_str().unwrap();
-    assert!(
-        msg.contains("combined read at solo") && msg.contains("store is locked"),
-        "{msg}"
-    );
-    assert!(msg.contains("nothing was recorded"), "{msg}");
+    let identity = key_open_here(&s);
+    assert_key_open(&failed(&mut raise_key(&s), 1), &identity);
     assert!(writes(&s).is_empty(), "{:?}", writes(&s));
 }
 
 #[test]
-fn raise_key_is_refused_when_the_combined_read_leaves_part_of_the_tree_unread() {
+fn raise_key_with_the_tree_unread_is_refused_when_this_machine_holds_the_key() {
+    for how in TREE_UNREAD {
+        let s = Standin::new();
+        s.fleet_koto();
+        let identity = key_open_here(&s);
+        leave_tree_unread(&s, how);
+        assert_key_open(&failed(&mut raise_key_capped(&s), 1), &identity);
+        assert!(writes(&s).is_empty(), "{how}: {:?}", writes(&s));
+    }
+}
+
+#[test]
+fn raise_key_with_the_tree_unread_records_and_says_what_it_could_not_check() {
+    for (how, why) in TREE_UNREAD
+        .into_iter()
+        .zip(["host-b", "store is locked", "2-second cap"])
+    {
+        let s = Standin::new();
+        s.fleet_koto();
+        leave_tree_unread(&s, how);
+        let out = raise_key_capped(&s).assert().success().get_output().clone();
+        let j = json(&out.stdout);
+        let words = j["key_unchecked"].as_str().unwrap_or_default();
+        assert!(
+            words.contains("unit-9/store") && words.contains(why),
+            "{how}: {j}"
+        );
+        // The question was recorded, so nothing says answers must wait, or
+        // to run a command again that would now be refused.
+        assert!(!words.contains("answers can't be taken"), "{how}: {j}");
+        assert!(!words.contains("run the command again"), "{how}: {j}");
+        assert!(
+            writes(&s).iter().any(|l| l.starts_with("decisions record")),
+            "{how}: {:?}",
+            writes(&s)
+        );
+    }
+}
+
+#[test]
+fn raise_key_is_refused_when_the_local_listing_fails() {
+    for how in [None, Some("partial")] {
+        let s = Standin::new();
+        s.fleet_koto();
+        if let Some(how) = how {
+            leave_tree_unread(&s, how);
+        }
+        s.write(
+            "fail",
+            "decisions open --at|store_locked|the store is locked by another process\n",
+        );
+        let j = failed(&mut raise_key(&s), 1);
+        assert_eq!(j["error"]["field"], json!("key"), "{j}");
+        let msg = j["error"]["message"].as_str().unwrap();
+        assert!(
+            msg.contains("the open questions at solo") && msg.contains("nothing was recorded"),
+            "{msg}"
+        );
+        assert!(writes(&s).is_empty(), "{:?}", writes(&s));
+    }
+}
+
+// A listing in a form this check doesn't know says nothing about the key.
+#[test]
+fn raise_key_is_refused_when_the_local_listing_has_no_questions_list() {
     let s = Standin::new();
     s.fleet_koto();
     s.write(
-        "open-fleet.json",
-        json!({"v": 1, "items": [], "unread": ["host-b/anchor-far"]}).to_string(),
+        "open-at/solo",
+        json!({"v": 1, "at": "solo", "items": []}).to_string(),
     );
     let j = failed(&mut raise_key(&s), 1);
     assert_eq!(j["error"]["field"], json!("key"), "{j}");
     let msg = j["error"]["message"].as_str().unwrap();
-    assert!(msg.contains("couldn't reach host-b/anchor-far"), "{msg}");
-    assert!(msg.contains("nothing was recorded"), "{msg}");
+    assert!(msg.contains("no `questions` list"), "{msg}");
     assert!(writes(&s).is_empty(), "{:?}", writes(&s));
 }
 
@@ -149,7 +248,8 @@ fn raise_key_is_refused_when_a_history_read_in_the_check_fails() {
     // koto won't give.
     s.write(
         "open-at/solo",
-        json!({"v": 1, "items": [{"identity": "sid-peer/000000000007"}]}).to_string(),
+        json!({"v": 1, "at": "solo", "questions": [{"identity": "sid-peer/000000000007"}]})
+            .to_string(),
     );
     s.write(
         "fail",
@@ -170,7 +270,9 @@ fn raise_key_records_when_every_read_of_the_check_answers() {
     let s = Standin::new();
     s.fleet_koto();
     let out = raise_key(&s).assert().success().get_output().clone();
-    assert!(json(&out.stdout)["identity"].is_string());
+    let j = json(&out.stdout);
+    assert!(j["identity"].is_string(), "{j}");
+    assert!(j.get("key_unchecked").is_none(), "{j}");
     assert!(
         s.rawlog()
             .iter()

@@ -35,13 +35,32 @@
 #      a roadmap issue held elsewhere declines the run; a contested open
 #      hands the milestone back; a hand-back closes the recorded pull request
 #      once the login is gone;
-#  10. across every case, the only GitHub writes are assignee edits of the
-#      session's own login.
+#  10. across every case that ran, the only GitHub writes are assignee edits
+#      of the session's own login;
+#  11. every case above is in exactly one part, and every part has a script
+#      case that runs it.
 #
 # Needs koto, jq and git; skips itself (exit 87) without koto, which
 # run-tests.sh --engine turns into a failure.
-# Usage: bash skills/coordinate/scripts/take-release_engine_test.sh
+# Usage: bash skills/coordinate/scripts/take-release_engine_test.sh [takes | held | held-own]
+#
+# With no argument every case runs. A part runs its own cases, case 10 over
+# their writes and case 11, so scripts/cases/coordinate-take-release.sh can give each part
+# the whole time limit of a script case (shirabe#3145):
+#   takes     1 to 9, held pull requests off
+#   held      H1 to H5a, a milestone the run takes itself
+#   held-own  H5b to H6, a milestone already the login's, and the hand-back
+# A new case goes inside one part's block, or case 11 fails; case 10 needs a
+# write in each part.
 set -uo pipefail
+PART=${1-}
+PARTS="takes held held-own"
+case "$PART" in
+    ''|takes|held|held-own) ;;
+    *) echo "usage: take-release_engine_test.sh [takes | held | held-own]" >&2; exit 2 ;;
+esac
+# in_part <part>: whether this run includes that part's cases.
+in_part() { [ -z "$PART" ] || [ "$PART" = "$1" ]; }
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/testdata/coordinate-engine-lib.sh"
@@ -57,7 +76,7 @@ ctx() { (cd "$WD" && koto context get "$S" "$1" 2>/dev/null); }
 # run_cmd <key> <field>: the command a directive names, run as the agent runs it.
 run_cmd() { local c; c=$(ctx "$1" | jq -r ".$2"); (cd "$WD" && eval "$c" > /dev/null); }
 takes() { ctx coord/takes.json | jq -r '[.[] | "\(.issue | sub("acme/widgets"; "")):\(.action)"] | join(" ")'; }
-# The writes across the whole suite, checked at the end.
+# The writes across every case that ran, checked at the end.
 : > "$T/writes"
 keep_writes() { grep -E '^issue (edit|comment|close|reopen)|--method (POST|PATCH|PUT|DELETE)' "$GH_DB.calls" >> "$T/writes"; }
 # start <name> <issue-100-assignees>: a fresh run on the roadmap with #100.
@@ -70,6 +89,7 @@ start() {
     open_run "$1"
 }
 
+if in_part takes; then
 echo "== 1. a free roadmap issue is taken =="
 start take-free '[]'
 eq "the start stops at take_roadmap_write" take_roadmap_write "$(at)"
@@ -173,6 +193,7 @@ at --with-data '{"unit":"Feature 1"}' > /dev/null
 from_to take_milestone pick_facts && ok "take_milestone reads it held and goes back to pick_facts" || bad "take_milestone reads it held and goes back to pick_facts" "$(now_at)"
 eq "  ... with no write" 0 "$(grep -c '^issue edit' "$GH_DB.calls")"
 keep_writes
+fi
 
 # ---- held pull requests -----------------------------------------------------
 # A second plugin root whose skills/execute/scripts/held holds stand-ins for
@@ -182,6 +203,7 @@ keep_writes
 # stand-ins log their arguments to $FX/calls; held-read prints $FX/read-<n>
 # (holder=free when absent), held-open prints $FX/open.out and exits with
 # $FX/open.rc.
+if in_part held || in_part held-own; then
 FX="$T/heldfx"
 HP="$T/plugin-held"
 mkdir -p "$FX" "$HP/skills/coordinate/scripts" "$HP/skills/execute/scripts/held"
@@ -232,7 +254,9 @@ to_milestone_write() {
     at --with-data '{"unit":"Feature 1"}'
 }
 export SHIRABE_HELD_PR=on
+fi
 
+if in_part held; then
 echo "== H1. held=on: a free milestone opens its held pull request at the take =="
 held_start held-free '["coord"]'
 eq "the unit stops at take_milestone_write" take_milestone_write "$(to_milestone_write)"
@@ -294,7 +318,9 @@ eq "  ... with no command that removes the login" "" "$(ctx coord/release.json |
 eq "  ... the login still assigned, recorded as kept" '["coord"] #100:adopted #101:took #101:kept' "$(assignees 101) $(takes)"
 case "$(ctx failure_reason)" in *"it yielded to acme/widgets#150"*) ok "  ... the reason names the winner" ;; *) bad "  ... the reason names the winner" "$(ctx failure_reason)" ;; esac
 keep_writes
+fi
 
+if in_part held-own; then
 # own_milestone: #101 is already the login's, as a person left it.
 own_milestone() { db '(.issues[] | select(.number == 101)).assignees = ["coord"]'; }
 
@@ -357,11 +383,64 @@ run_cmd coord/release.json remove
 at > /dev/null
 eq "  ... the login's removal closes the held pull request once" 1 "$(held_calls "^held-release --pr acme/widgets#201 --session $S$")"
 keep_writes
+fi
 unset SHIRABE_HELD_PR
 
 echo "== 10. the only writes are the login's assignee edits =="
 eq "every write the suite saw is an assignee edit of coord" "" "$(grep -vE '^issue edit [0-9]+ --repo acme/widgets --(add|remove)-assignee coord$' "$T/writes")"
 eq "  ... and there were some" true "$([ -s "$T/writes" ] && echo true || echo false)"
+
+echo "== 11. every case is in exactly one part =="
+# part_faults <suite> <case-script>: one line per case that isn't in exactly
+# one part, and per part with no case or no arm in the case script. A part's
+# cases sit between `if in_part <part>; then` and the `fi` at the start of a
+# line; a case is an `echo "== <label>. ` line, or a run started at the start
+# of a line. Cases 10 and 11 run in every part.
+part_faults() {
+    awk -v parts="$PARTS" '
+        BEGIN { n = split(parts, p, " "); for (i = 1; i <= n; i++) known[p[i]] = 1 }
+        /^if in_part [a-z-]+; then$/ {
+            if (block != "") print "line " NR ": a part inside another"
+            block = $3; sub(/;$/, "", block)
+            if (!(block in known)) print "line " NR ": no such part: " block
+            next
+        }
+        /^if .*in_part/ { block = "several parts"; next }
+        /^if / && !/fi$/ { inner++; next }
+        /^fi$/ { if (inner > 0) inner--; else block = ""; next }
+        /^[ \t]*echo "== / {
+            label = $3
+            if (label == "10." || label == "11.") next
+            if (label in seen) print "case " label " is there twice"
+            seen[label] = 1
+            if (block in known) cases[block]++; else print "case " label " is in no one part"
+            next
+        }
+        /^(START_DB=.* )?(held_)?start [a-z]/ { if (!(block in known)) print "line " NR ": a run in no one part" }
+        END { for (i = 1; i <= n; i++) if (!cases[p[i]]) print "part " p[i] " has no case" }
+    ' "$1"
+    local p
+    for p in $PARTS; do
+        grep -q "^    $p) exec bash \"\$SUITE\" $p ;;\$" "$2" || echo "part $p has no arm in the case script"
+    done
+}
+SUITE_SRC="$HERE/take-release_engine_test.sh"
+CASE_SRC="$REPO_ROOT/scripts/cases/coordinate-take-release.sh"
+eq "every case is in exactly one part, and every part has its arm" "" "$(part_faults "$SUITE_SRC" "$CASE_SRC")"
+# made_up <label> <want> <line to insert after> <text>: the fault a made-up
+# case, put into a copy of this file, is reported with.
+made_up() {
+    awk -v after="$3" -v text="$4" '{ print } $0 == after { print text }' "$SUITE_SRC" > "$T/made-up.sh"
+    eq "$1" "$2" "$(part_faults "$T/made-up.sh" "$CASE_SRC" | sed 's/^line [0-9]*/line N/')"
+}
+made_up "  ... a made-up case outside every part is named" "case X9. is in no one part" "unset SHIRABE_HELD_PR" 'echo "== X9. made up =="'
+made_up "  ... and so is one in the block two parts share" "case X9. is in no one part" 'FX="$T/heldfx"' 'echo "== X9. made up =="'
+made_up "  ... one that is in two parts" "case H1. is there twice" "own_milestone() { db '(.issues[] | select(.number == 101)).assignees = [\"coord\"]'; }" 'echo "== H1. made up =="'
+made_up "  ... one in a part the suite doesn't know" "line N: no such part: other
+case X9. is in no one part" "unset SHIRABE_HELD_PR" 'if in_part other; then\necho "== X9. made up =="\nfi'
+made_up "  ... and a run with no heading outside every part" "line N: a run in no one part" "unset SHIRABE_HELD_PR" "held_start made-up '[]'"
+grep -v '^    held-own) ' "$CASE_SRC" > "$T/made-up-case.sh"
+eq "  ... a part the case script has no arm for is named" "part held-own has no arm in the case script" "$(part_faults "$SUITE_SRC" "$T/made-up-case.sh")"
 
 echo
 echo "take-release: $PASS passed, $FAIL failed"

@@ -62,9 +62,9 @@ pk_raw_answer() {
 
 # pk_answer <run> <identity>: `<session>:<id>` of the answer in effect when
 # it carries authority over the run, empty otherwise. The rule is /work-on's
-# decide-first-gate.sh --answer (a verified person's answer, a session answer
-# from the run's dispatcher linked before the raise, or a settle whose basis
-# holds a verified person's answer; never one from the run's own lineage,
+# decide-first-gate.sh --answer (a person's answer that counts here, a session
+# answer from the run's dispatcher linked before the raise, or a settle whose
+# basis holds such a person's answer; never one from the run's own lineage,
 # and for a step's question never the run itself); it is called, not copied.
 # Non-zero when the record can't be read.
 pk_answer() {

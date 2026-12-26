@@ -1,0 +1,45 @@
+  result_report:
+    accepts:
+      outcome:
+        type: enum
+        values: [pr_ready, already_complete]
+        required: true
+        description: >-
+          pr_ready when the run opened its pull request and CI passed;
+          already_complete when analysis found the issue already done.
+      step:
+        type: string
+        required: true
+        description: The step the run ended on, at most 120 characters.
+      reason:
+        type: string
+        required: true
+        description: One plain sentence on why the run ended there, at most 500 characters.
+      artifact:
+        type: string
+        required: false
+        description: A document the run wrote, by path, at most 300 characters; usually empty.
+      record:
+        type: string
+        required: false
+        description: A record the run wrote, by URL, at most 300 characters; usually empty.
+    transitions:
+      - target: result_check
+        when:
+          outcome: pr_ready
+        context_assignments:
+          result_outcome: "${evidence.outcome}"
+          result_step: "${evidence.step}"
+          result_reason: "${evidence.reason}"
+          result_artifact: "${evidence.artifact}"
+          result_record: "${evidence.record}"
+      - target: result_check
+        when:
+          outcome: already_complete
+        context_assignments:
+          result_outcome: "${evidence.outcome}"
+          result_step: "${evidence.step}"
+          result_reason: "${evidence.reason}"
+          result_artifact: "${evidence.artifact}"
+          result_record: "${evidence.record}"
+
