@@ -55,12 +55,13 @@
 # request or a push.
 #
 # Some suites here are a skill's own (the design, plan, scope and pending
-# entries, and the three under "what the per-skill workflows ran"), and the
-# skill gate runs every skills/<skill>/scripts/*_test.sh when the skill's
-# paths change (scripts/ci/skill-paths.tsv). Those run in both jobs on such a
-# change: here with the environment their former job gave them (the binary on
-# PATH, a variable that makes a skip a failure), there as the gate runs every
-# suite.
+# entries, review-level-engine-class, and the three under "what the per-skill
+# workflows ran"), and the skill gate runs every
+# skills/<skill>/scripts/*_test.sh when the skill's paths change
+# (scripts/ci/skill-paths.tsv). Those run in both jobs on such a change: here
+# with the environment their former job gave them, if they had one (the binary
+# on PATH, a variable that makes a skip a failure), there as the gate runs
+# every suite.
 #
 # scripts/run-evals_test.sh ran in two former jobs, test-run-evals and
 # run-evals-unchanged, and takes minutes. It runs once here, in
@@ -137,9 +138,13 @@ template-waits-engine | pr,push | skills/scope/koto-templates/scope.md,skills/co
 
 # The engine-class guard: every file a template's gate digest covers is in the
 # engine class of the review-level rules. It compiles the templates with koto,
-# and without koto it skips itself, which fails the job. The skill gate runs it
-# for /work-on's paths only, so a script added to /coordinate's digest alone
-# got past it (#2340). No former job ran it, so the record has no row for it.
+# and without koto it skips itself, which fails the job. No workflow ran it when
+# #2340 added a script to /coordinate's digest without its row. Since #2422 the
+# skill gate runs it for the paths in /work-on's row of skill-paths.tsv, every
+# template among them, which would catch that case. This entry adds what that row
+# leaves out: a change to the repository's own rules file alone, or to
+# check-template-compat.sh alone. No former job ran it, so the record has no row
+# for it.
 # Everything it reads is under skills/ or scripts/, or is the repository's own
 # rules file; .tsuku.toml picks the koto. Not `*`: no unit of the verification
 # map names this entry, so with `*` the job would do its setup even on a pull
