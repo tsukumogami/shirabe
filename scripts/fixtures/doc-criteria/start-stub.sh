@@ -11,7 +11,9 @@
 #
 #   ended first     at once, with its exit status; STUB_PID is then empty, since
 #                   the process id may belong to another process by now;
-#   never answered  at the limit; it still runs, and STUB_PID names it.
+#   never answered  at the limit; it still runs, and STUB_PID names it. Its
+#                   output then holds its stack, which stub-decider.py writes
+#                   after 25 seconds: keep the limit above that.
 #
 #   stop_stub <dir>
 #

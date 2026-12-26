@@ -21,7 +21,16 @@ space-separated words:
 
 Standard library only. It never reads a key: koto sends the placeholder the
 test set.
+
+A server that isn't listening after 25 seconds writes every thread's stack to
+stderr and keeps trying, so the failure start-stub.sh reports at its limit of
+30 seconds shows where the server was stuck.
 """
+
+# Armed before the other imports, so that one of them hanging shows too.
+import faulthandler
+
+faulthandler.dump_traceback_later(25, exit=False)
 
 import json
 import os
@@ -105,6 +114,7 @@ def main():
     with open(tmp, "w") as f:
         f.write(str(server.server_address[1]))
     os.rename(tmp, os.path.join(DIR, "port"))
+    faulthandler.cancel_dump_traceback_later()
     server.serve_forever()
 
 
