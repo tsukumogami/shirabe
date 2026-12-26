@@ -25,9 +25,9 @@
 #       snapshot has to come first: once koto moves the batch aside its steps
 #       are renamed, and a question raised in a renamed step no longer reads.
 #       A question whose stored content koto refuses as incomplete can't be
-#       raised again, so retire stops at it before it writes or withdraws
-#       anything: the message names the question, the steps it holds and the
-#       command that withdraws it.
+#       raised again, so unless <file> already holds it, retire stops at it
+#       before it writes or withdraws anything: the message names the
+#       question, the steps it holds and the command that withdraws it.
 #   carry <session> <file> [<moved to>]
 #       After the open. Raises each question in <file> not carried yet again
 #       in the new batch, to the owner, with the same content and `--about`,
