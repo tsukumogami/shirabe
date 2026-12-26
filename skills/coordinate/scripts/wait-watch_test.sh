@@ -97,7 +97,7 @@ while :; do
     sleep 0.1
 done
 EOF
-# gh stand-in: the three REST routes checks-read.sh reads, answered from
+# gh stand-in: the four REST routes checks-read.sh reads, answered from
 # $WW/prs.json (pull requests keyed "owner/name#n": {state, head, runs,
 # statuses}); every call's time and route are logged to $WW/gh.calls. A pull
 # request the fixture lacks answers HTTP 404. With --include each page comes
@@ -649,6 +649,25 @@ fresh "$ONE"
 pr "$PRW" OPEN "$SHA_HEAD" "$(act 101 build failure $T1)" "$(act 102 build cancelled $T2)" "$(act 103 build success $T3)"
 flows "$(flow 101 7 pull_request completed failure $T1)" "$(flow 102 7 pull_request completed cancelled $T2)" "$(flow 103 7 pull_request completed success $T3)"
 head_reads "  ... and is by a pass after the cancelled run" passed 4
+for C in failure timed_out; do
+    fresh "$ONE"
+    pr "$PRW" OPEN "$SHA_HEAD" "$(act 101 build failure $T1)" "$(act 102 build $C $T2)" "$(act 103 build skipped $T3)" "$(act 103 lint success $T3)"
+    flows "$(flow 101 7 pull_request completed failure $T1)" "$(flow 102 7 pull_request completed cancelled $T2)" "$(flow 103 7 pull_request completed success $T3)"
+    head_reads "a failure isn't cleared by a job that ended $C in a cancelled run and was then skipped" failed 4
+done
+fresh "$ONE"
+pr "$PRW" OPEN "$SHA_HEAD" "$(act 101 build cancelled $T1)" "$(act 102 build success $T2)" \
+    "$(act 101 report failure $T1 | jq -c '.details_url = "https://github.com/acme/widgets/runs/9"')"
+flows "$(flow 101 7 pull_request completed cancelled $T1)" "$(flow 102 7 pull_request completed success $T2)"
+head_reads "a failed check that is no job of the replaced run stays" failed 4
+fresh "$ONE"
+pr "$PRW" OPEN "$SHA_HEAD" "$(act 101 build cancelled $T1)" "$(act 102 build success $T2)"
+flows "$(flow 101 7 pull_request completed cancelled $T1)" "$(flow 102 7 pull_request completed success $T2)" "$(flow 103 8 pull_request completed startup_failure $T2)"
+head_reads "a red run that lists no check is failed" failed 4
+fresh "$ONE"
+pr "$PRW" OPEN "$SHA_HEAD" "$(act 101 build cancelled $T1)" "$(act 102 build success $T2)"
+flows "$(flow 101 7 pull_request completed cancelled $T1)" "$(flow 102 7 pull_request completed success $T2)" "$(flow 103 8 pull_request queued null $T2)"
+head_reads "another workflow's run still going leaves the head unfinished" none 4
 fresh "$ONE"
 pr "$PRW" OPEN "$SHA_HEAD" "$(act 101 build cancelled $T1)"
 flows "$(flow 101 7 pull_request completed cancelled $T1)" "$(flow 102 7 pull_request queued null $T2)"

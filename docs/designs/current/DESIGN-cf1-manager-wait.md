@@ -234,10 +234,11 @@ failed while the board called it verified. When every check is finished and
 one of a GitHub Actions run looks failed, `checks-read.sh` now lists the head's
 workflow runs too, and leaves out what a later run of the same workflow and
 event superseded. The rule is `board-verdict.sh`'s, in one program both use,
-`runs-superseded.jq`. One thing is stricter here: a check that was cancelled
-never answers for an earlier failure, since the list doesn't say whether the job
-had started, and a false pass is worse than a second look. The script's header
-names where the two can still differ. A green head still costs three
+`runs-superseded.jq`. One thing is stricter here: a check that was cancelled,
+or that ended red in a cancelled run, never answers for an earlier failure,
+since the list doesn't say whether the job had started, and a false pass is
+worse than a second look. The script's header names the other differences. A
+green head still costs three
 requests. A red one costs a fourth at each read, about 12 more an hour for each
 red pull request at the five-minute pace, and that part isn't in the 360.
 

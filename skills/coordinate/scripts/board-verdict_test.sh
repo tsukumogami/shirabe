@@ -90,7 +90,7 @@ done
 echo "== the manager's checks read agrees with the board on a head with later runs =="
 # checks-read.sh over the same boards: the runs as GitHub lists them, and each
 # job as the check run it reports (an unfinished run has one still going).
-# verified is passed, unverified failed, pending open. One head is known to
+# verified is passed, unverified failed, pending open. One of these is known to
 # differ and has both answers asserted: when the board's changes (#3392), its
 # line here goes back to one answer.
 board_gh() { # board_gh <out> <gh args>...: checks-read.sh's runner over $T/case.json
@@ -100,7 +100,7 @@ board_gh() { # board_gh <out> <gh args>...: checks-read.sh's runner over $T/case
         */status\?*) echo '{"total_count": 0, "statuses": []}' ;;
         */check-runs\?*) jq '. as $b | [.runs.workflow_runs[] | .id as $r | .status as $s
             | (if $s == "completed" then ($b["jobs-\($r)"].jobs // [])[] else {id: ($r * 1000), name: "going", status: $s, conclusion: null} end)
-            | {id, name, status, conclusion, completed_at: "2026-10-21T07:05:00Z", app: {slug: "github-actions"}, check_suite: {id: (5000 + $r)}, details_url: "x"}]
+            | {id, name, status, conclusion, completed_at: "2026-10-21T07:05:00Z", app: {slug: "github-actions"}, check_suite: {id: (5000 + $r)}, details_url: "https://github.com/acme/widgets/actions/runs/\($r)/job/\(.id)"}]
             | {total_count: length, check_runs: .}' "$T/case.json" ;;
         */actions/runs\?head_sha=*) jq '.runs | .workflow_runs |= map(.check_suite_id = 5000 + .id | .html_url = "x")' "$T/case.json" ;;
         *) echo "unexpected route: $route" >&2; return 1 ;;

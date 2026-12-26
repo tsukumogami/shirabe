@@ -40,9 +40,8 @@
 # a check run belonging to the run of its check suite, and what a later run of
 # the same workflow and event superseded is left out: the board's own rule
 # (board-verdict.sh's header, "A later run supersedes an earlier one"), run
-# from the one program both use, runs-superseded.jq, so this read and the
-# board agree on a head, but for the differences below. With the replaced
-# checks left out:
+# from the one program both use, runs-superseded.jq. With the replaced checks
+# left out:
 #   - a later run still going, of the workflow and event of a check that
 #     looked failed, leaves the head open, and so does any run still going when
 #     no failed check is left;
@@ -55,20 +54,24 @@
 #   - the latest completion time is still the latest among all the head's
 #     checks, so a finish keeps its signature whether or not a run was replaced.
 # A green head costs the three calls, and a red one a fourth at each read of it.
-# Where the two still differ. The board reads each run's jobs; a check run
-# doesn't say whether any of its steps ran, nor which attempt it is from:
-#   - a cancelled check never answers for an earlier failure here. The board
-#     lets one that was cancelled midway do so (#3392), so a head whose job
-#     failed, was cancelled midway and then skipped is failed here and
-#     verified there. A cancelled run still drops out once replaced, and a
-#     later run of the job that wasn't cancelled still clears the failure;
-#   - a job that ended "failure" before its first step, in a cancelled run,
-#     does answer for an earlier failure here, and not on the board;
+# Which runs count as replaced is the board's answer but for what a check run
+# doesn't say: whether any of its steps ran, and which attempt it is from.
+# Where that leaves a doubt the failure stays, since a wrong pass is worse than
+# a second look:
+#   - a cancelled check, or a red one in a cancelled run, never answers for an
+#     earlier failure here. The board lets one whose steps ran do so (#3392),
+#     so a head whose job failed, was cancelled midway and then skipped is
+#     failed here and verified there. A cancelled run still drops out once
+#     replaced, and a later run of the job that wasn't cut short still clears
+#     the failure;
 #   - a red check left by an earlier attempt of the same run counts here for
 #     as long as GitHub lists it;
-#   - a red run at a head with no failed check, and runs GitHub refuses, as
-#     above.
-# The result is a signal: the board is read before any merge.
+#   - a check something else put in a run's suite through the API, a test
+#     report say, is no job of that run and never drops out with it. A job's
+#     link ends in /job/<id>.
+# The board also judges what this read doesn't: a job that never ran, one with
+# no step that succeeded, a required check that is missing. The result here is
+# a signal, and the board is read before any merge.
 #
 # cr_read <repo> <num> <dir>
 #   Reads the pull request. On 0 it writes <dir>/cr.row, one tab-separated
@@ -203,8 +206,8 @@ CR_DEFS='
 
 # cr_replaced <dir>: leave what a later run superseded out of <dir>/cr.joined,
 # by the runs in <dir>/cr.flows (the header has the rule). A job here is a
-# check run, given one step so a red one counts as run, or none when it was
-# cancelled, so it doesn't.
+# check run with a job's link, given one step so a red one counts as run, or
+# none when it or its run was cancelled, so a red one doesn't.
 cr_replaced() {
     local dir=$1 defs
     defs=$(cat "$HERE/runs-superseded.jq") && [ -n "$defs" ] || return 1
@@ -217,8 +220,9 @@ cr_replaced() {
         | if all($R[]; (.id | type) == "number" and (.workflow_id | type) == "number" and (.check_suite_id | type) == "number"
                        and all(.event, .status, .created_at; type == "string")) then . else bad end
         | (reduce $R[] as $r ({}; .[$r.id | tostring] =
-              [$rs[] | select(actions and .check_suite.id == $r.check_suite_id)
-                     | {id, name, status, conclusion, steps: (if .conclusion == "cancelled" then [] else [{}] end)}])) as $J
+              [$rs[] | select(actions and .check_suite.id == $r.check_suite_id and ((.details_url // "") | test("/job/[0-9]+")))
+                     | {id, name, status, conclusion,
+                        steps: (if .conclusion == "cancelled" or $r.conclusion == "cancelled" then [] else [{}] end)}])) as $J
         | superseded($R; $J; []) as $gone
         | [$rs[] | select(red) | select(.id as $i | $gone.jobs | index($i) | not) | {name: (.name // ""), link: .details_url}] as $left
         | [$R[] | select(.status == "completed" and red) | select(.id as $i | $gone.runs | index($i) | not)
