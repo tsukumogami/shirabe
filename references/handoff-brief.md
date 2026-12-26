@@ -117,6 +117,15 @@ note's freshness (see [The stale flag](#the-stale-flag)); the re-anchor opens
 with its verdict whichever it is, so a compacted session hears it even when
 the summary dropped pre-compact's line.
 
+Every form of the re-anchor then says, right before step 1, that its steps
+come first: step 1 is the session's first tool call, the steps come before the
+task the summary names even if another line says to resume it directly,
+answering a waiting message comes after them too, and they're done without
+being announced. Claude Code adds a line of its own after a summary that says
+to carry on with the last task, and a session that followed it skipped the
+steps. So step 1 of every form is a call the session can make at once. The
+summary instruction doesn't repeat this.
+
 Both read only `session_id` from the hook input on stdin. A session id that
 fails its grammar, or an input that isn't JSON, gets exit 0 and no output,
 and no file is opened for it. Both exit 0 on every path, so they never block
@@ -210,10 +219,12 @@ can't be read, or fails a check, gives the outputs below instead.
 Without a run, `pre-compact` prints a summary instruction that
 says no compaction note is recorded and names the branch `git` reads in the
 hook's working directory (`git symbolic-ref --short HEAD`), or says the branch
-could not be read there. `re-anchor` prints a generic line: work out the skill
-from the koto session's name prefix (`deliver-`, `scope-`, `coordinate-`) and
-re-read that skill's `SKILL.md`, run `koto status` on that session in your
-worktree (`koto workflows` lists the sessions there), and read the note with
+could not be read there. `re-anchor` prints a generic line: run `koto status`
+on your koto session in your worktree (`koto workflows` lists the sessions
+there: with several, take the one the summary names; with none, go on to the
+skill you were running, if any), work out the skill from that session's name
+prefix (`deliver-`, `scope-`, `coordinate-`) and re-read its `SKILL.md`, and
+read the note with
 `handoff-brief.sh read --note --session <koto session>`. A usable entry whose
 re-anchor block would reach 10,000 characters gets the same steps rather than
 a cut block, behind a first line saying its ledger entry is recorded but too

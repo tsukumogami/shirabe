@@ -145,8 +145,9 @@ LOCK_STALE_SECS=600
 MAX_SKILLS=8
 # The largest entry written. The hooks read at most 16 KiB and withhold a
 # re-anchor block of 10,000 characters or more; the block repeats the entry's
-# values with under 1,100 characters of its own wording, so an entry within
-# 8 KiB always comes back whole.
+# values with under 1,600 characters of its own wording, so an entry within
+# 8 KiB always comes back whole. A test in crates/shirabe/src/compaction.rs
+# pins the longest block at this size.
 MAX_ENTRY_BYTES=8192
 # A ledger entry older than this, other than the note's own, is removed.
 LEDGER_MAX_AGE=$((30 * 86400))

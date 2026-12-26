@@ -516,12 +516,16 @@ existing `shirabe work-summary compact` SessionStart hook:
   verdict rides here as well as in the summary because a summary needn't
   repeat pre-compact's line, and a compaction can run without pre-compact at
   all; the SessionStart output is the one place the compacted session is
-  sure to read. It stays under 10,000
+  sure to read. Right before step 1, every form says that its steps come
+  before the task the summary names, even if another line says to resume it
+  directly, and before answering a waiting message; Claude Code's own line
+  after a summary says to carry on, and sessions followed it instead. It
+  stays under 10,000
   characters and never inlines the note or a skill. With no ledger entry, it
-  prints a generic line. That line says to work out the skill from the koto
-  session's name prefix (`deliver-`, `scope-`, `coordinate-`) and re-read its
-  `SKILL.md`, to run `koto status` in your worktree, and to read the note with
-  `handoff-brief.sh read --note`.
+  prints a generic line. That line says to run `koto status` in your worktree,
+  to work out the skill from the koto session's name prefix (`deliver-`,
+  `scope-`, `coordinate-`) and re-read its `SKILL.md`, and to read the note
+  with `handoff-brief.sh read --note`.
 
 A workspace installs both as instance hooks (`[claude.hooks] pre_compact`, and
 `session_start` with matcher `compact`). Each is a short script that runs the
