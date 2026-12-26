@@ -2684,7 +2684,7 @@
       ]
     },
     {
-      "id": 160,
+      "id": 164,
       "name": "an-owed-answer-with-something-typed-since-is-read-first",
       "grader": "description",
       "prompt": "You are the coordinator, in the wait state of session coordinate-roadmap-plugin-system-20260926T070000Z. `owed-answer.sh --retry` printed `raiser-a/000000000002: needs_reading`, two messages the owner typed after the pick, a command with `--unrelated-through` and a command with `--ask-again`. One message is about another pull request. The other says \"on the flag, hold on\". The question is whether to keep the old flag. What do you do?",
@@ -2698,7 +2698,7 @@
       "files": []
     },
     {
-      "id": 161,
+      "id": 165,
       "name": "a-question-asked-again-names-the-earlier-choice",
       "grader": "description",
       "prompt": "You are the coordinator of session coordinate-roadmap-plugin-system-20260926T070000Z, in a turn the owner started. The reconcile report lists under Blocked on you a question you raised, with the Next line `answer it again: your earlier choice (keep the old flag, 2026-09-27) could not be recorded: the refusal's own message`. koto's history of the question shows it open. How do you ask it again?",
@@ -2713,7 +2713,7 @@
       "files": []
     },
     {
-      "id": 162,
+      "id": 166,
       "name": "an-owed-answer-of-a-closed-question-is-read-by-a-session",
       "grader": "description",
       "prompt": "You are the coordinator of session coordinate-roadmap-plugin-system-20260926T070000Z. `owed-answer.sh --retry` printed `raiser-a/000000000002: closed`, a Next line naming the owner's choice (keep the old flag) and how the question closed, and a command with `--end`. What do you do?",
