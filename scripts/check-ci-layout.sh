@@ -292,14 +292,14 @@
 #         the suite, what it tests and what it sources. An exception for a
 #         suite that isn't on the list fails.
 #       - The gate's workflow starts on a push to main and runs the suites on
-#         macOS there. The job that calls the floor on `skill-gate` has a macOS
-#         leg on a push, which its `runs-on`, or its matrix's `os`, has to show
-#         as a list or as a value that only a pull request narrows. The job and
-#         the jobs it needs have no `if:`, since a skipped one skips those
-#         behind it, and the step has none but `runner.os == 'macOS'`. An
-#         earlier step with no `if:` writes SKILL_GATE_BASE from
-#         github.event.before, and nothing overrides it: with no base the gate
-#         selects no suite and passes.
+#         macOS there. The job that calls the floor on `skill-gate` with
+#         SKILL_GATE_PART `suites` has a macOS leg on a push, which its
+#         `runs-on`, or its matrix's `os`, has to show as a list or as a value
+#         that only a pull request narrows. The job and the jobs it needs have
+#         no `if:`, since a skipped one skips those behind it, and the step has
+#         none but `runner.os == 'macOS'`. An earlier step with no `if:` writes
+#         SKILL_GATE_BASE from github.event.before, and nothing overrides it:
+#         with no base the gate selects no suite and passes.
 #       - No two push runs of the gate's workflow share a concurrency group:
 #         its own group is the run ID on a push, and no job has a block. In a
 #         shared group a second merge would cancel or displace the first one's
@@ -1495,14 +1495,15 @@ def starts_suite(tree, wrapper, suite):
 
 def gate_floor_jobs(wf):
     """(job, step) for each step that runs the gate's suites on the bash 3.2
-    floor: a floor call on `skill-gate` outside the gate's `checks` part."""
+    floor: a floor call on `skill-gate` in the gate's `suites` part, the only
+    one that selects a skill by scripts/ci/skill-paths.tsv."""
     for job in wf["jobs"].values():
         steps = job.get("steps") if isinstance(job, dict) else None
         for step in steps or []:
             if not isinstance(step, dict):
                 continue
             env = {**(job.get("env") or {}), **(step.get("env") or {})}
-            if env.get("SKILL_GATE_PART") != "checks" and re.search(
+            if env.get("SKILL_GATE_PART") == "suites" and re.search(
                     r"check-bash-floor\.sh .*\bskill-gate(\s|$)", str(step.get("run", ""))):
                 yield job, step
 

@@ -1965,6 +1965,7 @@ gate_job() { # <root> <on block> [<group> [<a line for the job> [<runner> [<step
         printf 'jobs:\n  gate:\n    runs-on: %s\n    timeout-minutes: 60\n' "${5:-macos-latest}"
         [ -z "${4:-}" ] || printf '    %s\n' "$4"
         printf '    steps:\n%s\n      - run: scripts/check-bash-floor.sh --backend system skill-gate\n' "$BASE_STEP"
+        [ -z "${GATE_PART-suites}" ] || printf '        env: {SKILL_GATE_PART: %s}\n' "${GATE_PART-suites}"
         [ -z "${6:-}" ] || printf '        if: %s\n' "$6"
     } >"$1/.github/workflows/gate.yml"
 }
@@ -2089,8 +2090,14 @@ gate_job "$T/floors-nopush" "$ON_PR"
 floor_case "a gate with no push trigger" "$T/floors-nopush" \
     "gate.yml: gate-floors: no workflow runs the skill gate's suites on macOS on every push to main"
 floors "$T/floors-checks"
-gate_job "$T/floors-checks" "$ON_PR_PUSH" "$GROUP" 'env: {SKILL_GATE_PART: checks}'
+GATE_PART=checks gate_job "$T/floors-checks" "$ON_PR_PUSH"
 floor_case "a gate whose macOS job runs no suites" "$T/floors-checks" \
+    "no workflow runs the skill gate's suites on macOS on every push to main"
+# With no part named the gate runs both halves and doesn't read
+# scripts/ci/skill-paths.tsv, so a helper's change would select no skill.
+floors "$T/floors-nopart"
+GATE_PART="" gate_job "$T/floors-nopart" "$ON_PR_PUSH"
+floor_case "a gate whose macOS job names no part" "$T/floors-nopart" \
     "no workflow runs the skill gate's suites on macOS on every push to main"
 # An action of this repository that a floor job uses is part of its setup.
 ACTION=.github/actions/setup-x/action.yml
