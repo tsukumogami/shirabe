@@ -569,6 +569,9 @@ grep -qF "| Ongoing | answer to \`$QID\` | N/A | N/A | owner answered; not recor
 t=$(facts '[]' | jq -c --argjson o "$(OW '{"kind":"owed","status":"ok","state":"closed","tries":1,"cause":"the question closed with another answer (no)","next":"nothing to do yet: x","read_at":"t"}')" '.owed_answers = $o' | render)
 grep -qF "| Ongoing | answer to \`$QID\` | N/A | N/A | owner answered; not recorded in koto (tries 1, last the question closed with another answer (no)); koto shows it closed, not shown to hold this answer | nothing to do yet: x |" <<<"$t" \
   && ok "a closed question's owed answer follows the answer command's rules" || bad "a closed question's owed answer follows the answer command's rules" "$t"
+t=$(facts '[]' | jq -c --argjson o "$(OW '{"kind":"owed","status":"ok","state":"no_retry","tries":0,"cause":"","reason":"no retry is stored for it on s","next":"nothing is being retried: x","read_at":"t"}')" '.owed_answers = $o' | render)
+grep -qF "| Ongoing | answer to \`$QID\` | N/A | N/A | owner answered; not recorded in koto; nothing is retried, since no retry is stored | nothing is being retried: x |" <<<"$t" \
+  && ok "an answer with no stored retry is Ongoing and says that nothing is retried" || bad "an answer with no stored retry is Ongoing and says that nothing is retried" "$t"
 
 echo "== what the human reads =="
 # A pull request is a link, a worker is inline code, and no commit hash

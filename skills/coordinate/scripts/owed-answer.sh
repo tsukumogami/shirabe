@@ -49,8 +49,10 @@
 #        0 written, 7 already recorded: step 4.
 #        exit 1, field `turn`, with `typed_since`: needs_reading. The owner
 #          typed something since the pick, so an agent reads it first.
-#        exit 1, field `turn` without `typed_since`, `records`, `reply` or
-#          `key`, and exit 9: by the refusal's `cause_kind`. `refused` is
+#        exit 1, field `answered`: closed. koto holds something else for the
+#          question, and the next attempt reads what.
+#        any other refusal, whatever its field or check: by its
+#          `cause_kind`. `refused` is
 #          ask_again, since no retry changes it, with the command's message
 #          kept. `unread` stays owed: something couldn't be read just then.
 #          `unclear`, another value or none stays owed too, and the cause
@@ -107,14 +109,15 @@
 # one read; it is refused with --json, so no unattended pass can say an agent
 # read anything. That id isn't kept: when the run doesn't record the pick, the
 # messages are read again, since more may have been typed by then. --ask-again
-# stops an owed, waiting_session or needs_reading answer's retries because the
+# stops an owed, waiting_session, needs_reading or no_retry answer's retries because the
 # question is put to the owner again. The retry may take --retry-deadline
 # seconds, 600 by default: the longest retry the answer command prints at its
 # default limits asks for 590.
 # --json prints one fact per question in reconcile-report.sh's shape,
 # {kind: owed, status: ok|not_verified, state, tries, cause, reason, next,
 # read_at}, state one of recorded, already_answered, owed, unconfirmed,
-# waiting_session, withdrawn, closed, needs_reading, ask_again, kept, and next the
+# waiting_session, withdrawn, closed, needs_reading, ask_again, kept, no_retry
+# (the question is open and no retry is stored), and next the
 # row's Next line when this attempt knows it. --list prints the rows with what each stored
 # retry holds. --end removes a row and its key, keeping the reason in
 # coord/owed-answer-ended/<identity>.json.
@@ -247,6 +250,8 @@ next_line() { # next_line <state> <label>
             printf 'koto shows this question withdrawn while your answer (%s) was owed: tell the coordinator whether your answer still stands' "$2" ;;
         closed)
             printf 'nothing to do yet: your answer (%s) is not shown to be recorded: %s; it is not tried again, and a session reads this and ends the row with a reason' "$2" "$CAUSE" ;;
+        no_retry)
+            printf 'nothing is being retried: your answer (%s) is not recorded, and no command that records it is stored here; the coordinator puts the question to you again' "$2" ;;
         unconfirmed)
             printf 'nothing to do: your answer (%s) is not confirmed yet: %s; it is looked up again' "$2" "$CAUSE" ;;
         *)
@@ -437,24 +442,46 @@ refusal() {
         return
     fi
     CAUSE=${message:-the retry exited $rc}
-    case "$rc:$field" in
-        1:turn | 1:records | 1:reply | 1:key | 9:*)
-            # A command from before `cause_kind` says it with `raised_on`.
-            case "$(jq -r '.cause_kind // (if (.raised_on | type) == "string" then "refused" else "" end) | strings' "$T/refusal.json")" in
-                refused)
-                    AS=ask_again
-                    ! jq -e '.raised_on | type == "string"' "$T/refusal.json" > /dev/null 2>&1 || CAUSE=$ELSEWHERE ;;
-                unread) ;;
-                *) CAUSE="it can't be told whether a later try can record it: $CAUSE" ;;
-            esac ;;
-        4:*) ! jq -e '.check == "call-position-reused"' "$T/refusal.json" > /dev/null 2>&1 || AS=ask_again ;;
+    # The question is closed already, so no retry is due. The next attempt
+    # reads how it closed.
+    if [ "$rc:$field" = 1:answered ]; then AS=closed; return; fi
+    # Every other refusal goes by its cause, whatever its field or check. A
+    # command from before `cause_kind` says it with `raised_on`, and koto with
+    # the check of a call it has already taken.
+    case "$(jq -r '.cause_kind // (if (.raised_on | type) == "string" or .check == "call-position-reused" then "refused" else "" end) | strings' "$T/refusal.json")" in
+        refused)
+            AS=ask_again
+            ! jq -e '.raised_on | type == "string"' "$T/refusal.json" > /dev/null 2>&1 || CAUSE=$ELSEWHERE ;;
+        unread) ;;
+        *) CAUSE="it can't be told whether a later try can record it: $CAUSE" ;;
     esac
+}
+
+# row_says <identity> <rows file>: what the row alone says once no retry is
+# stored: WAS its Next line, SAID the choice it names (or nothing), STOOD its
+# state. next_line's words around them are what this reads them by.
+# $T/key.json gets the choice and, from a row to be asked again, its day.
+row_says() {
+    WAS=$(jq -r --arg id "$1" 'select(.item == $id) | .next' "$2")
+    WAS=${WAS%%$'\n'*}
+    SAID=$(jq -Rr 'capture("your (earlier choice|answer) \\((?<l>.*?)\\) (is|was|could) ").l
+        | sub(", [0-9]{4}-[0-9]{2}-[0-9]{2}$"; "")' <<< "$WAS" 2> /dev/null)
+    case "$WAS" in
+        "answer it again:"*) STOOD=ask_again ;;
+        "nothing to do: your answer ("*") is kept on this machine"*) STOOD=kept ;;
+        "koto shows this question withdrawn"*) STOOD=withdrawn ;;
+        "nothing to do yet: your answer ("*") is not shown to be recorded"*) STOOD=closed ;;
+        *) STOOD=no_retry ;;
+    esac
+    jq -n --arg l "$SAID" --arg w "$WAS" --arg s "$STOOD" '{label: $l, state: $s, owed: {
+        retry: (if $l == "the reply you typed" then ["--words"] else [] end),
+        picked_at: ([$w | capture(", (?<d>[0-9]{4}-[0-9]{2}-[0-9]{2})\\) could ").d][0] // "")}}' > "$T/key.json"
 }
 
 # attempt <identity> <holder>: one attempt, its fact in
 # $T/fact.json.
 attempt() {
-    local id=$1 holder=$2 label from hs rc out argv=() a state was
+    local id=$1 holder=$2 label from hs rc out argv=() a state was WAS SAID STOOD
     TRIES=0 CAUSE="" NEXT="" ROOT="" RELAY=""
     rm -f "$T/typed.json"
     if ! lock "$id"; then
@@ -479,21 +506,14 @@ attempt() {
                 if jq -e --arg id "$id" 'select(.item == $id)' "$T/standing" > /dev/null; then
                     [ "$CLOSED" != same ] || CLOSED="the question closed"
                     CAUSE="$CLOSED; no retry is stored for it on this session, so the choice its row names can't be compared"
-                    # The row alone still names the choice, in its Next line.
-                    # next_line's words around it are what this reads it by.
-                    was=$(jq -r --arg id "$id" 'select(.item == $id) | .next' "$T/standing" | head -1)
-                    label=$(jq -Rr 'capture("your (earlier choice|answer) \\((?<l>.*?)\\) (is|was|could) ").l
-                        | sub(", [0-9]{4}-[0-9]{2}-[0-9]{2}$"; "")' <<< "$was" 2> /dev/null)
-                    state=closed
+                    # The row alone still names the choice.
+                    row_says "$id" "$T/standing"
+                    was=$WAS label=$SAID state=closed
                     if [ "$H_OUTCOME" = withdrawn ]; then
-                        # Withdrawn to be asked again: the row already says
-                        # so, and asking() takes the choice and its day from it.
-                        case "$was" in "answer it again:"*)
-                            jq -n --arg l "$label" --arg w "$was" '{label: $l, owed: {
-                                retry: (if $l == "the reply you typed" then ["--words"] else [] end),
-                                picked_at: ([$w | capture(", (?<d>[0-9]{4}-[0-9]{2}-[0-9]{2})\\) could ").d][0] // "")}}' > "$T/key.json"
-                            NEXT=$was; unlock; fact ask_again; return ;;
-                        esac
+                        # Withdrawn to be asked again: the row already says so.
+                        if [ "$STOOD" = ask_again ]; then
+                            NEXT=$was; unlock; fact ask_again; return
+                        fi
                         state=withdrawn CAUSE=""
                     fi
                     label=${label:-its option is not known here}
@@ -512,6 +532,21 @@ attempt() {
                 if [ "$H_OUTCOME" != withdrawn ] && jq -e '.answer != null and (.status // "in-effect") == "in-effect"' "$T/history.json" > /dev/null; then
                     unlock; fact already_answered; return
                 fi
+            elif [ "$H_OK" = 1 ] && rows > "$T/all" \
+                && jq -c --arg id "$id" --arg h "$holder" 'select(.item == $id and .who == $h)' "$T/all" > "$T/standing" \
+                && [ -s "$T/standing" ]; then
+                # Still open, and nothing here can record the answer: the row
+                # says so, unless it is one that isn't retried anyway.
+                row_says "$id" "$T/standing"
+                NEXT=$WAS
+                if [ "$STOOD" = no_retry ]; then
+                    label=${SAID:-its option is not known here}
+                    NEXT=$(next_line no_retry "$label")
+                    if [ "$WAS" != "$NEXT" ] && ! write_row "$id" "$holder" no_retry "$label"; then
+                        unlock; fact not_verified "no retry is stored for it on $holder, and its Work row could not be rewritten"; return
+                    fi
+                fi
+                unlock; fact "$STOOD" "no retry is stored for it on $holder"; return
             fi
             unlock; fact not_verified "no retry is stored for it on $holder"; return ;;
         *) unlock; fact not_verified "its stored retry could not be read from $holder"; return ;;
@@ -649,6 +684,9 @@ show() {
         closed)
             jq -r '"  " + (.next // empty)' "$T/fact.json"
             echo "  Read it (koto decisions history $1), then: owed-answer.sh --session $SESSION --end $1 --reason <why>" ;;
+        no_retry)
+            jq -r '"  " + (.next // empty)' "$T/fact.json"
+            echo "  Read the question (koto decisions history $1). While it is open: owed-answer.sh --session $SESSION --ask-again $1" ;;
         ask_again)
             jq -r '"  " + (.next // empty)' "$T/fact.json"
             asking "$1" "$(jq -r '.label // ""' "$T/key.json")" ;;
@@ -687,13 +725,19 @@ ask)
     [ -n "$H" ] || refuse "no owed-answer row for $IDENTITY"
     [[ $H =~ $RE_SESSION ]] || die "the row's session is unreadable"
     lock "$IDENTITY" || refuse "another attempt on $IDENTITY is running; run this again once it ends"
-    ctx_get "$H" "$(key_of "$IDENTITY")" "$T/key.json" || die "its stored retry could not be read from $H"
+    ctx_get "$H" "$(key_of "$IDENTITY")" "$T/key.json"
+    case $? in
+        0) ;;
+        # No retry is stored any more: the row still says what was chosen.
+        1) row_says "$IDENTITY" "$T/rows" ;;
+        *) die "its stored retry could not be read from $H" ;;
+    esac
     STATE=$(jq -r '.state // ""' "$T/key.json") LABEL=$(jq -r '.label // ""' "$T/key.json")
     case "$STATE" in
         kept | withdrawn | closed | unconfirmed) refuse "$IDENTITY is $STATE, so it isn't asked again from here" ;;
     esac
     TRIES=$(jq -r '.tries // 0' "$T/key.json") CAUSE=$(jq -r '.cause // ""' "$T/key.json")
-    set_state "$IDENTITY" "$H" ask_again "$LABEL" || die "$IDENTITY could not be marked to be asked again"
+    set_state "$IDENTITY" "$H" ask_again "${LABEL:-its option is not known here}" || die "$IDENTITY could not be marked to be asked again"
     echo "ask_again: $IDENTITY is no longer retried; $NEXT"
     asking "$IDENTITY" "$LABEL"
     ;;

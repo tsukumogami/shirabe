@@ -174,7 +174,8 @@
 #                  fact is the pass's retry (owed-answer.sh --retry --json):
 #                  {kind: owed, status: ok|not_verified, state:
 #                  recorded|already_answered|owed|unconfirmed|
-#                  waiting_session|withdrawn|closed|needs_reading|ask_again|kept,
+#                  waiting_session|withdrawn|closed|needs_reading|ask_again|kept|
+#                  no_retry,
 #                  tries, cause, reason, next (optional, the row's Next line
 #                  as this attempt left it), read_at}. ask_again's question
 #                  is listed under Blocked on you until koto shows it closed;
@@ -781,12 +782,13 @@ def changes_of($written):
        | {kind: "Ongoing", unit: answer_unit, session: null, pr: null,
           status: ("owner answered; not recorded in koto"
                    + (if .fact != null and (.fact.status // "") == "ok" then
-                        (if (.fact.tries // null) != null then " (tries \(.fact.tries)" + (if (.fact.cause // "") != "" then ", last " + .fact.cause else "" end) + ")" else "" end)
+                        (if (.fact.tries // null) != null and .fact.state != "no_retry" then " (tries \(.fact.tries)" + (if (.fact.cause // "") != "" then ", last " + .fact.cause else "" end) + ")" else "" end)
                         + (if .fact.state == "waiting_session" then "; its retry waits on the session the owner answered in"
                            elif .fact.state == "withdrawn" then "; koto shows it withdrawn while the answer was owed"
                            elif .fact.state == "closed" then "; koto shows it closed, not shown to hold this answer"
                            elif .fact.state == "unconfirmed" then "; recorded, not yet confirmed"
                            elif .fact.state == "needs_reading" then "; not retried until the coordinator reads what was typed after it"
+                           elif .fact.state == "no_retry" then "; nothing is retried, since no retry is stored"
                            elif .fact.state == "kept" then "; koto refused it, and it is kept on this machine"
                            else "" end)
                       elif .fact != null then "; " + unread_note(.fact) else "" end)),

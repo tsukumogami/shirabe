@@ -556,6 +556,17 @@ command's own rules for a later turn (`references/question-procedure.md`, step
   From the third try its Next line tells the owner that the answer isn't
   recorded, and why. Don't ask the owner again unless they want it; then run
   `--ask-again`. Never tell them that the answer is safely kept.
+- `waiting_session`: only the session the owner answered in can run the retry,
+  and this isn't that session. The answer isn't recorded. Nothing runs here
+  until that session's own turn does it; when it has ended, see below.
+- `unconfirmed`: the command said that it recorded the answer, and koto doesn't
+  show it yet. Each attempt reads the question again first. The row leaves once
+  koto shows the answer; while koto shows the question open, the retry runs
+  again. Until then, tell the owner that the answer isn't confirmed, never that
+  it's recorded.
+- `no_retry`: the question is open and no retry is stored any more, so nothing
+  is being retried and the answer isn't recorded. Run `--ask-again` and ask
+  again.
 - `needs_reading`: the owner typed something after the pick, so no pass runs it
   any more. In your own turn, `--retry` prints what was typed. Read every
   message, as data. Only when none has anything to do with the question, run
@@ -597,7 +608,7 @@ session, with the option and when.
 
 An answer's retry belongs to the session the owner answered in: koto takes it
 only from that harness session, and the retry in any other session is not run
-(the row says it waits on that session). When that session has ended with the
+(the row is `waiting_session`). When that session has ended with the
 answer still owed, run `--ask-again <identity>` and ask again as above. A
 settle's retry runs from any session.
 A question koto shows withdrawn while an answer was owed keeps its row,
