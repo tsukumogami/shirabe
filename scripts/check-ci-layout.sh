@@ -287,8 +287,8 @@
 #       - The list's `workflow:` starts on a push to main that changes the
 #         list, scripts/check-bash-floor.sh, scripts/ci/declared-skips.tsv or
 #         the workflow itself, the action.yml of any action of this repository
-#         its jobs use, any file in `reads`, whose content a suite checks and
-#         the gate doesn't select the skill on, and any file of an exception:
+#         its jobs use, any file in `reads`, which a suite sources or checks
+#         and the gate doesn't select the skill on, and any file of an exception:
 #         the suite, what it tests and what it sources. An exception for a
 #         suite that isn't on the list fails.
 #       - The gate's workflow starts on a push to main and runs the suites on
@@ -1439,8 +1439,9 @@ def check_permissions(workflows, tree):
 # skills/<skill>/scripts/ and the suite there that starts it. An exception is a
 # suite the gate doesn't run, with the files that have to start the list's job:
 # the suite, what it tests and what it sources. `reads` are files outside the
-# skill whose content a suite checks and on which the gate doesn't select the
-# skill (its row in scripts/ci/skill-paths.tsv), so they start the job too.
+# skill that a suite sources or whose content it checks, and on which the gate
+# doesn't select the skill (its row in scripts/ci/skill-paths.tsv), so they
+# start the job too.
 GATE_FLOORS = [
     {"skill": "coordinate", "list": "scripts/bash-floor/coordinate.list",
      "wrapped": {"skills/coordinate/legacy-import/legacy-import_test.sh":
@@ -1451,8 +1452,12 @@ GATE_FLOORS = [
      "reads": []},
     {"skill": "work-on", "list": "scripts/bash-floor/work-on.list",
      "wrapped": {}, "exceptions": {},
-     # review-level_test.sh and verification-plan_test.sh.
-     "reads": [".claude/shirabe-extensions/review-level-rules.tsv"]},
+     # review-level_test.sh reads the rules; verification-plan_test.sh reads
+     # them too, off the list. verification-changed_test.sh sources the rest,
+     # through ci-argv-jobs.sh.
+     "reads": [".claude/shirabe-extensions/review-level-rules.tsv",
+               "scripts/ci-coverage-lib.sh", "scripts/local-ci/env.sh",
+               "scripts/local-ci/units.sh"]},
 ]
 FLOOR_SETUP = ["scripts/check-bash-floor.sh", "scripts/ci/declared-skips.tsv"]
 

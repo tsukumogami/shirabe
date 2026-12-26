@@ -1972,14 +1972,15 @@ FLOOR_SETUP="scripts/check-bash-floor.sh scripts/ci/declared-skips.tsv"
 SQUASH_FILES="scripts/lib/squash-message.sh $SQUASH scripts/lib/suite-skip.sh"
 COORD_PATHS="scripts/bash-floor/coordinate.list $FLOOR_SETUP $SQUASH_FILES .github/workflows/coord.yml"
 RULES=.claude/shirabe-extensions/review-level-rules.tsv
-WORK_PATHS="scripts/bash-floor/work-on.list $FLOOR_SETUP $RULES .github/workflows/work.yml"
+COVERAGE="scripts/ci-coverage-lib.sh scripts/local-ci/env.sh scripts/local-ci/units.sh"
+WORK_PATHS="scripts/bash-floor/work-on.list $FLOOR_SETUP $RULES $COVERAGE .github/workflows/work.yml"
 floors() {
     local root=$1 file
     tree "$root"
     mkdir -p "$root/skills/coordinate/scripts" "$root/skills/coordinate/legacy-import" \
-        "$root/skills/work-on/scripts" "$root/scripts/lib" "$root/${RULES%/*}"
+        "$root/skills/work-on/scripts" "$root/scripts/lib" "$root/scripts/local-ci" "$root/${RULES%/*}"
     printf 'class\tdocs\tdocs/**\n' >"$root/$RULES"
-    for file in $FLOOR_SETUP $SQUASH_FILES skills/coordinate/legacy-import/legacy-import_test.sh \
+    for file in $FLOOR_SETUP $SQUASH_FILES $COVERAGE skills/coordinate/legacy-import/legacy-import_test.sh \
             skills/coordinate/scripts/d_test.sh skills/work-on/scripts/e_test.sh; do
         printf '#!/usr/bin/env bash\nexit 0\n' >"$root/$file"
     done

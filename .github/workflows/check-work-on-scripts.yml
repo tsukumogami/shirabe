@@ -3,9 +3,9 @@ name: Check work-on scripts
 # The suites under skills/work-on on the bash 3.2 floor without koto, on the
 # push a merge makes to main, and only when this job's own setup changes: its
 # list, the runner, the skips CI expects, the action that installs its yq, this
-# file, or the review-level rules
-# (review-level_test.sh and verification-plan_test.sh read them; the first is on
-# the list). The job runs its whole list or doesn't start.
+# file, or a file its suites read that the skill gate doesn't select /work-on
+# on: the review-level rules and the coverage reader. The job runs its whole
+# list or doesn't start.
 #
 # A merge that changes /work-on, or a file its row in scripts/ci/skill-paths.tsv
 # names, is checked on macOS by the skill gate's push run (the skill-gate-suites
@@ -14,7 +14,7 @@ name: Check work-on scripts
 # probe_test.sh and panel-scope_test.sh also search files outside those paths; a
 # change to one of those is checked by macos-floor.yml alone. The gate-floors rule of
 # scripts/check-ci-layout.sh fails a suite the gate wouldn't run, a setup file
-# missing below, and a gate that stops running on every push to main.
+# missing below, and a gate whose push run no longer covers those suites.
 
 on:
   push:
@@ -29,6 +29,12 @@ on:
       # local review-level rules, and the skill gate doesn't select /work-on on
       # that file. Only the first is on this job's list.
       - '.claude/shirabe-extensions/review-level-rules.tsv'
+      # verification-changed_test.sh sources the coverage reader and these two
+      # through ci-argv-jobs.sh, and the skill gate doesn't select /work-on on
+      # them.
+      - 'scripts/ci-coverage-lib.sh'
+      - 'scripts/local-ci/env.sh'
+      - 'scripts/local-ci/units.sh'
       # The job installs yq through this action.
       - '.github/actions/setup-suites/action.yml'
       - '.github/workflows/check-work-on-scripts.yml'

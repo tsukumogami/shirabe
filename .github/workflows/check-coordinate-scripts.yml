@@ -10,8 +10,8 @@ name: Check coordinate scripts
 # check-skill-gate.yml), which runs every suite on the list but the
 # squash-message one (shirabe#3348). macos-floor.yml runs the list once a day
 # and before a release. The gate-floors rule of scripts/check-ci-layout.sh fails
-# a suite the gate wouldn't run, a setup file missing below, and a gate that
-# stops running on every push to main. No pull request run has had this job
+# a suite the gate wouldn't run, a setup file missing below, and a gate whose
+# push run no longer covers those suites. No pull request run has had this job
 # since shirabe#1342, so this workflow has no pull_request trigger.
 #
 # On Linux the suites, offline and engine, run in the skill gate (the
