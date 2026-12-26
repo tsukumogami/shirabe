@@ -318,15 +318,17 @@ entries | jq -r '.[].text' | grep -i 'surface\|reserved\|hand.\?over' >/dev/null
 echo "== w6 again, with a question of its worker waiting on a person =="
 # The record entry here goes through the real state-entry.sh. niwa still holds
 # w6, so each pass stops after the entry, and the second adds none. The
-# stand-in answers the question reads and hands every other call to koto.
+# stand-in answers the question reads and the origin, refuses a carry, and hands
+# the rest to koto.
 QID=$(printf '%08x-%04x-4%03x-8%03x-%012x' 1 2 3 4 5)/000000000004
 jq -nc --arg q "$QID" '{v: 1, questions: [{identity: $q, id: "000000000004", session: "w6-run",
     addressee: {kind: "person", handle: "owner", typed: true}}]}' >"$T/question.json"
 cat >"$T/qkoto" <<EOF
 #!/usr/bin/env bash
 case "\$1 \$2 \$3 \$4" in
-    "decisions open --at w6-run"|"decisions open --person owner") cat "$T/question.json" ;;
+    "decisions open --at w6-run"|"decisions open --person=owner ") cat "$T/question.json" ;;
     "decisions carry "*) echo "koto \$*" >>"\$STUB/carries"; exit 1 ;;
+    "decisions raised w6-run ") echo '{"v":1,"session":"w6-run","needs":[]}' ;;
     "session origin "*) echo '{"origin":{"state":"root"}}' ;;
     *) exec koto "\$@" ;;
 esac

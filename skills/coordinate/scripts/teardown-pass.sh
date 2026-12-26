@@ -49,15 +49,17 @@
 #            theirs that waits on a person isn't carried: it stays on that
 #            person's list, the pass names it, and one `entry` on the record
 #            gives its identity and how to read the answer, since the session
-#            that asked is over. A pass that runs again writes no second
-#            entry for it. A carry that fails, a question that isn't the
-#            unit's (raised and waiting outside it), one whose addressee
-#            can't be told, one missing from its person's list, or an entry
-#            that isn't written refuses the pass at step `questions`, naming
-#            the question, before anything is removed; that question keeps
-#            its holder. A
-#            carry made before a later refusal stands: the verdict already
-#            says the unit is over;
+#            that asked is over. One a person has answered while no run has
+#            used the answer gets an entry too, naming them. A pass that
+#            runs again writes no second entry for it. The pass refuses at
+#            step `questions`, naming the question, before anything is
+#            removed when a carry fails, a question isn't the unit's (raised
+#            and waiting outside it), its addressee can't be told, it isn't
+#            on its person's list or that list can't be read, it moved while
+#            the pass read it, a carry took it from a person who had just
+#            been asked, or its entry isn't written. A question not carried
+#            keeps its holder. A carry made before a later refusal stands:
+#            the verdict already says the unit is over;
 #         4a. the unit's cost capture (unit-cost.sh capture): one `cost`
 #            entry on the record and unit-cost.json in the archive, under its
 #            own deadline, with no stream of the pass's and its status
@@ -810,31 +812,44 @@ no_handoff_entry() {
 }
 
 # person_entries: one record entry per question the pass left with a person
-# (the `left ... waiting on person:` lines of $T/questions.out), so the
-# coordinator acts on an answer nobody in the unit will see. The entry's first
-# words hold the identity, and an entry that already starts with them is an
-# earlier pass's, so a second run writes none.
+# (the `left ... waiting on person:` lines of $T/questions.out) or found
+# answered by one with the answer used by no run (the `answered` lines), so
+# the coordinator acts on an answer nobody in the unit will see. The entry's
+# first words hold the identity, and an entry that already starts with them is
+# an earlier pass's, so a second run writes none. A question an earlier pass
+# recorded while it was open needs no other entry once it's answered.
 person_entries() {
-    local l id who head
-    grep '^left [^ ]* waiting on person:' "$T/questions.out" >"$T/person.left" || return 0
+    local l id who head first rest
+    grep -E '^(left [^ ]* waiting on person:|answered )' "$T/questions.out" >"$T/person.left" || return 0
     bash "$HERE/state-entry.sh" --session "$SESSION" --list </dev/null >"$T/entries.json" 2>"$T/entry.err" \
         && jq -e 'type == "array"' "$T/entries.json" >/dev/null 2>>"$T/entry.err" \
-        || refused "the record's entries can't be read, so the questions left with a person can't be recorded ($(awk '{ printf "%s%s", (NR > 1 ? ", " : ""), $2 }' "$T/person.left")): $(tail -n 1 "$T/entry.err")"
+        || refused "the record's entries can't be read, so the questions a person was asked can't be recorded ($(awk '{ printf "%s%s", (NR > 1 ? ", " : ""), $2 }' "$T/person.left")): $(tail -n 1 "$T/entry.err")"
     while IFS= read -r l; do
-        id=${l#left }
+        id=${l#* }
         id=${id%% *}
-        who=${l#*" waiting on "}
-        who=${who%": it stays there, for that person to answer, so it isn't carried"}
-        head="Open question $id stays with $who: "
-        if jq -e --arg h "$head" 'any(.[]; (.text // "") | startswith($h))' "$T/entries.json" >/dev/null; then
-            say "the record already names the open question $id"
+        case "$l" in
+            answered*)
+                who=${l#*" by "}
+                who=${who%": no run has used the answer"}
+                head="Answered question $id, answered by $who: "
+                first="Open question $id stays with "
+                rest="and no run has used the answer, so this session acts on it" ;;
+            *)
+                who=${l#*" waiting on "}
+                who=${who%": it stays there, for that person to answer, so it isn't carried"}
+                head="Open question $id stays with $who: "
+                first=$head
+                rest="and the session that asked is over, so this session acts on the answer" ;;
+        esac
+        if jq -e --arg h "$head" --arg f "$first" 'any(.[]; (.text // "") | startswith($h) or startswith($f))' "$T/entries.json" >/dev/null; then
+            say "the record already names the question $id"
             continue
         fi
-        printf '%sits unit, %s, is being torn down and the session that asked is over, so this session acts on the answer. Read it with: koto decisions history %s\n' \
-            "$head" "$TOPIC" "$id" >"$T/entry"
+        printf '%sits unit, %s, is being torn down %s. Read it with: koto decisions history %s\n' \
+            "$head" "$TOPIC" "$rest" "$id" >"$T/entry"
         bash "$HERE/state-entry.sh" --session "$SESSION" --kind entry --text-file "$T/entry" </dev/null >"$T/entry.out" 2>"$T/entry.err" \
-            || refused "the entry for the open question $id left with $who could not be written: $(tail -n 1 "$T/entry.err")"
-        say "recorded the open question $id, left with $who"
+            || refused "the entry for the question $id to $who could not be written: $(tail -n 1 "$T/entry.err")"
+        say "recorded the question $id to $who"
     done <"$T/person.left"
 }
 
@@ -1306,7 +1321,8 @@ ac_koto_find "$T" "$KOTO_SESSIONS" "$IPATH" "$JTMP" "$J/tmp"
 # session, the unit's dispatcher (teardown-questions.sh says what it carries
 # and what it names). The carries are recorded in the coordinator's session,
 # not in the archived ones. A question that waits on a person stays there and
-# gets a record entry. A question it can't carry refuses the pass here.
+# gets a record entry, as does one a person answered unread. A question it
+# can't carry refuses the pass here.
 STEP=questions
 : >"$T/ksess.names"
 while IFS= read -r d; do

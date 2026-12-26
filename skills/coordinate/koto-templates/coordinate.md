@@ -6658,32 +6658,37 @@ runs `teardown-pass.sh run --cleanup --session "{{SESSION_NAME}}" --keyseal
 <keyseal>`, which reads its target from this session's sealed verdict,
 re-reads every fact, carries each open question the worker's koto sessions
 raised, or that waits on one of them, to this session (the reason naming the
-retirement), except one that waits on a person, copies the transcript, the job's files and the worker's koto
-sessions into the archive, then asks niwa once with `niwa cleanup --json` on
-the one instance. niwa's own answer decides: removed, held or could not
-check. A held answer gets one round of acts for the items this run caused (a
-release on a merged pull request's proof, a push to the URL the row recorded,
-a commit of uncommitted work first, `niwa stop` on the unit's own session) and
-one more ask; then each still-held item is accounted for or kept, and
-unpushed commits are bundled into the archive before a forced ask discards
-them. Where your harness has no subagent tool, run that one command yourself.
-The pass writes the unit's `cost` entry before the ask
-(`references/unit-cost.md`), which can add up to two minutes, so when you run
-it yourself ask your shell tool for the longest timeout it allows. The
-teardown agent acts only on a verdict it is handed.
+retirement), except one that waits on a person, copies the transcript, the
+job's files and the worker's koto sessions into the archive, then asks niwa
+once with `niwa cleanup --json` on the one instance. niwa's own answer
+decides: removed, held or could not check. A held answer gets one round of
+acts for the items this run caused (a release on a merged pull request's
+proof, a push to the URL the row recorded, a commit of uncommitted work first,
+`niwa stop` on the unit's own session) and one more ask; then each still-held
+item is accounted for or kept, and unpushed commits are bundled into the
+archive before a forced ask discards them. Where your harness has no subagent
+tool, run that one command yourself. The pass writes the unit's `cost` entry
+before the ask (`references/unit-cost.md`), which can add up to two minutes,
+so when you run it yourself ask your shell tool for the longest timeout it
+allows. The teardown agent acts only on a verdict it is handed.
 
 A carried question answers nothing: it waits on this session, still raised by
 the worker's, and `shirabe question pending` here lists it to answer or settle
 (`references/question-procedure.md`). A question already waiting on this
 session needs no carry. A question that waits on a person stays on that
 person's list, named in a `left <identity> waiting on person:<handle>` line
-and in one record entry: the worker's session is over, so act on the answer
-here when it comes (`koto decisions history <identity>`). A question whose
-addressee can't be told, or one missing from its person's list, refuses the
-pass before anything is carried or removed. A question that isn't the unit's (raised below one of
-its sessions by a session outside it, and waiting outside it too) refuses the
-pass before anything is carried or removed, with a `left <identity> ...` line,
-and so does a carry koto refuses, after the carries before it, which stand.
+and in one record entry. The worker's session is over and nothing announces
+the answer here, so check it with `koto decisions history <identity>` and act
+on it. A question a person answered that no run has used gets such an entry
+too. The pass refuses before anything is carried or removed, with a `left
+<identity> ...` line, for a question whose addressee can't be told, one
+missing from its person's list, a list that can't be read, and one that isn't
+the unit's (raised below one of its sessions by a session outside it, and
+waiting outside it too). It refuses after the carries before it, which stand,
+when koto refuses a carry, a question moved while the pass ran or a record
+entry can't be written. When a carry took a question from a person it had just
+been passed up to, the pass refuses until you pass it back up to them
+(`shirabe question pass-up`, `references/question-procedure.md`).
 Resolve what the `left` lines name, then hand the pass to the agent again.
 
 A verdict that says `removed yes` is a removed pass: the unit was torn down

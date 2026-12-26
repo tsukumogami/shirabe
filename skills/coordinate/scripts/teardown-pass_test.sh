@@ -226,7 +226,7 @@ esac
 f=""
 while [ $# -gt 0 ]; do [ "$1" = --text-file ] && f=$2; shift; done
 case "$(head -n 1 "$f")" in
-    "Open question "*)
+    "Open question "*|"Answered question "*)
         echo "entry $(head -n 1 "$f")" >>"$ST/log"
         [ -f "$ST/entry-fails" ] && { echo "state-entry: the write failed" >&2; exit 11; }
         { [ -f "$ST/entries.json" ] && cat "$ST/entries.json" || echo '[]'; } | jq -c --rawfile t "$f" '. + [{id: (length + 1), kind: "entry", text: ($t | rtrimstr("\n"))}]' >"$ST/entries.tmp" \
@@ -336,10 +336,12 @@ EOF
 # case wrote one, else no open question. It reads every session's origin as
 # dispatched by the workflow session s, lists for a person the questions
 # waiting on them in every $ST/open.*.json (none when $ST/not-listed exists),
-# and carries a question unless
-# $ST/carry-refused names its decision id (the last argument), which it
-# refuses as outside the raiser's tree, exit 2, writing nothing. Anything else
-# fails as before.
+# and carries a question unless $ST/carry-refused names its decision id (the
+# last argument), which it refuses as outside the raiser's tree, exit 2,
+# writing nothing. A session raised what $ST/raised.<session>.json says, else
+# nothing. A question's history is $ST/history.<decision id>.json when a case
+# wrote one, else the holder its open read gives and no entries, carried or
+# not. Anything else fails as before.
 cat >"$B2/koto" <<'EOF'
 #!/usr/bin/env bash
 echo "koto $*" >>"$ST/log"
@@ -347,9 +349,14 @@ case "$1 $2 $3" in
     "decisions open --at")
         [ -f "$ST/open-fails" ] && { echo '{"error":{"code":"read_deadline"}}'; exit 4; }
         if [ -f "$ST/open.$4.json" ]; then cat "$ST/open.$4.json"; else echo '{"at":"'"$4"'","questions":[],"v":1}'; fi ;;
-    "decisions open --person")
-        cat "$ST"/open.*.json | jq -sc --arg p "$4" --arg none "$([ -f "$ST/not-listed" ] && echo 1)" '{person: $p, v: 1,
+    "decisions open --person="*)
+        cat "$ST"/open.*.json | jq -sc --arg p "${3#--person=}" --arg none "$([ -f "$ST/not-listed" ] && echo 1)" '{person: $p, v: 1,
             questions: (if $none == "1" then [] else [.[].questions[] | select(.addressee.kind == "person" and .addressee.handle == $p)] end)}' ;;
+    "decisions raised "*)
+        if [ -f "$ST/raised.$3.json" ]; then cat "$ST/raised.$3.json"; else echo '{"session":"'"$3"'","needs":[],"v":1}'; fi ;;
+    "decisions history "*)
+        if [ -f "$ST/history.${3##*/}.json" ]; then cat "$ST/history.${3##*/}.json"
+        else cat "$ST"/open.*.json | jq -sce --arg q "$3" '[.[].questions[] | select(.identity == $q)][0] | {open: true, addressee, entries: []}'; fi ;;
     "session origin --")
         echo '{"session":"'"$4"'","via":null,"origin":{"state":"dispatched","dispatcher":"s","dispatcher_kind":"workflow"}}' ;;
     "decisions carry --in")
@@ -874,8 +881,79 @@ run_pass
 rm "$ST/destroy-mode"
 run_pass
 [ "$RC" = 0 ] && [ "$RES" = done ] && [ "$(entries_for aaaa/000000000004)" = 1 ] \
-    && case "$OUT" in *"the record already names the open question aaaa/000000000004"*) true ;; *) false ;; esac \
+    && case "$OUT" in *"the record already names the question aaaa/000000000004"*) true ;; *) false ;; esac \
     && ok "  ... and the next pass is done, with still one entry" || bad "  ... and the next pass is done, with still one entry" "exit $RC: $OUT $(cat "$ST/entries.json")"
+
+# Two questions with two persons, and an entry on the record already for a
+# question of another unit: each of the two gets its own entry.
+setup_run
+open_q issue_7 aaaa/000000000002 aaaa/000000000004 aaaa/000000000006
+jq -c '.questions[2].addressee = {kind: "person", handle: "alice"}' "$ST/open.issue_7.json" >"$ST/open.tmp" && mv "$ST/open.tmp" "$ST/open.issue_7.json"
+printf '%s\n' '[{"id":1,"kind":"entry","text":"Open question bbbb/000000000004 stays with person:owner: its unit, w9, is being torn down"}]' >"$ST/entries.json"
+run_pass
+[ "$RC" = 0 ] && [ "$RES" = done ] && [ -z "$(line_of 'koto decisions carry')" ] \
+    && [ "$(jq -r '.[1:][].text | split(": ")[0]' "$ST/entries.json")" = "Open question aaaa/000000000004 stays with person:owner
+Open question aaaa/000000000006 stays with person:alice" ] \
+    && ok "two questions waiting on two persons: neither is carried, and the record names each beside another unit's" \
+    || bad "two questions waiting on two persons: neither is carried, and the record names each beside another unit's" "exit $RC: $OUT $(cat "$ST/entries.json")"
+
+# answered_q <session> <identity>: <session> raised it and person:owner
+# answered it; no run cites the answer.
+answered_q() {
+    jq -nc --arg s "$1" --arg q "$2" '{session: $s, v: 1, needs: [{identity: $q, id: ($q | split("/")[1]), session: $s, state: "settled",
+        decider: {kind: "person", handle: {source: "observed", value: "owner"}}}]}' >"$ST/raised.$1.json"
+    printf '%s\n' '{"open":false,"entries":[]}' >"$ST/history.${2##*/}.json"
+}
+setup_run
+answered_q issue_7 aaaa/000000000004
+echo scan >"$ST/destroy-mode"
+run_pass
+A1="$RC $(entries_for aaaa/000000000004)"
+rm "$ST/destroy-mode"
+run_pass
+[ "$A1" = "2 1" ] && [ "$RC" = 0 ] && [ "$RES" = done ] && [ "$(jq length "$ST/entries.json")" = 1 ] \
+    && [ "$(jq -r '.[0].text' "$ST/entries.json")" = "Answered question aaaa/000000000004, answered by person:owner: its unit, w5, is being torn down and no run has used the answer, so this session acts on it. Read it with: koto decisions history aaaa/000000000004" ] \
+    && ok "a question a person answered and no run used gets one entry naming it and them, over two passes" \
+    || bad "a question a person answered and no run used gets one entry naming it and them, over two passes" "first $A1, exit $RC: $OUT $(cat "$ST/entries.json" 2>&1)"
+
+# Refused with the question open, so nothing is recorded; answered before the
+# pass runs again.
+setup_run
+open_q issue_7 aaaa/000000000002 aaaa/000000000004 aaaa/000000000006
+printf '000000000006\n' >"$ST/carry-refused"
+run_pass
+A1="$RC $(entries_for aaaa/000000000004)"
+rm "$ST/carry-refused"
+open_q issue_7 aaaa/000000000002
+answered_q issue_7 aaaa/000000000004
+run_pass
+[ "$A1" = "1 0" ] && [ "$RC" = 0 ] && [ "$RES" = done ] && [ "$(entries_for "Answered question aaaa/000000000004, answered by person:owner")" = 1 ] \
+    && ok "a question answered between a refused pass and the next is recorded by the next" \
+    || bad "a question answered between a refused pass and the next is recorded by the next" "first $A1, exit $RC: $OUT $(cat "$ST/entries.json" 2>&1)"
+
+# Recorded while open, answered before the next pass: the entry already says
+# who acts on the answer.
+setup_run
+open_q issue_7 aaaa/000000000002 aaaa/000000000004
+echo scan >"$ST/destroy-mode"
+run_pass
+rm "$ST/destroy-mode"
+open_q issue_7 aaaa/000000000002
+answered_q issue_7 aaaa/000000000004
+run_pass
+[ "$RC" = 0 ] && [ "$RES" = done ] && [ "$(entries_for aaaa/000000000004)" = 1 ] \
+    && ok "a question recorded while open and answered since keeps its one entry" \
+    || bad "a question recorded while open and answered since keeps its one entry" "exit $RC: $OUT $(cat "$ST/entries.json" 2>&1)"
+
+# koto's history says after the carry that it took the question from a person.
+setup_run
+open_q issue_7 aaaa/000000000002 aaaa/000000000004 aaaa/000000000006
+jq -c '.questions[2] | {open: true, addressee, entries: [{entry: "carried", counted: true, from: "person:owner", to: "session:s"}]}' "$ST/open.issue_7.json" >"$ST/history.000000000006.json"
+run_pass
+[ "$RC" = 1 ] && no_removal && [ "$(entries_for aaaa)" = 0 ] \
+    && case "$LAST" in "teardown-pass: refused: "*"aaaa/000000000006 waited on person:owner when it was carried to session:s"*) true ;; *) false ;; esac \
+    && ok "a carry that took a question from a person refuses the pass, naming both, with nothing recorded or removed" \
+    || bad "a carry that took a question from a person refuses the pass, naming both, with nothing recorded or removed" "exit $RC: $OUT"
 
 setup_run
 open_q issue_7 aaaa/000000000002 aaaa/000000000004 aaaa/000000000006
