@@ -1,7 +1,8 @@
 workflow: .github/workflows/check-work-on-scripts.yml
 # Only suites the skill gate runs on macOS too, skills/work-on/scripts/*_test.sh:
-# this list's job stays off pull requests because the gate covers them on one
-# that changes skills/work-on.
+# the gate covers them on a ready pull request that changes skills/work-on and
+# on the push to main, so this list's job starts only on a push that changes its
+# own setup. The gate-floors rule of scripts/check-ci-layout.sh holds that.
 # A suite anywhere else goes on work-on-shared.list, which pull requests run;
 # scripts/check-macos-floor-legs.sh fails one added here.
 #

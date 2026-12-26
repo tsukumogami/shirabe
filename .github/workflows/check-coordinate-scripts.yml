@@ -1,14 +1,22 @@
 name: Check coordinate scripts
 
-# The coordinate suite's macOS leg alone: the suite on the bash 3.2 floor, on
-# the push a merge makes to main, so a change to these paths is checked on the
-# floor as it lands (shirabe#1077), and macos-floor.yml runs it on main once a
-# day. No pull request run has had the leg since shirabe#1342, so this
-# workflow has no pull_request trigger.
+# The coordinate suite on the bash 3.2 floor, on the push a merge makes to
+# main, and only when this job's own setup changes: its list, the runner, the
+# skips CI expects, this file, or the squash-message suite and what it sources.
+# The job runs its whole list or doesn't start.
+#
+# A merge that changes /coordinate or a file its suites use is checked on macOS
+# by the skill gate's push run (the skill-gate-suites job of
+# check-skill-gate.yml), which runs every suite on the list but the
+# squash-message one (shirabe#3348). macos-floor.yml runs the list once a day
+# and before a release. The gate-floors rule of scripts/check-ci-layout.sh fails
+# a suite the gate wouldn't run, a setup file missing below, and a gate whose
+# push run no longer covers those suites. No pull request run has had this job
+# since shirabe#1342, so this workflow has no pull_request trigger.
 #
 # On Linux the suites, offline and engine, run in the skill gate (the
 # skill-gate-suites job of check-skill-gate.yml), which selects /coordinate
-# on the paths below (scripts/ci/skill-paths.tsv) and starts each suite
+# on the paths of its row in scripts/ci/skill-paths.tsv and starts each suite
 # through skills/coordinate/scripts/run-tests.sh --suite, on the restricted
 # PATH with gh and koto shadowed and the tokens unset. The squash-message
 # suite is the test-execute-scripts@squash-message entry of
@@ -16,9 +24,10 @@ name: Check coordinate scripts
 # check-template-compat entry of scripts/ci/build-and-test.list.
 #
 # A two-week read of the leg's pull request runs (shirabe#1335) found no
-# portability break among its macOS-only failures. A bash 3.2 regression
-# shows up in the merge commit's run, so before pushing a change to these
-# paths, run
+# portability break among its macOS-only failures. A ready pull request that
+# changes skills/ gets the skill gate's macOS legs; one that changes only a
+# file these suites use elsewhere gets them on the merge commit, so before
+# pushing such a change, run
 #
 #   scripts/check-bash-floor.sh coordinate
 #
@@ -30,22 +39,17 @@ on:
   push:
     branches: [main]
     paths:
-      - 'skills/coordinate/**'
-      - 'scripts/koto-open.sh'
-      - 'scripts/skill-preflight.sh'
-      - 'scripts/lib/**'
-      - 'skills/execute/scripts/merge-exec.sh'
-      - 'skills/execute/scripts/merge-verdict.sh'
-      - '.github/workflows/check-coordinate-scripts.yml'
+      - 'scripts/bash-floor/coordinate.list'
       - 'scripts/check-bash-floor.sh'
       # The runner reads the skips CI expects from this table, so declaring
       # one has to re-run the floor leg it is declared for.
       - 'scripts/ci/declared-skips.tsv'
-      - 'scripts/bash-floor/coordinate.list'
-      - '.tsuku.toml'
-      - 'scripts/assert-koto-floor.sh'
-      - 'scripts/check-template-compat.sh'
-      - 'scripts/check-template-compat_test.sh'
+      # The one suite of the list the skill gate doesn't run, the script it
+      # tests and the library it sources.
+      - 'scripts/lib/squash-message.sh'
+      - 'scripts/lib/squash-message_test.sh'
+      - 'scripts/lib/suite-skip.sh'
+      - '.github/workflows/check-coordinate-scripts.yml'
 
 env:
   GITHUB_TOKEN: ${{ github.token }}

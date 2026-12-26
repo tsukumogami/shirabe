@@ -50,9 +50,10 @@ esac
 
 WORKDIR=$(mktemp -d "${TMPDIR:-/tmp}/doc-criteria-test.XXXXXX") || exit 2
 WORKDIR=$(cd -P "$WORKDIR" && pwd -P) || exit 2
-STUB_PID=""
+# shellcheck source=fixtures/doc-criteria/start-stub.sh
+. "$SCRIPT_DIR/fixtures/doc-criteria/start-stub.sh" || exit 2
 cleanup() {
-    [ -z "$STUB_PID" ] || kill "$STUB_PID" 2>/dev/null
+    stop_stub "${WORKDIR:-}/stub"
     case "${WORKDIR:-}" in */doc-criteria-test.*) rm -rf "$WORKDIR" ;; esac
     return 0
 }
@@ -74,13 +75,7 @@ esac
 # --- the stub decider ------------------------------------------------------------
 
 SD="$WORKDIR/stub"
-python3 -I "$STUB" "$SD" &
-STUB_PID=$!
-for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
-    [ -s "$SD/port" ] && break
-    sleep 0.25
-done
-[ -s "$SD/port" ] || { echo "the stub decider did not start" >&2; exit 2; }
+start_stub "$STUB" "$SD" || exit 2
 PORT=$(cat "$SD/port")
 decider_on() {
     export KOTO_DECIDER=shadow KOTO_DECIDER_API_KEY=doc-criteria-test-placeholder \

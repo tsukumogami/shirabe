@@ -424,9 +424,13 @@ fi
 # nothing on a change outside its paths, and the run would wait for a check
 # that never comes.
 #
-# The public-content check is the `shipped-paths` entries of the suite list
-# the static-checks job runs, so the map names that job, and the list is held
-# to running them on every pull request, whatever paths it touches.
+# The public-content check of the diff is the `shipped-paths` entry of the
+# suite list the static-checks job runs, so the map names that job, and the
+# list is held to running it on every pull request, whatever paths it
+# touches. The check of the description is the `public-text` job of
+# validate-pr-body.yml, held below to starting on every pull request and on
+# an edit to its text. That job is not in always_required yet, so nothing
+# here says a run waits for it.
 
 Q_ALWAYS='(.always_required | type) == "array" and (.always_required | length) > 0
     and (.always_required | all(type == "object" and (keys == ["job", "workflow"])
@@ -442,19 +446,17 @@ neg "an always_required that isn't an array is refused" "$Q_ALWAYS" '.always_req
 neg "an always_required without the job that runs the public-content check is refused" "$Q_ALWAYS_SECURITY" \
     '.always_required |= map(select(.workflow != ".github/workflows/ci-static.yml"))'
 
-# shipped_paths_always <list> <workflow>: the list has the two shipped-paths
-# entries, each for pull requests and on every path, running the check; and
-# the workflow's static-checks job runs that list.
+# shipped_paths_always <list> <workflow>: the list has the shipped-paths
+# entry, for pull requests and on every path, running the check; and the
+# workflow's static-checks job runs that list.
 STATIC_LIST="$ROOT/scripts/ci/static-checks.list"
 STATIC_WF="$ROOT/.github/workflows/ci-static.yml"
 shipped_paths_always() {
-    local list=$1 wf=$2 name
-    for name in shipped-paths shipped-paths@body; do
-        if ! grep -Eq "^$name \| pr(,[a-z,]+)? \| \* \| [^|]+ \| .*scripts/ablation/check-public-content\.sh " "$list"; then
-            echo "$list has no '$name | pr | * | ...' entry running scripts/ablation/check-public-content.sh"
-            return 1
-        fi
-    done
+    local list=$1 wf=$2
+    if ! grep -Eq "^shipped-paths \| pr(,[a-z,]+)? \| \* \| [^|]+ \| .*scripts/ablation/check-public-content\.sh " "$list"; then
+        echo "$list has no 'shipped-paths | pr | * | ...' entry running scripts/ablation/check-public-content.sh"
+        return 1
+    fi
     if ! awk '/^  static-checks:/ { in_job = 1; next } /^  [A-Za-z_-]+:/ { in_job = 0 }
               in_job && /run: bash scripts\/run-suites\.sh --list scripts\/ci\/static-checks\.list$/ { found = 1 }
               END { exit !found }' "$wf"; then
@@ -467,12 +469,45 @@ twin_expect "static-checks runs the public-content check on every pull request" 
 sed 's/^shipped-paths | pr | \* |/shipped-paths | pr | docs\/** |/' "$STATIC_LIST" > "$WORKDIR/narrow.list"
 twin_refused "negative: shipped-paths limited to some paths fails" "has no 'shipped-paths | pr | * | ...' entry" \
     shipped_paths_always "$WORKDIR/narrow.list" "$STATIC_WF"
-grep -v '^shipped-paths@body ' "$STATIC_LIST" > "$WORKDIR/no-body.list"
-twin_refused "negative: a list without the pull request body check fails" "has no 'shipped-paths@body | pr | * | ...' entry" \
-    shipped_paths_always "$WORKDIR/no-body.list" "$STATIC_WF"
 grep -v 'run-suites.sh --list scripts/ci/static-checks.list$' "$STATIC_WF" > "$WORKDIR/no-run.yml"
 twin_refused "negative: a static-checks job that doesn't run the list fails" "has no static-checks job running" \
     shipped_paths_always "$STATIC_LIST" "$WORKDIR/no-run.yml"
+
+# public_text_always <workflow>: it starts on a pull request's opening, edits,
+# reopening and pushes with no paths filter, and its public-text job, under
+# no `if:` of its own, scans the description.
+TEXT_WF="$ROOT/.github/workflows/validate-pr-body.yml"
+public_text_always() {
+    local wf=$1 event types
+    types=$(sed -n 's/^    types: \[\(.*\)\]$/\1/p' "$wf")
+    for event in opened edited reopened synchronize; do
+        case ", $types, " in *", $event, "*) ;; *) echo "$wf doesn't start on $event"; return 1 ;; esac
+    done
+    if grep -Eq '^    paths(-ignore)?:' "$wf"; then
+        echo "$wf has a paths filter"
+        return 1
+    fi
+    if ! awk '/^  public-text:/ { in_job = 1; next } /^  [A-Za-z_-]+:/ { in_job = 0 }
+              in_job && /^    if:/ { cond = 1 }
+              in_job && /"\$PR_BODY" \| scripts\/ablation\/check-public-content\.sh -$/ { found = 1 }
+              END { exit !(found && !cond) }' "$wf"; then
+        echo "$wf has no unconditional public-text job scanning the description"
+        return 1
+    fi
+}
+twin_expect "public-text scans the description of every pull request" public_text_always "$TEXT_WF"
+sed 's/^    types: \[opened, edited, /    types: [opened, /' "$TEXT_WF" > "$WORKDIR/no-edit.yml"
+twin_refused "negative: a public-text job an edit doesn't start fails" "doesn't start on edited" \
+    public_text_always "$WORKDIR/no-edit.yml"
+awk '{ print } /^    types: / { print "    paths: [docs]" }' "$TEXT_WF" > "$WORKDIR/text-paths.yml"
+twin_refused "negative: a public-text workflow with a paths filter fails" "has a paths filter" \
+    public_text_always "$WORKDIR/text-paths.yml"
+grep -v 'PR_BODY" |' "$TEXT_WF" > "$WORKDIR/no-scan.yml"
+twin_refused "negative: a public-text job that doesn't scan the description fails" "has no unconditional public-text job" \
+    public_text_always "$WORKDIR/no-scan.yml"
+awk '{ print } /^  public-text:$/ { print "    if: github.event.action" }' "$TEXT_WF" > "$WORKDIR/text-if.yml"
+twin_refused "negative: a public-text job under an if fails" "has no unconditional public-text job" \
+    public_text_always "$WORKDIR/text-if.yml"
 
 # always_row <file>: the reference's `## The file` table has an
 # `always_required` row.
