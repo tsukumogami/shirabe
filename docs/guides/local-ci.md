@@ -591,7 +591,9 @@ A unit's `tools` names entries of the map's `tools` section, each a pinned
 `version` and a `probe` command that prints the installed version. Before the
 first unit runs, the runner starts the probe of every tool a unit it is about
 to start names, once each, and compares: the version it prints has to equal
-the pin exactly, so a pin of `1.7` is not met by `1.7.1`.
+the pin exactly, so a pin of `1.7` is not met by `1.7.1`, nor by macOS's own
+`jq-1.7.1-apple`: on such a Mac the runner downloads the pinned jq, as below,
+and there is nothing to install by hand.
 
 A tool that is missing or at another version is provisioned, the way the
 hosted job's setup installs it, when its pin gives a route for your machine
@@ -1220,9 +1222,10 @@ are `neutral`:
 
 It pins `jq` at 1.7, `python3` at 3.15.2 and `yq` at 4.47.1, the versions the
 hosted job has. Each pin carries downloads for Linux x86-64 and both macOS
-architectures: jq's release binaries, yq's (the Linux one is the file the
-suites setup action installs, and the drift check holds the two checksums
-equal) and python-build-standalone's `install_only` build of CPython 3.15.2.
+architectures: jq's release binaries, yq's (the Linux and the macOS arm64
+ones are the files the suites setup action installs, and the drift check
+holds the checksums equal for both) and python-build-standalone's
+`install_only` build of CPython 3.15.2.
 So a workstation with another `yq` or `python3` provisions the pinned one
 and runs these units instead of leaving them not run. `rustc` is pinned at
 1.95.0 with a rustup route. `shipped-paths` is the diff half of that entry; the half that
