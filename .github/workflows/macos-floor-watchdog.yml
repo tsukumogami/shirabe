@@ -22,8 +22,10 @@ name: macOS floor watchdog
 # main-job-watch.yml doesn't wait for macOS jobs, so one that fails after the
 # Linux jobs are done would otherwise be a red run nobody is told about
 # (shirabe#3124). It keeps one issue, "CI: a macOS job failed on main", with an
-# entry per job until that job passes on a re-run or at a newer commit. A
-# failure is found once its run has ended, by the next push to main or the next
+# entry per job until that job passes on a re-run or at a newer commit, or, for
+# test-work-on-scripts and test-coordinate-scripts, until the skill gate has
+# passed every suite the job ran, at a commit on main that contains the failing
+# one. A failure is found once its run has ended, by the next push to main or the next
 # cron, whichever comes first; the cron is every four hours and can fire hours
 # late. It runs nothing on macOS. The rules are in the script's
 # header.
