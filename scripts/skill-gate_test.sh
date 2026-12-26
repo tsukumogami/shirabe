@@ -19,8 +19,10 @@
 # a renamed skill; the failure list; each refused base; the empty base; and
 # --list; and SKILL_GATE_PART's two parts and its refusal; and the tree's
 # shirabe that script-cases --all gets (shirabe#2264), built by a fake cargo
-# that records its call. Nothing here runs a real check or a real build, so
-# it needs git and python3, and no koto, cargo, yq or network.
+# that records its call; and how many cases script-cases --all runs at once on
+# macOS and elsewhere, through a stand-in uname, with the real script-cases.py
+# on small cases of its own. Nothing here runs a real check or a real build,
+# so it needs git and python3, and no koto, cargo, yq or network.
 #
 # Usage: bash scripts/skill-gate_test.sh
 #        /bin/bash scripts/skill-gate_test.sh   (macOS: the bash 3.2 floor)
@@ -155,6 +157,10 @@ INSTALLED="$T/installed"
 mkdir -p "$INSTALLED"
 printf '#!/bin/sh\nexit 0\n' >"$INSTALLED/shirabe"
 chmod +x "$INSTALLED/shirabe"
+# The gate asks uname how many cases to run at once. This one says Linux, so
+# the records below are the same on every host; FAKE_UNAME changes its answer.
+printf '#!/bin/sh\necho "${FAKE_UNAME:-Linux}"\n' >"$INSTALLED/uname"
+chmod +x "$INSTALLED/uname"
 OUT=""
 RC=0
 run_gate() {
@@ -554,6 +560,7 @@ echo '{"reason":"compiler-artifact","target":{"name":"serde","kind":["lib"]},"fr
 printf '{"reason":"compiler-artifact","target":{"name":"shirabe","kind":["bin"]},"fresh":false,"executable":"%s"}\n' "$dir/shirabe"
 STUB
 chmod +x "$CARGO_BIN/cargo"
+cp "$INSTALLED/uname" "$CARGO_BIN/uname" || exit 1
 
 # run_gate_cargo [args...]: run_gate with the fake cargo first on PATH.
 run_gate_cargo() {
@@ -810,6 +817,165 @@ case "$OUT" in
     *) fail "  ... that names the cause" "output: $OUT" ;;
 esac
 not_in "  ... and never prints skill-gate: nothing to check" "skill-gate: nothing to check"
+
+# -- how many cases run at once (shirabe#3394) --------------------------------
+
+commit_case edit:scripts/check-handoff.sh
+SKILL_GATE_BASE=$BASE STUB_FAIL=""
+FAKE_UNAME=Darwin run_gate
+expect "on macOS every script case runs two at once" 0 "script-cases --all --jobs 2"
+FAKE_UNAME=Linux run_gate
+expect "elsewhere they run one at a time" 0 "script-cases --all"
+FAKE_UNAME=Darwin run_gate_cargo
+expect "on macOS without a build they still run two at once" 0 "script-cases --all --jobs 2"
+commit_case edit:crates/shirabe/Cargo.toml edit:scripts/check-handoff.sh
+FAKE_UNAME=Darwin run_gate_cargo
+expect "on macOS the tree's shirabe goes to the two at once too" 0 \
+    "$BUILD|script-cases --all --jobs 2 SHIRABE_BIN=tree"
+
+# The same gate with the real script-cases.py. meet.sh passes only when its
+# partner runs beside it, so the two sides show what really ran.
+REAL="$T/real"
+mkdir -p "$REAL/scripts/lib" "$REAL/scripts/cases" "$REAL/skills/early/evals" "$REAL/skills/late/evals"
+cp "$GATE" "$REAL/scripts/skill-gate.sh" || exit 1
+cp "$HERE/lib/tree-shirabe.sh" "$HERE/lib/script-cases.py" "$REAL/scripts/lib/" || exit 1
+printf '# early\n' >"$REAL/skills/early/SKILL.md"
+printf '# late\n' >"$REAL/skills/late/SKILL.md"
+cat >"$REAL/scripts/cases/meet.sh" <<'STUB'
+#!/bin/sh
+: >"met.$1"
+n=0
+while [ ! -f "met.$2" ]; do
+    n=$((n + 1))
+    [ "$n" -lt 100 ] || { echo "$1 ran alone"; exit 1; }
+    sleep 0.1
+done
+STUB
+printf '#!/bin/sh\nexit 0\n' >"$REAL/scripts/cases/ok.sh"
+printf '#!/bin/sh\necho broken-one\nsleep 1\necho broken-two\nexit 1\n' >"$REAL/scripts/cases/broken.sh"
+printf '#!/bin/sh\necho stuck-here\nsleep 300\n' >"$REAL/scripts/cases/stuck.sh"
+chmod +x "$REAL"/scripts/cases/*.sh
+
+# real_cases <run of case 2> <run of case 3>: early has 1 and 2, late 3 and 4.
+real_cases() {
+    printf '{"evals": [%s, %s]}\n' \
+        '{"id": 1, "name": "first", "grader": "script", "handoff": "late", "run": "scripts/cases/ok.sh"}' \
+        '{"id": 2, "name": "second", "grader": "script", "handoff": "late", "timeout": 20, "run": "scripts/cases/'"$1"'"}' \
+        >"$REAL/skills/early/evals/evals.json"
+    printf '{"evals": [%s, %s]}\n' \
+        '{"id": 3, "name": "third", "grader": "script", "handoff": "early", "timeout": 20, "run": "scripts/cases/'"$2"'"}' \
+        '{"id": 4, "name": "fourth", "grader": "script", "handoff": "early", "run": "scripts/cases/ok.sh"}' \
+        >"$REAL/skills/late/evals/evals.json"
+}
+# run_real <uname>: the gate with an empty base, so every script case runs.
+# OUT is its standard output, ERR its standard error.
+run_real() {
+    rm -f "$REAL/met.a" "$REAL/met.b"
+    git -C "$REAL" add -A || exit 1
+    OUT=$(cd "$REAL" && SKILL_GATE_BASE="" FAKE_UNAME=$1 PATH="$INSTALLED:$PATH" \
+        "$BASH_BIN" scripts/skill-gate.sh 2>"$T/real.err")
+    RC=$?
+    ERR=$(cat "$T/real.err")
+}
+# real_is <label> <rc> <text>: the last run exited <rc> and its standard
+# output holds <text>, whole lines in one piece.
+real_is() {
+    case "$RC|
+$OUT
+" in
+        "$2|"*"
+$3
+"*) pass "$1" ;;
+        *) fail "$1" "exit $RC, want $2 and [$3]; output: $OUT; standard error: $ERR" ;;
+    esac
+}
+# plant <old> <new>: change the runner's copy, or stop if the text moved.
+plant() {
+    python3 - "$REAL/scripts/lib/script-cases.py" "$1" "$2" <<'PY' || exit 1
+import sys
+path, old, new = sys.argv[1:]
+text = open(path, encoding="utf-8").read()
+if text.count(old) != 1:
+    sys.exit("skill-gate_test: %r is in script-cases.py %d times, want 1" % (old, text.count(old)))
+open(path, "w", encoding="utf-8").write(text.replace(old, new))
+PY
+}
+git init -q "$REAL" || exit 1
+
+real_cases "meet.sh a b" "meet.sh b a"
+run_real Darwin
+real_is "macOS: two cases overlap, and the closing line counts the list" 0 "== early
+PASS 1 first
+PASS 2 second
+== late
+PASS 3 third
+PASS 4 fourth
+script cases: 4 of 4 passed
+script cases: 4 of 4 listed ran"
+if [ "$(printf '%s\n' "$ERR" | grep -cE '^script-cases: took (early 1 first|early 2 second|late 3 third|late 4 fourth): [0-9]+\.[0-9] s$')" = 4 ]; then
+    pass "  ... and each case's time is on standard error"
+else
+    fail "  ... and each case's time is on standard error" "$ERR"
+fi
+run_real Linux
+real_is "elsewhere: the same two never overlap" 1 "script cases: 3 of 4 passed
+script cases: 4 of 4 listed ran"
+
+real_cases broken.sh ok.sh
+run_real Darwin
+real_is "two at once: a failing case fails the gate, its output under its name" 1 "PASS 1 first
+FAIL 2 second: exited 1
+    broken-one
+    broken-two
+== late
+PASS 3 third
+PASS 4 fourth
+script cases: 3 of 4 passed
+script cases: 4 of 4 listed ran"
+
+real_cases ok.sh stuck.sh
+sed 's/"timeout": 20/"timeout": 2/' "$REAL/skills/late/evals/evals.json" >"$T/short.json"
+cp "$T/short.json" "$REAL/skills/late/evals/evals.json"
+run_real Darwin
+real_is "two at once: a case that hangs fails at its limit, by name" 1 "FAIL 3 third: timed out after 2s
+    stuck-here
+PASS 4 fourth
+script cases: 3 of 4 passed
+script cases: 4 of 4 listed ran"
+
+real_cases ok.sh ok.sh
+plant 'if is_script_case(case)}' 'if is_script_case(case) and case["id"] != 2}'
+run_real Darwin
+real_is "two at once: a case the pool was never given fails the gate, by name" 1 \
+    "FAIL 2 second: did not run: LookupError: the case was never started
+== late
+PASS 3 third
+PASS 4 fourth
+script cases: 3 of 4 passed
+script cases: 3 of 4 listed ran"
+
+cp "$HERE/lib/script-cases.py" "$REAL/scripts/lib/script-cases.py" || exit 1
+plant '    started = time.monotonic()
+    result, lines = judge_case(case, index)
+    return result, lines, time' '    started = time.monotonic()
+    if case["id"] == 3:
+        raise RuntimeError("planted")
+    result, lines = judge_case(case, index)
+    return result, lines, time'
+run_real Darwin
+real_is "two at once: a case whose thread dies fails the gate, by name, and the rest still print" 1 \
+    "PASS 2 second
+== late
+FAIL 3 third: did not run: RuntimeError: planted
+PASS 4 fourth
+script cases: 3 of 4 passed
+script cases: 3 of 4 listed ran"
+
+cp "$HERE/lib/script-cases.py" "$REAL/scripts/lib/script-cases.py" || exit 1
+plant '        selected.append((position, case))' '        selected.extend([(position, case)] if case["id"] != 4 else [])' 
+run_real Linux
+real_is "one at a time: a listed case the run passes over fails the gate" 1 "script cases: 3 of 4 passed
+script cases: 3 of 4 listed ran"
 
 echo ""
 echo "Results: $PASSED passed, $FAILED failed"

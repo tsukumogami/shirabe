@@ -1919,7 +1919,7 @@ for c in \
     "--for demo --jobs 0|--jobs" \
     "--for demo --jobs 100|--jobs" \
     "--for demo --times-fd x|--times-fd" \
-    "demo --jobs 2|--for only" \
+    "demo --jobs 2|--for or --all only" \
     "--all --times-fd 3|--for only" \
     "--all --stop-file x|--for only"; do
     args=${c%%|*}
