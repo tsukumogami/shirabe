@@ -91,7 +91,8 @@ the verdict block each reviewer ends its file with and the calls here:
 
 Then keep the text the reviewers are about to read, so that a later change to
 it can be told apart. It writes one more file into `<reviews-dir>`, which 6.2
-ingests with the reviews:
+ingests with the reviews, and removes an earlier round's review keys. Build the
+packet after it, and don't edit the design between the two:
 
 ```bash
 "${CLAUDE_PLUGIN_ROOT}/skills/design/scripts/accept-design.sh" reviewed-text --topic <topic> --dir <reviews-dir>
@@ -333,9 +334,12 @@ Exit 1: it names what is missing. Do what its `next:` lines say:
   finding first if 6.2 didn't.
 - **The text changed since it was last passed.** One reviewer reads the change,
   of the seat closest to it.
+- **One reviewer's verdict is missing or can't be read.** Launch that reviewer
+  alone, with a new packet and its prompt from 6.1, and ingest its file as in
+  6.2. Leave out 6.1's `reviewed-text` call, which starts a new round.
 - **A full round is due**, because a reviewer said the fix changes the approach
-  or because the record can't be used. Reset as 6.2 does on `rerun` and go
-  back to 6.1.
+  or because the round's record can't be used. Record the decision `rerun` and
+  reset as 6.2 does, then go back to 6.1.
 
 Exit 2: it couldn't decide. Fix what it names and ask again; never go on
 without an answer.
@@ -388,7 +392,9 @@ read again by the same reviewer.
 Leave optional remarks alone unless they're worth another read: taking one up
 is a new change, and somebody has to read it.
 
-When a reviewer has failed three re-reads (`failed re-reads: 3`), stop fixing.
+When a reviewer has failed three re-reads in a row (`failed re-reads: 3`), stop
+fixing: nothing else would end the loop in a run nobody attends. The script
+only counts; stopping is yours to do.
 Present the finding to the user as significant rework; under `--auto`, set the
 design back to `Draft` with `shirabe transition`, commit it, stop the run and
 report the finding. Under `/scope` a `Draft` keeps the chain at this hop.

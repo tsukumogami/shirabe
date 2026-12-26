@@ -17,20 +17,25 @@
 #
 # reviewed-text  writes the text the round's reviewers are about to read to
 #   <dir>/phase6_reviewed-text.md. Step 6.2's ingest stores it with the
-#   reviews, as research/phase6_reviewed-text.md.
+#   reviews, as research/phase6_reviewed-text.md. It also removes the records
+#   of an earlier round, so that a reviewer who returns nothing this time has
+#   no verdict instead of an old one.
 # check          decides whether the design can be Accepted, and changes
 #   nothing. It refuses, with what to do next, in this order:
-#     1. a seat's review is missing or can't be read, or the text the round
-#        read isn't on record: a full round is due. A design reviewed before
-#        this script existed ends up here.
-#     2. a re-reading reviewer said the fix changed the approach: a full round.
-#     3. a seat's last verdict isn't a pass: that seat re-reads the fix.
-#     4. the text changed since a reviewer last passed it: one reviewer, of
+#     1. the text the round read isn't on record, or no seat has a verdict
+#        that can be read: a full round is due. A design reviewed before this
+#        script existed ends up here.
+#     2. one seat's review is missing or can't be read: that seat alone
+#        reviews the design again.
+#     3. a re-reading reviewer said the fix changed the approach: a full round.
+#     4. a seat's last verdict isn't a pass: that seat re-reads the fix.
+#     5. the text changed since a reviewer last passed it: one reviewer, of
 #        either seat, reads the change.
 # start-reread   writes what the seat needs to <dir>/phase6_<seat>-packet.md:
 #   the seat's last report when it failed the design, the diff, and the
-#   sections the diff touches. The diff starts at the text last passed, or at
-#   the round's text for a seat that has passed nothing yet.
+#   sections the diff touches. The diff starts at the text last passed, at
+#   the round's text for a seat that has passed nothing yet, and for a seat
+#   whose last re-read failed where that read's diff started.
 # record-reread  reads <dir>/phase6_<seat>-recheck.md, which the reviewer
 #   wrote, and records its verdict. The file needs one line
 #   `approach-changed: yes` or `approach-changed: no`, a review-verdicts block
@@ -176,20 +181,25 @@ touched() {
 # load: fills $WORK/text (the design now), $WORK/state, and per seat
 # $WORK/<seat>.first and $WORK/<seat>.last (the round's verdict and the seat's
 # last one) and $WORK/<seat>.failed (the ids the last one failed). FULL is why
-# a full round is due, empty when none is.
+# a full round is due, empty when none is. MISSING holds the seats without a
+# verdict, and WHY what is wrong with each; the re-reads aren't loaded then.
 load() {
     local seat file verdict
-    FULL=""
+    FULL="" MISSING="" WHY=""
     design_text > "$WORK/text"
     : > "$WORK/round"
     while IFS='	' read -r seat file; do
         if ! fetch "research/$file" "$WORK/$seat.report"; then
-            FULL="${FULL:+$FULL; }the $seat reviewer's verdict is missing"
+            MISSING="$MISSING $seat"
+            WHY="${WHY:+$WHY; }the $seat reviewer's verdict is missing"
             continue
         fi
         printf '%s %s\n' "$seat" "$(git hash-object --no-filters -- "$WORK/$seat.report")" >> "$WORK/round"
         verdict=$(verdict_of "$WORK/$seat.report" "$WORK/$seat.failed")
-        [ "$verdict" != unreadable ] || FULL="${FULL:+$FULL; }the $seat reviewer's verdict can't be read"
+        if [ "$verdict" = unreadable ]; then
+            MISSING="$MISSING $seat"
+            WHY="${WHY:+$WHY; }the $seat reviewer's verdict can't be read"
+        fi
         printf '%s\n' "$verdict" > "$WORK/$seat.first"
         printf '%s\n' "$verdict" > "$WORK/$seat.last"
     done <<EOF
@@ -198,9 +208,11 @@ EOF
     if fetch "$TEXT_KEY" "$WORK/reviewed"; then
         git hash-object --no-filters -- "$WORK/reviewed" >> "$WORK/round"
     else
-        FULL="${FULL:+$FULL; }the text the reviewers read isn't on record"
+        FULL="${WHY:+$WHY; }the text the reviewers read isn't on record"
     fi
-    [ -z "$FULL" ] || return 0
+    # shellcheck disable=SC2086 # one word per seat
+    [ "$(set -- $MISSING; echo $#)" -lt "$(set -- $SEATS; echo $#)" ] || FULL="${FULL:-$WHY}"
+    [ -z "$FULL$MISSING" ] || return 0
 
     ROUND=$(git hash-object --no-filters -- "$WORK/round")
     if ! fetch "$STATE_KEY" "$WORK/state" \
@@ -222,23 +234,31 @@ EOF
     fi
 }
 
-full_round() {
-    say "refused: $FULL"
-    say "next: both reviewers review the design as it stands. Reset it as step 6.2 does on rerun (status Draft, research/phase6_ keys removed) and go on from step 6.1."
+# unusable: when no re-read can settle it, says why and what to do; else 1.
+unusable() {
+    local seat
+    if [ -n "$FULL" ]; then
+        say "refused: $FULL"
+        say "next: both reviewers review the design as it stands. Reset it as step 6.2 does on rerun (status Draft, research/phase6_ keys removed) and go on from step 6.1."
+        return 0
+    fi
+    [ -n "$MISSING" ] || return 1
+    say "refused: $WHY"
+    for seat in $MISSING; do
+        say "next: the $seat reviewer alone reviews the whole design again, with its prompt from step 6.1, and its file is ingested as in step 6.2. Don't run reviewed-text for it: that starts a new round."
+    done
 }
 
 # decide: 0 when nothing stands in the way; 1 after saying what does.
 decide() {
     local seat n refused=0
     load
-    if [ -n "$FULL" ]; then
-        full_round
-        return 1
-    fi
+    ! unusable || return 1
     for seat in $SEATS; do
         [ "$(cat "$WORK/$seat.last")" != pass ] || continue
         refused=1
-        n=$(state '[.rereads[] | select(.seat == $s and .verdict != "pass")] | length' --arg s "$seat")
+        # Failures since the seat's last pass: a late change starts at none.
+        n=$(state '[.rereads[] | select(.seat == $s) | .verdict] | reverse | index("pass") // length' --arg s "$seat")
         say "refused: the $seat reviewer failed the design ($(paste -sd ' ' "$WORK/$seat.failed")) and hasn't passed a fix; failed re-reads: $n"
         say "next: the $seat reviewer re-reads the fix (step 6.4a, --seat $seat)"
     done
@@ -255,6 +275,13 @@ decide() {
 
 case "$CMD" in
 reviewed-text)
+    for key in "$TEXT_KEY" "$STATE_KEY" \
+        $(rv_seats_of design | cut -f2 | sed 's|^|research/|') \
+        $(printf '%s\n' "$SEATS" | sed 's|.*|research/phase6_&-recheck.md|'); do
+        fetch "$key" "$WORK/old" || continue
+        "$KOTO" context remove "$SESSION" "$key" >/dev/null 2>&1
+        ! fetch "$key" "$WORK/old" || die "koto could not remove the earlier round's $key"
+    done
     design_text > "$DIR/phase6_reviewed-text.md" || die "cannot write to $DIR"
     ;;
 
@@ -278,9 +305,12 @@ accept)
 
 start-reread)
     load
-    [ -z "$FULL" ] || { full_round; exit 1; }
+    ! unusable || exit 1
     BASE="$WORK/passed"
-    if [ "$(cat "$WORK/$SEAT.first")" != pass ] \
+    if [ "$(state '[.rereads[] | select(.seat == $s)] | last | .verdict == "fail"' --arg s "$SEAT")" = true ]; then
+        BASE="$WORK/from"
+        state '[.rereads[] | select(.seat == $s)] | last | .from' -j --arg s "$SEAT" > "$BASE"
+    elif [ "$(cat "$WORK/$SEAT.first")" != pass ] \
         && [ "$(state '[.rereads[] | select(.seat == $s and .verdict == "pass")] | length' --arg s "$SEAT")" -eq 0 ]; then
         BASE="$WORK/reviewed"
     fi
@@ -305,20 +335,23 @@ start-reread)
             ! grep -qxF -- "${line%%	*}" "$WORK/touched" || printf '%s\n' "${line#*	}"
         done
     } > "$DIR/phase6_$SEAT-packet.md" || die "cannot write to $DIR"
-    cp "$WORK/text" "$DIR/phase6_$SEAT-text.md" || die "cannot write to $DIR"
+    cp "$WORK/text" "$DIR/phase6_$SEAT-text.md" && cp "$BASE" "$DIR/phase6_$SEAT-from.md" || die "cannot write to $DIR"
     say "packet: $DIR/phase6_$SEAT-packet.md"
     ;;
 
 record-reread)
     REPORT="$DIR/phase6_$SEAT-recheck.md"
     READ="$DIR/phase6_$SEAT-text.md"
-    [ -f "$READ" ] && [ ! -L "$READ" ] || die "$READ is missing; start-reread writes it"
+    FROM="$DIR/phase6_$SEAT-from.md"
+    for file in "$READ" "$FROM"; do
+        [ -f "$file" ] && [ ! -L "$file" ] || die "$file is missing; start-reread writes it"
+    done
     if [ ! -f "$REPORT" ] || [ -L "$REPORT" ]; then
         say "refused: the $SEAT reviewer wrote no $REPORT; nothing was recorded"
         exit 1
     fi
     load
-    [ -z "$FULL" ] || { full_round; exit 1; }
+    ! unusable || exit 1
     APPROACH=$(sed -nE 's/^approach-changed:[[:space:]]*(yes|no)[[:space:]]*$/\1/p' "$REPORT" 2>/dev/null)
     case "$APPROACH" in
         yes|no) ;;
@@ -336,14 +369,15 @@ record-reread)
         exit 1
     fi
     jq --arg s "$SEAT" --arg v "$VERDICT" --argjson a "$([ "$APPROACH" = yes ] && echo true || echo false)" \
-        --rawfile failed "$WORK/failed-now" --rawfile text "$READ" '
-        .rereads += [{seat: $s, verdict: $v, approach_changed: $a, failed: ($failed | split("\n") | map(select(. != "")))}]
+        --rawfile failed "$WORK/failed-now" --rawfile text "$READ" --rawfile from "$FROM" '
+        .rereads += [{seat: $s, verdict: $v, approach_changed: $a, failed: ($failed | split("\n") | map(select(. != "")))}
+            + if $v == "fail" then {from: $from} else {} end]
         | if $v == "pass" then .passed_text = $text else . end' "$WORK/state" > "$WORK/state.new" || die "jq failed"
     # The report goes first: without the state beside it, it counts for nothing.
     "$KOTO" context add "$SESSION" "research/phase6_$SEAT-recheck.md" --from-file "$REPORT" >/dev/null 2>&1 \
         && "$KOTO" context add "$SESSION" "$STATE_KEY" --from-file "$WORK/state.new" >/dev/null 2>&1 \
         || die "koto could not record the re-read in $SESSION; run this command again"
-    rm -f "$REPORT" "$READ" "$DIR/phase6_$SEAT-packet.md"
+    rm -f "$REPORT" "$READ" "$FROM" "$DIR/phase6_$SEAT-packet.md"
     say "recorded: the $SEAT reviewer's re-read, verdict $VERDICT, approach changed: $APPROACH"
     ;;
 esac

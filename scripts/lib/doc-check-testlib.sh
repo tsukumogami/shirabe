@@ -75,6 +75,7 @@ case "$cmd" in
         case "$sub" in
             exists) [ -f "$f" ] ;;
             get) [ -f "$f" ] && cat "$f" ;;
+            remove) rm -f "$f" ;;
             add)
                 [ -d "$d/s/$s" ] || exit 2
                 if [ "${4-}" = --from-file ]; then cp "$5" "$f"; else cat > "$f"; fi ;;

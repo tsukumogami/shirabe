@@ -178,6 +178,15 @@ reread architecture no rs-048:PASS
 approve
 ok "one reviewer's pass doesn't stand in for the other's" eval '! status_is Accepted && said "the security reviewer failed" && ! said "the architecture reviewer failed"'
 
+design both-failed
+round FAIL FAIL
+edit 100 50
+reread architecture no rs-048:PASS
+reread security no rs-052:PASS
+ok "  and the second one still gets the whole fix, though the first has passed it" grep -qx "+The cache holds 50 entries." "$WORKDIR/packet"
+approve
+ok "  both passes: Accepted" status_is Accepted
+
 design approach
 round PASS FAIL
 edit "The cache holds 100 entries" "There is no cache"
@@ -201,24 +210,39 @@ ok "a design every reviewer passed is Accepted by the one command, which writes 
 
 # --- a verdict that is missing or can't be read ------------------------------------
 
-# unread <label> <what the refusal says>
+# unread <label> <what the refusal says> [<who reviews again>]
 unread() {
-    local label=$1 want=$2
+    local label=$1 want=$2 who=${3:-both reviewers}
     approve
     RC=$?
-    if [ "$RC" -eq 1 ] && ! status_is Accepted && said "$want" && said "both reviewers"; then pass "$label"; else fail "$label (exit $RC)"; fi
+    if [ "$RC" -eq 1 ] && ! status_is Accepted && said "$want" && said "$who"; then pass "$label"; else fail "$label (exit $RC)"; fi
 }
 design missing
 round PASS PASS
 rm "$STUB_KOTO_DIR/s/$S/research_phase6_security-review.md"
-unread "a reviewer with no record isn't a pass" "the security reviewer's verdict is missing"
+unread "a reviewer with no record isn't a pass" "the security reviewer's verdict is missing" "the security reviewer alone"
+review rs-051:PASS rs-052:PASS | dct_put "$S" "$SEC"
+approve
+ok "  and that reviewer's own review is enough" status_is Accepted
+
+# The review keys of a round that ended are still there when a run stops at
+# Draft and starts again from step 6.1.
+design stale
+round PASS PASS
+edit 100 200
+D="$WORKDIR/stale"; mkdir -p "$D"
+run reviewed-text --topic t --dir "$D"
+dct_put "$S" "$TEXT" < "$D/phase6_reviewed-text.md"
+review rs-051:PASS rs-052:PASS | dct_put "$S" "$SEC"
+unread "a reviewer who returns nothing in a new round isn't covered by an old pass" \
+    "the architecture reviewer's verdict is missing" "the architecture reviewer alone"
 
 # bad <label>: the security review is $WORKDIR/bad. Not on stdin: a pipeline
 # would run this in a subshell, and its failures would go uncounted.
 bad() {
     round PASS PASS
     dct_put "$S" "$SEC" < "$WORKDIR/bad"
-    unread "$1" "the security reviewer's verdict can't be read"
+    unread "$1" "the security reviewer's verdict can't be read" "the security reviewer alone"
 }
 design unreadable
 echo "All good, PASS." > "$WORKDIR/bad"
@@ -270,7 +294,31 @@ ok "text changed after a passing re-read: refused" eval '! status_is Accepted &&
 reread security no rs-051:FAIL
 ok "  the next reviewer gets only the change since that pass" eval 'grep -qF "on disk" "$WORKDIR/packet" && ! grep -qF "200 entries" "$WORKDIR/packet"'
 approve
-ok "  and a reviewer who fails the change blocks it" eval '! status_is Accepted && said "the security reviewer failed the design (rs-051)"'
+ok "  and a reviewer who fails the change blocks it" eval '! status_is Accepted && said "the security reviewer failed the design (rs-051)" && said "failed re-reads: 1"'
+reread architecture no rs-047:PASS
+reread security no rs-051:PASS
+ok "  whose next packet still shows it, though the other reviewer passed it since" grep -qF "on disk" "$WORKDIR/packet"
+
+design late-failure
+round PASS FAIL
+reread security no rs-052:FAIL
+reread security no rs-052:FAIL
+reread security no rs-052:PASS
+edit 100 200
+reread security no rs-051:FAIL
+approve
+ok "failed re-reads are counted from the reviewer's last pass" eval '! status_is Accepted && said "failed re-reads: 1"'
+
+design edited-meanwhile
+round PASS PASS
+edit 100 200
+D="$WORKDIR/meanwhile"; mkdir -p "$D"
+run start-reread --topic t --seat architecture --dir "$D"
+edit "in memory" "on disk"
+{ echo "approach-changed: no"; review rs-047:PASS; } > "$D/phase6_architecture-recheck.md"
+run record-reread --topic t --seat architecture --dir "$D"
+approve
+ok "an edit made while the reviewer reads isn't passed with it" eval '! status_is Accepted && said "in: Security Considerations"'
 
 design two-changes
 round PASS PASS
@@ -327,6 +375,9 @@ ok "a Draft isn't accepted" eval '[ "$RC" -eq 1 ] && said "step 6.5" && ! grep -
 
 # --- the texts ------------------------------------------------------------------------
 
+for call in reviewed-text check start-reread record-reread; do
+    ok "the phase file runs accept-design.sh $call" grep -qF "accept-design.sh\" $call " "$PHASE6"
+done
 DESIGN_TEXTS="$ROOT_DIR/skills/design/SKILL.md $ROOT_DIR/skills/design/references/design-format.md $ROOT_DIR/skills/design/references/lifecycle.md $PHASE6"
 label="every text that says how a design becomes Accepted names accept-design.sh"
 bad=""
