@@ -570,9 +570,9 @@ late_panel() {
 
 # late_question: 0 when one judgment can stand in for every panel a late edit
 # is due for, with $WORK/late.items (the items of the scope) written; 1 closed
-# and 2 or 3 (the pull request could
-# not be read) undecided, with LATE_WHY set. The pull request is read last, so a run
-# closed on anything else makes no call to GitHub.
+# and 2 or 3 (the pull request could not be read) undecided, with LATE_WHY set.
+# The pull request is read last, so a run closed on anything else makes no call
+# to GitHub.
 late_question() {
     local panels p n used=0 item at blob
     late_where || { late_doubt "koto's log of the session could not be read"; return; }

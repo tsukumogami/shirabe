@@ -7473,8 +7473,9 @@ on the passing path you submit nothing.
   here, and tick again later. Only they can decide to give up on it.
 
   With a retry left, `status` exits 1 on the same failed read, and the
-  `can't be judged in place` line names it. Tick again before you answer the
-  hold: the read may answer, and one judgment here may then clear it.
+  `can't be judged in place` line names it. Wait a minute and tick once more
+  before you answer the hold: the read may answer, and one judgment here may
+  then clear it. If it fails again, answer the hold as below.
 
 How you answer a hold depends on what the answer is:
 

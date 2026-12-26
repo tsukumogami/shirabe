@@ -987,7 +987,8 @@ cmd_status() {
         rf_deliver
         exit 3
     fi
-    # No dispute hint: nothing was judged, so there is no finding to dispute.
+    # No dispute hint: the hold rests on a failed read, which another tick
+    # settles and a dispute wouldn't.
     if [ "$unread" -eq 1 ]; then
         rf_deliver
         exit 2
