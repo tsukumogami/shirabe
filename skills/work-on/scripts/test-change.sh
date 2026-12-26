@@ -80,7 +80,8 @@
 #             red and green (or the observations), each test file as added or
 #             edited, the notes and relocations with their times, and the
 #             unit's state as status reads it from the panels, and each late
-#             edit judged in place with the seats it stood in for. Seat, accept,
+#             edit judged in place with the helper that judged it and the seats
+#             it stood in for. Seat, accept,
 #             decline, refuse and overrule lines a run wrote before the panels
 #             took over are listed as legacy history; nothing counts them. It
 #             works while the unit is held and after the run finished, and
@@ -918,7 +919,7 @@ short_way_commands() {
     local ps="$HERE/panel-scope.sh" f='${TMPDIR:-/tmp}'"/$1-late"
     printf 'one judgment here can clear this (1): "%s" --late-plan %s "%s-packet.md"\n' "$ps" "$1" "$f"
     printf 'one judgment here can clear this (2): a fresh helper that did not write the edit reads that packet; save its JSON answer as "%s-answer.json"\n' "$f"
-    printf 'one judgment here can clear this (3): "%s" --late-record %s "%s-answer.json"\n' "$ps" "$1" "$f"
+    printf 'one judgment here can clear this (3): "%s" --late-record %s "%s-answer.json" --reader "<the id of the helper that answered>"\n' "$ps" "$1" "$f"
     printf 'one judgment here can clear this (4): "%s/test-change.sh" status %s, which passes when the answer is corrects\n' "$HERE" "$1"
 }
 
@@ -1085,13 +1086,13 @@ history_rows() {
 }
 
 # late_edits_view <session>: each late edit judged in place, from the panels'
-# record: the read, what it was made on, each test's judgment and reason, and
-# the seats it stood in for. Prints nothing when there is none.
+# record: the read, what it was made on, the helper that judged, each test's
+# judgment and reason, and the seats it stood in for. Prints nothing when there is none.
 late_edits_view() {
     ctx_get "$1" verdict_ledger.json "$TMP/verdicts" || { echo "late edits: verdict_ledger.json could not be read"; return 0; }
     [ -s "$TMP/verdicts" ] || return 0
     jq -r '(.late_edits // []) | if length == 0 then empty else "late edits judged in place:",
-        (.[] | "  \(.run) at \(.head) (\(.state), resting on \(.basis.kind))\(if (.plans // 1) > 1 then ", planned \(.plans) times" else "" end)",
+        (.[] | "  \(.run) at \(.head) (\(.state), resting on \(.basis.kind))\(if (.plans // 1) > 1 then ", planned \(.plans) times" else "" end), judged by \(.reader // "a helper with no id recorded" | gsub("[\n\r]"; " "))",
             (.items[] | "    \(.item) (\(.content)) \(.judgment): \(.reason | gsub("[\n\r]"; " "))",
                 (.stands_in_for[] | "      in place of \(.panel) (\(.seats | join(", "))), which judged \(.from_content) at \(.judged_at)"))) end' \
         "$TMP/verdicts" 2>>"$ERRLOG" || echo "late edits: verdict_ledger.json does not parse"

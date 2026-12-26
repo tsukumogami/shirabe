@@ -6691,17 +6691,19 @@ this (1)` to `(4)`; run them in that order:
    and nothing about the answer you expect. Never judge the edit yourself, and don't
    hand it to a helper that worked on this change. Save its JSON answer, unedited,
    as `${TMPDIR:-/tmp}/{{SESSION_NAME}}-late-answer.json`.
-3. Record the answer:
+3. Record the answer, with the id of the helper that gave it, so the judgment can be
+   traced to its reader:
 
    ```bash
-   "{{PLUGIN_ROOT}}/skills/work-on/scripts/panel-scope.sh" --late-record "{{SESSION_NAME}}" "${TMPDIR:-/tmp}/{{SESSION_NAME}}-late-answer.json"
+   "{{PLUGIN_ROOT}}/skills/work-on/scripts/panel-scope.sh" --late-record "{{SESSION_NAME}}" "${TMPDIR:-/tmp}/{{SESSION_NAME}}-late-answer.json" --reader "<the id of the helper that answered>"
    ```
 
 4. Tick. The run goes on when the reader said `corrects` for every test.
 
 Commit nothing between the first step and the tick: the judgment is of HEAD. A
-`weakens` or `cant_tell` answer stands, with no second reader at that content: the
-run goes back as below, or ends when no panel retry is left. When the edit can't be
+`weakens` or `cant_tell` answer stands for that test for the rest of the run, with no
+second reader whatever is edited after it: the run goes back as below, or ends when
+no panel retry is left. When the edit can't be
 judged here, the line `held: can't be judged in place: ...` says why.
 
 In that case, and for every other hold, submit `counting_status: declined`: the run
@@ -7449,15 +7451,16 @@ How you answer a hold depends on what the answer is:
 
   Have a fresh helper that didn't write the edit judge it from that packet, never
   yourself, and save its JSON answer, unedited, as
-  `${TMPDIR:-/tmp}/{{SESSION_NAME}}-late-answer.json`. Record it and tick:
+  `${TMPDIR:-/tmp}/{{SESSION_NAME}}-late-answer.json`. Record it with that
+  helper's id and tick:
 
   ```bash
-  "{{PLUGIN_ROOT}}/skills/work-on/scripts/panel-scope.sh" --late-record "{{SESSION_NAME}}" "${TMPDIR:-/tmp}/{{SESSION_NAME}}-late-answer.json"
+  "{{PLUGIN_ROOT}}/skills/work-on/scripts/panel-scope.sh" --late-record "{{SESSION_NAME}}" "${TMPDIR:-/tmp}/{{SESSION_NAME}}-late-answer.json" --reader "<the id of the helper that answered>"
   ```
 
   Commit nothing in between. The run goes on when the reader said `corrects` for
-  every test. `weakens` or `cant_tell` stands, and you answer in one of the two
-  ways below.
+  every test. `weakens` or `cant_tell` stands for that test for the rest of the
+  run, and you answer in one of the two ways below.
 - **The answer is a test change**: submit `counting_status: test_gap` with
   `detail` naming what the test change fixes. Use it when the held item is a
   test the CI fix edited and the test itself is what you keep, rework or

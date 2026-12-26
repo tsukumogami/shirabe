@@ -4,7 +4,7 @@
 # what nobody would read, what can't be read, and what a finding says.
 #
 # Covers:
-#   unread     a changed test that isn't among those to judge
+#   unread     a changed test that is neither to judge nor covered
 #   findings   which blocking findings close it, by where they are
 #   failing    a read of koto, git or the pull request that fails or answers
 #              nothing
@@ -47,7 +47,7 @@ printf '#!/bin/sh\nout=$(./greet.sh Bob)\n[ -n "$out" ] || exit 1\n' > "$N"
 late_edit
 git add -- "$N" && git commit -q -m "test: any greeting for Bob"
 at_pass_counting
-sent_back "an added test loosened beside an edited one" "$N changed since qa judged and is not among the tests to judge"
+sent_back "an added test loosened beside an edited one" "$N changed since qa judged, isn't due for it, and no counted late judgment covers it as it is now"
 fixture_eq "the added test itself is held for nobody" "" "$(printf '%s\n' "$OUT" | grep "^held: $N")"
 
 case_of unread_new
@@ -55,7 +55,7 @@ late_edit
 printf '#!/bin/sh\n[ -n "$(./greet.sh Eve)" ] || exit 1\n' > "$N"
 git add -- "$N" && git commit -q -m "test: greet Eve"
 at_pass_counting
-asks "a test added after the panels judged" 1 "$N changed since qa judged and is not among the tests to judge"
+asks "a test added after the panels judged" 1 "$N changed since qa judged, isn't due for it, and no counted late judgment covers it as it is now"
 
 # ------------------------------------------------------------ findings --------
 
@@ -228,6 +228,8 @@ plan_read
 packet_has "the packet holds the acceptance criteria" "- [ ] greet prints without the exclamation mark"
 if grep -qF "[no acceptance criteria" "$W/packet"; then bad "with criteria recorded, the packet doesn't say none are"; else ok "with criteria recorded, the packet doesn't say none are"; fi
 packet_has "the packet states the reason's limit" "of at most 1000 bytes"
+packet_has "the packet asks for cases that are gone" "Look for cases that are gone"
+packet_has "and says what one gone without cause is" "doesn't call for it, the answer is \`weakens\`"
 fixture_eq "the first plan" "late-r1 1" "$(jq -r '"\(.run) \(.plans)"' "$W/scope.json")"
 plan_read
 GOT=$(jq -r '"\(.run) \(.plans)"' "$W/scope.json")

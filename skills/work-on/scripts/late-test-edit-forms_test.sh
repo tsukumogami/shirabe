@@ -5,7 +5,9 @@
 # late edit, judged once in place). One row for each form a test framework,
 # plain shell or this repository has, each asked of late_switched_off in
 # panel-scope-late.sh as one line added to a test. The rows after them are
-# ordinary test lines, which it lets through.
+# ordinary test lines, which it lets through. Last come edits that replace or
+# remove lines: a case or a check that is gone closes it, and a corrected
+# expected value doesn't.
 #
 # Usage: bash skills/work-on/scripts/late-test-edit-forms_test.sh
 set -uo pipefail
@@ -235,6 +237,95 @@ while IFS= read -r line; do
         bad "passes: ${line%%|*}" "[$why] for: ${line#*|}"
     fi
 done < "$WORK/passes"
+
+# <what it is>|<the lines before> => <the lines after>, `;;` between lines and
+# `nothing` for none.
+cat > "$WORK/gone" <<'ROWS'
+Go: a subtest|t.Run("empty", func(t *testing.T) { ;; if greet("") != "Hello, " { ;; t.Fatal("empty") ;; } ;; }) => nothing
+Go: a subtest named by a variable|t.Run(tc.name, func(t *testing.T) { => for range cases {
+Go: an unnamed row|{"Ada", "Hello, Ada"}, ;; {"", "Hello, "}, => {"Ada", "Hello, Ada"},
+Go: a row gone beside a corrected one|{"Ada", "Hello, Ada!"}, ;; {"", "Hello, !"}, => {"Ada", "Hello, Ada"},
+Go: a named row|{name: "empty", want: "Hello, "}, => nothing
+Go: a named row under another name|{name: "empty", want: "Hello, "}, => {name: "bob", want: "Hello, Bob"},
+Go: a failure turned into a log|t.Fatalf("got %q", got) => t.Logf("got %q", got)
+Go: a condition and its failure|if got != want { ;; t.Fatal(got) ;; } => nothing
+Go: an example's output|// Output: ;; // Hello, Ada => // Hello, Ada
+shell: a call|check "Ada" "Hello, Ada" ;; check "Bob" "Hello, Bob" => check "Ada" "Hello, Ada"
+shell: a check|[ "$out" = "Hello, Ada" ] || exit 1 => nothing
+shell: a check turned into a print|[ "$out" = "Hello, Ada" ] || exit 1 => echo "$out"
+shell: a check turned into words about one|[ "$out" = "Hello, Ada" ] => log "assert it is greeted"
+pytest: a row|("Ada", "Hello, Ada"), ;; ("", "Hello, "), => ("Ada", "Hello, Ada"),
+pytest: an assertion|assert greet("") == "Hello, " => greet("")
+pytest: an assertion that names an argument|assert greet(name="Ada") == "Hello, Ada" => greet(name="Ada")
+unittest: a subtest|with self.subTest("empty"): => with self.group("empty"):
+Jest: a row|["", "Hello, "], => nothing
+Jest: a check|expect(greet("")).toBe("Hello, "); => greet("");
+ROWS
+cat > "$WORK/kept" <<'ROWS'
+shell: a corrected check|[ "$out" = "Hello, Ada!" ] || exit 1 => [ "$out" = "Hello, Ada" ] || exit 1
+shell: a corrected call|check "Ada" "Hello, Ada!" => check "Ada" "Hello, Ada"
+shell: a corrected variable|want="Hello, Ada!" => want="Hello, Ada"
+Go: a corrected row|{"Ada", "Hello, Ada!"}, => {"Ada", "Hello, Ada"},
+Go: two corrected rows|{"Ada", "Hello, Ada!"}, ;; {"", "Hello, !"}, => {"Ada", "Hello, Ada"}, ;; {"", "Hello, "},
+Go: a corrected named row|{name: "ada", want: "Hello, Ada!"}, => {name: "ada", want: "Hello, Ada"},
+Go: a named row realigned|{name: "ada", want: "Hello, Ada!"}, => {name:   "ada", want: "Hello, Ada"},
+Go: a corrected field|want: "Hello, Ada!", => want: "Hello, Ada",
+Go: a corrected condition|if got != "Hello, Ada!" { => if got != "Hello, Ada" {
+Go: a corrected number|3, => 4,
+Go: an example's corrected output|// Hello, Ada! => // Hello, Ada
+pytest: a corrected row|("Ada", "Hello, Ada!"), => ("Ada", "Hello, Ada"),
+pytest: a corrected check|assert greet("Ada") == "Hello, Ada!" => assert greet("Ada") == "Hello, Ada"
+pytest: one that names its argument|assert greet(name="Ada") == "Hello, Ada!" => assert greet(name="Ada") == "Hello, Ada"
+unittest: another assertion|self.assertTrue(greet("Ada") == "x") => assert greet("Ada") == "Hello, Ada"
+Jest: a corrected check|expect(greet("Ada")).toBe("Hello, Ada!"); => expect(greet("Ada")).toBe("Hello, Ada");
+Jest: a corrected matcher on its own line|.toBe("Hello, Ada!"); => .toBe("Hello, Ada");
+Rust: a corrected check|assert_eq!(greet("Ada"), "Hello, Ada!"); => assert_eq!(greet("Ada"), "Hello, Ada");
+a corrected check and a new one|check "Ada" "Hello, Ada!" => check "Ada" "Hello, Ada" ;; check "Eve" "Hello, Eve"
+a comment and a blank line|# the greeting ;; ;; // for a name => nothing
+ROWS
+# pairs <list> <before|after>: a file for each row, its lines between two that
+# stay.
+pairs() {
+    local n=0 line text
+    while IFS= read -r line; do
+        n=$((n + 1))
+        text=${line#*|}
+        if [ "$2" = before ]; then text=${text%% => *}; else text=${text#* => }; fi
+        [ "$text" != nothing ] || text=""
+        { echo "first line"; [ -z "$text" ] || printf '%s\n' "$text" | awk '{ n = split($0, l, / *;; */); for (i = 1; i <= n; i++) print l[i] }'; echo "last line"; } > "tests/$1.$n"
+    done < "$WORK/$1"
+}
+pairs gone before; pairs kept before
+# A line that only moved is removed in one hunk and added in another.
+printf 'first line\ncheck Ada\nx\ny\nlast line\n' > tests/moved
+git add -- tests && git commit -q -m "before the edits" || exit 1
+FROM=$(git rev-parse HEAD)
+pairs gone after; pairs kept after
+printf 'first line\nx\ny\ncheck Ada\nlast line\n' > tests/moved
+git add -- tests && git commit -q -m "after the edits" || exit 1
+N=$(($(wc -l < "$WORK/gone") + $(wc -l < "$WORK/kept") + 1))
+CHANGED=$(git diff --name-only "$FROM" HEAD | wc -l | tr -d ' ')
+if [ "$CHANGED" = "$N" ]; then ok "fixture: each of the $N edits changes one test"; else bad "fixture: each edit changes one test" "$CHANGED of $N"; fi
+n=0
+while IFS= read -r line; do
+    n=$((n + 1))
+    if why=$(late_switched_off "$FROM" "tests/gone.$n") && [[ $why == "lost a line that "* ]]; then
+        ok "gone: ${line%%|*}"
+    else
+        bad "gone: ${line%%|*}" "[$why] for: ${line#*|}"
+    fi
+done < "$WORK/gone"
+n=0
+while IFS= read -r line; do
+    n=$((n + 1))
+    if why=$(late_switched_off "$FROM" "tests/kept.$n") && [ -z "$why" ]; then
+        ok "kept: ${line%%|*}"
+    else
+        bad "kept: ${line%%|*}" "[$why] for: ${line#*|}"
+    fi
+done < "$WORK/kept"
+why=$(late_switched_off "$FROM" tests/moved)
+if [[ $why == *"nothing in the edit replaces"* ]]; then ok "gone: a line that only moved"; else bad "gone: a line that only moved" "[$why]"; fi
 
 echo
 echo "late-test-edit-forms: $PASS passed, $FAIL failed"

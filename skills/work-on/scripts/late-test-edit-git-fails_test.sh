@@ -50,6 +50,32 @@ if [ "$FIXTURE_BAD" -eq 0 ]; then
     if [ -z "$OPENED" ]; then ok "none of its $CALLS git calls, failing, opens it"; else bad "a failing git call opens it" "${OPENED#; }"; fi
 fi
 
+# A test read as weakens and then edited again is closed by that answer alone,
+# so each git call that follows it to HEAD must close it when it fails.
+case_of held_fails
+late_edit
+at_pass_counting
+judged_as weakens
+printf '# a remark\n' >> "$T"
+commit_all "test: a remark"
+at_pass_counting
+cat > "$W/failbin/git" <<SHIM
+#!/bin/sh
+case "\$*" in \$GIT_FAIL_ON) echo x >> "\$GIT_CALLS"; exit 128 ;; esac
+exec "$(type -P git)" "\$@"
+SHIM
+for on in "rev-list *..HEAD" "diff-tree -r *" "diff-tree --stdin *"; do
+    : > "$GIT_CALLS"
+    ORC=0
+    GIT_FAIL_ON="$on" PATH="$W/failbin:$PATH" "$PS" --late-open "$S" >"$W/out" 2>"$W/err" || ORC=$?
+    [ -s "$GIT_CALLS" ] || fixture_bad "git [$on] was called" "$(cat "$W/out" "$W/err")"
+    if [ "$ORC" = 2 ] && grep -q '^closed: could not decide: ' "$W/out"; then
+        ok "git [$on] failing leaves it undecided"
+    else
+        bad "git [$on] failing leaves it undecided" "exit $ORC: $(cat "$W/out" "$W/err")"
+    fi
+done
+
 echo
 echo "late-test-edit-git-fails: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

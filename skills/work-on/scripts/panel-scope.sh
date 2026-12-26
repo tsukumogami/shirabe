@@ -205,10 +205,13 @@
 #                                recorded), stores late_edit_scope.json and writes
 #                                the packet a fresh reader judges from. Exit 1,
 #                                with the `closed:` line, when it isn't open.
-#   --late-record <session> <file>
-#                                the agent, with the reader's answer: appends it
-#                                to the ledger's late_edits, or refuses it whole
-#                                (65). panel-scope-late.sh holds all three.
+#   --late-record <session> <file> --reader <id>
+#                                the agent, with the reader's answer and the id
+#                                of the helper that gave it: appends both to the
+#                                ledger's late_edits, or refuses them whole (65,
+#                                or 67 for an id that is missing, blank, over
+#                                one line or over 200 bytes).
+#                                panel-scope-late.sh holds all three.
 #
 # Usage: panel-scope.sh --plan    <panel> <koto-session-name>
 #        panel-scope.sh --carried <panel> <koto-session-name>
@@ -222,7 +225,7 @@
 #        panel-scope.sh --due-items <koto-session-name>
 #        panel-scope.sh --late-open <koto-session-name>
 #        panel-scope.sh --late-plan <koto-session-name> <packet-file>
-#        panel-scope.sh --late-record <koto-session-name> <file>
+#        panel-scope.sh --late-record <koto-session-name> <file> --reader <id>
 #        panel-scope.sh --escalated light <koto-session-name>
 #
 # <panel> is scrutiny, review, qa (the qa_validation state) or light (the
@@ -361,8 +364,9 @@
 #                          "reverified": {"<panel>": {rev, run, head}},
 #                          "judgments": {"<panel>": [{item, content, judgment,
 #                          by, run, judged_at}]},
-#                          "late_edits": [{run, plans, head, state, basis:
-#                          {kind: verification|hosted_ci|pull_request, head},
+#                          "late_edits": [{run, plans, reader, head, state,
+#                          basis: {kind: verification|hosted_ci|pull_request,
+#                          head},
 #                          items: [{item, content, judgment, reason,
 #                          stands_in_for: [{panel, seats, judged_at,
 #                          from_content}]}]}],
@@ -500,6 +504,7 @@ SESSION="${3:-}"
 # --due-items and the --late-* modes read every panel the session recorded, so
 # they take no panel.
 LATE_FILE=""
+LATE_ARGS=("$@")
 case "$MODE" in
     --due-items|--late-open|--late-plan|--late-record)
         SESSION="${2:-}"

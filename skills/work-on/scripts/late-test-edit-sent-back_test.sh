@@ -23,8 +23,86 @@ for j in weakens cant_tell; do
     late_edit
     at_pass_counting
     judged_as "$j"
-    sent_back "the reader says $j, with no second try" "already read at this content as $j"
+    sent_back "the reader says $j, with no second try" "$T was already read in this run as $j"
+    printf '# a remark\n' >> "$T"
+    commit_all "test: a remark"
+    at_pass_counting
+    sent_back "a trivial commit to the test after $j opens no second read" "$T was already read in this run as $j"
 done
+
+# edit_names <sed script>: an edit of the longer test, committed.
+edit_names() {
+    sed -i.bak "$1" "$P" && rm -f "$P.bak"
+    commit_all "test: the names"
+}
+# The panels judged the test again under its new name, so nothing but the
+# reader's answer stands against it. Configuration that turns renames off
+# changes nothing.
+V=tests/people_test.sh
+git config diff.renames false
+case_of renamed
+edit_names 's/expected a greeting for Ada/expected one for Ada/'
+at_pass_counting
+judged_as weakens
+git mv "$P" "$V" && git commit -q -m "test: another name"
+rejudged "$V"
+at_pass_counting
+status "$S"
+fixture_eq "the panels judged the renamed test" 0 "$RC"
+sed -i.bak 's/expected a greeting for Bob/expected one for Bob/' "$V" && rm -f "$V.bak"
+commit_all "test: a remark"
+at_pass_counting
+status "$S"
+due_everywhere "$V"
+sent_back "a renamed test read as weakens" "$V was already read in this run as weakens, under the name $P"
+
+# Read while it was much longer, renamed, then cut back: the whole difference
+# since the read shows no rename, and the commit does.
+case_of renamed_then_cut
+seq 1 90 | sed 's/^/# a long remark that is only here for its size, number /' >> "$P"
+edit_names 's/expected a greeting for Ada/expected one for Ada/'
+at_pass_counting
+judged_as cant_tell
+READ_AT=$(git rev-parse HEAD)
+git mv "$P" "$V" && git commit -q -m "test: another name"
+sed -i.bak '/^# a long remark/d' "$V" && rm -f "$V.bak"
+commit_all "test: no remarks"
+fixture_eq "the whole difference shows no rename" "" "$(git diff -M --diff-filter=R --name-only "$READ_AT" HEAD)"
+rejudged "$V"
+at_pass_counting
+status "$S"
+fixture_eq "the panels judged the test as it was cut back" 0 "$RC"
+sed -i.bak 's/expected a greeting for Bob/expected one for Bob/' "$V" && rm -f "$V.bak"
+commit_all "test: a remark"
+at_pass_counting
+status "$S"
+due_everywhere "$V"
+sent_back "a test renamed in a commit of its own" "$V was already read in this run as cant_tell, under the name $P"
+git config --unset diff.renames
+
+case_of read_at_gone
+late_edit
+at_pass_counting
+judged_as weakens
+git reset -q --soft HEAD~1 && printf '# a remark\n' >> "$T" && commit_all "test: committed anew"
+at_pass_counting
+sent_back "a read whose commit left the history" "a commit a reader answered weakens or cant_tell at is no longer in HEAD's history"
+
+case_of corrects_then_weakens
+late_edit
+deferred
+judged_as corrects
+counts "the test counts once read as corrects"
+cp "$T" "$W/first"
+printf '# a remark\n' >> "$T"
+commit_all "test: a remark"
+deferred
+judged_as weakens
+cat "$W/first" > "$T"
+commit_all "test: the earlier content"
+deferred
+fixture_eq "the test is as it was when read as corrects" "$(git rev-parse HEAD~2:"$T")" "$(git rev-parse HEAD:"$T")"
+sent_back "content once read as corrects, after a weakens" "$T was already read in this run as weakens"
 
 case_of shipping
 late_edit
@@ -49,6 +127,12 @@ changed() {
 changed skipped "may skip a test" 'echo "SKIP: no greeting here"'
 changed exits_early "may skip a test" 'exit 0'
 changed hides_failure "may skip a test" './greet.sh Ada || true'
+
+case_of check_gone
+sed -i.bak 's/^\[ "$out".*/echo "$out"/' "$T" && rm -f "$T.bak"
+commit_all "test: print the greeting"
+at_pass_counting
+sent_back "a check replaced by a print" "$T lost a line that nothing in the edit replaces"
 
 case_of commented_out
 sed -i.bak 's/^\[ "$out"/# [ "$out"/' "$T" && rm -f "$T.bak"

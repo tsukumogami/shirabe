@@ -237,16 +237,29 @@ only when all of these hold:
   this one. A clean merge of the default branch is set aside first; one that
   can't be set aside closes the short way.
 - **Every changed test is judged.** A test that changed since any panel that
-  recorded judged, and that isn't due for that panel, closes the short way,
-  which names it. The reader is shown only the tests that are due, so nobody
-  would read it. A test the change itself added is one: it's never due.
+  recorded judged is either due for that panel, and so shown to the reader, or
+  covered by an earlier `corrects` of a late read that still counts for the panel
+  at the test's content now. A test cleared earlier therefore isn't read again
+  when another one is edited. Any other changed test closes the short way, which
+  names it. A test the change itself added is one: it's never due.
 - **No test was deleted, skipped or switched off** since then. That is read from
   the diff: a deleted file, a changed mode, an added line that looks like a
   skip, a focus on another case, an expected failure, a condition on the
-  environment, an early exit, a hidden failure or a removed line commented out,
-  or a removed line that declares a test case.
+  environment, an early exit, a hidden failure, a removed line commented out,
+  a removed line that declares a test case or a subtest, or a removed line that
+  nothing replaces.
   `late-test-edit-forms_test.sh` lists the forms. The match is broad on purpose,
   since a false alarm only sends the run the usual way.
+- **Every removed line is replaced.** Within each hunk of the difference, with no
+  context lines, a removed check (an assertion, a failure call, a shell test)
+  needs an added check of its own, and any other removed line an added line that
+  starts with the same word, or the same character when it starts with none. A
+  line with a `name`, `desc`, `description` or `title` field needs one with the
+  same field and value too. Blank lines and whole-line comments don't count. So
+  a corrected expected value stays open, in an assertion or in a table row, and
+  a row, a call or an assertion that is gone closes, as does a line that only
+  moved. A case swapped for another in the same place, or dropped from a list on
+  one line, still pairs; the packet asks the reader to look for those.
 - **Each due panel had judged the test before.** The panel's record covers the
   test at the content it had when the panel judged, or the panel saw it
   unedited. A test edited then and never judged by that panel closes the short
@@ -271,8 +284,12 @@ Whatever can't be read counts as closed.
 
 The reader answers `corrects`, `weakens` or `cant_tell` for each test, each with
 a reason of at most 1000 bytes. Only `corrects` counts. `weakens` and `cant_tell` close the short way
-for that test at that content, with no second try, and the run goes back the
-usual way (`declined` or `test_gap`). When the short way is closed and the panel
+for that test for the rest of the run, whatever its content becomes, with no
+second try, and the run goes back the usual way (`declined` or `test_gap`). An
+earlier `corrects` for the test stops counting too. A renamed test is the same
+test when git sees the rename between the commit it was read at and HEAD, in the
+whole difference or in any commit of it; a commit that is no longer in HEAD's
+history closes the short way. When the short way is closed and the panel
 retry budget is spent, `status` exits 3 and the run ends.
 
 A read is one run. Planning it again before its answer is recorded, for the same
@@ -281,8 +298,12 @@ run id and adds one to the run's `plans`. That count stays on the record, so a
 reader asked twice shows there. Any other question gets the next run id, and an
 answer that names an earlier run is refused.
 
-`panel-scope.sh --late-record` keeps each read in `verdict_ledger.json` as a
-`late_edits` entry: the run and its `plans`, the head and state it was made at,
+`panel-scope.sh --late-record <session> <answer-file> --reader <id>` keeps each
+read in `verdict_ledger.json` as a `late_edits` entry. The id is that of the
+helper that gave the answer, one line of at most 200 bytes; without it nothing is
+recorded (exit 67). It says who judged, so the judgment can be traced, and
+nothing more. The answer file stays as the reader wrote it. The entry holds the
+run and its `plans`, the `reader`, the head and state it was made at,
 what the head rests on, and for each test its content, the judgment, the reason
 and the panels and seats it stood in for, with the commit each had judged at.
 `test-change.sh record` prints them.

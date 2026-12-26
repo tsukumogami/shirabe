@@ -220,9 +220,9 @@ cost: skills/work-on/scripts/check-pr-output_test.sh 91
 cost: skills/work-on/scripts/review-level_test.sh 76
 cost: skills/work-on/scripts/finalization-shape_test.sh 73
 cost: skills/work-on/scripts/test-change_test.sh 57
-cost: skills/work-on/scripts/late-test-edit-sent-back_test.sh 35
+cost: skills/work-on/scripts/late-test-edit-sent-back_test.sh 45
 cost: skills/work-on/scripts/late-test-edit-git-fails_test.sh 25
-cost: skills/work-on/scripts/late-test-edit_test.sh 30
+cost: skills/work-on/scripts/late-test-edit_test.sh 50
 cost: skills/work-on/scripts/late-test-edit-head_test.sh 25
 cost: skills/work-on/scripts/late-test-edit-doubts_test.sh 35
 cost: skills/work-on/scripts/late-test-edit-forms_test.sh 10

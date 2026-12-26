@@ -1025,12 +1025,13 @@ leg, since one leg answers one session.
   and the ids of those findings. The phase files
   under `references/phases/phase-4*` say how to act on the scope;
   `scripts/panel-scope_test.sh` is its harness.
-- `scripts/panel-scope.sh --late-open|--late-plan|--late-record <session> [<file>]`
+- `scripts/panel-scope.sh --late-open|--late-plan|--late-record <session> [<file>] [--reader <id>]`
   — one judgment of a late test edit in the panels' place
   (`references/red-first.md`), from the sourced `scripts/panel-scope-late.sh`.
   `test-change.sh status` asks `--late-open` while a test is held; the agent runs
   `--late-plan` to write the fresh reader's packet and `--late-record` to store
-  the answer as a `late_edits` entry of `verdict_ledger.json`, which
+  the answer, with the id of the helper that gave it (`--reader`, required), as a
+  `late_edits` entry of `verdict_ledger.json`, which
   `--due-items` then reads. `scripts/late-test-edit_test.sh`,
   `scripts/late-test-edit-sent-back_test.sh`,
   `scripts/late-test-edit-head_test.sh`,

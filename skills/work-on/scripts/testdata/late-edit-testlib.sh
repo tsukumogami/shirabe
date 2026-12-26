@@ -142,7 +142,17 @@ cat > "$U" <<'EOF'
 out=$(./greet.sh Bob)
 [ -n "$out" ] || { echo "expected a greeting"; exit 1; }
 EOF
-chmod +x greet.sh "$T" "$U"
+# A longer one the unit leaves alone too: with one line changed, git still sees
+# it as the same file under another name.
+P=tests/names_test.sh
+{
+    echo '#!/bin/sh'
+    for name in Ada Bob Eve Joe Kim Lea Max Ned; do
+        # shellcheck disable=SC2016  # the fixture script's own expansions
+        printf '[ -n "$(./greet.sh %s)" ] || { echo "expected a greeting for %s"; exit 1; }\n' "$name" "$name"
+    done
+} > "$P"
+chmod +x greet.sh "$T" "$U" "$P"
 git add -A
 git commit -q -m base
 BASE=$(git rev-parse HEAD)
@@ -282,6 +292,15 @@ due_everywhere() {
     done
 }
 
+# rejudged <path>: the panels' record as it stands after a round at HEAD in
+# which every seat judged the test at that path as corrects too.
+rejudged() {
+    jq --arg c "$(git rev-parse HEAD)" --arg t "$1" --arg b "$(git rev-parse "HEAD:$1")" '
+        .seats |= map_values(.judged_at = $c)
+        | .judgments |= map_values(. + map(.item = $t | .content = $b | .judged_at = $c))' \
+        "$STORE/$S/verdict_ledger.json" > "$W/l" && cp "$W/l" "$STORE/$S/verdict_ledger.json"
+}
+
 # is_open <name>: status holds and names the commands.
 is_open() {
     status "$S"
@@ -320,9 +339,11 @@ answer() {
         '{run, judgments: [.items[] | {path: .item, judgment: $j, reason: $r}]}' "$W/scope.json" > "$W/answer.json"
 }
 
-# record_read: --late-record of $W/answer.json, its exit in REC.
+# record_read: --late-record of $W/answer.json, given by the helper $READER,
+# its exit in REC.
 REC=0
-record_read() { REC=0; "$PS" --late-record "$S" "$W/answer.json" >"$W/out" 2>"$W/err" || REC=$?; }
+READER=helper-1
+record_read() { REC=0; "$PS" --late-record "$S" "$W/answer.json" --reader "$READER" >"$W/out" 2>"$W/err" || REC=$?; }
 
 # judged_as <judgment>: a whole read.
 judged_as() {
