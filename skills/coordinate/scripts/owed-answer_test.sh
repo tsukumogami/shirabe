@@ -292,14 +292,19 @@ f=$(owner)
 eq "  ... and it stays to be asked again" "ask_again 0" "$(jq -r .state <<<"$f") $(answers)"
 owe
 gone
-bash "$OA" --session "$SR" --ask-again "$QA" > /dev/null 2>&1
-eq "--ask-again works before a pass has read it too" "0 answer it again: your earlier choice (yes) could not be recorded" "$? $(next_of "$QA")"
+out=$(KOTO_FAIL_ADD="coord/owed-answer/$QA.json" bash "$OA" --session "$SR" --ask-again "$QA" 2>&1)
+eq "--ask-again works before a pass has read it, and with no session left to store on" \
+    "0 answer it again: your earlier choice (yes) could not be recorded" "$? $(next_of "$QA")"
+eq "  ... and still names the option to offer first" 1 "$(grep -cF 'Offer yes first,' <<<"$out")"
+eq "  ... with no count of tries, which nothing holds" null "$(owner | jq -c .tries)"
 owe
 bash "$OA" --session "$SR" --ask-again "$QA" > /dev/null 2>&1
 n=$(next_of "$QA")
 gone
 f=$(owner)
 eq "a row to be asked again keeps its words" "ask_again $n" "$(jq -r .state <<<"$f") $(next_of "$QA")"
+bash "$OA" --session "$SR" --ask-again "$QA" > /dev/null 2>&1
+eq "  ... also when it is asked again once more" "0 $n" "$? $(next_of "$QA")"
 owe
 refusal prompt '{kept: true, root: "coordinate-x", relay_command: "shirabe question relay q"}'
 jq -c '.error.kept = {}' "$D/retry-out" > "$T/ro" && mv "$T/ro" "$D/retry-out"

@@ -562,7 +562,7 @@ command's own rules for a later turn (`references/question-procedure.md`, step
 - `unconfirmed`: the command said that it recorded the answer, and koto doesn't
   show it yet. Each attempt reads the question again first. The row leaves once
   koto shows the answer; while koto shows the question open, the retry runs
-  again. Until then, tell the owner that the answer isn't confirmed, never that
+  again, in a session that may run it. Until then, tell the owner that the answer isn't confirmed, never that
   it's recorded.
 - `no_retry`: the question is open and no retry is stored any more, so nothing
   is being retried and the answer isn't recorded. Run `--ask-again` and ask

@@ -176,7 +176,7 @@
 #                  recorded|already_answered|owed|unconfirmed|
 #                  waiting_session|withdrawn|closed|needs_reading|ask_again|kept|
 #                  no_retry,
-#                  tries, cause, reason, next (optional, the row's Next line
+#                  tries (null once no retry is stored), cause, reason, next (optional, the row's Next line
 #                  as this attempt left it), read_at}. ask_again's question
 #                  is listed under Blocked on you until koto shows it closed;
 #                  every other state but the first two stays Ongoing
@@ -782,7 +782,7 @@ def changes_of($written):
        | {kind: "Ongoing", unit: answer_unit, session: null, pr: null,
           status: ("owner answered; not recorded in koto"
                    + (if .fact != null and (.fact.status // "") == "ok" then
-                        (if (.fact.tries // null) != null and .fact.state != "no_retry" then " (tries \(.fact.tries)" + (if (.fact.cause // "") != "" then ", last " + .fact.cause else "" end) + ")" else "" end)
+                        (if (.fact.tries // null) != null then " (tries \(.fact.tries)" + (if (.fact.cause // "") != "" then ", last " + .fact.cause else "" end) + ")" else "" end)
                         + (if .fact.state == "waiting_session" then "; its retry waits on the session the owner answered in"
                            elif .fact.state == "withdrawn" then "; koto shows it withdrawn while the answer was owed"
                            elif .fact.state == "closed" then "; koto shows it closed, not shown to hold this answer"

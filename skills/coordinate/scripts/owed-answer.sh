@@ -26,7 +26,9 @@
 # write: the second waits for nothing and reports it busy, or, once the
 # first is done, finds the question closed and writes nothing.
 #
-# Inside the lock an attempt is:
+# Inside the lock an attempt is (with no retry stored any more and the
+# question open, nothing runs: the row says that nothing is being retried,
+# unless it is one that isn't retried anyway, which keeps its words):
 #   1. one bounded `koto decisions history <identity>` read. Read failing or
 #      timing out: unknown, nothing is written, the row stays. Closed with the
 #      owner's choice, whoever recorded it: koto holds it, the row leaves
@@ -57,15 +59,16 @@
 #          kept. `unread` stays owed: something couldn't be read just then.
 #          `unclear`, another value or none stays owed too, and the cause
 #          says that it can't be told which of the two it is.
-#        exit 4, check `call-position-reused`: ask_again. koto refuses that
-#          pick every time, and it isn't kept on this machine.
+#        check `call-position-reused`, when no `cause_kind` is printed beside
+#          it: ask_again. koto refuses that pick every time, and it isn't kept
+#          on this machine.
 #        exit 1, field `key` with `raised_on`: ask_again, also when an older
 #          command prints no `cause_kind` beside it. The question was
 #          raised on another machine, and only the owner can change what
 #          stands in the way, so the Next line says what they can do.
 #        a refusal carrying `kept`: kept. The answer is on this machine, and
 #          the root of the question's tree closes it with `relay_command`.
-#        anything else (10, 6, a timeout, another refusal): owed, and tried
+#        anything else (10, 6, a timeout): owed, and tried
 #          again, the command's own message kept as the cause. After
 #          UNRECORDED_AFTER tries the Next line says that the answer isn't
 #          recorded, and why.
@@ -457,6 +460,9 @@ refusal() {
     esac
 }
 
+# In a row that has to name a choice nothing here knows any more.
+NO_OPTION="its option is not known here"
+
 # row_says <identity> <rows file>: what the row alone says once no retry is
 # stored: WAS its Next line, SAID the choice it names (or nothing), STOOD its
 # state. next_line's words around them are what this reads them by.
@@ -466,6 +472,7 @@ row_says() {
     WAS=${WAS%%$'\n'*}
     SAID=$(jq -Rr 'capture("your (earlier choice|answer) \\((?<l>.*?)\\) (is|was|could) ").l
         | sub(", [0-9]{4}-[0-9]{2}-[0-9]{2}$"; "")' <<< "$WAS" 2> /dev/null)
+    [ "$SAID" != "$NO_OPTION" ] || SAID=""
     case "$WAS" in
         "answer it again:"*) STOOD=ask_again ;;
         "nothing to do: your answer ("*") is kept on this machine"*) STOOD=kept ;;
@@ -516,7 +523,7 @@ attempt() {
                         fi
                         state=withdrawn CAUSE=""
                     fi
-                    label=${label:-its option is not known here}
+                    label=${label:-$NO_OPTION}
                     NEXT=$(next_line "$state" "$label")
                     if [ "$was" != "$NEXT" ] && ! write_row "$id" "$holder" "$state" "$label" 2> "$T/row.err"; then
                         # The record refuses koto's words, so the row says
@@ -538,9 +545,9 @@ attempt() {
                 # Still open, and nothing here can record the answer: the row
                 # says so, unless it is one that isn't retried anyway.
                 row_says "$id" "$T/standing"
-                NEXT=$WAS
+                NEXT=$WAS TRIES=null # the count went with the retry
                 if [ "$STOOD" = no_retry ]; then
-                    label=${SAID:-its option is not known here}
+                    label=${SAID:-$NO_OPTION}
                     NEXT=$(next_line no_retry "$label")
                     if [ "$WAS" != "$NEXT" ] && ! write_row "$id" "$holder" no_retry "$label"; then
                         unlock; fact not_verified "no retry is stored for it on $holder, and its Work row could not be rewritten"; return
@@ -725,11 +732,12 @@ ask)
     [ -n "$H" ] || refuse "no owed-answer row for $IDENTITY"
     [[ $H =~ $RE_SESSION ]] || die "the row's session is unreadable"
     lock "$IDENTITY" || refuse "another attempt on $IDENTITY is running; run this again once it ends"
+    GONE=0 CAUSE=""
     ctx_get "$H" "$(key_of "$IDENTITY")" "$T/key.json"
     case $? in
         0) ;;
         # No retry is stored any more: the row still says what was chosen.
-        1) row_says "$IDENTITY" "$T/rows" ;;
+        1) row_says "$IDENTITY" "$T/rows"; GONE=1 ;;
         *) die "its stored retry could not be read from $H" ;;
     esac
     STATE=$(jq -r '.state // ""' "$T/key.json") LABEL=$(jq -r '.label // ""' "$T/key.json")
@@ -737,7 +745,16 @@ ask)
         kept | withdrawn | closed | unconfirmed) refuse "$IDENTITY is $STATE, so it isn't asked again from here" ;;
     esac
     TRIES=$(jq -r '.tries // 0' "$T/key.json") CAUSE=$(jq -r '.cause // ""' "$T/key.json")
-    set_state "$IDENTITY" "$H" ask_again "${LABEL:-its option is not known here}" || die "$IDENTITY could not be marked to be asked again"
+    if [ "$GONE" = 0 ]; then
+        set_state "$IDENTITY" "$H" ask_again "$LABEL" || die "$IDENTITY could not be marked to be asked again"
+    elif [ "$STATE" = ask_again ]; then
+        NEXT=$WAS
+    else
+        # The row alone carries it: the session that held the retry may be
+        # gone too, and then nothing can be stored on it.
+        NEXT=$(next_line ask_again "${LABEL:-$NO_OPTION}")
+        write_row "$IDENTITY" "$H" ask_again "${LABEL:-$NO_OPTION}" || die "$IDENTITY could not be marked to be asked again"
+    fi
     echo "ask_again: $IDENTITY is no longer retried; $NEXT"
     asking "$IDENTITY" "$LABEL"
     ;;
