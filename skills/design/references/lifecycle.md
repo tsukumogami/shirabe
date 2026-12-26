@@ -14,8 +14,8 @@ Draft --> Proposed --> Accepted --> Planned --> Current
 | Status | Directory | Transition |
 |--------|-----------|------------|
 | Draft | `docs/designs/` | Created by /design Phase 0; drafting is under way and the design isn't reviewable yet |
-| Proposed | `docs/designs/` | Step 6.5 of /design, after the jury review (or created by /explore) |
-| Accepted | `docs/designs/` | Human approval |
+| Proposed | `docs/designs/` | Step 6.5 of /design, after every reviewer passed it (or created by /explore) |
+| Accepted | `docs/designs/` | Step 6.8 of /design: approval, through `accept-design.sh`, which refuses until every reviewer's last verdict is a pass (`design-format.md`, Transitions) |
 | Planned | `docs/designs/` | /plan creates issues |
 | Current | `docs/designs/current/` | All issues closed |
 | Superseded | `docs/designs/archive/` | Replaced by newer design |

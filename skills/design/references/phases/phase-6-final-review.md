@@ -9,6 +9,7 @@ Ensure the design doc is complete and ready for approval:
 - Launch review agents (architecture + security)
 - Validate all required sections
 - Check that rejected alternatives have genuine depth (strawman check)
+- Have every fix read by a reviewer before the design goes on (step 6.4a)
 - Write decision and rationale and move Draft to Proposed (step 6.5, the only
   step that writes `Proposed`)
 - Commit, create PR (under `/scope`: commit only)
@@ -38,6 +39,10 @@ matches:
   6.6, so the commit and, on a direct run, the push and pull request happen.
 - `Proposed` and committed: skip to step 6.7 (present for approval), with no
   second jury and no second pull request.
+
+Both `Proposed` rows that go on run step 6.4a's check first and settle what it
+refuses. A design reviewed before that check existed has no reviewed text on
+record, so it is refused there and gets a full round.
 
 ## Steps
 
@@ -82,6 +87,14 @@ the verdict block each reviewer ends its file with and the calls here:
 
 ```bash
 "${CLAUDE_PLUGIN_ROOT}/scripts/review-events.sh" round-started --skill design --topic <topic> --doc docs/designs/DESIGN-<topic>.md --seat-count 2
+```
+
+Then keep the text the reviewers are about to read, so that a later change to
+it can be told apart. It writes one more file into `<reviews-dir>`, which 6.2
+ingests with the reviews:
+
+```bash
+"${CLAUDE_PLUGIN_ROOT}/skills/design/scripts/accept-design.sh" reviewed-text --topic <topic> --dir <reviews-dir>
 ```
 
 Launch two review agents in parallel using the Agent tool with `run_in_background: true`.
@@ -208,9 +221,11 @@ three calls with `--answers check_fail`; on `doc-check: unresolved after 3
 cycles`, discuss the findings with the user as significant rework (under `--auto`, stop and report).
 
 Once what follows the review is decided, record it as telemetry: `proceed`
-when nothing needed changing, `fix_and_proceed` for applied changes,
+when nothing needed changing, `fix_and_proceed` for applied changes that keep
+the approach (a reviewer still reads them, at 6.4a),
 `loop_back` for rework in an earlier phase, `rerun` for a fresh review, `stop`
-when the design goes no further.
+when the design goes no further. A fix that changes the approach is a `rerun`:
+both reviewers read the design again.
 
 ```bash
 "${CLAUDE_PLUGIN_ROOT}/scripts/review-events.sh" decision --skill design --topic <topic> --doc docs/designs/DESIGN-<topic>.md --decision <decision>
@@ -298,6 +313,85 @@ git grep -nE 'wip/' -- docs/designs/DESIGN-<topic>.md || true
 
 **STOP if any check fails.** Fix before proceeding.
 
+### 6.4a Have the Fixes Read
+
+A design goes on only when each reviewer's last verdict is a pass, on the text
+as it stands. This step comes after 6.2, 6.3 and 6.4 because each of them can
+change the text, and one read covers all their changes. Commit them under the
+commit rule, then ask:
+
+```bash
+"${CLAUDE_PLUGIN_ROOT}/skills/design/scripts/accept-design.sh" check --topic <topic>
+```
+
+Exit 0: go on to 6.5. A design every reviewer passed and nobody changed since
+gets this answer at once, with no further agent or question.
+
+Exit 1: it names what is missing. Do what its `next:` lines say:
+
+- **A reviewer failed the design.** That reviewer reads the fix. Fix the
+  finding first if 6.2 didn't.
+- **The text changed since it was last passed.** One reviewer reads the change,
+  of the seat closest to it.
+- **A full round is due**, because a reviewer said the fix changes the approach
+  or because the record can't be used. Reset as 6.2 does on `rerun` and go
+  back to 6.1.
+
+Exit 2: it couldn't decide. Fix what it names and ask again; never go on
+without an answer.
+
+**One read.** Allocate `<reread-dir>` with `skill-session.sh scratch`, and for
+each seat that has to read write its packet:
+
+```bash
+"${CLAUDE_PLUGIN_ROOT}/skills/design/scripts/accept-design.sh" start-reread --topic <topic> --seat <seat> --dir <reread-dir>
+```
+
+Launch one agent per packet, on the same model and budget as in 6.1 (in the
+serial fallback, read it yourself). It gets the packet, not the whole design:
+
+```
+You are the <seat> reviewer of docs/designs/DESIGN-<topic>.md. Since the
+design was last passed it was changed. Read
+<reread-dir>/phase6_<seat>-packet.md: the change, the sections it touches as
+they stand, and, when you failed the design, your report and the questions you
+failed. Judge only that, not the rest of the design.
+
+1. Does the change answer each question listed as failed? Judge every one.
+2. Is the change itself right? Judge it on the questions of your seat it
+   bears on: <the seat's questions and their ids, from 6.1>.
+3. Does the change alter the approach: what gets built, or the way it's
+   built, so that the earlier reviews no longer fit the design?
+
+The verdict is a pass or a fail and nothing between. A remark on wording is
+optional: write it under "Optional" and never fail the change for it.
+
+Write your analysis to <reread-dir>/phase6_<seat>-recheck.md, and nowhere
+else. It holds one line "approach-changed: yes" or "approach-changed: no",
+and ends with a fenced block tagged review-verdicts holding a JSON array with
+one {"rule_id", "section", "verdict"} entry per question you judged (verdict
+PASS or FAIL).
+Return only key findings.
+```
+
+Then record each read, one after another:
+
+```bash
+"${CLAUDE_PLUGIN_ROOT}/skills/design/scripts/accept-design.sh" record-reread --topic <topic> --seat <seat> --dir <reread-dir>
+```
+
+It refuses a file that leaves something out and says what; have the reviewer
+complete it. Then run `check` again. A failed read is fixed, committed and
+read again by the same reviewer.
+
+Leave optional remarks alone unless they're worth another read: taking one up
+is a new change, and somebody has to read it.
+
+When a reviewer has failed three re-reads (`failed re-reads: 3`), stop fixing.
+Present the finding to the user as significant rework; under `--auto`, set the
+design back to `Draft` with `shirabe transition`, commit it, stop the run and
+report the finding. Under `/scope` a `Draft` keeps the chain at this hop.
+
 ### 6.5 Write Frontmatter
 
 This is the only step that writes `Proposed`. Using the summary key
@@ -336,7 +430,8 @@ shirabe transition docs/designs/DESIGN-<topic>.md Proposed
 ```
 
 Then validate the result; it must exit 0, and a finding it reports is fixed
-in the document before 6.6:
+in the document before 6.6. A fix to the body needs step 6.4a again; the
+summaries and the status this step writes don't:
 
 ```bash
 shirabe validate docs/designs/DESIGN-<topic>.md
@@ -426,7 +521,16 @@ recommended verdict: <verdict>".
 
 **If approved:**
 
-1. Change status from "Proposed" to "Accepted" (frontmatter and body)
+1. Set the design to `Accepted`. This script is the only way: it runs 6.4a's
+   check on the recorded verdicts and moves the status only when that passes,
+   for a person's approval and under `--auto` alike.
+
+   ```bash
+   "${CLAUDE_PLUGIN_ROOT}/skills/design/scripts/accept-design.sh" accept --topic <topic>
+   ```
+
+   On exit 1 the design stays `Proposed`. Settle what the output names through
+   6.4a, committing any fix, and run it again. Never edit the status by hand.
 2. Commit: `docs(design): accept design for <topic>`
 3. **Remove blocking label from source issue.** Skip if there is no source issue.
    Check your project's label vocabulary (CLAUDE.md `## Label Vocabulary`) for
@@ -572,6 +676,7 @@ Before declaring the phase complete:
 - [ ] Strawman check passed (rejected alternatives have genuine depth)
 - [ ] Validation per `references/lifecycle.md` rules passed
 - [ ] All actionable feedback addressed
+- [ ] `accept-design.sh check` passed (step 6.4a)
 
 ## Artifact State
 

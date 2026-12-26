@@ -7,6 +7,13 @@ records it as telemetry through `koto review record`. Recording never changes
 a verdict, a gate or what the skill does next: the seat's own PASS or FAIL line
 is still what the orchestrator acts on.
 
+/design also acts on the block itself: `skills/design/scripts/accept-design.sh`
+reads it from the recorded reviews and refuses to set a design to Accepted
+while a seat's last block is missing, unreadable or holds a FAIL. A seat that
+reads a fix ends its file with the same block (step 6.4a of
+`skills/design/references/phases/phase-6-final-review.md`). Such a read is no
+round of its own: none of the calls below is made for it.
+
 ## The block
 
 The block is the last thing in the seat's output, fenced and tagged

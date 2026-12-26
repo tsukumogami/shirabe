@@ -211,6 +211,8 @@ stopped run leaves the work tree as it found it.
 | `work/decision-<N>/<file>` | Phase 2, by `/decision` | a decider's intermediates (`context.md`, `research.md`, `alternatives.md`, `bakeoff_<k>.md`, `examination.md`), and for an undecided decision `question.json`, the question raised from `design-<topic>`; an undecided decision's intermediates are all kept |
 | `research/phase5_security.md` | Phase 5 | the security analysis Phase 5 writes inline, ingested |
 | `research/phase6_<role>-review.md` | Phase 6 | the final-review jury's reports, ingested |
+| `research/phase6_reviewed-text.md` | Phase 6 | the design text that round read, ingested |
+| `research/phase6_<role>-recheck.md`, `research/phase6_rereads.json` | Phase 6, step 6.4a | a reviewer's last read of a fix, and the verdicts of all such reads; written by `accept-design.sh` |
 
 Keys are read and written with koto against `design-<topic>`: `koto context
 exists design-<topic> <key>` tests one (exit 0 present, 1 absent), `koto
@@ -318,8 +320,9 @@ the revert (`${CLAUDE_PLUGIN_ROOT}/references/decision-presentation.md`);
 keeping `Proposed` sends it to Phase 6's own check instead.
 
 **Any other Proposed** (`opened=new`, `opened=replaced`, or jury keys in the
-session) is taken as reviewed and isn't reverted: Phase 6's own resume check
-decides between 6.6 and 6.7.
+session) isn't reverted here: Phase 6's own resume check runs
+`accept-design.sh check` on the recorded verdicts and decides between 6.6, 6.7
+and another read or round.
 
 **The resume-row commit.** Both automatic commits above name the design file
 as the commit's only pathspec, so nothing else the author has staged goes
@@ -388,7 +391,8 @@ or Complex label alone.
 
 **Under `/scope`.** When `/scope`'s dispatch key names `design` (the
 Resume Logic's first row), `/design` still reaches its own Phase 6 verdict
-(6.7) and makes its own status transition (6.8), and skips everything that
+(6.7) and makes its own status transition (6.8, through `accept-design.sh`,
+which refuses while a reviewer's last verdict isn't a pass), and skips everything that
 publishes or routes, which `/scope` owns: no push, no pull request, no
 branch creation, no cleanup commit, and no routing prompt -- the complexity
 assessment and its Plan or Approve question above are not asked. Control
@@ -425,7 +429,8 @@ Execute phases sequentially by reading the corresponding phase file:
   critical-tier question does, and a standard-tier one is resolved inline.
   Phase 3 re-spawns a decider when cross-validation finds a conflict.
 - **Phase 6:** two reviewers in parallel, architecture and security, on the
-  final DESIGN.
+  final DESIGN. A reviewer who failed it reads the fix, and one reviewer reads
+  any later change (step 6.4a); both run again only for a full round.
 
 Phase 5 spawns no agent: the orchestrator writes the security analysis inline
 to the four questions Phase 6's security reviewer judges. The two reviewers

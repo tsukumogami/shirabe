@@ -1,0 +1,350 @@
+#!/usr/bin/env bash
+# accept-design.sh -- the one way /design sets a design to Accepted: it reads
+# the verdicts Phase 6's reviewers recorded, and refuses while one isn't a pass
+# or while the design's text has changed since a reviewer last passed it.
+#
+# Usage, from the repository root:
+#   accept-design.sh reviewed-text --topic <t> --dir <reviews-dir>
+#   accept-design.sh check         --topic <t>
+#   accept-design.sh start-reread  --topic <t> --seat <s> --dir <reread-dir>
+#   accept-design.sh record-reread --topic <t> --seat <s> --dir <reread-dir>
+#   accept-design.sh accept        --topic <t>
+#
+#   --topic  the topic slug; the design is docs/designs/DESIGN-<t>.md and the
+#            records are keys in the koto session design-<t>
+#   --seat   architecture or security (rv_seats_of design)
+#   --dir    a directory from `skill-session.sh scratch`
+#
+# reviewed-text  writes the text the round's reviewers are about to read to
+#   <dir>/phase6_reviewed-text.md. Step 6.2's ingest stores it with the
+#   reviews, as research/phase6_reviewed-text.md.
+# check          decides whether the design can be Accepted, and changes
+#   nothing. It refuses, with what to do next, in this order:
+#     1. a seat's review is missing or can't be read, or the text the round
+#        read isn't on record: a full round is due. A design reviewed before
+#        this script existed ends up here.
+#     2. a re-reading reviewer said the fix changed the approach: a full round.
+#     3. a seat's last verdict isn't a pass: that seat re-reads the fix.
+#     4. the text changed since a reviewer last passed it: one reviewer, of
+#        either seat, reads the change.
+# start-reread   writes what the seat needs to <dir>/phase6_<seat>-packet.md:
+#   the seat's last report when it failed the design, the diff, and the
+#   sections the diff touches. The diff starts at the text last passed, or at
+#   the round's text for a seat that has passed nothing yet.
+# record-reread  reads <dir>/phase6_<seat>-recheck.md, which the reviewer
+#   wrote, and records its verdict. The file needs one line
+#   `approach-changed: yes` or `approach-changed: no`, a review-verdicts block
+#   (references/review-verdicts.md), and in that block an entry for every
+#   question the seat's last verdict failed. A file without them is refused
+#   and nothing is recorded. It removes the seat's files from <dir>.
+# accept         runs check, then `shirabe transition <design> Accepted`. No
+#   option skips the check: a person's approval and --auto get the same answer.
+#
+# A seat passed only when its last review-verdicts block is a complete JSON
+# array with at least one entry and every entry's verdict is PASS. Anything
+# else is not a pass, and nothing here guesses.
+#
+# The text compared leaves out what step 6.5 and `shirabe transition` rewrite
+# after the review: the frontmatter, and the status value under `## Status`.
+#
+# Re-reads are kept in research/phase6_rereads.json, with the digest of the
+# round they belong to, so one left behind by an earlier round doesn't count.
+#
+# Output: `accept-design: ...` lines on stdout for an answer, on stderr for an
+# error. Exit status: 0 done, or nothing stands in the way; 1 refused, the
+# output names the seat and what to do; 2 couldn't decide (usage, a missing
+# tool or design, a failed koto call), which never means Accepted.
+#
+# Environment: KOTO_BIN, the koto to run (default `koto` on PATH).
+#
+# Written for the bash 3.2 floor and without `set -e`.
+
+set -u
+
+HERE=$(cd "$(dirname "$0")" && pwd -P)
+PLUGIN_ROOT=$(cd "$HERE/../../.." && pwd -P)
+KOTO="${KOTO_BIN:-koto}"
+TEXT_KEY=research/phase6_reviewed-text.md
+STATE_KEY=research/phase6_rereads.json
+
+say() { printf 'accept-design: %s\n' "$*"; }
+die() { printf 'accept-design: error: %s\n' "$*" >&2; exit 2; }
+usage() {
+    sed -n '/^# Usage/,/^# *$/s/^# \{0,1\}//p' "$0" >&2
+    exit 2
+}
+
+# shellcheck source=../../../scripts/lib/review-verdicts.sh
+. "$PLUGIN_ROOT/scripts/lib/review-verdicts.sh" || die "cannot load scripts/lib/review-verdicts.sh"
+
+# --- arguments ----------------------------------------------------------------
+
+[ $# -ge 1 ] || usage
+CMD=$1
+shift
+TOPIC="" SEAT="" DIR=""
+while [ $# -gt 0 ]; do
+    [ $# -ge 2 ] || usage
+    case "$1" in
+        --topic) TOPIC=$2 ;;
+        --seat) SEAT=$2 ;;
+        --dir) DIR=$2 ;;
+        *) usage ;;
+    esac
+    shift 2
+done
+case "$CMD" in
+    check|accept) [ -z "$SEAT$DIR" ] || usage ;;
+    reviewed-text) [ -z "$SEAT" ] && [ -n "$DIR" ] || usage ;;
+    start-reread|record-reread) [ -n "$SEAT" ] && [ -n "$DIR" ] || usage ;;
+    *) usage ;;
+esac
+[[ "$TOPIC" =~ ^[a-z0-9-]+$ ]] || die "--topic must match ^[a-z0-9-]+\$"
+SEATS=$(rv_seats_of design | cut -f1)
+if [ -n "$SEAT" ]; then
+    grep -qxF -- "$SEAT" <<<"$SEATS" || die "--seat must be one of: $(printf '%s' "$SEATS" | tr '\n' ' ')"
+fi
+if [ -n "$DIR" ]; then
+    [ -d "$DIR" ] && [ ! -L "$DIR" ] || die "--dir is not a directory"
+fi
+for tool in git jq diff "$KOTO"; do
+    command -v "$tool" >/dev/null 2>&1 || die "$tool is not on PATH"
+done
+
+DOC="docs/designs/DESIGN-$TOPIC.md"
+SESSION="design-$TOPIC"
+[ -f "$DOC" ] || die "$DOC doesn't exist; run this from the repository root"
+
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/accept-design.XXXXXX") || die "cannot create a scratch directory"
+trap 'rm -rf "$WORK"' EXIT
+trap 'exit 2' INT TERM HUP
+
+# --- reading ------------------------------------------------------------------
+
+# design_text: the design without its frontmatter and its status value.
+design_text() {
+    awk 'NR == 1 && $0 == "---" { front = 1; next }
+         front { if ($0 == "---") front = 0; next }
+         /^## / { status = ($0 ~ /^## Status[ \t]*$/ && !seen); if (status) seen = 1; print; next }
+         status && NF { status = 0; next }
+         { print }' "$DOC"
+}
+
+# fetch <key> <out>: 0 fetched, 1 the session holds no such key (or there is
+# no such session). Any other answer from koto ends the run undecided.
+fetch() {
+    local rc=0
+    "$KOTO" context exists "$SESSION" "$1" >/dev/null 2>&1 || rc=$?
+    case "$rc" in
+        0) "$KOTO" context get "$SESSION" "$1" > "$2" 2>/dev/null || die "koto could not read $1 in $SESSION" ;;
+        1) return 1 ;;
+        *) die "koto could not say whether $SESSION holds $1 (exit $rc)" ;;
+    esac
+}
+
+# verdict_of <report> <failed-ids-out>: prints pass, fail or unreadable, and
+# writes the ids of the questions the report failed. A block the file opens
+# last and never closes is unreadable, even with a complete one before it.
+verdict_of() {
+    : > "$2"
+    awk '/^```review-verdicts[ \t]*$/ { open = 1; next } open && /^```[ \t]*$/ { open = 0 }
+         END { exit open + 0 }' "$1" || { echo unreadable; return 0; }
+    rv_block "$1" "$WORK/block"
+    if ! jq -e 'type == "array" and length > 0 and all(.[];
+            type == "object" and (.rule_id | type) == "string" and (.verdict | type) == "string"
+            and (.verdict | ascii_upcase | . == "PASS" or . == "FAIL"))' "$WORK/block" >/dev/null 2>&1; then
+        echo unreadable
+        return 0
+    fi
+    jq -r '[.[] | select(.verdict | ascii_upcase == "FAIL") | .rule_id] | unique[]' "$WORK/block" > "$2"
+    if [ -s "$2" ]; then echo fail; else echo pass; fi
+}
+
+# state <jq filter> [<jq args>...]: a value from the round's re-reads.
+state() { local f=$1; shift; jq -r "$@" "$f" "$WORK/state"; }
+
+# sections_of <text>: each line with the `## ` heading it sits under before it.
+sections_of() { awk '/^## / { h = substr($0, 4) } { print (h == "" ? "(before the first section)" : h) "\t" $0 }' "$1"; }
+
+# touched <old> <new>: the headings of the sections that differ, one per line.
+touched() {
+    sections_of "$1" > "$WORK/s1"
+    sections_of "$2" > "$WORK/s2"
+    diff "$WORK/s1" "$WORK/s2" | sed -n 's/^[<>] //p' | cut -f1 | sort -u
+}
+
+# load: fills $WORK/text (the design now), $WORK/state, and per seat
+# $WORK/<seat>.first and $WORK/<seat>.last (the round's verdict and the seat's
+# last one) and $WORK/<seat>.failed (the ids the last one failed). FULL is why
+# a full round is due, empty when none is.
+load() {
+    local seat file verdict
+    FULL=""
+    design_text > "$WORK/text"
+    : > "$WORK/round"
+    while IFS='	' read -r seat file; do
+        if ! fetch "research/$file" "$WORK/$seat.report"; then
+            FULL="${FULL:+$FULL; }the $seat reviewer's verdict is missing"
+            continue
+        fi
+        printf '%s %s\n' "$seat" "$(git hash-object --no-filters -- "$WORK/$seat.report")" >> "$WORK/round"
+        verdict=$(verdict_of "$WORK/$seat.report" "$WORK/$seat.failed")
+        [ "$verdict" != unreadable ] || FULL="${FULL:+$FULL; }the $seat reviewer's verdict can't be read"
+        printf '%s\n' "$verdict" > "$WORK/$seat.first"
+        printf '%s\n' "$verdict" > "$WORK/$seat.last"
+    done <<EOF
+$(rv_seats_of design)
+EOF
+    if fetch "$TEXT_KEY" "$WORK/reviewed"; then
+        git hash-object --no-filters -- "$WORK/reviewed" >> "$WORK/round"
+    else
+        FULL="${FULL:+$FULL; }the text the reviewers read isn't on record"
+    fi
+    [ -z "$FULL" ] || return 0
+
+    ROUND=$(git hash-object --no-filters -- "$WORK/round")
+    if ! fetch "$STATE_KEY" "$WORK/state" \
+        || ! jq -e --arg r "$ROUND" '.round == $r and (.rereads | type) == "array"' "$WORK/state" >/dev/null 2>&1; then
+        jq -n --arg r "$ROUND" '{round: $r, passed_text: null, rereads: []}' > "$WORK/state" || die "jq failed"
+    fi
+    for seat in $SEATS; do
+        [ "$(state '[.rereads[] | select(.seat == $s)] | length' --arg s "$seat")" -gt 0 ] || continue
+        state '[.rereads[] | select(.seat == $s)] | last | .verdict' --arg s "$seat" > "$WORK/$seat.last"
+        state '[.rereads[] | select(.seat == $s)] | last | .failed[]' --arg s "$seat" > "$WORK/$seat.failed"
+    done
+    seat=$(state '[.rereads[] | select(.approach_changed) | .seat] | first // ""')
+    [ -z "$seat" ] || FULL="the $seat reviewer said the fix changes the approach"
+
+    # The text last passed: the last passing re-read's, else the round's.
+    cp "$WORK/reviewed" "$WORK/passed" || die "cannot write to the scratch directory"
+    if [ "$(state '.passed_text != null')" = true ]; then
+        jq -j '.passed_text' "$WORK/state" > "$WORK/passed"
+    fi
+}
+
+full_round() {
+    say "refused: $FULL"
+    say "next: both reviewers review the design as it stands. Reset it as step 6.2 does on rerun (status Draft, research/phase6_ keys removed) and go on from step 6.1."
+}
+
+# decide: 0 when nothing stands in the way; 1 after saying what does.
+decide() {
+    local seat n refused=0
+    load
+    if [ -n "$FULL" ]; then
+        full_round
+        return 1
+    fi
+    for seat in $SEATS; do
+        [ "$(cat "$WORK/$seat.last")" != pass ] || continue
+        refused=1
+        n=$(state '[.rereads[] | select(.seat == $s and .verdict != "pass")] | length' --arg s "$seat")
+        say "refused: the $seat reviewer failed the design ($(paste -sd ' ' "$WORK/$seat.failed")) and hasn't passed a fix; failed re-reads: $n"
+        say "next: the $seat reviewer re-reads the fix (step 6.4a, --seat $seat)"
+    done
+    [ "$refused" -eq 0 ] || return 1
+    if ! cmp -s "$WORK/passed" "$WORK/text"; then
+        say "refused: the design changed since a reviewer last passed it, in: $(touched "$WORK/passed" "$WORK/text" | paste -sd ',' - | sed 's/,/, /g')"
+        say "next: one reviewer, of either seat, reads the change and passes it (step 6.4a, --seat with the seat the change is closest to)"
+        return 1
+    fi
+    return 0
+}
+
+# --- commands -----------------------------------------------------------------
+
+case "$CMD" in
+reviewed-text)
+    design_text > "$DIR/phase6_reviewed-text.md" || die "cannot write to $DIR"
+    ;;
+
+check)
+    decide || exit 1
+    say "passed: every reviewer's last verdict on $DOC is a pass, on its text as it stands"
+    ;;
+
+accept)
+    command -v shirabe >/dev/null 2>&1 || die "shirabe is not on PATH"
+    decide || { say "$DOC was not set to Accepted"; exit 1; }
+    STATUS=$(awk 'NR == 1 && $0 != "---" { exit } NR > 1 && $0 == "---" { exit }
+                  /^status:/ { sub(/^status:[ \t]*/, ""); sub(/[ \t]+$/, ""); print; exit }' "$DOC")
+    case "$STATUS" in
+        Proposed|Accepted) ;;
+        *) say "refused: $DOC is at '$STATUS'; step 6.5 moves it to Proposed first"; exit 1 ;;
+    esac
+    shirabe transition "$DOC" Accepted || die "shirabe could not set $DOC to Accepted"
+    say "accepted: $DOC"
+    ;;
+
+start-reread)
+    load
+    [ -z "$FULL" ] || { full_round; exit 1; }
+    BASE="$WORK/passed"
+    if [ "$(cat "$WORK/$SEAT.first")" != pass ] \
+        && [ "$(state '[.rereads[] | select(.seat == $s and .verdict == "pass")] | length' --arg s "$SEAT")" -eq 0 ]; then
+        BASE="$WORK/reviewed"
+    fi
+    touched "$BASE" "$WORK/text" > "$WORK/touched"
+    {
+        if [ "$(cat "$WORK/$SEAT.last")" != pass ]; then
+            printf '# Questions you failed\n\n%s\n\n# Your last report\n\n' "$(paste -sd ' ' "$WORK/$SEAT.failed")"
+            fetch "research/phase6_$SEAT-recheck.md" "$WORK/last-report" \
+                && [ "$(state '[.rereads[] | select(.seat == $s)] | length' --arg s "$SEAT")" -gt 0 ] \
+                || cp "$WORK/$SEAT.report" "$WORK/last-report"
+            cat "$WORK/last-report"
+            echo
+        fi
+        printf '# The change\n\n'
+        if cmp -s "$BASE" "$WORK/text"; then
+            echo "The text hasn't changed."
+        else
+            diff -U 3 "$BASE" "$WORK/text" | tail -n +3
+        fi
+        printf '\n# The sections it touches, as they stand\n\n'
+        sections_of "$WORK/text" | while IFS= read -r line; do
+            ! grep -qxF -- "${line%%	*}" "$WORK/touched" || printf '%s\n' "${line#*	}"
+        done
+    } > "$DIR/phase6_$SEAT-packet.md" || die "cannot write to $DIR"
+    cp "$WORK/text" "$DIR/phase6_$SEAT-text.md" || die "cannot write to $DIR"
+    say "packet: $DIR/phase6_$SEAT-packet.md"
+    ;;
+
+record-reread)
+    REPORT="$DIR/phase6_$SEAT-recheck.md"
+    READ="$DIR/phase6_$SEAT-text.md"
+    [ -f "$READ" ] && [ ! -L "$READ" ] || die "$READ is missing; start-reread writes it"
+    if [ ! -f "$REPORT" ] || [ -L "$REPORT" ]; then
+        say "refused: the $SEAT reviewer wrote no $REPORT; nothing was recorded"
+        exit 1
+    fi
+    load
+    [ -z "$FULL" ] || { full_round; exit 1; }
+    APPROACH=$(sed -nE 's/^approach-changed:[[:space:]]*(yes|no)[[:space:]]*$/\1/p' "$REPORT" 2>/dev/null)
+    case "$APPROACH" in
+        yes|no) ;;
+        *) say "refused: the $SEAT reviewer's file needs one line 'approach-changed: yes' or 'approach-changed: no'; nothing was recorded"; exit 1 ;;
+    esac
+    VERDICT=$(verdict_of "$REPORT" "$WORK/failed-now")
+    if [ "$VERDICT" = unreadable ]; then
+        say "refused: the $SEAT reviewer's file holds no review-verdicts block that can be read; nothing was recorded"
+        exit 1
+    fi
+    jq -r '.[].rule_id' "$WORK/block" | sort -u > "$WORK/answered"
+    UNANSWERED=$(sort -u "$WORK/$SEAT.failed" | comm -23 - "$WORK/answered" | paste -sd ' ' -)
+    if [ -n "$UNANSWERED" ]; then
+        say "refused: the $SEAT reviewer failed $UNANSWERED before and gave no verdict on it now; nothing was recorded"
+        exit 1
+    fi
+    jq --arg s "$SEAT" --arg v "$VERDICT" --argjson a "$([ "$APPROACH" = yes ] && echo true || echo false)" \
+        --rawfile failed "$WORK/failed-now" --rawfile text "$READ" '
+        .rereads += [{seat: $s, verdict: $v, approach_changed: $a, failed: ($failed | split("\n") | map(select(. != "")))}]
+        | if $v == "pass" then .passed_text = $text else . end' "$WORK/state" > "$WORK/state.new" || die "jq failed"
+    # The report goes first: without the state beside it, it counts for nothing.
+    "$KOTO" context add "$SESSION" "research/phase6_$SEAT-recheck.md" --from-file "$REPORT" >/dev/null 2>&1 \
+        && "$KOTO" context add "$SESSION" "$STATE_KEY" --from-file "$WORK/state.new" >/dev/null 2>&1 \
+        || die "koto could not record the re-read in $SESSION; run this command again"
+    rm -f "$REPORT" "$READ" "$DIR/phase6_$SEAT-packet.md"
+    say "recorded: the $SEAT reviewer's re-read, verdict $VERDICT, approach changed: $APPROACH"
+    ;;
+esac
+exit 0

@@ -4,4 +4,7 @@ workflow: .github/workflows/build-and-test.yml
 # floor; the cases that run the real shirabe skip where it is absent and run
 # on the Linux job that builds it.
 skills/design/scripts/draft-skeleton_test.sh
+# The accept step reads recorded verdicts; its suite needs bash, git and jq,
+# and runs one case on the real shirabe where there is one.
+skills/design/scripts/accept-design_test.sh
 skills/design/scripts/draft-probe_test.sh
