@@ -747,6 +747,13 @@ fi
 koto context add "$SESSION" verification_results.json --from-file "$RESULT" >/dev/null \
     || undecided "could not record verification_results.json in koto context"
 
+# Say which commands fell back from the local CI runner, and why, whatever the
+# verdict. Before the findings, so the last lines printed stay the verdict's.
+jq -r "$VE_CLEAN_JQ"' .commands[]? | select(.local_ci.fallback?)
+    | "check-verification: command \(.id | clean) fell back from the local runner"
+      + (if .not_started then "" else " and ran here without a GitHub sign-in" end)
+      + ": \(.local_ci.fallback | clean)"' "$RESULT" >&2
+
 # Print every finding, and rank the route over the ones that printed at block:
 # rf_finding sets RF_COUNTED to 1 for exactly those, so a cause whose rule is
 # below block reports without choosing the route.

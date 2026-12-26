@@ -390,7 +390,10 @@ When the runner reports such a unit not run here (a platform its class
 doesn't cover, a tool off its pin that could not be provisioned, no
 container runtime), `/work-on` runs
 the command in the working tree instead, as it did before units went
-through the runner. The exception is a command marked `"signoff_only": true`
+through the runner, but without your GitHub sign-in: the variables `gh` takes
+a token from and `GH_HOST` are unset for that command, and `GH_CONFIG_DIR` is
+an empty directory. The run's log and the verdict name the command and why it
+fell back. The exception is a command marked `"signoff_only": true`
 in the map: it exists only so its unit can be signed off locally, and a host
 that can't sign it off would spend local time on it without saving the
 hosted run. `/work-on` skips such a command: it runs nothing, its record's
