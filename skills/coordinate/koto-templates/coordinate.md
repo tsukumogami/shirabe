@@ -4133,8 +4133,8 @@ the dispatcher, session names, briefs,
 entries, report text or the dispatch topic. A start given `--dispatched-by`
 fills `no-reports-to` with
 `<the dispatcher's name> at <the brief's reports_to>`,
-never a bare name; in a run opened with `--reports-to`, the name is that
-topic. A new address leaves every live worker untold: run
+never a bare name. A new
+address leaves every live worker untold: run
 `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/handover-classify.sh" --session {{SESSION_NAME}}`,
 which records a worker whose session isn't live as pending, one niwa lists
 no instance for as missing, and a pending or missing worker whose report
