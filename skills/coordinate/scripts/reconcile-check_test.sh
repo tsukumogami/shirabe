@@ -584,6 +584,7 @@ serve koto-history 1 "$OPEN_H"
 serve koto-content 1 '{"code":"invalid_decision","command":"decisions content read","field":"identity","reason":"content_mismatch"}'
 fail_with koto-content 1 2
 expect "content koto refuses as incomplete gives no wording, and the question still reads open" '.status == "ok" and .open == true and .wording == null' "$(run escalated --identity "$QID")"
+grep -qxF "koto decisions content read $QID" "$CASE/log" && ok "  ... with the content asked for" || bad "  ... with the content asked for" "$(cat "$CASE/log")"
 new_case escalated-content-slow
 CONTENT_HELD=$CASE
 serve koto-history 1 "$OPEN_H"

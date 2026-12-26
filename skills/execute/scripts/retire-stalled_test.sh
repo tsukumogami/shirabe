@@ -40,10 +40,13 @@
 #                       written, the snapshot gone.
 #   incomplete content  execute-w, whose step a's question koto refuses to
 #                       read as incomplete (a wrapped koto answers so for the
-#                       identity in $T/refused): failed=retire, exit 70, the
+#                       identity in $T/refused, with the reason in
+#                       $T/refused-why): failed=retire, exit 70, the
 #                       batch and both questions as they were, and stderr has
 #                       the command that withdraws the question. Once that has
-#                       run, the batch retires and carries the other one.
+#                       run, the batch retires and carries the other one. The
+#                       same refusal for another reason is a failed read: it
+#                       stops too, and never calls the question incomplete.
 #   renamed             execute-v, given its tasks twice so that koto 0.59.0
 #                       and later name step a's child execute-v.a-2: its
 #                       question is carried to step a
@@ -109,15 +112,17 @@ printf '%s\n' '#!/usr/bin/env bash' \
     "exec \"$SHIRABE\" \"\$@\"" > "$T/bin/shirabe"
 chmod +x "$T/bin/shirabe"
 # koto, refusing the content of the question named in $T/refused, if any, as
-# koto refuses incomplete content; every other call goes to the real one.
+# koto refuses incomplete content, for the reason in $T/refused-why; every other
+# call goes to the real one.
 REAL_KOTO=$(command -v koto)
 : > "$T/refused"
+echo content_mismatch > "$T/refused-why"
 cat > "$T/bin/koto" <<EOF
 #!/usr/bin/env bash
 if [ "\${1:-} \${2:-} \${3:-}" = "decisions content read" ] && [ -s "$T/refused" ]; then
     for a in "\$@"; do
         if [ "\$a" = "\$(cat "$T/refused")" ]; then
-            echo '{"code":"invalid_decision","command":"decisions content read","field":"identity","reason":"content_mismatch"}'
+            printf '{"code":"invalid_decision","command":"decisions content read","field":"identity","reason":"%s"}\\n' "\$(cat "$T/refused-why")"
             exit 2
         fi
     done
@@ -451,6 +456,16 @@ stall w || finish
 submit execute-w.c '{"r":"ok"}'
 koto next execute-w --no-cleanup > /dev/null 2>&1
 printf '%s' "$QA" > "$T/refused"
+echo another_reason > "$T/refused-why"
+open '["docs/plans/PLAN-w.md","--retire-stalled"]'
+eq "refused for another reason: exit 70, failed=retire" "70 failed=retire" "$RC $OUT"
+case "$ERR" in
+    *"is incomplete"*) fail "refused for another reason: stderr calls the question incomplete: [$ERR]" ;;
+    *"could not read the content of $QA"*) pass "refused for another reason: stderr says the content could not be read" ;;
+    *) fail "refused for another reason: stderr does not name the failed read: [$ERR]" ;;
+esac
+eq "refused for another reason: the batch is still live at spawn_and_await" spawn_and_await "$(state execute-w)"
+echo content_mismatch > "$T/refused-why"
 open '["docs/plans/PLAN-w.md","--retire-stalled"]'
 eq "incomplete: exit 70" 70 "$RC"
 eq "incomplete: failed=retire, and nothing else on stdout" "failed=retire" "$OUT"

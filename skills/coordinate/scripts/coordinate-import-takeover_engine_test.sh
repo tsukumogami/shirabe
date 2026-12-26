@@ -124,14 +124,17 @@ jq -n --arg s "$B_ID" '{sessionId: $s, name: "coord-b", state: "working"}' > "$D
 # The lib's tick, for a run on a shared bucket: while pick_facts reads in the
 # background it waits with one --hold, as the directive says to, and doesn't
 # tick on. A tick beside the read's own writes can be answered push_owed, which
-# the lib's wait takes for the end of the read.
+# the lib's wait takes for the end of the read. pass_next, as in the lib's tick,
+# ticks on past a reconcile pass that ran out of time and nothing else; one
+# still pending after its last tick leaves the run at reconcile_pass, and
+# tick.err says what was left.
 tick() {
     local n=0
     (cd "$WD" || exit 1
-        koto next "$S" "$@" --no-cleanup >"$T/tick.out" 2>"$T/tick.err"; rc=$?
+        pass_next "$S" "$@" --no-cleanup >"$T/tick.out" 2>"$T/tick.err"; rc=$?
         while [ "$n" -lt 3 ] && grep -q '"name":"__action__".*"status":"running"' "$T/tick.out"; do
             bash "$PS/pick-facts.sh" --hold --session "$S" >"$T/hold.out" 2>&1
-            koto next "$S" --no-cleanup >"$T/tick.out" 2>"$T/tick.err"; rc=$?
+            pass_next "$S" --no-cleanup >"$T/tick.out" 2>"$T/tick.err"; rc=$?
             n=$((n + 1))
         done
         cat "$T/tick.out"; exit "$rc")

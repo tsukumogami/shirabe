@@ -844,11 +844,13 @@ Step 2's entry (`execute-open.sh`, which calls `koto init ... --attach-live
   nothing changed), and on a coordinated PLAN `error=usage`. A retirement or a
   carry that fails is `failed=retire` (exit 70, after `retire=pending` once
   the new batch is open): the copy is kept, and `/execute` invoked again
-  finishes it. A question whose stored content koto refuses as incomplete stops
-  the retirement the same way, before that run changes anything: stderr names
-  it, the steps it holds and the command that withdraws it. Raise what it asked
-  again before those steps go on. The old batch stays pinned; once nobody needs
-  its record, `koto session unpin` it and clean it up as any finished session.
+  finishes it. A question whose stored content koto refuses as incomplete is
+  `failed=retire` too, before that run changes anything: there is no kept copy
+  unless an earlier run left one, and running it again works only once the
+  question is withdrawn. stderr names the question, the steps it holds and the
+  command that withdraws it. Raise what it asked again before those steps go
+  on. The old batch stays pinned; once nobody needs its record,
+  `koto session unpin` it and clean it up as any finished session.
 
 So retention buys a record that can be read after the fact, not a session a
 later run resumes in place: the replacement starts at `write_set_record` and

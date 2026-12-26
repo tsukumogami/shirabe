@@ -592,6 +592,14 @@ refuse_content "$Q1"
 OUT=$(bash "$PARK" check "$RUN" --plan "$PLAN"); RC=$?
 eq "park.sh check refuses a question with incomplete content" 1 "$RC"
 case "$OUT" in *'"rule_id":"execute/park"'*"$Q1 is incomplete"*"raise it again"*) pass "park.sh check's finding says to withdraw it and raise it again" ;; *) fail "park.sh check's finding: [$OUT]" ;; esac
+echo '{"code":"invalid_decision","command":"decisions content read","field":"identity","reason":"another_reason"}' > "$KOTO_STUB_DIR/content/$(enc "$Q1").refused"
+OUT=$(bash "$PARK" check "$RUN" --plan "$PLAN" 2> "$WORK/check.err"); RC=$?
+eq "park.sh check on the same refusal for another reason: 2, with no finding" "2|" "$RC|$OUT"
+if grep -q "could not read the content of $Q1" "$WORK/check.err"; then
+    pass "park.sh check says it could not read the content"
+else
+    fail "park.sh check on a refusal for another reason: $(cat "$WORK/check.err")"
+fi
 
 # decide-first-gate.sh derives /execute's arrivals, --from's 20 and the laps
 # from koto's transition writes of decide_origin, which this stand-in koto
