@@ -469,7 +469,11 @@ turns "$(says 30)"; recorded "the same once a turn has followed and ended normal
 fresh; turns "$(queued enqueue)" "$(queued dequeue)"; refused "a message taken from the queue after the last turn, with no answer" 1 waiting "no turn followed"
 turns "$(asks 40)" "$(says 30)"; recorded "and the same once a turn has followed"
 fresh; turns "$(queued enqueue)" "$(queued popAll)"; recorded "a message its sender took back after the last turn"
-fresh; turns "$(handed 40 | jq -c 'del(.timestamp)')"; refused "such a message without a time" 1 waiting "at an unknown time"
+fresh; turns "$(queued enqueue)" "$(queued dequeue | jq -c 'del(.timestamp)')"; refused "such a message without a time" 1 waiting "at an unknown time"
+fresh; turns "$(handed 40 | jq -c 'del(.timestamp)')"; refused "one handed over without a time" 2 times "a time in the files"
+# The way to record by hand is named only when nothing else speaks against it.
+fresh; turns "$(handed 40)"; question lone "$W" open; refused "a message with no answer, and an open question" 1 question "in lone"
+fresh; turns "$(handed 40)"; judged "keep:$W" 50; refused "a message with no answer, and a keep" 1 keep
 fresh; turns "$(handed 40 | jq -c '.isSidechain = true')"; recorded "a message in a side conversation"
 unjq '*.unanswered*'
 fresh; turns "$(handed 40)"; PATH="$T/bin:$PATH" refused "jq fails on whether a message has no answer" 2 transcript "can't be read"
@@ -518,6 +522,7 @@ fresh; question "anchor-$ME" "$ME" open; jq -c --arg w "keep:$W" '.subject.what 
 recorded "the dispatcher's own open question that mentions the worker"
 if [ "$(id -u)" != 0 ]; then
     fresh; chmod 000 "$F/store"; refused "koto's folder of sessions can't be read" 2 runs "$F/store, can't be read"
+    fresh; run_of $RUN "$OTHER" "$(row "$W")"; lost_list $RUN record/meta; chmod 600 "$F/store/$RUN/ctx"; refused "a run whose folder of keys can't be entered, its list lost" 2 run-unreadable "can't be entered"
     fresh; left_out $RUN2; chmod 600 "$F/store/$RUN2"; refused "a run's folder that can't be entered" 2 run-unreadable "$RUN2"
     fresh; question lone "$OTHER"; chmod 000 "$F/store/lone/ctx/koto/decisions/000000000007"; refused "a record that can't be searched" 2 question-search lone/ctx/koto/decisions/000000000007
     fresh; question lone "$OTHER"; chmod 000 "$F/store/lone/ctx/koto/decisions"; refused "a folder of records that can't be searched" 2 question-search lone/ctx/koto/decisions
@@ -619,6 +624,7 @@ call; eq "and the new one counts" "0 1" "$RC $(writes)"
 fresh; judged "finished:$W" 59; state ".updatedAt = \"$(ago 60)\""; recorded "a record only one second later doesn't count"
 fresh; judged "finished:$W" 50; turns "$(asks 40)" "$(says 30)"; recorded "a turn since the record: a new one is written"
 fresh; judged "finished:$W" 50; turns "$(handed 40)"; refused "a message since the record that no turn followed" 1 waiting "no turn followed"
+fresh; judged "finished:$W" 50; turns "$(queued enqueue | jq -c --arg t "$(ago 40)" '.timestamp = $t')" "$(queued popAll)"; recorded "a message since the record that its sender took back: a new one is written"; eq "and one was written" 1 "$(writes)"
 fresh; judged "finished:$W" 50; printf 'echo "{}" >>"%s"\n' "$LOG" >"$F/hook"; refused "a transcript that grew while an earlier record was checked" 1 changed
 fresh; judged "finished:$W" 50 reversed; recorded "a record that was taken back"
 

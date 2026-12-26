@@ -266,9 +266,9 @@ rs_assemble() {
 # a writer that holds the record's write lock (rs_write_locked) or the two meta
 # reads differ: a write changes its sections between two meta writes. A
 # pending mark no live writer holds the lock for is a stopped writer's, read
-# past. Returns 0 assembled; 2 a read failed or a key isn't JSON; 4 the
-# session holds no record/meta (session-absent), the reason in <out>.err; 12
-# the record was still being written after three re-reads.
+# past. Returns 0 assembled; 2 a read failed or a key isn't one JSON document;
+# 4 the session holds no record/meta (session-absent), the reason in <out>.err;
+# 12 the record was still being written after three re-reads.
 #
 # <fields>, when given, is a space-separated list of state fields (holdings,
 # deferrals, ...): only those sections are read. Without it all nine are.

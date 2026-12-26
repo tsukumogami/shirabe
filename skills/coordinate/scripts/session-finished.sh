@@ -29,7 +29,7 @@
 # Who may record. When exactly one live coordinator run holds the worker, that
 # is the run's driver (lib_driver_check, plus cases that check lets pass: no
 # record, no caller id, and, with no driver stored, a caller with no readable
-# name or a run with no coordinator row). An empty row file counts only when
+# name or a run with no coordinator row). An empty row file refuses only when
 # the run stores no driver, since only then is it read. A run holds the worker
 # when a Holdings row keeps the session id, or the leg that row returns on
 # does; either is enough, and both have to agree when both are there. When no
@@ -205,6 +205,7 @@ run_state() {
 keys_listed() {
     local dir=$STORE/$1/ctx sub lost
     : >"$T/kept"
+    [ ! -d "$dir" ] || [ -x "$dir" ] || { echo "its folder $dir can't be entered" >&2; return 2; }
     for sub in record legs; do
         [ -e "$dir/$sub" ] || [ -L "$dir/$sub" ] || continue
         (cd "$dir" && find "$sub" ! -type d ! -name '.*' ! -name '*.lock') >>"$T/kept" || return 2
@@ -485,7 +486,6 @@ tail -c 1048576 "$LOG" | jq -cnR --argjson half "$HALF" '
     || unread transcript "$LOG can't be read$(because "$T/err")"
 jq -e .clean "$T/turn" >/dev/null || refuse turn "the last turn of $ID didn't end normally, or a user line came after it; a short message to it starts a new turn, and once that has ended normally this no longer refuses"
 UNANSWERED=$(jq -r '.unanswered // ""' "$T/turn" 2>"$T/err") || unread transcript "whether a message to $ID has no answer can't be read$(because "$T/err")"
-[ -z "$UNANSWERED" ] || refuse waiting "a message to $ID was taken up at $UNANSWERED, after its last turn, and no turn followed, so nothing shows it was answered; wake the session so it answers, or read that message and record it by hand: koto decisions record $DISPATCHER --kind judgment --outcome settled --subject what=finished:$ID"
 
 jq -cs "$JQ_TIME"'def word: if type == "string" and . != "" then . else error("not in a form this script knows") end;
     if length != 1 then error("not in a form this script knows") else .[0] end
@@ -617,6 +617,9 @@ case $? in
     1) refuse changed "the files of $ID changed during the checks; read what is new and try again" ;;
     *) unread job-files "nothing says whether the files of $ID changed during the checks$(because "$T/err")" ;;
 esac
+# This refusal names a way to record by hand, and nothing checks a record made
+# so. It comes after the checks that can find another reason against one.
+[ -z "$UNANSWERED" ] || refuse waiting "a message to $ID was taken up at $UNANSWERED, after its last turn, and no turn followed, so nothing shows it was answered; wake the session so it answers, or read that message and record it by hand: koto decisions record $DISPATCHER --kind judgment --outcome settled --subject what=finished:$ID"
 
 # standing: the latest finished judgment that is later than LAST by the rule in
 # the header, as "<id> <time>", or nothing.
