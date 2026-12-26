@@ -955,6 +955,7 @@ lib_report_pr() {
         req=${leg%%:*}
         leg=${leg#*:}
         out=$("$KOTO" request get "$req" < /dev/null 2> /dev/null) || lib_die2 "cannot read request $req"
+        case "$out" in *[![:space:]]*) ;; *) lib_die2 "cannot read request $req: koto gave an empty answer" ;; esac
         REPORT_PR=$(printf '%s' "$out" | jq -r --arg l "$leg" '
             (.request // .) | .legs[$l] // empty
             | select(.disposition == "resolved" and .result_source == "promoted")

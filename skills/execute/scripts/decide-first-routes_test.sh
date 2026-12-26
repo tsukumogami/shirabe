@@ -635,6 +635,51 @@ for blank in '' ' \n'; do
     fi
 done
 
+# An empty answer, or white space alone, for any JSON read is a failed read:
+# 2, nothing on stdout and no key written.
+empty_read() { # empty_read <stand-in file> <read> <park.sh args>...
+    local file="$1" read="$2" blank
+    shift 2
+    for blank in '' ' \n'; do
+        reset
+        key "$RUN" decide_arrival worktree_discipline_check:1
+        key "$RUN" failure_reason "spawn_and_await: 1 failed"
+        key "$RUN" parked/step-1 "$Q1"
+        question "$Q1" "${Q1_STATE:-open}" ${Q1_ANSWER:-}
+        question "$Q2" open
+        children step-1=initial:false:none step-2=done_waiting:true:failure:"$Q2"
+        jq -cn --arg s "$RUN" --arg q "$Q1" '{attempts: [{session: $s, status: "in-effect", state: "worktree_discipline_check:1", result: "undecided", questions: [$q]}]}' \
+            > "$KOTO_STUB_DIR/attempts/$RUN.json"
+        printf '{"waiting":["step-3"]}\n' > "$KOTO_STUB_DIR/content/$(enc "$Q1").json"
+        printf "$blank" > "$KOTO_STUB_DIR/$file"
+        OUT=$(bash "$PARK" "$@" 2> "$WORK/empty.err"); RC=$?
+        eq "park.sh $1 on the $read answer '$blank': 2, nothing on stdout, no key written" "2||" \
+            "$RC|$OUT|$(grep '^context add ' "$KOTO_STUB_LOG")"
+        if grep -q "koto gave an empty answer to: koto" "$WORK/empty.err"; then
+            pass "park.sh $1 says the $read answer '$blank' was empty"
+        else
+            fail "park.sh $1 on the $read answer '$blank': $(cat "$WORK/empty.err")"
+        fi
+    done
+}
+H1="history/$(enc "$Q1").json" H2="history/$(enc "$Q2").json"
+empty_read "$H1" history list "$RUN"
+empty_read "$H1" history questions "$RUN"
+empty_read "$H1" history reason "$RUN"
+empty_read "$H1" history check "$RUN" --plan "$PLAN"
+empty_read "$H2" history mark "$RUN" --child "$RUN.step-2"
+empty_read keys context-list list "$RUN"
+empty_read keys context-list questions "$RUN"
+empty_read "children/$RUN.json" children questions "$RUN"
+empty_read "children/$RUN.json" children mark "$RUN" --child "$RUN.step-2"
+empty_read "status/$RUN.step-2.json" status questions "$RUN"
+empty_read "status/$RUN.step-2.json" status mark "$RUN" --child "$RUN.step-2"
+empty_read "attempts/$RUN.json" attempts check "$RUN" --plan "$PLAN"
+Q1_STATE=answered Q1_ANSWER=manager:000000000003
+empty_read "list/$RUN.json" decisions-list cited "$RUN"
+empty_read "list/$RUN.json" decisions-list clear "$RUN" step-1
+Q1_STATE= Q1_ANSWER=
+
 # retire-batch.sh retire, with one read before the snapshot answered by <text>.
 # The batch has one open owner question, closed again by the time retire would
 # withdraw it, so no case reaches shirabe.
@@ -660,7 +705,7 @@ retire_stops() { # retire_stops <stand-in file> <read> <message>
     for blank in '' ' \n'; do
         retire_on "$1" "$blank"
         eq "retire-batch.sh retire on the $2 answer '$blank': 2, nothing on stdout" "2|" "$RC|$OUT"
-        if grep -qF "$3: koto gave an empty answer" "$WORK/retire.err"; then
+        if grep -qF "$3" "$WORK/retire.err" && grep -qF "koto gave an empty answer to: koto" "$WORK/retire.err"; then
             pass "retire-batch.sh retire says the $2 answer '$blank' was empty"
         else
             fail "retire-batch.sh retire on the $2 answer '$blank': $(cat "$WORK/retire.err")"
@@ -695,7 +740,8 @@ writes() { grep -oE '^(shirabe question withdraw|session pin|cancel) ' "$KOTO_ST
 for blank in '' ' \n'; do
     retire_on "$RQ_HISTORY" "$blank"
     eq "retire-batch.sh retire on the history answer '$blank': 2, nothing on stdout" "2|" "$RC|$OUT"
-    if grep -qF "could not read the question $RQ: koto gave an empty answer" "$WORK/retire.err"; then
+    if grep -qF "could not read the question $RQ" "$WORK/retire.err" \
+        && grep -qF "koto gave an empty answer to: koto decisions history" "$WORK/retire.err"; then
         pass "retire-batch.sh retire says the history answer '$blank' was empty"
     else
         fail "retire-batch.sh retire on the history answer '$blank': $(cat "$WORK/retire.err")"

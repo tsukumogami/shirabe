@@ -1577,6 +1577,7 @@ standing)
     if [ -n "$ON" ] && [ "$ON" != all ] && [ "$KIND" != assignment ] && [ "$OVERRIDE" != 1 ] && [ -n "$SESSION" ]; then
         if "$KOTO" context exists "$SESSION" coord/pick.json; then
             "$KOTO" context get "$SESSION" coord/pick.json > "$WD/pick.json" || lib_die2 "cannot read coord/pick.json"
+            ! lib_answer_empty "$WD/pick.json" || lib_die2 "cannot read coord/pick.json: koto gave an empty answer"
         else
             echo '{}' > "$WD/pick.json"
         fi
@@ -1865,6 +1866,7 @@ work)
     if { [ "$KIND" = decision ] || [ "$KIND" = follow-up ]; } && [ "$OVERRIDE" != 1 ] && [ -n "$SESSION" ] \
         && "$KOTO" context exists "$SESSION" coord/pick.json; then
         "$KOTO" context get "$SESSION" coord/pick.json > "$WD/pick.json" || lib_die2 "cannot read coord/pick.json"
+        ! lib_answer_empty "$WD/pick.json" || lib_die2 "cannot read coord/pick.json: koto gave an empty answer"
         if jq -e '(.units // []) | type == "array" and length > 0' "$WD/pick.json" > /dev/null; then
             jq -e --arg u "$ITEM" '.host as $h | any(.units[]; .unit == $u or ($h != null and ($h + .unit) == $u))' "$WD/pick.json" > /dev/null \
                 || refuse "$ITEM is not a unit pick lists; a $KIND row takes one of: $(jq -r '[.units[].unit] | join(", ")' "$WD/pick.json")"

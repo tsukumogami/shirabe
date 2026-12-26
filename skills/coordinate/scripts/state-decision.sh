@@ -356,10 +356,14 @@ RE_IDENTITY='^[A-Za-z0-9][A-Za-z0-9._-]*/[0-9]{1,20}$'
 # --- koto's record of a question -----------------------------------------------------
 #
 # A failed koto or shirabe read is an error (exit 2), never "absent".
-# koto_read <file> <args...>: koto's answer into <file>.
+# koto_read <file> <args...>: koto's answer into <file>. An empty one is a
+# failed read.
 koto_read() {
     local f=$1; shift
     "$KOTO" "$@" > "$f" 2> "$WD/koto.err" || koto_failed "$1" "$2"
+    lib_answer_empty "$f" || return 0
+    printf 'koto gave an empty answer to: koto %s\n' "$*" > "$WD/koto.err"
+    koto_failed "$1" "$2"
 }
 koto_failed() { lib_scrub < "$WD/koto.err" >&2; echo >&2; lib_die2 "cannot read koto ($1 $2)"; }
 # history_of <identity>: koto decisions history into $WD/history.json.
@@ -400,10 +404,6 @@ open-questions)
     AT=${RS_SESSION:-$SESSION}
     [ -n "$AT" ] || lib_die2 "no session to read the open questions at"
     koto_read "$WD/open.json" decisions open --at "$AT"
-    if lib_answer_empty "$WD/open.json"; then
-        printf 'koto gave an empty answer for the open questions at %s\n' "$AT" > "$WD/koto.err"
-        koto_failed decisions open
-    fi
     jq -c -L "$HERE" --arg s "$AT" --slurpfile o "$WD/open.json" 'include "state-schema";
       (.decisions.entries // []) as $es
       | [($o[0].questions // [])[] | select(.addressee.kind == "session" and .addressee.name == $s)]

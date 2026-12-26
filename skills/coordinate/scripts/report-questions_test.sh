@@ -468,9 +468,28 @@ for blank in '' ' \n'; do
     PRE=empty_pre OPEN="$QA:w1"
     run "holding none w1" "Done." "$WORKER"
     eq "empty open questions '$blank': a failed read that stops the run" "2 " "$RC $OUT"
-    grep -q "koto gave an empty answer for the open questions at $S" "$T/err" \
+    grep -q "koto gave an empty answer to: koto decisions open --person owner --at $S" "$T/err" \
         && ok "  ... and says so" || bad "  ... and says so" "$(cat "$T/err")"
 done
+# And one for the history that tells whether a question another session raised
+# was passed up by the reporting coordinator.
+for blank in '' ' \n'; do
+    empty_pre() { open_pre; printf "$blank" > "$(KD history)/$(qkey "$QA").json"; }
+    PRE=empty_pre OPEN="$QA:w7"
+    run "holding none rr" "Done." "$COORD"
+    eq "empty history '$blank' of a question another session raised: a failed read that stops the run" "2 " "$RC $OUT"
+    grep -q "koto gave an empty answer to: koto decisions history $QA" "$T/err" \
+        && ok "  ... and says so" || bad "  ... and says so" "$(cat "$T/err")"
+done
+# And one for how the report arrived.
+for VIA in ' ' $'\n'; do
+    PRE= OPEN=
+    run "holding none w1" "Done." "$WORKER"
+    eq "an empty answer for how the report arrived ($(printf '%q' "$VIA")): a failed read that stops the run" "2 " "$RC $OUT"
+    grep -q "(report_source): koto gave an empty answer" "$T/err" \
+        && ok "  ... and says so, empty" || bad "  ... and says so, empty" "$(cat "$T/err")"
+done
+VIA=
 PRE=open_pre
 # The contract with decision-render.sh: an escalation it renders to this
 # coordinator names each identity; the question the lower coordinator passed

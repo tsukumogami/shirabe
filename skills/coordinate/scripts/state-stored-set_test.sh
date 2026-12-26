@@ -1463,4 +1463,26 @@ eq "--covers, a question the run raised: the row is written, exit 0" "0 ship it 
 eq "  ... and the question withdrawn" "withdrawn=$CQ" "$(grep -o '^withdrawn=[^ ]*' "$T/out")"
 rm -rf "$KOTO_STORE/decisions"
 
+echo "== a row naming a unit, when pick's facts can't be read =="
+mkdir -p "$KOTO_STORE/context/$SR/coord"
+PICKF="$KOTO_STORE/context/$SR/coord/pick.json"
+pick_rows() { # pick_rows <label> <exit> <stderr>: a pause and a follow-up row on "Feature 9"
+    local before
+    before=$(session_snapshot "$SR")
+    bash "$RS" --session "$SR" --standing pause --on "Feature 9" --until lifted --what "hold it" --owner "the human" >/dev/null 2>"$T/err"
+    eq "a pause, $1: exit $2" "$2" $?
+    grep -qF "$3" "$T/err" && ok "  ... and says why" || bad "  ... and says why" "$(cat "$T/err")"
+    bash "$RS" --session "$SR" --work "Feature 9" --kind follow-up --who "the human" --next "look again" >/dev/null 2>"$T/err"
+    eq "a follow-up row, $1: exit $2" "$2" $?
+    grep -qF "$3" "$T/err" && ok "  ... and says why" || bad "  ... and says why" "$(cat "$T/err")"
+    eq "  ... and neither is written" "$before" "$(session_snapshot "$SR")"
+}
+: > "$PICKF"
+pick_rows "an empty answer for pick's facts" 2 "cannot read coord/pick.json: koto gave an empty answer"
+printf ' \n' > "$PICKF"
+pick_rows "white space alone for pick's facts" 2 "cannot read coord/pick.json: koto gave an empty answer"
+printf '{"units":[{"unit":"Feature 2"}]}' > "$PICKF"
+pick_rows "a unit pick doesn't list" 65 "is not a unit pick lists"
+rm -f "$PICKF"
+
 done_tests state-stored-set_test

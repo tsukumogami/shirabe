@@ -200,6 +200,7 @@ sha() { if command -v sha256sum >/dev/null 2>&1; then sha256sum | cut -d' ' -f1;
 "$KOTO" context get "$SESSION" worker_report > "$T/report" 2> "$T/koto.err" || { cat "$T/koto.err" >&2; verdict unreadable; }
 [ -s "$T/report" ] || verdict unreadable
 VIA=$("$KOTO" context get "$SESSION" report_source) || fail "cannot read how the report arrived (report_source)"
+case "$VIA" in *[![:space:]]*) ;; *) fail "cannot read how the report arrived (report_source): koto gave an empty answer" ;; esac
 # A leg report is the one line report-source.sh builds (its format is the
 # contract with that script). Its reason field is where a worker's question
 # goes, so that field alone is read: a reason ending in `?` is a question
@@ -342,9 +343,12 @@ fi
 # koto for the open questions or a question's content counts as a failed read,
 # which stops the run. Limit: a worker session named any other way is not matched, and its
 # questions open nothing until it reports them.
-koto_json() { # koto_json <file> <args...>: a failed koto read stops the run
+koto_json() { # koto_json <file> <args...>: a failed koto read stops the run, an empty answer included
     local f=$1; shift
     "$KOTO" "$@" > "$f" 2> "$T/koto.err" || koto_failed "$1" "$2"
+    lib_answer_empty "$f" || return 0
+    printf 'koto gave an empty answer to: koto %s\n' "$*" > "$T/koto.err"
+    koto_failed "$1" "$2"
 }
 koto_failed() { lib_scrub < "$T/koto.err" >&2; echo >&2; fail "cannot read koto ($1 $2)"; }
 : > "$T/kitems"
@@ -369,10 +373,6 @@ unread_item() {
 read_koto_questions() {
     reading "koto's open questions at $SESSION"
     koto_json "$T/open.json" decisions open --person owner --at "$SESSION" --format v1
-    if lib_answer_empty "$T/open.json"; then
-        printf 'koto gave an empty answer for the open questions at %s\n' "$SESSION" > "$T/koto.err"
-        koto_failed decisions open
-    fi
     jq -e '(.items | type) == "array" and (.unread | type) == "array"' "$T/open.json" > /dev/null \
         || fail "koto's open questions carry no items and unread lists; this koto doesn't give the combined read"
     # A part of this session's tree koto couldn't read: what is open there is

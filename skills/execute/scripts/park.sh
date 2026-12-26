@@ -121,7 +121,7 @@ own_question() {
     local arrival all qs q h
     arrival=$(pk_ctx "$RUN" decide_arrival) || return 2
     [ -n "$arrival" ] || return 0
-    all=$(koto decisions attempts --in="$RUN") || return 2
+    all=$(pk_json decisions attempts --in="$RUN") || return 2
     qs=$(printf '%s\n' "$all" | jq -r --arg s "$RUN" --arg a "$arrival" \
         '.attempts[]? | select(.session == $s and .status == "in-effect" and .state == $a and .result == "undecided") | .questions[]?') || return 2
     for q in $qs; do
@@ -171,12 +171,12 @@ mark)
     --child)
         child="${2:-}"
         [ -n "$child" ] || usage
-        list=$(koto workflows --children "$RUN") || unreadable "koto workflows --children $RUN failed"
+        list=$(pk_json workflows --children "$RUN") || unreadable "koto workflows --children $RUN failed"
         listed=$(printf '%s\n' "$list" | jq -r --arg c "$child" 'any(.[]; .name == $c)') \
             || unreadable "could not read the children of $RUN"
         [ "$listed" = true ] || refuse "$child is not a child of $RUN that koto lists"
         step=$(pk_label "$RUN" "$list" "$child") || unreadable "could not read the children of $RUN"
-        st=$(koto status "$child") || unreadable "koto status $child failed"
+        st=$(pk_json status "$child") || unreadable "koto status $child failed"
         state=$(printf '%s\n' "$st" | jq -r '.current_state') || unreadable "could not read the status of $child"
         [ "$state" = done_waiting ] || refuse "$child stands at $state, not done_waiting: only a child waiting on a question is parked"
         q=$(pk_child_question "$child") || unreadable "could not read the result of $child"
@@ -227,7 +227,7 @@ clear)
     holders="$RUN"
     if [ "$cited" -ne 0 ]; then
         # A step the run's own question parked may have no child yet.
-        list=$(koto workflows --children "$RUN") || unreadable "koto workflows --children $RUN failed"
+        list=$(pk_json workflows --children "$RUN") || unreadable "koto workflows --children $RUN failed"
         child=$(pk_child_of "$RUN" "$list" "$step") || unreadable "could not read the children of $RUN"
         if [ -n "$child" ]; then
             holders="$RUN or $child"

@@ -77,12 +77,6 @@ fail() {
 PIN_REASON="retired by /execute --retire-stalled: a stalled batch, replaced by a new one"
 WITHDRAW_REASON="the batch was retired by /execute --retire-stalled; the question is raised again in the batch that replaces it"
 
-# blank <text>: whether <text> is empty or white space alone, which koto never
-# prints for a JSON answer.
-blank() {
-    case "$1" in *[![:space:]]*) return 1 ;; esac
-}
-
 # write_file <file> <json>: replace <file> with <json>, through a temporary
 # file beside it, so an interrupted write never leaves half a snapshot.
 write_file() {
@@ -112,14 +106,11 @@ about_of() {
 # steps, merged into <file>.
 snapshot() {
     local run="$1" file="$2" open keys parked prior ids q raiser need steps content shown about entry out s rc
-    open=$(koto decisions open --person owner) || fail "could not list the owner's open questions"
-    ! blank "$open" || fail "could not list the owner's open questions: koto gave an empty answer"
-    keys=$(koto context list "$run") || fail "could not read $run's parked steps"
-    ! blank "$keys" || fail "could not read $run's parked steps: koto gave an empty answer"
+    open=$(pk_json decisions open --person owner) || fail "could not list the owner's open questions"
+    keys=$(pk_json context list "$run") || fail "could not read $run's parked steps"
     parked=$(pk_parked "$run" "$keys") || fail "could not read $run's parked steps"
     local list
-    list=$(koto workflows --children "$run") || fail "could not list the children of $run"
-    ! blank "$list" || fail "could not list the children of $run: koto gave an empty answer"
+    list=$(pk_json workflows --children "$run") || fail "could not list the children of $run"
     prior='{"questions": []}'
     if [ -f "$file" ]; then
         prior=$(cat -- "$file") || fail "could not read the snapshot of $run"
@@ -152,8 +143,7 @@ $s"
         [ "$rc" = 0 ] || fail "could not read the content of $q"
         content=$(jq -c 'if has("ask") then .question = .ask | del(.ask) else . end' <<<"$content") \
             || fail "the content of $q is not JSON"
-        shown=$(koto decisions show "$raiser" "${q##*/}") || fail "could not read the record of $q"
-        ! blank "$shown" || fail "could not read the record of $q: koto gave an empty answer"
+        shown=$(pk_json decisions show "$raiser" "${q##*/}") || fail "could not read the record of $q"
         about=$(about_of <<<"$shown") || fail "could not read what $q is about"
         entry=$(jq -cn --arg q "$q" --arg r "$raiser" --arg n "$need" --argjson s "$steps" --argjson c "$content" \
             --arg a "$about" \
@@ -172,7 +162,6 @@ do_retire() {
     snapshot "$run" "$file"
     for q in $(jq -r '.questions[] | select(.carried == "") | .identity' "$file"); do
         h=$(pk_history "$q") || fail "could not read the question $q"
-        ! blank "$h" || fail "could not read the question $q: koto gave an empty answer"
         jq -e '.open == true' <<<"$h" > /dev/null || continue
         raiser=$(jq -r --arg q "$q" 'first(.questions[] | select(.identity == $q)) | .raiser' "$file")
         shirabe question withdraw "$q" --in "$raiser" --reason "$WITHDRAW_REASON" > /dev/null \
