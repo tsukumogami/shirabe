@@ -43,6 +43,7 @@ ORIG_PATH=$PATH
 T=$(cd -P "$T" && pwd -P) || exit 1
 unset KOTO_STORE KOTO_COMPILED_HASH
 . "$HERE/testdata/engine-session.sh"
+. "$HERE/testdata/engine-tick.sh"    # pass_next: koto next, ticking on while reconcile_pass is pending
 # tick_why and stored_verdict: why a tick stopped where it did.
 . "$HERE/testdata/engine-why.sh"
 # bad replaces test-lib.sh's: the same FAIL line, then why the run is where it is.
@@ -64,7 +65,7 @@ echo '{}' > "$WD/.niwa/instance.json"
 jq -n '{permissions: {defaultMode: "bypassPermissions"}}' > "$WD/.claude/settings.json"
 
 # Ticks on while report_questions reads in the background (testdata/coordinate-engine-lib.sh's tick).
-tick() { (KTG_SETTLE_TRIES=1200; ktg_settle_background; cd "$WD" && koto next "$S" "$@" --no-cleanup 2>"$T/tick.err"); }
+tick() { (KTG_SETTLE_TRIES=1200; ktg_settle_background; cd "$WD" && pass_next "$S" "$@" --no-cleanup 2>"$T/tick.err"); }
 at() { tick "$@" | jq -r '.state // empty'; }
 state() { (cd "$WD" && bash "$PS/state-stored-set.sh" --session "$S" "$@" >"$T/w.out" 2>"$T/w.err"); }
 pick_json() { (cd "$WD" && koto context get "$S" coord/pick.json 2>/dev/null); }

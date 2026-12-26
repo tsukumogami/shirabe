@@ -555,9 +555,14 @@
 # unit's record then comes from the runner, with `log` the runner's log and
 # `local_ci` {exit (the runner's), outcome (the unit's), reason, record (the
 # copy's path, or null)}:
-#   - exit 0, 1 or 13 with a record: the unit's lines in it (a per-platform
+#   - exit 0, 1, 13 or 16 with a record: the unit's lines in it (a per-platform
 #     unit has one per leg). A failed line: outcome failed, exit_status the
-#     runner's exit. Passed lines, the rest not covered: passed. Otherwise
+#     runner's exit. A line that says the commit changes the unit's definition
+#     (`definition_changed`; 16 is the runner's exit when it has one and
+#     nothing failed): outcome definition-changed, exit_status null. The runner
+#     takes definitions from the default branch and never started the unit, so
+#     it neither passed nor failed, and it does not run here either, where only
+#     the old definition is known. Passed lines, the rest not covered: passed. Otherwise
 #     (not run because of this host, such as a tool off its pin, a platform
 #     the unit doesn't cover, no container runtime): the unit runs here as
 #     any command does, as it did before units went through the runner, and
@@ -568,16 +573,20 @@
 #     outcome skipped-no-signoff, exit_status null and `local_ci` {exit,
 #     outcome "not-run-here", reason (the runner's reasons), record}, and the
 #     supervisor's log gets one line, `<id> skipped: sign-off only, and this
-#     host can't sign it off (<reasons>)`. So the rule is: runner exit 0, 1
-#     or 13, a readable record with lines for the unit, none of them failed
-#     and not a pass (a not-run line, such as a tool off its pin or no
+#     host can't sign it off (<reasons>)`. So the rule is: runner exit 0, 1,
+#     13 or 16, a readable record with lines for the unit, none of them failed
+#     or changed and not a pass (a not-run line, such as a tool off its pin or no
 #     container runtime, or every line not-covered, a platform the unit's
 #     class doesn't cover) means skip for a sign-off-only command and
 #     fallback for any other;
-#   - exit 12 (a conflict with the default branch), 16 (the commit changes a
-#     unit's definition) or 17 (the drift check found the workflows and the
-#     map disagree): every unit of the call failed, exit_status the runner's
-#     exit, since hosted CI would fail the same way;
+#   - exit 12 (a conflict with the default branch) or 17 (the drift check found
+#     the workflows and the map disagree): every unit of the call failed,
+#     exit_status the runner's exit, since hosted CI would fail the same way.
+#     So with exit 16 and a drift finding in the record: the runner reports
+#     only the changed unit then;
+#   - exit 16 with no readable record, or none with a line for the unit: that
+#     unit failed. Something in the call changed, and nothing says it wasn't
+#     this unit, so it neither passes nor runs here;
 #   - the runner stopped at its bound: it leaves no record, so its log says
 #     how each unit stood (unit_stood). A unit it had failed, or one it was
 #     running whose output already showed a failure: failed, and so is
@@ -600,7 +609,7 @@
 # `finished_at` is when the result was written; the hosted-of-record record's
 # taken_at may not be earlier.
 #
-# Each command's `outcome` says how it ended, as one of six values:
+# Each command's `outcome` says how it ended, as one of seven values:
 #   passed            exit 0 inside its limit;
 #   carried           not run: a fix round's parent passed it at the carry
 #                     base and the round's diff doesn't select it (above);
@@ -609,6 +618,12 @@
 #                     not run: a sign-off-only coverage unit the local runner
 #                     could not run on this host (above); the verdict counts
 #                     it neither as a failure nor as a pass, and a fix round
+#                     never carries it;
+#   definition-changed
+#                     not run: a coverage unit whose definition the commit
+#                     changes (above). Neither a pass nor a failure: the
+#                     verdict holds on it, and only its hosted job can settle
+#                     it (verification-changed.sh says when); a fix round
 #                     never carries it;
 #   timed-out-limit   stopped at its timeout_secs (or the run's budget), with
 #                     no failure before the stop: none in its suite summary
@@ -1634,13 +1649,22 @@ $idx
 EOF
             return 0
         fi
+        # Exits that fail every unit. 16 is one only when its record can't say
+        # which unit changed, or when it hides a drift finding: the runner
+        # reports a changed unit ahead of the finding that would be 17.
         case "$rc" in
-            12|16|17)
-                case "$rc" in
-                    12) reason="the commit conflicts with the default branch" ;;
-                    16) reason="the commit changes a selected unit's definition" ;;
-                    17) reason="the drift check found the hosted workflows and the map disagree" ;;
-                esac
+            12) reason="the commit conflicts with the default branch" ;;
+            16)
+                if [ -z "$rec" ]; then
+                    reason="the commit changes a selected unit's definition, and it left no readable record of which"
+                elif ! jq -e '(.drift_check.outcome | type) == "string" and .drift_check.outcome != "findings"' "$rec" >/dev/null; then
+                    reason="the commit changes a selected unit's definition, and its drift check found the hosted workflows and the map disagree, or can't be read"
+                fi
+                ;;
+            17) reason="the drift check found the hosted workflows and the map disagree" ;;
+        esac
+        case "$rc:$reason" in
+            12:?*|16:?*|17:?*)
                 while IFS= read -r i; do
                     unit_record "$i" failed "$rc" "$(jq -cn --argjson e "$rc" --arg why "$reason" --argjson r "$lcirec" \
                         '{exit: $e, outcome: null, reason: "the local runner exited \($e): \($why)", record: $r}')"
@@ -1649,7 +1673,7 @@ $idx
 EOF
                 return 0
                 ;;
-            0|1|13)
+            0:*|1:*|13:*|16:*)
                 if [ -z "$rec" ]; then
                     reason="the local runner exited $rc and left no readable record"
                 fi
@@ -1663,18 +1687,29 @@ EOF
             continue
         fi
         id=$(jq -r --argjson i "$i" '.invocations[$i].id' "$RUN")
-        # A per-platform unit has a line per leg: one failed leg fails it, a
+        # A per-platform unit has a line per leg: one failed leg fails it, one
+        # whose definition the commit changes makes the unit changed, a
         # passed one with the rest not covered passes it, and a unit with no
         # leg passed was not run by the runner on this host.
         unit=$(jq -c --arg id "$id" '[.units[] | objects | select(.id == $id)] as $u
             | if ($u | length) == 0 then null
               elif any($u[]; .outcome == "failed") then {o: "failed", r: ([$u[] | select(.outcome == "failed") | .reason // empty] | join("; "))}
+              elif any($u[]; .definition_changed != null)
+              then {o: "definition-changed", r: ([$u[] | .definition_changed | select(. != null)
+                                                  | if type == "array" then .[] else {} end | .field // "a field it does not name"]
+                                                 | unique | "the commit changes its definition: \(join(", "))")}
               elif any($u[]; .outcome == "passed") and all($u[]; .outcome == "passed" or .outcome == "not-covered")
               then {o: "passed", r: null}
               else {o: "not-run-here", r: ([$u[] | select(.outcome != "passed") | "\(.outcome): \(.reason // "no reason given")"] | join("; "))}
               end' "$rec" 2>/dev/null)
         case "$unit" in
             ''|null)
+                # With 16 the missing line could be the changed unit's own.
+                if [ "$rc" -eq 16 ]; then
+                    unit_record "$i" failed "$rc" "$(jq -cn --argjson e "$rc" --argjson r "$lcirec" \
+                        '{exit: $e, outcome: null, reason: "the local runner exited \($e) and its record has no line for this unit", record: $r}')"
+                    continue
+                fi
                 printf 'the local runner'"'"'s record has no line for unit %s\n' "$id" > "$SUP_DIR/.unit-$i.fallback"
                 continue
                 ;;
@@ -1699,7 +1734,10 @@ EOF
             continue
         fi
         ustatus=0
-        [ "$outcome" = failed ] && ustatus=$rc
+        case "$outcome" in
+            failed) ustatus=$rc ;;
+            definition-changed) ustatus=null ;;
+        esac
         unit_record "$i" "$outcome" "$ustatus" "$(printf '%s' "$unit" | jq -c --argjson e "$rc" --argjson r "$lcirec" \
             '{exit: $e, outcome: .o, reason: .r, record: $r}')"
     done <<EOF

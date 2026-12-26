@@ -263,9 +263,10 @@ eq "no intent: outcome scoped" "scoped" "$(result fn outcome)"
 eq "no intent: next" "/execute docs/plans/PLAN-fn.md" "$(result fn next)"
 eq "no intent: pr empty" "" "$(result fn pr)"
 # The PLAN validator the chain gate runs (shirabe validate, FC09) probes
-# `gh auth status` itself, read-only, as it did before intent existed; /scope
+# `gh auth status --active` itself (plain `gh auth status` too, when gh doesn't
+# know the flag), read-only, as it did before intent existed; /scope
 # makes no gh call of its own on a no-intent run.
-eq "no intent: no gh call beyond the validator's auth probe" "" "$(grep -vx 'auth status' "$GHF/calls")"
+eq "no intent: no gh call beyond the validator's auth probe" "" "$(grep -vxE 'auth status( --active)?' "$GHF/calls")"
 eq "no intent: nothing pushed" "" "$(git -C "$R" ls-remote origin refs/heads/docs/fn)"
 OUT=$(printed fn)
 has "no intent: prints intent=none" "intent=none" "$OUT"
