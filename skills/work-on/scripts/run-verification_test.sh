@@ -3962,6 +3962,122 @@ expect_rc "lci no runner" 0
     || fail "lci no runner: the unit did not run"
 expect_record "lci no runner" s-lci-none cov '(.local_ci.fallback | type) == "string"'
 
+echo "--- coverage units: a command that fell back has no GitHub sign-in"
+# cov falls back and other is a plain command that runs after it, in the same
+# supervisor, so what other sees is the supervisor's environment once cov has
+# ended. Each writes which variables are set, never a value. The token is made
+# up, in the four variables and in the caller's gh config directory.
+SO_TOKEN="made-up-token-$RANDOM$RANDOM"
+SO_CONF="$WORKDIR/caller-gh"
+mkdir -p "$SO_CONF"
+printf 'github.com:\n    oauth_token: %s\n    user: nobody\n' "$SO_TOKEN" > "$SO_CONF/hosts.yml"
+SO_MAP=$(jq -cn --arg c "$WORKDIR/so-cov.rec" --arg o "$WORKDIR/so-other.rec" '{
+    schema: "shirabe-verification-map/v1",
+    commands: {cov: {run: ["bin/signin.sh", $c, "as-told"], timeout_secs: 5},
+               other: {run: ["bin/signin.sh", $o, "0"]}},
+    entries: [], default: ["cov", "other"],
+    coverage: [{id: "cov", run: ["bin/signin.sh", $c, "as-told"], class: "neutral"}]}')
+mkrepo "lci=so" "$SO_MAP"
+cat > bin/signin.sh <<'EOF'
+#!/bin/sh
+{
+    for v in GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN GH_HOST SO_MODE; do
+        eval "s=\${$v+set}"
+        echo "$v=${s:-unset}"
+    done
+    echo "dir=$GH_CONFIG_DIR"
+    if [ -d "$GH_CONFIG_DIR" ]; then echo "entries=$(ls -A "$GH_CONFIG_DIR" | wc -l | tr -d ' ')"; else echo "entries=no-dir"; fi
+} > "$1"
+mode=$2
+[ "$mode" != as-told ] || mode=$SO_MODE
+[ "$mode" != hang ] || { sleep 30; mode=9; }
+exit "$mode"
+EOF
+chmod +x bin/signin.sh
+git add -A && git commit -q -m "the sign-in probe"
+
+# so_case <session> <mode> <runner exit> <units>: a new head, then --start with a
+# signed-in caller and cov ending as <mode> says: an exit status, or hang.
+so_case() {
+    change top.txt
+    rm -f "$WORKDIR/so-cov.rec" "$WORKDIR/so-other.rec"
+    export LCI_STUB_CALLS="$WORKDIR/lci-$1.calls" LCI_STUB_EXIT="$3" LCI_STUB_UNITS="$4"
+    GH_TOKEN=$SO_TOKEN GITHUB_TOKEN=$SO_TOKEN GH_ENTERPRISE_TOKEN=$SO_TOKEN GITHUB_ENTERPRISE_TOKEN=$SO_TOKEN \
+        GH_HOST=github.example GH_CONFIG_DIR=$SO_CONF SO_MODE=$2 SHIRABE_LOCAL_CI_RUNNER=$LCI_STUB start "$1"
+    settle "$1"
+    SO_HD=$(dirname "$(result_of "$1")")
+}
+# so_signed_out <label> <entries>: cov saw no sign-in and kept the rest of its
+# environment, and other saw the caller's sign-in, whole.
+so_signed_out() {
+    local want
+    want=$(printf '%s=unset\n' GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN GH_HOST; echo "SO_MODE=set"; echo "entries=$2")
+    if [ "$(grep -v '^dir=' "$WORKDIR/so-cov.rec" 2>/dev/null)" = "$want" ] && ! grep -q -x -F "dir=$SO_CONF" "$WORKDIR/so-cov.rec"; then
+        pass "$1: the command that fell back had no token variable and no signed-in config directory"
+    else
+        fail "$1: the command that fell back saw: $(tr '\n' ' ' < "$WORKDIR/so-cov.rec" 2>&1)"
+    fi
+    want=$(printf '%s=set\n' GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN GH_HOST SO_MODE; echo "dir=$SO_CONF"; echo "entries=1")
+    [ "$(cat "$WORKDIR/so-other.rec" 2>/dev/null)" = "$want" ] \
+        && pass "$1: the supervisor's environment is unchanged after it" \
+        || fail "$1: the command after it saw: $(tr '\n' ' ' < "$WORKDIR/so-other.rec" 2>&1)"
+    [ -z "$(find "$SO_HD" -name '.unit-*')" ] && pass "$1: nothing made for the command is left" \
+        || fail "$1: left behind: $(find "$SO_HD" -name '.unit-*')"
+}
+# so_says <label> <reason text>: the supervisor's log and the verdict each name
+# the command and the reason in one line.
+so_says() {
+    local f
+    for f in "$SO_HD/supervisor.log" "$WORKDIR/verdict.err"; do
+        if [ "$(grep -c 'cov fell back from the local runner' "$f")" = 1 ] \
+            && grep 'cov fell back from the local runner' "$f" | grep -q -F "$2"; then
+            pass "$1: ${f##*/} names the command and why it fell back"
+        else
+            fail "$1: ${f##*/} has no single line naming cov and [$2]: $(head -c 600 "$f" 2>&1)"
+        fi
+    done
+}
+
+so_case s-so-pass 0 2 ''
+expect_rc "signed out" 0
+so_signed_out "signed out" 0
+so_says "signed out" "the local runner exited 2"
+expect_record "signed out" s-so-pass cov '.outcome == "passed" and .argv[0] == "bin/signin.sh" and (.local_ci | keys) == ["fallback"]'
+so_case s-so-host 0 13 '[{"id":"cov","outcome":"not-run","reason":"jq: pinned 1.7, found 1.6"}]'
+expect_rc "signed out, a tool off its pin" 0
+so_signed_out "signed out, a tool off its pin" 0
+so_says "signed out, a tool off its pin" "jq: pinned 1.7, found 1.6"
+so_case s-so-fail 3 2 ''
+expect_rc "signed out, the command fails" 1
+so_signed_out "signed out, the command fails" 0
+so_says "signed out, the command fails" "the local runner exited 2"
+expect_record "signed out, the command fails" s-so-fail cov '.outcome == "failed" and .exit_status == 3'
+so_case s-so-hang hang 2 ''
+so_signed_out "signed out, the command times out" 0
+so_says "signed out, the command times out" "the local runner exited 2"
+expect_record "signed out, the command times out" s-so-hang cov '.outcome == "timed-out-limit" and .timed_out'
+
+# With no directory for it, the command still doesn't get the caller's.
+mkdir -p "$WORKDIR/nomkdir"
+printf '#!/bin/sh\ncase "$*" in *.gh) exit 1 ;; esac\nexec "%s" "$@"\n' "$(command -v mkdir)" > "$WORKDIR/nomkdir/mkdir"
+chmod +x "$WORKDIR/nomkdir/mkdir"
+export PATH="$WORKDIR/nomkdir:$STUB_PATH"
+so_case s-so-nodir 0 2 ''
+export PATH="$STUB_PATH"
+expect_rc "signed out, no directory" 0
+so_signed_out "signed out, no directory" no-dir
+
+# A unit the runner answers for doesn't run here, and nothing says it fell back.
+so_case s-so-answered 0 0 '[{"id":"cov","outcome":"passed","reason":null}]'
+expect_rc "answered" 0
+[ ! -e "$WORKDIR/so-cov.rec" ] && ! grep -q 'fell back' "$SO_HD/supervisor.log" "$WORKDIR/verdict.err" \
+    && pass "answered: the command didn't run here and no line says it fell back" \
+    || fail "answered: it ran here, or a line says it fell back: $(cat "$SO_HD/supervisor.log" "$WORKDIR/verdict.err")"
+
+SO_FOUND=$(grep -rlF "$SO_TOKEN" "$WORKDIR" 2>/dev/null | grep -v -x -F "$SO_CONF/hosts.yml")
+[ -z "$SO_FOUND" ] && pass "signed out: the token is in no output, log or record" \
+    || fail "signed out: the token is in $SO_FOUND"
+
 echo "--- coverage units: the runner is stopped at its bound"
 # A stopped runner leaves no record, and its log says how each unit stood. The
 # stand-in prints what the real runner prints, then sleeps past the budget.
