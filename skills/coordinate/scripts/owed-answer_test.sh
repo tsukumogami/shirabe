@@ -391,7 +391,7 @@ for c in "MOOT|closed|the question closed without it (moot: no longer needed)" \
         f=$(owner)
         eq "before a retry ($v) the row stays and nothing runs" "closed 0 1 $how" "$(jq -r .state <<<"$f") $(answers) $(rows | jq length) $(jq -r .cause <<<"$f")"
         eq "  ... saying how the question closed, and the owner's choice" \
-            "nothing to do yet: your answer (yes) is not recorded, and $how; it is not tried again, and a session reads this and ends the row with a reason" "$(next_of "$QA")"
+            "nothing to do yet: your answer (yes) is not shown to be recorded: $how; it is not tried again, and a session reads this and ends the row with a reason" "$(next_of "$QA")"
         eq "  ... the stored retry with it" yes "$(key "$QA" | jq -r .label)"
     fi
     owe
@@ -420,10 +420,30 @@ EOS
     eq "with the stored retry gone ($v) the row stays for a session to read" "closed 0 1" "$(jq -r .state <<<"$f") $(answers) $(rows | jq length)"
     n=$(next_of "$QA")
     eq "  ... saying how the question closed, and the owner's choice" yes \
-        "$([[ $n == "nothing to do yet: your answer (yes) is not recorded, and the question "* && $n == *"it is not tried again"* ]] && [ "$n" = "$(jq -r .next <<<"$f")" ] && echo yes || echo "$n")"
+        "$([[ $n == "nothing to do yet: your answer (yes) is not shown to be recorded: the question "* && $n == *"it is not tried again"* ]] && [ "$n" = "$(jq -r .next <<<"$f")" ] && echo yes || echo "$n")"
     owner > /dev/null
     eq "  ... and the next pass leaves it so" "$n" "$(next_of "$QA")"
 done
+# With no retry stored: words the record refuses, and a withdrawn question.
+owe
+koto context remove "$SR" "coord/owed-answer/$QA.json" > /dev/null 2>&1
+closed_as "$QA" '{answer: {session: "s", id: "000000000009", outcome: "answered", text: "see /Users/someone/x"}}'
+f=$(owner)
+eq "a row whose question closed in words the record can't hold points at its history" "closed yes" \
+    "$(jq -r .state <<<"$f") $([[ $(next_of "$QA") == *"your answer (yes) is not shown to be recorded: how the question closed is in its history"* ]] && echo yes || next_of "$QA")"
+owe
+koto context remove "$SR" "coord/owed-answer/$QA.json" > /dev/null 2>&1
+hist "$QA" false withdrawn
+f=$(owner)
+eq "a withdrawn question's row says so with no retry stored too" "withdrawn yes" \
+    "$(jq -r .state <<<"$f") $([[ $(next_of "$QA") == "koto shows this question withdrawn while your answer (yes) was owed"* ]] && echo yes || next_of "$QA")"
+owe
+bash "$OA" --session "$SR" --ask-again "$QA" > /dev/null 2>&1
+n=$(next_of "$QA")
+koto context remove "$SR" "coord/owed-answer/$QA.json" > /dev/null 2>&1
+hist "$QA" false withdrawn
+f=$(owner)
+eq "  ... and one to be asked again stays so" "ask_again same" "$(jq -r .state <<<"$f") $([ "$n" = "$(next_of "$QA")" ] && echo same || next_of "$QA")"
 fresh
 typed_err "$QA" --words
 bash "$OA" --session "$SR" --add "$T/err.json" > /dev/null 2>&1
@@ -472,10 +492,14 @@ echo "== a write koto doesn't confirm =="
 echo 7 > "$D/retry-exit"
 f=$(retry)
 eq "a write the confirming read doesn't show is unconfirmed" "unconfirmed 1" "$(jq -r .state <<<"$f") $(rows | jq length)"
+for _ in 1 2 3; do retry > /dev/null; done
+eq "  ... its Next line saying so after any number of tries, and offering nothing the script refuses" \
+    "nothing to do: your answer (yes) is waiting for koto to show it: the command says it is recorded, and koto doesn't show it yet; it is looked up again" "$(next_of "$QA")"
+: > "$KOTO_STORE/shirabe-calls"
 rm -f "$D/retry-exit"
 hist "$QA" false answered
 f=$(retry)
-eq "  ... and recorded once a later read shows it, with no second write" "recorded 1 0" "$(jq -r .state <<<"$f") $(answers) $(rows | jq length)"
+eq "  ... and recorded once a later read shows it, with no second write" "recorded 0 0" "$(jq -r .state <<<"$f") $(answers) $(rows | jq length)"
 
 echo "== --end =="
 fresh

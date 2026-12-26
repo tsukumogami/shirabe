@@ -246,7 +246,9 @@ next_line() { # next_line <state> <label>
         withdrawn)
             printf 'koto shows this question withdrawn while your answer (%s) was owed: tell the coordinator whether your answer still stands' "$2" ;;
         closed)
-            printf 'nothing to do yet: your answer (%s) is not recorded, and %s; it is not tried again, and a session reads this and ends the row with a reason' "$2" "$CAUSE" ;;
+            printf 'nothing to do yet: your answer (%s) is not shown to be recorded: %s; it is not tried again, and a session reads this and ends the row with a reason' "$2" "$CAUSE" ;;
+        unconfirmed)
+            printf 'nothing to do: your answer (%s) is waiting for koto to show it: %s; it is looked up again' "$2" "$CAUSE" ;;
         *)
             if [ "${TRIES:-0}" -ge "$UNRECORDED_AFTER" ]; then
                 printf 'your answer (%s) is still not recorded after several tries: %s; it is tried again, and you can ask the coordinator to put the question to you again instead' "$2" "${CAUSE%.}"
@@ -261,7 +263,7 @@ next_line() { # next_line <state> <label>
 # when the answer was added.
 picked_on() {
     jq -r '.owed.picked_at // "" | strings | select(test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T")) 
-        | (try (sub("\\.[0-9]+"; "") | fromdateiso8601 | strflocaltime("%Y-%m-%d")) catch .[:10])' "$T/key.json" 2> /dev/null
+        | . as $at | (try (sub("\\.[0-9]+"; "") | fromdateiso8601 | strflocaltime("%Y-%m-%d")) catch $at[:10])' "$T/key.json" 2> /dev/null
 }
 
 write_row() { # write_row <identity> <who> <state> <label>
@@ -467,7 +469,7 @@ attempt() {
             # With the row still there, nothing says which choice was owed, so
             # it stays for a session to read.
             history "$id"
-            if [ "$H_OK" = 1 ] && [ "$H_OPEN" = false ] && [ "$H_OUTCOME" != withdrawn ]; then
+            if [ "$H_OK" = 1 ] && [ "$H_OPEN" = false ]; then
                 echo '{}' > "$T/key.json"
                 closing
                 if ! rows > "$T/standing"; then
@@ -477,15 +479,30 @@ attempt() {
                     [ "$CLOSED" != same ] || CLOSED="the question closed"
                     CAUSE="$CLOSED; no retry is stored for it on this session, so the choice its row names can't be compared"
                     # The row alone still names the choice, in its Next line.
+                    # next_line's words around it are what this reads it by.
                     was=$(jq -r --arg id "$id" 'select(.item == $id) | .next' "$T/standing" | head -1)
-                    label=$(jq -Rr 'capture("your (earlier choice|answer) \\((?<l>.*?)\\) (is|was|could) ").l' <<< "$was" 2> /dev/null)
-                    NEXT=$(next_line closed "${label:-its option is not known here}")
-                    if [ "$was" != "$NEXT" ] && ! write_row "$id" "$holder" closed "${label:-its option is not known here}" 2> "$T/row.err"; then
-                        unlock; fact not_verified "the question closed, but its Work row could not be rewritten"; return
+                    label=$(jq -Rr 'capture("your (earlier choice|answer) \\((?<l>.*?)\\) (is|was|could) ").l
+                        | sub(", [0-9]{4}-[0-9]{2}-[0-9]{2}$"; "")' <<< "$was" 2> /dev/null)
+                    label=${label:-its option is not known here}
+                    state=closed
+                    if [ "$H_OUTCOME" = withdrawn ]; then
+                        # Withdrawn to be asked again: the row already says so.
+                        case "$was" in "answer it again:"*) NEXT=$was; unlock; fact ask_again; return ;; esac
+                        state=withdrawn CAUSE=""
                     fi
-                    unlock; fact closed; return
+                    NEXT=$(next_line "$state" "$label")
+                    if [ "$was" != "$NEXT" ] && ! write_row "$id" "$holder" "$state" "$label" 2> "$T/row.err"; then
+                        # The record refuses koto's words, so the row says
+                        # where they are.
+                        CAUSE="how the question closed is in its history (koto decisions history $id), since this record can't hold its words"
+                        NEXT=$(next_line "$state" "$label")
+                        if [ "$was" != "$NEXT" ] && ! write_row "$id" "$holder" "$state" "$label"; then
+                            unlock; fact not_verified "the question closed, but its Work row could not be rewritten"; return
+                        fi
+                    fi
+                    unlock; fact "$state"; return
                 fi
-                if jq -e '.answer != null and (.status // "in-effect") == "in-effect"' "$T/history.json" > /dev/null; then
+                if [ "$H_OUTCOME" != withdrawn ] && jq -e '.answer != null and (.status // "in-effect") == "in-effect"' "$T/history.json" > /dev/null; then
                     unlock; fact already_answered; return
                 fi
             fi
