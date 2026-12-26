@@ -36,7 +36,9 @@
 # record, and not while it drives a live run (its row for the worker is missing
 # or keeps no id) or drove a run here that was taken over or moved to another
 # host. A run that can't be read is a warning on stderr when another run holds
-# the worker, and a refusal otherwise.
+# the worker, and a refusal otherwise. koto's folder of sessions is looked
+# through for runs its list leaves out; a link there by a run's name isn't
+# followed and counts as a run that can't be read.
 #
 # Limits. A question raised from a koto run opened with neither the worker's
 # anchor nor a session id in its environment can't be tied to the worker, so
@@ -284,29 +286,37 @@ there() {
         && { [ ! -x "$STORE/$1" ] || [ -e "$STORE/$1/koto-$1.state.jsonl" ] || [ -L "$STORE/$1/koto-$1.state.jsonl" ]; }; }
 }
 list_runs
-# A koto before 0.61.1 may leave a run it can't read out of the list without a
+# An older koto (0.59.1 is one) leaves a run it can't read out of the list without a
 # word, so its folder is looked through for runs the list doesn't have. One that
 # koto can read may have begun since the list was made, so that is made again.
-LEFT=() WHY=() AGAIN=
+LEFT=() LEFT_WHY=() AGAIN=
 for f in "$STORE"/coordinate-*; do
     name=${f##*/}
     [[ $name =~ $DC_RE_COORD_SLUG ]] && ! grep -qxF -e "$name" "$T/listed" && there "$name" || continue
     LEFT+=("$name")
-    if [ -L "$f" ]; then WHY+=("can't be read: it is a link")
-    elif "$KOTO" status "$name" >"$T/st" 2>&1 </dev/null; then AGAIN=1 WHY+=("can be read, but isn't in koto's list")
-    else WHY+=("can't be read$(because "$T/st")"); fi
+    if [ -L "$f" ]; then LEFT_WHY+=("can't be read: it is a link")
+    elif "$KOTO" status "$name" >"$T/st" 2>&1 </dev/null; then AGAIN=1 LEFT_WHY+=("can be read, but isn't in koto's list")
+    else LEFT_WHY+=("can't be read$(because "$T/st")"); fi
 done
-[ -z "$AGAIN" ] || list_runs
+if [ -n "$AGAIN" ]; then
+    cp "$T/runs" "$T/first" || unread runs "the first list of runs can't be kept"
+    list_runs
+    # A run only the first list has is still looked at below: it may have been
+    # damaged since, and an older koto says nothing of that.
+    while IFS= read -r run; do
+        grep -qxF -e "$run" "$T/runs" || echo "$run" >>"$T/runs"
+    done <"$T/first"
+fi
 # HOW is what run_holds said of the run that holds the worker, and $T/held is
 # that run's record, kept because the next run's overwrites $T/meta.
 HOLDS=() UNREAD=() DRIVES= FORMER= MOVED= HOW=
 i=0
 while [ $i -lt ${#LEFT[@]} ]; do
     name=${LEFT[$i]}
-    # Left out: a run the second list has, one koto itself names below, and one
-    # that is gone by now.
+    # Not counted as unreadable here: a run that is in the list by now, one koto
+    # itself names below, and one that is gone.
     grep -qxF -e "$name" "$T/listed" || grep -qF -e "session $name " "$T/list.err" || ! there "$name" \
-        || UNREAD+=("the coordinator run $name ${WHY[$i]}")
+        || UNREAD+=("the coordinator run $name ${LEFT_WHY[$i]}")
     i=$((i + 1))
 done
 # A newer koto names on stderr a session it can't read. A line no name can be

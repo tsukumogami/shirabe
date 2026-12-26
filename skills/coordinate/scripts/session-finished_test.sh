@@ -281,7 +281,7 @@ fresh; echo "warning: the header of session other can't be read, so it isn't lis
 fresh; run_of $RUN "$ME" "$(row "$W")"; echo '{"error":"no detail"}' >"$F/store/$RUN/detail-fails"; refused "whether the caller's own run has moved can't be read" 2 run-unreadable "no detail"
 fresh; echo "warning: the header of session $RUN can't be read" >"$F/w"; printf '%s' "$(cat "$F/w")" >"$F/list.err"; refused "a warning without a line end" 2 run-unreadable "$RUN"
 
-# A run koto leaves out of its list without a word, as before 0.61.1.
+# A run koto leaves out of its list without a word, as 0.59.1 does.
 # left_out <run>: it is in koto's folder and not in the list.
 left_out() { run_of "$1" "${2:-$OTHER}"; jq -c --arg r "$1" 'map(select(.id != $r))' "$F/list" >"$F/l" && mv "$F/l" "$F/list"; }
 CUT='{"error":"state file corrupted"}'
@@ -306,6 +306,11 @@ late_run() {
 fresh; late_run "$OTHER"; refused "a run that began after the list was made is judged as any other" 10 driver "$RUN2 is driven by"
 fresh; late_run "$ME"; recorded "and its driver may record"
 eq "without a warning" "" "$ERR"
+fresh; run_of $RUN "$OTHER" "$(row "$W")"; left_out $RUN2; echo "$CUT" >"$F/cut"
+jq -c --arg a "$RUN" --arg b "$RUN2" 'map(if .id == $a then .id = $b else . end)' "$F/list" >"$F/list2"
+# shellcheck disable=SC2016
+echo 'cp "$F/list2" "$F/list"; cp "$F/cut" "$F/store/'"$RUN"'/status"' >"$F/listed"
+refused "a run damaged between the two lists isn't forgotten" 2 run-unreadable "the coordinator run $RUN can't be read"
 fresh; left_out $RUN2; printf 'echo x >>"%s"; [ "$(wc -l <"%s")" -lt 2 ] || rm -r "%s"\n' "$F/lists" "$F/lists" "$F/store/$RUN2" >"$F/listed"; recorded "a run that is gone by the second list is passed over"
 
 # A jq that fails must never read as "there is none".

@@ -17,7 +17,8 @@
 #   runs: one whose log is damaged, which koto leaves out of its list, is a
 #     warning when another holds the worker and a refusal when none does, for
 #     each kind of damage; a folder without a log is no run; one that begins
-#     once the list is made is judged as any other
+#     once the list is made is judged as any other, and one damaged meanwhile
+#     isn't forgotten
 #
 # The listing of Claude Code's jobs is a stand-in (DC_CLAUDE_CLI), never the
 # host's.
@@ -212,12 +213,16 @@ eq "a reader starting from the worker's origin sees it" 1 "$(in_effect "$W")"
 eq "and nothing went into the successor's own anchor" 0 "$(koto decisions list "anchor-$NEXT" --format v1 | jq '.decisions | length')"
 
 # ---- a run that begins once the list is made -----------
-mv "$STORE/$RUN2" "$T/aside"
+mv "$STORE/$RUN2" "$T/aside"; echo "$STORE/$RUN2" >"$T/back"
 cat >"$T/koto-late" <<EOF
 #!/usr/bin/env bash
 koto "\$@"
 rc=\$?
-[ "\$1 \$2" != "session list" ] || [ ! -e "$T/aside" ] || mv "$T/aside" "$STORE/$RUN2"
+# Only the list itself, and not the look at its help before it.
+if [ "\$*" = "session list" ] && [ -e "$T/aside" ]; then
+    mv "$T/aside" "\$(cat "$T/back")"
+    [ ! -e "$T/damage" ] || echo garbage >"\$(cat "$T/damage")"
+fi
 exit \$rc
 EOF
 chmod +x "$T/koto-late"
@@ -227,6 +232,13 @@ KOTO_BIN="$T/koto-late" call "$FIRST" "$W"; said "a run that begins once the lis
 # ---- a damaged run -------------------------------------
 run "$FIRST" $BROKEN
 W2=$(id 80808080 10); worker "$W2"
+# One run begins once the list is made, and the one that holds the worker is
+# damaged before the list is made again.
+mv "$STORE/$BROKEN" "$T/aside"; echo "$STORE/$BROKEN" >"$T/back"
+LOG=$STORE/$RUN2/koto-$RUN2.state.jsonl; echo "$LOG" >"$T/damage"; cp "$LOG" "$T/whole"
+KOTO_BIN="$T/koto-late" call "$FIRST" "$W"; said "a run damaged between the two lists isn't forgotten" "2 run-unreadable"
+[ -d "$STORE/$BROKEN" ] || stop "the run came back"
+cp "$T/whole" "$LOG"; rm "$T/damage"
 LOG=$STORE/$BROKEN/koto-$BROKEN.state.jsonl
 for how in garbage empty cut; do
     case $how in garbage) echo garbage ;; empty) ;; cut) printf '{"schema_vers' ;; esac >"$LOG"
