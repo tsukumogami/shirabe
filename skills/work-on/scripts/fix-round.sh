@@ -321,14 +321,28 @@ koto "${ARGS[@]}" >/dev/null || die 2 "koto init $NAME failed"
 bash "$PLUGIN_ROOT_SELF/scripts/run-close.sh" baseline "$NAME" "$ORIG" </dev/null >/dev/null 2>&1 \
     || echo "fix-round: could not copy $ORIG's record of what the worktree held before it" >&2
 
+# store <session> <key>: stores stdin as the key. The round has started by now,
+# so a second call would be refused, and a write koto reports as failed may
+# still have landed: with cloud sync on, `koto context add` stores the key and
+# then fails when its upload does (#3361). After a failure the key is read back,
+# and only one that holds what was given counts as stored.
+store() {
+    local text back
+    text=$(cat)
+    [ -n "$text" ] || return 1
+    printf '%s\n' "$text" | koto context add "$1" "$2" >/dev/null && return 0
+    back=$(koto context get "$1" "$2") && [ "$back" = "$text" ] || return 1
+    echo "fix-round: the write reported a failure, but $2 in $1 holds what was written" >&2
+}
+
 TS=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 jq -nc --arg from "$ORIG" --argjson round "$N" --arg base "$BASE" --argjson fresh "$FRESH" \
-    '{from: $from, round: $round, base: $base} + (if $fresh == 1 then {fresh: true} else {} end)' | koto context add "$NAME" "$ROUND_KEY" >/dev/null \
+    '{from: $from, round: $round, base: $base} + (if $fresh == 1 then {fresh: true} else {} end)' | store "$NAME" "$ROUND_KEY" \
     || die 2 "the round $NAME started, but $ROUND_KEY could not be stored in it"
 { [ -n "$ROUNDS" ] && printf '%s\n' "$ROUNDS"
   jq -nc --argjson round "$N" --arg session "$NAME" --arg base "$BASE" --arg ts "$TS" \
       '{round: $round, session: $session, base: $base, ts: $ts}'
-} | koto context add "$ORIG" "$ROUNDS_KEY" >/dev/null \
+} | store "$ORIG" "$ROUNDS_KEY" \
     || die 2 "the round $NAME started, but $ROUNDS_KEY could not be stored in $ORIG"
 
 # The ledger the round inherits: the last earlier round's, else the original's.
@@ -364,7 +378,7 @@ EOF
             fi
             printf '%s' "$LEDGER_JSON" | jq -c --arg from "$SRC" --arg base "$BASE" --arg crit "$CRIT_SHA" \
                 '.inherited = {from: $from, base: $base, criteria_sha: $crit}' \
-                | koto context add "$NAME" "$LEDGER_KEY" >/dev/null \
+                | store "$NAME" "$LEDGER_KEY" \
                 || die 2 "the round $NAME started, but $LEDGER_KEY could not be copied into it"
             INHERITED=$SRC
         fi

@@ -4,9 +4,10 @@
 #
 # Serves three modes of panel-scope.sh:
 #
-#   --late-open <session>    0 open; 1 closed and 2 can't decide, each with one
-#                            `closed: <reason>` line. Writes nothing to the
-#                            session.
+#   --late-open <session>    0 open; 1 closed, 2 can't decide and 3 can't
+#                            decide because a read of the pull request failed,
+#                            each with one `closed: <reason>` line. Writes
+#                            nothing to the session.
 #   --late-plan <session> <packet-file>
 #                            the same question; when open, mints a run,
 #                            stores late_edit_scope.json {run, plans, head,
@@ -28,7 +29,10 @@
 #
 # The question fails towards closed: a read that fails, a value that doesn't
 # parse and a state it doesn't know all close it, which costs the run only the
-# usual way through the panels.
+# usual way through the panels. A read of the pull request that failed or gave
+# no usable answer closes it too, under an exit of its own (3): the same read
+# may answer a moment later, so test-change.sh status holds the run on it
+# rather than ending it.
 #
 # It uses panel-scope.sh's own variables and functions (SESSION, HEAD, WORK,
 # LEDGER, ctx_get, due_items, recorded_commits and the rest), so it has no use
@@ -39,10 +43,12 @@ LATE_SCOPE=late_edit_scope.json
 LATE_WHY=""
 LATE_BASIS=""
 
-# late_no <reason> and late_doubt <reason>: the short way is closed, or can't
-# be told open. Each sets LATE_WHY and returns the exit the mode gives.
+# late_no <reason>, late_doubt <reason> and late_unread <reason>: the short way
+# is closed, can't be told open, or can't because the pull request could not be
+# read. Each sets LATE_WHY and returns the exit --late-open gives.
 late_no() { LATE_WHY=$1; return 1; }
 late_doubt() { LATE_WHY="could not decide: $1"; return 2; }
+late_unread() { LATE_WHY="could not decide: $1"; return 3; }
 
 # late_get <key> <file>: the key's content, empty when it is absent. Returns 1
 # when koto could not answer, which ctx_get reads as absent.
@@ -395,20 +401,20 @@ late_pull_request() {
         n=$(jq -r 'if type != "array" then error("not a list")
             elif any(.[]; .bucket != "pass" and .bucket != "skipping") then "red"
             else [.[] | select(.bucket == "pass")] | length end' "$WORK/late.checks") \
-            || { late_doubt "the pull request's checks don't parse"; return; }
+            || { late_unread "the pull request's checks don't parse"; return; }
     elif grep -q 'no checks reported' "$WORK/late.checks.err"; then
         n=0
     else
-        late_doubt "the pull request's checks could not be read"; return
+        late_unread "the pull request's checks could not be read"; return
     fi
     pr=$(gh pr view --json headRefOid --jq .headRefOid </dev/null) \
-        || { late_doubt "the pull request's head could not be read"; return; }
-    case "$pr" in *[!0-9a-f]*|"") late_doubt "the pull request's head is not a commit id"; return ;; esac
+        || { late_unread "the pull request's head could not be read"; return; }
+    case "$pr" in *[!0-9a-f]*|"") late_unread "the pull request's head is not a commit id"; return ;; esac
     [ "$pr" = "$HEAD" ] || { late_no "HEAD is not the pull request's head ($pr), the commit CI ran at"; return; }
     case "$n" in
         red) late_no "not every check of the pull request passed at HEAD"; return ;;
         # An empty answer is not a list of no checks.
-        ""|*[!0-9]*) late_doubt "the pull request's checks could not be counted"; return ;;
+        ""|*[!0-9]*) late_unread "the pull request's checks could not be counted"; return ;;
     esac
     # With no check at all the state is reached without CI having passed
     # anything, so only verification here vouches for the head.
@@ -564,7 +570,7 @@ late_panel() {
 
 # late_question: 0 when one judgment can stand in for every panel a late edit
 # is due for, with $WORK/late.items (the items of the scope) written; 1 closed
-# and 2 undecided, with LATE_WHY set. The pull request is read last, so a run
+# and 2 or 3 (the pull request could not be read) undecided, with LATE_WHY set. The pull request is read last, so a run
 # closed on anything else makes no call to GitHub.
 late_question() {
     local panels p n used=0 item at blob
