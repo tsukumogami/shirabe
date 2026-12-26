@@ -5,10 +5,12 @@
 # Usage:
 #   session-finished.sh <session id>
 #
-# Before the call: Read everything the worker wrote since you last answered
-# it, stop the session, look once more, and only then record 'finished' or
-# close its request. Looking once more is for something the worker wrote
-# between the reading and the stop.
+# Before the call: Read everything the worker wrote since you last answered it,
+# and compare the questions it mentions with those koto lists. Stop the
+# session, look once more, and only then record 'finished' or close its request.
+# The comparison is for a question koto lost although it said it was recorded;
+# looking once more is for something the worker wrote between the reading and
+# the stop.
 #
 # <session id> is the worker's Claude session id. The record is a settled
 # judgment with the subject `what=finished:<session id>`, written into the
