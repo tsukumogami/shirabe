@@ -158,6 +158,14 @@ says_unit_ended() {
         | .key'
 }
 
+# gate_passed_by: read a compiled template and name each state with a gate whose
+# only way on is an edge that asks for nothing but UNIT_ENDED to be unset.
+gate_passed_by() {
+    jq -r '.states | to_entries[] | select(.value.gates // {} | length > 0)
+        | select([.value.transitions[]? | select(.target != "unit_ended") | .when] == [{"vars.UNIT_ENDED": {"is_set": false}}])
+        | .key'
+}
+
 # lines <text>: how many lines it holds, 0 for none.
 lines() { if [ -z "$1" ]; then echo 0; else printf '%s\n' "$1" | wc -l | tr -d ' '; fi; }
 
@@ -193,6 +201,13 @@ for rel in $TEMPLATES; do
         "planted planted-edge" "$(jq '.states.planted = {terminal: true, result: {outcome: "unit-ended"}}
             | .states["planted-edge"] = {transitions: [{target: "planted", context_assignments: {outcome: "unit-ended"}}]}' \
             "$json" | says_unit_ended | tr '\n' ' ' | sed 's/ $//')"
+
+    # koto skips an unconditional edge while a gate fails, but takes a
+    # conditional one that holds, and the generated condition always holds.
+    eq "$name: no gated state's only edge rests on the generated condition alone" "" "$(gate_passed_by <"$json")"
+    eq "$name: and one that did would be found" "planted" "$(jq '.states.planted = {gates: {g: {type: "command", command: "false"}},
+            transitions: [{target: "x", when: {"vars.UNIT_ENDED": {is_set: false}}},
+                {target: "unit_ended", when: {"vars.UNIT_ENDED": {is_set: true}}}]}' "$json" | gate_passed_by)"
 
     reach=$(self_reach "$json" "$name")
     if [ -z "$reach" ]; then

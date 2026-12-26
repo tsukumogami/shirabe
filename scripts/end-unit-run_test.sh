@@ -481,6 +481,35 @@ eq "and so does a cancel" \
     "$? $(printf '%s\n' "$OUT" | tail -n 1)"
 eq "with the same left behind" "open deliver-t1=unit_ended explore-t1=(cancelled)" "$(leg_state explore) $(states)"
 
+# The same for a workflow run: its leg is the one koto has it bound to, not a
+# key in its context.
+run_leg() {
+    fresh "$1"
+    tree
+    request_log=$(find "$HOME/.koto/requests/$REQ" -type f -name '*.jsonl' | head -n 1)
+    [ -f "$request_log" ] || { echo "FAIL: fixture: no log for request $REQ"; exit 1; }
+    kept="$T/$1/kept"
+    cp "$request_log" "$kept" || exit 1
+}
+run_leg over-unended
+stand_in over-unended "$(ends_but_fails 'next scope-t1 ')"
+OUT=$(KOTO_BIN="$STAND_IN" bash "$S" --session deliver-t1 2>"$T/err")
+eq "and so does the directed transition of a run" \
+    "1 cannot-end scope-t1: it ended, but its result didn't reach the request leg it answers: leg $REQ:scope is still open" \
+    "$? $(printf '%s\n' "$OUT" | tail -n 1)"
+eq "with every run ended and that leg open" "open $ALL_ENDED" "$(leg_state scope) $(states)"
+
+# Someone else ends the run just before its decision is recorded, and that
+# ending never reached the leg.
+run_leg over-undecided
+stand_in over-undecided "$(printf '    "decisions record scope-t1 "*) echo "not a log" >"%s"; "%s" next scope-t1 --no-cleanup --to unit_ended >/dev/null 2>&1; cat "%s" >"%s"; echo "{\\"error\\":\\"it is over\\"}"; exit 1 ;;' \
+    "$request_log" "$REAL_KOTO" "$kept" "$request_log")"
+OUT=$(KOTO_BIN="$STAND_IN" bash "$S" --session deliver-t1 2>"$T/err")
+eq "and one that was over before its decision could be recorded" \
+    "1 cannot-end scope-t1: it ended, but its result didn't reach the request leg it answers: leg $REQ:scope is still open" \
+    "$? $(printf '%s\n' "$OUT" | tail -n 1)"
+eq "with the same open" "open $ALL_ENDED" "$(leg_state scope) $(states)"
+
 echo "== a session that isn't a worker's run =="
 fresh not-a-worker
 tree

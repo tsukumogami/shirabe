@@ -270,19 +270,26 @@ unanswered() {
     [ -s "$W/unanswered" ] || printf '%s\t%s\n' "$1" "$2" >"$W/unanswered"
 }
 
-# check_warning <name>: did koto's last call, which ended <name>, warn that the
-# result didn't reach its leg? koto exits 0 either way.
-check_warning() {
-    local w
+# answered <name>: <name> is over; did its result reach the request leg it
+# answers, if it answers one? koto only warns when it didn't, whatever its exit
+# status, and skill-session.sh drops the warning. So koto's words are used when
+# its last call left them, and otherwise the leg itself is read: a call can fail
+# although the session is over, and koto's cancel says nothing of a leg it leaves
+# open.
+answered() {
+    local w leg
     w=$(grep -E '^warning: (leg result promotion skipped|could not promote )' "$W/err" | head -n 1)
-    [ -z "$w" ] || unanswered "$1" "${w#warning: }"
-}
-
-# check_leg <name>: is the leg a skill's session answers still open now that the
-# session is closed? skill-session.sh drops what koto warns of.
-check_leg() {
-    local leg
-    leg=$("$KOTO" context get "$1" session/leg 2>/dev/null)
+    if [ -n "$w" ]; then
+        unanswered "$1" "${w#warning: }"
+        return
+    fi
+    if ! "$KOTO" status "$1" >"$W/status" 2>"$W/err"; then
+        : >"$W/out"
+        unanswered "$1" "koto can't say which leg it answers: $(message)"
+        return
+    fi
+    leg=$(jq -r '.leg // empty | "\(.request_id):\(.leg_name)"' "$W/status" 2>/dev/null)
+    [ -n "$leg" ] || return 0
     if ! "$KOTO" request get "${leg%:*}" >"$W/out" 2>"$W/err"; then
         unanswered "$1" "$(message)"
     elif jq -e --arg leg "${leg##*:}" '(.request // .).legs[$leg].disposition == "open"' "$W/out" >/dev/null 2>&1; then
@@ -296,13 +303,12 @@ while IFS=$'\t' read -r how name dir <&3; do
         [ "$how" = close ] || set -- "$@" --outcome abandoned --reason "the unit this run was working on is over"
         if (cd "$dir" && "${BASH:-bash}" "$HERE/skill-session.sh" "$@") >"$W/out" 2>"$W/err"; then
             printf 'closed %s\n' "$name"
-            [ "$how" = close ] || check_leg "$name"
+            answered "$name"
             continue
         fi
         why=$(message)
-        # Over all the same: its result may still not have reached the leg.
         if over "$name"; then
-            [ "$how" = close ] || check_leg "$name"
+            answered "$name"
             continue
         fi
         # When koto refuses its tick, skill-session.sh doesn't say why, so the
@@ -312,7 +318,7 @@ while IFS=$'\t' read -r how name dir <&3; do
             (cd "$dir" && "$KOTO" next "$name" --no-cleanup --with-data "@$W/close.json") >"$W/out" 2>"$W/err"
             if over "$name"; then
                 printf 'closed %s\n' "$name"
-                [ "$how" = close ] || check_leg "$name"
+                answered "$name"
                 continue
             fi
             # Nothing said means koto took the tick and the session stayed: what
@@ -326,12 +332,11 @@ while IFS=$'\t' read -r how name dir <&3; do
     if [ "$how" = cancel ]; then
         if (cd "$dir" && "$KOTO" cancel "$name") >"$W/out" 2>"$W/err"; then
             printf 'cancelled %s\n' "$name"
-            check_warning "$name"
-            continue
+        else
+            why=$(message)
+            over "$name" || cannot 1 "$name" "$why"
         fi
-        why=$(message)
-        over "$name" || cannot 1 "$name" "$why"
-        "$KOTO" context exists "$name" session/leg >/dev/null 2>&1 && check_leg "$name"
+        answered "$name"
         continue
     fi
 
@@ -340,15 +345,21 @@ while IFS=$'\t' read -r how name dir <&3; do
     if ! "$KOTO" decisions list "$name" 2>/dev/null \
         | jq -e 'any(.decisions.items[]?; .choice == "unit_ended")' >/dev/null 2>&1; then
         (cd "$dir" && "$KOTO" decisions record "$name" --with-data "@$W/decision.json") >"$W/out" 2>"$W/err" \
-            || { over "$name" && continue; cannot 1 "$name" "$(message)"; }
+            || {
+                why=$(message)
+                over "$name" || cannot 1 "$name" "$why"
+                answered "$name"
+                continue
+            }
     fi
     (cd "$dir" && "$KOTO" next "$name" --no-cleanup --to unit_ended) >"$W/out" 2>"$W/err"
     if jq -e '.action == "done" and .state == "unit_ended"' "$W/out" >/dev/null 2>&1; then
         printf 'ended %s\n' "$name"
-        check_warning "$name"
-    elif ! over "$name"; then
-        cannot 1 "$name" "$(message)"
+    else
+        why=$(message)
+        over "$name" || cannot 1 "$name" "$why"
     fi
+    answered "$name"
 done 3<"$W/plan"
 
 if [ -s "$W/unanswered" ]; then
