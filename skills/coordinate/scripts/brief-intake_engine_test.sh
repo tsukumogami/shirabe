@@ -230,8 +230,9 @@ db_init
 db '.files["acme/widgets"]["main:docs/roadmaps/ROADMAP-intake.md"] = $r' \
     --arg r "$(printf -- '---\nstatus: Active\n---\n\n# Roadmap\n\n## Features\n\n### Feature 1: first\n**Dependencies:** None\n**Status:** In progress\n')"
 koto_store_ready || stop "this koto has the session store's features" "koto lacks context list --prefix or session import"
-jq -nc --arg p "$PR" '[["SCOPE", "roadmap"], ["ROADMAP", "docs/roadmaps/ROADMAP-intake.md"], ["HOST_REPO", "acme/widgets"],
-    ["ROADMAP_FORM", "feature"], ["PLUGIN_ROOT", $p]]' > "$T/vars.json"
+VARS=$(jq -nc --arg p "$PR" '[["SCOPE", "roadmap"], ["ROADMAP", "docs/roadmaps/ROADMAP-intake.md"], ["HOST_REPO", "acme/widgets"],
+    ["ROADMAP_FORM", "feature"], ["PLUGIN_ROOT", $p]]')
+printf '%s\n' "$VARS" > "$T/vars.json"
 (cd "$WD" && bash "$PR/scripts/koto-open.sh" "$G" "$TPL" "$T/vars.json") > "$T/open.out" 2> "$T/open.err" \
     || stop "the run opens" "$(cat "$T/open.out" "$T/open.err")"
 RECORD=$(record_json roadmap intake)
@@ -400,7 +401,8 @@ crit "the intake tells a rule entry per row, an end entry per ended row, then th
 # number after the entry list read before the nth write; HOOK=drive:<n> has
 # another session take the run over right after the nth write, and HOOK=blank:<n>
 # also answers the next read of record/meta with nothing, HOOK=unread:<n> with a
-# failure. HOOK=pend:<n> leaves a writer's pending mark on record/meta after the
+# failure: $T/badread holds the exit code that read gives, and the read removes
+# it. HOOK=pend:<n> leaves a writer's pending mark on record/meta after the
 # nth write, and that writer's coordinator row after the next. The jq beside it
 # logs each lookup of the caller's name to $T/name.calls.
 SID=0c0c0c0c-1111-4222-8333-444444444444
@@ -410,7 +412,7 @@ printf '{"sessionId":"%s","name":"coord","state":"working"}\n' "$SID" > "$HOME/.
 cat > "$T/hookbin/koto" <<EOF
 #!/usr/bin/env bash
 printf '%s\n' "\$*" >> "$T/koto.calls"
-n=\$(cat "$T/adds"); at=\${HOOK##*:}
+n=\$(cat "$T/adds")
 case "\$*" in
     "context add $G record/entries/"*)
         n=\$((n + 1)); echo "\$n" > "$T/adds"
@@ -424,14 +426,19 @@ case "\$*" in
                 | "$REAL_JQ" -c 'map(select(.key != "coordinator")) + [{key: "coordinator", value: "someone-else"}]' > "$T/theirrow.json"
             "$REAL_KOTO" context add "$G" record/run --from-file "$T/theirrow.json" < /dev/null > /dev/null
         fi
-        case "\${HOOK:-}" in "drive:\$n") drive=1 ;; "blank:\$n") drive=1; echo 0 > "$T/blank" ;; "unread:\$n") drive=1; echo 1 > "$T/blank" ;; *) drive= ;; esac
+        drive=
+        case "\${HOOK:-}" in
+            "drive:\$n") drive=1 ;;
+            "blank:\$n") drive=1; echo 0 > "$T/badread" ;;
+            "unread:\$n") drive=1; echo 1 > "$T/badread" ;;
+        esac
         if [ -n "\$drive" ]; then
             "$REAL_KOTO" context get "$G" record/meta < /dev/null | "$REAL_JQ" -c '.driver = "$OTHER_SID"' > "$T/driven.json"
             "$REAL_KOTO" context add "$G" record/meta --from-file "$T/driven.json" < /dev/null > /dev/null
         fi
         exit \$rc ;;
     "context get $G record/meta")
-        if [ -e "$T/blank" ]; then rc=\$(cat "$T/blank"); rm -f "$T/blank"; exit "\$rc"; fi ;;
+        if [ -e "$T/badread" ]; then rc=\$(cat "$T/badread"); rm -f "$T/badread"; exit "\$rc"; fi ;;
     "context list --prefix record/entries/ $G")
         "$REAL_KOTO" "\$@" > "$T/listed"; rc=\$?
         cat "$T/listed"
@@ -551,16 +558,17 @@ crit "a driver verdict given while record/meta is marked pending isn't kept for 
 for h in drive blank unread; do
     fresh
     rules_brief 4 "J$h" > "$T/j1.md"; brief_put lane "$T/j1.md"
-    ls "$T" "${TMPDIR:-/tmp}" | grep -E '^state-(entry|stored-set|write|driver)' | sort > "$T/left.before"
-    hooked "$h:2" --intake lane --by coord
+    mkdir "$T/own-tmp"
+    TMPDIR="$T/own-tmp" hooked "$h:2" --intake lane --by coord
     need "$h: a takeover after the second entry: exit" 14 "$RC"
     need "  ... two entries are written" "rule rule" "$(told | cut -d'|' -f1 | tr '\n' ' ' | sed 's/ $//')"
     need "  ... no other write is tried" 2 "$(cat "$T/adds")"
     need "  ... three are refused by the driver check, saying the record was written" 3 \
         "$(grep -c "^state-entry: refused: driver: $G is driven by Claude session $OTHER_SID, not this one ($SID); this entry wasn't written, but the record write before it was" "$T/err")"
     need "  ... and named with their commands" 3 "$(grep -c 'post it with state-entry.sh --kind' "$T/err")"
-    need "  ... leaving no temporary file behind" "" \
-        "$(ls "$T" "${TMPDIR:-/tmp}" | grep -E '^state-(entry|stored-set|write|driver)' | sort | comm -13 "$T/left.before" -)"
+    need "  ... leaving no temporary file behind" "" "$(ls -A "$T/own-tmp")"
+    rm -rf "$T/own-tmp"
+    [ ! -e "$T/badread" ] || needf "record/meta was never read after the takeover"
     [ "$h" = unread ] || undrive
 done
 crit "a takeover in the middle of a call refuses and names every entry after it, an empty or failed read of record/meta included, and the call exits 14"
@@ -580,6 +588,10 @@ SNAP=$(snap)
 planted bash "$PS/state-entry.sh" --session "$G" --text-file "$T/entry.txt"
 need "state-entry.sh with the facts planted: exit" 10 "$?"
 grep -q "^state-entry: refused: driver: $G is driven by" "$T/err" || needf "stderr: $(cat "$T/err")"
+# Found through PATH, the file's own path and $0 differ, as in a sourced file.
+planted env PATH="$PS:$PATH" bash state-entry.sh --session "$G" --text-file "$T/entry.txt"
+need "state-entry.sh found through PATH with the facts planted: exit" 10 "$?"
+grep -q "^state-entry: refused: driver: $G is driven by" "$T/err" || needf "stderr: $(cat "$T/err")"
 planted bash "$PS/state-stored-set.sh" --session "$G" --standing pause --on all --until lifted --what x --owner y
 need "state-stored-set.sh with the facts planted: exit" 10 "$?"
 grep -q "^state-stored-set: refused: driver: $G is driven by" "$T/err" || needf "stderr: $(cat "$T/err")"
@@ -589,10 +601,23 @@ undrive
 SNAP=$(snap)
 planted bash "$PS/state-entry.sh" --session "$G" --text-file "$T/private.txt"
 need "state-entry.sh with a private host planted: exit" 65 "$?"
+planted env PATH="$PS:$PATH" bash state-entry.sh --session "$G" --text-file "$T/private.txt"
+need "state-entry.sh found through PATH with a private host planted: exit" 65 "$?"
 planted bash "$PS/state-stored-set.sh" --session "$G" --standing pause --on all --until lifted --what "see acme/secret#1" --owner y
 need "state-stored-set.sh with a private host planted: exit" 65 "$?"
-planted bash "$PS/state-entry.sh" --session coordinate-roadmap-none-20261101T090000Z --text-file "$T/entry.txt"
-[ "$?" != 0 ] || needf "a session with no record took an entry"
+need "  ... nothing written" "$SNAP" "$(snap)"
+# A run opened with its record in place, but never ticked, has no find.
+NOFIND=coordinate-roadmap-nofind-20261101T090000Z
+printf '%s\n' "$VARS" > "$T/vars.json"
+(cd "$WD" && bash "$PR/scripts/koto-open.sh" "$NOFIND" "$TPL" "$T/vars.json" && session_seed "$NOFIND" "$RECORD" 2026-11-01T08:00:00Z) > "$T/open.out" 2>&1 \
+    || needf "the second run opens: $(cat "$T/open.out")"
+planted bash "$PS/state-entry.sh" --session "$NOFIND" --text-file "$T/entry.txt"
+need "state-entry.sh with a find planted: exit" 10 "$?"
+need "  ... stderr" "state-entry: refused: the run has no found record" "$(cat "$T/err")"
+need "  ... no entry" "[]" "$(cd "$WD" && koto context list "$NOFIND" --prefix record/entries/ | jq -c .)"
+# Sourced without the library its caller must have loaded, it stops.
+(cd "$WD" && ENTRY_SHARED="$T/planted" bash -c '. "$0" --session "$1" --text-file "$2"' "$PS/state-entry.sh" "$G" "$T/entry.txt") > "$T/out" 2> "$T/err"
+need "state-entry.sh sourced without state-common.sh: exit" 2 "$?"
 need "  ... nothing written" "$SNAP" "$(snap)"
 crit "shared facts set in the environment skip no check, in state-entry.sh or state-stored-set.sh"
 

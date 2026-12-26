@@ -1990,7 +1990,7 @@ fi
 core_write
 # The record is written now, so a driver refusal of the entries below must not
 # say nothing was (lib_driver_check reads this tail).
-export LIB_DRIVER_TAIL="this entry wasn't written, but the record write before it was"
+LIB_DRIVER_TAIL="this entry wasn't written, but the record write before it was"
 # The row is written, so each question it covers is withdrawn now, with the
 # reason naming it: the owner's list stops showing a question the run has
 # already acted on (shirabe#2356). A withdrawal that fails leaves the row
@@ -2013,14 +2013,14 @@ EOF
 
 # post_entry <kind> <text file> [--before-find]: one entry through
 # state-entry.sh, sourced in a subshell: it shares what this call has read (its
-# header lists it), and its exit, traps and variables end with the entry. That
-# is why it is sourced whole rather than split into functions: it exits and
-# sets variables throughout. The shared directory is in the core's scratch
-# directory and goes with it. When it can't be made, each entry reads
-# everything itself: the record is already written, so its entries must still
-# be tried.
+# header lists it; HOST_PRIVATE is the one core_write read), and its exit, traps
+# and variables end with the entry. That is why it is sourced whole rather than
+# split into functions: it exits and sets variables throughout. The shared
+# directory is in the core's scratch directory and goes with it. When it can't
+# be made, each entry runs the whole driver check: the record is already
+# written, so its entries must still be tried.
 ENTRY_SHARED=$T/entries-shared
-mkdir "$ENTRY_SHARED" 2> /dev/null || ENTRY_SHARED=
+mkdir "$ENTRY_SHARED" 2> /dev/null
 post_entry() {
     local k=$1 f=$2
     shift 2

@@ -352,6 +352,8 @@ core_write_session() {
     # stay: a writer stopped in between leaves this mark, the only sign that the
     # sections may hold half a write. The next writer then writes every section
     # (STALE above), and a reader waits for a live writer (state-read.sh).
+    # state-entry.sh's checked_before relies on it too: no write changes the Run
+    # coordinator row without changing record/meta.
     jq -c '.pending = true' "$T/meta.now" > "$T/meta.pending"
     "$KOTO" context add "$s" record/meta --from-file "$T/meta.pending" < /dev/null > /dev/null 2> "$T/k.err" \
         || { echo "$PROG: the session write failed: $(lib_scrub < "$T/k.err")" >&2; exit 11; }

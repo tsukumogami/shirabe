@@ -176,19 +176,20 @@
 #   writes: gh api --method POST repos/<item repo>/issues/<n>/comments --input <json> (--on)
 # Sourced by state-stored-set.sh, once per entry and each time in a subshell of
 # its own, it takes what that call has already read as the call's own shell
-# variables: HERE, SESSION, SCOPE, NAME, REPO, OVERRIDE, HOST_PRIVATE and
-# LIB_DRIVER_TAIL, state-common.sh's functions, and lib_run_found's and
-# lib_caller's answers. ENTRY_SHARED, a directory of the
-# call's, turns that on. Run as a command it empties ENTRY_SHARED and reads
-# everything itself, so no caller outside can hand it a fact or skip a check.
+# variables: HERE, SESSION, SCOPE, NAME, REPO, OVERRIDE, HOST_PRIVATE,
+# LIB_DRIVER_TAIL, and state-common.sh's functions and variables, KOTO and the
+# answers lib_run_found and lib_caller kept among them. ENTRY_SHARED, a
+# directory of the call's, turns that on. Run as a command, however bash found
+# the file, it empties ENTRY_SHARED and reads everything itself, so no caller
+# outside can hand it a fact or skip a check.
 # The driver check runs whole for the call's first entry, which leaves the
 # record/meta it read in ENTRY_SHARED, unless a writer's pending mark is on it.
 # Each later entry reads record/meta once: the same text keeps the verdict, and
 # anything else (changed, empty, unreadable) runs the whole check again, so a
-# takeover in the middle of a call refuses the entries after it. The verdict rests on record/meta's driver; the
-# Run coordinator row, whose every write rewrites record/meta; the caller's
-# session id, fixed for the process; and the caller's name, looked up once a
-# call.
+# takeover in the middle of a call refuses the entries after it. The verdict
+# rests on record/meta's driver; the Run coordinator row, whose every write
+# rewrites record/meta; the caller's session id, fixed for the process; and the
+# caller's name, looked up once a call.
 #
 # koto calls: context list --prefix record/entries/ and record/posted/,
 #   context list --prefix for each key the seam's rs_key reads, context get,
@@ -198,9 +199,14 @@
 set -uo pipefail
 
 PROG=state-entry
-# Run as a command: nothing is shared, whatever the environment holds.
-[ "${BASH_SOURCE[0]}" != "$0" ] || ENTRY_SHARED=
-if [ -z "${ENTRY_SHARED:-}" ]; then
+# Run as a command: nothing is shared, whatever the environment holds. return
+# works only in a sourced file. Comparing BASH_SOURCE with $0 isn't enough: they
+# differ for a command bash found through PATH.
+(return 0 2> /dev/null) || ENTRY_SHARED=
+if [ -n "${ENTRY_SHARED:-}" ]; then
+    declare -F lib_driver_check > /dev/null \
+        || { echo "$PROG: ENTRY_SHARED is set but state-common.sh isn't loaded" >&2; exit 2; }
+else
     ENTRY_SHARED=
     HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
     SESSION= SCOPE= NAME= REPO=
@@ -309,7 +315,8 @@ if [ "$CHECKED" = 0 ] && [ "$MODE" != list ] && [ "$OVERRIDE" = 0 ]; then
     # a pending mark isn't kept: its writer may change the coordinator row
     # before it writes record/meta again.
     if [ -s "$WD/meta.checked" ] && jq -e '.pending != true' "$WD/meta.checked" > /dev/null 2>&1; then
-        mv "$WD/meta.checked" "$ENTRY_SHARED/checked-$BEFORE_FIND"
+        # A copy that can't be kept costs the next entry its own whole check.
+        mv "$WD/meta.checked" "$ENTRY_SHARED/checked-$BEFORE_FIND" 2> /dev/null
     fi
 fi
 
@@ -728,9 +735,11 @@ fi
 # when it is posted, below, instead.
 # An alignment entry stays in the session, so it is scanned here, --on or not.
 PRIVATE=
-[ -n "$ENTRY_SHARED" ] || HOST_PRIVATE=
-if [ -n "$ON" ] && [ "$KIND" != alignment ]; then HOST_PRIVATE=; fi
-[ -n "$HOST_PRIVATE" ] || { [ -n "$ON" ] && [ "$KIND" != alignment ]; } || { HOST_PRIVATE=$(gh api --method GET "repos/$REPO" --jq .private 2> /dev/null < /dev/null) || lib_die2 "cannot read $REPO's visibility"; }
+if [ -n "$ON" ] && [ "$KIND" != alignment ]; then
+    HOST_PRIVATE=
+elif [ -z "$ENTRY_SHARED" ] || [ -z "${HOST_PRIVATE:-}" ]; then
+    HOST_PRIVATE=$(gh api --method GET "repos/$REPO" --jq .private 2> /dev/null < /dev/null) || lib_die2 "cannot read $REPO's visibility"
+fi
 if [ "$HOST_PRIVATE" = false ]; then
     printf '%s' "$TEXT" | jq -R -s -r -L "$HERE" 'include "state-schema"; text_named_repos | .[]' > "$WD/named" || lib_die2 "jq failed"
     while IFS= read -r r; do
