@@ -3966,11 +3966,13 @@ echo "--- coverage units: a command that fell back has no GitHub sign-in"
 # cov falls back and other is a plain command that runs after it, in the same
 # supervisor, so what other sees is the supervisor's environment once cov has
 # ended. Each writes which variables are set, never a value. The token is made
-# up, in the four variables and in the caller's gh config directory.
+# up, in the four variables and in the caller's gh config directory. The caller's
+# BASH_ENV file sets GH_TOKEN again in every bash that reads it.
 SO_TOKEN="made-up-token-$RANDOM$RANDOM"
 SO_CONF="$WORKDIR/caller-gh"
 mkdir -p "$SO_CONF"
 printf 'github.com:\n    oauth_token: %s\n    user: nobody\n' "$SO_TOKEN" > "$SO_CONF/hosts.yml"
+printf 'export GH_TOKEN="${GITHUB_TOKEN:-}"\n' > "$WORKDIR/so-bashenv"
 SO_MAP=$(jq -cn --arg c "$WORKDIR/so-cov.rec" --arg o "$WORKDIR/so-other.rec" '{
     schema: "shirabe-verification-map/v1",
     commands: {cov: {run: ["bin/signin.sh", $c, "as-told"], timeout_secs: 5},
@@ -3979,9 +3981,9 @@ SO_MAP=$(jq -cn --arg c "$WORKDIR/so-cov.rec" --arg o "$WORKDIR/so-other.rec" '{
     coverage: [{id: "cov", run: ["bin/signin.sh", $c, "as-told"], class: "neutral"}]}')
 mkrepo "lci=so" "$SO_MAP"
 cat > bin/signin.sh <<'EOF'
-#!/bin/sh
+#!/usr/bin/env bash
 {
-    for v in GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN GH_HOST SO_MODE; do
+    for v in GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN GH_HOST BASH_ENV SO_MODE; do
         eval "s=\${$v+set}"
         echo "$v=${s:-unset}"
     done
@@ -4003,7 +4005,7 @@ so_case() {
     rm -f "$WORKDIR/so-cov.rec" "$WORKDIR/so-other.rec"
     export LCI_STUB_CALLS="$WORKDIR/lci-$1.calls" LCI_STUB_EXIT="$3" LCI_STUB_UNITS="$4"
     GH_TOKEN=$SO_TOKEN GITHUB_TOKEN=$SO_TOKEN GH_ENTERPRISE_TOKEN=$SO_TOKEN GITHUB_ENTERPRISE_TOKEN=$SO_TOKEN \
-        GH_HOST=github.example GH_CONFIG_DIR=$SO_CONF SO_MODE=$2 SHIRABE_LOCAL_CI_RUNNER=$LCI_STUB start "$1"
+        GH_HOST=github.example GH_CONFIG_DIR=$SO_CONF BASH_ENV=$WORKDIR/so-bashenv SO_MODE=$2 SHIRABE_LOCAL_CI_RUNNER=$LCI_STUB start "$1"
     settle "$1"
     SO_HD=$(dirname "$(result_of "$1")")
 }
@@ -4011,13 +4013,13 @@ so_case() {
 # environment, and other saw the caller's sign-in, whole.
 so_signed_out() {
     local want
-    want=$(printf '%s=unset\n' GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN GH_HOST; echo "SO_MODE=set"; echo "entries=$2")
+    want=$(printf '%s=unset\n' GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN GH_HOST BASH_ENV; echo "SO_MODE=set"; echo "entries=$2")
     if [ "$(grep -v '^dir=' "$WORKDIR/so-cov.rec" 2>/dev/null)" = "$want" ] && ! grep -q -x -F "dir=$SO_CONF" "$WORKDIR/so-cov.rec"; then
         pass "$1: the command that fell back had no token variable and no signed-in config directory"
     else
         fail "$1: a command that falls back runs signed in; it saw: $(tr '\n' ' ' < "$WORKDIR/so-cov.rec" 2>&1)"
     fi
-    want=$(printf '%s=set\n' GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN GH_HOST SO_MODE; echo "dir=$SO_CONF"; echo "entries=1")
+    want=$(printf '%s=set\n' GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN GH_HOST BASH_ENV SO_MODE; echo "dir=$SO_CONF"; echo "entries=1")
     [ "$(cat "$WORKDIR/so-other.rec" 2>/dev/null)" = "$want" ] \
         && pass "$1: the supervisor's environment is unchanged after it" \
         || fail "$1: the command after it saw: $(tr '\n' ' ' < "$WORKDIR/so-other.rec" 2>&1)"
@@ -4073,6 +4075,14 @@ expect_rc "answered" 0
 [ ! -e "$WORKDIR/so-cov.rec" ] && ! grep -q 'fell back' "$SO_HD/supervisor.log" "$WORKDIR/verdict.err" \
     && pass "answered: the command didn't run here and no line says it fell back" \
     || fail "answered: it ran here, or a line says it fell back: $(cat "$SO_HD/supervisor.log" "$WORKDIR/verdict.err")"
+
+# One that fell back and can't start is named too, and nothing says it ran.
+mkrepo "lci=so-gone" '{"schema":"shirabe-verification-map/v1","commands":{"cov":{"run":["bin/gone.sh"]}},"entries":[],"default":["cov"],"coverage":[{"id":"cov","run":["bin/gone.sh"],"class":"neutral"}]}'
+so_case s-so-gone 0 2 ''
+expect_rc "signed out, no program" 4
+so_says "signed out, no program" "the local runner exited 2"
+grep -q 'ran here' "$WORKDIR/verdict.err" && fail "signed out, no program: the verdict says it ran: $(cat "$WORKDIR/verdict.err")" \
+    || pass "signed out, no program: the verdict doesn't say it ran"
 
 SO_FOUND=$(grep -rlF "$SO_TOKEN" "$WORKDIR" 2>/dev/null | grep -v -x -F "$SO_CONF/hosts.yml")
 [ -z "$SO_FOUND" ] && pass "signed out: the token is in no output, log or record" \

@@ -604,12 +604,14 @@
 # have none under the runner, so a test that reaches the real gh doesn't spend
 # the account's hourly quota. The variables gh takes a token from are unset, and
 # so is GH_HOST, since a named host makes gh look for its token in the system
-# keyring. GH_CONFIG_DIR is an empty directory made for the command. The rest of
-# its environment is the caller's, and the supervisor and the other commands
-# keep the sign-in. `gh auth token` and `gh auth git-credential` read the
-# keyring whatever these say. The supervisor's log gets one line, `<id> fell
-# back from the local runner and runs here without a GitHub sign-in: <reason>`,
-# and the verdict (check-verification.sh) names the command and reason too.
+# keyring. BASH_ENV and ENV are unset, as the runner does, since the file they
+# name could set a token again. GH_CONFIG_DIR is an empty directory made for the
+# command. The rest of its environment is the caller's, and the supervisor and
+# the other commands keep the sign-in. `gh auth token` and `gh auth
+# git-credential` read the keyring whatever these say. The supervisor's log gets
+# one line, `<id> fell back from the local runner to a run here without a GitHub
+# sign-in: <reason>`, whether or not the command then starts, and the verdict
+# (check-verification.sh) names the command and reason too.
 # A unit is never run both ways. The result for the head is reused as any
 # result is (step 2), so the runner runs once per head and merge-base.
 #
@@ -1762,7 +1764,7 @@ EOF
 # supervisor's own environment is never touched. Not `env -u`, which would take
 # a program path holding a `=` for an assignment.
 # shellcheck disable=SC2016 # expanded by the bash that runs it
-SIGNED_OUT_SH='unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN GH_HOST
+SIGNED_OUT_SH='unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN GH_HOST BASH_ENV ENV
 export GH_CONFIG_DIR="$1"
 shift
 exec "$@"'
@@ -1924,6 +1926,7 @@ supervise() {
         sumf="$dir/$i-$safe.suites.json"
         rm -f "$sumf"
         form=$(jq -r --argjson i "$i" '.invocations[$i].timeout_form // empty' "$RUN")
+        [ -z "$fallback" ] || echo "run-verification: $id fell back from the local runner to a run here without a GitHub sign-in: ${fallback//$'\n'/ }" >&2
         if ! prog=$(verification_exec_resolve "$ROOT" "${argv[0]}"); then
             jq -cn --arg id "$id" --argjson i "$i" --slurpfile run "$RUN" --arg log "$log" --arg fb "$fallback" \
                 '{id: $id, check: $run[0].invocations[$i].check, argv: $run[0].invocations[$i].argv, exit_status: null, duration_secs: 0,
@@ -1935,7 +1938,6 @@ supervise() {
         fi
         argv[0]=$prog
         if [ -n "$fallback" ]; then
-            echo "run-verification: $id fell back from the local runner and runs here without a GitHub sign-in: ${fallback//$'\n'/ }" >&2
             # Without the directory the command gets a path that can't exist on
             # any host, never the caller's own config.
             ghdir="$dir/.unit-$i.gh"
