@@ -215,6 +215,14 @@ case "$1 $2" in
     "context remove")
         rm "$ST/ctx/$4" || exit 1
         ;;
+    # KOTO_NEXT_OUT is a tick's stdout, KOTO_NEXT_ERR its stderr and
+    # KOTO_NEXT_RC its exit status.
+    "next "*)
+        echo "koto $*" >>"$ST/calls.log"
+        [ -z "${KOTO_NEXT_ERR:-}" ] || printf '%s\n' "$KOTO_NEXT_ERR" >&2
+        printf '%s\n' "${KOTO_NEXT_OUT:-}"
+        exit "${KOTO_NEXT_RC:-0}"
+        ;;
     # A case that sets KOTO_STATE puts the run at that state.
     "status "*)
         [ -n "${KOTO_STATE:-}" ] || exit 64
@@ -4105,6 +4113,7 @@ sreset() {
     rm -f "$ST/ctx/brief_input.json" "$ST/ctx/dispatch_topic" "$ST/ctx/coord/dispatch_check.json" "$ST/ctx/coord/pick.json"
     printf '%s' "${1:-$SUCC_INPUT}" >"$ST/ctx/successor_input.json"
     export NIWA_NAME=$SUCC_S RECORD_ROLE=manager
+    unset KOTO_NEXT_OUT KOTO_NEXT_ERR KOTO_NEXT_RC
     unset CL_FACTS_RC CL_SCOPE CL_ROADMAP CL_NAME CL_REPO CL_FENCE_BY SUCC_ROW SUCC_WRITE_RC SUCC_WRITE_ON DN_LINE DN_RC DN_ERR
 }
 srun() { (cd "$W/inst" && DC_COORD_LOG="$T/coord-log-succ.sh" DC_RECORD_STATE="$T/state-stored-set-succ.sh" bash "$S" --session coord --successor "$@"); }
@@ -4205,6 +4214,38 @@ sreset; export KOTO_STATE=roadmap_close_step
 OUT=$(srun 2>"$T/err"); RC=$?
 eq  "handover: a run that is closing still dispatches" "0 session=$SUCC_S" "$RC $OUT"
 if [ -e "$ST/ctx/coord/handover_by" ]; then bad "handover: ... and keeps no deadline, since it ends" "$(cat "$ST/ctx/coord/handover_by")"; else ok "handover: ... and keeps no deadline, since it ends"; fi
+
+# From rotation_end the dispatch submits `reasoning: written` itself. Only a
+# tick that exited 0 ended the run: koto's push_owed answer has a `state` too,
+# whether `applied` is false or true (tsukumogami/koto#1199). The copied
+# skill's state-stored-set.sh, which the dispatch asks whether the reasoning is
+# written, answers yes for these cases.
+SSS="$DW/skills/coordinate/scripts/state-stored-set.sh"
+mv "$SSS" "$T/state-stored-set.kept"
+printf '#!/usr/bin/env bash\nexit 0\n' >"$SSS"
+sreset; export KOTO_STATE=rotation_end KOTO_NEXT_OUT='{"action":"done","state":"done_succeeded"}'
+OUT=$(srun 2>"$T/err"); RC=$?
+eq  "rotation_end: a tick that exits 0 ends the run" "0 session=$SUCC_S ended=done_succeeded" "$RC $(tr '\n' ' ' <<<"$OUT" | sed 's/ $//')"
+lacks "rotation_end: ... with nothing unconfirmed" "$(cat "$T/err")" "wasn't confirmed"
+for applied in false true; do
+    sreset; export KOTO_STATE=rotation_end KOTO_NEXT_RC=3 KOTO_NEXT_ERR="koto: nothing was written, run the command again"
+    export KOTO_NEXT_OUT='{"applied":'$applied',"code":"push_owed","error":"the write is kept on this host","state":"rotation_end"}'
+    OUT=$(srun 2>"$T/err"); RC=$?
+    eq  "rotation_end, push_owed applied $applied: the dispatch stands, with no ended=" "0 session=$SUCC_S" "$RC $OUT"
+    has "rotation_end, push_owed applied $applied: ... saying the step wasn't confirmed" "$(cat "$T/err")" "reasoning: written wasn't confirmed"
+    has "rotation_end, push_owed applied $applied: ... with koto's exit status and code" "$(cat "$T/err")" "koto exited 3, push_owed"
+    has "rotation_end, push_owed applied $applied: ... and its stderr" "$(cat "$T/err")" "koto: nothing was written, run the command again"
+done
+# A refusal in an error object names its code; no state at all is no end either.
+sreset; export KOTO_STATE=rotation_end KOTO_NEXT_RC=2 KOTO_NEXT_OUT='{"error":{"code":"terminal_state"}}'
+OUT=$(srun 2>"$T/err"); RC=$?
+eq  "rotation_end, a refused tick: no ended=" "0 session=$SUCC_S" "$RC $OUT"
+has "rotation_end, a refused tick: ... naming koto's code" "$(cat "$T/err")" "koto exited 2, terminal_state"
+sreset; export KOTO_STATE=rotation_end
+OUT=$(srun 2>"$T/err"); RC=$?
+eq  "rotation_end, an empty answer: no ended=" "0 session=$SUCC_S" "$RC $OUT"
+has "rotation_end, an empty answer: ... saying the step wasn't confirmed" "$(cat "$T/err")" "reasoning: written wasn't confirmed"
+mv "$T/state-stored-set.kept" "$SSS"
 unset KOTO_STATE
 
 # The successor input's launch profile reaches niwa as --profile <name> when
