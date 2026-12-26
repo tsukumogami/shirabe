@@ -72,7 +72,7 @@ use std::path::Path;
 
 use serde_json::{json, Value};
 
-use super::{content, koto, Failure};
+use super::{content, koto, CauseKind, Failure};
 use crate::question_guard::{
     parse_timestamp, NOT_TYPED_ORIGIN_KINDS, NOT_TYPED_TURN_ORIGINS, QUESTION_TOOL,
     TYPED_PROMPT_SOURCES,
@@ -252,8 +252,10 @@ pub enum Doubt {
     /// A later message is longer than one refusal can print, so the harness
     /// would cut it.
     TooLong,
-    /// The record after the pick can't be read.
-    Record,
+    /// The record after the pick can't be read: `Unread` when a read failed
+    /// or its last line is still being written, `Refused` when a whole line
+    /// there is one no read can take.
+    Record(CauseKind),
     /// The record doesn't say which turn the pick was made in, or can't be
     /// read as far as the pick.
     Place,
@@ -263,6 +265,21 @@ impl Doubt {
     /// The refusal for a pick this doubt keeps from being recorded. It never
     /// says what a later message held.
     pub fn refusal(self, identity: &str) -> Failure {
+        let kind = match self {
+            Doubt::Record(kind) => kind,
+            // It covers both a record that doesn't say and one that can't be
+            // read as far as the pick.
+            Doubt::Place => CauseKind::Unclear,
+            Doubt::AskedAgain
+            | Doubt::Secret
+            | Doubt::Origin
+            | Doubt::Unshowable
+            | Doubt::TooLong => CauseKind::Refused,
+        };
+        self.message(identity).cause_kind(kind)
+    }
+
+    fn message(self, identity: &str) -> Failure {
         let why = match self {
             Doubt::AskedAgain => return Failure::refused(
                 "turn",
@@ -276,7 +293,12 @@ impl Doubt {
             Doubt::Origin => "this session's record doesn't say who started a later turn or sent a later message, so whether the owner has typed something since can't be told",
             Doubt::Unshowable => "a message the owner has typed since can't be shown in full here (it holds something other than text, or has no id), so nobody can say it leaves the pick standing",
             Doubt::TooLong => "a message the owner has typed since, or may have, is too long to be printed here whole, so nobody can say it leaves the pick standing",
-            Doubt::Record => "this session's record can't be read after the pick, so whether the owner has typed something since can't be told",
+            Doubt::Record(CauseKind::Refused) => "this session's record can't be read after the pick, so whether the owner has typed something since can't be told",
+            Doubt::Record(_) => return Failure::refused(
+                "turn",
+                format!("the prompt for {identity} was answered in an earlier turn, and this session's record couldn't be read after the pick just now, so whether the owner has typed something since can't be told. The pick is not recorded and the question stays open: run the same command again, and put the question to the owner again if it is refused this way each time"),
+            )
+            .with("identity", json!(identity)),
         };
         Failure::refused(
             "turn",
@@ -1023,7 +1045,25 @@ fn is(v: &Value, key: &str, want: &str) -> bool {
 /// the bound, or a failed read, counts anywhere.
 /// A pick the record can't place has an empty `turn` and doubt `Place`.
 pub fn read(path: &Path, call: &str, position: usize) -> Option<Pick> {
-    let mut reader = BufReader::with_capacity(1 << 16, File::open(path).ok()?);
+    look(path, call, position).0
+}
+
+/// [`read`], and whether the record could be opened and read: when it
+/// couldn't, another read may find what this one didn't.
+pub fn look(path: &Path, call: &str, position: usize) -> (Option<Pick>, bool) {
+    let Ok(file) = File::open(path) else {
+        return (None, false);
+    };
+    let mut reader = BufReader::with_capacity(1 << 16, file);
+    let mut failed = false;
+    // A line that ends is never written again, so what it holds stays.
+    let bad = |line: &[u8]| {
+        Some(if line.ends_with(b"\n") {
+            CauseKind::Refused
+        } else {
+            CauseKind::Unread
+        })
+    };
     let mut line = Vec::new();
     let mut end = 0u64;
     let mut called = false;
@@ -1040,17 +1080,21 @@ pub fn read(path: &Path, call: &str, position: usize) -> Option<Pick> {
             .take(MAX_LINE + 1)
             .read_until(b'\n', &mut line)
         {
-            Ok(0) => break false,
+            Ok(0) => break None,
             Ok(n) if n as u64 <= MAX_LINE => n,
-            _ => break true,
+            Ok(_) => break Some(CauseKind::Refused),
+            Err(_) => {
+                failed = true;
+                break Some(CauseKind::Unread);
+            }
         };
         let from = end;
         end += n as u64;
         let e = match serde_json::from_slice::<Value>(&line) {
             Ok(e) if e.is_object() || !called => e,
-            Ok(_) => break true,
+            Ok(_) => break bad(&line),
             Err(_) if !called || line.trim_ascii().is_empty() => continue,
-            Err(_) => break true,
+            Err(_) => break bad(&line),
         };
         if e.get("isSidechain") == Some(&Value::Bool(true)) {
             continue;
@@ -1110,29 +1154,29 @@ pub fn read(path: &Path, call: &str, position: usize) -> Option<Pick> {
             }
             Some(t) if pick.is_some() => since.other_entry(&e, t, from),
             Some(_) => {}
-            None => break true,
+            None => break bad(&line),
         }
     };
     let (turn, end, at) = match pick {
         Some(p) if !p.0.is_empty() => p,
         // Placed nowhere: read past, but in no turn, or not reached.
-        Some((_, end, at)) => return Some(Pick::unplaced(end, at)),
-        None if unread => return Some(Pick::unplaced(end, None)),
-        None => return None,
+        Some((_, end, at)) => return (Some(Pick::unplaced(end, at)), !failed),
+        None if unread.is_some() => return (Some(Pick::unplaced(end, None)), !failed),
+        None => return (None, !failed),
     };
-    let ended = unread || since.prompted || since.turns.iter().any(|t| t.turn != turn);
-    Some(Pick {
+    let ended = unread.is_some() || since.prompted || since.turns.iter().any(|t| t.turn != turn);
+    let pick = Pick {
         end,
         at,
         asked_at,
         ended,
-        since: if unread {
-            Err(Doubt::Record)
-        } else {
-            since.settle(&turn)
+        since: match unread {
+            Some(kind) => Err(Doubt::Record(kind)),
+            None => since.settle(&turn),
         },
         turn,
-    })
+    };
+    (Some(pick), !failed)
 }
 
 #[cfg(test)]
@@ -1219,6 +1263,26 @@ mod tests {
 
     fn ids(want: &[&str]) -> Result<Vec<String>, Doubt> {
         Ok(want.iter().map(|s| s.to_string()).collect())
+    }
+
+    #[test]
+    fn a_doubts_refusal_says_whether_another_run_could_differ() {
+        for (doubt, kind) in [
+            (Doubt::Record(CauseKind::Unread), "unread"),
+            (Doubt::Record(CauseKind::Refused), "refused"),
+            (Doubt::Place, "unclear"),
+            (Doubt::AskedAgain, "refused"),
+            (Doubt::Secret, "refused"),
+            (Doubt::Origin, "refused"),
+            (Doubt::Unshowable, "refused"),
+            (Doubt::TooLong, "refused"),
+        ] {
+            let f = doubt.refusal("sid-a/000000000001");
+            assert_eq!(f.extra.get("cause_kind"), Some(&json!(kind)), "{doubt:?}");
+            assert_eq!(f.field.as_deref(), Some("turn"), "{doubt:?}");
+        }
+        let f = typed_since("sid-a/000000000001", &[], 0, false, "retry", 1);
+        assert!(!f.extra.contains_key("cause_kind"));
     }
 
     #[test]
@@ -1443,7 +1507,8 @@ mod tests {
         for line in ["[1]", "\"words\"", "{\"uuid\":\"u\"}", "{\"type\":3}", "{"] {
             let r = Record::new(&format!("{}{line}\n", lines(&[])));
             let got = read(&r.0, "c", 1).unwrap();
-            assert_eq!(got.since, Err(Doubt::Record), "{line}");
+            let refused = Err(Doubt::Record(CauseKind::Refused));
+            assert_eq!(got.since, refused, "{line}");
         }
     }
 
@@ -1698,7 +1763,8 @@ mod tests {
             "x".repeat(MAX_LINE as usize)
         );
         let r = Record::new(&long);
-        assert_eq!(read(&r.0, "c", 1).unwrap().since, Err(Doubt::Record));
+        let refused = Err(Doubt::Record(CauseKind::Refused));
+        assert_eq!(read(&r.0, "c", 1).unwrap().since, refused);
     }
 
     #[test]
@@ -1802,7 +1868,8 @@ mod tests {
         let text = format!("not json\n{}{{\"type\":\"us", lines(&[]));
         let r = Record::new(&text);
         let got = read(&r.0, "c", 1).unwrap();
-        assert_eq!(got.since, Err(Doubt::Record));
+        // The last line has no end yet, so it may still be being written.
+        assert_eq!(got.since, Err(Doubt::Record(CauseKind::Unread)));
     }
 
     #[test]

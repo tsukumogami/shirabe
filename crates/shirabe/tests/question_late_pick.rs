@@ -599,6 +599,7 @@ fn a_pick_the_record_places_in_no_turn_is_refused_flag_or_not() {
         let e = refused(&s, &answer(&s, "1", more));
         let msg = e["message"].as_str().unwrap();
         assert!(msg.contains("doesn't say which turn"), "{msg}");
+        assert_eq!(e["cause_kind"], json!("unclear"), "{e}");
     }
 }
 
@@ -608,6 +609,7 @@ fn a_repeat_of_the_question_in_the_picks_own_turn_replaces_the_pick() {
     let e = refused(&s, &answer(&s, "1", &[]));
     let msg = e["message"].as_str().unwrap();
     assert!(msg.contains("a later prompt put"), "{msg}");
+    assert_eq!(e["cause_kind"], json!("refused"), "{e}");
 }
 
 #[test]
@@ -659,6 +661,51 @@ fn a_pick_made_with_nobody_there_is_refused_whoever_types_later() {
     let out = answer(&s, "0", &["--unrelated-through", "m3"]);
     assert_eq!(out.status.code(), Some(9), "{out:?}");
     assert!(s.writes().is_empty(), "{:?}", s.writes());
+    let e = json(&out.stdout)["error"].clone();
+    assert_eq!(e["code"], json!("no_person_turn"), "{e}");
+    assert_eq!(e["cause_kind"], json!("refused"), "{e}");
+}
+
+#[test]
+fn an_unattended_pick_whose_record_cant_be_read_says_so() {
+    let s = session(&[]);
+    let record = s
+        .root
+        .join(format!("account/.claude/projects/late-pick/{HID}.jsonl"));
+    std::fs::remove_file(record).unwrap();
+    let out = answer(&s, "0", &[]);
+    assert_eq!(out.status.code(), Some(9), "{out:?}");
+    assert!(s.writes().is_empty(), "{:?}", s.writes());
+    let e = json(&out.stdout)["error"].clone();
+    assert_eq!(e["code"], json!("no_person_turn"), "{e}");
+    assert_eq!(e["cause_kind"], json!("unread"), "{e}");
+}
+
+#[test]
+fn a_pick_not_recorded_yet_says_what_was_picked_and_when() {
+    let s = session(&[]);
+    let mut rows = pick_rows("Postgres", &[notice("P3", 3)]);
+    rows[2]["timestamp"] = json!("2026-01-02T03:04:05.678Z");
+    write_rows(&s, &rows);
+    s.write("sleep", "decisions history\n");
+    let mut stopped = command(&s, "1", &[]);
+    stopped.env("SHIRABE_KOTO_CALL_TIMEOUT", "2");
+    let out = stopped.output().unwrap();
+    assert_eq!(out.status.code(), Some(10), "{out:?}");
+    let e = json(&out.stdout)["error"].clone();
+    assert_eq!(e["chosen"], json!("Postgres"), "{e}");
+    assert_eq!(e["picked_at"], json!("2026-01-02T03:04:05Z"), "{e}");
+
+    // Neither is made up when the record doesn't hold it.
+    rows[2].as_object_mut().unwrap().remove("timestamp");
+    rows[2]["toolUseResult"] = json!({"questions": [], "answers": {}});
+    write_rows(&s, &rows);
+    let out = stopped.output().unwrap();
+    assert_eq!(out.status.code(), Some(10), "{out:?}");
+    let e = json(&out.stdout)["error"].clone();
+    for field in ["chosen", "picked_at"] {
+        assert!(e.get(field).is_none(), "{field}: {e}");
+    }
 }
 
 #[test]
@@ -794,6 +841,7 @@ fn left_alone(s: &Standin, out: &Output) -> Value {
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     let e = json(&out.stdout)["error"].clone();
     assert_eq!(e["field"], json!("answered"), "{e}");
+    assert_eq!(e["cause_kind"], json!("refused"), "{e}");
     assert_eq!(
         e["closed_by"]["entry"],
         json!("elsewhere:000000000007"),
@@ -994,6 +1042,7 @@ fn a_late_pick_needs_koto_to_say_nothing_was_left_unread() {
         let msg = e["message"].as_str().unwrap();
         assert!(msg.contains(AGREED), "{msg}");
         assert!(msg.contains("doesn't report it"), "{msg}");
+        assert_eq!(e["cause_kind"], json!("unclear"), "{e}");
         assert!(msg.contains("Put the question to the owner again"), "{msg}");
     }
     let s = replied("Postgres", &[notice("P3", 3)]);
@@ -1008,6 +1057,8 @@ fn a_late_pick_is_refused_when_koto_names_a_part_it_left_unread() {
     holds(&s, |h| h["unread"] = json!([part, "odd"]));
     let e = in_the_way_flag_or_not(&s);
     assert_eq!(e["unread"], json!([part, "\"odd\""]), "{e}");
+    assert_eq!(e["entries"], json!([]), "{e}");
+    assert_eq!(e["cause_kind"], json!("unread"), "{e}");
     assert_eq!(e["pick"], json!("Postgres"), "{e}");
     let msg = e["message"].as_str().unwrap();
     assert!(msg.contains(AGREED), "{msg}");
@@ -1017,6 +1068,10 @@ fn a_late_pick_is_refused_when_koto_names_a_part_it_left_unread() {
     let e = in_the_way_flag_or_not(&s);
     assert_eq!(e["unread"].as_array().unwrap().len(), 6, "{e}");
     assert_eq!(e["more_unread"], json!(2), "{e}");
+    // An entry that was read stays in the way whatever the rest holds.
+    with_entries(&s, &[uncounted(MINUTE)]);
+    let e = in_the_way_flag_or_not(&s);
+    assert_eq!(e["cause_kind"], json!("refused"), "{e}");
 }
 
 #[test]
@@ -1172,6 +1227,7 @@ fn an_original_question_this_machine_doesnt_hold_stops_a_late_pick() {
     let msg = e["message"].as_str().unwrap();
     assert!(msg.contains(ORIGINAL), "{msg}");
     assert!(msg.contains("or more than one session claims it"), "{msg}");
+    assert_eq!(e["cause_kind"], json!("unclear"), "{e}");
     let s = gone(&[]);
     let out = stored(&s, &answer(&s, "1", &[]));
     assert_eq!(out["not_read"][0]["question"], json!(ORIGINAL), "{out}");
@@ -1184,6 +1240,7 @@ fn an_answer_koto_doesnt_count_stops_a_late_pick_whatever_its_time() {
         with_entries(&s, &[uncounted(ms)]);
         let e = in_the_way_flag_or_not(&s);
         assert_eq!(e["pick"], json!("Postgres"), "{e}");
+        assert_eq!(e["cause_kind"], json!("refused"), "{e}");
         let shown = &e["entries"][0];
         assert_eq!(shown["entry"], json!("elsewhere:000000000007"), "{e}");
         assert_eq!(shown["counted"], json!(false), "{e}");
@@ -1255,7 +1312,8 @@ fn a_list_koto_doesnt_print_isnt_an_empty_one() {
                     h.as_object_mut().unwrap().remove("entries");
                 }
             });
-            in_the_way(&s, &answer(&s, "1", &[]));
+            let e = in_the_way(&s, &answer(&s, "1", &[]));
+            assert_eq!(e["cause_kind"], json!("unread"), "{e}");
         }
     }
 }
@@ -1268,6 +1326,10 @@ fn a_question_closed_by_nothing_koto_names_takes_no_pick() {
         let e = in_the_way(&s, &answer(&s, "1", &[]));
         let msg = e["message"].as_str().unwrap();
         assert!(msg.contains("names nothing that closed it"), "{msg}");
+        assert_eq!(e["cause_kind"], json!("unclear"), "{e}");
+        // The question asked again names the choice and its day.
+        assert_eq!(e["chosen"], json!("Postgres"), "{e}");
+        assert!(e["picked_at"].is_string(), "{e}");
     }
 }
 
@@ -1277,6 +1339,7 @@ fn a_file_koto_cant_read_stops_a_late_pick_and_is_named_beside_the_latest() {
     with_entries(&s, &[unreadable()]);
     let e = in_the_way_flag_or_not(&s);
     assert_eq!(e["entries"][0]["entry"], json!("elsewhere:000000000008"));
+    assert_eq!(e["cause_kind"], json!("unread"), "{e}");
     let s = replied("Postgres", &[]);
     with_entries(&s, &[unreadable()]);
     let named = |v: &Value| {

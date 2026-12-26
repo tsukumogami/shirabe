@@ -174,7 +174,12 @@
 #                  fact is the pass's retry (owed-answer.sh --retry --json):
 #                  {kind: owed, status: ok|not_verified, state:
 #                  recorded|already_answered|owed|unconfirmed|
-#                  waiting_session|withdrawn, tries, cause, reason, read_at}
+#                  waiting_session|withdrawn|closed|needs_reading|ask_again|kept|
+#                  no_retry,
+#                  tries (null once no retry is stored), cause, reason, next (optional, the row's Next line
+#                  as this attempt left it), read_at}. ask_again's question
+#                  is listed under Blocked on you until koto shows it closed;
+#                  every other state but the first two stays Ongoing
 #   answers[]      optional: Standing answer rows citing a question,
 #                  {identity, what, owed (an owed-answer row covers it),
 #                  koto: the question read, as for decisions}
@@ -728,8 +733,19 @@ def changes_of($written):
   def owed_done: .fact != null and (.fact.status // "") == "ok" and (.fact.state == "recorded" or .fact.state == "already_answered");
   .owner_answers = [.owed_answers[] | select(owed_done)
       | answer_unit + ": " + (if .fact.state == "recorded" then "recorded in koto by this pass" else "koto already held it" end) + "; its Work row left"]
+  # An answer that has to be given again waits on the person. Its state comes
+  # from the attempt of this pass or, when that did not read it, from the
+  # Next line of the row, in the words owed-answer.sh writes for that state. A
+  # fact of owed can stand beside that line when another attempt held the lock.
+  | def asks_again: (.fact.state // "") as $s
+      | $s == "ask_again" or (($s == "" or $s == "owed") and ((.next // "") | startswith("answer it again: ")));
+  # The question in the words its decision entry has, else by identity.
+  def asked_unit($ds): .identity as $i
+      | ([$ds[] | select(.identity == $i) | .question | strings | select(. != "")][0]) // ("question `" + $i + "`");
+  .decisions as $ds
   # A question the owner has answered, with that answer owed to koto, waits on
-  # koto rather than on them: its owed row says so, under Ongoing.
+  # koto rather than on them: its owed row says so, under Ongoing. One asked
+  # again has its own row under Blocked on you, in place of that of its entry.
   | [.owed_answers[] | select(owed_done | not) | .identity] as $oids
   | def owed: . as $d | $d.identity != null and any($oids[]; . == $d.identity);
   .table = (
@@ -757,18 +773,29 @@ def changes_of($written):
        | {kind: "Ongoing", unit: .question, session: null, pr: null,
           status: ("closed in koto" + (if (.koto.outcome // "") != "" then " (" + .koto.outcome + ")" else "" end)),
           next: "the record settles it at its next decision step"}]
-    # An owner answer koto has not recorded yet: owed, retried, never dropped.
-    + [.owed_answers[] | select(owed_done | not)
+    + [.owed_answers[] | select((owed_done | not) and asks_again)
+       | {kind: "Blocked on you", unit: asked_unit($ds), session: null, pr: null,
+          status: ("decide again" + (if .fact != null and (.fact.status // "") != "ok" then "; " + unread_note(.fact) else "" end)),
+          next: (.fact.next // .next)}]
+    # An owner answer koto has not recorded yet: owed, never dropped.
+    + [.owed_answers[] | select((owed_done or asks_again) | not)
        | {kind: "Ongoing", unit: answer_unit, session: null, pr: null,
-          status: ("owner answered; not recorded in koto"
+          status: ("owner answered; "
+                   # One statement for a write whose outcome is unknown; the
+                   # cause, which quotes the command, stays in the Next line.
+                   + (if (.fact.status // "") == "ok" and .fact.state == "unconfirmed"
+                      then "not confirmed as recorded in koto, since the write\u0027s outcome isn\u0027t known" else "not recorded in koto" end)
                    + (if .fact != null and (.fact.status // "") == "ok" then
-                        (if (.fact.tries // null) != null then " (tries \(.fact.tries)" + (if (.fact.cause // "") != "" then ", last " + .fact.cause else "" end) + ")" else "" end)
+                        (if (.fact.tries // null) != null then " (tries \(.fact.tries)" + (if (.fact.cause // "") != "" and .fact.state != "unconfirmed" then ", last " + .fact.cause else "" end) + ")" else "" end)
                         + (if .fact.state == "waiting_session" then "; its retry waits on the session the owner answered in"
                            elif .fact.state == "withdrawn" then "; koto shows it withdrawn while the answer was owed"
-                           elif .fact.state == "unconfirmed" then "; recorded, not yet confirmed"
+                           elif .fact.state == "closed" then "; koto shows it closed, not shown to hold this answer"
+                           elif .fact.state == "needs_reading" then "; not retried until the coordinator reads what was typed after it"
+                           elif .fact.state == "no_retry" then "; nothing is retried, since no retry is stored"
+                           elif .fact.state == "kept" then "; koto refused it, and it is kept on this machine"
                            else "" end)
                       elif .fact != null then "; " + unread_note(.fact) else "" end)),
-          next: .next}]
+          next: (.fact.next // .next)}]
     # A standing answer row whose question koto still shows open, with no
     # owed-answer row retrying it.
     + [.answers[] | select(.koto != null and (.koto.status // "") == "ok" and .koto.open == true)

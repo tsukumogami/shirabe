@@ -3,8 +3,9 @@
 # argv-to-job lookup run-verification.sh --plan and --twins place commands by.
 # Part of the work-on skill
 #
-# run-verification.sh sources it; run as a command, it answers the same
-# questions as subcommands (Usage, below). It reads a ref's workflows through the coverage reader
+# run-verification.sh sources it, and so does verification-changed.sh, which
+# also reads the wfs.jsonl that ciaj_model leaves; run as a command, it answers
+# the same questions as subcommands (Usage, below). It reads a ref's workflows through the coverage reader
 # (scripts/ci-coverage-lib.sh: ccov_map_load, ccov_workflows_load,
 # ccov_model) and answers two questions: for each command, given as the argv
 # a step must run, which jobs of a pull request against the default branch run

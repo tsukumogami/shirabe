@@ -1391,13 +1391,14 @@ verdict_in_copy() { # <copy>
     cd "$FX/repo" && PATH="$SHIM_BIN:$PATH" "$1/skills/work-on/scripts/panel-scope.sh" --verdict scrutiny "$SESSION"
 }
 rf_test_stages "--verdict" panel/open-finding 1 panel/open-finding verdict_in_copy \
-    skills/work-on/scripts/panel-scope.sh
+    skills/work-on/scripts/panel-scope.sh skills/work-on/scripts/panel-scope-late.sh
 
 # The cited rule at warn doesn't soften its finding while panel/open-finding
 # is at block: the finding still prints at error, under the cited rule.
 STAGE_COPY="$RF_TEST_DIR/stage-copy"
 STAGE_LOG="$RF_TEST_DIR/stage-copy.log"
-if rf_test_stage_copy "$STAGE_COPY" commit/conventional-subject warn skills/work-on/scripts/panel-scope.sh; then
+if rf_test_stage_copy "$STAGE_COPY" commit/conventional-subject warn \
+    skills/work-on/scripts/panel-scope.sh skills/work-on/scripts/panel-scope-late.sh; then
     : > "$STAGE_LOG"
     OUT=$(cd "$FX/repo" && SHIRABE_FINDINGS_LOG="$STAGE_LOG" PATH="$SHIM_BIN:$PATH" \
         "$STAGE_COPY/skills/work-on/scripts/panel-scope.sh" --verdict scrutiny "$SESSION" 2>"$WORKDIR/stderr")

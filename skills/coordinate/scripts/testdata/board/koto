@@ -3,7 +3,10 @@
 # Serves hand-written session logs from $KOTO_BOARD_DIR/sessions/<S>/, keeps
 # context keys as files beside them (add, get, exists, and list with
 # --prefix; a get of a record/ key past the count in $KOTO_BOARD_DIR/get-fail-after
-# fails), serves `request get` from $KOTO_BOARD_DIR/requests/, and answers
+# fails, as does every context read of a session <S> with a file
+# $KOTO_BOARD_DIR/unreadable/<S>), serves `request get` from
+# $KOTO_BOARD_DIR/requests/ and `status <S>` from $KOTO_BOARD_DIR/status/ (a
+# running session unless a test wrote one; <S>.fail fails), and answers
 # `template compile` with a
 # path whose name is $KOTO_BOARD_HASH, which is what coord-log.sh provenance
 # compares with the header's template_hash. Anything else exits 9.
@@ -11,6 +14,13 @@ set -uo pipefail
 D=${KOTO_BOARD_DIR:?}
 printf '%s\n' "$*" >> "$D/koto.calls"
 case "${1-} ${2-}" in
+    "context get"|"context exists")
+        [ -e "$D/unreadable/${3-}" ] && { echo "koto stand-in: store unreadable" >&2; exit 2; } ;;
+esac
+case "${1-} ${2-}" in
+    status\ *)
+        [ -e "$D/status/$2.fail" ] && { echo "koto stand-in: store unreadable" >&2; exit 1; }
+        cat "$D/status/$2.json" 2>/dev/null || echo '{"current_state":"work","is_terminal":false}' ;;
     "session dir") [ -d "$D/sessions/${3-}" ] || exit 1; printf '%s\n' "$D/sessions/$3" ;;
     "context add")
         [ -f "$D/fail-context" ] && exit 1
