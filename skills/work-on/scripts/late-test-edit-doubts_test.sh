@@ -229,6 +229,7 @@ packet_has "the packet holds the acceptance criteria" "- [ ] greet prints withou
 if grep -qF "[no acceptance criteria" "$W/packet"; then bad "with criteria recorded, the packet doesn't say none are"; else ok "with criteria recorded, the packet doesn't say none are"; fi
 packet_has "the packet states the reason's limit" "of at most 1000 bytes"
 packet_has "the packet asks for cases that are gone" "Look for cases that are gone"
+packet_has "and to compare each check before and after" "Compare each check before and"
 packet_has "and says what one gone without cause is" "doesn't call for it, the answer is \`weakens\`"
 fixture_eq "the first plan" "late-r1 1" "$(jq -r '"\(.run) \(.plans)"' "$W/scope.json")"
 plan_read
