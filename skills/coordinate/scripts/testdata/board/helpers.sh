@@ -19,7 +19,7 @@ HASH=feedfacefeedfacefeedfacefeedfacefeedfacefeedfacefeedfacefeedface
 bt_setup() {
     local f S="$T/plugin/skills/coordinate/scripts"
     mkdir -p "$S" "$T/plugin/scripts/lib" "$T/plugin/skills/execute/scripts" "$T/plugin/skills/coordinate/koto-templates" "$T/bin" "$T/koto/sessions" "$T/koto/cache" "$T/state"
-    for f in board-lib.sh board-verdict.sh board-record.sh land-check.sh land-merge.sh merge-confirm.sh \
+    for f in board-lib.sh board-verdict.sh runs-superseded.jq board-record.sh land-check.sh land-merge.sh merge-confirm.sh \
              merged-facts.sh coord-log.sh coord-verdict.sh state-common.sh state-read.sh state-schema.jq \
              panel-evidence.sh merge-order-entry.sh pause-read.sh milestone.sh dispatch-common.sh state-entry.sh \
              authority-refresh.sh state-write-core.sh; do

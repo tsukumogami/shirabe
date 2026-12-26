@@ -15,6 +15,9 @@ shared	coord-log.sh
 shared	coordinate-open.sh
 shared	coordinate-open.wording.tsv
 shared	state-schema.jq
+# The rule for replaced runs, which board-verdict.sh and checks-read.sh each
+# read as text rather than source.
+shared	runs-superseded.jq
 
 # all <file under scripts/>: the file runs every suite, so a change to it, or
 # to any file it runs directly or through other scripts, runs every suite.
