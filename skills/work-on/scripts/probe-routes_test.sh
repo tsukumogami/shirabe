@@ -18,8 +18,8 @@
 # request reads.
 #
 #   1. Static: the variable, the edges, the gate commands, the ack field, the
-#      directive lines and directive_rules, the koto floor, and decider.mode
-#      and the registry's stages unchanged from the base.
+#      directive lines and directive_rules, the koto floor, the template's
+#      one decider mode, and the registry's stages unchanged from the base.
 #   2. Routes: each arm's marker state; the opt-in off and PROBE off run as a
 #      run without the probe (no probe files, no marker, no delivery, the
 #      probe gates passing, every directive equal to the probe-free
@@ -170,16 +170,18 @@ esac
 FLOOR=$(bash "$REAL_ROOT/scripts/assert-koto-floor.sh" --print-floor 2>/dev/null)
 check "shirabe's koto minimum is 0.59.1, which has directive_rules and capture_allow_empty (koto 0.31.0 and later)" "$FLOOR" 0.59.1
 
-# decider.mode and every existing registry stage, against the base branch when
-# it can be read, and against the modes this change shipped with otherwise.
-MODES=$(grep -nE '^ +mode: ' "$TEMPLATE" | sed 's/^[0-9]*://' | sort | uniq -c | tr -s ' ' | tr '\n' ';')
+# The template sets one decider mode, scrutiny_decider's, and it is shadow, so
+# no decider's answer acts on a run. A change to that is a change to this pin,
+# on a line of its own or inline in an answer's braces.
+MODES=$(grep -vE '^ *#' "$TEMPLATE" | grep -oE '\bmode: (shadow|never|veto|auto)\b' | tr '\n' ';')
+check "the only decider mode work-on.md sets is one shadow" "$MODES" "mode: shadow;"
+
+# Every existing registry stage, against the base branch when it can be read.
 BASE_REF=""
 for r in origin/main main; do
     git -C "$REAL_ROOT" rev-parse --verify --quiet "$r^{commit}" >/dev/null 2>&1 && { BASE_REF=$r; break; }
 done
 if [ -n "$BASE_REF" ] && git -C "$REAL_ROOT" cat-file -e "$BASE_REF:skills/work-on/koto-templates/work-on.md" 2>/dev/null; then
-    BMODES=$(git -C "$REAL_ROOT" show "$BASE_REF:skills/work-on/koto-templates/work-on.md" | grep -E '^ +mode: ' | sort | uniq -c | tr -s ' ' | tr '\n' ';')
-    check "every mode: line in work-on.md (decider.mode among them) is unchanged from $BASE_REF" "$MODES" "$BMODES"
     BSTAGES=$(git -C "$REAL_ROOT" show "$BASE_REF:references/rule-registry.json" | jq -r '.rules[] | "\(.id)=\(.stage // "-")"' | sort)
     HSTAGES=$(jq -r '.rules[] | select(.id | startswith("probe/") | not) | "\(.id)=\(.stage // "-")"' "$REAL_ROOT/references/rule-registry.json" | sort)
     if [ "$BSTAGES" = "$HSTAGES" ]; then
@@ -191,7 +193,7 @@ if [ -n "$BASE_REF" ] && git -C "$REAL_ROOT" cat-file -e "$BASE_REF:skills/work-
         fail "a registry stage moved: $(sed -n '1,5p' <<<"$MOVED" | tr '\n' ' ')"
     fi
 else
-    pass "SKIP: no base branch to compare the mode lines and registry stages with"
+    pass "SKIP: no base branch to compare the registry stages with"
 fi
 check "the probe's registry entries are at stage shadow" \
     "$(jq -r '[.rules[] | select(.id == "probe/ack-value" or .id == "probe/value-absent") | "\(.id)=\(.stage)"] | join(" ")' "$REAL_ROOT/references/rule-registry.json")" \
