@@ -90,10 +90,11 @@ there is no instance left. It archives what survived, the worker's last
 transcript and its koto sessions, along with `teardown.json`, and posts the
 cost entry. There is nothing left to remove. A stopped worker whose instance
 niwa no longer lists by the time of the seal is a removed pass too, not a
-defect. With `job -` no session survived, so it archives and posts
-nothing, and its last line still starts `teardown-pass: done`. A removed pass
-changes nothing about what you may run; it only means the script has less to
-do.
+defect. With `job -` no Claude Code session survived, so it archives and posts
+nothing, and its last line still starts `teardown-pass: done`. It still
+carries and names the open questions of the unit's koto sessions, and can
+refuse over one, as any pass does. A removed pass changes nothing about what
+you may run; it only means the script has less to do.
 
 Run the pass for a removed verdict even when someone else already archived
 the unit as they tore it down. The coordinator's retire reads only the archive

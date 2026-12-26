@@ -6695,8 +6695,9 @@ A verdict that says `removed yes` is a removed pass: the unit was torn down
 outside the pass. The agent runs the same command; the pass checks the pull
 requests, the handoff and that niwa and Claude Code list nothing for the
 unit, archives the surviving transcript and koto sessions, records the cost
-entry, and asks niwa nothing. With `job -` there is nothing to archive and its
-last line still says done. A verdict that says `handoff none` has no comment
+entry, and asks niwa nothing. With `job -` there is nothing to archive; the
+unit's open questions are still carried or named, and its last line still says
+done. A verdict that says `handoff none` has no comment
 to check; the pass appends a record entry in its place before it says done,
 and refuses if it can't. For any pass, removed or not, on `done` remove the
 holding row with `state-holding.sh --retire` (it confirms the done pass for

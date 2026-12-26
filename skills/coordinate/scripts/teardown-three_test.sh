@@ -17,6 +17,8 @@
 #     its instance, job and row are untouched;
 #   - w6 passed over again, twice, with a question of its worker waiting on a
 #     person: the question isn't carried and the record names it once;
+#   - the same for w10, whose Claude Code session was removed by hand, and a
+#     question missing from the person's list refuses before niwa is asked;
 #   - no other case routes anyone to a person: no question, no pending owner request,
 #     no surface or reserved-step wording in any pass output or record entry.
 #
@@ -327,8 +329,9 @@ cat >"$T/qkoto" <<EOF
 #!/usr/bin/env bash
 case "\$1 \$2 \$3 \$4" in
     "decisions open --at w6-run"|"decisions open --person=owner ") cat "$T/question.json" ;;
+    "decisions open --at w10-run") cat "$T/at.json" ;;
     "decisions carry "*) echo "koto \$*" >>"\$STUB/carries"; exit 1 ;;
-    "decisions raised w6-run ") echo '{"v":1,"session":"w6-run","needs":[]}' ;;
+    "decisions raised "*) echo '{"v":1,"session":"w6-run","needs":[]}' ;;
     "session origin "*) echo '{"origin":{"state":"root"}}' ;;
     *) exec koto "\$@" ;;
 esac
@@ -344,10 +347,29 @@ eq "the pass goes on past the question and ends as before (held)" "2 1" "$RC $(p
 WANT="Open question $QID stays with person:owner: its unit, w6, is being torn down and the session that asked is over, so this session acts on the answer. Read it with: koto decisions history $QID"
 eq "the record names the question left with the owner" "$WANT" "$(left_entries)"
 pass w6
-unset KOTO
 eq "a second pass ends the same way" 2 "$RC"
 eq "  ... and the record still names the question once" "$WANT" "$(left_entries)"
 [ ! -e "$STUB/carries" ] && ok "  ... and no pass tried to carry it" || bad "  ... and no pass tried to carry it" "$(cat "$STUB/carries")"
+
+echo "== w10 again, its session removed by hand, with a question waiting on a person =="
+# Claude Code lists no job for it, but its koto session is still in the store.
+echo '[]' >"$STUB/agents.json"
+rm -r "$T/ksess/w6-run"
+mkdir -p "$T/ksess/w10-run"
+jq -nc --arg e "$T/inst/w10" '{schema_version: 1, workflow: "w10-run", template_name: "work-on", template_source_file: "work-on.md", execution_dir: $e}' \
+    >"$T/ksess/w10-run/koto-w10-run.state.jsonl"
+QID=${QID%4}8
+jq -c --arg q "$QID" '.questions[0] |= (.identity = $q | .id = "000000000008" | .session = "w10-run")' "$T/question.json" >"$T/q.tmp"
+echo '{"v":1,"questions":[]}' >"$T/question.json"
+mv "$T/q.tmp" "$T/at.json"
+pass w10
+eq "a question missing from the person's list refuses the pass, before niwa is asked" "1 1 " "$RC $(cleanup_calls tsuku+w10) $(left_entries)"
+cp "$T/at.json" "$T/question.json"
+pass w10
+unset KOTO
+eq "with it there the pass asks niwa and ends as before (held)" "2 2" "$RC $(cleanup_calls tsuku+w10)"
+eq "  ... and the record names the question" \
+    "Open question $QID stays with person:owner: its unit, w10, is being torn down and the session that asked is over, so this session acts on the answer. Read it with: koto decisions history $QID" "$(left_entries)"
 grep -q 'destroy\|^claude rm' "$STUB/log" && bad "niwa destroy and claude rm were never called" "$(cat "$STUB/log")" || ok "niwa destroy and claude rm were never called"
 [ -z "$(cat "$T/violations" 2>/dev/null)" ] && ok "nothing was called outside the scratch root" || bad "nothing was called outside the scratch root" "$(cat "$T/violations")"
 done_tests teardown-three_test

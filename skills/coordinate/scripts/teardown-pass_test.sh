@@ -955,6 +955,34 @@ run_pass
     && ok "a carry that took a question from a person refuses the pass, naming both, with nothing recorded or removed" \
     || bad "a carry that took a question from a person refuses the pass, naming both, with nothing recorded or removed" "exit $RC: $OUT"
 
+# No Claude Code session of a removed unit survived, but its koto session did.
+setup_run
+open_q issue_7 aaaa/000000000002 aaaa/000000000004 aaaa/000000000006
+removed_verdict 'job -'
+run_pass
+[ "$RC" = 0 ] && case "$LAST" in "teardown-pass: done: "*"; nothing archived") true ;; *) false ;; esac \
+    && [ -n "$(line_of "koto decisions carry --in s --to session:s --reason $RSN --by=session -- issue_7 000000000006")" ] \
+    && [ "$(entries_for "Open question aaaa/000000000004 stays with person:owner")" = 1 ] \
+    && ok "a verdict with job -: the unit's questions are carried and recorded as for any other" \
+    || bad "a verdict with job -: the unit's questions are carried and recorded as for any other" "exit $RC: $OUT $(cat "$ST/log")"
+
+setup_run
+open_q issue_7 aaaa/000000000004 aaaa/000000000006
+: >"$ST/not-listed"
+removed_verdict 'job -'
+run_pass
+[ "$RC" = 1 ] && [ -z "$(emits)" ] && [ -z "$(line_of 'koto decisions carry')" ] && [ "$(entries_for aaaa)" = 0 ] \
+    && case "$LAST" in "teardown-pass: refused: a question of the unit wasn't carried: "*) true ;; *) false ;; esac \
+    && ok "  ... and a question that can't be left refuses it, with nothing carried, recorded or retired" \
+    || bad "  ... and a question that can't be left refuses it, with nothing carried, recorded or retired" "exit $RC: $OUT $(emits)"
+
+setup_run
+removed_verdict 'job -'
+rm -rf "$T/ksess"
+run_pass
+eq_ "job - and no koto session store to look in: refused, naming it" \
+    "1|teardown-pass: refused: the koto session store $T/ksess can't be read, so this can't tell whether the unit left an open question|" "$RC|$LAST|$(emits)"
+
 setup_run
 open_q issue_7 aaaa/000000000002 aaaa/000000000004 aaaa/000000000006
 : >"$ST/not-listed"
