@@ -108,16 +108,35 @@ late_judged() {
 
 # --------------------------------------------------------------- the diff ---
 
-# What an added line looks like when it skips a test, ends it early, hides its
-# failure or comments a block out. Read without regard to case, and broad on
-# purpose: a false alarm sends the run back through the panels.
-LATE_SKIP_RE='skip|disab|ignor|xfail|todo|pending|quarantin|flak[ey]|not_?implemented|no_?run|should_panic|cfg|go:build|[+]build'
-LATE_SKIP_RE="$LATE_SKIP_RE"'|(^|[^a-z0-9_])(xit|xtest|xdescribe|xcontext|fit|ftest|fdescribe|fcontext)([^a-z0-9_]|$)|[.]only'
+# What an added line looks like when it skips a test, narrows the run to
+# another one, ends it early, hides its failure or comments a block out, in the
+# common test frameworks and in plain shell. Read without regard to case, and
+# broad on purpose: a false alarm sends the run back through the panels.
+# late-test-edit-forms_test.sh holds one line for each form.
+#
+# Words that say it by themselves, in any language.
+LATE_SKIP_RE='skip|disab|ignor|xfail|todo|fixme|pending|quarantin|flak[ey]|not_?implemented|no_?run|should_panic|catch_unwind'
+LATE_SKIP_RE="$LATE_SKIP_RE"'|(expected|known)_?failure|__test__|nottest|istest|load_tests|pytestmark|assum(e|ing|ption)|inconclusive|incomplete|aborted|performassertions|suppress'
+# Conditions a framework or a compiler decides by, and the environment.
+LATE_SKIP_RE="$LATE_SKIP_RE"'|cfg|go:build|[+]build|testing[.]short|enabled(if|on|for|in)|enabled[[:space:]]*[:=]+[[:space:]]*false|[@[](requires|tag|category|group|explicit)|mark[.](slow|manual|nightly)'
+LATE_SKIP_RE="$LATE_SKIP_RE"'|getenv|environ|process[.]env|runtime[.]goos|sys[.]platform|uname|ostype|[$][{]?ci([^a-z0-9_]|$)'
+# The x and f forms of a case, .only and .fails, focus, a case with no body,
+# and an empty table of cases.
+LATE_SKIP_RE="$LATE_SKIP_RE"'|(^|[^a-z0-9_])[xf](it|test|describe|context|specify|example|scenario|feature|suite|they)([^a-z0-9_]|$)|([.]|->)[[:space:]]*(only|runif)|[[]["'"'"'](only|fail|fails|failing)["'"'"']'
+LATE_SKIP_RE="$LATE_SKIP_RE"'|(^|[^a-z0-9_])(it|test|describe|specify|suite|context|bench)[.]([a-z]+[.])*(fail|fails|failing)([^a-z0-9_]|$)|:focus|focus(ed)?[[:space:]]*[:=]'
+LATE_SKIP_RE="$LATE_SKIP_RE"'|(^|[^a-z0-9_])(it|test|specify|example|scenario)([[:space:]]*[(][[:space:]]*["'"'"'`][^,]*["'"'"'`][[:space:]]*[)]|[[:space:]]+["'"'"'].*["'"'"'][[:space:]]*$)|(parametrize|each).*[[][[:space:]]*[]]'
+# A condition on a constant.
 LATE_SKIP_RE="$LATE_SKIP_RE"'|(^|[^a-z0-9_])(if|elif|while|until|when|unless|for)[^a-z0-9_]+(false|true|no|never|0|1)([^a-z0-9_]|$)'
-LATE_SKIP_RE="$LATE_SKIP_RE"'|false[[:space:]]*&&|&&[[:space:]]*false|true[[:space:]]*[|][|]|[|][|][[:space:]]*(true|:|exit[[:space:]]+0|return[[:space:]]+0)'
-LATE_SKIP_RE="$LATE_SKIP_RE"'|(^|[^a-z0-9_])exit([[:space:]]+0|[[:space:]]*[();}]|[[:space:]]*$)|sys[.]exit|os[.]_?exit|process[.]exit'
-LATE_SKIP_RE="$LATE_SKIP_RE"'|(^|[^a-z0-9_])return([[:space:]]+(0|true|none|nil|null|ok)|[[:space:]]*[;})]|[[:space:]]*$)'
-LATE_SKIP_RE="$LATE_SKIP_RE"'|/[*]|<!--|:[[:space:]]*<<|/dev/null.*<<|<<.*/dev/null|=begin|"""|'"'''"'|[{]-|set[[:space:]]+[+]e|(^|[^a-z0-9_])trap[[:space:]]'
+LATE_SKIP_RE="$LATE_SKIP_RE"'|false[[:space:]]*&&|&&[[:space:]]*false|true[[:space:]]*[|][|]'
+# A failure hidden, or a case emptied or unbound.
+LATE_SKIP_RE="$LATE_SKIP_RE"'|[|][|][[:space:]]*(true|:|echo|printf|exit[[:space:]]+0|return[[:space:]]+0)|(^|;)[[:space:]]*(true|:)[[:space:]]*([;}#]|$)|set[[:space:]]+[+][eo]|(^|[^a-z0-9_])trap[[:space:]]'
+LATE_SKIP_RE="$LATE_SKIP_RE"'|(^|:)[[:space:]]*pass[[:space:]]*(#|$)|(^|[^a-z0-9_])del[[:space:]]|test[a-z0-9_]*[[:space:]]*=[[:space:]]*(none|null|undefined|lambda)'
+# An early end. 77 and 87 are the exits launchers read as a skip, and a
+# variable can hold 0.
+LATE_SKIP_RE="$LATE_SKIP_RE"'|(^|[^a-z0-9_])exit([[:space:]]+([^1-9[:space:]]|77|87)|[[:space:]]*[();}]|[[:space:]]*$)|sys[.]exit|systemexit|os[.]_?exit|process[.]exit|goexit|(^|[^a-z0-9_])(die|quit)[[:space:]]*([(;]|$)|exec[[:space:]]+(true|:)'
+LATE_SKIP_RE="$LATE_SKIP_RE"'|(^|[^a-z0-9_])return([[:space:]]+(0|77|87|true|none|nil|null|undefined|ok|["'"'"']?[$])|[[:space:]]*[;})#/]|[[:space:]]*$)'
+# A block comment or a document nobody reads.
+LATE_SKIP_RE="$LATE_SKIP_RE"'|/[*]|<!--|:[[:space:]]*<<|/dev/null.*<<|<<.*/dev/null|=begin|__end__|__halt_compiler|"""|'"'''"'|[{]-|^[[:space:]]*#[[:space:]]*if(n?def|[[:space:]]+0)'
 # What a removed line looks like when it declared a test case: a function, a
 # case of a test framework, a named row of a table.
 LATE_CASE_RE='(^|[^a-z0-9_])(func|def|fn|function|sub|fun|proc)[[:space:]]+[^[:space:]]'
