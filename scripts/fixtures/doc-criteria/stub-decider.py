@@ -2,7 +2,7 @@
 """stub-decider.py -- a loopback stand-in for the decider, for
 scripts/doc-criteria_test.sh and scripts/doc-criteria-wiring_test.sh.
 
-Usage: stub-decider.py <dir>
+Usage: stub-decider.py <dir>, started by start-stub.sh beside it
 
 Listens on 127.0.0.1 at a free port and writes the port to <dir>/port once it
 listens. Every request is one line in <dir>/requests.jsonl:
@@ -25,6 +25,7 @@ test set.
 
 import json
 import os
+import socketserver
 import sys
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -88,9 +89,18 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
 
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def server_bind(self):
+        # HTTPServer's own also looks up the host's full name, which can be
+        # slow and which nothing here needs.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
 def main():
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    server.daemon_threads = True
+    server = Server(("127.0.0.1", 0), Handler)
     tmp = os.path.join(DIR, "port.tmp")
     with open(tmp, "w") as f:
         f.write(str(server.server_address[1]))
