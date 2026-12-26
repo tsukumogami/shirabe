@@ -136,8 +136,9 @@ CORE_LOCK= CORE_LOCK_WAIT=${CORE_LOCK_WAIT:-60}
 # core_lock <session>: take the session's record write lock
 # (state-read.sh rs_write_lock_path; shirabe#2059), a file created with bash's
 # noclobber (one O_EXCL open), holding `<pid> <epoch secs>`. A lock whose
-# holder is gone, or older than RS_LOCK_MAX_SECONDS, is taken over: renamed
-# aside and removed when the renamed copy still names the owner judged stale.
+# holder is gone, or whose process id a later process now has
+# (rs_lock_live), is taken over: renamed aside and removed when the renamed
+# copy still names the owner judged stale. Its age alone never makes it stale.
 # One a live writer holds is waited for, a second at a time, for at most
 # CORE_LOCK_WAIT seconds, then the write is refused record-changed (12), which
 # every caller retries on the fresh record. The lock is released by

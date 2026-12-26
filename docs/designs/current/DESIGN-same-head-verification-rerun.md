@@ -460,12 +460,14 @@ All paths are under `skills/work-on/`.
   it as empty. Eligible: status `done` or
   `timed-out` whose commands that didn't pass are only failed or timed-out ones (a
   failed command beside a timed-out one included; one skipped as
-  `skipped-no-signoff` counts neither way), with no command left unstarted
+  `skipped-no-signoff` counts neither way, and neither does a unit recorded as
+  `definition-changed`), with no command left unstarted
   by a budget stop and fewer than two ledger lines at this head and merge-base.
   Ineligible: any `runaway` or `not_started` command, a budget stop that left
   commands unstarted, `attended`, `dirty-tree`, `no-map`, `bad-map`,
   `supervisor-error`, and a result where nothing failed or timed out and
-  something was skipped (`ineligible skipped-no-signoff`). The ledger's
+  something was skipped (`ineligible skipped-no-signoff`) or a unit's
+  definition changed (`ineligible definition-changed`). The ledger's
   line count at the head and merge-base is the one counter: it sets the cap and
   the "attempt k" every message shows.
 - **`scripts/run-verification.sh`.**
