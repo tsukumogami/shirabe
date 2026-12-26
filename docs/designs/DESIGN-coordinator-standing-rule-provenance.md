@@ -1803,12 +1803,12 @@ the host is public before its checks, so it reads `repos/<host> --jq
 .private` once and the core reuses the answer rather than reading again
 (`state-write-core.sh:736`). For a host-cited row that read is the row's
 visibility read, so the row adds only ancestry and the file. The entry
-post's host read (`state-entry.sh:475`) is the entry's. Criteria, in
+post reuses the same answer and makes no host read of its own. Criteria, in
 `standing-rule-write_engine_test.sh`, records seeded alike, logs by `cmp`:
 
 - R26. The log of a `doc acme/widgets <path> <c>` write, less the log of an `inferred` write with the same What, is exactly the compare line and then the contents line.
 - R27. For `skill acme/gadgets <path> <c>` the difference is exactly `repos/acme/gadgets`, the compare, then the contents.
-- R28. An `inferred` write's log holds exactly two `repos/acme/widgets` reads: the writer's, which the core reuses, and the entry post's.
+- R28. An `inferred` write's log holds exactly one `repos/acme/widgets` read: the writer's, which the core and the entry post reuse.
 
 11. Exit codes for misuse. The script gives 64 for a flag a mode doesn't
 take or lacks and 65 for a value that breaks a rule

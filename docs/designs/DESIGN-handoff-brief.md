@@ -497,8 +497,8 @@ existing `shirabe work-summary compact` SessionStart hook:
   latest event that moved the work on is read from the run's event log, the
   `koto-<session>.state.jsonl` in the directory `koto session dir` prints,
   passing over reads, imports and keys a cloud sync copied in. A stale note
-  gets one more line: the note is stale, and rewriting it is the first step
-  after the compaction. Branch and pull
+  gets one more line: the note is stale, and the session rewrites it after
+  the compaction, once it has read it. Branch and pull
   request come from the ledger entry, which `note` filled at its last write;
   the hook makes no `gh` call. With no entry, it says no note is recorded and
   names the branch from `git` in the hook's working directory. The summary
@@ -516,12 +516,19 @@ existing `shirabe work-summary compact` SessionStart hook:
   verdict rides here as well as in the summary because a summary needn't
   repeat pre-compact's line, and a compaction can run without pre-compact at
   all; the SessionStart output is the one place the compacted session is
-  sure to read. It stays under 10,000
-  characters and never inlines the note or a skill. With no ledger entry, it
-  prints a generic line. That line says to work out the skill from the koto
-  session's name prefix (`deliver-`, `scope-`, `coordinate-`) and re-read its
-  `SKILL.md`, to run `koto status` in your worktree, and to read the note with
-  `handoff-brief.sh read --note`.
+  sure to read. Right before step 1, every form says that its steps come
+  before the task the summary names, even if another line says to resume it
+  directly or not to stop, and before answering a waiting message, since
+  Claude Code's own line after a summary says to carry on and the session
+  would otherwise have two first steps to pick from. It also says that calls
+  already shown after the summary may have been made before the compaction,
+  which a session can't see for itself, so it neither repeats that work nor
+  counts it as doing the steps. It stays under 10,000 characters and never
+  inlines the note or a skill. With no ledger entry, it prints a generic line.
+  That line says to run `koto status` in your worktree,
+  to work out the skill from the koto session's name prefix (`deliver-`,
+  `scope-`, `coordinate-`) and re-read its `SKILL.md`, and to read the note
+  with `handoff-brief.sh read --note`.
 
 A workspace installs both as instance hooks (`[claude.hooks] pre_compact`, and
 `session_start` with matcher `compact`). Each is a short script that runs the
@@ -1164,3 +1171,11 @@ reference states each.
   back to the same state. A note 37 minutes behind its run passed as current.
   And with the verdict only in pre-compact's line, nothing after the
   compaction said the note was stale unless the summary repeated it.
+- 2026-12-26: The re-anchor says, right before its step 1, that its steps come
+  before the task the summary names and before answering a waiting message, and
+  that calls already shown after the summary may have been made before the
+  compaction. pre-compact no longer calls the rewrite of a stale note the first
+  step, and the generic form and the one for an entry too long to show now start
+  with `koto status`. Two texts each named a different first step, Claude Code's
+  own line after a summary says to carry on, and a session can't see where the
+  compaction was, so it can take earlier calls for later work.
