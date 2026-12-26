@@ -13,6 +13,8 @@
 #   SKILL.md says the question tool blocks the session and the pass is
 #     bounded, with one prompt for needs and four needs at most in it, and
 #     never says to render until nothing is left
+#   SKILL.md says the reply starts with what is stopped, that who asked is not
+#     the stopped lane, and when "nothing needs a decision" may be said
 #   each command block that is a plain `shirabe question answer <identity>`,
 #     one for questions and one for needs, has the rule for an item without a
 #     reply on the line just above it
@@ -93,13 +95,17 @@ c=$(grep -ci 'escalat' "$SKILL")
 # The pass is bounded: SKILL.md says the question tool blocks the session,
 # that a coordinator never runs the pass as a standing wait, that an unscoped
 # pass opens one prompt for needs with four at most and no second one, and that
-# what is left stays on the record; it never sends the agent back to render until
+# what is left stays on the record. It also says how the reply starts and when
+# nothing needs a decision. It never sends the agent back to render until
 # nothing is left.
 SKILL_FLAT=$(flat "$SKILL")
 for phrase in "The question tool blocks this session" "one bounded pass" \
     "never as a standing wait" "stay open on the record" \
     "puts needs to them in one prompt, four needs at most" \
-    "never opens a second prompt for needs"; do
+    "never opens a second prompt for needs" \
+    "starts with what is stopped" \
+    "never take it, or any session's name, for the stopped lane" \
+    "only when the listing is complete and neither a question nor a step is open"; do
     case "$SKILL_FLAT" in
         *"$phrase"*) pass "SKILL.md says: $phrase" ;;
         *) fail "SKILL.md no longer says \"$phrase\"" ;;

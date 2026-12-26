@@ -68,6 +68,10 @@ again in the closing one, from what is still open then.
 - **Only waiting.** An open need whose `waiting` is 0 is an open step and comes
   after. Where no need records that a lane is stopped, say nothing about that
   lane, neither that it is stopped nor that it is running.
+- **Decision questions** come after the stopped needs, whatever their
+  `waiting`: the first line leads with steps only.
+- **A partial listing.** What is stopped comes first here too, and what step 1
+  says of the missing parts comes right after it, before anything else.
 - **Nothing to decide.** Say "nothing needs a decision", or words like it, only
   when the listing is complete and neither a question nor a step is open for
   the owner, one the person left unanswered included.
@@ -127,7 +131,8 @@ is unknown, not none, so print none of the headings below for it. Then:
   `answered` and `unseen` as below, then end the pass:
   `render --person owner` reads the same and would stop the same way.
 
-When `listing` is `partial`, say so first, in plain words, before any part:
+When `listing` is `partial`, say so in plain words before any part, right after
+the first line when that names something stopped:
 the listing is incomplete, and it names each part in `unread` with the
 message from its `<part>_error`. When `unread` names `tree`, `tree_unread`
 lists each part of the tree koto couldn't read, by `machine` and `reason`:
@@ -526,9 +531,7 @@ shirabe question render --need <identity>
 - **Asked for by the person.** Each need they asked for gets its own prompt, in
   turn, rendered right before it.
 
-Then record the replies as for a question, one need at a time.
-
-Record each need the person replied to. Leave one without a reply alone: it stays open.
+Record each need the person replied to, one at a time, as for a question. Leave one without a reply alone: it stays open.
 
 ```bash
 shirabe question answer <identity>

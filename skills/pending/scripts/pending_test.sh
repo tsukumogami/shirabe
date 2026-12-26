@@ -1201,10 +1201,11 @@ record_replies() {
 }
 # answer_as <harness id> <identity> -> $T/a.out, $RC
 answer_as() { CLAUDE_CODE_SESSION_ID="$1" q answer "$2" >"$T/a.out" 2>"$T/a.err"; RC=$?; }
-# holds <text>: whether the entry the last answer wrote holds it.
+# holds <identity> <text>: whether the entry the last answer wrote answers that
+# need with exactly that reply.
 holds() {
     koto decisions show "$(jq -r '.session // empty' "$T/a.out")" "$(jq -r '.id // empty' "$T/a.out")" 2>>"$T/stderr.log" \
-        | jq -e --arg w "$1" '[.. | strings | select(. == $w)] | length >= 1' >/dev/null
+        | jq -e --arg id "${1##*/}" --arg w "$2" '.decision.target.decision == $id and .decision.subject.text == $w' >/dev/null
 }
 # need_open <identity>: whether the listing still has it as an open need.
 need_open() {
@@ -1223,7 +1224,7 @@ record_replies "$h" '"Skip the push"' '"I fix it"' '"Use the old token"' '"Skip 
 got=
 for pair in "$N4|Skip the rerun" "$N2|I fix it" "$N1|Skip the push" "$N3|Use the old token"; do
     answer_as "$h" "${pair%%|*}"
-    if [ "$RC" -eq 0 ] && [ "$(jq -r .reading "$T/a.out")" = verified ] && holds "${pair#*|}" && ! need_open "${pair%%|*}"; then
+    if [ "$RC" -eq 0 ] && [ "$(jq -r .reading "$T/a.out")" = verified ] && holds "${pair%%|*}" "${pair#*|}" && ! need_open "${pair%%|*}"; then
         got="$got+"
     else
         got="$got-"
@@ -1251,7 +1252,7 @@ open_still() {
         && jq -e --arg q "$1" '[(.answered, .kept, .unseen, .met) | .. | strings | select(. == $q)] | length == 0' "$T/pn.out" >/dev/null \
         && q render --need "$1" 2>>"$T/stderr.log" | jq -e '.prompts | length == 1' >/dev/null
 }
-if [ "$RC" -eq 0 ] && [ "$(jq -r .reading "$T/a.out")" = verified ] && holds "I restart it" && ! need_open "$N6" \
+if [ "$RC" -eq 0 ] && [ "$(jq -r .reading "$T/a.out")" = verified ] && holds "$N6" "I restart it" && ! need_open "$N6" \
     && open_still "$N5" && open_still "$N7"; then
     pass "of three needs in one prompt the one replied to is recorded, and the two left unanswered stay open, count as answered nowhere and render again"
 else
