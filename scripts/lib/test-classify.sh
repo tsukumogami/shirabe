@@ -91,6 +91,12 @@
 # panel-scope.sh --record asks the same question, so a judgment of a cut item
 # counts only when its seat cited reading the file. Always returns 0.
 #
+#   fenced <file>
+#
+# prints the file's text in a block it can't close, for text the packet's
+# writer didn't write. The visible text is left in <file>.vis, so a caller can
+# tell whether a character was dropped.
+#
 # The comparison with the red's record is a function of its own:
 #
 #   test_classify_red_changed <head> <red-record-file>
@@ -413,4 +419,21 @@ test_hunks_cut() {
         fi
     done < "$list"
     return 0
+}
+
+# fenced <file>: the file's text between two fences of backticks, each longer
+# than any backtick run the text holds, so the text can neither close its own
+# block nor start a heading of the packet's. Control characters other than
+# newline are dropped first.
+fenced() {
+    local n fence
+    LC_ALL=C tr -d '\000-\011\013-\037\177' < "$1" > "$1.vis"
+    n=$(LC_ALL=C awk '{ s = $0; while (match(s, /`+/)) { if (RLENGTH > m) m = RLENGTH; s = substr(s, RSTART + RLENGTH) } }
+                      END { print m + 0 }' "$1.vis")
+    [ "$n" -ge 3 ] || n=2
+    fence=$(printf '%*s' "$((n + 1))" '' | tr ' ' '`')
+    echo "${fence}text"
+    cat "$1.vis"
+    [ -z "$(tail -c 1 "$1.vis")" ] || echo
+    echo "$fence"
 }

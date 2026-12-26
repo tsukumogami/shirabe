@@ -55,7 +55,10 @@ interim acceptance rule (`scripts/lib/acceptance-rule.sh`) are retired.
 the review panels' record: an item is held while it is due for a panel, with
 no judgment of it at its content now, or carries an open `weakens` or
 `not_shown` finding, and the panel's re-verifier judges what a later commit
-made due. Sections below that describe the seat, the person path, the overrule
+made due. At the two counting states, an edit made after the panels judged can
+also be cleared by one judgment recorded in the panels' place, under the
+conditions in `skills/work-on/references/red-first.md` (A late edit, judged
+once in place). Sections below that describe the seat, the person path, the overrule
 or the rule library describe what this replaced.
 
 ## Context and Problem Statement
