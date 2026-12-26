@@ -1013,7 +1013,7 @@ if koto decisions answer --help 2>&1 | grep -q -- '--typed'; then
         && koto decisions history "$Q_KEPT" 2>/dev/null | jq -e '.open == true' >/dev/null; then
         pass "a typed reply kept from an earlier turn is not rerun in a later one, and its question stays open"
     else
-        fail "a typed reply kept from an earlier turn: add exit $RC: $(cat "$T/k.out" "$T/k.err" "$T/t.out" "$T/t.err"; koto decisions history "$Q_KEPT" 2>&1 | jq -c '{open, answer}' | head -c 800)"
+        fail "a typed reply kept from an earlier turn: add exit $RC: $(cat "$T/k.out" "$T/k.err" "$T/t.out" "$T/t.err"; koto decisions history "$Q_KEPT" 2>&1 | jq -c '{open, answer}' 2>&1)"
     fi
 else
     echo "SKIP: this koto's decisions answer has no --typed -- the typed-answer cases did not run"

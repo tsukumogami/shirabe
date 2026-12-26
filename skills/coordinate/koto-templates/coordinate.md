@@ -4751,17 +4751,15 @@ write makes the check read `conflict`: the run goes to `record_conflict` with
 
 ## wait
 
-First, each time, check that this run has reconciled on this host:
+First, each time, check that this run has reconciled here:
 `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/reconcile-report-get.sh" --session {{SESSION_NAME}} --check`.
-Exit 3 means it was imported here and hasn't reconciled since: tick `moved`
-first, and take the event you came with on the tick after that. Then run
+Exit 3 means it hasn't since it was imported: tick `moved`
+first, then the event you came with. Then run
 `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/owed-answer.sh" --session {{SESSION_NAME}} --retry`
-for owed answers, in the background when `--list` prints a row, since each may
-take 600 seconds, and doing what it prints for one that is `needs_reading`, `ask_again` or `kept`
-(`references/loop.md`, An answer koto didn't record), and `shirabe question
-recheck --in {{SESSION_NAME}}`, which
-withdraws a need of yours already met. Run any `withdraw` it prints whose
-answer you no longer need.
+in the background for owed answers, doing what it prints
+(`references/loop.md`), and `shirabe question recheck --in {{SESSION_NAME}}`, which
+withdraws a need already met. Run any `withdraw` it prints whose
+answer you don't need.
 Then `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/wait-watch.sh" --check --session {{SESSION_NAME}}` (Waking, below).
 
 Tick on each message or notification and name the `event`, with the `unit` it is
