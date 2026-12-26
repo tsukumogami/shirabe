@@ -3061,7 +3061,9 @@
         "skills/work-on/scripts/late-test-edit_test.sh",
         "skills/work-on/scripts/late-test-edit-sent-back_test.sh",
         "skills/work-on/scripts/late-test-edit-head_test.sh",
-        "skills/work-on/scripts/late-test-edit-git-fails_test.sh"
+        "skills/work-on/scripts/late-test-edit-git-fails_test.sh",
+        "skills/work-on/scripts/late-test-edit-doubts_test.sh",
+        "skills/work-on/scripts/late-test-edit-forms_test.sh"
       ],
       "level": "gate",
       "timing": [

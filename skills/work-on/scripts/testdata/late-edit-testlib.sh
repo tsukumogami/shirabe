@@ -1,7 +1,8 @@
 # late-edit-testlib.sh -- sourced, never run: what the late-test-edit suites
 # share. Callers: late-test-edit_test.sh, late-test-edit-sent-back_test.sh,
-# late-test-edit-head_test.sh and late-test-edit-git-fails_test.sh, each of
-# which sources scripts/lib/koto-test-guard.sh first.
+# late-test-edit-head_test.sh, late-test-edit-git-fails_test.sh and
+# late-test-edit-doubts_test.sh, each of which sources
+# scripts/lib/koto-test-guard.sh first.
 #
 # It builds a throwaway repository and a session in a koto stand-in. The
 # panels' rounds are planned and recorded by the real panel-scope.sh, so the
@@ -82,6 +83,8 @@ case "$1" in
     *) echo "shim: unsupported $*" >&2; exit 2 ;;
 esac
 f="$SHIM_STORE/$3/$4"
+# The key a case says koto can't answer for.
+[ "$4" != "${SHIM_FAIL_KEY:-}" ] || { echo "shim: failing on $4" >&2; exit 2; }
 case "$2" in
     add) mkdir -p "$SHIM_STORE/$3"; cat > "$f" ;;
     get) [ -f "$f" ] || exit 1; cat "$f" ;;
@@ -91,7 +94,9 @@ case "$2" in
 esac
 SHIM
 # gh answers from two files, $GH_ANSWERS/checks and $GH_ANSWERS/head, and
-# refuses everything else; nothing here may reach GitHub. Each call is logged.
+# refuses everything else; nothing here may reach GitHub. With a file named
+# $GH_ANSWERS/silent it exits 0 on the checks and prints nothing. Each call is
+# logged.
 export GH_ANSWERS="$W/gh"
 mkdir -p "$GH_ANSWERS"
 : > "$GH_ANSWERS/calls"
@@ -100,6 +105,7 @@ cat > "$BIN/gh" <<'SHIM'
 echo "$*" >> "$GH_ANSWERS/calls"
 case "$1 $2" in
     "pr checks")
+        [ ! -f "$GH_ANSWERS/silent" ] || exit 0
         [ -f "$GH_ANSWERS/checks" ] || { echo "gh stand-in: refused: $*" >&2; exit 1; }
         [ -s "$GH_ANSWERS/checks" ] || { echo "no checks reported on the 'x' branch" >&2; exit 1; }
         cat "$GH_ANSWERS/checks"; exit 0 ;;
@@ -241,7 +247,7 @@ case_of() {
     git checkout -q -B "b-$S" "$JUDGED"
     cp -R "$STORE/judged" "$STORE/$S"
     spend "$S"
-    rm -f "$GH_ANSWERS/checks" "$GH_ANSWERS/head"
+    rm -f "$GH_ANSWERS/checks" "$GH_ANSWERS/head" "$GH_ANSWERS/silent"
     : > "$GH_ANSWERS/calls"
 }
 

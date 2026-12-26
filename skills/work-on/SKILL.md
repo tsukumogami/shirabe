@@ -1033,8 +1033,10 @@ leg, since one leg answers one session.
   the answer as a `late_edits` entry of `verdict_ledger.json`, which
   `--due-items` then reads. `scripts/late-test-edit_test.sh`,
   `scripts/late-test-edit-sent-back_test.sh`,
-  `scripts/late-test-edit-head_test.sh` and
-  `scripts/late-test-edit-git-fails_test.sh` are its harnesses.
+  `scripts/late-test-edit-head_test.sh`,
+  `scripts/late-test-edit-git-fails_test.sh`,
+  `scripts/late-test-edit-doubts_test.sh` and
+  `scripts/late-test-edit-forms_test.sh` are its harnesses.
 - `scripts/review-level.sh init|set|set-from-facts|facts|check|slice|report|level` — the run's
   review level (`references/review-levels.md`). koto runs `init` in
   `analysis`'s action (and again, as a no-op safety net, in
