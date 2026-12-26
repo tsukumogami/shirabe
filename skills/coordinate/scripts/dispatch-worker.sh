@@ -619,7 +619,8 @@
 #   14 --successor from rotation_end before the rotation's reasoning is
 #      written (state-stored-set.sh --reasoning-file); nothing written. Once
 #      it is, the confirmed dispatch submits the run's `reasoning: written`
-#      itself and prints `ended=<state>` after `session=`
+#      itself and prints `ended=<state>` after `session=`. Without an `ended=`
+#      line that step wasn't confirmed, and stderr says so
 #
 # Environment: KOTO, NIWA (the binaries), DC_RECORD_HOLDING (the record's
 # script), DISPATCH_DEADLINE_SECS. bash 3.2; needs jq.
@@ -1516,19 +1517,23 @@ run_state() {
 # waits up to a minute for this before it cancels a run still at
 # rotation_end (coordinate-open.sh, handing_over_ended); a tick that koto
 # refuses because that start already ended or cancelled the run is said on
-# stderr, and the hand-over stands.
+# stderr, and the hand-over stands. Only a tick that exited 0 is reported as
+# the end: a push_owed answer (exit 3) carries a `state` too, the one the run is
+# still in, and its `applied` can be true for a write koto refused
+# (tsukumogami/koto#1199), so neither says the step was taken.
 rot_end_finish() {
-    local out st why
+    local out rc st why
     [ "${ROT_END:-0}" = 1 ] || return 0
     out=$("$KOTO" next "$SESSION" --with-data '{"reasoning":"written"}' --no-cleanup </dev/null 2>"$WORK/rot-end.err")
-    st=$(jq -r '.state // empty' <<< "$out")
-    if [ -n "$st" ]; then
+    rc=$?
+    st=$(jq -r '.state // empty' <<< "$out" 2>/dev/null)
+    if [ "$rc" = 0 ] && [ -n "$st" ]; then
         printf 'ended=%s\n' "$st"
     else
-        why=$(jq -r '.error.code // .error // empty' <<< "$out")
-        [ -n "$why" ] || why=$(head -1 "$WORK/rot-end.err")
-        printf '%s: the successor is dispatched, but %s did not take reasoning: written (%s); if koto says it is cancelled or at a terminal state, the successor has started and the hand-over is done\n' \
-            "$PROG" "$SESSION" "${why:0:200}" >&2
+        why=$(jq -r '(.error | objects | .code) // .code // (.error | strings) // empty' <<< "$out" 2>/dev/null)
+        printf '%s: the successor is dispatched, but reasoning: written wasn'"'"'t confirmed for %s (koto exited %s, %s); if koto says it is cancelled or at a terminal state, the successor has started and the hand-over is done; while `koto status %s` says rotation_end, run this dispatch again\n' \
+            "$PROG" "$SESSION" "$rc" "${why:-no code}" "$SESSION" >&2
+        [ ! -s "$WORK/rot-end.err" ] || head -c 2000 "$WORK/rot-end.err" | sed "s/^/$PROG: koto said: /" >&2
     fi
 }
 

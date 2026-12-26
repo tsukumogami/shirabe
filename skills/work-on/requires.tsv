@@ -49,6 +49,8 @@
 #   context exists  the impl_base test in record-changed-paths.sh and
 #                   has-commits.sh, and record-changed-paths.sh's fix_round.json
 #                   test, no flag
+#   context get/exists  also record-changed-paths.sh --check and its read-back
+#                   of changed_paths.txt after a failed write, no flag
 #   context remove  record-changed-paths.sh clears a stale changed_paths.txt,
 #                   no flag
 #   context exists/get/add are also panel-scope.sh's, which koto runs as each
