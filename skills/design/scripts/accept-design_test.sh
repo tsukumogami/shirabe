@@ -1,0 +1,355 @@
+#!/usr/bin/env bash
+# accept-design_test.sh -- can /design set a design to Accepted while a
+# reviewer's recorded verdict isn't a pass, or on a text no reviewer passed?
+#
+# The approval cases run what step 6.8 of
+# skills/design/references/phases/phase-6-final-review.md tells the agent to
+# run: when its first step names accept-design.sh they run that script, and
+# otherwise they make the plain status change the step asks for. So they check
+# the procedure an agent follows, not only the script.
+#
+# The session store and the `shirabe` are stand-ins: the koto from
+# scripts/lib/doc-check-testlib.sh, and a `shirabe transition` that rewrites
+# both status lines. One case uses the real `shirabe` when there is one, since
+# the text comparison has to survive the real transition.
+#
+# Usage: accept-design_test.sh
+# Exit codes: 0 all pass, 1 any failed, 2 the harness could not run.
+
+set -u
+. "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
+
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd -P)
+ROOT_DIR=$(cd "$SCRIPT_DIR/../../.." && pwd -P)
+SUT="$SCRIPT_DIR/accept-design.sh"
+PHASE6="$ROOT_DIR/skills/design/references/phases/phase-6-final-review.md"
+DOC=docs/designs/DESIGN-t.md
+S=design-t
+ARCH=research/phase6_architecture-review.md
+SEC=research/phase6_security-review.md
+TEXT=research/phase6_reviewed-text.md
+
+PASS_COUNT=0
+FAIL_COUNT=0
+pass() { printf 'PASS: %s\n' "$*"; PASS_COUNT=$((PASS_COUNT + 1)); }
+fail() {
+    printf 'FAIL: %s\n' "$*"
+    FAIL_COUNT=$((FAIL_COUNT + 1))
+    [ ! -s "$OUT" ] || sed 's/^/    /' "$OUT"
+}
+# ok <label> <condition command...>
+ok() { local l=$1; shift; if "$@"; then pass "$l"; else fail "$l"; fi; }
+
+for tool in git jq awk sed diff; do
+    command -v "$tool" >/dev/null 2>&1 || { echo "$tool is required to run this suite" >&2; exit 2; }
+done
+
+WORKDIR=$(mktemp -d "${TMPDIR:-/tmp}/accept-design-test.XXXXXX") || exit 2
+WORKDIR=$(cd -P "$WORKDIR" && pwd -P) || exit 2
+cleanup() { case "${WORKDIR:-}" in */accept-design-test.*) rm -rf "$WORKDIR" ;; esac; return 0; }
+ktg_on_exit cleanup
+OUT="$WORKDIR/out"
+: > "$OUT"
+
+REAL_SHIRABE=$(command -v shirabe 2>/dev/null || true)
+# shellcheck source=../../../scripts/lib/doc-check-testlib.sh
+. "$ROOT_DIR/scripts/lib/doc-check-testlib.sh"
+dct_setup "$WORKDIR"
+mkdir -p "$WORKDIR/transition-bin"
+cat > "$WORKDIR/transition-bin/shirabe" <<'STUB'
+#!/usr/bin/env bash
+[ "$1" = transition ] || exit 2
+echo "$*" >> "$STUB_LOG"
+awk -v to="$3" '/^status:/ && !f { print "status: " to; f = 1; next }
+    /^## Status/ { print; s = 1; next } s && NF { print to; s = 0; next } { print }' "$2" > "$2.new" && mv "$2.new" "$2"
+STUB
+chmod +x "$WORKDIR/transition-bin/shirabe"
+export PATH="$WORKDIR/transition-bin:$PATH"
+
+# --- fixtures -------------------------------------------------------------------
+
+# review <rule:verdict>...: a reviewer's file, one entry per argument.
+review() {
+    local a
+    printf 'Findings.\n\n```review-verdicts\n['
+    for a in "$@"; do
+        [ "$a" = "$1" ] || printf ','
+        printf '\n  {"rule_id": "%s", "section": "document", "verdict": "%s"}' "${a%%:*}" "${a#*:}"
+    done
+    printf '\n]\n```\n'
+}
+
+run() { ( cd "$REPO" && "$SUT" "$@" ) > "$OUT" 2>&1; }
+said() { grep -qF -- "$1" "$OUT"; }
+status_is() { grep -qx "status: $1" "$REPO/$DOC" && awk '/^## Status/ { s = 1; next } s && NF { print; exit }' "$REPO/$DOC" | grep -qx "$1"; }
+transitions() { grep -c '^transition' "$STUB_LOG"; }
+
+# design <name>: a repository with a design at Proposed and a live session.
+design() {
+    dct_repo "$1"
+    mkdir -p "$REPO/docs/designs"
+    cat > "$REPO/$DOC" <<'EOF'
+---
+schema: design/v1
+status: Proposed
+problem: |
+  A problem.
+---
+
+# DESIGN: t
+
+## Status
+
+Proposed
+
+## Solution Architecture
+
+The cache holds 100 entries.
+
+## Security Considerations
+
+Tokens are kept in memory.
+EOF
+    dct_commit "docs(design): add design for t"
+    dct_session "$S"
+}
+
+# round <architecture verdict> <security verdict>: both reviews on record, on
+# the text as it stands, the way steps 6.1 and 6.2 leave them.
+round() {
+    local d="$WORKDIR/reviews"
+    rm -rf "$d"; mkdir -p "$d"
+    [ ! -x "$SUT" ] || ( cd "$REPO" && "$SUT" reviewed-text --topic t --dir "$d" ) >/dev/null 2>&1
+    [ ! -f "$d/phase6_reviewed-text.md" ] || dct_put "$S" "$TEXT" < "$d/phase6_reviewed-text.md"
+    review rs-047:PASS "rs-048:$1" | dct_put "$S" "$ARCH"
+    review rs-051:PASS "rs-052:$2" | dct_put "$S" "$SEC"
+}
+
+edit() { sed "s/$1/$2/" "$REPO/$DOC" > "$REPO/$DOC.new" && mv "$REPO/$DOC.new" "$REPO/$DOC"; }
+
+# reread <seat> <approach-changed> <rule:verdict>...: one whole re-read.
+reread() {
+    local seat=$1 approach=$2 d="$WORKDIR/reread"
+    shift 2
+    rm -rf "$d"; mkdir -p "$d"
+    run start-reread --topic t --seat "$seat" --dir "$d" || return 1
+    cp "$d/phase6_$seat-packet.md" "$WORKDIR/packet"
+    { printf 'approach-changed: %s\n\n' "$approach"; review "$@"; } > "$d/phase6_$seat-recheck.md"
+    run record-reread --topic t --seat "$seat" --dir "$d"
+}
+
+# approve: what step 6.8 has the agent run once the verdict is Approved.
+approve() {
+    if awk '/^\*\*If approved:\*\*/ { on = 1 } on && /^2\. / { exit } on' "$PHASE6" | grep -qF 'accept-design.sh" accept'; then
+        run accept --topic t
+    else
+        ( cd "$REPO" && shirabe transition "$DOC" Accepted ) > "$OUT" 2>&1
+    fi
+}
+
+# --- the acceptance criteria -----------------------------------------------------
+
+design failed
+round PASS FAIL
+approve; RC=$?
+if status_is Accepted; then
+    fail "step 6.8 sets Accepted without looking at the recorded verdicts: the security reviewer failed this design"
+else
+    pass "a failed verdict with no later pass: step 6.8 leaves the design at Proposed"
+fi
+ok "  and it exits 1 and names the reviewer" eval '[ "$RC" -eq 1 ] && said "the security reviewer failed the design (rs-052)" && said "--seat security" && ! said "architecture reviewer"'
+edit 100 50
+approve
+ok "a fix nobody re-read doesn't lift the refusal" eval '! status_is Accepted && said "the security reviewer failed the design"'
+
+reread security no rs-052:FAIL
+approve
+ok "a failed re-read is refused, and counted" eval '! status_is Accepted && said "failed re-reads: 1"'
+edit 50 60
+reread security no rs-052:PASS
+BEFORE=$(dct_key "$S" "$ARCH" | cksum)
+approve; RC=$?
+ok "after that reviewer passes the fix the design is Accepted, with no new verdict from the other" \
+    eval '[ "$RC" -eq 0 ] && status_is Accepted && [ "$(dct_key "$S" "$ARCH" | cksum)" = "$BEFORE" ]'
+
+design other-seat
+round FAIL FAIL
+reread architecture no rs-048:PASS
+approve
+ok "one reviewer's pass doesn't stand in for the other's" eval '! status_is Accepted && said "the security reviewer failed" && ! said "the architecture reviewer failed"'
+
+design approach
+round PASS FAIL
+edit "The cache holds 100 entries" "There is no cache"
+reread security yes rs-052:PASS
+approve
+ok "a fix that changes the approach is refused until a full round, though the re-read passed" \
+    eval '! status_is Accepted && said "the security reviewer said the fix changes the approach" && said "both reviewers"'
+ok "  and no further re-read can lift it" eval '! reread security no rs-052:PASS && said "both reviewers" && ! run check --topic t'
+round PASS PASS
+approve
+ok "  and a full round that passes does" status_is Accepted
+round PASS FAIL
+ok "  and a pass from an earlier round doesn't count in a later one" eval '! run check --topic t && said "the security reviewer failed"'
+
+design clean
+round PASS PASS
+KEYS=$(ls "$STUB_KOTO_DIR/s/$S")
+approve; RC=$?
+ok "a design every reviewer passed is Accepted by the one command, which writes no key" \
+    eval '[ "$RC" -eq 0 ] && status_is Accepted && [ "$(transitions)" -eq 1 ] && [ "$(ls "$STUB_KOTO_DIR/s/$S")" = "$KEYS" ]'
+
+# --- a verdict that is missing or can't be read ------------------------------------
+
+# unread <label> <what the refusal says>
+unread() {
+    local label=$1 want=$2
+    approve
+    RC=$?
+    if [ "$RC" -eq 1 ] && ! status_is Accepted && said "$want" && said "both reviewers"; then pass "$label"; else fail "$label (exit $RC)"; fi
+}
+design missing
+round PASS PASS
+rm "$STUB_KOTO_DIR/s/$S/research_phase6_security-review.md"
+unread "a reviewer with no record isn't a pass" "the security reviewer's verdict is missing"
+
+# bad <label>: the security review is $WORKDIR/bad. Not on stdin: a pipeline
+# would run this in a subshell, and its failures would go uncounted.
+bad() {
+    round PASS PASS
+    dct_put "$S" "$SEC" < "$WORKDIR/bad"
+    unread "$1" "the security reviewer's verdict can't be read"
+}
+design unreadable
+echo "All good, PASS." > "$WORKDIR/bad"
+bad "a review with no verdict block isn't a pass"
+printf '```review-verdicts\n[{"rule_id": "rs-051"\n```\n' > "$WORKDIR/bad"
+bad "a block that isn't JSON isn't a pass"
+printf '```review-verdicts\n[]\n```\n' > "$WORKDIR/bad"
+bad "an empty block isn't a pass"
+review rs-051:PASS rs-052:MAYBE > "$WORKDIR/bad"
+bad "a verdict that is neither PASS nor FAIL isn't a pass"
+printf '```review-verdicts\n[{"rule_id": "rs-051", "section": "document", "verdict": "PASS"}, "FAIL"]\n```\n' > "$WORKDIR/bad"
+bad "an entry that isn't an object isn't skipped"
+{ review rs-051:PASS; printf '```review-verdicts\n[{"rule_id": "rs-051", "verdict": "FAIL"}'; } > "$WORKDIR/bad"
+bad "a last block cut off isn't replaced by an earlier one"
+
+# --- a design already under way when the script arrived ------------------------------
+
+design no-text
+round PASS PASS
+rm "$STUB_KOTO_DIR/s/$S/research_phase6_reviewed-text.md"
+unread "reviews from before the text was kept: refused, with the way on" "the text the reviewers read isn't on record"
+design no-session
+round PASS PASS
+rm -rf "$STUB_KOTO_DIR/s/$S"
+unread "a session that is gone: refused, with the way on" "the architecture reviewer's verdict is missing; the security reviewer's verdict is missing"
+
+# --- a pass on an older text ---------------------------------------------------------
+
+design older
+round PASS PASS
+edit "in memory" "on disk"
+approve
+ok "text changed after the last pass: refused, naming the section and that one reviewer is enough" \
+    eval '! status_is Accepted && said "in: Security Considerations" && said "one reviewer, of either seat"'
+edit 100 200
+reread architecture no rs-047:PASS
+ok "  the packet holds the diff and every section touched" \
+    eval 'grep -qx -- "-The cache holds 100 entries." "$WORKDIR/packet" && grep -qx "+Tokens are kept on disk." "$WORKDIR/packet" && ! grep -qF "# Your last report" "$WORKDIR/packet"'
+approve
+ok "  one reviewer's pass covers both edits" status_is Accepted
+
+design older-after-reread
+round PASS FAIL
+edit 100 200
+reread security no rs-052:PASS
+edit "in memory" "on disk"
+approve
+ok "text changed after a passing re-read: refused" eval '! status_is Accepted && said "in: Security Considerations"'
+reread security no rs-051:FAIL
+ok "  the next reviewer gets only the change since that pass" eval 'grep -qF "on disk" "$WORKDIR/packet" && ! grep -qF "200 entries" "$WORKDIR/packet"'
+approve
+ok "  and a reviewer who fails the change blocks it" eval '! status_is Accepted && said "the security reviewer failed the design (rs-051)"'
+
+design two-changes
+round PASS PASS
+: > "$WORKDIR/asked"
+for change in "100 200" "memory disk"; do
+    edit ${change% *} ${change#* }
+    run check --topic t
+    cat "$OUT" >> "$WORKDIR/asked"
+    reread architecture no rs-047:PASS
+done
+approve
+ok "two small changes after a pass, one after the other: two short reads, never a full round" \
+    eval 'status_is Accepted && [ "$(grep -c "one reviewer, of either seat" "$WORKDIR/asked")" -eq 2 ] && ! grep -qF "both reviewers" "$WORKDIR/asked"'
+
+design own-steps
+round PASS PASS
+sed 's/^problem: |/decision: |\
+  A decision.\
+problem: |/' "$REPO/$DOC" > "$REPO/$DOC.new" && mv "$REPO/$DOC.new" "$REPO/$DOC"
+( cd "$REPO" && shirabe transition "$DOC" Draft && shirabe transition "$DOC" Proposed )
+approve
+ok "step 6.5's own summaries and status moves aren't a change to read" status_is Accepted
+
+# --- the re-read's own rules -----------------------------------------------------------
+
+design rules
+round PASS FAIL
+D="$WORKDIR/rules"; mkdir -p "$D"
+edit 100 50
+run start-reread --topic t --seat security --dir "$D"
+ok "a failed seat's packet holds its questions, its report and the fix" \
+    eval 'grep -qx "rs-052" "$D/phase6_security-packet.md" && grep -qF "Findings." "$D/phase6_security-packet.md" && grep -qx "+The cache holds 50 entries." "$D/phase6_security-packet.md"'
+norecord() { # <label> <what it says>
+    run record-reread --topic t --seat security --dir "$D"; RC=$?
+    if [ "$RC" -eq 1 ] && said "$2" && said "nothing was recorded" && ! run check --topic t; then pass "$1"; else fail "$1 (exit $RC)"; fi
+}
+norecord "a re-read with no file is refused" "wrote no"
+review rs-052:PASS > "$D/phase6_security-recheck.md"
+norecord "a re-read that doesn't say whether the approach changed is refused" "approach-changed"
+printf 'approach-changed: no\n' > "$D/phase6_security-recheck.md"
+norecord "a re-read with no verdict is refused" "review-verdicts block"
+{ echo "approach-changed: no"; review rs-051:PASS; } > "$D/phase6_security-recheck.md"
+norecord "a re-read that skips the question it failed is refused" "rs-052"
+
+design undecided
+round PASS PASS
+( cd "$REPO" && KOTO_BIN=no-such-koto "$SUT" accept --topic t ) > "$OUT" 2>&1; RC=$?
+ok "no koto: exit 2, not Accepted" eval '[ "$RC" -eq 2 ] && ! status_is Accepted'
+run accept --topic t --force yes; RC=$?
+ok "no option skips the check" eval '[ "$RC" -eq 2 ] && ! status_is Accepted'
+edit "status: Proposed" "status: Draft"
+run accept --topic t; RC=$?
+ok "a Draft isn't accepted" eval '[ "$RC" -eq 1 ] && said "step 6.5" && ! grep -qx "status: Accepted" "$REPO/$DOC"'
+
+# --- the texts ------------------------------------------------------------------------
+
+DESIGN_TEXTS="$ROOT_DIR/skills/design/SKILL.md $ROOT_DIR/skills/design/references/design-format.md $ROOT_DIR/skills/design/references/lifecycle.md $PHASE6"
+label="every text that says how a design becomes Accepted names accept-design.sh"
+bad=""
+for f in $DESIGN_TEXTS; do grep -qF 'accept-design.sh' "$f" || bad="$bad ${f#"$ROOT_DIR"/}"; done
+: > "$OUT"
+if [ -z "$bad" ]; then pass "$label"; else fail "$label; missing in:$bad"; fi
+label="no /design text sets Accepted another way"
+if grep -nE 'shirabe transition [^ ]+ Accepted|Change status from "Proposed" to "Accepted"' $DESIGN_TEXTS > "$OUT"; then fail "$label"; else pass "$label"; fi
+
+# --- the real transition --------------------------------------------------------------
+
+if [ -n "$REAL_SHIRABE" ]; then
+    rm -f "$WORKDIR/transition-bin/shirabe"
+    ln -s "$REAL_SHIRABE" "$WORKDIR/transition-bin/shirabe"
+    design real
+    round PASS PASS
+    ( cd "$REPO" && shirabe transition "$DOC" Draft && shirabe transition "$DOC" Proposed ) > "$OUT" 2>&1
+    approve
+    ok "the real shirabe transition: its status moves aren't a change, and accept sets Accepted" status_is Accepted
+else
+    echo "note: no shirabe on PATH; the real-transition case didn't run"
+fi
+
+echo
+echo "accept-design_test: $PASS_COUNT passed, $FAIL_COUNT failed"
+[ "$FAIL_COUNT" -eq 0 ]
