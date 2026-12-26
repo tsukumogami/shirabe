@@ -121,11 +121,18 @@ Every form of the re-anchor then says, right before step 1, that its steps
 come first: step 1 is the session's first tool call, the steps come before the
 task the summary names even if another line says to resume it directly or not
 to stop, answering a waiting message comes after them too, and they're done
-without being announced. Claude Code adds a line of its own after a summary that says
-to carry on with the last task, and a session that followed it skipped the
-steps. So step 1 of every form is a call the session can make at once. The
-summary instruction doesn't repeat this: sessions skipped the same order when
-the summary gave it, so a copy there would only repeat it.
+without being announced. It says this because Claude Code adds a line of its
+own after a summary that says to carry on with the last task, and two texts
+that each name a first step leave the session to pick one. For the same reason
+`pre-compact` calls no step the first, and step 1 of every form is a call the
+session can make at once.
+
+It also says that calls shown after the summary may have been made before the
+compaction, so the session neither repeats that work nor counts it as doing
+the steps. A session can't see where the compaction was: the last calls before
+it can stay in view after the summary and look like later work. In the log,
+the `compact_boundary` line marks the place. The summary instruction repeats
+none of this, since the re-anchor says it right before the steps.
 
 Both read only `session_id` from the hook input on stdin. A session id that
 fails its grammar, or an input that isn't JSON, gets exit 0 and no output,

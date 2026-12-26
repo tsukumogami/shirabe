@@ -1092,11 +1092,13 @@ pub fn no_note_summary(branch: Option<&str>) -> String {
 
 /// What every form of the re-anchor says right before its first step. A line
 /// beside the summary can tell the session to resume its task directly, so
-/// this says which comes first. Step 1 of every form is a call the session can
-/// make at once, since this names it as the first one.
+/// this says which comes first. The session can't see where the compaction was,
+/// and calls made before it can stand after the summary, so this says that too.
+/// Step 1 of every form is a call the session can make at once, since this names
+/// it as the first one.
 macro_rules! steps_first {
     () => {
-        "Before doing anything else, do the steps below, in this order: step 1 is your first tool call. They come before the task the summary names, even if another line says to resume it directly or not to stop. Answering a waiting message is work too, so it comes after them. Do them without announcing them.\n"
+        "Before doing anything else, do the steps below, in this order: step 1 is your first tool call. They come before the task the summary names, even if another line says to resume it directly or not to stop. Answering a waiting message is work too, so it comes after them. Calls shown after the summary may have been made before the compaction: don't repeat that work, and don't count it as doing these steps. Do them without announcing them.\n"
     };
 }
 
@@ -1657,7 +1659,7 @@ skill: shirabe:scope handoff-brief /opt/plugins/shirabe/0.50.0/skills/scope/SKIL
         assert!(longest < CONTEXT_CAP, "{longest}");
         // Longer wording is fine while the text stays under the cap: change
         // the number, so the room it takes is seen.
-        assert_eq!(longest, 9_710);
+        assert_eq!(longest, 9_847);
     }
 
     #[test]

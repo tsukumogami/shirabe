@@ -518,9 +518,12 @@ existing `shirabe work-summary compact` SessionStart hook:
   all; the SessionStart output is the one place the compacted session is
   sure to read. Right before step 1, every form says that its steps come
   before the task the summary names, even if another line says to resume it
-  directly or not to stop, and before answering a waiting message; Claude
-  Code's own line after a summary says to carry on, and sessions followed it
-  instead. It stays under 10,000 characters and never inlines the note or a skill. With no ledger entry, it
+  directly or not to stop, and before answering a waiting message, since
+  Claude Code's own line after a summary says to carry on and the session
+  would otherwise have two first steps to pick from. It also says that calls
+  shown after the summary may have been made before the compaction, which a
+  session can't see for itself, so it neither repeats that work nor counts it
+  as doing the steps. It stays under 10,000 characters and never inlines the note or a skill. With no ledger entry, it
   prints a generic line. That line says to run `koto status` in your worktree,
   to work out the skill from the koto session's name prefix (`deliver-`,
   `scope-`, `coordinate-`) and re-read its `SKILL.md`, and to read the note

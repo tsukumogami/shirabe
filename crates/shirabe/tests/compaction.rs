@@ -2052,7 +2052,8 @@ fn re_anchor_over_the_cap_still_carries_the_verdict() {
 const STEPS_FIRST: &str = "Before doing anything else, do the steps below, in this order: \
 step 1 is your first tool call. They come before the task the summary names, even if another \
 line says to resume it directly or not to stop. Answering a waiting message is work too, so it \
-comes after them. Do them without announcing them.\n1. ";
+comes after them. Calls shown after the summary may have been made before the compaction: don't \
+repeat that work, and don't count it as doing these steps. Do them without announcing them.\n1. ";
 
 /// `ctx` says once that its steps come first, right before step 1, and step
 /// 1 opens with `step1`, which names a call the session can make at once.
