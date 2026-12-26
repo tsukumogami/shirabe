@@ -829,11 +829,11 @@ bash "$T/fake/wait-watch.sh" --session "$S" & P2=$!
 bash "$T/fake/wait-watch.sh" --session "${S}x" & P4=$!
 sleep 1.2
 bash "$T/fake/wait-watch.sh" --session "$S" & P3=$!
-for i in $(seq 100); do ps -p "$P3" -o args= | grep -q 'fake/wait-watch' && break; sleep 0.1; done
+for i in {1..100}; do ps -p "$P3" -o args= | grep -q 'fake/wait-watch' && break; sleep 0.1; done
 alive() { kill -0 "$1" 2> /dev/null && echo up || echo down; }
 eq "three real watchers on the run are extra" "armed=extra pids=$P1,$P2,$P3" "$(bash "$WWS" --check --session "$S" | sed -n 1p)"
 eq "--stop-extra stops all but the newest" "stopped=$P1,$P2 kept=$P3" "$(bash "$WWS" --stop-extra --session "$S")"
-for i in $(seq 100); do [ "$(alive "$P1") $(alive "$P2")" = "down down" ] && break; sleep 0.1; done
+for i in {1..100}; do [ "$(alive "$P1") $(alive "$P2")" = "down down" ] && break; sleep 0.1; done
 eq "  ... the older two are gone, the newest and another session's watcher run on" "down down up up" \
     "$(alive "$P1") $(alive "$P2") $(alive "$P3") $(alive "$P4")"
 eq "  ... and the run is armed once" "armed=yes pid=$P3" "$(bash "$WWS" --check --session "$S")"
