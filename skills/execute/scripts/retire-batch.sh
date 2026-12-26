@@ -29,7 +29,9 @@
 #       before it writes or withdraws anything: the message names the
 #       question, the steps it holds and the command that withdraws it. An
 #       empty answer from koto for the open questions or a question's content
-#       counts as a failed read, and stops it at the same point.
+#       counts as a failed read, and stops it at the same point. One for a
+#       question's history stops it before that question is withdrawn and
+#       before the pin and the cancel, with <file> kept for the next try.
 #   carry <session> <file> [<moved to>]
 #       After the open. Raises each question in <file> not carried yet again
 #       in the new batch, to the owner, with the same content and `--about`,
@@ -170,6 +172,7 @@ do_retire() {
     snapshot "$run" "$file"
     for q in $(jq -r '.questions[] | select(.carried == "") | .identity' "$file"); do
         h=$(pk_history "$q") || fail "could not read the question $q"
+        ! blank "$h" || fail "could not read the question $q: koto gave an empty answer"
         jq -e '.open == true' <<<"$h" > /dev/null || continue
         raiser=$(jq -r --arg q "$q" 'first(.questions[] | select(.identity == $q)) | .raiser' "$file")
         shirabe question withdraw "$q" --in "$raiser" --reason "$WITHDRAW_REASON" > /dev/null \

@@ -55,8 +55,9 @@
 #                  check refuses a step the PLAN does not hold; both mark
 #                  --own and check fail on an empty answer for the content
 #   retire-batch   retire fails on an empty answer to a read it makes before
-#                  the snapshot, with no snapshot, pin or cancel; a list with
-#                  no questions retires the batch
+#                  the snapshot, with no snapshot, pin or cancel; on one for a
+#                  question's history the batch stays live and the next run
+#                  finishes; a list with no questions retires the batch
 #
 # Usage: bash skills/execute/scripts/decide-first-routes_test.sh
 #   The merge-base is taken with DECIDE_FIRST_BASE, else origin/$GITHUB_BASE_REF,
@@ -682,6 +683,32 @@ retire_on open '{"questions":[]}\n'
 eq "retire-batch.sh retire on a list with no questions retires the batch" "0|retired=$RUN" "$RC|$OUT"
 eq "retire-batch.sh retire on a list with no questions writes a snapshot with none" "$RUN 0" "$(jq -r '"\(.batch) \(.questions | length)"' "$SNAP")"
 eq "retire-batch.sh retire on a list with no questions pins, then cancels" "session cancel" "$(grep -E '^(session pin|cancel) ' "$KOTO_STUB_LOG" | cut -d' ' -f1 | tr '\n' ' ' | sed 's/ $//')"
+
+# An empty answer for a question's history, read once the snapshot is there,
+# stops retire with the batch live and the snapshot kept; the next run, with a
+# readable answer, withdraws the question and finishes. shirabe here answers
+# the withdrawal alone, into the same log.
+cp "$WORK/bin/shirabe" "$WORK/shirabe.kept"
+printf '#!/usr/bin/env bash\n[ "${1:-} ${2:-}" = "question withdraw" ] || exit 70\nprintf "shirabe %%s\\n" "$*" >> "$KOTO_STUB_LOG"\n' > "$WORK/bin/shirabe"
+RQ_HISTORY="history/$(printf '%s' "$RQ" | sed 's|/|%2F|g').json"
+writes() { grep -oE '^(shirabe question withdraw|session pin|cancel) ' "$KOTO_STUB_LOG" | tr -d '\n'; }
+for blank in '' ' \n'; do
+    retire_on "$RQ_HISTORY" "$blank"
+    eq "retire-batch.sh retire on the history answer '$blank': 2, nothing on stdout" "2|" "$RC|$OUT"
+    if grep -qF "could not read the question $RQ: koto gave an empty answer" "$WORK/retire.err"; then
+        pass "retire-batch.sh retire says the history answer '$blank' was empty"
+    else
+        fail "retire-batch.sh retire on the history answer '$blank': $(cat "$WORK/retire.err")"
+    fi
+    eq "retire-batch.sh retire withdraws, pins and cancels nothing on the history answer '$blank'" "" "$(writes)"
+    eq "retire-batch.sh retire keeps the snapshot on the history answer '$blank'" "$RQ" "$(jq -r '.questions[].identity' "$SNAP")"
+    printf '{"open":true}\n' > "$KOTO_STUB_DIR/$RQ_HISTORY"
+    OUT=$(bash "$WORK/tree/skills/execute/scripts/retire-batch.sh" retire "$RUN" "$SNAP" 2> "$WORK/retire.err"); RC=$?
+    eq "retire-batch.sh retire run again after the history answer '$blank' retires the batch" "0|retired=$RUN" "$RC|$OUT"
+    eq "retire-batch.sh retire run again after the history answer '$blank' withdraws, pins, then cancels" \
+        "shirabe question withdraw session pin cancel " "$(writes)"
+done
+mv "$WORK/shirabe.kept" "$WORK/bin/shirabe"
 
 # decide-first-gate.sh derives /execute's arrivals, --from's 20 and the laps
 # from koto's transition writes of decide_origin, which this stand-in koto
