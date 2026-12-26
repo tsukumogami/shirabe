@@ -146,9 +146,19 @@ late_edit
 at_ci
 verified "$S"
 : > "$GH_ANSWERS/silent"
-asks "a checks read that answers nothing" 2 "the pull request's checks could not be counted"
+asks "a checks read that answers nothing" 3 "the pull request's checks could not be counted"
 rm "$GH_ANSWERS/silent"
 asks "the same read with the check's answer" 0
+rm "$GH_ANSWERS/checks"
+asks "a checks read that fails" 3 "the pull request's checks could not be read"
+rc=0
+"$PS" --late-plan "$S" "$W/packet" >"$W/out" 2>"$W/err" || rc=$?
+if [ "$rc" = 1 ] && grep -qF "closed: could not decide: the pull request's checks could not be read" "$W/out" \
+    && [ ! -e "$STORE/$S/late_edit_scope.json" ]; then
+    ok "a checks read that fails plans no judgment"
+else
+    bad "a checks read that fails plans no judgment" "exit $rc: $(cat "$W/out" "$W/err")"
+fi
 
 # -------------------------------------------------------------- bounds --------
 

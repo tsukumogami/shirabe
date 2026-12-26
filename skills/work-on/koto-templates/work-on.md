@@ -4707,7 +4707,11 @@ states:
     # whose re-verifier finds the test weakened spends a panel retry
     # (panel-retry-budget.sh), so the loop ends: at a spent budget the panel
     # escalates, and a hold here that can't be judged in place exits 3 to
-    # done_blocked. `declined` keeps its route to ci_monitor, for a hold
+    # done_blocked. That judgment rests on the pull request's checks and head,
+    # and a failed read of them is no answer: with no retry left status exits 2,
+    # which no edge takes without evidence, so the run stays here and the next
+    # tick reads again (shirabe#3397).
+    # `declined` keeps its route to ci_monitor, for a hold
     # answered with a fix that isn't a test change. The two test_gap edges are pass_counting's: an edit not
     # yet counted (tests_counted 1), and a fix held only on its green
     # (tests_counted 0, fix_green 1); the second names fix_green so it can't
@@ -7350,6 +7354,19 @@ on the passing path you submit nothing.
   place, or the run went back once and still no panel has recorded) and the run
   ends at `done_blocked`.
 
+  When `status` exits 2 with `held: not decided: the pull request could not be read`,
+  a read of GitHub failed and nothing is settled: the `can't be judged in place`
+  line names the read. The run stays here. Submit nothing, wait a minute, and
+  tick: the gate reads again, and the run goes on or ends by that answer. A failed
+  read is no reason to submit `counting_status: blocked`: if five ticks in a row
+  can't read it, tell whoever started the run which read fails, leave the run
+  here, and tick again later. Only they can decide to give up on it.
+
+  With a retry left, `status` exits 1 on the same failed read, and the
+  `can't be judged in place` line names it. Wait a minute and tick once more
+  before you answer the hold: the read may answer, and one judgment here may
+  then clear it. If it fails again, answer the hold as below.
+
 How you answer a hold depends on what the answer is:
 
 - **`status` prints `held: one judgment here can clear this`**: the CI fix
@@ -7407,7 +7424,7 @@ does not reach the script, or the script failed): the state holds rather than
 choosing either way. Read the gate's stderr, fix the cause, and tick again.
 
 Submit `counting_status: blocked` with `detail` to stop the run when a hold can't
-be cleared.
+be cleared, except over a failed read of the pull request, as above.
 
 ## cascade_entry
 

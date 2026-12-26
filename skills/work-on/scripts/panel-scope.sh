@@ -196,8 +196,10 @@
 #                                pass_counting or ci_pass_counting, may stand in
 #                                for the panels the late edit is due for
 #                                (red-first.md, A late edit, judged once in
-#                                place). Exit 0 open, 1 closed, 2 can't decide;
-#                                the last two print `closed: <reason>`.
+#                                place). Exit 0 open, 1 closed, 2 can't decide,
+#                                3 can't decide because a read of the pull
+#                                request failed; all but 0 print
+#                                `closed: <reason>`.
 #   --late-plan <session> <packet-file>
 #                                the agent, when it is open: mints the read's
 #                                run id (or keeps it and counts one more plan,

@@ -342,6 +342,21 @@ sent_back() {
     fi
 }
 
+# held_unread <name> <words>: status can't decide, because a read of the pull
+# request failed: exit 2, which leaves the run where it stands, with a line
+# naming the read and no command to run.
+held_unread() {
+    status "$S"
+    due_everywhere
+    [ "$FIXTURE_BAD" -eq 0 ] || return
+    if [ "$RC" = 2 ] && [[ $OUT == *"can't be judged in place: could not decide: $2"* ]] \
+        && [[ $OUT == *"held: not decided: "*"read again"* ]] && [[ $OUT != *--late-plan* ]]; then
+        ok "$1: status holds undecided (exit 2) and names the read"
+    else
+        bad "$1: status holds undecided (exit 2), saying [$2]" "exit $RC: [$OUT] $(cat "$W/err")"
+    fi
+}
+
 # plan_read: a read planned, its scope in $W/scope.json and packet in $W/packet.
 plan_read() {
     "$PS" --late-plan "$S" "$W/packet" >"$W/out" 2>"$W/err" || fixture_bad "--late-plan" "$(cat "$W/out" "$W/err")"

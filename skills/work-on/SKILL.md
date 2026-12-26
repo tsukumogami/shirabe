@@ -405,7 +405,10 @@ the rules; this is the route.
   `references/red-first.md` (A late edit, judged once in place) has the
   conditions. When `panel-retry-budget.sh --remaining` reports no retry left and
   the edit can't be judged in place, or the run already went back once and still
-  no panel has recorded, `status` exits 3 and the run ends at `done_blocked`. A run that finds a
+  no panel has recorded, `status` exits 3 and the run ends at `done_blocked`.
+  When no retry is left and the pull request's checks or head couldn't be read,
+  `status` exits 2 instead: the run stays, and the next tick reads again. A run
+  that finds a
   gap in its own tests while held submits `counting_status: test_gap`, naming
   the gap: it returns to implementation for a test-only fix, which the first
   panel's re-verifier judges before verification runs again. A unit that only
@@ -1126,6 +1129,8 @@ leg, since one leg answers one session.
   Done**). Exit codes: 0 started, 1 refused (`not-done`,
   `round-open`, `cap`, `wrong-branch`, `child`, `wrong-owner`), 2 a koto call or a read of the run's
   log failed, 64 usage.
+  A write koto reports as failed after the round started is read back, and a
+  key that holds what was written counts as recorded, with a note on stderr.
   `scripts/fix-round_test.sh` is its harness.
 - `scripts/panel-retry-budget.sh <session-name> <panel>` — decides
   whether a review panel that found blocking issues may send the work back
@@ -1134,7 +1139,9 @@ leg, since one leg answers one session.
   retry it grants in `panel_retries`. The panel
   directives run it before the retry loop. Exit codes: 0 granted, 1 refused,
   64 the record could not be read or is malformed, 66 the grant could not be
-  recorded, 67 bad arguments; every exit but 0 means escalate.
+  recorded, 67 bad arguments; every exit but 0 means escalate. A write koto
+  reports as failed is read back, and a record that holds the retry is a grant
+  (0), with a note on stderr.
   `--remaining <session-name>` is its read-only mode for `test-change.sh
   status`: it prints how many retries the ceiling still allows and writes
   nothing.

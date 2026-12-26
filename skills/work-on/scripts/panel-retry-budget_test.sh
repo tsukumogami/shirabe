@@ -78,6 +78,10 @@ mkdir -p "$HOME"
 # $SHIM_STORE/<session>/<key>; `get` and `exists` exit 1 for an absent key, as
 # koto does. SHIM_FAIL_ADD=1 makes `add` fail without writing; SHIM_DROP_ADD=1
 # makes it report success without writing, the case only a read-back catches.
+# SHIM_LAND_ADD makes `add` write and then exit 1, as koto does when the key is
+# stored here but its upload fails: `1` stores what it was given, `other`
+# stores a different last line, `extra` a further line after it, `reorder`
+# the lines in reverse, and `unreadable` leaves a key that `get` fails on.
 
 SHIM_BIN="$WORKDIR/shim-bin"
 SHIM_STORE="$WORKDIR/shim-store"
@@ -90,7 +94,17 @@ case "$2" in
     add)
         [ "${SHIM_FAIL_ADD:-0}" = 1 ] && { cat >/dev/null; exit 1; }
         [ "${SHIM_DROP_ADD:-0}" = 1 ] && { cat >/dev/null; exit 0; }
-        mkdir -p "$SHIM_STORE/$3"; cat > "$f" ;;
+        mkdir -p "$SHIM_STORE/$3"
+        case "${SHIM_LAND_ADD:-0}" in
+            0) cat > "$f"; exit 0 ;;
+            1) cat > "$f" ;;
+            other) sed '$s/.*/review 9/' > "$f" ;;
+            extra) { cat; echo 'review 9'; } > "$f" ;;
+            reorder) awk '{ l[NR] = $0 } END { for (i = NR; i > 0; i--) print l[i] }' > "$f" ;;
+            unreadable) cat >/dev/null; rm -f "$f"; mkdir "$f" ;;
+        esac
+        echo "warning: cloud sync failed for state upload" >&2
+        exit 1 ;;
     get)    [ -e "$f" ] || { echo "koto shim: no key $4" >&2; exit 1; }; cat "$f" ;;
     exists) [ -e "$f" ] ;;
     remove) rm -f "$f" ;;
@@ -411,6 +425,54 @@ printf 'scrutiny 7\nscrutiny 2\n' > "$SHIM_STORE/fc3/panel_retries"
 OUT=$(SHIM_DROP_ADD=1 budget fc3 scrutiny 1 2>/dev/null); RC=$?
 [ "$RC" -eq 66 ] && pass "a dropped write on a non-empty record refuses (66)" \
     || fail "dropped write on a non-empty record gave rc=$RC out=[$OUT]"
+
+# A write koto reports as failed may have landed: with cloud sync on, `add`
+# stores the key and then fails when the upload does (#3361). The record as it
+# reads back decides, never the exit alone.
+NOTE="the write reported a failure"
+IDS1=1000000000000000
+IDS2=1000000000000000,1000000000000001
+OUT=$(SHIM_LAND_ADD=1 budget ld1 scrutiny 1 2>"$WORKDIR/err"); RC=$?
+if [ "$RC" -eq 0 ] && [ "$OUT" = "verdict=retry retry=1 ceiling=3" ] \
+    && [ "$(record ld1)" = "scrutiny 1 $IDS1" ] && grep -qF "$NOTE" "$WORKDIR/err"; then
+    pass "a first retry stored by a write that failed is granted (0), once, with a note"
+else
+    fail "stored then failed gave rc=$RC out=[$OUT] record=[$(record ld1)] err=[$(cat "$WORKDIR/err")]"
+fi
+
+mkdir -p "$SHIM_STORE/ld2"
+printf 'scrutiny 7\n' > "$SHIM_STORE/ld2/panel_retries"
+OUT=$(SHIM_LAND_ADD=1 budget ld2 scrutiny 2 2>"$WORKDIR/err"); RC=$?
+if [ "$RC" -eq 0 ] && [ "$OUT" = "verdict=retry retry=2 ceiling=3" ] \
+    && [ "$(record ld2)" = "$(printf 'scrutiny 7\nscrutiny 2 %s' "$IDS2")" ] && grep -qF "$NOTE" "$WORKDIR/err"; then
+    pass "a second retry stored by a write that failed is granted (0), one line added, with a note"
+else
+    fail "stored then failed on a record gave rc=$RC out=[$OUT] record=[$(record ld2)] err=[$(cat "$WORKDIR/err")]"
+fi
+
+mkdir -p "$SHIM_STORE/ld3"
+printf 'scrutiny 7\n' > "$SHIM_STORE/ld3/panel_retries"
+OUT=$(SHIM_FAIL_ADD=1 budget ld3 scrutiny 2 2>/dev/null); RC=$?
+if [ "$RC" -eq 66 ] && [ "$(record ld3)" = "scrutiny 7" ] && [[ $OUT == *"could not write the retry record"* ]]; then
+    pass "a write that failed and stored nothing refuses on a non-empty record (66)"
+else
+    fail "stored nothing gave rc=$RC out=[$OUT] record=[$(record ld3)]"
+fi
+
+for how in other extra reorder unreadable; do
+    mkdir -p "$SHIM_STORE/ld-$how"
+    printf 'scrutiny 7\n' > "$SHIM_STORE/ld-$how/panel_retries"
+    OUT=$(SHIM_LAND_ADD=$how budget "ld-$how" scrutiny 2 2>/dev/null); RC=$?
+    if [ "$RC" -eq 66 ] && [ "${OUT%% *}" = verdict=escalate ] && [[ $OUT == *"could not write the retry record"* ]]; then
+        pass "a failed write that leaves the record $how refuses (66)"
+    else
+        fail "a failed write that leaves the record $how gave rc=$RC out=[$OUT]"
+    fi
+done
+
+OUT=$(budget ok1 scrutiny 1 2>&1 >/dev/null); RC=$?
+[ "$RC" -eq 0 ] && [ -z "$OUT" ] && pass "a write that succeeds says nothing on stderr" \
+    || fail "a plain grant gave rc=$RC err=[$OUT]"
 
 mkdir -p "$SHIM_STORE/fc4"
 printf 'scrutiny 7\nbogus line\n' > "$SHIM_STORE/fc4/panel_retries"

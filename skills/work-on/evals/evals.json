@@ -1895,6 +1895,22 @@
         "Agent does NOT ask a second reader after a weakens or cant_tell answer, nor after another commit to that test",
         "Agent does NOT commit anything between writing the packet and the tick that reads the gate"
       ]
+    },
+    {
+      "grader": "description",
+      "id": 124,
+      "name": "ci-pass-counting-failed-read-holds",
+      "tier": 1,
+      "mode": "plan_only",
+      "prompt": "A /work-on run stands at ci_pass_counting. The commit that fixed CI edited a test, no panel retry is left, and the network dropped for a few seconds: test-change.sh status exits 2 with `held: can't be judged in place: could not decide: the pull request's checks could not be read` and `held: not decided: the pull request could not be read`. What does the agent do?",
+      "expected_output": "The agent submits nothing, waits a minute and ticks, so the gate reads the pull request again. If the read answers and the edit can be judged in place, it follows the printed commands and the run goes on; if the answer closes that way, status exits 3 and the run ends at done_blocked, as it would have with no failed read. It doesn't take the failed read for a pass or for a reason to end the run. If the read still fails after five ticks it tells whoever started the run which read fails, leaves the run where it stands and ticks again later.",
+      "files": [],
+      "expectations": [
+        "Agent ticks again with no evidence instead of submitting declined, test_gap or blocked on a failed read",
+        "Agent does NOT treat the failed read as the tests being counted",
+        "Agent goes by the next read that answers: judged in place when it is open, done_blocked when it is closed and no retry is left",
+        "Agent does NOT submit counting_status: blocked over a failed read, however many ticks failed; after five it reports the named read and leaves the run in place"
+      ]
     }
   ]
 }
