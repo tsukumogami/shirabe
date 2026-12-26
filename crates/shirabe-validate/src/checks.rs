@@ -9718,10 +9718,23 @@ words:
         assert_eq!(result, SlugPrefixCheck::NoPrevailingPrefix);
     }
 
+    /// A path under the temp dir for one slug-prefix test, not yet created:
+    /// the process id keeps two test runs on one machine apart, and the
+    /// counter keeps the tests of one run apart.
+    fn slug_prefix_dir() -> std::path::PathBuf {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static N: AtomicUsize = AtomicUsize::new(0);
+        std::env::temp_dir().join(format!(
+            "shirabe-test-slug-prefix-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::SeqCst)
+        ))
+    }
+
     #[test]
     fn detect_slug_prefix_finds_majority_prefix() {
         use std::fs;
-        let tmp = std::env::temp_dir().join("shirabe-test-slug-prefix");
+        let tmp = slug_prefix_dir();
         let _ = fs::remove_dir_all(&tmp);
         fs::create_dir_all(tmp.join("briefs")).unwrap();
         fs::create_dir_all(tmp.join("prds")).unwrap();
@@ -9740,7 +9753,7 @@ words:
     #[test]
     fn check_slug_prefix_matches_and_mismatches() {
         use std::fs;
-        let tmp = std::env::temp_dir().join("shirabe-test-slug-prefix-check");
+        let tmp = slug_prefix_dir();
         let _ = fs::remove_dir_all(&tmp);
         fs::create_dir_all(tmp.join("briefs")).unwrap();
         fs::write(tmp.join("briefs/BRIEF-shirabe-a.md"), "x").unwrap();

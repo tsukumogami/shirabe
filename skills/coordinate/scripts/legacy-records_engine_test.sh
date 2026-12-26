@@ -49,7 +49,10 @@ BRANCH_PREFIX=$(sed -n 's/^BRANCH="\(.*\)\$NAME"$/\1/p' "$IMPORTER")
 [ -n "$TITLE_PREFIX" ] && [ -n "$BRANCH_PREFIX" ] && ok "the importer's record title and branch are read" \
     || { bad "the importer's record title and branch are read" "[$TITLE_PREFIX] [$BRANCH_PREFIX]"; done_tests legacy-records-engine; exit 1; }
 day() { jq -rn --argjson n "$1" 'now + ($n * 86400) | strftime("%Y-%m-%d")'; }
-ROT_TITLE="docs(coordinate): legacyops rotation $(day 0) to $(day 6)"
+# The window is worked out once: a second read of the clock at the check would
+# expect the next day when the run crosses midnight UTC.
+ROT_START=$(day 0) ROT_END=$(day 6)
+ROT_TITLE="docs(coordinate): legacyops rotation $ROT_START to $ROT_END"
 ROT_SHA=5555555555555555555555555555555555555555
 
 # ---- the records already on GitHub ---------------------------------------------------
@@ -215,7 +218,7 @@ OPEN_OUT=$(cd "$T/work" && bash "$PS/coordinate-open.sh" --plugin-root "$PR" "$T
 S=$(printf '%s\n' "$OPEN_OUT" | sed -n 's/^session=//p') WD=$T/work
 if [ -n "$S" ]; then
     eq "3: the importer posted one note on the pull request" 1 "$(posts 70)"
-    eq "3: the run's session holds the rotation's window from the title" "$(day 0) $(day 6)" \
+    eq "3: the run's session holds the rotation's window from the title" "$ROT_START $ROT_END" \
         "$( (cd "$WD" && koto context get "$S" record/rotation 2>/dev/null) | jq -r '"\(.start) \(.end)"')"
     eq "3: the run reaches reconcile" reconcile "$(at)"
 else

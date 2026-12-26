@@ -56,6 +56,7 @@ ORIG_PATH=$PATH
 T=$(cd -P "$T" && pwd -P) || exit 1
 unset KOTO_STORE KOTO_COMPILED_HASH
 . "$HERE/testdata/engine-session.sh"
+. "$HERE/testdata/engine-tick.sh"    # pass_next: koto next, ticking on while reconcile_pass is pending
 mkdir -p "$T/bin"
 ln -sf "$HERE/testdata/gh" "$T/bin/gh"
 ln -sf "$HERE/testdata/board/stand-in-shirabe" "$T/bin/shirabe"
@@ -75,7 +76,8 @@ mkdir -p "$WD/.niwa" "$WD/.claude"
 echo '{}' > "$WD/.niwa/instance.json"
 jq -n '{permissions: {defaultMode: "bypassPermissions"}}' > "$WD/.claude/settings.json"
 
-tick() { (cd "$WD" && koto next "$S" "$@" --no-cleanup 2>"$T/tick.err"); }
+# Ticks on while pick_facts reads in the background (testdata/coordinate-engine-lib.sh's tick).
+tick() { (KTG_SETTLE_TRIES=1200; ktg_settle_background; cd "$WD" && pass_next "$S" "$@" --no-cleanup 2>"$T/tick.err"); }
 at() { tick "$@" | jq -r '.state // empty'; }
 # open_run: a start of the scope from coordinate-open.sh, which takes its args
 # file away; sets S, and OPEN_OUT to the opener's output.

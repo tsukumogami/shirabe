@@ -196,7 +196,7 @@ fi
 good "$T/watchdog-standard"
 workflow "$T/watchdog-standard" macos-floor-watchdog.yml "macOS floor watchdog" "$ON_PR_PUSH" "$GROUP"
 guard "$T/watchdog-standard"
-if [ "$RC" -eq 1 ] && has "macos-floor-watchdog.yml: concurrency-block: " && has "this file is the named exception" \
+if [ "$RC" -eq 1 ] && has "macos-floor-watchdog.yml: concurrency-block: " && has "this file is a named exception" \
     && has "      group: $WATCHDOG_GROUP"; then
     pass "the watchdog with the standard block fails: its runs on main must share one group"
 else
@@ -220,6 +220,60 @@ if [ "$RC" -eq 1 ] && has "pr.yml: concurrency-block: "; then
     pass "another workflow carrying the watchdog's block fails"
 else
     fail "watchdog block on another file (rc=$RC): $OUT"
+fi
+
+# The two files behind the static checks of a new base: each passes with its
+# own block, fails with any other, and is the only file its block is right for.
+BASE_GROUP='${{ github.workflow }}-${{ github.event.changes.base && github.event.pull_request.number || github.run_id }}'
+STATIC_GROUP='Static checks-${{ !github.event.changes.base && github.event.pull_request.number || github.run_id }}'
+ON_EDITED='on:
+  pull_request:
+    types: [edited]'
+ON_STATIC='on:
+  workflow_call:
+  pull_request:
+    types: [opened, reopened, synchronize]'
+new_base() { # new_base <dir> <ci-static-base-change.yml's group> <ci-static.yml's group>
+    good "$1"
+    workflow "$1" ci-static-base-change.yml "Static checks on a new base" "$ON_EDITED" "$2"
+    workflow "$1" ci-static.yml "Static checks" "$ON_STATIC" "$3"
+}
+new_base "$T/new-base" "$BASE_GROUP" "$STATIC_GROUP"
+guard "$T/new-base"
+if [ "$RC" -eq 0 ] && has "8 workflows, layout rules hold"; then
+    pass "ci-static-base-change.yml and ci-static.yml pass, each with its own block"
+else
+    fail "the two new-base files with their blocks (rc=$RC): $OUT"
+fi
+
+new_base "$T/new-base-standard" "$GROUP" 'Static checks-${{ github.event.pull_request.number || github.run_id }}'
+guard "$T/new-base-standard"
+if [ "$RC" -eq 1 ] && [ "$(count ': concurrency-block: .*this file is a named exception')" -eq 2 ] \
+    && has "ci-static-base-change.yml: concurrency-block: " && has "      group: $BASE_GROUP" \
+    && has "ci-static.yml: concurrency-block: " && has "      group: $STATIC_GROUP"; then
+    pass "the two new-base files with the standard blocks fail: an edit or a push would cancel the new base's run"
+else
+    fail "the two new-base files with the standard blocks (rc=$RC): $OUT"
+fi
+
+new_base "$T/new-base-swapped" "$STATIC_GROUP" "$BASE_GROUP"
+guard "$T/new-base-swapped"
+if [ "$RC" -eq 1 ] && [ "$(count ': concurrency-block: ')" -eq 2 ]; then
+    pass "each new-base file carrying the other's block fails"
+else
+    fail "the two new-base blocks swapped (rc=$RC): $OUT"
+fi
+
+new_base "$T/new-base-elsewhere" "$BASE_GROUP" "$STATIC_GROUP"
+workflow "$T/new-base-elsewhere" pr.yml "PR checks" "$ON_PR" "$BASE_GROUP"
+workflow "$T/new-base-elsewhere" reusable.yml "Static checks copy" "$ON_STATIC" \
+    "${STATIC_GROUP/Static checks/Static checks copy}"
+guard "$T/new-base-elsewhere"
+if [ "$RC" -eq 1 ] && has "pr.yml: concurrency-block: " && has "reusable.yml: concurrency-block: " \
+    && [ "$(count ': concurrency-block: ')" -eq 2 ]; then
+    pass "any other workflow carrying one of the two blocks fails, called or not"
+else
+    fail "the new-base blocks on other files (rc=$RC): $OUT"
 fi
 
 good "$T/reusable"
@@ -415,6 +469,235 @@ if [ "$RC" -eq 0 ]; then
     pass "the watchdog's own block and a job-level block on another group pass"
 else
     fail "job-level block on its own group (rc=$RC): $OUT"
+fi
+
+# A job that can run on macOS needs a limit of its own. runner_job <dir>
+# <runs-on> [<limit>] [<matrix line>] writes runner.yml with one job.
+runner_job() {
+    good "$1"
+    {
+        printf 'name: Runner\n%s\n' "$ON_PR"
+        printf 'concurrency:\n  group: %s\n  cancel-in-progress: %s\n' "$GROUP" "$CANCEL"
+        printf 'jobs:\n  suite:\n'
+        [ -z "${4:-}" ] || printf '    strategy:\n      matrix:\n        %s\n' "$4"
+        printf '    runs-on: %s\n' "$2"
+        [ -z "${3:-}" ] || printf '    timeout-minutes: %s\n' "$3"
+        printf '    steps:\n      - run: "true"\n'
+    } >"$1/runner.yml"
+}
+# limit_case <fails|passes> <what> <runs-on> [<limit>] [<matrix line>]
+LIMIT_CASE=0
+limit_case() {
+    local dir
+    LIMIT_CASE=$((LIMIT_CASE + 1))
+    dir="$T/limit-$LIMIT_CASE"
+    runner_job "$dir" "$3" "${4:-}" "${5:-}"
+    guard "$dir"
+    if [ "$1" = fails ] && [ "$RC" -eq 1 ] && has "runner.yml: macos-time-limit: job suite " \
+        && [ "$(count ': macos-time-limit: ')" -eq 1 ]; then
+        pass "time limit: $2 fails, naming the job"
+    elif [ "$1" = passes ] && [ "$RC" -eq 0 ]; then
+        pass "time limit: $2 passes"
+    else
+        fail "time limit: $2 should be: $1 (rc=$RC): $OUT"
+    fi
+}
+
+READY_OS='os: ${{ fromJSON(github.event.pull_request.draft && '"'"'["ubuntu-latest"]'"'"' || '"'"'["ubuntu-latest", "macos-latest"]'"'"') }}'
+limit_case fails "a macOS job with no limit" macos-latest
+limit_case passes "a macOS job with a limit" macos-latest 20
+limit_case passes "a Linux job with no limit" ubuntu-latest
+limit_case fails "a matrix that names macOS" '${{ matrix.os }}' "" 'os: [ubuntu-latest, macos-latest]'
+limit_case passes "a matrix that names macOS, with a limit," '${{ matrix.os }}' 90 'os: [ubuntu-latest, macos-latest]'
+limit_case passes "a matrix of Linux runners" '${{ matrix.os }}' "" 'os: [ubuntu-latest, ubuntu-24.04]'
+limit_case fails "a macOS runner in a matrix include" '${{ matrix.runner }}' "" 'include: [{arch: x64, runner: ubuntu-latest}, {arch: arm64, runner: macos-14}]'
+limit_case fails "a macOS runner in a matrix written as fromJSON" '${{ matrix.os }}' "" "$READY_OS"
+limit_case fails "a runner taken from another job's output" '${{ needs.plan.outputs.os }}'
+limit_case fails "a matrix taken from another job's output" '${{ matrix.os }}' "" 'os: ${{ fromJSON(needs.plan.outputs.os) }}'
+limit_case fails "a runner taken from a repository variable" '${{ vars.RUNNER }}'
+limit_case fails "a runner taken from a variable in brackets" "\${{ vars['RUNNER'] }}"
+limit_case fails "a runner group with no labels" '{group: big}'
+limit_case fails "a runner group with no labels in a matrix" '${{ matrix.r }}' "" 'r: [{group: big}]'
+# These name Linux too, so only the reading of the value itself can fail them:
+# the fallback or the group's name says nothing about the runner a job gets.
+limit_case fails "a job output with a Linux fallback" "\${{ needs.plan.outputs.os || 'ubuntu-latest' }}"
+limit_case fails "a repository variable with a Linux fallback" "\${{ vars.RUNNER || 'ubuntu-latest' }}"
+limit_case fails "a variable in brackets with a Linux fallback" "\${{ vars['RUNNER'] || 'ubuntu-latest' }}"
+limit_case fails "a dispatch payload with a Linux fallback" "\${{ github.event.client_payload.os || 'ubuntu-latest' }}"
+limit_case fails "an input in brackets with a Linux fallback" "\${{ inputs['os'] || 'ubuntu-latest' }}"
+limit_case fails "a matrix from a job output with a Linux fallback" '${{ matrix.os }}' "" \
+    "os: \${{ fromJSON(needs.plan.outputs.os || '[\"ubuntu-latest\"]') }}"
+limit_case fails "a runner group with no labels whose name says Linux" '{group: linux-big}'
+limit_case fails "a label list that names no system" '[self-hosted, arm64]'
+limit_case passes "a label list that names Linux" '[self-hosted, linux, arm64]'
+limit_case passes "a runner group with a Linux label" '{group: big, labels: ubuntu-latest}'
+# Only the values `runs-on` takes count, each on its own. NEXT starts another
+# matrix key under the first.
+NEXT=$'\n        '
+limit_case fails "a runner that names no system beside target: [linux-x64, darwin-arm64]" \
+    '${{ matrix.host }}' "" "host: [self-hosted]${NEXT}target: [linux-x64, darwin-arm64]"
+limit_case passes "a matrix whose runners all name Linux, beside a target that names macOS," \
+    '${{ matrix.host }}' "" "host: [ubuntu-latest, [self-hosted, linux]]${NEXT}target: [linux-x64, macos-arm64]"
+limit_case fails "a runner that names no system beside one that names Linux" \
+    '${{ matrix.host }}' "" 'host: [ubuntu-latest, self-hosted]'
+limit_case fails "a runner group with no labels in a matrix whose name says Linux" \
+    '${{ matrix.r }}' "" 'r: [{group: linux-big}]'
+limit_case passes "a runner group with a Linux label in a matrix" \
+    '${{ matrix.r }}' "" 'r: [{group: big, labels: [self-hosted, linux]}]'
+limit_case fails "a runner group whose name says Linux and whose label names no system" \
+    '{group: linux-big, labels: self-hosted}'
+limit_case fails "an include entry whose runner names no system and whose target names Linux" \
+    '${{ matrix.host }}' "" "host: [ubuntu-latest]${NEXT}include: [{host: self-hosted, target: linux-x64}]"
+limit_case passes "an include entry that adds no runner" \
+    '${{ matrix.host }}' "" "host: [ubuntu-latest]${NEXT}include: [{host: ubuntu-24.04}, {target: arm64}]"
+limit_case fails "an include given as an expression" \
+    '${{ matrix.host }}' "" "host: [ubuntu-latest]${NEXT}include: \${{ fromJSON(inputs.more) }}"
+limit_case fails "a runner key the matrix doesn't have" '${{ matrix.host }}' "" 'target: [linux-x64]'
+limit_case fails "a matrix list written as an expression that names Linux" \
+    '${{ matrix.host }}' "" "host: \${{ fromJSON('[\"ubuntu-latest\", \"self-hosted\"]') }}"
+limit_case fails "a matrix value with a Linux fallback" "\${{ matrix.host || 'ubuntu-latest' }}" "" 'host: [self-hosted]'
+limit_case fails "an expression that picks between a runner that names Linux and one that names no system" \
+    "\${{ github.event_name == 'push' && 'ubuntu-latest' || 'self-hosted' }}"
+limit_case passes "a field of a matrix value that names Linux" \
+    '${{ matrix.box.runner }}' "" 'box: [{runner: ubuntu-latest, arch: x64}]'
+limit_case fails "a field of a matrix value that names no system" \
+    '${{ matrix.box.runner }}' "" 'box: [{runner: self-hosted, target: linux-x64}]'
+limit_case passes "a label list that names Linux beside a matrix value" \
+    '[self-hosted, linux, "${{ matrix.arch }}"]' "" 'arch: [x64, arm64]'
+limit_case fails "a limit given as a boolean" macos-latest true
+limit_case fails "a limit in quotes" macos-latest '"20"'
+limit_case fails "GitHub's own default written out" macos-latest 360
+limit_case fails "a limit of 0" macos-latest 0
+limit_case fails "a limit given as an expression" macos-latest '${{ fromJSON(vars.LIMIT) }}'
+limit_case fails "a limit picked by a matrix value" macos-latest "\${{ matrix.suite == 'big' && 120 || 90 }}" 'suite: [big, small]'
+
+# The workflows as committed, macos-floor.yml's own limits among them.
+guard "$SCRIPT_DIR/../.github/workflows"
+if [ -f "$SCRIPT_DIR/../.github/workflows/macos-floor.yml" ] && [ "$RC" -eq 0 ]; then
+    pass "time limit: the committed workflows pass, macos-floor.yml among them"
+else
+    fail "time limit: the committed workflows should pass (rc=$RC): $OUT"
+fi
+
+# input_runner <dir> <input default> [<value a caller passes>]: a reusable
+# workflow whose job takes its runner from an input.
+input_runner() {
+    good "$1"
+    {
+        printf 'name: Reusable\non:\n  workflow_call:\n    inputs:\n      runs-on:\n'
+        printf '        type: string\n        default: %s\n' "$2"
+        printf 'jobs:\n  suite:\n    runs-on: ${{ inputs.runs-on }}\n    steps:\n      - run: "true"\n'
+    } >"$1/reusable.yml"
+    [ -z "${3:-}" ] || {
+        printf 'name: Caller\non: workflow_dispatch\njobs:\n  call:\n'
+        printf '    uses: ./.github/workflows/reusable.yml\n    with:\n      runs-on: %s\n' "$3"
+    } >"$1/caller.yml"
+}
+input_runner "$T/input-linux" ubuntu-latest ubuntu-24.04
+guard "$T/input-linux"
+LINUX_RC=$RC LINUX_OUT=$OUT
+input_runner "$T/input-default" macos-latest
+guard "$T/input-default"
+DEFAULT_RC=$RC DEFAULT_OUT=$OUT
+input_runner "$T/input-caller" ubuntu-latest macos-latest
+guard "$T/input-caller"
+WANT="reusable.yml: macos-time-limit: job suite can run on macOS through the input runs-on and has no"
+if [ "$LINUX_RC" -eq 0 ] && [ "$DEFAULT_RC" -eq 1 ] && [ "$RC" -eq 1 ] && has "$WANT" \
+    && grep -qF -- "$WANT" <<<"$DEFAULT_OUT" && [ "$(count ': macos-time-limit: ')" -eq 1 ]; then
+    pass "time limit: a runner input fails when its default or a caller here names macOS, and passes when neither does"
+else
+    fail "runner input: linux (rc=$LINUX_RC) $LINUX_OUT; default (rc=$DEFAULT_RC) $DEFAULT_OUT; caller (rc=$RC) $OUT"
+fi
+
+# input_case <what> <dir>: a runner input that can be macOS, one finding.
+input_case() {
+    guard "$2"
+    if [ "$RC" -eq 1 ] && has "$WANT" && [ "$(count ': macos-time-limit: ')" -eq 1 ]; then
+        pass "time limit: a runner input fails when $1"
+    else
+        fail "time limit: a runner input should fail when $1 (rc=$RC): $OUT"
+    fi
+}
+input_runner "$T/input-options" ubuntu-latest
+sed 's/^  workflow_call:/  workflow_dispatch:/; s/^        type: string/        type: choice\n        options: [ubuntu-latest, macos-latest]/' \
+    "$T/input-options/reusable.yml" >"$T/options.yml" && mv "$T/options.yml" "$T/input-options/reusable.yml"
+input_case "one of its options is macOS" "$T/input-options"
+input_runner "$T/input-matrix" ubuntu-latest '${{ matrix.os }}'
+{
+    printf 'name: Caller\non: workflow_dispatch\njobs:\n  call:\n    strategy:\n      matrix:\n'
+    printf '        os: [ubuntu-latest, macos-latest]\n    uses: ./.github/workflows/reusable.yml\n'
+    printf '    with:\n      runs-on: ${{ matrix.os }}\n'
+} >"$T/input-matrix/caller.yml"
+input_case "a caller here passes macOS from its matrix" "$T/input-matrix"
+input_runner "$T/input-fallback" self-hosted
+sed "s/{{ inputs.runs-on }}/{{ inputs.runs-on || 'ubuntu-latest' }}/" \
+    "$T/input-fallback/reusable.yml" >"$T/fallback.yml" && mv "$T/fallback.yml" "$T/input-fallback/reusable.yml"
+guard "$T/input-fallback"
+if grep -qF "|| 'ubuntu-latest'" "$T/input-fallback/reusable.yml" && [ "$RC" -eq 1 ] \
+    && has "reusable.yml: macos-time-limit: job suite may run on macOS"; then
+    pass "time limit: a runner input that names no system fails, whatever its fallback names"
+else
+    fail "time limit: a runner input with a Linux fallback should fail (rc=$RC): $OUT"
+fi
+# array_case <fails|passes> <default>: the input is read as one label or a JSON
+# array of them, the way validate-docs.yml, pr-body.yml and lifecycle.yml do.
+array_case() {
+    local dir="$T/input-array-$1"
+    input_runner "$dir" "$2"
+    sed "s/{{ inputs.runs-on }}/{{ startsWith(inputs.runs-on, '[') \&\& fromJSON(inputs.runs-on) || inputs.runs-on }}/" \
+        "$dir/reusable.yml" >"$T/array.yml" && mv "$T/array.yml" "$dir/reusable.yml"
+    guard "$dir"
+    if grep -qF "'[') && fromJSON(inputs.runs-on) || inputs.runs-on }}" "$dir/reusable.yml" \
+        && { { [ "$1" = fails ] && [ "$RC" -eq 1 ] && has "reusable.yml: macos-time-limit: job suite may run on macOS"; } \
+            || { [ "$1" = passes ] && [ "$RC" -eq 0 ]; }; }; then
+        pass "time limit: a runner input read as a JSON array, given $2, $1"
+    else
+        fail "time limit: a runner input read as a JSON array, given $2, should be: $1 (rc=$RC): $OUT"
+    fi
+}
+array_case fails "'[\"self-hosted\", \"arm64\"]'"
+array_case passes "'[\"self-hosted\", \"linux\"]'"
+# caller_case <fails|passes> <what> <matrix.host list>: a caller here passes
+# matrix.host to the input, and its matrix has a target that names Linux.
+caller_case() {
+    local dir="$T/input-caller-matrix-$1"
+    input_runner "$dir" ubuntu-latest
+    {
+        printf 'name: Caller\non: workflow_dispatch\njobs:\n  call:\n    strategy:\n      matrix:\n'
+        printf '        host: %s\n        target: [linux-x64]\n' "$3"
+        printf '    uses: ./.github/workflows/reusable.yml\n    with:\n      runs-on: ${{ matrix.host }}\n'
+    } >"$dir/caller.yml"
+    guard "$dir"
+    if [ "$1" = fails ] && [ "$RC" -eq 1 ] && has "reusable.yml: macos-time-limit: job suite may run on macOS" \
+        && [ "$(count ': macos-time-limit: ')" -eq 1 ]; then
+        pass "time limit: a runner input fails when $2"
+    elif [ "$1" = passes ] && [ "$RC" -eq 0 ]; then
+        pass "time limit: a runner input passes when $2"
+    else
+        fail "time limit: a runner input should be: $1 when $2 (rc=$RC): $OUT"
+    fi
+}
+caller_case fails "a caller's matrix has a runner that names no system" '[ubuntu-latest, self-hosted]'
+caller_case passes "a caller's matrix has only Linux runners" '[ubuntu-latest, ubuntu-24.04]'
+# The caller passes on an input of its own, whose default is the second
+# argument; it also calls itself, which has to end.
+forwarded() {
+    input_runner "$1" ubuntu-latest
+    {
+        printf 'name: Forward\non:\n  workflow_call:\n    inputs:\n      os:\n'
+        printf '        type: string\n        default: %s\njobs:\n' "$2"
+        printf '  call:\n    uses: ./.github/workflows/reusable.yml\n    with:\n      runs-on: ${{ inputs.os }}\n'
+        printf '  again:\n    uses: ./.github/workflows/forward.yml\n    with:\n      os: ${{ inputs.os }}\n'
+    } >"$1/forward.yml"
+}
+forwarded "$T/input-forward" macos-latest
+input_case "a caller here passes on an input that can be macOS" "$T/input-forward"
+forwarded "$T/input-forward-linux" ubuntu-24.04
+guard "$T/input-forward-linux"
+if [ "$RC" -eq 0 ]; then
+    pass "time limit: a runner input passed on from an input that is Linux passes"
+else
+    fail "time limit: a Linux runner input passed on should pass (rc=$RC): $OUT"
 fi
 
 # Malformed input is exit 2 with one line naming the file, never a traceback.
@@ -803,7 +1086,7 @@ macos_job() { # <root> <runs-on value>
         printf 'name: Old\n%s\n' "$ON_PR"
         printf 'concurrency:\n  group: %s\n  cancel-in-progress: %s\n' "$GROUP" "$CANCEL"
         printf 'jobs:\n  lint:\n    strategy:\n      matrix:\n        os: %s\n' "$2"
-        printf '    runs-on: ${{ matrix.os }}\n    steps:\n      - run: "true"\n'
+        printf '    runs-on: ${{ matrix.os }}\n    timeout-minutes: 20\n    steps:\n      - run: "true"\n'
     } >"$1/.github/workflows/old.yml"
 }
 tree "$T/tree-macos-kept"
@@ -1201,6 +1484,8 @@ PLAN_GLOBS='skills/plan/**,scripts/lib/**'
 gated() {
     local root=$1
     tree "$root"
+    mkdir -p "$root/scripts/lib"
+    touch "$root/scripts/lib/plan.sh"
     row check-plan-scripts.yml test-plan pr,push "$PLAN_GLOBS" = - >>"$root/scripts/ci/former-filters.tsv"
     printf '# skill\trunner\tjobs\tpaths\n%s\t%s\t%s\t%s\n' "${5:-plan}" "${4:--}" \
         "${3:-check-plan-scripts/test-plan}" "${2:-$PLAN_GLOBS}" >"$root/scripts/ci/skill-paths.tsv"
@@ -1338,6 +1623,9 @@ gate_workflow "$T/gated-filter" "on:
     paths:
       - 'skills/**'
       - 'scripts/**'"
+# The two lists differ here, which rule filter-pairs wants a row for.
+printf 'gate.yml\t%s\ta reason\n' 'scripts/lib/**' 'scripts/**' \
+    >"$T/gated-filter/scripts/ci/path-pair-exemptions.tsv"
 tree_guard "$T/gated-filter"
 if [ "$RC" -eq 0 ]; then
     pass "a gate workflow whose pull_request and push filters cover the row's globs passes"
@@ -1382,6 +1670,603 @@ if one_line_refusal "skill-paths.tsv:3: not a row of 4 tab-separated fields"; th
 else
     fail "malformed table row (rc=$RC): $OUT"
 fi
+
+# --- Path filters (rules filter-matches and filter-directory) ----------------
+#
+# filtered <root> <trigger> <key> <filter>...: the good tree, a few more files
+# and gate.yml with that one filter list. The files under tools/ are a script
+# beside a directory whose name starts the same way.
+filtered() {
+    local root=$1 on="on:
+  $2:
+    $3:" glob
+    shift 3
+    for glob in "$@"; do
+        on="$on
+      - '$glob'"
+    done
+    tree "$root"
+    mkdir -p "$root/tools/held" "$root/docs/guides"
+    touch "$root/README.md" "$root/page.js" "$root/docs/README.md" "$root/docs/guides/a.md" \
+        "$root/tools/held-plan.sh" "$root/tools/held/take.sh" "$root/tools/held/drop.sh"
+    gate_workflow "$root" "$on"
+    tree_guard "$root"
+}
+exemption() { # <root> <workflow> <filter>
+    printf '%s\t%s\ta reason\n' "$2" "$3" >>"$1/scripts/ci/filter-exemptions.tsv"
+}
+
+filtered "$T/filter-dead" pull_request paths 'tools/**' 'scripts/session-role.sh'
+if [ "$RC" -eq 1 ] && has 'gate.yml: filter-matches: the pull_request `paths` filter `scripts/session-role.sh` matches no tracked file' \
+    && has "correct the path or remove the filter" && [ "$(count ': filter-')" -eq 1 ]; then
+    pass "a filter naming a file that doesn't exist fails, naming the workflow, the filter and what to do"
+else
+    fail "dead filter (rc=$RC): $OUT"
+fi
+
+filtered "$T/filter-ignore" push paths-ignore 'gone/**' 'tools/held*' '!README.md'
+if [ "$RC" -eq 1 ] && has 'gate.yml: filter-matches: the push `paths-ignore` filter `gone/**` matches no tracked file' \
+    && has 'gate.yml: filter-directory: the push `paths-ignore` filter `tools/held*`' && has "filter \`!README.md\` can't be judged" \
+    && has "name the files one by one if the directory isn't to be ignored" && [ "$(count ': filter-')" -eq 3 ]; then
+    pass "both rules read paths-ignore, and any trigger; a ! there can't be judged"
+else
+    fail "paths-ignore (rc=$RC): $OUT"
+fi
+
+filtered "$T/filter-only-out" pull_request paths '!README.md'
+if [ "$RC" -eq 1 ] && has 'the pull_request `paths` list has only `!` filters' && [ "$(count ': filter-')" -eq 1 ]; then
+    pass "a paths list of ! filters alone starts nothing, and fails"
+else
+    fail "only ! filters (rc=$RC): $OUT"
+fi
+
+# GitHub's syntax: each of these matches a file only when it is read right.
+filtered "$T/filter-syntax" pull_request paths '**/README.md' 'docs/**/*.md' '*.jsx?' 'pag+e.js' \
+    'page.[a-j]s' '**.js'
+if [ "$RC" -eq 0 ]; then
+    pass "**/ matches no directory too, ? and + repeat the character before them, and [] is a set"
+else
+    fail "filter syntax (rc=$RC): $OUT"
+fi
+
+filtered "$T/filter-slash" pull_request paths 'docs/*/README.md' 'tools*.sh' 'page?js' 'page.j[a-c]'
+if [ "$RC" -eq 1 ] && [ "$(count ': filter-matches: ')" -eq 4 ]; then
+    pass "a * that would have to cross / and a ? read as any character match nothing"
+else
+    fail "filters that match nothing by GitHub's rules (rc=$RC): $OUT"
+fi
+
+filtered "$T/filter-unread" pull_request paths 'tools/**' '[!p]age.js' 'page***' '**?' 'page.[z-a]s' 'page.[js]+' 'README\.md'
+exemption "$T/filter-unread" gate.yml '**?'
+tree_guard "$T/filter-unread"
+if [ "$RC" -eq 1 ] && has "filter \`[!p]age.js\` can't be judged" && [ "$(count "\` can't be judged: ")" -eq 6 ]; then
+    pass "a filter written in a way GitHub doesn't document fails, with a row or without"
+else
+    fail "filters that can't be judged (rc=$RC): $OUT"
+fi
+
+filtered "$T/filter-negated" pull_request paths 'docs/guides/a.md' 'tools/**' '!docs/**' '!gone/**'
+NEGATED_RC=$RC
+NEGATED_OUT=$OUT
+filtered "$T/filter-negated-back" pull_request paths 'docs/**' '!docs/guides/**' 'docs/guides/a.md'
+if [ "$NEGATED_RC" -eq 1 ] && grep -qF 'filter `docs/guides/a.md` matches only files that a later `!` filter takes out again' <<<"$NEGATED_OUT" \
+    && grep -qF 'filter `!gone/**` matches no tracked file, so it takes nothing out' <<<"$NEGATED_OUT" \
+    && [ "$(grep -c ': filter-' <<<"$NEGATED_OUT")" -eq 2 ] && [ "$RC" -eq 0 ]; then
+    pass "a filter whose files a later ! takes out fails, and so does a dead ! filter; one that takes a file in again passes"
+else
+    fail "negated filters (rc=$NEGATED_RC: $NEGATED_OUT; back rc=$RC: $OUT)"
+fi
+
+# The last filter that matches a file decides it, whatever overlaps before.
+filtered "$T/filter-out-last" pull_request paths 'docs/guides/a.md' 'docs/**' '!docs/guides/**'
+if [ "$RC" -eq 1 ] && has 'filter `docs/guides/a.md` matches only files that a later `!` filter takes out again' \
+    && [ "$(count ': filter-')" -eq 1 ]; then
+    pass "a wider filter before the ! doesn't save one whose files the ! takes out"
+else
+    fail "a ! after a wider filter (rc=$RC): $OUT"
+fi
+filtered "$T/filter-back-last" pull_request paths 'docs/guides/a.md' '!docs/guides/**' 'docs/guides/**'
+if [ "$RC" -eq 0 ]; then
+    pass "a filter whose files the last filter takes in again passes"
+else
+    fail "a filter taken in again (rc=$RC): $OUT"
+fi
+
+filtered "$T/filter-held" pull_request paths 'tools/held*'
+if [ "$RC" -eq 1 ] && has 'gate.yml: filter-directory: the pull_request `paths` filter `tools/held*` also matches the directory tools/held/' \
+    && has 'no filter of the list matches tools/held/drop.sh; add `tools/held/**`' && [ "$(count ': filter-')" -eq 1 ]; then
+    pass "held* beside a directory held/ fails, naming the directory, a file it misses and what to add"
+else
+    fail "filter that stops at a directory (rc=$RC): $OUT"
+fi
+
+# One file of the directory named is not the directory covered.
+filtered "$T/filter-held-part" pull_request paths 'tools/held*' 'tools/held/drop.sh'
+PART_RC=$RC
+PART_OUT=$OUT
+filtered "$T/filter-held-covered" pull_request paths 'tools/held*' 'tools/held/**'
+COVERED_RC=$RC
+filtered "$T/filter-held-out-only" pull_request paths 'page.js' '!tools/held*'
+OUT_ONLY_RC=$RC
+filtered "$T/filter-held-left-out" pull_request paths 'tools/held*' '!tools/held/**'
+if [ "$PART_RC" -eq 1 ] && grep -qF 'no filter of the list matches tools/held/take.sh' <<<"$PART_OUT" \
+    && [ "$COVERED_RC" -eq 0 ] && [ "$OUT_ONLY_RC" -eq 0 ] && [ "$RC" -eq 0 ]; then
+    pass "held* passes once a filter takes the directory in with ** or out with !, and not when one of its files is named"
+else
+    fail "covered directory (part rc=$PART_RC: $PART_OUT; ** rc=$COVERED_RC; ! alone rc=$OUT_ONLY_RC; ! rc=$RC: $OUT)"
+fi
+
+filtered "$T/filter-exempt" pull_request paths 'tools/**' 'gone/a.sh'
+exemption "$T/filter-exempt" gate.yml 'gone/a.sh'
+tree_guard "$T/filter-exempt"
+EXEMPT_RC=$RC
+exemption "$T/filter-exempt" gate.yml 'tools/**'
+exemption "$T/filter-exempt" pr.yml 'gone/a.sh'
+tree_guard "$T/filter-exempt"
+if [ "$EXEMPT_RC" -eq 0 ] && [ "$RC" -eq 1 ] && [ "$(count ': filter-matches: ')" -eq 2 ] \
+    && has 'scripts/ci/filter-exemptions.tsv: filter-matches: the row of gate.yml `tools/**` exempts nothing' \
+    && has 'the row of pr.yml `gone/a.sh` exempts nothing'; then
+    pass "a row exempts a filter that matches nothing, and a row no filter needs fails"
+else
+    fail "exemption rows (rc=$EXEMPT_RC, then rc=$RC): $OUT"
+fi
+
+printf 'gate.yml\tgone/b.sh\n' >>"$T/filter-exempt/scripts/ci/filter-exemptions.tsv"
+tree_guard "$T/filter-exempt"
+if one_line_refusal "filter-exemptions.tsv:4: not a row of 3 tab-separated fields"; then
+    pass "an exemption row with no reason exits 2 with one line"
+else
+    fail "exemption row with no reason (rc=$RC): $OUT"
+fi
+
+# In a git repository a file counts once git tracks it.
+filtered "$T/filter-tracked" pull_request paths 'tools/**' 'later/out.txt'
+git init -q "$T/filter-tracked" && git -C "$T/filter-tracked" add -A
+mkdir "$T/filter-tracked/later"
+touch "$T/filter-tracked/later/out.txt"
+tree_guard "$T/filter-tracked"
+TRACKED_RC=$RC
+TRACKED_OUT=$OUT
+git -C "$T/filter-tracked" add later/out.txt
+tree_guard "$T/filter-tracked"
+if [ "$TRACKED_RC" -eq 1 ] && grep -qF 'filter `later/out.txt` matches no tracked file' <<<"$TRACKED_OUT" && [ "$RC" -eq 0 ]; then
+    pass "a file on disk that git doesn't track keeps no filter alive"
+else
+    fail "untracked file (rc=$TRACKED_RC: $TRACKED_OUT; tracked rc=$RC: $OUT)"
+fi
+
+# --- A workflow's two path filters (rule filter-pairs) ------------------------
+#
+# paired <root> <pull request's lines> <push's lines>: the good tree, a few
+# more files and gate.yml with those lines under its two triggers.
+paired() {
+    tree "$1"
+    mkdir -p "$1/docs/guides"
+    touch "$1/README.md" "$1/page.js" "$1/docs/README.md" "$1/docs/guides/a.md"
+    gate_workflow "$1" "on:
+  pull_request:$2
+  push:$3"
+    tree_guard "$1"
+}
+# paths <key> <filter>...: one filter list, for paired.
+paths() {
+    printf '\n    %s:' "$1"
+    shift
+    printf "\n      - '%s'" "$@"
+}
+pair_row() { # <root> <workflow> <path>
+    printf '%s\t%s\ta reason\n' "$2" "$3" >>"$1/scripts/ci/path-pair-exemptions.tsv"
+}
+MAIN='
+    branches: [main]'
+PAIR_TABLE=scripts/ci/path-pair-exemptions.tsv
+
+paired "$T/pair-pr-only" "$(paths paths README.md page.js)" "$MAIN$(paths paths README.md)"
+if [ "$RC" -eq 1 ] && [ "$(count ': filter-pairs: ')" -eq 1 ] \
+    && has 'gate.yml: filter-pairs: the push `paths` list lacks `page.js`, which the pull_request list has' \
+    && has "add a row for \`page.js\` with the reason to $PAIR_TABLE"; then
+    pass "a path only the pull request has fails, naming the workflow, the side, the path and the table"
+else
+    fail "path on the pull request only (rc=$RC): $OUT"
+fi
+
+paired "$T/pair-push-only" "$(paths paths README.md)" "$MAIN$(paths paths README.md page.js 'docs/**')"
+if [ "$RC" -eq 1 ] && [ "$(count ': filter-pairs: ')" -eq 2 ] \
+    && has 'the pull_request `paths` list lacks `page.js`, which the push list has' \
+    && has 'the pull_request `paths` list lacks `docs/**`, which the push list has'; then
+    pass "paths only the push has fail, each named"
+else
+    fail "paths on the push only (rc=$RC): $OUT"
+fi
+
+paired "$T/pair-same" "$(paths paths README.md page.js 'docs/**' '!docs/README.md')" \
+    "$MAIN
+    # why
+    paths:
+      - 'docs/**'
+      # a comment
+      - 'page.js'
+      - 'README.md'
+      - 'page.js'
+      - '!docs/README.md'"
+if [ "$RC" -eq 0 ]; then
+    pass "the same filters in another order, with comments and a repeat, are a match"
+else
+    fail "same filters (rc=$RC): $OUT"
+fi
+
+# The same three filters; on the push the last one takes the file in again.
+paired "$T/pair-negated" "$(paths paths page.js 'docs/**' '!docs/guides/**')" \
+    "$MAIN$(paths paths page.js '!docs/guides/**' 'docs/**')"
+NEGATED_RC=$RC
+NEGATED_OUT=$OUT
+pair_row "$T/pair-negated" gate.yml -
+tree_guard "$T/pair-negated"
+if [ "$NEGATED_RC" -eq 1 ] && [ "$(grep -c ': filter-pairs: ' <<<"$NEGATED_OUT")" -eq 1 ] \
+    && grep -qF 'the pull_request and push `paths` lists have a `!` filter in a different place' <<<"$NEGATED_OUT" \
+    && grep -qF "add a row for \`-\` with the reason to $PAIR_TABLE" <<<"$NEGATED_OUT" && [ "$RC" -eq 0 ]; then
+    pass "a ! filter in another place fails, and passes with a - row"
+else
+    fail "order of a ! filter (rc=$NEGATED_RC: $NEGATED_OUT; with a row rc=$RC: $OUT)"
+fi
+
+paired "$T/pair-negated-missing" "$(paths paths 'docs/**' '!docs/guides/**')" "$MAIN$(paths paths 'docs/**')"
+if [ "$RC" -eq 1 ] && [ "$(count ': filter-pairs: ')" -eq 1 ] && has 'the push `paths` list lacks `!docs/guides/**`'; then
+    pass "a ! filter only one side has fails"
+else
+    fail "missing ! filter (rc=$RC): $OUT"
+fi
+
+# main-job-watch.yml and macos-floor-watchdog.yml are written this way.
+paired "$T/pair-push-open" "$(paths paths README.md)" "$MAIN"
+if [ "$RC" -eq 0 ]; then
+    pass "a push with no filter passes, whatever the pull request filters"
+else
+    fail "unfiltered push (rc=$RC): $OUT"
+fi
+
+paired "$T/pair-pr-open" "" "$MAIN$(paths paths README.md)"
+OPEN_RC=$RC
+OPEN_OUT=$OUT
+paired "$T/pair-kinds" "$(paths paths README.md)" "$MAIN$(paths paths-ignore 'docs/**')"
+KINDS_RC=$RC
+KINDS_OUT=$OUT
+paired "$T/pair-ignore" "$(paths paths-ignore 'docs/**' page.js)" "$MAIN$(paths paths-ignore 'docs/**')"
+if [ "$OPEN_RC" -eq 1 ] && grep -qF 'filter-pairs: the pull_request trigger has no path filter and the push trigger has `paths`' <<<"$OPEN_OUT" \
+    && [ "$KINDS_RC" -eq 1 ] && grep -qF 'the pull_request trigger has `paths` and the push trigger has `paths-ignore`' <<<"$KINDS_OUT" \
+    && [ "$RC" -eq 1 ] && has 'the push `paths-ignore` list lacks `page.js`, which the pull_request list has'; then
+    pass "a filter on the push alone and paths against paths-ignore fail, and two paths-ignore lists are compared"
+else
+    fail "kinds of filter (open rc=$OPEN_RC: $OPEN_OUT; kinds rc=$KINDS_RC: $KINDS_OUT; ignore rc=$RC: $OUT)"
+fi
+
+# Which pushes reach main.
+NOT_MAIN=""
+for push in "
+    tags: ['v*']" "
+    branches: ['release/**']" "
+    branches: ['**', '!main']" "
+    branches-ignore: [main]"; do
+    paired "$T/pair-elsewhere" "$(paths paths README.md)" "$push$(paths paths page.js)"
+    [ "$RC" -eq 0 ] || NOT_MAIN="$NOT_MAIN$push: $OUT"
+done
+TO_MAIN=""
+for push in "" "
+    branches: ['m*']" "
+    branches-ignore: [old]"; do
+    paired "$T/pair-to-main" "$(paths paths README.md)" "$push$(paths paths page.js)"
+    { [ "$RC" -eq 1 ] && [ "$(count ': filter-pairs: ')" -eq 2 ]; } || TO_MAIN="$TO_MAIN$push: $OUT"
+done
+if [ -z "$NOT_MAIN" ] && [ -z "$TO_MAIN" ]; then
+    pass "a push of tags or of other branches makes no pair; one whose branches reach main any other way does"
+else
+    fail "pushes that reach main (no pair wanted: $NOT_MAIN; a pair wanted: $TO_MAIN)"
+fi
+
+paired "$T/pair-row" "$(paths paths README.md page.js)" "$MAIN$(paths paths README.md)"
+pair_row "$T/pair-row" gate.yml page.js
+tree_guard "$T/pair-row"
+ROW_RC=$RC
+pair_row "$T/pair-row" gate.yml README.md
+pair_row "$T/pair-row" gate.yml -
+pair_row "$T/pair-row" gone.yml page.js
+tree_guard "$T/pair-row"
+if [ "$ROW_RC" -eq 0 ] && [ "$RC" -eq 1 ] && [ "$(count ': filter-pairs: ')" -eq 3 ] \
+    && has "$PAIR_TABLE: filter-pairs: the row of gate.yml \`README.md\` exempts nothing" \
+    && has 'the row of gate.yml `-` exempts nothing' && has 'the row of gone.yml `page.js` exempts nothing'; then
+    pass "a row with a reason exempts its path, and a row for no difference fails"
+else
+    fail "pair rows (rc=$ROW_RC, then rc=$RC): $OUT"
+fi
+
+printf 'gate.yml\tpage.js\n' >"$T/pair-row/$PAIR_TABLE"
+tree_guard "$T/pair-row"
+if one_line_refusal "path-pair-exemptions.tsv:1: not a row of 3 tab-separated fields"; then
+    pass "a pair row with no reason exits 2 with one line"
+else
+    fail "pair row with no reason (rc=$RC): $OUT"
+fi
+
+# --- The floor lists the skill gate answers for on main ---------------------
+#
+# floors <root> writes the good tree with the coordinate and work-on skills,
+# their floor lists, a job for each list that starts on its own setup, and a
+# workflow that runs the skill gate on macOS on every push to main. The good
+# tree's suite list runs the gate too, on Linux, which must not count.
+SQUASH="scripts/lib/squash-message_test.sh"
+floor_job() { # <root> <file> <name> <list> <path>...
+    local root=$1 file=$2 name=$3 list=$4 path
+    shift 4
+    {
+        printf 'name: %s\non:\n  push:\n    branches: [main]\n    paths:\n' "$name"
+        for path in "$@"; do printf "      - '%s'\n" "$path"; done
+        printf 'permissions:\n  contents: read\njobs:\n  suites:\n    runs-on: macos-latest\n'
+        printf '    timeout-minutes: 60\n    steps:\n'
+        printf '      - run: scripts/check-bash-floor.sh --backend system %s\n' "$list"
+    } >"$root/.github/workflows/$file"
+}
+# base_yaml <BEFORE's value> <what the base is set to>: the step before the
+# suites that gives them the push's base commit.
+base_yaml() {
+    printf '      - env:\n          BEFORE: %s\n        run: echo "SKILL_GATE_BASE=%s" >> "$GITHUB_ENV"' "$1" "$2"
+}
+PUSH_BEFORE='${{ github.event.before }}'
+BASE_STEP=$(base_yaml "$PUSH_BEFORE" '$BEFORE')
+gate_job() { # <root> <on block> [<group> [<a line for the job> [<runner> [<step if>]]]]
+    {
+        printf 'name: Gate\n%s\npermissions:\n  contents: read\n' "$2"
+        printf 'concurrency:\n  group: %s\n  cancel-in-progress: %s\n' "${3:-$GROUP}" "$CANCEL"
+        printf 'jobs:\n  gate:\n    runs-on: %s\n    timeout-minutes: 60\n' "${5:-macos-latest}"
+        [ -z "${4:-}" ] || printf '    %s\n' "$4"
+        printf '    steps:\n%s\n      - run: scripts/check-bash-floor.sh --backend system skill-gate\n' "$BASE_STEP"
+        [ -z "${GATE_PART-suites}" ] || printf '        env: {SKILL_GATE_PART: %s}\n' "${GATE_PART-suites}"
+        [ -z "${6:-}" ] || printf '        if: %s\n' "$6"
+    } >"$1/.github/workflows/gate.yml"
+}
+FLOOR_SETUP="scripts/check-bash-floor.sh scripts/ci/declared-skips.tsv"
+SQUASH_FILES="scripts/lib/squash-message.sh $SQUASH scripts/lib/suite-skip.sh"
+COORD_PATHS="scripts/bash-floor/coordinate.list $FLOOR_SETUP $SQUASH_FILES .github/workflows/coord.yml"
+RULES=.claude/shirabe-extensions/review-level-rules.tsv
+COVERAGE="scripts/ci-coverage-lib.sh scripts/local-ci/env.sh scripts/local-ci/units.sh"
+WORK_PATHS="scripts/bash-floor/work-on.list $FLOOR_SETUP $RULES $COVERAGE .github/workflows/work.yml"
+floors() {
+    local root=$1 file
+    tree "$root"
+    mkdir -p "$root/skills/coordinate/scripts" "$root/skills/coordinate/legacy-import" \
+        "$root/skills/work-on/scripts" "$root/scripts/lib" "$root/scripts/local-ci" "$root/${RULES%/*}"
+    printf 'class\tdocs\tdocs/**\n' >"$root/$RULES"
+    for file in $FLOOR_SETUP $SQUASH_FILES $COVERAGE skills/coordinate/legacy-import/legacy-import_test.sh \
+            skills/coordinate/scripts/d_test.sh skills/work-on/scripts/e_test.sh; do
+        printf '#!/usr/bin/env bash\nexit 0\n' >"$root/$file"
+    done
+    printf '#!/usr/bin/env bash\nexec bash "$(dirname "$0")/../legacy-import/legacy-import_test.sh"\n' \
+        >"$root/skills/coordinate/scripts/legacy-import_test.sh"
+    printf 'workflow: .github/workflows/coord.yml\n# suites\n%s\n%s\n%s\n' \
+        skills/coordinate/legacy-import/legacy-import_test.sh \
+        skills/coordinate/scripts/d_test.sh "$SQUASH" >"$root/scripts/bash-floor/coordinate.list"
+    printf 'workflow: .github/workflows/work.yml\ncost: skills/work-on/scripts/e_test.sh 9\n%s\n' \
+        skills/work-on/scripts/e_test.sh >"$root/scripts/bash-floor/work-on.list"
+    # Unquoted on purpose: each word is a path.
+    # shellcheck disable=SC2086
+    floor_job "$root" coord.yml "Coord floor" coordinate $COORD_PATHS
+    # shellcheck disable=SC2086
+    floor_job "$root" work.yml "Work floor" work-on $WORK_PATHS
+    gate_job "$root" "$ON_PR_PUSH"
+}
+# floor_case <what> <root> <text>...: the tree fails with one gate-floors
+# finding, which holds each text.
+floor_case() {
+    local what=$1 root=$2 text missing=""
+    shift 2
+    tree_guard "$root"
+    for text in "$@"; do has "$text" || missing="$missing [$text]"; done
+    if [ "$RC" -eq 1 ] && [ "$(count ': gate-floors: ')" -eq 1 ] && [ -z "$missing" ]; then
+        pass "$what fails"
+    else
+        fail "$what (rc=$RC, missing:$missing): $OUT"
+    fi
+}
+
+floors "$T/floors"
+tree_guard "$T/floors"
+if [ "$RC" -eq 0 ]; then
+    pass "floor lists whose suites the gate runs, with one exception and one wrapped suite, pass"
+else
+    fail "good floors (rc=$RC): $OUT"
+fi
+
+# A suite that's only on a floor list: the gate runs none outside
+# skills/<skill>/scripts/, and none of another skill for this one.
+floors "$T/floors-only"
+printf 'scripts/floor_test.sh\n' >>"$T/floors-only/scripts/bash-floor/work-on.list"
+floor_case "a suite outside the skill on the work-on list" "$T/floors-only" \
+    "work-on.list: gate-floors: the skill gate doesn't run scripts/floor_test.sh for work-on"
+floors "$T/floors-other"
+printf 'skills/plan/scripts/c_test.sh\n' >>"$T/floors-other/scripts/bash-floor/coordinate.list"
+floor_case "another skill's suite on the coordinate list" "$T/floors-other" \
+    "coordinate.list: gate-floors: the skill gate doesn't run skills/plan/scripts/c_test.sh for coordinate"
+
+floors "$T/floors-wrap"
+printf '#!/usr/bin/env bash\n# legacy-import/legacy-import_test.sh\nexit 0\n' \
+    >"$T/floors-wrap/skills/coordinate/scripts/legacy-import_test.sh"
+floor_case "a wrapper that names its suite only in a comment" "$T/floors-wrap" "which doesn't start it"
+
+# Each file that has to start a list's job, taken out of its paths in turn.
+# start_without <list> <file> <path>...: the list's job in <file>, one case for
+# each path, with the others alone in its filter.
+start_without() {
+    local list=$1 file=$2 gone path root
+    shift 2
+    for gone in "$@"; do
+        root="$T/floors-gone-$list-$(basename "$gone")"
+        floors "$root"
+        local keep=()
+        for path in "$@"; do [ "$path" = "$gone" ] || keep+=("$path"); done
+        floor_job "$root" "$file" "The floor" "$list" "${keep[@]}"
+        floor_case "a $list job that doesn't start on $gone" "$root" \
+            "$file: gate-floors: a push to main that changes $gone doesn't start the workflow"
+    done
+}
+# shellcheck disable=SC2086
+start_without coordinate coord.yml $COORD_PATHS
+# shellcheck disable=SC2086
+start_without work-on work.yml $WORK_PATHS
+
+floors "$T/floors-out"
+# shellcheck disable=SC2086
+floor_job "$T/floors-out" work.yml "Work floor" work-on 'scripts/**' "$RULES" .github/workflows/work.yml \
+    '!scripts/check-bash-floor.sh'
+floor_case "a setup file that a later ! filter takes out" "$T/floors-out" \
+    "changes scripts/check-bash-floor.sh doesn't start the workflow"
+
+floors "$T/floors-nofile"
+rm "$T/floors-nofile/.github/workflows/work.yml"
+floor_case "a list whose workflow file is gone" "$T/floors-nofile" \
+    "names .github/workflows/work.yml, which doesn't exist"
+
+floors "$T/floors-unused"
+printf 'workflow: .github/workflows/coord.yml\nskills/coordinate/scripts/d_test.sh\n' \
+    >"$T/floors-unused/scripts/bash-floor/coordinate.list"
+printf 'workflow: .github/workflows/pr.yml\n%s\nscripts/floor_test.sh\n%s\n' "$SQUASH" \
+    skills/coordinate/legacy-import/legacy-import_test.sh >"$T/floors-unused/scripts/bash-floor/floor.list"
+floor_case "an exception the list doesn't have" "$T/floors-unused" \
+    "names $SQUASH as an exception and the list doesn't have it"
+
+floors "$T/floors-nolist"
+printf '# no workflow\n' >"$T/floors-nolist/scripts/bash-floor/work-on.list"
+floor_case "a list that names no workflow" "$T/floors-nolist" \
+    "work-on.list: gate-floors: the floor list of work-on is gone or names no"
+
+# The gate's push runs: none, none on main, none on a skill's files, and runs
+# that share a group.
+floors "$T/floors-nopush"
+gate_job "$T/floors-nopush" "$ON_PR"
+floor_case "a gate with no push trigger" "$T/floors-nopush" \
+    "gate.yml: gate-floors: no workflow runs the skill gate's suites on macOS on every push to main"
+floors "$T/floors-checks"
+GATE_PART=checks gate_job "$T/floors-checks" "$ON_PR_PUSH"
+floor_case "a gate whose macOS job runs no suites" "$T/floors-checks" \
+    "no workflow runs the skill gate's suites on macOS on every push to main"
+# With no part named the gate runs both halves and doesn't read
+# scripts/ci/skill-paths.tsv, so a helper's change would select no skill.
+floors "$T/floors-nopart"
+GATE_PART="" gate_job "$T/floors-nopart" "$ON_PR_PUSH"
+floor_case "a gate whose macOS job names no part" "$T/floors-nopart" \
+    "no workflow runs the skill gate's suites on macOS on every push to main"
+# An action of this repository that a floor job uses is part of its setup.
+ACTION=.github/actions/setup-x/action.yml
+# use_action <root> <file>: the job of that workflow uses it before the suites.
+use_action() {
+    local at="$1/.github/workflows/$2"
+    mkdir -p "$1/${ACTION%/*}"
+    printf 'name: x\nruns: {using: composite, steps: []}\n' >"$1/$ACTION"
+    awk '/- run: scripts\/check-bash-floor/ { print "      - uses: ./.github/actions/setup-x" } { print }' \
+        "$at" >"$at.new" && mv "$at.new" "$at"
+}
+for pair in "coord.yml coordinate" "work.yml work-on"; do
+    file=${pair% *} list=${pair#* }
+    floors "$T/floors-action-$list"
+    use_action "$T/floors-action-$list" "$file"
+    floor_case "an action the $list job uses that doesn't start it" "$T/floors-action-$list" \
+        "$file: gate-floors: a push to main that changes $ACTION doesn't start the workflow"
+done
+floors "$T/floors-action-named"
+# shellcheck disable=SC2086
+floor_job "$T/floors-action-named" work.yml "Work floor" work-on $WORK_PATHS "$ACTION"
+use_action "$T/floors-action-named" work.yml
+tree_guard "$T/floors-action-named"
+if [ "$RC" -eq 0 ]; then
+    pass "an action a floor job uses that starts it passes"
+else
+    fail "named action (rc=$RC): $OUT"
+fi
+# The trigger alone isn't the run: the gate starts on the push and its macOS
+# leg, its job, a job it needs or its step leaves the push out.
+MATRIX_OS='${{ matrix.os }}'
+# os_for <event test> <the value when it's false>, as the workflows write it.
+os_for() { printf "\${{ fromJSON(%s && '[\"ubuntu-latest\"]' || '%s') }}" "$1" "$2"; }
+BOTH='["ubuntu-latest", "macos-latest"]'
+ON_PULL="github.event_name == 'pull_request'"
+NARROWED=$(os_for "$ON_PULL" "$BOTH")
+matrix() { printf 'strategy: {matrix: {os: %s}}' "$1"; }
+floors "$T/floors-narrowed"
+gate_job "$T/floors-narrowed" "$ON_PR_PUSH" "$GROUP" "strategy:
+      matrix:
+        os: $NARROWED" "$MATRIX_OS" "runner.os == 'macOS'"
+tree_guard "$T/floors-narrowed"
+if [ "$RC" -eq 0 ]; then
+    pass "a gate whose matrix only a pull request narrows, with a macOS step, passes"
+else
+    fail "narrowed matrix (rc=$RC): $OUT"
+fi
+# off_push <what> <name> <gate_job arguments after the group>...
+off_push() {
+    local what=$1 root="$T/floors-off-$2"
+    shift 2
+    floors "$root"
+    gate_job "$root" "$ON_PR_PUSH" "$GROUP" "$@"
+    floor_case "$what" "$root" \
+        "gate.yml: gate-floors: no workflow runs the skill gate's suites on macOS on every push to main"
+}
+off_push "a gate job that skips a push" job "if: github.event_name == 'pull_request'"
+off_push "a gate step that skips a push" step "" "" "runner.os == 'macOS' && github.event_name == 'pull_request'"
+off_push "a gate matrix with no macOS" linux "$(matrix '[ubuntu-latest]')" "$MATRIX_OS"
+off_push "a gate matrix that excludes macOS" exclude \
+    'strategy: {matrix: {os: [ubuntu-latest, macos-latest], exclude: [{os: macos-latest}]}}' "$MATRIX_OS"
+off_push "a gate matrix whose value on a push has no macOS" value "strategy:
+      matrix:
+        os: $(os_for "$ON_PULL" '["ubuntu-latest"]')" "$MATRIX_OS"
+off_push "a gate matrix that a push narrows too" narrow "strategy:
+      matrix:
+        os: $(os_for "($ON_PULL || github.event_name == 'push')" "$BOTH")" "$MATRIX_OS"
+# base_step <what> <name> <the step instead>: the suites without a base commit.
+GOOD_BASE=$BASE_STEP
+base_step() {
+    BASE_STEP=$3
+    off_push "$1" "base-$2"
+    BASE_STEP=$GOOD_BASE
+}
+base_step "a gate with no base step" gone '      - run: "true"'
+base_step "a gate whose base step skips a push" if "$GOOD_BASE
+        if: github.event_name == 'pull_request'"
+base_step "a gate whose base is empty on a push" empty "$(base_yaml '""' '$BEFORE')"
+base_step "a gate whose base step doesn't use the commit" unused "$(base_yaml "$PUSH_BEFORE" '')"
+off_push "a gate job whose own env sets the base" base-env 'env: {SKILL_GATE_BASE: ""}'
+floors "$T/floors-off-needs"
+gate_job "$T/floors-off-needs" "$ON_PR_PUSH" "$GROUP" 'needs: [first]'
+printf "  first:\n    if: github.event_name == 'pull_request'\n    runs-on: ubuntu-latest\n    steps:\n      - run: \"true\"\n" \
+    >>"$T/floors-off-needs/.github/workflows/gate.yml"
+floor_case "a job the gate needs that skips a push" "$T/floors-off-needs" \
+    "no workflow runs the skill gate's suites on macOS on every push to main"
+floors "$T/floors-branch"
+gate_job "$T/floors-branch" 'on:
+  pull_request:
+  push:
+    branches: [release]'
+floor_case "a gate that starts on pushes to another branch" "$T/floors-branch" \
+    "on every push to main"
+floors "$T/floors-paths"
+gate_job "$T/floors-paths" "on:
+  pull_request:
+    paths: ['skills/coordinate/**']
+  push:
+    branches: [main]
+    paths: ['skills/coordinate/**']"
+floor_case "a gate that doesn't start on one skill's files" "$T/floors-paths" \
+    "starts on a push to main that changes skills/work-on/scripts/e_test.sh"
+floors "$T/floors-group"
+gate_job "$T/floors-group" "$ON_PR_PUSH" '${{ github.workflow }}-${{ github.ref }}'
+floor_case "a gate whose push runs share a group" "$T/floors-group" \
+    "gate.yml: gate-floors: the concurrency block of the workflow can put two push runs"
+floors "$T/floors-fallback"
+gate_job "$T/floors-fallback" "$ON_PR_PUSH" \
+    '${{ github.workflow }}-${{ github.event.pull_request.number || github.ref || github.run_id }}'
+floor_case "a gate whose group reaches the run ID only after the branch" "$T/floors-fallback" \
+    "the concurrency block of the workflow can put two push runs"
+floors "$T/floors-jobgroup"
+gate_job "$T/floors-jobgroup" "$ON_PR_PUSH" "$GROUP" 'concurrency: suites'
+floor_case "a gate job with a group of its own" "$T/floors-jobgroup" \
+    "the concurrency block of job gate can put two push runs"
 
 guard --root
 USAGE_RC=$RC

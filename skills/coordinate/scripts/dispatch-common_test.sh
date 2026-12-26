@@ -28,6 +28,10 @@ FAIL=0
 ok()  { PASS=$((PASS + 1)); printf 'ok   %s\n' "$1"; }
 bad() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n     %s\n' "$1" "${2-}"; }
 eq()  { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1" "want [$2], got [$3]"; fi; }
+# Stand-ins that run in the background call sleep by its path: there, bash 3.2
+# ends a function at `command <program>` with that program's status, so nothing
+# after the call runs and a wait loop reads as a success at its first turn.
+SLEEP=$(type -P sleep) || { echo "dispatch-common_test: no sleep on PATH" >&2; exit 1; }
 yes() { if "${@:2}"; then ok "$1"; else bad "$1" "expected success"; fi; }
 no()  { if "${@:2}"; then bad "$1" "expected failure"; else ok "$1"; fi; }
 
@@ -178,19 +182,50 @@ dc_with_deadline 1 sleep 20; RC=$?
 eq  "deadline: a command past it is 124" 124 "$RC"
 if [ $(( $(date +%s) - START )) -lt 10 ]; then ok "deadline: returns at the deadline"; else bad "deadline: returns at the deadline" ""; fi
 # No watcher sleep outlives a quick command: its sleep length is unique to
-# this run, so any process still running it afterwards is this run's leak.
+# this run, so any process still running it afterwards is this run's leak. The
+# fraction holds the whole process id, padded to a fixed width, which no other
+# running copy has, and then the start second, for a sleep an earlier run with
+# a reused id left behind (it would run for 11 hours).
+# The length is what marks the sleep, not a link to sleep in this run's own
+# directory as in scripts/lib/preflight-probe_test.sh: the watcher runs plain
+# `sleep`, so a link would need a `sleep` function that execs it, and exec
+# would hide a watcher that runs its sleep in the foreground, since the TERM
+# that stops the watcher would then stop the sleep too.
 # The check runs the moment the call returns, with no pause: the watcher
 # waits on its sleep before it exits, so a sleep still listed here is a leak,
-# not a slow exit. A zombie lists as <defunct> or [sleep] <defunct>, and
-# this grep's own line has grep after its pid, so neither matches.
-LEN=$(( 40000 + $$ % 10000 ))
-# no_watcher_left <case>: the check, run right after a call. grep reads all
-# of ps's output: with grep -q and pipefail, a ps longer than the pipe buffer
-# dies of SIGPIPE at the first match and the match would read as none.
+# not a slow exit.
+LEN="40000.$(printf '%07d' "$$")$(date +%s)"
+# own_sleeps: the ids of the processes running that sleep. The command line is
+# compared whole and as plain text, so a zombie (<defunct> or [sleep]
+# <defunct>) and this search's own processes don't match. awk reads all of
+# ps's output, so ps never dies of SIGPIPE under pipefail.
+own_sleeps() {
+    ps -A -ww -o pid= -o args= | OWN="sleep $LEN" awk '{
+        pid = $1
+        sub(/^[ \t]*[0-9]+[ \t]+/, "")
+        if ($0 == ENVIRON["OWN"]) print pid
+    }'
+}
+# no_watcher_left <case>: the check, run right after a call. A sleep it finds
+# is reported, then stopped by its id, so it neither outlives the suite nor
+# counts again in the next case. An id can be reused between the search and
+# the kill, so the command line is read again just before it.
 no_watcher_left() {
-    local left
-    left=$(ps -eo pid,args | grep -E "^ *[0-9]+ sleep $LEN\$")
-    if [ -n "$left" ]; then bad "$1" "$left"; else ok "$1"; fi
+    local left p
+    left=$(own_sleeps)
+    if [ -z "$left" ]; then ok "$1"; return; fi
+    bad "$1" "still running sleep $LEN: $left"
+    for p in $left; do
+        [ "$(ps -ww -o args= -p "$p")" = "sleep $LEN" ] && kill -KILL "$p" 2>/dev/null
+    done
+}
+# watcher_sleeping: waits WATCH_TURNS turns of 0.1 s for the watcher's sleep to
+# run; 1 when it never does. The same search as no_watcher_left, so a search
+# that finds nothing fails here rather than passing there.
+WATCH_TURNS=50
+watcher_sleeping() {
+    local i=0
+    until [ -n "$(own_sleeps)" ]; do [ "$i" -ge "$WATCH_TURNS" ] && return 1; "$SLEEP" 0.1; i=$((i + 1)); done
 }
 # ps isn't on run-tests.sh's PATH, so the check takes the system's and puts it
 # on PATH for this block alone, keeping it out of the cases that read
@@ -211,8 +246,8 @@ else
     # stands in for that one, and the command ends only once the sleep is
     # running, so the watcher has to stop it from its trap. The command fails
     # if it never sees the sleep, so the case can't pass without testing it.
-    sleep() { if [ "$1" = "$LEN" ]; then trap '' TERM; exec sleep "$@"; fi; command sleep "$@"; }
-    dc_with_deadline "$LEN" sh -c 'i=0; until ps -eo args | grep -q "^sleep $1\$"; do [ "$i" -ge 50 ] && exit 1; sleep 0.1; i=$((i + 1)); done' _ "$LEN"
+    sleep() { if [ "$1" = "$LEN" ]; then trap '' TERM; exec sleep "$@"; fi; "$SLEEP" "$@"; }
+    dc_with_deadline "$LEN" watcher_sleeping
     RC=$?
     unset -f sleep
     if [ "$RC" -ne 0 ]; then
@@ -220,24 +255,69 @@ else
     else
         no_watcher_left "deadline: no watcher left behind when its sleep ignores TERM"
     fi
+    # The control: that sleep never starts (one of another length runs in its
+    # place), so watcher_sleeping waits in vain and the command fails.
+    sleep() { if [ "$1" = "$LEN" ]; then exec "$SLEEP" 5; fi; "$SLEEP" "$@"; }
+    WATCH_TURNS=3
+    dc_with_deadline "$LEN" watcher_sleeping
+    eq "control: the command fails when the watcher's sleep never starts" 1 "$?"
+    WATCH_TURNS=50
+    unset -f sleep
     PATH=$SAVED_PATH
 fi
 # bash also drops a TERM that reaches the watcher while `trap` installs its
-# handler. A watcher that ignores TERM for a second before its trap goes in
-# stands in for that; the command ends once the watcher is inside that
-# second, so the caller's first TERM is the one dropped, and the call still
-# returns well before its deadline. As in the case above, the command fails
-# if the watcher never gets there.
-trap() { builtin trap '' TERM; : >"$T/ignoring"; command sleep 1; builtin trap "$@"; }
-START=$(date +%s)
-dc_with_deadline 20 sh -c 'i=0; until [ -e "$1" ]; do [ "$i" -ge 50 ] && exit 1; sleep 0.1; i=$((i + 1)); done' _ "$T/ignoring"
-RC=$?
-unset -f trap
-if [ "$RC" -eq 0 ] && [ $(( $(date +%s) - START )) -lt 10 ]; then
+# handler. A watcher that ignores TERM until the caller has sent one stands in
+# for that, and the command ends once the watcher ignores it, so the caller's
+# first TERM is always the one dropped. The caller has to send another: the
+# handler notes in $T/termed that one arrived. A caller that sends no second
+# one still returns, once it kills the watcher some five seconds later, so the
+# time the call took wouldn't tell the two apart. As in the case above, the
+# command fails if the watcher never gets there.
+# Only the watcher's first trap is held back. Its handler's own `trap "" TERM`
+# goes straight in.
+trap() {
+    local i=0 handler=$1
+    if [ -z "$handler" ]; then builtin trap "$@"; return; fi
+    shift
+    builtin trap '' TERM
+    : >"$T/ignoring"
+    until [ -s "$T/terms" ] || [ "$i" -ge 100 ]; do "$SLEEP" 0.1; i=$((i + 1)); done
+    builtin trap ": >'$T/termed'; $handler" "$@"
+}
+# kill: logs each TERM in $T/terms once it is sent. With TERMS=once only the
+# first is sent, and each later one is logged as held.
+kill() {
+    if [ "$1" != -TERM ]; then builtin kill "$@"; return; fi
+    if [ "$TERMS" = once ] && [ -s "$T/terms" ]; then echo held >>"$T/terms"; return 0; fi
+    builtin kill "$@"
+    echo sent >>"$T/terms"
+}
+# dropped_term <TERMS>: one call whose watcher drops the first TERM. Sets RC,
+# TOOK and TERMED.
+dropped_term() {
+    local start
+    TERMS=$1
+    rm -f "$T/ignoring" "$T/termed"
+    : >"$T/terms"
+    start=$(date +%s)
+    dc_with_deadline 20 sh -c 'i=0; until [ -e "$1" ]; do [ "$i" -ge 50 ] && exit 1; sleep 0.1; i=$((i + 1)); done' _ "$T/ignoring"
+    RC=$?
+    TOOK=$(( $(date +%s) - start ))
+    if [ -e "$T/termed" ]; then TERMED=arrived; else TERMED="no TERM arrived"; fi
+}
+dropped_term all
+if [ "$RC $TERMED" = "0 arrived" ] && [ "$TOOK" -lt 10 ]; then
     ok "deadline: a TERM the watcher drops as its trap goes in still stops it"
 else
-    bad "deadline: a TERM the watcher drops as its trap goes in still stops it" "status $RC after $(( $(date +%s) - START ))s"
+    bad "deadline: a TERM the watcher drops as its trap goes in still stops it" "status $RC after ${TOOK}s, $TERMED"
 fi
+# The control: a caller that sends TERM once. The TERMs held back reach no one,
+# so it skips the 0.05 s between them.
+sleep() { [ "$1" = 0.05 ] || "$SLEEP" "$@"; }
+dropped_term once
+eq "control: no TERM arrives when the caller sends only one" "0 no TERM arrived, 1 sent, some held" \
+    "$RC $TERMED, $(grep -c sent "$T/terms") sent, $(grep -q held "$T/terms" && echo some || echo none) held"
+unset -f trap kill sleep
 # A watcher that never installs its trap ignores every TERM, and stands in for
 # one that won't stop: after about five seconds of TERMs the caller kills it
 # and returns the command's own status, well before the deadline. The
@@ -253,28 +333,111 @@ else
     bad "deadline: a watcher that won't stop is killed and the call returns" "status $RC after $(( $(date +%s) - START ))s"
 fi
 OUT=$(dc_with_deadline 30 echo hi); eq "deadline: output passes through a \$(...) promptly" hi "$OUT"
+# deadline_when_ready <file> <command...>: the command under a one-second
+# deadline that starts to run only once the command has written <file>, so a
+# slow start holds the deadline back instead of racing it. The watcher's sleep
+# does the waiting (its subshell inherits the function). A command that never
+# writes the file gets the deadline after 600 rounds, a minute or more. The real
+# sleep is called by its path, never as `command sleep`: in a background
+# function, bash 3.2 (macOS) lets that program replace the shell, so the stand-in
+# ended with its first sleep and the deadline came at once.
+# A command that writes <file>.started first has its start noted too, in rounds
+# of 0.1 s. Every round starts a program, as the command's start does, so a slow
+# host makes the rounds longer rather than more.
+# Each step leaves a line in $T/deadline, in the order they happen, timed by
+# the test's own $SECONDS. The lines are written and read by builtins alone, so
+# a program that fails to run on a busy host can't lose one.
+deadline_when_ready() {
+    local ready="$1" rc start=$SECONDS
+    shift
+    rm -f "$ready" "$ready.started"
+    echo "called at $start" >"$T/deadline"
+    sleep() {
+        local i=0 up="" seen=""
+        [ "$1" = 1 ] || { "$SLEEP" "$@"; return; }
+        echo "sleep entered at $SECONDS" >>"$T/deadline"
+        while :; do
+            # Looked at before the start mark, which is written first: once the
+            # file is seen, the mark is there too, however slow this shell is.
+            [ ! -s "$ready" ] || seen=yes
+            if [ -z "$up" ] && [ -e "$ready.started" ]; then up=yes; echo "command started after $i rounds" >>"$T/deadline"; fi
+            if [ -n "$seen" ] || [ "$i" -ge 600 ]; then break; fi
+            "$SLEEP" 0.1
+            i=$((i + 1))
+        done
+        if [ -n "$seen" ]; then echo "file seen after $i rounds" >>"$T/deadline"; else echo "file not seen in $i rounds" >>"$T/deadline"; fi
+        echo "second started at $SECONDS" >>"$T/deadline"
+        "$SLEEP" 1 || return
+        echo "second over at $SECONDS" >>"$T/deadline"
+        return 0
+    }
+    dc_with_deadline 1 "$@"
+    rc=$?
+    echo "status $rc after $((SECONDS - start)) s, returned at $SECONDS" >>"$T/deadline"
+    unset -f sleep
+    return "$rc"
+}
+# deadline_notes: reads those lines right after a call. NOTES is all of them,
+# for a failure. AFTER is the seconds from the start of the deadline's second
+# until the test has the call back, so a process that holds a $(...) open counts.
+# It is empty unless that second was over when the function returned. ROUNDS is
+# the rounds until the command started, and empty when no start was noted.
+deadline_notes() {
+    local line started="" over="" returned=""
+    ROUNDS=""
+    echo "back in the test at $SECONDS" >>"$T/deadline"
+    NOTES=""
+    AFTER=""
+    while read -r line; do
+        NOTES="$NOTES${NOTES:+; }$line"
+        case "$line" in
+            "command started after "*) ROUNDS=${line#command started after }; ROUNDS=${ROUNDS% rounds} ;;
+            "second started at "*) started=${line##* } ;;
+            "second over at "*) over=yes ;;
+            *", returned at "*) returned=$over ;;
+            "back in the test at "*) [ -z "$returned" ] || AFTER=$((${line##* } - started)) ;;
+        esac
+    done <"$T/deadline"
+}
 # The deadline's TERM reaches only the command's own pid; under dc_tree it
 # reaches the command's children too. The child's stdout goes nowhere, as a
 # git remote helper's goes to git, so nothing holds the $(...) open.
 cat >"$T/forks.sh" <<EOF
 #!/usr/bin/env bash
-sleep 30 >/dev/null & echo \$! >"$T/child"; wait
+: >"$T/child.started"
+sleep 120 >/dev/null & echo \$! >"$T/child"; wait
 EOF
 chmod +x "$T/forks.sh"
-START=$(date +%s)
-OUT=$(dc_with_deadline 1 dc_tree "$T/forks.sh"); RC=$?
-eq  "deadline under dc_tree: a command past it is 124" 124 "$RC"
-if [ $(( $(date +%s) - START )) -lt 10 ]; then ok "deadline under dc_tree: returns at the deadline"; else bad "deadline under dc_tree: returns at the deadline" ""; fi
-CHILD=$(cat "$T/child" 2>/dev/null)
-# A child the TERM reached may not be reaped yet; one that outlived the TERM
-# runs its whole 30 seconds, so a second's grace still catches it.
-i=0
-while [ -n "$CHILD" ] && [ "$i" -lt 20 ] && kill -0 "$CHILD" 2>/dev/null; do sleep 0.05; i=$((i + 1)); done
+OUT=$(deadline_when_ready "$T/child" dc_tree "$T/forks.sh"); RC=$?
+deadline_notes
+if [ "$RC" -eq 124 ]; then ok "deadline under dc_tree: a command past it is 124"; else bad "deadline under dc_tree: a command past it is 124" "$NOTES"; fi
+if [ -z "$AFTER" ]; then
+    bad "deadline under dc_tree: returns at the deadline" "the deadline's second wasn't seen to end before the return: $NOTES"
+elif [ "$AFTER" -lt 10 ]; then
+    ok "deadline under dc_tree: returns at the deadline"
+else
+    bad "deadline under dc_tree: returns at the deadline" "it returned $AFTER s after the deadline started: $NOTES"
+fi
+# dc_tree must not hold the command back. On a busy macOS host the command had
+# started after 1 round in 200 of 200 runs, and with a planted 1.5 s delay after
+# 10 to 12, so 8 leaves room on both sides.
+if [ -n "$ROUNDS" ] && [ "$ROUNDS" -le 8 ]; then
+    ok "deadline under dc_tree: the command starts at once"
+else
+    bad "deadline under dc_tree: the command starts at once" "rounds until its start: ${ROUNDS:-none noted}, limit 8: $NOTES"
+fi
+CHILD=
+[ ! -s "$T/child" ] || read -r CHILD <"$T/child"
+# A child the TERM reached may take a while to end and be reaped, so it gets
+# up to 30 seconds. One the TERM missed runs its whole 120, so it is still
+# there after them.
+END=$((SECONDS + 30))
+while [ -n "$CHILD" ] && [ "$SECONDS" -lt "$END" ] && kill -0 "$CHILD" 2>/dev/null; do sleep 0.05; done
 if [ -z "$CHILD" ]; then
-    bad "deadline under dc_tree: the command's child is stopped too" "the command never started its child"
+    bad "deadline under dc_tree: the command's child is stopped too" "the command never started its child: $NOTES"
 elif kill -0 "$CHILD" 2>/dev/null; then
     kill -KILL "$CHILD" 2>/dev/null
-    bad "deadline under dc_tree: the command's child is stopped too" "pid $CHILD still running"
+    bad "deadline under dc_tree: the command's child is stopped too" "pid $CHILD still running: $NOTES"
 else
     ok "deadline under dc_tree: the command's child is stopped too"
 fi
@@ -287,8 +450,14 @@ fi
 kill() { builtin kill "$@"; local rc=$?; [ "${1-}" = -TERM ] && sleep 0.5; return $rc; }
 dc_with_deadline 1 sleep 20; eq "deadline: still 124 when the caller's TERM reaches the watcher right after its kill" 124 "$?"
 # A command that exits 0 from its own TERM trap keeps its 0 (its trap stops
-# the sleep it started, so nothing outlives the case).
-dc_with_deadline 1 sh -c 'trap "kill \$!; exit 0" TERM; sleep 20 & wait'; eq "deadline: a command that exits 0 as the deadline stops it keeps 0" 0 "$?"
+# the sleep it started, so nothing outlives the case). The deadline waits for
+# the trap to be in. The trap notes that it ran, since a command no deadline
+# stopped would exit 0 too.
+rm -f "$T/trapped.ran"
+deadline_when_ready "$T/trapped" sh -c 'trap "kill \$!; echo x >\"\$1.ran\"; exit 0" TERM; sleep 20 & echo x >"$1"; wait' _ "$T/trapped"; RC=$?
+if [ -s "$T/trapped.ran" ]; then GOT="$RC, stopped"; else GOT="$RC, not stopped"; fi
+if [ "$GOT" != "0, stopped" ]; then deadline_notes; GOT="$GOT ($NOTES)"; fi
+eq "deadline: a command that exits 0 as the deadline stops it keeps 0" "0, stopped" "$GOT"
 unset -f kill
 
 # --- the invocation and the holding's mode ---------------------------------------------

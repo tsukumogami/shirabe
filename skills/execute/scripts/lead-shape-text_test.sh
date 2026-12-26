@@ -46,9 +46,10 @@
 #   the hand-off's coordinated template names the session the step agent
 #     opens, the dispatch variables, and that it makes no push and no gh
 #     write, and its fenced block never tells the agent to run node-push.sh;
-#   the `koto init` in that block, rendered with every substitution filled,
-#     carries `--dispatched-by execute-<plan-slug>` once, in the command
-#     itself rather than in prose around it;
+#   the open in that block, rendered with every substitution filled, runs
+#     child-open.sh and carries `--dispatched-by execute-<plan-slug>` once,
+#     in the command itself rather than in prose around it, and the block
+#     names no `koto init`;
 #
 # and, so the check is known to bite, that a copy of the section with one
 # phrase changed is reported missing that phrase, and that a copy of
@@ -395,7 +396,7 @@ fi
 cat > "$WORK/coord-handoff.txt" <<'EOF'
 `work-on-<plan-slug>-<node>-<item>`
 in the node's worktree
-koto init {{CHILD}} --template {{PLUGIN_ROOT}}/skills/work-on/koto-templates/work-on.md --var ARTIFACT_PREFIX={{CHILD}} --var ISSUE_SOURCE={{ISSUE_SOURCE}} --var ISSUE_NUMBER={{ISSUE_NUMBER}} --var PLAN_DOC={{PLAN_DOC}} --var SHARED_BRANCH={{SHARED_BRANCH}} --var PLUGIN_ROOT={{PLUGIN_ROOT}} {{BOUND_VARS}} {{DEFERRAL_VARS}} --dispatched-by execute-{{PLAN_SLUG}}
+{{PLUGIN_ROOT}}/skills/execute/scripts/child-open.sh {{CHILD}} --template {{PLUGIN_ROOT}}/skills/work-on/koto-templates/work-on.md --var ARTIFACT_PREFIX={{CHILD}} --var ISSUE_SOURCE={{ISSUE_SOURCE}} --var ISSUE_NUMBER={{ISSUE_NUMBER}} --var PLAN_DOC={{PLAN_DOC}} --var SHARED_BRANCH={{SHARED_BRANCH}} --var PLUGIN_ROOT={{PLUGIN_ROOT}} {{BOUND_VARS}} {{DEFERRAL_VARS}} --dispatched-by execute-{{PLAN_SLUG}}
 `{{PLAN_SLUG}}` | the run's plan slug, so `execute-{{PLAN_SLUG}}` is the owning session's own name
 `--var REVIEW_FLOOR=<floor>` and `--var REVIEW_CEILING=<ceiling>`
 `--var VERIFICATION=hosted-ci --var 'VERIFICATION_DEFERRAL_REASON=<reason>'`
@@ -414,10 +415,11 @@ check "the coordinated hand-off template" "$WORK/coord-handoff.flat" "$WORK/coor
 
 # The command the step agent runs, rendered the way the owning session fills
 # the block: every substitution replaced with a value of its shape. The child's
-# `koto init` carries the owning session's own name, execute-<plan-slug>, as
-# its dispatcher.
+# open carries the owning session's own name, execute-<plan-slug>, as its
+# dispatcher, and goes through child-open.sh, which sends the session_opened
+# event a plain `koto init` doesn't.
 awk '
-    /^  koto init / { on = 1 }
+    /^  \{\{PLUGIN_ROOT\}\}\/skills\/execute\/scripts\/child-open\.sh / { on = 1 }
     on && /^  and submit/ { exit }
     on { print }
 ' "$WORK/coord-block.md" | tr '\n' ' ' | tr -s ' ' | sed \
@@ -428,12 +430,17 @@ awk '
     > "$WORK/coord-init.txt"
 RENDERED=$(sed 's/ *$//' "$WORK/coord-init.txt")
 if grep -q '{{' "$WORK/coord-init.txt"; then
-    fail "the coordinated koto init has a substitution this test does not fill: [$RENDERED]"
+    fail "the coordinated open has a substitution this test does not fill: [$RENDERED]"
 elif [ "$(grep -o -- '--dispatched-by [^ ]*' "$WORK/coord-init.txt")" = "--dispatched-by execute-my-plan" ] \
-    && grep -q '^ *koto init work-on-my-plan-n1-3 ' "$WORK/coord-init.txt"; then
-    pass "the rendered koto init for the /work-on child carries --dispatched-by execute-<plan-slug>, once: [$RENDERED]"
+    && grep -q '^ */plugins/shirabe/skills/execute/scripts/child-open\.sh work-on-my-plan-n1-3 ' "$WORK/coord-init.txt"; then
+    pass "the rendered open of the /work-on child runs child-open.sh and carries --dispatched-by execute-<plan-slug>, once: [$RENDERED]"
 else
-    fail "the rendered koto init for the /work-on child lacks --dispatched-by execute-my-plan: [$RENDERED]"
+    fail "the rendered open of the /work-on child doesn't run child-open.sh with --dispatched-by execute-my-plan: [$RENDERED]"
+fi
+if grep -qF -- "koto init" "$WORK/coord-block.md"; then
+    fail "the coordinated template's block names koto init; the child opens through child-open.sh only"
+else
+    pass "the coordinated template's block opens the child through child-open.sh only"
 fi
 
 if grep -qF -- "node-push.sh" "$WORK/coord-block.md"; then

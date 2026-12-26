@@ -24,6 +24,8 @@ set -uo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(cd "$HERE/../../.." && pwd)"
+# No case here needs GitHub: a stand-in gh answers as one with no sign-in.
+export PATH="$REPO/scripts/lib/stand-in-gh:$PATH"
 TEMPLATE="$REPO/skills/scope/koto-templates/scope.md"
 
 # Frozen artifact fixtures, not this repository's live documents. Completing the

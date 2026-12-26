@@ -11,8 +11,10 @@
 #    the run can't be at land: exit 2.
 # 2. The head, re-read live: board-verdict.sh --head-only. A head other than
 #    <sha> is `moved <pr> <sha> <new>`.
-# 3. The merge state, body, title and base branch, in one read (gh pr view
-#    --json mergeStateStatus,body,title,baseRefName,files): DIRTY is `dirty <pr>`.
+# 3. The merge state, body, title, base branch and head repository and branch,
+#    in one read (gh pr view --json mergeStateStatus,body,title,baseRefName,
+#    files,headRefName,headRepository,headRepositoryOwner): DIRTY is
+#    `dirty <pr>`.
 # 3a. The record's pauses (board-lib.sh's bl_pauses_on, over the record read
 #    live): a pause on `all`, or on the unit of the pull request's holding, in
 #    force or unreadable and with no go-ahead on that unit, is
@@ -20,11 +22,18 @@
 #    pull request isn't asked for a fix before its merge could happen anyway
 #    (docs/designs/current/DESIGN-coordinate-paused-state.md, Decision 1).
 # 4. The worker's review round (board-lib.sh's bl_review_evidence): the
-#    review_round.json the worker recorded in its own run session, found
-#    through the leg its holding returns on, else the round the worker's
-#    report carried in its result block, read from this run's own log. The
-#    body is never read for it: a Review panel table there is not a round.
-#    No round in either, a malformed one, too few seats or any verdict but
+#    review_round.json in the session the leg its holding returns on is bound
+#    to, else the round a report of the worker carried in its result block,
+#    read from this run's own log, else the review_round.json in the session a
+#    /work-on run of the holding's unit has (why that one is last is in
+#    bl_review_evidence's header). The body is never read for it: a Review
+#    panel table there is not a round. Only a round of this pull request's own
+#    unit counts, told by the repository and branch the round names against the pull request's
+#    head: a worker that took a second unit has the first one's round too.
+#    When every round found is another unit's the reason is
+#    `other-unit:<which>`, and when one can't be told `unit-unknown`, with the
+#    detail's `evidence.why` saying which branches, or how to record it again.
+#    No round anywhere, a malformed one, too few seats or any verdict but
 #    pass is `unready <pr> <sha>`. The minimum is the round's level: a
 #    document jury's round (`level: jury:<skill>`) needs its jury's size from
 #    panel-evidence.sh's jury table (design 2, brief 1, PRD 3); every code
@@ -82,7 +91,7 @@
 # detail goes to context key coord/land.json as data: the verdict and the
 # pull request it is about; the pauses as read (pause-read.sh's JSON, with
 # the unit and the pause that holds it); for `unready`, the reason (no-evidence,
-# malformed:<rule>, too-few-seats, not-unanimous, level-mismatch, stale:<why>,
+# other-unit:<which>, unit-unknown, malformed:<rule>, too-few-seats, not-unanimous, level-mismatch, stale:<why>,
 # role-unreadable,
 # body-checks or message); the changed files, the evidence as parsed, the freshness result, the body checks' findings, the
 # built message and the holds with their states, as far as the check got;
@@ -191,7 +200,7 @@ fi
 
 MS=$(mktemp "${TMPDIR:-/tmp}/land-check.XXXXXX") || exit 2
 trap 'rm -rf "$MS" "$MS".* "$ONCE"' EXIT
-bl_gh "$MS" pr view "$PR" --repo "$REPO" --json mergeStateStatus,body,title,baseRefName,files || { echo "$PROG: the pull request read failed" >&2; exit 2; }
+bl_gh "$MS" pr view "$PR" --repo "$REPO" --json mergeStateStatus,body,title,baseRefName,files,headRefName,headRepository,headRepositoryOwner || { echo "$PROG: the pull request read failed" >&2; exit 2; }
 STATE=$(jq -r '.mergeStateStatus // ""' "$MS")
 [[ $STATE =~ ^[A-Z_]+$ ]] || { echo "$PROG: merge state [$STATE]" >&2; exit 2; }
 if [ "$STATE" = DIRTY ]; then
@@ -300,11 +309,23 @@ jury_documents() {
     done
 }
 
-EV=$(bl_review_evidence "$SESSION" "$REPO" "$PR") || { echo "$PROG: the evidence couldn't be read" >&2; exit 2; }
+# A gh from before headRepository carried nameWithOwner gives its name and its
+# owner apart. A head repository GitHub doesn't name is empty.
+HEAD_REPO=$(jq -r '.headRepository.nameWithOwner // "" | if . != "" then . else empty end' "$MS") || exit 2
+[ -n "$HEAD_REPO" ] || HEAD_REPO=$(jq -r 'if (.headRepositoryOwner.login // "") != "" and (.headRepository.name // "") != ""
+    then "\(.headRepositoryOwner.login)/\(.headRepository.name)" else "" end' "$MS") || exit 2
+HEAD_BRANCH=$(jq -r '.headRefName // ""' "$MS") || exit 2
+EV=$(bl_review_evidence "$SESSION" "$REPO" "$PR" "$HEAD_REPO" "$HEAD_BRANCH") || { echo "$PROG: the evidence couldn't be read" >&2; exit 2; }
 detail '.evidence = $e' --argjson e "$EV"
 case "$(printf '%s' "$EV" | jq -r .status)" in
     ok) ;;
     absent) unready no-evidence ;;
+    other-unit)
+        echo "$PROG: $(printf '%s' "$EV" | jq -r .why)" >&2
+        unready "other-unit:$(printf '%s' "$EV" | jq -r .unit)" ;;
+    unit-unknown)
+        echo "$PROG: $(printf '%s' "$EV" | jq -r .why)" >&2
+        unready unit-unknown ;;
     *) unready "malformed:$(printf '%s' "$EV" | jq -r .reason)" ;;
 esac
 LEVEL=$(printf '%s' "$EV" | jq -r '.level // ""')

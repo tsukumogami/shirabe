@@ -7,7 +7,8 @@
 # stub koto that keeps sessions as directories and logs every `review record`
 # call with the --file contents. The seat outputs are recorded files under
 # scripts/fixtures/review-events/. When the koto on PATH carries `koto review
-# record`, the contract case also feeds a recorded batch to it.
+# record`, the contract case also feeds a recorded batch to it; without one it
+# prints a SKIP line, which counts as neither passed nor failed.
 #
 # Usage: review-events_test.sh
 # Exit codes: 0 all pass, 1 any failed, 2 the harness could not run.
@@ -465,7 +466,8 @@ if [ -n "$REAL_KOTO" ] && "$REAL_KOTO" review record --help >/dev/null 2>&1; the
         fail "contract: koto refused the batch [$(head -c 300 "$WORKDIR/k.out" 2>/dev/null)]"
     fi
 else
-    # The documented entry shape, when no koto with the verb is at hand.
+    echo "SKIP: contract: no koto with \`review record\` on PATH -- the batch was not checked against koto"
+    # What can be checked without it: the entries against the shape koto documents.
     dct_repo contract-shape
     dct_session brief-t
     write_doc brief brief/v1
@@ -475,8 +477,8 @@ else
     bad=$(batches | jq -c 'select((keys - ["doc_type","round","rule_id","schema","seat","section","verdict"]) != []
         or (.verdict | IN("PASS","FAIL") | not) or (.round | type) != "number" or .round < 1
         or (.doc_type | IN("brief","prd","design","plan") | not))')
-    [ -z "$bad" ] && pass "contract: every entry has koto's documented verdicts shape (no koto with the verb on PATH)" \
-        || fail "contract: [$bad]"
+    [ -z "$bad" ] && pass "entry shape: every entry has the documented verdicts fields and values" \
+        || fail "entry shape: [$bad]"
 fi
 
 echo

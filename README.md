@@ -279,9 +279,9 @@ either, and where such a change is announced.
   `warn` reaches the agent instead of behaving as `shadow`. 0.20.0 hands
   a decider-check criterion the decider couldn't answer back to the agent, who
   answers it with `koto decider answer`, where an older koto passed it
-  unjudged; `/work-on`'s review-level check relies on it. 0.15.0 routes
-  on a template variable's value and runs veto-only decider checks, which
-  `/work-on`'s review level uses. 0.14.1 accepts
+  unjudged; `/work-on`'s scrutiny relies on it. 0.15.0 routes
+  on a template variable's value, which `/work-on`'s review level uses, and
+  runs decider checks, which its scrutiny uses. 0.14.1 accepts
   `+` in `--var` values, so a plugin or checkout under a directory whose name
   carries `+` works (tsukumogami/koto#266). 0.14.0 is the release that keeps a
   session reaching a failure terminal and delivers a child's result whether or
@@ -605,6 +605,10 @@ out byte-identical across runs and sessions and after the raising session has
 ended; and
 `question answer` records the owner's answer by handing koto the pointer to
 the prompt the owner answered. It never takes the answer as text.
+`question ruling` records what the owner just typed about one unit a
+coordinate session holds as their decision on that unit, and refuses a turn
+the owner didn't type, one that doesn't name the unit, and one from before the
+unit was last dispatched.
 `question attempt` records what came of an attempt to decide, `decided`,
 `undecided` or `provisional`. It takes `provisional` only from a session that
 declares itself unattended and calls the choice cheap to undo; it checks that
@@ -623,7 +627,8 @@ or a session continuing it, no longer needs answered, and takes a reason.
 with their review, and with `--review` raises the question that asks the owner
 to confirm or overturn one. `render --need` gives a need addressed to the owner
 its prompt: the need's options, each saying what happens next, or done, can't
-do it and do it another way when the raiser gave none. `--in` can be left off: a command then
+do it and do it another way when the raiser gave none. `--in` can be left off every command but
+`question ruling`: a command then
 runs in the one workflow session the harness session drives, or in the harness
 session's anchor, and says which. `/pending` runs these commands as one pass. The
 arguments, output fields, exit codes and stored format are in

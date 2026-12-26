@@ -1,4 +1,10 @@
 workflow: .github/workflows/check-scope-scripts.yml
+# Only suites the skill gate runs on macOS too, skills/scope/scripts/*_test.sh:
+# this list's job stays off pull requests because the gate covers them on one
+# that changes skills/scope.
+# A suite anywhere else goes on scope-shared.list, which pull requests run;
+# scripts/check-macos-floor-legs.sh fails one added here.
+#
 # Citations, intake, the /plan hop's consistency check, resume
 # routing, publish, and the exit records. A gh stub and a local bare
 # origin stand in for GitHub; the koto and shirabe cases skip here
@@ -21,13 +27,3 @@ skills/scope/scripts/scope-check-exit_test.sh
 # decide_first's routes: every case skips without koto, the "as before"
 # ones without the base branch.
 skills/scope/scripts/decide-first-routes_test.sh
-# The document check and event scripts share the hop gate's validator
-# library; their stub validator and stub koto run every case on the floor.
-scripts/doc-check_test.sh
-scripts/doc-events_test.sh
-scripts/review-events_test.sh
-scripts/doc-check-wiring_test.sh
-scripts/doc-criteria_test.sh
-scripts/doc-criteria-wiring_test.sh
-scripts/doc-shadow-check_test.sh
-scripts/doc-corpus-check_test.sh

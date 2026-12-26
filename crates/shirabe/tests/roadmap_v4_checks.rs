@@ -9,6 +9,8 @@
 //! reaches a v1 to v3 roadmap is shown here for the Progress table and the
 //! roadmap's Done, and for every corpus roadmap by `roadmap_identity.rs`.
 
+mod gh_support;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -40,6 +42,7 @@ fn validate_variant(rel: &str, tag: &str, edits: &[(&str, &str)]) -> (Option<i32
     fs::write(dir.join(&name), doc).expect("write variant");
     let out: Output = Command::new(env!("CARGO_BIN_EXE_shirabe"))
         .current_dir(&dir)
+        .env("PATH", gh_support::stand_in_path())
         .env_remove("SHIRABE_PR_NUMBER")
         .env_remove("GITHUB_REF")
         .env_remove("GITHUB_REPOSITORY")

@@ -525,7 +525,7 @@ selector no longer matches refuses instead of passing.
 
 The script writes only to its own `mktemp -d` directory, removed on exit and on
 `INT`, `TERM` and `HUP`. The script makes no network call; the validator's
-`FC09` probe on a PLAN runs `gh auth status`, whose result is a notice the gate
+`FC09` check on a PLAN may read GitHub, and its result is a notice the gate
 ignores. It runs `git`, `jq` and `shirabe` from `PATH`, refuses a `shirabe`
 that resolves inside the repository, and names the resolved validator's path on
 stderr so a hold can be traced to the binary that produced it. The

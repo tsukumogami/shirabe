@@ -44,6 +44,10 @@ cls() {
         closing: [], referencing: [], parent: null} + .' | cs_classify me "${2:-$NOW}"
 }
 # pick <facts-json> <fields>: the named fields of the reading, space-joined.
+# A double-quoted object with a comma written anywhere inside its braces goes
+# through a variable first: straight in "$(pick "{...,...}" ...)", bash 3.2
+# (macOS's /bin/bash) brace-expands it at each comma and calls pick once per
+# piece. A comma that only comes from an expansion, as in $(pr ...), is safe.
 pick() { cls "$1" "${3:-$NOW}" | jq -r "[$2] | map(tostring) | join(\" \")"; }
 pr() { # pr <author or null> <association> [state] [merged]
     local author='"'"$1"'"'
@@ -62,8 +66,9 @@ eq "logins compare case-insensitively" own "$(own_of me Me)"
 echo "== done before anything else =="
 eq "a closed issue is done, whoever is assigned" "done closed" \
     "$(pick '{"state":"CLOSED","assignees":["someone-else"]}' '.claim, .claim_via')"
+facts="{\"closing\":[$(pr bob MEMBER MERGED true)],\"assignees\":[\"me\"]}"
 eq "a merged closing pull request is done" "done merged-pr" \
-    "$(pick "{\"closing\":[$(pr bob MEMBER MERGED true)],\"assignees\":[\"me\"]}" '.claim, .claim_via')"
+    "$(pick "$facts" '.claim, .claim_via')"
 
 echo "== the assignee list decides =="
 eq "assigned to another account: held by it" "held someone-else assignee" \
@@ -71,8 +76,9 @@ eq "assigned to another account: held by it" "held someone-else assignee" \
 eq "assigned to the login: own" "own assignee" "$(pick '{"assignees":["me"]}' '.claim, .claim_via')"
 eq "assigned to both: contested, the other account the holder" "contested someone-else" \
     "$(pick '{"assignees":["me","someone-else"]}' '.claim, (.holders | join(","))')"
+facts="{\"assignees\":[\"me\"],\"closing\":[$(pr bob NONE)]}"
 eq "an assignee decides before an open closing pull request" "own assignee true" \
-    "$(pick "{\"assignees\":[\"me\"],\"closing\":[$(pr bob NONE)]}" '.claim, .claim_via, .pr_open')"
+    "$(pick "$facts" '.claim, .claim_via, .pr_open')"
 
 echo "== an unassigned issue's open closing pull requests =="
 for assoc in OWNER MEMBER COLLABORATOR; do
@@ -113,8 +119,9 @@ eq "an issue whose repository wasn't returned: inherited" "held roadmap" \
     "$(pick '{"parent":{"repo":"acme/roadmaps","state":"OPEN","assignees":["someone-else"]}}' '.claim, .claim_via')"
 eq "an issue assigned to the login keeps its own claim under a held parent" "own assignee" \
     "$(pick '{"assignees":["me"],"parent":{"state":"OPEN","assignees":["someone-else"]}}' '.claim, .claim_via')"
+facts="{\"closing\":[$(pr bob MEMBER)],\"parent\":{\"state\":\"OPEN\",\"assignees\":[\"me\"]}}"
 eq "an open collaborator pull request decides before the parent" "held bob pr" \
-    "$(pick "{\"closing\":[$(pr bob MEMBER)],\"parent\":{\"state\":\"OPEN\",\"assignees\":[\"me\"]}}" '.claim, (.holders | join(",")), .claim_via')"
+    "$(pick "$facts" '.claim, (.holders | join(",")), .claim_via')"
 
 echo "== assignable: whether the login can write an assignment =="
 for perm in ADMIN MAINTAIN WRITE TRIAGE; do

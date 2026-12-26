@@ -76,11 +76,48 @@ specific finding needs it, and list each such read under "Reads beyond
 packet" in your output, with the finding it served. You have a budget of
 <cap> tool calls. When you reach it, stop and return your verdict on what
 you have, and say the budget ran out.
+
+If you run koto as a test, give it a session store of its own; a temporary
+HOME or KOTO_HOME alone isn't enough. Make one folder with `mktemp -d`, and
+list the names, never the values, of the store settings you inherited:
+
+  env | cut -d= -f1 | grep '^KOTO_SESSION_'
+
+Start each koto command, or script that runs koto, like this, with the
+folder's path for <tmp> and a `-u` for every name listed:
+
+  env -u <name> -u KOTO_SESSIONS_BASE -u KOTO_ANCHOR \
+    -u KOTO_DISPATCHER_ANCHOR -u KOTO_AUTHORITY -u KOTO_WORKFLOWS_DIR \
+    -u KOTO_TICK_SESSION -u KOTO_WORKFLOWS_HOST_SESSION -u KOTO_DECIDER \
+    -u KOTO_DECIDER_API_KEY -u KOTO_DECIDER_ENDPOINT \
+    -u CLAUDE_CODE_SESSION_ID KOTO_SESSION_BACKEND=local \
+    KOTO_HOME=<tmp>/home KOTO_SESSIONS_BASE=<tmp>/sessions <command>
+
+In koto's own repository, its script removes them all for you:
+
+  scripts/without-session-env.sh env KOTO_SESSION_BACKEND=local \
+    KOTO_HOME=<tmp>/home KOTO_SESSIONS_BASE=<tmp>/sessions <command>
+
+Never print these variables' values: some are credentials. If a run reached
+a store that isn't its own, stop, remove nothing, and say so at once in your
+result, with the session names, the time and the command.
 ```
 
 A packet that is gone or names another head is never replaced by a search:
 a seat that found its path empty once read another run's packet and returned
 a verdict on a different change.
+
+The koto rule is in the preamble because every seat gets it, the re-verifier
+included, and any seat may be able to run commands. A temporary `HOME` moves
+koto's local files, but an inherited cloud store still receives the sessions.
+A temporary `KOTO_HOME` keeps koto 0.26.0 and later off that store, but an
+inherited `KOTO_SESSIONS_BASE` still decides where sessions are written. The
+names are the ones koto's `scripts/without-session-env.sh` removes, which
+takes every `KOTO_SESSION_*` name, so a seat lists those rather than trusting
+a fixed set. That script removes `KOTO_SESSIONS_BASE` too, so the folders are
+set after it. The command has no shell variable or substitution in it: an
+agent's variables don't last from one call to the next, and a host's command
+hook can refuse a word it can't read.
 
 ## The re-check prompt
 

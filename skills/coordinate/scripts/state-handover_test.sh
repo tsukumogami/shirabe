@@ -215,42 +215,56 @@ printf '%s\n' "$(hrow worker_f2-''0000aaa2)" | jq -sc . > "$T/h-listing.json"
 printf '%s\n' "$(hrow worker_f2-''0000aaa2)" "$(hrow worker_f3-''0000aaa3)" | jq -sc . > "$T/h-listing-both.json"
 # keep_f3_id: worker-f3 keeps the session name renamed-0000eee3 beside its
 # holding, in the record's holdings key as a write with --identity leaves it.
+# The read ends before the write starts: the koto stand-in empties a key's file
+# as its add begins, so in one pipeline the add could empty it before the read
+# got to it, and the gate then exits 2 on a record it can't read (shirabe#2920).
 keep_f3_id() {
-    koto context get "$SR" record/holdings \
-        | jq -c 'map(if .worker == "worker-f3" then . + {identity: {session_name: "renamed-0000eee3"}} else . end)' \
-        | koto context add "$SR" record/holdings
+    koto context get "$SR" record/holdings > "$T/f3.before" \
+        && jq -c 'map(if .worker == "worker-f3" then . + {identity: {session_name: "renamed-0000eee3"}} else . end)' \
+            "$T/f3.before" > "$T/f3.after" \
+        && koto context add "$SR" record/holdings --from-file "$T/f3.after"
 }
 merged_rec() { record '[]' | jq -c --arg s "$SHA_HEAD" '.holdings[1].verified_head = $s | .holdings[1].pull_request = ""'; }
 # hgate <listing file>: the gate from the workspace, as gate prints it.
 hgate() {
-    (cd "$HWS" && NIWA_LISTING=$1 bash "$RH" "${RM[@]}" --check >/dev/null 2>"$T/gate")
+    (cd "$HWS" && NIWA_LISTING=$1 bash "$RH" "${RM[@]}" --check >"$T/gate.out" 2>"$T/gate")
     G="$? $(awk '/^  [^:]*: / { sub(/^  /, ""); sub(/: .*/, ""); printf "%s%s", s, $0; s = "," }' "$T/gate")"
     echo "     gate: $G"
 }
+# heq <case> <want>: eq on the last hgate's result; a failure also prints its
+# exit code and everything it wrote, since G holds only the gaps' names.
+heq() {
+    if [ "$2" = "$G" ]; then ok "$1"; return; fi
+    bad "$1" "want [$2], got [$G]
+     the gate exited ${G%% *}; its stdout:
+$(sed 's/^/       /' "$T/gate.out")
+     its stderr:
+$(sed 's/^/       /' "$T/gate")"
+}
 seed "$(merged_rec)"
 hgate "$T/h-listing.json"
-eq "a merged message-path worker niwa no longer lists has finished" "1 not-told worker-f2" "$G"
+heq "a merged message-path worker niwa no longer lists has finished" "1 not-told worker-f2"
 hgate "$T/h-listing-both.json"
-eq "  ... one niwa still lists, with no job seen here, is live" "1 not-told worker-f2,not-told worker-f3" "$G"
+heq "  ... one niwa still lists, with no job seen here, is live" "1 not-told worker-f2,not-told worker-f3"
 hgate ""
-eq "  ... and one whose listing can't be read is live" "1 not-told worker-f2,not-told worker-f3" "$G"
+heq "  ... and one whose listing can't be read is live" "1 not-told worker-f2,not-told worker-f3"
 job f3f3f3f3 renamed-0000eee3 done
 job f4f4f4f4 worker_f3-''0000eee4 working
 seed "$(merged_rec)"
 keep_f3_id
 hgate "$T/h-listing-both.json"
-eq "a merged worker whose job paired by its kept session name finished has finished, a topic match running notwithstanding" \
-    "1 not-told worker-f2" "$G"
+heq "a merged worker whose job paired by its kept session name finished has finished, a topic match running notwithstanding" \
+    "1 not-told worker-f2"
 seed "$(merged_rec)"
 hgate "$T/h-listing-both.json"
-eq "  ... with no kept identity the topic's running job keeps it live" "1 not-told worker-f2,not-told worker-f3" "$G"
+heq "  ... with no kept identity the topic's running job keeps it live" "1 not-told worker-f2,not-told worker-f3"
 rm -rf "$DC_CLAUDE_HOME/jobs/""f4f4f4f4"
 seed "$(merged_rec | jq -c '.holdings[1].return_path = "leg req-gone:deliver"')"
 keep_f3_id
 jq -nc '{legs: {deliver: {disposition: "open", bound_child: "w"}}}' > "$KOTO_STORE/requests/req-gone.json"
 hgate "$T/h-listing.json"
-eq "a leg-bound row still reads its leg: open, it is live whatever niwa and its job say" \
-    "1 not-told worker-f2,not-told worker-f3" "$G"
+heq "a leg-bound row still reads its leg: open, it is live whatever niwa and its job say" \
+    "1 not-told worker-f2,not-told worker-f3"
 rm -f "$KOTO_STORE/requests/req-gone.json"
 export DC_CLAUDE_HOME="$EMPTY_CLAUDE_HOME"
 
@@ -389,6 +403,10 @@ eq "  ... it in a field of its own, with the question's identity and the answer 
     "$(printf '%s' "$H1" | jq -r '.unseen[] | "\(.identity) \(.answer) \(.label) \(.text)"')"
 eq "  ... each with the listing's fields" "answer id identity label question reading session text time" \
     "$(printf '%s' "$H1" | jq -r '.unseen[0] | keys | join(" ")')"
+export UNSEEN_FIXTURE="$UNSEEN_DIR/one-app.json"
+eq "  ... one given through an app also names the app" "desk-app program Pin v2.1.0." \
+    "$(bash "$RH" "${RM[@]}" 2>"$T/err" | jq -r '.unseen[0] | "\(.program) \(.reading) \(.text)"')"
+export UNSEEN_FIXTURE="$UNSEEN_DIR/one.json"
 eq "  ... and everything else as the read without it" "$(printf '%s' "$H0" | jq -cS .)" "$(printf '%s' "$H1" | jq -cS 'del(.unseen)')"
 : > "$UNSEEN_CALLS"
 gate; eq "  ... the gate exits as it does without it: an unseen answer holds nothing" "0 " "$G"

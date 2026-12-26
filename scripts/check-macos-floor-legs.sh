@@ -50,7 +50,9 @@
 #     reach on a push to main, as long as each finishes within the pull
 #     request's Linux wall time; a leg that runs longer is sliced, or stays
 #     after merge, on the push to main and in macos-floor.yml, which runs
-#     every floor suite daily and on the commit a release is cut from. A job
+#     every floor suite but those of the lists in NOT_DAILY in
+#     check-macos-floor-setup.sh, daily and on the commit a release is cut
+#     from. A job
 #     with a Linux leg takes its runner from a matrix whose `os` matches one
 #     of four expressions below exactly:
 #       - READY_PR_MATRIX drops macOS on a draft pull request and keeps it on
@@ -116,6 +118,13 @@
 # own. Every shape tests the event against 'pull_request', so in a workflow
 # that runs on pull_request_target none holds and every job's runner is read.
 #
+# A floor list with a `-shared` partner (work-on and work-on-shared) splits
+# its suites by who runs them on a pull request: the skill gate's macOS legs
+# run the first list's, and the partner's own job runs the rest. The gate
+# runs skills/<skill>/scripts/<name>_test.sh and nothing else, so any other
+# script on the first list of such a pair fails: no pull request would run it
+# on macOS.
+#
 # Not suite runs, so not checked: `bash -c`, and an installer piped into
 # `| bash`.
 #
@@ -169,6 +178,17 @@ for suite in $suites; do
 done
 
 status=0
+# The lists with a -shared partner (see the header).
+for suite in $suites; do
+    case "$suite" in *-shared) skill=${suite%-shared} ;; *) continue ;; esac
+    stray=$(awk -F'\t' -v s="$skill" '
+        $1 == s && $2 != "" && $2 !~ ("^skills/" s "/scripts/[^/]+_test[.]sh$") { print $2 }
+    ' "$T/registry.tsv")
+    for script in $stray; do
+        echo "scripts/bash-floor/$skill.list: $script: the skill gate runs only skills/$skill/scripts/*_test.sh, so no pull request runs this on macOS; move it to scripts/bash-floor/$suite.list"
+        status=1
+    done
+done
 for wf in "$@"; do
     # The default glob leaves a literal pattern when nothing matches it; a
     # file named on the command line that is not there is an error.
@@ -281,7 +301,8 @@ def concurrency_for(wf):
 PROOF_IF = "github.event_name == 'workflow_dispatch' && inputs.inject-download-failure"
 
 # The rule: a suite's macOS leg runs on a ready pull request, on the push to
-# main and in macos-floor.yml, and on no draft. A newer push to the pull
+# main and in macos-floor.yml (unless its list is in NOT_DAILY in
+# check-macos-floor-setup.sh), and on no draft. A newer push to the pull
 # request cancels the run through CONCURRENCY above.
 READY_PR_MATRIX = (
     "${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.draft"
@@ -321,8 +342,9 @@ SKILL_GATE_MATRIX = (
 # PUSH_ONLY_IF on every pull request run, FLOOR_ONLY_IF on every pull request
 # and push run. The condition is the same for every slice of a sliced job, so
 # it skips all of them or none. scripts/check-suite-slices.sh holds a copy of
-# READY_PR_IF and PUSH_ONLY_IF, to let a sliced macOS-only job carry them; a
-# change to either string belongs in both files.
+# READY_PR_IF and PUSH_ONLY_IF, to let a sliced macOS-only job carry them, and
+# scripts/check-macos-floor-setup.sh another, for the jobs of the NOT_DAILY
+# lists; a change to either string belongs in all three files.
 READY_PR_IF = "github.event_name != 'pull_request' || github.event.pull_request.draft == false"
 PUSH_ONLY_IF = "github.event_name != 'pull_request'"
 FLOOR_ONLY_IF = "github.event_name != 'pull_request' && github.event_name != 'push'"

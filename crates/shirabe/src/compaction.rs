@@ -14,7 +14,7 @@
 //!   It runs the same freshness read and opens with its verdict: the note is
 //!   fresh, stale, or its freshness couldn't be checked. A stale note gets a
 //!   step, right after reading it, to rewrite it before any other work; one
-//!   whose freshness is unknown gets a step to rewrite it first if koto shows
+//!   whose freshness is unknown gets a step to rewrite it if koto shows
 //!   the run past it. The verdict reaches the session here even when the
 //!   summary doesn't carry pre-compact's line, or pre-compact never ran.
 //!
@@ -976,15 +976,16 @@ fn note_freshness(e: &Entry, budget: &Budget) -> Freshness {
 }
 
 /// The line the summary instruction gains for a stale note or one whose
-/// freshness can't be read; none for a fresh note.
+/// freshness can't be read; none for a fresh note. It calls nothing the first
+/// step: the re-anchor's step 1 is that.
 pub fn freshness_line(f: Freshness) -> Option<&'static str> {
     match f {
         Freshness::Fresh => None,
         Freshness::Stale => Some(
-            "The compaction note is stale: the koto session or the branch moved on after it was last written. Rewriting the note is the first step after the compaction; say so in the summary.",
+            "The compaction note is stale: the koto session or the branch moved on after it was last written. After the compaction, the session rewrites the note once it has read it; say so in the summary.",
         ),
         Freshness::Unknown => Some(
-            "Whether the compaction note is current could not be checked (koto or git could not be read). After the compaction, read the note and rewrite it first if it is behind the work; say so in the summary.",
+            "Whether the compaction note is current could not be checked (koto or git could not be read). After the compaction, read the note and rewrite it if it is behind the work; say so in the summary.",
         ),
     }
 }
@@ -1089,12 +1090,25 @@ pub fn no_note_summary(branch: Option<&str>) -> String {
     s
 }
 
+/// What every form of the re-anchor says right before its first step. A line
+/// beside the summary can tell the session to resume its task directly, so
+/// this says which comes first. The session can't see where the compaction was,
+/// and calls made before it can stand after the summary, so this says that too.
+/// Step 1 of every form is a call the session can make at once, since this names
+/// it as the first one.
+macro_rules! steps_first {
+    () => {
+        "Before doing anything else, do the steps below, in this order: step 1 is your first tool call. They come before the task the summary names, even if another line says to resume it directly or not to stop. Answering a waiting message is work too, so it comes after them. Calls already shown after the summary may have been made before the compaction: don't repeat that work, and don't count it as doing these steps. Do them without announcing them.\n"
+    };
+}
+
 /// The re-anchor text the SessionStart hook carries, from a valid entry and
 /// its note's freshness.
 pub fn re_anchor_text(e: &Entry, f: Freshness) -> String {
     let mut s = format!(
-        "This session was just compacted. {} Before doing anything else, in this order:\n",
-        re_anchor_verdict(f)
+        "This session was just compacted. {} {}",
+        re_anchor_verdict(f),
+        steps_first!()
     );
     let mut n = 1;
     for sk in &e.skills {
@@ -1119,13 +1133,14 @@ pub fn re_anchor_text(e: &Entry, f: Freshness) -> String {
 /// records none, so the session works the skill out from the run.
 pub fn derived_re_anchor_text(e: &Entry, f: Option<Freshness>) -> String {
     let mut s = format!(
-        "This session was just compacted. No compaction ledger entry is recorded for it; koto's held-by link from the session's anchor names its run, koto session {}, in worktree {}. {} Before doing anything else, in this order:\n",
+        "This session was just compacted. No compaction ledger entry is recorded for it; koto's held-by link from the session's anchor names its run, koto session {}, in worktree {}. {} {}",
         e.koto_session,
         e.repo.as_deref().unwrap_or_default(),
         match f {
             Some(f) => re_anchor_verdict(f),
             None => "That run has no compaction note recorded.",
-        }
+        },
+        steps_first!()
     );
     s.push_str(&format!(
         "1. In that worktree, run `koto status {}` to see where the run stands.\n",
@@ -1162,8 +1177,8 @@ fn re_anchor_tail(s: &mut String, e: &Entry, f: Option<Freshness>, mut n: usize)
 /// from anywhere.
 macro_rules! generic_steps {
     () => {
-        "1. Work out the skill you were running from your koto session's name prefix (`deliver-` is shirabe:deliver, `scope-` is shirabe:scope, `coordinate-` is shirabe:coordinate), and read that skill's SKILL.md again.\n\
-2. In your worktree, run `koto status` on that koto session (`koto workflows` lists the sessions there) to see where the run stands.\n\
+        "1. In your worktree, run `koto status` on your koto session to see where the run stands. `koto workflows` lists the sessions there: with several, take the one the summary names; with none, go on to the skill you were running, if any.\n\
+2. Work out the skill you were running from that koto session's name prefix (`deliver-` is shirabe:deliver, `scope-` is shirabe:scope, `coordinate-` is shirabe:coordinate), and read that skill's SKILL.md again.\n\
 3. Read your compaction note with `handoff-brief.sh read --note --session <koto session>` (scripts/handoff-brief.sh in the shirabe plugin), which prints it as data.\n"
     };
 }
@@ -1185,7 +1200,8 @@ macro_rules! over_cap_head {
 /// The re-anchor text for a session with no usable ledger entry. Fixed text:
 /// it names nothing read from anywhere.
 pub const GENERIC_RE_ANCHOR: &str = concat!(
-    "This session was just compacted, and no compaction note is recorded for it. Before doing anything else, in this order:\n",
+    "This session was just compacted, and no compaction note is recorded for it. ",
+    steps_first!(),
     generic_steps!(),
     generic_carry_on!()
 );
@@ -1195,7 +1211,8 @@ pub const GENERIC_RE_ANCHOR: &str = concat!(
 /// entry was too long. Fixed text; `over_cap_re_anchor` adds the verdict.
 pub const OVER_CAP_RE_ANCHOR: &str = concat!(
     over_cap_head!(),
-    " Before doing anything else, in this order:\n",
+    " ",
+    steps_first!(),
     generic_steps!(),
     generic_carry_on!()
 );
@@ -1206,9 +1223,10 @@ pub const OVER_CAP_RE_ANCHOR: &str = concat!(
 /// rewrite step. It names nothing read from the entry.
 pub fn over_cap_re_anchor(f: Freshness) -> String {
     let mut s = format!(
-        "{} {} Before doing anything else, in this order:\n{}",
+        "{} {} {}{}",
         over_cap_head!(),
         re_anchor_verdict(f),
+        steps_first!(),
         generic_steps!()
     );
     if let Some(step) = re_anchor_rewrite_step(f) {
@@ -1589,6 +1607,61 @@ skill: shirabe:scope handoff-brief /opt/plugins/shirabe/0.50.0/skills/scope/SKIL
             .contains("koto status probe-run"));
     }
 
+    /// `t` says once that its steps come first, right before step 1.
+    fn assert_steps_first(t: &str) {
+        assert_eq!(
+            t.matches(concat!(steps_first!(), "1. ")).count(),
+            1,
+            "the steps don't come first: {t}"
+        );
+    }
+
+    #[test]
+    fn every_re_anchor_form_says_its_steps_come_first() {
+        let e = parse_entry(GOOD).unwrap();
+        assert_steps_first(GENERIC_RE_ANCHOR);
+        assert_steps_first(OVER_CAP_RE_ANCHOR);
+        assert_steps_first(&derived_re_anchor_text(&e, None));
+        for f in [Freshness::Fresh, Freshness::Stale, Freshness::Unknown] {
+            assert_steps_first(&re_anchor_text(&e, f));
+            assert_steps_first(&derived_re_anchor_text(&e, Some(f)));
+            assert_steps_first(&over_cap_re_anchor(f));
+        }
+    }
+
+    /// `MAX_ENTRY_BYTES` in scripts/handoff-brief.sh: the largest entry `note`
+    /// writes.
+    const WRITER_MAX_ENTRY_BYTES: usize = 8192;
+
+    #[test]
+    fn the_largest_entry_the_writer_allows_fits_the_cap() {
+        // What the text adds to an entry is largest with every skill line in
+        // use, the longest koto session name (the text gives it twice) and a
+        // pull request.
+        let head = format!(
+            "koto_session: {}\nnote_key: compaction/note.md\nbranch: b\npr: https://github.com/o/r/pull/1\n",
+            "k".repeat(128)
+        );
+        let short = head + &"skill: n /p/skills/n/SKILL.md\n".repeat(MAX_SKILLS);
+        // One long argument list fills the entry to the writer's limit.
+        let mut args = "a".repeat(WRITER_MAX_ENTRY_BYTES - short.len() - 1);
+        for i in (100..args.len() - 1).step_by(100) {
+            args.replace_range(i..=i, " ");
+        }
+        let entry = short.replacen("skill: n ", &format!("skill: n {args} "), 1);
+        assert_eq!(entry.len(), WRITER_MAX_ENTRY_BYTES);
+        let e = parse_entry(&entry).unwrap();
+        let longest = [Freshness::Fresh, Freshness::Stale, Freshness::Unknown]
+            .into_iter()
+            .map(|f| re_anchor_text(&e, f).chars().count())
+            .max()
+            .unwrap();
+        assert!(longest < CONTEXT_CAP, "{longest}");
+        // Longer wording is fine while the text stays under the cap: change
+        // the number, so the room it takes is seen.
+        assert_eq!(longest, 9_855);
+    }
+
     #[test]
     fn re_anchor_is_withheld_at_the_cap_not_truncated() {
         // Eight skills with long paths and short arguments fit.
@@ -1836,7 +1909,10 @@ skill: shirabe:scope handoff-brief /opt/plugins/shirabe/0.50.0/skills/scope/SKIL
     fn the_freshness_lines() {
         assert_eq!(freshness_line(Freshness::Fresh), None);
         let stale = freshness_line(Freshness::Stale).unwrap();
-        assert!(stale.contains("stale") && stale.contains("first step after the compaction"));
+        assert!(stale.contains("stale"));
+        assert!(stale.contains(
+            "After the compaction, the session rewrites the note once it has read it; say so in the summary."
+        ));
         assert!(!stale.contains('\n'));
         let unknown = freshness_line(Freshness::Unknown).unwrap();
         assert!(unknown.contains("could not be checked") && !unknown.contains("is stale"));

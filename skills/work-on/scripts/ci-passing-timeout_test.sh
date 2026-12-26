@@ -15,6 +15,9 @@
 #   declared  koto's own compile of work-on.md and execute.md gives ci_passing
 #             and owned_ci_passing a timeout of at least MIN_TIMEOUT seconds.
 #             Read from the compiled template, so it is the value koto runs.
+#             The gates that count a unit's edited tests are checked too, each
+#             in its own state, for at least MIN_COUNTING_TIMEOUT seconds
+#             (#3061): counting 228 edited tests outran the default.
 #   slow      the SHIPPED ci_monitor block, with ci_passing's command and
 #             timeout unchanged (merge_state_clean and probe_value_absent
 #             stubbed to pass, ci_pass_counting a stub terminal), run under
@@ -87,6 +90,37 @@ for entry in "$WORK_ON:ci_passing" "$EXECUTE:owned_ci_passing"; do
         pass "$gate declares a timeout of $got s (at least $MIN_TIMEOUT)"
     else
         fail "$gate declares a timeout of $got s; 0 is koto's 30 s default, and it needs at least $MIN_TIMEOUT"
+    fi
+done
+
+# The gates that count a unit's edited tests. Two of the names are used in more
+# than one state, so each is read from its own state. Counting 228 edited tests
+# took about 26 s of processor time, which a busy machine can stretch several
+# times over.
+MIN_COUNTING_TIMEOUT=180
+
+# state_timeout <template> <state> <gate>: compiled_timeout for one state.
+state_timeout() {
+    local json
+    json=$(koto template compile "$1" 2>/dev/null | tail -n 1) || return 1
+    [ -f "$json" ] || return 1
+    jq -r --arg s "$2" --arg g "$3" '.states[$s].gates[$g] // empty | .timeout // 0' "$json"
+}
+
+for entry in pass_counting:fix_green pass_counting:tests_counted \
+    pr_precheck:tests_still_counted \
+    ci_pass_counting:fix_green ci_pass_counting:tests_counted; do
+    state="${entry%%:*}"
+    gate="${entry##*:}"
+    got=$(state_timeout "$WORK_ON" "$state" "$gate")
+    if [ -z "$got" ]; then
+        fail "$state/$gate: could not read its compiled timeout from $(basename "$WORK_ON")"
+    elif [ "$got" -ge "$MIN_COUNTING_TIMEOUT" ]; then
+        pass "$state/$gate declares a timeout of $got s (at least $MIN_COUNTING_TIMEOUT)"
+    elif [ "$got" -eq 0 ]; then
+        fail "$state/$gate declares no timeout, so koto stops it after its 30-second default; it needs at least $MIN_COUNTING_TIMEOUT s"
+    else
+        fail "$state/$gate declares a timeout of $got s; it needs at least $MIN_COUNTING_TIMEOUT"
     fi
 done
 

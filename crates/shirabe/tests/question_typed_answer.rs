@@ -20,7 +20,8 @@ use std::path::{Path, PathBuf};
 
 use guard_records::{now_ms, stamp};
 use question_support::{good, json, stored_of, Standin};
-use serde_json::json;
+use question_support::{stored_with, DECLARED_KEYS, LATER_KEYS};
+use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 const QUESTION: &str = "sid-solo/000000000001";
@@ -554,6 +555,7 @@ fn a_secret_shaped_reply_is_refused_before_koto_records_it() {
         assert_ne!(out.status.code(), Some(0), "{flag:?}");
         let j = json(&out.stdout);
         assert_eq!(j["error"]["field"], json!("reply"), "{flag:?}: {j}");
+        assert_eq!(j["error"]["cause_kind"], json!("refused"), "{flag:?}: {j}");
         assert!(answers(&s).is_empty(), "{flag:?}: {:?}", s.log());
         let all = format!(
             "{}{}",
@@ -561,6 +563,141 @@ fn a_secret_shaped_reply_is_refused_before_koto_records_it() {
             String::from_utf8_lossy(&out.stderr)
         );
         assert!(!all.contains("ghp_"), "{flag:?}: the refusal echoed it");
+    }
+}
+
+/// The printed retry names the turn the reply was typed in, so it records
+/// that reply in that turn and nothing in any other.
+#[test]
+fn a_typed_replys_retry_records_only_the_reply_of_its_own_turn() {
+    const LATER: &str = "what about sqlite";
+    let runs = [
+        ("--option", None),
+        ("--option", Some("human")),
+        ("--words", Some("human")),
+        ("--option", Some("task_notification")),
+    ];
+    for (how, next) in runs {
+        let s = Standin::new();
+        typed_koto(&s);
+        let h = harness(&s, None);
+        later_turn(&h, "go with postgres", Some("typed"));
+        let flags = match how {
+            "--option" => vec!["--option", "Postgres"],
+            _ => vec!["--words"],
+        };
+        s.write("sleep", "decisions history\n");
+        let mut env = ATTENDED.to_vec();
+        env.push(("SHIRABE_KOTO_CALL_TIMEOUT", "2"));
+        let out = answer_typed(&s, &h, &flags, &env);
+        assert_eq!(out.status.code(), Some(10), "{out:?}");
+        let e = json(&out.stdout)["error"].clone();
+        let record = std::fs::read_to_string(h.record()).unwrap();
+        let reply: Value = serde_json::from_str(record.lines().last().unwrap()).unwrap();
+        let typed_at = &reply["timestamp"].as_str().unwrap()[..19];
+        assert_eq!(e["picked_at"], json!(format!("{typed_at}Z")), "{e}");
+        let chosen = (how == "--option").then(|| json!("Postgres"));
+        assert_eq!(e.get("chosen"), chosen.as_ref(), "{e}");
+        let retry: Vec<&str> = e["retry"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|w| w.as_str().unwrap())
+            .collect();
+        assert!(
+            retry.windows(2).any(|w| w == ["--typed-turn", "reply"]),
+            "{e}"
+        );
+        s.write("sleep", "");
+
+        if let Some(by) = next {
+            let mut later = reply.clone();
+            for k in ["promptId", "turnPromptId"] {
+                later[k] = json!("next");
+            }
+            later["turnPosition"] = json!({"promptIndex": 3, "turnIndex": 3});
+            later["timestamp"] = json!(stamp(now_ms()));
+            later["message"]["content"] = json!(LATER);
+            if by != "human" {
+                later["turnOrigin"] = json!(by);
+                later["origin"] = json!({"kind": "task-notification"});
+                later["promptSource"] = json!("system");
+            }
+            std::fs::write(h.record(), format!("{record}{later}\n")).unwrap();
+        }
+        let before = s.log().len();
+        let mut again = s.cmd(&retry[2..]);
+        again
+            .env_remove("CLAUDE_CONFIG_DIR")
+            .env("KOTO_TEST_ACCOUNT_HOME", &h.account)
+            .env("SHIRABE_PRE_ACTION_HOOK", "off")
+            .env("CLAUDE_CODE_SESSION_ATTENDED", "1")
+            .env("CLAUDE_CODE_SESSION_ID", &h.hid);
+        let out = again.output().unwrap();
+        let said = String::from_utf8_lossy(&out.stdout).to_string();
+        if next.is_none() {
+            assert_eq!(out.status.code(), Some(0), "{said}");
+            let calls = answers(&s);
+            assert_eq!(calls.len(), 1, "{calls:?}");
+            assert!(calls[0].contains(&digest("go with postgres")), "{calls:?}");
+            continue;
+        }
+        assert_eq!(out.status.code(), Some(1), "{how} {next:?}: {said}");
+        let e = json(&out.stdout)["error"].clone();
+        assert_eq!(e["field"], json!("turn"), "{e}");
+        assert_eq!(e["cause_kind"], json!("refused"), "{e}");
+        assert_eq!(e["identity"], json!(QUESTION), "{e}");
+        let msg = e["message"].as_str().unwrap();
+        assert!(msg.contains("typed in another turn"), "{msg}");
+        assert!(msg.contains("has to be asked again"), "{msg}");
+        assert!(!said.contains(LATER), "{said}");
+        assert!(answers(&s).is_empty(), "{:?}", s.log());
+        assert!(!s.data.join("words-stdin").exists());
+        assert!(
+            !s.log()[before..].iter().any(|l| l.starts_with("decisions")),
+            "{:?}",
+            s.log()
+        );
+    }
+}
+
+/// A pick can be recorded in a later turn; a typed reply can't, and both
+/// messages for one that wasn't recorded say so.
+#[test]
+fn a_typed_reply_that_isnt_recorded_is_said_to_work_only_in_its_turn() {
+    let told = |file: &str, line: &str, code: i32| {
+        let s = Standin::new();
+        typed_koto(&s);
+        let h = harness(&s, Some("typed-later-turn"));
+        s.write(file, line);
+        let out = answer_typed(&s, &h, &["--option", "Postgres"], &ATTENDED);
+        let j = json(&out.stdout);
+        assert_eq!(out.status.code(), Some(code), "{j}");
+        assert!(answers(&s).is_empty(), "{:?}", s.log());
+        j["error"]["message"].as_str().unwrap().to_string()
+    };
+    let owed = told("sleep", "decisions history\n", 10);
+    assert!(owed.contains("It works only in this turn"), "{owed}");
+    assert!(!owed.contains("later turn too"), "{owed}");
+    let unknown = told("fail", "owner trust|store_locked|the store is locked\n", 1);
+    assert!(unknown.contains("has to be asked again"), "{unknown}");
+    assert!(!unknown.contains("A later turn is fine"), "{unknown}");
+}
+
+/// The same refusal for a pick carries the command to run again; a typed
+/// reply's never does, since no later run could record it.
+#[test]
+fn a_typed_replys_key_refusal_carries_no_retry() {
+    let s = Standin::new();
+    typed_koto(&s);
+    let h = harness(&s, Some("typed-later-turn"));
+    s.write("fail", "owner trust|store_locked|the store is locked\n");
+    let out = answer_typed(&s, &h, &["--option", "Postgres"], &ATTENDED);
+    let e = json(&out.stdout)["error"].clone();
+    assert_eq!(out.status.code(), Some(1), "{e}");
+    assert_eq!(e["field"], json!("key"), "{e}");
+    for field in ["owed", "retry", "retry_command"] {
+        assert!(e.get(field).is_none(), "{field}: {e}");
     }
 }
 
@@ -601,6 +738,36 @@ fn a_record_koto_cannot_find_is_refused_before_koto_is_asked() {
 }
 
 #[test]
+fn a_typed_reply_whose_flag_check_ran_out_of_time_is_owed_with_a_retry_that_records_it() {
+    // A slow `decisions answer --help` says nothing about --typed, so koto
+    // isn't reported as too old: the reply can be given in this turn only.
+    let s = Standin::new();
+    typed_koto(&s);
+    s.write("slow-help", "2");
+    let h = harness(&s, Some("typed-later-turn"));
+    let mut env = ATTENDED.to_vec();
+    env.push(("SHIRABE_KOTO_CALL_TIMEOUT", "1"));
+    let out = answer_typed(&s, &h, &["--words"], &env);
+    let j = json(&out.stdout);
+    assert_eq!(out.status.code(), Some(10), "{j}");
+    let retry = j["error"]["retry_command"].as_str().unwrap();
+    assert!(
+        retry.contains("--typed") && retry.contains("--call-timeout 3"),
+        "{j}"
+    );
+    assert!(answers(&s).is_empty(), "{:?}", s.log());
+
+    // The limit the retry carries is long enough for the same slow koto.
+    let again = answer_typed(&s, &h, &["--words", "--call-timeout", "3"], &ATTENDED);
+    assert!(
+        again.status.success(),
+        "{}",
+        String::from_utf8_lossy(&again.stdout)
+    );
+    assert_eq!(answers(&s).len(), 1);
+}
+
+#[test]
 fn a_test_account_home_naming_no_usable_directory_is_ignored() {
     // Debug builds read KOTO_TEST_ACCOUNT_HOME only when it names an
     // existing absolute directory; otherwise the user database's home, never
@@ -630,4 +797,46 @@ fn a_test_account_home_naming_no_usable_directory_is_ignored() {
         );
         assert!(answers(&s).is_empty(), "{value:?}: {:?}", s.log());
     }
+}
+
+/// With no `--call`, `answer` finds the prompt by the words of the stored
+/// content, so this fails when the content can't be read. The other way to find
+/// it is by koto's prompt header, so the call's header here matches none.
+#[test]
+fn a_prompt_for_a_question_that_says_what_it_asks_for_is_found_by_its_words() {
+    let of = |stored: &[u8]| {
+        let s = Standin::new();
+        typed_koto(&s);
+        s.attach_content(QUESTION, stored);
+        let h = harness(&s, None);
+        let shown: Value = serde_json::from_slice(stored).unwrap();
+        let call = json!({"type": "assistant", "message": {"content": [{
+            "type": "tool_use", "id": "toolu_1", "name": "AskUserQuestion",
+            "input": {"questions": [{
+                "header": "#shown",
+                "question": shown["question"],
+                "options": shown["options"],
+            }]},
+        }]}});
+        std::fs::write(h.record(), format!("{call}\n")).unwrap();
+        let out = s
+            .cmd(&["answer", QUESTION, "--in", "manager"])
+            .env_remove("CLAUDE_CONFIG_DIR")
+            .env("KOTO_TEST_ACCOUNT_HOME", &h.account)
+            .env("CLAUDE_CODE_SESSION_ID", &h.hid)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(out.status.code(), Some(0), "{stdout}");
+        // The harness session's name is the test's own, new each time.
+        (
+            stdout.replace(&h.hid, "HID"),
+            answers(&s).join("\n").replace(&h.hid, "HID"),
+        )
+    };
+    let plain = stored_of(&good());
+    let want = of(&plain);
+    assert!(want.1.contains("toolu_1"), "{}", want.1);
+    assert_eq!(of(&stored_with(&plain, &DECLARED_KEYS)), want);
+    assert_eq!(of(&stored_with(&plain, &LATER_KEYS)), want);
 }

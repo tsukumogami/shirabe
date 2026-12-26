@@ -75,8 +75,14 @@ verdicts() {
         | jq -s -c 'sort_by(.seat, .model)'
 }
 stored() { (cd "$T" && koto context get "$1" review_round.json 2>/dev/null); }
-H=0123456789abcdef0123456789abcdef01234567
-G=89abcdef0123456789abcdef0123456789abcdef
+# The rounds are recorded in $T, a checkout of acme/widgets whose branch feat/x
+# holds both heads, so each is stored with its unit and no notice.
+(cd "$T" && git init -q && git config user.name t && git config user.email t@example.com \
+    && git config commit.gpgsign false && git remote add origin https://github.com/acme/widgets.git \
+    && git checkout -q -b feat/x && git commit -q --allow-empty -m one && git commit -q --allow-empty -m two) \
+    || { echo "FAIL: the checkout couldn't be made; no case ran"; exit 1; }
+H=$(git -C "$T" rev-parse HEAD) G=$(git -C "$T" rev-parse HEAD~1)
+UNIT='{"repo":"acme/widgets","branch":"feat/x"}'
 digest() { printf 'sha256:%s' "$(printf '%s' "$1" | sha | cut -c1-32)"; }
 jq -nc --arg h "$H" '{reviewed_head: $h, seats: [
     {seat: "architect", model: "sonnet", run: "agent-a1", verdict: "pass"},
@@ -91,7 +97,7 @@ OUT=$(cd "$T" && bash "$RR" record --session s1 "$T/r1" 2> "$T/err"); RC=$?
 eq "a well-formed round: exit 0" 0 "$RC"
 eq "  ... the same line on stdout" "recorded 3 seats at $H" "$OUT"
 eq "  ... nothing on stderr" "" "$(cat "$T/err")"
-eq "  ... the round stored as review_round.json" "$(jq -c . "$T/r1")" "$(stored s1)"
+eq "  ... the round stored as review_round.json, with its unit" "$(jq -c --argjson u "$UNIT" '. + {unit: $u}' "$T/r1")" "$(stored s1)"
 GOT=$(rounds s1)
 if [ "$GOT" = "$(jq -nc --arg h "$(digest "$H")" '{round: 1, seats: 3, head: $h}')" ]; then
     ok "one code_review_round record: round 1, three seats, the reviewed head's digest"
@@ -129,7 +135,7 @@ for k in refuses no-verb; do
     OUT=$(cd "$T" && KOTO_BIN="$T/kotos/$k" bash "$RR" record --session "$s" "$T/r1" 2> "$T/err"); RC=$?
     eq "$k: exit 0" 0 "$RC"
     eq "$k:   ... the same line on stdout" "recorded 3 seats at $H" "$OUT"
-    eq "$k:   ... the round stored" "$(jq -c . "$T/r1")" "$(stored "$s")"
+    eq "$k:   ... the round stored" "$(jq -c --argjson u "$UNIT" '. + {unit: $u}' "$T/r1")" "$(stored "$s")"
     if [ "$(wc -l < "$T/err" | tr -d ' ')" = 1 ] && grep -q '^review-round: ' "$T/err"; then
         ok "$k:   ... one notice on stderr"
     else

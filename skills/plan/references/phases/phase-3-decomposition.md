@@ -42,6 +42,26 @@ Read:
 - Key `work/analysis.md` - Components/features and scope (includes `input_type`)
 - Key `work/milestones.md` - Milestone groupings
 - The original source document
+- Key `work/review_loopback.md`, when it exists - The findings of the review that
+  sent the plan back. For every input type and plan version, read the `description`
+  of each Category D finding that is a structural deferral, and cut the issues so
+  that it no longer holds:
+  - An integration check tied to none of the issues it validates: give it its
+    dependencies.
+  - The only integration check, classed too low: raise its complexity hint. A step
+    has none: put the check into the step whose behaviour it covers.
+  - Work the plan needs and no issue covers: add the issue, or widen one. A roadmap
+    plan keeps one issue per roadmap item, so there always widen one. Before writing
+    `work/decomposition.md`, add a row for the work to key `work/added_work.md`, as
+    `- Review round <N>: "<work>". Blocks "<title>".` (or `Waits on`), unless it has
+    one: a later loop-back replaces the findings, and this phase would cut without it.
+- Key `work/added_work.md`, when it exists - Work the source document doesn't name and
+  the plan has to contain, added here or in Phase 7, and the edges and notes Phase 7
+  settled. Give every row an issue or step
+  that covers it (in a roadmap plan, widen one), and the edge the row names. A row
+  marked `edge` gets the edge alone, and one marked `outside the plan` a note in the
+  outline's Goal. Match a title to the new issues by what it says; when that issue is
+  gone, leave out the edge or the note.
 
 Parse the `Input Type` field from the analysis artifact to determine which branch to follow.
 

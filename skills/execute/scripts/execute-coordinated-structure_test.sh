@@ -10,7 +10,7 @@
 # It asserts, on the shipped template:
 #
 #   the states are exactly coord_setup (initial), coord_loop, coord_verdict,
-#     coord_merge_confirm, merged, ready_awaiting_merge,
+#     closing_check, run_brief, coord_merge_confirm, merged, ready_awaiting_merge,
 #     paused_awaiting_merges, done_blocked, and done_error; no done_refused
 #   coord_setup and coord_loop are agent-run (no default_action); coord_loop's
 #     edges key only on the agent's loop_exit, never on a gate or merge state
@@ -24,8 +24,9 @@
 #     declared overridable: false
 #   no edge out of coord_verdict assigns reason, and only its absent-or-
 #     unmatched edge assigns step, the literal execute:status-read
-#   coord_merge_confirm's not-merged edge assigns the literal reason
-#     merge-not-observed
+#   every coord_merge_confirm edge whose read didn't see the merge assigns the
+#     literal reason merge-not-observed, except the one to merged that an
+#     earlier read which saw it opens
 #   every edge into a terminal assigns a literal outcome; step and reason are
 #     assigned only as literals; no assignment reads ${context. or
 #     ${gates.<g>.<path>} (there is no command gate whose output could hold a
@@ -364,7 +365,19 @@ compile() { koto template compile "$@" 2>/dev/null | tail -1; }
 holds() { jq -e "$2" "$1" >/dev/null 2>&1; }
 
 CHECKS=(
-"the states are exactly the envelope's nine|.states | keys == [\"coord_loop\",\"coord_merge_confirm\",\"coord_setup\",\"coord_verdict\",\"done_blocked\",\"done_error\",\"merged\",\"paused_awaiting_merges\",\"ready_awaiting_merge\"]"
+"the states are exactly the envelope's nine and the closing two|.states | keys == [\"closing_check\",\"coord_loop\",\"coord_merge_confirm\",\"coord_setup\",\"coord_verdict\",\"done_blocked\",\"done_error\",\"merged\",\"paused_awaiting_merges\",\"ready_awaiting_merge\",\"run_brief\"]"
+"a ready or merged verdict goes to closing_check, and nothing else enters it but run_brief|[.states | to_entries[] | .key as \$s | (.value.transitions // [])[] | select(.target == \"closing_check\") | \$s] | unique == [\"coord_verdict\",\"run_brief\"]"
+"a commit pushed at closing_check goes back to the loop, which waits for its checks|[.states.closing_check.transitions[] | select(.when.closing_status == \"pushed\") | .target] == [\"coord_loop\"]"
+"ready_awaiting_merge is entered only from run_brief and coord_merge_confirm|[.states | to_entries[] | .key as \$s | (.value.transitions // [])[] | select(.target == \"ready_awaiting_merge\") | \$s] | unique == [\"coord_merge_confirm\",\"run_brief\"]"
+"no closing gate can be overridden|[.states.closing_check.gates[], .states.run_brief.gates[]] | length == 8 and all(.overridable == false)"
+"a leftover on a merge nobody saw goes to the confirm read, never on as landed|[.states.closing_check.transitions[] | select(.when.closing_status == \"blocked\" and .when[\"gates.verdict_merged.matches\"] == true) | [.target, .when[\"gates.merge_unseen.matches\"]]] | length == 8 and all(. == [\"run_brief\", false] or . == [\"coord_merge_confirm\", true])"
+"a run that saw its merge is never blocked at coord_merge_confirm|[.states.coord_merge_confirm.transitions[] | select(.target == \"done_blocked\") | .when | .[\"gates.confirmed_merged.matches\"] == false and .[\"gates.merge_unseen.matches\"] == true] | length == 2 and all"
+"every coord_merge_confirm edge that didn't see the merge names merge-not-observed|[.states.coord_merge_confirm.transitions[] | select(.when[\"gates.confirmed_merged.matches\"] == false and .target != \"merged\") | .context_assignments.reason] | length == 4 and all(. == \"merge-not-observed\")"
+"merged needs a confirm read that saw the merge, this one or one before it|[.states.coord_merge_confirm.transitions[] | select(.target == \"merged\") | .when | .[\"gates.confirmed_merged.matches\"] == true or .[\"gates.seen_here.matches\"] == true] | length == 3 and all"
+"only a confirm read that saw the merge records merge_seen|[.states[] | (.transitions // [])[] | select((.context_assignments // {}) | has(\"merge_seen\")) | [.target, .when[\"gates.confirmed_merged.matches\"]]] == [[\"run_brief\", true]]"
+"every closing_left and no_brief a run records is never empty|[.states.closing_check, .states.run_brief | .transitions[] | select(.when.closing_status == \"blocked\" or .when.brief_status == \"blocked\") | .context_assignments | (.closing_left, .no_brief) | select(. != null) | startswith(\"\${\")] | length > 0 and (any | not)"
+"merged and ready_awaiting_merge add left and no_brief, and no other terminal does|[.states | to_entries[] | select(.value.terminal == true and .value.result.left == \"\${context.closing_left}\" and .value.result.no_brief == \"\${context.no_brief}\") | .key] | sort == [\"merged\",\"ready_awaiting_merge\"]"
+"no closing edge blocks a merged verdict|[.states.closing_check, .states.run_brief | .transitions[] | select(.target == \"done_blocked\") | .when[\"gates.verdict_merged.matches\"] == false] | length > 0 and all"
 "coord_setup is the initial state|.initial_state == \"coord_setup\""
 "no done_refused state is declared|.states | has(\"done_refused\") | not"
 "merged, ready_awaiting_merge, and paused_awaiting_merges are non-failure terminals|[.states.merged, .states.ready_awaiting_merge, .states.paused_awaiting_merges] | all(. != null and .terminal == true and ((.failure // false) == false))"
@@ -374,18 +387,18 @@ CHECKS=(
 "coord_loop's edges key only on loop_exit|[.states.coord_loop.transitions[] | .when | keys == [\"loop_exit\"]] | length == 3 and all"
 "coord_verdict takes no agent evidence|(.states.coord_verdict.accepts // {}) | length == 0"
 "coord_verdict's default action runs record-coordination-verdict.sh|(.states.coord_verdict.default_action.command // \"\") | test(\"record-coordination-verdict\\\\.sh \")"
-"every edge into merged comes from coord_merge_confirm|[.states | to_entries[] | .key as \$s | (.value.transitions // [])[] | select(.target == \"merged\") | \$s] | . == [\"coord_merge_confirm\"]"
+"every edge into merged comes from coord_merge_confirm|[.states | to_entries[] | .key as \$s | (.value.transitions // [])[] | select(.target == \"merged\") | \$s] | unique == [\"coord_merge_confirm\"]"
 "coord_merge_confirm declares no command gate|[.states.coord_merge_confirm.gates[] | select(.type == \"command\")] | length == 0"
 "every coord_merge_confirm gate is a non-overridable context-matches gate|[.states.coord_merge_confirm.gates[] | (.type == \"context-matches\" and .overridable == false)] | length > 0 and all"
 "every coord_verdict gate is a non-overridable context-matches gate|[.states.coord_verdict.gates[] | (.type == \"context-matches\" and .overridable == false)] | length > 0 and all"
 "coord_merge_confirm runs record-merge-verdict.sh --confirm on home_repo and coord_branch|(.states.coord_merge_confirm.default_action.command // \"\") | (test(\"record-merge-verdict\\\\.sh --confirm \") and test(\"--repo \\\"\\\\\$\\\\(koto context get execute-\\\\{\\\\{PLAN_SLUG\\\\}\\\\} home_repo\\\\)\\\"\") and test(\"--head-branch \\\"\\\\\$\\\\(koto context get execute-\\\\{\\\\{PLAN_SLUG\\\\}\\\\} coord_branch\\\\)\\\"\") and (test(\" repos\\\\)\") | not))"
 "no edge out of coord_verdict assigns reason|[.states.coord_verdict.transitions[] | (.context_assignments // {}) | has(\"reason\")] | any | not"
 "only coord_verdict's absent-or-unmatched edge assigns step, the literal execute:status-read|[.states.coord_verdict.transitions[] | select((.context_assignments // {}) | has(\"step\"))] | length == 1 and .[0].context_assignments.step == \"execute:status-read\" and ([.[0].when | to_entries[] | select(.key | startswith(\"gates.\")) | .value] | all(. == false))"
-"coord_merge_confirm's not-merged edge assigns reason merge-not-observed|[.states.coord_merge_confirm.transitions[] | select(.target == \"ready_awaiting_merge\") | .context_assignments.reason] == [\"merge-not-observed\"]"
+"coord_merge_confirm's not-merged edge assigns reason merge-not-observed|[.states.coord_merge_confirm.transitions[] | select(.target == \"ready_awaiting_merge\") | .context_assignments.reason] | unique == [\"merge-not-observed\"]"
 "every edge into a terminal assigns a literal outcome|[.states as \$all | .states[] | (.transitions // [])[] | select(\$all[.target].terminal == true) | ((.context_assignments.outcome // \"\") | (length > 0 and (contains(\"\${\") | not) and (contains(\"{{\") | not)))] | length > 0 and all"
 "step and reason are assigned only as literals|[.states[] | (.transitions // [])[] | (.context_assignments // {}) | to_entries[] | select(.key == \"step\" or .key == \"reason\") | .value | (contains(\"\${\") or contains(\"{{\"))] | any | not"
 "no assignment reads \${context. or \${gates.|[.states[] | (.transitions // [])[] | (.context_assignments // {}) | .[] | (contains(\"\${context.\") or contains(\"\${gates.\"))] | any | not"
-"every terminal declares the full result map|[.states[] | select(.terminal == true) | (.result // {}) | keys == [\"body\",\"outcome\",\"pr\",\"reason\",\"recovered\",\"repos\",\"resume\",\"step\",\"waiting\"]] | length == 5 and all"
+"every terminal declares the full result map|[.states | to_entries[] | select(.value.terminal == true) | (if .key == \"merged\" or .key == \"ready_awaiting_merge\" then (.value.result // {} | del(.left, .no_brief)) else (.value.result // {}) end) | keys ==[\"body\",\"outcome\",\"pr\",\"reason\",\"recovered\",\"repos\",\"resume\",\"step\",\"waiting\"]] | length == 5 and all"
 "every terminal reads step and reason from context|[.states[] | select(.terminal == true) | .result.step == \"\${context.step}\" and .result.reason == \"\${context.reason}\"] | all"
 "every terminal reads body from context|[.states[] | select(.terminal == true) | .result.body == \"\${context.body}\"] | all"
 "every terminal reads recovered from context|[.states[] | select(.terminal == true) | .result.recovered == \"\${context.recovered}\"] | length == 5 and all"
@@ -488,7 +501,10 @@ mutate() { # mutate <label> <expected failing check> <perl substitution>
 
 mutate "a second edge into merged (from coord_verdict)" \
     "every edge into merged comes from coord_merge_confirm" \
-    's/(      - target: )coord_merge_confirm(\n        when:\n          gates.verdict_merged.matches: true)/${1}merged$2/'
+    's/(      - target: )closing_check(\n        when:\n          gates.verdict_merged.matches: true)/${1}merged$2/'
+mutate "the pushed commit sent to coord_verdict" \
+    "a commit pushed at closing_check goes back to the loop, which waits for its checks" \
+    's/(      - target: )coord_loop(\n        when:\n          closing_status: pushed)/${1}coord_verdict$2/'
 mutate "a command gate on coord_merge_confirm" \
     "coord_merge_confirm declares no command gate" \
     's/(    gates:\n      confirmed_merged:\n)/$1        type: context-matches\n        key: confirm_verdict\n        pattern: x\n        overridable: false\n      confirm_exit:\n        type: command\n        command: "true"\n        overridable: false\n      confirmed_merged_2:\n/'

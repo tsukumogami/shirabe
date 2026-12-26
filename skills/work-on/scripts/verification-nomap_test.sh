@@ -16,9 +16,13 @@
 # Cases:
 #   - a workflow whose on: block reaches the change resolves to hosted-ci
 #     (exit 0) and records the workflow; the trigger forms it reads (a list,
-#     a flow list, pull_request_target, types, branches, branches-ignore,
-#     paths, paths-ignore, a `!` pattern, a quoted "on", a shape it can't
-#     follow) each reach or don't as GitHub would;
+#     a flow list, types, branches, branches-ignore, paths, paths-ignore, a
+#     `!` pattern, a quoted "on") each reach or don't as GitHub would, but a
+#     types filter reaches only when it lists both opened and synchronize, and
+#     a paths filter never does past 3,000 changed files; a shape it can't
+#     follow never reaches, since its filters may leave the change out, and
+#     neither does pull_request_target, since its run usually checks out the
+#     base branch;
 #   - with no workflow that reaches it, the entry point resolves to local
 #     (exit 1), in the order Makefile test target, scripts/test.sh, go.mod,
 #     Cargo.toml, package.json test script; npm's placeholder and a Makefile
@@ -38,7 +42,11 @@
 #     default branch has no map, since neither started a command with a twin;
 #   - --zero-checks reads no checks only where it could route, starts the
 #     window on the first empty read at a head, and past it exits 3 for a
-#     hosted plan, 5 for none or a local plan that ran here, and 0 otherwise.
+#     hosted plan with no zero_checks, 5 for none, or for a local plan made
+#     after zero_checks, from the repository's own entry point, or with a row
+#     whose named job it couldn't be left to (3 instead when that plan was made
+#     for another head, or a local one has no result at this head; 0 when a
+#     check was skipped or timed out here), and 0 otherwise.
 #
 # Usage: verification-nomap_test.sh
 # Exit codes: 0 all pass, 1 any failed, 2 the harness could not run.
@@ -217,9 +225,13 @@ wfcase list hosted-ci 'on:\n  - push\n  - pull_request\n' top.txt
 wfcase flow-list hosted-ci 'on: [push, pull_request]\n' top.txt
 wfcase scalar hosted-ci 'on: pull_request\n' top.txt
 wfcase quoted-on hosted-ci '"on":\n  pull_request:\n' top.txt
-wfcase target hosted-ci 'on:\n  pull_request_target:\n' top.txt
+wfcase target none 'on:\n  pull_request_target:\n' top.txt
+wfcase target-beside hosted-ci 'on: [pull_request, pull_request_target]\n' top.txt
 wfcase push-only none 'on:\n  push:\n    branches: [main]\n' top.txt
 wfcase types-opened hosted-ci 'on:\n  pull_request:\n    types: [opened, synchronize]\n' top.txt
+wfcase types-no-push none 'on:\n  pull_request:\n    types: [opened, reopened, ready_for_review]\n' top.txt
+wfcase types-push-only none 'on:\n  pull_request:\n    types:\n      - synchronize\n' top.txt
+wfcase types-more hosted-ci 'on:\n  pull_request:\n    types: [opened, synchronize, reopened, labeled]\n' top.txt
 wfcase types-closed none 'on:\n  pull_request:\n    types: [closed, labeled]\n' top.txt
 wfcase branches-main hosted-ci 'on:\n  pull_request:\n    branches:\n      - main\n' top.txt
 wfcase branches-release none "on:\n  pull_request:\n    branches: ['release/**']\n" top.txt
@@ -229,8 +241,52 @@ wfcase paths-hit hosted-ci "on:\n  pull_request:\n    paths: ['src/**']\n" src/f
 wfcase paths-miss none "on:\n  pull_request:\n    paths: ['src/**']   # code only\n" top.txt docs/d.md
 wfcase paths-ignore-all none "on:\n  pull_request:\n    paths-ignore: ['docs/**', '*.txt']\n" top.txt docs/d.md
 wfcase paths-ignore-some hosted-ci "on:\n  pull_request:\n    paths-ignore: ['docs/**']\n" top.txt docs/d.md
-wfcase flow-mapping hosted-ci 'on: {pull_request: {branches: [nope]}}\n' top.txt
-wfcase second-event hosted-ci "on:\n  pull_request:\n    paths: ['src/**']\n  pull_request_target:\n" top.txt
+# A trigger the reader can't parse doesn't count, even one that would start: its
+# filters may leave the change out. These repositories have no test entry point
+# to run instead, so the plan resolves none.
+wfcase flow-mapping none 'on: {pull_request: {branches: [nope]}}\n' top.txt
+wfcase target-mapping none 'on: {pull_request_target: {}}\n' top.txt
+wfcase target-mapping-lines none 'on: {\n  push: {},\n  pull_request_target: {}\n  }\njobs:\n  a:\n    if: github.event_name == '"'pull_request'"'\n' top.txt
+wfcase target-list-lines none 'on: [\n  pull_request_target\n  ]\n' top.txt
+wfcase mapping-lines none 'on: {\n  push: {},\n  pull_request: {}\n  }\n' top.txt
+wfcase mapping-first-column none 'on: {\npull_request: {}\n}\n' top.txt
+wfcase mapping-quoted-hash none 'on: {push: {branches: ["a #b"]}, pull_request: {}}\n' top.txt
+wfcase target-value none 'on: {pull_request_target: {paths: ["ci/pull_request.sh"]}}\n' ci/pull_request.sh
+wfcase both-mapping none 'on: {pull_request: {paths: ["src/**"]}, pull_request_target: {}}\n' top.txt
+wfcase both-inline-filter none 'on:\n  pull_request: {paths: ["src/**"]}\n  pull_request_target:\n' top.txt
+wfcase inline-filter none 'on:\n  pull_request: {paths: ["src/**"]}\n' top.txt
+wfcase filter-lines none 'on:\n  pull_request:\n    paths: [\n      "src/**"\n    ]\n' top.txt
+wfcase anchor none 'on:\n  push:\n    paths-ignore: &skip\n      - "docs/**"\n  pull_request:\n    paths-ignore: *skip\n' docs/d.md
+wfcase anchor-own none 'on:\n  pull_request:\n    paths-ignore: &skip\n      - "docs/**"\n' docs/d.md
+wfcase anchor-item none 'on:\n  pull_request:\n    paths-ignore:\n      - *docs\n' docs/d.md
+wfcase tag none 'on:\n  pull_request:\n    paths-ignore:\n      - !!str docs/**\n' docs/d.md
+wfcase filters-under none 'on:\n  pull_request:\n    {paths: ["src/**"]}\n' top.txt
+wfcase quoted-comma none 'on:\n  pull_request:\n    paths-ignore: ["docs,1/**"]\n' docs,1/d.md
+wfcase quoted-hash none 'on:\n  pull_request:\n    paths-ignore:\n      - "docs #1/**"\n' "docs #1/d.md"
+wfcase second-event none "on:\n  pull_request:\n    paths: ['src/**']\n  pull_request_target:\n" top.txt
+
+echo "--- a change longer than GitHub compares with a path filter"
+mkrepo wf-long
+put .github/workflows/w.yml "on:\n  pull_request:\n    paths: ['src/**']\n"
+fork
+mkdir -p src && (cd src && awk 'BEGIN { for (i = 1; i <= 3001; i++) { f = "f" i; print i > f; close(f) } }')
+git add -A && git commit -q -m "a long change" || exit 2
+plan w-long
+eq "3,001 files and a paths filter: none (exit 3)" "3 none" "$RC $(recq .resolution)"
+
+echo "--- without ci-argv-jobs.sh no trigger can be judged, so none counts"
+mkrepo wf-nolib
+put .github/workflows/w.yml "on: pull_request\n"
+fork
+change top.txt
+mkdir -p "$WORKDIR/nolib/skills/work-on"
+cp -R "$SCRIPT_DIR" "$WORKDIR/nolib/skills/work-on/scripts"
+cp -R "$SCRIPT_DIR/../../../scripts" "$WORKDIR/nolib/scripts"
+rm "$WORKDIR/nolib/skills/work-on/scripts/ci-argv-jobs.sh"
+OUT=$("$WORKDIR/nolib/skills/work-on/scripts/run-verification.sh" --plan --session w-nolib 2>"$WORKDIR/plan.err")
+RC=$?
+REC_JSON=$(cat "$KOTO_STUB_STORE/w-nolib/verification_plan" 2>/dev/null)
+eq "no ci-argv-jobs.sh: none (exit 3)" "3 none" "$RC $(recq .resolution)"
 
 echo "--- a workflow file that is not YAML by name is not read"
 mkrepo wf-md
@@ -292,7 +348,7 @@ echo "--- the local record"
 cd "$WORKDIR/r-ep-script" || exit 2
 plan e-script
 case "$OUT" in
-    "local: no .claude/shirabe-extensions/verification-map.json at the merge-base "*", and no pull-request workflow at the merge-base reaches the change: the repository's own test entry point runs here, from scripts/test.sh: scripts/test.sh")
+    "local: no .claude/shirabe-extensions/verification-map.json at the merge-base "*", and no pull-request workflow at the merge-base is known to reach the change: the repository's own test entry point runs here, from scripts/test.sh: scripts/test.sh")
         pass "local: the reason names the entry point" ;;
     *) fail "local: printed [$OUT]" ;;
 esac
@@ -381,7 +437,7 @@ MAP_TWIN=$(jq -cn --argjson t "$TWIN" '{schema: "shirabe-verification-map/v1",
     entries: [{paths: ["skills/**"], commands: ["chk"]}]}')
 mkrepo zero-twin
 put .claude/shirabe-extensions/verification-map.json "$MAP_TWIN"
-put .github/workflows/ci.yml 'on:\n  pull_request:\njobs:\n  gate:\n    strategy:\n      matrix:\n        os: [ubuntu-latest]\n    runs-on: ubuntu-latest\n'
+put .github/workflows/ci.yml 'on:\n  pull_request:\njobs:\n  gate:\n    strategy:\n      matrix:\n        os: [ubuntu-latest]\n    runs-on: ubuntu-latest\n    steps:\n      - run: "true"\n'
 put skills/a/f.txt 'base\n'
 fork
 change skills/a/f.txt
@@ -463,6 +519,14 @@ eq "twins: --resolved still reads hosted-ci" hosted-ci "$("$RV" --resolved --ses
 
 # --- --zero-checks ------------------------------------------------------------------
 
+# stored <session> <outcome>: the result at HEAD, holding one record.
+stored() {
+    local res
+    res=$("$RV" --locate --session "$1" | sed -n 3p)
+    mkdir -p "$(dirname "$res")"
+    jq -n --arg o "$2" '{status: "done", commands: [{check: "chk", outcome: $o}]}' > "$res"
+}
+
 echo "--- --zero-checks"
 cd "$WORKDIR/r-hosted" || exit 2
 HEAD_NOW=$(git rev-parse HEAD)
@@ -522,19 +586,165 @@ eq "none, past the window: exit 5 (on to ci_pass_counting)" 5 "$RC"
 cd "$WORKDIR/r-ep-script" || exit 2
 mode e-script --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
 mode e-script --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
+eq "local from the entry point, no result at this head: exit 3 (back to the plan)" 3 "$RC"
+stored e-script passed
+mode e-script --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
 eq "local from the entry point, past the window: exit 5" 5 "$RC"
+
+# A workflow that doesn't start on a push gives a pushed fix no checks, so what
+# ran here before the fix must not stand for it.
+mkrepo zero-moved
+put .github/workflows/w.yml "on:\n  pull_request:\n    types: [opened, reopened, ready_for_review]\n"
+put Makefile "test:\n\t@true\n"
+fork
+change top.txt
+plan z-moved
+eq "a workflow no push starts: local, from the entry point" "1 local" "$RC $(recq .resolution)"
+stored z-moved passed
+mode z-moved --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
+mode z-moved --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
+eq "local, the head it was planned at: exit 5" 5 "$RC"
+change top.txt
+mode z-moved --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
+eq "local, a fix pushed since: the window starts again" 0 "$RC"
+mode z-moved --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
+eq "local, a fix pushed since, past the window: exit 3 (back to the plan)" 3 "$RC"
+echo "no checks" > "$KOTO_STUB_STORE/z-moved/zero_checks"
+plan z-moved
+stored z-moved passed
+mode z-moved --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
+eq "local, planned again at the new head: exit 5" 5 "$RC"
+change top.txt
+mode z-moved --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
+mode z-moved --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
+eq "local, a second fix after zero_checks: exit 3" 3 "$RC"
+
+# The map selects nothing for the first commit and its check for the fix.
+mkrepo zero-none-moved
+put .github/workflows/w.yml "on:\n  pull_request:\n    types: [opened, reopened, ready_for_review]\n"
+put .claude/shirabe-extensions/verification-map.json '{"schema":"shirabe-verification-map/v1","commands":{"src":{"run":["true"]}},"entries":[{"paths":["src/**"],"commands":["src"]}]}\n'
+fork
+change top.txt
+plan z-none
+eq "a map that selects nothing, a workflow no push starts: none" "3 none" "$RC $(recq .resolution)"
+mode z-none --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
+mode z-none --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
+eq "none, the head it was planned at: exit 5" 5 "$RC"
+change src/f.txt
+mode z-none --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
+mode z-none --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
+eq "none, a fix the map covers pushed since: exit 3 (back to the plan)" 3 "$RC"
+echo "no checks" > "$KOTO_STUB_STORE/z-none/zero_checks"
+plan z-none
+eq "none, planned again at the new head: local" "1 local" "$RC $(recq .resolution)"
+case "$(recq .reason)" in
+    *"the commands the map selects run here") pass "none, planned again: the map's commands run here" ;;
+    *) fail "none, planned again: the reason is [$(recq .reason)]" ;;
+esac
+stored z-none passed
+mode z-none --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
+eq "none, once that head verified here: exit 5" 5 "$RC"
+
+echo "--- --zero-checks where the map's checks all ran here"
+# here_repo <name> <row fields>: a map row naming a job in a workflow whose
+# filter leaves the change out, planned at HEAD, its window already over.
+here_repo() {
+    mkrepo "$1"
+    put .github/workflows/ci.yml "on:\n  pull_request:\n    paths: ['other/**']\njobs:\n  gate:\n    runs-on: ubuntu-latest\n    steps:\n      - run: chk\n"
+    put .claude/shirabe-extensions/verification-map.json "{\"schema\":\"shirabe-verification-map/v1\",\"commands\":{\"chk\":{\"run\":[\"true\"]$2}},\"entries\":[{\"paths\":[\"src/**\"],\"commands\":[\"chk\"]}]}\n"
+    fork
+    change src/f.txt
+    plan "$1"
+    eq "$1: the check runs here" "1 local local_only" "$RC $(recq .resolution) $(recq '.placements[0].place')"
+    mode "$1" --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
+    mode "$1" --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
+}
+JOB=',\"hosted\":[{\"workflow\":\".github/workflows/ci.yml\",\"job\":\"gate\",\"runs\":\"chk\"}]'
+JOB=${JOB//\\/}
+here_repo here-left-out "$JOB"
+eq "a named job this change doesn't start, no result: exit 3 (back to the plan)" 3 "$RC"
+stored here-left-out passed
+mode here-left-out --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
+eq "a named job, its check passed here: exit 5" 5 "$RC"
+stored here-left-out skipped-no-signoff
+mode here-left-out --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
+eq "a named job, a sign-off check skipped here: exit 0, it waits" 0 "$RC"
+has "a skipped sign-off check: stderr says nothing passed it" "a check was skipped or didn't pass on this host" "$ERR"
+change src/f.txt
+mode here-left-out --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
+mode here-left-out --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
+eq "a named job, a commit pushed since: exit 3 (back to the plan)" 3 "$RC"
+here_repo here-local-only "$JOB,\"local_only\":true"
+eq "a row the map keeps here: exit 0, it waits" 0 "$RC"
+here_repo here-signoff "$JOB,\"signoff_only\":true"
+eq "a row that only a sign-off runs: exit 0, it waits" 0 "$RC"
+echo "no checks" > "$KOTO_STUB_STORE/here-signoff/zero_checks"
+stored here-signoff passed
+mode here-signoff --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
+mode here-signoff --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
+eq "after zero_checks, a sign-off check that passed here: exit 5" 5 "$RC"
+stored here-signoff skipped-no-signoff
+mode here-signoff --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
+eq "after zero_checks, a sign-off check skipped here: exit 0, it waits" 0 "$RC"
+# Timed out here and left to its hosted job, which never came: exit 5 would
+# leave ci_monitor no edge, since the hosted record can't settle.
+for out in timed-out-limit timed-out-inside; do
+    stored here-signoff "$out"
+    mode here-signoff --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
+    eq "after zero_checks, a check that ended $out here: exit 0, it waits" 0 "$RC"
+    has "after zero_checks, $out: stderr says nothing passed it" "nothing passed it" "$ERR"
+done
+stored here-signoff carried
+mode here-signoff --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
+eq "after zero_checks, a carried check: exit 5" 5 "$RC"
+here_repo here-gone "$JOB"
+echo gone > "$KOTO_STUB_STORE/here-gone/verification_twin_gone"
+plan here-gone
+mode here-gone --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
+eq "a twin gone, planned again: local, and it waits" "local 0" "$(recq .resolution) $RC"
+
+# The workflow doesn't parse, so nothing says whether the job starts.
+mkrepo here-unread
+put .github/workflows/ci.yml "on: [pull_request\njobs: {gate: {\n"
+put .claude/shirabe-extensions/verification-map.json "{\"schema\":\"shirabe-verification-map/v1\",\"commands\":{\"chk\":{\"run\":[\"true\"]$JOB}},\"entries\":[{\"paths\":[\"src/**\"],\"commands\":[\"chk\"]}]}\n"
+fork
+change src/f.txt
+plan here-unread
+eq "a job that can't be read: the check runs here" "1 local local_only" "$RC $(recq .resolution) $(recq '.placements[0].place')"
+stored here-unread passed
+mode here-unread --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
+mode here-unread --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
+eq "a job that can't be read, its check ran here: exit 5" 5 "$RC"
+
+mkrepo here-badmap
+put .github/workflows/w.yml "$WF_PR"
+put .claude/shirabe-extensions/verification-map.json "{\n"
+fork
+change src/f.txt
+plan here-badmap
+eq "a map that doesn't parse: local, never hosted or none" "1 local" "$RC $(recq .resolution)"
+mode here-badmap --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
+mode here-badmap --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
+eq "a map that doesn't parse: exit 0" 0 "$RC"
+
+cd "$WORKDIR/r-hosted" || exit 2
+mode here-undecided --deferral
+mode here-undecided --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
+mode here-undecided --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
+eq "a plan that couldn't decide: exit 3 (back to the plan)" 3 "$RC"
 
 cd "$WORKDIR/r-zero-twin" || exit 2
 mode z-twin-local --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
 eq "no record at all: exit 0" 0 "$RC"
 mkdir -p "$KOTO_STUB_STORE/z-twin-local"
-jq -cn '{resolution: "local", reason: "x", started: [], carried: []}' > "$KOTO_STUB_STORE/z-twin-local/verification_plan"
+jq -cn --arg h "$(git rev-parse HEAD)" '{head: $h, resolution: "local", reason: "x", started: [], carried: []}' > "$KOTO_STUB_STORE/z-twin-local/verification_plan"
 rm -f "$GH_STUB/calls"
 mode z-twin-local --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
 eq "a local map run with no zero_checks: exit 0" 0 "$RC"
 [ ! -e "$GH_STUB/calls" ] && pass "a local map run: no checks read" \
     || fail "a local map run: gh was called: $(cat "$GH_STUB/calls")"
 echo "no checks" > "$KOTO_STUB_STORE/z-twin-local/zero_checks"
+stored z-twin-local passed
 mode z-twin-local --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
 mode z-twin-local --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
 eq "a local run after zero_checks, past the window: exit 5" 5 "$RC"

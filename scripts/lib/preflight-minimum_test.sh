@@ -121,13 +121,17 @@ stub() {
 OUT=""
 BYTES=0
 RC=0
+# The probe budget for each run. On a loaded host even a stand-in can need
+# longer than the preflight's own 2 seconds to start, and here the budget only
+# ends a hang, so it is generous. The cases that test the timeout set 1.
+BUDGET=30
 # run <path-dir> <skill> [--mode <m>]
 run() {
     local dir="$1"
     shift
     RC=0
     OUT=$(cd "$T/cwd" && PATH="$dir:/usr/bin:/bin" SHIRABE_PREFLIGHT_ROOTS=/nonexistent \
-        SHIRABE_PREFLIGHT_BUDGET=1 CLAUDE_PLUGIN_ROOT="$ROOT" \
+        SHIRABE_PREFLIGHT_BUDGET="$BUDGET" CLAUDE_PLUGIN_ROOT="$ROOT" \
         "$BASH_BIN" "$ROOT/scripts/skill-preflight.sh" "$@" 2>&1) || RC=$?
     BYTES=${#OUT}
     [ "$RC" -eq 0 ] || fail "the preflight exited $RC; it must exit 0 on every path"
@@ -205,9 +209,11 @@ run "$BIN" kskill
 unreadable "a component longer than six digits is not read as a version"
 
 stub hang
+BUDGET=1
 start=$(date +%s)
 run "$BIN" kskill
 elapsed=$(( $(date +%s) - start ))
+BUDGET=30
 if [ "$elapsed" -le 5 ]; then
     pass "a hung koto version is cut off by the budget (${elapsed}s)"
 else
@@ -318,7 +324,9 @@ write_decl other 'shirabe\t-\t-\talways'
 run "$BIN" other
 silent "another skill declaring shirabe makes no probe"
 shirabe_stub hang
+BUDGET=1
 run "$BIN" scope
+BUDGET=30
 silent "a probe that times out says nothing"
 printf '{"name":"shirabe","version":"0.0.0-test"}\n' >"$ROOT/.claude-plugin/plugin.json"
 rm -f "$BIN/shirabe"

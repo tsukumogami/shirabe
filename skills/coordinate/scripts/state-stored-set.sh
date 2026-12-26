@@ -34,6 +34,7 @@
 #   state-stored-set.sh --session S --list
 #   state-stored-set.sh --session S --rules [--id s<n>]...
 #   state-stored-set.sh --session S --rules --counts
+#   state-stored-set.sh --session S --rules --kind narrowing
 #   ... [--scope roadmap|discipline --name N --repo O/R
 #        --skip-session-checks]                                  (tests)
 #
@@ -274,8 +275,8 @@
 # (koto's `decisions show`, `decisions content read` for an owner's answer,
 # and for a session's decision the writer's run and request legs) and
 # state-schema.jq's rule_class decides from what it prints. So only the
-# owner's answer that koto reads verified, in effect and governing its
-# question, to a question marked standing on the question or on the option
+# owner's answer that counts on this machine (read verified, or given through
+# an app and counted here), in effect and governing its question, to a question marked standing on the question or on the option
 # chosen, whose chosen option sets a rule (its `rule`) that the What says
 # under the normalized match, or a session decision a request leg of the
 # writer reaches (the leg test), is cited. For a session's decision the What
@@ -435,7 +436,7 @@
 # entry matches. A `decision` Source's decision is read once per distinct
 # citation with standing-provenance.sh --record --writer <the record's
 # session>, read calls only, and rule_class decides from what it prints:
-# owner-said for the owner's verified answer to a question marked standing
+# owner-said for the owner's answer, counted here, to a question marked standing
 # whose chosen option sets the rule the What says, in force while koto reads
 # it in effect and governing, and superseded, with its reversal, once a
 # verified reversal reversed it; inferred for any other person decision;
@@ -497,6 +498,14 @@
 # plus the Run `rules` rows. It reads the record's Standing and Run sections
 # and no entry, and each cited decision as --rules does. --counts takes no
 # --id (64).
+# --rules --kind narrowing prints the narrowing rows alone, each the object
+# --rules prints for it, and no Run object. It reads the same two sections
+# and refuses the same records (65), but no entry, no cited decision and no
+# grant, so its time doesn't grow with the record's entries: a narrowing
+# row's Source is always `pinned`, so nothing outside the row says anything
+# about it. posture-read.sh reads the rows this way under a time bound
+# (shirabe#2987). --kind takes no other kind here, and neither --id nor
+# --counts goes with it (64).
 #
 # --work writes the next step for ITEM: with --kind holding, ITEM is a
 # holding's Unit and W its Worker, and the holding's first row also records W
@@ -703,7 +712,12 @@ case "$MODE" in
     done) [ -z "$BY$WHAT$OWNER$RELAYED$NEXT$ON$UNTIL" ] || usage
           [ -z "$WHO" ] || [ "$KIND" = holding ] || usage ;;
     list) [ -z "$BY$WHO$WHAT$OWNER$RELAYED$NEXT$KIND$ON$UNTIL" ] || usage ;;
-    rules) [ -z "$BY$WHO$WHAT$OWNER$RELAYED$NEXT$KIND$ON$UNTIL" ] || usage
+    rules) [ -z "$BY$WHO$WHAT$OWNER$RELAYED$NEXT$ON$UNTIL" ] || usage
+           case "$KIND" in
+               '') ;;
+               narrowing) [ -z "$RIDS" ] && [ "$COUNTS" = 0 ] || usage ;;
+               *) usage ;;
+           esac
            while IFS= read -r RID; do
                [ -z "$RID" ] || [[ $RID =~ ^s[1-9][0-9]*$ ]] || { echo "$PROG: --id takes a Standing id, s<n>" >&2; exit 64; }
            done <<EOF
@@ -797,6 +811,9 @@ if [ "$MODE" = successor ]; then
 fi
 [ "$COUNTS" = 0 ] || { [ "$MODE" = rules ] && [ -z "$RIDS" ]; } || usage
 . "$HERE/state-common.sh"
+# What the entries share (post_entry), emptied so nothing comes in through the
+# environment.
+ENTRY_SHARED= HOST_PRIVATE=
 lib_facts
 TOKEN_RE='(^|[^A-Za-z0-9_-])(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|xox[abprs]-[A-Za-z0-9-]{10,})'
 TAB=$'\t'
@@ -944,7 +961,8 @@ FIELDS=
 [ "$MODE" = list ] && FIELDS="run standing work"
 [ "$MODE" = rules ] && FIELDS="standing"
 # Without --id, --rules also lists the Run section's rules rows, and --counts
-# counts them.
+# counts them. --kind narrowing prints none of them, but reads the section so
+# that it refuses the records --rules refuses.
 [ "$MODE" = rules ] && [ -z "$RIDS" ] && FIELDS="standing run"
 rs_record "$WD/parsed.json" "$FIELDS"
 RC=$?
@@ -1017,6 +1035,13 @@ rules_cited() {
     bash "$HERE/standing-provenance.sh" --record "$1" ${CITE_WRITER[@]+"${CITE_WRITER[@]}"} > "$WD/cited.json" < /dev/null \
         || lib_die2 "cannot read the decisions the record's rows cite"
 }
+# --kind narrowing leaves the other rows out here, once the record has passed
+# the schema whole and before anything is read for a row: no row left is
+# relayed or cites a decision, so no entry and no decision is read below.
+if [ "$MODE" = rules ] && [ "$KIND" = narrowing ]; then
+    jq '.standing = [(.standing // [])[] | select(.kind == "narrowing")]' "$WD/parsed.json" > "$WD/narrowing.json" \
+        && mv "$WD/narrowing.json" "$WD/parsed.json" || lib_die2 "jq failed"
+fi
 if [ "$MODE" = rules ]; then
     rules_cited "$WD/parsed.json"
 fi
@@ -1065,7 +1090,7 @@ if [ "$MODE" = rules ]; then
         . + rule_grants($f[0] + {answer: $a[0]})' "$WD/views.json" || lib_die2 "jq failed"
     # The Run rules rows' objects are printed after the grant read and never
     # join $WD/views.json, so none of them can trigger it or stand under it.
-    if [ -z "$RIDS" ]; then
+    if [ -z "$RIDS$KIND" ]; then
         jq -c -L "$HERE" 'include "state-schema"; (.run // [])[] | select(.key == "rules") | run_rule_view' "$WD/parsed.json" \
             || lib_die2 "jq failed"
     fi
@@ -1210,7 +1235,7 @@ cite_checks() {
         unreadable)
             refuse "standing.$SID: the Source cites a decision that reads unreadable, not owner-said or dispatcher-said ($why); write the ruling as an \`inferred\` rule row instead, --standing rule --source inferred with the ruling as its What" ;;
         *)
-            refuse "standing.$SID: the Source cites a decision that reads $cited_class, not owner-said or dispatcher-said ($why); only the owner's verified answer to a question marked standing, choosing an option whose rule the What says, or a session's decision a request leg of this run reaches, is cited, so write the row as inferred" ;;
+            refuse "standing.$SID: the Source cites a decision that reads $cited_class, not owner-said or dispatcher-said ($why); only the owner's answer that counts on this machine, to a question marked standing, choosing an option whose rule the What says, or a session's decision a request leg of this run reaches, is cited, so write the row as inferred" ;;
     esac
     [ "$cited_status" = in-effect ] \
         || refuse "standing.$SID: the Source cites a decision that reads $cited_class, but koto reads it $cited_status, not in effect${why:+ ($why)}: a ruling taken back or refused isn't written"
@@ -2035,21 +2060,21 @@ CORE_HOST_PRIVATE=$RULE_HOST_PRIVATE CORE_NOT_PUBLIC=$RULE_NOT_PUBLIC
 # The rule files' write may come before the run's find (START_WRITER), and
 # writes record/host first, so a write cut short after it leaves a Run row
 # the next start still finds changed, and tells.
-EARGS=("${ADDR_ARGS[@]}")
+EFIND=
 if [ "$MODE" = rule-files ]; then
     START_WRITER=1
-    [ "$OVERRIDE" = 1 ] || EARGS+=(--before-find)
+    [ "$OVERRIDE" = 1 ] || EFIND=--before-find
     [ "$HOST_CHANGED" = false ] || core_write_host "$WD/host.next"
 fi
 # A role change from above takes the same before-find path.
 if [ "$HAS_INTERVENTION" = 1 ] && [ "$KEY" = role ]; then
     START_WRITER=1
-    [ "$OVERRIDE" = 1 ] || EARGS+=(--before-find)
+    [ "$OVERRIDE" = 1 ] || EFIND=--before-find
 fi
 core_write
 # The record is written now, so a driver refusal of the entries below must not
 # say nothing was (lib_driver_check reads this tail).
-export LIB_DRIVER_TAIL="this entry wasn't written, but the record write before it was"
+LIB_DRIVER_TAIL="this entry wasn't written, but the record write before it was"
 # The row is written, so each question it covers is withdrawn now, with the
 # reason naming it: the owner's list stops showing a question the run has
 # already acted on (shirabe#2356). A withdrawal that fails leaves the row
@@ -2070,7 +2095,22 @@ EOF
 # when one isn't).
 [ -z "$INTAKE_CAPPED" ] || echo "$PROG: $INTAKE_CAPPED" >&2
 
-if ! bash "$HERE/state-entry.sh" "${EARGS[@]}" --kind "$EKIND" --text-file "$ENTRY_FILE"; then
+# post_entry <kind> <text file> [--before-find]: one entry through
+# state-entry.sh, sourced in a subshell: it shares what this call has read (its
+# header lists it; HOST_PRIVATE is the one core_write read), and its exit, traps
+# and variables end with the entry. That is why it is sourced whole rather than
+# split into functions: it exits and sets variables throughout. The shared
+# directory is in the core's scratch directory and goes with it. When it can't
+# be made, each entry runs the whole driver check: the record is already
+# written, so its entries must still be tried.
+ENTRY_SHARED=$T/entries-shared
+mkdir "$ENTRY_SHARED" 2> /dev/null
+post_entry() {
+    local k=$1 f=$2
+    shift 2
+    ( . "$HERE/state-entry.sh" "${ADDR_ARGS[@]}" "$@" --kind "$k" --text-file "$f" ) < /dev/null
+}
+if ! post_entry "$EKIND" "$ENTRY_FILE" $EFIND; then
     echo "$PROG: the record was written, but its entry wasn't posted; post it with state-entry.sh --kind $EKIND: $(cat "$ENTRY_FILE")" >&2
     while IFS= read -r LINE; do
         [ -n "$LINE" ] && echo "$PROG: and post with state-entry.sh --kind ${LINE%%"$TAB"*}: ${LINE#*"$TAB"}" >&2
@@ -2089,7 +2129,7 @@ while IFS= read -r LINE; do
     [ -n "$LINE" ] || continue
     XKIND=${LINE%%"$TAB"*}
     printf '%s\n' "${LINE#*"$TAB"}" > "$EXTRA_FILE.one"
-    if ! bash "$HERE/state-entry.sh" "${EARGS[@]}" --kind "$XKIND" --text-file "$EXTRA_FILE.one"; then
+    if ! post_entry "$XKIND" "$EXTRA_FILE.one" $EFIND; then
         echo "$PROG: the record was written, but its $XKIND entry wasn't posted; post it with state-entry.sh --kind $XKIND: ${LINE#*"$TAB"}" >&2
         UNPOSTED=1
     fi
@@ -2100,7 +2140,7 @@ rm -f "$EXTRA_FILE" "$EXTRA_FILE.one"
 while IFS= read -r LINE; do
     [ -n "$LINE" ] || continue
     printf '%s\n' "$LINE" > "$LEAVING_FILE.one"
-    if ! bash "$HERE/state-entry.sh" "${ADDR_ARGS[@]}" --kind work --text-file "$LEAVING_FILE.one"; then
+    if ! post_entry work "$LEAVING_FILE.one"; then
         echo "$PROG: the record was written, but a final count wasn't posted; post it with state-entry.sh --kind work: $LINE" >&2
         UNPOSTED=1
     fi

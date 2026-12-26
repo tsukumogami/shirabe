@@ -542,6 +542,9 @@ plan() {
             | {id: "a\(.key)", sub: "question", args: ["--identity", .value.identity], natural: 8}),
           # An owner answer koto has not recorded is retried, one of the
           # pass'"'"'s writes (owed-answer.sh --retry), by the session holding it.
+          # The script runs nothing for one the answer command has refused for
+          # good, or one an agent has to read first, and the pass never says
+          # an agent read anything (--unrelated-through is refused with --json).
           (($rec.owed_answers // []) | to_entries[]
             | {id: "o\(.key)", sub: "owed",
                args: ["--session", $session, "--retry", "--identity", .value.identity, "--holder", .value.row.who,

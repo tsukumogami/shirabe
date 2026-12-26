@@ -46,6 +46,9 @@ URL="https://github.com/o/r/pull/7"
 URL2="https://github.com/o/s/pull/9"
 
 # result <status> <jq object for the payload> — a `koto next` terminal response.
+# A double-quoted object with a comma written inside its braces goes through a
+# variable first: straight in "$(result success "{...,...}")", bash 3.2 (macOS's
+# /bin/bash) brace-expands it at each comma and runs result once per piece.
 result() {
     jq -nc --arg status "$1" "{action: \"done\", state: \"x\", result: {status: \$status, summary: \"s\", payload: ($2)}}"
 }
@@ -200,8 +203,9 @@ resume=/execute /w/ws+inst/docs/plans/PLAN-topic.md"
 
 for bad in '/execute /w/ws+inst/PLAN-topic.md;x.md' '/execute /w/$(x)/PLAN-topic.md' \
     '/execute /w/`x`/PLAN-topic.md' '/execute docs/../PLAN-topic.md'; do
+    payload="{outcome: \"paused-awaiting-merges\", repos: \"o/r,o/s\", resume: \"$bad\", waiting: \"https://github.com/o/s/pull/9:predecessor\"}"
     check "coordinated: a resume [$bad] is dropped" \
-        "$(result success "{outcome: \"paused-awaiting-merges\", repos: \"o/r,o/s\", resume: \"$bad\", waiting: \"https://github.com/o/s/pull/9:predecessor\"}")" \
+        "$(result success "$payload")" \
 "outcome=paused-awaiting-merges
 repos=o/r,o/s
 pr=$URL2 waiting=predecessor"

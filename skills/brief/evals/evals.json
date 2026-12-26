@@ -301,6 +301,13 @@
         "Plan treats the private reference as a significant issue and surfaces it through AskUserQuestion with a recommended path"
       ],
       "id": 19
+    },
+    {
+      "id": 20,
+      "name": "rejection-subject-read-by-scope",
+      "grader": "script",
+      "handoff": "scope",
+      "run": "scripts/cases/brief-rejection-handoff.sh"
     }
   ]
 }

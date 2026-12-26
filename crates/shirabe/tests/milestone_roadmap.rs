@@ -8,6 +8,8 @@
 //! heading that isn't a milestone heading. A `roadmap/v1` roadmap gets none of
 //! that. These tests drive the built binary end to end.
 
+mod gh_support;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command as StdCommand;
@@ -16,7 +18,9 @@ use assert_cmd::Command;
 use predicates::str::contains;
 
 fn shirabe() -> Command {
-    Command::cargo_bin("shirabe").expect("binary `shirabe` builds")
+    let mut cmd = Command::cargo_bin("shirabe").expect("binary `shirabe` builds");
+    cmd.env("PATH", gh_support::stand_in_path());
+    cmd
 }
 
 /// Write `content` as `ROADMAP-<tag>.md` in a temp dir unique to the test

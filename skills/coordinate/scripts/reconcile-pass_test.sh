@@ -78,6 +78,9 @@ if [ -f "$STUB_DIR/read.cost" ] && [ -n "${CLOCK-}" ]; then
     [ -n "${ACTION_LIMIT-}" ] && { . "$ACTION_LIMIT"; action_limit; }
 fi
 [ -f "$STUB_DIR/read.sleep" ] && sleep "$(cat "$STUB_DIR/read.sleep")"
+# The pass waits for this read before it launches any re-check, so a plant
+# made here is in place before every launch.
+[ -f "$STUB_DIR/plant-on.read" ] && sh "$STUB_DIR/plant"
 cat "$STUB_DIR/read.out" 2>/dev/null
 exit "$(cat "$STUB_DIR/read.rc" 2>/dev/null || echo 0)"
 STUB
@@ -140,7 +143,7 @@ if [ -f "$STUB_DIR/inject.$sub" ] && [ -f "$WORKFILE" ]; then
     jq -c '.facts["h0.pr"] = {kind: "pr", status: "ok", state: "MERGED", draft: false, head: "x", merge_state: "UNKNOWN", base: "main", read_at: "t", t: 0}' "$WORKFILE" > "$WORKFILE.x" && mv "$WORKFILE.x" "$WORKFILE"
 fi
 [ -f "$STUB_DIR/reenter.$sub" ] && echo 99 > "$STUB_DIR/visit"
-[ -f "$STUB_DIR/plant-on.$sub" ] && sh "$STUB_DIR/plant"
+[ -f "$STUB_DIR/look-on.$sub" ] && sh "$STUB_DIR/look"
 sleep 0.2 & wait $!
 # A clock jq can't take, left just before this re-check ends: the pass's next
 # fold of this fact then has a time it can't write.
@@ -1042,15 +1045,32 @@ grep -q ' pr ' "$CASE/checks"; check "the pull request is read" $?
 new_case stale-own-reads
 record "[$(hold with-pr "$PR12")]"
 # A result for this read left in the pass's own reads directory before it
-# launches: cleared at launch, so the real read decides.
+# launches: cleared at launch, so the real read decides. The record read's
+# stand-in plants it, and the plant notes that the pass had not launched the
+# read yet. Planted from a re-check's stand-in, it raced the read it imitates,
+# and one landing between that read's result and the pass's collect was taken
+# (#2155). The pr re-check's stand-in then looks for the plant: finding it
+# means the launch cleared nothing. The plant knows the launch by the line the
+# pass prints for it on stderr, so the case also needs that line to be there.
 cat > "$CASE/plant" <<'PLANT'
 for d in "${TMPDIR:-/tmp}"/reconcile-pass.*/reads; do
-    [ -d "$d" ] && printf '{"kind":"pr","status":"ok","state":"MERGED","draft":false,"head":"x","merge_state":"UNKNOWN","base":"main","read_at":"t"}' > "$d/h0.pr.out" && echo 0 > "$d/h0.pr.rc"
+    [ -d "$d" ] || continue
+    printf '{"kind":"pr","status":"ok","state":"MERGED","draft":false,"head":"planted","merge_state":"UNKNOWN","base":"main","read_at":"t"}' > "$d/h0.pr.out" && echo 0 > "$d/h0.pr.rc" || continue
+    grep -q 'launch h0\.pr ' "$STUB_DIR/stderr" || echo "$d" >> "$STUB_DIR/planted-first"
 done
 PLANT
-: > "$CASE/plant-on.branch"
+cat > "$CASE/look" <<'LOOK'
+for f in "${TMPDIR:-/tmp}"/reconcile-pass.*/reads/h0.pr.rc; do
+    [ -f "$f" ] && echo "$f" >> "$STUB_DIR/not-cleared"
+done
+LOOK
+: > "$CASE/plant-on.read"; : > "$CASE/look-on.pr"
 pass
-ctx reconcile/report.json | jq -e '.holdings[0].state == "open"' >/dev/null; check "a result planted in the pass's own reads directory is not taken for a read" $? "$(ctx reconcile/report.json | jq -c .holdings)"
+[ -s "$CASE/planted-first" ] && grep -q 'launch h0\.pr ' "$CASE/stderr" && [ ! -s "$CASE/not-cleared" ] && ctx reconcile/report.json | jq -e '.holdings[0].state == "open"' >/dev/null
+check "a result planted in the pass's own reads directory is not taken for a read" $? \
+    "launches seen: $(grep -c 'launch h0\.pr ' "$CASE/stderr"); planted, and before the launch: $([ -s "$CASE/planted-first" ] && echo yes || echo no); still there after the launch: $([ -s "$CASE/not-cleared" ] && echo yes || echo no)
+taken for h0.pr (the plant's head is \"planted\"): $(jq -c '.facts["h0.pr"]' "$SDIR/coordinate-reconcile/visit.json" 2>&1)
+$(ctx reconcile/report.json | jq -c .holdings)"
 
 new_case deferral-row
 record "[]" '[]' '[{"deferral":"flaky test","reason":"later","raised":"2026-09-25T10:00Z","disposition":""}]'
@@ -1455,9 +1475,12 @@ pass
 [ ! -e "$SDIR/coordinate-reconcile/visit.json" ]; check "and writes no work file" $? "$(cat "$SDIR/coordinate-reconcile/visit.json" 2>&1)"
 
 # A jq write that fails never replaces the work file: a time jq can't take
-# ends the pass, and the work file keeps the visit it held.
+# ends the pass, and the work file keeps the visit it held. The holding has no
+# branch, so the garbling stand-in is the only one that writes the clock: a
+# branch stand-in running late added its cost to 0x10 and left 17, a time the
+# pass takes (#1933).
 new_case clock-garbled
-record "[$(hold with-pr "$PR12")]"
+record "[$(hold with-pr "$PR12" '{branch: ""}')]"
 : > "$CASE/garble.pr"
 pass
 [ "$RC" != 0 ] && [ -z "$LINE" ]; check "a fact whose write fails ends the pass" $? "$RC $LINE $(cat "$CASE/stderr")"

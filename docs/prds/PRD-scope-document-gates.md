@@ -428,9 +428,9 @@ hop has committed its document, so an untracked upstream is a real defect.
   protection, is checked at the fold too. If it now breaks an error-level rule
   or uses a banned word, the fold holds until it's fixed, though this run
   didn't write it.
-- A PLAN's validation runs `FC09`'s `gh auth status` probe. Without a pull
-  request context the reconciliation does nothing, and its findings are
-  notices the gate ignores, so the probe can cost time but can't hold a hop.
+- A PLAN's validation runs `FC09`. With no pull request context and no
+  cross-repository row it reads nothing from GitHub, and its findings are
+  notices the gate ignores, so a read can cost time but can't hold a hop.
 - Banned-word findings are told apart from em-dash density by the validator's
   message text, since both carry `FC10`. The prefix test in the acceptance
   criteria makes a reworded message fail CI rather than silently change what

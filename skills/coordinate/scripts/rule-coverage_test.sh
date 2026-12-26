@@ -12,7 +12,7 @@
 # verdict rules, M1 onward, and the store rules, S1 onward, are each named
 # exactly once by a row or a `# retired:` line, that each of the four
 # reference files is named in at least one state section of coordinate.md, and
-# that SKILL.md's Roles lists hold three, five and six items and no allowance,
+# that SKILL.md's Roles lists hold three, six and seven items and no allowance,
 # and that three passages the decision ladder superseded (one entry escalated
 # at a time, "in your own words", "the dispatcher's channel only") are gone.
 # A carrier is a file a session loads or runs, so skills/coordinate/MAINTAINING.md,
@@ -48,8 +48,10 @@ MTOTAL=20
 # S39), the one gap it leaves for the first report, a carried rotation's
 # go-ahead (Decision 6, S44), and the Glossary's roles, SKILL.md's Roles
 # lists, the allowance paragraph and the own-reading sentence (Decision 4,
-# from S45), and the Glossary's Coordinator entry (S78): S1..S$STOTAL.
-STOTAL=78
+# from S45), and the Glossary's Coordinator entry (S78), and whose decision
+# review, merge, close, leave open, order and assignment are (from S79):
+# S1..S$STOTAL.
+STOTAL=124
 PASS=0 FAIL=0
 ok()  { PASS=$((PASS + 1)); printf 'ok   %s\n' "$1"; }
 bad() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n' "$1"; [ -n "${2-}" ] && printf '     %s\n' "$2"; return 0; }
@@ -169,13 +171,13 @@ done
 
 # SKILL.md's `## Roles` section (docs/designs/DESIGN-coordinator-named-roles.md,
 # Decision 4): the Both roles, Manager and Director lists hold exactly three,
-# five and six `- ` items, so an added item fails as a dropped one does, and no
+# six and seven `- ` items, so an added item fails as a dropped one does, and no
 # line of the section names an allowance.
 awk '$0 == "## Roles" { on = 1; next } /^## / { on = 0 } on' "$ROOT/skills/coordinate/SKILL.md" > "$T/roles"
 if [ ! -s "$T/roles" ]; then
     bad "SKILL.md has a ## Roles section"
 else
-    for want in 'Both roles:3' 'Manager:5' 'Director:6'; do
+    for want in 'Both roles:3' 'Manager:6' 'Director:7'; do
         list=${want%:*} n=${want##*:}
         got=$(awk -v h="**$list**" '$0 == h { on = 1; next } /^\*\*/ { on = 0 } on && /^- /' "$T/roles" | wc -l | tr -d ' ')
         [ "$got" = "$n" ] && ok "Roles: $list lists $n items" || bad "Roles: $list lists $n items" "found $got"

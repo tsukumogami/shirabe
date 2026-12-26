@@ -28,7 +28,8 @@ repository's design docs, whose `#<N>` names a different issue.
   `status: completed`.
 - `failed` — nothing was stored. The JSON's `error` and `warnings` say why:
   no session, no `--issue-repo` or one that isn't `owner/repo`, no koto on
-  PATH, a failed `koto context add`, or a missing `gh`. A missing or
+  PATH, a failed `koto context add`, a missing `gh`, or one whose account isn't
+  signed in, where the warning gives `gh`'s reason. A missing or
   malformed `--issue-repo` means the command wasn't run as the directive
   gives it: run that command again. Otherwise submit `status: blocked` with
   the reason as `detail`, which ends the run at `done_blocked`. If the context comes another way instead (you

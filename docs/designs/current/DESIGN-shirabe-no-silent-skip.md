@@ -261,6 +261,12 @@ but editing the suite. A warning keeps the stale marker in view.
 
 Resolved inline. Amended later by maintainer decision.
 
+*Changed later (shirabe#3003): an uncovered skill no longer passes with a
+warning. It fails `run-evals.sh`, the skill gate and `check-evals-exist.sh`
+unless its `evals.json` declares a `script_case_exemption` the runner accepts.
+`AGENTS.md` has the rule; the text below, and the rest of this document, is
+the decision as first made.*
+
 The 743 cases with no `grader` never run, yet `script-cases.py` lists them
 as refusals and `check-evals-exist.sh` counts them as coverage. Consumers
 read exit codes 0 to 3 and treat anything else as a fault.

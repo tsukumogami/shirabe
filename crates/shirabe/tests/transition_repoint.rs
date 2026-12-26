@@ -6,6 +6,8 @@
 //! small corpus, runs `shirabe transition`, and asserts on the resulting
 //! tree and on `git status`.
 
+mod gh_support;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -85,6 +87,7 @@ impl Repo {
     fn validate(&self, args: &[&str]) -> Output {
         Command::new(env!("CARGO_BIN_EXE_shirabe"))
             .current_dir(&self.root)
+            .env("PATH", gh_support::stand_in_path())
             .arg("validate")
             .args(args)
             .output()

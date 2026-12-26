@@ -185,6 +185,26 @@ log_to() { # log_to <session> <from> <to> [timestamp]
         log_ev "$1" transitioned "$(jq -nc --arg f "$2" --arg t "$3" '{from: $f, to: $t, condition_type: "gate"}')" "${4:-2026-09-26T10:00:00.000Z}"
     fi
 }
+# old_entries <session> <n>: n record entries, 000001 up, that the log shows
+# were written on 2026-01-01, long before log_to's default time.
+old_entries() {
+    local i k
+    for ((i = 1; i <= $2; i++)); do
+        k=record/entries/$(printf '%06d' "$i")
+        printf '{"n":%d,"stamp":"2026-01-01T00:00:00Z","kind":"entry","text":"note %d"}' "$i" "$i" | koto context add "$1" "$k"
+        log_ev "$1" context_added "{\"key\":\"$k\"}" 2026-01-01T00:00:00.000Z
+    done
+}
+# entry_reader <dir>: a koto in front of the stand-in that writes each entry
+# key it reads to <dir>/entry-reads. Put <dir> first on PATH, not in KOTO_BIN,
+# which would pass by cut_run's shim.
+entry_reader() {
+    mkdir -p "$1"
+    printf '#!/usr/bin/env bash\ncase "${1-} ${2-} ${4-}" in "context get record/entries/"*) printf "%%s\\n" "$4" >> "%s/entry-reads" ;; esac\nexec "%s" "$@"\n' \
+        "$1" "$(command -v koto)" > "$1/koto"
+    chmod +x "$1/koto"
+    : > "$1/entry-reads"
+}
 log_evidence() { # log_evidence <session> <state> <fields-json> [timestamp]
     if _plain "$2" && _compact "$3"; then
         _log_put "$1" evidence_submitted "{\"state\":\"$2\",\"fields\":$3}" "${4:-2026-09-26T10:00:00.000Z}" 1

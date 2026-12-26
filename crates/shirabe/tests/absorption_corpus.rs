@@ -18,6 +18,8 @@
 //! editing unrelated documents to make it pass. The narrow assertion is the
 //! honest one: *this change* is silent where it claims to be.
 
+mod gh_support;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -101,7 +103,8 @@ fn added_checks_are_silent_on_documents_declaring_no_absorption() {
 
     let bin = env!("CARGO_BIN_EXE_shirabe");
     let mut cmd = Command::new(bin);
-    cmd.current_dir(&root);
+    cmd.current_dir(&root)
+        .env("PATH", gh_support::stand_in_path());
     cmd.arg("validate").arg("--visibility=public");
     for rel in &non_absorbing {
         cmd.arg(rel);

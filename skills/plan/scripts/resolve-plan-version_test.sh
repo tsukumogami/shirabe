@@ -29,6 +29,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RESOLVER="$SCRIPT_DIR/resolve-plan-version.sh"
 DATA="$SCRIPT_DIR/testdata/plan-version"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
+# No case here needs GitHub: a stand-in gh answers as one with no sign-in.
+export PATH="$REPO_ROOT/scripts/lib/stand-in-gh:$PATH"
 EXAMPLES="$REPO_ROOT/skills/plan/references/quality/plan-doc-examples.md"
 TEST_DIR=$(mktemp -d)
 trap 'rm -rf "$TEST_DIR"' EXIT

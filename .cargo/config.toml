@@ -1,0 +1,6 @@
+# Every test program starts through a script that fails it when it reaches the
+# real gh: tests don't depend on GitHub or on the caller's sign-in. `cargo run`
+# goes through the same script, which hands straight over to the program, and
+# `cargo build` uses no runner. The path is from this directory's parent.
+[target.'cfg(unix)']
+runner = "scripts/lib/cargo-test-runner.sh"

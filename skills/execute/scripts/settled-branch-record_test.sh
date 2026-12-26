@@ -45,6 +45,8 @@ SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 TEMPLATE="$SCRIPT_DIR/../koto-templates/execute.md"
 RECORDER="$SCRIPT_DIR/record-settled-branch.sh"
 PLUGIN_ROOT=$(cd "$SCRIPT_DIR/../../.." && pwd)
+# No case here needs GitHub: a stand-in gh answers as one with no sign-in.
+export PATH="$PLUGIN_ROOT/scripts/lib/stand-in-gh:$PATH"
 
 PASS_COUNT=0
 FAIL_COUNT=0

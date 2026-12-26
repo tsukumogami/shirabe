@@ -12,6 +12,8 @@
 //! much as one that appears: the first means the check stopped seeing a
 //! defect it used to see, and only an equality assertion catches that.
 
+mod gh_support;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -70,6 +72,7 @@ fn fc20_corpus_count_is_pinned() {
     let bin = env!("CARGO_BIN_EXE_shirabe");
     let mut cmd = Command::new(bin);
     cmd.current_dir(&root)
+        .env("PATH", gh_support::stand_in_path())
         .arg("validate")
         .arg("--format")
         .arg("json")

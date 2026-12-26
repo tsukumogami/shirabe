@@ -320,6 +320,51 @@ else
         fail "the person's answer is set up" "$(cat "$T/q.err")"
     fi
 fi
+# The same, answered through an app, in the form this koto prints and in the
+# form of the koto release with koto#1286. An answer koto doesn't count on this
+# machine leaves the question open, and the --to stays uncited.
+. "$HERE/testdata/app-answer.sh"
+if ! app_have; then
+    echo "left out: the owner's answer given through an app (this koto's decisions answer has no --program)"
+elif ! app_forms; then
+    fail "the two forms of koto are made" "$APP_WHY"
+else
+    SAPP=coordinate-app-20260101T000025Z
+    if opened "$SAPP" \
+        && CLAUDE_CODE_SESSION_ID=$H_OPEN app_ask "$SAPP" "Run $SAPP is wedged at hold. Go on to done, or stop the run?" "go on to done" "stop the run" \
+        && app_give "$SAPP" "go on to done"; then
+        judge "$SAPP" done "$H_OPEN" "$AQ"
+        koto next "$SAPP" --to done --no-cleanup >/dev/null 2>&1
+        for form in released coming; do
+            KOTO_BIN="$T/app-$form/koto" cited "$SAPP"
+            eq "$form form: a --to the opener decided on a person's answer through an app is accepted" 0 $?
+            # koto reopens a question whose answer it doesn't count, so a
+            # stand-in serves the rest: the question still closed and answered,
+            # the answer shown as not counted. Only target_said's own check of
+            # `counted` can refuse that.
+            mkdir -p "$T/app-closed"
+            printf '#!/usr/bin/env bash\n[ "$*" = "decisions show %s %s" ] || exec %q "$@"\n%q "$@" | jq -c ".counted = false"\n' \
+                "$SAPP" "$AA" "$T/app-$form/koto" "$T/app-$form/koto" > "$T/app-closed/koto"
+            chmod +x "$T/app-closed/koto"
+            if "$T/app-closed/koto" decisions show "$SAPP" "$AA" | jq -e '.reading == "program" and .counted == false' >/dev/null \
+                && "$T/app-closed/koto" decisions history "$AQI" | jq -e '.open == false and .answer.outcome == "answered"' >/dev/null; then
+                KOTO_BIN="$T/app-closed/koto" cited "$SAPP"
+                eq "$form form: ... and refused when the answer isn't counted, though the question reads closed" 1 $?
+            else
+                fail "$form form: the stand-in shows an uncounted answer to a closed question" "$SAPP $AA"
+            fi
+            if app_uncount "$SAPP"; then
+                KOTO_BIN="$T/app-$form/koto" cited "$SAPP"
+                eq "$form form: ... and refused where koto doesn't count that answer" 1 $?
+            else
+                fail "$form form: koto stops counting the answer" "$APP_WHY"
+            fi
+            app_recount || fail "$form form: koto counts the answer again" "$APP_WHY"
+        done
+    else
+        fail "the owner's answer through an app is set up" "$APP_WHY"
+    fi
+fi
 SU=coordinate-uncited-20260101T000011Z
 opened "$SU"
 koto next "$SU" --to done --no-cleanup >/dev/null 2>&1

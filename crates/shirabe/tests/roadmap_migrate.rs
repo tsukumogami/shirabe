@@ -8,6 +8,8 @@
 //! (a schema-less file, an unparseable block) are built from a passing
 //! fixture in the test, because every committed roadmap must pass FC21.
 
+mod gh_support;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -50,6 +52,7 @@ fn checksum(path: &Path) -> String {
 fn shirabe(dir: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_shirabe"))
         .current_dir(dir)
+        .env("PATH", gh_support::stand_in_path())
         .env_remove("SHIRABE_PR_NUMBER")
         .env_remove("GITHUB_REF")
         .env_remove("GITHUB_REPOSITORY")

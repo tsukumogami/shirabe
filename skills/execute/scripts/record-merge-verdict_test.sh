@@ -65,6 +65,7 @@ printf '%s\n' "$*" >> "$store/calls.log"
 [ "$1" = context ] || { echo "koto stub: only context is served" >&2; exit 9; }
 d="$store/ctx/$3"
 mkdir -p "$d"
+[ "$2 $4" = "remove ${KOTO_FAIL_REMOVE:-}" ] && exit 3
 case "$2" in
     add) [ "${KOTO_FAIL_ADD:-}" = "$4" ] && exit 3; cat > "$d/$4" ;;
     get) [ -f "$d/$4" ] || exit 3; cat "$d/$4" ;;
@@ -437,6 +438,146 @@ if grep -q -- '--pr 7 .*--confirm' "$CASE/verdict-args.log"; then
     pass "--confirm runs merge-verdict.sh --confirm on the PR it resolved itself"
 else
     fail "--confirm args: [$(cat "$CASE/verdict-args.log")]"
+fi
+
+# --- a merge seen at the verdict, and a confirm read that fails ----------------
+#
+# Verdict mode records the PR it read as MERGED, with its branch, in
+# seen_merged. Confirm mode uses it only when GitHub gave it no answer.
+
+SEEN="$URL impl/topic"
+UNREADABLE=not-merged:confirm-unreadable
+
+new_case seen-written
+VERDICT_LINE=merged run_stub
+if [ "$RC" -eq 0 ] && [ "$(ctx merge_verdict)" = merged ] && [ "$(ctx seen_merged)" = "$SEEN" ]; then
+    pass "a merged verdict records the PR and branch it was read on"
+else
+    fail "seen-written: exit $RC, seen [$(ctx seen_merged)]"
+fi
+
+for line in "mergeable:squash:$HEAD" awaiting:review pending:checks error:execute:ci; do
+    new_case seen-other-verdict
+    ctx_set seen_merged "$SEEN"
+    VERDICT_LINE="$line" run_stub
+    if [ "$RC" -eq 0 ] && [ "$(ctx merge_verdict)" = "$line" ] && ! has seen_merged; then
+        pass "a verdict of $line clears an earlier visit's seen_merged and records none"
+    else
+        fail "seen on $line: exit $RC, seen [$(ctx seen_merged)]"
+    fi
+done
+
+new_case seen-lookup-failed
+ctx_set seen_merged "$SEEN"
+rm -f "$CASE/list.out"; echo 1 > "$CASE/list.rc"
+VERDICT_LINE=merged run_stub
+if [ "$(ctx merge_verdict)" = error:execute:status-read ] && ! has seen_merged; then
+    pass "a verdict whose lookup failed clears seen_merged"
+else
+    fail "seen-lookup-failed: verdict [$(ctx merge_verdict)], seen [$(ctx seen_merged)]"
+fi
+
+new_case seen-clear-fails
+ctx_set seen_merged "$SEEN"
+ctx_set merge_verdict merged
+KOTO_FAIL_REMOVE=seen_merged VERDICT_LINE="mergeable:squash:$HEAD" run_stub
+if [ "$RC" -eq 70 ] && ! grep -q '^context add' "$CASE/calls.log" && [ ! -s "$CASE/verdict-args.log" ] \
+    && ! has merge_verdict; then
+    pass "a seen_merged that can't be cleared stops the step: exit 70, nothing written, the old verdict gone"
+else
+    fail "seen-clear-fails: exit $RC, verdict [$(ctx merge_verdict)]"
+fi
+
+new_case seen-write-fails
+KOTO_FAIL_ADD=seen_merged VERDICT_LINE=merged run_stub
+if [ "$RC" -eq 0 ] && [ "$(ctx merge_verdict)" = merged ] && ! has seen_merged; then
+    pass "a seen_merged that can't be written changes nothing else: the verdict is recorded"
+else
+    fail "seen-write-fails: exit $RC, verdict [$(ctx merge_verdict)], seen [$(ctx seen_merged)]"
+fi
+
+confirm_stub() { run_stub --confirm --repo o/r --head-branch impl/topic --session "$S"; }
+
+new_case confirm-seen
+ctx_set seen_merged "$SEEN"
+VERDICT_LINE=$UNREADABLE confirm_stub
+if [ "$RC" -eq 0 ] && [ "$(ctx confirm_verdict)" = merged ] \
+    && grep -q 'seen MERGED at the verdict.*the confirming read failed' <<<"$ERR"; then
+    pass "--confirm: an unreadable confirm keeps the merge the verdict saw, and says which read it rests on"
+else
+    fail "--confirm seen: exit $RC, confirm [$(ctx confirm_verdict)]; $ERR"
+fi
+
+not_counted() { # not_counted <label> <seen_merged value, or empty>
+    new_case confirm-not-counted
+    [ -z "$2" ] || ctx_set seen_merged "$2"
+    VERDICT_LINE=$UNREADABLE confirm_stub
+    if [ "$RC" -eq 0 ] && [ "$(ctx confirm_verdict)" = not-merged:merge-not-observed ]; then
+        pass "--confirm unreadable, $1: not-merged:merge-not-observed"
+    else
+        fail "--confirm unreadable, $1: exit $RC, confirm [$(ctx confirm_verdict)]"
+    fi
+}
+not_counted "nothing seen" ""
+not_counted "seen on another PR" "https://github.com/o/r/pull/8 impl/topic"
+not_counted "seen in another repository" "https://github.com/o/other/pull/7 impl/topic"
+not_counted "seen on another branch" "$URL impl/other"
+not_counted "a record with no branch" "$URL"
+
+new_case confirm-seen-answered
+ctx_set seen_merged "$SEEN"
+VERDICT_LINE=not-merged:merge-not-observed confirm_stub
+if [ "$(ctx confirm_verdict)" = not-merged:merge-not-observed ]; then
+    pass "--confirm: an answer other than MERGED wins over the merge seen before it"
+else
+    fail "--confirm answered: confirm [$(ctx confirm_verdict)]"
+fi
+
+# The lookup fails too, so nothing but the record names the PR: that PR is
+# read, once, and an answer still wins.
+new_case confirm-seen-no-lookup
+ctx_set seen_merged "$SEEN"
+rm -f "$CASE/list.out"; echo 1 > "$CASE/list.rc"
+rm -f "$CASE/confirm.out"; echo 1 > "$CASE/confirm.rc"
+run_real --confirm --repo O/R --head-branch impl/topic --session "$S"
+if [ "$RC" -eq 0 ] && [ "$(ctx confirm_verdict)" = merged ] && [ "$(grep -c '^pr view 7 ' "$CASE/gh.log")" = 1 ]; then
+    pass "--confirm: the lookup and the read both fail, and the merge seen on this branch counts"
+else
+    fail "--confirm no lookup: exit $RC, confirm [$(ctx confirm_verdict)], reads [$(grep '^pr view' "$CASE/gh.log")]"
+fi
+
+new_case confirm-seen-no-lookup-open
+ctx_set seen_merged "$SEEN"
+rm -f "$CASE/list.out"; echo 1 > "$CASE/list.rc"
+echo '{"state":"OPEN"}' > "$CASE/confirm.out"
+run_real --confirm --repo o/r --head-branch impl/topic --session "$S"
+if [ "$RC" -eq 0 ] && [ "$(ctx confirm_verdict)" = not-merged:merge-not-observed ]; then
+    pass "--confirm: the lookup fails and the recorded PR reads OPEN: not merged"
+else
+    fail "--confirm no lookup, open: exit $RC, confirm [$(ctx confirm_verdict)]"
+fi
+
+for seen in "" "https://github.com/o/other/pull/7 impl/topic" "$URL impl/other"; do
+    new_case confirm-no-lookup-foreign
+    [ -z "$seen" ] || ctx_set seen_merged "$seen"
+    rm -f "$CASE/list.out"; echo 1 > "$CASE/list.rc"
+    VERDICT_LINE=merged confirm_stub
+    if [ "$RC" -eq 1 ] && ! has confirm_verdict && [ ! -s "$CASE/verdict-args.log" ]; then
+        pass "--confirm: the lookup fails and the record is [$seen]: nothing confirmed"
+    else
+        fail "--confirm no lookup, [$seen]: exit $RC, confirm [$(ctx confirm_verdict)]"
+    fi
+done
+
+# A lookup that answered, and found no PR of this run's, is not a failed read.
+new_case confirm-seen-none-owned
+ctx_set seen_merged "$SEEN"
+echo '[]' > "$CASE/list.out"
+VERDICT_LINE=merged confirm_stub
+if [ "$RC" -eq 1 ] && ! has confirm_verdict; then
+    pass "--confirm: a lookup that finds no owned PR confirms nothing, whatever was seen"
+else
+    fail "--confirm none owned: exit $RC, confirm [$(ctx confirm_verdict)]"
 fi
 
 # --- a failing context write --------------------------------------------------

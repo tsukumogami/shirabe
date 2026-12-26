@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.dont_write_bytecode = True
@@ -501,16 +502,18 @@ class Runs(RunBase):
         self.assertTrue(self.out("full", "raw.json")["tampered"])
         self.assertTrue(self.out("withheld", "raw.json")["tampered"])
 
-    def roots(self):
-        return {n for n in os.listdir(tempfile.gettempdir()) if n.startswith(ablation.SCRATCH_PREFIX)}
-
     def test_wall_clock_limit_kills_the_session_and_removes_the_root(self):
         case = load_case()
         case["limits"]["session_seconds"] = 2
-        before = self.roots()
-        self.run_case([{"sleep": 30}], case=ablation.validate_case(case))
+        # A temporary directory of this test's own: another run's root in the
+        # shared one would read as a root left behind here. It replaces the
+        # default for the whole process, so a root made there by any path shows.
+        base = os.path.join(self.keep, "base")
+        os.mkdir(base)
+        with mock.patch.object(tempfile, "tempdir", base):
+            self.run_case([{"sleep": 30}], case=ablation.validate_case(case), ABLATION_TMPDIR=None)
         self.assertTrue(self.out("full", "raw.json")["agent"]["killed"])
-        self.assertEqual(self.roots() - before, set())
+        self.assertEqual(os.listdir(base), [])
 
     def test_only_the_target_state_is_graded(self):
         self.run_case([

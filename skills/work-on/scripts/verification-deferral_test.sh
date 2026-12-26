@@ -39,9 +39,8 @@
 #          action calls run-verification.sh --start, and reach finalization on
 #          its verdict;
 #        - issue_type_routing's docs and task edges the same way, both ways,
-#          from a fixture whose start gates the two context keys the
-#          issue_type decider reads (koto compiles a decider input only when
-#          a context-exists gate checks its key); and a deferred docs run with
+#          from a fixture whose start gates the two context keys the agent
+#          answers issue_type from; and a deferred docs run with
 #          no commits holds there;
 #        - hosted-ci with no reason ends at done_blocked, saying why, and
 #          never calls run-verification.sh;
@@ -380,7 +379,7 @@ NOMAP_REASON=$(sed -n 's/^NOMAP_HOSTED_REASON="\(.*\)"$/\1/p' "$SCRIPT_DIR/run-v
 UNDECIDED_REASON=$(sed -n 's/^UNDECIDED_REASON="\(.*\)"$/\1/p' "$SCRIPT_DIR/run-verification.sh")
 [ -n "$NOMAP_REASON" ] && [ -n "$UNDECIDED_REASON" ] \
     || fail "run-verification.sh declares no NOMAP_HOSTED_REASON or UNDECIDED_REASON"
-NONE_REASON="no verification: the repository has no verification map, no pull-request workflow that reaches the change and no test entry point"
+NONE_REASON="no verification: the repository has no verification map, no pull-request workflow known to reach the change and no test entry point"
 # One edge per answer of deferral_reason, each writing the reason
 # run-verification.sh holds for it, so the body record checks the same words.
 # deferral_reason_edge <exit>: the reason the auto edge on <exit> writes.
@@ -464,7 +463,10 @@ cat > "$FAKE_ROOT/skills/work-on/scripts/session-role.sh" <<'EOF'
 #!/usr/bin/env bash
 echo root
 EOF
-chmod +x "$FAKE_ROOT"/skills/work-on/scripts/*
+mkdir -p "$FAKE_ROOT/scripts"
+# Passes the closing step; is-child answers no, as session-role.sh does above.
+printf '#!/usr/bin/env bash\n[ "${1:-}" != is-child ]\n' > "$FAKE_ROOT/scripts/run-close.sh"
+chmod +x "$FAKE_ROOT"/skills/work-on/scripts/* "$FAKE_ROOT/scripts/run-close.sh"
 set_rc() { printf '%s\n' "$2" > "$RC_DIR/$1"; }
 set_out() { printf '%s\n' "$2" > "$RC_DIR/$1.out"; }
 reset_rc() { rm -f "$RC_DIR"/*; }
@@ -575,8 +577,8 @@ echo "--- the routes"
 # $HOME/.koto.
 export HOME="$WORKDIR/home"
 mkdir -p "$HOME"
-# No decider for any case here, whatever the host has set: issue_type_routing's
-# issue_type then takes the submitted answer, and no case reaches the network.
+# No decider for any case here, whatever the host has set, so no case reaches
+# the network.
 unset KOTO_DECIDER KOTO_DECIDER_API_KEY KOTO_DECIDER_ENDPOINT
 REPO="$WORKDIR/repo"
 mkdir -p "$REPO"
@@ -641,12 +643,9 @@ build() {
                 '        required: true' '    transitions:' '      - target: pr_creation' \
                 '        when:' '          go: pr'
         elif [ "$initial" = issue_type_routing ]; then
-            # issue_type's decider reads context.md and changed_paths.txt, and
-            # koto compiles a decider input only when some context-exists gate
-            # in the template checks its key. In work-on.md context_injection
-            # and changed_paths_record hold those gates; here start does, with
-            # gate names of its own and the keys the decider names, so the
-            # shipped issue_type_routing block goes in unchanged.
+            # issue_type is answered from context.md and changed_paths.txt. In
+            # work-on.md context_injection and changed_paths_record hold the
+            # gates on them; here start does, with gate names of its own.
             printf '%s\n' '    gates:' '      issue_context:' '        type: context-exists' \
                 '        key: context.md' '      changed_paths:' '        type: context-exists' \
                 '        key: changed_paths.txt' '    transitions:' '      - target: issue_type_routing' \
@@ -828,8 +827,8 @@ eq "hosted-ci: --deferral is never started" 0 "$(calls "run-verification.sh --de
 # run_routing <issue_type> <var>...: builds a fixture from the shipped
 # issue_type_routing, verification, verification_deferred, pass_counting and
 # done_blocked,
-# inits it with the given --var arguments, adds the two keys issue_type's
-# decider reads, ticks into issue_type_routing and submits <issue_type>. Sets
+# inits it with the given --var arguments, adds the two keys issue_type is
+# answered from, ticks into issue_type_routing and submits <issue_type>. Sets
 # S, ROUTED (the state after the first tick) and STATE; the fakes' calls are
 # in $LOG.
 run_routing() {
@@ -1117,8 +1116,9 @@ echo "--- a deferred run's pull request"
 
 URL=https://github.com/o/r/pull/7
 CREATED="{\"pr_status\":\"created\",\"pr_url\":\"$URL\"}"
-# A root run states its leg result's fields at result_report on the way to
-# done; result_check's gate is stubbed to pass (leg-result_test.sh and
+# A root run passes closing_check, whose run-close.sh passes here
+# (scripts/run-close_test.sh drives the real one), and states its leg result's
+# fields at result_report on the way to done; result_check's gate is stubbed to pass (leg-result_test.sh and
 # result-fields_test.sh check the fields themselves).
 FIELDS='{"outcome":"pr_ready","step":"ci_green","reason":"CI passed on the pull request"}'
 
@@ -1131,7 +1131,7 @@ open_leg() {
     S="vd-leg-$N"
     mkdir -p "$DIR"
     build "$DIR/work-on.md" work-on pr_creation \
-        "pr_creation ci_monitor ci_pass_counting cascade_entry result_report result_check done done_already_complete done_blocked" \
+        "pr_creation ci_monitor ci_pass_counting cascade_entry closing_check result_report result_check done done_already_complete done_blocked" \
         closing_keyword=0 ci_passing=0 merge_state_clean=0 result_fields=0
     REQ=$(cd "$REPO" && koto request create \
         --with-data '{"legs":[{"name":"work-on","role":"work-on","template":"work-on.md","inputs":{}}]}' \

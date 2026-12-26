@@ -29,9 +29,11 @@ const SKILL_PREFIXES: [&str; 18] = [
 ];
 
 /// Whether `name` is seat-shaped: `coordinate-<rest>`, `<skill>-<rest>` for
-/// one of shirabe's skills, or one of work-on's `issue_<digits>` and
-/// `task_<slug>` names. An anchor session's name (`anchor-...`) never is,
-/// and neither is a name a koto template that isn't shirabe's gives.
+/// one of shirabe's skills, or one of work-on's `<owner>_<repo>_issue_<digits>`
+/// and `task_<slug>` names. Work-on's runs from before names carried the
+/// repository are `issue_<digits>`, and some `<repo>_issue_<digits>`. An
+/// anchor session's name (`anchor-...`) never is seat-shaped. Any other name
+/// that ends in `_issue_<digits>` is, whoever gave it.
 ///
 /// The test looks at the name's shape only: it opens nothing. A name that
 /// passes still has to pass koto's session-name check before any path is
@@ -40,8 +42,14 @@ pub fn is_seat_shaped(name: &str) -> bool {
     if name.starts_with("anchor-") {
         return false;
     }
+    let all_digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    if let Some((repo, number)) = name.rsplit_once("_issue_") {
+        if !repo.is_empty() && all_digits(number) {
+            return true;
+        }
+    }
     if let Some(digits) = name.strip_prefix("issue_") {
-        return !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit());
+        return all_digits(digits);
     }
     if let Some(slug) = name.strip_prefix("task_") {
         return !slug.is_empty();
@@ -106,6 +114,25 @@ mod tests {
     fn work_on_names_are_seat_shaped() {
         assert!(is_seat_shaped("issue_42"));
         assert!(is_seat_shaped("task_demo-worker"));
+        for name in [
+            "acme_tools_issue_7",
+            "acme_my_urepo_dgo_issue_7",
+            "tools_issue_7",
+            "my.repo_issue_7",
+            "issue_tracker_issue_7",
+            "task_issue_7",
+        ] {
+            assert!(is_seat_shaped(name), "{name}");
+        }
+        for name in [
+            "_issue_7",
+            "acme_tools_issue_",
+            "acme_tools_issue_7x",
+            "acme_tools_issues_7",
+            "anchor-x_issue_7",
+        ] {
+            assert!(!is_seat_shaped(name), "{name}");
+        }
         assert!(!is_seat_shaped("issue_"));
         assert!(!is_seat_shaped("issue_4x"));
         assert!(!is_seat_shaped("task_"));
