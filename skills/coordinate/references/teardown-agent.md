@@ -25,7 +25,8 @@ sessions raised, or that waits on one of them, to the coordinator's session
 (one koto `carried` event each, recorded in the coordinator's session with a
 reason naming the retirement, so `/shirabe:pending` at the coordinator lists
 it waiting there, still raised by the worker, and the coordinator can answer
-or settle it), and copies the transcript, the job's files and the worker's
+or settle it), leaves a question that waits on a person with that person and
+writes one entry naming it into the coordinator's record, and copies the transcript, the job's files and the worker's
 koto sessions into the archive with a checksummed manifest. It leaves the
 build trees a worker left in its job's `tmp/` out of the archive (a cargo
 target directory or cargo home, known by the marker cargo writes in it, and
@@ -56,10 +57,16 @@ no reason to be discarded and the unit stays on disk). The script writes its
 own record entry for a live, kept or incomplete unit. Then wait for the next
 pass.
 
+A question that waits on a person isn't a refusal: its line reads `left
+<identity> waiting on person:<handle>: it stays there, ...`, nothing is
+written to it, and the pass goes on. Report that line with the last one.
+
 A question the script can't carry refuses the pass before anything is
 removed: one koto refuses to carry (such as a destination outside the
-raiser's fleet tree), or one raised and waiting outside the unit, which isn't
-the unit's to carry. Its `left <identity> ...` line names the question and
+raiser's fleet tree), one raised and waiting outside the unit, which isn't
+the unit's to carry, one whose addressee has a kind the script doesn't know
+or can't be read, or one that waits on a person and isn't on that person's
+list. Its `left <identity> ...` line names the question and
 why; a question that already waits on the coordinator is named too, as
 needing no carry, and doesn't refuse. The carries made before a refusal
 stand. Report those lines with the last one. What to do about a question the

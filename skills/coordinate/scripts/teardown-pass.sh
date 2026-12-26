@@ -45,10 +45,17 @@
 #            reason naming the unit's retirement (teardown-questions.sh):
 #            one koto `carried` event per question, recorded in <s>, so
 #            /shirabe:pending at <s> lists it waiting on <s>, still raised by
-#            the worker, answerable and settleable there. A carry that fails,
-#            or a question that isn't the unit's (raised and waiting outside
-#            it), refuses the pass at step `questions`, naming the question,
-#            before anything is removed; that question keeps its holder. A
+#            the worker, answerable and settleable there. A question of
+#            theirs that waits on a person isn't carried: it stays on that
+#            person's list, the pass names it, and one `entry` on the record
+#            gives its identity and how to read the answer, since the session
+#            that asked is over. A pass that runs again writes no second
+#            entry for it. A carry that fails, a question that isn't the
+#            unit's (raised and waiting outside it), one whose addressee
+#            can't be told, one missing from its person's list, or an entry
+#            that isn't written refuses the pass at step `questions`, naming
+#            the question, before anything is removed; that question keeps
+#            its holder. A
 #            carry made before a later refusal stands: the verdict already
 #            says the unit is over;
 #         4a. the unit's cost capture (unit-cost.sh capture): one `cost`
@@ -802,6 +809,35 @@ no_handoff_entry() {
     say "recorded the entry standing in for the handoff link"
 }
 
+# person_entries: one record entry per question the pass left with a person
+# (the `left ... waiting on person:` lines of $T/questions.out), so the
+# coordinator acts on an answer nobody in the unit will see. The entry's first
+# words hold the identity, and an entry that already starts with them is an
+# earlier pass's, so a second run writes none.
+person_entries() {
+    local l id who head
+    grep '^left [^ ]* waiting on person:' "$T/questions.out" >"$T/person.left" || return 0
+    bash "$HERE/state-entry.sh" --session "$SESSION" --list </dev/null >"$T/entries.json" 2>"$T/entry.err" \
+        && jq -e 'type == "array"' "$T/entries.json" >/dev/null 2>>"$T/entry.err" \
+        || refused "the record's entries can't be read, so the questions left with a person can't be recorded ($(awk '{ printf "%s%s", (NR > 1 ? ", " : ""), $2 }' "$T/person.left")): $(tail -n 1 "$T/entry.err")"
+    while IFS= read -r l; do
+        id=${l#left }
+        id=${id%% *}
+        who=${l#*" waiting on "}
+        who=${who%": it stays there, for that person to answer, so it isn't carried"}
+        head="Open question $id stays with $who: "
+        if jq -e --arg h "$head" 'any(.[]; (.text // "") | startswith($h))' "$T/entries.json" >/dev/null; then
+            say "the record already names the open question $id"
+            continue
+        fi
+        printf '%sits unit, %s, is being torn down and the session that asked is over, so this session acts on the answer. Read it with: koto decisions history %s\n' \
+            "$head" "$TOPIC" "$id" >"$T/entry"
+        bash "$HERE/state-entry.sh" --session "$SESSION" --kind entry --text-file "$T/entry" </dev/null >"$T/entry.out" 2>"$T/entry.err" \
+            || refused "the entry for the open question $id left with $who could not be written: $(tail -n 1 "$T/entry.err")"
+        say "recorded the open question $id, left with $who"
+    done <"$T/person.left"
+}
+
 PASSID="$(date +%s)-$$-$RANDOM"
 # ask_niwa [--after-acts | --discard-unpushed ...]: one teardown-ask.sh run;
 # sets ARC and ASKLINE. Every ask of one pass carries the pass's id, so two
@@ -1269,7 +1305,8 @@ ac_koto_find "$T" "$KOTO_SESSIONS" "$IPATH" "$JTMP" "$J/tmp"
 # each open question of the unit's sessions is carried to this coordinator's
 # session, the unit's dispatcher (teardown-questions.sh says what it carries
 # and what it names). The carries are recorded in the coordinator's session,
-# not in the archived ones. A question it can't carry refuses the pass here.
+# not in the archived ones. A question that waits on a person stays there and
+# gets a record entry. A question it can't carry refuses the pass here.
 STEP=questions
 : >"$T/ksess.names"
 while IFS= read -r d; do
@@ -1283,6 +1320,7 @@ if [ -s "$T/ksess.names" ]; then
     QRC=$?
     while IFS= read -r l; do say "$l"; done <"$T/questions.out"
     [ "$QRC" -eq 0 ] || refused "a question of the unit wasn't carried: $(tail -n 1 "$T/questions.out" | sed 's/^teardown-questions: refused: //')$(head -c 300 "$T/questions.err" | tr '\n' ' ')"
+    person_entries
 fi
 STEP=preserve
 ac_koto_copy "$ARCH" "$T" || refused "$AC_WHY"

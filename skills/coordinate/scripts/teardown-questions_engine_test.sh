@@ -9,10 +9,10 @@
 # outside coord's tree.
 #
 # Cases:
-#   three questions: w1 raises one waiting on coord and one waiting on
+#   four questions: w1 raises one waiting on coord and two waiting on
 #     person:owner, and coord raises one waiting on w1; teardown-questions.sh
 #     --to coord carries only coord's own (exit 0), names the one waiting on
-#     coord as needing no carry and the owner's as staying where it is. The
+#     coord as needing no carry and the owner's as staying where they are. The
 #     carried question's koto history holds exactly one `carried` entry,
 #     recorded in coord with the retirement as its reason, and shirabe
 #     question pending --in coord lists it once, waiting on session:coord. The
@@ -75,6 +75,7 @@ finish() {
 
 command -v koto >/dev/null 2>&1 || suite_skip "koto not on PATH -- the engine cases did not run"
 command -v jq >/dev/null 2>&1 || { fail "jq is not on PATH"; finish; }
+. "$(dirname "$0")/testdata/app-answer.sh"
 SHIRABE=""
 if [ -n "${SHIRABE_BIN:-}" ] && [ -x "$SHIRABE_BIN" ]; then SHIRABE=$SHIRABE_BIN
 elif [ -x "$REPO/target/release/shirabe" ]; then SHIRABE="$REPO/target/release/shirabe"
@@ -188,6 +189,8 @@ raise w1 scheduler "Which scheduler should the nightly jobs use?" || finish
 Q1=$QID
 raise w1 retention "How long should the nightly logs be kept?" --to person:owner || finish
 Q2=$QID
+app_ask w1 "When may the old scheduler be switched off?" "next week" "next month" || { fail "$APP_WHY"; finish; }
+QA=$AQI
 raise coord rotation "Should the nightly logs rotate daily or weekly?" --to session:w1 || finish
 Q3=$QID
 
@@ -240,13 +243,13 @@ koto session cleanup w1 >"$T/cleanup.out" 2>&1
     || fail "cleanup of the finished w1: $(cat "$T/cleanup.out")"
 on_list "$Q2" && pass "with w1 finished and its directory gone, $Q2 is still on the person's list" \
     || fail "with w1 finished, $Q2 isn't on the person's list: $(cat "$T/list.json" "$T/list.err")"
-koto decisions answer w1 "${Q2##*/}" --by person:owner --program desk-app --option cron >"$T/answer.out" 2>"$T/answer.err" \
-    || fail "the owner's answer to $Q2: $(cat "$T/answer.out" "$T/answer.err")"
-history_of "$Q2" "$T/history.json"
-jq -e '.answer.outcome == "answered" and .answer.text == "cron" and .answer.decider.kind == "person"' "$T/history.json" >/dev/null \
-    && ! on_list "$Q2" \
-    && pass "the owner answers $Q2 after the teardown, and the answer reads back from its history" \
-    || fail "$Q2 after the owner's answer: $(jq -c '{open, answer}' "$T/history.json")"
+on_list "$QA" || fail "with w1 finished, $QA isn't on the person's list: $(cat "$T/list.json" "$T/list.err")"
+app_give w1 "next week" || fail "the owner's answer to $QA: $APP_WHY"
+history_of "$QA" "$T/history.json"
+jq -e '.answer.outcome == "answered" and .answer.text == "next week" and .answer.decider.kind == "person"' "$T/history.json" >/dev/null \
+    && ! on_list "$QA" && on_list "$Q2" \
+    && pass "the owner answers $QA after the teardown, and the answer reads back from its history" \
+    || fail "$QA after the owner's answer: $(jq -c '{open, answer}' "$T/history.json")"
 
 # --- a cancelled and a fenced raiser -----------------------------------------
 
@@ -397,7 +400,7 @@ refuses() {
     history_of "$QS" "$T/s.after"
     history_of "$QP" "$T/p.after"
     if [ "$RC" -eq 1 ] && grep -qF -- "$5" "$T/tq.out" && [ ! -s "$T/carries" ] \
-        && tail -n 1 "$T/tq.out" | grep -F "$QP" | grep -q '^teardown-questions: refused: .*nothing was carried' \
+        && grep -q "^teardown-questions: refused: .*nothing was carried: $QP\$" <<<"$(tail -n 1 "$T/tq.out")" \
         && cmp -s "$T/s.before" "$T/s.after" && cmp -s "$T/p.before" "$T/p.after"; then
         pass "$1: refuses, names the question and carries nothing, the good question included"
     else

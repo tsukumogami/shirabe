@@ -30,13 +30,17 @@
 # capture whose credit reads hang still ends inside TEARDOWN_CAPTURE_SECS.
 #
 # And the worker's open questions, through stand-ins for koto's open read and
-# its carry: of three the worker raised, the two waiting on a person and on
-# another session are each carried to the coordinator's session (the pass's
-# --session), recorded there, the reason naming the retirement, before niwa
-# destroy, and the one already waiting on the coordinator is named as needing
-# no carry; the pass is done. One koto won't carry refuses the pass at
-# `questions`, naming it and koto's reason, with no destroy; an open read that
-# fails refuses with nothing carried.
+# its carry: of three the worker raised, the one waiting on another session is
+# carried to the coordinator's session (the pass's --session), recorded there,
+# the reason naming the retirement, before niwa destroy; the one waiting on a
+# person is left there and named in one record entry, before niwa destroy too;
+# and the one already waiting on the coordinator is named as needing no carry;
+# the pass is done. A pass stopped after that entry and run again adds none. A
+# person's question missing from their list refuses with nothing carried, and
+# an entry that can't be written, or a record that can't be listed, refuses
+# before any destroy. One koto won't carry refuses the pass at `questions`,
+# naming it and koto's reason, with no destroy; an open read that fails
+# refuses with nothing carried.
 #
 # And the remove step after niwa destroy took the job itself: a failed
 # `claude rm`, whatever it printed (No job matching, No session matching,
@@ -214,10 +218,21 @@ EOF
 cat >"$P2/state-entry.sh" <<'EOF'
 #!/usr/bin/env bash
 case " $* " in
-    *" --list "*) echo '[]'; exit 0 ;;
+    *" --list "*)
+        [ -f "$ST/entries-fail" ] && { echo "state-entry: a read failed" >&2; exit 2; }
+        if [ -f "$ST/entries.json" ]; then cat "$ST/entries.json"; else echo '[]'; fi
+        exit 0 ;;
 esac
 f=""
 while [ $# -gt 0 ]; do [ "$1" = --text-file ] && f=$2; shift; done
+case "$(head -n 1 "$f")" in
+    "Open question "*)
+        echo "entry $(head -n 1 "$f")" >>"$ST/log"
+        [ -f "$ST/entry-fails" ] && { echo "state-entry: the write failed" >&2; exit 11; }
+        { [ -f "$ST/entries.json" ] && cat "$ST/entries.json" || echo '[]'; } | jq -c --rawfile t "$f" '. + [{id: (length + 1), kind: "entry", text: ($t | rtrimstr("\n"))}]' >"$ST/entries.tmp" \
+            && mv "$ST/entries.tmp" "$ST/entries.json"
+        exit ;;
+esac
 cp "$f" "$ST/posted.txt"
 gh api --method POST repos/acme/widgets/issues/7/comments --input "$f" --jq .html_url
 EOF
@@ -319,7 +334,9 @@ esac
 EOF
 # koto answers the question step's open reads: $ST/open.<session>.json when a
 # case wrote one, else no open question. It reads every session's origin as
-# dispatched by the workflow session s, and carries a question unless
+# dispatched by the workflow session s, lists for a person the questions
+# waiting on them in every $ST/open.*.json (none when $ST/not-listed exists),
+# and carries a question unless
 # $ST/carry-refused names its decision id (the last argument), which it
 # refuses as outside the raiser's tree, exit 2, writing nothing. Anything else
 # fails as before.
@@ -330,6 +347,9 @@ case "$1 $2 $3" in
     "decisions open --at")
         [ -f "$ST/open-fails" ] && { echo '{"error":{"code":"read_deadline"}}'; exit 4; }
         if [ -f "$ST/open.$4.json" ]; then cat "$ST/open.$4.json"; else echo '{"at":"'"$4"'","questions":[],"v":1}'; fi ;;
+    "decisions open --person")
+        cat "$ST"/open.*.json | jq -sc --arg p "$4" --arg none "$([ -f "$ST/not-listed" ] && echo 1)" '{person: $p, v: 1,
+            questions: (if $none == "1" then [] else [.[].questions[] | select(.addressee.kind == "person" and .addressee.handle == $p)] end)}' ;;
     "session origin --")
         echo '{"session":"'"$4"'","via":null,"origin":{"state":"dispatched","dispatcher":"s","dispatcher_kind":"workflow"}}' ;;
     "decisions carry --in")
@@ -821,30 +841,71 @@ open_q() {
             else {kind: "session", name: "issue_7b"} end)}]}' >"$ST/open.$s.json"
 }
 RSN='the unit w5 was retired at teardown, so the question moves to s, which dispatched it'
+STAYS="it stays there, for that person to answer, so it isn't carried"
+# entries_for <identity>: how many record entries name it
+entries_for() { [ -f "$ST/entries.json" ] || { echo 0; return; }; jq --arg q "$1" '[.[] | select(.text | contains($q))] | length' "$ST/entries.json"; }
+no_removal() { [ -z "$(line_of 'niwa destroy')" ] && [ -z "$(line_of 'claude rm')" ]; }
 setup_run
 open_q issue_7 aaaa/000000000002 aaaa/000000000004 aaaa/000000000006
 run_pass
 [ "$RC" = 0 ] && [ "$RES" = done ] && ok "a worker with three open questions: the pass is done" || bad "a worker with three open questions: the pass is done" "exit $RC: $OUT $ERR"
-C1=$(line_of "koto decisions carry --in s --to session:s --reason $RSN --by=session -- issue_7 000000000004")
 C2=$(line_of "koto decisions carry --in s --to session:s --reason $RSN --by=session -- issue_7 000000000006")
+E1=$(line_of 'entry Open question aaaa/000000000004 ')
 DESTROY=$(line_of 'niwa destroy tsuku+w5')
-[ -n "$C1" ] && [ -n "$C2" ] && [ -n "$DESTROY" ] && [ "$C2" -lt "$DESTROY" ] \
-    && ok "  ... the two not waiting on the coordinator are each carried to it, recorded in its session, the reason naming the retirement, before niwa destroy" \
-    || bad "  ... the two not waiting on the coordinator are each carried to it, recorded in its session, the reason naming the retirement, before niwa destroy" "$(cat "$ST/log")"
+[ -n "$C2" ] && [ -n "$DESTROY" ] && [ "$C2" -lt "$DESTROY" ] \
+    && ok "  ... the one waiting on another session is carried to the coordinator, recorded in its session, the reason naming the retirement, before niwa destroy" \
+    || bad "  ... the one waiting on another session is carried to the coordinator, recorded in its session, the reason naming the retirement, before niwa destroy" "$(cat "$ST/log")"
 [ -z "$(line_of 'koto decisions carry .* 000000000002$')" ] && ok "  ... and the one already waiting on it isn't carried" || bad "  ... and the one already waiting on it isn't carried" "$(cat "$ST/log")"
-case "$OUT" in *"teardown-pass: left aaaa/000000000002 waiting on session:s: it already waits on the dispatcher, so it needs no carry"*"teardown-pass: carried aaaa/000000000004 to session:s"*"teardown-pass: carried aaaa/000000000006 to session:s"*) ok "  ... and the pass says so" ;;
+[ -z "$(line_of 'koto decisions carry .* 000000000004$')" ] && ok "  ... and neither is the one waiting on a person" || bad "  ... and neither is the one waiting on a person" "$(cat "$ST/log")"
+case "$OUT" in *"teardown-pass: left aaaa/000000000002 waiting on session:s: it already waits on the dispatcher, so it needs no carry"*"teardown-pass: left aaaa/000000000004 waiting on person:owner: $STAYS"*"teardown-pass: carried aaaa/000000000006 to session:s"*) ok "  ... and the pass says so" ;;
     *) bad "  ... and the pass says so" "$OUT" ;; esac
+[ "$(jq -r '.[0].text' "$ST/entries.json" 2>&1)" = "Open question aaaa/000000000004 stays with person:owner: its unit, w5, is being torn down and the session that asked is over, so this session acts on the answer. Read it with: koto decisions history aaaa/000000000004" ] \
+    && [ "$(jq length "$ST/entries.json")" = 1 ] && [ -n "$E1" ] && [ "$E1" -lt "$DESTROY" ] \
+    && ok "  ... and the record names that question, once, before niwa destroy" \
+    || bad "  ... and the record names that question, once, before niwa destroy" "$(cat "$ST/entries.json" "$ST/log" 2>&1)"
+
+# A pass that stopped after the entry, then the same pass again.
+setup_run
+open_q issue_7 aaaa/000000000002 aaaa/000000000004
+echo scan >"$ST/destroy-mode"
+run_pass
+[ "$RC" = 2 ] && [ "$(entries_for aaaa/000000000004)" = 1 ] && ok "a pass stopped after the entry leaves one entry" \
+    || bad "a pass stopped after the entry leaves one entry" "exit $RC: $OUT"
+rm "$ST/destroy-mode"
+run_pass
+[ "$RC" = 0 ] && [ "$RES" = done ] && [ "$(entries_for aaaa/000000000004)" = 1 ] \
+    && case "$OUT" in *"the record already names the open question aaaa/000000000004"*) true ;; *) false ;; esac \
+    && ok "  ... and the next pass is done, with still one entry" || bad "  ... and the next pass is done, with still one entry" "exit $RC: $OUT $(cat "$ST/entries.json")"
 
 setup_run
 open_q issue_7 aaaa/000000000002 aaaa/000000000004 aaaa/000000000006
-printf '000000000004\n' >"$ST/carry-refused"
+: >"$ST/not-listed"
+run_pass
+[ "$RC" = 1 ] && no_removal && [ -z "$(line_of 'koto decisions carry')" ] && [ "$(entries_for aaaa/000000000004)" = 0 ] \
+    && case "$LAST" in "teardown-pass: refused: a question of the unit wasn't carried: "*"nothing was carried: aaaa/000000000004") true ;; *) false ;; esac \
+    && ok "a person's question missing from their list refuses the pass, naming it, with nothing carried, recorded or destroyed" \
+    || bad "a person's question missing from their list refuses the pass, naming it, with nothing carried, recorded or destroyed" "exit $RC: $OUT"
+
+for how in entries-fail entry-fails; do
+    setup_run
+    open_q issue_7 aaaa/000000000002 aaaa/000000000004
+    : >"$ST/$how"
+    run_pass
+    [ "$RC" = 1 ] && no_removal && case "$LAST" in "teardown-pass: refused: "*"aaaa/000000000004"*) true ;; *) false ;; esac \
+        && ok "$how: a question left with a person that the record can't name refuses the pass before anything is removed" \
+        || bad "$how: a question left with a person that the record can't name refuses the pass before anything is removed" "exit $RC: $OUT"
+done
+
+setup_run
+open_q issue_7 aaaa/000000000002 aaaa/000000000004 aaaa/000000000006 aaaa/000000000008
+printf '000000000006\n' >"$ST/carry-refused"
 run_pass
 [ "$RC" = 1 ] && ok "a question koto won't carry refuses the pass, exit 1" || bad "a question koto won't carry refuses the pass, exit 1" "exit $RC: $OUT"
-case "$LAST" in "teardown-pass: refused: a question of the unit wasn't carried: could not carry aaaa/000000000004 to session:s; carried before it: none") ok "  ... naming it" ;;
+case "$LAST" in "teardown-pass: refused: a question of the unit wasn't carried: could not carry aaaa/000000000006 to session:s; carried before it: none") ok "  ... naming it" ;;
     *) bad "  ... naming it" "$LAST" ;; esac
-case "$OUT" in *"left aaaa/000000000004 waiting on person:owner: koto refused the carry to session:s: recipient_outside_tree"*) ok "  ... and koto's reason" ;;
+case "$OUT" in *"left aaaa/000000000006 waiting on session:issue_7b: koto refused the carry to session:s: recipient_outside_tree"*) ok "  ... and koto's reason" ;;
     *) bad "  ... and koto's reason" "$OUT" ;; esac
-case "$OUT" in *"left aaaa/000000000006 waiting on session:issue_7b: not tried, since the carry of aaaa/000000000004 failed"*) ok "  ... and the question after it, not tried" ;;
+case "$OUT" in *"left aaaa/000000000008 waiting on session:issue_7b: not tried, since the carry of aaaa/000000000006 failed"*) ok "  ... and the question after it, not tried" ;;
     *) bad "  ... and the question after it, not tried" "$OUT" ;; esac
 case "$(cat "$ARCHD/RESULT" 2>&1)" in "refused at questions: "*) ok "  ... RESULT says refused at questions" ;; *) bad "  ... RESULT says refused at questions" "$(cat "$ARCHD/RESULT" 2>&1)" ;; esac
 [ -z "$(line_of 'niwa destroy')" ] && [ -z "$(line_of 'claude rm')" ] && ok "  ... and no niwa destroy or claude rm runs" || bad "  ... and no niwa destroy or claude rm runs" "$(cat "$ST/log")"
