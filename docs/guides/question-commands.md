@@ -259,7 +259,9 @@ and message), and `retry`, the command that records the answer, as an
 argument list and as one shell line in `retry_command`. An `answer` error also
 carries `chosen`, the reply the owner picked or the option a typed reply chose,
 and `picked_at`, when they picked or typed it (UTC). Each is left out when it
-isn't known, and a picked reply with the shape of a secret is never printed. Run an answer's retry
+isn't known, and a picked reply with the shape of a secret is never printed. A
+refusal (exit 1 or 9) carries them too, so that a question asked again can name
+them; there they say what was picked, not that it was recorded. Run an answer's retry
 now, once, allowing the seconds the message names. A pick's retry can work in a
 later turn of the same harness session
 too, only on the terms [a pick from an earlier turn](#a-pick-from-an-earlier-turn)

@@ -1227,6 +1227,7 @@ fn an_original_question_this_machine_doesnt_hold_stops_a_late_pick() {
     let msg = e["message"].as_str().unwrap();
     assert!(msg.contains(ORIGINAL), "{msg}");
     assert!(msg.contains("or more than one session claims it"), "{msg}");
+    assert_eq!(e["cause_kind"], json!("unclear"), "{e}");
     let s = gone(&[]);
     let out = stored(&s, &answer(&s, "1", &[]));
     assert_eq!(out["not_read"][0]["question"], json!(ORIGINAL), "{out}");
