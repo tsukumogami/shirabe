@@ -662,6 +662,11 @@ check "check: the commits are in PLAN order" \
 check "check: one level check ran over the combined diff, in the last step's worktree" \
     '[ "$(grep -c "^review-level facts" "$STUB/log")" = 1 ] && grep -q "^review-level facts land-a.step-3 --shared-branch $SHARED --no-check-line cwd=$(wt_of step-3)\$" "$STUB/log"'
 check "check: the worktrees are removed" '[ ! -d "$(wt_of step-2)" ] && [ ! -d "$(wt_of step-3)" ]'
+# landed_of <step>: the start and head of the step's last landed record.
+landed_of() { ledger | jq -rs --arg s "$1" '[.[] | select(.event == "landed" and .step == $s)][-1] | "\(.base) \(.head)"'; }
+check "check: each landed record names where the step's own commits start and end" \
+    '[ "$(landed_of step-2)" = "$BASE $(head_of "$SHARED--step-2")" ] \
+        && [ "$(landed_of step-3)" = "$(head_of "$SHARED--step-2") $(head_of "$SHARED--step-3")" ]'
 check "check: the children are bound to the checkout again" \
     '(cd "$REPO" && koto next land-a.step-2 --no-cleanup 2>/dev/null) | jq -e ".error == null" >/dev/null'
 sg landed "$SESSION"
@@ -750,6 +755,8 @@ expect "conflict: a round at done that brought nothing in lands nothing" 5 "outc
 git -C "$REPO" merge -q --ff-only "$SHARED--step-3"
 sg land "$SESSION" step-3 "$SHARED"
 expect "conflict: the step lands once its round brought its head in" 0 "outcome=landed" "step=step-3"
+check "conflict: its landed record starts at what the owner rebased it onto" \
+    '[ "$(landed_of step-3)" = "$ROUND_BASE $(head_of "$SHARED--step-3")" ]'
 sg landed "$SESSION"
 expect "conflict: the gate opens once the held step has landed" 0 "landed=all"
 

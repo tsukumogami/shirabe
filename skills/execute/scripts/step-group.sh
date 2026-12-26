@@ -336,7 +336,9 @@ release() {
 }
 
 # mark_landed <session> <through-step>: records as landed every step of the
-# group, up to and including <through-step>, that is staged or in a round.
+# group, up to and including <through-step>, that is staged or in a round. Each
+# record names the commit the step's own commits start after on the shared
+# branch (`base`) and the last of them (`head`); ci-fix-tests.sh reads the two.
 mark_landed() {
     local s st sha
     for s in $(group_steps); do
@@ -344,8 +346,8 @@ mark_landed() {
         case "$st" in
             staged|round)
                 sha=$(field_of "$s" "$st" head)
-                append "$1" "$(jq -nc --arg s "$s" --arg h "$sha" --arg at "$(now)" \
-                    '{event: "landed", step: $s, head: $h, at: $at}')"
+                append "$1" "$(jq -nc --arg s "$s" --arg b "$(field_of "$s" "$st" base)" --arg h "$sha" --arg at "$(now)" \
+                    '{event: "landed", step: $s, base: $b, head: $h, at: $at}')"
                 release "$1" "$s"
                 echo "step=$s"
                 ;;
@@ -615,11 +617,11 @@ tip_for() {
     printf '%s\n' "$tip"
 }
 
-# to_round <session> <step> <head> <reason>
+# to_round <session> <step> <base> <head> <reason>
 to_round() {
-    append "$1" "$(jq -nc --arg s "$2" --arg h "$3" --arg r "$4" --arg at "$(now)" \
-        '{event: "round", step: $s, head: $h, reason: $r, at: $at}')"
-    say_round "$1" "$2" "$4"
+    append "$1" "$(jq -nc --arg s "$2" --arg b "$3" --arg h "$4" --arg r "$5" --arg at "$(now)" \
+        '{event: "round", step: $s, base: $b, head: $h, reason: $r, at: $at}')"
+    say_round "$1" "$2" "$5"
 }
 
 say_round() {
@@ -630,9 +632,10 @@ say_round() {
     exit 5
 }
 
+# to_staged <session> <step> <base> <head>
 to_staged() {
-    append "$1" "$(jq -nc --arg s "$2" --arg h "$3" --arg at "$(now)" \
-        '{event: "staged", step: $s, head: $h, at: $at}')"
+    append "$1" "$(jq -nc --arg s "$2" --arg b "$3" --arg h "$4" --arg at "$(now)" \
+        '{event: "staged", step: $s, base: $b, head: $h, at: $at}')"
     echo "outcome=staged"
     exit 0
 }
@@ -641,7 +644,8 @@ to_staged() {
 # the verification at the rebased head, in the step's worktree.
 recheck() {
     local session=$1 step=$2 shared=$3 wt=$4 sha=$5 started=$6
-    local child rc=0
+    local child rc=0 base
+    base=$(field_of "$step" rebased onto)
     need_child "$session" "$step"
     child=$CHILD
     if [ "$started" -eq 0 ]; then
@@ -650,13 +654,13 @@ recheck() {
         (cd -- "$wt" && "$WORK_ON/review-level.sh" check "$child" --ledger) >&2 || rc=$?
         case "$rc" in
             0) ;;
-            1) to_round "$session" "$step" "$sha" level ;;
+            1) to_round "$session" "$step" "$base" "$sha" level ;;
             *) die 2 "review-level.sh check failed for $child (exit $rc)" ;;
         esac
         rc=0
         koto context exists "$child" verification_deferral || rc=$?
         case "$rc" in
-            0) to_staged "$session" "$step" "$sha" ;;
+            0) to_staged "$session" "$step" "$base" "$sha" ;;
             1) ;;
             *) die 2 "koto could not check verification_deferral in $child (exit $rc)" ;;
         esac
@@ -668,7 +672,7 @@ recheck() {
     rc=0
     (cd -- "$wt" && "$WORK_ON/check-verification.sh" --verdict --session "$child" --shared-branch "$shared") >&2 || rc=$?
     case "$rc" in
-        0) to_staged "$session" "$step" "$sha" ;;
+        0) to_staged "$session" "$step" "$base" "$sha" ;;
         75) echo "outcome=verifying"; exit 4 ;;
         # No result and no run in flight for this head: start one, as the
         # work-on state does on 6, and wait on it.
@@ -681,7 +685,7 @@ recheck() {
         # would fail again, so stop here, as work-on's 7 + blocked does.
         7) die 2 "run-verification.sh is at its launch cap for $child at $sha: the child's attempts launched no run; the launcher is failing" ;;
         2) die 2 "check-verification.sh could not read the result for $child at $sha" ;;
-        *) to_round "$session" "$step" "$sha" "verification:$rc" ;;
+        *) to_round "$session" "$step" "$base" "$sha" "verification:$rc" ;;
     esac
 }
 
@@ -768,9 +772,9 @@ cmd_land() {
         # Nothing to rebase onto. After a conflict this is the owner's own
         # rebase, which is reviewed as a change of its own.
         if had_conflict "$step"; then
-            to_round "$session" "$step" "$old_sha" conflict-resolved
+            to_round "$session" "$step" "$tip" "$old_sha" conflict-resolved
         fi
-        to_staged "$session" "$step" "$old_sha"
+        to_staged "$session" "$step" "$tip" "$old_sha"
     fi
 
     git diff --name-only "$old_base" "$old_sha" | LC_ALL=C sort > "$TMP/mine" \
@@ -789,10 +793,10 @@ cmd_land() {
     sha=$(git -C "$wt" rev-parse HEAD) || die 2 "git rev-parse failed in $wt"
 
     if had_conflict "$step"; then
-        to_round "$session" "$step" "$sha" conflict-resolved
+        to_round "$session" "$step" "$tip" "$sha" conflict-resolved
     fi
     if [ -z "$(LC_ALL=C comm -12 "$TMP/mine" "$TMP/theirs")" ]; then
-        to_staged "$session" "$step" "$sha"
+        to_staged "$session" "$step" "$tip" "$sha"
     fi
     append "$session" "$(jq -nc --arg s "$step" --arg h "$sha" --arg o "$tip" --arg at "$(now)" \
         '{event: "rebased", step: $s, head: $h, onto: $o, overlap: true, at: $at}')"
@@ -856,7 +860,7 @@ cmd_check() {
             --argjson max "$max" --arg at "$(now)" \
             '{event: "checked", group: $n, head: $h, floor: $f, highest_level_rank: $max, at: $at}')"
         if [ "$(rank "$floor")" -gt "$max" ]; then
-            to_round "$session" "$last" "$top" "group-floor:$floor"
+            to_round "$session" "$last" "$(field_of "$last" staged base)" "$top" "group-floor:$floor"
         fi
     fi
 
