@@ -5165,7 +5165,16 @@ fn answer_cmd(a: &AnswerArgs) -> Result<Value, Failure> {
     let ready = match koto::by(Instant::now() + reads, || answer_reads(a, &mut known)) {
         Ok(r) => r,
         Err(f) if f.exit == EXIT_KOTO_TIMEOUT => return Err(answer_owed(a, &known, &f)),
-        Err(f) => return Err(f),
+        Err(mut f) => {
+            // A question asked again names the choice and its day, so a
+            // refusal carries them too.
+            if matches!(f.exit, EXIT_REFUSED | EXIT_NO_PERSON) {
+                for (k, v) in owners_choice(a, &known, known.call.as_ref()) {
+                    f.extra.entry(k).or_insert(v);
+                }
+            }
+            return Err(f);
+        }
     };
     match ready {
         Ready::Write(r) => answer_write(a, *r),
@@ -5239,8 +5248,8 @@ fn answer_retry(
     (argv, read, whole)
 }
 
-/// What the owner chose (`chosen`) and when (`picked_at`), for an error that
-/// prints a retry: from the record for the pick at `call`, and from --option
+/// What the owner chose (`chosen`) and when (`picked_at`), for a refusal or an
+/// error that prints a retry: from the record for the pick at `call`, and from --option
 /// and the turn it was typed in for a typed reply. Each is left out when it
 /// isn't known, and a picked reply with the shape of a secret always is.
 fn owners_choice(

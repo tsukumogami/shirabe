@@ -1326,6 +1326,9 @@ fn a_question_closed_by_nothing_koto_names_takes_no_pick() {
         let msg = e["message"].as_str().unwrap();
         assert!(msg.contains("names nothing that closed it"), "{msg}");
         assert_eq!(e["cause_kind"], json!("unclear"), "{e}");
+        // The question asked again names the choice and its day.
+        assert_eq!(e["chosen"], json!("Postgres"), "{e}");
+        assert!(e["picked_at"].is_string(), "{e}");
     }
 }
 

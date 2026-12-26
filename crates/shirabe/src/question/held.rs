@@ -281,10 +281,11 @@ fn refusal(identity: &str, open: bool, found: &InTheWay, reply: Option<&str>) ->
     let more = |all: &[Value]| json!(all.len().saturating_sub(MAX_PRINTED));
     let hidden = reply.is_some_and(content::holds_secret);
     // An entry that was read stays in the way. A koto that doesn't report what
-    // it left unread, or names nothing that closed the question, shows neither.
+    // it left unread, names nothing that closed the question, or can't read the
+    // one it was handed on from (this machine may never hold it) shows neither.
     let kind = if found.entries.iter().any(|e| !is_unread(e)) {
         CauseKind::Refused
-    } else if !parts.is_empty() || !found.entries.is_empty() || found.gone.is_some() {
+    } else if !parts.is_empty() || !found.entries.is_empty() {
         CauseKind::Unread
     } else {
         CauseKind::Unclear
