@@ -11,8 +11,8 @@
 #   GET repos/<owner>/<repo>/pulls/<n>                       state, merged_at, head.sha
 #   GET repos/<owner>/<repo>/commits/<head>/check-runs?per_page=100   every page
 #   GET repos/<owner>/<repo>/commits/<head>/status?per_page=100       every page, .statuses
-#   GET repos/<owner>/<repo>/actions/runs?head_sha=<head>&per_page=100   every page, and only
-#                                 for a head that looks failed (A replaced run, below)
+#   GET repos/<owner>/<repo>/actions/runs?head_sha=<head>&per_page=100       every page,
+#       only for a head that looks failed (A replaced run, below)
 #
 # A pull request whose merged_at is set reads MERGED, one GitHub calls closed
 # reads CLOSED, and neither has its checks read. An open one's checks are
@@ -21,12 +21,12 @@
 # is failed when any check run concluded failure, timed_out, cancelled,
 # action_required or startup_failure, or any status is failure or error,
 # replaced runs left out, and passed otherwise. The latest completion time is
-# the latest completed_at (a status's created_at) among the head's checks. No check runs beside a
-# status is a whole answer when GitHub counts none (total_count 0), since a
-# repository may report through statuses alone: the statuses decide it. A head
-# pushed seconds ago can look the same before its workflows start, which is why
-# a finish is a signal and a merge reads the checks again. That gives the
-# signature
+# the latest completed_at (a status's created_at) among the head's checks. No
+# check runs beside a status is a whole answer when GitHub counts none
+# (total_count 0), since a repository may report through statuses alone: the
+# statuses decide it. A head pushed seconds ago can look the same before its
+# workflows start, which is why a finish is a signal and a merge reads the
+# checks again. That gives the signature
 #
 #   <owner>/<repo>#<number> <head> <passed|failed> <latest completion time>
 #

@@ -13,8 +13,9 @@
 # up to ten tracked pull requests and five more for each further ten, so a
 # watcher stays within 360 requests an hour however many it tracks, but for
 # one early read after each checks or checks-error line and a fourth request
-# for each head that looks failed. A --read-secs under a minute can pass that. Only GitHub waits for the interval: a ring, a takeover,
-# a hand-over's deadline and the bound are heard in the koto slice, at once.
+# for each head that looks failed. A --read-secs under a minute can pass
+# that. Only GitHub waits for the interval: a ring, a takeover, a hand-over's
+# deadline and the bound are heard in the koto slice, at once.
 # The watcher exits 0 on the first of:
 #
 #   cause=ring cursor=<c>          the run's wake file rang (a leg result, a
