@@ -2217,6 +2217,21 @@ OUT=$(run --releg 2>"$ST/err"); RC=$?
 eq  "releg: the owner accepted the handover: the successor's leg opens, exit 0" 0 "$RC"
 has "releg: ... naming the successor" "$OUT" "successor=plugin-api-next"
 eq  "releg: ... its key holding the successor's id" "$HOID" "$(jq -r '.harness_id // ""' "$ST/ctx/legs/req_2/scope" 2>/dev/null)"
+# With no linked pull request the liveness read is not asked, as before.
+reset "$INPUT_SCOPE"; run >/dev/null 2>&1; printf 'plugin-api' >"$ST/ctx/report_topic"
+spent resolved refused; printf '[]\n' >"$ST/sessions.json"; : >"$ST/calls.log"
+run --releg >/dev/null 2>&1; eq "releg: no pull request, a spent leg is replaced as before whatever the listing reads" 0 "$?"
+reset "$INPUT_DELIVER"; jq -c '.entry_point = "charter" | .entry_args = ["q"]' "$ST/ctx/brief_input.json" >"$ST/b" && mv "$ST/b" "$ST/ctx/brief_input.json"
+run >/dev/null 2>&1; printf 'plugin-api' >"$ST/ctx/report_topic"
+run --releg >/dev/null 2>&1; eq "releg: a message-path holding has no leg to replace: exit 9" 9 "$?"
+run --releg --rebrief >/dev/null 2>&1; eq "releg and rebrief together: usage" 2 "$?"
+reset "$INPUT_SCOPE"; run >/dev/null 2>&1; printf 'plugin-api' >"$ST/ctx/report_topic"
+jq -c '.entry_point = "charter"' "$ST/rows/plugin-api.json" >"$ST/r" && mv "$ST/r" "$ST/rows/plugin-api.json"
+spent resolved explicit; : >"$ST/calls.log"
+run --releg >/dev/null 2>&1; eq "releg: an entry point that takes no leg has none to replace: exit 9" 9 "$?"
+eq  "releg: and nothing written" "" "$(grep -E 'record write|koto request create' "$ST/calls.log")"
+fi
+if section "scope" "--releg: a holding that links a pull request"; then
 # A holding that links a pull request (shirabe#2759): its leg spent early by
 # a refused koto init or a retired batch's cancellation is replaced while its
 # worker reads live, the Pull request cell kept; gone or unread refuses, and
@@ -2270,26 +2285,13 @@ linked resolved explicit
 jq -nc '{request_id: "req_1", request_state: "closed", legs: {scope: {name: "scope", disposition: "resolved", result: {status: "success"}, result_source: "explicit"}}}' >"$ST/request_get.json"
 run --releg >/dev/null 2>&1; eq "releg linked: a hand-made success: exit 9" 9 "$?"
 eq  "releg linked: ... nothing written" "" "$(grep -E 'record write|koto request create|abandon' "$ST/calls.log")"
-# With no linked pull request the liveness read is not asked, as before.
-reset "$INPUT_SCOPE"; run >/dev/null 2>&1; printf 'plugin-api' >"$ST/ctx/report_topic"
-spent resolved refused; printf '[]\n' >"$ST/sessions.json"; : >"$ST/calls.log"
-run --releg >/dev/null 2>&1; eq "releg: no pull request, a spent leg is replaced as before whatever the listing reads" 0 "$?"
-reset "$INPUT_DELIVER"; jq -c '.entry_point = "charter" | .entry_args = ["q"]' "$ST/ctx/brief_input.json" >"$ST/b" && mv "$ST/b" "$ST/ctx/brief_input.json"
-run >/dev/null 2>&1; printf 'plugin-api' >"$ST/ctx/report_topic"
-run --releg >/dev/null 2>&1; eq "releg: a message-path holding has no leg to replace: exit 9" 9 "$?"
-run --releg --rebrief >/dev/null 2>&1; eq "releg and rebrief together: usage" 2 "$?"
-reset "$INPUT_SCOPE"; run >/dev/null 2>&1; printf 'plugin-api' >"$ST/ctx/report_topic"
-jq -c '.entry_point = "charter"' "$ST/rows/plugin-api.json" >"$ST/r" && mv "$ST/r" "$ST/rows/plugin-api.json"
-spent resolved explicit; : >"$ST/calls.log"
-run --releg >/dev/null 2>&1; eq "releg: an entry point that takes no leg has none to replace: exit 9" 9 "$?"
-eq  "releg: and nothing written" "" "$(grep -E 'record write|koto request create' "$ST/calls.log")"
 fi
 
 # --- --rebrief of a waiting unit ----------------------------------------------------------------------------
 
 # A scope worker on leg req_1:scope stopped at its waiting terminal: its
-# promoted result is the recorded waiting payload, its question Q1.
-if section "scope" "--rebrief of a waiting unit"; then
+# promoted result is the recorded waiting payload, its question Q1. The
+# worker's-identity section uses it too, so it's set up outside both.
 WL="$HERE/testdata/waiting-leg"
 Q1=5b0e7a52-w/4
 waiting_leg() { # waiting_leg open|closed: req_1's view and Q1's history
@@ -2298,6 +2300,7 @@ waiting_leg() { # waiting_leg open|closed: req_1's view and Q1's history
     cp "$WL/history-$1.json" "$ST/history/$Q1.json"
     printf '{"requests":[{"request_id":"req_1","coordinator_of_record":"coordinate-plugin-api","request_state":"open"}]}\n' >"$ST/open_requests.json"
 }
+if section "scope" "--rebrief of a waiting unit"; then
 reset "$INPUT_SCOPE"
 run >/dev/null 2>&1
 printf 'plugin-api' >"$ST/ctx/report_topic"

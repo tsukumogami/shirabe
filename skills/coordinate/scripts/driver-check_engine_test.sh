@@ -40,6 +40,7 @@ export PATH
 . "$REPO_ROOT/scripts/lib/koto-legacy-env.sh"
 koto_legacy_env_enable
 . "$HERE/testdata/engine-session.sh"
+. "$HERE/testdata/engine-tick.sh"    # pass_next: koto next, ticking on while reconcile_pass is pending
 
 ln -s "$REPO_ROOT" "$T/plugin"
 PR="$T/plugin"
@@ -78,7 +79,7 @@ as() {
 ctx() { (cd "$WD" && koto context get "$1" "$2" 2>/dev/null); }
 put() { (cd "$WD" && koto context add "$1" "$2" --from-file "$3") > /dev/null; }
 putj() { printf '%s' "$3" > "$T/put.json"; put "$1" "$2" "$T/put.json"; }
-at() { (cd "$WD" && koto next "$1" "${@:2}" --no-cleanup 2>"$T/tick.err") | jq -r '.state // empty'; }
+at() { (cd "$WD" && pass_next "$1" "${@:2}" --no-cleanup 2>"$T/tick.err") | jq -r '.state // empty'; }
 # job <id> <name>: a Claude job naming the session <id> with <name>; nojobs: none.
 job() { mkdir -p "$DC_CLAUDE_HOME/jobs/job-$2"; jq -n --arg s "$1" --arg n "$2" '{sessionId: $s, name: $n, state: "working"}' > "$DC_CLAUDE_HOME/jobs/job-$2/state.json"; }
 nojobs() { rm -rf "$DC_CLAUDE_HOME/jobs"; mkdir -p "$DC_CLAUDE_HOME/jobs"; }
