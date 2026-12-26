@@ -408,8 +408,8 @@ setup-suites inputs and `list_setup`. An entry no unit names runs only in the
 hosted job. Most of those, `test-skill-session` among them, have no unit because
 they pass without koto and leave out their koto cases, and a unit's `PATH`
 has a koto only where one of its directories happens to hold one: a local
-sign-off could make the hosted job skip cases nobody ran. One,
-`template-waits-engine`, can't pass without koto at all.
+sign-off could make the hosted job skip cases nobody ran. Two,
+`template-waits-engine` and `review-level-engine-class`, can't pass without koto at all.
 [The map's README](../../.claude/shirabe-extensions/README.md#suite-list-entries-whose-koto-cases-need-the-hosted-job)
 names them all.
 
