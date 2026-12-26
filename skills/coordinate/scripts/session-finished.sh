@@ -265,15 +265,52 @@ run_holds() {
     echo "$said"
 }
 
-"$KOTO" session list >"$T/list" 2>"$T/list.err" </dev/null || unread runs "koto can't list its sessions: $(oneline "$T/list" "$T/list.err")"
-jq -rs --arg re "$DC_RE_COORD_SLUG" 'if length == 1 and (.[0] | type) == "array" then .[0][] else error("not in a form this script knows") end
-    | select(.parent_workflow == null) | .id | select(test($re))' "$T/list" >"$T/runs" 2>"$T/err" \
-    || unread runs "koto's list of sessions isn't one this script knows$(because "$T/err")"
+# list_runs: the names of koto's sessions in $T/listed, and the coordinator
+# runs among them, no child of another run, in $T/runs.
+list_runs() {
+    "$KOTO" session list >"$T/list" 2>"$T/list.err" </dev/null || unread runs "koto can't list its sessions: $(oneline "$T/list" "$T/list.err")"
+    jq -rs 'if length == 1 and (.[0] | type) == "array" then .[0][].id else error("not in a form this script knows") end' "$T/list" >"$T/listed" 2>"$T/err" \
+        && jq -r --arg re "$DC_RE_COORD_SLUG" '.[] | select(.parent_workflow == null) | .id | select(test($re))' "$T/list" >"$T/runs" 2>"$T/err" \
+        || unread runs "koto's list of sessions isn't one this script knows$(because "$T/err")"
+}
+# Not dirname, which makes the current folder of an empty answer.
+STORE=$("$KOTO" session dir "$ANCHOR" 2>"$T/err" </dev/null) && STORE=${STORE%/*} && [ -d "$STORE" ] \
+    || unread runs "koto can't say where its sessions are$(because "$T/err")"
+[ -r "$STORE" ] && [ -x "$STORE" ] || unread runs "koto's folder of sessions, $STORE, can't be read"
+# there <run>: whether koto's folder has a run of that name, readable or not. A
+# folder without a log is none. A link counts, and isn't followed.
+there() {
+    [ -L "$STORE/$1" ] || { [ -d "$STORE/$1" ] \
+        && { [ ! -x "$STORE/$1" ] || [ -e "$STORE/$1/koto-$1.state.jsonl" ] || [ -L "$STORE/$1/koto-$1.state.jsonl" ]; }; }
+}
+list_runs
+# A koto before 0.61.1 may leave a run it can't read out of the list without a
+# word, so its folder is looked through for runs the list doesn't have. One that
+# koto can read may have begun since the list was made, so that is made again.
+LEFT=() WHY=() AGAIN=
+for f in "$STORE"/coordinate-*; do
+    name=${f##*/}
+    [[ $name =~ $DC_RE_COORD_SLUG ]] && ! grep -qxF -e "$name" "$T/listed" && there "$name" || continue
+    LEFT+=("$name")
+    if [ -L "$f" ]; then WHY+=("can't be read: it is a link")
+    elif "$KOTO" status "$name" >"$T/st" 2>&1 </dev/null; then AGAIN=1 WHY+=("can be read, but isn't in koto's list")
+    else WHY+=("can't be read$(because "$T/st")"); fi
+done
+[ -z "$AGAIN" ] || list_runs
 # HOW is what run_holds said of the run that holds the worker, and $T/held is
 # that run's record, kept because the next run's overwrites $T/meta.
 HOLDS=() UNREAD=() DRIVES= FORMER= MOVED= HOW=
-# koto leaves a session it can't read out of the list and names it on stderr. A
-# line no name can be taken from counts as one that names a coordinator run.
+i=0
+while [ $i -lt ${#LEFT[@]} ]; do
+    name=${LEFT[$i]}
+    # Left out: a run the second list has, one koto itself names below, and one
+    # that is gone by now.
+    grep -qxF -e "$name" "$T/listed" || grep -qF -e "session $name " "$T/list.err" || ! there "$name" \
+        || UNREAD+=("the coordinator run $name ${WHY[$i]}")
+    i=$((i + 1))
+done
+# A newer koto names on stderr a session it can't read. A line no name can be
+# taken from counts as one that names a coordinator run.
 while IFS= read -r line || [ -n "$line" ]; do
     name=$(sed -n 's/.*session \([^ ]*\) .*/\1/p' <<<"$line")
     if [ -z "$name" ]; then UNREAD+=("koto's list of sessions says: $(oneline <<<"$line")")
@@ -444,9 +481,6 @@ sound() {
     [ -f "$1" ] && [ ! -L "$1" ] && [ -r "$1" ] && [ "$(wc -c <"$1")" -le 16384 ] \
         && jq -es 'length == 1 and (.[0] | type == "object" and (.kind | type) == "string")' "$1" >/dev/null 2>"$T/err"
 }
-# Not dirname, which makes the current folder of an empty answer.
-STORE=$("$KOTO" session dir "$ANCHOR" 2>"$T/err" </dev/null) && STORE=${STORE%/*} && [ -d "$STORE" ] \
-    || unread question-search "koto can't say where its sessions are$(because "$T/err")"
 OWN=$STORE/$ANCHOR/ctx/koto/decisions
 if [ -e "$OWN" ]; then
     [ -r "$OWN" ] && [ -x "$OWN" ] || unread question-records "$OWN can't be read"

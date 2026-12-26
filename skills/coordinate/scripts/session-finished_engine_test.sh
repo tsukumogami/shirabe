@@ -15,7 +15,9 @@
 #   questions: one raised at the worker's anchor, in a run opened with that
 #     anchor, and in a run opened without it, each refuse while open
 #   runs: one whose log is damaged, which koto leaves out of its list, is a
-#     warning when another holds the worker and a refusal when none does
+#     warning when another holds the worker and a refusal when none does, for
+#     each kind of damage; a folder without a log is no run; one that begins
+#     once the list is made is judged as any other
 #
 # The listing of Claude Code's jobs is a stand-in (DC_CLAUDE_CLI), never the
 # host's.
@@ -209,12 +211,32 @@ call "$NEXT" "$W"; said "the successor records" "0 recorded"
 eq "a reader starting from the worker's origin sees it" 1 "$(in_effect "$W")"
 eq "and nothing went into the successor's own anchor" 0 "$(koto decisions list "anchor-$NEXT" --format v1 | jq '.decisions | length')"
 
+# ---- a run that begins once the list is made -----------
+mv "$STORE/$RUN2" "$T/aside"
+cat >"$T/koto-late" <<EOF
+#!/usr/bin/env bash
+koto "\$@"
+rc=\$?
+[ "\$1 \$2" != "session list" ] || [ ! -e "$T/aside" ] || mv "$T/aside" "$STORE/$RUN2"
+exit \$rc
+EOF
+chmod +x "$T/koto-late"
+KOTO_BIN="$T/koto-late" call "$FIRST" "$W"; said "a run that begins once the list is made is found" "10 driver"
+[ -d "$STORE/$RUN2" ] || stop "the run came back"
+
 # ---- a damaged run -------------------------------------
 run "$FIRST" $BROKEN
-echo garbage >"$STORE/$BROKEN/koto-$BROKEN.state.jsonl"
-call "$NEXT" "$W"; said "a damaged run, and another holds the worker" "0 counts"
-eq "it is named in a warning" 1 "$(printf '%s\n' "$ERR" | grep -c "warning: run-unreadable: the coordinator run $BROKEN can't be read")"
-W=$(id 80808080 10); worker "$W"
-call "$FIRST" "$W"; said "a damaged run, and none holds the worker" "2 run-unreadable"
+W2=$(id 80808080 10); worker "$W2"
+LOG=$STORE/$BROKEN/koto-$BROKEN.state.jsonl
+for how in garbage empty cut; do
+    case $how in garbage) echo garbage ;; empty) ;; cut) printf '{"schema_vers' ;; esac >"$LOG"
+    call "$NEXT" "$W"; said "a damaged run ($how), and another holds the worker" "0 counts"
+    eq "it is named in a warning, once" 1 "$(printf '%s\n' "$ERR" | grep -c "warning: run-unreadable: the coordinator run $BROKEN can't be read")"
+    call "$FIRST" "$W2"; said "a damaged run ($how), and none holds the worker" "2 run-unreadable"
+done
+rm "$LOG"
+call "$NEXT" "$W"; said "a folder without a log, and a run holds the worker" "0 counts"
+eq "and there is no warning" "" "$ERR"
+call "$FIRST" "$W2"; said "a folder without a log hides no run" "1 run-taken-over"
 cd / || exit 1
 done_tests session-finished-engine

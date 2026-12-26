@@ -15,7 +15,8 @@
 # agents.fail breaks it. A file fail-<command>-<subcommand> makes that command
 # fail,
 # no-<command>-<subcommand> makes koto lack it, `hook` is run by `decisions
-# open`, and `late` by `decisions record` once it has written; with `lost`,
+# open`, `late` by `decisions record` once it has written, and `listed` by
+# `session list` once it has answered; with `lost`,
 # that write is lost, and with `nodir`, `session dir` prints nothing.
 #
 # Usage: bash skills/coordinate/scripts/session-finished_test.sh
@@ -50,7 +51,7 @@ done
 s="$F/store/${3:-none}"
 case "$c" in
     session-origin) cat "$F/origin" ;;
-    session-list) cat "$F/list"; [ ! -e "$F/list.err" ] || cat "$F/list.err" >&2 ;;
+    session-list) cat "$F/list"; [ ! -e "$F/list.err" ] || cat "$F/list.err" >&2; [ ! -e "$F/listed" ] || bash "$F/listed" ;;
     session-dir) [ -e "$F/nodir" ] || echo "$s" ;;
     status) cat "$F/store/$2/status"; ! grep -q '"error"' "$F/store/$2/status" ;;
     dashboard)
@@ -280,6 +281,33 @@ fresh; echo "warning: the header of session other can't be read, so it isn't lis
 fresh; run_of $RUN "$ME" "$(row "$W")"; echo '{"error":"no detail"}' >"$F/store/$RUN/detail-fails"; refused "whether the caller's own run has moved can't be read" 2 run-unreadable "no detail"
 fresh; echo "warning: the header of session $RUN can't be read" >"$F/w"; printf '%s' "$(cat "$F/w")" >"$F/list.err"; refused "a warning without a line end" 2 run-unreadable "$RUN"
 
+# A run koto leaves out of its list without a word, as before 0.61.1.
+# left_out <run>: it is in koto's folder and not in the list.
+left_out() { run_of "$1" "${2:-$OTHER}"; jq -c --arg r "$1" 'map(select(.id != $r))' "$F/list" >"$F/l" && mv "$F/l" "$F/list"; }
+CUT='{"error":"state file corrupted"}'
+fresh; left_out $RUN2; echo "$CUT" >"$F/store/$RUN2/status"; refused "a damaged run missing from the list, and none holds the worker" 2 run-unreadable "the coordinator run $RUN2 can't be read: {\"error\":\"state file corrupted"
+fresh; run_of $RUN "$ME" "$(row "$W")"; left_out $RUN2; echo "$CUT" >"$F/store/$RUN2/status"
+recorded "a damaged run missing from the list, and another holds the worker" "warning: run-unreadable: the coordinator run $RUN2 can't be read"
+fresh; left_out $RUN2; echo "$CUT" >"$F/store/$RUN2/status"; echo "warning: the header of session $RUN2 can't be read, so it isn't listed" >"$F/list.err"
+refused "a damaged run koto warns of" 2 run-unreadable "$RUN2"
+eq "is named once" 1 "$(printf '%s\n' "$ERR" | grep -o "$RUN2" | wc -l | tr -d ' ')"
+fresh; left_out $RUN2; rm "$F/store/$RUN2/koto-$RUN2.state.jsonl"; echo '{"error":"not found"}' >"$F/store/$RUN2/status"; recorded "a folder without a log is no run"
+eq "and gives no warning" "" "$ERR"
+fresh; left_out ${RUN2}x; echo "$CUT" >"$F/store/${RUN2}x/status"; recorded "a folder whose name isn't a coordinator run's is passed over"
+fresh; left_out $RUN2; mv "$F/store/$RUN2" "$F/away"; ln -s "$F/away" "$F/store/$RUN2"; refused "a link by a run's name isn't followed" 2 run-unreadable "$RUN2 can't be read: it is a link"
+fresh; left_out $RUN2; refused "a run koto can read and never lists" 2 run-unreadable "$RUN2 can be read, but isn't in koto's list"
+fresh; run_of $RUN2 "$ME"; jq -c 'map(.parent_workflow = "x")' "$F/list" >"$F/l"; mv "$F/l" "$F/list"; recorded "a child in the list is still passed over"
+# late_run <driver>: a run that holds the worker and is listed only from the second list on.
+late_run() {
+    run_of $RUN2 "$1" "$(row "$W")"; cp "$F/list" "$F/list2"; echo '[]' >"$F/list"
+    # shellcheck disable=SC2016
+    echo 'cp "$F/list2" "$F/list"' >"$F/listed"
+}
+fresh; late_run "$OTHER"; refused "a run that began after the list was made is judged as any other" 10 driver "$RUN2 is driven by"
+fresh; late_run "$ME"; recorded "and its driver may record"
+eq "without a warning" "" "$ERR"
+fresh; left_out $RUN2; printf 'echo x >>"%s"; [ "$(wc -l <"%s")" -lt 2 ] || rm -r "%s"\n' "$F/lists" "$F/lists" "$F/store/$RUN2" >"$F/listed"; recorded "a run that is gone by the second list is passed over"
+
 # A jq that fails must never read as "there is none".
 unjq() { broken jq "$1" 5; }
 unjq '*"index(\$key)"*'
@@ -389,7 +417,7 @@ fresh; question "anchor-$W" "$W"; ln -s /dev/null "$F/store/anchor-$W/ctx/koto/d
 fresh; question "anchor-$W" "$W"; jq -n '{kind: ("x" * 17000)}' >"$F/store/anchor-$W/ctx/koto/decisions/000000000008"; refused "a question record too large for koto" 2 question-records 000000000008
 
 fresh; question lone "$W" open; refused "a question from a run without the anchor" 1 question "in lone"
-fresh; question lone "$W" open; touch "$F/nodir"; refused "koto prints no folder for its sessions" 2 question-search "where its sessions are"
+fresh; question lone "$W" open; touch "$F/nodir"; refused "koto prints no folder for its sessions" 2 runs "where its sessions are"
 fresh; question lone "$W"; recorded "one from such a run that was answered"
 fresh; question lone "$W" open; mv "$F/store/lone" "$F/moved"; ln -s "$F/moved" "$F/store/lone"; refused "a question from a run whose folder is a link" 1 question "in lone"
 fresh; question lone "$OTHER" open; recorded "another session's question"
@@ -402,6 +430,8 @@ fresh; question lone "$W"; jq -c --arg w "$W" '.decider.harness = $w' "$F/store/
 fresh; question "anchor-$ME" "$ME" open; jq -c --arg w "keep:$W" '.subject.what = $w | .also = "'"$W"'"' "$F/store/anchor-$ME/ctx/koto/decisions/000000000007" >"$F/o"; mv "$F/o" "$F/store/anchor-$ME/ctx/koto/decisions/000000000007"
 recorded "the dispatcher's own open question that mentions the worker"
 if [ "$(id -u)" != 0 ]; then
+    fresh; chmod 000 "$F/store"; refused "koto's folder of sessions can't be read" 2 runs "$F/store, can't be read"
+    fresh; left_out $RUN2; chmod 600 "$F/store/$RUN2"; refused "a run's folder that can't be entered" 2 run-unreadable "$RUN2"
     fresh; question lone "$OTHER"; chmod 000 "$F/store/lone/ctx/koto/decisions/000000000007"; refused "a record that can't be searched" 2 question-search lone/ctx/koto/decisions/000000000007
     fresh; question lone "$OTHER"; chmod 000 "$F/store/lone/ctx/koto/decisions"; refused "a folder of records that can't be searched" 2 question-search lone/ctx/koto/decisions
     fresh; mkdir "$F/store/anchor-$W/ctx" "$F/store/anchor-$W/ctx/koto" "$F/store/anchor-$W/ctx/koto/decisions"; chmod 000 "$F/store/anchor-$W/ctx/koto/decisions"; refused "the worker's own folder of records" 2 question-records decisions
@@ -415,7 +445,7 @@ rm "$T/bin/find"
 broken grep '*-lF*' 2
 fresh; question lone "$W" open; PATH="$T/bin:$PATH" refused "a grep that fails without a word" 2 question-search "grep failed"
 rm "$T/bin/grep"
-fresh; touch "$F/fail-session-dir"; refused "koto can't say where its sessions are" 2 question-search "where its sessions are"
+fresh; touch "$F/fail-session-dir"; refused "koto can't say where its sessions are" 2 runs "where its sessions are"
 
 # ---- settling, the write and what it reads back as ---------------------------
 fresh; state ".updatedAt = \"$(ago 4)\""; refused "the job record changed 4 seconds ago" 1 settling "try again shortly"
@@ -432,15 +462,18 @@ back() {
         | (if $u[3] < 12 then {zone: "AAA-4BBB-5", h: 5} else {zone: "AAA5BBB4", h: -4} end) as $z
         | "\($z.zone),\(($u[7] + 180) % 365)/0,\($u[7])/\($u[3] + $z.h):\($u[4]):\($u[5] | floor)"'
 }
-# zone_at <zone> <time>: its name for that time, by BSD's date or by GNU's.
-zone_at() { TZ=$1 date -r "$2" +%Z 2>"$T/zone.err" || TZ=$1 date -d "@$2" +%Z; }
+# hours_at <zone> <time>: how far that time's local time is from UTC there. jq
+# works it out: date's options for another time differ between BSD and GNU, and
+# one date on Linux leaves the zone out of its answer. Before the change it is 5
+# or -4, and 4 or -5 after it: east or west by the hour of the change.
+hours_at() { TZ=$1 jq -rn --argjson t "$2" '(($t | localtime | mktime) - $t) / 3600'; }
 for day in 2026-12-31 2027-01-01 2027-12-31 2028-01-01 2028-02-29 2028-12-31 2029-01-01; do
     GOT=
     for h in 00:10 03:10 11:40 12:10 23:50; do
         AT=$(jq -rn --arg t "${day}T$h:00Z" '$t | fromdateiso8601')
-        for n in 1800 -1800; do GOT="$GOT $(zone_at "$(back $n "$AT")" "$AT")"; done
+        for n in 1800 -1800; do GOT="$GOT $(hours_at "$(back $n "$AT")" "$AT")"; done
     done
-    eq "the zones change their clocks where they should on $day" " BBB AAA BBB AAA BBB AAA BBB AAA BBB AAA" "$GOT"
+    eq "the zones change their clocks where they should on $day" " 5 -5 5 4 -4 4 -4 4 5 -5" "$GOT"
 done
 for n in 1800 -1800; do
     Z=$(back $n)
