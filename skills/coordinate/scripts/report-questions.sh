@@ -339,8 +339,8 @@ fi
 # items don't count toward the caps. One whose stored content koto refuses as
 # incomplete is an item too, with no options, whose text says so and gives the
 # command that withdraws it; it doesn't stop the others. An empty answer from
-# koto for a question's content counts as a failed read, which stops the run.
-# Limit: a worker session named any other way is not matched, and its
+# koto for the open questions or a question's content counts as a failed read,
+# which stops the run. Limit: a worker session named any other way is not matched, and its
 # questions open nothing until it reports them.
 koto_json() { # koto_json <file> <args...>: a failed koto read stops the run
     local f=$1; shift
@@ -369,6 +369,10 @@ unread_item() {
 read_koto_questions() {
     reading "koto's open questions at $SESSION"
     koto_json "$T/open.json" decisions open --person owner --at "$SESSION" --format v1
+    if lib_answer_empty "$T/open.json"; then
+        printf 'koto gave an empty answer for the open questions at %s\n' "$SESSION" > "$T/koto.err"
+        koto_failed decisions open
+    fi
     jq -e '(.items | type) == "array" and (.unread | type) == "array"' "$T/open.json" > /dev/null \
         || fail "koto's open questions carry no items and unread lists; this koto doesn't give the combined read"
     # A part of this session's tree koto couldn't read: what is open there is
@@ -410,7 +414,7 @@ read_koto_questions() {
                     || fail "cannot build the item for $qid"
                 continue
             fi
-            if lib_content_empty "$T/content.json"; then
+            if lib_answer_empty "$T/content.json"; then
                 printf 'koto gave an empty answer for the content of %s\n' "$qid" > "$T/koto.err"
                 koto_failed decisions content
             fi

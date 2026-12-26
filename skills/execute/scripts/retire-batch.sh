@@ -28,8 +28,8 @@
 #       raised again, so unless <file> already holds it, retire stops at it
 #       before it writes or withdraws anything: the message names the
 #       question, the steps it holds and the command that withdraws it. An
-#       empty answer from koto for a question's content counts as a failed
-#       read, and stops it at the same point.
+#       empty answer from koto for the open questions or a question's content
+#       counts as a failed read, and stops it at the same point.
 #   carry <session> <file> [<moved to>]
 #       After the open. Raises each question in <file> not carried yet again
 #       in the new batch, to the owner, with the same content and `--about`,
@@ -75,6 +75,12 @@ fail() {
 PIN_REASON="retired by /execute --retire-stalled: a stalled batch, replaced by a new one"
 WITHDRAW_REASON="the batch was retired by /execute --retire-stalled; the question is raised again in the batch that replaces it"
 
+# blank <text>: whether <text> is empty or white space alone, which koto never
+# prints for a JSON answer.
+blank() {
+    case "$1" in *[![:space:]]*) return 1 ;; esac
+}
+
 # write_file <file> <json>: replace <file> with <json>, through a temporary
 # file beside it, so an interrupted write never leaves half a snapshot.
 write_file() {
@@ -103,15 +109,15 @@ about_of() {
 # snapshot <session> <file>: the open owner questions of the batch and its
 # steps, merged into <file>.
 snapshot() {
-    local run="$1" file="$2" open parked prior ids q raiser need steps content shown about entry out s rc
+    local run="$1" file="$2" open keys parked prior ids q raiser need steps content shown about entry out s rc
     open=$(koto decisions open --person owner) || fail "could not list the owner's open questions"
-    case "$open" in
-        *[![:space:]]*) ;;
-        *) fail "could not list the owner's open questions: koto gave an empty answer" ;;
-    esac
-    parked=$(pk_parked "$run") || fail "could not read $run's parked steps"
+    ! blank "$open" || fail "could not list the owner's open questions: koto gave an empty answer"
+    keys=$(koto context list "$run") || fail "could not read $run's parked steps"
+    ! blank "$keys" || fail "could not read $run's parked steps: koto gave an empty answer"
+    parked=$(pk_parked "$run" "$keys") || fail "could not read $run's parked steps"
     local list
     list=$(koto workflows --children "$run") || fail "could not list the children of $run"
+    ! blank "$list" || fail "could not list the children of $run: koto gave an empty answer"
     prior='{"questions": []}'
     if [ -f "$file" ]; then
         prior=$(cat -- "$file") || fail "could not read the snapshot of $run"
@@ -145,6 +151,7 @@ $s"
         content=$(jq -c 'if has("ask") then .question = .ask | del(.ask) else . end' <<<"$content") \
             || fail "the content of $q is not JSON"
         shown=$(koto decisions show "$raiser" "${q##*/}") || fail "could not read the record of $q"
+        ! blank "$shown" || fail "could not read the record of $q: koto gave an empty answer"
         about=$(about_of <<<"$shown") || fail "could not read what $q is about"
         entry=$(jq -cn --arg q "$q" --arg r "$raiser" --arg n "$need" --argjson s "$steps" --argjson c "$content" \
             --arg a "$about" \

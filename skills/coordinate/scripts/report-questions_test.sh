@@ -462,6 +462,15 @@ for blank in '' ' \n'; do
         bad "empty content '$blank': a failed read that stops the run" "exit $RC, [$OUT]: $(cat "$T/err")"
     fi
 done
+# So is an empty answer for the open questions themselves.
+for blank in '' ' \n'; do
+    empty_pre() { open_pre; printf "$blank" > "$(KD open-fleet)/$S.json"; }
+    PRE=empty_pre OPEN="$QA:w1"
+    run "holding none w1" "Done." "$WORKER"
+    eq "empty open questions '$blank': a failed read that stops the run" "2 " "$RC $OUT"
+    grep -q "koto gave an empty answer for the open questions at $S" "$T/err" \
+        && ok "  ... and says so" || bad "  ... and says so" "$(cat "$T/err")"
+done
 PRE=open_pre
 # The contract with decision-render.sh: an escalation it renders to this
 # coordinator names each identity; the question the lower coordinator passed

@@ -212,7 +212,11 @@
 # anything is written, one `koto decisions open --at` read must list each ID
 # as raised by this run (or a session it continues) and still open: a closed
 # question, or one another session raised, is refused (65) with nothing
-# written; koto lets only a question's raiser withdraw it. --covers on a rule
+# written; koto lets only a question's raiser withdraw it. When that read
+# fails, the row is written all the same, since it holds a person's words: no
+# ID is withdrawn, stderr says the read failed and names the command that
+# finishes each, and the exit is 14. An empty answer from koto for the open
+# questions counts as a failed read. --covers on a rule
 # row or any other mode, or an ID that isn't an identity, is a usage error
 # (64). Once the row is written, each ID is withdrawn with `shirabe question
 # withdraw ID --in S --reason R`, R built here from the row: the Owner's word,
@@ -578,6 +582,8 @@ INFERRED= HAS_INFERRED=0
 RIDS=
 # --covers' question identities, one per line.
 COVERS= COVERS_REASON= COVERS_FAILED=0
+# Why the run's open questions couldn't be read for --covers; empty when they were.
+COVERS_UNREAD=
 SHIRABE=${SHIRABE_BIN:-shirabe}
 # A question identity as shirabe question prints it (owed-answer.sh's).
 RE_IDENTITY='^[A-Za-z0-9][A-Za-z0-9._-]{0,127}/[0-9]{12}$'
@@ -1087,19 +1093,30 @@ refuse() { echo "$PROG: refused: $*" >&2; exit 65; }
 # ---- an event row's questions (--covers) ------------------------------------
 # run_open_read: the open questions this run raised and that wait elsewhere or
 # on it, from one `koto decisions open --at` read (the run and the sessions it
-# continues), as `<identity>` lines in $WD/own-open.txt. Returns 1, writing
-# nothing, when koto can't be read.
+# continues), as `<identity>` lines in $WD/own-open.txt. Returns 1, with the
+# reason in $WD/open.err, when koto can't be read.
 run_open_read() {
     "$KOTO" decisions open --at="$SESSION" > "$WD/open.json" 2> "$WD/open.err" < /dev/null || return 1
+    if lib_answer_empty "$WD/open.json"; then
+        echo "koto gave an empty answer for the open questions at $SESSION" > "$WD/open.err"
+        return 1
+    fi
     jq -r '.questions[]? | select(.relation == "raised" or .relation == "both") | .identity // empty' \
-        "$WD/open.json" > "$WD/own-open.txt" 2> /dev/null || return 1
+        "$WD/open.json" > "$WD/own-open.txt" 2> /dev/null \
+        || { echo "koto's open questions are not JSON" > "$WD/open.err"; return 1; }
 }
 # covers_checks: every --covers identity is open and raised by this run, or
 # the write is refused (65) with nothing written: koto lets only a question's
 # raiser, or a session continuing it, withdraw it, and a closed question has
-# nothing left to withdraw.
+# nothing left to withdraw. When the open questions can't be read, none of
+# this is known: COVERS_UNREAD says why, the row is written and nothing is
+# withdrawn.
 covers_checks() {
-    run_open_read || lib_die2 "cannot read this run's open questions: $(head -1 "$WD/open.err" | lib_scrub)"
+    if ! run_open_read; then
+        COVERS_UNREAD=$(head -1 "$WD/open.err" | lib_scrub)
+        COVERS_UNREAD=${COVERS_UNREAD:-koto gave no reason}
+        return 0
+    fi
     while IFS= read -r CID; do
         [ -n "$CID" ] || continue
         grep -qxF "$CID" "$WD/own-open.txt" && continue
@@ -1993,11 +2010,15 @@ core_write
 LIB_DRIVER_TAIL="this entry wasn't written, but the record write before it was"
 # The row is written, so each question it covers is withdrawn now, with the
 # reason naming it: the owner's list stops showing a question the run has
-# already acted on (shirabe#2356). A withdrawal that fails leaves the row
-# and says how to finish; the exit is 14 once the entries are told.
+# already acted on (shirabe#2356). A withdrawal that fails, or one not tried
+# because the open questions couldn't be read, leaves the row and says how to
+# finish; the exit is 14 once the entries are told.
 while IFS= read -r CID; do
     [ -n "$CID" ] || continue
-    if WOUT=$("$SHIRABE" question withdraw "$CID" --in "$SESSION" --reason "$COVERS_REASON" < /dev/null); then
+    if [ -n "$COVERS_UNREAD" ]; then
+        echo "$PROG: the row $SID was written, but this run's open questions couldn't be read ($COVERS_UNREAD), so $CID wasn't withdrawn; once koto lists it as this run's and open, withdraw it with: shirabe question withdraw $CID --in $SESSION --reason $(printf '%q' "$COVERS_REASON")" >&2
+        COVERS_FAILED=1
+    elif WOUT=$("$SHIRABE" question withdraw "$CID" --in "$SESSION" --reason "$COVERS_REASON" < /dev/null); then
         printf 'withdrawn=%s entry=%s\n' "$CID" "$(printf '%s' "$WOUT" | jq -r '.entry // ""' 2> /dev/null)"
     else
         echo "$PROG: the row $SID was written, but $CID wasn't withdrawn; withdraw it with: shirabe question withdraw $CID --in $SESSION --reason $(printf '%q' "$COVERS_REASON")" >&2

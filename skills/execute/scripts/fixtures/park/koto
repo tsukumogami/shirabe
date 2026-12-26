@@ -3,9 +3,10 @@
 # decision records from the directory KOTO_STUB_DIR, which each case writes
 # from recorded fixtures. Content written as <id>.refused in place of
 # <id>.json is refused as koto refuses incomplete content: the file on stdout,
-# exit 2. `decisions open` prints the file open, and a pin or a cancel does
+# exit 2. `decisions open` and `decisions show` print the files open and show, a
+# file keys replaces the listed context keys, and a pin or a cancel does
 # nothing but reach the log. It answers only the calls park.sh,
-# parked-state.sh, retire-batch.sh retire (with no question to retire) and
+# parked-state.sh, retire-batch.sh retire (withdrawing no question) and
 # decide-first-gate.sh --from make; anything else exits 70 naming it.
 set -u
 D="${KOTO_STUB_DIR:?KOTO_STUB_DIR is not set}"
@@ -13,6 +14,7 @@ enc() { printf '%s' "$1" | sed 's|/|%2F|g'; }
 [ -n "${KOTO_STUB_LOG:-}" ] && printf '%s\n' "$*" >> "$KOTO_STUB_LOG"
 case "${1:-} ${2:-}" in
 "context list")
+    [ -f "$D/keys" ] && { cat "$D/keys"; exit 0; }
     mkdir -p "$D/ctx/$3"
     ls "$D/ctx/$3" | sed 's|%2F|/|g' | jq -R -s -c 'split("\n") | map(select(. != ""))'
     ;;
@@ -55,6 +57,9 @@ case "${1:-} ${2:-}" in
     ;;
 "decisions open")
     cat "$D/open"
+    ;;
+"decisions show")
+    cat "$D/show"
     ;;
 "session pin" | "cancel "*)
     ;;

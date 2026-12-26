@@ -54,9 +54,9 @@
 #                  or `none`; reason appends once; cited answers 0 and 1;
 #                  check refuses a step the PLAN does not hold; both mark
 #                  --own and check fail on an empty answer for the content
-#   retire-batch   retire fails on an empty answer for the open questions,
-#                  with no snapshot, pin or cancel; a list with no questions
-#                  retires the batch
+#   retire-batch   retire fails on an empty answer to a read it makes before
+#                  the snapshot, with no snapshot, pin or cancel; a list with
+#                  no questions retires the batch
 #
 # Usage: bash skills/execute/scripts/decide-first-routes_test.sh
 #   The merge-base is taken with DECIDE_FIRST_BASE, else origin/$GITHUB_BASE_REF,
@@ -634,29 +634,51 @@ for blank in '' ' \n'; do
     fi
 done
 
-# retire-batch.sh retire, on koto's answer for the owner's open questions.
+# retire-batch.sh retire, with one read before the snapshot answered by <text>.
+# The batch has one open owner question, closed again by the time retire would
+# withdraw it, so no case reaches shirabe.
 SNAP="$WORK/retire.json"
-retire_on() {
+RQ="$RUN/00000001"
+retire_on() { # retire_on <stand-in file> <text>
+    local id
     reset
     rm -f "$SNAP"
-    printf "$1" > "$KOTO_STUB_DIR/open"
+    id=$(printf '%s' "$RQ" | sed 's|/|%2F|g')
+    mkdir -p "$KOTO_STUB_DIR/children" "$KOTO_STUB_DIR/content" "$KOTO_STUB_DIR/history"
+    printf '{"questions":[{"identity":"%s","session":"%s","need":"decision"}]}\n' "$RQ" "$RUN" > "$KOTO_STUB_DIR/open"
+    printf '{"ask":"Which store?","label":"store"}\n' > "$KOTO_STUB_DIR/content/$id.json"
+    printf '{"open":false}\n' > "$KOTO_STUB_DIR/history/$id.json"
+    printf '{"decision":{"evidence":[]}}\n' > "$KOTO_STUB_DIR/show"
+    printf '[]\n' > "$KOTO_STUB_DIR/keys"
+    printf '[]\n' > "$KOTO_STUB_DIR/children/$RUN.json"
+    printf "$2" > "$KOTO_STUB_DIR/$1"
     OUT=$(bash "$WORK/tree/skills/execute/scripts/retire-batch.sh" retire "$RUN" "$SNAP" 2> "$WORK/retire.err"); RC=$?
 }
-for blank in '' ' \n'; do
-    retire_on "$blank"
-    eq "retire-batch.sh retire on the open-questions answer '$blank': 2, nothing on stdout" "2|" "$RC|$OUT"
-    if grep -q "could not list the owner's open questions: koto gave an empty answer" "$WORK/retire.err"; then
-        pass "retire-batch.sh retire says the open-questions answer '$blank' was empty"
-    else
-        fail "retire-batch.sh retire on the open-questions answer '$blank': $(cat "$WORK/retire.err")"
-    fi
-    if [ -e "$SNAP" ] || grep -qE '^(session pin|cancel) ' "$KOTO_STUB_LOG"; then
-        fail "retire-batch.sh retire wrote, pinned or cancelled on the open-questions answer '$blank': $(cat "$KOTO_STUB_LOG")"
-    else
-        pass "retire-batch.sh retire writes no snapshot, pins and cancels nothing on the open-questions answer '$blank'"
-    fi
-done
-retire_on '{"questions":[]}\n'
+retire_stops() { # retire_stops <stand-in file> <read> <message>
+    local blank
+    for blank in '' ' \n'; do
+        retire_on "$1" "$blank"
+        eq "retire-batch.sh retire on the $2 answer '$blank': 2, nothing on stdout" "2|" "$RC|$OUT"
+        if grep -qF "$3: koto gave an empty answer" "$WORK/retire.err"; then
+            pass "retire-batch.sh retire says the $2 answer '$blank' was empty"
+        else
+            fail "retire-batch.sh retire on the $2 answer '$blank': $(cat "$WORK/retire.err")"
+        fi
+        if [ -e "$SNAP" ] || grep -qE '^(session pin|cancel) ' "$KOTO_STUB_LOG"; then
+            fail "retire-batch.sh retire wrote, pinned or cancelled on the $2 answer '$blank': $(cat "$KOTO_STUB_LOG")"
+        else
+            pass "retire-batch.sh retire writes no snapshot, pins and cancels nothing on the $2 answer '$blank'"
+        fi
+    done
+}
+retire_stops open open-questions "could not list the owner's open questions"
+retire_stops keys context-list "could not read $RUN's parked steps"
+retire_stops "children/$RUN.json" children "could not list the children of $RUN"
+retire_stops show decisions-show "could not read the record of $RQ"
+retire_on keys '[]\n'
+eq "retire-batch.sh retire with every read answered retires the batch" "0|retired=$RUN" "$RC|$OUT"
+eq "retire-batch.sh retire with every read answered keeps the question in the snapshot" "$RQ" "$(jq -r '.questions[].identity' "$SNAP")"
+retire_on open '{"questions":[]}\n'
 eq "retire-batch.sh retire on a list with no questions retires the batch" "0|retired=$RUN" "$RC|$OUT"
 eq "retire-batch.sh retire on a list with no questions writes a snapshot with none" "$RUN 0" "$(jq -r '"\(.batch) \(.questions | length)"' "$SNAP")"
 eq "retire-batch.sh retire on a list with no questions pins, then cancels" "session cancel" "$(grep -E '^(session pin|cancel) ' "$KOTO_STUB_LOG" | cut -d' ' -f1 | tr '\n' ' ' | sed 's/ $//')"

@@ -870,6 +870,16 @@ eq "  ... each with its raiser and an age in minutes" "w2|yes" "$(printf '%s' "$
 : > "$KOTO_STORE/decisions/open-fail"
 oq
 eq "--open-questions: a koto read that fails is exit 2, never none open" "2|" "$RC|$OUT"
+rm -f "$KOTO_STORE/decisions/open-fail"
+for blank in '' $' \n'; do
+    koto_open "$blank"
+    oq
+    eq "--open-questions: an empty answer ('$(printf '%q' "$blank")') is exit 2, never none open" "2|" "$RC|$OUT"
+    grep -q "koto gave an empty answer for the open questions" "$T/err" && ok "  ... and says so" || bad "  ... and says so" "$(cat "$T/err")"
+done
+koto_open "{\"at\":\"$S\",\"questions\":[],\"v\":1}"
+oq
+eq "--open-questions: a list with no questions is none open, exit 0" '0 {"questions":[],"unhandled":[]}' "$RC $OUT"
 
 echo "== compaction =="
 setup "[$(E 1 settled '{outcome: "wait; reason: r", decided_by: "a person", verdict: "settle", evidence: "2026-09-26T07:40Z dispatcher [20260926T070000Z wait 3]: mixed"}'), $(E 2 proposed)]"

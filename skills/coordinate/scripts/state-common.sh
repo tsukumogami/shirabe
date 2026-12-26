@@ -409,10 +409,11 @@ lib_content_incomplete() {
     [ "$(jq -r '.code == "invalid_decision" and .reason == "content_mismatch"' "$1")" = true ]
 }
 
-# lib_content_empty <file>: whether <file>, what a `koto decisions content
-# read` that exited 0 printed, is empty or white space alone. An empty answer
-# from koto for a question's content counts as a failed read.
-lib_content_empty() {
+# lib_answer_empty <file>: whether <file>, what a koto read that exited 0
+# printed, is empty or white space alone. An empty answer from koto for the
+# open questions or a question's content counts as a failed read: with nothing
+# to list koto still prints its JSON.
+lib_answer_empty() {
     ! grep -q '[^[:space:]]' "$1"
 }
 

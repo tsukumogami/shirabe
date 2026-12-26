@@ -26,7 +26,8 @@
 #       the entry holding the identity (null for none); handled is true when
 #       that entry is escalated, queued for escalation or held (Verdict hold).
 #       Exit 0 when every one is handled, 1 when any is not (each listed in
-#       unhandled), 2 when a read failed. Read-only: a closing step calls it
+#       unhandled), 2 when a read failed, an empty answer from koto for the
+#       open questions included. Read-only: a closing step calls it
 #       to refuse while a question addressed to the coordinator waits on
 #       nothing. Its age_minutes is null for a raise time koto gives that
 #       doesn't read as a time
@@ -399,6 +400,10 @@ open-questions)
     AT=${RS_SESSION:-$SESSION}
     [ -n "$AT" ] || lib_die2 "no session to read the open questions at"
     koto_read "$WD/open.json" decisions open --at "$AT"
+    if lib_answer_empty "$WD/open.json"; then
+        printf 'koto gave an empty answer for the open questions at %s\n' "$AT" > "$WD/koto.err"
+        koto_failed decisions open
+    fi
     jq -c -L "$HERE" --arg s "$AT" --slurpfile o "$WD/open.json" 'include "state-schema";
       (.decisions.entries // []) as $es
       | [($o[0].questions // [])[] | select(.addressee.kind == "session" and .addressee.name == $s)]
@@ -420,7 +425,7 @@ read)
     ID=$(printf '%s' "$E" | jq -r -L "$HERE" 'include "state-schema"; d_identity')
     if [ -n "$ID" ]; then
         if "$KOTO" decisions content read "$ID" > "$WD/content.json" 2> "$WD/koto.err"; then
-            if lib_content_empty "$WD/content.json"; then
+            if lib_answer_empty "$WD/content.json"; then
                 printf 'koto gave an empty answer for the content of %s\n' "$ID" > "$WD/koto.err"
                 koto_failed decisions content
             fi
