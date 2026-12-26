@@ -108,7 +108,9 @@ EOF
 # let read checks is refused (HTTP 403, no rate limit), the pull request
 # route still answering; $WW/runs.body and $WW/status.body are the whole body
 # of that route's answer, in place of the fixture's, $WW/runs.only naming the
-# one head it is for. $WW/ghslow holds how many seconds every call takes.
+# one head it is for. $WW/flows.json is the answer on the head's workflow runs,
+# which checks-read.sh reads only for a head that looks failed, $WW/flows.502 and
+# $WW/flows.refuse a server error and a refusal there. $WW/ghslow holds how many seconds every call takes.
 # $WW/ghhang holds how many calls from here on don't return, each one's process id
 # going into $WW/hung; they give up after 50 seconds, so a watcher with no
 # deadline of its own fails its case and doesn't stop the suite.
@@ -173,6 +175,11 @@ case "$route" in
         r=${route#repos/}; r=${r%/commits/*}; h=${route#*/commits/}; h=${h%%/*}
         jq -c --arg r "$r" --arg h "$h" '[to_entries[] | select((.key | startswith($r + "#")) and .value.head == $h) | .value.statuses] | first // []
             | {sha: $h, total_count: length, statuses: .}' "$WW/prs.json" | pages ;;
+    repos/*/actions/runs\?head_sha=*)
+        [ -e "$WW/flows.refuse" ] && { echo "gh: Resource not accessible by personal access token secret-body-text (HTTP 403)" >&2; exit 1; }
+        [ -e "$WW/flows.502" ] && { echo "gh: Bad Gateway secret-body-text (HTTP 502)" >&2; exit 1; }
+        [ -e "$WW/flows.json" ] || { echo "gh stub: no workflow runs in the fixture: $route" >&2; exit 9; }
+        pages < "$WW/flows.json" ;;
     *) echo "gh stub: unexpected route: $route" >&2; exit 9 ;;
 esac
 EOF
@@ -194,6 +201,22 @@ OTHER=$((ME + 1))
 
 run_check() { check_run '"completed"' "\"$1\"" "\"$2\""; }
 check_run() { printf '{"name":"ci","status":%s,"conclusion":%s,"completed_at":%s}' "$1" "$2" "$3"; }
+# act <run> <name> <conclusion|null> <time>: a check run of that workflow run,
+# still going when the conclusion is null. flow <id> <workflow> <event>
+# <status> <conclusion|null> <created>: a workflow run at the head, and flows
+# <flow>...: GitHub's answer listing them.
+act() {
+    jq -nc --argjson r "$1" --arg n "$2" --arg c "$3" --arg t "$4" '{name: $n, id: ($r * 100 + ($n | length)),
+        status: (if $c == "null" then "in_progress" else "completed" end), conclusion: (if $c == "null" then null else $c end),
+        completed_at: (if $c == "null" then null else $t end), app: {slug: "github-actions"}, check_suite: {id: (9000 + $r)},
+        details_url: "https://github.com/acme/widgets/actions/runs/\($r)/job/1"}'
+}
+flow() {
+    jq -nc --argjson i "$1" --argjson w "$2" --arg e "$3" --arg s "$4" --arg c "$5" --arg t "$6" '{id: $i, workflow_id: $w,
+        name: "flow \($w)", event: $e, status: $s, conclusion: (if $c == "null" then null else $c end), created_at: $t,
+        check_suite_id: (9000 + $i), html_url: "https://github.com/acme/widgets/actions/runs/\($i)"}'
+}
+flows() { printf '%s\n' "$@" | jq -sc '{total_count: length, workflow_runs: .}' > "$WW/flows.json"; }
 status_ctx() { printf '{"context":"ci/ext","state":"%s","created_at":"%s"}' "$1" "$2"; }
 # pr <key> <state> <head> <check-json>...: put one pull request in the
 # fixture; a check with a context is a status, any other a check run.
@@ -563,6 +586,79 @@ watch --bound-secs 20
 eq "a pull request GitHub answers 404 is a checks-error with no head" \
     "0 cause=checks-error unit=alpha pr=https://github.com/acme/widgets/pull/12 head=none detail=gh-exit-1,http-404 cursor=w1:0:" "$RC $OUT"
 [ ! -e "$KEPT" ] && ok "  ... which leaves no time, for there was no good read" || bad "  ... which leaves no time, for there was no good read" "$(cat "$KEPT")"
+
+echo "== a run a later run replaced =="
+# head_reads <what> <passed|failed|none> <calls>: what one read of the head
+# finds (none: no finish, so the ring on the second slice ends the watch) and
+# how many GitHub calls it took.
+head_reads() {
+    slices 2
+    case "$OUT" in
+        cause=checks\ *) GOT=${OUT##* result=}; GOT=${GOT%% *} ;;
+        cause=ring\ *) GOT=none ;;
+        *) GOT=$OUT ;;
+    esac
+    eq "$1" "0 $2 $3" "$RC $GOT $(calls)"
+}
+PRW="acme/widgets#12"
+T1=2026-09-26T09:00:00Z T2=2026-09-26T09:05:00Z
+fresh "$ONE"
+pr "$PRW" OPEN "$SHA_HEAD" "$(act 101 build cancelled $T1)" "$(act 101 summary failure $T1)" \
+    "$(act 102 build success $T2)" "$(act 102 summary success $T2)"
+flows "$(flow 101 7 pull_request completed cancelled $T1)" "$(flow 102 7 pull_request completed success $T2)"
+head_reads "a cancelled run's checks, a failed summary job among them, drop out once a later run passed" passed 4
+fresh "$ONE"
+pr "$PRW" OPEN "$SHA_HEAD" "$(act 101 build failure $T1)" "$(act 102 build success $T2)"
+flows "$(flow 101 7 pull_request completed failure $T1)" "$(flow 102 7 pull_request completed success $T2)"
+head_reads "a failed check that a later run ran again and passed drops out" passed 4
+fresh "$ONE"
+pr "$PRW" OPEN "$SHA_HEAD" "$(act 101 build success $T1)" "$(act 102 build failure $T2)"
+flows "$(flow 101 7 pull_request completed success $T1)" "$(flow 102 7 pull_request completed failure $T2)"
+head_reads "a failure in the latest run is failed" failed 4
+fresh "$ONE"
+pr "$PRW" OPEN "$SHA_HEAD" "$(act 101 build cancelled $T1)"
+flows "$(flow 101 7 pull_request completed cancelled $T1)"
+head_reads "a cancelled run nothing replaced is failed" failed 4
+fresh "$ONE"
+pr "$PRW" OPEN "$SHA_HEAD" "$(act 101 build failure $T1)" "$(act 102 build success $T2)"
+flows "$(flow 101 7 pull_request completed failure $T1)" "$(flow 102 8 pull_request completed success $T2)"
+head_reads "a check of the same name in another workflow doesn't clear a failure" failed 4
+flows "$(flow 101 7 pull_request completed failure $T1)" "$(flow 102 7 push completed success $T2)"
+rm -f "$WW/gh.calls"
+head_reads "  ... nor one in the same workflow under another event" failed 4
+for C in failure timed_out; do
+    fresh "$ONE"
+    pr "$PRW" OPEN "$SHA_HEAD" "$(act 101 build $C $T1)" "$(act 102 build cancelled $T2)"
+    flows "$(flow 101 7 pull_request completed failure $T1)" "$(flow 102 7 pull_request completed cancelled $T2)"
+    head_reads "a check that ended $C isn't cleared by a later run that was cancelled" failed 4
+    fresh "$ONE"
+    pr "$PRW" OPEN "$SHA_HEAD" "$(act 101 build $C $T1)" "$(act 102 build skipped $T2)" "$(act 102 lint success $T2)"
+    flows "$(flow 101 7 pull_request completed failure $T1)" "$(flow 102 7 pull_request completed success $T2)"
+    head_reads "  ... nor by one that skipped it" failed 4
+done
+fresh "$ONE"
+pr "$PRW" OPEN "$SHA_HEAD" "$(act 101 build cancelled $T1)"
+flows "$(flow 101 7 pull_request completed cancelled $T1)" "$(flow 102 7 pull_request queued null $T2)"
+head_reads "a later run that has listed no check yet leaves the head unfinished" none 4
+pr "$PRW" OPEN "$SHA_HEAD" "$(act 101 build failure $T1)" "$(act 102 build null $T2)"
+rm -f "$WW/gh.calls"
+head_reads "  ... and one whose check is still going does too, with no read of the runs" none 3
+fresh "$ONE"
+pr "$PRW" OPEN "$SHA_HEAD" "$(act 101 build failure $T1)" "$(act 102 build success $T2)"
+flows "$(flow 101 7 pull_request completed failure $T1)" "$(flow 102 7 pull_request completed success $T2)"
+touch "$WW/flows.502"
+head_reads "workflow runs that can't be read (HTTP 502) are no finish" none 4
+rm -f "$WW/flows.502" "$WW/gh.calls"; touch "$WW/flows.refuse"
+head_reads "  ... and runs GitHub refuses the token leave the head failed" failed 4
+rm -f "$WW/flows.refuse" "$WW/gh.calls"
+jq -c '.total_count = 3' "$WW/flows.json" > "$WW/flows.new" && mv "$WW/flows.new" "$WW/flows.json"
+head_reads "  ... and a list shorter than GitHub's own count is no finish" none 4
+fresh "$ONE"
+pr "$PRW" OPEN "$SHA_HEAD" "$(act 101 build success $T1)" "$(act 102 build success $T2)"
+head_reads "a green head is read in three calls, its runs not asked for" passed 3
+fresh "$ONE"
+pr "$PRW" OPEN "$SHA_HEAD" "$(act 101 build success $T1)" "$(status_ctx failure $T2)"
+head_reads "  ... and so is one whose only failure is no workflow's" failed 3
 
 echo "== a pull request GitHub can't read beside another's finish =="
 TWO=$(jq -nc --argjson a "$(holding alpha '{"unit": "Feature 1", "pull_request": "[#11](https://github.com/acme/widgets/pull/11)"}')" \
