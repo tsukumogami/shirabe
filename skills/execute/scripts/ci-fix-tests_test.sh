@@ -385,6 +385,41 @@ eq "no argument: exit 64" 64 "$RC"
 run "../x"
 eq "a bad session name: exit 64" 64 "$RC"
 
+echo "--- --child-for"
+# step-1 changed the test, step-2 only production code, and step-2 counted last.
+# step-1's stored list is an earlier lap's: it doesn't name the test.
+git checkout -q -b picks "$C0"
+echo one >> tests/greet_test.sh && git commit -q -am "test: step 1"
+P1=$(git rev-parse HEAD)
+echo two >> greet.sh && git commit -q -am "feat: step 2"
+P2=$(git rev-parse HEAD)
+echo three >> tests/greet_test.sh && git commit -q -am "fix: a late edit"
+child p20 p20.step-1 "$P1"
+START=$P1 child p20 p20.step-2 "$P2"
+printf 'README.md\n' > "$STORE/children/p20.step-1/changed_paths.txt"
+printf 'tests/greet_test.sh\n' > "$STORE/children/p20.step-2/changed_paths.txt"
+run p20 --child-for tests/greet_test.sh
+eq "the child whose commits changed the test, whatever the stored lists say" "0 p20.step-1" "$RC $OUT"
+run p20 --child-for tests/none_test.sh
+eq "a test no child changed: the child counted last" "0 p20.step-2" "$RC $OUT"
+P3=$(git rev-parse HEAD)
+echo four >> greet.sh && git commit -q -am "feat: step 4"
+P4=$(git rev-parse HEAD)
+START=$P2 child p20 p20.step-3 "$P3"
+START=$P3 child p20 p20.step-4 "$P4"
+run p20 --child-for tests/greet_test.sh
+eq "a test two children changed: the one that changed it last" "0 p20.step-3" "$RC $OUT"
+echo five >> tests/greet_test.sh && git commit -q -am "fix: a round"
+START=$P4 child p20 p20.step-1-fix-1 "$(git rev-parse HEAD)"
+run p20 --child-for tests/greet_test.sh
+eq "a fix round that changed it since is the newest" "0 p20.step-1-fix-1" "$RC $OUT"
+mkdir -p "$STORE/p21"
+run p21 --child-for tests/greet_test.sh
+eq "no counted child: exit 2" "2 " "$RC $OUT"
+run p20 --child-for ""
+eq "an empty path: exit 64" 64 "$RC"
+git checkout -q shared
+
 echo "--- it writes nothing"
 eq "no koto write was attempted" "" "$(cat "$SHIM_LOG")"
 eq "HEAD unchanged" "$C3" "$(git rev-parse HEAD)"

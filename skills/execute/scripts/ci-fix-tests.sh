@@ -13,12 +13,19 @@
 # ci_monitor tells the two apart.
 #
 # Usage: ci-fix-tests.sh <execute session> [--head <sha>] [--default <rev>]
+#                        [--child-for <path>]
 #
 #   --head     the commit to judge, the checkout's HEAD without it. "HEAD" below
 #              means this commit.
 #   --default  where the default branch stood, without it the branch as it is
 #              now. pr-head-tests.sh names it for a merged pull request, whose
 #              commits the default branch may already hold.
+#   --child-for  judge nothing: print the child a fix round for <path> starts
+#              from, and exit 0. It is the child whose stretch holds the newest
+#              commit that changed the path, else the child counted closest to
+#              HEAD. It goes by the commits, not by a child's
+#              changed_paths.txt, which says what one lap of that child
+#              recorded. With no counted child it exits 2.
 #
 # Counting is by stretch. Each child of the session (`koto workflows
 # --children`, which lists every fix round too, since a round is started under
@@ -76,19 +83,20 @@ START_KEY=impl_base
 RULES_KEY=review_level_rules.tsv
 GROUP_KEY=step_group.jsonl
 
-usage() { echo "usage: ci-fix-tests.sh <execute session> [--head <sha>] [--default <rev>]" >&2; exit 64; }
+usage() { echo "usage: ci-fix-tests.sh <execute session> [--head <sha>] [--default <rev>] [--child-for <path>]" >&2; exit 64; }
 undecided() { echo "ci-fix-tests: $*" >&2; exit 2; }
 
 [ $# -ge 1 ] || usage
 SESSION=$1
 shift
-AT=HEAD MAIN=""
+AT=HEAD MAIN="" CHILD_FOR=""
 while [ $# -gt 0 ]; do
     [ $# -ge 2 ] || usage
     case "$1=$2" in
-        --head=|--default=|--*=-*) usage ;;
+        --head=|--default=|--child-for=|--*=-*) usage ;;
         --head=*) AT=$2 ;;
         --default=*) MAIN=$2 ;;
+        --child-for=*) CHILD_FOR=$2 ;;
         *) usage ;;
     esac
     shift 2
@@ -159,7 +167,7 @@ child_key() {
     VALUE=$(printf '%s' "$VALUE" | tr -d '[:space:]')
 }
 
-# The stretches: $WORK/covered lists every commit in one.
+# The stretches: $WORK/covered lists every commit in one, with its child.
 NEWEST_CHILD="" NEWEST_DIST=""
 : > "$WORK/covered"
 while IFS= read -r child; do
@@ -190,12 +198,23 @@ while IFS= read -r child; do
     [ -n "$start" ] || undecided "$child recorded no $start_name, so nothing says where its commits start"
     commit_of "$child" "$end_name" "$end"
     commit_of "$child" "$start_name" "$start"
-    git rev-list "$start..$end" >> "$WORK/covered" 2>/dev/null || undecided "could not list the commits from $start to $end"
+    git rev-list "$start..$end" > "$WORK/stretch" 2>/dev/null || undecided "could not list the commits from $start to $end"
+    awk -v c="$child" '{ print $1 "\t" c }' "$WORK/stretch" >> "$WORK/covered"
     dist=$(git rev-list --count "$end..$HEAD" 2>/dev/null) || undecided "could not count the commits from $end to HEAD"
     if [ -z "$NEWEST_DIST" ] || [ "$dist" -lt "$NEWEST_DIST" ]; then
         NEWEST_CHILD=$child NEWEST_DIST=$dist
     fi
 done < "$WORK/children.txt"
+
+if [ -n "$CHILD_FOR" ]; then
+    [ -n "$NEWEST_CHILD" ] || undecided "no child recorded a $COUNTED_KEY"
+    git log --first-parent --diff-merges=first-parent --format=%H "$HEAD" -- ":(top,literal)$CHILD_FOR" > "$WORK/touched" 2>"$WORK/git.err" \
+        || undecided "could not read the commits that changed $CHILD_FOR: $(head -c 300 "$WORK/git.err")"
+    owner=$(LC_ALL=C awk 'FILENAME == ARGV[1] { child[$1] = $2; next } $1 in child { print child[$1]; exit }' "$WORK/covered" "$WORK/touched") \
+        || undecided "could not match the commits that changed $CHILD_FOR to a child"
+    printf '%s\n' "${owner:-$NEWEST_CHILD}"
+    exit 0
+fi
 
 rc=1
 if [ -n "$NEWEST_CHILD" ]; then

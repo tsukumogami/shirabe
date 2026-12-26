@@ -277,7 +277,8 @@ Resolved inline.
   Since shirabe#3427 the gate stands on every way on for an open pull request,
   runs through `pr-head-tests.sh` on the pull request's own head, and counts by
   stretch: each session covers the commits from its `impl_base` to its
-  `counted_head`.
+  `counted_head`. `ci-fix-tests.sh --child-for <path>` names the child a round
+  starts from, by the commits in those stretches.
 
 #### Alternatives
 

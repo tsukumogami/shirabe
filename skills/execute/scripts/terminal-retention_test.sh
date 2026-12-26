@@ -776,6 +776,75 @@ else
     fail "a PR merged elsewhere: merge_verdict [$(k context get execute-payload-merged-elsewhere merge_verdict 2>/dev/null)]"
 fi
 
+# Merged elsewhere at a head pushed after the judged one, with two test files
+# changed (shirabe#3427): the run isn't held, and the command run_brief's
+# directive gives, run as it stands there, names each of them for the report.
+gh_fixture merged-late
+at_ci_monitor merged-late
+late_view() {
+    jq -nc --arg head "$1" --arg m "$2" '{state: "MERGED", isDraft: false, mergeStateStatus: "UNKNOWN",
+        reviewDecision: "", headRefOid: $head, baseRefName: "main", changedFiles: 2, mergeCommit: {oid: $m},
+        commits: [{oid: $head, committedDate: ((now - 600) | todate)}]}' > "$GH_FIX/view.out"
+}
+LATE_TREE=$(cd "$FIXREPO" && blob=$(echo false | git hash-object -w --stdin) \
+    && printf '100644 blob %s\ta_test.sh\n100644 blob %s\tb_test.sh\n' "$blob" "$blob" | git mktree)
+LATE=$(cd "$FIXREPO" && git commit-tree -p "$HEAD_SHA" -m "fix: two late edits" "$LATE_TREE")
+LANDED=$(cd "$FIXREPO" && git commit-tree -p main -m "squashed" "$LATE_TREE")
+jq -nc --arg url "$PR_URL" '[{number: 7, url: $url, state: "MERGED", isCrossRepository: false,
+    author: {login: "octo"}, baseRefName: "main", headRefName: "impl/probe"}]' > "$GH_FIX/list.out"
+late_view "$LATE" "$LANDED"
+echo 'MERGED' > "$GH_FIX/state.out"
+RESP=$(k next execute-merged-late --no-cleanup 2>/dev/null)
+CMD=$(jq -r '.directive // ""' <<<"$RESP" | grep 'pr-head-tests\.sh name ')
+NAMED=$(cd "$FIXREPO" && sh -c "${CMD:-exit 9}" 2>/dev/null)
+if [ "$(state_of execute-merged-late)" = run_brief ] && [ "$NAMED" = "untested: a_test.sh
+untested: b_test.sh" ]; then
+    pass "run_brief's command names each test nobody judged, for the final report"
+else
+    fail "naming the tests: at [$(state_of execute-merged-late)], command [$CMD], printed [$NAMED]"
+fi
+late_view "$HEAD_SHA" "$(cd "$FIXREPO" && git commit-tree -p main -m "squashed" "$HEAD_SHA^{tree}")"
+NAMED=$(cd "$FIXREPO" && sh -c "${CMD:-exit 9}" 2>/dev/null)
+rc=$?
+if [ "$rc $NAMED" = "0 " ]; then
+    pass "merged at a head whose tests were all judged: the same command names nothing"
+else
+    fail "merged at a judged head: exit $rc, printed [$NAMED]"
+fi
+late_view "$LATE" "$LANDED"
+after_brief execute-merged-late --no-cleanup
+expect_payload "a PR merged elsewhere at a later head" execute-merged-late merged merged "" ""
+if [ "$(k context get execute-merged-late merged_head_unjudged 2>/dev/null)" = "$LATE" ]; then
+    pass "the merged head nobody judged is recorded"
+else
+    fail "merged_head_unjudged: [$(k context get execute-merged-late merged_head_unjudged 2>/dev/null)]"
+fi
+
+# The same two edits, on a merge only merge_confirm sees: the brief was written
+# before it, on a mergeable verdict, so SKILL.md's Exit Paths carries the
+# command. It is read from there and run with the values it names.
+gh_fixture merged-late-confirm
+at_ci_monitor merged-late-confirm true
+decide execute-merged-late-confirm '{"ci_outcome":"failing_fixed"}' --no-cleanup
+got=$(state_of execute-merged-late-confirm)
+late_view "$LATE" "$LANDED"
+jq -nc --arg url "$PR_URL" '[{number: 7, url: $url, state: "MERGED", isCrossRepository: false,
+    author: {login: "octo"}, baseRefName: "main", headRefName: "impl/probe"}]' > "$GH_FIX/list.out"
+decide execute-merged-late-confirm '{"merge_exec":"called","merge_line":"merge-called:squash:'"$HEAD_SHA"'"}' --no-cleanup
+expect_payload "from $got, a merge at a later head only merge_confirm saw" execute-merged-late-confirm merged merged "" ""
+got=$(k context get execute-merged-late-confirm merged_head_unjudged 2>/dev/null)
+CMD=$(tr '\n' ' ' < "$REPO_ROOT/skills/execute/SKILL.md" | tr -s ' ' | grep -o '`scripts/pr-head-tests\.sh name [^`]*`' | tr -d '`')
+CMD=${CMD/<session>/execute-merged-late-confirm}
+CMD=${CMD/<repos>/$(k context get execute-merged-late-confirm repos)}
+CMD=${CMD/<settled_branch>/$(k context get execute-merged-late-confirm settled_branch)}
+NAMED=$(cd "$FIXREPO" && bash -c "\"$REPO_ROOT/skills/execute\"/$CMD" 2>/dev/null)
+if [ "$got" = "$LATE" ] && [ "$NAMED" = "untested: a_test.sh
+untested: b_test.sh" ]; then
+    pass "SKILL.md's command names each test nobody judged, for a merge only merge_confirm saw"
+else
+    fail "SKILL.md's command: note [$got], command [$CMD], printed [$NAMED]"
+fi
+
 # The same merge, but the confirm read after it fails for its whole window. The
 # run has already read this PR as MERGED, and a failed read doesn't take that
 # back. The confirm step's own output says which read the answer rests on.

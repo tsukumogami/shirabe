@@ -22,8 +22,9 @@
 #        Every failure is a 2, a missing or invalid argument included, since a
 #        code no edge names would leave the run with no way on.
 #
-# name   for the final report of a merged pull request, which the `merged`
-#        directive runs when merge_confirm recorded merged_head_unjudged. When
+# name   for the final report of a merged pull request: run_brief's directive
+#        runs it on a `merged` verdict, and SKILL.md's Exit Paths when only
+#        merge_confirm saw the merge (merged_head_unjudged). When
 #        the pull request's head isn't `judged_head`, prints one
 #        `untested: <path>` line per test file nobody judged, or one `could not
 #        decide:` line saying why. The branch's commits are the ones the

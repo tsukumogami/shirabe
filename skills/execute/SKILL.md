@@ -887,7 +887,12 @@ line by `print-exit.sh`:
   coordination PR waits on a human. Either way the closing check and the
   run-end brief come first. A run that saw its merge can still end with
   something left in its checkout, or with no brief: read the result's `left`
-  and `no_brief`. The `merged` terminal is reached only with
+  and `no_brief`. On `outcome=merged`, when the run's
+  `merged_head_unjudged` key exists and `run_brief` didn't already have you do
+  it, run `scripts/pr-head-tests.sh name --session <session> --repo <repos>
+  --head-branch <settled_branch>`, the last two from the run's keys of those
+  names, and name each `untested: <path>` it prints in your final report. The
+  `merged` terminal is reached only with
   `--merge` and only once this run has read the PR as `MERGED`; for
   coordinated that is the coordination PR, whose merge comes **last** and is gated
   on `shirabe validate --merge-gate --mode=ready`. `exit: full-run` on its own
