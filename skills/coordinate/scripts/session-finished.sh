@@ -82,8 +82,8 @@
 #         open-for-person  the job record shows something open for a person
 #         blocked          the timeline ends blocked, or was since the last turn
 #         waiting          a message to the worker was never read, or was taken
-#                          up after its last turn and no turn followed; the
-#                          text names the time and what to do
+#                          up after its last turn and no turn followed; for the
+#                          second, the text names the time and what to do
 #         question         a question it raised, or one waiting on it, is open
 #         settling         something changed in the last 10 seconds: try again
 #         changed          its files changed during the checks: try again
