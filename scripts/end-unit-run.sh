@@ -59,9 +59,10 @@
 #                                         changed
 #   exit 1   cannot-end <name>: it ended, but its result didn't reach the
 #            request leg it answers: <why>
-#                                         koto says so only as a warning, which
-#                                         is on stderr too. Every other run was
-#                                         ended first. Whoever waits on that
+#                                         the leg is still open, or can't be
+#                                         read. <why> is koto's warning when it
+#                                         gave one, and is on stderr too. Every
+#                                         other run was ended first. Whoever waits on that
 #                                         leg still waits, and the same command
 #                                         again exits 0, since <name> is over by
 #                                         then. Once <why> is dealt with, `koto
@@ -270,30 +271,26 @@ unanswered() {
     [ -s "$W/unanswered" ] || printf '%s\t%s\n' "$1" "$2" >"$W/unanswered"
 }
 
-# answered <name>: <name> is over; did its result reach the request leg it
-# answers, if it answers one? koto only warns when it didn't, whatever its exit
-# status, and skill-session.sh drops the warning. So koto's words are used when
-# its last call left them, and otherwise the leg itself is read: a call can fail
-# although the session is over, and koto's cancel says nothing of a leg it leaves
-# open.
+# answered <name>: <name> is over; is the request leg it answers, if it answers
+# one, still open? The leg itself is read each time, since koto's warning alone
+# doesn't settle it: a call can fail although the session is over,
+# skill-session.sh drops the warning, a cancel gives none for a leg a coordinator
+# bound, and koto also warns about a leg of an abandoned request, which nobody
+# waits on. When koto's last call did warn, its words are the reason given.
 answered() {
     local w leg
     w=$(grep -E '^warning: (leg result promotion skipped|could not promote )' "$W/err" | head -n 1)
-    if [ -n "$w" ]; then
-        unanswered "$1" "${w#warning: }"
+    w=${w#warning: }
+    if ! "$KOTO" status "$1" >"$W/out" 2>"$W/err"; then
+        unanswered "$1" "${w:-koto cannot say which leg it answers: $(message)}"
         return
     fi
-    if ! "$KOTO" status "$1" >"$W/status" 2>"$W/err"; then
-        : >"$W/out"
-        unanswered "$1" "koto can't say which leg it answers: $(message)"
-        return
-    fi
-    leg=$(jq -r '.leg // empty | "\(.request_id):\(.leg_name)"' "$W/status" 2>/dev/null)
+    leg=$(jq -r '.leg // empty | "\(.request_id):\(.leg_name)"' "$W/out" 2>/dev/null)
     [ -n "$leg" ] || return 0
     if ! "$KOTO" request get "${leg%:*}" >"$W/out" 2>"$W/err"; then
-        unanswered "$1" "$(message)"
+        unanswered "$1" "${w:-$(message)}"
     elif jq -e --arg leg "${leg##*:}" '(.request // .).legs[$leg].disposition == "open"' "$W/out" >/dev/null 2>&1; then
-        unanswered "$1" "leg $leg is still open"
+        unanswered "$1" "${w:-leg $leg is still open}"
     fi
 }
 

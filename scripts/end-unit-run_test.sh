@@ -412,6 +412,25 @@ koto next scope-t1 --no-cleanup >/dev/null 2>&1
 eq "once the request can be read, one more tick of the run answers the leg" '"unit-ended"' \
     "$(koto request get "$REQ" 2>/dev/null | jq -c '(.request // .).legs.scope.result.payload.outcome')"
 
+# koto warns about a leg of an abandoned request too, but nobody waits on it.
+fresh abandoned-leg
+tree
+must koto request abandon-request "$REQ" --rationale "not needed any more"
+OUT=$(bash "$S" --session deliver-t1 2>"$T/err")
+eq "an abandoned request leaves nobody waiting: exit 0" "0 unit-ended deliver-t1" \
+    "$? $(printf '%s\n' "$OUT" | tail -n 1)"
+eq "with every run ended" "$ALL_ENDED" "$(states)"
+
+# koto can't say which leg a run that is over answers.
+fresh unreadable-status
+tree
+stand_in unreadable-status '    "next scope-t1 "*) : >"'"$T/unreadable-status/ended"'" ;;
+    "status scope-t1") [ ! -e "'"$T/unreadable-status/ended"'" ] || { echo "{\"error\":\"no such luck\"}"; exit 1; } ;;'
+OUT=$(KOTO_BIN="$STAND_IN" bash "$S" --session deliver-t1 2>"$T/err")
+eq "a run whose leg koto can't name is reported in koto's words" \
+    "1 cannot-end scope-t1: it ended, but its result didn't reach the request leg it answers: koto cannot say which leg it answers: no such luck" \
+    "$? $(printf '%s\n' "$OUT" | tail -n 1)"
+
 fresh unanswered-skill
 deliver_run deliver-t1
 REQ=$(koto request create --with-data '{"legs":[{"name":"decision","role":"decision","template":"skill-session.md","inputs":{}}]}' \
