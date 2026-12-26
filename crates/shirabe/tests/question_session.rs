@@ -8,7 +8,7 @@ mod question_support;
 
 use std::path::{Path, PathBuf};
 
-use question_support::{good, item, json, stored_of, Standin};
+use question_support::{good, item, json, stored_of, Broken, Standin};
 use serde_json::{json, Value};
 
 const HID: &str = "harness-one";
@@ -1160,6 +1160,38 @@ fn a_refused_answer_to_a_need_names_the_command_that_prompts_a_need() {
         !next.contains(&format!("render {identity}")),
         "a need named without --need has no prompt: {e}"
     );
+}
+
+/// The words a need is told apart by can't be read when its stored content is
+/// incomplete, so the hint names `render`, whether koto refuses to print that
+/// content or shirabe finds it.
+#[test]
+fn a_refused_answer_to_a_question_with_incomplete_content_still_says_where_to_answer() {
+    for how in [Broken::FoundHere, Broken::Refused] {
+        let s = Standin::new();
+        attempt(&s, &[]).assert().success();
+        s.picked_in(HID);
+        let raiser = format!("anchor-{HID}");
+        let identity = s.serve(&raiser, "000000000001", &stored_of(&good()), "");
+        s.write(
+            "fail",
+            "decisions answer|invalid_decision|koto refuses it|in\n",
+        );
+        s.break_content(&identity, how);
+        let out = s
+            .cmd(&["answer", &identity, "--call", "toolu_1", "--position", "1"])
+            .env("CLAUDE_CODE_SESSION_ID", HID)
+            .assert()
+            .code(4)
+            .get_output()
+            .clone();
+        let e = json(&out.stdout)["error"].clone();
+        let next = e["next"].as_str().unwrap_or_else(|| panic!("{how:?}: {e}"));
+        assert!(
+            next.contains(&format!("`shirabe question render {identity}`")),
+            "{how:?}: {e}"
+        );
+    }
 }
 
 #[test]

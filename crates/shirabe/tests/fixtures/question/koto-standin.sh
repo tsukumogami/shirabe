@@ -8,8 +8,8 @@
 #   version            the version `koto version` reports (default 0.59.1, the minimum)
 #   fail               one line per call prefix that fails, e.g.
 #                      "decisions content write", optionally followed by
-#                      "|<code>|<error>" and "|<field>"; a matching call
-#                      prints a koto-shaped refusal and exits 2; the combined
+#                      "|<code>|<error>", "|<field>" and "|<reason>"; a
+#                      matching call prints a koto-shaped refusal and exits 2; the combined
 #                      read (`decisions open --at ... --format v1`) prints
 #                      koto's nested shape instead, without the field, and
 #                      exits 1
@@ -215,8 +215,10 @@ if [ -f "$D/meet" ]; then
     done < "$D/meet"
 fi
 
-refuse() { # refuse <code> <error> [field]
-    if [ -n "${3:-}" ]; then
+refuse() { # refuse <code> <error> [field] [reason]
+    if [ -n "${4:-}" ]; then
+        printf '{"code":"%s","command":"standin","error":"%s","field":"%s","reason":"%s"}\n' "$1" "$2" "$3" "$4"
+    elif [ -n "${3:-}" ]; then
         printf '{"code":"%s","command":"standin","error":"%s","field":"%s"}\n' "$1" "$2" "$3"
     else
         printf '{"code":"%s","command":"standin","error":"%s","field":null}\n' "$1" "$2"
@@ -232,6 +234,7 @@ if [ -f "$D/fail" ]; then
         code=standin_failure
         error="the stand-in fails $prefix"
         field=""
+        reason=""
         case "$line" in
             *"|"*)
                 rest="${line#*|}"
@@ -241,6 +244,12 @@ if [ -f "$D/fail" ]; then
                     *"|"*)
                         field="${error#*|}"
                         error="${error%%|*}"
+                        case "$field" in
+                            *"|"*)
+                                reason="${field#*|}"
+                                field="${field%%|*}"
+                                ;;
+                        esac
                         ;;
                 esac
                 ;;
@@ -255,7 +264,7 @@ if [ -f "$D/fail" ]; then
                         exit 1
                         ;;
                 esac
-                refuse "$code" "$error" "$field"
+                refuse "$code" "$error" "$field" "$reason"
                 ;;
         esac
     done < "$D/fail"

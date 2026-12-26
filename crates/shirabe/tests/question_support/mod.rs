@@ -192,6 +192,37 @@ impl Drop for Standin {
     }
 }
 
+/// How a test makes a question's stored content incomplete.
+#[derive(Clone, Copy, Debug)]
+pub enum Broken {
+    /// koto prints bytes that don't hash to the packet, as an earlier koto
+    /// does, and shirabe finds it itself.
+    FoundHere,
+    /// koto refuses to print them.
+    Refused,
+}
+
+impl Standin {
+    /// Make the stored content of `identity`, served already, incomplete.
+    /// Lines `fail` holds are kept.
+    pub fn break_content(&self, identity: &str, how: Broken) {
+        let key = identity.replace('/', "_");
+        match how {
+            Broken::FoundHere => {
+                let path = self.data.join("content").join(&key);
+                let mut bytes = std::fs::read(&path).unwrap();
+                bytes.push(b' ');
+                std::fs::write(path, bytes).unwrap();
+            }
+            Broken::Refused => {
+                let mut fail = std::fs::read_to_string(self.data.join("fail")).unwrap_or_default();
+                fail.push_str(&format!("decisions content read {identity}|invalid_decision|koto will not print it|identity|content_mismatch\n"));
+                self.write("fail", fail);
+            }
+        }
+    }
+}
+
 /// The koto version the stand-in reports for a listing test: shirabe's koto
 /// minimum, which every combined read the listings make needs.
 pub const FLEET_KOTO: &str = "0.59.1";
