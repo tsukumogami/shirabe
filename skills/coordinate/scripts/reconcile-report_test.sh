@@ -572,6 +572,9 @@ grep -qF "| Ongoing | answer to \`$QID\` | N/A | N/A | owner answered; not recor
 t=$(facts '[]' | jq -c --argjson o "$(OW '{"kind":"owed","status":"ok","state":"no_retry","tries":null,"cause":"","reason":"no retry is stored for it on s","next":"nothing is being retried: x","read_at":"t"}')" '.owed_answers = $o' | render)
 grep -qF "| Ongoing | answer to \`$QID\` | N/A | N/A | owner answered; not recorded in koto; nothing is retried, since no retry is stored | nothing is being retried: x |" <<<"$t" \
   && ok "an answer with no stored retry is Ongoing and says that nothing is retried" || bad "an answer with no stored retry is Ongoing and says that nothing is retried" "$t"
+t=$(facts '[]' | jq -c --argjson o "$(OW '{"kind":"owed","status":"ok","state":"unconfirmed","tries":1,"cause":"the command says it is recorded, and koto doesn\u0027t show it yet","next":"nothing to do: x","read_at":"t"}')" '.owed_answers = $o' | render)
+grep -qF "| Ongoing | answer to \`$QID\` | N/A | N/A | owner answered; not confirmed as recorded in koto, since the write's outcome isn't known (tries 1) | nothing to do: x |" <<<"$t" \
+  && ok "an answer koto doesn't show yet is listed as not confirmed, in one statement" || bad "an answer koto doesn't show yet is listed as not confirmed, in one statement" "$t"
 
 echo "== what the human reads =="
 # A pull request is a link, a worker is inline code, and no commit hash

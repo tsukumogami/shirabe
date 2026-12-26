@@ -780,13 +780,16 @@ def changes_of($written):
     # An owner answer koto has not recorded yet: owed, never dropped.
     + [.owed_answers[] | select((owed_done or asks_again) | not)
        | {kind: "Ongoing", unit: answer_unit, session: null, pr: null,
-          status: ("owner answered; not recorded in koto"
+          status: ("owner answered; "
+                   # One statement for a write whose outcome is unknown; the
+                   # cause, which quotes the command, stays in the Next line.
+                   + (if (.fact.status // "") == "ok" and .fact.state == "unconfirmed"
+                      then "not confirmed as recorded in koto, since the write\u0027s outcome isn\u0027t known" else "not recorded in koto" end)
                    + (if .fact != null and (.fact.status // "") == "ok" then
-                        (if (.fact.tries // null) != null then " (tries \(.fact.tries)" + (if (.fact.cause // "") != "" then ", last " + .fact.cause else "" end) + ")" else "" end)
+                        (if (.fact.tries // null) != null then " (tries \(.fact.tries)" + (if (.fact.cause // "") != "" and .fact.state != "unconfirmed" then ", last " + .fact.cause else "" end) + ")" else "" end)
                         + (if .fact.state == "waiting_session" then "; its retry waits on the session the owner answered in"
                            elif .fact.state == "withdrawn" then "; koto shows it withdrawn while the answer was owed"
                            elif .fact.state == "closed" then "; koto shows it closed, not shown to hold this answer"
-                           elif .fact.state == "unconfirmed" then "; recorded, not yet confirmed"
                            elif .fact.state == "needs_reading" then "; not retried until the coordinator reads what was typed after it"
                            elif .fact.state == "no_retry" then "; nothing is retried, since no retry is stored"
                            elif .fact.state == "kept" then "; koto refused it, and it is kept on this machine"
