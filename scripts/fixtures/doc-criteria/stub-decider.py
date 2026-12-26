@@ -23,6 +23,10 @@ Standard library only. It never reads a key: koto sends the placeholder the
 test set.
 """
 
+import faulthandler
+
+faulthandler.dump_traceback_later(4, exit=False)
+
 import json
 import os
 import sys
@@ -95,6 +99,7 @@ def main():
     with open(tmp, "w") as f:
         f.write(str(server.server_address[1]))
     os.rename(tmp, os.path.join(DIR, "port"))
+    faulthandler.cancel_dump_traceback_later()
     server.serve_forever()
 
 
