@@ -277,7 +277,7 @@ and the commit, which clears the line.
 When freshness can't be read, the summary instruction is printed whole and
 gets a different line instead of the stale one: whether the note is current
 could not be checked, so after the compaction the session reads the note and
-rewrites it first if it is behind the work. The re-anchor says the same and
+rewrites it if it is behind the work. The re-anchor says the same and
 never calls such a note fresh. That happens when koto or git can't be run,
 the note has no write history, any koto answer can't be read or parsed, the
 session directory koto prints isn't an absolute path or holds a control

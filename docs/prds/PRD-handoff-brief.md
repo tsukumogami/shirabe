@@ -570,9 +570,10 @@ unique string the test plants.
   as a SessionStart entry with matcher `compact`, and no PostCompact entry
   from this work. (R15, R16)
 - [ ] With the note last written before a later koto event, the PreCompact
-  hook's output says the note is stale and that rewriting it comes first;
-  with no later event and no later commit, it doesn't. In both cases the hook
-  exits 0 and the compaction runs. (R17)
+  hook's output says the note is stale and that the session rewrites it after
+  the compaction, once it has read it; with no later event and no later
+  commit, it doesn't. In both cases the hook exits 0 and the compaction runs.
+  (R17)
 - [ ] With the note last written before a later koto event of any kind that
   moves the work on (evidence or a decision in the same state counts), the
   compact-matched SessionStart hook's output says the note is stale and puts

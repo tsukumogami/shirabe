@@ -344,7 +344,7 @@ const STALE: &str = "The compaction note is stale";
 const UNKNOWN: &str = "could not be checked";
 /// The re-anchor's line for a note nothing came after.
 const FRESH: &str = "The compaction note is fresh";
-/// The re-anchor step that puts the rewrite first.
+/// The re-anchor step that rewrites the note.
 const REWRITE: &str = "Rewrite the compaction note before any other work";
 
 /// One event-log line, as koto writes it, with the payload `payload_for`
@@ -414,8 +414,7 @@ read it; say so in the summary.";
 fn pre_compact_calls_no_step_the_first() {
     // The re-anchor's step 1 is the first thing a compacted session does. A
     // summary that calls something else first competes with it.
-    let check = |fx: &Fx, holds: &str| {
-        let out = fx.pre_compact();
+    let check = |out: String, holds: &str| {
         assert!(out.contains(holds), "{out}");
         // The skills' order isn't a step.
         let rest = out.replace(
@@ -425,18 +424,24 @@ fn pre_compact_calls_no_step_the_first() {
         assert!(!rest.to_lowercase().contains("first"), "{out}");
     };
     let fx = Fx::new();
-    check(&fx, KS);
+    check(fx.pre_compact(), KS);
     fx.add_events(&[ev(6, "evidence_submitted")]);
-    check(&fx, STALE);
+    check(fx.pre_compact(), STALE);
     fs::remove_file(fx.log_path()).unwrap();
-    check(&fx, UNKNOWN);
-    // A run found from the anchor, with a stale note, and no run at all.
+    check(fx.pre_compact(), UNKNOWN);
+    // A run found from the anchor, with a stale note and with none.
     let fx = no_entry_with(&hierarchy_holding(&[KS]));
     fx.commit("repo", AFTER_NOTE);
-    check(&fx, STALE);
+    check(fx.pre_compact(), STALE);
+    let fx = no_entry_with(&hierarchy_holding(&[KS]));
+    fx.list(&["brief/brief.md"]);
+    check(fx.pre_compact(), "- compaction note: none recorded");
+    // No run at all, with the branch read and outside a repository.
     let fx = Fx::new();
     fs::remove_file(fx.entry_path()).unwrap();
-    check(&fx, "No compaction note is recorded");
+    check(fx.pre_compact(), "No compaction note is recorded");
+    let out = fx.run("pre-compact", "plain");
+    check(out, "could not be read from git");
 }
 
 #[test]
