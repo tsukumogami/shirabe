@@ -1360,8 +1360,8 @@ if [ -n "$SHIRABE" ]; then
     printf 'later\n' >"$B/later.txt"
     kk context add run-stale work/later --from-file "$B/later.txt" >/dev/null
     PC=$(pc)
-    check "a key written after the note: one stale line naming the rewrite as the first step" \
-        '[ "$(grep -c "The compaction note is stale" <<<"$PC")" -eq 1 ] && grep -q "first step after the compaction" <<<"$PC"'
+    check "a key written after the note: one stale line putting the rewrite after the read" \
+        '[ "$(grep -c "The compaction note is stale" <<<"$PC")" -eq 1 ] && grep -qF "After the compaction, the session rewrites the note once it has read it; say so in the summary." <<<"$PC"'
     sn >/dev/null 2>&1
     PC=$(pc)
     check "rewriting the note clears it" '! grep -q "is stale" <<<"$PC" && ! grep -q "could not be checked" <<<"$PC"'

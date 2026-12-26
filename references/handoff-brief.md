@@ -117,6 +117,23 @@ note's freshness (see [The stale flag](#the-stale-flag)); the re-anchor opens
 with its verdict whichever it is, so a compacted session hears it even when
 the summary dropped pre-compact's line.
 
+Every form of the re-anchor then says, right before step 1, that its steps
+come first: step 1 is the session's first tool call, the steps come before the
+task the summary names even if another line says to resume it directly or not
+to stop, answering a waiting message comes after them too, and they're done
+without being announced. It says this because Claude Code adds a line of its
+own after a summary that says to carry on with the last task, and two texts
+that each name a first step leave the session to pick one. For the same reason
+`pre-compact` calls no step the first, and step 1 of every form is a call the
+session can make at once.
+
+It also says that calls already shown after the summary may have been made
+before the compaction, so the session neither repeats that work nor counts it
+as doing the steps. A session can't see where the compaction was: the last
+calls before it can stay in view after the summary and look like later work.
+In the log, the `compact_boundary` line marks the place. The summary instruction repeats
+none of this, since the re-anchor says it right before the steps.
+
 Both read only `session_id` from the hook input on stdin. A session id that
 fails its grammar, or an input that isn't JSON, gets exit 0 and no output,
 and no file is opened for it. Both exit 0 on every path, so they never block
@@ -210,10 +227,12 @@ can't be read, or fails a check, gives the outputs below instead.
 Without a run, `pre-compact` prints a summary instruction that
 says no compaction note is recorded and names the branch `git` reads in the
 hook's working directory (`git symbolic-ref --short HEAD`), or says the branch
-could not be read there. `re-anchor` prints a generic line: work out the skill
-from the koto session's name prefix (`deliver-`, `scope-`, `coordinate-`) and
-re-read that skill's `SKILL.md`, run `koto status` on that session in your
-worktree (`koto workflows` lists the sessions there), and read the note with
+could not be read there. `re-anchor` prints a generic line: run `koto status`
+on your koto session in your worktree (`koto workflows` lists the sessions
+there: with several, take the one the summary names; with none, go on to the
+skill you were running, if any), work out the skill from that session's name
+prefix (`deliver-`, `scope-`, `coordinate-`) and re-read its `SKILL.md`, and
+read the note with
 `handoff-brief.sh read --note --session <koto session>`. A usable entry whose
 re-anchor block would reach 10,000 characters gets the same steps rather than
 a cut block, behind a first line saying its ledger entry is recorded but too
@@ -225,13 +244,14 @@ stay under 10,000 characters.
 
 Both hooks judge the note stale when the work moved on after the note's last
 write. `pre-compact` then adds one line to the summary instruction: the note
-is stale, and rewriting it is the first step after the compaction.
+is stale, and the session rewrites it after the compaction, once it has read
+it. The line calls nothing the first step, since the re-anchor's step 1 is that.
 `re-anchor` opens with one of three verdicts: the note is fresh (nothing in
 the koto session or on the branch came after its last write), stale (it is
 behind the work), or its freshness could not be checked. A stale note also
 gets a step right after the one that reads it: rewrite the note with
 `handoff-brief.sh note`, from where koto says the run stands, before any other
-work. A note whose freshness is unknown gets a step to rewrite it first if
+work. A note whose freshness is unknown gets a step to rewrite it if
 koto shows the run past it. A fresh note gets no extra step. The judgment has
 two inputs.
 
@@ -264,7 +284,7 @@ and the commit, which clears the line.
 When freshness can't be read, the summary instruction is printed whole and
 gets a different line instead of the stale one: whether the note is current
 could not be checked, so after the compaction the session reads the note and
-rewrites it first if it is behind the work. The re-anchor says the same and
+rewrites it if it is behind the work. The re-anchor says the same and
 never calls such a note fresh. That happens when koto or git can't be run,
 the note has no write history, any koto answer can't be read or parsed, the
 session directory koto prints isn't an absolute path or holds a control

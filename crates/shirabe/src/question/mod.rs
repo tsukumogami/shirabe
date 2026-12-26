@@ -1919,8 +1919,10 @@ enum Stored {
 }
 
 /// A question's stored content. Only koto's own not-found answer makes it
-/// `Missing`; a koto that did not answer (a timeout, any other failure) is an
-/// error, so a healthy question is never reported broken during a stall.
+/// `Missing`, and only its refusal of the content as incomplete makes it the
+/// `Mismatch` the hash check here gives; a koto that did not answer (a
+/// timeout, any other failure) is an error, so a healthy question is never
+/// reported broken during a stall.
 fn read_stored(identity: &str, packet_want: Option<&str>) -> Result<Stored, Refused> {
     let Some(want) = packet_want else {
         return Ok(Stored::NoPacket);
@@ -1937,6 +1939,7 @@ fn read_stored(identity: &str, packet_want: Option<&str>) -> Result<Stored, Refu
             })
         }
         Err(r) if r.not_found() => Ok(Stored::Missing),
+        Err(r) if r.content_mismatch() => Ok(Stored::Mismatch),
         Err(r) => Err(r),
     }
 }
@@ -2524,6 +2527,7 @@ fn store_items() -> Result<Vec<Value>, koto::Refused> {
             code: "koto_output".into(),
             field: None,
             check: None,
+            reason: None,
             stopped: None,
             error: "koto decisions open --person owner printed no `questions` list".into(),
         });

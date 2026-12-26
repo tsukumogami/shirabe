@@ -155,7 +155,9 @@
 # at warn, info at shadow, nothing at retired); the route is the highest exit
 # among the causes printed at block, and 0 when there is none. So a timed-out
 # command whose rule is at warn, beside a failed command whose rule is at
-# block, routes to 1. A non-zero route also prints a line on stderr
+# block, routes to 1. Each command that fell back from the local runner gets
+# one line on stderr, whatever the exit, with the runner's reason and, when it
+# ran, that it ran without a GitHub sign-in. A non-zero route also prints a line on stderr
 # saying how to dispute a finding.
 #
 # Each violation prints one koto finding per cause:
@@ -746,6 +748,13 @@ if [ "$CV_FAIL" -eq 1 ] || [ "$CV_ROUTE" = open ]; then
 fi
 koto context add "$SESSION" verification_results.json --from-file "$RESULT" >/dev/null \
     || undecided "could not record verification_results.json in koto context"
+
+# Say which commands fell back from the local CI runner, and why, whatever the
+# verdict. Before the findings, so the last lines printed stay the verdict's.
+jq -r "$VE_CLEAN_JQ"' .commands[]? | select(.local_ci.fallback?)
+    | "check-verification: command \(.id | clean) fell back from the local runner"
+      + (if .not_started then "" else " and ran here without a GitHub sign-in" end)
+      + ": \(.local_ci.fallback | clean)"' "$RESULT" >&2
 
 # Print every finding, and rank the route over the ones that printed at block:
 # rf_finding sets RF_COUNTED to 1 for exactly those, so a cause whose rule is
