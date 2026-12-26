@@ -18,6 +18,11 @@
 #   - the `public-text` job refuses a planted description and a planted line
 #     in the diff, on an edit as on a push, and passes once the description is
 #     corrected with no new commit;
+#   - it does the same after the merge, when only refs/pull/<number>/head
+#     holds the head (shirabe#3399). It fails when that ref can't be fetched,
+#     and when the head the event names is still missing after the fetch,
+#     because another one replaced it. A replaced head the checkout still has
+#     is scanned;
 #   - after a base change ci-static.yml's job builds the merge with the new
 #     base before anything reads the tree or its parents, or fails; on any
 #     other event it leaves the checkout as it is.
@@ -227,6 +232,25 @@ g checkout -q "$CLEAN"
 printf '%s\n' "$BAD" >"$R/src/b.txt"
 ELSEWHERE=$(commit bad-file-elsewhere)
 
+# Its remote, as GitHub is after the merge: main holds a squash commit, no
+# branch or tag holds a head, and refs/pull/$PR/head holds what a case puts
+# there.
+PR=7
+O="$T/origin.git"
+SQUASH=$(g commit-tree "$CLEAN^{tree}" -p "$BASE" -m squash) || exit 1
+# So that a commit no branch holds can be fetched from here by its id.
+g config uploadpack.allowAnySHA1InWant true
+git init -q --bare -b main "$O" && git -C "$O" fetch -q "$R" "$SQUASH:refs/heads/main" || exit 1
+g remote add origin "$O"
+# pull_ref <head|none>
+pull_ref() {
+    if [ "$1" = none ]; then
+        git -C "$O" update-ref -d "refs/pull/$PR/head"
+    else
+        git -C "$O" fetch -q "$R" "+$1:refs/pull/$PR/head"
+    fi
+}
+
 # job_steps <workflow> <job> <repository>: runs each `run:` step of the job as
 # Actions does (`bash -e`), the later ones too when one failed and they are
 # marked to run then. Prints each failed step's name; 1 when there is one. A
@@ -252,10 +276,23 @@ job_steps() {
     done
     return "$failed"
 }
-# text_job <workflow> <description> <head>
+# text_job <workflow> <description> <head> [<head in the pull request's ref>|none]:
+# the job on an open pull request, whose checkout brings the event's head.
 text_job() {
-    g checkout -q "$3" || return 2
-    PR_BODY=$2 CI_BASE_SHA=$BASE CI_HEAD_SHA=$3 job_steps "$1" public-text "$R"
+    pull_ref "${4:-$3}" && g checkout -q "$3" || return 2
+    PR_NUMBER=$PR PR_BODY=$2 CI_BASE_SHA=$BASE CI_HEAD_SHA=$3 job_steps "$1" public-text "$R"
+}
+# merged_job <the same arguments>: the job after the merge, in a checkout of
+# main that doesn't hold the head. The clone goes over file://, since one from a
+# path copies every object, the head's too.
+merged_job() {
+    local dir="$T/merged"
+    pull_ref "${4:-$3}" && rm -rf "$dir" && git clone -q "file://$O" "$dir" || return 2
+    if git -C "$dir" cat-file -e "$3^{commit}" 2>/dev/null; then
+        echo "the checkout holds the head before the job runs"
+        return 2
+    fi
+    PR_NUMBER=$PR PR_BODY=$2 CI_BASE_SHA=$BASE CI_HEAD_SHA=$3 job_steps "$1" public-text "$dir"
 }
 V="$WF/validate-pr-body.yml"
 DESC="failed step: Scan the description"
@@ -279,6 +316,44 @@ expect_ok "a planted line outside the shipped paths passes, as in the shipped-pa
 yq '(.jobs."public-text".steps[] | select(.name == "Scan the description")).if = "github.event.action != '"'edited'"'"' "$V" >"$T/step-if.yml"
 expect_refused "a scan of the description an edit skips fails" "step under an if: Scan the description" \
     text_job "$T/step-if.yml" "A clean text." "$CLEAN"
+
+# After the merge, and with a head that can't be had.
+FETCH="failed step: Fetch the head of the pull request"
+NO_FETCH="Could not fetch refs/pull/$PR/head"
+# What the scan of the lines prints for the planted one. $DIFF alone would
+# also match a scan that failed because the head is missing.
+LINE="check-public-content: docs/a.md:3: "
+expect_ok "after the merge a clean description over a clean diff passes" merged_job "$V" "A clean text." "$CLEAN"
+expect_refused "after the merge a planted description is refused" "$DESC" merged_job "$V" "$BAD" "$CLEAN"
+expect_refused "after the merge a planted line in a shipped file is refused" "$LINE" \
+    merged_job "$V" "A clean text." "$BADFILE"
+yq 'del(.jobs."public-text".steps[] | select(.name == "Fetch the head of the pull request"))' "$V" >"$T/no-fetch.yml"
+expect_refused "without the fetch the clean case after the merge fails" "not a commit: $CLEAN" \
+    merged_job "$T/no-fetch.yml" "A clean text." "$CLEAN"
+expect_refused "after the merge a ref that can't be fetched fails" "$NO_FETCH" \
+    merged_job "$V" "A clean text." "$CLEAN" none
+expect_refused "on an open pull request it fails too, with the head there" "$NO_FETCH" \
+    text_job "$V" "A clean text." "$CLEAN" none
+OUT=$(merged_job "$V" "$BAD" "$CLEAN" none 2>&1)
+if grep -qF "$DESC" <<<"$OUT" && grep -qF "$FETCH" <<<"$OUT"; then
+    pass "a planted description and a failed fetch are both named"
+else
+    fail "a planted description and a failed fetch: $OUT"
+fi
+expect_refused "a head that was replaced and is gone fails and says so" \
+    "The head $BADFILE was replaced" merged_job "$V" "A clean text." "$BADFILE" "$ELSEWHERE"
+
+# The event's head is judged, not the one the ref holds: BADFILE is refused and
+# ELSEWHERE and CLEAN pass.
+expect_ok "a clean head passes when the ref holds a later, planted one" \
+    merged_job "$V" "A clean text." "$CLEAN" "$BADFILE"
+expect_ok "a replaced head the checkout still has passes when it is clean" \
+    text_job "$V" "A clean text." "$ELSEWHERE" "$BADFILE"
+expect_refused "and is refused when it is planted" "$LINE" \
+    text_job "$V" "A clean text." "$BADFILE" "$ELSEWHERE"
+sed 's/--head "$CI_HEAD_SHA"/--head FETCH_HEAD/' "$V" >"$T/fetched.yml"
+expect_refused "a scan of the fetched head in place of the event's fails" "$LINE" \
+    merged_job "$T/fetched.yml" "A clean text." "$CLEAN" "$BADFILE"
 
 # The two scans of the diff read the same paths.
 same_paths() {
@@ -311,8 +386,8 @@ wired() {
     return 1
 }
 CHECKOUT='{"with":{"fetch-depth":0,"persist-credentials":false}}'
-TEXT_WIRING='{"permissions":{"contents":"read"},"env":{"CI_BASE_SHA":"${{ github.event.pull_request.base.sha }}","CI_HEAD_SHA":"${{ github.event.pull_request.head.sha }}","PR_BODY":"${{ github.event.pull_request.body }}"},"steps":['"$CHECKOUT"',{"name":"Scan the description"},{"name":"Scan the lines the pull request adds","if":"${{ !cancelled() }}"}]}'
-expect_ok "public-text is wired to the event's description, base and head" wired "$V" public-text "$TEXT_WIRING"
+TEXT_WIRING='{"permissions":{"contents":"read"},"env":{"CI_BASE_SHA":"${{ github.event.pull_request.base.sha }}","CI_HEAD_SHA":"${{ github.event.pull_request.head.sha }}","PR_BODY":"${{ github.event.pull_request.body }}","PR_NUMBER":"${{ github.event.pull_request.number }}"},"steps":['"$CHECKOUT"',{"name":"Scan the description"},{"name":"Fetch the head of the pull request","if":"${{ !cancelled() }}"},{"name":"Scan the lines the pull request adds","if":"${{ !cancelled() }}"}]}'
+expect_ok "public-text is wired to the event's description, number, base and head" wired "$V" public-text "$TEXT_WIRING"
 yq '.jobs."public-text".steps[1].env.PR_BODY = "${{ github.event.pull_request.title }}"' "$V" >"$T/title.yml"
 expect_refused "a scan handed the title in place of the description fails" "pull_request.title" \
     wired "$T/title.yml" public-text "$TEXT_WIRING"
