@@ -974,18 +974,10 @@ bare name turned into one with an address or back, unless both stand for the
 seat the run opened with. A new address for the same seat (an alignment
 call's succession) and a bare name renamed keep the seat and write. With no
 row yet, a first row naming a seat is refused when an entry was already
-escalated to another; when the run opened with `--reports-to` and the row
-names another seat; and when it opened reporting to a person with no
-dispatched-by link. A link added once the run has left `start`, with
-`koto session link` or a restart's `--dispatched-by`, closes a
-`reports-to-unsourced` gap but doesn't let a first row through, since the
-coordinator can write one itself. koto's log doesn't say who
-wrote a link, so one added before the run's first tick counts as the opener's,
-and so does one a run added late, in the successor that carries it over with no
-row yet. The opener's link holds the dispatcher's
-run name, not its address, so in a dispatched run opened without `--reports-to`
-the first row's seat is the coordinator's own reading, once, before anything is
-escalated. `--intervention dispatcher|person` with `--reason "<why>"` takes a
+escalated to another, and when the run opened with `--reports-to` and the row
+names another seat. In a run opened without it the first row's seat is the
+coordinator's own reading, once, before anything is escalated.
+`--intervention dispatcher|person` with `--reason "<why>"` takes a
 change from above: its `run` entry names the old row, the new one, who wrote
 it, the source, the reason and the seat escalations now go to. The source is
 the writer's statement, as it is for the role: the entry is there for the

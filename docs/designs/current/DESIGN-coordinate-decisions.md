@@ -684,8 +684,7 @@ run. The record's Run reports-to row, once written, names the seat in its place 
 and that seat changes only through `state-stored-set.sh --run reports-to --intervention
 dispatcher|person --reason <why>`, a change from above that the run entry records with who and
 why: the coordinator's own rewrite of the row is refused, and so is a first row naming another
-seat in a run opened with `--reports-to` or in one that opened with no dispatched-by link
-(shirabe#2726).
+seat once an entry was escalated or in a run opened with `--reports-to` (shirabe#2726).
 
 Answers arrive only on the dispatcher's channel: as a message the coordinator names at `wait`
 with `event: answer`, the `decision` and its `round`, or, when the person was asked in
