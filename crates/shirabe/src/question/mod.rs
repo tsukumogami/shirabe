@@ -1921,13 +1921,16 @@ enum Stored {
 /// A question's stored content. Only koto's own not-found answer makes it
 /// `Missing`, and only its refusal of the content as incomplete makes it the
 /// `Mismatch` the hash check here gives; a koto that did not answer (a
-/// timeout, any other failure) is an error, so a healthy question is never
-/// reported broken during a stall.
+/// timeout, any other failure, an exit of 0 with nothing but white space
+/// printed) is an error, so a healthy question is never reported broken
+/// during a stall. Stored content is never empty: it is a JSON object.
 fn read_stored(identity: &str, packet_want: Option<&str>) -> Result<Stored, Refused> {
     let Some(want) = packet_want else {
         return Ok(Stored::NoPacket);
     };
-    match koto::run_raw(&["decisions", "content", "read", "--", identity]) {
+    let read = ["decisions", "content", "read", "--", identity];
+    match koto::run_raw(&read) {
+        Ok(bytes) if bytes.iter().all(u8::is_ascii_whitespace) => Err(koto::printed_nothing(&read)),
         Ok(bytes) => {
             if packet(&bytes) != want {
                 return Ok(Stored::Mismatch);

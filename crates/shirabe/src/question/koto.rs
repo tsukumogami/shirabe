@@ -1026,6 +1026,19 @@ pub fn run_input(args: &[&str], input: Option<&[u8]>) -> Result<Value, Refused> 
     })
 }
 
+/// The error for a call that exited 0 and printed nothing where its answer
+/// should be.
+pub fn printed_nothing(args: &[&str]) -> Refused {
+    Refused {
+        code: "koto_output".into(),
+        field: None,
+        check: None,
+        reason: None,
+        stopped: None,
+        error: format!("{} printed nothing", command_line(args)),
+    }
+}
+
 /// Run koto and return its stdout unchanged (for `content read`).
 pub fn run_raw(args: &[&str]) -> Result<Vec<u8>, Refused> {
     run_raw_input(args, None)

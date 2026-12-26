@@ -1566,3 +1566,34 @@ fn a_pick_is_found_by_its_header_when_the_stored_content_is_incomplete() {
         stored(&s, &out);
     }
 }
+
+/// With no `--call`, `answer` for a content koto printed as `printed`: a
+/// failed read, so the command stops with koto's failure and writes no answer.
+#[track_caller]
+fn a_pick_with_no_call_named_reads_nothing(printed: &str) {
+    let s = session(&[]);
+    s.write("content/sid-solo_000000000001", printed);
+    let out = s
+        .cmd(&["answer", QUESTION, "--in", "manager"])
+        .env("SHIRABE_PRE_ACTION_HOOK", "off")
+        .env("CLAUDE_CODE_SESSION_ATTENDED", "1")
+        .env("CLAUDE_CODE_SESSION_ID", HID)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(4), "{printed:?}: {out:?}");
+    let e = json(&out.stdout)["error"].clone();
+    assert_eq!(e["code"], json!("koto_output"), "{printed:?}: {e}");
+    assert_eq!(s.writes(), Vec::<String>::new(), "{printed:?}");
+}
+
+#[test]
+fn an_empty_answer_for_the_content_stops_a_pick_with_no_call_named() {
+    a_pick_with_no_call_named_reads_nothing("");
+}
+
+#[test]
+fn an_answer_of_white_space_for_the_content_stops_a_pick_with_no_call_named() {
+    for printed in ["\n", " \t\r\n"] {
+        a_pick_with_no_call_named_reads_nothing(printed);
+    }
+}
