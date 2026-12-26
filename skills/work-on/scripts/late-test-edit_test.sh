@@ -160,6 +160,18 @@ record_read
 fixture_eq "the read of both is recorded" 0 "$REC"
 counts "the read of both clears the run"
 
+# Its content is no longer the one that was cleared, and it isn't due, since it
+# is back at what the unit started from.
+case_of cleared_then_restored
+late_edit
+deferred
+judged_as corrects
+edit_other
+git checkout -q "$BASE" -- "$T"
+commit_all "test: restore the first test"
+deferred
+sent_back "a cleared test put back beside another" "$T changed since qa judged, isn't due for it, and no counted late judgment covers it"
+
 # Verification run here vouches for one head, so before pr_precheck a read made
 # at an earlier one no longer counts, and its test is due again.
 case_of cleared_verified
@@ -243,6 +255,8 @@ helper-2"
 no_reader "a reader ending in a newline" --reader "helper-1
 "
 no_reader "a reader of 201 bytes" --reader "$(head -c 201 /dev/zero | tr '\0' x)"
+no_reader "a reader with a control character" --reader "$(printf 'helper\t1')"
+no_reader "the placeholder of the printed command" --reader "<the id of the helper that answered>"
 no_reader "a word after the reader" --reader helper-1 helper-2
 cp "$W/answer.json" "$W/first.json"
 printf '# a remark\n' >> "$T"

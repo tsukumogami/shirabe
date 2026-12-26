@@ -210,7 +210,8 @@
 #                                of the helper that gave it: appends both to the
 #                                ledger's late_edits, or refuses them whole (65,
 #                                or 67 for an id that is missing, blank, over
-#                                one line or over 200 bytes).
+#                                one line or over 200 bytes, or holds a control
+#                                character).
 #                                panel-scope-late.sh holds all three.
 #
 # Usage: panel-scope.sh --plan    <panel> <koto-session-name>

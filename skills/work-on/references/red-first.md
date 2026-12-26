@@ -245,21 +245,22 @@ only when all of these hold:
 - **No test was deleted, skipped or switched off** since then. That is read from
   the diff: a deleted file, a changed mode, an added line that looks like a
   skip, a focus on another case, an expected failure, a condition on the
-  environment, an early exit, a hidden failure, a removed line commented out,
-  a removed line that declares a test case or a subtest, or a removed line that
-  nothing replaces.
+  environment, an early exit, a `continue` or `break`, a hidden failure, a removed
+  line commented out, a removed line that declares a test case or a subtest, or a
+  removed line that nothing replaces.
   `late-test-edit-forms_test.sh` lists the forms. The match is broad on purpose,
   since a false alarm only sends the run the usual way.
 - **Every removed line is replaced.** Within each hunk of the difference, with no
   context lines, a removed check (an assertion, a failure call, a shell test)
-  needs an added check of its own, and any other removed line an added line that
-  starts with the same word, or with the same text up to its first comma when it
-  starts with punctuation, as a table row does. A removed line with a `name`,
-  `desc`, `description` or `title` field closes whatever replaces it. Blank lines
-  and whole-line comments don't count. So a corrected expected value stays open,
-  in an assertion or in an unnamed table row, and a row, a call or an assertion
-  that is gone closes, as does a line that only moved. The packet asks the reader
-  to look for removed cases as well.
+  needs an added check of its own. A removed line that starts with a word needs an
+  added line that starts with the same word, and a number alone needs another. Any
+  other line, a table row, a list entry or a comment, needs one with the same text
+  up to its first comma, or through its first word when it has no comma. A removed
+  line with a `name`, `desc`, `description` or `title` field closes whatever
+  replaces it. Only blank lines don't count. So a corrected expected value stays
+  open, in an assertion or in an unnamed table row, and a row, a call, a comment or
+  an assertion that is gone closes, as does a line that only moved. The packet asks
+  the reader to look for removed cases as well.
 - **Each due panel had judged the test before.** The panel's record covers the
   test at the content it had when the panel judged, or the panel saw it
   unedited. A test edited then and never judged by that panel closes the short
@@ -300,8 +301,8 @@ answer that names an earlier run is refused.
 
 `panel-scope.sh --late-record <session> <answer-file> --reader <id>` keeps each
 read in `verdict_ledger.json` as a `late_edits` entry. The id is that of the
-helper that gave the answer, one line of at most 200 bytes; without it nothing is
-recorded (exit 67). It says who judged, so the judgment can be traced, and
+helper that gave the answer, one line of at most 200 bytes with no control
+character; without it nothing is recorded (exit 67). It says who judged, so the judgment can be traced, and
 nothing more. The answer file stays as the reader wrote it. The entry holds the
 run and its `plans`, the `reader`, the head and state it was made at,
 what the head rests on, and for each test its content, the judgment, the reason

@@ -64,7 +64,7 @@ cat > "$W/failbin/git" <<SHIM
 case "\$*" in \$GIT_FAIL_ON) echo x >> "\$GIT_CALLS"; exit 128 ;; esac
 exec "$(type -P git)" "\$@"
 SHIM
-for on in "rev-list *..HEAD" "diff-tree -r *" "diff-tree --stdin *"; do
+for on in "cat-file --batch-check*" "merge-base --is-ancestor * HEAD" "rev-list *..HEAD" "diff-tree -r *" "diff-tree --stdin *"; do
     : > "$GIT_CALLS"
     ORC=0
     GIT_FAIL_ON="$on" PATH="$W/failbin:$PATH" "$PS" --late-open "$S" >"$W/out" 2>"$W/err" || ORC=$?

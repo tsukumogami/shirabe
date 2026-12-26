@@ -21,7 +21,8 @@
 #                            then appends one `late_edits` entry to
 #                            verdict_ledger.json, or refuses the whole file (65).
 #                            <id> is the id of the helper that gave the answer,
-#                            one line of at most 200 bytes, kept as the entry's
+#                            one line of at most 200 bytes with no control
+#                            character, kept as the entry's
 #                            `reader` so the judgment can be traced; without a
 #                            usable one it is a usage error (67).
 #
@@ -202,6 +203,8 @@ LATE_SKIP_RE="$LATE_SKIP_RE"'|(^|:)[[:space:]]*pass[[:space:]]*(#|$)|(^|[^a-z0-9
 # variable can hold 0.
 LATE_SKIP_RE="$LATE_SKIP_RE"'|(^|[^a-z0-9_])exit([[:space:]]+([^1-9[:space:]]|77|87)|[[:space:]]*[();}]|[[:space:]]*$)|sys[.]exit|systemexit|os[.]_?exit|process[.]exit|goexit|(^|[^a-z0-9_])(die|quit)[[:space:]]*([(;]|$)|exec[[:space:]]+(true|:)'
 LATE_SKIP_RE="$LATE_SKIP_RE"'|(^|[^a-z0-9_])return([[:space:]]+(0|77|87|true|none|nil|null|undefined|ok|["'"'"']?[$])|[[:space:]]*[;})#/]|[[:space:]]*$)'
+# A case of a loop passed over.
+LATE_SKIP_RE="$LATE_SKIP_RE"'|(^|[^a-z0-9_])(continue|break)([^a-z0-9_]|$)'
 # A block comment or a document nobody reads.
 LATE_SKIP_RE="$LATE_SKIP_RE"'|/[*]|<!--|:[[:space:]]*<<|/dev/null.*<<|<<.*/dev/null|=begin|__end__|__halt_compiler|"""|'"'''"'|[{]-|^[[:space:]]*#[[:space:]]*if(n?def|[[:space:]]+0)'
 # What a removed line looks like when it declared a test case: a function, a
@@ -216,7 +219,7 @@ LATE_CASE_RE="$LATE_CASE_RE"'|(^|[^a-z0-9_])(t|b|s|suite)[.](run|step)[[:space:]
 # late_diff <from> <path> [<context-lines>]: the path's diff to HEAD, with no
 # configured diff program or text conversion, and the path taken literally.
 late_diff() {
-    git --literal-pathspecs diff --no-color --no-ext-diff --no-textconv --no-renames --unified="${3:-3}" "$1" HEAD -- "$2"
+    git --literal-pathspecs diff --no-color --no-ext-diff --no-textconv --no-renames --inter-hunk-context=0 --unified="${3:-3}" "$1" HEAD -- "$2"
 }
 
 # late_has <regex> <file>: 0 when a line matches, 1 when none does, 2 when grep
@@ -230,39 +233,38 @@ late_has() { LC_ALL=C grep -aiqE -- "$1" "$2"; }
 #
 #   a check (an assertion, a failure call, a shell test)   any other check
 #   a line that starts with a word                         the same first word
-#   a line that starts with punctuation, a table row       the same text up to
-#   or a list entry                                        its first comma, or
-#                                                          the same first
-#                                                          character without one
+#   a number alone                                         any other number alone
+#   any other line, a table row, a list entry or a         the same text up to
+#   comment among them                                     its first comma, or
+#                                                          through its first word
+#                                                          when it has no comma
 #
-# So a corrected expected value pairs with itself, and a row, a call or an
-# assertion that is gone pairs with nothing. Blank lines and whole-line comments (`# `,
-# `//`) don't count, unless a tool reads the comment. A line of any other
-# comment form counts, and a line only moved is unpaired: both close.
+# So a corrected expected value pairs with itself, and a row, a call, a comment
+# or an assertion that is gone pairs with nothing. Only blank lines don't count:
+# a line that looks like a comment may be a heading or data the test reads. A
+# line that only moved is unpaired too.
 late_unpaired() {
     local rc=0
     LC_ALL=C awk '
-        function comment(s, l) {
-            if (s == "") return 1
-            if (s !~ /^#([ \t#]|$)/ && s !~ /^\/\/([^\/!]|$)/) return 0
-            return l !~ /(output|check[a-z-]*|run|error|warning):|@ts-|[$]expect|^\/\/~/
-        }
         function check(l) {
             # The words of a string or of a comment after the code say nothing.
             gsub(/"[^"]*"/, "\"\"", l); gsub(/\047[^\047]*\047/, "\"\"", l)
             sub(/[ \t](#|\/\/).*$/, "", l)
             if (l ~ /^(import|from|use|using|const|let|var|include|require)([ \t(]|$)/) return 0
-            if (l ~ /assert|(^|[^a-z0-9_])expect([^e]|e[^d]|$)|(^|[^a-z0-9_])require[.][a-z]|[.]should([^a-z]|$)|pytest[.]raises/) return 1
+            if (l ~ /assert([^i]|i[^o]|$)|(^|[^a-z0-9_])expect([^e]|e[^d]|$)|(^|[^a-z0-9_])require[.][a-z]|[.]should([^a-z]|$)|pytest[.]raises/) return 1
             if (l ~ /(^|[^a-z0-9_])(t|b|tb)[.](fatal|error|fail)|(^|[^a-z0-9_])fail[ \t]*[(]/) return 1
-            return l ~ /(^|[;&|!({]|if|while|until)[ \t]*(\[\[?[ \t].*[ \t]\]\]?([ \t;)&|]|$)|test[ \t]+[-"$!])/
+            # A condition is a check only when the line fails on it itself.
+            if (l ~ /^(if|elif|while|until)[^a-z0-9_]/) return 0
+            return l ~ /(^|[;&|!({])[ \t]*(\[\[?[ \t].*[ \t]\]\]?([ \t;)&|]|$)|test[ \t]+[-"$!])/
         }
         function key(s, l) {
             if (check(l)) return "a check"
             if (match(s, /^[A-Za-z_][A-Za-z0-9_]*/)) return substr(s, 1, RLENGTH)
-            if (s ~ /^[0-9]/) return "0"
+            if (s ~ /^[0-9][0-9._]*,?$/) return "0"
             # A row of a table is known by its first cell.
             if (match(s, /^[^,]*,/)) return substr(s, 1, RLENGTH)
-            return substr(s, 1, 1)
+            match(s, /^[^A-Za-z0-9_]*[A-Za-z0-9_]*/)
+            return substr(s, 1, RLENGTH)
         }
         function hunk(    x) {
             for (x in owed) if (owed[x] > 0) lost = 1
@@ -273,7 +275,7 @@ late_unpaired() {
             sign = substr($0, 1, 1); s = substr($0, 2)
             gsub(/^[ \t\r]+|[ \t\r]+$/, "", s)
             l = tolower(s)
-            if (!comment(s, l)) owed[key(s, l)] += (sign == "-") ? 1 : -1
+            if (s != "") owed[key(s, l)] += (sign == "-") ? 1 : -1
         }
         END { hunk(); exit lost ? 3 : 0 }' "$1" || rc=$?
     case "$rc" in 0) return 1 ;; 3) return 0 ;; *) return 2 ;; esac
@@ -813,9 +815,10 @@ late_plan() {
 }
 
 # late_reader_ok <id>: 0 for one line that isn't blank, with no control
-# character and at most LATE_READER_CAP bytes.
+# character, at most LATE_READER_CAP bytes, and not the <placeholder> the
+# printed command holds.
 late_reader_ok() {
-    case "$1" in *[[:cntrl:]]*) return 1 ;; *[!\ ]*) ;; *) return 1 ;; esac
+    case "$1" in *[[:cntrl:]]*|'<'*'>') return 1 ;; *[!\ ]*) ;; *) return 1 ;; esac
     [ "$(printf '%s' "$1" | LC_ALL=C wc -c | tr -d ' ')" -le "$LATE_READER_CAP" ]
 }
 
@@ -825,7 +828,7 @@ late_record() {
     [ "${#LATE_ARGS[@]}" -eq 5 ] && [ "${LATE_ARGS[3]}" = --reader ] \
         || die 67 "--late-record needs the id of the helper that gave the answer: --late-record <session> <file> --reader <id>"
     late_reader_ok "${LATE_ARGS[4]}" \
-        || die 67 "the --reader id must be one line, not blank, of at most $LATE_READER_CAP bytes"
+        || die 67 "the --reader id must be the helper's own, one line, not blank, with no control character, of at most $LATE_READER_CAP bytes"
     [ -f "$LATE_FILE" ] || die 65 "the answer [$LATE_FILE] was not found"
     late_get "$LATE_SCOPE" "$WORK/late.scope" || die 66 "$LATE_SCOPE could not be read"
     [ -s "$WORK/late.scope" ] || die 65 "no late read is planned; run panel-scope.sh --late-plan first"

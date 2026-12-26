@@ -6,8 +6,8 @@
 # plain shell or this repository has, each asked of late_switched_off in
 # panel-scope-late.sh as one line added to a test. The rows after them are
 # ordinary test lines, which it lets through. Last come edits that replace or
-# remove lines: a case or a check that is gone closes it, and a corrected
-# expected value doesn't.
+# remove lines: a case or a check that is gone closes it, as does any change to
+# a named row, and a corrected expected value elsewhere doesn't.
 #
 # Usage: bash skills/work-on/scripts/late-test-edit-forms_test.sh
 set -uo pipefail
@@ -90,6 +90,8 @@ JUnit 5: @EnabledIfEnvironmentVariable|    @EnabledIfEnvironmentVariable(named =
 JUnit 5: @Tag|    @Tag("slow")
 JUnit: assumeTrue|        assumeTrue(hasDb());
 JUnit: assumeFalse|        assumeFalse(onCi());
+Go: continue|		continue
+shell: break|    break
 JUnit: assumeThat|        Assume.assumeThat(name, is("Ada"));
 JUnit 5: assumingThat|        assumingThat(hasDb(), () -> check());
 JUnit 5: aborted|        throw new TestAbortedException();
@@ -251,6 +253,16 @@ Go: a corrected named row|{name: "ada", want: "Hello, Ada!"}, => {name: "ada", w
 Go: a named row realigned|{name: "ada", want: "Hello, Ada!"}, => {name:   "ada", want: "Hello, Ada"},
 pytest: one that names its argument|assert greet(name="Ada") == "Hello, Ada!" => assert greet(name="Ada") == "Hello, Ada"
 Go: an unnamed row for another|{"", "Hello, "}, => {"Bob", "Hello, Bob"},
+Go: a subtest for another|t.Run("empty", func(t *testing.T) { => t.Run("bob", func(t *testing.T) {
+Go: a row of one cell for another|{""}, ;; {"Ada"} => {""}, ;; {"Bob"}
+Go: an assertion turned into a variable|assert.Equal(t, want, got) => assertion := got
+a heading|## Case empty => nothing
+a heading for another|## Case empty => # Notes
+a list entry for another|- empty => - bob
+a row of numbers for another|1, "a" => 2, "b"
+a comment|# the greeting => nothing
+Rust: an expected error|// expected-error@+1 {{bad}} => nothing
+shell: a check turned into a condition|[ "$out" = "Hello" ] => if [ -n "$V" ]; then log "$out"; fi
 Go: a failure turned into a log|t.Fatalf("got %q", got) => t.Logf("got %q", got)
 Go: a condition and its failure|if got != want { ;; t.Fatal(got) ;; } => nothing
 Go: an example's output|// Output: ;; // Hello, Ada => // Hello, Ada
@@ -282,7 +294,8 @@ Jest: a corrected check|expect(greet("Ada")).toBe("Hello, Ada!"); => expect(gree
 Jest: a corrected matcher on its own line|.toBe("Hello, Ada!"); => .toBe("Hello, Ada");
 Rust: a corrected check|assert_eq!(greet("Ada"), "Hello, Ada!"); => assert_eq!(greet("Ada"), "Hello, Ada");
 a corrected check and a new one|check "Ada" "Hello, Ada!" => check "Ada" "Hello, Ada" ;; check "Eve" "Hello, Eve"
-a comment and a blank line|# the greeting ;; ;; // for a name => nothing
+a corrected heading|## Case Ada, once => ## Case Ada, twice
+a blank line|check "Ada" ;; ;; check "Bob" => check "Ada" ;; check "Bob"
 ROWS
 # pairs <list> <before|after>: a file for each row, its lines between two that
 # stay.
