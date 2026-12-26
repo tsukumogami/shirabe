@@ -107,6 +107,8 @@
 #     together, and two runs never add up. A suite the job skipped as declared
 #     can't be what failed and is left out; one the gate skipped hasn't passed.
 #     The comment links the gate's run.
+#   - The gate's jobs install koto and tsuku, which these two don't, so a suite
+#     that fails only without them passes there and its entry comes off.
 #   - The entry stays, and the pass says why, when a log, the run's jobs or the
 #     comparison of the commits can't be read, when the failed job stopped
 #     before the end of its list, and when a log's lines aren't the ones
@@ -220,8 +222,9 @@ SERVER=${GITHUB_SERVER_URL:-https://github.com}
 
 # --- --push-failures ---------------------------------------------------------
 
-# macos_jobs <run id>: the run's macOS jobs, each at its latest attempt, one
-# JSON object a line in $T/macos-<run id>. A run is read once a pass. A job a
+# macos_jobs <run id> [gate]: the run's macOS jobs, each at its latest attempt,
+# one JSON object a line in $T/macos-<run id>. A run is read once a pass; with
+# `gate`, under gate_get's time limits. A job a
 # re-run left alone is listed again under the new attempt, with a new id and
 # the times it really ran at, so the first record with those times is the job
 # itself, and `attempt` is the one it ran in. Jobs are told apart by name, so
@@ -229,8 +232,10 @@ SERVER=${GITHUB_SERVER_URL:-https://github.com}
 # filter=all with the highest attempt kept, since GitHub answers filter=latest
 # with HTTP 502 often.
 macos_jobs() {
+    local get=(gh api)
     [ -f "$T/macos-$1" ] && return 0
-    gh api --paginate -X GET "repos/$R/actions/runs/$1/jobs" -f filter=all -f per_page=100 \
+    [ "${2:-}" != gate ] || get=(gate_get)
+    "${get[@]}" --paginate -X GET "repos/$R/actions/runs/$1/jobs" -f filter=all -f per_page=100 \
         --jq '.jobs[]' >"$T/run-jobs" || return 1
     jq -c -s 'group_by(.name)[] | max_by(.run_attempt // 1) as $last
               | map(select(.started_at == $last.started_at and .completed_at == $last.completed_at))
@@ -372,7 +377,7 @@ started_suites() {
 gate_suites() {
     local id
     [ -f "$T/gate-$1" ] && return 0
-    macos_jobs "$1" </dev/null || return 1
+    macos_jobs "$1" gate </dev/null || return 1
     : >"$T/gate-log"
     for id in $(jq -r --arg j "$GATE_JOBS" 'select(.conclusion == "success" and (.name | test($j))) | .id' "$T/macos-$1"); do
         job_log "$id" >>"$T/gate-log" || return 1

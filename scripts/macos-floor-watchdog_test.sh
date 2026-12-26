@@ -58,6 +58,8 @@ body=""
 filter=""
 status=""
 since=""
+event=""
+branch=""
 per_page=30
 prev=""
 for a in "$@"; do
@@ -66,6 +68,8 @@ for a in "$@"; do
     case "$a" in body=@*) body=${a#body=@} ;; esac
     case "$a" in
         status=*) status=${a#status=} ;;
+        event=*) event=${a#event=} ;;
+        branch=*) branch=${a#branch=} ;;
         per_page=*) per_page=${a#per_page=} ;;
         "created=>="*) since=${a#created=>=} ;;
     esac
@@ -137,11 +141,12 @@ case "$*" in
         fails dispatch
         echo dispatched >>"$STUB_DIR/dispatched" ;;
     *"/actions/workflows/check-skill-gate.yml/runs"*)
-        # The skill gate's push runs, workflow 99 here: status, created and
-        # per_page are applied as GitHub's, newest first.
+        # The skill gate's runs, workflow 99 here: event, branch, status,
+        # created and per_page are applied as GitHub's, newest first.
         fails gate-runs
-        jq -s --arg s "$status" --arg c "$since" --argjson n "$per_page" \
-            '{workflow_runs: (map(select(.workflow_id == 99 and .conclusion == $s and .created_at >= $c))
+        jq -s --arg s "$status" --arg c "$since" --argjson n "$per_page" --arg e "$event" --arg b "$branch" \
+            '{workflow_runs: (map(select(.workflow_id == 99 and .conclusion == $s and .created_at >= $c
+                and ($e == "" or .event == $e) and ($b == "" or .head_branch == $b)))
               | sort_by(.created_at) | reverse | .[0:$n])}' "$STUB_DIR/push" | out ;;
     *"/actions/workflows/"*"/runs "*)
         fails workflow-runs
@@ -1092,7 +1097,8 @@ fi
 push() {
     local rec
     rec=$(jq -n -c --argjson id "$1" --arg at "$(iso "$2")" --argjson w "$3" --arg c "$4" --argjson a "${5:-1}" \
-        '{id: $id, run_attempt: $a, head_sha: ("c" * (40 - ($id | tostring | length)) + ($id | tostring)),
+        --arg e "${PUSH_EVENT:-push}" --arg b "${PUSH_BRANCH:-main}" \
+        '{id: $id, event: $e, head_branch: $b, run_attempt: $a, head_sha: ("c" * (40 - ($id | tostring | length)) + ($id | tostring)),
           workflow_id: $w, name: "Workflow \($w)", created_at: $at,
           status: (if $c == "running" then "in_progress" else "completed" end),
           conclusion: (if $c == "running" then null else $c end),
@@ -1732,7 +1738,6 @@ failed "$A" "$B"
 gate 102 6 "$A" "$B"
 pass_over
 clears "an entry comes off when a green gate run passed every suite the failed job ran, and the comment links that run" 102
-OUT=$(cat "$CASE/patched")
 
 # The gate's run of the failing push: the same suites, failed and passed.
 failed "$A" "$B"
@@ -1826,6 +1831,24 @@ for ended in failure cancelled skipped running; do
     stays "a gate run that ended $ended doesn't clear, whatever its suites did"
 done
 
+for ended in failure cancelled skipped; do
+    failed "$A"
+    push 102 6 99 success
+    job 102 "skill-gate-suites (macos-latest, 1)" "$ended"
+    gate_log 102 "$A"
+    pass_over
+    stays "a macOS job of the gate that ended $ended doesn't clear, though its run is green" "among them $A"
+done
+
+failed "$A"
+PUSH_EVENT=pull_request gate 102 6 "$A"
+pass_over
+stays "a pull request's gate run doesn't clear, whatever commit it is at"
+failed "$A"
+PUSH_BRANCH=other gate 102 6 "$A"
+pass_over
+stays "  ... nor does a push run on another branch"
+
 for how in behind diverged; do
     failed "$A"
     gate 102 6 "$A"
@@ -1900,6 +1923,26 @@ failed "$A"
 gate 102 6 "$A"
 pass_over WATCHDOG_GATE_SECONDS=0
 stays "past its time the pass reads no log, says so and exits 0" "::warning::"
+
+# Each read of the gate's is cut off by timeout, where the host has it.
+mkdir "$T/timed" || exit 1
+cat >"$T/timed/timeout" <<'TIMEOUT'
+#!/usr/bin/env bash
+echo "$*" >>"$STUB_DIR/timed"
+shift
+exec "$@"
+TIMEOUT
+chmod +x "$T/timed/timeout" || exit 1
+failed "$A"
+gate 102 6 "$A"
+pass_over PATH="$T/timed:$T/bin:$PATH"
+clears "with timeout on the host the pass clears the entry all the same" 102
+if grep -E 'check-skill-gate|/compare/|/logs|/runs/102/jobs' "$CASE/calls" | sed 's/^/60 gh /' | cmp -s - "$CASE/timed" \
+    && [ "$(wc -l <"$CASE/timed")" -eq 5 ]; then
+    pass "skill gate: every read made for the gate is cut off after a minute"
+else
+    fail "skill gate: reads with no cut-off (calls: $(cat "$CASE/calls")): $(cat "$CASE/timed")"
+fi
 
 failed "$A"
 : >"$CASE/old-gh"
