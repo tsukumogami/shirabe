@@ -225,15 +225,16 @@ lib_carrier_row() {
 # check). It reads record/meta and the Run coordinator row of the session
 # --session names, from this koto store, and decides in this order:
 #   (a) no record/meta at all passes: a fresh seed;
-#   (b) a record/meta that can't be read, or a `driver` key holding anything
-#       but a Claude session id, refuses;
+#   (b) a record/meta that can't be read or isn't exactly one JSON document, or
+#       a `driver` key holding anything but a Claude session id, refuses;
 #   (c) no caller id (CLAUDE_CODE_SESSION_ID unset or not of an id's shape)
 #       passes;
 #   (d) a recorded driver must be the caller, or the write is refused;
-#   (e) with no driver, the coordinator row is read (a row that can't be read
-#       refuses as (b)), and the write is refused only when the row names
-#       someone and the caller's name reads and differs from it, the opener's
-#       own test of whose run it is.
+#   (e) with no driver, the coordinator row is read (a row that can't be read,
+#       or a record/run that isn't exactly one JSON document, refuses as (b)),
+#       and the write is refused only when the row names someone and the
+#       caller's name reads and differs from it, the opener's own test of whose
+#       run it is.
 # lib_write_guard runs it last; state-entry.sh runs it before it posts. A
 # refusal ends "nothing was written", or LIB_DRIVER_TAIL when the caller set
 # it: state-stored-set.sh does, for the entries it posts after its write.
@@ -247,6 +248,8 @@ lib_driver_check() {
         1) rm -rf "$d"; return 0 ;;
         *) _lib_driver_unread "$s" "its record/meta couldn't be read: $(lib_scrub < "$d/meta.err" | tr -s '\n\t' '  ')" "$d" ;;
     esac
+    # An empty key would read as no driver below, and pass.
+    jq -es 'length == 1' "$d/meta" > /dev/null 2>&1 || _lib_driver_unread "$s" "its record/meta isn't exactly one JSON document" "$d"
     drv=$(jq -r --arg re "$RE_CLAUDE_ID" 'if type != "object" then error("not an object")
         elif has("driver") | not then ""
         elif (.driver | type) == "string" and (.driver | test($re)) then .driver
@@ -262,7 +265,8 @@ lib_driver_check() {
     fi
     rs_key "$s" record/run "$d/run"
     case $? in
-        0) row=$(jq -r 'if type != "array" then error("not an array")
+        0) jq -es 'length == 1' "$d/run" > /dev/null 2>&1 || _lib_driver_unread "$s" "its record/run isn't exactly one JSON document" "$d"
+           row=$(jq -r 'if type != "array" then error("not an array")
                 else ([.[] | select(.key == "coordinator") | .value][0] // "")
                     | if type == "string" then . else error("not a string") end end' "$d/run" 2> /dev/null) \
                || _lib_driver_unread "$s" "its coordinator row isn't readable" "$d" ;;
@@ -271,6 +275,8 @@ lib_driver_check() {
     esac
     rm -rf "$d"
     [ -n "$row" ] && [ -n "$LIB_CALLER_NAME" ] && [ "$row" != "$LIB_CALLER_NAME" ] || return 0
+    # The refusal quotes the row, and stays one line whatever that holds.
+    row=$(printf '%s' "$row" | tr '[:cntrl:]' ' ' | lib_scrub)
     echo "$PROG: refused: driver: $s has no driver and its coordinator row names $row, not this Claude session ($LIB_CALLER_NAME, $LIB_CALLER_ID); ${LIB_DRIVER_TAIL:-nothing was written}. When this session should drive the run, take it over: run coordinate-open.sh again with the same invocation, from a new args file" >&2
     exit 10
 }

@@ -775,6 +775,7 @@ case "$1 $2" in
     "context get") cat "$SS/ctx/$4" ;;
     "context add") [ ! -e "$SS/ctx-fail" ] || exit 3; mkdir -p "$SS/ctx/${4%/*}" && cat >"$SS/ctx/$4" ;;
     "context remove") rm "$SS/ctx/$4" ;;
+    "context list") (cd "$SS/ctx" && find . -type f | sed "s,^./,," | jq -Rn --arg p "$5" "[inputs | select(startswith(\$p))]") ;;
     *) exit 64 ;;
 esac
 EOF
@@ -814,6 +815,17 @@ eq  "handover: a deadline that isn't one returns 2" "2 " "$(out=$(kdc dc_handove
 eq  "handover: a context koto can't read returns 2" "2 " "$(out=$(kdc dc_handover_by coord); echo "$? $out")"
 eq  "handover: ... and so does one it can't write" 2 "$(kdc dc_handover_arm coord; echo $?)"
 rm -f "$SS/ctx-fail"
+# --- dc_leg_get: a leg key is exactly one JSON object ---------------------------
+LG="$SS/ctx/legs/req-1/work-on"
+mkdir -p "${LG%/*}"
+eq  "leg get: a key that isn't there returns 1" "1 " "$(out=$(kdc dc_leg_get coord req-1 work-on 2>&1); echo "$? $out")"
+printf '{"topic":\n"w"}\n' >"$LG"
+eq  "leg get: one object, over two lines, is read" "0 w" "$(out=$(kdc dc_leg_get coord req-1 work-on); echo "$? $(jq -r .topic <<<"$out")")"
+for v in '{"topic":"w"}{"topic":"x"}' '{} {"topic":"w"}' '' '[]' '{"topic":'; do
+    printf '%s' "$v" >"$LG"
+    eq  "leg get: [$v] returns 2 and says which key" "2 legs/req-1/work-on isn't exactly one JSON object" \
+        "$(out=$(kdc dc_leg_get coord req-1 work-on 2>&1); echo "$? $out")"
+done
 # A successor that is late but not known to be gone.
 rm -rf "$SS/ctx"; mkdir -p "$SS/ctx/coord"; printf 'the-id' >"$SS/ctx/coord/successor_id"; printf 'succ-one' >"$SS/ctx/coord/successor"; printf '9' >"$SS/ctx/coord/handover_by"
 kdc dc_successor_late coord; eq "late: exits 0" 0 $?

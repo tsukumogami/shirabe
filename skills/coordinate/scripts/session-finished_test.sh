@@ -240,7 +240,7 @@ fresh; run_of $RUN "$OTHER" "$(row "$W")"; touch "$F/store/$RUN/migrated"; echo 
 fresh; run_of $RUN "$ME" "$(row "$W")"; touch "$F/store/$RUN/migrated"; refused "the driver of a run moved to another host" 1 run-moved "$RUN"
 fresh; run_of $RUN "$ME"; echo '{"error":"session_migrated"}' >"$F/store/$RUN/status"; refused "the same when the run's status names the move" 1 run-moved "$RUN"
 fresh; run_of $RUN "$ME"; touch "$F/store/$RUN/migrated"; run_of $RUN2 "$ME" "$(row "$W")"; recorded "a live run that holds the worker counts, whatever run moved"
-fresh; run_of $RUN "$OTHER"; touch "$F/store/$RUN/migrated" "$F/store/$RUN/fail"; refused "who drove a run that moved can't be read" 2 run-unreadable "who drives"
+fresh; run_of $RUN "$OTHER"; touch "$F/store/$RUN/migrated" "$F/store/$RUN/fail"; refused "who drove a run that moved can't be read" 2 run-unreadable "the coordinator run $RUN can't be read"
 
 # A run that can't be read, with and without another that holds the worker.
 unreadable() {
@@ -273,7 +273,8 @@ done
 fresh; run_of $RUN "$ME" "$(row "$W")"; : >"$F/store/$RUN/keys/record/meta"; refused "the record of the run that would hold it is an empty file" 2 run-unreadable "$RUN can't be read: jq: error"
 fresh; run_of $RUN "$OTHER"; ends $RUN session_superseded; : >"$F/store/$RUN/keys/record/meta"; refused "the record of a run that was taken over is an empty file" 2 run-unreadable "who drives"
 fresh; run_of $RUN ""; name_me me; : >"$F/store/$RUN/keys/record/run"; refused "a run whose row file is an empty file" 2 run-unreadable "who drives"
-fresh; run_of $RUN "" "$(row "$W")"; name_me me; : >"$F/store/$RUN/keys/record/run"; refused "the same in the run that holds it" 2 run-unreadable "the coordinator row of $RUN"
+fresh; run_of $RUN "" "$(row "$W")"; name_me me; : >"$F/store/$RUN/keys/record/run"; refused "the same in the run that holds it" 10 driver "record/run isn't exactly one JSON document"
+fresh; run_of $RUN "$ME" "$(row "$W")"; : >"$F/store/$RUN/keys/record/run"; recorded "with a driver stored an empty row file isn't read"
 fresh; echo '{' >"$F/list"; refused "koto's list of sessions is cut short" 2 runs "script knows: jq: "
 fresh; : >"$F/list"; refused "koto's list of sessions is empty text" 2 runs "isn't one"
 fresh; run_of $RUN ""; name_me me; echo '{}' >"$F/store/$RUN/keys/record/run"; refused "a run whose coordinator row can't be read" 2 run-unreadable "who drives"
@@ -282,6 +283,39 @@ fresh; echo "warning: something else" >"$F/list.err"; refused "a warning that na
 fresh; echo "warning: the header of session other can't be read, so it isn't listed" >"$F/list.err"; recorded "a session that isn't a coordinator run can't hold a worker"
 fresh; run_of $RUN "$ME" "$(row "$W")"; echo '{"error":"no detail"}' >"$F/store/$RUN/detail-fails"; refused "whether the caller's own run has moved can't be read" 2 run-unreadable "no detail"
 fresh; echo "warning: the header of session $RUN can't be read" >"$F/w"; printf '%s' "$(cat "$F/w")" >"$F/list.err"; refused "a warning without a line end" 2 run-unreadable "$RUN"
+
+# A key that isn't exactly one JSON document can't be read. The refusal says
+# which key it is.
+fresh; run_of $RUN "$OTHER"; printf '{} {}' >"$F/store/$RUN/keys/record/meta"; refused "a record of two documents is named" 2 run-unreadable "its record is not one JSON object"
+for how in doubled empty; do
+    for held in row alone; do
+        fresh; run_of $RUN "$OTHER" "$(row "" "leg req:l")"; leg $RUN "$W"
+        [ $held = row ] || rm "$F/store/$RUN/keys/record/meta"
+        l="$F/store/$RUN/keys/legs/req/l"; cp "$l" "$F/leg"
+        case $how in doubled) cat "$F/leg" "$F/leg" >"$l" ;; empty) : >"$l" ;; esac
+        refused "a leg key that is $how ($held), and none holds the worker" 2 run-unreadable "legs/req/l isn't exactly one JSON object"
+        run_of $RUN2 "$ME" "$(row "$W")"; recorded "a leg key that is $how ($held), and another holds the worker" "warning: run-unreadable: the coordinator run $RUN can't be read"
+    done
+done
+
+# A run whose list of stored keys is lost: koto answers with none, though the
+# keys' files are still there. koto's own files there are no keys.
+# lost_list <run> <key>: the list is lost, and the file of that key is left.
+lost_list() { rm -rf "$F/store/$1/keys"; mkdir -p "$F/store/$1/ctx/koto/links/dispatched-by" "$F/store/$1/ctx/$(dirname "$2")"; echo '{}' >"$F/store/$1/ctx/$2"; }
+for k in record/meta record/holdings legs/req/l; do
+    fresh; run_of $RUN "$OTHER" "$(row "$W")"; lost_list $RUN $k; refused "a run whose list of keys is lost ($k), and none holds the worker" 2 run-unreadable "the coordinator run $RUN can't be read: its list of stored keys is lost"
+done
+fresh; run_of $RUN2 "$OTHER"; lost_list $RUN2 record/meta; run_of $RUN "$ME" "$(row "$W")"; recorded "a run whose list of keys is lost, and another holds the worker" "warning: run-unreadable: the coordinator run $RUN2 can't be read: its list"
+fresh; run_of $RUN "$ME"; ends $RUN session_superseded; lost_list $RUN record/meta; refused "the same for a run that was taken over" 2 run-unreadable "its list of stored keys is lost"
+fresh; run_of $RUN "$OTHER"; lost_list $RUN record/meta; ends $RUN workflow_cancelled; recorded "a run that ended is passed over, its list lost or not"
+fresh; run_of $RUN "$OTHER"; lost_list $RUN koto/links/dispatched-by/x; mkdir "$F/store/$RUN/ctx/record"; for f in manifest.json record/meta.lock record/.meta.tmp plan.md; do : >"$F/store/$RUN/ctx/$f"; done
+recorded "a run that never stored a key is as before"
+eq "and gives no warning" "" "$ERR"
+fresh; run_of $RUN "$OTHER"; mkdir -p "$F/store/$RUN/ctx/record"; echo '{}' >"$F/store/$RUN/ctx/record/meta"; recorded "a run whose list names its keys is as before"
+fresh; run_of $RUN "$OTHER"; rm "$F/store/$RUN/keys/record/meta"; coordinator $RUN x; mkdir -p "$F/store/$RUN/ctx/record"; echo '{}' >"$F/store/$RUN/ctx/record/meta"; refused "a list begun again after it was lost, without the record" 2 run-unreadable "it has a file for record/meta"
+broken find '"record ! -type d"*' 1
+fresh; run_of $RUN "$OTHER"; mkdir -p "$F/store/$RUN/ctx/record"; echo '{}' >"$F/store/$RUN/ctx/record/meta"; PATH="$T/bin:$PATH" refused "find fails on the files of a run's keys" 2 run-unreadable "$RUN"
+rm "$T/bin/find"
 
 # A run koto leaves out of its list without a word, as 0.59.1 does.
 # left_out <run>: it is in koto's folder and not in the list.
@@ -359,6 +393,11 @@ call; eq "a keep recorded beside the record" "3 1" "$RC $(printf '%s' "$ERR" | g
 fresh; judged "keep:$W" 50 reversed; recorded "a keep that was taken back"
 fresh; judged "keep:$OTHER" 50; recorded "a keep for another session"
 fresh; judged "finished:$W" -100; refused "a record from the future" 2 decisions "can't be fully read"
+# koto documents four statuses. Any other may stand for a keep that holds.
+for s in paused in_effect ''; do
+    fresh; judged "keep:$W" 50; jq -c --arg s "$s" '.decisions[0].status = $s' "$F/judg" >"$F/j"; mv "$F/j" "$F/judg"; refused "a keep with a status koto doesn't document [$s]" 2 decisions "can't be fully read"
+done
+fresh; judged "keep:$W" 50 refused; recorded "a keep koto refused holds nothing"
 
 # ---- the job's folder and the program ---------------------------------------
 fresh; rm "$DIR/state.json"; refused "no state.json" 2 job-files state.json
@@ -376,6 +415,21 @@ fresh; echo '[]' >"$F/agents"; refused "the listing is empty" 1 listing-empty
 fresh; echo '[{"id":"00000000"}]' >"$F/agents"; refused "the listing doesn't name the job" 1 not-listed "$JOB"
 fresh; jq -nc --arg j "$JOB" --argjson p $$ '[{id: $j, pid: $p}]' >"$F/agents"; refused "the program runs, though the job says done" 1 running "still running"
 fresh; state '.state = "working"'; refused "the job says working" 1 running "reads working"
+# The session opened again outside its job: another entry of the listing has its
+# id, and the job's own entry says nothing of it.
+# also <entry>: one more entry in the listing.
+also() { jq -c --argjson e "$1" '. + [$e]' "$F/agents" >"$F/a" && mv "$F/a" "$F/agents"; }
+sleep 0 & DEAD=$!; wait $DEAD
+fresh; also "{\"sessionId\":\"$W\",\"pid\":$$}"; refused "the session was opened again, with no job id" 1 running "still running (pid $$)"
+fresh; also "{\"id\":null,\"sessionId\":\"$W\",\"pid\":$DEAD}"; also "{\"sessionId\":\"$W\",\"pid\":$$}"; refused "the second of two such entries runs" 1 running "(pid $$)"
+fresh; also "{\"sessionId\":\"$W\",\"pid\":\"x\"}"; refused "such an entry whose program can't be told" 1 running "not a pid"
+fresh; also "{\"id\":\"dddddddd\",\"sessionId\":\"$W\",\"pid\":$$}"; refused "the session runs under another job" 1 running "job dddddddd is still running"
+fresh; also "{\"id\":\"dddddddd\",\"sessionId\":\"$W\"}"; refused "another job has the session, and nothing says it ended" 1 running "job dddddddd has no state file"
+fresh; also "{\"sessionId\":\"$W\",\"pid\":$DEAD}"; recorded "such an entry whose program ended"
+fresh; also "{\"sessionId\":\"$OTHER\",\"pid\":$$}"; recorded "another session that runs is no reason"
+unjq '-c*"select(.sessionId == \$id"*'
+fresh; PATH="$T/bin:$PATH" refused "jq fails on the session's other entries" 2 listing "can't be looked up"
+rm "$T/bin/jq"
 
 fresh; jq -c '. + [.[1] + {pid: 1}]' "$F/agents" >"$F/a"; mv "$F/a" "$F/agents"; refused "a listing that names the job twice" 2 listing "more than once"
 
@@ -400,6 +454,23 @@ fresh; turns "$(says -100)"; refused "a turn in the future" 2 times "in the futu
 fresh; state '.updatedAt = "yesterday"'; refused "a job record without a real time" 2 times "a time in the files"
 fresh; turns "$(queued enqueue)" "$(queued enqueue)" "$(queued dequeue)" "$(says 61)"; refused "a message that was never read" 1 waiting "1 message"
 fresh; turns "$(queued enqueue)" "$(queued popAll)" "$(says 61)"; recorded "messages that were all read"
+# A message handed to the worker after its last turn that no turn followed: it
+# has no answer, however it left the queue.
+# handed <seconds ago>: the line that says a queued message was handed over.
+handed() { jq -nc --arg t "$(ago "$1")" '{type: "attachment", timestamp: $t, attachment: {type: "queued_command"}}'; }
+fresh; m=$(handed 40); turns "$(queued enqueue)" "$(queued remove)" "$m"; refused "a message handed over after the last turn, with no answer" 1 waiting "at $(jq -r .timestamp <<<"$m")"
+for way in "wake the session so it answers" "or read that message and record it by hand: koto decisions record anchor-$ME --kind judgment --outcome settled --subject what=finished:$W"; do
+    case "$ERR" in *"$way"*) ok "the refusal says: ${way:0:30}" ;; *) bad "the refusal says: ${way:0:30}" "$ERR" ;; esac
+done
+turns "$(says 30)"; recorded "the same once a turn has followed and ended normally"
+fresh; turns "$(queued enqueue)" "$(queued dequeue)"; refused "a message taken from the queue after the last turn, with no answer" 1 waiting "no turn followed"
+turns "$(asks 40)" "$(says 30)"; recorded "and the same once a turn has followed"
+fresh; turns "$(queued enqueue)" "$(queued popAll)"; recorded "a message its sender took back after the last turn"
+fresh; turns "$(handed 40 | jq -c 'del(.timestamp)')"; refused "such a message without a time" 1 waiting "at an unknown time"
+fresh; turns "$(handed 40 | jq -c '.isSidechain = true')"; recorded "a message in a side conversation"
+unjq '*.unanswered*'
+fresh; turns "$(handed 40)"; PATH="$T/bin:$PATH" refused "jq fails on whether a message has no answer" 2 transcript "can't be read"
+rm "$T/bin/jq"
 fresh; turns "$(queued shuffle)" "$(says 61)"; refused "a queue operation the script doesn't know" 2 transcript "queue"
 broken grep '*queue-operation*' 2
 fresh; PATH="$T/bin:$PATH" refused "the search for unread messages fails" 2 transcript "queue"
@@ -544,7 +615,7 @@ fresh; judged "finished:$W" 70; recorded "a record older than the last change: a
 call; eq "and the new one counts" "0 1" "$RC $(writes)"
 fresh; judged "finished:$W" 59; state ".updatedAt = \"$(ago 60)\""; recorded "a record only one second later doesn't count"
 fresh; judged "finished:$W" 50; turns "$(asks 40)" "$(says 30)"; recorded "a turn since the record: a new one is written"
-fresh; judged "finished:$W" 50; turns "$(jq -nc --arg t "$(ago 40)" '{type: "attachment", timestamp: $t, attachment: {type: "queued_command"}}')"; recorded "a message since the record, after the last turn: a new one is written"
+fresh; judged "finished:$W" 50; turns "$(handed 40)"; refused "a message since the record that no turn followed" 1 waiting "no turn followed"
 fresh; judged "finished:$W" 50; printf 'echo "{}" >>"%s"\n' "$LOG" >"$F/hook"; refused "a transcript that grew while an earlier record was checked" 1 changed
 fresh; judged "finished:$W" 50 reversed; recorded "a record that was taken back"
 

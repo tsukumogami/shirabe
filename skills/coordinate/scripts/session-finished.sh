@@ -28,9 +28,10 @@
 #
 # Who may record. When exactly one live coordinator run holds the worker, that
 # is the run's driver (lib_driver_check, plus cases that check lets pass: no
-# record, an empty record or row file, no caller id, and, with no driver
-# stored, a caller with no readable name or a run with no coordinator row). A
-# run holds the worker when a Holdings row keeps the session id, or the leg
+# record, no caller id, and, with no driver stored, a caller with no readable
+# name or a run with no coordinator row). A row file that isn't one JSON
+# document counts only when the run stores no driver, since only then is it
+# read. A run holds the worker when a Holdings row keeps the session id, or the leg
 # that row returns on does; either is enough, and both have to agree when both
 # are there. When no live run holds it, only the worker's own dispatcher may
 # record, and not while it drives a live run (its row for the worker is missing
@@ -38,7 +39,8 @@
 # host. A run that can't be read is a warning on stderr when another run holds
 # the worker, and a refusal otherwise. koto's folder of sessions is looked
 # through for runs its list leaves out; a link there by a run's name isn't
-# followed and counts as a run that can't be read.
+# followed and counts as a run that can't be read. So does a run with the file
+# of a record or leg key that koto doesn't list for it.
 #
 # Limits. A question raised from a koto run opened with neither the worker's
 # anchor nor a session id in its environment can't be tied to the worker, so
@@ -72,11 +74,14 @@
 #         other-id         the job went on under another session id
 #         listing-empty    Claude Code lists no job, though this one's folder exists
 #         not-listed       Claude Code's listing doesn't name the job
-#         running          the program runs, or its state isn't a finished one
+#         running          the program runs, or its state isn't a finished one,
+#                          for the job or any other entry with the session's id
 #         turn             the last turn didn't end normally
 #         open-for-person  the job record shows something open for a person
 #         blocked          the timeline ends blocked, or was since the last turn
-#         waiting          a message to the worker was never read
+#         waiting          a message to the worker was never read, or was taken
+#                          up after its last turn and no turn followed; the
+#                          text names the time and what to do
 #         question         a question it raised, or one waiting on it, is open
 #         settling         something changed in the last 10 seconds: try again
 #         changed          its files changed during the checks: try again
@@ -192,6 +197,22 @@ run_state() {
     fi
     echo "$kind"
 }
+# keys_listed <run>: 0 when koto lists every record and leg key the run has a
+# file for; else 2. koto answers with no keys, and no error, when the list it
+# keeps is lost, and then a run that holds the worker would look like one without
+# a record. Lock and temporary files are koto's own.
+keys_listed() {
+    local dir=$STORE/$1/ctx sub lost
+    "$KOTO" context list "$1" >"$T/keys" </dev/null || { cat "$T/keys" >&2; return 2; }
+    jq -es 'length == 1 and (.[0] | type) == "array" or error("its list of stored keys is not one JSON array")' "$T/keys" >/dev/null || return 2
+    : >"$T/kept"
+    for sub in record legs; do
+        [ -e "$dir/$sub" ] || [ -L "$dir/$sub" ] || continue
+        (cd "$dir" && find "$sub" ! -type d ! -name '.*' ! -name '*.lock') >>"$T/kept" || return 2
+    done
+    lost=$(jq -Rnr --slurpfile l "$T/keys" '[inputs] - $l[0] | .[0] // ""' "$T/kept") || return 2
+    [ -z "$lost" ] || { echo "its list of stored keys is lost or incomplete: it has a file for $lost and doesn't list it" >&2; return 2; }
+}
 # run_driven <run>: 0 when the caller drives it, by the driver its record
 # stores or, with none, by its coordinator row; 1 when not; 2 unreadable.
 # lib_driver_check exits instead of answering, so it can't be asked in passing,
@@ -206,13 +227,13 @@ run_driven() {
     drv=$(jq -rs 'if length != 1 or (.[0] | type) != "object" then error("not in a form this script knows") else .[0] end
         | if has("driver") | not then "" elif (.driver | type) == "string" and .driver != "" then .driver else error("not in a form this script knows") end' "$T/meta") || return 2
     if [ -n "$drv" ]; then
-        [[ $drv =~ $RE_CLAUDE_ID ]] || return 2
+        [[ $drv =~ $RE_CLAUDE_ID ]] || { echo "its driver isn't a Claude session id" >&2; return 2; }
         [ "$drv" = "$LIB_CALLER_ID" ]
         return
     fi
     row=$(coordinator_row "$1") || return 2
     [ -n "$row" ] || return 1
-    [ -n "$LIB_CALLER_NAME" ] || return 2
+    [ -n "$LIB_CALLER_NAME" ] || { echo "its coordinator row names a session, and this session's name can't be read" >&2; return 2; }
     [ "$row" = "$LIB_CALLER_NAME" ]
 }
 coordinator_row() {
@@ -229,7 +250,6 @@ run_holds() {
     key "$1" record/meta "$T/meta"
     case $? in
         0)
-            # lib_driver_check would take an empty record for one with no driver.
             jq -es 'length == 1 and (.[0] | type) == "object" or error("its record is not one JSON object")' "$T/meta" >/dev/null || return 2
             rows=$(dc_record_list "$1") || return 2
             ;;
@@ -332,6 +352,7 @@ done <"$T/list.err"
 while IFS= read -r run; do
     kind=$(run_state "$run" 2>"$T/why" </dev/null) || { UNREAD+=("the coordinator run $run can't be read$(because "$T/why")"); continue; }
     [ "$kind" != past ] || continue
+    keys_listed "$run" 2>"$T/why" </dev/null || { UNREAD+=("the coordinator run $run can't be read$(because "$T/why")"); continue; }
     if [ "$kind" = live ]; then
         how=$(run_holds "$run" 2>"$T/why" </dev/null) || { UNREAD+=("the coordinator run $run can't be read$(because "$T/why")"); continue; }
         if [ "$how" != no ]; then HOLDS+=("$run"); HOW=$how; [ "$how" = no-record ] || cp "$T/meta" "$T/held"; continue; fi
@@ -353,7 +374,7 @@ elif [ ${#HOLDS[@]} -eq 1 ]; then
     lib_driver_check
     if ! jq -e 'has("driver")' "$T/held" >/dev/null; then
         [ -n "$LIB_CALLER_NAME" ] || refuse caller-name "$SESSION stores no driver, and this session's name can't be read"
-        # Read again, since lib_driver_check takes an empty row file for no row.
+        # Read again, since lib_driver_check lets a run with no row pass.
         ROW=$(coordinator_row "$SESSION" 2>"$T/err") || unread run-unreadable "the coordinator row of $SESSION can't be read$(because "$T/err")"
         [ -n "$ROW" ] || refuse coordinator-row "$SESSION stores no driver and has no coordinator row, so nothing says who drives it"
     fi
@@ -428,10 +449,23 @@ case "$LISTED" in
     *) unread listing "Claude Code's listing names job $JOB more than once, so nothing says which entry is $ID" ;;
 esac
 WHY=$(dc_job_finished "$CLAUDE_HOME" "$JOB" "$ENTRY") || refuse running "$WHY"
+# Opened again outside its job, the session has another entry with its id, and
+# the job's own says nothing of that. An entry without a job id is judged by its
+# program and by this job's state.
+jq -c --arg id "$ID" --arg j "$JOB" '.[] | select(.sessionId == $id and .id != $j)' "$T/agents" >"$T/also" 2>"$T/err" \
+    || unread listing "the other entries of $ID can't be looked up in Claude Code's listing$(because "$T/err")"
+while IFS= read -r ENTRY; do
+    ALSO=$(jq -r '.id // "" | tostring' <<<"$ENTRY" 2>"$T/err") \
+        || unread listing "another entry of $ID in Claude Code's listing can't be read$(because "$T/err")"
+    WHY=$(dc_job_finished "$CLAUDE_HOME" "${ALSO:-$JOB}" "$ENTRY" </dev/null) \
+        || refuse running "another entry in Claude Code's listing has the id $ID, and $WHY"
+done <"$T/also"
 
 # The last turn: how it ended, when, and when the last message came. A prompt
 # needs no look of its own: one after the last answer is itself the end.
 # Only the first line may be half a one, where the tail begins inside it.
+# unanswered: when the first message was taken up after that end. It got no turn,
+# so nothing shows it was answered.
 HALF=false
 [ "$SIZE" -le 1048576 ] || HALF=true
 tail -c 1048576 "$LOG" | jq -cnR --argjson half "$HALF" '
@@ -440,10 +474,16 @@ tail -c 1048576 "$LOG" | jq -cnR --argjson half "$HALF" '
     | ([$all[] | select(.type == "user" or .type == "assistant")] | last) as $end
     | [$all[] | select((.type == "attachment" and .attachment.type? == "queued_command")
         or (.type == "queue-operation" and .operation == "enqueue"))] as $prompts
-    | {clean: ($end.type == "assistant" and $end.isApiErrorMessage != true and $end.message.stop_reason == "end_turn"),
+    | ([$all | to_entries[] | select(.value.type == "user" or .value.type == "assistant") | .key] | last // -1) as $at
+    | {unanswered: ([$all[$at + 1:][] | select((.type == "attachment" and .attachment.type? == "queued_command")
+            or (.type == "queue-operation" and .operation == "dequeue"))
+            | (.timestamp | strings | select(. != "")) // "an unknown time"] | first),
+       clean: ($end.type == "assistant" and $end.isApiErrorMessage != true and $end.message.stop_reason == "end_turn"),
        ended: $end.timestamp, told: (($prompts | last) // $end).timestamp}' >"$T/turn" 2>"$T/err" \
     || unread transcript "$LOG can't be read$(because "$T/err")"
 jq -e .clean "$T/turn" >/dev/null || refuse turn "the last turn of $ID didn't end normally, or a user line came after it; a short message to it starts a new turn, and once that has ended normally this no longer refuses"
+UNANSWERED=$(jq -r '.unanswered // ""' "$T/turn" 2>"$T/err") || unread transcript "whether a message to $ID has no answer can't be read$(because "$T/err")"
+[ -z "$UNANSWERED" ] || refuse waiting "a message to $ID was taken up at $UNANSWERED, after its last turn, and no turn followed, so nothing shows it was answered; wake the session so it answers, or read that message and record it by hand: koto decisions record $DISPATCHER --kind judgment --outcome settled --subject what=finished:$ID"
 
 jq -cs "$JQ_TIME"'def word: if type == "string" and . != "" then . else error("not in a form this script knows") end;
     if length != 1 then error("not in a form this script knows") else .[0] end
@@ -545,12 +585,13 @@ done <"$T/found"
 #
 # judgments: the settled keep and finished judgments on this session that are
 # in effect, as a JSON array in $T/said, oldest first. Any record there that
-# can't be read may be one of them, so it fails the read.
+# can't be read may be one of them, so it fails the read, and so does a status
+# koto doesn't document.
 judgments() {
     "$KOTO" decisions list "$DISPATCHER" --format v1 --kind judgment >"$T/judg" 2>"$T/err" </dev/null || return 1
     jq -cs --arg d "$DISPATCHER" --arg w "$ID" "$JQ_TIME"'
         if length != 1 or .[0].session != $d or (.[0].decisions | type) != "array" then error("not in a form this script knows") else .[0].decisions end
-        | map(if (.status | type) != "string" or .status == "unreadable" or (.decision | type) != "object" then error("not in a form this script knows") else . end
+        | map(if (.status | IN("in-effect", "reversed", "refused") | not) or (.decision | type) != "object" then error("not in a form this script knows") else . end
             | select(.status == "in-effect" and .decision.kind == "judgment" and .decision.outcome == "settled")
             | .id as $id | .decision | select(.subject.what == "finished:" + $w or .subject.what == "keep:" + $w)
             | {what: (.subject.what | split(":")[0]), id: $id, time, t: (.time | past),

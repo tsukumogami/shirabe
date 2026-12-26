@@ -294,7 +294,10 @@ rs_session_state() {
                 *) cat "$out.m1.err" >> "$out.err"; return 2 ;;
             esac
         fi
-        jq -e 'type == "object" and (.written | type) == "string"' "$out.m1" > /dev/null 2>> "$out.err" || return 2
+        # -s, since jq without it answers an empty file with 0 and two
+        # documents with the last one's.
+        jq -es 'if length != 1 then error("record/meta isn'"'"'t exactly one JSON document")
+            else .[0] | type == "object" and (.written | type) == "string" end' "$out.m1" > /dev/null 2>> "$out.err" || return 2
         # A pending mark is a write part way through while a writer holds
         # the lock; with none holding it, the mark is a stopped writer's, and
         # the sections are read as they stand, each key whole, so the next
@@ -322,7 +325,8 @@ rs_session_state() {
 # that one key (its prefix names no entry): not listed is an absent section,
 # listed is a failed read unless record/meta moved since <out>.m1, which a
 # write that removed the key since does. Returns 0 read; 1 record/meta moved,
-# so the caller reads again; 2 a read failed or a key isn't JSON.
+# so the caller reads again; 2 a read failed or a key isn't exactly one JSON
+# document.
 #
 # The gets don't depend on each other, so they run together, as background
 # jobs, and so do the listings of the ones that failed; each answer is then
@@ -362,11 +366,14 @@ rs_sections_direct() {
         field=${pair%%:*} key=${pair#*:}
         case "$rc " in *" $field:"*) ;; *) continue ;; esac
         case "$rc " in *" $field:0 "*)
-            jq -e . "$out.sec/$field" > /dev/null 2>> "$out.err" || return 2
+            jq -es --arg key "record/$key" 'if length == 1 then .[0] else error("\($key) isn'"'"'t exactly one JSON document") end' \
+                "$out.sec/$field" > /dev/null 2>> "$out.err" || return 2
             continue ;;
         esac
         case "$lrc " in *" $field:0 "*) ;; *) cat "$out.one.$field.err" >> "$out.err"; return 2 ;; esac
-        jq -e --arg key "record/$key" 'index($key) != null' "$out.one.$field" > /dev/null || continue
+        # Only jq's 1 says the key isn't listed; above that jq itself failed.
+        jq -e --arg key "record/$key" 'index($key) != null' "$out.one.$field" > /dev/null 2>> "$out.err"
+        case $? in 0) ;; 1) continue ;; *) return 2 ;; esac
         cat "$out.sec.err.$field" >> "$out.err"
         "$k" context get "$s" record/meta < /dev/null > "$out.m2" 2>> "$out.err" || return 2
         [ "$(jq -cS . "$out.m1")" = "$(jq -cS . "$out.m2")" ] && return 2
