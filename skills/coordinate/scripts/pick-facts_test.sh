@@ -48,6 +48,8 @@
 # coordinate.pick.choice fixture's input is a slice, and some carry a long
 # done list. The record is the run's session's; no record issue or pull request
 # is read.
+# A visit with a replaced pull request, cut after each write it makes to the
+# record and run again, leaves the drift's entry once and the row written.
 # A holding whose worker's Claude jobs here are all finished is stopped and
 # holds no slot, draft or waiting on its merge; a live one counts.
 # A holding whose worker a good niwa listing no longer shows is gone and holds
@@ -140,7 +142,8 @@ REC=$(record_json roadmap plugin-system | jq -c --argjson h "$HOLDINGS" '.holdin
 N=0
 session() { # session <vars-json> <name>: a run at pick_facts, holding the seeded record (and a rotation's window)
     N=$((N + 1))
-    S="coordinate-$2-20260926T08$(printf %02d "$N")00Z"
+    # The count runs into the hour, so the stamp stays a time past 59 runs.
+    S="coordinate-$2-20260926T$(printf '%02d%02d' $((8 + N / 60)) $((N % 60)))00Z"
     found_session "$S" "$1"
     seed_session "$S" "$SEED"
     [ -z "$ROT" ] || printf '%s' "$ROT" | koto context add "$S" record/rotation
@@ -897,6 +900,56 @@ db '.prs += [range(1000) | {repo: "acme/widgets", number: (2000 + .), title: "w"
     isCrossRepository: false, baseRefName: "main", headRefName: "other/\(.)", headRefOid: $h, author: "alice", editor: null}]' --arg h "$SHA_HEAD"
 bash "$PF" --session "$S" >/dev/null 2>"$T/err"
 eq "a list of a thousand may be cut short: stale" "true" "$(hf lnk .stale)"
+
+echo "== roadmap: a drift cut at each write to the record and run again =="
+. "$HERE/testdata/test_cut.sh"
+drift_texts() { bash "$HERE/state-entry.sh" --session "$S" --list 2>/dev/null | jq -r '.[] | select(.kind == "entry") | .text'; }
+DRIFT_ENTRY="Holding rep (unit #42): Pull request $(link 42) -> $(link 43); the linked pull request closed without a merge and this is the one open pull request from its branch feat/rep."
+n=0
+while :; do
+    n=$((n + 1))
+    seed "$(record_json roadmap plugin-system | jq -c --argjson h "[$(rh rep '#42' feat/rep "$(link 42)")]" '.holdings = $h')"
+    pr_on 42 CLOSED feat/rep; pr_on 43 OPEN feat/rep
+    db '.files["acme/widgets"][$k] = $t' --arg k "main:$RP" --arg t "$(roadmap Done 'In progress' 'Not started' 'Not started' Dropped)"
+    session "$(roadmap_vars plugin-system)" roadmap-plugin-system
+    only_live "$S"
+    CUT_NTH=$n cut_run after 'koto context add * record/*' bash "$PF" --session "$S"
+    cut_hit || break
+    bash "$PF" --session "$S" >/dev/null 2>"$T/err"; rc=$?
+    eq "cut after record write $n and run again: the entry once, and the row" "0 $DRIFT_ENTRY $(link 43)" "$rc $(drift_texts) $(stored rep pull_request)"
+done
+[ "$n" -gt 2 ] && ok "the cuts covered the entry's and the row's writes" || bad "the cuts covered the entry's and the row's writes" "$((n - 1)) cut: $(cat "$T/cut/err")"
+eq "a visit that isn't cut: the entry once, and the row" "0 $DRIFT_ENTRY $(link 43)" "$CUT_RC $(drift_texts) $(stored rep pull_request)"
+
+# drift_setup: a fresh run whose holding's closed pull request has one successor.
+drift_setup() {
+    seed "$(record_json roadmap plugin-system | jq -c --argjson h "[$(rh rep '#42' feat/rep "$(link 42)")]" '.holdings = $h')"
+    pr_on 42 CLOSED feat/rep; pr_on 43 OPEN feat/rep
+    db '.files["acme/widgets"][$k] = $t' --arg k "main:$RP" --arg t "$(roadmap Done 'In progress' 'Not started' 'Not started' Dropped)"
+    session "$(roadmap_vars plugin-system)" roadmap-plugin-system
+    only_live "$S"
+}
+echo "== roadmap: a drift whose row write keeps failing is told once =="
+drift_setup
+for n in 1 2 3; do
+    KOTO_FAIL_ADD=record/holdings bash "$PF" --session "$S" >/dev/null 2>"$T/err"; rc=$?
+    grep -q 'replace for rep was not written' "$T/err" && ok "visit $n: the row write fails" || bad "visit $n: the row write fails" "$(cat "$T/err")"
+    eq "  ... one entry, the row as it was, the facts on the stored cell" "0 $DRIFT_ENTRY $(link 42) \"$(link 42)\"" \
+        "$rc $(drift_texts) $(stored rep pull_request) $(hf rep .pull_request)"
+done
+bash "$PF" --session "$S" >/dev/null 2>"$T/err"; rc=$?
+eq "then the write succeeds: the row is written and there is still one entry" "0 $DRIFT_ENTRY $(link 43)" "$rc $(drift_texts) $(stored rep pull_request)"
+
+# Entries that can't be read: whether it was told isn't known, so nothing is.
+drift_setup
+printf 'not json' | koto context add "$S" record/entries/000001
+bash "$PF" --session "$S" >/dev/null 2>"$T/err"; rc=$?
+eq "entries that can't be read: neither the entry nor the row is written" "0 [\"record/entries/000001\"] $(link 42)" \
+    "$rc $(koto context list "$S" --prefix record/entries/ | jq -c .) $(stored rep pull_request)"
+grep -q 'the replace for rep waits for the next visit' "$T/err" && ok "  ... and stderr says so" || bad "  ... and stderr says so" "$(cat "$T/err")"
+koto context remove "$S" record/entries/000001
+bash "$PF" --session "$S" >/dev/null 2>"$T/err"; rc=$?
+eq "  ... and the next visit that can read them writes both" "0 $DRIFT_ENTRY $(link 43)" "$rc $(drift_texts) $(stored rep pull_request)"
 
 echo "== roadmap: a merged-outside holding already told (shirabe#3007) =="
 # Its entry is written once, and coord/merged_told.json keeps the visits after

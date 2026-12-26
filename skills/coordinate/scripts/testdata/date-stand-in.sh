@@ -1,7 +1,8 @@
 # date-stand-in.sh -- a clock the coordinate engine suites can move forward,
-# for coordinate-engine-lib.sh (the quiet case) and
-# reconcile-pass_engine_test.sh (the listing re-read). Sourced by a suite after
-# it sets T (its scratch directory). Not shipped behaviour. Sourcing it sets
+# for coordinate-engine-lib.sh (the quiet case), reconcile-pass_engine_test.sh
+# (the listing re-read) and pause-cite_engine_test.sh, which moves the written
+# file and puts it in place later. Sourced by a suite after it sets T (its
+# scratch directory). Not shipped behaviour. Sourcing it sets
 # REAL_DATE, AT_FLAG and AT_PREFIX and makes $T/bin.
 #
 #   set_clock <seconds>   write $T/bin/date, which reads <seconds> later than
