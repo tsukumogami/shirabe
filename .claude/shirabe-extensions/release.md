@@ -63,12 +63,16 @@ Pull requests merge without waiting for their macOS legs, so a commit on
 main may never have run every suite on the bash 3.2 floor. When a pull
 request merges or closes, `cancel-closed-pr-macos-runs.yml` cancels its
 macOS floor runs that are still queued or running, so a merged change's
-own macOS result is often never reported. After the merge, two kinds of run
-cover macOS: a floor workflow's own run on the push to main, when the merge
-touches its files, and the `macos-floor.yml` run, once a day and on the commit
-a release is cut from. Not every floor workflow starts a macOS job on a push;
-for the suites of one that doesn't, only the `macos-floor.yml` run covers macOS
-after the merge.
+own macOS result is often never reported. After the merge, three kinds of run
+cover macOS: the skill gate's run on the push to main, for the suites of the
+skills the merge touches; a floor workflow's own run on that push, when the
+merge touches its files; and the `macos-floor.yml` run, once a day and on the
+commit a release is cut from. Not every floor workflow starts a macOS job on a push;
+for the suites of one that doesn't, the `macos-floor.yml` run covers macOS
+after the merge, and so does the skill gate's run for a suite of a skill the
+merge touches (`skills/<skill>/scripts/`). `check-coordinate-scripts.yml` and
+`check-work-on-scripts.yml` start on a push only when their own setup changes,
+because the skill gate runs their suites.
 
 The `macos-floor.yml` run leaves some suite lists out. Those run on macOS only
 in their own workflows, on the pushes to main that touch their files and, for
@@ -158,6 +162,12 @@ no run on main has finished for 36 hours, `daily-script-cases-watch.yml` files
 "CI: the daily Linux script cases run is missing". Read those two for main's
 state before a release.
 
+That watch's job, `daily-script-cases-watch`, also runs on every push to main,
+so the release's look at main's CI reads it. The job is red only when it can't
+read or write GitHub, never because the cases are red or the daily run is
+missing. A red one on the commit still holds the release until the job is
+re-run and passes.
+
 The release reads its own commit. `scripts/daily-script-cases.sh release` takes
 the newest run that tested exactly the release commit, `RELEASE_COMMIT` or
 `HEAD`: main's run on that commit, or a run titled `Daily script cases at commit
@@ -182,16 +192,18 @@ passes it.
 
 The check runs twice. `release --start`, just before the floor's check, starts
 the run when the commit has none and doesn't wait, so the 25 minutes it takes
-pass while the floor runs; it exits 1 at once on a run that is already red. The
-last check reads the result. If the start step was skipped there is nothing to
-do by hand: the last check starts the run itself, and the release waits those
-minutes then. Neither starts a second run beside one that is queued, running or
-finished for the commit.
+pass while the floor runs; it exits 1 at once on a run that is already red, and
+on a finished one that never got a runner or was cancelled early. The last check
+reads the result. If the start step was skipped there is nothing to do by hand:
+the last check starts the run itself, and the release waits those minutes then.
+Neither starts a second run beside one that is queued, running or finished for
+the commit.
 
 Both start a run with the releaser's own `gh` login, and only if that login may
 start workflows. No job of either workflow can start one: their tokens have no
 `actions: write`. With `RELEASE_DRY_RUN=1` they start nothing, print the run
-they found, or that there is none, and exit 0.
+they found, or that there is none, and exit 0 whatever its result. They still
+exit 1 when GitHub can't be read or the release commit isn't a full sha.
 
 ## The koto session reader
 

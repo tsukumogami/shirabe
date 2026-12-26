@@ -1,6 +1,9 @@
 name: Validate shirabe PR body
 
-# Self-caller: exercises the reusable pr-body.yml against shirabe's own PRs,
+# The checks that read a pull request's text. An edit to the title or the
+# description starts these and not the static checks (ci-static.yml).
+#
+# `pr-body` is a self-caller: exercises the reusable pr-body.yml against shirabe's own PRs,
 # so the PR that ships the gate has CI signal on its own body. Downstream
 # repos pin `tsukumogami/shirabe/.github/workflows/pr-body.yml@main` (matching
 # the validate-docs.yml adoption). This self-caller uses the local relative
@@ -12,6 +15,13 @@ name: Validate shirabe PR body
 # `types:` includes `edited` so a body edited after the PR opens is re-checked
 # (a body fixed in the GitHub UI re-runs the gate), and `ready_for_review` so
 # the check re-runs at the draft-to-ready flip.
+#
+# `public-text` refuses what a public repository must not carry, in the
+# description and in the lines the pull request adds to the paths the plugin
+# ships. The description is scanned here only, so correcting it clears the
+# red without a push. The diff is scanned in ci-static.yml's list too, as the
+# `shipped-paths` entry, which a local run can sign off. Both steps run on
+# every event, so the newest run stands for the ones it cancels.
 
 on:
   pull_request:
@@ -35,3 +45,29 @@ concurrency:
 jobs:
   pr-body:
     uses: ./.github/workflows/pr-body.yml
+
+  public-text:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      CI_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      # From the environment, never written into a script.
+      PR_BODY: ${{ github.event.pull_request.body }}
+    steps:
+      # Full history: the diff needs the merge base.
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Scan the description
+        run: printf '%s\n' "$PR_BODY" | scripts/ablation/check-public-content.sh -
+
+      # The same paths as the `shipped-paths` entry. It runs when the
+      # description was refused too, so one run names every finding.
+      - name: Scan the lines the pull request adds
+        if: ${{ !cancelled() }}
+        run: scripts/ablation/check-public-content.sh --diff "$CI_BASE_SHA" --head "$CI_HEAD_SHA" -- docs skills references .claude .claude-plugin ':(glob)*.md'

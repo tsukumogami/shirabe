@@ -24,13 +24,14 @@
 //! session that reads as unattended, and otherwise the one the question
 //! guard reads (`crate::question_guard`), under the harness's own directory.
 
+use std::cell::Cell;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
-use super::{answer, koto, late, name_ok, run_mode, Failure, RunMode, EXIT_NO_PERSON};
+use super::{answer, koto, late, name_ok, run_mode, CauseKind, Failure, RunMode, EXIT_NO_PERSON};
 use crate::question_guard;
 
 /// How the recording session was found.
@@ -496,20 +497,37 @@ pub fn latest_turn<R: BufRead>(reader: R) -> Option<String> {
 /// into the session is no more a person's turn here than at the guard; an
 /// unknown turn when the record can't be opened.
 fn turn_in(path: &Path, prompt_id: &str) -> question_guard::Turn {
-    turn_as_of(path, prompt_id, u64::MAX)
+    turn_as_of(path, prompt_id, u64::MAX).0
 }
 
 /// [`turn_in`], read from the record's first `end` bytes only: the turn as it
-/// stood when the entry ending there was written.
-fn turn_as_of(path: &Path, prompt_id: &str, end: u64) -> question_guard::Turn {
+/// stood when the entry ending there was written. With it, whether the record
+/// could be opened and read.
+fn turn_as_of(path: &Path, prompt_id: &str, end: u64) -> (question_guard::Turn, bool) {
     let ledger = question_guard::ledger::from_process(harness_id().as_deref());
-    match File::open(path) {
-        Ok(f) => question_guard::turn_from_record_with(
-            BufReader::with_capacity(1 << 16, f.take(end)),
-            prompt_id,
-            &ledger,
-        ),
-        Err(_) => question_guard::Turn::unknown(),
+    let Ok(f) = File::open(path) else {
+        return (question_guard::Turn::unknown(), false);
+    };
+    let failed = Cell::new(false);
+    let turn = question_guard::turn_from_record_with(
+        BufReader::with_capacity(1 << 16, Watched(f.take(end), &failed)),
+        prompt_id,
+        &ledger,
+    );
+    (turn, !failed.get())
+}
+
+/// A reader that notes a failed read, which the turn the guard makes of the
+/// rest doesn't show.
+struct Watched<'a, R>(R, &'a Cell<bool>);
+
+impl<R: Read> Read for Watched<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.0.read(buf);
+        if matches!(&n, Err(e) if e.kind() != std::io::ErrorKind::Interrupted) {
+            self.1.set(true);
+        }
+        n
     }
 }
 
@@ -566,8 +584,9 @@ pub fn person_can_answer(
 /// Why `answer` won't record a pick as a person's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotAnswered {
-    /// The call sits in a turn [`person_can_answer`] refuses.
-    NoPerson,
+    /// The call sits in a turn [`person_can_answer`] refuses, or in none that
+    /// could be read or placed; the kind says which.
+    NoPerson(CauseKind),
     /// No record was found, so nothing says when the pick was made.
     NoRecord,
     /// The call sits in an earlier turn, and what the record holds after it
@@ -599,14 +618,29 @@ pub fn answer_verdict(
     dispatch_mode: question_guard::DispatchMode,
     now_ms: Option<i64>,
 ) -> Result<Vec<late::Typed>, NotAnswered> {
-    let pick = record.and_then(|path| Some((path, late::read(path, call, position)?)));
-    let (turn, now_ms) = match &pick {
+    let (pick, whole) = record.map_or((None, false), |path| late::look(path, call, position));
+    let pick = record.zip(pick);
+    let ((turn, turn_read), now_ms) = match &pick {
         Some((path, p)) if p.ended => (turn_as_of(path, &p.turn, p.end), p.at.or(now_ms)),
-        Some((path, p)) => (turn_in(path, &p.turn), now_ms),
-        None => (question_guard::Turn::unknown(), now_ms),
+        Some((path, p)) => (turn_as_of(path, &p.turn, u64::MAX), now_ms),
+        None => ((question_guard::Turn::unknown(), whole), now_ms),
     };
     if !person_can_answer(&turn, mode, dispatch_mode, now_ms) {
-        return Err(NotAnswered::NoPerson);
+        let placed = pick.as_ref().map(|(_, p)| p).filter(|p| !p.turn.is_empty());
+        // Once the pick's turn ends it is judged as of the pick, so with a
+        // person there at the time the same command records it then.
+        let there_then = placed.is_some_and(|p| {
+            !p.ended && p.at.is_some() && person_can_answer(&turn, mode, dispatch_mode, p.at)
+        });
+        let read = if placed.is_some() { turn_read } else { whole };
+        let unknown = turn.origin == question_guard::Origin::Unknown;
+        return Err(NotAnswered::NoPerson(if !read {
+            CauseKind::Unread
+        } else if placed.is_none() || unknown || there_then {
+            CauseKind::Unclear
+        } else {
+            CauseKind::Refused
+        }));
     }
     match pick {
         Some((_, p)) if p.ended => p.since.map_err(NotAnswered::Doubt),
@@ -1245,7 +1279,7 @@ mod tests {
             );
             assert_eq!(
                 answer_verdict(Some(&path), "c", 1, mode, DispatchMode::Unmarked, late()),
-                Err(NotAnswered::NoPerson),
+                Err(NotAnswered::NoPerson(CauseKind::Refused)),
                 "{mode:?}"
             );
         }
@@ -1282,10 +1316,22 @@ mod tests {
                 now(),
             )
         };
-        assert_eq!(verdict(&path), Err(NotAnswered::NoPerson));
+        assert_eq!(
+            verdict(&path),
+            Err(NotAnswered::NoPerson(CauseKind::Unclear))
+        );
         let _ = std::fs::remove_file(&path);
+        let unread = Err(NotAnswered::NoPerson(CauseKind::Unread));
         let missing = path.with_extension("missing");
-        assert_eq!(verdict(&missing), Err(NotAnswered::NoPerson));
+        assert_eq!(verdict(&missing), unread);
+        // A directory opens, and every read of it fails.
+        let dir = path.with_extension("dir");
+        std::fs::create_dir(&dir).unwrap();
+        let got = verdict(&dir);
+        let turn = turn_as_of(&dir, "P1", u64::MAX);
+        std::fs::remove_dir(&dir).unwrap();
+        assert_eq!(got, unread);
+        assert_eq!(turn, (question_guard::Turn::unknown(), false));
         assert!(!person_can_answer(
             &latest_turn_in(&missing),
             RunMode::Unattended,
@@ -1301,7 +1347,7 @@ mod tests {
                 DispatchMode::Interactive,
                 now()
             ),
-            Err(NotAnswered::NoPerson)
+            unread
         );
         // Render, finding no record `answer` reads, asks nothing either.
         assert!(!render_verdict(
@@ -1388,9 +1434,45 @@ mod tests {
             )
         };
         assert_eq!(verdict(&there), Ok(vec![]));
-        assert_eq!(verdict(&nobody), Err(NotAnswered::NoPerson));
+        assert_eq!(
+            verdict(&nobody),
+            Err(NotAnswered::NoPerson(CauseKind::Refused))
+        );
         let _ = std::fs::remove_file(&there);
         let _ = std::fs::remove_file(&nobody);
+    }
+
+    #[test]
+    fn a_pick_a_person_was_there_for_isnt_refused_for_good_while_its_turn_lasts() {
+        // The person picked in a turn a notice began. Hours later, with that
+        // turn still the latest, nobody is known to be attending; once it
+        // ends, the same command is judged as of the pick.
+        let hours_later = question_guard::parse_timestamp(AT).map(|t| t + 5 * 3600 * 1000);
+        let mut ask = asks("P3", "c");
+        let mut result: Value = serde_json::from_str(&ask[1]).unwrap();
+        result["timestamp"] = json!(AT);
+        ask[1] = result.to_string();
+        let mut rows = vec![typed("P1", 1), typed("P2", 2), notification("P3", 3)];
+        rows.extend(ask);
+        let verdict = |rows: &[String]| {
+            let path = scratch(rows);
+            let got = answer_verdict(
+                Some(&path),
+                "c",
+                1,
+                RunMode::Unattended,
+                DispatchMode::Unmarked,
+                hours_later,
+            );
+            let _ = std::fs::remove_file(&path);
+            got
+        };
+        assert_eq!(
+            verdict(&rows),
+            Err(NotAnswered::NoPerson(CauseKind::Unclear))
+        );
+        rows.push(notification("P4", 4));
+        assert_eq!(verdict(&rows), Ok(vec![]));
     }
 
     #[test]
@@ -1422,7 +1504,7 @@ mod tests {
                     DispatchMode::Unmarked,
                     now()
                 ),
-                Err(NotAnswered::NoPerson),
+                Err(NotAnswered::NoPerson(CauseKind::Unclear)),
                 "{call}"
             );
         }

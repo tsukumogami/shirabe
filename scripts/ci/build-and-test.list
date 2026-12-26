@@ -55,12 +55,13 @@
 # request or a push.
 #
 # Some suites here are a skill's own (the design, plan, scope and pending
-# entries, and the three under "what the per-skill workflows ran"), and the
-# skill gate runs every skills/<skill>/scripts/*_test.sh when the skill's
-# paths change (scripts/ci/skill-paths.tsv). Those run in both jobs on such a
-# change: here with the environment their former job gave them (the binary on
-# PATH, a variable that makes a skip a failure), there as the gate runs every
-# suite.
+# entries, review-level-engine-class, and the three under "what the per-skill
+# workflows ran"), and the skill gate runs every
+# skills/<skill>/scripts/*_test.sh when the skill's paths change
+# (scripts/ci/skill-paths.tsv). Those run in both jobs on such a change: here
+# with the environment their former job gave them, if they had one (the binary
+# on PATH, a variable that makes a skip a failure), there as the gate runs
+# every suite.
 #
 # scripts/run-evals_test.sh ran in two former jobs, test-run-evals and
 # run-evals-unchanged, and takes minutes. It runs once here, in
@@ -134,6 +135,21 @@ check-template-compat | pr,push | skills/coordinate/**,scripts/koto-open.sh,scri
 # It needs `koto wait` (0.56.0); this job's koto is the newest release, checked
 # against the floor, so the suite runs here rather than skipping.
 template-waits-engine | pr,push | skills/scope/koto-templates/scope.md,skills/coordinate/koto-templates/coordinate.md,references/template-waits.tsv,scripts/template-waits_engine_test.sh,skills/scope/scripts/**,scripts/lib/koto-test-guard.sh,scripts/lib/suite-skip.sh,.tsuku.toml,scripts/assert-koto-floor.sh,scripts/lib/session-name.sh | - | bash scripts/template-waits_engine_test.sh
+
+# The engine-class guard: every file a template's gate digest covers is in the
+# engine class of the review-level rules. It compiles the templates with koto,
+# and without koto it skips itself, which fails the job. No workflow ran it when
+# #2340 added a script to /coordinate's digest without its row. Since #2422 the
+# skill gate runs it for the paths in /work-on's row of skill-paths.tsv, every
+# template among them, which would catch that case. This entry adds what that row
+# leaves out: a change to the repository's own rules file alone, or to
+# check-template-compat.sh alone. No former job ran it, so the record has no row
+# for it.
+# Everything it reads is under skills/ or scripts/, or is the repository's own
+# rules file; .tsuku.toml picks the koto. Not `*`: no unit of the verification
+# map names this entry, so with `*` the job would do its setup even on a pull
+# request whose every other entry is signed off.
+review-level-engine-class | pr,push | skills/**,scripts/**,.claude/shirabe-extensions/review-level-rules.tsv,.tsuku.toml | - | bash skills/work-on/scripts/review-level-rules_engine_test.sh
 
 # -- the koto-open and skill-session suites -----------------------------------
 test-koto-open@open | pr,push | scripts/koto-open.sh,scripts/koto-open_test.sh,scripts/lib/process-running-testlib.sh,scripts/lib/koto-legacy-env.sh,scripts/lib/koto-legacy-env_test.sh,scripts/assert-koto-floor.sh,scripts/assert-koto-floor_test.sh,scripts/koto-minimum-consistency_test.sh,scripts/check-koto-release.sh,scripts/check-koto-release_test.sh,scripts/fixtures/koto-release/**,scripts/check-bash-floor.sh,scripts/bash-floor/koto-open.list,.tsuku.toml,.github/workflows/check-koto-open.yml | - | bash scripts/lib/koto-legacy-env_test.sh && bash scripts/assert-koto-floor_test.sh && bash scripts/koto-open_test.sh

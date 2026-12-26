@@ -398,9 +398,14 @@ the rules; this is the route.
   due), and a `weakens` or `not_shown` judgment is an open blocking finding. A
   held run submits `counting_status: declined` and goes back through
   implementation to the panels, whose re-verifier judges what is due; nothing
-  waits for a person. When `panel-retry-budget.sh --remaining` reports no retry
-  left, or the run already went back once and still no panel has recorded,
-  `status` exits 3 and the run ends at `done_blocked`. A run that finds a
+  waits for a person. A test edited after the panels judged can be cleared in
+  place instead: while `status` prints the commands for it, a fresh helper that
+  didn't write the edit judges it once (`panel-scope.sh --late-plan`, then
+  `--late-record`), and a `corrects` stands in for every panel it is due for.
+  `references/red-first.md` (A late edit, judged once in place) has the
+  conditions. When `panel-retry-budget.sh --remaining` reports no retry left and
+  the edit can't be judged in place, or the run already went back once and still
+  no panel has recorded, `status` exits 3 and the run ends at `done_blocked`. A run that finds a
   gap in its own tests while held submits `counting_status: test_gap`, naming
   the gap: it returns to implementation for a test-only fix, which the first
   panel's re-verifier judges before verification runs again. A unit that only
@@ -409,8 +414,9 @@ the rules; this is the route.
   after counting that edits a test is held again (`precheck_status: recount`
   goes back to `pass_counting`).
 - **`ci_pass_counting`**, after CI passes on the open pull request. The same two
-  gates run again, since a commit that fixed CI may have edited a test;
-  `declined` returns the run to `ci_monitor`. The record reads back from the
+  gates run again, since a commit that fixed CI may have edited a test. A late
+  edit can be judged in place here too, when the pull request's checks passed at
+  HEAD; `declined` returns the run to `ci_monitor`. The record reads back from the
   session with `test-change.sh record`; nothing is written to the pull request.
 
 ### Finalization and No Silent Deferral
@@ -1023,6 +1029,19 @@ leg, since one leg answers one session.
   and the ids of those findings. The phase files
   under `references/phases/phase-4*` say how to act on the scope;
   `scripts/panel-scope_test.sh` is its harness.
+- `scripts/panel-scope.sh --late-open|--late-plan|--late-record <session> [<file>] [--reader <id>]`
+  — one judgment of a late test edit in the panels' place
+  (`references/red-first.md`), from the sourced `scripts/panel-scope-late.sh`.
+  `test-change.sh status` asks `--late-open` while a test is held; the agent runs
+  `--late-plan` to write the fresh reader's packet and `--late-record` to store
+  the answer, with the id of the helper that gave it (`--reader`, required), as a
+  `late_edits` entry of `verdict_ledger.json`, which
+  `--due-items` then reads. `scripts/late-test-edit_test.sh`,
+  `scripts/late-test-edit-sent-back_test.sh`,
+  `scripts/late-test-edit-head_test.sh`,
+  `scripts/late-test-edit-git-fails_test.sh`,
+  `scripts/late-test-edit-doubts_test.sh` and
+  `scripts/late-test-edit-forms_test.sh` are its harnesses.
 - `scripts/review-level.sh init|set|set-from-facts|facts|check|slice|report|level` — the run's
   review level (`references/review-levels.md`). koto runs `init` in
   `analysis`'s action (and again, as a no-op safety net, in
@@ -1075,8 +1094,8 @@ leg, since one leg answers one session.
   `ci_pass_counting`'s `tests_counted` gate and `pr_precheck`'s
   `tests_still_counted` (finding `test-change/held`); the agent runs `note` while
   implementing, and anyone runs `record` to read the ledger back. `status` and
-  `covered` answer from the panels' record (`panel-scope.sh --due-items`) and
-  `panel-retry-budget.sh --remaining`, never from a ledger line but the header.
+  `covered` answer from the panels' record (`panel-scope.sh --due-items`, and
+  `--late-open` for a held test) and `panel-retry-budget.sh --remaining`, never from a ledger line but the header.
   Exit codes are in its header; `scripts/test-change_test.sh` and
   `scripts/test-change-routes_test.sh` are its harnesses.
 - `scripts/session-name.sh <N> [<owner/repo>]` — prints an issue-backed run's
@@ -1383,9 +1402,11 @@ with `--in` naming the session the prompt was opened from, never the run's
 own, since koto records an answer where it was given), records a deciding
 attempt citing the answer, and submits `decided`. An `answer` that exits 10
 (`not_recorded`) recorded nothing, so there is no answer to cite yet: tell
-the person it is owed, run its `retry_command` from the same session once
-koto answers, and submit `raised` if no retry has exited 0 by the end of the
-turn. In any
+the person it is owed, run its `retry_command` from the same session now,
+once, allowing the call the seconds its message names, and submit `raised` if
+it doesn't exit 0. A later turn records a pick only on the terms
+`references/question-procedure.md` (step 6) gives; otherwise the question is
+asked again. In any
 other turn, and in every unattended run, it opens no prompt and submits
 `raised`. `scripts/decide-first-gate.sh` is the gate; its header says what each
 exit code means.

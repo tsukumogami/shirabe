@@ -313,7 +313,7 @@
 #       wait->resume_read, resume_read to each of the three and
 #       resume_read->wait don't count as acting either; the direct edges are
 #       those of a log from before resume_read. Writes nothing. Exit 0; 2 read failure.
-#   coord-log.sh result-line --session S --unit TOPIC --line KEY
+#   coord-log.sh result-line --session S --unit TOPIC --line KEY [--all]
 #       A line of a message-path worker's result block, as its report
 #       carried it. Of the `wait` evidence whose event is report or progress
 #       and whose unit is TOPIC, the latest whose report holds a result block
@@ -323,6 +323,10 @@
 #       session the block's `session=` value ("" when it has none), value the
 #       text after `KEY=` on the block's last such line. KEY is
 #       [a-z][a-z0-9_]*. Exit 0; 1 none; 2 read failure.
+#       With --all, every such report rather than the latest, one line each,
+#       latest first, each with `prs` beside the four: the values of the
+#       block's `pr=` lines, in order. A log that can't be parsed is a read
+#       failure, with nothing printed.
 #
 # Exit 64 on usage errors, everywhere.
 set -uo pipefail
@@ -1350,7 +1354,7 @@ result-line)
     LOG=$(session_log "$SESSION") || die "no readable log for $SESSION"
     # Each line trimmed, so a block the coordinator pasted indented or inside
     # a code fence reads the same; the message's last block is its result.
-    OUT=$(jq -c --arg u "$UNIT" --arg k "$LINE" '
+    OUT=$(jq -c --arg u "$UNIT" --arg k "$LINE" --argjson all "$ALL" '
         def trim: sub("^[ \t]+"; "") | sub("[ \t\r]+$"; "");
         select(.type == "evidence_submitted" and .payload.state == "wait")
         | (.payload.fields // {}) as $f
@@ -1366,7 +1370,9 @@ result-line)
         | select($v != null)
         | {seq, timestamp,
            session: ([$block[] | select(startswith("session=")) | ltrimstr("session=")] | last // ""),
-           value: ($v | ltrimstr($k + "="))}' "$LOG" | tail -1) || die "cannot read $LOG"
+           value: ($v | ltrimstr($k + "="))}
+          + (if $all == 1 then {prs: [$block[] | select(startswith("pr=")) | ltrimstr("pr=")]} else {} end)' "$LOG" \
+        | if [ "$ALL" = 1 ]; then jq -sc 'reverse | .[]'; else tail -1; fi) || die "cannot read $LOG"
     [ -n "$OUT" ] || exit 1
     printf '%s\n' "$OUT"
     ;;

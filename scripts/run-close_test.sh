@@ -1479,7 +1479,23 @@ T0=$SECONDS
 look; eq "a read that hangs settles nothing" 1 $?
 eq "and is over well inside the gate's 60 seconds" yes "$(if [ $((SECONDS - T0)) -lt 40 ]; then echo yes; else echo "$((SECONDS - T0)) s"; fi)"
 has "the line says the remote couldn't be asked" "origin couldn't be asked whether it has this" "$OUT"
-eq "what it started is gone" gone "$(if [ -s "$WORKDIR/hung" ] && ! kill -0 "$(cat "$WORKDIR/hung")" 2>/dev/null; then echo gone; else echo "still there, or never started"; fi)"
+# A dead program answers kill -0 until it's collected, and this one is collected
+# by whatever adopts it, not by run-close.sh, so it can still answer after the
+# read is over (shirabe#3373). The case gives it up to 10 seconds to go. That
+# can't pass one left running: most of its 120 seconds are still to go then.
+if [ -s "$WORKDIR/hung" ]; then
+    HUNG=$(cat "$WORKDIR/hung")
+    HUNG_IS=gone
+    T0=$SECONDS
+    while kill -0 "$HUNG" 2>/dev/null; do
+        [ $((SECONDS - T0)) -lt 10 ] || { HUNG_IS="still there at the 10-second limit"; break; }
+        sleep 0.1
+    done
+else
+    HUNG_IS="never started"
+fi
+eq "what it started is gone" gone "$HUNG_IS"
+case "$HUNG_IS" in still*) ps -o pid= -o stat= -o args= -p "$HUNG"; kill "$HUNG" 2>/dev/null ;; esac
 
 # Somebody else pushed on top: the remote stands at a commit this clone lacks.
 new_repo

@@ -1041,7 +1041,7 @@ judge "$S" "$R" "tests/new name_test.sh"
 judge "$S" "$R" "tests/gone name_test.sh" deleted
 run status "$S"
 eq "unusual names: with one left unjudged status holds" 1 "$RC"
-eq "unusual names: one is held" 1 "$(printf '%s\n' "$OUT" | grep -c '^held: ')"
+eq "unusual names: one is held" 1 "$(printf '%s\n' "$OUT" | grep '^held: ' | grep -vc "^held: can't be judged in place: ")"
 has "unusual names: it is the unjudged one" "held: tests/bin name_test.sh due for scrutiny" "$OUT"
 judge "$S" "$R" "tests/bin name_test.sh"
 run status "$S"
@@ -1139,8 +1139,10 @@ eq "every test due: 228 edited tests start as many programs as 20" "$DUE_20" "$D
 echo "--- a git call that fails never counts, drops or relabels a test"
 # A git stand-in that fails its GIT_FAIL_AT-th call, for each call in turn.
 # Whichever call it is, the answer is the full one, one that holds at least as
-# much, or no answer (exit 2 or 66). The stand-in counts the log's lines with
-# the shell's own read, so it starts nothing but the real git.
+# much, or no answer (exit 2 or 66). The line saying why one judgment in place
+# isn't open names the first reason met, so a failure may change its words.
+# The stand-in counts the log's lines with the shell's own read, so it starts
+# nothing but the real git.
 FAIL_BIN="$W/failbin"
 mkdir -p "$FAIL_BIN"
 export GIT_CALLS="$W/gitcalls"
@@ -1180,7 +1182,7 @@ every_git_call() {
         while IFS= read -r line; do
             grep -qxF -- "$line" <<< "$OUT" \
                 || wrong="$wrong; call $k ($(sed -n "${k}p" "$GIT_CALLS")) lost [$line]"
-        done <<< "$(printf '%s\n' "$good" | grep -v '^::koto-finding::')"
+        done <<< "$(printf '%s\n' "$good" | grep -v -e '^::koto-finding::' -e "^held: can't be judged in place: ")"
     done
     [ "$total" -gt 0 ] && [ "$undecided" -gt 0 ] || wrong="$wrong; $total calls, $undecided undecided"
     [ -z "$wrong" ] && ok "$name: none of its $total git calls, failing, changes the answer" \

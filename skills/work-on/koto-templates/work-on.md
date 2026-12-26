@@ -3172,11 +3172,12 @@ states:
     #                  the panels' record through panel-scope.sh --due-items.
     #                  No line of test_change_ledger.jsonl but its header
     #                  counts or holds anything. Exit 1 holds (finding
-    #                  test-change/held), 2 can't decide, 3 holds with no lap
+    #                  test-change/held), 2 can't decide, 3 holds with nothing
     #                  left to clear it: the panel retry budget is spent
-    #                  (panel-retry-budget.sh --remaining reports none left),
-    #                  or the run already went back once with no panel on
-    #                  record, a docs or task route that never reaches one.
+    #                  (panel-retry-budget.sh --remaining reports none left)
+    #                  and the edit can't be judged in place, or the run
+    #                  already went back once with no panel on record, a docs
+    #                  or task route that never reaches one.
     #                  A pass (exit 0) records the head it counted at as the
     #                  context key counted_head, here and at pr_precheck and
     #                  ci_pass_counting alike. /execute's ci_monitor reads
@@ -3184,16 +3185,26 @@ states:
     #                  (ci-fix-tests.sh) to tell whether a CI fix changed a
     #                  test no panel judged.
     #
-    # A held run sends itself back with `declined`: implementation, whose
-    # clear_on_entry drops the panels' stale results, then the panels again,
+    # A test edited after the panels judged can be cleared here, by one
+    # judgment instead of another lap through every panel: a fresh helper that
+    # didn't write the edit reads it, the agent records the answer, and the
+    # next tick reads this same gate again. The agent runs all of it, since
+    # koto can't start a helper, so no gate or edge below knows about it:
+    # status exits 1 and prints the commands while panel-scope.sh --late-open
+    # says the edit may be judged so, whatever the retry budget, and
+    # panel-scope.sh --due-items counts a recorded `corrects`. The conditions
+    # are in red-first.md (A late edit, judged once in place).
+    #
+    # Otherwise a held run sends itself back with `declined`: implementation,
+    # whose clear_on_entry drops the panels' stale results, then the panels again,
     # where --plan plans a re-verifier for each due item and the panels'
     # seats or re-verifier judge it. A unit routed as docs or task that edits
     # a test has no panel to judge it; it goes back the same way and routes
     # as code; if it reaches this hold again with still no panel on record,
     # status exits 3 rather than let it loop. check-green compares the
     # green's head with HEAD, and status compares each judgment's content
-    # with HEAD's, so a later commit holds again. A hold no further lap can
-    # clear (exit 3) goes to done_blocked with no evidence. Nothing here
+    # with HEAD's, so a later commit holds again. A hold nothing can clear
+    # any more (exit 3) goes to done_blocked with no evidence. Nothing here
     # waits for a person.
     #
     # A held run that finds a gap in its own tests before the panels have
@@ -3253,7 +3264,7 @@ states:
         when:
           gates.tests_counted.exit_code: 3
         context_assignments:
-          failure_reason: "pass_counting: an edited test or observation pair is still due for a panel or under an open adverse finding, and no further lap can clear it: the panel retry budget is spent, or the run already went back once and still reached no panel. The panels' record is in context as verdict_ledger.json."
+          failure_reason: "pass_counting: an edited test or observation pair is still due for a panel or under an open adverse finding, and nothing can clear it any more: the panel retry budget is spent and the edit can't be judged in place (test-change.sh status says why), or the run already went back once and still reached no panel. The panels' record is in context as verdict_ledger.json."
       - target: implementation
         when:
           gates.tests_counted.exit_code: 0
@@ -4688,13 +4699,16 @@ states:
     # its own tests after CI, submits `test_gap` instead: it returns to
     # implementation, the route pass_counting already has, and the next lap
     # reaches the run's first panel, whose panel-scope.sh --plan plans the
-    # re-verifier for the test now due. Verification, counting and CI then
-    # run again, and pr_creation reuses the open pull request. Each lap whose
-    # re-verifier finds the test weakened spends a panel retry
+    # re-verifier for the test now due. When the CI fix edited a test and
+    # nothing else, one judgment made here can clear it instead, as at
+    # pass_counting: the commit is already pushed and CI passed at it, so the
+    # run goes on at the next tick. After test_gap, verification, counting and
+    # CI run again, and pr_creation reuses the open pull request. Each lap
+    # whose re-verifier finds the test weakened spends a panel retry
     # (panel-retry-budget.sh), so the loop ends: at a spent budget the panel
-    # escalates, and a hold here exits 3 to done_blocked. `declined` keeps
-    # its route to ci_monitor, for a hold answered with a fix that isn't a
-    # test change. The two test_gap edges are pass_counting's: an edit not
+    # escalates, and a hold here that can't be judged in place exits 3 to
+    # done_blocked. `declined` keeps its route to ci_monitor, for a hold
+    # answered with a fix that isn't a test change. The two test_gap edges are pass_counting's: an edit not
     # yet counted (tests_counted 1), and a fix held only on its green
     # (tests_counted 0, fix_green 1); the second names fix_green so it can't
     # overlap the counted edges below.
@@ -4773,7 +4787,7 @@ states:
         when:
           gates.tests_counted.exit_code: 3
         context_assignments:
-          failure_reason: "ci_pass_counting: an edited test or observation pair is still due for a panel or under an open adverse finding, and no further lap can clear it: the panel retry budget is spent, or the run already went back once and still reached no panel. The panels' record is in context as verdict_ledger.json."
+          failure_reason: "ci_pass_counting: an edited test or observation pair is still due for a panel or under an open adverse finding, and nothing can clear it any more: the panel retry budget is spent and the edit can't be judged in place (test-change.sh status says why), or the run already went back once and still reached no panel. The panels' record is in context as verdict_ledger.json."
       - target: ci_monitor
         when:
           gates.tests_counted.exit_code: 0
@@ -6566,8 +6580,41 @@ its content now: `held: <path> due for <panel>`, or `held: observation due for
 (`held: <item> due: no panel has judged it`), which is what a unit routed as `docs`
 or `task` sees when it edits a test: no panel ran, so none judged it. `held: <path>
 weakens: ...` and `held: observation not shown: ...` name an open blocking finding
-a seat raised. Submit `counting_status: declined` for any of these: the run returns
-to `implementation`, where a weakening edit is reworked or reverted, and goes
+a seat raised.
+
+**A late edit, judged here.** When you edited a test after the panels had judged
+the change, one judgment can stand in for every panel the edit is due for, with no
+lap back through them, and whether or not a panel retry is left. `status` decides
+that. While it's open, it prints the commands as `held: one judgment here can clear
+this (1)` to `(4)`; run them in that order:
+
+1. Write the reader's packet, to a file outside the work tree:
+
+   ```bash
+   "{{PLUGIN_ROOT}}/skills/work-on/scripts/panel-scope.sh" --late-plan "{{SESSION_NAME}}" "${TMPDIR:-/tmp}/{{SESSION_NAME}}-late-packet.md"
+   ```
+
+2. Start a fresh helper that didn't write the edit, and give it the packet's path
+   and nothing about the answer you expect. Never judge the edit yourself, and don't
+   hand it to a helper that worked on this change. Save its JSON answer, unedited,
+   as `${TMPDIR:-/tmp}/{{SESSION_NAME}}-late-answer.json`.
+3. Record the answer, with the id of the helper that gave it, so the judgment can be
+   traced to its reader:
+
+   ```bash
+   "{{PLUGIN_ROOT}}/skills/work-on/scripts/panel-scope.sh" --late-record "{{SESSION_NAME}}" "${TMPDIR:-/tmp}/{{SESSION_NAME}}-late-answer.json" --reader "<the id of the helper that answered>"
+   ```
+
+4. Tick. The run goes on when the reader said `corrects` for every test.
+
+Commit nothing between the first step and the tick: the judgment is of HEAD. A
+`weakens` or `cant_tell` answer stands for that test for the rest of the run, with no
+second reader whatever is edited after it: the run goes back as below, or ends when
+no panel retry is left. When the edit can't be
+judged here, the line `held: can't be judged in place: ...` says why.
+
+In that case, and for every other hold, submit `counting_status: declined`: the run
+returns to `implementation`, where a weakening edit is reworked or reverted, and goes
 through the panels again, routed as `code` when the diff edits a test. The next
 round's `panel-scope.sh --plan` plans the panel's re-verifier for each due item,
 and its packet carries the test's hunks with your note on why you edited it (or
@@ -6575,11 +6622,11 @@ the observation pair), so record that note while implementing
 (`test-change.sh note`). Nothing here waits for a person, and nothing you write
 into the ledger counts a test.
 
-When `status` exits 3, an item is still held and no further lap can clear it: the
-panel retry budget is spent (`held: budget spent: ...`), or the run already went
-back once with the items held and still no panel has recorded (`held: no panel
-reached: ...`), which is what a unit that keeps routing a test edit as `docs` or
-`task` reaches. The run ends at `done_blocked` on the next tick with no evidence. `held: uncommitted changes`
+When `status` exits 3, an item is still held and nothing can clear it any more: the
+panel retry budget is spent (`held: budget spent: ...`) and the edit can't be judged
+in place, or the run already went back once with the items held and still no panel
+has recorded (`held: no panel reached: ...`), which is what a unit that keeps routing
+a test edit as `docs` or `task` reaches. The run ends at `done_blocked` on the next tick with no evidence. `held: uncommitted changes`
 means the work tree has changes the gate can't classify: commit them. `held: no
 header` means the ledger `test_change_ledger.jsonl` was never started at
 `fix_determination`; that can't be fixed here. `pr_precheck` runs the same status
@@ -6807,8 +6854,10 @@ naming the session the prompt was opened from, never this run's: koto records
 an answer where it was given. Then record a deciding attempt citing that
 answer and submit `decided`. An `answer` that exits 10 (`not_recorded`)
 recorded nothing: tell the person their answer is owed, not recorded, run its
-`retry_command` from this session once koto answers, and submit `raised` if
-no retry has exited 0. In any other turn, and in
+`retry_command` from this session now, once, allowing the call the seconds its
+message names, and submit `raised` if it doesn't exit 0. A later turn records a
+pick only on the terms `references/question-procedure.md` (step 6) gives;
+otherwise the question is asked again. In any other turn, and in
 every unattended run, open no prompt and submit `raised`.
 
 `attempt_recorded` holds the submission when the record does not match it,
@@ -7296,12 +7345,33 @@ on the passing path you submit nothing.
 - `tests_counted`: `"{{PLUGIN_ROOT}}/skills/work-on/scripts/test-change.sh" status "{{SESSION_NAME}}"`.
   It holds an edited test or observation pair exactly as at `pass_counting`: due
   for a panel that hasn't judged it at its content now, or under an open
-  weakens or not-shown finding. When `status` exits 3 no further lap can clear
-  the hold (the panel retry budget is spent, or the run went back once and
-  still no panel has recorded) and the run ends at `done_blocked`.
+  weakens or not-shown finding. When `status` exits 3 nothing can clear the
+  hold any more (the panel retry budget is spent and the edit can't be judged in
+  place, or the run went back once and still no panel has recorded) and the run
+  ends at `done_blocked`.
 
 How you answer a hold depends on what the answer is:
 
+- **`status` prints `held: one judgment here can clear this`**: the CI fix
+  edited a test and nothing else, and you keep the edit as it is. Write the
+  packet:
+
+  ```bash
+  "{{PLUGIN_ROOT}}/skills/work-on/scripts/panel-scope.sh" --late-plan "{{SESSION_NAME}}" "${TMPDIR:-/tmp}/{{SESSION_NAME}}-late-packet.md"
+  ```
+
+  Have a fresh helper that didn't write the edit judge it from that packet, never
+  yourself, and save its JSON answer, unedited, as
+  `${TMPDIR:-/tmp}/{{SESSION_NAME}}-late-answer.json`. Record it with that
+  helper's id and tick:
+
+  ```bash
+  "{{PLUGIN_ROOT}}/skills/work-on/scripts/panel-scope.sh" --late-record "{{SESSION_NAME}}" "${TMPDIR:-/tmp}/{{SESSION_NAME}}-late-answer.json" --reader "<the id of the helper that answered>"
+  ```
+
+  Commit nothing in between. The run goes on when the reader said `corrects` for
+  every test. `weakens` or `cant_tell` stands for that test for the rest of the
+  run, and you answer in one of the two ways below.
 - **The answer is a test change**: submit `counting_status: test_gap` with
   `detail` naming what the test change fixes. Use it when the held item is a
   test the CI fix edited and the test itself is what you keep, rework or
