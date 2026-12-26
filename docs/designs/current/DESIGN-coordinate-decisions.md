@@ -679,7 +679,7 @@ needs to know which it is, and an answer has to reach the entry that asked, one 
 `coordinate-open.sh` accepts `--reports-to <topic>`, the dispatch topic of the coordinator
 this one reports to; without it the run reports to a person. It reaches the template as the
 constrained variable `REPORTS_TO` (empty, or the topic grammar), checked at `koto init` like
-every other setting, and read by the scripts from `coord-log.sh vars`. The target is fixed per
+every other setting, and read by the scripts from `coord-log.sh vars`. The variable is fixed per
 run. The record's Run reports-to row, once written, names the seat in its place (shirabe#1742),
 and that seat changes only through `state-stored-set.sh --run reports-to --intervention
 dispatcher|person --reason <why>`, a change from above that the run entry records with who and

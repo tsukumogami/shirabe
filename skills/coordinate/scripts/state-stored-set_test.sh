@@ -1186,8 +1186,8 @@ rule_case "a first row naming a seat while an entry went to a person is refused"
     "an entry already went to a person, and this write names the seat deputy" --run reports-to "deputy at deputy-lead" --by x
 bash "$RS" "${W[@]}" --run reports-to "the human" --by x >/dev/null 2>"$T/err"
 eq "  ... a first row naming a person still writes" "0 the human" "$? $(rt_row)"
-# Once settled and compacted the entry's target is blank, and its decided_by
-# still names the seat it went to.
+# An entry settled and compacted by an earlier version has a blank target, and
+# its decided_by still names the seat it went to.
 seed "$(printf '%s' "$ESC_TWO" | jq -c '.decisions.entries[0] |= (.state = "settled" | .target = "" | .decided_by = "a person" | .outcome = "wait; reason: r"
     | .verdict = "" | .recommendation = "" | .reason = "" | .context = "" | .problem = "" | .grounds = "" | .asked = "")')"
 rule_case "  ... and so is one while that entry is settled, its target blanked" 65 \
@@ -1201,7 +1201,7 @@ seed "$TWO"
 bash "$RS" "${W[@]}" --run reports-to "deputy at deputy-lead" --by "the coordinator" >/dev/null 2>"$T/err"
 eq "a first row naming a seat before anything is escalated writes" "0 deputy at deputy-lead" "$? $(rt_row)"
 # A run opened with --reports-to keeps its seat when a row gives that seat its
-# address, and loses it when a row names another.
+# address, and refuses a row that names another.
 log_new "$SR" "$(roadmap_vars plugin-system | jq -c '.REPORTS_TO = "ws"')"
 seed "$TWO"
 rule_case "opened reporting to ws, a first row naming another seat is refused" 65 \
