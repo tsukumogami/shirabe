@@ -107,6 +107,7 @@ esac
 koto_legacy_env_enable
 # session_seed and koto_store_ready.
 . "$HERE/testdata/engine-session.sh"
+. "$HERE/testdata/engine-tick.sh"    # pass_next: koto next, ticking on while reconcile_pass is pending
 export COORD_TESTDATA="$HERE/testdata"
 cat > "$T/bin/gh" <<'EOF'
 #!/usr/bin/env bash
@@ -136,7 +137,7 @@ crit() { if [ -z "$WHY" ]; then ok "$1"; else bad "$1" "${WHY#; }"; fi; WHY=; }
 stop() { bad "$1" "${2-}"; done_tests rule-sources-engine; exit 1; }
 
 # ---- helpers ---------------------------------------------------------------
-at() { (cd "$WD" && koto next "$1" "${@:2}" --no-cleanup 2>"$T/tick.err") | jq -r '.state // empty'; }
+at() { (cd "$WD" && pass_next "$1" "${@:2}" --no-cleanup 2>"$T/tick.err") | jq -r '.state // empty'; }
 ctx() { (cd "$WD" && koto context get "$1" "$2" 2>/dev/null); }
 put() { (cd "$WD" && koto context add "$1" "$2" --from-file "$3"); }
 # snap: the record's key list, and every key but an entry as hex bytes.
