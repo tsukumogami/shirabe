@@ -100,6 +100,7 @@ done
 koto_legacy_env_enable
 # session_seed, session_record and koto_store_ready.
 . "$HERE/testdata/engine-session.sh"
+. "$HERE/testdata/engine-tick.sh"    # pass_next: koto next, ticking on while reconcile_pass is pending
 # The board fixtures (bt_board, bt_body, H), as standing-rules_engine_test.sh
 # sets them up. helpers.sh starts its own counters; nothing has counted yet.
 . "$HERE/testdata/board/helpers.sh"
@@ -185,7 +186,7 @@ stop() { bad "$1" "${2-}"; done_tests standing-counts-engine; exit 1; }
 
 # ---- helpers ---------------------------------------------------------------
 # Ticks on while pick_facts reads in the background (testdata/coordinate-engine-lib.sh's tick).
-tick() { local s=$1; shift; (KTG_SETTLE_TRIES=1200; ktg_settle_background; cd "$WD" && koto next "$s" "$@" --no-cleanup 2>"$T/tick.err"); }
+tick() { local s=$1; shift; (KTG_SETTLE_TRIES=1200; ktg_settle_background; cd "$WD" && pass_next "$s" "$@" --no-cleanup 2>"$T/tick.err"); }
 at() { tick "$@" | jq -r '.state // empty'; }
 ctx() { (cd "$WD" && koto context get "$1" "$2" 2>/dev/null); }
 put() { (cd "$WD" && koto context add "$1" "$2" --from-file "$3"); }
