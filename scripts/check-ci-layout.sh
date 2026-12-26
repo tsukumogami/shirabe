@@ -33,14 +33,33 @@
 #     displace each other, as above. Without the block its pull_request runs
 #     are never superseded. So the two events go in two files.
 #
-#     macos-floor-watchdog.yml is the only exception. Its runs on main share
-#     one group on purpose, so two can't both dispatch and a newer pending run
-#     replaces an older one. It must carry its own block instead, which
-#     cancels only its pull-request dry run:
+#     Three files are named exceptions (EXCEPTION_GROUPS and
+#     CALLED_EXCEPTION_GROUPS in the Python below). Each must carry its own
+#     block instead, verbatim.
+#
+#     macos-floor-watchdog.yml: its runs on main share one group on purpose,
+#     so two can't both dispatch and a newer pending run replaces an older
+#     one. Its block cancels only its pull-request dry run:
 #
 #       concurrency:
 #         group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
 #         cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+#
+#     ci-static-base-change.yml starts on every edit of a pull request and
+#     works only when the edit set a new base. Under the standard block an
+#     edit to the text would cancel the run a new base started, so only a new
+#     base takes the pull request's group:
+#
+#         group: ${{ github.workflow }}-${{ github.event.changes.base && github.event.pull_request.number || github.run_id }}
+#
+#     ci-static.yml, which that file reaches by a call: a called run has the pull
+#     request's number too, so under the standard block it and a push's run
+#     would cancel each other. With a new base it groups on its run ID:
+#
+#         group: Static checks-${{ !github.event.changes.base && github.event.pull_request.number || github.run_id }}
+#
+#     ci-static.yml needs this only because it has a workflow_call trigger;
+#     without one it is held to the standard block.
 #
 #   - concurrency-sha: no concurrency block, workflow-level or job-level, in
 #     any workflow names github.sha. The rule covers every workflow, not only
@@ -68,7 +87,8 @@
 #         group: <its name:>-${{ github.event.pull_request.number || github.run_id }}
 #         cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 #
-#     so its own runs are grouped exactly as the plain block groups them.
+#     so its own runs are grouped exactly as the plain block groups them
+#     (ci-static.yml has a block of its own, under concurrency-block).
 #
 #   - reusable-calls: a job that calls one of this repository's workflows
 #     (`uses: ./.github/workflows/<file>`) passes no `secrets: inherit`, and
@@ -421,10 +441,22 @@ import sys
 
 GROUP = "${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}"
 CANCEL = "${{ github.event_name == 'pull_request' }}"
-# The one pull-request workflow with a block of its own; the header says why.
-EXCEPTION = "macos-floor-watchdog.yml"
-EXCEPTION_GROUP = (
-    "${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || 'main' }}")
+# The pull-request workflows with a block of their own, by file name; the
+# header says why. The second table holds the one that needs it because
+# another workflow calls it.
+EXCEPTION_GROUPS = {
+    "macos-floor-watchdog.yml":
+        "${{ github.workflow }}-"
+        "${{ github.event_name == 'pull_request' && github.ref || 'main' }}",
+    "ci-static-base-change.yml":
+        "${{ github.workflow }}-"
+        "${{ github.event.changes.base && github.event.pull_request.number || github.run_id }}",
+}
+CALLED_EXCEPTION_GROUPS = {
+    "ci-static.yml":
+        "Static checks-"
+        "${{ !github.event.changes.base && github.event.pull_request.number || github.run_id }}",
+}
 
 
 def block_text(group):
@@ -485,10 +517,8 @@ def check_concurrency_block(workflows):
                    "the workflow runs on a pull request and has a workflow_call trigger, so its "
                    "group must name it, and it has no `name:`; give it one")
             continue
-        if called:
-            group = called_group(wf)
-        else:
-            group = EXCEPTION_GROUP if name == EXCEPTION else GROUP
+        exceptions = CALLED_EXCEPTION_GROUPS if called else EXCEPTION_GROUPS
+        group = exceptions.get(name, called_group(wf) if called else GROUP)
         want = block_text(group)
         # Parsed, so the block is the workflow's own top-level key and nothing
         # else is in it; raw, so the text is the one copy, byte for byte.
@@ -500,8 +530,8 @@ def check_concurrency_block(workflows):
             what = "the workflow runs on a pull request and has no workflow-level concurrency block"
         else:
             what = "the workflow-level concurrency block is not the expected one"
-        if name == EXCEPTION:
-            what += "; this file is the named exception and carries its own block, verbatim:"
+        if name in exceptions:
+            what += "; this file is a named exception and carries its own block, verbatim:"
         elif called:
             what += ("; it has a workflow_call trigger, so it must carry this block, with its "
                      "name written out, verbatim:")

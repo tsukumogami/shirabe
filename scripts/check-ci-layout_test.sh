@@ -196,7 +196,7 @@ fi
 good "$T/watchdog-standard"
 workflow "$T/watchdog-standard" macos-floor-watchdog.yml "macOS floor watchdog" "$ON_PR_PUSH" "$GROUP"
 guard "$T/watchdog-standard"
-if [ "$RC" -eq 1 ] && has "macos-floor-watchdog.yml: concurrency-block: " && has "this file is the named exception" \
+if [ "$RC" -eq 1 ] && has "macos-floor-watchdog.yml: concurrency-block: " && has "this file is a named exception" \
     && has "      group: $WATCHDOG_GROUP"; then
     pass "the watchdog with the standard block fails: its runs on main must share one group"
 else
@@ -220,6 +220,60 @@ if [ "$RC" -eq 1 ] && has "pr.yml: concurrency-block: "; then
     pass "another workflow carrying the watchdog's block fails"
 else
     fail "watchdog block on another file (rc=$RC): $OUT"
+fi
+
+# The two files behind the static checks of a new base: each passes with its
+# own block, fails with any other, and is the only file its block is right for.
+BASE_GROUP='${{ github.workflow }}-${{ github.event.changes.base && github.event.pull_request.number || github.run_id }}'
+STATIC_GROUP='Static checks-${{ !github.event.changes.base && github.event.pull_request.number || github.run_id }}'
+ON_EDITED='on:
+  pull_request:
+    types: [edited]'
+ON_STATIC='on:
+  workflow_call:
+  pull_request:
+    types: [opened, reopened, synchronize]'
+new_base() { # new_base <dir> <ci-static-base-change.yml's group> <ci-static.yml's group>
+    good "$1"
+    workflow "$1" ci-static-base-change.yml "Static checks on a new base" "$ON_EDITED" "$2"
+    workflow "$1" ci-static.yml "Static checks" "$ON_STATIC" "$3"
+}
+new_base "$T/new-base" "$BASE_GROUP" "$STATIC_GROUP"
+guard "$T/new-base"
+if [ "$RC" -eq 0 ] && has "8 workflows, layout rules hold"; then
+    pass "ci-static-base-change.yml and ci-static.yml pass, each with its own block"
+else
+    fail "the two new-base files with their blocks (rc=$RC): $OUT"
+fi
+
+new_base "$T/new-base-standard" "$GROUP" 'Static checks-${{ github.event.pull_request.number || github.run_id }}'
+guard "$T/new-base-standard"
+if [ "$RC" -eq 1 ] && [ "$(count ': concurrency-block: .*this file is a named exception')" -eq 2 ] \
+    && has "ci-static-base-change.yml: concurrency-block: " && has "      group: $BASE_GROUP" \
+    && has "ci-static.yml: concurrency-block: " && has "      group: $STATIC_GROUP"; then
+    pass "the two new-base files with the standard blocks fail: an edit or a push would cancel the new base's run"
+else
+    fail "the two new-base files with the standard blocks (rc=$RC): $OUT"
+fi
+
+new_base "$T/new-base-swapped" "$STATIC_GROUP" "$BASE_GROUP"
+guard "$T/new-base-swapped"
+if [ "$RC" -eq 1 ] && [ "$(count ': concurrency-block: ')" -eq 2 ]; then
+    pass "each new-base file carrying the other's block fails"
+else
+    fail "the two new-base blocks swapped (rc=$RC): $OUT"
+fi
+
+new_base "$T/new-base-elsewhere" "$BASE_GROUP" "$STATIC_GROUP"
+workflow "$T/new-base-elsewhere" pr.yml "PR checks" "$ON_PR" "$BASE_GROUP"
+workflow "$T/new-base-elsewhere" reusable.yml "Static checks copy" "$ON_STATIC" \
+    "${STATIC_GROUP/Static checks/Static checks copy}"
+guard "$T/new-base-elsewhere"
+if [ "$RC" -eq 1 ] && has "pr.yml: concurrency-block: " && has "reusable.yml: concurrency-block: " \
+    && [ "$(count ': concurrency-block: ')" -eq 2 ]; then
+    pass "any other workflow carrying one of the two blocks fails, called or not"
+else
+    fail "the new-base blocks on other files (rc=$RC): $OUT"
 fi
 
 good "$T/reusable"
