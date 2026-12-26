@@ -1103,7 +1103,7 @@ run_open_read() {
     fi
     jq -r '.questions[]? | select(.relation == "raised" or .relation == "both") | .identity // empty' \
         "$WD/open.json" > "$WD/own-open.txt" 2> /dev/null \
-        || { echo "koto's open questions are not JSON" > "$WD/open.err"; return 1; }
+        || { echo "koto's open questions could not be parsed" > "$WD/open.err"; return 1; }
 }
 # covers_checks: every --covers identity is open and raised by this run, or
 # the write is refused (65) with nothing written: koto lets only a question's

@@ -680,6 +680,27 @@ empty_read "list/$RUN.json" decisions-list cited "$RUN"
 empty_read "list/$RUN.json" decisions-list clear "$RUN" step-1
 Q1_STATE= Q1_ANSWER=
 
+# A stored value may be empty, and an empty one is no failed read: it reads as
+# the absent key does.
+for blank in '' '\n'; do
+    reset
+    key "$RUN" decide_question ""
+    printf "$blank" > "$KOTO_STUB_DIR/ctx/$RUN/decide_question"
+    OUT=$(bash "$PARK" mark "$RUN" --own --plan "$PLAN" 2>> "$WORK/err"); RC=$?
+    eq "park.sh mark --own on an empty stored decide_question ('$blank') parks nothing and says none" "0 none" "$RC $OUT"
+done
+reset
+key "$RUN" parked/step-1 ""
+bash "$PARK" clear "$RUN" step-1 > /dev/null 2> "$WORK/empty.err"; RC=$?
+eq "park.sh clear on an empty stored parked/step-1: not parked, 1" "1 park.sh: step-1 is not parked" "$RC $(cat "$WORK/empty.err")"
+bash "$PARK" questions "$RUN" > /dev/null 2>> "$WORK/err"; RC=$?
+eq "park.sh questions on an empty stored parked/step-1 names no question" "0 none" "$RC $(getkey "$RUN" waiting_questions)"
+bash "$PARK" cited "$RUN" > /dev/null 2>> "$WORK/err"; RC=$?
+eq "park.sh cited on an empty stored parked/step-1: 1, as with nothing parked" 1 "$RC"
+key "$RUN" failure_reason ""
+bash "$PARK" reason "$RUN" > /dev/null 2>> "$WORK/err"; RC=$?
+eq "park.sh reason on an empty stored failure_reason writes the questions after it" "0 ; open questions: none" "$RC $(getkey "$RUN" failure_reason)"
+
 # retire-batch.sh retire, with one read before the snapshot answered by <text>.
 # The batch has one open owner question, closed again by the time retire would
 # withdraw it, so no case reaches shirabe.

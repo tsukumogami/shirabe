@@ -51,15 +51,10 @@ pk_ctx() {
     esac
 }
 
-# pk_parked <session> [<keys>]: `<step> <identity>` for every parked/<step>
-# key. <keys> is the session's `koto context list`, for a caller that has it.
+# pk_parked <session>: `<step> <identity>` for every parked/<step> key.
 pk_parked() {
     local keys names k v
-    if [ $# -ge 2 ]; then
-        keys=$2
-    else
-        keys=$(pk_json context list "$1") || return 2
-    fi
+    keys=$(pk_json context list "$1") || return 2
     # Read into a variable first: a jq that fails inside the for list would
     # leave the list empty and read as "nothing parked".
     names=$(printf '%s\n' "$keys" | jq -r '.[] | select(startswith("parked/"))') || return 2

@@ -105,10 +105,9 @@ about_of() {
 # snapshot <session> <file>: the open owner questions of the batch and its
 # steps, merged into <file>.
 snapshot() {
-    local run="$1" file="$2" open keys parked prior ids q raiser need steps content shown about entry out s rc
+    local run="$1" file="$2" open parked prior ids q raiser need steps content shown about entry out s rc
     open=$(pk_json decisions open --person owner) || fail "could not list the owner's open questions"
-    keys=$(pk_json context list "$run") || fail "could not read $run's parked steps"
-    parked=$(pk_parked "$run" "$keys") || fail "could not read $run's parked steps"
+    parked=$(pk_parked "$run") || fail "could not read $run's parked steps"
     local list
     list=$(pk_json workflows --children "$run") || fail "could not list the children of $run"
     prior='{"questions": []}'
