@@ -101,7 +101,7 @@ why() {
     local m
     m=$(jq -r '.error.message? // .error? // empty' "$1" 2>/dev/null)
     [ -n "$m" ] || m=$(tail -1 "$2")
-    printf '%s' "$m" | head -c 300
+    printf '%s' "${m:0:300}"
 }
 
 # end_every_state <template> <name> <dir>: one line for each non-terminal state
@@ -207,7 +207,7 @@ for rel in $TEMPLATES; do
     elif grep -q UNIT_ENDED "$T/out" "$T/err"; then
         pass "$name: koto refuses a value for UNIT_ENDED"
     else
-        fail "$name: koto refuses a value for UNIT_ENDED" "refused over something else: $(cat "$T/out" "$T/err" | head -c 300)"
+        fail "$name: koto refuses a value for UNIT_ENDED" "refused over something else: $(why "$T/out" "$T/err")"
     fi
 
     # A run that answers a request leg.

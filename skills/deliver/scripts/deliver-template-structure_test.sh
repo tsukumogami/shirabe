@@ -99,7 +99,7 @@ fail() { FAIL=$((FAIL + 1)); echo "FAIL: $*"; }
 command -v jq >/dev/null 2>&1 || { echo "FAIL: jq is required" >&2; exit 1; }
 [ -f "$TEMPLATE" ] || { echo "FAIL: $TEMPLATE not found" >&2; exit 1; }
 
-WORK=$(mktemp -d "${TMPDIR:-/tmp}/deliver-structure-test.XXXXXX")
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/deliver-structure-test.XXXXXX") || exit 1
 ktg_on_exit 'rm -rf "$WORK"'
 
 # --- engine-free -------------------------------------------------------------------
