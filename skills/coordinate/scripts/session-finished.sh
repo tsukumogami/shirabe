@@ -145,7 +145,7 @@ DISPATCHER=$(jq -rs --arg a "$ANCHOR" 'if length != 1 or .[0].session != $a then
 # ---- may the caller speak for it? -------------------------------------------
 # Below, an answer that is empty or missing because a program failed must never
 # look like "there is none". A read whose failure wouldn't refuse by itself has
-# its exit code checked. A test like [ "" -gt 0 ] or [ "" = true ] is false, and
+# its exit code checked. A test like [ "" -eq 0 ] or [ "" = true ] is false, and
 # where one stands alone, false refuses.
 #
 # key <run> <key> <file>: rs_key. Its 1, "no such key", is also what it answers
@@ -178,7 +178,7 @@ run_state() {
           else "live" end' "$log") || return 2
     # Asked here and not through rs_migrated, whose "no" is also its answer when
     # koto fails: a run that moved to another host would pass for a live one, and
-    # its driver could record for a worker that still runs there.
+    # the word of its driver here would still count.
     if [ "$kind" = live ]; then
         "$KOTO" dashboard "$1" --detail >"$T/dash" </dev/null || { cat "$T/dash" >&2; return 2; }
         kind=$(jq -rs 'if length != 1 or (.[0] | type) != "object" then error("not in a form this script knows") else .[0].migrated end
@@ -240,7 +240,7 @@ run_holds() {
             ;;
         *) return 2 ;;
     esac
-    printf '%s' "$rows" | jq -c '.[]' >"$T/rows" || return 2
+    printf '%s' "$rows" | jq -cs 'if length == 1 then .[0][] else error("its Holdings are not one JSON array") end' >"$T/rows" || return 2
     while IFS= read -r row; do
         a=$(jq -r '.identity.session_id // ""' <<<"$row") && rp=$(jq -r '.return_path // ""' <<<"$row") \
             && rp=$(dc_rp_from_row "$rp") || return 2
@@ -276,14 +276,16 @@ while IFS= read -r line || [ -n "$line" ]; do
     if [ -z "$name" ]; then UNREAD+=("koto's list of sessions says: $(oneline <<<"$line")")
     elif [[ $name =~ $DC_RE_COORD_SLUG ]]; then UNREAD+=("the coordinator run $name can't be read"); fi
 done <"$T/list.err"
+# Each read below gets no input, since it would take it from the list of runs,
+# and the runs it took would never be looked at.
 while IFS= read -r run; do
-    kind=$(run_state "$run" 2>"$T/why") || { UNREAD+=("the coordinator run $run can't be read$(because "$T/why")"); continue; }
+    kind=$(run_state "$run" 2>"$T/why" </dev/null) || { UNREAD+=("the coordinator run $run can't be read$(because "$T/why")"); continue; }
     [ "$kind" != past ] || continue
     if [ "$kind" = live ]; then
-        how=$(run_holds "$run" 2>"$T/why") || { UNREAD+=("the coordinator run $run can't be read$(because "$T/why")"); continue; }
+        how=$(run_holds "$run" 2>"$T/why" </dev/null) || { UNREAD+=("the coordinator run $run can't be read$(because "$T/why")"); continue; }
         if [ "$how" != no ]; then HOLDS+=("$run"); HOW=$how; [ "$how" = no-record ] || cp "$T/meta" "$T/held"; continue; fi
     fi
-    run_driven "$run" 2>"$T/why"
+    run_driven "$run" 2>"$T/why" </dev/null
     case $? in
         0) if [ "$kind" = live ]; then DRIVES=$run; else FORMER=$run; fi ;;
         1) ;;
@@ -364,11 +366,15 @@ SAME=$(jq -rs --arg id "$ID" 'if length != 1 then error("not in a form this scri
 dc_with_deadline 10 "${DC_CLAUDE_CLI:-${CLAUDE_CLI:-claude}}" agents --json --all </dev/null >"$T/agents" 2>"$T/err" \
     && jq -es 'length == 1 and (.[0] | type) == "array" and all(.[0][]; type == "object")' "$T/agents" >/dev/null 2>>"$T/err" \
     || unread listing "Claude Code's listing of its jobs can't be read, so nothing says whether $ID still runs$(because "$T/err")"
-[ "$(jq length "$T/agents")" -gt 0 ] || refuse listing-empty "Claude Code lists no jobs at all, though $FOLDER exists, so nothing says whether $ID still runs"
-[ "$(jq --arg j "$JOB" 'map(select(.id == $j)) | length' "$T/agents")" -le 1 ] \
-    || unread listing "Claude Code's listing names job $JOB more than once, so nothing says which entry is $ID"
-ENTRY=$(jq -ec --arg j "$JOB" '.[] | select(.id == $j)' "$T/agents") \
-    || refuse not-listed "Claude Code's listing doesn't name job $JOB, so nothing says whether $ID still runs"
+LISTED=$(jq -r --arg j "$JOB" 'if . == [] then "empty" else map(select(.id == $j)) | length end' "$T/agents" 2>"$T/err") \
+    && ENTRY=$(jq -c --arg j "$JOB" '.[] | select(.id == $j)' "$T/agents" 2>"$T/err") \
+    || unread listing "job $JOB can't be looked up in Claude Code's listing, so nothing says whether $ID still runs$(because "$T/err")"
+case "$LISTED" in
+    1) ;;
+    0) refuse not-listed "Claude Code's listing doesn't name job $JOB, so nothing says whether $ID still runs" ;;
+    empty) refuse listing-empty "Claude Code lists no jobs at all, though $FOLDER exists, so nothing says whether $ID still runs" ;;
+    *) unread listing "Claude Code's listing names job $JOB more than once, so nothing says which entry is $ID" ;;
+esac
 WHY=$(dc_job_finished "$CLAUDE_HOME" "$JOB" "$ENTRY") || refuse running "$WHY"
 
 # The last turn: how it ended, when, and when the last message came. A prompt

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # session-finished_test.sh -- session-finished.sh against a stand-in koto and a
-# stand-in listing: every refusal, each named by its key and a piece of its
-# text, both repeated runs, and what is written (nothing, on a refusal).
+# stand-in listing: every refusal by its exit code and key, and by a piece of
+# its text where the key alone doesn't tell the cases apart, both repeated runs,
+# and what is written (nothing, on a refusal).
 # session-finished_engine_test.sh makes the cases that rest on koto's own
 # answers with the real koto.
 #
@@ -9,8 +10,10 @@
 # dispatcher's judgments) and store/<session>/, which holds a session's
 # `status`, `open` (its open questions), `keys/` (its context), `rows` (its
 # Holdings) and log; `fail` there breaks its context, `migrated` moves it to
-# another host. `agents` is Claude Code's listing, and agents.fail breaks it. A
-# file fail-<command>-<subcommand> makes that command fail,
+# another host (with anything in it, that is koto's answer), and `detail-fails`
+# holds what koto says when it can't tell. `agents` is Claude Code's listing, and
+# agents.fail breaks it. A file fail-<command>-<subcommand> makes that command
+# fail,
 # no-<command>-<subcommand> makes koto lack it, `hook` is run by `decisions
 # open`, and `late` by `decisions record` once it has written; with `lost`,
 # that write is lost, and with `nodir`, `session dir` prints nothing.
@@ -83,6 +86,7 @@ cat "$F/agents"
 EOF
 cat >"$T/bin/rows" <<'EOF'
 #!/usr/bin/env bash
+cat >/dev/null # takes any input it is given, which mustn't be the list of runs
 cat "$F/store/$3/rows"
 EOF
 chmod +x "$T/bin/koto" "$T/bin/listing" "$T/bin/rows"
@@ -278,8 +282,10 @@ unjq '*"index(\$key)"*state-driver*'
 fresh; run_of $RUN "$OTHER" "$(row "$W")"; PATH="$T/bin:$PATH" refused "the same inside the driver check only" 2 run-unreadable "can't be confirmed"
 unjq '"-r .[] "*/legs'
 fresh; run_of $RUN "$ME"; rm "$F/store/$RUN/keys/record/meta"; leg $RUN "$W"; PATH="$T/bin:$PATH" refused "jq fails on the legs of a run without a record" 2 run-unreadable "$RUN"
-unjq '-ec*"select(.id == \$j)"*'
-fresh; PATH="$T/bin:$PATH" refused "jq fails on the job's entry" 1 not-listed
+unjq '-c*"select(.id == \$j)"*'
+fresh; PATH="$T/bin:$PATH" refused "jq fails on the job's entry" 2 listing "can't be looked up"
+unjq '*"if . == [] then"*'
+fresh; PATH="$T/bin:$PATH" refused "jq fails on how often the job is listed" 2 listing "can't be looked up"
 rm "$T/bin/jq"
 
 # ---- the dispatcher's judgments ---------------------------------------------
@@ -476,6 +482,7 @@ fresh; printf 'echo "{}" >>"%s"\n' "$LOG" >"$F/late"; call; eq "a transcript tha
 # ---- running it again -------------------------------------------------------
 fresh; judged "finished:$W" 50; call
 eq "a record that still counts: nothing is written" "0 0 session-finished: counts: anchor-$ME 000000000010" "$RC $(writes) ${OUT% *}"
+fresh; judged "finished:$W" 50; aged 4 "$DIR/state.json"; call; eq "a record that still counts, with a file written since: the wait is only for a new one" "0 0" "$RC $(writes)"
 fresh; judged "finished:$W" 50; question lone "$W" open; refused "a question opened since the record" 1 question
 fresh; judged "finished:$W" 70; recorded "a record older than the last change: a new one is written"
 call; eq "and the new one counts" "0 1" "$RC $(writes)"
