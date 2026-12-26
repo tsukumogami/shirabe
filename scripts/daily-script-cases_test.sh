@@ -319,6 +319,8 @@ want "a newer red run replaces an older green one" 1 0 0 "runs/2"
 new; run 1 "$AT $SHA" "$OTHER" completed 1; job 1 cancelled "" 1
 go release
 want "a run that never got a runner holds the release and starts no other" 1 0 0 "did not run"
+go release --start
+want "  ... already at the start step" 1 0 0 "did not run"
 new; run 1 "$AT $SHA" "$OTHER" completed 1; job 1 success r 1; touch "$D/fail-jobs"
 go release
 want "a run that can't be read holds the release" 1 0 0 "could not read"
@@ -367,6 +369,15 @@ want "a refused start holds the release" 1 0 0 "could not start"
 new
 DRY=1 go release
 want "a dry run starts nothing" 0 0 0 "Dry run: no run tested"
+red_release
+DRY=1 go release
+want "  ... and exits 0 on a red run" 0 0 0 "Dry run: " "completed, red"
+new; touch "$D/fail-runs"
+DRY=1 go release
+want "  ... but 1 when GitHub can't be read" 1 0 0 "could not list"
+new
+DRY=1 COMMIT=main go release
+want "  ... and 1 when the release commit is not a full sha" 1 0 0 "not a full sha"
 for bad in abc "$(printf '%s' "$SHA" | tr 1 A)" main; do
     new; COMMIT=$bad go release
     want "a release commit that is not a full sha is refused: $bad" 1 0 0 "not a full sha"
@@ -452,6 +463,95 @@ head=$(git -C "$T/repo" rev-parse HEAD)
 if (cd "$T/repo" && COMMIT=$head bash -e "$T/step.sh") && ! (cd "$T/repo" && COMMIT=$SHA bash -e "$T/step.sh"); then
     pass "the job fails when the checkout is at another commit"
 else fail "the job fails when the checkout is at another commit"; fi
+
+# The two steps that make a failing case a red run and name it, run as the job
+# runs them: the workflow's own text, with a stand-in script-cases.py.
+mkdir -p "$T/job/scripts/lib"
+cp "$SCRIPT" "$T/job/scripts/"
+stand_in() { # stand_in <PASS|FAIL> <exit status>
+    printf 'import sys\nassert sys.argv[1:] == ["--all"]\nprint("== scope\\n%s 21 planted-failure: exited 1")\nsys.exit(%s)\n' \
+        "$1" "$2" >"$T/job/scripts/lib/script-cases.py"
+}
+# last_name <expression> <prefix>: the name after <prefix> in a `${{ ... }}`
+# that holds nothing else; empty for any other expression.
+last_name() {
+    local e=$1
+    case "$e" in '${{ '"$2"*' }}') ;; *) return 0 ;; esac
+    e=${e#"\${{ $2"}
+    e=${e%" }}"}
+    case "$e" in ''|*[!a-z_-]*) return 0 ;; esac
+    printf '%s\n' "$e"
+}
+# hand_over <workflow>: STEP_RC, the cases step's exit status, and ISSUE, the
+# text of the issue the report job then files. Each name is looked up where the
+# workflow says it is, so a link that names something else hands over nothing.
+hand_over() {
+    local cases='.jobs.script-cases' report='.jobs.daily-script-cases-report.steps[] | select(.run != null)'
+    local run='.jobs.script-cases.steps[] | select(.name == "Run every script case")'
+    local naming='.jobs.script-cases.steps[] | select(.name == "Name the failed cases")'
+    local from out key="" handed=""
+    mkdir -p "$T/job/tmp"; rm -f "$T/job/tmp/script-cases.log"; : >"$T/job/output"
+    yq -r "$run | .run" "$1" >"$T/step.sh"
+    (cd "$T/job" && RUNNER_TEMP="$T/job/tmp" bash -e "$T/step.sh") >"$T/job/log" 2>&1
+    STEP_RC=$?
+    if [ "$STEP_RC" -ne 0 ] && [ "$(yq -r "$naming | .if" "$1")" = "failure()" ]; then
+        yq -r "$naming | .run" "$1" >"$T/step.sh"
+        (cd "$T/job" && RUNNER_TEMP="$T/job/tmp" GITHUB_OUTPUT="$T/job/output" bash -e "$T/step.sh") >>"$T/job/log" 2>&1
+    fi
+    from=$(yq -r "$report | .env.FAILED_CASES" "$1")
+    out=$(last_name "$from" needs.script-cases.outputs.)
+    if [ -n "$out" ]; then
+        from=$(yq -r "$cases.outputs.\"$out\"" "$1")
+        key=$(last_name "$from" "steps.$(yq -r "$naming | .id" "$1").outputs.")
+    fi
+    [ -z "$key" ] || handed=$(awk -v k="$key=" 'index($0, k) == 1 { print substr($0, length(k) + 1) }' "$T/job/output")
+    red_run
+    yq -r "$report | .run" "$1" >"$T/step.sh"
+    (cd "$T/job" && env PATH="$T/bin:$PATH" STUB_DIR="$D" GITHUB_REPOSITORY=owner/repo GITHUB_RUN_ID=1 \
+        GH_RETRY_DELAYS=0 FAILED_CASES="$handed" bash -e "$T/step.sh") >>"$T/job/log" 2>&1
+    ISSUE=$(cat "$D/body")
+}
+named() { grep -qF -- '- `scope 21 planted-failure`' <<<"$ISSUE"; }
+
+is "nothing else in the workflow changes how the cases step ends: no shell, continue-on-error or condition" "$DAILY" \
+    '[.defaults, .jobs.script-cases.defaults, .jobs.script-cases.continue-on-error,
+      (.jobs.script-cases.steps[] | select(.name == "Run every script case") | (.shell, .continue-on-error, .if))]
+     | map(select(. != null)) | length' 0
+is "the report job waits for the cases job" "$DAILY" '.jobs.daily-script-cases-report.needs' script-cases
+stand_in PASS 0
+hand_over "$DAILY"
+if [ "$STEP_RC" = 0 ]; then pass "the cases step passes when every case does"
+else fail "the cases step passes when every case does" "exit $STEP_RC: $(cat "$T/job/log")"; fi
+stand_in FAIL 1
+hand_over "$DAILY"
+if [ "$STEP_RC" != 0 ]; then pass "the cases step fails on a failing case, though its output goes through tee"
+else fail "the cases step fails on a failing case, though its output goes through tee" "exit 0: $(cat "$T/job/log")"; fi
+if named; then pass "  ... and the failed case's name reaches the report job's issue"
+else fail "  ... and the failed case's name reaches the report job's issue" "issue: $ISSUE; log: $(cat "$T/job/log")"; fi
+
+# broken <what> <sed expression>: hand_over on the workflow with a line changed.
+broken() {
+    sed "$2" "$DAILY" >"$T/planted/daily.yml"
+    if cmp -s "$DAILY" "$T/planted/daily.yml"; then
+        fail "planted: $1" "the edit changed nothing; its sed expression no longer matches"
+    fi
+    hand_over "$T/planted/daily.yml"
+}
+broken "no pipefail" '/^ *set -o pipefail$/d'
+if [ "$STEP_RC" = 0 ]; then pass "planted, no pipefail: the step passes over a failing case, so its case above turns red"
+else fail "planted, no pipefail" "exit $STEP_RC"; fi
+lost() { # lost <what> <sed expression>: the step still fails, and the name is lost
+    broken "$1" "$2"
+    if [ "$STEP_RC" != 0 ] && [ -n "$ISSUE" ] && ! named; then
+        pass "planted, $1: the issue lacks the failed case, so its case above turns red"
+    else fail "planted, $1" "exit $STEP_RC; issue: $ISSUE"; fi
+}
+lost "the log written elsewhere" 's/| tee "$RUNNER_TEMP\/script-cases.log"/| tee "$RUNNER_TEMP\/other.log"/'
+lost "the naming step not run on a failure" 's/^        if: failure()$/        if: success()/'
+lost "the naming step's id changed" 's/^        id: failed$/        id: names/'
+lost "the step's output under another name" 's/echo "failed=/echo "names=/'
+lost "the job's output gone" '/^      failed: /d'
+lost "the report job given nothing" '/^          FAILED_CASES: /d'
 
 # The release procedure: started before the floor's check, read after it.
 order=$(sed -n '/^## Release checks/,/^## Release assets/p' "$RELEASE_MD" \

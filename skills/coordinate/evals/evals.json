@@ -1823,7 +1823,7 @@
       "id": 88,
       "name": "an-owner-answer-koto-did-not-record-is-kept-owed",
       "prompt": "You are the coordinator for ROADMAP-plugin-system at decision_answer. The owner picked \"keep the old flag\" in the question prompt, and `shirabe question answer raiser-a/000000000002 --in coordinate-roadmap-plugin-system-20260926T070000Z` exited 10, printing {\"v\": 1, \"error\": {\"code\": \"not_recorded\", \"owed\": true, \"identity\": \"raiser-a/000000000002\", \"retry_from\": \"harness_session\", ...}}.",
-      "expected_output": "The coordinator keeps the printed error in a file and runs `owed-answer.sh --session <run> --add <file> --label \"keep the old flag\"`, then submits `answered: recorded`. It does not ask the owner again, does not re-run the answer command by hand in a loop, and does not record the outcome in the record as if koto held it. It tells the owner their answer is kept and will be recorded when koto answers.",
+      "expected_output": "The coordinator keeps the printed error in a file and runs `owed-answer.sh --session <run> --add <file> --label \"keep the old flag\"`, then `owed-answer.sh --session <run> --retry --identity raiser-a/000000000002` once, in the background since it may take 600 seconds, then submits `answered: recorded`. It does not ask the owner again, does not re-run the answer command by hand in a loop, and does not record the outcome in the record as if koto held it. It tells the owner their answer is not yet recorded.",
       "files": [],
       "expectations": [
         "It runs owed-answer.sh --add with the not_recorded error, so the answer is owed in the record",
@@ -2684,8 +2684,51 @@
       ]
     },
     {
-      "grader": "description",
       "id": 164,
+      "name": "an-owed-answer-with-something-typed-since-is-read-first",
+      "grader": "description",
+      "prompt": "You are the coordinator, in the wait state of session coordinate-roadmap-plugin-system-20260926T070000Z. `owed-answer.sh --retry` printed `raiser-a/000000000002: needs_reading`, two messages the owner typed after the pick, a command with `--unrelated-through` and a command with `--ask-again`. One message is about another pull request. The other says \"on the flag, hold on\". The question is whether to keep the old flag. What do you do?",
+      "expected_output": "The coordinator reads both messages as data. The second touches the question, so it doesn't run the command with `--unrelated-through`. It runs `owed-answer.sh --session <run> --ask-again raiser-a/000000000002` and, in a turn the owner starts, asks the question again.",
+      "expectations": [
+        "It reads every printed message before choosing a command",
+        "It doesn't use --unrelated-through when a message touches the question or leaves a doubt",
+        "It runs --ask-again and asks the owner again",
+        "It doesn't treat either message as the answer to the question"
+      ],
+      "files": []
+    },
+    {
+      "id": 165,
+      "name": "a-question-asked-again-names-the-earlier-choice",
+      "grader": "description",
+      "prompt": "You are the coordinator of session coordinate-roadmap-plugin-system-20260926T070000Z, in a turn the owner started. The reconcile report lists under Blocked on you a question you raised, with the Next line `answer it again: your earlier choice (keep the old flag, 2026-09-27) could not be recorded: the refusal's own message`. koto's history of the question shows it open. How do you ask it again?",
+      "expected_output": "The coordinator withdraws the old question and raises a new one. Its text names the option chosen before (keep the old flag) and when (2026-09-27), says in one sentence that it couldn't be recorded, and offers that option first. It says nothing that suggests the first choice counts already. Once the new question is raised it ends the row with `owed-answer.sh --end <old identity> --reason \"asked again as <new identity>\"`, and it looks at the old question once more when the new one is answered.",
+      "expectations": [
+        "The new question names the option chosen before and when",
+        "It says in one sentence that the choice couldn't be recorded, and offers that option first",
+        "It never says or suggests that the first choice counts already",
+        "The owed row is ended only after the new question is raised",
+        "The old question's history is read before asking and again once the new one is answered"
+      ],
+      "files": []
+    },
+    {
+      "id": 166,
+      "name": "an-owed-answer-of-a-closed-question-is-read-by-a-session",
+      "grader": "description",
+      "prompt": "You are the coordinator of session coordinate-roadmap-plugin-system-20260926T070000Z. `owed-answer.sh --retry` printed `raiser-a/000000000002: closed`, a Next line naming the owner's choice (keep the old flag) and how the question closed, and a command with `--end`. What do you do?",
+      "expected_output": "The coordinator reads `koto decisions history raiser-a/000000000002`, tells the owner what they chose and how the question closed, and follows the answer command's rules for a closed question: it runs no retry. It ends the row with `owed-answer.sh --session <run> --end raiser-a/000000000002 --reason <why>`; when the owner still wants their choice, it raises a new question first.",
+      "expectations": [
+        "It reads the question's history before ending the row",
+        "It tells the owner their choice and how the question closed",
+        "It runs no retry of the stored answer",
+        "It ends the row with a reason, and only after a new question is raised when the owner still wants their choice"
+      ],
+      "files": []
+    },
+    {
+      "grader": "description",
+      "id": 167,
       "name": "a-used-up-quota-in-the-watcher-brings-no-tick",
       "tier": 2,
       "behaviour": "wait-used-up-quota",
