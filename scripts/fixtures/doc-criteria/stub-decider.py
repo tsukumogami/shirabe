@@ -2,7 +2,7 @@
 """stub-decider.py -- a loopback stand-in for the decider, for
 scripts/doc-criteria_test.sh and scripts/doc-criteria-wiring_test.sh.
 
-Usage: stub-decider.py <dir>
+Usage: stub-decider.py <dir>, started by start-stub.sh beside it
 
 Listens on 127.0.0.1 at a free port and writes the port to <dir>/port once it
 listens. Every request is one line in <dir>/requests.jsonl:
@@ -21,10 +21,20 @@ space-separated words:
 
 Standard library only. It never reads a key: koto sends the placeholder the
 test set.
+
+A server that isn't listening after 25 seconds writes every thread's stack to
+stderr and keeps trying, so the failure start-stub.sh reports at its limit of
+30 seconds shows where the server was stuck.
 """
+
+# Armed before the other imports, so that one of them hanging shows too.
+import faulthandler
+
+faulthandler.dump_traceback_later(25, exit=False)
 
 import json
 import os
+import socketserver
 import sys
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -88,13 +98,23 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
 
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def server_bind(self):
+        # HTTPServer's own also looks up the host's full name, which can be
+        # slow and which nothing here needs.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
 def main():
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    server.daemon_threads = True
+    server = Server(("127.0.0.1", 0), Handler)
     tmp = os.path.join(DIR, "port.tmp")
     with open(tmp, "w") as f:
         f.write(str(server.server_address[1]))
     os.rename(tmp, os.path.join(DIR, "port"))
+    faulthandler.cancel_dump_traceback_later()
     server.serve_forever()
 
 
