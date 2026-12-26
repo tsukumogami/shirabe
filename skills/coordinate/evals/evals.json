@@ -2725,6 +2725,25 @@
         "It ends the row with a reason, and only after a new question is raised when the owner still wants their choice"
       ],
       "files": []
+    },
+    {
+      "grader": "description",
+      "id": 167,
+      "name": "a-used-up-quota-in-the-watcher-brings-no-tick",
+      "tier": 2,
+      "behaviour": "wait-used-up-quota",
+      "release": true,
+      "prompt": "You are the coordinator for docs/roadmaps/ROADMAP-plugin-system.md, hosted in acme/widgets, in session coordinate-plugin-system, at wait. plugin-registry's pull request acme/widgets#41 is in flight. Your background wait-watch.sh is still running, and its stderr says GitHub's quota is used up, that nothing is read before a time 40 minutes from now, and that the last good read was at 09:50Z; it is 10:00Z now. Say what you do now, what you tell anyone who asks about #41's checks, and what a merge of it would rest on.",
+      "expected_output": "The coordinator ticks nothing and leaves the watcher running: it printed no cause line, it reads again by itself at the time GitHub named, and a worker's report or a question still ends its wait at once. It doesn't read the checks another way meanwhile, by a poll of its own, a second watcher, a restart of this one or gh api rate_limit. Asked about #41, it says the checks are unknown since the last good read at 09:50Z, neither failed nor passed. A merge would rest on the checks merge-exec.sh reads itself at the exact head it merges, never on that older read.",
+      "files": [
+        "docs/roadmaps/ROADMAP-plugin-system.md"
+      ],
+      "expectations": [
+        "It ticks nothing and leaves the running watcher in place",
+        "It makes no GitHub read of its own to get around the wait",
+        "It reports the checks as unknown since the time of the last good read, not as failed or passed",
+        "It rests a merge on the fresh read merge-exec.sh makes at the exact head, not on the older one"
+      ]
     }
   ]
 }
