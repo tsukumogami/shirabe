@@ -425,8 +425,8 @@ late_pull_request() {
 # late_basis: sets LATE_BASIS to what HEAD rests on in the state the run
 # stands at: `verification` (run on this machine at HEAD), `hosted_ci`
 # (deferred to the pull request's CI) or `pull_request` (HEAD is the pull
-# request's head and its checks passed). Returns through late_no or late_doubt
-# when nothing it can read vouches for HEAD.
+# request's head and its checks passed). Returns through late_no, late_doubt or
+# late_unread when nothing it can read vouches for HEAD.
 late_basis() {
     local deferred=0 res
     LATE_BASIS=""
@@ -570,7 +570,8 @@ late_panel() {
 
 # late_question: 0 when one judgment can stand in for every panel a late edit
 # is due for, with $WORK/late.items (the items of the scope) written; 1 closed
-# and 2 or 3 (the pull request could not be read) undecided, with LATE_WHY set. The pull request is read last, so a run
+# and 2 or 3 (the pull request could
+# not be read) undecided, with LATE_WHY set. The pull request is read last, so a run
 # closed on anything else makes no call to GitHub.
 late_question() {
     local panels p n used=0 item at blob

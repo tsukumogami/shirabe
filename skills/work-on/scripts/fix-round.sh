@@ -128,7 +128,9 @@
 #                       ../koto-templates/work-on.md beside this script.
 #
 # Exit codes:
-#   0  -- the round was started and recorded
+#   0  -- the round was started and recorded; a write koto reported as failed
+#         counts as recorded when the key reads back as written, with a note
+#         on stderr
 #   1  -- refused (see above)
 #   2  -- a koto call or a read of the original's log failed; nothing was
 #         started, unless the message says the round started and only its

@@ -4784,7 +4784,8 @@ states:
     # done_blocked. That judgment rests on the pull request's checks and head,
     # and a failed read of them is no answer: with no retry left status exits 2,
     # which no edge takes without evidence, so the run stays here and the next
-    # tick reads again (shirabe#3397). `declined` keeps its route to ci_monitor, for a hold
+    # tick reads again (shirabe#3397).
+    # `declined` keeps its route to ci_monitor, for a hold
     # answered with a fix that isn't a test change. The two test_gap edges are pass_counting's: an edit not
     # yet counted (tests_counted 1), and a fix held only on its green
     # (tests_counted 0, fix_green 1); the second names fix_green so it can't
@@ -7469,7 +7470,11 @@ on the passing path you submit nothing.
   tick: the gate reads again, and the run goes on or ends by that answer. A failed
   read is no reason to submit `counting_status: blocked`: if five ticks in a row
   can't read it, tell whoever started the run which read fails, leave the run
-  here, and tick again later.
+  here, and tick again later. Only they can decide to give up on it.
+
+  With a retry left, `status` exits 1 on the same failed read, and the
+  `can't be judged in place` line names it. Tick again before you answer the
+  hold: the read may answer, and one judgment here may then clear it.
 
 How you answer a hold depends on what the answer is:
 
@@ -7528,7 +7533,7 @@ does not reach the script, or the script failed): the state holds rather than
 choosing either way. Read the gate's stderr, fix the cause, and tick again.
 
 Submit `counting_status: blocked` with `detail` to stop the run when a hold can't
-be cleared.
+be cleared, except over a failed read of the pull request, as above.
 
 ## cascade_entry
 

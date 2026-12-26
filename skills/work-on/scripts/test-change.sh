@@ -964,11 +964,13 @@ cmd_status() {
     if [ -s "$TMP/item_held" ]; then
         [ -n "$NO_PANEL" ] || short_way "$s"
         if budget_spent "$s"; then
-            [ -n "$SHORT_OPEN" ] || spent=1
             echo "budget spent: panel-retry-budget.sh --remaining reports no retry left, so no further panel round can clear these items" >> "$TMP/held"
             # Only a read that answered may end the run.
-            if [ -n "$SHORT_UNREAD" ]; then
-                spent=0
+            if [ -n "$SHORT_OPEN" ]; then
+                :
+            elif [ -z "$SHORT_UNREAD" ]; then
+                spent=1
+            else
                 unread=1
                 echo "not decided: the pull request could not be read, so the run stays here; the next status will read again" >> "$TMP/held"
             fi
@@ -985,6 +987,7 @@ cmd_status() {
         rf_deliver
         exit 3
     fi
+    # No dispute hint: nothing was judged, so there is no finding to dispute.
     if [ "$unread" -eq 1 ]; then
         rf_deliver
         exit 2
