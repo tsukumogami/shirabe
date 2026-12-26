@@ -21,7 +21,7 @@ Subcommands:
   pins [--root DIR]
       Print the `pins` JSON references/doc-criteria.json holds: the sha256 of
       each mapped template and of the slice script as they are now.
-  measure sessions --dir DIR [--dir DIR]... [--slice review-facts|decision-reasons|criteria-plan|design-context]
+  measure sessions --dir DIR [--dir DIR]... --slice decision-reasons|criteria-plan|design-context
   measure prs --repo OWNER/REPO --limit N --kind pr-summary|code-hunks|doc-pairs [--git-dir DIR]
   measure records --dir DIR --kind KIND
       Measure whole-run slice sizes on real artifacts, with no call to Jev,
@@ -75,7 +75,6 @@ DEFAULT_ROOT = os.path.dirname(os.path.dirname(HERE))
 REGISTRY = "references/rule-registry.json"
 CRITERIA = "scripts/review-shadow/criteria.json"
 RULE_REGISTRY_SH = "scripts/rule-registry.sh"
-REVIEW_LEVEL_SH = "skills/work-on/scripts/review-level.sh"
 # The document criteria: their per-format map and pins, their slice script,
 # and the directory their one-state templates live in.
 DOC_CRITERIA = "references/doc-criteria.json"
@@ -1368,7 +1367,7 @@ SESSION_KEY_SLICES = {
     "design-context": ("context.md",),
 }
 DECISION_REASONS_SH = "skills/work-on/scripts/decision-reasons.sh"
-SESSION_SLICES = ("review-facts", "decision-reasons") + tuple(SESSION_KEY_SLICES)
+SESSION_SLICES = ("decision-reasons",) + tuple(SESSION_KEY_SLICES)
 
 
 def work_on_sessions(dirs):
@@ -1460,7 +1459,6 @@ def decision_slice_bytes(script, path):
 
 # How each skip reason is said on stderr.
 SKIP_MESSAGES = {
-    "unprojected": "skipped %d session(s) whose facts didn't project",
     "missing": "skipped %d session(s) with a missing key",
     "symlink": "skipped %d session(s) with a symlink key",
     "unsliced": "skipped %d log(s) the slice script couldn't read",
@@ -1471,25 +1469,7 @@ SKIP_MESSAGES = {
 def measure_sessions(args):
     root = os.path.realpath(args.root)
     sizes, skipped, empty = [], {}, None
-    if args.slice == "review-facts":
-        script = os.path.join(root, REVIEW_LEVEL_SH)
-        for path in work_on_sessions(args.dir):
-            # "standard" is the longest level name, so the size is an upper bound.
-            # The slice renders the rules copy the session stored, as the gate
-            # does; a session without one gets the shipped rules, as there.
-            # The copy is the context key review-level.sh calls RULES_KEY,
-            # which koto keeps beside review_facts.json in the session's ctx.
-            argv = [script, "project", path, "standard"]
-            rules = os.path.join(os.path.dirname(path), "review_level_rules.tsv")
-            if os.path.isfile(rules) and not os.path.islink(rules) and os.path.getsize(rules):
-                argv.append(rules)
-            r = run(argv)
-            if r.returncode != 0:
-                skipped["unprojected"] = skipped.get("unprojected", 0) + 1
-                continue
-            sizes.append(len(r.stdout.encode("utf-8")))
-        slice_arg = ""
-    elif args.slice == "decision-reasons":
+    if args.slice == "decision-reasons":
         # A run is a graded session: one per session_id, however many roots
         # or copies hold its log, and only when its slice isn't empty, since
         # koto grades nothing for an empty one. Copies of one session take
@@ -1512,7 +1492,6 @@ def measure_sessions(args):
                 reached.add(sid)
         sizes = [n for n in by_id.values() if n]
         empty = sum(1 for sid, n in by_id.items() if not n and sid in reached)
-        slice_arg = " --slice decision-reasons"
     else:
         for path in work_on_sessions(args.dir):
             n, why = key_bytes(os.path.dirname(path), SESSION_KEY_SLICES[args.slice])
@@ -1520,13 +1499,12 @@ def measure_sessions(args):
                 skipped[why] = skipped.get(why, 0) + 1
                 continue
             sizes.append(n)
-        slice_arg = " --slice %s" % args.slice
     for why, n in sorted(skipped.items()):
         # Said out loud, so a short run count is never mistaken for the corpus.
         print("%s: %s" % (PROG, SKIP_MESSAGES[why] % n), file=sys.stderr)
     return figures(sizes, args.budget, "koto-sessions",
-                   "python3 scripts/jev-criteria/jev_criteria.py measure sessions --dir <koto sessions>%s --budget %d"
-                   % (slice_arg, args.budget), empty)
+                   "python3 scripts/jev-criteria/jev_criteria.py measure sessions --dir <koto sessions> --slice %s --budget %d"
+                   % (args.slice, args.budget), empty)
 
 
 def load_review_shadow(root):
@@ -2018,7 +1996,7 @@ def main(argv=None):
     msub = m.add_subparsers(dest="population", required=True)
     ms = msub.add_parser("sessions")
     ms.add_argument("--dir", required=True, action="append")
-    ms.add_argument("--slice", default="review-facts", choices=SESSION_SLICES)
+    ms.add_argument("--slice", required=True, choices=SESSION_SLICES)
     mp = msub.add_parser("prs")
     mp.add_argument("--repo", required=True, action="append")
     mp.add_argument("--limit", type=int, default=40)

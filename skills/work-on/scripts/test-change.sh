@@ -63,7 +63,10 @@
 #             task that went back and still reached no panel); the template
 #             routes that to done_blocked. Exit 2 when the verdict record,
 #             the retry record or koto's log can't be read, or --due-items
-#             can't decide. While --late-open says one judgment may clear the
+#             can't decide, and when, with no retry left, --late-open could
+#             not read the pull request (its exit 3): the held lines name the
+#             read, and the next status reads again. A failed read never
+#             passes and never ends the run. While --late-open says one judgment may clear the
 #             hold, the exit is 1 whatever the budget, and the held lines name
 #             the commands to run; otherwise one line says why not. A pass
 #             (exit 0) stores the commit it classified
@@ -147,8 +150,9 @@
 #   2   could not decide: no impl_base, no rules copy, no work tree, a ledger,
 #       record or verdict record that doesn't parse, a --due-items or retry
 #       budget that can't decide, a koto older than the floor, a session
-#       listing that fails or doesn't parse, or a session bound to a work tree
-#       that isn't the run's work
+#       listing that fails or doesn't parse, a session bound to a work tree
+#       that isn't the run's work, or, in status with no retry left, a pull
+#       request that could not be read (with the `held:` lines and the finding)
 #   3   status only: an item is held and no further lap can clear it (the
 #       panel retry budget is spent and the edit can't be judged in place, or the run went back once and still no
 #       panel has recorded)
@@ -899,8 +903,9 @@ budget_spent() {
 # made where the run stands, may stand in for the panels the held items are
 # due for (red-first.md, A late edit, judged once in place). Sets SHORT_OPEN
 # when it may, and otherwise adds the reason to the held lines. An answer that
-# isn't a plain yes is a no.
-SHORT_OPEN=""
+# isn't a plain yes is a no, and SHORT_UNREAD is set when it is no answer at
+# all, because the pull request could not be read.
+SHORT_OPEN="" SHORT_UNREAD=""
 short_way() {
     local rc=0 why
     ( cd "$H_WORKTREE" && "$HERE/panel-scope.sh" --late-open "$1" ) > "$TMP/late" 2>>"$ERRLOG" || rc=$?
@@ -908,6 +913,7 @@ short_way() {
         SHORT_OPEN=1
         return 0
     fi
+    [ "$rc" != 3 ] || SHORT_UNREAD=1
     why=$(sed -n 's/^closed: //p' "$TMP/late")
     echo "can't be judged in place: $(clean "${why:-could not decide}")" >> "$TMP/held"
 }
@@ -954,12 +960,20 @@ cmd_status() {
         record_counted_head "$s"
         exit 0
     fi
-    local spent=0
+    local spent=0 unread=0
     if [ -s "$TMP/item_held" ]; then
         [ -n "$NO_PANEL" ] || short_way "$s"
         if budget_spent "$s"; then
-            [ -n "$SHORT_OPEN" ] || spent=1
             echo "budget spent: panel-retry-budget.sh --remaining reports no retry left, so no further panel round can clear these items" >> "$TMP/held"
+            # Only a read that answered may end the run.
+            if [ -n "$SHORT_OPEN" ]; then
+                :
+            elif [ -z "$SHORT_UNREAD" ]; then
+                spent=1
+            else
+                unread=1
+                echo "not decided: the pull request could not be read, so the run stays here; the next status will read again" >> "$TMP/held"
+            fi
         elif [ -n "$NO_PANEL" ] && went_back_unjudged "$s"; then
             spent=1
             echo "no panel reached: the run already went back once with these items held and still no panel has recorded, so its route reaches no panel that can clear them" >> "$TMP/held"
@@ -972,6 +986,12 @@ cmd_status() {
         rf_dispute_hint
         rf_deliver
         exit 3
+    fi
+    # No dispute hint: the hold rests on a failed read, which another tick
+    # settles and a dispute wouldn't.
+    if [ "$unread" -eq 1 ]; then
+        rf_deliver
+        exit 2
     fi
     if [ "$RF_COUNTED" -eq 1 ]; then
         rf_dispute_hint

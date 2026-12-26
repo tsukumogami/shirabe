@@ -81,7 +81,8 @@ The machinery in question, as it stands on main:
 - `skills/work-on/references/review-level-rules.tsv` raises the floor on any
   matching rule and never lowers it. `class:test` floors at `standard` and
   `tests_edited` at `full`; `light` is reachable only for documentation.
-- `issue_type_routing` declares a decider whose `code` answer is in shadow.
+- `issue_type_routing` declares a decider whose `code` answer is in shadow
+  (since removed, see Q12).
   `pre_pr_evidence` repeats `finalization`'s four gates. `fix_determination`
   routes on `vars.UNIT_KIND`, which its own default action rebinds, and koto
   resolves a tick's routes with the values the tick started with, so a fresh
@@ -283,8 +284,9 @@ branch's, so a branch can't loosen the rules it is judged by;
 file is already listed in the security class, so a change to the cap itself
 floors at `full`.
 
-The rules file stays the one source the decider prompt is built from, so the
-decider fixtures are regenerated in the same change.
+The rules file was also the source of the level check's decider prompt, whose
+fixtures were regenerated with it. That check has since been removed; the
+`level_floor` gate alone holds the level.
 
 Alternative: move test, executable and instruction paths out of their
 classes. Rejected: it would also change the middle band, and the classes
@@ -368,8 +370,8 @@ the full panel would catch.
 
 Resolved inline. **Chosen: remove the state.** Its default action
 (`review-level.sh init`, which records the bound and the merge-base rules
-copy) moves to `analysis`'s exit, and `review_level_check` sets `REVIEW_LEVEL` from the
-facts floor through `review-level.sh set-from-facts`, which still honours a
+copy) moves to `analysis`, where #2095 runs it in the entry action, and
+`review_level_check` sets `REVIEW_LEVEL` from the facts floor through `review-level.sh set-from-facts`, which still honours a
 coordinator's bound and logs a breach when the floor exceeds the ceiling.
 The agent keeps `review-level.sh raise` from `analysis` on, so a change whose
 risk the paths don't show can still be lifted above its floor.
@@ -381,10 +383,15 @@ state whose output the facts overwrite.
 
 Resolved inline. **Chosen, per stop:**
 
-- `issue_type_routing`: promote the decider's `code` answer from shadow to
-  live in the template and in `scripts/decider-declarations.tsv` together.
-  The code route tests no gate, so koto's promotion floor is met. `docs` and
-  `task` stay `never`. Opt-out: `ISSUE_TYPE_DECIDER=shadow`.
+- `issue_type_routing`: a `code_route` gate takes the code route on entry
+  when the type hint is `code` and a changed path isn't plain documentation;
+  anything else asks the agent. This replaces the choice first made here, to
+  promote the decider's `code` answer from shadow to live. #2071 built the
+  gate instead, because a live answer reaches only a user who has switched the
+  decider on and koto refuses one on an edge that tests a gate. It left the
+  decider in shadow, and the decider has since been removed. #2095, the other
+  half of this work, removed `review_level_choice` (Q11). There is no opt-out:
+  code is the route that reviews the most.
 - `pre_pr_evidence`: delete the state. Its `cleanup_done` and
   `design_diagram` fields join `finalization`'s accepts; `finalization`
   routes to `pr_precheck`. `finalization-shape_test.sh` drops the backstop
@@ -557,7 +564,7 @@ on it.
                 |                                   (same tick)
          implementation -> changed_paths_record
                 |
-        issue_type_routing --decider live for code--> review_level_check
+        issue_type_routing --code_route gate--> review_level_check
                 |
         review_level_check: facts -> review_facts.jsonl (append)
                             floor rules, then cap rule (light <= 200/5)
@@ -580,7 +587,7 @@ Components and their changes:
 - `skills/work-on/koto-templates/work-on.md`: remove `review_level_choice`
   and `pre_pr_evidence`; add `kind_route` on `fix_determination`; value-route
   route the audited `light_review` edge; `VERIFICATION` gains `auto`
-  (default); decider `code` mode live. The template's
+  (default); `code_route` on `issue_type_routing`. The template's
   compatibility file is regenerated.
 - `skills/work-on/scripts/review-level.sh`: `facts` appends to
   `review_facts.jsonl`; new `set-from-facts`, `audit`, and `raise --reason
@@ -600,7 +607,7 @@ Components and their changes:
   seeded for shirabe.
 - `skills/work-on/scripts/test-change.sh`: `status --confirm`.
 - `skills/work-on/scripts/fix-kind.sh`: `kind --exit`.
-- `scripts/decider-declarations.tsv`: `issue_type=code` live.
+- `skills/work-on/scripts/issue-type-route.sh`: the `code_route` gate.
 - `skills/work-on/references/phases/phase-4d-light.md`,
   `skills/coordinate/scripts/review-round.sh`: `escalate` verdict, and the
   audit's miss or no-miss decision.

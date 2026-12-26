@@ -39,9 +39,8 @@
 #          action calls run-verification.sh --start, and reach finalization on
 #          its verdict;
 #        - issue_type_routing's docs and task edges the same way, both ways,
-#          from a fixture whose start gates the two context keys the
-#          issue_type decider reads (koto compiles a decider input only when
-#          a context-exists gate checks its key); and a deferred docs run with
+#          from a fixture whose start gates the two context keys the agent
+#          answers issue_type from; and a deferred docs run with
 #          no commits holds there;
 #        - hosted-ci with no reason ends at done_blocked, saying why, and
 #          never calls run-verification.sh;
@@ -578,8 +577,8 @@ echo "--- the routes"
 # $HOME/.koto.
 export HOME="$WORKDIR/home"
 mkdir -p "$HOME"
-# No decider for any case here, whatever the host has set: issue_type_routing's
-# issue_type then takes the submitted answer, and no case reaches the network.
+# No decider for any case here, whatever the host has set, so no case reaches
+# the network.
 unset KOTO_DECIDER KOTO_DECIDER_API_KEY KOTO_DECIDER_ENDPOINT
 REPO="$WORKDIR/repo"
 mkdir -p "$REPO"
@@ -644,12 +643,9 @@ build() {
                 '        required: true' '    transitions:' '      - target: pr_creation' \
                 '        when:' '          go: pr'
         elif [ "$initial" = issue_type_routing ]; then
-            # issue_type's decider reads context.md and changed_paths.txt, and
-            # koto compiles a decider input only when some context-exists gate
-            # in the template checks its key. In work-on.md context_injection
-            # and changed_paths_record hold those gates; here start does, with
-            # gate names of its own and the keys the decider names, so the
-            # shipped issue_type_routing block goes in unchanged.
+            # issue_type is answered from context.md and changed_paths.txt. In
+            # work-on.md context_injection and changed_paths_record hold the
+            # gates on them; here start does, with gate names of its own.
             printf '%s\n' '    gates:' '      issue_context:' '        type: context-exists' \
                 '        key: context.md' '      changed_paths:' '        type: context-exists' \
                 '        key: changed_paths.txt' '    transitions:' '      - target: issue_type_routing' \
@@ -831,8 +827,8 @@ eq "hosted-ci: --deferral is never started" 0 "$(calls "run-verification.sh --de
 # run_routing <issue_type> <var>...: builds a fixture from the shipped
 # issue_type_routing, verification, verification_deferred, pass_counting and
 # done_blocked,
-# inits it with the given --var arguments, adds the two keys issue_type's
-# decider reads, ticks into issue_type_routing and submits <issue_type>. Sets
+# inits it with the given --var arguments, adds the two keys issue_type is
+# answered from, ticks into issue_type_routing and submits <issue_type>. Sets
 # S, ROUTED (the state after the first tick) and STATE; the fakes' calls are
 # in $LOG.
 run_routing() {

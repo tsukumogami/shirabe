@@ -4,7 +4,8 @@
 # edit, judged once in place): verification run here at HEAD, a deferral to
 # hosted CI off a shared branch, or a pull request at HEAD whose checks passed.
 # Anything else sends the run back: with its panel retry budget spent,
-# test-change.sh status exits 3, and a held line says why.
+# test-change.sh status exits 3, and a held line says why. A read of the pull
+# request that failed is no answer: status exits 2 and the run stays put.
 #
 # Usage: bash skills/work-on/scripts/late-test-edit-head_test.sh
 set -uo pipefail
@@ -80,11 +81,49 @@ sent_back "no checks, and nothing verified here" "no check of the pull request p
 verified "$S"
 is_open "no checks, but verification passed here at HEAD"
 
-case_of ci_unread
+# A read of the pull request that failed says nothing about it (#3397): the run
+# holds, and the next status reads again and goes by the answer.
+case_of ci_unread_yes
+late_edit
+at_ci
+mv "$GH_ANSWERS/checks" "$W/checks.kept"
+rm -f "$STORE/$S/counted_head"
+held_unread "the checks can't be read" "the pull request's checks could not be read"
+[ ! -f "$STORE/$S/counted_head" ] && ok "a failed read counts nothing" || bad "a failed read counts nothing" "counted_head is stored"
+mv "$W/checks.kept" "$GH_ANSWERS/checks"
+is_open "the checks read again, and passed"
+judged_as corrects
+counts "the checks read again + a recorded corrects: status passes"
+
+case_of ci_unread_no
 late_edit
 at_ci
 rm "$GH_ANSWERS/checks"
-sent_back "the checks can't be read" "could not be read"
+held_unread "the checks can't be read" "the pull request's checks could not be read"
+echo '[{"name":"test","bucket":"fail"}]' > "$GH_ANSWERS/checks"
+sent_back "the checks read again, and one failed" "not every check of the pull request passed"
+
+case_of ci_garbled
+late_edit
+at_ci
+echo '[{"name":"test","bu' > "$GH_ANSWERS/checks"
+held_unread "the checks don't parse" "the pull request's checks don't parse"
+
+case_of ci_head_unread
+late_edit
+at_ci
+rm "$GH_ANSWERS/head"
+held_unread "the head can't be read" "the pull request's head could not be read"
+: > "$GH_ANSWERS/head"
+held_unread "the head reads as nothing" "the pull request's head is not a commit id"
+echo "$JUDGED" > "$GH_ANSWERS/head"
+sent_back "the head read again, and it is another commit" "HEAD is not the pull request's head"
+
+case_of ci_silent
+late_edit
+at_ci
+: > "$GH_ANSWERS/silent"
+held_unread "the checks read answers nothing" "the pull request's checks could not be counted"
 
 case_of elsewhere
 late_edit

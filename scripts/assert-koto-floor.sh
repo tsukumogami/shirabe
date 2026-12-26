@@ -33,13 +33,13 @@
 # `{is_set: ...}`, tsukumogami/koto#296), enforces a variable's `pattern:` at
 # init and on every rebind, and declares `decider-check` gates
 # (tsukumogami/koto#294): /work-on's review level routes on REVIEW_LEVEL and
-# its level check carries a veto-mode decider check, so a template that has
+# its scrutiny carries a decider check, so a template that has
 # them doesn't compile on an older koto. 0.20.0 is the release whose decider
 # checks fall back to the agent when the decider gives no verdict
 # (tsukumogami/koto#374): the criterion waits, pending, under the gate's
 # output.awaiting until `koto decider answer` records the agent's answer, for a
 # shadow user as well as a veto one, where an older koto passed it unjudged.
-# /work-on's review_level_check tells the agent to answer, and an older koto
+# /work-on's scrutiny tells the agent to answer, and an older koto
 # has no such command. 0.21.0 is the release that journals a check's findings
 # and disputes and returns a passing check's warn-stage findings to the agent
 # as advisories (tsukumogami/koto#393), which is what makes a rule at warn

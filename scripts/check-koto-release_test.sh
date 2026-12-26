@@ -12,6 +12,8 @@
 #                                                                    koto's output
 #   a koto that lets the floor mutation through                   -> exit 1,
 #                                                                    "did not refuse"
+#   a koto whose refusal names another answer                     -> exit 1,
+#                                                                    "not for the answer"
 #
 # The stand-in tells the mutated copy from the original by the `mode: auto` the
 # script writes into it, which no shipped template carries.
@@ -61,10 +63,18 @@ T=$(cd "$T" && pwd -P) || exit 1
 cleanup() { case "${T:-}" in */check-koto-release-test.*) rm -rf "$T" ;; esac; return 0; }
 ktg_on_exit cleanup
 
+# koto's own refusal of the mutated sample, and the same one naming another
+# answer.
+cat >"$T/refusal.json" <<'EOF'
+{"command":"template compile","error":"validation error: E-DECIDER-FLOOR: state \"judge\" field \"verdict\" value \"proceed\": mode auto is not allowed on the transition to \"work\": the when clause also tests gate key \"gates.ready.exists\""}
+EOF
+sed 's/proceed/stop/' "$T/refusal.json" >"$T/nameless.json"
+
 # stub <version> <compile-behaviour>: writes $T/koto. Behaviours:
 #   clean      every compile succeeds, the mutated copy fails with E-DECIDER-FLOOR
-#   broken     every compile of work-on.md fails with a parse error
+#   broken     every compile of coordinate.md fails with a parse error
 #   permissive every compile succeeds, the mutated copy included
+#   nameless   as clean, but the refusal names another answer
 stub() {
     cat >"$T/koto" <<STUB
 #!/bin/sh
@@ -74,10 +84,14 @@ case "\$1" in
         f="\$3"
         case "$2" in
             broken)
-                case "\$f" in *work-on.md) echo "error: E-PARSE stub refuses \$f"; exit 1 ;; esac ;;
+                case "\$f" in *coordinate.md) echo "error: E-PARSE stub refuses \$f"; exit 1 ;; esac ;;
             clean)
                 if grep -q 'mode: auto' "\$f"; then
-                    echo "error: E-DECIDER-FLOOR an auto answer routes to setup_plan_backed"; exit 1
+                    cat "$T/refusal.json"; exit 1
+                fi ;;
+            nameless)
+                if grep -q 'mode: auto' "\$f"; then
+                    cat "$T/nameless.json"; exit 1
                 fi ;;
         esac
         echo "/stub/cache/compiled.json"; exit 0 ;;
@@ -124,6 +138,14 @@ if [ "$RC" -eq 1 ] && grep -q 'the floor did not refuse' <<<"$OUT"; then
     pass "a koto that compiles the auto-proceed mutation fails the check"
 else
     fail "a koto that let the mutation through was not caught (rc=$RC): $OUT"
+fi
+
+stub "$MINIMUM" nameless
+run
+if [ "$RC" -eq 1 ] && grep -q 'not for the answer proceed' <<<"$OUT"; then
+    pass "a refusal that names another answer fails the check"
+else
+    fail "a refusal that names another answer was accepted (rc=$RC): $OUT"
 fi
 
 KOTO_RELEASE_BIN=relative/koto "$BASH_BIN" "$CHECK" >/dev/null 2>&1

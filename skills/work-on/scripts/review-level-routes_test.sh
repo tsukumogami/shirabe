@@ -12,9 +12,10 @@
 # is one of the routing promises the level makes:
 #
 #   the declarations    the three variables, their pattern, the rebind flag,
-#                       the level check's gates and the one veto criterion no
-#                       route reads, and no review_level_choice state; the
-#                       pattern is enforced at init
+#                       the level check's two command gates, no decider on
+#                       the questions the agent and the scripts answer, and no
+#                       review_level_choice state; the pattern is enforced at
+#                       init
 #   no level submitted  plan_ready goes straight to implementation with the
 #                       bound recorded, and the run reaches its first panel at
 #                       the level the facts set, with nothing submitted and
@@ -39,13 +40,11 @@
 #                       made later, in review or light_review, it holds that
 #                       state's passed routes until `set` puts the ledger's
 #                       level back
-#   the fallback        an opted-in user whose decider can't answer: in
-#                       shadow the check waits on level_fits_facts, its finding
-#                       and the directive give `koto decider answer`, and the
-#                       agent's pass lets it into scrutiny; at auto the agent's
-#                       fail holds it, a plain raise is asked about afresh, an
-#                       unclear lets it on, and the ledger has no veto line;
-#                       the log never holds a decider verdict for an answer
+#   a level too light   level_floor holds a ledger level lighter than the
+#                       facts, naming the rule and the level it requires, and
+#                       no panel runs until the level is at the floor
+#   a decider switched  in shadow and at auto, the run asks the decider
+#   on                  nothing at issue_type_routing or the level check
 #   a person override   the four panel verdict directives name the run's
 #                       `koto overrides record --by person:<handle>
 #                       --surface ...` (with --link for relay) and keep an
@@ -157,8 +156,7 @@ ktg_on_exit cleanup
 
 export HOME="$WORKDIR/home"
 mkdir -p "$HOME"
-# No decider unless a case opts in: the level check then behaves as if its
-# decider check weren't declared, which every case but the fallback ones relies on.
+# No decider unless a case opts in.
 unset KOTO_DECIDER KOTO_DECIDER_API_KEY KOTO_DECIDER_ENDPOINT
 export GIT_CONFIG_NOSYSTEM=1
 git config --global user.email t@example.com
@@ -216,9 +214,13 @@ GOT=$(jq -r '[(.states | has("review_level_choice")), any(.states[].transitions[
     || fail "review_level_choice: [state, edge] is [$GOT]"
 GOT=$(jq -r '.states.issue_type_routing.transitions[] | select(.when.issue_type == "code") | .target' "$COMPILED" 2>/dev/null)
 [ "$GOT" = review_level_check ] && pass "the code route targets review_level_check" || fail "the code route targets [$GOT]"
-GOT=$(jq -r '.states.review_level_check.gates | [.level_route.type, .level_floor.type, .level_fits_facts.type] | join(",")' "$COMPILED" 2>/dev/null)
-[ "$GOT" = "command,command,decider-check" ] && pass "review_level_check has the level_route and level_floor command gates and the decider check" \
+GOT=$(jq -r '.states.review_level_check.gates | to_entries | map("\(.key):\(.value.type)") | sort | join(",")' "$COMPILED" 2>/dev/null)
+[ "$GOT" = "level_floor:command,level_route:command" ] && pass "review_level_check has the level_route and level_floor command gates and no other" \
     || fail "review_level_check's gates are [$GOT]"
+GOT=$(jq -r '[.states | (.plan_validation.accepts.verdict, .issue_type_routing.accepts.issue_type)
+              | "\(.required):\(has("decider"))"] | join(",")' "$COMPILED" 2>/dev/null)
+[ "$GOT" = "true:false,true:false" ] && pass "the agent answers plan_validation's verdict and the issue type, with no decider on either" \
+    || fail "verdict and issue_type are [required:decider] [$GOT]"
 GOT=$(jq -r '.states.review_level_check.gates | [.level_route.command, .level_floor.command] | join("|")' "$COMPILED" 2>/dev/null)
 case "$GOT" in
     *"level "*"--exit|"*"check "*"--ledger") pass "level_route reads the ledger's level and level_floor judges it" ;;
@@ -231,12 +233,6 @@ GOT=$(jq -r '[.states.review_level_check.transitions[] | select(.target != "done
     || fail "the level check's routes are [$GOT]"
 GOT=$(jq -r '[.states.review_level_check.transitions[].when // {} | keys[] | select(startswith("vars."))] | length' "$COMPILED" 2>/dev/null)
 [ "$GOT" = 0 ] && pass "no route out of the level check reads a variable" || fail "$GOT when clauses there read a variable"
-GOT=$(jq -r '.states.review_level_check.gates.level_fits_facts.decider_check
-             | "\(.max_bytes)|\([.criteria[] | "\(.rule_id):\(.mode)"] | join(","))"' "$COMPILED" 2>/dev/null)
-[ "$GOT" = "2048|level_fits_facts:veto" ] && pass "the decider check has one criterion, in veto, under a 2048-byte budget" \
-    || fail "the decider check is [$GOT]"
-GOT=$(jq -r '[.states[].transitions[]?.when // {} | keys[] | select(startswith("gates.level_fits_facts"))] | length' "$COMPILED" 2>/dev/null)
-[ "$GOT" = 0 ] && pass "no route reads the decider check" || fail "$GOT when clauses read level_fits_facts"
 GOT=$(jq -r '.states.light_review.gates | [.light_level.type, .light_level.command, .audited.type, .audited.command] | join("|")' "$COMPILED" 2>/dev/null)
 case "$GOT" in
     "command|"*'review-level.sh" level '*"--exit|command|"*'review-level.sh" audit '*) pass "light_review reads the ledger's level and the audit as command gates" ;;
@@ -570,104 +566,81 @@ if new_case "$S" "$SMALL" task && choose_and_implement "$S" standard task; then
 fi
 
 # ==============================================================================
-echo "--- engine: a decider that can't answer the level check"
+echo "--- engine: a decider switched on is asked nothing before the panels"
 
-# An opted-in user whose decider can't be reached: the endpoint is a port
-# nothing listens on, so every consultation fails and level_fits_facts falls
-# back to the agent (koto 0.20.0). The routing deciders upstream fail the same
-# way and take the agent's evidence, as they always have.
-decider_on() {
-    export KOTO_DECIDER="$1" KOTO_DECIDER_API_KEY=routes-test-key \
-        KOTO_DECIDER_ENDPOINT="http://127.0.0.1:9/v1/systemone"
-}
-decider_off() { unset KOTO_DECIDER KOTO_DECIDER_API_KEY KOTO_DECIDER_ENDPOINT; }
-# fits <field>: the level_fits_facts blocking condition's <field> as a string
-fits() {
-    printf '%s' "$NEXT_RESPONSE" | jq -r --arg f "$1" \
-        '[.blocking_conditions[]? | select(.name == "level_fits_facts")][0] // {} | getpath($f | split(".")) // "" | tostring'
-}
-# The agent answers under a stand-in session id: from koto 0.37.0 a pass needs
-# a decider, and the guard clears the caller's id (shirabe#1733).
-answer() {
-    env CLAUDE_CODE_SESSION_ID=routes-test-agent \
-        koto decider answer "$1" --gate level_fits_facts --criterion level_fits_facts --answer "$2" \
-        >/dev/null 2>"$WORKDIR/answer.err" \
-        || fail "$1: koto decider answer $2 failed: $(cat "$WORKDIR/answer.err")"
-}
+# The endpoint is a port nothing listens on, so a consultation would fail and
+# be logged; the documentation-only diff makes issue_type_routing ask the agent.
 slog() { printf '%s' "$HOME/.koto/sessions/$1/koto-$1.state.jsonl"; }
+for MODE in shadow auto; do
+    S="decider-$MODE"
+    new_case "$S" "$SMALL" || continue
+    export KOTO_DECIDER="$MODE" KOTO_DECIDER_API_KEY=routes-test-key \
+        KOTO_DECIDER_ENDPOINT="http://127.0.0.1:9/v1/systemone"
+    tick "$S" '{"implementation_status":"complete"}'
+    expect_state "decider $MODE: implementation done" issue_type_routing
+    tick "$S" '{"issue_type":"code"}'
+    unset KOTO_DECIDER KOTO_DECIDER_API_KEY KOTO_DECIDER_ENDPOINT
+    expect_state "decider $MODE: the agent's code answer" light_review
+    # A visit count first, so an unreadable log can't pass for a silent one.
+    GOT=$(jq -rs '"\([.[] | select(.type == "transitioned" and .payload.to == "review_level_check")] | length)|\([.[]
+        | select((.type // "") | startswith("decider")) | .type] | join(","))"' "$(slog "$S")" 2>/dev/null)
+    [ "$GOT" = "1|" ] && pass "decider $MODE: the log has no decider event through the level check" \
+        || fail "decider $MODE: visits|decider events are [$GOT]"
+done
 
-# Shadow: the check never fails the run, but a criterion with no verdict now
-# waits on the agent instead of passing, so the run holds until it answers.
-S=fallback-shadow
-if new_case "$S" "$SMALL"; then
-    decider_on shadow
-    if choose_and_implement "$S" standard code; then
-        expect_state "a shadow user whose decider can't answer" review_level_check
-        [ "$(fits status)|$(fits category)|$(fits output.awaiting)" = 'pending|corrective|["level_fits_facts"]' ] \
-            && pass "the check is pending and corrective, waiting on level_fits_facts" \
-            || fail "level_fits_facts is [$(fits status)|$(fits category)|$(fits output.awaiting)]"
-        case "$(fits failure.findings)" in
-            *"koto decider answer $S --gate level_fits_facts --criterion level_fits_facts"*)
-                pass "the warning finding gives the answer command" ;;
-            *) fail "findings are [$(fits failure.findings)]" ;;
-        esac
-        case "$(printf '%s' "$NEXT_RESPONSE" | jq -r '.directive // ""')" in
-            *"koto decider answer $S --gate level_fits_facts --criterion level_fits_facts --answer <pass|fail|unclear>"*)
-                pass "the directive gives the answer command" ;;
-            *) fail "the directive does not give the answer command" ;;
-        esac
-        tick "$S"
-        expect_state "a tick with no answer" review_level_check
-        answer "$S" pass
-        tick "$S"
-        expect_state "the tick after the agent answered pass" scrutiny
-        GOT=$(jq -rs '[.[] | select(.type == "decider_checked" and .payload.gate == "level_fits_facts")
-                       | .payload.outcome] | unique | join(",")' "$(slog "$S")")
-        [ "$GOT" = unanswered ] && pass "the only decider_checked outcome is unanswered: the agent's answer is no decider verdict" \
-            || fail "level_fits_facts decider_checked outcomes are [$GOT]"
-        GOT=$(jq -rs '[.[] | select(.type == "decider_check_answered" and .payload.gate == "level_fits_facts")
-                       | .payload.answer] | join(",")' "$(slog "$S")")
-        [ "$GOT" = pass ] && pass "the answer is recorded as the agent's" || fail "decider_check_answered answers are [$GOT]"
-    fi
-    decider_off
-fi
+# ==============================================================================
+echo "--- engine: a level lighter than the facts is held"
 
-# Veto (a user at auto): the agent's fail holds the run as a decider's would.
-# The raise it calls for is a plain one, not a veto, and the raised level is a
-# new slice the decider is asked about afresh; an unclear answer lets it on.
-S=fallback-veto
-if new_case "$S" "$SMALL"; then
-    decider_on auto
-    if choose_and_implement "$S" standard code; then
-        expect_state "an auto user whose decider can't answer" review_level_check
-        [ "$(fits status)|$(fits output.awaiting)" = 'pending|["level_fits_facts"]' ] \
-            && pass "the veto check is pending on level_fits_facts" \
-            || fail "level_fits_facts is [$(fits status)|$(fits output.awaiting)]"
-        answer "$S" fail
-        tick "$S"
-        expect_state "the tick after the agent answered fail" review_level_check
-        [ "$(fits status)|$(fits output.failed)|$(fits output.agent_answered)" = 'failed|["level_fits_facts"]|["level_fits_facts"]' ] \
-            && pass "the agent's fail fails the veto check, marked as the agent's" \
-            || fail "level_fits_facts is [$(fits status)|$(fits output.failed)|$(fits output.agent_answered)]"
-        setlevel "$S" full
-        tick "$S"
-        expect_state "the tick after a plain raise" review_level_check
-        [ "$(fits status)|$(fits output.awaiting)" = 'pending|["level_fits_facts"]' ] \
-            && pass "the raised level is asked about afresh and falls back again" \
-            || fail "level_fits_facts is [$(fits status)|$(fits output.awaiting)]"
-        answer "$S" unclear
-        tick "$S"
-        expect_state "the tick after the agent answered unclear at full" scrutiny
-        [ "$(events "$S")" = "bound choose check raise check" ] \
-            && pass "the ledger reads bound, choose, check, raise, check: no veto line" \
-            || fail "ledger events are [$(events "$S")]"
-        GOT=$(jq -rs '[.[] | select(.type == "decider_checked" and .payload.gate == "level_fits_facts")
-                       | .payload.outcome] | unique | join(",")' "$(slog "$S")")
-        [ "$GOT" = unanswered ] && pass "the only decider_checked outcome is unanswered: neither answer is a decider verdict" \
-            || fail "level_fits_facts decider_checked outcomes are [$GOT]"
-    fi
-    decider_off
+# set-from-facts never settles below the floor, so the case breaks it: a
+# plugin tree of links whose review-level.sh runs the real one and, while the
+# flag file exists, puts a light level on the ledger after set-from-facts.
+# level_floor judges the ledger, so the hold must not rest on the action.
+TOO_LIGHT="$WORKDIR/too-light"
+mkdir -p "$TOO_LIGHT/skills/work-on/scripts"
+for f in "$PLUGIN_ROOT"/*; do
+    [ "${f##*/}" = skills ] || ln -s "$f" "$TOO_LIGHT/${f##*/}"
+done
+for f in "$PLUGIN_ROOT"/skills/*; do
+    [ "${f##*/}" = work-on ] || ln -s "$f" "$TOO_LIGHT/skills/${f##*/}"
+done
+for f in "$PLUGIN_ROOT"/skills/work-on/*; do
+    [ "${f##*/}" = scripts ] || ln -s "$f" "$TOO_LIGHT/skills/work-on/${f##*/}"
+done
+for f in "$PLUGIN_ROOT"/skills/work-on/scripts/*; do
+    [ "${f##*/}" = review-level.sh ] || ln -s "$f" "$TOO_LIGHT/skills/work-on/scripts/${f##*/}"
+done
+cat > "$TOO_LIGHT/skills/work-on/scripts/review-level.sh" <<EOF
+#!/usr/bin/env bash
+"$RL" "\$@" || exit \$?
+if [ "\$1" = set-from-facts ] && [ -e "$WORKDIR/too-light.on" ]; then
+    { koto context get "\$2" review_level.jsonl
+      printf '%s\n' '{"ts":"2026-01-01T00:00:00Z","event":"lower","from":"standard","to":"light","reason":"broken"}'
+    } > "$WORKDIR/too-light.jsonl" && koto context add "\$2" review_level.jsonl < "$WORKDIR/too-light.jsonl" >/dev/null
 fi
+EOF
+chmod +x "$TOO_LIGHT/skills/work-on/scripts/review-level.sh"
+
+S=too-light
+REAL_ROOT=$PLUGIN_ROOT
+PLUGIN_ROOT=$TOO_LIGHT
+: > "$WORKDIR/too-light.on"
+if new_case "$S" 'mkdir -p scripts && seq 1 201 > scripts/tool.sh' && choose_and_implement "$S" - code; then
+    expect_state "a light level over standard facts" review_level_check
+    expect_visits "$S" light_review 0
+    expect_visits "$S" scrutiny 0
+    GOT=$(printf '%s' "$NEXT_RESPONSE" | jq -c '[.blocking_conditions[]? | select(.name == "level_floor")]' 2>/dev/null)
+    case "$GOT" in
+        *"hold: level light is below the facts floor standard (rule "*)
+            pass "level_floor's hold gives the reason, the rule and the level the facts require" ;;
+        *) fail "level_floor reports [$GOT]" ;;
+    esac
+    rm -f "$WORKDIR/too-light.on"
+    setlevel "$S" standard
+    tick "$S"
+    expect_state "the tick after the level is at the floor" scrutiny
+fi
+rm -f "$WORKDIR/too-light.on"
+PLUGIN_ROOT=$REAL_ROOT
 
 # ==============================================================================
 echo "--- engine: a light run below a standard floor"
