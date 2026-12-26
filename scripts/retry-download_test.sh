@@ -11,9 +11,9 @@
 # suite waiting for any of it. Also runs the executed form for exit status and
 # usage.
 #
-# Then runs the pause step of the tsuku pair in setup-suites and
-# setup-floor-koto, which can't go through the helper, and holds it to the
-# helper's window.
+# Then runs the pause step of the tsuku pair in every action that has one,
+# which can't go through the helper, and holds it to the helper's window. It
+# fails when fewer than two actions have the step.
 #
 # Then runs the setup-suites action's yq step against a stubbed download: the
 # file and checksum tool each runner gets, a wrong checksum, and the runners
@@ -224,13 +224,20 @@ step_script() {
   ' "$1"
 }
 
-# The tsuku pair in each setup action. A `uses:` step can't go through the
-# helper, so the pair has one pause of its own, run here as the action has it.
-# It has to be as long as the helper's pauses together: every `tsuku install`
-# comes after it, so with a shorter one an outage would end the job before the
-# helper's longer pauses could help.
-for name in setup-suites setup-floor-koto; do
-  step_script "$root/.github/actions/$name/action.yml" "Pause before the second tsuku attempt" > "$work/pause-step.sh"
+# The tsuku pair in every action that has one. A `uses:` step can't go through
+# the helper, so the pair has one pause of its own, run here as the action has
+# it. It has to be as long as the helper's pauses together: every `tsuku
+# install` comes after it, so with a shorter one an outage would end the job
+# before the helper's longer pauses could help. The actions are found by the
+# step's name, so a new one with such a pair is held to the same pause.
+pause_step="Pause before the second tsuku attempt"
+pairs=0
+for file in "$root"/.github/actions/*/action.yml; do
+  grep -qxF "    - name: $pause_step" "$file" || continue
+  pairs=$((pairs + 1))
+  name=${file%/action.yml}
+  name=${name##*/}
+  step_script "$file" "$pause_step" > "$work/pause-step.sh"
   echo 0 > "$work/clock"
   : > "$work/sleeps"
   # shellcheck source=/dev/null
@@ -242,6 +249,11 @@ for name in setup-suites setup-floor-koto; do
     *) fail "$name: the tsuku pair doesn't say it waits ${window}s: $out" ;;
   esac
 done
+if [ "$pairs" -ge 2 ]; then
+  pass "the tsuku pairs of at least two actions were checked"
+else
+  fail "found $pairs action(s) with the step \"$pause_step\", expected at least 2"
+fi
 
 # The setup-suites action's own yq step, run as the action has it, with a stub
 # `curl` that writes a stand-in binary, and the digests given in the step's own
