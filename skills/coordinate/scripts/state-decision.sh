@@ -14,7 +14,9 @@
 #       as a time is refused by the record schema (exit 10), never printed without its age
 #   state-decision.sh --session S --read N      print entry N; an entry held
 #       by a question also carries `content`, koto decisions content read's
-#       JSON for it (its question, options and reasons as koto holds them)
+#       JSON for it (its question, options and reasons as koto holds them).
+#       When koto refuses that content as incomplete, `content` is null and
+#       `incomplete` says why
 #   state-decision.sh --session S --open-questions
 #       every question koto lists open and addressed to this session (koto
 #       decisions open --at S, the addressee this session itself), oldest
@@ -355,8 +357,9 @@ RE_IDENTITY='^[A-Za-z0-9][A-Za-z0-9._-]*/[0-9]{1,20}$'
 # koto_read <file> <args...>: koto's answer into <file>.
 koto_read() {
     local f=$1; shift
-    "$KOTO" "$@" > "$f" 2> "$WD/koto.err" || { lib_scrub < "$WD/koto.err" >&2; echo >&2; lib_die2 "cannot read koto ($1 $2)"; }
+    "$KOTO" "$@" > "$f" 2> "$WD/koto.err" || koto_failed "$1" "$2"
 }
+koto_failed() { lib_scrub < "$WD/koto.err" >&2; echo >&2; lib_die2 "cannot read koto ($1 $2)"; }
 # history_of <identity>: koto decisions history into $WD/history.json.
 history_of() { koto_read "$WD/history.json" decisions history "$1"; }
 # attempt_of <identity> <id or empty>: the undecided attempt of this
@@ -415,8 +418,13 @@ read)
     [ -n "$E" ] || exit 1
     ID=$(printf '%s' "$E" | jq -r -L "$HERE" 'include "state-schema"; d_identity')
     if [ -n "$ID" ]; then
-        koto_read "$WD/content.json" decisions content read "$ID"
-        E=$(printf '%s' "$E" | jq -c --slurpfile c "$WD/content.json" '. + {content: $c[0]}') || lib_die2 "koto's content for $ID is not JSON"
+        if "$KOTO" decisions content read "$ID" > "$WD/content.json" 2> "$WD/koto.err"; then
+            E=$(printf '%s' "$E" | jq -c --slurpfile c "$WD/content.json" '. + {content: $c[0]}') || lib_die2 "koto's content for $ID is not JSON"
+        elif lib_content_incomplete "$WD/content.json"; then
+            E=$(printf '%s' "$E" | jq -c '. + {content: null, incomplete: "its stored content does not hash to its packet"}') || lib_die2 "cannot print entry $ENTRY"
+        else
+            koto_failed decisions content
+        fi
     fi
     printf '%s\n' "$E"
     exit 0

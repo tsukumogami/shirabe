@@ -13,6 +13,10 @@
 #                              decision_not_found (exit 2)
 #   content/<identity>.json    `decisions content read <identity>`, printed
 #                              byte for byte; none: exit 2
+#   content-refused/<identity> the same read refused as koto refuses a
+#                              question whose stored content is incomplete:
+#                              its JSON on stdout, exit 2. Text in the
+#                              file is another reason to refuse it for
 #   attempts/<session>.json    `decisions attempts --in=<session>`, its rows
 #                              kept to those tied to --question when given;
 #                              none: no attempts
@@ -49,6 +53,11 @@ case "${1:-}" in
         ;;
     content)
         [ "${2:-}" = read ] || { echo "koto stub: unexpected: decisions $*" >&2; exit 9; }
+        if [ -e "$D/content-refused/$(key "${3:-}")" ]; then
+            why=$(cat "$D/content-refused/$(key "$3")")
+            jq -nc --arg why "${why:-content_mismatch}" '{code: "invalid_decision", command: "decisions content read", error: "koto will not print it", field: "identity", reason: $why}'
+            exit 2
+        fi
         f="$D/content/$(key "${3:-}").json"
         [ -f "$f" ] || { echo "koto stub: no content for ${3:-}" >&2; exit 2; }
         cat "$f"

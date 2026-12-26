@@ -235,7 +235,8 @@
 # error=usage; on a live session that isn't stalled it is `error=not-stalled`,
 # exit 64, nothing changed; with no live session it changes nothing. A
 # retirement or a carry that fails is `failed=retire`, exit 70, the snapshot
-# kept for the next open (`retire=pending` first when the new batch is open).
+# kept for the next open (`retire=pending` first when the new batch is open);
+# one that fails before there is a snapshot changed nothing and says so.
 # Without the flag, a stalled live session gets one stderr line naming it.
 #
 # A finished session koto keeps for its hierarchy is moved aside rather than
@@ -636,7 +637,11 @@ if [ "$RETIRE" -eq 1 ] && [ "$NAMED" -eq 1 ]; then
         fi
         RETIRE_OUT=$(bash "$SELF_DIR/retire-batch.sh" retire "$SESSION" "$RETIRE_FILE" </dev/null) || {
             printf 'failed=retire\n'
-            echo "$PROG: could not retire $SESSION; what was done is kept in $RETIRE_FILE, and /execute with --retire-stalled again picks it up" >&2
+            if [ -e "$RETIRE_FILE" ]; then
+                echo "$PROG: could not retire $SESSION; what was done is kept in $RETIRE_FILE, and /execute with --retire-stalled again picks it up" >&2
+            else
+                echo "$PROG: could not retire $SESSION; nothing was changed. Fix what is named above, then run /execute with --retire-stalled again" >&2
+            fi
             exit 70
         }
         printf '%s\n' "$RETIRE_OUT"
