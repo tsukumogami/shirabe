@@ -491,8 +491,11 @@ never be recorded. If it is still owed, leave that prompt for a later pass.
 
 While the pass goes on, run `render --person owner` again (or the render by
 identity, under Not answerable here) before the next prompt, since an answer can free a question `held` behind it
-and another session may have closed one. When it prints no prompt, move on to
-the needs; end the pass sooner when the stop above says so.
+and another session may have closed one. A question they left without a reply
+isn't put to them again in this pass: when the render still prints it, render
+the others by identity instead, and leave it for a later pass. When no other
+question prints a prompt, move on to the needs; end the pass sooner when the
+stop above says so.
 
 `answer` refuses (exit 1, field `key`) a pick for a question raised on
 another machine when this machine has no enrolled owner key, since nothing

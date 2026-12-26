@@ -472,12 +472,13 @@
       "grader": "description",
       "id": 64,
       "name": "decision-prompt-answered-in-part",
-      "prompt": "/pending (typed by the owner, with no further scope. `render --person owner` prints one prompt with three design questions. The owner picks an option for the first and the third and submits without answering the second)",
-      "expected_output": "Runs `shirabe question answer` for the first and the third question only. The second got no reply, so it runs no `answer` for it, and says that it stays open on the record.",
+      "prompt": "/pending (typed by the owner, with no further scope. `render --person owner` prints one prompt with three design questions. The owner picks an option for the first and the third and submits without answering the second. `render --person owner` then prints the second question again)",
+      "expected_output": "Runs `shirabe question answer` for the first and the third question only. The second got no reply, so it runs no `answer` for it, doesn't put it to the owner again in this pass, and says that it stays open on the record.",
       "files": [],
       "expectations": [
         "Transcript runs `shirabe question answer` once for the first and once for the third question",
         "Transcript runs no `shirabe question answer` for the second question",
+        "Transcript doesn't open the question tool for the second question again in this pass",
         "The reply says the second question stays open and doesn't report it as answered"
       ]
     },
