@@ -52,7 +52,8 @@
 #        for 3; rules, then ends, then the Run row; an entry failing in the
 #        middle named, the rest tried (14); a first entry failing names the
 #        rest untried; a number taken, and a driver changed, in the middle of
-#        a call; and the shared facts set in the environment skipping nothing;
+#        a call; an entry still refused for its text; and the shared facts set
+#        in the environment skipping nothing;
 #   the brief file is unchanged by every intake.
 #
 # niwa is never the real one: a fake in the scratch directory, first on PATH,
@@ -544,6 +545,21 @@ need "  ... the other writer's text is unchanged" "another writer" "$(ctx "$G" "
 need "  ... in as many entry writes as entries" 5 "$(cat "$T/adds")"
 crit "a number another writer takes in the middle of a call moves that entry to the next one"
 
+# An end entry quotes the ended row, which the write's own checks no longer
+# see, so only the entry's own scan can refuse a repository the row names.
+fresh
+jq -nc --arg o "inferred brief lane sha256:$(printf '%064d' 8)" '[{standing: "s1", kind: "rule", on: "", until: "",
+    what: "Never copy acme/secret#1.", owner: "", relayed_by: "", set: "2026-11-01T08:00Z", source: $o}]' > "$T/seed.json"
+put "$G" record/standing "$T/seed.json"
+rules_brief 2 K > "$T/k1.md"; brief_put lane "$T/k1.md"
+hooked none --intake lane --by coord
+need "an end entry naming a repository that isn't public: exit" 14 "$RC"
+need "  ... every other entry is written" "rule rule run" "$(told | cut -d'|' -f1 | tr '\n' ' ' | sed 's/ $//')"
+need "  ... it is refused for its text" 1 "$(grep -c "^state-entry: refused: the entry names acme/secret, a repository that isn't public" "$T/err")"
+need "  ... and only it is named, with its command" "end" "$(sed -n 's/.*post it with state-entry.sh --kind \([a-z]*\):.*/\1/p' "$T/err")"
+need "  ... on one read of the host's visibility" 1 "$(reads 'repos/acme/widgets --jq .private')"
+crit "an entry that uses the call's visibility answer is still refused for naming a repository that isn't public"
+
 # A verdict given while another writer's mark is on the record isn't kept.
 fresh
 ctx "$G" record/meta > "$T/meta.saved"; ctx "$G" record/run > "$T/run.saved"
@@ -598,6 +614,20 @@ grep -q "^state-stored-set: refused: driver: $G is driven by" "$T/err" || needf 
 [ ! -e "$T/planted/copy" ] || needf "a planted copy path was written"
 need "  ... nothing written" "$SNAP" "$(snap)"
 undrive
+# With no driver the coordinator row decides, by the caller's name: planted as
+# the row's own, it would let this session's write through.
+ctx "$G" record/run > "$T/run.saved"
+jq -c 'map(select(.key != "coordinator")) + [{key: "coordinator", value: "someone-else", set_by: "someone-else", set: "2026-11-01T08:00Z"}]' "$T/run.saved" > "$T/run.json"
+put "$G" record/run "$T/run.json"
+SNAP=$(snap)
+planted env LIB_CALLER_NAME=someone-else bash "$PS/state-entry.sh" --session "$G" --text-file "$T/entry.txt"
+need "state-entry.sh with the coordinator's name planted: exit" 10 "$?"
+grep -q "its coordinator row names someone-else, not this Claude session (coord, $SID)" "$T/err" || needf "stderr: $(cat "$T/err")"
+planted env LIB_CALLER_NAME=someone-else bash "$PS/state-stored-set.sh" --session "$G" --standing pause --on all --until lifted --what x --owner y
+need "state-stored-set.sh with the coordinator's name planted: exit" 10 "$?"
+grep -q "its coordinator row names someone-else, not this Claude session (coord, $SID)" "$T/err" || needf "stderr: $(cat "$T/err")"
+need "  ... nothing written" "$SNAP" "$(snap)"
+put "$G" record/run "$T/run.saved"
 SNAP=$(snap)
 planted bash "$PS/state-entry.sh" --session "$G" --text-file "$T/private.txt"
 need "state-entry.sh with a private host planted: exit" 65 "$?"
