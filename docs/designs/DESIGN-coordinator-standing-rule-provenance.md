@@ -1803,7 +1803,7 @@ the host is public before its checks, so it reads `repos/<host> --jq
 .private` once and the core reuses the answer rather than reading again
 (`state-write-core.sh:736`). For a host-cited row that read is the row's
 visibility read, so the row adds only ancestry and the file. The entry
-post reuses the same answer and reads nothing of its own. Criteria, in
+post reuses the same answer and makes no host read of its own. Criteria, in
 `standing-rule-write_engine_test.sh`, records seeded alike, logs by `cmp`:
 
 - R26. The log of a `doc acme/widgets <path> <c>` write, less the log of an `inferred` write with the same What, is exactly the compare line and then the contents line.

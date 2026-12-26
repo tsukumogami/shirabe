@@ -405,10 +405,10 @@ crit "the intake tells a rule entry per row, an end entry per ended row, then th
 # it. HOOK=pend:<n> leaves a writer's pending mark on record/meta after the
 # nth write, and that writer's coordinator row after the next. The jq beside it
 # logs each lookup of the caller's name to $T/name.calls.
-SID=0c0c0c0c-1111-4222-8333-444444444444
-OTHER_SID=0d0d0d0d-1111-4222-8333-444444444444
-mkdir -p "$T/hookbin" "$HOME/.claude/jobs/0c0c0c0c"
-printf '{"sessionId":"%s","name":"coord","state":"working"}\n' "$SID" > "$HOME/.claude/jobs/0c0c0c0c/state.json"
+SID=$(printf '%s-0000-4000-8000-%012d' cccccccc 1)
+OTHER_SID=$(printf '%s-0000-4000-8000-%012d' dddddddd 2)
+mkdir -p "$T/hookbin" "$HOME/.claude/jobs/job-coord"
+printf '{"sessionId":"%s","name":"coord","state":"working"}\n' "$SID" > "$HOME/.claude/jobs/job-coord/state.json"
 cat > "$T/hookbin/koto" <<EOF
 #!/usr/bin/env bash
 printf '%s\n' "\$*" >> "$T/koto.calls"
