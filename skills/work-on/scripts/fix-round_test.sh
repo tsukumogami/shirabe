@@ -319,13 +319,17 @@ else
 fi
 
 # --- review-round.sh at the fix head ---------------------------------------------
+# $REPO has no origin, so the round is stored without its unit: one notice on
+# stderr says so, and nothing else is there.
 jq -n --arg h "$FIX_HEAD" '{reviewed_head: $h, seats: [
     {seat: "architect", model: "m", run: "run-a1", verdict: "pass"},
     {seat: "maintainer", model: "m", run: "run-m1", verdict: "pass"},
     {seat: "pragmatic", model: "m", run: "run-p1", verdict: "pass"}]}' > "$W/round.json"
 for s in par.kid "$R1"; do
-    OUT=$(bash "$REVIEW_ROUND" record --session "$s" "$W/round.json" 2>"$W/round.err"); RC=$?
+    OUT=$(in_repo bash "$REVIEW_ROUND" record --session "$s" "$W/round.json" 2>"$W/round.err"); RC=$?
     if [[ $RC -eq 0 && "$OUT" == "recorded 3 seats at $FIX_HEAD" ]] \
+       && [[ $(wc -l < "$W/round.err") -eq 1 ]] \
+       && grep -q '^review-round: the round is stored without its unit, because there is no checkout here' "$W/round.err" \
        && [[ $(koto context get "$s" review_round.json | jq -r .reviewed_head) == "$FIX_HEAD" ]]; then
         pass "review-round.sh records the round at the fix head in $s ($(state_of "$s"))"
     else

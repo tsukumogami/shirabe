@@ -201,30 +201,36 @@ its leg onto the message path (any other entry point, or a re-brief with
 `report_only`) still has that session:
 `dispatch-worker.sh --rebrief` stamps the leg's key in your session with
 `rebriefed` and the bound `child`, and the land step reads the round there
-before any report. Next, when the holding's unit is an issue, it reads the
-session a /work-on run of that issue has. Last it reads the rounds the worker's
-reports carried, latest first: a
+before any report. Next it reads the rounds the worker's reports carried,
+latest first: a
 message-path worker's report step, `scripts/render-result.sh`, prints the
 recorded round in its result block as one `review_round=<compact JSON>` line,
 and the report you submit at `wait` keeps that block in your own session's
 log, which the land step can read wherever you run. So pass the worker's
-message whole, its result block included. `coord/land.json`'s
+message whole, its result block included. Last, when the holding's unit is an
+issue, it reads the session a /work-on run of that issue has,
+`<owner>_<repo>_issue_<n>`; a run under any other name is read from its
+report. `coord/land.json`'s
 `evidence.source` says which was read: `session`, `report`, or `none`.
 
 A worker can take a second unit while its holding still returns on the first
 one's leg, so the land step uses a round only when it is of the unit whose pull
 request it judges: the round's `unit` names the repository (in any case) and
 branch GitHub gives as the pull request's head. The first round of that unit is
-the one judged, an outdated one included. With none, the land is `unready`:
+the one judged, an outdated one included, so a worker that records its round
+again after a report sends the report again too. A malformed round can't say
+whose it is and is judged as this unit's. With none, the land is `unready`:
 
 - `other-unit:<which>`: every round found is another unit's. The worker
-  hasn't recorded this one's, or its branch was renamed since; `evidence.why`
-  names both branches.
+  hasn't recorded this one's, its branch was renamed since, or its checkout's
+  `origin` or branch isn't the pull request's head. `evidence.why` names both
+  branches, or says that the round is from before rounds named one.
 - `unit-unknown`: a round doesn't say whose it is, or GitHub names no head
   repository for the pull request. A round from before rounds named their unit
   still counts when its session's result names this pull request, its session's
   issue is the holding's unit, or its report names this pull request and no
-  other. Otherwise it is recorded again, once; `evidence.why` has the commands.
+  other. Otherwise it is recorded again, once, and `evidence.why` has the commands.
+  With no head repository, recording again doesn't help, and it says so.
 
 The pull request body is never read for the round. A `## Review panel` table
 in it, whatever it says, is not evidence: a body with a table and no round in

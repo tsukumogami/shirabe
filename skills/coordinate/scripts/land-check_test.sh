@@ -28,7 +28,8 @@
 # malformed:level; a file list or listing that fails or can't settle a file
 # is exit 2. Whose round it is: for a worker that took a second unit, whose
 # holding still returns on the first unit's leg, the second unit's own round
-# lands from its session or from any of the worker's reports; with none, or an
+# lands from its session or from any of the worker's reports, the reports read
+# first, so an old round in the session doesn't hide a reported one; with none, or an
 # outdated one, the land is refused, naming the other unit or as stale, even
 # when the other unit's round is at the very head; a branch renamed since, a
 # fork, a head repository GitHub doesn't name, a malformed unit and a session
@@ -698,9 +699,14 @@ case "$(why)" in
 esac
 two_units
 bt_child "$SECOND" "$(bt_round "$OLD")"
+eq "an outdated round of the second unit is stale" "stale:not-a-merge $SECOND" "$(token >/dev/null; reason) $(evsession)"
 bt_report "$S" w "$(bt_round)"
-eq "an outdated round of the second unit is stale, and nothing after it is read" "stale:not-a-merge $SECOND" \
-    "$(token >/dev/null; reason) $(evsession)"
+eq "  ... but doesn't hide the round its report carried, from a run under another name" "permit 12 $H report" "$(token) $(evsrc)"
+two_units
+bt_child "$SECOND" "$(bt_round)"
+bt_report "$S" w "$(bt_round "$OLD")"
+eq "an outdated round of the second unit in the report is stale, and nothing after it is read" "stale:not-a-merge report" \
+    "$(token >/dev/null; reason) $(evsrc)"
 two_units
 bt_child "$SECOND" "$(bt_round "$H" fail)"
 eq "a failing seat in the second unit's round is not unanimous" not-unanimous "$(token >/dev/null; reason)"
@@ -718,9 +724,13 @@ eq "a report on the first unit only: other-unit" other-unit:acme/widgets#11 "$(t
 two_units
 bt_child "$SECOND" "$(bt_round)"
 mkdir -p "$KOTO_BOARD_DIR/unreadable"; touch "$KOTO_BOARD_DIR/unreadable/$SECOND"
+bash "$LC" --session "$S" --repo acme/widgets --no-seal >/dev/null 2>&1
+eq "the second unit's session can't be read: exit 2" 2 $?
+two_units
+mkdir -p "$KOTO_BOARD_DIR/unreadable"; touch "$KOTO_BOARD_DIR/unreadable/$FIRST"
 bt_report "$S" w "$(bt_round)"
 bash "$LC" --session "$S" --repo acme/widgets --no-seal >/dev/null 2>&1
-eq "the second unit's session can't be read: exit 2, never the next place" 2 $?
+eq "the leg's session can't be read: exit 2, never the next place" 2 $?
 # The same worker, idle after its first unit and given the second by message:
 # the holding returns by message and the stamped leg's child is the first
 # unit's run (#2656).
@@ -776,6 +786,10 @@ leg_case "$(bt_round | jq -c '.unit.repo = "alice/widgets"')"; head_of '{"name":
 eq "  ... with GitHub naming the head by owner and name" "permit 12 $H" "$(token)"
 leg_case "$(bt_round)"; head_of null null
 eq "a head repository GitHub doesn't name: refused" unit-unknown "$(token >/dev/null; reason)"
+case "$(why)" in
+    *"recording one again doesn't help"*) ok "  ... saying that recording the round again doesn't help" ;;
+    *) bad "  ... saying that recording the round again doesn't help" "$(why)" ;;
+esac
 leg_case "$(bt_round | jq -c '.unit = null')"
 eq "a unit that is there but names none is malformed, not missing" malformed:unit "$(token >/dev/null; reason)"
 
@@ -789,12 +803,16 @@ leg_case "$BARE"; bt_child_log "$FIRST" 12 acme/gadgets
 eq "its session ran the same number in another repository: refused" other-unit:acme/gadgets#12 "$(token >/dev/null; reason)"
 leg_case "$BARE"; bt_child_log "$FIRST" 11 "" acme/widgets
 eq "its session ran another issue: refused" other-unit:acme/widgets#11 "$(token >/dev/null; reason)"
+case "$(why)" in
+    *"from before rounds named their branch"*feat/x*) ok "  ... saying the round names no branch, and which the pull request's is" ;;
+    *) bad "  ... saying the round names no branch, and which the pull request's is" "$(why)" ;;
+esac
 bt_child "$SECOND" "$BARE"; bt_child_log "$SECOND" 12 "" acme/widgets
 eq "  ... and the unit's own session holds one too: it lands" "permit 12 $H" "$(token)"
 leg_case "$BARE"; bt_child_log "$FIRST" 12
 eq "its session's repository isn't known: refused" unit-unknown "$(token >/dev/null; reason)"
 case "$(why)" in
-    *"review-round.sh record --session $FIRST"*) ok "  ... saying how to record it again" ;;
+    *feat/x*"review-round.sh record --session $FIRST"*) ok "  ... saying how to record it again" ;;
     *) bad "  ... saying how to record it again" "$(why)" ;;
 esac
 leg_case "$BARE"; bt_child_log "$FIRST" ""; holding '.unit = "Feature 2"'

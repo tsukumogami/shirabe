@@ -355,9 +355,7 @@ bl_reviewed_fresh() {
 #      `rebriefed` and the bound `child`), and that session's
 #      review_round.json (bl_rebriefed_round). `source` is `session`. A
 #      worker no re-brief moved off a leg has no stamped key.
-#   3. Only with a head given: the session a /work-on run of the row's Unit
-#      has, when that is an issue (bl_own_round). `source` is `session`.
-#   4. The round the worker's own report carried: the `review_round=` line of
+#   3. The round the worker's own report carried: the `review_round=` line of
 #      the result block render-result.sh prints, in the latest report or
 #      progress message from the row's Worker that has one, as the
 #      coordinator submitted it at `wait` (coord-log.sh result-line, over
@@ -366,7 +364,12 @@ bl_reviewed_fresh() {
 #      how a worker with no leg, or whose session this host's store can't
 #      read, gives the land step its round: the coordinator's own session is
 #      the one record it can read wherever it runs. With a head given, every
-#      such message is read, latest first.
+#      such message is read, latest first (bl_report_round).
+# Then, only with a head given and only when no row's places above had a round
+# of this pull request: the session a /work-on run of the row's Unit has, when
+# that is an issue (bl_own_round). `source` is `session`. It is last because a
+# run can go on under another name and report from there, and an old round left
+# in this session must not hide that one.
 # None (no leg, no bound child, a request this host's store doesn't hold, no
 # key, no report carrying a round) is `{"status":"absent","source":"none"}`.
 # The pull request body is never read: a Review panel table there is not a
@@ -387,9 +390,10 @@ bl_reviewed_fresh() {
 #                                   `unit` names it (its issue, else
 #                                   <owner>/<repo>@<branch>)
 # each with `source`, `session` and `why`, a sentence for whoever has to fix
-# it; for unit-unknown it says how to record the round again.
+# it; for unit-unknown it says how to record the round again, or that GitHub
+# names no head.
 bl_review_evidence() {
-    local s=$1 repo=$2 pr=$3 rows rws rp worker row rc ev d line place lines all=
+    local s=$1 repo=$2 pr=$3 rows rws rp worker row rc ev d places place all=
     d=$(mktemp -d "${TMPDIR:-/tmp}/board-round.XXXXXX") || return 2
     if [ $# -ge 5 ]; then
         all=--all
@@ -398,7 +402,7 @@ bl_review_evidence() {
         if [ -z "$4" ] || [ -z "$5" ]; then
             rm -rf "$d"
             jq -nc --arg p "$repo#$pr" '{status: "unit-unknown", source: "none",
-                why: "GitHub names no head repository and branch for \($p) (a deleted fork?), so no round can be matched with it"}'
+                why: "GitHub names no head repository and branch for \($p) (a deleted fork?), so no round can be matched with it, and recording one again doesn\u0027t help: the pull request needs a head repository GitHub can name"}'
             return
         fi
     fi
@@ -412,57 +416,72 @@ bl_review_evidence() {
             (.worker // "" | strings), tojson] | join("\t")]
         | reverse | reduce .[] as $x ([]; if index([$x]) then . else . + [$x] end) | .[]') || {
         echo "$PROG: the holdings list is not JSON" >&2; rm -rf "$d"; return 2; }
-    while IFS='	' read -r rp worker row; do
-        [ -n "$rp" ] || continue
-        [ -n "$worker" ] && bl_topic_ok "$worker" || worker=
-        for place in leg rebriefed own; do
-            case "$place" in
-                leg) ev=$(bl_leg_round "$rp" "$d") ;;
-                rebriefed)
-                    [ "$rp" = - ] && [ -n "$worker" ] || continue
-                    ev=$(bl_rebriefed_round "$s" "$worker" "$row" "$d") ;;
-                own)
-                    [ -n "$all" ] || continue
-                    ev=$(bl_own_round "$row" "$repo" "$d") ;;
-            esac
-            rc=$?
-            [ "$rc" -ne 0 ] || { bl_round_mine "$ev" "$row" "$repo" "$d"; rc=$?; }
-            case "$rc" in
-                0) rm -rf "$d"; printf '%s\n' "$ev"; return 0 ;;
-                1) ;;
-                *) rm -rf "$d"; return 2 ;;
-            esac
-        done
-        [ -n "$worker" ] || continue
-        lines=$(bash "$HERE/coord-log.sh" result-line --session "$s" --unit "$worker" --line review_round $all 2>"$d/err")
-        case $? in
-            0) ;;
-            1) continue ;;
-            *) echo "$PROG: $worker's reports couldn't be read: $(head -1 "$d/err")" >&2; rm -rf "$d"; return 2 ;;
-        esac
-        while IFS= read -r line; do
-            printf '%s' "$line" | jq -r '.value' > "$d/round" || { rm -rf "$d"; return 2; }
-            ev=$(bash "$HERE/panel-evidence.sh" --round "$d/round") || { rm -rf "$d"; return 2; }
-            ev=$(printf '%s' "$ev" | jq -c --argjson l "$line" '. + {source: "report", session: $l.session, reported: $l.seq}') || {
-                rm -rf "$d"; return 2; }
-            rc=0
-            bl_round_mine "$ev" "$row" "$repo" "$d" "$line" || rc=$?
-            case "$rc" in
-                0) rm -rf "$d"; printf '%s\n' "$ev"; return 0 ;;
-                1) ;;
-                *) rm -rf "$d"; return 2 ;;
-            esac
-        done <<LINES
-$lines
-LINES
-    done <<EOF
+    # The unit's own session comes after every row's other places, so a round
+    # there never hides one those would have found.
+    for places in "leg rebriefed report" own; do
+        while IFS='	' read -r rp worker row; do
+            [ -n "$rp" ] || continue
+            [ -n "$worker" ] && bl_topic_ok "$worker" || worker=
+            for place in $places; do
+                case "$place" in
+                    leg) ev=$(bl_leg_round "$rp" "$d") ;;
+                    rebriefed)
+                        [ "$rp" = - ] && [ -n "$worker" ] || continue
+                        ev=$(bl_rebriefed_round "$s" "$worker" "$row" "$d") ;;
+                    report)
+                        [ -n "$worker" ] || continue
+                        ev=$(bl_report_round "$s" "$worker" "$row" "$repo" "$d" $all) ;;
+                    own)
+                        [ -n "$all" ] || continue
+                        ev=$(bl_own_round "$row" "$repo" "$d") ;;
+                esac
+                rc=$?
+                # bl_report_round has matched its round already.
+                [ "$rc" -ne 0 ] || [ "$place" = report ] || { bl_round_mine "$ev" "$row" "$repo" "$d"; rc=$?; }
+                case "$rc" in
+                    0) rm -rf "$d"; printf '%s\n' "$ev"; return 0 ;;
+                    1) ;;
+                    *) rm -rf "$d"; return 2 ;;
+                esac
+            done
+        done <<EOF
 $rws
 EOF
+    done
     if [ -s "$d/unknown" ]; then cat "$d/unknown"
     elif [ -s "$d/other" ]; then cat "$d/other"
     else echo '{"status":"absent","source":"none"}'
     fi
     rm -rf "$d"
+}
+
+# bl_report_round <session> <worker> <holding> <repo> <scratch-dir> [--all]:
+# the round of <worker>'s latest report that carries one, or with --all the
+# latest that is the pull request's own (bl_round_mine). Returns 0 printed; 1
+# none; 2 a report couldn't be read or a round couldn't be judged.
+bl_report_round() {
+    local s=$1 worker=$2 row=$3 repo=$4 d=$5 lines line ev rc
+    lines=$(bash "$HERE/coord-log.sh" result-line --session "$s" --unit "$worker" --line review_round ${6:-} 2>"$d/err")
+    case $? in
+        0) ;;
+        1) return 1 ;;
+        *) echo "$PROG: $worker's reports couldn't be read: $(head -1 "$d/err")" >&2; return 2 ;;
+    esac
+    while IFS= read -r line; do
+        printf '%s' "$line" | jq -r '.value' > "$d/round" || return 2
+        ev=$(bash "$HERE/panel-evidence.sh" --round "$d/round") || return 2
+        ev=$(printf '%s' "$ev" | jq -c --argjson l "$line" '. + {source: "report", session: $l.session, reported: $l.seq}') || return 2
+        rc=0
+        bl_round_mine "$ev" "$row" "$repo" "$d" "$line" || rc=$?
+        case "$rc" in
+            0) printf '%s\n' "$ev"; return 0 ;;
+            1) ;;
+            *) return 2 ;;
+        esac
+    done <<LINES
+$lines
+LINES
+    return 1
 }
 
 # bl_round_mine <evidence> <holding> <repo> <scratch-dir> [<report line>]: is
@@ -479,8 +498,8 @@ bl_round_mine() {
             [ -s "$d/other" ] || printf '%s' "$ev" | jq -c --arg u "${whose#other }" --slurpfile w "$d/want" '
                 {status: "other-unit", source, session, unit: $u,
                  why: ("the \(.source) round found (session \(.session), head \(.reviewed_head)) is of \($u)"
-                       + (if .unit then ", on branch \(.unit.branch) in \(.unit.repo)" else "" end)
-                       + "; \($w[0].pr) is from branch \($w[0].branch) in \($w[0].repo), and no round of it was found")}' \
+                       + (if .unit then ", on branch \(.unit.branch) in \(.unit.repo)" else ", from before rounds named their branch" end)
+                       + "; \($w[0].pr) is from branch \($w[0].branch) in \($w[0].repo), and no round of it was found. Its worker records one in a checkout whose origin and branch are those")}' \
                 > "$d/other" || return 2 ;;
         unknown)
             [ -s "$d/unknown" ] || printf '%s' "$ev" | jq -c --slurpfile w "$d/want" '
