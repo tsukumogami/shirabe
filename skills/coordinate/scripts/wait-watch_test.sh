@@ -684,7 +684,8 @@ touch "$WW/flows.502"
 head_reads "workflow runs that can't be read (HTTP 502) are no finish" none 4
 rm -f "$WW/flows.502" "$WW/gh.calls"; touch "$WW/flows.quota"
 head_reads "  ... nor is a used-up quota there" none 4
-rm -f "$WW/flows.quota" "$WW/gh.calls"; touch "$WW/flows.refuse"
+# The quota's wait is kept for the next watcher, which would read nothing yet.
+rm -f "$WW/flows.quota" "$WW/gh.calls" "$KEPT"; touch "$WW/flows.refuse"
 head_reads "  ... and runs GitHub refuses the token leave the head failed" failed 4
 rm -f "$WW/flows.refuse" "$WW/gh.calls"
 jq -c '.total_count = 3' "$WW/flows.json" > "$WW/flows.new" && mv "$WW/flows.new" "$WW/flows.json"
