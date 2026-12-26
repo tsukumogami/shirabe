@@ -4451,6 +4451,27 @@ OUT=$(srun 2>"$T/err"); eq "same topic: a listed dispatched row is confirmed" "0
 eq  "same topic: ... no launch" 0 "$(grep -c '^niwa dispatch' "$ST/calls.log")"
 eq  "same topic: ... no successor write" "" "$(grep -e '--successor' "$ST/calls.log")"
 eq  "same topic: ... the row as before" "dispatched plugin-system-successor-1 2026-09-26" "$(succ_row)"
+# The same at rotation_end, which is what the dispatch says to do when its last
+# step wasn't confirmed: only that step is repeated, whether koto takes it this
+# time or not. A successor that is gone from the listing isn't replaced.
+mv "$SSS" "$T/state-stored-set.kept"
+printf '#!/usr/bin/env bash\nexit 0\n' >"$SSS"
+for rc in 0 3; do
+    sreset; export SUCC_ROW="dispatched plugin-system-successor-1 2026-09-26" KOTO_STATE=rotation_end KOTO_NEXT_RC=$rc; list_s1
+    export KOTO_NEXT_OUT='{"code":"push_owed","state":"rotation_end"}' WANT="0 session=$SUCC_S"
+    [ "$rc" = 3 ] || export KOTO_NEXT_OUT='{"action":"done","state":"done_succeeded"}' WANT="0 session=$SUCC_S ended=done_succeeded"
+    OUT=$(srun 2>"$T/err"); RC=$?
+    eq  "same topic, rotation_end, the tick exits $rc: the last step is repeated" "$WANT" "$RC $(tr '\n' ' ' <<<"$OUT" | sed 's/ $//')"
+    eq  "same topic, rotation_end, the tick exits $rc: ... one tick" 1 "$(grep -c '^koto next' "$ST/calls.log")"
+    eq  "same topic, rotation_end, the tick exits $rc: ... no launch" 0 "$(grep -c '^niwa dispatch' "$ST/calls.log")"
+    eq  "same topic, rotation_end, the tick exits $rc: ... no successor write" "" "$(grep -e '--successor' "$ST/calls.log")"
+done
+has "same topic, rotation_end: ... naming the topic to run again with" "$(cat "$T/err")" "again with the same topic, plugin-system-successor-1: it repeats this step and launches nothing"
+sreset; export SUCC_ROW="dispatched plugin-system-successor-1 2026-09-26" KOTO_STATE=rotation_end
+srun >/dev/null 2>"$T/err"; eq "same topic, rotation_end: an unlisted dispatched row exits 3" 3 "$?"
+eq  "same topic, rotation_end: ... and launches nothing" 0 "$(grep -c '^niwa dispatch' "$ST/calls.log")"
+mv "$T/state-stored-set.kept" "$SSS"
+unset KOTO_STATE WANT
 # A listed dispatching row: the launch ran and its confirm didn't. The
 # settle writes dispatched, with no launch.
 sreset; export SUCC_ROW="dispatching plugin-system-successor-1 2026-09-26"; list_s1

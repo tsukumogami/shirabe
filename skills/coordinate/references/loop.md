@@ -1048,7 +1048,8 @@ its questions with it. At `rotation_end` the reasoning comes before the
 dispatch, which refuses until it is written and then ends the run itself
 (`ended=done_succeeded`). With no `ended=` line that last step wasn't
 confirmed: stderr gives koto's code and message, and while `koto status` says
-`rotation_end` the same dispatch is run again. A successor that starts first
+`rotation_end` the same dispatch is run again, with the same topic: it repeats
+that step and launches nothing. A successor that starts first
 waits up to a minute for that end before it cancels the run. An answer of `session_superseded`, or
 a tick that finds the run cancelled or at a terminal state, means the
 successor already holds the run or the run has ended: the hand-over is done,

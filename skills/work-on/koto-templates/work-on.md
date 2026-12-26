@@ -1659,6 +1659,7 @@ states:
       code_route:
         type: command
         command: 'test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/issue-type-route.sh" || exit 1; "{{PLUGIN_ROOT}}/skills/work-on/scripts/record-changed-paths.sh" --check "{{SESSION_NAME}}" || exit 1; "{{PLUGIN_ROOT}}/skills/work-on/scripts/issue-type-route.sh" "{{SESSION_NAME}}" "{{ISSUE_TYPE}}"'
+        timeout: 60
       has_commits:
         type: command
         command: '"{{PLUGIN_ROOT}}/skills/work-on/scripts/has-commits.sh" "{{SESSION_NAME}}"'

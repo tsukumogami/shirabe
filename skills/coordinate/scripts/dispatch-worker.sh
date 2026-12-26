@@ -1531,8 +1531,8 @@ rot_end_finish() {
         printf 'ended=%s\n' "$st"
     else
         why=$(jq -r '(.error | objects | .code) // .code // (.error | strings) // empty' <<< "$out" 2>/dev/null)
-        printf '%s: the successor is dispatched, but reasoning: written wasn'"'"'t confirmed for %s (koto exited %s, %s); if koto says it is cancelled or at a terminal state, the successor has started and the hand-over is done; while `koto status %s` says rotation_end, run this dispatch again\n' \
-            "$PROG" "$SESSION" "$rc" "${why:-no code}" "$SESSION" >&2
+        printf '%s: the successor is dispatched, but reasoning: written wasn'"'"'t confirmed for %s (koto exited %s, %s); if koto says it is cancelled or at a terminal state, the successor has started and the hand-over is done; while `koto status %s` says rotation_end, run this dispatch again with the same topic, %s: it repeats this step and launches nothing\n' \
+            "$PROG" "$SESSION" "$rc" "${why:-no code}" "$SESSION" "$TOPIC" >&2
         [ ! -s "$WORK/rot-end.err" ] || head -c 2000 "$WORK/rot-end.err" | sed "s/^/$PROG: koto said: /" >&2
     fi
 }
