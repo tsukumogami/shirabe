@@ -6,7 +6,14 @@
 # Sources the helper, stubs the command and `sleep`, and checks attempt
 # counts, the pauses, the three message forms, exit status, the happy path's
 # silence, injection, escaping, and that a command argument never reaches the
-# helper's own output. Also runs the executed form for exit status and usage.
+# helper's own output. The stub `sleep` moves a clock, so the default pauses are
+# also held to the outage they are meant to outlast, two minutes, without the
+# suite waiting for any of it. Also runs the executed form for exit status and
+# usage.
+#
+# Then runs the pause step of the tsuku pair in setup-suites and
+# setup-floor-koto, which can't go through the helper, and holds it to the
+# helper's window.
 #
 # Then runs the setup-suites action's yq step against a stubbed download: the
 # file and checksum tool each runner gets, a wrong checksum, and the runners
@@ -33,11 +40,17 @@ pass() {
   echo "PASS: $1"
 }
 
-# The stubs. `sleep` records its argument instead of sleeping. `flaky`
-# fails until its call count reaches SUCCEED_ON (0: never), exiting with
-# FAIL_STATUS, and prints nothing.
+# The stubs. `sleep` records its argument and moves the clock on by it instead
+# of sleeping. `flaky` fails until its call count reaches SUCCEED_ON (0:
+# never), exiting with FAIL_STATUS, and prints nothing. `outage` fails while
+# the clock is short of OUTAGE_SECS, as a download does while its server is
+# down.
 sleep() {
   echo "$1" >> "$work/sleeps"
+  echo "$(($(cat "$work/clock") + $1))" > "$work/clock"
+}
+outage() {
+  [ "$(cat "$work/clock")" -ge "$OUTAGE_SECS" ]
 }
 flaky() {
   local n
@@ -50,15 +63,18 @@ flaky() {
 }
 
 # run_case <succeed_on> [args to retry_download after the command]...
-# Sets: out (the helper's output), status, calls, sleeps (space-joined).
+# Sets: out (the helper's output), status, calls, sleeps (space-joined),
+# waited (the pauses' total, in seconds).
 run_case() {
   SUCCEED_ON=$1
   shift
   echo 0 > "$work/calls"
+  echo 0 > "$work/clock"
   : > "$work/sleeps"
   status=0
   out=$(retry_download "$@") || status=$?
   calls=$(cat "$work/calls")
+  waited=$(cat "$work/clock")
   sleeps=$(paste -s -d ' ' "$work/sleeps")
 }
 
@@ -83,36 +99,56 @@ expect_eq "success-on-1 is silent" "$out" ""
 run_case 2 tool 1.0 flaky
 expect_eq "success-on-2 status" "$status" 0
 expect_eq "success-on-2 calls" "$calls" 2
-expect_eq "success-on-2 pauses" "$sleeps" "5"
-expect_eq "success-on-2 output" "$out" "::warning title=download::tool 1.0: attempt 1 of 3 failed; retrying in 5s"
+expect_eq "success-on-2 pauses" "$sleeps" "15"
+expect_eq "success-on-2 output" "$out" "::warning title=download::tool 1.0: attempt 1 of 4 failed; retrying in 15s"
 
 # Success on the third attempt.
 run_case 3 tool 1.0 flaky
 expect_eq "success-on-3 status" "$status" 0
 expect_eq "success-on-3 calls" "$calls" 3
-expect_eq "success-on-3 pauses" "$sleeps" "5 10"
-expect_eq "success-on-3 output" "$out" "::warning title=download::tool 1.0: attempt 1 of 3 failed; retrying in 5s
-::warning title=download::tool 1.0: attempt 2 of 3 failed; retrying in 10s"
+expect_eq "success-on-3 pauses" "$sleeps" "15 45"
+expect_eq "success-on-3 output" "$out" "::warning title=download::tool 1.0: attempt 1 of 4 failed; retrying in 15s
+::warning title=download::tool 1.0: attempt 2 of 4 failed; retrying in 45s"
 
-# Every attempt fails: three calls, the last status, the error line.
+# Success on the fourth and last attempt.
+run_case 4 tool 1.0 flaky
+expect_eq "success-on-4 status" "$status" 0
+expect_eq "success-on-4 calls" "$calls" 4
+expect_eq "success-on-4 pauses" "$sleeps" "15 45 65"
+
+# Every attempt fails: four calls, the last status, the error line.
 FAIL_STATUS=7
 run_case 0 tool 1.0 flaky
 unset FAIL_STATUS
 expect_eq "fail-all status is the last attempt's" "$status" 7
-expect_eq "fail-all calls" "$calls" 3
-expect_eq "fail-all pauses" "$sleeps" "5 10"
-expect_eq "fail-all output" "$out" "::warning title=download::tool 1.0: attempt 1 of 3 failed; retrying in 5s
-::warning title=download::tool 1.0: attempt 2 of 3 failed; retrying in 10s
-::error title=download::downloading tool 1.0 failed after 3 attempts"
+expect_eq "fail-all calls" "$calls" 4
+expect_eq "fail-all pauses" "$sleeps" "15 45 65"
+expect_eq "fail-all output" "$out" "::warning title=download::tool 1.0: attempt 1 of 4 failed; retrying in 15s
+::warning title=download::tool 1.0: attempt 2 of 4 failed; retrying in 45s
+::warning title=download::tool 1.0: attempt 3 of 4 failed; retrying in 65s
+::error title=download::downloading tool 1.0 failed after 4 attempts"
+window=$waited
+
+# The outages the default pauses are for. The attempts themselves take no time
+# here, which is the hard case: on a runner they only add to the wait. The
+# one-minute outage is over at the third attempt, so it doesn't cost the whole
+# window.
+OUTAGE_SECS=120
+run_case 0 tool 1.0 outage
+expect_eq "a download that fails for two minutes and then works succeeds" "$status" 0
+OUTAGE_SECS=60
+run_case 0 tool 1.0 outage
+expect_eq "a download that fails for one minute and then works: status" "$status" 0
+expect_eq "a download that fails for one minute and then works: seconds waited" "$waited" 60
 
 # Injection: only the exact value `true` skips attempt 1.
 export CI_INJECT_DOWNLOAD_FAILURE=true
 run_case 1 tool 1.0 flaky
 expect_eq "injection status" "$status" 0
 expect_eq "injection skips attempt 1's command" "$calls" 1
-expect_eq "injection pauses" "$sleeps" "5"
-expect_eq "injection output" "$out" "download: injected failure for tool 1.0 on attempt 1 of 3
-::warning title=download::tool 1.0: attempt 1 of 3 failed; retrying in 5s"
+expect_eq "injection pauses" "$sleeps" "15"
+expect_eq "injection output" "$out" "download: injected failure for tool 1.0 on attempt 1 of 4
+::warning title=download::tool 1.0: attempt 1 of 4 failed; retrying in 15s"
 for value in false TRUE 1 "" " true"; do
   export CI_INJECT_DOWNLOAD_FAILURE="$value"
   run_case 1 tool 1.0 flaky
@@ -122,7 +158,7 @@ unset CI_INJECT_DOWNLOAD_FAILURE
 
 # Escaping of %, CR and LF in the tool and version.
 run_case 0 'to%ol' $'1.0\r\n::error::forged' flaky
-expect_eq "escaping" "$(printf '%s\n' "$out" | tail -n 1)" "::error title=download::downloading to%25ol 1.0%0D%0A::error::forged failed after 3 attempts"
+expect_eq "escaping" "$(printf '%s\n' "$out" | tail -n 1)" "::error title=download::downloading to%25ol 1.0%0D%0A::error::forged failed after 4 attempts"
 if grep -q '^::error::forged' <<<"$out"; then
   fail "a version with a newline started a second workflow command"
 else
@@ -140,8 +176,8 @@ case "$out" in
 esac
 
 # The pause override, for tests only.
-RETRY_DOWNLOAD_PAUSES="0 0" run_case 0 tool 1.0 flaky
-expect_eq "RETRY_DOWNLOAD_PAUSES overrides the pauses" "$sleeps" "0 0"
+RETRY_DOWNLOAD_PAUSES="0 0 0" run_case 0 tool 1.0 flaky
+expect_eq "RETRY_DOWNLOAD_PAUSES overrides the pauses" "$sleeps" "0 0 0"
 
 # Sourced usage error.
 status=0
@@ -150,10 +186,10 @@ expect_eq "sourced usage error" "$status" 64
 
 # The executed form. A real sleep would make this slow, so the pauses are 0.
 status=0
-RETRY_DOWNLOAD_PAUSES="0 0" bash "$helper" --tool t --version v -- true >/dev/null 2>&1 || status=$?
+RETRY_DOWNLOAD_PAUSES="0 0 0" bash "$helper" --tool t --version v -- true >/dev/null 2>&1 || status=$?
 expect_eq "executed success" "$status" 0
 status=0
-RETRY_DOWNLOAD_PAUSES="0 0" bash "$helper" --tool t --version v -- sh -c 'exit 3' >/dev/null 2>&1 || status=$?
+RETRY_DOWNLOAD_PAUSES="0 0 0" bash "$helper" --tool t --version v -- sh -c 'exit 3' >/dev/null 2>&1 || status=$?
 expect_eq "executed failure returns the last status" "$status" 3
 for args in "--version v -- true" "--tool t -- true" "--tool t --version v true" "--tool t --version v --"; do
   status=0
@@ -162,18 +198,40 @@ for args in "--version v -- true" "--tool t -- true" "--tool t --version v true"
   expect_eq "executed usage error for [$args]" "$status" 64
 done
 
-# The setup-suites action's own yq step, run as the action has it: its script
-# is cut out of action.yml (with awk, so the check of the yq install needs no
-# yq), with a stub `curl` that writes a stand-in binary, and the digests given
-# in the step's own variables. The checksum tool is real: each name is a
-# wrapper that records its use and runs whichever of the two this host has.
+# step_script <action file> <step name>: the step's script, cut out of the
+# action with awk, so reading it needs no yq.
+step_script() {
+  awk -v name="    - name: $2" '
+    /^    - name: / { in_step = ($0 == name); in_run = 0 }
+    in_step && $0 == "      run: |" { in_run = 1; next }
+    in_run && $0 != "" && substr($0, 1, 8) != "        " { exit }
+    in_run { sub(/^        /, ""); print }
+  ' "$1"
+}
+
+# The tsuku pair in each setup action. A `uses:` step can't go through the
+# helper, so the pair has one pause of its own, run here as the action has it.
+# It has to be as long as the helper's pauses together: a job installs tsuku
+# before anything else, so a shorter one would end the job first.
+for name in setup-suites setup-floor-koto; do
+  step_script "$root/.github/actions/$name/action.yml" "Pause before the second tsuku attempt" > "$work/pause-step.sh"
+  echo 0 > "$work/clock"
+  : > "$work/sleeps"
+  # shellcheck source=/dev/null
+  out=$(. "$work/pause-step.sh")
+  expect_eq "$name: the tsuku pair waits as long as the helper" "$(cat "$work/clock")" "$window"
+  case "$out" in
+    "::warning title=download::tsuku "*": attempt 1 of 2 failed; retrying in ${window}s") pass "$name: the tsuku pair says how long it waits" ;;
+    *) fail "$name: the tsuku pair doesn't say it waits ${window}s: $out" ;;
+  esac
+done
+
+# The setup-suites action's own yq step, run as the action has it, with a stub
+# `curl` that writes a stand-in binary, and the digests given in the step's own
+# variables. The checksum tool is real: each name is a wrapper that records its
+# use and runs whichever of the two this host has.
 action="$root/.github/actions/setup-suites/action.yml"
-awk '
-  /^    - name: / { in_step = ($0 == "    - name: Install pinned mikefarah yq"); in_run = 0 }
-  in_step && $0 == "      run: |" { in_run = 1; next }
-  in_run && $0 != "" && substr($0, 1, 8) != "        " { exit }
-  in_run { sub(/^        /, ""); print }
-' "$action" > "$work/yq-step.sh"
+step_script "$action" "Install pinned mikefarah yq" > "$work/yq-step.sh"
 if grep -q 'retry_download' "$work/yq-step.sh"; then
   pass "the yq step's script was read from the action"
 else
@@ -234,7 +292,7 @@ yq_step() {
     RUNNER_OS_NAME="$1" RUNNER_ARCH_NAME="$2" YQ_VERSION=v4.47.1 \
     YQ_SHA256="$3" YQ_SHA256_DARWIN_ARM64="$4" \
     RUNNER_TEMP="$work/runner" GITHUB_PATH="$work/github-path" \
-    GITHUB_ACTION_PATH="$(dirname "$helper")" RETRY_DOWNLOAD_PAUSES="0 0" \
+    GITHUB_ACTION_PATH="$(dirname "$helper")" RETRY_DOWNLOAD_PAUSES="0 0 0" \
     bash "$work/yq-step.sh" 2>&1) || status=$?
   urls=$(paste -s -d ' ' "$work/urls")
   sums=$(sort -u "$work/sums" | paste -s -d ',' -)
@@ -256,11 +314,11 @@ esac
 # checked against the wrong platform's.
 yq_step macOS ARM64 "$good" "$bad"
 expect_eq "yq on macOS arm64, wrong checksum: status" "$status" 1
-expect_eq "yq on macOS arm64, wrong checksum: tried three times" "$urls" \
-  "$release/yq_darwin_arm64 $release/yq_darwin_arm64 $release/yq_darwin_arm64"
+expect_eq "yq on macOS arm64, wrong checksum: tried four times" "$urls" \
+  "$release/yq_darwin_arm64 $release/yq_darwin_arm64 $release/yq_darwin_arm64 $release/yq_darwin_arm64"
 expect_eq "yq on macOS arm64, wrong checksum: nothing on PATH" "$on_path" ""
 case "$out" in
-  *"::error title=download::downloading yq v4.47.1 failed after 3 attempts"*) pass "yq on macOS arm64, wrong checksum: the error names the download" ;;
+  *"::error title=download::downloading yq v4.47.1 failed after 4 attempts"*) pass "yq on macOS arm64, wrong checksum: the error names the download" ;;
   *) fail "yq on macOS arm64, wrong checksum: no error line: $out" ;;
 esac
 
