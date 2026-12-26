@@ -354,11 +354,6 @@ worktree-isolation check refuses a quoted JSON argument after a
 token-stripping prefix such as `env -u GH_TOKEN`, and the file form gives it
 nothing to misread.
 
-koto lists `unit_ended` among a state's options, on a coordinated run too. It's
-never yours to choose, or to reach with `--to`: only
-`${CLAUDE_PLUGIN_ROOT}/scripts/end-unit-run.sh`, run from outside, ends a run
-there.
-
 Without it, the tick that reaches a success terminal disposes of the session
 and every context key it holds. At `paused_for_review` that costs what a resume reads, which is
 the worst loss, since the pause is solicited; at `merged`,
@@ -369,6 +364,11 @@ The same reference explains why a tick does not stop at the state it routes to:
 one tick can chain through several states, `merge_route` included, to a
 terminal, so a run may already be past a state you meant to act at. `koto
 status` shows where it landed.
+
+koto lists `unit_ended` among a state's options, on a coordinated run too. It's
+never yours to choose, or to reach with `--to`: only
+`${CLAUDE_PLUGIN_ROOT}/scripts/end-unit-run.sh`, run from outside, ends a run
+there.
 
 **You don't report what a script or a lookup already answered.** koto reads
 those answers through gates and routes on them itself: which PR the run owns
