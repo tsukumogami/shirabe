@@ -97,6 +97,15 @@ fn render_of_the_question_itself_says_its_content_is_incomplete() {
     assert_eq!(r["error"]["identity"], json!("sid-solo/000000000002"));
 }
 
+/// koto lists `ids` as open for the owner.
+fn open_for_owner(s: &Standin, ids: &[String]) {
+    let questions: Vec<Value> = ids.iter().map(|id| json!({"identity": id})).collect();
+    s.write(
+        "open-person.json",
+        json!({"v": 1, "questions": questions}).to_string(),
+    );
+}
+
 /// A need `solo` raised for the owner, its words `label`.
 fn need(s: &Standin, id: &str, label: &str) -> String {
     let mut v = good();
@@ -113,6 +122,7 @@ fn render_need_says_its_content_is_incomplete() {
     let r = same_both_ways(|how| {
         let s = Standin::new();
         let id = need(&s, "000000000004", "credential staging-token");
+        open_for_owner(&s, std::slice::from_ref(&id));
         s.break_content(&id, how);
         run(&s, &["render", "--need", &id], 5)
     });
@@ -160,11 +170,7 @@ fn recheck_passes_over_it_and_checks_the_others() {
         let s = Standin::new();
         let ids = ["000000000004", "000000000005"].map(|n| need(&s, n, "credential staging-token"));
         s.break_content(&ids[0], how);
-        let questions: Vec<Value> = ids.iter().map(|id| json!({"identity": id})).collect();
-        s.write(
-            "open-person.json",
-            json!({"v": 1, "questions": questions}).to_string(),
-        );
+        open_for_owner(&s, &ids);
         run(&s, &["recheck", "--in", "solo"], 0)["needs"].take()
     });
     let seen: Vec<&Value> = r
