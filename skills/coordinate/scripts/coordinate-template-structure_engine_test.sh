@@ -788,6 +788,9 @@ ROLE_ALLOW="scripts/state-schema.jq scripts/state-stored-set.sh scripts/state-op
 #   scripts/standing-provenance.sh  reads a cited decision's entering session's
 #                                   record/run for its reports-to row (the bound
 #                                   test); it reads no role row.
+#   scripts/session-finished.sh     reads a run's record/run for its coordinator
+#                                   row, to tell who drives a run that stores no
+#                                   driver; it reads no role row.
 ROLE_READERS="legacy-import/import.sh
 scripts/board-lib.sh
 scripts/board-verdict.sh
@@ -810,6 +813,7 @@ scripts/reconcile-deps.sh
 scripts/reconcile-read.sh
 scripts/resolve-coordinator.sh
 scripts/roadmap-status.sh
+scripts/session-finished.sh
 scripts/standing-provenance.sh
 scripts/state-common.sh
 scripts/state-confirm.sh

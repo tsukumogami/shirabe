@@ -41,7 +41,7 @@ cat >"$T/bin/koto" <<'EOF'
 c="$1-${2:-}"
 case "$1" in status | dashboard) c=$1 ;; esac
 for a in "$@"; do
-    [ "$a" != --help ] || { [ ! -e "$F/no-$c" ]; exit; }
+    [ "$a" != --help ] || { [ ! -e "$F/no-$c" ] || { echo "no such command" >&2; exit 2; }; exit 0; }
 done
 [ ! -e "$F/fail-$c" ] || { echo '{"error":"the stand-in fails"}'; exit 1; }
 s="$F/store/${3:-none}"
@@ -174,7 +174,7 @@ bash "$SCRIPT" >/dev/null 2>&1; eq "no argument is a usage error" 64 "$?"
 bash "$SCRIPT" "$W" "$W" >/dev/null 2>&1; eq "two arguments are a usage error" 64 "$?"
 fresh; KOTO_BIN=$T/none refused "without koto" 2 koto-missing "not on PATH"
 for c in session-origin session-list session-dir context-list context-get decisions-list decisions-open decisions-record; do
-    fresh; touch "$F/no-$c"; refused "a koto without ${c/-/ }" 2 koto-missing "${c/-/ }"
+    fresh; touch "$F/no-$c"; refused "a koto without ${c/-/ }" 2 koto-missing "${c/-/ }\`: no such command"
 done
 mkdir -p "$T/nojq"
 for b in bash dirname readlink sed cat; do ln -sf "$(command -v $b)" "$T/nojq/$b"; done
@@ -245,16 +245,18 @@ for how in status log keys rows leg listed; do
     recorded "a run that can't be read ($how), and another holds the worker" "session-finished: warning: run-unreadable: the coordinator run $RUN2 can't be read"
 done
 fresh; run_of $RUN "$OTHER" "$(row "$W")"; run_of $RUN2 "$OTHER"; unreadable status; refused "an unreadable run opens nothing for a caller who isn't the driver" 10 driver
-fresh; for r in $RUN $RUN2; do run_of $r "$OTHER"; rm "$F/store/$r/status"; done; refused "two runs that can't be read are both named" 2 run-unreadable "one of these may: the coordinator run $RUN can't be read; the coordinator run $RUN2 can't be read"
+fresh; for r in $RUN $RUN2; do run_of $r "$OTHER"; rm "$F/store/$r/status"; done; refused "two runs that can't be read are both named" 2 run-unreadable "one of these may: the coordinator run $RUN can't be read: "
+eq "each with what was wrong" 2 "$(printf '%s\n' "$ERR" | grep -oE "coordinate-(alpha|beta)-[0-9TZ]* can't be read: [^;]*not in a form" | wc -l | tr -d ' ')"
 eq "and the line has no empty part" 0 "$(printf '%s\n' "$ERR" | grep -c '; ;')"
 fresh; run_of $RUN ""; coordinator $RUN someone; refused "who drives a run can't be read" 2 run-unreadable "who drives"
 for m in '{"driver":""}' '{"driver":null}' '[]' '{} {}' ''; do
     fresh; run_of $RUN "$OTHER"; printf '%s' "$m" >"$F/store/$RUN/keys/record/meta"; refused "a run whose record is ${m:-an empty file}" 2 run-unreadable
 done
-fresh; run_of $RUN "$ME" "$(row "$W")"; : >"$F/store/$RUN/keys/record/meta"; refused "the record of the run that would hold it is an empty file" 2 run-unreadable "$RUN"
+fresh; run_of $RUN "$ME" "$(row "$W")"; : >"$F/store/$RUN/keys/record/meta"; refused "the record of the run that would hold it is an empty file" 2 run-unreadable "$RUN can't be read: jq: error"
 fresh; run_of $RUN "$OTHER"; ends $RUN session_superseded; : >"$F/store/$RUN/keys/record/meta"; refused "the record of a run that was taken over is an empty file" 2 run-unreadable "who drives"
 fresh; run_of $RUN ""; name_me me; : >"$F/store/$RUN/keys/record/run"; refused "a run whose row file is an empty file" 2 run-unreadable "who drives"
 fresh; run_of $RUN "" "$(row "$W")"; name_me me; : >"$F/store/$RUN/keys/record/run"; refused "the same in the run that holds it" 2 run-unreadable "the coordinator row of $RUN"
+fresh; echo '{' >"$F/list"; refused "koto's list of sessions is cut short" 2 runs "script knows: jq: "
 fresh; : >"$F/list"; refused "koto's list of sessions is empty text" 2 runs "isn't one"
 fresh; run_of $RUN ""; name_me me; echo '{}' >"$F/store/$RUN/keys/record/run"; refused "a run whose coordinator row can't be read" 2 run-unreadable "who drives"
 fresh; run_of $RUN "not-an-id"; refused "a run whose driver isn't a session id" 2 run-unreadable "who drives"
@@ -372,12 +374,48 @@ fresh; state ".updatedAt = \"$(ago 4)\""; refused "the job record changed 4 seco
 fresh; aged 4 "$DIR/state.json"; refused "state.json was written 4 seconds ago" 1 settling
 fresh; aged 4 "$DIR/timeline.jsonl"; refused "timeline.jsonl was written 4 seconds ago" 1 settling
 fresh; turns "$(asks 5)" "$(says 4)"; refused "the last turn ended 4 seconds ago" 1 settling
+# back <seconds>: a zone that sets its clocks back an hour that far from now, so
+# that this moment's local time comes twice: later again, or a second time now.
+back() { jq -rn --argjson n "$1" 'now + $n - 14400 | gmtime | "AAA5BBB4,\((.[7] + 180) % 365)/0,\(.[7])/\(.[3]):\(.[4]):\(.[5] | floor)"'; }
+for n in 1800 -1800; do
+    Z=$(back $n)
+    eq "the zone changes its clocks $n seconds from now" "$([ $n -gt 0 ] && echo BBB || echo AAA)" "$(TZ=$Z date +%Z)"
+    fresh; aged 4 "$DIR/state.json"; TZ=$Z refused "changed 4 seconds ago, $n seconds from a clock change" 1 settling "try again shortly"
+    fresh; TZ=$Z recorded "changed a minute ago, $n seconds from a clock change"
+    fresh; aged -100 "$DIR/state.json"; TZ=$Z refused "a file from the future, $n seconds from a clock change" 2 times "in the future"
+done
 fresh; aged -100 "$DIR/state.json"; refused "a file from the future" 2 times "in the future"
 fresh; printf 'echo "{}" >>"%s"\n' "$LOG" >"$F/hook"; refused "the transcript grew during the checks" 1 changed
 fresh; printf 'echo " " >>"%s"; TZ=UTC touch -t 202601010000 "%s"\n' "$DIR/state.json" "$DIR/state.json" >"$F/hook"; refused "the job record changed during the checks" 1 changed
-broken stat '*timeline.jsonl' 1
-fresh; PATH="$T/bin:$PATH" refused "when a file changed can't be read" 2 times "when "
-rm "$T/bin/stat"
+broken touch '*stamp' 1
+fresh; PATH="$T/bin:$PATH" refused "no time to compare a file's with" 2 times "last changed can't be read"
+printf '#!/usr/bin/env bash\nexit 0\n' >"$T/bin/touch"
+fresh; PATH="$T/bin:$PATH" refused "a touch that makes no file" 2 times "last changed can't be read"
+printf '#!/usr/bin/env bash\n[ ! -e "%s" ] || exit 1\n: >"%s"\nexec "%s" "$@"\n' "$T/once" "$T/once" "$(command -v touch)" >"$T/bin/touch"
+rm -f "$T/once"; fresh; PATH="$T/bin:$PATH" refused "a touch that fails the second time" 2 times "last changed can't be read"
+printf '#!/usr/bin/env bash\n[ ! -e "%s" ] || exit 0\n: >"%s"\nexec "%s" "$@"\n' "$T/once" "$T/once" "$(command -v touch)" >"$T/bin/touch"
+rm -f "$T/once"; fresh; PATH="$T/bin:$PATH" refused "a touch that makes no file the second time" 2 times "last changed can't be read"
+printf '#!/usr/bin/env bash\nrm -f "%s"\nexec "%s" "$@"\n' "$DIR/timeline.jsonl" "$(command -v touch)" >"$T/bin/touch"
+fresh; PATH="$T/bin:$PATH" refused "a file that is gone when its time is read" 2 times "timeline.jsonl last changed can't be read"
+rm "$T/bin/touch"
+
+# A file that can't be copied, or compared with its copy, is a refusal and
+# never "unchanged".
+for f in state.json timeline.jsonl; do
+    broken cp "*$f*" 1
+    fresh; PATH="$T/bin:$PATH" refused "$f can't be copied" 2 job-files "can't be copied"
+    rm "$T/bin/cp"
+    broken cmp "*$f*" 2
+    fresh; PATH="$T/bin:$PATH" refused "$f can't be compared with its copy" 2 job-files "nothing says whether"
+    rm "$T/bin/cmp"
+    fresh; printf 'rm "%s"\n' "$DIR/$f" >"$F/hook"; refused "$f is gone after the checks" 2 job-files "nothing says whether"
+    fresh; printf 'rm "%s"\n' "$DIR/$f" >"$F/late"; call; eq "$f is gone once the record is written" "3 1" "$RC $(printf '%s' "$ERR" | grep -c 'refused: read-back: ')"
+done
+fresh; printf 'echo "{}" >>"%s"; TZ=UTC touch -t 202601010000 "%s"\n' "$DIR/timeline.jsonl" "$DIR/timeline.jsonl" >"$F/hook"; refused "the timeline changed during the checks" 1 changed
+broken wc -c 1
+fresh; PATH="$T/bin:$PATH" refused "the transcript's size can't be read" 2 transcript "can't be read"
+rm "$T/bin/wc"
+fresh; printf 'rm "%s"\n' "$LOG" >"$F/hook"; refused "the transcript is gone after the checks" 2 job-files "nothing says whether"
 fresh; touch "$F/fail-decisions-record"; refused "koto refuses the write" 2 record
 fresh; touch "$F/lost"; call; eq "a record that doesn't read back" "3 1" "$RC $(printf '%s' "$ERR" | grep -c 'refused: read-back: ')"
 fresh; printf 'echo "{}" >>"%s"\n' "$LOG" >"$F/late"; call; eq "a transcript that grew while the record was written" "3 1" "$RC $(printf '%s' "$ERR" | grep -c 'refused: read-back: ')"
