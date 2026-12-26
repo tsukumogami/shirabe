@@ -338,9 +338,9 @@ states them.
   session has an event with a seq later than the note's last write, or the
   branch has a commit whose commit time is later than that write's
   timestamp, and then its output tells the summary that the
-  note is stale and that rewriting it is the first step after the
-  compaction. Every event that moves the work on counts, not only key
-  writes and state changes; a read doesn't. The compact-matched
+  note is stale and that the session rewrites it after the compaction,
+  once it has read it. Every event that moves the work on counts, not only
+  key writes and state changes; a read doesn't. The compact-matched
   SessionStart hook makes the same judgment and tells the compacted
   session directly: the note is fresh, stale, or its freshness couldn't be
   checked, and a stale note is rewritten before any other work. A note
@@ -570,9 +570,10 @@ unique string the test plants.
   as a SessionStart entry with matcher `compact`, and no PostCompact entry
   from this work. (R15, R16)
 - [ ] With the note last written before a later koto event, the PreCompact
-  hook's output says the note is stale and that rewriting it comes first;
-  with no later event and no later commit, it doesn't. In both cases the hook
-  exits 0 and the compaction runs. (R17)
+  hook's output says the note is stale and that the session rewrites it after
+  the compaction, once it has read it; with no later event and no later
+  commit, it doesn't. In both cases the hook exits 0 and the compaction runs.
+  (R17)
 - [ ] With the note last written before a later koto event of any kind that
   moves the work on (evidence or a decision in the same state counts), the
   compact-matched SessionStart hook's output says the note is stale and puts
