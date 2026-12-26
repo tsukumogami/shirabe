@@ -156,6 +156,7 @@ class	engine	scripts/pr-workflow-content.sh
 class	engine	skills/coordinate/scripts/archive-common.sh
 class	engine	skills/coordinate/scripts/board-lib.sh
 class	engine	skills/coordinate/scripts/board-verdict.sh
+class	engine	skills/coordinate/scripts/runs-superseded.jq
 class	engine	skills/coordinate/scripts/coord-log.sh
 class	engine	skills/coordinate/scripts/coordinate-report.sh
 class	engine	skills/coordinate/scripts/cut-breakdown.jq
