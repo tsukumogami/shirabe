@@ -1663,7 +1663,7 @@ job_id() { echo "$1$(($(wc -l <"$CASE/jobs-$1")))"; }
 # log of the run's last job, one of the two on the bash floor
 # shellcheck disable=SC2034 # read by the statements above, through eval
 floor_log() {
-    local run=$1 suite=work-on label=/bin/bash script why="koto not on PATH" rc=1 a
+    local run=$1 suite=work-on label=/bin/bash script why="a tool it needs is not on PATH" rc=1 a
     local ran=0 listed="" total=75 SUITE_SLICE=1/2 end=1 forced=""; shift
     {
         for a in "$@"; do
