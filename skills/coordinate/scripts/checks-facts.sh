@@ -20,7 +20,9 @@
 # must still link the line's pull request; one that doesn't, or no holding
 # for the unit, is `stale`. Then one GitHub read, the watcher's own read for
 # that one pull request (checks-read.sh's cr_read: the pull request, its
-# head's check runs and its head's combined status, on REST routes). Merged
+# head's check runs and its head's combined status, on REST routes, and for a
+# head that looks failed its workflow runs, so a replaced run's checks are
+# neither the result nor named to the worker). Merged
 # or closed is `closed`. On a checks line, a head other than the line's, or
 # checks that aren't final at it (a re-run started), is `stale`: the
 # watcher's next read finds the new finish. The result and the latest

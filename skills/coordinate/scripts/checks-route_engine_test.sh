@@ -28,9 +28,10 @@
 #                 checks-error line GitHub now answers is stale; a checks
 #                 line whose re-read is refused is refused too
 # checks_notify takes told: sent and told: unreachable, both to wait. The
-# script finishes under 10 seconds and makes at most three gh calls.
+# script finishes under 10 seconds and makes at most three gh calls, four when a
+# workflow's check looks failed (none of the older fixtures here names one).
 #
-# GitHub's answers on the three REST routes checks-read.sh reads (for
+# GitHub's answers on the REST routes checks-read.sh reads (for
 # checks-facts.sh and the watcher alike) come from files under $T/ck; every
 # other gh call goes to the lib's stand-ins.
 #

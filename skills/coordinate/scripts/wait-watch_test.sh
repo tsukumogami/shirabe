@@ -5,7 +5,7 @@
 # newest watcher.
 #
 # Covers: each cause against a stubbed koto watch and a stubbed gh serving the
-# three REST routes checks-read.sh reads (no network); --since honoured, a
+# REST routes checks-read.sh reads (no network); --since honoured, a
 # ring before arming exiting at once, and every line carrying the last slice's
 # cursor; a passed and a failed finish (a failing check run, a status in
 # error) printing unit, pr, head and result; a signature already in
@@ -26,7 +26,11 @@
 # request answering 404) printing a checks-error line on the first read, not
 # exiting again once its signature is in wait/checks_seen and not backed off,
 # and a new head's refusal exiting again; one refused pull request not holding
-# back another's finish; ten tracked pull requests costing one read of three
+# back another's finish; the checks of a run a later run of its workflow and
+# event replaced left out, a failed one of the latest run, of another workflow
+# or event, or not run again still failed, a later run still going no finish,
+# runs that can't be read never a pass, and the runs asked for only when a
+# workflow's check looks failed; ten tracked pull requests costing one read of three
 # calls each an interval, and more of them a longer interval; check runs over
 # several pages read whole, and an empty answer, one shorter than GitHub's own
 # count or one that can't be split from its headers a failed read, never a
@@ -109,8 +113,9 @@ EOF
 # route still answering; $WW/runs.body and $WW/status.body are the whole body
 # of that route's answer, in place of the fixture's, $WW/runs.only naming the
 # one head it is for. $WW/flows.json is the answer on the head's workflow runs,
-# which checks-read.sh reads only for a head that looks failed, $WW/flows.502 and
-# $WW/flows.refuse a server error and a refusal there. $WW/ghslow holds how many seconds every call takes.
+# which checks-read.sh reads only for a head that looks failed, $WW/flows.502
+# and $WW/flows.refuse a server error and a refusal there. $WW/ghslow holds how
+# many seconds every call takes.
 # $WW/ghhang holds how many calls from here on don't return, each one's process id
 # going into $WW/hung; they give up after 50 seconds, so a watcher with no
 # deadline of its own fails its case and doesn't stop the suite.

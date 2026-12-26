@@ -12,8 +12,8 @@
 # statuses, three requests a pull request. The interval is five minutes for
 # up to ten tracked pull requests and five more for each further ten, so a
 # watcher stays within 360 requests an hour however many it tracks, but for
-# one early read after each checks or checks-error line. A --read-secs under a
-# minute can pass that. Only GitHub waits for the interval: a ring, a takeover,
+# one early read after each checks or checks-error line and a fourth request
+# for each head that looks failed. A --read-secs under a minute can pass that. Only GitHub waits for the interval: a ring, a takeover,
 # a hand-over's deadline and the bound are heard in the koto slice, at once.
 # The watcher exits 0 on the first of:
 #
@@ -57,7 +57,10 @@
 # success, failure or error; every page of both is read. The result is
 # failed when any check run concluded failure, timed_out, cancelled,
 # action_required or startup_failure or any status is failure or error, and
-# passed otherwise. The finish's signature is
+# passed otherwise. When a check of a GitHub Actions run looks failed, a
+# fourth call lists the head's runs, and the checks of a run a later run
+# replaced are left out by the board's own rule (checks-read.sh's header, A
+# replaced run). The finish's signature is
 #
 #   <owner>/<repo>#<number> <head> <passed|failed> <latest completion time>
 #
@@ -239,6 +242,8 @@ READ_MAX=$(secs "${WAIT_WATCH_READ_MAX_SECS:-}" 900)
 # 360 GitHub requests an hour from one watcher (DESIGN-cf1-manager-wait.md,
 # Decision Drivers). A read costs three requests a pull request, the three
 # routes cr_read calls in checks-read.sh; change PR_REQUESTS if that changes.
+# The fourth it makes for a head that looks failed isn't counted: it is one
+# request a read, 12 an hour at the base, for each such pull request.
 # At the five-minute base, 360 an hour is thirty requests a read, ten pull
 # requests, so the interval is READ_BASE * ceil(n / PRS_PER_READ), and
 # READ_BASE for ten or fewer (which also keeps n=0 from giving 0). Above 30

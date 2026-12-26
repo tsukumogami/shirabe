@@ -15,7 +15,9 @@
 # at once, the jobs listing (filter=all) is retried on a 5xx but never on a
 # 4xx, each run's listing has its own bound (BOARD_RUN_SECS) and a run past it
 # is named unread, and a green job GitHub lists no steps for is noted, its
-# log never read. Retry and timing tests write per-call stand-in files
+# log never read. checks-read.sh, the manager's own read, is held to the
+# board's answer on every fixture about a later run. Retry and timing tests
+# write per-call stand-in files
 # (<key>.rc.N, .err.N, .out.N, .sleep) into $GH_BOARD_DIR after bt_board, and
 # run with GH_RETRY_DELAYS="0 0 0" so a retry waits for nothing.
 #
@@ -83,6 +85,42 @@ for cf in "$TD"/board/cases/*.jq; do
         bad "$name: every read is GET or GraphQL" "$(cat "$GH_BOARD_DIR/calls")"; continue
     fi
     ok "$name: $got${1:+ ($*)}"
+done
+
+echo "== the manager's checks read agrees with the board on a head with later runs =="
+# checks-read.sh over the same boards: the runs as GitHub lists them, and each
+# job as the check run it reports (an unfinished run has one still going).
+# verified is passed, unverified failed, pending open. later-run-not-run is
+# left out: a check run doesn't say whether a step ran (checks-read.sh's header).
+board_gh() { # board_gh <out> <gh args>...: checks-read.sh's runner over $T/case.json
+    local out=$1 route=${*: -1}
+    case "$route" in
+        */pulls/12) jq -n -L "$TD/board" 'include "lib"; {state: "open", merged_at: null, head: {sha: H}}' ;;
+        */status\?*) echo '{"total_count": 0, "statuses": []}' ;;
+        */check-runs\?*) jq '. as $b | [.runs.workflow_runs[] | .id as $r | .status as $s
+            | (if $s == "completed" then ($b["jobs-\($r)"].jobs // [])[] else {id: ($r * 1000), name: "going", status: $s, conclusion: null} end)
+            | {id, name, status, conclusion, completed_at: "2026-10-21T07:05:00Z", app: {slug: "github-actions"}, check_suite: {id: (5000 + $r)}, details_url: "x"}]
+            | {total_count: length, check_runs: .}' "$T/case.json" ;;
+        */actions/runs\?head_sha=*) jq '.runs | .workflow_runs |= map(.check_suite_id = 5000 + .id | .html_url = "x")' "$T/case.json" ;;
+        *) echo "unexpected route: $route" >&2; return 1 ;;
+    esac > "$out" 2> "$out.err"
+}
+. "$HERE/checks-read.sh"
+CR_GH=board_gh
+mkdir -p "$T/cr"
+for cf in "$TD"/board/cases/later-run-*.jq "$TD"/board/cases/cancelled-run-*.jq; do
+    name=$(basename "$cf" .jq)
+    [ "$name" != later-run-not-run ] || continue
+    bt_board "$name" || { bad "$name: fixture builds"; continue; }
+    case "$(bash "$BV" --repo acme/widgets --pr 12 2>/dev/null | jq -r .verdict)" in
+        verified) want=passed ;; unverified) want=failed ;; pending) want=open ;; *) want="a verdict this read has" ;;
+    esac
+    if cr_read acme/widgets 12 "$T/cr"; then
+        got=$(awk -F '\t' '{ print ($3 == "open" ? "open" : $4) }' "$T/cr/cr.row")
+    else
+        got="no read: $CR_DETAIL"
+    fi
+    eq "$name: both say $want" "$want" "$got"
 done
 
 echo "== read order and scope =="
