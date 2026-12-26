@@ -351,8 +351,8 @@ Launch one agent per packet, on the same model and budget as in 6.1 (in the
 serial fallback, read it yourself). It gets the packet, not the whole design:
 
 ```
-You are the <seat> reviewer of docs/designs/DESIGN-<topic>.md. Since the
-design was last passed it was changed. Read
+You are the <seat> reviewer of docs/designs/DESIGN-<topic>.md. It
+changed after it was reviewed. Read
 <reread-dir>/phase6_<seat>-packet.md: the change, the sections it touches as
 they stand, and, when you failed the design, your report and the questions you
 failed. Judge only that, not the rest of the design.
@@ -360,8 +360,9 @@ failed. Judge only that, not the rest of the design.
 1. Does the change answer each question listed as failed? Judge every one.
 2. Is the change itself right? Judge it on the questions of your seat it
    bears on: <the seat's questions and their ids, from 6.1>.
-3. Does the change alter the approach: what gets built, or the way it's
-   built, so that the earlier reviews no longer fit the design?
+3. Does the change alter the approach: another solution, or another choice on
+   one of the design's decisions, so that the earlier reviews no longer fit?
+   A changed value, name or detail within the same solution doesn't.
 
 The verdict is a pass or a fail and nothing between. A remark on wording is
 optional: write it under "Optional" and never fail the change for it.
