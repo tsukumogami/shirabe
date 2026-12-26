@@ -1734,11 +1734,20 @@ pass_over
 clears "an entry comes off when a green gate run passed every suite the failed job ran, and the comment links that run" 102
 OUT=$(cat "$CASE/patched")
 
+# The gate's run of the failing push: the same suites, failed and passed.
 failed "$A" "$B"
-gate 102 6 "$A" "$B"
+gate 102 9 "$A" "$B"
 echo identical >"$CASE/compare-102"
 pass_over
-clears "  ... and so at the failing commit itself" 102
+stays "a gate run at the failing commit itself doesn't clear: nothing was fixed"
+if grep -q '/compare/' "$CASE/calls"; then
+    pass "  ... and that run was among those the pass compared"
+else
+    fail "skill gate: the run at the failing commit was never compared: $(cat "$CASE/calls")"
+fi
+gate 103 5 "$A" "$B"
+pass_over
+clears "  ... and one at a newer commit does" 103
 
 JOB="test-coordinate-scripts (2)"
 WRAPPED=skills/coordinate/legacy-import/legacy-import_test.sh
@@ -1971,7 +1980,8 @@ floor_log 101 "$A"
 gate 102 6 "$A"
 pass_over
 if [ "$RC" -eq 0 ] && did created && [ "$(entries created)" = 1 ] \
-    && grep -qF 'close by hand if that suite has passed since' "$CASE/created"; then
+    && grep -qF 'close by hand if that suite has passed since' "$CASE/created" \
+    && grep -qF 'at a newer commit that contains the failing one' "$CASE/created"; then
     pass "skill gate: a failure this pass found is reported, though the gate has passed it already"
 else
     fail "skill gate: a fresh failure (rc=$RC): $OUT"

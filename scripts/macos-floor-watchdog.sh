@@ -99,12 +99,14 @@
 #   - test-work-on-scripts and test-coordinate-scripts seldom run on a push to
 #     main, since the skill gate runs their suites there. So an entry of these
 #     two also comes off when one green push run of the skill gate passed, on
-#     macOS, every suite the failed job had started, at a commit that contains
-#     the failing one. The failed job's log doesn't name the suite that failed,
-#     but it names each one it started; when all of them passed, that one did.
-#     Slices of one gate run count together, and two runs never add up. A suite
-#     the job skipped as declared can't be what failed and is left out; one the
-#     gate skipped hasn't passed. The comment links the gate's run.
+#     macOS, every suite the failed job had started, at a newer commit that
+#     contains the failing one. A pass at the failing commit itself fixed
+#     nothing: that failure comes and goes, and stays listed. The failed job's
+#     log doesn't name the suite that failed, but it names each one it started;
+#     when all of them passed, that one did. Slices of one gate run count
+#     together, and two runs never add up. A suite the job skipped as declared
+#     can't be what failed and is left out; one the gate skipped hasn't passed.
+#     The comment links the gate's run.
 #   - The entry stays, and the pass says why, when a log, the run's jobs or the
 #     comparison of the commits can't be read, when the failed job stopped
 #     before the end of its list, and when a log's lines aren't the ones
@@ -385,15 +387,16 @@ gate_suites() {
         }' "$T/gate-log" >"$T/gate-$1.part" && mv "$T/gate-$1.part" "$T/gate-$1"
 }
 
-# gate_contains <failing sha> <gate sha>: 0 when the gate ran at a commit that
-# contains the failing one, 1 when it didn't, 2 when GitHub didn't say.
-gate_contains() {
+# gate_newer <failing sha> <gate sha>: 0 when the gate ran at a newer commit
+# that contains the failing one, 1 when it didn't, the failing commit itself
+# included, 2 when GitHub didn't say.
+gate_newer() {
     local f="$T/compare-$1-$2"
     [ -f "$f" ] || { gate_get -X GET "repos/$R/compare/$1...$2" -f per_page=1 --jq .status >"$T/compare" \
         && mv "$T/compare" "$f"; } || return 2
     case "$(cat "$f")" in
-        ahead|identical) return 0 ;;
-        behind|diverged) return 1 ;;
+        ahead) return 0 ;;
+        identical|behind|diverged) return 1 ;;
         *) return 2 ;;
     esac
 }
@@ -407,8 +410,7 @@ clear_gated() {
         | .value + {at: .key, id: (.value.url | split("/") | last)}' "$T/open" >"$T/gated" \
         || fail "could not read the entries"
     [ -s "$T/gated" ] || return 0
-    # The gate's run of the failing push can be seconds older than the entry's.
-    since=$(jq -r -s 'map(.created) | min | fromdate - 600 | todate' "$T/gated")
+    since=$(jq -r -s 'map(.created) | min' "$T/gated")
     if ! gate_get -X GET "repos/$R/actions/workflows/$GATE_WORKFLOW/runs" -f branch=main -f event=push -f status=success \
             -f created=">=$since" -f per_page="$PUSH_NEWER_RUNS" \
             --jq '.workflow_runs[] | {id, key: "\(.id):\(.run_attempt // 1)", sha: .head_sha, url: .html_url}' >"$T/gate-list" || ! jq -c . "$T/gate-list" >"$T/gate-runs"; then
@@ -431,12 +433,12 @@ clear_gated() {
                 break
             fi
             rc=0
-            gate_contains "$(jq -r .sha <<<"$entry")" "$(jq -r .sha <<<"$run")" || rc=$?
+            gate_newer "$(jq -r .sha <<<"$entry")" "$(jq -r .sha <<<"$run")" || rc=$?
             if [ "$rc" -eq 1 ]; then
                 reads="$reads $key"
                 continue
             elif [ "$rc" -ne 0 ]; then
-                echo "::warning::could not tell whether the skill gate's run ${key%:*} contains the commit $name failed at; its entry stays"
+                echo "::warning::could not tell whether the skill gate's run ${key%:*} is at a newer commit than $name failed at; its entry stays"
                 continue
             fi
             if [ -z "$why" ] && [ ! -f "$T/started-$job" ]; then
@@ -561,7 +563,7 @@ push_failures() {
             printf 'These macOS jobs failed on a push to `main` and have not passed since:\n\n'
             jq -c '.open' "$T/after" | entry_lines
             printf '\nAn entry comes off when its job passes on a re-run, or in a push run of the same workflow at a newer commit. '
-            printf 'One of `test-work-on-scripts` or `test-coordinate-scripts` also comes off when a push run of the skill gate, at a commit that contains the failing one, passed on macOS every suite the job had started; the comment then links that run. '
+            printf 'One of `test-work-on-scripts` or `test-coordinate-scripts` also comes off when a push run of the skill gate, at a newer commit that contains the failing one, passed on macOS every suite the job had started; the comment then links that run. '
             printf 'Age alone never takes one off. This issue closes itself when no entry is left.\n\n'
             printf 'Close it by hand if a listed job was renamed or removed: its entry can never pass. '
             printf 'The skill gate does not run `scripts/lib/squash-message_test.sh`, so the `test-coordinate-scripts` slice that ran it comes off only when that job passes; close by hand if that suite has passed since and nothing else is listed. '
