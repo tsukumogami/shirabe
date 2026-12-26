@@ -455,9 +455,18 @@ open '["docs/plans/PLAN-w.md","--retire-stalled"]'
 eq "incomplete: exit 70" 70 "$RC"
 eq "incomplete: failed=retire, and nothing else on stdout" "failed=retire" "$OUT"
 case "$ERR" in
-    *"$QA is incomplete"*"these steps: a."*"shirabe question withdraw $QA --in execute-w.a"*) pass "incomplete: stderr names the question, its step and the command that withdraws it" ;;
+    *"$QA is incomplete"*"Steps it holds: a."*"shirabe question withdraw $QA --in execute-w.a"*) pass "incomplete: stderr names the question, its step and the command that withdraws it" ;;
     *) fail "incomplete: stderr does not say what to do about $QA: [$ERR]" ;;
 esac
+case "$ERR" in
+    *"nothing was changed"*) pass "incomplete: stderr says nothing was changed" ;;
+    *) fail "incomplete: stderr does not say nothing was changed: [$ERR]" ;;
+esac
+if [ ! -e "$SHIRABE_STATE_DIR/execute-carry/execute-w.retire.json" ]; then
+    pass "incomplete: no snapshot is written"
+else
+    fail "incomplete: a snapshot was written"
+fi
 eq "incomplete: the batch is still live at spawn_and_await" spawn_and_await "$(state execute-w)"
 eq "incomplete: both questions are still open" "true true" "$(question_open "$QA") $(question_open "$QB")"
 shirabe question withdraw "$QA" --in execute-w.a --reason 'incomplete question' > "$T/withdraw.out" 2>&1 \

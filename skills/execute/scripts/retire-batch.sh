@@ -134,7 +134,7 @@ $s"
         # koto stores the asked question as `ask` and rewrites `question` as
         # the whole prompt; raise takes it back as `question`.
         content=$(pk_content "$q"); rc=$?
-        [ "$rc" != 3 ] || fail "$q is incomplete: its stored content does not hash to its packet, so it can't be raised again in the new batch. It holds these steps: $(jq -r 'join(", ")' <<<"$steps"). Withdraw it with \`shirabe question withdraw $q --in $raiser --reason 'incomplete question'\`, then run --retire-stalled again; what it asked has to be asked afresh before those steps go on"
+        [ "$rc" != 3 ] || fail "$q is incomplete: its stored content does not hash to its packet, so it can't be raised again in the new batch. Steps it holds: $(jq -r 'if length == 0 then "none" else join(", ") end' <<<"$steps"). Withdraw it with \`shirabe question withdraw $q --in $raiser --reason 'incomplete question'\`, then run --retire-stalled again; what it asked has to be asked afresh before any step that needs it goes on"
         [ "$rc" = 0 ] || fail "could not read the content of $q"
         content=$(jq -c 'if has("ask") then .question = .ask | del(.ask) else . end' <<<"$content") \
             || fail "the content of $q is not JSON"

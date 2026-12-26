@@ -636,7 +636,11 @@ if [ "$RETIRE" -eq 1 ] && [ "$NAMED" -eq 1 ]; then
         fi
         RETIRE_OUT=$(bash "$SELF_DIR/retire-batch.sh" retire "$SESSION" "$RETIRE_FILE" </dev/null) || {
             printf 'failed=retire\n'
-            echo "$PROG: could not retire $SESSION; what was done is kept in $RETIRE_FILE, and /execute with --retire-stalled again picks it up" >&2
+            if [ -e "$RETIRE_FILE" ]; then
+                echo "$PROG: could not retire $SESSION; what was done is kept in $RETIRE_FILE, and /execute with --retire-stalled again picks it up" >&2
+            else
+                echo "$PROG: could not retire $SESSION; nothing was changed. Fix what is named above, then run /execute with --retire-stalled again" >&2
+            fi
             exit 70
         }
         printf '%s\n' "$RETIRE_OUT"
