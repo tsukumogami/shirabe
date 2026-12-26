@@ -116,7 +116,8 @@
 #         branch or local main. `--write` also removes a changed_paths.txt left
 #         by an earlier lap, and says so when it is still there.
 #   66 -- a `koto context add` failed; koto's own stderr says why. `--write`
-#         says so when an earlier lap's changed_paths.txt is still there
+#         says so when an earlier lap's changed_paths.txt is still there, or
+#         when one is there that couldn't be read and compared
 #   67 -- the mode or the session argument is missing or unrecognised, or
 #         `--base` got an unknown argument or `--shared-branch` with no value
 #
