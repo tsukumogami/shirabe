@@ -95,6 +95,19 @@ at_pass_counting
 sent_back "a merge of main that can't be set aside" "can't be set aside cleanly"
 git branch -q -f main "$BASE"
 
+# The merge is set aside when what changed since the panels is listed, so only
+# the test's own difference from the judged commit shows the skip.
+case_of merge_skips
+git checkout -q main
+awk '{ print } NR == 1 { print "[ -x ./greet.sh ] || exit 0" }' "$T" > "$W/t" && cat "$W/t" > "$T"
+git commit -q -am "test: main skips without greet.sh"
+git checkout -q "b-$S" && git merge -q --no-edit main >"$W/out" 2>&1 || fixture_bad "the merge is clean" "$(cat "$W/out")"
+late_edit
+fixture_has "main's skip came in with the merge" "|| exit 0" "$(cat "$T")"
+at_pass_counting
+sent_back "a skip the default branch merged into the test" "$T gained a line that may skip a test"
+git branch -q -f main "$BASE"
+
 case_of dirty
 late_edit
 at_pass_counting

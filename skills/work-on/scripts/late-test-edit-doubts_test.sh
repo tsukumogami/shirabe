@@ -86,9 +86,27 @@ asks "a closed one on the test, its path written another way, does too" 1 "$T ha
 finding '{"kind": "file", "path": "tests"}' open
 asks "a finding on the test's directory closes it" 1 "$T has a blocking finding, open or closed"
 
+# ruled <rule>: the finding just written is of that rule.
+ruled() {
+    jq --arg r "$1" '.findings["0123456789abcdef"].rule_id = $r' "$STORE/$S/verdict_ledger.json" > "$W/l" \
+        && cp "$W/l" "$STORE/$S/verdict_ledger.json"
+}
+finding "{\"kind\": \"file\", \"path\": \"$U\"}" open
+ruled review/test-edit-weakens
+sent_back "another test held as weakens" "$U is held under an open weakens finding of review"
+finding "{\"kind\": \"file\", \"path\": \"$U\"}" closed
+ruled review/test-edit-weakens
+asks "a closed weakens finding on another test doesn't close it" 0
+finding '{"kind": "file", "path": "greet.sh"}' open
+ruled review/observation-not-shown
+sent_back "an observation held as not shown, located on another file" "the observation pair is held under an open not-shown finding of review"
+
 # ------------------------------------------------------------- failing --------
 
 cp "$W/clean.json" "$STORE/$S/verdict_ledger.json"
+echo '{' > "$STORE/$S/red_first.json"
+asks "a refusal while the edited tests are read keeps its reason" 2 "closed: could not decide: red_first.json does not parse"
+rm "$STORE/$S/red_first.json"
 for k in red_first.json impl_base review_level_rules.tsv verdict_ledger.json; do
     export SHIM_FAIL_KEY=$k
     rc=0
@@ -187,7 +205,23 @@ asks "the same record on a shared branch" 1 "verification did not pass here at H
 case_of planned
 late_edit
 at_pass_counting
+REC=0
+SHIM_FAIL_KEY=context.md "$PS" --late-plan "$S" "$W/packet.none" >"$W/out" 2>"$W/err" || REC=$?
+if [ "$REC" != 0 ] && [ ! -e "$W/packet.none" ] && [ ! -e "$STORE/$S/late_edit_scope.json" ]; then
+    ok "acceptance criteria that can't be read fail the plan"
+else
+    bad "acceptance criteria that can't be read fail the plan" "exit $REC: $(cat "$W/out" "$W/err")"
+fi
+# packet_has <name> <words>
+packet_has() { if grep -qF -- "$2" "$W/packet"; then ok "$1"; else bad "$1" "no [$2] in: $(cat "$W/packet")"; fi; }
+mv "$STORE/$S/context.md" "$W/context.md"
+"$PS" --late-plan "$S" "$W/packet" >"$W/out" 2>"$W/err" || fixture_bad "--late-plan" "$(cat "$W/out" "$W/err")"
+packet_has "with no criteria recorded, the packet says so" "[no acceptance criteria are recorded]"
+rm "$STORE/$S/late_edit_scope.json"
+mv "$W/context.md" "$STORE/$S/context.md"
 plan_read
+packet_has "the packet holds the acceptance criteria" "- [ ] greet prints without the exclamation mark"
+packet_has "the packet states the reason's limit" "of at most 1000 bytes"
 fixture_eq "the first plan" "late-r1 1" "$(jq -r '"\(.run) \(.plans)"' "$W/scope.json")"
 plan_read
 GOT=$(jq -r '"\(.run) \(.plans)"' "$W/scope.json")

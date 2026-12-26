@@ -945,7 +945,8 @@ edited_tests_read() { ctx_get "$1" > "$2" || true; }
 # rules file) and, for a fix, the red's record. Exits 65 when no base resolves
 # or the classifier fails: a round can't be checked for judgments it can't
 # name. `strict` also refuses when koto fails to answer for a key, which is
-# read as an absent one otherwise.
+# read as an absent one otherwise, and prints no paths, so all its stdout can
+# hold is the reason --late-open gives when it refuses.
 edited_tests() {
     local base="" stored ref read=edited_tests_read
     [ "${1:-}" != strict ] || read=late_get
@@ -983,7 +984,7 @@ edited_tests() {
         || refuse 65 "could not classify the change's test files: $(head -n 1 "$WORK/tc.err")"
     awk -F '\t' -v OFS='\t' '$1 == "edited" { print $2, $3 }' "$WORK/tc_rows" > "$WORK/tc_edited"
     cat "$WORK/tc_edited" "$WORK/tc_obs" > "$WORK/tc_items"
-    cut -f 1 "$WORK/tc_edited"
+    [ "$read" = late_get ] || cut -f 1 "$WORK/tc_edited"
 }
 TC_BASE=""
 OBS_CONTENT=""

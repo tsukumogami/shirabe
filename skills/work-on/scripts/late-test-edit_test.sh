@@ -72,6 +72,9 @@ printf '#!/bin/sh\nout=$(./greet.sh Bob)\n[ "$out" = "Hello, Bob" ] || { echo "e
 commit_all "test: compare the whole greeting"
 at_pass_counting
 is_open "a test the panels saw unedited" "$U"
+plan_read
+ITEMS=$(jq -r '[.items[].item] | join(" ")' "$W/scope.json")
+if [ "$ITEMS" = "$U" ]; then ok "the plan leaves out $T, already judged as it is"; else bad "the plan leaves out $T, already judged as it is" "$ITEMS"; fi
 
 case_of hosted
 late_edit

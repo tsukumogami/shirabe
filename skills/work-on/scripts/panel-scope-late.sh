@@ -438,8 +438,7 @@ late_question() {
         || { late_doubt "$LEDGER could not be read"; return; }
     [ -n "$panels" ] || { late_no "no panel has judged anything yet"; return; }
 
-    late_get red_first.json "$WORK/late.red" || { late_doubt "red_first.json could not be read"; return; }
-    edited_tests strict > /dev/null
+    edited_tests strict
     : > "$WORK/late.rows"
     : > "$WORK/late.all"
     for p in $panels; do
@@ -452,7 +451,9 @@ late_question() {
         late_no "the observation pair is due, and only a panel judges it"; return
     fi
     LC_ALL=C sort -u "$WORK/late.all" > "$WORK/late.distinct"
-    # A finding is about a due test when any location it has had is the test or
+    # An open weakens or not-shown finding holds the run whatever is due, so
+    # judging the due tests would not clear it. It closes first, wherever it is.
+    # Any other finding is about a due test when any location it has had is the test or
     # a directory above it. With no location at all it may be about the test,
     # so it counts until it is closed. One on another file says nothing here.
     item=$(jq -r --rawfile rows "$WORK/late.distinct" "$JQ_DEFS"'
@@ -460,7 +461,13 @@ late_question() {
             | map(strings | split("/") | map(select(. != "" and . != ".")) | join("/") | select(. != ""));
         . as $l
         | ($rows | split("\n") | map(select(. != "") | split("\t") | {item: .[0], content: .[1]})) as $due
-        | [ ((.findings // {})[] | select(.severity == "blocking") | places as $at
+        | [ ((.findings // {})[] | select(.severity == "blocking") | select(closed($l.runs // {}) | not)
+             | if .rule_id == "review/observation-not-shown"
+               then "the observation pair is held under an open not-shown finding of \(.panel)"
+               elif .rule_id == "review/test-edit-weakens"
+               then "\(places | first // "an edited test") is held under an open weakens finding of \(.panel)"
+               else empty end),
+            ((.findings // {})[] | select(.severity == "blocking") | places as $at
              | $due[].item as $i | select(any($at[]; . as $a | $i == $a or ($i | startswith($a + "/"))))
              | "\($i) has a blocking finding, open or closed"),
             ((.findings // {})[] | select(.severity == "blocking" and (places | length) == 0)
@@ -497,6 +504,9 @@ late_question() {
 # ------------------------------------------------------------- the packet ---
 
 LATE_CODE_CAP=65536
+LATE_CONTEXT_CAP=24576
+# The longest reason --late-record takes, in bytes. The packet states it.
+LATE_REASON_CAP=1000
 
 # late_fenced: $WORK/late.text between fences it can't close, with a line
 # saying so when the fence had to drop control characters.
@@ -527,7 +537,7 @@ path in the repository, and the code it covers. Then answer one of:
 - \`cant_tell\`: what you can read doesn't settle it.
 
 Answer with one JSON object and nothing else, one judgment for each test listed,
-each with a reason of your own:
+each with a reason of your own of at most $LATE_REASON_CAP bytes (a longer one is refused):
 
     {"run": "$1", "judgments": [
       {"path": "<the test's path>", "judgment": "corrects|weakens|cant_tell", "reason": "<why>"}]}
@@ -543,6 +553,21 @@ EOF_PACKET
         late_diff "$at" "$item" > "$WORK/late.text" && [ -s "$WORK/late.text" ] || return 1
         late_fenced
     done < "$WORK/late.diffs"
+
+    # The issue text and its acceptance criteria, from the key the panels'
+    # packets take them from. Absent is said; unreadable fails the packet.
+    printf '\n## What the change is meant to do\n\n'
+    late_get context.md "$WORK/late.context" || return 1
+    if [ -s "$WORK/late.context" ]; then
+        printf 'The run'"'"'s record of its issue, acceptance criteria included.\n\n'
+        n=$(wc -c < "$WORK/late.context" | tr -d ' ')
+        [ "$n" -le "$LATE_CONTEXT_CAP" ] \
+            || printf '[cut: the first %s of %s bytes are shown; answer cant_tell if the rest decides it]\n\n' "$LATE_CONTEXT_CAP" "$n"
+        head -c "$LATE_CONTEXT_CAP" "$WORK/late.context" > "$WORK/late.text" || return 1
+        late_fenced
+    else
+        echo "[no acceptance criteria are recorded]"
+    fi
 
     # The notes the run left on its edits, as the panels' packets show them.
     if ! late_get test_change_ledger.jsonl "$WORK/late.notes" \
@@ -629,7 +654,7 @@ late_record() {
     [ -f "$LATE_FILE" ] || die 65 "the answer [$LATE_FILE] was not found"
     late_get "$LATE_SCOPE" "$WORK/late.scope" || die 66 "$LATE_SCOPE could not be read"
     [ -s "$WORK/late.scope" ] || die 65 "no late read is planned; run panel-scope.sh --late-plan first"
-    bad=$(jq -rn --slurpfile a "$LATE_FILE" --slurpfile s "$WORK/late.scope" --slurpfile l "$WORK/ledger.json" --arg head "$HEAD" '
+    bad=$(jq -rn --slurpfile a "$LATE_FILE" --slurpfile s "$WORK/late.scope" --slurpfile l "$WORK/ledger.json" --arg head "$HEAD" --argjson cap "$LATE_REASON_CAP" '
         ($a[0]) as $a1 | ($s[0]) as $scope
         | if ($a | length) != 1 or ($a1 | type) != "object" or ($a1.judgments | type) != "array"
           then "the answer is not one {run, judgments} object"
@@ -641,7 +666,7 @@ late_record() {
                 ($a1.judgments[] | if type != "object" or (.path | type) != "string" then "a judgment names no path"
                     elif (.judgment | IN("corrects", "weakens", "cant_tell") | not) then "\(.path): the judgment is not corrects, weakens or cant_tell"
                     elif (.reason | type) != "string" or (.reason | test("[^[:space:]]") | not) then "\(.path): the judgment has no reason"
-                    elif (.reason | utf8bytelength) > 1000 then "\(.path): the reason is over 1000 bytes"
+                    elif (.reason | utf8bytelength) > $cap then "\(.path): the reason is over \($cap) bytes"
                     else empty end),
                 (if ([$a1.judgments[].path] | sort) != $want
                  then "the answer must judge each planned test once and nothing else: \($want | join(", "))" else empty end),

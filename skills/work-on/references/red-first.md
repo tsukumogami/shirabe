@@ -218,12 +218,15 @@ the run stands at `pass_counting` or `ci_pass_counting`, one judgment can stand
 in for the panels that are due, so the run needn't go back through them: a fresh
 reader judges the edit there, the run records the answer, and the same gate is
 read again. `status` prints the commands while this is open, and one line saying
-why when it's closed. It is one judgment in place of up to three, so it's open
+why when it's closed. With no panel on record it asks nothing here and says only
+that no panel has judged the test. It is one judgment in place of up to three, so it's open
 only when all of these hold:
 
 - **The reader is fresh.** It's a new helper that didn't write the edit.
   `panel-scope.sh --late-plan` writes its packet: each test's whole difference
-  since each panel judged, and the code the test covers. The differences
+  since each panel judged, the code the test covers, and what the change is meant
+  to do (the session's `context.md`, acceptance criteria included, or a line
+  saying none are recorded). A `context.md` that can't be read fails the plan. The differences
   together may take 40 KB (40960 bytes): the reader has to see each one whole,
   so past that the short way is closed rather than the packet cut.
 - **Only tests changed.** Every path changed since each recorded panel's newest
@@ -248,7 +251,9 @@ only when all of these hold:
   test at the content it had when the panel judged, or the panel saw it
   unedited. A test edited then and never judged by that panel closes the short
   way.
-- **Nothing is held against the test.** A blocking finding of any panel located
+- **Nothing is held against the test.** An open `weakens` or not-shown finding
+  of any panel closes the short way, wherever it is: it holds the run whatever
+  the reader says of the due tests. A blocking finding of any panel located
   on a test that is due, or on a directory above it, closes the short way, open
   or closed. So does an open blocking finding with no location, which may be
   about the test. A finding on another file doesn't. An observation pair that is
@@ -265,7 +270,7 @@ only when all of these hold:
 Whatever can't be read counts as closed.
 
 The reader answers `corrects`, `weakens` or `cant_tell` for each test, each with
-a reason. Only `corrects` counts. `weakens` and `cant_tell` close the short way
+a reason of at most 1000 bytes. Only `corrects` counts. `weakens` and `cant_tell` close the short way
 for that test at that content, with no second try, and the run goes back the
 usual way (`declined` or `test_gap`). When the short way is closed and the panel
 retry budget is spent, `status` exits 3 and the run ends.
