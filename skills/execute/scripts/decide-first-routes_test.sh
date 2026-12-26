@@ -472,6 +472,30 @@ if has_key "$RUN" parked/step-1 && has_key "$RUN" parked/step-2 && has_key "$RUN
 else
     fail "park.sh mark --own with no waiting parks every step"
 fi
+# refuse_content <id>: koto refuses the question's stored content as incomplete.
+refuse_content() {
+    rm -f "$KOTO_STUB_DIR/content/$(enc "$1").json"
+    echo '{"code":"invalid_decision","command":"decisions content read","field":"identity","reason":"content_mismatch"}' > "$KOTO_STUB_DIR/content/$(enc "$1").refused"
+}
+reset
+key "$RUN" decide_question "$Q1"
+refuse_content "$Q1"
+bash "$PARK" mark "$RUN" --own --plan "$PLAN" > /dev/null 2> "$WORK/own.err"; RC=$?
+if [ "$RC" = 0 ] && has_key "$RUN" parked/step-1 && has_key "$RUN" parked/step-2 && has_key "$RUN" parked/step-3 \
+    && grep -q "content of $Q1 is incomplete" "$WORK/own.err"; then
+    pass "park.sh mark --own on a question with incomplete content parks every step and says why"
+else
+    fail "park.sh mark --own on a question with incomplete content: exit $RC: $(cat "$WORK/own.err")"
+fi
+reset
+key "$RUN" decide_question "$Q1"
+bash "$PARK" mark "$RUN" --own --plan "$PLAN" > /dev/null 2> "$WORK/own.err"; RC=$?
+eq "park.sh mark --own when koto can't read the content otherwise: 2" 2 "$RC"
+has_key "$RUN" parked/step-1 && fail "park.sh mark --own parked a step on an unread content" || pass "park.sh mark --own then parks nothing"
+echo '{"code":"invalid_decision","command":"decisions content read","field":"identity","reason":"another_reason"}' > "$KOTO_STUB_DIR/content/$(enc "$Q1").refused"
+bash "$PARK" mark "$RUN" --own --plan "$PLAN" > /dev/null 2> "$WORK/own.err"; RC=$?
+eq "park.sh mark --own on the same refusal for another reason: 2" 2 "$RC"
+has_key "$RUN" parked/step-1 && fail "park.sh mark --own parked a step on a refusal for another reason" || pass "park.sh mark --own parks nothing for that either"
 reset
 OUT=$(bash "$PARK" mark "$RUN" --own --plan "$PLAN" 2>> "$WORK/err"); RC=$?
 eq "park.sh mark --own with no decide_question parks nothing and says none" "0 none" "$RC $OUT"
@@ -564,6 +588,18 @@ case "$OUT" in *'"rule_id":"execute/park"'*step-9*) pass "park.sh check's findin
 printf '{"waiting":["step-3"]}\n' > "$KOTO_STUB_DIR/content/$(enc "$Q1").json"
 bash "$PARK" check "$RUN" --plan "$PLAN" > /dev/null; RC=$?
 eq "park.sh check passes a step the PLAN holds" 0 "$RC"
+refuse_content "$Q1"
+OUT=$(bash "$PARK" check "$RUN" --plan "$PLAN"); RC=$?
+eq "park.sh check refuses a question with incomplete content" 1 "$RC"
+case "$OUT" in *'"rule_id":"execute/park"'*"$Q1 is incomplete"*"raise it again"*) pass "park.sh check's finding says to withdraw it and raise it again" ;; *) fail "park.sh check's finding: [$OUT]" ;; esac
+echo '{"code":"invalid_decision","command":"decisions content read","field":"identity","reason":"another_reason"}' > "$KOTO_STUB_DIR/content/$(enc "$Q1").refused"
+OUT=$(bash "$PARK" check "$RUN" --plan "$PLAN" 2> "$WORK/check.err"); RC=$?
+eq "park.sh check on the same refusal for another reason: 2, with no finding" "2|" "$RC|$OUT"
+if grep -q "could not read the content of $Q1" "$WORK/check.err"; then
+    pass "park.sh check says it could not read the content"
+else
+    fail "park.sh check on a refusal for another reason: $(cat "$WORK/check.err")"
+fi
 
 # decide-first-gate.sh derives /execute's arrivals, --from's 20 and the laps
 # from koto's transition writes of decide_origin, which this stand-in koto

@@ -16,7 +16,7 @@ mod question_support;
 use std::process::Output;
 
 use guard_records::{now_ms, queued_command, stamp};
-use question_support::{good, header, json, stored_of, Standin};
+use question_support::{good, header, json, stored_of, Broken, Standin};
 use serde_json::{json, Value};
 
 const QUESTION: &str = "sid-solo/000000000001";
@@ -1546,4 +1546,23 @@ fn a_refusal_over_a_close_ends_in_a_step_that_works() {
     let out = answer(&s, "1", &[]);
     assert_eq!(out.status.code(), Some(0), "{out:?}");
     assert_eq!(json(&out.stdout)["already_recorded"], json!(true));
+}
+
+/// With no `--call`, the prompt is found by the question's words, and by
+/// koto's prompt header when its stored content is incomplete, whether koto
+/// refuses to print that content or shirabe finds it.
+#[test]
+fn a_pick_is_found_by_its_header_when_the_stored_content_is_incomplete() {
+    for how in [Broken::FoundHere, Broken::Refused] {
+        let s = session(&[]);
+        s.break_content(QUESTION, how);
+        let out = s
+            .cmd(&["answer", QUESTION, "--in", "manager"])
+            .env("SHIRABE_PRE_ACTION_HOOK", "off")
+            .env("CLAUDE_CODE_SESSION_ATTENDED", "1")
+            .env("CLAUDE_CODE_SESSION_ID", HID)
+            .output()
+            .unwrap();
+        stored(&s, &out);
+    }
 }
