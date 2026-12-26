@@ -167,12 +167,14 @@ fi
 
 # old_record_left: after koto failed to remove or replace changed_paths.txt,
 # reads whether the key is there and says so. `koto context exists` exits 1 for
-# an absent key; anything else but 0 is a read that failed.
+# an absent key; anything else but 0 is a read that failed. $1 is record_stored's
+# status when it was asked: 2 means nothing compared the record that is there.
 old_record_left() {
     koto context exists "$SESSION" changed_paths.txt >/dev/null
-    case $? in
-        0) echo "record-changed-paths: changed_paths.txt from an earlier lap is still there on session [$SESSION]; it isn't this lap's record" >&2 ;;
-        1) ;;
+    case "$?:${1:-1}" in
+        0:2) echo "record-changed-paths: a changed_paths.txt is there on session [$SESSION], but it couldn't be read, so it wasn't compared with this lap's record" >&2 ;;
+        0:*) echo "record-changed-paths: changed_paths.txt from an earlier lap is still there on session [$SESSION]; it isn't this lap's record" >&2 ;;
+        1:*) ;;
         *) echo "record-changed-paths: could not read whether an earlier lap's changed_paths.txt is left on session [$SESSION]" >&2 ;;
     esac
 }
@@ -312,10 +314,11 @@ LC_ALL=C awk -v base="$BASE" -v commits="$COMMITS" \
 ' "$WORK/paths" > "$WORK/changed_paths.txt"
 
 # record_stored: the stored changed_paths.txt is the one computed here. When it
-# can't be read, koto's own stderr says why, an absent key included.
+# can't be read, koto's own stderr says why, an absent key included, and this
+# returns 2, as cmp does when it can't compare; 1 is a record that differs.
 record_stored() {
-    koto context get "$SESSION" changed_paths.txt > "$WORK/stored" \
-        && cmp -s "$WORK/stored" "$WORK/changed_paths.txt"
+    koto context get "$SESSION" changed_paths.txt > "$WORK/stored" || return 2
+    cmp -s "$WORK/stored" "$WORK/changed_paths.txt"
 }
 
 if [ "$MODE" = --check ]; then
@@ -324,7 +327,7 @@ if [ "$MODE" = --check ]; then
 fi
 
 if ! koto context add "$SESSION" changed_paths.txt < "$WORK/changed_paths.txt" >/dev/null; then
-    record_stored || old_record_left
+    record_stored || old_record_left "$?"
     die 66 "koto context add failed for changed_paths.txt on session [$SESSION]"
 fi
 exit 0

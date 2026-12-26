@@ -78,7 +78,7 @@ git config --global advice.detachedHead false
 # refuses writes, which is how exit 66 is reached. `owed-*` refuses them the way
 # tsukumogami/koto#1199 shows: exit 3, `push_owed` and `applied: true`, with
 # nothing written. `kept-*` answers the same but did write or remove.
-# `unread-*` refuses to read a key that is there.
+# `unread-*` refuses to read a key that is there, and to write one.
 
 SHIM_BIN="$WORKDIR/shim-bin"
 SHIM_STORE="$WORKDIR/shim-store"
@@ -91,7 +91,7 @@ f="$SHIM_STORE/$3/$4"
 case "$2" in
     add)
         case "$3" in
-            fail-*) echo "koto shim: refusing session $3" >&2; exit 9 ;;
+            fail-*|unread-*) echo "koto shim: refusing session $3" >&2; exit 9 ;;
             owed-*) echo "$OWED"; echo "koto shim: nothing was written" >&2; exit 3 ;;
         esac
         mkdir -p "$SHIM_STORE/$3"
@@ -620,6 +620,14 @@ if [ "$RC" -eq 1 ] && grep -q "koto shim: the store can't be read" "$WORKDIR/std
     pass "--check on a record koto can't read: exit 1, with koto's reason"
 else
     fail "--check on an unreadable record: rc $RC, stderr [$(cat "$WORKDIR/stderr")]"
+fi
+# After a failed add, such a record is reported as there and not compared.
+run --write unread-check
+if [ "$RC" -eq 66 ] && grep -q "is there .* wasn't compared" "$WORKDIR/stderr" \
+    && ! grep -q "it isn't this lap's record" "$WORKDIR/stderr"; then
+    pass "a failed add over a record koto can't read: exit 66, claiming no comparison"
+else
+    fail "a failed add over an unreadable record: rc $RC, stderr [$(cat "$WORKDIR/stderr")]"
 fi
 run --check
 if [ "$RC" -eq 67 ]; then pass "--check with no session: exit 67"; else fail "--check with no session: rc $RC"; fi
