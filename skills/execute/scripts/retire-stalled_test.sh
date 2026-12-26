@@ -38,6 +38,11 @@
 #                       open, without the flag, attaches the new batch and
 #                       carries: carried_questions=2, exit 0, parked keys
 #                       written, the snapshot gone.
+#   incomplete content  execute-w, whose step a's question koto refuses to
+#                       read as incomplete (a wrapped koto answers so for the
+#                       identity in $T/refused): that question is withdrawn
+#                       and not raised again, stderr names it, the batch's is
+#                       carried as ever, and a is not parked
 #   renamed             execute-v, given its tasks twice so that koto 0.59.0
 #                       and later name step a's child execute-v.a-2: its
 #                       question is carried to step a
@@ -102,6 +107,23 @@ printf '%s\n' '#!/usr/bin/env bash' \
     "if [ \"\${1:-}\" = question ] && [ \"\${2:-}\" = raise ] && [ -e \"$T/raise-fails\" ]; then echo 'raise refused by the test' >&2; exit 1; fi" \
     "exec \"$SHIRABE\" \"\$@\"" > "$T/bin/shirabe"
 chmod +x "$T/bin/shirabe"
+# koto, refusing the content of the question named in $T/refused, if any, as
+# koto refuses incomplete content; every other call goes to the real one.
+REAL_KOTO=$(command -v koto)
+: > "$T/refused"
+cat > "$T/bin/koto" <<EOF
+#!/usr/bin/env bash
+if [ "\${1:-} \${2:-} \${3:-}" = "decisions content read" ] && [ -s "$T/refused" ]; then
+    for a in "\$@"; do
+        if [ "\$a" = "\$(cat "$T/refused")" ]; then
+            echo '{"code":"invalid_decision","command":"decisions content read","field":"identity","reason":"content_mismatch"}'
+            exit 2
+        fi
+    done
+fi
+exec "$REAL_KOTO" "\$@"
+EOF
+chmod +x "$T/bin/koto"
 export PATH="$T/bin:$PATH"
 
 # --- the plugin tree: the branch's scripts, a stand-in execute.md ----------------
@@ -215,7 +237,7 @@ FIXREPO="$T/repo"
 mkdir -p "$FIXREPO/docs/plans"
 (cd "$FIXREPO" && git init -q . && git config user.email t@example.com && git config user.name t \
     && git commit -q --allow-empty -m init) > /dev/null 2>&1
-for s in t u v fresh; do
+for s in t u v w fresh; do
     printf -- '---\nschema: plan/v1\nstatus: Active\nexecution_mode: single-pr\n---\n\n# PLAN: %s\n' "$s" \
         > "$FIXREPO/docs/plans/PLAN-$s.md"
 done
@@ -421,6 +443,30 @@ if [ ! -e "$SHIRABE_STATE_DIR/execute-carry/execute-u.retire.json" ]; then
 else
     fail "resumed: the snapshot is left behind"
 fi
+
+# --- a question whose stored content koto refuses as incomplete ---------------------------------
+
+stall w || finish
+submit execute-w.c '{"r":"ok"}'
+koto next execute-w --no-cleanup > /dev/null 2>&1
+printf '%s' "$QA" > "$T/refused"
+open '["docs/plans/PLAN-w.md","--retire-stalled"]'
+eq "incomplete: exit 0" 0 "$RC"
+has_line "incomplete: the batch is replaced" "opened=replaced" "$OUT"
+has_line "incomplete: only the other question is carried" "carried_questions=1" "$OUT"
+case "$ERR" in
+    *"$QA was withdrawn and not raised again"*) pass "incomplete: stderr names the question left behind" ;;
+    *) fail "incomplete: stderr does not name $QA: [$ERR]" ;;
+esac
+eq "incomplete: b is parked, open, and a is not parked" "b open" \
+    "$(bash "$P/skills/execute/scripts/park.sh" list execute-w 2>&1 | awk '{ printf "%s%s %s", (NR > 1 ? " " : ""), $1, $3 }')"
+case " $(owner_open) " in
+    *" $QA "*) fail "incomplete: the withdrawn question is still listed to the owner" ;;
+    *) pass "incomplete: the withdrawn question is no longer listed" ;;
+esac
+eq "incomplete: retired_batch.json marks it, with no new identity" "true|" \
+    "$(koto context get execute-w retired_batch.json | jq -r --arg q "$QA" '.questions[] | select(.from == $q) | "\(.incomplete)|\(.to)"')"
+: > "$T/refused"
 
 # --- a step whose child koto named otherwise ----------------------------------------------------
 

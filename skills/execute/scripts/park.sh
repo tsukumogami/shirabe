@@ -64,7 +64,10 @@
 #
 # A question's `waiting` list is read from the content `shirabe question
 # raise` stored with it (`koto decisions content read`); this script trusts
-# that content as koto returns it and does not re-check its packet hash.
+# that content as koto returns it and does not re-check its packet hash. A
+# question whose content koto refuses as incomplete has no list to read:
+# `check` gives a finding asking for it to be withdrawn and raised again, and
+# `mark --own` parks every step, as for a question that names none.
 #
 # Exit codes: 0 done, 1 refused (a finding or a message says why), 2 koto,
 # jq or the PLAN could not be read, 64 usage.
@@ -100,10 +103,11 @@ RUN="${2:-}"
 [ -n "$CMD" ] && [ -n "$RUN" ] || usage
 shift 2
 
-# waiting_of <identity>: the question's `waiting` list, one step a line.
+# waiting_of <identity>: the question's `waiting` list, one step a line. 3
+# when its stored content is incomplete, 2 when koto could not answer.
 waiting_of() {
     local c
-    c=$(koto decisions content read -- "$1") || return 2
+    c=$(pk_content "$1") || return $?
     printf '%s\n' "$c" | jq -r '.waiting[]?'
 }
 
@@ -144,7 +148,12 @@ mark)
             echo none
             exit 0
         fi
-        steps=$(waiting_of "$q") || unreadable "could not read the content of $q"
+        steps=$(waiting_of "$q"); rc=$?
+        case "$rc" in
+            0) ;;
+            3) steps=; echo "park.sh: the stored content of $q is incomplete, so the steps it names can't be read: parking every step" >&2 ;;
+            *) unreadable "could not read the content of $q" ;;
+        esac
         [ -n "$steps" ] || steps=$(printf '%s\n' "$TASKS" | jq -r '.name')
         for s in $steps; do
             printf '%s\n' "$TASKS" | jq -e --arg s "$s" 'select(.name == $s)' > /dev/null \
@@ -291,7 +300,12 @@ check)
     plan_arg "$@"
     q=$(own_question) || unreadable "could not read the run's question for this arrival"
     [ -n "$q" ] || exit 0
-    steps=$(waiting_of "$q") || unreadable "could not read the content of $q"
+    steps=$(waiting_of "$q"); rc=$?
+    case "$rc" in
+        0) ;;
+        3) finding "the question $q is incomplete: its stored content does not hash to its packet. Withdraw it and raise it again" ;;
+        *) unreadable "could not read the content of $q" ;;
+    esac
     for s in $steps; do
         printf '%s\n' "$TASKS" | jq -e --arg s "$s" 'select(.name == $s)' > /dev/null \
             || finding "the question $q names $s in waiting, which is not a step of the PLAN ($(printf '%s\n' "$TASKS" | jq -r '.name' | tr '\n' ' ')): withdraw it and raise it again naming the steps it holds"

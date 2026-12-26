@@ -838,7 +838,10 @@ Step 2's entry (`execute-open.sh`, which calls `koto init ... --attach-live
   record stays readable. Only questions to the owner are carried. Each one is then raised again in the new batch
   with the same content, its steps parked on it, and the opener prints
   `carried_questions=<n>`; the new batch's `retired_batch.json` names where
-  the old one went and each question's old and new identity. Go on with the
+  the old one went and each question's old and new identity. A question whose
+  stored content koto refuses as incomplete can't be raised again: it is
+  withdrawn, named on stderr and left out of the count, and its steps aren't
+  parked, so a step that still needs the answer asks again. Go on with the
   new batch from `spawn_and_await` as for any run with parked steps. The flag
   on a live batch that is not stalled is `error=not-stalled` (exit 64,
   nothing changed), and on a coordinated PLAN `error=usage`. A retirement or a
