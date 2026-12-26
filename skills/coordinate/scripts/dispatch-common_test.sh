@@ -817,6 +817,7 @@ eq  "handover: ... and so does one it can't write" 2 "$(kdc dc_handover_arm coor
 rm -f "$SS/ctx-fail"
 # --- dc_leg_get: a leg key is exactly one JSON object ---------------------------
 LG="$SS/ctx/legs/req-1/work-on"
+NL=$(printf "\nx"); NL=${NL%x}
 mkdir -p "${LG%/*}"
 eq  "leg get: a key that isn't there returns 1" "1 " "$(out=$(kdc dc_leg_get coord req-1 work-on 2>&1); echo "$? $out")"
 printf '{"topic":\n"w"}\n' >"$LG"
@@ -824,7 +825,7 @@ eq  "leg get: one object, over two lines, is read" "0 w" "$(out=$(kdc dc_leg_get
 for v in '{"topic":"w"}{"topic":"x"}' '{} {"topic":"w"}' '' '[]' '{"topic":'; do
     printf '%s' "$v" >"$LG"
     eq  "leg get: [$v] returns 2 and says which key" "2 legs/req-1/work-on isn't exactly one JSON object" \
-        "$(out=$(kdc dc_leg_get coord req-1 work-on 2>&1); echo "$? $out")"
+        "$(out=$(kdc dc_leg_get coord req-1 work-on 2>&1); echo "$? ${out##*$NL}")"
 done
 # A successor that is late but not known to be gone.
 rm -rf "$SS/ctx"; mkdir -p "$SS/ctx/coord"; printf 'the-id' >"$SS/ctx/coord/successor_id"; printf 'succ-one' >"$SS/ctx/coord/successor"; printf '9' >"$SS/ctx/coord/handover_by"

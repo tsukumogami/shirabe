@@ -907,7 +907,7 @@ dc_leg_get() {
     out=$("${KOTO:-koto}" context get "$1" "$key" </dev/null) || return 2
     # -s, since jq without it answers an empty file with 0 and two documents with
     # the last one's.
-    jq -es 'length == 1 and (.[0] | type) == "object"' <<<"$out" >/dev/null 2>&1 \
+    jq -es 'length == 1 and (.[0] | type) == "object"' <<<"$out" >/dev/null \
         || { echo "$key isn't exactly one JSON object" >&2; return 2; }
     printf '%s\n' "$out"
 }
