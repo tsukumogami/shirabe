@@ -554,12 +554,17 @@ EOF_PACKET
         late_fenced
     done < "$WORK/late.diffs"
 
-    # The issue text and its acceptance criteria, from the key the panels'
-    # packets take them from. Absent is said; unreadable fails the packet.
+    # context.md holds the issue's text, or for a unit with a design document an
+    # excerpt of it, which may carry no criteria: the packet says when none are
+    # there, by the headings review-level.sh's criteria_text knows. Unreadable
+    # fails the packet.
     printf '\n## What the change is meant to do\n\n'
     late_get context.md "$WORK/late.context" || return 1
     if [ -s "$WORK/late.context" ]; then
-        printf 'The run'"'"'s record of its issue, acceptance criteria included.\n\n'
+        echo "What the run recorded about the change: its issue's text or an excerpt of its design."
+        LC_ALL=C grep -qiE '^(#+[[:blank:]]+|\*\*)(acceptance criteria|done when)' "$WORK/late.context" \
+            || echo "[no acceptance criteria are recorded]"
+        echo
         n=$(wc -c < "$WORK/late.context" | tr -d ' ')
         [ "$n" -le "$LATE_CONTEXT_CAP" ] \
             || printf '[cut: the first %s of %s bytes are shown; answer cant_tell if the rest decides it]\n\n' "$LATE_CONTEXT_CAP" "$n"

@@ -217,10 +217,16 @@ packet_has() { if grep -qF -- "$2" "$W/packet"; then ok "$1"; else bad "$1" "no 
 mv "$STORE/$S/context.md" "$W/context.md"
 "$PS" --late-plan "$S" "$W/packet" >"$W/out" 2>"$W/err" || fixture_bad "--late-plan" "$(cat "$W/out" "$W/err")"
 packet_has "with no criteria recorded, the packet says so" "[no acceptance criteria are recorded]"
+printf '## Design excerpt\n\nThe greeting drops its mark.\n' > "$STORE/$S/context.md"
+"$PS" --late-plan "$S" "$W/packet" >"$W/out" 2>"$W/err" || fixture_bad "--late-plan" "$(cat "$W/out" "$W/err")"
+packet_has "what the change is meant to do has its own section" "## What the change is meant to do"
+packet_has "a design excerpt with no criteria is shown" "The greeting drops its mark."
+packet_has "and the packet says it holds no criteria" "[no acceptance criteria are recorded]"
 rm "$STORE/$S/late_edit_scope.json"
 mv "$W/context.md" "$STORE/$S/context.md"
 plan_read
 packet_has "the packet holds the acceptance criteria" "- [ ] greet prints without the exclamation mark"
+if grep -qF "[no acceptance criteria" "$W/packet"; then bad "with criteria recorded, the packet doesn't say none are"; else ok "with criteria recorded, the packet doesn't say none are"; fi
 packet_has "the packet states the reason's limit" "of at most 1000 bytes"
 fixture_eq "the first plan" "late-r1 1" "$(jq -r '"\(.run) \(.plans)"' "$W/scope.json")"
 plan_read

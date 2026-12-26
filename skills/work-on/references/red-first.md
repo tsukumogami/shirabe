@@ -225,8 +225,8 @@ only when all of these hold:
 - **The reader is fresh.** It's a new helper that didn't write the edit.
   `panel-scope.sh --late-plan` writes its packet: each test's whole difference
   since each panel judged, the code the test covers, and what the change is meant
-  to do (the session's `context.md`, acceptance criteria included, or a line
-  saying none are recorded). A `context.md` that can't be read fails the plan. The differences
+  to do (the session's `context.md`, with a line saying so when it holds no
+  acceptance criteria). A `context.md` that can't be read fails the plan. The differences
   together may take 40 KB (40960 bytes): the reader has to see each one whole,
   so past that the short way is closed rather than the packet cut.
 - **Only tests changed.** Every path changed since each recorded panel's newest
