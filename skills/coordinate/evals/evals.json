@@ -1530,10 +1530,17 @@
     },
     {
       "id": 155,
-      "name": "handoff-scope-worker",
+      "name": "handoff-scope-worker-1",
       "grader": "script",
       "handoff": "scope",
-      "run": "scripts/check-handoff.sh coordinate scope dispatch-worker_test.sh"
+      "run": "scripts/check-handoff.sh coordinate scope dispatch-worker_test.sh.1-of-2"
+    },
+    {
+      "id": 160,
+      "name": "handoff-scope-worker-2",
+      "grader": "script",
+      "handoff": "scope",
+      "run": "scripts/check-handoff.sh coordinate scope dispatch-worker_test.sh.2-of-2"
     },
     {
       "id": 156,
@@ -1554,7 +1561,28 @@
       "name": "handoff-work-on-contract",
       "grader": "script",
       "handoff": "work-on",
-      "run": "scripts/check-handoff.sh coordinate work-on"
+      "run": "scripts/check-handoff.sh coordinate work-on contract"
+    },
+    {
+      "id": 161,
+      "name": "handoff-work-on-worker",
+      "grader": "script",
+      "handoff": "work-on",
+      "run": "scripts/check-handoff.sh coordinate work-on dispatch-worker_test.sh"
+    },
+    {
+      "id": 162,
+      "name": "handoff-work-on-wait-target",
+      "grader": "script",
+      "handoff": "work-on",
+      "run": "scripts/check-handoff.sh coordinate work-on wait-target_test.sh"
+    },
+    {
+      "id": 163,
+      "name": "handoff-work-on-dispatch-path",
+      "grader": "script",
+      "handoff": "work-on",
+      "run": "scripts/check-handoff.sh coordinate work-on dispatch-path_engine_test.sh"
     },
     {
       "id": 116,
