@@ -20,8 +20,8 @@
 # completed and every status's state is success, failure or error. The result
 # is failed when any check run concluded failure, timed_out, cancelled,
 # action_required or startup_failure, or any status is failure or error,
-# replaced runs left out, and passed otherwise. The latest completion time is the latest completed_at
-# (a status's created_at) among the head's checks. No check runs beside a
+# replaced runs left out, and passed otherwise. The latest completion time is
+# the latest completed_at (a status's created_at) among the head's checks. No check runs beside a
 # status is a whole answer when GitHub counts none (total_count 0), since a
 # repository may report through statuses alone: the statuses decide it. A head
 # pushed seconds ago can look the same before its workflows start, which is why
