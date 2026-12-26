@@ -477,7 +477,7 @@ eq "the handover read lists the keys' gaps" "no-arguments no-cap no-coordinator 
 "${SEN[@]}" bash "$RS" "${W[@]}" --run coordinator lane-v2 --by lane-v2 >/dev/null 2>&1
 # The lane's log carries REPORTS_TO, empty: the run opened reporting to a person.
 log_new "$SD" "$(roadmap_vars plugin-system | jq -c '.REPORTS_TO = ""')"
-"${SEN[@]}" bash "$RS" "${W[@]}" --run reports-to "the lane's dispatcher at ws-lead" --by "the human" >/dev/null 2>"$T/err"
+"${SEN[@]}" bash "$RS" "${W[@]}" --run reports-to "the lane dispatcher at ws-lead" --by "the human" >/dev/null 2>"$T/err"
 eq "a reports-to row is written with no store row" 0 $?
 "${SEN[@]}" bash "$RS" "${W[@]}" --run role manager --by "the human" >/dev/null 2>"$T/err"
 eq "  ... and a role row" 0 $?
@@ -504,7 +504,7 @@ eq "  ... one row per label, a new digest replacing its label's" "lane-rules sha
     "$("${SEN[@]}" bash "$RH" "${RM[@]}" | jq -r '.rules | sort | join("|")')"
 "${SEN[@]}" bash "$RS" "${W[@]}" --run briefs "brief-1 sha256:$SHA" --by coord >/dev/null 2>"$T/err"; eq "a briefs row is written" 0 $?
 "${SEN[@]}" bash "$RS" "${W[@]}" --run friction friction-log --by coord >/dev/null 2>"$T/err"; eq "a friction row is written" 0 $?
-eq "  ... and the handover read names them" "lane's dispatcher at ws-lead|brief-1 sha256:$SHA|friction-log" \
+eq "  ... and the handover read names them" "lane dispatcher at ws-lead|brief-1 sha256:$SHA|friction-log" \
     "$("${SEN[@]}" bash "$RH" "${RM[@]}" | jq -r '"\(.reports_to | sub("^the "; ""))|\(.briefs[0])|\(.friction)"')"
 "${SEN[@]}" bash "$RS" "${W[@]}" --run rules "skill-rules sha256:abc" --by coord >/dev/null 2>"$T/err"; eq "a malformed digest is refused" 65 $?
 SNAP=$(session_snapshot "$SD")
@@ -1176,6 +1176,21 @@ rule_case "  ... and so is one over 400 bytes" 65 "--reason is at most 400 bytes
     --run reports-to "the human" --by x --intervention person --reason "$(printf '%401s' '' | tr ' ' a)"
 usage_case "--intervention on --run cap is usage, 64" "--intervention goes only with --run role or --run reports-to" \
     --run cap 2 --by x --intervention person
+# A name the target can't hold is refused on every way to the row, since each
+# later escalation would fail on it.
+BAD_NAME="this write names bad/name, a name no escalation target can hold"
+rule_case "a name the target can't hold is refused, 65" 65 "$BAD_NAME" --run reports-to "bad/name at x" --by x
+rule_case "  ... and so it is with --inferred, neither row written" 65 "$BAD_NAME" \
+    --run reports-to "bad/name at x" --inferred "Report to x: worked out from the lane." --by x
+rule_case "  ... and with --intervention" 65 "$BAD_NAME" \
+    --run reports-to "bad/name at x" --by x --intervention person --reason "the owner named it"
+# Such a row recorded before the check: the coordinator's own correction names
+# another seat, so it is refused, and --intervention takes it.
+seed "$(printf '%s' "$TWO" | jq -c '.run = [(.run // [])[] | select(.key != "reports-to")] + [{key: "reports-to", value: "bad/name at x", set_by: "x", set: "2026-09-26T07:00Z"}]')"
+rule_case "a recorded name the target can't hold isn't corrected by the coordinator's own rewrite" 65 \
+    "a recorded escalation seat changes only through --intervention dispatcher|person" --run reports-to "good-name at x" --by x
+bash "$RS" "${W[@]}" --run reports-to "good-name at x" --by x --intervention person --reason "the name couldn't be sent to" >/dev/null 2>"$T/err"
+eq "  ... and --intervention corrects it" "0 good-name at x" "$? $(rt_row)"
 # With no row yet, the first row writes as before, unless an entry was
 # already escalated to another seat: that entry's target is the run's seat.
 ESC_TWO=$(printf '%s' "$TWO" | jq -c '.decisions = {next: 2, entries: [{decision: "1", round: "1", question: "Ship?", options: "ship\nwait", state: "escalated",

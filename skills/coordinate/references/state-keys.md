@@ -972,7 +972,9 @@ The seat doesn't move on the coordinator's own rewrite. `state-stored-set.sh
 recorded row's, `--inferred` included: another name with an address, or a
 bare name turned into one with an address or back, unless both stand for the
 seat the run opened with. A new address for the same seat (an alignment
-call's succession) and a bare name renamed keep the seat and write. With no
+call's succession) and a bare name renamed keep the seat and write. A new row
+whose name the target can't hold (words of letters, digits, `.`, `_` and `-`)
+is refused too, `--intervention` included. With no
 row yet, a first row naming a seat is refused when an entry was already
 escalated to another, and when the run opened with `--reports-to` and the row
 names another seat. In a run opened without it the first row's seat is the

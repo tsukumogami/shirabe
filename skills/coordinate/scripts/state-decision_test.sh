@@ -365,11 +365,20 @@ qready
 route "verdict 1" decision_verdict
 rd --escalate "${ESC_ARGS[@]}"
 eq "--escalate: a seat name of several words is kept whole" "coordinator the lane manager" "$(f 1 target)"
+# A recorded name the target can't hold stops the escalation, and the error
+# names the one way to correct the row.
+RT_ROW="bad/name at x" setup "[$(E 1 coordinator-verdict "$HELD_A")]"
+qready
+route "verdict 1" decision_verdict
+rd --escalate "${ESC_ARGS[@]}"
+eq "--escalate: a reports-to name the target can't hold is an error" "2|coordinator-verdict" "$RC|$(f 1 state)"
+case "$(cat "$T/err")" in *"(bad/name)"*"--intervention dispatcher|person --reason"*) ok "  ... which names --intervention as the way to correct it" ;;
+    *) bad "  ... which names --intervention as the way to correct it" "$(cat "$T/err")" ;; esac
 # A coordinator's own mid-run rewrite of the reports-to row doesn't move the
 # escalation (shirabe#2726): state-stored-set.sh refuses a row that names
 # another seat, an --inferred one included, so a run that reports to a person
 # keeps the --to person:owner route, the outside-scope refusal and the
-# question-tool and record routes.
+# record route.
 rewrite_row() { # rewrite_row <row> [args...]: the coordinator's own write
     RS_SESSION=$S bash "$HERE/state-stored-set.sh" --scope roadmap --name feat --repo "$REPO" --skip-session-checks \
         --run reports-to "$@" > /dev/null 2> "$T/rewrite.err"

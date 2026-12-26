@@ -378,7 +378,7 @@ lib_escalation_target() {
         *) rm -rf "$d"; lib_die2 "cannot read the record's Run section" ;;
     esac
     rm -rf "$d"
-    lib_row_seat "$row" || lib_die2 "the reports-to row's name (${row% at *}) isn't words of letters, digits, \`.\`, \`_\` and \`-\`"
+    lib_row_seat "$row" || lib_die2 "the reports-to row's name (${row% at *}) isn't words of letters, digits, \`.\`, \`_\` and \`-\`; correct it with state-stored-set.sh --run reports-to \"<name> at <address>\" --by <who> --intervention dispatcher|person --reason \"<why>\""
     lib_open_target
     if [ -n "$ROW_SEAT" ]; then TARGET=$ROW_SEAT; else TARGET=$OPEN_TARGET; fi
 }

@@ -123,13 +123,14 @@
 # new value, its Set by WHO and its Set the write's time, and the `run` entry
 # names the old role, the new one and the source. With no row or the same
 # value --intervention writes as a plain --run role does. --intervention on
-# any other mode or Run key, or with any other source, is a usage error (64)
-# made before anything is read. WHO, for --run role, is one line of at most 80
-# characters (65 otherwise). With --intervention the write may come before the
-# run's find has sealed the record (a carry the opener made, whose find hasn't
-# run yet), the path --rule-files takes below; without it --run role needs a
-# found record, as every other --run key does. The only other writer of the
-# row is state-open.sh's seed. Readers read it through state-read.sh --run.
+# any mode or Run key but role and reports-to (below), or with any other
+# source, is a usage error (64) made before anything is read. WHO, for --run
+# role, is one line of at most 80 characters (65 otherwise). With
+# --intervention the write may come before the run's find has sealed the
+# record (a carry the opener made, whose find hasn't run yet), the path
+# --rule-files takes below; without it --run role needs a found record, as
+# every other --run key does. The only other writer of the row is
+# state-open.sh's seed. Readers read it through state-read.sh --run.
 #
 # --run reports-to names the seat escalations go to (state-common.sh's
 # lib_escalation_target), so that seat is set, like the role, by a change from
@@ -139,6 +140,9 @@
 # recorded row's is refused (65), naming both, and nothing is written;
 # --inferred doesn't change that. A new address for the same seat
 # (alignment-call.sh's succession) and a bare name renamed write as before.
+# A new row whose name the target can't hold (lib_row_seat) is refused (65),
+# --inferred and --intervention included: every later escalation would fail.
+# Such a row already recorded still takes a correction by --intervention.
 # With no row, a first row naming a seat is refused when an entry in the
 # Decisions section was already escalated to another target, and when the run
 # opened with --reports-to and the row names another seat. In a run opened
@@ -1525,14 +1529,13 @@ run)
         # the rules.
         OLD=$(jq -r '[(.run // [])[] | select(.key == "reports-to") | .value][0] // ""' "$P") || lib_die2 "jq failed"
         HAD_ROW=$(jq -r 'any((.run // [])[]; .key == "reports-to")' "$P") || lib_die2 "jq failed"
-        # row_seat <row>: the seat it names, into ROW_SEAT. A name the target
-        # can't hold is compared as it is written, so this guard refuses
-        # nothing the row's grammar takes; lib_escalation_target refuses such
-        # a row when it reads it.
-        row_seat() { lib_row_seat "$1" || ROW_SEAT="coordinator ${1% at *}"; }
         seat_words() { if [ -n "$1" ]; then printf 'the seat %s' "${1#coordinator }"; else printf 'no seat (REPORTS_TO, else a person)'; fi; }
-        row_seat "$VALUE"; NEW_SEAT=$ROW_SEAT
-        row_seat "$OLD"; OLD_SEAT=$ROW_SEAT
+        lib_row_seat "$VALUE" || refuse "this write names ${VALUE% at *}, a name no escalation target can hold: words of letters, digits, \`.\`, \`_\` and \`-\`, starting with a letter or digit"
+        NEW_SEAT=$ROW_SEAT
+        # A recorded row may hold such a name from before that check. It's
+        # compared as it is written, so --intervention can still correct it.
+        lib_row_seat "$OLD" || ROW_SEAT="coordinator ${OLD% at *}"
+        OLD_SEAT=$ROW_SEAT
         if [ "$HAS_INTERVENTION" = 0 ] && [ "$OLD_SEAT" != "$NEW_SEAT" ]; then
             # moves: whether the two rows stand for different seats, a bare
             # name standing for the one the run opened with.
