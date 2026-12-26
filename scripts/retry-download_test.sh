@@ -226,8 +226,9 @@ step_script() {
 
 # The tsuku pair in each setup action. A `uses:` step can't go through the
 # helper, so the pair has one pause of its own, run here as the action has it.
-# It has to be as long as the helper's pauses together: a job installs tsuku
-# before anything else, so a shorter one would end the job first.
+# It has to be as long as the helper's pauses together: every `tsuku install`
+# comes after it, so with a shorter one an outage would end the job before the
+# helper's longer pauses could help.
 for name in setup-suites setup-floor-koto; do
   step_script "$root/.github/actions/$name/action.yml" "Pause before the second tsuku attempt" > "$work/pause-step.sh"
   echo 0 > "$work/clock"

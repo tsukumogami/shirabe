@@ -27,8 +27,9 @@ description: >-
 # purpose when CI_INJECT_DOWNLOAD_FAILURE is `true`, attempt 1, a pause,
 # attempt 2 only if the guard or attempt 1 failed, and a closing step that
 # fails the job with the download's name when attempt 2 failed too. The
-# tsuku pair pauses for the helper's whole 125 seconds, since nothing else can
-# be installed without tsuku; the Rust pair pauses for 10. The guard and the
+# tsuku pair pauses for the helper's whole 125 seconds, since koto and every
+# listed tool are installed with tsuku. The Rust pair pauses for 10: the
+# toolchain comes from Rust's own servers, not from GitHub. The guard and the
 # helper are what let a hand-triggered run show the retries working; a
 # workflow sets the switch only on a workflow_dispatch that asks for it. jq
 # comes from apt or Homebrew, and only where the runner image lacks it, so it
