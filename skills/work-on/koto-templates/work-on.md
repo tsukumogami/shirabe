@@ -1572,7 +1572,7 @@ states:
     # Mechanical, and normally invisible. The action writes changed_paths.txt
     # -- the base, the commit count, and one `git diff --name-status -M` line
     # per changed path, capped at 200 lines and 8192 bytes -- and the gate
-    # passes on the key, so the state advances with no evidence.
+    # passes on that record, so the state advances with no evidence.
     #
     # It sits apart from issue_type_routing so the question state stays a
     # single field with no gate on its code route. The file is facts only: the
@@ -1581,8 +1581,10 @@ states:
     # The action re-runs on every entry without evidence, which includes each
     # lap back through implementation, so the record describes the latest
     # commits rather than the first round's. When it cannot resolve a base it
-    # removes the previous lap's key before failing, so the gate below never
-    # passes on a stale record.
+    # removes the previous lap's key before failing. That remove, and the write
+    # itself, can fail and leave the old key in place, so the gate doesn't ask
+    # whether the key exists: --check computes the record again and passes only
+    # when the stored one is the same.
     #
     # Every transition names the gate, per
     # references/default-action-conversion.md: the passing path needs none of
@@ -1594,15 +1596,20 @@ states:
         command's own output above: the script exits 64 when no base resolves
         (impl_base is unset and HEAD shares no history with the default branch
         or local main), 66 when writing the context key failed, and 127 or 126
-        when PLUGIN_ROOT does not reach the plugin. Fix the cause and tick
+        when PLUGIN_ROOT does not reach the plugin. It says so when an earlier
+        lap's record is still there; the state never goes on by itself on that
+        one. Fix the cause and tick
         again -- the action re-runs on entry, so nothing needs submitting.
         Submit `paths_status: override` to go on to the issue-type question
         without the record, or `paths_status: blocked` with `detail` to stop
         the run.
     gates:
       changed_paths_recorded:
-        type: context-exists
-        key: changed_paths.txt
+        type: command
+        command: '"{{PLUGIN_ROOT}}/skills/work-on/scripts/record-changed-paths.sh" --check "{{SESSION_NAME}}" || exit 1'
+        # koto reads a command it killed for time as exit -1, which no edge
+        # names, so this and code_route get more than its 30 s default.
+        timeout: 60
     accepts:
       paths_status:
         type: enum
@@ -1616,14 +1623,14 @@ states:
     transitions:
       - target: issue_type_routing
         when:
-          gates.changed_paths_recorded.exists: true
+          gates.changed_paths_recorded.exit_code: 0
       - target: issue_type_routing
         when:
-          gates.changed_paths_recorded.exists: false
+          gates.changed_paths_recorded.exit_code: 1
           paths_status: override
       - target: release_issue
         when:
-          gates.changed_paths_recorded.exists: false
+          gates.changed_paths_recorded.exit_code: 1
           paths_status: blocked
         context_assignments:
           failure_reason: "changed_paths_record blocked: ${evidence.detail}"
@@ -1646,13 +1653,15 @@ states:
     # doesn't class as plain documentation take the code route on entry, with
     # nothing asked (issue-type-route.sh). Code is the route that reviews the
     # most, so the facts only ever add review. Every other case, a docs or
-    # task hint, a documentation-only or empty diff, asks the agent, and every
+    # task hint, a documentation-only or empty diff, a record that isn't this
+    # lap's (after paths_status: override), asks the agent, and every
     # evidence edge requires code_route to have exited 1 so the two kinds of
     # edge never both match.
     gates:
       code_route:
         type: command
-        command: 'test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/issue-type-route.sh" || exit 1; "{{PLUGIN_ROOT}}/skills/work-on/scripts/issue-type-route.sh" "{{SESSION_NAME}}" "{{ISSUE_TYPE}}"'
+        command: 'test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/issue-type-route.sh" || exit 1; "{{PLUGIN_ROOT}}/skills/work-on/scripts/record-changed-paths.sh" --check "{{SESSION_NAME}}" || exit 1; "{{PLUGIN_ROOT}}/skills/work-on/scripts/issue-type-route.sh" "{{SESSION_NAME}}" "{{ISSUE_TYPE}}"'
+        timeout: 60
       has_commits:
         type: command
         command: '"{{PLUGIN_ROOT}}/skills/work-on/scripts/has-commits.sh" "{{SESSION_NAME}}"'
@@ -6025,6 +6034,10 @@ The record is `changed_paths.txt`: the base commit, the number of commits since
 it, and one `git diff --name-status -M` line per changed path. It lists paths
 and statuses only and never names a type.
 
+When the action couldn't remove or replace an earlier round's record, it says
+that the old record is still there. The state doesn't go on by itself on that
+one: don't read it as this round's.
+
 Submit `paths_status: override` to go on to the issue-type question without the
 record, or `paths_status: blocked` with `detail` to stop. On the passing path
 submit nothing -- the run advances on its own.
@@ -6037,7 +6050,8 @@ workflow asks, and it routes what happens next.
 You see this only when the facts didn't decide it. A run whose hint is `code` and
 whose changed paths include anything other than plain documentation takes the
 code route on entry, with nothing asked (the `code_route` gate). Here the hint is
-not `code`, or every changed path is documentation, or none was recorded.
+not `code`, or every changed path is documentation, or none was recorded, or the
+record isn't this round's (after `paths_status: override`).
 
 Read `changed_paths.txt` for what the implementation actually touched, alongside
 the issue context in `context.md`:
@@ -6048,8 +6062,13 @@ koto context get {{SESSION_NAME}} changed_paths.txt
 
 The first two lines are the base commit and the number of commits since it; each
 line after that is one `git diff --name-status -M` entry, and a final
-`... N more paths` line means the list was cut. The plan's hint is `{{ISSUE_TYPE}}`; treat it as
-a starting point and override it when the changed paths say otherwise.
+`... N more paths` line means the list was cut. After `paths_status: override`
+the key is absent or holds an earlier round's paths: read
+`git diff --name-status` from `impl_base` instead, or `git log --name-status`
+over this run's own commits when `impl_base` is unset.
+
+The plan's hint is `{{ISSUE_TYPE}}`; treat it as a starting point and override it
+when the changed paths say otherwise.
 
 - `code` -- behaviour changes: source, tests, build or CI logic, templates that
   drive a workflow. Passes the review-level check, then goes through the
