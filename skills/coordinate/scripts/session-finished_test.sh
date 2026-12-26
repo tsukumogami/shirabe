@@ -469,7 +469,7 @@ back() {
 }
 # hours_at <zone> <time>: how far that time's local time is from UTC there. jq
 # works it out: date's options for another time differ between BSD and GNU, and
-# one date on Linux leaves the zone out of its answer. Before the change it is 5
+# one date on Linux answers UTC whatever the zone. Before the change it is 5
 # or -4, and 4 or -5 after it: east or west by the hour of the change.
 hours_at() { TZ=$1 jq -rn --argjson t "$2" '(($t | localtime | mktime) - $t) / 3600'; }
 for day in 2026-12-31 2027-01-01 2027-12-31 2028-01-01 2028-02-29 2028-12-31 2029-01-01; do
@@ -481,8 +481,9 @@ for day in 2026-12-31 2027-01-01 2027-12-31 2028-01-01 2028-02-29 2028-12-31 202
     eq "the zones change their clocks where they should on $day" " 5 -5 5 4 -4 4 -4 4 5 -5" "$GOT"
 done
 for n in 1800 -1800; do
-    Z=$(back $n)
-    eq "the zone changes its clocks $n seconds from now" "$([ $n -gt 0 ] && echo BBB || echo AAA)" "$(TZ=$Z date +%Z)"
+    AT=$(date +%s)
+    Z=$(back $n "$AT")
+    eq "the zone sets its clocks back an hour $n seconds from now" 1 "$(($(hours_at "$Z" $((AT + n - 1))) - $(hours_at "$Z" $((AT + n + 1)))))"
     fresh; aged 4 "$DIR/state.json"; TZ=$Z refused "changed 4 seconds ago, $n seconds from a clock change" 1 settling "try again shortly"
     fresh; TZ=$Z recorded "changed a minute ago, $n seconds from a clock change"
     fresh; aged -100 "$DIR/state.json"; TZ=$Z refused "a file from the future, $n seconds from a clock change" 2 times "in the future"
