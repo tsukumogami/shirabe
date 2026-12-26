@@ -3226,7 +3226,7 @@ states:
       # here however its tests were judged. Both can count every edited test
       # (fix_green only for a fix proved by observations), and 228 of them
       # took about 26 s of processor time, so a busy machine outruns 30 s.
-      # tests_still_counted and ci_pass_counting's two gates carry the same
+      # tests_still_counted, shared_tests_counted and ci_pass_counting's two gates carry the same
       # limit.
       #   test: skills/work-on/scripts/ci-passing-timeout_test.sh
       fix_green:
@@ -4131,6 +4131,15 @@ states:
       pr_url_exact:
         type: command
         command: 'test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/check-pr-url.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/work-on/scripts/check-pr-url.sh" "{{SESSION_DIR}}/koto-{{SESSION_NAME}}.state.jsonl"'
+      # A child on /execute's shared branch ends here, so this is its last
+      # count: test-change.sh status once more, as pr_precheck ran it. A commit
+      # made since then that edits a test holds `shared`, and goes back to
+      # pass_counting. Without SHARED_BRANCH it is 0 and reads nothing.
+      # It carries pass_counting's time limit, for the same reason (#3061).
+      shared_tests_counted:
+        type: command
+        command: 'test -n "{{SHARED_BRANCH}}" || exit 0; test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/test-change.sh" || exit 2; SHIRABE_GATE_LOG="{{SESSION_DIR}}/koto-{{SESSION_NAME}}.state.jsonl" SHIRABE_GATE_NAME=shared_tests_counted "{{PLUGIN_ROOT}}/skills/work-on/scripts/test-change.sh" status "{{SESSION_NAME}}"'
+        timeout: 180
     accepts:
       pr_status:
         type: enum
@@ -4240,12 +4249,27 @@ states:
           pr_status: shared
           vars.SHARED_BRANCH:
             is_set: true
+          gates.shared_tests_counted.exit_code: 0
         context_assignments:
           result_outcome: shared_branch
           result_step: pr_creation
           result_reason: "the plan's run owns the shared pull request"
           result_artifact: ""
           result_record: ""
+      # A test edited since the last count goes back to be counted; 3, a spent
+      # retry budget, ends the run at pass_counting's own edge.
+      - target: pass_counting
+        when:
+          pr_status: shared
+          vars.SHARED_BRANCH:
+            is_set: true
+          gates.shared_tests_counted.exit_code: 1
+      - target: pass_counting
+        when:
+          pr_status: shared
+          vars.SHARED_BRANCH:
+            is_set: true
+          gates.shared_tests_counted.exit_code: 3
       - target: pr_creation
         when:
           pr_status: creation_failed_retry
@@ -6907,7 +6931,11 @@ There is nothing to submit. If it ever holds here, tick again with
 If `SHARED_BRANCH` is set, this child is running on the orchestrator's shared
 branch and the orchestrator owns the PR. Submit `pr_status: shared` — no PR
 creation step is needed here. `shared` advances only when `SHARED_BRANCH` is set;
-a run without it opens its own pull request.
+a run without it opens its own pull request. The `shared_tests_counted` gate counts
+the tests once more: when a commit made since `pr_precheck` edits one, the same
+`pr_status: shared` takes the run back to `pass_counting`, whose directive says how
+the panels judge it. An exit 2 means it couldn't decide: read its message, fix what
+it names, and submit `shared` again.
 
 Otherwise, read `references/phases/phase-6-pr.md` for PR format, pre-PR
 verification, and push instructions.
