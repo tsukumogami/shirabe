@@ -223,33 +223,42 @@ only when all of these hold:
 
 - **The reader is fresh.** It's a new helper that didn't write the edit.
   `panel-scope.sh --late-plan` writes its packet: each test's whole difference
-  since each panel judged, and the code the test covers. A difference too large
-  to show whole closes the short way.
-- **Only tests changed.** Every path changed since each due panel's newest
-  recorded commit is in the `test` class of the stored rules copy, and the
-  change is no larger than the 200 lines past which a panel would run in full.
-  A clean merge of the default branch is set aside first; one that can't be set
-  aside closes the short way.
+  since each panel judged, and the code the test covers. The differences
+  together may take 40 KB (40960 bytes): the reader has to see each one whole,
+  so past that the short way is closed rather than the packet cut.
+- **Only tests changed.** Every path changed since each recorded panel's newest
+  commit is in the `test` class of the stored rules copy. The change is at most
+  200 lines, added and deleted together: past that a panel round runs in full
+  again instead of one re-verifier, and one reader here is no more than a
+  re-verifier. The byte limit above is separate, since a few long lines can pass
+  this one. A clean merge of the default branch is set aside first; one that
+  can't be set aside closes the short way.
+- **Every changed test is judged.** A test that changed since any panel that
+  recorded judged, and that isn't due for that panel, closes the short way,
+  which names it. The reader is shown only the tests that are due, so nobody
+  would read it. A test the change itself added is one: it's never due.
 - **No test was deleted, skipped or switched off** since then. That is read from
   the diff: a deleted file, a changed mode, an added line that looks like a
-  skip, an early exit or a removed line commented out, or a removed line that
-  declares a test case. The match is broad on purpose, since a false alarm only
-  sends the run the usual way.
+  skip, a focus on another case, an expected failure, a condition on the
+  environment, an early exit, a hidden failure or a removed line commented out,
+  or a removed line that declares a test case.
+  `late-test-edit-forms_test.sh` lists the forms. The match is broad on purpose,
+  since a false alarm only sends the run the usual way.
 - **Each due panel had judged the test before.** The panel's record covers the
   test at the content it had when the panel judged, or the panel saw it
   unedited. A test edited then and never judged by that panel closes the short
   way.
-- **Nothing is held against the test.** An open `weakens` finding, or any
-  blocking finding of any panel located on the test, open or closed, closes it.
-  So does an observation pair that is due, a dirty work tree, and a run no panel
-  has recorded for.
+- **Nothing is held against the test.** A blocking finding of any panel located
+  on a test that is due, or on a directory above it, closes the short way, open
+  or closed. So does an open blocking finding with no location, which may be
+  about the test. A finding on another file doesn't. An observation pair that is
+  due, a dirty work tree and a run no panel has recorded for close it too.
 - **The head is the one that was checked.** At `pass_counting`, with
   verification run on this machine, HEAD is the commit it passed at. With
   verification deferred to hosted CI, the judgment is made at the committed
   HEAD, since CI still has to pass at the final head and `ci_pass_counting`
-  reads the hold again. A child on a shared branch never reaches
-  `ci_pass_counting`, so for it only verification run here counts. At
-  `ci_pass_counting`, HEAD is the pull request's head and its checks passed
+  reads the hold again. On a shared branch only verification run here counts.
+  At `ci_pass_counting`, HEAD is the pull request's head and its checks passed
   there; with no checks at all, verification must have passed here at that
   commit.
 
@@ -261,11 +270,17 @@ for that test at that content, with no second try, and the run goes back the
 usual way (`declined` or `test_gap`). When the short way is closed and the panel
 retry budget is spent, `status` exits 3 and the run ends.
 
+A read is one run. Planning it again before its answer is recorded, for the same
+tests with the same content at the same HEAD, writes the packet anew under the same
+run id and adds one to the run's `plans`. That count stays on the record, so a
+reader asked twice shows there. Any other question gets the next run id, and an
+answer that names an earlier run is refused.
+
 `panel-scope.sh --late-record` keeps each read in `verdict_ledger.json` as a
-`late_edits` entry: the run, the head and state it was made at, what the head
-rests on, and for each test its content, the judgment, the reason and the panels
-and seats it stood in for, with the commit each had judged at. `test-change.sh
-record` prints them.
+`late_edits` entry: the run and its `plans`, the head and state it was made at,
+what the head rests on, and for each test its content, the judgment, the reason
+and the panels and seats it stood in for, with the commit each had judged at.
+`test-change.sh record` prints them.
 
 A later change to the test makes it due again. A later commit that leaves the
 test alone undoes the judgment too while it rests on verification run here and

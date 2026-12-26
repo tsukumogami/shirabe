@@ -85,8 +85,8 @@ late_where() {
 # rested on then decides for how long: with verification run on this machine
 # it counts only at that same HEAD until the run reaches pr_precheck, and with
 # hosted CI or the pull request's own checks at any later one. On a shared
-# branch no later state reads the hold again after CI, so there only a
-# judgment on verification run here counts, and only at that same HEAD.
+# branch only a judgment on verification run here counts, and only at that
+# same HEAD.
 # due_items still checks that the commit is in HEAD's history and the content
 # is the test's now.
 late_judged() {
@@ -316,7 +316,7 @@ late_basis() {
                     # Part of a hosted plan can run here; the rest is CI's.
                     if [ "$LATE_SHARED" -eq 1 ] && [ -s "$WORK/late.plan" ] \
                         && ! jq -e '.resolution == "local"' "$WORK/late.plan" >/dev/null; then
-                        late_no "part of verification was left to hosted CI, which a run on a shared branch doesn't wait for"; return
+                        late_no "part of verification was left to hosted CI, and on a shared branch only verification run here counts"; return
                     fi ;;
                 *) late_no "the verification plan found nothing that verifies the change"; return ;;
             esac ;;
@@ -324,7 +324,7 @@ late_basis() {
     esac
     if [ "$deferred" -eq 1 ]; then
         [ "$LATE_SHARED" -eq 0 ] \
-            || { late_no "verification was left to hosted CI, which a run on a shared branch doesn't wait for"; return; }
+            || { late_no "verification was left to hosted CI, and on a shared branch only verification run here counts"; return; }
         LATE_BASIS=hosted_ci
         return 0
     fi

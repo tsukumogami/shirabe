@@ -30,7 +30,7 @@ case_of shared_deferred
 late_edit
 rm -f "$STORE/$S/verification_results.json"
 deferred '{"SHARED_BRANCH": "feat/x"}'
-sent_back "a shared branch with verification left to hosted CI" "a run on a shared branch doesn't wait for"
+sent_back "a shared branch with verification left to hosted CI" "on a shared branch only verification run here counts"
 
 case_of shared_verified
 late_edit

@@ -930,7 +930,11 @@ store_ledger() {
     put "$LEDGER" "$1"
 }
 
-# edited_tests: the unit's edited test paths on stdout, one per line, as
+# edited_tests_read <key> <file>: ctx_get into a file, a key koto can't answer
+# for read as an absent one.
+edited_tests_read() { ctx_get "$1" > "$2" || true; }
+
+# edited_tests [strict]: the unit's edited test paths on stdout, one per line, as
 # scripts/lib/test-classify.sh's test_classify_unit labels them, and the same
 # tests with their blob at HEAD (or `deleted`) as `<path>\t<content>` rows in
 # $WORK/tc_edited, the content a judgment is keyed by. TC_BASE is left at the
@@ -942,9 +946,6 @@ store_ledger() {
 # or the classifier fails: a round can't be checked for judgments it can't
 # name. `strict` also refuses when koto fails to answer for a key, which is
 # read as an absent one otherwise.
-# edited_tests_read <key> <file>: ctx_get into a file, a key koto can't answer
-# for read as an absent one.
-edited_tests_read() { ctx_get "$1" > "$2" || true; }
 edited_tests() {
     local base="" stored ref read=edited_tests_read
     [ "${1:-}" != strict ] || read=late_get
