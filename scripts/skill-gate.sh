@@ -386,9 +386,9 @@ fi
 
 # CASE_ARGS: how `script-cases --all` is called. Two cases at once on macOS,
 # where one at a time takes 40 to 52 minutes and one case at most 167 of its
-# 300 seconds (ten runs of the skill-gate job, December 2026); one elsewhere,
-# where nobody has measured a gain. More than two is not safe on the hosted
-# macOS runner: check-skill.sh's default_jobs says what four did there.
+# 300 seconds (eleven runs of the skill-gate job, December 2026); one elsewhere,
+# where nobody has measured a gain. Four at once took cases past their limit on
+# the hosted macOS runner (check-skill.sh's default_jobs); nobody has tried three.
 CASE_ARGS=(--all)
 [ "$(uname -s)" != Darwin ] || CASE_ARGS=(--all --jobs 2)
 

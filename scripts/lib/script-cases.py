@@ -119,7 +119,8 @@ Output, one line per case, then the total over the script cases run:
   script cases: P of N passed
   script cases: R of N listed ran
 
-The last line is --all's; a case its rules refuse counts as run. The
+The last line is --all's, and a <skill> selection prints it only when a
+listed case didn't run; a case its rules refuse counts as run. The
 `described:` line follows a skill's cases when any of them is a
 description. A REFUSED line is printed only for a case with no or an unknown
 grader; a script case its containment rules refuse is a FAIL with the rule
@@ -787,7 +788,9 @@ def judge_case(case, index):
 
 
 def clocked_case(case, index):
-    """judge_case, and the seconds it took, for a case run beside others."""
+    """judge_case, and the seconds it took, for a case --all runs beside others.
+    --for has timed_case(), which also writes the time to its times file and
+    heeds its stop file."""
     started = time.monotonic()
     result, lines = judge_case(case, index)
     return result, lines, time.monotonic() - started
@@ -980,6 +983,8 @@ def run_skill(skill, suite, index, scenario, futures=None):
         if in_scenario(case, scenario):
             selected.append((position, case))
     script_cases = [c for _, c in selected if is_script_case(c)]
+    # cases_run counts every script case with a verdict, one that never started
+    # included; ran leaves that one out, and main() takes it off the entry.
     entry = {"cases_run": 0, "cases_passed": 0, "pass_rate": None,
              "assertions": {"passed": 0, "graded": 0},
              "scenario_set": scenario_set(script_cases),
