@@ -562,6 +562,9 @@ ask --discard-unpushed --dispatch "$DID" --path "$IP" --topic w5 --archive "$T/a
 eq "no accounting in the record: exit 12, niwa never asked, one defect entry" "12 0 1" "$RCB $(cleanup_calls) $(defects | grep -c .)"
 case "$(defects | tail -n 1)" in *"no-accounting"*) ok "the entry names the cause" ;; *) bad "the entry names the cause" "$(defects | tail -n 1)" ;; esac
 
+# Read here too: the cases below start $STUB afresh, and with it this file.
+eq "no other niwa command ran" "" "$(cat "$STUB/other" 2>/dev/null)"
+
 echo "== teardown-defect.sh cut at each point between its writes and run again =="
 . "$HERE/testdata/test_cut.sh"
 # With the real entry writer, so the entry is counted in the record itself.
