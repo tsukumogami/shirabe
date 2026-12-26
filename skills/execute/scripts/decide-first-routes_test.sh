@@ -678,6 +678,7 @@ empty_read "attempts/$RUN.json" attempts check "$RUN" --plan "$PLAN"
 Q1_STATE=answered Q1_ANSWER=manager:000000000003
 empty_read "list/$RUN.json" decisions-list cited "$RUN"
 empty_read "list/$RUN.json" decisions-list clear "$RUN" step-1
+empty_read "children/$RUN.json" children clear "$RUN" step-1
 Q1_STATE= Q1_ANSWER=
 
 # A stored value may be empty, and an empty one is no failed read: it reads as

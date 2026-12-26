@@ -410,9 +410,9 @@ lib_content_incomplete() {
 }
 
 # lib_answer_empty <file>: whether <file>, what a koto read that exited 0
-# printed, is empty or white space alone. An empty answer from koto for the
-# open questions or a question's content counts as a failed read: with nothing
-# to list koto still prints its JSON.
+# printed, is empty or white space alone. Where koto always answers in JSON, an
+# empty answer counts as a failed read: with nothing to list koto still prints
+# its JSON.
 lib_answer_empty() {
     ! grep -q '[^[:space:]]' "$1"
 }

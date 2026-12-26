@@ -900,6 +900,17 @@ empty_read() {
 empty_read --settle "decisions history" closed "history/$(qkey "$QA").json" --settle
 empty_read --settle "decisions show" closed show/director_000000000001.json --settle
 empty_read --escalate "decisions history" open "history/$(qkey "$QA").json" --escalate "${ESC_ARGS[@]}"
+empty_read --escalate "decisions attempts" open "attempts/$S.json" --escalate "${ESC_ARGS[@]}"
+# The release of a queued escalation reads the attempt behind it too.
+setup "[$(E 1 escalated "$ESCALATED"), $(E 2 coordinator-verdict "$QUEUED_HELD")]"
+qb_ready
+: > "$KOTO_STORE/decisions/attempts/$S.json"
+arrive decision_answer '{"event":"answer","decision":"1","round":"1"}'
+rd --answer --outcome wait
+eq "--answer: an empty answer for the attempt behind a queued escalation is exit 2, neither entry changed" \
+    "2 escalated coordinator-verdict" "$RC $(f 1 state) $(f 2 state)"
+grep -q "koto gave an empty answer to: koto decisions attempts" "$T/err" && ok "  ... and says so" || bad "  ... and says so" "$(cat "$T/err")"
+eq "  ... and nothing is passed up" "" "$(shirabe_calls pass-up)"
 
 echo "== compaction =="
 setup "[$(E 1 settled '{outcome: "wait; reason: r", decided_by: "a person", verdict: "settle", evidence: "2026-09-26T07:40Z dispatcher [20260926T070000Z wait 3]: mixed"}'), $(E 2 proposed)]"

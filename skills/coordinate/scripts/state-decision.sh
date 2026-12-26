@@ -369,7 +369,8 @@ koto_failed() { lib_scrub < "$WD/koto.err" >&2; echo >&2; lib_die2 "cannot read 
 # history_of <identity>: koto decisions history into $WD/history.json.
 history_of() { koto_read "$WD/history.json" decisions history "$1"; }
 # attempt_of <identity> <id or empty>: the undecided attempt of this
-# session's tied to the question (the one named, else the latest), "" for none.
+# session's tied to the question (the one named, else the latest), "" for none. Callers
+# run it in $(...), where a failed read ends only the subshell: they exit 2.
 attempt_of() {
     koto_read "$WD/attempts.json" decisions attempts "--in=$SESSION" --question "$1"
     jq -r --arg q "$1" --arg a "$2" '[(.attempts // [])[] | select(.result == "undecided" and (.status // "in-effect") == "in-effect")
@@ -578,7 +579,7 @@ passup() {
     need=$(jq -r '.question.need // "decision"' "$WD/history.json")
     args=(--ground "$g")
     if [ "$need" = decision ]; then
-        if [ "$n" = "$ESC_N" ]; then aid=$ESC_AID; else aid=$(attempt_of "$id" ""); fi
+        if [ "$n" = "$ESC_N" ]; then aid=$ESC_AID; else aid=$(attempt_of "$id" "") || exit 2; fi
         if [ -z "$aid" ]; then
             echo "$PROG: entry $n (question $id) has no undecided attempt of $SESSION's behind it, so it isn't passed up; record one here with: $(attempt_line "$id")" >&2
             return 1
@@ -902,7 +903,7 @@ settle|escalate|hold|identity)
             [ -n "$ATTEMPT" ] || refuse "escalating question $ID needs --attempt: an undecided attempt of $SESSION's at it, which $(attempt_line "$ID") records"
             A=$ATTEMPT
             case "$A" in *:*) [ "${A%%:*}" = "$SESSION" ] || refuse "attempt $ATTEMPT is not $SESSION's"; A=${A#*:} ;; esac
-            ESC_AID=$(attempt_of "$ID" "$A")
+            ESC_AID=$(attempt_of "$ID" "$A") || exit 2
             [ -n "$ESC_AID" ] || refuse "attempt $ATTEMPT is not an undecided attempt of $SESSION's tied to question $ID (koto decisions attempts --in=$SESSION --question $ID); record one here with: $(attempt_line "$ID")"
         else
             [ -z "$ATTEMPT" ] || refuse "question $ID is a need; it is passed up with no attempt"
