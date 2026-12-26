@@ -194,8 +194,12 @@ and the go there starts the run for the current head, so the gate never waits on
 head nothing is verifying. Exit 7 is the same with a launcher that keeps failing: the third try in a
 row launched no supervisor, so the state holds instead of trying again, and
 `verification_status: blocked` ends the run at `done_blocked`.
+A coverage unit whose definition the commit changes is never a pass either, since the
+local runner starts it under neither definition: it exits 5 when only its `paths` gained
+entries and everything else passed, so that its hosted job can settle it, else 1.
 Exit 5 is the timed-out hold: a check timed out, or this attempt skipped one that didn't
-pass when last run at the same head and merge-base, none failed in this attempt, and the
+pass when last run at the same head and merge-base, or there is such a changed unit, none
+failed in this attempt, and the
 route is open, so
 the run may, when a check timed out in this attempt, run the suite again at the same head
 (`rerun`, with a reason), settle the
