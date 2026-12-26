@@ -3,6 +3,9 @@ workflow: .github/workflows/check-coordinate-scripts.yml
 # stand-ins and need only jq and git, so every case runs on 3.2.
 # Its engine suites (*_engine_test.sh) need real koto and run on
 # ubuntu only.
+# The skill gate runs these on macOS on the push to main, all but the
+# squash-message suite, so this list's job starts only on a push that changes
+# its own setup. The gate-floors rule of scripts/check-ci-layout.sh holds that.
 skills/coordinate/legacy-import/legacy-import_test.sh
 skills/coordinate/scripts/state-schema_test.sh
 skills/coordinate/scripts/normalize_test.sh

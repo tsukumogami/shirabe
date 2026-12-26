@@ -219,12 +219,44 @@ bt_reported_round() {
     jq -nc --arg t "$2" '[{worker: $t, pull_request: "[#12](https://github.com/acme/widgets/pull/12)", repo: "acme/widgets", return_path: "message"}]' > "$BT_STATE/holdings"
     bt_report "$1" "$2" "${3-}"
 }
-# bt_round [reviewed-head] [verdict-of-third-seat]: a three-seat review round.
+# bt_round [reviewed-head] [verdict-of-third-seat]: a three-seat review round
+# of the unit pull request #12 is for: acme/widgets#12, on the branch
+# bt_prview gives as the pull request's head.
 bt_round() {
-    jq -nc --arg h "${1:-$H}" --arg v "${2:-pass}" '{reviewed_head: $h, seats: [
+    jq -nc --arg h "${1:-$H}" --arg v "${2:-pass}" '{reviewed_head: $h,
+        unit: {repo: "acme/widgets", branch: "feat/x", issue: "acme/widgets#12"}, seats: [
         {seat: "architect", model: "sonnet", run: "agent-r1", verdict: "pass"},
         {seat: "maintainer", model: "sonnet", run: "agent-r2", verdict: "pass"},
         {seat: "pragmatic", model: "sonnet", run: "agent-r3", verdict: $v}]}'
+}
+# bt_of <branch> <issue-number>: the round on stdin, as one of that unit.
+bt_of() { jq -c --arg b "$1" --arg n "$2" '.unit = {repo: "acme/widgets", branch: $b, issue: "acme/widgets#\($n)"}'; }
+# bt_old: the round on stdin as one stored before rounds named their unit.
+bt_old() { jq -c 'del(.unit)'; }
+# bt_child <child> [round-json]: a worker's session, holding that round.
+bt_child() {
+    mkdir -p "$KOTO_BOARD_DIR/sessions/$1/ctx"
+    rm -f "$KOTO_BOARD_DIR/sessions/$1/ctx/review_round.json"
+    [ $# -lt 2 ] || printf '%s\n' "$2" > "$KOTO_BOARD_DIR/sessions/$1/ctx/review_round.json"
+}
+# bt_child_log <child> <issue-number> [issue-repo] [taken-repo]: the child's
+# log, for a run of that issue: ISSUE_REPO as given ("" for an issue in the
+# run's own repository), and the repository its claim read named.
+bt_child_log() {
+    local f
+    bt_session "$1"
+    f=$(bt_logf "$1")
+    jq -c --arg n "$2" --arg r "${3-}" 'if .type == "workflow_initialized"
+        then .payload.variables = {ISSUE_NUMBER: $n, ISSUE_REPO: $r} else . end' "$f" > "$T/child.log" \
+        && mv "$T/child.log" "$f"
+    mkdir -p "$KOTO_BOARD_DIR/sessions/$1/ctx"
+    rm -f "$KOTO_BOARD_DIR/sessions/$1/ctx/work__take_read"
+    [ -z "${4-}" ] || printf 'issue=%s#%s\nlogin=w\n' "$4" "$2" > "$KOTO_BOARD_DIR/sessions/$1/ctx/work__take_read"
+}
+# bt_child_result <child> <pr-url>: the finished child's result names <pr-url>.
+bt_child_result() {
+    mkdir -p "$KOTO_BOARD_DIR/status"
+    jq -nc --arg p "$2" '{current_state: "done", is_terminal: true, result: {status: "success", payload: {pr: $p}}}' > "$KOTO_BOARD_DIR/status/$1.json"
 }
 
 # bt_merged <state> <files-json>: pull request #12's view, and the default
@@ -244,12 +276,14 @@ bt_table_body() {
     printf '| architect | sonnet | comment-101 | pass | %s |\n| maintainer | sonnet | comment-102 | pass | %s |\n| pragmatic | sonnet | comment-103 | %s | %s |\n' "$r" "$r" "$v" "$r"
 }
 # bt_prview <merge-state> [body-file]: pull request #12's view for land-check
-# (default body: bt_body).
+# (default body: bt_body), its head branch feat/x in acme/widgets.
 bt_prview() {
     local b
     if [ -n "${2-}" ]; then b=$(cat "$2"); else b=$(bt_body); fi
     jq -nc --arg s "$1" --arg b "$b" \
         '{mergeStateStatus: $s, body: $b, title: "feat(land): read the round", baseRefName: "main",
+          headRefName: "feat/x", headRepository: {name: "widgets", nameWithOwner: "acme/widgets"},
+          headRepositoryOwner: {login: "acme"},
           files: [{path: "skills/x.sh", additions: 1, deletions: 0}]}' > "$GH_BOARD_DIR/prview-12.out"
 }
 

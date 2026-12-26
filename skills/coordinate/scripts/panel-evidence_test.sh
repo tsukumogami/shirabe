@@ -5,8 +5,9 @@
 #
 # Covers: a well-formed round (a failing seat still ok); each malformed reason
 # in its order; the optional level (each code level and jury ok and echoed, no
-# key without one, a non-string or unknown level malformed) and the jury table
-# --jury reads; stdin and a file argument; a body with a Review panel table
+# key without one, a non-string or unknown level malformed); the optional unit
+# (echoed, its issue optional, no key without one, any other form malformed)
+# and the jury table --jury reads; stdin and a file argument; a body with a Review panel table
 # read as a round (shape) and refused without --round (usage); an unreadable
 # file and usage.
 #
@@ -87,6 +88,23 @@ eq "a null level, written out, reads as none" ok "$(field "$(rparse "$(leveled n
 eq "a jury the table doesn't name (jury:plan): level" "malformed level 0" "$(rreason "$(leveled '"jury:plan"' "$(round "$H" "$S1" "$S2")")")"
 eq "a level case-folded differently (Jury:Design): level" "malformed level 0" "$(rreason "$(leveled '"Jury:Design"' "$(round "$H" "$S1" "$S2")")")"
 eq "seat rules run before the level" "malformed verdict 1" "$(rreason "$(leveled '"jury:plan"' "$(round "$H" architect:sonnet:agent-a1:ok)")")"
+
+echo "== unit =="
+# of_unit <unit-json> [round]: the round with a unit.
+R3=$(round "$H" "$S1" "$S2" "$S3")
+of_unit() { printf '%s' "${2:-$R3}" | jq -c --argjson u "$1" '. + {unit: $u}'; }
+U='{"repo":"acme/wid.gets","branch":"fix/a b","issue":"acme/wid.gets#7"}'
+eq "a unit is echoed" "$U" "$(field "$(rparse "$(of_unit "$U")")" '.unit | tojson')"
+U='{"repo":"acme/widgets","branch":"feat/x"}'
+eq "  ... with no issue, no issue key" "$U" "$(field "$(rparse "$(of_unit "$U")")" '.unit | tojson')"
+eq "a round with no unit prints no unit key" false "$(field "$(rparse "$R3")" 'has("unit")')"
+for U in null '"acme/widgets"' '[]' '{}' '{"repo":"acme/widgets"}' '{"branch":"feat/x"}' \
+    '{"repo":"widgets","branch":"feat/x"}' '{"repo":"a/b/c","branch":"feat/x"}' '{"repo":7,"branch":"feat/x"}' \
+    '{"repo":"acme/widgets","branch":""}' '{"repo":"acme/widgets","branch":"a\nb"}' '{"repo":"acme/widgets","branch":null}' \
+    '{"repo":"acme/widgets","branch":"x","issue":null}' '{"repo":"acme/widgets","branch":"x","issue":"#7"}'; do
+    eq "a unit written $U: unit" "malformed unit 0" "$(rreason "$(of_unit "$U")")"
+done
+eq "the level's rule runs before the unit's" "malformed level 0" "$(rreason "$(of_unit null "$(leveled 2 "$R3")")")"
 
 echo "== the jury table =="
 eq "--jury jury:design: two seats, design documents" '2 ^docs/designs/design-[^/]*\.md$' "$(bash "$PE" --jury jury:design | jq -r '"\(.size) \(.documents)"')"

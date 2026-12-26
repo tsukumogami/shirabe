@@ -299,6 +299,7 @@ fn answer_help_holds_no_option_for_text() {
             "--typed",
             "--option",
             "--words",
+            "--typed-turn",
             "--read-timeout",
             "--call-timeout",
             "-h"

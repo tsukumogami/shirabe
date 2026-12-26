@@ -547,9 +547,9 @@ replaces the pick. A reply they typed
 (`--typed`) can't be recorded once its turn ends: if the retry doesn't record
 it, tell them the question has to be asked again, and present it again in a
 later turn. An `answer` refused with exit 1 and field `key` because the raising
-machine can't be told (koto left part of its tree unread, say) prints no retry:
-for a pick, run the same command again once that read works; for a typed reply,
-ask again. For `settle`, keep the command and run it once koto answers, with
+machine can't be told (koto left part of its tree unread, say) carries a
+`retry_command` for a pick: run it once that read works, allowing the seconds
+the message names. For a typed reply it carries none: ask again. For `settle`, keep the command and run it once koto answers, with
 the `SHIRABE_KOTO_CALL_TIMEOUT` its message names set in front when koto is no
 quicker.
 

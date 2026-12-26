@@ -21,7 +21,8 @@
 #     since any skill's cases can depend on those, or is the gate's own
 #     workflow, .github/workflows/check-skill-gate.yml, so a change to how
 #     the gate runs is tried on every case before it merges. The suites part
-#     leaves this out.
+#     leaves this out. On macOS it runs two cases at once (`--jobs 2`),
+#     elsewhere one at a time (CASE_ARGS, below).
 #
 # The suites part (SKILL_GATE_PART=suites) selects more widely, because it is
 # the one place a skill's script suites run on Linux: a skill is also selected
@@ -383,6 +384,14 @@ if [ "${SKILL_GATE_PART:-}" = suites ] && ! command -v shirabe >/dev/null 2>&1; 
     put_shirabe_on_path
 fi
 
+# CASE_ARGS: how `script-cases --all` is called. Two cases at once on macOS,
+# where one at a time takes 40 to 52 minutes and one case at most 167 of its
+# 300 seconds (eleven runs of the skill-gate job, December 2026); one elsewhere,
+# where nobody has measured a gain. Four at once took cases past their limit on
+# the hosted macOS runner (check-skill.sh's default_jobs); nobody has tried three.
+CASE_ARGS=(--all)
+[ "$(uname -s)" != Darwin ] || CASE_ARGS=(--all --jobs 2)
+
 TOTAL=0
 PASSED=0
 FAILED=""
@@ -400,8 +409,8 @@ while IFS= read -r check <&3; do
             resolve_tree_shirabe
             rc=$?
             case "$rc" in
-                0) SHIRABE_BIN="$TREE_SHIRABE" python3 scripts/lib/script-cases.py --all </dev/null; rc=$? ;;
-                1) python3 scripts/lib/script-cases.py --all </dev/null; rc=$? ;;
+                0) SHIRABE_BIN="$TREE_SHIRABE" python3 scripts/lib/script-cases.py "${CASE_ARGS[@]}" </dev/null; rc=$? ;;
+                1) python3 scripts/lib/script-cases.py "${CASE_ARGS[@]}" </dev/null; rc=$? ;;
             esac
             ;;
     esac

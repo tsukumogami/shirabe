@@ -58,6 +58,9 @@ body=""
 filter=""
 status=""
 since=""
+event=""
+branch=""
+per_page=30
 prev=""
 for a in "$@"; do
     [ "$prev" = "--jq" ] && jqf=$a
@@ -65,6 +68,9 @@ for a in "$@"; do
     case "$a" in body=@*) body=${a#body=@} ;; esac
     case "$a" in
         status=*) status=${a#status=} ;;
+        event=*) event=${a#event=} ;;
+        branch=*) branch=${a#branch=} ;;
+        per_page=*) per_page=${a#per_page=} ;;
         "created=>="*) since=${a#created=>=} ;;
     esac
     prev=$a
@@ -109,6 +115,21 @@ case "$*" in
         fails push-list
         jq -s --arg s "$status" --arg c "$since" \
             '{workflow_runs: map(select(.conclusion == $s and .created_at >= $c))}' "$STUB_DIR/push" | out ;;
+    *"/actions/jobs/"*"/logs"*)
+        # A job's log. $STUB_DIR/old-gh makes this a gh without the flag, and a
+        # log refused by name fails alone.
+        if [ -f "$STUB_DIR/old-gh" ]; then
+            case "$*" in *--allow-escape-sequences*) echo "unknown flag: --allow-escape-sequences" >&2; exit 1 ;; esac
+        fi
+        jid=$*; jid=${jid#*/actions/jobs/}; jid=${jid%%/*}
+        fails "log-$jid"
+        cat "$STUB_DIR/log-$jid" ;;
+    *"/compare/"*)
+        # The gate's commit against the failing one: ahead, unless the case
+        # wrote another answer for that gate run.
+        fails compare
+        gid=$*; gid=${gid##*...}; gid=${gid%% *}; gid=${gid##*c}
+        jq -n --arg s "$(cat "$STUB_DIR/compare-$gid" 2>/dev/null || echo ahead)" '{status: $s}' | out ;;
     *"/check-runs/"*"/annotations"*)
         fails annotations
         jid=$*; jid=${jid#*/check-runs/}; jid=${jid%%/*}
@@ -119,6 +140,14 @@ case "$*" in
     *"/actions/workflows/macos-floor.yml/dispatches"*)
         fails dispatch
         echo dispatched >>"$STUB_DIR/dispatched" ;;
+    *"/actions/workflows/check-skill-gate.yml/runs"*)
+        # The skill gate's runs, workflow 99 here: event, branch, status,
+        # created and per_page are applied as GitHub's, newest first.
+        fails gate-runs
+        jq -s --arg s "$status" --arg c "$since" --argjson n "$per_page" --arg e "$event" --arg b "$branch" \
+            '{workflow_runs: (map(select(.workflow_id == 99 and .conclusion == $s and .created_at >= $c
+                and ($e == "" or .event == $e) and ($b == "" or .head_branch == $b)))
+              | sort_by(.created_at) | reverse | .[0:$n])}' "$STUB_DIR/push" | out ;;
     *"/actions/workflows/"*"/runs "*)
         fails workflow-runs
         wid=$*; wid=${wid#*/actions/workflows/}; wid=${wid%%/*}
@@ -1068,10 +1097,12 @@ fi
 push() {
     local rec
     rec=$(jq -n -c --argjson id "$1" --arg at "$(iso "$2")" --argjson w "$3" --arg c "$4" --argjson a "${5:-1}" \
-        '{id: $id, run_attempt: $a, head_sha: ("c" * (40 - ($id | tostring | length)) + ($id | tostring)),
+        --arg e "${PUSH_EVENT:-push}" --arg b "${PUSH_BRANCH:-main}" \
+        '{id: $id, event: $e, head_branch: $b, run_attempt: $a, head_sha: ("c" * (40 - ($id | tostring | length)) + ($id | tostring)),
           workflow_id: $w, name: "Workflow \($w)", created_at: $at,
           status: (if $c == "running" then "in_progress" else "completed" end),
-          conclusion: (if $c == "running" then null else $c end)}')
+          conclusion: (if $c == "running" then null else $c end),
+          html_url: "https://github.com/owner/repo/actions/runs/\($id)"}')
     touch "$CASE/push"
     jq -c --argjson id "$1" 'select(.id != $id)' "$CASE/push" >"$CASE/push.next"
     printf '%s\n' "$rec" >>"$CASE/push.next"
@@ -1599,6 +1630,435 @@ else
     fail "push failures, workflow runs refused (rc=$RC): $OUT"
 fi
 
+# --- The two jobs the skill gate stands in for on main ---
+
+# The lines of a log the watchdog reads, each printed by the statement of the
+# script that prints it: a line reworded there turns the cases below red.
+FLOOR="$SCRIPT_DIR/check-bash-floor.sh"
+CHECK_SKILL="$SCRIPT_DIR/check-skill.sh"
+printed() { # printed <file> <text of its echo>: that echo statement, alone
+    local line
+    line=$(grep -F -- "echo \"$2" "$1")
+    if [ "$(printf '%s\n' "$line" | grep -c .)" != 1 ]; then
+        echo "FAIL: $1 has no single line that prints: $2" >&2
+        exit 1
+    fi
+    line="echo ${line#*echo }"
+    printf '%s\n' "${line%% ;;}"
+}
+L_START=$(printed "$FLOOR" '--- bash 3.2 (') || exit 1
+L_DECLARED=$(printed "$FLOOR" 'check-bash-floor: $suite: $script: self-skipped (declared)') || exit 1
+L_GH=$(printed "$FLOOR" 'check-bash-floor: $suite: $script exited $rc and reached the real gh') || exit 1
+L_RAN=$(printed "$FLOOR" 'check-bash-floor: $suite: ran $ran of $listed listed harnesses (slice') || exit 1
+L_OK=$(printed "$CHECK_SKILL" 'ok: bash ${suites[$NEXT]}') || exit 1
+L_SKIP=$(grep -F 'declared) echo "skip: bash' "$CHECK_SKILL") || exit 1
+L_SKIP=${L_SKIP#*declared) }
+L_SKIP=${L_SKIP%% ;;}
+suite_run_clean() { printf '%s' "$1"; }
+stamp() { sed 's/^/2026-10-22T01:29:27.8877720Z /'; }
+
+# job_id <run>: the id job() gave the last job of a run
+job_id() { echo "$1$(($(wc -l <"$CASE/jobs-$1")))"; }
+# floor_log <run> [ran=<n>] [listed=<n>] [noend] [declared:|gh:]<suite>...: the
+# log of the run's last job, one of the two on the bash floor
+# shellcheck disable=SC2034 # read by the statements above, through eval
+floor_log() {
+    local run=$1 suite=work-on label=/bin/bash script why="a tool it needs is not on PATH" rc=1 a
+    local ran=0 listed="" total=75 SUITE_SLICE=1/2 end=1 forced=""; shift
+    {
+        for a in "$@"; do
+            case "$a" in
+                ran=*) forced=${a#ran=}; continue ;;
+                listed=*) listed=${a#listed=}; continue ;;
+                noend) end=0; continue ;;
+            esac
+            script=${a#gh:}
+            script=${script#declared:}
+            ran=$((ran + 1))
+            eval "$L_START"
+            echo "  FAIL: something in $script"
+            case "$a" in declared:*|gh:declared:*) eval "$L_DECLARED" ;; esac
+            case "$a" in gh:*) eval "$L_GH" ;; esac
+        done
+        listed=${listed:-$ran}
+        ran=${forced:-$ran}
+        [ "$end" = 0 ] || eval "$L_RAN"
+    } | stamp >"$CASE/log-$(job_id "$run")"
+}
+# gate_log <run> [skip:]<suite>...: the log of the run's last job, a gate slice
+# shellcheck disable=SC2034
+gate_log() {
+    local run=$1 suites NEXT=0 reason="yq not on PATH" a; shift
+    {
+        echo "check-skill: work-on, load 3"
+        for a in "$@"; do
+            suites=("${a#skip:}")
+            case "$a" in skip:*) eval "$L_SKIP" ;; *) eval "$L_OK" ;; esac
+        done
+    } | stamp >"$CASE/log-$(job_id "$run")"
+}
+# gate <run> <hours ago> <suite>...: a green gate run on main with one slice on
+# macOS that passed the suites, beside a Linux one
+gate() {
+    local run=$1; push "$run" "$2" 99 success; shift 2
+    job "$run" "skill-gate-suites (ubuntu-latest, 1)" success linux
+    job "$run" "skill-gate-suites (macos-latest, 1)" success
+    gate_log "$run" "$@"
+}
+A=skills/work-on/scripts/a_test.sh
+B=skills/work-on/scripts/b_test.sh
+JOB="test-work-on-scripts (1)"
+# failed <suite>...: a recorded failure of JOB in run 101, its log as given
+failed() {
+    fresh
+    push 101 9 7 failure
+    job 101 "$JOB" failure
+    floor_log 101 "$@"
+    pass_over
+    keep
+}
+stays() { # stays <what> [text the pass prints]: exit 0, the entry still open
+    if [ "$RC" -eq 0 ] && none closed && none commented && has "0 new failure(s), 1 open" \
+        && ! grep -q '^Passed since' <<<"$OUT" && has "${2:-1 open}"; then
+        pass "skill gate: $1"
+    else
+        fail "skill gate: $1 (rc=$RC): $OUT"
+    fi
+}
+clears() { # clears <what> <gate run>: the entry comes off, with that run's link
+    if [ "$RC" -eq 0 ] && did closed && did commented && [ "$(entries patched)" = 0 ] \
+        && grep -qF "passed in the skill gate at commit \`ccccccccc\`: [the run that passed](https://github.com/owner/repo/actions/runs/$2)" "$CASE/commented"; then
+        pass "skill gate: $1"
+    else
+        fail "skill gate: $1 (rc=$RC): $OUT"
+    fi
+}
+
+failed "$A" "$B"
+gate 102 6 "$A" "$B"
+pass_over
+clears "an entry comes off when a green gate run passed every suite the failed job ran, and the comment links that run" 102
+
+# The gate's run of the failing push: the same suites, failed and passed.
+failed "$A" "$B"
+gate 102 9 "$A" "$B"
+echo identical >"$CASE/compare-102"
+pass_over
+stays "a gate run at the failing commit itself doesn't clear: nothing was fixed"
+if grep -q '/compare/' "$CASE/calls"; then
+    pass "  ... and that run was among those the pass compared"
+else
+    fail "skill gate: the run at the failing commit was never compared: $(cat "$CASE/calls")"
+fi
+gate 103 5 "$A" "$B"
+pass_over
+clears "  ... and one at a newer commit does" 103
+
+JOB="test-coordinate-scripts (2)"
+WRAPPED=skills/coordinate/legacy-import/legacy-import_test.sh
+WRAPPER=skills/coordinate/scripts/legacy-import_test.sh
+failed "$WRAPPED"
+gate 102 6 "$WRAPPER"
+pass_over
+clears "  ... and for test-coordinate-scripts, whose legacy-import suite the gate runs through its wrapper" 102
+failed "$WRAPPED"
+gate 102 6 "$A"
+pass_over
+stays "  ... but not when the gate ran neither"
+if grep -qF "\"wrapped\": {\"$WRAPPED\":" "$SCRIPT_DIR/check-ci-layout.sh" \
+    && [ "$(grep -A1 -F '"wrapped": {"' "$SCRIPT_DIR/check-ci-layout.sh" | grep -cF "\"$WRAPPER\"")" = 1 ] \
+    && [ "$(grep -cE '"wrapped": \{"|_test\.sh":$' "$SCRIPT_DIR/check-ci-layout.sh")" = 1 ] \
+    && grep -qxF "WRAPPED_SUITE=$WRAPPED" "$SCRIPT" && grep -qxF "SUITE_WRAPPER=$WRAPPER" "$SCRIPT"; then
+    pass "skill gate: the wrapped suite is the one pair check-ci-layout.sh knows"
+else
+    fail "skill gate: the wrapped suites in check-ci-layout.sh and the watchdog differ"
+fi
+failed "$WRAPPED" scripts/lib/squash-message_test.sh
+gate 102 6 "$WRAPPER"
+pass_over
+stays "a slice that ran scripts/lib/squash-message_test.sh, which the gate doesn't run, stays" "squash-message_test.sh; its entry stays"
+
+JOB="test-work-on-scripts (1)"
+failed "$A" "$B"
+gate 102 6 "$A"
+pass_over
+stays "an entry stays when the gate didn't run one of the job's suites, and the pass names it" "among them $B"
+
+failed "$A" "$B"
+gate 102 6 "$A" "skip:$B"
+pass_over
+stays "a suite the gate skipped hasn't passed" "among them $B"
+failed "$A" "$B"
+gate 102 6 "$A" "$B" "skip:$B"
+pass_over
+stays "  ... nor has one it skipped in one place and passed in another" "among them $B"
+
+failed "$A" "$B"
+gate 102 6 "$A"
+gate 103 5 "$B"
+pass_over
+stays "two gate runs with half the suites each don't add up"
+
+failed "$A" "$B"
+gate 102 6 "$A"
+job 102 "skill-gate-suites (macos-latest, 2)" success
+gate_log 102 "$B"
+pass_over
+clears "the slices of one gate run do" 102
+
+failed "$A" "$B"
+gate 102 6 "$A"
+job 102 "skill-gate-suites (ubuntu-latest, 2)" success linux
+gate_log 102 "$B"
+job 102 test-check-skill success
+gate_log 102 "$B"
+pass_over
+stays "a pass on Linux, or printed by another macOS job, doesn't count" "among them $B"
+
+failed "skills/work-on/scripts/a_test.sh"
+gate 102 6 skills/other/scripts/a_test.sh
+pass_over
+stays "a suite of the same name in another folder doesn't count"
+
+for ended in failure cancelled skipped running; do
+    failed "$A"
+    gate 102 6 "$A"
+    push 102 6 99 "$ended"
+    # What a red or cancelled run reports about its own macOS jobs isn't
+    # this case's subject.
+    job 102 "skill-gate (macos-latest)" skipped
+    pass_over
+    stays "a gate run that ended $ended doesn't clear, whatever its suites did"
+done
+
+for ended in failure cancelled skipped; do
+    failed "$A"
+    push 102 6 99 success
+    job 102 "skill-gate-suites (macos-latest, 1)" "$ended"
+    gate_log 102 "$A"
+    pass_over
+    stays "a macOS job of the gate that ended $ended doesn't clear, though its run is green" "among them $A"
+done
+
+failed "$A"
+PUSH_EVENT=pull_request gate 102 6 "$A"
+pass_over
+stays "a pull request's gate run doesn't clear, whatever commit it is at"
+failed "$A"
+PUSH_BRANCH=other gate 102 6 "$A"
+pass_over
+stays "  ... nor does a push run on another branch"
+
+for how in behind diverged; do
+    failed "$A"
+    gate 102 6 "$A"
+    echo "$how" >"$CASE/compare-102"
+    pass_over
+    stays "a gate run at a commit that is $how doesn't clear"
+done
+
+failed "$A"
+gate 100 12 "$A"
+pass_over
+stays "a gate run from before the failing push doesn't clear"
+
+failed "declared:$B" "$A"
+gate 102 6 "$A"
+pass_over
+clears "a suite the failed job skipped as declared needs no pass" 102
+failed "gh:declared:$B" "$A"
+gate 102 6 "$A"
+pass_over
+stays "  ... unless the guard on gh failed it all the same" "among them $B"
+failed "declared:$A"
+gate 102 6 "$A"
+pass_over
+stays "a job that only skipped names no suite that failed" "names no suite that can have failed"
+
+failed noend "$A"
+gate 102 6 "$A" "$B"
+pass_over
+stays "a job that stopped before the end of its list stays, and the pass says why" "::warning::can't tell which suites $JOB ran: its log has no line"
+failed listed=2 "$A"
+gate 102 6 "$A" "$B"
+pass_over
+stays "  ... and one that ran fewer suites than its list has" "it ran 1 of its 2 listed suites"
+failed ran=2 listed=2 "$A"
+gate 102 6 "$A" "$B"
+pass_over
+stays "  ... and one whose log names fewer suites than it says it ran" "names 1 suites and says it ran 2"
+
+failed "$A"
+gate 102 6 "$A"
+sed 's/ok: bash/passed: bash/' "$CASE/log-1022" >"$CASE/log" && mv "$CASE/log" "$CASE/log-1022"
+pass_over
+stays "a gate log with its result lines reworded clears nothing, and the pass names the suite it misses" "among them $A"
+failed "$A"
+gate 102 6 "$A"
+sed 's/--- bash 3.2/=== bash 3.2/' "$CASE/log-1011" >"$CASE/log" && mv "$CASE/log" "$CASE/log-1011"
+pass_over
+stays "  ... and so does a failed job's log" "names 0 suites"
+
+for call in gate-runs compare log-1011 log-1022; do
+    failed "$A"
+    gate 102 6 "$A"
+    : >"$CASE/fail-$call"
+    pass_over
+    stays "an entry stays when the read of $call fails: a warning, exit 0" "::warning::"
+    rm "$CASE/fail-$call"
+    pass_over
+    clears "  ... and the next pass, which can read it, clears it" 102
+done
+failed "$A"
+gate 102 6 "$A"
+echo maybe >"$CASE/compare-102"
+pass_over
+stays "an answer to the comparison that isn't known is no answer" "::warning::could not tell whether"
+failed "$A"
+gate 102 6 "$A"
+: >"$CASE/fail-jobs"
+pass_over
+stays "an entry stays when the gate run's jobs can't be read" "::warning::could not read the jobs or logs"
+failed "$A"
+gate 102 6 "$A"
+pass_over WATCHDOG_GATE_SECONDS=0
+stays "past its time the pass reads nothing of the gate's, says so and exits 0" "::warning::no time left to read"
+if ! has "could not list" && ! grep -q 'check-skill-gate' "$CASE/calls"; then
+    pass "  ... and doesn't call it a failed read"
+else
+    fail "skill gate: past its time (calls: $(cat "$CASE/calls")): $OUT"
+fi
+# Time that runs out in the middle: the comparison never comes back.
+mkdir "$T/late" || exit 1
+cat >"$T/late/timeout" <<'TIMEOUT'
+#!/usr/bin/env bash
+shift
+case "$*" in
+    */compare/*) /bin/sleep 11; exit 124 ;;
+esac
+exec "$@"
+TIMEOUT
+chmod +x "$T/late/timeout" || exit 1
+failed "$A"
+gate 102 6 "$A"
+gate 103 5 "$A"
+pass_over PATH="$T/late:$T/bin:$PATH" WATCHDOG_GATE_SECONDS=10
+stays "time that runs out between two gate runs keeps the entry" "::warning::no time left to read"
+if [ "$(grep -c '::warning::' <<<"$OUT")" = 1 ]; then
+    pass "  ... and is said once"
+else
+    fail "skill gate: time that ran out isn't said once: $OUT"
+fi
+
+# Each read of the gate's is cut off by timeout, where the host has it.
+mkdir "$T/timed" || exit 1
+cat >"$T/timed/timeout" <<'TIMEOUT'
+#!/usr/bin/env bash
+echo "$*" >>"$STUB_DIR/timed"
+shift
+exec "$@"
+TIMEOUT
+chmod +x "$T/timed/timeout" || exit 1
+failed "$A"
+gate 102 6 "$A"
+pass_over PATH="$T/timed:$T/bin:$PATH"
+clears "with timeout on the host the pass clears the entry all the same" 102
+if grep -E 'check-skill-gate|/compare/|/logs|/runs/102/jobs' "$CASE/calls" | sed 's/^/60 gh /' | cmp -s - "$CASE/timed" \
+    && [ "$(wc -l <"$CASE/timed")" -eq 5 ]; then
+    pass "skill gate: every read made for the gate is cut off after a minute"
+else
+    fail "skill gate: reads with no cut-off (calls: $(cat "$CASE/calls")): $(cat "$CASE/timed")"
+fi
+
+failed "$A"
+: >"$CASE/old-gh"
+gate 102 6 "$A"
+pass_over
+clears "a gh that doesn't know --allow-escape-sequences reads the logs without it" 102
+
+failed "$A" "$B"
+gate 102 6 "$A"
+pass_over
+keep
+pass_over
+if [ "$RC" -eq 0 ] && quiet && ! grep -qE '/logs|/compare/|/runs/102/jobs' "$CASE/calls"; then
+    pass "skill gate: a gate run an entry was held against isn't read again, and nothing is written"
+else
+    fail "skill gate: a gate run read twice (rc=$RC, calls: $(cat "$CASE/calls")): $OUT"
+fi
+gate 103 5 "$A" "$B"
+pass_over
+clears "  ... and a newer one still clears it" 103
+
+# The most calls a pass makes: the bound the script's header states.
+failed "$A" "$B"
+for id in 102 103 104 105 106 107 108; do gate "$id" 5 "$A"; done
+pass_over
+if [ "$(grep -c '/actions/workflows/check-skill-gate.yml/runs' "$CASE/calls")" = 1 ] \
+    && [ "$(grep -c '/compare/' "$CASE/calls")" = 5 ] && [ "$(grep -c '/logs' "$CASE/calls")" = 6 ]; then
+    pass "skill gate: a pass reads the five newest green gate runs, each log once, and the failed job's log once"
+else
+    fail "skill gate: calls of one pass (rc=$RC): $(cat "$CASE/calls")"
+fi
+
+fresh
+push 101 9 7 failure
+job 101 "$JOB" failure
+floor_log 101 "$A"
+job 101 "test-execute-scripts (1)" failure
+floor_log 101 "$A"
+job 101 "test-work-on-scripts-extra" failure
+floor_log 101 "$A"
+pass_over
+keep
+gate 102 6 "$A"
+pass_over
+if [ "$RC" -eq 0 ] && none closed && did patched && [ "$(entries patched)" = 2 ] \
+    && ! grep -qF "/ \`$JOB\`" "$CASE/patched" && ! grep -q '/actions/jobs/101[23]/logs' "$CASE/calls"; then
+    pass "skill gate: every other job's entry stays, though the gate passed its suites, and its log isn't read"
+else
+    fail "skill gate: other jobs' entries (rc=$RC): $OUT"
+fi
+fresh
+push 101 9 7 failure
+job 101 "test-execute-scripts (1)" failure
+pass_over
+keep
+gate 102 6 "$A"
+pass_over
+if [ "$RC" -eq 0 ] && quiet && ! grep -qE '/logs|/compare/|check-skill-gate' "$CASE/calls"; then
+    pass "skill gate: with no entry of the two jobs, the gate isn't read at all"
+else
+    fail "skill gate: read for another job (rc=$RC, calls: $(cat "$CASE/calls")): $OUT"
+fi
+
+failed "$A"
+push 103 5 7 success
+job 103 "$JOB" success
+pass_over
+if [ "$RC" -eq 0 ] && did closed && grep -qF '[the job that passed](' "$CASE/commented" && ! grep -q 'check-skill-gate' "$CASE/calls"; then
+    pass "skill gate: an entry of the two still comes off when its own job passes at a newer commit"
+else
+    fail "skill gate: own job's pass (rc=$RC): $OUT"
+fi
+
+fresh
+push 101 9 7 failure
+job 101 "$JOB" failure
+floor_log 101 "$A"
+gate 102 6 "$A"
+pass_over
+if [ "$RC" -eq 0 ] && did created && [ "$(entries created)" = 1 ] \
+    && grep -qF 'read in its log which suite failed, and close by hand once that suite has passed on macOS since' "$CASE/created" \
+    && grep -qF 'also comes off when a push run of the skill gate, at a newer commit that contains the failing one, passed on macOS every suite the job had started; the comment then links that run' "$CASE/created"; then
+    pass "skill gate: a failure this pass found is reported, though the gate has passed it already"
+else
+    fail "skill gate: a fresh failure (rc=$RC): $OUT"
+fi
+keep
+pass_over
+clears "  ... and the next pass clears it" 102
+
 fresh
 RC=0
 OUT=$(env PATH="$T/bin:$PATH" STUB_DIR="$CASE" GITHUB_REPOSITORY=owner/repo bash "$SCRIPT" --bogus 2>&1) || RC=$?
@@ -1607,6 +2067,29 @@ if [ "$RC" -eq 2 ] && [ ! -f "$CASE/calls" ]; then
 else
     fail "unknown argument (rc=$RC): $OUT"
 fi
+
+# --- The names it knows other workflows by --------------------------------
+
+# value <name>: what the script sets the variable to
+value() { grep "^$1=" "$SCRIPT" | cut -d= -f2- | tr -d "'"; }
+FLOWS="$SCRIPT_DIR/../.github/workflows"
+GATE_FLOW="$FLOWS/$(value GATE_WORKFLOW)"
+if [ -f "$GATE_FLOW" ] && grep -qxF "  skill-gate-suites:" "$GATE_FLOW" \
+    && sed -n '/^  skill-gate-suites:$/,/^    steps:$/p' "$GATE_FLOW" | grep -qF '"macos-latest"' \
+    && grep -qE "$(value GATE_JOBS)" <<<"skill-gate-suites (macos-latest, 1)" \
+    && ! grep -qE "$(value GATE_JOBS)" <<<"skill-gate-suites (ubuntu-latest, 1)"; then
+    pass "the skill gate's workflow and macOS jobs have the names the script looks for"
+else
+    fail "the skill gate's workflow or macOS jobs don't have the names the script looks for"
+fi
+for name in work-on coordinate; do
+    if grep -qxF "  test-$name-scripts:" "$FLOWS/check-$name-scripts.yml" \
+        && grep -qE "$(value GATED_JOBS)" <<<"test-$name-scripts (1)"; then
+        pass "check-$name-scripts.yml's job has the name the script looks for"
+    else
+        fail "check-$name-scripts.yml has no job of the name the script looks for"
+    fi
+done
 
 # --- The workflow that runs it -------------------------------------------
 

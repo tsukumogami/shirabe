@@ -53,6 +53,11 @@
 #       in the newest earlier attempt that
 #       ran it (a held skip), and the
 #       hosted-of-record route is closed
+#       the commit changes a coverage unit's   verification/definition-changed
+#       definition (outcome
+#       definition-changed: nothing ran it
+#       here), and the hosted-of-record route
+#       is closed
 #   3   no map, or a map that selects nothing, verification/no-map
 #       and no test entry point to run in its
 #       place (run-verification.sh runs the
@@ -76,6 +81,10 @@
 #       re-run (rerun with a reason, under the
 #       cap), take the route (hosted_of_record
 #       with a reason), go back to fix, or stop
+#       the commit changes a unit's            verification/definition-changed
+#       definition, every other check passed,
+#       and the route is open: the same hold,
+#       with no re-run to ask for
 #   2   the result could not be read, or recorded in koto context, or
 #       verification_attempts could not be read from koto context (a missing
 #       key is not a failed read), or the supervisor stopped before every
@@ -113,6 +122,15 @@
 # ended: 1 for a failure, 4 for a timeout. A failure in the current attempt
 # outranks it, and closes the route. Timeouts of this attempt whose own route is
 # closed stay at 4 whatever else is held.
+#
+# A definition-changed record (a coverage unit the local runner won't start,
+# since it takes a unit's definition from the default branch and the commit
+# changes this one) is neither a pass nor a failure. It takes the
+# hosted-of-record route under conditions of its own (verification-route.sh,
+# "A changed unit"), and only when every other check passed. With the route
+# closed it exits 1, so that the run goes back to implementation: a change to
+# the commit can put it right, and so can a re-run when the route is closed only
+# because another check timed out.
 #
 # Two things leave the script unsure: an outcome it doesn't know, and a
 # skipped check whose earlier attempts can't be read. Neither is ever a pass.
@@ -154,7 +172,7 @@
 # The re-run ledger, `verification_attempts`, is read through --session only
 # when the result could route to 1 or to 5. To 1: a failed command is present
 # and verification/command-failed is at `block`. To 5: the only causes at
-# `block` are timeouts and held skips and the hosted-of-record route is open, which is why
+# `block` are timeouts, held skips and changed units and the hosted-of-record route is open, which is why
 # the route's open check runs before anything is recorded. A pass and exits 3
 # and 4 (a timed-out check with the route closed included) never read it, so a
 # koto failure can't change them, unless the result skipped a check (below). A failed read holds the gate (exit 2) before anything is
@@ -175,7 +193,9 @@
 # exit 1 for a held skip with nothing failed, the ledger is read again for the
 # message alone: `eligible` (a check timed out beside the skip) names
 # implementation_status: verification_rerun first, and `over-cap` says the cap
-# is spent. On exit 5, `eligible` offers verification_status: rerun beside
+# is spent. On exit 1 for a changed unit with nothing failed, the same read picks
+# between offering that re-run, for the check that timed out beside it, and not.
+# On exit 5, `eligible` offers verification_status: rerun beside
 # hosted_of_record, fix and blocked, and for a stop at the total budget says a
 # re-run can take up to two more hours; `over-cap` says the cap is spent and
 # offers only the other three. A ledger that reads but doesn't parse keeps the
@@ -187,7 +207,7 @@
 set -u
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-RULE_IDS="verification/command-failed verification/no-map verification/bad-map verification/needs-person verification/timed-out verification/runaway verification/not-started verification/dirty-tree"
+RULE_IDS="verification/command-failed verification/no-map verification/bad-map verification/needs-person verification/timed-out verification/runaway verification/not-started verification/dirty-tree verification/definition-changed"
 RESULT_SCHEMA=shirabe-verification-result/v1
 
 usage() {
@@ -338,6 +358,38 @@ cv_held_message() {
     esac
 }
 
+# cv_changed_names: the changed units' ids, cleaned, joined by commas.
+cv_changed_names() {
+    jq -r "$VE_CLEAN_JQ"' [.commands[] | select(.outcome == "definition-changed") | .check // .id | clean] | join(", ")' "$RESULT"
+}
+
+# cv_changed_message: exit 1's line for changed units when nothing failed in
+# this attempt. As in cv_held_message, a ledger that can't be read here only
+# offers no re-run.
+cv_changed_message() {
+    local elig="" lead ways
+    lead="check-verification: the commit changes the definition of $(cv_changed_names), so the local runner did not run it:"
+    lead="$lead that is no pass and no failure, and the lines above say why its hosted job can't settle it either."
+    ways="a change to the commit that answers those lines, landing the definition's change on the default branch first,"
+    ways="$ways or implementation_status: blocked with the reason in rationale."
+    if cv_ledger_read; then
+        elig=$(verification_eligibility "$RESULT" "$LEDGER_FILE")
+    fi
+    case "$elig" in
+        eligible)
+            echo "$lead A check timed out in this attempt, so implementation_status: verification_rerun with the" \
+                "reason in rationale runs the suite again at this head (at most $VE_CAP re-runs per head and" \
+                "merge-base). The other ways out are $ways" >&2
+            ;;
+        over-cap)
+            echo "$lead A re-run request is refused, since the re-run cap is spent:" \
+                "$(verification_attempts_at "$LEDGER_FILE" "$HEAD_SHA" "$MB") attempts are already archived at this" \
+                "head and merge-base. The ways out are $ways" >&2
+            ;;
+        *) echo "$lead A re-run at this head would refuse it again. The ways out are $ways" >&2 ;;
+    esac
+}
+
 # cv_held_closed_message: exit 4's line when the closed route leaves a held
 # skip of a timed-out check unanswered.
 cv_held_closed_message() {
@@ -352,7 +404,11 @@ cv_hold_message() {
     local elig="" lead three
     lead="check-verification: a check timed out, none failed, and the hosted-of-record route is open, so the run holds here."
     three="verification_status: hosted_of_record with the reason in detail (public text: it reaches the pull"
-    if [ "$CV_HELD" = "[]" ]; then
+    if [ "$CV_CHANGED" -eq 1 ]; then
+        lead="check-verification: the commit changes the definition of $(cv_changed_names), so the local runner did not"
+        lead="$lead run it. Every other check passed and the hosted-of-record route is open, so the run holds here."
+        three="$three request body) to settle it on the hosted job that runs it at this head, alone; fix to go back to"
+    elif [ "$CV_HELD" = "[]" ]; then
         three="$three request body) to settle the timed-out checks on their hosted jobs, which what was cut off or"
         three="$three never started here then rests on alone; fix to go back to"
     else
@@ -417,7 +473,7 @@ command -v jq >/dev/null || undecided "jq is not on PATH"
 # RULE_IDS, and a cause the result names that isn't here holds at rf_finding.
 rf_require verification/command-failed verification/no-map verification/bad-map \
     verification/needs-person verification/timed-out verification/runaway \
-    verification/not-started verification/dirty-tree
+    verification/not-started verification/dirty-tree verification/definition-changed
 
 if [ -n "$BASE_REF" ]; then
     LOC=$("$HERE/run-verification.sh" --locate --session "$SESSION" --base-ref "$BASE_REF") || exit 2
@@ -528,8 +584,8 @@ JQ_ERR=$(mktemp "${TMPDIR:-/tmp}/check-verification.XXXXXX") || { JQ_ERR=""; und
 LEDGER_FILE=$(mktemp "${TMPDIR:-/tmp}/check-verification.XXXXXX") || { LEDGER_FILE=""; undecided "could not create a temporary file"; }
 
 # The findings and the verdict, both from the result, in one jq program. Each
-# line is `<code>\t<rule>\t<message>`, the code 4, 3, 1 or T (a timeout,
-# whose exit the route decides), or U with no rule for a record whose outcome
+# line is `<code>\t<rule>\t<message>`, the code 4, 3, 1, T (a timeout) or D
+# (a changed unit), whose exits the route decides, or U with no rule for a record whose outcome
 # isn't known; the verdict is ranked over the lines whose finding printed at
 # block.
 LINES=$(jq -r '
@@ -553,6 +609,8 @@ LINES=$(jq -r '
            elif .runaway then "4\trunaway\tcommand \(.id) [\(argv)] grew past its max_procs and was killed\(logpart)"
            elif .outcome == "passed" or .outcome == "carried" then empty
            elif .outcome == "skipped-no-signoff" then empty
+           elif .outcome == "definition-changed"
+           then "D\tdefinition-changed\tcommand \(.id) [\(argv)] was not run here, so it has not passed: \(.local_ci.reason // "the commit changes its definition")\(logpart)"
            elif (has("outcome") | not) then
                (if .timed_out then "T\ttimed-out\t\(stopped)"
                 elif .exit_status != 0 then "1\tcommand-failed\tcommand \(.id) [\(argv)] exited \(.exit_status)\(logpart)"
@@ -614,7 +672,7 @@ if [ "$CV_HELD" != "[]" ]; then
 fi
 # Which routes the result could take, from each cause's code and its rule's
 # stage: only a cause at `block` chooses the route, as in the ranking below.
-CV_OUT=0 CV_FAIL=0 CV_TIME=0 CV_SKIP=0
+CV_OUT=0 CV_FAIL=0 CV_TIME=0 CV_SKIP=0 CV_CHANGED=0
 while IFS= read -r line; do
     [ -n "$line" ] || continue
     code=${line%%"$TAB"*}
@@ -625,17 +683,23 @@ while IFS= read -r line; do
         1) CV_FAIL=1 ;;
         T) CV_TIME=1 ;;
         F|S) CV_SKIP=1 ;;
+        D) CV_CHANGED=1 ;;
     esac
 done <<EOF
 $LINES
 EOF
 
 # cv_route <timed>: set CV_ROUTE for a result whose causes are timeouts of
-# this attempt (<timed> 1) or held skips: `timed-closed` when the timeouts
-# alone close it, which is 4 as it is with nothing held, else `open` or
-# `closed` for the whole result. VR_CAUSES holds a closed route's causes.
+# this attempt (<timed> 1), held skips or changed units: `timed-closed` when
+# the timeouts alone close it, which is 4 as it is with nothing held, else
+# `open` or `closed` for the whole result. With a changed unit it is only the
+# whole result that is asked, since a timed-out check beside it closes the
+# route but leaves the re-run. VR_CAUSES holds a closed route's causes.
 cv_route() {
-    if [ "$1" -eq 1 ] && ! vr_open_check "$SESSION" "$HEAD_SHA" "$MB" "$RESULT" "$SHARED_BRANCH" "[]"; then
+    if [ "$CV_CHANGED" -eq 1 ]; then
+        CV_ROUTE=closed
+        ! vr_open_check "$SESSION" "$HEAD_SHA" "$MB" "$RESULT" "$SHARED_BRANCH" "$CV_HELD" || CV_ROUTE=open
+    elif [ "$1" -eq 1 ] && ! vr_open_check "$SESSION" "$HEAD_SHA" "$MB" "$RESULT" "$SHARED_BRANCH" "[]"; then
         CV_ROUTE=timed-closed
     elif [ "$1" -eq 1 ] && [ "$CV_HELD" = "[]" ]; then
         CV_ROUTE=open
@@ -646,12 +710,12 @@ cv_route() {
     fi
 }
 
-# A result whose only block-stage causes are timeouts and held skips holds at
+# A result whose only block-stage causes are timeouts, held skips and changed units holds at
 # 5 exactly when the route is open, so the open check runs here, before the
 # record, and the ranking reuses its answer: a timed-out check with the route
 # closed (exit 4) reads no ledger here (vr_held has, if a check was skipped).
 CV_ROUTE=""
-if [ "$CV_FAIL" -eq 0 ] && [ "$CV_OUT" -eq 0 ] && [ $((CV_TIME + CV_SKIP)) -gt 0 ]; then
+if [ "$CV_FAIL" -eq 0 ] && [ "$CV_OUT" -eq 0 ] && [ $((CV_TIME + CV_SKIP + CV_CHANGED)) -gt 0 ]; then
     cv_route "$CV_TIME"
 fi
 # Unsure, and nothing else refuses the result: hold, record nothing. A held
@@ -686,7 +750,7 @@ koto context add "$SESSION" verification_results.json --from-file "$RESULT" >/de
 # Print every finding, and rank the route over the ones that printed at block:
 # rf_finding sets RF_COUNTED to 1 for exactly those, so a cause whose rule is
 # below block reports without choosing the route.
-HELD=0 MAPPED=0 FAILED=0 TIMED=0 SKIP_FAILED=0 SKIP_TIMED=0
+HELD=0 MAPPED=0 FAILED=0 TIMED=0 SKIP_FAILED=0 SKIP_TIMED=0 CHANGED=0
 while IFS= read -r line; do
     [ -n "$line" ] || continue
     code=${line%%"$TAB"*}
@@ -702,6 +766,7 @@ while IFS= read -r line; do
         T) TIMED=1 ;;
         F) SKIP_FAILED=1 ;;
         S) SKIP_TIMED=1 ;;
+        D) CHANGED=1 ;;
     esac
 done <<EOF
 $LINES
@@ -714,13 +779,13 @@ elif [ "$MAPPED" -eq 1 ]; then
     VERDICT=3
 elif [ "$FAILED" -eq 1 ]; then
     VERDICT=1
-elif [ $((TIMED + SKIP_FAILED + SKIP_TIMED)) -gt 0 ]; then
+elif [ $((TIMED + SKIP_FAILED + SKIP_TIMED + CHANGED)) -gt 0 ]; then
     [ -n "$CV_ROUTE" ] || cv_route "$TIMED"
     if [ "$CV_ROUTE" = open ]; then
         VERDICT=5
     else
         VERDICT=4
-        [ "$CV_ROUTE" != closed ] || [ "$SKIP_FAILED" -eq 0 ] || VERDICT=1
+        [ "$CV_ROUTE" != closed ] || [ $((SKIP_FAILED + CHANGED)) -eq 0 ] || VERDICT=1
         [ "$VERDICT" -eq 1 ] || [ "$SKIP_TIMED" -eq 0 ] || cv_held_closed_message
         while IFS= read -r cause; do
             [ -n "$cause" ] && echo "check-verification: the hosted-of-record route is closed: $cause" >&2
@@ -734,7 +799,13 @@ fi
 # hold's values at 5.
 if [ "$VERDICT" -eq 1 ]; then
     [ "$LEDGER_READ" -eq 0 ] || cv_failed_message
-    [ "$FAILED" -eq 1 ] || cv_held_message
+    if [ "$FAILED" -eq 1 ]; then
+        :
+    elif [ "$CHANGED" -eq 1 ]; then
+        cv_changed_message
+    else
+        cv_held_message
+    fi
 elif [ "$VERDICT" -eq 5 ]; then
     cv_hold_message
 fi

@@ -125,6 +125,23 @@ The run exits 16, and the record keeps the same fields under the unit's
 `definition_changed`. Until the change is on the default branch, the hosted
 run is what covers that unit. `--list` shows such a unit as `changed`.
 
+`/work-on` reads that record unit by unit. The units that passed stay
+passed, one that failed stays failed, and the changed one is recorded as
+`definition-changed`, which is neither. At exit 16 a unit without a line in
+the record, or a record that can't be read, never counts as passed. (At exit 1
+or 13 with no readable record, every unit runs in the working tree instead,
+with the command the map has at the merge-base.) The run may then rest
+the changed unit, and only that one, on its hosted job at the same commit,
+and only when the unit's `paths` gained entries and nothing else about the
+check changed. A commit that takes a path away, changes the unit's `run` or
+any other field, or removes the unit gets no such leave, and neither does one
+that changes the hosted job's workflow. The job has to have passed, and its
+log has to show that it ran the unit. An empty `run`, or a `!` in `paths`, is
+a map error, which exits 2, and `/work-on` then runs the unit in the working
+tree with the command the map has at the merge-base, which reads the suite
+list as the branch has it. The conditions are listed in
+`skills/work-on/references/verification-map.md` (A unit the commit changes).
+
 What is compared is the unit as it would run on each side: here, under the
 default branch's map, and on a hosted run, under the tested commit's own.
 That is more than the unit's own entry:
@@ -342,9 +359,11 @@ uses, and holds the unit to it:
 - the job's steps after the list's step are listed as not covered, as is
   each pull-request entry no unit names.
 
-shirabe's ten static-checks units each declare that job's three preparation
-steps, the look for local sign-offs (see "How a sign-off is used in hosted
-CI"), the git identity and the base for path skipping, in `list_setup`. The
+shirabe's 12 static-checks units each declare that job's four preparation
+steps in `list_setup`: the merge with a new base branch, which changes nothing
+unless the pull request was just moved to one, the look for local sign-offs
+(see "How a sign-off is used in hosted CI"), the git identity and the base for
+path skipping. The
 Rust tests are two units of `scripts/ci/build-and-test.list`, split by test
 name so that together they run every test of the workspace once. The
 `cargo-test` unit, the `build-and-test@cargo-test` entry, runs every test
@@ -391,8 +410,8 @@ setup-suites inputs and `list_setup`. An entry no unit names runs only in the
 hosted job. Most of those, `test-skill-session` among them, have no unit because
 they pass without koto and leave out their koto cases, and a unit's `PATH`
 has a koto only where one of its directories happens to hold one: a local
-sign-off could make the hosted job skip cases nobody ran. One,
-`template-waits-engine`, can't pass without koto at all.
+sign-off could make the hosted job skip cases nobody ran. Two,
+`template-waits-engine` and `review-level-engine-class`, can't pass without koto at all.
 [The map's README](../../.claude/shirabe-extensions/README.md#suite-list-entries-whose-koto-cases-need-the-hosted-job)
 names them all.
 
@@ -1228,9 +1247,10 @@ holds the checksums equal for both) and python-build-standalone's
 `install_only` build of CPython 3.15.2.
 So a workstation with another `yq` or `python3` provisions the pinned one
 and runs these units instead of leaving them not run. `rustc` is pinned at
-1.95.0 with a rustup route. `shipped-paths` is the diff half of that entry; the half that
-reads the pull request's description, `shipped-paths@body`, needs the
-description and has no unit. The other hosted checks have no unit yet, so a
+1.95.0 with a rustup route. `shipped-paths` scans the lines a pull request
+adds. The scan of its description is the `public-text` job of
+`validate-pr-body.yml`, which every edit to the text starts, and has no unit;
+that job scans the added lines too, and reads no sign-off. The other hosted checks have no unit yet, so a
 green local run says these pass and nothing about the rest.
 
 `scripts/check-ci-coverage.sh` compares the units with the workflows and lists

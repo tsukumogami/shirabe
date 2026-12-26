@@ -585,7 +585,7 @@ The failed or timed-out command ids and the reason sit in code spans, the head
 is 7 or more hex characters, and the last part is the next attempt's result
 (`passed`, `failed` or `timed out`) when the ledger or `verification_results.json`
 gives one. After `passed` it names each command that attempt skipped
-(`skipped-no-signoff`), so a check that didn't run never reads as one that
+(`skipped-no-signoff` or `definition-changed`), so a check that didn't run never reads as one that
 passed. `check-pr-output.sh --rerun-record` refuses a body that leaves a line
 out, or whose line holds an absolute path or puts an id or the reason outside a
 code span: gate 4b at work-on's `pr_creation`, and gate 14b, through

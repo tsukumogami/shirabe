@@ -30,7 +30,8 @@
 #                 prints whether any command failed in an eligible result, as
 #                 the gate exit that stands for it: 1 when one did, 5 when none
 #                 did and one timed out. The verdict itself can differ on a 5: a
-#                 skip held after a failure routes to 1 with the route closed.
+#                 skip held after a failure routes to 1 with the route closed,
+#                 and so does a timeout beside a unit the commit changes.
 #                 Returns 1, printing nothing, when jq can't read the file
 #   verification_held_skips <result-file> <ledger-file>
 #                 the checks this result skipped (skipped-no-signoff) that an
@@ -62,7 +63,7 @@
 # for it. None of those is ever a clean history. A result that skipped nothing
 # reads no history and holds nothing.
 #
-# A command record is one of four kinds, read the way check-verification.sh
+# A command record is one of five kinds, read the way check-verification.sh
 # ranks it. A record with `outcome` timed out when the outcome is
 # timed-out-limit or timed-out-inside; one without timed out when timed_out
 # is true. A failure is any other record that did not pass, was not skipped,
@@ -77,12 +78,20 @@
 # neither for nor against a re-run: eligibility is judged on the commands that
 # ran, and the fresh suite asks the runner about the skipped one again.
 #
+# The fifth kind is a changed unit: `outcome: definition-changed`, a coverage
+# unit the local runner won't start because the commit changes its definition.
+# Nothing ran, so it counts neither for nor against a re-run either, and a
+# fresh suite at the same head would refuse it again: alone, it is ineligible.
+# As an earlier attempt's record it is no pass, so a check skipped after it is
+# held.
+#
 # verification_eligibility's line:
 #
 #   eligible             the result's status is `done` or `timed-out` (a stop at
 #                        the run's total budget), at least one command failed
 #                        or timed out (or the status is `timed-out`), every
-#                        other command passed or was skipped, no command grew
+#                        other command passed, was skipped or is a changed
+#                        unit, no command grew
 #                        past max_procs or failed to start, a budget stop
 #                        left no command unstarted, and fewer than
 #                        VE_CAP ledger lines are at the result's head and
@@ -98,6 +107,10 @@
 #                                       nothing failed or timed out, and at
 #                                       least one command was skipped: there is
 #                                       no failure to run again
+#                          definition-changed
+#                                       nothing failed or timed out, and the
+#                                       commit changes a unit's definition: a
+#                                       re-run would refuse the unit again
 #                          <status>     the status of a result that is neither
 #                                       `done` nor `timed-out`: attended,
 #                                       dirty-tree, no-map, bad-map,
@@ -162,12 +175,13 @@ def clean: tostring
 VE_RECORD_JQ='
 def flag($k): .[$k] == true;
 def skipped_rec: .outcome == "skipped-no-signoff" and (flag("runaway") | not) and (flag("not_started") | not);
-def passed: (skipped_rec | not) and (.exit_status == 0) and (flag("timed_out") | not)
+def changed_rec: .outcome == "definition-changed" and (flag("runaway") | not) and (flag("not_started") | not);
+def passed: (skipped_rec | not) and (changed_rec | not) and (.exit_status == 0) and (flag("timed_out") | not)
             and (flag("runaway") | not) and (flag("not_started") | not);
 def timed_out_rec: if has("outcome")
                    then (.outcome == "timed-out-limit" or .outcome == "timed-out-inside")
                    else flag("timed_out") end;
-def failed_rec: (passed | not) and (skipped_rec | not) and (flag("runaway") | not) and (flag("not_started") | not)
+def failed_rec: (passed | not) and (skipped_rec | not) and (changed_rec | not) and (flag("runaway") | not) and (flag("not_started") | not)
                 and (timed_out_rec | not) and ((.exit_status | type) == "number");
 '
 
@@ -212,14 +226,15 @@ verification_eligibility() {
           elif (.commands | type) != "array" then "ineligible unreadable"
           elif (.commands | all(type == "object") | not) then "ineligible unreadable"
           else [.commands[] | select(passed | not)] as $bad
-          | [$bad[] | select(skipped_rec | not)] as $ran
+          | [$bad[] | select((skipped_rec or changed_rec) | not)] as $ran
           | if any($bad[]; flag("runaway")) then "ineligible runaway"
             elif any($bad[]; flag("not_started")) then "ineligible not-started"
             elif .status == "timed-out" and $inv == "bad" then "ineligible unreadable"
             elif .status == "timed-out" and $inv != "" and (.commands | length) < ($inv | tonumber)
             then "ineligible not-started"
             elif ($bad | length) == 0 and .status == "done" then "ineligible passed"
-            elif ($ran | length) == 0 and .status == "done" then "ineligible skipped-no-signoff"
+            elif ($ran | length) == 0 and .status == "done"
+            then (if any($bad[]; changed_rec) then "ineligible definition-changed" else "ineligible skipped-no-signoff" end)
             elif all($ran[]; failed_rec or timed_out_rec) then "eligible"
             else "ineligible unreadable" end
           end
@@ -259,6 +274,8 @@ verification_gate_exit() {
 
 # What an earlier record says about its command, for verification_held_skips:
 # `none` when nothing ran it there (skipped, or carried from an earlier head).
+# A changed unit didn't run either, but the runner refused it for what the
+# commit does, so a later skip is no answer to it: it counts as `failed`.
 # shellcheck disable=SC2016 # a jq program
 VE_KIND_JQ='
 def kind:
@@ -267,7 +284,7 @@ def kind:
         (if flag("timed_out") then "timed out" elif .exit_status == 0 then "passed" else "failed" end)
     elif .outcome == "skipped-no-signoff" or .outcome == "carried" then "none"
     elif .outcome == "passed" then (if passed then "passed" else "failed" end)
-    elif .outcome == "failed" then "failed"
+    elif .outcome == "failed" or .outcome == "definition-changed" then "failed"
     elif timed_out_rec then "timed out"
     else "unknown" end;
 '

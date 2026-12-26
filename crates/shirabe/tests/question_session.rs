@@ -1460,7 +1460,9 @@ fn a_pointer_an_earlier_answer_already_cites_keeps_nothing() {
         .code(4)
         .get_output()
         .clone();
-    assert!(json(&out.stdout)["error"].get("kept").is_none());
+    let e = json(&out.stdout)["error"].clone();
+    assert!(e.get("kept").is_none(), "{e}");
+    assert_eq!(e["cause_kind"], json!("refused"), "{e}");
     std::fs::remove_file(s.data.join("fail")).unwrap();
     s.write(
         "show-answer.json",
@@ -2140,11 +2142,19 @@ fn a_timeout_flag_outside_its_range_is_refused_before_any_koto_call() {
 }
 
 /// A keyless `answer` refused naming `read`, its message saying the pick
-/// isn't recorded and that the same command can record it later.
-fn assert_run_again(s: &Standin, c: &mut assert_cmd::Command, read: &str) {
+/// isn't recorded and that the same command can record it later, and its
+/// fields carrying that command. Returns the error.
+fn assert_run_again(s: &Standin, c: &mut assert_cmd::Command, read: &str) -> Value {
     assert_refused_naming(s, c, read);
     let e = json(&c.output().unwrap().stdout)["error"].clone();
-    assert!(e.get("retry_command").is_none(), "{e}");
+    assert_eq!(e["code"], json!("refused"), "{e}");
+    assert_eq!(e["owed"], json!(true), "{e}");
+    assert_eq!(e["identity"], json!("sid-solo/000000000001"), "{e}");
+    assert_eq!(e["cause_kind"], json!("unread"), "{e}");
+    assert_eq!(e["retry_from"], json!("harness_session"), "{e}");
+    assert_eq!(e["harness_session"], json!(HID), "{e}");
+    assert!(e["retry_command"].is_string(), "{e}");
+    assert!(e.get("raised_on").is_none(), "{e}");
     let msg = e["message"].as_str().unwrap();
     assert!(
         msg.contains(
@@ -2153,6 +2163,39 @@ fn assert_run_again(s: &Standin, c: &mut assert_cmd::Command, read: &str) {
         "{msg}"
     );
     assert!(!msg.contains("has to be asked again"), "{msg}");
+    e
+}
+
+#[test]
+fn a_key_refusals_retry_records_the_pick_once_the_read_works() {
+    let s = Standin::new();
+    let mut c = answer_across(&s, "here", Value::Null);
+    s.write(
+        "fail",
+        "owner trust|store_locked|the store is locked by another process\n",
+    );
+    let e = assert_run_again(&s, &mut c, "koto owner trust --list");
+    s.write("fail", "");
+    retry_of(&s, &c, &e).success();
+    assert_eq!(the_answer(&s), the_quick_answer());
+}
+
+#[test]
+fn a_key_refusal_no_retry_can_change_carries_none() {
+    // Raised on another machine: the read worked, and says so.
+    let s = Standin::new();
+    let out = answer_across(&s, "there", Value::Null)
+        .assert()
+        .code(1)
+        .get_output()
+        .clone();
+    let e = json(&out.stdout)["error"].clone();
+    assert_eq!(e["field"], json!("key"), "{e}");
+    assert_eq!(e["raised_on"], json!("there"), "{e}");
+    assert_eq!(e["cause_kind"], json!("refused"), "{e}");
+    for field in ["owed", "retry", "retry_command"] {
+        assert!(e.get(field).is_none(), "{field}: {e}");
+    }
 }
 
 #[test]

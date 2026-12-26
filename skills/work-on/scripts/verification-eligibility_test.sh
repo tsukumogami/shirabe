@@ -140,6 +140,26 @@ expect_exit "a skip recorded with exit status 3 beside a timeout is no failure" 
 result passes "done" "$PASSED"
 expect "a pass alone" "$NONE_SPENT" "ineligible passed"
 
+echo "--- a unit whose definition the commit changes: neither a pass nor a failure"
+CHANGED=$(rec redefined definition-changed null)
+result changed "done" "$PASSED" "$CHANGED"
+expect "a pass and a changed unit" "$NONE_SPENT" "ineligible definition-changed"
+result changed-skip "done" "$PASSED" "$SKIP1" "$CHANGED"
+expect "a pass, a skip and a changed unit" "$NONE_SPENT" "ineligible definition-changed"
+result changed-failed "done" "$FAILED" "$CHANGED"
+expect "a failure beside a changed unit" "$NONE_SPENT" eligible
+expect "a failure beside a changed unit, the cap spent" "$CAP_SPENT" over-cap
+expect_exit "a failure beside a changed unit" 1
+result changed-limit "done" "$LIMIT" "$CHANGED"
+expect "a timeout beside a changed unit" "$NONE_SPENT" eligible
+result changed-zero "done" "$PASSED" "$(rec redefined definition-changed 0)"
+expect "a changed unit recorded with exit status 0 is no pass" "$NONE_SPENT" "ineligible definition-changed"
+result changed-flagged "done" "$FAILED" "$(rec redefined definition-changed null not_started)"
+expect "a changed unit flagged not_started" "$NONE_SPENT" "ineligible not-started"
+GOT=$(jq -r "$VE_RECORD_JQ $VE_KIND_JQ kind" <<<"$CHANGED")
+if [ "$GOT" = failed ]; then pass "an earlier attempt's changed unit holds a later skip of the check"
+else fail "an earlier attempt's changed unit reads as [$GOT], so a later skip of the check may pass"; fi
+
 echo "--- a stop at the total budget beside a skip"
 result budget timed-out "$SKIP1" "$LIMIT"
 jq -cn '{invocations: [{id: "sig-a"}, {id: "slow"}]}' > "$WORKDIR/budget/run.json"

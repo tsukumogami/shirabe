@@ -1004,8 +1004,10 @@ rsn=$(jq '[.rules[] | select(.id | test("^rs-"))] | length' "$REG")
 # probe/ack-value and probe/value-absent, the /work-on probe's gates, to 132
 # rules and 56 gates; rs-073 and rs-074, the document criteria's new rubric
 # ids, to 134 rules and 75 rs- ids; review/observation-not-shown (prose), the
-# panels' judgment of a fix's observation pair, to 135 rules.
-[ "$n" = 135 ] && [ "$gates" = 56 ] && [ "$rsn" = 75 ] && pass "the registry has 135 rules: 56 gates and 75 rs- ids" \
+# panels' judgment of a fix's observation pair, to 135 rules;
+# verification/definition-changed, a unit whose definition the commit
+# changes, to 136 rules and 57 gates.
+[ "$n" = 136 ] && [ "$gates" = 57 ] && [ "$rsn" = 75 ] && pass "the registry has 136 rules: 57 gates and 75 rs- ids" \
     || fail "registry shape" "n=$n gates=$gates rs=$rsn"
 
 missing=$(jq -r --slurpfile reg "$REG" '.criteria[].rule_id | select(. as $id | ($reg[0].rules | map(.id) | index($id)) == null)' \
@@ -1021,7 +1023,7 @@ bad=$(jq -r '.rules[] | select(.withhold != "never" and ((.guards != ["none"]) o
 never=$(jq -r '[.rules[] | select(.level == "gate" or .id == "rs-001" or .id == "rs-002" or .id == "rs-003" or .id == "execute/pr-takeover-needs-signal") | select(.withhold == "never")] | length' "$REG")
 eligible=$(jq -r '[.rules[] | select(.id | test("^rs-00[4-6]$")) | select(.withhold == "eligible" and .guards == ["none"])] | length' "$REG")
 jev_never=$(jq -r '[.rules[] | select(.id | test("^rs-0(0[7-9]|1[0-9]|20)$")) | select(.withhold == "never")] | length' "$REG")
-[ "$never" = 59 ] && [ "$eligible" = 3 ] && [ "$jev_never" = 14 ] \
+[ "$never" = 60 ] && [ "$eligible" = 3 ] && [ "$jev_never" = 14 ] \
     && pass "gates but PB4, rs-001 to rs-003 and the takeover rule are never; rs-004 to rs-006 are eligible; the Jev criteria rs-007 to rs-020 are never" \
     || fail "withhold marking" "never=$never eligible=$eligible jev_never=$jev_never"
 
@@ -1073,6 +1075,7 @@ bad=$(jq -r --arg since "$STAGE_SINCE" '.rules[] | select(.check.kind == "script
                                   "pr-body/body-missing": "2026-10-27",
                                   "pr-body/read-failed": "2026-10-27",
                                   "test-change/held": "2026-10-23",
+                                  "verification/definition-changed": "2026-12-25",
                                   "red-first/no-red": "2026-10-22",
                                   "red-first/no-green": "2026-10-22",
                                   "plan/step-shape": "2026-10-27",
@@ -1083,7 +1086,7 @@ bad=$(jq -r --arg since "$STAGE_SINCE" '.rules[] | select(.check.kind == "script
              or any(.gates[]; type != "string" or (test("^[a-z0-9-]+:[a-z0-9_]+:[a-z0-9_]+$") | not)))
     | .id' "$REG")
 nactive=$(jq '[.rules[] | select(.check.kind == "script" and .status == "active")] | length' "$REG")
-[ -z "$bad" ] && [ "$nactive" = 52 ] && pass "all 52 active script entries are at their stage since their landing date, with gates unless doc-check.sh checks them" \
+[ -z "$bad" ] && [ "$nactive" = 53 ] && pass "all 53 active script entries are at their stage since their landing date, with gates unless doc-check.sh checks them" \
     || fail "active script stages" "n=$nactive bad: $bad"
 retired=$(jq -r '[.rules[] | select(.check.kind == "script" and .status == "retired") | "\(.id)=\(.stage)"] | join(",")' "$REG")
 [ "$retired" = "branch/no-wip-files=retired,panel/blocking-finding=retired" ] \
