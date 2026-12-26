@@ -347,7 +347,9 @@ pub fn need_prompt(item: &Item) -> Option<Value> {
 }
 
 /// The whole render: prompts of at most four questions, in the order given,
-/// needs as requests, and the identities held back.
+/// needs as requests, and the identities held back. A question with the same
+/// text as one already in the prompt starts the next one: the question tool
+/// records replies by the text, so two with one text would share a reply.
 pub fn render(items: &[Item], held: &[String], source: Source) -> Value {
     let mut prompts: Vec<Value> = Vec::new();
     let mut requests: Vec<Value> = Vec::new();
@@ -379,6 +381,10 @@ pub fn render(items: &[Item], held: &[String], source: Source) -> Value {
     for item in items {
         match &item.content.body {
             Body::Options(_) => {
+                let asked = item.content.question_text();
+                if batch.iter().any(|i| i.content.question_text() == asked) {
+                    flush(&mut batch, &mut prompts);
+                }
                 batch.push(item);
                 if batch.len() == MAX_PER_PROMPT {
                     flush(&mut batch, &mut prompts);

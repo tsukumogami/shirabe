@@ -5819,6 +5819,20 @@ fn answer_reads(a: &AnswerArgs, known: &mut AnswerKnown) -> Result<Ready, Failur
     if let Some(out) = against_close(&a.identity, &h, record.as_deref(), &call, position)? {
         return Ok(Ready::Stands(out));
     }
+    // Before koto, whose own refusal doesn't say this, and before anything
+    // prints or keeps the shared reply as this question's.
+    if record
+        .as_deref()
+        .and_then(|p| answer::shares_text(p, &call, position))
+        == Some(true)
+    {
+        return Err(same_text(
+            &a.identity,
+            "the prompt",
+            "nothing was recorded or kept, and the question is still open",
+        )
+        .cause_kind(CauseKind::Refused));
+    }
     // The pick is recorded as a person's only when `render` would have put
     // the prompt to them in the turn the call sits in (the one rule both
     // read, `session::person_can_answer`). One from an earlier turn may be a
@@ -6040,6 +6054,26 @@ fn kept_refusal(identity: &str, raiser: &str, k: &kept::Kept) -> Result<Failure,
     .with("relay_command", json!(relay_command(identity, &root))))
 }
 
+/// The refusal of a reply two questions with the same text share: `prompt`
+/// held both, and `done` says what became of this one.
+fn same_text(identity: &str, prompt: &str, done: &str) -> Failure {
+    Failure::refused(
+        "same_text",
+        format!("{prompt} put another question with the same wording as {identity} to the owner, and the question tool records one reply for both, so it can't be told which one it answers; {done}. Two questions with the same wording are asked one at a time: put this one to the owner again with /shirabe:pending, in a prompt that doesn't hold the other."),
+    )
+    .with("identity", json!(identity))
+}
+
+/// Whether the reply `k` holds may be another question's too. A version before
+/// the check in `answer` kept such a reply, and koto refused it as `shape`; the
+/// harness record tells, and with no record to read that check is enough.
+fn shared_reply(k: &kept::Kept) -> bool {
+    answer::account_home()
+        .and_then(|home| answer::record_path(&home, &k.harness_session))
+        .and_then(|p| answer::shares_text(&p, &k.call, k.position))
+        .unwrap_or(k.check.as_deref() == Some("shape"))
+}
+
 /// `answer --relayed`: close a question with the owner's kept answer, as koto's
 /// settle-on-intent written by the root of its tree. Needs no person in the
 /// turn: the owner already answered, in a prompt this machine kept.
@@ -6086,9 +6120,10 @@ fn answer_relayed(a: &AnswerArgs) -> Result<Value, Failure> {
             .with("relay_command", json!(relay_command(&a.identity, &root))));
         }
     }
-    // A prompt the owner closed without answering is kept too, and has no
-    // reply: there are no words of theirs to close the question with.
-    let Some(reply) = k.reply() else {
+    // An earlier version kept a prompt that got no reply, and a reply two
+    // questions share: neither is the owner's word on this one.
+    let reply = k.reply().filter(|_| !shared_reply(&k));
+    let Some(reply) = reply else {
         if !h.open() {
             return Err(closed(
                 &a.identity,
@@ -6096,10 +6131,19 @@ fn answer_relayed(a: &AnswerArgs) -> Result<Value, Failure> {
                 "there is nothing to relay, and nothing was written",
             ));
         }
-        let note = put_back(&k, "no_reply");
+        if k.reply().is_some() {
+            let note = put_back(&k, "same_text");
+            let mut f = same_text(
+                &a.identity,
+                "the prompt the kept answer came from",
+                "nothing was written, and the question is still open",
+            );
+            f.message.push_str(note);
+            return Err(f);
+        }
         return Err(Failure::refused(
             "reply",
-            format!("no reply of the owner's could be read from the prompt kept for {}, so there is no answer to relay; nothing was written and the question is still open. Ask the owner again with /shirabe:pending.{note}", a.identity),
+            format!("what is kept for {} holds no reply of the owner's, so there is no answer to relay; nothing was written and the question is still open. Ask the owner again with /shirabe:pending.", a.identity),
         )
         .with("identity", json!(a.identity))
         .with("kept", k.to_json()));
@@ -6272,7 +6316,8 @@ fn answer_write(a: &AnswerArgs, r: AnswerReady) -> Result<Value, Failure> {
             // pick: a pointer an earlier answer already cites is no pick to
             // keep, and the `record` and `call` checks fail on which
             // session's record koto can read, so the same pick can still
-            // record from the session the owner answered in.
+            // record from the session the owner answered in. And with no reply
+            // in the prompt there is nothing to keep: the question stays open.
             let kept_check = !matches!(
                 r.check.as_deref(),
                 Some("call-position-reused") | Some("record") | Some("call")
@@ -6291,12 +6336,15 @@ fn answer_write(a: &AnswerArgs, r: AnswerReady) -> Result<Value, Failure> {
                     message: r.error.clone(),
                     ask_again: None,
                 };
-                // Asked again after a relay that closed nothing, and this
-                // time no reply was read: the reply kept before stays.
-                let earlier = kept::get(&a.identity).filter(|e| e.reply().is_some());
-                if let (None, Some(e)) = (k.reply(), earlier) {
-                    f.message = format!("{} No reply of the owner's could be read, so {} is still open, to be asked again; the answer kept before stays kept.", f.message, a.identity);
-                    return Err(discarded(f.with("kept", e.to_json()), &resolved));
+                if k.reply().is_none() {
+                    f.message = format!("{} {} got no reply in the prompt, so nothing is kept for it and it is still open: put it to the owner again with /shirabe:pending.", f.message, a.identity);
+                    // Asked again after a relay that closed nothing: the
+                    // reply kept before stays.
+                    if let Some(e) = kept::get(&a.identity).filter(|e| e.reply().is_some()) {
+                        f.message.push_str(" The answer kept before stays kept.");
+                        f = f.with("kept_before", e.to_json());
+                    }
+                    return Err(discarded(f.cause_kind(CauseKind::Refused), &resolved));
                 }
                 if kept::keep(&k) {
                     f.message = format!("{} The owner's answer is kept on this machine and the question is not put to them again; the root of its tree closes it with `shirabe question answer {} --relayed --in <root>`.", f.message, a.identity);

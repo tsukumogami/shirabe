@@ -219,12 +219,29 @@ fn each_question(path: &std::path::Path, mut f: impl FnMut(&str, usize, &Value))
     Some(())
 }
 
+/// Whether question-tool call `call` puts another question with the text of
+/// the one at `position` (1-based). The harness records replies by the text,
+/// so the two share one and it can't be told whose it is. `None` when the
+/// record can't be read or holds no such question.
+pub fn shares_text(path: &std::path::Path, call: &str, position: usize) -> Option<bool> {
+    let mut texts: Vec<(usize, Option<String>)> = Vec::new();
+    each_question(path, |id, pos, q| {
+        if id == call {
+            let text = q.get("question").and_then(Value::as_str);
+            texts.push((pos, text.map(str::to_string)));
+        }
+    })?;
+    let (_, asked) = texts.iter().find(|(pos, _)| *pos == position)?;
+    Some(texts.iter().any(|(pos, t)| *pos != position && t == asked))
+}
+
 /// The person's reply to the question at `position` (1-based) of
 /// question-tool call `call`: the answer the harness recorded for that
 /// question's text in the call's result. `None` when the record holds no
-/// result for the call. Read to refuse a reply that carries a secret's shape,
-/// to tell whether it is the answer already in effect, and to print a pick
-/// that isn't recorded.
+/// result for the call, or none for this question, or one another question with
+/// the same text shares ([`shares_text`]). Read to refuse a reply that carries
+/// a secret's shape, to tell whether it is the answer already in effect, and to
+/// print a pick that isn't recorded.
 pub fn reply_text(path: &std::path::Path, call: &str, position: usize) -> Option<String> {
     let file = File::open(path).ok()?;
     let mut reader = BufReader::new(file);
@@ -263,12 +280,16 @@ pub fn reply_text(path: &std::path::Path, call: &str, position: usize) -> Option
         let Some(result) = entry.get("toolUseResult") else {
             continue;
         };
-        let question = result
+        let asked: Vec<&Value> = result
             .get("questions")
             .and_then(Value::as_array)
-            .and_then(|qs| qs.get(position.checked_sub(1)?))
-            .and_then(|q| q.get("question"))
-            .and_then(Value::as_str);
+            .map(|qs| qs.iter().map(|q| &q["question"]).collect())
+            .unwrap_or_default();
+        let question = position
+            .checked_sub(1)
+            .and_then(|i| asked.get(i))
+            .filter(|q| asked.iter().filter(|o| o == q).count() == 1)
+            .and_then(|q| q.as_str());
         if let Some(a) = question.and_then(|q| {
             result
                 .get("answers")
@@ -343,6 +364,27 @@ mod tests {
         assert_eq!(reply_text(&path, "call1", 3), None);
         assert_eq!(reply_text(&path, "call2", 1), None);
         assert_eq!(reply_text(&path, "call1", 0), None);
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn a_text_is_shared_only_with_another_question_of_the_same_call() {
+        let path = scratch(&[
+            r##"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"c1","name":"AskUserQuestion","input":{"questions":[{"question":"Q"},{"question":"R"},{"question":"Q"}]}}]}}"##,
+            r##"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"c2","name":"AskUserQuestion","input":{"questions":[{"question":"Q"}]}}]}}"##,
+            r##"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"c2","name":"AskUserQuestion","input":{"questions":[{"question":"Q"}]}}]}}"##,
+            r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"c1"}]},"toolUseResult":{"questions":[{"question":"Q"},{"question":"R"},{"question":"Q"}],"answers":{"Q":"SQLite","R":"Postgres"}}}"#,
+        ]);
+        assert_eq!(reply_text(&path, "c1", 1), None);
+        assert_eq!(reply_text(&path, "c1", 2).as_deref(), Some("Postgres"));
+        assert_eq!(reply_text(&path, "c1", 3), None);
+        assert_eq!(shares_text(&path, "c1", 1), Some(true));
+        assert_eq!(shares_text(&path, "c1", 2), Some(false));
+        assert_eq!(shares_text(&path, "c1", 3), Some(true));
+        // c2 is written twice, as the same question.
+        assert_eq!(shares_text(&path, "c2", 1), Some(false));
+        assert_eq!(shares_text(&path, "c1", 4), None);
+        assert_eq!(shares_text(&path, "c3", 1), None);
         std::fs::remove_file(&path).unwrap();
     }
 }

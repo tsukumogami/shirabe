@@ -12,10 +12,15 @@
 //! records koto's `settle-on-intent` quoting the kept words and the prompt
 //! they came from.
 //!
+//! Only a reply is kept. A question that got none in the prompt stays open,
+//! and so do two with the same text in one prompt, whose reply can't be told
+//! apart. An earlier version kept both: an entry with no reply blocks nothing,
+//! and one with a shared reply is given back when it is relayed.
+//!
 //! A relay can end without closing the question: koto stores the settle but
-//! doesn't count it, or no reply of the owner's was read, as when they closed
-//! the prompt. The question is then theirs to answer again, so the file stays
-//! with `ask_again` saying why, and [`blocking`] no longer finds it.
+//! doesn't count it, or the reply is one two questions share. The question is
+//! then theirs to answer again, so the file stays with `ask_again` saying why,
+//! and [`blocking`] no longer finds it.
 //!
 //! One file per question, named by its identity, under
 //! `$XDG_STATE_HOME/shirabe/kept-answers/` (else
@@ -73,7 +78,8 @@ pub struct Kept {
     pub harness_session: String,
     pub call: String,
     pub position: usize,
-    /// What the owner chose or typed, from the question tool's result.
+    /// What the owner chose or typed, from the question tool's result. None
+    /// only in an entry an earlier version kept.
     pub reply: Option<String>,
     /// When the answer was kept, RFC 3339 UTC.
     pub kept_at: String,
@@ -81,8 +87,8 @@ pub struct Kept {
     pub check: Option<String>,
     pub message: String,
     /// Why the question is put to the owner again although this is kept: a
-    /// relay koto didn't count (`not_counted`) or one with no reply to quote
-    /// (`no_reply`). None until a relay ended that way.
+    /// relay koto didn't count (`not_counted`) or one whose reply two
+    /// questions share (`same_text`). None until a relay ended that way.
     pub ask_again: Option<String>,
 }
 
@@ -92,7 +98,7 @@ impl Kept {
         format!("{}/{}/{}", self.harness_session, self.call, self.position)
     }
 
-    /// The owner's reply, when one was read: a prompt they closed has none.
+    /// The owner's reply, when the entry holds one that isn't blank.
     pub fn reply(&self) -> Option<&str> {
         self.reply.as_deref().filter(|r| !r.trim().is_empty())
     }
@@ -193,9 +199,10 @@ pub fn get(identity: &str) -> Option<Kept> {
 }
 
 /// The answer kept for `identity` when it keeps the question from being put
-/// to the owner again: one no relay has given back yet.
+/// to the owner again: one that holds a reply and that no relay has given back
+/// yet.
 pub fn blocking(identity: &str) -> Option<Kept> {
-    get(identity).filter(|k| k.ask_again.is_none())
+    get(identity).filter(|k| k.ask_again.is_none() && k.reply().is_some())
 }
 
 /// The JSON in `path`, when it is a regular file of this user's that no one

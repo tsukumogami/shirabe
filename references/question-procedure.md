@@ -514,8 +514,8 @@ own non-interactive flag (`--auto`), so a session run that way doesn't call
 
 When koto refuses the owner's pick on its prompt check (`prompt_unverified`,
 exit 4) for a reason about the pick itself, it would refuse the same pick
-again, so the answer is never dropped
-and the owner is never asked again. `answer` keeps the pick on this machine,
+again, so the answer isn't dropped
+and the owner isn't asked again. `answer` keeps the pick on this machine,
 by question identity, and says so in the refusal's `kept`, naming the
 `root` of the question's tree and the `relay_command` that closes it.
 `pending` and `render --person owner` list it under `kept` and never prompt
@@ -535,8 +535,13 @@ relay is refused naming the root, and so is `--in <root>` run from a session
 that doesn't drive the root: run it from the root's own session.
 Two failures give the question back to the owner, to be asked again:
 `not_counted` (koto stored the close and doesn't count it; the kept answer
-stays) and `field` `reply` (the kept entry holds no reply of theirs, as when
-they closed the prompt).
+stays) and `field` `same_text` (below).
+
+A question that got no reply in the prompt stays open: nothing is kept, and it
+is asked again. Two questions with the same wording are asked one at a time,
+since the question tool records one reply for both. `render` never puts them in
+one prompt; when a prompt held both, `answer` refuses each with `field`
+`same_text`, keeps nothing, and both stay open.
 
 Exit 10 (`not_recorded`) from `answer` or `settle` means a koto read before
 the write ran out of time and nothing was written. The answer is owed, never

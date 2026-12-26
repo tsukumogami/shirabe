@@ -1,8 +1,10 @@
 //! The question lifecycle commands against the koto stand-in, where real
-//! koto can't show the case cheaply: a koto older than shirabe's minimum, and
-//! the duplicate-key check of `raise --key` when one of its reads is partial
-//! or fails. The cases real koto shows are in
-//! skills/pending/scripts/question-lifecycle_engine_test.sh.
+//! koto can't show the case cheaply: a koto older than shirabe's minimum, a
+//! close whose reply doesn't say whether it counts, and the duplicate-key
+//! check of `raise --key` when one of its reads is partial or fails. The
+//! cases real koto shows are in
+//! skills/pending/scripts/question-lifecycle_engine_test.sh, and a close it
+//! stores without counting in the `kept` group of pending_test.sh beside it.
 
 mod question_support;
 
@@ -130,8 +132,26 @@ fn a_close_is_done_only_when_koto_counts_it() {
         "--reason",
         "the work moved",
     ];
-    let cases = [(&settle[..], "settled-on-intent"), (&moot[..], "moot")];
-    for (args, outcome) in cases {
+    // Whose close koto takes, and what the caller can do about it.
+    let cases = [
+        (
+            &settle[..],
+            "settled-on-intent",
+            [
+                "the root of the question's tree as it was",
+                "the owner answers it themselves",
+            ],
+        ),
+        (
+            &moot[..],
+            "moot",
+            [
+                "one of its dispatchers as they were",
+                "Withdraw it from one of those",
+            ],
+        ),
+    ];
+    for (args, outcome, says) in cases {
         let s = Standin::new();
         s.serve("solo", "000000000001", &stored_of(&good()), "");
         let out = s.cmd(args).assert().success().get_output().clone();
@@ -145,7 +165,13 @@ fn a_close_is_done_only_when_koto_counts_it() {
         assert_eq!(e["reason"], json!("writer_not_allowed"), "{outcome}: {j}");
         assert_eq!(e["identity"], json!("sid-solo/000000000001"), "{j}");
         let msg = e["message"].as_str().unwrap();
-        assert!(msg.contains("still open"), "{outcome}: {msg}");
+        for part in ["still open", "writer_not_allowed"].iter().chain(&says) {
+            assert!(msg.contains(part), "{outcome}: {part}: {msg}");
+        }
+        assert!(
+            e["entry"].as_str().is_some_and(|e| e.starts_with("solo:")),
+            "{outcome}: {j}"
+        );
 
         s.write("counts", "none");
         let j = failed(&mut s.cmd(args), 7);

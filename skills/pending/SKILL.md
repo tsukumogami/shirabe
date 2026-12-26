@@ -264,8 +264,9 @@ other session the command is refused naming the root, even with `--in`
 naming it, so tell the person which session closes it and leave it there.
 
 Either close can fail and leave the question open: with `not_counted`, koto
-doesn't take words relayed from this session, and with `field` `reply`, no
-reply of the owner's was read from the prompt. Say so. The question is asked
+doesn't take words relayed from this session, and with `field` `same_text`, the
+prompt held another question with the same wording, so whose reply it is can't be
+told. Say so. The question is asked
 again below; the owner's own answer there counts.
 
 This step opens no prompt.
@@ -413,7 +414,10 @@ won't be asked of them again, and the session named in `root` closes it with
 the printed `relay_command`. Run that command now when this session is the
 root. A question whose answer is kept refuses a new answer (`field` is
 `kept`); never put it to the person again unless its relay failed as step 2
-says. Exit 10
+says. With no `kept`, a question that got no reply stays open and nothing is
+kept. With `field` `same_text` (exit 1), the prompt held another question with
+the same wording: neither reply is recorded, and the two are asked one at a
+time. Leave both for a later pass and say so. Exit 10
 (`not_recorded`) means a koto read was too slow and nothing was written: the
 answer is owed, not done. Tell the person it isn't
 recorded yet, and run the printed `retry_command` once, as printed, from this
