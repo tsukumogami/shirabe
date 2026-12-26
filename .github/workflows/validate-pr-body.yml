@@ -20,7 +20,7 @@ name: Validate shirabe PR body
 # description and in the lines the pull request adds to the paths the plugin
 # ships. The description is scanned here only, so correcting it clears the
 # red without a push. The diff is scanned in ci-static.yml's list too, as the
-# `shipped-paths` entry, which a local run can sign off. Both steps run on
+# `shipped-paths` entry, which a local run can sign off. Both scans run on
 # every event, so the newest run stands for the ones it cancels.
 
 on:
@@ -70,8 +70,9 @@ jobs:
       # After the merge the checkout is of the base branch, and once the pull
       # request's branch is deleted nothing in it holds the head. GitHub keeps
       # refs/pull/<number>/head. The scan still takes the head the event names:
-      # after a force push the ref holds another one. It runs when the
-      # description was refused too.
+      # after a force push the ref holds another one. This step follows the scan
+      # of the description, so a failed fetch doesn't skip that one, and runs
+      # when the description was refused too.
       - name: Fetch the head of the pull request
         if: ${{ !cancelled() }}
         run: |

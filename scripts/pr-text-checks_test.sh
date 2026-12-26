@@ -19,8 +19,10 @@
 #     in the diff, on an edit as on a push, and passes once the description is
 #     corrected with no new commit;
 #   - it does the same after the merge, when only refs/pull/<number>/head
-#     holds the head (shirabe#3399), and fails when that ref can't be fetched
-#     or no longer holds the head the event names;
+#     holds the head (shirabe#3399). It fails when that ref can't be fetched,
+#     and when the head the event names is still missing after the fetch,
+#     because another one replaced it. A replaced head the checkout still has
+#     is scanned;
 #   - after a base change ci-static.yml's job builds the merge with the new
 #     base before anything reads the tree or its parents, or fails; on any
 #     other event it leaves the checkout as it is.
@@ -236,6 +238,7 @@ ELSEWHERE=$(commit bad-file-elsewhere)
 PR=7
 O="$T/origin.git"
 SQUASH=$(g commit-tree "$CLEAN^{tree}" -p "$BASE" -m squash) || exit 1
+# So that a commit no branch holds can be fetched from here by its id.
 g config uploadpack.allowAnySHA1InWant true
 git init -q --bare -b main "$O" && git -C "$O" fetch -q "$R" "$SQUASH:refs/heads/main" || exit 1
 g remote add origin "$O"
@@ -317,7 +320,8 @@ expect_refused "a scan of the description an edit skips fails" "step under an if
 # After the merge, and with a head that can't be had.
 FETCH="failed step: Fetch the head of the pull request"
 NO_FETCH="Could not fetch refs/pull/$PR/head"
-# The planted line itself: the step fails on a missing commit too.
+# What the scan of the lines prints for the planted one. $DIFF alone would
+# also match a scan that failed because the head is missing.
 LINE="check-public-content: docs/a.md:3: "
 expect_ok "after the merge a clean description over a clean diff passes" merged_job "$V" "A clean text." "$CLEAN"
 expect_refused "after the merge a planted description is refused" "$DESC" merged_job "$V" "$BAD" "$CLEAN"
