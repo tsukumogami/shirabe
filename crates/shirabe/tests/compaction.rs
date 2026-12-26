@@ -405,6 +405,40 @@ fn a_fresh_note_gets_no_stale_line() {
     assert!(!out.contains(UNKNOWN), "{out}");
 }
 
+/// What pre-compact has the summary say about a stale note. The rewrite comes
+/// after the read, as in the re-anchor's steps, so it isn't called the first.
+const REWRITE_ONCE_READ: &str = "After the compaction, the session rewrites the note once it has \
+read it; say so in the summary.";
+
+#[test]
+fn pre_compact_calls_no_step_the_first() {
+    // The re-anchor's step 1 is the first thing a compacted session does. A
+    // summary that calls something else first competes with it.
+    let check = |fx: &Fx, holds: &str| {
+        let out = fx.pre_compact();
+        assert!(out.contains(holds), "{out}");
+        // The skills' order isn't a step.
+        let rest = out.replace(
+            "skills to re-read by path after the compaction, outermost first:",
+            "",
+        );
+        assert!(!rest.to_lowercase().contains("first"), "{out}");
+    };
+    let fx = Fx::new();
+    check(&fx, KS);
+    fx.add_events(&[ev(6, "evidence_submitted")]);
+    check(&fx, STALE);
+    fs::remove_file(fx.log_path()).unwrap();
+    check(&fx, UNKNOWN);
+    // A run found from the anchor, with a stale note, and no run at all.
+    let fx = no_entry_with(&hierarchy_holding(&[KS]));
+    fx.commit("repo", AFTER_NOTE);
+    check(&fx, STALE);
+    let fx = Fx::new();
+    fs::remove_file(fx.entry_path()).unwrap();
+    check(&fx, "No compaction note is recorded");
+}
+
 #[test]
 fn a_key_written_after_the_note_makes_it_stale_and_a_rewrite_clears_it() {
     let fx = Fx::new();
@@ -418,7 +452,7 @@ fn a_key_written_after_the_note_makes_it_stale_and_a_rewrite_clears_it() {
     let out = fx.pre_compact();
     assert!(out.contains(KS), "{out}");
     assert_eq!(out.matches(STALE).count(), 1, "{out}");
-    assert!(out.contains("first step after the compaction"), "{out}");
+    assert!(out.contains(REWRITE_ONCE_READ), "{out}");
 
     // Rewriting the note puts its last write after every other key's.
     fx.history(
@@ -492,10 +526,7 @@ fn an_event_after_the_note_in_the_same_state_makes_it_stale() {
         fx.add_events(&[ev(6, ty)]);
         let out = fx.pre_compact();
         assert_eq!(out.matches(STALE).count(), 1, "{ty}: {out}");
-        assert!(
-            out.contains("first step after the compaction"),
-            "{ty}: {out}"
-        );
+        assert!(out.contains(REWRITE_ONCE_READ), "{ty}: {out}");
         assert!(!out.contains(UNKNOWN), "{ty}: {out}");
         // Rewriting the note puts its write after the event.
         fx.history(
@@ -2015,8 +2046,8 @@ fn re_anchor_over_the_cap_still_carries_the_verdict() {
 /// What every form of the re-anchor says right before its first step.
 const STEPS_FIRST: &str = "Before doing anything else, do the steps below, in this order: \
 step 1 is your first tool call. They come before the task the summary names, even if another \
-line says to resume it directly. Answering a waiting message is work too, so it comes after \
-them. Do them without announcing them.\n1. ";
+line says to resume it directly or not to stop. Answering a waiting message is work too, so it \
+comes after them. Do them without announcing them.\n1. ";
 
 /// `ctx` says once that its steps come first, right before step 1, and step
 /// 1 opens with `step1`, which names a call the session can make at once.

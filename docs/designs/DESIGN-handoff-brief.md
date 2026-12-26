@@ -497,8 +497,8 @@ existing `shirabe work-summary compact` SessionStart hook:
   latest event that moved the work on is read from the run's event log, the
   `koto-<session>.state.jsonl` in the directory `koto session dir` prints,
   passing over reads, imports and keys a cloud sync copied in. A stale note
-  gets one more line: the note is stale, and rewriting it is the first step
-  after the compaction. Branch and pull
+  gets one more line: the note is stale, and the session rewrites it after
+  the compaction, once it has read it. Branch and pull
   request come from the ledger entry, which `note` filled at its last write;
   the hook makes no `gh` call. With no entry, it says no note is recorded and
   names the branch from `git` in the hook's working directory. The summary
@@ -518,10 +518,9 @@ existing `shirabe work-summary compact` SessionStart hook:
   all; the SessionStart output is the one place the compacted session is
   sure to read. Right before step 1, every form says that its steps come
   before the task the summary names, even if another line says to resume it
-  directly, and before answering a waiting message; Claude Code's own line
-  after a summary says to carry on, and sessions followed it instead. It
-  stays under 10,000
-  characters and never inlines the note or a skill. With no ledger entry, it
+  directly or not to stop, and before answering a waiting message; Claude
+  Code's own line after a summary says to carry on, and sessions followed it
+  instead. It stays under 10,000 characters and never inlines the note or a skill. With no ledger entry, it
   prints a generic line. That line says to run `koto status` in your worktree,
   to work out the skill from the koto session's name prefix (`deliver-`,
   `scope-`, `coordinate-`) and re-read its `SKILL.md`, and to read the note

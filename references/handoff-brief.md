@@ -119,12 +119,13 @@ the summary dropped pre-compact's line.
 
 Every form of the re-anchor then says, right before step 1, that its steps
 come first: step 1 is the session's first tool call, the steps come before the
-task the summary names even if another line says to resume it directly,
-answering a waiting message comes after them too, and they're done without
-being announced. Claude Code adds a line of its own after a summary that says
+task the summary names even if another line says to resume it directly or not
+to stop, answering a waiting message comes after them too, and they're done
+without being announced. Claude Code adds a line of its own after a summary that says
 to carry on with the last task, and a session that followed it skipped the
 steps. So step 1 of every form is a call the session can make at once. The
-summary instruction doesn't repeat this.
+summary instruction doesn't repeat this: sessions skipped the same order when
+the summary gave it, so a copy there would only repeat it.
 
 Both read only `session_id` from the hook input on stdin. A session id that
 fails its grammar, or an input that isn't JSON, gets exit 0 and no output,
@@ -236,13 +237,14 @@ stay under 10,000 characters.
 
 Both hooks judge the note stale when the work moved on after the note's last
 write. `pre-compact` then adds one line to the summary instruction: the note
-is stale, and rewriting it is the first step after the compaction.
+is stale, and the session rewrites it after the compaction, once it has read
+it. The line calls nothing the first step, since the re-anchor's step 1 is that.
 `re-anchor` opens with one of three verdicts: the note is fresh (nothing in
 the koto session or on the branch came after its last write), stale (it is
 behind the work), or its freshness could not be checked. A stale note also
 gets a step right after the one that reads it: rewrite the note with
 `handoff-brief.sh note`, from where koto says the run stands, before any other
-work. A note whose freshness is unknown gets a step to rewrite it first if
+work. A note whose freshness is unknown gets a step to rewrite it if
 koto shows the run past it. A fresh note gets no extra step. The judgment has
 two inputs.
 

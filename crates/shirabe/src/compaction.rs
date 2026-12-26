@@ -14,7 +14,7 @@
 //!   It runs the same freshness read and opens with its verdict: the note is
 //!   fresh, stale, or its freshness couldn't be checked. A stale note gets a
 //!   step, right after reading it, to rewrite it before any other work; one
-//!   whose freshness is unknown gets a step to rewrite it first if koto shows
+//!   whose freshness is unknown gets a step to rewrite it if koto shows
 //!   the run past it. The verdict reaches the session here even when the
 //!   summary doesn't carry pre-compact's line, or pre-compact never ran.
 //!
@@ -976,15 +976,16 @@ fn note_freshness(e: &Entry, budget: &Budget) -> Freshness {
 }
 
 /// The line the summary instruction gains for a stale note or one whose
-/// freshness can't be read; none for a fresh note.
+/// freshness can't be read; none for a fresh note. It calls nothing the first
+/// step: the re-anchor's step 1 is that.
 pub fn freshness_line(f: Freshness) -> Option<&'static str> {
     match f {
         Freshness::Fresh => None,
         Freshness::Stale => Some(
-            "The compaction note is stale: the koto session or the branch moved on after it was last written. Rewriting the note is the first step after the compaction; say so in the summary.",
+            "The compaction note is stale: the koto session or the branch moved on after it was last written. After the compaction, the session rewrites the note once it has read it; say so in the summary.",
         ),
         Freshness::Unknown => Some(
-            "Whether the compaction note is current could not be checked (koto or git could not be read). After the compaction, read the note and rewrite it first if it is behind the work; say so in the summary.",
+            "Whether the compaction note is current could not be checked (koto or git could not be read). After the compaction, read the note and rewrite it if it is behind the work; say so in the summary.",
         ),
     }
 }
@@ -1095,7 +1096,7 @@ pub fn no_note_summary(branch: Option<&str>) -> String {
 /// make at once, since this names it as the first one.
 macro_rules! steps_first {
     () => {
-        "Before doing anything else, do the steps below, in this order: step 1 is your first tool call. They come before the task the summary names, even if another line says to resume it directly. Answering a waiting message is work too, so it comes after them. Do them without announcing them.\n"
+        "Before doing anything else, do the steps below, in this order: step 1 is your first tool call. They come before the task the summary names, even if another line says to resume it directly or not to stop. Answering a waiting message is work too, so it comes after them. Do them without announcing them.\n"
     };
 }
 
@@ -1656,7 +1657,7 @@ skill: shirabe:scope handoff-brief /opt/plugins/shirabe/0.50.0/skills/scope/SKIL
         assert!(longest < CONTEXT_CAP, "{longest}");
         // Longer wording is fine while the text stays under the cap: change
         // the number, so the room it takes is seen.
-        assert_eq!(longest, 9_695);
+        assert_eq!(longest, 9_710);
     }
 
     #[test]
@@ -1906,7 +1907,10 @@ skill: shirabe:scope handoff-brief /opt/plugins/shirabe/0.50.0/skills/scope/SKIL
     fn the_freshness_lines() {
         assert_eq!(freshness_line(Freshness::Fresh), None);
         let stale = freshness_line(Freshness::Stale).unwrap();
-        assert!(stale.contains("stale") && stale.contains("first step after the compaction"));
+        assert!(stale.contains("stale"));
+        assert!(stale.contains(
+            "After the compaction, the session rewrites the note once it has read it; say so in the summary."
+        ));
         assert!(!stale.contains('\n'));
         let unknown = freshness_line(Freshness::Unknown).unwrap();
         assert!(unknown.contains("could not be checked") && !unknown.contains("is stale"));
