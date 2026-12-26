@@ -206,12 +206,13 @@ sleep 300 &
 echo "$$ $!" > "$1"
 wait
 EOF
-# The process bound: more children than the bound allows.
+# The process bound: more children than the bound allows. It records its pid
+# first, since the bound can stop it before the last child has started.
 cat > "$BIN/crowd.sh" <<'EOF'
 #!/usr/bin/env bash
+echo "$$" > "$1"
 i=0
 while [ "$i" -lt 12 ]; do sleep 300 & i=$((i + 1)); done
-echo "$$" > "$1"
 wait
 EOF
 chmod +x "$BIN"/*.sh
@@ -298,8 +299,25 @@ if [ "$RC" -eq 125 ] && [ "$VL_RUNAWAY" = true ] && [ "$VL_TIMED_OUT" = false ];
 else
     fail "past max procs: rc $RC, runaway [$VL_RUNAWAY], timed_out [$VL_TIMED_OUT]"
 fi
-if [ "$(vl_count_group "$VL_PID")" -eq 0 ]; then pass "nothing of the runaway group is left"
-else fail "the runaway group still holds $(vl_count_group "$VL_PID") processes"; fi
+# An empty or wrong group id would count as nothing left, so the id has to be
+# the one the command recorded. The library collects only the command itself.
+# Its children are collected by whatever adopts them, and ps lists a dead one
+# until then (shirabe#3373), so the group gets up to 10 seconds to empty. That
+# can't pass a child left running: it sleeps 300. The limit is on the clock, not
+# on the number of looks as in gone(), since each look runs ps over every process.
+if [ -z "$LEADER" ] || [ "$LEADER" != "$VL_PID" ]; then
+    fail "the runaway group's id: the command recorded [$LEADER], VL_PID is [$VL_PID]"
+    [ -z "$LEADER" ] || kill -KILL -- "-$LEADER" 2>/dev/null
+else
+    T0=$SECONDS
+    HELD=$(vl_count_group "$VL_PID")
+    while [ "$HELD" -gt 0 ] && [ $((SECONDS - T0)) -lt 10 ]; do sleep 0.1; HELD=$(vl_count_group "$VL_PID"); done
+    if [ "$HELD" -eq 0 ]; then pass "nothing of the runaway group is left"
+    else
+        fail "the runaway group still holds $HELD processes at the 10-second limit"
+        kill -KILL -- "-$VL_PID" 2>/dev/null
+    fi
+fi
 [ -n "$LEADER" ] && LEFT_PIDS="$LEFT_PIDS $LEADER"
 
 echo "--- execution: a caller's signal trap"
