@@ -521,11 +521,11 @@ existing `shirabe work-summary compact` SessionStart hook:
   directly or not to stop, and before answering a waiting message, since
   Claude Code's own line after a summary says to carry on and the session
   would otherwise have two first steps to pick from. It also says that calls
-  shown after the summary may have been made before the compaction, which a
-  session can't see for itself, so it neither repeats that work nor counts it
-  as doing the steps. It stays under 10,000 characters and never inlines the
-  note or a skill. With no ledger entry, it
-  prints a generic line. That line says to run `koto status` in your worktree,
+  already shown after the summary may have been made before the compaction,
+  which a session can't see for itself, so it neither repeats that work nor
+  counts it as doing the steps. It stays under 10,000 characters and never
+  inlines the note or a skill. With no ledger entry, it prints a generic line.
+  That line says to run `koto status` in your worktree,
   to work out the skill from the koto session's name prefix (`deliver-`,
   `scope-`, `coordinate-`) and re-read its `SKILL.md`, and to read the note
   with `handoff-brief.sh read --note`.
@@ -1173,9 +1173,9 @@ reference states each.
   compaction said the note was stale unless the summary repeated it.
 - 2026-12-26: The re-anchor says, right before its step 1, that its steps come
   before the task the summary names and before answering a waiting message, and
-  that calls shown after the summary may have been made before the compaction.
-  pre-compact no longer calls the rewrite of a stale note the first step, and
-  the two forms with no usable ledger entry start with `koto status`. Two texts
-  each named a different first step, Claude Code's own line after a summary
-  says to carry on, and a session can't see where the compaction was, so it
-  can take earlier calls for later work.
+  that calls already shown after the summary may have been made before the
+  compaction. pre-compact no longer calls the rewrite of a stale note the first
+  step, and the generic form and the one for an entry too long to show now start
+  with `koto status`. Two texts each named a different first step, Claude Code's
+  own line after a summary says to carry on, and a session can't see where the
+  compaction was, so it can take earlier calls for later work.

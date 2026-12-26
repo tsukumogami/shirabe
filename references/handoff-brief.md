@@ -127,11 +127,11 @@ that each name a first step leave the session to pick one. For the same reason
 `pre-compact` calls no step the first, and step 1 of every form is a call the
 session can make at once.
 
-It also says that calls shown after the summary may have been made before the
-compaction, so the session neither repeats that work nor counts it as doing
-the steps. A session can't see where the compaction was: the last calls before
-it can stay in view after the summary and look like later work. In the log,
-the `compact_boundary` line marks the place. The summary instruction repeats
+It also says that calls already shown after the summary may have been made
+before the compaction, so the session neither repeats that work nor counts it
+as doing the steps. A session can't see where the compaction was: the last
+calls before it can stay in view after the summary and look like later work.
+In the log, the `compact_boundary` line marks the place. The summary instruction repeats
 none of this, since the re-anchor says it right before the steps.
 
 Both read only `session_id` from the hook input on stdin. A session id that
