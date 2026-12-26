@@ -200,10 +200,16 @@
 # unmerged, one open candidate) write the row's Pull request, Branch and
 # Pushed head through state-holding.sh --row-file after holding-link.sh's
 # checks, with one `entry` entry (state-entry.sh) naming the unit, the field,
-# the old and new values and why; merged-outside writes only its entry, once
-# per unit and pull request, unless a Side effects merge row says the run
-# merged it. A write that fails is said on stderr and leaves the facts on the
-# stored cell; nothing else about the visit changes.
+# the old and new values and why, written before the row, since the row is what
+# stops a later visit seeing the drift. A visit that finds that entry already
+# the holding's latest of its kind writes only the row, so one cut between the
+# two, or one whose row write failed, neither loses the entry nor repeats it.
+# merged-outside writes only its entry, once per unit and pull request, unless
+# a Side effects merge row says the run merged it. A row write that fails is
+# said on stderr and leaves the facts on the stored cell. Entries that can't be
+# listed leave both unwritten for the next visit. An entry write that fails is
+# said on stderr and the row is written all the same. Nothing else about the
+# visit changes.
 # Which merged-outside entries exist is kept in coord/merged_told.json, an
 # array of {unit, pull_request}, so a holding that waits for its off-path
 # exit costs one read a visit and not one per entry of the record
@@ -410,12 +416,22 @@ told_add() {
     jq -c --arg u "$1" --arg p "$2" '. + [{unit: $u, pull_request: $p}]' "$T/told.json" > "$T/told.new" \
         && mv "$T/told.new" "$T/told.json" && TOLD_NEW=1
 }
+# drift_list: the record's entries in $T/entries.json, read once a visit, and
+# only by one that drifted; null when they can't be read.
+HAVE_ENTRIES=
+drift_list() {
+    [ -z "$HAVE_ENTRIES" ] || return 0
+    reading the-entries
+    bash "$HERE/state-entry.sh" --session "$DRIFT_SESSION" --list > "$T/entries.json" 2> /dev/null || echo null > "$T/entries.json"
+    HAVE_ENTRIES=1
+    reading the-writes-about-holdings
+}
 jq -c '.[] | select(.refresh.verdict | IN("link", "replace", "merged-outside"))' "$T/counted.json" > "$T/drift.lines" \
     || lib_die2 "jq failed"
 # With no session (a test run) nothing is written.
 [ -n "$DRIFT_SESSION" ] || jq -r '.worker' "$T/drift.lines" > "$T/drift.unwritten" || lib_die2 "jq failed"
 if [ -n "$DRIFT_SESSION" ] && [ -s "$T/drift.lines" ]; then
-    HAVE_ENTRIES= TOLD_NEW=
+    TOLD_NEW=
     # Read once, and only when a holding is merged outside. A key that is
     # missing, can't be read or isn't such an array tells of no entry.
     if ! grep -q '"verdict":"merged-outside"' "$T/drift.lines" \
@@ -436,12 +452,7 @@ if [ -n "$DRIFT_SESSION" ] && [ -s "$T/drift.lines" ]; then
             told_holds "$unit" "$old" && continue
             printf 'Holding %s (unit %s): Pull request %s merged on GitHub outside the run; the cell is unchanged and the unit goes to the off-path exit.\n' \
                 "$w" "$unit" "$old" > "$T/drift-entry"
-            if [ -z "$HAVE_ENTRIES" ]; then
-                reading the-entries
-                bash "$HERE/state-entry.sh" --session "$DRIFT_SESSION" --list > "$T/entries.json" 2> /dev/null || echo null > "$T/entries.json"
-                HAVE_ENTRIES=1
-                reading the-writes-about-holdings
-            fi
+            drift_list
             # By the unit and the pull request, whichever worker held it then.
             if jq -e --arg x " (unit $unit): Pull request $old merged on GitHub outside the run; " \
                 'type == "array" and any(.[]; .kind == "entry" and (.text | strings | startswith("Holding ") and contains($x)))' \
@@ -484,12 +495,11 @@ if [ -n "$DRIFT_SESSION" ] && [ -s "$T/drift.lines" ]; then
             '[.[] | select(.worker == $w)][0] // empty | .pull_request = $p | .branch = $b | .pushed_head = $h' \
             "$T/holdings.json" > "$T/drift-row.json" || lib_die2 "jq failed"
         [ -s "$T/drift-row.json" ] || { printf '%s\n' "$w" >> "$T/drift.unwritten"; continue; }
-        if ! bash "$HERE/state-holding.sh" --session "$DRIFT_SESSION" --topic "$w" --row-file "$T/drift-row.json" \
-            > /dev/null 2> "$T/drift.err"; then
-            printf '%s: %s for %s was not written: %s\n' "$PROG" "$vd" "$w" "$(head -1 "$T/drift.err" | lib_scrub)" >&2
-            printf "%s\n" "$w" >> "$T/drift.unwritten"
-            continue
-        fi
+        # The entry before the row: once the row names the new pull request no
+        # later visit sees the drift, so a run cut between the two would lose
+        # the entry. A visit that sees the drift again, after a cut or a row
+        # write that failed, finds its entry already the holding's latest of
+        # these and writes only the row.
         if [ "$vd" = link ]; then
             printf 'Holding %s (unit %s): Pull request [none] -> %s; GitHub lists it as the one open pull request from its branch %s.\n' \
                 "$w" "$unit" "$new" "$br" > "$T/drift-entry"
@@ -497,7 +507,21 @@ if [ -n "$DRIFT_SESSION" ] && [ -s "$T/drift.lines" ]; then
             printf 'Holding %s (unit %s): Pull request %s -> %s; the linked pull request closed without a merge and this is the one open pull request from its branch %s.\n' \
                 "$w" "$unit" "$old" "$new" "$br" > "$T/drift-entry"
         fi
-        drift_entry "$T/drift-entry"
+        drift_list
+        # A list that can't be read writes nothing rather than repeat it.
+        jq -e 'type == "array"' "$T/entries.json" > /dev/null 2>&1 || {
+            printf '%s: the entries could not be listed; the %s for %s waits for the next visit\n' "$PROG" "$vd" "$w" >&2
+            printf '%s\n' "$w" >> "$T/drift.unwritten"
+            continue
+        }
+        jq -e --rawfile x "$T/drift-entry" --arg p "Holding $w (unit $unit): Pull request " \
+            '([.[] | select(.kind == "entry") | .text | select(startswith($p))] | last) == ($x | rtrimstr("\n"))' \
+            "$T/entries.json" > /dev/null 2>&1 || drift_entry "$T/drift-entry"
+        if ! bash "$HERE/state-holding.sh" --session "$DRIFT_SESSION" --topic "$w" --row-file "$T/drift-row.json" \
+            > /dev/null 2> "$T/drift.err"; then
+            printf '%s: %s for %s was not written: %s\n' "$PROG" "$vd" "$w" "$(head -1 "$T/drift.err" | lib_scrub)" >&2
+            printf "%s\n" "$w" >> "$T/drift.unwritten"
+        fi
     done < "$T/drift.lines"
     # Last, so the key never says more than the entries hold. A write that
     # fails costs the next visit a listing.
@@ -506,8 +530,9 @@ if [ -n "$DRIFT_SESSION" ] && [ -s "$T/drift.lines" ]; then
             || printf '%s: coord/merged_told.json was not written, so the next visit lists the entries: %s\n' "$PROG" "$(head -1 "$T/told.err" | lib_scrub)" >&2
     fi
 fi
-# A link or replace that wasn't written leaves the record as it was: the
-# facts show the stored cell, and the next visit tries again.
+# A link or replace whose row wasn't written leaves the holding row as it was
+# (its entry may already be in the record): the facts show the stored cell,
+# and the next visit tries again.
 if [ -s "$T/drift.unwritten" ]; then
     jq -c --rawfile u "$T/drift.unwritten" '($u | split("\n") | map(select(. != ""))) as $ws
         | map(if (.worker | IN($ws[])) and (.refresh.verdict | IN("link", "replace"))
