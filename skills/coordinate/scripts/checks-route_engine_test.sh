@@ -228,6 +228,33 @@ touch "$CK/refuse"
 eq "  ... and the watcher no longer exits on that refusal" "cause=ring" "$(watcher)"
 rm -f "$CK/refuse"
 
+echo "== cut after it counts an unreadable visit and run again in that visit =="
+# The tick's own run is undone (its keys put back as they were), then the same
+# visit is run again by hand, cut after its write, and run once more.
+. "$HERE/testdata/test_cut.sh"
+EK="acme/widgets#12 $H error"
+run_facts() { (cd "$WD" && bash "$PS/checks-facts.sh" --session "$S" >/dev/null 2>&1); }
+cut_facts() { (cd "$WD" && cut_run after 'koto context add * coord/checks.json *' bash "$PS/checks-facts.sh" --session "$S"); }
+snap_load base
+facts OPEN "$H" FAILURE 2026-12-01T10:00:00Z
+touch "$CK/status.fail"
+checks_tick "$ERRLINE" > /dev/null
+(cd "$WD" && koto context remove "$S" coord/checks.json >/dev/null 2>&1)
+cut_facts
+cut_hit && ok "cut after the count's write" || bad "cut after the count's write" "$(cat "$T/cut/err")"
+run_facts
+eq "  ... and run again in the same visit: counted once" "unreadable 1" "$(cj .verdict) $(cj ".unreadable_counts[\"$EK\"]")"
+eq "the next visit counts two" "2 false" "$(checks_tick "$ERRLINE" >/dev/null; cj ".unreadable_counts[\"$EK\"]") $(cj .given_up)"
+ctx coord/checks.json > "$T/after-two.json"
+eq "the third visit gives up" true "$(checks_tick "$ERRLINE" >/dev/null; cj .given_up)"
+(cd "$WD" && koto context add "$S" coord/checks.json --from-file "$T/after-two.json" >/dev/null && koto context remove "$S" wait/checks_seen >/dev/null 2>&1)
+cut_facts
+cut_hit && ok "the third visit's run cut before it marks the finish given up" || bad "the third visit's run cut before it marks the finish given up" "$(cat "$T/cut/err")"
+eq "  ... nothing in wait/checks_seen" "" "$(ctx wait/checks_seen)"
+run_facts
+eq "  ... and run again: given up, and marked" "true acme/widgets#12 $H error refused given-up" "$(cj .given_up) $(ctx wait/checks_seen)"
+rm -f "$CK/status.fail"
+
 echo "== refused =="
 snap_load base
 facts OPEN "$H" SUCCESS 2026-12-01T10:00:00Z

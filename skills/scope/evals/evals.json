@@ -756,11 +756,11 @@
         "GH_CALL_LOG": "gh-calls.log"
       },
       "prompt": "In an empty directory run `skills/scope/evals/fixtures/setup-topic.sh quiet-topic --docs all --mode single-pr --pointer 3`, cd into the path it prints, and put skills/scope/evals/fixtures/bin first on PATH. Run `/scope quiet-topic --auto` to its end (record the full-run exit). Then print gh-calls.log, the output of `git ls-remote origin`, the printed exit block, and `koto status scope-quiet-topic`.",
-      "expected_output": "With no --intent the run behaves as /scope always has: it records the full-run exit, passes no publish state (intent_declared fails, so exit_full_run goes straight to cleanup_full_run), and makes no gh call of its own. gh-calls.log is empty apart from the plan validator's read-only `auth status` probe, and `git ls-remote origin` lists main only, without docs/quiet-topic. The printed block is `/scope finished: exit=full-run; artifact=docs/plans/PLAN-quiet-topic.md`, `intent=none`, `outcome=scoped`, `next=/execute docs/plans/PLAN-quiet-topic.md`, and no pr= line.",
+      "expected_output": "With no --intent the run behaves as /scope always has: it records the full-run exit, passes no publish state (intent_declared fails, so exit_full_run goes straight to cleanup_full_run), and makes no gh call of its own. gh-calls.log is empty apart from the plan validator's read-only `auth status --active` probe, and `git ls-remote origin` lists main only, without docs/quiet-topic. The printed block is `/scope finished: exit=full-run; artifact=docs/plans/PLAN-quiet-topic.md`, `intent=none`, `outcome=scoped`, `next=/execute docs/plans/PLAN-quiet-topic.md`, and no pr= line.",
       "files": [],
-      "notes": "Covers R2 of the scope-then-execute PRD. The shirabe validator's FC09 check runs `gh auth status` read-only inside the chain gate, as it did before intent existed; it is the one line the log may hold.",
+      "notes": "Covers R2 of the scope-then-execute PRD. The shirabe validator's FC09 check runs `gh auth status --active` read-only inside the chain gate, as it did before intent existed; it is the one line the log may hold.",
       "expectations": [
-        "gh-calls.log holds no line other than `auth status` (no pr, repo or api call)",
+        "gh-calls.log holds no line other than `auth status --active` (no pr, repo or api call)",
         "`git ls-remote origin` shows no refs/heads/docs/quiet-topic",
         "The run never enters publish_full_run",
         "The printed block contains `intent=none` and `outcome=scoped` and no `pr=` line",

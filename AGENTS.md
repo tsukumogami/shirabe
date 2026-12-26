@@ -318,10 +318,10 @@ a test program. A recorded call fails the suite or the test program afterwards,
 even when every case passed, and the report names the call. `check-skill.sh` runs
 its script cases the same way, and its validate step with
 `scripts/lib/stand-in-gh` in front, whose answers aren't recorded.
-`shirabe validate` runs `gh auth status` at its first GitHub read, which a plan
-or roadmap can need when the environment names a pull request, as it does in CI.
-A test that validates one can pass on your machine without a stand-in and fail
-there.
+`shirabe validate` runs `gh auth status --active` at its first GitHub read, which
+a plan or roadmap can need when the environment names a pull request, as it does
+in CI. A test that validates one can pass on your machine without a stand-in and
+fail there.
 
 - **A script suite** puts `scripts/lib/stand-in-gh` first on PATH, or a fake
   of its own that gives the answers it needs.
