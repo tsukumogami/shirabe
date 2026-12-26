@@ -20,12 +20,13 @@
 # must still link the line's pull request; one that doesn't, or no holding
 # for the unit, is `stale`. Then one GitHub read, the watcher's own read for
 # that one pull request (checks-read.sh's cr_read: the pull request, its
-# head's check runs and its head's combined status, on REST routes). Merged
-# or closed is `closed`. On a checks line, a head other than the line's, or
-# checks that aren't final at it (a re-run started), is `stale`: the
-# watcher's next read finds the new finish. The result and the latest
-# completion time are read as the watcher reads them, so the signature
-# written here is the one the watcher compares:
+# head's check runs and its head's combined status, on REST routes, and for a
+# head that looks failed its workflow runs, so a replaced run's checks are
+# neither the result nor named to the worker). Merged or closed is `closed`.
+# On a checks line, a head other than the line's, or checks that aren't final
+# at it (a re-run started), is `stale`: the watcher's next read finds the new
+# finish. The result and the latest completion time are read as the watcher
+# reads them, so the signature written here is the one the watcher compares:
 #
 #   <owner>/<repo>#<number> <head> <passed|failed> <latest completion time>
 #
@@ -84,10 +85,11 @@
 # (captured as CHECKS). --no-seal (tests) prints the bare token and writes
 # nothing.
 #
-# Three GitHub calls (more only for a head with over a hundred check runs or
-# statuses), each made through board-lib.sh's bl_gh, which bounds it by the
-# deadline and repeats once a call that failed with no refusal, so the
-# action ends well inside koto's 30-second limit.
+# Three GitHub calls, four for a head that looks failed (more only for a head
+# with over a hundred check runs, statuses or workflow runs), each made
+# through board-lib.sh's bl_gh, which bounds it by the deadline and repeats
+# once a call that failed with no refusal, so the action ends well inside
+# koto's 30-second limit.
 #
 # Exit codes: 0 a token printed; 2 a log, record or context read or write
 # failed, which the next tick may get past; 64 usage.
