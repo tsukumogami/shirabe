@@ -225,6 +225,35 @@ review rs-051:PASS rs-052:PASS | dct_put "$S" "$SEC"
 approve
 ok "  and that reviewer's own review is enough" status_is Accepted
 
+# alone <seat> <rule:verdict>...: that seat reviews the whole design again.
+alone() {
+    local seat=$1 d="$WORKDIR/alone"
+    shift
+    rm -rf "$d"; mkdir -p "$d"
+    run reviewed-text --topic t --seat "$seat" --dir "$d"
+    dct_put "$S" "research/phase6_$seat-reviewed-text.md" < "$d/phase6_$seat-reviewed-text.md"
+    review "$@" | dct_put "$S" "research/phase6_$seat-review.md"
+}
+design alone
+round PASS PASS
+rm "$STUB_KOTO_DIR/s/$S/research_phase6_security-review.md"
+edit 100 200
+alone security rs-051:PASS rs-052:PASS
+run check --topic t; RC=$?
+ok "a reviewer alone passes the text it read, edits since the round included" [ "$RC" -eq 0 ]
+edit 200 100
+approve
+ok "  and undoing such an edit is a change like any other" eval '! status_is Accepted && said "in: Solution Architecture"'
+rm "$STUB_KOTO_DIR/s/$S/research_phase6_security-review.md"
+alone security rs-051:PASS rs-052:FAIL
+edit "in memory" "on disk"
+reread security no rs-052:PASS
+ok "  and one who fails it re-reads from the text it reviewed" eval 'grep -qF "on disk" "$WORKDIR/packet" && ! grep -qF " entries" "$WORKDIR/packet"'
+approve
+ok "  after which the design is Accepted" status_is Accepted
+round PASS PASS
+ok "  and a new round forgets that text" eval '! dct_key "$S" research/phase6_security-reviewed-text.md >/dev/null 2>&1'
+
 # The review keys of a round that ended are still there when a run stops at
 # Draft and starts again from step 6.1.
 design stale

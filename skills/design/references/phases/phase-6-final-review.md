@@ -336,7 +336,9 @@ Exit 1: it names what is missing. Do what its `next:` lines say:
   of the seat closest to it.
 - **One reviewer's verdict is missing or can't be read.** Launch that reviewer
   alone, with a new packet and its prompt from 6.1, and ingest its file as in
-  6.2. Leave out 6.1's `reviewed-text` call, which starts a new round.
+  6.2. Add `--seat <seat>` to 6.1's `reviewed-text` call, so that the verdict
+  counts for the text this reviewer reads; without it the call starts a new
+  round.
 - **A full round is due**, because a reviewer said the fix changes the approach
   or because the round's record can't be used. Record the decision `rerun` and
   reset as 6.2 does, then go back to 6.1.

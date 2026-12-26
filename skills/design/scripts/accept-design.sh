@@ -4,7 +4,7 @@
 # or while the design's text has changed since a reviewer last passed it.
 #
 # Usage, from the repository root:
-#   accept-design.sh reviewed-text --topic <t> --dir <reviews-dir>
+#   accept-design.sh reviewed-text --topic <t> --dir <reviews-dir> [--seat <s>]
 #   accept-design.sh check         --topic <t>
 #   accept-design.sh start-reread  --topic <t> --seat <s> --dir <reread-dir>
 #   accept-design.sh record-reread --topic <t> --seat <s> --dir <reread-dir>
@@ -19,7 +19,9 @@
 #   <dir>/phase6_reviewed-text.md. Step 6.2's ingest stores it with the
 #   reviews, as research/phase6_reviewed-text.md. It also removes the records
 #   of an earlier round, so that a reviewer who returns nothing this time has
-#   no verdict instead of an old one.
+#   no verdict instead of an old one. With --seat, for a seat that reviews
+#   again alone, it writes <dir>/phase6_<seat>-reviewed-text.md and leaves the
+#   round's records: that seat's verdict then counts for that text.
 # check          decides whether the design can be Accepted, and changes
 #   nothing. It refuses, with what to do next, in this order:
 #     1. the text the round read isn't on record, or no seat has a verdict
@@ -34,7 +36,7 @@
 # start-reread   writes what the seat needs to <dir>/phase6_<seat>-packet.md:
 #   the seat's last report when it failed the design, the diff, and the
 #   sections the diff touches. The diff starts at the text last passed, at
-#   the round's text for a seat that has passed nothing yet, and for a seat
+#   the text it reviewed for a seat that has passed nothing yet, and for a seat
 #   whose last re-read failed where that read's diff started.
 # record-reread  reads <dir>/phase6_<seat>-recheck.md, which the reviewer
 #   wrote, and records its verdict. The file needs one line
@@ -100,7 +102,7 @@ while [ $# -gt 0 ]; do
 done
 case "$CMD" in
     check|accept) [ -z "$SEAT$DIR" ] || usage ;;
-    reviewed-text) [ -z "$SEAT" ] && [ -n "$DIR" ] || usage ;;
+    reviewed-text) [ -n "$DIR" ] || usage ;;
     start-reread|record-reread) [ -n "$SEAT" ] && [ -n "$DIR" ] || usage ;;
     *) usage ;;
 esac
@@ -200,6 +202,9 @@ load() {
             MISSING="$MISSING $seat"
             WHY="${WHY:+$WHY; }the $seat reviewer's verdict can't be read"
         fi
+        if fetch "research/phase6_$seat-reviewed-text.md" "$WORK/$seat.own"; then
+            git hash-object --no-filters -- "$WORK/$seat.own" >> "$WORK/round"
+        fi
         printf '%s\n' "$verdict" > "$WORK/$seat.first"
         printf '%s\n' "$verdict" > "$WORK/$seat.last"
     done <<EOF
@@ -227,8 +232,13 @@ EOF
     seat=$(state '[.rereads[] | select(.approach_changed) | .seat] | first // ""')
     [ -z "$seat" ] || FULL="the $seat reviewer said the fix changes the approach"
 
-    # The text last passed: the last passing re-read's, else the round's.
+    # The text last passed: the last passing re-read's, else the one a seat
+    # that reviewed alone passed (it read the whole design), else the round's.
     cp "$WORK/reviewed" "$WORK/passed" || die "cannot write to the scratch directory"
+    for seat in $SEATS; do
+        [ -f "$WORK/$seat.own" ] && [ "$(cat "$WORK/$seat.first")" = pass ] || continue
+        cp "$WORK/$seat.own" "$WORK/passed" || die "cannot write to the scratch directory"
+    done
     if [ "$(state '.passed_text != null')" = true ]; then
         jq -j '.passed_text' "$WORK/state" > "$WORK/passed"
     fi
@@ -245,7 +255,7 @@ unusable() {
     [ -n "$MISSING" ] || return 1
     say "refused: $WHY"
     for seat in $MISSING; do
-        say "next: the $seat reviewer alone reviews the whole design again, with its prompt from step 6.1, and its file is ingested as in step 6.2. Don't run reviewed-text for it: that starts a new round."
+        say "next: the $seat reviewer alone reviews the whole design again, with its prompt from step 6.1, and its file is ingested as in step 6.2. Run reviewed-text with --seat $seat for it; without --seat it starts a new round."
     done
 }
 
@@ -275,9 +285,13 @@ decide() {
 
 case "$CMD" in
 reviewed-text)
+    if [ -n "$SEAT" ]; then
+        design_text > "$DIR/phase6_$SEAT-reviewed-text.md" || die "cannot write to $DIR"
+        exit 0
+    fi
     for key in "$TEXT_KEY" "$STATE_KEY" \
         $(rv_seats_of design | cut -f2 | sed 's|^|research/|') \
-        $(printf '%s\n' "$SEATS" | sed 's|.*|research/phase6_&-recheck.md|'); do
+        $(printf '%s\n' "$SEATS" | sed 's|.*|research/phase6_&-recheck.md research/phase6_&-reviewed-text.md|'); do
         fetch "$key" "$WORK/old" || continue
         "$KOTO" context remove "$SESSION" "$key" >/dev/null 2>&1
         ! fetch "$key" "$WORK/old" || die "koto could not remove the earlier round's $key"
@@ -313,6 +327,7 @@ start-reread)
     elif [ "$(cat "$WORK/$SEAT.first")" != pass ] \
         && [ "$(state '[.rereads[] | select(.seat == $s and .verdict == "pass")] | length' --arg s "$SEAT")" -eq 0 ]; then
         BASE="$WORK/reviewed"
+        [ ! -f "$WORK/$SEAT.own" ] || BASE="$WORK/$SEAT.own"
     fi
     touched "$BASE" "$WORK/text" > "$WORK/touched"
     {
