@@ -215,7 +215,7 @@ fn answers(s: &Standin, id: &str, answer: &str) {
     s.write(&format!("content/{}", id.replace('/', "_")), answer);
 }
 
-/// `v` names the second of `one_of_two` as the one question whose reads
+/// `v` names the second of `two_questions` as the one question whose reads
 /// failed, and lists nothing as incomplete.
 #[track_caller]
 fn assert_not_read(v: &Value, answer: &str) {
@@ -224,7 +224,11 @@ fn assert_not_read(v: &Value, answer: &str) {
     let unread = v["unread_questions"].as_array().unwrap();
     assert_eq!(unread.len(), 1, "{answer:?}: {v}");
     assert_eq!(unread[0]["identity"], json!("sid-solo/000000000002"));
-    assert_eq!(unread[0]["code"], json!("koto_output"), "{answer:?}: {v}");
+    assert_eq!(
+        unread[0]["code"],
+        json!("koto_no_answer"),
+        "{answer:?}: {v}"
+    );
 }
 
 #[track_caller]
@@ -279,7 +283,11 @@ fn render_of_the_question_reads_nothing(answer: &str) {
     let [_, id] = two_questions(&s);
     answers(&s, &id, answer);
     let r = run(&s, &["render", &id], 4);
-    assert_eq!(r["error"]["code"], json!("koto_output"), "{answer:?}: {r}");
+    assert_eq!(
+        r["error"]["code"],
+        json!("koto_no_answer"),
+        "{answer:?}: {r}"
+    );
 }
 
 #[test]
@@ -315,7 +323,11 @@ fn raise_reads_nothing_of_a_dependency(answer: &str) {
         "000000000001",
     ];
     let r = run(&s, &args, 4);
-    assert_eq!(r["error"]["code"], json!("koto_output"), "{answer:?}: {r}");
+    assert_eq!(
+        r["error"]["code"],
+        json!("koto_no_answer"),
+        "{answer:?}: {r}"
+    );
     assert_eq!(s.writes(), Vec::<String>::new(), "{answer:?}");
 }
 
@@ -367,5 +379,31 @@ fn content_that_does_not_match_its_hash_is_still_listed_as_incomplete() {
         answers(&s, &id, answer);
         let p = run(&s, &["pending", "--in", "solo", "--person", "owner"], 0);
         assert_listed_incomplete(&p);
+    }
+}
+
+#[track_caller]
+fn render_need_reads_nothing(answer: &str) {
+    let s = Standin::new();
+    let id = need(&s, "000000000004", "credential staging-token");
+    open_for_owner(&s, std::slice::from_ref(&id));
+    answers(&s, &id, answer);
+    let r = run(&s, &["render", "--need", &id], 4);
+    assert_eq!(
+        r["error"]["code"],
+        json!("koto_no_answer"),
+        "{answer:?}: {r}"
+    );
+}
+
+#[test]
+fn an_empty_answer_for_the_content_stops_render_need() {
+    render_need_reads_nothing("");
+}
+
+#[test]
+fn an_answer_of_white_space_for_the_content_stops_render_need() {
+    for answer in WHITE_SPACE {
+        render_need_reads_nothing(answer);
     }
 }

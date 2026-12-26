@@ -1567,33 +1567,106 @@ fn a_pick_is_found_by_its_header_when_the_stored_content_is_incomplete() {
     }
 }
 
-/// With no `--call`, `answer` for a content koto printed as `printed`: a
-/// failed read, so the command stops with koto's failure and writes no answer.
-#[track_caller]
-fn a_pick_with_no_call_named_reads_nothing(printed: &str) {
-    let s = session(&[]);
-    s.write("content/sid-solo_000000000001", printed);
-    let out = s
-        .cmd(&["answer", QUESTION, "--in", "manager"])
+/// What koto prints for a content when it has nothing to say: no bytes, or
+/// white space alone.
+const NO_ANSWER: [&str; 3] = ["", "\n", " \t\r\n"];
+
+/// `answer` with no `--call`, so the pick's prompt has to be found.
+fn answer_with_no_call(s: &Standin) -> Output {
+    s.cmd(&["answer", QUESTION, "--in", "manager"])
         .env("SHIRABE_PRE_ACTION_HOOK", "off")
         .env("CLAUDE_CODE_SESSION_ATTENDED", "1")
         .env("CLAUDE_CODE_SESSION_ID", HID)
         .output()
-        .unwrap();
-    assert_eq!(out.status.code(), Some(4), "{printed:?}: {out:?}");
+        .unwrap()
+}
+
+/// A session whose question koto answers a content read for with `printed`.
+fn content_printed(printed: &str) -> Standin {
+    let s = session(&[]);
+    s.write("content/sid-solo_000000000001", printed);
+    s
+}
+
+/// The calls that read the question's prompt header.
+fn header_reads(s: &Standin) -> usize {
+    s.log()
+        .iter()
+        .filter(|l| l.starts_with("decisions show") && l.ends_with("solo 000000000001"))
+        .count()
+}
+
+#[test]
+fn a_pick_is_found_by_its_header_when_the_answer_for_the_content_is_empty() {
+    let s = content_printed("");
+    stored(&s, &answer_with_no_call(&s));
+}
+
+#[test]
+fn a_pick_is_found_by_its_header_when_the_answer_for_the_content_is_white_space() {
+    for printed in &NO_ANSWER[1..] {
+        let s = content_printed(printed);
+        stored(&s, &answer_with_no_call(&s));
+    }
+}
+
+#[test]
+fn a_pick_is_not_recorded_when_the_header_read_fails_too() {
+    for printed in NO_ANSWER {
+        let s = content_printed(printed);
+        s.write("fail", "decisions show|store_locked|the store is locked\n");
+        let out = answer_with_no_call(&s);
+        assert_ne!(out.status.code(), Some(0), "{printed:?}: {out:?}");
+        let e = json(&out.stdout)["error"].clone();
+        assert_eq!(e["code"], json!("store_locked"), "{printed:?}: {e}");
+        assert_eq!(header_reads(&s), 1, "{printed:?}: {:?}", s.log());
+        assert!(s.writes().is_empty(), "{printed:?}: {:?}", s.writes());
+    }
+}
+
+/// Only an empty answer goes on to the header: a content read koto refuses
+/// for another reason stops the command.
+#[test]
+fn a_content_read_that_fails_another_way_stops_a_pick_with_no_call_named() {
+    let s = session(&[]);
+    s.write(
+        "fail",
+        "decisions content read|store_locked|the store is locked\n",
+    );
+    let out = answer_with_no_call(&s);
+    assert_ne!(out.status.code(), Some(0), "{out:?}");
     let e = json(&out.stdout)["error"].clone();
-    assert_eq!(e["code"], json!("koto_output"), "{printed:?}: {e}");
-    assert_eq!(s.writes(), Vec::<String>::new(), "{printed:?}");
+    assert_eq!(e["code"], json!("store_locked"), "{e}");
+    assert_eq!(header_reads(&s), 0, "{:?}", s.log());
+    assert!(s.writes().is_empty(), "{:?}", s.writes());
 }
 
+/// A pick refused because the trust list wasn't read keeps the command that
+/// records it, with its prompt found by the header.
 #[test]
-fn an_empty_answer_for_the_content_stops_a_pick_with_no_call_named() {
-    a_pick_with_no_call_named_reads_nothing("");
-}
+fn a_refused_pick_keeps_its_retry_when_the_answer_for_the_content_is_empty() {
+    for printed in NO_ANSWER {
+        let s = content_printed(printed);
+        s.write("fail", "owner trust|store_locked|the store is locked\n");
+        let out = answer_with_no_call(&s);
+        assert_eq!(out.status.code(), Some(1), "{printed:?}: {out:?}");
+        let e = json(&out.stdout)["error"].clone();
+        assert_eq!(e["field"], json!("key"), "{printed:?}: {e}");
+        assert_eq!(e["owed"], json!(true), "{printed:?}: {e}");
+        let line = e["retry_command"].as_str().unwrap();
+        assert!(line.contains(CALL), "{printed:?}: {line}");
+        assert!(s.writes().is_empty(), "{printed:?}: {:?}", s.writes());
 
-#[test]
-fn an_answer_of_white_space_for_the_content_stops_a_pick_with_no_call_named() {
-    for printed in ["\n", " \t\r\n"] {
-        a_pick_with_no_call_named_reads_nothing(printed);
+        // Once the trust list is read, that command records the pick.
+        s.write("fail", "");
+        let retry: Vec<&str> = line.split(' ').skip(2).collect();
+        let out = s
+            .cmd(&retry)
+            .env("SHIRABE_PRE_ACTION_HOOK", "off")
+            .env("CLAUDE_CODE_SESSION_ATTENDED", "1")
+            .env("CLAUDE_CODE_SESSION_ID", HID)
+            .output()
+            .unwrap();
+        stored(&s, &out);
     }
 }
