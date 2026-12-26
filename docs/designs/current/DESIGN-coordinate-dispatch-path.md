@@ -556,7 +556,8 @@ no pull request on its row.
 `destroy` hands the sealed verdict to the teardown agent, which runs
 `teardown-pass.sh run --cleanup`. The pass re-reads the facts, carries the
 worker's open questions to the coordinator's session (one that waits on a
-person stays with that person, named in the record), writes the unit's
+person stays with that person, named in the record of the coordinator, which
+then acts on the answer), writes the unit's
 file list to `coord/unit_files/<topic>` and its cost entry, archives the
 transcript and the worker's koto sessions, and asks niwa once about the one
 instance, `niwa cleanup --json`, with stdin from `/dev/null`. niwa's answer

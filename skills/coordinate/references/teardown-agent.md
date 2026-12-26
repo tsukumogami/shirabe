@@ -26,8 +26,9 @@ sessions raised, or that waits on one of them, to the coordinator's session
 reason naming the retirement, so `/shirabe:pending` at the coordinator lists
 it waiting there, still raised by the worker, and the coordinator can answer
 or settle it), leaves a question that waits on a person with that person,
-writes one entry naming it into the coordinator's record (and one for a
-question a person answered that no run has used), and copies the transcript,
+writes one entry naming it into the coordinator's record, since the
+coordinator then acts on the answer (and one for a question a person answered
+that no run has used), and copies the transcript,
 the job's files and the worker's koto sessions into the archive with a
 checksummed manifest. It leaves the build trees a worker left in its job's
 `tmp/` out of the archive (a cargo target directory or cargo home, known by
@@ -71,11 +72,11 @@ the unit's to carry, one whose addressee has a kind the script doesn't know
 or can't be read, one that waits on a person and isn't on that person's list
 or whose list can't be read, one that moved while the script ran, or one
 whose record entry can't be written. A question a carry took from a person
-refuses too, until the coordinator has it and passes it back up to them, and so does a
-read of koto's store, a session's questions or a question's history that
-fails. A `left <identity> ...` line or the last line names the question, or
-what couldn't be read, and why; a question that already waits on the coordinator is named
-too, as needing no carry, and doesn't refuse. The carries made before a
+refuses too, until the coordinator has it and passes it back up to them, and
+so does a read of koto's store, any session in it, a session's questions or a
+question's history that fails. A `left <identity> ...` line or the last line
+names the question, or what couldn't be read, and why; a question that already
+waits on the coordinator is named too, as needing no carry, and doesn't refuse. The carries made before a
 refusal stand. Report those lines with the last one. What to do about a
 question the pass couldn't carry is the coordinator's call, not yours.
 

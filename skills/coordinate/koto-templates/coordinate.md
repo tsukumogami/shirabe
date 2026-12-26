@@ -6677,21 +6677,24 @@ the worker's, and `shirabe question pending` here lists it to answer or settle
 (`references/question-procedure.md`). A question already waiting on this
 session needs no carry. A question that waits on a person stays on that
 person's list, named in a `left <identity> waiting on person:<handle>` line
-and in one record entry. The worker's session is over and nothing announces
-the answer here, so check it with `koto decisions history <identity>` and act
-on it. A question a person answered that no run has used gets such an entry
-too. The pass refuses before anything is carried or removed, with a `left
-<identity> ...` line, for a question whose addressee can't be told, one
-missing from its person's list, a list that can't be read, one whose holder
-koto's listings disagree on, and one that isn't the unit's (raised and waiting
-outside it). It refuses there too, naming what it couldn't read, when koto's
-session store, a session's questions or a question's history can't be read. It
-refuses after the carries before it, which stand, when koto refuses a carry, a
-question moved right before its carry, its history can't be read then or a
-record entry can't be written. When
-a carry took a question from a person, the pass refuses until you pass it back
-up to them (`shirabe question pass-up`, `references/question-procedure.md`),
-after a `koto decisions carry` to this session when it waits on another one.
+and in one record entry. The worker's session is over, so this one acts on the
+answer. Nothing announces it: once the owner answers, `shirabe question pending
+--in {{SESSION_NAME}}` lists it under `unseen`, here and in a run that replaces
+this one, until a decision cites it (`shirabe question seen`). `koto decisions
+history <identity>` shows any person's answer. A question a person answered
+that no run has used gets such an entry too. The pass refuses before anything
+is carried or removed, with a `left <identity> ...` line, for a question whose
+addressee can't be told, one missing from its person's list, a list that can't
+be read, one whose holder koto's listings disagree on, and one that isn't the
+unit's (raised and waiting outside it). It refuses there too, naming what it
+couldn't read, when koto's session store, any session in it, a session's
+questions or a question's history can't be read. It refuses after the carries
+before it, which stand, when koto refuses a carry, a question moved right
+before its carry, its history can't be read then or a record entry can't be
+written. When a carry took a question from a person, the pass refuses until
+you pass it back up to them (`shirabe question pass-up`,
+`references/question-procedure.md`), after a `koto decisions carry` to this
+session when it waits on another one.
 Resolve what the `left` lines name, then hand the pass to the agent again.
 
 A verdict that says `removed yes` is a removed pass: the unit was torn down

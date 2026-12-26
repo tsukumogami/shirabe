@@ -58,10 +58,10 @@
 #            on its person's list or that list can't be read, it moved while
 #            the pass read it, a carry took it from a person who hasn't got
 #            it back, or its entry isn't written. It refuses too, naming what
-#            it couldn't read, when koto's session store, a session's
-#            questions or a question's history can't be read. A question not carried
-#            keeps its holder. A carry made before a later refusal stands:
-#            the verdict already says the unit is over;
+#            it couldn't read, when koto's session store, any session in it, a
+#            session's questions or a question's history can't be read. A
+#            question not carried keeps its holder. A carry made before a later
+#            refusal stands: the verdict already says the unit is over;
 #         4a. the unit's cost capture (unit-cost.sh capture): one `cost`
 #            entry on the record and unit-cost.json in the archive, under its
 #            own deadline, with no stream of the pass's and its status
@@ -860,6 +860,33 @@ person_entries() {
     done <"$T/person.left"
 }
 
+# unread_sessions: one phrase naming the sessions of koto's store whose
+# directory or log can't be read, or whose log doesn't start with a header;
+# nothing when there are none. ac_koto_find skips those without a word, so a
+# question one of them holds would pass for none.
+unread_sessions() {
+    local d f l
+    for d in "$KOTO_SESSIONS"/*/; do
+        [ -d "$d" ] || continue
+        if [ ! -r "$d" ] || [ ! -x "$d" ]; then
+            printf '%s\t\n' "${d%/}"
+            continue
+        fi
+        for f in "$d"koto-*.state.jsonl; do
+            l=""
+            [ -f "$f" ] || continue
+            { IFS= read -r l <"$f"; } 2>/dev/null
+            # One that went away meanwhile is no session of the store.
+            [ -e "$f" ] && printf '%s\t%s\n' "${d%/}" "$l"
+        done
+    done | jq -Rrn '
+        [inputs | split("\t") | {d: .[0], h: (.[1:] | join("\t"))}
+         | select((.h | try fromjson catch null | type) != "object") | .d] | unique
+        | if length == 0 then empty else
+            "\(length) session\(if length > 1 then "s" else "" end) of koto\u0027s store can\u0027t be read (\(.[:5] | join(" "))\(if length > 5 then " ..." else "" end))"
+          end' || echo "the sessions of koto's store $KOTO_SESSIONS can't be read"
+}
+
 # unit_questions <dir>...: step 4's questions. Finds the unit's koto sessions
 # (those run under one of the directories) into $T/koto.dirs, and before they
 # are copied and before any destroy, each open question of theirs is carried
@@ -868,13 +895,15 @@ person_entries() {
 # coordinator's session, not in the archived ones. A question that waits on a
 # person stays there and gets a record entry, as does one a person answered
 # with the answer used by no run. A question it can't carry refuses the pass
-# here, and so does a session store that can't be read. A unit with no koto
-# session has no question.
+# here, and so does a session store, or any session in it, that can't be
+# read: it may be the unit's. A unit with no koto session has no question.
 unit_questions() {
     local d l
     STEP=questions
     [ -d "$KOTO_SESSIONS" ] && [ -r "$KOTO_SESSIONS" ] && [ -x "$KOTO_SESSIONS" ] \
         || refused "the koto session store $KOTO_SESSIONS can't be read, so this can't tell whether the unit left an open question"
+    l=$(unread_sessions)
+    [ -z "$l" ] || refused "$l, so this can't tell whether the unit left an open question"
     ac_koto_find "$T" "$KOTO_SESSIONS" "$@"
     : >"$T/ksess.names"
     while IFS= read -r d; do

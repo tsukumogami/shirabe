@@ -1003,6 +1003,40 @@ chmod 755 "$T/ksess"
 eq_ "  ... and one that is there and can't be read: the same" \
     "1|teardown-pass: refused: the koto session store $T/ksess can't be read, so this can't tell whether the unit left an open question|" "$RC|$LAST|$(emits)"
 
+# A session of the store that can't be read may be the unit's, beside others
+# that read well: with a job and without one, nothing is asked, carried,
+# recorded or removed.
+unread_session() { # <case> <what is wrong with it>
+    eq_ "$1" "1|teardown-pass: refused: 1 session of koto's store can't be read ($T/ksess/issue_8), so this can't tell whether the unit left an open question|||0" \
+        "$RC|$LAST|$(emits)|$(line_of 'koto decisions carry')|$(entries_for aaaa)"
+    no_removal && ok "  ... and nothing was removed" || bad "  ... and nothing was removed" "$OUT"
+}
+for v in job nojob; do
+    setup_run
+    open_q issue_7 aaaa/000000000002 aaaa/000000000004
+    [ "$v" = job ] || removed_verdict 'job -'
+    mkdir -p "$T/ksess/issue_8"
+    cp "$T/ksess/issue_7/koto-issue_7.state.jsonl" "$T/ksess/issue_8/koto-issue_8.state.jsonl"
+    chmod 000 "$T/ksess/issue_8"
+    run_pass
+    chmod 755 "$T/ksess/issue_8"
+    unread_session "$v: a session folder that can't be read refuses the pass, naming it"
+done
+for h in '' '{"schema_version":1,' '[]'; do
+    setup_run
+    open_q issue_7 aaaa/000000000002 aaaa/000000000004
+    mkdir -p "$T/ksess/issue_8"
+    printf '%s\n' "$h" >"$T/ksess/issue_8/koto-issue_8.state.jsonl"
+    run_pass
+    unread_session "a session whose log starts with [$h] refuses the pass, naming it"
+done
+setup_run
+mkdir -p "$T/ksess/issue_8" "$T/ksess/issue_9"
+printf '{"schema_version":1,"workflow":"issue_8"}\n' >"$T/ksess/issue_8/koto-issue_8.state.jsonl"
+run_pass
+[ "$RC" = 0 ] && ok "a session whose header names no directory, and a folder with no session log, don't stop the pass" \
+    || bad "a session whose header names no directory, and a folder with no session log, don't stop the pass" "exit $RC: $OUT"
+
 setup_run
 open_q issue_7 aaaa/000000000002 aaaa/000000000004 aaaa/000000000006
 : >"$ST/not-listed"

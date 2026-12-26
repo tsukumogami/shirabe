@@ -52,7 +52,16 @@
 # after the verdict makes the pass refuse. (teardown-pass_test.sh feeds the
 # pass verdict fields no seal would carry.)
 #
-# Needs koto, git and jq; skips itself (exit 87) without koto.
+# The owner's answer after a teardown: two finished worker sessions in real
+# koto, each with a question waiting on person:owner, go through the whole
+# pass with the real teardown-questions.sh. The instance is gone, koto still
+# holds both sessions and both questions wait on the owner, one record entry
+# each. An answer given then shows in `shirabe question pending` at the
+# coordinator, under `unseen`; an answer given once another run has replaced
+# the coordinator shows there, and both show in the run that replaces that one.
+#
+# Needs koto, git and jq; skips itself (exit 87) without koto. shirabe comes
+# from SHIRABE_BIN, else the tree's target/release/shirabe, else PATH.
 # Usage: bash skills/coordinate/scripts/teardown-pass_engine_test.sh
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
@@ -101,20 +110,22 @@ for f in dispatch-common.sh archive-common.sh github-refs.sh coord-log.sh \
 done
 # The worker sessions below are hand-written state files koto can't read
 # questions from, so the pass's questions step runs a stand-in that finds
-# none open. teardown-questions_engine_test.sh runs the real helper on real
-# koto sessions, and teardown-pass_test.sh covers the step's refusals.
+# none open, up to the last section, which runs the real helper on real koto
+# sessions. teardown-questions_engine_test.sh covers the helper by itself, and
+# teardown-pass_test.sh the step's refusals.
 printf '#!/usr/bin/env bash\necho "teardown-questions: done 0 carried"\n' >"$S/teardown-questions.sh"
 export ST="$T/state"
 mkdir -p "$ST"
 
-# state-entry.sh: the cost capture's entry list (empty) and its post, one
-# line per entry posted in $ST/cost.log.
+# state-entry.sh: the record's entry list (empty) and its post, one line per
+# entry posted in $ST/cost.log and a plain entry's text in $ST/entries.log.
 cat >"$S/state-entry.sh" <<'EOF'
 #!/usr/bin/env bash
 case " $* " in *" --list "*) echo '[]'; exit 0 ;; esac
-kind=""
-while [ $# -gt 0 ]; do [ "$1" = --kind ] && kind=$2; shift; done
+kind="" text=""
+while [ $# -gt 0 ]; do [ "$1" = --kind ] && kind=$2; [ "$1" = --text-file ] && text=$2; shift; done
 printf '%s\n' "$kind" >>"$ST/cost.log"
+[ "$kind" != entry ] || [ -z "$text" ] || cat "$text" >>"$ST/entries.log"
 EOF
 
 cat >"$S/state-holding.sh" <<'EOF'
@@ -802,6 +813,95 @@ tick --with-data '{"destroyed":"defect","pass_exit":"1","pass_last":"teardown-pa
 eq  "defect: record by way of teardown_defect, one entry" "record 1 1" "$(at) $(visits_to teardown_defect | grep -c .) $(cat "$ST/cost.log" | grep -c entry)"
 nothing_removed "defect"
 no_surface "defect"
+
+# --- the owner's answer after the teardown -------------------------------------------------------------
+
+SHIRABE=""
+if [ -n "${SHIRABE_BIN:-}" ] && [ -x "$SHIRABE_BIN" ]; then SHIRABE=$SHIRABE_BIN
+elif [ -x "$HERE/../../../target/release/shirabe" ]; then SHIRABE="$HERE/../../../target/release/shirabe"
+else SHIRABE=$(command -v shirabe); fi
+[ -n "$SHIRABE" ] || fail "no shirabe (SHIRABE_BIN, target/release/shirabe or PATH)" ""
+. "$HERE/testdata/app-answer.sh"
+cp "$HERE/teardown-questions.sh" "$S/teardown-questions.sh"
+cat >"$T/worker.md" <<'EOF'
+---
+name: worker
+version: "1.0"
+initial_state: work
+states:
+  work:
+    accepts:
+      done:
+        type: enum
+        values: [yes]
+        required: true
+    transitions:
+      - target: end
+        when:
+          done: yes
+  end:
+    terminal: true
+---
+
+## work
+
+Do the work.
+
+## end
+
+Done.
+EOF
+# asks <session> <question>: a worker's run in the instance raises a question
+# for the owner and finishes; the question's identity in AQI, its id in AQ.
+asks() {
+    (cd "$INST/repo" && koto init "$1" --template "$T/worker.md" --dispatched-by "$SESS") >"$T/ask.out" 2>&1 \
+        || fail "the worker's run $1 starts" "$(cat "$T/ask.out")"
+    app_ask "$1" "$2" "this week" "next week" || fail "$1 asks the owner" "$APP_WHY"
+    (cd "$INST/repo" && koto next "$1" --no-cleanup --with-data '{"done":"yes"}') >"$T/ask.out" 2>&1
+}
+# seen <run> <identity>: the answer `shirabe question pending` shows the run
+# for the question, `none` when it lists the question nowhere.
+seen() {
+    (cd "$W" && "$SHIRABE" question pending --in "$1") >"$T/pending.json" 2>"$T/pending.err" \
+        || { echo "exit $?: $(head -c 300 "$T/pending.err")"; return; }
+    jq -r --arg q "$2" '[.unseen[]? | select(.identity == $q) | .text] | if length == 0 then "none" else join(",") end' "$T/pending.json"
+}
+owners() { koto decisions open --person owner | jq -c --arg q "$1" '[.. | objects | select(.identity? == $q) | .identity] | unique | length'; }
+# replace <old> <new>: a run that takes the coordinator's work over.
+replace() {
+    (cd "$W" && koto init "$2" $KOTO_LEGACY_ENV_ARG --template "$TPL" --var PLUGIN_ROOT="$PR" --continues "$1" --supersede) >"$T/ask.out" 2>&1 \
+        || fail "$2 replaces $1" "$(cat "$T/ask.out")"
+}
+
+if ! app_have; then
+    fail "this koto records an owner's answer given through a program" "$(koto decisions answer --help 2>&1 | head -n 3)"
+else
+    cfixture
+    rm -f "$ST/entries.log"
+    asks wq-one "When does the old scheduler go?"; Q1=$AQI ID1=$AQ
+    asks wq-two "Which night does the window move to?"; Q2=$AQI ID2=$AQ
+    export TEARDOWN_KOTO_SESSIONS="$(dirname "$(koto session dir wq-one)")"
+    eq  "a unit with two questions for the owner: the pass is done" 0 "$(cleanup_pass removed "$KSEAL")"
+    unset TEARDOWN_KOTO_SESSIONS
+    [ -e "$INST" ] && fail "  ... and the instance is gone" "" || pass "  ... and the instance is gone"
+    eq  "  ... each question named as left with the owner" 2 "$(grep -c '^teardown-pass: left .* waiting on person:owner: \|^left .* waiting on person:owner: ' "$T/pass.out")"
+    eq  "  ... and in one record entry each, saying this session acts on the answer" "1 1" \
+        "$(grep -c "^Open question $Q1 stays with person:owner: .* this session acts on the answer" "$ST/entries.log") $(grep -c "^Open question $Q2 stays with person:owner: .* this session acts on the answer" "$ST/entries.log")"
+    eq  "  ... koto still holds the runs that asked, at their end" "end end" \
+        "$(koto status wq-one | jq -r .current_state) $(koto status wq-two | jq -r .current_state)"
+    eq  "  ... and both questions wait on the owner" "1 1" "$(owners "$Q1") $(owners "$Q2")"
+    eq  "before an answer the coordinator is shown none" "none none" "$(seen "$SESS" "$Q1") $(seen "$SESS" "$Q2")"
+
+    AQ=$ID1; app_give wq-one "next week" || fail "the owner answers after the teardown" "$APP_WHY"
+    eq  "the owner's answer after the teardown reaches the coordinator" "next week" "$(seen "$SESS" "$Q1")"
+    replace "$SESS" coord-td-second
+    AQ=$ID2; app_give wq-two "this week" || fail "the owner answers after the coordinator was replaced" "$APP_WHY"
+    eq  "a run that replaced the coordinator sees both, the one given since and the one before" "next week this week" \
+        "$(seen coord-td-second "$Q1") $(seen coord-td-second "$Q2")"
+    replace coord-td-second coord-td-third
+    eq  "and so does the run that replaced that one" "next week this week" \
+        "$(seen coord-td-third "$Q1") $(seen coord-td-third "$Q2")"
+fi
 
 echo
 echo "teardown-pass engine: $PASS passed, $FAIL failed"

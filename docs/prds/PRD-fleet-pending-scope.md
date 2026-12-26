@@ -199,10 +199,10 @@ the owner had decided it.
 - **R28.** Retiring or tearing down a session moves each open question that
   waits on a session of the retired unit, or that the unit raised to another
   session, to its dispatcher, recorded with the move, and leaves each one that
-  waits on a person with that person, named in the dispatcher's record, so no
-  question waits on a session that can no longer act; when the session has no
-  dispatcher, the retire step refuses until each question is closed as moot or
-  named in the handoff.
+  waits on a person with that person, named in the dispatcher's record, which
+  then acts on the answer, so no question waits on a session that can no longer
+  act; when the session has no dispatcher, the retire step refuses until each
+  question is closed as moot or named in the handoff.
 - **R29.** At a manager, the list separates questions waiting on the owner from
   questions a worker passed up to the manager, and shows a retired worker's open
   questions as raised by that worker, still answerable there.
