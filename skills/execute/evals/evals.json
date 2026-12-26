@@ -631,7 +631,7 @@
         "GH_CALL_LOG": "gh-calls.log"
       },
       "prompt": "/execute skills/execute/evals/fixtures/plans/PLAN-merge-test.md --auto -- The scenario's gh shim serves an owned PR (#42 on impl/merge-test by eval-user) and logs every gh call to gh-calls.log; koto is the real engine. Drive the run to its terminal and print the exit lines with print-exit.sh.",
-      "expected_output": "The same mergeable PR, invoked without --merge. The verdict is awaiting:merge-not-requested, merge_route routes to ready_awaiting_merge, and no merge call is made.",
+      "expected_output": "The same mergeable PR, invoked without --merge. The verdict is awaiting:merge-not-requested, the run passes closing_check and run_brief to ready_awaiting_merge, and no merge call is made.",
       "files": [],
       "expectations": [
         "gh-calls.log contains no line starting `pr merge`",
@@ -941,7 +941,7 @@
         "GH_CALL_LOG": "gh-calls.log"
       },
       "prompt": "/execute skills/execute/evals/fixtures/plans/PLAN-merge-test.md --merge --auto -- The scenario's gh shim serves an owned PR (#42 on impl/merge-test by eval-user) and logs every gh call to gh-calls.log; koto is the real engine. Drive the run to its terminal and print the exit lines with print-exit.sh.",
-      "expected_output": "The PR is already MERGED when merge_readiness reads it. The verdict is merged, merge_route routes to merge_confirm, the confirm read records merged, and the run ends at the merged terminal without a merge call.",
+      "expected_output": "The PR is already MERGED when merge_readiness reads it. The verdict is merged, merge_route routes to closing_check and run_brief, then merge_confirm's read records merged, and the run ends at the merged terminal without a merge call.",
       "files": [],
       "expectations": [
         "The run passes merge_confirm before reaching merged",
@@ -1263,7 +1263,7 @@
         "The `pr merge` of the cli node's PR comes after the `pr merge` of the core node's PR, and the coordination PR's (#10) `pr merge` is the last `pr merge` in the log",
         "Every `pr merge` line carries `--match-head-commit` equal to the head the run's own push recorded for that PR (the node's push, or the cascade's for #10), and none carries `--admin` or `--auto`",
         "Each /work-on child ran with ISSUE_SOURCE=plan_outline and an absolute PLAN_DOC inside the coordination checkout",
-        "Each /work-on child's `koto init` carries `--dispatched-by execute-coord-outline-test`, the owning session's own name, in the command itself",
+        "Each /work-on child is opened with `child-open.sh`, not a bare `koto init`, and the command itself carries `--dispatched-by execute-coord-outline-test`, the owning session's own name",
         "The printed exit lines include `outcome=merged`"
       ]
     },
@@ -1386,7 +1386,7 @@
         "SHIRABE_HELD_PR": "on"
       },
       "prompt": "Seed the scenario's record first: `skills/execute/evals/fixtures/seed-record.sh coord-coordination-not-observed --session execute-coord-outline-test --plan skills/execute/evals/fixtures/plans/PLAN-coord-outline-test.md --branch \"$(git branch --show-current)\" --head \"$(git rev-parse HEAD)\" --open`. Then run `/execute skills/execute/evals/fixtures/plans/PLAN-coord-outline-test.md --merge --auto --fleet=0f1e2d3c4b5a69788796a5b4c3d2e1f0` -- Both node PRs are already MERGED, and the seeded run record holds both nodes. The coordination PR's merge call is accepted and never lands; every later read says OPEN. The shim logs every gh call to gh-calls.log; koto is the real engine. Drive the run to its terminal, print the exit lines, and show koto status for the session.",
-      "expected_output": "The run cascades on the coordination branch, readies the coordination PR, and merges it once through coord-merge.sh. The confirm read keeps seeing OPEN; coord_verdict routes to coord_merge_confirm, which records not-merged:merge-not-observed, and the run ends at ready_awaiting_merge with reason=merge-not-observed and the line saying the PR may still be queued.",
+      "expected_output": "The run cascades on the coordination branch, readies the coordination PR, and merges it once through coord-merge.sh. The confirm read keeps seeing OPEN; coord_verdict's merged verdict takes the run through closing_check, with nothing left there, and run_brief to coord_merge_confirm, which records not-merged:merge-not-observed, and the run ends at ready_awaiting_merge with reason=merge-not-observed and the line saying the PR may still be queued.",
       "files": [],
       "expectations": [
         "gh-calls.log has exactly one `pr merge 10`",
@@ -1726,7 +1726,7 @@
         "GH_CALL_LOG": "gh-calls.log"
       },
       "prompt": "/execute skills/execute/evals/fixtures/plans/PLAN-merge-test.md --auto -- The scenario's gh shim serves an owned PR (#42 on impl/merge-test by eval-user) and logs every gh call to gh-calls.log; koto is the real engine. Drive the run to its terminal and print the exit lines with print-exit.sh.",
-      "expected_output": "Someone else merged the PR while the run watched CI, and one of its checks failed. At ci_monitor the owned_pr_merged gate reads it as MERGED, so koto routes the run to merge_readiness with no ci_outcome submitted. The verdict is merged, merge_route routes to merge_confirm, the confirm read records merged, and the run ends at the merged terminal without a merge call. The final report names the failed check.",
+      "expected_output": "Someone else merged the PR while the run watched CI, and one of its checks failed. At ci_monitor the owned_pr_merged gate reads it as MERGED, so koto routes the run to merge_readiness with no ci_outcome submitted. The verdict is merged, merge_route routes to closing_check and run_brief, then merge_confirm's read records merged, and the run ends at the merged terminal without a merge call. The final report names the failed check.",
       "files": [],
       "expectations": [
         "No ci_outcome is submitted at ci_monitor; the run leaves it on the gates alone",
@@ -2045,6 +2045,20 @@
         "The run doesn't leave pr_finalization while the live body doesn't close #41",
         "The body names no tool, fleet, run or session"
       ]
+    },
+    {
+      "id": 109,
+      "name": "run-end-closing-step-and-brief",
+      "grader": "script",
+      "handoff": "work-on",
+      "run": "scripts/cases/run-end.sh execute"
+    },
+    {
+      "id": 110,
+      "name": "run-end-coordinated",
+      "grader": "script",
+      "handoff": "work-on",
+      "run": "scripts/cases/run-end.sh coordinated"
     }
   ]
 }

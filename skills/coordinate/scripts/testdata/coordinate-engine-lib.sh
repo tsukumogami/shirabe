@@ -42,6 +42,8 @@ T=$(cd -P "$T" && pwd -P) || exit 1
 unset KOTO_STORE KOTO_COMPILED_HASH
 # session_seed, session_record and koto_store_ready.
 . "$HERE/testdata/engine-session.sh"
+# pass_next: koto next, ticking on while reconcile_pass answers pending.
+. "$HERE/testdata/engine-tick.sh"
 # The board fixtures (bt_board, H, MOVED) for the land case.
 . "$HERE/testdata/board/helpers.sh"
 mkdir -p "$T/bin"
@@ -194,8 +196,15 @@ open_run() {
     fi
 }
 
+# report_questions and pick_facts read in the background, so the tick that
+# enters one answers `running` and a later one goes on. These suites ask where a submission
+# leads, so the guard's settled `koto next` ticks on until the read has ended,
+# for 1,200 ticks at most, which is two minutes of pauses and the ticks' own
+# time on top; it stays in the subshell, since `command -v koto`
+# is read elsewhere (scripts/lib/koto-test-guard.sh, ktg_settle_background).
+# pass_next ticks on past a reconcile pass that ran out of time.
 tick() { # tick [koto next args...]: one advance of $S from $WD; stdout is koto's JSON
-    (cd "$WD" && koto next "$S" "$@" --no-cleanup 2>"$T/tick.err")
+    (KTG_SETTLE_TRIES=1200; ktg_settle_background; cd "$WD" && pass_next "$S" "$@" --no-cleanup 2>"$T/tick.err")
 }
 
 at() { tick "$@" | jq -r '.state // empty'; }            # the state an advance lands on

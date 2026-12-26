@@ -63,6 +63,7 @@ ORIG_PATH=$PATH
 T=$(cd -P "$T" && pwd -P) || exit 1
 unset KOTO_STORE KOTO_COMPILED_HASH
 . "$HERE/testdata/engine-session.sh"
+. "$HERE/testdata/engine-tick.sh"    # pass_next: koto next, ticking on while reconcile_pass is pending
 mkdir -p "$T/bin"
 ln -sf "$HERE/testdata/gh" "$T/bin/gh"
 ln -sf "$HERE/testdata/board/stand-in-shirabe" "$T/bin/shirabe"
@@ -90,7 +91,7 @@ TODAY=$(date -u +%Y-%m-%d)
 YESTERDAY=$(day -1)
 WEEK_AGO=$(day -7)
 
-tick() { (cd "$WD" && koto next "$S" "$@" --no-cleanup 2>"$T/tick.err"); }
+tick() { (KTG_SETTLE_TRIES=1200; ktg_settle_background; cd "$WD" && pass_next "$S" "$@" --no-cleanup 2>"$T/tick.err"); }
 at() { tick "$@" | jq -r '.state // empty'; }
 agent() { local s=$1; shift; (cd "$WD" && bash "$PS/$s" --session "$S" "$@"); } # a script as the agent runs it
 key() { (cd "$WD" && koto context get "$1" "$2" 2>/dev/null); }

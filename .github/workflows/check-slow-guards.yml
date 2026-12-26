@@ -10,6 +10,7 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
+      - '.github/actions/setup-suites/action.yml'
       - 'scripts/check-macos-floor-setup.sh'
       - 'scripts/check-macos-suites.sh'
       - 'scripts/check-macos-suites_test.sh'
@@ -24,6 +25,7 @@ on:
   push:
     branches: [main]
     paths:
+      - '.github/actions/setup-suites/action.yml'
       - 'scripts/check-macos-floor-setup.sh'
       - 'scripts/check-macos-suites.sh'
       - 'scripts/check-macos-suites_test.sh'
@@ -55,17 +57,7 @@ jobs:
         uses: ./.github/actions/setup-suites
         with:
           koto: 'true'
-
-      # The image's own yq, whatever version it is; pinning one for macOS is
-      # shirabe#3122. The log says which one the suites passed with.
-      - name: Print the image's yq version
-        run: |
-          version=$(yq --version)
-          echo "$version"
-          case "$version" in
-            *mikefarah/yq*" v4."*) ;;
-            *) echo "::error::the suites need mikefarah yq v4"; exit 1 ;;
-          esac
+          yq: 'true'
 
       - name: Run the suites on the bash 3.2 floor (macOS, system bash)
         run: scripts/check-bash-floor.sh --backend system slow-guards

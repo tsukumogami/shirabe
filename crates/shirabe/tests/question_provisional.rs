@@ -106,6 +106,36 @@ fn the_awaiting_listing_prints_each_decision_with_its_fields() {
 }
 
 #[test]
+fn a_reviews_app_name_goes_through_the_text_check() {
+    let s = Standin::new();
+    let reviewed = provisional(
+        "worker",
+        "000000000001",
+        "2026-11-27T08:00:00Z",
+        json!({"state": "reviewed", "question": "sid-manager/000000000007", "answer": {"text": "Confirm", "reading": "program", "program": "desk*app", "decider": {"kind": "person", "handle": "owner", "program": "desk*app"}}}),
+        "below",
+    );
+    s.write(
+        "attempts/manager",
+        json!({"v": 1, "at": "manager", "attempts": [reviewed], "unreadable": []}).to_string(),
+    );
+    let out = s
+        .cmd(&["provisional", "--in", "manager"])
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let answer = &json(&out.stdout)["decisions"][0]["review"]["answer"];
+    assert_eq!(answer["program"], json!("desk\\*app"), "{answer}");
+    assert_eq!(
+        answer["decider"]["program"],
+        json!("desk\\*app"),
+        "{answer}"
+    );
+    assert_eq!(answer["text"], json!("Confirm"), "{answer}");
+}
+
+#[test]
 fn the_full_listing_prints_confirmed_and_overturned_most_recent_last() {
     let s = Standin::new();
     three(&s);
@@ -293,6 +323,51 @@ fn a_refused_review_reverses_the_attempt_it_recorded() {
         "{}",
         rev[0]
     );
+}
+
+#[test]
+fn a_review_stopped_at_its_attempt_says_to_run_again_and_that_raises_the_question() {
+    // The attempt is the first of two writes: stopped there, no question
+    // exists, whether or not the attempt landed.
+    let s = Standin::new();
+    three(&s);
+    s.write("sleep", "decisions record manager --kind judgment\n");
+    let review = [
+        "provisional",
+        "--review",
+        "worker:000000000003",
+        "--in",
+        "manager",
+    ];
+    let out = s
+        .cmd(&review)
+        .env("SHIRABE_KOTO_CALL_TIMEOUT", "1")
+        .assert()
+        .code(6)
+        .get_output()
+        .clone();
+    let j = json(&out.stdout);
+    let msg = j["error"]["message"].as_str().unwrap();
+    assert!(
+        msg.contains("no question was raised")
+            && msg.contains("running the command again is safe")
+            && msg.contains("SHIRABE_KOTO_CALL_TIMEOUT")
+            && !msg.contains("only if the record isn't there"),
+        "{msg}"
+    );
+    let asked = |s: &Standin| {
+        s.log()
+            .iter()
+            .filter(|l| l.starts_with("decisions record manager --kind escalate "))
+            .count()
+    };
+    assert_eq!(asked(&s), 0);
+
+    // koto answers again: the same command raises the one question.
+    s.write("sleep", "");
+    let out = s.cmd(&review).assert().success().get_output().clone();
+    assert_eq!(json(&out.stdout)["raised"], json!(true));
+    assert_eq!(asked(&s), 1);
 }
 
 #[test]

@@ -125,6 +125,23 @@ The run exits 16, and the record keeps the same fields under the unit's
 `definition_changed`. Until the change is on the default branch, the hosted
 run is what covers that unit. `--list` shows such a unit as `changed`.
 
+`/work-on` reads that record unit by unit. The units that passed stay
+passed, one that failed stays failed, and the changed one is recorded as
+`definition-changed`, which is neither. At exit 16 a unit without a line in
+the record, or a record that can't be read, never counts as passed. (At exit 1
+or 13 with no readable record, every unit runs in the working tree instead,
+with the command the map has at the merge-base.) The run may then rest
+the changed unit, and only that one, on its hosted job at the same commit,
+and only when the unit's `paths` gained entries and nothing else about the
+check changed. A commit that takes a path away, changes the unit's `run` or
+any other field, or removes the unit gets no such leave, and neither does one
+that changes the hosted job's workflow. The job has to have passed, and its
+log has to show that it ran the unit. An empty `run`, or a `!` in `paths`, is
+a map error, which exits 2, and `/work-on` then runs the unit in the working
+tree with the command the map has at the merge-base, which reads the suite
+list as the branch has it. The conditions are listed in
+`skills/work-on/references/verification-map.md` (A unit the commit changes).
+
 What is compared is the unit as it would run on each side: here, under the
 default branch's map, and on a hosted run, under the tested commit's own.
 That is more than the unit's own entry:
@@ -280,8 +297,10 @@ and the unit's own setup:
   one exception: `./.github/actions/setup-suites` before the unit, given no
   input but `jq` and `yq`. With `yq` it installs yq at the version its
   `action.yml` names, and the map has to pin yq at that version, with a
-  `linux-x86_64` download whose sha256 is the action's `YQ_SHA256`; the
-  check reads both from the tree under test. jq is not pinned by that action: on the
+  `linux-x86_64` download whose sha256 is the action's `YQ_SHA256`. The
+  action's macOS digest, `YQ_SHA256_DARWIN_ARM64`, is held to the pin's
+  `darwin-arm64` download the same way, and one without the other is a
+  finding; the check reads them all from the tree under test. jq is not pinned by that action: on the
   hosted runner it comes from the runner image or apt, as any unpinned tool
   does, and a unit that needs it names the map's `jq` pin. The action may
   also be given `rust`, `cargo-cache` and `koto`, each only for a unit that
@@ -374,20 +393,31 @@ in the map: it exists only so its unit can be signed off locally, and a host
 that can't sign it off would spend local time on it without saving the
 hosted run. `/work-on` skips such a command: it runs nothing, its record's
 outcome is `skipped-no-signoff`, which the verdict counts as neither a
-failure nor a pass, and the run's log says so in one line. A runner that is
+failure nor a pass, and the run's log says so in one line. The exception is
+a check that failed or timed out when it last ran at the same commit and
+merge-base: the skip is held, and the verdict doesn't pass until the check's
+hosted job does, or a new commit is verified. A runner that is
 missing, refuses the call or leaves no readable record still sends the
 command to the working tree, flag or not. shirabe's map marks the seven
 default commands that exist only for sign-off this way: `pre-action-hook`,
 `question-guard`, `shirabe-pre-commit`, `handoff-brief`,
 `question-commands`, `pending` and `check-rustfmt`.
 
-Every other entry of that list is a unit too, with the cargo units' env,
-setup-suites inputs and `list_setup`. Those that also name the same tools
-(`jq` and `rustc`) share one tree with the cargo units when a run selects
-them. The four that pin `yq` or `python3` as well (`check-template-compat`,
-`test-koto-open`, `test-run-evals` and `test-evals-shape`) get a tree of
-their own; none of them reads the release binary. The
-ones that read `target/release/shirabe` start with the job's own release
+Most other entries of that list are units too, with the cargo units' env,
+setup-suites inputs and `list_setup`. An entry no unit names runs only in the
+hosted job. Most of those, `test-skill-session` among them, have no unit because
+they pass without koto and leave out their koto cases, and a unit's `PATH`
+has a koto only where one of its directories happens to hold one: a local
+sign-off could make the hosted job skip cases nobody ran. One,
+`template-waits-engine`, can't pass without koto at all.
+[The map's README](../../.claude/shirabe-extensions/README.md#suite-list-entries-whose-koto-cases-need-the-hosted-job)
+names them all.
+
+Units that also name the same tools (`jq` and `rustc`) share one tree with
+the cargo units when a run selects them. The four that pin `yq` or `python3`
+as well (`check-template-compat`, `test-koto-open-release`, `test-run-evals`
+and `test-evals-shape`) get a tree of their own; none of them reads the
+release binary. The ones that read `target/release/shirabe` start with the job's own release
 build of the binary: the job's release step has already built it there,
 so the hosted run finds the build current, and since this runner runs none
 of the job's steps, the first such unit in the shared tree builds the binary
@@ -578,7 +608,9 @@ A unit's `tools` names entries of the map's `tools` section, each a pinned
 `version` and a `probe` command that prints the installed version. Before the
 first unit runs, the runner starts the probe of every tool a unit it is about
 to start names, once each, and compares: the version it prints has to equal
-the pin exactly, so a pin of `1.7` is not met by `1.7.1`.
+the pin exactly, so a pin of `1.7` is not met by `1.7.1`, nor by macOS's own
+`jq-1.7.1-apple`: on such a Mac the runner downloads the pinned jq, as below,
+and there is nothing to install by hand.
 
 A tool that is missing or at another version is provisioned, the way the
 hosted job's setup installs it, when its pin gives a route for your machine
@@ -1207,9 +1239,10 @@ are `neutral`:
 
 It pins `jq` at 1.7, `python3` at 3.15.2 and `yq` at 4.47.1, the versions the
 hosted job has. Each pin carries downloads for Linux x86-64 and both macOS
-architectures: jq's release binaries, yq's (the Linux one is the file the
-suites setup action installs, and the drift check holds the two checksums
-equal) and python-build-standalone's `install_only` build of CPython 3.15.2.
+architectures: jq's release binaries, yq's (the Linux and the macOS arm64
+ones are the files the suites setup action installs, and the drift check
+holds the checksums equal for both) and python-build-standalone's
+`install_only` build of CPython 3.15.2.
 So a workstation with another `yq` or `python3` provisions the pinned one
 and runs these units instead of leaving them not run. `rustc` is pinned at
 1.95.0 with a rustup route. `shipped-paths` is the diff half of that entry; the half that

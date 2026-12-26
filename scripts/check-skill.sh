@@ -13,19 +13,23 @@
 #   1. checks koto, python3 and git are on PATH, naming each one that is
 #      missing (exit 2);
 #   2. runs `shirabe validate` once over the skill's Markdown outside evals/
-#      and koto-templates/, with the branch's own shirabe where the tree can
-#      give one (SHIRABE_BIN, the tree's fresh target/release build, or a
-#      build of it) and the installed one otherwise, naming which (exit 2
-#      when there is none); a validator exit 4 (a file it left unchecked) is
-#      shown as a notice and doesn't fail the gate;
+#      and koto-templates/, naming the shirabe it used: SHIRABE_BIN, else, in a
+#      tree that is shirabe's source, the one the tree builds, wherever cargo
+#      puts it. When that build can't be had the run stops (exit 2); it never
+#      uses the installed release there. Any other tree uses the installed one
+#      (exit 2 when there is none). A validator exit 4 (a file it left
+#      unchecked) is shown as a notice and doesn't fail the gate. The step runs
+#      under the gh guard ("The gh guard" below);
 #   3. runs `koto template compile` on each koto-templates/*.md that is not a
 #      *.mermaid.md;
 #   4. runs each scripts/*_test.sh with `bash`, from the repository root, the
-#      way the CI workflows invoke them, up to CHECK_SKILL_JOBS of them at
-#      once, the costliest first, reporting each in the order a serial run
-#      would. A failed suite is reported with every FAIL line in its log (and
-#      the indented lines under each), the 1-minute load when it ended, and
-#      its last 60 lines; the run opens with the load at its start;
+#      way the CI workflows invoke them, several at once (CHECK_SKILL_JOBS,
+#      or what the host allows when it's unset), the costliest first,
+#      reporting each in the order a serial run would. A failed suite is
+#      reported with every FAIL line in its log (and the indented lines under
+#      each), the 1-minute load when it ended, and its last 60 lines; the run
+#      opens with the load at its start. Each suite's time is printed as it
+#      ends (see "Times" below);
 #   5. runs scripts/lib/check-evals-shape.py on evals/evals.json (a skill whose
 #      SKILL.md declares disable-model-invocation: true may have none);
 #   6. runs the script cases that check the skill's hand-offs, with the
@@ -34,10 +38,10 @@
 #      `handoff` names it, so a change to a skill fails the cases other skills
 #      keep on their hand-offs to it. Each failing case is its own failure,
 #      `script case: <skill> <id> <name>`, with the runner's reason under it.
+#      A skill with no script case of its own fails too, unless its
+#      evals.json declares an exemption the runner accepts, which is printed.
 #      A runner that is missing or exits with anything but 0 or 1 (an
-#      evals.json it can't parse, or a tree whose shirabe build failed,
-#      which the runner refuses rather than run the installed one) fails the
-#      check closed;
+#      evals.json it can't parse, say) fails the check closed;
 #   7. runs scripts/check-pipe-readers.sh over the skill's directory, which
 #      refuses a printf, echo or cat piped into grep -q or head;
 #   8. runs scripts/check-mktemp-guards.sh over the skill's directory, which
@@ -137,6 +141,22 @@
 # was not reported yet: one that had ended, or one still running whose output
 # already has a failure line (suite_run_failure_lines). The summary lists both under failed.
 #
+# A stop also ends the script cases of step 6, unless something had killed their
+# runner before it: each case has a process group of its own, and without the
+# runner nothing says which ones are this run's. The stop then prints
+# `check-skill: the script case runner was gone before this stop; script cases
+# may still be running: <skill> <id> <name>, ...` and leaves them.
+#
+# Times. Each suite prints `check-skill: ended bash <suite>: <verdict> in <n>
+# s` as it ends, and each script case of step 6 `script case ended: <skill>
+# <id> <name>: <pass|fail>, <n> s`, both in the order they end, so a run cut
+# short still says what the finished ones cost. The main shell prints the
+# suites' lines, so none lands inside another suite's failure output; it looks
+# five times a second. Once a stop is handled, only a suite that passed or
+# skipped itself still gets its line: any other may just have been cut off. The
+# `ok:` and `FAIL:` lines keep the glob's order. `check-skill: suites took <n>
+# s` closes step 4, and the same line for the script cases closes step 6.
+#
 # check-skill.tsv sits at skills/<skill>/check-skill.tsv, tab-separated, with
 # `#` comments, and has five kinds of row:
 #   shared <file under scripts/>   a change to it runs what it reaches, engine
@@ -181,10 +201,26 @@
 # suite with `bash`. Either way the suite starts through the suite runner
 # library's suite_run_direct, with SIGINT and SIGQUIT at their defaults.
 #
+# The gh guard (scripts/lib/suite-run.sh, "The gh guard"). Each suite, the
+# validate step and the script cases start with the GitHub tokens unset and a
+# `gh` first on PATH that records its arguments and refuses. A recorded call
+# fails that suite or step whatever its exit status, naming the call: a program
+# can take the refusal as "not signed in" and carry on. The validate step puts
+# the tree's scripts/lib/stand-in-gh in front, when the tree has one, since a
+# roadmap or plan can need a GitHub read.
+#
 # Environment:
-#   CHECK_SKILL_JOBS   How many of the skill's suites run at once, 1 to 99,
-#                      default 4. 1 runs them one after another. Anything else
-#                      is a usage error (exit 2).
+#   CHECK_SKILL_JOBS   How many of the skill's suites, and then of its script
+#                      cases, run at once, 1 to 99: one number for both. 1
+#                      runs them one after another. Anything else is a usage
+#                      error (exit 2). Unset or empty, the host decides
+#                      (default_jobs): half its processors, no fewer than 4
+#                      for suites and 1 for script cases, no more than 14, and
+#                      then no more than one per GiB of memory available (on
+#                      macOS, of all its memory). The run says both numbers
+#                      and what they came from.
+#   CHECK_SKILL_MEMINFO
+#                      TEST-ONLY. A file to read in place of /proc/meminfo.
 #   CHECK_SKILL_ROOT   TEST-ONLY. Replaces the repository root, so
 #                      scripts/check-skill_test.sh can point the checks at a
 #                      throwaway skills/ tree. The shape helper always comes
@@ -270,7 +306,8 @@
 #       malformed row of scripts/ci/declared-skips.tsv, or the repository
 #       root or a temporary file can't be set up
 #   130, 143 - stopped by INT or TERM; the suites it had started are stopped
-#              too
+#              too, and so are the script cases, or the log says that they may
+#              still be running
 
 set -uo pipefail
 
@@ -313,6 +350,8 @@ unset GITHUB_STEP_SUMMARY
 # its own launcher (cost order, the JSON summary, the stop report).
 # shellcheck source=scripts/lib/suite-run.sh
 . "$SCRIPT_DIR/lib/suite-run.sh"
+# shellcheck source=scripts/lib/tree-shirabe.sh
+. "$SCRIPT_DIR/lib/tree-shirabe.sh"
 # The base --changed diffs against in a fix round (see the header). Taken here
 # and unset for the same reason: a suite that runs this script on a fixture
 # repository must diff against that repository's merge-base.
@@ -374,7 +413,53 @@ if [ ! -d "$SKILL_DIR" ]; then
     exit 2
 fi
 
-JOBS="${CHECK_SKILL_JOBS:-4}"
+# default_jobs: how many suites, and how many script cases, run at once when
+# CHECK_SKILL_JOBS doesn't say. Sets JOBS (suites), CASE_JOBS (script cases)
+# and JOBS_FROM. A suite keeps about one processor busy, so half the
+# processors leaves the other half to whatever else the host runs; the floor of
+# 4 is what every host ran before this was computed, CI's small runners
+# included. Script cases have no such floor: they ran one at a time before, and
+# each has a time limit of its own (300 s in script-cases.py). Four at once on
+# the hosted macOS runner, with 3 processors, took two of coordinate's cases
+# past it; one at a time they took 139 to 232 s there (the hosted runs of
+# shirabe#3089, December 2026). The ceiling of 14 leaves room under the
+# verification gate, which stops a check at 256 processes: with 16 at once,
+# coordinate's suites peaked at 168. Memory only lowers the numbers: a host with
+# less than 1 GiB per job is taken to be one that would swap. That a suite needs
+# far less than that is an estimate; nobody has measured it. With no readable
+# processor count each number is its floor, and memory that can't be read lowers
+# nothing.
+default_jobs() {
+    local cpus mib most info="${CHECK_SKILL_MEMINFO:-/proc/meminfo}"
+    cpus=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null)
+    case "$cpus" in ''|*[!0-9]*) cpus=0 ;; esac
+    if [ -r "$info" ]; then
+        mib=$(awk '$1 == "MemAvailable:" { print int($2 / 1024); exit }' "$info")
+    else
+        # macOS says how much there is, not how much is free, which is why
+        # JOBS_FROM below says only "memory".
+        mib=$(sysctl -n hw.memsize 2>/dev/null | awk '{ print int($1 / 1048576) }')
+    fi
+    case "$mib" in ''|*[!0-9]*) mib=0 ;; esac
+    most=14
+    if [ "$mib" -gt 0 ] && [ "$most" -gt $((mib / 1024)) ]; then
+        most=$((mib / 1024))
+        [ "$most" -ge 1 ] || most=1
+    fi
+    JOBS=$((cpus / 2))
+    [ "$JOBS" -ge 4 ] || JOBS=4
+    [ "$JOBS" -le "$most" ] || JOBS=$most
+    CASE_JOBS=$((cpus / 2))
+    [ "$CASE_JOBS" -ge 1 ] || CASE_JOBS=1
+    [ "$CASE_JOBS" -le "$most" ] || CASE_JOBS=$most
+    [ "$cpus" -gt 0 ] || cpus=unknown
+    [ "$mib" -gt 0 ] || mib=unknown
+    JOBS_FROM="processors: $cpus, MiB of memory: $mib"
+}
+JOBS="${CHECK_SKILL_JOBS:-}"
+CASE_JOBS=$JOBS
+JOBS_FROM="CHECK_SKILL_JOBS"
+[ -n "$JOBS" ] || default_jobs
 if ! grep -Eq '^[1-9][0-9]?$' <<<"$JOBS" \
     || [ "$(printf '%s\n' "$JOBS" | wc -l | tr -d ' ')" != "1" ]; then
     echo "check-skill: CHECK_SKILL_JOBS must be a whole number from 1 to 99" >&2
@@ -416,18 +501,32 @@ our_processes() {
                 if (pid[i] != me && ((pid[i] in under) || (mine == me && grp[i] == me))) print pid[i]
         }'
 }
+# stop_suites TERMs the script cases along with their runner, so one can end
+# before the runner has taken its own TERM up. The file it makes first tells the
+# runner that a case ending from then on was stopped, not failed. Waiting for
+# the runner instead would hold the cases' TERM back past the verification
+# gate's KILL, which reaches this script and the runner but no case: each has a
+# session of its own.
+#
+# The stop goes on when that file can't be made: at worst a case it ended has an
+# "ended" line that says it failed. The line is `true >`, not `: >`, because in
+# POSIX mode bash exits when a redirection fails on a special builtin.
 stop_suites() {
     local first p alive n=0
+    true > "$RUNS/stopping"
     # The list always holds the ps that made it, so an empty one is a failed
     # read, never "nothing is running": read it again, three times at most.
     while first=$(our_processes); [ -z "$first" ]; do
         n=$((n + 1))
         if [ "$n" -ge 3 ]; then
             echo "check-skill: cannot list the processes to stop; suites may still be running" >&2
+            report_lost_cases
             return 0
         fi
         sleep 0.1
     done
+    # After the list is read: while the runner is alive its cases are on it.
+    report_lost_cases
     n=0
     # shellcheck disable=SC2086 # a list of pids
     kill -TERM $first 2>/dev/null
@@ -444,11 +543,76 @@ stop_suites() {
     # shellcheck disable=SC2086,SC2046 # lists of pids
     kill -KILL $first $(our_processes) 2>/dev/null
 }
+# The script case runner's pid while it is waited for, and the script cases it
+# left behind, once it is known to be gone (empty when it left none).
+CASES_PID=""
+CASES_LOST=""
+# find_lost_cases <the runner's exit status, or "unknown">: set CASES_LOST to the
+# cases that the runner logged as started and not as ended. On 130 and 143 its
+# own handler has ended them, or it had not started any. No other status says
+# that: a runner that crashed exits 1, as it does when a case failed.
+find_lost_cases() {
+    case "$1" in 130|143) return 0 ;; esac
+    CASES_LOST=$(LC_ALL=C awk '
+        /^script case started: / { name[++n] = substr($0, 22) }
+        /^script case ended: .*: (pass|fail), [0-9.]+ s$/ {
+            line = substr($0, 20)
+            sub(/: (pass|fail), [0-9.]+ s$/, "", line)
+            ended[line] = 1
+        }
+        END {
+            for (i = 1; i <= n; i++)
+                if (!(name[i] in ended)) { printf "%s%s", sep, name[i]; sep = ", " }
+        }' "$LOG" 2>/dev/null) || CASES_LOST="which ones isn't known"
+}
+# report_lost_cases: on a stop, name the script cases it can't end because their
+# runner was gone before it. Whether the runner is alive is for the job table to
+# say, which knows this script's own children: a pid alone may be another
+# process's by now. When the table doesn't list a runner whose pid answers all
+# the same, nobody can tell, and the cases are named too.
+report_lost_cases() {
+    local rc=unknown how="was gone before this stop"
+    if [ -n "$CASES_PID" ]; then
+        # shellcheck disable=SC2046,SC2005 # one line of pids
+        case " $(echo $(jobs -rp)) " in *" $CASES_PID "*) return 0 ;; esac
+        if ! kill -0 "$CASES_PID" 2>/dev/null; then
+            wait "$CASES_PID" 2>/dev/null
+            rc=$?
+        else
+            how="can't be told from another process"
+        fi
+        find_lost_cases "$rc"
+    fi
+    [ -n "$CASES_LOST" ] || return 0
+    echo "check-skill: the script case runner $how; script cases may still be running: $CASES_LOST; their temporary folders (script-case.*) may remain too"
+}
+LAUNCHED=0
+# report_ended [stopped]: the line of each suite that has ended and has none
+# yet (ENDED holds the indexes of those that do). With `stopped`, only for one
+# that passed or skipped itself: a stop makes most suites fail. One whose own
+# trap cleans up and doesn't exit can still end with 0, and is named as passed.
+ENDED=" "
+report_ended() {
+    local i=0 kind secs
+    [ "$LAUNCHED" -gt 0 ] || return 0
+    while [ "$i" -lt "${#suites[@]}" ]; do
+        if [ -f "$RUNS/$i.rc" ] && [[ "$ENDED" != *" $i "* ]]; then
+            kind="" secs=""
+            [ ! -f "$RUNS/$i.verdict" ] || read -r kind _ < "$RUNS/$i.verdict"
+            [ ! -f "$RUNS/$i.secs" ] || read -r secs < "$RUNS/$i.secs"
+            case "$kind" in passed) ;; skip*|declared) kind="skipped itself" ;; *) kind=failed ;; esac
+            if [ "$kind" != failed ] || [ -z "${1:-}" ]; then
+                ENDED="$ENDED$i "
+                echo "check-skill: ended bash ${suites[$i]}: $kind in ${secs:-?} s"
+            fi
+        fi
+        i=$((i + 1))
+    done
+}
 # report_stopped: once suites have launched, says how many finished and which
 # are still running (a log but no status yet). on_stop runs it early, because
 # the verification gate sends KILL a second after TERM; when a KILL comes with
 # no trap run, the launch lines are what's left.
-LAUNCHED=0
 report_stopped() {
     local i=0 finished=0 running=""
     [ "$LAUNCHED" -gt 0 ] || return 0
@@ -473,8 +637,10 @@ CHECKS_OVER=0
 # report_stopped_check: on a stop during one of those checks, say which it was
 # and which never started; on a stop before them, say that none started. The
 # summary lists them only once the first has begun.
-# It also prints the script cases that had failed: the case runner writes each
-# to $LOG as it ends, and $LOG goes when this script exits. The other checks
+# It also prints the script cases that had failed. The case runner writes a
+# `script case ended: ...: fail` line to $LOG as each one fails; its FAIL line,
+# which says why, comes once the cases before it are done, and is used when it
+# is there. $LOG goes when this script exits. The other checks
 # print their own failure as they end.
 report_stopped_check() {
     local c later="" past=0 lines=""
@@ -492,7 +658,19 @@ report_stopped_check() {
     [ "$CHECK_NOW" = "script cases" ] || return 0
     lines=$(LC_ALL=C awk '
         /^== / { skill = substr($0, 4) }
-        /^FAIL / { print "      FAIL: script case: " skill " " substr($0, 6) }' "$LOG" 2>/dev/null)
+        /^FAIL / {
+            line = skill " " substr($0, 6)
+            why[substr(line, 1, index(line, ": ") - 1)] = line
+        }
+        /^script case ended: .*: fail, [0-9.]+ s$/ {
+            line = substr($0, 20)
+            ended[++n] = line
+            name[n] = substr(line, 1, index(line, ": ") - 1)
+        }
+        END {
+            for (i = 1; i <= n; i++)
+                print "      FAIL: script case: " (name[i] in why ? why[name[i]] : ended[i])
+        }' "$LOG" 2>/dev/null)
     [ -n "$lines" ] || return 0
     CHECK_FAILED="$CHECK_FAILED$CHECK_NOW|"
     echo "FAIL: script cases (still running; had failed before the stop)"
@@ -632,12 +810,18 @@ summary_tick() {
 # which the main shell then reads as a failure from before the stop. There the
 # trap's own exit is all that's left to do. BASH_SUBSHELL tells the two apart
 # (3.2 has no BASHPID). Further signals are ignored, and so they are by every
-# program started here: a second one to the whole process group would otherwise
-# end the ps or awk that lists what to stop, and the suites would run on.
+# program started here that sets no handler of its own: a second one to the
+# whole process group would otherwise end the ps or awk that lists what to stop,
+# and the suites would run on. procps's ps does handle TERM, so a second TERM
+# can still end it; that list is then empty, and stop_suites reads it again. The
+# price is a ps that hangs: a second ^C doesn't end it, nor does a TERM unless
+# that ps handles TERM itself, so only a signal not ignored here, such as KILL,
+# is sure to end the script then.
 on_stop() {
     [ "$BASH_SUBSHELL" = 0 ] || return 0
     trap '' TERM INT
     write_summary
+    report_ended stopped
     report_stopped
     report_failing
     report_stopped_check
@@ -659,6 +843,14 @@ fail() {
 # Show the tail of a failed command's output, so the failure reads on its own.
 show_log() {
     sed -e 's/^/    /' "${1:-$LOG}" | tail -n 60
+}
+
+# fail_on_gh_calls <guard directory> <step>: fail the step when the gh guard
+# recorded a call, listing the calls.
+fail_on_gh_calls() {
+    [ -s "$1/calls" ] || return 0
+    suite_run_gh_calls "$1" | sed 's/^/    /'
+    fail "$2 reached the real gh (calls above); give it a stand-in (the gh guard, scripts/lib/suite-run.sh)"
 }
 
 # load1: the host's 1-minute load average (Linux /proc/loadavg, or macOS
@@ -1312,6 +1504,7 @@ SUMMARY_READY=1
 write_summary
 
 echo "check-skill: $SKILL_DIR"
+echo "check-skill: suites at once: up to $JOBS, script cases at once: up to $CASE_JOBS ($JOBS_FROM)"
 
 # The runner the skill's suites start through, from the skill's row of
 # scripts/ci/skill-paths.tsv (see "The suite runner" in the header): empty
@@ -1349,41 +1542,33 @@ if run_part suites && [ "${#suites[@]}" -gt 0 ]; then
     read_suite_runner
 fi
 
-# The shirabe that validates (shirabe#860): the branch's own wherever the
-# tree can give one, so a format newer than the installed release (a PLAN
-# schema, say) is judged by the code that ships with it rather than failing
-# on content that is correct. In order:
-#   1. SHIRABE_BIN, when set to an executable (CI builds the branch's);
-#   2. the tree's target/release/shirabe, when nothing under crates/ and no
-#      Cargo.toml or Cargo.lock is newer than it;
-#   3. a build of it (cargo build --release --locked -p shirabe), once, when
-#      the tree is shirabe's source and cargo is on PATH;
-#   4. the installed shirabe on PATH.
-# The run says which it used. A binary from 1 to 3 is also exported as
-# SHIRABE_BIN, which the suites that run shirabe read.
+# The shirabe that validates (shirabe#860): the branch's own in a tree that is
+# shirabe's source, so a format newer than the installed release (a PLAN
+# schema, say) is judged by the code that ships with it, and code that doesn't
+# compile isn't judged by the last release. In order:
+#   1. SHIRABE_BIN, when set to an executable;
+#   2. in a tree that is shirabe's source, the shirabe it builds, found where
+#      cargo put it (scripts/lib/tree-shirabe.sh). When it can't be had, the run
+#      stops (shirabe#3058);
+#   3. in any other tree, the installed shirabe on PATH.
+# The run says which it used. A binary from 1 or 2 is also exported as
+# SHIRABE_BIN, which the suites and the script cases that run shirabe read.
+# Returns 1 when the tree isn't shirabe's source.
 resolve_shirabe() {
-    local bin="target/release/shirabe" newer
     if [ -n "${SHIRABE_BIN:-}" ] && [ -x "$SHIRABE_BIN" ]; then
         VALIDATOR=$SHIRABE_BIN VALIDATOR_FROM="SHIRABE_BIN"
         return 0
     fi
     [ -f crates/shirabe/Cargo.toml ] || return 1
-    if [ -x "$bin" ]; then
-        newer=$(find crates Cargo.toml Cargo.lock -newer "$bin" -type f 2>/dev/null)
-        if [ -z "$newer" ]; then
-            VALIDATOR="$ROOT/$bin" VALIDATOR_FROM="the tree's build"
-            return 0
-        fi
+    ! command -v cargo >/dev/null \
+        || echo "check-skill: building shirabe from the tree, unless its build is current (cargo build --release --locked -p shirabe)"
+    if ! tree_shirabe "$ROOT" 2>"$LOG"; then
+        show_log
+        echo "check-skill: no shirabe from this tree: $TREE_SHIRABE_WHY. This tree is shirabe's source, so the installed release is not used in its place; fix the build, or set SHIRABE_BIN to a build of this tree" >&2
+        exit 2
     fi
-    command -v cargo >/dev/null || return 1
-    echo "check-skill: building shirabe from the tree (cargo build --release --locked -p shirabe)"
-    if cargo build --release --locked -p shirabe >"$LOG" 2>&1 && [ -x "$bin" ]; then
-        VALIDATOR="$ROOT/$bin" VALIDATOR_FROM="a build of the tree"
-        return 0
-    fi
-    show_log
-    echo "check-skill: the build failed; falling back to the installed shirabe"
-    return 1
+    VALIDATOR=$TREE_SHIRABE_BIN VALIDATOR_FROM="a build of the tree"
+    [ "$TREE_SHIRABE_FRESH" = 0 ] || VALIDATOR_FROM="the tree's build"
 }
 VALIDATOR="" VALIDATOR_FROM=""
 if resolve_shirabe; then
@@ -1391,7 +1576,7 @@ if resolve_shirabe; then
 elif command -v shirabe >/dev/null; then
     VALIDATOR=$(command -v shirabe) VALIDATOR_FROM="the installed release"
 else
-    echo "check-skill: required tool(s) not on PATH: shirabe (and the tree builds none)" >&2
+    echo "check-skill: required tool(s) not on PATH: shirabe (and this tree isn't its source)" >&2
     exit 2
 fi
 echo "check-skill: validating with $VALIDATOR ($VALIDATOR_FROM)"
@@ -1417,7 +1602,11 @@ if [ ${#md_files[@]} -eq 0 ]; then
     echo "shirabe validate: no Markdown outside evals/ and koto-templates/"
 else
     validate_rc=0
-    "$VALIDATOR" validate "${md_files[@]}" >"$LOG" 2>&1 || validate_rc=$?
+    (
+        suite_run_gh_guard "$RUNS/validate.gh" || exit 1
+        [ ! -x "$ROOT/scripts/lib/stand-in-gh/gh" ] || PATH="$ROOT/scripts/lib/stand-in-gh:$PATH"
+        "$VALIDATOR" validate "${md_files[@]}"
+    ) >"$LOG" 2>&1 || validate_rc=$?
     case $validate_rc in
         0) echo "ok: shirabe validate (${#md_files[@]} files)" ;;
         4)
@@ -1429,6 +1618,7 @@ else
             fail "shirabe validate rejected the skill's Markdown (files named above under $SKILL_DIR)"
             ;;
     esac
+    fail_on_gh_calls "$RUNS/validate.gh" "shirabe validate"
 fi
 
 # 3. koto template compile on each template that is not a mermaid rendering.
@@ -1480,12 +1670,13 @@ suite_verdict() {
     dis=$(suite_run_disabled "$RUNS/$1.log" | awk 'END { print NR }')
     printf '%s\t%s\t%s\n' "$kind" "${dis:-0}" "$(printf '%s' "$SUITE_SKIP_REASON" | tr '\t' ' ')"
 }
-# report_ready: print, in order, every result whose suite and predecessors
-# are done: `ok:` for a pass, `skip:` for a suite that skipped itself, with
-# its reason, and a failure otherwise. A run's DISABLED lines are named
-# whatever its result.
+# report_ready: print the line of each suite that has ended, then, in order,
+# every result whose suite and predecessors are done: `ok:` for a pass, `skip:`
+# for a suite that skipped itself, with its reason, and a failure otherwise. A
+# run's DISABLED lines are named whatever its result.
 report_ready() {
     local kind dis reason
+    report_ended
     while [ "$NEXT" -lt "${#suites[@]}" ] && [ -f "$RUNS/$NEXT.rc" ]; do
         kind=failed dis=0 reason=""
         [ ! -f "$RUNS/$NEXT.verdict" ] || IFS='	' read -r kind dis reason < "$RUNS/$NEXT.verdict"
@@ -1518,7 +1709,8 @@ report_ready() {
 # between two in one group would send its report to the file. A file that can't
 # be written, or lacks its last line, is never "none running": then every suite
 # started so far is waited for, so no more than JOBS run and nothing loops
-# forever.
+# forever. -p prints one line a job; without it bash prints the job's command,
+# several lines for the wrapper below.
 RUNNING=0
 count_running() {
     local pid n=0
@@ -1532,6 +1724,7 @@ count_running() {
     wait
     RUNNING=0
 }
+SUITES_AT=$SECONDS
 for i in "${ORDER[@]+"${ORDER[@]}"}"; do
     # Slots are counted from live jobs, not from .rc files: a job whose wrapper
     # died writes none, and counting files would wait for it forever.
@@ -1549,30 +1742,42 @@ for i in "${ORDER[@]+"${ORDER[@]}"}"; do
     LAUNCHED=$((LAUNCHED + 1))
     echo "check-skill: started bash ${suites[$i]} ($LAUNCHED of ${#suites[@]})"
     : > "$RUNS/$i.log"
-    # SECONDS, not `date`, times the suite for the step summary's table: the
-    # wrapper then needs no command at all.
+    # SECONDS, not `date`, times the suite, for the line that says it ended
+    # and for the step summary's table: the wrapper then needs no command at
+    # all.
     # This subshell is a background command, which bash starts with SIGINT
     # and SIGQUIT ignored; suite_run_direct gives the suite both back, so it
     # starts as a direct run does (scripts/lib/suite-run.sh, "What a suite
     # starts with").
-    ( started=$SECONDS
-      suite_run_direct bash ${SUITE_RUNNER[@]+"${SUITE_RUNNER[@]}"} "${suites[$i]}" </dev/null >"$RUNS/$i.log" 2>&1
-      rc=$?
-      echo $((SECONDS - started)) > "$RUNS/$i.secs"
+    # A suite that left a record in its gh guard failed, whatever it exited
+    # with, a skip included; its log then says so, so every report made from
+    # the log and the status names the calls.
+    ( started=$SECONDS rc=1
+      if suite_run_gh_guard "$RUNS/$i.gh" >"$RUNS/$i.log" 2>&1; then
+          suite_run_direct bash ${SUITE_RUNNER[@]+"${SUITE_RUNNER[@]}"} "${suites[$i]}" </dev/null >"$RUNS/$i.log" 2>&1
+          rc=$?
+      fi
+      if [ -s "$RUNS/$i.gh/calls" ]; then
+          { echo
+            echo "FAIL: ${suites[$i]} exited $rc and reached the real gh; give it a stand-in (the gh guard, scripts/lib/suite-run.sh):"
+            suite_run_gh_calls "$RUNS/$i.gh" | sed 's/^/    /'
+          } >>"$RUNS/$i.log"
+          case "$rc" in 0|"$SUITE_SKIP_CODE") rc=1 ;; esac
+      fi
+      took=$((SECONDS - started))
+      echo "$took" > "$RUNS/$i.secs"
       [ "$rc" = 0 ] || [ "$rc" = "$SUITE_SKIP_CODE" ] || load1 > "$RUNS/$i.load"
       suite_verdict "$i" "$rc" > "$RUNS/$i.verdict"
       echo "$rc" > "$RUNS/$i.rc.tmp" && mv "$RUNS/$i.rc.tmp" "$RUNS/$i.rc" ) &
     summary_tick
 done
-# With a summary asked for, the last suites are polled rather than waited on,
-# so the summary records each as it ends; without one, the plain wait as before.
-if [ -n "$SUMMARY" ]; then
-    while count_running; [ "$RUNNING" -gt 0 ]; do
-        report_ready
-        summary_tick
-        sleep 0.2
-    done
-fi
+# The last suites are polled rather than waited on, so the log and the summary
+# have each as it ends: bash 3.2 has no `wait -n` to wait for the next one.
+while count_running; [ "$RUNNING" -gt 0 ]; do
+    report_ready
+    summary_tick
+    sleep 0.2
+done
 wait
 report_ready
 # A suite with no status after every job has ended (its wrapper killed before
@@ -1584,6 +1789,7 @@ while [ "$NEXT" -lt "${#suites[@]}" ]; do
     report_ready
 done
 write_summary final
+[ "${#suites[@]}" -eq 0 ] || echo "check-skill: suites took $((SECONDS - SUITES_AT)) s"
 # A declaration for this skill whose suite ran and didn't skip itself is
 # stale: said, never failed.
 ran=""
@@ -1645,21 +1851,33 @@ fi
 #    background and is waited for, because bash runs a trap only once the
 #    foreground command has ended: a TERM to this script has to reach
 #    stop_suites, which stops the runner, while a case is still running. The
-#    runner kills the running case's process group when it is signalled.
+#    runner kills every running case's process group when it is signalled.
+#    Up to $CASE_JOBS cases run at once, each in a scratch directory of its own.
+#    Descriptor 3 carries each case's time as it ends to this script's own
+#    output, since $LOG is read only once every case is done.
 #
 # report_script_cases <rc>: one failure per failing case, named
 # `script case: <skill> <id> <name>` with its reason under it, read from the
 # runner's `== <skill>` headers and FAIL lines in $LOG. When no case touches
 # the skill, the runner's own `no case ran: <skill>: <why>` line is shown as it
-# is and the check passes: it says so rather than reporting 0 of 0. Anything
-# else but a pass fails closed, with the runner's output.
+# is and the check passes: it says so rather than reporting 0 of 0. The
+# runner's `exempt:` line is shown too, and its `UNCOVERED` line, for a skill
+# with no script case and no accepted exemption, is a failure of its own.
+# Anything else but a pass fails closed, with the runner's output.
 report_script_cases() {
-    local rc="$1" total line failed none
+    local rc="$1" total line failed none uncovered
+    grep "^exempt: $SKILL: " "$LOG"
+    uncovered=$(sed -n "s/^UNCOVERED $SKILL: //p" "$LOG")
     none=$(grep -x "no case ran: $SKILL: .*" "$LOG" | tail -n 1)
     if [ "$rc" = 0 ] && [ -n "$none" ] \
         && grep -qx "script cases: no case touches $SKILL" "$LOG"; then
         printf '%s\n' "$none"
         return
+    fi
+    if [ "$rc" = 1 ] && [ -n "$uncovered" ]; then
+        fail "script cases: $SKILL is uncovered: $uncovered"
+        # Reported: what is left is any case that failed beside it.
+        grep -q '^FAIL ' "$LOG" || return
     fi
     total=$(sed -n 's/^script cases: \([0-9][0-9]* of [0-9][0-9]* passed\)$/\1/p' "$LOG" | tail -n 1)
     if [ "$rc" = 0 ] && [ -n "$total" ]; then
@@ -1696,9 +1914,19 @@ CHECK_NOW="script cases"
 if [ ! -f "$CASE_RUNNER" ]; then
     fail "script cases: no runner at $CASE_RUNNER"
 else
-    python3 "$CASE_RUNNER" --for "$SKILL" >"$LOG" 2>&1 &
+    CASES_AT=$SECONDS
+    ( suite_run_gh_guard "$RUNS/cases.gh" || exit 2
+      exec python3 "$CASE_RUNNER" --for "$SKILL" --jobs "$CASE_JOBS" --times-fd 3 \
+          --stop-file "$RUNS/stopping" ) 3>&1 >"$LOG" 2>&1 &
+    CASES_PID=$!
     wait "$!"
-    report_script_cases "$?"
+    rc=$?
+    # Read now, because the checks that follow write their own output to $LOG.
+    find_lost_cases "$rc"
+    CASES_PID=""
+    report_script_cases "$rc"
+    fail_on_gh_calls "$RUNS/cases.gh" "a script case"
+    echo "check-skill: script cases took $((SECONDS - CASES_AT)) s"
 fi
 
 # 7. No shell value piped into a reader that stops early (grep -q, head):

@@ -78,7 +78,8 @@
 # Nothing more is read until the time GitHub's reply names, at least one
 # interval and at most two hours away. When it names none, the wait is the
 # interval doubled once for each refusal in a row, at most half an hour (or
-# the interval, if that is longer). A good read goes back to the paced
+# the interval, if that is longer). WAIT_WATCH_READ_MAX_SECS, the ceiling after
+# a server error, doesn't shorten either wait. A good read goes back to the paced
 # interval but doesn't end the row: that takes half an hour with no refusal
 # after the last wait ended. Standard error says until when nothing is read
 # and at what time the last good read was, one in which GitHub answered for at

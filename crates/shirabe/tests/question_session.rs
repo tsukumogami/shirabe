@@ -935,6 +935,7 @@ fn the_need_prompt_refuses_a_decision_question_and_one_not_for_the_owner() {
 #[test]
 fn an_answer_whose_in_names_the_raiser_records_in_the_harness_anchor() {
     let s = Standin::new();
+    s.picked_in(HID);
     s.serve("solo", "000000000001", &stored_of(&good()), "");
     let anchor = format!("anchor-{HID}");
     s.write(
@@ -1071,6 +1072,7 @@ fn cleanups(s: &Standin) -> Vec<String> {
 
 /// `answer` for a served question raised by solo, in harness session HID.
 fn answer_from_harness(s: &Standin) -> assert_cmd::Command {
+    s.picked_in(HID);
     s.serve("solo", "000000000001", &stored_of(&good()), "");
     let mut c = s.cmd(&[
         "answer",
@@ -1082,6 +1084,95 @@ fn answer_from_harness(s: &Standin) -> assert_cmd::Command {
     ]);
     c.env("CLAUDE_CODE_SESSION_ID", HID);
     c
+}
+
+/// `answer` in harness session HID for a question `raiser` raised, with koto
+/// refusing the write on `field` with `sentence`. The anchor is there already.
+fn answer_refused(raiser: &str, field: &str, sentence: &str) -> (String, Value, Standin) {
+    answer_refused_to(&good(), raiser, field, sentence)
+}
+
+/// `answer_refused` for a question with `content`.
+fn answer_refused_to(
+    content: &Value,
+    raiser: &str,
+    field: &str,
+    sentence: &str,
+) -> (String, Value, Standin) {
+    let s = Standin::new();
+    attempt(&s, &[]).assert().success();
+    s.picked_in(HID);
+    let identity = s.serve(raiser, "000000000001", &stored_of(content), "");
+    s.write(
+        "fail",
+        format!("decisions answer|invalid_decision|{sentence}|{field}\n"),
+    );
+    let out = s
+        .cmd(&["answer", &identity, "--call", "toolu_1", "--position", "1"])
+        .env("CLAUDE_CODE_SESSION_ID", HID)
+        .assert()
+        .code(4)
+        .get_output()
+        .clone();
+    (identity, json(&out.stdout)["error"].clone(), s)
+}
+
+#[test]
+fn an_answer_refused_in_the_session_that_asked_says_where_the_owner_can_answer() {
+    let anchor = format!("anchor-{HID}");
+    // koto's words are printed and never decide, so a reworded refusal reads
+    // the same.
+    for sentence in [
+        "an answer is recorded in the session it is given in, never in the asker's",
+        "koto says it another way",
+    ] {
+        let (identity, e, s) = answer_refused(&anchor, "in", sentence);
+        let msg = e["message"].as_str().unwrap();
+        assert!(msg.contains(sentence), "{e}");
+        assert!(msg.contains("not recorded"), "{e}");
+        assert!(msg.contains("still open"), "{e}");
+        let next = e["next"].as_str().unwrap();
+        assert!(next.contains("another session"), "{e}");
+        for command in ["render", "answer"] {
+            let line = format!("`shirabe question {command} {identity}`");
+            assert!(next.contains(&line), "{e}");
+        }
+        assert!(e.get("kept").is_none(), "{e}");
+        assert!(cleanups(&s).is_empty(), "{:?}", s.log());
+    }
+}
+
+#[test]
+fn a_refused_answer_to_a_need_names_the_command_that_prompts_a_need() {
+    let mut need = good();
+    let o = need.as_object_mut().unwrap();
+    o.remove("options");
+    o.insert("need".into(), json!("credential"));
+    o.insert("needed".into(), json!("A deploy token for staging."));
+    let (identity, e, _) =
+        answer_refused_to(&need, &format!("anchor-{HID}"), "in", "koto refuses it");
+    let next = e["next"].as_str().unwrap();
+    assert!(
+        next.contains(&format!("`shirabe question render --need {identity}`")),
+        "{e}"
+    );
+    assert!(
+        !next.contains(&format!("render {identity}")),
+        "a need named without --need has no prompt: {e}"
+    );
+}
+
+#[test]
+fn any_other_refusal_of_an_answer_prints_as_koto_gave_it() {
+    let anchor = format!("anchor-{HID}");
+    // In the session that asked, on another field; and on that field, in a
+    // session that didn't ask.
+    for (raiser, field) in [(anchor.as_str(), "by"), ("solo", "in")] {
+        let (_, e, _) = answer_refused(raiser, field, "koto refuses it");
+        assert_eq!(e["message"], json!("koto refused: koto refuses it"), "{e}");
+        assert_eq!(e["field"], json!(field), "{e}");
+        assert!(e.get("next").is_none(), "{e}");
+    }
 }
 
 /// `settle --what` of a relayed claim, in harness session HID.
@@ -1293,6 +1384,7 @@ fn refusing_question(s: &Standin) -> String {
 }
 
 fn answer_pick(s: &Standin, identity: &str) -> assert_cmd::Command {
+    s.picked_in(HID);
     let mut c = s.cmd(&[
         "answer",
         identity,
@@ -1437,6 +1529,106 @@ fn render_and_pending_list_a_kept_answer_and_never_prompt_it() {
         )),
         "{j}"
     );
+}
+
+/// The walk to a kept answer's root is a koto call for each dispatcher, so it
+/// runs in the time the listing's reads share: 4 seconds here, against a walk
+/// of 10. The answer is still listed, with its root unknown.
+#[test]
+fn a_kept_answers_root_is_looked_for_only_in_the_listings_time() {
+    let s = Standin::new();
+    let identity = refusing_question(&s);
+    answer_pick(&s, &identity).assert().code(4);
+    std::fs::remove_file(s.data.join("fail")).unwrap();
+    let run = |n: usize| match n {
+        0 => "solo".to_string(),
+        n => format!("up-{n}"),
+    };
+    for n in 0..10 {
+        s.write(
+            &format!("origin/{}", run(n)),
+            json!({"session": run(n), "via": null, "origin": {"state": "dispatched", "dispatcher": run(n + 1)}}).to_string(),
+        );
+    }
+    s.fleet_koto();
+    s.fleet(
+        None,
+        &[item(&identity, "solo", "this-host", "person:owner")],
+        &[],
+    );
+    s.write("slow", "session origin|1\n");
+    let commands: [&[&str]; 2] = [
+        &["pending", "--in", "solo"],
+        &["render", "--person", "owner", "--in", "solo"],
+    ];
+    for args in commands {
+        let before = s.log().len();
+        let out = s
+            .cmd(args)
+            .env("CLAUDE_CODE_SESSION_ID", HID)
+            .env("SHIRABE_KOTO_CALL_TIMEOUT", "2")
+            .assert()
+            .success()
+            .get_output()
+            .clone();
+        let j = json(&out.stdout);
+        let kept = j["kept"].as_array().unwrap();
+        assert_eq!(kept.len(), 1, "{j}");
+        assert_eq!(kept[0]["identity"], json!(identity), "{j}");
+        assert_eq!(kept[0]["root"], Value::Null, "{j}");
+        assert_eq!(kept[0]["relay_command"], Value::Null, "{j}");
+        let walked = s.log()[before..]
+            .iter()
+            .filter(|l| l.starts_with("session origin"))
+            .count();
+        assert!(walked < 10, "{args:?} walked {walked} dispatchers");
+    }
+}
+
+/// The notes on what each question is about are what a listing can do
+/// without, so a kept answer's root is read before them.
+#[test]
+fn a_kept_answers_root_is_read_before_the_notes() {
+    let s = Standin::new();
+    let identity = refusing_question(&s);
+    answer_pick(&s, &identity).assert().code(4);
+    std::fs::remove_file(s.data.join("fail")).unwrap();
+    let open = s.serve("other", "000000000004", &stored_of(&good()), "");
+    s.fleet_koto();
+    s.fleet(
+        None,
+        &[
+            item(&identity, "solo", "this-host", "person:owner"),
+            item(&open, "other", "this-host", "person:owner"),
+        ],
+        &[],
+    );
+    let commands: [&[&str]; 2] = [
+        &["pending", "--in", "solo"],
+        &["render", "--person", "owner", "--in", "solo"],
+    ];
+    for args in commands {
+        let before = s.log().len();
+        let out = s
+            .cmd(args)
+            .env("CLAUDE_CODE_SESSION_ID", HID)
+            .assert()
+            .success()
+            .get_output()
+            .clone();
+        let j = json(&out.stdout);
+        assert_eq!(j["kept"][0]["root"], json!("solo"), "{j}");
+        let log = s.log()[before..].to_vec();
+        let root = log
+            .iter()
+            .rposition(|l| l.starts_with("session origin solo"))
+            .unwrap_or_else(|| panic!("{args:?} read no origin: {log:#?}"));
+        let note = log
+            .iter()
+            .rposition(|l| l.starts_with("decisions list other"))
+            .unwrap_or_else(|| panic!("{args:?} read no note: {log:#?}"));
+        assert!(root < note, "{args:?}: {log:#?}");
+    }
 }
 
 #[test]
@@ -1705,6 +1897,346 @@ fn a_keyless_answer_to_an_open_question_the_combined_read_does_not_list_is_refus
         &mut c,
         "doesn't list sid-solo/000000000001, which is still open",
     );
+}
+
+// The combined read behind the key check, when it is slow (shirabe#3192). It
+// is kept, and runs outside the 20 seconds `answer`'s other reads share.
+
+/// The one `decisions answer` call made, exactly as logged.
+fn the_answer(s: &Standin) -> String {
+    let mut w: Vec<String> = s
+        .writes()
+        .into_iter()
+        .filter(|l| l.starts_with("decisions answer"))
+        .collect();
+    assert_eq!(w.len(), 1, "{w:?}");
+    w.remove(0)
+}
+
+/// How many combined reads were made.
+fn fleet_reads(s: &Standin) -> usize {
+    s.log()
+        .iter()
+        .filter(|l| l.starts_with("decisions open --person"))
+        .count()
+}
+
+/// What a keyless `answer` with no --in records when every read is quick.
+fn the_quick_answer() -> String {
+    let s = Standin::new();
+    answer_across(&s, "here", Value::Null).assert().success();
+    the_answer(&s)
+}
+
+/// The not-recorded error `c` exits 10 with, nothing written.
+fn not_recorded(s: &Standin, c: &mut assert_cmd::Command, cause: &str) -> Value {
+    let out = c.assert().code(10).get_output().clone();
+    let e = json(&out.stdout)["error"].clone();
+    assert_eq!(e["code"], json!("not_recorded"), "{e}");
+    assert_eq!(e["cause"]["code"], json!(cause), "{e}");
+    assert!(s.writes().is_empty(), "{:?}", s.writes());
+    // Whatever stopped it, the pick isn't lost with the turn.
+    let msg = e["message"].as_str().unwrap();
+    assert!(
+        msg.contains("owed, not lost")
+            && msg.contains("It works in a later turn too")
+            && !msg.contains("only in this turn"),
+        "{msg}"
+    );
+    e
+}
+
+/// Run the error's `retry_command`, split as a shell splits it, from the same
+/// harness session and environment.
+fn retry_of(s: &Standin, c: &assert_cmd::Command, e: &Value) -> assert_cmd::assert::Assert {
+    let line = e["retry_command"].as_str().unwrap();
+    assert!(!line.contains('\''), "{line}");
+    let retry: Vec<&str> = line.split(' ').collect();
+    assert_eq!(json!(retry), e["retry"], "{e}");
+    assert_eq!(&retry[..3], ["shirabe", "question", "answer"], "{e}");
+    let mut again = s.cmd(&retry[2..]);
+    for (k, v) in c.get_envs() {
+        match v {
+            Some(v) => again.env(k, v),
+            None => again.env_remove(k),
+        };
+    }
+    again.assert()
+}
+
+#[test]
+fn an_answer_is_recorded_when_the_combined_read_outlasts_the_shared_limit() {
+    let s = Standin::new();
+    let mut c = answer_across(&s, "here", Value::Null);
+    s.write("slow", "decisions open --person|21\n");
+    c.assert().success();
+    assert_eq!(the_answer(&s), the_quick_answer());
+}
+
+#[test]
+fn a_slow_combined_read_still_refuses_a_keyless_answer_raised_elsewhere() {
+    let s = Standin::new();
+    let mut c = answer_across(&s, "there", Value::Null);
+    s.write("slow", "decisions open --person|21\n");
+    assert_refused_naming(&s, &mut c, "was raised on the machine there");
+}
+
+#[test]
+fn a_combined_read_stopped_at_its_cap_names_a_retry_that_records_the_answer() {
+    let s = Standin::new();
+    let mut c = answer_across(&s, "here", Value::Null);
+    c.env("SHIRABE_KOTO_READ_TIMEOUT", "2");
+    s.write("slow", "decisions open --person|3\n");
+    let e = not_recorded(&s, &mut c, "koto_timeout");
+    let line = e["retry_command"].as_str().unwrap();
+    assert!(line.ends_with("--call-timeout 10 --read-timeout 8"), "{e}");
+    let msg = e["message"].as_str().unwrap();
+    assert!(
+        msg.contains("2-second cap")
+            && msg.contains(line)
+            && msg.contains("8 seconds instead of 2")
+            && msg.contains("Allow the command 138 seconds"),
+        "{msg}"
+    );
+    // One combined read per run, never a second.
+    assert_eq!(fleet_reads(&s), 1);
+    // koto is no quicker and the variable still says 2 seconds: the retry
+    // works because of what it carries.
+    retry_of(&s, &c, &e).success();
+    assert_eq!(the_answer(&s), the_quick_answer());
+    assert_eq!(fleet_reads(&s), 2);
+}
+
+#[test]
+fn the_seconds_to_allow_are_summed_from_the_limits_in_force() {
+    let s = Standin::new();
+    let mut c = answer_across(&s, "here", Value::Null);
+    c.env("SHIRABE_KOTO_READ_TIMEOUT", "2");
+    c.env("SHIRABE_KOTO_CALL_TIMEOUT", "20");
+    s.write("slow", "decisions open --person|4\n");
+    let e = not_recorded(&s, &mut c, "koto_timeout");
+    // The retry's 8 for the combined read, 200 for the reads that share a
+    // limit, and three calls of 20. It carries the 20, so it takes as long
+    // from a shell without the variable.
+    let line = e["retry_command"].as_str().unwrap();
+    assert!(
+        line.ends_with("--call-timeout 20 --read-timeout 8"),
+        "{line}"
+    );
+    let msg = e["message"].as_str().unwrap();
+    assert!(msg.contains("Allow the command 268 seconds. "), "{msg}");
+}
+
+#[test]
+fn the_seconds_to_allow_are_the_longer_ones_the_retry_carries() {
+    let s = Standin::new();
+    let mut c = answer_across(&s, "here", Value::Null);
+    c.env("SHIRABE_KOTO_CALL_TIMEOUT", "2");
+    s.write("sleep", "session list\n");
+    let e = not_recorded(&s, &mut c, "koto_timeout");
+    let msg = e["message"].as_str().unwrap();
+    assert!(msg.contains("set SHIRABE_KOTO_CALL_TIMEOUT=6 "), "{msg}");
+    let line = e["retry_command"].as_str().unwrap();
+    assert!(line.ends_with("--call-timeout 6"), "{line}");
+    // 80 for the combined read, 60 for the reads that share a limit, and
+    // three calls of 6.
+    assert!(msg.contains("Allow the command 158 seconds. "), "{msg}");
+}
+
+#[test]
+fn a_trust_list_out_of_time_names_the_longer_limit_and_never_a_safe_repeat() {
+    let s = Standin::new();
+    let mut c = answer_across(&s, "here", Value::Null);
+    c.env("SHIRABE_KOTO_CALL_TIMEOUT", "2");
+    s.write("sleep", "owner trust\n");
+    let out = c.assert().code(1).get_output().clone();
+    let e = json(&out.stdout)["error"].clone();
+    let msg = e["message"].as_str().unwrap();
+    assert!(
+        msg.contains("set SHIRABE_KOTO_CALL_TIMEOUT=6 ") && msg.contains("it isn't lost"),
+        "{msg}"
+    );
+    assert!(!msg.contains("running the command again is safe"), "{msg}");
+}
+
+#[test]
+fn a_retry_with_a_longer_read_makes_the_same_check() {
+    let s = Standin::new();
+    let mut c = answer_across(&s, "there", Value::Null);
+    c.env("SHIRABE_KOTO_READ_TIMEOUT", "2");
+    s.write("slow", "decisions open --person|3\n");
+    let e = not_recorded(&s, &mut c, "koto_timeout");
+    let out = retry_of(&s, &c, &e).code(1).get_output().clone();
+    let j = json(&out.stdout);
+    assert_eq!(j["error"]["field"], json!("key"), "{j}");
+    assert!(s.writes().is_empty(), "{:?}", s.writes());
+}
+
+#[test]
+fn no_printed_retry_can_outlast_ten_minutes() {
+    // The variable may ask for up to an hour, whichever read stopped. A
+    // stopped combined read's own retry is held to the same limit by the unit
+    // test of its time.
+    let s = Standin::new();
+    let mut c = answer_across(&s, "here", Value::Null);
+    c.env("SHIRABE_KOTO_READ_TIMEOUT", "3600");
+    s.write("sleep", "session list\n");
+    let e = not_recorded(&s, &mut c, "koto_timeout");
+    let line = e["retry_command"].as_str().unwrap();
+    // The longer calls come out of the combined read's 540.
+    assert!(
+        line.ends_with("--call-timeout 30 --read-timeout 200"),
+        "{e}"
+    );
+    let msg = e["message"].as_str().unwrap();
+    assert!(msg.contains("Allow the command 590 seconds"), "{msg}");
+    s.write("sleep", "");
+    retry_of(&s, &c, &e).success();
+    assert_eq!(the_answer(&s), the_quick_answer());
+}
+
+#[test]
+fn answers_combined_read_asks_koto_for_its_whole_cap_only_when_it_can() {
+    for offered in [true, false] {
+        let s = Standin::new();
+        let mut c = answer_across(&s, "here", Value::Null);
+        if offered {
+            s.write("deadline-flag", "");
+        }
+        c.assert().success();
+        let open: Vec<String> = s
+            .log()
+            .into_iter()
+            .filter(|l| l.starts_with("decisions open --person"))
+            .collect();
+        assert_eq!(open.len(), 1, "{open:?}");
+        assert_eq!(open[0].contains("--deadline-secs 80"), offered, "{open:?}");
+    }
+}
+
+#[test]
+fn a_combined_read_koto_stops_at_its_deadline_leaves_the_answer_owed() {
+    let s = Standin::new();
+    let mut c = answer_across(&s, "here", Value::Null);
+    c.args(["--read-timeout", "1"]);
+    s.write("deadline-flag", "");
+    s.write("sleep", "decisions open --person\n");
+    let e = not_recorded(&s, &mut c, "koto_timeout");
+    s.write("sleep", "");
+    retry_of(&s, &c, &e).success();
+    assert_eq!(the_answer(&s), the_quick_answer());
+}
+
+#[test]
+fn a_timeout_flag_outside_its_range_is_refused_before_any_koto_call() {
+    for (flag, past) in [("--read-timeout", "541"), ("--call-timeout", "3601")] {
+        for bad in ["0", past, "1.5", "soon"] {
+            let s = Standin::new();
+            let mut c = answer_across(&s, "here", Value::Null);
+            c.args([flag, bad]).assert().code(2);
+            assert!(s.log().is_empty(), "{flag} {bad}: {:?}", s.log());
+        }
+    }
+}
+
+/// A keyless `answer` refused naming `read`, its message saying the pick
+/// isn't recorded and that the same command can record it later.
+fn assert_run_again(s: &Standin, c: &mut assert_cmd::Command, read: &str) {
+    assert_refused_naming(s, c, read);
+    let e = json(&c.output().unwrap().stdout)["error"].clone();
+    assert!(e.get("retry_command").is_none(), "{e}");
+    let msg = e["message"].as_str().unwrap();
+    assert!(
+        msg.contains(
+            "The owner's pick isn't recorded, and it isn't lost: run the same command again"
+        ),
+        "{msg}"
+    );
+    assert!(!msg.contains("has to be asked again"), "{msg}");
+}
+
+#[test]
+fn a_partial_tree_without_the_question_says_to_run_it_again() {
+    // koto ended its own walk early and named the part it left out, which is
+    // the one the question is in.
+    let s = Standin::new();
+    let mut c = answer_across(&s, "here", Value::Null);
+    s.fleet(
+        None,
+        &[],
+        &[json!({"machine": "here", "part": "solo", "reason": "the listing passed its 20 s deadline before this was read"})],
+    );
+    assert_run_again(&s, &mut c, "couldn't reach solo on here");
+}
+
+#[test]
+fn a_partial_tree_that_lists_the_question_records_the_answer() {
+    let s = Standin::new();
+    let mut c = answer_across(&s, "here", Value::Null);
+    s.fleet(
+        None,
+        &[item(
+            "sid-solo/000000000001",
+            "solo",
+            "here",
+            "person:owner",
+        )],
+        &[json!({"machine": "host-b", "part": "anchor-far", "reason": "unreachable"})],
+    );
+    c.assert().success();
+    assert_eq!(the_answer(&s), the_quick_answer());
+}
+
+#[test]
+fn a_trust_list_that_runs_out_of_time_says_to_run_it_again() {
+    let s = Standin::new();
+    let mut c = answer_across(&s, "here", Value::Null);
+    s.write("sleep", "owner trust\n");
+    assert_run_again(&s, &mut c, "koto owner trust --list");
+}
+
+#[test]
+fn a_hierarchy_read_after_a_slow_combined_read_has_the_whole_shared_limit() {
+    // 17 seconds of the combined read and 5 of the hierarchy read pass the 20
+    // the other reads share; charged only its own 5, the second one answers.
+    let s = Standin::new();
+    let mut c = answer_across(&s, "here", Value::Null);
+    // With the anchor there already, koto is asked what it holds.
+    listed_anchor(&s);
+    holds(&s, &["solo"]);
+    s.write("slow", "decisions open --person|17\nsession hierarchy|5\n");
+    let t = std::time::Instant::now();
+    c.assert().success();
+    assert!(
+        t.elapsed() > std::time::Duration::from_secs(21),
+        "{:?}",
+        t.elapsed()
+    );
+    let log = s.log();
+    let at = |p: &str| log.iter().position(|l| l.starts_with(p));
+    let (combined, hierarchy) = (at("decisions open --person"), at("session hierarchy"));
+    assert!(combined.is_some() && combined < hierarchy, "{log:?}");
+    assert_eq!(the_answer(&s), the_quick_answer());
+}
+
+#[test]
+fn the_reads_after_a_slow_combined_read_keep_their_own_limit() {
+    // The combined read's time is given back, not the limit lifted: a hung
+    // read after it is still stopped.
+    let s = Standin::new();
+    let mut c = answer_across(&s, "here", Value::Null);
+    s.write("slow", "decisions open --person|3\n");
+    s.write("sleep", "session list\n");
+    let t = std::time::Instant::now();
+    let e = not_recorded(&s, &mut c, "koto_timeout");
+    assert!(
+        t.elapsed() < std::time::Duration::from_secs(45),
+        "{:?}",
+        t.elapsed()
+    );
+    s.write("sleep", "");
+    retry_of(&s, &c, &e).success();
+    assert_eq!(the_answer(&s), the_quick_answer());
 }
 
 /// `adopt` with `env` set, its harness record (when given) `fixture` placed

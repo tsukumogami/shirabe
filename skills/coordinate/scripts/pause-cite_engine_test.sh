@@ -31,7 +31,13 @@
 #  11. exit 2 for a file it can't read and a condition read out of time, 64
 #      for usage, and never non-zero for an unreadable citation;
 #  12. scripts/check-template-compat.sh passes against the base branch's
-#      coordinate.compat.json.
+#      coordinate.compat.json;
+#  13. the run's own ticks (testdata/engine-tick.sh): a reconcile pass that
+#      answers pending because a re-check hung is ticked again, one that
+#      never finishes fails after a fixed number of ticks naming what was
+#      left, and one that fails isn't ticked again; on a stand-in koto, the
+#      evidence goes with the first tick only, the last tick's exit status
+#      comes back, and a blocked pass or another state isn't ticked again.
 #
 # The dispatcher-said go-ahead needs koto's cross-session decision read: the
 # suite probes it with a show of the director's decision from outside it, and
@@ -116,6 +122,10 @@ esac
 koto_legacy_env_enable
 # session_seed and koto_store_ready.
 . "$HERE/testdata/engine-session.sh"
+# tick_why and stored_verdict: why a tick stopped where it did.
+. "$HERE/testdata/engine-why.sh"
+# pass_next: koto next, ticking on while reconcile_pass answers pending.
+. "$HERE/testdata/engine-tick.sh"
 
 ln -s "$REPO_ROOT" "$T/plugin"
 PR="$T/plugin"
@@ -130,15 +140,19 @@ echo '{}' > "$WD/.niwa/instance.json"
 jq -n '{permissions: {defaultMode: "bypassPermissions"}}' > "$WD/.claude/settings.json"
 
 # One line per criterion: need records what failed, crit keeps the line under
-# its number and report prints them, 1 to 12.
+# its number and report prints them, 1 to 13.
 WHY=
 need() { [ "$2" = "$3" ] || WHY="$WHY; $1: want [$2], got [$3]"; }
 needf() { WHY="$WHY; $1"; }
-crit() { local n=${1%%.*}; printf -v "CM_$n" '%s' "$1"; printf -v "CW_$n" '%s' "$WHY"; WHY=; }
+# reach is need for the state or verdict a tick led to: a miss also keeps why the
+# run stands where it does, the criterion's first only, since later ones follow.
+STUCK=
+reach() { need "$@"; [ "$2" = "$3" ] || [ -n "$STUCK" ] || STUCK=$'\n'$(tick_why "$S"); }
+crit() { local n=${1%%.*}; printf -v "CM_$n" '%s' "$1"; printf -v "CW_$n" '%s' "$WHY$STUCK"; WHY='' STUCK=''; }
 UNRUN=
 report() {
     local n m w
-    for n in 1 2 3 4 5 6 7 8 9 10 11 12; do
+    for n in 1 2 3 4 5 6 7 8 9 10 11 12 13; do
         m="CM_$n" w="CW_$n"
         [ -n "${!m-}" ] || { bad "criterion $n" "no case reached it"; continue; }
         if [ -z "${!w}" ]; then ok "${!m}"; else bad "${!m}" "${!w#; }"; fi
@@ -556,12 +570,51 @@ KOTO_BIN="$T/kbin-showfail" BL_NOW=2026-10-07T15:00Z bash "$PREAD" --standing "$
 need "an unreadable citation, with no --session: 0" 0 $?
 crit "11. the read exits 2 for a file it can't read and for a condition read out of time, 64 for a usage error, and 0 with every citation unreadable"
 
-# ---- 3 and 2: the run --------------------------------------------------------
+# ---- 13, 3 and 2: the run ----------------------------------------------------
 S=
-tick() { (cd "$WD" && koto next "$S" "$@" --no-cleanup 2>"$T/tick.err"); }
+# A date 25 seconds ahead: past the time reconcile-pass.sh gives its reads
+# (READS_END, 24) and past the end of the findings read, 20 seconds and 2 more.
+. "$HERE/testdata/date-stand-in.sh"
+set_clock 25
+mv "$T/bin/date" "$T/late-date"
+hash -r
+# hold_recheck: the next read of the open findings, one of the pass's re-checks,
+# hangs and moves the clock past the pass's window, so that pass stops it and
+# answers pending. It holds once; a later pass reads as usual.
+hold_recheck() {
+    touch "$T/hold"
+    cat > "$T/fake/gh" <<EOF
+#!/usr/bin/env bash
+case "\$*" in
+    *misbehavior-finding*)
+        if rm "$T/hold" 2>/dev/null; then
+            sleep 1    # until the pass has noted when it started this read
+            echo held >> "$T/held"
+            cp "$T/late-date" "$T/fake/date"
+            exec sleep 30
+        fi ;;
+esac
+exec "$T/bin/gh" "\$@"
+EOF
+    chmod +x "$T/fake/gh"
+}
+let_recheck() { rm -f "$T/fake/gh" "$T/fake/date" "$T/hold"; }
+# clock_as <shell line>: `date +%s` runs the line, which has to end in `exit`,
+# since the real date runs after it; every other date is real.
+clock_as() {
+    printf '#!/usr/bin/env bash\n[ "$*" != +%%s ] || { %s; }\nexec "%s" "$@"\n' "$1" "$REAL_DATE" > "$T/fake/date"
+    chmod +x "$T/fake/date"
+    hash -r
+}
+# passes: how many reconcile passes the run has made.
+passes() {
+    jq -rRn '[inputs | fromjson? | select(.type == "default_action_executed" and .payload.state == "reconcile_pass")] | length' \
+        "$(koto session dir "$S")/koto-$S.state.jsonl"
+}
+# Ticks on while pick_facts reads in the background (testdata/coordinate-engine-lib.sh's tick).
+tick() { (KTG_SETTLE_TRIES=1200; ktg_settle_background; cd "$WD" && pass_next "$S" "$@" --no-cleanup 2>"$T/tick.err"); }
 at() { tick "$@" | tee "$T/tick.out" | jq -r '.state // empty'; }
 pick_json() { (cd "$WD" && koto context get "$S" coord/pick.json 2>/dev/null); }
-check_json() { (cd "$WD" && koto context get "$S" coord/dispatch_check.json 2>/dev/null); }
 paused_of() { pick_json | jq -r --arg u "$1" '.units[] | select(.unit == $u) | .paused // "free"'; }
 send() { at --with-data "$(jq -nc --arg u "$1" '{choice: "send_execution", unit: $u, rationale: "its blocker landed"}')"; }
 RM=docs/roadmaps/ROADMAP-pause.md
@@ -589,13 +642,59 @@ RECORD=$(record_json roadmap pause | jq -c --argjson a "$LA" --argjson b "$LB" -
     | .work = [{item: "Feature 1", kind: "holding", who: "lane-a", next: "scoping, then its execution", updated: "2026-10-07T10:00Z"},
                {item: "Feature 2", kind: "holding", who: "lane-b", next: "scoping, then its execution", updated: "2026-10-07T10:00Z"}]')
 (cd "$WD" && session_seed "$S" "$RECORD" 2026-10-07T10:00:00Z) || stop "the record is seeded into the run" ""
-need "the run reaches reconcile" reconcile "$(at)"
-need "and pick" pick "$(at --with-data '{"reconciled":"reported"}')"
+# pass_on "<exit>/<state>/<the pass's line> ..." [args...]: pass_next on a stand-in
+# koto that gives these answers in turn, one a tick. Prints the state and exit
+# status that came back, then every call koto got.
+pass_on() (
+    d="$T/pass-on"
+    rm -rf "$T/pass-on"
+    mkdir -p "$d"
+    printf '%s\n' "$1" | tr ' ' '\n' > "$d/answers"
+    shift
+    koto() {
+        local rc st line
+        [ "$1 $2" != "session dir" ] || { echo "$d"; return; }
+        echo "$*" >> "$d/calls"
+        IFS=/ read -r rc st line < <(sed -n "$(($(wc -l < "$d/calls")))p" "$d/answers")
+        jq -nc --arg l "$line" '{type: "default_action_executed", payload: {state: "reconcile_pass", stdout: $l, stderr: "left"}}' >> "$d/koto-s.state.jsonl"
+        jq -nc --arg s "$st" '{state: $s}'
+        return "$rc"
+    }
+    out=$(pass_next s "$@" --no-cleanup); rc=$?
+    echo "$(jq -r .state <<< "$out") $rc: $(tr '\n' ';' < "$d/calls")"
+)
+need "the evidence goes once, and the last tick's exit status comes back" \
+    'pick 3: next s --with-data {"a":"b"} --no-cleanup;next s --no-cleanup;' \
+    "$(pass_on "0/reconcile_pass/pending:1:1:a 3/pick/-" --with-data '{"a":"b"}')"
+need "a blocked pass isn't ticked again" "reconcile_pass 0: next s --no-cleanup;" "$(pass_on "0/reconcile_pass/blocked:x 0/pick/-")"
+need "another state isn't ticked again" "decide 0: next s --no-cleanup;" "$(pass_on "0/decide/pending:1:1:a 0/pick/-")"
+# A pass that never finishes: once the visit has its work file, every look at
+# the clock is 30 seconds after the last, so no pass launches a re-check.
+echo 0 > "$T/ahead"
+clock_as "[ ! -f \"$(koto session dir "$S")/coordinate-reconcile/visit.json\" ] || echo \$((\$(cat \"$T/ahead\") + 30)) > \"$T/ahead\"; echo \$((\$(\"$REAL_DATE\" +%s) + \$(cat \"$T/ahead\"))); exit"
+LATE=$(WHY='' STUCK=''; reach "the run reaches reconcile" reconcile "$(at)"; printf '%s%s' "$WHY" "$STUCK")
+need "a pass that never finishes is ticked $((PASS_RETICKS + 1)) times" "$((PASS_RETICKS + 1))" "$(passes)"
+for w in "want [reconcile], got [reconcile_pass]" "still answers pending after $((PASS_RETICKS + 1)) ticks" "fo (findings)"; do
+    case "$LATE" in *"$w"*) ;; *) needf "its failure doesn't say [$w]: $LATE" ;; esac
+done
+# A pass that fails, here because it can't read the clock, isn't pending.
+clock_as "exit 1"
+need "a pass that fails leaves the run there" reconcile_pass "$(at)"
+need "  ... after one tick" "$((PASS_RETICKS + 2))" "$(passes)"
+rm -f "$T/fake/date"
+hold_recheck
+AT=$(at)
+let_recheck
+need "one re-check was held back" held "$(cat "$T/held" 2>/dev/null)"
+need "the run reaches reconcile once the pass that was pending is ticked again" reconcile "$AT"
+crit "13. the run's ticks go on while reconcile_pass answers pending, stop after $((PASS_RETICKS + 1)) naming the re-checks left, and stop at once at a pass that failed or is blocked; the evidence goes once and the last exit status comes back"
+reach "the run reaches reconcile" reconcile "$AT"
+reach "and pick" pick "$(at --with-data '{"reconciled":"reported"}')"
 need "before the reversal, pick marks Feature 1 and Feature 2 paused by their cited pauses, Feature 3 free" "s2 s1 free" \
     "$(paused_of "Feature 1") $(paused_of "Feature 2") $(paused_of "Feature 3")"
-need "it holds to wait" wait "$(at --with-data '{"choice":"hold"}')"
-P2_BEFORE=$WHY
-WHY=
+reach "it holds to wait" wait "$(at --with-data '{"choice":"hold"}')"
+P2_BEFORE=$WHY P2_STUCK=$STUCK
+WHY='' STUCK=''
 # the record's Standing, as pause-read's callers read it.
 stand() { (cd "$WD" && bash "$PS/state-stored-set.sh" --session "$S" --list) | jq '{standing}' > "$T/live.json"; }
 stand
@@ -605,10 +704,10 @@ need "  ... covers names it for Feature 1" s2 "$(pr -r '.covers["Feature 1"]')"
 need "  ... pick marks Feature 1 paused by it" s2 "$(paused_of "Feature 1")"
 crit "3. a cited pause whose only reversal stands asserted (koto's chain broken) still holds: in pauses in-force, covers names it for Feature 1, and pick marks Feature 1 paused"
 
-WHY=$P2_BEFORE
+WHY=$P2_BEFORE STUCK=$P2_STUCK
 reverse "$S" "$SJ" "$S" --by person:owner --surface relay
 need "the owner's reversal in the run's newest member stands verified" verified "$REV"
-need "a resume tick brings pick" pick "$(at --with-data '{"event":"resume"}')"
+reach "a resume tick brings pick" pick "$(at --with-data '{"event":"resume"}')"
 need "pick marks Feature 2 free, Feature 1 still paused" "free s2" "$(paused_of "Feature 2") $(paused_of "Feature 1")"
 stand
 pread "$T/live.json" "Feature 1" "Feature 2" -- --session "$S"
@@ -619,8 +718,8 @@ need "the handover lists the pause under superseded, with its reversal and reaso
     "$(jq -r '[.rule_lists[] | select(.list == "superseded") | .rows[]] | map("\(.standing) \(.kind) \(.reversal.session // "none") \(.reversal.standing // "none") \(.reversal.reason // "none")") | join(",")' "$T/handover.json" 2>&1)"
 need "  ... the asserted one under asserted-reversal" s2 \
     "$(jq -r '[.rule_lists[] | select(.list == "asserted-reversal") | .rows[].standing] | join(",")' "$T/handover.json" 2>&1)"
-need "sending Feature 2's lane its execution goes ahead" dispatch "$(send lane-b)"
-need "  ... the dispatch check's verdict is ok, not paused" ok "$(check_json | jq -r .verdict)"
+reach "sending Feature 2's lane its execution goes ahead" dispatch "$(send lane-b)"
+reach "  ... the dispatch check's verdict is ok, not paused" ok "$(stored_verdict "$S" coord/dispatch_check.json)"
 crit "2. once the owner reverses the cited pause on Feature 2 in the run's newest member (a reversal standing verified), the read lists no pause for it, covers gives null, pick marks Feature 2 free and the dispatch check sends it; on a record holding a rule row the handover lists the pause as superseded, with its reversal"
 
 # ---- 12 ---------------------------------------------------------------------

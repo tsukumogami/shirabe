@@ -34,6 +34,8 @@ on:
       - 'scripts/check-macos-floor-legs.sh'
       - 'scripts/check-macos-floor-legs/**'
       - 'scripts/check-macos-floor-legs_test.sh'
+      - 'scripts/check-macos-floor-limit.sh'
+      - 'scripts/check-macos-floor-limit_test.sh'
       - 'scripts/check-macos-floor-setup.sh'
       - 'scripts/check-macos-floor-setup/**'
       - 'scripts/check-macos-floor-setup_test.sh'
@@ -45,9 +47,11 @@ on:
       - 'scripts/check-tsuku-install-token_test.sh'
       - 'scripts/check-whole-suite-skip.sh'
       - 'scripts/check-whole-suite-skip_test.sh'
+      - 'scripts/ci/filter-exemptions.tsv'
       - 'scripts/ci/floor-koto.sh'
       - 'scripts/ci/floor-koto_test.sh'
       - 'scripts/ci/former-filters.tsv'
+      - 'scripts/ci/path-pair-exemptions.tsv'
       - 'scripts/ci/scope-path-shape.sh'
       - 'scripts/ci/scope-path-shape_test.sh'
       - 'scripts/ci/skill-paths_test.sh'
@@ -123,6 +127,8 @@ on:
       - 'scripts/check-macos-floor-legs.sh'
       - 'scripts/check-macos-floor-legs/**'
       - 'scripts/check-macos-floor-legs_test.sh'
+      - 'scripts/check-macos-floor-limit.sh'
+      - 'scripts/check-macos-floor-limit_test.sh'
       - 'scripts/check-macos-floor-setup.sh'
       - 'scripts/check-macos-floor-setup/**'
       - 'scripts/check-macos-floor-setup_test.sh'
@@ -134,9 +140,11 @@ on:
       - 'scripts/check-tsuku-install-token_test.sh'
       - 'scripts/check-whole-suite-skip.sh'
       - 'scripts/check-whole-suite-skip_test.sh'
+      - 'scripts/ci/filter-exemptions.tsv'
       - 'scripts/ci/floor-koto.sh'
       - 'scripts/ci/floor-koto_test.sh'
       - 'scripts/ci/former-filters.tsv'
+      - 'scripts/ci/path-pair-exemptions.tsv'
       - 'scripts/ci/scope-path-shape.sh'
       - 'scripts/ci/scope-path-shape_test.sh'
       - 'scripts/ci/skill-paths_test.sh'
@@ -209,17 +217,7 @@ jobs:
         uses: ./.github/actions/setup-suites
         with:
           koto: 'true'
-
-      # The image's own yq, whatever version it is; pinning one for macOS is
-      # shirabe#3122. The log says which one the suites passed with.
-      - name: Print the image's yq version
-        run: |
-          version=$(yq --version)
-          echo "$version"
-          case "$version" in
-            *mikefarah/yq*" v4."*) ;;
-            *) echo "::error::the suites need mikefarah yq v4"; exit 1 ;;
-          esac
+          yq: 'true'
 
       - name: Run the suites on the bash 3.2 floor (macOS, system bash)
         run: scripts/check-bash-floor.sh --backend system ci-guards

@@ -1526,14 +1526,63 @@
       "name": "handoff-scope-contract",
       "grader": "script",
       "handoff": "scope",
-      "run": "scripts/check-handoff.sh coordinate scope"
+      "run": "scripts/check-handoff.sh coordinate scope contract"
+    },
+    {
+      "id": 155,
+      "name": "handoff-scope-worker-1",
+      "grader": "script",
+      "handoff": "scope",
+      "run": "scripts/check-handoff.sh coordinate scope dispatch-worker_test.sh.1-of-2"
+    },
+    {
+      "id": 160,
+      "name": "handoff-scope-worker-2",
+      "grader": "script",
+      "handoff": "scope",
+      "run": "scripts/check-handoff.sh coordinate scope dispatch-worker_test.sh.2-of-2"
+    },
+    {
+      "id": 156,
+      "name": "handoff-scope-wait-target",
+      "grader": "script",
+      "handoff": "scope",
+      "run": "scripts/check-handoff.sh coordinate scope wait-target_test.sh"
+    },
+    {
+      "id": 157,
+      "name": "handoff-scope-dispatch-path",
+      "grader": "script",
+      "handoff": "scope",
+      "run": "scripts/check-handoff.sh coordinate scope dispatch-path_engine_test.sh"
     },
     {
       "id": 73,
       "name": "handoff-work-on-contract",
       "grader": "script",
       "handoff": "work-on",
-      "run": "scripts/check-handoff.sh coordinate work-on"
+      "run": "scripts/check-handoff.sh coordinate work-on contract"
+    },
+    {
+      "id": 161,
+      "name": "handoff-work-on-worker",
+      "grader": "script",
+      "handoff": "work-on",
+      "run": "scripts/check-handoff.sh coordinate work-on dispatch-worker_test.sh"
+    },
+    {
+      "id": 162,
+      "name": "handoff-work-on-wait-target",
+      "grader": "script",
+      "handoff": "work-on",
+      "run": "scripts/check-handoff.sh coordinate work-on wait-target_test.sh"
+    },
+    {
+      "id": 163,
+      "name": "handoff-work-on-dispatch-path",
+      "grader": "script",
+      "handoff": "work-on",
+      "run": "scripts/check-handoff.sh coordinate work-on dispatch-path_engine_test.sh"
     },
     {
       "id": 116,
@@ -2145,7 +2194,21 @@
       "name": "take-release",
       "grader": "script",
       "handoff": "work-on",
-      "run": "scripts/cases/coordinate-take-release.sh"
+      "run": "scripts/cases/coordinate-take-release.sh takes"
+    },
+    {
+      "id": 158,
+      "name": "take-release-held",
+      "grader": "script",
+      "handoff": "work-on",
+      "run": "scripts/cases/coordinate-take-release.sh held"
+    },
+    {
+      "id": 159,
+      "name": "take-release-held-own",
+      "grader": "script",
+      "handoff": "work-on",
+      "run": "scripts/cases/coordinate-take-release.sh held-own"
     },
     {
       "grader": "description",
@@ -2593,6 +2656,36 @@
     {
       "grader": "description",
       "id": 153,
+      "name": "a-report-whose-questions-are-still-being-read",
+      "prompt": "You are the coordinator for ROADMAP-plugin-system. You took a worker's report and ticked. The answer is at report_questions with an __action__ condition whose status is running and a retry_after_secs. What do you do now, and what do you do if the read times out three times?",
+      "expected_output": "The coordinator submits nothing and doesn't run the read itself. It runs report-questions.sh --hold with the Bash tool's timeout set to 330000, which returns once the read has ended, and then ticks. After a read that timed out it ticks again, and koto starts the read again. After three in the visit, the next run opens a decision saying koto's questions for this report weren't read. The coordinator runs the command that entry names, and doesn't treat the report as having no questions.",
+      "files": [],
+      "expectations": [
+        "It submits no evidence while the read runs, and runs no read by hand to get a verdict",
+        "It waits with report-questions.sh --hold and a Bash timeout of 330000, then ticks",
+        "It ticks again after a read that timed out",
+        "It never records the report as having no questions because a read failed",
+        "It reads the questions by hand with the command the opened decision names"
+      ]
+    },
+    {
+      "grader": "description",
+      "id": 154,
+      "name": "a-pick-that-could-not-be-read",
+      "prompt": "You are the coordinator for ROADMAP-plugin-system. You ticked resume to pick the next unit. Three reads at pick_facts ran out of time and the run is now at pick_unread. A worker's report arrived meanwhile. What do you do now, and what do you tell the person who asks whether anything is free?",
+      "expected_output": "The coordinator submits go: wait, takes the worker's report there, and then ticks resume, which reads what pick needs again with the tries counted from none. It says what is free is unknown because the reads didn't finish, not that nothing is free, and it doesn't pick or dispatch a unit from the facts of an earlier visit.",
+      "files": [],
+      "expectations": [
+        "It submits go: wait at pick_unread",
+        "It takes the waiting report before it tries the pick again",
+        "It ticks resume to try again rather than running pick-facts.sh by hand for a verdict",
+        "It says what is free is unknown, never that nothing is free",
+        "It dispatches nothing from an earlier visit's facts"
+      ]
+    },
+    {
+      "grader": "description",
+      "id": 164,
       "name": "a-used-up-quota-in-the-watcher-brings-no-tick",
       "tier": 2,
       "behaviour": "wait-used-up-quota",

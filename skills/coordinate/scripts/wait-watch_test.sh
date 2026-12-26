@@ -42,7 +42,9 @@
 # first; --stop-extra on real processes leaving the newest, and re-reading a
 # pid before signalling it.
 #
-# Usage: bash skills/coordinate/scripts/wait-watch_test.sh
+# Usage: [WW_SLOW_READ=<seconds>] bash skills/coordinate/scripts/wait-watch_test.sh
+# WW_SLOW_READ makes each gh call of the sections that call slow_reads take that
+# long, which is what a loaded host does to them (shirabe#3336).
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 
@@ -57,7 +59,8 @@ export SHIRABE_STATE_DIR="$T/state"
 mkdir -p "$WW" "$T/bin" "$T/psbin" "$T/fake"
 
 # koto stand-in: `request watch` served from $WW/rings (a count; the cursor is
-# w1:<count>:; $WW/ring_at holds the number of a slice that rings),
+# w1:<count>:; each call is a slice, and adds a line with its start time to
+# $WW/slices; $WW/ring_at holds the number of a slice that rings),
 # $WW/superseded (koto's takeover refusal), $WW/kotofail (any other failure)
 # and $WW/badcursor (a cursor outside koto's alphabet); every other call goes
 # to testdata/koto.
@@ -69,7 +72,7 @@ to=1 since=
 while [ $# -gt 0 ]; do
     case "$1" in --timeout-secs) to=$2; shift 2 ;; --since) since=$2; shift 2 ;; *) shift ;; esac
 done
-echo slice >> "$WW/slices"
+date +%s >> "$WW/slices"
 [ -e "$WW/ring_at" ] && [ "$(grep -c . "$WW/slices")" -ge "$(cat "$WW/ring_at")" ] && echo 1 > "$WW/rings"
 [ -e "$WW/superseded" ] && { echo '{"error":{"code":"session_superseded","message":"superseded by a newer session"}}'; exit 1; }
 [ -e "$WW/kotofail" ] && { echo "koto stub: watch failed" >&2; exit 5; }
@@ -103,7 +106,7 @@ EOF
 # let read checks is refused (HTTP 403, no rate limit), the pull request
 # route still answering; $WW/runs.body and $WW/status.body are the whole body
 # of that route's answer, in place of the fixture's, $WW/runs.only naming the
-# one head it is for.
+# one head it is for. $WW/ghslow holds how many seconds every call takes.
 cat > "$T/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 [ "${1:-} ${2:-} ${3:-}" = "api --method GET" ] || { echo "gh stub: unexpected: $*" >&2; exit 9; }
@@ -111,6 +114,7 @@ shift 3
 [ "${1:-}" = --paginate ] && shift
 route=$1 include=${2:-}
 echo "$(date +%s) $route" >> "$WW/gh.calls"
+[ -e "$WW/ghslow" ] && sleep "$(cat "$WW/ghslow")"
 # head_ <status> [<file of header lines>]: a reply's status line and headers.
 head_() {
     [ "$include" = --include ] || return 0
@@ -205,10 +209,13 @@ fresh() {
     echo '{}' > "$WW/prs.json"
     echo 0 > "$WW/rings"
 }
-# watch [args]: run the watcher with one-second slices and reads; OUT, RC.
+# watch [args]: run the watcher with one-second slices and reads; OUT, RC and
+# EL, the seconds it ran.
 watch() {
+    local t0=$SECONDS
     OUT=$(WAIT_WATCH_SLICE_SECS=1 WAIT_WATCH_READ_SECS=${READ:-1} bash "$WWS" --session "$S" "$@" 2> "$T/err")
     RC=$?
+    EL=$((SECONDS - t0))
 }
 # shipped_pace [args]: the same with the watcher's own read interval, as shipped.
 shipped_pace() {
@@ -258,6 +265,10 @@ gaps() { awk '/\/pulls\// { if (n++) printf "%s%d", (n > 2 ? " " : ""), $1 - a; 
 watching() { local i=0; while [ ! -s "$WW/slices" ] && [ "$i" -lt 1200 ]; do sleep 0.1; i=$((i + 1)); done; }
 # heard: seconds from that ring to now.
 heard() { echo $(($(date +%s) - $(cat "$WW/rung" 2> /dev/null || echo 0))); }
+# slow_reads: under WW_SLOW_READ=<seconds>, every gh call from here to the next
+# `fresh` takes that long, as on a loaded host. The two sections on a failed and
+# a refused read call it, so their checks can be run against slow reads.
+slow_reads() { [ -z "${WW_SLOW_READ:-}" ] || echo "$WW_SLOW_READ" > "$WW/ghslow"; }
 ONE=$(jq -nc --argjson a "$(holding alpha)" '[$a]')
 RUNNING=$(check_run '"in_progress"' null null)
 
@@ -335,14 +346,19 @@ done
 
 echo "== a GitHub failure =="
 fresh "$ONE"; pr "acme/widgets#12" OPEN "$SHA_HEAD" "$(run_check success 2026-09-26T09:00:00Z)"
+slow_reads
 touch "$WW/ghfail"
-# Each part ends after its fourth read and is judged by the waits between
-# reads, which a slow host only lengthens, and here by far less than the six
-# seconds between a third wait of eight and one of two. At the ceiling a fifth
-# read may come before the ring; the third gap is judged either way.
-after_calls 4
+# When a read is due is checked in ways a slow host can't upset. Each failed
+# read is one call, so the seconds between two calls are the wait between two
+# reads and whatever the first one took: a slow host only makes them longer.
+# How many reads fit is counted over the watcher's slices, up to the one that
+# rings, never over seconds. On a fast host the reads come after slices 1, 3, 7
+# and 15, so sixteen whole slices hold four; a slower one fits more in, never
+# fewer. A watcher keeps its wait for the next one, so each part starts with
+# nothing kept.
+slices 17
 UNCAPPED=$(gaps)
-awk -v g="$UNCAPPED" 'BEGIN { n = split(g, a, " "); exit !(n == 3 && a[1] >= 2 && a[2] >= 4 && a[3] >= 8) }' \
+awk -v g="$UNCAPPED" 'BEGIN { n = split(g, a, " "); exit !(n >= 3 && a[1] >= 2 && a[2] >= 4 && a[3] >= 8) }' \
     && ok "the read interval doubles after each failure (gaps of $UNCAPPED)" || bad "the read interval doubles after each failure" "gaps of $UNCAPPED"
 eq "  ... with no line of its own" "0 cause=ring cursor=w1:1:" "$RC $OUT"
 grep -q 'gh-exit-1,http-403' "$T/err" && ! grep -q 'secret-body-text' "$T/err" && ok "  ... gh's stderr is reduced to its exit status and HTTP status" \
@@ -350,18 +366,25 @@ grep -q 'gh-exit-1,http-403' "$T/err" && ! grep -q 'secret-body-text' "$T/err" &
 rm -f "$WW/gh.calls"; kept '{"refusals": 1, "until": 900}'; echo 0 > "$WW/rings"
 watch --bound-secs 10
 eq "a rate limit that lasts to the bound ends with cause=bound" "0 cause=bound cursor=w1:0: 0" "$RC $OUT $(calls)"
-rm -rf "$WW/ghfail" "$SHIRABE_STATE_DIR"
+rm -rf "$WW/ghfail" "$WW/gh.calls" "$SHIRABE_STATE_DIR"
 touch "$WW/gh502"
-WAIT_WATCH_READ_MAX_SECS=2 after_calls 4
-CAPPED=$(gaps)
-awk -v g="$CAPPED" 'BEGIN { n = split(g, a, " "); exit !(n >= 3 && a[3] >= 2 && a[3] < 8) }' \
-    && ok "  ... up to its ceiling for a server error (gaps of $CAPPED at a 2s ceiling)" || bad "  ... up to its ceiling for a server error" "gaps of $CAPPED"
-rm -rf "$SHIRABE_STATE_DIR"
-after_calls 4
+# The ceiling holds for a server error only: a rate limit waits for the time
+# GitHub names. At two seconds a read is due at most two slices after the last,
+# since a slice ends only once the clock's second has changed: at least six
+# reads in twelve slices, however slow the host. With no ceiling a fast host
+# makes three.
+WAIT_WATCH_READ_MAX_SECS=2 slices 13
+CAPPED=$(calls)
+[ "$RC $OUT" = "0 cause=ring cursor=w1:1:" ] && [ "$CAPPED" -ge 6 ] \
+    && ok "  ... up to its ceiling for a server error ($CAPPED reads in twelve slices at a 2s ceiling)" \
+    || bad "  ... up to its ceiling for a server error" "$RC $OUT, $CAPPED reads in twelve slices, wanted at least 6"
+rm -rf "$WW/gh.calls" "$SHIRABE_STATE_DIR"
+slices 17
 G502=$(gaps)
-[ "$RC $OUT" = "0 cause=ring cursor=w1:1:" ] && [ "${G502##* }" -ge 8 ] && ok "a server error backs off the same way, never a line (gaps of $G502)" \
+[ "$RC $OUT" = "0 cause=ring cursor=w1:1:" ] && awk -v g="$G502" 'BEGIN { n = split(g, a, " "); exit !(n >= 3 && a[1] >= 2 && a[2] >= 4 && a[3] >= 8) }' \
+    && ok "a server error backs off the same way, never a line (gaps of $G502)" \
     || bad "a server error backs off the same way, never a line" "$RC $OUT, gaps of $G502"
-rm -f "$WW/gh502"
+rm -f "$WW/gh502" "$WW/ghslow"; echo 0 > "$WW/rings"
 watch --bound-secs 20
 eq "after the failure clears, the finish is read" "0 cause=checks" "$RC ${OUT%% *}"
 
@@ -505,20 +528,24 @@ LEFT=$(($(field until) - $(date +%s)))
 
 echo "== a refused checks read =="
 fresh "$ONE"; pr "acme/widgets#12" OPEN "$SHA_HEAD" "$(run_check success 2026-09-26T09:00:00Z)"
+slow_reads
 touch "$WW/ghrefuse"
-watch --bound-secs 20
+watch --bound-secs 60
 eq "checks GitHub refuses (HTTP 403, no rate limit) are a checks-error line, never silence" \
     "0 cause=checks-error unit=alpha pr=https://github.com/acme/widgets/pull/12 head=$SHA_HEAD detail=gh-exit-1,http-403 cursor=w1:0:" "$RC $OUT"
-eq "  ... on the first read, with no backoff (two calls)" 2 "$(calls)"
+# One slice, then one read of two calls: the pull request and the refused check runs.
+eq "  ... on the first read, with no backoff" "1 slice, 2 calls" "$(grep -c . "$WW/slices") slice, $(calls) calls"
 ! grep -q 'secret-body-text' "$T/err" && ok "  ... with none of gh's message" || bad "  ... with none of gh's message" "$(cat "$T/err")"
 printf 'acme/widgets#12 %s error refused\n' "$SHA_HEAD" | koto context add "$S" wait/checks_seen
 rm -f "$WW/gh.calls"
 slices 6
 eq "a refusal already in wait/checks_seen doesn't exit" "0 cause=ring cursor=w1:1:" "$RC $OUT"
-# Two calls a read: the pull request, then the refused check runs.
-eq "  ... and isn't backed off: a read after each of five slices" 10 "$(calls)"
+# Two calls a read, and a read after each of the five slices before the ring,
+# as at the base interval below. A backed-off read leaves slices without one.
+eq "  ... and isn't backed off" "10 calls in five slices" "$(calls) calls in five slices"
 [ "$(field read_at)" -gt 0 ] && [ "$(field good_at)" = 0 ] && ok "  ... and a read that met nothing else is no good read, though the pace goes by it" \
     || bad "  ... and a read that met nothing else is no good read, though the pace goes by it" "$(cat "$KEPT" 2>&1)"
+rm -f "$WW/ghslow"
 pr "acme/widgets#12" OPEN "$SHA_OTHER" "$(run_check success 2026-09-26T09:00:00Z)"
 watch --bound-secs 20
 eq "  ... a new head's refusal is a new one" "0 cause=checks-error $SHA_OTHER" \
@@ -695,7 +722,7 @@ eq "a pull request linked while the watcher runs is read at the next re-read" "0
 fresh "$NOPR"
 pr "acme/widgets#12" OPEN "$SHA_HEAD" "$(run_check success 2026-09-26T09:00:00Z)"
 ( watching; seed_session "$S" "$(record_json roadmap plugin-system | jq -c --argjson h "$ONE" '.holdings = $h')" ) &
-READ=60 WAIT_WATCH_REREAD_SECS=10 watch --bound-secs 60
+READ=120 WAIT_WATCH_REREAD_SECS=10 watch --bound-secs 60
 wait
 eq "  ... at once when none was tracked before, not a paced interval later" "0 cause=checks unit=alpha" "$RC $(printf '%s' "$OUT" | cut -d' ' -f1-2)"
 fresh "$(jq -c '.[0:1]' <<< "$TWO")"
@@ -710,17 +737,24 @@ eq "  ... and beside a tracked one in the next paced read, whose Holdings are re
 
 echo "== a hand-over's deadline =="
 # handover_in <seconds>: the run's hand-over deadline, that far from now.
-handover_in() { printf '%s' "$(($(date +%s) + $1))" | koto context add "$S" coord/handover_by > /dev/null; }
-fresh '[]'; handover_in 5
+handover_in() { HANDOVER_AT=$(($(date +%s) + $1)); printf '%s' "$HANDOVER_AT" | koto context add "$S" coord/handover_by > /dev/null; }
+# The 40 s leave room for a slow host to start up and stay under the 60 s bound.
+fresh '[]'; handover_in 3
 watch --bound-secs 60
-LATE=$(($(date +%s) - $(koto context get "$S" coord/handover_by)))
 eq "a hand-over nobody takes up ends the wait at its deadline, no holding in flight" "0 cause=handover cursor=w1:0:" "$RC $OUT"
-[ "$LATE" -ge 0 ] && [ "$LATE" -le 20 ] && ok "  ... not before it, and not at the bound" || bad "  ... not before it, and not at the bound" "${LATE}s after it"
+[ "$EL" -ge 2 ] && [ "$EL" -le 40 ] && ok "  ... not before it, and not at the bound" || bad "  ... not before it, and not at the bound" "took ${EL}s"
+# Told late shows in slices, whatever the host's speed. wait-watch.sh looks at the
+# deadline before each slice, and once it has passed takes one last slice to hear
+# a takeover that has landed. So two slices at most start at or past it: that
+# last one, and one whose look came just before the deadline and whose start,
+# on a slow host, came after.
+LATE=$(awk -v at="$HANDOVER_AT" '$1 >= at { n++ } END { print n + 0 }' "$WW/slices")
+[ "$LATE" -le 2 ] && ok "  ... with at most two slices started once it passed" || bad "  ... with at most two slices started once it passed" "$LATE started once it passed"
 fresh '[]'; handover_in -60
-watch --bound-secs 20
+watch --bound-secs 60
 eq "a watcher armed past the deadline, as after a restart, says so" "0 cause=handover cursor=w1:0:" "$RC $OUT"
 fresh '[]'; handover_in -60; : > "$WW/superseded"
-watch --bound-secs 20
+watch --bound-secs 60
 eq "a takeover that has landed is what's told, deadline passed or not" "0 superseded" "$RC $(printf '%s' "$OUT" | sed -n 's/^cause=\([a-z]*\) .*/\1/p')"
 fresh '[]'; handover_in 600
 watch --bound-secs 10

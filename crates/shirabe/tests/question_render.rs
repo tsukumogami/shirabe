@@ -749,3 +749,281 @@ fn a_malformed_copy_of_such_a_question_is_not_presented_and_prints_no_secret() {
         assert!(!all.contains(&token), "the secret was printed");
     }
 }
+
+/// `stored` served as solo's question for the owner, rendered by name and as
+/// the owner's prompts, and listed by `pending`.
+fn shown_everywhere(stored: &[u8]) -> (String, Value, Value, Value) {
+    let s = Standin::new();
+    let identity = s.serve("solo", "000000000003", stored, "");
+    let one = render(&s, &[&identity]);
+    owner_items(&s, &[item(&identity, "solo", "this-host", "person:owner")]);
+    let owner = render(&s, &["--person", "owner", "--in", "solo"]);
+    let out = s
+        .cmd(&["pending", "--in", "solo", "--person", "owner"])
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    (identity, one, owner, json(&out.stdout))
+}
+
+/// The command a text shows: the one line between two equal fences, each
+/// alone at the start of its line, of three backquotes or more and longer
+/// than any run of them in the command.
+fn command_in_block(text: &str) -> &str {
+    let (_, block) = text.split_once("\n\nCommand:\n\n").expect(text);
+    let mut lines = block.lines();
+    let open = lines.next().unwrap();
+    let command = lines.next().unwrap();
+    assert!(open.len() >= 3 && open.chars().all(|c| c == '`'), "{text}");
+    assert_eq!(lines.next(), Some(open), "{text}");
+    assert_eq!(lines.next(), Some(""), "{text}");
+    assert!(!command.contains(open), "{text}");
+    command
+}
+
+#[test]
+fn a_command_is_shown_beside_the_prompt_and_in_the_listing_as_stored() {
+    // Past the 500 characters other text is cut at, with the markup other
+    // text has escaped.
+    let command = format!("grep '*_`|<' {} > out_file", "x".repeat(600));
+    let mut v = good();
+    v["command"] = json!(command);
+    let (identity, one, owner, pending) = shown_everywhere(&stored_of(&v));
+    let (_, plain, ..) = shown_everywhere(&stored_of(&good()));
+    // koto compares the prompt with the stored text, so it stays as it was.
+    assert_eq!(
+        one["prompts"][0]["questions"],
+        plain["prompts"][0]["questions"]
+    );
+    for r in [&one, &owner] {
+        let p = &r["prompts"][0];
+        assert_eq!(p["commands"], json!({ identity.as_str(): command }));
+        assert!(p.get("unknown_keys").is_none(), "{p}");
+    }
+    let text = one["prompts"][0]["text"].as_str().unwrap();
+    assert!(
+        text.contains(&format!("\n\nCommand:\n\n```\n{command}\n```\n\n")),
+        "{text}"
+    );
+    // Another session's reads the same: the command in the text is the
+    // structured field, character by character.
+    let p = &owner["prompts"][0];
+    let shown = command_in_block(p["text"].as_str().unwrap());
+    let field = p["commands"][identity.as_str()].as_str().unwrap();
+    assert!(shown.chars().eq(field.chars()), "{shown}\n{field}");
+    let names = |v: &Value, f: &str| v["untrusted"].as_array().unwrap().contains(&json!(f));
+    assert!(names(&owner["prompts"][0], "commands"), "{owner}");
+    let q = &pending["questions"][0];
+    assert_eq!(q["command"], json!(command));
+    assert!(names(q, "command"), "{q}");
+    // An ask with no command has no such keys anywhere.
+    assert!(plain["prompts"][0].get("commands").is_none(), "{plain}");
+}
+
+#[test]
+fn a_need_shows_its_command_too() {
+    let mut v = good();
+    let o = v.as_object_mut().unwrap();
+    o.remove("options");
+    o.insert("need".into(), json!("reserved-step"));
+    o.insert("needed".into(), json!("Run the production migration."));
+    o.insert("command".into(), json!("make migrate"));
+    let s = Standin::new();
+    let identity = s.serve("solo", "000000000003", &stored_of(&v), "");
+    let request = &render(&s, &[&identity])["requests"][0];
+    assert_eq!(request["command"], json!("make migrate"));
+    let text = request["text"].as_str().unwrap();
+    assert_eq!(command_in_block(text), "make migrate");
+}
+
+#[test]
+fn a_commands_fence_is_longer_than_any_run_of_backquotes_in_it() {
+    for (command, fence) in [
+        ("ls *.md", 3),
+        ("echo ``a`` `b` *", 3),
+        ("grep -c '```' *.md", 4),
+        ("grep -c '`````' *.md '``'", 6),
+        // The run that ends the command counts too.
+        ("ls *.md `cat list`", 3),
+        ("ls *.md # ````", 5),
+        // So does one that starts it, or is all of it.
+        ("`date`", 3),
+        ("```` ls", 5),
+        ("`", 3),
+        ("```", 4),
+    ] {
+        let mut v = good();
+        v["command"] = json!(command);
+        let (identity, one, owner, _) = shown_everywhere(&stored_of(&v));
+        for r in [&one, &owner] {
+            let p = &r["prompts"][0];
+            let text = p["text"].as_str().unwrap();
+            assert_eq!(command_in_block(text), command);
+            let fence = "`".repeat(fence);
+            assert!(
+                text.contains(&format!("\n\n{fence}\n{command}\n{fence}\n\n")),
+                "{text}"
+            );
+            // The field holds the command alone, with no fence.
+            assert_eq!(p["commands"][identity.as_str()], json!(command));
+        }
+    }
+}
+
+/// `v` rendered by identity as a question, and with `--need` as a need for
+/// the owner: the one prompt of each.
+fn by_identity_and_as_a_need(v: &Value) -> [Value; 2] {
+    let s = Standin::new();
+    let identity = s.serve("solo", "000000000003", &stored_of(v), "");
+    let question = render(&s, &[&identity]);
+    let mut need = v.clone();
+    let o = need.as_object_mut().unwrap();
+    o.remove("options");
+    o.insert("need".into(), json!("reserved-step"));
+    o.insert("needed".into(), json!("Run the production migration."));
+    let s = Standin::new();
+    let identity = s.serve("solo", "000000000004", &stored_of(&need), "");
+    let owner = json!({"kind": "person", "handle": "owner"});
+    s.write(
+        "open-person.json",
+        json!({"v": 1, "questions": [{"identity": identity, "session": "solo", "id": "000000000004", "need": "reserved-step", "time": "2026-11-27T09:00:00Z", "recipient": owner, "addressee": owner}]}).to_string(),
+    );
+    let need = render(&s, &["--need", &identity]);
+    [question, need].map(|r| r["prompts"][0].clone())
+}
+
+#[test]
+fn a_fence_or_a_tag_at_the_start_of_the_asks_text_is_shown_as_typed() {
+    let command = "ls *.md `cat list`";
+    for (written, shown) in [
+        ("```sh is the first word.", "\\`\\`\\`sh is the first word."),
+        (
+            "   ~~~~ is the first word.",
+            "   \\~\\~\\~\\~ is the first word.",
+        ),
+        ("<!-- is the first word.", "\\<!-- is the first word."),
+        ("  <pre> is the first word.", "  \\<pre> is the first word."),
+        ("</pre> is the first word.", "\\</pre> is the first word."),
+        ("<?a is the first word.", "\\<?a is the first word."),
+        ("      ```sh is first.", "      \\`\\`\\`sh is first."),
+        ("- <!-- is the first word.", "- \\<!-- is the first word."),
+        ("> 12. ~~~ is first.", "> 12. \\~\\~\\~ is first."),
+    ] {
+        for part in ["context", "problem", "question"] {
+            let mut v = good();
+            v[part] = json!(written);
+            v["command"] = json!(command);
+            for p in by_identity_and_as_a_need(&v) {
+                let text = p["text"].as_str().unwrap();
+                assert!(text.contains(&format!("\n\n{shown}\n\n")), "{part}: {text}");
+                assert_eq!(command_in_block(text), command);
+                // The question tool's input holds the part as stored.
+                let asked = p["questions"][0]["question"].as_str().unwrap();
+                assert!(asked.split("\n\n").any(|x| x == written), "{asked}");
+            }
+        }
+    }
+}
+
+#[test]
+fn an_ordinary_sentence_in_the_asks_text_reads_as_written() {
+    let command = "make migrate";
+    for sentence in [
+        r#"Don't move "docs/my_notes.md" to $HOME/old_docs yet: it's #12's."#,
+        "`docs/my_notes.md` is *not* read when a < b.",
+        "```docs/my_notes.md``` is the file to read.",
+        "~/my_notes.md is the file to read.",
+        "<3 days are left.",
+        "<https://example.com/a_b> is the page to read.",
+        "- 12. Don't move `docs/my_notes.md` when a <b.",
+    ] {
+        for part in ["context", "problem", "question"] {
+            let mut v = good();
+            v[part] = json!(sentence);
+            v["command"] = json!(command);
+            for p in by_identity_and_as_a_need(&v) {
+                let text = p["text"].as_str().unwrap();
+                assert!(
+                    text.contains(&format!("\n\n{sentence}\n\n")),
+                    "{part}: {text}"
+                );
+                assert_eq!(command_in_block(text), command);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_key_this_version_does_not_know_is_reported_and_the_ask_still_presented() {
+    let plain = stored_of(&good());
+    let stored = stored_with(&plain, &[("later", r#"{"a": 1}"#)]);
+    let (identity, one, owner, pending) = shown_everywhere(&stored);
+    let (_, want, ..) = shown_everywhere(&plain);
+    assert_eq!(
+        one["prompts"][0]["questions"],
+        want["prompts"][0]["questions"]
+    );
+    for r in [&one, &owner] {
+        let p = &r["prompts"][0];
+        assert_eq!(p["unknown_keys"], json!({ identity.as_str(): ["later"] }));
+        let text = p["text"].as_str().unwrap();
+        assert!(
+            text.ends_with("Not shown: this ask also holds later, which this version of shirabe doesn't know. A newer one may show it."),
+            "{text}"
+        );
+    }
+    assert_eq!(pending["questions"][0]["unknown_keys"], json!(["later"]));
+    assert_eq!(pending["incomplete"], json!([]));
+}
+
+#[test]
+fn a_key_a_reader_must_know_refuses_that_ask_and_offers_no_withdrawal() {
+    let s = Standin::new();
+    let stored = stored_with(&stored_of(&good()), &[("must_confirm", "true")]);
+    let identity = s.serve("solo", "000000000003", &stored, "");
+    let out = s
+        .cmd(&["render", &identity])
+        .assert()
+        .code(5)
+        .get_output()
+        .clone();
+    let j = json(&out.stdout);
+    assert_eq!(j["error"]["code"], json!("needs_newer_shirabe"), "{j}");
+    assert!(j.get("prompts").is_none(), "{j}");
+    let mut other = good();
+    other["label"] = json!("other");
+    let fine = s.serve("solo", "000000000004", &stored_of(&other), "");
+    owner_items(
+        &s,
+        &[
+            item(&identity, "solo", "this-host", "person:owner"),
+            item(&fine, "solo", "this-host", "person:owner"),
+        ],
+    );
+    let out = s
+        .cmd(&["pending", "--in", "solo", "--person", "owner"])
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let p = json(&out.stdout);
+    // The other ask is listed as ever.
+    assert_eq!(p["questions"].as_array().unwrap().len(), 1, "{p}");
+    assert_eq!(p["questions"][0]["identity"], json!(fine));
+    let e = &p["incomplete"][0];
+    assert_eq!(e["identity"], json!(identity));
+    assert_eq!(e["needs_newer_shirabe"], json!(true));
+    let reason = e["reason"].as_str().unwrap();
+    assert!(
+        reason.contains("newer shirabe") && reason.contains("must\\_confirm"),
+        "{reason}"
+    );
+    assert!(!e.to_string().contains("withdraw"), "{e}");
+    let owner = render(&s, &["--person", "owner", "--in", "solo"]);
+    assert_eq!(owner["prompts"][0]["identities"], json!([fine]));
+    assert!(
+        !owner["incomplete"].to_string().contains("withdraw"),
+        "{owner}"
+    );
+}

@@ -106,6 +106,9 @@ done
 koto_legacy_env_enable
 # session_seed, session_record and koto_store_ready.
 . "$HERE/testdata/engine-session.sh"
+. "$HERE/testdata/engine-tick.sh"    # pass_next: koto next, ticking on while reconcile_pass is pending
+# tick_why and stored_verdict: why a tick stopped where it did.
+. "$HERE/testdata/engine-why.sh"
 # The board fixtures (bt_board, bt_body, bt_result, bt_round, H) for the land
 # path. helpers.sh starts its own counters; nothing has counted yet.
 . "$HERE/testdata/board/helpers.sh"
@@ -166,7 +169,8 @@ crit() { if [ -z "$WHY" ]; then ok "$1"; else bad "$1" "${WHY#; }"; fi; WHY=; }
 stop() { bad "$1" "${2-}"; done_tests standing-rules-engine; exit 1; }
 
 # ---- helpers ---------------------------------------------------------------
-tick() { local s=$1; shift; (cd "$WD" && koto next "$s" "$@" --no-cleanup 2>"$T/tick.err"); }
+# Ticks on while report_questions reads in the background (testdata/coordinate-engine-lib.sh's tick).
+tick() { local s=$1; shift; (KTG_SETTLE_TRIES=1200; ktg_settle_background; cd "$WD" && pass_next "$s" "$@" --no-cleanup 2>"$T/tick.err"); }
 at() { tick "$@" | jq -r '.state // empty'; }
 ctx() { (cd "$WD" && koto context get "$1" "$2" 2>/dev/null); }
 put() { (cd "$WD" && koto context add "$1" "$2" --from-file "$3"); }
@@ -278,23 +282,25 @@ cp "$T/niwa.calls" "$T/A.rules.calls" 2>/dev/null || : > "$T/A.rules.calls"
 # #12; each reader's output in $T/<label>.*.
 readers() {
     local s=$1 l=$2
-    [ "$(at "$s" --with-data '{"event":"resume"}')" = pick ] || { needf "$l: a resume brings pick: $(cat "$T/tick.err")"; return 1; }
+    [ "$(at "$s" --with-data '{"event":"resume"}')" = pick ] || { needf "$l: a resume brings pick:"$'\n'"$(tick_why "$s")"; return 1; }
     ctx "$s" coord/pick.json > "$T/$l.pick"
     [ "$(at "$s" --with-data '{"choice":"send_execution","unit":"lane-a","rationale":"its blocker landed"}')" = wait ] \
-        || { needf "$l: lane-a's dispatch goes back to wait: $(cat "$T/tick.err")"; return 1; }
+        || { needf "$l: lane-a's dispatch goes back to wait:"$'\n'"$(tick_why "$s")"; return 1; }
     ctx "$s" coord/dispatch_check.json > "$T/$l.dc-lane-a"
-    [ "$(at "$s" --with-data '{"event":"resume"}')" = pick ] || { needf "$l: a resume brings pick again"; return 1; }
+    stored_verdict "$s" coord/dispatch_check.json > "$T/$l.verdict-lane-a"
+    [ "$(at "$s" --with-data '{"event":"resume"}')" = pick ] || { needf "$l: a resume brings pick again:"$'\n'"$(tick_why "$s")"; return 1; }
     [ "$(at "$s" --with-data '{"choice":"send_execution","unit":"feat-2","rationale":"its blocker landed"}')" = wait ] \
-        || { needf "$l: feat-2's dispatch goes back to wait: $(cat "$T/tick.err")"; return 1; }
+        || { needf "$l: feat-2's dispatch goes back to wait:"$'\n'"$(tick_why "$s")"; return 1; }
     ctx "$s" coord/dispatch_check.json > "$T/$l.dc-feat-2"
+    stored_verdict "$s" coord/dispatch_check.json '"\(.verdict) \(.topic)"' > "$T/$l.verdict-feat-2"
     [ "$(at "$s" --with-data '{"event":"resume"}')" = pick ] && [ "$(at "$s" --with-data '{"choice":"hold"}')" = wait ] \
-        || { needf "$l: the run holds to wait"; return 1; }
+        || { needf "$l: the run holds to wait:"$'\n'"$(tick_why "$s")"; return 1; }
     [ "$(at "$s" --with-data "$(jq -nc --arg r "PR #12 is ready; CI is green.
 $(bt_result "$(bt_round)")" '{event: "report", unit: "feat-2", report: $r}')")" = classify_report ] \
-        || { needf "$l: feat-2's report reaches classify_report: $(cat "$T/tick.err")"; return 1; }
-    [ "$(at "$s" --with-data '{"classification":"done"}')" = verify ] || { needf "$l: done reaches verify"; return 1; }
+        || { needf "$l: feat-2's report reaches classify_report:"$'\n'"$(tick_why "$s")"; return 1; }
+    [ "$(at "$s" --with-data '{"classification":"done"}')" = verify ] || { needf "$l: done reaches verify:"$'\n'"$(tick_why "$s")"; return 1; }
     [ "$(at "$s" --with-data '{"predicted":"recorded","prediction":"every job green"}')" = verified_confirm ] \
-        || { needf "$l: verify_board reaches verified_confirm: $(cat "$T/tick.err")"; return 1; }
+        || { needf "$l: verify_board reaches verified_confirm:"$'\n'"$(tick_why "$s")"; return 1; }
     (cd "$WD" && bash "$PS/land-check.sh" --session "$s" --pr 12 --no-seal) > "$T/$l.land" 2>&1
     echo "exit $?" >> "$T/$l.land"
     merge_pause_read "$s" > "$T/$l.merge" 2>&1
@@ -357,8 +363,8 @@ crit "2. pick's facts, the dispatch check of each unit, land-check.sh, land-merg
 need "pick marks Feature 1 paused by s1, Feature 2 and Feature 3 free" "s1 free free" \
     "$(jq -r '[.units[] | select(.unit == "Feature 1" or .unit == "Feature 2" or .unit == "Feature 3") | .paused // "free"] | join(" ")' "$T/A.pick" 2>/dev/null)"
 need "  ... and Feature 2's holding free" "free" "$(jq -r '.holdings[] | select(.worker == "feat-2") | .paused // "free"' "$T/A.pick" 2>/dev/null)"
-need "the dispatch check refuses lane-a (Feature 1) as paused by s1" "paused" "$(jq -r .verdict "$T/A.dc-lane-a" 2>/dev/null)"
-need "  ... and doesn't refuse feat-2 (Feature 2) as paused" "at-cap feat-2" "$(jq -r '"\(.verdict) \(.topic)"' "$T/A.dc-feat-2" 2>/dev/null)"
+need "the dispatch check refuses lane-a (Feature 1) as paused by s1" "paused" "$(cat "$T/A.verdict-lane-a" 2>/dev/null)"
+need "  ... and doesn't refuse feat-2 (Feature 2) as paused" "at-cap feat-2" "$(cat "$T/A.verdict-feat-2" 2>/dev/null)"
 need "  ... naming no pause" "" "$(jq -r '.reason' "$T/A.dc-feat-2" 2>/dev/null | grep -i pause)"
 need "pause-read.sh lists the event pause alone, none covering Feature 2" "0|s1|null|s1" \
     "$RC_PAUSES|$(jq -r '"\([.pauses[].standing] | join(","))|\(.covers["Feature 2"])|\(.covers["Feature 1"])"' "$T/A.pauses" 2>/dev/null)"

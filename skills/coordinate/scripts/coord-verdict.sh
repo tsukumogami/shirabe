@@ -13,7 +13,10 @@
 # 2 the log can't be read; 3 an unknown verdict word (a bug: the table and the
 # script disagree); 4 a verdict that holds the state by design (`waiting`,
 # `land-blocked`: the coordinator's next action changes it); 64 usage. Both 3
-# and 4 have no arm, so the state stays gate-blocked; stderr says which.
+# and 4 have no arm, so the state stays gate-blocked; stderr says which. koto
+# shows a failed gate's stderr in the tick, its last line as the finding's
+# message, so a hold at record or verified_confirm also prints there what
+# state-confirm.sh expects and, last, why it isn't met yet (hold_detail).
 #
 # The table is pinned by coord-verdict-table_test.sh against every template
 # arm. Two codes have no arm on purpose: `reconciled` (140) is routed by the
@@ -37,6 +40,23 @@ done
 bash "$HERE/coord-log.sh" check --session "$SESSION" --state "$STATE" --sealed "$CAPTURE" >/dev/null
 rc=$?
 [ $rc -eq 0 ] || exit $(( rc == 2 ? 2 : 1 ))
+
+# hold_detail: the expectation and the reason state-confirm.sh stored for this
+# visit, one line each. The key is another step's when it doesn't say `waiting`
+# or its visit isn't the entry the checked seal names; then, or when it can't
+# be read, no value is printed. It never changes the exit code.
+hold_detail() {
+    local seal=${CAPTURE##* sealed:} d
+    if d=$("${KOTO_BIN:-koto}" context get "$SESSION" coord/record_confirm.json </dev/null 2>/dev/null \
+        | jq -er --arg s "$STATE" --arg n "${seal%%:*}" '
+            def line: gsub("[[:cntrl:]]+"; " ");
+            select(.verdict == "waiting" and .visit == $n and (.expectation | length) > 0 and (.reason | length) > 0)
+            | "\($s) expects: \(.expectation | line)", "\($s) not met: \(.reason | line)"' 2>/dev/null); then
+        printf '%s\n' "$d" >&2
+    else
+        echo "coord-verdict: what $STATE expects, and why it isn't met, couldn't be read for this visit (coord/record_confirm.json): tick again, and the check writes it again" >&2
+    fi
+}
 
 WORD=${CAPTURE%% *}
 # record_find's `predecessor` names the earlier rotation's session
@@ -66,7 +86,7 @@ case "$WORD" in
     released) exit 58 ;; release-pending) exit 59 ;;
     # pick_facts
     pick) exit 30 ;; scope-complete) exit 31 ;; rotation-over) exit 32 ;;
-    nothing-free) exit 33 ;; release-owed) exit 34 ;;
+    nothing-free) exit 33 ;; release-owed) exit 34 ;; pick-unread) exit 35 ;;
     # dispatch_check
     ok) exit 40 ;; deferral-open) exit 41 ;; record-changed) exit 42 ;; at-cap) exit 43 ;; duplicate-topic) exit 44 ;;
     decision-owed) exit 45 ;;
@@ -140,6 +160,8 @@ case "$WORD" in
     # checks_facts (with refused 62, closed 135, unreadable 172)
     failed) exit 250 ;; passed-early) exit 251 ;; passed-ready) exit 252 ;; stale) exit 253 ;;
     waiting|land-blocked)
-        echo "coord-verdict: $WORD: $STATE stays here until your next action changes what it reads" >&2; exit 4 ;;
+        echo "coord-verdict: $WORD: $STATE stays here until your next action changes what it reads" >&2
+        case "$WORD $STATE" in "waiting record"|"waiting verified_confirm") hold_detail ;; esac
+        exit 4 ;;
     *) echo "coord-verdict: unknown verdict word [$WORD] for $STATE" >&2; exit 3 ;;
 esac

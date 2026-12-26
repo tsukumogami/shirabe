@@ -164,6 +164,9 @@ case "$*" in
         if [ -f "$odd" ]; then out <"$odd"; exit 0; fi
         [ -z "$sha" ] || [ ! -f "$STUB_DIR/filter-misses" ] || sha=none
         jq -s --arg sha "$sha" '{workflow_runs: map(select($sha == "" or .head_sha == $sha))}' "$STUB_DIR/runs" | out ;;
+    *"/check-runs/"*"/annotations"*)
+        # A job's annotations, read for a run whose jobs have ids: none.
+        echo '[]' | out ;;
     *"/commits/"*"/statuses"*)
         # The commit's statuses, read by scripts/signoff-read.sh: none.
         fails statuses
@@ -513,6 +516,198 @@ if [ "$RC" -eq 1 ] && none dispatched reran && has "failed: macOS floor: plan (f
 else
     fail "newer red result on the commit (rc=$RC): $OUT"
 fi
+
+# The same through a whole run: a dispatch with no ref input is titled for
+# main and tests the commit it records on, and is never the run read here.
+fresh
+add 7 3
+add 8 1 title="macOS floor on main" -- plan=passed scope=failed
+run
+if [ "$RC" -eq 1 ] && none dispatched reran && has "runs/7: verdict green" \
+    && has "failed: macOS floor: scope (failure)" && ! has "The macOS floor is green"; then
+    pass "a green run beside a newer run titled for main whose suite failed on the commit exits 1, naming the job"
+else
+    fail "newer red run titled for main (rc=$RC): $OUT"
+fi
+
+# --- A matrix job's unexpanded name, left by an attempt that ended early ---
+# When attempt 1 ends before a matrix is expanded, GitHub lists the matrix once
+# under its unexpanded name, and a re-run doesn't replace that name. The rule for
+# when it counts is the verdict script's, and these cases run the real one.
+
+RAW_FLOOR='macOS floor: ${{ matrix.suite }}'
+RAW_SLICES='macOS floor: coordinate (${{ matrix.slice }}/4)'
+JOB_N=0
+job() { # job <run id> <attempt> <conclusion> <name>...: jobs as the API lists
+    # them, with ids and times; only a job that passed or failed got a runner
+    local id=$1 attempt=$2 concl=$3 runner="" n; shift 3
+    case "$concl" in success|failure) runner="GitHub Actions 2" ;; esac
+    for n in "$@"; do
+        JOB_N=$((JOB_N + 1))
+        jq -n -c --argjson id "$JOB_N" --arg n "$n" --arg c "$concl" --arg r "$runner" \
+            --argjson a "$attempt" --argjson now "$NOW" '
+            {id: $id, name: $n, conclusion: $c, runner_name: $r, run_attempt: $a,
+             started_at: ($now + $a * 600 | todate), completed_at: ($now + $a * 600 + 300 | todate)}' \
+            >>"$CASE/jobs-$id"
+    done
+}
+bare() { # bare <id> <created hours ago> <attempt> [add's key=value...]: a run
+    # with no job yet
+    local id=$1 created=$2 attempt=$3; shift 3
+    add "$id" "$created" "$@"
+    : >"$CASE/jobs-$id"
+    echo "$attempt" >"$CASE/attempt-$id"
+}
+S1="macOS floor: coordinate (1/4)" S2="macOS floor: coordinate (2/4)"
+S3="macOS floor: coordinate (3/4)" S4="macOS floor: coordinate (4/4)"
+
+for left in floor slices both; do
+    fresh; bare 7 3 2
+    job 7 1 failure suites
+    [ "$left" = slices ] || job 7 1 skipped "$RAW_FLOOR"
+    [ "$left" = floor ] || job 7 1 skipped "$RAW_SLICES"
+    job 7 1 skipped "macOS floor (folded)"
+    job 7 2 success suites "macOS floor: plan" "$S1" "$S2" "$S3" "$S4" "macOS floor (folded)"
+    run
+    if [ "$RC" -eq 0 ] && none dispatched reran && has "verdict green, attempt 2" \
+        && has "The macOS floor is green on $SHA"; then
+        pass "a green re-run is accepted, though attempt 1 ended before its matrix jobs were expanded: $left"
+    else
+        fail "leftover of attempt 1, $left (rc=$RC): $OUT"
+    fi
+done
+
+# The check's own re-run: attempt 1 expanded nothing, and attempt 2 passed.
+fresh; bare 7 3 1
+job 7 1 failure suites
+job 7 1 skipped "$RAW_FLOOR" "$RAW_SLICES"
+after_rerun 7 plan=passed
+cp "$CASE/jobs-7" "$CASE/attempt-1-jobs"
+job 7 2 success suites "macOS floor: plan" "$S1" "$S2" "$S3" "$S4"
+mv "$CASE/jobs-7" "$CASE/after-rerun-7/jobs-7"
+mv "$CASE/attempt-1-jobs" "$CASE/jobs-7"
+run
+if [ "$RC" -eq 0 ] && [ "$(count reran)" = 1 ] && has "The macOS floor is green on $SHA"; then
+    pass "a run that expanded nothing gets the one re-run, and passes when that did"
+else
+    fail "expanded nothing, then re-run (rc=$RC): $OUT"
+fi
+
+for left in floor slices both; do
+    fresh; bare 7 3 2
+    for a in 1 2; do
+        job 7 "$a" success suites
+        [ "$left" = slices ] || job 7 "$a" cancelled "$RAW_FLOOR"
+        [ "$left" = floor ] || job 7 "$a" cancelled "$RAW_SLICES"
+        [ "$left" = slices ] && job 7 "$a" success "macOS floor: plan"
+        [ "$left" = floor ] && job 7 "$a" success "$S1" "$S2" "$S3" "$S4"
+    done
+    run
+    if [ "$RC" -eq 1 ] && has "verdict none, attempt 2" && ! has "The macOS floor is green"; then
+        pass "matrix jobs never expanded in any attempt stop the release: $left"
+    else
+        fail "never expanded, $left (rc=$RC): $OUT"
+    fi
+done
+
+fresh; bare 7 3 3
+job 7 1 failure suites
+job 7 1 skipped "$RAW_FLOOR" "$RAW_SLICES"
+for a in 2 3; do
+    job 7 "$a" success suites "$S1" "$S2" "$S3" "$S4"
+    job 7 "$a" failure "macOS floor: plan"
+done
+run
+if [ "$RC" -eq 1 ] && has "Suites that failed: plan" && ! has "The macOS floor is green"; then
+    pass "a suite that failed in both attempts that ran it stops the release, leftovers or not"
+else
+    fail "failed twice beside leftovers (rc=$RC): $OUT"
+fi
+
+for left in floor slices; do
+    fresh; bare 7 3 2
+    job 7 1 success suites "macOS floor: plan" "$S1" "$S2" "$S3" "$S4"
+    job 7 2 success suites
+    if [ "$left" = floor ]; then
+        job 7 2 cancelled "$RAW_FLOOR"; job 7 2 success "$S1" "$S2" "$S3" "$S4"
+    else
+        job 7 2 cancelled "$RAW_SLICES"; job 7 2 success "macOS floor: plan"
+    fi
+    run
+    if [ "$RC" -eq 1 ] && has "verdict none, attempt 2" && ! has "The macOS floor is green"; then
+        pass "results of attempt 1 don't pass a release whose attempt 2 ended before expanding: $left"
+    else
+        fail "passed, then not expanded, $left (rc=$RC): $OUT"
+    fi
+done
+
+# A newer run on the commit that this check never reads: a suite that failed
+# there stops the release, whether or not that run also left an unexpanded name.
+# A run whose suites job failed set up nothing, and its folded job, skipped
+# under its own name, stops the release too. An unexpanded name by itself tested
+# nothing, so it replaces no result.
+for newer in failure unset folded; do
+    fresh; bare 7 3 2
+    job 7 1 failure suites
+    job 7 1 skipped "$RAW_FLOOR" "$RAW_SLICES" "macOS floor (folded)"
+    job 7 2 success suites "macOS floor: plan" "$S1" "$S2" "$S3" "$S4" "macOS floor (folded)"
+    bare 8 1 1 title="macOS floor on main"
+    if [ "$newer" = failure ]; then
+        job 8 1 success suites; job 8 1 failure "macOS floor: plan"; job 8 1 cancelled "$RAW_SLICES"
+        run
+        if [ "$RC" -eq 1 ] && has "failed: macOS floor: plan (failure)" && ! has "The macOS floor is green"; then
+            pass "a suite that failed in a newer run titled for main stops the release, though that run left an unexpanded name too"
+        else
+            fail "newer failure beside a leftover (rc=$RC): $OUT"
+        fi
+    elif [ "$newer" = unset ]; then
+        job 8 1 failure suites; job 8 1 skipped "$RAW_FLOOR" "$RAW_SLICES" "macOS floor (folded)"
+        run
+        if [ "$RC" -eq 1 ] && has "failed: macOS floor (folded) (skipped)" && ! has "The macOS floor is green"; then
+            pass "a newer run that set up none of its jobs still stops the release, by its skipped folded job"
+        else
+            fail "newer run that set up nothing (rc=$RC): $OUT"
+        fi
+    else
+        job 8 1 success suites "macOS floor (folded)"; job 8 1 cancelled "$RAW_FLOOR" "$RAW_SLICES"
+        run
+        if [ "$RC" -eq 0 ] && has "The macOS floor is green on $SHA"; then
+            pass "a newer run's unexpanded names tested nothing and replace no result"
+        else
+            fail "newer run whose matrices were never expanded (rc=$RC): $OUT"
+        fi
+    fi
+done
+
+# The names come from the verdict script's --jobs: a check that can't read them,
+# or reads none, has confirmed nothing. The check runs in a tree of its own
+# beside a stand-in verdict script that says green.
+mkdir -p "$T/tree/scripts" "$T/tree/skills/release/scripts" || exit 1
+cp "$SCRIPT" "$T/tree/scripts/release-floor-check.sh" || exit 1
+cp "$SCRIPT_DIR/signoff-read.sh" "$T/tree/scripts/" || exit 1
+cp "$REPO_ROOT/skills/release/scripts/required-checks.sh" "$T/tree/skills/release/scripts/" || exit 1
+cat >"$T/tree/scripts/macos-floor-verdict.sh" <<'EOF'
+#!/usr/bin/env bash
+if [ "$1" = --jobs ]; then exit "$(cat "$STUB_DIR/jobs-mode-rc")"; fi
+printf 'verdict=green\nfailed=\nnot_run=\nattempt=1\n'
+EOF
+REAL_SCRIPT=$SCRIPT
+SCRIPT="$T/tree/scripts/release-floor-check.sh"
+fresh; add 7 3; echo 2 >"$CASE/jobs-mode-rc"
+run
+if [ "$RC" -eq 1 ] && has "could not list the jobs of floor run 7" && ! has "The macOS floor is green"; then
+    pass "a green verdict whose floor jobs can't be listed stops the release"
+else
+    fail "--jobs failed (rc=$RC): $OUT"
+fi
+fresh; add 7 3; echo 0 >"$CASE/jobs-mode-rc"
+run
+if [ "$RC" -eq 1 ] && has "floor run 7 has no floor jobs to confirm" && ! has "The macOS floor is green"; then
+    pass "a green verdict with no floor job listed stops the release"
+else
+    fail "--jobs printed nothing (rc=$RC): $OUT"
+fi
+SCRIPT=$REAL_SCRIPT
 
 fresh
 add 7 3

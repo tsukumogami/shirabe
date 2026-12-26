@@ -77,9 +77,23 @@
 # Needs koto, jq, python3 and a built shirabe (SHIRABE_BIN, else
 # target/release/shirabe, else target/debug/shirabe); skips itself (exit 87)
 # without one.
-# Usage: bash skills/pending/scripts/question-lifecycle_engine_test.sh
+# Usage: bash skills/pending/scripts/question-lifecycle_engine_test.sh [tree|machines]
+#
+# The cases come in two parts, each run after the shared setup: tree is 1 to 9
+# and 17 to 18, on host a's local tree, and machines is 10 to 16, on the
+# anchors both hosts read. With no argument both run. Each part is a script
+# case of its own (scripts/cases/pending.sh), and a numbered case outside both
+# parts fails the suite.
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
+
+PART=${1:-all}
+case "$PART" in
+    all | tree | machines) ;;
+    *) echo "usage: question-lifecycle_engine_test.sh [tree|machines]" >&2; exit 2 ;;
+esac
+# part <name>: whether this run has that part.
+part() { [ "$PART" = all ] || [ "$PART" = "$1" ]; }
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../../.." && pwd)
@@ -107,6 +121,7 @@ ktg_on_exit 's3_stop; rm -rf "$T"'
 
 PASS=0
 FAIL=0
+SELF="$PENDING/question-lifecycle_engine_test.sh"
 pass() { PASS=$((PASS + 1)); echo "PASS: $1"; }
 fail() { FAIL=$((FAIL + 1)); echo "FAIL: $1"; }
 
@@ -130,10 +145,12 @@ fi
 # server's listen queue keeps that rare, and this wait is the backstop. The
 # limit is for a heavily loaded machine: at load averages of 30 to 60 a
 # listing of the 50-anchor tree took 4 to 10 seconds, so 60 is at least five
-# reads, and it is longer than the 45 one listing takes when it runs to every
-# cap (25 for the combined read, FLEET_READ_TIMEOUT, and 20 for the questions'
-# own reads, LISTING_BUDGET). It can't be much longer: an eval case gets 300
-# seconds in all, and the suite took up to about 205 of them under that load.
+# reads, and it is longer than the 55 one listing takes when it runs to every
+# cap (25 for the combined read, FLEET_READ_TIMEOUT, 10 for this machine's
+# store when that leaves anything unread, CALL_TIMEOUT, and 20 for the
+# questions' own reads, LISTING_BUDGET). It can't be much longer: an eval case gets 300
+# seconds in all, and both parts together took up to about 205 of them under
+# that load.
 # For the same reason only one listing waits the limit out. The suite has
 # failed by then, so the listings after it are read once each.
 LISTING_WAIT=60
@@ -216,6 +233,17 @@ raise() {
 }
 hist() { on "${2:-a}" koto decisions history -- "$1" | jq -S -c 'del(.age_seconds)'; }
 code_of() { jq -r '.error.field // .error.code // empty' 2>/dev/null; }
+
+# Every numbered case sits in a part, so the two parts together run them all.
+# The scan starts below the header, which lists the cases too.
+loose=$(awk '/^set -uo pipefail$/ { body = 1 } !body { next }
+    /^if part [a-z]+; then$/ { inside = 1 } /^fi # part / { inside = 0 }
+    /^# [0-9]+[a-z]?\. / { cases++; if (!inside) print $2 }
+    END { if (!cases) print "no numbered case found" }' "$SELF")
+[ -z "$loose" ] || fail "numbered cases in no part: $(printf '%s' "$loose" | tr '\n' ' ')"
+
+# The body of each part keeps its indentation.
+if part tree; then
 
 # 1. the key on the raise.
 Q1=$(raise a worker --key unit-9/store | jq -r .identity)
@@ -372,6 +400,10 @@ for how in "KOTO_RUN_MODE=unattended" "SHIRABE_ADOPT_TEST=no-variables" \
         fail "adopt with $how (exit $rc): $out"
     fi
 done
+
+fi # part tree, its first half
+
+if part machines; then
 
 # The fleet tree koto walks across machines is made of anchors: top on
 # host a, far on host b under it, and 50 leaves on host a under it.
@@ -624,22 +656,43 @@ fi
 fi # 13c's answer
 
 # 14. the read bound on a tree of 50 more anchors.
+# The leaves are opened five at a time because each open waits about a second
+# without working: koto's storage client sleeps for one before it repeats a
+# request, and it repeats the lookup of a session that isn't there yet, whose
+# 404 is the expected answer (tsukumogami/koto#990). One by one, the 50 opens
+# spend about 50 seconds on that. Opening them together only keeps this suite
+# from paying for it; the wait is still there. Every open has to exit 0 and
+# say it linked the leaf to its dispatcher, and koto has to list all 50 leaves
+# before the timed part, since the bound means nothing on a smaller tree.
+open_leaf() {
+    on a koto session anchor open --harness-session "leaf$1" --source startup \
+        --dispatched-by anchor-top --dispatcher-prefix "$PREFIX" >"$T/leaf$1.out" 2>&1 \
+        && grep -qx 'origin=dispatched' "$T/leaf$1.out"
+}
 i=0
+LEAF_FAILED=""
 while [ "$i" -lt 50 ]; do
-    i=$((i + 1))
-    on a koto session anchor open --harness-session "leaf$i" --source startup \
-        --dispatched-by anchor-top --dispatcher-prefix "$PREFIX" >/dev/null 2>&1
+    opens=""
+    for _ in 1 2 3 4 5; do
+        i=$((i + 1))
+        open_leaf "$i" &
+        opens="$opens $!:$i"
+    done
+    for o in $opens; do
+        wait "${o%%:*}" || LEAF_FAILED="$LEAF_FAILED leaf${o#*:} (exit $?): $(head -c 200 "$T/leaf${o#*:}.out")"
+    done
 done
+LEAVES=$(on a koto session list | jq '[.. | .name? // .id? // empty | strings | select(test("^anchor-leaf[0-9]+$"))] | unique | length')
 Q6=$(raise a anchor-leaf1 --to person:owner | jq -r .identity)
 Q7=$(raise a anchor-leaf2 --to person:owner | jq -r .identity)
 timed() { local s e; s=$(date +%s); "$@" >/dev/null 2>&1; e=$(date +%s); echo $((e - s)); }
 t1=$(timed on a "$SH" question withdraw "$Q6" --moot --reason gone --in anchor-top)
 t2=$(timed on a "$SH" question settle "$Q7" --on-intent --words "use A" --source-link msg-2 --in anchor-top)
 st=$(on a koto decisions history -- "$Q6" | jq -r .open)/$(on a koto decisions history -- "$Q7" | jq -r .standing)
-if [ "$t1" -lt 10 ] && [ "$t2" -lt 10 ] && [ "$st" = false/settled-on-intent ]; then
+if [ -z "$LEAF_FAILED" ] && [ "$LEAVES" = 50 ] && [ "$t1" -lt 10 ] && [ "$t2" -lt 10 ] && [ "$st" = false/settled-on-intent ]; then
     pass "moot and settle --on-intent finish inside 10 s on a tree of 50+ anchors (${t1}s, ${t2}s)"
 else
-    fail "read bound: ${t1}s, ${t2}s, $st"
+    fail "read bound: ${t1}s, ${t2}s, $st, ${LEAVES:-no} of 50 leaves listed, failed opens:${LEAF_FAILED:- none}"
 fi
 
 # 14b to 16 each need a harness record. The body keeps its indentation.
@@ -704,6 +757,10 @@ else
     fail "moot by adopter (exit $rc): $out $(hist "$QS"); $(listing_report)"
 fi
 fi # cases 14b to 16
+
+fi # part machines
+
+if part tree; then
 
 # 17. a lane replaced by a successor: lane-w raises to lane-1, lane-2
 # continues lane-1 (fencing it) and is linked under director, and the open
@@ -788,6 +845,8 @@ if [ "$complete" -eq 0 ] && [ "$grp" = owner ] && [ "$rc1" -ne 0 ] && [ "$rc2" -
 else
     fail "re-carried owner question at c-top (group ${grp:-none}, moot exit $rc1, settle exit $rc2): $out1 $out2; $(listing_report)"
 fi
+
+fi # part tree, its second half
 
 echo "listings: $LISTINGS waited for, $LISTINGS_REREAD read more than once, the slowest complete or given up after ${LISTINGS_SLOWEST}s"
 echo "question-lifecycle engine: $PASS passed, $FAIL failed, $RECORD_SKIPS skipped"

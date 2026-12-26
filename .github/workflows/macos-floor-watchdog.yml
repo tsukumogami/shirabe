@@ -8,13 +8,25 @@ name: macOS floor watchdog
 # hours after their cron (shirabe#993). This notices a day with no completed
 # floor run on main, files or comments on "CI: the macOS floor run is
 # missing", and dispatches one floor run to replace the missing one. A run
-# that ended failure counts as completed only when every suite in it ran,
+# that ended failure, or cancelled as GitHub ends a run with a job at its time
+# limit, counts as completed only when every suite in it ran and one failed,
 # which scripts/macos-floor-verdict.sh decides; when the newest completed run
-# only lost jobs to runners that never came, on its first attempt, this asks
-# once for a re-run of its failed jobs. The rules (36 hours, at most one
-# dispatch a day, never while a floor run is queued or running, the one
-# re-run, one open issue closed by the next completed run) are in
+# ended failure and only lost jobs to runners that never came, on its first
+# attempt, this asks once for a re-run of its failed jobs. When a recent run
+# can't be read, the step fails and nothing is written. The rules (36 hours,
+# at most one dispatch a day, never while a floor run is queued or running,
+# the one re-run, one open issue closed by the next completed run) are in
 # scripts/macos-floor-watchdog.sh, and its harness pins each one.
+#
+# A second step reports the macOS jobs that fail in a push run on main.
+# main-job-watch.yml doesn't wait for macOS jobs, so one that fails after the
+# Linux jobs are done would otherwise be a red run nobody is told about
+# (shirabe#3124). It keeps one issue, "CI: a macOS job failed on main", with an
+# entry per job until that job passes on a re-run or at a newer commit. A
+# failure is found once its run has ended, by the next push to main or the next
+# cron, whichever comes first; the cron is every four hours and can fire hours
+# late. It runs nothing on macOS. The rules are in the script's
+# header.
 #
 # It runs on a cron of its own, every four hours, so one late or dropped fire
 # of it doesn't matter, and on every push to main, which doesn't go through the
@@ -49,9 +61,10 @@ jobs:
   watchdog:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    # Listing, re-running and dispatching floor runs, and the tracking issue.
-    # Reading a run's jobs for its verdict needs no more, but for checks:
-    # read, for the annotations that name a folded job's suites. The checkout
+    # Listing, re-running and dispatching floor runs, and the two issues.
+    # Reading a run's jobs needs no more, but for checks: read, for the
+    # annotations that name a folded job's suites, and those that tell a job
+    # that hit its time limit from a cancelled one. The checkout
     # needs no contents permission because the repository is public; a
     # private copy would need contents: read.
     permissions:
@@ -68,3 +81,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           WATCHDOG_DRY_RUN: ${{ github.event_name == 'pull_request' && '1' || '0' }}
         run: scripts/macos-floor-watchdog.sh
+
+      # A step of its own, so neither check's failure hides the other.
+      - name: Report the macOS jobs that failed on a push to main
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WATCHDOG_DRY_RUN: ${{ github.event_name == 'pull_request' && '1' || '0' }}
+        run: scripts/macos-floor-watchdog.sh --push-failures

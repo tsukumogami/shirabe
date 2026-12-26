@@ -951,7 +951,7 @@ rule_case "  ... naming koto's own why for it" 65 "(koto can't read the decision
 # Only the chosen option's rule is the owner's word, and only while koto
 # reads the answer in effect and governing.
 rule_case "the owner's No to the marked question is refused, 65: the option sets no rule" 65 \
-    "reads inferred, not owner-said or dispatcher-said (the option the owner chose sets no rule); only the owner's verified answer to a question marked standing, choosing an option whose rule the What says, or a session's decision a request leg of this run reaches, is cited, so write the row as inferred" \
+    "reads inferred, not owner-said or dispatcher-said (the option the owner chose sets no rule); only the owner's answer that counts on this machine, to a question marked standing, choosing an option whose rule the What says, or a session's decision a request leg of this run reaches, is cited, so write the row as inferred" \
     --standing rule --what "$RULE_YES" --source "decision director-a 000000000006"
 rule_case "  ... and so is the owner's Yes to a standing question whose option stores no rule" 65 "(the option the owner chose sets no rule)" \
     --standing rule --what "From now on, the lane that lands a change writes its release note." --source "decision director-a 000000000011"
@@ -1142,6 +1142,18 @@ echo "== briefs-digest:<label>: the digest the opener records beside a brief =="
 # in one --host write; the intake refuses a brief whose contents no longer
 # match the recorded digest, and one over 262144 bytes.
 BHK="$KOTO_STORE/context/$SR/record/host"
+# host_put <jq args...>: record/host as jq makes it from the stored one. Never
+# one pipeline: both ends of a pipe start together, so the stand-in's write
+# could empty the file before jq has read it (#3133). A record that can't be
+# built fails here, and nothing is stored.
+host_put() {
+    local new
+    if new=$(jq -c "$@" "$BHK") && [ -n "$new" ]; then
+        printf '%s' "$new" | koto context add "$SR" record/host || bad "record/host is stored for the next case" "koto context add failed"
+    else
+        bad "record/host is built for the next case" "jq gave [$new] from $BHK"
+    fi
+}
 seed "$TWO"
 BSUM=$(shasum -a 256 < "$T/intake/brief.md" | cut -d' ' -f1)
 bash "$RS" "${W[@]}" --host briefs:worker "$T/intake/brief.md" --host briefs-digest:worker "sha256:$BSUM" >/dev/null 2>"$T/err"
@@ -1152,13 +1164,12 @@ rule_case "  ... a digest that isn't sha256:<64 hex> is refused, 65" 65 "briefs-
 rule_case "  ... and so is a digest key with a label -x" 65 "refused" --host briefs-digest:-x "sha256:$DA64"
 bash "$RS" "${W[@]}" --intake worker --by coord >/dev/null 2>"$T/err"
 eq "  ... the intake takes the brief whose digest matches" 0 "$?"
-printf '%s' "$(jq -c --arg p "$T/intake/brief.md" '.["briefs:moved"] = $p | .["briefs-digest:moved"] = "sha256:'"$DA64"'"' "$BHK")" \
-    | koto context add "$SR" record/host
+host_put --arg p "$T/intake/brief.md" '.["briefs:moved"] = $p | .["briefs-digest:moved"] = "sha256:'"$DA64"'"'
 rule_case "  ... and refuses one whose contents changed after it was recorded, 65" 65 \
     "the brief briefs:moved changed after it was recorded" --intake moved --by coord
 grep -qF "$T/intake" "$T/err" && bad "  ... its stderr never names the path" "$(cat "$T/err")" || ok "  ... its stderr never names the path"
 head -c 262145 /dev/zero | tr '\0' a > "$T/intake/big.md"
-printf '%s' "$(jq -c --arg p "$T/intake/big.md" '.["briefs:big"] = $p' "$BHK")" | koto context add "$SR" record/host
+host_put --arg p "$T/intake/big.md" '.["briefs:big"] = $p'
 rule_case "  ... a brief over 262144 bytes is refused, 65" 65 "the brief briefs:big is larger than 262144 bytes" --intake big --by coord
 bash "$RS" "${W[@]}" --host briefs:worker "$T/intake/brief.md" >/dev/null 2>"$T/err"
 eq "  ... a --host briefs:<label> write without its digest drops that label's digest alone" "0 null sha256:$DA64" \

@@ -790,6 +790,38 @@ list_map "$YQ_PIN"
 suites_action "$ROOT" "        YQ_VERSION: v4.47.1" ""
 list_ci "$ROOT" "" "$SUITES_STEP" "" "" ""
 bound "the suites setup action with no YQ_SHA256 line is a finding" "rule 2" "job checks" "setup-suites" "no YQ_SHA256 line"
+# The macOS arm64 download is one file in both places too: the action checks
+# it with YQ_SHA256_DARWIN_ARM64, and the pin's darwin-arm64 download has the
+# same sha256. Either side alone, or two digests, is a finding.
+YQ_SHA_MAC=99aae3a7c9ddfe76bb339f0e7acd8224324b6527436fb6a5d890079bf5fcc590
+YQ_PIN_MAC="$YQ_PIN"' | .tools.yq.provision["darwin-arm64"] = {"url": "https://github.com/mikefarah/yq/releases/download/v4.47.1/yq_darwin_arm64", "sha256": "'"$YQ_SHA_MAC"'"}'
+YQ_SUMS="        YQ_SHA256: $YQ_SHA
+        YQ_SHA256_DARWIN_ARM64: "
+ROOT=$(build list-agree)
+list_map "$YQ_PIN_MAC"
+suites_action "$ROOT" "        YQ_VERSION: v4.47.1" "$YQ_SUMS$YQ_SHA_MAC"
+list_ci "$ROOT" "" "$SUITES_STEP" "" "" ""
+agrees "the suites setup action's macOS yq digest, the same as the pin's darwin-arm64 download, agrees"
+ROOT=$(build list-agree)
+list_map "$YQ_PIN_MAC"
+suites_action "$ROOT" "        YQ_VERSION: v4.47.1" "$YQ_SUMS$(printf '%064d' 0)"
+list_ci "$ROOT" "" "$SUITES_STEP" "" "" ""
+bound "the suites setup action's macOS yq digest other than the pin's darwin-arm64 download sha256 is a finding" "rule 2" "job checks" "setup-suites" "darwin-arm64" "$(printf '%064d' 0)" "$YQ_SHA_MAC"
+ROOT=$(build list-agree)
+list_map "$YQ_PIN_MAC"
+suites_action "$ROOT" "        YQ_VERSION: v4.47.1"
+list_ci "$ROOT" "" "$SUITES_STEP" "" "" ""
+bound "the suites setup action with no macOS yq digest, and a pin that has one, is a finding" "rule 2" "job checks" "setup-suites" "no YQ_SHA256_DARWIN_ARM64 line" "$YQ_SHA_MAC"
+ROOT=$(build list-agree)
+list_map "$YQ_PIN"
+suites_action "$ROOT" "        YQ_VERSION: v4.47.1" "$YQ_SUMS$YQ_SHA_MAC"
+list_ci "$ROOT" "" "$SUITES_STEP" "" "" ""
+bound "the suites setup action with a macOS yq digest, and a pin with no darwin-arm64 download, is a finding" "rule 2" "job checks" "setup-suites" "$YQ_SHA_MAC" "no download"
+ROOT=$(build list-agree)
+list_map "$YQ_PIN"
+suites_action "$ROOT" "        YQ_VERSION: v4.47.1"
+list_ci "$ROOT" "" "$SUITES_STEP" "" "" ""
+agrees "the suites setup action with no macOS yq digest, and a pin with no darwin-arm64 download, agrees"
 ROOT=$(build list-agree)
 suites_action "$ROOT" "        YQ_VERSION: v4.47.1"
 list_ci "$ROOT" "" "$SUITES_STEP" "" "" ""
@@ -1305,6 +1337,25 @@ if [ "$ROWS_IN_DEFAULT" = "cargo-test cargo-test-host-shell" ]; then
 else
     fail "the map's default runs '$ROWS_IN_DEFAULT' of the two cargo rows"
 fi
+
+# These entries exit 0 without koto and leave out their koto cases, and a
+# local unit's PATH has no koto unless the host happens to provide one. A unit
+# for one of them would let a local run sign the entry off, and the hosted job
+# would skip cases nobody ran. .claude/shirabe-extensions/README.md, "Suite-list
+# entries whose koto cases need the hosted job", has the reasons.
+for entry in test-skill-session test-hop-complete test-koto-open@open test-work-on-scripts@step-detail-check test-held-record; do
+    ENTRY_CMD=$(awk -F ' [|] ' -v n="$entry" '$1 == n { print $5 }' "$REPO_LIST")
+    NAMED_BY=$(jq -r --arg e "$entry" '[.coverage[]
+        | select(.run == ["scripts/run-suites.sh", "--list", "scripts/ci/build-and-test.list", "--only", $e]) | .id]
+        | join(" ")' "$REPO_MAP")
+    if [ -z "$ENTRY_CMD" ]; then
+        fail "build-and-test.list has no entry $entry, which this case names"
+    elif [ -n "$NAMED_BY" ]; then
+        fail "the unit $NAMED_BY can sign off $entry, whose suite passes without koto and leaves out its koto cases"
+    else
+        pass "no unit names $entry, so no sign-off can make the hosted job skip its koto cases"
+    fi
+done
 
 echo
 echo "Results: $PASS_COUNT passed, $FAIL_COUNT failed"

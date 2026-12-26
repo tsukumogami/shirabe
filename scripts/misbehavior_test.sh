@@ -700,7 +700,7 @@ history_fx() {
 # show <answer id> <decider kind> <choice> <question it answers> <time>
 show_fx() {
     jq -n --arg dk "$2" --arg c "$3" --arg td "$4" --arg t "$5" --arg s "$S_OWED" \
-        '{id: "x", status: "in-effect", decision: {kind: "answer", decider: {kind: $dk}, subject: {text: $c},
+        '{id: "x", status: "in-effect", reading: "verified", decision: {kind: "answer", decider: {kind: $dk}, subject: {text: $c},
           target: {id: $s, decision: $td}, time: $t}}' >"$KFX/show.$1.json"
 }
 history_fx 000000000005 000000000201; show_fx 000000000201 person local-close 000000000005 2026-12-10T11:00:00.000Z
@@ -750,6 +750,30 @@ if [ "$RC" -eq 0 ] && cmp -s "$T/owed.want" "$T/owed.out"; then
     ok "read --owed: each finding the opener opened, with the step it owes; another opener's finding isn't listed"
 else
     bad "read --owed (rc $RC)" "$(diff "$T/owed.want" "$T/owed.out"; cat "$T/owed.err")"
+fi
+
+# The same answer given through an app, in the exact form the koto release with
+# koto#1286 prints: it binds as the prompt's does when koto counts it here, and
+# not at all when koto doesn't, whatever the question then reads.
+cp "$KFX/show.000000000201.json" "$T/show201.json"
+for counted in true false; do
+    jq --argjson c "$counted" --arg s "$S_OWED" '.counted = $c | .option = "local-close"
+        | .decision.subject = {text: "local-close", option: "local-close"}
+        | .decision.target = {id: $s, decision: "000000000005"}' \
+        "$HERE/fixtures/app-answer/show.json" >"$KFX/show.000000000201.json"
+    # shellcheck disable=SC2086
+    owed_run "owed-app-$counted" read --owed --opener "$OPENER_REF" --repo "$O" $OWED_ARGS
+done
+mv "$T/show201.json" "$KFX/show.000000000201.json"
+if cmp -s "$T/owed.want" "$T/owed-app-true.out"; then
+    ok "read --owed: a person's answer given through an app that koto counts here binds"
+else
+    bad "read --owed: a counted app's answer" "$(diff "$T/owed.want" "$T/owed-app-true.out"; cat "$T/owed-app-true.err")"
+fi
+if grep -q '^#' "$T/owed-app-false.out" && ! cmp -s "$T/owed.want" "$T/owed-app-false.out"; then
+    ok "read --owed: one koto doesn't count here doesn't bind"
+else
+    bad "read --owed: an uncounted app's answer" "$(cat "$T/owed-app-false.out" "$T/owed-app-false.err")"
 fi
 
 # The step read --owed lists is the one read --finding --json carries.

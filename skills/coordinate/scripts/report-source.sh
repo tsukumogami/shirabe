@@ -15,8 +15,8 @@
 # gone), it is recorded as progress, linking nothing; and when this host's
 # request store doesn't hold the leg's request (the coordinator moved here and
 # hasn't reconciled), it is held for the owner at origin_hold, and admitted
-# only once the owner's verified answer, settled by origin-hold.sh, accepted
-# it. An earlier leg of the same unit admits nothing (a continuation answers
+# only once an answer that counts as the owner's (origin-hold.sh, which
+# settles it, says which do) accepted it. An earlier leg of the same unit admits nothing (a continuation answers
 # its own leg), and nothing is admitted for a stranded holding. A leg
 # report is admitted only when the holding's return path is the
 # leg the wait state read (wait_target), which wait_leg's gate admitted on a
@@ -141,8 +141,8 @@ if [ "$SOURCE" = message ]; then
         # here and hasn't reconciled the leg, and koto can't read another
         # host's store (tsukumogami/koto#970). The message is admitted only
         # once origin_hold, for this topic and this leg, recorded the owner's
-        # verified accept (origin-hold.sh settle writes answer accept only on
-        # a verified person's answer); nothing in the message counts.
+        # accept (origin-hold.sh settle writes answer accept only on a
+        # person's answer that counts on this machine); nothing in the message counts.
         # No hold recorded leaves HOLD empty, so the message is held (exit 5);
         # a hold that can't be read is a read failure (exit 2).
         2) HOLD=""

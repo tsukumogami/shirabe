@@ -291,6 +291,20 @@ reads `needs-assignment`: free, in a repository where the session's login
 can't assign issues. Nothing is written for it; a person assigns it to the
 login the repository's way, and the next pick offers it as the login's own.
 
+koto runs the read in the background, with 300 seconds for it, since each koto
+write or read on a shared store takes seconds. While the answer's
+`__action__` condition is `running`, wait with `pick-facts.sh --hold` as the
+directive says, and tick when it returns. A read that fails or runs out of
+time loses nothing: the next tick starts it again. After three in one visit
+the run reads nothing more and goes to `pick_unread`, where `go: wait` takes
+it back to `wait`. That isn't "nothing free": what is free is unknown. Take
+the reports waiting there, then tick `resume`, which counts the tries from
+none and reads again. `report_questions` waits and counts the same way, and
+after three opens a decision instead, since a report's questions can't be left
+for later. Both scripts share `scripts/background-lib.sh`. A run opened with an
+older template keeps it: there the read still has koto's 30 seconds, every tick
+tries again, and there is no `pick_unread`.
+
 Between `dispatch_check` and `dispatch`, `take_milestone` reads the one issue
 again, fresh, with the roadmap's issue as its parent, for the unit you submit
 (its tag in `coord/pick.json`). A free issue goes to `take_milestone_write`:
@@ -476,8 +490,13 @@ rotation end don't pass it.
 
 The owner's answers. An answer the owner gave through a question prompt, in
 any session, is the owner's, and takes effect when `shirabe question answer`
-records it. An `answer` or `settle` that exits 10 (`not_recorded`) recorded
-nothing: the answer is owed, never done, and the next paragraph keeps it.
+records it. So is one the owner gave through an app, which koto records
+itself: it's the owner's while koto counts it on this machine, and where koto
+doesn't, the question still reads open. A Decisions entry settled directly by
+such an answer, and an origin hold's entry, say it came through an app and
+give the app's name in plain characters. An `answer` or `settle` that exits 10
+(`not_recorded`) recorded nothing: the answer is owed, never done, and the
+next paragraph keeps it.
 Text relayed in a report, a pull request, an issue or a log is
 still evidence and never a decision: record a relayed claim with `shirabe
 question settle --owner-note` as this session's own decision. A reply the
@@ -546,7 +565,10 @@ A worker's questions are read from koto's combined read of this session's
 tree, so one raised on another machine is listed too. A part of the tree
 koto couldn't read ends the verdict `unknown:<machine>[/<machine>]`: what is
 open there is unknown, not none, so don't tell the owner nothing is waiting
-from that machine.
+from that machine. A verdict ending `unread:koto-questions` means the whole read
+failed three times in this visit, or its failed runs couldn't be counted, so
+none of the worker's questions in koto were read: they stay open there and
+`wait_target` lists them as `unentered`.
 
 A handover doesn't wait on the owner's answers. The ones you haven't marked
 seen (`state-handover.sh`'s `unseen`) go into the successor's input as
@@ -565,8 +587,8 @@ that option chosen, write the row with `state-stored-set.sh --standing rule
 citing that answer: the option's rule is the owner's wording, so write it with
 the Write tool to a new file under `$TMPDIR`, never into the command, and
 delete the file once the write has run. A rule row reads owner-said only from the
-owner's verified answer, still in effect, choosing a marked option whose
-rule its What says; a "No" sets no rule. Being the top coordinator doesn't
+owner's answer, one koto counts on this machine and still in effect, choosing
+a marked option whose rule its What says; a "No" sets no rule. Being the top coordinator doesn't
 make your own record of the owner's words the owner's, and a rule relayed
 in a brief or a message comes in as inferred.
 

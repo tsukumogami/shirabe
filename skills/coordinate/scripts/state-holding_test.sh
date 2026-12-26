@@ -29,6 +29,10 @@
 # --by-session printing the Worker of the one holding whose kept session name
 # is the one given, exiting 1 for none or a holding with no kept identity and
 # 3 for two, a name with regex characters matching only itself.
+# --retire cut after each write it makes, and after its leg's release, then run
+# again: the row gone, the request abandoned once, the entry there once; asked
+# again for a unit already retired it succeeds and writes nothing, and one that
+# was never held is refused.
 #
 # Usage: bash skills/coordinate/scripts/state-holding_test.sh
 set -uo pipefail
@@ -620,6 +624,87 @@ eq "  ... and the row is gone" "" "$(session_state "$SF" | jq -r '.holdings | ma
 eq "  ... and the session holds the entry" \
     "entry|Holding delta (unit $(holding delta | jq -r .unit)) retired: its dispatch failed, and no niwa session or unfinished Claude job exists for it." \
     "$(koto context get "$SF" record/entries/000001 | jq -r '"\(.kind)|\(.text)"')"
+
+echo "== a retirement cut at each of its writes and run again =="
+# Cut after each key it writes, and after its leg's release, then run again: it
+# ends as a run that isn't cut does, the request abandoned once and the entry
+# there once. A third run finds it retired and writes nothing.
+. "$HERE/testdata/test_cut.sh"
+retire_seed_leg() {
+    seed "$(record_json roadmap plugin-system | jq -c --argjson a "$(holding alpha)" \
+        --argjson d "$(holding delta '{"return_path": "leg req_7:work-on", "entry_point": "/shirabe:work-on"}')" '.holdings = [$a, $d]')"
+    dbpr 12 MERGED
+    mkdir -p "$KOTO_STORE/requests"
+    echo '{"request_id": "req_7", "request_state": "open"}' >"$KOTO_STORE/requests/req_7.json"
+    : >"$KOTO_STORE/calls"
+}
+retire_cut() { RS_SESSION=$SR STATE_HOLDING_TEARDOWN_PASS=$CHECK cut_run after "$1" bash "$H" "${W_RM[@]}" --topic delta --retire; }
+# What a real koto does on the abandon the stand-in only logs.
+released() { ! grep -q '^request abandon-request req_7 ' "$KOTO_STORE/calls" || echo '{"request_id": "req_7", "request_state": "closed"}' >"$KOTO_STORE/requests/req_7.json"; }
+entries() { (RS_SESSION=$SR bash "$HERE/state-entry.sh" "${RM[@]}" --list) | jq -r '.[].text'; }
+# retired_once <case>: run it again, and once more.
+retired_once() {
+    released
+    hr --topic delta --retire >/dev/null 2>"$T/err"; rc=$?
+    released
+    eq "$1 and run again: retired, its leg released once, its entry there once" \
+        "0 alpha 1 Holding delta (unit $(holding delta | jq -r .unit)) $OUTSIDE_ENTRY The retirement released its leg req_7:work-on." \
+        "$rc $(live | jq -r '.holdings | map(.worker) | join(" ")') $(grep -c '^request abandon-request req_7 ' "$KOTO_STORE/calls") $(entries)"
+    SNAP=$(session_snapshot "$SR")
+    OUT=$(hr --topic delta --retire 2>"$T/err"); rc=$?
+    eq "  ... and a third run succeeds and writes nothing" "0 $SR $SNAP" "$rc $OUT $(session_snapshot "$SR")"
+}
+echo 0 >"$CHECK_RC"
+echo "teardown-pass: teardown-confirmed: removed outside the run: the instance and the job were already gone, and the run's removed pass archived what survived; the archive is whole" >"$CHECK_MSG"
+n=1
+while [ "$n" -le 20 ]; do
+    retire_seed_leg
+    CUT_NTH=$n retire_cut 'koto context add *'
+    cut_hit || break
+    retired_once "cut after write $n"
+    n=$((n + 1))
+done
+[ "$n" -ge 5 ] && ok "the cuts covered the trace's, the row's and the entry's writes" || bad "the cuts covered the trace's, the row's and the entry's writes" "$n: $(cat "$T/cut/err")"
+eq "a run that isn't cut retires it the same way" "0 alpha" "$CUT_RC $(live | jq -r '.holdings | map(.worker) | join(" ")')"
+retire_seed_leg
+retire_cut 'koto request abandon-request *'
+cut_hit && ok "cut after the leg's release" || bad "cut after the leg's release" "$(cat "$T/cut/err")"
+retired_once "cut after the leg's release"
+# A unit that was never held is refused, whatever another unit's trace says.
+retire_seed_leg
+retire_cut 'koto context add * record/holdings *'
+released
+jq -e '.owed == true' <(koto context get "$SR" coord/retired/delta.json) >/dev/null && ok "a cut retirement's trace says it is owed" \
+    || bad "a cut retirement's trace says it is owed" "$(koto context get "$SR" coord/retired/delta.json)"
+SNAP=$(session_snapshot "$SR")
+hr --topic omega --retire >/dev/null 2>"$T/err"; eq "a unit that was never held is still refused" 65 $?
+grep -q "no holding's Worker is omega" "$T/err" && ok "  ... and says why" || bad "  ... and says why" "$(cat "$T/err")"
+eq "  ... and nothing was written" "$SNAP" "$(session_snapshot "$SR")"
+# A stranded holding owes nothing after its row: its trace says so from the
+# start, so the retirement writes it once, and a cut at any of its writes,
+# run again, ends retired.
+n=1
+while [ "$n" -le 10 ]; do
+    seed "$(record_json roadmap plugin-system | jq -c --argjson g "$(holding gamma '{"dispatch_status": "stranded"}')" '.holdings = [$g]')"
+    : >"$KOTO_STORE/calls"
+    CUT_NTH=$n RS_SESSION=$SR cut_run after 'koto context add *' bash "$H" "${W_RM[@]}" --topic gamma --retire
+    cut_hit || break
+    hw --topic gamma --retire >/dev/null 2>"$T/err"; rc=$?
+    eq "a stranded row's retirement cut after write $n and run again: retired" "0 " "$rc $(live | jq -r '.holdings | map(.worker) | join(" ")')"
+    n=$((n + 1))
+done
+[ "$n" -ge 3 ] && ok "the cuts covered the trace's and the row's writes" || bad "the cuts covered the trace's and the row's writes" "$n: $(cat "$T/cut/err")"
+eq "--retire removes a stranded row" "0 " "$CUT_RC $(live | jq -r '.holdings | map(.worker) | join(" ")')"
+eq "  ... writing its trace once, owing nothing" "1 false" \
+    "$(grep -c "^context add $SR coord/retired/gamma.json" "$KOTO_STORE/calls") $(koto context get "$SR" coord/retired/gamma.json | jq -r .owed)"
+SNAP=$(session_snapshot "$SR")
+hw --topic gamma --retire >/dev/null 2>"$T/err"; eq "  ... and asked again succeeds" 0 $?
+eq "  ... and writes nothing" "$SNAP" "$(session_snapshot "$SR")"
+# The same topic held again and not retired is not taken for retired.
+seed_session "$SR" "$(record_json roadmap plugin-system | jq -c --argjson g "$(holding gamma)" '.holdings = [$g]')"
+hr --topic gamma --retire >/dev/null 2>"$T/err"
+eq "a topic held again goes through the checks again" gamma "$(live | jq -r '.holdings | map(.worker) | join(" ")')"
+: >"$CHECK_MSG"
 
 echo "== six leg-bound holdings whose workers were removed outside the run, nothing merged (shirabe#1833) =="
 # A takeover carries six dispatched, leg-bound holdings whose workers were

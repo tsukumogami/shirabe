@@ -10,6 +10,7 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
+      - '.github/actions/setup-suites/action.yml'
       - 'references/template-waits.md'
       - 'references/template-waits.tsv'
       - 'scripts/ablation/check-normal-runs-unchanged.sh'
@@ -51,9 +52,11 @@ on:
       - 'scripts/ci-gate-expression_test.sh'
       - 'scripts/decider-declarations.tsv'
       - 'scripts/lib/allowlist.sh'
+      - 'scripts/lib/check-evals-shape.py'
       - 'scripts/lib/koto-gates.sh'
       - 'scripts/lib/koto-gates_test.sh'
       - 'scripts/lib/koto-test-guard.sh'
+      - 'scripts/lib/script-cases.py'
       - 'scripts/lib/suite-skip.sh'
       - 'scripts/mktemp-failure_test.sh'
       - 'scripts/template-waits_engine_test.sh'
@@ -66,6 +69,7 @@ on:
   push:
     branches: [main]
     paths:
+      - '.github/actions/setup-suites/action.yml'
       - 'references/template-waits.md'
       - 'references/template-waits.tsv'
       - 'scripts/ablation/check-normal-runs-unchanged.sh'
@@ -107,9 +111,11 @@ on:
       - 'scripts/ci-gate-expression_test.sh'
       - 'scripts/decider-declarations.tsv'
       - 'scripts/lib/allowlist.sh'
+      - 'scripts/lib/check-evals-shape.py'
       - 'scripts/lib/koto-gates.sh'
       - 'scripts/lib/koto-gates_test.sh'
       - 'scripts/lib/koto-test-guard.sh'
+      - 'scripts/lib/script-cases.py'
       - 'scripts/lib/suite-skip.sh'
       - 'scripts/mktemp-failure_test.sh'
       - 'scripts/template-waits_engine_test.sh'
@@ -139,17 +145,7 @@ jobs:
         uses: ./.github/actions/setup-suites
         with:
           koto: 'true'
-
-      # The image's own yq, whatever version it is; pinning one for macOS is
-      # shirabe#3122. The log says which one the suites passed with.
-      - name: Print the image's yq version
-        run: |
-          version=$(yq --version)
-          echo "$version"
-          case "$version" in
-            *mikefarah/yq*" v4."*) ;;
-            *) echo "::error::the suites need mikefarah yq v4"; exit 1 ;;
-          esac
+          yq: 'true'
 
       - name: Run the suites on the bash 3.2 floor (macOS, system bash)
         run: scripts/check-bash-floor.sh --backend system script-lints

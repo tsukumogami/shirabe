@@ -79,7 +79,11 @@ YKEY=2026-10-02-fix-y-0e0f1a2b
 MERGE=5555555555555555555555555555555555555555
 MERGE2=6666666666666666666666666666666666666666
 MERGEY=3434343434343434343434343434343434343434
-export KOTO_REQUESTS="$FX/requests" UNIT_COST_NOW=2026-10-01T12:00:00Z UNIT_COST_FETCH_SECS=5
+# UNIT_COST_FETCH_SECS only ends a read that hangs: the stand-ins answer at
+# once and no case waits for a read to be cut off, so it leaves room for a slow
+# host (a Holdings read has taken over five seconds on one) while staying under
+# the reads' 90-second budget.
+export KOTO_REQUESTS="$FX/requests" UNIT_COST_NOW=2026-10-01T12:00:00Z UNIT_COST_FETCH_SECS=60
 # acme/widgets is public, so its pull request gets the entry only while it
 # opts in: the opt-in reader's stand-in says it does. unit-cost-on_test.sh
 # covers a repository that doesn't.
@@ -732,9 +736,17 @@ echo "== the post lock =="
 # holds every such call until $T/go exists and notes each one in $T/listing.
 # With the lock, one capture is at the barrier and the other waits for the
 # lock; without it both would list an empty record there and both would post.
+# Events order the two, not time. A capture's last step before the lock is the
+# rename of its archive copy: an mv ahead of the real one holds the first there
+# until the second has come as far, and the second until the first is listing,
+# so inside the lock. ac_lock waits in steps of `sleep 1`: a sleep ahead of the
+# real one notes the second's in $T/waiting. The fourth means it has waited three
+# seconds, longer than ac_lock gives a lock whose owner it can't read, so a lock
+# that is only paused at and then passed doesn't count. Each wait has a limit,
+# so a hang ends.
 PL="$HOME/.local/state/shirabe/removals/.post-lock"
 seed; fresh; prs "acme/widgets#21 $MERGE"
-rm -rf "$T/c" "$T/barrier" "$T/go" "$T/listing"; mkdir -p "$T/c" "$T/barrier"; cp -R "$A" "$T/c/2026-10-04-feat-x-0a1b2c3d"
+rm -rf "$T/c" "$T/barrier" "$T/go" "$T/at-lock"; : >"$T/listing"; : >"$T/waiting"; mkdir -p "$T/c" "$T/barrier"; cp -R "$A" "$T/c/2026-10-04-feat-x-0a1b2c3d"
 cat >"$T/barrier/koto" <<EOF
 #!/usr/bin/env bash
 case "\$*" in
@@ -745,18 +757,50 @@ case "\$*" in
 esac
 exec '$HERE/testdata/koto' "\$@"
 EOF
-chmod +x "$T/barrier/koto"
-PATH="$T/barrier:$PATH" UNIT_COST_LIST_SECS=40 UNIT_COST_POST_SECS=20 \
+cat >"$T/barrier/mv" <<EOF
+#!/usr/bin/env bash
+case "\$*" in
+    */unit-cost.json)
+        if [ "\$CAPTURE" = 1 ]; then f='$T/at-lock'; else f='$T/listing'; echo x >'$T/at-lock'; fi
+        i=0
+        while [ ! -s "\$f" ] && [ "\$i" -lt 600 ]; do sleep 0.1; i=\$((i + 1)); done ;;
+esac
+exec '$(command -v mv)' "\$@"
+EOF
+cat >"$T/barrier/sleep" <<EOF
+#!/usr/bin/env bash
+if [ "\$CAPTURE \$*" = "2 1" ] && [ -s '$T/listing' ]; then echo x >>'$T/waiting'; fi
+exec '$(command -v sleep)' "\$@"
+EOF
+chmod +x "$T/barrier/koto" "$T/barrier/mv" "$T/barrier/sleep"
+CAPTURE=1 PATH="$T/barrier:$PATH" UNIT_COST_LIST_SECS=40 UNIT_COST_POST_SECS=20 \
     bash "$UC" capture --session "$S" --archive "$A" --topic feat-x --prs-file "$T/prs" 2>"$T/cap1.err" &
 P1=$!
-PATH="$T/barrier:$PATH" UNIT_COST_LIST_SECS=40 UNIT_COST_POST_SECS=20 \
+CAPTURE=2 PATH="$T/barrier:$PATH" UNIT_COST_LIST_SECS=40 UNIT_COST_POST_SECS=20 \
     bash "$UC" capture --session "$S" --archive "$T/c/2026-10-04-feat-x-0a1b2c3d" --topic feat-x --prs-file "$T/prs" 2>"$T/cap2.err" &
 P2=$!
+# read_notes: how many lines each file holds, and the first list's process id,
+# read by builtins, so a program that fails to start on a busy host can't lose one.
+read_notes() {
+    local l
+    LISTING=0; WAITING=0; FIRST_LIST=
+    while read -r l; do [ "$LISTING" -gt 0 ] || FIRST_LIST=$l; LISTING=$((LISTING + 1)); done <"$T/listing"
+    while read -r l; do WAITING=$((WAITING + 1)); done <"$T/waiting"
+}
 i=0
-until [ -s "$T/listing" ] || [ "$i" -ge 600 ]; do sleep 0.1; i=$((i + 1)); done
-# Time for the other capture to reach the lock, or, without one, the barrier.
-sleep 3
-eq "two captures of one unit: one is at the barrier inside the lock, the other held out of it" 1 "$(grep -c . "$T/listing")"
+# Until the second keeps waiting for the lock or, without one, is at the barrier too.
+until read_notes; [ "$WAITING" -ge 4 ] || [ "$LISTING" -ge 2 ] || [ "$i" -ge 1200 ]; do sleep 0.1; i=$((i + 1)); done
+# The first sits in its list until the list's limit, 40 seconds at most, and then
+# goes on and gives the lock up. A second that comes later than that finds the
+# lock free, which looks like no lock.
+LATE=
+if [ -n "$FIRST_LIST" ] && ! kill -0 "$FIRST_LIST" 2>/dev/null; then
+    LATE=" (inconclusive: the first's list hit its time limit before the second reached the lock, as on a slow host; run it again)"
+fi
+read_notes
+if [ "$WAITING" -ge 4 ]; then HELD=waiting; else HELD="not seen waiting"; fi
+eq "two captures of one unit: one is at the barrier inside the lock, the other held out of it" \
+    "1 at the barrier, the other waiting for the lock" "$LISTING at the barrier, the other $HELD for the lock$LATE"
 touch "$T/go"
 wait "$P1"; wait "$P2"
 POSTED=$((POSTED + 1))

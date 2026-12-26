@@ -61,7 +61,10 @@ jobs:
         ci-static.yml: static-checks
         check-skill-requires.yml: check-skill-requires
         macos-floor.yml: macOS floor: check-skill
-        macos-floor.yml: macOS floor: coordinate
+        macos-floor.yml: macOS floor: coordinate (1/4)
+        macos-floor.yml: macOS floor: coordinate (2/4)
+        macos-floor.yml: macOS floor: coordinate (3/4)
+        macos-floor.yml: macOS floor: coordinate (4/4)
         macos-floor.yml: macOS floor: coordinate-reconcile
         macos-floor.yml: macOS floor: execute
         macos-floor.yml: macOS floor: hooks

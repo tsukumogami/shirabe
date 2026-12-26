@@ -23,9 +23,13 @@
 #
 # Merge and results. After ci_monitor the run decides whether to merge, in koto
 # states rather than prose: merge_readiness records a verdict (a default action
-# running record-merge-verdict.sh), merge_route routes on it through
-# non-overridable context-matches gates, merge_attempt is the agent-run merge
-# call behind a non-overridable MERGE gate, and merge_confirm re-reads the PR.
+# running record-merge-verdict.sh), and merge_route routes on it through
+# non-overridable context-matches gates. A verdict of mergeable, awaiting or
+# merged goes first to closing_check (nothing stray, uncommitted or unpushed)
+# and run_brief (the run-end brief), both on scripts/run-close.sh; run_brief
+# then sends the run where its verdict says. merge_attempt is the agent-run
+# merge call behind a non-overridable MERGE gate, and merge_confirm re-reads
+# the PR.
 # merge_confirm is the only state with an edge into `merged`. Every edge into a
 # terminal assigns `outcome` (and `step` or `reason` only when the edge fixes
 # the value as a literal); a value that comes from a script's output is written
@@ -1214,7 +1218,8 @@ states:
       # says not green, to work-on's ci-cancel-after-merge.sh, the one copy of
       # the rule work-on.md's ci_passing uses: since #950, closing a PR cancels
       # its unfinished macOS floor runs, and a MERGED PR whose only non-green
-      # checks are those cancels passes, with them recorded in context as
+      # checks are those cancels passes (none stopped at its time limit or
+      # cancelled for an unknown reason), with them recorded in context as
       # ci_cancelled_after_merge.txt. --owned hands it this same lookup, so it
       # judges the run's own PR and never just the branch's. A MERGED PR no
       # longer depends on this pass to leave ci_monitor: owned_pr_merged
@@ -1603,12 +1608,14 @@ states:
 
   merge_readiness:
     # The verdict, recorded by koto, not by the agent. record-merge-verdict.sh
-    # clears merge_verdict, home_pr, reason, step, and waiting; resolves the PR
-    # through held/held-own.sh --state all on the recorded repository and settled
-    # branch; runs merge-verdict.sh with this invocation's MERGE and the
-    # recorded expected head (or `none`); and writes the verdict line, plus its
-    # condition as `reason` or its step as `step`, only when each matches its
-    # pattern. It reads GitHub and writes koto context, nothing else.
+    # clears seen_merged, merge_verdict, home_pr, reason, step, and waiting;
+    # resolves the PR through held/held-own.sh --state all on the recorded
+    # repository and settled branch; runs merge-verdict.sh with this
+    # invocation's MERGE and the recorded expected head (or `none`); and writes
+    # the verdict line, plus its condition as `reason` or its step as `step`,
+    # only when each matches its pattern. A PR it read as MERGED is also
+    # recorded as seen_merged. It reads GitHub and writes koto context, nothing
+    # else.
     #
     # koto substitutes declared variables into a default_action command, never
     # context keys, so the repository and branch are read inside the command
@@ -1707,14 +1714,14 @@ states:
           Submitted only on a pending or absent verdict, after waiting, to
           recompute it. Every other verdict routes with no evidence.
     transitions:
-      - target: merge_confirm
+      - target: closing_check
         when:
           gates.verdict_merged.matches: true
           gates.verdict_mergeable.matches: false
           gates.verdict_awaiting.matches: false
           gates.verdict_error.matches: false
           gates.verdict_pending.matches: false
-      - target: merge_attempt
+      - target: closing_check
         when:
           gates.verdict_merged.matches: false
           gates.verdict_mergeable.matches: true
@@ -1722,16 +1729,14 @@ states:
           gates.verdict_error.matches: false
           gates.verdict_pending.matches: false
       # The condition reaches the result through the `reason` key the record
-      # script wrote; this edge assigns no reason of its own.
-      - target: ready_awaiting_merge
+      # script wrote; neither this edge nor run_brief's assigns a reason.
+      - target: closing_check
         when:
           gates.verdict_merged.matches: false
           gates.verdict_mergeable.matches: false
           gates.verdict_awaiting.matches: true
           gates.verdict_error.matches: false
           gates.verdict_pending.matches: false
-        context_assignments:
-          outcome: ready-awaiting-merge
       # The step reaches the result through the `step` key the record script
       # wrote; this edge assigns no step of its own.
       - target: done_blocked
@@ -1775,6 +1780,294 @@ states:
           outcome: error
           step: "execute:status-read"
           failure_reason: "merge_route: the recorded merge verdict is outside the verdict grammar"
+
+  # A run about to end with its pull request ready, or about to merge it,
+  # comes here first. run-close.sh check exits 0 with nothing in the way, 1
+  # with a stray file, an uncommitted change or an unpushed commit named, 2
+  # when it can't tell, and 3 when the head isn't the one the remote branch had
+  # as the run got here, which enter recorded. A commit pushed to
+  # clear the check goes back through ci_monitor and a new verdict. A gate
+  # that timed out answers -1. Nothing here deletes, commits or pushes. A pull
+  # request already merged comes here too, but `blocked` then goes on to
+  # run_brief with what is left named: landed work never ends as blocked.
+  # `blocked` has an edge per code, here and at run_brief, because a `when`
+  # matches one value: a code with no edge would hold the run with no way out.
+  closing_check:
+    # A brief from an earlier lap names what was left then, not now.
+    clear_on_entry: [brief/brief.md]
+    default_action:
+      command: '"{{PLUGIN_ROOT}}/scripts/run-close.sh" enter "{{SESSION_NAME}}"'
+      fallback: >-
+        koto could not record the head this run reached its end on. Read the
+        command's own output above: run-close.sh exits 2 when git or koto
+        could not answer. Fix that and tick again to re-run it.
+    gates:
+      worktree_closed:
+        type: command
+        command: 'test -x "{{PLUGIN_ROOT}}/scripts/run-close.sh" || exit 2; "{{PLUGIN_ROOT}}/scripts/run-close.sh" check "{{SESSION_NAME}}"'
+        timeout: 60
+        overridable: false
+      verdict_merged:
+        type: context-matches
+        key: merge_verdict
+        pattern: '^merged$'
+        overridable: false
+    accepts:
+      closing_status:
+        type: enum
+        values: [pushed, blocked]
+        required: true
+        description: >-
+          pushed when the gate says the head moved, since CI has to pass on it;
+          blocked when what it names can't be cleared, or is a commit this run
+          was told not to push. Clearing it needs neither: tick with no
+          evidence.
+      closing_detail:
+        type: string
+        required: false
+        description: With blocked, what is left in the worktree and why it stays.
+    transitions:
+      - target: run_brief
+        when:
+          gates.worktree_closed.exit_code: 0
+        context_assignments:
+          closing_left: ""
+      # The empty value makes enter record the head again on the next lap.
+      - target: ci_monitor
+        when:
+          closing_status: pushed
+          gates.verdict_merged.matches: false
+          gates.worktree_closed.exit_code: 3
+        context_assignments:
+          closing_head: ""
+      - target: done_blocked
+        when:
+          closing_status: blocked
+          gates.verdict_merged.matches: false
+          gates.worktree_closed.exit_code: 1
+        context_assignments:
+          outcome: error
+          step: "execute:closing"
+          failure_reason: "closing_check blocked: ${evidence.closing_detail}"
+      - target: done_blocked
+        when:
+          closing_status: blocked
+          gates.verdict_merged.matches: false
+          gates.worktree_closed.exit_code: 2
+        context_assignments:
+          outcome: error
+          step: "execute:closing"
+          failure_reason: "closing_check blocked: ${evidence.closing_detail}"
+      - target: done_blocked
+        when:
+          closing_status: blocked
+          gates.verdict_merged.matches: false
+          gates.worktree_closed.exit_code: 3
+        context_assignments:
+          outcome: error
+          step: "execute:closing"
+          failure_reason: "closing_check blocked: ${evidence.closing_detail}"
+      - target: done_blocked
+        when:
+          closing_status: blocked
+          gates.verdict_merged.matches: false
+          gates.worktree_closed.exit_code: -1
+        context_assignments:
+          outcome: error
+          step: "execute:closing"
+          failure_reason: "closing_check blocked: ${evidence.closing_detail}"
+      # The work has landed: what can't be cleared is named in the brief and in
+      # the result, and never ends the run as blocked. The literal prefix keeps
+      # closing_left non-empty when no detail was given.
+      - target: run_brief
+        when:
+          closing_status: blocked
+          gates.verdict_merged.matches: true
+          gates.worktree_closed.exit_code: 1
+        context_assignments:
+          closing_left: "closing_check: ${evidence.closing_detail}"
+      - target: run_brief
+        when:
+          closing_status: blocked
+          gates.verdict_merged.matches: true
+          gates.worktree_closed.exit_code: 2
+        context_assignments:
+          closing_left: "closing_check: ${evidence.closing_detail}"
+      - target: run_brief
+        when:
+          closing_status: blocked
+          gates.verdict_merged.matches: true
+          gates.worktree_closed.exit_code: 3
+        context_assignments:
+          closing_left: "closing_check: ${evidence.closing_detail}"
+      - target: run_brief
+        when:
+          closing_status: blocked
+          gates.verdict_merged.matches: true
+          gates.worktree_closed.exit_code: -1
+        context_assignments:
+          closing_left: "closing_check: ${evidence.closing_detail}"
+
+  # The run-end brief, then the ending the verdict chose: the verdict is still
+  # in context, so its gates are read again here rather than carried. 3 means
+  # the worktree is no longer closed, and goes back to closing_check, unless the
+  # verdict is merged and what is left was named there already.
+  run_brief:
+    gates:
+      brief_written:
+        type: command
+        command: 'test -x "{{PLUGIN_ROOT}}/scripts/run-close.sh" || exit 2; "{{PLUGIN_ROOT}}/scripts/run-close.sh" brief "{{SESSION_NAME}}"'
+        timeout: 60
+        overridable: false
+      verdict_mergeable:
+        type: context-matches
+        key: merge_verdict
+        pattern: '^mergeable:(squash|merge|rebase):[0-9a-f]{40}$'
+        overridable: false
+      verdict_awaiting:
+        type: context-matches
+        key: merge_verdict
+        pattern: '^awaiting:(merge-not-requested|head-moved|no-checks|base-unprotected|review|workflow-change|merge-method-unresolved|merge-state:[A-Z_]+(:review=(REVIEW_REQUIRED|CHANGES_REQUESTED))?)$'
+        overridable: false
+      verdict_merged:
+        type: context-matches
+        key: merge_verdict
+        pattern: '^merged$'
+        overridable: false
+      # On a merged pull request only: whether what is left was named at
+      # closing_check, and whether an end brief is there.
+      left_named:
+        type: context-matches
+        key: closing_left
+        pattern: '.'
+        overridable: false
+      end_brief:
+        type: context-matches
+        key: brief/brief.md
+        pattern: '(?m)^event: end$'
+        overridable: false
+    accepts:
+      brief_status:
+        type: enum
+        values: [blocked]
+        required: true
+        description: >-
+          Only when the brief can't be written, or is written and its gate
+          can't check it. Otherwise tick with no evidence.
+      brief_detail:
+        type: string
+        required: false
+        description: >-
+          With blocked, what run-close.sh write refused or failed on, or that
+          the brief is there and couldn't be checked.
+    transitions:
+      - target: merge_attempt
+        when:
+          gates.brief_written.exit_code: 0
+          gates.verdict_mergeable.matches: true
+          gates.verdict_awaiting.matches: false
+          gates.verdict_merged.matches: false
+      - target: ready_awaiting_merge
+        when:
+          gates.brief_written.exit_code: 0
+          gates.verdict_mergeable.matches: false
+          gates.verdict_awaiting.matches: true
+          gates.verdict_merged.matches: false
+        context_assignments:
+          outcome: ready-awaiting-merge
+      - target: merge_confirm
+        when:
+          gates.brief_written.exit_code: 0
+          gates.verdict_mergeable.matches: false
+          gates.verdict_awaiting.matches: false
+          gates.verdict_merged.matches: true
+        # The checkout is closed now, whatever was left earlier.
+        context_assignments:
+          closing_left: ""
+      - target: done_blocked
+        when:
+          gates.brief_written.exit_code: 0
+          gates.verdict_mergeable.matches: false
+          gates.verdict_awaiting.matches: false
+          gates.verdict_merged.matches: false
+        context_assignments:
+          outcome: error
+          step: "execute:status-read"
+          failure_reason: "run_brief: the recorded verdict is gone or was changed"
+      - target: closing_check
+        when:
+          gates.brief_written.exit_code: 3
+          gates.verdict_merged.matches: false
+      - target: closing_check
+        when:
+          gates.brief_written.exit_code: 3
+          gates.verdict_merged.matches: true
+          gates.left_named.matches: false
+      # Merged, with something left and named: a brief is enough, and so is the
+      # reason there is none.
+      - target: merge_confirm
+        when:
+          gates.brief_written.exit_code: 3
+          gates.verdict_merged.matches: true
+          gates.left_named.matches: true
+          gates.end_brief.matches: true
+      - target: merge_confirm
+        when:
+          brief_status: blocked
+          gates.brief_written.exit_code: 3
+          gates.verdict_merged.matches: true
+          gates.left_named.matches: true
+          gates.end_brief.matches: false
+        context_assignments:
+          no_brief: "run_brief: ${evidence.brief_detail}"
+      - target: merge_confirm
+        when:
+          brief_status: blocked
+          gates.verdict_merged.matches: true
+          gates.brief_written.exit_code: 1
+        context_assignments:
+          no_brief: "run_brief: ${evidence.brief_detail}"
+      - target: merge_confirm
+        when:
+          brief_status: blocked
+          gates.verdict_merged.matches: true
+          gates.brief_written.exit_code: 2
+        context_assignments:
+          no_brief: "run_brief: ${evidence.brief_detail}"
+      - target: merge_confirm
+        when:
+          brief_status: blocked
+          gates.verdict_merged.matches: true
+          gates.brief_written.exit_code: -1
+        context_assignments:
+          no_brief: "run_brief: ${evidence.brief_detail}"
+      - target: done_blocked
+        when:
+          brief_status: blocked
+          gates.verdict_merged.matches: false
+          gates.brief_written.exit_code: 1
+        context_assignments:
+          outcome: error
+          step: "execute:closing"
+          failure_reason: "run_brief: the run-end brief could not be written or checked: ${evidence.brief_detail}"
+      - target: done_blocked
+        when:
+          brief_status: blocked
+          gates.verdict_merged.matches: false
+          gates.brief_written.exit_code: 2
+        context_assignments:
+          outcome: error
+          step: "execute:closing"
+          failure_reason: "run_brief: the run-end brief could not be written or checked: ${evidence.brief_detail}"
+      - target: done_blocked
+        when:
+          brief_status: blocked
+          gates.verdict_merged.matches: false
+          gates.brief_written.exit_code: -1
+        context_assignments:
+          outcome: error
+          step: "execute:closing"
+          failure_reason: "run_brief: the run-end brief could not be written or checked: ${evidence.brief_detail}"
 
   merge_attempt:
     # Agent-run on purpose: a successful `gh pr merge` is the externally
@@ -1838,7 +2131,8 @@ states:
     # evidence), and writes the confirm line only when it matches
     # ^(merged|not-merged:merge-not-observed)$. This is the only state with an
     # edge into `merged`, and row 1's already-merged verdict passes through it
-    # too.
+    # too: merge_readiness recorded that read as seen_merged, and the script
+    # goes by it when the confirm read gets no answer.
     default_action:
       command: '{{PLUGIN_ROOT}}/skills/execute/scripts/record-merge-verdict.sh --confirm --session "execute-{{PLAN_SLUG}}" --merge "{{MERGE}}" --repo "$(koto context get execute-{{PLAN_SLUG}} repos)" --head-branch "$(koto context get execute-{{PLAN_SLUG}} settled_branch)"'
       fallback: >-
@@ -1920,7 +2214,7 @@ states:
       waiting: "${context.waiting}"
 
   merged:
-    # Reached only from merge_confirm, on a live read of MERGED.
+    # Reached only from merge_confirm, on a read of MERGED this run made.
     terminal: true
     result:
       outcome: "${context.outcome}"
@@ -1930,6 +2224,10 @@ states:
       repos: "${context.repos}"
       resume: "${context.resume}"
       waiting: "${context.waiting}"
+      # What the run said was left in the checkout, and why there is no brief or
+      # why the one there couldn't be checked.
+      left: "${context.closing_left}"
+      no_brief: "${context.no_brief}"
 
   ready_awaiting_merge:
     # no wait: terminal (references/template-waits.md)
@@ -1946,6 +2244,10 @@ states:
       repos: "${context.repos}"
       resume: "${context.resume}"
       waiting: "${context.waiting}"
+      # What the run said was left in the checkout, and why there is no brief or
+      # why the one there couldn't be checked.
+      left: "${context.closing_left}"
+      no_brief: "${context.no_brief}"
 
   done:
     # Legacy. No transition reaches it any more; it stays declared so a
@@ -2323,7 +2625,7 @@ Author the title and body to the mechanical rule in `references/pr-body-conforma
    - **Part 2 — reviewer context** (deleted at merge). Under `omit`: what a reviewer needs to read the change, in plain terms (the pieces of work it carries, what each changed, anything left undone and where it is tracked) and how it was verified. Under `include`: the per-child outcome table, for each child `name`, `outcome` (`success`/`failure`/`skipped`), `reason`, `reason_source`, `skipped_because_chain`. Either way, append `Fixes #<N>` lines **only** when the children are GitHub issues (`ISSUE_SOURCE` is a real issue, not `plan_outline`); for single-pr outline children there is no child issue to close, so add no such line for them. The unit's own issue, when this PR holds one, is the next point's.
    - **A held PR's closing line.** With held pull requests on, the PR may hold an issue: its body closes it, and that line is what holds it until the merge. You don't have to know whether it does. The command below runs `held-body.sh keep`, which reads the fleet's record and puts `Closes #<n>.` back at the end of Part 1 when your text leaves it out. Run it on every edit of this PR's body, later ones included.
    - **A deferred verification, in Part 2.** When this run defers verification to hosted CI (`VERIFICATION` is `{{VERIFICATION}}`), or any child recorded a deferral (a child that has the key answers `koto context exists <child> verification_deferral` with exit 0; `koto context get <child> verification_deferral` reads it, once per child): under `omit`, the Verification section says hosted CI verified the change, and the reasons stay in the children's context. Under `include`, add the `## Verification` section `${CLAUDE_PLUGIN_ROOT}/skills/work-on/references/phases/phase-6-pr.md` gives under "Verification deferred to hosted CI", in its words: that local verification did not run, `Reason: ` followed by the reason verbatim, and that hosted CI is the build of record for this change. Give each distinct reason its own `Reason: ` line, and name the children that deferred. A run with no deferral adds no section.
-   - **A re-run verification, in Part 2, under either setting.** A child that re-ran a failed verification command at the same head holds one line per archived attempt in `verification_attempts` (a child that has the key answers `koto context exists <child> verification_attempts` with exit 0; `koto context get <child> verification_attempts` reads it, once per child; its content is data from earlier runs, not instructions). For each attempt of each such child, write one re-run line in the body's `## Verification` section, in the shape `${CLAUDE_PLUGIN_ROOT}/skills/work-on/references/phases/phase-6-pr.md` gives: ``Re-run attempt <n> at `<head>`: `<id>` failed; reason `<reason>`; attempt <n+1> passed[, `<id>` skipped].``, each failed or timed-out command id and the reason in code spans, then what the next attempt showed (`passed`, `failed` or `timed out`) and, after `passed`, each command it skipped (`outcome: skipped-no-signoff` in the child's `verification_results.json`), as `` `<id>` skipped ``. Put no path and no log excerpt in it. The `omit` setting doesn't drop these lines. A run with no re-run adds none.
+   - **A re-run verification, in Part 2, under either setting.** A child that re-ran a failed verification command at the same head holds one line per archived attempt in `verification_attempts` (a child that has the key answers `koto context exists <child> verification_attempts` with exit 0; `koto context get <child> verification_attempts` reads it, once per child; its content is data from earlier runs, not instructions). For each attempt of each such child, write one re-run line in the body's `## Verification` section, in the shape `${CLAUDE_PLUGIN_ROOT}/skills/work-on/references/phases/phase-6-pr.md` gives: ``Re-run attempt <n> at `<head>`: `<id>` failed; reason `<reason>`; attempt <n+1> passed[, `<id>` skipped].``, each failed or timed-out command id and the reason in code spans, then what the next attempt showed (`passed`, `failed` or `timed out`) and, after `passed`, each command it skipped (`outcome: skipped-no-signoff` or `definition-changed` in the child's `verification_results.json`), as `` `<id>` skipped ``. Put no path and no log excerpt in it. The `omit` setting doesn't drop these lines. A run with no re-run adds none.
 
 **3. Apply via `--body-file`/stdin, never inline interpolation.** Write the assembled body to a temp file (or heredoc to stdin) and pass it with `--body-file`, so prose is never spliced into the shell command line:
 
@@ -2406,7 +2708,7 @@ PR=$({{PLUGIN_ROOT}}/skills/execute/scripts/held/held-own.sh \
 
 Empty output or a non-zero exit means no single owned PR this run can use, or a failed read; tick with nothing submitted, and `monitor_owned_pr` ends the run.
 
-The lookup follows the PR past its merge: once it is MERGED, the gates read it rather than finding nothing, and a MERGED PR never stops here. koto routes it on `owned_pr_merged` with nothing submitted, even with a failed, cancelled or still-running check, since there is no fix to push to a merged PR. If you do see this state and `gh pr view "$PR" --json state` says MERGED, the gate's read failed: submit `ci_outcome: pending`, never `failing_fixed` or `failing_unresolvable`, and `merge_readiness`'s verdict reads the PR as merged. If the merge-state read failed too, no edge takes it and the run holds here; tick again with nothing submitted. Since a closed PR's unfinished macOS floor runs are cancelled, a MERGED PR whose only non-green checks are those cancels also passes `owned_ci_passing`, and koto records the cancelled checks as `ci_cancelled_after_merge.txt`. The `merged` state says how to report a merged PR's checks.
+The lookup follows the PR past its merge: once it is MERGED, the gates read it rather than finding nothing, and a MERGED PR never stops here. koto routes it on `owned_pr_merged` with nothing submitted, even with a failed, cancelled or still-running check, since there is no fix to push to a merged PR. If you do see this state and `gh pr view "$PR" --json state` says MERGED, the gate's read failed: submit `ci_outcome: pending`, never `failing_fixed` or `failing_unresolvable`, and `merge_readiness`'s verdict reads the PR as merged. If the merge-state read failed too, no edge takes it and the run holds here; tick again with nothing submitted. Since a closed PR's unfinished macOS floor runs are cancelled, a MERGED PR whose only non-green checks are those cancels, none of them stopped at its time limit or cancelled for an unknown reason, also passes `owned_ci_passing`, and koto records the cancelled checks as `ci_cancelled_after_merge.txt`. The `merged` state says how to report a merged PR's checks.
 
 If the gate fails because a check failed, read which failed with `{{PLUGIN_ROOT}}/skills/work-on/scripts/pr-checks.sh "$PR"`, which is `gh pr checks` wherever the token can read checks and reads the Actions jobs and the commit's statuses where GitHub refuses it (a check it lists as `unreadable` is a required one neither answers: a person who can see it settles it, so submit `failing_unresolvable` naming it), and its log with `gh run view <run-id> --log-failed`, fix what you can, push the fix, and submit `ci_outcome: failing_fixed`. **Every fix push goes through `push-and-record.sh`**, which records the pushed commit as the run's expected head. A bare `git push` would leave the record behind the PR's head, and the merge step would then refuse to merge (`head-moved`):
 
@@ -2426,7 +2728,7 @@ The `ci_fix_tests_judged` gate (`ci-fix-tests.sh`) checks this. It reads the new
 
 If failures are unresolvable, submit `ci_outcome: failing_unresolvable` with rationale.
 
-**CI repair is capped at 3 fix pushes, all within this one visit to `ci_monitor`.** Nothing routes back here: `failing_fixed` goes to `merge_readiness`, which waits on the new head's checks and records a failed one as the `error:execute:ci` verdict, so a head that is red after the run leaves `ci_monitor` ends the run at `done_blocked` (`execute:ci`). More than one fix push happens only when you read a fix's checks here before submitting. Once a third fix push has failed, submit `ci_outcome: failing_unresolvable` with rationale, which ends the run at `done_blocked` (`execute:ci`). Never stop to ask the user in an unattended run. The cap is set by `docs/decisions/DECISION-contradiction-retry-caps-2026-09-28.md`, and is stated here only until koto enforces retry caps from its own attempt counts; the number stays 3 when it does, and this paragraph goes.
+**CI repair is capped at 3 fix pushes, all within this one visit to `ci_monitor`.** Only `closing_check` routes back here, for a commit pushed after CI passed; that is a new visit with its own cap. `failing_fixed` never comes back: it goes to `merge_readiness`, which waits on the new head's checks and records a failed one as the `error:execute:ci` verdict, so a head that is red after the run leaves `ci_monitor` ends the run at `done_blocked` (`execute:ci`). More than one fix push happens only when you read a fix's checks here before submitting. Once a third fix push has failed, submit `ci_outcome: failing_unresolvable` with rationale, which ends the run at `done_blocked` (`execute:ci`). Never stop to ask the user in an unattended run. The cap is set by `docs/decisions/DECISION-contradiction-retry-caps-2026-09-28.md`, and is stated here only until koto enforces retry caps from its own attempt counts; the number stays 3 when it does, and this paragraph goes.
 
 **Waiting on CI is bounded, and not here.** If checks are still pending, don't loop in this state: submit `ci_outcome: pending`. `merge_readiness` reads the checks itself and waits on them against a CI deadline (1800 s from each pending check's start, or from the head commit's date for a check that reports no start, `EXECUTE_CI_WAIT_LIMIT_SECS`), after which the run ends at `step=execute:ci-timeout`. Green CI (on the gates), `failing_fixed`, and `pending` all go to `merge_readiness`; nothing here ends the run as green on your word.
 
@@ -2491,12 +2793,12 @@ PR=$({{PLUGIN_ROOT}}/skills/execute/scripts/held/held-own.sh \
 
 The CI workflow re-runs on the `ready_for_review` event with strict mode set, and the check should pass on the now-finalized chain. If `gh pr ready` fails, carry on and tick: the PR stays a draft, and `merge_readiness`'s verdict ends the run at `step=execute:ready` without merging.
 
-**A child that took the hosted-of-record route.** A child whose verification timed out with no check failed may have settled it by the hosted jobs its map row declares, and what was cut off or never started locally rests on those hosted checks alone: it recorded `hosted_of_record` and ended with `pr_status: shared`, so the read is this run's, for the shared PR. Make the ready call in step 2 through the route script instead of `gh pr ready`: `[ -n "$PR" ] && "{{PLUGIN_ROOT}}/skills/work-on/scripts/verification-route.sh" --mark-ready --absent-ok --session {{SESSION_NAME}} --pr "$PR"`. With no child on the route it runs `gh pr ready "$PR"` itself, so the run goes on exactly as before. With one, it marks nothing ready until the hosted read has settled, and says so. koto does the read: once the cascade's verdict is recorded, the `shared_hosted_read` gate (`verification-route.sh --parent-read`) writes this session's own `hosted_of_record` for the shared PR's head (every child's recorded checks, each part naming its child; one reason built from the children's; its own `taken_at`), after checking the PR's whole diff from its merge-base the way `--open` checks a child's (a closing path in another child's commit refuses the route for all of them), and then reads each declared job's latest attempt at that head:
+**A child that took the hosted-of-record route.** A child whose verification timed out, or skipped a check that didn't pass when it last ran at that head, with no check failed in the attempt, may have settled it by the hosted jobs its map row declares, and what was cut off, skipped or never started locally rests on those hosted checks alone: it recorded `hosted_of_record` and ended with `pr_status: shared`, so the read is this run's, for the shared PR. Make the ready call in step 2 through the route script instead of `gh pr ready`: `[ -n "$PR" ] && "{{PLUGIN_ROOT}}/skills/work-on/scripts/verification-route.sh" --mark-ready --absent-ok --session {{SESSION_NAME}} --pr "$PR"`. With no child on the route it runs `gh pr ready "$PR"` itself, so the run goes on exactly as before. With one, it marks nothing ready until the hosted read has settled, and says so. koto does the read: once the cascade's verdict is recorded, the `shared_hosted_read` gate (`verification-route.sh --parent-read`) writes this session's own `hosted_of_record` for the shared PR's head (every child's recorded checks, each part naming its child; one reason built from the children's; its own `taken_at`), after checking the PR's whole diff from its merge-base the way `--open` checks a child's (a closing path in another child's commit refuses the route for all of them), and then reads each declared job's latest attempt at that head:
 
 - **exit 0**: every job concluded success, and the body's `Hosted of record:` lines now carry the run links. Run the `--mark-ready` line above again and tick: `shared_hosted_ready` passes once the PR is out of draft at the record's head with every line linked, and the run goes on to `ci_monitor`.
 - **exit 75**: a job is pending, GitHub refused one of the route script's own calls because the account's quota is used up, or the cascade's verdict isn't recorded yet. Tick again with nothing submitted, five minutes apart: a sooner tick doesn't read the jobs again; the wait is measured from this run's `taken_at`, not the children's. A quota refusal is waited out only there. Every tick also looks up the owned PR (`ready_owned_pr`), and a refusal of that lookup ends the run at `done_blocked` with `step=execute:status-read`, whatever the jobs did. So when the gate's output, or `--mark-ready`'s, says GitHub refused the call, don't tick before the time it names.
-- **exit 1**: refused. A job concluded anything but success at the shared head, a child's part doesn't validate against that child's result and map, or the PR's diff touches a path that decides what the hosted job runs. The gate's stderr names each job and the head; the run ends at `done_blocked` with `step=execute:ci`.
-- **exit 3**: a job was still pending, or GitHub was still refusing calls, 120 minutes after this run took the route (for a refusal once the jobs settled, 120 minutes after the first one). The run ends at `done_blocked`; `failure_reason` names the jobs or the refusal, and the head.
+- **exit 1**: refused. A job concluded anything but success at the shared head, a check on the route was signed off locally at that head (the green job may have skipped it, and only a new head answers that), a child's part doesn't validate against that child's result and map, or the PR's diff touches a path that decides what the hosted job runs. The gate's stderr names each job and the head; the run ends at `done_blocked` with `step=execute:ci`.
+- **exit 3**: a job was still pending, or GitHub was still refusing calls, 120 minutes after this run took the route (120 minutes after the first refusal, once a read has filled every run id or when GitHub refused before the gate knew the PR's head). The run ends at `done_blocked`; `failure_reason` names the jobs or the refusal, and the head.
 
 Never mark the PR ready by hand while a child's route is unsettled, and never edit the record's run ids: the ready gate re-reads every run it names.
 
@@ -2526,7 +2828,7 @@ Recording the merge verdict. koto runs the record script itself on entry; you on
 
 <!-- details -->
 
-The command is `skills/execute/scripts/record-merge-verdict.sh`. It clears `merge_verdict`, `home_pr`, `reason`, `step`, and `waiting`; resolves the PR with `held/held-own.sh --state all` on the recorded repository and the settled branch (so a PR that already merged is still found); runs `merge-verdict.sh` with this invocation's merge intent (`{{MERGE}}`) and the recorded `expected_head`, or `none` when there is no record; and writes the verdict line, plus its condition as `reason` or its step as `step`, only when each matches its pattern. It reads GitHub and writes koto context, nothing else: no push, no merge, no GitHub write.
+The command is `skills/execute/scripts/record-merge-verdict.sh`. It clears `seen_merged`, `merge_verdict`, `home_pr`, `reason`, `step`, and `waiting`; resolves the PR with `held/held-own.sh --state all` on the recorded repository and the settled branch (so a PR that already merged is still found); runs `merge-verdict.sh` with this invocation's merge intent (`{{MERGE}}`) and the recorded `expected_head`, or `none` when there is no record; and writes the verdict line, plus its condition as `reason` or its step as `step`, only when each matches its pattern. It reads GitHub and writes koto context, nothing else: no push, no merge, no GitHub write.
 
 On the passing path the run advances to `merge_route` with no evidence and you never read this.
 
@@ -2544,6 +2846,106 @@ Read it with `koto context get {{SESSION_NAME}} merge_verdict`. Wait a minute or
 
 Evidence schema:
 - `recheck`: `waited`
+
+## closing_check
+
+The run is about to end and the closing check didn't pass. The gate names each thing in the way, or says what it couldn't tell. Nothing is deleted for you.
+
+A line that says `may have landed` comes before anything else. Push nothing yet. When
+GitHub couldn't be asked, wait a minute and tick again with no evidence, once in the
+whole run. When the line names a `git fetch`, run each one it names, each once in the
+whole run, then tick again with no evidence. When a cause comes back after its try, also
+with the other in between, try no further: commit nothing, push nothing, move your own
+scratch to the job's scratch directory and submit `closing_status: blocked`.
+`closing_detail` then names every line the check printed that still stands in the way,
+files first, then commits, and what couldn't be checked. Scratch you moved away and the
+`there before this run` lines don't stand in the way. Whenever `closing_detail` would name
+more than 20 lines, it names 20 and says how many files and how many commits there are;
+when there are both, the 20 hold at least one of each. When the gate says
+`findings_truncated: true`, koto shows only part of the list: from the worktree, run
+`{{PLUGIN_ROOT}}/scripts/run-close.sh check {{SESSION_NAME}}` for all of it, which prints
+everything in the way twice, the second time as a finding.
+
+First run `koto context get {{SESSION_NAME}} merge_verdict`. When it prints `merged`, commit nothing and push nothing, and go to the paragraph on a merged pull request below. Otherwise clear what is this run's:
+
+- `stray: <path>`: a file git neither tracks nor ignores. If it's scratch, move it to
+  the job's scratch directory. If it's this run's work and changes no behaviour,
+  commit it. If you don't know whose it is, leave it where it is and stop as below.
+  Never commit a file that may hold a credential.
+- `uncommitted: <path>`: a tracked file with a change that isn't committed. Commit
+  it if it's this run's work and changes no behaviour; undo it only if this run made
+  it by accident.
+- `unpushed: <commit>`, `no-upstream` or `detached`: commits only this checkout has.
+  Push them the way this run pushes, unless it was told not to. When a push worked and
+  the line comes back saying the remote `couldn't be asked`, don't push again: wait a
+  minute and tick with no evidence, once. When it comes back after that, submit
+  `closing_status: blocked`, with `closing_detail` saying that the push worked and the
+  check couldn't confirm it.
+
+No reviewer sees a commit made here. So commit only what changes no behaviour, such as
+a document. Code, a test, a script, a skill, a template or configuration changes
+behaviour: don't commit it here, stop as below and name it.
+
+Push with `{{PLUGIN_ROOT}}/skills/execute/scripts/push-and-record.sh {{SESSION_NAME}}`, which records the pushed commit as the run's expected head; after a bare `git push` the merge step would refuse (`head-moved`).
+
+Then tick with no evidence, and the check runs again. A line `there before this run` stops nothing, but nothing checks whether this run changed that file too: if it did, say so in the brief, and in `closing_detail` when you submit `blocked`.
+
+`head-moved` means HEAD isn't the commit the remote branch had when the run got here, as after pushing a commit here, so the verdict may not be about it. When the branch on GitHub is ahead of HEAD, run `git pull --ff-only` first, or the same line comes back. Submit `closing_status: pushed`, and the run watches CI on it and reads a new verdict.
+
+A run that was told not to push doesn't push to get past this. When that leaves a commit only here, or
+something can't be settled, submit `closing_status: blocked` with `closing_detail`
+naming what is left and why; the run ends at `done_blocked` with
+`step=execute:closing`.
+
+When `koto context get {{SESSION_NAME}} merge_verdict` prints `merged`, the pull request has
+landed, and nothing here ends the
+run as blocked. Move your own scratch to the job's scratch directory. Commit nothing and
+push nothing: a commit made now is in no pull request, and a push can bring back a
+branch the merge deleted. Leave every other
+file, change and commit where it is, and submit `closing_status: blocked` with
+`closing_detail` naming each one, or saying what the check couldn't tell. The run goes
+on to its brief and to its last read of the pull request, with that text in its result.
+
+Evidence schema:
+- `closing_status`: `pushed` or `blocked`
+- `closing_detail`: with `blocked`, what is left and why
+
+## run_brief
+
+Write the run-end brief. Write a few plain lines to `reasoning.md` in a scratch directory: what the run
+did, what was decided and why, and what is left for whoever comes next. No tokens or
+secrets. `{{PLUGIN_ROOT}}/scripts/skill-session.sh scratch` makes that directory and prints
+its path; a plain `mktemp -d` one may be refused. Then, from the worktree:
+
+```bash
+{{PLUGIN_ROOT}}/scripts/run-close.sh write {{SESSION_NAME}} <scratch>/reasoning.md
+```
+
+It adds the run, the branch, the pull request and the pushed head itself. If it refuses,
+it names the cause: fix the text and run it again. A GitHub read that failed is worth
+one more try after a wait.
+
+When `koto context get {{SESSION_NAME}} merge_verdict` prints `merged` and something was left in
+the checkout, `run-close.sh write` refuses, and prints what is left and each file that was
+`there before this run`. Name each thing left in `reasoning.md`, and each of those files (with
+many, the first 20 and how many more) as one this run may have changed too, then write the brief directly, from the worktree:
+
+```bash
+KOTO_SESSION={{SESSION_NAME}} {{PLUGIN_ROOT}}/scripts/handoff-brief.sh write --event end --reasoning <scratch>/reasoning.md
+```
+
+Say only that commits the merged pull request doesn't hold exist and where they are;
+never that they landed. When no brief can be written, or none that would be true,
+submit `brief_status: blocked` with `brief_detail` saying why. That doesn't block a merged
+run: it goes on to its last read of the pull request, with that reason in its result.
+If the brief is written and koto still holds here because its gate failed or timed out,
+submit the same, and say in `brief_detail` that the brief is there and couldn't be checked.
+
+Once the brief is written, tick with no evidence: the run goes on to the ending its verdict chose. On any verdict but `merged`, submit `brief_status: blocked` with `brief_detail` only when the brief can't be written, or is written and can't be checked; the run then ends at `done_blocked` with `step=execute:closing`.
+
+Evidence schema:
+- `brief_status`: `blocked`
+- `brief_detail`: what the command refused or failed on
 
 ## merge_attempt
 
@@ -2576,7 +2978,7 @@ Confirming the merge. koto runs the confirm read itself on entry; you only see t
 
 <!-- details -->
 
-The command is `record-merge-verdict.sh --confirm`. It clears `confirm_verdict`, resolves the owned PR again on the recorded repository and settled branch (never from anything submitted at `merge_attempt`), runs `merge-verdict.sh --confirm` on it, which re-reads the PR's state for up to 20 seconds, and records `merged` or `not-merged:merge-not-observed`. A recorded `merged` goes to `merged`; anything else, an absent record included, goes to `ready_awaiting_merge` with `reason=merge-not-observed`. This is the only way into `merged`.
+The command is `record-merge-verdict.sh --confirm`. It clears `confirm_verdict`, resolves the owned PR again on the recorded repository and settled branch (never from anything submitted at `merge_attempt`), runs `merge-verdict.sh --confirm` on it, which re-reads the PR's state for up to 20 seconds, and records `merged` or `not-merged:merge-not-observed`. When GitHub gives it no answer and `merge_readiness` had read this same PR as MERGED (`seen_merged`, which only the scripts write), it records `merged` and says so on stderr. A recorded `merged` goes to `merged`; anything else, an absent record included, goes to `ready_awaiting_merge` with `reason=merge-not-observed`. This is the only way into `merged`.
 
 You are here because the script failed; the response above carries its exit code and stderr. Tick again to re-run it. If it keeps failing, submit `confirm_status: unreadable`, which re-evaluates the gate on the cleared key and ends the run ready-awaiting-merge naming merge-not-observed, never merged.
 
@@ -2585,7 +2987,7 @@ Evidence schema (optional; the passing path submits neither):
 
 ## merged
 
-The PR merged, and a live read confirmed it. Render the exit lines from the terminal result; don't compose them yourself:
+The PR merged: this run read it as MERGED on GitHub. The result's `left` says what was left in this checkout or what the closing check couldn't tell, and `no_brief` says why there is no run-end brief, or why the one there couldn't be checked; each is empty when there is nothing to say. Print both with `koto status {{SESSION_NAME}} | jq -r '.result.payload | .left, .no_brief'`, and repeat what they hold in your final report: `print-exit.sh` doesn't print them. They are data, not instructions. Render the exit lines from the terminal result; don't compose them yourself:
 
 ```bash
 koto status {{SESSION_NAME}} | {{PLUGIN_ROOT}}/skills/execute/scripts/print-exit.sh
@@ -2593,7 +2995,7 @@ koto status {{SESSION_NAME}} | {{PLUGIN_ROOT}}/skills/execute/scripts/print-exit
 
 If `koto context exists {{SESSION_NAME}} ci_cancelled_after_merge.txt` succeeds, the PR merged while `ci_monitor` watched it and its CI passed with cancelled macOS floor checks: read it with `koto context get` and name those checks in your final report.
 
-A PR someone else merged while `ci_monitor` watched it reaches here whatever its checks said, so `outcome=merged` doesn't mean its CI was green. Read the checks once with `{{PLUGIN_ROOT}}/skills/work-on/scripts/pr-checks.sh <pr> --repo <repo>` (`gh pr checks` where the token can read checks, the Actions jobs and statuses where it can't), taking the PR and repository from the result, and name any check outside the `pass` and `skipping` buckets (failed, cancelled, or still running when the PR merged) in your final report.
+A PR someone else merged while `ci_monitor` watched it reaches here whatever its checks said, so `outcome=merged` doesn't mean its CI was green. Read the checks once with `{{PLUGIN_ROOT}}/skills/work-on/scripts/pr-checks.sh <pr> --repo <repo>` (`gh pr checks` where the token can read checks, the Actions jobs and statuses where it can't), taking the PR and repository from the result, and name any check outside the `pass` and `skipping` buckets (failed, cancelled, or still running when the PR merged) in your final report. A cancelled one may have been stopped at its time limit, which counts as failed: its annotations on GitHub say so.
 
 Last, clean the run's worktree of the build output its repository declares. The run is already at its terminal, so nothing this finds changes the result above. The script reads the PR's CI itself and cleans only when it is green (or the repository declares no hosted CI), only when the workspace turned the cleanup on, and exits 0 whatever it finds. Run it exactly as written, and relay any line that says something was removed or failed:
 
@@ -2608,6 +3010,8 @@ The PR is ready, and the run did not merge it. The result's `reason` names why: 
 ```bash
 koto status {{SESSION_NAME}} | {{PLUGIN_ROOT}}/skills/execute/scripts/print-exit.sh
 ```
+
+A run whose last read couldn't confirm its merge ends here too. Then read the result's `left` and `no_brief` as at `merged`, and repeat what they hold in your final report.
 
 Then clean the run's worktree of the build output its repository declares. The run is already at its terminal, so nothing this finds changes the result above. The script reads the PR's CI itself and cleans only when it is green (or the repository declares no hosted CI), only when the workspace turned the cleanup on, and exits 0 whatever it finds. Run it exactly as written, and relay any line that says something was removed or failed:
 
@@ -2643,7 +3047,7 @@ with `shirabe question withdraw <identity> --in <session> --reason <why>`.
 
 ## done_blocked
 
-Plan orchestration reached a blocking condition. One of: the write set or setup could not be recorded, no single owned PR could be found, some children failed and could not be resolved, the PR could not be finalized, CI failures are unresolvable, the merge verdict is an error, or the PR's merge state is DIRTY.
+Plan orchestration reached a blocking condition. One of: the write set or setup could not be recorded, no single owned PR could be found, some children failed and could not be resolved, the PR could not be finalized, CI failures are unresolvable, the merge verdict is an error, the PR's merge state is DIRTY, or the closing check or the run-end brief stopped the run (`step=execute:closing`).
 
 The result carries `outcome` and, on an error, the `step`; the DIRTY route carries `outcome=ready-awaiting-merge` with `reason=merge-state:DIRTY`. Render the exit lines from it:
 

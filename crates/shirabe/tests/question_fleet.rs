@@ -464,8 +464,10 @@ fn provisional_answered_unseen_held_and_incomplete_are_still_listed() {
 #[test]
 fn a_listing_overlaps_its_history_and_origin_reads() {
     // Twelve questions from twelve raisers: twelve history reads and twelve
-    // origin reads, each held for 400 ms. Serially they take 9.6 s; on the
-    // bounded pool the listing finishes well under that, and lists all twelve.
+    // origin reads. The first read of each kind is held until a second of its
+    // kind runs beside it, so a listing that made them one after another would
+    // run out of time and name questions unread. On the bounded pool they
+    // meet, and all twelve are listed.
     let s = Standin::new();
     s.fleet_koto();
     let mut items = Vec::new();
@@ -477,10 +479,8 @@ fn a_listing_overlaps_its_history_and_origin_reads() {
         ids.push(id);
     }
     s.fleet(None, &items, &[]);
-    s.write("slow", "decisions history|0.4\nsession origin|0.4\n");
-    let start = std::time::Instant::now();
+    s.write("meet", "decisions history|2\nsession origin|2\n");
     let p = pending(&s);
-    let wall = start.elapsed();
     let log = s.rawlog();
     let histories = log
         .iter()
@@ -494,8 +494,6 @@ fn a_listing_overlaps_its_history_and_origin_reads() {
         histories >= 12 && origins >= 12,
         "{histories} history and {origins} origin reads"
     );
-    let sum = std::time::Duration::from_millis(400) * (histories + origins) as u32;
-    assert!(wall < sum, "wall {wall:?} not below the calls' sum {sum:?}");
     let listed: Vec<String> = p["groups"]
         .as_array()
         .unwrap()

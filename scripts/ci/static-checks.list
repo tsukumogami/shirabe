@@ -68,11 +68,12 @@ consistency | pr | scripts/**,README.md,CLAUDE.md,.tsuku.toml,docs/guides/**,ref
 check-cost-rows | pr,push | skills/*/scripts/*_test.sh,skills/*/check-skill.tsv,scripts/check-cost-rows.sh,scripts/check-cost-rows_test.sh,.github/workflows/check-cost-rows.yml | - | bash scripts/check-cost-rows_test.sh && bash scripts/check-cost-rows.sh
 test | pr | scripts/coordination-gate-refs.sh,scripts/coordination-gate-refs_test.sh,skills/execute/scripts/testdata/rendered-body-*.md,.github/workflows/lifecycle.yml,.github/workflows/check-coordination-gate-refs.yml,scripts/lifecycle-merge-gate-detect_test.sh | - | bash scripts/coordination-gate-refs_test.sh && bash scripts/lifecycle-merge-gate-detect_test.sh
 check-tool-diagnostic-discards | pr | skills/**,references/tool-diagnostic-discards.md,scripts/check-tool-diagnostic-discards.sh,scripts/check-tool-diagnostic-discards_test.sh,.github/workflows/check-tool-diagnostic-discards.yml | - | bash scripts/check-tool-diagnostic-discards_test.sh
-check-evals | pr | skills/** | - | scripts/check-evals-exist.sh
+check-evals | pr | skills/**,scripts/check-evals-exist.sh,scripts/lib/script-cases.py,scripts/lib/check-evals-shape.py,scripts/check-handoff.routes.tsv | - | scripts/check-evals-exist.sh
 # The coverage check's own suite, on fixture skill trees: no record row, so a
-# name of its own. It warns about uncovered skills and fails only on a missing
-# evals.json, and the suite holds both.
-test-check-evals-exist | pr | scripts/check-evals-exist.sh,scripts/check-evals-exist_test.sh,scripts/lib/koto-test-guard.sh | - | bash scripts/check-evals-exist_test.sh
+# name of its own. The check fails on a missing evals.json and on an uncovered
+# skill, by the runner's rule, so the suite copies the runner and the shape
+# check it loads.
+test-check-evals-exist | pr | scripts/check-evals-exist.sh,scripts/check-evals-exist_test.sh,scripts/lib/script-cases.py,scripts/lib/check-evals-shape.py,scripts/lib/koto-test-guard.sh | - | bash scripts/check-evals-exist_test.sh
 # The finding reader's suite, on fixture issues a stubbed gh serves: it needs
 # jq and no network. No workflow ran it before this entry (shirabe#2358), so
 # the record has no row for it; the paths are what the reader loads.
@@ -106,7 +107,8 @@ decider-declarations | pr | skills/*/koto-templates/**,skills/*/scripts/**,scrip
 check-template-consistency | pr | skills/*/koto-templates/**,skills/*/koto-templates/*.mermaid.md,koto-templates/doc-criteria/**,scripts/validate-template-mermaid.sh,scripts/validate-template-mermaid_test.sh,scripts/ci-gate-expression_test.sh,scripts/lib/koto-gates.sh,.github/workflows/check-template-consistency.yml | - | bash scripts/validate-template-mermaid.sh && bash scripts/validate-template-mermaid_test.sh && bash scripts/ci-gate-expression_test.sh && bash scripts/lib/koto-gates_test.sh
 
 # -- the workflow guards ------------------------------------------------------
-check-ci-layout | pr | * | - | bash scripts/check-ci-layout_test.sh && bash scripts/check-ci-layout.sh && bash scripts/check-former-filters_test.sh && bash scripts/check-former-filters.sh
+# On a push too: two pull requests that each pass can break a rule together.
+check-ci-layout | pr,push | * | - | bash scripts/check-ci-layout_test.sh && bash scripts/check-ci-layout.sh && bash scripts/check-former-filters_test.sh && bash scripts/check-former-filters.sh
 # The skill gate's path table against the shared helpers the skills' suites
 # source: a row that misses one would let a change to it pass unrun.
 skill-paths-helpers | pr | skills/*/scripts/**,scripts/lib/**,scripts/ci/skill-paths.tsv,scripts/ci/skill-paths_test.sh | - | bash scripts/ci/skill-paths_test.sh
@@ -114,6 +116,10 @@ skill-paths-helpers | pr | skills/*/scripts/**,scripts/lib/**,scripts/ci/skill-p
 # reads every workflow, the map and the suite lists, so any path can change
 # its result. Its suite skips without mikefarah yq, which this job installs.
 check-ci-coverage | pr | * | - | bash scripts/check-ci-coverage.sh && CHECK_CI_COVERAGE_REQUIRE_YQ=1 bash scripts/check-ci-coverage_test.sh
+# The verification map's entry for workflows and CI scripts, through the
+# gate's own selector: what it selects, what still gets the default list, and
+# that every path in it matches a tracked file, which any rename can change.
+map-entry | pr | * | - | bash scripts/ci/map-entry_test.sh
 # The hosted use of local sign-offs: the status reader, the check that decides
 # which entries a job may skip, and the start-of-job decision, against a stub
 # gh and scratch repositories.
@@ -123,15 +129,20 @@ signoff | pr | scripts/signoff-read.sh,scripts/signoff-read_test.sh,scripts/sign
 # job's steps gated on its answer. This job installs the yq the last case
 # reads the workflow with.
 suite-select | pr | scripts/suite-select.sh,scripts/suite-select_test.sh,scripts/run-suites.sh,scripts/lib/suite-run.sh,scripts/lib/suite-slice.sh,.github/workflows/build-and-test.yml | - | SUITE_SELECT_REQUIRE_YQ=1 bash scripts/suite-select_test.sh
-check-macos-floor-legs | pr | .github/workflows/**,.github/actions/setup-suites/**,scripts/check-macos-floor-legs.sh,scripts/check-macos-floor-legs_test.sh,scripts/check-macos-floor-legs/**,scripts/check-macos-floor-setup.sh,scripts/check-macos-floor-setup_test.sh,scripts/check-macos-floor-setup/**,scripts/cancel-closed-pr-runs.sh,scripts/cancel-closed-pr-runs_test.sh,scripts/macos-floor-watchdog.sh,scripts/macos-floor-watchdog_test.sh,scripts/macos-floor-verdict.sh,scripts/macos-floor-report.sh,scripts/macos-floor-verdict_test.sh,scripts/macos-floor-verdict/**,scripts/release-floor-check.sh,scripts/check-bash-floor.sh,scripts/bash-floor/** | - | bash scripts/check-macos-floor-legs_test.sh && bash scripts/check-macos-floor-legs.sh && bash scripts/check-macos-floor-setup_test.sh && bash scripts/check-macos-floor-setup.sh && bash scripts/cancel-closed-pr-runs_test.sh && bash scripts/macos-floor-watchdog_test.sh && bash scripts/macos-floor-verdict_test.sh
+# The check alone, on any script's change: its yq rule reads the suites and the
+# scripts they test, so a suite that starts to use yq has to start it. The entry
+# below runs it too, with its own suite.
+check-macos-floor-setup | pr |**/*.sh,scripts/bash-floor/**,.github/workflows/**,.github/actions/setup-suites/** | - | bash scripts/check-macos-floor-setup.sh
+check-macos-floor-legs | pr | .github/workflows/**,.github/actions/setup-suites/**,scripts/check-macos-floor-legs.sh,scripts/check-macos-floor-legs_test.sh,scripts/check-macos-floor-legs/**,scripts/check-macos-floor-setup.sh,scripts/check-macos-floor-setup_test.sh,scripts/check-macos-floor-setup/**,scripts/check-macos-floor-limit.sh,scripts/check-macos-floor-limit_test.sh,scripts/cancel-closed-pr-runs.sh,scripts/cancel-closed-pr-runs_test.sh,scripts/macos-floor-watchdog.sh,scripts/macos-floor-watchdog_test.sh,scripts/macos-floor-verdict.sh,scripts/macos-floor-report.sh,scripts/macos-floor-verdict_test.sh,scripts/macos-floor-verdict/**,scripts/release-floor-check.sh,scripts/check-bash-floor.sh,scripts/bash-floor/** | - | bash scripts/check-macos-floor-legs_test.sh && bash scripts/check-macos-floor-legs.sh && bash scripts/check-macos-floor-setup_test.sh && bash scripts/check-macos-floor-setup.sh && bash scripts/check-macos-floor-limit_test.sh && bash scripts/check-macos-floor-limit.sh && bash scripts/cancel-closed-pr-runs_test.sh && bash scripts/macos-floor-watchdog_test.sh && bash scripts/macos-floor-verdict_test.sh
 # Every *_test.sh reaches macOS or says why not. It reads the floor lists, the
 # evals' script cases and the workflows, so its paths name all of them.
 check-macos-suites | pr,push | *_test.sh,scripts/bash-floor/**,scripts/ci/macos-exemptions.tsv,scripts/check-macos-suites.sh,scripts/check-macos-floor-setup.sh,scripts/cases/**,skills/*/evals/evals.json,.github/workflows/** | - | bash scripts/check-macos-suites_test.sh && bash scripts/check-macos-suites.sh
 check-suite-slices | pr | scripts/pr-workflow-content.sh,scripts/pr-workflow-content_test.sh,.github/workflows/check-pr-workflow-content.yml,scripts/check-bash-floor.sh,scripts/bash-floor/pr-workflow-content.list,scripts/lib/suite-run.sh,scripts/lib/suite-run_test.sh,scripts/run-suites.sh,.github/workflows/**,.github/actions/**,scripts/check-suite-slices.sh,scripts/check-suite-slices_test.sh,scripts/lib/suite-slice.sh,scripts/lib/suite-slice_test.sh,scripts/check-tsuku-install-token.sh,scripts/check-tsuku-install-token_test.sh | - | bash scripts/lib/suite-slice_test.sh && bash scripts/check-suite-slices_test.sh && bash scripts/check-suite-slices.sh && bash scripts/check-tsuku-install-token_test.sh && bash scripts/check-tsuku-install-token.sh
 # The helper every covered tool download in CI runs through: attempts,
 # pauses, messages, exit status and the injected failure, with the command
-# and sleep stubbed.
-retry-download | pr | .github/actions/setup-suites/retry-download.sh,scripts/retry-download_test.sh | - | bash scripts/retry-download_test.sh
+# and sleep stubbed; and the setup-suites action's yq step, with the download
+# stubbed.
+retry-download | pr | .github/actions/setup-suites/retry-download.sh,.github/actions/setup-suites/action.yml,scripts/retry-download_test.sh | - | bash scripts/retry-download_test.sh
 inputs-via-env | pr | .github/workflows/release.yml,.github/workflows/finalize-release.yml,.github/workflows/check-release-workflows.yml,scripts/release-workflow-inputs_test.sh | - | shellcheck scripts/release-workflow-inputs_test.sh && bash scripts/release-workflow-inputs_test.sh
 release-named-commit | pr | .github/workflows/release.yml,scripts/release-named-commit_test.sh | - | shellcheck scripts/release-named-commit_test.sh && bash scripts/release-named-commit_test.sh
 # The release gate on the release commit's required checks: its suite also
@@ -141,6 +152,7 @@ release-named-commit | pr | .github/workflows/release.yml,scripts/release-named-
 # The second suite is the release's run of what the commit lacks: re-runs,
 # dispatches and the wait, against a stubbed gh.
 release-required-checks | pr | skills/release/scripts/required-checks.sh,skills/release/scripts/required-checks_test.sh,skills/release/scripts/required-checks-run.sh,skills/release/scripts/required-checks-run_test.sh,scripts/signoff-read.sh,scripts/check-macos-floor-setup.sh,.github/workflows/** | - | REQUIRED_CHECKS_REQUIRE_YQ=1 bash skills/release/scripts/required-checks_test.sh && bash skills/release/scripts/required-checks-run_test.sh
+daily-script-cases | pr | scripts/daily-script-cases.sh,scripts/daily-script-cases_test.sh,scripts/macos-floor-verdict.sh,scripts/lib/script-cases.py,.github/workflows/daily-script-cases.yml,.github/workflows/daily-script-cases-watch.yml,.claude/shirabe-extensions/release.md | - | bash scripts/daily-script-cases_test.sh
 test-eval-workflows | pr | scripts/run-evals.sh,scripts/run-evals_test.sh,scripts/lib/script-cases.py,scripts/lib/koto-test-guard.sh,scripts/check-handoff.sh,scripts/check-handoff_test.sh,skills/deliver/evals/evals.json,skills/deliver/koto-templates/**,skills/execute/koto-templates/**,skills/execute/SKILL.md,skills/work-on/koto-templates/**,.tsuku.toml,scripts/assert-koto-floor.sh,scripts/run-evals/fixtures/**,scripts/release-eval-check.sh,scripts/release-eval-check_test.sh,scripts/lib/eval-pass-rates.py,scripts/lib/eval-pass-rates_test.py,scripts/scheduled-evals.py,scripts/scheduled-evals_test.py,.github/workflows/run-evals.yml,.github/workflows/check-skill-gate.yml,.github/workflows/ci-static.yml,scripts/ci/static-checks.list,.github/actions/setup-suites/action.yml,scripts/eval-workflows_test.sh | - | bash scripts/eval-workflows_test.sh
 
 # -- the review shadow: one entry per criterion class, then the whole suite ---
@@ -189,6 +201,7 @@ test-rule-registry@check-rule-registry_1 | pr | references/**,skills/**,scripts/
 test-rule-registry@check-rule-registry_2 | pr | references/**,skills/**,scripts/**,scripts/bash-floor/rule-registry.list,hooks/**,koto-templates/**,crates/**,docs/guides/**,docs/designs/current/DESIGN-output-gates.md,docs/measurement/offload-baseline/template-pin.json,CLAUDE.md,.claude-plugin/plugin.json,.github/workflows/check-rule-registry.yml | - | bash scripts/check-rule-registry_2_test.sh
 test-rule-registry@check-rule-registry_3 | pr | references/**,skills/**,scripts/**,scripts/bash-floor/rule-registry.list,hooks/**,koto-templates/**,crates/**,docs/guides/**,docs/designs/current/DESIGN-output-gates.md,docs/measurement/offload-baseline/template-pin.json,CLAUDE.md,.claude-plugin/plugin.json,.github/workflows/check-rule-registry.yml | - | bash scripts/check-rule-registry_3_test.sh
 test-rule-registry@check-rule-registry_4 | pr | references/**,skills/**,scripts/**,scripts/bash-floor/rule-registry.list,hooks/**,koto-templates/**,crates/**,docs/guides/**,docs/designs/current/DESIGN-output-gates.md,docs/measurement/offload-baseline/template-pin.json,CLAUDE.md,.claude-plugin/plugin.json,.github/workflows/check-rule-registry.yml | - | bash scripts/check-rule-registry_4_test.sh
+test-rule-registry@check-rule-registry-clear | pr | references/**,skills/**,scripts/**,scripts/bash-floor/rule-registry.list,hooks/**,koto-templates/**,crates/**,docs/guides/**,docs/designs/current/DESIGN-output-gates.md,docs/measurement/offload-baseline/template-pin.json,CLAUDE.md,.claude-plugin/plugin.json,.github/workflows/check-rule-registry.yml | - | bash scripts/check-rule-registry-clear_test.sh
 test-rule-registry@rule-registry | pr | references/**,skills/**,scripts/**,scripts/bash-floor/rule-registry.list,hooks/**,koto-templates/**,crates/**,docs/guides/**,docs/designs/current/DESIGN-output-gates.md,docs/measurement/offload-baseline/template-pin.json,CLAUDE.md,.claude-plugin/plugin.json,.github/workflows/check-rule-registry.yml | - | bash scripts/rule-registry_test.sh
 test-rule-registry@rule-lifecycle | pr | references/**,skills/**,scripts/**,scripts/bash-floor/rule-registry.list,hooks/**,koto-templates/**,crates/**,docs/guides/**,docs/designs/current/DESIGN-output-gates.md,docs/measurement/offload-baseline/template-pin.json,CLAUDE.md,.claude-plugin/plugin.json,.github/workflows/check-rule-registry.yml | - | bash scripts/rule-lifecycle_test.sh
 test-rule-registry@rule-dispute | pr | references/**,skills/**,scripts/**,scripts/bash-floor/rule-registry.list,hooks/**,koto-templates/**,crates/**,docs/guides/**,docs/designs/current/DESIGN-output-gates.md,docs/measurement/offload-baseline/template-pin.json,CLAUDE.md,.claude-plugin/plugin.json,.github/workflows/check-rule-registry.yml | - | bash scripts/rule-dispute_test.sh

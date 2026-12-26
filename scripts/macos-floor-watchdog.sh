@@ -12,10 +12,27 @@
 # It reads the floor runs on main and takes the newest one titled
 # "macOS floor on main" (the scheduled run, and a dispatch on main) that
 # finished with a verdict. A run that ended success is one. A run that ended
-# failure is one only when scripts/macos-floor-verdict.sh calls it red: every
-# suite ran and at least one failed. A failure run with a suite that was not
-# run (its job never got a runner, say) is not the floor's word on main, and
-# neither is a cancelled, timed-out or never-started run.
+# failure or cancelled is one only when scripts/macos-floor-verdict.sh calls
+# it red: every suite ran and at least one failed. GitHub ends a job that hit
+# its time limit as cancelled, and so its run; the verdict script tells that
+# job from one that was cancelled earlier, and counts its suite as failed. A
+# run with a suite that was not run (its job never got a runner, or was
+# cancelled before its time limit) is not the floor's word on main, and
+# neither is a cancelled run with no failed suite, or a run that ended any
+# other way. Who cancelled a run doesn't matter: once every suite has
+# answered and one failed, it is red.
+#
+# When the verdict of one of those runs can't be read, the pass tries again
+# after each of WATCHDOG_READ_DELAYS, so that a short failure at GitHub
+# doesn't turn a push to main red, which a release from it would stop on. A
+# run still unreadable after that ends the pass: it says which run and what it
+# couldn't read, and exits 1 without writing anything. The run may be red, so
+# an older one must not make the floor current or close the issue, and no run
+# is started in its place. The next pass reads it again.
+# This holds until STALE_HOURS after the run finished. From then on it
+# couldn't make the floor current whatever it says, so it is skipped with a
+# warning, and a run that never becomes readable can't stop the watchdog for
+# good.
 #
 # The newest completed run titled "macOS floor on main" gets one more try
 # when it ended failure on its first attempt with no failed suite and at
@@ -48,7 +65,46 @@
 # re-running, dispatching or touching an issue; the pull request check runs
 # it that way.
 #
-# Usage: scripts/macos-floor-watchdog.sh
+# With --push-failures it does something else, and none of the above: it keeps
+# one issue, "CI: a macOS job failed on main", of the macOS jobs that failed in
+# a push run on main and haven't passed since. main-job-watch.yml reports a
+# failed Linux job early and stops without waiting for the macOS jobs, so one
+# that fails after that would be a red run nobody is told about
+# (shirabe#3124). The workflow runs it as a step of its own:
+#
+#   - It lists main's push runs of the last PUSH_HOURS hours that ended
+#     failure or cancelled, and reads the jobs of each run attempt it hasn't
+#     recorded yet. A run is read once it has ended, not while it runs. The
+#     window bounds how many runs a pass reads. It goes by when a run was
+#     created, so a run that ends, or is re-run, later than that isn't found.
+#   - A re-run copies each job it leaves alone into the new attempt. A copy
+#     counts as the attempt it ran in, so a failure is reported once however
+#     often the run's other jobs are re-run.
+#   - A macOS job failed when it ended failure on a runner, or hit its time
+#     limit. GitHub ends a job that hit its limit as cancelled, and so its
+#     run; only the job's annotation, "The job has exceeded the maximum
+#     execution time", tells it from a job someone cancelled. Any other
+#     cancelled job, and a job that never got a runner, is not a failure: it
+#     is named apart from them and never opens the issue.
+#   - The issue has one entry per workflow and job, for its latest failure:
+#     commit, workflow, job and link. A new failure files the issue or
+#     comments on the open one.
+#   - An entry comes off when the job passed on a re-run of that run, or in a
+#     push run of the same workflow at a newer commit. Age alone never takes
+#     one off. A comment links the job that passed, since a green run may have
+#     run less than the failed one did. The issue is closed when no entry is
+#     left. A pass reads only the workflow's PUSH_NEWER_RUNS newest runs for
+#     this, so a job that passed and was then left out of that many runs before
+#     the next pass keeps its entry until it passes again.
+#   - What it recorded is one JSON comment in the issue's body. Only issues
+#     github-actions[bot] opened are read, and a closed one's record still
+#     counts, so a failure isn't filed again after someone closes the issue.
+#     With no open issue and no new failure, nothing is written or recorded:
+#     the next pass reads the same failed and cancelled runs again, one call
+#     each and one more for each cancelled macOS job that had a runner. An
+#     open issue whose record can't be read is never closed.
+#
+# Usage: scripts/macos-floor-watchdog.sh [--push-failures]
 #
 # Environment:
 #   GITHUB_REPOSITORY   owner/repo (the runner sets it)
@@ -58,6 +114,10 @@
 #   STALE_HOURS         hours since the last completed run before a day
 #                       counts as missed; default 36 (a day, plus the latest
 #                       start seen from GitHub's scheduler, plus the run)
+#   PUSH_HOURS          --push-failures: how far back a push run may have
+#                       been created and still be found; default 48
+#   WATCHDOG_READ_DELAYS  seconds to wait before each new try at a run's
+#                       verdict; default "15 45", so three tries
 #   WATCHDOG_DRY_RUN    1 to decide and print without writing; default 0
 #   WATCHDOG_NOW        the current time in epoch seconds (the tests)
 #
@@ -65,10 +125,13 @@
 # this script.
 #
 # Exit codes:
-#   0 -- the floor is current, or the gap was flagged
-#   1 -- an API call failed, a failure run's verdict among them; a refused
-#        re-run is not one
-#   2 -- the environment is incomplete
+#   0 -- the floor is current, or the gap was flagged; with --push-failures,
+#        the issue is up to date. A run whose jobs can't be read is a warning,
+#        and the next pass reads it again
+#   1 -- an API call failed, among them the verdict of a failure or cancelled
+#        run that finished less than STALE_HOURS ago; a refused re-run is not
+#        one
+#   2 -- the environment is incomplete, or an argument is unknown
 
 set -uo pipefail
 
@@ -82,12 +145,30 @@ FLOOR_WORKFLOW=macos-floor.yml
 FLOOR_TITLE="macOS floor on main"
 MISSING_TITLE="CI: the macOS floor run is missing"
 STALE_HOURS=${STALE_HOURS:-36}
+PUSH_TITLE="CI: a macOS job failed on main"
+PUSH_HOURS=${PUSH_HOURS:-48}
+READ_DELAYS=${WATCHDOG_READ_DELAYS:-15 45}
+# How many of a workflow's newest completed runs are searched for a success of
+# a job that has an entry. Each costs a call, and the watchdog runs after every
+# push, so a few are enough.
+PUSH_NEWER_RUNS=5
+# How many judged run attempts the record keeps, newest first. That is far more
+# than PUSH_HOURS holds, and about 10 kB of an issue body's 65 kB.
+PUSH_SEEN=500
 DRY_RUN=${WATCHDOG_DRY_RUN:-0}
 NOW=${WATCHDOG_NOW:-$(date -u +%s)}
 
+MODE=floor
+case "$#:${1:-}" in
+    0:) ;;
+    1:--push-failures) MODE=push ;;
+    *) die "usage: macos-floor-watchdog.sh [--push-failures]" ;;
+esac
 [ -n "${GITHUB_REPOSITORY:-}" ] || die "GITHUB_REPOSITORY is not set"
 case "$STALE_HOURS" in ''|*[!0-9]*) die "STALE_HOURS is not a number: $STALE_HOURS" ;; esac
+case "$PUSH_HOURS" in ''|*[!0-9]*) die "PUSH_HOURS is not a number: $PUSH_HOURS" ;; esac
 case "$NOW" in ''|*[!0-9]*) die "WATCHDOG_NOW is not a number: $NOW" ;; esac
+case "$READ_DELAYS" in *[!0-9\ ]*) die "WATCHDOG_READ_DELAYS is not a list of seconds: $READ_DELAYS" ;; esac
 case "$DRY_RUN" in 0|1) ;; *) die "WATCHDOG_DRY_RUN is not 0 or 1: $DRY_RUN" ;; esac
 command -v gh >/dev/null 2>&1 || die "gh is required"
 command -v jq >/dev/null 2>&1 || die "jq is required"
@@ -100,6 +181,256 @@ trap 'rm -rf "$T"' EXIT
 
 R=$GITHUB_REPOSITORY
 SERVER=${GITHUB_SERVER_URL:-https://github.com}
+
+# --- --push-failures ---------------------------------------------------------
+
+# macos_jobs <run id>: the run's macOS jobs, each at its latest attempt, one
+# JSON object a line in $T/macos-<run id>. A run is read once a pass. A job a
+# re-run left alone is listed again under the new attempt, with a new id and
+# the times it really ran at, so the first record with those times is the job
+# itself, and `attempt` is the one it ran in. Jobs are told apart by name, so
+# two of one name in a workflow would count as one; none share a name today.
+# filter=all with the highest attempt kept, since GitHub answers filter=latest
+# with HTTP 502 often.
+macos_jobs() {
+    [ -f "$T/macos-$1" ] && return 0
+    gh api --paginate -X GET "repos/$R/actions/runs/$1/jobs" -f filter=all -f per_page=100 \
+        --jq '.jobs[]' >"$T/run-jobs" || return 1
+    jq -c -s 'group_by(.name)[] | max_by(.run_attempt // 1) as $last
+              | map(select(.started_at == $last.started_at and .completed_at == $last.completed_at))
+              | min_by(.run_attempt // 1)
+              | select(any(.labels[]?; ascii_downcase | startswith("macos")))
+              | {id, name, conclusion, attempt: (.run_attempt // 1), runner: (.runner_name // ""), url: .html_url}' \
+        "$T/run-jobs" >"$T/macos-$1.part" && mv "$T/macos-$1.part" "$T/macos-$1"
+}
+
+# judge_run <run id> <attempt>: the run's macOS jobs that failed, in $T/judged
+# as {name, url, how, attempt}, and the ones that ended without a result, in
+# $T/no-result as {name, url}. A job already judged is left out: one
+# whose own attempt, or a later one that listed it again, is on record. A
+# cancelled job costs one more read, for its annotations.
+judge_run() {
+    local job ran
+    : >"$T/judged"
+    : >"$T/no-result"
+    macos_jobs "$1" || return 1
+    while IFS= read -r job; do
+        ran=$(jq -r .attempt <<<"$job")
+        while [ "$ran" -lt "$2" ]; do
+            grep -qxF -- "$1:$ran" "$T/seen" && continue 2
+            ran=$((ran + 1))
+        done
+        case "$(jq -r '"\(.conclusion):\(if .runner == "" then "none" else "ran" end)"' <<<"$job")" in
+            failure:ran) jq -c '{name, url, attempt, how: "failed"}' <<<"$job" >>"$T/judged" ;;
+            timed_out:*) jq -c '{name, url, attempt, how: "hit its time limit"}' <<<"$job" >>"$T/judged" ;;
+            cancelled:ran)
+                gh api --paginate -X GET "repos/$R/check-runs/$(jq -r .id <<<"$job")/annotations" \
+                    -f per_page=100 --jq '.[].message' >"$T/notes" || return 1
+                if grep -qF "exceeded the maximum execution time" "$T/notes"; then
+                    jq -c '{name, url, attempt, how: "hit its time limit"}' <<<"$job" >>"$T/judged"
+                else
+                    jq -c '{name, url}' <<<"$job" >>"$T/no-result"
+                fi ;;
+            cancelled:none|failure:none) jq -c '{name, url}' <<<"$job" >>"$T/no-result" ;;
+        esac
+    done <"$T/macos-$1"
+}
+
+# entry_lines: a Markdown line for each entry in the JSON array on stdin.
+entry_lines() {
+    jq -r --arg repo "$SERVER/$R" '.[]
+        | "- `\(.workflow)` / `\(.job)` [\(.how)](\(.url)) at commit [`\(.sha[0:9])`](\($repo)/commit/\(.sha)), attempt \(.attempt)"'
+}
+
+# clear_passed <workflow id>: drop from $T/open the workflow's entries whose
+# job has passed since, and add each to $T/cleared. An entry this pass added
+# is left for the next one, so every failure is reported. The runs are the
+# workflow's push runs on main from the oldest entry's on: a re-run is the
+# entry's own run at a later attempt, and a newer commit's run was created
+# later. The list grows with the oldest entry's age, a call for each hundred
+# runs, so an entry that can never pass is worth closing by hand.
+clear_passed() {
+    local wid=$1 oldest id
+    oldest=$(jq -r --argjson w "$wid" '[.[] | select(.wid == $w) | .created] | min' "$T/open")
+    if ! gh api --paginate -X GET "repos/$R/actions/workflows/$wid/runs" -f branch=main -f event=push \
+            -f created=">=$oldest" -f per_page=100 \
+            --jq '.workflow_runs[] | {id, attempt: (.run_attempt // 1), status, conclusion, created: .created_at, sha: .head_sha}' \
+            >"$T/since"; then
+        echo "::warning::could not list the runs of workflow $wid; its entries stay as they are"
+        return 0
+    fi
+    jq -r -s --argjson w "$wid" --argjson n "$PUSH_NEWER_RUNS" --slurpfile open "$T/open" '
+        ([$open[0][] | select(.wid == $w)]) as $e
+        | [.[] | select(.status == "completed" and .conclusion != "skipped")] | sort_by(.created) | reverse
+        | ([.[] | . as $r | select(any($e[]; .run == $r.id and .attempt < $r.attempt))]
+           + [.[] | . as $r | select(any($e[]; .created < $r.created))][0:$n])
+        | reduce .[].id as $i ([]; if index($i) then . else . + [$i] end) | .[]' "$T/since" >"$T/candidates" \
+        || fail "could not read the runs of workflow $wid"
+    while IFS= read -r id; do
+        if ! macos_jobs "$id" </dev/null; then
+            echo "::warning::could not read the jobs of run $id; the next pass reads them again"
+            continue
+        fi
+        jq -c -n --argjson w "$wid" --argjson id "$id" --slurpfile open "$T/open" --slurpfile since "$T/since" \
+            --slurpfile jobs "$T/macos-$id" '
+            ([$since[] | select(.id == $id)][0]) as $r
+            | ([$jobs[] | select(.conclusion == "success") | {key: .name, value: .url}] | from_entries) as $passed
+            | $open[0] | map(. as $e | . + {by: (
+                if $e.fresh or $e.wid != $w or $passed[$e.job] == null then null
+                elif $e.run == $r.id and $e.attempt < $r.attempt then "a re-run"
+                elif $e.created < $r.created then "commit `\($r.sha[0:9])`"
+                else null end), passed: $passed[$e.job]})
+            | {open: map(select(.by == null) | del(.by, .passed)), cleared: map(select(.by != null))}' >"$T/split" \
+            || fail "could not read the jobs of run $id"
+        jq -r '.cleared[] | "- `\(.workflow)` / `\(.job)` passed on \(.by): [the job that passed](\(.passed))"' "$T/split" >>"$T/cleared"
+        jq -c '.open' "$T/split" >"$T/open"
+        jq -e --argjson w "$wid" 'any(.[]; .wid == $w and (.fresh | not))' "$T/open" >/dev/null || break
+    done <"$T/candidates"
+}
+
+push_failures() {
+    local since conclusion run key wid number new_count left
+    since=$(jq -n -r --argjson s $((NOW - PUSH_HOURS * 3600)) '$s | todate')
+    : >"$T/ended"
+    for conclusion in failure cancelled; do
+        gh api --paginate -X GET "repos/$R/actions/runs" -f branch=main -f event=push \
+            -f status="$conclusion" -f created=">=$since" -f per_page=100 \
+            --jq '.workflow_runs[] | {run: .id, attempt: (.run_attempt // 1), sha: .head_sha, wid: .workflow_id, workflow: .name, created: .created_at}' \
+            >>"$T/ended" || fail "could not list main's push runs that ended $conclusion"
+    done
+    # The bot has opened a handful of issues, so this is one page.
+    gh api --paginate -X GET "repos/$R/issues" -f creator='github-actions[bot]' -f state=all -f per_page=100 \
+        --jq '.[] | select(.pull_request == null) | {number, title, state, body}' >"$T/bot-issues" \
+        || fail "could not list the issues github-actions[bot] opened"
+    # seen: each run attempt already judged. open: the open issue's entries.
+    # lost: there is an open issue and its record can't be read.
+    jq -c -s --arg t "$PUSH_TITLE" '
+        def record: ((.body // "") | try (capture("<!-- macos-push-failures: (?<r>\\{.*\\}) -->").r | fromjson) catch null) // null;
+        [.[] | select(.title == $t)] as $i
+        | ([$i[] | select(.state == "open")] | min_by(.number)) as $o
+        | {number: $o.number, lost: ($o != null and ($o | record) == null),
+           seen: ([$i[] | record.seen // [] | .[]] | unique), open: (if $o then ($o | record.open // []) else [] end)}' \
+        "$T/bot-issues" >"$T/before" || fail "could not read the issues github-actions[bot] opened"
+    number=$(jq -r '.number // empty' "$T/before")
+    jq -c '.open' "$T/before" >"$T/open"
+    jq -r '.seen[]' "$T/before" >"$T/seen"
+
+    : >"$T/apart"
+    : >"$T/cleared"
+    echo '[]' >"$T/new"
+    while IFS= read -r run; do
+        key=$(jq -r '"\(.run):\(.attempt)"' <<<"$run")
+        grep -qxF -- "$key" "$T/seen" && continue
+        if ! judge_run "${key%:*}" "${key#*:}" </dev/null; then
+            echo "::warning::could not read the jobs of run ${key%:*}; the next pass reads them again"
+            continue
+        fi
+        echo "$key" >>"$T/seen"
+        jq -r --arg w "$(jq -r .workflow <<<"$run")" '"- `\($w)` / `\(.name)`: \(.url)"' "$T/no-result" >>"$T/apart"
+        # An entry: {run, attempt, sha, wid, workflow, created, job, url, how},
+        # created being the run's, and attempt the one the job ran in, which
+        # replaces the run's here. fresh marks this pass's, and isn't recorded.
+        jq -c --argjson r "$run" --slurpfile j "$T/judged" \
+            '. + [$j[] | $r + {job: .name, url, how, attempt, fresh: true}]' "$T/new" >"$T/new.next" \
+            && mv "$T/new.next" "$T/new" || fail "could not record run ${key%:*}"
+    done < <(jq -c . "$T/ended")
+
+    # One entry per workflow and job, the failure at the newest commit; of one
+    # run, the later attempt.
+    jq -c --slurpfile new "$T/new" '. + $new[0] | group_by([.wid, .job]) | map(max_by([.created, .run, .attempt]))' \
+        "$T/open" >"$T/open.next" && mv "$T/open.next" "$T/open" || fail "could not merge the entries"
+    for wid in $(jq -r 'map(select(.fresh | not) | .wid) | unique | .[]' "$T/open"); do
+        clear_passed "$wid"
+    done
+
+    # A run being re-run isn't listed as ended, so what isn't listed is kept:
+    # its other failures are still known when the re-run ends.
+    jq -c --argjson n "$PUSH_SEEN" --rawfile seen "$T/seen" '
+        {seen: ($seen | split("\n") | map(select(. != "")) | unique_by(split(":") | map(tonumber)) | .[-$n:]),
+         open: map(del(.fresh))}' "$T/open" >"$T/after" || fail "could not write the record"
+
+    jq -c '.[]' "$T/new" | while IFS= read -r run; do echo "New: $(jq -c '[.]' <<<"$run" | entry_lines)"; done
+    [ -s "$T/apart" ] && { echo "Cancelled, or never given a runner; not failures:"; cat "$T/apart"; }
+    [ -s "$T/cleared" ] && { echo "Passed since:"; cat "$T/cleared"; }
+    echo "macOS jobs of main's push runs: $(jq length "$T/new") new failure(s), $(jq '.open | length' "$T/after") open."
+
+    new_count=$(jq length "$T/new")
+    if [ -z "$number" ] && [ "$new_count" -eq 0 ]; then return 0; fi
+    if [ "$(jq .lost "$T/before")" = true ]; then
+        echo "::warning::could not read the record in #$number's body"
+        # Without its entries, nothing says they have all passed.
+        [ "$new_count" -gt 0 ] || return 0
+    fi
+    {
+        if [ "$(jq '.open | length' "$T/after")" -eq 0 ]; then
+            printf 'Every macOS job listed here has passed since.\n\n'
+        else
+            printf 'These macOS jobs failed on a push to `main` and have not passed since:\n\n'
+            jq -c '.open' "$T/after" | entry_lines
+            printf '\nAn entry comes off when its job passes on a re-run, or in a push run of the same workflow at a newer commit. '
+            printf 'Age alone never takes one off. This issue closes itself when no entry is left.\n\n'
+            printf 'Close it by hand if a listed job was renamed or removed: its entry can never pass. '
+            printf 'What is listed now is not reported again, and a new failure opens a new issue.\n\n'
+        fi
+        printf '`macos-floor-watchdog.yml` updates this after each push to `main` and every four hours.\n\n'
+        # > is escaped, so no job name can end the comment.
+        printf '<!-- macos-push-failures: %s -->\n' "$(jq -c . "$T/after" | sed 's/>/\\u003e/g')"
+    } >"$T/body"
+    {
+        if [ "$new_count" -gt 0 ]; then
+            printf 'macOS jobs that failed on a push to `main`:\n\n'
+            entry_lines <"$T/new"
+        fi
+        if [ -s "$T/cleared" ]; then
+            printf '\nPassed since, and no longer listed:\n\n'
+            cat "$T/cleared"
+        fi
+        if [ -s "$T/apart" ]; then
+            printf '\nCancelled, or never given a runner, and not counted as failures:\n\n'
+            cat "$T/apart"
+        fi
+        if [ "$(jq '.open | length' "$T/after")" -eq 0 ]; then
+            printf '\nNo entry is left. Closing; a new failure opens a new issue.\n'
+        fi
+    } >"$T/comment"
+
+    if [ "$DRY_RUN" = 1 ]; then
+        echo "Dry run: would write ${number:+#$number }\"$PUSH_TITLE\":"
+        cat "$T/body"
+        return 0
+    fi
+    if [ -z "$number" ]; then
+        gh api -X POST "repos/$R/issues" -f title="$PUSH_TITLE" -F body=@"$T/body" --jq '.html_url' \
+            || fail "could not file \"$PUSH_TITLE\""
+        return 0
+    fi
+    # The comment first: if the update after it fails, the next pass comments
+    # again, where the other order would lose the notification.
+    # An issue someone reopened has no entry to clear, and still gets a comment
+    # that says why it closes.
+    left=$(jq '.open | length' "$T/after")
+    if [ "$new_count" -gt 0 ] || [ -s "$T/cleared" ] || [ "$left" -eq 0 ]; then
+        gh api -X POST "repos/$R/issues/$number/comments" -F body=@"$T/comment" >/dev/null \
+            || fail "could not comment on #$number"
+    fi
+    if [ "$left" -eq 0 ]; then
+        gh api -X PATCH "repos/$R/issues/$number" -F body=@"$T/body" -f state=closed -f state_reason=completed >/dev/null \
+            || fail "could not close #$number"
+        echo "Closed #$number."
+        return 0
+    fi
+    if [ "$(jq -c '{seen, open}' "$T/before")" != "$(jq -c '{seen, open}' "$T/after")" ]; then
+        gh api -X PATCH "repos/$R/issues/$number" -F body=@"$T/body" >/dev/null || fail "could not update #$number"
+        echo "Updated #$number."
+    fi
+}
+
+if [ "$MODE" = push ]; then
+    push_failures
+    exit 0
+fi
+
+# --- The daily floor run -----------------------------------------------------
 
 # The newest 100 floor runs on main: a daily run and the release dispatches
 # are a few a day, so the last completed one is well inside them. A run's
@@ -130,19 +461,37 @@ fi
 jq -r '.completed[] | [.id, .conclusion, .html_url, .finished, .age_h] | @tsv' "$T/state" >"$T/completed" \
     || fail "could not read the $FLOOR_WORKFLOW runs listed"
 
+# read_verdict <run id> <delay...>: the run's four lines into $T/verdict,
+# tried once and once more after each delay. When every try failed it returns
+# 1, with the last try's error on one line in $T/unread.
+read_verdict() {
+    local id=$1 d
+    shift
+    for d in "$@" last; do
+        bash "$VERDICT" "$id" >"$T/verdict" 2>"$T/verdict-err" </dev/null && return 0
+        cat "$T/verdict-err" >&2
+        [ "$d" = last ] || sleep "$d"
+    done
+    tr '\n' ' ' <"$T/verdict-err" | cut -c1-400 >"$T/unread"
+    return 1
+}
+
 # The last verdict run: the completed runs titled for main, newest first, up
 # to the first one that counts. A success run counts without a call, since a
-# run ends success only when every suite job passed. A failure run is read
-# with the verdict script and counts only as red, so only the failure runs
-# newer than the last verdict cost a read. The read is the verdict script's
-# four lines, verdict=, failed=, not_run= and attempt=. A read that fails is
-# tried once more, and a run still unreadable after that is skipped with a
-# warning naming it: it neither counts nor can be the run a re-run is asked
-# for, and the walk goes on to the next older run. GitHub's jobs listings
-# fail with a 5xx now and then; the verdict script already retries those, and
-# a run it still can't read must not stop every later pass. Skipping only ever looks further back, so at worst
-# the last verdict looks older than it is. The newest completed run, and no other, is the one
-# a re-run can be asked for; a cancelled run after it means the floor has
+# run ends success only when every suite job passed. A failure or cancelled
+# run is read with the verdict script and counts only as red, so only such
+# runs newer than the last verdict cost a read. The read is the verdict
+# script's four lines, verdict=, failed=, not_run= and attempt=. The verdict
+# script retries a jobs listing that answers 5xx and nothing else, so a read
+# that fails is tried again here, after a pause, whatever the error. A run
+# still unreadable after that ends the pass, before any write: it may itself
+# be red, and going on to an older run would hide it. A run that finished
+# STALE_HOURS ago or more is tried once more with no pause and then skipped,
+# since no answer about it could make the floor current: it neither counts nor
+# can be the run a re-run is asked for. The waits for one run, these pauses and
+# the verdict script's own, come to under two minutes of the job's ten. The
+# newest completed run, and no other, is the one a re-run can be asked for, and
+# only when it ended failure; a cancelled run after it means the floor has
 # moved on from it, and the dispatch rules below cover that case.
 # The "Last completed floor run on main" line and the last-completed marker
 # keep their wording and name this last verdict run.
@@ -155,12 +504,18 @@ rerun_not_run=""
 newest=1
 while IFS=$'\t' read -r id conclusion url finished age; do
     counts=""
+    ended=$conclusion
     case "$conclusion" in
         success) counts=1 ;;
-        failure)
-            if ! bash "$VERDICT" "$id" >"$T/verdict" </dev/null \
-                    && ! bash "$VERDICT" "$id" >"$T/verdict" </dev/null; then
-                echo "::warning::could not read the verdict of floor run $id after one retry; skipping it: $url"
+        failure|cancelled)
+            delays=$READ_DELAYS
+            [ "$age" -lt "$STALE_HOURS" ] || delays=0
+            # shellcheck disable=SC2086  # one word per delay
+            if ! read_verdict "$id" $delays; then
+                unread="could not read floor run $id ($conclusion)"
+                [ "$age" -ge "$STALE_HOURS" ] \
+                    || fail "$unread, so this check stopped and wrote nothing. That doesn't mean the floor failed. Once GitHub answers, re-running this check is enough. Last error: $(cat "$T/unread") Run: $url"
+                echo "::warning::$unread; skipping it: $url"
                 newest=0
                 continue
             fi
@@ -170,9 +525,10 @@ while IFS=$'\t' read -r id conclusion url finished age; do
             attempt=$(sed -n 's/^attempt=//p' "$T/verdict")
             if [ "$verdict" = red ]; then
                 counts=1
+                [ "$conclusion" = cancelled ] && ended="cancelled, but red: $failed"
             else
-                echo "Not a verdict on main: $url (failure, attempt ${attempt:-unknown}; failed: ${failed:-none}; not run: ${not_run:-none})"
-                if [ "$newest" = 1 ] && [ "$attempt" = 1 ] && [ -z "$failed" ] && [ -n "$not_run" ]; then
+                echo "Not a verdict on main: $url ($conclusion, attempt ${attempt:-unknown}; failed: ${failed:-none}; not run: ${not_run:-none})"
+                if [ "$conclusion" = failure ] && [ "$newest" = 1 ] && [ "$attempt" = 1 ] && [ -z "$failed" ] && [ -n "$not_run" ]; then
                     rerun_id=$id
                     rerun_url=$url
                     rerun_not_run=$not_run
@@ -183,7 +539,7 @@ while IFS=$'\t' read -r id conclusion url finished age; do
     if [ -n "$counts" ]; then
         last_id=$id
         last_age=$age
-        last_desc="$url ($conclusion, finished $finished, ${age}h ago)"
+        last_desc="$url ($ended, finished $finished, ${age}h ago)"
         break
     fi
 done <"$T/completed"

@@ -8,7 +8,7 @@ name: Check skill gate
 # slice and runs the rest: shirabe validate, koto template compile, the
 # evals.json shape check and the script cases that check its hand-offs, and,
 # when a shared path changes (scripts/, references/ or koto-templates/ at the
-# root), every skill's script cases, scripts/lib/script-cases.py --all. Both
+# root, or this file), every skill's script cases, scripts/lib/script-cases.py --all. Both
 # compare HEAD against the pull request's base, or the commit before the
 # push, so they check out full history. The workflow sets no SHIRABE_BIN:
 # check-skill.sh builds the tree's own shirabe with cargo on each leg that
@@ -215,6 +215,7 @@ jobs:
     # scripts/check-macos-floor-legs.sh holds the one copy of this line.
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: macos-latest
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
 
@@ -269,6 +270,7 @@ jobs:
       SUITE_SLICE: ${{ matrix.slice }}/8
       SKILL_GATE_PART: suites
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
     steps:
       # The gate diffs HEAD against the base commit, which a shallow checkout
       # doesn't have.
@@ -277,13 +279,15 @@ jobs:
           fetch-depth: 0
 
       # check-skill.sh compiles each skill's templates with koto, and the
-      # script cases attach templates with it.
-      # tsuku and the newest koto, each download retried
+      # script cases attach templates with it. The release and work-on suites
+      # and script cases use yq.
+      # tsuku, the newest koto and the pinned yq, each download retried
       # (.github/actions/setup-suites).
-      - name: Install tsuku and koto
+      - name: Install tsuku, koto and yq
         uses: ./.github/actions/setup-suites
         with:
           koto: 'true'
+          yq: 'true'
 
       - name: Assert koto meets the floor
         run: |
@@ -378,6 +382,7 @@ jobs:
     env:
       SKILL_GATE_PART: checks
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
     steps:
       # The gate diffs HEAD against the base commit, which a shallow checkout
       # doesn't have.
@@ -386,13 +391,15 @@ jobs:
           fetch-depth: 0
 
       # check-skill.sh compiles each skill's templates with koto, and the
-      # script cases attach templates with it.
-      # tsuku and the newest koto, each download retried
+      # script cases attach templates with it. The release and work-on suites
+      # and script cases use yq.
+      # tsuku, the newest koto and the pinned yq, each download retried
       # (.github/actions/setup-suites).
-      - name: Install tsuku and koto
+      - name: Install tsuku, koto and yq
         uses: ./.github/actions/setup-suites
         with:
           koto: 'true'
+          yq: 'true'
 
       - name: Assert koto meets the floor
         run: |

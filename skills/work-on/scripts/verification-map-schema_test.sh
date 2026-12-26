@@ -59,7 +59,7 @@ Q_SCHEMA='.schema == "shirabe-verification-map/v1"'
 # that are short enough to run on every change: each is one entry of the
 # list, and the release build the first of them makes serves the rest.
 Q_DEFAULT='. as $m | [$m.default[] | $m.commands[.].run | join(" ")]
-    == ["cargo test --workspace -- --skip host_shell_",
+    == ["cargo test --workspace --no-fail-fast -- --skip host_shell_",
         "cargo test --workspace -- host_shell_",
         "skills/plan/scripts/plan-to-tasks_test.sh",
         "skills/work-on/scripts/run-cascade_test.sh",
@@ -95,6 +95,12 @@ Q_SIGNOFF='([.commands[] | select(has("signoff_only")) | .signoff_only | type ==
     and ([.commands | to_entries[] | select(.value.signoff_only == true) | .key] | sort)
         == (["pre-action-hook", "question-guard", "shirabe-pre-commit", "handoff-brief",
              "question-commands", "pending", "check-rustfmt"] | sort)'
+# Each of the seven declares the one hosted job that runs its list entry, so a
+# local timeout or a held skip of it has a hosted run to rest on.
+Q_SIGNOFF_HOSTED='[.commands[] | select(.signoff_only == true)]
+    | length > 0 and all(.run[0:4] == ["scripts/run-suites.sh", "--list", "scripts/ci/build-and-test.list", "--only"]
+        and .hosted == [{"workflow": ".github/workflows/build-and-test.yml", "job": "build-and-test",
+                         "runs": "run-suites \(.run[1:] | join(" "))"}])'
 
 # holds <file> <query>: exit 0 when the query is true on the file.
 holds() { jq -e "$2" "$1" >/dev/null 2>&1; }
@@ -110,6 +116,7 @@ check "every network: true command sets unattended explicitly" "$Q_NETWORK"
 check "every command id an entry or the default names is defined" "$Q_IDS"
 check "the check-skill row declares skill-gate (ubuntu-latest) running check-skill {skill}, and still runs --changed" "$Q_HOSTED"
 check "exactly the seven sign-off-only commands set signoff_only: true, and every signoff_only is a boolean" "$Q_SIGNOFF"
+check "each sign-off-only command declares build-and-test running its own list entry" "$Q_SIGNOFF_HOSTED"
 
 # Negative cases: altered copies of the map must fail the same queries.
 neg() { # neg <label> <query> <jq edit>
@@ -146,6 +153,12 @@ neg "the flag on a command that runs a suite for the change is refused" "$Q_SIGN
     '.commands["run-cascade"].signoff_only = true'
 neg "a signoff_only that is not a boolean is refused" "$Q_SIGNOFF" \
     '.commands["pending"].signoff_only = "true"'
+neg "a sign-off-only command without its hosted entry is refused" "$Q_SIGNOFF_HOSTED" \
+    '.commands["check-rustfmt"] |= del(.hosted)'
+neg "a sign-off-only command whose hosted entry runs another entry is refused" "$Q_SIGNOFF_HOSTED" \
+    '.commands["pending"].hosted[0].runs = .commands["question-guard"].hosted[0].runs'
+neg "a sign-off-only command on the job that reads no sign-off is refused" "$Q_SIGNOFF_HOSTED" \
+    '.commands["pending"].hosted[0].job = "build-and-test-hosted"'
 
 # The positive twin of the network case: setting unattended either way passes.
 copy="$WORKDIR/net.json"
@@ -231,7 +244,9 @@ fi
 # line's first word must name the row's program (scripts/check-skill.sh is
 # `check-skill`), which the step script must run.
 # verification-hosted-coverage_test.sh holds the declaration to every suite
-# the row can select; this is the per-entry check any row with a twin gets.
+# the row can select; this is the per-entry check any row with a twin gets. A
+# sign-off-only row's job runs a suite list and prints no plan, so its last
+# check is that suite's instead: the list's entry is the row's own.
 
 # twin_workflow_ok <workflow file>: exists and runs on pull requests.
 twin_workflow_ok() {
@@ -360,14 +375,16 @@ for row in $TWIN_ROWS; do
         runs=$(jq -r --arg id "$row" --argjson i "$i" '.commands[$id].hosted[$i].runs' "$MAP")
         twin_expect "$row: $wf exists and runs on pull requests" twin_workflow_ok "$ROOT/$wf"
         twin_expect "$row: $wf has job [$job], not kept off pull requests" twin_job_ok "$ROOT/$wf" "$job"
-        twin_expect "$row: job [$job]'s plan runs [$runs]" twin_plan_ok "$ROOT/$wf" "$job" "$runs" "$row"
+        if [ "$(jq -r --arg id "$row" '.commands[$id].signoff_only == true' "$MAP")" = false ]; then
+            twin_expect "$row: job [$job]'s plan runs [$runs]" twin_plan_ok "$ROOT/$wf" "$job" "$runs" "$row"
+        fi
         i=$((i + 1))
     done
 done
 
-# Negative cases, on the first twin: altered copies of its workflow, and
+# Negative cases, on check-skill's twin: altered copies of its workflow, and
 # altered entries.
-T_ROW=${TWIN_ROWS%%$'\n'*}
+T_ROW=$(grep -Fx check-skill <<<"$TWIN_ROWS")
 if [ -n "$T_ROW" ]; then
     T_WF=$(jq -r --arg id "$T_ROW" '.commands[$id].hosted[0].workflow' "$MAP")
     T_JOB=$(jq -r --arg id "$T_ROW" '.commands[$id].hosted[0].job' "$MAP")
