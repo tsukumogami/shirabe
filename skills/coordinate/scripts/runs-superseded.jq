@@ -5,8 +5,9 @@
 # board-verdict.sh's header, "A later run supersedes an earlier one".
 #
 # checks-read.sh has no steps to pass, so it makes them up: an empty list for a
-# check that must not answer for an earlier failure, one step for any other. A
-# change to not_run or ran changes its answer too.
+# check that was cancelled or is in a cancelled run, one step for any other. A
+# red one of the first kind then counts as not run, a green one as run. A change
+# to not_run or ran changes its answer too.
 #
 # not_run: a job that never ran, one that completed red with no step at all.
 def not_run: .status == "completed" and ((.conclusion // "") | IN("failure", "cancelled", "timed_out"))

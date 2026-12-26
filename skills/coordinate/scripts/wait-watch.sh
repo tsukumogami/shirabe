@@ -245,8 +245,8 @@ READ_MAX=$(secs "${WAIT_WATCH_READ_MAX_SECS:-}" 900)
 # cr_read in checks-read.sh calls for every head; change PR_REQUESTS if that
 # changes. The fourth, for a finished head that lists a red GitHub Actions
 # check, replaced or not, isn't counted: it is one request a read, 12 an hour
-# at the base, for each such pull request until it has a new head or closes,
-# most heads have none, and a used-up quota pauses the reads.
+# at the base, for each such pull request while its head lists one, most heads
+# list none, and a used-up quota pauses the reads.
 # At the five-minute base, 360 an hour is thirty requests a read, ten pull
 # requests, so the interval is READ_BASE * ceil(n / PRS_PER_READ), and
 # READ_BASE for ten or fewer (which also keeps n=0 from giving 0). Above 30

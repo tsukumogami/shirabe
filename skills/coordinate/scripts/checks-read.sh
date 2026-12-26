@@ -74,9 +74,10 @@
 #     link ends in /job/<id>.
 # The board also judges what this read doesn't: a job that never ran, one with
 # no step that succeeded, one that ended stale or neutral, a required check
-# that is missing. And it calls a head with a definite failure unverified while
-# another run is still going, where this read waits for that run. The result
-# here is a signal, and the board is read before any merge.
+# that is missing. And a definite failure is unverified there at once, where
+# this read leaves the head open while any check is unfinished, or while a
+# later run of the workflow and event of another failed check is going. The
+# result here is a signal, and the board is read before any merge.
 #
 # cr_read <repo> <num> <dir>
 #   Reads the pull request. On 0 it writes <dir>/cr.row, one tab-separated
