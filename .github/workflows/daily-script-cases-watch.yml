@@ -1,0 +1,48 @@
+name: Daily script cases watch
+
+# Files an issue, or comments on the open one, when no run of
+# daily-script-cases.yml on main has finished for 36 hours, and closes it when
+# one has (scripts/daily-script-cases.sh watch has the rules). GitHub's scheduler
+# fires late and can drop a run, and a run can lose its job to a missing
+# runner; neither reports itself.
+#
+# It runs on a cron of its own, and on every push to main, which doesn't go
+# through the scheduler at all. It only reports: it can't start a run.
+
+on:
+  schedule:
+    - cron: '53 */4 * * *'
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Two watches never overlap, so two can't both file the issue. A newer pending
+# one replaces an older pending one, which loses nothing.
+concurrency:
+  group: Daily script cases watch
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  # A name of its own: main-job-watch.yml's `watch` runs on the same pushes.
+  daily-script-cases-watch:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # actions: read for the runs and their jobs, issues: write for the tracking
+    # issue. The checkout needs no contents permission because the repository is
+    # public, and neither does reading main's commits; a private copy would
+    # need contents: read.
+    permissions:
+      actions: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Check for a missing daily run on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/daily-script-cases.sh watch

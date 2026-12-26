@@ -602,7 +602,8 @@ three env vars in priority order:
 The token fallback chain (PRD R4: `GITHUB_TOKEN` first, `gh auth status`
 second, neither = self-disable) is not implemented inside
 `detect_pr_context`; it lives inside `GhSubprocessClient`. The client
-runs `gh auth status` at the first read in the process and remembers
+runs `gh auth status --active` (plain `gh auth status` when `gh` doesn't
+know the flag) at the first read in the process and remembers
 the answer for every later client; if it exits 0, the token
 is available (either via env var or via gh-config) and the client
 proceeds; if it exits non-zero, the client returns
@@ -705,8 +706,8 @@ discipline follows Decision 5.
   FC09 dispatch in the `Plan` and `Roadmap` arms of `validate_file`.
   The dispatch constructs a `GhSubprocessClient` once at function
   entry and calls `detect_pr_context()` once; both are passed by
-  reference to `check_fc09`. When `gh auth status`, run at the first
-  read, returns non-zero, the client returns
+  reference to `check_fc09`. When the sign-in check, run at the first
+  read, says no, the client returns
   `Err(ClientError::Auth)` from every read; `check_fc09` converts
   that to the missing-credentials skip notice.
 
@@ -791,7 +792,7 @@ gate, FC01-FC04, and then dispatches to the format-specific arm. In
 the `Plan` and `Roadmap` arms, the existing order (FC05, FC06, FC07)
 is extended with FC09. The dispatch constructs the production client
 once and the PR-context once, which starts no `gh`; the per-doc cost
-is one env-var read (inside `detect_pr_context`). `gh auth status` runs
+is one env-var read (inside `detect_pr_context`). The sign-in check runs
 at most once per process, at the first read.
 
 `check_fc09` then:

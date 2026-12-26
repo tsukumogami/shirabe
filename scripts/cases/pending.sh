@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # pending.sh -- the script cases for /pending.
 #
-# Usage: scripts/cases/pending.sh <listing|anchors|no-prompt|attending|bare|provisional|need|kept|recheck|thin|lifecycle>
+# Usage: scripts/cases/pending.sh <listing|anchors|no-prompt|attending|bare|provisional|need|kept|recheck|thin|lifecycle-tree|lifecycle-machines>
 #
 # listing, anchors, no-prompt, attending, bare, provisional, need, kept and
 # recheck each run
@@ -17,10 +17,11 @@
 # condition has cleared is withdrawn by its raiser's re-check, or declined by
 # `render --need`, and never put to the owner as still open. thin runs skills/pending/scripts/thin-skill_test.sh,
 # which checks that SKILL.md points at the question procedure and restates
-# none of its rules. lifecycle runs question-lifecycle_engine_test.sh: the
-# key, moot, on-intent, adoption and cross-machine answer rules on two
-# scratch hosts sharing a fake bucket. Each is its own case, so each has the runner's whole
-# timeout.
+# none of its rules. lifecycle-tree and lifecycle-machines each run one part of
+# question-lifecycle_engine_test.sh on two scratch hosts sharing a fake
+# bucket: the key, moot, on-intent and carry rules on one host's tree, and the
+# adoption and cross-machine answer rules on the anchors both hosts read. Each
+# is its own case, so each has the runner's whole timeout.
 #
 # scripts/lib/script-cases.py runs it from the repository root in a closed
 # environment. The suite finds shirabe as SHIRABE_BIN, the tree's
@@ -29,11 +30,11 @@
 # Exit codes: the suite's (0 pass, 1 fail), 2 usage.
 
 set -uo pipefail
-[ "$#" -eq 1 ] || { echo "usage: pending.sh <listing|anchors|no-prompt|attending|bare|provisional|need|kept|recheck|thin|lifecycle>"; exit 2; }
+[ "$#" -eq 1 ] || { echo "usage: pending.sh <listing|anchors|no-prompt|attending|bare|provisional|need|kept|recheck|thin|lifecycle-tree|lifecycle-machines>"; exit 2; }
 DIR="$(dirname "$0")/../../skills/pending/scripts"
 case "$1" in
     listing|anchors|no-prompt|attending|bare|provisional|need|kept|recheck) exec bash "$DIR/pending_test.sh" "$1" ;;
     thin) exec bash "$DIR/thin-skill_test.sh" ;;
-    lifecycle) exec bash "$DIR/question-lifecycle_engine_test.sh" ;;
-    *) echo "usage: pending.sh <listing|anchors|no-prompt|attending|bare|provisional|need|kept|recheck|thin|lifecycle>"; exit 2 ;;
+    lifecycle-tree|lifecycle-machines) exec bash "$DIR/question-lifecycle_engine_test.sh" "${1#lifecycle-}" ;;
+    *) echo "usage: pending.sh <listing|anchors|no-prompt|attending|bare|provisional|need|kept|recheck|thin|lifecycle-tree|lifecycle-machines>"; exit 2 ;;
 esac

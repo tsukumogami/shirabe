@@ -22,15 +22,23 @@
 # read; a refused merge sends none; and a helper that exits non-zero or is
 # missing leaves the exit code, stdout and stderr as they were.
 #
+# Cut just before or just after the merge call, or after the event's marker,
+# and run again, with the real merge-exec.sh: one merge call and one event over
+# the runs, and the pull request reported landed. Cut between the event and its
+# marker, the run again sends the event a second time, never none. One merged at another commit than
+# the verified one, or whose state can't be read, is still refused. The same
+# holds when the posture changed, or a hold or a pause was recorded, between the
+# cut and the run after it.
+#
 # Runs offline on the gh-board and koto stand-ins in a localized plugin tree.
 # Usage: bash skills/coordinate/scripts/land-merge_test.sh
 set -uo pipefail
-. "$(dirname "$0")/../../../scripts/lib/suite-skip.sh" || exit 1
+. "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH"
 T=$(mktemp -d "${TMPDIR:-/tmp}/land-merge-test.XXXXXX") || exit 1
-trap 'rm -rf "$T"' EXIT
+ktg_on_exit 'rm -rf "$T"'
 . "$HERE/testdata/board/helpers.sh"
 bt_setup
 BT_PRVIEW_BODY=$(bt_body)
@@ -252,6 +260,145 @@ at_emit; mv "$T/plugin/scripts/emit-event.sh" "$T/emit-event.aside"
 OUT=$(bash "$LM" --session "$S" --repo acme/widgets 2>"$T/err"); rc=$?
 mv "$T/emit-event.aside" "$T/plugin/scripts/emit-event.sh"
 eq "a missing helper: the same exit, output and stderr" "$WANT" "$rc|$OUT|$(cat "$T/err")"
+
+echo "== cut after the merge and run again =="
+# The real merge-exec.sh over a stand-in verdict, and a gh that keeps the pull
+# request's state: `pr merge` is logged and merges it at the head it was given.
+. "$HERE/testdata/test_cut.sh"
+cp "$HERE/../../execute/scripts/merge-exec.sh" "$T/plugin/skills/execute/scripts/merge-exec.sh"
+cat > "$T/plugin/skills/execute/scripts/merge-verdict.sh" <<'EOF'
+#!/usr/bin/env bash
+for head; do :; done
+if grep -q MERGED "$BT_STATE/pr-state" 2>/dev/null; then echo merged; else echo "mergeable:squash:$head"; fi
+EOF
+rm -f "$T/bin/gh"
+cat > "$T/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+case "$*" in
+    "pr merge "*)
+        printf '%s\n' "$*" >> "$BT_STATE/gh-merges"
+        jq -nc --arg h "$8" '{state: "MERGED", headRefOid: $h}' > "$BT_STATE/pr-state" ;;
+    "pr view 12 --repo acme/widgets --json state,headRefOid")
+        [ ! -e "$BT_STATE/view-fails" ] || exit 1
+        cat "$BT_STATE/pr-state" ;;
+    *) exec "$TD_GH" "$@" ;;
+esac
+EOF
+chmod +x "$T/bin/gh"
+ln -sf "$TD/board/koto" "$T/bin/koto"
+export TD_GH="$TD/gh-board" KOTO_BIN=koto
+at_cut() { at_emit; rm -f "$BT_STATE/gh-merges" "$BT_STATE/pr-state" "$BT_STATE/view-fails"; }
+merges() { grep -c . "$BT_STATE/gh-merges" 2>/dev/null || true; }
+landed() { grep -c '^landed$' "$EMIT_CALLS" 2>/dev/null || true; }
+again() { OUT=$(bash "$LM" --session "$S" --repo acme/widgets 2>"$T/err"); rc=$?; }
+
+at_cut
+cut_run before 'gh pr merge *' bash "$LM" --session "$S" --repo acme/widgets
+cut_hit && ok "cut just before gh pr merge" || bad "cut just before gh pr merge" "$(cat "$T/cut/err")"
+eq "  ... nothing was merged" "" "$(merges)"
+again
+eq "  ... and run again: one gh pr merge over both runs, landed, one event" "0 merge-called:squash:$H 1 1" "$rc $OUT $(merges) $(landed)"
+
+# The posture read's entries are written before the merge, under the record's
+# lock: a run killed there leaves the lock behind, and the next one reads the
+# posture again and merges. Cut between the entries and their baseline, it
+# writes the entries again, as authority-refresh.sh says it may.
+for when in before after; do
+    at_cut
+    printf '%s\n' '{"grant_check":{"lookup":"answered","state":"bound","level":"autonomous","grant":["merge-pr"],
+        "held":[{"authority":"merge-pr","since":"2026-09-26T08:00:00Z"}],"level_since":"2026-09-26T07:00:00Z"}}' > "$BT_STATE/posture.json"
+    cut_run "$when" 'koto context add * record/authority.jsonl*' bash "$LM" --session "$S" --repo acme/widgets
+    cut_hit && ok "cut just $when the authority entries' write" || bad "cut just $when the authority entries' write" "$(cat "$T/cut/err")"
+    eq "  ... nothing was merged" "" "$(merges)"
+    rm -f "$BT_STATE/posture.calls"
+    again
+    eq "  ... and run again: one gh pr merge over both runs, landed, one event" "0 merge-called:squash:$H 1 1" "$rc $OUT $(merges) $(landed)"
+    eq "  ... after one fresh posture read" 1 "$(wc -l < "$BT_STATE/posture.calls" | tr -d ' ')"
+    eq "  ... whose entries are in the record" "merge-pr" \
+        "$("$KOTO_BIN" context get "$S" record/authority.jsonl 2>/dev/null | jq -r '.authority // empty' | sort -u)"
+done
+rm -f "$BT_STATE/posture.json"
+
+at_cut
+cut_run after 'gh pr merge *' bash "$LM" --session "$S" --repo acme/widgets
+cut_hit && ok "cut just after gh pr merge" || bad "cut just after gh pr merge" "$(cat "$T/cut/err")"
+eq "  ... merged, with no event sent" "1 " "$(merges) $(landed)"
+again
+eq "  ... and run again: landed, one gh pr merge over both runs, one event" "0 already-merged:$H 1 1" "$rc $OUT $(merges) $(landed)"
+again
+eq "  ... and a third run sends no second event" "0 already-merged:$H 1 1" "$rc $OUT $(merges) $(landed)"
+
+at_cut
+cut_run after 'koto context add * coord/land_merge.json *' bash "$LM" --session "$S" --repo acme/widgets
+cut_hit && ok "cut after the event's marker" || bad "cut after the event's marker" "$(cat "$T/cut/err")"
+again
+eq "  ... and run again: landed, one merge, one event" "0 already-merged:$H 1 1" "$rc $OUT $(merges) $(landed)"
+
+at_cut
+cut_run before 'koto context add * coord/land_merge.json *' bash "$LM" --session "$S" --repo acme/widgets
+cut_hit && ok "cut between the event and its marker" || bad "cut between the event and its marker" "$(cat "$T/cut/err")"
+eq "  ... merged, the event sent" "1 1" "$(merges) $(landed)"
+again
+eq "  ... and run again: landed, one merge, the event sent again" "0 already-merged:$H 1 2" "$rc $OUT $(merges) $(landed)"
+again
+eq "  ... and a third run sends no third" "0 already-merged:$H 1 2" "$rc $OUT $(merges) $(landed)"
+
+at_cut
+bash "$LM" --session "$S" --repo acme/widgets >"$T/out" 2>/dev/null; rc=$?
+eq "a run that isn't cut prints what it printed" "0 merge-called:squash:$H 1 1" "$rc $(cat "$T/out") $(merges) $(landed)"
+
+at_cut
+jq -nc --arg h "$MOVED" '{state: "MERGED", headRefOid: $h}' > "$BT_STATE/pr-state"
+again
+eq "merged at another commit than the verified one: refused, no event" "11 merge-refused:merged  " "$rc $OUT $(merges) $(landed)"
+at_cut
+jq -nc --arg h "$H" '{state: "MERGED", headRefOid: $h}' > "$BT_STATE/pr-state"; : > "$BT_STATE/view-fails"
+again
+eq "merged at a head that can't be read: refused, no event" "11 merge-refused:merged  " "$rc $OUT $(merges) $(landed)"
+
+echo "== cut after the merge, then paused, held or no longer permitted =="
+# since <what>: what is recorded between the cut and the run after it.
+since() {
+    case "$1" in
+        posture) printf '%s\n' "readable merge:deny close:permit teardown:permit release:permit" > "$BT_STATE/posture" ;;
+        hold) bt_record_body '[]' "[$HOLD_GO]" ;;
+        pause) bt_record_paused "[$(bt_pause s1 pause all lifted)]" ;;
+    esac
+}
+for what in posture hold pause; do
+    case "$what" in pause) REFUSED=12 ;; *) REFUSED=10 ;; esac
+
+    at_cut
+    cut_run after 'gh pr merge *' bash "$LM" --session "$S" --repo acme/widgets
+    cut_hit && ok "$what: cut just after gh pr merge" || bad "$what: cut just after gh pr merge" "$(cat "$T/cut/err")"
+    eq "  ... merged, with no event sent" "1 " "$(merges) $(landed)"
+    since "$what"
+    again
+    eq "  ... and run again: landed, one gh pr merge over both runs, one event" "0 already-merged:$H 1 1" "$rc $OUT $(merges) $(landed)"
+    again
+    eq "  ... and a third run sends no second event" "0 already-merged:$H 1 1" "$rc $OUT $(merges) $(landed)"
+
+    at_cut; since "$what"
+    jq -nc --arg h "$MOVED" '{state: "MERGED", headRefOid: $h}' > "$BT_STATE/pr-state"
+    again
+    eq "$what: merged at another commit than the verified one: refused, no event" "$REFUSED   " "$rc $OUT $(merges) $(landed)"
+
+    at_cut; since "$what"
+    jq -nc --arg h "$H" '{state: "MERGED", headRefOid: $h}' > "$BT_STATE/pr-state"; : > "$BT_STATE/view-fails"
+    again
+    eq "$what: merged at a head that can't be read: refused, no event" "$REFUSED   " "$rc $OUT $(merges) $(landed)"
+
+    at_cut; since "$what"
+    jq -nc --arg h "$H" '{state: "OPEN", headRefOid: $h}' > "$BT_STATE/pr-state"
+    again
+    eq "$what: still open at the verified head: refused, nothing merged" "$REFUSED   " "$rc $OUT $(merges) $(landed)"
+
+    at_cut; since "$what"
+    jq -nc --arg h "$H" '{state: "MERGED", headRefOid: $h}' > "$BT_STATE/pr-state"
+    bt_append "$S" session_superseded '{"by":"coordinate-demo-20260926T115900Z"}'
+    again
+    eq "$what: merged, but another session has taken the run over: refused, no event" "$REFUSED   " "$rc $OUT $(merges) $(landed)"
+done
 
 echo
 echo "land-merge: $PASS passed, $FAIL failed"

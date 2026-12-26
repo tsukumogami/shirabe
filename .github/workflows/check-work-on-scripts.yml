@@ -2,7 +2,8 @@ name: Check work-on scripts
 
 # The suites under skills/work-on on the bash 3.2 floor without koto, on the
 # push a merge makes to main, and only when this job's own setup changes: its
-# list, the runner, the skips CI expects, this file, or the review-level rules
+# list, the runner, the skips CI expects, the action that installs its yq, this
+# file, or the review-level rules
 # (review-level_test.sh and verification-plan_test.sh read them; the first is on
 # the list). The job runs its whole list or doesn't start.
 #
@@ -28,6 +29,8 @@ on:
       # local review-level rules, and the skill gate doesn't select /work-on on
       # that file. Only the first is on this job's list.
       - '.claude/shirabe-extensions/review-level-rules.tsv'
+      # The job installs yq through this action.
+      - '.github/actions/setup-suites/action.yml'
       - '.github/workflows/check-work-on-scripts.yml'
 
 env:
@@ -81,6 +84,12 @@ jobs:
       SUITE_SLICE: ${{ matrix.slice }}/2
     steps:
       - uses: actions/checkout@v4
+
+      # The changed-unit suite looks its hosted jobs up with yq.
+      - name: Install the pinned yq
+        uses: ./.github/actions/setup-suites
+        with:
+          yq: 'true'
 
       # The floor check. It goes through the runner rather than calling
       # /bin/bash directly so the whole process tree stays on 3.2, and so it
