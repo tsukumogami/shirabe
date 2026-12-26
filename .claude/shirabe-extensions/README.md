@@ -113,7 +113,7 @@ and **fails closed** (never reads as "verified").
 
 ### Suite-list entries whose koto cases need the hosted job
 
-Six entries of `scripts/ci/build-and-test.list` have no unit in the map's `coverage`, so no
+Seven entries of `scripts/ci/build-and-test.list` have no unit in the map's `coverage`, so no
 sign-off can make the hosted job skip them: it runs each one whenever a change touches its
 paths. `scripts/check-ci-coverage.sh` lists them as entries no unit names. Five hold a suite
 that passes without koto and leaves out its koto cases. The first four had a unit and lost it;
@@ -132,6 +132,10 @@ koto its suite skips itself (exit 87), which fails under `CI=true`, so a unit fo
 sign nothing off on most hosts. On a host that happens to have a koto it would sign off
 against that version, not the one the hosted job installs.
 
+The seventh, `review-level-engine-class`, compiles the templates with koto to check that every
+file their gate digests cover is in the engine class. It skips itself without koto the same way,
+and it gets no unit for the same reason.
+
 A local unit's `PATH` holds the directories of the tools the map pins and the system's own.
 koto isn't one of those tools, so a unit finds one only where one of those directories
 happens to hold it. On a host without one, a local run of the first four passed with the koto cases
@@ -142,7 +146,8 @@ release at each run, and a local pass against an older one could hide a failure 
 one shows.
 
 An entry that fails without koto can keep its unit, because a failed run signs nothing off.
-`template-waits-engine` gets none all the same: koto is all it tests.
+`template-waits-engine` and `review-level-engine-class` get none all the same: neither checks
+anything without koto.
 Of those that keep one, `test-scope-substrate@doc-criteria` is the closest call. Its first suite,
 `doc-criteria-wiring_test.sh`, passes without koto and leaves out its sessions. The entry
 fails only because its second suite, `doc-criteria_test.sh`, then skips itself (exit 87),
