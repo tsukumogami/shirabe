@@ -615,9 +615,9 @@ if [ "$MODE" = confirm ] || [ "$MODE" = check ]; then
     if [ "$REMOVED" = 1 ]; then
         printf '%s' "$AG" | jq -e --arg p "$IPATH" "$DC_JQ_IN_DIR"'any(.[]; .cwd | in_dir($p)) | not' >/dev/null \
             || verdict teardown-incomplete "claude agents lists a job in $IPATH"
-        # No session survived the removal: there was nothing to archive. The
+        # No Claude Code session survived the removal: there was nothing to archive. The
         # reason's prefix is the marker state-holding.sh --retire reads.
-        [ "$NOJOB" = 1 ] && verdict teardown-confirmed "removed outside the run: the unit was removed outside the pass and no session of it survived to archive$NOMERGE"
+        [ "$NOJOB" = 1 ] && verdict teardown-confirmed "removed outside the run: the unit was removed outside the pass and no Claude Code session of it survived to archive$NOMERGE"
     fi
     # An instance that stood with no Claude Code job (its session was removed
     # by hand) has nothing to archive and is gone: niwa removed it.
@@ -802,7 +802,7 @@ no_handoff_entry() {
     local prs who
     [ "$HANDOFF" = none ] || return 0
     STEP=entry
-    if [ -n "$SID" ]; then who="the worker's session $SID is not live"; else who="no session of the worker survived"; fi
+    if [ -n "$SID" ]; then who="the worker's session $SID is not live"; else who="no Claude Code session of the worker survived"; fi
     if [ -n "$PRS" ]; then
         prs=$(printf '%s\n' "$PRS" | awk 'NF == 2 { n = $1; sub(/.*#/, "", n); printf "%s#%s at %s", (c++ ? ", " : ""), n, $2 }')
         printf 'Teardown of %s closed without a handoff comment: the unit was removed outside the pass, niwa lists no instance %s, Claude Code lists no job there, %s, and its pull request merged (%s). No handoff comment exists on the pull request, so this entry stands in for the link.\n' \

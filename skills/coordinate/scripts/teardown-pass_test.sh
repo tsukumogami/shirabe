@@ -1477,7 +1477,7 @@ run_pass
 eq_ "no handoff comment, no session survived: done, nothing archived" \
     "0|teardown-pass: done: the unit was removed outside the pass and no Claude Code session of it survives; nothing archived" "$RC|$LAST"
 eq_ "  ... the entry stands in for the link" \
-    "Teardown of w5 closed without a handoff comment: the unit was removed outside the pass, niwa lists no instance w5, Claude Code lists no job there, no session of the worker survived, and its pull request merged (#600 at $MSHA). No handoff comment exists on the pull request, so this entry stands in for the link." \
+    "Teardown of w5 closed without a handoff comment: the unit was removed outside the pass, niwa lists no instance w5, Claude Code lists no job there, no Claude Code session of the worker survived, and its pull request merged (#600 at $MSHA). No handoff comment exists on the pull request, so this entry stands in for the link." \
     "$(cat "$ST/posted.txt" 2>&1)"
 eq_ "  ... no comment is read" "" "$(line_of 'issues/comments/1')"
 [ -z "$(line_of 'niwa destroy')" ] && [ -z "$(line_of 'claude rm')" ] && ok "  ... nothing destroyed or removed" || bad "  ... nothing destroyed or removed" "$(cat "$ST/log")"
@@ -1562,7 +1562,7 @@ run_pass
 eq_ "nothing merged, no session survived: done, nothing archived" \
     "0|teardown-pass: done: the unit was removed outside the pass and no Claude Code session of it survives; nothing archived" "$RC|$LAST"
 eq_ "  ... the entry says no pull request of it merged" \
-    "Teardown of w5 closed without a handoff comment: the unit was removed outside the pass, niwa lists no instance w5, Claude Code lists no job there, no session of the worker survived, and no pull request of it merged. No handoff comment exists, so this entry stands in for the link." \
+    "Teardown of w5 closed without a handoff comment: the unit was removed outside the pass, niwa lists no instance w5, Claude Code lists no job there, no Claude Code session of the worker survived, and no pull request of it merged. No handoff comment exists, so this entry stands in for the link." \
     "$(cat "$ST/posted.txt" 2>&1)"
 eq_ "  ... no pull request is read" "" "$(line_of 'gh pr view')"
 [ -z "$(line_of 'niwa destroy')" ] && [ -z "$(line_of 'claude rm')" ] && ok "  ... nothing destroyed or removed" || bad "  ... nothing destroyed or removed" "$(cat "$ST/log")"

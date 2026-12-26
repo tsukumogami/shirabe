@@ -71,7 +71,7 @@ the unit's to carry, one whose addressee has a kind the script doesn't know
 or can't be read, one that waits on a person and isn't on that person's list
 or whose list can't be read, one that moved while the script ran, or one
 whose record entry can't be written. A question a carry took from a person
-refuses too, until the coordinator passes it back up to them, and so does a
+refuses too, until the coordinator has it and passes it back up to them, and so does a
 read of koto's store, a session's questions or a question's history that
 fails. A `left <identity> ...` line or the last line names the question, or
 what couldn't be read, and why; a question that already waits on the coordinator is named

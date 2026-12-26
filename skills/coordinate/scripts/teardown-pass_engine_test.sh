@@ -625,7 +625,7 @@ nothing_run "no surviving session"
 printf '[]\n' >"$ST/rows.json"
 tick --with-data '{"destroyed":"destroyed"}'
 eq  "and teardown_confirm passes it to record" record "$(at)"
-has "saying no session survived" "$(ctx coord/teardown_confirm.json)" "no session of it survived"
+has "saying no session survived" "$(ctx coord/teardown_confirm.json)" "no Claude Code session of it survived"
 
 # stopped, but the instance is already gone: nothing is left to stop or to
 # remove, and niwa has nothing to keep, so the unit reads as removed and the run

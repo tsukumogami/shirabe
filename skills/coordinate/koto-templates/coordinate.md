@@ -6687,10 +6687,11 @@ koto's listings disagree on, and one that isn't the unit's (raised and waiting
 outside it). It refuses there too, naming what it couldn't read, when koto's
 session store, a session's questions or a question's history can't be read. It
 refuses after the carries before it, which stand, when koto refuses a carry, a
-question moved right before its carry or a record entry can't be written. When
+question moved right before its carry, its history can't be read then or a
+record entry can't be written. When
 a carry took a question from a person, the pass refuses until you pass it back
-up to them
-(`shirabe question pass-up`, `references/question-procedure.md`).
+up to them (`shirabe question pass-up`, `references/question-procedure.md`),
+after a `koto decisions carry` to this session when it waits on another one.
 Resolve what the `left` lines name, then hand the pass to the agent again.
 
 A verdict that says `removed yes` is a removed pass: the unit was torn down

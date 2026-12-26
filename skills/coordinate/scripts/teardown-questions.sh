@@ -270,7 +270,10 @@ while IFS= read -r q; do
             from=unread
             WHY="koto's history of it can't be read, so this can't tell whether a person held it"
         elif [ -n "$from" ]; then
-            WHY="a carry took it from $from; pass it back up to them, then run the teardown again"
+            WHY="pass it back up to them, then run the teardown again"
+            # koto takes a pass-up only from the raiser or the holder.
+            [ "$addr" = "$DEST" ] || WHY="carry it to $DEST with koto decisions carry, $WHY"
+            WHY="a carry took it from $from; $WHY"
         fi
         if [ -n "$from" ]; then
             say "left $id waiting on $addr: $WHY"
@@ -312,11 +315,8 @@ while IFS= read -r q; do
         say "left $id waiting on $addr: not tried, since $why"
         continue
     fi
-    if [ "$addr" = "$DEST" ]; then
-        say "left $id waiting on $addr: it already waits on the dispatcher, so it needs no carry"
-        continue
-    fi
-    # Who it waits on now, right before the write.
+    # Who it waits on now, right before the write or before calling it the
+    # dispatcher's.
     now=""
     if history "$id"; then
         now=$(jq -r 'if .open then .addressee | "\(.kind):\(.name // .handle)" else "nobody" end' "$T/history.json" 2>>"$T/jq.err")
@@ -325,6 +325,10 @@ while IFS= read -r q; do
     if [ "$now" != "$addr" ]; then
         say "left $id waiting on ${now:-$addr}: $WHY"
         FAILED=$id
+        continue
+    fi
+    if [ "$addr" = "$DEST" ]; then
+        say "left $id waiting on $addr: it already waits on the dispatcher, so it needs no carry"
         continue
     fi
     if "$KOTO" decisions carry --in "$TO" --to "$DEST" --reason "$REASON" --by=session -- "$raiser" "$did" \

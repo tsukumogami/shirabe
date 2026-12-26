@@ -31,8 +31,8 @@
 #     question list or says something went unread, and one that lacks the
 #     question, each refuse (exit 1) with nothing carried
 #   a question that moves while the script runs: passed up to the owner before
-#     its carry, it isn't carried (exit 1) and the next run leaves it with the
-#     owner; passed up as koto carries it, the script refuses (exit 1) naming
+#     its carry, or while it waits on the dispatcher, it isn't carried (exit
+#     1) and the next run leaves it with the owner; passed up as koto carries it, the script refuses (exit 1) naming
 #     it and the owner, and so does every later run, also once another carry
 #     has moved it on, until the dispatcher passes it back up
 #   a question the owner answered is named as answered while no run cites the
@@ -464,6 +464,15 @@ exec koto "\$@"
 EOF
 chmod +x "$T/bin/passup" "$T/bin/race"
 
+raise w8 proxy "Which proxy should the nightly jobs use?" || finish
+QS=$QID
+rm -f "$T/raced"
+RACE_AT="session origin" RACE_BY=w8 RACE_Q=$QS KOTO="$T/bin/race" bash "$TQ" --to coord --reason "$REASON" w8 >"$T/tq.out" 2>"$T/tq.err"
+RC=$?
+[ "$RC" -eq 1 ] && on_list "$QS" && grep -qF "left $QS waiting on person:owner: it waited on session:coord when this pass read it" "$T/tq.out" \
+    && pass "a question waiting on coord, passed up to the owner after the script read it, refuses instead of being named as coord's" \
+    || fail "a question passed up from coord, exit $RC: $(cat "$T/tq.out" "$T/tq.err" "$T/passup.out")"
+rm -f "$T/raced"
 raise w8 mirror "Which mirror should the nightly jobs read from?" --to session:peer || finish
 QS=$QID
 RACE_AT="session origin" RACE_BY=w8 RACE_Q=$QS KOTO="$T/bin/race" bash "$TQ" --to coord --reason "$REASON" w8 >"$T/tq.out" 2>"$T/tq.err"
@@ -510,12 +519,14 @@ RC=$?
 # A later carry, as when the coordinator's own run is replaced, doesn't hide
 # it: neither at another session nor back at the dispatcher.
 for to in peer coord; do
+    BACK="pass it back up to them, then run the teardown again"
+    [ "$to" = coord ] || BACK="carry it to session:coord with koto decisions carry, $BACK"
     koto decisions carry --in w9 --to "session:$to" --reason "the run was replaced" --by=session -- w9 "${QS##*/}" >"$T/move.out" 2>&1
     jq -e '.counts == true' "$T/move.out" >/dev/null || fail "moving $QS to $to: $(cat "$T/move.out")"
     KOTO=koto bash "$TQ" --to coord --reason "$REASON" w9 >"$T/tq.out" 2>"$T/tq.err"
     RC=$?
     history_of "$Q8" "$T/s.after"
-    [ "$RC" -eq 1 ] && grep -qF "left $QS waiting on session:$to: a carry took it from person:owner" "$T/tq.out" \
+    [ "$RC" -eq 1 ] && grep -qF "left $QS waiting on session:$to: a carry took it from person:owner; $BACK" "$T/tq.out" \
         && ! grep -q '^carried ' "$T/tq.out" && cmp -s "$T/s.before" "$T/s.after" \
         && pass "  ... and still when another carry has moved it to $to since" \
         || fail "the run after a later carry to $to exited $RC: $(cat "$T/tq.out" "$T/tq.err")"
