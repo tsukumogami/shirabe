@@ -1189,7 +1189,8 @@ prompt_of() {
     for l in "$@"; do cat "$T/nt-$l"; done | jq -s '{prompts: [{questions: [.[].prompts[0].questions[0]]}]}' > "$T/nt-prompt"
 }
 # record_replies <harness id> <reply JSON>...: the record of $T/nt-prompt with
-# one reply per question; null leaves the question out of the answers.
+# one reply per question; null leaves the question out of the answers. The pick
+# given to `record` is a placeholder, replaced here.
 record_replies() {
     local h=$1; shift
     record "$T/nt-prompt" "$h" unused
@@ -1207,10 +1208,20 @@ holds() {
     koto decisions show "$(jq -r '.session // empty' "$T/a.out")" "$(jq -r '.id // empty' "$T/a.out")" 2>>"$T/stderr.log" \
         | jq -e --arg id "${1##*/}" --arg w "$2" '.decision.target.decision == $id and .decision.subject.text == $w' >/dev/null
 }
-# need_open <identity>: whether the listing still has it as an open need.
-need_open() {
-    q pending --in solo >"$T/pn.out" 2>>"$T/stderr.log"
-    jq -e --arg q "$1" '[.needs[] | select(.identity == $q)] | length == 1' "$T/pn.out" >/dev/null
+# need_listed <identity> <count>: whether a listing that was read, in
+# $T/pn.out, holds it that many times among the open needs.
+need_listed() {
+    q pending --in solo >"$T/pn.out" 2>>"$T/stderr.log" \
+        && jq -e --arg q "$1" --argjson n "$2" '(.needs | type) == "array"
+            and ([.needs[] | select(.identity == $q)] | length) == $n' "$T/pn.out" >/dev/null
+}
+# open_still <identity>: whether it is an open need, is answered, kept or met
+# nowhere in that same listing, and renders its prompt again.
+open_still() {
+    need_listed "$1" 1 \
+        && jq -e --arg q "$1" '[.answered, .kept, .unseen, .met] | all(type == "array")
+            and ([.. | strings | select(. == $q)] | length == 0)' "$T/pn.out" >/dev/null \
+        && q render --need "$1" 2>>"$T/stderr.log" | jq -e '.prompts | length == 1' >/dev/null
 }
 
 raise_need push "Who pushes the branch?" "I push it" "Skip the push"; N1=$NID
@@ -1224,7 +1235,7 @@ record_replies "$h" '"Skip the push"' '"I fix it"' '"Use the old token"' '"Skip 
 got=
 for pair in "$N4|Skip the rerun" "$N2|I fix it" "$N1|Skip the push" "$N3|Use the old token"; do
     answer_as "$h" "${pair%%|*}"
-    if [ "$RC" -eq 0 ] && [ "$(jq -r .reading "$T/a.out")" = verified ] && holds "${pair%%|*}" "${pair#*|}" && ! need_open "${pair%%|*}"; then
+    if [ "$RC" -eq 0 ] && [ "$(jq -r .reading "$T/a.out")" = verified ] && holds "${pair%%|*}" "${pair#*|}" && need_listed "${pair%%|*}" 0; then
         got="$got+"
     else
         got="$got-"
@@ -1247,12 +1258,7 @@ sleep 1
 h=$(hid)
 record_replies "$h" null '"I restart it"' '""'
 answer_as "$h" "$N6"
-open_still() {
-    need_open "$1" \
-        && jq -e --arg q "$1" '[(.answered, .kept, .unseen, .met) | .. | strings | select(. == $q)] | length == 0' "$T/pn.out" >/dev/null \
-        && q render --need "$1" 2>>"$T/stderr.log" | jq -e '.prompts | length == 1' >/dev/null
-}
-if [ "$RC" -eq 0 ] && [ "$(jq -r .reading "$T/a.out")" = verified ] && holds "$N6" "I restart it" && ! need_open "$N6" \
+if [ "$RC" -eq 0 ] && [ "$(jq -r .reading "$T/a.out")" = verified ] && holds "$N6" "I restart it" && need_listed "$N6" 0 \
     && open_still "$N5" && open_still "$N7"; then
     pass "of three needs in one prompt the one replied to is recorded, and the two left unanswered stay open, count as answered nowhere and render again"
 else

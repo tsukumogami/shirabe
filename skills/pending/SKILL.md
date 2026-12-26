@@ -112,7 +112,8 @@ again in this one. When `unread` names `store` too, that read failed: give
 
 When `unread` names `tree` and `questions` is null, koto's combined read
 itself didn't come back, so nothing in the tree was read and `tree_unread`
-is null too. Say first that the listing is partial, and give the person
+is null too. Say that the listing is partial before any part, right after the
+first line when that names something stopped, and give the person
 `tree_error`'s message as printed: it says how long the read ran against its
 cap or why koto refused it, and how to widen the cap. What waits in the tree
 is unknown, not none, so print none of the headings below for it. Then:
@@ -523,8 +524,9 @@ shirabe question render --need <identity>
 ```
 
 - **Not scoped.** Go down the list until four needs have printed a prompt or
-  none is left. One that prints none, or that this step keeps out, leaves its
-  place to the next. Two needs with the same question text never share a
+  none is left, then render those under `met` (below) before the prompt opens.
+  One that prints none, or that this step keeps out, leaves its place to the
+  next. Two needs with the same question text never share a
   prompt: the later one stays listed. Put the `questions` of the renders, each
   exactly as printed, into one `questions` list in that order, and open the
   question tool once with it.
@@ -560,9 +562,9 @@ answer Done if it is.
 Last among the needs, render each one under `met` the same way, since only a
 stamp put it there: `render --need` always checks a need again before it
 declines one, so a need still met is declined as above, and one found open
-again is put to the person like any other need. In an unscoped pass, do this
-before the one prompt opens: one found open takes a place in it when there is
-one left, and is otherwise named as open again and stays for a later pass.
+again is put to the person like any other need. In an unscoped pass, one found
+open takes a place in the one prompt when there is one left, and is otherwise
+named as open again and stays for a later pass.
 
 A need listed with `unanswerable` was raised before needs carried options:
 koto would refuse any answer to it, so don't put it to the person (`render
