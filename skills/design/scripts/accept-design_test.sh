@@ -254,6 +254,18 @@ ok "  after which the design is Accepted" status_is Accepted
 round PASS PASS
 ok "  and a new round forgets that text" eval '! dct_key "$S" research/phase6_security-reviewed-text.md >/dev/null 2>&1'
 
+design not-alone
+round PASS FAIL
+reread security yes rs-052:PASS
+D="$WORKDIR/not-alone"; mkdir -p "$D"
+run reviewed-text --topic t --seat architecture --dir "$D"; RC=$?
+ok "a reviewer with a verdict on record doesn't review alone, so an old pass gets no new text" \
+    eval '[ "$RC" -eq 1 ] && [ -z "$(ls "$D")" ]'
+design not-alone-pass
+round PASS PASS
+run reviewed-text --topic t --seat architecture --dir "$D"; RC=$?
+ok "  nor when nothing is due" eval '[ "$RC" -eq 1 ] && said "has a verdict on record" && [ -z "$(ls "$D")" ]'
+
 # The review keys of a round that ended are still there when a run stops at
 # Draft and starts again from step 6.1.
 design stale

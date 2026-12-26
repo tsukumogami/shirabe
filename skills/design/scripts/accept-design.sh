@@ -21,7 +21,9 @@
 #   of an earlier round, so that a reviewer who returns nothing this time has
 #   no verdict instead of an old one. With --seat, for a seat that reviews
 #   again alone, it writes <dir>/phase6_<seat>-reviewed-text.md and leaves the
-#   round's records: that seat's verdict then counts for that text.
+#   round's records: that seat's verdict then counts for that text. Refused
+#   unless check asks for it, since an old verdict would count for a text its
+#   reviewer hasn't read.
 # check          decides whether the design can be Accepted, and changes
 #   nothing. It refuses, with what to do next, in this order:
 #     1. the text the round read isn't on record, or no seat has a verdict
@@ -286,6 +288,12 @@ decide() {
 case "$CMD" in
 reviewed-text)
     if [ -n "$SEAT" ]; then
+        load
+        [ -z "$FULL" ] || { unusable; exit 1; }
+        case " $MISSING " in
+            *" $SEAT "*) ;;
+            *) say "refused: the $SEAT reviewer has a verdict on record, so it doesn't review again alone; run check for what is due"; exit 1 ;;
+        esac
         design_text > "$DIR/phase6_$SEAT-reviewed-text.md" || die "cannot write to $DIR"
         exit 0
     fi
