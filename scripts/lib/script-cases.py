@@ -3,7 +3,7 @@
 
 Usage:
   scripts/lib/script-cases.py <skill> [--scenario <a,b,...>] [--summary-out <file>]
-  scripts/lib/script-cases.py --all [--summary-out <file>]
+  scripts/lib/script-cases.py --all [--jobs <n>] [--summary-out <file>]
   scripts/lib/script-cases.py --for <skill> [--list] [--jobs <n>] [--times-fd <fd>]
                               [--stop-file <path>]
   scripts/lib/script-cases.py --coverage <skill>
@@ -33,11 +33,21 @@ script case to run needs no repository. --for takes neither --scenario nor
 --summary-out. With --list it prints each case it would run as
 `<skill> <id> <name>` and runs none.
 
---jobs <n> (1 to 99, default 1) runs up to n of --for's cases at once. The
-results print in the order a one-at-a-time run prints them, each once it and
-every case before it are done. --times-fd <fd> writes one line to that open
-file descriptor as each case ends, in the order they end, so a caller that is
-stopped partway still has the times of the cases that finished:
+--jobs <n> (1 to 99, default 1) runs up to n of --for's or --all's cases at
+once. The results print in the order a one-at-a-time run prints them, each
+once it and every case before it are done, a case's lines together. Each case
+keeps its own time limit, counted from its own start. With --all and more than
+one job, standard error gets `script-cases: took <skill> <id> <name>: 14.6 s`
+after each result, since the times the results print at no longer give it, and
+a case that ends with no result of its own is a FAIL that says it did not run.
+
+--all counts the script cases its evals.json files list before the first one
+runs, and closes with how many of them ran. Fewer than listed exits 1, so a
+case that never started can't be missing from a passing run.
+
+For --for only, --times-fd <fd> writes one line to that open file descriptor
+as each case ends, in the order they end, so a caller that is stopped partway
+still has the times of the cases that finished:
 
   script case ended: <skill> <id> <name>: pass, 14.6 s
 
@@ -48,7 +58,7 @@ lose the failure; and when this script is killed, a case that started and has no
 line that it ended may still be running. A case cut off by a stop has no such line. --stop-file <path> names
 a file the caller makes before it stops the cases itself: a case that ends once
 the file is there has no such line either, though this script may not have had
-its own signal yet. All three go with --for only.
+its own signal yet. --times-fd and --stop-file go with --for only.
 
 The repository is the directory two levels above this file, so a copied tree
 runs its own cases against its own scripts.
@@ -107,8 +117,10 @@ Output, one line per case, then the total over the script cases run:
   REFUSED 1 some-unknown-grader-case: graded cases don't run
   described: N description cases listed; graded cases don't run
   script cases: P of N passed
+  script cases: R of N listed ran
 
-The `described:` line follows a skill's cases when any of them is a
+The last line is --all's; a case its rules refuse counts as run. The
+`described:` line follows a skill's cases when any of them is a
 description. A REFUSED line is printed only for a case with no or an unknown
 grader; a script case its containment rules refuse is a FAIL with the rule
 named.
@@ -165,7 +177,7 @@ Standard library only.
 
 Exit codes:
   0 - every script case passed (0 of 0 included) and no skill is uncovered
-  1 - a script case failed or was refused, or a skill is uncovered
+  1 - a script case failed, was refused or never ran, or a skill is uncovered
   2 - usage error, a file that can't be read or written, or no shirabe for
       the cases: a SHIRABE_BIN that isn't executable, or a source tree whose
       build can't be had
@@ -187,7 +199,7 @@ import tempfile
 import threading
 import time
 import unicodedata
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 
 SCHEMA = "script-cases-summary/v1"
 DEFAULT_TIMEOUT = 300
@@ -774,12 +786,54 @@ def judge_case(case, index):
     return result, lines
 
 
-def run_case(case, index):
-    """Run one script case; print its lines; return its summary result."""
+def clocked_case(case, index):
+    """judge_case, and the seconds it took, for a case run beside others."""
+    started = time.monotonic()
     result, lines = judge_case(case, index)
+    return result, lines, time.monotonic() - started
+
+
+def run_case(skill, case, index, future=None):
+    """Run one script case; print its lines; return its summary result and
+    whether it ran.
+
+    future is the case's clocked_case() when several run at once: its result
+    is waited for here, and its time goes to standard error. One that is
+    missing or raised gave the case no verdict, so it is a failed case, named
+    like any other, and the cases after it still print.
+    """
+    ran = True
+    took = None
+    if future is None:
+        result, lines = judge_case(case, index)
+    else:
+        try:
+            result, lines, took = future.result()
+        except Exception as exc:  # Whatever it was, the case has no verdict.
+            ran = False
+            result, lines = no_result(case, "%s: %s" % (type(exc).__name__, exc))
     print("\n".join(lines))
     sys.stdout.flush()
-    return result
+    if took is not None:
+        sys.stderr.write("script-cases: took %s %s %s: %.1f s\n"
+                         % (skill, label(case.get("id")), label(case.get("name")), took))
+        sys.stderr.flush()
+    return result, ran
+
+
+def never_queued():
+    """A future for a case the pool was never given."""
+    future = Future()
+    future.set_exception(LookupError("the case was never started"))
+    return future
+
+
+def no_result(case, why):
+    """judge_case()'s answer for a case that ended with no verdict."""
+    status = "did not run: " + label(why)
+    cid, name = case.get("id"), case.get("name")
+    return ({"id": cid, "name": name, "verdict": "fail", "reason": status},
+            ["FAIL %s %s: %s" % (label(cid), label(name), status)])
 
 
 def timed_case(skill, case, index, times_fd, stop_file):
@@ -909,22 +963,28 @@ def run_coverage(skill):
     return 0 if print_coverage(skill, state, detail) else 1
 
 
-def run_skill(skill, suite, index, scenario):
-    """Run one skill's cases; print their lines; return its summary entry."""
+def in_scenario(case, scenario):
+    return scenario is None or (case.get("name") if isinstance(case, dict) else None) in scenario
+
+
+def run_skill(skill, suite, index, scenario, futures=None):
+    """Run one skill's cases; print their lines; return its summary entry.
+
+    futures, when several cases run at once, holds each script case's
+    clocked_case() by its position in the file.
+    """
     evals = suite["evals"]
     state, detail = coverage(skill, suite)
     selected = []
     for position, case in enumerate(evals):
-        name = case.get("name") if isinstance(case, dict) else None
-        if scenario is not None and name not in scenario:
-            continue
-        selected.append((position, case))
+        if in_scenario(case, scenario):
+            selected.append((position, case))
     script_cases = [c for _, c in selected if is_script_case(c)]
     entry = {"cases_run": 0, "cases_passed": 0, "pass_rate": None,
              "assertions": {"passed": 0, "graded": 0},
              "scenario_set": scenario_set(script_cases),
              "uncovered": state == "uncovered",
-             "cases": [], "refused": []}
+             "cases": [], "refused": [], "ran": 0}
     if state == "exempt":
         entry["exempt"] = detail
     described = 0
@@ -944,7 +1004,9 @@ def run_skill(skill, suite, index, scenario):
             entry["refused"].append({"id": cid, "name": name})
             continue
         entry["cases_run"] += 1
-        result = run_case(case, index)
+        future = None if futures is None else futures.get(position) or never_queued()
+        result, ran = run_case(skill, case, index, future)
+        entry["ran"] += ran
         if result["verdict"] == "pass":
             entry["cases_passed"] += 1
         entry["cases"].append(result)
@@ -1042,19 +1104,21 @@ def parse(argv):
         return None, None, None, for_skill, listing, jobs or 1, times_fd, stop_file
     if listing:
         raise UsageError("--list lists what --for selects; use it with --for")
-    if jobs is not None or times_fd is not None or stop_file is not None:
-        raise UsageError("--jobs, --times-fd and --stop-file go with --for only")
+    if times_fd is not None or stop_file is not None:
+        raise UsageError("--times-fd and --stop-file go with --for only")
+    if jobs is not None and target != "--all":
+        raise UsageError("--jobs goes with --for or --all only")
     if target is None:
         raise UsageError("name one skill, or --all")
     if target == "--all" and scenario is not None:
         raise UsageError("--scenario names cases in one skill; use it with a skill name, not --all")
     if target != "--all" and not ARG.fullmatch(target):
         raise UsageError("skill name %r does not match [A-Za-z0-9][A-Za-z0-9._-]*" % target)
-    return target, summary, scenario, None, False, 1, None, None
+    return target, summary, scenario, None, False, jobs or 1, None, None
 
 
 USAGE = ("usage: script-cases.py <skill> [--scenario <a,b,...>] [--summary-out <file>]\n"
-         "       script-cases.py --all [--summary-out <file>]\n"
+         "       script-cases.py --all [--jobs <n>] [--summary-out <file>]\n"
          "       script-cases.py --for <skill> [--list] [--jobs <n>] [--times-fd <fd>]\n"
          "                       [--stop-file <path>]\n"
          "       script-cases.py --coverage <skill>\n")
@@ -1100,29 +1164,43 @@ def main(argv):
                              % (", ".join(label(n) for n in unknown), target))
             return 2
 
-    if any(isinstance(c, dict) and c.get("grader") == "script"
-           and (scenario is None or c.get("name") in scenario)
-           for _skill, suite in loaded for c in suite["evals"]):
+    # Counted from the files, apart from the loop that runs the cases, so a case
+    # that loop never got to is missed below.
+    listed = sum(is_script_case(c) and in_scenario(c, scenario)
+                 for _skill, suite in loaded for c in suite["evals"])
+    if listed:
         resolve_shirabe()
     summary = {"schema": SCHEMA, "skills": {}}
-    passed = run = uncovered = 0
+    passed = ran = uncovered = 0
     why = None
-    for skill, suite in loaded:
-        if target == "--all":
-            print("== %s" % skill)
-        entry = run_skill(skill, suite, index, scenario)
-        why = entry.pop("no_case_why", None)
-        uncovered += entry["uncovered"]
-        summary["skills"][skill] = entry
-        passed += entry["cases_passed"]
-        run += entry["cases_run"]
-        sys.stdout.flush()
-    if target != "--all" and run == 0:
+    pool = ThreadPoolExecutor(max_workers=jobs) if jobs > 1 else None
+    try:
+        # Every case is queued first, in the order its result prints.
+        futures = {skill: {position: pool.submit(clocked_case, case, index)
+                           for position, case in enumerate(suite["evals"]) if is_script_case(case)}
+                   for skill, suite in loaded} if pool else {}
+        for skill, suite in loaded:
+            if target == "--all":
+                print("== %s" % skill)
+            entry = run_skill(skill, suite, index, scenario, futures.get(skill))
+            why = entry.pop("no_case_why", None)
+            uncovered += entry["uncovered"]
+            summary["skills"][skill] = entry
+            passed += entry["cases_passed"]
+            ran += entry.pop("ran")
+            sys.stdout.flush()
+    finally:
+        # On a stop this waits for the running cases' threads, as in run_for().
+        if pool:
+            pool.shutdown()
+    if target != "--all" and listed == 0:
         # Advisory: the exit code is the skill's coverage.
         print("no case ran: %s: %s" % (target, why))
     else:
-        print("script cases: %d of %d passed" % (passed, run))
-    rc = 0 if passed == run and not uncovered else 1
+        print("script cases: %d of %d passed" % (passed, listed))
+    if target == "--all" or ran != listed:
+        print("script cases: %d of %d listed ran" % (ran, listed))
+    rc = 0 if passed == ran == listed and not uncovered else 1
     if summary_path is not None:
         try:
             with open(summary_path, "w", encoding="utf-8") as fh:
