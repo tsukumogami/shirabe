@@ -192,16 +192,18 @@ passes it.
 
 The check runs twice. `release --start`, just before the floor's check, starts
 the run when the commit has none and doesn't wait, so the 25 minutes it takes
-pass while the floor runs; it exits 1 at once on a run that is already red. The
-last check reads the result. If the start step was skipped there is nothing to
-do by hand: the last check starts the run itself, and the release waits those
-minutes then. Neither starts a second run beside one that is queued, running or
-finished for the commit.
+pass while the floor runs; it exits 1 at once on a run that is already red, and
+on a finished one that never got a runner or was cancelled early. The last check
+reads the result. If the start step was skipped there is nothing to do by hand:
+the last check starts the run itself, and the release waits those minutes then.
+Neither starts a second run beside one that is queued, running or finished for
+the commit.
 
 Both start a run with the releaser's own `gh` login, and only if that login may
 start workflows. No job of either workflow can start one: their tokens have no
 `actions: write`. With `RELEASE_DRY_RUN=1` they start nothing, print the run
-they found, or that there is none, and exit 0.
+they found, or that there is none, and exit 0 whatever its result. They still
+exit 1 when GitHub can't be read or the release commit isn't a full sha.
 
 ## The koto session reader
 
