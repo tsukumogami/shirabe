@@ -61,6 +61,9 @@ skills/coordinate/scripts/wait-target_test.sh
 skills/coordinate/scripts/teardown-pass_test.sh
 skills/coordinate/scripts/teardown-handoff_test.sh
 skills/coordinate/scripts/unit-cost_test.sh
+# The record that a unit's session is finished: a stand-in koto and
+# listing, so every case runs on 3.2.
+skills/coordinate/scripts/session-finished_test.sh
 # The decision-phrasing list's reader: bash, awk and grep only.
 skills/coordinate/scripts/decision-phrasings_test.sh
 skills/coordinate/scripts/decision-render_test.sh
