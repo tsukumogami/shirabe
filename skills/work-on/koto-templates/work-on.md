@@ -7466,9 +7466,10 @@ on the passing path you submit nothing.
   When `status` exits 2 with `held: not decided: the pull request could not be read`,
   a read of GitHub failed and nothing is settled: the `can't be judged in place`
   line names the read. The run stays here. Submit nothing, wait a minute, and
-  tick: the gate reads again, and the run goes on or ends by that answer. If it still
-  can't be read after five ticks, submit `counting_status: blocked` with the
-  named read in `detail`.
+  tick: the gate reads again, and the run goes on or ends by that answer. A failed
+  read is no reason to submit `counting_status: blocked`: if five ticks in a row
+  can't read it, tell whoever started the run which read fails, leave the run
+  here, and tick again later.
 
 How you answer a hold depends on what the answer is:
 
