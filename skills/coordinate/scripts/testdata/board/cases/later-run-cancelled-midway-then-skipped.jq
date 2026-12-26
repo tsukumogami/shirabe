@@ -2,7 +2,8 @@
 # run 104 passed with it skipped. The job run 103 cut short counts as one that
 # ran, so it supersedes the failure, and run 103 goes whole: verified, though
 # the job's only finished result is a failure. That gap is #3392's, which wants
-# unverified; this pins today's answer, and that checks-read.sh gives the same.
+# unverified; this pins today's answer. checks-read.sh already says failed, and
+# board-verdict_test.sh asserts both.
 # expect: verified
 # check: .superseded == [{run: 101, name: "wf-101", by: 104}, {run: 103, name: "wf-101", by: 104}]
 include "lib";

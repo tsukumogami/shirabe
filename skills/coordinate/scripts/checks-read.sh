@@ -41,7 +41,8 @@
 # the same workflow and event superseded is left out: the board's own rule
 # (board-verdict.sh's header, "A later run supersedes an earlier one"), run
 # from the one program both use, runs-superseded.jq, so this read and the
-# board agree on a head. With the replaced checks left out:
+# board agree on a head, but for the differences below. With the replaced
+# checks left out:
 #   - a later run still going, of the workflow and event of a check that
 #     looked failed, leaves the head open, and so does any run still going when
 #     no failed check is left;
@@ -54,10 +55,20 @@
 #   - the latest completion time is still the latest among all the head's
 #     checks, so a finish keeps its signature whether or not a run was replaced.
 # A green head costs the three calls, and a red one a fourth at each read of it.
-# One difference is left. A check run doesn't say whether any of its steps ran,
-# so a later job stopped before it started counts as one that ran, which the
-# board, reading the jobs, doesn't let answer for an earlier failure. A finish
-# read as passed is a signal here, and the board is read before any merge.
+# Where the two still differ. The board reads each run's jobs; a check run
+# doesn't say whether any of its steps ran, nor which attempt it is from:
+#   - a cancelled check never answers for an earlier failure here. The board
+#     lets one that was cancelled midway do so (#3392), so a head whose job
+#     failed, was cancelled midway and then skipped is failed here and
+#     verified there. A cancelled run still drops out once replaced, and a
+#     later run of the job that wasn't cancelled still clears the failure;
+#   - a job that ended "failure" before its first step, in a cancelled run,
+#     does answer for an earlier failure here, and not on the board;
+#   - a red check left by an earlier attempt of the same run counts here for
+#     as long as GitHub lists it;
+#   - a red run at a head with no failed check, and runs GitHub refuses, as
+#     above.
+# The result is a signal: the board is read before any merge.
 #
 # cr_read <repo> <num> <dir>
 #   Reads the pull request. On 0 it writes <dir>/cr.row, one tab-separated
@@ -192,7 +203,8 @@ CR_DEFS='
 
 # cr_replaced <dir>: leave what a later run superseded out of <dir>/cr.joined,
 # by the runs in <dir>/cr.flows (the header has the rule). A job here is a
-# check run, given one step so a red one counts as run.
+# check run, given one step so a red one counts as run, or none when it was
+# cancelled, so it doesn't.
 cr_replaced() {
     local dir=$1 defs
     defs=$(cat "$HERE/runs-superseded.jq") && [ -n "$defs" ] || return 1
@@ -205,7 +217,8 @@ cr_replaced() {
         | if all($R[]; (.id | type) == "number" and (.workflow_id | type) == "number" and (.check_suite_id | type) == "number"
                        and all(.event, .status, .created_at; type == "string")) then . else bad end
         | (reduce $R[] as $r ({}; .[$r.id | tostring] =
-              [$rs[] | select(actions and .check_suite.id == $r.check_suite_id) | {id, name, status, conclusion, steps: [{}]}])) as $J
+              [$rs[] | select(actions and .check_suite.id == $r.check_suite_id)
+                     | {id, name, status, conclusion, steps: (if .conclusion == "cancelled" then [] else [{}] end)}])) as $J
         | superseded($R; $J; []) as $gone
         | [$rs[] | select(red) | select(.id as $i | $gone.jobs | index($i) | not) | {name: (.name // ""), link: .details_url}] as $left
         | [$R[] | select(.status == "completed" and red) | select(.id as $i | $gone.runs | index($i) | not)

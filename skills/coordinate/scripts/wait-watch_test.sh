@@ -606,7 +606,7 @@ head_reads() {
     eq "$1" "0 $2 $3" "$RC $GOT $(calls)"
 }
 PRW="acme/widgets#12"
-T1=2026-09-26T09:00:00Z T2=2026-09-26T09:05:00Z
+T1=2026-09-26T09:00:00Z T2=2026-09-26T09:05:00Z T3=2026-09-26T09:10:00Z
 fresh "$ONE"
 pr "$PRW" OPEN "$SHA_HEAD" "$(act 101 build cancelled $T1)" "$(act 101 summary failure $T1)" \
     "$(act 102 build success $T2)" "$(act 102 summary success $T2)"
@@ -641,6 +641,14 @@ for C in failure timed_out; do
     flows "$(flow 101 7 pull_request completed failure $T1)" "$(flow 102 7 pull_request completed success $T2)"
     head_reads "  ... nor by one that skipped it" failed 4
 done
+fresh "$ONE"
+pr "$PRW" OPEN "$SHA_HEAD" "$(act 101 build failure $T1)" "$(act 102 build cancelled $T2)" "$(act 103 build skipped $T3)" "$(act 103 lint success $T3)"
+flows "$(flow 101 7 pull_request completed failure $T1)" "$(flow 102 7 pull_request completed cancelled $T2)" "$(flow 103 7 pull_request completed success $T3)"
+head_reads "a failure isn't cleared by a cancelled run and a later one that skipped the job" failed 4
+fresh "$ONE"
+pr "$PRW" OPEN "$SHA_HEAD" "$(act 101 build failure $T1)" "$(act 102 build cancelled $T2)" "$(act 103 build success $T3)"
+flows "$(flow 101 7 pull_request completed failure $T1)" "$(flow 102 7 pull_request completed cancelled $T2)" "$(flow 103 7 pull_request completed success $T3)"
+head_reads "  ... and is by a pass after the cancelled run" passed 4
 fresh "$ONE"
 pr "$PRW" OPEN "$SHA_HEAD" "$(act 101 build cancelled $T1)"
 flows "$(flow 101 7 pull_request completed cancelled $T1)" "$(flow 102 7 pull_request queued null $T2)"

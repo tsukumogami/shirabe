@@ -198,10 +198,10 @@ replaced() {
 }
 snap_load ready
 replaced success
-eq "a head whose only red checks are a replaced run's goes to verify" "verify passed-ready" \
-    "$(checks_tick "$(line "$H" passed)") $(cj .verdict)"
+eq "a head whose only red checks are a replaced run's goes to verify, in four gh calls" "verify passed-ready 4" \
+    "$(checks_tick "$(line "$H" passed)") $(cj .verdict) $(calls)"
 snap_load ready
-eq "  ... a line that called it failed too" "verify passed-ready" "$(checks_tick "$(line "$H" failed)") $(cj .verdict)"
+eq "  ... a line that called it failed too" "verify passed-ready 4" "$(checks_tick "$(line "$H" failed)") $(cj .verdict) $(calls)"
 snap_load ready
 replaced failure
 eq "a failure in the run that replaced it goes to checks_notify, which names that check alone" \

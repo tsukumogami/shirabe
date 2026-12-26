@@ -90,8 +90,9 @@ done
 echo "== the manager's checks read agrees with the board on a head with later runs =="
 # checks-read.sh over the same boards: the runs as GitHub lists them, and each
 # job as the check run it reports (an unfinished run has one still going).
-# verified is passed, unverified failed, pending open. later-run-not-run is
-# left out: a check run doesn't say whether a step ran (checks-read.sh's header).
+# verified is passed, unverified failed, pending open. One head is known to
+# differ and has both answers asserted: when the board's changes (#3392), its
+# line here goes back to one answer.
 board_gh() { # board_gh <out> <gh args>...: checks-read.sh's runner over $T/case.json
     local out=$1 route=${*: -1}
     case "$route" in
@@ -110,7 +111,6 @@ CR_GH=board_gh
 mkdir -p "$T/cr"
 for cf in "$TD"/board/cases/later-run-*.jq "$TD"/board/cases/cancelled-run-*.jq; do
     name=$(basename "$cf" .jq)
-    [ "$name" != later-run-not-run ] || continue
     bt_board "$name" || { bad "$name: fixture builds"; continue; }
     case "$(bash "$BV" --repo acme/widgets --pr 12 2>/dev/null | jq -r .verdict)" in
         verified) want=passed ;; unverified) want=failed ;; pending) want=open ;; *) want="a verdict this read has" ;;
@@ -119,6 +119,10 @@ for cf in "$TD"/board/cases/later-run-*.jq "$TD"/board/cases/cancelled-run-*.jq;
         got=$(awk -F '\t' '{ print ($3 == "open" ? "open" : $4) }' "$T/cr/cr.row")
     else
         got="no read: $CR_DETAIL"
+    fi
+    if [ "$name" = later-run-cancelled-midway-then-skipped ]; then
+        eq "$name: a known difference, #3392: the board says passed, the read failed" "passed failed" "$want $got"
+        continue
     fi
     eq "$name: both say $want" "$want" "$got"
 done

@@ -173,7 +173,7 @@
 # whole and {run, job, name, by} for a job of a run superseded in part, `by`
 # being the latest run that superseded it. checks-read.sh, the manager's own
 # read of a finish, leaves replaced runs out by the same program
-# (runs-superseded.jq), so the two agree on a head.
+# (runs-superseded.jq); its header names where the two can still differ.
 # Reason codes (class): board-empty, run-startup-failure,
 # run-conclusion, job-conclusion, job-no-runner, job-no-succeeded-step,
 # merge-state-dirty (unverified); job-not-run, required-not-run (not-run);

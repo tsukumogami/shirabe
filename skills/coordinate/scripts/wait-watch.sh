@@ -244,7 +244,8 @@ READ_MAX=$(secs "${WAIT_WATCH_READ_MAX_SECS:-}" 900)
 # Decision Drivers). A read costs three requests a pull request, the three
 # routes cr_read calls in checks-read.sh; change PR_REQUESTS if that changes.
 # The fourth it makes for a head that looks failed isn't counted: it is one
-# request a read, 12 an hour at the base, for each such pull request.
+# request a read, 12 an hour at the base, for each such pull request, which
+# lasts only until its worker pushes, and a used-up quota pauses the reads.
 # At the five-minute base, 360 an hour is thirty requests a read, ten pull
 # requests, so the interval is READ_BASE * ceil(n / PRS_PER_READ), and
 # READ_BASE for ten or fewer (which also keeps n=0 from giving 0). Above 30
