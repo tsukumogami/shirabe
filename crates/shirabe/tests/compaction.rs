@@ -2010,6 +2010,80 @@ fn re_anchor_over_the_cap_still_carries_the_verdict() {
     assert!(!ctx.contains(FRESH) && !ctx.contains(STALE), "{ctx}");
 }
 
+// --- the steps come before anything else -----------------------------------------------
+
+/// What every form of the re-anchor says right before its first step.
+const STEPS_FIRST: &str = "Before doing anything else, do the steps below, in this order: \
+step 1 is your first tool call. They come before the task the summary names, even if another \
+line says to resume it directly. Answering a waiting message is work too, so it comes after \
+them. Do them without announcing them.\n1. ";
+
+/// `ctx` says once that its steps come first, right before step 1, and step
+/// 1 opens with `step1`, which names a call the session can make at once.
+fn assert_steps_first(ctx: &str, step1: &str) {
+    assert_eq!(
+        ctx.matches(STEPS_FIRST).count(),
+        1,
+        "the re-anchor text must say, right before step 1, that \
+its steps come before the task the summary names: {ctx}"
+    );
+    let steps = ctx.split_once(STEPS_FIRST).unwrap().1;
+    assert!(steps.starts_with(step1), "step 1 isn't {step1:?}: {ctx}");
+}
+
+#[test]
+fn a_recorded_entry_says_its_steps_come_first() {
+    let read = format!("Read {SKILL} again");
+    let fx = Fx::new();
+    assert_steps_first(&re_anchor(&fx), &read);
+    fx.add_events(&[ev(6, "evidence_submitted")]);
+    assert_steps_first(&re_anchor(&fx), &read);
+    fs::remove_file(fx.log_path()).unwrap();
+    assert_steps_first(&re_anchor(&fx), &read);
+    // An entry that names no skill starts at koto.
+    let fx = Fx::new();
+    fx.entry(&good_entry().replace(
+        &format!("skill: shirabe:deliver handoff-brief {SKILL}\n"),
+        "",
+    ));
+    assert_steps_first(&re_anchor(&fx), &format!("Run `koto status {KS}`"));
+}
+
+#[test]
+fn an_anchored_run_says_its_steps_come_first() {
+    let status = format!("In that worktree, run `koto status {KS}`");
+    let fx = no_entry_with(&hierarchy_holding(&[KS]));
+    assert_steps_first(&re_anchor(&fx), &status);
+    fx.commit("repo", AFTER_NOTE);
+    assert_steps_first(&re_anchor(&fx), &status);
+    let fx = no_entry_with(&hierarchy_holding(&[KS]));
+    fx.list(&["brief/brief.md"]);
+    assert_steps_first(&re_anchor(&fx), &status);
+}
+
+#[test]
+fn the_generic_text_says_its_steps_come_first() {
+    let fx = Fx::new();
+    fs::remove_file(fx.entry_path()).unwrap();
+    assert_steps_first(&re_anchor(&fx), "In your worktree, run `koto status`");
+}
+
+#[test]
+fn an_entry_too_long_to_show_says_its_steps_come_first() {
+    let fx = Fx::new();
+    let args = [&*"q".repeat(200); 6].join(" ");
+    let skill = format!("skill: shirabe:deliver handoff-brief {SKILL}\n");
+    let long = format!("skill: shirabe:deliver {args} {SKILL}\n").repeat(8);
+    fx.entry(&good_entry().replace(&skill, &long));
+    for _ in 0..2 {
+        let ctx = re_anchor(&fx);
+        assert!(ctx.contains("too long to show"), "{ctx}");
+        assert_steps_first(&ctx, "In your worktree, run `koto status`");
+        // The second round reads a stale note.
+        fx.add_events(&[ev(6, "evidence_submitted")]);
+    }
+}
+
 #[test]
 fn re_anchor_makes_no_gh_call_and_every_git_call_is_safe() {
     let fx = Fx::new();
