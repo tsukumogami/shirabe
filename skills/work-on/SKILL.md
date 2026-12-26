@@ -1045,8 +1045,8 @@ leg, since one leg answers one session.
 - `scripts/review-level.sh init|set|set-from-facts|facts|check|slice|report|level` — the run's
   review level (`references/review-levels.md`). koto runs `init` in
   `analysis`'s action (and again, as a no-op safety net, in
-  `fix_determination`'s), and `facts`, `set-from-facts`, `level --exit`,
-  `check` and `slice` at `review_level_check`, where `set-from-facts` sets the
+  `fix_determination`'s), and `facts`, `set-from-facts`, `level --exit`
+  and `check` at `review_level_check`, where `set-from-facts` sets the
   level from the facts within the bound; the agent runs `set <session> <level>`
   to raise (or, with a reason, lower) it from `analysis` on. Each of the two
   rebinds `REVIEW_LEVEL` and appends to the

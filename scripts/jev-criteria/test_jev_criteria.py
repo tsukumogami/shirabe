@@ -820,51 +820,6 @@ class MeasureTest(unittest.TestCase):
         finally:
             shutil.rmtree(d)
 
-    def test_sessions(self):
-        d = tempfile.mkdtemp()
-        try:
-            facts = {"lines": 12, "files": 2, "classes": ["docs"], "tests_changed": False,
-                     "criteria_changed": False, "unclassified": False, "floor": "light"}
-            write(d, "s1/ctx/review_facts.json", json.dumps(facts))
-            # s2 stored a rules copy of its own, which its slice renders.
-            write(d, "s2/ctx/review_facts.json", json.dumps(dict(facts, lines="x")))
-            write(d, "s2/ctx/review_level_rules.tsv", "class\tci\t.github/**\nrule\tfull\tclass:ci\n")
-            # The projection is fixed, so the corpus's sizes are known.
-            tail = "the facts call for light otherwise\nfloor: the most thorough level the facts call for\n"
-            shipped = ("a path no class names is in other\n"
-                       + "the facts call for full when classes has ci, security or template;"
-                       + " or lines > 400; or files > 12; or red_test_edited\n"
-                       + "the facts call for standard when classes has instruction, executable, test, manifest or other;"
-                       + " or unclassified; or criteria_changed; or lines > 40\n"
-                       + "the facts call for light instead of standard when nothing calls for full,"
-                       + " criteria_changed and unclassified are false, lines <= 200, files <= 5"
-                       + " and every class is docs, test, executable or other\n" + tail)
-            want = sorted(len(("%s\nlevels: light < standard < full\n%slevel: standard\n" % (s, defs)).encode())
-                          for s, defs in (('{"lines":12,"files":2,"classes":["docs"],"tests_changed":false,'
-                                           '"tests_edited":false,"red_test_edited":false,'
-                                           '"criteria_changed":false,"unclassified":false,"floor":"light"}', shipped),
-                                          ('{"lines":0,"files":2,"classes":["docs"],"tests_changed":false,'
-                                           '"tests_edited":false,"red_test_edited":false,'
-                                           '"criteria_changed":false,"unclassified":false,"floor":"light"}',
-                                           "the facts call for full when classes has ci\n" + tail)))
-            out = io.StringIO()
-            with contextlib.redirect_stdout(out):
-                rc = jc.main(["measure", "sessions", "--dir", d, "--root", REPO, "--budget", "2048"])
-            got = json.loads(out.getvalue())
-            self.assertEqual(rc, 0)
-            self.assertEqual((got["runs"], got["max"], got["p90"], got["over_budget"], got["population"]),
-                             (2, want[1], want[1], 0, "koto-sessions"))
-            # s2 alone measures its own copy's rendering, not the shipped one's.
-            shutil.rmtree(os.path.join(d, "s1"))
-            out = io.StringIO()
-            with contextlib.redirect_stdout(out):
-                rc = jc.main(["measure", "sessions", "--dir", d, "--root", REPO, "--budget", "2048"])
-            self.assertEqual((rc, json.loads(out.getvalue())["max"]), (0, want[0]))
-            self.assertIn("--budget 2048", got["command"])
-            self.assertNotIn("--slice", got["command"])
-        finally:
-            shutil.rmtree(d)
-
     def measure_slice(self, dirs, slice_name):
         out, err = io.StringIO(), io.StringIO()
         argv = ["measure", "sessions", "--slice", slice_name, "--root", REPO]
@@ -969,6 +924,12 @@ class MeasureTest(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()):
             with self.assertRaises(SystemExit) as e:
                 jc.main(["measure", "sessions", "--dir", "x", "--slice", "nope"])
+        self.assertEqual(e.exception.code, 2)
+
+    def test_a_slice_must_be_named(self):
+        with contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit) as e:
+                jc.main(["measure", "sessions", "--dir", "x"])
         self.assertEqual(e.exception.code, 2)
 
     def test_prs(self):
@@ -1394,36 +1355,28 @@ class RepositoryTest(unittest.TestCase):
         # A case's slice must be what the slice script prints for its input,
         # or a fixture run would grade a slice no live run can produce.
         registry = jc.read_json(os.path.join(REPO, jc.REGISTRY))
-        checked = {}
+        checked = 0
         for e in registry["rules"]:
             jev = e.get("jev") or {}
-            script = jev.get("slice_script")
-            if script not in (jc.REVIEW_LEVEL_SH, jc.DECISION_REASONS_SH) or not jev.get("fixtures"):
+            if jev.get("slice_script") != jc.DECISION_REASONS_SH or not jev.get("fixtures"):
                 continue
             cases, problems = jc.load_fixtures(os.path.join(REPO, jev["fixtures"]))
             self.assertEqual(problems, [], e["id"])
             for c in cases:
                 with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as t:
-                    if script == jc.REVIEW_LEVEL_SH:
-                        # Null facts is a session with none recorded: an
-                        # empty file, which projects the way `slice` does.
-                        if c["input"]["facts"] is not None:
-                            json.dump(c["input"]["facts"], t)
-                        argv = ["project", t.name, c["input"]["level"]]
-                    else:
-                        # A session log: its header, then the case's events.
-                        t.write(json.dumps({"schema_version": 1, "session_id": "fixture"}) + "\n")
-                        for ev in c["input"]["events"]:
-                            t.write(json.dumps(ev, ensure_ascii=False) + "\n")
-                        argv = ["slice", t.name]
+                    # A session log: its header, then the case's events.
+                    t.write(json.dumps({"schema_version": 1, "session_id": "fixture"}) + "\n")
+                    for ev in c["input"]["events"]:
+                        t.write(json.dumps(ev, ensure_ascii=False) + "\n")
                 try:
-                    r = subprocess.run([os.path.join(REPO, script)] + argv, capture_output=True, text=True)
+                    r = subprocess.run([os.path.join(REPO, jc.DECISION_REASONS_SH), "slice", t.name],
+                                       capture_output=True, text=True)
                 finally:
                     os.unlink(t.name)
                 self.assertEqual(r.returncode, 0, r.stderr)
                 self.assertEqual(r.stdout, c["slice"], "%s case %s" % (e["id"], c["id"]))
-                checked[script] = checked.get(script, 0) + 1
-        self.assertEqual(sorted(checked), sorted([jc.REVIEW_LEVEL_SH, jc.DECISION_REASONS_SH]))
+                checked += 1
+        self.assertGreater(checked, 0)
 
 
 GUIDE = os.path.join(REPO, "docs", "guides", "jev-criteria.md")

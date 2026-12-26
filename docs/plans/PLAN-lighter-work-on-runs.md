@@ -189,47 +189,60 @@ respawned and suites the round can't reach aren't rerun.
 **Goal**: Remove or auto-advance the four stops whose answer never changes
 the route (R15 to R18).
 
+**Delivered in two pull requests.** #2071 gave `issue_type_routing` a
+`code_route` gate that takes the code route from the run's type hint and its
+changed paths, gave `fix_determination` its `kind_route` gate, and removed
+`pre_pr_evidence`. #2095 removed `review_level_choice` and set the level from
+the facts. #2071 left the issue-type decider's `code` answer in shadow: a live
+answer reaches only a user who has switched the decider on, and koto refuses
+one on an edge that tests a gate, as the code route now does. That decider has
+since been removed, and the agent answers whatever `code_route` doesn't.
+
 **Acceptance Criteria**:
 - [ ] `review_level_choice` is gone; `review-level.sh init` runs at
       `analysis`'s exit with the merge-base rules copy, and
       `review_level_check` sets the level through `set-from-facts`; with a
       ceiling of `standard` and facts at `full` the run reviews at `full`
       and logs a breach, and with facts at or below the ceiling no breach
-      is logged.
-- [ ] The agent can still run `review-level.sh raise` from `analysis` on.
-- [ ] `issue_type_routing`'s decider answers `code` live, in the template
-      and in `scripts/decider-declarations.tsv`; a code run passes with no
-      submission and a docs run still stops.
-- [ ] `pre_pr_evidence` is gone; `finalization` accepts `cleanup_done` and
+      is logged. Open as written: #2095 runs `init` in `analysis`'s entry
+      action, not at its exit.
+- [x] The agent can still run `review-level.sh raise` from `analysis` on.
+- [x] `issue_type_routing`'s `code_route` gate takes the code route for a
+      `code` hint and a changed path that isn't plain documentation, with no
+      submission; a docs run still stops.
+- [x] `pre_pr_evidence` is gone; `finalization` accepts `cleanup_done` and
       `design_diagram` and routes to `pr_precheck`; a summary failing
       `summary_shape` still holds at `finalization`.
-- [ ] `fix_determination` gains a `kind_route` gate (`fix-kind.sh kind
+- [x] `fix_determination` gains a `kind_route` gate (`fix-kind.sh kind
       --exit`) and leaves in the tick that entered it, to `reproduce` for a
       fix and `implementation` for a change; the "declare a fix" directive
       moves to `analysis`.
-- [ ] The regenerated decider fixtures route a code run through
-      `issue_type_routing` with no submission, and a compiled template has
-      no `review_level_choice` or `pre_pr_evidence` state.
-- [ ] `skills/work-on/SKILL.md` no longer tells the agent to choose a level
+- [x] A code run passes `issue_type_routing` with no question
+      (`review-level-routes_test.sh`, through the engine; the gate's own suite
+      is `issue-type-route_test.sh`), and a compiled template has no
+      `review_level_choice` or `pre_pr_evidence` state.
+- [x] `skills/work-on/SKILL.md` no longer tells the agent to choose a level
       up front or to answer at `pre_pr_evidence`, and says where to declare
       a fix and how to raise the level.
 
 **Dependencies**: Blocked by <<ISSUE:1>>
 
 **Type**: code
-**Files**: `skills/work-on/koto-templates/work-on.md`, `skills/work-on/scripts/review-level.sh`, `skills/work-on/scripts/fix-kind.sh`, `scripts/decider-declarations.tsv`, `skills/work-on/SKILL.md`
+**Files**: `skills/work-on/koto-templates/work-on.md`, `skills/work-on/scripts/review-level.sh`, `skills/work-on/scripts/fix-kind.sh`, `skills/work-on/scripts/issue-type-route.sh`, `skills/work-on/SKILL.md`
 
 **States and scripts touched**: `review_level_choice` (removed),
 `issue_type_routing`, `pre_pr_evidence` (removed), `finalization`,
-`fix_determination`, `analysis`; `review-level.sh`, `fix-kind.sh`.
+`fix_determination`, `analysis`; `review-level.sh`, `fix-kind.sh`,
+`issue-type-route.sh`.
 **Expected saving**: 10 to 19 minutes per run (`issue_type_routing` 3 to 8,
 `review_level_choice` 2 to 5, `pre_pr_evidence` 4, the second tick at
 `fix_determination` 1 to 2). Signal figure: agent stops per run and
 pre-implementation minutes.
 **Check removed or kept**: `pre_pr_evidence`'s four gates removed as exact
 copies of `finalization`'s; the facts floor and `kind_unchanged` kept.
-**Opt-out**: `ISSUE_TYPE_DECIDER=shadow` for the routing decider; the two
-state removals are exempt (R25) and revert with the change.
+**Opt-out**: none for the code route: a `docs` or `task` hint is asked, and a
+`code` hint takes the route that reviews the most. The two state removals are
+exempt (R25) and revert with the change.
 
 ### Issue 4: feat(work-on): judge edited-test acceptance once per head
 

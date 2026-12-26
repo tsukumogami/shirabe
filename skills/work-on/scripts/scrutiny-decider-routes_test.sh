@@ -203,15 +203,8 @@ to_scrutiny() {
     fi
     tick "$s" '{"implementation_status":"complete"}'
     [ "$NEXT_STATE" = issue_type_routing ] && tick "$s" '{"issue_type":"code"}'
-    pass_level_check "$s"
     [ "$NEXT_STATE" = scrutiny ] || { fail "$s: at [$NEXT_STATE], not scrutiny"; return 1; }
     return 0
-}
-pass_level_check() {
-    if [ "$NEXT_STATE" = review_level_check ] && [ "$(cond level_fits_facts status)" = pending ]; then
-        answer "$1" level_fits_facts level_fits_facts pass
-        tick "$1"
-    fi
 }
 # checked_outcomes <session>: the decider_checked outcomes for the batch
 checked_outcomes() {
@@ -267,7 +260,6 @@ if to_scrutiny "$S" "$DECISION"; then
     expect_state "a review retry" implementation
     tick "$S" '{"implementation_status":"complete"}'
     [ "$NEXT_STATE" = issue_type_routing ] && tick "$S" '{"issue_type":"code"}'
-    pass_level_check "$S"
     expect_state "back at scrutiny" scrutiny
     GOT=$(koto context get "$S" scrutiny_scope.json 2>/dev/null \
         | jq -r '"\(.full)|\([.decisions[] | select(.decision != "keep")] | length)"')
