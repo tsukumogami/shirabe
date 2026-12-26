@@ -122,7 +122,7 @@ echo "== a retry that keeps failing =="
 hist "$QA" true
 echo 10 > "$D/retry-exit"
 f=$(retry)
-eq "a retry koto still doesn't record stays owed" "ok owed 1 koto_timeout" "$(jq -r '"\(.status) \(.state) \(.tries) \(.cause)"' <<<"$f")"
+eq "a retry koto still doesn't record stays owed" "ok owed 1 koto did not answer in time" "$(jq -r '"\(.status) \(.state) \(.tries) \(.cause)"' <<<"$f")"
 f=$(retry)
 eq "  ... and again, its tries counted" "owed 2" "$(jq -r '"\(.state) \(.tries)"' <<<"$f")"
 eq "  ... its row still standing" 1 "$(rows | jq length)"
@@ -212,7 +212,7 @@ CLAUDE_CODE_SESSION_ID=h-owner bash "$OA" --session "$SR" --retry --identity "$Q
 eq "--unrelated-through runs nothing for an answer nobody had to read first" 0 "$(answers)"
 bash "$OA" --session "$SR" --ask-again "$QA" > /dev/null 2>&1
 eq "--ask-again stops the retries" "0 ask_again 0" "$? $(CLAUDE_CODE_SESSION_ID=h-owner retry | jq -r .state) $(answers)"
-eq "  ... and the row names the option chosen before and when" "answer it again: your earlier choice (yes, 2026-09-20) could not be recorded: koto_timeout" "$(next_of "$QA")"
+eq "  ... and the row names the option chosen before and when" "answer it again: your earlier choice (yes, 2026-09-20) could not be recorded: koto did not answer in time" "$(next_of "$QA")"
 prefix=$(sed -n 's/.*startswith("\(answer it again[^"]*\)").*/\1/p' "$HERE/reconcile-report.sh")
 case "$(next_of "$QA")" in "${prefix:-none}"*) ok "  ... in the words the reconcile report finds such a row by" ;; *) bad "  ... in the words the reconcile report finds such a row by" "$prefix" ;; esac
 hist "$QA" false withdrawn
@@ -272,7 +272,7 @@ eq "the agent is told to say it wasn't recorded, and to offer that option first"
 eq "  ... and nothing it prints says that the choice counts" 0 "$(grep -v 'never say or suggest' <<<"$out" | grep -ciE 'counts|stands|is recorded|already')"
 owe 'del(.picked_at)'
 bash "$OA" --session "$SR" --ask-again "$QA" > /dev/null 2>&1
-eq "a day the error doesn't give is left out, never the row's own" "answer it again: your earlier choice (yes) could not be recorded: koto_timeout" "$(next_of "$QA")"
+eq "a day the error doesn't give is left out, never the row's own" "answer it again: your earlier choice (yes) could not be recorded: koto did not answer in time" "$(next_of "$QA")"
 fresh
 err_file "$QA" harness_session h-owner
 jq -c 'del(.error.chosen)' "$T/err.json" > "$T/unnamed.json"
@@ -280,7 +280,7 @@ bash "$OA" --session "$SR" --add "$T/unnamed.json" > /dev/null 2>&1
 eq "an error that names no option is refused without --label" "1 0" "$? $(rows | jq length)"
 bash "$OA" --session "$SR" --add "$T/unnamed.json" --label "Keep it" > /dev/null 2>&1
 bash "$OA" --session "$SR" --ask-again "$QA" > /dev/null 2>&1
-eq "  ... and with it the row names that option" "answer it again: your earlier choice (Keep it) could not be recorded: koto_timeout" "$(next_of "$QA")"
+eq "  ... and with it the row names that option" "answer it again: your earlier choice (Keep it) could not be recorded: koto did not answer in time" "$(next_of "$QA")"
 owe
 refusal records '{cause_kind: "refused", message: "no file /Users/someone/x"}'
 f=$(owner)
@@ -348,6 +348,27 @@ f=$(retry)
 eq "a question withdrawn while owed keeps its row, marked withdrawn" "withdrawn 0 1" "$(jq -r .state <<<"$f") $(answers) $(rows | jq length)"
 case "$(next_of "$QA")" in "koto shows this question withdrawn"*) ok "  ... its Next line saying so" ;; *) bad "  ... its Next line saying so" "$(next_of "$QA")" ;; esac
 
+# The first error can come before the prompt is found; a later one names it.
+owe 'del(.picked_at)'
+echo 1 > "$D/retry-exit"
+echo '{"v":1,"error":{"code":"refused","field":"records","cause_kind":"refused","message":"m","chosen":"yes","picked_at":"2026-09-20T10:00:00.123Z"}}' > "$D/retry-out"
+owner > /dev/null
+eq "a later refusal names the option's day when the first error didn't" "answer it again: your earlier choice (yes, 2026-09-20) could not be recorded: m" "$(next_of "$QA")"
+owe '.picked_at = "2026-09-21T02:00:00Z"'
+eq "the day is the owner's, not UTC's" "answer it again: your earlier choice (yes, 2026-09-20) could not be recorded: koto did not answer in time" \
+    "$(TZ=America/New_York bash "$OA" --session "$SR" --ask-again "$QA" > /dev/null 2>&1; next_of "$QA")"
+owe
+echo 1 > "$D/retry-exit"
+echo '{"v":1,"error":{"code":"refused","field":"key","owed":true,"raised_on":"other","message":"m"}}' > "$D/retry-out"
+eq "a question raised elsewhere is asked again without a cause_kind too" ask_again "$(owner | jq -r .state)"
+fresh
+typed_err "$QA" --words
+bash "$OA" --session "$SR" --add "$T/err.json" > /dev/null 2>&1
+hist "$QA" true
+out=$(CLAUDE_CODE_SESSION_ID=h-owner bash "$OA" --session "$SR" --retry --identity "$QA" 2>&1)
+eq "a reply in the owner's own words is asked for again, not offered as an option" "yes no" \
+    "$(grep -q 'You typed a reply before' <<<"$out" && echo yes || echo no) $(grep -q 'Offer ' <<<"$out" && echo yes || echo no)"
+
 echo "== a closed question follows the answer command's rules =="
 # Each reading of a closed question, in the three places the script takes one:
 # before a retry, after one, and with the stored retry gone.
@@ -397,6 +418,11 @@ EOS
     closed_as "$QA" "${!v}"
     f=$(owner)
     eq "with the stored retry gone ($v) the row stays for a session to read" "closed 0 1" "$(jq -r .state <<<"$f") $(answers) $(rows | jq length)"
+    n=$(next_of "$QA")
+    eq "  ... saying how the question closed, and the owner's choice" yes \
+        "$([[ $n == "nothing to do yet: your answer (yes) is not recorded, and the question "* && $n == *"it is not tried again"* ]] && [ "$n" = "$(jq -r .next <<<"$f")" ] && echo yes || echo "$n")"
+    owner > /dev/null
+    eq "  ... and the next pass leaves it so" "$n" "$(next_of "$QA")"
 done
 fresh
 typed_err "$QA" --words
@@ -409,6 +435,9 @@ closed_as "$QA" "$OTHER"
 f=$(owner)
 bash "$OA" --session "$SR" --ask-again "$QA" > /dev/null 2>&1
 eq "a closed row isn't asked again from here" 1 $?
+hist "$QA" true
+eq "  ... and stays closed, whatever koto reads later" "closed 0" "$(owner | jq -r .state) $(answers)"
+closed_as "$QA" "$OTHER"
 bash "$OA" --session "$SR" --end "$QA" --reason "read: the later answer is the owner's" > /dev/null 2>&1
 eq "  ... and a session ends it with a reason" "0 0" "$? $(rows | jq length)"
 owe

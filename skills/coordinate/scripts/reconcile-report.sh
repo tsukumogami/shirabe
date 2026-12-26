@@ -784,7 +784,7 @@ def changes_of($written):
                         (if (.fact.tries // null) != null then " (tries \(.fact.tries)" + (if (.fact.cause // "") != "" then ", last " + .fact.cause else "" end) + ")" else "" end)
                         + (if .fact.state == "waiting_session" then "; its retry waits on the session the owner answered in"
                            elif .fact.state == "withdrawn" then "; koto shows it withdrawn while the answer was owed"
-                           elif .fact.state == "closed" then "; koto shows it closed, not with this answer"
+                           elif .fact.state == "closed" then "; koto shows it closed, not shown to hold this answer"
                            elif .fact.state == "unconfirmed" then "; recorded, not yet confirmed"
                            elif .fact.state == "needs_reading" then "; not retried until the coordinator reads what was typed after it"
                            elif .fact.state == "kept" then "; koto refused it, and it is kept on this machine"

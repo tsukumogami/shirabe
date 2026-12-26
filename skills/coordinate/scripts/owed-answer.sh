@@ -34,7 +34,9 @@
 #      saying so, and a person ends it. Closed any other way, without an
 #      answer, with another one, or with one that no longer stands: closed.
 #      The row stays with the owner's choice and says how the question
-#      closed, and a session reads it and ends it with a reason.
+#      closed, also when no retry is stored any more, and a session reads it
+#      and ends it with a reason. It stays closed if koto later reads the
+#      question as open.
 #      Open, with the state one that stops retries (below): nothing runs.
 #   2. a typed reply (`--typed` in the retry) is never run from here: it is
 #      recorded only in the turn it is given in, so it is asked again. An
@@ -55,7 +57,8 @@
 #          says that it can't be told which of the two it is.
 #        exit 4, check `call-position-reused`: ask_again. koto refuses that
 #          pick every time, and it isn't kept on this machine.
-#        exit 1, field `key` with `raised_on`: ask_again. The question was
+#        exit 1, field `key` with `raised_on`: ask_again, also when an older
+#          command prints no `cause_kind` beside it. The question was
 #          raised on another machine, and only the owner can change what
 #          stands in the way, so the Next line says what they can do.
 #        a refusal carrying `kept`: kept. The answer is on this machine, and
@@ -253,10 +256,12 @@ next_line() { # next_line <state> <label>
     esac
 }
 
-# picked_on: the day the owner chose, from the error that was kept, or nothing
-# when it doesn't say. The row's own date is when the answer was added.
+# picked_on: the day the owner chose, in this machine's time zone, from the
+# error that was kept, or nothing when it doesn't say. The row's own date is
+# when the answer was added.
 picked_on() {
-    jq -r '.owed.picked_at // "" | strings | select(test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T")) | .[:10]' "$T/key.json" 2> /dev/null
+    jq -r '.owed.picked_at // "" | strings | select(test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T")) 
+        | (try (sub("\\.[0-9]+"; "") | fromdateiso8601 | strflocaltime("%Y-%m-%d")) catch .[:10])' "$T/key.json" 2> /dev/null
 }
 
 write_row() { # write_row <identity> <who> <state> <label>
@@ -397,6 +402,10 @@ set_state() {
 # A refusal says at its end what helps, so the cut leaves room for a long one.
 one_line() { jq -Rrs 'gsub("[[:space:][:cntrl:]]+"; " ") | sub("^ +"; "") | sub(" +$"; "") | if length > 1500 then .[:1497] + "..." else . end'; }
 
+# WHY_NOT: why an answer wasn't recorded, from a not_recorded error: the
+# message of what stopped it, else that one's code.
+WHY_NOT='.cause.message // .cause.code // .message // ""'
+
 # refusal <exit> <output>: what a retry that recorded nothing leaves: AS the
 # state, CAUSE, and for kept ROOT and RELAY. What the owner typed since goes to
 # $T/typed.json alone, for this run to print.
@@ -407,7 +416,7 @@ refusal() {
     field=$(jq -r '.field // "" | strings' "$T/refusal.json")
     message=$(jq -r '.message // "" | strings' "$T/refusal.json" | one_line)
     case "$rc" in
-        10) CAUSE=$(jq -r '.cause.code // "not_recorded"' "$T/refusal.json" 2> /dev/null)
+        10) CAUSE=$(jq -r "$WHY_NOT" "$T/refusal.json" 2> /dev/null | one_line)
             [ -n "$CAUSE" ] || CAUSE=not_recorded
             return ;;
         6) CAUSE="the write's outcome is unknown"; return ;;
@@ -427,7 +436,8 @@ refusal() {
     CAUSE=${message:-the retry exited $rc}
     case "$rc:$field" in
         1:turn | 1:records | 1:reply | 1:key | 9:*)
-            case "$(jq -r '.cause_kind // "" | strings' "$T/refusal.json")" in
+            # A command from before `cause_kind` says it with `raised_on`.
+            case "$(jq -r '.cause_kind // (if (.raised_on | type) == "string" then "refused" else "" end) | strings' "$T/refusal.json")" in
                 refused)
                     AS=ask_again
                     ! jq -e '.raised_on | type == "string"' "$T/refusal.json" > /dev/null 2>&1 || CAUSE=$ELSEWHERE ;;
@@ -441,7 +451,7 @@ refusal() {
 # attempt <identity> <holder>: one attempt, its fact in
 # $T/fact.json.
 attempt() {
-    local id=$1 holder=$2 label from hs rc out argv=() a state
+    local id=$1 holder=$2 label from hs rc out argv=() a state was
     TRIES=0 CAUSE="" NEXT="" ROOT="" RELAY=""
     rm -f "$T/typed.json"
     if ! lock "$id"; then
@@ -464,7 +474,15 @@ attempt() {
                     unlock; fact not_verified "the record's Work rows could not be read"; return
                 fi
                 if jq -e --arg id "$id" 'select(.item == $id)' "$T/standing" > /dev/null; then
-                    CAUSE="$CLOSED; no retry is stored for it on $holder, so the choice its row names can't be compared"
+                    [ "$CLOSED" != same ] || CLOSED="the question closed"
+                    CAUSE="$CLOSED; no retry is stored for it on this session, so the choice its row names can't be compared"
+                    # The row alone still names the choice, in its Next line.
+                    was=$(jq -r --arg id "$id" 'select(.item == $id) | .next' "$T/standing" | head -1)
+                    label=$(jq -Rr 'capture("your (earlier choice|answer) \\((?<l>.*?)\\) (is|was|could) ").l' <<< "$was" 2> /dev/null)
+                    NEXT=$(next_line closed "${label:-its option is not known here}")
+                    if [ "$was" != "$NEXT" ] && ! write_row "$id" "$holder" closed "${label:-its option is not known here}" 2> "$T/row.err"; then
+                        unlock; fact not_verified "the question closed, but its Work row could not be rewritten"; return
+                    fi
                     unlock; fact closed; return
                 fi
                 if jq -e '.answer != null and (.status // "in-effect") == "in-effect"' "$T/history.json" > /dev/null; then
@@ -497,7 +515,6 @@ attempt() {
             set_state "$id" "$holder" closed "$label"
             unlock; fact closed; return
         fi
-        local was
         was=$(jq -r '.state // ""' "$T/key.json")
         if drop_row "$id"; then
             "$KOTO" context remove "$holder" "$(key_of "$id")" > /dev/null 2>&1
@@ -511,7 +528,7 @@ attempt() {
     state=$(jq -r '.state // ""' "$T/key.json")
     # A stopped answer: nothing runs, but for the agent's own reading.
     case "$state" in
-        ask_again) NEXT=$(next_line ask_again "$label"); unlock; fact ask_again; return ;;
+        ask_again | closed) NEXT=$(next_line "$state" "$label"); unlock; fact "$state"; return ;;
         kept)
             ROOT=$(jq -r '.root // ""' "$T/key.json") RELAY=$(jq -r '.relay_command // ""' "$T/key.json")
             NEXT=$(next_line kept "$label"); unlock; fact kept; return ;;
@@ -558,11 +575,17 @@ attempt() {
     rc=$?
     if [ "$rc" != 0 ] && [ "$rc" != 7 ]; then
         refusal "$rc" "$out"
+        # An error kept before the prompt was found names neither the choice
+        # nor its day; a later one does.
+        jq -c --slurpfile r "$T/refusal.json" '($r[0] // {}) as $r
+            | .owed.chosen //= (($r.chosen | strings) // null) | .owed.picked_at //= (($r.picked_at | strings) // null)' "$T/key.json" > "$T/key.named" 2> /dev/null \
+            && [ -s "$T/key.named" ] && mv "$T/key.named" "$T/key.json"
         set_state "$id" "$holder" "$AS" "$label"
         unlock; fact "$AS"; return
     fi
     # 4. Confirm before the row leaves.
     wrote "$out"
+    CAUSE="the command says it is recorded, and koto doesn't show it yet"
     history "$id"
     if [ "$H_OK" = 1 ] && [ "$H_OPEN" = false ] && [ "$H_OUTCOME" != withdrawn ]; then
         if ! closing; then
@@ -576,7 +599,7 @@ attempt() {
         fi
         CAUSE="recorded in koto, but its Work row could not be removed"
     fi
-    save_key "$id" "$holder" unconfirmed
+    set_state "$id" "$holder" unconfirmed "$label" || save_key "$id" "$holder" unconfirmed
     unlock; fact unconfirmed "${H_WHY:-koto does not show it answered yet}"
 }
 
@@ -584,6 +607,10 @@ attempt() {
 asking() {
     local when
     when=$(picked_on)
+    if jq -e '.owed.retry | index("--words") != null' "$T/key.json" > /dev/null 2>&1; then
+        printf '  The new question names %s and says: "You typed a reply%s before, and that could not be recorded." Ask the owner to give it again, and never say or suggest that the first reply counts already.\n' "$1" "${when:+ on $when}"
+        return
+    fi
     printf '  The new question names %s and says: "You chose %s%s before, and that could not be recorded." Offer %s first, and never say or suggest that the first choice counts already.\n' \
         "$1" "$2" "${when:+ on $when}" "$2"
 }
@@ -619,14 +646,14 @@ add)
     [ -s "$T/owed.json" ] || refuse "$FILE is not a not_recorded error from shirabe question answer or settle, nor a key refusal with a retry"
     ID=$(jq -r '.identity // ""' "$T/owed.json")
     [[ $ID =~ $RE_IDENTITY ]] || refuse "the error names no question identity"
-    [ -n "$LABEL" ] || LABEL=$(jq -r '.chosen // ((.retry | index("--option")) as $i | if $i == null then "" else .retry[$i + 1] end) // ""' "$T/owed.json")
+    [ -n "$LABEL" ] || LABEL=$(one_line < <(jq -r '.chosen // ((.retry | index("--option")) as $i | if $i == null then "" else .retry[$i + 1] end) // ""' "$T/owed.json"))
     [ -n "$LABEL" ] || ! jq -e '.retry | index("--typed") != null' "$T/owed.json" > /dev/null || LABEL="the reply you typed"
     [ -n "$LABEL" ] || refuse "the error doesn't name the option the owner chose, so nothing was kept; run it again with --label <the option, in the words they saw>"
-    WHY=$(jq -r '.cause.code // .message // ""' "$T/owed.json" | one_line)
+    WHY=$(jq -r "$WHY_NOT" "$T/owed.json" | one_line)
     jq -c --arg l "$LABEL" --arg c "$WHY" --arg t "$(rd_now)" '{owed: ., label: $l, added: $t, tries: 0, cause: $c, state: "owed"}' \
         "$T/owed.json" > "$T/key.json" || die "jq failed"
     ctx_put "$SESSION" "$(key_of "$ID")" "$T/key.json" || die "cannot keep the retry on $SESSION"
-    write_row "$ID" "$SESSION" owed "$LABEL" || die "kept the retry on $SESSION, but the Work row wasn't written; run --add again"
+    write_row "$ID" "$SESSION" owed "$LABEL" || die "kept the retry on $SESSION, but the Work row wasn't written; run --add again, with --label in other words if the record refused these"
     echo "owed: $ID is not recorded yet; each reconcile and each turn tries it until koto holds it or refuses it for good"
     ;;
 ask)

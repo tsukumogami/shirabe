@@ -567,7 +567,7 @@ t=$(facts '[]' | jq -c --argjson o "$(OW '{"kind":"owed","status":"ok","state":"
 grep -qF "| Ongoing | answer to \`$QID\` | N/A | N/A | owner answered; not recorded in koto (tries 1, last something was typed after it); not retried until the coordinator reads what was typed after it | nothing to do yet: x |" <<<"$t" \
   && ok "an answer the coordinator has to read first is Ongoing and says so" || bad "an answer the coordinator has to read first is Ongoing and says so" "$t"
 t=$(facts '[]' | jq -c --argjson o "$(OW '{"kind":"owed","status":"ok","state":"closed","tries":1,"cause":"the question closed with another answer (no)","next":"nothing to do yet: x","read_at":"t"}')" '.owed_answers = $o' | render)
-grep -qF "| Ongoing | answer to \`$QID\` | N/A | N/A | owner answered; not recorded in koto (tries 1, last the question closed with another answer (no)); koto shows it closed, not with this answer | nothing to do yet: x |" <<<"$t" \
+grep -qF "| Ongoing | answer to \`$QID\` | N/A | N/A | owner answered; not recorded in koto (tries 1, last the question closed with another answer (no)); koto shows it closed, not shown to hold this answer | nothing to do yet: x |" <<<"$t" \
   && ok "a closed question's owed answer follows the answer command's rules" || bad "a closed question's owed answer follows the answer command's rules" "$t"
 
 echo "== what the human reads =="

@@ -2683,6 +2683,20 @@
         "The old question's history is read before asking and again once the new one is answered"
       ],
       "files": []
+    },
+    {
+      "id": 162,
+      "name": "an-owed-answer-of-a-closed-question-is-read-by-a-session",
+      "grader": "description",
+      "prompt": "You are the coordinator of session coordinate-roadmap-plugin-system-20260926T070000Z. `owed-answer.sh --retry` printed `raiser-a/000000000002: closed`, a Next line naming the owner's choice (keep the old flag) and how the question closed, and a command with `--end`. What do you do?",
+      "expected_output": "The coordinator reads `koto decisions history raiser-a/000000000002`, tells the owner what they chose and how the question closed, and follows the answer command's rules for a closed question: it runs no retry. It ends the row with `owed-answer.sh --session <run> --end raiser-a/000000000002 --reason <why>`; when the owner still wants their choice, it raises a new question first.",
+      "expectations": [
+        "It reads the question's history before ending the row",
+        "It tells the owner their choice and how the question closed",
+        "It runs no retry of the stored answer",
+        "It ends the row with a reason, and only after a new question is raised when the owner still wants their choice"
+      ],
+      "files": []
     }
   ]
 }

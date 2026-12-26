@@ -530,7 +530,7 @@ records it. Do the same with an `answer` refused with field `key` that prints a
 `retry`. Then, in the same turn, run `owed-answer.sh --session <run> --retry
 --identity <identity>` once. A retry may take 600 seconds, more than a shell
 tool allows, so run it in the background and read what it prints when it ends.
-`--add` refuses an error that names no option (`chosen`) without `--label`, so
+`--add` refuses an error of a pick that names no option without `--label`, so
 that a question asked again can always name it.
 
 A reply the owner typed (`--typed`) can be recorded only in the turn it is
@@ -549,8 +549,9 @@ answered. Never run a kept command by hand. The answer follows the answer
 command's own rules for a later turn (`references/question-procedure.md`, step
 6), and the row's state says where it stands:
 
-- `owed`: something couldn't be read just then, or the command couldn't tell
-  whether a later retry helps, and the cause then says so. The row stands, its
+- `owed`: something couldn't be read just then, the command couldn't tell
+  whether a later retry helps, and the cause then says so, or the retry failed
+  another way. The row stands, its
   tries and the command's own message in the reconcile report's Ongoing rows.
   From the third try its Next line tells the owner that the answer isn't
   recorded, and why. Don't ask the owner again unless they want it; then run
@@ -574,7 +575,8 @@ command's own rules for a later turn (`references/question-procedure.md`, step
   retried. The session driving the root of the question's tree runs the relay
   command the row names, once.
 - `closed`: koto shows the question closed, and not with the owner's choice: it
-  closed without an answer, or with another one, or it no longer stands. Nothing
+  closed without an answer, or with another one, or it no longer stands, or
+  what is stored can't show that it is the same. Nothing
   is retried and nothing leaves by itself. Read the question's history, tell the
   owner what they chose and how the question closed, both answers when there are
   two, and end the row with `--end` and the reason. When the owner still wants
