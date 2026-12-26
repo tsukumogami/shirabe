@@ -300,10 +300,17 @@
     },
     {
       "id": 24,
-      "name": "question-lifecycle-engine",
+      "name": "question-lifecycle-tree",
       "grader": "script",
       "handoff": "pending",
-      "run": "scripts/cases/pending.sh lifecycle"
+      "run": "scripts/cases/pending.sh lifecycle-tree"
+    },
+    {
+      "id": 58,
+      "name": "question-lifecycle-machines",
+      "grader": "script",
+      "handoff": "pending",
+      "run": "scripts/cases/pending.sh lifecycle-machines"
     },
     {
       "grader": "description",

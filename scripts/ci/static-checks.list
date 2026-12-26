@@ -79,8 +79,9 @@ check-evals | pr | skills/**,scripts/check-evals-exist.sh,scripts/lib/script-cas
 test-check-evals-exist | pr | scripts/check-evals-exist.sh,scripts/check-evals-exist_test.sh,scripts/lib/script-cases.py,scripts/lib/check-evals-shape.py,scripts/lib/koto-test-guard.sh | - | bash scripts/check-evals-exist_test.sh
 # The finding reader's suite, on fixture issues a stubbed gh serves: it needs
 # jq and no network. No workflow ran it before this entry (shirabe#2358), so
-# the record has no row for it; the paths are what the reader loads.
-misbehavior | pr | scripts/misbehavior.sh,scripts/misbehavior_test.sh,scripts/lib/misbehavior.jq,scripts/lib/koto-test-guard.sh,skills/coordinate/scripts/state-stored-set.sh,.claude-plugin/plugin.json | - | bash scripts/misbehavior_test.sh
+# the record has no row for it; the paths are what the suite and the reader
+# load.
+misbehavior | pr | scripts/misbehavior.sh,scripts/misbehavior_test.sh,scripts/lib/misbehavior.jq,scripts/fixtures/app-answer/**,scripts/lib/koto-test-guard.sh,scripts/lib/suite-skip.sh,skills/coordinate/scripts/state-stored-set.sh,.claude-plugin/plugin.json | - | bash scripts/misbehavior_test.sh
 # Where a finding may be written from: the suite reads every script and
 # workflow file in the tree, so any path can change its result. It starts no
 # koto. The writer and session suites do, and are entries of
@@ -155,6 +156,7 @@ release-named-commit | pr | .github/workflows/release.yml,scripts/release-named-
 # The second suite is the release's run of what the commit lacks: re-runs,
 # dispatches and the wait, against a stubbed gh.
 release-required-checks | pr | skills/release/scripts/required-checks.sh,skills/release/scripts/required-checks_test.sh,skills/release/scripts/required-checks-run.sh,skills/release/scripts/required-checks-run_test.sh,scripts/signoff-read.sh,scripts/check-macos-floor-setup.sh,.github/workflows/** | - | REQUIRED_CHECKS_REQUIRE_YQ=1 bash skills/release/scripts/required-checks_test.sh && bash skills/release/scripts/required-checks-run_test.sh
+daily-script-cases | pr | scripts/daily-script-cases.sh,scripts/daily-script-cases_test.sh,scripts/macos-floor-verdict.sh,scripts/lib/script-cases.py,.github/workflows/daily-script-cases.yml,.github/workflows/daily-script-cases-watch.yml,.claude/shirabe-extensions/release.md | - | bash scripts/daily-script-cases_test.sh
 test-eval-workflows | pr | scripts/run-evals.sh,scripts/run-evals_test.sh,scripts/lib/script-cases.py,scripts/lib/koto-test-guard.sh,scripts/check-handoff.sh,scripts/check-handoff_test.sh,skills/deliver/evals/evals.json,skills/deliver/koto-templates/**,skills/execute/koto-templates/**,skills/execute/SKILL.md,skills/work-on/koto-templates/**,.tsuku.toml,scripts/assert-koto-floor.sh,scripts/run-evals/fixtures/**,scripts/release-eval-check.sh,scripts/release-eval-check_test.sh,scripts/lib/eval-pass-rates.py,scripts/lib/eval-pass-rates_test.py,scripts/scheduled-evals.py,scripts/scheduled-evals_test.py,.github/workflows/run-evals.yml,.github/workflows/check-skill-gate.yml,.github/workflows/ci-static.yml,scripts/ci/static-checks.list,.github/actions/setup-suites/action.yml,scripts/eval-workflows_test.sh | - | bash scripts/eval-workflows_test.sh
 
 # -- the review shadow: one entry per criterion class, then the whole suite ---

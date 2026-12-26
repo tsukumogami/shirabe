@@ -95,6 +95,9 @@ yourself with `koto context get <session> <key>`; never write one by hand.
 | `coord/start_brief.json` | `{label, path, digest}`: the brief a fresh start was given with `--brief`, as the opener checked it, kept for the seed because a fresh run holds no record yet; not a record key, so a carry doesn't copy it | `coordinate-open.sh`, on a fresh start; read by `state-open.sh` after each seed it makes, which passes the stored label, path and digest unchanged to `state-stored-set.sh --host`, and that writes `record/host`'s `briefs:<label>` and `briefs-digest:<label>` |
 | `coord/predecessor`, `chain/parent` | the name of the run this one carried, took over, or was started from by a brief naming a run of its own scope, written whole with no newline; `chain/parent` is koto's hierarchy join, so koto keeps the run while the earlier run's hierarchy is alive, and the earlier run is never a dispatched-by link, which is kept for the run's route (the one session a question it passes up goes to) | `coordinate-open.sh` (`join_pred`); read by `state-read.sh --predecessors`, `coord-log.sh chain-start` and `state-open.sh`'s successor settle, which also accept a run opened before the join, whose dispatched-by link names a run of its own scope |
 | `coord/carried-by` | written in a run a carry replaced: the name of the run that carried it, written whole with no newline, after the copy is checked and before the carried run is cancelled, and removed again when that cancel fails. A worker the carried run dispatched still names it as its dispatcher, and `shirabe question raise` with no `--to`, finding that dispatcher cancelled, reads this key and sends the question to the run that carried it (or, when that run is cancelled too, on along its own key or to its own dispatcher) | `coordinate-open.sh` (`carry_point`, `carry_unpoint`); read by `shirabe question raise` and `question pass-up` |
+| `coord/dispatch_owed/<topic>.json` | `{owed, return_path, name, harness_id, dispatch_id, launched, opened_at, roadmap, document}`: what a confirmed launch still does once its holding reads `dispatched`, written before that row because only the launching run holds niwa's output; `{owed: false, return_path}` once it is all done. A run started again on a `dispatched` holding whose marker is still owed does those steps; one on a `dispatching` holding whose worker niwa lists takes the ids niwa printed from the marker when it is there | `dispatch-worker.sh` |
+| `coord/retired/<topic>.json` | `{owed, at, row, check, outside_text, nopr_end, offpath_end, entry}`: the row a retirement removes and what follows its removal (the leg's release, the entry), written before the row goes; `owed` is false once it is all done, and from the start when nothing follows the row. `--retire` run again with no row finishes what is owed, or succeeds and writes nothing, unless a cut inside the record's write left `record/meta`'s `pending` mark, which it writes the record again to clear | `state-holding.sh --retire` |
+| `coord/land_merge.json` | `{landed: "<owner>/<repo>#<n>", sha}`: the merge whose `landed` event went out, so a run started again doesn't send it twice; written after the event, so a run cut between the two sends it again | `land-merge.sh` |
 
 Any section key may also be written by the core's carry: `state-open.sh`
 seeding a new run or carrying a predecessor's state, `coordinate-open.sh`
@@ -996,8 +999,10 @@ record's write lock, a file in the session's directory that every writer on
 the host takes, so two writers can't both pass the compare: one that finds
 the lock held waits for it, then compares, and one still waiting after
 `CORE_LOCK_WAIT` seconds (60) is refused `record-changed` too. A refusal is
-re-read and redone, never dropped. A lock whose holder is gone is taken over,
-and a `pending` mark left while no writer holds the lock is a writer that
+re-read and redone, never dropped. A lock whose holder is gone is taken over:
+no process has its id, or the one that has it started after the lock was
+taken. A lock a live holder keeps stays held however old it is. A `pending`
+mark left while no writer holds the lock is a writer that
 stopped part way: readers read past it and the next write replaces it.
 Every pull request in
 the record is a link. Follow the host repository's conventions (its
@@ -1322,7 +1327,10 @@ tell whether a result came from the worker this leg was given to:
 `harness_id`, the id niwa's `Dispatched session` line names, and
 `dispatch_id`, niwa's dispatch id from its listing, which only
 `dc_rebriefed_leg` compares, to set aside a leg from an earlier dispatch.
-`dispatch-worker.sh` writes both at the launch's confirm, before it exits,
+`dispatch-worker.sh` writes both at the launch's confirm, before it exits
+(a run cut after it wrote `coord/dispatch_owed/<topic>.json` leaves them to
+the run started again, which takes them from there; one cut before that
+write keeps no harness id),
 each only when it matches its pattern in dispatch-common.sh; a launch with no
 `Dispatched session` line is reported and keeps no harness id. When the same
 worker moves to a new leg (a re-leg, a re-leg after an import, a re-brief, an

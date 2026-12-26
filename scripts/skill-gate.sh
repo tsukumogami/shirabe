@@ -18,8 +18,10 @@
 #     own scripts/ selects that skill and is not a shared path;
 #   - `python3 scripts/lib/script-cases.py --all` once, last, when a changed
 #     path is under scripts/, references/ or koto-templates/ at the root,
-#     since any skill's cases can depend on those. The suites part leaves
-#     this out.
+#     since any skill's cases can depend on those, or is the gate's own
+#     workflow, .github/workflows/check-skill-gate.yml, so a change to how
+#     the gate runs is tried on every case before it merges. The suites part
+#     leaves this out.
 #
 # The suites part (SKILL_GATE_PART=suites) selects more widely, because it is
 # the one place a skill's script suites run on Linux: a skill is also selected
@@ -245,7 +247,7 @@ else
                     printf '%s\n' "$name" >>"$T/skills" || scratch_lost "write skills"
                 fi
                 ;;
-            scripts/*|references/*|koto-templates/*)
+            scripts/*|references/*|koto-templates/*|.github/workflows/check-skill-gate.yml)
                 SHARED=1
                 ;;
         esac
