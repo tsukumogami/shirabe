@@ -744,7 +744,7 @@ That is three requests a pull request (a fourth, the head's workflow runs,
 when a check looks failed, so that a run a later one replaced isn't taken for
 a failure, by the board's own rule), read once every five minutes for up
 to ten pull requests and five minutes more per further ten: at most 360
-requests an hour, plus 12 for each red pull request at that pace, and one
+requests an hour, plus 12 for each one listing a red check at that pace, and one
 early read after each checks or checks-error line,
 since the next watcher reads at once unless a used-up quota is being waited
 out or a newly linked pull request just made the interval longer; one armed

@@ -113,8 +113,9 @@ EOF
 # route still answering; $WW/runs.body and $WW/status.body are the whole body
 # of that route's answer, in place of the fixture's, $WW/runs.only naming the
 # one head it is for. $WW/flows.json is the answer on the head's workflow runs,
-# which checks-read.sh reads only for a head that looks failed, $WW/flows.502
-# and $WW/flows.refuse a server error and a refusal there. $WW/ghslow holds how
+# which checks-read.sh reads only for a finished head that lists a red GitHub
+# Actions check. $WW/flows.502, $WW/flows.quota and $WW/flows.refuse are a
+# server error, a used-up quota and a refusal there. $WW/ghslow holds how
 # many seconds every call takes.
 # $WW/ghhang holds how many calls from here on don't return, each one's process id
 # going into $WW/hung; they give up after 50 seconds, so a watcher with no
@@ -182,6 +183,7 @@ case "$route" in
             | {sha: $h, total_count: length, statuses: .}' "$WW/prs.json" | pages ;;
     repos/*/actions/runs\?head_sha=*)
         [ -e "$WW/flows.refuse" ] && { echo "gh: Resource not accessible by personal access token secret-body-text (HTTP 403)" >&2; exit 1; }
+        [ -e "$WW/flows.quota" ] && { echo "gh: API rate limit exceeded for user. secret-body-text (HTTP 403)" >&2; exit 1; }
         [ -e "$WW/flows.502" ] && { echo "gh: Bad Gateway secret-body-text (HTTP 502)" >&2; exit 1; }
         [ -e "$WW/flows.json" ] || { echo "gh stub: no workflow runs in the fixture: $route" >&2; exit 9; }
         pages < "$WW/flows.json" ;;
@@ -680,11 +682,17 @@ pr "$PRW" OPEN "$SHA_HEAD" "$(act 101 build failure $T1)" "$(act 102 build succe
 flows "$(flow 101 7 pull_request completed failure $T1)" "$(flow 102 7 pull_request completed success $T2)"
 touch "$WW/flows.502"
 head_reads "workflow runs that can't be read (HTTP 502) are no finish" none 4
-rm -f "$WW/flows.502" "$WW/gh.calls"; touch "$WW/flows.refuse"
+rm -f "$WW/flows.502" "$WW/gh.calls"; touch "$WW/flows.quota"
+head_reads "  ... nor is a used-up quota there" none 4
+rm -f "$WW/flows.quota" "$WW/gh.calls"; touch "$WW/flows.refuse"
 head_reads "  ... and runs GitHub refuses the token leave the head failed" failed 4
 rm -f "$WW/flows.refuse" "$WW/gh.calls"
 jq -c '.total_count = 3' "$WW/flows.json" > "$WW/flows.new" && mv "$WW/flows.new" "$WW/flows.json"
 head_reads "  ... and a list shorter than GitHub's own count is no finish" none 4
+fresh "$ONE"
+pr "$PRW" OPEN "$SHA_HEAD" "$(act 101 build failure $T1)" "$(act 102 build success $T2)"
+flows "$(flow 101 7 pull_request completed failure $T1 | jq -c 'del(.workflow_id)')" "$(flow 102 7 pull_request completed success $T2)"
+head_reads "  ... nor is a run listed without its workflow" none 4
 fresh "$ONE"
 pr "$PRW" OPEN "$SHA_HEAD" "$(act 101 build cancelled $T1 | jq -c 'del(.id)')" "$(act 102 build failure $T2 | jq -c 'del(.id)')"
 flows "$(flow 101 7 pull_request completed cancelled $T1)" "$(flow 102 7 pull_request completed failure $T2)"

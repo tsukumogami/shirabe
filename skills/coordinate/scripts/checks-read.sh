@@ -4,7 +4,7 @@
 # (checks-facts.sh) share, so both read a finish the same way and write the
 # same signature. docs/designs/current/DESIGN-cf1-manager-wait.md.
 #
-# The read goes through three REST routes, never GraphQL: a token that can
+# The read goes through four REST routes, never GraphQL: a token that can
 # read pull requests can be refused the GraphQL statusCheckRollup ("Resource
 # not accessible by personal access token") while it reads these.
 #
@@ -12,7 +12,8 @@
 #   GET repos/<owner>/<repo>/commits/<head>/check-runs?per_page=100   every page
 #   GET repos/<owner>/<repo>/commits/<head>/status?per_page=100       every page, .statuses
 #   GET repos/<owner>/<repo>/actions/runs?head_sha=<head>&per_page=100       every page,
-#       only for a head that looks failed (A replaced run, below)
+#       only for a finished head that lists a red GitHub Actions check (A
+#       replaced run, below)
 #
 # A pull request whose merged_at is set reads MERGED, one GitHub calls closed
 # reads CLOSED, and neither has its checks read. An open one's checks are
@@ -52,26 +53,30 @@
 #     any other. Runs GitHub refuses this token are none: nothing says a check
 #     was replaced, so the head stays failed;
 #   - the latest completion time is still the latest among all the head's
-#     checks, so a finish keeps its signature whether or not a run was replaced.
-# A green head costs the three calls, and a red one a fourth at each read of it.
+#     checks, so leaving a run out never moves it. A result it changes is a new
+#     signature, as any change of result is.
+# A finished head that lists a red GitHub Actions check, replaced or not, costs
+# a fourth call at each read of it. Every other head costs three.
 # Which runs count as replaced is the board's answer but for what a check run
 # doesn't say: whether any of its steps ran, and which attempt it is from.
 # Where that leaves a doubt the failure stays, since a wrong pass is worse than
 # a second look:
-#   - a cancelled check, or a red one in a cancelled run, never answers for an
-#     earlier failure here. The board lets one whose steps ran do so (#3392),
-#     so a head whose job failed, was cancelled midway and then skipped is
-#     failed here and verified there. A cancelled run still drops out once
-#     replaced, and a later run of the job that wasn't cut short still clears
-#     the failure;
+#   - a check that was cancelled, or that failed or timed out in a cancelled
+#     run, never answers for an earlier failure here. The board lets one whose
+#     steps ran do so (#3392), so a head whose job failed, was cancelled midway
+#     and then skipped is failed here and verified there. A cancelled run still
+#     drops out once replaced, and a later run of the job that wasn't cut short
+#     still clears the failure;
 #   - a red check left by an earlier attempt of the same run counts here for
 #     as long as GitHub lists it;
 #   - a check something else put in a run's suite through the API, a test
 #     report say, is no job of that run and never drops out with it. A job's
 #     link ends in /job/<id>.
 # The board also judges what this read doesn't: a job that never ran, one with
-# no step that succeeded, a required check that is missing. The result here is
-# a signal, and the board is read before any merge.
+# no step that succeeded, one that ended stale or neutral, a required check
+# that is missing. And it calls a head with a definite failure unverified while
+# another run is still going, where this read waits for that run. The result
+# here is a signal, and the board is read before any merge.
 #
 # cr_read <repo> <num> <dir>
 #   Reads the pull request. On 0 it writes <dir>/cr.row, one tab-separated
@@ -81,10 +86,12 @@
 #   clean). Returns 1 on a failure a later read may get past: a rate limit
 #   (cr_quota, below), HTTP 5xx, no HTTP status at all (the network, a
 #   deadline), or an answer of another shape or cut short: every page has to
-#   list what it should, and the runs and the statuses read have to number the
-#   total_count GitHub gives, or a check left out could hide a failure.
+#   list what it should, and the check runs, the statuses and the workflow
+#   runs read have to number the total_count GitHub gives, or one left out
+#   could hide a failure.
 #   CR_DETAIL is then `shape`. Returns 2 when GitHub refused the read: HTTP
-#   401, 404, a 403 that is no rate limit, or any other 4xx. On any other 1
+#   401, 404, a 403 that is no rate limit, or any other 4xx, but for the
+#   workflow runs: the head then stays failed and it returns 0. On any other 1
 #   and on 2 CR_DETAIL is set to `gh-exit-<n>[,http-<code>]` (exit `x` when
 #   the runner doesn't record it), CR_HTTP to the HTTP status or empty, and
 #   CR_HEAD to the head when the pull request read had answered one before a
@@ -111,7 +118,8 @@
 # call. The default, cr_gh, runs gh once and writes both; checks-facts.sh sets
 # CR_GH to its deadline-bound runner, which writes no headers, so there
 # cr_quota goes by the status and the message alone. A 403 that only its
-# headers show to be a used-up quota is then a refused read to checks_facts.
+# headers show to be a used-up quota is then a refused read to checks_facts,
+# and on the workflow runs a head left failed.
 #
 # CR_BOUND, empty by default, names a function cr_gh runs gh through, as
 # `"$CR_BOUND" gh <args>`: wait-watch.sh's puts a deadline on the call. A call
@@ -285,9 +293,9 @@ cr_read() {
         if [ "$rc" -eq 0 ]; then
             cr_replaced "$dir" || { CR_DETAIL=shape; return 1; }
         else
-            cr_fail "$dir/cr.flows" && rc=0 || rc=$?
+            cr_fail "$dir/cr.flows" || rc=$?
             [ "$rc" -eq 2 ] || return 1
-            CR_DETAIL= CR_HTTP= CR_HEAD=
+            CR_DETAIL= CR_HTTP=
         fi
     fi
     jq -r .row "$dir/cr.joined" > "$dir/cr.row" && jq -c .failed "$dir/cr.joined" > "$dir/cr.failed.json" \

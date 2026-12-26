@@ -16,8 +16,8 @@
 # 4xx, each run's listing has its own bound (BOARD_RUN_SECS) and a run past it
 # is named unread, and a green job GitHub lists no steps for is noted, its
 # log never read. checks-read.sh, the manager's own read, is held to the
-# board's answer on every fixture about a later run. Retry and timing tests
-# write per-call stand-in files
+# board's answer on the later-run-* and cancelled-run-* fixtures, but for the
+# one known to differ (#3392). Retry and timing tests write per-call stand-in files
 # (<key>.rc.N, .err.N, .out.N, .sleep) into $GH_BOARD_DIR after bt_board, and
 # run with GH_RETRY_DELAYS="0 0 0" so a retry waits for nothing.
 #

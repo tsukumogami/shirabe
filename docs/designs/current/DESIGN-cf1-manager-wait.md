@@ -238,9 +238,10 @@ event superseded. The rule is `board-verdict.sh`'s, in one program both use,
 or that ended red in a cancelled run, never answers for an earlier failure,
 since the list doesn't say whether the job had started, and a false pass is
 worse than a second look. The script's header names the other differences. A
-green head still costs three
-requests. A red one costs a fourth at each read, about 12 more an hour for each
-red pull request at the five-minute pace, and that part isn't in the 360.
+finished head that lists a red GitHub Actions check, replaced or not, costs a
+fourth request at each read, about 12 more an hour for each such pull request at
+the five-minute pace, and that part isn't in the 360. Every other head still
+costs three.
 
 Holdings are now read again just before each paced read, which costs no
 GitHub request, so a pull request linked mid-wait is read within about six
@@ -615,7 +616,7 @@ file, the time of its last read, is the host's own.
 
 - One read every five minutes per manager is a standing GitHub read even
   when no check is running. Mitigation: it is three requests a pull request,
-  36 an hour for one and 48 while its head is red, and it stops until the time
+  36 an hour for one and 48 while its finished head lists a red check, and it stops until the time
   GitHub names once the quota is used up.
 - The manager still has to arm the watcher; a session that ignores its own
   directive can still idle. Mitigation: the `--check` line on every visit

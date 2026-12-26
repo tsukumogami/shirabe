@@ -241,11 +241,12 @@ READ_MAX=$(secs "${WAIT_WATCH_READ_MAX_SECS:-}" 900)
 # paced: the read interval for the pull requests tracked now ($T/tracked,
 # rewritten by each Holdings re-read). The budget is the design's: at most
 # 360 GitHub requests an hour from one watcher (DESIGN-cf1-manager-wait.md,
-# Decision Drivers). A read costs three requests a pull request, the three
-# routes cr_read calls in checks-read.sh; change PR_REQUESTS if that changes.
-# The fourth it makes for a head that looks failed isn't counted: it is one
-# request a read, 12 an hour at the base, for each such pull request, which
-# lasts only until its worker pushes, and a used-up quota pauses the reads.
+# Decision Drivers). A read costs three requests a pull request, the routes
+# cr_read in checks-read.sh calls for every head; change PR_REQUESTS if that
+# changes. The fourth, for a finished head that lists a red GitHub Actions
+# check, replaced or not, isn't counted: it is one request a read, 12 an hour
+# at the base, for each such pull request until it has a new head or closes,
+# most heads have none, and a used-up quota pauses the reads.
 # At the five-minute base, 360 an hour is thirty requests a read, ten pull
 # requests, so the interval is READ_BASE * ceil(n / PRS_PER_READ), and
 # READ_BASE for ten or fewer (which also keeps n=0 from giving 0). Above 30
