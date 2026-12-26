@@ -721,6 +721,28 @@ mkdir -p "$KOTO_BOARD_DIR/unreadable"; touch "$KOTO_BOARD_DIR/unreadable/$SECOND
 bt_report "$S" w "$(bt_round)"
 bash "$LC" --session "$S" --repo acme/widgets --no-seal >/dev/null 2>&1
 eq "the second unit's session can't be read: exit 2, never the next place" 2 $?
+# The same worker, idle after its first unit and given the second by message:
+# the holding returns by message and the stamped leg's child is the first
+# unit's run (#2656).
+# reused [round-json]: that run holds the round given, else the first unit's.
+reused() {
+    rebriefed_case w "${1:-$(bt_round "$OLD" | bt_of feat/first 11)}"
+    holding '.unit = "#12"'
+    rm -rf "$KOTO_BOARD_DIR/sessions/$SECOND" "$KOTO_BOARD_DIR/status" "$KOTO_BOARD_DIR/unreadable"
+    jq -nc --arg a "$OLD" '{parents: [{sha: $a}]}' > "$GH_BOARD_DIR/commit-$H.out"
+}
+reused
+bt_child "$SECOND" "$(bt_round)"
+eq "a worker reused by message: the second unit's own session lands it" "permit 12 $H session $SECOND" "$(token) $(evsrc) $(evsession)"
+reused
+bt_report "$S" w "$(bt_round)"
+eq "  ... and so does the round its report carried" "permit 12 $H report" "$(token) $(evsrc)"
+reused
+eq "  ... and with neither, the first unit's round is refused by name" other-unit:acme/widgets#11 "$(token >/dev/null; reason)"
+reused "$(bt_round "$OLD" | bt_old)"
+bt_child_log issue_12 11 "" acme/widgets
+bt_report "$S" w "$(bt_round)"
+eq "  ... a first round from before rounds named their unit doesn't hide the report either" "permit 12 $H report" "$(token) $(evsrc)"
 
 echo "== whose round it is =="
 leg_case "$(bt_round | jq -c '.unit.repo = "Acme/Widgets"')"

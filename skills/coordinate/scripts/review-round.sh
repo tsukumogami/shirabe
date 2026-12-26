@@ -18,6 +18,22 @@
 # step holds to that jury's size and to a pull request of that skill's
 # documents. It is stored with the round.
 #
+# The stored round also says which unit it is of, since one worker can take
+# several and the land step uses a round only for its own unit's pull request:
+#
+#    "unit": {"repo": "<owner>/<repo>", "branch": "<the checked-out branch>",
+#             "issue": "<owner>/<repo>#<n>"}
+#
+# This script writes it, from the checkout it is run in: the repository of the
+# `origin` remote and the branch checked out, and only when that branch holds
+# the reviewed head. The issue is the session's own (its ISSUE_NUMBER, in its
+# ISSUE_REPO or else that repository), left out when the session has none or
+# can't say. A `unit` in the round as given is dropped. When the checkout
+# doesn't settle it, the round is stored without a unit and one notice on
+# stderr says why: the land step then has only the session or the report to
+# tell the unit by, and refuses the round when they don't. So run it in the
+# worker's checkout, on the branch the pull request is from.
+#
 # It is judged by panel-evidence.sh --round before anything is written, so a
 # round the land step would call malformed is refused here, with the rule it
 # breaks, rather than stored. A well-formed round is stored as the session's
@@ -254,14 +270,39 @@ else
     cat "$IN" > "$T" || exit 2
 fi
 
+# A unit the round came with is dropped before it is judged, too.
+jq -c 'if type == "object" then del(.unit) else . end' "$T" > "$T.seats" 2>/dev/null && cat "$T.seats" > "$T"
 EV=$(bash "$HERE/panel-evidence.sh" --round "$T") || { echo "$PROG: the round couldn't be judged" >&2; exit 2; }
 if [ "$(printf '%s' "$EV" | jq -r .status)" != ok ]; then
     echo "$PROG: $(printf '%s' "$EV" | jq -r '"malformed \(.reason) row \(.row)"')" >&2
     exit 1
 fi
-# The stored copy is the round as given, compacted, so the land step parses
-# exactly what was judged here.
-jq -c . "$T" | "$KOTO" context add "$SESSION" review_round.json >/dev/null || {
+
+# round_unit <reviewed head>: the unit the checkout says the round is of, as
+# JSON, or nothing with a notice on stderr (the header has the rule).
+round_unit() {
+    local head=$1 slug="^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$" repo branch why="" vars
+    repo=$(git remote get-url origin 2>/dev/null | sed -E 's#/$##; s#\.git$##; s#^.*[:/]([^/:]+/[^/:]+)$#\1#')
+    branch=$(git symbolic-ref --quiet --short HEAD 2>/dev/null)
+    if ! [[ $repo =~ $slug ]]; then why="there is no checkout here whose origin names a repository"
+    elif [ -z "$branch" ]; then why="no branch is checked out here"
+    elif ! git merge-base --is-ancestor "$head" HEAD 2>/dev/null; then why="branch $branch doesn't hold $head"
+    fi
+    if [ -n "$why" ]; then
+        echo "$PROG: the round is stored without its unit, because $why; the land step may not be able to tell whose it is. Check out the reviewed branch and record it again" >&2
+        return
+    fi
+    vars=$(bash "$HERE/coord-log.sh" vars --session "$SESSION" 2>/dev/null) || vars='{}'
+    jq -nc --arg r "$repo" --arg b "$branch" --argjson v "$vars" '
+        ($v.ISSUE_NUMBER // "" | tostring) as $n
+        | ($v.ISSUE_REPO // "" | tostring | if . == "" then $r else . end) as $ir
+        | {repo: $r, branch: $b}
+          + (if ($n | test("^[0-9]+$")) and ($ir | test("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")) then {issue: "\($ir)#\($n)"} else {} end)'
+}
+UNIT=$(round_unit "$(printf '%s' "$EV" | jq -r .reviewed_head)")
+# The stored copy is the round as given, compacted, with the unit this script
+# read in place of any it came with.
+jq -c --argjson u "${UNIT:-null}" '. + (if $u == null then {} else {unit: $u} end)' "$T" | "$KOTO" context add "$SESSION" review_round.json >/dev/null || {
     echo "$PROG: could not store review_round.json in $SESSION" >&2; exit 2; }
 
 # The telemetry, best effort (the header says why). koto's own message is

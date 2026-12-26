@@ -230,6 +230,7 @@ issue_json() { # issue_json <repo> <n>: gh issue view's shape
 pr_json() { # pr_json <repo> <n>|all: gh pr view's shape
     jq -c --arg r "$1" --arg n "$2" '[.prs[]? | select(.repo == $r and ($n == "all" or (.number | tostring) == $n))
         | {number, title, body, state, isDraft, isCrossRepository, baseRefName, headRefName, headRefOid,
+           headRepository: {name: (.repo | split("/")[1]), nameWithOwner: .repo},
            url: "https://github.com/\(.repo)/pull/\(.number)", author: {login: .author},
            mergeStateStatus: (.mergeStateStatus // "UNKNOWN"), mergedBy: (if .mergedBy then {login: .mergedBy} else null end)}
           + (if .mergedAt then {mergedAt} else {} end)

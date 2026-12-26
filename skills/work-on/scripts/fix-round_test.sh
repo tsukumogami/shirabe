@@ -324,12 +324,12 @@ jq -n --arg h "$FIX_HEAD" '{reviewed_head: $h, seats: [
     {seat: "maintainer", model: "m", run: "run-m1", verdict: "pass"},
     {seat: "pragmatic", model: "m", run: "run-p1", verdict: "pass"}]}' > "$W/round.json"
 for s in par.kid "$R1"; do
-    OUT=$(bash "$REVIEW_ROUND" record --session "$s" "$W/round.json" 2>&1); RC=$?
+    OUT=$(bash "$REVIEW_ROUND" record --session "$s" "$W/round.json" 2>"$W/round.err"); RC=$?
     if [[ $RC -eq 0 && "$OUT" == "recorded 3 seats at $FIX_HEAD" ]] \
        && [[ $(koto context get "$s" review_round.json | jq -r .reviewed_head) == "$FIX_HEAD" ]]; then
         pass "review-round.sh records the round at the fix head in $s ($(state_of "$s"))"
     else
-        fail "review-round.sh in $s: rc=$RC out=[$OUT]"
+        fail "review-round.sh in $s: rc=$RC out=[$OUT] stderr=[$(cat "$W/round.err")]"
     fi
 done
 
