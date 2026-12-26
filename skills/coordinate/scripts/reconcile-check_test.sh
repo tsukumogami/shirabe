@@ -579,6 +579,11 @@ new_case escalated-content-fails
 serve koto-history 1 "$OPEN_H"
 fail_with koto-content 1 4 '{"code":"decision_not_found"}'
 expect "a content read koto refuses gives no wording, not a refusal" '.status == "ok" and .open == true and .wording == null' "$(run escalated --identity "$QID")"
+new_case escalated-content-incomplete
+serve koto-history 1 "$OPEN_H"
+serve koto-content 1 '{"code":"invalid_decision","command":"decisions content read","field":"identity","reason":"content_mismatch"}'
+fail_with koto-content 1 2
+expect "content koto refuses as incomplete gives no wording, and the question still reads open" '.status == "ok" and .open == true and .wording == null' "$(run escalated --identity "$QID")"
 new_case escalated-content-slow
 CONTENT_HELD=$CASE
 serve koto-history 1 "$OPEN_H"

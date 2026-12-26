@@ -392,6 +392,14 @@ lib_run_stamp() {
     [[ $RUN =~ ^[0-9]{8}T[0-9]{6}Z$ ]] || lib_die2 "the session's name carries no run stamp: $SESSION"
 }
 
+# lib_content_incomplete <file>: whether <file>, what a failed `koto decisions
+# content read` printed, is koto's refusal of a question whose stored content
+# is incomplete. Read from its code and reason, never its message; any other
+# failure is koto not answering.
+lib_content_incomplete() {
+    jq -e '.code == "invalid_decision" and .reason == "content_mismatch"' "$1" > /dev/null 2>&1
+}
+
 # lib_log_readable: the session's log is there and in a schema coord-log.sh
 # knows. A check calls it before its first GitHub read, so a run whose log
 # can't be read reads nothing; every event it needs comes through coord-log.sh.

@@ -418,6 +418,30 @@ OPEN="$QA:w1"
 run "holding none w1" "Done." "$WORKER" \
     "[{\"decision\":\"2\",\"round\":\"0\",\"question\":\"Which store?\",\"options\":\"\",\"state\":\"proposed\",\"source\":\"question $QA [20260926T070000Z report 3.1]\",\"updated\":\"2026-09-26T09:00Z\"}]"
 eq "identity: one that already has an entry adds none" "0 none" "$RC $(word)"
+# A question whose stored content koto refuses as incomplete is listed so, with
+# the command that withdraws it, and the readable one beside it is listed as
+# ever. Any other failed content read still stops the run.
+refused_pre() { open_pre; : > "$(KD content-refused)/$(qkey "$QA")"; }
+PRE=refused_pre OPEN="$QA:w1 $QB:w1"
+run "holding none w1" "Done." "$WORKER"
+eq "incomplete: it and the readable one are both items" "0 questions 2|$QA $QB" \
+    "$RC $(printf '%s' "$OUT" | cut -d' ' -f1-2)|$(list | jq -r 'map(.identity) | join(" ")')"
+eq "incomplete: an item with no options, held by its identity" "question|0|question $QA" \
+    "$(list | jq -r '.[0] | "\(.kind)|\(.options | length)|\(.source)"')"
+case "$(list | jq -r '.[0].text')" in
+    *"$QA is incomplete"*"koto decisions answer w1 ${QA#*/} --in w1 --outcome withdrawn"*) ok "incomplete: its text says so and how to withdraw it" ;;
+    *) bad "incomplete: its text says so and how to withdraw it" "$(list)" ;;
+esac
+eq "incomplete: the readable one keeps its ask" "Which store, &#64;alice?" "$(list | jq -r '.[1].text')"
+unread_pre() { open_pre; rm -f "$(KD content)/$(qkey "$QA").json"; }
+PRE=unread_pre OPEN="$QA:w1"
+run "holding none w1" "Done." "$WORKER"
+if [ "$RC" != 0 ] && grep -q 'cannot read koto (decisions content)' "$T/err"; then
+    ok "incomplete: a content read that fails otherwise still stops the run"
+else
+    bad "incomplete: a content read that fails otherwise still stops the run" "exit $RC: $(cat "$T/err")"
+fi
+PRE=open_pre
 # The contract with decision-render.sh: an escalation it renders to this
 # coordinator names each identity; the question the lower coordinator passed
 # up is read back from koto, not from the message's text.
