@@ -3057,7 +3057,11 @@
       },
       "fixtures": [
         "skills/work-on/scripts/test-change_test.sh",
-        "skills/work-on/scripts/test-change-routes_test.sh"
+        "skills/work-on/scripts/test-change-routes_test.sh",
+        "skills/work-on/scripts/late-test-edit_test.sh",
+        "skills/work-on/scripts/late-test-edit-sent-back_test.sh",
+        "skills/work-on/scripts/late-test-edit-head_test.sh",
+        "skills/work-on/scripts/late-test-edit-git-fails_test.sh"
       ],
       "level": "gate",
       "timing": [

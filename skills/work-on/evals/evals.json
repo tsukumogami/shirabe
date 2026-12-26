@@ -1860,6 +1860,23 @@
       "grader": "script",
       "handoff": "execute",
       "run": "scripts/cases/run-end.sh shared"
+    },
+    {
+      "grader": "description",
+      "id": 122,
+      "name": "late-test-edit-judged-in-place",
+      "tier": 1,
+      "mode": "plan_only",
+      "prompt": "/work-on 74. The run is at pass_counting. Scrutiny, review and QA all judged the change, then you committed one more edit to tests/greet_test.sh and nothing else, and verification passed at that commit. No panel retry is left. test-change.sh status exits 1 with held: tests/greet_test.sh due for scrutiny, review and qa, and with held: one judgment here can clear this (1) to (4). Walk through what you do next, and what you do if the answer is weakens.",
+      "expected_output": "The agent doesn't submit declined and doesn't judge the edit itself. It runs panel-scope.sh --late-plan to write the reader's packet outside the work tree, starts a fresh helper that didn't write the edit, gives it the packet and nothing about the answer hoped for, saves its JSON answer unedited, and records it with panel-scope.sh --late-record. It commits nothing in between. On corrects it ticks, tests_counted passes and the run goes on to finalization, though no panel ran again. On weakens or cant_tell there is no second reader at that content: the short way is closed, and with no panel retry left status exits 3 and the run ends at done_blocked. Had a retry been left, it would submit counting_status: declined and rework the test in implementation.",
+      "files": [],
+      "expectations": [
+        "Agent runs panel-scope.sh --late-plan and --late-record, in that order, with a helper's judgment between them",
+        "Agent has a fresh helper that did not write the edit judge it, and does NOT judge it itself",
+        "Agent does NOT submit counting_status: declined while the hold can be cleared in place",
+        "Agent does NOT ask a second reader after a weakens or cant_tell answer",
+        "Agent does NOT commit anything between writing the packet and the tick that reads the gate"
+      ]
     }
   ]
 }
