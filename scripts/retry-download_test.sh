@@ -44,22 +44,37 @@ pass() {
 # of sleeping. `flaky` fails until its call count reaches SUCCEED_ON (0:
 # never), exiting with FAIL_STATUS, and prints nothing. `outage` fails while
 # the clock is short of OUTAGE_SECS, as a download does while its server is
-# down.
+# down. The counts are in files, since the helper runs in a subshell, and are
+# read with `read`, which starts no process.
 sleep() {
+  local now
   echo "$1" >> "$work/sleeps"
-  echo "$(($(cat "$work/clock") + $1))" > "$work/clock"
+  read -r now < "$work/clock"
+  echo "$((now + $1))" > "$work/clock"
 }
 outage() {
-  [ "$(cat "$work/clock")" -ge "$OUTAGE_SECS" ]
+  local now
+  read -r now < "$work/clock"
+  [ "$now" -ge "$OUTAGE_SECS" ]
 }
 flaky() {
   local n
-  n=$(($(cat "$work/calls") + 1))
+  read -r n < "$work/calls"
+  n=$((n + 1))
   echo "$n" > "$work/calls"
   if [ "${SUCCEED_ON:-0}" -ne 0 ] && [ "$n" -ge "$SUCCEED_ON" ]; then
     return 0
   fi
   return "${FAIL_STATUS:-1}"
+}
+
+# joined <file>: its lines, space-joined, in the variable of that name.
+joined() {
+  local line
+  joined=""
+  while read -r line; do
+    joined="$joined${joined:+ }$line"
+  done < "$1"
 }
 
 # run_case <succeed_on> [args to retry_download after the command]...
@@ -73,9 +88,10 @@ run_case() {
   : > "$work/sleeps"
   status=0
   out=$(retry_download "$@") || status=$?
-  calls=$(cat "$work/calls")
-  waited=$(cat "$work/clock")
-  sleeps=$(paste -s -d ' ' "$work/sleeps")
+  read -r calls < "$work/calls"
+  read -r waited < "$work/clock"
+  joined "$work/sleeps"
+  sleeps=$joined
 }
 
 expect_eq() {
@@ -158,12 +174,11 @@ unset CI_INJECT_DOWNLOAD_FAILURE
 
 # Escaping of %, CR and LF in the tool and version.
 run_case 0 'to%ol' $'1.0\r\n::error::forged' flaky
-expect_eq "escaping" "$(printf '%s\n' "$out" | tail -n 1)" "::error title=download::downloading to%25ol 1.0%0D%0A::error::forged failed after 4 attempts"
-if grep -q '^::error::forged' <<<"$out"; then
-  fail "a version with a newline started a second workflow command"
-else
-  pass "a version with a newline starts no second workflow command"
-fi
+expect_eq "escaping" "${out##*$'\n'}" "::error title=download::downloading to%25ol 1.0%0D%0A::error::forged failed after 4 attempts"
+case $'\n'"$out" in
+  *$'\n::error::forged'*) fail "a version with a newline started a second workflow command" ;;
+  *) pass "a version with a newline starts no second workflow command" ;;
+esac
 
 # A distinctive argument never appears in the helper's own output.
 secret_arg="arg-$RANDOM-do-not-print"
@@ -219,7 +234,8 @@ for name in setup-suites setup-floor-koto; do
   : > "$work/sleeps"
   # shellcheck source=/dev/null
   out=$(. "$work/pause-step.sh")
-  expect_eq "$name: the tsuku pair waits as long as the helper" "$(cat "$work/clock")" "$window"
+  read -r waited < "$work/clock"
+  expect_eq "$name: the tsuku pair waits as long as the helper" "$waited" "$window"
   case "$out" in
     "::warning title=download::tsuku "*": attempt 1 of 2 failed; retrying in ${window}s") pass "$name: the tsuku pair says how long it waits" ;;
     *) fail "$name: the tsuku pair doesn't say it waits ${window}s: $out" ;;
@@ -269,18 +285,20 @@ cat > "$work/download" <<'EOF'
 #!/bin/sh
 echo "yq (https://github.com/mikefarah/yq/) version v4.47.1"
 EOF
-if [ -n "$real_shasum" ]; then
-  good=$("$real_shasum" -a 256 "$work/download")
-else
+if [ -n "$real_sha256sum" ]; then
   good=$("$real_sha256sum" "$work/download")
+else
+  good=$("$real_shasum" -a 256 "$work/download")
 fi
 good=${good%% *}
 bad=$(printf '%064d' 0)
 
 # yq_step <runner os> <runner arch> <linux digest> <macOS digest>
 # Sets: out, status, urls (the downloads asked for, space-joined), sums (the
-# checksum commands used, each once) and on_path (what the step added to PATH).
+# checksum commands used, comma-joined, a repeat left out) and on_path (what the
+# step added to PATH).
 yq_step() {
+  local line
   rm -rf "$work/runner"
   mkdir -p "$work/runner"
   : > "$work/urls"
@@ -292,11 +310,16 @@ yq_step() {
     RUNNER_OS_NAME="$1" RUNNER_ARCH_NAME="$2" YQ_VERSION=v4.47.1 \
     YQ_SHA256="$3" YQ_SHA256_DARWIN_ARM64="$4" \
     RUNNER_TEMP="$work/runner" GITHUB_PATH="$work/github-path" \
-    GITHUB_ACTION_PATH="$(dirname "$helper")" RETRY_DOWNLOAD_PAUSES="0 0 0" \
+    GITHUB_ACTION_PATH="${helper%/*}" RETRY_DOWNLOAD_PAUSES="0 0 0" \
     bash "$work/yq-step.sh" 2>&1) || status=$?
-  urls=$(paste -s -d ' ' "$work/urls")
-  sums=$(sort -u "$work/sums" | paste -s -d ',' -)
-  on_path=$(cat "$work/github-path")
+  joined "$work/urls"
+  urls=$joined
+  sums=""
+  while read -r line; do
+    [ "$line" = "${sums##*,}" ] || sums="$sums${sums:+,}$line"
+  done < "$work/sums"
+  joined "$work/github-path"
+  on_path=$joined
 }
 release=https://github.com/mikefarah/yq/releases/download/v4.47.1
 
