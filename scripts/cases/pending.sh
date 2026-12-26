@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # pending.sh -- the script cases for /pending.
 #
-# Usage: scripts/cases/pending.sh <listing|anchors|no-prompt|attending|bare|provisional|need|kept|recheck|thin|lifecycle-tree|lifecycle-machines>
+# Usage: scripts/cases/pending.sh <listing|anchors|no-prompt|attending|bare|provisional|need|needs-together|kept|recheck|thin|lifecycle-tree|lifecycle-machines>
 #
-# listing, anchors, no-prompt, attending, bare, provisional, need, kept and
-# recheck each run
+# listing, anchors, no-prompt, attending, bare, provisional, need,
+# needs-together, kept and recheck each run
 # one group of skills/pending/scripts/pending_test.sh against the real koto,
 # after its shared setup: the listing across the five sessions, a listing at a
 # run that reaches what hangs off its anchors, the prompt
@@ -12,7 +12,8 @@
 # began, the anchor a bare harness session opens, the provisional review, a
 # need's own options rendered with what happens next (the default ones for a
 # need raised with none, none at all for one stored without options) and the
-# owner's pick on a need recorded through koto's check, and a kept answer
+# owner's pick on a need recorded through koto's check, several needs in one
+# prompt recorded one at a time with the unanswered ones left open, and a kept answer
 # closed by the root's relay. recheck runs the group that shows a need whose
 # condition has cleared is withdrawn by its raiser's re-check, or declined by
 # `render --need`, and never put to the owner as still open. thin runs skills/pending/scripts/thin-skill_test.sh,
@@ -30,11 +31,11 @@
 # Exit codes: the suite's (0 pass, 1 fail), 2 usage.
 
 set -uo pipefail
-[ "$#" -eq 1 ] || { echo "usage: pending.sh <listing|anchors|no-prompt|attending|bare|provisional|need|kept|recheck|thin|lifecycle-tree|lifecycle-machines>"; exit 2; }
+[ "$#" -eq 1 ] || { echo "usage: pending.sh <listing|anchors|no-prompt|attending|bare|provisional|need|needs-together|kept|recheck|thin|lifecycle-tree|lifecycle-machines>"; exit 2; }
 DIR="$(dirname "$0")/../../skills/pending/scripts"
 case "$1" in
-    listing|anchors|no-prompt|attending|bare|provisional|need|kept|recheck) exec bash "$DIR/pending_test.sh" "$1" ;;
+    listing|anchors|no-prompt|attending|bare|provisional|need|needs-together|kept|recheck) exec bash "$DIR/pending_test.sh" "$1" ;;
     thin) exec bash "$DIR/thin-skill_test.sh" ;;
     lifecycle-tree|lifecycle-machines) exec bash "$DIR/question-lifecycle_engine_test.sh" "${1#lifecycle-}" ;;
-    *) echo "usage: pending.sh <listing|anchors|no-prompt|attending|bare|provisional|need|kept|recheck|thin|lifecycle-tree|lifecycle-machines>"; exit 2 ;;
+    *) echo "usage: pending.sh <listing|anchors|no-prompt|attending|bare|provisional|need|needs-together|kept|recheck|thin|lifecycle-tree|lifecycle-machines>"; exit 2 ;;
 esac

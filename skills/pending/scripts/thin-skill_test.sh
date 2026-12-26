@@ -11,7 +11,11 @@
 #     settle, attempt, pass-up, render, answer, seen and provisional
 #   SKILL.md never says "escalat"
 #   SKILL.md says the question tool blocks the session and the pass is
-#     bounded, and never says to render until nothing is left
+#     bounded, with one prompt for needs and four needs at most in it, and
+#     never says to render until nothing is left
+#   each command block that is a plain `shirabe question answer <identity>`,
+#     one for questions and one for needs, has the rule for an item without a
+#     reply on the line just above it
 #   the frontmatter has a name, a description with a "Do NOT use" clause, an
 #     argument-hint, allowed-tools and the preflight line, and does not turn
 #     off model invocation
@@ -87,12 +91,15 @@ c=$(grep -ci 'escalat' "$SKILL")
 [ "$c" = 0 ] && pass "SKILL.md never says escalat" || fail "SKILL.md says escalat $c time(s)"
 
 # The pass is bounded: SKILL.md says the question tool blocks the session,
-# that a coordinator never runs the pass as a standing wait, and that what is
-# left stays on the record; it never sends the agent back to render until
+# that a coordinator never runs the pass as a standing wait, that an unscoped
+# pass opens one prompt for needs with four at most and no second one, and that
+# what is left stays on the record; it never sends the agent back to render until
 # nothing is left.
 SKILL_FLAT=$(flat "$SKILL")
 for phrase in "The question tool blocks this session" "one bounded pass" \
-    "never as a standing wait" "stay open on the record"; do
+    "never as a standing wait" "stay open on the record" \
+    "puts needs to them in one prompt, four needs at most" \
+    "never opens a second prompt for needs"; do
     case "$SKILL_FLAT" in
         *"$phrase"*) pass "SKILL.md says: $phrase" ;;
         *) fail "SKILL.md no longer says \"$phrase\"" ;;
@@ -104,6 +111,22 @@ for phrase in "stop when it prints no prompt" "until no prompt is left" "until n
         *) pass "SKILL.md has no unbounded loop: $phrase" ;;
     esac
 done
+
+# The rule for an item the person left without a reply stands right above each
+# plain answer command, so a reader of the block alone still sees it.
+RULE="Leave one without a reply alone: it stays open."
+beside=$(awk -v rule="$RULE" '
+    $0 == "shirabe question answer <identity>" {
+        blocks++
+        if (fence == "```bash" && blank == "" && index(above, rule)) held++
+    }
+    { above = blank; blank = fence; fence = $0 }
+    END { printf "%d of %d", held, blocks }' "$SKILL")
+if [ "$beside" = "2 of 2" ]; then
+    pass "the rule for an item without a reply stands above both answer commands"
+else
+    fail "\"$RULE\" stands above $beside answer commands, not 2 of 2"
+fi
 
 # The frontmatter: the block between the first two --- lines, in a file of
 # its own so each check reads it whole.
