@@ -59,7 +59,8 @@
 #   park.sh check <run> --plan <PLAN>
 #       decide_first's waiting_steps gate. Exits 1 with a finding when the open
 #       question raised for this arrival names in `waiting` a step the PLAN
-#       does not hold; 0 otherwise, including when no question is raised yet
+#       does not hold, or when koto refuses that question's content as
+#       incomplete; 0 otherwise, including when no question is raised yet
 #       (attempt_recorded says what is missing then); 2 when unreadable.
 #
 # A question's `waiting` list is read from the content `shirabe question

@@ -235,7 +235,8 @@
 # error=usage; on a live session that isn't stalled it is `error=not-stalled`,
 # exit 64, nothing changed; with no live session it changes nothing. A
 # retirement or a carry that fails is `failed=retire`, exit 70, the snapshot
-# kept for the next open (`retire=pending` first when the new batch is open).
+# kept for the next open (`retire=pending` first when the new batch is open);
+# one that fails before there is a snapshot changed nothing and says so.
 # Without the flag, a stalled live session gets one stderr line naming it.
 #
 # A finished session koto keeps for its hierarchy is moved aside rather than
