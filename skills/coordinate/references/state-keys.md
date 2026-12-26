@@ -942,7 +942,8 @@ unattended can't take `tool`.
 **Entries held by a question.** An entry whose Source is `question
 <identity>` (`<raiser's session id>/<decision id>`, as koto names it) is held
 by a question koto holds: its wording, options and reasons are koto's content,
-and `--read <n>` adds that content as `content`. `--open-from-report` opens
+and `--read <n>` adds that content as `content`, or null with `incomplete`
+saying why when koto refuses it as incomplete. `--open-from-report` opens
 one from each question koto lists as open at the session and raised by the
 reporting worker, never from an identity in the report's text alone, and a
 question that already has an entry adds only a `reported again` Evidence

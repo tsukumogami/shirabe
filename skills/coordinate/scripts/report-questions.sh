@@ -336,12 +336,16 @@ fi
 # text: its ask, options: its labels, source: `question <identity>`} read from
 # koto decisions content read, whatever the report text says; an identity
 # that already has an entry, or that koto listed twice, adds nothing. These
-# items don't count toward the caps. Limit: a worker session named any other
-# way is not matched, and its questions open nothing until it reports them.
+# items don't count toward the caps. One whose stored content koto refuses as
+# incomplete is an item too, with no options, whose text says so and gives the
+# command that withdraws it; it doesn't stop the others. Limit: a worker
+# session named any other way is not matched, and its questions open nothing
+# until it reports them.
 koto_json() { # koto_json <file> <args...>: a failed koto read stops the run
     local f=$1; shift
-    "$KOTO" "$@" > "$f" 2> "$T/koto.err" || { lib_scrub < "$T/koto.err" >&2; echo >&2; fail "cannot read koto ($1 $2)"; }
+    "$KOTO" "$@" > "$f" 2> "$T/koto.err" || koto_failed "$1" "$2"
 }
+koto_failed() { lib_scrub < "$T/koto.err" >&2; echo >&2; fail "cannot read koto ($1 $2)"; }
 : > "$T/kitems"
 # unread_item: the one item for the questions koto holds and this visit's runs
 # couldn't read (see the header).
@@ -385,9 +389,9 @@ read_koto_questions() {
         SKILL=${EP#/shirabe:}
         jq -r --arg s "$SESSION" --arg w1 "$TOPIC" --arg w2 "$SKILL-$TOPIC" '[.items[]
             | select((.waiting_on_now // .waiting_on) == "session:\($s)")
-            | [.identity, (if .raised_by == $w1 or .raised_by == $w2 then "raised" else "other" end)]]
+            | [.identity, (if .raised_by == $w1 or .raised_by == $w2 then "raised" else "other" end), .raised_by]]
             | unique_by(.[0]) | .[] | @tsv' "$T/open.json" > "$T/open.tsv" || fail "koto's open questions are not JSON"
-        while IFS=$'\t' read -r qid how; do
+        while IFS=$'\t' read -r qid how raiser; do
             if [ "$how" != raised ]; then
                 [ "$EP" = /shirabe:coordinate ] || continue
                 reading "the history of koto's question $qid"
@@ -397,7 +401,14 @@ read_koto_questions() {
             fi
             jq -e -L "$HERE" --arg q "$qid" 'include "state-schema"; any(.entries[]; d_identity == $q)' "$T/section.json" > /dev/null && continue
             reading "koto's question $qid"
-            koto_json "$T/content.json" decisions content read "$qid"
+            if ! "$KOTO" decisions content read "$qid" > "$T/content.json" 2> "$T/koto.err"; then
+                lib_content_incomplete "$T/content.json" || koto_failed decisions content
+                jq -nc --arg q "$qid" --arg r "$raiser" '{kind: "question", identity: $q,
+                    text: "Question \($q) is incomplete: its stored content does not hash to its packet, so it can'"'"'t be read. Withdraw it with: koto decisions answer \($r) \($q | split("/")[1]) --in \($r) --outcome withdrawn --reason '"'"'incomplete question'"'"' --by session",
+                    options: [], source: "question \($q)", addressed: false, cite: null}' >> "$T/kitems" \
+                    || fail "cannot build the item for $qid"
+                continue
+            fi
             jq -c --arg q "$qid" '{kind: "question", identity: $q,
                 text: ((.ask // .question // $q) | gsub("[\r\n]+"; " ") | gsub("@"; "&#64;")),
                 options: [(.options // [])[] | .label | gsub("[\r\n]+"; " ") | gsub("@"; "&#64;")],

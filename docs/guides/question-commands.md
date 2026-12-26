@@ -59,8 +59,10 @@ that stops is followed by this machine's own listing, and the output's
 A read that koto doesn't answer stops the whole command at the first one: the
 command exits 6 on a timeout, or with the failure's own code (4) on any other
 koto failure, and prints no listing. It never reads that as a question with
-missing content, an unrecorded origin or an unheld dependency. Only koto's own
-not-found answer (`decision_not_found`) puts a question under `incomplete`.
+missing content, an unrecorded origin or an unheld dependency. Two of koto's
+own answers put a question under `incomplete`: not found
+(`decision_not_found`), and its refusal to print stored content that doesn't
+match its packet (`invalid_decision` with reason `content_mismatch`).
 `pending` and `render --person owner` stop this way only on the reads they
 must have; the reads past those degrade the listing instead, as the
 [pending](#shirabe-question-pending) section says.

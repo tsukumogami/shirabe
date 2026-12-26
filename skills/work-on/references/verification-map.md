@@ -873,6 +873,15 @@ failure before it included, since that failure says the change broke something. 
 open and 4 when it isn't. A record without `outcome` (a result written before outcomes
 existed) ranks by its flags, and the route stays closed for it.
 
+A coverage unit the local runner couldn't answer for falls back to the working tree, and its
+record holds the runner's reason in `local_ci.fallback`. That command runs without the
+caller's GitHub sign-in: the variables `gh` takes a token from, `GH_HOST`, `BASH_ENV` and
+`ENV` are unset, and `GH_CONFIG_DIR` is an empty directory. A token in the system keyring
+is still there for a command that asks for it with `gh auth token` or
+`gh auth git-credential`. The supervisor and the other commands keep the sign-in. Each
+settled verdict, whatever its exit, names the command and the reason in one line on
+stderr, and so does the supervisor's log.
+
 ### A skip after a failure
 
 A `skipped-no-signoff` record says nothing ran, so the verdict looks back before it lets one
