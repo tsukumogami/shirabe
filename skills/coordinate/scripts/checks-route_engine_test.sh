@@ -188,7 +188,7 @@ esac
 # request, or its ready mark, leaves at a head. replaced <last conclusion>.
 replaced() {
     facts OPEN "$H" SUCCESS 2026-12-01T10:00:00Z
-    jq -nc --arg c "$1" 'def ck($r; $n; $e; $t): {name: $n, status: "completed", conclusion: $e, completed_at: $t,
+    jq -nc --arg c "$1" 'def ck($r; $n; $e; $t): {id: ($r * 100 + ($n | length)), name: $n, status: "completed", conclusion: $e, completed_at: $t,
             app: {slug: "github-actions"}, check_suite: {id: (900 + $r)}, details_url: "https://github.com/acme/widgets/actions/runs/\($r)/job/1"};
         {total_count: 4, check_runs: [ck(1; "build"; "cancelled"; "2026-12-01T09:00:00Z"), ck(1; "summary"; "failure"; "2026-12-01T09:00:00Z"),
                                       ck(2; "build"; $c; "2026-12-01T10:00:00Z"), ck(2; "summary"; "success"; "2026-12-01T10:00:00Z")]}' > "$CK/runs.json"

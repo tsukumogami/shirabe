@@ -200,6 +200,8 @@ cr_replaced() {
         . as $joined
         | ($runs | listed(.check_runs)) as $rs
         | ($flows | listed(.workflow_runs)) as $R
+        # The rule names what it drops by id: two checks without one would go together.
+        | if all($rs[] | select(actions); (.id | type) == "number") then . else bad end
         | if all($R[]; (.id | type) == "number" and (.workflow_id | type) == "number" and (.check_suite_id | type) == "number"
                        and all(.event, .status, .created_at; type == "string")) then . else bad end
         | (reduce $R[] as $r ({}; .[$r.id | tostring] =

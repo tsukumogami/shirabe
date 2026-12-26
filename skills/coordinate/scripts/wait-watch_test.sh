@@ -659,6 +659,10 @@ rm -f "$WW/flows.refuse" "$WW/gh.calls"
 jq -c '.total_count = 3' "$WW/flows.json" > "$WW/flows.new" && mv "$WW/flows.new" "$WW/flows.json"
 head_reads "  ... and a list shorter than GitHub's own count is no finish" none 4
 fresh "$ONE"
+pr "$PRW" OPEN "$SHA_HEAD" "$(act 101 build cancelled $T1 | jq -c 'del(.id)')" "$(act 102 build failure $T2 | jq -c 'del(.id)')"
+flows "$(flow 101 7 pull_request completed cancelled $T1)" "$(flow 102 7 pull_request completed failure $T2)"
+head_reads "  ... and checks listed without their ids are no finish, never a pass" none 4
+fresh "$ONE"
 pr "$PRW" OPEN "$SHA_HEAD" "$(act 101 build success $T1)" "$(act 102 build success $T2)"
 head_reads "a green head is read in three calls, its runs not asked for" passed 3
 fresh "$ONE"

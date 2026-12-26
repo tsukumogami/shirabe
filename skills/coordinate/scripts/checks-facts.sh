@@ -86,8 +86,8 @@
 # (captured as CHECKS). --no-seal (tests) prints the bare token and writes
 # nothing.
 #
-# Three GitHub calls (more only for a head with over a hundred check runs or
-# statuses), each made through board-lib.sh's bl_gh, which bounds it by the
+# Three GitHub calls, four for a head that looks failed (more only for a head
+# with over a hundred check runs, statuses or workflow runs), each made through board-lib.sh's bl_gh, which bounds it by the
 # deadline and repeats once a call that failed with no refusal, so the
 # action ends well inside koto's 30-second limit.
 #
