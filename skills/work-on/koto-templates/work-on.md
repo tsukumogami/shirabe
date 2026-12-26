@@ -6026,7 +6026,8 @@ workflow asks, and it routes what happens next.
 You see this only when the facts didn't decide it. A run whose hint is `code` and
 whose changed paths include anything other than plain documentation takes the
 code route on entry, with nothing asked (the `code_route` gate). Here the hint is
-not `code`, or every changed path is documentation, or none was recorded.
+not `code`, or every changed path is documentation, or none was recorded, or the
+record isn't this round's (after `paths_status: override`).
 
 Read `changed_paths.txt` for what the implementation actually touched, alongside
 the issue context in `context.md`:
@@ -6039,8 +6040,11 @@ The first two lines are the base commit and the number of commits since it; each
 line after that is one `git diff --name-status -M` entry, and a final
 `... N more paths` line means the list was cut. After `paths_status: override`
 the key is absent or holds an earlier round's paths: read
-`git diff --name-status` from `impl_base` instead. The plan's hint is `{{ISSUE_TYPE}}`; treat it as
-a starting point and override it when the changed paths say otherwise.
+`git diff --name-status` from `impl_base` instead, or `git log --name-status`
+over this run's own commits when `impl_base` is unset.
+
+The plan's hint is `{{ISSUE_TYPE}}`; treat it as a starting point and override it
+when the changed paths say otherwise.
 
 - `code` -- behaviour changes: source, tests, build or CI logic, templates that
   drive a workflow. Passes the review-level check, then goes through the

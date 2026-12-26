@@ -109,8 +109,9 @@
 #         `--write`: changed_paths.txt written
 #         `--check`: changed_paths.txt is the record of this base and HEAD
 #   1  -- `--check` only: changed_paths.txt is absent, unreadable or another
-#         record, or no base resolves
-#   64 -- no base resolves: not a git repository, no commit at HEAD, or (for
+#         record, or none can be computed, for the reasons under 64
+#   64 -- no temporary directory could be made, or no base resolves: not a git
+#         repository, no commit at HEAD, or (for
 #         `--write` with impl_base unset) no merge-base with origin's default
 #         branch or local main. `--write` also removes a changed_paths.txt left
 #         by an earlier lap, and says so when it is still there.

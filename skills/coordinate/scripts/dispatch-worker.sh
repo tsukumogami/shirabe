@@ -1518,9 +1518,9 @@ run_state() {
 # rotation_end (coordinate-open.sh, handing_over_ended); a tick that koto
 # refuses because that start already ended or cancelled the run is said on
 # stderr, and the hand-over stands. Only a tick that exited 0 and left
-# rotation_end is reported as the end: a push_owed answer (exit 3) carries a `state` too, the one the run is
-# still in, and its `applied` can be true for a write koto refused
-# (tsukumogami/koto#1199), so neither says the step was taken.
+# rotation_end is reported as the end: a push_owed answer (exit 3) carries a
+# `state` too, the one the run is still in, and its `applied` can be true for a
+# write koto refused (tsukumogami/koto#1199), so neither says the step was taken.
 rot_end_finish() {
     local out rc st why
     [ "${ROT_END:-0}" = 1 ] || return 0

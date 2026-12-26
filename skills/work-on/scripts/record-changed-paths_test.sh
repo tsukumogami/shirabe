@@ -897,9 +897,10 @@ fi
 
 # An earlier lap's record that can't be removed or replaced doesn't carry the
 # run on. The action's own failure stops the first tick whatever the gate says;
-# the gate decides what the agent's answer to that stop does. koto is reached through a wrapper that refuses, as push_owed with
-# `applied: true` and nothing written, the `context <verb>` named in
-# $WORKDIR/refuse, for changed_paths.txt alone.
+# the gate decides what the agent's answer to that stop does. koto is reached
+# through a wrapper that refuses, as push_owed with `applied: true` and nothing
+# written, the `context <verb>` named in $WORKDIR/refuse, for changed_paths.txt
+# alone.
 # type -P: koto is the test guard's function here, and the wrapper needs the file.
 REAL_KOTO=$(type -P koto)
 mkdir -p "$WORKDIR/refuse-bin"

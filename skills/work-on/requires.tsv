@@ -9,10 +9,10 @@
 # --koto-leg, explained with the koto floor below.
 #
 # `koto context remove` and `koto context exists` are declared for
-# scripts/record-changed-paths.sh, which koto runs as a default_action: it tests
-# for impl_base and for a fix round's fix_round.json with `exists`, and removes
-# a stale changed_paths.txt with
-# `remove` when no base resolves. The context-extraction call site still keeps
+# scripts/record-changed-paths.sh, which koto runs as a default_action and in
+# two gates: it tests for impl_base, for a fix round's fix_round.json and, after
+# a failed write, for an old changed_paths.txt with `exists`, and removes a stale
+# changed_paths.txt with `remove` when no base resolves. The context-extraction call site still keeps
 # its extracted context under its own key rather than removing one.
 #
 # Subcommands and their depended-on flags:
