@@ -3892,11 +3892,11 @@ fn pending_cmd(a: &PendingArgs) -> Result<Value, Failure> {
     // never among what waits on the owner.
     let (kept_open, open): (Vec<_>, Vec<_>) = open
         .into_iter()
-        .partition(|q| kept::get(&q.identity).is_some());
+        .partition(|q| kept::blocking(&q.identity).is_some());
     let kept_listed: Vec<Value> = kept_open
         .into_iter()
         .filter_map(|q| {
-            let mut k = kept::get(&q.identity)?.to_json();
+            let mut k = kept::blocking(&q.identity)?.to_json();
             k["question"] = Value::Object(q.element);
             Some(k)
         })
@@ -4267,10 +4267,10 @@ fn render_cmd(a: &RenderArgs) -> Result<Value, Failure> {
     // it: every form, so no prompt opens that `answer` would then refuse to
     // record (the one rule, `session::person_can_answer`).
     session::require_person_turn()?;
-    // A question whose answer is kept was answered already: it is never put
-    // to the owner again.
+    // A question whose answer is kept was answered already: it isn't put to
+    // the owner again, unless relaying that answer closed nothing.
     for identity in a.identities.iter().chain(a.need.iter()) {
-        if let Some(k) = kept::get(identity) {
+        if let Some(k) = kept::blocking(identity) {
             let raiser = History::read(identity)?.raiser();
             return Err(kept_refusal(identity, &raiser, &k)?);
         }
@@ -4381,7 +4381,7 @@ fn render_cmd(a: &RenderArgs) -> Result<Value, Failure> {
                 continue;
             }
             // Answered already, and koto refused it: kept, never a prompt.
-            if let Some(k) = kept::get(&q.identity) {
+            if let Some(k) = kept::blocking(&q.identity) {
                 kept_listed.push(k.to_json());
                 continue;
             }
@@ -5711,9 +5711,10 @@ fn answer_reads(a: &AnswerArgs, known: &mut AnswerKnown) -> Result<Ready, Failur
     };
     let (raiser, id) = (h.raiser(), h.id());
     // An answer koto refused before is kept, and koto would refuse it again:
-    // the question is never put to the owner again, and is closed by the
-    // root of its tree quoting the kept answer.
-    if let Some(k) = kept::get(&a.identity) {
+    // the question isn't put to the owner again, and is closed by the root
+    // of its tree quoting the kept answer, unless that relay closed nothing
+    // (`kept::blocking`).
+    if let Some(k) = kept::blocking(&a.identity) {
         return Err(kept_refusal(&a.identity, &raiser, &k)?);
     }
     cross_machine_key(
@@ -6080,15 +6081,49 @@ fn answer_relayed(a: &AnswerArgs) -> Result<Value, Failure> {
             .with("relay_command", json!(relay_command(&a.identity, &root))));
         }
     }
-    let words = match &k.reply {
-        Some(r) => format!("{r} (the owner's answer in the question prompt on {}, kept after koto refused it)", k.kept_at),
-        None => format!("the owner answered in the question prompt on {}; koto refused it and the reply could not be read back", k.kept_at),
+    // A prompt the owner closed without answering is kept too, and has no
+    // reply: there are no words of theirs to close the question with.
+    let Some(reply) = k.reply() else {
+        let note = put_back(&k, "no_reply");
+        return Err(Failure::refused(
+            "reply",
+            format!("no reply of the owner's could be read from the prompt kept for {}, so there is no answer to relay; nothing was written and the question is still open. Ask the owner again with /shirabe:pending.{note}", a.identity),
+        )
+        .with("identity", json!(a.identity))
+        .with("kept", k.to_json()));
     };
+    let words = format!(
+        "{reply} (the owner's answer in the question prompt on {}, kept after koto refused it)",
+        k.kept_at
+    );
     let link = format!("prompt:{}", k.prompt());
-    let mut out = lifecycle::settle_on_intent(&a.identity, in_, Some(&words), Some(&link))?;
+    // The kept answer goes only once koto counts the close.
+    let mut out = lifecycle::settle_on_intent(&a.identity, in_, Some(&words), Some(&link))
+        .map_err(|mut f| {
+            if f.code == "not_counted" {
+                let note = put_back(&k, "not_counted");
+                f.message = format!("{} The answer stays kept.{note}", f.message);
+            }
+            f
+        })?;
     kept::remove(&a.identity);
     out["relayed"] = json!(true);
     Ok(out)
+}
+
+/// Mark `k` as given back to the owner for `why`, so `render` and `answer`
+/// take the question again. Returns what to add to the message when the mark
+/// couldn't be written, else nothing.
+fn put_back(k: &kept::Kept, why: &str) -> &'static str {
+    let marked = kept::Kept {
+        ask_again: Some(why.to_string()),
+        ..k.clone()
+    };
+    if kept::keep(&marked) {
+        ""
+    } else {
+        " The kept answer's file couldn't be updated, so until it can be this machine still refuses to ask the question again."
+    }
 }
 
 /// What to do after koto refuses a typed reply because the message the
@@ -6242,7 +6277,15 @@ fn answer_write(a: &AnswerArgs, r: AnswerReady) -> Result<Value, Failure> {
                     kept_at: kept::now_rfc3339(),
                     check: r.check.clone(),
                     message: r.error.clone(),
+                    ask_again: None,
                 };
+                // Asked again after a relay that closed nothing, and this
+                // time no reply was read: the reply kept before stays.
+                let earlier = kept::get(&a.identity).filter(|e| e.reply().is_some());
+                if let (None, Some(e)) = (k.reply(), earlier) {
+                    f.message = format!("{} No reply of the owner's could be read, so {} is still open, to be asked again; the answer kept before stays kept.", f.message, a.identity);
+                    return Err(discarded(f.with("kept", e.to_json()), &resolved));
+                }
                 if kept::keep(&k) {
                     f.message = format!("{} The owner's answer is kept on this machine and the question is not put to them again; the root of its tree closes it with `shirabe question answer {} --relayed --in <root>`.", f.message, a.identity);
                     f = f.with("kept", k.to_json());
@@ -6323,6 +6366,8 @@ fn answer_write(a: &AnswerArgs, r: AnswerReady) -> Result<Value, Failure> {
         .with("reading", reading)
         .with("entry", json!(format!("{session}:{entry}")))));
     }
+    // The question is answered: one kept from an earlier prompt is spent.
+    kept::remove(&a.identity);
     let out = json!({
         "v": 1,
         "identity": a.identity,

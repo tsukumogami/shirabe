@@ -176,8 +176,8 @@ to the owner as a prompt; list them so the owner can see what was decided in
 their name. Then, under **Answered, waiting to be closed** (`kept`, marked
 empty when there is none): questions the owner already answered in the
 prompt whose answer koto refused. Each answer is kept on this machine, and
-the question is never put to the owner again. Show each with the owner's
-`reply`, when they gave it (`kept_at`) and the `root` session that closes it
+the question isn't put to the owner again unless that close fails (step 2).
+Show each with the owner's `reply`, when they gave it (`kept_at`) and the `root` session that closes it
 with its `relay_command`; when both are null the root couldn't be read just
 now, and a later pass may give it. After that print `held`, `provisional`, `answered`, `unseen` and
 `incomplete`, each under its heading and each marked empty when there is
@@ -262,6 +262,11 @@ quoting their reply and the prompt it came from. Only the root of the
 question's tree can do this, run from the root's own session; from any
 other session the command is refused naming the root, even with `--in`
 naming it, so tell the person which session closes it and leave it there.
+
+Either close can fail and leave the question open: with `not_counted`, koto
+doesn't take words relayed from this session, and with `field` `reply`, no
+reply of the owner's was read from the prompt. Say so. The question is asked
+again below; the owner's own answer there counts.
 
 This step opens no prompt.
 
@@ -407,7 +412,8 @@ the owner's answer is kept on this machine: tell the person it is held, it
 won't be asked of them again, and the session named in `root` closes it with
 the printed `relay_command`. Run that command now when this session is the
 root. A question whose answer is kept refuses a new answer (`field` is
-`kept`); never put it to the person again. Exit 10
+`kept`); never put it to the person again unless its relay failed as step 2
+says. Exit 10
 (`not_recorded`) means a koto read was too slow and nothing was written: the
 answer is owed, not done. Tell the person it isn't
 recorded yet, and run the printed `retry_command` once, as printed, from this

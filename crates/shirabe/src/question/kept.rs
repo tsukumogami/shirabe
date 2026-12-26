@@ -12,6 +12,11 @@
 //! records koto's `settle-on-intent` quoting the kept words and the prompt
 //! they came from.
 //!
+//! A relay can end without closing the question: koto stores the settle but
+//! doesn't count it, or no reply of the owner's was read, as when they closed
+//! the prompt. The question is then theirs to answer again, so the file stays
+//! with `ask_again` saying why, and [`blocking`] no longer finds it.
+//!
 //! One file per question, named by its identity, under
 //! `$XDG_STATE_HOME/shirabe/kept-answers/` (else
 //! `$HOME/.local/state/shirabe/kept-answers/`): per user, on this machine,
@@ -75,12 +80,21 @@ pub struct Kept {
     /// koto's refusal: its check and message.
     pub check: Option<String>,
     pub message: String,
+    /// Why the question is put to the owner again although this is kept: a
+    /// relay koto didn't count (`not_counted`) or one with no reply to quote
+    /// (`no_reply`). None until a relay ended that way.
+    pub ask_again: Option<String>,
 }
 
 impl Kept {
     /// The prompt pointer koto was handed, `<harness>/<call>/<position>`.
     pub fn prompt(&self) -> String {
         format!("{}/{}/{}", self.harness_session, self.call, self.position)
+    }
+
+    /// The owner's reply, when one was read: a prompt they closed has none.
+    pub fn reply(&self) -> Option<&str> {
+        self.reply.as_deref().filter(|r| !r.trim().is_empty())
     }
 
     pub fn to_json(&self) -> Value {
@@ -95,6 +109,7 @@ impl Kept {
             "kept_at": self.kept_at,
             "check": self.check,
             "message": self.message,
+            "ask_again": self.ask_again,
         })
     }
 
@@ -112,6 +127,7 @@ impl Kept {
             kept_at: s("kept_at")?,
             check: s("check"),
             message: s("message").unwrap_or_default(),
+            ask_again: s("ask_again"),
         })
     }
 }
@@ -176,6 +192,12 @@ pub fn get(identity: &str) -> Option<Kept> {
     Kept::from_json(&v).filter(|k| k.identity == identity)
 }
 
+/// The answer kept for `identity` when it keeps the question from being put
+/// to the owner again: one no relay has given back yet.
+pub fn blocking(identity: &str) -> Option<Kept> {
+    get(identity).filter(|k| k.ask_again.is_none())
+}
+
 /// The JSON in `path`, when it is a regular file of this user's that no one
 /// else can read, in a private directory; None otherwise.
 pub(super) fn read_private(path: &std::path::Path) -> Option<Value> {
@@ -213,8 +235,13 @@ mod tests {
             kept_at: "2026-12-14T10:00:00Z".into(),
             check: Some("content".into()),
             message: "refused".into(),
+            ask_again: Some("not_counted".into()),
         };
         assert_eq!(Kept::from_json(&k.to_json()), Some(k.clone()));
+        // A file an earlier version wrote has no such key.
+        let mut old = k.to_json();
+        old.as_object_mut().unwrap().remove("ask_again");
+        assert_eq!(Kept::from_json(&old).unwrap().ask_again, None);
         assert_eq!(k.prompt(), "h1/toolu_1/2");
     }
 

@@ -13,8 +13,9 @@
 # need's own options rendered with what happens next (the default ones for a
 # need raised with none, none at all for one stored without options) and the
 # owner's pick on a need recorded through koto's check, and a kept answer
-# closed by the root's relay. recheck runs the group that shows a need whose
-# condition has cleared is withdrawn by its raiser's re-check, or declined by
+# closed by the root's relay, left kept when koto doesn't count that relay,
+# and never relayed when the prompt held no reply. recheck runs the group that
+# shows a need whose condition has cleared is withdrawn by its raiser's re-check, or declined by
 # `render --need`, and never put to the owner as still open. thin runs skills/pending/scripts/thin-skill_test.sh,
 # which checks that SKILL.md points at the question procedure and restates
 # none of its rules. lifecycle-tree and lifecycle-machines each run one part of

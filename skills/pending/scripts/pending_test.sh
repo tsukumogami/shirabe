@@ -82,7 +82,12 @@
 #     drives manager, and from none, is refused with nothing written; the
 #     relay from the harness session driving director closes it as
 #     settled-on-intent, the owner's open read drops it and the kept answer
-#     is spent
+#     is spent. In a run linked under director after it asked, director's
+#     settle and relay are stored and not counted: both exit 5 with
+#     not_counted, the answer stays kept, and the owner's pick in a new
+#     prompt closes the question. A prompt closed without answering, or
+#     whose result has no answers map, isn't relayed: exit 1, field reply,
+#     nothing written, and the question renders again
 #   stale: a question solo raised, listed and rendered, then withdrawn
 #     before its prompt, is no longer printed by the render right before the
 #     prompt; a need worker raised, listed at manager and rendered, then
@@ -1264,6 +1269,86 @@ if [ "$RC" -eq 1 ] && [ "$(jq -r .error.field "$T/kz.out")" = kept ]; then
 else
     fail "second relay: exit $RC: $(cat "$T/kz.out")"
 fi
+
+# A close koto stores without counting: loose asked in a harness session's
+# anchor, with no dispatcher, and hangs below director now. So director is
+# the root shirabe finds, and koto still takes the close only from the tree
+# loose was in when it asked.
+LH=$(hid)
+koto session anchor open --harness-session="$LH" --source=startup >/dev/null 2>>"$T/stderr.log" || fail "open loose's anchor"
+KOTO_ANCHOR="anchor-$LH" koto init loose --template "$T/two.md" >/dev/null 2>>"$T/stderr.log" || fail "koto init loose"
+KOTO_ANCHOR="anchor-$LH" raise loose "loose store" "Which store should the loose case use?"
+QL=$RID
+q render "$QL" >"$T/l.render" 2>>"$T/stderr.log"
+KH=$(hid)
+record "$T/l.render" "$KH" Postgres
+jq -c '.timestamp = "2020-01-01T00:00:00.000Z"' "$RECORDS/$KH.jsonl" > "$T/k.rec" && mv "$T/k.rec" "$RECORDS/$KH.jsonl"
+CLAUDE_CODE_SESSION_ID="$KH" q answer "$QL" --in loose >"$T/l1.out" 2>>"$T/stderr.log"
+R1=$?
+koto session link loose --dispatched-by director >/dev/null 2>>"$T/stderr.log" || fail "koto session link loose"
+q settle "$QL" --on-intent --in director --words "Postgres, the owner said" --source-link "https://example.com/thread" >"$T/l2.out" 2>>"$T/stderr.log"
+R2=$?
+CLAUDE_CODE_SESSION_ID="$DH" q answer "$QL" --relayed --in director >"$T/l3.out" 2>>"$T/stderr.log"
+R3=$?
+open_l=$(koto decisions history "$QL" | jq -r .open)
+if [ "$R1" -eq 4 ] && [ "$(jq -r .error.kept.reply "$T/l1.out")" = Postgres ] \
+    && [ "$R2" -eq 5 ] && [ "$(jq -r '.error | "\(.code) \(.reason)"' "$T/l2.out")" = "not_counted writer_not_allowed" ] \
+    && [ "$R3" -eq 5 ] && [ "$(jq -r '.error | "\(.code) \(.reason)"' "$T/l3.out")" = "not_counted writer_not_allowed" ] \
+    && [ "$open_l" = true ]; then
+    pass "a settle and a relay koto doesn't count both fail with not_counted, and the question stays open"
+else
+    fail "uncounted close: exits $R1, $R2, $R3, open $open_l: $(cat "$T/l1.out" "$T/l2.out" "$T/l3.out")"
+fi
+
+q pending --in director >"$T/l4.out" 2>>"$T/stderr.log"
+KEPT_L=$(grep -rlF -- "$QL" "$XDG_STATE_HOME/shirabe/kept-answers" 2>/dev/null | head -1)
+kept_reply=$(jq -r '"\(.reply) \(.ask_again)"' "${KEPT_L:-/dev/null}" 2>>"$T/stderr.log")
+answer_in "$QL" loose SQLite
+got=$(koto decisions history "$QL" | jq -c '[.open, .answer.outcome]')
+if [ "$(in_list "$T/l4.out" "$QL")" = 1 ] && [ "$kept_reply" = "Postgres not_counted" ] \
+    && [ "$RC" -eq 0 ] && [ "$(jq -r .reading "$T/a.out")" = verified ] \
+    && [ "$got" = '[false,"answered"]' ] && [ ! -e "$KEPT_L" ]; then
+    pass "the answer stays kept, the question is asked again, and the owner's own pick closes it and spends the kept one"
+else
+    fail "after an uncounted relay: listed $(in_list "$T/l4.out" "$QL"), kept '$kept_reply', answer exit $RC, history $got, kept file '$KEPT_L': $(cat "$T/a.out")"
+fi
+
+# A prompt that holds no reply of the owner's: closed without answering, or
+# with a result that has no answers map. solo is the root of its own tree, so
+# koto would count its close.
+SOLO_H=$(hid)
+drive "$SOLO_H" solo || fail "solo's harness session couldn't drive solo"
+for card in closed no-answers; do
+    raise solo "$card card" "Which store should the $card case use?"
+    QC=$RID
+    q render "$QC" >"$T/c.render" 2>>"$T/stderr.log"
+    sleep 1
+    KH=$(hid)
+    record "$T/c.render" "$KH" Postgres
+    if [ "$card" = closed ]; then
+        jq -c 'if .type == "user" then .toolUseResult = "User rejected tool use" | .message.content[0].is_error = true | .message.content[0].content = "The user does not want to proceed with this tool use." else . end' \
+            "$RECORDS/$KH.jsonl" > "$T/k.rec"
+    else
+        jq -c 'if .type == "user" then del(.toolUseResult.answers) else . end' "$RECORDS/$KH.jsonl" > "$T/k.rec"
+    fi
+    mv "$T/k.rec" "$RECORDS/$KH.jsonl"
+    CLAUDE_CODE_SESSION_ID="$KH" q answer "$QC" --in solo >"$T/c1.out" 2>>"$T/stderr.log"
+    R1=$?
+    before=$(koto decisions list solo --format v1 | cksum)
+    CLAUDE_CODE_SESSION_ID="$SOLO_H" q answer "$QC" --relayed --in solo >"$T/c2.out" 2>>"$T/stderr.log"
+    R2=$?
+    after=$(koto decisions list solo --format v1 | cksum)
+    q render "$QC" >"$T/c3.out" 2>>"$T/stderr.log"
+    R3=$?
+    if [ "$R1" -eq 4 ] && [ "$(jq -r .error.kept.reply "$T/c1.out")" = null ] \
+        && [ "$R2" -eq 1 ] && [ "$(jq -r .error.field "$T/c2.out")" = reply ] && [ "$before" = "$after" ] \
+        && [ "$(koto decisions history "$QC" | jq -r .open)" = true ] \
+        && [ "$R3" -eq 0 ] && [ "$(jq '.prompts | length' "$T/c3.out")" = 1 ]; then
+        pass "a $card prompt isn't relayed as an answer: nothing is written, and the question can be asked again"
+    else
+        fail "$card prompt: exits $R1, $R2, $R3: $(cat "$T/c1.out" "$T/c2.out" "$T/c3.out")"
+    fi
+done
 
 fi
 

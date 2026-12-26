@@ -22,9 +22,9 @@ standard error. `ruling` alone prints a plain line when it succeeds.
 | 2 | a usage error |
 | 3 | koto is missing, or below the minimum (the message names both versions) |
 | 4 | koto refused: its `code`, `field` and the `check` it names are passed through |
-| 5 | a question that can't be presented, or an answer that doesn't read as verified |
+| 5 | a question that can't be presented, an answer that doesn't read as verified, or a close koto doesn't count ([below](#a-close-koto-doesnt-count)) |
 | 6 | a koto call ran past its time bound and was stopped (`code: koto_timeout`) |
-| 7 | `answer`: koto recorded the owner's answer, but reading it back failed |
+| 7 | koto recorded the owner's answer, but reading it back failed; or koto stored a close and its reply doesn't say whether it counts |
 | 8 | `render`: the question given is no longer open |
 | 9 | `render` in any form (`--person owner`, `--need`, named identities) or `answer`: no person is attending, where the question guard would deny a prompt (code `no_person_turn`); nothing is printed for a prompt and nothing is recorded. `ruling`: the latest turn isn't the owner's word on the unit, and nothing is recorded; `check` names the case ([below](#shirabe-question-ruling)) |
 | 10 | `answer` or `settle`: a koto read before the write didn't finish in time, so nothing was written and the answer is owed (`code: not_recorded`); the error carries the command that records it |
@@ -1142,7 +1142,9 @@ Refusals:
   prompt it, and `answer`, `render <identity>` and `render --need` refuse it
   (`field` `kept`). The filter is this machine's: koto still holds the
   question open until the root relays it, so a script reading `pending`
-  elsewhere still sees it under `questions`;
+  elsewhere still sees it under `questions`. A relay that closed nothing ends
+  this: the question can then be asked again
+  ([below](#--relayed-closing-a-question-with-a-kept-answer));
 - exit 5 when the entry doesn't read `verified`, printing koto's `reading`;
 - exit 7 when koto recorded the answer but reading the entry back failed. The
   error names the `entry`; don't answer again, since the same call and
@@ -1356,9 +1358,9 @@ shirabe question answer <identity> --relayed --in <root>
 
 It records koto's settle on the owner's intent (`decisions settle-on-intent
 --by=session`), quoting the kept reply and when it was given, with the
-prompt pointer as its source, then removes the kept answer. koto counts
-that close only when its writer is the root of the question's tree, and it
-takes the writer from `--in`, so shirabe checks the caller before koto is
+prompt pointer as its source, then removes the kept answer once koto's reply
+says the close counts. koto counts that close only when its writer is the
+root of the question's tree, and it takes the writer from `--in`, so shirabe checks the caller before koto is
 called: `--in` naming any session but the root is refused, naming the root,
 and so is a caller whose harness session (`CLAUDE_CODE_SESSION_ID`) is
 neither the root's anchor nor drives the root, or that has no harness
@@ -1368,6 +1370,19 @@ answer from the owner, one given through an app included, replaces it. With no
 kept answer for the
 identity it is refused (`field` `kept`). Kept answers are per machine: a
 pick kept on one host can't be relayed from another.
+
+Two failures leave the question open and give it back to the owner. The kept
+file then says why in `ask_again` (null until then), and `pending`, `render`
+and `answer` take the question as open again:
+
+- exit 5, `not_counted`: koto stored the close and doesn't count it
+  ([below](#a-close-koto-doesnt-count)). The answer stays kept, and an answer
+  recorded later removes it;
+- exit 1, `field` `reply`: the kept entry holds no reply of the owner's, as
+  when they closed the prompt without answering. Nothing is written.
+
+On exit 7, `count_unread`, the close may have counted: the answer stays kept
+and the question isn't asked again until its history is read.
 
 ### Answers given through an app
 
@@ -1756,6 +1771,24 @@ Refusals:
 - exit 10 when a read before the write stops on time: nothing is recorded,
   and `retry` records the settle from any process
   ([When a read is slow](#when-a-read-is-slow)).
+
+### A close koto doesn't count
+
+koto stores a `settle --on-intent` or a `withdraw --moot` from a session that
+may not write it, and says in its reply that it doesn't count. It judges the
+writer by the tree as it was when the question was raised, while shirabe's own
+check reads the tree as it is now. They can differ for a run opened in a
+session's anchor and linked under another run after it asked. So
+`settle --on-intent`, `withdraw --moot` and `answer --relayed` fail unless
+koto's reply says the close counts:
+
+- exit 5, `code` `not_counted`: the question is still open. The error carries
+  `identity`, `entry` and koto's `reason` (`writer_not_allowed`), and says
+  whose close koto counts. The stored entry stands in the way of neither a
+  valid close nor the owner's own answer, in a new prompt or a reply recorded
+  with `answer --typed`;
+- exit 7, `code` `count_unread`: koto's reply doesn't say. Read the question
+  with `koto decisions history <identity>` before writing anything else.
 
 ## `shirabe question seen`
 

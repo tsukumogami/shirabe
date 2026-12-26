@@ -533,6 +533,10 @@ later answer from the owner, one given through an app included, replaces it.
 From any other session the
 relay is refused naming the root, and so is `--in <root>` run from a session
 that doesn't drive the root: run it from the root's own session.
+Two failures give the question back to the owner, to be asked again:
+`not_counted` (koto stored the close and doesn't count it; the kept answer
+stays) and `field` `reply` (the kept entry holds no reply of theirs, as when
+they closed the prompt).
 
 Exit 10 (`not_recorded`) from `answer` or `settle` means a koto read before
 the write ran out of time and nothing was written. The answer is owed, never

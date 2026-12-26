@@ -1673,9 +1673,7 @@ fn a_kept_answers_root_is_read_before_the_notes() {
 #[test]
 fn only_the_root_of_the_tree_relays_a_kept_answer() {
     let s = Standin::new();
-    let identity = refusing_question(&s);
-    answer_pick(&s, &identity).assert().code(4);
-    std::fs::remove_file(s.data.join("fail")).unwrap();
+    let identity = kept_pick(&s, Some("Postgres"));
     // solo was dispatched by worker, and worker by manager, the root.
     for (child, parent) in [("solo", "worker"), ("worker", "manager")] {
         s.write(
@@ -1756,6 +1754,10 @@ fn only_the_root_of_the_tree_relays_a_kept_answer() {
         "{settle:?}"
     );
     assert!(settle[0].contains("--by session"), "{settle:?}");
+    assert!(
+        settle[0].contains("Postgres (the owner's answer in the question prompt on"),
+        "{settle:?}"
+    );
 
     // The kept answer is spent: relaying again finds nothing to relay.
     let out = s
@@ -1766,6 +1768,200 @@ fn only_the_root_of_the_tree_relays_a_kept_answer() {
         .get_output()
         .clone();
     assert_eq!(json(&out.stdout)["error"]["field"], json!("kept"));
+}
+
+/// The file shirabe keeps the owner's answer to `identity` in.
+fn kept_file(s: &Standin, identity: &str) -> PathBuf {
+    s.root
+        .join("state/shirabe/kept-answers")
+        .join(format!("{}.json", identity.replace('/', "+")))
+}
+
+/// A pick koto refused and shirabe kept, whose reply reads `reply` (`None`:
+/// the record shows none), with koto taking answers again and this harness
+/// session holding solo, the root.
+fn kept_pick(s: &Standin, reply: Option<&str>) -> String {
+    let identity = refusing_question(s);
+    answer_pick(s, &identity).assert().code(4);
+    std::fs::remove_file(s.data.join("fail")).unwrap();
+    let path = kept_file(s, &identity);
+    let mut k = json(&std::fs::read(&path).unwrap());
+    assert_eq!(k["reply"], Value::Null, "{k}");
+    k["reply"] = json!(reply);
+    std::fs::write(&path, k.to_string()).unwrap();
+    listed_anchor(s);
+    holds(s, &["solo"]);
+    s.fleet_koto();
+    s.fleet(
+        None,
+        &[item(&identity, "solo", "this-host", "person:owner")],
+        &[],
+    );
+    identity
+}
+
+fn relay(s: &Standin, identity: &str) -> assert_cmd::Command {
+    let mut c = s.cmd(&["answer", identity, "--relayed", "--in", "solo"]);
+    c.env("CLAUDE_CODE_SESSION_ID", HID);
+    c
+}
+
+fn error_of(c: &mut assert_cmd::Command, code: i32) -> Value {
+    let out = c.assert().code(code).get_output().clone();
+    json(&out.stdout)["error"].clone()
+}
+
+fn settles(s: &Standin) -> usize {
+    s.writes()
+        .iter()
+        .filter(|l| l.starts_with("decisions settle-on-intent"))
+        .count()
+}
+
+/// The question is put to the owner again, and their answer is recorded.
+fn asked_again_and_answered(s: &Standin, identity: &str) {
+    let run = |args: &[&str]| {
+        let out = s
+            .cmd(args)
+            .env("CLAUDE_CODE_SESSION_ID", HID)
+            .assert()
+            .success()
+            .get_output()
+            .clone();
+        json(&out.stdout)
+    };
+    let j = run(&["pending", "--in", "solo"]);
+    assert_eq!(j["kept"], json!([]), "{j}");
+    assert_eq!(j["questions"][0]["identity"], json!(identity), "{j}");
+    let j = run(&["render", "--person", "owner", "--in", "solo"]);
+    assert_eq!(j["prompts"].as_array().unwrap().len(), 1, "{j}");
+    let j = run(&["render", identity]);
+    assert_eq!(j["prompts"].as_array().unwrap().len(), 1, "{j}");
+    s.write(
+        "show-answer.json",
+        json!({"v": 1, "id": "000000000009", "session": "solo", "reading": "verified", "decision": {"text": "Postgres"}}).to_string(),
+    );
+    answer_pick(s, identity).assert().success();
+    assert!(!kept_file(s, identity).exists());
+}
+
+/// koto stores a settle by a session that isn't a root of the tree it
+/// recorded the question in, and doesn't count it.
+#[test]
+fn a_relay_koto_does_not_count_keeps_the_answer_and_the_owner_can_answer() {
+    let s = Standin::new();
+    let identity = kept_pick(&s, Some("Postgres"));
+    s.write("counts", "false");
+    let e = error_of(&mut relay(&s, &identity), 5);
+    assert_eq!(e["code"], json!("not_counted"), "{e}");
+    assert_eq!(e["reason"], json!("writer_not_allowed"), "{e}");
+    assert_eq!(settles(&s), 1);
+    let k = json(&std::fs::read(kept_file(&s, &identity)).unwrap());
+    assert_eq!(k["reply"], json!("Postgres"), "{k}");
+    asked_again_and_answered(&s, &identity);
+}
+
+/// The kept answer is still there for a relay koto counts.
+#[test]
+fn a_relay_after_one_that_did_not_count_closes_the_question() {
+    let s = Standin::new();
+    let identity = kept_pick(&s, Some("Postgres"));
+    s.write("counts", "false");
+    relay(&s, &identity).assert().code(5);
+    std::fs::remove_file(s.data.join("counts")).unwrap();
+    relay(&s, &identity).assert().success();
+    assert!(!kept_file(&s, &identity).exists());
+}
+
+/// Whether koto counted the settle isn't known, so the question may be
+/// closed: the answer stays kept, and the owner isn't asked again.
+#[test]
+fn a_relay_whose_count_cannot_be_read_keeps_the_answer() {
+    let s = Standin::new();
+    let identity = kept_pick(&s, Some("Postgres"));
+    s.write("counts", "none");
+    let e = error_of(&mut relay(&s, &identity), 7);
+    assert_eq!(e["code"], json!("count_unread"), "{e}");
+    assert!(kept_file(&s, &identity).exists());
+    let e = error_of(&mut answer_pick(&s, &identity), 1);
+    assert_eq!(e["field"], json!("kept"), "{e}");
+}
+
+/// A card the owner closed without answering is kept too, with no reply.
+/// Relaying it would record an answer nobody gave.
+#[test]
+fn a_kept_card_with_no_reply_is_not_relayed_and_the_question_is_asked_again() {
+    // koto refuses both on the same path; the record is what differs.
+    let denied = json!("User rejected tool use");
+    let no_answers = json!({"questions": [{"question": "Which store?"}]});
+    for result in [denied, no_answers] {
+        let s = Standin::new();
+        let identity = refusing_question(&s);
+        s.picked_in(HID);
+        let record = s
+            .root
+            .join(format!("account/.claude/projects/p/{HID}.jsonl"));
+        let rows: String = std::fs::read_to_string(&record)
+            .unwrap()
+            .lines()
+            .map(|l| {
+                let mut r = json(l.as_bytes());
+                if r.get("toolUseResult").is_some() {
+                    r["toolUseResult"] = result.clone();
+                }
+                format!("{r}\n")
+            })
+            .collect();
+        std::fs::write(&record, rows).unwrap();
+        s.cmd(&["answer", &identity, "--in", "solo", "--call", "toolu_1"])
+            .args(["--position", "1"])
+            .env("CLAUDE_CODE_SESSION_ID", HID)
+            .assert()
+            .code(4);
+        std::fs::remove_file(s.data.join("fail")).unwrap();
+        listed_anchor(&s);
+        holds(&s, &["solo"]);
+        s.fleet_koto();
+        s.fleet(
+            None,
+            &[item(&identity, "solo", "this-host", "person:owner")],
+            &[],
+        );
+        let e = error_of(&mut relay(&s, &identity), 1);
+        assert_eq!(e["field"], json!("reply"), "{result}: {e}");
+        assert_eq!(settles(&s), 0, "{result}: {:?}", s.writes());
+        asked_again_and_answered(&s, &identity);
+    }
+}
+
+/// An empty reply is no reply.
+#[test]
+fn a_kept_blank_reply_is_not_relayed() {
+    let s = Standin::new();
+    let identity = kept_pick(&s, Some(" "));
+    let e = error_of(&mut relay(&s, &identity), 1);
+    assert_eq!(e["field"], json!("reply"), "{e}");
+    assert_eq!(settles(&s), 0, "{:?}", s.writes());
+}
+
+/// Asked again after a relay that didn't count, the owner closes the card:
+/// their earlier answer isn't replaced by nothing.
+#[test]
+fn a_card_with_no_reply_does_not_replace_a_kept_answer() {
+    let s = Standin::new();
+    let identity = kept_pick(&s, Some("Postgres"));
+    s.write("counts", "false");
+    relay(&s, &identity).assert().code(5);
+    s.write(
+        "fail",
+        "decisions answer|prompt_unverified|the prompt pointer fails the 'result' check: not the user's reply\n",
+    );
+    let e = error_of(&mut answer_pick(&s, &identity), 4);
+    assert!(e.get("relay_command").is_none(), "{e}");
+    let k = json(&std::fs::read(kept_file(&s, &identity)).unwrap());
+    assert_eq!(k["reply"], json!("Postgres"), "{k}");
+    std::fs::remove_file(s.data.join("fail")).unwrap();
+    asked_again_and_answered(&s, &identity);
 }
 
 #[test]
