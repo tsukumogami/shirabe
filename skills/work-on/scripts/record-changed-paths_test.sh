@@ -78,6 +78,7 @@ git config --global advice.detachedHead false
 # refuses writes, which is how exit 66 is reached. `owed-*` refuses them the way
 # tsukumogami/koto#1199 shows: exit 3, `push_owed` and `applied: true`, with
 # nothing written. `kept-*` answers the same but did write or remove.
+# `unread-*` refuses to read a key that is there.
 
 SHIM_BIN="$WORKDIR/shim-bin"
 SHIM_STORE="$WORKDIR/shim-store"
@@ -97,7 +98,11 @@ case "$2" in
         cat > "$f"
         case "$3" in kept-*) echo "$OWED"; exit 3 ;; esac
         ;;
-    get)    [ -f "$f" ] || { echo "koto shim: no key $4" >&2; exit 1; }; cat "$f" ;;
+    get)
+        case "$3" in unread-*) echo "koto shim: the store can't be read" >&2; exit 3 ;; esac
+        [ -f "$f" ] || { echo "koto shim: no key $4" >&2; exit 1; }
+        cat "$f"
+        ;;
     exists) [ -f "$f" ] ;;
     remove)
         case "$3" in owed-*) echo "$OWED"; echo "koto shim: nothing was written" >&2; exit 3 ;; esac
@@ -607,6 +612,15 @@ printf '%s\n' "$older_base" > "$SHIM_STORE/s-older/impl_base"
 printf 'base: %s\ncommits: 2\nA\tsrc/e.go\nA\tsrc/later.go\n' "$older_base" > "$SHIM_STORE/s-older/changed_paths.txt"
 run --check s-older
 if [ "$RC" -eq 0 ]; then pass "--check passes on a record stored before --check existed"; else fail "--check on an earlier version's record: rc $RC, stderr [$(cat "$WORKDIR/stderr")]"; fi
+# A read koto refuses isn't a match, and koto's reason reaches the reader.
+mkdir -p "$SHIM_STORE/unread-check"
+printf 'base: stale\n' > "$SHIM_STORE/unread-check/changed_paths.txt"
+run --check unread-check
+if [ "$RC" -eq 1 ] && grep -q "koto shim: the store can't be read" "$WORKDIR/stderr"; then
+    pass "--check on a record koto can't read: exit 1, with koto's reason"
+else
+    fail "--check on an unreadable record: rc $RC, stderr [$(cat "$WORKDIR/stderr")]"
+fi
 run --check
 if [ "$RC" -eq 67 ]; then pass "--check with no session: exit 67"; else fail "--check with no session: rc $RC"; fi
 

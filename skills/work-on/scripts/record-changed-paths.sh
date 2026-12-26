@@ -311,14 +311,15 @@ LC_ALL=C awk -v base="$BASE" -v commits="$COMMITS" \
     }
 ' "$WORK/paths" > "$WORK/changed_paths.txt"
 
-# record_stored: the stored changed_paths.txt is the one computed here.
+# record_stored: the stored changed_paths.txt is the one computed here. When it
+# can't be read, koto's own stderr says why, an absent key included.
 record_stored() {
-    koto context get "$SESSION" changed_paths.txt > "$WORK/stored" 2>/dev/null \
+    koto context get "$SESSION" changed_paths.txt > "$WORK/stored" \
         && cmp -s "$WORK/stored" "$WORK/changed_paths.txt"
 }
 
 if [ "$MODE" = --check ]; then
-    record_stored || die 1 "changed_paths.txt on session [$SESSION] is absent or isn't the record of $BASE..HEAD"
+    record_stored || die 1 "changed_paths.txt on session [$SESSION] is absent, can't be read or isn't the record of $BASE..HEAD"
     exit 0
 fi
 

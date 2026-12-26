@@ -4250,6 +4250,12 @@ sreset; export KOTO_STATE=rotation_end
 OUT=$(srun 2>"$T/err"); RC=$?
 eq  "rotation_end, an empty answer: no ended=" "0 session=$SUCC_S" "$RC $OUT"
 has "rotation_end, an empty answer: ... saying the step wasn't confirmed" "$(cat "$T/err")" "reasoning: written wasn't confirmed"
+# An answer that isn't JSON is no end, and jq's reason reaches the reader.
+sreset; export KOTO_STATE=rotation_end KOTO_NEXT_OUT='not json'
+OUT=$(srun 2>"$T/err"); RC=$?
+eq  "rotation_end, an answer that isn't JSON: no ended=" "0 session=$SUCC_S" "$RC $OUT"
+has "rotation_end, an answer that isn't JSON: ... saying the step wasn't confirmed" "$(cat "$T/err")" "reasoning: written wasn't confirmed"
+has "rotation_end, an answer that isn't JSON: ... with jq's reason" "$(cat "$T/err")" "parse error"
 mv "$T/state-stored-set.kept" "$SSS"
 unset KOTO_STATE
 
