@@ -10,7 +10,8 @@
 #   running it again: nothing new writes nothing; a later turn writes a second
 #     record, which counts
 #   keep: one in effect refuses, and the command the refusal prints takes it
-#     back, after which the script records; one that koto can't read refuses
+#     back, for the dispatcher and for a successor, after which the script
+#     records; one that koto can't read refuses
 #   questions: one raised at the worker's anchor, in a run opened with that
 #     anchor, and in a run opened without it, each refuse while open
 #   runs: one whose log is damaged, which koto leaves out of its list, is a
@@ -200,6 +201,10 @@ run "$NEXT" $RUN2 --continues $RUN --supersede
 call "$FIRST" "$W"; said "the first driver, before the successor has the row" "1 run-taken-over"
 holds $RUN2 "$NEXT" "$W"
 call "$FIRST" "$W"; said "the first driver, afterwards" "10 driver"
+as "$FIRST" koto decisions record "anchor-$FIRST" --kind judgment --outcome settled --subject "what=keep:$W" >/dev/null || stop "a keep for the successor"
+call "$NEXT" "$W"; said "a keep refuses the successor too" "1 keep"
+back=$(printf '%s\n' "$ERR" | sed -n 's/.*; \(koto decisions reverse .*\) takes that back.*/\1/p')
+as "$NEXT" bash -c "$back" >"$T/back" 2>&1 || bad "the command it gives works for the successor" "$(cat "$T/back")"
 call "$NEXT" "$W"; said "the successor records" "0 recorded"
 eq "a reader starting from the worker's origin sees it" 1 "$(in_effect "$W")"
 eq "and nothing went into the successor's own anchor" 0 "$(koto decisions list "anchor-$NEXT" --format v1 | jq '.decisions | length')"

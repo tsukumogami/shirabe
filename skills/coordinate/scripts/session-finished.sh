@@ -510,10 +510,13 @@ judgments() {
         | sort_by(.t)' "$T/judg" >"$T/said" 2>>"$T/err"
 }
 judgments || unread decisions "what $DISPATCHER recorded can't be fully read, and a record there may ask to keep $ID: $(oneline "$T/err")"
-# keeps: who asked to keep the session, when, and how to take that back.
+# keeps: who asked to keep the session, when, and how to take that back. The
+# command names the dispatcher's anchor as the reverser's own session too: koto
+# refuses a reversal from a session that isn't on the judgment's chain, and the
+# driver of a run that took over isn't.
 keeps() {
-    jq -r --arg d "$DISPATCHER" --arg me "anchor-$LIB_CALLER_ID" '[.[] | select(.what == "keep")
-        | "\(.who) asked at \(.time) to keep it; koto decisions reverse --in \($me) \($d) \(.id) --reason \"<why>\" takes that back"] | join("; ")' "$T/said"
+    jq -r --arg d "$DISPATCHER" '[.[] | select(.what == "keep")
+        | "\(.who) asked at \(.time) to keep it; koto decisions reverse --in \($d) \($d) \(.id) --reason \"<why>\" takes that back"] | join("; ")' "$T/said"
 }
 KEEPS=$(keeps 2>"$T/err") || unread decisions "whether a record in $DISPATCHER asks to keep $ID can't be read$(because "$T/err")"
 [ -z "$KEEPS" ] || refuse keep "$KEEPS"
