@@ -72,7 +72,9 @@
 # A failed read is one of four kinds. HTTP 5xx, or no HTTP status at all
 # (the network), never ends the wait: it doubles the read interval, up to
 # fifteen minutes or the paced interval if that is longer, and a success sets
-# it back to the paced interval.
+# it back to the paced interval. A gh call that doesn't return is cut short
+# after a minute, or sooner when the bound or a hand-over's deadline comes
+# first, and is such a failure (`gh-exit-124`).
 #
 # A used-up quota (checks-read.sh's cr_quota) never ends the wait either.
 # Nothing more is read until the time GitHub's reply names, at least one
@@ -186,7 +188,7 @@
 # whole number of seconds: WAIT_WATCH_SLICE_SECS (a koto slice, 60),
 # WAIT_WATCH_READ_MAX_SECS (the read interval's ceiling after server errors,
 # 900), WAIT_WATCH_REREAD_SECS (the Holdings re-read when no paced read comes,
-# 300).
+# 300), WAIT_WATCH_CALL_SECS (the longest one gh call may take, 60).
 #
 # Exit codes: 0 a line was printed; 2 a koto or record read failed, or koto
 # refused the watch for a reason other than a takeover; 3 a field failed its
@@ -253,6 +255,7 @@ paced() {
     echo $((READ_BASE * ((n + PRS_PER_READ - 1) / PRS_PER_READ)))
 }
 REREAD=$(secs "${WAIT_WATCH_REREAD_SECS:-}" 300)
+CALL_MAX=$(secs "${WAIT_WATCH_CALL_SECS:-}" 60)
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/wait-watch.XXXXXX") || lib_die2 "cannot make a temporary directory"
 trap 'rm -rf "$T"' EXIT
@@ -431,6 +434,26 @@ slice() {
     [ -n "$c" ] && [[ $c =~ $RE_CURSOR ]] || { echo "$PROG: koto's watch answer has no usable cursor" >&2; exit 3; }
     WOKE=$w CURSOR=$c
 }
+
+# bounded <command>: run it for at most CALL_MAX seconds, and never past the
+# bound or a hand-over's deadline; 124 when it was cut short, or there was no
+# time left to start it. checks-read.sh runs gh through it. A TERM meanwhile
+# (--stop-extra's) takes the call and its timer along: the timer is a subshell
+# with this script's command line, which --check would take for a watcher.
+bounded() {
+    local left=$((DEADLINE - SECONDS)) h rc
+    [ "$left" -le "$CALL_MAX" ] || left=$CALL_MAX
+    if [ -n "$HANDOVER_BY" ]; then
+        h=$((HANDOVER_BY - $(date +%s)))
+        [ "$h" -ge "$left" ] || left=$h
+    fi
+    [ "$left" -gt 0 ] || return 124
+    trap 'kill $(jobs -p) 2> /dev/null; exit 143' TERM
+    TMPDIR=$T dc_with_deadline "$left" "$@"; rc=$?
+    trap - TERM
+    return "$rc"
+}
+CR_BOUND=bounded
 
 # seen <signature>: is it in wait/checks_seen? Exits 2 on a failed read.
 seen() {

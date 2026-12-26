@@ -158,7 +158,7 @@ cost	coordinate-open-guidance_engine_test.sh	17
 cost	importer-call_engine_test.sh	17
 cost	pause-cite_engine_test.sh	17
 cost	state-entry_test.sh	17
-cost	wait-watch_test.sh	56
+cost	wait-watch_test.sh	58
 cost	roadmap-status-v4-verdict_test.sh	15
 cost	session-fixture_engine_test.sh	15
 cost	state-schema_test.sh	15

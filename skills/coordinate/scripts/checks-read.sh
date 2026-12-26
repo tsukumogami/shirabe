@@ -71,11 +71,17 @@
 # cr_quota goes by the status and the message alone. A 403 that only its
 # headers show to be a used-up quota is then a refused read to checks_facts.
 #
+# CR_BOUND, empty by default, names a function cr_gh runs gh through, as
+# `"$CR_BOUND" gh <args>`: wait-watch.sh's puts a deadline on the call. A call
+# it cuts short returns 124, which is a failure with no HTTP status, like a
+# lost connection.
+#
 # The repository and number are checked against their patterns (no `.` or
 # `..` component in the repository), and the head against 40 hex before it
 # goes into a route; a value that fails is return 2 with CR_DETAIL `pattern`.
 
 CR_GH=${CR_GH:-cr_gh}
+CR_BOUND=${CR_BOUND:-}
 # A refusal's detail as the watcher's checks-error line carries it.
 RE_CHECKS_DETAIL='^(gh-exit-([0-9]{1,3}|x)(,http-[0-9]{3})?|pattern)$'
 
@@ -88,7 +94,7 @@ cr_gh() {
     local out=$1 rc
     shift
     rm -f "$out.head"
-    gh "$@" --include < /dev/null > "$out.raw" 2> "$out.err"; rc=$?
+    ${CR_BOUND:+"$CR_BOUND"} gh "$@" --include < /dev/null > "$out.raw" 2> "$out.err"; rc=$?
     echo "$rc" > "$out.rc"
     awk -v head="$out.head" '
         !inhead && /^HTTP\// { inhead = 1; lines = ""; next }

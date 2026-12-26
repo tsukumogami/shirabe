@@ -39,8 +39,10 @@
 # user's watchers on this exact session and a watcher's subshell once; a
 # hand-over's deadline ending the wait, told again by --check once it has
 # passed, and giving way to a takeover that landed or a settle that came
-# first; --stop-extra on real processes leaving the newest, and re-reading a
-# pid before signalling it.
+# first; a gh call that never returns cut short in time for the bound and for
+# a hand-over's deadline, a read after it still finding the finish, and no
+# process of it left; --stop-extra on real processes leaving the newest, and
+# re-reading a pid before signalling it.
 #
 # Usage: [WW_SLOW_READ=<seconds>] bash skills/coordinate/scripts/wait-watch_test.sh
 # WW_SLOW_READ makes each gh call of the sections that call slow_reads take that
@@ -107,6 +109,9 @@ EOF
 # route still answering; $WW/runs.body and $WW/status.body are the whole body
 # of that route's answer, in place of the fixture's, $WW/runs.only naming the
 # one head it is for. $WW/ghslow holds how many seconds every call takes.
+# $WW/ghhang holds how many calls from here on don't return, each one's process id
+# going into $WW/hung; they give up after 50 seconds, so a watcher with no
+# deadline of its own fails its case and doesn't stop the suite.
 cat > "$T/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 [ "${1:-} ${2:-} ${3:-}" = "api --method GET" ] || { echo "gh stub: unexpected: $*" >&2; exit 9; }
@@ -115,6 +120,8 @@ shift 3
 route=$1 include=${2:-}
 echo "$(date +%s) $route" >> "$WW/gh.calls"
 [ -e "$WW/ghslow" ] && sleep "$(cat "$WW/ghslow")"
+hang=$(cat "$WW/ghhang" 2>/dev/null || echo 0)
+if [ "$hang" -gt 0 ]; then echo $((hang - 1)) > "$WW/ghhang"; echo $$ >> "$WW/hung"; exec sleep 50; fi
 # head_ <status> [<file of header lines>]: a reply's status line and headers.
 head_() {
     [ "$include" = --include ] || return 0
@@ -767,6 +774,53 @@ eq "a hand-over settled while the watcher runs doesn't end its wait" "0 cause=bo
 fresh '[]'; printf 'soon' | koto context add "$S" coord/handover_by > /dev/null
 watch --bound-secs 20
 eq "a deadline that can't be read is exit 2, with no line" "2 " "$RC $OUT"
+
+echo "== a gh call that never returns =="
+# left: how many of the hung calls still run, given a moment to be gone.
+left() {
+    local i=0 n p
+    while :; do
+        n=0
+        while read -r p; do kill -0 "$p" 2> /dev/null && n=$((n + 1)); done < "$WW/hung"
+        [ "$n" -gt 0 ] && [ "$i" -lt 50 ] || break
+        sleep 0.1; i=$((i + 1))
+    done
+    echo "$n"
+}
+# hung_calls: how many calls hung.
+hung_calls() { grep -c . "$WW/hung" 2> /dev/null || true; }
+# A call hangs for 50 seconds; the 40 leave a slow host room beside the bound.
+fresh "$ONE"; pr "acme/widgets#12" OPEN "$SHA_HEAD" "$(run_check success 2026-09-26T09:00:00Z)"
+echo 99 > "$WW/ghhang"
+WAIT_WATCH_CALL_SECS=600 watch --bound-secs 10
+eq "a gh that never returns doesn't hold the watcher past its bound" "0 cause=bound cursor=w1:0: 1" "$RC $OUT $(hung_calls)"
+[ "$EL" -le 40 ] && ok "  ... which ends it on time (${EL}s of a bound of 10)" || bad "  ... which ends it on time" "${EL}s of a bound of 10"
+eq "  ... and leaves no gh behind" 0 "$(left)"
+fresh "$ONE"; pr "acme/widgets#12" OPEN "$SHA_HEAD" "$(run_check success 2026-09-26T09:00:00Z)"
+echo 99 > "$WW/ghhang"; handover_in 8
+WAIT_WATCH_CALL_SECS=600 watch --bound-secs 80
+eq "  ... nor past a hand-over's deadline" "0 cause=handover cursor=w1:0: 1" "$RC $OUT $(hung_calls)"
+[ "$EL" -le 40 ] && ok "  ... told on time too (${EL}s of a deadline of 8)" || bad "  ... told on time too" "${EL}s of a deadline of 8"
+fresh "$ONE"; pr "acme/widgets#12" OPEN "$SHA_HEAD" "$(run_check success 2026-09-26T09:00:00Z)"
+echo 1 > "$WW/ghhang"
+WAIT_WATCH_CALL_SECS=2 watch --bound-secs 60
+eq "a gh that hangs once and then answers: the finish is read afterwards" "0 cause=checks passed 1" \
+    "$RC $(printf '%s' "$OUT" | sed -n 's/^\(cause=checks\) .*result=\([a-z]*\).*/\1 \2/p') $(hung_calls)"
+grep -q 'the GitHub read failed (gh-exit-124)' "$T/err" && ok "  ... the cut call a failed read, said on stderr" \
+    || bad "  ... the cut call a failed read, said on stderr" "$(cat "$T/err")"
+eq "  ... and leaves no gh behind either" 0 "$(left)"
+# Stopped mid-call, as --stop-extra does: neither the call nor the watcher's
+# own timer outlives it, or --check would take the timer for a watcher.
+fresh "$ONE"; pr "acme/widgets#12" OPEN "$SHA_HEAD" "$RUNNING"
+echo 99 > "$WW/ghhang"
+WAIT_WATCH_SLICE_SECS=1 WAIT_WATCH_READ_SECS=1 bash "$WWS" --session "$S" --bound-secs 80 > /dev/null 2>&1 &
+W_PID=$!
+i=0; while [ ! -s "$WW/hung" ] && [ "$i" -lt 600 ]; do sleep 0.1; i=$((i + 1)); done
+kill -TERM "$W_PID" 2> /dev/null; wait "$W_PID" 2> /dev/null
+eq "a watcher stopped while a call hangs takes the call with it" "1 0" "$(hung_calls) $(left)"
+i=0
+while N=$("$REAL_PS" -A -o args= | grep -c "^bash $WWS --session $S "); [ "$N" -gt 0 ] && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+eq "  ... and leaves no process that looks like a watcher" 0 "$N"
 
 echo "== --check =="
 P="$T/psbin:$PATH"
