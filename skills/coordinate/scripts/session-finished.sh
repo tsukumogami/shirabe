@@ -34,9 +34,9 @@
 # that row returns on does; either is enough, and both have to agree when both
 # are there. When no live run holds it, only the worker's own dispatcher may
 # record, and not while it drives a live run (its row for the worker is missing
-# or keeps no id) or was the driver of a run that was taken over. A run that
-# can't be read is a warning on stderr when another run holds the worker, and a
-# refusal otherwise.
+# or keeps no id) or drove a run here that was taken over or moved to another
+# host. A run that can't be read is a warning on stderr when another run holds
+# the worker, and a refusal otherwise.
 #
 # Limits. A question raised from a koto run opened with neither the worker's
 # anchor nor a session id in its environment can't be tied to the worker, so
@@ -62,6 +62,7 @@
 #         coordinator-row  no driver stored, and no coordinator row either
 #         no-row           the caller drives a run with no row for the worker
 #         run-taken-over   the caller drove a run that was taken over
+#         run-moved        the caller drove a run that moved to another host
 #         not-dispatcher   no run holds the worker, and another session
 #                          dispatched it
 #         keep             a judgment asks for the session to be kept; the text
@@ -157,13 +158,15 @@ key() {
     [ $rc -ne 1 ] || jq -e --arg k "$2" 'index($k) == null' "$3.keys" >/dev/null || rc=2
     return $rc
 }
-# run_state <run>: live, over (taken over), past (ended, cancelled or moved to
-# another host) or, returning 2, unreadable, with what koto or jq said on
-# stderr.
+# run_state <run>: live, over (taken over), moved (to another host), past (ended
+# or cancelled) or, returning 2, unreadable, with what koto or jq said on stderr.
 run_state() {
     local log kind
     if ! "$KOTO" status "$1" >"$T/st" 2>"$T/st.err" </dev/null; then
-        case "$(cat "$T/st" "$T/st.err")" in *session_migrated* | *session_not_found*) echo past; return 0 ;; esac
+        case "$(cat "$T/st" "$T/st.err")" in
+            *session_migrated*) echo moved; return 0 ;;
+            *session_not_found*) echo past; return 0 ;;
+        esac
         cat "$T/st" "$T/st.err" >&2
         return 2
     fi
@@ -182,7 +185,7 @@ run_state() {
     if [ "$kind" = live ]; then
         "$KOTO" dashboard "$1" --detail >"$T/dash" </dev/null || { cat "$T/dash" >&2; return 2; }
         kind=$(jq -rs 'if length != 1 or (.[0] | type) != "object" then error("not in a form this script knows") else .[0].migrated end
-            | if . == null then "live" elif type == "object" then "past" else error("not in a form this script knows") end' "$T/dash") || return 2
+            | if . == null then "live" elif type == "object" then "moved" else error("not in a form this script knows") end' "$T/dash") || return 2
     fi
     echo "$kind"
 }
@@ -268,7 +271,7 @@ jq -rs --arg re "$DC_RE_COORD_SLUG" 'if length == 1 and (.[0] | type) == "array"
     || unread runs "koto's list of sessions isn't one this script knows$(because "$T/err")"
 # HOW is what run_holds said of the run that holds the worker, and $T/held is
 # that run's record, kept because the next run's overwrites $T/meta.
-HOLDS=() UNREAD=() DRIVES= FORMER= HOW=
+HOLDS=() UNREAD=() DRIVES= FORMER= MOVED= HOW=
 # koto leaves a session it can't read out of the list and names it on stderr. A
 # line no name can be taken from counts as one that names a coordinator run.
 while IFS= read -r line || [ -n "$line" ]; do
@@ -287,7 +290,7 @@ while IFS= read -r run; do
     fi
     run_driven "$run" 2>"$T/why" </dev/null
     case $? in
-        0) if [ "$kind" = live ]; then DRIVES=$run; else FORMER=$run; fi ;;
+        0) case "$kind" in live) DRIVES=$run ;; over) FORMER=$run ;; moved) MOVED=$run ;; esac ;;
         1) ;;
         *) UNREAD+=("who drives the coordinator run $run can't be read$(because "$T/why")") ;;
     esac
@@ -317,6 +320,7 @@ else
     fi
     [ -z "$DRIVES" ] || refuse no-row "this session drives $DRIVES, whose Holdings have no row that keeps $ID; if it is one of that run's units, put its session id in the row first, and otherwise record it once that run has ended"
     [ -z "$FORMER" ] || refuse run-taken-over "this session drove $FORMER, which was taken over, and a run's former driver records nothing; if $ID is a unit of the run that took over, that run's driver records it once a row there keeps the session id"
+    [ -z "$MOVED" ] || refuse run-moved "this session drove $MOVED, which moved to another host, and a run's former driver records nothing; if $ID is a unit of that run, whoever drives it there has the word"
     [ "$DISPATCHER" = "anchor-$LIB_CALLER_ID" ] || refuse not-dispatcher "no coordinator run holds $ID, and $DISPATCHER dispatched it, not this session"
 fi
 

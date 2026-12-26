@@ -225,7 +225,8 @@ fresh; run_of $RUN "" "$(row "$W")"; name_me me; coordinator $RUN ""; refused "n
 fresh; run_of $RUN "" "$(row "$W")"; name_me me; coordinator $RUN other; refused "no driver, and a coordinator row naming another" 10 driver "row names other"
 fresh; run_of $RUN "" "$(row "$W")"; name_me me; coordinator $RUN me; recorded "no driver, and a coordinator row naming the caller"
 
-# Runs that ended speak for nobody; one that was taken over stops its driver.
+# Runs that ended speak for nobody; one that was taken over or moved to another
+# host stops the driver it had here.
 ends() { jq -nc --arg t "$2" '{type: $t}' >>"$F/store/$1/koto-$1.state.jsonl"; }
 fresh; run_of $RUN "$ME" "$(row "$W")"; ends $RUN session_superseded; refused "the former driver of a run that was taken over" 1 run-taken-over "$RUN"
 fresh; run_of $RUN "$OTHER" "$(row "$W")"; ends $RUN session_superseded; run_of $RUN2 "$ME" "$(row "$W")"; recorded "the successor's run counts, not the one it took over"
@@ -233,6 +234,10 @@ fresh; run_of $RUN "$OTHER" "$(row "$W")"; ends $RUN workflow_cancelled; recorde
 fresh; run_of $RUN "$OTHER" "$(row "$W")"; echo '{"is_terminal":true}' >"$F/store/$RUN/status"; recorded "a finished run holds nobody"
 fresh; run_of $RUN "$OTHER" "$(row "$W")"; touch "$F/store/$RUN/migrated"; recorded "a run moved to another host holds nobody"
 fresh; run_of $RUN "$OTHER" "$(row "$W")"; touch "$F/store/$RUN/migrated"; echo '{"error":"session_migrated"}' >"$F/store/$RUN/status"; recorded "so does a run whose status names the move"
+fresh; run_of $RUN "$ME" "$(row "$W")"; touch "$F/store/$RUN/migrated"; refused "the driver of a run moved to another host" 1 run-moved "$RUN"
+fresh; run_of $RUN "$ME"; echo '{"error":"session_migrated"}' >"$F/store/$RUN/status"; refused "the same when the run's status names the move" 1 run-moved "$RUN"
+fresh; run_of $RUN "$ME"; touch "$F/store/$RUN/migrated"; run_of $RUN2 "$ME" "$(row "$W")"; recorded "a live run that holds the worker counts, whatever run moved"
+fresh; run_of $RUN "$OTHER"; touch "$F/store/$RUN/migrated" "$F/store/$RUN/fail"; refused "who drove a run that moved can't be read" 2 run-unreadable "who drives"
 
 # A run that can't be read, with and without another that holds the worker.
 unreadable() {
