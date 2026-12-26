@@ -17,7 +17,9 @@
 # no-<command>-<subcommand> makes koto lack it, `hook` is run by `decisions
 # open`, `late` by `decisions record` once it has written, and `listed` by
 # `session list` once it has answered; with `lost`,
-# that write is lost, and with `nodir`, `session dir` prints nothing.
+# that write is lost, with `nodir`, `session dir` prints nothing, and `dir` is
+# another path to the store for it to print. `list.err` is what `session list`
+# says on stderr, and `written` logs the writes.
 #
 # Usage: bash skills/coordinate/scripts/session-finished_test.sh
 # bash 3.2 floor: no associative arrays, no namerefs, no mapfile.
@@ -52,7 +54,7 @@ s="$F/store/${3:-none}"
 case "$c" in
     session-origin) cat "$F/origin" ;;
     session-list) cat "$F/list"; [ ! -e "$F/list.err" ] || cat "$F/list.err" >&2; [ ! -e "$F/listed" ] || bash "$F/listed" ;;
-    session-dir) [ -e "$F/nodir" ] || echo "$s" ;;
+    session-dir) if [ -e "$F/dir" ]; then echo "$(cat "$F/dir")/$3"; elif [ ! -e "$F/nodir" ]; then echo "$s"; fi ;;
     status) cat "$F/store/$2/status"; ! grep -q '"error"' "$F/store/$2/status" ;;
     dashboard)
         if [ -e "$F/store/$2/detail-fails" ]; then cat "$F/store/$2/detail-fails"; exit 1
@@ -311,6 +313,9 @@ jq -c --arg a "$RUN" --arg b "$RUN2" 'map(if .id == $a then .id = $b else . end)
 # shellcheck disable=SC2016
 echo 'cp "$F/list2" "$F/list"; cp "$F/cut" "$F/store/'"$RUN"'/status"' >"$F/listed"
 refused "a run damaged between the two lists isn't forgotten" 2 run-unreadable "the coordinator run $RUN can't be read"
+broken cp '*/first' 1
+fresh; late_run "$ME"; PATH="$T/bin:$PATH" refused "the first list can't be kept for the second" 2 runs "first list of runs can't be kept"
+rm "$T/bin/cp"
 fresh; left_out $RUN2; printf 'echo x >>"%s"; [ "$(wc -l <"%s")" -lt 2 ] || rm -r "%s"\n' "$F/lists" "$F/lists" "$F/store/$RUN2" >"$F/listed"; recorded "a run that is gone by the second list is passed over"
 
 # A jq that fails must never read as "there is none".
@@ -417,6 +422,8 @@ fresh; question "anchor-$W" "$W" open; refused "a question open at the worker's 
 fresh; question "anchor-$W" "$W"; recorded "a question that was answered"
 fresh; touch "$F/fail-decisions-open"; refused "the questions can't be listed" 2 question-list "$W"
 fresh; jq -nc --arg a "anchor-$W" '{at: $a, v: 1, questions: [], unread: ["x"]}' >"$F/store/anchor-$W/open"; refused "koto couldn't read part of the list" 2 question-list "$W"
+fresh; jq -nc --arg a "anchor-$W" '{at: $a, v: 1, questions: [], unread: []}' >"$F/store/anchor-$W/open"; recorded "a list that says nothing was unread"
+fresh; jq -nc --arg a "anchor-$W" '{at: $a, v: 1, questions: [], partial: []}' >"$F/store/anchor-$W/open"; refused "a field this doesn't know, though it is empty" 2 question-list "$W"
 fresh; question "anchor-$W" "$W"; echo x >"$F/store/anchor-$W/ctx/koto/decisions/000000000008"; refused "a question record that isn't JSON" 2 question-records 000000000008
 fresh; question "anchor-$W" "$W"; ln -s /dev/null "$F/store/anchor-$W/ctx/koto/decisions/000000000008"; refused "a question record that is a link" 2 question-records 000000000008
 fresh; question "anchor-$W" "$W"; jq -n '{kind: ("x" * 17000)}' >"$F/store/anchor-$W/ctx/koto/decisions/000000000008"; refused "a question record too large for koto" 2 question-records 000000000008
@@ -425,6 +432,7 @@ fresh; question lone "$W" open; refused "a question from a run without the ancho
 fresh; question lone "$W" open; touch "$F/nodir"; refused "koto prints no folder for its sessions" 2 runs "where its sessions are"
 fresh; question lone "$W"; recorded "one from such a run that was answered"
 fresh; question lone "$W" open; mv "$F/store/lone" "$F/moved"; ln -s "$F/moved" "$F/store/lone"; refused "a question from a run whose folder is a link" 1 question "in lone"
+fresh; question lone "$W" open; ln -s "$F/store" "$F/a[b]*?\\c"; echo "$F/a[b]*?\\c" >"$F/dir"; refused "the same in a store whose path find would read as a pattern" 1 question "in lone"
 fresh; question lone "$OTHER" open; recorded "another session's question"
 fresh; question lone "$W"; jq -nc '{at: "lone", v: 1, questions: [{id: "000000000008", session: "lone"}]}' >"$F/store/lone/open"; recorded "an answered one, where another is open"
 fresh; question lone "$W"; jq -nc '{at: "lone", v: 1, questions: [{id: "000000000007", session: "below"}]}' >"$F/store/lone/open"; recorded "an answered one, where a session below has an open one with its number"
@@ -444,6 +452,9 @@ fi
 printf '#!/usr/bin/env bash\nexec sleep 5\n' >"$T/bin/find"; chmod +x "$T/bin/find"
 fresh; PATH="$T/bin:$PATH" SESSION_FINISHED_SEARCH_SECS=1 refused "a search that runs into its limit" 2 question-search "longer than 1"
 rm "$T/bin/find"
+broken sed '*\[\]\[*' 1
+fresh; question lone "$W" open; PATH="$T/bin:$PATH" refused "the store's path can't be escaped" 2 question-search "made into a pattern"
+rm "$T/bin/sed"
 broken find '*decisions*' 1
 fresh; question lone "$W" open; PATH="$T/bin:$PATH" refused "a find that fails without a word" 2 question-search "find failed"
 rm "$T/bin/find"

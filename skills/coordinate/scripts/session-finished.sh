@@ -23,8 +23,8 @@
 # Lines the harness adds to the transcript afterwards don't count, unless one
 # is of the type `user`: that may have begun a turn, so it refuses. Run again
 # while the record counts, the script writes nothing and exits 0; the checks on
-# the session itself come first, all but the settling time, so a question
-# opened since then refuses.
+# the session itself come first, all but the settling time and the times of its
+# job's files, so a question opened since then refuses.
 #
 # Who may record. When exactly one live coordinator run holds the worker, that
 # is the run's driver (lib_driver_check, plus cases that check lets pass: no
@@ -87,7 +87,8 @@
 #         about one; it covers any session's records, the dispatcher's too)
 #       or koto refused the write: record
 #   3   read-back: recorded, but the record doesn't read back as counting
-#   10  driver: lib_driver_check's refusal, nothing written
+#   10  driver: lib_driver_check's refusal, nothing written; also when that
+#       check can't read who drives the run
 #   64  usage
 #
 # Environment: KOTO_BIN names koto; DC_CLAUDE_HOME is Claude Code's folder
@@ -196,8 +197,8 @@ run_state() {
 # lib_driver_check exits instead of answering, so it can't be asked in passing,
 # and it lets a caller pass when the run names nobody. Here the run has to name
 # the caller. A caller whose own name can't be read may be the one the row
-# names, so that is unreadable. So is an empty file: jq prints nothing for it
-# and exits 0, which would look like a run that names nobody.
+# names, so that is unreadable. So is an empty file: without -s, jq prints
+# nothing for it and exits 0, which would look like a run that names nobody.
 run_driven() {
     local drv row
     key "$1" record/meta "$T/meta"
@@ -476,12 +477,12 @@ WAITING=$(queue | jq -s 'reduce (.[] | select(.type? == "queue-operation") | .op
 
 # ---- its questions ----------------------------------------------------------
 # open_at <session>: koto's open questions there, as a JSON array in $T/open. A
-# field this doesn't know may say that something couldn't be read (as koto's
-# `unread` does), so it fails the read unless it is empty.
+# field this doesn't know may say that something couldn't be read, so it fails
+# the read, as `unread` does unless it is empty.
 open_at() {
     "$KOTO" decisions open --at "$1" >"$T/asked" 2>"$T/err" </dev/null \
         && jq -cs --arg a "$1" "$JQ_TIME"'if length != 1 or .[0].v != 1 or .[0].at != $a or (.[0].questions | type) != "array"
-            or any(.[0] | del(.v, .at, .questions) | .[]; nothing | not) then error("not in a form this script knows") else .[0].questions end' \
+            or (.[0] | (.unread | nothing | not) or del(.v, .at, .questions, .unread) != {}) then error("not in a form this script knows") else .[0].questions end' \
             "$T/asked" >"$T/open" 2>"$T/err"
 }
 # sound <record file>: a decision record koto reads: no link, at most 16 KiB.
@@ -509,10 +510,13 @@ open_at "$ANCHOR" || unread question-list "koto's list of the open questions of 
 # their exit code. xargs doesn't pass grep's on, so the shell between them turns
 # its 1, no match, into 0.
 # In a session's folder the walk enters only ctx/koto/decisions and the records
-# there, so a folder beside that path that can't be read doesn't fail it.
+# there, so a folder beside that path that can't be read doesn't fail it. find
+# reads -path as a pattern, so the store's own path is escaped there: unescaped,
+# one with a [ in it would match nothing and look like no question.
+STORE_PAT=$(printf '%s\n' "$STORE" | sed 's/[][*?\\]/\\&/g') && [ -n "$STORE_PAT" ] || unread question-search "the path $STORE can't be made into a pattern"
 search() {
-    find -L "$STORE" -mindepth 2 -maxdepth 5 \( -path "$STORE/*/ctx" -o -path "$STORE/*/ctx/koto" -o -path "$STORE/*/ctx/koto/decisions" \
-        -o -path "$STORE/*/ctx/koto/decisions/[0-9]*" -o -prune \) -path "$STORE/*/ctx/koto/decisions/[0-9]*" -print0 >"$T/files" 2>"$T/search.err" \
+    find -L "$STORE" -mindepth 2 -maxdepth 5 \( -path "$STORE_PAT/*/ctx" -o -path "$STORE_PAT/*/ctx/koto" -o -path "$STORE_PAT/*/ctx/koto/decisions" \
+        -o -path "$STORE_PAT/*/ctx/koto/decisions/[0-9]*" -o -prune \) -path "$STORE_PAT/*/ctx/koto/decisions/[0-9]*" -print0 >"$T/files" 2>"$T/search.err" \
         || echo "find failed" >>"$T/search.err"
     # shellcheck disable=SC2016
     [ ! -s "$T/files" ] || xargs -0 bash -c 'grep -lF -e "$0" "$@"; [ $? -le 1 ]' "\"$ID\"" <"$T/files" >"$T/found" 2>>"$T/search.err" \
