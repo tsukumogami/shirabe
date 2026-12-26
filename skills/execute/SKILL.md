@@ -922,8 +922,10 @@ from, never the run's own), records a deciding attempt citing the answer and
 submits `decided`; in a turn where no person can answer, it opens no prompt
 and submits `raised`. An `answer` that exits 10 (`not_recorded`) recorded
 nothing, so there is no answer to cite yet: tell the person it is owed, run
-its `retry_command` from the same session once koto answers, and submit
-`raised` if no retry has exited 0 by the end of the turn. `references/question-procedure.md` (step 5) says when a
+its `retry_command` from the same session now, once, allowing the call the
+seconds its message names, and submit `raised` if it doesn't exit 0. A later
+turn records a pick only on the terms `references/question-procedure.md` (step
+6) gives; otherwise the question is asked again. Step 5 there says when a
 person counts as there. A child's question is presented the same way, by
 whoever holds the session the person is in.
 

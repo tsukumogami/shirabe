@@ -30,6 +30,7 @@ on:
       - 'scripts/koto-minimum-consistency_test.sh'
       - 'scripts/check-koto-release.sh'
       - 'scripts/check-koto-release_test.sh'
+      - 'scripts/fixtures/koto-release/**'
       - 'scripts/check-bash-floor.sh'
       # The runner reads the skips CI expects from this table, so declaring
       # one has to re-run the floor leg it is declared for.
@@ -53,6 +54,7 @@ on:
       - 'scripts/koto-minimum-consistency_test.sh'
       - 'scripts/check-koto-release.sh'
       - 'scripts/check-koto-release_test.sh'
+      - 'scripts/fixtures/koto-release/**'
       - 'scripts/check-bash-floor.sh'
       # The runner reads the skips CI expects from this table, so declaring
       # one has to re-run the floor leg it is declared for.

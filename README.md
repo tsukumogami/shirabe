@@ -279,9 +279,9 @@ either, and where such a change is announced.
   `warn` reaches the agent instead of behaving as `shadow`. 0.20.0 hands
   a decider-check criterion the decider couldn't answer back to the agent, who
   answers it with `koto decider answer`, where an older koto passed it
-  unjudged; `/work-on`'s review-level check relies on it. 0.15.0 routes
-  on a template variable's value and runs veto-only decider checks, which
-  `/work-on`'s review level uses. 0.14.1 accepts
+  unjudged; `/work-on`'s scrutiny relies on it. 0.15.0 routes
+  on a template variable's value, which `/work-on`'s review level uses, and
+  runs decider checks, which its scrutiny uses. 0.14.1 accepts
   `+` in `--var` values, so a plugin or checkout under a directory whose name
   carries `+` works (tsukumogami/koto#266). 0.14.0 is the release that keeps a
   session reaching a failure terminal and delivers a child's result whether or

@@ -88,10 +88,9 @@ from `analysis` on, before anything is implemented.
   raise above the ceiling needs `--reason` and is recorded as a breach. The
   exception is a **floor raise**, a raise to exactly the current facts floor
   from below it: it needs no reason anywhere, and above the ceiling it is
-  recorded as a breach too, because the facts win over the ceiling. A raise
-  made because the decider check vetoed the level passes
-  `--cause veto:<criterion>` and is recorded as a veto; a raise after the
-  agent's own `fail` answer is a plain raise.
+  recorded as a breach too, because the facts win over the ceiling. A run
+  opened on a template from before the level's decider check was removed may
+  still raise with `--cause veto:<criterion>`, which is recorded as a veto.
 - **Lower.** A lower level needs a non-empty `--reason`, which the ledger
   keeps. A lower below the facts floor or below the bound floor is refused,
   with or without a reason.
@@ -271,32 +270,9 @@ change passes it, the check also holds when the variable differs from the
 ledger, and with the level unset and no level in the ledger (a session from
 an earlier template) it exits 3 and the run takes the full path.
 
-The level check also carries a veto-mode decider check whose command is
-`review-level.sh slice`: the counts, class names, booleans, the floor, the
-order of the three levels, the rules above as the facts that call for each
-level, and the ledger's level, never a path, a glob, a reason or criteria text.
-Every value is typed (counts are non-negative integers, at most 16 class
-names), so a hand-edited facts key can't carry text to the decider, and the
-rules are rendered from the copy `init` stored, the one the floor was derived
-from. It asks whether the level is too light for these facts under those
-definitions. A session with no facts recorded gets `{}` and no rules, and the
-decider escapes on it. `review-level.sh project <facts-file> <level>
-[<rules-file>]` prints the same slice for a facts file, so a slice built
-outside a live session is the script's own output. The slice's contract (its
-sources, completeness case, measured size and trust record) is the
-`work-on/review-level-fits-facts` entry
-in `references/rule-registry.json`, with its written case in
-`references/jev-criteria.md`. The check can only hold the run, never route it
-or lower the level.
-
-When the decider gives no verdict, the criterion falls back to the agent
-instead of passing (koto 0.20.0), for a user whose decider runs in shadow as
-well as one in veto: the check holds the run until the agent judges the level
-itself and answers with `koto decider answer`. `pass` and `unclear` let it
-through. An agent `fail` is acted on with a plain raise, not
-`--cause veto:<criterion>`, because a `veto` ledger line records only a raise
-the decider asked for. koto keeps the answer as the agent's: it is never
-written as a decider verdict, so nothing that measures the decider reads it.
+No decider is asked about the level: the facts set it and `level_floor` holds
+it. `review-level.sh slice`, the command of the decider check this state used
+to carry, stays only for runs opened on a template that has it.
 
 ## The light cap
 
@@ -333,9 +309,7 @@ fresh-repository case and the `executable` evidence, without the sample.
 A run classifies with the copy of the rules `init` stored, never the
 branch's, so a branch that widens the cap is judged by the copy it started
 from, and the rules file is in the `security` class, so that branch floors at
-`full`. The decider check's slice renders the cap row with the other rules,
-from the same stored copy, and names the fallback class first (`a path no
-class names is in other`).
+`full`.
 
 **The land step.** Until the land step recomputes the level itself, it keeps
 its three-seat minimum for code rounds, so a light round doesn't land on the
@@ -477,7 +451,7 @@ ISO-8601) and `event`, plus the fields the event needs from `from`, `to`,
 | `raise` | `set`, `raise` | a higher level; from `raise`, with `source: "raise"` and its `reason`, kept for the rest of the run |
 | `lower` | `set` | a lower level, with its `reason` |
 | `floor_raise` | `set` | a raise to the facts floor, naming the `rule` |
-| `veto` | `set` | a raise the decider check asked for, naming the criterion in `rule` |
+| `veto` | `set` | a raise the level's former decider check asked for, naming the criterion in `rule` |
 | `breach` | `set`, `set-from-facts` | the level change on the line before went above the ceiling |
 | `check` | `set-from-facts`, `facts` | the level and the facts floor at the check, written when the head, level or floor differs from the ledger's last `check` or `unset` line |
 | `unset` | `facts` | the check was reached with no level (a template from before `set-from-facts`) |

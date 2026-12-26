@@ -380,8 +380,8 @@ koto init stranger --template "$T/desk.md" > "$T/init.out" 2> "$T/init.err" || {
 # wd_template <execute.md> <out>: its states from worktree_discipline_check up
 # to pr_finalization, as committed, children on child.md, the states it
 # leaves to as terminal stand-ins. A first state, facts, gates on the two keys
-# worktree_discipline_check's decider reads, as drift_facts does in the
-# template, which koto requires of a decider's inputs.
+# worktree_discipline_check is answered from, as drift_facts does in the
+# template.
 wd_template() {
     cut_states "$1" worktree_discipline_check pr_finalization \
         | sed 's|default_template: ../../work-on/koto-templates/work-on.md|default_template: child.md|' > "$2.states"

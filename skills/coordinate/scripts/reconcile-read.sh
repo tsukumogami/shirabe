@@ -250,7 +250,8 @@ jq -c -L "$HERE" --arg repo "$REPO" --argjson reasoning "$REASONING" --argjson i
                       # The question an entry held by one names, which the
                       # pass reads in koto (shirabe#2306).
                       identity: ([(.source // "") | capture("^question (?<id>" + $qid_re + ")( |$)") | .id][0])})),
-       # The answers koto still owes (owed-answer Work rows), and the owner'"'"'s
+       # The answers koto still owes or that are to be given again
+       # (owed-answer Work rows), and the owner'"'"'s
        # standing answers that cite a question, each read in koto by the pass.
        owed_answers: [(.work // [])[] | select(.kind == "owed-answer" and ((.item // "") | test("^" + $qid_re + "$")))
                       | {identity: .item, row: {item, kind, who, next, updated}}] | unique_by(.identity),

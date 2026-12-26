@@ -57,8 +57,9 @@
 # commit is still main's head, and waits for it. Red, not_run, unreadable or
 # still unfinished at the cap: exit 1. With --start it doesn't wait: it starts a
 # missing run and exits 0, so the run goes on while the macOS floor's check
-# waits for its own. It starts a run with the caller's own gh login; no job of
-# the workflow can start one.
+# waits for its own. On a finished run --start answers as the plain check does:
+# 1 when it is red or never got a runner. It starts a run with the caller's own
+# gh login; no job of the workflow can start one.
 #
 # Environment:
 #   GITHUB_REPOSITORY   owner/repo; release asks gh when it is unset
@@ -66,7 +67,9 @@
 #   FAILED_CASES        report: what failed-cases printed; may be empty
 #   GH_TOKEN            report, watch: actions: read and issues: write
 #   RELEASE_COMMIT      release: the full sha; HEAD when unset
-#   RELEASE_DRY_RUN     release: 1 prints what it finds, starts nothing, exits 0
+#   RELEASE_DRY_RUN     release: 1 prints what it finds and starts nothing. It
+#                       exits 0 whatever the run's result, and still 1 when
+#                       GitHub can't be read or the commit isn't a full sha
 #   DAILY_CASES_MAX_WAIT_SECONDS   release: the longest wait; default 7200
 #   DAILY_CASES_POLL_SECONDS       release: between two reads; default 60
 #   DAILY_CASES_FIND_SECONDS       release: how long to look for a started run;

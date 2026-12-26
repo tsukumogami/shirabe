@@ -32,7 +32,7 @@ use std::path::Path;
 use serde_json::{json, Value};
 
 use super::koto::History;
-use super::{answer, content, late, untrusted, Failure};
+use super::{answer, content, late, untrusted, CauseKind, Failure};
 use crate::question_guard::parse_timestamp;
 
 /// The most entries one refusal prints; `more` counts the rest. The harness
@@ -135,11 +135,13 @@ pub fn check(
     loop {
         let now = earlier.as_ref().unwrap_or(h);
         let Some(entries) = now.listed() else {
+            // Without `entries`, since there is no list to print them from.
             return Err(Failure::refused(
                 "records",
                 format!("`koto decisions history {}` printed no list of entries, so whether {identity} has another answer can't be told and nothing was recorded. The pick isn't lost: run this command again once that read prints its `entries`", untrusted::text(&read[read.len() - 1])),
             )
-            .with("identity", json!(identity)));
+            .with("identity", json!(identity))
+            .cause_kind(CauseKind::Unread));
         };
         unread.add(now);
         let item = read.len().checked_sub(2).map(|i| read[i].as_str());
@@ -278,6 +280,16 @@ fn refusal(identity: &str, open: bool, found: &InTheWay, reply: Option<&str>) ->
     let parts = found.unread.map_or(&[][..], |u| &u.parts);
     let more = |all: &[Value]| json!(all.len().saturating_sub(MAX_PRINTED));
     let hidden = reply.is_some_and(content::holds_secret);
+    // An entry that was read stays in the way. A koto that doesn't report what
+    // it left unread, names nothing that closed the question, or can't read the
+    // one it was handed on from (this machine may never hold it) shows neither.
+    let kind = if found.entries.iter().any(|e| !is_unread(e)) {
+        CauseKind::Refused
+    } else if !parts.is_empty() || !found.entries.is_empty() {
+        CauseKind::Unread
+    } else {
+        CauseKind::Unclear
+    };
     Failure::refused(
         "records",
         format!(
@@ -303,6 +315,7 @@ fn refusal(identity: &str, open: bool, found: &InTheWay, reply: Option<&str>) ->
     .with("more_entries", more(&found.entries))
     .with("unread", parts.iter().take(MAX_PRINTED).map(part).collect())
     .with("more_unread", more(parts))
+    .cause_kind(kind)
 }
 
 /// A part koto couldn't read, as the output prints it: its three strings, or

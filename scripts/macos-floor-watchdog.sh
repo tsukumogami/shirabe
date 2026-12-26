@@ -96,6 +96,32 @@
 #     left. A pass reads only the workflow's PUSH_NEWER_RUNS newest runs for
 #     this, so a job that passed and was then left out of that many runs before
 #     the next pass keeps its entry until it passes again.
+#   - test-work-on-scripts and test-coordinate-scripts seldom run on a push to
+#     main, since the skill gate runs their suites there. So an entry of these
+#     two also comes off when one green push run of the skill gate passed, on
+#     macOS, every suite the failed job had started, at a newer commit that
+#     contains the failing one. A pass at the failing commit itself fixed
+#     nothing: that failure comes and goes, and stays listed. The failed job's
+#     log doesn't name the suite that failed, but it names each one it started;
+#     when all of them passed, that one did. Slices of one gate run count
+#     together, and two runs never add up. A suite the job skipped as declared
+#     can't be what failed and is left out; one the gate skipped hasn't passed.
+#     The comment links the gate's run.
+#   - The gate's jobs install koto and tsuku, which these two don't, so a suite
+#     that fails only without them passes there and its entry comes off.
+#   - The entry stays, and the pass says why, when a log, the run's jobs or the
+#     comparison of the commits can't be read, when the failed job stopped
+#     before the end of its list, and when a log's lines aren't the ones
+#     expected. None of that fails the pass. A gate run that was read and
+#     didn't clear the entry gets its reason once: later passes skip it
+#     without a word, even after a fix to how a log is read. The gate doesn't run
+#     scripts/lib/squash-message_test.sh, so the slice that holds it comes off
+#     only as any other job does.
+#   - What that costs: only with such an entry open, a call for the gate's
+#     newest PUSH_NEWER_RUNS green runs; for each of them one for its jobs and
+#     one a macOS slice for the logs, and for each entry one to compare the
+#     commits; and each entry's own log. The entry records the gate runs it was
+#     held against, so each is read once, not in every pass.
 #   - What it recorded is one JSON comment in the issue's body. Only issues
 #     github-actions[bot] opened are read, and a closed one's record still
 #     counts, so a failure isn't filed again after someone closes the issue.
@@ -118,6 +144,11 @@
 #                       been created and still be found; default 48
 #   WATCHDOG_READ_DELAYS  seconds to wait before each new try at a run's
 #                       verdict; default "15 45", so three tries
+#   WATCHDOG_GATE_SECONDS  --push-failures: how far into a pass it may still
+#                       start a read made for the skill gate (its runs,
+#                       their jobs and logs, the comparison of commits);
+#                       default 240, well inside the job's 10 minutes. The
+#                       next pass goes on
 #   WATCHDOG_DRY_RUN    1 to decide and print without writing; default 0
 #   WATCHDOG_NOW        the current time in epoch seconds (the tests)
 #
@@ -150,8 +181,19 @@ PUSH_HOURS=${PUSH_HOURS:-48}
 READ_DELAYS=${WATCHDOG_READ_DELAYS:-15 45}
 # How many of a workflow's newest completed runs are searched for a success of
 # a job that has an entry. Each costs a call, and the watchdog runs after every
-# push, so a few are enough.
+# push, so a few are enough. It is also how many of the skill gate's newest
+# green runs clear_gated reads.
 PUSH_NEWER_RUNS=5
+# The jobs whose suites the skill gate runs on main in their place, the gate's
+# workflow, and its macOS jobs that run them.
+GATED_JOBS='^test-(work-on|coordinate)-scripts( \([0-9]+\))?$'
+GATE_WORKFLOW=check-skill-gate.yml
+GATE_JOBS='^skill-gate-suites \(macos-'
+GATE_SECONDS=${WATCHDOG_GATE_SECONDS:-240}
+# A suite the gate runs through a wrapper that only starts it, and the wrapper:
+# the same pair as `wrapped` in scripts/check-ci-layout.sh.
+WRAPPED_SUITE=skills/coordinate/legacy-import/legacy-import_test.sh
+SUITE_WRAPPER=skills/coordinate/scripts/legacy-import_test.sh
 # How many judged run attempts the record keeps, newest first. That is far more
 # than PUSH_HOURS holds, and about 10 kB of an issue body's 65 kB.
 PUSH_SEEN=500
@@ -169,6 +211,7 @@ case "$STALE_HOURS" in ''|*[!0-9]*) die "STALE_HOURS is not a number: $STALE_HOU
 case "$PUSH_HOURS" in ''|*[!0-9]*) die "PUSH_HOURS is not a number: $PUSH_HOURS" ;; esac
 case "$NOW" in ''|*[!0-9]*) die "WATCHDOG_NOW is not a number: $NOW" ;; esac
 case "$READ_DELAYS" in *[!0-9\ ]*) die "WATCHDOG_READ_DELAYS is not a list of seconds: $READ_DELAYS" ;; esac
+case "$GATE_SECONDS" in ''|*[!0-9]*) die "WATCHDOG_GATE_SECONDS is not a number: $GATE_SECONDS" ;; esac
 case "$DRY_RUN" in 0|1) ;; *) die "WATCHDOG_DRY_RUN is not 0 or 1: $DRY_RUN" ;; esac
 command -v gh >/dev/null 2>&1 || die "gh is required"
 command -v jq >/dev/null 2>&1 || die "jq is required"
@@ -184,8 +227,9 @@ SERVER=${GITHUB_SERVER_URL:-https://github.com}
 
 # --- --push-failures ---------------------------------------------------------
 
-# macos_jobs <run id>: the run's macOS jobs, each at its latest attempt, one
-# JSON object a line in $T/macos-<run id>. A run is read once a pass. A job a
+# macos_jobs <run id> [gate]: the run's macOS jobs, each at its latest attempt,
+# one JSON object a line in $T/macos-<run id>. A run is read once a pass; with
+# `gate`, under gate_get's time limits. A job a
 # re-run left alone is listed again under the new attempt, with a new id and
 # the times it really ran at, so the first record with those times is the job
 # itself, and `attempt` is the one it ran in. Jobs are told apart by name, so
@@ -193,8 +237,10 @@ SERVER=${GITHUB_SERVER_URL:-https://github.com}
 # filter=all with the highest attempt kept, since GitHub answers filter=latest
 # with HTTP 502 often.
 macos_jobs() {
+    local get=(gh api)
     [ -f "$T/macos-$1" ] && return 0
-    gh api --paginate -X GET "repos/$R/actions/runs/$1/jobs" -f filter=all -f per_page=100 \
+    [ "${2:-}" != gate ] || get=(gate_get)
+    "${get[@]}" --paginate -X GET "repos/$R/actions/runs/$1/jobs" -f filter=all -f per_page=100 \
         --jq '.jobs[]' >"$T/run-jobs" || return 1
     jq -c -s 'group_by(.name)[] | max_by(.run_attempt // 1) as $last
               | map(select(.started_at == $last.started_at and .completed_at == $last.completed_at))
@@ -288,6 +334,170 @@ clear_passed() {
     done <"$T/candidates"
 }
 
+# gate_get <gh api argument>...: one read for clear_gated, cut off after a
+# minute where the host has timeout, and none started after GATE_SECONDS: a
+# read that hangs must not cost the job.
+gate_get() {
+    [ "$SECONDS" -lt "$GATE_SECONDS" ] || return 1
+    if command -v timeout >/dev/null 2>&1; then
+        timeout 60 gh api "$@" </dev/null
+    else
+        gh api "$@" </dev/null
+    fi
+}
+
+# gate_warn <what couldn't be read>: the warning after a read by gate_get
+# failed. Past GATE_SECONDS the reason is the time, which is said once.
+gate_warn() {
+    if [ "$SECONDS" -lt "$GATE_SECONDS" ]; then
+        echo "::warning::$1"
+    elif [ ! -f "$T/gate-late" ]; then
+        : >"$T/gate-late"
+        echo "::warning::no time left to read the skill gate's runs; the entries it could still clear stay, and the next pass goes on"
+    fi
+}
+
+# job_log <job id>: the job's log on stdout, without the time each line starts
+# with. A newer gh refuses a log's colour codes unless told to pass them on, and
+# an older one doesn't know the flag.
+job_log() {
+    if ! gate_get "repos/$R/actions/jobs/$1/logs" --allow-escape-sequences >"$T/log" 2>"$T/log-err"; then
+        grep -qF "unknown flag" "$T/log-err" && gate_get "repos/$R/actions/jobs/$1/logs" >"$T/log" || return 1
+    fi
+    tr -d '\r' <"$T/log" | LC_ALL=C sed 's/^[^ ]*Z //'
+}
+
+# started_suites <job id>: in $T/started-<job id>, each suite the failed job
+# started that can be the one that failed. Exit 1 when the log can't be read; 2,
+# with the reason on stdout, when it doesn't show a list run to its end. The
+# lines are scripts/check-bash-floor.sh's.
+started_suites() {
+    job_log "$1" >"$T/failed-log" || return 1
+    LC_ALL=C awk -v out="$T/started-$1" '
+        /^--- bash 3\.2 \([^)]*\): / { sub(/^--- bash 3\.2 \([^)]*\): /, ""); suite[++n] = $0; next }
+        /^check-bash-floor: [^ ]+: [^ ]+: self-skipped \(declared\): / { sub(/:$/, "", $3); skipped[$3] = 1; next }
+        /^check-bash-floor: [^ ]+: [^ ]+ exited [0-9]+ and reached the real gh/ { reached[$3] = 1; next }
+        /^check-bash-floor: [^ ]+: ran [0-9]+ of [0-9]+ listed harnesses/ { lists++; ran += $4; listed += $6 }
+        END {
+            if (!lists) { print "its log has no line saying how many of its listed suites it ran"; exit 2 }
+            if (ran != listed) { print "it ran " ran " of its " listed " listed suites"; exit 2 }
+            if (n != ran) { print "its log names " n + 0 " suites and says it ran " ran; exit 2 }
+            for (i = 1; i <= n; i++) if (!(suite[i] in skipped) || suite[i] in reached) { print suite[i] >out; left++ }
+            if (!left) { print "its log names no suite that can have failed"; exit 2 }
+        }' "$T/failed-log"
+}
+
+# gate_suites <run id>: in $T/gate-<run id>, each suite the skill gate's run
+# passed on macOS, all its slices together. The lines are
+# scripts/check-skill.sh's.
+gate_suites() {
+    local id
+    [ -f "$T/gate-$1" ] && return 0
+    macos_jobs "$1" gate </dev/null || return 1
+    : >"$T/gate-log"
+    for id in $(jq -r --arg j "$GATE_JOBS" 'select(.conclusion == "success" and (.name | test($j))) | .id' "$T/macos-$1"); do
+        job_log "$id" >>"$T/gate-log" || return 1
+    done
+    LC_ALL=C awk -v wrapped="$WRAPPED_SUITE" -v wrapper="$SUITE_WRAPPER" '
+        /^ok: bash [^ ]+$/ { passed[$3] = 1 }
+        /^skip: bash [^ ]+: / { sub(/:$/, "", $3); skipped[$3] = 1 }
+        END {
+            for (s in skipped) delete passed[s]
+            if (wrapper in passed) passed[wrapped] = 1
+            for (s in passed) print s
+        }' "$T/gate-log" >"$T/gate-$1.part" && mv "$T/gate-$1.part" "$T/gate-$1"
+}
+
+# gate_newer <failing sha> <gate sha>: 0 when the gate ran at a newer commit
+# that contains the failing one, 1 when it didn't, the failing commit itself
+# included, 2 when GitHub didn't say.
+gate_newer() {
+    local f="$T/compare-$1-$2"
+    [ -f "$f" ] || { gate_get -X GET "repos/$R/compare/$1...$2" -f per_page=1 --jq .status >"$T/compare" \
+        && mv "$T/compare" "$f"; } || return 2
+    case "$(cat "$f")" in
+        ahead) return 0 ;;
+        identical|behind|diverged) return 1 ;;
+        *) return 2 ;;
+    esac
+}
+
+# clear_gated: drop from $T/open the entries of GATED_JOBS whose failed suite
+# has passed in the skill gate since, and add each to $T/cleared. An entry's
+# `read` holds the gate runs it was held against, of those in the window.
+clear_gated() {
+    local since entry run at name job_id key why rc missing reads cleared
+    jq -c --arg j "$GATED_JOBS" 'to_entries[] | select((.value.fresh | not) and (.value.job | test($j)))
+        | .value + {at: .key, id: (.value.url | split("/") | last)}' "$T/open" >"$T/gated" \
+        || fail "could not read the entries"
+    [ -s "$T/gated" ] || return 0
+    since=$(jq -r -s 'map(.created) | min' "$T/gated")
+    if ! gate_get -X GET "repos/$R/actions/workflows/$GATE_WORKFLOW/runs" -f branch=main -f event=push -f status=success \
+            -f created=">=$since" -f per_page="$PUSH_NEWER_RUNS" \
+            --jq '.workflow_runs[] | {id, key: "\(.id):\(.run_attempt // 1)", sha: .head_sha, url: .html_url}' >"$T/gate-list" || ! jq -c . "$T/gate-list" >"$T/gate-runs"; then
+        gate_warn "could not list the skill gate's runs; the entries it could clear stay as they are"
+        return 0
+    fi
+    while IFS= read -r entry <&3; do
+        at=$(jq -r .at <<<"$entry")
+        job_id=$(jq -r .id <<<"$entry")
+        name=$(jq -r .job <<<"$entry")
+        why=""
+        reads=$(jq -r -s --argjson e "$entry" 'map(.key) as $w
+            | [($e.read // [])[] | select(. as $k | $w | index($k))] | join(" ")' "$T/gate-runs") || fail "could not read the entry of $name"
+        cleared=""
+        while IFS= read -r run <&4; do
+            key=$(jq -r .key <<<"$run")
+            if jq -e --arg k "$key" '(.read // []) | index($k)' <<<"$entry" >/dev/null; then continue; fi
+            rc=0
+            gate_newer "$(jq -r .sha <<<"$entry")" "$(jq -r .sha <<<"$run")" || rc=$?
+            if [ "$rc" -eq 1 ]; then
+                reads="$reads $key"
+                continue
+            elif [ "$rc" -ne 0 ]; then
+                gate_warn "could not tell whether the skill gate's run ${key%:*} is at a newer commit than $name failed at; its entry stays"
+                continue
+            fi
+            if [ -z "$why" ] && [ ! -f "$T/started-$job_id" ]; then
+                rc=0
+                why=$(started_suites "$job_id") || rc=$?
+                if [ "$rc" -ne 0 ] && [ "$rc" -ne 2 ]; then
+                    gate_warn "could not read the log of job $job_id; the entry of $name stays"
+                    break
+                fi
+                [ -z "$why" ] || echo "::warning::can't tell which suites $name ran: $why; its entry stays"
+            fi
+            if [ -n "$why" ]; then
+                reads="$reads $key"
+                continue
+            fi
+            if ! gate_suites "${key%:*}"; then
+                gate_warn "could not read the jobs or logs of the skill gate's run ${key%:*}; the entry of $name stays"
+                continue
+            fi
+            awk 'FILENAME == ARGV[1] { passed[$0]; next } !($0 in passed)' "$T/gate-${key%:*}" "$T/started-$job_id" >"$T/missing"
+            missing=$(($(wc -l <"$T/missing")))
+            if [ "$missing" -eq 0 ]; then
+                cleared=$run
+                break
+            fi
+            echo "The skill gate's run ${key%:*} didn't pass $missing of the $(($(wc -l <"$T/started-$job_id"))) suites $name ran, among them $(head -n 1 "$T/missing"); its entry stays."
+            reads="$reads $key"
+        done 4<"$T/gate-runs"
+        if [ -n "$cleared" ]; then
+            jq -r --argjson r "$cleared" '"- `\(.workflow)` / `\(.job)`: every suite it ran passed in the skill gate at commit `\($r.sha[0:9])`: [the run that passed](\($r.url))"' \
+                <<<"$entry" >>"$T/cleared"
+        fi
+        jq -c --argjson at "$at" --arg reads "$reads" --arg cleared "$cleared" '
+            if $cleared != "" then .[$at] = null
+            else .[$at] |= (del(.read) + (($reads | split(" ") | map(select(. != ""))) as $r
+                | if $r == [] then {} else {read: $r} end)) end' "$T/open" >"$T/open.next" \
+            && mv "$T/open.next" "$T/open" || fail "could not update the entry of $name"
+    done 3<"$T/gated"
+    jq -c 'map(select(. != null))' "$T/open" >"$T/open.next" && mv "$T/open.next" "$T/open" \
+        || fail "could not update the entries"
+}
+
 push_failures() {
     local since conclusion run key wid number new_count left
     since=$(jq -n -r --argjson s $((NOW - PUSH_HOURS * 3600)) '$s | todate')
@@ -330,6 +540,7 @@ push_failures() {
         # An entry: {run, attempt, sha, wid, workflow, created, job, url, how},
         # created being the run's, and attempt the one the job ran in, which
         # replaces the run's here. fresh marks this pass's, and isn't recorded.
+        # clear_gated adds read, the skill gate's runs it held the entry against.
         jq -c --argjson r "$run" --slurpfile j "$T/judged" \
             '. + [$j[] | $r + {job: .name, url, how, attempt, fresh: true}]' "$T/new" >"$T/new.next" \
             && mv "$T/new.next" "$T/new" || fail "could not record run ${key%:*}"
@@ -342,6 +553,7 @@ push_failures() {
     for wid in $(jq -r 'map(select(.fresh | not) | .wid) | unique | .[]' "$T/open"); do
         clear_passed "$wid"
     done
+    clear_gated
 
     # A run being re-run isn't listed as ended, so what isn't listed is kept:
     # its other failures are still known when the re-run ends.
@@ -368,8 +580,10 @@ push_failures() {
             printf 'These macOS jobs failed on a push to `main` and have not passed since:\n\n'
             jq -c '.open' "$T/after" | entry_lines
             printf '\nAn entry comes off when its job passes on a re-run, or in a push run of the same workflow at a newer commit. '
+            printf 'One of `test-work-on-scripts` or `test-coordinate-scripts` also comes off when a push run of the skill gate, at a newer commit that contains the failing one, passed on macOS every suite the job had started; the comment then links that run. '
             printf 'Age alone never takes one off. This issue closes itself when no entry is left.\n\n'
             printf 'Close it by hand if a listed job was renamed or removed: its entry can never pass. '
+            printf 'The skill gate does not run `scripts/lib/squash-message_test.sh`, so the `test-coordinate-scripts` slice that ran it comes off only when that job passes; read in its log which suite failed, and close by hand once that suite has passed on macOS since and nothing else is listed. '
             printf 'What is listed now is not reported again, and a new failure opens a new issue.\n\n'
         fi
         printf '`macos-floor-watchdog.yml` updates this after each push to `main` and every four hours.\n\n'

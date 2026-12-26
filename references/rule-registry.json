@@ -3057,7 +3057,13 @@
       },
       "fixtures": [
         "skills/work-on/scripts/test-change_test.sh",
-        "skills/work-on/scripts/test-change-routes_test.sh"
+        "skills/work-on/scripts/test-change-routes_test.sh",
+        "skills/work-on/scripts/late-test-edit_test.sh",
+        "skills/work-on/scripts/late-test-edit-sent-back_test.sh",
+        "skills/work-on/scripts/late-test-edit-head_test.sh",
+        "skills/work-on/scripts/late-test-edit-git-fails_test.sh",
+        "skills/work-on/scripts/late-test-edit-doubts_test.sh",
+        "skills/work-on/scripts/late-test-edit-forms_test.sh"
       ],
       "level": "gate",
       "timing": [
@@ -3379,7 +3385,7 @@
     },
     {
       "id": "work-on/review-level-fits-facts",
-      "status": "active",
+      "status": "retired",
       "summary": "The chosen review level is lighter than the change's facts call for",
       "text": {
         "path": "skills/work-on/references/review-levels.md",
@@ -3407,7 +3413,7 @@
       "withhold": "never",
       "baseline_keys": [],
       "aliases": [],
-      "notes": "Registered after the baseline pin, so it has no baseline key.",
+      "notes": "Retired: the decider check that asked this is gone. review_level_check's level_floor gate (review-level.sh check) holds a level lighter than the facts for every run. The fixture file and the measuring command below are kept as recorded; both are gone. Registered after the baseline pin, so it has no baseline key.",
       "jev": {
         "state": "untrusted",
         "sources": [

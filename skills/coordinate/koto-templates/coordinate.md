@@ -4751,14 +4751,16 @@ write makes the check read `conflict`: the run goes to `record_conflict` with
 
 ## wait
 
-First, each time, check that this run has reconciled on this host:
+Each time, first check this run has reconciled here:
 `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/reconcile-report-get.sh" --session {{SESSION_NAME}} --check`.
-Exit 3 means it was imported here and hasn't reconciled since: tick `moved`
-first, and take the event you came with on the tick after that. Then run
+Exit 3 means it hasn't since an import: tick `moved`
+first, then the event you came with. Then run
 `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/owed-answer.sh" --session {{SESSION_NAME}} --retry`
-for owed answers, and `shirabe question recheck --in {{SESSION_NAME}}`, which
-withdraws a need of yours already met. Run any `withdraw` it prints whose
-answer you no longer need.
+for owed answers, in the background if `--list` prints a row, doing what it
+prints (`references/loop.md`, An answer koto didn't record), and
+`shirabe question recheck --in {{SESSION_NAME}}`, which
+withdraws a need already met. Run any `withdraw` it prints for
+one you don't need.
 Then `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/wait-watch.sh" --check --session {{SESSION_NAME}}` (Waking, below).
 
 Tick on each message or notification and name the `event`, with the `unit` it is
@@ -4785,8 +4787,8 @@ reading Done on a milestone roadmap no longer meets a clause of its Evidence
 or its condition may be met, or, after `pick_unread`, once no report waits, so
 pick reads again; `redispatch`, with the unit, to resume a re-dispatch a pause held; `end` when the
 rotation or the scope ends; `moved` when the check above exits 3 (the opener
-prints `tick=moved` when an import finds the run here), so a full reconcile
-reads this host before anything acts; `director-hold` for your director's message.
+prints `tick=moved` for an import), so a full reconcile
+runs before anything acts; `director-hold` for your director's message.
 
 Two writes come before acting, whatever event follows. When a person's word
 arrives, on the record's thread or anywhere else (a pause or a resume, a cap, a
@@ -5343,13 +5345,19 @@ the asker's, so a question this session raised itself can't be answered here:
 it stays open for the owner, who answers it from another session.
 
 When `shirabe question answer` exits 10 (`not_recorded`), koto didn't record
-the answer and the owner isn't asked again: tell them it is owed, not yet
+the answer: tell the owner it is owed, not yet
 recorded, keep what it printed in a file and
 run `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/owed-answer.sh" --session
-{{SESSION_NAME}} --add <file> --label <the option the owner chose>`, then
-submit `answered: recorded`. The answer is owed from then on, retried at every
-wait turn and every reconcile until koto holds it; `decision_next` settles the
-entry once it does. Exit 6 means the write's outcome is unknown: read the
+{{SESSION_NAME}} --add <file> --label <the option the owner chose>`, then the
+same script with `--retry --identity <identity>` once, in the background since
+it may take 600 seconds,
+then submit `answered: recorded`. For a reply the owner typed (`--typed`), run
+the printed `retry_command` yourself first, once, at once, allowing the seconds
+its message names, and keep the error only if that doesn't exit 0 or 7. A refusal of field `key` that
+prints a `retry` is kept with `--add` too. The answer is owed from then on, and every wait turn and
+every reconcile retries it until koto holds it or the answer command refuses it
+for good: then the question is asked again (`references/loop.md`, An answer koto
+didn't record). `decision_next` settles the entry once koto holds the answer. Exit 6 means the write's outcome is unknown: read the
 question's history (`koto decisions history <identity>`) before doing anything
 else, since it may be recorded.
 

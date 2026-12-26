@@ -151,7 +151,19 @@ case "$*" in
                 rm "$STUB_DIR/arriving"
             fi
         fi
-        jq -s '{workflow_runs: .}' "$STUB_DIR/runs" | out ;;
+        # -f head_sha=<sha> lists that commit's runs only, as GitHub does; a
+        # case's filter-misses makes that listing leave them all out.
+        sha=""
+        for a in "$@"; do
+            case "$a" in head_sha=*) sha=${a#head_sha=} ;; esac
+        done
+        # A case's odd-commit or odd-all is the answer to the commit's
+        # listing or the whole one: exit 0, whatever it holds.
+        odd="$STUB_DIR/odd-all"
+        [ -z "$sha" ] || odd="$STUB_DIR/odd-commit"
+        if [ -f "$odd" ]; then out <"$odd"; exit 0; fi
+        [ -z "$sha" ] || [ ! -f "$STUB_DIR/filter-misses" ] || sha=none
+        jq -s --arg sha "$sha" '{workflow_runs: map(select($sha == "" or .head_sha == $sha))}' "$STUB_DIR/runs" | out ;;
     *"/check-runs/"*"/annotations"*)
         # A job's annotations, read for a run whose jobs have ids: none.
         echo '[]' | out ;;
@@ -361,6 +373,41 @@ if [ "$RC" -eq 0 ] && [ "$(count dispatched)" = 1 ] && none reran \
     pass "no run for the commit starts exactly one, with ref=<full sha>, waits for it and exits 0 once it is green"
 else
     fail "dispatch and wait (rc=$RC, calls: $(cat "$CASE/calls")): $OUT"
+fi
+
+# listings <commit|all>: how many times the check listed the commit's runs, or
+# the workflow's whole history.
+listings() {
+    if [ "$1" = commit ]; then
+        grep "macos-floor.yml/runs" "$CASE/calls" | grep -c -- "-f head_sha=$SHA"
+    else
+        grep "macos-floor.yml/runs" "$CASE/calls" | grep -vc -- "-f head_sha="
+    fi
+}
+if [ "$(listings all)" = 1 ] && [ "$(listings commit)" -ge 4 ]; then
+    pass "  ... listing the commit's runs while it waits, and the workflow's whole history once, before the dispatch"
+else
+    fail "  ... the check lists the workflow's whole history each time ($(listings all) of $(grep -c "macos-floor.yml/runs" "$CASE/calls") listings)"
+fi
+
+fresh
+add 7 3
+add 6 9 head="$OTHER_SHA" title="macOS floor on $OTHER_SHA"
+run
+if [ "$RC" -eq 0 ] && [ "$(listings all)" = 0 ] && [ "$(listings commit)" = 1 ]; then
+    pass "a run on record is found in one listing of the commit's runs"
+else
+    fail "one listing for a run on record (rc=$RC, whole history $(listings all), commit $(listings commit)): $OUT"
+fi
+
+fresh
+add 7 3
+: >"$CASE/filter-misses"
+run
+if [ "$RC" -eq 0 ] && none dispatched && [ "$(listings all)" = 1 ] && has "runs/7"; then
+    pass "a run the commit's listing leaves out is found in the whole history, and nothing is dispatched"
+else
+    fail "run the filter missed (rc=$RC, whole history $(listings all)): $OUT"
 fi
 
 fresh
@@ -789,6 +836,25 @@ else
     fail "refused listing (rc=$RC): $OUT"
 fi
 
+# An answer that isn't a list of runs on every page is a listing that wasn't
+# read, never a commit with no run: nothing is dispatched on it. The commit's
+# listing is good and empty where the whole history is the odd one.
+for which in commit all; do
+    for answer in '' '{}' '{"workflow_runs": null}' '{"workflow_runs": []} {"message": "stub"}'; do
+        fresh
+        add 7 0 into="$CASE/on-dispatch"
+        printf '%s' "$answer" >"$CASE/odd-$which"
+        # On the stub clock, so a check that dispatches on it ends at the cap.
+        echo 600 >"$CASE/clock-step"
+        run RELEASE_FLOOR_MAX_WAIT_SECONDS=3600
+        if [ "$RC" -eq 1 ] && ! posted && has "the answer isn't a list of runs"; then
+            pass "a listing ($which) answered with [$answer] exits 1 and dispatches nothing"
+        else
+            fail "odd listing, $which, [$answer] (rc=$RC): $OUT"
+        fi
+    done
+done
+
 fresh
 add 7 3 statuses=in_progress,completed
 : >"$CASE/fail-run"
@@ -1066,6 +1132,19 @@ if [ "$RC" -eq 1 ] && [ "$(count dispatched)" = 1 ] \
     pass "a dispatched run GitHub never lists fails at the cap, counted from the dispatch"
 else
     fail "never listed (rc=$RC): $OUT"
+fi
+
+# The same, but the run is there and only the commit's listing leaves it out:
+# the last look before giving up is at the whole history.
+fresh
+add 7 0 into="$CASE/on-dispatch" statuses=completed
+: >"$CASE/filter-misses"
+echo 600 >"$CASE/clock-step"
+run "$CAP"
+if [ "$RC" -eq 0 ] && [ "$(count dispatched)" = 1 ] && [ "$(listings all)" = 2 ] && has "The macOS floor is green on $SHA"; then
+    pass "a dispatched run the commit's listing leaves out is found at the cap, in the whole history"
+else
+    fail "dispatched run the filter missed (rc=$RC, whole history $(listings all)): $OUT"
 fi
 
 # A cap with a leading zero is read in base 10, not as octal.

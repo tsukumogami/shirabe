@@ -549,6 +549,33 @@ grep -qF "| Ongoing | answer to \`$QID\` | N/A | N/A | owner answered; not recor
   && ok "an owed answer whose retry wasn't read stays owed, marked unknown" \
   || bad "an owed answer whose retry wasn't read stays owed, marked unknown" "$t"
 
+AGAIN='answer it again: your earlier choice (keep, 2026-09-27) could not be recorded'
+AF=$(jq -nc --arg n "$AGAIN" '{kind: "owed", status: "ok", state: "ask_again", tries: 1, cause: "refused for good (records)", next: $n, read_at: "t"}')
+t=$(facts '[]' | jq -c --argjson o "$(OW "$AF")" '.owed_answers = $o' | render)
+grep -qF "| Blocked on you | question \`$QID\` | N/A | N/A | decide again | $AGAIN |" <<<"$t" \
+  && ok "a question that is asked again is listed under what waits on the person" \
+  || bad "a question that is asked again is listed under what waits on the person" "$t"
+t=$(facts '[]' | jq -c --argjson o "$(OW "$AF")" --argjson d "$(qdec "$(qf true)" keep r)" '.owed_answers = $o | .decisions = $d' | render)
+[ "$(grep -c '^| Blocked on you |' <<<"$t")" = 1 ] && grep -qF "| Blocked on you | Keep the old flag? | N/A | N/A | decide again | $AGAIN |" <<<"$t" \
+  && ok "  ... once, in its decision entry's words" || bad "  ... once, in its decision entry's words" "$t"
+t=$(facts '[]' | jq -c --argjson o "$(OW "$QNV")" --arg n "$AGAIN" '.owed_answers = ($o | .[0].row.next = $n)' | render)
+grep -qF "| Blocked on you | question \`$QID\` | N/A | N/A | decide again; koto not read (timed out after 8s) | $AGAIN |" <<<"$t" \
+  && ok "  ... and still when this pass couldn't read it" || bad "  ... and still when this pass couldn't read it" "$t"
+t=$(facts '[]' | jq -c --argjson o "$(OW '{"kind":"owed","status":"ok","state":"already_answered","read_at":"t"}')" --arg n "$AGAIN" '.owed_answers = ($o | .[0].row.next = $n)' | render)
+grep -q '^| Blocked on you |' <<<"$t" && bad "  ... until koto shows it closed" "$t" || ok "  ... until koto shows it closed"
+t=$(facts '[]' | jq -c --argjson o "$(OW '{"kind":"owed","status":"ok","state":"needs_reading","tries":1,"cause":"something was typed after it","next":"nothing to do yet: x","read_at":"t"}')" '.owed_answers = $o' | render)
+grep -qF "| Ongoing | answer to \`$QID\` | N/A | N/A | owner answered; not recorded in koto (tries 1, last something was typed after it); not retried until the coordinator reads what was typed after it | nothing to do yet: x |" <<<"$t" \
+  && ok "an answer the coordinator has to read first is Ongoing and says so" || bad "an answer the coordinator has to read first is Ongoing and says so" "$t"
+t=$(facts '[]' | jq -c --argjson o "$(OW '{"kind":"owed","status":"ok","state":"closed","tries":1,"cause":"the question closed with another answer (no)","next":"nothing to do yet: x","read_at":"t"}')" '.owed_answers = $o' | render)
+grep -qF "| Ongoing | answer to \`$QID\` | N/A | N/A | owner answered; not recorded in koto (tries 1, last the question closed with another answer (no)); koto shows it closed, not shown to hold this answer | nothing to do yet: x |" <<<"$t" \
+  && ok "a closed question's owed answer follows the answer command's rules" || bad "a closed question's owed answer follows the answer command's rules" "$t"
+t=$(facts '[]' | jq -c --argjson o "$(OW '{"kind":"owed","status":"ok","state":"no_retry","tries":null,"cause":"","reason":"no retry is stored for it on s","next":"nothing is being retried: x","read_at":"t"}')" '.owed_answers = $o' | render)
+grep -qF "| Ongoing | answer to \`$QID\` | N/A | N/A | owner answered; not recorded in koto; nothing is retried, since no retry is stored | nothing is being retried: x |" <<<"$t" \
+  && ok "an answer with no stored retry is Ongoing and says that nothing is retried" || bad "an answer with no stored retry is Ongoing and says that nothing is retried" "$t"
+t=$(facts '[]' | jq -c --argjson o "$(OW '{"kind":"owed","status":"ok","state":"unconfirmed","tries":1,"cause":"the command says it is recorded, and koto doesn\u0027t show it yet","next":"nothing to do: x","read_at":"t"}')" '.owed_answers = $o' | render)
+grep -qF "| Ongoing | answer to \`$QID\` | N/A | N/A | owner answered; not confirmed as recorded in koto, since the write's outcome isn't known (tries 1) | nothing to do: x |" <<<"$t" \
+  && ok "an answer koto doesn't show yet is listed as not confirmed, in one statement" || bad "an answer koto doesn't show yet is listed as not confirmed, in one statement" "$t"
+
 echo "== what the human reads =="
 # A pull request is a link, a worker is inline code, and no commit hash
 # appears anywhere in the rendered report.
