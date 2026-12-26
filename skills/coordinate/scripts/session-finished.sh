@@ -200,16 +200,17 @@ run_state() {
 # keys_listed <run>: 0 when koto lists every record and leg key the run has a
 # file for; else 2. koto answers with no keys, and no error, when the list it
 # keeps is lost, and then a run that holds the worker would look like one without
-# a record. Lock and temporary files are koto's own.
+# a record. The files are looked at first, so a key stored in between isn't taken
+# for a lost one. Lock and temporary files are koto's own.
 keys_listed() {
     local dir=$STORE/$1/ctx sub lost
-    "$KOTO" context list "$1" >"$T/keys" </dev/null || { cat "$T/keys" >&2; return 2; }
-    jq -es 'length == 1 and (.[0] | type) == "array" or error("its list of stored keys is not one JSON array")' "$T/keys" >/dev/null || return 2
     : >"$T/kept"
     for sub in record legs; do
         [ -e "$dir/$sub" ] || [ -L "$dir/$sub" ] || continue
         (cd "$dir" && find "$sub" ! -type d ! -name '.*' ! -name '*.lock') >>"$T/kept" || return 2
     done
+    "$KOTO" context list "$1" >"$T/keys" </dev/null || { cat "$T/keys" >&2; return 2; }
+    jq -es 'length == 1 and (.[0] | type) == "array" or error("its list of stored keys is not one JSON array")' "$T/keys" >/dev/null || return 2
     lost=$(jq -Rnr --slurpfile l "$T/keys" '[inputs] - $l[0] | .[0] // ""' "$T/kept") || return 2
     [ -z "$lost" ] || { echo "its list of stored keys is lost or incomplete: it has a file for $lost and doesn't list it" >&2; return 2; }
 }
@@ -458,7 +459,8 @@ while IFS= read -r ENTRY; do
     ALSO=$(jq -r '.id // "" | tostring' <<<"$ENTRY" 2>"$T/err") \
         || unread listing "another entry of $ID in Claude Code's listing can't be read$(because "$T/err")"
     WHY=$(dc_job_finished "$CLAUDE_HOME" "${ALSO:-$JOB}" "$ENTRY" </dev/null) \
-        || refuse running "another entry in Claude Code's listing has the id $ID, and $WHY"
+        || { [ -n "$ALSO" ] || WHY="names no job, and ${WHY/#job $JOB/its program}"
+            refuse running "another entry in Claude Code's listing has the id $ID, and $WHY"; }
 done <"$T/also"
 
 # The last turn: how it ended, when, and when the last message came. A prompt

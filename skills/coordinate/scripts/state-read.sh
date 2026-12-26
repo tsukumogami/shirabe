@@ -294,8 +294,8 @@ rs_session_state() {
                 *) cat "$out.m1.err" >> "$out.err"; return 2 ;;
             esac
         fi
-        # -s, since jq without it answers an empty file with 0 and two
-        # documents with the last one's.
+        # -s, since jq without it runs nothing on an empty file and answers
+        # for the last of two documents.
         jq -es 'if length != 1 then error("record/meta isn'"'"'t exactly one JSON document")
             else .[0] | type == "object" and (.written | type) == "string" end' "$out.m1" > /dev/null 2>> "$out.err" || return 2
         # A pending mark is a write part way through while a writer holds

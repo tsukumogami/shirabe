@@ -240,7 +240,8 @@ fresh; run_of $RUN "$OTHER" "$(row "$W")"; touch "$F/store/$RUN/migrated"; echo 
 fresh; run_of $RUN "$ME" "$(row "$W")"; touch "$F/store/$RUN/migrated"; refused "the driver of a run moved to another host" 1 run-moved "$RUN"
 fresh; run_of $RUN "$ME"; echo '{"error":"session_migrated"}' >"$F/store/$RUN/status"; refused "the same when the run's status names the move" 1 run-moved "$RUN"
 fresh; run_of $RUN "$ME"; touch "$F/store/$RUN/migrated"; run_of $RUN2 "$ME" "$(row "$W")"; recorded "a live run that holds the worker counts, whatever run moved"
-fresh; run_of $RUN "$OTHER"; touch "$F/store/$RUN/migrated" "$F/store/$RUN/fail"; refused "who drove a run that moved can't be read" 2 run-unreadable "the coordinator run $RUN can't be read"
+fresh; run_of $RUN "$OTHER"; touch "$F/store/$RUN/migrated"; : >"$F/store/$RUN/keys/record/meta"; refused "who drove a run that moved can't be read" 2 run-unreadable "who drives the coordinator run $RUN can't be read"
+fresh; run_of $RUN "$OTHER"; touch "$F/store/$RUN/migrated" "$F/store/$RUN/fail"; refused "the keys of a run that moved can't be listed" 2 run-unreadable "one of these may: the coordinator run $RUN can't be read"
 
 # A run that can't be read, with and without another that holds the worker.
 unreadable() {
@@ -358,6 +359,8 @@ unjq '*"index(\$key)"*'
 fresh; run_of $RUN "$OTHER" "$(row "$W")"; PATH="$T/bin:$PATH" refused "jq fails on whether a run has a record" 2 run-unreadable "$RUN"
 unjq '*"index(\$key)"*state-driver*'
 fresh; run_of $RUN "$OTHER" "$(row "$W")"; PATH="$T/bin:$PATH" refused "the same inside the driver check only" 2 run-unreadable "can't be confirmed"
+unjq '-rs*"coordinator"*'
+fresh; run_of $RUN "" "$(row "$W")"; name_me me; coordinator $RUN me; PATH="$T/bin:$PATH" refused "jq fails on the coordinator row of the run that holds it" 2 run-unreadable "the coordinator row of $RUN can't be read"
 unjq '"-r .[] "*/legs'
 fresh; run_of $RUN "$ME"; rm "$F/store/$RUN/keys/record/meta"; leg $RUN "$W"; PATH="$T/bin:$PATH" refused "jq fails on the legs of a run without a record" 2 run-unreadable "$RUN"
 unjq '-c*"select(.id == \$j)"*'
@@ -420,7 +423,7 @@ fresh; state '.state = "working"'; refused "the job says working" 1 running "rea
 # also <entry>: one more entry in the listing.
 also() { jq -c --argjson e "$1" '. + [$e]' "$F/agents" >"$F/a" && mv "$F/a" "$F/agents"; }
 sleep 0 & DEAD=$!; wait $DEAD
-fresh; also "{\"sessionId\":\"$W\",\"pid\":$$}"; refused "the session was opened again, with no job id" 1 running "still running (pid $$)"
+fresh; also "{\"sessionId\":\"$W\",\"pid\":$$}"; refused "the session was opened again, with no job id" 1 running "names no job, and its program is still running (pid $$)"
 fresh; also "{\"id\":null,\"sessionId\":\"$W\",\"pid\":$DEAD}"; also "{\"sessionId\":\"$W\",\"pid\":$$}"; refused "the second of two such entries runs" 1 running "(pid $$)"
 fresh; also "{\"sessionId\":\"$W\",\"pid\":\"x\"}"; refused "such an entry whose program can't be told" 1 running "not a pid"
 fresh; also "{\"id\":\"dddddddd\",\"sessionId\":\"$W\",\"pid\":$$}"; refused "the session runs under another job" 1 running "job dddddddd is still running"
