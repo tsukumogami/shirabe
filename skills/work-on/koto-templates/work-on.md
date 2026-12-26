@@ -1607,6 +1607,8 @@ states:
       changed_paths_recorded:
         type: command
         command: '"{{PLUGIN_ROOT}}/skills/work-on/scripts/record-changed-paths.sh" --check "{{SESSION_NAME}}" || exit 1'
+        # koto reads a command it killed for time as exit -1, which no edge
+        # names, so this and code_route get more than its 30 s default.
         timeout: 60
     accepts:
       paths_status:

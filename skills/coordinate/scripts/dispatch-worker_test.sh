@@ -4236,6 +4236,11 @@ for applied in false true; do
     has "rotation_end, push_owed applied $applied: ... with koto's exit status and code" "$(cat "$T/err")" "koto exited 3, push_owed"
     has "rotation_end, push_owed applied $applied: ... and its stderr" "$(cat "$T/err")" "koto: nothing was written, run the command again"
 done
+# Exit 0 with the run still at rotation_end didn't end it.
+sreset; export KOTO_STATE=rotation_end KOTO_NEXT_OUT='{"action":"gate_blocked","state":"rotation_end"}'
+OUT=$(srun 2>"$T/err"); RC=$?
+eq  "rotation_end, a tick that stays there: no ended=" "0 session=$SUCC_S" "$RC $OUT"
+has "rotation_end, a tick that stays there: ... saying the step wasn't confirmed" "$(cat "$T/err")" "reasoning: written wasn't confirmed"
 # A refusal in an error object names its code; no state at all is no end either.
 sreset; export KOTO_STATE=rotation_end KOTO_NEXT_RC=2 KOTO_NEXT_OUT='{"error":{"code":"terminal_state"}}'
 OUT=$(srun 2>"$T/err"); RC=$?

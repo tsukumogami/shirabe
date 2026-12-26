@@ -8,7 +8,7 @@
 # started and which paths it touched -- so the question is asked with the facts
 # already in context and nothing has to be reconstructed by hand.
 #
-# The template runs it three times, as two `default_action`s and a gate:
+# The template runs it as two `default_action`s and in two gates:
 #
 #   --base  <session>   on `analysis`: records `impl_base`, the commit the work
 #                       starts from (see "Where the work starts" below).
@@ -164,8 +164,30 @@ if [ "$MODE" = "--base" ]; then
     done
 fi
 
+# old_record_left: after koto failed to remove or replace changed_paths.txt,
+# reads whether the key is there and says so. `koto context exists` exits 1 for
+# an absent key; anything else but 0 is a read that failed.
+old_record_left() {
+    koto context exists "$SESSION" changed_paths.txt >/dev/null
+    case $? in
+        0) echo "record-changed-paths: changed_paths.txt from an earlier lap is still there on session [$SESSION]; it isn't this lap's record" >&2 ;;
+        1) ;;
+        *) echo "record-changed-paths: could not read whether an earlier lap's changed_paths.txt is left on session [$SESSION]" >&2 ;;
+    esac
+}
+
+# no_base: for --write and --check when no record can be computed: no git
+# repository, no base, or no temporary directory. --write also removes a
+# changed_paths.txt from an earlier lap; when that fails, --check still refuses
+# it.
+no_base() {
+    [ "$MODE" != --check ] || die 1 "$1"
+    koto context remove "$SESSION" changed_paths.txt >/dev/null || old_record_left
+    die 64 "$1"
+}
+
 if ! git rev-parse --git-dir >/dev/null; then
-    [ "$MODE" != --check ] || die 1 "not inside a git repository"
+    [ "$MODE" = --base ] || no_base "not inside a git repository"
     die 64 "not inside a git repository"
 fi
 
@@ -213,27 +235,6 @@ if [ "$MODE" = "--base" ]; then
 fi
 
 # ----------------------------------------------------- --write and --check ----
-
-# old_record_left: after koto failed to remove or replace changed_paths.txt,
-# reads whether the key is there and says so. `koto context exists` exits 1 for
-# an absent key; anything else but 0 is a read that failed.
-old_record_left() {
-    koto context exists "$SESSION" changed_paths.txt >/dev/null
-    case $? in
-        0) echo "record-changed-paths: changed_paths.txt from an earlier lap is still there on session [$SESSION]; it isn't this lap's record" >&2 ;;
-        1) ;;
-        *) echo "record-changed-paths: could not read whether an earlier lap's changed_paths.txt is left on session [$SESSION]" >&2 ;;
-    esac
-}
-
-# With no base there is no record to compute. --write also removes a
-# changed_paths.txt from an earlier lap; when that fails, --check still refuses
-# it.
-no_base() {
-    [ "$MODE" != --check ] || die 1 "$1"
-    koto context remove "$SESSION" changed_paths.txt >/dev/null || old_record_left
-    die 64 "$1"
-}
 
 git rev-parse --verify -q "HEAD^{commit}" >/dev/null \
     || no_base "HEAD does not name a commit"

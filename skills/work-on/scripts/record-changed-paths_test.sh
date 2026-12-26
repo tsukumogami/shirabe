@@ -948,13 +948,15 @@ for verb in remove add; do
     fi
 done
 # `blocked` ends the run; a gate that passed on the old key would go on instead.
-stale_lap e-stale-blocked task add
-tick e-stale-blocked '{"paths_status":"blocked","detail":"the write is refused"}'
-if [ "$STATE" = done_blocked ]; then
-    pass "a refused add: blocked reaches done_blocked"
-else
-    fail "a refused add: blocked went on to [$STATE] on the earlier round's record"
-fi
+for verb in remove add; do
+    stale_lap "e-stale-$verb-blocked" task "$verb"
+    tick "e-stale-$verb-blocked" '{"paths_status":"blocked","detail":"the write is refused"}'
+    if [ "$STATE" = done_blocked ]; then
+        pass "a refused $verb: blocked reaches done_blocked"
+    else
+        fail "a refused $verb: blocked went on to [$STATE] on the earlier round's record"
+    fi
+done
 # With a code hint the earlier round's paths would decide the type by themselves.
 stale_lap e-stale-code code add
 tick e-stale-code '{"paths_status":"override"}'

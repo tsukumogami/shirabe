@@ -1517,8 +1517,8 @@ run_state() {
 # waits up to a minute for this before it cancels a run still at
 # rotation_end (coordinate-open.sh, handing_over_ended); a tick that koto
 # refuses because that start already ended or cancelled the run is said on
-# stderr, and the hand-over stands. Only a tick that exited 0 is reported as
-# the end: a push_owed answer (exit 3) carries a `state` too, the one the run is
+# stderr, and the hand-over stands. Only a tick that exited 0 and left
+# rotation_end is reported as the end: a push_owed answer (exit 3) carries a `state` too, the one the run is
 # still in, and its `applied` can be true for a write koto refused
 # (tsukumogami/koto#1199), so neither says the step was taken.
 rot_end_finish() {
@@ -1527,11 +1527,11 @@ rot_end_finish() {
     out=$("$KOTO" next "$SESSION" --with-data '{"reasoning":"written"}' --no-cleanup </dev/null 2>"$WORK/rot-end.err")
     rc=$?
     st=$(jq -r '.state // empty' <<< "$out" 2>/dev/null)
-    if [ "$rc" = 0 ] && [ -n "$st" ]; then
+    if [ "$rc" = 0 ] && [ -n "$st" ] && [ "$st" != rotation_end ]; then
         printf 'ended=%s\n' "$st"
     else
         why=$(jq -r '(.error | objects | .code) // .code // (.error | strings) // empty' <<< "$out" 2>/dev/null)
-        printf '%s: the successor is dispatched, but reasoning: written wasn'"'"'t confirmed for %s (koto exited %s, %s); if koto says it is cancelled or at a terminal state, the successor has started and the hand-over is done; while `koto status %s` says rotation_end, run this dispatch again with the same topic, %s: it repeats this step and launches nothing\n' \
+        printf '%s: the successor is dispatched, but reasoning: written wasn'"'"'t confirmed for %s (koto exited %s, %s); if koto says it is cancelled or at a terminal state, the successor has started or the run has ended, and the hand-over is done; while `koto status %s` says rotation_end, run this dispatch again with the same topic, %s: it repeats this step and launches nothing\n' \
             "$PROG" "$SESSION" "$rc" "${why:-no code}" "$SESSION" "$TOPIC" >&2
         [ ! -s "$WORK/rot-end.err" ] || head -c 2000 "$WORK/rot-end.err" | sed "s/^/$PROG: koto said: /" >&2
     fi
