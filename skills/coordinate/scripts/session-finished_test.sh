@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # session-finished_test.sh -- session-finished.sh against a stand-in koto and a
 # stand-in listing: every refusal by its exit code and key, and by a piece of
-# its text where the key alone doesn't tell the cases apart, both repeated runs,
-# and what is written (nothing, on a refusal).
+# its text where refusals share a key, both repeated runs, and what is written
+# (nothing, on a refusal).
 # session-finished_engine_test.sh makes the cases that rest on koto's own
 # answers with the real koto.
 #
@@ -222,7 +222,7 @@ eq "and that is all it prints" 1 "$(printf '%s\n' "$ERR" | wc -l | tr -d ' ')"
 fresh; run_of $RUN "" "$(row "$W")"; coordinator $RUN me; refused "no driver, and the caller's name can't be read" 1 caller-name
 fresh; run_of $RUN "" "$(row "$W")"; name_me me; refused "no driver, and no coordinator row" 1 coordinator-row
 fresh; run_of $RUN "" "$(row "$W")"; name_me me; coordinator $RUN ""; refused "no driver, and an empty coordinator row" 1 coordinator-row
-fresh; run_of $RUN "" "$(row "$W")"; name_me me; coordinator $RUN other; refused "no driver, and a coordinator row naming another" 10 driver
+fresh; run_of $RUN "" "$(row "$W")"; name_me me; coordinator $RUN other; refused "no driver, and a coordinator row naming another" 10 driver "row names other"
 fresh; run_of $RUN "" "$(row "$W")"; name_me me; coordinator $RUN me; recorded "no driver, and a coordinator row naming the caller"
 
 # Runs that ended speak for nobody; one that was taken over stops its driver.
@@ -243,23 +243,24 @@ unreadable() {
         log) echo '{"type":' >>"$F/store/$RUN2/koto-$RUN2.state.jsonl" ;;
         keys) touch "$F/store/$RUN2/fail" ;;
         rows) rm "$F/store/$RUN2/rows" ;;
+        two-lists) echo '[] []' >"$F/store/$RUN2/rows" ;;
         leg) row "" "leg req:l" | jq -cs . >"$F/store/$RUN2/rows"; mkdir -p "$F/store/$RUN2/keys/legs/req"; echo x >"$F/store/$RUN2/keys/legs/req/l" ;;
         listed) echo "warning: the header of session $RUN2 can't be read, so it isn't listed" >"$F/list.err"
             jq -c --arg r $RUN2 'map(select(.id != $r))' "$F/list" >"$F/l" && mv "$F/l" "$F/list" ;;
     esac
 }
-for how in status move detail log keys rows leg listed; do
+for how in status move detail log keys rows two-lists leg listed; do
     fresh; run_of $RUN2 "$OTHER"; unreadable $how; refused "a run that can't be read ($how), and none holds the worker" 2 run-unreadable "$RUN2"
     fresh; run_of $RUN "$ME" "$(row "$W")"; run_of $RUN2 "$OTHER"; unreadable $how
     recorded "a run that can't be read ($how), and another holds the worker" "session-finished: warning: run-unreadable: the coordinator run $RUN2 can't be read"
 done
-fresh; run_of $RUN "$OTHER" "$(row "$W")"; run_of $RUN2 "$OTHER"; unreadable status; refused "an unreadable run opens nothing for a caller who isn't the driver" 10 driver
+fresh; run_of $RUN "$OTHER" "$(row "$W")"; run_of $RUN2 "$OTHER"; unreadable status; refused "an unreadable run opens nothing for a caller who isn't the driver" 10 driver "$RUN is driven by"
 fresh; for r in $RUN $RUN2; do run_of $r "$OTHER"; rm "$F/store/$r/status"; done; refused "two runs that can't be read are both named" 2 run-unreadable "one of these may: the coordinator run $RUN can't be read: "
 eq "each with what was wrong" 2 "$(printf '%s\n' "$ERR" | grep -oE "coordinate-(alpha|beta)-[0-9TZ]* can't be read: [^;]*not in a form" | wc -l | tr -d ' ')"
 eq "and the line has no empty part" 0 "$(printf '%s\n' "$ERR" | grep -c '; ;')"
 fresh; run_of $RUN ""; coordinator $RUN someone; refused "who drives a run can't be read" 2 run-unreadable "who drives"
 for m in '{"driver":""}' '{"driver":null}' '[]' '{} {}' ''; do
-    fresh; run_of $RUN "$OTHER"; printf '%s' "$m" >"$F/store/$RUN/keys/record/meta"; refused "a run whose record is ${m:-an empty file}" 2 run-unreadable
+    fresh; run_of $RUN "$OTHER"; printf '%s' "$m" >"$F/store/$RUN/keys/record/meta"; refused "a run whose record is ${m:-an empty file}" 2 run-unreadable "one of these may"
 done
 fresh; run_of $RUN "$ME" "$(row "$W")"; : >"$F/store/$RUN/keys/record/meta"; refused "the record of the run that would hold it is an empty file" 2 run-unreadable "$RUN can't be read: jq: error"
 fresh; run_of $RUN "$OTHER"; ends $RUN session_superseded; : >"$F/store/$RUN/keys/record/meta"; refused "the record of a run that was taken over is an empty file" 2 run-unreadable "who drives"
@@ -300,9 +301,9 @@ for p in '*"asked at"*' '*"| last | select(. != null"*'; do
     fresh; PATH="$T/bin:$PATH" call; eq "jq fails once the record is written: $p" "3 1" "$RC $(printf '%s' "$ERR" | grep -c 'refused: read-back: ')"
 done
 rm "$T/bin/jq"
-fresh; touch "$F/fail-decisions-list"; refused "the judgments can't be listed" 2 decisions
-fresh; judged "other:x" 50 unreadable; refused "one judgment can't be read" 2 decisions
-fresh; judged "keep:$W" 50; jq -c '.decisions[0].decision = null' "$F/judg" >"$F/j"; mv "$F/j" "$F/judg"; refused "a keep whose content can't be read" 2 decisions
+fresh; touch "$F/fail-decisions-list"; refused "the judgments can't be listed" 2 decisions "can't be fully read"
+fresh; judged "other:x" 50 unreadable; refused "one judgment can't be read" 2 decisions "can't be fully read"
+fresh; judged "keep:$W" 50; jq -c '.decisions[0].decision = null' "$F/judg" >"$F/j"; mv "$F/j" "$F/judg"; refused "a keep whose content can't be read" 2 decisions "can't be fully read"
 fresh; judged "keep:$W" 50; refused "a keep in effect" 1 keep "$OTHER asked at"
 case "$ERR" in *"koto decisions reverse --in anchor-$ME anchor-$ME 000000000010 --reason"*) ok "the refusal gives the command that takes it back" ;; *) bad "the refusal gives the command that takes it back" "$ERR" ;; esac
 fresh; judged "keep:$W" 50; jq -c '.decisions[0].decision.decider.harness.value = "two\nlines"' "$F/judg" >"$F/j"; mv "$F/j" "$F/judg"; refused "a keep by a name of two lines" 1 keep "two lines asked at"
@@ -314,7 +315,7 @@ printf 'jq -cs ".[1].decisions += .[0].decisions | .[1]" "%s" "%s" >"%s" && mv "
 call; eq "a keep recorded beside the record" "3 1" "$RC $(printf '%s' "$ERR" | grep -c 'refused: read-back: ')"
 fresh; judged "keep:$W" 50 reversed; recorded "a keep that was taken back"
 fresh; judged "keep:$OTHER" 50; recorded "a keep for another session"
-fresh; judged "finished:$W" -100; refused "a record from the future" 2 decisions
+fresh; judged "finished:$W" -100; refused "a record from the future" 2 decisions "can't be fully read"
 
 # ---- the job's folder and the program ---------------------------------------
 fresh; rm "$DIR/state.json"; refused "no state.json" 2 job-files state.json
@@ -351,9 +352,9 @@ fresh; turns "$(asks 50 | jq -c '.isMeta = true')" "$(asks 40)" "$(says 30)"; re
 fresh; turns "$(says 50 tool_use)" "$(asks 40)" "$(says 30)"; recorded "a turn that was cut off, then one that ended normally"
 fresh; judged "finished:$W" 50; turns '{"type":"system"}'; call; eq "a line the harness adds leaves an earlier record counting" "0 0" "$RC $(writes)"
 fresh; judged "finished:$W" 20; turns "$(asks 15 | jq -c '.isMeta = true')"; refused "a user line since an earlier record" 1 turn
-fresh; turns "$(says 30 | jq -c 'del(.timestamp)')"; refused "a turn without a time" 2 times
+fresh; turns "$(says 30 | jq -c 'del(.timestamp)')"; refused "a turn without a time" 2 times "a time in the files"
 fresh; turns "$(says -100)"; refused "a turn in the future" 2 times "in the future"
-fresh; state '.updatedAt = "yesterday"'; refused "a job record without a real time" 2 times
+fresh; state '.updatedAt = "yesterday"'; refused "a job record without a real time" 2 times "a time in the files"
 fresh; turns "$(queued enqueue)" "$(queued enqueue)" "$(queued dequeue)" "$(says 61)"; refused "a message that was never read" 1 waiting "1 message"
 fresh; turns "$(queued enqueue)" "$(queued popAll)" "$(says 61)"; recorded "messages that were all read"
 fresh; turns "$(queued shuffle)" "$(says 61)"; refused "a queue operation the script doesn't know" 2 transcript "queue"
@@ -413,9 +414,9 @@ fresh; touch "$F/fail-session-dir"; refused "koto can't say where its sessions a
 
 # ---- settling, the write and what it reads back as ---------------------------
 fresh; state ".updatedAt = \"$(ago 4)\""; refused "the job record changed 4 seconds ago" 1 settling "try again shortly"
-fresh; aged 4 "$DIR/state.json"; refused "state.json was written 4 seconds ago" 1 settling
-fresh; aged 4 "$DIR/timeline.jsonl"; refused "timeline.jsonl was written 4 seconds ago" 1 settling
-fresh; turns "$(asks 5)" "$(says 4)"; refused "the last turn ended 4 seconds ago" 1 settling
+fresh; aged 4 "$DIR/state.json"; refused "state.json was written 4 seconds ago" 1 settling "state.json changed in the last"
+fresh; aged 4 "$DIR/timeline.jsonl"; refused "timeline.jsonl was written 4 seconds ago" 1 settling "timeline.jsonl changed in the last"
+fresh; turns "$(asks 5)" "$(says 4)"; refused "the last turn ended 4 seconds ago" 1 settling "something in"
 # back <seconds> [now]: a zone that sets its clocks back an hour that far from
 # now, so that this moment's local time comes twice: later again, or a second
 # time now. A zone's rule holds for every calendar year on its own, so the zone
@@ -483,7 +484,7 @@ fresh; printf 'echo "{}" >>"%s"\n' "$LOG" >"$F/late"; call; eq "a transcript tha
 fresh; judged "finished:$W" 50; call
 eq "a record that still counts: nothing is written" "0 0 session-finished: counts: anchor-$ME 000000000010" "$RC $(writes) ${OUT% *}"
 fresh; judged "finished:$W" 50; aged 4 "$DIR/state.json"; call; eq "a record that still counts, with a file written since: the wait is only for a new one" "0 0" "$RC $(writes)"
-fresh; judged "finished:$W" 50; question lone "$W" open; refused "a question opened since the record" 1 question
+fresh; judged "finished:$W" 50; question lone "$W" open; refused "a question opened since the record" 1 question "in lone"
 fresh; judged "finished:$W" 70; recorded "a record older than the last change: a new one is written"
 call; eq "and the new one counts" "0 1" "$RC $(writes)"
 fresh; judged "finished:$W" 59; state ".updatedAt = \"$(ago 60)\""; recorded "a record only one second later doesn't count"
