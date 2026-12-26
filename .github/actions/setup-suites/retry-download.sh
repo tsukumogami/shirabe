@@ -15,18 +15,24 @@
 # `set -e` doesn't stop such a function at a failing line: end each step it
 # must not pass with `|| return 1`.
 #
-# Up to 3 attempts, pausing 5 seconds before the second and 10 before the
-# third. RETRY_DOWNLOAD_PAUSES (space-separated seconds) overrides the pauses;
-# it exists for the tests, and no workflow sets it.
+# Up to 4 attempts, pausing 15, 45 and 65 seconds between them. When every
+# attempt fails at once, as one that gets a 503 does, they start 0, 15, 60 and
+# 125 seconds after the first: one soon, for a blip, one when a minute has
+# passed, and the last when two have. So a server that is down for up to two
+# minutes doesn't fail the job, and one that stays down costs it 125 seconds of
+# waiting. The tsuku pair in setup-suites and in setup-floor-koto pauses for
+# the same 125 seconds; scripts/retry-download_test.sh holds them together.
+# RETRY_DOWNLOAD_PAUSES (space-separated seconds) overrides the pauses; it
+# exists for the tests, and no workflow sets it.
 #
 # Exit status: 0 when an attempt succeeds; otherwise the last attempt's
 # non-zero status, after the ::error line; 64 on a usage error.
 #
 # Output: the command's own output, plus at most these lines, and nothing on
 # the happy path:
-#   download: injected failure for <tool> <version> on attempt 1 of 3
-#   ::warning title=download::<tool> <version>: attempt <n> of 3 failed; retrying in <s>s
-#   ::error title=download::downloading <tool> <version> failed after 3 attempts
+#   download: injected failure for <tool> <version> on attempt 1 of 4
+#   ::warning title=download::<tool> <version>: attempt <n> of 4 failed; retrying in <s>s
+#   ::error title=download::downloading <tool> <version> failed after 4 attempts
 # The tool and version are escaped (% CR LF) so a value can't start another
 # workflow command. The helper never prints the command, its arguments or an
 # environment value.
@@ -48,12 +54,12 @@ retry_download() {
     echo "usage: retry_download <tool> <version> <command> [args...]" >&2
     return 64
   fi
-  local tool version max_attempts=3 attempt=1 status=0 pause
+  local tool version max_attempts=4 attempt=1 status=0 pause
   local -a pauses
   tool=$(_retry_download_escape "$1")
   version=$(_retry_download_escape "$2")
   shift 2
-  read -r -a pauses <<< "${RETRY_DOWNLOAD_PAUSES:-5 10}"
+  read -r -a pauses <<< "${RETRY_DOWNLOAD_PAUSES:-15 45 65}"
 
   while :; do
     if [ "$attempt" -eq 1 ] && [ "${CI_INJECT_DOWNLOAD_FAILURE:-}" = "true" ]; then
