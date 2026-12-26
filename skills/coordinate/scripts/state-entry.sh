@@ -174,6 +174,21 @@
 #           gh api --method GET repos/<item repo>/contents/CLAUDE.md --jq .content (--on, the opt-in)
 #           gh api user --jq .login, gh api --method GET repos/<item repo>/issues/<n>/comments (--repost --on)
 #   writes: gh api --method POST repos/<item repo>/issues/<n>/comments --input <json> (--on)
+# Sourced by state-stored-set.sh, once per entry and each time in a subshell of
+# its own, it takes what that call has already read as the call's own shell
+# variables: SESSION, SCOPE, NAME, REPO, OVERRIDE and HOST_PRIVATE, with
+# lib_run_found's and lib_caller's answers. ENTRY_SHARED, a directory of the
+# call's, turns that on. Run as a command it empties ENTRY_SHARED and reads
+# everything itself, so no caller outside can hand it a fact or skip a check.
+# The driver check runs whole for the call's first entry, which leaves the
+# record/meta it read in ENTRY_SHARED. Each later entry reads record/meta once:
+# the same bytes keep the verdict, and anything else (changed, empty,
+# unreadable) runs the whole check again, so a takeover in the middle of a call
+# refuses the entries after it. The verdict rests on record/meta's driver; the
+# Run coordinator row, whose every write rewrites record/meta; the caller's
+# session id, fixed for the process; and the caller's name, looked up once a
+# call.
+#
 # koto calls: context list --prefix record/entries/ and record/posted/,
 #   context list --prefix for each key the seam's rs_key reads, context get,
 #   context add (record/entries/<n>, record/posted/<n>, and record/archive/<n>
@@ -182,11 +197,17 @@
 set -uo pipefail
 
 PROG=state-entry
-HERE=$(cd "$(dirname "$0")" && pwd)
-SESSION= SCOPE= NAME= REPO= TEXTFILE= KIND=entry REPOST= ON= SINCE=
+# Run as a command: nothing is shared, whatever the environment holds.
+[ "${BASH_SOURCE[0]}" != "$0" ] || ENTRY_SHARED=
+if [ -z "${ENTRY_SHARED:-}" ]; then
+    ENTRY_SHARED=
+    HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+    SESSION= SCOPE= NAME= REPO=
+fi
+TEXTFILE= KIND=entry REPOST= ON= SINCE=
 MODE=append BEFORE_FIND=0
 
-usage() { sed -n '/^# Usage:/,/^# The session gives/p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 64; }
+usage() { sed -n '/^# Usage:/,/^# The session gives/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 64; }
 while [ $# -gt 0 ]; do
     case "$1" in
         --session) [ $# -ge 2 ] || usage; SESSION=$2; shift 2 ;;
@@ -243,15 +264,28 @@ ENTRY_BUDGET=60000
 # The largest alignment entry's text, in bytes.
 ALIGNMENT_BUDGET=16384
 
-. "$HERE/state-common.sh"
+[ -n "$ENTRY_SHARED" ] || . "$HERE/state-common.sh"
 if [ "$BEFORE_FIND" = 1 ]; then
-    [ "$MODE" = append ] && [ "$KIND" = run ] && [ -z "$ON$SCOPE$NAME$REPO" ] && [ -n "$SESSION" ] || usage
+    [ "$MODE" = append ] && [ "$KIND" = run ] && [ -z "$ON" ] && [ -n "$SESSION" ] || usage
+    [ -n "$ENTRY_SHARED" ] || [ -z "$SCOPE$NAME$REPO" ] || usage
 fi
-lib_facts
+[ -n "$ENTRY_SHARED" ] || lib_facts
 
 WD=$(mktemp -d "${TMPDIR:-/tmp}/state-entry.XXXXXX") || lib_die2 "cannot make a temporary directory"
 trap 'rm -rf "$WD"' EXIT
-if ! lib_run_found; then
+# checked_before: 0 when an earlier entry of this call, under the same
+# --before-find, passed the checks below on the record/meta the session holds
+# now, byte for byte. A failed or empty read is never a yes.
+checked_before() {
+    local c="$ENTRY_SHARED/checked-$BEFORE_FIND"
+    [ -n "$ENTRY_SHARED" ] && [ "$OVERRIDE" = 0 ] && [ -s "$c" ] || return 1
+    "$KOTO" context get "$SESSION" record/meta < /dev/null > "$WD/meta.now" 2> /dev/null || return 1
+    [ -s "$WD/meta.now" ] && [ "$(cat "$WD/meta.now")" = "$(cat "$c")" ] || return 1
+    [ "$BEFORE_FIND" = 0 ] || jq -e '.pending != true and (.written // "") != ""' "$WD/meta.now" > /dev/null 2>&1
+}
+CHECKED=0
+if checked_before; then CHECKED=1; fi
+if [ "$CHECKED" = 0 ] && ! lib_run_found; then
     [ "$BEFORE_FIND" = 1 ] || { echo "$PROG: refused: the run has no found record" >&2; exit 10; }
     # A start's own entry: the session holds a record, written and not pending.
     rs_key "$SESSION" record/meta "$WD/meta.json"
@@ -266,8 +300,11 @@ fi
 # lib_driver_check, the last step of their write guard): a Claude session
 # that isn't the record's driver posts nothing (exit 10). The test form
 # (--scope --name --repo) skips it, as --skip-session-checks skips the guard.
-if [ "$MODE" != list ] && [ "$OVERRIDE" = 0 ]; then
+if [ "$CHECKED" = 0 ] && [ "$MODE" != list ] && [ "$OVERRIDE" = 0 ]; then
+    [ -z "$ENTRY_SHARED" ] || LIB_DRIVER_COPY=$WD/meta.checked
     lib_driver_check
+    # It exits on a refusal, so a copy still here is one that passed.
+    [ ! -s "$WD/meta.checked" ] || mv "$WD/meta.checked" "$ENTRY_SHARED/checked-$BEFORE_FIND"
 fi
 
 # The session that holds the entries.
@@ -685,8 +722,8 @@ fi
 # when it is posted, below, instead.
 # An alignment entry stays in the session, so it is scanned here, --on or not.
 PRIVATE=
-HOST_PRIVATE=
-[ -n "$ON" ] && [ "$KIND" != alignment ] || { HOST_PRIVATE=$(gh api --method GET "repos/$REPO" --jq .private 2> /dev/null < /dev/null) || lib_die2 "cannot read $REPO's visibility"; }
+[ -n "$ENTRY_SHARED" ] || HOST_PRIVATE=
+[ -n "$HOST_PRIVATE" ] || { [ -n "$ON" ] && [ "$KIND" != alignment ]; } || { HOST_PRIVATE=$(gh api --method GET "repos/$REPO" --jq .private 2> /dev/null < /dev/null) || lib_die2 "cannot read $REPO's visibility"; }
 if [ "$HOST_PRIVATE" = false ]; then
     printf '%s' "$TEXT" | jq -R -s -r -L "$HERE" 'include "state-schema"; text_named_repos | .[]' > "$WD/named" || lib_die2 "jq failed"
     while IFS= read -r r; do

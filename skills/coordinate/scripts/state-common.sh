@@ -45,6 +45,13 @@ RE_SHA='^[0-9a-f]{40}$'
 KOTO=${KOTO_BIN:-koto}
 OVERRIDE=0
 ROADMAP=
+# What one process has already read: lib_run_found's yes, and the id
+# lib_caller's answer was read for. Emptied here, so nothing in the
+# environment can answer for a read.
+LIB_RUN_FOUND= LIB_CALLER_FOR=
+# LIB_DRIVER_COPY: a file lib_driver_check leaves the record/meta it read in,
+# for a caller that asks (state-entry.sh). Empty: none is left.
+LIB_DRIVER_COPY=
 # Only a write script (lib_write_guard) reads SKIP_CHECKS, and each of those
 # sets it from --skip-session-checks; every other script leaves it off.
 : "${SKIP_CHECKS:=0}"
@@ -191,11 +198,13 @@ LIB_COORD_ROW_JQ='.run = ([(.run // [])[] | select(.key != "coordinator" and .ke
 # LIB_CALLER_NAME is the name its job state file gives it under
 # DC_CLAUDE_HOME (default $HOME/.claude), its messaging address, read through
 # dispatch-common.sh's dc_claude_name in a subshell, empty when it can't be
-# read. coordinate-open.sh reads its caller the same way.
+# read. coordinate-open.sh reads its caller the same way. The name is looked up
+# once a process, since the lookup reads the jobs' state files one by one.
 lib_caller() {
     LIB_CALLER_ID=${CLAUDE_CODE_SESSION_ID:-}
     [[ $LIB_CALLER_ID =~ $RE_CLAUDE_ID ]] || LIB_CALLER_ID=
-    LIB_CALLER_NAME=
+    if [ -n "$LIB_CALLER_ID" ] && [ "$LIB_CALLER_FOR" = "$LIB_CALLER_ID" ]; then return 0; fi
+    LIB_CALLER_NAME= LIB_CALLER_FOR=$LIB_CALLER_ID
     [ -n "$LIB_CALLER_ID" ] || return 0
     # shellcheck source=dispatch-common.sh
     LIB_CALLER_NAME=$( . "$HERE/dispatch-common.sh" > /dev/null 2>&1 \
@@ -243,7 +252,7 @@ lib_driver_check() {
     d=$(mktemp -d "${TMPDIR:-/tmp}/state-driver.XXXXXX") || _lib_driver_unread "$s" "no scratch directory"
     rs_key "$s" record/meta "$d/meta"
     case $? in
-        0) ;;
+        0) [ -z "$LIB_DRIVER_COPY" ] || cp "$d/meta" "$LIB_DRIVER_COPY" 2> /dev/null ;;
         1) rm -rf "$d"; return 0 ;;
         *) _lib_driver_unread "$s" "its record/meta couldn't be read: $(lib_scrub < "$d/meta.err" | tr -s '\n\t' '  ')" "$d" ;;
     esac
@@ -436,11 +445,12 @@ lib_unit() {
 # lib_run_found: 0 when the run has a found record, its find's sealed token
 # (coord-log.sh run-facts), or when the facts came from the test override
 # flags. Returns 1 when the run has no found record; exits 2 on a read failure.
+# A yes is kept for the process; a no is read again.
 lib_run_found() {
-    [ "$OVERRIDE" = 1 ] && return 0
+    if [ "$OVERRIDE" = 1 ] || [ "$LIB_RUN_FOUND" = 1 ]; then return 0; fi
     bash "$HERE/coord-log.sh" run-facts --session "$SESSION" > /dev/null 2>&1
     case $? in
-        0) return 0 ;;
+        0) LIB_RUN_FOUND=1; return 0 ;;
         1) return 1 ;;
         *) lib_die2 "cannot read the run's facts" ;;
     esac

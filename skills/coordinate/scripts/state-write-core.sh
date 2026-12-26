@@ -348,6 +348,10 @@ core_write_session() {
         # key the stopped writer changed may differ from the copy read.
         [ "$(jq -r '.pending // false' "$T/meta.now")" = true ] && STALE=1
     fi
+    # record/meta is written twice, here and after the last section, and both
+    # stay: a writer stopped in between leaves this mark, the only sign that the
+    # sections may hold half a write. The next writer then writes every section
+    # (STALE above), and a reader waits for a live writer (state-read.sh).
     jq -c '.pending = true' "$T/meta.now" > "$T/meta.pending"
     "$KOTO" context add "$s" record/meta --from-file "$T/meta.pending" < /dev/null > /dev/null 2> "$T/k.err" \
         || { echo "$PROG: the session write failed: $(lib_scrub < "$T/k.err")" >&2; exit 11; }

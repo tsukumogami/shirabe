@@ -47,6 +47,12 @@
 #        under `## Standing rules` clears a capped record; the restart carry
 #        (core_carry) and the rotation carry (state-open.sh --carry) keep the
 #        row and the rows it went past;
+#   one setup a call (shirabe#3385): the session's facts, the driver check, the
+#        caller's name and the host's visibility read as often for 9 entries as
+#        for 3; rules, then ends, then the Run row; an entry failing in the
+#        middle named, the rest tried (14); a first entry failing names the
+#        rest untried; a number taken, and a driver changed, in the middle of
+#        a call; and the shared facts set in the environment skipping nothing;
 #   the brief file is unchanged by every intake.
 #
 # niwa is never the real one: a fake in the scratch directory, first on PATH,
@@ -88,6 +94,7 @@ PATH="$T/fake:$T/bin:$ORIG_PATH"
 export PATH
 # A koto that logs its arguments, then runs the real one.
 REAL_KOTO=$(command -v koto)
+REAL_JQ=$(command -v jq)
 cat > "$T/kotolog/koto" <<EOF
 #!/bin/sh
 printf '%s\n' "\$*" >> "$T/koto.calls"
@@ -385,6 +392,188 @@ end|$B_ID (rule: - Line B reads one way.) ended by coord.
 end|$C_ID (rule: - Line C goes.) ended by coord.
 run|Run briefs lane $V2 set by coord." "$(entry_tail 5)"
 crit "the intake tells a rule entry per row, an end entry per ended row, then the briefs row"
+
+# ---- one setup per call, whatever the number of entries (shirabe#3385) --------
+# $T/hookbin/koto logs each call to $T/koto.calls and runs the real koto. It
+# counts the entry writes, and does one thing around them, once: HOOK=fail:<n>
+# fails the nth entry write; HOOK=take:<n> has another writer take the next
+# number after the entry list read before the nth write; HOOK=drive:<n> has
+# another session take the run over right after the nth write, and HOOK=blank:<n>
+# also answers the next read of record/meta with nothing. The jq beside it
+# logs each lookup of the caller's name to $T/name.calls.
+SID=0c0c0c0c-1111-4222-8333-444444444444
+OTHER_SID=0d0d0d0d-1111-4222-8333-444444444444
+mkdir -p "$T/hookbin" "$HOME/.claude/jobs/0c0c0c0c"
+printf '{"sessionId":"%s","name":"coord","state":"working"}\n' "$SID" > "$HOME/.claude/jobs/0c0c0c0c/state.json"
+cat > "$T/hookbin/koto" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$T/koto.calls"
+n=\$(cat "$T/adds"); at=\${HOOK##*:}
+case "\$*" in
+    "context add $G record/entries/"*)
+        n=\$((n + 1)); echo "\$n" > "$T/adds"
+        if [ "\${HOOK:-}" = "fail:\$n" ]; then echo "the store said no" >&2; exit 1; fi
+        "$REAL_KOTO" "\$@"; rc=\$?
+        if [ "\${HOOK:-}" = "drive:\$n" ] || [ "\${HOOK:-}" = "blank:\$n" ]; then
+            [ "\${HOOK%%:*}" = drive ] || : > "$T/blank"
+            "$REAL_KOTO" context get "$G" record/meta < /dev/null | "$REAL_JQ" -c '.driver = "$OTHER_SID"' > "$T/driven.json"
+            "$REAL_KOTO" context add "$G" record/meta --from-file "$T/driven.json" < /dev/null > /dev/null
+        fi
+        exit \$rc ;;
+    "context get $G record/meta")
+        if [ -e "$T/blank" ]; then rm -f "$T/blank"; exit 0; fi ;;
+    "context list --prefix record/entries/ $G")
+        "$REAL_KOTO" "\$@" > "$T/listed"; rc=\$?
+        cat "$T/listed"
+        if [ "\${HOOK:-}" = "take:\$((n + 1))" ] && [ ! -e "$T/taken" ]; then
+            k=\$("$REAL_JQ" -r 'max' "$T/listed"); k=\$(printf 'record/entries/%06d' \$((10#\${k##*/} + 1)))
+            echo "\$k" > "$T/taken"
+            printf '{"n":%d,"stamp":"2026-11-01T08:00:00Z","kind":"entry","text":"another writer"}' "\$((10#\${k##*/}))" > "$T/theirs.json"
+            "$REAL_KOTO" context add "$G" "\$k" --from-file "$T/theirs.json" < /dev/null > /dev/null
+        fi
+        exit \$rc ;;
+esac
+exec "$REAL_KOTO" "\$@"
+EOF
+cat > "$T/hookbin/jq" <<EOF
+#!/bin/sh
+case "\$*" in *'.name // ""'*state.json) echo name >> "$T/name.calls" ;; esac
+exec "$REAL_JQ" "\$@"
+EOF
+chmod +x "$T/hookbin/koto" "$T/hookbin/jq"
+# hooked <HOOK> <args...>: try, as the Claude session $SID with the hook set.
+hooked() {
+    local h=$1
+    shift
+    echo 0 > "$T/adds"; rm -f "$T/taken"; : > "$T/name.calls"
+    N_BEFORE=$( (cd "$WD" && koto context list "$G" --prefix record/entries/) | jq length)
+    HOOK=$h KOTO_BIN="$T/hookbin/koto" PATH="$T/hookbin:$PATH" CLAUDE_CODE_SESSION_ID=$SID try "$@"
+}
+# told: the kind and text of each entry written since, one line each.
+told() { entry_tail "$(( $( (cd "$WD" && koto context list "$G" --prefix record/entries/) | jq length) - N_BEFORE ))"; }
+undrive() { ctx "$G" record/meta | jq -c 'del(.driver)' > "$T/undriven.json"; put "$G" record/meta "$T/undriven.json"; }
+rules_brief() { # rules_brief <count> <word>: a brief of <count> rules
+    local i
+    printf '# Brief: rules\n\n## Out of scope\n\n'
+    for ((i = 1; i <= $1; i++)); do printf -- '- Rule %s %d holds.\n' "$2" "$i"; done
+}
+setup_calls() { # the setup the last call made
+    printf 'session dir %s, name %s, visibility %s, run row %s\n' "$(grep -c '^session dir' "$T/koto.calls")" \
+        "$(grep -c . "$T/name.calls")" "$(reads 'repos/acme/widgets --jq .private')" \
+        "$(grep -c "^context get $G record/run\$" "$T/koto.calls")"
+}
+meta_reads() { grep -c "^context get $G record/meta\$" "$T/koto.calls"; }
+
+# An intake first, so both counted calls start from a record of the same shape.
+fresh
+rules_brief 1 Z > "$T/r1.md"; brief_put lane "$T/r1.md"
+hooked none --intake lane --by coord
+fresh
+rules_brief 2 A > "$T/r2.md"; brief_put lane "$T/r2.md"
+rm -f "$T/koto.calls"; hooked none --intake lane --by coord
+written "an intake of 2 rules"
+need "  ... tells 3 entries" 3 "$(cat "$T/adds")"
+FEW=$(setup_calls) FEW_META=$(meta_reads)
+fresh
+rules_brief 8 B > "$T/r8.md"; brief_put lane "$T/r8.md"
+rm -f "$T/koto.calls"; hooked none --intake lane --by coord
+written "an intake of 8 rules"
+need "  ... tells 9 entries" 9 "$(cat "$T/adds")"
+need "the setup calls with 9 entries are those with 3" "$FEW" "$(setup_calls)"
+case "$FEW" in *", name 1, visibility 1, "*) ;; *) needf "one name lookup and one read of the host's visibility: $FEW" ;; esac
+need "each entry after the first reads record/meta once" 6 "$(( $(meta_reads) - FEW_META ))"
+crit "a call's setup is made once: the session's facts, the driver check, the caller's name and the host's visibility don't grow with its entries"
+
+rm -f "$T/koto.calls"; hooked none --standing pause --on all --until lifted --what x --owner y
+written "a plain write"
+need "a plain write: name lookups and host visibility reads" "1 1" "$(grep -c . "$T/name.calls") $(reads 'repos/acme/widgets --jq .private')"
+crit "one plain write looks up the caller's name once and reads the host's visibility once"
+
+# Nine entries: four rules, four ends, then the Run row.
+fresh
+rules_brief 4 C > "$T/c1.md"; brief_put lane "$T/c1.md"
+hooked none --intake lane --by coord
+written "the first digest"
+rules_brief 4 D > "$T/d1.md"; brief_put lane "$T/d1.md"
+hooked none --intake lane --by coord
+written "the second digest"
+need "  ... rules, then ends, then the Run row" "rule rule rule rule end end end end run" "$(told | cut -d'|' -f1 | tr '\n' ' ' | sed 's/ $//')"
+crit "one call tells its rules, then its ends, then its Run row"
+
+fresh
+rules_brief 4 E > "$T/e1.md"; brief_put lane "$T/e1.md"
+hooked fail:3 --intake lane --by coord
+need "a failed entry in the middle: exit" 14 "$RC"
+need "  ... every other entry is written" "rule rule rule run" "$(told | cut -d'|' -f1 | tr '\n' ' ' | sed 's/ $//')"
+need "  ... and only it is named, with its command" 1 "$(grep -c 'post it with state-entry.sh --kind' "$T/err")"
+grep -q "its rule entry wasn't posted; post it with state-entry.sh --kind rule: .*Rule E 3 holds" "$T/err" || needf "stderr: $(cat "$T/err")"
+crit "an entry that fails in the middle is named with its command, the rest are tried, and the call exits 14"
+
+fresh
+rules_brief 3 F > "$T/f1.md"; brief_put lane "$T/f1.md"
+hooked fail:1 --intake lane --by coord
+need "a failed first entry: exit" 14 "$RC"
+need "  ... no other entry is tried" 1 "$(cat "$T/adds")"
+need "  ... and all four are named" 4 "$(grep -c 'post .*with state-entry.sh --kind' "$T/err")"
+crit "when the first entry fails, the rest are named with their commands and not tried, and the call exits 14"
+
+fresh
+rules_brief 4 H > "$T/h1.md"; brief_put lane "$T/h1.md"
+hooked take:3 --intake lane --by coord
+written "an intake with a number taken in the middle"
+need "  ... the other writer's entry stands and only the third moves on" \
+    "rule rule entry rule rule run" "$(told | cut -d'|' -f1 | tr '\n' ' ' | sed 's/ $//')"
+need "  ... the other writer's text is unchanged" "another writer" "$(ctx "$G" "$(cat "$T/taken")" | jq -r .text)"
+need "  ... in as many entry writes as entries" 5 "$(cat "$T/adds")"
+crit "a number another writer takes in the middle of a call moves that entry to the next one"
+
+for h in drive blank; do
+    fresh
+    rules_brief 4 "J$h" > "$T/j1.md"; brief_put lane "$T/j1.md"
+    ls "$T" "${TMPDIR:-/tmp}" | grep -E '^state-(entry|stored-set|write|driver)' | sort > "$T/left.before"
+    hooked "$h:2" --intake lane --by coord
+    need "$h: a takeover after the second entry: exit" 14 "$RC"
+    need "  ... two entries are written" "rule rule" "$(told | cut -d'|' -f1 | tr '\n' ' ' | sed 's/ $//')"
+    need "  ... no other write is tried" 2 "$(cat "$T/adds")"
+    need "  ... three are refused by the driver check, saying the record was written" 3 \
+        "$(grep -c "^state-entry: refused: driver: $G is driven by Claude session $OTHER_SID, not this one ($SID); this entry wasn't written, but the record write before it was" "$T/err")"
+    need "  ... and named with their commands" 3 "$(grep -c 'post it with state-entry.sh --kind' "$T/err")"
+    need "  ... leaving no temporary file behind" "" \
+        "$(ls "$T" "${TMPDIR:-/tmp}" | grep -E '^state-(entry|stored-set|write|driver)' | sort | comm -13 "$T/left.before" -)"
+    [ "$h" = blank ] || undrive
+done
+crit "a takeover in the middle of a call refuses and names every entry after it, an empty read of record/meta included, and the call exits 14"
+
+# The record is another session's now. The facts one call shares, set in the
+# environment by someone outside, change nothing for either script.
+mkdir -p "$T/planted"
+ctx "$G" record/meta > "$T/planted/checked-0"; cp "$T/planted/checked-0" "$T/planted/checked-1"
+printf 'An entry.\n' > "$T/entry.txt"
+printf 'See acme/secret#1.\n' > "$T/private.txt"
+planted() { # planted <command...>: run with every shared fact set outside
+    (cd "$WD" && env ENTRY_SHARED="$T/planted" LIB_RUN_FOUND=1 LIB_CALLER_FOR="$SID" LIB_CALLER_NAME=coord LIB_CALLER_ID="$OTHER_SID" \
+        LIB_DRIVER_COPY="$T/planted/copy" OVERRIDE=1 CHECKED=1 HOST_PRIVATE=true CORE_HOST_PRIVATE=true RULE_HOST_PRIVATE=true \
+        CLAUDE_CODE_SESSION_ID="$SID" "$@") > "$T/out" 2> "$T/err"
+}
+SNAP=$(snap)
+planted bash "$PS/state-entry.sh" --session "$G" --text-file "$T/entry.txt"
+need "state-entry.sh with the facts planted: exit" 10 "$?"
+grep -q "^state-entry: refused: driver: $G is driven by" "$T/err" || needf "stderr: $(cat "$T/err")"
+planted bash "$PS/state-stored-set.sh" --session "$G" --standing pause --on all --until lifted --what x --owner y
+need "state-stored-set.sh with the facts planted: exit" 10 "$?"
+grep -q "^state-stored-set: refused: driver: $G is driven by" "$T/err" || needf "stderr: $(cat "$T/err")"
+[ ! -e "$T/planted/copy" ] || needf "a planted copy path was written"
+need "  ... nothing written" "$SNAP" "$(snap)"
+undrive
+SNAP=$(snap)
+planted bash "$PS/state-entry.sh" --session "$G" --text-file "$T/private.txt"
+need "state-entry.sh with a private host planted: exit" 65 "$?"
+planted bash "$PS/state-stored-set.sh" --session "$G" --standing pause --on all --until lifted --what "see acme/secret#1" --owner y
+need "state-stored-set.sh with a private host planted: exit" 65 "$?"
+planted bash "$PS/state-entry.sh" --session coordinate-roadmap-none-20261101T090000Z --text-file "$T/entry.txt"
+[ "$?" != 0 ] || needf "a session with no record took an entry"
+need "  ... nothing written" "$SNAP" "$(snap)"
+crit "shared facts set in the environment skip no check, in state-entry.sh or state-stored-set.sh"
 
 # ---- lines left out ----------------------------------------------------------------
 TOKEN="gh""p_$(printf '%036d' 7)"

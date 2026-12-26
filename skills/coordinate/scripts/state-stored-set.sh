@@ -774,6 +774,9 @@ if [ "$MODE" = successor ]; then
 fi
 [ "$COUNTS" = 0 ] || { [ "$MODE" = rules ] && [ -z "$RIDS" ]; } || usage
 . "$HERE/state-common.sh"
+# What the entries share (post_entry), emptied so nothing comes in through the
+# environment.
+ENTRY_SHARED= HOST_PRIVATE=
 lib_facts
 TOKEN_RE='(^|[^A-Za-z0-9_-])(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|xox[abprs]-[A-Za-z0-9-]{10,})'
 TAB=$'\t'
@@ -1973,16 +1976,16 @@ CORE_HOST_PRIVATE=$RULE_HOST_PRIVATE CORE_NOT_PUBLIC=$RULE_NOT_PUBLIC
 # The rule files' write may come before the run's find (START_WRITER), and
 # writes record/host first, so a write cut short after it leaves a Run row
 # the next start still finds changed, and tells.
-EARGS=("${ADDR_ARGS[@]}")
+EFIND=
 if [ "$MODE" = rule-files ]; then
     START_WRITER=1
-    [ "$OVERRIDE" = 1 ] || EARGS+=(--before-find)
+    [ "$OVERRIDE" = 1 ] || EFIND=--before-find
     [ "$HOST_CHANGED" = false ] || core_write_host "$WD/host.next"
 fi
 # A role change from above takes the same before-find path.
 if [ "$HAS_INTERVENTION" = 1 ]; then
     START_WRITER=1
-    [ "$OVERRIDE" = 1 ] || EARGS+=(--before-find)
+    [ "$OVERRIDE" = 1 ] || EFIND=--before-find
 fi
 core_write
 # The record is written now, so a driver refusal of the entries below must not
@@ -2008,7 +2011,19 @@ EOF
 # when one isn't).
 [ -z "$INTAKE_CAPPED" ] || echo "$PROG: $INTAKE_CAPPED" >&2
 
-if ! bash "$HERE/state-entry.sh" "${EARGS[@]}" --kind "$EKIND" --text-file "$ENTRY_FILE"; then
+# post_entry <kind> <text file> [--before-find]: one entry through
+# state-entry.sh, sourced in a subshell: it shares what this call has read (its
+# header lists it), and its exit, traps and variables end with the entry. The
+# shared directory is in the core's scratch directory and goes with it; when it
+# can't be made, each entry reads everything itself.
+ENTRY_SHARED=$T/entries-shared
+mkdir "$ENTRY_SHARED" 2> /dev/null || ENTRY_SHARED=
+post_entry() {
+    local k=$1 f=$2
+    shift 2
+    ( . "$HERE/state-entry.sh" "${ADDR_ARGS[@]}" "$@" --kind "$k" --text-file "$f" ) < /dev/null
+}
+if ! post_entry "$EKIND" "$ENTRY_FILE" $EFIND; then
     echo "$PROG: the record was written, but its entry wasn't posted; post it with state-entry.sh --kind $EKIND: $(cat "$ENTRY_FILE")" >&2
     while IFS= read -r LINE; do
         [ -n "$LINE" ] && echo "$PROG: and post with state-entry.sh --kind ${LINE%%"$TAB"*}: ${LINE#*"$TAB"}" >&2
@@ -2027,7 +2042,7 @@ while IFS= read -r LINE; do
     [ -n "$LINE" ] || continue
     XKIND=${LINE%%"$TAB"*}
     printf '%s\n' "${LINE#*"$TAB"}" > "$EXTRA_FILE.one"
-    if ! bash "$HERE/state-entry.sh" "${EARGS[@]}" --kind "$XKIND" --text-file "$EXTRA_FILE.one"; then
+    if ! post_entry "$XKIND" "$EXTRA_FILE.one" $EFIND; then
         echo "$PROG: the record was written, but its $XKIND entry wasn't posted; post it with state-entry.sh --kind $XKIND: ${LINE#*"$TAB"}" >&2
         UNPOSTED=1
     fi
@@ -2038,7 +2053,7 @@ rm -f "$EXTRA_FILE" "$EXTRA_FILE.one"
 while IFS= read -r LINE; do
     [ -n "$LINE" ] || continue
     printf '%s\n' "$LINE" > "$LEAVING_FILE.one"
-    if ! bash "$HERE/state-entry.sh" "${ADDR_ARGS[@]}" --kind work --text-file "$LEAVING_FILE.one"; then
+    if ! post_entry work "$LEAVING_FILE.one"; then
         echo "$PROG: the record was written, but a final count wasn't posted; post it with state-entry.sh --kind work: $LINE" >&2
         UNPOSTED=1
     fi
