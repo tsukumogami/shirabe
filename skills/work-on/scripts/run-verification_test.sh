@@ -4015,7 +4015,7 @@ so_signed_out() {
     if [ "$(grep -v '^dir=' "$WORKDIR/so-cov.rec" 2>/dev/null)" = "$want" ] && ! grep -q -x -F "dir=$SO_CONF" "$WORKDIR/so-cov.rec"; then
         pass "$1: the command that fell back had no token variable and no signed-in config directory"
     else
-        fail "$1: the command that fell back saw: $(tr '\n' ' ' < "$WORKDIR/so-cov.rec" 2>&1)"
+        fail "$1: a command that falls back runs signed in; it saw: $(tr '\n' ' ' < "$WORKDIR/so-cov.rec" 2>&1)"
     fi
     want=$(printf '%s=set\n' GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN GH_HOST SO_MODE; echo "dir=$SO_CONF"; echo "entries=1")
     [ "$(cat "$WORKDIR/so-other.rec" 2>/dev/null)" = "$want" ] \
