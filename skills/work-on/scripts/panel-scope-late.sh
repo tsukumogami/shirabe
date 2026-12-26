@@ -335,13 +335,19 @@ late_since() {
         why=$(late_switched_off "$from" "$item") || { late_doubt "the change to $item could not be read"; return; }
         [ -z "$why" ] || { late_no "$item $why since $p judged"; return; }
     done < "$WORK/late.paths"
+    cp "$WORK/late.paths" "$WORK/late.since.$at" || { late_doubt "the paths changed since $p judged could not be kept"; return; }
 }
 
 # late_panel <panel>: whether the panel's due tests ($WORK/late.due.<panel>)
 # can be judged in its place, by what changed since its newest recorded
 # commit. Adds `<panel>\t<item>\t<content>\t<commit>\t<content there>` rows to
 # $WORK/late.rows. What changed since a commit is read once, for the first
-# panel that judged at it (LATE_CLEARED).
+# panel that judged at it (LATE_CLEARED), and its paths are kept in
+# $WORK/late.since.<commit>. It is asked for every panel that has recorded, one
+# with nothing due included: a test that changed since any of them judged and
+# isn't among the panel's due items would be read by nobody. That is so for a
+# test the unit added, which is never due, and for one whose content now was
+# judged at another commit.
 LATE_CLEARED=""
 late_panel() {
     local p="$1" c at item content why globs
@@ -360,12 +366,15 @@ late_panel() {
         *) late_since "$p" "$at" "$globs" || return
            LATE_CLEARED="$LATE_CLEARED $at" ;;
     esac
+    cut -f 1 "$WORK/late.due.$p" > "$WORK/late.due.paths" || { late_doubt "the tests due for $p could not be listed"; return; }
+    [ -r "$WORK/late.since.$at" ] || { late_doubt "the paths changed since $p judged could not be read"; return; }
+    while IFS= read -r item; do
+        LC_ALL=C grep -Fxq -- "$item" "$WORK/late.due.paths" \
+            || { late_no "$item changed since $p judged and is not among the tests to judge, so nobody would read it"; return; }
+    done < "$WORK/late.since.$at"
 
     while IFS=$'\t' read -r item content; do
-        case "$content" in
-            deleted) late_no "$item was deleted"; return ;;
-            *[!0-9a-f]*|"") late_doubt "the content of $item is not a blob id"; return ;;
-        esac
+        case "$content" in *[!0-9a-f]*|"") late_no "$item is not a file at HEAD"; return ;; esac
         _tc_is_test "$item" "$globs" || { late_no "$item is not in the test class of the stored rules"; return; }
         c=$(git rev-parse -q --verify "$at:$item") || { late_no "$item was not there when $p judged"; return; }
         [ "$c" != "$content" ] || { late_no "$p never judged $item, though it was as it is now when $p judged"; return; }
@@ -433,7 +442,6 @@ late_question() {
     done
 
     for p in $panels; do
-        [ -s "$WORK/late.due.$p" ] || continue
         late_panel "$p" || return
     done
     # The packet has to hold each whole difference, one for each content a
