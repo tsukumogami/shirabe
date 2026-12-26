@@ -1922,7 +1922,33 @@ stays "an entry stays when the gate run's jobs can't be read" "::warning::could 
 failed "$A"
 gate 102 6 "$A"
 pass_over WATCHDOG_GATE_SECONDS=0
-stays "past its time the pass reads no log, says so and exits 0" "::warning::"
+stays "past its time the pass reads nothing of the gate's, says so and exits 0" "::warning::no time left to read"
+if ! has "could not list" && ! grep -q 'check-skill-gate' "$CASE/calls"; then
+    pass "  ... and doesn't call it a failed read"
+else
+    fail "skill gate: past its time (calls: $(cat "$CASE/calls")): $OUT"
+fi
+# Time that runs out in the middle: the comparison never comes back.
+mkdir "$T/late" || exit 1
+cat >"$T/late/timeout" <<'TIMEOUT'
+#!/usr/bin/env bash
+shift
+case "$*" in
+    */compare/*) /bin/sleep 11; exit 124 ;;
+esac
+exec "$@"
+TIMEOUT
+chmod +x "$T/late/timeout" || exit 1
+failed "$A"
+gate 102 6 "$A"
+gate 103 5 "$A"
+pass_over PATH="$T/late:$T/bin:$PATH" WATCHDOG_GATE_SECONDS=10
+stays "time that runs out between two gate runs keeps the entry" "::warning::no time left to read"
+if [ "$(grep -c '::warning::' <<<"$OUT")" = 1 ]; then
+    pass "  ... and is said once"
+else
+    fail "skill gate: time that ran out isn't said once: $OUT"
+fi
 
 # Each read of the gate's is cut off by timeout, where the host has it.
 mkdir "$T/timed" || exit 1
@@ -2023,8 +2049,8 @@ floor_log 101 "$A"
 gate 102 6 "$A"
 pass_over
 if [ "$RC" -eq 0 ] && did created && [ "$(entries created)" = 1 ] \
-    && grep -qF 'close by hand if that suite has passed since' "$CASE/created" \
-    && grep -qF 'at a newer commit that contains the failing one' "$CASE/created"; then
+    && grep -qF 'read in its log which suite failed, and close by hand once that suite has passed on macOS since' "$CASE/created" \
+    && grep -qF 'also comes off when a push run of the skill gate, at a newer commit that contains the failing one, passed on macOS every suite the job had started; the comment then links that run' "$CASE/created"; then
     pass "skill gate: a failure this pass found is reported, though the gate has passed it already"
 else
     fail "skill gate: a fresh failure (rc=$RC): $OUT"
@@ -2041,6 +2067,29 @@ if [ "$RC" -eq 2 ] && [ ! -f "$CASE/calls" ]; then
 else
     fail "unknown argument (rc=$RC): $OUT"
 fi
+
+# --- The names it knows other workflows by --------------------------------
+
+# value <name>: what the script sets the variable to
+value() { grep "^$1=" "$SCRIPT" | cut -d= -f2- | tr -d "'"; }
+FLOWS="$SCRIPT_DIR/../.github/workflows"
+GATE_FLOW="$FLOWS/$(value GATE_WORKFLOW)"
+if [ -f "$GATE_FLOW" ] && grep -qxF "  skill-gate-suites:" "$GATE_FLOW" \
+    && sed -n '/^  skill-gate-suites:$/,/^    steps:$/p' "$GATE_FLOW" | grep -qF '"macos-latest"' \
+    && grep -qE "$(value GATE_JOBS)" <<<"skill-gate-suites (macos-latest, 1)" \
+    && ! grep -qE "$(value GATE_JOBS)" <<<"skill-gate-suites (ubuntu-latest, 1)"; then
+    pass "the skill gate's workflow and macOS jobs have the names the script looks for"
+else
+    fail "the skill gate's workflow or macOS jobs don't have the names the script looks for"
+fi
+for name in work-on coordinate; do
+    if grep -qxF "  test-$name-scripts:" "$FLOWS/check-$name-scripts.yml" \
+        && grep -qE "$(value GATED_JOBS)" <<<"test-$name-scripts (1)"; then
+        pass "check-$name-scripts.yml's job has the name the script looks for"
+    else
+        fail "check-$name-scripts.yml has no job of the name the script looks for"
+    fi
+done
 
 # --- The workflow that runs it -------------------------------------------
 
