@@ -223,6 +223,36 @@ fn a_question_that_could_not_be_withdrawn_is_named_as_maybe_open() {
     }
 }
 
+/// koto's record of the question gave no session id, so there is no identity
+/// to print, whichever step failed after it.
+#[test]
+fn an_error_without_a_known_identity_leaves_the_field_out() {
+    for step in ["write", "unnamed", "stage"] {
+        let s = Standin::new();
+        undecided_attempt(&s, "solo");
+        s.write("record-no-session", "");
+        let mut fail = "decisions answer\n".to_string();
+        match step {
+            "write" => fail.push_str("decisions content write\n"),
+            "unnamed" => s.write("write-unnamed", ""),
+            _ => {}
+        }
+        s.write("fail", fail);
+        let file = s.file("c.json", good().to_string());
+        let mut c = s.cmd(&["raise", "--in", "solo", "--content", &file]);
+        c.args(["--attempt", "000000000001"]);
+        if step == "stage" {
+            c.env("TMPDIR", s.root.join("no-such-folder"));
+        }
+        let out = c.output().unwrap();
+        let e = json(&out.stdout)["error"].clone();
+        assert_eq!(e["withdrawn"], json!(false), "{step}: {e}");
+        assert!(e.get("identity").is_none(), "{step}: {e}");
+        let m = e["message"].as_str().unwrap();
+        assert!(m.contains("could not be withdrawn"), "{step}: {m}");
+    }
+}
+
 #[track_caller]
 fn assert_maybe_open(out: &std::process::Output, exit: i32) {
     assert_eq!(out.status.code(), Some(exit), "{out:?}");
