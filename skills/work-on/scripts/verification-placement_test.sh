@@ -25,6 +25,11 @@
 #     two are local_only, as are its signoff_only rows, and the plan exits 1;
 #     skipped, saying so, outside a git checkout;
 #   - a signoff_only row whose unit a pull-request job runs stays local_only;
+#   - a list entry whose paths the change misses is started when the change
+#     touches a path the suite runner protects (the list, a file of its own, a
+#     directory of the workflows), and only for a tree whose runner has the
+#     rule; the paths the runner protects and those the lookup counts are the
+#     same;
 #   - the lookup's own command entry (ci-argv-jobs.sh model and jobs) finds
 #     the same job;
 #   - a declared twin whose job, or whose workflow, isn't at the head holds
@@ -440,6 +445,77 @@ eq "lists: the sign-off if gives a step that isn't a list step no leave" \
     "$("$CIAJ" jobs "$WORKDIR/ciaj-lists" '[{"key":"b","argvs":[["scripts/check-b.sh"]]}]' '["src/main.rs"]' main)"
 eq "lists: a change far's paths match starts far too" '["plain","signed","signedexpr"]' \
     "$("$CIAJ" jobs "$WORKDIR/ciaj-lists" "$LIST_TARGETS" '["docs/a/b.md"]' main | jq -c '.[] | select(.key == "far") | [.jobs[].job]')"
+
+# The paths a change to which makes the runner skip nothing. They count when
+# the tree's own runner has the rule of the one beside the lookup.
+SR_LIB="$SCRIPT_DIR/../../../scripts/lib/suite-run.sh"
+# started <model dir> <changed json>: every entry some job runs for the change.
+started() {
+    "$CIAJ" jobs "$1" "$LIST_TARGETS" "$2" main | jq -r '[.[] | select(.jobs | length > 0) | .key] | join(" ")'
+}
+eq "protected: a tree whose runner has no such rule: a change to the list starts no more" "on-pr" \
+    "$(started "$WORKDIR/ciaj-lists" '["scripts/ci/t.list"]')"
+mkdir -p scripts/lib
+cp "$SR_LIB" scripts/lib/suite-run.sh
+git add -A && git commit -q -m runner
+"$CIAJ" model "$PWD" HEAD .claude/shirabe-extensions/verification-map.json "$WORKDIR/ciaj-same" >/dev/null 2>"$WORKDIR/ciaj.err"
+eq "protected: ci-argv-jobs.sh model: exit 0" 0 "$?"
+SAME="$WORKDIR/ciaj-same"
+eq "protected: a change to the list alone starts every entry but the push-only and ready-only ones" \
+    "on-pr far bracket crosses" "$(started "$SAME" '["scripts/ci/t.list"]')"
+eq "protected: only the jobs that run the list start them" '["plain","signed","signedexpr"]' \
+    "$("$CIAJ" jobs "$SAME" "$LIST_TARGETS" '["scripts/ci/t.list"]' main | jq -c '.[] | select(.key == "far") | [.jobs[].job]')"
+eq "protected: a change to neither such a path nor an entry's own paths starts only the entry of every change" "on-pr" \
+    "$(started "$SAME" '["scripts/ci/u.list", ".github/actionlint.yaml", ".github/workflows.md", "sub/.github/workflows/a.yml"]')"
+# The runner reads a diff in which git quotes such a name, so it sees neither
+# a directory it protects nor an entry's path.
+eq "protected: a name git quotes starts nothing" "on-pr" \
+    "$(started "$SAME" '[".github/workflows/\u00e9.yml", ".github/actions/a\"b", ".github/workflows/a\nb", "docs/\u00e9.md"]')"
+
+# The runner's own answer, over every file of this repository's scripts, skills
+# and .github and some paths that aren't there, against the lookup's.
+echo "--- the runner's protected paths and the lookup's are the same"
+(cd "$SCRIPT_DIR/../../.." && find scripts skills .github -type f 2>/dev/null; printf '%s\n' scripts/ci/t.list \
+    .github/actions/a/b/action.yml .github/workflows/deep/a.txt .github/workflows .github/CODEOWNERS README.md) \
+    | LC_ALL=C grep -v '[^ -~]' | LC_ALL=C sort -u > "$WORKDIR/paths"
+( # shellcheck source=../../../scripts/lib/suite-run.sh
+  . "$SR_LIB" || exit 1
+  while IFS= read -r p; do
+      if _sr_protected "$p" scripts/ci/t.list; then echo "$p" >&3; else echo "$p"; fi
+  done < "$WORKDIR/paths" > "$WORKDIR/unprotected" 3> "$WORKDIR/protected" ) || fail "drift: the runner's library could not be read"
+for p in scripts/lib/suite-run.sh scripts/ci/t.list .github/actions/a/b/action.yml .github/workflows/deep/a.txt; do
+    grep -Fqx -- "$p" "$WORKDIR/protected" || fail "drift: the runner does not protect $p, so the comparison is empty"
+done
+# 200 at a time: Linux allows one argument 128 KiB.
+EXTRA=""
+while IFS= read -r some; do
+    got=$(started "$SAME" "$some")
+    [ "$got" = on-pr ] || EXTRA="$EXTRA [$got] for $some"
+done <<EOF
+$(jq -Rnc '[inputs] | range(0; length; 200) as $i | .[$i:$i + 200]' "$WORKDIR/unprotected")
+EOF
+eq "drift: a change to every path the runner doesn't protect starts no more" "" "$EXTRA"
+MISSED=""
+while IFS= read -r p; do
+    [ "$(started "$SAME" "$(jq -cn --arg p "$p" '[$p]')")" = "on-pr far bracket crosses" ] || MISSED="$MISSED $p"
+done < "$WORKDIR/protected"
+eq "drift: a change to any one path the runner protects starts every entry" "" "$MISSED"
+
+# A tree whose runner skips by another rule: its job may skip what the runner
+# beside the lookup would run.
+sed 's|^SUITE_RUN_PROTECTED_DIRS=.*|SUITE_RUN_PROTECTED_DIRS=".github/actions/"|' "$SR_LIB" > scripts/lib/suite-run.sh
+git add -A && git commit -q -m "another rule"
+"$CIAJ" model "$PWD" HEAD .claude/shirabe-extensions/verification-map.json "$WORKDIR/ciaj-other" >/dev/null 2>"$WORKDIR/ciaj.err"
+eq "protected: a tree whose runner has another rule: a change under .github/workflows starts no more" "on-pr" \
+    "$(started "$WORKDIR/ciaj-other" '[".github/workflows/lists.yml", "scripts/ci/t.list"]')"
+eq "protected: a tree whose runner has another rule: an entry's own paths still count" "on-pr far" \
+    "$(started "$WORKDIR/ciaj-other" '["docs/a/b.md"]')"
+# An edit of the library outside the rule changes nothing.
+{ cat "$SR_LIB"; echo '# a comment'; } > scripts/lib/suite-run.sh
+git add -A && git commit -q -m "the same rule"
+"$CIAJ" model "$PWD" HEAD .claude/shirabe-extensions/verification-map.json "$WORKDIR/ciaj-comment" >/dev/null 2>"$WORKDIR/ciaj.err"
+eq "protected: a tree whose runner differs outside the rule: the paths count" "on-pr far bracket crosses" \
+    "$(started "$WORKDIR/ciaj-comment" '["scripts/ci/t.list"]')"
 
 # --- a declared twin missing at the head ---------------------------------------------
 
