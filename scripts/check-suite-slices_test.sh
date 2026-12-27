@@ -319,6 +319,45 @@ gate_case "skill-gate-checks with an exclude: in its matrix fails" \
     '.jobs."skill-gate-checks".strategy.matrix.exclude = [{"os": "macos-latest"}]' \
     "job skill-gate-checks: the matrix has exclude: beside os"
 
+# Around the gate step: nothing changes what it looks at or passes its failure.
+gate_case "a workflow-level defaults: fails" '.defaults.run.shell = "bash {0} || true"' \
+    "job skill-gate: the workflow sets defaults:"
+gate_case "another job named like skill-gate fails" \
+    '.jobs.other = {"name": "skill-gate (ubuntu-latest)", "runs-on": "ubuntu-latest", "steps": [{"run": "true"}]}' \
+    "job other: its name: says skill-gate"
+for job in skill-changes skill-gate-suites skill-gate-checks skill-gate; do
+    gate_case "$job with defaults: fails" ".jobs.\"$job\".defaults.run.shell = \"bash {0} || true\"" \
+        "job $job: the job sets defaults:"
+    gate_case "$job with a step that has continue-on-error: fails" \
+        ".jobs.\"$job\".steps += [{\"run\": \"true\", \"continue-on-error\": true}]" \
+        "job $job: a step has continue-on-error:"
+    gate_case "$job that checks out another ref fails" \
+        ".jobs.\"$job\".steps += [{\"uses\": \"actions/checkout@v4\", \"with\": {\"fetch-depth\": 0, \"ref\": \"\${{ github.event.pull_request.head.sha }}\"}}]" \
+        "job $job: the checkout sets ref:"
+done
+for job in skill-gate-suites skill-gate-checks skill-gate; do
+    gate_case "$job with a name: fails" ".jobs.\"$job\".name = \"the gate\"" "job $job: the job has a name:"
+    gate_case "$job with a second step that sets the base fails" \
+        ".jobs.\"$job\".steps += [{\"run\": \"echo SKILL_GATE_BASE=a >> \\\"\$GITHUB_ENV\\\"\"}, {\"run\": \"echo SKILL_GATE_BASE=b >> \\\"\$GITHUB_ENV\\\"\"}]" \
+        "job $job: more than one step, or the job's env, names SKILL_GATE_BASE"
+    gate_case "$job with a base in its env fails" ".jobs.\"$job\".env.SKILL_GATE_BASE = \"HEAD\"" \
+        "job $job: more than one step, or the job's env, names SKILL_GATE_BASE"
+    gate_case "$job with a step that sets the slice fails" \
+        ".jobs.\"$job\".steps += [{\"run\": \"echo SUITE_SLICE=1/8 >> \\\"\$GITHUB_ENV\\\"\"}]" \
+        "job $job: something beside the job's env names SUITE_SLICE"
+done
+
+# A key behind a YAML alias is found as one written out.
+{
+    printf 'name: fixture\non: pull_request\njobs:\n  plain:\n    strategy:\n      matrix: &m\n        slice: [1, 2, 3, 4]\n        exclude:\n          - slice: 3\n'
+    printf '    runs-on: ubuntu-latest\n    steps:\n      - run: echo plain\n  sliced:\n    strategy:\n      fail-fast: false\n      matrix: *m\n'
+    printf '    runs-on: ubuntu-latest\n    env:\n%s\n    steps:\n      - run: bash run-tests.sh\n' "$GOOD_ENV"
+} > "$T/alias.yml"
+expect "an exclude: behind an alias fails" 1 "$T/alias.yml" "job sliced: the matrix has an exclude:"
+
+awk '{ print } /^  skill-gate:$/ { print "    <<: {if: always()}" }' "$GATE" > "$T/merge.yml"
+expect "a merge key fails" 1 "$T/merge.yml" "the workflow has a << merge key"
+
 printf 'not: [valid\n' > "$T/broken.yml"
 expect "an unreadable workflow exits 2" 2 "$T/broken.yml"
 
@@ -338,6 +377,11 @@ else
     fail "missing required job: exit $st: $out"
 fi
 
+if grep -qF "check-skill-gate.yml: job skill-gate: missing" <<< "$out"; then
+    pass "a tree with no skill-gate job fails and names it"
+else
+    fail "a tree with no skill-gate job: $out"
+fi
 
 # The macOS floor's coordinate slices, as this repository's own workflow has
 # them: a slice taken out of the matrix fails, and so does the job unsliced.

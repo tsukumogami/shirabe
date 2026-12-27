@@ -335,7 +335,7 @@ fi
 
 if [ "${SKILL_GATE_PART:-}" = result ]; then
     covered=$(closing_plan) || exit 2
-    echo "skill-gate: this job ran no check itself. Two other jobs did, skill-gate-checks and skill-gate-suites,"
+    echo "skill-gate: this job ran no check itself. The checks are two other jobs' work, skill-gate-checks and skill-gate-suites,"
     echo "skill-gate: and GitHub starts this one only when every leg of both has succeeded at this commit."
     if [ -n "$covered" ]; then
         echo "skill-gate: what they covered:"

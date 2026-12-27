@@ -12,7 +12,8 @@
 # The one way onto the floor is scripts/check-bash-floor.sh --backend system
 # <suite>. It refuses a /bin/bash that is not 3.2, logs the version it ran on,
 # and puts a shim first on PATH so every nested `bash` is 3.2 too. So, for every
-# job that can run on macOS (its runs-on or its matrix names macOS):
+# job that can run on macOS (its runs-on or its matrix names macOS, unless its
+# runs-on is fixed to another platform, whatever its matrix says):
 #
 # A floor script is any script in one of the runner's suites (read with its
 # --suites and --scripts queries) or any `*_test.sh`. Then:

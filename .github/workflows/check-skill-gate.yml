@@ -452,14 +452,17 @@ jobs:
   # workflow that gives them either, or that takes a part out of needs:.
   #
   # Don't make skill-gate a required check as it stands. GitHub counts a
-  # skipped required check as passed, so a pull request with a red slice could
-  # then be merged. Whoever wants it required has to give it a condition that
-  # makes it run after a failure, and make it fail then, first.
+  # skipped required check as passed, and this job, once skipped, reports as
+  # plain `skill-gate`: with that name required, a pull request with a red
+  # slice could be merged. With skill-gate (ubuntu-latest) required it would
+  # wait for a check that never comes. Whoever wants it required has to give
+  # it a condition that makes it run after a failure, and make it fail then,
+  # first.
   #
   # It runs on Linux under both names, skill-gate (ubuntu-latest) and, where
   # the parts have macOS legs, skill-gate (macos-latest). Either one waits for
   # both platforms. Its one gate step runs no check: the `result` part lists
-  # what the two parts covered.
+  # what the two parts covered, and needs no koto or shirabe for that.
   skill-gate:
     needs: [skill-changes, skill-gate-suites, skill-gate-checks]
     strategy:

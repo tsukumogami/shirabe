@@ -55,7 +55,23 @@
 #     leg of the two parts runs on its own `matrix.os`;
 #   - the three take their `matrix.os` from the same line, and the checks
 #     part's and skill-gate's matrix has no other key, so no leg is dropped
-#     from a part while skill-gate still reports under its platform's name.
+#     from a part while skill-gate still reports under its platform's name;
+#   - the workflow and those jobs set no `defaults:`, whose shell could swallow
+#     the gate step's failure, and no step of theirs has `continue-on-error`;
+#   - their checkouts take `fetch-depth` and nothing else: at another `ref`,
+#     HEAD^1 isn't the base, and the parts would look at part of the change;
+#   - in the three, at most one step names SKILL_GATE_BASE, and only the job's
+#     `env:` names SUITE_SLICE, so no step can swap the base or the slice;
+#   - no job goes by a `name:` that says skill-gate, and none of the three has
+#     a `name:`, so only skill-gate reports under skill-gate's name.
+#
+# check-skill-gate.yml has a job skill-gate at all: without it, none of the
+# above would be asked. Two things are left to others: that each part writes
+# the right base (scripts/eval-workflows_test.sh), and what skill-changes' own
+# script does with a failed git diff, which nothing checks.
+#
+# Every workflow is read with its YAML aliases expanded, and one with a `<<`
+# merge key fails, so neither can hide a key from these rules.
 #
 # Usage:
 #   scripts/check-suite-slices.sh              every workflow, plus REQUIRED
@@ -186,6 +202,34 @@ gate_step() {
     fi
 }
 
+# gate_steps_clean <file> <name> <job>: nothing around the gate step can change
+# what it looks at or pass its failure (see the header).
+gate_steps_clean() {
+    local f=$1 name=$2 j=$3 got
+    if [ "$(J=$j yq -r '(.jobs[strenv(J)] // {}) | has("defaults")' "$f")" = true ]; then
+        violation "$name" "$j" "the job sets defaults:, whose shell can pass a failed step"
+    fi
+    if [ "$(J=$j yq -r '[.jobs[strenv(J)].steps[]? | select(has("continue-on-error"))] | length' "$f")" != 0 ]; then
+        violation "$name" "$j" "a step has continue-on-error:, which can pass a failure the gate rests on"
+    fi
+    got=$(J=$j yq -r '.jobs[strenv(J)].steps[]? | select((.uses // "") | test("^actions/checkout@")) | .with // {} | keys | .[]' "$f" \
+        | grep -vx fetch-depth | tr '\n' ' ')
+    if [ -n "$got" ]; then
+        violation "$name" "$j" "the checkout sets ${got% }:, so the job can look at another tree than the change against its base"
+    fi
+    [ "$j" != skill-changes ] || return 0
+    if [ "$(J=$j yq -r '(.jobs[strenv(J)] // {}) | has("name")' "$f")" = true ]; then
+        violation "$name" "$j" "the job has a name:, so it doesn't report under its own"
+    fi
+    if [ "$(J=$j yq -o=json -I=0 '.jobs[strenv(J)].steps[]?' "$f" | grep -c SKILL_GATE_BASE)" -gt 1 ] \
+        || J=$j yq -o=json '.jobs[strenv(J)].env // {}' "$f" | grep -q SKILL_GATE_BASE; then
+        violation "$name" "$j" "more than one step, or the job's env, names SKILL_GATE_BASE; one step picks the base"
+    fi
+    if J=$j yq -o=json '(.jobs[strenv(J)] // {}) | del(.env.SUITE_SLICE)' "$f" | grep -q SUITE_SLICE; then
+        violation "$name" "$j" "something beside the job's env names SUITE_SLICE; set the slice there only"
+    fi
+}
+
 # check_skill_gate <file> <name>: the skill gate's shape (see the header),
 # when the workflow has a job named skill-gate.
 check_skill_gate() {
@@ -199,7 +243,14 @@ check_skill_gate() {
             violation "$name" "$j" "missing, so skill-gate has no such part to wait for"
         fi
     done
+    if [ "$(yq -r 'has("defaults")' "$f")" = true ]; then
+        violation "$name" skill-gate "the workflow sets defaults:, whose shell can pass a failed step"
+    fi
+    for j in $(yq -r '.jobs | to_entries | .[] | select((.value.name // "") | test("skill-gate")) | .key' "$f"); do
+        violation "$name" "$j" "its name: says skill-gate, so it can be read as that job"
+    done
     for j in skill-changes skill-gate-suites skill-gate-checks skill-gate; do
+        gate_steps_clean "$f" "$name" "$j"
         for key in if continue-on-error; do
             if [ "$(J=$j K=$key yq -r '(.jobs[strenv(J)] // {}) | has(strenv(K))' "$f")" = true ]; then
                 violation "$name" "$j" "the job has a job-level $key:, which can run skill-gate after a failed part or pass a failed one"
@@ -236,13 +287,23 @@ check_skill_gate() {
     done
 }
 
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/check-suite-slices.XXXXXX") || { echo "check-suite-slices: no temporary directory" >&2; exit 2; }
+trap 'rm -rf "$TMP"' EXIT
+
 SLICED=""
-for f in "$@"; do
-    name=$(basename "$f")
-    if ! jobs=$(yq -r '.jobs // {} | keys | .[]' "$f" 2>/dev/null); then
-        echo "check-suite-slices: cannot read $f" >&2
+GATE_SEEN=0
+for src in "$@"; do
+    name=$(basename "$src")
+    f="$TMP/workflow.yml"
+    if ! yq 'explode(.)' "$src" >"$f" 2>/dev/null \
+        || ! jobs=$(yq -r '.jobs // {} | keys | .[]' "$f" 2>/dev/null); then
+        echo "check-suite-slices: cannot read $src" >&2
         exit 2
     fi
+    if grep -qE '^[[:space:]]*(- )*["'"'"']?<<["'"'"']?[[:space:]]*:' "$src"; then
+        violation "$name" "any" "the workflow has a << merge key, which can hide a key from this check"
+    fi
+    [ "$name" != check-skill-gate.yml ] || ! grep -qx skill-gate <<< "$jobs" || GATE_SEEN=1
     for j in $jobs; do
         sets=$(J=$j yq -r '(.jobs[strenv(J)].env // {} | has("SUITE_SLICE")) or ([.jobs[strenv(J)].steps[]? | select((.env // {}) | has("SUITE_SLICE"))] | length > 0)' "$f")
         [ "$sets" = true ] || continue
@@ -254,6 +315,7 @@ for f in "$@"; do
 done
 
 if [ "$DEFAULT" = 1 ]; then
+    [ "$GATE_SEEN" = 1 ] || violation check-skill-gate.yml skill-gate "missing, so no job stands for the whole gate"
     missing=$(printf '%s\n' "$REQUIRED" | while read -r wf job; do
         [ -n "$wf" ] || continue
         grep -qxF "$wf $job" <<< "$SLICED" \

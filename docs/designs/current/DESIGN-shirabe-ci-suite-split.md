@@ -12,8 +12,8 @@ decision: |
   workflow. One selector, scripts/lib/suite-slice.sh, reads SUITE_SLICE=i/n
   and assigns a list's suites greedily by measured cost; run-tests.sh,
   run-suites.sh, check-skill.sh and check-bash-floor.sh filter through it.
-  The skill gate keeps its job of record, which needs new slice jobs and runs
-  the once-per-skill checks. An over-long rule-registry suite splits into part
+  The skill gate keeps its job of record, which needs new slice jobs and,
+  since shirabe#3483, a job beside them for the once-per-skill checks. An over-long rule-registry suite splits into part
   files, and a static check pins every sliced matrix and the gate's shape.
 rationale: |
   An environment variable reaches nested runners and keeps macOS floor calls
@@ -250,7 +250,7 @@ the slices. `skill-gate` keeps its name and `os` matrix, needs both, and runs
 `SKILL_GATE_PART: result`, which checks nothing and prints what the two parts
 covered. It still has no `if:`, so a failed, cancelled or skipped slice or
 checks leg leaves it skipped, and its success means what it meant. The price is
-that a red macOS slice no longer saves the macOS checks leg, which has already
+that a red slice no longer saves the macOS checks leg, which has already
 started.
 
 #### Alternatives Considered
@@ -391,7 +391,7 @@ Every long job becomes a matrix of slices inside its existing workflow, and
 every slice is chosen by one selector reading `SUITE_SLICE`. The selector
 balances by the cost rows /coordinate already keeps and by new `cost:` lines
 in the floor lists that need them. The skill gate keeps its job of record and
-waits for its slice jobs, so the hosted-of-record contract still means every
+waits for its slice jobs, and since shirabe#3483 for its checks job, so the hosted-of-record contract still means every
 check passed. Suites too long for any slice are split into part files, as
 /coordinate's engine suite was before. Nothing narrows a trigger; the floor
 check's trigger gaps close. The full run stays the default everywhere.
@@ -517,9 +517,9 @@ skipped slice has to leave the job of record unpassed, which is what keeps the
 verification route honest. `check-suite-slices.sh` enforces that, and a new
 case in `verification-route.sh`'s test proves a skipped `skill-gate
 (ubuntu-latest)` does not count as passed. GitHub treats a skipped job as
-passing for a required status check, so `skill-gate` must not become a
-required check without a condition that makes it run, and fail, after a failed
-part; today it isn't one.
+passing for a required status check, and this job reports as plain `skill-gate`
+once skipped, so it must not become a required check without a condition that
+makes it run, and fail, after a failed part; today it isn't one.
 
 The variable that selects a slice could also shrink coverage silently. The
 selector fails on an empty full list, runner tests unset it before fixture
@@ -548,7 +548,8 @@ job had.
   setup and some a cargo build, so total runner minutes rise.
 - macOS slices compete for a smaller runner pool and can queue.
 - The skill gate's job of record now finishes after its slices, so its own
-  start waits on the slowest slice.
+  start waits on the slowest slice (since shirabe#3483, on the slower of the
+  slowest slice and the checks).
 - Cost rows go stale as suites change; a stale row skews balance, never
   coverage.
 
