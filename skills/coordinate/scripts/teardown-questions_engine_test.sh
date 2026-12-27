@@ -108,7 +108,7 @@ T=$(cd -P "$T" && pwd -P)
 ktg_on_exit 'case "$T" in */teardown-questions-test.*) rm -rf "$T" ;; esac'
 export HOME="$T/home"
 mkdir -p "$HOME" "$T/coord" "$T/other" "$T/w1" "$T/w2" "$T/w3" "$T/w3b" "$T/w4" "$T/w5" "$T/w6" "$T/w7" "$T/w7sub" "$T/w8" "$T/w9" "$T/w10" "$T/w11" "$T/w12" "$T/peer" "$T/bin" \
-    "$T/lone" "$T/held" "$T/top" "$T/below" "$T/par" "$T/child" "$T/apart" "$T/stuck" "$T/seen"
+    "$T/lone" "$T/held" "$T/top" "$T/below" "$T/par" "$T/child" "$T/apart" "$T/stuck" "$T/seen" "$T/good" "$T/good2" "$T/failed-after" "$T/partial-after"
 
 cat >"$T/two.md" <<'EOF'
 ---
@@ -740,14 +740,18 @@ at_coord() {
     jq -e --arg q "$1" 'any(.questions[]; .identity == $q)' "$T/at.json" >/dev/null
 }
 # What the script links goes to $T/links. SAYS makes one step fail: the link
-# itself, a link that says it worked and wrote nothing, or the read of coord's
-# list.
+# itself, a link that says it worked and wrote nothing, the read of a run's
+# dispatcher, or the read of coord's list, always or only after a link.
 cat >"$T/bin/koto" <<EOF
 #!/usr/bin/env bash
 case "\$1 \$2 \$3 \$4" in "session link "*) echo "\$3 \$4 \$5" >>"$T/links" ;; esac
 case "\$SAYS \$1 \$2 \$3 \$4" in
     "refused session link "*) echo '{"error":"made up"}'; exit 2 ;;
     "nothing session link "*) echo '{"written":true}'; exit ;;
+    "origin session origin "*) echo '{"error":{"code":"read_deadline"}}'; exit 4 ;;
+    "failed-after decisions open --at coord"|"partial-after decisions open --at coord") [ ! -s "$T/links" ] || SAYS=\${SAYS%-after} ;;
+esac
+case "\$SAYS \$1 \$2 \$3 \$4" in
     "failed decisions open --at coord") echo '{"error":{"code":"read_deadline"}}'; exit 4 ;;
     "partial decisions open --at coord") koto "\$@" | jq -c '. + {unread: [{session: "w1"}]}'; exit ;;
 esac
@@ -801,8 +805,11 @@ linked "a run below another run of the unit" below top top
 linked "a run started with --parent" child child par
 
 # out_of_reach <what> <run that asks> <why>: the question can't be brought to
-# coord. A question of the unit's to peer goes with it, to show that nothing
-# is carried or linked.
+# coord. A question of the unit's to peer and a run that could be linked go
+# with it, to show that nothing is carried or linked.
+start good
+owner_asks good
+QG=$AQI
 start seen --dispatched-by coord
 raise seen sort2 "Which order should the reports go out in?" --to session:peer || finish
 QS=$QID
@@ -810,7 +817,7 @@ history_of "$QS" "$T/s.before"
 WAIT="wait for their answer, read it with koto decisions history"
 out_of_reach() {
     owner_asks "$2"
-    tq "$2" seen
+    tq good "$2" seen
     history_of "$QS" "$T/s.after"
     [ "$RC" -eq 1 ] && grep -F "left $AQI waiting on person:owner: koto doesn't list it at coord" "$T/tq.out" | grep -F "$3" | grep -F "$WAIT $AQI, act on it, then run the teardown again" >/dev/null \
         && [ ! -s "$T/links" ] && cmp -s "$T/s.before" "$T/s.after" && on_list "$AQI" \
@@ -826,19 +833,34 @@ start apart --dispatched-by other
 out_of_reach "a run another run dispatched" apart "its run apart belongs to another run, other"
 out_of_reach "a question asked in an anchor" anchor-wk4 "it was asked in the anchor anchor-wk4"
 
+start good2
+owner_asks good2
+tq good good2
+[ "$RC" -eq 0 ] && [ "$(LC_ALL=C sort "$T/links")" = "$(printf '%s --dispatched-by coord\n' good good2)" ] && at_coord "$QG" && at_coord "$AQI" \
+    && pass "two runs that both need a link: each is linked, and coord lists both questions" \
+    || fail "good and good2, exit $RC, links $(cat "$T/links"): $(cat "$T/tq.out" "$T/tq.err")"
+
 # A step that fails; the question itself could be brought to coord.
-start stuck
-owner_asks stuck
-# stopped <what> <SAYS> <words> <links made>
+# stopped <what> <SAYS> <words> <links made> [run]: the run is the one that
+# asked last, stuck unless named.
 stopped() {
-    tq "SAYS=$2" stuck seen
+    tq "SAYS=$2" "${5:-stuck}" seen
     history_of "$QS" "$T/s.after"
     [ "$RC" -eq 1 ] && grep -F "$AQI" "$T/tq.out" | grep -qF -- "$3" && [ "$(grep -c . "$T/links")" = "$4" ] \
         && cmp -s "$T/s.before" "$T/s.after" && on_list "$AQI" \
         && pass "$1: refuses with nothing carried" || fail "$1, exit $RC, links $(cat "$T/links"): $(cat "$T/tq.out" "$T/tq.err")"
 }
-stopped "coord's list can't be read" failed "koto decisions open --at coord failed or gave a partial list" 0
-stopped "coord's list is partial" partial "koto decisions open --at coord failed or gave a partial list" 0
+LIST="koto decisions open --at coord failed or gave a partial list"
+for after in failed-after partial-after; do
+    start "$after"
+    owner_asks "$after"
+    stopped "coord's list read after the link ($after)" "$after" "$LIST" 1 "$after"
+done
+start stuck
+owner_asks stuck
+stopped "a run's dispatcher can't be read" origin "koto session origin stuck failed" 0
+stopped "coord's list can't be read" failed "$LIST" 0
+stopped "coord's list is partial" partial "$LIST" 0
 stopped "the link fails" refused "koto session link stuck --dispatched-by coord failed: made up" 1
 stopped "the link doesn't bring the question to coord's list" nothing "koto still doesn't list it at coord" 1
 tq stuck seen
