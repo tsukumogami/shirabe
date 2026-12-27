@@ -87,7 +87,17 @@
 #     drives manager, and from none, is refused with nothing written; the
 #     relay from the harness session driving director closes it as
 #     settled-on-intent, the owner's open read drops it and the kept answer
-#     is spent
+#     is spent. In a run linked under director after it asked, director's
+#     settle and relay are stored and not counted: both exit 5 with
+#     not_counted, the answer stays kept, and the owner's pick in a new
+#     prompt closes the question. A question that got no reply (the prompt
+#     closed, a result with no answers map, or a reply to the other question
+#     only) is not kept and stays listed, also with an entry an earlier version
+#     kept with no reply. Two questions with the same wording render in two
+#     prompts; from a prompt that held both, neither reply is kept or relayed,
+#     and asked one at a time each closes on its own. A pick from another
+#     question's prompt, shown earlier or later or named by a wrong position,
+#     isn't kept or relayed either
 #   stale: a question solo raised, listed and rendered, then withdrawn
 #     before its prompt, is no longer printed by the render right before the
 #     prompt; a need worker raised, listed at manager and rendered, then
@@ -1372,6 +1382,211 @@ if [ "$RC" -eq 1 ] && [ "$(jq -r .error.field "$T/kz.out")" = kept ]; then
 else
     fail "second relay: exit $RC: $(cat "$T/kz.out")"
 fi
+
+# A close koto stores without counting: loose asked in a harness session's
+# anchor, with no dispatcher, and hangs below director now. So director is
+# the root shirabe finds, and koto still takes the close only from the tree
+# loose was in when it asked.
+LH=$(hid)
+koto session anchor open --harness-session="$LH" --source=startup >/dev/null 2>>"$T/stderr.log" || fail "open loose's anchor"
+KOTO_ANCHOR="anchor-$LH" koto init loose --template "$T/two.md" >/dev/null 2>>"$T/stderr.log" || fail "koto init loose"
+KOTO_ANCHOR="anchor-$LH" raise loose "loose store" "Which store should the loose case use?"
+QL=$RID
+q render "$QL" >"$T/l.render" 2>>"$T/stderr.log"
+KH=$(hid)
+record "$T/l.render" "$KH" Postgres
+jq -c '.timestamp = "2020-01-01T00:00:00.000Z"' "$RECORDS/$KH.jsonl" > "$T/k.rec" && mv "$T/k.rec" "$RECORDS/$KH.jsonl"
+CLAUDE_CODE_SESSION_ID="$KH" q answer "$QL" --in loose >"$T/l1.out" 2>>"$T/stderr.log"
+R1=$?
+koto session link loose --dispatched-by director >/dev/null 2>>"$T/stderr.log" || fail "koto session link loose"
+q settle "$QL" --on-intent --in director --words "Postgres, the owner said" --source-link "https://example.com/thread" >"$T/l2.out" 2>>"$T/stderr.log"
+R2=$?
+CLAUDE_CODE_SESSION_ID="$DH" q answer "$QL" --relayed --in director >"$T/l3.out" 2>>"$T/stderr.log"
+R3=$?
+open_l=$(koto decisions history "$QL" | jq -r .open)
+if [ "$R1" -eq 4 ] && [ "$(jq -r .error.kept.reply "$T/l1.out")" = Postgres ] \
+    && [ "$R2" -eq 5 ] && [ "$(jq -r '.error | "\(.code) \(.reason)"' "$T/l2.out")" = "not_counted writer_not_allowed" ] \
+    && [ "$R3" -eq 5 ] && [ "$(jq -r '.error | "\(.code) \(.reason)"' "$T/l3.out")" = "not_counted writer_not_allowed" ] \
+    && [ "$open_l" = true ]; then
+    pass "a settle and a relay koto doesn't count both fail with not_counted, and the question stays open"
+else
+    fail "uncounted close: exits $R1, $R2, $R3, open $open_l: $(cat "$T/l1.out" "$T/l2.out" "$T/l3.out")"
+fi
+
+q pending --in director >"$T/l4.out" 2>>"$T/stderr.log"
+KEPT_L=$(grep -rlF -- "$QL" "$XDG_STATE_HOME/shirabe/kept-answers" 2>/dev/null | head -1)
+kept_reply=$(jq -r '"\(.reply) \(.ask_again)"' "${KEPT_L:-/dev/null}" 2>>"$T/stderr.log")
+answer_in "$QL" loose SQLite
+got=$(koto decisions history "$QL" | jq -c '[.open, .answer.outcome]')
+if [ "$(in_list "$T/l4.out" "$QL")" = 1 ] && [ "$kept_reply" = "Postgres not_counted" ] \
+    && [ "$RC" -eq 0 ] && [ "$(jq -r .reading "$T/a.out")" = verified ] \
+    && [ "$got" = '[false,"answered"]' ] && [ ! -e "$KEPT_L" ]; then
+    pass "the answer stays kept, the question is asked again, and the owner's own pick closes it and spends the kept one"
+else
+    fail "after an uncounted relay: listed $(in_list "$T/l4.out" "$QL"), kept '$kept_reply', answer exit $RC, history $got, kept file '$KEPT_L': $(cat "$T/a.out")"
+fi
+
+# A prompt that holds no reply of the owner's to a question: closed without
+# answering, a result that has no answers map, or a reply to the other question
+# only. Nothing is kept and the question stays open. solo is the root of its own
+# tree, so koto would count its close.
+SOLO_H=$(hid)
+drive "$SOLO_H" solo || fail "solo's harness session couldn't drive solo"
+KEPT_DIR="$XDG_STATE_HOME/shirabe/kept-answers"
+kept_file() { printf '%s/%s.json\n' "$KEPT_DIR" "$(printf '%s' "$1" | tr / +)"; }
+# keep_by_hand <identity> <harness id> <position> <reply as JSON>: the entry an
+# earlier version kept.
+keep_by_hand() {
+    mkdir -p "$KEPT_DIR" && chmod 700 "$KEPT_DIR"
+    jq -n --arg id "$1" --arg h "$2" --argjson p "$3" --argjson r "$4" '{v: 1, identity: $id, harness_session: $h,
+        call: "toolu_ZQXMARKERcall000000000001", position: $p, reply: $r, kept_at: "2026-01-01T00:00:00Z",
+        check: "shape", message: "refused"}' > "$(kept_file "$1")" && chmod 600 "$(kept_file "$1")"
+}
+for card in closed no-answers other-only; do
+    raise solo "$card card" "Which store should the $card case use?"
+    QC=$RID
+    raise solo "$card beside" "Which store should the case beside $card use?"
+    QB=$RID
+    q render "$QB" "$QC" >"$T/c.render" 2>>"$T/stderr.log"
+    sleep 1
+    KH=$(hid)
+    record "$T/c.render" "$KH" Postgres
+    case "$card" in
+        closed)
+            jq -c 'if .type == "user" then .toolUseResult = "User rejected tool use" | .message.content[0].is_error = true | .message.content[0].content = "The user does not want to proceed with this tool use." else . end' \
+                "$RECORDS/$KH.jsonl" > "$T/k.rec" ;;
+        no-answers)
+            jq -c 'if .type == "user" then del(.toolUseResult.answers) else . end' "$RECORDS/$KH.jsonl" > "$T/k.rec" ;;
+        *) cp "$RECORDS/$KH.jsonl" "$T/k.rec" ;;
+    esac
+    mv "$T/k.rec" "$RECORDS/$KH.jsonl"
+    CLAUDE_CODE_SESSION_ID="$KH" q answer "$QC" --in solo >"$T/c1.out" 2>>"$T/stderr.log"
+    R1=$?
+    before=$(koto decisions list solo --format v1 | cksum)
+    CLAUDE_CODE_SESSION_ID="$SOLO_H" q answer "$QC" --relayed --in solo >"$T/c2.out" 2>>"$T/stderr.log"
+    R2=$?
+    q pending --in solo >"$T/c3.out" 2>>"$T/stderr.log"
+    if [ "$R1" -eq 4 ] && [ "$(jq -r '.error | "\(.code) \(.kept)"' "$T/c1.out")" = "prompt_unverified null" ] \
+        && [ ! -e "$(kept_file "$QC")" ] \
+        && [ "$R2" -eq 1 ] && [ "$(jq -r .error.field "$T/c2.out")" = kept ] \
+        && [ "$before" = "$(koto decisions list solo --format v1 | cksum)" ] \
+        && [ "$(in_list "$T/c3.out" "$QC")" = 1 ]; then
+        pass "a question that got no reply ($card) is not kept, and is still listed as open"
+    else
+        fail "$card prompt: exits $R1, $R2, listed $(in_list "$T/c3.out" "$QC"): $(cat "$T/c1.out" "$T/c2.out")"
+    fi
+    if [ "$card" = other-only ]; then
+        CLAUDE_CODE_SESSION_ID="$KH" q answer "$QB" --in director >"$T/c4.out" 2>>"$T/stderr.log"
+        RC=$?
+        if [ "$RC" -eq 0 ] && [ "$(jq -r .text "$T/c4.out")" = Postgres ]; then
+            pass "  ... and the question beside it that got a reply is recorded"
+        else
+            fail "answered question beside: exit $RC: $(cat "$T/c4.out")"
+        fi
+    fi
+    # What an earlier version kept for it doesn't hide it either.
+    keep_by_hand "$QC" "$KH" 2 null
+    q pending --in solo >"$T/c3.out" 2>>"$T/stderr.log"
+    answer_in "$QC" director SQLite
+    if [ "$(in_list "$T/c3.out" "$QC")" = 1 ] && [ "$RC" -eq 0 ] && [ "$(jq -r .reading "$T/a.out")" = verified ] \
+        && [ ! -e "$(kept_file "$QC")" ]; then
+        pass "  ... and with an entry kept before with no reply, it is asked again and answered"
+    else
+        fail "$card asked again: listed $(in_list "$T/c3.out" "$QC"), exit $RC: $(cat "$T/a.out")"
+    fi
+done
+
+# Two questions with the same wording: never in one prompt, and when a prompt
+# held both, neither reply is kept or relayed.
+raise solo "same one" "Which store should the same case use?"
+QS1=$RID
+raise solo "same two" "Which store should the same case use?"
+QS2=$RID
+q render "$QS1" "$QS2" >"$T/s.render" 2>>"$T/stderr.log"
+if [ "$(jq -c '[.prompts[].identities]' "$T/s.render")" = "$(jq -nc --arg a "$QS1" --arg b "$QS2" '[[$a], [$b]]')" ]; then
+    pass "two questions with the same wording are rendered in two prompts"
+else
+    fail "same wording: $(jq -c '[.prompts[].identities]' "$T/s.render")"
+fi
+jq '{prompts: [{questions: ([.prompts[].questions] | add)}]}' "$T/s.render" > "$T/s.one"
+sleep 1
+KH=$(hid)
+record "$T/s.one" "$KH" Postgres
+CLAUDE_CODE_SESSION_ID="$KH" q answer "$QS1" --in director >"$T/s1.out" 2>>"$T/stderr.log"
+R1=$?
+CLAUDE_CODE_SESSION_ID="$KH" q answer "$QS2" --in director >"$T/s2.out" 2>>"$T/stderr.log"
+R2=$?
+keep_by_hand "$QS2" "$KH" 2 '"Postgres"'
+before=$(koto decisions list solo --format v1 | cksum)
+CLAUDE_CODE_SESSION_ID="$SOLO_H" q answer "$QS2" --relayed --in solo >"$T/s3.out" 2>>"$T/stderr.log"
+R3=$?
+if [ "$R1$R2$R3" = 111 ] && [ "$(cat "$T/s1.out" "$T/s2.out" "$T/s3.out" | jq -r .error.field | sort -u)" = same_text ] \
+    && [ ! -e "$(kept_file "$QS1")" ] && [ "$before" = "$(koto decisions list solo --format v1 | cksum)" ]; then
+    pass "a reply two questions with the same wording share is neither kept nor relayed"
+else
+    fail "same wording in one prompt: exits $R1, $R2, $R3: $(cat "$T/s1.out" "$T/s2.out" "$T/s3.out")"
+fi
+answer_in "$QS1" director SQLite
+R1=$RC
+answer_in "$QS2" director Postgres
+got=$(for i in "$QS1" "$QS2"; do koto decisions history "$i" | jq -c '[.open, .answer.text]'; done | tr -d '\n')
+if [ "$R1" -eq 0 ] && [ "$RC" -eq 0 ] && [ "$got" = '[false,"SQLite"][false,"Postgres"]' ]; then
+    pass "asked one at a time, each closes on its own reply"
+else
+    fail "same wording, one at a time: exits $R1, $RC, $got: $(cat "$T/a.out")"
+fi
+
+# A pick taken from another question's prompt. "earlier": the same wording,
+# with only the other one's prompt answered. "later": the same, raised after
+# that prompt, which koto refuses on the time before it looks at whose prompt
+# it was. "position": another wording, and the wrong place in the prompt named.
+CALL=toolu_ZQXMARKERcall000000000001
+for case in earlier later position; do
+    raise solo "$case owner" "Which store should the $case twin use?"
+    QO=$RID
+    words="Which store should the $case twin use?"
+    [ "$case" != position ] || words="Which store should the one beside it use?"
+    if [ "$case" != later ]; then raise solo "$case taker" "$words"; QT=$RID; fi
+    if [ "$case" = position ]; then q render "$QO" "$QT" >"$T/o.render" 2>>"$T/stderr.log"
+    else q render "$QO" >"$T/o.render" 2>>"$T/stderr.log"; fi
+    sleep 1
+    KH=$(hid)
+    record "$T/o.render" "$KH" Postgres
+    if [ "$case" = later ]; then sleep 1; raise solo "$case taker" "$words"; QT=$RID; fi
+    before=$(koto decisions list solo --format v1 | cksum)
+    if [ "$case" = position ]; then
+        CLAUDE_CODE_SESSION_ID="$KH" q answer "$QT" --in director --call "$CALL" --position 1 >"$T/o1.out" 2>>"$T/stderr.log"
+    else
+        CLAUDE_CODE_SESSION_ID="$KH" q answer "$QT" --in director >"$T/o1.out" 2>>"$T/stderr.log"
+    fi
+    R1=$?
+    unkept=1
+    [ ! -e "$(kept_file "$QT")" ] || unkept=0
+    keep_by_hand "$QT" "$KH" 1 '"Postgres"'
+    CLAUDE_CODE_SESSION_ID="$SOLO_H" q answer "$QT" --relayed --in solo >"$T/o2.out" 2>>"$T/stderr.log"
+    R2=$?
+    q pending --in solo >"$T/o3.out" 2>>"$T/stderr.log"
+    check=identity
+    [ "$case" != later ] || check=time
+    if [ "$R1$R2$unkept" = 411 ] \
+        && [ "$(jq -r '.error | "\(.check) \(.kept)"' "$T/o1.out")" = "$check null" ] \
+        && [ "$(jq -r .error.field "$T/o2.out")" = other_question ] \
+        && [ "$before" = "$(koto decisions list solo --format v1 | cksum)" ] \
+        && [ "$(in_list "$T/o3.out" "$QT")" = 1 ]; then
+        pass "a reply from another question's prompt ($case) is neither kept nor relayed"
+    else
+        fail "$case: exits $R1, $R2, unkept $unkept, listed $(in_list "$T/o3.out" "$QT"): $(cat "$T/o1.out" "$T/o2.out")"
+    fi
+    CLAUDE_CODE_SESSION_ID="$KH" q answer "$QO" --in director >"$T/o4.out" 2>>"$T/stderr.log"
+    R1=$?
+    answer_in "$QT" director SQLite
+    got=$(for i in "$QO" "$QT"; do koto decisions history "$i" | jq -c '[.open, .answer.text]'; done | tr -d '\n')
+    if [ "$R1" -eq 0 ] && [ "$RC" -eq 0 ] && [ "$got" = '[false,"Postgres"][false,"SQLite"]' ]; then
+        pass "  ... and each closes on the reply to its own prompt"
+    else
+        fail "$case, own prompts: exits $R1, $RC, $got: $(cat "$T/o4.out" "$T/a.out")"
+    fi
+done
 
 fi
 

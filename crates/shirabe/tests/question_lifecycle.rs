@@ -1,8 +1,10 @@
 //! The question lifecycle commands against the koto stand-in, where real
-//! koto can't show the case cheaply: a koto older than shirabe's minimum, and
-//! the duplicate-key check of `raise --key` when one of its reads is partial
-//! or fails. The cases real koto shows are in
-//! skills/pending/scripts/question-lifecycle_engine_test.sh.
+//! koto can't show the case cheaply: a koto older than shirabe's minimum, a
+//! close whose reply doesn't say whether it counts, and the duplicate-key
+//! check of `raise --key` when one of its reads is partial or fails. The
+//! cases real koto shows are in
+//! skills/pending/scripts/question-lifecycle_engine_test.sh, and a close it
+//! stores without counting in the `kept` group of pending_test.sh beside it.
 
 mod question_support;
 
@@ -104,6 +106,78 @@ fn an_older_koto_is_refused_naming_the_version_for_moot_on_intent_and_a_cross_ma
         s.log()
     );
     assert!(writes(&s).is_empty(), "{:?}", writes(&s));
+}
+
+/// koto stores a close it doesn't count, so exit 0 from koto alone doesn't
+/// close the question: `counts` in its reply says whether it did.
+#[test]
+fn a_close_is_done_only_when_koto_counts_it() {
+    let settle = [
+        "settle",
+        "sid-solo/000000000001",
+        "--in",
+        "solo",
+        "--on-intent",
+        "--words",
+        "go with the store",
+        "--source-link",
+        "https://example.invalid/said",
+    ];
+    let moot = [
+        "withdraw",
+        "sid-solo/000000000001",
+        "--in",
+        "solo",
+        "--moot",
+        "--reason",
+        "the work moved",
+    ];
+    // Whose close koto takes, and what the caller can do about it.
+    let cases = [
+        (
+            &settle[..],
+            "settled-on-intent",
+            [
+                "the root of the question's tree as it was",
+                "the owner answers it themselves",
+            ],
+        ),
+        (
+            &moot[..],
+            "moot",
+            [
+                "one of its dispatchers as they were",
+                "Withdraw it from one of those",
+            ],
+        ),
+    ];
+    for (args, outcome, says) in cases {
+        let s = Standin::new();
+        s.serve("solo", "000000000001", &stored_of(&good()), "");
+        let out = s.cmd(args).assert().success().get_output().clone();
+        assert_eq!(json(&out.stdout)["outcome"], json!(outcome));
+
+        s.write("counts", "false");
+        let j = failed(&mut s.cmd(args), 5);
+        assert!(j.get("outcome").is_none(), "{outcome}: {j}");
+        let e = &j["error"];
+        assert_eq!(e["code"], json!("not_counted"), "{outcome}: {j}");
+        assert_eq!(e["reason"], json!("writer_not_allowed"), "{outcome}: {j}");
+        assert_eq!(e["identity"], json!("sid-solo/000000000001"), "{j}");
+        let msg = e["message"].as_str().unwrap();
+        for part in ["still open", "writer_not_allowed"].iter().chain(&says) {
+            assert!(msg.contains(part), "{outcome}: {part}: {msg}");
+        }
+        assert!(
+            e["entry"].as_str().is_some_and(|e| e.starts_with("solo:")),
+            "{outcome}: {j}"
+        );
+
+        s.write("counts", "none");
+        let j = failed(&mut s.cmd(args), 7);
+        assert!(j.get("outcome").is_none(), "{outcome}: {j}");
+        assert_eq!(j["error"]["code"], json!("count_unread"), "{outcome}: {j}");
+    }
 }
 
 /// This machine's open questions at the root, as koto prints them

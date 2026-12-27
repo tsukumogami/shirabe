@@ -70,6 +70,20 @@ impl Standin {
     /// typed, was asked in call `toolu_1` and picked, all in its latest turn.
     /// Fewer fields than the harness writes, and no question text.
     pub fn picked_in(&self, sid: &str) {
+        self.replied_in(
+            sid,
+            &[],
+            serde_json::json!({"questions": [], "answers": {}}),
+        );
+    }
+
+    /// The same record, of a prompt that put `questions` (their texts) to the
+    /// person, with `result` as what the question tool returned.
+    pub fn replied_in(&self, sid: &str, questions: &[&str], result: Value) {
+        let asked: Vec<Value> = questions
+            .iter()
+            .map(|q| serde_json::json!({"question": q}))
+            .collect();
         let rows = [
             serde_json::json!({"type": "user", "isSidechain": false, "uuid": "m1",
                 "promptId": "P1", "turnPromptId": "P1", "turnPosition": {"promptIndex": 1, "turnIndex": 1},
@@ -77,9 +91,9 @@ impl Standin {
                 "message": {"role": "user", "content": "what is pending?"}}),
             serde_json::json!({"type": "assistant", "isSidechain": false, "uuid": "m2",
                 "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_1",
-                    "name": "AskUserQuestion", "input": {"questions": []}}]}}),
+                    "name": "AskUserQuestion", "input": {"questions": asked}}]}}),
             serde_json::json!({"type": "user", "isSidechain": false, "uuid": "m3",
-                "promptId": "P1", "toolUseResult": {"questions": [], "answers": {}},
+                "promptId": "P1", "toolUseResult": result,
                 "message": {"role": "user", "content": [{"type": "tool_result",
                     "tool_use_id": "toolu_1", "content": "answered"}]}}),
         ];
