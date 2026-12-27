@@ -39,6 +39,8 @@ RUNNER = os.path.join(HERE, "script-cases.py")
 # stop, and how long that is watched for in a runner that has to miss it.
 HEARD = 15
 MISSED = 3
+# How long the runner may take to reach the moment.
+COMES = 60
 
 # Runs the runner in this process and signals it at the moment asked for.
 # argv: the moment, the signal, the runner, the runner's own arguments.
@@ -122,9 +124,11 @@ else:
 runpy.run_path(sys.argv[0], run_name="__main__")
 '''
 
+# Says which process it is, then waits. A stop can kill it at any point, so the
+# pid file gets its name only once it is written.
 WAITER = """#!/bin/sh
-echo $$ > "pid.$1.new"
-mv "pid.$1.new" "pid.$1"
+echo $$ > "new.$1"
+mv "new.$1" "pid.$1"
 exec sleep 120
 """
 
@@ -181,7 +185,7 @@ class OneSignal(unittest.TestCase):
                                     cwd=self.root, env=environment, stdin=subprocess.DEVNULL,
                                     stdout=stdout, stderr=err)
         try:
-            limited = time.monotonic() + 60
+            limited = time.monotonic() + COMES
             while proc.poll() is None and not os.path.exists(os.path.join(self.root, "moment")):
                 self.assertLess(time.monotonic(), limited, "the moment never came")
                 time.sleep(0.01)
@@ -279,7 +283,7 @@ class OneSignal(unittest.TestCase):
 
     def building(self):
         self.write("crates/shirabe/Cargo.toml", "")
-        self.write("bin/cargo", "#!/bin/sh\necho $$ > pid.cargo\nexec sleep 120\n", 0o755)
+        self.write("bin/cargo", WAITER.replace("$1", "cargo"), 0o755)
         return {"started": "pid.cargo",
                 "env": {"PATH": os.path.join(self.root, "bin") + os.pathsep + os.environ["PATH"]}}
 
