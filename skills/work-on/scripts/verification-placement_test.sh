@@ -805,7 +805,7 @@ untouched() {
     if [ ! -e "$REC" ] && [ ! -e "$RES" ] && [ ! -L "$(dirname "$RES")/lock" ]; then
         pass "$1: nothing started"
     else
-        fail "$1: ran [$(cat "$REC" 2>/dev/null)], result [$(cat "$RES" 2>/dev/null | head -c 200)]"
+        fail "$1: ran [$(cat "$REC" 2>/dev/null)], result [$(head -c 200 "$RES" 2>/dev/null)]"
     fi
 }
 git checkout -q -B fits main
