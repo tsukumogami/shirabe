@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # teardown-questions.sh -- carry the open questions of a retired unit's koto
 # sessions to the session that dispatched the unit, before the unit is torn
-# down.
+# down. A question that waits on a person stays with that person.
 #
 # Usage:
 #   teardown-questions.sh --to <dispatcher> --reason <text> <session>...
@@ -13,14 +13,50 @@
 # For each session, one `koto decisions open --at <session>` read lists the
 # open questions raised at it, waiting on it or raised below it. Each question
 # is taken once, by identity. Its raiser is the listing's `session` field and
-# its holder the listing's `addressee`.
+# its holder the listing's `addressee`, whose `kind` decides what happens.
 #
-# A question the unit's sessions raised, or one waiting on one of them, is
-# the unit's. "Waiting on one of them" holds for an addressee of kind
-# `session` or `anchor`: a question raised below an anchor that is one of
-# the unit's sessions waits on `anchor:<name>`, and that anchor is in the
-# unit as much as a named session is. Each is carried to the dispatcher with
-# one koto write recorded in the dispatcher's session:
+# A question the unit's sessions raised that waits on a person (kind
+# `person`) is left where it is: nothing is written to it, it stays on that
+# person's list, and its line says so. That isn't a refusal, and the rest of
+# the unit's questions are carried. First the script checks that the question
+# is on the list the person answers from, `koto decisions open
+# --person=<handle>`. One that isn't there, or a list that can't be read
+# whole, refuses before any carry is written.
+#
+# The dispatcher acts on the answer, so koto has to list the question there
+# too (`koto decisions open --at <dispatcher>`): `shirabe question pending`
+# at the dispatcher shows the answer only then. koto lists it for a run that
+# <dispatcher> dispatched, at any depth. For any other run of the unit the
+# script records the dispatcher before the first carry:
+#
+#   koto session link <run> --dispatched-by <dispatcher>
+#
+# <run> is the one that asked, or, when another run of the unit dispatched
+# that one, the topmost of them. koto keeps a run's first link, so a run that
+# a run outside the unit dispatched can't be linked, and neither can the
+# question of an anchor. Those refuse before anything is linked or carried:
+# the question's line says to wait for the answer, act on it and run the
+# teardown again, since an answered question is no longer open. A link that
+# fails, or one after which the dispatcher's list lacks the question, refuses
+# before any carry. A later run finds the question listed and links nothing.
+#
+# A question the unit's sessions raised that a person has already answered is
+# no longer open, so `koto decisions raised <session>` finds it. Its line
+# names it and that person while no decision of any run cites the answer
+# (`koto decisions history`): the session that asked is over, so somebody else
+# has to act on it.
+#
+# A kind other than `session`, `anchor` and `person`, or an addressee with no
+# kind or no name, refuses before any carry too, naming the question: the
+# script can't tell who it waits on. So does one that two sessions' listings
+# give two addressees.
+#
+# Any other question the unit's sessions raised, or one waiting on one of
+# them, is the unit's to carry. "Waiting on one of them" holds for an
+# addressee of kind `session` or `anchor`: a question raised below an anchor
+# that is one of the unit's sessions waits on `anchor:<name>`, and that
+# anchor is in the unit as much as a named session is. Each is carried to the
+# dispatcher with one koto write recorded in the dispatcher's session:
 #
 #   koto decisions carry --in <dispatcher> --to <kind>:<dispatcher>
 #       --reason <text> --by=session -- <raiser> <decision id>
@@ -33,6 +69,16 @@
 # an anomaly naming why) moved nothing, so it is a failed carry too. A question
 # already waiting on the dispatcher needs no carry and is named as such.
 #
+# A question can be passed up to a person while the script runs. Right before
+# each carry it reads the question's history again, and one that no longer
+# waits on what the listing said stops the script there, not carried. koto can
+# still take a question from a person when it's passed up between that read
+# and the carry. The history shows that afterwards, so the script reads it
+# once more after the carry and refuses, naming the question and the person.
+# Every later run refuses too, before it carries anything and also when
+# another carry has moved the question on since, until it's passed back up to
+# a person.
+#
 # The carry answers nothing and chooses no option. Afterwards `shirabe question
 # pending` at the dispatcher (or above it) lists the question waiting on the
 # dispatcher, still raised by the unit's session, and the dispatcher can
@@ -40,8 +86,8 @@
 # question is open, since the question lives in it; the teardown pass only
 # archives that session, it never removes it from koto's store.
 #
-# Any other question listed (raised below one of the sessions by a session
-# outside the unit, and waiting on a session outside it too) is not the
+# Any other question listed (raised by a session outside the unit, below one
+# of its sessions or continued by one, and waiting outside it too) is not the
 # unit's to carry. It is left open and named, and the script refuses before
 # any carry is written.
 #
@@ -53,14 +99,20 @@
 # where they would go anyway.
 #
 # Output: one line per question, `carried <identity> to <kind>:<dispatcher>`
-# or `left <identity> waiting on <kind>:<name>: <why>`, then the last line
+# or `left <identity> waiting on <kind>:<name>: <why>`, one line `answered
+# <identity> by person:<handle>: no run has used the answer` per question a
+# person answered and nobody used, then the last line
 # `teardown-questions: done <n> carried` or `teardown-questions: refused:
-# <why>`. A read that fails refuses, naming the session, since an unread
-# session may hold a question.
+# <why>`. A read that fails refuses, naming the session, the person or the
+# question it was for, since what wasn't read may hold a question.
 #
-# Exit codes: 0 every open question of the unit carried or already waiting on
-# the dispatcher (or none open); 1 refused: a read failed, a question isn't
-# the unit's, or a carry failed (the carries before it stand); 64 usage.
+# Exit codes: 0 every open question of the unit carried, already waiting on
+# the dispatcher or left with the person it waits on (or none open); 1
+# refused: a read failed, a question isn't the unit's, its addressee can't be
+# told, koto can't read an entry of its history, a person's question isn't on
+# that person's list or that list can't be read, one can't be brought to the
+# dispatcher's list, a question moved while the script ran, a carry took one
+# from a person, or a carry failed (the carries before it stand); 64 usage.
 #
 # Environment: KOTO names the tool (tests). The open read takes no
 # --deadline-secs: koto 0.42.0, the minimum when this was written, didn't
@@ -101,7 +153,8 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/teardown-questions.XXXXXX") || refused "mktemp fa
 trap 'rm -rf "${T:?}"' EXIT
 
 # Every listed question, one JSON object per line: identity, id, raiser,
-# holder. A session read that fails refuses before anything is carried.
+# holder. `kind` and `to` are empty when the listing doesn't give them. A
+# session read that fails refuses before anything is carried.
 : >"$T/all"
 printf '%s\n' "$@" >"$T/sessions"
 for s in "$@"; do
@@ -110,12 +163,16 @@ for s in "$@"; do
     fi
     jq -e '.questions | arrays' "$T/open.json" >/dev/null 2>"$T/jq.err" \
         || refused "koto decisions open --at $s printed no question list"
-    jq -c '.questions[] | {identity, id, raiser: .session,
-        addressee: (.addressee | "\(.kind):\(.name // .handle)"), kind: .addressee.kind,
-        to: (.addressee.name // .addressee.handle)}' "$T/open.json" >>"$T/all" 2>"$T/jq.err" \
+    jq -c '.questions[] | . as $q | ((.addressee | objects) // {}) as $a
+        | (($a.kind | strings) // "") as $kind
+        | ((if $kind == "person" then $a.handle elif $kind == "session" or $kind == "anchor" then $a.name
+            else $a.name // $a.handle end | strings) // "") as $to
+        | {identity: $q.identity, id: $q.id, raiser: $q.session, kind: $kind, to: $to, addressee: "\($kind):\($to)"}' "$T/open.json" >>"$T/all" 2>"$T/jq.err" \
         || refused "koto decisions open --at $s printed no question list"
 done
-jq -sc 'unique_by(.identity)[]' "$T/all" >"$T/questions" || refused "cannot read the listings"
+# One line per question, with every holder the listings gave it: two mean it
+# moved between the reads, which the first loop below refuses.
+jq -sc 'group_by(.identity)[] | (map(.addressee) | unique) as $a | .[0] + {holders: $a}' "$T/all" >"$T/questions" || refused "cannot read the listings"
 
 # The dispatcher's kind, from the unit sessions' own origin: an anchor only
 # when one of them names it as its anchor dispatcher. A read that fails says
@@ -131,10 +188,121 @@ for s in "$@"; do
 done
 DEST="$DKIND:$TO"
 
-# First the questions that aren't the unit's: any one refuses before a carry
-# is written. The rest go to $T/todo.
+# stays_listed <handle> <identity>: whether the question is on the person's
+# list, the read they answer from. 1 with the reason in WHY when it isn't, or
+# when the list can't be read whole.
+stays_listed() {
+    local read="koto decisions open --person=$1"
+    if ! "$KOTO" decisions open --person="$1" >"$T/person.json" 2>"$T/person.err" \
+        || ! jq -e '(.questions | type) == "array" and ((.unread // []) | length) == 0' "$T/person.json" >/dev/null 2>>"$T/jq.err"; then
+        WHY="$read failed or gave a partial list, so this can't tell whether that person could still answer it"
+        return 1
+    fi
+    jq -e --arg q "$2" 'any(.questions[]; .identity == $q)' "$T/person.json" >/dev/null 2>>"$T/jq.err" && return 0
+    WHY="it isn't on that person's list ($read), so they couldn't answer it after the teardown"
+    return 1
+}
+
+# at_dispatcher <identity>: whether koto lists the question at the dispatcher.
+# 1 when it doesn't; 2 with the reason in WHY when the list can't be read
+# whole.
+at_dispatcher() {
+    if ! "$KOTO" decisions open --at "$TO" >"$T/at.json" 2>"$T/at.err" \
+        || ! jq -e '(.questions | type) == "array" and ((.unread // []) | length) == 0' "$T/at.json" >/dev/null 2>>"$T/jq.err"; then
+        WHY="koto decisions open --at $TO failed or gave a partial list, so this can't tell whether the answer would show there"
+        return 2
+    fi
+    jq -e --arg q "$1" 'any(.questions[]; .identity == $q)' "$T/at.json" >/dev/null 2>>"$T/jq.err"
+}
+
+# to_link <session> <identity>: the run to link so that koto lists the
+# session's question at the dispatcher, in RUN. 1 with the reason in WHY when
+# no link can do that.
+to_link() {
+    local up seen=" "
+    RUN=$1
+    while :; do
+        if ! "$KOTO" session origin -- "$RUN" >"$T/origin.json" 2>"$T/origin.err" \
+            || ! up=$(jq -er 'if (.origin | type) != "object" then empty
+                elif .via == .session then "anchor"
+                elif .origin.dispatcher_kind == "workflow" then "run \(.origin.dispatcher)"
+                else "none" end' "$T/origin.json" 2>>"$T/jq.err"); then
+            WHY="koto session origin $RUN failed, so this can't tell which run to link to $TO"
+            return 1
+        fi
+        case "$up" in
+            anchor) WHY="it was asked in the anchor $RUN"; break ;;
+            none|"run $TO") return 0 ;;
+        esac
+        up=${up#run }
+        case "$seen" in *" $up "*) WHY="the runs above $1 name each other as dispatcher"; break ;; esac
+        if ! grep -qxF -- "$up" "$T/sessions"; then
+            WHY="its run $RUN belongs to another run, $up"
+            break
+        fi
+        seen="$seen$RUN "
+        RUN=$up
+    done
+    WHY="koto doesn't list it at $TO, and no link can change that, since $WHY; wait for their answer, read it with koto decisions history $2, act on it, then run the teardown again"
+    return 1
+}
+
+# history <identity>: the question's history into $T/history.json. 1 with the
+# reason in WHY when it can't be read, or when koto says it couldn't read an
+# entry: with a pass-up unread koto shows the question at its first holder.
+# koto names such an entry in the history of every question of its raiser.
+history() {
+    if ! "$KOTO" decisions history "$1" >"$T/history.json" 2>"$T/history.err" \
+        || ! jq -e '(.entries | type) == "array"' "$T/history.json" >/dev/null 2>>"$T/jq.err"; then
+        WHY="koto decisions history $1 failed, so this can't tell who it waits on now"
+        return 1
+    fi
+    jq -e 'any(.entries[]; .entry == "unreadable") | not' "$T/history.json" >/dev/null 2>>"$T/jq.err" && return 0
+    WHY="koto can't read an entry about it, or about another question of the same raiser (koto decisions history $1), so this can't tell who it waits on now"
+    return 1
+}
+
+# taken_from: the person (`person:<handle>`) a carry in history took the
+# question from, or nothing. Only a pass-up to a person after that carry gives
+# it back: a later carry, such as the one that moves a replaced coordinator's
+# questions to its next run, doesn't. The carry's own `from` says who held it;
+# the holder the entries before it lead to is read as well. Fails when the
+# entries can't be read.
+taken_from() {
+    jq -r 'def holder: "\(.kind):\(.name // .handle)";
+        def person: if type == "string" and startswith("person:") then . else null end;
+        reduce (.entries[] | select(.counted != false)) as $e ({};
+            if $e.entry == "raise" or $e.entry == "pass-up"
+            then ($e.recipient | holder) as $to | {to: $to, from: (if ($to | person) then null else .from end)}
+            elif $e.entry == "carried" then {to: $e.to, from: (($e.from | person) // (.to | person) // .from)}
+            else . end)
+        | .from // empty' "$T/history.json" 2>>"$T/jq.err"
+}
+
+# The questions a person has answered and no run has used, to $T/answered.
+: >"$T/raised"
+for s in "$@"; do
+    if ! "$KOTO" decisions raised "$s" >"$T/raised.json" 2>"$T/raised.err" || ! jq -e '.needs | arrays' "$T/raised.json" >/dev/null 2>>"$T/jq.err"; then
+        refused "koto decisions raised $s failed: $(jq -r '.error.code // empty' "$T/raised.json" 2>>"$T/jq.err")$(head -c 300 "$T/raised.err" | tr '\n' ' ')"
+    fi
+    jq -r '.needs[] | select(.state == "settled" and .decider.kind == "person")
+        | "\(.identity) person:\(.decider.handle.value // "unknown")"' "$T/raised.json" >>"$T/raised" 2>>"$T/jq.err" \
+        || refused "koto decisions raised $s printed no list of questions"
+done
+sort -u "$T/raised" >"$T/raised.once"
+: >"$T/answered"
+while read -r id who; do
+    history "$id" || refused "$WHY"
+    jq -e 'any(.entries[]; .entry == "citing")' "$T/history.json" >/dev/null || printf '%s %s\n' "$id" "$who" >>"$T/answered"
+done <"$T/raised.once"
+
+# First the questions that stop the script: any one refuses before a carry is
+# written. The rest go to $T/todo, and the runs to link, each with its
+# question, to $T/links.
 : >"$T/todo"
+: >"$T/links"
 NOT_OURS=""
+UNCLEAR=""
 while IFS= read -r q; do
     [ -n "$q" ] || continue
     id=$(printf '%s' "$q" | jq -r .identity)
@@ -142,6 +310,59 @@ while IFS= read -r q; do
     addr=$(printf '%s' "$q" | jq -r .addressee)
     kind=$(printf '%s' "$q" | jq -r .kind)
     to=$(printf '%s' "$q" | jq -r .to)
+    if [ "$(printf '%s' "$q" | jq '.holders | length')" != 1 ]; then
+        say "left $id waiting on $(printf '%s' "$q" | jq -r '.holders | join(" or ")'): koto's listings disagree, so it moved while this pass read them"
+        UNCLEAR="$UNCLEAR $id"
+        continue
+    fi
+    if [ -z "$kind" ] || [ -z "$to" ]; then
+        say "left $id waiting on an addressee that can't be read: koto's listing gives no kind or no name for it"
+        UNCLEAR="$UNCLEAR $id"
+        continue
+    fi
+    case "$kind" in
+        session|anchor|person) ;;
+        *)
+            say "left $id waiting on $addr: this script doesn't know the kind '$kind', so it can't tell whether to carry it"
+            UNCLEAR="$UNCLEAR $id"
+            continue ;;
+    esac
+    if [ "$kind" = person ] && grep -qxF -- "$raiser" "$T/sessions" && ! stays_listed "$to" "$id"; then
+        say "left $id waiting on $addr: $WHY"
+        UNCLEAR="$UNCLEAR $id"
+        continue
+    fi
+    if [ "$kind" = person ] && grep -qxF -- "$raiser" "$T/sessions"; then
+        RUN=""
+        at_dispatcher "$id"
+        rc=$?
+        [ "$rc" != 1 ] || { to_link "$raiser" "$id"; rc=$?; }
+        if [ "$rc" != 0 ]; then
+            say "left $id waiting on $addr: $WHY"
+            UNCLEAR="$UNCLEAR $id"
+            continue
+        fi
+        [ -z "$RUN" ] || printf '%s %s\n' "$RUN" "$id" >>"$T/links"
+    fi
+    if [ "$kind" != person ] && { [ "$addr" = "$DEST" ] || grep -qxF -- "$raiser" "$T/sessions" || grep -qxF -- "$to" "$T/sessions"; }; then
+        from=unread
+        if ! history "$id"; then
+            :
+        elif ! from=$(taken_from); then
+            from=unread
+            WHY="koto's history of it can't be read, so this can't tell whether a person held it"
+        elif [ -n "$from" ]; then
+            WHY="pass it back up to them, then run the teardown again"
+            # koto takes a pass-up only from the raiser or the holder.
+            [ "$addr" = "$DEST" ] || WHY="carry it to $DEST with koto decisions carry, $WHY"
+            WHY="a carry took it from $from; $WHY"
+        fi
+        if [ -n "$from" ]; then
+            say "left $id waiting on $addr: $WHY"
+            UNCLEAR="$UNCLEAR $id"
+            continue
+        fi
+    fi
     if grep -qxF -- "$raiser" "$T/sessions" \
         || { { [ "$kind" = session ] || [ "$kind" = anchor ]; } && grep -qxF -- "$to" "$T/sessions"; }; then
         printf '%s\n' "$q" >>"$T/todo"
@@ -150,9 +371,30 @@ while IFS= read -r q; do
     say "left $id waiting on $addr: raised by $raiser, outside the unit, and waiting outside it, so it isn't the unit's to carry"
     NOT_OURS="$NOT_OURS $id"
 done <"$T/questions"
+[ -z "$UNCLEAR" ] || refused "$(echo "$UNCLEAR$NOT_OURS" | wc -w | tr -d ' ') open question(s) can't be carried or safely left, nothing was carried:$UNCLEAR$NOT_OURS"
 [ -z "$NOT_OURS" ] || refused "$(echo "$NOT_OURS" | wc -w | tr -d ' ') open question(s) aren't the unit's, nothing was carried:$NOT_OURS"
 
+# The links, before any carry, since one that fails refuses.
+cut -d ' ' -f 1 "$T/links" | sort -u >"$T/runs"
+while IFS= read -r RUN; do
+    "$KOTO" session link "$RUN" --dispatched-by "$TO" >"$T/link.out" 2>"$T/link.err" \
+        || refused "koto session link $RUN --dispatched-by $TO failed: $(jq -r '(.error | strings) // .error.message // empty' "$T/link.out" 2>>"$T/jq.err")$(head -c 300 "$T/link.err" | tr '\n' ' '), so an answer to $(awk -v r="$RUN" '$1 == r { printf "%s%s", (n++ ? ", " : ""), $2 }' "$T/links") wouldn't show at $TO; nothing was carried"
+done <"$T/runs"
+while read -r RUN id; do
+    at_dispatcher "$id"
+    case $? in
+        0) ;;
+        1) refused "koto still doesn't list it at $TO after koto session link $RUN --dispatched-by $TO: $id; nothing was carried" ;;
+        *) refused "$WHY: $id; nothing was carried" ;;
+    esac
+done <"$T/links"
+
+while read -r id who; do
+    say "answered $id by $who: no run has used the answer"
+done <"$T/answered"
+
 N=0
+TAKEN=""
 CARRIED=""
 FAILED=""
 while IFS= read -r q; do
@@ -161,8 +403,25 @@ while IFS= read -r q; do
     did=$(printf '%s' "$q" | jq -r .id)
     raiser=$(printf '%s' "$q" | jq -r .raiser)
     addr=$(printf '%s' "$q" | jq -r .addressee)
+    if [ "$(printf '%s' "$q" | jq -r .kind)" = person ]; then
+        say "left $id waiting on $addr: it stays there, for that person to answer, so it isn't carried"
+        continue
+    fi
     if [ -n "$FAILED" ]; then
-        say "left $id waiting on $addr: not tried, since the carry of $FAILED failed"
+        if [ -n "$TAKEN" ]; then why="this stopped at $FAILED"; else why="the carry of $FAILED failed"; fi
+        say "left $id waiting on $addr: not tried, since $why"
+        continue
+    fi
+    # Who it waits on now, right before the write or before calling it the
+    # dispatcher's.
+    now=""
+    if history "$id"; then
+        now=$(jq -r 'if .open then .addressee | "\(.kind):\(.name // .handle)" else "nobody" end' "$T/history.json" 2>>"$T/jq.err")
+        WHY="it waited on $addr when this pass read it, so it moved meanwhile and isn't carried"
+    fi
+    if [ "$now" != "$addr" ]; then
+        say "left $id waiting on ${now:-$addr}: $WHY"
+        FAILED=$id
         continue
     fi
     if [ "$addr" = "$DEST" ]; then
@@ -174,6 +433,12 @@ while IFS= read -r q; do
         say "carried $id to $DEST"
         N=$((N + 1))
         CARRIED="$CARRIED $id"
+        if ! history "$id" || ! from=$(taken_from); then
+            TAKEN="$id was carried to $DEST, and koto's history of it can't be read afterwards, so this can't tell whether a person held it"
+        elif [ -n "$from" ]; then
+            TAKEN="$id waited on $from when it was carried to $DEST, passed up to them just before; pass it back up to them"
+        fi
+        [ -z "$TAKEN" ] || FAILED=$id
         continue
     fi
     if jq -e '.counts == false' "$T/c.out" >/dev/null 2>>"$T/jq.err"; then
@@ -185,6 +450,7 @@ while IFS= read -r q; do
     FAILED=$id
 done <"$T/todo"
 
+[ -z "$TAKEN" ] || refused "$TAKEN; carried:$CARRIED"
 [ -z "$FAILED" ] || refused "could not carry $FAILED to $DEST; carried before it:${CARRIED:- none}"
 say "$PROG: done $N carried"
 exit 0

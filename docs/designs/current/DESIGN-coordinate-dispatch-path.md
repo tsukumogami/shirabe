@@ -555,7 +555,11 @@ no pull request on its row.
 
 `destroy` hands the sealed verdict to the teardown agent, which runs
 `teardown-pass.sh run --cleanup`. The pass re-reads the facts, carries the
-worker's open questions to the coordinator's session, writes the unit's
+worker's open questions to the coordinator's session (one that waits on a
+person stays with that person, named in the record of the dispatcher, which
+then acts on the answer; a run the dispatcher didn't dispatch is linked to it
+first, so koto lists the question there, and the pass refuses when that can't
+be done), writes the unit's
 file list to `coord/unit_files/<topic>` and its cost entry, archives the
 transcript and the worker's koto sessions, and asks niwa once about the one
 instance, `niwa cleanup --json`, with stdin from `/dev/null`. niwa's answer
