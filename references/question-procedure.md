@@ -360,6 +360,10 @@ a secret.
 shirabe question raise --in <session> --content <file> --attempt <attempt id> [--state <state>:<visit>]
 ```
 
+Exit 11 (`code: raised_unconfirmed`) means the question is open and its content
+couldn't be read back. The output names its `identity`: use it as you would after
+exit 0, and don't raise the question again.
+
 When the question or need is about one GitHub pull request or issue, name it
 with `--about <url>`, its whole URL
 (`https://github.com/<owner>/<repo>/pull/<n>` or `.../issues/<n>`). Listings
