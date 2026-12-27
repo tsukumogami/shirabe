@@ -70,10 +70,9 @@
 #
 # Output: `accept-design: ...` lines on stdout for an answer, on stderr for an
 # error. Exit status: 0 done, or nothing stands in the way; 1 refused, the
-# output names the seat and what to do; 2 couldn't decide (usage, a missing
-# tool or design, a design whose text can't be compared, any command that
-# failed),
-# which never means Accepted.
+# output names the seat and what to do; 2 couldn't decide, which never means
+# Accepted (usage, a missing tool or design, a design whose text can't be
+# compared, any command that failed).
 #
 # Environment: KOTO_BIN, the koto to run (default `koto` on PATH).
 #
@@ -142,10 +141,12 @@ WORK=$(mktemp -d "${TMPDIR:-/tmp}/accept-design.XXXXXX") || die "cannot create a
 trap 'rm -rf "$WORK"' EXIT
 trap 'exit 2' INT TERM HUP
 
-# None of these can be compared: a CR hides the frontmatter's end, headings and
-# status lines from the comparison, jq, which keeps the texts, replaces bytes
-# that aren't UTF-8, and without the frontmatter's exact last line the whole
-# design would count as frontmatter and no edit would show.
+# None of these can be compared: diff takes a text with a NUL byte for binary
+# and shows no change, a CR hides the frontmatter's end, headings and status
+# lines from the comparison, jq, which keeps the texts, replaces bytes that
+# aren't UTF-8, and without the frontmatter's exact last line the whole design
+# would count as frontmatter and no edit would show.
+LC_ALL=C tr -d '\000' < "$DOC" | cmp -s - "$DOC" || die "$DOC holds a NUL byte; remove it"
 rc=0
 LC_ALL=C grep -q "$(printf '\r')\$" "$DOC" || rc=$?
 case "$rc" in
@@ -162,7 +163,9 @@ jq -jn --rawfile t "$DOC" '$t' | cmp -s - "$DOC" || die "$DOC isn't valid UTF-8;
 # Every command here can fail, and one that does must not read as an answer: a
 # verdict would be dropped or changed without a word. So each ends the run
 # undecided, inside $( ) through `|| exit 2` at the caller too, and none sits in
-# a pipeline before the last place, where its failure wouldn't show.
+# a pipeline before the last place, where its failure wouldn't show. The one
+# exception is the jq that judges a block's form: its failure can't be told
+# from a block that isn't JSON, so it makes the verdict unreadable, a refusal.
 
 # scratch: what a failed write or read of a scratch file ends with.
 scratch() { die "cannot work in the scratch directory"; }
@@ -237,15 +240,17 @@ QUESTION='def question: .rule_id + (if (.section // "document") == "document" th
 # writes the questions the report failed. It leaves the block it read in
 # $WORK/block, until the next call. A block the file opens and never closes is
 # unreadable, even with a complete one before it, and so is a file with a
-# second block, or with another fence or verdict after its block: neither says
-# which one the reviewer meant, and one of them may be a FAIL.
+# second block, with a verdict outside its block, or with another fence after
+# it: none of them says which one the reviewer meant, and one may be a FAIL. A
+# fence before the block is fine, since a review may quote the design.
 verdict_of() {
     local rc=0
     : > "$2" || scratch
-    awk '/^```review-verdicts[ \t]*$/ { if (seen || open) after = 1; open = 1; next }
+    awk '/^```review-verdicts[ \t]*$/ { if (seen || open) stray = 1; open = 1; next }
          open && /^```[ \t]*$/ { open = 0; seen = 1; next }
-         seen && !open && /```|~~~|"verdict"/ { after = 1 }
-         END { exit (open || after) }' "$1" || rc=$?
+         !open && /"verdict"[ \t]*:/ { stray = 1 }
+         seen && !open && /```|~~~|"verdict"/ { stray = 1 }
+         END { exit (open || stray) }' "$1" || rc=$?
     case "$rc" in
         0) ;;
         1) echo unreadable; return 0 ;;
@@ -265,8 +270,12 @@ verdict_of() {
 }
 
 # approach_of <report>: yes or no from its one `approach-changed:` line, or
-# something that is neither.
-approach_of() { sed -nE 's/^approach-changed:[[:space:]]*(yes|no)[[:space:]]*$/\1/p' "$1" || die "cannot read a review"; }
+# something that is neither: a line written another way, in bold say, counts as
+# a second answer rather than being passed over.
+approach_of() {
+    sed -nE -e 's/^approach-changed:[[:space:]]*(yes|no)[[:space:]]*$/\1/p' -e t \
+        -e 's/.*[Aa]pproach-[Cc]hanged[^[:alnum:]]*:.*/unclear/p' "$1" || die "cannot read a review"
+}
 
 # state <jq filter> [<jq args>...]: a value from the round's re-reads.
 # A jq that fails ends the run rather than reading as "no re-read"; inside
@@ -477,6 +486,12 @@ accept)
     ;;
 
 start-reread)
+    # The reviewer of an earlier packet may still be at work and write its file
+    # here later, where it would count for the text of this one.
+    if [ -e "$DIR/phase6_$SEAT-packet.md" ]; then
+        say "refused: a re-read by the $SEAT reviewer was already started in $DIR; record it, or start this one in a new directory"
+        exit 1
+    fi
     rm -f "$DIR/phase6_$SEAT-recheck.md" || die "cannot clear $DIR"
     load
     ! unusable || exit 1

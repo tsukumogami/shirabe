@@ -298,6 +298,13 @@ D="$WORKDIR/reused"; mkdir -p "$D"
 run start-reread --topic t --seat security --dir "$D"
 { echo "approach-changed: no"; review rs-052:PASS; } > "$D/phase6_security-recheck.md"
 edit "in memory" "on disk"
+run start-reread --topic t --seat security --dir "$D"; RC=$?
+ok "a second re-read isn't started where an earlier one's reviewer may still write" \
+    eval '[ "$RC" -eq 1 ] && said "in a new directory" && [ -f "$D/phase6_security-recheck.md" ]'
+run record-reread --topic t --seat security --dir "$D"; RC=$?
+ok "  and the earlier one counts for the text it read, not for a later one" \
+    eval '[ "$RC" -eq 0 ] && ! run check --topic t && said "changed since a reviewer last passed it"'
+{ echo "approach-changed: no"; review rs-052:PASS; } > "$D/phase6_security-recheck.md"
 run start-reread --topic t --seat security --dir "$D"
 run record-reread --topic t --seat security --dir "$D"; RC=$?
 ok "a re-read left in the directory isn't recorded for a later text" eval '[ "$RC" -eq 1 ] && said "wrote no" && ! run check --topic t'
@@ -460,10 +467,14 @@ bad "a second block doesn't hide a failed one before it"
 bad "  nor one that was never closed"
 printf '```review-verdicts\n[{"rule_id": "rs-051", "section": 3, "verdict": "PASS"}]\n```\n' > "$WORKDIR/bad"
 bad "a section that isn't a string isn't one"
-{ review rs-051:PASS; printf '\nThat is all.\n'; } > "$WORKDIR/good"
+for fence in '```review-verdicts json' '````review-verdicts' '  ```review-verdicts' '```json'; do
+    { printf '%s\n[{"rule_id": "rs-051", "verdict": "FAIL"}]\n```\n\n' "$fence"; review rs-051:PASS; } > "$WORKDIR/bad"
+    bad "an earlier block that opens with '$fence' isn't passed over"
+done
+{ printf 'The design says:\n\n```\na quote\n```\n\n'; review rs-051:PASS; printf '\nThat is all.\n'; } > "$WORKDIR/good"
 round PASS PASS
 dct_put "$S" "$SEC" < "$WORKDIR/good"
-ok "  while plain text after the block changes nothing" run check --topic t
+ok "  while a quote before the block and plain text after it change nothing" run check --topic t
 
 # --- a design already under way when the script arrived ------------------------------
 
@@ -565,6 +576,10 @@ norecord() { # <label> <what it says>
 norecord "a re-read with no file is refused" "wrote no"
 review rs-052:PASS > "$D/phase6_security-recheck.md"
 norecord "a re-read that doesn't say whether the approach changed is refused" "approach-changed"
+for line in '**approach-changed: yes**' '**approach-changed**: yes' 'Approach-changed: yes'; do
+    { printf '%s\n\napproach-changed: no\n\n' "$line"; review rs-052:PASS; } > "$D/phase6_security-recheck.md"
+    norecord "  so is one that says '$line' beside a no" "approach-changed"
+done
 printf 'approach-changed: no\n' > "$D/phase6_security-recheck.md"
 norecord "a re-read with no verdict is refused" "review-verdicts block"
 { echo "approach-changed: no"; review rs-051:PASS; } > "$D/phase6_security-recheck.md"
@@ -808,6 +823,12 @@ round PASS PASS
 printf 'caf\351\n' >> "$REPO/$DOC"
 run check --topic t; RC=$?
 ok "so is text that isn't UTF-8" eval '[ "$RC" -eq 2 ] && said "UTF-8"'
+
+design nul
+round PASS PASS
+printf 'a\000b\n' >> "$REPO/$DOC"
+run check --topic t; RC=$?
+ok "and so is a NUL byte, which would hide every change from diff" eval '[ "$RC" -eq 2 ] && said "NUL"'
 
 # --- the texts ------------------------------------------------------------------------
 

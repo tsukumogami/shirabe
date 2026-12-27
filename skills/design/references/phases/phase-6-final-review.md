@@ -43,8 +43,8 @@ matches:
 - `Proposed` and past 6.6: skip to step 6.7 (present for approval), with no
   second jury and no second pull request.
 
-Both `Proposed` rows that go on run step 6.4a's check first and settle what it
-refuses. A design reviewed before that check existed has no reviewed text on
+Before choosing between the last two rows, run step 6.4a's check and settle what
+it refuses: a fix committed there makes it the first of the two. A design reviewed before that check existed has no reviewed text on
 record, so it is refused there and gets a full round.
 
 ## Steps
@@ -359,11 +359,13 @@ Exit 2: it couldn't decide. Fix what it names and ask again; never go on
 without an answer.
 
 Make each fix here as 6.2 does: commit it, then run 6.2's three calls that
-record it and check the draft. Look at 6.3 and 6.4 again for a section it
+record it and check the draft. Leave out the first, `fix --answers jury_fail`,
+when the fix answers a failed re-read: it reads only the round's own reviews. Look at 6.3 and 6.4 again for a section it
 touches.
 
 **One read.** Allocate `<reread-dir>` with `skill-session.sh scratch`, and for
-each seat that has to read write its packet:
+each seat that has to read write its packet. A later re-read by the same seat
+gets a new `<reread-dir>` unless the earlier one was recorded:
 
 ```bash
 "${CLAUDE_PLUGIN_ROOT}/skills/design/scripts/accept-design.sh" start-reread --topic <topic> --seat <seat> --dir <reread-dir>
@@ -475,8 +477,8 @@ run step 1 only: commit, with no push and no pull request.
    `${CLAUDE_PLUGIN_ROOT}/references/doc-check-steps.md`:
    `docs(design): add design for <topic>`
 2. Push and create PR. When the branch already has an open pull request (an
-   earlier 6.6 opened it before a loop-back at 6.2 or a Continue-revising at
-   6.7), push to that branch and open no second one: `gh pr view --json
+   earlier 6.6 opened it before a loop-back at 6.2, a Continue-revising at 6.7,
+   or a fix or full round that 6.4a asked for later), push to that branch and open no second one: `gh pr view --json
    number,state` on the branch prints the open pull request to reuse. Its
    title and body stay as they are unless what the design decides changed.
    - If spawned from an issue: use `Ref #<N>` in PR body (not `Fixes`)
