@@ -989,6 +989,30 @@ else
         # question: its runs leave the suite's store.
         rm -rf "${KOTO_SESSIONS_BASE:?}/wq-$by-$dmg" "${KOTO_SESSIONS_BASE:?}/up-$by-$dmg"
     done
+
+    # A decision file that is one whole JSON object, which the pass's own file
+    # check accepts, but not a decision koto can place: koto lists the owner's
+    # question nowhere, and its listings of open questions say nothing of it.
+    # teardown-questions_engine_test.sh has every field.
+    for how in "no-kind del(.kind)" "no-recipient del(.subject.recipient)"; do
+        tag=${how%% *} edit=${how#* }
+        cfixture
+        rm -f "$ST/entries.log"
+        asks "wq-$tag" "Which host goes next?"; Q1=$AQI
+        DF="$(koto session dir "wq-$tag")/ctx/koto/decisions/$AQ"
+        export TEARDOWN_KOTO_SESSIONS="$(dirname "$(koto session dir "wq-$tag")")"
+        cp "$DF" "$T/decision.saved"
+        chmod u+w "$DF"
+        jq -c "$edit" "$T/decision.saved" >"$DF"
+        eq  "a damaged decision file ($tag): the owner's question is on no list" 0 "$(owners "$Q1")"
+        eq  "a damaged decision file ($tag): the pass refuses" 1 "$(cleanup_pass removed "$KSEAL")"
+        has "  ... naming the session and the decision" "$(tail -n 1 "$T/pass.out")" "wq-$tag ($AQ"
+        [ -d "$INST" ] && pass "  ... and the instance is still there" || fail "  ... and the instance is still there" ""
+        eq  "  ... with no record entry" 0 "$(cat "$ST/entries.log" 2>/dev/null | grep -c "$Q1")"
+        cat "$T/decision.saved" >"$DF"
+        eq  "  ... and once the file is whole again the pass is done, leaving it with the owner" "0 1" "$(cleanup_pass removed "$KSEAL") $(owners "$Q1")"
+        rm -rf "${KOTO_SESSIONS_BASE:?}/wq-$tag"
+    done
     unset TEARDOWN_KOTO_SESSIONS
 fi
 

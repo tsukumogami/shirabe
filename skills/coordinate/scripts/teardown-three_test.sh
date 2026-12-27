@@ -330,6 +330,8 @@ cat >"$T/qkoto" <<EOF
 case "\$1 \$2 \$3 \$4" in
     "decisions open --at w6-run"|"decisions open --at $SR"|"decisions open --person=owner ") cat "$T/question.json" ;;
     "decisions open --at w10-run") cat "$T/at.json" ;;
+    "decisions history "*) echo '{"v":1,"open":true,"addressee":{"kind":"person","handle":"owner","typed":true},"entries":[]}' ;;
+    "decisions list "*) echo '{"v":1,"decisions":[]}' ;;
     "decisions carry "*) echo "koto \$*" >>"\$STUB/carries"; exit 1 ;;
     "decisions raised "*) echo '{"v":1,"session":"w6-run","needs":[]}' ;;
     "session origin "*) echo '{"origin":{"state":"root"}}' ;;

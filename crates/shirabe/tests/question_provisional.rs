@@ -326,6 +326,39 @@ fn a_refused_review_reverses_the_attempt_it_recorded() {
 }
 
 #[test]
+fn a_review_left_open_with_its_content_unread_keeps_its_attempt() {
+    // The question is open and rests on the attempt, so nothing is reversed
+    // and the output names both.
+    let s = Standin::new();
+    three(&s);
+    s.write("blank", "decisions content read\n");
+    let out = s
+        .cmd(&[
+            "provisional",
+            "--review",
+            "worker:000000000003",
+            "--in",
+            "manager",
+        ])
+        .assert()
+        .code(11)
+        .get_output()
+        .clone();
+    let j = json(&out.stdout);
+    assert_eq!(j["error"]["code"], json!("raised_unconfirmed"), "{j}");
+    assert!(j["identity"].as_str().unwrap().starts_with("sid-manager/"));
+    assert_eq!(j["error"]["entry"], json!("worker:000000000003"), "{j}");
+    let attempt = j["error"]["attempt"].as_str().unwrap();
+    assert!(attempt.starts_with("manager:"), "{j}");
+    let log = s.log();
+    assert!(
+        !log.iter()
+            .any(|l| l.starts_with("decisions reverse") || l.contains("--outcome withdrawn")),
+        "{log:?}"
+    );
+}
+
+#[test]
 fn a_review_stopped_at_its_attempt_says_to_run_again_and_that_raises_the_question() {
     // The attempt is the first of two writes: stopped there, no question
     // exists, whether or not the attempt landed.
