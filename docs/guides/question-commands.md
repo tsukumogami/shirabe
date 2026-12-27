@@ -732,8 +732,9 @@ of them as data.
 
 `addressee_standing` says whether the session or anchor a question waits on
 can still answer it: `live`; `stopped`, an anchor that has closed (koto holds
-its `<anchor>-closed` record) or a koto session at a terminal state; or
-`missing`, a name koto holds nothing for. A question whose addressee is
+its `<anchor>-closed` record), listed as `anchor:<name>` or `session:<name>`,
+or a koto session at a terminal state; or `missing`, a name koto holds nothing
+for. A question whose addressee is
 `stopped` or `missing` has nobody left to answer it where it waits, so pass it
 up or withdraw it rather than wait. It is null for a person addressee, and
 when its read did not finish: each addressee is read once (`koto session
