@@ -63,6 +63,10 @@
 # answer shows there too. One that another run dispatched can't get one: the
 # pass refuses with the instance untouched, and is done once the owner has
 # answered.
+# One a run asked another run, passed up to the owner by either: when the file
+# koto keeps that pass-up in is cut short or can't be read, or its folder
+# can't, the pass refuses with nothing carried, recorded or removed, and is
+# done, leaving the question with the owner, once it reads again.
 #
 # Needs koto, git and jq; skips itself (exit 87) without koto. shirabe comes
 # from SHIRABE_BIN, else the tree's target/release/shirabe, else PATH.
@@ -930,6 +934,61 @@ else
     AQ=$ID1; app_give wq-theirs "next week" || fail "the owner answers wq-theirs" "$APP_WHY"
     eq  "  ... and once the owner has answered, the pass is done" 0 "$(cleanup_pass removed "$KSEAL")"
     eq  "  ... with the answer in one record entry" 1 "$(grep -c "^Answered question $Q1, answered by person:owner: " "$ST/entries.log")"
+
+    # passed_up <tag> <raiser|holder>: a unit's run wq-<tag> asks another run
+    # of the coordinator's, up-<tag>, and the raiser or that holder passes the
+    # question up to the owner. The question in Q1, the file koto keeps the
+    # pass-up in in UPF.
+    passed_up() {
+        local by="wq-$1" b
+        [ "$2" = raiser ] || by="up-$1"
+        (cd "$W" && koto init "up-$1" --template "$T/worker.md" --dispatched-by "$SESS") >"$T/ask.out" 2>&1 \
+            && (cd "$INST/repo" && koto init "wq-$1" --template "$T/worker.md" --dispatched-by "$SESS") >"$T/ask.out" 2>&1 \
+            || fail "the runs of $1 start" "$(cat "$T/ask.out")"
+        jq -n --arg l "$1" '{context: "Two schedulers.", problem: "They differ.", question: "Which one stays?",
+            options: [{label: "cron", reason: "It is there."}, {label: "timers", reason: "They log."}],
+            ground: "It changes operations.", waiting: [], label: $l}' >"$T/c.json"
+        b=$(koto decisions record "wq-$1" --kind judgment --outcome settled --subject what=which --subject result=undecided --by session | jq -r .id)
+        "$SHIRABE" question raise --in "wq-$1" --content "$T/c.json" --attempt "$b" --to "session:up-$1" >"$T/raise.out" 2>&1 \
+            || fail "wq-$1 asks up-$1" "$(cat "$T/raise.out")"
+        Q1=$(jq -r .identity "$T/raise.out")
+        b=$(koto decisions record "$by" --kind judgment --outcome settled --subject what=pass-up --subject result=undecided --by session --basis "wq-$1:${Q1##*/}" | jq -r .id)
+        koto decisions readdress --in "$by" --to person:owner --reason "for the owner" --by=session --basis "$by:$b" -- "wq-$1" "${Q1##*/}" >"$T/ask.out" 2>&1 \
+            || fail "$by passes it up to the owner" "$(cat "$T/ask.out")"
+        UPF=$(ls -d "$(koto session dir "$by")/ctx/koto/aimed/${Q1%/*}"/*)
+        [ -f "$UPF" ] || fail "koto keeps the pass-up of $1 under aimed/" "$UPF"
+    }
+    # The owner's question reads as its first holder's when the pass-up's file
+    # can't be read, so the pass refuses before it writes anything.
+    for how in "raiser cut" "raiser mode" "raiser folder" "holder cut"; do
+        by=${how% *} dmg=${how#* }
+        cfixture
+        rm -f "$ST/entries.log"
+        passed_up "$by-$dmg" "$by"
+        export TEARDOWN_KOTO_SESSIONS="$(dirname "$(koto session dir "wq-$by-$dmg")")"
+        BAD=${UPF%/ctx/koto/aimed/*}
+        AREA="$BAD/ctx/koto/aimed"
+        cp "$UPF" "$T/up.saved"
+        case "$dmg" in
+            cut) head -c 200 "$T/up.saved" >"$T/up.cut"; chmod u+w "$UPF"; cat "$T/up.cut" >"$UPF" ;;
+            mode) chmod 000 "$UPF" ;;
+            folder) chmod 000 "$AREA" ;;
+        esac
+        eq  "a question the $by passed up to the owner, its pass-up damaged ($dmg): the pass refuses" 1 "$(cleanup_pass removed "$KSEAL")"
+        has "  ... naming the session it couldn't read" "$(cat "$T/pass.out")" "1 session of koto's store can't be read ($BAD), so this can't tell whether the unit left an open question"
+        chmod u+rwx "$AREA"
+        chmod u+rw "$UPF"
+        cat "$T/up.saved" >"$UPF"
+        [ -d "$INST" ] && pass "  ... and the instance is still there" || fail "  ... and the instance is still there" ""
+        eq  "  ... with no record entry" 0 "$(cat "$ST/entries.log" 2>/dev/null | grep -c "$Q1")"
+        eq  "  ... nor a carry, and once the file reads again it waits on the owner" "0 person:owner" \
+            "$(koto decisions history "$Q1" | jq -r '"\([.entries[] | select(.entry == "carried")] | length) \(.addressee | "\(.kind):\(.name // .handle)")"')"
+        eq  "  ... and the pass is done, leaving it there" "0 1" "$(cleanup_pass removed "$KSEAL") $(owners "$Q1")"
+        eq  "  ... with one record entry" 1 "$(grep -c "^Open question $Q1 stays with person:owner: " "$ST/entries.log")"
+        # The next case has its own coordinator, which couldn't list this
+        # question: its runs leave the suite's store.
+        rm -rf "${KOTO_SESSIONS_BASE:?}/wq-$by-$dmg" "${KOTO_SESSIONS_BASE:?}/up-$by-$dmg"
+    done
     unset TEARDOWN_KOTO_SESSIONS
 fi
 

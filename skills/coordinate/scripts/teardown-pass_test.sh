@@ -1043,41 +1043,62 @@ for h in '' '{"schema_version":1,' '[]'; do
     unread_session "a session whose log starts with [$h] refuses the pass, naming it"
 done
 # koto leaves a question out of its listings, with no error, when the file
-# that holds it can't be read or parsed. The session may be any: a question
-# raised outside the unit can wait on the unit.
-decision_in() { # <session>: its log and one decision file, in DF
-    mkdir -p "$T/ksess/$1/ctx/koto/decisions"
+# that holds it can't be read or parsed, and shows one passed up to a person
+# as still waiting on its first holder when the pass-up's file can't, which
+# koto keeps under aimed/. The session may be any: a question raised outside
+# the unit can wait on the unit, and its holder's session can hold the
+# pass-up.
+AIMED=aimed/bbbb-0008
+decision_in() { # <session> [<folder>]: its log and one file in koto's folder, decisions unless named, in DF
+    local d="$T/ksess/$1/ctx/koto/${2:-decisions}"
+    mkdir -p "$d"
     [ -f "$T/ksess/$1/koto-$1.state.jsonl" ] || cp "$T/ksess/issue_7/koto-issue_7.state.jsonl" "$T/ksess/$1/koto-$1.state.jsonl"
-    DF="$T/ksess/$1/ctx/koto/decisions/000000000002"
+    DF="$d/000000000002"
     printf '{"id":"000000000002",\n "kind":"escalate"}\n' >"$DF"
 }
-for v in job nojob; do
-    for h in '' '{"id":' '[]'; do
-        setup_run
-        open_q issue_7 aaaa/000000000002 aaaa/000000000004
-        [ "$v" = job ] || removed_verdict 'job -'
-        decision_in issue_7
-        decision_in issue_8
-        printf '%s' "$h" >"$DF"
-        run_pass
-        unread_session "$v: a session with a decision file holding [$h] refuses the pass, naming it"
+# issue_9's file reads well and comes right after the damaged one.
+for a in decisions "$AIMED" copies/bbbb-0008; do
+    for v in job nojob; do
+        for h in '' '{"id":' '[]'; do
+            setup_run
+            open_q issue_7 aaaa/000000000002 aaaa/000000000004
+            [ "$v" = job ] || removed_verdict 'job -'
+            decision_in issue_9 "$a"
+            decision_in issue_7 "$a"
+            decision_in issue_8 "$a"
+            printf '%s' "$h" >"$DF"
+            run_pass
+            unread_session "$v: a session with a file in $a holding [$h] refuses the pass, naming it"
+        done
     done
 done
-for p in ctx ctx/koto ctx/koto/decisions ctx/koto/decisions/000000000002; do
+for p in ctx ctx/koto ctx/koto/decisions ctx/koto/decisions/000000000002 \
+    ctx/koto/aimed "ctx/koto/$AIMED" "ctx/koto/$AIMED/000000000002" \
+    ctx/koto/copies ctx/koto/copies/bbbb-0008 ctx/koto/copies/bbbb-0008/000000000002 ctx/koto/packs; do
     setup_run
     open_q issue_7 aaaa/000000000002 aaaa/000000000004
-    decision_in issue_8
+    case "$p" in
+        ctx/koto/aimed*) decision_in issue_8 "$AIMED" ;;
+        ctx/koto/copies*) decision_in issue_8 copies/bbbb-0008 ;;
+        *) decision_in issue_8 ;;
+    esac
+    [ "$p" != ctx/koto/packs ] || mkdir "$T/ksess/issue_8/$p"
     chmod 000 "$T/ksess/issue_8/$p"
     run_pass
     chmod 755 "$T/ksess/issue_8/$p"
     unread_session "a session whose $p can't be read refuses the pass, naming it"
 done
 setup_run
-decision_in issue_7
-decision_in issue_8
+for s in issue_7 issue_8; do
+    decision_in "$s"
+    decision_in "$s" "$AIMED"
+    decision_in "$s" copies/bbbb-0008
+    mkdir "$T/ksess/$s/ctx/koto/packs"
+    : >"$T/ksess/$s/ctx/koto/packs/replaced"
+done
 run_pass
-[ "$RC" = 0 ] && ok "decision files that read well, over several lines too, don't stop the pass" \
-    || bad "decision files that read well, over several lines too, don't stop the pass" "exit $RC: $OUT"
+[ "$RC" = 0 ] && ok "files in koto's folders that read well, over several lines too, don't stop the pass" \
+    || bad "files in koto's folders that read well, over several lines too, don't stop the pass" "exit $RC: $OUT"
 
 setup_run
 mkdir -p "$T/ksess/issue_8" "$T/ksess/issue_9"

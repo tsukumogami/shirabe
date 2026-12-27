@@ -109,9 +109,10 @@
 # Exit codes: 0 every open question of the unit carried, already waiting on
 # the dispatcher or left with the person it waits on (or none open); 1
 # refused: a read failed, a question isn't the unit's, its addressee can't be
-# told, a person's question isn't on that person's list or that list can't be
-# read, one can't be brought to the dispatcher's list, a question moved while the script ran, a carry took one from a person,
-# or a carry failed (the carries before it stand); 64 usage.
+# told, koto can't read an entry of its history, a person's question isn't on
+# that person's list or that list can't be read, one can't be brought to the
+# dispatcher's list, a question moved while the script ran, a carry took one
+# from a person, or a carry failed (the carries before it stand); 64 usage.
 #
 # Environment: KOTO names the tool (tests). The open read takes no
 # --deadline-secs: koto 0.42.0, the minimum when this was written, didn't
@@ -247,11 +248,17 @@ to_link() {
 }
 
 # history <identity>: the question's history into $T/history.json. 1 with the
-# reason in WHY when it can't be read.
+# reason in WHY when it can't be read, or when koto says it couldn't read an
+# entry: with a pass-up unread koto shows the question at its first holder.
+# koto names such an entry in the history of every question of its raiser.
 history() {
-    "$KOTO" decisions history "$1" >"$T/history.json" 2>"$T/history.err" \
-        && jq -e '(.entries | type) == "array"' "$T/history.json" >/dev/null 2>>"$T/jq.err" && return 0
-    WHY="koto decisions history $1 failed, so this can't tell who it waits on now"
+    if ! "$KOTO" decisions history "$1" >"$T/history.json" 2>"$T/history.err" \
+        || ! jq -e '(.entries | type) == "array"' "$T/history.json" >/dev/null 2>>"$T/jq.err"; then
+        WHY="koto decisions history $1 failed, so this can't tell who it waits on now"
+        return 1
+    fi
+    jq -e 'any(.entries[]; .entry == "unreadable") | not' "$T/history.json" >/dev/null 2>>"$T/jq.err" && return 0
+    WHY="koto can't read an entry about it, or about another question of the same raiser (koto decisions history $1), so this can't tell who it waits on now"
     return 1
 }
 

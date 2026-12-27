@@ -35,6 +35,9 @@
 #     1) and the next run leaves it with the owner; passed up as koto carries it, the script refuses (exit 1) naming
 #     it and the owner, and so does every later run, also once another carry
 #     has moved it on, until the dispatcher passes it back up
+#   a pass-up to the owner in a file koto can't read, or not as a pass-up:
+#     refuses (exit 1) with nothing carried, and the next run leaves the
+#     question with the owner once the file reads again
 #   a question the owner answered is named as answered while no run cites the
 #     answer, also when the answer came between a refused run and the next
 #   two listings that disagree on a question's holder, and a read of the
@@ -499,6 +502,51 @@ KOTO=koto bash "$TQ" --to coord --reason "$REASON" w8 >"$T/tq.out" 2>"$T/tq.err"
 RC=$?
 [ "$RC" -eq 0 ] && grep -qxF "left $QS waiting on person:owner: $STAYS" "$T/tq.out" && on_list "$QS" \
     && pass "  ... and the next run leaves it with the owner" || fail "the run after it exited $RC: $(cat "$T/tq.out" "$T/tq.err")"
+
+# A pass-up whose file koto can't read: koto then lists the question at its
+# first holder, and only its history says something went unread. A second
+# session question beside it isn't carried either. With the folder of those
+# files closed koto lists none of the session's questions.
+mkdir "$T/torn"
+start torn --dispatched-by coord
+raise torn index "Which index should the nightly jobs rebuild?" --to session:peer || finish
+Q8=$QID
+raise torn region "Which region should the nightly jobs run in?" --to session:peer || finish
+QS=$QID
+"$T/bin/passup" torn torn "$QS" >"$T/passup.out" 2>&1
+AREA="$(koto session dir torn)/ctx/koto/aimed"
+UPF=$(ls -d "$AREA/${QS%/*}"/*)
+on_list "$QS" && [ -f "$UPF" ] || fail "torn passing $QS up: $(cat "$T/passup.out")"
+history_of "$QS" "$T/u.before"
+history_of "$Q8" "$T/s.before"
+cp "$UPF" "$T/up.saved"
+for how in cut mode object folder; do
+    case "$how" in
+        cut) head -c 200 "$T/up.saved" >"$T/up.new"; chmod u+w "$UPF"; cat "$T/up.new" >"$UPF" ;;
+        mode) chmod 000 "$UPF" ;;
+        object) chmod u+w "$UPF"; echo '{}' >"$UPF" ;;
+        folder) chmod 000 "$AREA" ;;
+    esac
+    KOTO=koto bash "$TQ" --to coord --reason "$REASON" torn >"$T/tq.out" 2>"$T/tq.err"
+    RC=$?
+    chmod u+rwx "$AREA"
+    chmod u+rw "$UPF"
+    cat "$T/up.saved" >"$UPF"
+    history_of "$QS" "$T/u.after"
+    history_of "$Q8" "$T/s.after"
+    if [ "$how" = folder ]; then
+        ! grep -q '^carried ' "$T/tq.out"
+    else
+        [ "$RC" -eq 1 ] && grep -qF "left $QS waiting on session:peer: koto can't read an entry about it" "$T/tq.out"
+    fi && cmp -s "$T/u.before" "$T/u.after" && cmp -s "$T/s.before" "$T/s.after" && on_list "$QS" \
+        && pass "a question passed up to the owner in a file koto can't read ($how): nothing is carried" \
+        || fail "a pass-up koto can't read ($how), exit $RC: $(cat "$T/tq.out" "$T/tq.err")"
+done
+KOTO=koto bash "$TQ" --to coord --reason "$REASON" torn >"$T/tq.out" 2>"$T/tq.err"
+RC=$?
+[ "$RC" -eq 0 ] && grep -qxF "left $QS waiting on person:owner: $STAYS" "$T/tq.out" && on_list "$QS" && carried_to "$Q8" coord \
+    && pass "  ... and once it reads again, the run leaves it with the owner and carries the other" \
+    || fail "torn, reading again, exit $RC: $(cat "$T/tq.out" "$T/tq.err")"
 
 # Passed up between the script's last look and koto's own carry: koto takes
 # the question from the owner, and its history says so afterwards.

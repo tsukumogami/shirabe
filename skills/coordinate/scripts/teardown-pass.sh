@@ -62,9 +62,9 @@
 #            the pass read it, a carry took it from a person who hasn't got
 #            it back, or its entry isn't written. It refuses too, naming what
 #            it couldn't read, when koto's session store, any session in it
-#            (its log or a decision file), a session's questions or a
-#            question's history can't be read. A question not carried keeps
-#            its holder. A carry made before a later
+#            (its log or a decision file, a pass-up's among them), a
+#            session's questions or a question's history can't be read. A
+#            question not carried keeps its holder. A carry made before a later
 #            refusal stands: the verdict already says the unit is over. <s>
 #            is a koto run: a coordinator that is only an anchor has no
 #            sealed verdict to read, so the pass refuses at its first step;
@@ -868,11 +868,15 @@ person_entries() {
 
 # unread_sessions: one phrase naming the sessions of koto's store that can't
 # be read whole; nothing when there are none. That is a directory (the
-# session's, or one down to its decisions) or a log that can't be read, a log
-# that doesn't start with a header, or a decision file that can't be read or
-# isn't one JSON object. ac_koto_find and koto's listings skip those without a
-# word, so a question one of them holds would pass for none. It reads every
-# session: a question raised outside the unit can wait on it.
+# session's, or one down to koto's own files) or a log that can't be read, a
+# log that doesn't start with a header, or a decision file that can't be read
+# or isn't one JSON object. koto keeps those files in decisions/, in a folder
+# per raiser under aimed/ (the records about another decision, a pass-up
+# among them) and copies/, and gives up on a session whose packs/ can't be
+# read. ac_koto_find and koto's listings skip what can't be read without a
+# word, so a question there would pass for none, and one whose pass-up to a
+# person is there for one that still waits on its first holder. It reads
+# every session: a question raised outside the unit can wait on it.
 unread_sessions() {
     local d f l
     : >"$T/decisions"
@@ -880,7 +884,8 @@ unread_sessions() {
         for d in "$KOTO_SESSIONS"/*/; do
             [ -d "$d" ] || continue
             l=""
-            for f in "$d" "${d}ctx" "${d}ctx/koto" "${d}ctx/koto/decisions"; do
+            for f in "$d" "${d}ctx" "${d}ctx/koto" "${d}ctx/koto"/decisions "${d}ctx/koto"/packs \
+                "${d}ctx/koto"/aimed "${d}ctx/koto"/aimed/* "${d}ctx/koto"/copies "${d}ctx/koto"/copies/*; do
                 [ ! -d "$f" ] || { [ -r "$f" ] && [ -x "$f" ]; } || l=unread
             done
             if [ -n "$l" ]; then
@@ -894,19 +899,20 @@ unread_sessions() {
                 # One that went away meanwhile is no session of the store.
                 [ ! -e "$f" ] || printf '%s\t%s\n' "${d%/}" "$l"
             done
-            [ -d "${d}ctx/koto/decisions" ] || continue
-            for f in "${d}ctx/koto/decisions"/*; do
+            for f in "${d}ctx/koto"/decisions/* "${d}ctx/koto"/aimed/*/* "${d}ctx/koto"/copies/*/*; do
                 [ ! -f "$f" ] || printf '%s\n' "$f" >>"$T/decisions"
             done
         done
-        # The decision files jq reads as one object, all in one go; what is
-        # left of the list is what it couldn't.
+        # The decision files jq reads as one object, all in one go. What is
+        # left of the list is read once more, each file alone: one cut off
+        # without a newline runs into the first line of the next.
         : >"$T/decisions.read"
         [ ! -s "$T/decisions" ] || tr '\n' '\0' <"$T/decisions" | xargs -0 jq -Rrn '
             reduce inputs as $l ({}; .[input_filename] += $l + "\n") | to_entries[]
             | select((.value | try fromjson catch null | type) == "object") | .key' >"$T/decisions.read" 2>"$T/jq.err"
         awk 'FILENAME == ARGV[1] { ok[$0]; next } !($0 in ok)' "$T/decisions.read" "$T/decisions" | while IFS= read -r f; do
-            [ ! -e "$f" ] || printf '%s\t\n' "${f%/ctx/koto/decisions/*}"
+            [ ! -e "$f" ] || jq -es 'length == 1 and (.[0] | type) == "object"' "$f" >/dev/null 2>>"$T/jq.err" \
+                || printf '%s\t\n' "${f%/ctx/koto/*}"
         done
     } | jq -Rrn '
         [inputs | split("\t") | {d: .[0], h: (.[1:] | join("\t"))}
