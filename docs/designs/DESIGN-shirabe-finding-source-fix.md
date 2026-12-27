@@ -17,11 +17,12 @@ decision: |
   answers by recording its own account as a koto judgment in its own session;
   the coordinator checks the account read-only and copies it with a mark. The
   coordinate workflow gains a misbehavior event, a finding_facts check state
-  and four write states for opening, asking, tracing and closing, plus checks
+  and five write states for opening, asking, tracing, judging and closing, plus checks
   at reconcile and roadmap close. work-on answers asks from prose with no
   template change. A product close needs a merged pull request in the
   source's own repository that removed the quoted line; a stopgap never
-  closes a finding, and a local close needs a person's answer and is counted.
+  closes a finding, and a local close needs a person's answer or the recording
+  coordinator's own judgment, and is counted.
 rationale: |
   Every koto-held record is host-local and pruned, so only an issue lets a
   reviewer in a fresh workspace read findings and the four-week share of
@@ -400,8 +401,8 @@ Key assumptions:
 
 In `coordinate`, `wait` gains the event `misbehavior` and a string field
 `finding`. The event leads to a check state, `finding_facts`, whose verdict
-routes to one of four write states (`finding_open`, `finding_ask`,
-`finding_trace`, `finding_close`). Each returns to `finding_facts` to be
+routes to one of five write states (`finding_open`, `finding_ask`,
+`finding_trace`, `finding_judge`, `finding_close`). Each returns to `finding_facts` to be
 re-read, apart from the few outcomes Components routes to `wait` or
 `record`, and `finding_facts` sends the coordinator back to `wait` when
 nothing is owed now. The ask, the trace and the close each show in the
@@ -411,10 +412,15 @@ confirmed by the next read of the issue.
 The refusal lives in one place: `misbehavior.sh close`, the record's only
 writer, which exits 1 with one `refused=` line on a close with no merged
 product fix. `finding_facts` reaches its `closable` verdict only on the same
-check, so the template can't route around it. A local close takes a person's
-answer: when the trace names no product source, or leaves one reading
-`unknown`, `finding_facts` reads `person-owed`, and `finding_ask` raises a
-`shirabe question` with two options, `local-close` and `dismiss`.
+check, so the template can't route around it. When the trace names no product
+source, or leaves one reading `unknown`, `finding_facts` reads `judge-owed`,
+and at `finding_judge` the coordinator that recorded the finding says, with a
+reason, whether it's reserved for a person: it concerns someone's authority,
+the owner's own words, or lost work. Reserved for none of these, the finding
+reads `closable`, and the coordinator closes or dismisses it itself. A
+reserved finding, or one about the coordinator's own run or a run it
+continues, reads `person-owed`, and `finding_ask` raises a `shirabe question`
+with two options, `local-close` and `dismiss`.
 `finding-facts.sh` reads the cited decision's chosen option into
 `coord/finding.json` as `person_answer: {decision, choice}`, and
 `finding_close` runs `close --local` or `dismiss` from that field.
@@ -477,8 +483,8 @@ source has a fix that passes the product check, `finding_close` runs
 `misbehavior.sh close --product`, and each stopgap Standing row the finding
 names ends once a published release holds the fix and this workspace runs
 it. A finding with no product source never passes that check
-(`refused=stopgap-only`); it closes only on a person's answer, and that close
-is counted as local.
+(`refused=stopgap-only`); it closes on a person's answer or the recording
+coordinator's judgment, and that close is counted as local.
 
 Because the record is a GitHub issue rather than a koto key, it survives
 every session that touched it, crosses coordinator lineages and rotations
@@ -606,8 +612,9 @@ named. The Standing grammar itself doesn't change.
 | `stopgap` | unchanged; never closes | the coordinator or the run |
 | `fix` | fix-named, once every product source names a pull request | the coordinator or the run; the pull request must be in that source's repository. `fix` appends to the source's `fixes` list and never replaces an entry, so a corrective pull request after one that merged but fails the product check is a second entry; a source passes when any one of its fixes passes, and `refused=` names the latest entry's failure |
 | `closed` (product) | closed-product | anyone who runs the check |
-| `closed` (local) | closed-local | only with a person's answer, cited by id |
-| `dismissed` | dismissed: not a misbehavior | only with a person's answer |
+| `judged` | unchanged | the coordinator that recorded the finding, never about itself or a run it continues; a later judgment can only reserve the finding |
+| `closed` (local) | closed-local | with a person's answer, cited by id, or by the coordinator that judged it reserved for none (`closer: manager`, with the class and the reason) |
+| `dismissed` | dismissed: not a misbehavior | the same as a local close |
 | `reopened` | open | `open --recurs` when a locally closed or dismissed finding comes back, or a person with a reason; a product-closed finding that comes back is a new, linked issue instead |
 
 How a recurrence is recorded is under `finding_open` below. A finding's close
@@ -645,11 +652,12 @@ person's answer for a local close, never the issue's own `closed_at`.
 | 223 | `account-in` | a block for this finding whose digest isn't already in `accounts` | `finding_trace` |
 | 224 | `ask-expired` | not yet closed or dismissed, and the latest ask at some level is 24 hours past (`sent` or `self`), refused, or its session gone, and no account of either kind (`by: own` or `by: reading`) answers that level | `finding_trace` |
 | 225 | `fix-pending` | not yet closed or dismissed, an account or a reading is recorded, and some product source has no recorded fix that passes the product check (a fix that merged but fails it counts as none, so a corrective pull request goes in through `fix-in`), or some source reads `unknown`, or a person's question is raised and not yet answered | `wait` |
-| 226 | `closable` | not yet closed or dismissed, and at least one product source exists, every one passes the product check and no source reads `unknown`, or a person's answer bound to this finding's question is cited | `finding_close` |
+| 226 | `closable` | not yet closed or dismissed, and at least one product source exists, every one passes the product check and no source reads `unknown`, or a person's answer bound to this finding's question is cited, or the finding is judged reserved for none | `finding_close` |
 | 227 | `stopgap-live` | closed by a product close, and `stopgaps` prints an `end=` line | `finding_close` |
 | 228 | `settled` | closed or dismissed, nothing owed | `wait` |
 | 229 | `fix-in` | traced or fix-named, and `finding_input` names a fix pull request not yet recorded | `finding_trace` |
-| 230 | `person-owed` | not yet closed or dismissed, an account or a reading is recorded, either no product source exists or some source reads `unknown`, no ask at any level is owed or unanswered within its 24 hours, and no `asked` record `to: person` that is still open or holds an answer passing the binding test | `finding_ask` |
+| 230 | `person-owed` | not yet closed or dismissed, an account or a reading is recorded, either no product source exists or some source reads `unknown`, no ask at any level is owed or unanswered within its 24 hours, and no `asked` record `to: person` that is still open or holds an answer passing the binding test, and the finding is judged reserved or is one the coordinator may not judge | `finding_ask` |
+| 231 | `judge-owed` | as `person-owed`, but not yet judged, by the coordinator that recorded the finding, and not about its own run or a run it continues; a question still open doesn't hold it back | `finding_judge` |
 | 62 | `refused` | an unknown issue, a body that isn't `misbehavior/1`, an edited body, or a block for another finding | `wait` |
 | 172 | `unreadable` | `misbehavior.sh read --finding N` exited 2 (GitHub down or rate-limited, or a truncated page); any input `finding_input` held is named in the step's output so the sender can resend it, as for input that matches no row, and the reconcile gap raises the finding again only for the steps the issue alone shows | `wait` |
 
@@ -674,8 +682,8 @@ output so the sender can resend it.
 
 When more than one row holds, `finding-facts.sh` prints the first in this
 order: `unreadable`, `refused`, `finding-new`, `account-in`, `fix-in`, `closable`,
-`stopgap-live`, `ask-expired`, `ask-owed`, `person-owed`, `ask-pending`,
-`fix-pending`, `settled`. Input that arrived is handled before anything the
+`stopgap-live`, `ask-expired`, `ask-owed`, `judge-owed`, `person-owed`,
+`ask-pending`, `fix-pending`, `settled`. Input that arrived is handled before anything the
 clock owes.
 
 - `finding_open`: accepts `opened: filed | queued | refused` and a
@@ -712,19 +720,28 @@ clock owes.
 - `finding_trace`: accepts `traced: written`, back to `finding_facts`; a
   write the script refused still reports `written`, and the re-read decides.
   When it names no product source, or leaves one reading `unknown`, the next
-  read is `person-owed`. The directive covers `account --block` when a block
+  read is `judge-owed`, or `person-owed` for a finding about the
+  coordinator's own run or a run it continues. The directive covers `account --block` when a block
   arrived, `account --reading` in the cases Decision 1 names, one `source`
   per candidate (never one for an account slot that reads `unknown`), one
   `stopgap` per local correction already applied, and, on `fix-in`, one
   `fix` naming the pull request. A fix reaches the coordinator as a
   `misbehavior` tick whose `report` names it, sent by whoever opened the pull
   request or by the coordinator when its own reconcile pass sees one.
-- `finding_close`: accepts `closed: written | refused | end_refused |
-  read_failed`. `written` and `refused` go back to `finding_facts`;
-  `end_refused` goes to `wait`; `read_failed` (the script exited 2) goes to
-  `wait`, and the reconcile gap raises the finding again. On `closable` it
-  runs `close --product`, or `close --local --answer <id>` / `dismiss
-  --answer <id>` by the `choice` in `coord/finding.json`'s `person_answer`.
+- `finding_judge`: accepts `class: none | authority | owner-words | lost-work`
+  and a `reason`, both required, back to `finding_facts`. The directive runs
+  `misbehavior.sh judge` first; `none` then reads `closable`, and any other
+  class `person-owed`.
+- `finding_close`: accepts `closed: written | refused | person_answered |
+  answer_unrecorded | end_refused | read_failed`. `written`, `refused` and
+  `person_answered` go back to `finding_facts`; `end_refused` goes to `wait`;
+  `answer_unrecorded` (the question has an answer koto doesn't hold yet) and
+  `read_failed` (the script exited 2) go to `wait`, and the reconcile gap
+  raises the finding again. On `closable` it runs `close --product`, or
+  `close --local --answer <id>` / `dismiss --answer <id>` by the `choice` in
+  `coord/finding.json`'s `person_answer`, or, for a finding judged reserved
+  for none, `withdraw` and then `close --local --manager` or `dismiss
+  --manager`.
   A product or local close also closes the GitHub issue as completed, and a
   dismissal closes it as not planned; the record, not the issue state, is
   what every read trusts. On `stopgap-live` it runs `stopgaps` and then
@@ -746,7 +763,8 @@ clock owes.
   sealed report, graded measured.
 - `state-handover.sh --check`: the gap `finding-owed #<n> <step>` for each
   finding this lineage opened that owes a step the issue alone shows
-  (`ask-owed`, `ask-expired`, `person-owed`, `closable`, `stopgap-live`;
+  (`ask-owed`, `ask-expired`, `judge-owed`, `person-owed`, `closable`,
+  `stopgap-live`;
   `finding-new`, `account-in` and `fix-in` hang on tick input the issue can't
   show, so they aren't listed); its fix is a
   `misbehavior` tick naming the finding. `read --owed` includes
