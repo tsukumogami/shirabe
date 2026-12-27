@@ -391,9 +391,9 @@ directory created atomically, taken over when its owner's pid is gone, since
    that finds no worker reads the row's leg first, as does a launch that failed
    with none listed: bound or resolved means a
    worker started, so the row becomes `dispatched` with no launch. For a
-   re-run, open and unbound means launch again, once a second read of the leg
-   just before the launch agrees; a leg that can't be read, or a holding on the
-   message path, exits 6 and says what to check by hand. A re-run never
+   re-run, a leg open and unbound, or a holding on the message path, means
+   launch again; a leg that can't be read exits 6 and says what to check by
+   hand. A re-run never
    launches beside a half-made or half-removed instance (exit 6): niwa also
    lists a create whose lock it can't check as the first, and a live worker's
    instance as the second while a removal backs out. A first launch is refused
