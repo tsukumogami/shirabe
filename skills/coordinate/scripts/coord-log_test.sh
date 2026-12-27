@@ -187,6 +187,9 @@ event_reads() { # event_reads <label>: entry, evidence, captures, unit, count, s
     eq "$L: evidence --where alternatives that match nothing are none" 1 "$(bash "$CL" evidence --session "$S" --state wait --where 'event=nope|never' >/dev/null; echo $?)"
     eq "$L: evidence --where twice matches both" 5 "$(bash "$CL" evidence --session "$S" --state wait --where event=merged --where unit=beta | jq .seq)"
     bash "$CL" evidence --session "$S" --state wait --where unit=gamma; eq "$L: evidence --where with no match is none" 1 $?
+    eq "$L: evidence --all is every match, oldest first" "3 5" \
+        "$(bash "$CL" evidence --session "$S" --state wait --where 'event=report|merged' --all | jq .seq | tr '\n' ' ' | sed 's/ $//')"
+    bash "$CL" evidence --session "$S" --state wait --where unit=gamma --all; eq "$L: evidence --all with no match is none" 1 $?
     eq "$L: evidence --has skips evidence without the field" 5 "$(bash "$CL" evidence --session "$S" --state wait --has unit | jq .seq)"
     bash "$CL" evidence --session "$S" --state wait --where noequals 2>/dev/null; eq "$L: --where without FIELD=VALUE is a usage error" 64 $?
     # unit: the message path.

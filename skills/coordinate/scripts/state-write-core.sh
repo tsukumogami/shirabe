@@ -1,6 +1,7 @@
 # state-write-core.sh -- the coordinator record's one write path. Sourced, never
 # run, and only by the agent-run write scripts (state-write.sh, which
-# state-holding.sh calls, the decision writer, the hold writer, the stored-set
+# state-holding.sh calls, state-holding.sh itself for --not-its, which needs
+# only the lock, the decision writer, the hold writer, the stored-set
 # writer, the opener for its seeding writes and coordinate-open.sh for the
 # carry, and the legacy importer in ../legacy-import for its import); no check
 # script sources it, which keeps state-common.sh's promise that everything a

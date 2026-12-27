@@ -46,7 +46,13 @@
 # first; a gh call that never returns cut short in time for the bound and for
 # a hand-over's deadline, a read after it still finding the finish, and no
 # process of it left; --stop-extra on real processes leaving the newest, and
-# re-reading a pid before signalling it.
+# re-reading a pid before signalling it. --check's untracked= and refused=
+# lines: each form a message can name a pull request in; a name shown whatever
+# the messages' order until a holding links it, a list of open pull requests
+# read since lacks it, it is set aside for that worker or its repository isn't
+# the run's, with a missing, failed, older, unreadable or unknown-shape list or
+# set-aside key hiding nothing; three names at most, the open ones first, and
+# the rest counted; and the word a holding with no name to show gets instead.
 #
 # Usage: [WW_SLOW_READ=<seconds>] bash skills/coordinate/scripts/wait-watch_test.sh
 # WW_SLOW_READ makes each gh call of the sections that call slow_reads take that
@@ -68,10 +74,11 @@ mkdir -p "$WW" "$T/bin" "$T/psbin" "$T/fake"
 # w1:<count>:; each call is a slice, and adds a line with its start time to
 # $WW/slices; $WW/ring_at holds the number of a slice that rings),
 # $WW/superseded (koto's takeover refusal), $WW/kotofail (any other failure)
-# and $WW/badcursor (a cursor outside koto's alphabet); every other call goes
-# to testdata/koto.
+# and $WW/badcursor (a cursor outside koto's alphabet); a `context get` of the
+# key WW_NOGET names fails; every other call goes to testdata/koto.
 cat > "$T/bin/koto" <<'EOF'
 #!/usr/bin/env bash
+[ "${1:-} ${2:-} ${4:-}" != "context get ${WW_NOGET:-none}" ] || exit 1
 if [ "${1:-} ${2:-}" != "request watch" ]; then exec bash "$TESTDATA/koto" "$@"; fi
 shift 2
 to=1 since=
@@ -1011,6 +1018,256 @@ echo " 4006     1 $ME 1-00:00:05 /plugins/b/skills/coordinate/scripts/wait-watch
 OUT=$(PATH=$P bash "$WWS" --check --session "$S")
 eq "two watchers: armed=extra, oldest first" "armed=extra pids=4006,4001" "$(printf '%s\n' "$OUT" | sed -n 1p)"
 eq "  ... with the --stop-extra command" "stop: bash $WWS --stop-extra --session $S" "$(printf '%s\n' "$OUT" | sed -n 2p)"
+
+echo "== --check: the holdings in flight it isn't tracking (shirabe#3452) =="
+# said <fields-json> [REPORT capture]: a wait tick, and report_facts' answer to it.
+said() {
+    log_evidence "$S" wait "$1"
+    log_to "$S" wait report_facts
+    [ -z "${2:-}" ] || log_capture "$S" REPORT "$2 sealed:9:abc"
+    log_to "$S" report_facts wait
+}
+# tells <progress|report> <topic> <text> [capture]: a message with no pull_request field.
+tells() { said "$(jq -nc --arg e "$1" --arg u "$2" --arg r "$3" '{event: $e, unit: $u, report: $r}')" "${4:-progress none $2}"; }
+# untracked: what --check says of the holdings and the refusals, in a line.
+untracked() { PATH=$P bash "$WWS" --check --session "$S" 2> "$T/err" | grep -E '^(untracked|refused|log)[=-]' | tr '\n' '|'; }
+# lists <{repo: [numbers]}>: pick_facts read these lists of open pull requests now.
+lists() {
+    jq -nc --argjson o "$1" --argjson at "$(bash "$HERE/coord-log.sh" count --session "$S")" '$o | map_values({at: $at, open: .})' \
+        | koto context add "$S" coord/open_prs.json
+}
+# aside <json>: what state-holding.sh --not-its has set aside.
+aside() { printf '%s' "$1" | koto context add "$S" coord/not_its.json; }
+PULL=https://github.com/acme/widgets/pull
+GPULL=https://github.com/acme/gadgets/pull
+BLANK='{"branch": "", "pull_request": ""}'
+# u <worker> <word> <pull request url>: the line that names one.
+u() { printf 'untracked=%s why=%s pr=%s|' "$1" "$2" "$3"; }
+# on <holding-json>...: a run with these holdings and no watcher.
+on() { fresh "$(printf '%s\n' "$@" | jq -sc .)"; : > "$WW/ps.txt"; }
+ALPHA=$(holding alpha)
+BETA=$(holding beta "$BLANK" | jq -c '.unit = "Feature 3"')
+OTHER_REPO=$(holding other '{"unit": "Feature 9", "pull_request": "[#90](https://github.com/acme/gadgets/pull/90)"}' | jq -c '.repo = "acme/gadgets"')
+MERGED=$(holding merged '{"pull_request": "", "unit": "Feature 4"}' | jq -c --arg h "$SHA_HEAD" '.verified_head = $h')
+NONE="untracked=beta why=no-pull-request|"
+
+on "$ALPHA" "$BETA"
+eq "a holding in flight with no Branch and no pull request is named as having none; a linked one isn't" "$NONE" "$(untracked)"
+OUT=$(PATH=$P bash "$WWS" --check --session "$S" 2> "$T/err"); RC=$?
+eq "  ... after the lines --check printed before, with exit 0" "0 armed=no arm: untracked=beta" \
+    "$RC $(printf '%s\n' "$OUT" | awk '{ print $1 }' | tr '\n' ' ' | sed 's/ $//')"
+tells progress beta "The draft is open: $PULL/20."
+eq "one its worker's message names by URL is named, for the pull_request field" "$(u beta named "$PULL/20")" "$(untracked)"
+tells progress beta "Tests are running."
+eq "  ... and still is after a later message that names none" "$(u beta named "$PULL/20")" "$(untracked)"
+tells progress alpha "see $PULL/31" "progress 12 alpha"
+eq "  ... and after another worker's, which gets its own line" "$(u alpha also-named "$PULL/31")$(u beta named "$PULL/20")" "$(untracked)"
+tells report beta "acme/widgets#22 is ready" "holding none beta"
+eq "a later message naming another, by owner/repo#number on a report, adds it and takes none away" \
+    "$(u alpha also-named "$PULL/31")$(u beta named "$PULL/22")$(u beta named "$PULL/20")" "$(untracked)"
+on "$ALPHA" "$BETA"
+tells progress beta "$PULL/20 is up, see $PULL/20/files, [#20]($PULL/20) and ACME/Widgets#20"
+eq "one named four ways is one" "$(u beta named "$PULL/20")" "$(untracked)"
+# What stands before the owner isn't part of it, and a host has no letter case.
+for said in "The PR is _acme/widgets#20_" "__acme/widgets#20__" "ready...acme/widgets#20" "PR -acme/widgets#20" "it-is-ready--acme/widgets#20" "PR_acme/widgets#20" "(acme/widgets#20)" \
+    "https://GitHub.com/acme/widgets/pull/20" "HTTPS://WWW.GITHUB.COM/acme/widgets/pull/20" "github.com/acme/widgets/pull/20" "_${PULL}/20_"; do
+    on "$ALPHA" "$BETA"
+    tells progress beta "$said"
+    eq "'$said' names it" "$(u beta named "$PULL/20")" "$(untracked)"
+done
+on "$ALPHA" "$BETA"
+tells progress beta "$PULL/20"
+tells progress beta "a bare #21, https://github.com/acme/widgets/issues/23, https://notgithub.com/acme/widgets/pull/25, old-acme/widgets#26 and https://github.com/acme/other/pull/3"
+eq "a bare number, an issue's URL, another host and a repository outside the run's name none" "$(u beta named "$PULL/20")" "$(untracked)"
+tells progress beta "waiting on $PULL/12"
+eq "one another holding links isn't offered" "$(u beta named "$PULL/20")" "$(untracked)"
+tells progress beta "PRs **acme/widgets#22**; [acme/widgets#23]($PULL/23), and
+acme/widgets#24"
+eq "of more than three the highest are named and the rest counted" \
+    "$(u beta named "$PULL/24")$(u beta named "$PULL/23")$(u beta named "$PULL/22")untracked=beta why=named-more count=1|" "$(untracked)"
+lists '{"acme/widgets": [12, 20, 22, 23, 24]}'
+tells progress beta "closes acme/widgets#40, acme/widgets#41 and acme/widgets#42"
+eq "  ... those the list shows open before any other" \
+    "$(u beta named "$PULL/24")$(u beta named "$PULL/23")$(u beta named "$PULL/22")untracked=beta why=named-more count=4|" "$(untracked)"
+lists '{"acme/widgets": [12, 20]}'
+eq "  ... and the next list leaves only what is open" "$(u beta named "$PULL/20")" "$(untracked)"
+
+# An open one is hidden by a link, a later list without it, the coordinator's
+# word or a repository outside the run's, and by nothing else.
+on "$ALPHA" "$BETA"
+tells progress beta "$PULL/20 is up, for acme/widgets#7"
+B20=$(u beta named "$PULL/20")
+B7=$(u beta named "$PULL/7")
+B21=$(u beta named "$PULL/21")
+eq "with no list yet, every name is shown" "$B20$B7" "$(untracked)"
+lists '{"acme/widgets": [12, 20]}'
+eq "a list read since shows only the open one" "$B20" "$(untracked)"
+tells progress beta "acme/widgets#7 is nearly done"
+eq "  ... and an issue named again after it stays hidden" "$B20" "$(untracked)"
+lists '{"acme/gadgets": [7]}'
+eq "a repository with no list, as when each read of it failed, shows every name" "$B20$B7" "$(untracked)"
+lists '{"ACME/Widgets": [12, 20]}'
+eq "  ... and one whose case differs is found" "$B20" "$(untracked)"
+lists '{"acme/widgets": [12]}'
+tells progress beta "and $PULL/21"
+eq "a name first given after the list is shown, though the list lacks it" "$B21" "$(untracked)"
+lists '{"acme/widgets": [12]}'
+eq "a key that can't be read shows every name" "$B21$B20$B7" "$(WW_NOGET=coord/open_prs.json untracked)"
+eq "  ... which the same key hides when it reads" "$NONE" "$(untracked)"
+for bad in 'not json' '[]' '"x"' '{"acme/widgets": [12]}' '{"acme/widgets": {"at": "999", "open": [12]}}' \
+    '{"acme/widgets": {"at": 999}}' '{"acme/widgets": {"at": 999, "open": [{"number": 12}]}}' '{} {}' ''; do
+    printf '%s' "$bad" | koto context add "$S" coord/open_prs.json
+    eq "  ... and one of an unknown shape shows every name: $bad" "$B21$B20$B7" "$(untracked)"
+done
+printf '%s' '{"acme/gadgets": 3, "acme/widgets": {"at": 999, "open": [20]}}' | koto context add "$S" coord/open_prs.json
+eq "  ... while one bad entry leaves the others good" "$B20" "$(untracked)"
+lists '{"acme/widgets": [12]}'
+eq "a pull request that closed is hidden" "$NONE" "$(untracked)"
+lists '{"acme/widgets": [12, 20]}'
+eq "  ... and shown again once it is reopened" "$B20" "$(untracked)"
+
+on "$ALPHA" "$BETA"
+tells progress beta "$PULL/20 is up"
+tells progress alpha "beside $PULL/20" "progress 12 alpha"
+A20=$(u alpha also-named "$PULL/20")
+aside '[{"worker": "alpha", "repo": "Acme/widgets", "number": 20}]'
+eq "one set aside is hidden for that worker only" "$B20" "$(untracked)"
+eq "  ... and for none when the key can't be read" "$A20$B20" "$(WW_NOGET=coord/not_its.json untracked)"
+for bad in 'not json' '{"worker": "alpha", "repo": "acme/widgets", "number": 20}' '[["alpha", "acme/widgets", 20], 7, null]' ''; do
+    aside "$bad"
+    eq "  ... or has an unknown shape: $bad" "$A20$B20" "$(untracked)"
+done
+aside '[7, {"worker": "alpha", "repo": "acme/widgets", "number": 20}, {"worker": "beta", "repo": "acme/gadgets", "number": 20}]'
+eq "  ... a bad entry leaves the others good, and one in another repository isn't it" "$B20" "$(untracked)"
+
+# One series, whatever its order: a URL, an issue, a neighbour's URL, the same
+# number in another of the run's repositories, an answer and a merge.
+m1() { tells progress beta "The draft is open: $PULL/20."; }
+m2() { tells progress beta "working on acme/widgets#7"; }
+m3() { tells report beta "waits on $PULL/12" "holding none beta"; }
+m4() { tells progress beta "the other half: $GPULL/20"; }
+m5() { said '{"event": "progress", "unit": "beta", "report": "up", "pull_request": "acme/widgets#20"}' "progress 20 beta"; }
+m6() { log_evidence "$S" wait '{"event": "merged", "unit": "beta"}'; log_to "$S" wait merge_facts; log_to "$S" merge_facts wait; }
+BMERGED=$(jq -c --arg h "$SHA_HEAD" '.verified_head = $h' <<< "$BETA")
+G20=$(u beta named "$GPULL/20")
+for order in "1 2 3 4 5 6" "6 5 4 3 2 1" "2 1 4 3 6 5" "4 5 1 6 2 3" "5 6 3 2 4 1" "3 4 6 1 5 2"; do
+    on "$ALPHA" "$BMERGED" "$OTHER_REPO"
+    for m in $order; do "m$m"; done
+    eq "messages in the order $order: every name but the linked one" "$G20$B20$B7" "$(untracked)"
+    lists '{"acme/widgets": [12, 20], "acme/gadgets": [90]}'
+    eq "  ... and after the lists the open one" "$B20" "$(untracked)"
+done
+on "$ALPHA" "$BMERGED" "$OTHER_REPO"
+m4; m1; m5
+lists '{"acme/widgets": [12, 20], "acme/gadgets": [90]}'
+m3; m6; m2
+eq "  ... with the lists read between two of them, the open one and what came after" "$B20$B7" "$(untracked)"
+on "$ALPHA" "$BMERGED" "$OTHER_REPO"
+m2; m3
+lists '{"acme/widgets": [12, 20], "acme/gadgets": [90]}'
+m6; m1; m4; m5
+eq "  ... and read after two others" "$B20$G20" "$(untracked)"
+
+# Merged holdings with nothing to do for them are one line, however many.
+MERGED2=$(printf '%s' "$MERGED" | jq -c '.worker = "merged-2"')
+on "$MERGED" "$ALPHA" "$BETA" "$MERGED2" "$OTHER_REPO"
+eq "several merged holdings are one line with their count, after the others'" "${NONE}untracked-merged count=2|" "$(untracked)"
+tells progress merged-2 "the next is up: $PULL/13" "refused merged-2 fork-head"
+eq "  ... which leaves out one with a name, and keeps its refusal" \
+    "${NONE}$(u merged-2 named "$PULL/13")refused=merged-2 why=fork-head|untracked-merged count=1|" "$(untracked)"
+
+# A long word with no slash isn't searched: with one elsewhere in the text,
+# the search took 20 seconds.
+on "$BETA"
+tells progress beta "$(jq -nr --arg p "$PULL/20" '"log/tail " + ("a" * 64000) + "\t" + $p + "\nacme/widgets#21"')"
+START=$(date +%s)
+eq "names around a very long word are read, whatever white space parts them" "$(u beta named "$PULL/21")$(u beta named "$PULL/20")" "$(untracked)"
+[ $(($(date +%s) - START)) -lt 10 ] && ok "  ... and at once" || bad "  ... and at once" "took $(($(date +%s) - START))s"
+
+# An answer takes no name away, whichever pull request it was about.
+on "$MERGED" "$OTHER_REPO"
+tells progress merged "opened it"
+eq "a merged holding with no name is counted" "untracked-merged count=1|" "$(untracked)"
+tells progress merged "$PULL/12 is green, and the next is up: $PULL/13" "progress 12 merged"
+eq "a second one, named in the message whose answer took the first, is still named" \
+    "$(u merged named "$PULL/13")$(u merged named "$PULL/12")" "$(untracked)"
+lists '{"acme/widgets": [13], "acme/gadgets": [90]}'
+eq "  ... and alone once the first merged, rather than merged" "$(u merged named "$PULL/13")" "$(untracked)"
+tells progress merged "PR for acme/widgets#7: see the issue"
+eq "an issue named later doesn't replace it" "$(u merged named "$PULL/13")$(u merged named "$PULL/7")" "$(untracked)"
+tells progress merged "waits on $GPULL/90, and acme/widgets#14 is the PR"
+eq "a neighbour's URL doesn't hide the worker's own number beside it" \
+    "$(u merged named "$PULL/13")$(u merged named "$PULL/14")$(u merged named "$PULL/7")" "$(untracked)"
+lists '{"acme/widgets": [], "acme/gadgets": [90]}'
+tells progress merged "up" "progress 12 merged"
+tells progress merged "the other half: $GPULL/12"
+eq "the number an answer took isn't taken in another repository" "$(u merged named "$GPULL/12")" "$(untracked)"
+
+on "$ALPHA" "$BETA"
+said '{"event":"progress","unit":"beta","report":"up","pull_request":"PR 20"}' "refused beta bad-report-pr"
+eq "a refused answer on a progress event is said with its reason" "${NONE}refused=beta why=bad-report-pr|" "$(untracked)"
+tells progress beta "Tests are running."
+eq "  ... and a plain progress message doesn't clear it" "${NONE}refused=beta why=bad-report-pr|" "$(untracked)"
+tells progress alpha "up" "refused alpha branch-mismatch"
+eq "  ... for a linked holding too, each its own" "refused=alpha why=branch-mismatch|${NONE}refused=beta why=bad-report-pr|" "$(untracked)"
+tells progress alpha "up" "progress 12 alpha"
+eq "  ... until an answer for that worker accepts a pull request" "${NONE}refused=beta why=bad-report-pr|" "$(untracked)"
+said '{"event":"progress","unit":"beta","report":"up","pull_request":"acme/widgets#20"}' "progress 20 beta"
+eq "  ... whose number clears the other's too" "$NONE" "$(untracked)"
+tells progress alpha "up" "refused alpha pr-held"
+eq "a refusal only a holding with no link can get is over once it links one" "$NONE" "$(untracked)"
+
+on "$(holding first "$BLANK")" "$(holding second)" "$(holding other "$BLANK" | jq -c '.unit = "Feature 3"')"
+eq "a holding whose unit another holding's pull request serves says whose; another unit's doesn't" \
+    "untracked=first why=taken-over by=second|untracked=other why=no-pull-request|" "$(untracked)"
+on "$(holding first "$BLANK")" "$(holding second '{"dispatch_status": "stranded"}')" \
+    "$(holding cell '{"pull_request": "[#12](https://github.com/acme/widgets/pull/17)", "unit": "Feature 3"}')"
+eq "  ... a stranded one's doesn't, since nothing tracks it; and a cell whose link names two numbers is a bad one" \
+    "untracked=first why=no-pull-request|untracked=cell why=bad-link|" "$(untracked)"
+tells progress cell "it is $PULL/17"
+eq "  ... which says what its worker named as well" \
+    "untracked=first why=no-pull-request|untracked=cell why=bad-link|$(u cell named "$PULL/17")" "$(untracked)"
+fresh "$(jq -nc --argjson a "$(holding odd "$BLANK" | jq -c '.worker = "a b"')" '[$a]')"
+OUT=$(PATH=$P bash "$WWS" --check --session "$S" 2> "$T/err"); RC=$?
+eq "a holding the record's reader refuses stops the check as before, with no line about it" "2 " "$RC $OUT"
+
+# A coordinate run: its progress names its workers' pull requests, and on a
+# request leg report-source.sh refuses or demotes its report.
+COORD=$(holding coord "$BLANK" | jq -c '.entry_point = "/shirabe:coordinate" | .return_path = "message"')
+on "$COORD" "$(holding gone "$BLANK" | jq -c '.unit = "Feature 4" | .dispatch_status = "stranded"')"
+tells progress coord "a worker opened $PULL/20"
+eq "a coordinate run isn't asked for one its progress names, and a stranded holding isn't in flight" \
+    "untracked=coord why=coordinator|" "$(untracked)"
+tells report coord "ready: $PULL/21" "holding none coord"
+eq "  ... while the one its report names is named" "$(u coord named "$PULL/21")" "$(untracked)"
+on "$(jq -c '.return_path = "leg req-1:coordinate"' <<< "$COORD")" "$(jq -c '.return_path = "leg req-2:work-on"' <<< "$BETA")"
+tells report coord "ready: $PULL/20"
+tells report beta "ready: $PULL/21"
+eq "one on a request leg isn't named, since no message links its own, while another worker on one is" \
+    "untracked=coord why=coordinator|$B21" "$(untracked)"
+
+# A linked holding: the watcher tracks the one it links, and no other.
+on "$ALPHA" "$(holding beta '{"unit": "Feature 2", "pull_request": "[#13](https://github.com/acme/widgets/pull/13)"}')"
+tells progress alpha "$PULL/12 is green, and waits on $PULL/13"
+eq "a linked holding whose message names only linked ones has no line" "" "$(untracked)"
+tells progress alpha "acme/widgets#14, acme/widgets#15, acme/widgets#16, acme/widgets#17 and acme/widgets#18" "progress 12 alpha"
+eq "  ... and others are named and counted beside it" \
+    "$(u alpha also-named "$PULL/18")$(u alpha also-named "$PULL/17")$(u alpha also-named "$PULL/16")untracked=alpha why=also-named-more count=2|" "$(untracked)"
+
+# A log that can't be read: a coord-log.sh that fails its evidence read beside the real scripts.
+on "$ALPHA" "$BETA"
+tells progress beta "The draft is open: $PULL/20."
+mkdir -p "$T/blind"
+for f in "$HERE"/*; do ln -s "$f" "$T/blind/"; done
+rm "$T/blind/coord-log.sh"
+printf '#!/usr/bin/env bash\n[ "$1" != "$BLIND" ] || exit 2\nexec bash "%s/coord-log.sh" "$@"\n' "$HERE" > "$T/blind/coord-log.sh"
+for b in evidence captures; do
+    OUT=$(BLIND=$b PATH=$P bash "$T/blind/wait-watch.sh" --check --session "$S" 2> "$T/err"); RC=$?
+    eq "a log whose $b can't be read is said, never no-pull-request, with the same exit" "0 armed=no untracked=beta why=unreadable|log=unreadable|" \
+        "$RC $(printf '%s\n' "$OUT" | sed -n 1p) $(printf '%s\n' "$OUT" | sed 1,2d | tr '\n' '|')"
+done
+# The cases below compare whole outputs, so none of the names above may stay.
+fresh "$ONE"
 
 echo "== --stop-extra =="
 cat > "$T/fake/wait-watch.sh" <<'EOF'
