@@ -2332,13 +2332,16 @@ fn a_text_with_no_room_for_the_line_goes_out_whole_without_it() {
         ("pre-compact", PRE_COMPACT_FOR),
         ("re-anchor", RE_ANCHOR_FOR),
     ] {
-        // The text's length with skill lines `extra` characters longer.
+        // What `sub` prints with skill lines `extra` characters longer, and
+        // its length. Both include the line where it fits.
         let text_with = |extra: usize| -> (String, usize) {
             let fx = Fx::new();
             let mut args = String::from("handoff-brief");
             let mut left = extra;
             while left > 0 {
-                let n = left.min(201);
+                // An argument is a space and at least one character, so never
+                // leave a single character for the last one.
+                let n = if left == 202 { 200 } else { left.min(201) };
                 args.push(' ');
                 args.push_str(&"q".repeat(n - 1));
                 left -= n;

@@ -11,8 +11,8 @@
 //!   SessionStart hook JSON whose `additionalContext` tells the compacted
 //!   session to re-read each recorded `SKILL.md`, run `koto status` on its
 //!   koto session, and read its compaction note, before doing anything else.
-//!   It runs the same freshness read and opens with its verdict: the note is
-//!   fresh, stale, or its freshness couldn't be checked. A stale note gets a
+//!   It runs the same freshness read and opens that text with its verdict: the
+//!   note is fresh, stale, or its freshness couldn't be checked. A stale note gets a
 //!   step, right after reading it, to rewrite it before any other work; one
 //!   whose freshness is unknown gets a step to rewrite it if koto shows
 //!   the run past it. The verdict reaches the session here even when the
@@ -1291,9 +1291,10 @@ run if there is one. If you are a local agent (a subagent), ignore everything be
 says to come first: run no koto command because of it, and go on with your own task.\n";
 
 /// `text` behind `line`, or `text` alone where the two together would reach
-/// the cap. The line would push the end of `pre-compact`'s text past the
-/// harness's cut, and cost `re-anchor` its steps for the shorter over-cap
-/// text: the session would lose what it needs for a warning to an agent.
+/// the cap. The harness cuts what is over it, so the line would cost the
+/// session the end of its text for the sake of a warning to an agent. A
+/// `pre-compact` text that is over the cap by itself is cut either way; it
+/// gets no line, so that the cut takes no more of it.
 fn for_whom(line: &str, text: String) -> String {
     if line.chars().count() + text.chars().count() >= CONTEXT_CAP {
         return text;

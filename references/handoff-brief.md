@@ -113,9 +113,11 @@ summary: name the koto session, branch, pull request, note key and each
 `SKILL.md`, run `koto status` on the koto session, then read the note with
 `handoff-brief.sh read --note --session <koto session>`, which prints it as
 data (see [Reading the note back](#reading-the-note-back)). Both judge the
-note's freshness (see [The stale flag](#the-stale-flag)); the re-anchor opens
-with its verdict whichever it is, so a compacted session hears it even when
-the summary dropped pre-compact's line.
+note's freshness (see [The stale flag](#the-stale-flag)); the re-anchor's text
+opens with its verdict whichever it is, so a compacted session hears it even
+when the summary dropped pre-compact's line. One line can stand in front of
+either text, saying whom it is for (see
+[Whose compaction it is](#whose-compaction-it-is)).
 
 Every form of the re-anchor then says, right before step 1, that its steps
 come first: step 1 is the session's first tool call, the steps come before the
@@ -268,8 +270,9 @@ read the note with
 re-anchor block would reach 10,000 characters gets the same steps rather than
 a cut block, behind a first line saying its ledger entry is recorded but too
 long to show, instead of saying no note is recorded; that one still carries
-the freshness verdict, and the rewrite step when there is one. Both outputs
-stay under 10,000 characters.
+the freshness verdict, and the rewrite step when there is one. The re-anchor
+always stays under 10,000 characters. `pre-compact` has no shorter form: with
+a very long entry its text can pass that length, and the harness cuts it there.
 
 ### The stale flag
 
@@ -277,7 +280,7 @@ Both hooks judge the note stale when the work moved on after the note's last
 write. `pre-compact` then adds one line to the summary instruction: the note
 is stale, and the session rewrites it after the compaction, once it has read
 it. The line calls nothing the first step, since the re-anchor's step 1 is that.
-`re-anchor` opens with one of three verdicts: the note is fresh (nothing in
+`re-anchor`'s text opens with one of three verdicts: the note is fresh (nothing in
 the koto session or on the branch came after its last write), stale (it is
 behind the work), or its freshness could not be checked. A stale note also
 gets a step right after the one that reads it: rewrite the note with
