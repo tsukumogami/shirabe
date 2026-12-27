@@ -112,9 +112,9 @@
 #   64  usage
 #   66  a koto context read or write failed
 #   75  red or green started nothing (a `not started:` line says why):
-#       this machine's load is at or above the limit or can't be read,
-#       another suite of this session runs, or the session's lock can't be
-#       kept. Nothing is recorded, so it is
+#       this machine's load is at or above the limit, the load or the limit
+#       can't be read, another suite of this session runs, or the session's
+#       lock can't be kept. Nothing is recorded, so it is
 #       neither red nor green. suite-start-lib.sh makes the check, the same
 #       one start-suite.sh makes, so don't start this script through that
 #       one: the session's lock would be held already.

@@ -26,6 +26,7 @@
 #                                      another-suite|no-lock|no-result> ...
 #          It ends with result=<file>, or result=not-written when how the
 #          command ended couldn't be written: check then takes it as cut off.
+#          With no-result there is no file, and the line ends at the reason.
 #          --run names the koto run the result is for, whose implementation
 #          state reads it through check. --base marks a run on the base
 #          commit's content, made to show that a suite fails without the

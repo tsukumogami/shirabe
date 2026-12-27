@@ -44,7 +44,9 @@ Each call writes `result.json`, also when it starts nothing, except at exit 64 a
 `${XDG_STATE_HOME:-$HOME/.local/state}/shirabe/suites/results/`. The result holds
 the command, the load and the limit at the start, the commit, the id of the
 content that ran (uncommitted and new files included), whether any of those files
-changed before the command ended by itself, how it ended and its exit code.
+changed before the command ended by itself, how it ended and its exit code. When
+the end can't be written, the last line says `result=not-written`, and `/work-on`
+takes the suite as cut off, not as passed.
 
 `/work-on` reads the results of its own run, the ones started with
 `--run <koto session>`, when the agent submits `implementation_status: complete`.

@@ -160,6 +160,15 @@ has "a second start says what is running" 'another suite of this session is runn
 check held
 eq "check, a suite that is still running: holds" 1 "$RC"
 has "check, a suite that is still running: says so" "is still running" "$OUT"
+mkdir "$W/silent"
+printf '#!/bin/sh\nexit 1\n' > "$W/silent/ps"
+chmod +x "$W/silent/ps"
+PATH="$W/silent:$PATH" run second -- sh -c 'echo ran > ignored'
+eq "a second start when ps doesn't answer: starts nothing" "75|no" "$RC|$([ -e ignored ] && echo yes || echo no)"
+has "a second start when ps doesn't answer: the last line" "suite=not-started reason=another-suite" "$LAST"
+PATH="$W/silent:$PATH" check held
+eq "check, a suite that is still running when ps doesn't answer: holds" 1 "$RC"
+has "check, a suite that is still running when ps doesn't answer: says so" "is still running" "$OUT"
 signalled=$(result held)
 : > "$W/pass"
 CLAUDE_CODE_SESSION_ID=session-b run held -- sh -c 'echo up > "$0/up"; [ -e "$0/pass" ] || sleep 300' "$W"
@@ -578,7 +587,7 @@ eq "check, passed and then stopped on the same content: not passed" 4 "$RC"
 
 # --- check: a write that was cut off --------------------------------------------------
 results="$XDG_STATE_HOME/shirabe/suites/results"
-run lost -- sh -c 'mkdir "$0"/lost/*/next.json; exit 1' "$results"
+run lost -- sh -c 'mkdir "$0/lost/000001/next.json"; exit 1' "$results"
 eq "an end that can't be written: the command's own exit code" 1 "$RC"
 has "an end that can't be written: the last line says so" "result=not-written" "$LAST"
 check lost
