@@ -848,11 +848,11 @@ has "fits: planned again: it asks for a go" "needs a go now" "$OUT"
 start_fitting fits
 settled
 eq "fits: planned again: --start runs the local-only check alone" "0 lo " "$RC $(cat "$REC" 2>/dev/null)"
-# A visit after that go used the plan. Its go started a check, so only a go given
-# on the earlier plan may be said to have started nothing.
+# The message shows on every later visit at this commit, so it has to stay true
+# after the new go was used, whatever an earlier go started.
 fits fits
 eq "fits: a visit after the new go: exit 4 still" 4 "$RC"
-has "fits: a visit after the new go: what started nothing is a go on the earlier plan" "A go given on the earlier plan started nothing" "$OUT"
+has "fits: a visit after the new go: the message still holds" "No earlier go carries over" "$OUT"
 jq '.current.merge_base = "0000000000000000000000000000000000000000"' "$FITS_STORE/verification_plan_outdated" > "$WORKDIR/od.json" \
     && cp "$WORKDIR/od.json" "$FITS_STORE/verification_plan_outdated"
 fits fits

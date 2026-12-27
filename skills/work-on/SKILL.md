@@ -115,8 +115,7 @@ commits, and the agent gives the go again. A branch that moves after the go, whi
 pool, is caught by `--start` and takes the same way back. A plan that can't be read
 isn't out of date: a go holds until it can be read, or `blocked` ends the run. A re-run asked for at `verification` itself
 (`verification_status: rerun`) is its own go, so the agent takes the host's turn
-before submitting it, as before the go. It isn't checked against the plan: when only
-the merge-base moved since, every selected check starts, with a warning.
+before submitting it, as before the go.
 
 A run told that hosted CI is the build of record has no exit of its own at
 `verification_ready` yet; that exit belongs with the hold a stopped supervisor
