@@ -813,8 +813,9 @@ ccov_same_skipping() {
 }
 
 # ccov_lists <root> <first pass file> <out file>: the lists the first pass
-# named, read as the runner reads them, and the paths a change to which makes
-# the runner skip no entry, written to <out file> as one JSON object.
+# named, read as the runner reads them, the paths a change to which makes the
+# runner skip no entry, and whether <root>'s runner skips by the same rule
+# (same_skipping), written to <out file> as one JSON object.
 ccov_lists() {
     local root=$1 first=$2 out=$3 file lib protected dirs same=false rows rest suites yqv yqsha suites_err toolchain channel channel_err
     lib="$(CDPATH='' cd "$CCOV_LIB_DIR" && pwd)/lib/suite-run.sh" || return 2

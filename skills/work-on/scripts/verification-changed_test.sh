@@ -93,7 +93,8 @@ mkfix() {
     cd "$dir" || exit 2
     git init -q -b main .
     mkdir -p .claude/shirabe-extensions .github/workflows .github/actions/setup tools/prep scripts/ci src docs
-    # The lookup reads in it which paths the tree's own runner protects.
+    # The lookup counts the protected paths only when this copy skips by the
+    # same text as the runner beside it.
     mkdir -p scripts/lib
     cp "$SCRIPT_DIR/../../../scripts/lib/suite-run.sh" scripts/lib/
     # In the working tree a unit only says that it ran there.
