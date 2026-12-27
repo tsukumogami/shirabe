@@ -921,9 +921,11 @@ open_prs_keep() {
 # Here, with every other read of the visit made, since a slow list would hold
 # those up. The step's read budget counts from the refresh, so what they took
 # is gone from it.
-[ -z "$OPEN_AT" ] || reading pull-requests-and-workers
-if [ -n "$OPEN_AT" ] && ! open_prs_keep 2> "$T/open.err"; then
-    printf '%s: coord/open_prs.json was not written, so --check goes by the earlier lists: %s\n' "$PROG" "$(head -1 "$T/open.err" | lib_scrub)" >&2
+if [ -n "$OPEN_AT" ]; then
+    reading pull-requests-and-workers
+    open_prs_keep 2> "$T/open.err" \
+        || printf '%s: coord/open_prs.json was not written, so --check goes by the earlier lists: %s\n' "$PROG" "$(head -1 "$T/open.err" | lib_scrub)" >&2
+    reading the-writes-of-the-facts
 fi
 
 lib_emit pick_facts "$VERDICT" coord/pick.json "$T/pick.json"
