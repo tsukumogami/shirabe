@@ -20,8 +20,9 @@
 # holding-link.sh write it and its head branch onto the holding before
 # report_facts reads again. It is refused as a linked one is
 # (out-of-scope-repo, fork-head, branch-mismatch), and also as:
-#   bad-report-pr      the report names it in neither the URL nor the o/r#n
-#                      form (several named is neither)
+#   bad-report-pr      the report names it in none of the forms lib_pr_ref
+#                      reads: the URL, a Markdown link to it, or o/r#n
+#                      (several named is none of them)
 #   pr-held            another Holdings row links it, so whose it is is
 #                      ambiguous: it is reported, never adopted
 #

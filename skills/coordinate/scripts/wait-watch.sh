@@ -179,7 +179,8 @@
 #                                  for its teardown or its next one
 #     coordinator                  a coordinate run: a pull request its
 #                                  progress names is one of its workers'
-#     taken-over by=<worker>       another holding of its unit links one
+#     taken-over by=<worker>       another holding of its unit, in flight
+#                                  too, links one, so the watcher tracks it
 #     no-pull-request              none of these
 #   refused=<worker> why=<reason>  report_facts refused the pull request this
 #                                  worker's holding links or its message named,
@@ -188,9 +189,10 @@
 #                                  no named pull request is known
 #
 # A name counts when it is a pull request's URL, or `owner/repo#n` right after
-# "PR" or "pull request" (alone, that form names issues too), in the host's
-# repository or a holding's, and neither linked by another holding nor linked
-# by this one before. It is only named: GitHub can't say whose it is, so the
+# "PR" or "pull request" or in a list after it (alone, that form names issues
+# too), in the host's repository or a holding's, and neither linked by another
+# holding nor linked by this one before (by number alone: an answer carries no
+# repository). It is only named: GitHub can't say whose it is, so the
 # coordinator reads the message and passes it as `pull_request` if it is that
 # worker's own.
 #
@@ -406,8 +408,11 @@ emit() {
 # untracked_print <bad>: the untracked= and refused= lines, from holdings.json,
 # live.json, and the wait messages and REPORT captures in $T/said and
 # $T/answers; <bad> 1 when those couldn't be read. $T/host is the run's host
-# repository. An answer that carries a pull request's number accepted it, which
-# ends the worker's standing refusal and settles what it had named.
+# repository. The log is folded in its order into one entry per worker: `named`,
+# the pull requests its latest message that names any names; `refused`, its
+# standing refusal; `linked`, the numbers accepted for it. An answer that carries
+# a number accepted it, so it replaces the entry: the refusal is over and what
+# was named is settled.
 untracked_print() {
     jq -nr -L "$HERE" --argjson bad "$1" --arg topic "$RE_TOPIC" --rawfile host "$T/host" --slurpfile all "$T/holdings.json" \
         --slurpfile live "$T/live.json" --slurpfile said "$T/said" --slurpfile answers "$T/answers" 'include "state-schema";
@@ -419,7 +424,9 @@ untracked_print() {
         | ([($host | rtrimstr("\n")), ($rows[] | .repo // "")] | map(select(. != "") | lc)) as $scope
         | def names: [(.fields.report // "" | tostring)
                 | scan("https://github\\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/([1-9][0-9]*)(?![0-9])"),
-                  scan("(?<![A-Za-z0-9_])(?i:PRs?|pull requests?)[ :]+[`\\[(]*([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#([1-9][0-9]*)(?![0-9])")
+                  # The word may head a list: "PRs o/r#1, o/r#2 and o/r#3".
+                  (scan("(?<![A-Za-z0-9_])(?i:PRs?|pull requests?)[ :]+((?:(?:,? *(?:and|or|&) +|, *)?[`\\[(]*[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[1-9][0-9]*(?![0-9])[`\\])]*)+)")
+                   | .[0] | scan("([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#([1-9][0-9]*)"))
                 | {repo: .[0], number: .[1]} | select(.repo | lc | IN($scope[]))]
             | unique_by([(.repo | lc), .number]);
         def held($w): . as $p | any($rows[]; .worker != $w and (linked as $l
@@ -449,7 +456,7 @@ untracked_print() {
                   else "named-several count=\($n | length)" end)
                elif merged then "merged"
                elif coordinator then "coordinator"
-               else ([$rows[] | select(.worker != $w and .unit == $r.unit and ($r.unit // "") != "" and linked != null) | .worker] | last) as $o
+               else ([$live[0][] | select(.worker != $w and .unit == $r.unit and ($r.unit // "") != "" and linked != null) | .worker] | last) as $o
                  | if $o == null then "no-pull-request" else "taken-over by=\($o)" end
                end | "untracked=\($w) why=\(.)"),
               # These two are only ever an answer to a holding with no link.

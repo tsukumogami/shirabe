@@ -927,9 +927,10 @@ lib_pr_link() {
 # lib_pr_ref <ref>: split a pull request as a report names it, its URL
 # `https://github.com/o/r/pull/n` (one trailing `/` allowed), `o/r#n`, or a
 # Markdown link to that URL, into LINK_REPO and LINK_NUM. Returns 1 on any
-# other shape, and on a link whose text ends in another number than its URL.
+# other shape, and on a link whose whole text is `#n` or `o/r#n` with another
+# number than its URL: one of the two is a slip, and which can't be told.
 lib_pr_ref() {
-    local md='^\[([^][]*)\]\((https://[^()[:space:]]+)\)$' num='#([0-9]+)$'
+    local md='^\[([^][]*)\]\((https://[^()[:space:]]+)\)$' num='^([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#([0-9]+)$'
     local ref=$1 label=
     local url='^https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/([1-9][0-9]*)/?$'
     local short='^([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#([1-9][0-9]*)$'
@@ -939,7 +940,7 @@ lib_pr_ref() {
     LINK_REPO=${BASH_REMATCH[1]}
     LINK_NUM=${BASH_REMATCH[2]}
     [[ $label =~ $num ]] || return 0
-    [ "${BASH_REMATCH[1]}" = "$LINK_NUM" ] || { LINK_REPO= LINK_NUM=; return 1; }
+    [ "${BASH_REMATCH[2]}" = "$LINK_NUM" ] || { LINK_REPO= LINK_NUM=; return 1; }
 }
 
 # lib_report_pr: set REPORT_PR to the pull request the run's latest report

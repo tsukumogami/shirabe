@@ -1050,6 +1050,11 @@ tells progress beta "$PULL/20 is up, see $PULL/20/files and [#20]($PULL/20)"
 eq "one named three times is one" "$N20" "$(untracked)"
 tells progress beta "$PULL/20 waits on $PULL/21"
 eq "a message naming two names neither, and says so" "untracked=beta why=named-several count=2|" "$(untracked)"
+tells progress beta "PRs acme/widgets#22, acme/widgets#23 and acme/widgets#24 are open"
+eq "  ... in a list after one word PRs too" "untracked=beta why=named-several count=3|" "$(untracked)"
+tells progress beta "PR acme/widgets#22 and issue acme/widgets#7"
+eq "  ... where an issue beside it isn't another" "untracked=beta why=named pr=$PULL/22|" "$(untracked)"
+tells progress beta "$PULL/20 waits on $PULL/21"
 tells progress beta "Still waiting."
 eq "  ... and still does after one that names none" "untracked=beta why=named-several count=2|" "$(untracked)"
 tells progress beta "Mine is $PULL/20"
@@ -1079,6 +1084,14 @@ fresh "$(jq -nc --argjson a "$(holding first "$BLANK")" --argjson b "$(holding s
 : > "$WW/ps.txt"
 eq "a holding whose unit another holding's pull request serves says whose; another unit's doesn't" \
     "untracked=first why=taken-over by=second|untracked=other why=no-pull-request|" "$(untracked)"
+fresh "$(jq -nc --argjson a "$(holding first "$BLANK")" --argjson b "$(holding second '{"dispatch_status": "stranded"}')" \
+    --argjson c "$(holding cell '{"pull_request": "[#12](https://github.com/acme/widgets/pull/17)", "unit": "Feature 3"}')" '[$a, $b, $c]')"
+: > "$WW/ps.txt"
+eq "  ... a stranded one's doesn't, since nothing tracks it; and a cell whose link names two numbers is a bad one" \
+    "untracked=first why=no-pull-request|untracked=cell why=bad-link|" "$(untracked)"
+fresh "$(jq -nc --argjson a "$(holding odd "$BLANK" | jq -c '.worker = "a b"')" '[$a]')"
+OUT=$(PATH=$P bash "$WWS" --check --session "$S" 2> "$T/err"); RC=$?
+eq "a holding the record's reader refuses stops the check as before, with no line about it" "2 " "$RC $OUT"
 fresh "$(jq -nc --argjson a "$(holding coord "$BLANK" | jq -c '.entry_point = "/shirabe:coordinate"')" \
     --argjson b "$(holding merged '{"pull_request": "", "unit": "Feature 3"}' | jq -c --arg h "$SHA_HEAD" '.verified_head = $h')" \
     --argjson c "$(holding gone "$BLANK" | jq -c '.unit = "Feature 4" | .dispatch_status = "stranded"')" '[$a, $b, $c]')"

@@ -166,6 +166,10 @@ report '{"event":"report","unit":"zeta","pull_request":"https://github.com/acme/
 eq "a trailing slash on the URL is allowed" "link 20 zeta" "${OUT% sealed:*}"
 report '{"event":"report","unit":"zeta","pull_request":"[#20](https://github.com/acme/widgets/pull/20)"}'
 eq "a Markdown link is read as its URL (shirabe#3452)" "link 20 zeta" "${OUT% sealed:*}"
+report '{"event":"report","unit":"zeta","pull_request":"[fixes #7](https://github.com/acme/widgets/pull/20)"}'
+eq "  ... whatever number its text mentions" "link 20 zeta" "${OUT% sealed:*}"
+report '{"event":"report","unit":"zeta","pull_request":"[#21](https://github.com/acme/widgets/pull/20)"}'
+eq "  ... unless its text is another pull request's number" "refused zeta bad-report-pr" "${OUT% sealed:*}"
 report '{"event":"progress","unit":"zeta","report":"PR is up","pull_request":"[acme/widgets#20](https://github.com/acme/widgets/pull/20)"}'
 eq "  ... on a progress event too, with the repository in its text" "link 20 zeta" "${OUT% sealed:*}"
 report '{"event":"report","unit":"zeta","pull_request":"[#12](https://github.com/acme/widgets/pull/12)"}'
