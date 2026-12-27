@@ -1333,7 +1333,7 @@ So is the pull request the holding last merged with (`merged_pull_request`,
 the link its `pull_request` held), which only `state-holding.sh` sets: the
 write that empties `pull_request` keeps the link there once this run's sealed
 confirmation reads that pull request merged at the row's `verified_head`, and
-`--off-path` keeps the latest merge it read. A second pull request replaces it
+`--off-path` keeps the latest merge it read when it empties the cell. A second pull request replaces it
 only once its own merge is confirmed. A row without the key hasn't kept one.
 A release from before the key refuses a record that holds it, as an unknown
 column, so a run whose record has one can't go back to that release or move to

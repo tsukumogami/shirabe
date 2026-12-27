@@ -66,13 +66,16 @@
 #
 # The same write keeps the link it clears beside the row, in
 # `merged_pull_request` (shirabe#3457), so the holding still says which pull
-# request it merged with. A cell cleared for a pull request closed unmerged
-# leaves the same row, so the link is kept only when this run's log holds a
+# request it merged with. This write can't tell from the row that the merge was
+# confirmed: a cell cleared by mistake for a pull request closed unmerged gives
+# the same pair. So the link is kept only when this run's log holds a
 # sealed MERGE_CONFIRM or MERGED_FACTS capture reading merged for that pull
 # request at the row's Verified head; without one the row is written all the
 # same, the key as it was, and one line on stderr says so, or says that the
-# log couldn't be read. --off-path sets it to the latest merge it read, and
-# --withdraw puts back what stood before.
+# log couldn't be read. --off-path sets it to the latest merge it read in the
+# write that empties the cell (a row that is the merged pair already isn't
+# written again, so its key stays as it is), and --withdraw puts back what
+# stood before.
 # Only these writes change it: any other keeps it, whatever its row file says,
 # so a worker that goes on to a second pull request keeps the first until the
 # second one's merge is confirmed. --read and --list print it with the row.

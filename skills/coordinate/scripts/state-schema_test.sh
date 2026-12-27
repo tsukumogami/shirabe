@@ -799,6 +799,7 @@ same "a private repository in Repo" "$(with '.holdings[0].repo = "acme/secret"')
 same "  ... named case-insensitively" "$(with '.holdings[0].repo = "ACME/Secret"')" "isn't public" acme/secret
 same "  ... from a list with spaces" "$(with '.holdings[0].repo = "acme/secret"')" "isn't public" "x/y, acme/secret"
 same "a private repository in Pull request" "$(with '.holdings[0].pull_request = "[#1](https://github.com/acme/secret/pull/1)"')" "pull_request: names acme/secret" acme/secret
+same "a private repository in the merged pull request" "$(with '.holdings[0].merged_pull_request = "[#1](https://github.com/acme/secret/pull/1)"')" "merged_pull_request: names acme/secret, a repository that isn't public" acme/secret
 same "a private repository in Target" "$(with '.side_effects[0].target = "acme/secret#3"')" "target: names acme/secret" acme/secret
 same "  ... as a .git URL" "$(with '.side_effects[0].target = "https://github.com/acme/secret.git"')" "isn't public" acme/secret
 same "  ... ending a sentence" "$(with '.side_effects[0].target = "see acme/secret."')" "isn't public" acme/secret
