@@ -419,8 +419,12 @@ judge "$A" none >/dev/null
 close "$A" >/dev/null
 B=$(finding "Dismissed by the run itself.")
 judge "$B" none >/dev/null
-MB dismiss --manager --repo "$R" --finding "$B" --session "$RUN" --reason "The file was
-the right one." >/dev/null
+refused "dismiss --manager: a reason with a line break is refused" "scan:control character" \
+    MB dismiss --manager --repo "$R" --finding "$B" --session "$RUN" --reason "The file was
+the right one."
+# U+2028, a line separator that is no control character, so it can be stored.
+MB dismiss --manager --repo "$R" --finding "$B" --session "$RUN" \
+    --reason "The file was"$'\xe2\x80\xa8'"the right one." >/dev/null
 C=$(finding "Closed by the run, then reopened.")
 judge "$C" none >/dev/null
 close "$C" >/dev/null
