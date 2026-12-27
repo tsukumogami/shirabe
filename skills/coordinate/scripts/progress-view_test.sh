@@ -73,9 +73,9 @@ jq --arg m "[#21](https://github.com/acme/widgets/pull/21)" '.holdings += [
     {worker: "plugin-unread", unit: "Feature 10: Icons", phase: "executing", dispatch_status: "dispatched", parked: false, pull_request: "", merged_pull_request: $m, stale: true}]' "$F" > "$T/pick-kept.json"
 LOUT=$(bash "$V" --merge-order plugin-sandbox,plugin-manifest "$T/pick-kept.json" 2> "$T/err")
 grep -qF '| `plugin-done` | [#21](https://github.com/acme/widgets/pull/21) (merged) | merged | tear down its worker |' <<<"$LOUT" \
-    && ok "a merged row shows the pull request it merged with, marked merged" || bad "a merged row shows the pull request it merged with" "$LOUT $(cat "$T/err")"
-grep -qF '| `plugin-next` | [#22](https://github.com/acme/widgets/pull/22) | executing |' <<<"$LOUT" \
-    && ok "  ... and one that went on shows its open pull request alone" || bad "  ... and one that went on shows its open pull request alone" "$LOUT"
+    && grep -qF '| `plugin-next` | [#22](https://github.com/acme/widgets/pull/22) | executing |' <<<"$LOUT" \
+    && ok "a merged row shows the pull request it merged with, marked merged, and one that went on its open one alone" \
+    || bad "a merged row shows the pull request it merged with, and one that went on its open one alone" "$LOUT $(cat "$T/err")"
 grep -qF '| `plugin-unread` | [#21](https://github.com/acme/widgets/pull/21) (merged) (stale, unread) | executing |' <<<"$LOUT" \
     && ok "  ... and one whose refresh failed still says it was unread" || bad "  ... and one whose refresh failed still says it was unread" "$LOUT"
 # A stranded row (state-holding.sh --strand): its unit goes out again under a new topic.
