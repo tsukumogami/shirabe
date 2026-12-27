@@ -509,7 +509,7 @@ OUT=$(jq -r -L "$HERE" --arg order "$ORDER" --argjson blocked "$BLOCKED" --argjs
     def prcell($w):
         if ((.conflict // null) | type) == "array" and (.conflict | length) > 0
         then "conflict: " + ([.conflict[] | strings | select(test("^#[1-9][0-9]*$"))] | join(", "))
-        else (.pull_request | link($w)) as $l
+        else (if (.taken_by // null) != null then "with \(code(.taken_by))" else (.pull_request | link($w)) end) as $l
         | if .stale == true then "\($l) (stale, unread)"
           elif .pr_state == "MERGED" then "\($l) (merged)"
           elif .pr_state == "CLOSED" then "\($l) (closed)"
@@ -562,7 +562,12 @@ OUT=$(jq -r -L "$HERE" --arg order "$ORDER" --argjson blocked "$BLOCKED" --argjs
 
     if (type != "object") or ((.holdings | type) != "array") or ((.units | type) != "array")
     then error("input: not the pick facts") else . end
-    | .holdings as $h
+    # taken_by: for a holding with no pull request and no merge, the worker of
+    # another holding of its unit that links one.
+    | (.holdings | . as $all | map(. as $r
+        | ([$all[] | select($r.merged != true and ($r.pull_request // "") == "" and ($r.unit // "") != ""
+                and .worker != $r.worker and .unit == $r.unit and ([(.pull_request // "") | pr_link] | length) > 0) | .worker] | last) as $by
+        | if $by == null then . else .taken_by = $by end)) as $h
     | (.decisions // []) as $dec
     | (.unpaired // []) as $unpaired
     # The issue of the unit a holding covers: its Unit cell is the unit'"'"'s
