@@ -21,3 +21,4 @@
 # sentence is about what GitHub reports for a PR and the accepted tokens would
 # read worse.
 skills/execute/SKILL.md	`seen_merged` (the PR the verdict read as MERGED)	the context key's own name; it records that GitHub reported the PR as MERGED, not how the run ended
+skills/execute/SKILL.md	`merged_head_unjudged` key exists	the name of a context key: the head of a pull request GitHub reports as MERGED

@@ -344,6 +344,12 @@ pub fn review(in_: &str, target: &str) -> Result<Value, Failure> {
     // refusal beside it when koto refuses that too.
     let mut out = match raised {
         Ok(out) => out,
+        // The question is open and rests on the attempt, which stays.
+        Err(f) if f.exit == super::EXIT_RAISED_UNCONFIRMED => {
+            return Err(f
+                .with("entry", json!(target))
+                .with("attempt", json!(attempt)));
+        }
         Err(mut f) => {
             if let Err(r) =
                 super::attempt::reverse_undecided(&attempt, "the review question was not raised")

@@ -24,7 +24,10 @@
 # request out of the candidates, makes one list per repository and one view
 # per linked pull request the list leaves out, and reads stale on a failed,
 # empty, late or thousand-row list, a failed view, a spent budget or a step
-# never opened. wj_orphans lists the rows whose parent fields name the
+# never opened. wj_open_prs takes the open numbers from the refresh's lists,
+# lists each other repository once, never one the refresh tried, leaves out
+# one whose list failed, came late, was cut short or had no budget left, and
+# reads a missing or broken lists file as none. wj_orphans lists the rows whose parent fields name the
 # manager's dispatch id or session id and that no holding pairs with (by kept
 # dispatch id, instance name or session name, or by topic), each the identity
 # its row gives, and none without a manager id that holds its shape.
@@ -154,6 +157,27 @@ OUT=$(
 eq "rd_deadline with RD_OUT writes CMD's output there and prints nothing" "rc=0 file=to the file" "$OUT"
 rm -f "$T/rd-out"
 
+echo "== an instance niwa didn't finish making or removing =="
+# unmade <session name> <state>: its row, with no session name, as niwa lists it.
+unmade() { jq -nc --arg n "ws+$1" --arg s "$2" '{name: $n, path: ("/ws/" + $n), ephemeral: false, accepts_session_messages: false, state: $s}'; }
+for st in half-made half-removed; do
+    listing "$(unmade plugin_api-''0000abcd $st)"
+    eq "$st by topic: gone, the row set aside" \
+        "{\"liveness\":\"gone\",\"reason\":\"$st\",\"row\":null,\"left\":[$(unmade plugin_api-''0000abcd $st)]}" \
+        "$(cd "$W" && . "$HERE/worker-join.sh" && wj_open "$T" && wj_liveness "$(hold plugin-api)")"
+    eq "$st by its kept instance name: gone" "gone $st" \
+        "$(cd "$W" && . "$HERE/worker-join.sh" && wj_open "$T" && wj_liveness "$(hold plugin-api '{"instance_name":"ws+plugin_api-''0000abcd"}')" | jq -r '"\(.liveness) \(.reason)"')"
+    listing "$(unmade plugin_api-''0000abcd $st)" "$(row plugin_api-''0000beef)"
+    eq "$st beside a worker: the worker is live, not ambiguous" "live ws+plugin_api-""0000beef false" \
+        "$(cd "$W" && . "$HERE/worker-join.sh" && wj_open "$T" && wj_liveness "$(hold plugin-api)" | jq -r '"\(.liveness) \(.row.name) \(has("left"))"')"
+done
+listing "$(row plugin_api-''0000abcd | jq -c '.state = "half-removed"')"
+eq "a half-removed row that keeps its session name is no worker either" "gone half-removed" \
+    "$(cd "$W" && . "$HERE/worker-join.sh" && wj_open "$T" && wj_liveness "$(hold plugin-api)" | jq -r '"\(.liveness) \(.reason)"')"
+listing "$(unmade plugin_api-''0000abcd being-made)"
+eq "an instance still being made: unknown" '{"liveness":"unknown","reason":"being-made","row":null}' \
+    "$(cd "$W" && . "$HERE/worker-join.sh" && wj_open "$T" && wj_liveness "$(hold plugin-api)")"
+
 echo "== the lines form =="
 # lines <holding-json>: wj_liveness's lines form, each line in brackets.
 lines() {
@@ -172,6 +196,10 @@ eq "  ... the name after the + when the row has no session name" \
     '[live listed][{"name":"ws+plugin_api-''0000abcd","path":"/p"}][plugin_api-''0000abcd][.]' "$(lines "$(hold plugin-api)")"
 listing "$(row other-0000abcd)"
 eq "a gone answer gives a null row and no name" "[gone not-listed][null][][.]" "$(lines "$(hold plugin-api)")"
+listing "$(unmade plugin_api-''0000abcd half-made)"
+eq "a gone answer that set a row aside gives it on the first line" \
+    "[gone half-made [$(unmade plugin_api-''0000abcd half-made)]][null][][.]" "$(lines "$(hold plugin-api)")"
+listing "$(row other-0000abcd)"
 eq "an answer before any read does too" "[unknown dispatching][null][][.]" "$(lines "$(hold plugin-api null dispatching)")"
 eq "the JSON form of an answer before any read is unchanged" '{"liveness":"unknown","reason":"dispatching","row":null}' \
     "$(cd "$W" && . "$HERE/worker-join.sh" && wj_open "$T" && wj_liveness "$(hold plugin-api null dispatching)")"
@@ -404,6 +432,9 @@ eq "a row whose authority.parent_dispatch_id is the manager's dispatch id, and o
 eq "  ... each the identity its row gives" \
     "{\"dispatch_id\":\"$DID3\",\"session_name\":\"stray_disp-""0000c001\",\"instance_name\":\"ws+stray_disp-""0000c001\"}" \
     "$(wj_orphans "$L" "$MIDS" "$HS" | jq -c '.[0]')"
+listing "$(printf '%s' "$O_DISP" | jq -c '.state = "half-made"')" "$(printf '%s' "$O_SESS" | jq -c '.state = "half-removed"')"
+eq "an instance half made or half removed is nobody's worker, so no orphan" "" "$(orphans "$MIDS")"
+listing "$O_DISP" "$O_SESS" "$O_KEPT" "$O_TOPIC" "$O_OTHER" "$O_NONE"
 eq "with no holdings, every row of the manager's is an orphan" \
     "stray_disp-""0000c001 stray_sess-""0000c002 plugin_kept-""0000c003 plugin_topic-""0000c004" "$(orphans "$MIDS" '[]')"
 eq "a holding keeping the row's session name pairs with it" "stray_disp-""0000c001" \
@@ -492,6 +523,62 @@ OUT=$(
     jq -r '[.[] | .verdict] | join(" ")' "$T/refresh.json"
 )
 eq "a step never opened reads stale" "stale stale" "$OUT"
+# wj_open_prs, for the names wait-watch.sh --check shows (shirabe#3452).
+# open_prs <holdings-json> <repos-json>: its output after a refresh, in one step.
+open_prs() {
+    (
+        . "$HERE/worker-join.sh"
+        wj_open "$T" || exit 1
+        wj_pr_refresh "$1" '["acme/widgets", "acme/gadgets"]' "$T/refresh.json" || exit 1
+        [ -z "${SPEND:-}" ] || WJ_START=$((WJ_START - SPEND))
+        [ -z "${LISTS+x}" ] || printf '%s' "$LISTS" > "$T/refresh.json.lists"
+        wj_open_prs "$T/refresh.json.lists" "$2" "$T/open.json" || { echo "exit $?"; exit 1; }
+        jq -cS . "$T/open.json"
+    )
+}
+lists_made() { grep -c "pr list --repo $1 " "$GH_DB.calls"; }
+WIDGETS='"acme/widgets":[41,43,46,47,48,49,50,52,53]'
+gpr 90 OPEN feat/j '{"repo": "acme/gadgets"}'; gpr 91 CLOSED feat/k '{"repo": "acme/gadgets"}'
+H1="[$(gh_hold w feat/a "$(cell 41)")]"
+BLANK_G="[$(gh_hold w '' '' '{"repo": "acme/gadgets"}')]"
+reset_calls
+eq "wj_open_prs: the refresh's lists give each repository's open numbers" "{$WIDGETS}" "$(open_prs "$H1" '["acme/widgets"]')"
+eq "  ... with no list of its own" 1 "$(lists_made acme/widgets)"
+reset_calls
+eq "a repository the refresh had no reason to list is listed too, keyed in lower case" "{\"acme/gadgets\":[90],$WIDGETS}" \
+    "$(open_prs "$H1" '["acme/widgets", "acme/gadgets", "Acme/Gadgets"]')"
+eq "  ... once, however it is written" "1 1" "$(lists_made acme/widgets) $(grep -ci 'pr list --repo acme/gadgets ' "$GH_DB.calls")"
+eq "  ... with its own open numbers only" '{"acme/gadgets":[90]}' "$(open_prs "$BLANK_G" '["acme/gadgets"]')"
+gpr 92 CLOSED feat/l '{"repo": "acme/empty"}'
+eq "a repository with nothing open has an empty list, not a missing one" '{"acme/empty":[]}' "$(open_prs '[]' '["acme/empty"]')"
+db '.fail = [{match: "pr list --repo acme/widgets", rc: 1, stderr: "gh: Server Error (HTTP 502)"}]'
+reset_calls
+eq "a list the refresh failed to read leaves that repository out, the others kept" '{"acme/gadgets":[90]}' \
+    "$(open_prs "$H1" '["acme/widgets", "acme/gadgets"]')"
+eq "  ... and isn't read again" 1 "$(lists_made acme/widgets)"
+db '.fail = [{match: "pr list --repo acme/gadgets", rc: 1, stderr: "gh: Server Error (HTTP 502)"}]'
+eq "an extra list that fails leaves its repository out" "{$WIDGETS}" "$(open_prs "$H1" '["acme/gadgets", "acme/widgets"]')"
+db '.fail = [{match: "pr list --repo acme/gadgets", rc: 0, stderr: ""}]'
+eq "  ... as does one that prints nothing" "{$WIDGETS}" "$(open_prs "$H1" '["acme/gadgets", "acme/widgets"]')"
+db '.fail = []'
+START=$(date +%s)
+eq "an extra list past COORD_READ_DEADLINE leaves its repository out" "{$WIDGETS}" \
+    "$(GH_SLEEP_MATCH="pr list --repo acme/gadgets" GH_SLEEP_SECS=20 COORD_READ_DEADLINE=1 open_prs "$H1" '["acme/gadgets", "acme/widgets"]')"
+[ $(($(date +%s) - START)) -lt 10 ] && ok "  ... and the deadline stops it" || bad "  ... and the deadline stops it" "took $(($(date +%s) - START))s"
+reset_calls
+eq "with the step's budget spent, no extra list is made" "{$WIDGETS} 0" \
+    "$(SPEND=30 COORD_READ_BUDGET=20 open_prs "$H1" '["acme/gadgets", "acme/widgets"]') $(lists_made acme/gadgets)"
+for LISTS in '' 'not json' '[1]' '{} {}'; do
+    eq "a lists file holding '$LISTS' is read as none: each repository is listed" '{"acme/gadgets":[90]}' "$(open_prs "$H1" '["acme/gadgets"]')"
+done
+unset LISTS
+OUT=$(. "$HERE/worker-join.sh"; wj_open "$T" || exit 1; wj_open_prs "$T/no-such-file" '["acme/gadgets"]' "$T/open.json"; echo "$? $(cat "$T/open.json")")
+eq "  ... and so is a missing one" '0 {"acme/gadgets":[90]}' "$OUT"
+eq "repositories that aren't a JSON array of names read 2" "exit 2 exit 2" "$(open_prs '[]' '{}') $(open_prs '[]' '[7]')"
+db '.prs += [range(1000) | {repo: "acme/gadgets", number: (2000 + .), title: "w", body: "", state: "OPEN", isDraft: false,
+    isCrossRepository: false, baseRefName: "main", headRefName: "other/\(.)", headRefOid: $h, author: "alice", editor: null}]' --arg h "$SHA_HEAD"
+eq "a list of a thousand may be cut short: its repository is left out" "{$WIDGETS}" "$(open_prs "$H1" '["acme/gadgets", "acme/widgets"]')"
+
 db '.prs += [range(999) | {repo: "acme/widgets", number: (2000 + .), title: "w", body: "", state: "OPEN", isDraft: false,
     isCrossRepository: false, baseRefName: "main", headRefName: "other/\(.)", headRefOid: $h, author: "alice", editor: null}]' --arg h "$SHA_HEAD"
 eq "a list of a thousand open pull requests may be cut short: stale" stale "$(vd "[$(gh_hold w feat/a "$(cell 41)")]")"

@@ -336,9 +336,10 @@ ready pull request (the macOS legs, for example) are waited for like any other.
   number): the CI waits name the pull request by it, and it is the `pr` a
   caller's leg reads from this run's result. Anything else holds at `pr_url_exact`
 - `pr_status: shared` — set when running as a plan-backed child with `SHARED_BRANCH`
-  set. No PR is created or monitored; the phase routes directly to done. Using
-  `created` instead would enter `ci_monitor` and monitor the orchestrator's PR,
-  not this child's work.
+  set. No PR is created or monitored; the phase routes to done once the
+  `shared_tests_counted` gate passes, and back to `pass_counting` when a test
+  edit isn't judged yet. Using `created` instead would enter `ci_monitor` and
+  monitor the orchestrator's PR, not this child's work.
 - `pr_status: creation_failed_retry` (the state's directive carries the cap)
 - `pr_status: creation_failed_escalate`
 

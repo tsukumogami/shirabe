@@ -59,6 +59,7 @@
 
 set -u
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
+. "$(dirname "$0")/../../../scripts/lib/unit-ended-fixture.sh" || exit 1
 
 SCRIPT_DIR=$(CDPATH='' cd "$(dirname "$0")" && pwd)
 REPO_ROOT=$(CDPATH='' cd "$SCRIPT_DIR/../../.." && pwd)
@@ -650,13 +651,19 @@ run_gate g12
 eq "gate: an edited workflow with no check and no run at the head yet holds" 1 "$GOT"
 # run_row <path> <seconds ago> [status [conclusion [id]]]: one run at the
 # head, created then; completed and successful unless said, id 1. runs: the
-# rows on stdin become the head's runs.
+# rows on stdin become the head's runs. It alone reads the clock, once for
+# all of them, so rows with the same <seconds ago> share a creation time
+# however long they took to build. Once per case, not once for the file: the
+# gate compares with the real time.
 run_row() {
     jq -n --arg p "$1" --argjson ago "$2" --arg s "${3:-completed}" --arg c "${4-success}" --argjson id "${5:-1}" \
-        '{id: $id, path: $p, created_at: (now - $ago | floor | todateiso8601), status: $s,
+        '{id: $id, path: $p, ago: $ago, status: $s,
           conclusion: (if $c == "" then null else $c end), html_url: "https://github.com/acme/widgets/actions/runs/\($id)"}'
 }
-runs() { jq -s '{workflow_runs: .}' > "$FIX/runs.json"; }
+runs() {
+    jq -s 'now as $now
+        | {workflow_runs: map(.created_at = ($now - .ago | floor | todateiso8601) | del(.ago))}' > "$FIX/runs.json"
+}
 { run_row .github/workflows/lint.yml 660; run_row .github/workflows/coord.yml 660 in_progress ""; } | runs
 run_gate g12
 eq "gate: an edited workflow with a run at the head but no check yet holds" 1 "$GOT"
@@ -838,6 +845,8 @@ Hand-back.
 ## done_blocked
 Blocked.
 FIXTURE
+    # The cut-out states name unit_ended: its shipped declarations.
+    unit_ended_fixture "$WORK_ON" "$WORKDIR/fixture.md" || exit 1
     KOTO_PATH="$WORKDIR/ghbin:$PATH"
     # tick <session> [CI_WAIT]: init and one koto next in the current repository; sets STATE.
     tick() {

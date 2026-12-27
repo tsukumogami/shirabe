@@ -27,7 +27,12 @@
 #       A question whose stored content koto refuses as incomplete can't be
 #       raised again, so unless <file> already holds it, retire stops at it
 #       before it writes or withdraws anything: the message names the
-#       question, the steps it holds and the command that withdraws it.
+#       question, the steps it holds and the command that withdraws it. An
+#       empty answer from koto for the open questions, the run's context list
+#       or children, or a question's content or record counts as a failed
+#       read, and stops it at the same point. One for a question's history
+#       stops it before that question is withdrawn and before the pin and the
+#       cancel, with <file> kept for the next try.
 #   carry <session> <file> [<moved to>]
 #       After the open. Raises each question in <file> not carried yet again
 #       in the new batch, to the owner, with the same content and `--about`,
@@ -102,10 +107,10 @@ about_of() {
 # steps, merged into <file>.
 snapshot() {
     local run="$1" file="$2" open parked prior ids q raiser need steps content shown about entry out s rc
-    open=$(koto decisions open --person owner) || fail "could not list the owner's open questions"
+    open=$(pk_json decisions open --person owner) || fail "could not list the owner's open questions"
     parked=$(pk_parked "$run") || fail "could not read $run's parked steps"
     local list
-    list=$(koto workflows --children "$run") || fail "could not list the children of $run"
+    list=$(pk_json workflows --children "$run") || fail "could not list the children of $run"
     prior='{"questions": []}'
     if [ -f "$file" ]; then
         prior=$(cat -- "$file") || fail "could not read the snapshot of $run"
@@ -138,14 +143,17 @@ $s"
         [ "$rc" = 0 ] || fail "could not read the content of $q"
         content=$(jq -c 'if has("ask") then .question = .ask | del(.ask) else . end' <<<"$content") \
             || fail "the content of $q is not JSON"
-        shown=$(koto decisions show "$raiser" "${q##*/}") || fail "could not read the record of $q"
+        shown=$(pk_json decisions show "$raiser" "${q##*/}") || fail "could not read the record of $q"
         about=$(about_of <<<"$shown") || fail "could not read what $q is about"
         entry=$(jq -cn --arg q "$q" --arg r "$raiser" --arg n "$need" --argjson s "$steps" --argjson c "$content" \
             --arg a "$about" \
-            '{identity: $q, raiser: $r, need: $n, steps: $s, content: $c, about: $a, carried: ""}')
-        out=$(jq -c --argjson e "$entry" '.questions += [$e]' <<<"$out")
+            '{identity: $q, raiser: $r, need: $n, steps: $s, content: $c, about: $a, carried: ""}') \
+            || fail "could not build the snapshot entry of $q"
+        out=$(jq -c --argjson e "$entry" '.questions += [$e]' <<<"$out") \
+            || fail "could not add $q to the snapshot of $run"
     done
-    out=$(jq -c --arg r "$run" '.batch = $r | .moved_to = (.moved_to // "")' <<<"$out")
+    out=$(jq -c --arg r "$run" '.batch = $r | .moved_to = (.moved_to // "")' <<<"$out") \
+        || fail "could not build the snapshot of $run"
     write_file "$file" "$out" || fail "could not write the snapshot of $run"
 }
 
@@ -178,7 +186,9 @@ do_carry() {
     # batch first; a question with another need cites none. Each question is
     # marked carried in the snapshot right after its raise, so a carry that
     # stops between the two raises that one question again on the next open:
-    # the owner sees it twice, and nothing is lost.
+    # the owner sees it twice, and nothing is lost. Exit 11 is a raise too: the
+    # question is open and named, with its content not confirmed, so it is
+    # marked carried like any other and never raised a second time.
     for q in $(jq -r '.questions[] | select(.carried == "") | .identity' "$file"); do
         need=$(jq -r --arg q "$q" 'first(.questions[] | select(.identity == $q)) | .need' "$file")
         content_file=$(mktemp "$dir/.question.XXXXXX") || fail "could not write the content of $q"
@@ -200,7 +210,7 @@ do_carry() {
         raised=$(shirabe question raise "$@")
         rc=$?
         rm -f -- "$content_file"
-        [ "$rc" -eq 0 ] || fail "could not raise $q again in $run"
+        [ "$rc" -eq 0 ] || [ "$rc" -eq 11 ] || fail "could not raise $q again in $run"
         new=$(jq -r '.identity // empty' <<<"$raised")
         [ -n "$new" ] || fail "raising $q again in $run gave no identity"
         for s in $(jq -r --arg q "$q" 'first(.questions[] | select(.identity == $q)) | .steps[]' "$file"); do

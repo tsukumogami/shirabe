@@ -86,7 +86,9 @@
 #   dc_find_session <workspace-root> <topic> [<row-file>]
 #       Prints `<session-name><TAB><instance-path>` for the topic's worker
 #       from `niwa list --json` (run from the workspace root), matched with
-#       dc_session_matches. Returns 0 found, 1 none, 2 when the listing can't
+#       dc_session_matches. A row niwa lists as half-made or half-removed
+#       holds no worker and is never the match, as in worker-join.sh
+#       WJ_LEFT_JQ. Returns 0 found, 1 none, 2 when the listing can't
 #       be read. NIWA overrides the binary. With <row-file>, a match also
 #       writes its listing row there as one JSON object (its dispatch_id is
 #       the worker's niwa dispatch id), from the same read; a row that can't
@@ -635,7 +637,8 @@ dc_find_session() {
             return 0
         fi
     done <<EOF
-$(printf '%s' "$list" | jq -r '.[] | select((.session_name | type) == "string") | [.session_name, (.path // "")] | @tsv')
+$(printf '%s' "$list" | jq -r '.[] | select((.session_name | type) == "string")
+    | select(.state != "half-made" and .state != "half-removed") | [.session_name, (.path // "")] | @tsv')
 EOF
     return 1
 }

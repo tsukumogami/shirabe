@@ -91,6 +91,7 @@
 
 set -u
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
+. "$(dirname "$0")/../../../scripts/lib/unit-ended-fixture.sh" || exit 1
 
 SCRIPT_DIR=$(CDPATH='' cd "$(dirname "$0")" && pwd)
 SG="$SCRIPT_DIR/step-group.sh"
@@ -662,6 +663,11 @@ check "check: the commits are in PLAN order" \
 check "check: one level check ran over the combined diff, in the last step's worktree" \
     '[ "$(grep -c "^review-level facts" "$STUB/log")" = 1 ] && grep -q "^review-level facts land-a.step-3 --shared-branch $SHARED --no-check-line cwd=$(wt_of step-3)\$" "$STUB/log"'
 check "check: the worktrees are removed" '[ ! -d "$(wt_of step-2)" ] && [ ! -d "$(wt_of step-3)" ]'
+# landed_of <step>: the start and head of the step's last landed record.
+landed_of() { ledger | jq -rs --arg s "$1" '[.[] | select(.event == "landed" and .step == $s)][-1] | "\(.base) \(.head)"'; }
+check "check: each landed record names where the step's own commits start and end" \
+    '[ "$(landed_of step-2)" = "$BASE $(head_of "$SHARED--step-2")" ] \
+        && [ "$(landed_of step-3)" = "$(head_of "$SHARED--step-2") $(head_of "$SHARED--step-3")" ]'
 check "check: the children are bound to the checkout again" \
     '(cd "$REPO" && koto next land-a.step-2 --no-cleanup 2>/dev/null) | jq -e ".error == null" >/dev/null'
 sg landed "$SESSION"
@@ -750,6 +756,8 @@ expect "conflict: a round at done that brought nothing in lands nothing" 5 "outc
 git -C "$REPO" merge -q --ff-only "$SHARED--step-3"
 sg land "$SESSION" step-3 "$SHARED"
 expect "conflict: the step lands once its round brought its head in" 0 "outcome=landed" "step=step-3"
+check "conflict: its landed record starts at what the owner rebased it onto" \
+    '[ "$(landed_of step-3)" = "$ROUND_BASE $(head_of "$SHARED--step-3")" ]'
 sg landed "$SESSION"
 expect "conflict: the gate opens once the held step has landed" 0 "landed=all"
 
@@ -915,6 +923,89 @@ check "contract: fix-round.sh still writes session and base on each fix_rounds.j
     'grep -q "{round: \$round, session: \$session, base: \$base, ts: \$ts}" "$WORK_ON_REAL/fix-round.sh"'
 check "contract: review-level.sh still writes floor into review_facts.json" \
     'grep -q "floor: \$floor, rule:" "$WORK_ON_REAL/review-level.sh"'
+
+# --- the commit a step's child counted at ------------------------------------------
+
+# counted <child> <commit>: the child's counted_head, as its counting gate
+# writes it.
+counted() { (cd "$REPO" && printf '%s' "$2" | koto context add "$1" counted_head >/dev/null 2>&1); }
+# counted_of <step> <event>: the subject of the commit the step's last such
+# record names as counted, or nothing when it names none.
+counted_of() {
+    local c
+    c=$(ledger | jq -rs --arg s "$1" --arg e "$2" '[.[] | select(.event == $e and .step == $s)][-1].counted')
+    [ -z "$c" ] || git -C "$REPO" log -1 --format=%s "$c"
+}
+
+open_group count-a
+commit_in "$(wt_of step-2)" a.txt alpha "step 2"
+counted count-a.step-2 "$(head_of "$SHARED--step-2")"
+commit_in "$(wt_of step-3)" b.txt one "step 3, first"
+commit_in "$(wt_of step-3)" b.txt two "step 3, counted"
+counted count-a.step-3 "$(head_of "$SHARED--step-3")"
+commit_in "$(wt_of step-3)" b.txt three "step 3, after"
+commit_in "$(wt_of step-3)" b.txt four "step 3, last"
+finish step-2 "$(wt_of step-2)"
+finish step-3 "$(wt_of step-3)"
+sg land "$SESSION" step-2 "$SHARED"
+expect "counted: a step whose rebase changed nothing is staged" 0 "outcome=staged"
+sg land "$SESSION" step-3 "$SHARED"
+expect "counted: a step with commits after its counted one is staged" 0 "outcome=staged"
+sg check "$SESSION" "$SHARED"
+expect "counted: both land" 0 "outcome=landed" "step=step-2" "step=step-3"
+check "counted: the first step's landed record names its own head" \
+    '[ "$(counted_of step-2 landed)" = "step 2" ]'
+check "counted: the rebased step's names the commit its child counted at, on the shared branch" \
+    '[ "$(counted_of step-3 landed)" = "step 3, counted" ] && git -C "$REPO" merge-base --is-ancestor "$(ledger | jq -rs "[.[] | select(.event == \"landed\")][-1].counted")" "$SHARED"'
+check "counted: its head is still the last commit" '[ "$(landed_of step-3)" = "$(head_of "$SHARED--step-2") $(head_of "$SHARED--step-3")" ]'
+
+# The rebase drops the step's first commit, which step 2 made too, so where the
+# counted one went can't be told by counting back. Step 2's child has no
+# counted_head at all.
+open_group count-b
+commit_in "$(wt_of step-2)" same.txt same "step 2"
+commit_in "$(wt_of step-3)" same.txt same "step 3, the same change"
+commit_in "$(wt_of step-3)" b.txt two "step 3, counted"
+counted count-b.step-3 "$(head_of "$SHARED--step-3")"
+commit_in "$(wt_of step-3)" b.txt three "step 3, after"
+finish step-2 "$(wt_of step-2)"
+finish step-3 "$(wt_of step-3)"
+sg land "$SESSION" step-2 "$SHARED"
+expect "counted: a child with no counted_head is staged as before" 0 "outcome=staged"
+check "counted: its record names no counted commit" '[ -z "$(counted_of step-2 staged)" ]'
+sg land "$SESSION" step-3 "$SHARED"
+expect "counted: a counted commit that can't be found again answers round" 5 "outcome=round" "reason=counted-head"
+sg land "$SESSION" step-3 "$SHARED"
+expect "counted: it answers round until its round is done" 5 "outcome=round" "reason=counted-head"
+ROUND_BASE=$(head_of "$SHARED")
+git -C "$REPO" merge -q --ff-only "$SHARED--step-3"
+(cd "$REPO" && koto init count-b.step-3-fix-1 --template "$TPL/child.md" >/dev/null 2>&1 \
+    && printf '{"status": "ok"}\n' > "$WORK/ev.json" \
+    && koto next count-b.step-3-fix-1 --with-data @"$WORK/ev.json" --no-cleanup >/dev/null 2>&1 \
+    && jq -nc --arg b "$ROUND_BASE" '{round: 1, session: "count-b.step-3-fix-1", base: $b}' \
+        | koto context add count-b.step-3 fix_rounds.jsonl >/dev/null 2>&1)
+sg land "$SESSION" step-3 "$SHARED"
+expect "counted: the round lands it" 0 "outcome=landed" "step=step-3"
+check "counted: its landed record names no counted commit" '[ -z "$(counted_of step-3 landed)" ]'
+
+# A step with a file step 2 changed: the counted commit is recorded with the
+# rebase, and the re-check that a later land finishes keeps it.
+open_group count-c
+printf 'ONE\ntwo\nthree\nfour\nfive\n' > "$(wt_of step-2)/shared.txt"
+git -C "$(wt_of step-2)" commit -q -am "step 2"
+printf 'one\ntwo\nthree\nfour\nFIVE\n' > "$(wt_of step-3)/shared.txt"
+git -C "$(wt_of step-3)" commit -q -am "step 3, counted"
+counted count-c.step-3 "$(head_of "$SHARED--step-3")"
+commit_in "$(wt_of step-3)" b.txt beta "step 3, after"
+finish step-2 "$(wt_of step-2)"
+finish step-3 "$(wt_of step-3)"
+sg land "$SESSION" step-2 "$SHARED"
+echo 75 > "$STUB/verdict_rc"
+sg land "$SESSION" step-3 "$SHARED"
+echo 0 > "$STUB/verdict_rc"
+sg land "$SESSION" step-3 "$SHARED"
+expect "counted: a re-checked step is staged" 0 "outcome=staged"
+check "counted: it keeps the commit the rebase recorded" '[ "$(counted_of step-3 staged)" = "step 3, counted" ]'
 
 # --- stopped ---------------------------------------------------------------------
 
@@ -1169,6 +1260,8 @@ cp "$TPL/child.md" "$GATE/child.md"
         printf '%s\n' '' "## $st" '' 'Stub.'
     done
 } > "$GATE/fixture.md"
+# The cut-out states name unit_ended: its shipped declarations.
+unit_ended_fixture "$TEMPLATE" "$GATE/fixture.md" || exit 1
 mkdir -p "$GATE/repo"
 git -C "$GATE/repo" init -q -b "$SHARED" .
 

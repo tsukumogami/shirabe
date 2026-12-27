@@ -309,6 +309,14 @@ variables:
       refuses a Fixes line outside that set before the run starts. Not
       rebindable: the report doesn't change partway through a run.
     required: false
+  UNIT_ENDED:
+    description: >-
+      Never set. The edge every state has to `unit_ended` asks for it, and every
+      other conditional edge asks for its absence, so no run takes that edge by
+      itself. Only a directed transition does (scripts/end-unit-run.sh). The
+      pattern refuses any value but the empty one.
+    pattern: '^$'
+    default: ""
 
 states:
   # continues_waiting reads whether decide_question is in context, which a
@@ -347,21 +355,35 @@ states:
         when:
           mode: issue_backed
           gates.continues_waiting.exists: false
+          vars.UNIT_ENDED:
+            is_set: false
       - target: task_validation
         when:
           mode: free_form
           gates.continues_waiting.exists: false
+          vars.UNIT_ENDED:
+            is_set: false
       - target: plan_context_injection
         when:
           mode: plan_backed
           gates.continues_waiting.exists: false
+          vars.UNIT_ENDED:
+            is_set: false
       - target: skipped_due_to_dep_failure
         when:
           mode: skipped
           gates.continues_waiting.exists: false
+          vars.UNIT_ENDED:
+            is_set: false
       - target: resume_waiting
         when:
           gates.continues_waiting.exists: true
+          vars.UNIT_ENDED:
+            is_set: false
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   # decide_resume (decide-first-gate.sh --resume) exits the code of the
   # covered state the carried question's state names once a deciding attempt
@@ -384,24 +406,42 @@ states:
       - target: analysis
         when:
           gates.decide_resume.exit_code: 10
+          vars.UNIT_ENDED:
+            is_set: false
       - target: implementation
         when:
           gates.decide_resume.exit_code: 11
+          vars.UNIT_ENDED:
+            is_set: false
       - target: introspection
         when:
           gates.decide_resume.exit_code: 12
+          vars.UNIT_ENDED:
+            is_set: false
       - target: task_validation
         when:
           gates.decide_resume.exit_code: 13
+          vars.UNIT_ENDED:
+            is_set: false
       - target: post_research_validation
         when:
           gates.decide_resume.exit_code: 14
+          vars.UNIT_ENDED:
+            is_set: false
       - target: plan_validation
         when:
           gates.decide_resume.exit_code: 15
+          vars.UNIT_ENDED:
+            is_set: false
       - target: deferral_approval
         when:
           gates.decide_resume.exit_code: 16
+          vars.UNIT_ENDED:
+            is_set: false
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
   # await_removals holds a run before setup, whose baseline builds, while a
   # build-output removal is still deleting in this work tree
   # (clean-build-output.sh, whose record run-verification.sh --await-removals
@@ -440,15 +480,25 @@ states:
           status: completed
           gates.context_artifact.exists: true
           gates.await_removals.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: take_issue
         when:
           status: override
           gates.await_removals.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: done_blocked
         when:
           status: blocked
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "context_injection blocked: ${evidence.detail}"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   # The take (../../../docs/designs/DESIGN-assignment-take-release.md): an
   # issue-backed run assigns its own login before its branch exists, and
@@ -489,18 +539,30 @@ states:
       - target: setup_issue_backed
         when:
           gates.claim.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: take_issue_write
         when:
           gates.claim.exit_code: 20
+          vars.UNIT_ENDED:
+            is_set: false
       - target: done_blocked
         when:
           gates.claim.exit_code: 10
+          vars.UNIT_ENDED:
+            is_set: false
       - target: done_blocked
         when:
           status: blocked
           gates.claim.exit_code: 2
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "take_issue blocked: ${evidence.detail}"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   # The agent runs the one write the directive names (work/take_write) and
   # submits write: ran; verify_take reads it back (unit-claim.sh verify-take,
@@ -539,24 +601,32 @@ states:
         when:
           write: ran
           gates.verify_take.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           work/took_issue: "{{ISSUE_REPO}}#{{ISSUE_NUMBER}}"
       - target: release_issue
         when:
           write: ran
           gates.verify_take.exit_code: 10
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           work/took_issue: "{{ISSUE_REPO}}#{{ISSUE_NUMBER}}"
       - target: release_issue
         when:
           write: ran
           gates.verify_take.exit_code: 13
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           work/took_issue: "{{ISSUE_REPO}}#{{ISSUE_NUMBER}}"
       - target: release_issue
         when:
           status: blocked
           gates.verify_take.exit_code: 2
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           work/took_issue: "{{ISSUE_REPO}}#{{ISSUE_NUMBER}}"
           failure_reason: "take_issue_write blocked: ${evidence.detail}"
@@ -564,9 +634,15 @@ states:
         when:
           status: blocked
           gates.verify_take.exit_code: -1
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           work/took_issue: "{{ISSUE_REPO}}#{{ISSUE_NUMBER}}"
           failure_reason: "take_issue_write blocked: ${evidence.detail}"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   # The hand-back. Every edge into done_blocked after the take comes here
   # first, carrying its own failure_reason; the edges into done and
@@ -591,6 +667,12 @@ states:
       - target: done_blocked
         when:
           gates.release.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   task_validation:
     accepts:
@@ -605,12 +687,20 @@ states:
       - target: research
         when:
           verdict: proceed
+          vars.UNIT_ENDED:
+            is_set: false
       - target: decide_first
         when:
           verdict: exit
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           decide_origin: task_validation
           failure_reason: "task_validation exit: ${evidence.rationale}"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   # The same two checks in front of validation_exit, the ending of a run that
   # found its task not worth doing: it is a success, so it leaves a brief. No
@@ -653,22 +743,30 @@ states:
         when:
           gates.worktree_closed.exit_code: 0
           gates.brief_written.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: release_issue
         when:
           closing_status: blocked
           gates.worktree_closed.exit_code: 1
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "exit_closing blocked, after the task was stopped by its own verdict: ${evidence.closing_detail}"
       - target: release_issue
         when:
           closing_status: blocked
           gates.worktree_closed.exit_code: 2
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "exit_closing blocked, after the task was stopped by its own verdict: ${evidence.closing_detail}"
       - target: release_issue
         when:
           closing_status: blocked
           gates.worktree_closed.exit_code: -1
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "exit_closing blocked, after the task was stopped by its own verdict: ${evidence.closing_detail}"
       - target: release_issue
@@ -676,6 +774,8 @@ states:
           closing_status: blocked
           gates.worktree_closed.exit_code: 0
           gates.brief_written.exit_code: 1
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "exit_closing blocked, after the task was stopped by its own verdict: ${evidence.closing_detail}"
       - target: release_issue
@@ -683,6 +783,8 @@ states:
           closing_status: blocked
           gates.worktree_closed.exit_code: 0
           gates.brief_written.exit_code: 2
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "exit_closing blocked, after the task was stopped by its own verdict: ${evidence.closing_detail}"
       - target: release_issue
@@ -690,8 +792,14 @@ states:
           closing_status: blocked
           gates.worktree_closed.exit_code: 0
           gates.brief_written.exit_code: -1
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "exit_closing blocked, after the task was stopped by its own verdict: ${evidence.closing_detail}"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   validation_exit:
     terminal: true
@@ -707,6 +815,13 @@ states:
         description: Summary of research findings and codebase observations
     transitions:
       - target: post_research_validation
+        when:
+          vars.UNIT_ENDED:
+            is_set: false
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   # await_removals: as on context_injection, on the free-form path's last
   # state before setup. Every edge here keys on verdict, so there is no
@@ -735,18 +850,28 @@ states:
         when:
           verdict: ready
           gates.await_removals.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: decide_first
         when:
           verdict: needs_design
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           decide_origin: post_research_validation
           failure_reason: "post_research_validation needs_design: ${evidence.rationale}"
       - target: decide_first
         when:
           verdict: exit
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           decide_origin: post_research_validation
           failure_reason: "post_research_validation exit: ${evidence.rationale}"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   # The setup_issue_backed and setup_free_form directives in the body below are
   # word-for-word twins; an edit to one belongs in the other, except the
@@ -783,27 +908,41 @@ states:
           gates.on_feature_branch.exit_code: 0
           gates.baseline_exists.exists: true
           gates.held_take_refused.matches: false
+          vars.UNIT_ENDED:
+            is_set: false
       - target: staleness_check
         when:
           status: override
           gates.held_take_refused.matches: false
+          vars.UNIT_ENDED:
+            is_set: false
       - target: release_issue
         when:
           status: completed
           gates.held_take_refused.matches: true
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "setup_issue_backed: the unit isn't this run's to take: ${evidence.detail}"
       - target: release_issue
         when:
           status: override
           gates.held_take_refused.matches: true
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "setup_issue_backed: the unit isn't this run's to take: ${evidence.detail}"
       - target: release_issue
         when:
           status: blocked
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "setup_issue_backed blocked: ${evidence.detail}"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
       - target: staleness_check
 
   setup_free_form:
@@ -828,14 +967,24 @@ states:
           status: completed
           gates.on_feature_branch.exit_code: 0
           gates.baseline_exists.exists: true
+          vars.UNIT_ENDED:
+            is_set: false
       - target: analysis
         when:
           status: override
+          vars.UNIT_ENDED:
+            is_set: false
       - target: release_issue
         when:
           status: blocked
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "setup_free_form blocked: ${evidence.detail}"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
       - target: analysis
 
   # await_removals: as on context_injection, on the plan-backed path's last
@@ -878,6 +1027,8 @@ states:
           issue_source: github
           gates.context_artifact.exists: true
           gates.await_removals.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       # plan_outline path: outline extracted from PLAN doc, validate before setup
       - target: plan_validation
         when:
@@ -885,15 +1036,25 @@ states:
           issue_source: plan_outline
           gates.context_artifact.exists: true
           gates.await_removals.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: setup_plan_backed
         when:
           status: override
           gates.await_removals.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: release_issue
         when:
           status: blocked
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "plan_context_injection blocked: ${evidence.detail}"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   plan_validation:
     # step_detail stops a plan/v2 step that is still a one-line outline before
@@ -925,12 +1086,20 @@ states:
         when:
           verdict: proceed
           gates.step_detail.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: decide_first
         when:
           verdict: exit
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           decide_origin: plan_validation
           failure_reason: "plan_validation exit: ${evidence.rationale}"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   setup_plan_backed:
     # A key in skip_if that isn't a vars. key must already be in the state's
@@ -961,12 +1130,16 @@ states:
         when:
           vars.SHARED_BRANCH:
             is_set: true
+          vars.UNIT_ENDED:
+            is_set: false
       - target: analysis
         when:
           status: completed
           gates.on_feature_branch.exit_code: 0
           gates.baseline_exists.exists: true
           vars.SHARED_BRANCH:
+            is_set: false
+          vars.UNIT_ENDED:
             is_set: false
       # Reusing a branch still needs baseline.md: off a shared branch, every
       # edge to analysis requires baseline_exists, and there is no fallback
@@ -977,13 +1150,21 @@ states:
           gates.baseline_exists.exists: true
           vars.SHARED_BRANCH:
             is_set: false
+          vars.UNIT_ENDED:
+            is_set: false
       - target: release_issue
         when:
           status: blocked
           vars.SHARED_BRANCH:
             is_set: false
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "setup_plan_backed blocked: ${evidence.detail}"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   staleness_check:
     gates:
@@ -1025,25 +1206,41 @@ states:
       - target: analysis
         when:
           gates.staleness_fresh.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: introspection
         when:
           gates.staleness_fresh.exit_code: 1
+          vars.UNIT_ENDED:
+            is_set: false
       - target: analysis
         when:
           gates.staleness_fresh.exit_code: 3
+          vars.UNIT_ENDED:
+            is_set: false
       - target: analysis
         when:
           gates.staleness_fresh.exit_code: -1
+          vars.UNIT_ENDED:
+            is_set: false
       - target: analysis
         when:
           gates.staleness_fresh.exit_code: 2
           staleness_signal: override
+          vars.UNIT_ENDED:
+            is_set: false
       - target: release_issue
         when:
           gates.staleness_fresh.exit_code: 2
           staleness_signal: blocked
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "staleness_check blocked: ${evidence.detail}"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   introspection:
     gates:
@@ -1062,6 +1259,8 @@ states:
       - target: decide_first
         when:
           introspection_outcome: issue_superseded
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "issue superseded: ${evidence.rationale}"
           decide_origin: introspection
@@ -1069,10 +1268,18 @@ states:
         when:
           introspection_outcome: approach_unchanged
           gates.introspection_artifact.exists: true
+          vars.UNIT_ENDED:
+            is_set: false
       - target: analysis
         when:
           introspection_outcome: approach_updated
           gates.introspection_artifact.exists: true
+          vars.UNIT_ENDED:
+            is_set: false
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
       - target: analysis
 
   analysis:
@@ -1162,28 +1369,42 @@ states:
         when:
           plan_outcome: plan_ready
           gates.plan_artifact.exists: true
+          vars.UNIT_ENDED:
+            is_set: false
       # Through closing_check, then result_report, where the run states its
       # leg result's fields.
       - target: closing_check
         when:
           plan_outcome: already_complete
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           result_route: already_complete
       - target: analysis
         when:
           plan_outcome: scope_changed_retry
+          vars.UNIT_ENDED:
+            is_set: false
       - target: decide_first
         when:
           plan_outcome: scope_changed_escalate
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "scope changed: escalation required: ${evidence.approach_summary}"
           decide_origin: analysis
       - target: decide_first
         when:
           plan_outcome: blocked_missing_context
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "analysis blocked: missing context: ${evidence.approach_summary}"
           decide_origin: analysis
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   # The live offload canary (DESIGN-offload-live-canary.md). The
   # draw records the run's group in the session directory and prints the
@@ -1207,12 +1428,22 @@ states:
       - target: offload_arm_withheld
         when:
           gates.offload_arm.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: offload_arm_preloaded
         when:
           gates.offload_arm.exit_code: 1
+          vars.UNIT_ENDED:
+            is_set: false
       - target: probe_draw
         when:
           gates.offload_arm.exit_code: 3
+          vars.UNIT_ENDED:
+            is_set: false
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   # The two marker states pass straight through to probe_draw. Their
   # names are what carries a run's group to an exporter such as Datadog:
@@ -1221,10 +1452,24 @@ states:
   offload_arm_withheld:
     transitions:
       - target: probe_draw
+        when:
+          vars.UNIT_ENDED:
+            is_set: false
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   offload_arm_preloaded:
     transitions:
       - target: probe_draw
+        when:
+          vars.UNIT_ENDED:
+            is_set: false
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   # The rule-distance probe (docs/guides/probe.md). The draw records the run's
   # arm and value in <session-dir>/probe/ and prints nothing. The far arms'
@@ -1247,29 +1492,62 @@ states:
       - target: probe_arm_near
         when:
           gates.probe_arm.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: probe_arm_far
         when:
           gates.probe_arm.exit_code: 1
+          vars.UNIT_ENDED:
+            is_set: false
       - target: probe_arm_far_redeliver
         when:
           gates.probe_arm.exit_code: 4
+          vars.UNIT_ENDED:
+            is_set: false
       - target: fix_determination
         when:
           gates.probe_arm.exit_code: 3
+          vars.UNIT_ENDED:
+            is_set: false
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   # The probe's marker states, which carry the arm to telemetry the way the
   # canary's carry its group: as the state name of a state_entered record.
   probe_arm_near:
     transitions:
       - target: fix_determination
+        when:
+          vars.UNIT_ENDED:
+            is_set: false
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   probe_arm_far:
     transitions:
       - target: fix_determination
+        when:
+          vars.UNIT_ENDED:
+            is_set: false
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   probe_arm_far_redeliver:
     transitions:
       - target: fix_determination
+        when:
+          vars.UNIT_ENDED:
+            is_set: false
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   fix_determination:
     # Is the unit a fix (../references/red-first.md)? Decided here, before
@@ -1356,9 +1634,13 @@ states:
       - target: implementation
         when:
           gates.kind_route.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: reproduce
         when:
           gates.kind_route.exit_code: 3
+          vars.UNIT_ENDED:
+            is_set: false
       # Stopping needs kind_route to have held (1 a disagreeing variable, 4
       # no kind, 66 a koto read, 2 no plugin), so a passing route and a
       # stop never both match.
@@ -1367,6 +1649,8 @@ states:
           gates.kind_route.exit_code: 1
           gates.kind_unchanged.exit_code: 1
           kind_status: blocked
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "fix determination blocked: ${evidence.detail}"
       - target: release_issue
@@ -1374,6 +1658,8 @@ states:
           gates.kind_route.exit_code: 4
           gates.kind_unchanged.exit_code: 1
           kind_status: blocked
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "fix determination blocked: ${evidence.detail}"
       - target: release_issue
@@ -1381,6 +1667,8 @@ states:
           gates.kind_route.exit_code: 66
           gates.kind_unchanged.exit_code: 1
           kind_status: blocked
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "fix determination blocked: ${evidence.detail}"
       - target: release_issue
@@ -1388,8 +1676,14 @@ states:
           gates.kind_route.exit_code: 2
           gates.kind_unchanged.exit_code: 2
           kind_status: blocked
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "fix determination blocked: ${evidence.detail}"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   reproduce:
     # A far-arm probe run whose unit is a fix stops here first after
@@ -1450,18 +1744,28 @@ states:
       - target: implementation
         when:
           gates.red_recorded.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: release_issue
         when:
           gates.red_recorded.exit_code: 1
           reproduce_status: blocked
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "reproduce blocked: ${evidence.detail}"
       - target: release_issue
         when:
           gates.red_recorded.exit_code: 2
           reproduce_status: blocked
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "reproduce blocked: ${evidence.detail}"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   implementation:
     # The far-arm probe's delivery for a change (see reproduce): a change
@@ -1537,6 +1841,8 @@ states:
         when:
           implementation_status: complete
           gates.on_feature_branch_impl.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       # A failed verification command judged a flake: the same lap complete
       # takes, with no code change. Evidence does not cross states, so the
       # reason reaches verification's default action only through this context
@@ -1546,27 +1852,41 @@ states:
         when:
           implementation_status: verification_rerun
           gates.on_feature_branch_impl.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           verification_rerun_request: "${evidence.rationale}"
       - target: implementation
         when:
           implementation_status: partial_tests_failing_retry
+          vars.UNIT_ENDED:
+            is_set: false
       # scope expanded mid-implementation: rewrite the plan in analysis
       - target: analysis
         when:
           implementation_status: scope_expanded_retry
+          vars.UNIT_ENDED:
+            is_set: false
       - target: decide_first
         when:
           implementation_status: partial_tests_failing_escalate
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "implementation blocked: ${evidence.rationale}"
           decide_origin: implementation
       - target: decide_first
         when:
           implementation_status: blocked
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "implementation blocked: ${evidence.rationale}"
           decide_origin: implementation
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   changed_paths_record:
     # Mechanical, and normally invisible. The action writes changed_paths.txt
@@ -1624,16 +1944,26 @@ states:
       - target: issue_type_routing
         when:
           gates.changed_paths_recorded.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: issue_type_routing
         when:
           gates.changed_paths_recorded.exit_code: 1
           paths_status: override
+          vars.UNIT_ENDED:
+            is_set: false
       - target: release_issue
         when:
           gates.changed_paths_recorded.exit_code: 1
           paths_status: blocked
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "changed_paths_record blocked: ${evidence.detail}"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   issue_type_routing:
     # The one place /work-on asks for the issue's type. A single field, so the
@@ -1683,10 +2013,14 @@ states:
       - target: review_level_check
         when:
           gates.code_route.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: review_level_check
         when:
           gates.code_route.exit_code: 1
           issue_type: code
+          vars.UNIT_ENDED:
+            is_set: false
       # Every edge into verification_ready (the go point in front of
       # verification) from another state has a twin into
       # verification_deferred, split on VERIFICATION; see that state's comment.
@@ -1696,33 +2030,49 @@ states:
           issue_type: docs
           gates.has_commits.exit_code: 0
           vars.VERIFICATION: local
+          vars.UNIT_ENDED:
+            is_set: false
       - target: verification_deferred
         when:
           gates.code_route.exit_code: 1
           issue_type: docs
           gates.has_commits.exit_code: 0
           vars.VERIFICATION: hosted-ci
+          vars.UNIT_ENDED:
+            is_set: false
       - target: verification_plan
         when:
           gates.code_route.exit_code: 1
           issue_type: docs
           gates.has_commits.exit_code: 0
           vars.VERIFICATION: auto
+          vars.UNIT_ENDED:
+            is_set: false
       - target: verification_ready
         when:
           gates.code_route.exit_code: 1
           issue_type: task
           vars.VERIFICATION: local
+          vars.UNIT_ENDED:
+            is_set: false
       - target: verification_deferred
         when:
           gates.code_route.exit_code: 1
           issue_type: task
           vars.VERIFICATION: hosted-ci
+          vars.UNIT_ENDED:
+            is_set: false
       - target: verification_plan
         when:
           gates.code_route.exit_code: 1
           issue_type: task
           vars.VERIFICATION: auto
+          vars.UNIT_ENDED:
+            is_set: false
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   review_level_check:
     # Between the issue-type question and the first panel of a code change, on
@@ -1803,20 +2153,32 @@ states:
         when:
           gates.level_floor.exit_code: 0
           gates.level_route.exit_code: 11
+          vars.UNIT_ENDED:
+            is_set: false
       - target: scrutiny
         when:
           gates.level_floor.exit_code: 0
           gates.level_route.exit_code: 12
+          vars.UNIT_ENDED:
+            is_set: false
       - target: scrutiny
         when:
           gates.level_floor.exit_code: 0
           gates.level_route.exit_code: 13
+          vars.UNIT_ENDED:
+            is_set: false
       - target: release_issue
         when:
           gates.level_floor.exit_code: 1
           level_status: blocked
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "review level check blocked: ${evidence.detail}"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   scrutiny:
     # Decides, before anything is spawned, what this round runs (#590).
@@ -1940,6 +2302,8 @@ states:
       - target: review
         when:
           gates.scrutiny_carried.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       # The round is recorded and no seat is blocking: koto advances.
       - target: review
         when:
@@ -1947,17 +2311,23 @@ states:
           gates.scrutiny_verdict.exit_code: 0
           gates.scrutiny_recorded.exit_code: 0
           gates.has_commits.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: implementation
         when:
           gates.scrutiny_carried.exit_code: 1
           gates.scrutiny_verdict.exit_code: 1
           scrutiny_outcome: blocking_retry
           gates.scrutiny_recorded.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: release_issue
         when:
           gates.scrutiny_carried.exit_code: 1
           gates.scrutiny_verdict.exit_code: 1
           scrutiny_outcome: blocking_escalate
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: ${evidence.failure_reason}
       - target: release_issue
@@ -1965,8 +2335,14 @@ states:
           gates.scrutiny_carried.exit_code: 1
           gates.scrutiny_verdict.exit_code: 2
           scrutiny_outcome: blocking_escalate
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: ${evidence.failure_reason}
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   review:
     # The same seat decision as scrutiny's, for this panel, and the same
@@ -2041,23 +2417,31 @@ states:
           gates.level_unchanged.exit_code: 0
           vars.REVIEW_LEVEL: standard
           vars.VERIFICATION: local
+          vars.UNIT_ENDED:
+            is_set: false
       - target: verification_deferred
         when:
           gates.review_carried.exit_code: 0
           gates.level_unchanged.exit_code: 0
           vars.REVIEW_LEVEL: standard
           vars.VERIFICATION: hosted-ci
+          vars.UNIT_ENDED:
+            is_set: false
       - target: verification_plan
         when:
           gates.review_carried.exit_code: 0
           gates.level_unchanged.exit_code: 0
           vars.REVIEW_LEVEL: standard
           vars.VERIFICATION: auto
+          vars.UNIT_ENDED:
+            is_set: false
       - target: qa_validation
         when:
           gates.review_carried.exit_code: 0
           gates.level_unchanged.exit_code: 0
           vars.REVIEW_LEVEL: full
+          vars.UNIT_ENDED:
+            is_set: false
       # An audited light run (light_review's audited routes) reaches review
       # at light and goes on to QA, as a full run does.
       - target: qa_validation
@@ -2065,11 +2449,15 @@ states:
           gates.review_carried.exit_code: 0
           gates.level_unchanged.exit_code: 0
           vars.REVIEW_LEVEL: light
+          vars.UNIT_ENDED:
+            is_set: false
       - target: qa_validation
         when:
           gates.review_carried.exit_code: 0
           gates.level_unchanged.exit_code: 0
           vars.REVIEW_LEVEL:
+            is_set: false
+          vars.UNIT_ENDED:
             is_set: false
       # The round is recorded and no seat is blocking: koto advances.
       - target: verification_ready
@@ -2080,6 +2468,8 @@ states:
           gates.level_unchanged.exit_code: 0
           vars.REVIEW_LEVEL: standard
           vars.VERIFICATION: local
+          vars.UNIT_ENDED:
+            is_set: false
       - target: verification_deferred
         when:
           gates.review_carried.exit_code: 1
@@ -2088,6 +2478,8 @@ states:
           gates.level_unchanged.exit_code: 0
           vars.REVIEW_LEVEL: standard
           vars.VERIFICATION: hosted-ci
+          vars.UNIT_ENDED:
+            is_set: false
       - target: verification_plan
         when:
           gates.review_carried.exit_code: 1
@@ -2096,6 +2488,8 @@ states:
           gates.level_unchanged.exit_code: 0
           vars.REVIEW_LEVEL: standard
           vars.VERIFICATION: auto
+          vars.UNIT_ENDED:
+            is_set: false
       - target: qa_validation
         when:
           gates.review_carried.exit_code: 1
@@ -2103,6 +2497,8 @@ states:
           gates.review_recorded.exit_code: 0
           gates.level_unchanged.exit_code: 0
           vars.REVIEW_LEVEL: full
+          vars.UNIT_ENDED:
+            is_set: false
       - target: qa_validation
         when:
           gates.review_carried.exit_code: 1
@@ -2110,6 +2506,8 @@ states:
           gates.review_recorded.exit_code: 0
           gates.level_unchanged.exit_code: 0
           vars.REVIEW_LEVEL: light
+          vars.UNIT_ENDED:
+            is_set: false
       - target: qa_validation
         when:
           gates.review_carried.exit_code: 1
@@ -2118,17 +2516,23 @@ states:
           gates.level_unchanged.exit_code: 0
           vars.REVIEW_LEVEL:
             is_set: false
+          vars.UNIT_ENDED:
+            is_set: false
       - target: implementation
         when:
           gates.review_carried.exit_code: 1
           gates.review_verdict.exit_code: 1
           review_outcome: blocking_retry
           gates.review_recorded.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: release_issue
         when:
           gates.review_carried.exit_code: 1
           gates.review_verdict.exit_code: 1
           review_outcome: blocking_escalate
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: ${evidence.failure_reason}
       - target: release_issue
@@ -2136,8 +2540,14 @@ states:
           gates.review_carried.exit_code: 1
           gates.review_verdict.exit_code: 2
           review_outcome: blocking_escalate
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: ${evidence.failure_reason}
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   qa_validation:
     # The same seat decision as scrutiny's, for this panel, and the same
@@ -2191,14 +2601,20 @@ states:
         when:
           gates.qa_carried.exit_code: 0
           vars.VERIFICATION: local
+          vars.UNIT_ENDED:
+            is_set: false
       - target: verification_deferred
         when:
           gates.qa_carried.exit_code: 0
           vars.VERIFICATION: hosted-ci
+          vars.UNIT_ENDED:
+            is_set: false
       - target: verification_plan
         when:
           gates.qa_carried.exit_code: 0
           vars.VERIFICATION: auto
+          vars.UNIT_ENDED:
+            is_set: false
       # The round is recorded and the tester is not blocking: koto advances.
       - target: verification_ready
         when:
@@ -2206,29 +2622,39 @@ states:
           gates.qa_verdict.exit_code: 0
           gates.qa_recorded.exit_code: 0
           vars.VERIFICATION: local
+          vars.UNIT_ENDED:
+            is_set: false
       - target: verification_deferred
         when:
           gates.qa_carried.exit_code: 1
           gates.qa_verdict.exit_code: 0
           gates.qa_recorded.exit_code: 0
           vars.VERIFICATION: hosted-ci
+          vars.UNIT_ENDED:
+            is_set: false
       - target: verification_plan
         when:
           gates.qa_carried.exit_code: 1
           gates.qa_verdict.exit_code: 0
           gates.qa_recorded.exit_code: 0
           vars.VERIFICATION: auto
+          vars.UNIT_ENDED:
+            is_set: false
       - target: implementation
         when:
           gates.qa_carried.exit_code: 1
           gates.qa_verdict.exit_code: 1
           qa_outcome: blocking_retry
           gates.qa_recorded.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: release_issue
         when:
           gates.qa_carried.exit_code: 1
           gates.qa_verdict.exit_code: 1
           qa_outcome: blocking_escalate
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: ${evidence.failure_reason}
       - target: release_issue
@@ -2236,8 +2662,14 @@ states:
           gates.qa_carried.exit_code: 1
           gates.qa_verdict.exit_code: 2
           qa_outcome: blocking_escalate
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: ${evidence.failure_reason}
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   light_review:
     # The `light` review level's one panel: a single reviewer seat, in place of
@@ -2364,6 +2796,8 @@ states:
           gates.light_escalate.exit_code: 1
           gates.audited.exit_code: 1
           vars.VERIFICATION: local
+          vars.UNIT_ENDED:
+            is_set: false
       - target: verification_deferred
         when:
           gates.light_carried.exit_code: 0
@@ -2372,6 +2806,8 @@ states:
           gates.light_escalate.exit_code: 1
           gates.audited.exit_code: 1
           vars.VERIFICATION: hosted-ci
+          vars.UNIT_ENDED:
+            is_set: false
       - target: verification_plan
         when:
           gates.light_carried.exit_code: 0
@@ -2380,6 +2816,8 @@ states:
           gates.light_escalate.exit_code: 1
           gates.audited.exit_code: 1
           vars.VERIFICATION: auto
+          vars.UNIT_ENDED:
+            is_set: false
       # The round is recorded and the seat is not blocking: koto advances.
       - target: verification_ready
         when:
@@ -2392,6 +2830,8 @@ states:
           gates.light_escalate.exit_code: 1
           gates.audited.exit_code: 1
           vars.VERIFICATION: local
+          vars.UNIT_ENDED:
+            is_set: false
       - target: verification_deferred
         when:
           gates.light_carried.exit_code: 1
@@ -2403,6 +2843,8 @@ states:
           gates.light_escalate.exit_code: 1
           gates.audited.exit_code: 1
           vars.VERIFICATION: hosted-ci
+          vars.UNIT_ENDED:
+            is_set: false
       - target: verification_plan
         when:
           gates.light_carried.exit_code: 1
@@ -2414,6 +2856,8 @@ states:
           gates.light_escalate.exit_code: 1
           gates.audited.exit_code: 1
           vars.VERIFICATION: auto
+          vars.UNIT_ENDED:
+            is_set: false
       # An audited run: the same two passes, on to the full panels, whatever
       # VERIFICATION says; qa_validation's routes take it to verification.
       - target: scrutiny
@@ -2423,6 +2867,8 @@ states:
           gates.light_level.exit_code: 11
           gates.light_escalate.exit_code: 1
           gates.audited.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: scrutiny
         when:
           gates.light_carried.exit_code: 1
@@ -2433,27 +2879,37 @@ states:
           gates.light_level.exit_code: 11
           gates.light_escalate.exit_code: 1
           gates.audited.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       # The seat escalated and the raise is in the ledger: back to the level
       # check, which keeps the raise and sends the run to scrutiny.
       - target: review_level_check
         when:
           light_outcome: escalate
           gates.light_level.exit_code: 12
+          vars.UNIT_ENDED:
+            is_set: false
       - target: review_level_check
         when:
           light_outcome: escalate
           gates.light_level.exit_code: 13
+          vars.UNIT_ENDED:
+            is_set: false
       - target: implementation
         when:
           gates.light_carried.exit_code: 1
           gates.light_verdict.exit_code: 1
           light_outcome: blocking_retry
           gates.light_recorded.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: release_issue
         when:
           gates.light_carried.exit_code: 1
           gates.light_verdict.exit_code: 1
           light_outcome: blocking_escalate
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: ${evidence.failure_reason}
       - target: release_issue
@@ -2461,8 +2917,14 @@ states:
           gates.light_carried.exit_code: 1
           gates.light_verdict.exit_code: 2
           light_outcome: blocking_escalate
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: ${evidence.failure_reason}
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   verification_plan:
     # A hold here ends when the map's owner fixes the map or the workflows and
@@ -2540,24 +3002,40 @@ states:
       - target: verification_deferred
         when:
           gates.verification_route_plan.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: verification_ready
         when:
           gates.verification_route_plan.exit_code: 1
+          vars.UNIT_ENDED:
+            is_set: false
       - target: verification_deferred
         when:
           gates.verification_route_plan.exit_code: 3
+          vars.UNIT_ENDED:
+            is_set: false
       - target: verification_deferred
         when:
           gates.verification_route_plan.exit_code: 2
+          vars.UNIT_ENDED:
+            is_set: false
       - target: verification_deferred
         when:
           gates.verification_route_plan.exit_code: -1
+          vars.UNIT_ENDED:
+            is_set: false
       - target: release_issue
         when:
           gates.verification_route_plan.exit_code: 5
           plan_status: blocked
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "verification_plan blocked: ${evidence.detail}"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   verification_ready:
     # The host's turn is handed out outside koto, by a person's or a
@@ -2606,11 +3084,19 @@ states:
       - target: verification
         when:
           verification_go: go
+          vars.UNIT_ENDED:
+            is_set: false
       - target: release_issue
         when:
           verification_go: blocked
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "verification not started: ${evidence.detail}"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   verification:
     # No wait marker: the agent waits out the pool's queue and the running
@@ -2877,30 +3363,42 @@ states:
       - target: pass_counting
         when:
           gates.verification_verdict.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: implementation
         when:
           gates.verification_verdict.exit_code: 1
+          vars.UNIT_ENDED:
+            is_set: false
       # No result and no run in flight for this head: back to the go point,
       # whose go re-enters and starts --start for the current head.
       - target: verification_ready
         when:
           gates.verification_verdict.exit_code: 6
+          vars.UNIT_ENDED:
+            is_set: false
       # The third try in a row launched no supervisor (exit 7): no edge here
       # is gate-only, so the state holds until blocked ends the run.
       - target: release_issue
         when:
           gates.verification_verdict.exit_code: 7
           verification_status: blocked
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "verification blocked, the launcher started no run in 3 tries: ${evidence.detail}"
       - target: release_issue
         when:
           gates.verification_verdict.exit_code: 3
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "verification: no verification map at the merge-base, a map that does not parse, or a map that selects nothing for this change (fail closed). The finding names which; the result is in context as verification_results.json."
       - target: release_issue
         when:
           gates.verification_verdict.exit_code: 4
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "verification: a command needs a person, timed out with the hosted-of-record route closed, grew past max_procs, could not start, or the tree had uncommitted changes to tracked files (fail closed). The finding names which; the result is in context as verification_results.json."
       # The timed-out hold (exit 5). No edge here is gate-only, so with no
@@ -2911,16 +3409,22 @@ states:
           gates.verification_route.exit_code: 0
           gates.route_reason_given.exit_code: 0
           verification_status: hosted_of_record
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           hosted_route_reason: "${evidence.detail}"
       - target: implementation
         when:
           gates.verification_verdict.exit_code: 5
           verification_status: fix
+          vars.UNIT_ENDED:
+            is_set: false
       - target: release_issue
         when:
           gates.verification_verdict.exit_code: 5
           verification_status: blocked
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "verification blocked at the timed-out hold: ${evidence.detail}"
       # A re-run at the hold: back to verification, whose default action
@@ -2931,12 +3435,16 @@ states:
           gates.verification_verdict.exit_code: 5
           gates.route_reason_given.exit_code: 0
           verification_status: rerun
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           verification_rerun_request: "${evidence.detail}"
       - target: release_issue
         when:
           gates.verification_verdict.exit_code: 75
           verification_status: blocked
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "verification blocked: ${evidence.detail}"
       # A re-run read while a suite still runs (after --archive with none
@@ -2949,20 +3457,30 @@ states:
           gates.verification_verdict.exit_code: 75
           gates.route_reason_given.exit_code: 0
           verification_status: rerun
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           verification_rerun_request: "${evidence.detail}"
       - target: release_issue
         when:
           gates.verification_verdict.exit_code: 2
           verification_status: blocked
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "verification blocked: ${evidence.detail}"
       - target: release_issue
         when:
           gates.verification_verdict.exit_code: -1
           verification_status: blocked
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "verification blocked: ${evidence.detail}"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   verification_deferred:
     # Where a VERIFICATION=hosted-ci run goes instead of verification (#1012),
@@ -3029,12 +3547,16 @@ states:
           vars.VERIFICATION: hosted-ci
           vars.VERIFICATION_DEFERRAL_REASON:
             is_set: true
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           verification_deferral: "{{VERIFICATION_DEFERRAL_REASON}}"
       - target: release_issue
         when:
           vars.VERIFICATION: hosted-ci
           vars.VERIFICATION_DEFERRAL_REASON:
+            is_set: false
+          vars.UNIT_ENDED:
             is_set: false
         context_assignments:
           failure_reason: "verification_deferred: VERIFICATION=hosted-ci was chosen without VERIFICATION_DEFERRAL_REASON. A deferral to hosted CI needs a stated reason, and the variable is fixed at init: start the run again with both, or without the deferral."
@@ -3043,26 +3565,38 @@ states:
         when:
           vars.VERIFICATION: auto
           gates.deferral_reason.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           verification_deferral: "hosted twins cover every selected command"
       - target: pass_counting
         when:
           vars.VERIFICATION: auto
           gates.deferral_reason.exit_code: 4
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           verification_deferral: "no verification map: hosted CI is the build of record"
       - target: pass_counting
         when:
           vars.VERIFICATION: auto
           gates.deferral_reason.exit_code: 3
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           verification_deferral: "no verification: the repository has no verification map, no pull-request workflow known to reach the change and no test entry point"
       - target: pass_counting
         when:
           vars.VERIFICATION: auto
           gates.deferral_reason.exit_code: 1
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           verification_deferral: "the verification plan could not decide: hosted CI is the build of record"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   verification_hosted:
     # The recording step of the hosted-of-record route, entered only from
@@ -3133,30 +3667,46 @@ states:
       - target: pass_counting
         when:
           gates.hosted_record_valid.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: verification_ready
         when:
           gates.hosted_record_valid.exit_code: 1
           vars.VERIFICATION: local
+          vars.UNIT_ENDED:
+            is_set: false
       - target: verification_deferred
         when:
           gates.hosted_record_valid.exit_code: 1
           vars.VERIFICATION: hosted-ci
+          vars.UNIT_ENDED:
+            is_set: false
       - target: verification_plan
         when:
           gates.hosted_record_valid.exit_code: 1
           vars.VERIFICATION: auto
+          vars.UNIT_ENDED:
+            is_set: false
       - target: release_issue
         when:
           gates.hosted_record_valid.exit_code: 2
           hosted_status: blocked
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "verification_hosted blocked: ${evidence.detail}"
       - target: release_issue
         when:
           gates.hosted_record_valid.exit_code: -1
           hosted_status: blocked
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "verification_hosted blocked: ${evidence.detail}"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   pass_counting:
     # Entered only after a check passed: verification's exit 0, a recorded
@@ -3188,11 +3738,12 @@ states:
     #                  already went back once with no panel on record, a docs
     #                  or task route that never reaches one.
     #                  A pass (exit 0) records the head it counted at as the
-    #                  context key counted_head, here and at pr_precheck and
+    #                  context key counted_head, here and at pr_precheck,
+    #                  pr_creation (shared_tests_counted) and
     #                  ci_pass_counting alike. /execute's ci_monitor reads
-    #                  the newest one its children and fix rounds recorded
-    #                  (ci-fix-tests.sh) to tell whether a CI fix changed a
-    #                  test no panel judged.
+    #                  each one its children and fix rounds recorded, with
+    #                  the start of the same run (ci-fix-tests.sh), to tell
+    #                  whether a CI fix changed a test no panel judged.
     #
     # A test edited after the panels judged can be cleared here, by one
     # judgment instead of another lap through every panel: a fresh helper that
@@ -3235,7 +3786,7 @@ states:
       # here however its tests were judged. Both can count every edited test
       # (fix_green only for a fix proved by observations), and 228 of them
       # took about 26 s of processor time, so a busy machine outruns 30 s.
-      # tests_still_counted and ci_pass_counting's two gates carry the same
+      # tests_still_counted, shared_tests_counted and ci_pass_counting's two gates carry the same
       # limit.
       #   test: skills/work-on/scripts/ci-passing-timeout_test.sh
       fix_green:
@@ -3269,9 +3820,13 @@ states:
         when:
           gates.fix_green.exit_code: 0
           gates.tests_counted.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: release_issue
         when:
           gates.tests_counted.exit_code: 3
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "pass_counting: an edited test or observation pair is still due for a panel or under an open adverse finding, and nothing can clear it any more: the panel retry budget is spent and the edit can't be judged in place (test-change.sh status says why), or the run already went back once and still reached no panel. The panels' record is in context as verdict_ledger.json."
       - target: implementation
@@ -3279,29 +3834,41 @@ states:
           gates.tests_counted.exit_code: 0
           gates.fix_green.exit_code: 1
           counting_status: green_failed
+          vars.UNIT_ENDED:
+            is_set: false
       - target: implementation
         when:
           gates.tests_counted.exit_code: 1
           gates.fix_green.exit_code: 1
           counting_status: green_failed
+          vars.UNIT_ENDED:
+            is_set: false
       - target: implementation
         when:
           gates.tests_counted.exit_code: 1
           counting_status: declined
+          vars.UNIT_ENDED:
+            is_set: false
       - target: implementation
         when:
           gates.tests_counted.exit_code: 1
           counting_status: test_gap
+          vars.UNIT_ENDED:
+            is_set: false
       - target: implementation
         when:
           gates.tests_counted.exit_code: 0
           gates.fix_green.exit_code: 1
           counting_status: test_gap
+          vars.UNIT_ENDED:
+            is_set: false
       - target: release_issue
         when:
           gates.tests_counted.exit_code: 0
           gates.fix_green.exit_code: 1
           counting_status: blocked
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "pass_counting blocked: ${evidence.detail}"
       - target: release_issue
@@ -3309,20 +3876,30 @@ states:
           gates.tests_counted.exit_code: 0
           gates.fix_green.exit_code: 2
           counting_status: blocked
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "pass_counting blocked: ${evidence.detail}"
       - target: release_issue
         when:
           gates.tests_counted.exit_code: 1
           counting_status: blocked
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "pass_counting blocked: ${evidence.detail}"
       - target: release_issue
         when:
           gates.tests_counted.exit_code: 2
           counting_status: blocked
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "pass_counting blocked: ${evidence.detail}"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   finalization:
     gates:
@@ -3415,10 +3992,14 @@ states:
       - target: implementation
         when:
           finalization_status: issues_found
+          vars.UNIT_ENDED:
+            is_set: false
       - target: check_exit
         when:
           finalization_status: check_unsatisfiable
           gates.commit_convention.exit_code: 1
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "check_exit at finalization: commit_convention could not be satisfied: ${evidence.check_exit_reason}"
       # ready_for_pr requires the summary artifact AND (implicitly) that verification
@@ -3441,6 +4022,8 @@ states:
           gates.cleanup_referent.exit_code: 0
           gates.diagram_referent.exit_code: 0
           gates.commit_convention.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: pr_precheck
         when:
           finalization_status: ready_for_pr
@@ -3451,6 +4034,8 @@ states:
           gates.cleanup_referent.exit_code: 0
           gates.diagram_referent.exit_code: 0
           gates.commit_convention.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: pr_precheck
         when:
           finalization_status: ready_for_pr
@@ -3461,6 +4046,8 @@ states:
           gates.cleanup_referent.exit_code: 0
           gates.diagram_referent.exit_code: 0
           gates.commit_convention.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: pr_precheck
         when:
           finalization_status: ready_for_pr
@@ -3471,6 +4058,8 @@ states:
           gates.cleanup_referent.exit_code: 0
           gates.diagram_referent.exit_code: 0
           gates.commit_convention.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       # deferral must be a surfaced human decision, never a clean self-report (Decision E).
       # A deferral asked for here is a new one: the arrival and question an
       # earlier deferral was settled on are cleared, so answer_cited can't
@@ -3478,9 +4067,15 @@ states:
       - target: deferral_approval
         when:
           finalization_status: deferral_requested
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           decide_arrival: none
           decide_question: none
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   deferral_approval:
     # Blocking human-approval gate for a deferred acceptance criterion (Decision E,
@@ -3560,6 +4155,8 @@ states:
           gates.diagram_referent.exit_code: 0
           gates.commit_convention.exit_code: 0
           gates.answer_cited.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: pr_precheck
         when:
           approval_decision: approved
@@ -3571,6 +4168,8 @@ states:
           gates.diagram_referent.exit_code: 0
           gates.commit_convention.exit_code: 0
           gates.answer_cited.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: pr_precheck
         when:
           approval_decision: approved
@@ -3582,6 +4181,8 @@ states:
           gates.diagram_referent.exit_code: 0
           gates.commit_convention.exit_code: 0
           gates.answer_cited.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: pr_precheck
         when:
           approval_decision: approved
@@ -3593,17 +4194,27 @@ states:
           gates.diagram_referent.exit_code: 0
           gates.commit_convention.exit_code: 0
           gates.answer_cited.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: release_issue
         when:
           approval_decision: rejected
           gates.answer_cited.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "deferral rejected by human: ${evidence.deferral_detail}"
       - target: decide_first
         when:
           approval_decision: needs_answer
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           decide_origin: deferral_approval
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   # decide_first stands in front of every covered exit: the ten edges above
   # that used to end the run at done_blocked or validation_exit when it could
@@ -3686,6 +4297,8 @@ states:
         when:
           decide_outcome: raised
           gates.attempt_recorded.exit_code: 3
+          vars.UNIT_ENDED:
+            is_set: false
       - target: analysis
         when:
           decide_outcome: decided
@@ -3693,6 +4306,8 @@ states:
           gates.attempt_recorded.exit_code: 0
           gates.decide_from.exit_code: 10
           gates.decide_laps.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: implementation
         when:
           decide_outcome: decided
@@ -3700,6 +4315,8 @@ states:
           gates.attempt_recorded.exit_code: 0
           gates.decide_from.exit_code: 11
           gates.decide_laps.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: introspection
         when:
           decide_outcome: decided
@@ -3707,6 +4324,8 @@ states:
           gates.attempt_recorded.exit_code: 0
           gates.decide_from.exit_code: 12
           gates.decide_laps.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: task_validation
         when:
           decide_outcome: decided
@@ -3714,6 +4333,8 @@ states:
           gates.attempt_recorded.exit_code: 0
           gates.decide_from.exit_code: 13
           gates.decide_laps.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: post_research_validation
         when:
           decide_outcome: decided
@@ -3721,6 +4342,8 @@ states:
           gates.attempt_recorded.exit_code: 0
           gates.decide_from.exit_code: 14
           gates.decide_laps.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: plan_validation
         when:
           decide_outcome: decided
@@ -3728,6 +4351,8 @@ states:
           gates.attempt_recorded.exit_code: 0
           gates.decide_from.exit_code: 15
           gates.decide_laps.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: deferral_approval
         when:
           decide_outcome: decided
@@ -3735,24 +4360,32 @@ states:
           gates.attempt_recorded.exit_code: 0
           gates.decide_from.exit_code: 16
           gates.decide_laps.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: release_issue
         when:
           decide_outcome: decided
           decided_next: stop
           gates.attempt_recorded.exit_code: 0
           gates.decide_from.exit_code: 10
+          vars.UNIT_ENDED:
+            is_set: false
       - target: release_issue
         when:
           decide_outcome: decided
           decided_next: stop
           gates.attempt_recorded.exit_code: 0
           gates.decide_from.exit_code: 11
+          vars.UNIT_ENDED:
+            is_set: false
       - target: release_issue
         when:
           decide_outcome: decided
           decided_next: stop
           gates.attempt_recorded.exit_code: 0
           gates.decide_from.exit_code: 12
+          vars.UNIT_ENDED:
+            is_set: false
       - target: exit_closing
         when:
           decide_outcome: decided
@@ -3760,6 +4393,8 @@ states:
           gates.attempt_recorded.exit_code: 0
           gates.decide_from.exit_code: 13
           gates.is_child.exit_code: 1
+          vars.UNIT_ENDED:
+            is_set: false
       - target: exit_closing
         when:
           decide_outcome: decided
@@ -3767,6 +4402,8 @@ states:
           gates.attempt_recorded.exit_code: 0
           gates.decide_from.exit_code: 14
           gates.is_child.exit_code: 1
+          vars.UNIT_ENDED:
+            is_set: false
       - target: exit_closing
         when:
           decide_outcome: decided
@@ -3774,6 +4411,8 @@ states:
           gates.attempt_recorded.exit_code: 0
           gates.decide_from.exit_code: 15
           gates.is_child.exit_code: 1
+          vars.UNIT_ENDED:
+            is_set: false
       - target: validation_exit
         when:
           decide_outcome: decided
@@ -3781,6 +4420,8 @@ states:
           gates.attempt_recorded.exit_code: 0
           gates.decide_from.exit_code: 13
           gates.is_child.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: validation_exit
         when:
           decide_outcome: decided
@@ -3788,6 +4429,8 @@ states:
           gates.attempt_recorded.exit_code: 0
           gates.decide_from.exit_code: 14
           gates.is_child.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: validation_exit
         when:
           decide_outcome: decided
@@ -3795,6 +4438,12 @@ states:
           gates.attempt_recorded.exit_code: 0
           gates.decide_from.exit_code: 15
           gates.is_child.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   # waiting_record names the question the run waits on. Its default action
   # (decide-first-gate.sh --record-question) clears decide_question and
@@ -3819,12 +4468,20 @@ states:
       - target: done_waiting
         when:
           gates.question_recorded.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       # The question was answered or withdrawn between `raised` and this
       # state: back to decide_first, which reads the answer or the withdrawal.
       # The edge writes no decide_origin, so the arrival is the same one.
       - target: decide_first
         when:
           gates.question_recorded.exit_code: 1
+          vars.UNIT_ENDED:
+            is_set: false
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   # The run is waiting on the question it raised at decide_first. failure is
   # true so a caller not taught this terminal reads it as it reads a blocked
@@ -3939,6 +4596,8 @@ states:
         when:
           precheck_status: check_unsatisfiable
           gates.branch_docs_visibility.exit_code: 1
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "check_exit at pr_precheck: branch_docs_visibility could not be satisfied: ${evidence.check_exit_reason}"
       - target: probe_near
@@ -3947,6 +4606,8 @@ states:
           gates.branch_docs_visibility.exit_code: 0
           gates.tests_still_counted.exit_code: 0
           gates.probe_value_absent.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: probe_near
         when:
           gates.on_feature_branch_pr.exit_code: 1
@@ -3954,22 +4615,34 @@ states:
           gates.branch_docs_visibility.exit_code: 0
           gates.tests_still_counted.exit_code: 0
           gates.probe_value_absent.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: pass_counting
         when:
           precheck_status: recount
           gates.tests_still_counted.exit_code: 1
+          vars.UNIT_ENDED:
+            is_set: false
       # A spent retry budget (status exit 3) recounts too: pass_counting's
       # own exit-3 edge then ends the run at done_blocked with its reason.
       - target: pass_counting
         when:
           precheck_status: recount
           gates.tests_still_counted.exit_code: 3
+          vars.UNIT_ENDED:
+            is_set: false
       - target: release_issue
         when:
           gates.on_feature_branch_pr.exit_code: 1
           precheck_status: blocked
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "pr_precheck blocked: ${evidence.detail}"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   # The probe's near-arm text, captured as PROBE_NEAR_RULE for the
   # pr_creation directive: the rule's full text for a near run, the empty
@@ -3981,6 +4654,13 @@ states:
       capture_allow_empty: true
     transitions:
       - target: pr_creation
+        when:
+          vars.UNIT_ENDED:
+            is_set: false
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   pr_creation:
     # A near-arm run's probe rule ends this state's directive, recorded as
@@ -4140,6 +4820,15 @@ states:
       pr_url_exact:
         type: command
         command: 'test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/check-pr-url.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/work-on/scripts/check-pr-url.sh" "{{SESSION_DIR}}/koto-{{SESSION_NAME}}.state.jsonl"'
+      # A child on /execute's shared branch ends here, so this is its last
+      # count: test-change.sh status once more, as pr_precheck ran it. A commit
+      # made since then that edits a test holds `shared`, and goes back to
+      # pass_counting. Without SHARED_BRANCH it is 0 and reads nothing.
+      # It carries pass_counting's time limit, for the same reason (#3061).
+      shared_tests_counted:
+        type: command
+        command: 'test -n "{{SHARED_BRANCH}}" || exit 0; test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/test-change.sh" || exit 2; SHIRABE_GATE_LOG="{{SESSION_DIR}}/koto-{{SESSION_NAME}}.state.jsonl" SHIRABE_GATE_NAME=shared_tests_counted "{{PLUGIN_ROOT}}/skills/work-on/scripts/test-change.sh" status "{{SESSION_NAME}}"'
+        timeout: 180
     accepts:
       pr_status:
         type: enum
@@ -4163,6 +4852,8 @@ states:
         when:
           pr_status: check_unsatisfiable
           gates.pr_body_conformant.exit_code: 1
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "check_exit at pr_creation: pr_body_conformant could not be satisfied: ${evidence.check_exit_reason}"
       # The run's one record of its pull request: done's and
@@ -4185,6 +4876,8 @@ states:
           gates.probe_value_absent.exit_code: 0
           gates.hosted_record_line.exit_code: 0
           gates.pr_url_exact.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           pr_url: "${evidence.pr_url}"
       - target: ci_monitor
@@ -4198,6 +4891,8 @@ states:
           gates.probe_value_absent.exit_code: 0
           gates.hosted_record_line.exit_code: 0
           gates.pr_url_exact.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           pr_url: "${evidence.pr_url}"
       - target: ci_monitor
@@ -4211,6 +4906,8 @@ states:
           gates.probe_value_absent.exit_code: 0
           gates.hosted_record_line.exit_code: 0
           gates.pr_url_exact.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           pr_url: "${evidence.pr_url}"
       - target: ci_monitor
@@ -4224,6 +4921,8 @@ states:
           gates.probe_value_absent.exit_code: 0
           gates.hosted_record_line.exit_code: 0
           gates.pr_url_exact.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           pr_url: "${evidence.pr_url}"
       # A closing run whose body lacks the keyword stops here, and so does a
@@ -4236,6 +4935,8 @@ states:
         when:
           pr_status: created
           gates.closing_keyword.exit_code: 1
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "pr_creation: the closing_keyword gate refused the pull request for issue {{ISSUE_REPO}}#{{ISSUE_NUMBER}}. A run that closes its issue needs a closing keyword in the body (Fixes {{ISSUE_REPO}}#{{ISSUE_NUMBER}}) so the issue closes when this merges, and an issue in another repository also fails on a bare #{{ISSUE_NUMBER}}, which names this repository's issue. A run that leaves the issue open (a declared partial delivery, or a pass straight from an approved deferral) fails when the body, the title or a commit closes the issue, or when the body has no Part of {{ISSUE_REPO}}#{{ISSUE_NUMBER}}. Where check-closing-keyword.sh decided, its message names what it found and the line to write. If the pull request is right, the gate could not read it."
       # Only a run on /execute's shared branch opens no pull request of its
@@ -4249,20 +4950,49 @@ states:
           pr_status: shared
           vars.SHARED_BRANCH:
             is_set: true
+          gates.shared_tests_counted.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           result_outcome: shared_branch
           result_step: pr_creation
           result_reason: "the plan's run owns the shared pull request"
           result_artifact: ""
           result_record: ""
+      # A test edited since the last count goes back to be counted; 3, a spent
+      # retry budget, ends the run at pass_counting's own edge.
+      - target: pass_counting
+        when:
+          pr_status: shared
+          vars.SHARED_BRANCH:
+            is_set: true
+          gates.shared_tests_counted.exit_code: 1
+          vars.UNIT_ENDED:
+            is_set: false
+      - target: pass_counting
+        when:
+          pr_status: shared
+          vars.SHARED_BRANCH:
+            is_set: true
+          gates.shared_tests_counted.exit_code: 3
+          vars.UNIT_ENDED:
+            is_set: false
       - target: pr_creation
         when:
           pr_status: creation_failed_retry
+          vars.UNIT_ENDED:
+            is_set: false
       - target: release_issue
         when:
           pr_status: creation_failed_escalate
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "pr_creation failed after retries: ${evidence.pr_url}"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   # The named exit's marker state. It passes straight through to done_blocked;
   # its name is what carries a run that took the exit to an exporter such as
@@ -4273,6 +5003,13 @@ states:
   check_exit:
     transitions:
       - target: release_issue
+        when:
+          vars.UNIT_ENDED:
+            is_set: false
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   ci_monitor:
     # The run waits on CI on its pull request, recorded once pr_url is set
@@ -4474,6 +5211,8 @@ states:
           gates.probe_value_absent.exit_code: 0
           gates.hosted_settled.exit_code: 0
           gates.hosted_twins.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       # Green CI on a run that resolved to hosted CI, but a twin it resolved
       # with is gone from the default branch's map, or its job never reported
       # at the head: the commands it covered ran nowhere, so the run
@@ -4487,6 +5226,8 @@ states:
           gates.probe_value_absent.exit_code: 0
           gates.hosted_settled.exit_code: 0
           gates.hosted_twins.exit_code: 1
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           verification_twin_gone: "a hosted twin this run resolved with is gone from the default branch's verification map or workflows, or its job never reported at the head; it verifies locally"
       # Green CI with a hosted-of-record record that isn't settled goes to the
@@ -4498,6 +5239,8 @@ states:
           gates.merge_state_clean.exit_code: 0
           gates.probe_value_absent.exit_code: 0
           gates.hosted_settled.exit_code: 1
+          vars.UNIT_ENDED:
+            is_set: false
       # A DIRTY pull request stops, and stops explicitly, with a reason that
       # names the merge conflicts, whatever the CI gate reads: GitHub runs no
       # checks on one, so ci_passing can read green on an earlier head's
@@ -4508,12 +5251,16 @@ states:
         when:
           gates.ci_passing.exit_code: 0
           gates.merge_state_clean.exit_code: 1
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "ci_monitor: the pull request is DIRTY — it has merge conflicts, and GitHub creates no check-runs for one, so its CI gate means nothing here. Resolve the conflicts and re-run."
       - target: release_issue
         when:
           gates.ci_passing.exit_code: 1
           gates.merge_state_clean.exit_code: 1
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "ci_monitor: the pull request is DIRTY — it has merge conflicts, and GitHub creates no check-runs for one, so its CI gate means nothing here. Resolve the conflicts and re-run."
       # An auto run whose head got no hosted checks after the start window
@@ -4529,6 +5276,8 @@ states:
           gates.ci_passing.exit_code: 1
           gates.merge_state_clean.exit_code: 0
           gates.zero_checks_route.exit_code: 3
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           zero_checks: "the head got no hosted checks after the start window"
       # One that verified this head here, or whose plan at this head found
@@ -4543,6 +5292,8 @@ states:
           gates.probe_value_absent.exit_code: 0
           gates.hosted_settled.exit_code: 0
           gates.zero_checks_route.exit_code: 5
+          vars.UNIT_ENDED:
+            is_set: false
       # failing_fixed: the agent pushed a fix. The run comes back here rather
       # than finishing, so the gates poll CI on the new push before anything
       # can reach done: the skill promises a pull request with passing CI,
@@ -4557,14 +5308,22 @@ states:
           gates.merge_state_clean.exit_code: 0
           gates.zero_checks_route.exit_code: 0
           ci_outcome: failing_fixed
+          vars.UNIT_ENDED:
+            is_set: false
       - target: release_issue
         when:
           gates.ci_passing.exit_code: 1
           gates.merge_state_clean.exit_code: 0
           gates.zero_checks_route.exit_code: 0
           ci_outcome: failing_unresolvable
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "ci_monitor: unresolvable CI failures: ${evidence.rationale}"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   hosted_record:
     # The run waits on the hosted jobs of record. Their check names aren't
@@ -4656,39 +5415,59 @@ states:
         when:
           gates.hosted_read.exit_code: 0
           gates.hosted_ready.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: verification_ready
         when:
           gates.hosted_read.exit_code: 1
           vars.VERIFICATION: local
+          vars.UNIT_ENDED:
+            is_set: false
       - target: verification_deferred
         when:
           gates.hosted_read.exit_code: 1
           vars.VERIFICATION: hosted-ci
+          vars.UNIT_ENDED:
+            is_set: false
       - target: verification_plan
         when:
           gates.hosted_read.exit_code: 1
           vars.VERIFICATION: auto
+          vars.UNIT_ENDED:
+            is_set: false
       - target: release_issue
         when:
           gates.hosted_read.exit_code: 3
+          vars.UNIT_ENDED:
+            is_set: false
       - target: release_issue
         when:
           gates.hosted_read.exit_code: 75
           hosted_status: blocked
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "hosted_record blocked: ${evidence.detail}"
       - target: release_issue
         when:
           gates.hosted_read.exit_code: 2
           hosted_status: blocked
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "hosted_record blocked: ${evidence.detail}"
       - target: release_issue
         when:
           gates.hosted_read.exit_code: -1
           hosted_status: blocked
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "hosted_record blocked: ${evidence.detail}"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   ci_pass_counting:
     # Entered only when CI passed on the open pull request (ci_monitor's
@@ -4781,6 +5560,8 @@ states:
           gates.fix_green.exit_code: 0
           gates.tests_counted.exit_code: 0
           gates.is_root.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       # A child stops here, and stops silently. It never reaches cascade_entry,
       # so it never runs the anchor search and never sees a cascade directive.
       # A child answers no leg of its own, so its result fields are written
@@ -4790,6 +5571,8 @@ states:
           gates.fix_green.exit_code: 0
           gates.tests_counted.exit_code: 0
           gates.is_root.exit_code: 1
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           result_outcome: pr_ready
           result_step: ci_pass_counting
@@ -4799,6 +5582,8 @@ states:
       - target: release_issue
         when:
           gates.tests_counted.exit_code: 3
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "ci_pass_counting: an edited test or observation pair is still due for a panel or under an open adverse finding, and nothing can clear it any more: the panel retry budget is spent and the edit can't be judged in place (test-change.sh status says why), or the run already went back once and still reached no panel. The panels' record is in context as verdict_ledger.json."
       - target: ci_monitor
@@ -4806,29 +5591,41 @@ states:
           gates.tests_counted.exit_code: 0
           gates.fix_green.exit_code: 1
           counting_status: green_failed
+          vars.UNIT_ENDED:
+            is_set: false
       - target: ci_monitor
         when:
           gates.tests_counted.exit_code: 1
           gates.fix_green.exit_code: 1
           counting_status: green_failed
+          vars.UNIT_ENDED:
+            is_set: false
       - target: ci_monitor
         when:
           gates.tests_counted.exit_code: 1
           counting_status: declined
+          vars.UNIT_ENDED:
+            is_set: false
       - target: implementation
         when:
           gates.tests_counted.exit_code: 1
           counting_status: test_gap
+          vars.UNIT_ENDED:
+            is_set: false
       - target: implementation
         when:
           gates.tests_counted.exit_code: 0
           gates.fix_green.exit_code: 1
           counting_status: test_gap
+          vars.UNIT_ENDED:
+            is_set: false
       - target: release_issue
         when:
           gates.tests_counted.exit_code: 0
           gates.fix_green.exit_code: 1
           counting_status: blocked
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "ci_pass_counting blocked: ${evidence.detail}"
       - target: release_issue
@@ -4836,20 +5633,30 @@ states:
           gates.tests_counted.exit_code: 0
           gates.fix_green.exit_code: 2
           counting_status: blocked
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "ci_pass_counting blocked: ${evidence.detail}"
       - target: release_issue
         when:
           gates.tests_counted.exit_code: 1
           counting_status: blocked
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "ci_pass_counting blocked: ${evidence.detail}"
       - target: release_issue
         when:
           gates.tests_counted.exit_code: 2
           counting_status: blocked
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "ci_pass_counting blocked: ${evidence.detail}"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   cascade_entry:
     # Decides whether this run has a document chain to finalize, and routes past
@@ -4869,7 +5676,9 @@ states:
     #   referenced by any transition is evaluated, reported, and ignored -- an
     #   anchor check that runs and decides nothing. An unconditional edge added
     #   here would also chain the state through, since koto's advance loop keys
-    #   on having a conditional transition rather than on required evidence.
+    #   on having a conditional transition rather than on required evidence. An
+    #   edge that asks only for UNIT_ENDED to be unset counts as unconditional:
+    #   every ordinary run meets it.
     #
     # The decision is delegated to find-anchor-plan.sh rather than inlined here,
     # and the three exit codes are the reason. A gate command can express a
@@ -4913,14 +5722,20 @@ states:
       - target: cascade_run
         when:
           gates.anchor_present.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: closing_check
         when:
           gates.anchor_present.exit_code: 1
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           result_route: done
       - target: release_issue
         when:
           gates.anchor_present.exit_code: 2
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: >-
             cascade_entry: could not determine whether this issue has a PLAN
@@ -4929,23 +5744,29 @@ states:
             naming the same issue) or it was not reachable at PLUGIN_ROOT.
             Run skills/work-on/scripts/find-anchor-plan.sh against the issue
             number to see which. Not skipped: a cascade may be owed.
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   cascade_run:
     # Runs the document-chain cascade and records what it actually did.
     #
-    # The three conditional transitions below are load-bearing beyond their
-    # routing. koto's advance loop chains through a state whose transitions are
-    # ALL unconditional, even when the state declares required evidence -- the
-    # guard is keyed on having a conditional transition, not on having an
-    # `accepts:` block (advance.rs:571-575, :1229-1234). execute.md's `escalate`
-    # (:457-466) is the worked counter-example: required evidence, one
-    # unconditional edge, chained straight through.
+    # The conditions on the transitions below are load-bearing beyond their
+    # routing. koto's advance loop chains through a state with an edge that
+    # needs nothing more from the agent, even when the state declares required
+    # evidence -- the guard is keyed on the transitions, not on having an
+    # `accepts:` block. The condition on UNIT_ENDED that every edge here carries
+    # is no guard, since every ordinary run meets it; what holds the state is
+    # the evidence the edges ask for beside it. execute.md's `escalate` is the
+    # worked counter-example: required evidence, one edge that asks only for
+    # UNIT_ENDED to be unset, chained straight through.
     #
-    # So collapsing these three edges into one unconditional transition -- a
-    # tempting simplification, since two of them share a target -- would let a
+    # So collapsing these edges into one that asks for no evidence -- a
+    # tempting simplification, since most of them share a target -- would let a
     # tick run the cascade and land on a terminal in the same invocation, with
-    # the agent never seeing this state's directive. The `accepts:` block would
-    # still be here and would not save it.
+    # the agent never seeing this state's directive. Neither the `accepts:`
+    # block nor the condition on UNIT_ENDED would save it.
     #
     # The evidence below is the OBSERVED post-state, not the script's account of
     # itself. `cascade_status` is what the cascade said; `post_state` is what the
@@ -4996,80 +5817,110 @@ states:
       - target: release_issue
         when:
           cascade_status: partial
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "cascade_run: cascade reported partial: ${evidence.cascade_detail}"
       - target: closing_check
         when:
           cascade_status: completed
           post_state: verified
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           result_route: done
       - target: closing_check
         when:
           cascade_status: skipped
           post_state: verified
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           result_route: done
       - target: release_issue
         when:
           cascade_status: completed
           post_state: plan_present
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "cascade_run: the PLAN is still on disk (${evidence.anchor_plan}). The cascade did not delete its anchor, whatever it reported."
       - target: release_issue
         when:
           cascade_status: completed
           post_state: no_commit
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "cascade_run: the PLAN is gone from the tree but no commit deletes it. Nothing was finalized; the work is uncommitted, not lost."
       - target: release_issue
         when:
           cascade_status: completed
           post_state: wrong_status
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "cascade_run: a chain document is not at its terminal posture. Re-run verify-cascade-commit.sh against ${evidence.anchor_plan} to see which."
       - target: release_issue
         when:
           cascade_status: completed
           post_state: not_in_commit
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "cascade_run: a chain document is terminal on disk but ABSENT from commit ${evidence.finalization_commit}. It was transitioned in the working tree and never staged, so the tree looks finished and the commit is not."
       - target: release_issue
         when:
           cascade_status: completed
           post_state: undecided
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "cascade_run: the post-state could not be determined. Not treated as success: re-run verify-cascade-commit.sh against ${evidence.anchor_plan} and read its diagnostics."
       - target: release_issue
         when:
           cascade_status: skipped
           post_state: plan_present
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "cascade_run: the PLAN is still on disk (${evidence.anchor_plan}). The cascade did not delete its anchor, whatever it reported."
       - target: release_issue
         when:
           cascade_status: skipped
           post_state: no_commit
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "cascade_run: the PLAN is gone from the tree but no commit deletes it. Nothing was finalized; the work is uncommitted, not lost."
       - target: release_issue
         when:
           cascade_status: skipped
           post_state: wrong_status
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "cascade_run: a chain document is not at its terminal posture. Re-run verify-cascade-commit.sh against ${evidence.anchor_plan} to see which."
       - target: release_issue
         when:
           cascade_status: skipped
           post_state: not_in_commit
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "cascade_run: a chain document is terminal on disk but ABSENT from commit ${evidence.finalization_commit}. It was transitioned in the working tree and never staged, so the tree looks finished and the commit is not."
       - target: release_issue
         when:
           cascade_status: skipped
           post_state: undecided
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "cascade_run: the post-state could not be determined. Not treated as success: re-run verify-cascade-commit.sh against ${evidence.anchor_plan} and read its diagnostics."
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   # A root run reaches done or done_already_complete only through here, save one
   # whose role can't be read at ci_pass_counting, which ends as a child does. A
@@ -5118,37 +5969,53 @@ states:
       - target: result_report
         when:
           gates.worktree_closed.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       # The empty value makes enter record the head again on the next lap.
       - target: ci_monitor
         when:
           closing_status: pushed
           gates.worktree_closed.exit_code: 3
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           closing_head: ""
       - target: release_issue
         when:
           closing_status: blocked
           gates.worktree_closed.exit_code: 1
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "closing_check blocked: ${evidence.closing_detail}"
       - target: release_issue
         when:
           closing_status: blocked
           gates.worktree_closed.exit_code: 2
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "closing_check blocked: ${evidence.closing_detail}"
       - target: release_issue
         when:
           closing_status: blocked
           gates.worktree_closed.exit_code: -1
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "closing_check blocked: ${evidence.closing_detail}"
       - target: release_issue
         when:
           closing_status: blocked
           gates.worktree_closed.exit_code: 3
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "closing_check blocked: ${evidence.closing_detail}"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   # A root run states its leg result's fields here before either success
   # terminal. koto refuses a submission that leaves out outcome, step or
@@ -5201,6 +6068,8 @@ states:
         when:
           outcome: pr_ready
           gates.brief_written.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           result_outcome: "${evidence.outcome}"
           result_step: "${evidence.step}"
@@ -5211,6 +6080,8 @@ states:
         when:
           outcome: already_complete
           gates.brief_written.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           result_outcome: "${evidence.outcome}"
           result_step: "${evidence.step}"
@@ -5220,24 +6091,36 @@ states:
       - target: closing_check
         when:
           gates.brief_written.exit_code: 3
+          vars.UNIT_ENDED:
+            is_set: false
       - target: release_issue
         when:
           outcome: blocked
           gates.brief_written.exit_code: 1
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "result_report: the run-end brief could not be written or checked: ${evidence.reason}"
       - target: release_issue
         when:
           outcome: blocked
           gates.brief_written.exit_code: 2
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "result_report: the run-end brief could not be written or checked: ${evidence.reason}"
       - target: release_issue
         when:
           outcome: blocked
           gates.brief_written.exit_code: -1
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "result_report: the run-end brief could not be written or checked: ${evidence.reason}"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   # result-fields.sh check: every cap holds, outcome matches the route, and a
   # done run names its pull request. 0 goes to done, 3 to
@@ -5265,17 +6148,25 @@ states:
       - target: done
         when:
           gates.result_fields.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: done_already_complete
         when:
           gates.result_fields.exit_code: 3
+          vars.UNIT_ENDED:
+            is_set: false
       - target: result_report
         when:
           result_status: resubmit
           gates.result_fields.exit_code: 1
+          vars.UNIT_ENDED:
+            is_set: false
       - target: result_report
         when:
           result_status: resubmit
           gates.result_fields.exit_code: 2
+          vars.UNIT_ENDED:
+            is_set: false
       # pr-missing is pr_creation's, not a field result_report states, so a
       # resubmit can't clear it: blocked is the way out, here and for a gate
       # that can't read the fields at all.
@@ -5283,14 +6174,22 @@ states:
         when:
           result_status: blocked
           gates.result_fields.exit_code: 1
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "result_check blocked: ${evidence.failure_reason}"
       - target: done_blocked
         when:
           result_status: blocked
           gates.result_fields.exit_code: 2
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "result_check blocked: ${evidence.failure_reason}"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   # The terminals' result is the payload koto promotes onto a caller's leg
   # (--koto-leg), so a coordinator reads it from koto's record instead of
@@ -5352,6 +6251,18 @@ states:
       outcome: skipped
       step: skipped_due_to_dep_failure
       reason: "a dependency of this unit failed"
+
+  # The unit this run was working on is over, landed another way or dropped, and
+  # the run was still open. Every state above has an edge here that only
+  # `koto next <run> --no-cleanup --to unit_ended` takes (scripts/end-unit-run.sh). It's a
+  # failure, so a parent never takes the run for finished work.
+  unit_ended:
+    terminal: true
+    failure: true
+    result:
+      outcome: unit-ended
+      step: unit_ended
+      reason: "the unit this run was working on is over"
 ---
 
 ## entry
@@ -6926,7 +7837,11 @@ There is nothing to submit. If it ever holds here, tick again with
 If `SHARED_BRANCH` is set, this child is running on the orchestrator's shared
 branch and the orchestrator owns the PR. Submit `pr_status: shared` — no PR
 creation step is needed here. `shared` advances only when `SHARED_BRANCH` is set;
-a run without it opens its own pull request.
+a run without it opens its own pull request. The `shared_tests_counted` gate counts
+the tests once more: when a commit made since `pr_precheck` edits one, the same
+`pr_status: shared` takes the run back to `pass_counting`, whose directive says how
+the panels judge it. An exit 2 means it couldn't decide: read its message, fix what
+it names, and submit `shared` again.
 
 Otherwise, read `references/phases/phase-6-pr.md` for PR format, pre-PR
 verification, and push instructions.
@@ -7660,31 +8575,9 @@ were required. This is a successful terminal state — it is not a failure.
 
 ## done_blocked
 
-Most runs that end here came through `release_issue`, those the closing check or the
-brief stopped included, and `koto rewind` can't take such a run back to where it was
-blocked: one rewind lands on `release_issue`, whose next tick ends the run here again,
-and a second rewind only returns here. Once the blocker is resolved, start a new run
-on the same branch, under another workflow name to keep this one's record, as the
-skill's **Resume** section says; leave a child of `/execute` to its parent.
-
-The new run counts the files this one left as there before it, and commits this one
-never pushed too while it adds none of its own, so its closing check names them and
-doesn't stop on them. Take what is this work's into the new run's plan, then commit and
-push it through that run. Leave a file whose owner you don't know, and never commit one
-that may hold a credential. Work that is only on this branch doesn't make the issue
-already complete.
-
-At the same commit, a new run under another workflow name doesn't know which checks
-failed or timed out in this one. Name those checks when you report why this run ended,
-and make sure each of them runs in the new run: when it skips one, run that check by
-hand. When the failure was in the change, fix it first.
-
-A blocked fix round is followed by another round, `fix-round.sh start --from` the run it
-was started for, not by a new run. When this branch's pull request has already merged,
-what is left needs a branch and an issue of its own.
-
-A run stopped at `context_injection`, `take_issue` or `result_check` came here directly:
-there one `koto rewind {{SESSION_NAME}}` goes back to that state.
+The run stopped before it finished. How to go on after a stop is in
+`"{{PLUGIN_ROOT}}/skills/work-on/references/after-a-stop.md"`, the only copy: koto shows no
+directive at a terminal state, so SKILL.md has the session read that page.
 
 ## done_waiting
 
@@ -7701,3 +8594,9 @@ work starts fresh.
 This task was skipped because a dependency failed. The parent orchestrator set
 `mode: skipped` at entry. No action needed — this terminal state records that the
 task was intentionally bypassed due to an upstream failure.
+
+## unit_ended
+
+The unit this run was working on is over, so the run was ended where it stood.
+Nothing is left to do here: the branch, the pull request and this session's
+record stay as they are.

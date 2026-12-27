@@ -320,7 +320,7 @@ fn no_printed_retry_with_the_flag_can_outlast_ten_minutes() {
         c.env("SHIRABE_KOTO_READ_TIMEOUT", "3600");
         c.output().unwrap()
     };
-    let as_it_was = "--call-timeout 10 --read-timeout 450";
+    let as_it_was = "--call-timeout 10 --read-timeout 440";
     held(&refused(&s, &long(&[])), as_it_was);
     held(&refused(&s, &long(&["--read-timeout", "540"])), as_it_was);
     // A read that stops before the write prints the other retry.
@@ -329,7 +329,7 @@ fn no_printed_retry_with_the_flag_can_outlast_ten_minutes() {
     assert_eq!(out.status.code(), Some(10), "{out:?}");
     held(
         &json(&out.stdout)["error"],
-        "--call-timeout 30 --read-timeout 170",
+        "--call-timeout 30 --read-timeout 140",
     );
     assert!(s.writes().is_empty(), "{:?}", s.writes());
 }
@@ -1558,6 +1558,180 @@ fn a_pick_is_found_by_its_header_when_the_stored_content_is_incomplete() {
         s.break_content(QUESTION, how);
         let out = s
             .cmd(&["answer", QUESTION, "--in", "manager"])
+            .env("SHIRABE_PRE_ACTION_HOOK", "off")
+            .env("CLAUDE_CODE_SESSION_ATTENDED", "1")
+            .env("CLAUDE_CODE_SESSION_ID", HID)
+            .output()
+            .unwrap();
+        stored(&s, &out);
+    }
+}
+
+#[test]
+fn a_pick_is_found_by_its_words_when_the_second_read_finds_the_content() {
+    let s = session(&[]);
+    let out = s.cmd(&["render", QUESTION]).output().unwrap();
+    let mut put = ask(CALL, QUESTION);
+    put["message"]["content"][0]["input"] = json(&out.stdout)["prompts"][0].clone();
+    write_rows(
+        &s,
+        &[
+            typed("P2", 2, "m2", "what is pending?"),
+            put,
+            picked("P2", CALL),
+        ],
+    );
+    let rendered = (s.content_reads(QUESTION), header_reads(&s));
+    s.content_not_found(QUESTION, Some(1));
+    stored(&s, &answer_with_no_call(&s));
+    assert_eq!(header_reads(&s), rendered.1, "{:?}", s.log());
+    assert_eq!(s.content_reads(QUESTION), rendered.0 + 2, "{:?}", s.log());
+}
+
+/// The reads of an `answer --call-timeout` share eleven times the limit of
+/// one call, so none may be added without raising RETRY_READ_BUDGET.
+#[test]
+fn an_answer_makes_at_most_eleven_koto_calls_before_its_write() {
+    let s = session(&[]);
+    handed_on(&s, &[moved_to(QUESTION)], Some(json!([])));
+    s.content_not_found(QUESTION, None);
+    s.write(
+        "session-list.json",
+        json!([{"id": format!("anchor-{HID}"), "kind": "anchor", "session_id": "sid-a"}])
+            .to_string(),
+    );
+    let out = s
+        .cmd(&["answer", QUESTION])
+        .env("SHIRABE_PRE_ACTION_HOOK", "off")
+        .env("CLAUDE_CODE_SESSION_ATTENDED", "1")
+        .env("CLAUDE_CODE_SESSION_ID", HID)
+        .output()
+        .unwrap();
+    let log = s.log();
+    let calls = log
+        .iter()
+        .take_while(|l| !l.starts_with("decisions answer"));
+    assert_eq!(calls.count(), 11, "{out:?} {log:#?}");
+}
+
+#[test]
+fn a_pick_is_found_by_its_header_when_the_content_is_not_found_twice() {
+    let s = session(&[]);
+    s.content_not_found(QUESTION, None);
+    stored(&s, &answer_with_no_call(&s));
+    assert_eq!(s.content_reads(QUESTION), 2, "{:?}", s.log());
+}
+
+#[test]
+fn a_pick_is_not_recorded_when_the_read_after_not_found_fails() {
+    let s = session(&[]);
+    s.content_not_found(QUESTION, Some(1));
+    s.write(
+        "fail",
+        "decisions content read|store_locked|the store is locked\n",
+    );
+    let out = answer_with_no_call(&s);
+    assert_ne!(out.status.code(), Some(0), "{out:?}");
+    let e = json(&out.stdout)["error"].clone();
+    assert_eq!(e["code"], json!("store_locked"), "{e}");
+    assert!(s.writes().is_empty(), "{:?}", s.writes());
+}
+
+/// What koto prints for a content when it has nothing to say: no bytes, or
+/// white space alone.
+const NO_ANSWER: [&str; 3] = ["", "\n", " \t\r\n"];
+
+/// `answer` with no `--call`, so the pick's prompt has to be found.
+fn answer_with_no_call(s: &Standin) -> Output {
+    s.cmd(&["answer", QUESTION, "--in", "manager"])
+        .env("SHIRABE_PRE_ACTION_HOOK", "off")
+        .env("CLAUDE_CODE_SESSION_ATTENDED", "1")
+        .env("CLAUDE_CODE_SESSION_ID", HID)
+        .output()
+        .unwrap()
+}
+
+/// A session whose question koto answers a content read for with `printed`.
+fn content_printed(printed: &str) -> Standin {
+    let s = session(&[]);
+    s.write("content/sid-solo_000000000001", printed);
+    s
+}
+
+/// The calls that read the question's prompt header.
+fn header_reads(s: &Standin) -> usize {
+    s.log()
+        .iter()
+        .filter(|l| l.starts_with("decisions show") && l.ends_with("solo 000000000001"))
+        .count()
+}
+
+#[test]
+fn a_pick_is_found_by_its_header_when_the_answer_for_the_content_is_empty() {
+    let s = content_printed("");
+    stored(&s, &answer_with_no_call(&s));
+}
+
+#[test]
+fn a_pick_is_found_by_its_header_when_the_answer_for_the_content_is_white_space() {
+    for printed in &NO_ANSWER[1..] {
+        let s = content_printed(printed);
+        stored(&s, &answer_with_no_call(&s));
+    }
+}
+
+#[test]
+fn a_pick_is_not_recorded_when_the_header_read_fails_too() {
+    for printed in NO_ANSWER {
+        let s = content_printed(printed);
+        s.write("fail", "decisions show|store_locked|the store is locked\n");
+        let out = answer_with_no_call(&s);
+        assert_ne!(out.status.code(), Some(0), "{printed:?}: {out:?}");
+        let e = json(&out.stdout)["error"].clone();
+        assert_eq!(e["code"], json!("store_locked"), "{printed:?}: {e}");
+        assert_eq!(header_reads(&s), 1, "{printed:?}: {:?}", s.log());
+        assert!(s.writes().is_empty(), "{printed:?}: {:?}", s.writes());
+    }
+}
+
+/// Only an empty answer goes on to the header: a content read koto refuses
+/// for another reason stops the command.
+#[test]
+fn a_content_read_that_fails_another_way_stops_a_pick_with_no_call_named() {
+    let s = session(&[]);
+    s.write(
+        "fail",
+        "decisions content read|store_locked|the store is locked\n",
+    );
+    let out = answer_with_no_call(&s);
+    assert_ne!(out.status.code(), Some(0), "{out:?}");
+    let e = json(&out.stdout)["error"].clone();
+    assert_eq!(e["code"], json!("store_locked"), "{e}");
+    assert_eq!(header_reads(&s), 0, "{:?}", s.log());
+    assert!(s.writes().is_empty(), "{:?}", s.writes());
+}
+
+/// A pick refused because the trust list wasn't read keeps the command that
+/// records it, with its prompt found by the header.
+#[test]
+fn a_refused_pick_keeps_its_retry_when_the_answer_for_the_content_is_empty() {
+    for printed in NO_ANSWER {
+        let s = content_printed(printed);
+        s.write("fail", "owner trust|store_locked|the store is locked\n");
+        let out = answer_with_no_call(&s);
+        assert_eq!(out.status.code(), Some(1), "{printed:?}: {out:?}");
+        let e = json(&out.stdout)["error"].clone();
+        assert_eq!(e["field"], json!("key"), "{printed:?}: {e}");
+        assert_eq!(e["owed"], json!(true), "{printed:?}: {e}");
+        let line = e["retry_command"].as_str().unwrap();
+        assert!(line.contains(CALL), "{printed:?}: {line}");
+        assert!(s.writes().is_empty(), "{printed:?}: {:?}", s.writes());
+
+        // Once the trust list is read, that command records the pick.
+        s.write("fail", "");
+        let retry: Vec<&str> = line.split(' ').skip(2).collect();
+        let out = s
+            .cmd(&retry)
             .env("SHIRABE_PRE_ACTION_HOOK", "off")
             .env("CLAUDE_CODE_SESSION_ATTENDED", "1")
             .env("CLAUDE_CODE_SESSION_ID", HID)

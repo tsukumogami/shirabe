@@ -6,9 +6,9 @@
 #
 # The commands, paths and flags are read from both skills' own files, so a
 # change to one side alone fails, and the same change made to both sides
-# passes. Two checks hold words of their own instead: check_hop_argument, as
-# said below, and parse_brief, which knows the placeholders /scope writes for
-# the ROADMAP's path.
+# passes. Three checks hold words of their own instead: check_hop_argument and
+# check_invocations, as said below, and parse_brief, which knows the
+# placeholders /scope writes for the ROADMAP's path.
 #
 #   dispatch key  /scope gives its `dispatch write` and `dispatch clear` in two
 #                 places, the Phase 2 file and the child's own hop in the
@@ -21,8 +21,9 @@
 #                 prd, design, the path in Phase 2's table: the one the hop
 #                 plan         before it leaves its document at, and one the
 #                              child takes as a document
-#                 plan         also the flags both places forward, against the
-#                              ones /plan reads
+#                 plan         also the flags both places forward, and those in
+#                              each invocation line of the template's hop,
+#                              against the ones /plan reads
 #                 all four     what the template's own hop says it passes
 #
 # The template names no path: its hops say in words that they pass the topic
@@ -30,6 +31,20 @@
 # words in the hop's "Invoke" sentence (check_hop_argument). Rewording them
 # there fails the case even if the meaning stays; the failure says which words
 # it looked for and where.
+#
+# check_invocations reads the lines under "The whole invocation depends on this
+# run's intent" in hop_plan. It holds that sentence and three rules:
+#   - The intent `none` has two lines, one with no flag and one with the flags of
+#     the "Invoke" paragraph. Every other intent has one line, with every flag
+#     /plan reads. hop_plan gives no /plan line outside that list.
+#   - A placeholder `<X flag>` in a line stands for the flags of the one forwarded
+#     bullet below the list that says "X flag". Those words are what ties the two
+#     together, so a placeholder with no such bullet, or with two, fails.
+#   - Any other placeholder that isn't a flag's value counts as an argument, and a
+#     line has to leave /plan exactly one, its document.
+# It reads which flags a line has, not what is in them. The values, which path is
+# the document, the `--` and the order of the flags are for
+# skills/scope/scripts/scope-template_test.sh, which compares the lines whole.
 #
 # scripts/lib/script-cases.py runs it from the repository root in a closed
 # environment. It calls no model. A missing tool is a failure, never a skip.
@@ -197,8 +212,117 @@ same() {
         || bad "$1 forwards the $2 [$(flat <<<"$3")], and /plan reads [$(flat <<<"$4")] ($CHILD_SKILL)"
 }
 
+# parse_plan <line> <reads> <forward>: read an invocation line as /plan does,
+# with the flags /plan reads and the bullets the template forwards. Sets
+# CARRIED to the line's flags, sorted, one a line; returns 1 once it has
+# reported what is wrong: a word it can't place, a flag with no value, or not
+# exactly one document.
+CARRIED=""
+parse_plan() {
+    local line="$1" reads="$2" forward="$3" word words name named open="" rest=0 left="" count=0
+    CARRIED=""
+    # A placeholder is one word: <that path> is read as <that_path>.
+    words=$(sed -e ':a' -e 's/\(<[^<> ]*\) \([^<>]*>\)/\1_\2/' -e 'ta' <<<"${line#/plan }")
+    set -f
+    for word in $words; do
+        if [ -n "$open" ]; then
+            case "$word" in --*) break ;; esac
+            open=""
+            continue
+        fi
+        name=""
+        if [ "$rest" -eq 0 ]; then
+            case "$word" in
+                --) rest=1; continue ;;
+                --*=*) name="${word%%=*}=V" ;;
+                --*)
+                    name=$word
+                    if grep -qxF -- "$word V" <<<"$reads"; then name="$word V"; open=$word; fi
+                    ;;
+                "<"*_flag">")
+                    name=${word#<}; name=${name%>}; name=${name//_/ }
+                    named=$(grep -F -- " $name" <<<"$forward")
+                    if [ "$(grep -c . <<<"$named")" -ne 1 ]; then
+                        set +f
+                        bad "$TEMPLATE: [$line] has the placeholder <$name>, and not exactly one bullet of the forwarded flags says \"$name\": [$(flat <<<"$named")]. Use the same words in the bullet and the placeholder"
+                        return 1
+                    fi
+                    CARRIED="$CARRIED$(spans <<<"$named" | flags)"$'\n'
+                    continue
+                    ;;
+            esac
+        fi
+        if [ -z "$name" ]; then
+            left="$left${left:+ }$word"; count=$((count + 1))
+        elif grep -qxF -- "$name" <<<"$reads"; then
+            CARRIED="$CARRIED$name"$'\n'
+        else
+            set +f
+            bad "$TEMPLATE: [$line] passes ${word%%=*}, and [$name] isn't among the flags /plan reads from /scope [$(flat <<<"$reads")] ($CHILD_SKILL)"
+            return 1
+        fi
+    done
+    set +f
+    if [ -n "$open" ]; then
+        bad "$TEMPLATE: [$line] gives $open no value"
+        return 1
+    fi
+    if [ "$count" -ne 1 ]; then
+        bad "$TEMPLATE: [$line] leaves /plan [${left//_/ }] as its document, not one argument"
+        return 1
+    fi
+    CARRIED=$(sed '/^$/d' <<<"$CARRIED" | sort)
+}
+
+# check_invocations <reads> <values> <forward> <hands>: the invocation lines of
+# hop_plan, one list item per intent, by the rules in the header. <hands> is the
+# flags of the "Invoke" paragraph.
+check_invocations() {
+    local reads="$1" values="$2" forward="$3" hands="$4" start="The whole invocation depends on this run's intent"
+    local list item intents lines line name given want stray broken seen="" call='`/plan '
+    list=$(section "$TEMPLATE" "^$start" '^(\*\*|## )' | items)
+    [ -n "$list" ] || die "$TEMPLATE no longer lists the invocations of /plan under \"$start\". If only the wording changed, change the words in scripts/cases/scope-handoff.sh"
+    [ "$(spans <<<"$HOP" | grep -c '^/plan ')" -eq "$(spans <<<"$list" | grep -c '^/plan ')" ] \
+        || bad "$TEMPLATE: hop_plan gives an invocation of /plan outside the list under \"$start\", where nothing checks its flags: [$(spans <<<"$HOP" | grep '^/plan ' | flat)]"
+    while IFS= read -r item; do
+        intents=${item%%"$call"*}
+        intents=$(spans <<<"$intents" | sort | flat)
+        if [ -z "$intents" ]; then
+            bad "$TEMPLATE: an item of the list under \"$start\" names no intent before its invocation: [$item]"
+            continue
+        fi
+        lines=$(spans <<<"$item" | grep '^/plan ')
+        given=""; broken=0
+        while IFS= read -r line; do
+            [ -n "$line" ] || continue
+            if parse_plan "$line" "$reads" "$forward"; then
+                ok "$TEMPLATE: [$line] passes only flags /plan reads"
+                given="$given[$(flat <<<"$CARRIED")]"$'\n'
+            else
+                broken=1
+            fi
+        done <<<"$lines"
+        # The text beside a line names flags too, such as the one to leave out.
+        stray=""
+        while IFS= read -r name; do
+            [ -z "$name" ] || grep -qxF -- "$name" <<<"$reads" || stray="$stray$name"$'\n'
+        done <<<"$(spans <<<"$item" | flags)"
+        [ -z "$stray" ] || bad "$TEMPLATE: the text beside the invocations for the intent [$intents] names [$(flat <<<"$stray")], and /plan reads [$(flat <<<"$reads")], where V is a value ($CHILD_SKILL)"
+        want="[$(flat <<<"$reads")]"
+        [ "$intents" != "none " ] || want="[$(flat <<<"")]"$'\n'"[$(flat <<<"$hands")]"
+        given=$(sed '/^$/d' <<<"$given" | sort); want=$(sort <<<"$want")
+        [ "$broken" -eq 1 ] || [ "$given" = "$want" ] \
+            || bad "$TEMPLATE: the invocations for the intent [$intents] carry the flags $(flat <<<"$given"), not $(flat <<<"$want") (one [] per line of the template, V a value)"
+        seen="$seen$intents"$'\n'
+    done <<<"$list"
+    seen=$(sed '/^$/d' <<<"$seen" | sort)
+    want=$(printf 'none \n%s\n' "$(flat <<<"$values")" | sort)
+    [ "$seen" = "$want" ] && ok "$TEMPLATE gives an invocation for each intent: $(flat <<<"$seen")" \
+        || bad "$TEMPLATE gives invocations for the intents [$(flat <<<"$seen")], not for [$(flat <<<"$want")]"
+}
+
 check_plan_arguments() {
-    local reads values cell forward pairs pair
+    local reads values cell forward hands pairs pair
     check_upstream
     # What /plan reads: the flags it documents for a mode, for the ROADMAP and
     # for a parent's intent and coordination.
@@ -207,7 +331,8 @@ check_plan_arguments() {
         section "$CHILD_SKILL" '^\*\*Upstream flag:\*\*' '^$'
         section "$CHILD_SKILL" '^\*\*Intent and coordination flags\*\*' '^$'
     } | sed -n 's/^- \(`--[^`]*`\).*/\1/p')
-    values=$(tr -d '`' <<<"$reads" | sed -n 's/^--intent=//p' | tr '|' '\n' | sort)
+    # The values of the one flag documented with a list of them, the intent.
+    values=$(tr -d '`' <<<"$reads" | sed -n 's/^--[a-z-]*=//p' | tr '|' '\n' | sort)
     reads=$(spans <<<"$reads" | flags)
     [ -n "$reads" ] && [ -n "$values" ] || die "$CHILD_SKILL no longer lists its flags"
 
@@ -218,10 +343,8 @@ check_plan_arguments() {
     # A bullet's first sentence states what the template forwards; what follows
     # it says what is never forwarded.
     forward=$(section "$TEMPLATE" '^\*\*Forward the run.s intent' '^When the intent is `none`' | items | sed 's/\. .*$//')
-    same "$TEMPLATE" "flags" "$({
-        section "$TEMPLATE" '^Invoke `/plan` inline' '^$'
-        printf '%s\n' "$forward"
-    } | spans | flags)" "$reads"
+    hands=$(section "$TEMPLATE" '^Invoke `/plan` inline' '^$')
+    same "$TEMPLATE" "flags" "$(printf '%s\n' "$hands" "$forward" | spans | flags)" "$reads"
     same "$TEMPLATE" "intents" "$(section "$TEMPLATE" '^\*\*Forward the run.s intent' '^$' | intents)" "$values"
     # Each flag the template ties to a value of the run is the flag of that name.
     pairs=$(grep -oE '`--[a-z-]+` when [^`]* is `[a-z-]+`' <<<"$forward" | sed -e 's/^`--//' -e 's/` when .* is `/ /' -e 's/`$//')
@@ -229,6 +352,7 @@ check_plan_arguments() {
     while IFS= read -r pair; do
         [ "${pair% *}" = "${pair#* }" ] || bad "$TEMPLATE forwards --${pair% *} when the value is ${pair#* }"
     done <<<"$pairs"
+    check_invocations "$reads" "$values" "$forward" "$(spans <<<"$hands" | flags)"
 }
 
 # ----------------------------------------------------------- the dispatch key

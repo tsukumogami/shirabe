@@ -35,6 +35,8 @@
 #   state-holding.sh --session S --topic T --merge-row SHA print the Side effects
 #                                                           merge row the merged
 #                                                           pair at SHA drops
+#   state-holding.sh --session S --topic T --not-its PR    PR, which T's messages
+#                                                           name, isn't T's own
 #   ... [--scope roadmap|discipline --name N --repo O/R
 #        --skip-session-checks]                             (tests)
 #
@@ -253,6 +255,15 @@
 # nothing; off-path-facts.sh keeps it as prior.merge_row. Two such rows
 # refuse (65): no write could tell which one to put back.
 #
+# --not-its sets aside a pull request (or an issue) T's worker named that isn't
+# its own, so wait-watch.sh --check stops naming it for T (shirabe#3452). PR is
+# its URL, `owner/repo#n` or a Markdown link (state-common.sh lib_pr_ref). It
+# adds {worker, repo, number} to the context key coord/not_its.json, an array,
+# and changes nothing in the record. It hides the name for T alone, and a
+# pull request passed as `pull_request` is linked all the same. A pair already
+# there writes nothing. Refused (65): a PR of another shape, and a T no holding
+# has.
+#
 # --check-row is the gate on destroy's `destroyed` evidence
 # (docs/designs/current/DESIGN-coordinator-teardown-question.md, shirabe#2209): it
 # prints `no holding row for T` and exits 0 once the unit's row is gone, and
@@ -274,14 +285,15 @@
 # or a --withdraw row put back, but its entry wasn't; 64 usage; 65 the row was refused
 # (the reason on stderr).
 #
-# The record is read through state-read.sh; writes happen only in
-# state-write.sh.
+# The record is read through state-read.sh; the record is written only in
+# state-write.sh. The two other context keys here, coord/retired/<topic>.json
+# and coord/not_its.json, aren't part of it.
 set -uo pipefail
 
 PROG=state-holding
 HERE=$(cd "$(dirname "$0")" && pwd)
 SESSION= SCOPE= NAME= REPO= TOPIC= ROWFILE= MODE= PUSHED= IDFILE= ROW_IDENTITY=0 OUTSIDE_TEXT= MERGED=0 NOPR_END=0 OFFPATH_END=
-SKIP_CHECKS=0 WITHDRAW=0 MR_SHA= BYSESSION= KIND=
+SKIP_CHECKS=0 WITHDRAW=0 MR_SHA= BYSESSION= KIND= NOT_ITS=
 
 usage() { sed -n '/^# Usage:/,/^# The session gives/p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 64; }
 
@@ -355,6 +367,7 @@ while [ $# -gt 0 ]; do
         --off-path) [ -z "$MODE" ] || usage; MODE=offpath; shift ;;
         --withdraw) WITHDRAW=1; shift ;;
         --merge-row) [ $# -ge 2 ] || usage; [ -z "$MODE" ] || usage; MODE=mergerow; MR_SHA=$2; shift 2 ;;
+        --not-its) [ $# -ge 2 ] || usage; [ -z "$MODE" ] || usage; MODE=notits; NOT_ITS=$2; shift 2 ;;
         --skip-session-checks) SKIP_CHECKS=1; shift ;;
         *) usage ;;
     esac
@@ -367,7 +380,7 @@ fi
 case "$MODE" in
     write) [ -n "$TOPIC" ] && [ -r "$ROWFILE" ] || usage ;;
     identity) [ -n "$TOPIC" ] && [ -r "$IDFILE" ] || usage ;;
-    pushed|read|checkrow|strand|retire) [ -n "$TOPIC" ] || usage ;;
+    pushed|read|checkrow|strand|retire|notits) [ -n "$TOPIC" ] || usage ;;
     kind) [ -n "$TOPIC" ] && [[ $KIND =~ ^(pr|report)$ ]] || usage ;;
     mergerow) [ -n "$TOPIC" ] && [[ $MR_SHA =~ ^[0-9a-f]{40}$ ]] || usage ;;
     offpath|withdraw) [ -n "$TOPIC" ] && [ -n "$SESSION" ] && [ -z "$SCOPE$NAME$REPO" ] || usage ;;
@@ -389,6 +402,13 @@ fi
 if [ -n "$TOPIC" ] && ! [[ $TOPIC =~ $RE_TOPIC ]]; then usage; fi
 lib_facts
 lib_run_found || { echo "$PROG: refused: the run has no found record" >&2; exit 10; }
+
+if [ "$MODE" = notits ]; then
+    lib_pr_ref "$NOT_ITS" || { echo "$PROG: refused: --not-its takes a pull request as its URL, owner/repo#n or a Markdown link to it, not $(lib_scrub <<< "$NOT_ITS")" >&2; exit 65; }
+    # For core_lock. Only in this mode, since the check scripts run --list and
+    # nothing they run may source the write core.
+    . "$HERE/state-write-core.sh"
+fi
 
 if [ "$MODE" = pushed ] || [ "$MODE" = identity ]; then
     if [ "$MODE" = pushed ]; then set -- --pushed-head "$TOPIC" "$PUSHED"; else set -- --identity "$TOPIC" "$IDFILE"; fi
@@ -424,7 +444,7 @@ retire_leg_closed() {
 
 # --read and --list print Holdings alone, so they read that one section; a
 # write's mode reads the whole record it writes back (shirabe#1315).
-case "$MODE" in read|list|bysession|checkrow) FIELDS=holdings ;; mergerow) FIELDS="holdings side_effects" ;; *) FIELDS= ;; esac
+case "$MODE" in read|list|bysession|checkrow|notits) FIELDS=holdings ;; mergerow) FIELDS="holdings side_effects" ;; *) FIELDS= ;; esac
 rs_record "$T/parsed.json" "$FIELDS"
 case $? in
     0) ;;
@@ -495,6 +515,27 @@ mergerow)
         *) echo "$PROG: refused: Side effects holds $(jq length "$T/mr.json") merge rows for $LINK_REPO#$LINK_NUM at $MR_SHA (rows $(jq -r 'map(.at) | join(", ")' "$T/mr.json")); repair the record to one" >&2
            exit 65 ;;
     esac
+    exit 0
+    ;;
+notits)
+    jq -e --arg t "$TOPIC" 'any((.holdings // [])[]; .worker == $t)' "$T/parsed.json" > /dev/null \
+        || { echo "$PROG: refused: no holding's Worker is $TOPIC" >&2; exit 65; }
+    lib_write_guard
+    NI_S=${RS_SESSION:-$SESSION} NI_KEY=coord/not_its.json
+    core_lock "$NI_S"
+    rs_key "$NI_S" "$NI_KEY" "$T/not-its.json"
+    case $? in
+        0) jq -e 'type == "array"' "$T/not-its.json" > /dev/null 2>&1 || lib_die2 "$NI_S's $NI_KEY isn't a list; read it with koto context get" ;;
+        1) echo '[]' > "$T/not-its.json" ;;
+        *) lib_die2 "cannot read $NI_S's $NI_KEY: $(lib_scrub < "$T/not-its.json.err" | head -1)" ;;
+    esac
+    jq -c --arg t "$TOPIC" --arg r "$LINK_REPO" --argjson n "$LINK_NUM" '{worker: $t, repo: ($r | ascii_downcase), number: $n} as $new
+        | if any(.[]; . == $new) then empty else . + [$new] end' "$T/not-its.json" > "$T/not-its.new" || lib_die2 "jq failed"
+    if [ -s "$T/not-its.new" ]; then
+        "$KOTO" context add "$NI_S" "$NI_KEY" --from-file "$T/not-its.new" < /dev/null > /dev/null 2> "$T/not-its.err" \
+            || { echo "$PROG: the $NI_KEY write failed: $(lib_scrub < "$T/not-its.err" | head -1)" >&2; exit 11; }
+    fi
+    printf '%s\n' "$NI_S"
     exit 0
     ;;
 kind)
@@ -579,7 +620,10 @@ strand|retire)
                     echo "$PROG: refused: niwa lists $TOPIC's session $(jq -r '.row | .session_name // .name // "" | strings' <<< "$WJ_A" | lib_scrub) at $(jq -r '.row.path // "" | strings' <<< "$WJ_A" | lib_scrub); a dispatch-failed holding is retired only when no worker exists for it" >&2
                     exit 65 ;;
                 gone) ;;
-                *) lib_die2 "niwa's listing can't be read ($(jq -r '.reason' <<< "$WJ_A" | lib_scrub)), so $TOPIC's worker can't be ruled out" ;;
+                *)
+                    [ "$(jq -r '.reason' <<< "$WJ_A")" != being-made ] ||
+                        lib_die2 "niwa is still making an instance for $TOPIC, so its worker can't be ruled out; run this again once it's done"
+                    lib_die2 "niwa's listing can't be read ($(jq -r '.reason' <<< "$WJ_A" | lib_scrub)), so $TOPIC's worker can't be ruled out" ;;
             esac
             JOBS_HOME=${DC_CLAUDE_HOME:-$HOME/.claude}
             OTHER_ROOTS=

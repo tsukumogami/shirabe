@@ -391,6 +391,7 @@ again.
 | `fix_green` | `pass_counting`, `ci_pass_counting` | `red-first.sh check-green` | `red-first/no-green` |
 | `tests_counted` | `pass_counting`, `ci_pass_counting` | `test-change.sh status` | `test-change/held` |
 | `tests_still_counted` | `pr_precheck` | `test-change.sh status` | `test-change/held` |
+| `shared_tests_counted` | `pr_creation`, on a shared branch | `test-change.sh status` | `test-change/held` |
 
 | Rule | Holds when |
 |------|------------|

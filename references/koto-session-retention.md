@@ -42,7 +42,9 @@ A session is kept when any of these holds:
   `scope-open.sh` continues it in place with two `koto rewind`s, back to
   `decide_first`, instead of replacing it. `/deliver` adds no terminal: it
   forwards either child's wait through `done_stopped`, which its
-  `--no-cleanup` ticks keep as they keep its other stops;
+  `--no-cleanup` ticks keep as they keep its other stops. `unit_ended`, in all
+  five worker templates, is one too: `scripts/end-unit-run.sh` ends a run there
+  when its unit is over, and the run's record stays;
 - a hierarchy still holds the session, with or without `--no-cleanup`: it has a
   live dispatcher or parent, a `chain/parent` link, or another session names
   it (koto 0.23.0 and later; on 0.22.x this case doesn't exist, and such a
@@ -108,9 +110,14 @@ cannot tell whether the evidence it is about to submit ends the run.
 
 **A tick does not stop at the state it routes to.** koto keeps auto-advancing,
 and a state halts the chain only if it declares **at least one conditional
-transition**. A state whose transitions are all unconditional fires straight
-through. Declaring `accepts` halts nothing — a state can require evidence and
-still be chained past without the agent ever seeing its directive.
+transition and none of its conditions holds yet**. A state whose transitions are
+all unconditional fires straight through, and one with a condition that already
+holds takes that edge. In the five worker templates, an edge that asks only for
+`UNIT_ENDED` to be unset is such an edge, since every ordinary run meets it:
+`/execute`'s `escalate` has that edge to `done_blocked` and one to `unit_ended`,
+and still chains to `done_blocked`. Declaring `accepts` halts nothing — a state
+can require evidence and still be chained past without the agent ever seeing its
+directive.
 
 Measured on two templates identical but for the middle state's transitions,
 each ticked once from two states upstream:

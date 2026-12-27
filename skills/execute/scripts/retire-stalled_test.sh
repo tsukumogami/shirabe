@@ -47,6 +47,8 @@
 #                       run, the batch retires and carries the other one. The
 #                       same refusal for another reason is a failed read: it
 #                       stops too, and never calls the question incomplete.
+#                       So is an empty answer for the content (the reason
+#                       `empty`): no snapshot, and nothing changed.
 #   renamed             execute-v, given its tasks twice so that koto 0.59.0
 #                       and later name step a's child execute-v.a-2: its
 #                       question is carried to step a
@@ -112,16 +114,19 @@ printf '%s\n' '#!/usr/bin/env bash' \
     "exec \"$SHIRABE\" \"\$@\"" > "$T/bin/shirabe"
 chmod +x "$T/bin/shirabe"
 # koto, refusing the content of the question named in $T/refused, if any, as
-# koto refuses incomplete content, for the reason in $T/refused-why; every other
-# call goes to the real one.
+# koto refuses incomplete content, for the reason in $T/refused-why, or, when that
+# is `empty`, answering with nothing and exit 0. While $T/unread exists every
+# content read answers that way. Every other call goes to the real one.
 REAL_KOTO=$(command -v koto)
 : > "$T/refused"
 echo content_mismatch > "$T/refused-why"
 cat > "$T/bin/koto" <<EOF
 #!/usr/bin/env bash
+if [ "\${1:-} \${2:-} \${3:-}" = "decisions content read" ] && [ -e "$T/unread" ]; then exit 0; fi
 if [ "\${1:-} \${2:-} \${3:-}" = "decisions content read" ] && [ -s "$T/refused" ]; then
     for a in "\$@"; do
         if [ "\$a" = "\$(cat "$T/refused")" ]; then
+            [ "\$(cat "$T/refused-why")" != empty ] || exit 0
             printf '{"code":"invalid_decision","command":"decisions content read","field":"identity","reason":"%s"}\\n' "\$(cat "$T/refused-why")"
             exit 2
         fi
@@ -243,7 +248,7 @@ FIXREPO="$T/repo"
 mkdir -p "$FIXREPO/docs/plans"
 (cd "$FIXREPO" && git init -q . && git config user.email t@example.com && git config user.name t \
     && git commit -q --allow-empty -m init) > /dev/null 2>&1
-for s in t u v w fresh; do
+for s in t u v w x fresh; do
     printf -- '---\nschema: plan/v1\nstatus: Active\nexecution_mode: single-pr\n---\n\n# PLAN: %s\n' "$s" \
         > "$FIXREPO/docs/plans/PLAN-$s.md"
 done
@@ -450,6 +455,36 @@ else
     fail "resumed: the snapshot is left behind"
 fi
 
+# --- a carry whose raised questions can't be read back --------------------------------------------
+
+stall x || finish
+submit execute-x.c '{"r":"ok"}'
+koto next execute-x --no-cleanup > /dev/null 2>&1
+: > "$T/raise-fails"
+open '["docs/plans/PLAN-x.md","--retire-stalled"]'
+rm -f "$T/raise-fails"
+eq "unread: the carry is left for the next open" "70 failed=retire" "$RC $(grep -x 'failed=retire' <<<"$OUT")"
+: > "$T/unread"
+open '["docs/plans/PLAN-x.md"]'
+rm -f "$T/unread"
+eq "unread: exit 0" 0 "$RC"
+has_line "unread: both questions are carried" "carried_questions=2" "$OUT"
+eq "unread: a and b are parked, open" "a open b open" \
+    "$(bash "$P/skills/execute/scripts/park.sh" list execute-x 2>&1 | awk '{ printf "%s%s %s", (NR > 1 ? " " : ""), $1, $3 }')"
+eq "unread: retired_batch.json names the two questions now open" \
+    "$(bash "$P/skills/execute/scripts/park.sh" list execute-x 2>&1 | awk '{ print $2 }' | sort | tr '\n' ' ')" \
+    "$(koto context get execute-x retired_batch.json | jq -r '.questions[].to' | sort | tr '\n' ' ')"
+if [ ! -e "$SHIRABE_STATE_DIR/execute-carry/execute-x.retire.json" ]; then
+    pass "unread: nothing is left to carry"
+else
+    fail "unread: the snapshot is left behind"
+fi
+OPEN_BEFORE=$(owner_open)
+open '["docs/plans/PLAN-x.md"]'
+eq "unread, second open: exit 0" 0 "$RC"
+case "$OUT" in *carried_questions=*) fail "unread, second open: questions were carried again: [$OUT]" ;; *) pass "unread, second open: nothing is carried again" ;; esac
+eq "unread, second open: the same questions are open" "$OPEN_BEFORE" "$(owner_open)"
+
 # --- a question whose stored content koto refuses as incomplete ---------------------------------
 
 stall w || finish
@@ -465,6 +500,20 @@ case "$ERR" in
     *) fail "refused for another reason: stderr does not name the failed read: [$ERR]" ;;
 esac
 eq "refused for another reason: the batch is still live at spawn_and_await" spawn_and_await "$(state execute-w)"
+echo empty > "$T/refused-why"
+open '["docs/plans/PLAN-w.md","--retire-stalled"]'
+eq "an empty answer: exit 70, failed=retire" "70 failed=retire" "$RC $OUT"
+case "$ERR" in
+    *"could not read the content of $QA"*"nothing was changed"*) pass "an empty answer: stderr says the content could not be read and nothing was changed" ;;
+    *) fail "an empty answer: stderr does not name the failed read: [$ERR]" ;;
+esac
+if [ ! -e "$SHIRABE_STATE_DIR/execute-carry/execute-w.retire.json" ]; then
+    pass "an empty answer: no snapshot is written"
+else
+    fail "an empty answer: a snapshot was written"
+fi
+eq "an empty answer: the batch is still live at spawn_and_await" spawn_and_await "$(state execute-w)"
+eq "an empty answer: both questions are still open" "true true" "$(question_open "$QA") $(question_open "$QB")"
 echo content_mismatch > "$T/refused-why"
 open '["docs/plans/PLAN-w.md","--retire-stalled"]'
 eq "incomplete: exit 70" 70 "$RC"
