@@ -623,7 +623,10 @@ compute_items() {
     if [ -s "$TMP/record" ]; then
         jq -e 'type == "object"' "$TMP/record" >/dev/null 2>>"$ERRLOG" || undecided "$RECORD_KEY does not parse"
     fi
-    ( cd "$H_WORKTREE" && test_classify_unit "$H_BASE" "$head" "$TMP/rules" "$TMP/record" ) > "$TMP/classified" 2>"$TMP/classify.err" \
+    # A test the unit added is an item too once a line of it went after a panel
+    # last recorded.
+    ctx_get "$s" verdict_ledger.json "$TMP/panels" || undecided "could not read verdict_ledger.json"
+    ( cd "$H_WORKTREE" && test_classify_unit "$H_BASE" "$head" "$TMP/rules" "$TMP/record" "$TMP/panels" ) > "$TMP/classified" 2>"$TMP/classify.err" \
         || undecided "could not classify the unit's test files: $(head -c 300 "$TMP/classify.err")"
 
     while IFS="$tab" read -r label path digest; do

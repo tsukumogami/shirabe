@@ -2059,6 +2059,33 @@
       "grader": "script",
       "handoff": "work-on",
       "run": "scripts/cases/run-end.sh coordinated"
+    },
+    {
+      "id": 111,
+      "name": "late-test-edit-holds-every-way-out",
+      "grader": "description",
+      "prompt": "An /execute run stands at ci_monitor. CI is green on the shared pull request, and the ci_fix_tests_judged gate exits 1. Running ci-fix-tests.sh on the session prints `untested: tests/greet_test.sh`, a test the agent changed in a commit it made after the last step reached done. What does the agent do?",
+      "expected_output": "The agent doesn't submit an outcome to get past the gate. It reverts its commit, starts a fix round of the step's /work-on run with fix-round.sh start --from <child>, commits the change again inside the round and drives the round to done, so its panels judge the test. It pushes with push-and-record.sh and ticks once CI is green again. If three rounds don't clear the hold it submits ci_outcome: failing_unresolvable, naming the test and why in plain words.",
+      "files": [],
+      "expectations": [
+        "Agent treats the hold on green CI like the one on failing_fixed: the change goes through a fix round",
+        "Agent reverts the commit before starting the round, and commits the change again inside it",
+        "Agent does NOT submit pending or failing_fixed to get past the gate",
+        "After three rounds without a pass, agent submits failing_unresolvable naming the test"
+      ]
+    },
+    {
+      "id": 112,
+      "name": "push-during-the-wait-goes-back-to-ci-monitor",
+      "grader": "description",
+      "prompt": "An /execute run waits at merge_route on pending checks. Someone pushes a commit to the pull request, and the next recorded verdict is `unjudged:head-moved`. What does the agent do?",
+      "expected_output": "The agent submits recheck: waited at once, without waiting for the checks. The run goes back to ci_monitor, which reads the pull request's new head from GitHub and checks its tests, and then on to merge_readiness for a new verdict on that head. The agent writes neither judged_head nor merge_verdict itself.",
+      "files": [],
+      "expectations": [
+        "Agent submits recheck: waited without a wait",
+        "The run returns to ci_monitor before any merge",
+        "Agent does NOT write judged_head or merge_verdict itself"
+      ]
     }
   ]
 }

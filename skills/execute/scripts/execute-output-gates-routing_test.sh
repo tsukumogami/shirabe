@@ -23,9 +23,11 @@
 #                                               owned_ci_passing,
 #                                               owned_merge_state_clean and
 #                       owned_pr_merged         a MERGED PR routes on it alone
-#                       ci_fix_tests_judged     failing_fixed holds while a test
-#                                               changed after the newest
-#                                               counted head (the real
+#                       ci_fix_tests_judged     every way on for an open PR
+#                                               holds while a test changed
+#                                               outside the commits a child or
+#                                               a fix round counted (the real
+#                                               pr-head-tests.sh and
 #                                               ci-fix-tests.sh)
 #   worktree_sync       current_with_main       now check-branch-output.sh --synced
 #
@@ -155,7 +157,7 @@ render() {
 }
 
 mkdir -p "$WORKDIR/repo" "$WORKDIR/stub"
-(cd "$WORKDIR/repo" && git init -q . && git config user.email t@example.com && git config user.name t \
+(cd "$WORKDIR/repo" && git init -q -b main . && git config user.email t@example.com && git config user.name t \
     && git commit -q --allow-empty -m "chore: init") >/dev/null 2>&1
 
 # A stand-in held-own.sh, through check-pr-output.sh's documented seam: it
@@ -257,12 +259,13 @@ rc=0
 [ -f "\$f" ] && rc=\$(cat "\$f")
 exit "\$rc"
 EOF
-# ci_monitor's ci_fix_tests_judged runs the real ci-fix-tests.sh, with the
+# ci_monitor's ci_fix_tests_judged runs the real pr-head-tests.sh and
+# ci-fix-tests.sh, with the
 # classifier, and the real review-level.sh with the shipped rules it reads
 # when a child has no stored copy (`review-level.sh rules`), against real
 # sessions.
 mkdir -p "$FAKE_ROOT/scripts/lib" "$FAKE_ROOT/skills/work-on/references"
-cp "$SCRIPT_DIR/ci-fix-tests.sh" "$SCRIPT_DIR/step-child.sh" "$FAKE_ROOT/skills/execute/scripts/"
+cp "$SCRIPT_DIR/pr-head-tests.sh" "$SCRIPT_DIR/ci-fix-tests.sh" "$SCRIPT_DIR/step-child.sh" "$FAKE_ROOT/skills/execute/scripts/"
 cp "$REAL_ROOT/scripts/lib/test-classify.sh" "$REAL_ROOT/scripts/lib/default-merge.sh" "$FAKE_ROOT/scripts/lib/"
 cp "$REAL_ROOT/skills/work-on/scripts/review-level.sh" "$FAKE_ROOT/skills/work-on/scripts/"
 cp "$REAL_ROOT/skills/work-on/references/review-level-rules.tsv" "$FAKE_ROOT/skills/work-on/references/"
@@ -293,28 +296,44 @@ states:
 
 Idle.
 EOF
-# counted <session> [<parent>]: a session (a child of <parent> when given)
-# whose counted_head is the repository's HEAD now.
+# GitHub, for pr-head-tests.sh: the run's pull request is open at the commit in
+# $WORKDIR/pr.head, or at the repository's HEAD without that file.
+mkdir -p "$WORKDIR/ghbin"
+cat > "$WORKDIR/ghbin/gh" <<EOF
+#!/usr/bin/env bash
+case " \$* " in *" --json state,headRefOid,baseRefName,mergeCommit "*) ;; *) exit 1 ;; esac
+h=\$(cat "$WORKDIR/pr.head" 2>/dev/null) || h=\$(git -C "$REPO" rev-parse HEAD)
+printf '{"state":"OPEN","headRefOid":"%s","baseRefName":"main","mergeCommit":null}' "\$h"
+EOF
+chmod +x "$WORKDIR/ghbin/gh"
+export PATH="$WORKDIR/ghbin:$PATH"
+# counted <session> [<parent> [<start>]]: a session (a child of <parent> when
+# given) whose stretch runs from <start>, else where the branch left main, to
+# the repository's HEAD now.
 counted() {
     (cd "$REPO" && koto init "$1" --template "$WORKDIR/plain.md" ${2:+--parent "$2"}) >/dev/null 2>&1
     (cd "$REPO" && git rev-parse HEAD | koto context add "$1" counted_head) >/dev/null 2>&1
+    (cd "$REPO" && git rev-parse "${3:-main}" | koto context add "$1" impl_base) >/dev/null 2>&1
 }
 (cd "$REPO" && mkdir -p tests && printf '#!/bin/sh\ntrue\n' > tests/a_test.sh && printf 'v1\n' > app.sh \
     && git add -A && git commit -q -m "feat: the branch's work") >/dev/null 2>&1
 (cd "$REPO" && koto init execute-x --template "$WORKDIR/plain.md") >/dev/null 2>&1
 counted execute-x.step-1 execute-x
+printf 'o/r' | (cd "$REPO" && koto context add execute-x repos) >/dev/null 2>&1
+printf 'impl/x' | (cd "$REPO" && koto context add execute-x settled_branch) >/dev/null 2>&1
 
 set_rc() { printf '%s\n' "$2" > "$RC_DIR/$1"; }
 reset_rc() { rm -f "$RC_DIR"/*; }
 
 # stub_block <block> <gate=exit>...: the gh one-liners replaced by fixed
-# exits, keyed on the gate name above each command.
+# exits, keyed on the gate name above each command. `killed` makes the command
+# end on a signal, which koto reports as exit code -1.
 stub_block() {
     local block="$1"; shift
     printf '%s\n' "$block" | awk -v stubs="$*" '
         BEGIN { n = split(stubs, a, " "); for (i = 1; i <= n; i++) { split(a[i], kv, "="); ex[kv[1]] = kv[2] } }
         /^      [a-z_]+:$/ { gate = $1; sub(/:$/, "", gate) }
-        /^        command:/ && (gate in ex) { print "        command: \"exit " ex[gate] "\""; next }
+        /^        command:/ && (gate in ex) { print "        command: \"" (ex[gate] == "killed" ? "kill -9 $$" : "exit " ex[gate]) "\""; next }
         { print }'
 }
 
@@ -589,38 +608,71 @@ done
 drive ci_monitor '{"ci_outcome":"failing_unresolvable","rationale":"upstream outage"}' owned_ci_passing=1 owned_merge_state_clean=0 owned_pr_merged=1
 expect_step "ci_outcome: failing_unresolvable on red CI" execute:ci
 
-# ci_monitor, a CI fix that edits a test (shirabe#1730): ci_fix_tests_judged
-# holds failing_fixed until a fix round's panels judged it and its counting
-# gate recorded counted_head at HEAD. The gate is the real ci-fix-tests.sh.
+# ci_monitor, a test edited after the last count (shirabe#1730, #3427):
+# ci_fix_tests_judged holds green CI, failing_fixed and pending until the edit
+# is judged. The gate is the real pr-head-tests.sh and ci-fix-tests.sh.
 CI_TRANS=$(section "$(extract_state ci_monitor)" transitions)
 n=$(printf '%s\n' "$CI_TRANS" | awk '
-    /^      - target:/ { t = $3; g = 0; f = 0 }
+    function edge() { if (t == "merge_readiness" && !merged) { all++; held += g } }
+    /^      - target:/ { edge(); t = $3; g = 0; merged = 0 }
     /gates.ci_fix_tests_judged.exit_code: 0$/ { g = 1 }
-    /ci_outcome: failing_fixed$/ { f = 1 }
-    t == "merge_readiness" && g && f { c++; t = "" }
-    END { print c + 0 }')
-m=$(printf '%s\n' "$CI_TRANS" | grep -c 'gates.ci_fix_tests_judged')
-[ "$n" -eq 1 ] && [ "$m" -eq 1 ] && pass "only the failing_fixed edge needs ci_fix_tests_judged at 0 ($n, $m)" \
-    || fail "ci_fix_tests_judged: $n failing_fixed edges need it, $m edges name it; want 1 and 1"
+    /gates.owned_pr_merged.exit_code: 0$/ { merged = 1 }
+    END { edge(); print all + 0 "/" held + 0 }')
+[ "$n" = 3/3 ] && pass "every way on for an open PR needs ci_fix_tests_judged at 0 ($n)" \
+    || fail "ci_fix_tests_judged: ways on for an open PR, and those that need it at 0: $n; want 3/3"
 case "$(gate_command ci_monitor ci_fix_tests_judged)" in
-    *'skills/execute/scripts/ci-fix-tests.sh" execute-{{PLAN_SLUG}}') pass "ci_fix_tests_judged runs ci-fix-tests.sh on the run's session" ;;
+    *'skills/execute/scripts/pr-head-tests.sh" judge --session execute-{{PLAN_SLUG}} '*) pass "ci_fix_tests_judged runs pr-head-tests.sh judge on the run's session" ;;
     *) fail "ci_fix_tests_judged runs [$(gate_command ci_monitor ci_fix_tests_judged)]" ;;
 esac
 FIXED='{"ci_outcome":"failing_fixed","rationale":"x"}'
 (cd "$REPO" && printf 'v2\n' > app.sh && git commit -q -am "fix: a production-only CI fix") >/dev/null 2>&1
 drive ci_monitor "$FIXED" owned_ci_passing=1 owned_merge_state_clean=0 owned_pr_merged=1
 expect "failing_fixed on a production-only fix" merge_readiness
+drive ci_monitor "" owned_ci_passing=0 owned_merge_state_clean=0 owned_pr_merged=1
+expect "green CI with no test changed takes the same one tick" merge_readiness
+START=$(git -C "$REPO" rev-parse HEAD)
 (cd "$REPO" && printf 'false\n' >> tests/a_test.sh && git commit -q -am "fix: a CI fix that edits a test") >/dev/null 2>&1
 drive ci_monitor "$FIXED" owned_ci_passing=1 owned_merge_state_clean=0 owned_pr_merged=1
 holds "failing_fixed on a fix that edits a test" ci_monitor ci_fix_tests_judged
 drive ci_monitor '{"ci_outcome":"pending","rationale":"x"}' owned_ci_passing=1 owned_merge_state_clean=0 owned_pr_merged=1
-expect "pending with the test unjudged (the gate holds only failing_fixed)" merge_readiness
+holds "pending with the test unjudged" ci_monitor ci_fix_tests_judged
 drive ci_monitor "" owned_ci_passing=0 owned_merge_state_clean=0 owned_pr_merged=1
-expect "green CI with the test unjudged (the gate holds only failing_fixed)" merge_readiness
-# The fix round reached done: its counting gate recorded counted_head at HEAD.
-counted execute-x.step-1-fix-1 execute-x
+holds "green CI with the test unjudged" ci_monitor ci_fix_tests_judged
+UNRESOLVED='{"ci_outcome":"failing_unresolvable","rationale":"tests/a_test.sh was not judged in three rounds"}'
+drive ci_monitor "$UNRESOLVED" owned_ci_passing=0 owned_merge_state_clean=0 owned_pr_merged=1
+expect_step "green CI, a hold no fix round cleared" execute:ci
+case "$(cd "$REPO" && koto context get "$S" failure_reason 2>/dev/null)" in
+    *"tests/a_test.sh was not judged in three rounds"*) pass "the reason names the test in plain words" ;;
+    *) fail "failure_reason: [$(cd "$REPO" && koto context get "$S" failure_reason 2>/dev/null)]" ;;
+esac
+drive ci_monitor "" owned_ci_passing=1 owned_merge_state_clean=0 owned_pr_merged=0
+expect "a merged PR with the test unjudged is not held" merge_readiness
+# The pull request's head decides, not the checkout's: the edit isn't pushed.
+echo "$START" > "$WORKDIR/pr.head"
+drive ci_monitor "" owned_ci_passing=0 owned_merge_state_clean=0 owned_pr_merged=1
+expect "green CI with the edit only in the checkout" merge_readiness
+rm "$WORKDIR/pr.head"
+# The gate that can't decide holds too, and the run can still end.
+(cd "$REPO" && printf 'nothex' | koto context add execute-x.step-1 impl_base) >/dev/null 2>&1
+drive ci_monitor "" owned_ci_passing=0 owned_merge_state_clean=0 owned_pr_merged=1
+holds "green CI when the check can't decide" ci_monitor ci_fix_tests_judged
+drive ci_monitor "$UNRESOLVED" owned_ci_passing=0 owned_merge_state_clean=0 owned_pr_merged=1
+expect_step "green CI, a check that never decides" execute:ci
+drive ci_monitor "" owned_ci_passing=0 owned_merge_state_clean=0 owned_pr_merged=1 ci_fix_tests_judged=killed
+holds "green CI when the check is cut off" ci_monitor ci_fix_tests_judged
+drive ci_monitor "$UNRESOLVED" owned_ci_passing=0 owned_merge_state_clean=0 owned_pr_merged=1 ci_fix_tests_judged=killed
+expect_step "green CI, a check cut off every time" execute:ci
+(cd "$REPO" && git rev-parse main | koto context add execute-x.step-1 impl_base) >/dev/null 2>&1
+# The fix round reached done: the edit was made inside it, so its stretch
+# starts before the edit and ends at HEAD.
+counted execute-x.step-1-fix-1 execute-x "$START"
+for data in "" '{"ci_outcome":"pending","rationale":"x"}'; do
+    ci=1; [ -n "$data" ] || ci=0
+    drive ci_monitor "$data" owned_ci_passing=$ci owned_merge_state_clean=0 owned_pr_merged=1
+    expect "the edit judged in a fix round, owned_ci_passing $ci" merge_readiness
+done
 drive ci_monitor "$FIXED" owned_ci_passing=1 owned_merge_state_clean=0 owned_pr_merged=1
-expect "failing_fixed once the fix round's counted head is HEAD" merge_readiness
+expect "failing_fixed once the fix round counted the edit" merge_readiness
 
 # ci_monitor, a PR someone else merged while the run watched CI (#917): it
 # routes to merge_readiness with no evidence, whatever the CI and merge-state

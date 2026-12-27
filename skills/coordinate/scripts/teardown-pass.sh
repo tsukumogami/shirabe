@@ -45,12 +45,29 @@
 #            reason naming the unit's retirement (teardown-questions.sh):
 #            one koto `carried` event per question, recorded in <s>, so
 #            /shirabe:pending at <s> lists it waiting on <s>, still raised by
-#            the worker, answerable and settleable there. A carry that fails,
-#            or a question that isn't the unit's (raised and waiting outside
-#            it), refuses the pass at step `questions`, naming the question,
-#            before anything is removed; that question keeps its holder. A
-#            carry made before a later refusal stands: the verdict already
-#            says the unit is over;
+#            the worker, answerable and settleable there. A question of
+#            theirs that waits on a person isn't carried: it stays on that
+#            person's list, the pass names it, and one `entry` on the record
+#            gives its identity and how to read the answer, since the session
+#            that asked is over. koto has to list it at <s> too, so a run
+#            <s> didn't dispatch is linked to it first (`koto session link`).
+#            One a person has answered while no run has
+#            used the answer gets an entry too, naming them. A pass that
+#            runs again writes no second entry for it. The pass refuses at
+#            step `questions`, naming the question, before anything is
+#            removed when a carry fails, a question isn't the unit's (raised
+#            and waiting outside it), its addressee can't be told, it isn't
+#            on its person's list or that list can't be read, a person's
+#            question can't be brought to the list at <s>, one moved while
+#            the pass read it, a carry took it from a person who hasn't got
+#            it back, or its entry isn't written. It refuses too, naming what
+#            it couldn't read, when koto's session store, any session in it
+#            (its log or a decision file, a pass-up's among them), a
+#            session's questions or a question's history can't be read. A
+#            question not carried keeps its holder. A carry made before a later
+#            refusal stands: the verdict already says the unit is over. <s>
+#            is a koto run: a coordinator that is only an anchor has no
+#            sealed verdict to read, so the pass refuses at its first step;
 #         4a. the unit's cost capture (unit-cost.sh capture): one `cost`
 #            entry on the record and unit-cost.json in the archive, under its
 #            own deadline, with no stream of the pass's and its status
@@ -158,9 +175,12 @@
 #       project directories, as above, and koto sessions by
 #       execution_dir), 4a captures as above, and RESULT says done: steps 5
 #       to 7 never run, so the pass has no path to `niwa destroy` or `claude
-#       rm`. With `job -` no session survived: nothing is archived or
-#       posted, the retired event is sent without a request, and the last
-#       line still says done.
+#       rm`. With `job -` no Claude Code session survived: nothing is
+#       archived or posted, but the open questions of the koto sessions found
+#       under the instance path are carried and recorded as in step 4 and
+#       refuse the pass the same way; the retired event is sent without a
+#       request, and the last line still says done. A koto session that ran
+#       only in the job's `tmp/` can't be found then: the job's id is gone.
 #
 #       A removed verdict may say `handoff none` (shirabe#1529): the worker
 #       was gone before it wrote a handoff comment, and the seal checked
@@ -250,10 +270,12 @@
 #       the pass records that, exits 3 and asks niwa nothing.
 #       A verdict that says `job -` beside a named instance (Claude Code
 #       lists no job for it: the worker's session was removed by hand) is
-#       run only with --cleanup. Nothing is archived; the ask goes ahead and
-#       niwa decides, so the answer is removed (its agent entry
-#       `already-gone`) or held, with the unpushed commit named, as for any
-#       other unit. A job listed in the instance by then refuses the pass.
+#       run only with --cleanup. Nothing is archived; the open questions of
+#       its koto sessions are carried and recorded first, as in step 4 of
+#       `run`, then the ask goes ahead and niwa decides, so the answer is
+#       removed (its agent entry `already-gone`) or held, with the unpushed
+#       commit named, as for any other unit. A job listed in the instance by
+#       then refuses the pass.
 #       `niwa destroy` and `claude rm` are never run. With a removed verdict
 #       the flag changes nothing: that pass removes nothing.
 #   teardown-pass.sh confirm --session <s>
@@ -599,9 +621,9 @@ if [ "$MODE" = confirm ] || [ "$MODE" = check ]; then
     if [ "$REMOVED" = 1 ]; then
         printf '%s' "$AG" | jq -e --arg p "$IPATH" "$DC_JQ_IN_DIR"'any(.[]; .cwd | in_dir($p)) | not' >/dev/null \
             || verdict teardown-incomplete "claude agents lists a job in $IPATH"
-        # No session survived the removal: there was nothing to archive. The
+        # No Claude Code session survived the removal: there was nothing to archive. The
         # reason's prefix is the marker state-holding.sh --retire reads.
-        [ "$NOJOB" = 1 ] && verdict teardown-confirmed "removed outside the run: the unit was removed outside the pass and no session of it survived to archive$NOMERGE"
+        [ "$NOJOB" = 1 ] && verdict teardown-confirmed "removed outside the run: the unit was removed outside the pass and no Claude Code session of it survived to archive$NOMERGE"
     fi
     # An instance that stood with no Claude Code job (its session was removed
     # by hand) has nothing to archive and is gone: niwa removed it.
@@ -786,7 +808,7 @@ no_handoff_entry() {
     local prs who
     [ "$HANDOFF" = none ] || return 0
     STEP=entry
-    if [ -n "$SID" ]; then who="the worker's session $SID is not live"; else who="no session of the worker survived"; fi
+    if [ -n "$SID" ]; then who="the worker's session $SID is not live"; else who="no Claude Code session of the worker survived"; fi
     if [ -n "$PRS" ]; then
         prs=$(printf '%s\n' "$PRS" | awk 'NF == 2 { n = $1; sub(/.*#/, "", n); printf "%s#%s at %s", (c++ ? ", " : ""), n, $2 }')
         printf 'Teardown of %s closed without a handoff comment: the unit was removed outside the pass, niwa lists no instance %s, Claude Code lists no job there, %s, and its pull request merged (%s). No handoff comment exists on the pull request, so this entry stands in for the link.\n' \
@@ -800,6 +822,137 @@ no_handoff_entry() {
     bash "$HERE/state-entry.sh" --session "$SESSION" --kind entry --text-file "$T/entry" </dev/null >"$T/entry.out" 2>"$T/entry.err" \
         || refused "the entry standing in for the handoff link could not be written: $(tail -1 "$T/entry.err")"
     say "recorded the entry standing in for the handoff link"
+}
+
+# person_entries: one record entry per question the pass left with a person
+# (the `left ... waiting on person:` lines of $T/questions.out) or found
+# answered by one with the answer used by no run (the `answered` lines), so
+# the coordinator acts on an answer nobody in the unit will see. The entry's
+# first words hold the identity, and an entry that already starts with them is
+# an earlier pass's, so a second run writes none. A question an earlier pass
+# recorded while it was open needs no other entry once it's answered.
+person_entries() {
+    local l id who head first rest
+    grep -E '^(left [^ ]* waiting on person:|answered )' "$T/questions.out" >"$T/person.left" || return 0
+    bash "$HERE/state-entry.sh" --session "$SESSION" --list </dev/null >"$T/entries.json" 2>"$T/entry.err" \
+        && jq -e 'type == "array"' "$T/entries.json" >/dev/null 2>>"$T/entry.err" \
+        || refused "the record's entries can't be read, so the questions a person was asked can't be recorded ($(awk '{ printf "%s%s", (NR > 1 ? ", " : ""), $2 }' "$T/person.left")): $(tail -n 1 "$T/entry.err")"
+    while IFS= read -r l; do
+        id=${l#* }
+        id=${id%% *}
+        case "$l" in
+            answered*)
+                who=${l#*" by "}
+                who=${who%": no run has used the answer"}
+                head="Answered question $id, answered by $who: "
+                first="Open question $id stays with "
+                rest="and no run has used the answer, so this session acts on it" ;;
+            *)
+                who=${l#*" waiting on "}
+                who=${who%": it stays there, for that person to answer, so it isn't carried"}
+                head="Open question $id stays with $who: "
+                first=$head
+                rest="and the session that asked is over, so this session acts on the answer" ;;
+        esac
+        if jq -e --arg h "$head" --arg f "$first" 'any(.[]; (.text // "") | startswith($h) or startswith($f))' "$T/entries.json" >/dev/null; then
+            say "the record already names the question $id"
+            continue
+        fi
+        printf '%sits unit, %s, is being torn down %s. Read it with: koto decisions history %s\n' \
+            "$head" "$TOPIC" "$rest" "$id" >"$T/entry"
+        bash "$HERE/state-entry.sh" --session "$SESSION" --kind entry --text-file "$T/entry" </dev/null >"$T/entry.out" 2>"$T/entry.err" \
+            || refused "the entry for the question $id to $who could not be written: $(tail -n 1 "$T/entry.err")"
+        say "recorded the question $id to $who"
+    done <"$T/person.left"
+}
+
+# unread_sessions: one phrase naming the sessions of koto's store that can't
+# be read whole; nothing when there are none. That is a directory (the
+# session's, or one down to koto's own files) or a log that can't be read, a
+# log that doesn't start with a header, or a decision file that can't be read
+# or isn't one JSON object. koto keeps those files in decisions/, in a folder
+# per raiser under aimed/ (the records about another decision, a pass-up
+# among them) and copies/, and gives up on a session whose packs/ can't be
+# read. ac_koto_find and koto's listings skip what can't be read without a
+# word, so a question there would pass for none, and one whose pass-up to a
+# person is there for one that still waits on its first holder. It reads
+# every session: a question raised outside the unit can wait on it.
+unread_sessions() {
+    local d f l
+    : >"$T/decisions"
+    {
+        for d in "$KOTO_SESSIONS"/*/; do
+            [ -d "$d" ] || continue
+            l=""
+            for f in "$d" "${d}ctx" "${d}ctx/koto" "${d}ctx/koto"/decisions "${d}ctx/koto"/packs \
+                "${d}ctx/koto"/aimed "${d}ctx/koto"/aimed/* "${d}ctx/koto"/copies "${d}ctx/koto"/copies/*; do
+                [ ! -d "$f" ] || { [ -r "$f" ] && [ -x "$f" ]; } || l=unread
+            done
+            if [ -n "$l" ]; then
+                printf '%s\t\n' "${d%/}"
+                continue
+            fi
+            for f in "$d"koto-*.state.jsonl; do
+                l=""
+                [ -f "$f" ] || continue
+                { IFS= read -r l <"$f"; } 2>/dev/null
+                # One that went away meanwhile is no session of the store.
+                [ ! -e "$f" ] || printf '%s\t%s\n' "${d%/}" "$l"
+            done
+            for f in "${d}ctx/koto"/decisions/* "${d}ctx/koto"/aimed/*/* "${d}ctx/koto"/copies/*/*; do
+                [ ! -f "$f" ] || printf '%s\n' "$f" >>"$T/decisions"
+            done
+        done
+        # The decision files jq reads as one object, all in one go. What is
+        # left of the list is read once more, each file alone: one cut off
+        # without a newline runs into the first line of the next.
+        : >"$T/decisions.read"
+        [ ! -s "$T/decisions" ] || tr '\n' '\0' <"$T/decisions" | xargs -0 jq -Rrn '
+            reduce inputs as $l ({}; .[input_filename] += $l + "\n") | to_entries[]
+            | select((.value | try fromjson catch null | type) == "object") | .key' >"$T/decisions.read" 2>"$T/jq.err"
+        awk 'FILENAME == ARGV[1] { ok[$0]; next } !($0 in ok)' "$T/decisions.read" "$T/decisions" | while IFS= read -r f; do
+            [ ! -e "$f" ] || jq -es 'length == 1 and (.[0] | type) == "object"' "$f" >/dev/null 2>>"$T/jq.err" \
+                || printf '%s\t\n' "${f%/ctx/koto/*}"
+        done
+    } | jq -Rrn '
+        [inputs | split("\t") | {d: .[0], h: (.[1:] | join("\t"))}
+         | select((.h | try fromjson catch null | type) != "object") | .d] | unique
+        | if length == 0 then empty else
+            "\(length) session\(if length > 1 then "s" else "" end) of koto\u0027s store can\u0027t be read (\(.[:5] | join(" "))\(if length > 5 then " ..." else "" end))"
+          end' || echo "the sessions of koto's store $KOTO_SESSIONS can't be read"
+}
+
+# unit_questions <dir>...: step 4's questions. Finds the unit's koto sessions
+# (those run under one of the directories) into $T/koto.dirs, and before they
+# are copied and before any destroy, each open question of theirs is carried
+# to this coordinator's session, the unit's dispatcher (teardown-questions.sh
+# says what it carries and what it names). The carries are recorded in the
+# coordinator's session, not in the archived ones. A question that waits on a
+# person stays there and gets a record entry, as does one a person answered
+# with the answer used by no run. A question it can't carry refuses the pass
+# here, and so does a session store, or any session in it, that can't be
+# read: it may be the unit's. A unit with no koto session has no question.
+unit_questions() {
+    local d l
+    STEP=questions
+    [ -d "$KOTO_SESSIONS" ] && [ -r "$KOTO_SESSIONS" ] && [ -x "$KOTO_SESSIONS" ] \
+        || refused "the koto session store $KOTO_SESSIONS can't be read, so this can't tell whether the unit left an open question"
+    l=$(unread_sessions)
+    [ -z "$l" ] || refused "$l, so this can't tell whether the unit left an open question"
+    ac_koto_find "$T" "$KOTO_SESSIONS" "$@"
+    : >"$T/ksess.names"
+    while IFS= read -r d; do
+        [ -n "$d" ] && basename -- "$d" >>"$T/ksess.names"
+    done <"$T/koto.dirs"
+    [ -s "$T/ksess.names" ] || return 0
+    # shellcheck disable=SC2046 # one session name per line, checked by the script
+    KOTO="$KOTO" bash "$HERE/teardown-questions.sh" --to "$SESSION" \
+        --reason "the unit $TOPIC was retired at teardown, so the question moves to $SESSION, which dispatched it" \
+        $(cat "$T/ksess.names") >"$T/questions.out" 2>"$T/questions.err"
+    QRC=$?
+    while IFS= read -r l; do say "$l"; done <"$T/questions.out"
+    [ "$QRC" -eq 0 ] || refused "a question of the unit wasn't carried: $(tail -n 1 "$T/questions.out" | sed 's/^teardown-questions: refused: //')$(head -c 300 "$T/questions.err" | tr '\n' ' ')"
+    person_entries
 }
 
 PASSID="$(date +%s)-$$-$RANDOM"
@@ -1110,8 +1263,11 @@ cleanup_ask() {
 STEP=preserve
 # A unit removed outside the pass with no surviving session has nothing to
 # archive and no entry to post: its cost can't be read from anything. The
-# pass still retires it.
+# pass still retires it. Its koto sessions can be there all the same, with an
+# open question in them.
 if [ "$NOJOB" = 1 ]; then
+    unit_questions "$IPATH"
+    STEP=preserve
     if [ "$REMOVED" = 0 ]; then
         # The instance stands with no Claude Code job: nothing to archive, and
         # the one ask decides. The retired event is sent only once niwa has
@@ -1122,7 +1278,7 @@ if [ "$NOJOB" = 1 ]; then
     fi
     no_handoff_entry
     send_retired
-    say "done: the unit was removed outside the pass and no session of it survives; nothing archived"
+    say "done: the unit was removed outside the pass and no Claude Code session of it survives; nothing archived"
     exit 0
 fi
 # The archive is named for the unit alone, <topic>-<job id>, never for a day,
@@ -1264,26 +1420,7 @@ else
     # instance path alone.
     J="$IPATH" JTMP="$IPATH"
 fi
-ac_koto_find "$T" "$KOTO_SESSIONS" "$IPATH" "$JTMP" "$J/tmp"
-# Step 4's questions: before the sessions are copied and before any destroy,
-# each open question of the unit's sessions is carried to this coordinator's
-# session, the unit's dispatcher (teardown-questions.sh says what it carries
-# and what it names). The carries are recorded in the coordinator's session,
-# not in the archived ones. A question it can't carry refuses the pass here.
-STEP=questions
-: >"$T/ksess.names"
-while IFS= read -r d; do
-    [ -n "$d" ] && basename -- "$d" >>"$T/ksess.names"
-done <"$T/koto.dirs"
-if [ -s "$T/ksess.names" ]; then
-    # shellcheck disable=SC2046 # one session name per line, checked by the script
-    KOTO="$KOTO" bash "$HERE/teardown-questions.sh" --to "$SESSION" \
-        --reason "the unit $TOPIC was retired at teardown, so the question moves to $SESSION, which dispatched it" \
-        $(cat "$T/ksess.names") >"$T/questions.out" 2>"$T/questions.err"
-    QRC=$?
-    while IFS= read -r l; do say "$l"; done <"$T/questions.out"
-    [ "$QRC" -eq 0 ] || refused "a question of the unit wasn't carried: $(tail -n 1 "$T/questions.out" | sed 's/^teardown-questions: refused: //')$(head -c 300 "$T/questions.err" | tr '\n' ' ')"
-fi
+unit_questions "$IPATH" "$JTMP" "$J/tmp"
 STEP=preserve
 ac_koto_copy "$ARCH" "$T" || refused "$AC_WHY"
 NK=$AC_NK
