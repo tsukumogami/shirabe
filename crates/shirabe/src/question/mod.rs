@@ -6064,14 +6064,67 @@ fn same_text(identity: &str, prompt: &str, done: &str) -> Failure {
     .with("identity", json!(identity))
 }
 
-/// Whether the reply `k` holds may be another question's too. A version before
-/// the check in `answer` kept such a reply, and koto refused it as `shape`; the
-/// harness record tells, and with no record to read that check is enough.
-fn shared_reply(k: &kept::Kept) -> bool {
-    answer::account_home()
-        .and_then(|home| answer::record_path(&home, &k.harness_session))
-        .and_then(|p| answer::shares_text(&p, &k.call, k.position))
-        .unwrap_or(k.check.as_deref() == Some("shape"))
+/// The refusal of a reply given to another question: `prompt` carried that
+/// one's header at this place, and `done` says what became of the reply.
+fn other_question(identity: &str, prompt: &str, done: &str) -> Failure {
+    Failure::refused(
+        "other_question",
+        format!("{prompt} put another question to the owner at that place, not {identity}, so the reply isn't an answer to this one; {done}. Put this one to the owner with /shirabe:pending, in a prompt of its own."),
+    )
+    .with("identity", json!(identity))
+}
+
+/// Whether the prompt at `call` and `position` in the record at `path` was put
+/// for a question other than `identity`, which koto knows as `id` of the session
+/// `raiser`: its header isn't this question's. koto is asked for the header only
+/// when the one derived here differs. No header to read is no.
+fn for_another(
+    path: &std::path::Path,
+    identity: &str,
+    (raiser, id): (&str, &str),
+    call: &str,
+    position: usize,
+) -> bool {
+    let Some(shown) = answer::header_at(path, call, position) else {
+        return false;
+    };
+    shown != koto::derived_header(identity)
+        && koto::prompt_header(raiser, id).map_or(true, |own| own != shown)
+}
+
+/// Why the reply `k` holds can't be relayed as the owner's word on its
+/// question, as the refusal's `field` and the refusal, or `None` when it can.
+/// An earlier version kept a reply two questions share and one given to
+/// another question. The harness record tells; with no record to read, koto's
+/// own check does, and its `shape`, which it gives a shared reply among other
+/// things, leaves it open whose the reply is.
+fn not_its_own(k: &kept::Kept, h: &History) -> Option<(&'static str, Failure)> {
+    let id = &k.identity;
+    let from = "the prompt the kept answer came from";
+    let done = "nothing was written, and the question is still open";
+    let record =
+        answer::account_home().and_then(|home| answer::record_path(&home, &k.harness_session));
+    let shares = record
+        .as_deref()
+        .and_then(|p| answer::shares_text(p, &k.call, k.position));
+    if shares == Some(true) {
+        return Some(("same_text", same_text(id, from, done)));
+    }
+    if k.check.as_deref() == Some("identity")
+        || record
+            .as_deref()
+            .is_some_and(|p| for_another(p, id, (&h.raiser(), &h.id()), &k.call, k.position))
+    {
+        return Some(("other_question", other_question(id, from, done)));
+    }
+    if shares.is_none() && k.check.as_deref() == Some("shape") {
+        let f = Failure::refused(
+            "unsure_reply",
+            format!("koto couldn't read {from}, and this machine has no record of that prompt, so it can't be told whether the reply is to {id} alone; {done}. Put it to the owner again with /shirabe:pending."),
+        );
+        return Some(("unsure_reply", f.with("identity", json!(id))));
+    }
+    None
 }
 
 /// `answer --relayed`: close a question with the owner's kept answer, as koto's
@@ -6120,9 +6173,10 @@ fn answer_relayed(a: &AnswerArgs) -> Result<Value, Failure> {
             .with("relay_command", json!(relay_command(&a.identity, &root))));
         }
     }
-    // An earlier version kept a prompt that got no reply, and a reply two
-    // questions share: neither is the owner's word on this one.
-    let reply = k.reply().filter(|_| !shared_reply(&k));
+    // An earlier version kept a prompt that got no reply, and a reply that is
+    // or may be another question's: neither is the owner's word on this one.
+    let doubt = k.reply().and_then(|_| not_its_own(&k, &h));
+    let reply = k.reply().filter(|_| doubt.is_none());
     let Some(reply) = reply else {
         if !h.open() {
             return Err(closed(
@@ -6131,14 +6185,8 @@ fn answer_relayed(a: &AnswerArgs) -> Result<Value, Failure> {
                 "there is nothing to relay, and nothing was written",
             ));
         }
-        if k.reply().is_some() {
-            let note = put_back(&k, "same_text");
-            let mut f = same_text(
-                &a.identity,
-                "the prompt the kept answer came from",
-                "nothing was written, and the question is still open",
-            );
-            f.message.push_str(note);
+        if let Some((why, mut f)) = doubt {
+            f.message.push_str(put_back(&k, why));
             return Err(f);
         }
         return Err(Failure::refused(
@@ -6316,15 +6364,24 @@ fn answer_write(a: &AnswerArgs, r: AnswerReady) -> Result<Value, Failure> {
             // pick: a pointer an earlier answer already cites is no pick to
             // keep, and the `record` and `call` checks fail on which
             // session's record koto can read, so the same pick can still
-            // record from the session the owner answered in. And with no reply
-            // in the prompt there is nothing to keep: the question stays open.
+            // record from the session the owner answered in. Nor is a reply
+            // another question got this one's: koto's `identity` check says so,
+            // but only after the time and others, so the header is compared
+            // here too. And with no reply to read in the prompt there is
+            // nothing to keep: the question stays open.
             let kept_check = !matches!(
                 r.check.as_deref(),
                 Some("call-position-reused") | Some("record") | Some("call")
             );
             if r.code == "prompt_unverified" && kept_check {
-                let reply =
-                    session::answer_record().and_then(|p| answer::reply_text(&p, &call, position));
+                let record = session::answer_record();
+                let others = r.check.as_deref() == Some("identity")
+                    || record.as_deref().is_some_and(|p| {
+                        for_another(p, &a.identity, (&raiser, &id), &call, position)
+                    });
+                let reply = record
+                    .filter(|_| !others)
+                    .and_then(|p| answer::reply_text(&p, &call, position));
                 let k = kept::Kept {
                     identity: a.identity.clone(),
                     harness_session: sid.clone(),
@@ -6337,7 +6394,15 @@ fn answer_write(a: &AnswerArgs, r: AnswerReady) -> Result<Value, Failure> {
                     ask_again: None,
                 };
                 if k.reply().is_none() {
-                    f.message = format!("{} {} got no reply in the prompt, so nothing is kept for it and it is still open: put it to the owner again with /shirabe:pending.", f.message, a.identity);
+                    let why = if others {
+                        "The prompt put another question to the owner at that place".to_string()
+                    } else {
+                        format!("No reply to {} could be read in the prompt", a.identity)
+                    };
+                    f.message = format!("{} {why}, so nothing is kept for {} and it is still open: put it to the owner again with /shirabe:pending.", f.message, a.identity);
+                    if others && a.position.is_some() {
+                        f.message.push_str(" If the owner answered it at another place in that prompt, run `answer` again without --call and --position: it finds the place itself.");
+                    }
                     // Asked again after a relay that closed nothing: the
                     // reply kept before stays.
                     if let Some(e) = kept::get(&a.identity).filter(|e| e.reply().is_some()) {

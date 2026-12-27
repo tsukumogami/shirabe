@@ -533,15 +533,17 @@ later answer from the owner, one given through an app included, replaces it.
 From any other session the
 relay is refused naming the root, and so is `--in <root>` run from a session
 that doesn't drive the root: run it from the root's own session.
-Two failures give the question back to the owner, to be asked again:
+These failures give the question back to the owner, to be asked again:
 `not_counted` (koto stored the close and doesn't count it; the kept answer
-stays) and `field` `same_text` (below).
+stays) and a `field` that says the kept reply is or may be another question's:
+`same_text`, `other_question` or `unsure_reply` (below).
 
 A question that got no reply in the prompt stays open: nothing is kept, and it
 is asked again. Two questions with the same wording are asked one at a time,
 since the question tool records one reply for both. `render` never puts them in
 one prompt; when a prompt held both, `answer` refuses each with `field`
-`same_text`, keeps nothing, and both stay open.
+`same_text`, keeps nothing, and both stay open. A reply that
+prompt got for another question isn't kept for this one either.
 
 Exit 10 (`not_recorded`) from `answer` or `settle` means a koto read before
 the write ran out of time and nothing was written. The answer is owed, never

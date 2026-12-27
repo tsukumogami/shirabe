@@ -14,8 +14,8 @@
 # need raised with none, none at all for one stored without options) and the
 # owner's pick on a need recorded through koto's check, and a kept answer
 # closed by the root's relay, left kept when koto doesn't count that relay,
-# with nothing kept for a question that got no reply or for two with the same
-# wording in one prompt. recheck runs the group that
+# with nothing kept for a question that got no reply, for two with the same
+# wording in one prompt or for a pick from another question's prompt. recheck runs the group that
 # shows a need whose condition has cleared is withdrawn by its raiser's re-check, or declined by
 # `render --need`, and never put to the owner as still open. thin runs skills/pending/scripts/thin-skill_test.sh,
 # which checks that SKILL.md points at the question procedure and restates

@@ -25,7 +25,7 @@ standard error. `ruling` alone prints a plain line when it succeeds.
 | 5 | a question that can't be presented, an answer that doesn't read as verified, or a close koto doesn't count ([below](#a-close-koto-doesnt-count)) |
 | 6 | a koto call ran past its time bound and was stopped (`code: koto_timeout`) |
 | 7 | koto recorded the owner's answer, but reading it back failed; or koto stored a close and its reply doesn't say whether it counts |
-| 8 | `render`, and `answer --relayed` of a kept entry with no reply or a shared one: the question given is no longer open |
+| 8 | `render`, and `answer --relayed` of a kept entry whose reply can't be relayed: the question given is no longer open |
 | 9 | `render` in any form (`--person owner`, `--need`, named identities) or `answer`: no person is attending, where the question guard would deny a prompt (code `no_person_turn`); nothing is printed for a prompt and nothing is recorded. `ruling`: the latest turn isn't the owner's word on the unit, and nothing is recorded; `check` names the case ([below](#shirabe-question-ruling)) |
 | 10 | `answer` or `settle`: a koto read before the write didn't finish in time, so nothing was written and the answer is owed (`code: not_recorded`); the error carries the command that records it |
 
@@ -1144,7 +1144,11 @@ Refusals:
   readable only by the user), and the error carries `kept`, the `root` of
   the question's tree and the `relay_command` that closes it. A question that
   got no reply in the prompt stays open and nothing is kept, whether it was left
-  out, the prompt was denied or its result has no `answers`; when an answer was
+  out, the prompt was denied or its result has no `answers`. The same goes
+  for a reply that can't be read, and for one the prompt got for another
+  question: its header there is that one's, as when two questions have the
+  same wording and only the other was asked, or `--position` names the wrong
+  place. When an answer was
   kept for it before, that one stays and is in `kept_before`. Once a pick is kept,
   `pending` and `render --person owner` list it under `kept`, with both null
   when koto didn't give the root in the listing's time, and never
@@ -1388,9 +1392,15 @@ and `answer` take the question as open again:
   ([below](#a-close-koto-doesnt-count)). The answer stays kept, and an answer
   recorded later removes it;
 - exit 1, `field` `same_text`: the kept reply came from a prompt that held
-  another question with the same text, so it can't be told which one it answers.
-  Nothing is written. `answer` keeps no such reply any more; an earlier version
-  did.
+  another question with the same text, so it can't be told which one it answers;
+- exit 1, `field` `other_question`: the prompt the kept reply came from was
+  another question's, by its header or by koto's `identity` check;
+- exit 1, `field` `unsure_reply`: koto refused the pick as `shape`, which it
+  does for a shared reply among other things, and this machine no longer has
+  the prompt's record, so it can't be told whose the reply is.
+
+The last three write nothing and give the question back to the owner. `answer`
+keeps no such reply any more; an earlier version did.
 
 An earlier version also kept prompts that got no reply. Such an entry holds
 nothing back: `pending` lists its question as open, and relaying it is refused

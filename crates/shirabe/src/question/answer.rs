@@ -235,6 +235,19 @@ pub fn shares_text(path: &std::path::Path, call: &str, position: usize) -> Optio
     Some(texts.iter().any(|(pos, t)| *pos != position && t == asked))
 }
 
+/// The header question-tool call `call` showed at `position` (1-based), which
+/// names the question the prompt was for. `None` when the record can't be read
+/// or holds no such question, or the question has no header.
+pub fn header_at(path: &std::path::Path, call: &str, position: usize) -> Option<String> {
+    let mut found = None;
+    each_question(path, |id, pos, q| {
+        if id == call && pos == position {
+            found = q.get("header").and_then(Value::as_str).map(str::to_string);
+        }
+    })?;
+    found
+}
+
 /// The person's reply to the question at `position` (1-based) of
 /// question-tool call `call`: the answer the harness recorded for that
 /// question's text in the call's result. `None` when the record holds no

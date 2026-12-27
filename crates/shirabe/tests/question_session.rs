@@ -8,7 +8,7 @@ mod question_support;
 
 use std::path::{Path, PathBuf};
 
-use question_support::{good, item, json, stored_of, Broken, Standin};
+use question_support::{good, header, item, json, stored_of, Broken, Standin};
 use serde_json::{json, Value};
 
 const HID: &str = "harness-one";
@@ -1951,7 +1951,7 @@ fn a_question_with_no_reply_stays_open_and_nothing_is_kept() {
             assert!(e.get(field).is_none(), "{result}: {e}");
         }
         let msg = e["message"].as_str().unwrap();
-        assert!(msg.contains("got no reply"), "{result}: {msg}");
+        assert!(msg.contains("No reply to"), "{result}: {msg}");
         assert!(msg.contains("still open"), "{result}: {msg}");
         assert!(!kept_file(&s, &identity).exists(), "{result}");
         std::fs::remove_file(s.data.join("fail")).unwrap();
@@ -2053,29 +2053,167 @@ fn a_reply_kept_from_two_questions_with_the_same_text_is_not_relayed() {
     asked_again_and_answered(&s, &identity);
 }
 
-/// With the harness record gone, koto's `shape` refusal, the one such a prompt
-/// gets, is enough to ask again rather than close on another question's reply.
-/// A pick refused for another reason is still relayed.
+/// Give the prompt in this harness session's record `headers`, by position.
+fn headed(s: &Standin, headers: &[&str]) {
+    let path = s
+        .root
+        .join(format!("account/.claude/projects/p/{HID}.jsonl"));
+    let mut rows: Vec<Value> = std::fs::read_to_string(&path)
+        .unwrap()
+        .lines()
+        .map(|l| json(l.as_bytes()))
+        .collect();
+    for (i, h) in headers.iter().enumerate() {
+        rows[1]["message"]["content"][0]["input"]["questions"][i]["header"] = json!(h);
+    }
+    let text: String = rows.iter().map(|r| format!("{r}\n")).collect();
+    std::fs::write(&path, text).unwrap();
+}
+
+/// A prompt whose header isn't this question's was put for another one, and
+/// its reply is that one's, whatever koto would refuse it for: koto looks at
+/// the time and other things before it looks at the header.
 #[test]
-fn a_kept_reply_whose_record_is_gone_is_relayed_unless_its_shape_was_refused() {
-    for (check, relayed) in [("shape", false), ("time", true)] {
+fn a_pick_from_another_questions_prompt_is_not_kept() {
+    let asked = ["Which store?", "Which region?"];
+    let s = Standin::new();
+    let identity = kept_pick(&s, Some("Postgres"));
+    std::fs::remove_file(kept_file(&s, &identity)).unwrap();
+    s.replied_in(
+        HID,
+        &asked,
+        result_of(&asked, json!({"Which store?": "Postgres"})),
+    );
+    headed(&s, &["#0123456789a", &header(&identity)]);
+    refusing_question(&s);
+    let e = error_of(&mut answer_at(&s, &identity, "1"), 4);
+    assert_eq!(e["check"], json!("time"), "{e}");
+    assert_eq!(e["cause_kind"], json!("refused"), "{e}");
+    for field in ["kept", "root", "relay_command"] {
+        assert!(e.get(field).is_none(), "{e}");
+    }
+    let msg = e["message"].as_str().unwrap();
+    assert!(msg.contains("another question"), "{msg}");
+    assert!(msg.contains("still open"), "{msg}");
+    assert!(msg.contains("without --call and --position"), "{msg}");
+    assert!(!e.to_string().contains("Postgres"), "{e}");
+    assert!(!kept_file(&s, &identity).exists());
+    std::fs::remove_file(s.data.join("fail")).unwrap();
+    asked_again_and_answered(&s, &identity);
+
+    // With its own header the pick is kept as before.
+    let s = Standin::new();
+    let identity = refusing_question(&s);
+    let one = ["Which store?"];
+    s.replied_in(
+        HID,
+        &one,
+        result_of(&one, json!({"Which store?": "Postgres"})),
+    );
+    headed(&s, &[&header(&identity)]);
+    let e = error_of(&mut answer_at(&s, &identity, "1"), 4);
+    assert_eq!(e["kept"]["reply"], json!("Postgres"), "{e}");
+}
+
+/// koto's own word that the prompt was another question's is enough when the
+/// record here names no header.
+#[test]
+fn a_pick_koto_refuses_on_the_identity_check_is_not_kept() {
+    let s = Standin::new();
+    let identity = refusing_question(&s);
+    s.write(
+        "fail",
+        "decisions answer|prompt_unverified|the prompt pointer fails the 'identity' check: the prompt carries another question's header\n",
+    );
+    let e = error_of(&mut answer_pick(&s, &identity), 4);
+    assert_eq!(e["code"], json!("prompt_unverified"), "{e}");
+    assert_eq!(e["cause_kind"], json!("refused"), "{e}");
+    assert!(e.get("kept").is_none(), "{e}");
+    assert!(e.get("relay_command").is_none(), "{e}");
+    assert!(!e.to_string().contains("Postgres"), "{e}");
+    let msg = e["message"].as_str().unwrap();
+    assert!(msg.contains("another question"), "{msg}");
+    assert!(msg.contains("still open"), "{msg}");
+    assert!(!kept_file(&s, &identity).exists());
+}
+
+/// An earlier version kept such a reply. Its relay is refused, whether the
+/// record still shows the other question's header or only koto's check says so.
+#[test]
+fn a_reply_kept_from_another_questions_prompt_is_not_relayed() {
+    for (check, record) in [("time", true), ("identity", true), ("identity", false)] {
         let s = Standin::new();
         let identity = kept_pick(&s, Some("Postgres"));
         let path = kept_file(&s, &identity);
         let mut k = json(&std::fs::read(&path).unwrap());
         k["check"] = json!(check);
         std::fs::write(&path, k.to_string()).unwrap();
-        std::fs::remove_file(
-            s.root
-                .join(format!("account/.claude/projects/p/{HID}.jsonl")),
-        )
-        .unwrap();
+        if record {
+            headed(&s, &["#0123456789a"]);
+        } else {
+            std::fs::remove_file(
+                s.root
+                    .join(format!("account/.claude/projects/p/{HID}.jsonl")),
+            )
+            .unwrap();
+        }
+        let e = error_of(&mut relay(&s, &identity), 1);
+        assert_eq!(e["field"], json!("other_question"), "{check}: {e}");
+        assert_eq!(settles(&s), 0, "{check}: {:?}", s.writes());
+        asked_again_and_answered(&s, &identity);
+    }
+}
+
+/// A position the prompt doesn't have says nothing about what the owner did.
+#[test]
+fn an_unreadable_reply_is_not_called_unanswered() {
+    let s = Standin::new();
+    let identity = refusing_question(&s);
+    answer_pick(&s, &identity);
+    let e = error_of(&mut answer_at(&s, &identity, "4"), 4);
+    let msg = e["message"].as_str().unwrap();
+    assert!(msg.contains("could be read"), "{msg}");
+    assert!(!msg.contains("got no reply"), "{msg}");
+    assert!(!kept_file(&s, &identity).exists());
+}
+
+/// With the harness record gone, koto's `shape` refusal, the one a prompt with
+/// two questions of the same text gets, is enough to ask again rather than
+/// close on another question's reply. koto refuses other prompts as `shape`
+/// too, so the message doesn't say this was such a one. A pick refused for a
+/// reason that has nothing to do with whose reply it is, is still relayed.
+#[test]
+fn a_kept_reply_whose_record_is_gone_is_relayed_unless_its_shape_was_refused() {
+    // With the record there, it tells: the last one shows a prompt of one
+    // question, so its reply is the owner's to this one, whatever koto's check.
+    for (check, gone, relayed) in [
+        ("shape", true, false),
+        ("time", true, true),
+        ("shape", false, true),
+    ] {
+        let s = Standin::new();
+        let identity = kept_pick(&s, Some("Postgres"));
+        let path = kept_file(&s, &identity);
+        let mut k = json(&std::fs::read(&path).unwrap());
+        k["check"] = json!(check);
+        std::fs::write(&path, k.to_string()).unwrap();
+        if gone {
+            std::fs::remove_file(
+                s.root
+                    .join(format!("account/.claude/projects/p/{HID}.jsonl")),
+            )
+            .unwrap();
+        }
         if relayed {
             relay(&s, &identity).assert().success();
             assert_eq!(settles(&s), 1, "{check}: {:?}", s.writes());
         } else {
             let e = error_of(&mut relay(&s, &identity), 1);
-            assert_eq!(e["field"], json!("same_text"), "{check}: {e}");
+            assert_eq!(e["field"], json!("unsure_reply"), "{check}: {e}");
+            assert!(
+                e["message"].as_str().unwrap().contains("can't be told"),
+                "{check}: {e}"
+            );
             assert_eq!(settles(&s), 0, "{check}: {:?}", s.writes());
             asked_again_and_answered(&s, &identity);
         }
@@ -2112,33 +2250,39 @@ fn an_answer_that_reads_unverified_leaves_the_kept_one() {
     assert!(kept_file(&s, &identity).exists());
 }
 
-/// The question was closed another way after the owner closed the card. It
-/// isn't open, so nobody is told to ask it again.
+/// The question was closed another way after the owner closed the card, or
+/// after a reply that isn't its own was kept. It isn't open, so nobody is told
+/// to ask it again.
 #[test]
-fn a_kept_card_with_no_reply_says_when_the_question_has_closed() {
-    let s = Standin::new();
-    let identity = kept_pick(&s, None);
-    let key = format!("history/{}", identity.replace('/', "_"));
-    let h = std::fs::read_to_string(s.data.join(&key)).unwrap();
-    let open = "\"open\":true,\"answer\":null";
-    assert!(h.contains(open), "{h}");
-    s.write(
-        &key,
-        h.replace(
-            open,
-            "\"open\":false,\"answer\":{\"outcome\":\"withdrawn\",\"id\":\"000000000009\"}",
-        ),
-    );
-    let before = std::fs::read(kept_file(&s, &identity)).unwrap();
-    let e = error_of(&mut relay(&s, &identity), 8);
-    assert_eq!(e["code"], json!("question_closed"), "{e}");
-    assert_eq!(e["state"], json!("withdrawn"), "{e}");
-    assert!(
-        !e["message"].as_str().unwrap().contains("still open"),
-        "{e}"
-    );
-    assert_eq!(settles(&s), 0, "{:?}", s.writes());
-    assert_eq!(std::fs::read(kept_file(&s, &identity)).unwrap(), before);
+fn a_kept_entry_that_cannot_be_relayed_says_when_the_question_has_closed() {
+    for (reply, headers) in [(None, None), (Some("Postgres"), Some("#0123456789a"))] {
+        let s = Standin::new();
+        let identity = kept_pick(&s, reply);
+        if let Some(h) = headers {
+            headed(&s, &[h]);
+        }
+        let key = format!("history/{}", identity.replace('/', "_"));
+        let h = std::fs::read_to_string(s.data.join(&key)).unwrap();
+        let open = "\"open\":true,\"answer\":null";
+        assert!(h.contains(open), "{h}");
+        s.write(
+            &key,
+            h.replace(
+                open,
+                "\"open\":false,\"answer\":{\"outcome\":\"withdrawn\",\"id\":\"000000000009\"}",
+            ),
+        );
+        let before = std::fs::read(kept_file(&s, &identity)).unwrap();
+        let e = error_of(&mut relay(&s, &identity), 8);
+        assert_eq!(e["code"], json!("question_closed"), "{e}");
+        assert_eq!(e["state"], json!("withdrawn"), "{e}");
+        assert!(
+            !e["message"].as_str().unwrap().contains("still open"),
+            "{e}"
+        );
+        assert_eq!(settles(&s), 0, "{:?}", s.writes());
+        assert_eq!(std::fs::read(kept_file(&s, &identity)).unwrap(), before);
+    }
 }
 
 /// Asked again after a relay that didn't count, the owner closes the card:
@@ -2160,7 +2304,9 @@ fn a_card_with_no_reply_does_not_replace_a_kept_answer() {
         assert!(e.get(field).is_none(), "{e}");
     }
     assert_eq!(e["kept_before"]["reply"], json!("Postgres"), "{e}");
-    assert!(e["message"].as_str().unwrap().contains("still open"), "{e}");
+    let msg = e["message"].as_str().unwrap();
+    assert!(msg.contains("still open"), "{msg}");
+    assert!(msg.contains("The answer kept before stays kept."), "{msg}");
     let k = json(&std::fs::read(kept_file(&s, &identity)).unwrap());
     assert_eq!(k["reply"], json!("Postgres"), "{k}");
     std::fs::remove_file(s.data.join("fail")).unwrap();

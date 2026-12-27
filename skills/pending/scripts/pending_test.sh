@@ -1426,6 +1426,58 @@ else
     fail "same wording, one at a time: exits $R1, $RC, $got: $(cat "$T/a.out")"
 fi
 
+# A pick taken from another question's prompt. "earlier": the same wording,
+# with only the other one's prompt answered. "later": the same, raised after
+# that prompt, which koto refuses on the time before it looks at whose prompt
+# it was. "position": another wording, and the wrong place in the prompt named.
+CALL=toolu_ZQXMARKERcall000000000001
+for case in earlier later position; do
+    raise solo "$case owner" "Which store should the $case twin use?"
+    QO=$RID
+    words="Which store should the $case twin use?"
+    [ "$case" != position ] || words="Which store should the one beside it use?"
+    if [ "$case" != later ]; then raise solo "$case taker" "$words"; QT=$RID; fi
+    if [ "$case" = position ]; then q render "$QO" "$QT" >"$T/o.render" 2>>"$T/stderr.log"
+    else q render "$QO" >"$T/o.render" 2>>"$T/stderr.log"; fi
+    sleep 1
+    KH=$(hid)
+    record "$T/o.render" "$KH" Postgres
+    if [ "$case" = later ]; then sleep 1; raise solo "$case taker" "$words"; QT=$RID; fi
+    before=$(koto decisions list solo --format v1 | cksum)
+    if [ "$case" = position ]; then
+        CLAUDE_CODE_SESSION_ID="$KH" q answer "$QT" --in director --call "$CALL" --position 1 >"$T/o1.out" 2>>"$T/stderr.log"
+    else
+        CLAUDE_CODE_SESSION_ID="$KH" q answer "$QT" --in director >"$T/o1.out" 2>>"$T/stderr.log"
+    fi
+    R1=$?
+    unkept=1
+    [ ! -e "$(kept_file "$QT")" ] || unkept=0
+    keep_by_hand "$QT" "$KH" 1 '"Postgres"'
+    CLAUDE_CODE_SESSION_ID="$SOLO_H" q answer "$QT" --relayed --in solo >"$T/o2.out" 2>>"$T/stderr.log"
+    R2=$?
+    q pending --in solo >"$T/o3.out" 2>>"$T/stderr.log"
+    check=identity
+    [ "$case" != later ] || check=time
+    if [ "$R1$R2$unkept" = 411 ] \
+        && [ "$(jq -r '.error | "\(.check) \(.kept)"' "$T/o1.out")" = "$check null" ] \
+        && [ "$(jq -r .error.field "$T/o2.out")" = other_question ] \
+        && [ "$before" = "$(koto decisions list solo --format v1 | cksum)" ] \
+        && [ "$(in_list "$T/o3.out" "$QT")" = 1 ]; then
+        pass "a reply from another question's prompt ($case) is neither kept nor relayed"
+    else
+        fail "$case: exits $R1, $R2, unkept $unkept, listed $(in_list "$T/o3.out" "$QT"): $(cat "$T/o1.out" "$T/o2.out")"
+    fi
+    CLAUDE_CODE_SESSION_ID="$KH" q answer "$QO" --in director >"$T/o4.out" 2>>"$T/stderr.log"
+    R1=$?
+    answer_in "$QT" director SQLite
+    got=$(for i in "$QO" "$QT"; do koto decisions history "$i" | jq -c '[.open, .answer.text]'; done | tr -d '\n')
+    if [ "$R1" -eq 0 ] && [ "$RC" -eq 0 ] && [ "$got" = '[false,"Postgres"][false,"SQLite"]' ]; then
+        pass "  ... and each closes on the reply to its own prompt"
+    else
+        fail "$case, own prompts: exits $R1, $RC, $got: $(cat "$T/o4.out" "$T/a.out")"
+    fi
+done
+
 fi
 
 # --- closed between the listing and the prompt ---------------------------------

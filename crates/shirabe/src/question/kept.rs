@@ -12,14 +12,16 @@
 //! records koto's `settle-on-intent` quoting the kept words and the prompt
 //! they came from.
 //!
-//! Only a reply is kept. A question that got none in the prompt stays open,
-//! and so do two with the same text in one prompt, whose reply can't be told
-//! apart. An earlier version kept both: an entry with no reply blocks nothing,
-//! and one with a shared reply is given back when it is relayed.
+//! Only a reply to the question itself is kept. A question that got none in
+//! the prompt stays open, and so do two with the same text in one prompt, whose
+//! reply can't be told apart, and one whose pick came from another question's
+//! prompt. An earlier version kept all three: an entry with no reply blocks
+//! nothing, and one with a shared reply or another question's is given back
+//! when it is relayed.
 //!
 //! A relay can end without closing the question: koto stores the settle but
-//! doesn't count it, or the reply is one two questions share. The question is
-//! then theirs to answer again, so the file stays with `ask_again` saying why,
+//! doesn't count it, or the reply is, or may be, another question's. The
+//! question is then theirs to answer again, so the file stays with `ask_again` saying why,
 //! and [`blocking`] no longer finds it.
 //!
 //! One file per question, named by its identity, under
