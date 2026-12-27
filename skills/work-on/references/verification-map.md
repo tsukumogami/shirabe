@@ -1312,7 +1312,8 @@ change: a changed path matches its paths, or the change touches a path that make
 skip nothing, which is the list itself, the runner's own files, `.github/actions/` or
 `.github/workflows/`. So a commit that only widens a check's paths, in the map and in the
 list, finds the job. Those paths count only when the tree's `scripts/lib/suite-run.sh` skips
-by the same text as the one the lookup reads. A step that runs a command rather than a list
+by the same text as the one the lookup reads. A changed path that git prints in quotes, one
+with a non-ASCII character say, reaches no entry, since the runner reads it quoted. A step that runs a command rather than a list
 gets no such leave. A macOS job counts as a Linux one does:
 hosted CI is what the merge rests on, so a job covers a command, or a unit, on whichever OS
 the pull request runs it. A job a pull request skips does not, whatever it

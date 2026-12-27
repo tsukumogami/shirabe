@@ -74,6 +74,11 @@
 #     (the model's `lists.same_skipping`); otherwise only the entry's paths do.
 #     A changed path git prints in quotes (a `"`, a `\`, a control or a
 #     non-ASCII character) reaches nothing: the runner reads it quoted.
+#     The answer holds for the changed paths and the tree passed in. The job
+#     diffs the pull request's merge commit against the current base; a
+#     caller that wants the job's own answer passes those, as
+#     verification-changed.sh does. run-verification.sh --plan passes the
+#     diff from the merge-base and the tree at HEAD.
 #     SUITE_SLICE is the only env guard here: a step that pins SUITE_EVENT
 #     to anything but `pr` isn't read, and the map's drift check is what
 #     holds the SUITE_EVENT a list step of a unit sets to `pr` (references/verification-map.md, the coverage drift check).

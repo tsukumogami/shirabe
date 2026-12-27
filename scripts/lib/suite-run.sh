@@ -450,6 +450,9 @@ suite_run_load_list() {
 # /work-on (skills/work-on/scripts/ci-argv-jobs.sh) judges a change by this
 # rule, and counts the protected paths only for a tree whose text between the
 # marks is the same as this one's (ccov_same_skipping, scripts/ci-coverage-lib.sh).
+# The comparison sees nothing outside the marks: a change to what this text
+# uses from elsewhere (_sr_trim, _sr_has_flag, the list's path run-suites.sh
+# passes) that alters which entries are skipped has to change this text too.
 
 # The paths a change to which disables skipping, from the repository root: the
 # files, then the directories, each ending in `/`. The list itself is the one
