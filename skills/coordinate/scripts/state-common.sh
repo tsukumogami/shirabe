@@ -361,8 +361,8 @@ lib_open_target() {
 # --reports-to carries, and to `a person` without one. A row's name and a
 # dispatch topic are different namespaces that both read `coordinator <x>`:
 # a run's target switching between them stops matching entries already
-# escalated under the other. A read that fails, or
-# a name the target can't hold, is an error (exit 2).
+# escalated under the other. A read that fails, an empty answer for the row's
+# key included, or a name the target can't hold, is an error (exit 2).
 #
 # The row is read live, so the seat it names must not move on the
 # coordinator's word alone (shirabe#2726): state-stored-set.sh refuses a
@@ -376,7 +376,10 @@ lib_escalation_target() {
     d=$(mktemp -d "${TMPDIR:-/tmp}/state-target.XXXXXX") || lib_die2 "no scratch directory"
     rs_key "$SESSION" record/run "$d/run"
     case $? in
-        0) row=$(jq -r 'if type != "array" then error("not an array")
+        0) # Read as no row, an empty answer would send the escalation to the
+           # seat the run opened with instead of the one the row names.
+           ! lib_answer_empty "$d/run" || { rm -rf "$d"; lib_die2 "cannot read the record's Run section: koto gave an empty answer"; }
+           row=$(jq -r 'if type != "array" then error("not an array")
                 else ([.[] | select(.key == "reports-to") | .value][0] // "")
                     | if type == "string" then . else error("not a string") end end' "$d/run" 2> /dev/null) \
                || { rm -rf "$d"; lib_die2 "cannot read the record's reports-to row"; } ;;
@@ -384,7 +387,7 @@ lib_escalation_target() {
         *) rm -rf "$d"; lib_die2 "cannot read the record's Run section" ;;
     esac
     rm -rf "$d"
-    lib_row_seat "$row" || lib_die2 "the reports-to row's name (${row% at *}) isn't words of letters, digits, \`.\`, \`_\` and \`-\`; correct it with state-stored-set.sh --run reports-to \"<name> at <address>\" --by <who> --intervention dispatcher|person --reason \"<why>\""
+    lib_row_seat "$row" || lib_die2 "the reports-to row's name (${row% at *}) isn't words of letters, digits, \`.\`, \`_\` and \`-\`, starting with a letter or digit; correct it with state-stored-set.sh --run reports-to \"<name> at <address>\" --by <who> --intervention dispatcher|person --reason \"<why>\""
     lib_open_target
     if [ -n "$ROW_SEAT" ]; then TARGET=$ROW_SEAT; else TARGET=$OPEN_TARGET; fi
 }

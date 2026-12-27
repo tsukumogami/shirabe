@@ -1550,7 +1550,9 @@ run)
         lib_row_seat "$VALUE" || refuse "this write names ${VALUE% at *}, a name no escalation target can hold: words of letters, digits, \`.\`, \`_\` and \`-\`, starting with a letter or digit"
         NEW_SEAT=$ROW_SEAT
         # A recorded row may hold such a name from before that check. It's
-        # compared as it is written, so --intervention can still correct it.
+        # compared as it is written: with no seat read from it, it would pass
+        # for a bare name, and the coordinator could turn it into one without
+        # an intervention.
         lib_row_seat "$OLD" || ROW_SEAT="coordinator ${OLD% at *}"
         OLD_SEAT=$ROW_SEAT
         if [ "$HAS_INTERVENTION" = 0 ] && [ "$OLD_SEAT" != "$NEW_SEAT" ]; then

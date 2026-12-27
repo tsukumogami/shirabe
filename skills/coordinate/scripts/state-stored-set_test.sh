@@ -479,6 +479,7 @@ eq "the handover read lists the keys' gaps" "no-arguments no-cap no-coordinator 
 log_new "$SD" "$(roadmap_vars plugin-system | jq -c '.REPORTS_TO = ""')"
 "${SEN[@]}" bash "$RS" "${W[@]}" --run reports-to "the lane dispatcher at ws-lead" --by "the human" >/dev/null 2>"$T/err"
 eq "a reports-to row is written with no store row" 0 $?
+rm -f "$KOTO_STORE/sessions/$SD/koto-$SD.state.jsonl" "$KOTO_STORE/sessions/$SD/.seq"
 "${SEN[@]}" bash "$RS" "${W[@]}" --run role manager --by "the human" >/dev/null 2>"$T/err"
 eq "  ... and a role row" 0 $?
 "${SEN[@]}" bash "$RS" "${W[@]}" --work "Feature 2" --kind holding --who worker-f2 --next x >/dev/null 2>&1
@@ -1189,6 +1190,8 @@ rule_case "  ... and with --intervention" 65 "$BAD_NAME" \
 seed "$(printf '%s' "$TWO" | jq -c '.run = [(.run // [])[] | select(.key != "reports-to")] + [{key: "reports-to", value: "bad/name at x", set_by: "x", set: "2026-09-26T07:00Z"}]')"
 rule_case "a recorded name the target can't hold isn't corrected by the coordinator's own rewrite" 65 \
     "a recorded escalation seat changes only through --intervention dispatcher|person" --run reports-to "good-name at x" --by x
+rule_case "  ... nor turned into a bare name, which would read as no seat at all" 65 \
+    "a recorded escalation seat changes only through --intervention dispatcher|person" --run reports-to "the human" --by x
 bash "$RS" "${W[@]}" --run reports-to "good-name at x" --by x --intervention person --reason "the name couldn't be sent to" >/dev/null 2>"$T/err"
 eq "  ... and --intervention corrects it" "0 good-name at x" "$? $(rt_row)"
 # With no row yet, the first row writes as before, unless an entry was

@@ -203,6 +203,12 @@ PRE_IDS=
 PRE_IDS="$QA $QB" RT_ROW="director at coord-lead"
 case_run "[$(HELD 3 "$QA" '.target = "coordinator director"'), $(HELD 4 "$QB" '.target = "coordinator director"')]" "escalate 3" escalate escalation
 eq "escalation: to the coordinator the reports-to row names, with no REPORTS_TO" "0 message" "$RC $(word)"
+# An empty answer for the Run section is a failed read (shirabe#2726), not a
+# missing row that leaves the seat the run opened with.
+: > "$KOTO_STORE/context/$S/record/run"
+OUT=$(bash "$R" --session "$S" --state escalate --kind escalation 2>"$T/err")
+eq "escalation: an empty Run section is a failed read, exit 2, no verdict" "2 " "$? $OUT"
+grep -qF "cannot read the record's Run section: koto gave an empty answer" "$T/err" && ok "  ... and says so" || bad "  ... and says so" "$(cat "$T/err")"
 PRE_IDS= RT_ROW=
 
 # An old-style escalation: an entry held by no question identity, escalated in
