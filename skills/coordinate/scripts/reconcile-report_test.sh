@@ -576,6 +576,14 @@ t=$(facts '[]' | jq -c --argjson o "$(OW '{"kind":"owed","status":"ok","state":"
 grep -qF "| Ongoing | answer to \`$QID\` | N/A | N/A | owner answered; not confirmed as recorded in koto, since the write's outcome isn't known (tries 1) | nothing to do: x |" <<<"$t" \
   && ok "an answer koto doesn't show yet is listed as not confirmed, in one statement" || bad "an answer koto doesn't show yet is listed as not confirmed, in one statement" "$t"
 
+UNREAD='it is not known whether you have to answer again: x'
+t=$(facts '[]' | jq -c --argjson o "$(OW "$(jq -nc --arg n "$UNREAD" '{kind: "owed", status: "ok", state: "kept_unread", tries: 1, cause: "x", next: $n, read_at: "t"}')")" '.owed_answers = $o' | render)
+grep -qF "| Ongoing | answer to \`$QID\` | N/A | N/A | owner answered; not recorded in koto (tries 1, last x); it was kept, and whether its relay closed nothing can't be read | $UNREAD |" <<<"$t" \
+  && ok "a kept answer whose relay can't be read says so" || bad "a kept answer whose relay can't be read says so" "$t"
+t=$(facts '[]' | jq -c --argjson o "$(OW "$(jq -nc --arg n "$UNREAD" '{kind: "owed", status: "not_verified", reason: "timed out after 4s", tries: 1, cause: "x", next: $n, read_at: "t"}')")" '.owed_answers = $o' | render)
+grep -qF "| owner answered; not recorded in koto; koto not read (timed out after 4s) | $UNREAD |" <<<"$t" && ! grep -q 'nothing to do' <<<"$t" \
+  && ok "  ... and the words of a pass that couldn't read koto replace the row's" || bad "  ... and the words of a pass that couldn't read koto replace the row's" "$t"
+
 echo "== what the human reads =="
 # A pull request is a link, a worker is inline code, and no commit hash
 # appears anywhere in the rendered report.

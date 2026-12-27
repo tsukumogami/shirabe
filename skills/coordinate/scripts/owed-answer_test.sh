@@ -12,7 +12,9 @@
 # that fails or times out leaving the row as it was; a write koto doesn't
 # confirm, recorded once a later read does; --end with a reason; a pick
 # refused for what was typed since, and a typed reply kept from an earlier
-# turn, neither of them run again. Every koto
+# turn, neither of them run again; an answer kept on this machine, whose row
+# says what became of its relay: not run yet, not counted, refused, or not
+# readable. Every koto
 # and shirabe call is a stand-in's, on a scratch store and a scratch HOME.
 #
 # Usage: bash skills/coordinate/scripts/owed-answer_test.sh
@@ -31,7 +33,7 @@ PATH="$HERE/testdata/question-stand-in:$PATH"
 # reach the stand-in, whatever runs the suite.
 export SHIRABE_BIN="$HERE/testdata/question-stand-in/shirabe"
 export PATH
-unset CLAUDE_CODE_SESSION_ID
+unset CLAUDE_CODE_SESSION_ID XDG_STATE_HOME
 
 SR=coordinate-roadmap-plugin-system-20260926T070000Z
 export RS_SESSION=$SR
@@ -100,7 +102,39 @@ next_of() { bash "$T/stored-set" --list | jq -r --arg i "$1" '[.work[] | select(
 key() { koto context get "$SR" "coord/owed-answer/$1.json" 2>/dev/null; }
 answers() { grep -c '^question \(answer\|settle\)' "$KOTO_STORE/shirabe-calls" 2>/dev/null || true; }
 retry() { bash "$OA" --session "$SR" --retry --json "$@" 2> "$T/err"; }
-fresh() { db_init; seed_session "$SR" "$(record_json roadmap plugin-system)"; rm -rf "$D" "$HOME/.cache"; : > "$KOTO_STORE/shirabe-calls"; }
+fresh() { db_init; seed_session "$SR" "$(record_json roadmap plugin-system)"; rm -rf "$D" "$HOME/.cache" "$HOME/.local"; : > "$KOTO_STORE/shirabe-calls"; }
+# What the answer command and the relay leave of a refused pick of QA on this
+# machine and in koto (docs/guides/question-commands.md, --relayed).
+kept_path() { printf '%s/shirabe/kept-answers/%s.json' "${XDG_STATE_HOME:-$HOME/.local/state}" "$(printf '%s' "$QA" | tr '/' '+')"; }
+kept_here() { # kept_here <ask_again, JSON> [jq]: the pick's file, as shirabe writes it
+    mkdir -p "$(dirname "$(kept_path)")"
+    jq -nc --arg q "$QA" --argjson a "$1" '{v: 1, identity: $q, harness_session: "h-owner", call: "c1", position: 1, prompt: "h-owner/c1/1",
+        reply: "yes", kept_at: "2026-09-20T10:00:05Z", check: "time", message: "koto refused it", ask_again: $a} | '"${2:-.}" > "$(kept_path)"
+}
+keep() { # keep: the pick of owe is refused and kept, and its row says so
+    owe
+    refusal kept '{kept: {reply: "yes"}, root: "coordinate-root", relay_command: ("shirabe question answer " + $q + " --relayed --in coordinate-root")}'
+    kept_here null
+    owner > /dev/null
+}
+uncounted() { # uncounted [jq]: koto holds a relay of QA it doesn't count, and the question is open
+    jq -nc --arg q "$QA" '{identity: $q, status: "in-effect", open: true, answer: null, closed_by: null, entries: [
+        {entry: "raise", session: "raiser-a", id: "000000000002"},
+        {entry: "settled-on-intent", kind: "settled-on-intent", session: "coordinate-root", id: "000000000009", counted: false,
+         anomaly: "writer_not_allowed", words: "yes (the owner\u0027s answer in the question prompt)", source_link: "prompt:h-owner/c1/1"}]} | '"${1:-.}" > "$(hist_file "$QA")"
+}
+KEPT_ROW="nothing to do: your answer (yes) is kept on this machine, and session coordinate-root closes the question with it: shirabe question answer $QA --relayed --in coordinate-root"
+AGAIN_ROW="answer it again: your earlier choice (yes, 2026-09-20) could not be recorded: "
+UNREAD_ROW="it is not known whether you have to answer again: your answer (yes) was kept on the machine you gave it on, and "
+# says <name> <state> <the row's opening words> [words it holds]: the fact in
+# $f and the row, which agree.
+says() {
+    local n
+    n=$(next_of "$QA")
+    eq "$1" "$2" "$(jq -r '.state // .status' <<< "$f")"
+    case "$n" in "$3"*"${4:-}"*) ok "  ... its row saying so" ;; *) bad "  ... its row saying so" "$n" ;; esac
+    eq "  ... and the report gets the same words" "$n" "$(jq -r '.next // ""' <<< "$f")"
+}
 
 echo "== --add =="
 fresh
@@ -375,9 +409,124 @@ err_file "$QA" harness_session h-owner
 bash "$OA" --session "$SR" --add "$T/err.json" > /dev/null 2>&1
 hist "$QA" true
 refusal kept '{kept: {reply: "yes"}, root: "coordinate-root", relay_command: ("shirabe question answer " + $q + " --relayed --in coordinate-root")}'
+kept_here null
 for _ in 1 2; do f=$(CLAUDE_CODE_SESSION_ID=h-owner retry); done
 eq "a refusal carrying the kept answer stops the retries" "kept 1" "$(jq -r .state <<<"$f") $(answers)"
 case "$(next_of "$QA")" in *"session coordinate-root closes"*"shirabe question answer $QA --relayed --in coordinate-root") ok "  ... its row naming the root and the relay command" ;; *) bad "  ... its row naming the root and the relay command" "$(next_of "$QA")" ;; esac
+
+echo "== what became of a kept answer's relay =="
+# The question is open all along, and nothing here runs a command.
+keep
+f=$(retry)
+says "a relay that hasn't run yet leaves the answer kept" kept "$KEPT_ROW"
+uncounted '.entries[1].source_link = "https://example.com/thread"'
+f=$(retry)
+says "  ... and so does another close koto doesn't count" kept "$KEPT_ROW"
+
+uncounted
+kept_here '"not_counted"'
+f=$(retry)
+says "a relay koto didn't count asks for the answer again" ask_again "$AGAIN_ROW" "koto did not count"
+f=$(retry)
+says "  ... and the next attempt too" ask_again "$AGAIN_ROW" "koto did not count"
+eq "  ... no attempt running anything after the pick was kept" 1 "$(answers)"
+out=$(bash "$OA" --session "$SR" --retry 2>&1)
+case "$out" in *'You chose yes on 2026-09-20 before, and that could not be recorded.'*) ok "  ... and the agent is told how to ask" ;; *) bad "  ... and the agent is told how to ask" "$out" ;; esac
+
+keep
+uncounted
+f=$(retry)
+says "  ... also when the kept answer doesn't say so" ask_again "$AGAIN_ROW" "koto did not count"
+keep
+uncounted
+rm -f "$(kept_path)"
+f=$(retry)
+says "  ... or is gone" ask_again "$AGAIN_ROW" "koto did not count"
+
+for c in "same_text|same wording" "other_question|another question" "unsure_reply|can't be told whether" "something_new|something_new"; do
+    keep
+    kept_here "\"${c%%|*}\""
+    f=$(retry)
+    says "a relay refused as ${c%%|*} asks for the answer again" ask_again "$AGAIN_ROW" "${c#*|}"
+done
+keep
+kept_here null '.reply = null'
+f=$(retry)
+says "a kept entry that holds no reply asks for the answer again" ask_again "$AGAIN_ROW" "holds no reply"
+
+# Given again in a new prompt, and kept again: that one's relay is due.
+keep
+uncounted
+kept_here '"not_counted"'
+f=$(retry)
+kept_here null '.call = "c2" | .prompt = "h-owner/c2/1" | .reply = "no"'
+f=$(retry)
+says "an answer given again and kept again waits on its relay" kept "nothing to do: your answer (the one you gave later) is kept on this machine, and session coordinate-root closes the question with it"
+uncounted '.entries[1].source_link = "prompt:h-owner/c2/1"'
+f=$(retry)
+says "  ... and is asked for again when koto doesn't count that one" ask_again "$AGAIN_ROW" "koto did not count"
+
+echo "== a kept answer's relay that can't be read =="
+keep
+rm -f "$(kept_path)"
+f=$(retry)
+says "a kept answer that isn't on this machine leaves it unknown" kept_unread "$UNREAD_ROW" "is not among the answers kept on this machine"
+bash "$OA" --session "$SR" --ask-again "$QA" > /dev/null 2>&1
+eq "  ... and isn't asked again from here" "1 kept_unread" "$? $(key "$QA" | jq -r .state)"
+kept_here null
+f=$(retry)
+says "  ... until it can be read" kept "$KEPT_ROW"
+for c in 'not json' '{"v":2,"ask_again":null}' '{"v":1,"identity":"raiser-a/000000000007","reply":"yes","ask_again":null}'; do
+    keep
+    printf '%s\n' "$c" > "$(kept_path)"
+    f=$(retry)
+    says "a kept answer that reads as $c leaves it unknown" kept_unread "$UNREAD_ROW" "can't be read"
+done
+keep
+mv "$(kept_path)" "$T/elsewhere.json" && ln -s "$T/elsewhere.json" "$(kept_path)"
+f=$(retry)
+says "  ... and so does a link in its place" kept_unread "$UNREAD_ROW" "can't be read"
+keep
+uncounted '.entries[1] = {entry: "unreadable", session: "coordinate-root", id: "000000000009", counted: false, reason: "unreadable"}'
+f=$(retry)
+says "an entry koto can't read leaves it unknown" kept_unread "$UNREAD_ROW" "can't read all of the question's history"
+
+keep
+rm -f "$(hist_file "$QA")"
+f=$(retry)
+says "a history that can't be read is said in the row" not_verified "$UNREAD_ROW" "koto could not read the question"
+hist "$QA" true
+f=$(retry)
+says "  ... until it can be read" kept "$KEPT_ROW"
+kept_here '"same_text"'
+f=$(retry)
+rm -f "$(hist_file "$QA")"
+f=$(retry)
+case "$(next_of "$QA")" in "$AGAIN_ROW"*) ok "  ... and leaves a question to be answered again as it is" ;; *) bad "  ... and leaves a question to be answered again as it is" "$(next_of "$QA")" ;; esac
+
+export XDG_STATE_HOME="$T/state"
+keep
+f=$(retry)
+says "the kept answers are read where XDG_STATE_HOME puts them" kept "$KEPT_ROW"
+unset XDG_STATE_HOME
+
+echo "== a kept answer with no retry stored any more =="
+keep
+koto context remove "$SR" "coord/owed-answer/$QA.json" > /dev/null 2>&1
+f=$(retry)
+says "its relay not run: kept" kept "$KEPT_ROW"
+rm -f "$(kept_path)"
+f=$(retry)
+says "its relay unknown: the row says so" kept_unread "$UNREAD_ROW" "is not among the answers kept on this machine"
+kept_here null
+f=$(retry)
+says "  ... until it can be read" kept "nothing to do: your answer (yes) is kept on this machine, and the root of the question tree closes the question with it"
+rm -f "$(hist_file "$QA")"
+f=$(retry)
+says "  ... and when the history can't be read" not_verified "$UNREAD_ROW" "koto could not read the question"
+uncounted
+f=$(retry)
+says "its relay not counted: asked for again" ask_again "answer it again: your earlier choice (yes) could not be recorded: " "koto did not count"
 
 echo "== a key refusal that carries the retry =="
 fresh
