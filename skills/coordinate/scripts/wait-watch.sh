@@ -167,14 +167,19 @@
 # Then, for each holding in flight, what the watcher can't tell the
 # coordinator about it (shirabe#3452), from the record and the run's log:
 #
-#   untracked=<worker> why=<word>  it links no pull request, so none of its
-#                                  checks wakes the run. The word is the first
-#                                  of these that holds:
+#   untracked=<worker> why=<word>  a pull request of its that may be open is
+#                                  not watched, so its checks don't wake the
+#                                  run. A holding that links one gets a line
+#                                  only for another its worker named:
+#     also-named pr=<url>          the worker's latest message that names any
+#                                  other pull request names this one alone
+#     also-named-several count=<n> that message names several others
+#                                  One that links none always gets a line, with
+#                                  the first of these that holds:
 #     bad-link                     its Pull request cell isn't a link
 #     unreadable                   the log couldn't be read
-#     named pr=<url>               the worker's latest message that names any
-#                                  pull request names this one alone
-#     named-several count=<n>      that message names several
+#     named pr=<url>               as also-named above
+#     named-several count=<n>      as also-named-several above
 #     merged                       its pull request merged, and it is waiting
 #                                  for its teardown or its next one
 #     coordinator                  a coordinate run: a pull request its
@@ -192,9 +197,13 @@
 #
 # A name counts when it is a pull request's URL, or `owner/repo#n` right after
 # "PR" or "pull request" or in a list after it (alone, that form names issues
-# too), in the host's repository or a holding's, and neither linked by another
-# holding nor linked by this one before (by number alone: an answer carries no
-# repository). It is only named: GitHub can't say whose it is, so the
+# too). In a message with neither, or with only those this holding links or had
+# accepted, `owner/repo#n` counts later in that word's sentence too, unless it is
+# the issue the holding's Unit names. A bare `#n` has no repository and never
+# counts. The name must be in the host's repository or a
+# holding's, and neither linked by another holding nor linked by or accepted for
+# this one. What was named stands until an answer accepts it or a later message
+# names another. It is only named: GitHub can't say whose it is, so the
 # coordinator reads the message and passes it as `pull_request` if it is that
 # worker's own.
 #
@@ -411,29 +420,44 @@ emit() {
 # live.json, and the wait messages and REPORT captures in $T/said and
 # $T/answers; <bad> 1 when those couldn't be read. $T/host is the run's host
 # repository. The log is folded in its order into one entry per worker: `named`,
-# the pull requests its latest message that names any names; `refused`, its
-# standing refusal; `linked`, the numbers accepted for it. An answer that carries
-# a number accepted it, so it replaces the entry: the refusal is over and what
-# was named is settled.
+# the pull requests its latest message that names any names; `passed`, the one
+# its latest message passed as pull_request; `refused`, its standing refusal;
+# `linked`, those accepted for it. An answer that carries a number accepted that
+# one: the refusal is over, and any other it named still stands.
 untracked_print() {
     jq -nr -L "$HERE" --argjson bad "$1" --rawfile host "$T/host" --slurpfile all "$T/holdings.json" \
         --slurpfile live "$T/live.json" --slurpfile said "$T/said" --slurpfile answers "$T/answers" 'include "state-schema";
         def lc: ascii_downcase;
         def linked: [(.pull_request // "") | pr_link] | first;
         def coordinator: (.entry_point // "") | ltrimstr("/shirabe:") == "coordinate";
-        # The pair a confirmed merge leaves (lib_row_merged). A message it sent before
-        # may still name the pull request that merged, so a merged holding is named
-        # only once an answer has carried a number to tell a new one from.
+        # The pair a confirmed merge leaves (lib_row_merged).
         def merged: (.verified_head // "") != "" and (.pull_request // "") == "";
         $all[0] as $rows
         | ([($host | rtrimstr("\n")), ($rows[] | .repo // "")] | map(select(. != "") | lc)) as $scope
-        | def names: [(.fields.report // "" | tostring)
+        | def key: {repo: (.repo | lc), number};
+        # The first owner/repo#n or pull request URL in a text, as {repo, number}.
+        def ref: [(. // "" | tostring) | scan("([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)(?:/pull/|#)([1-9][0-9]*)")][0]
+            | if . == null then null else {repo: .[0], number: .[1]} | key end;
+        # The issue a Unit cell names: `#n` is in the holding repository.
+        def own_issue($r): ($r.unit // "" | tostring | split(": ")[0] // "")
+            | (if startswith("#") then ($r.repo // "") + . else . end) | ref;
+        # What a message names plainly: a URL, or owner/repo#n right after the word PR.
+        def plain: [(.fields.report // "" | tostring)
                 | scan("https://github\\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/([1-9][0-9]*)(?![0-9])"),
                   # The word may head a list: "PRs o/r#1, o/r#2 and o/r#3".
                   (scan("(?<![A-Za-z0-9_])(?i:PRs?|pull requests?)[ :]+((?:(?:[,;]?\\s*(?:and|or|&)\\s+|[,;]\\s*)?[`*\\[(]*[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[1-9][0-9]*(?![0-9])(?:\\]\\(https://[^()\\s]*\\)|[`*\\])])*)+)")
                    | .[0] | scan("([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#([1-9][0-9]*)"))
-                | {repo: .[0], number: .[1]} | select(.repo | lc | IN($scope[]))]
-            | unique_by([(.repo | lc), .number]);
+                | {repo: .[0], number: .[1]}];
+        # For a message that names none plainly but those in $old: owner/repo#n anywhere after the word
+        # in its sentence. A blank line or a list item ends one too, except after a
+        # colon. The word is as often about the issue the holding works on, so that
+        # one is left out.
+        def loose($r): [(.fields.report // "" | tostring)
+                | scan("(?<![A-Za-z0-9_])(?i:PRs?|pull requests?)(?![A-Za-z0-9_])((?::\\s*\\n\\s*|[^.!?\\n]|[.!?](?=\\S)|\\n(?!\\s*(?:\\n|[-*+#]\\s|[0-9]+[.)]\\s)))*)")
+                | .[0] | scan("([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#([1-9][0-9]*)")
+                | {repo: .[0], number: .[1]} | select(key != own_issue($r))];
+        def names($r; $old): (plain as $p | if all($p[]; key | IN($old[])) then $p + loose($r) else $p end)
+            | map(select(.repo | lc | IN($scope[]))) | unique_by(key);
         def held($w): . as $p | any($rows[]; .worker != $w and (linked as $l
             | $l != null and $l.number == $p.number and ($l.repo | lc) == ($p.repo | lc)));
         ($live[0] | map({key: (.worker // ""), value: .}) | from_entries) as $by
@@ -442,23 +466,30 @@ untracked_print() {
               ($x.fields.unit // "" | tostring) as $w
               # From a coordinate run only a report on the message path can link.
               | if $by[$w] == null or ($by[$w] | coordinator and ($x.fields.event == "progress" or .return_path != "message")) then .
-                else (.[$w].linked // []) as $old
-                | [$x | names[] | select((held($w) | not) and (.number | IN($old[]) | not))] as $n
+                else [.[$w].linked[]?, ($by[$w] | linked | values | key)] as $old
+                | [$x | names($by[$w]; $old)[] | select((held($w) | not) and (key | IN($old[]) | not))] as $n
+                | .[$w].passed = ($x.fields.pull_request | ref)
                 | if $n == [] then . else .[$w].named = $n end end
             else ($x.value // "" | tostring | split(" ")) as $a
               | if $a[0] == "refused" and ($a[2] // "" | test("^[a-z][a-z-]*$")) then .[$a[1]].refused = $a[2]
                 elif ($a[0] | IN("holding", "progress")) and ($a[1] // "" | test("^[1-9][0-9]*$")) and $a[2] != null then
-                  .[$a[2]] |= {linked: ((.linked // []) + [$a[1]])}
+                  # The answer has no repository: it is that of the number the message
+                  # passed, else of one accepted before, else the cell or the holding.
+                  ($by[$a[2]] // {}) as $r
+                  | .[$a[2]] |= ((.linked // []) as $old
+                      | ([.passed, $old[], ($r | linked | values | key)] | map(select(. != null and .number == $a[1])) | first
+                          // {repo: ($r.repo // "" | lc), number: $a[1]}) as $new
+                      | {linked: ($old + [$new] | unique), named: ((.named // []) | map(select(key != $new)))})
                 else . end
             end)) as $log
         | $live[0][] | . as $r | (.worker // "") as $w | ($log[$w] // {}) as $s
         | linked as $l | ($s.named // []) as $n
-            | (if $l != null then empty
+            | ($n | if length == 1 then "named pr=https://github.com/\(.[0].repo)/pull/\(.[0].number)"
+                 else "named-several count=\(length)" end) as $names
+            | (if $l != null then (if $n == [] then empty else "also-" + $names end)
                elif (.pull_request // "") != "" then "bad-link"
                elif $bad == 1 then "unreadable"
-               elif ($n | length) > 0 and ((merged | not) or $s.linked != null) then
-                 (if ($n | length) == 1 then "named pr=https://github.com/\($n[0].repo)/pull/\($n[0].number)"
-                  else "named-several count=\($n | length)" end)
+               elif $n != [] then $names
                elif merged then "merged"
                elif coordinator then "coordinator"
                else ([$live[0][] | select(.worker != $w and .unit == $r.unit and ($r.unit // "") != "" and linked != null) | .worker] | last) as $o

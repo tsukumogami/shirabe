@@ -4852,8 +4852,8 @@ background watcher waits for the run. On `armed=no` from the check above, run
 the `arm:` line it printed, in the background, adding `--since` with the
 `cursor=` of the last line a watcher printed (hold it in your turn, never in
 the record or a file); on `armed=extra`, run its `stop:` line. On
-`untracked=<worker> why=named pr=<url>`, read whose it is, as it can be a
-neighbour's; if the unit's own, tick `progress` (a coordinate run:
+`untracked=<worker> why=named pr=<url>`, read whose it is (maybe a
+neighbour's); if the unit's own, tick `progress` (a coordinate run:
 `report`) with it as `pull_request`. The watcher
 prints one line when you're needed; tick it with `wake` set to its
 cause. `cause=ring` ticks `leg` with `wake: ring`, then `leg` again, with no
@@ -4864,7 +4864,7 @@ below. A non-zero exit: arm again. A worker's message is its own wake: tick
 its event with `wake: message`. After a takeover (`outcome=continued`), arm
 the first watcher on the `session=` the opener printed, before the first
 tick. Arm nothing else: no timer, scheduled wake, check-in or polling loop.
-`references/loop.md`, "The Wait", has the rest, `refused=` included.
+`references/loop.md`, "The Wait", has the rest: `untracked=`, `refused=`.
 
 **Taken over.** When `koto next`, a write script or a watch answers
 `session_superseded`, another session has the run; koto refuses
