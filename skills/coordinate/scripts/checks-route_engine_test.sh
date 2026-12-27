@@ -27,6 +27,11 @@
 #                 exits on it; the blocker surfaced goes back to wait. A
 #                 checks-error line GitHub now answers is stale; a checks
 #                 line whose re-read is refused is refused too
+#   check runs refused, workflow runs readable: the finish is read from the
+#                 runs, their jobs and the statuses, wakes the watcher as
+#                 cause=checks and reaches the result check runs give, with
+#                 no need. A required check only a check run could answer is
+#                 unreadable, never passed, and wakes the watcher once
 # checks_notify takes told: sent and told: unreachable, both to wait. The
 # script finishes under 10 seconds and makes at most three gh calls, four when a
 # workflow's check looks failed (none of the older fixtures here names one).
@@ -49,8 +54,9 @@ mkdir -p "$CK" "$T/cbin"
 # The REST routes checks-read.sh reads, for acme/widgets#12, answered from
 # $CK/pr.json, $CK/runs.json and $CK/status.json, each logged to $CK/calls.
 # $CK/status.fail answers the status route a server error (a read a later one
-# may get past); $CK/refuse answers the check-runs route as GitHub refuses a
-# token it won't show checks to (HTTP 403, no rate limit). The watcher asks
+# may get past); $CK/refuse answers the check-runs and the workflow-runs
+# routes as GitHub refuses a token it won't show them to (HTTP 403, no rate
+# limit), and $CK/refuse.checks the check-runs route alone. The watcher asks
 # with a trailing --include, checks-facts.sh without, and each answer carries
 # headers only when they were asked for.
 { printf "#!/usr/bin/env bash\nCK=%q\nREAL=%q\n" "$CK" "$T/bin/gh"; cat <<'EOF'; } > "$T/cbin/gh"
@@ -60,15 +66,22 @@ case "${ARGS% --include}" in
     "api --method GET --paginate repos/acme/widgets/commits/"*"/check-runs?per_page=100") f=runs ;;
     "api --method GET --paginate repos/acme/widgets/commits/"*"/status?per_page=100") f=status ;;
     "api --method GET --paginate repos/acme/widgets/actions/runs?head_sha="*"&per_page=100") f=flows ;;
+    "api --method GET --paginate repos/acme/widgets/actions/runs/"*"/jobs?filter=all&per_page=100")
+        f=${ARGS#*/actions/runs/}; f=jobs-${f%%/*} ;;
+    "api --method GET repos/acme/widgets/branches/main") f=branch ;;
+    "api --method GET --paginate repos/acme/widgets/rules/branches/main") f=rules ;;
     *) exec "$REAL" "$@" ;;
 esac
+# The base branch's rules are the board's stand-in's until a case writes them.
+case "$f" in branch | rules) [ -e "$CK/$f.json" ] || exec "$REAL" "$@" ;; esac
 echo "$f" >> "$CK/calls"
 # After any read, ring the run's wake file (its path in $CK/ring), so a read
 # that emits nothing ends the watch at its next slice.
 if [ -s "$CK/ring" ]; then
     W=$(cat "$CK/ring"); mkdir -p "$(dirname "$W")" && printf 'checks-route.%s\n' "$$" >> "$W"
 fi
-if [ "$f" = runs ] && [ -e "$CK/refuse" ]; then
+if { [ -e "$CK/refuse" ] && { [ "$f" = runs ] || [ "$f" = flows ]; }; } \
+    || { [ -e "$CK/refuse.checks" ] && [ "$f" = runs ]; }; then
     echo "gh: Resource not accessible by personal access token (HTTP 403)" >&2; exit 1
 fi
 if [ "$f" = status ] && [ -e "$CK/status.fail" ]; then
@@ -89,7 +102,7 @@ URL=https://github.com/acme/widgets/pull/12
 # three routes: one check run with that conclusion and one passing status.
 answer() {
     jq -nc --arg s "$1" --arg h "$2" '{state: (if $s == "OPEN" then "open" else "closed" end),
-        merged_at: (if $s == "MERGED" then "2026-12-01T11:00:00Z" else null end), head: {sha: $h}}' > "$CK/pr.json"
+        merged_at: (if $s == "MERGED" then "2026-12-01T11:00:00Z" else null end), head: {sha: $h}, base: {ref: "main"}}' > "$CK/pr.json"
     jq -nc --arg c "$3" --arg t "$4" '{total_count: 1, check_runs: [{name: "build", status: "completed",
         conclusion: ($c | ascii_downcase), completed_at: $t, details_url: "https://github.com/acme/widgets/actions/runs/9"}]}' > "$CK/runs.json"
     jq -nc '{state: "success", total_count: 1, statuses: [{context: "ci/ext", state: "success", created_at: "2026-12-01T09:00:00Z"}]}' > "$CK/status.json"
@@ -283,6 +296,69 @@ eq "  ... nothing in wait/checks_seen" "" "$(ctx wait/checks_seen)"
 run_facts
 eq "  ... and run again: given up, and marked" "true acme/widgets#12 $H error refused given-up" "$(cj .given_up) $(ctx wait/checks_seen)"
 rm -f "$CK/status.fail"
+
+echo "== check runs refused, the workflow runs readable =="
+# The watcher and checks_facts keep what they read in one place, as they do on
+# one host. fresh_state forgets it.
+export SHIRABE_STATE_DIR="$T/state"
+fresh_state() { rm -rf "$T/state/checks-read"; }
+# flow <id> <workflow id> <status> <conclusion|null> <minute created>: one run.
+flow() {
+    jq -nc --argjson i "$1" --argjson w "$2" --arg s "$3" --arg c "$4" --arg m "$5" --arg h "$H" '{id: $i, workflow_id: $w, name: "wf\($w)",
+        event: "pull_request", status: $s, conclusion: (if $c == "null" then null else $c end), head_sha: $h, run_attempt: 1,
+        created_at: "2026-12-01T09:\($m):00Z", updated_at: "2026-12-01T10:00:09Z", check_suite_id: (900 + $i),
+        html_url: "https://github.com/acme/widgets/actions/runs/\($i)"}'
+}
+flows() { printf '%s\n' "$@" | jq -sc '{total_count: length, workflow_runs: .}' > "$CK/flows.json"; }
+# jobs <run id> <name=conclusion>...: that run's jobs, done at 10:00.
+jobs() {
+    local i=$1; shift
+    printf '%s\n' "$@" | jq -Rnc --argjson i "$i" '[inputs | split("=") as [$n, $c] | {id: ($i * 100 + ($n | length)), run_id: $i, name: $n,
+        status: "completed", conclusion: $c, completed_at: "2026-12-01T10:00:00Z", run_attempt: 1, steps: [{name: "s", conclusion: $c}]}
+        | .html_url = "https://github.com/acme/widgets/actions/runs/\($i)/job/\(.id)"] | {total_count: length, jobs: .}' > "$CK/jobs-$i.json"
+}
+# required [<name>]: what main requires, through its classic protection.
+required() {
+    jq -nc '$ARGS.positional as $n | {protected: (($n | length) > 0),
+        protection: {enabled: (($n | length) > 0), required_status_checks: {contexts: $n, checks: []}}}' --args "$@" > "$CK/branch.json"
+    printf '[]' > "$CK/rules.json"
+}
+WAKE="cause=checks unit=feat-1 pr=$URL head=$H result"
+snap_load ready
+fresh_state; touch "$CK/refuse.checks"
+facts OPEN "$H" SUCCESS 2026-12-01T10:00:00Z; required
+flows "$(flow 1 7 completed success 00)" "$(flow 2 8 in_progress null 00)"
+jobs 1 build=success; jobs 2 lint=success
+eq "a run still going wakes nobody" "cause=ring" "$(watcher)"
+flows "$(flow 1 7 completed success 00)" "$(flow 2 8 completed success 00)"
+eq "every run finished green wakes the watcher as a finish, never as refused checks" "$WAKE=passed" "$(watcher)"
+eq "  ... and checks_facts reads it passed, on to verify" "verify passed-ready passed" \
+    "$(checks_tick "$(line "$H" passed)") $(cj '"\(.verdict) \(.result)"')"
+eq "  ... with no need stored, and the signature check runs would give" "null acme/widgets#12 $H passed 2026-12-01T10:00:00Z" \
+    "$(cj '"\(.need) \(.signature)"')"
+eq "  ... which the watcher then knows" "cause=ring" "$(watcher)"
+
+snap_load base; fresh_state
+flows "$(flow 1 7 completed failure 00)" "$(flow 2 8 completed success 00)"
+jobs 1 build=failure summary=success
+eq "a failed job wakes the watcher as failed" "$WAKE=failed" "$(watcher)"
+eq "  ... and checks_facts names it to the worker, with no need" "checks_notify failed null build https://github.com/acme/widgets/actions/runs/1/job/105" \
+    "$(checks_tick "$(line "$H" failed)") $(cj '"\(.verdict) \(.need) \(.failed_checks | map("\(.name) \(.link)") | join("|"))"')"
+
+snap_load ready; fresh_state
+flows "$(flow 1 7 completed cancelled 00)" "$(flow 2 7 completed success 05)"
+jobs 1 build=cancelled summary=failure; jobs 2 build=success summary=success
+eq "a cancelled run a later run of its workflow replaced is no failure" "$WAKE=passed" "$(watcher)"
+eq "  ... to checks_facts either" "verify passed-ready" "$(checks_tick "$(line "$H" passed)") $(cj .verdict)"
+
+snap_load ready; fresh_state; required build cla/external
+UNREAD="cause=checks-error unit=feat-1 pr=$URL head=$H detail=unreadable"
+eq "a required check only a check run could answer is unreadable, never passed" "$UNREAD" "$(watcher)"
+eq "  ... to checks_facts too, which names it and goes back to wait with no need" "wait unreadable null cla/external" \
+    "$(checks_tick "$UNREAD cursor=c1") $(cj '"\(.verdict) \(.need) \(.unreadable_checks | join("|"))"')"
+eq "  ... and the watcher wakes once on it" "cause=ring" "$(watcher)"
+eq "  ... a line that called it passed is unreadable too" "wait unreadable" "$(checks_tick "$(line "$H" passed)") $(cj .verdict)"
+rm -f "$CK/refuse.checks" "$CK/branch.json" "$CK/rules.json"; fresh_state
 
 echo "== refused =="
 snap_load base
