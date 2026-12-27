@@ -489,6 +489,37 @@ kept_here '"not_counted"' '.call = "c2" | .reply = "no"'
 f=$(retry)
 says "  ... and again when koto doesn't count that one" ask_again "$AGAIN_ROW" "the one you gave later is not recorded either"
 
+# An older answer given back before says nothing about why this one can't be recorded.
+owe
+kept_here '"not_counted"' '.call = "c0"'
+refusal records '{cause_kind: "refused"}'
+owner > /dev/null
+for _ in 1 2; do f=$(retry); done
+says "an older answer given back leaves the row its own cause" ask_again "$AGAIN_ROW" "the refusal for records"
+
+# The later answer is kept on the machine it was given on; the record is read
+# on another one too, which finds the first answer's relay alone.
+elsewhere() { XDG_STATE_HOME="$T/another-machine" retry; }
+keep
+uncounted
+kept_here '"not_counted"'
+f=$(retry)
+kept_here null '.call = "c2" | .reply = "no"'
+f=$(retry)
+LATER_UNREAD="it is not known whether you have to answer again: your answer (the one you gave later) was kept on the machine you gave it on, and "
+for _ in 1 2; do f=$(elsewhere); done
+says "a later answer kept on another machine leaves it unknown there" kept_unread "$LATER_UNREAD" "is not among the answers kept on this machine"
+f=$(retry)
+says "  ... and it waits on its relay where it is kept" kept "nothing to do: your answer (the one you gave later) is kept on this machine"
+uncounted '.entries[1].source_link = "prompt:h-owner/c2/1"'
+f=$(elsewhere)
+says "  ... and its own uncounted relay is seen from there" ask_again "$AGAIN_ROW" "the one you gave later is not recorded either"
+# From the second later answer on, the prompt last seen is the one that counts.
+kept_here null '.call = "c3" | .reply = "no"'
+f=$(retry)
+f=$(elsewhere)
+says "  ... and a third answer is told from the second" kept_unread "$LATER_UNREAD" "is not among the answers kept on this machine"
+
 echo "== a kept answer's relay that can't be read =="
 keep
 rm -f "$(kept_path)"
@@ -525,6 +556,10 @@ done
 chmod 700 "$(dirname "$(kept_path)")"
 f=$(retry)
 says "  ... until both are private again" kept "$KEPT_ROW"
+chmod 3700 "$(dirname "$(kept_path)")"
+f=$(retry)
+says "  ... and bits that give nobody a right change nothing" kept "$KEPT_ROW"
+chmod 0700 "$(dirname "$(kept_path)")"
 keep
 mv "$(dirname "$(kept_path)")" "$T/kept-elsewhere" && ln -s "$T/kept-elsewhere" "$(dirname "$(kept_path)")"
 passed_over "a link in place of its folder"
@@ -605,6 +640,10 @@ LATER_ROW="nothing to do: your answer (the one you gave later) is kept on this m
 says "given again and kept again: waits on that one's relay" kept "$LATER_ROW"
 f=$(retry)
 says "  ... and the next attempt too" kept "$LATER_ROW"
+f=$(elsewhere)
+says "  ... and it isn't known on another machine" kept_unread "$LATER_UNREAD" "is not among the answers kept on this machine"
+f=$(retry)
+says "  ... and is again where it is kept" kept "$LATER_ROW"
 uncounted '.entries[1].source_link = "prompt:h-owner/c2/1"'
 f=$(retry)
 says "  ... and is asked for again when koto doesn't count that one" ask_again "answer it again: " "koto did not count"
