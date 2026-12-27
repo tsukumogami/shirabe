@@ -25,8 +25,8 @@
 //! in. When it is a non-empty string, the command prints nothing and reads
 //! nothing else: no ledger, no koto, no git. When it is missing, empty or not
 //! a string, the input doesn't say who compacted, and the text goes out behind
-//! one line saying it is only for the session that holds the run. That line is
-//! left out where it would take the text to 10,000 characters. `agent_type`
+//! one line saying it is only for the session itself. That line is left out
+//! where it would take the text to 10,000 characters. `agent_type`
 //! decides nothing, since a session started with `--agent` has it too.
 //! `who_compacted` is the one place this is decided.
 //!
@@ -111,8 +111,9 @@ use shirabe::koto_store::{read_run_log, RunEvent, RunLog};
 pub const NOTE_KEY: &str = "compaction/note.md";
 
 /// SessionStart `additionalContext` is capped at 10,000 characters; the
-/// re-anchor stays under it. `for_whom` adds its line to either command's
-/// text only where the two together stay under it.
+/// re-anchor stays under it. The harness cuts PreCompact stdout at the same
+/// length, so `for_whom` adds its line to either command's text only where the
+/// two together stay under it.
 const CONTEXT_CAP: usize = 10_000;
 
 /// The most skill lines a ledger entry may carry.
@@ -1276,18 +1277,23 @@ pub fn over_cap_re_anchor(f: Freshness) -> String {
 
 /// The line in front of `pre-compact`'s text when the input doesn't say who
 /// compacted.
-const PRE_COMPACT_FOR: &str = "This instruction is only for the session that holds the koto run. \
-If the conversation being summarized is a local agent's (a subagent's), ignore the rest: name none \
-of it in the summary, and run no koto command because of it.\n";
+const PRE_COMPACT_FOR: &str =
+    "This instruction is only for the session itself, the one that holds \
+the koto run if there is one. If the conversation being summarized is a local agent's (a \
+subagent's), ignore everything below: name none of it in the summary, and run no koto command \
+because of it.\n";
 
 /// The line in front of `re-anchor`'s text when the input doesn't say who
 /// compacted.
-const RE_ANCHOR_FOR: &str = "This text is only for the session that holds the koto run. If you are \
-a local agent (a subagent), ignore the rest, run no koto command because of it, and go on with your \
-own task.\n";
+const RE_ANCHOR_FOR: &str =
+    "This text is only for the session itself, the one that holds the koto \
+run if there is one. If you are a local agent (a subagent), ignore everything below, even where it \
+says to come first: run no koto command because of it, and go on with your own task.\n";
 
 /// `text` behind `line`, or `text` alone where the two together would reach
-/// the cap: the text matters more than the line.
+/// the cap. The line would push the end of `pre-compact`'s text past the
+/// harness's cut, and cost `re-anchor` its steps for the shorter over-cap
+/// text: the session would lose what it needs for a warning to an agent.
 fn for_whom(line: &str, text: String) -> String {
     if line.chars().count() + text.chars().count() >= CONTEXT_CAP {
         return text;

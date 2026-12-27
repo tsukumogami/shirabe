@@ -171,16 +171,19 @@ or in-process teammate the hook fires in." Both hooks go by that field alone:
 | missing, empty or not a string | the text, behind one line saying whom it is for |
 
 In the second case the input doesn't say who compacted. The line says the text
-is only for the session that holds the koto run, and that a local agent
-ignores it and runs no koto command because of it. Where the line would take
-the text to 10,000 characters, the text goes out whole without it.
+is only for the session itself, and that a local agent ignores it and runs no
+koto command because of it. Where the line would take the text to 10,000
+characters, the harness's limit for both hooks, the text goes out whole
+without it.
 
 `agent_type` decides nothing: a session started with `--agent` carries it too.
 
 The hooks reference doesn't say that `PreCompact` and `SessionStart` get
 `agent_id` in an agent, and no input recorded from a real compaction has shown
-it yet. That's why a missing field isn't taken to mean the session. The tests
-for this rule use made-up input. `who_compacted` in
+it yet. That's why a missing field isn't taken to mean the session. If an
+agent's input turns out to lack the field, the hooks still run koto and name
+the parent's run for it, and the line is all that tells the agent to ignore
+them. The tests for this rule use made-up input. `who_compacted` in
 `crates/shirabe/src/compaction.rs` is the one place that decides.
 
 ### Which entries are used

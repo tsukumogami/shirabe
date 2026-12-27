@@ -2169,13 +2169,16 @@ fn a_koto_that_hangs_does_not_hold_the_re_anchor() {
 
 /// The line in front of `pre-compact`'s text when the input doesn't say who
 /// compacted.
-const PRE_COMPACT_FOR: &str = "This instruction is only for the session that holds the koto run. \
-If the conversation being summarized is a local agent's (a subagent's), ignore the rest: name none \
-of it in the summary, and run no koto command because of it.\n";
+const PRE_COMPACT_FOR: &str =
+    "This instruction is only for the session itself, the one that holds \
+the koto run if there is one. If the conversation being summarized is a local agent's (a \
+subagent's), ignore everything below: name none of it in the summary, and run no koto command \
+because of it.\n";
 /// The same line in front of `re-anchor`'s text.
-const RE_ANCHOR_FOR: &str = "This text is only for the session that holds the koto run. If you are \
-a local agent (a subagent), ignore the rest, run no koto command because of it, and go on with your \
-own task.\n";
+const RE_ANCHOR_FOR: &str =
+    "This text is only for the session itself, the one that holds the koto \
+run if there is one. If you are a local agent (a subagent), ignore everything below, even where it \
+says to come first: run no koto command because of it, and go on with your own task.\n";
 
 /// The fixture's made-up input with `agent_id` set to `id`, or left out.
 fn made_up_input(fx: &Fx, id: Option<serde_json::Value>) -> String {
