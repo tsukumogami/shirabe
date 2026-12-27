@@ -100,10 +100,15 @@ fresh() {
 # of coord-one's that stands as <way> says, `open` without one: a key of
 # fixtures/question-history/ways.json, which holds what koto 0.63.0 printed
 # for a question that ended each way. It went to coord-other, then to a person.
+# An answer its history names is served too, from the way's `-show` key.
 question() {
-    jq --arg i "$RUN_ID/$1" --arg w "${2:-open}" '.[$w] | .identity = $i
+    local way=${2:-open}
+    jq --arg i "$RUN_ID/$1" --arg w "$way" '.[$w] | .identity = $i
         | .addressees = [{typed: true, kind: "session", name: "coord-other"}, {typed: true, kind: "person", handle: "owner"}]' \
         "$WAYS" | jq "${3:-.}" >"$KFX/history.$RUN_ID.$1"
+    jq --arg s "$RUN_ID" --arg q "$1" --arg w "$way-show" '.[$w] // empty | .decision.target = {id: $s, decision: $q}' \
+        "$WAYS" >"$T/show"
+    [ ! -s "$T/show" ] || mv "$T/show" "$KFX/show.$(jq -r '"\(.session).\(.id)"' "$T/show")"
 }
 # answered <decision id> <answer id> <text>: the same question, answered by a person.
 answered() {
@@ -424,8 +429,8 @@ not_settled "an answer that can't be read" 2 "$N"
 
 # ---- every way a question ends --------------------------------------------------------------
 
-# The read and the close agree on each, so a finding whose close is refused
-# doesn't read closable.
+# The read and the close agree on each: a finding whose close is refused reads
+# closable only on a person's answer.
 N=$(waiting "Asked, and it ended some way." 000000000012)
 # ends <way> <word> [<jq filter> [<step>]]: the question ended that way, the
 # finding owes a person, or the step named, and withdraw, close and dismiss
@@ -436,7 +441,6 @@ ends() {
     kept_open "$1${3:+, $3}: withdraw" "$2" "$N"
     not_settled "$1${3:+, $3}" "$2" "$N"
 }
-ends person-reverse person-answered
 ends session question-unclear
 ends settle question-unclear
 ends intent question-unclear
@@ -448,7 +452,10 @@ ends moot question-unclear '.closed_by.kind = "some-later-kind"'
 ends moot question-unclear '.status = "some-later-status"'
 ends withdraw question-unclear '.answer.outcome = "some-later-outcome"'
 ends withdraw question-unclear '.answer = null'
-ends passed-up-person person-answered
+# A person chose local-close, so the finding closes on that answer and not on
+# the run's own judgment.
+ends person-reverse person-answered "" closable
+ends passed-up-person person-answered "" closable
 # Still open to a person, whose answer the finding then waits for.
 ends uncounted question-unclear "" fix-pending
 ends open question-unclear '.status = "reversed"' fix-pending
