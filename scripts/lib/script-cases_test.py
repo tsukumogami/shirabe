@@ -177,6 +177,9 @@ class OneSignal(unittest.TestCase):
         for name in os.listdir(self.root):
             if name == "moment" or name.startswith("pid."):
                 os.unlink(os.path.join(self.root, name))
+        # What a stop that went wrong left behind isn't the next one's.
+        shutil.rmtree(os.path.join(self.root, "tmp"))
+        os.mkdir(os.path.join(self.root, "tmp"))
         environment = dict(os.environ, TMPDIR=os.path.join(self.root, "tmp"), STARTED=started,
                            PYTHONDONTWRITEBYTECODE="1", **(env or {}))
         environment.pop("SHIRABE_BIN", None)
