@@ -369,8 +369,14 @@ stateDiagram-v2
     verification_plan --> verification_deferred : gates.verification_route_plan.exit_code: -1, vars.UNIT_ENDED: {"is_set":false}
     verification_plan --> release_issue : gates.verification_route_plan.exit_code: 5, plan_status: blocked, vars.UNIT_ENDED: {"is_set":false}
     verification_plan --> unit_ended : vars.UNIT_ENDED: {"is_set":true}
-    verification_ready --> verification : vars.UNIT_ENDED: {"is_set":false}, verification_go: go
-    verification_ready --> release_issue : vars.UNIT_ENDED: {"is_set":false}, verification_go: blocked
+    verification_ready --> verification_plan : gates.plan_fits.exit_code: 3, vars.UNIT_ENDED: {"is_set":false}, verification_go: go
+    verification_ready --> verification : gates.plan_fits.exit_code: 0, vars.UNIT_ENDED: {"is_set":false}, verification_go: go
+    verification_ready --> verification : gates.plan_fits.exit_code: 4, vars.UNIT_ENDED: {"is_set":false}, verification_go: go
+    verification_ready --> release_issue : gates.plan_fits.exit_code: 0, vars.UNIT_ENDED: {"is_set":false}, verification_go: blocked
+    verification_ready --> release_issue : gates.plan_fits.exit_code: 3, vars.UNIT_ENDED: {"is_set":false}, verification_go: blocked
+    verification_ready --> release_issue : gates.plan_fits.exit_code: 4, vars.UNIT_ENDED: {"is_set":false}, verification_go: blocked
+    verification_ready --> release_issue : gates.plan_fits.exit_code: 2, vars.UNIT_ENDED: {"is_set":false}, verification_go: blocked
+    verification_ready --> release_issue : gates.plan_fits.exit_code: -1, vars.UNIT_ENDED: {"is_set":false}, verification_go: blocked
     verification_ready --> unit_ended : vars.UNIT_ENDED: {"is_set":true}
     waiting_record --> done_waiting : gates.question_recorded.exit_code: 0, vars.UNIT_ENDED: {"is_set":false}
     waiting_record --> decide_first : gates.question_recorded.exit_code: 1, vars.UNIT_ENDED: {"is_set":false}

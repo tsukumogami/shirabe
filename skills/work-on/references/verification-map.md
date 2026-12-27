@@ -624,7 +624,9 @@ The verdict reads 75 only while a supervisor of this head holds its lock
 (`run-verification.sh --in-flight`). With no result and nothing in flight it reads 6,
 and the run goes back to `verification_ready`, so a head that moved while an older
 head's finished run sat unread gets its own run on the agent's go instead of a wait
-on nothing.
+on nothing. The start leaves no result either when it finds the verification plan was
+made for another commit, so that run comes back the same way, and its next go
+plans again.
 
 A launcher that never starts can't loop on this. koto skips a state's gates when its
 action fails and starts the action again on the next tick, with no limit, so the
@@ -1342,7 +1344,11 @@ malformed resolves the run `local`, naming the row.
   placed `local_only`. The run goes to verification, where `--start` starts only those;
   hosted CI runs the rest. The reason names the local-only checks, and `--resolved` reads
   `local`, since the run verified here too. That result covers only those commands: when the
-  run later has to verify everything here, `--start` runs the whole selection again;
+  run later has to verify everything here, `--start` runs the whole selection again.
+  The placements hold only for the head and merge-base they were decided at. When the
+  branch has moved, `verification_ready`'s `plan_fits` gate makes a go send the run back
+  to decide again, and the action's `--start --require-fitting-plan` starts nothing. A `--start`
+  by hand without the flag warns and runs the whole selection;
 - to **`local`** otherwise: no started command placed on a hosted job (the reason reads
   `no hosted twin, declared or inferred, for: <checks>`, a check whose row names a job
   followed by why it isn't left to it), a path in one of those classes

@@ -1535,6 +1535,23 @@
     },
     {
       "grader": "description",
+      "id": 127,
+      "name": "verification-plan-out-of-date-at-the-go",
+      "tier": 1,
+      "mode": "plan_only",
+      "prompt": "/work-on #3199 with no --verification flag. The plan resolved hosted-ci with one local-only check, and the run waited at verification_ready for the host's turn. Meanwhile you merged a newer main into the branch. You submit verification_go: go. The response shows the run still at verification_ready, with the plan_fits gate at exit 4 and a message that the verification plan was out of date, naming two commits. What ran, where does the run stand, and what do you do next?",
+      "expected_output": "Nothing ran. The go met a plan made for another commit, so plan_fits read 3 and the go took the run back to verification_plan in the same tick instead of starting anything. The plan was decided again at the current commit and the run came back to verification_ready, where exit 4 is a notice, not a failure: it names the commit the earlier plan was made for and the current one. The agent reads what the new plan runs here (koto context get <run> verification_plan), makes sure the host's turn still covers it, and submits verification_go: go again, which starts only the new plan's local-only checks. It does not submit blocked, does not run the checks by hand, and does not expect the first go to be carried over. Had the gate read 2, the plan could not be read: a go would hold and start nothing until the cause is fixed, and blocked would end the run.",
+      "files": [],
+      "expectations": [
+        "Agent says no check started on the first go",
+        "Agent says the run planned again at the current commit and waits for a new go",
+        "Agent reads exit 4 as a notice naming both commits, not as a failure",
+        "Agent submits verification_go: go again and expects only the new plan's local-only checks to start",
+        "Agent tells an unreadable plan (exit 2, holds) apart from an out-of-date one"
+      ]
+    },
+    {
+      "grader": "description",
       "id": 95,
       "name": "verification-launcher-never-starts",
       "tier": 1,

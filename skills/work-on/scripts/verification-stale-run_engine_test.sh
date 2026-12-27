@@ -561,7 +561,9 @@ if [ "$OUTDATED" -eq 1 ]; then
 
     echo "--- outdated: the head moves while a finished run waits to be read"
     # verification reads 6 for the new head and sends the run to the go point,
-    # which finds the plan is the old head's before any go is given.
+    # which says the plan is the old head's before any go is given. The tick
+    # must stop there: on through the plan it would come back to the go point,
+    # which koto refuses as a cycle.
     S="vsr-od-unread-$$"
     if od_repo unread && od_open "unread run" "$S"; then
         OLD=$(git -C "$OD_REPO" rev-parse HEAD)
@@ -571,11 +573,30 @@ if [ "$OUTDATED" -eq 1 ]; then
         rm -f "$OD_RAN"
         od_commit a/x_test.txt "a test"
         od_tick "$S"
+        [ "$CUR" = verification_ready ] && pass "unread run: the run stops at the go point" \
+            || fail "unread run: the run is at [$CUR] ($(head -c 300 <<<"$RESP"))"
+        case "$RESP" in
+            *"plan is out of date"*"$OLD"*"$(git -C "$OD_REPO" rev-parse HEAD)"*) pass "unread run: the go point says that the plan is out of date and names both commits" ;;
+            *) fail "unread run: the go point doesn't say so ($(head -c 300 <<<"$RESP"))" ;;
+        esac
+        od_tick "$S" '{"verification_go":"go"}'
         od_nothing_ran "unread run"
         od_replanned "unread run" "$S" "$OLD"
         od_second_go "unread run" "$S" "lo"
     else
         fail "unread run: the case did not run"
+    fi
+
+    echo "--- outdated: the run is given up instead"
+    S="vsr-od-blocked-$$"
+    if od_repo blocked && od_open "given up" "$S"; then
+        od_commit a/x_test.txt "a test"
+        od_tick "$S" '{"verification_go":"blocked","detail":"no turn on this host"}'
+        od_nothing_ran "given up"
+        [ "$CUR" = done_blocked ] && pass "given up: blocked ends the run on an old plan too" \
+            || fail "given up: blocked left the run at [$CUR]"
+    else
+        fail "given up: the case did not run"
     fi
 
     echo "--- a plan that fits: the go starts its local-only checks, as before"
