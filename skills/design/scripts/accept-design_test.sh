@@ -11,7 +11,8 @@
 # The session store and the `shirabe` are stand-ins: the koto from
 # scripts/lib/doc-check-testlib.sh, and a `shirabe transition` that rewrites
 # both status lines. One case uses the real `shirabe` when there is one, since
-# the text comparison has to survive the real transition.
+# the text comparison has to survive the real transition; with
+# DESIGN_REQUIRE_SHIRABE=1 (the Linux job that builds it) a missing one fails.
 #
 # Usage: accept-design_test.sh
 # Exit codes: 0 all pass, 1 any failed, 2 the harness could not run.
@@ -225,27 +226,29 @@ review rs-051:PASS rs-052:PASS | dct_put "$S" "$SEC"
 approve
 ok "  and that reviewer's own review is enough" status_is Accepted
 
-# alone <seat> <rule:verdict>...: that seat reviews the whole design again.
+# alone <seat> <approach-changed, or -> <rule:verdict>...: that seat reviews
+# the whole design again.
 alone() {
-    local seat=$1 d="$WORKDIR/alone"
-    shift
+    local seat=$1 approach=$2 d="$WORKDIR/alone"
+    shift 2
     rm -rf "$d"; mkdir -p "$d"
     run reviewed-text --topic t --seat "$seat" --dir "$d"
     dct_put "$S" "research/phase6_$seat-reviewed-text.md" < "$d/phase6_$seat-reviewed-text.md"
-    review "$@" | dct_put "$S" "research/phase6_$seat-review.md"
+    { [ "$approach" = - ] || printf 'approach-changed: %s\n' "$approach"; review "$@"; } | dct_put "$S" "research/phase6_$seat-review.md"
 }
 design alone
 round PASS PASS
 rm "$STUB_KOTO_DIR/s/$S/research_phase6_security-review.md"
 edit 100 200
-alone security rs-051:PASS rs-052:PASS
+alone security no rs-051:PASS rs-052:PASS
+ok "a reviewer alone gets the changes since the round" grep -qx "+The cache holds 200 entries." "$WORKDIR/alone/phase6_security-change.md"
 run check --topic t; RC=$?
 ok "a reviewer alone passes the text it read, edits since the round included" [ "$RC" -eq 0 ]
 edit 200 100
 approve
 ok "  and undoing such an edit is a change like any other" eval '! status_is Accepted && said "in: Solution Architecture"'
 rm "$STUB_KOTO_DIR/s/$S/research_phase6_security-review.md"
-alone security rs-051:PASS rs-052:FAIL
+alone security no rs-051:PASS rs-052:FAIL
 edit "in memory" "on disk"
 reread security no rs-052:PASS
 ok "  and one who fails it re-reads from the text it reviewed" eval 'grep -qF "on disk" "$WORKDIR/packet" && ! grep -qF " entries" "$WORKDIR/packet"'
@@ -253,6 +256,44 @@ approve
 ok "  after which the design is Accepted" status_is Accepted
 round PASS PASS
 ok "  and a new round forgets that text" eval '! dct_key "$S" research/phase6_security-reviewed-text.md >/dev/null 2>&1'
+
+design alone-approach
+round PASS PASS
+rm "$STUB_KOTO_DIR/s/$S/research_phase6_security-review.md"
+edit "The cache holds 100 entries" "There is no cache"
+alone security - rs-051:PASS rs-052:PASS
+unread "  and has to say whether they alter the approach" "the security reviewer didn't say whether" "the security reviewer alone"
+alone security yes rs-051:PASS rs-052:PASS
+unread "  and a yes is a full round" "the security reviewer said the changes since the round alter the approach"
+
+design alone-unchanged
+round PASS PASS
+rm "$STUB_KOTO_DIR/s/$S/research_phase6_security-review.md"
+alone security - rs-051:PASS rs-052:PASS
+approve
+ok "  but is asked nothing more when the text is the round's" eval 'status_is Accepted && [ ! -e "$WORKDIR/alone/phase6_security-change.md" ]'
+
+# A directory used twice still holds the earlier reviewer's file.
+design reused-dir
+round PASS FAIL
+edit 100 200
+D="$WORKDIR/reused"; mkdir -p "$D"
+run start-reread --topic t --seat security --dir "$D"
+{ echo "approach-changed: no"; review rs-052:PASS; } > "$D/phase6_security-recheck.md"
+edit "in memory" "on disk"
+run start-reread --topic t --seat security --dir "$D"
+run record-reread --topic t --seat security --dir "$D"; RC=$?
+ok "a re-read left in the directory isn't recorded for a later text" eval '[ "$RC" -eq 1 ] && said "wrote no" && ! run check --topic t'
+review rs-047:PASS > "$D/phase6_architecture-review.md"
+review rs-051:PASS > "$D/phase6_security-review.md"
+run reviewed-text --topic t --dir "$D"
+ok "  nor a review for a later round" eval '[ -f "$D/phase6_reviewed-text.md" ] && ! ls "$D" | grep -q -- "-review.md"'
+design reused-alone
+round PASS PASS
+rm "$STUB_KOTO_DIR/s/$S/research_phase6_security-review.md"
+review rs-051:PASS > "$D/phase6_security-review.md"
+run reviewed-text --topic t --seat security --dir "$D"
+ok "  nor for a reviewer who reviews alone" eval '[ -f "$D/phase6_security-reviewed-text.md" ] && [ ! -e "$D/phase6_security-review.md" ]'
 
 design not-alone
 round PASS FAIL
@@ -294,6 +335,8 @@ printf '```review-verdicts\n[]\n```\n' > "$WORKDIR/bad"
 bad "an empty block isn't a pass"
 review rs-051:PASS rs-052:MAYBE > "$WORKDIR/bad"
 bad "a verdict that is neither PASS nor FAIL isn't a pass"
+review rs-051:PASS rs-052:pass > "$WORKDIR/bad"
+bad "a verdict in lower case isn't one, as references/review-verdicts.md has it"
 printf '```review-verdicts\n[{"rule_id": "rs-051", "section": "document", "verdict": "PASS"}, "FAIL"]\n```\n' > "$WORKDIR/bad"
 bad "an entry that isn't an object isn't skipped"
 { review rs-051:PASS; printf '```review-verdicts\n[{"rule_id": "rs-051", "verdict": "FAIL"}'; } > "$WORKDIR/bad"
@@ -408,11 +451,67 @@ design undecided
 round PASS PASS
 ( cd "$REPO" && KOTO_BIN=no-such-koto "$SUT" accept --topic t ) > "$OUT" 2>&1; RC=$?
 ok "no koto: exit 2, not Accepted" eval '[ "$RC" -eq 2 ] && ! status_is Accepted'
+cat > "$WORKDIR/failing-koto" <<STUB
+#!/usr/bin/env bash
+[ "\$2" != "\$FAIL_ON" ] || exit 3
+exec "$KOTO_BIN" "\$@"
+STUB
+chmod +x "$WORKDIR/failing-koto"
+( cd "$REPO" && FAIL_ON=exists KOTO_BIN="$WORKDIR/failing-koto" "$SUT" accept --topic t ) > "$OUT" 2>&1; RC=$?
+ok "a koto that can't say whether a verdict is there: exit 2, not Accepted" eval '[ "$RC" -eq 2 ] && ! status_is Accepted && said "could not say"'
+edit 100 200
+D="$WORKDIR/undecided"; mkdir -p "$D"
+run start-reread --topic t --seat security --dir "$D"
+{ echo "approach-changed: no"; review rs-052:PASS; } > "$D/phase6_security-recheck.md"
+( cd "$REPO" && FAIL_ON=add KOTO_BIN="$WORKDIR/failing-koto" "$SUT" record-reread --topic t --seat security --dir "$D" ) > "$OUT" 2>&1; RC=$?
+ok "a re-read koto didn't store isn't reported recorded, and its file is kept" \
+    eval '[ "$RC" -eq 2 ] && ! said "recorded:" && [ -f "$D/phase6_security-recheck.md" ]'
+run record-reread --topic t --seat security --dir "$D"
+ok "  so the same command again records it" run check --topic t
+run check --topic ../t; RC=$?
+ok "a topic that isn't a slug is refused" eval '[ "$RC" -eq 2 ] && said "--topic must match"'
+run start-reread --topic t --seat ../x --dir "$D"; RC=$?
+ok "a seat /design doesn't have is refused" eval '[ "$RC" -eq 2 ] && said "--seat must be one of"'
+mkdir -p "$WORKDIR/failing-bin"
+printf '#!/usr/bin/env bash\nexit 1\n' > "$WORKDIR/failing-bin/shirabe"
+chmod +x "$WORKDIR/failing-bin/shirabe"
+( cd "$REPO" && PATH="$WORKDIR/failing-bin:$PATH" "$SUT" accept --topic t ) > "$OUT" 2>&1; RC=$?
+ok "a transition that fails isn't reported accepted" eval '[ "$RC" -eq 2 ] && ! said "accepted:"'
 run accept --topic t --force yes; RC=$?
 ok "no option skips the check" eval '[ "$RC" -eq 2 ] && ! status_is Accepted'
 edit "status: Proposed" "status: Draft"
 run accept --topic t; RC=$?
 ok "a Draft isn't accepted" eval '[ "$RC" -eq 1 ] && said "step 6.5" && ! grep -qx "status: Accepted" "$REPO/$DOC"'
+
+design again
+round PASS PASS
+approve
+approve; RC=$?
+ok "accepting an Accepted design again changes nothing" eval '[ "$RC" -eq 0 ] && status_is Accepted'
+
+# --- awkward designs ---------------------------------------------------------------------
+
+design fenced
+printf '\n```markdown\n## Status\n\nTokens are encrypted\n```\n' > "$WORKDIR/fence"
+sed "/^# DESIGN: t/r $WORKDIR/fence" "$REPO/$DOC" > "$REPO/$DOC.new" && mv "$REPO/$DOC.new" "$REPO/$DOC"
+printf '\n## Tab\there\n\nOne line.\n' >> "$REPO/$DOC"
+round PASS PASS
+edit "are encrypted" "are public"
+approve
+ok "a heading inside a code fence isn't the status section" eval '! status_is Accepted && said "in: (before the first section)"'
+edit "One line" "Another line"
+reread security no rs-051:PASS
+ok "  and a tab in a heading leaves the packet's sections as they are" eval 'grep -qx "Another line." "$WORKDIR/packet" && grep -qx "$(printf "## Tab\there")" "$WORKDIR/packet"'
+design crlf
+round PASS PASS
+sed "s/\$/$(printf '\r')/" "$REPO/$DOC" > "$REPO/$DOC.new" && mv "$REPO/$DOC.new" "$REPO/$DOC"
+run check --topic t; RC=$?
+ok "CRLF line endings are named as the problem" eval '[ "$RC" -eq 2 ] && said "CRLF"'
+design latin1
+round PASS PASS
+printf 'caf\351\n' >> "$REPO/$DOC"
+run check --topic t; RC=$?
+ok "so is text that isn't UTF-8" eval '[ "$RC" -eq 2 ] && said "UTF-8"'
 
 # --- the texts ------------------------------------------------------------------------
 
@@ -438,6 +537,8 @@ if [ -n "$REAL_SHIRABE" ]; then
     ( cd "$REPO" && shirabe transition "$DOC" Draft && shirabe transition "$DOC" Proposed ) > "$OUT" 2>&1
     approve
     ok "the real shirabe transition: its status moves aren't a change, and accept sets Accepted" status_is Accepted
+elif [ "${DESIGN_REQUIRE_SHIRABE:-}" = 1 ]; then
+    fail "the real-transition case: no shirabe on PATH, and DESIGN_REQUIRE_SHIRABE=1"
 else
     echo "note: no shirabe on PATH; the real-transition case didn't run"
 fi

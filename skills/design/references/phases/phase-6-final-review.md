@@ -334,15 +334,24 @@ Exit 1: it names what is missing. Do what its `next:` lines say:
   finding first if 6.2 didn't.
 - **The text changed since it was last passed.** One reviewer reads the change,
   of the seat closest to it.
-- **One reviewer's verdict is missing or can't be read.** Launch that reviewer
-  alone, with a new packet and its prompt from 6.1, and ingest its file as in
-  6.2. Add `--seat <seat>` to 6.1's `reviewed-text` call, so that the verdict
-  counts for the text this reviewer reads; without it the call starts a new
-  round. If the design changed since the round, ask it question 3 of the prompt
-  below as well, and take a yes as a full round.
-- **A full round is due**, because a reviewer said the fix changes the approach
+- **One reviewer's verdict is missing or can't be read.** That reviewer
+  reviews the whole design again, alone:
+  1. Allocate a new `<reviews-dir>` and run 6.1's `reviewed-text` call on it
+     with `--seat <seat>` added. Without `--seat` the call starts a new round.
+  2. Launch the reviewer with a new packet and its prompt from 6.1. When the
+     call named a `phase6_<seat>-change.md`, the design changed since the
+     round: give the reviewer that file and question 3 of the prompt below as
+     well, and have it put the `approach-changed:` line in its review. A yes
+     means a full round.
+  3. Run only 6.2's `ingest` call; its two telemetry calls are for a round.
+     Then run `check` again.
+- **A full round is due**, because a reviewer said the changes alter the approach
   or because the round's record can't be used. Record the decision `rerun` and
   reset as 6.2 does, then go back to 6.1.
+
+Make each fix here as 6.2 does: commit it, then run 6.2's three calls that
+record it and check the draft. Look at 6.3 and 6.4 again for a section it
+touches.
 
 Exit 2: it couldn't decide. Fix what it names and ask again; never go on
 without an answer.
@@ -389,8 +398,9 @@ Then record each read, one after another:
 ```
 
 It refuses a file that leaves something out and says what; have the reviewer
-complete it. Then run `check` again. A failed read is fixed, committed and
-read again by the same reviewer.
+complete it. Remove `<reread-dir>` once every read is recorded, then run
+`check` again. A failed read is fixed, committed and read again by the same
+reviewer.
 
 Leave optional remarks alone unless they're worth another read: taking one up
 is a new change, and somebody has to read it.
@@ -502,7 +512,7 @@ repository's permanent git history, so private content must not be included:
 > customer identifiers, or content you intend to keep private.
 
 **Description field:** Ground the recommendation in the step 6.2 consolidated
-feedback -- name which reviewers raised findings, what was applied, and any
+feedback and the re-reads of 6.4a, optional remarks included -- name which reviewers raised findings, what was applied, and any
 residual concern left standing (e.g., "Architecture cleared after the two
 applied fixes; security flagged the token path as
 worth revisiting post-merge but not blocking. Recommending Approved."). If a
@@ -540,7 +550,9 @@ recommended verdict: <verdict>".
    ```
 
    On exit 1 the design stays `Proposed`. Settle what the output names through
-   6.4a, committing any fix, and run it again. Never edit the status by hand.
+   6.4a, committing any fix, and run it again. When the design's text changed
+   since the approval, go back to 6.7 first: the approval was for the older
+   text. Never edit the status by hand.
 2. Commit: `docs(design): accept design for <topic>`
 3. **Remove blocking label from source issue.** Skip if there is no source issue.
    Check your project's label vocabulary (CLAUDE.md `## Label Vocabulary`) for
@@ -695,5 +707,5 @@ Final design document at `docs/designs/DESIGN-<topic>.md` with:
   and rationale from 6.5 on
 - All required sections complete, none holding the stub marker
 - Status: Draft until 6.5, then Proposed (frontmatter and body together),
-  Accepted after approval; back to Draft after a loop-back at 6.2 or a
-  Continue-revising at 6.7
+  Accepted after approval; back to Draft after a loop-back at 6.2, a full
+  round or a stop at 6.4a, or a Continue-revising at 6.7

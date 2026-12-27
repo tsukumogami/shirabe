@@ -23,14 +23,19 @@
 #   again alone, it writes <dir>/phase6_<seat>-reviewed-text.md and leaves the
 #   round's records: that seat's verdict then counts for that text. Refused
 #   unless check asks for it, since an old verdict would count for a text its
-#   reviewer hasn't read.
+#   reviewer hasn't read. When the design changed since the round, it also
+#   writes the diff to <dir>/phase6_<seat>-change.md, and that seat's review
+#   then needs the `approach-changed:` line a re-read has (below). Either form
+#   removes the review files an earlier use left in <dir>.
 # check          decides whether the design can be Accepted, and changes
 #   nothing. It refuses, with what to do next, in this order:
-#     1. the text the round read isn't on record, or no seat has a verdict
-#        that can be read: a full round is due. A design reviewed before this
-#        script existed ends up here.
-#     2. one seat's review is missing or can't be read: that seat alone
-#        reviews the design again.
+#     1. the text the round read isn't on record, no seat has a verdict that
+#        can be read, or a seat that reviewed alone said the approach changed:
+#        a full round is due. A design reviewed before this script existed ends
+#        up here.
+#     2. one seat's review is missing or can't be read, or lacks the
+#        `approach-changed:` line it needs: that seat alone reviews the design
+#        again.
 #     3. a re-reading reviewer said the fix changed the approach: a full round.
 #     4. a seat's last verdict isn't a pass: that seat re-reads the fix.
 #     5. the text changed since a reviewer last passed it: one reviewer, of
@@ -39,7 +44,8 @@
 #   the seat's last report when it failed the design, the diff, and the
 #   sections the diff touches. The diff starts at the text last passed, at
 #   the text it reviewed for a seat that has passed nothing yet, and for a seat
-#   whose last re-read failed where that read's diff started.
+#   whose last re-read failed where that read's diff started. A recheck file
+#   an earlier read left in <dir> is removed.
 # record-reread  reads <dir>/phase6_<seat>-recheck.md, which the reviewer
 #   wrote, and records its verdict. The file needs one line
 #   `approach-changed: yes` or `approach-changed: no`, a review-verdicts block
@@ -128,13 +134,31 @@ WORK=$(mktemp -d "${TMPDIR:-/tmp}/accept-design.XXXXXX") || die "cannot create a
 trap 'rm -rf "$WORK"' EXIT
 trap 'exit 2' INT TERM HUP
 
+# Neither can be compared: the frontmatter wouldn't be found, and jq, which
+# keeps the texts, replaces bytes that aren't UTF-8.
+! head -n 1 "$DOC" | grep -q "$(printf '\r')" || die "$DOC has CRLF line endings; save it with LF ones"
+jq -jn --rawfile t "$DOC" '$t' 2>/dev/null | cmp -s - "$DOC" || die "$DOC isn't valid UTF-8; fix its encoding"
+
 # --- reading ------------------------------------------------------------------
+
+# awk: heading(line) says whether the line is a `## ` heading. It has to see
+# every line, since one inside a code fence is no heading.
+HEADING='function heading(l,   m) {
+    if (match(l, /^ *(```+|~~~+)/)) {
+        m = substr(l, 1, RLENGTH); sub(/^ +/, "", m)
+        if (fence == "") fence = m
+        else if (substr(m, 1, 1) == substr(fence, 1, 1) && length(m) >= length(fence) && l ~ /^ *[`~]+[ \t]*$/) fence = ""
+        return 0
+    }
+    return fence == "" && l ~ /^## /
+}'
 
 # design_text: the design without its frontmatter and its status value.
 design_text() {
-    awk 'NR == 1 && $0 == "---" { front = 1; next }
+    awk "$HEADING"'
+         NR == 1 && $0 == "---" { front = 1; next }
          front { if ($0 == "---") front = 0; next }
-         /^## / { status = ($0 ~ /^## Status[ \t]*$/ && !seen); if (status) seen = 1; print; next }
+         heading($0) { status = ($0 ~ /^## Status[ \t]*$/ && !seen); if (status) seen = 1; print; next }
          status && NF { status = 0; next }
          { print }' "$DOC"
 }
@@ -160,20 +184,24 @@ verdict_of() {
          END { exit open + 0 }' "$1" || { echo unreadable; return 0; }
     rv_block "$1" "$WORK/block"
     if ! jq -e 'type == "array" and length > 0 and all(.[];
-            type == "object" and (.rule_id | type) == "string" and (.verdict | type) == "string"
-            and (.verdict | ascii_upcase | . == "PASS" or . == "FAIL"))' "$WORK/block" >/dev/null 2>&1; then
+            type == "object" and (.rule_id | type) == "string" and (.verdict == "PASS" or .verdict == "FAIL"))' "$WORK/block" >/dev/null 2>&1; then
         echo unreadable
         return 0
     fi
-    jq -r '[.[] | select(.verdict | ascii_upcase == "FAIL") | .rule_id] | unique[]' "$WORK/block" > "$2"
+    jq -r '[.[] | select(.verdict == "FAIL") | .rule_id] | unique[]' "$WORK/block" > "$2"
     if [ -s "$2" ]; then echo fail; else echo pass; fi
 }
+
+# approach_of <report>: yes or no from its one `approach-changed:` line, or
+# something that is neither.
+approach_of() { sed -nE 's/^approach-changed:[[:space:]]*(yes|no)[[:space:]]*$/\1/p' "$1" 2>/dev/null; }
 
 # state <jq filter> [<jq args>...]: a value from the round's re-reads.
 state() { local f=$1; shift; jq -r "$@" "$f" "$WORK/state"; }
 
 # sections_of <text>: each line with the `## ` heading it sits under before it.
-sections_of() { awk '/^## / { h = substr($0, 4) } { print (h == "" ? "(before the first section)" : h) "\t" $0 }' "$1"; }
+# A tab in a heading becomes a space, since a tab ends it here.
+sections_of() { awk "$HEADING"' heading($0) { h = substr($0, 4); gsub(/\t/, " ", h) } { print (h == "" ? "(before the first section)" : h) "\t" $0 }' "$1"; }
 
 # touched <old> <new>: the headings of the sections that differ, one per line.
 touched() {
@@ -217,6 +245,19 @@ EOF
     else
         FULL="${WHY:+$WHY; }the text the reviewers read isn't on record"
     fi
+    # A seat that reviewed alone read changes the other seat didn't.
+    for seat in $SEATS; do
+        [ -z "$FULL" ] && [ -f "$WORK/$seat.own" ] && [ "$(cat "$WORK/$seat.first")" != unreadable ] \
+            && ! cmp -s "$WORK/$seat.own" "$WORK/reviewed" || continue
+        case "$(approach_of "$WORK/$seat.report")" in
+            no) ;;
+            yes) FULL="the $seat reviewer said the changes since the round alter the approach" ;;
+            *)
+                MISSING="$MISSING $seat"
+                WHY="${WHY:+$WHY; }the $seat reviewer didn't say whether the changes since the round alter the approach"
+                ;;
+        esac
+    done
     # shellcheck disable=SC2086 # one word per seat
     [ "$(set -- $MISSING; echo $#)" -lt "$(set -- $SEATS; echo $#)" ] || FULL="${FULL:-$WHY}"
     [ -z "$FULL$MISSING" ] || return 0
@@ -294,12 +335,18 @@ reviewed-text)
             *" $SEAT "*) ;;
             *) say "refused: the $SEAT reviewer has a verdict on record, so it doesn't review again alone; run check for what is due"; exit 1 ;;
         esac
-        design_text > "$DIR/phase6_$SEAT-reviewed-text.md" || die "cannot write to $DIR"
+        cp "$WORK/text" "$DIR/phase6_$SEAT-reviewed-text.md" || die "cannot write to $DIR"
+        rm -f "$DIR/phase6_$SEAT-review.md" "$DIR/phase6_$SEAT-change.md" || die "cannot clear $DIR"
+        if ! cmp -s "$WORK/reviewed" "$WORK/text"; then
+            diff -U 3 "$WORK/reviewed" "$WORK/text" | tail -n +3 > "$DIR/phase6_$SEAT-change.md"
+            say "the design changed since the round: $DIR/phase6_$SEAT-change.md. The reviewer's file needs a line 'approach-changed: yes' or 'approach-changed: no'."
+        fi
         exit 0
     fi
     for key in "$TEXT_KEY" "$STATE_KEY" \
         $(rv_seats_of design | cut -f2 | sed 's|^|research/|') \
-        $(printf '%s\n' "$SEATS" | sed 's|.*|research/phase6_&-recheck.md research/phase6_&-reviewed-text.md|'); do
+        $(printf '%s\n' "$SEATS" | sed 's|.*|research/phase6_&-recheck.md research/phase6_&-reviewed-text.md research/phase6_&-change.md|'); do
+        rm -f "$DIR/${key#research/}" || die "cannot clear $DIR"
         fetch "$key" "$WORK/old" || continue
         "$KOTO" context remove "$SESSION" "$key" >/dev/null 2>&1
         ! fetch "$key" "$WORK/old" || die "koto could not remove the earlier round's $key"
@@ -319,13 +366,14 @@ accept)
                   /^status:/ { sub(/^status:[ \t]*/, ""); sub(/[ \t]+$/, ""); print; exit }' "$DOC")
     case "$STATUS" in
         Proposed|Accepted) ;;
-        *) say "refused: $DOC is at '$STATUS'; step 6.5 moves it to Proposed first"; exit 1 ;;
+        *) say "refused: the frontmatter status of $DOC is '$STATUS', not Proposed; step 6.5 writes it"; exit 1 ;;
     esac
     shirabe transition "$DOC" Accepted || die "shirabe could not set $DOC to Accepted"
     say "accepted: $DOC"
     ;;
 
 start-reread)
+    rm -f "$DIR/phase6_$SEAT-recheck.md" || die "cannot clear $DIR"
     load
     ! unusable || exit 1
     BASE="$WORK/passed"
@@ -375,7 +423,7 @@ record-reread)
     fi
     load
     ! unusable || exit 1
-    APPROACH=$(sed -nE 's/^approach-changed:[[:space:]]*(yes|no)[[:space:]]*$/\1/p' "$REPORT" 2>/dev/null)
+    APPROACH=$(approach_of "$REPORT")
     case "$APPROACH" in
         yes|no) ;;
         *) say "refused: the $SEAT reviewer's file needs one line 'approach-changed: yes' or 'approach-changed: no'; nothing was recorded"; exit 1 ;;

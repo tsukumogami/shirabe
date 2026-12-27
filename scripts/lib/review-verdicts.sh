@@ -1,10 +1,12 @@
 # review-verdicts.sh -- the parser for a jury seat's review-verdicts block,
-# shared by scripts/review-events.sh (which records a round's verdicts) and
+# shared by scripts/review-events.sh (which records a round's verdicts),
 # scripts/doc-events.sh (whose `fix --answers jury_fail` reads the FAIL
-# entries a fix answers). references/review-verdicts.md describes the block.
+# entries a fix answers) and skills/design/scripts/accept-design.sh (which
+# decides on them, with rv_seats_of and rv_block). references/review-verdicts.md describes the block.
 #
-# Sourced, never run. The caller sets PROG and PLUGIN_ROOT and sources
-# scripts/lib/doc-session.sh first (for ds_notice). Functions:
+# Sourced, never run. A caller of rv_entries or rv_registered sets PROG and
+# PLUGIN_ROOT and sources scripts/lib/doc-session.sh first (for ds_notice).
+# Functions:
 #
 #   rv_seats_of <skill>   the skill's jury seats, one `<seat>\t<pinned file>`
 #                         line each; the jury references pin these file names

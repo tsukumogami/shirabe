@@ -325,7 +325,7 @@ Current` transition moves the file to `docs/designs/current/`, and
 | Transition | Preconditions | Directory Movement |
 |-----------|---------------|-------------------|
 | Draft -> Proposed | Step 6.5 of `/design`: each reviewer's last verdict is a pass on the text as it stands (step 6.4a), `decision` and `rationale` are written, and no section holds the stub marker | None |
-| Proposed -> Draft | A loop-back at 6.2 or 6.7, or a resume that finds a `Proposed` written before the review ran. `shirabe transition` refuses `Draft` from any status other than `Proposed` | None |
+| Proposed -> Draft | A loop-back at 6.2, 6.4a or 6.7, or a resume that finds a `Proposed` written before the review ran. `shirabe transition` refuses `Draft` from any status other than `Proposed` | None |
 | Proposed -> Accepted | Each reviewer's last verdict is a pass on the text as it stands, and the author approved (under `--auto`, the recommended verdict). `/design` makes this transition only through `skills/design/scripts/accept-design.sh accept`, which reads the recorded verdicts and refuses otherwise | None |
 | Accepted -> Planned | A PLAN names this DESIGN as `upstream:` | None |
 | Planned -> Current | The PLAN has shipped (all issues done) | Move to `docs/designs/current/` |

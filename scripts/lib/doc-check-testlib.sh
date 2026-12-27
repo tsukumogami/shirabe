@@ -1,5 +1,5 @@
-# doc-check-testlib.sh -- the stand-ins and fixtures doc-check_test.sh and
-# doc-events_test.sh share. Sourced by a suite, never run.
+# doc-check-testlib.sh -- the stand-ins and fixtures doc-check_test.sh,
+# doc-events_test.sh and /design's accept-design_test.sh share. Sourced by a suite, never run.
 #
 # dct_setup <workdir>   isolates HOME and git, writes a stub `shirabe` and a
 #                       stub koto under <workdir>, and exports KOTO_BIN and
@@ -21,7 +21,7 @@
 # each call's arguments to $STUB_LOG.
 #
 # The stub koto keeps sessions as directories under $STUB_KOTO_DIR/s. It
-# answers `status`, `context exists|get|add` and `review record`: a review call
+# answers `status`, `context exists|get|add|remove` and `review record`: a review call
 # is logged to $STUB_KOTO_DIR/review.log as its arguments, then `file:` and
 # the --file contents. STUB_KOTO_REVIEW=missing answers like a koto with no
 # `review` verb, `refuse` refuses every call; a review call on a session that
