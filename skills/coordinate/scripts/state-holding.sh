@@ -64,6 +64,18 @@
 # it waited on is now confirmed (shirabe#1824). Any other write leaves Side
 # effects as it was.
 #
+# The same write keeps the link it clears beside the row, in
+# `merged_pull_request` (shirabe#3457), so the holding still says which pull
+# request it merged with. A cell cleared for a pull request closed unmerged
+# leaves the same row, so the link is kept only when this run's log holds a
+# sealed MERGE_CONFIRM or MERGED_FACTS capture reading merged for that pull
+# request at the row's Verified head; without one the row is written all the
+# same, the key as it was, and one line on stderr says so. --off-path sets it
+# to the latest merge it read, and --withdraw puts back what stood before.
+# Only these writes change it: any other keeps it, whatever its row file says,
+# so a worker that goes on to a second pull request keeps the first until the
+# second one's merge is confirmed. --read and --list print it with the row.
+#
 # A holding also keeps its last pushed head, the pull request's head as a
 # report or a link last read it (PRD R17): 40 hex, never in the row.
 # --pushed-head sets it, or clears it with an empty SHA, and changes nothing
@@ -237,7 +249,8 @@
 # whose unit isn't T, but reads neither GitHub (GitHub is what changed) nor
 # teardown_topic (record's conflict arm has just cleared it). When T's row
 # holds the pair the write put there, it puts back the Pull request and
-# Verified head cells the check read (prior.pr_cell, prior.verified_head) and
+# Verified head cells the check read (prior.pr_cell, prior.verified_head), the
+# merged pull request the row kept then (prior.merged_pull_request) and
 # the Side effects merge row the write dropped (prior.merge_row, at its old
 # position), and appends one entry, `off-path <unit>: withdrawn`, written
 # like the off-path entry; for `ended` and `handled` the cells never moved,
@@ -345,6 +358,22 @@ sh_entries() {
 sh_have_entry() {
     jq -e --arg x "$2" --arg c "${UP_CAP_TIME:0:19}Z" \
         'any(.[]; .kind == "off-path" and .text == $x and (.stamp // "") >= $c)' "$1" > /dev/null
+}
+
+# sh_merge_confirmed <number> <sha>: whether this run confirmed that pull
+# request merged from that head, by a capture the engine wrote and its own
+# seal holds (at any visit: a confirmed merge stays one).
+sh_merge_confirmed() {
+    local s=${SESSION:-${RS_SESSION-}} pair v
+    [ -n "$s" ] || return 1
+    for pair in "merge_confirm MERGE_CONFIRM" "merged_facts MERGED_FACTS"; do
+        while IFS= read -r v; do
+            [ -n "$v" ] || continue
+            bash "$HERE/coord-log.sh" check --session "$s" --state "${pair% *}" --sealed "$v" --any-visit > /dev/null 2>&1 && return 0
+        done < <(bash "$HERE/coord-log.sh" captures --session "$s" --name "${pair#* }" 2> /dev/null \
+            | jq -r --arg t "merged $1 $2 sealed:" '.value | strings | select(startswith($t))')
+    done
+    return 1
 }
 
 while [ $# -gt 0 ]; do
@@ -844,7 +873,9 @@ offpath)
             exit 65
         fi
         up_entry_text "$T/facts.json" > "$T/offpath-entry" || lib_die2 "cannot build the off-path entry"
-        jq --arg t "$TOPIC" --arg h "$HEAD" '.holdings |= map(if .worker == $t then .pull_request = "" | .verified_head = $h else . end)' \
+        jq --arg t "$TOPIC" --arg h "$HEAD" --argjson l "$LATEST" '
+            "[#\($l.number)](https://github.com/\($l.repo)/pull/\($l.number))" as $m
+            | .holdings |= map(if .worker == $t then .pull_request = "" | .verified_head = $h | .merged_pull_request = $m else . end)' \
             "$T/parsed.json" > "$T/next.json" || lib_die2 "jq failed"
         # The merged pair settles the merge's Side effects row at that head, as
         # the cleared cell after a confirmed merge does. A blank captured cell
@@ -918,12 +949,14 @@ withdraw)
         OFFPATH_ROW_DONE=1
         cp "$T/parsed.json" "$T/next.json" || lib_die2 "cannot copy the record"
     elif [ -n "$WRITTEN_HEAD" ] && [ -z "$CUR_CELL" ] && [ "$CUR_HEAD" = "$WRITTEN_HEAD" ]; then
-        # The merged pair the write put there: the cells go back, and so does
-        # the Side effects merge row it dropped, at the index it stood at (an
-        # identical row already there is not added twice).
+        # The merged pair the write put there: the cells go back, and so do
+        # the merged pull request the row kept before (none, when the facts
+        # name none) and the Side effects merge row it dropped, at the index
+        # it stood at (an identical row already there is not added twice).
         jq --arg t "$TOPIC" --arg c "$PRIOR_CELL" --arg h "$PRIOR_HEAD" --slurpfile f "$T/facts.json" '
             ($f[0].prior.merge_row) as $m
-            | .holdings |= map(if .worker == $t then .pull_request = $c | .verified_head = $h else . end)
+            | .holdings |= map(if .worker == $t then .pull_request = $c | .verified_head = $h
+                | .merged_pull_request = ($f[0].prior.merged_pull_request // "") else . end)
             | if $m == null or any((.side_effects // [])[]; . == $m.row) then .
               else .side_effects = ((.side_effects // []) | ([$m.at, length] | min) as $i | .[:$i] + [$m.row] + .[$i:]) end' \
             "$T/parsed.json" > "$T/next.json" || lib_die2 "jq failed"
@@ -946,7 +979,10 @@ write)
         jq -c '.identity' "$ROWFILE" > "$T/identity.json" || lib_die2 "jq failed"
         ROW_IDENTITY=1
     fi
-    jq --slurpfile row "$ROWFILE" --arg t "$TOPIC" '($row[0] | del(.pushed_head, .identity)) as $r
+    # The merged pull request is this script's own key, taken from the row the
+    # record holds, never from the file.
+    jq --slurpfile row "$ROWFILE" --arg t "$TOPIC" '([.holdings[] | select(.worker == $t) | .merged_pull_request // empty][0]) as $m
+        | ($row[0] | del(.pushed_head, .identity, .merged_pull_request) + (if $m == null then {} else {merged_pull_request: $m} end)) as $r
         | if any(.holdings[]; .worker == $t)
         then .holdings |= map(if .worker == $t then $r else . end)
         else .holdings += [$r] end' "$T/parsed.json" > "$T/next.json" || lib_die2 "jq failed"
@@ -958,8 +994,18 @@ write)
     NEW=$(jq -c 'del(.pushed_head, .identity)' "$ROWFILE") || lib_die2 "jq failed"
     if [ -n "$OLD" ] && lib_row_merged "$NEW" \
         && lib_pr_link "$(printf '%s' "$OLD" | jq -r '.pull_request // ""')"; then
+        NEW_HEAD=$(printf '%s' "$NEW" | jq -r '.verified_head')
+        # The same write keeps the link it clears, once this run confirmed the
+        # merge (shirabe#3457).
+        if sh_merge_confirmed "$LINK_NUM" "$NEW_HEAD"; then
+            jq --arg t "$TOPIC" --argjson o "$OLD" '.holdings |= map(if .worker == $t then .merged_pull_request = $o.pull_request else . end)' \
+                "$T/next.json" > "$T/kept.json" || lib_die2 "jq failed"
+            mv "$T/kept.json" "$T/next.json"
+        else
+            echo "$PROG: $TOPIC's Pull request cell is cleared, but this run holds no confirmed merge of $LINK_REPO#$LINK_NUM at the row's Verified head, so it is not kept as the merged pull request" >&2
+        fi
         jq --arg re "$(lib_re_repo "$LINK_REPO")" --arg pr "$LINK_NUM" \
-            --arg sha "$(printf '%s' "$NEW" | jq -r '.verified_head')" \
+            --arg sha "$NEW_HEAD" \
             "$LIB_MERGE_ROW_JQ"' .side_effects |= map(select(merge_row($re; $pr; $sha) | not))' \
             "$T/next.json" > "$T/settled.json" || lib_die2 "jq failed"
         mv "$T/settled.json" "$T/next.json"

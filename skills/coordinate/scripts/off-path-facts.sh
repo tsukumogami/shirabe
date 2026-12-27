@@ -64,7 +64,7 @@
 #   {verdict, unit, visit, prs: [...unit-prs.sh's records], instance,
 #    decision: null | {session, id, decider_kind, decider, surface, reading,
 #    reason, time}, reason, prior: {pr_cell, verified_head, repo, branch,
-#    merge_row}}
+#    merge_row, merged_pull_request}}
 #
 # where `visit` is the log position of this entry into off_path_facts and
 # `prior` the row's cells before any write (the re-reads take the repository,
@@ -72,8 +72,9 @@
 # prior.merge_row is the Side effects merge row the write drops, the merge at
 # the head it writes, as {at: <its index>, row: {...}}
 # (state-holding.sh --merge-row), or null when there is none; for `ended`
-# and `handled` it is null. state-holding.sh --off-path --withdraw puts the
-# cells and that row back from here. Two such rows exit 2: no write could
+# and `handled` it is null. prior.merged_pull_request is the link the row kept
+# from an earlier merge, or null. state-holding.sh --off-path --withdraw puts
+# the cells, that link and that row back from here. Two such rows exit 2: no write could
 # tell which one to put back. The key seal covers every field. The token
 # `<verdict> <unit> keyseal:<seq>:<sha256>` is printed sealed to this visit
 # (captured as OFF_PATH_FACTS). state-holding.sh --off-path and
@@ -215,9 +216,10 @@ if [ "$VERDICT" = landed ]; then
 fi
 jq -n --arg v "$VERDICT" --arg u "$UNIT" --argjson visit "$CUR" --slurpfile p "$T/prs.json" \
     --arg i "$INSTANCE" --arg r "$REASON" --arg c "$PR_CELL" --arg h "$PRIOR_HEAD" \
-    --arg repo "$UREPO" --arg b "$UBRANCH" --slurpfile dec "$T/decision.json" --argjson mr "$MR" \
+    --arg repo "$UREPO" --arg b "$UBRANCH" --slurpfile dec "$T/decision.json" --argjson mr "$MR" --argjson row "$ROW" \
     '{verdict: $v, unit: $u, visit: $visit, prs: $p[0], instance: $i, decision: $dec[0], reason: $r,
-      prior: {pr_cell: $c, verified_head: $h, repo: $repo, branch: $b, merge_row: $mr}}' > "$T/facts.json" || die2 "cannot build the facts"
+      prior: {pr_cell: $c, verified_head: $h, repo: $repo, branch: $b, merge_row: $mr,
+        merged_pull_request: ($row.merged_pull_request // null)}}' > "$T/facts.json" || die2 "cannot build the facts"
 echo "$PROG: $VERDICT: $UNIT (merged: $(up_merged_list "$T/prs.json"); closed: $(up_closed_list "$T/prs.json")); instance $INSTANCE" >&2
 KS=$(bash "$HERE/coord-log.sh" seal --session "$SESSION" --state off_path_facts --file "$T/facts.json" --key coord/off_path_facts.json) \
     || die2 "cannot store the facts"

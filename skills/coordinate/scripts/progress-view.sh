@@ -62,7 +62,9 @@
 # `<stored cell> (stale, unread)` when the read failed; or `conflict: #a, #b`
 # when two or more pull requests could be linked. A holding that links none
 # while another of its unit links one reads "with `<worker>`", that other's
-# name. A holding whose facts carry
+# name. One that links none and keeps the pull request it merged with
+# (`merged_pull_request`) shows that link with `(merged)`. A holding whose
+# facts carry
 # `route: off-path` reads `ended outside the run`, next `send it through the
 # off-path event`. Below the table, the facts' `orphans`, the manager's own
 # workers no holding names, are listed by session name on one line. Pick
@@ -512,6 +514,8 @@ OUT=$(jq -r -L "$HERE" --arg order "$ORDER" --argjson blocked "$BLOCKED" --argjs
     def prcell($w):
         if ((.conflict // null) | type) == "array" and (.conflict | length) > 0
         then "conflict: " + ([.conflict[] | strings | select(test("^#[1-9][0-9]*$"))] | join(", "))
+        elif (.taken_by // null) == null and (.pull_request // "") == "" and (.merged_pull_request // "") != ""
+        then "\(.merged_pull_request | link($w)) (merged)"
         else (if (.taken_by // null) != null then "with \(code(.taken_by))" else (.pull_request | link($w)) end) as $l
         | if .stale == true then "\($l) (stale, unread)"
           elif .pr_state == "MERGED" then "\($l) (merged)"

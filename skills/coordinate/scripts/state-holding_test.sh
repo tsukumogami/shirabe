@@ -1083,6 +1083,8 @@ kr_set ".pull_request = \"$CELL13\" | .verified_head = \"$SHA_OTHER\""
 eq "a second pull request, not merged yet, leaves the key" "[$CELL13] $CELL12" "$(kr_row)"
 kr_set '.pull_request = ""'
 eq "a second one closed unmerged, its cell emptied, leaves it too" "[] $CELL12" "$(kr_row)"
+eq "  ... and one line on stderr says the link was not kept" \
+    "state-holding: feat-1's Pull request cell is cleared, but this run holds no confirmed merge of acme/widgets#13 at the row's Verified head, so it is not kept as the merged pull request" "$(cat "$T/err")"
 kr_set ".pull_request = \"$CELL13\""
 kr_confirm merge_confirm MERGE_CONFIRM "unconfirmed 13 $SHA_OTHER"
 kr_set '.pull_request = ""'
@@ -1118,6 +1120,18 @@ eq "an off-path merge replaces an earlier one's key" "0 $CELL12" "$rc $(op_key)"
 op --off-path --withdraw; rc=$?
 eq "  ... and a withdrawal puts the earlier one back" "0 $CELL13" "$rc $(op_key)"
 eq "  ... the row and Side effects as they were, the key among them" "$CELL13 $BEFORE" "$(op_key) $(op_rec)"
+# Two pull requests from the unit's branch, the first merged and the second
+# linked: while it is open the event is refused and nothing moves; once it is
+# closed unmerged the key names the first, not the link the write clears.
+OPREC=$(jq -c --arg c "$CELL13" --arg m "$CELL12" '.holdings[0] |= (.pull_request = $c | .merged_pull_request = $m)' <<< "$OPREC_LINKED")
+op_db; dbpr 13 OPEN; op_run
+BEFORE=$(op_rec)
+op --off-path; rc=$?
+eq "off-path with the second pull request still open is refused, the link and the key as they were" "65 [$CELL13] [] $CELL12 $BEFORE" "$rc $(op_row) $(op_key) $(op_rec)"
+OPREC=$(jq -c --arg c "$CELL13" '.holdings[0].pull_request = $c' <<< "$OPREC_LINKED")
+op_db; dbpr 13 CLOSED; op_run
+op --off-path; rc=$?
+eq "  ... and with the second one closed unmerged the key names the first" "0 [] [$OPH] $CELL12" "$rc $(op_row) $(op_key)"
 OPREC=$OPREC_LINKED
 
 echo "== a partial off-path write finishes, or is refused, on a re-run =="
