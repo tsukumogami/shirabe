@@ -4852,10 +4852,10 @@ background watcher waits for the run. On `armed=no` from the check above, run
 the `arm:` line it printed, in the background, adding `--since` with the
 `cursor=` of the last line a watcher printed (hold it in your turn, never in
 the record or a file); on `armed=extra`, run its `stop:` line. On
-`untracked=<unit> why=named pr=<url>`, read whose that is, since it can be a
-neighbour's; if it's the unit's own, tick its message again with the
-url as `pull_request`. The watcher
-prints one line when something needs you; tick it with `wake` set to its
+`untracked=<unit> why=named pr=<url>`, read whose it is, since it can be a
+neighbour's; if the unit's own, tick `progress` (a coordinate run:
+`report`) with it as `pull_request`. The watcher
+prints one line when you're needed; tick it with `wake` set to its
 cause. `cause=ring` ticks `leg` with `wake: ring`, then `leg` again, with no
 `wake`, until `leg_pick` offers none; `cause=checks` or `checks-error` ticks `checks` with its
 `unit`, the line as `report`, and `wake: checks`; `cause=bound` ticks `quiet` with `wake: bound`

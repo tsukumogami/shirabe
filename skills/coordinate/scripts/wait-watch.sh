@@ -425,7 +425,7 @@ untracked_print() {
         | def names: [(.fields.report // "" | tostring)
                 | scan("https://github\\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/([1-9][0-9]*)(?![0-9])"),
                   # The word may head a list: "PRs o/r#1, o/r#2 and o/r#3".
-                  (scan("(?<![A-Za-z0-9_])(?i:PRs?|pull requests?)[ :]+((?:(?:,? *(?:and|or|&) +|, *)?[`\\[(]*[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[1-9][0-9]*(?![0-9])[`\\])]*)+)")
+                  (scan("(?<![A-Za-z0-9_])(?i:PRs?|pull requests?)[ :]+((?:(?:[,;]?\\s*(?:and|or|&)\\s+|[,;]\\s*)?[`*\\[(]*[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[1-9][0-9]*(?![0-9])(?:\\]\\(https://[^()\\s]*\\)|[`*\\])])*)+)")
                    | .[0] | scan("([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#([1-9][0-9]*)"))
                 | {repo: .[0], number: .[1]} | select(.repo | lc | IN($scope[]))]
             | unique_by([(.repo | lc), .number]);
