@@ -215,34 +215,20 @@ for second in rows null; do
         "$? $([ -e "$KOTO_STORE/context/$DST/record" ] && echo present || echo absent)"
     eq "  ... saying the source's record can't be read" 1 "$(grep -c "cannot read session $SRC's record" "$T/err")"
 done
-# The source's read refuses a row that isn't an object, so one gets as far as
-# the look for these rows only when the key changes after that read. It is
-# carried as it was, and the parent's words beside it are still left behind.
+# A row that isn't one, or is half-written, is refused by the same read.
+for broken in '["junk"] + .' '.[1] |= {standing, kind, what}' '.[1] |= del(.on)'; do
+    rm -rf "$KOTO_STORE/context/$DST"
+    jq -nc "$WORDS" | jq -c "$broken" > "$KOTO_STORE/context/$SRC/record/standing"
+    carry "$SRC" "$DST" > /dev/null 2>"$T/err"
+    eq "a broken row ($broken): the carry refuses the record and copies nothing" "65 absent" \
+        "$? $([ -e "$KOTO_STORE/context/$DST/record" ] && echo present || echo absent)"
+done
+# Nor does a value cut off in the middle of a row reach the look.
 rm -rf "$KOTO_STORE/context/$DST"
-jq -nc "$WORDS" > "$KOTO_STORE/context/$SRC/record/standing"
-jq -c '["junk"] + .' "$KOTO_STORE/context/$SRC/record/standing" > "$T/junk.json"
-( PROG=carry; SCOPE=roadmap; NAME=plugin-system
-  . "$HERE/state-common.sh"; . "$HERE/state-read.sh"; . "$HERE/state-write-core.sh"; RS_RETRY_PAUSE=0
-  eval "first_$(declare -f rs_session_read)"
-  rs_session_read() { local rc; first_rs_session_read "$@"; rc=$?; cp "$T/junk.json" "$KOTO_STORE/context/$SRC/record/standing"; return $rc; }
-  core_carry "$SRC" "$DST" ) > /dev/null 2>"$T/err"
-eq "a row that isn't an object is carried, the parent's words beside it left behind" '0 ["junk","s8"]' \
-    "$? $(jq -c 'map(if type == "object" then .standing else . end)' "$KOTO_STORE/context/$DST/record/standing" 2>/dev/null)"
-# No value that passed the checks makes the look for these rows fail, so a jq
-# that fails on that filter alone stands in for one.
-rm -rf "$KOTO_STORE/context/$DST"
-jq -nc "$WORDS" > "$KOTO_STORE/context/$SRC/record/standing"
-mkdir -p "$T/badjq"
-cat > "$T/badjq/jq" <<EOF
-#!/usr/bin/env bash
-case "\$*" in *parent-word*) echo "jq: error: planted" >&2; exit 5 ;; esac
-exec "$(command -v jq)" "\$@"
-EOF
-chmod +x "$T/badjq/jq"
-PATH="$T/badjq:$PATH" carry "$SRC" "$DST" > /dev/null 2>"$T/err"
-eq "a look for the rows that fails stops the carry" 2 $?
-grep -q 'in record/standing: jq: error: planted' "$T/err" && ok "  ... naming the key" || bad "  ... naming the key" "$(cat "$T/err")"
-eq "  ... with nothing written" "" "$(find "$KOTO_STORE/context/$DST" -type f 2> /dev/null)"
+jq -nc "$WORDS" | head -c 500 > "$KOTO_STORE/context/$SRC/record/standing"
+carry "$SRC" "$DST" > /dev/null 2>"$T/err"
+eq "a value cut off in the middle of a row: the same" "2 absent" \
+    "$? $([ -e "$KOTO_STORE/context/$DST/record" ] && echo present || echo absent)"
 
 echo "== on a koto without session flush =="
 big_record

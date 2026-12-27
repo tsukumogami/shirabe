@@ -34,10 +34,10 @@
 #            state-common.sh's lib_escalation_target, `coordinator <name>`
 #            or `a person`, from the reports-to row and REPORTS_TO. A
 #            direction or gate-refusal item with no --for goes to the seat
-#            parent-read.sh names (`parent <address>`, `the parent (no
-#            recorded address)` or, for a parentless session, `the person
-#            running the sessions`), and to lib_escalation_target's seat
-#            when niwa gave no answer. That add asks niwa each time
+#            parent-read.sh names (`parent <address>` or, for a session with
+#            no parent, `the person running the sessions`), and to
+#            lib_escalation_target's seat when niwa names nobody to send to.
+#            That add asks niwa each time
 #            (parent-read.sh, bounded at 15 seconds); --for skips the ask
 #   at       when the item was added, UTC (YYYY-MM-DDTHH:MM:SSZ)
 #
@@ -187,8 +187,8 @@ case "$MODE" in
         if [ "$FOR_GIVEN" = 1 ]; then
             TARGET=$FOR
         elif [ "$KIND" = direction ] || [ "$KIND" = gate-refusal ]; then
-            # The parent, or for a parentless session the person running
-            # the sessions, as niwa's check answer names them.
+            # The parent, or with no parent the person running the
+            # sessions, as niwa's check answer names them.
             TARGET=$(bash "$HERE/parent-read.sh" < /dev/null 2> /dev/null | jq -r '.report_to // "" | strings' 2> /dev/null) || TARGET=
         fi
         [ -n "$TARGET" ] || lib_escalation_target

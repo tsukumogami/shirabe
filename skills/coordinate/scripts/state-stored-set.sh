@@ -27,6 +27,7 @@
 #   state-stored-set.sh --session S --narrowing LABEL --on merge|close|release|teardown --what LINE --by WHO
 #   state-stored-set.sh --session S --parent-word lift|hold --id s<n> [--id s<m> ...] --from ADDRESS (--what LINE | --what-file F) --by WHO
 #   state-stored-set.sh --session S --parent-word name --named ADDRESS --from ADDRESS (--what LINE | --what-file F) --by WHO
+#   state-stored-set.sh --session S --parent-word name --named ADDRESS --source "decision SESSION ID" --by WHO
 #   state-stored-set.sh --session S --parent-word revoke --from ADDRESS (--what LINE | --what-file F) --by WHO
 #   state-stored-set.sh --session S --review ID confirm|retire --by WHO
 #   state-stored-set.sh --session S --review ID change [--what TEXT] [--rule-kind standing|one-time|snapshot] --by WHO
@@ -429,11 +430,15 @@
 # sender label shows. The writer refuses (65, nothing written) an empty
 # quote, a --from that isn't one session name, a session whose check answer
 # records no parent address (niwa absent, no answer, a parent with no
-# session_name, or a parentless session: its launcher is no parent), and a
-# --from that is neither that address nor the address the latest
-# parent-word `name` row names, which counts only while its Source is that
-# same parent. A named session may lift or hold; only the
-# parent names or revokes. ACTION is:
+# session_name, or no parent), and a --from that is neither that address nor
+# the address the latest parent-word `name` row names in that same parent's
+# place. A named session may lift or hold; only the parent names or revokes,
+# or the person running the sessions: --source in place of --from and --what
+# cites their answer to a koto question, and the row's What is then `ADDR
+# directs in the place of <parent>.` The answer must read owner-said
+# (state-schema.jq's rule_class) and in effect: the person's own, counted on
+# this machine, choosing an option marked standing whose `rule` is that
+# sentence. Any other is refused (65), saying why. ACTION is:
 #   lift --id s<n>...  the narrowing or rule rows the message lifts: a lifted
 #                      row reads status `lifted` in --rules and a narrowing
 #                      row no longer holds its step (posture-read.sh reads
@@ -749,7 +754,15 @@ case "$MODE" in
             esac
             [ -n "$(tr -d '[:space:]' <<< "$WHAT")" ] \
                 || { echo "$PROG: refused: a narrowing row quotes the brief line that narrows the grant; the --what quote is empty" >&2; exit 65; } ;;
-    parent-word) [ -n "$BY" ] && [ -n "$PWFROM" ] && [ -z "$WHO$OWNER$RELAYED$NEXT$KIND$ON$UNTIL" ] || usage
+    parent-word) [ -n "$BY" ] && [ -z "$WHO$OWNER$RELAYED$NEXT$KIND$ON$UNTIL" ] || usage
+            # A naming cites the person's answer or quotes the parent, not both.
+            if [ "$HAS_SOURCE" = 1 ]; then
+                [ "$PWACTION" = name ] && [ -z "$PWFROM$WHAT" ] || usage
+                [[ $SOURCE =~ ^decision\ [A-Za-z0-9][A-Za-z0-9._-]{0,127}\ [0-9]{12}$ ]] \
+                    || { echo "$PROG: refused: a naming's --source is the person's answer, \`decision <session> <12-digit id>\`" >&2; exit 65; }
+            else
+                [ -n "$PWFROM" ] || usage
+            fi
             case "$PWACTION" in
                 lift|hold) [ -n "$RIDS" ] && [ -z "$PWNAMED" ] || usage ;;
                 name) [ -n "$PWNAMED" ] && [ -z "$RIDS" ] || usage ;;
@@ -762,11 +775,11 @@ case "$MODE" in
 $RIDS
 EOF
             # The sender and the quote, refused before anything is read.
-            [[ $PWFROM =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]] \
+            [ "$HAS_SOURCE" = 1 ] || [[ $PWFROM =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]] \
                 || { echo "$PROG: refused: --from is the session name the message came from, as its sender label shows it" >&2; exit 65; }
             [ -z "$PWNAMED" ] || [[ $PWNAMED =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]] \
                 || { echo "$PROG: refused: --named is one session name" >&2; exit 65; }
-            [ -n "$(tr -d '[:space:]' <<< "$WHAT")" ] \
+            [ "$HAS_SOURCE" = 1 ] || [ -n "$(tr -d '[:space:]' <<< "$WHAT")" ] \
                 || { echo "$PROG: refused: a parent-word row quotes the parent's message; the --what quote is empty" >&2; exit 65; } ;;
     review) [ -n "$BY" ] && [ -z "$WHO$OWNER$RELAYED$NEXT$KIND$ON$UNTIL" ] || usage
             case "$RACTION" in
@@ -838,7 +851,7 @@ fi
 # --source goes with --standing rule, which needs one and takes no --on or
 # --until; an event row takes a `decision <session> <id>` citation and no
 # other form.
-if [ "$HAS_SOURCE" = 1 ]; then
+if [ "$HAS_SOURCE" = 1 ] && [ "$MODE" != parent-word ]; then
     if [ "$MODE" != standing ] || { [ "$KIND" != rule ] && [ "${SOURCE%% *}" != decision ]; }; then
         echo "$PROG: --source goes only with --standing rule, save a \`decision <session> <id>\` Source, which an event row may cite" >&2; exit 64
     fi
@@ -1872,7 +1885,7 @@ parent-word)
     PADDR=$(jq -r '.address // ""' "$WD/parent.json") || lib_die2 "jq failed"
     PLINE=$(jq -r '.parent_line // ""' "$WD/parent.json") || lib_die2 "jq failed"
     # A naming another parent made, before a takeover say, names nobody here.
-    NAMED_NOW=$(jq -r -L "$HERE" --arg p "parent $PADDR" 'include "state-schema"; parent_named([(.standing // [])[] | select(.source == $p)]) // ""' "$P") || lib_die2 "jq failed"
+    NAMED_NOW=$(jq -r -L "$HERE" --arg p "$PADDR" 'include "state-schema"; parent_named(.standing // []; $p) // ""' "$P") || lib_die2 "jq failed"
     NAMED_ROW=$(jq -r '[(.standing // [])[] | select(.kind == "parent-word" and ((.on // "") | startswith("name ")))] | sort_by(.standing[1:] | tonumber) | last | .standing // ""' "$P") \
         || lib_die2 "jq failed"
     REPORT="it is direction that isn't the parent's: put it in the next report with report-item.sh add --kind direction"
@@ -1882,7 +1895,20 @@ parent-word)
         || refuse "no parent address is recorded (Parent: $PLINE), so no parent-word row is written; a message from the session the reports-to row names is followed as before, without a row"
     [ -n "$PADDR" ] \
         || refuse "no parent address is recorded (Parent: $PLINE), so no message is the parent's word; $REPORT"
-    if [ "$PWFROM" = "$PADDR" ]; then
+    if [ "$HAS_SOURCE" = 1 ]; then
+        # The person's answer names the session: it must set exactly this
+        # naming as its rule.
+        PWFROM="the person running the sessions"
+        WHAT=$(jq -nr -L "$HERE" --arg n "$PWNAMED" --arg p "$PADDR" 'include "state-schema"; person_naming($n; $p)') || lib_die2 "jq failed"
+        read -r _ ASESSION AID <<< "$SOURCE"
+        bash "$HERE/standing-provenance.sh" "$ASESSION" "$AID" > "$WD/cite.json" < /dev/null || lib_die2 "cannot read the decision $ASESSION $AID"
+        WHY=$(jq -r -L "$HERE" --arg s "$SOURCE" --arg w "$WHAT" 'include "state-schema";
+            {source: $s, what: $w, cited: .}
+            | if rule_class == "owner-said" and .cited.status == "in-effect" then ""
+              elif .cited.decider.kind == "session" then "a session decided it, not the person"
+              else rule_why // "koto reads the answer \(.cited.status)" end' "$WD/cite.json") || lib_die2 "jq failed"
+        [ -z "$WHY" ] || refuse "$ASESSION $AID isn't the person's answer that $WHAT ($(printf '%s' "$WHY" | lib_scrub)); nobody is named"
+    elif [ "$PWFROM" = "$PADDR" ]; then
         :
     elif [ -n "$NAMED_NOW" ] && [ "$PWFROM" = "$NAMED_NOW" ]; then
         # The session the parent named directs in its place, and only the
@@ -1916,7 +1942,7 @@ parent-word)
             [ -z "$BADID" ] || refuse "no narrowing or rule row $BADID: a parent's word lifts or holds only those"
             PON="$PWACTION $PIDS"
         fi
-        SOURCE="parent $PWFROM"
+        [ "$HAS_SOURCE" = 1 ] || SOURCE="parent $PWFROM"
         # The same word already recorded, and still the latest word on every
         # row it names: nothing to write. An identical row that a later,
         # opposite word has overridden doesn't count, or repeating the earlier

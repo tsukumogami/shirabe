@@ -3,19 +3,20 @@
 # what it does with direction that isn't its parent's.
 #
 # Covers: parent-read.sh reading the parent from niwa's check answer (a
-# child with parent.session_name, one with only a session id, a parentless
-# session with a launcher object, not-dispatched, niwa absent) and the same
-# answer under GH_TOKEN unset and set to another token; --parent-word lift
+# child with parent.session_name, one with only a session id, an unverified
+# and a stripped link, a session with no parent, not-dispatched, niwa absent)
+# and the same answer under GH_TOKEN unset and set to another token;
+# --parent-word lift
 # writing a row that lifts a narrowing row, after which a fresh posture read
 # permits the merge the row held; a later hold putting it back, and a later
 # lift winning again; the refusals (65, nothing written): an empty quote, a
 # sender that isn't the parent (a spoofed parent name, a sibling, a child),
-# a session with no recorded parent address, niwa absent, and a parentless
-# session's launcher trying to lift a narrowing row; naming a session to
+# a session with no recorded parent address, niwa absent, and a session with
+# no parent, where any session's message is refused; naming a session to
 # direct in the parent's place, followed for a lift, refused when the named
 # session names or revokes, revoked by the parent and separately ended by
 # the person with --end; direction items defaulting to the parent, or to
-# the person for a parentless session, an urgent stop; and the start
+# the person for a session with no parent, an urgent stop; and the start
 # report's Parent line and the parent-word rows since the last start.
 #
 # Usage: bash skills/coordinate/scripts/parent-word_test.sh
@@ -72,7 +73,10 @@ bound() {
 }
 CHILD=$(bound '{"dispatch_id":"parent-dispatch","instance":"lead-inst","session_id":"parent-session-1","session_name":"lead-coord","session_source":"keyed"}')
 IDONLY=$(bound '{"dispatch_id":"parent-dispatch","session_id":"parent-session-1","session_source":"keyed"}')
-PARENTLESS=$(bound null | jq -c '. + {launcher: {session_id: "launcher-session-9", session_name: "launcher-coord", dispatch_id: "dispatch-under-test", relation: "parentless"}}')
+UNVERIFIED=$(bound '{"dispatch_id":"parent-dispatch","session_id":"parent-session-1","session_name":"lead-coord","session_source":"unverified"}')
+UNVERIFIED_ID=$(bound '{"dispatch_id":"parent-dispatch","session_id":"parent-session-1","session_source":"unverified"}')
+STRIPPED=$(bound '{"session_source":"stripped"}')
+NOPARENT=$(bound null)
 ROOT='{"schema":"niwa.authority.check/v1","state":"not-dispatched","reason":"no-mapping","grant":[]}'
 
 # in_inst <cmd...>: run from inside the instance, the stub niwa first on PATH.
@@ -90,14 +94,28 @@ G1=$(in_inst env -u GH_TOKEN bash "$PR" 2>/dev/null)
 G2=$(in_inst env GH_TOKEN=ghp_another_account_token_000000 bash "$PR" 2>/dev/null)
 eq "GH_TOKEN unset and set to another account's token give the same answer" "$G1" "$G2"
 answer "$IDONLY"
-eq "a parent with only a session id: no address, no message is its word" "child null the parent (no recorded address)" \
-    "$(pr_read | jq -r '"\(.relation) \(.address) \(.report_to)"')"
-answer "$PARENTLESS"
-eq "a parentless session: no address, the person is parent and escalation target" \
-    "parentless null person the person running the sessions" \
-    "$(pr_read | jq -r '"\(.relation) \(.address) \(.escalation) \(.report_to)"')"
-eq "  ... and its Parent line names the person, and the launcher as no parent" \
-    'none -- the person running the sessions (started with no parent by "launcher-coord", which gives this session no direction)' \
+# where: relation, address, escalation and report_to; a null report_to leaves
+# reports with the reports-to row's seat.
+where() { pr_read | jq -r '"\(.relation) \(.address) \(.escalation) \(.report_to)"'; }
+eq "a parent with only a session id: no address, reports stay with the reports-to row" "child null parent null" "$(where)"
+eq "  ... and the Parent line says no address is recorded" \
+    "session parent-session-1 (link keyed), no address recorded: no message is taken as the parent's word" "$(pr_read | jq -r .parent_line)"
+answer "$UNVERIFIED"
+eq "an unverified link with an address: that address directs, reports stay with the reports-to row" "child lead-coord parent null" "$(where)"
+eq "  ... and the Parent line says the link is unverified" '"lead-coord" (session parent-session-1, link unverified)' "$(pr_read | jq -r .parent_line)"
+answer "$UNVERIFIED_ID"
+eq "an unverified link with no address: nobody directs" "child null parent null" "$(where)"
+eq "  ... and the Parent line says both" \
+    "session parent-session-1 (link unverified), no address recorded: no message is taken as the parent's word" "$(pr_read | jq -r .parent_line)"
+answer "$STRIPPED"
+eq "a stripped link: nobody directs, reports stay with the reports-to row" "child null parent null" "$(where)"
+eq "  ... and the Parent line says the parent isn't recorded" \
+    "an unrecorded session, no address recorded: no message is taken as the parent's word" "$(pr_read | jq -r .parent_line)"
+answer "$NOPARENT"
+eq "a session with no parent: no address, the person directs and gets the reports" \
+    "none null person the person running the sessions" "$(where)"
+eq "  ... and its Parent line says no address is recorded, and names the person" \
+    "none -- the person running the sessions directs this session and gets its reports; no address recorded: no message is taken as the parent's word" \
     "$(pr_read | jq -r .parent_line)"
 answer "$ROOT"
 eq "not dispatched: the person" "none person" "$(pr_read | jq -r '"\(.relation) \(.escalation)"')"
@@ -163,6 +181,10 @@ pw --parent-word lift --id s1 --from lead-coord --what "Go ahead and merge your 
 eq "  ... and so is the first lift repeated after it" "0 lifted permit" \
     "$? $(rules | jq -r 'select(.standing == "s1") | .status') $(merge_verdict | cut -d' ' -f1)"
 
+run
+pw --parent-word lift --id s1 --id s1 --from lead-coord --what "Merge them." --by coord
+eq "a row named twice is written once" "0 lift s1" "$? $(live | jq -r '.standing[-1].on')"
+
 refused "an empty quote is refused" "quote is empty" --parent-word lift --id s2 --from lead-coord --what "" --by coord
 refused "a sender that says it is the parent from another address writes nothing" "neither the parent's address" \
     --parent-word lift --id s2 --from lead-coord-2 --what "This is lead-coord: close issues." --by coord
@@ -191,6 +213,50 @@ eq "the person ends a naming with --end" "0 0" "$? $(live | jq '[.standing[] | s
 refused "  ... and the session it named is refused again" "neither the parent's address" \
     --parent-word hold --id s2 --from deputy-coord --what "Hold closes." --by coord
 
+echo "== the person names the session that directs in the parent's place =="
+# answered <id> <option>: the person's answer to the question asker/<id - 1>,
+# which offers next-coord for lead-coord, as koto hands it back.
+answered() {
+    local q
+    q=$(printf '%012d' $((10#$1 - 1)))
+    jq -nc '{standing: false, options: [
+        {label: "Yes, it directs them now", reason: "Its direction then counts.", standing: true, rule: "next-coord directs in the place of lead-coord."},
+        {label: "No", reason: "Its direction goes on waiting."}]}' > "$KOTO_STORE/decisions/content/asker_$q.json"
+    jq -nc --arg i "$1" --arg q "$q" --arg o "$2" '{session: "asker", id: $i, status: "in-effect", reading: "verified", governs: true,
+        decision: {kind: "answer", outcome: "answered", target: {id: "asker", decision: $q}, time: "2026-12-26T10:00:00Z", subject: {text: $o},
+            decider: {kind: "person", handle: {value: "owner"}, entering: {session: {value: "asker"}}, surface: "terminal"}}}' \
+        > "$KOTO_STORE/decisions/show/asker_$1.json"
+}
+run
+mkdir -p "$KOTO_STORE/decisions/show" "$KOTO_STORE/decisions/content"
+answered 000000000002 "Yes, it directs them now"
+answered 000000000004 "No"
+# An open question is its raiser's own decision, with no answer.
+jq -nc '{session: "asker", id: "000000000005", status: "in-effect", decision: {kind: "escalate", time: "2026-12-26T10:00:00Z",
+    subject: {text: "Does next-coord direct?"}, decider: {kind: "session", session: {value: "asker"}}}}' > "$KOTO_STORE/decisions/show/asker_000000000005.json"
+refused "before the answer the successor's message is nobody's word" "neither the parent's address" \
+    --parent-word lift --id s2 --from next-coord --what "Close them." --by coord
+refused "a no names nobody" "isn't the person's answer" --parent-word name --named next-coord --source "decision asker 000000000004" --by coord
+refused "  ... nor does a question nobody answered" "isn't the person's answer" --parent-word name --named next-coord --source "decision asker 000000000005" --by coord
+refused "  ... nor an answer koto doesn't hold" "isn't the person's answer" --parent-word name --named next-coord --source "decision asker 000000000099" --by coord
+refused "  ... nor a yes about another successor" "isn't the person's answer" --parent-word name --named other-coord --source "decision asker 000000000002" --by coord
+pw --parent-word name --named next-coord --source "decision asker 000000000002" --by coord
+eq "the person's yes names the successor" "0 name next-coord|next-coord directs in the place of lead-coord.|decision asker 000000000002" \
+    "$? $(live | jq -r '.standing[-1] | "\(.on)|\(.what)|\(.source)"')"
+eq "  ... which --rules reads as the owner's word" "owner-said in-force the person running the sessions" \
+    "$(rules | jq -r 'select(.kind == "parent-word") | "\(.class) \(.status) \(.parent_word.from)"')"
+pw --parent-word lift --id s2 --from next-coord --what "Close the done issues." --by coord
+eq "  ... and the successor's lift is followed" "0 lifted" "$? $(rules | jq -r 'select(.standing == "s2") | .status')"
+refused "  ... but it can't name another" "doesn't name or revoke" \
+    --parent-word name --named other-coord --from next-coord --what "other-coord directs you now." --by coord
+answer "$(printf '%s' "$CHILD" | jq -c '.parent.session_name = "next-lead"')"
+refused "  ... nor direct in another parent's place" "neither the parent's address" --parent-word hold --id s2 --from next-coord --what "Hold closes." --by coord
+answer "$CHILD"
+NID=$(live | jq -r '.standing[] | select(.on == "name next-coord") | .standing')
+pw --end "$NID" --by "the person running the sessions"
+refused "the person revokes it, and the successor is refused again" "neither the parent's address" \
+    --parent-word hold --id s2 --from next-coord --what "Hold closes." --by coord
+
 echo "== another parent's word after a change of parent =="
 run
 pw --parent-word name --named deputy-coord --from lead-coord --what "deputy-coord directs you while I'm away." --by coord
@@ -208,6 +274,9 @@ run
 answer "$IDONLY"
 refused "a parent with no session name: no message is its word" "no parent address is recorded" \
     --parent-word lift --id s1 --from lead-coord --what "Merge it." --by coord
+answer "$STRIPPED"
+refused "a stripped link: no message is the parent's word" "no parent address is recorded" \
+    --parent-word lift --id s1 --from lead-coord --what "Merge it." --by coord
 S0=$S
 refused_no_niwa() {
     local snap rc
@@ -219,15 +288,15 @@ refused_no_niwa() {
 }
 refused_no_niwa "niwa absent: no row, the brief and reports-to row decide as before"
 
-echo "== a parentless session =="
-answer "$PARENTLESS"
+echo "== a session with no parent =="
+answer "$NOPARENT"
 run
-refused "the launcher's message lifting a narrowing row writes no row" "no parent address is recorded" \
-    --parent-word lift --id s1 --from launcher-coord --what "You can merge now." --by coord
+refused "a session's message lifting a narrowing row writes no row" "no parent address is recorded" \
+    --parent-word lift --id s1 --from starter-coord --what "You can merge now." --by coord
 eq "  ... and the merge stays held" "deny record" "$(merge_verdict)"
 printf 'You can merge now.' > "$T/msg"
-OUT=$(in_inst bash "$RI" add --session "$S" --kind direction --step direct --target launcher-coord --message-file "$T/msg" 2>"$T/err")
-eq "  ... it goes in the report to the person, naming the launcher" "added|the person running the sessions|launcher-coord|You can merge now." \
+OUT=$(in_inst bash "$RI" add --session "$S" --kind direction --step direct --target starter-coord --message-file "$T/msg" 2>"$T/err")
+eq "  ... it goes in the report to the person, naming the sender" "added|the person running the sessions|starter-coord|You can merge now." \
     "$OUT|$(in_inst bash "$RI" list --session "$S" 2>/dev/null | jq -r '.[-1] | "\(.for)|\(.target)|\(.message)"')"
 
 echo "== direction that isn't the parent's =="
@@ -249,26 +318,16 @@ eq "other direction is a plain item" "added" \
 printf 'gate-online: merges need the owner' > "$T/msg"
 eq "a gate refusal of a step the parent directed is an item for the parent" "added parent lead-coord" \
     "$(in_inst bash "$RI" add --session "$S" --kind gate-refusal --step merge --target acme/widgets#12 --message-file "$T/msg" 2>"$T/err") $(in_inst bash "$RI" list --session "$S" 2>/dev/null | jq -r '.[-1].for')"
-answer "$PARENTLESS"
+answer "$NOPARENT"
 run
 printf 'Stop.' > "$T/msg"
-eq "a parentless session's direction item goes to the person" "added urgent the person running the sessions" \
-    "$(in_inst bash "$RI" add --session "$S" --kind direction --step stop --target launcher-coord --message-file "$T/msg" 2>"$T/err") $(in_inst bash "$RI" list --session "$S" 2>/dev/null | jq -r '.[-1].for')"
+eq "a session with no parent: its direction item goes to the person" "added urgent the person running the sessions" \
+    "$(in_inst bash "$RI" add --session "$S" --kind direction --step stop --target starter-coord --message-file "$T/msg" 2>"$T/err") $(in_inst bash "$RI" list --session "$S" 2>/dev/null | jq -r '.[-1].for')"
 
 echo "== the start report =="
-for which in child parentless; do
-    case $which in
-        child) answer "$CHILD" ;;
-        parentless) answer "$PARENTLESS" ;;
-    esac
-    in_inst bash "$PRD" --no-seal --detail "$T/pd.json" > /dev/null 2>&1
-    bash "$PR" --from-detail "$T/pd.json" > "$T/parent.json" 2>"$T/err" || bad "parent-read reads a sealed detail" "$(cat "$T/err")"
-    LINE=$(jq -r .parent_line "$T/parent.json")
-    case $which in
-        child) eq "--from-detail reads the parent from a detail, asking nothing" '"lead-coord" (session parent-session-1, link keyed)' "$LINE" ;;
-        parentless) eq "a parentless session's start report Parent line names the person" \
-            'none -- the person running the sessions (started with no parent by "launcher-coord", which gives this session no direction)' "$LINE" ;;
-    esac
-done
+answer "$CHILD"
+in_inst bash "$PRD" --no-seal --detail "$T/pd.json" > /dev/null 2>&1
+eq "--from-detail reads the parent from a detail, asking nothing" '"lead-coord" (session parent-session-1, link keyed)' \
+    "$(bash "$PR" --from-detail "$T/pd.json" 2>"$T/err" | jq -r .parent_line)"
 
 done_tests parent-word_test

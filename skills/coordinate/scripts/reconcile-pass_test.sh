@@ -1358,14 +1358,14 @@ echo "== the Parent line and the parent's word since the last start =="
 # every one on the first.
 new_case parent-word
 record "[]"
-jq -nc '{grant_check: {lookup: "answered", state: "bound", grant: [], launcher: {session_name: "launcher-coord", session_id: "launcher-session-9"}}}' \
+jq -nc '{grant_check: {lookup: "answered", state: "bound", grant: []}}' \
     > "$CASE/ctx/coord%posture.json"
 jq -c '.parent_words = [{standing: "s4", on: "lift s1", what: "Merge it.", source: "parent lead-coord", set: "2000-01-01T00:05Z"}]' \
     "$CASE/read.out" > "$CASE/read.x" && mv "$CASE/read.x" "$CASE/read.out"
 pass
 MD=$(ctx reconcile/report.md)
-grep -qxF 'Parent: none -- the person running the sessions (started with no parent by "launcher-coord", which gives this session no direction)' <<< "$MD"
-check "a parentless session's start report names the person as its parent" $? "$MD"
+grep -qxF "Parent: none -- the person running the sessions directs this session and gets its reports; no address recorded: no message is taken as the parent's word" <<< "$MD"
+check "the start report of a session with no parent names the person as its parent" $? "$MD"
 eq "  ... and the first report lists every parent-word row" "s4" "$(ctx reconcile/report.json | jq -r '[.parent_words[]?.standing] | join(" ")')"
 # The pass stamps its report with the wall clock: the earlier row predates it,
 # the later one (set at the end of time) comes after it.

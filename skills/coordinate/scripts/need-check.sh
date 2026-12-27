@@ -152,12 +152,11 @@
 #                    dispatcher's instance (grant_check.parent.instance,
 #                    `<step> <link>, for dispatcher <instance>`), or `for the
 #                    dispatcher` when the answer names no instance.
-#   parentless       (a bound answer with a `launcher` object: a session
-#                    started with `niwa dispatch --no-parent`) the person
-#                    running the sessions is its parent and escalation
-#                    target, never the launcher: `<step> <link>, for the
-#                    person running the sessions`, raised in the question
-#                    queue like any person's need.
+#   no parent        (a bound answer with no `parent`: a session started
+#                    with none) its escalation target is the person running
+#                    the sessions: `<step> <link>, for the person running the
+#                    sessions`, raised in the question queue like any
+#                    person's need.
 #   not-dispatched   (an answered lookup) nothing dispatched this coordinator,
 #                    so its escalation target is the person who started it:
 #                    `<step> <link>, for the person who started this run`,
@@ -382,8 +381,7 @@ baseline_detail() {
     "$KOTO" context get "$SESSION" coord/authority_read.json > "$T/base.json" 2> /dev/null \
         && jq -ce '(.latest | objects | .lookup) as $l
             | if $l == "answered" and .latest.state == "bound" then
-                {grant_check: ({lookup: "answered", state: "bound"} + (if (.accepted.parent | type) == "object" then {parent: .accepted.parent} else {} end)
-                    + (if (.accepted.launcher | type) == "object" then {launcher: .accepted.launcher} else {} end))}
+                {grant_check: ({lookup: "answered", state: "bound"} + (if (.accepted.parent | type) == "object" then {parent: .accepted.parent} else {} end))}
               elif $l == "answered" then {grant_check: {lookup: "answered", state: (.latest.state // "unknown" | tostring)}}
               elif $l == "failed" or $l == "skipped" then {grant_check: {lookup: $l, why: (.latest.how // "" | tostring)}}
               else null end' "$T/base.json" > "$T/posture.json" 2> /dev/null \
@@ -465,11 +463,11 @@ if [ "$KIND" = reserved-step ] && ! need_workspace_step "$NSTEP"; then
         # No grant lets the step through, so it goes to a person, who can
         # change the table, and not to the dispatcher.
         CELL="$CELL ($CAUSE)"
-    elif [ "$STATE" = bound ] && [ "$LOOKUP" = answered ] && printf '%s' "$GC" | jq -e '.launcher | objects' > /dev/null 2>&1 \
+    elif [ "$STATE" = bound ] && [ "$LOOKUP" = answered ] && printf '%s' "$GC" | jq -e '(.parent | type) != "object"' > /dev/null 2>&1 \
         && [ "$(jq -r --arg s "$2" '(.steps[$s] | objects | "\(.verdict // "")/\(.source // "")") // ""' "$T/posture.json" 2> /dev/null)" != permit/grant ]; then
-        # A parentless session: the person running the sessions is its
-        # parent and escalation target, and its launcher is neither. Asked
-        # through the question queue, like any person's need.
+        # A session with no parent: its escalation target is the person
+        # running the sessions, asked through the question queue like any
+        # person's need.
         SEAT="the person running the sessions"
         CELL="$(need_step_words), for $SEAT" ADDRESSEE=root
     elif [ "$STATE" = bound ]; then

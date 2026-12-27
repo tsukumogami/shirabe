@@ -89,7 +89,7 @@ yourself with `koto context get <session> <key>`; never write one by hand.
 | `record/entries/<n>`, `record/posted/<n>` | the account, one entry each, and the URL of an outward entry's comment | `state-entry.sh` |
 | `record/archive/<n>` | `{n}`, the marker beside a `decisions` entry, so the archived rows are read without listing every entry | `state-entry.sh`; the legacy importer |
 | `legs/<request>/<leg>` | a worker leg (see Where State Lives) | `dispatch-worker.sh`, `wait-target.sh`, `reconcile-legs.sh` |
-| `coord/authority_read.json` | `{accepted, latest}`: the last bound read of niwa's answer (`read_at`, `state`, `held`, `level`, `level_since`, `gate_table`, `parent`, and a parentless session's `launcher`) and the newest read whatever it said (`read_at`, `lookup`, `state` or `how`); the baseline the entries are compared with. Not a record key, so a carry doesn't copy it | `authority-refresh.sh`, for the same callers; read by `progress-view.sh --session`, which shows what the run holds and since when and a failed latest read, and by `need-check.sh`, which routes a held step from `latest` when its own fresh read fails, and to a person naming it when no baseline is recorded |
+| `coord/authority_read.json` | `{accepted, latest}`: the last bound read of niwa's answer (`read_at`, `state`, `held`, `level`, `level_since`, `gate_table`, `parent`) and the newest read whatever it said (`read_at`, `lookup`, `state` or `how`); the baseline the entries are compared with. Not a record key, so a carry doesn't copy it | `authority-refresh.sh`, for the same callers; read by `progress-view.sh --session`, which shows what the run holds and since when and a failed latest read, and by `need-check.sh`, which routes a held step from `latest` when its own fresh read fails, and to a person naming it when no baseline is recorded |
 | `coord/merged_told.json` | `[{unit, pull_request}]`: the holdings whose merge outside the run the account already tells, so a visit to `pick_facts` needn't read the entries to know it. A pair is added only once its entry is written or found among the entries, so it never stands for an entry that doesn't exist; when the key is missing or can't be read, the entries are listed and it is written again. Not a record key, so a carry doesn't copy it and the run that carried the record lists the entries once | `pick-facts.sh`, its only writer and reader |
 | `coord/open_prs.json` | `{"<owner>/<repo>": {at, open}}`, the repository in lower case: the numbers of its open pull requests as a visit to `pick_facts` last listed them whole, and `at`, the last sequence number of the run's log just before. The host's and every holding's repository, each keeping its earlier entry when a list fails. When the key or an entry is missing or can't be read, `--check` shows every pull request a worker named there. Not a record key, so a carry doesn't copy it, and `at` is only ever compared with its own run's log | `pick-facts.sh`; read by `wait-watch.sh --check` |
 | `coord/not_its.json` | `[{worker, repo, number}]`: the pull requests, or issues, a worker's messages named that the coordinator said aren't its own, so `--check` stops naming them for that worker. Not a record key, so a carry doesn't copy it, and neither does it copy the messages | `state-holding.sh --not-its`; read by `wait-watch.sh --check` |
@@ -699,7 +699,9 @@ message, quoted; its Source is `parent <address>`, the session name the
 message's sender label showed; its On is what the message does: `lift s<n>
 [s<m> ...]` (narrowing or rule rows it lifts), `hold s<n> ...` (rows it puts
 back in force) or `name <address>` (a session the parent names to direct in
-its place); Owner, Relayed by and Until are blank. The latest parent-word row
+its place); Owner, Relayed by and Until are blank. When the person running the
+sessions named that session, the row's Source is `decision <session> <id>`,
+their answer, and its What the rule the answer set. The latest parent-word row
 naming a row decides it, so the parent's later word wins over its earlier
 one. A lifted row reads status `lifted` in `--rules`, with `lifted_by`, and a
 lifted narrowing row stops holding its step at the next posture read.
@@ -710,12 +712,16 @@ Write one with `state-stored-set.sh --parent-word lift|hold --id s<n> ...`,
 to a file with the Write tool as for a narrowing line. The writer reads the
 parent's address fresh from niwa's check answer (`parent-read.sh`) and
 refuses an empty quote, a session with no recorded parent address (niwa
-absent, no answer, a parent with no session name, or a session started with
-no parent, whose launcher is no parent), and a sender that is neither the
-parent's address nor the address the latest `name` row names. The named
-session may lift or hold; only the parent names or revokes, and a new naming
-ends the old one, and one made by an earlier parent doesn't count. A person
-revokes a naming with `--end <its id>`. A write refused for its sender, or
+absent, no answer, a parent with no session name, or no parent), and a sender
+that is neither the parent's address nor the address the latest `name` row
+names. The named session may lift or hold; only the parent names or revokes. A
+new naming ends the old one, and one made in an earlier parent's place doesn't
+count. The person names a session through a koto question
+(`references/loop.md`, When your parent is replaced): `--parent-word name
+--named <address> --source "decision <session> <id>" --by <you>`, with no
+`--from` or `--what-file`, writes it only when that decision is the person's
+answer, in effect, choosing the option whose rule names this session in this
+parent's place. A person revokes any naming with `--end <its id>`. A write refused for its sender, or
 because niwa answered with no parent address, is direction that isn't the
 parent's: report it (`references/loop.md`). One refused for its form (an
 empty quote, one over 400 bytes, an id that isn't a narrowing or rule row) is

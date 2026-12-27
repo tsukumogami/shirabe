@@ -313,7 +313,10 @@ def check_holds($h; $private):
 #            s<n>[ s<m>...]` (the narrowing or rule rows it lifts), `hold
 #            s<n>[ s<m>...]` (rows it puts back in force) or `name
 #            <address>` (the session the parent names to direct in its
-#            place, until the parent or a person revokes it); its Owner,
+#            place, until the parent or a person revokes it). When the
+#            person named that session, a `name` row's Source is `decision
+#            <session> <id>`, their answer, and its What the rule the
+#            answer set (person_naming). Its Owner,
 #            Relayed by and Until are blank. The latest parent-word row that
 #            names a row decides it (parent_word_effects)
 #   On       a pause's or go-ahead's scope: `all` (a pause only: the whole
@@ -436,7 +439,6 @@ def pw_on_problem:
   | if ($p[0] == "lift" or $p[0] == "hold") then
       (if ($p | length) < 2 then "names no row"
        elif any($p[1:][]; test("^s[1-9][0-9]*$") | not) then "names a row that isn't s<n>"
-       elif ($p[1:] | unique | length) != ($p | length) - 1 then "names a row twice"
        else null end)
     elif $p[0] == "name" then
       (if ($p | length) != 2 or ($p[1] | test(re_session_addr) | not) then "is not `name <address>`, one session name" else null end)
@@ -878,6 +880,7 @@ def check_srow($sec; $private):
          (if .owner != "" then refuse("standing.\(.standing): a parent-word row's Owner must be blank, but it reads `\(.owner)`; its Source names the sender")
           elif .relayed_by != "" then refuse("standing.\(.standing): a parent-word row's Relayed by must be blank, but it reads `\(.relayed_by)`")
           elif .until != "" then refuse("standing.\(.standing): a parent-word row has no Until; it binds until a later word or an end")
+          elif (.source | startswith("decision ")) and (.on | startswith("name ")) then .
           elif (.source | split(" ")[0]) != "parent" then refuse("standing.\(.standing): a parent-word row's Source is `parent <address>`, the session its message came from")
           else . end)
        elif .kind == "pause" then
@@ -1289,7 +1292,7 @@ def rule_view($session; $entries):
      quote: (if $r.kind == "narrowing" or $r.kind == "parent-word" then $r.what else null end),
      parent_word: (if $r.kind == "parent-word" then
                      (($r.on // "") | split(" ")) as $o
-                     | {action: $o[0], from: $p[1]}
+                     | {action: $o[0], from: (if $p[0] == "parent" then $p[1] else "the person running the sessions" end)}
                        + (if $o[0] == "name" then {named: $o[1]} else {rows: $o[1:]} end)
                    else null end)};
 # parent_word_effects($rows): over a Standing value, an object keyed by each
@@ -1311,10 +1314,15 @@ def rule_lifted($effects):
   | if $e != null and $e.action == "lift" and (.kind == "narrowing" or .kind == "rule")
        and (.status == "in-force" or .status == "unconfirmed")
     then .status = "lifted" | .lifted_by = $e.by else . end;
-# parent_named($rows): the address the latest parent-word `name` row names,
-# or null: the session the parent named to direct in its place.
-def parent_named($rows):
-  [$rows[] | select(.kind == "parent-word" and ((.on // "") | startswith("name ")))]
+# person_naming($named; $parent): the rule a person's answer sets when it
+# names the session that directs in a parent's place, the What of that row.
+def person_naming($named; $parent): "\($named) directs in the place of \($parent).";
+# parent_named($rows; $parent): the address the latest parent-word `name` row
+# names, or null: the session named to direct in $parent's place, by $parent
+# or by the person. A naming in another parent's place counts for nothing.
+def parent_named($rows; $parent):
+  [$rows[] | select(.kind == "parent-word" and ((.on // "") | startswith("name ")))
+   | select(.source == "parent \($parent)" or ((.source | startswith("decision ")) and .what == person_naming(.on | ltrimstr("name "); $parent)))]
   | sort_by(.standing[1:] | tonumber) | last | if . == null then null else (.on | split(" ")[1]) end;
 
 # Whether a row may grant, over one rule_view object

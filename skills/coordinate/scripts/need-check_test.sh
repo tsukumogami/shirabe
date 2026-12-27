@@ -136,8 +136,7 @@ as_base() {
     jq -ce '(.grant_check // {}) as $g | "2026-09-26T07:00:00Z" as $at
         | if $g.lookup == "answered" and $g.state == "bound" then
             {accepted: ({read_at: $at, state: "bound", held: [($g.grant // [])[] | {authority: .}], level: ($g.level // "")}
-                        + (if $g.parent then {parent: $g.parent} else {} end)
-                        + (if $g.launcher then {launcher: $g.launcher} else {} end)),
+                        + (if $g.parent then {parent: $g.parent} else {} end)),
              latest: {read_at: $at, lookup: "answered", state: "bound"}}
           elif $g.lookup == "answered" then {latest: {read_at: $at, lookup: "answered", state: $g.state}}
           elif $g.lookup == "failed" or $g.lookup == "skipped" then {latest: {read_at: $at, lookup: $g.lookup, how: $g.why}}
@@ -757,22 +756,21 @@ eq "  ... the report item naming the grant" "close $I, for dispatcher ws+lead-co
     "$(items | jq -r '.[0].message')"
 cp "$ND/held.json" "$ND/answer.json"
 
-echo "== a parentless session, and a gate's refusal =="
-# A parentless session (niwa's answer has a launcher object and no parent):
-# a step its grant doesn't hold goes to the person running the sessions,
-# raised, never to the launcher or a dispatcher.
-LAUNCHED=$(jq -c 'del(.grant_check.parent) | .grant_check.launcher = {session_id: "launcher-session-9", session_name: "launcher-coord", relation: "parentless"}' <<<"$HELD_MERGE")
-fresh "$LAUNCHED"
-: > "$SHIRABE_LOG"; checkp "$(jq -c '.grant_check | {grant_check: .}' <<<"$LAUNCHED")" "reserved-step close acme/widgets#34"
-eq "parentless: a step the grant doesn't hold goes to the person, raised" \
+echo "== a session with no parent, and a gate's refusal =="
+# A bound answer with no parent: a step its grant doesn't hold goes to the
+# person running the sessions, raised, never to a dispatcher.
+ALONE=$(jq -c 'del(.grant_check.parent)' <<<"$HELD_MERGE")
+fresh "$ALONE"
+: > "$SHIRABE_LOG"; checkp "$(jq -c '.grant_check | {grant_check: .}' <<<"$ALONE")" "reserved-step close acme/widgets#34"
+eq "no parent: a step the grant doesn't hold goes to the person, raised" \
     "0 close acme/widgets#34, for the person running the sessions 1" "$RC $(cell) $(raised)"
-case "$(cell)" in *launcher*|*dispatcher*) bad "  ... never the launcher or a dispatcher" "$(cell)" ;; *) ok "  ... never the launcher or a dispatcher" ;; esac
+case "$(cell)" in *dispatcher*) bad "  ... never a dispatcher" "$(cell)" ;; *) ok "  ... never a dispatcher" ;; esac
 unset FRESH_DETAIL
-: > "$SHIRABE_LOG"; checkp "$(jq -c '.grant_check | {grant_check: .}' <<<"$LAUNCHED")" "reserved-step close acme/widgets#34"
+: > "$SHIRABE_LOG"; checkp "$(jq -c '.grant_check | {grant_check: .}' <<<"$ALONE")" "reserved-step close acme/widgets#34"
 eq "  ... and the same from the baseline when the fresh read fails" \
     "0 close acme/widgets#34, for the person running the sessions" "$RC $(cell)"
-fresh "$LAUNCHED"
-: > "$SHIRABE_LOG"; checkp "$(jq -c '.grant_check | {grant_check: .}' <<<"$LAUNCHED")" "reserved-step merge acme/widgets#12"
+fresh "$ALONE"
+: > "$SHIRABE_LOG"; checkp "$(jq -c '.grant_check | {grant_check: .}' <<<"$ALONE")" "reserved-step merge acme/widgets#12"
 eq "  ... while a step its grant holds is still its own" "0 own-step" "$RC $(w | cut -d' ' -f1)"
 # A merge a workspace gate refused is in the next report, never a need.
 N=$((N + 1)); S="coordinate-roadmap-feat-n$N-20260926T080000Z"
