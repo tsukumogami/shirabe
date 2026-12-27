@@ -8575,31 +8575,9 @@ were required. This is a successful terminal state — it is not a failure.
 
 ## done_blocked
 
-Most runs that end here came through `release_issue`, those the closing check or the
-brief stopped included, and `koto rewind` can't take such a run back to where it was
-blocked: one rewind lands on `release_issue`, whose next tick ends the run here again,
-and a second rewind only returns here. Once the blocker is resolved, start a new run
-on the same branch, under another workflow name to keep this one's record, as the
-skill's **Resume** section says; leave a child of `/execute` to its parent.
-
-The new run counts the files this one left as there before it, and commits this one
-never pushed too while it adds none of its own, so its closing check names them and
-doesn't stop on them. Take what is this work's into the new run's plan, then commit and
-push it through that run. Leave a file whose owner you don't know, and never commit one
-that may hold a credential. Work that is only on this branch doesn't make the issue
-already complete.
-
-At the same commit, a new run under another workflow name doesn't know which checks
-failed or timed out in this one. Name those checks when you report why this run ended,
-and make sure each of them runs in the new run: when it skips one, run that check by
-hand. When the failure was in the change, fix it first.
-
-A blocked fix round is followed by another round, `fix-round.sh start --from` the run it
-was started for, not by a new run. When this branch's pull request has already merged,
-what is left needs a branch and an issue of its own.
-
-A run stopped at `context_injection`, `take_issue` or `result_check` came here directly:
-there one `koto rewind {{SESSION_NAME}}` goes back to that state.
+The run stopped before it finished. How to go on after a stop is in
+`"{{PLUGIN_ROOT}}/skills/work-on/references/after-a-stop.md"`, the only copy: koto shows no
+directive at a terminal state, so SKILL.md has the session read that page.
 
 ## done_waiting
 
