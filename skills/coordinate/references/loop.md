@@ -584,6 +584,20 @@ command's own rules for a later turn (`references/question-procedure.md`, step
   another machine, the owner answers it there, or enrolls an owner key on this
   one before you ask here. The Next line has the command's own message; when it
   says that a new prompt changes nothing, only a new question helps.
+- `elsewhere`: the question's session runs on another machine, and koto records
+  the owner's answer only there. Nothing is retried and nothing sends the
+  answer on from here. The report lists the question under Blocked on you, and
+  the row names the machine when koto does. Tell the owner to give the answer
+  there, then end the row with `--end` and the reason. It ends by itself when
+  koto shows the question closed.
+- `place_unread`: koto couldn't tell where the question's session runs. For a
+  reason that may pass (`timeout`, `unreachable`, `throttled`) the answer stays
+  `owed` until three tries in a row end that way, and any other result starts
+  that count again. For any other reason it stops at the first. Nothing is
+  retried after that, and the report lists the question under Blocked on you.
+  The question is still open: tell the owner that the answer isn't recorded,
+  with koto's message when the row has one. They answer it again through
+  `/shirabe:pending`.
 - `kept`: koto refused the pick and it is kept on this machine. Nothing is
   retried. The session driving the root of the question's tree runs the relay
   command the row names, once.
