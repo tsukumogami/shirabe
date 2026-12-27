@@ -69,7 +69,7 @@ with `--run <koto session> --base` in a git checkout of the base commit (an expo
 copy doesn't count). When it ends there with the same exit code,
 `left_to_verification` goes on, with a `rationale` that says which failure it is. A
 mistyped command that failed is cleared the same way. On any other content, a run with
-`--base` counts like one without it.
+`--base` counts like one without it, but never as a pass.
 
 `red-first.sh` makes the same check itself. A red or a green it didn't start is
 exit 75 and isn't recorded.

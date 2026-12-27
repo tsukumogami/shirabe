@@ -645,11 +645,27 @@ eq "check, a failed base run on the change's content alone: holds" 1 "$RC"
 run b6 -- sh flip_test.sh
 check b6
 eq "check, a base run on the change's content: holds" 1 "$RC"
+# A pass marked --base says whose failure it is and never clears one.
+run b10 -- sh flip_test.sh
+code 0
+run b10 --base -- sh flip_test.sh
+check b10
+eq "check, a base run that passed on other content than the base commit's: holds" 1 "$RC"
+run b11 --base -- sh flip_test.sh
+check b11
+eq "check, a base run that passed on the change's content alone: nothing recorded for the change" 3 "$RC"
+code 1
+run b12 -- sh flip_test.sh
+code 0
+at_base b12 -- sh flip_test.sh
+code 1
 at_base b7 -- sh flip_test.sh
 run b7 -- sh flip_test.sh
 printf '#!/bin/sh\nexit 1\n' > "$W/bin/koto"
 check b7
 eq "check, the base commit can't be read: holds" 1 "$RC"
+check b12
+eq "check, the base commit can't be read and the base run passed: holds" 1 "$RC"
 at_base b8 -- sh "$R/flip_test.sh"
 eq "a base run of a script in the change's checkout: refused" 64 "$RC"
 OUT=$("$SUITE" run --base -- true 2>&1)
