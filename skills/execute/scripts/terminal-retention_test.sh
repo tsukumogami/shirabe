@@ -401,6 +401,7 @@ gh_fixture() {
         author: {login: "octo"}, baseRefName: "main", headRefName: "impl/probe"}]' > "$GH_FIX/list.out"
     jq -nc --arg head "$HEAD_SHA" '{state: "OPEN", isDraft: false, mergeStateStatus: "CLEAN",
         reviewDecision: "", headRefOid: $head, baseRefName: "main", changedFiles: 1,
+        title: "feat: a change", body: "What it does.",
         commits: [{oid: $head, committedDate: ((now - 600) | todate)}]}' > "$GH_FIX/view.out"
     echo '[{"name":"build","bucket":"pass"}]' > "$GH_FIX/checks.out"
     echo '{"name":"main","protected":false}' > "$GH_FIX/branch.out"
@@ -1135,6 +1136,67 @@ if [ "$got" = "mergeable:squash:$HEAD_SHA" ]; then
     pass "back at a judged head, the run goes on to the verdict"
 else
     fail "back at a judged head: state $(state_of execute-push-in-wait), verdict [$got]"
+fi
+
+# The merge step as the agent runs it: the block its directive prints. It
+# merges only the head ci_monitor judged; with none recorded, or another head
+# on the pull request, nothing merges and the run goes back to ci_monitor.
+# merge_step <session>: sets LINE, and submits what the directive says for it.
+merge_step() {
+    local block value
+    block=$(k next "$1" --no-cleanup 2>/dev/null | jq -r .directive | awk '/^```bash$/ { f = 1; next } /^```$/ { f = 0 } f')
+    LINE=$(cd "$FIXREPO" && bash -c "$block" 2>/dev/null)
+    case "$LINE" in
+        merge-called:*) value=called ;;
+        merge-refused:unjudged:head-moved) value=unjudged ;;
+        *) value=refused ;;
+    esac
+    decide "$1" "{\"merge_exec\":\"$value\"}" --no-cleanup
+}
+merges() { grep -c '^pr merge' "$GH_FIX/gh.log"; }
+at_merge_attempt() {
+    gh_fixture "$1"
+    : > "$GH_FIX/merge.out"
+    at_ci_monitor "$1" true
+    decide "execute-$1" '{"ci_outcome":"failing_fixed"}' --no-cleanup
+    [ "$(state_of "execute-$1")" = merge_attempt ] || fail "execute-$1 stands at $(state_of "execute-$1"), not merge_attempt"
+}
+
+at_merge_attempt judged-merge
+merge_step execute-judged-merge
+if [ "$LINE $(merges)" = "merge-called:squash:$HEAD_SHA 1" ]; then
+    pass "the pull request at the judged head is merged"
+else
+    fail "at the judged head: [$LINE], $(merges) merge calls"
+fi
+
+at_merge_attempt judged-missing
+k context remove execute-judged-missing judged_head >/dev/null 2>&1
+merge_step execute-judged-missing
+if [ "$LINE $(merges)" = "merge-refused:unjudged:head-moved 0" ]; then
+    pass "with no judged head recorded nothing merges"
+else
+    fail "with no judged head: [$LINE], $(merges) merge calls"
+fi
+# The head is one ci_monitor can judge, so the run goes through it, which
+# records the head, and on to the merge step.
+got="$(state_of execute-judged-missing) $(k context get execute-judged-missing judged_head 2>/dev/null)"
+if [ "$got" = "merge_attempt $HEAD_SHA" ]; then
+    pass "the run went back through ci_monitor, which judged the head"
+else
+    fail "with no judged head the run stands at [$got]"
+fi
+
+at_merge_attempt judged-moved
+cp "$GH_FIX/view.out" "$GH_FIX/view.before"
+jq -c --arg h "$PUSHED" '.headRefOid = $h | .commits[0].oid = $h' "$GH_FIX/view.before" > "$GH_FIX/view.out"
+k context add execute-judged-moved expected_head <<<"$PUSHED" >/dev/null 2>&1
+echo '[{"name":"build","bucket":"pending"}]' > "$GH_FIX/checks.out"
+merge_step execute-judged-moved
+if [ "$LINE $(merges) $(state_of execute-judged-moved)" = "merge-refused:unjudged:head-moved 0 ci_monitor" ]; then
+    pass "with another head on the pull request nothing merges, and the run holds at ci_monitor"
+else
+    fail "with another head: [$LINE], $(merges) merge calls, at $(state_of execute-judged-moved)"
 fi
 
 # Overrides on the gates that decide the merge are refused, with and without

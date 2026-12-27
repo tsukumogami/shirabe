@@ -49,6 +49,7 @@ stateDiagram-v2
     merge_attempt --> merge_confirm : gates.merge_intent.exit_code: 0, merge_exec: called, vars.UNIT_ENDED: {"is_set":false}
     merge_attempt --> ready_awaiting_merge : gates.merge_intent.exit_code: 0, merge_exec: refused, vars.UNIT_ENDED: {"is_set":false}
     merge_attempt --> ready_awaiting_merge : gates.merge_intent.exit_code: 0, merge_exec: squash-message, vars.UNIT_ENDED: {"is_set":false}
+    merge_attempt --> ci_monitor : gates.merge_intent.exit_code: 0, merge_exec: unjudged, vars.UNIT_ENDED: {"is_set":false}
     merge_attempt --> unit_ended : vars.UNIT_ENDED: {"is_set":true}
     merge_confirm --> merged : gates.confirmed_merged.matches: true, vars.UNIT_ENDED: {"is_set":false}
     merge_confirm --> ready_awaiting_merge : gates.confirmed_merged.matches: false, vars.UNIT_ENDED: {"is_set":false}
