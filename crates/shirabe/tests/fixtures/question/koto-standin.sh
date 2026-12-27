@@ -83,6 +83,12 @@
 #                      first <n>, after which it answers as usual;
 #                      "<prefix>|after <n>" answers the first <n> as usual
 #                      and blanks the rest
+#   not-found          one line per call prefix refused with
+#                      decision_not_found, "<prefix>" for every call or
+#                      "<prefix>|<n>" for its first <n>, after which it
+#                      answers as usual
+#   not-found-<line>   written by the stand-in: how many calls the line matched
+#   record-no-session  `decisions record` answers without the session's id
 #   blanked-<line>     written by the stand-in: how many calls the line matched
 #                      before it stopped counting
 #   meet               one line per call prefix whose calls wait for each
@@ -263,6 +269,24 @@ refuse() { # refuse <code> <error> [field] [reason]
     exit 2
 }
 
+if [ -f "$D/not-found" ]; then
+    n=0
+    while IFS= read -r line || [ -n "$line" ]; do
+        n=$((n + 1))
+        [ -n "$line" ] || continue
+        case "$*" in
+            "${line%%|*}"*)
+                done_before=$(cat "$D/not-found-$n" 2>/dev/null || echo 0)
+                case "$line" in
+                    *"|"*) [ "$done_before" -lt "${line#*|}" ] || continue ;;
+                esac
+                printf '%s' "$((done_before + 1))" > "$D/not-found-$n"
+                refuse decision_not_found "the stand-in holds nothing for $*"
+                ;;
+        esac
+    done < "$D/not-found"
+fi
+
 if [ -f "$D/fail" ]; then
     while IFS= read -r line || [ -n "$line" ]; do
         [ -n "$line" ] || continue
@@ -392,6 +416,10 @@ case "${1:-} ${2:-}" in
         key="sid-${session}_${id}"
         mkdir -p "$D/raised"
         printf '%s\n%s\n' "$session" "$packet" > "$D/raised/$key"
+        if [ -f "$D/record-no-session" ]; then
+            printf '{"v":1,"id":"%s","session":"%s","status":"in-effect","decision":{"id":"%s"}}\n' "$id" "$session" "$id"
+            exit 0
+        fi
         printf '{"v":1,"id":"%s","session":"%s","status":"in-effect","decision":{"id":"%s","session":{"id":"sid-%s","name":"%s"}}}\n' \
             "$id" "$session" "$id" "$session" "$session"
         ;;
