@@ -1,23 +1,32 @@
 name: Check skill gate
 
-# The pull request gate, in two jobs that both run scripts/skill-gate.sh,
-# which runs scripts/check-skill.sh on each skill the pull request (or the
-# push to main) changes files of. skill-gate-suites (SKILL_GATE_PART=suites)
-# runs the skill's own script suites, in eight slices per platform;
-# skill-gate (SKILL_GATE_PART=checks), the job of record, waits for every
-# slice and runs the rest: shirabe validate, koto template compile, the
-# evals.json shape check and the script cases that check its hand-offs, and,
-# when a shared path changes (scripts/, references/ or koto-templates/ at the
-# root, or this file), every skill's script cases, scripts/lib/script-cases.py --all. Both
-# compare HEAD against the pull request's base, or the commit before the
-# push, so they check out full history. The workflow sets no SHIRABE_BIN:
+# The pull request gate, in two parts that run beside each other and a job
+# that closes them. Both parts run scripts/skill-gate.sh, which runs
+# scripts/check-skill.sh on each skill the pull request (or the push to main)
+# changes files of. skill-gate-suites (SKILL_GATE_PART=suites) runs the
+# skill's own script suites, in eight slices per platform; skill-gate-checks
+# (SKILL_GATE_PART=checks) runs the rest: shirabe validate, koto template
+# compile, the evals.json shape check and the script cases that check its
+# hand-offs, and, when a shared path changes (scripts/, references/ or
+# koto-templates/ at the root, or this file), every skill's script cases,
+# scripts/lib/script-cases.py --all. Neither uses anything the other makes, so
+# neither waits for the other. skill-gate, the job of record, runs no check:
+# it needs both parts and has no condition, so GitHub starts it only when
+# every slice and every checks leg succeeded, and otherwise leaves it skipped.
+# Its green means they all passed at that head; it is never red for their
+# failure, which shows on the job that failed.
+#
+# All three compare HEAD against the pull request's base, or the commit before
+# the push, so they check out full history. The workflow sets no SHIRABE_BIN:
 # check-skill.sh builds the tree's own shirabe with cargo on each leg that
 # checks a skill, every slice included, and skill-gate.sh finds that build,
 # or makes it, before script-cases.py --all, so a leg that checks no skill
 # runs the cases against the tree's shirabe too. The Linux legs run it under bash 5,
 # the macOS legs as the skill-gate floor suite on bash 3.2. On a pull request
-# the two jobs get their macOS legs only when skill-changes finds the pull
-# request ready and changing skills/**; a push to main always gets them.
+# the two parts get their macOS legs only when skill-changes finds the pull
+# request ready and changing skills/**; a push to main always gets them. A
+# macOS leg of the checks part runs even when a slice turns out red, since it
+# started beside the slices.
 #
 # skill-gate-suites' Linux legs are the one place a skill's script suites run
 # on Linux: the workflows that ran one skill's suites each keep only their
@@ -68,8 +77,8 @@ on:
       # one has to re-run the floor leg it is declared for.
       - 'scripts/ci/declared-skips.tsv'
       - 'scripts/bash-floor/check-skill.list'
-      # The skill-gate job checks every skill a change touches, and every
-      # script case when a shared path changes.
+      # The skill-gate-checks job checks every skill a change touches, and
+      # runs every script case when a shared path changes.
       - 'skills/**'
       - 'scripts/**'
       - 'references/**'
@@ -172,8 +181,9 @@ jobs:
   # that is the gate a skill change has to pass; test-check-skill below
   # runs on any ready pull request. Both run on the push to main and in
   # macos-floor.yml before a release. The output
-  # is true only for such a pull request; skill-gate-suites and skill-gate
-  # read it in their os line, and a push gets both legs whatever it says.
+  # is true only for such a pull request; skill-gate-suites,
+  # skill-gate-checks and skill-gate read it in their os line, and a push gets
+  # both legs whatever it says.
   # On a pull request the checkout is the merge commit of the pull request
   # into the base branch's tip, and two deep, so HEAD^1..HEAD is the pull
   # request's whole change set, every commit of it, the same diff the gate's
@@ -253,9 +263,9 @@ jobs:
   # twice as slow as Linux, finish near its Linux time. On
   # macOS the skill-gate floor list passes the slice through (`slice: pass`),
   # so check-skill.sh slices there too. scripts/check-suite-slices.sh holds
-  # this job's matrix and fail-fast shape. Its steps are skill-gate's, copied:
-  # a change to one belongs in both (check-macos-floor-setup.sh fails the
-  # macOS legs' setups drifting apart).
+  # this job's matrix and fail-fast shape. Its steps are skill-gate-checks',
+  # copied: a change to one belongs in both (check-macos-floor-setup.sh fails
+  # the macOS legs' setups drifting apart).
   skill-gate-suites:
     needs: skill-changes
     strategy:
@@ -362,17 +372,13 @@ jobs:
         if: runner.os == 'macOS'
         run: scripts/check-bash-floor.sh --backend system skill-gate
 
-  # The pull request gate, and its job of record: the verification map names
-  # skill-gate (ubuntu-latest) for every touched skill. It runs everything but
-  # the suites (shirabe validate, template compile, the evals shape check, the
-  # skill's script cases, the pipe-reader and mktemp checks, and every script
-  # case when a shared path changes), and starts only once every
-  # skill-gate-suites slice has passed. A failed slice leaves this job
-  # skipped, which the verification route reads as not passed, so the job
-  # takes no job-level if: and no continue-on-error;
-  # scripts/check-suite-slices.sh fails the workflow that gives it either.
-  skill-gate:
-    needs: [skill-changes, skill-gate-suites]
+  # The pull request gate's other checks: everything but the suites (shirabe
+  # validate, template compile, the evals shape check, the skill's script
+  # cases, the pipe-reader and mktemp checks, and every script case when a
+  # shared path changes). It starts beside the skill-gate-suites slices, since
+  # it uses nothing they make; skill-gate below waits for both.
+  skill-gate-checks:
+    needs: skill-changes
     strategy:
       matrix:
         # A macOS leg on a pull request only when skill-changes says so (a
@@ -434,6 +440,58 @@ jobs:
       - name: Run the gate on the bash 3.2 floor (macOS, system bash)
         if: runner.os == 'macOS'
         run: scripts/check-bash-floor.sh --backend system skill-gate
+
+  # The gate's job of record: the verification map names skill-gate
+  # (ubuntu-latest) for every touched skill, and its green has to mean that
+  # every skill-gate-suites slice and every skill-gate-checks leg passed at
+  # this head. That comes from `needs:` and from having no condition: GitHub
+  # starts such a job only when every job it needs succeeded, and leaves it
+  # skipped when one failed, was cancelled or was skipped. /work-on reads a
+  # skipped skill-gate as not passed. So this job and the jobs it needs take
+  # no if: and no continue-on-error; scripts/check-suite-slices.sh fails the
+  # workflow that gives them either, or that takes a part out of needs:.
+  #
+  # Don't make skill-gate a required check as it stands. GitHub counts a
+  # skipped required check as passed, so a pull request with a red slice could
+  # then be merged. Whoever wants it required has to give it a condition that
+  # makes it run after a failure, and make it fail then, first.
+  #
+  # It runs on Linux under both names, skill-gate (ubuntu-latest) and, where
+  # the parts have macOS legs, skill-gate (macos-latest). Either one waits for
+  # both platforms. Its one gate step runs no check: the `result` part lists
+  # what the two parts covered.
+  skill-gate:
+    needs: [skill-changes, skill-gate-suites, skill-gate-checks]
+    strategy:
+      matrix:
+        # The parts' own line, so the names reported are the platforms they
+        # ran on.
+        os: ${{ fromJSON(github.event_name == 'pull_request' && needs.skill-changes.outputs.macos != 'true' && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
+    env:
+      SKILL_GATE_PART: result
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # The base the two parts compared against, picked as they pick it.
+      - name: Pick the base commit
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ "$EVENT_NAME" = pull_request ]; then
+            base=$(git rev-parse HEAD^1)
+          else
+            base=$BEFORE
+          fi
+          echo "SKILL_GATE_BASE=$base" >> "$GITHUB_ENV"
+
+      - name: Say what passed
+        if: runner.os == 'Linux'
+        run: bash scripts/skill-gate.sh
 
   # The shape checker's own suite (scripts/lib/check-evals-shape_test.py: the
   # tier-2 release-subset rule, and one case that runs the checker again with

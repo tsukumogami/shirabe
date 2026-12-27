@@ -208,6 +208,11 @@ four suites at once and a 2x gain.
 | 10 to 13 | `skill-gate-suites (ubuntu-latest, 1)` to `(…, 4)` | `check-skill-gate.yml` | the skill gate's suite slices, and with them the Linux jobs of every per-skill workflow: coordinate (engine and offline, eight slices), work-on (two slices), execute, scope, deliver, plan, comp, explore, release, reconcile, review packet, offload baseline | 20 each at most |
 | 14 | `skill-gate (ubuntu-latest)` | `check-skill-gate.yml` | unchanged: the job of record, which needs the slices | 8 |
 
+Since shirabe#3483 the checks that `skill-gate` ran after the slices are a job
+of their own, `skill-gate-checks`, which runs beside them, and `skill-gate` only
+closes the two. That is one Linux job more than the table counts. The slices,
+four here, have since grown to eight.
+
 The count is the same for every change, because slice matrices are fixed in
 the workflow file. A pull request that edits the macOS watchdog or its script
 also starts that workflow's dry-run job, the fifteenth. A change that touches one small skill still starts four
@@ -765,6 +770,7 @@ Three kinds of change, in four repositories:
 .github/workflows/build-and-test.yml           job build-and-test (widened)
 .github/workflows/check-koto-entry-floor.yml   job entry-floor, slice [1, 2]
 .github/workflows/check-skill-gate.yml         jobs skill-gate-suites (slice [1..4]), skill-gate
+                                               (since shirabe#3483 also skill-gate-checks, beside the slices)
 .github/workflows/macos-floor-pr.yml           first stage: job macos-smoke, ready pull requests only
                                                (second stage, held: job macos-floor, slice [1..4], also on push to main)
 .github/workflows/check-*-scripts.yml and the other per-skill files with a macOS leg

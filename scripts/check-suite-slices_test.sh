@@ -190,52 +190,134 @@ workflow "$T/nslice-ok.yml" '      fail-fast: false
         os: [ubuntu-latest, macos-latest]' '      SUITE_SLICE: ${{ matrix.slice }}/2' 'bash run-tests.sh'
 expect "a slice matrix crossed with os passes" 0 "$T/nslice-ok.yml"
 
-# --- the skill gate: skill-gate waits on every slice ---------------------------
+# --- the skill gate: skill-gate waits on both parts ------------------------------
 
-# gate_workflow <file> <skill-gate's extra job lines> [<skill-gate-suites' extra job lines>]:
-# a well-formed skill-gate-suites job and a skill-gate job carrying the lines.
-gate_workflow() {
-    {
-        printf 'name: fixture\non: pull_request\njobs:\n  skill-gate-suites:\n'
-        [ -z "${3-}" ] || printf '%s\n' "$3"
-        printf '    strategy:\n%s\n    runs-on: ubuntu-latest\n    env:\n%s\n' "$GOOD_STRATEGY" "$GOOD_ENV"
-        printf '    steps:\n      - run: bash scripts/skill-gate.sh\n'
-        printf '  skill-gate:\n'
-        [ -z "$2" ] || printf '%s\n' "$2"
-        printf '    runs-on: ubuntu-latest\n    steps:\n      - run: bash scripts/skill-gate.sh\n'
-    } > "$1"
+# A well-formed gate: the two parts, each with its part, its matrix and one gate
+# step per platform, and the closing job. Each case below is this file with one
+# thing changed, so a refusal can only come from that change.
+GATE="$T/gate-good.yml"
+cat > "$GATE" <<'YML'
+name: fixture
+on: pull_request
+jobs:
+  skill-changes:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo changes
+  skill-gate-suites:
+    needs: skill-changes
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        slice: [1, 2, 3, 4]
+    env:
+      SUITE_SLICE: ${{ matrix.slice }}/4
+      SKILL_GATE_PART: suites
+    runs-on: ${{ matrix.os }}
+    steps: &parts
+      - name: Run the gate (Linux)
+        if: runner.os == 'Linux'
+        run: bash scripts/skill-gate.sh
+      - name: Run the gate (macOS)
+        if: runner.os == 'macOS'
+        run: scripts/check-bash-floor.sh --backend system skill-gate
+  skill-gate-checks:
+    needs: skill-changes
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    env:
+      SKILL_GATE_PART: checks
+    runs-on: ${{ matrix.os }}
+    steps: *parts
+  skill-gate:
+    needs: [skill-changes, skill-gate-suites, skill-gate-checks]
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    env:
+      SKILL_GATE_PART: result
+    runs-on: ubuntu-latest
+    steps:
+      - name: Say what passed
+        if: runner.os == 'Linux'
+        run: bash scripts/skill-gate.sh
+YML
+yq -i 'explode(.)' "$GATE" || fail "the well-formed gate could not be written"
+expect "skill-gate closing both parts passes" 0 "$GATE"
+
+# gate_case <label> <yq expression> <text the output must name>: the well-formed
+# gate with the expression applied fails, naming the text.
+gate_case() {
+    cp "$GATE" "$T/gate-case.yml"
+    if ! yq -i "$2" "$T/gate-case.yml" || cmp -s "$GATE" "$T/gate-case.yml"; then
+        fail "$1: the expression changed nothing"
+        return
+    fi
+    expect "$1" 1 "$T/gate-case.yml" "$3"
 }
 
-gate_workflow "$T/gate-good.yml" '    needs: skill-gate-suites'
-expect "skill-gate with needs: skill-gate-suites passes" 0 "$T/gate-good.yml"
-
-gate_workflow "$T/gate-list.yml" '    needs: [other, skill-gate-suites]'
-expect "skill-gate-suites in a needs: list passes" 0 "$T/gate-list.yml"
-
-gate_workflow "$T/gate-noneeds.yml" ''
-expect "skill-gate without needs: fails" 1 "$T/gate-noneeds.yml" "job skill-gate: needs: does not list skill-gate-suites"
-
-gate_workflow "$T/gate-otherneeds.yml" '    needs: [other]'
-expect "skill-gate whose needs: lacks skill-gate-suites fails" 1 "$T/gate-otherneeds.yml" \
+gate_case "skill-gate without needs: fails" 'del(.jobs."skill-gate".needs)' \
     "job skill-gate: needs: does not list skill-gate-suites"
+gate_case "skill-gate that needs only the suites fails" '.jobs."skill-gate".needs = "skill-gate-suites"' \
+    "job skill-gate: needs: does not list skill-gate-checks"
+gate_case "skill-gate that needs only the checks fails" '.jobs."skill-gate".needs = ["skill-changes", "skill-gate-checks"]' \
+    "job skill-gate: needs: does not list skill-gate-suites"
+for part in skill-gate-suites skill-gate-checks; do
+    gate_case "a workflow without $part fails" "del(.jobs.\"$part\")" "job $part: missing"
+done
 
-for key in "if: always()" "continue-on-error: true"; do
-    gate_workflow "$T/gate-key.yml" "    needs: skill-gate-suites
-    $key"
-    expect "skill-gate with a job-level ${key%%:*}: fails" 1 "$T/gate-key.yml" \
-        "job skill-gate: the job has a job-level ${key%%:*}:"
-    gate_workflow "$T/gate-key.yml" '    needs: skill-gate-suites' "    $key"
-    expect "skill-gate-suites with a job-level ${key%%:*}: fails" 1 "$T/gate-key.yml" \
-        "job skill-gate-suites: the job has a job-level ${key%%:*}:"
+for job in skill-changes skill-gate-suites skill-gate-checks skill-gate; do
+    gate_case "$job with a job-level if: fails" ".jobs.\"$job\".if = \"always()\"" \
+        "job $job: the job has a job-level if:"
+    gate_case "$job with a job-level continue-on-error: fails" ".jobs.\"$job\".\"continue-on-error\" = true" \
+        "job $job: the job has a job-level continue-on-error:"
 done
 
 # The condition a macOS-only sliced job may carry is not the skill gate's to
 # take: skill-gate reads a skipped slice job as not passed only because
 # nothing skips one.
-gate_workflow "$T/gate-macos-if.yml" '    needs: skill-gate-suites' "    if: $PUSH_ONLY_IF"
-sed 's/runs-on: ubuntu-latest/runs-on: macos-latest/' "$T/gate-macos-if.yml" > "$T/gate-macos-if2.yml"
-expect "skill-gate-suites on macOS with the push-only condition still fails" 1 "$T/gate-macos-if2.yml" \
+gate_case "skill-gate-suites on macOS with the push-only condition still fails" \
+    ".jobs.\"skill-gate-suites\" |= (.if = \"$PUSH_ONLY_IF\" | .\"runs-on\" = \"macos-latest\" | del(.strategy.matrix.os))" \
     "job skill-gate-suites: the job has a job-level if:"
+
+# Each job runs its own part and no other.
+for case in skill-gate-suites:checks skill-gate-checks:result skill-gate-checks:suites skill-gate:checks; do
+    job=${case%%:*}
+    gate_case "$job running the ${case##*:} part fails" ".jobs.\"$job\".env.SKILL_GATE_PART = \"${case##*:}\"" \
+        "job $job: SKILL_GATE_PART is '${case##*:}'"
+done
+for job in skill-gate-suites skill-gate-checks skill-gate; do
+    gate_case "$job with no part fails" "del(.jobs.\"$job\".env.SKILL_GATE_PART)" \
+        "job $job: SKILL_GATE_PART is ''"
+    gate_case "$job whose gate step sets another part fails" ".jobs.\"$job\".steps[0].env.SKILL_GATE_PART = \"result\"" \
+        "job $job: something beside the job's env names SKILL_GATE_PART"
+    gate_case "$job with a step that writes the part to the environment fails" \
+        ".jobs.\"$job\".steps |= [{\"run\": \"echo SKILL_GATE_PART=result >> \\\"\$GITHUB_ENV\\\"\"}] + ." \
+        "job $job: something beside the job's env names SKILL_GATE_PART"
+    gate_case "$job without its gate step fails" "del(.jobs.\"$job\".steps[0])" \
+        "job $job: 0 steps run exactly 'bash scripts/skill-gate.sh'"
+    gate_case "$job whose gate step swallows a failure fails" ".jobs.\"$job\".steps[0].run += \" || true\"" \
+        "job $job: 0 steps run exactly 'bash scripts/skill-gate.sh'"
+    gate_case "$job whose gate step is off fails" ".jobs.\"$job\".steps[0].if = \"false\"" \
+        "job $job: the step running 'bash scripts/skill-gate.sh' has if: 'false'"
+    gate_case "$job whose gate step has continue-on-error: fails" ".jobs.\"$job\".steps[0].\"continue-on-error\" = true" \
+        "job $job: the step running 'bash scripts/skill-gate.sh' has continue-on-error:"
+done
+for job in skill-gate-suites skill-gate-checks; do
+    gate_case "$job without its macOS gate step fails" "del(.jobs.\"$job\".steps[1])" \
+        "job $job: 0 steps run exactly 'scripts/check-bash-floor.sh --backend system skill-gate'"
+    gate_case "$job whose macOS gate step has continue-on-error: fails" ".jobs.\"$job\".steps[1].\"continue-on-error\" = true" \
+        "job $job: the step running 'scripts/check-bash-floor.sh --backend system skill-gate' has continue-on-error:"
+    gate_case "$job with every leg on Linux fails" ".jobs.\"$job\".\"runs-on\" = \"ubuntu-latest\"" \
+        "job $job: runs-on is 'ubuntu-latest'"
+    gate_case "$job on fewer platforms than skill-gate fails" ".jobs.\"$job\".strategy.matrix.os = [\"ubuntu-latest\"]" \
+        "job $job: matrix.os differs from skill-gate's"
+done
+gate_case "skill-gate-checks with an exclude: in its matrix fails" \
+    '.jobs."skill-gate-checks".strategy.matrix.exclude = [{"os": "macos-latest"}]' \
+    "job skill-gate-checks: the matrix has exclude: beside os"
 
 printf 'not: [valid\n' > "$T/broken.yml"
 expect "an unreadable workflow exits 2" 2 "$T/broken.yml"

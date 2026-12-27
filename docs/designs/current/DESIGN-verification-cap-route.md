@@ -77,7 +77,9 @@ with no way through:
    row says so.** `check-skill-gate.yml`'s `skill-gate` job runs
    `scripts/skill-gate.sh`, which runs `check-skill.sh <skill>` in full once
    for each skill directory the diff touches. Nothing ties a map row to that
-   job, and nothing proves the job covers what the row selects.
+   job, and nothing proves the job covers what the row selects. (The gate has
+   since been split: `skill-gate-suites` and `skill-gate-checks` run the two
+   halves of `check-skill.sh`, and `skill-gate` succeeds only when both did.)
 3. **The template's hosted route is entry-only.** `VERIFICATION=hosted-ci`
    is chosen when the run starts, isn't rebindable, and makes every edge
    that would enter `verification` go to `verification_deferred` instead.

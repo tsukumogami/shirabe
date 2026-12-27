@@ -243,6 +243,16 @@ failed slice leaves it skipped, which the verification route reads as not
 passed, so the job of record still means "check-skill passed for every
 touched skill". Every check runs on both platforms, split across jobs (R8a).
 
+**Changed by shirabe#3483.** The checks used nothing the slices made, so waiting
+for them only added the two times together. The `checks` part is now its own
+job, `skill-gate-checks`, with the steps `skill-gate` had, and starts beside
+the slices. `skill-gate` keeps its name and `os` matrix, needs both, and runs
+`SKILL_GATE_PART: result`, which checks nothing and prints what the two parts
+covered. It still has no `if:`, so a failed, cancelled or skipped slice or
+checks leg leaves it skipped, and its success means what it meant. The price is
+that a red macOS slice no longer saves the macOS checks leg, which has already
+started.
+
 #### Alternatives Considered
 
 **A slice key in `skill-gate`'s matrix.** Rejected: it renames the job to
@@ -352,7 +362,10 @@ Key assumptions:
 `needs: skill-gate-suites`, and neither `skill-gate` nor `skill-gate-suites`
 carries a job-level `if:` or `continue-on-error`. Finally it requires each of
 the sliced jobs this design creates to exist, by workflow and job name, so
-deleting one fails the check rather than shrinking coverage. It runs in
+deleting one fails the check rather than shrinking coverage. (Since shirabe#3483
+it wants `skill-gate` to need `skill-gate-checks` too, and holds all three jobs
+to their own part and to gate steps that can't be skipped or pass a failure.)
+It runs in
 `check-pr-workflow-content.yml`, whose trigger covers `.github/workflows/**`,
 and in a new step of the bash-floor registry tests. The selector's own suite,
 `scripts/lib/suite-slice_test.sh`, proves the partition: for lists of 0, 1, 2
@@ -438,7 +451,8 @@ workflow matrix (slice: [1..n], fail-fast: false)
   both are matched on the suite's basename. `check-skill.sh` sets it to its
   skill's `check-skill.tsv` when unset.
 - `SKILL_GATE_PART=suites|checks`: unset means both. `skill-gate.sh` and
-  `check-skill.sh` refuse any other value with exit 2.
+  `check-skill.sh` refuse any other value with exit 2, but for `result`, which
+  `skill-gate.sh` alone takes since shirabe#3483 (Decision 2).
 - `suite-slice.sh` standard output: one suite path per line, the slice's
   suites in the runner's original order; standard error: the count line.
 
@@ -448,7 +462,8 @@ A pull request event starts each workflow once, as today. Each matrix job
 checks out, installs its tools and runs its runner with its slice. The runner
 asks the selector for its slice of the same list the full run would use and
 runs those suites under its usual rules. GitHub reports each job separately;
-`skill-gate` reports after its slice jobs.
+`skill-gate` reports after its slice jobs, and since shirabe#3483 after
+`skill-gate-checks`, which runs beside them.
 
 ## Implementation Approach
 
@@ -503,8 +518,8 @@ verification route honest. `check-suite-slices.sh` enforces that, and a new
 case in `verification-route.sh`'s test proves a skipped `skill-gate
 (ubuntu-latest)` does not count as passed. GitHub treats a skipped job as
 passing for a required status check, so `skill-gate` must not become a
-required check without an always-run aggregate job in front of it; today it
-isn't one.
+required check without a condition that makes it run, and fail, after a failed
+part; today it isn't one.
 
 The variable that selects a slice could also shrink coverage silently. The
 selector fails on an empty full list, runner tests unset it before fixture

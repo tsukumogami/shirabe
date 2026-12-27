@@ -19,9 +19,10 @@
 #     ubuntu-latest or macos-latest.
 # ci-static.yml must run the list, and the list's check-evals entry must
 # still run scripts/check-evals-exist.sh on pull requests that touch
-# skills/**. check-skill-gate.yml's skill-gate job must take its base
-# from a step before both run steps that writes SKILL_GATE_BASE to
-# $GITHUB_ENV, from `git rev-parse HEAD^1` on pull_request; neither run step
+# skills/**. check-skill-gate.yml's skill-gate-suites, skill-gate-checks and
+# skill-gate jobs must each take their base
+# from a step before their run steps that writes SKILL_GATE_BASE to
+# $GITHUB_ENV, from `git rev-parse HEAD^1` on pull_request; no run step
 # may set SKILL_GATE_BASE, and no step may read pull_request.base.sha.
 # run-evals.yml must trigger on workflow_dispatch and nothing else but
 # workflow_call, which only another workflow starts (build-and-test.yml
@@ -366,31 +367,34 @@ prop_action_pins_yq() {
     return "$bad"
 }
 
-# The skill-gate job's base: a step before both run steps writes
+# job_gate_base <file> <job>: the base of one of the skill gate's jobs, its two
+# parts and the job that closes them: a step before its run steps writes
 # SKILL_GATE_BASE to $GITHUB_ENV, from `git rev-parse HEAD^1` (the merge
 # commit's first parent) on pull_request; neither run step sets its own
 # SKILL_GATE_BASE, which would override it; and no step reads
 # pull_request.base.sha, which can be older than the commit the pull request
 # merges into.
+GATE_JOBS='skill-gate-suites skill-gate-checks skill-gate'
 GATE_LINUX_RUN='bash scripts/skill-gate.sh'
 GATE_MACOS_RUN='scripts/check-bash-floor.sh --backend system skill-gate'
 
-prop_gate_base() {
-    local f=$1 name n i run first="" base_at="" bad=0
+job_gate_base() {
+    local f=$1 J=$2 name n i run first="" base_at="" bad=0
+    export J
     name=$(basename "$f")
-    if [ "$(yq -r '.jobs | has("skill-gate")' "$f")" != true ]; then
-        echo "$name: has no skill-gate job"
+    if [ "$(yq -r '.jobs | has(strenv(J))' "$f")" != true ]; then
+        echo "$name: has no $J job"
         return 1
     fi
-    n=$(yq -r '.jobs."skill-gate".steps | length' "$f")
+    n=$(yq -r '.jobs[strenv(J)].steps | length' "$f")
     i=0
     while [ "$i" -lt "$n" ]; do
-        run=$(I=$i yq -r '.jobs."skill-gate".steps[env(I)].run // ""' "$f")
+        run=$(I=$i yq -r '.jobs[strenv(J)].steps[env(I)].run // ""' "$f")
         case "$run" in
             "$GATE_LINUX_RUN"|"$GATE_MACOS_RUN")
                 [ -n "$first" ] || first=$i
-                if [ "$(I=$i yq -r '.jobs."skill-gate".steps[env(I)].env // {} | has("SKILL_GATE_BASE")' "$f")" = true ]; then
-                    echo "$name: job skill-gate run step '$run' sets SKILL_GATE_BASE in its env, overriding the base step"
+                if [ "$(I=$i yq -r '.jobs[strenv(J)].steps[env(I)].env // {} | has("SKILL_GATE_BASE")' "$f")" = true ]; then
+                    echo "$name: job $J run step '$run' sets SKILL_GATE_BASE in its env, overriding the base step"
                     bad=1
                 fi
                 ;;
@@ -406,25 +410,34 @@ prop_gate_base() {
                 fi
                 ;;
         esac
-        case "$(I=$i yq -o=json -I=0 '.jobs."skill-gate".steps[env(I)]' "$f")" in
+        case "$(I=$i yq -o=json -I=0 '.jobs[strenv(J)].steps[env(I)]' "$f")" in
             *pull_request.base.sha*)
-                echo "$name: job skill-gate step $i reads pull_request.base.sha"
+                echo "$name: job $J step $i reads pull_request.base.sha"
                 bad=1
                 ;;
         esac
         i=$((i + 1))
     done
     if [ -z "$first" ]; then
-        echo "$name: job skill-gate has no step running '$GATE_LINUX_RUN' or '$GATE_MACOS_RUN'"
+        echo "$name: job $J has no step running '$GATE_LINUX_RUN' or '$GATE_MACOS_RUN'"
         return 1
     fi
     if [ -z "$base_at" ]; then
-        echo "$name: job skill-gate has no step before the run steps that writes SKILL_GATE_BASE to \$GITHUB_ENV from git rev-parse HEAD^1 on pull_request"
+        echo "$name: job $J has no step before the run steps that writes SKILL_GATE_BASE to \$GITHUB_ENV from git rev-parse HEAD^1 on pull_request"
         bad=1
-    elif [ "$(I=$base_at yq -r '.jobs."skill-gate".steps[env(I)] | has("if")' "$f")" = true ]; then
-        echo "$name: job skill-gate's base step runs only under an if, not on both legs"
+    elif [ "$(I=$base_at yq -r '.jobs[strenv(J)].steps[env(I)] | has("if")' "$f")" = true ]; then
+        echo "$name: job $J's base step runs only under an if, not on both legs"
         bad=1
     fi
+    return "$bad"
+}
+
+# prop_gate_base <file>: the same for each of the skill gate's three jobs.
+prop_gate_base() {
+    local job bad=0
+    for job in $GATE_JOBS; do
+        job_gate_base "$1" "$job" || bad=1
+    done
     return "$bad"
 }
 
@@ -481,7 +494,7 @@ for wf in ci-static.yml check-skill-gate.yml; do
 done
 real "static-checks runs the suite list" prop_runs_list ci-static.yml
 real "static-checks installs the pinned yq before it runs the list" prop_pinned_yq ci-static.yml
-real "skill-gate's base is the merge commit's first parent, set before the run steps" \
+real "each skill gate job's base is the merge commit's first parent, set before the run steps" \
     prop_gate_base check-skill-gate.yml
 real "triggers on workflow_dispatch only" prop_dispatch_only run-evals.yml
 
@@ -585,12 +598,14 @@ for wf in ci-static.yml check-skill-gate.yml; do
 done
 mutate "a self-hosted label in the matrix.os expression" check-skill-gate.yml check_gate \
     "matrix.os label self-hosted" sed 's/"macos-latest"\]/"macos-latest", "self-hosted"]/'
-mutate "the event's base.sha back as the Linux run step's SKILL_GATE_BASE" check-skill-gate.yml check_gate \
-    "sets SKILL_GATE_BASE in its env" \
-    yq "(.jobs.\"skill-gate\".steps[] | select(.run == \"$GATE_LINUX_RUN\")).env.SKILL_GATE_BASE = \"\${{ github.event.pull_request.base.sha || github.event.before }}\""
-mutate "the base step dropped" check-skill-gate.yml check_gate \
-    "no step before the run steps that writes SKILL_GATE_BASE" \
-    yq 'del(.jobs."skill-gate".steps[] | select(.run // "" | test("SKILL_GATE_BASE=.*GITHUB_ENV")))'
+for job in $GATE_JOBS; do
+    mutate "the event's base.sha back as the $job Linux run step's SKILL_GATE_BASE" check-skill-gate.yml check_gate \
+        "job $job run step '$GATE_LINUX_RUN' sets SKILL_GATE_BASE in its env" \
+        yq "(.jobs.\"$job\".steps[] | select(.run == \"$GATE_LINUX_RUN\")).env.SKILL_GATE_BASE = \"\${{ github.event.pull_request.base.sha || github.event.before }}\""
+    mutate "the base step of $job dropped" check-skill-gate.yml check_gate \
+        "job $job has no step before the run steps that writes SKILL_GATE_BASE" \
+        yq "del(.jobs.\"$job\".steps[] | select(.run // \"\" | test(\"SKILL_GATE_BASE=.*GITHUB_ENV\")))"
+done
 
 mutate "the step that runs the list dropped" ci-static.yml check_gate "has no step running" \
     yq "del(.jobs.\"static-checks\".steps[] | select(.run // \"\" | test(\"--list $LIST_PATH\$\")))"

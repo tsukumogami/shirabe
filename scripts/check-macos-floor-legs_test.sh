@@ -443,7 +443,7 @@ else
 fi
 
 # The skill-gate exception: check-skill-gate.yml, the skill-gate-suites or
-# skill-gate job, needing skill-changes, whose `macos` output is a step's.
+# skill-gate-checks job, needing skill-changes, whose `macos` output is a step's.
 SKILL_GATE="$FIXTURES/skill-gate/check-skill-gate.yml"
 lint "$SKILL_GATE"
 if [ "$RC" -eq 0 ]; then
@@ -518,6 +518,51 @@ else
     fi
 fi
 
+# skill-gate-checks is the other of the two. skill-gate itself runs on Linux,
+# so with a runner from the matrix it gets none of the exception.
+for job in skill-gate-checks skill-gate; do
+    mkdir -p "$T/name-$job"
+    sed "s/^  skill-gate-suites:\$/  $job:/" "$SKILL_GATE" >"$T/name-$job/check-skill-gate.yml"
+    if ! grep -qx "  $job:" "$T/name-$job/check-skill-gate.yml"; then
+        fail "the skill-gate matrix on $job: the sed did not rename the job"
+        continue
+    fi
+    lint "$T/name-$job/check-skill-gate.yml"
+    case "$job:$RC" in
+        skill-gate-checks:0) pass "the skill-gate matrix on skill-gate-checks passes" ;;
+        skill-gate:1)
+            if has "pull request: job skill-gate can run shell suites on macOS"; then
+                pass "the skill-gate matrix as skill-gate's runner fails"
+            else
+                fail "the skill-gate matrix as skill-gate's runner (rc=$RC): $OUT"
+            fi
+            ;;
+        *) fail "the skill-gate matrix on $job (rc=$RC): $OUT" ;;
+    esac
+done
+
+# skill-gate as check-skill-gate.yml has it: the matrix names macOS, the runner
+# is Linux and there is no floor step. With macOS as the runner, or one that
+# can't be read, the same job fails for want of one.
+mkdir -p "$T/closing"
+for runner in ubuntu-latest macos-latest '${{ inputs.runner }}'; do
+    { cat "$SKILL_GATE"; printf '  skill-gate:\n    needs: [skill-changes, skill-gate-suites]\n    strategy:\n      matrix:\n        os: [ubuntu-latest, macos-latest]\n    runs-on: %s\n    steps:\n      - if: runner.os == '"'Linux'"'\n        run: bash skills/demo/scripts/one_test.sh\n' "$runner"; } \
+        >"$T/closing/check-skill-gate.yml"
+    lint "$T/closing/check-skill-gate.yml"
+    case "$runner:$RC" in
+        ubuntu-latest:0) pass "a job on Linux alone whose matrix names macOS needs no floor step" ;;
+        ubuntu-latest:*) fail "a job on Linux alone whose matrix names macOS (rc=$RC): $OUT" ;;
+        *:1)
+            if has "job skill-gate: step \"(whole job)\": no floor step"; then
+                pass "  ... and on [$runner] it does"
+            else
+                fail "  ... and on [$runner] it does (rc=$RC): $OUT"
+            fi
+            ;;
+        *) fail "  ... and on [$runner] it does (rc=$RC): $OUT" ;;
+    esac
+done
+
 # Under any other job name, the one exception job gets none of it either.
 mkdir -p "$T/other-name"
 sed 's/^  skill-gate-suites:$/  test:/' "$SKILL_GATE" >"$T/other-name/check-skill-gate.yml"
@@ -526,7 +571,7 @@ if ! grep -qx '  test:' "$T/other-name/check-skill-gate.yml"; then
 else
     lint "$T/other-name/check-skill-gate.yml"
     if [ "$RC" -eq 1 ] && has "pull request: job test can run shell suites on macOS"; then
-        pass "the skill-gate matrix on a job not named skill-gate-suites or skill-gate fails"
+        pass "the skill-gate matrix on a job not named skill-gate-suites or skill-gate-checks fails"
     else
         fail "other-name workflow (rc=$RC): $OUT"
     fi

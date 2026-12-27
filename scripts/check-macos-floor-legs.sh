@@ -70,7 +70,8 @@
 #         the job's macOS steps. The types are not checked for it either.
 #         check-macos-floor-setup.sh records which suites take this shape;
 #       - SKILL_GATE_MATRIX is a narrower form of the rule, allowed only in
-#         check-skill-gate.yml, on its skill-gate-suites and skill-gate jobs,
+#         check-skill-gate.yml, on its skill-gate-suites and skill-gate-checks
+#         jobs (its skill-gate job takes the same line, but runs on Linux),
 #         and only when they need that workflow's skill-changes job and its
 #         `macos` output is set from one of its steps
 #         (${{ steps.<id>.outputs.macos }}, a step with that id): it keeps
@@ -328,7 +329,7 @@ FLOOR_ONLY_MATRIX = (
 # output has to come from one of skill-changes' own steps: a literal there
 # would turn the macOS leg on for every pull request.
 SKILL_GATE_WORKFLOW = "check-skill-gate.yml"
-SKILL_GATE_JOBS = ("skill-gate-suites", "skill-gate")
+SKILL_GATE_JOBS = ("skill-gate-suites", "skill-gate-checks")
 SKILL_CHANGES_JOB = "skill-changes"
 STEP_MACOS_OUTPUT = re.compile(r"^\$\{\{\s*steps\.([A-Za-z0-9_-]+)\.outputs\.macos\s*\}\}$")
 SKILL_GATE_MATRIX = (
@@ -371,7 +372,7 @@ def needs_of(job):
 
 def skill_gate_exception(job_name, job):
     """Whether this job may take SKILL_GATE_MATRIX: it is skill-gate-suites
-    or skill-gate in check-skill-gate.yml, it needs skill-changes, and that
+    or skill-gate-checks in check-skill-gate.yml, it needs skill-changes, and that
     job's `macos` output is the output of one of its own steps."""
     changes = (wf.get("jobs") or {}).get(SKILL_CHANGES_JOB)
     if not (os.path.basename(label) == SKILL_GATE_WORKFLOW
@@ -605,6 +606,14 @@ for job_name, job in (wf.get("jobs") or {}).items():
     where = json.dumps([job.get("runs-on"), matrix_of(job)]).lower()
     if "macos" not in where:
         continue
+    # A matrix can name macOS and the job still run on Linux alone, as
+    # check-skill-gate.yml's skill-gate does to report under both platforms'
+    # names. Only a runner that is read and pins another OS counts as that.
+    try:
+        if not can_take_macos(job, wf_path):
+            continue
+    except Unresolved:
+        pass
     runs_suites = False
     # The suites its floor calls name, in steps that can run on macOS. A job
     # with one runs a suite there even when no line names a floor script.
