@@ -754,9 +754,9 @@ other direction waits for the naming. Then:
    `standing: true` and this `rule`, both addresses as niwa shows them:
    `<successor> directs in the place of <parent>.` Its second is `No`, with no
    rule.
-3. On a yes, write the naming with `state-stored-set.sh --parent-word name
-   --named <successor> --source "decision <answer session> <answer id>" --by
-   <you>`. The successor's messages are then your parent's word, the
+3. Once koto has recorded a yes, write the naming with `state-stored-set.sh
+   --parent-word name --named <successor> --source "decision <answer session>
+   <answer id>" --by <you>`. The successor's messages are then your parent's word, the
    direction that waited included. On a no they go on being reported as
    direction.
 
