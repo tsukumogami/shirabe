@@ -590,10 +590,9 @@ When the read-back fails, `raise` reads once more, unless the first read ran
 past its time bound. If the content still can't be read, the question is open
 and `raise` exits 11 (`code: raised_unconfirmed`) with its identity. `error`
 also holds its `session` and `id`, and `about` and `key_unchecked` when they
-apply. Don't raise
-it again: without `--key`, nothing ties the second question to the first, so
-look for the open one with `shirabe question pending` first. With `--key`, a
-second raise is refused and names it. `pending` lists it under
+apply. Don't raise it again: without `--key`, nothing ties the second question
+to the first, so look for the open one with `shirabe question pending` first.
+With `--key`, a second raise is refused and names it. `pending` lists it under
 `unread_questions` until its content can be read. If it's still there later,
 read it again; don't withdraw it for that. `provisional --review` exits 11 the
 same way, and keeps the attempt its question rests on, which `error` names in
@@ -2139,8 +2138,9 @@ as `attempt`. koto 0.55.0 and later refuse a question to a person whose basis
 cites no undecided attempt of the raiser's own run (`attempt_required`); an
 older koto takes the attempt as one more judgment. When koto refuses the
 question, the attempt is reversed, so a retry leaves none behind; if koto
-refuses the reversal too, the error carries `attempt_left` naming it. While
-the review question
+refuses the reversal too, the error carries `attempt_left` naming it. Exit 11
+keeps the attempt: the review question is open and rests on it, and the error
+names it as `attempt`. While the review question
 is open, a second `--review` raises nothing, records no attempt and prints
 the same `identity` with `raised: false`. It is refused (exit 1, nothing
 written) when the entry isn't recorded, isn't a provisional judgment, isn't

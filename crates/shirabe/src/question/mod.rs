@@ -31,6 +31,11 @@
 //!      `not_after_dispatch` or `text_too_long` when the turn doesn't name
 //!      the unit, isn't later than the unit's latest dispatch, or is longer
 //!      than koto takes; its `check` names the case
+//!   10 `answer` or `settle` stopped on a koto read before its write: nothing
+//!      was written and the answer is owed; code `not_recorded`
+//!   11 `raise`, or `provisional --review`: koto stored the question and its
+//!      content couldn't be read back. The question is open, so raising it
+//!      again would make a second one; code `raised_unconfirmed`
 //!
 //! `--in` may be left off any subcommand but `ruling`: the command then
 //! records in, or reads from, the session it resolves for the harness session
@@ -2250,6 +2255,7 @@ enum ReadBack {
     Same,
     /// koto answered, and what it holds isn't what was written: other bytes,
     /// its refusal of the content as incomplete, or not found on both reads.
+    /// A write whose answer names no question counts here too.
     Different,
     /// koto gave no answer to go by, for the reason held.
     Unread(Refused),
