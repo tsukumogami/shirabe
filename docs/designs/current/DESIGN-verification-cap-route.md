@@ -224,10 +224,11 @@ passed, and a reviewer would have to open each run to learn which.
 
 Resolved inline.
 
-The `check-skill` row runs once per skill. `scripts/skill-gate.sh`, which
-`skill-gate` runs, plans one `check-skill <skill>` line for each skill
-directory a changed path falls under and runs `check-skill.sh <skill>` in
-full for each; it also has a mode that prints the plan without running it.
+The `check-skill` row runs once per skill. `scripts/skill-gate.sh` plans one
+`check-skill <skill>` line for each skill directory a changed path falls under
+and runs `check-skill.sh <skill>` in full for each, split since between the two
+jobs `skill-gate` stands for; it also has a mode that prints the plan without
+running it.
 The coordinate workflow's two jobs split the coordinate suites by engine
 and unit, but trigger on a narrower path list than the row selects from.
 
@@ -736,6 +737,6 @@ so the risk is a pass counted that no run earned.
 - A change to the route's own machinery still has the entry-time hosted CI
   route, chosen when its run starts, and is usually small enough to fit the
   local budget.
-- The skill-gate job runs every touched skill's full suite set at the
-  shared head, which contains each child's selection; the record names the
-  head that was read.
+- The skill-gate job succeeds only when every touched skill's full suite set
+  passed at the shared head, which contains each child's selection; the record
+  names the head that was read.

@@ -67,7 +67,8 @@ on:
       # ... through this script, which holds the comparison.
       - 'scripts/check-cost-rows.sh'
       - '.github/workflows/check-skill-gate.yml'
-      # Every job here installs koto from the manifest and checks the floor.
+      # Every job here that runs suites or checks installs koto from the
+      # manifest and checks the floor.
       - '.tsuku.toml'
       - 'scripts/assert-koto-floor.sh'
       # The macOS leg reaches bash 3.2 through the runner, so a change to it
