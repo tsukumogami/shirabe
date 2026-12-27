@@ -2692,9 +2692,18 @@ cp -R "$SCRIPT_DIR/lib" "$SCRIPT_DIR/check-pipe-readers.sh" "$SCRIPT_DIR/check-m
 # and, with KILL_AFTER, a KILL to the copy's own group so many seconds later.
 # With LOSE_RUNNER, a signal, it first ends the case runner alone with it, the
 # copy's own child, and waits until it is gone; with LOSE_LOG it then removes the
-# check's log, and with STOP_LATER it leaves the stop to a later place. runner_gone
-# waits until the runner has ended by itself and leaves runner.gone. With ONE_ENDS
+# check's log, and with STOP_LATER it leaves the stop to a later place. With ONE_ENDS
 # the first case ends by itself, and cases_here waits until the log says so.
+# runner_gone waits until the runner has ended and leaves runner.gone, or
+# runner.late when it's still there after 30 seconds. stop_in_cleanup repeats the
+# stop, three times, once the runner has begun to remove its cases' folders, and
+# leaves stop.again; without that beginning it sends nothing and leaves none.
+# Both wait through runner_until, which sends the runner the stop's signal once
+# more after two seconds. A signal that lands just as the runner's main thread
+# goes to wait for a case goes unheard until another comes or the case ends: 42
+# of 471 stops, each miss over 0.03 s after a second signal. That is the runner's
+# own fault (shirabe#3484), and the cases here are about what the check says of a
+# runner that has ended, so they get past it rather than fail on it.
 # printing_here waits, in the middle of a failed suite's output, for the next
 # suite to end, and half a second more.
 # list_read notes whether the first list of what to stop held anything. ps_after
@@ -2735,10 +2744,28 @@ cases_here() {
     fi
     send_stop
 }
-runner_gone() {
+# By the job table, which holds this script's own children only and has no
+# running entry for one that has ended, collected or not.
+runner_ended() {
+    # shellcheck disable=SC2046,SC2005 # one line of pids
+    case " $(echo $(jobs -rp)) " in *" $CASES_PID "*) return 1 ;; esac
+}
+runner_until() { # runner_until <command>...: wait until it succeeds, 30 seconds at most
     local n=0
-    while kill -0 "$CASES_PID" 2>/dev/null && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
-    kill -0 "$CASES_PID" 2>/dev/null || : > "$MARKS/runner.gone"
+    until "$@"; do
+        [ "$n" -lt 300 ] || return 1
+        [ "$n" != 20 ] || runner_ended || kill -s "${STOP_GROUP:-TERM}" "$CASES_PID" 2>/dev/null
+        sleep 0.1
+        n=$((n + 1))
+    done
+}
+runner_gone() {
+    if runner_until runner_ended; then : > "$MARKS/runner.gone"; else : > "$MARKS/runner.late"; fi
+}
+stop_in_cleanup() {
+    runner_until test -f "$MARKS/cleanup.begun" || return 0
+    send_stop; sleep 0.1; send_stop; sleep 0.1; send_stop
+    : > "$MARKS/stop.again"
 }
 printing_here() {
     local n=0
@@ -3162,12 +3189,20 @@ STOP_GROUP=INT
 stop_cases ""
 cases_stopped "an INT to the whole group while two script cases run does the same" 130
 no_files_left
-# The second stop comes as the first is taken up. The runner is slow to remove
-# its cases' folders here, so the stop finds it doing that, and mustn't cut it
-# short.
-SLOW_CLEANUP='s/^        shutil\.rmtree(scratch, .*/        time.sleep(0.7)\
+# The second stop comes while the runner removes its cases' folders, and mustn't
+# cut that short. One sent any sooner can merge with the first, so the runner never
+# sees it. The runner says here when it begins, and removes nothing until the
+# stop has been repeated. Three times, because a runner that took each one up
+# would leave one wait for its cases' threads at the first and another at the
+# next, and only then exit with the folders still there.
+SLOW_CLEANUP='s/^        shutil\.rmtree(scratch, .*/        marks = os.environ["MARKS"]\
+        open(marks + "\/cleanup.begun", "w").close()\
+        limit = time.monotonic() + 30\
+        while not os.path.exists(marks + "\/stop.again") and time.monotonic() < limit:\
+            time.sleep(0.05)\
+        time.sleep(0.3)\
 &/'
-placed_copy at-cases-twice -e "$AT_CASES" -e "s/^    trap '' TERM INT\$/&; stop_again/"
+placed_copy at-cases-twice -e "$AT_CASES" -e "s/^    trap '' TERM INT\$/&; stop_in_cleanup/"
 for sig in TERM:143 INT:130; do
     STOP_GROUP=${sig%:*}
     stop_cases "$SLOW_CLEANUP"
@@ -3287,7 +3322,13 @@ placed_copy at-cases-over -e "$AT_CASES" -e 's/^    report_lost_cases$/    runne
 stop_cases ""
 unset STOP_GROUP
 cases_stopped "a case runner that the stop itself ended isn't said to have left cases" 143
-if [ -f "$MARKS/runner.gone" ]; then pass "  ... and it was gone when the check looked"; else fail "  ... and it was gone when the check looked"; fi
+if [ -f "$MARKS/runner.gone" ]; then
+    pass "  ... and it was gone when the check looked"
+elif [ -f "$MARKS/runner.late" ]; then
+    fail "  ... and it was gone when the check looked: the runner was still running 30 seconds after the stop, so the case above tested nothing; the check's report isn't what's wrong"
+else
+    fail "  ... and it was gone when the check looked: the check ended without looking for the runner"
+fi
 # A job table that doesn't answer: the runner is alive here and its cases are
 # ended, but the check can't tell, and says so rather than nothing.
 placed_copy at-cases-no-jobs -e "$AT_CASES" -e 's/(jobs -rp)/(:)/'
