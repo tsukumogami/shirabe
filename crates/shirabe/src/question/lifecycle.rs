@@ -4,14 +4,17 @@
 //! koto records each of these and judges its writer when the record is read,
 //! so a write by the wrong session lands and then counts for nothing. Every
 //! command here checks the writer rule first and writes nothing when it
-//! fails, naming the rule.
+//! fails, naming the rule. koto judges by the tree as it was when the
+//! question was raised, and the check here reads the tree as it is now, so
+//! the two can differ: a close is reported as done only when koto's reply
+//! says it counts ([`counted`]).
 
 use std::collections::BTreeSet;
 
 use serde_json::{json, Value};
 
 use super::koto::{self, History};
-use super::{name_ok, session, untrusted, Failure, EXIT_NO_PERSON, OWNER};
+use super::{name_ok, session, untrusted, Failure, EXIT_NO_PERSON, EXIT_UNCONFIRMED, OWNER};
 
 /// How many dispatcher hops a walk follows before it stops: deeper than any
 /// fleet a coordinator runs.
@@ -193,6 +196,48 @@ pub fn check_key(
     }
 }
 
+/// Ok when koto's reply to a closing write (`rec`, written in `in_`) says the
+/// entry counts. One it stored without counting closed nothing, and one whose
+/// `counts` can't be read may have: neither is reported as done. `writers`
+/// says whose close koto counts, and `next` what to do instead.
+fn counted(
+    rec: &Value,
+    identity: &str,
+    in_: &str,
+    writers: &str,
+    next: &str,
+) -> Result<(), Failure> {
+    let entry = format!("{in_}:{}", entry_id(rec));
+    let f = match rec.get("counts").and_then(Value::as_bool) {
+        Some(true) => return Ok(()),
+        Some(false) => {
+            let reason = rec
+                .pointer("/anomaly/reason")
+                .and_then(Value::as_str)
+                .filter(|r| {
+                    r.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+                });
+            Failure::unpresentable(
+                "not_counted",
+                format!(
+                    "koto stored the close of {identity} as {entry} but doesn't count it ({}), so the question is still open. koto counts one from {writers}. {next}",
+                    reason.unwrap_or("no reason given")
+                ),
+            )
+            .with("reason", json!(reason))
+        }
+        None => Failure::new(
+            EXIT_UNCONFIRMED,
+            "count_unread",
+            format!("koto stored the close of {identity} as {entry}, but its reply doesn't say whether it counts, so the question may still be open; read it with `koto decisions history {identity}` before writing anything else"),
+        ),
+    };
+    Err(f
+        .with("identity", json!(identity))
+        .with("entry", json!(entry)))
+}
+
 /// The moot writer rule: the raiser, or a session on its dispatcher chain.
 pub fn moot(
     identity: &str,
@@ -223,6 +268,13 @@ pub fn moot(
     }
     args.extend(["--by=session", "--", &raiser, &id]);
     let rec = koto::write(|| koto::run(&args))?;
+    counted(
+        &rec,
+        identity,
+        in_,
+        "the session that raised the question, or one of its dispatchers as they were when the question was raised",
+        "Withdraw it from one of those.",
+    )?;
     Ok(json!({
         "v": 1,
         "identity": identity,
@@ -282,6 +334,13 @@ pub fn settle_on_intent(
             &id,
         ])
     })?;
+    counted(
+        &rec,
+        identity,
+        in_,
+        "the root of the question's tree as it was when the question was raised",
+        "Relayed words don't count here: the owner answers it themselves with /shirabe:pending, in the question prompt. Or record a reply of theirs with `answer --typed`, which counts only for a turn they typed themselves, right after a message that named the question's header.",
+    )?;
     Ok(json!({
         "v": 1,
         "identity": identity,

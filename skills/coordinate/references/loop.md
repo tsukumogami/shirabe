@@ -513,7 +513,9 @@ and close the question in the same call with `state-stored-set.sh --standing
 <kind> ... --covers <identity>`. The script checks the question is open and
 this run's, writes the row, then withdraws the question with a reason it
 builds from the row: whose word, who relayed it, the row's id and this
-record's session, and that it is not the owner's answer. The withdrawal
+record's session, and that it is not the owner's answer. If koto can't be
+read for that check, the row is still written, nothing is withdrawn, and the
+script exits 14, naming the command that withdraws the question. The withdrawal
 chooses no option, so nothing counts it as the owner's precedent. A
 Decisions entry the question held settles `withdrawn` on its next
 `decision_next` pass. Only the raiser can withdraw: for a question a worker
@@ -784,14 +786,53 @@ read is recorded once as `unreadable` and leaves the baseline's last bound
 read in place; every merge, close and release still reads fresh at its own
 turn.
 
-`wait-watch.sh --check --session <run>` runs on every visit and reads only
-this host's processes. `armed=yes` needs nothing. `armed=no` prints the
-arming command on its `arm:` line; run it in the background. `armed=extra`
-means more than one is running: run its `stop:` line,
+`wait-watch.sh --check --session <run>` runs on every visit and reads this
+host's processes, the record and the run's log. `armed=yes` needs nothing.
+`armed=no` prints the arming command on its `arm:` line; run it in the
+background. `armed=extra` means more than one is running: run its `stop:` line,
 `wait-watch.sh --stop-extra --session <run>`, which keeps the newest and
 re-reads each pid's owner and command line before signalling it, so a
 reused pid is never signalled. `armed=not-needed` means no holding is in
 flight and no hand-over waits on its successor, and nothing is armed.
+
+After those lines the check names each holding in flight that links no pull
+request (one whose pull request merged is only counted), or whose worker named
+another beside the one it links, since the watcher can't wake the run for that
+one's checks: `untracked=<worker> why=<word>`.
+It names every pull request the worker's messages in this run named, as a URL
+or as `owner/repo#number`, except one a holding links, one in a repository the
+run has nothing in, one you set aside, and one that the open pull requests of
+its repository, read since the message, don't include. `pick` reads those
+lists. So an issue's number, or a pull request that has merged, can show until
+the run's next visit to `pick`, or longer when that visit was too slow to read
+the list, and no line there is a claim about whose it is.
+
+| `why=` | What it means | What to do |
+|---|---|---|
+| `named pr=<url>` | one of the worker's messages names this pull request, or an issue of that number; one line each, at most three | Read that message. The pull request can be a neighbour's, and GitHub can't tell. Leave one that has merged or closed: its line goes with the next `pick`. If it is open and the worker's own, tick `progress` with the `unit`, the message as `report` and the url as `pull_request`, whatever event the message had: a `report` from a worker on a request leg never links. Only a coordinate run takes `report`, since its `progress` never links; one on a request leg is never `named`. If it isn't, set it aside, which stops the line for this worker alone, and for a later worker of the same name: `state-holding.sh --session <run> --topic <worker> --not-its <url>`. When a `refused=` line for the same worker already refused this pull request, follow that line instead. |
+| `named-more count=<n>` | this many more are named, below the three shown | Settle the three first; the next check shows the rest. |
+| `also-named pr=<url>`, `also-named-more count=<n>` | the holding links one pull request, and the worker named this one too | Read that message. If it is the worker's own, the unit has a second pull request that nothing watches: don't retire the unit or tick `off-path` for it before that one is settled too. Don't pass it now, as an answer is about the linked one until that merges. After that the line says `named`; link it then, which works when it is on the holding's Branch, and settle it with the worker when it isn't. If it isn't the worker's, set it aside, as for `named`. |
+| `taken-over by=<worker>` | another holding in flight for the same unit links the pull request | Nothing, as that holding is the one tracked, unless a message says this worker has another one open: then do the same with that one. |
+| `no-pull-request` | no message has named one the check can show. A bare `#number` never counts, as it has no repository | Nothing while the worker has none open. If a message says it has, tick as for `named` with that pull request, and the answer links it or says why not. |
+| `coordinator` | a coordinate run: its progress names its workers' pull requests, and on a request leg its own comes with the leg's result | Nothing. |
+| `bad-link` | the Pull request cell isn't a link, or its text and its URL have different numbers; `named` lines can follow | Correct the cell with `state-holding.sh`. |
+| `unreadable` | the run's log couldn't be read; `log=unreadable` follows | Read the messages yourself. |
+
+`untracked-merged count=<n>` counts the holdings whose pull request merged and
+whose worker named no other. They need nothing, unless a message says a worker
+has another one open: then tick as for `named` with that one.
+
+`refused=<worker> why=<reason>` says that `report_facts` refused the pull
+request the holding links or the worker's message named. It stays until an
+answer for that worker accepts one; a plain progress message doesn't clear it.
+On `bad-report-pr`, tick again as for `named` above, with the pull request as
+its URL, a Markdown link to it or `owner/repo#number`; for a coordinate run on
+a request leg no tick links it, so leave it. On `bad-link`, correct the cell, as
+above; the line stays until the next answer that accepts a pull request. On any
+other reason the pull request itself is the matter (another holding links it,
+its head is a fork's or on another branch, or its repository is outside the
+scope), so passing it again gets the same answer: settle it with the worker, or
+put it to the human.
 
 **A hand-over's deadline.** After `dispatch-worker.sh --successor` the same
 watcher waits for the takeover, with or without a holding in flight, until

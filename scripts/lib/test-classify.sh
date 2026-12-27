@@ -39,14 +39,17 @@
 #
 # And one more, for the readers that judge a unit's test changes:
 #
-#   test_classify_unit <base> <head> <rules-file> [<red-record-file>]
+#   test_classify_unit <base> <head> <rules-file> [<red-record-file> [<ledger-file>]]
 #
 # test_classify's rows, with a fix's reproducing tests and harness files also
 # labelled `edited` when their blob id at <head> differs from the one the red
 # recorded (red-first.sh's `red_first.json`, `.red.tests` and `.red.harness`):
 # a reproducing test changed after its red is an edit even when it only gained
 # lines, and one outside the `test` class is added as a row of its own. With no
-# record file, or an empty one, the rows are test_classify's. Returns what
+# record file, or an empty one, the rows are test_classify's. <ledger-file> is a copy
+# of the run's `verdict_ledger.json`: with it, a test the unit added is labelled
+# `edited` too once a line of it went since a panel last recorded
+# (_tc_since_judged). Returns what
 # test_classify returns, or 2 when the record doesn't parse, its blobs can't be
 # read, or main's own changes (below) can't be listed.
 #
@@ -112,7 +115,9 @@
 # skills/work-on/scripts/review-level.sh (the `tests_edited` floor),
 # scripts/review-packet.sh (the packet's test section) and
 # skills/work-on/scripts/panel-scope.sh (the judgments a round needs) through
-# test_classify_unit, so all four agree on which test was edited.
+# test_classify_unit, so all four agree on which test was edited, except that
+# review-level.sh passes no <ledger-file>: a test the unit added and edited after
+# a panel judged it doesn't raise the floor.
 #
 # Written for the bash 3.2 floor: no associative arrays, no mapfile.
 
@@ -354,8 +359,63 @@ test_classify_red_changed() {
     return 0
 }
 
+# _tc_since_judged <base> <head> <rules-file> <ledger-file> <rows-file>
+# rewrites the rows against what the panels last judged. A test the unit itself
+# added is `added` against <base> whatever happens to it later, so an `added`
+# row becomes `edited` when a line of the file was removed since a panel last
+# recorded, and a test that was there then, and is in neither <base> nor
+# <head>, gets an `edited` row with the digest `deleted`. A panel's last record
+# is the commit closest to <head> among its seats' judged_at and its
+# re-verifier's head in verdict_ledger.json; one outside <head>'s history says
+# nothing, and with no panel recorded the rows stay as they are. A test that
+# only gained lines stays `added`. Returns 1 on a failed read.
+_tc_since_judged() {
+    local base="$1" head="$2" rules="$3" ledger="$4" rows="$5" w="$5.d" panel at n rc tab path globs
+    tab=$(printf '\t')
+    [ -s "$ledger" ] || return 0
+    mkdir "$w" || return 1
+    jq -r 'if type != "object" then error("not an object") else . end
+        | [ ((.seats // {}) | to_entries[] | {p: (.key | split("/")[0]), c: .value.judged_at?}),
+            ((.reverified // {}) | to_entries[] | {p: .key, c: .value.head?}) ]
+        | unique | .[] | select((.c | type) == "string" and (.c | test("^[0-9a-f]{40}$")))
+        | "\(.p)\t\(.c)"' "$ledger" > "$w/recorded" 2>/dev/null || return 1
+    while IFS="$tab" read -r panel at; do
+        rc=0
+        git merge-base --is-ancestor "$at" "$head" 2>/dev/null || rc=$?
+        [ "$rc" != 1 ] || continue
+        # Neither yes nor no: a commit this clone doesn't hold is outside the
+        # history too, and any other failure is no answer.
+        if [ "$rc" != 0 ]; then
+            git cat-file -e "$at^{commit}" 2>/dev/null || continue
+            return 1
+        fi
+        n=$(git rev-list --count "$at..$head") || return 1
+        printf '%s\t%s\t%s\n' "$n" "$panel" "$at"
+    done < "$w/recorded" > "$w/distances"
+    LC_ALL=C sort -n "$w/distances" | LC_ALL=C awk -F '\t' '!($2 in seen) { seen[$2]; if (!($3 in out)) { out[$3]; print $3 } }' > "$w/last" || return 1
+    [ -s "$w/last" ] || return 0
+    # The paths that lost a line since any panel's last record. No pipeline
+    # around the loop: a failed diff has to return from the function.
+    while IFS= read -r at; do
+        git diff --no-renames --numstat -z "$at" "$head" > "$w/numstat" || return 1
+        LC_ALL=C tr '\000' '\n' < "$w/numstat" | LC_ALL=C awk -F '\t' 'NF > 2 && $2 != "0" { sub(/^[^\t]*\t[^\t]*\t/, ""); print }' || return 1
+    done < "$w/last" > "$w/lost.all"
+    LC_ALL=C sort -u "$w/lost.all" > "$w/lost" || return 1
+    globs=$(awk -F '\t' '$1 == "class" && $2 == "test" && $3 != "" { print $3 }' "$rules")
+    LC_ALL=C awk -F '\t' 'FILENAME == ARGV[1] { row[$2]; next } !($0 in row)' "$rows" "$w/lost" > "$w/norow" || return 1
+    while IFS= read -r path; do
+        _tc_is_test "$path" "$globs" || continue
+        git cat-file -e "$base:$path" 2>/dev/null && continue
+        git cat-file -e "$head:$path" 2>/dev/null && continue
+        printf 'edited\t%s\tdeleted\n' "$path"
+    done < "$w/norow" > "$w/gone"
+    LC_ALL=C awk -F '\t' -v OFS='\t' 'FILENAME == ARGV[1] { lost[$0]; next }
+        $1 == "added" && ($2 in lost) { $1 = "edited" } { print }' "$w/lost" "$rows" > "$w/next" || return 1
+    cat "$w/next" "$w/gone" > "$rows"
+}
+
 test_classify_unit() {
-    local base="$1" head="$2" rules="$3" record="${4:-}" w rc
+    local base="$1" head="$2" rules="$3" record="${4:-}" ledger="${5:-}" w rc
     git cat-file -e "$base^{commit}" 2>/dev/null && base=$(test_classify_base "$base" "$head")
     w=$(mktemp -d "${TMPDIR:-/tmp}/test-classify.XXXXXX") || { echo "test-classify: could not create a temporary directory" >&2; return 2; }
     test_classify "$base" "$head" "$rules" > "$w/rows"
@@ -363,6 +423,11 @@ test_classify_unit() {
     if [ "$rc" -ne 0 ]; then
         rm -rf "$w"
         return "$rc"
+    fi
+    if [ -n "$ledger" ] && ! _tc_since_judged "$base" "$head" "$rules" "$ledger" "$w/rows"; then
+        rm -rf "$w"
+        echo "test-classify: could not compare the tests with what the panels last judged" >&2
+        return 2
     fi
     if ! _tc_main_only "$base" "$head" "$w/rows"; then
         rm -rf "$w"

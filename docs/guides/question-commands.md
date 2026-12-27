@@ -22,15 +22,17 @@ standard error. `ruling` alone prints a plain line when it succeeds.
 | 2 | a usage error |
 | 3 | koto is missing, or below the minimum (the message names both versions) |
 | 4 | koto refused: its `code`, `field` and the `check` it names are passed through |
-| 5 | a question that can't be presented, or an answer that doesn't read as verified |
+| 5 | a question that can't be presented, an answer that doesn't read as verified, or a close koto doesn't count ([below](#a-close-koto-doesnt-count)) |
 | 6 | a koto call ran past its time bound and was stopped (`code: koto_timeout`) |
-| 7 | `answer`: koto recorded the owner's answer, but reading it back failed |
-| 8 | `render`: the question given is no longer open |
+| 7 | koto recorded the owner's answer, but reading it back failed; or koto stored a close and its reply doesn't say whether it counts |
+| 8 | `render`, and `answer --relayed` of a kept entry whose reply can't be relayed: the question given is no longer open |
 | 9 | `render` in any form (`--person owner`, `--need`, named identities) or `answer`: no person is attending, where the question guard would deny a prompt (code `no_person_turn`); nothing is printed for a prompt and nothing is recorded. `ruling`: the latest turn isn't the owner's word on the unit, and nothing is recorded; `check` names the case ([below](#shirabe-question-ruling)) |
 | 10 | `answer` or `settle`: a koto read before the write didn't finish in time, so nothing was written and the answer is owed (`code: not_recorded`); the error carries the command that records it |
+| 11 | `raise` and `provisional --review`: koto stored the question and its content couldn't be read back; the question is open, so don't raise it again (`code: raised_unconfirmed`) |
 
 A failure prints `{"v":1,"error":{"exit","code","field","check","message",...}}`,
-with `field` and `check` present only when known.
+with `field` and `check` present only when known. Exit 11 also prints the
+question's `identity` beside `error`, where a raise that succeeded prints it.
 
 Every koto call but the combined read is bounded at 10 seconds. That one has
 25 by default in `pending` and `render --person owner`, and 80 in `answer`,
@@ -42,9 +44,10 @@ for reads that share a limit grow with it.
 A call still running then has taken longer than shirabe waits and is
 stopped; the command exits 6 with a message naming the koto
 command and writes nothing further. There are six exceptions. `raise`: once
-the `escalate` is recorded, a timeout on the content write or its read-back
-withdraws the `escalate`, as a failed content write does, and the error
-carries `withdrawn`. `answer` and `settle`: a read before the write that
+the `escalate` is recorded, a timeout on the content write withdraws the
+`escalate`, as any failed content write does, and the error carries
+`withdrawn`; one on the read-back exits 11 and leaves the question open.
+`answer` and `settle`: a read before the write that
 stops on time exits 10 rather than 6,
 as [When a read is slow](#when-a-read-is-slow) says. `render --person owner`:
 a question whose reads stop is named unread and the rest are presented.
@@ -233,7 +236,9 @@ no question command and don't read the variable: the pre-action hook keeps its
   turns out to hold nothing, the message says it was removed and that running
   again is safe.
 - **A read after the command had written:** the same, history first.
-- **`raise`, once its `escalate` was recorded:** the message says whether the
+- **`raise`, stopped at its read-back:** it exits 11 and the question is open.
+  Don't raise it again and don't withdraw it.
+- **`raise`, stopped at its content write:** the message says whether the
   `escalate` was withdrawn. If it was, no question is open and raising it again
   is safe. If it couldn't be, the message gives the history to read and the
   `withdraw` to run first.
@@ -579,6 +584,25 @@ wasn't read. When this machine's own read fails, nothing is recorded.
 The writes come in koto's order: the `escalate` first, then the content, then
 a read-back. When the content write fails, `raise` withdraws the `escalate` it
 just recorded, with a reason naming the failed write, and exits 4.
+
+When the read-back fails, `raise` reads once more, unless the first read ran
+past its time bound. If the content still can't be read, the question is open
+and `raise` exits 11 (`code: raised_unconfirmed`) with its identity. `error`
+also holds its `session` and `id`, and `about` and `key_unchecked` when they
+apply. Don't raise
+it again: without `--key`, nothing ties the second question to the first, so
+look for the open one with `shirabe question pending` first. With `--key`, a
+second raise is refused and names it. `pending` lists it under
+`unread_questions` until its content can be read. If it's still there later,
+read it again; don't withdraw it for that. `provisional --review` exits 11 the
+same way, and keeps the attempt its question rests on, which `error` names in
+`entry` and `attempt`.
+
+Content that reads back different is withdrawn, with exit 5
+(`code: content_mismatch`). So is content koto refuses to print because it
+doesn't match, content koto answers twice that it doesn't hold, and content
+whose write koto answered without naming the question. The error's `withdrawn`
+is false when the withdrawal failed too, and the question may still be open.
 
 ## `shirabe question pending`
 
@@ -927,6 +951,8 @@ still presented: that question is left out and named in `unread_questions`
 `questions_error` says in plain words how many weren't read and why. Such a
 question stays open; nothing about it is written, and it is never listed
 under `incomplete`. A later `render` presents it once koto answers.
+`shirabe question` counts an empty answer from koto for a question's content as
+a failed read.
 
 `listed` carries what the combined read says of each question presented,
 held or settled on intent: `identity`, `raised_by`, `raised_by_now`, `machine`,
@@ -1011,7 +1037,9 @@ stored order. Each `description` carries the option's reason, the first opening
 with `Recommended.` and every marked option with `This answer sets a standing
 rule.`, or, on a question whose options carry rule texts, with `This answer
 sets the standing rule "<rule>".` for an option with one and `This answer sets
-no standing rule.` for one without. A prompt holds at most four questions; a need is never in one and comes
+no standing rule.` for one without. A prompt holds at most four questions, and never
+two with the same text: the question tool records replies by the text, so those
+two are asked one at a time. A need is never in one and comes
 under `requests`. A request for a need stored before needs carried options
 carries `unanswerable`, as in `pending`: it is not put to the person.
 
@@ -1126,6 +1154,10 @@ Refusals:
   words has the shape of a secret (the shapes `shirabe question raise`
   refuses). Nothing is recorded, the question stays open and the reply is
   not printed;
+- exit 1 with `field: same_text` when the prompt held another question with the
+  same text. The question tool records one reply for both, so it can't be told
+  whose it is: nothing is recorded or kept, and both questions stay open, to be
+  asked one at a time;
 - exit 4 with koto's `prompt_unverified` and the check that failed:
   `call`, `question-text`, `options`, `result`, `call-position-reused`, `time`,
   `session`, `sidechain`, `identity` and the others koto names. koto reads
@@ -1136,13 +1168,26 @@ Refusals:
   `$XDG_STATE_HOME/shirabe/kept-answers`, else
   `$HOME/.local/state/shirabe/kept-answers`, one file per question identity,
   readable only by the user), and the error carries `kept`, the `root` of
-  the question's tree and the `relay_command` that closes it. From then on
+  the question's tree and the `relay_command` that closes it. A question that
+  got no reply in the prompt stays open and nothing is kept, whether it was left
+  out, the prompt was denied or its result has no `answers`. The same goes
+  for a reply that can't be read, and for one the prompt got under a header
+  that isn't the question's own, as when two questions have the same wording
+  and only the other was asked, `--position` names the wrong place, or the
+  header was miscopied. And it goes for a reply to a prompt that put another
+  text or other options than the question's: the text and every option label,
+  in order, are compared with the question's stored content before a pick is
+  kept, with `--call` as without it and whichever check koto stopped at. When
+  that content or the prompt can't be read, nothing is kept. When an answer was
+  kept for it before, that one stays and is in `kept_before`. Once a pick is kept,
   `pending` and `render --person owner` list it under `kept`, with both null
   when koto didn't give the root in the listing's time, and never
   prompt it, and `answer`, `render <identity>` and `render --need` refuse it
   (`field` `kept`). The filter is this machine's: koto still holds the
   question open until the root relays it, so a script reading `pending`
-  elsewhere still sees it under `questions`;
+  elsewhere still sees it under `questions`. A relay that closed nothing ends
+  this: the question can then be asked again
+  ([below](#--relayed-closing-a-question-with-a-kept-answer));
 - exit 5 when the entry doesn't read `verified`, printing koto's `reading`;
 - exit 7 when koto recorded the answer but reading the entry back failed. The
   error names the `entry`; don't answer again, since the same call and
@@ -1356,9 +1401,9 @@ shirabe question answer <identity> --relayed --in <root>
 
 It records koto's settle on the owner's intent (`decisions settle-on-intent
 --by=session`), quoting the kept reply and when it was given, with the
-prompt pointer as its source, then removes the kept answer. koto counts
-that close only when its writer is the root of the question's tree, and it
-takes the writer from `--in`, so shirabe checks the caller before koto is
+prompt pointer as its source, then removes the kept answer once koto's reply
+says the close counts. koto counts that close only when its writer is the
+root of the question's tree, and it takes the writer from `--in`, so shirabe checks the caller before koto is
 called: `--in` naming any session but the root is refused, naming the root,
 and so is a caller whose harness session (`CLAUDE_CODE_SESSION_ID`) is
 neither the root's anchor nor drives the root, or that has no harness
@@ -1368,6 +1413,47 @@ answer from the owner, one given through an app included, replaces it. With no
 kept answer for the
 identity it is refused (`field` `kept`). Kept answers are per machine: a
 pick kept on one host can't be relayed from another.
+
+These failures leave the question open and give it back to the owner. The kept
+file then says why in `ask_again` (null until then), and `pending`, `render`
+and `answer` take the question as open again:
+
+- exit 5, `not_counted`: koto stored the close and doesn't count it
+  ([below](#a-close-koto-doesnt-count)). The answer stays kept, and an answer
+  recorded later removes it;
+- exit 1, `field` `same_text`: the kept reply came from a prompt that held
+  another question with the same text, so it can't be told which one it answers;
+- exit 1, `field` `other_question`: the prompt the kept reply came from didn't
+  carry this question's header, by its record or by koto's `identity` check;
+- exit 1, `field` `other_wording`: the prompt put another text or other options
+  than the question has, by its record or by koto's `question-text` or
+  `options` check;
+- exit 1, `field` `unsure_reply`: the answer can't be checked against the
+  question. Most often the record of the prompt is no longer on this machine,
+  and the message says so: the answer isn't lost, it stays kept, but it isn't
+  relayed and the question will be asked again. Otherwise the prompt or its
+  result can't be read in that record, the two show different questions (text,
+  header, option labels or multi-select), or the question's stored content
+  isn't there, isn't the content koto recorded or can't be read as one. No koto
+  check stands in for that comparison.
+
+The last four write nothing and give the question back to the owner. `answer`
+keeps no such reply any more; an earlier version did, and its entries are
+refused the same way, whatever `check` they carry.
+
+When koto itself doesn't give the question's content, by failing or by printing
+nothing, the relay fails with koto's error and writes nothing. That says
+nothing about the reply, so the answer stays kept for the same command later.
+
+An earlier version also kept prompts that got no reply. Such an entry holds
+nothing back: `pending` lists its question as open, and relaying it is refused
+(exit 1, `field` `reply`) with nothing written.
+
+On exit 7, `count_unread`, the close may have counted: the answer stays kept
+and the question isn't asked again. Read `koto decisions history <identity>`,
+and run the relay again when it shows `open` as true. When the kept entry can't
+be relayed for its reply and the question has closed since, the relay exits 8
+and writes nothing.
 
 ### Answers given through an app
 
@@ -1756,6 +1842,25 @@ Refusals:
 - exit 10 when a read before the write stops on time: nothing is recorded,
   and `retry` records the settle from any process
   ([When a read is slow](#when-a-read-is-slow)).
+
+### A close koto doesn't count
+
+koto stores a `settle --on-intent` or a `withdraw --moot` from a session that
+may not write it, and says in its reply that it doesn't count. It judges the
+writer by the tree as it was when the question was raised, while shirabe's own
+check reads the tree as it is now. They can differ for a run opened in a
+session's anchor and linked under another run after it asked. So
+`settle --on-intent`, `withdraw --moot` and `answer --relayed` fail unless
+koto's reply says the close counts:
+
+- exit 5, `code` `not_counted`: the question is still open. The error carries
+  `identity`, `entry` and koto's `reason` (`writer_not_allowed`), and says
+  whose close koto counts. The stored entry stands in the way of neither a
+  valid close nor the owner's own answer: a pick in a new prompt, or a reply
+  recorded with `answer --typed`, which counts only for a turn the owner typed
+  themselves, right after a message that named the question's header;
+- exit 7, `code` `count_unread`: koto's reply doesn't say. Read the question
+  with `koto decisions history <identity>` before writing anything else.
 
 ## `shirabe question seen`
 

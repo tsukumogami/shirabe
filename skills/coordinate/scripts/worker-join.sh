@@ -54,8 +54,9 @@
 #
 #   wj_liveness <holding-json> [<claimed-json>]
 #       Prints {liveness, reason, row}: live (reason listed, row the paired
-#       listing row), gone (reason not-listed, row null) or unknown (row
-#       null). A holding whose dispatch status is `dispatching` is unknown
+#       listing row), gone (reason not-listed, or half-made or half-removed
+#       with a fourth key, `left`, below; row null) or unknown (row null). A
+#       holding whose dispatch status is `dispatching` is unknown
 #       with reason dispatching before any read. A listing that isn't good
 #       makes it unknown with the listing's outcome as the reason. With a
 #       kept identity (the holding's `identity`, cleaned by state-schema.jq
@@ -70,15 +71,23 @@
 #       other holdings keep, takes out of that topic match every row one of
 #       them pairs with: niwa cuts the slug at 40 characters, so a sibling
 #       whose topic shares its first 40 has a worker this topic matches too,
-#       and its kept identity is what says the row is the sibling's. One row
-#       is live, none is gone, and two or more is unknown with reason
-#       ambiguous. Kept values are compared as data only, never put into a
-#       regex. Returns 0, or 2 when the holding isn't a JSON object or the
+#       and its kept identity is what says the row is the sibling's. A row
+#       whose `state` is `half-made` or `half-removed` (niwa stopped while it
+#       set the instance up, or took it down) is never a worker and is set
+#       aside before the rows are counted. One row left is live, none is
+#       gone, and two or more is unknown with reason ambiguous. One row whose
+#       `state` is `being-made` (niwa is still setting it up) is unknown with
+#       reason being-made: no worker has started, and one still may. A gone
+#       answer that set rows aside has the first one's state as its reason
+#       and the rows themselves in `left`, so a caller can name what is
+#       still on disk; `left` is on no other answer. Kept values are
+#       compared as data only, never put into a regex. Returns 0, or 2 when the holding isn't a JSON object or the
 #       claimed identities aren't an array. With WJ_ANSWER_FORM=lines it
 #       prints the same answer as lines instead (dispatch-worker.sh
 #       find_worker reads it so, which spares it a jq of its own): the
-#       liveness and reason separated by a space, the row as compact JSON
-#       (`null` when none), the row's session name (`session_name`, else its
+#       liveness and reason separated by a space (then, on a gone answer
+#       with rows set aside, a space and `left` as compact JSON), the row as
+#       compact JSON (`null` when none), the row's session name (`session_name`, else its
 #       `name` after the `+`; empty when none), and a last line `.`.
 #
 #   wj_storable <row-json> [<allowed-parent>...]
@@ -179,9 +188,22 @@
 #       candidates could be linked. pr is the cell the holding should carry
 #       (`[#n](https://github.com/o/r/pull/n)`), pr_state OPEN, MERGED,
 #       CLOSED or "" for none, is_draft its draft flag or null, candidates
-#       {number, url, cell, head_branch, head_oid, draft}. Returns 0, or 2
+#       {number, url, cell, head_branch, head_oid, draft}. The lists it read go
+#       in <out>.lists, {"<owner>/<repo>" in lower case: its records, or null
+#       for a list that isn't good}, for wj_open_prs. Returns 0, or 2
 #       when an argument isn't the JSON asked for or jq fails. Nothing here
 #       writes the record: pick-facts.sh decides what a verdict writes.
+#
+#   wj_open_prs <lists> <repos-json> <out>
+#       The numbers of the open pull requests of each repository in
+#       <repos-json>, a JSON array of owner/repo: <out> gets
+#       {"<owner>/<repo>" in lower case: [<number>, ...]}. <lists> is a
+#       refresh's <out>.lists, and one that is missing or isn't an object is
+#       read as {}. A repository it holds isn't listed again, a failed one
+#       included. The others are listed here, one read each as wj_pr_refresh
+#       makes it, under what the refresh left of the step's budget, so a
+#       caller runs it last. A repository whose list isn't good, or wasn't
+#       made, has no key. Returns 0, or 2 as wj_pr_refresh does.
 #
 #   wj_orphans <listing> <manager-ids> [<holdings-json>]
 #       The manager's workers no holding names: prints a JSON array of the
@@ -210,8 +232,8 @@
 #
 # Requires: bash 3.2+, jq, mkfifo, and pkill (procps on Linux, base system on
 # macOS); dispatch-common.sh, which it sources when its caller hasn't;
-# unit-prs.sh, which wj_pr_refresh sources for UP_REC_JQ when its caller
-# hasn't; gh for wj_pr_refresh; and state-schema.jq beside this file, which
+# unit-prs.sh, which wj_pr_refresh and wj_open_prs source for UP_REC_JQ when
+# their caller hasn't; gh for those two; and state-schema.jq beside this file, which
 # wj_liveness includes for identity_clean, so a test that copies this file
 # copies those too.
 
@@ -468,12 +490,21 @@ wj_answer() {
 # eval's hand-off case runs this path a few hundred times, on the bash 3.2
 # floor). A caller that reads the holding in a jq of its own calls wj_pair,
 # the second half, and saves the first.
-WJ_ANSWER_JQ='if length == 0 then {liveness: "gone", reason: "not-listed", row: null}
+#
+# WJ_LEFT_JQ is true for a row of an instance niwa didn't finish making or
+# removing: it holds no worker, whatever pairs with it. dispatch-common.sh
+# dc_find_session, which may be loaded without this file, names the same two
+# states.
+WJ_LEFT_JQ='(.state == "half-made" or .state == "half-removed")'
+WJ_ANSWER_JQ='map(select('"$WJ_LEFT_JQ"')) as $left | map(select('"$WJ_LEFT_JQ"' | not))
+    | if length == 0 and ($left | length) > 0 then {liveness: "gone", reason: $left[0].state, row: null, left: $left}
+    elif length == 0 then {liveness: "gone", reason: "not-listed", row: null}
+    elif length == 1 and .[0].state == "being-made" then {liveness: "unknown", reason: "being-made", row: null}
     elif length == 1 then {liveness: "live", reason: "listed", row: .[0]}
     else {liveness: "unknown", reason: "ambiguous", row: null} end'
 # The lines form of an answer (WJ_ANSWER_FORM=lines), applied after
 # WJ_ANSWER_JQ in the same jq.
-WJ_LINES_JQ='"\(.liveness) \(.reason)", (.row | tojson),
+WJ_LINES_JQ='"\(.liveness) \(.reason)" + (if .left then " " + (.left | tojson) else "" end), (.row | tojson),
     (.row | .session_name // ((.name // "") | sub("^[^+]*[+]"; "")) | strings), "."'
 wj_liveness() {
     local h=$1 claimed=${2:-[]} id root keyed worker status out
@@ -712,7 +743,7 @@ wj_orphans() {
                 or ($r.session_name | topic_named)
                 or ((($r.name | type) == "string") and ($r.name | contains("+")) and ($r.name | sub("^[^+]*[+]"; "") | topic_named));
         if ($own | length) == 0 then []
-        else [.[] | objects | select(parents | any(.[]; . as $p | any($own[]; . == $p))) | select(paired | not)
+        else [.[] | objects | select('"$WJ_LEFT_JQ"' | not) | select(parents | any(.[]; . as $p | any($own[]; . == $p))) | select(paired | not)
               | {dispatch_id, session_name, instance_name: .name} | identity_clean]
         end' "$listing" 2> /dev/null || return 2
 }
@@ -753,6 +784,29 @@ wj_gh_read() {
 WJ_JQ_REFRESHABLE='def wj_refreshable: ((.branch // "") | type == "string" and . != "")
     and (((.verified_head // "") != "" and (.pull_request // "") == "") | not);'
 
+# wj_open_list <repo> <file>: the repository's open pull requests, read into
+# <file>, printed as {key: the repository in lower case, value: its records}.
+# A good list: gh exited 0 in time, printed an array short of the limit (a full
+# one may be cut short), and every record holds the shape unit-prs.sh asks of
+# one, with a pull request URL in its repository. The value is null for any
+# other. Needs UP_REC_JQ.
+wj_open_list() {
+    if wj_gh_read "$2" pr list --repo "$1" --state open --limit "$WJ_PR_LIMIT" --json "$WJ_PR_FIELDS" \
+        && jq -c --arg r "$1" --argjson lim "$WJ_PR_LIMIT" "$UP_REC_JQ"'
+            if type != "array" or length >= $lim then error("not a whole list") else . end
+            | length as $n
+            | [.[] | . as $o | up_rec($r)
+               | select(($o.url | type) == "string"
+                        and ($o.url | ascii_downcase) == ("https://github.com/\($r | ascii_downcase)/pull/\(.number)"))
+               | . + {url: $o.url,
+                      owner: ($o.headRepositoryOwner | if type == "object" then (.login // null) else null end)}]
+            | if length != $n then error("a record outside the shape") else . end
+            | {key: ($r | ascii_downcase), value: .}' "$2" 2> /dev/null; then
+        return 0
+    fi
+    jq -nc --arg r "$1" '{key: ($r | ascii_downcase), value: null}'
+}
+
 wj_pr_refresh() {
     local hs=$1 repos=$2 out=$3 d r n v i=0 rc re_repo='^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'
     printf '%s' "$hs" | jq -e 'type == "array"' > /dev/null 2>&1 || return 2
@@ -770,29 +824,11 @@ wj_pr_refresh() {
         | unique_by(ascii_downcase) | .[]' > "$d/repos" 2> /dev/null || { rm -rf "$d"; return 2; }
     while IFS= read -r r; do
         [[ $r =~ $re_repo ]] || continue
-        i=$((i + 1))
-        wj_gh_read "$d/list.$i" pr list --repo "$r" --state open --limit "$WJ_PR_LIMIT" --json "$WJ_PR_FIELDS"
-        rc=$?
-        # A good list: gh exited 0 in time, printed an array short of the
-        # limit (a full one may be cut short), and every record holds the
-        # shape unit-prs.sh asks of one, with a pull request URL in its
-        # repository. Anything else leaves the repository's key null.
-        if [ "$rc" = 0 ] && jq -c --arg r "$r" --argjson lim "$WJ_PR_LIMIT" "$UP_REC_JQ"'
-                if type != "array" or length >= $lim then error("not a whole list") else . end
-                | length as $n
-                | [.[] | . as $o | up_rec($r)
-                   | select(($o.url | type) == "string"
-                            and ($o.url | ascii_downcase) == ("https://github.com/\($r | ascii_downcase)/pull/\(.number)"))
-                   | . + {url: $o.url,
-                          owner: ($o.headRepositoryOwner | if type == "object" then (.login // null) else null end)}]
-                | if length != $n then error("a record outside the shape") else . end
-                | {key: ($r | ascii_downcase), value: .}' "$d/list.$i" >> "$d/lists" 2> /dev/null; then
-            :
-        else
-            jq -nc --arg r "$r" '{key: ($r | ascii_downcase), value: null}' >> "$d/lists" || { rm -rf "$d"; return 2; }
-        fi
+        wj_open_list "$r" "$d/list" >> "$d/lists" || { rm -rf "$d"; return 2; }
     done < "$d/repos"
     jq -s -c 'from_entries' "$d/lists" > "$d/lists.json" || { rm -rf "$d"; return 2; }
+    # For wj_open_prs only: a copy that fails changes nothing here.
+    cp "$d/lists.json" "$out.lists" || rm -f "$out.lists"
     # One view per linked pull request the lists leave out, for a holding
     # whose own repository's list is good.
     printf '%s' "$hs" | jq -r -L "$WJ_HERE" --slurpfile l "$d/lists.json" 'include "state-schema"; '"$WJ_JQ_REFRESHABLE"'
@@ -862,6 +898,26 @@ wj_pr_refresh() {
                    end
                end
              end)]' > "$out" 2> /dev/null
+    rc=$?
+    rm -rf "$d"
+    [ "$rc" = 0 ] || return 2
+}
+
+wj_open_prs() {
+    local lists=$1 repos=$2 out=$3 d r rc re_repo='^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'
+    printf '%s' "$repos" | jq -e 'type == "array" and all(.[]; type == "string")' > /dev/null 2>&1 || return 2
+    declare -p UP_REC_JQ > /dev/null 2>&1 || . "$WJ_HERE/unit-prs.sh" || return 2
+    d=$(mktemp -d "${TMPDIR:-/tmp}/wj-open.XXXXXX") || return 2
+    : > "$d/more"
+    jq -c -s 'if length == 1 and (.[0] | type) == "object" then .[0] else {} end' "$lists" > "$d/had" 2> /dev/null || echo '{}' > "$d/had"
+    printf '%s' "$repos" | jq -r --slurpfile had "$d/had" \
+        '[.[] | select(ascii_downcase as $r | $had[0] | has($r) | not)] | unique_by(ascii_downcase) | .[]' > "$d/repos" || { rm -rf "$d"; return 2; }
+    while IFS= read -r r; do
+        [[ $r =~ $re_repo ]] || continue
+        wj_open_list "$r" "$d/list" >> "$d/more" || { rm -rf "$d"; return 2; }
+    done < "$d/repos"
+    jq -c --slurpfile more "$d/more" '. + ($more | from_entries)
+        | with_entries(select((.value | type) == "array") | .value |= [.[] | select(.state == "OPEN") | .number])' "$d/had" > "$out"
     rc=$?
     rm -rf "$d"
     [ "$rc" = 0 ] || return 2

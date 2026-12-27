@@ -78,6 +78,10 @@ pub const EXIT_NO_PERSON: u8 = 9;
 /// `answer` or `settle` stopped on a koto read before its write: nothing was
 /// written and the answer is owed, with the command that records it.
 pub const EXIT_NOT_RECORDED: u8 = 10;
+/// `raise`, or `provisional --review`: koto stored the question and its
+/// content couldn't be read back. The question is open, so raising it again
+/// would make a second one.
+pub const EXIT_RAISED_UNCONFIRMED: u8 = 11;
 
 /// How long the koto reads before `answer`'s and `settle`'s write may take
 /// together, session resolution included, and `render --person owner`'s
@@ -969,7 +973,18 @@ fn report(name: &str, result: Result<Value, Failure>) -> ExitCode {
             for (k, v) in *f.extra {
                 err.insert(k, v);
             }
-            emit(&json!({"v": 1, "error": Value::Object(err)}));
+            let mut out = Map::new();
+            out.insert("v".into(), json!(1));
+            // The question was raised: a caller finds its identity where a
+            // raise that succeeded prints it.
+            if f.exit == EXIT_RAISED_UNCONFIRMED {
+                out.insert(
+                    "identity".into(),
+                    err.get("identity").cloned().unwrap_or(Value::Null),
+                );
+            }
+            out.insert("error".into(), Value::Object(err));
+            emit(&Value::Object(out));
             ExitCode::from(f.exit)
         }
     }
@@ -1003,8 +1018,12 @@ fn with_in(
 /// holds nothing ([`session::discard_unused`]) and say so on the failure as
 /// `anchor_removed`, naming it. After a stopped call the message says so too,
 /// since its advice may be to read that session. A failure in any other
-/// session is returned unchanged.
+/// session is returned unchanged, and so is one that left a question open:
+/// the anchor holds it.
 fn discarded(mut f: Failure, r: &session::Resolved) -> Failure {
+    if f.exit == EXIT_RAISED_UNCONFIRMED {
+        return f;
+    }
     if session::discard_unused(r) {
         if f.exit == EXIT_KOTO_TIMEOUT {
             f.message.push_str(&format!(
@@ -1922,12 +1941,15 @@ enum Stored {
 /// `Missing`, and only its refusal of the content as incomplete makes it the
 /// `Mismatch` the hash check here gives; a koto that did not answer (a
 /// timeout, any other failure) is an error, so a healthy question is never
-/// reported broken during a stall.
+/// reported broken during a stall. An empty answer, or one of white space
+/// alone, is an error too ([`Refused::no_answer`]).
 fn read_stored(identity: &str, packet_want: Option<&str>) -> Result<Stored, Refused> {
     let Some(want) = packet_want else {
         return Ok(Stored::NoPacket);
     };
-    match koto::run_raw(&["decisions", "content", "read", "--", identity]) {
+    let read = ["decisions", "content", "read", "--", identity];
+    match koto::run_raw(&read) {
+        Ok(bytes) if bytes.iter().all(u8::is_ascii_whitespace) => Err(koto::no_answer(&read)),
         Ok(bytes) => {
             if packet(&bytes) != want {
                 return Ok(Stored::Mismatch);
@@ -2015,6 +2037,20 @@ impl Drop for TempFile {
     }
 }
 
+/// The identity of the question `rec`, a recorded escalate `id`, holds.
+fn recorded_as(rec: &Value, id: &str) -> String {
+    let sid = rec
+        .pointer("/decision/session/id")
+        .and_then(Value::as_str)
+        .unwrap_or("<session id>");
+    format!("{sid}/{id}")
+}
+
+/// What a message says of a question whose withdrawal failed.
+fn not_withdrawn(named: &str) -> String {
+    format!("the question {named} could not be withdrawn and may still be open: read its history (`koto decisions history {named}`) before raising it again")
+}
+
 /// `raise`'s failure once its escalate `id` was recorded and a later call
 /// failed, with what became of the escalate. A withdrawn one leaves nothing
 /// open, so after a timeout the question can be raised again; one that may
@@ -2023,6 +2059,10 @@ fn cleaned_up(r: &koto::Refused, rec: &Value, in_: &str, id: &str, withdrawn: bo
     let mut f = Failure::koto(r)
         .with("withdrawn", json!(withdrawn))
         .with("id", json!(id));
+    let named = recorded_as(rec, id);
+    if !withdrawn {
+        f = f.with("identity", json!(named));
+    }
     let what = r.stopped.as_ref().unwrap_or(&f.message);
     let done = if withdrawn {
         "withdrawn"
@@ -2030,21 +2070,19 @@ fn cleaned_up(r: &koto::Refused, rec: &Value, in_: &str, id: &str, withdrawn: bo
         "left in place and could not be withdrawn"
     };
     let next = match (&r.stopped, withdrawn) {
-        (None, _) => String::new(),
+        (None, true) => String::new(),
+        (None, false) => {
+            f.message = format!("{what}; {}", not_withdrawn(&named));
+            return f;
+        }
         (Some(_), true) => format!(
             ", so no question is open and running the command again is safe. {}",
             koto::give_longer()
         ),
-        (Some(_), false) => {
-            let sid = rec
-                .pointer("/decision/session/id")
-                .and_then(Value::as_str)
-                .unwrap_or("<session id>");
-            format!(
-                ": read its history (`koto decisions history {sid}/{id}`) first, and while it is open withdraw it (`shirabe question withdraw {sid}/{id} --in {in_} --reason <why>`) before raising the question again. {}",
-                koto::give_longer()
-            )
-        }
+        (Some(_), false) => format!(
+            ": read its history (`koto decisions history {named}`) first, and while it is open withdraw it (`shirabe question withdraw {named} --in {in_} --reason <why>`) before raising the question again. {}",
+            koto::give_longer()
+        ),
     };
     f.message = format!("{what}; the escalate {id} was {done}{next}");
     f
@@ -2156,7 +2194,7 @@ fn raise(a: &RaiseArgs, in_: &str) -> Result<Value, Failure> {
         }
     }
 
-    let mut out = record_question_with(
+    let mut raised = record_question_with(
         in_,
         &content,
         &recipient,
@@ -2164,27 +2202,96 @@ fn raise(a: &RaiseArgs, in_: &str) -> Result<Value, Failure> {
         basis.as_deref(),
         a.state.as_deref(),
         &extra,
-    )?;
-    if let Some(l) = &about {
-        out["about"] = json!(l.url());
+    );
+    // What the output holds past the question itself, whether its content was
+    // confirmed or not: either way the question is open.
+    let out = match &mut raised {
+        Ok(out) => out.as_object_mut(),
+        Err(f) if f.exit == EXIT_RAISED_UNCONFIRMED => Some(&mut *f.extra),
+        Err(_) => None,
+    };
+    if let Some(out) = out {
+        if let Some(l) = &about {
+            out.insert("about".into(), json!(l.url()));
+        }
+        if let Some(words) = key_unchecked {
+            out.insert("key_unchecked".into(), json!(words));
+        }
+        // Known here from the start, so no listing on this machine reads koto
+        // for it.
+        if let Some(identity) = out.get("identity").and_then(Value::as_str) {
+            about::keep(
+                identity,
+                &about.map_or(about::Reference::None, about::Reference::Named),
+            );
+        }
     }
-    if let Some(words) = key_unchecked {
-        out["key_unchecked"] = json!(words);
+    raised
+}
+
+/// What reading a question's content back right after its write showed.
+enum ReadBack {
+    /// The bytes that were written.
+    Same,
+    /// koto answered, and what it holds isn't what was written: other bytes,
+    /// its refusal of the content as incomplete, or not found on both reads.
+    Different,
+    /// koto gave no answer to go by, for the reason held.
+    Unread(Refused),
+}
+
+/// Read `identity`'s content back and compare it with `stored`. A read that
+/// failed is made once more, unless it was stopped at its time bound: a second
+/// one would only double the wait. Not found counts only when both reads say
+/// it, since koto has just confirmed the write.
+fn read_back(identity: &str, stored: &[u8]) -> ReadBack {
+    let argv = ["decisions", "content", "read", "--", identity];
+    let read = || match koto::run_raw(&argv) {
+        Ok(b) if b.iter().all(u8::is_ascii_whitespace) => Err(koto::no_answer(&argv)),
+        r => r,
+    };
+    let compare = |b: Vec<u8>| {
+        if b == stored {
+            ReadBack::Same
+        } else {
+            ReadBack::Different
+        }
+    };
+    let first = match read() {
+        Ok(b) => return compare(b),
+        Err(r) if r.content_mismatch() => return ReadBack::Different,
+        Err(r) if r.timed_out() => return ReadBack::Unread(r),
+        Err(r) => r,
+    };
+    match read() {
+        Ok(b) => compare(b),
+        Err(r) if r.content_mismatch() => ReadBack::Different,
+        Err(r) if r.not_found() && first.not_found() => ReadBack::Different,
+        // Not found on this read alone is no reason to give: the other is.
+        Err(r) if r.not_found() => ReadBack::Unread(first),
+        Err(r) => ReadBack::Unread(r),
     }
-    // Known here from the start, so no listing on this machine reads koto
-    // for it.
-    if let Some(identity) = out.get("identity").and_then(Value::as_str) {
-        about::keep(
-            identity,
-            &about.map_or(about::Reference::None, about::Reference::Named),
-        );
-    }
-    Ok(out)
+}
+
+/// `raise`'s failure for a question koto stored and whose content couldn't be
+/// read back: it is open, and the caller has to know that from the message
+/// alone, since raising it again would make a second question.
+fn raised_unconfirmed(r: &Refused, identity: &str, in_: &str, id: &str) -> Failure {
+    let why = r.stopped.as_ref().unwrap_or(&r.error);
+    Failure::new(
+        EXIT_RAISED_UNCONFIRMED,
+        "raised_unconfirmed",
+        format!("the question {identity} is open, but the content koto stored for it could not be read back, so it is not confirmed ({why}); do not raise it again: `shirabe question pending --in {in_}` lists it, as unread until its content can be read"),
+    )
+    .with("identity", json!(identity))
+    .with("session", json!(in_))
+    .with("id", json!(id))
 }
 
 /// Record a validated question as an escalate in `in_` and store its
-/// content once, read back and compared. A failed write or read-back
-/// withdraws the escalate. Shared by `raise` and `provisional --review`.
+/// content once, read back and compared. A failed write withdraws the
+/// escalate, and so does content that reads back different. One whose content
+/// can't be read back stays open ([`raised_unconfirmed`]). Shared by `raise` and `provisional --review`.
 /// `extra` holds further flags for the escalate: a raise's key and link,
 /// and a review's `--basis` naming the judgment it reviews.
 fn record_question_with(
@@ -2242,11 +2349,18 @@ fn record_question_with(
             &id,
             "shirabe question raise could not stage the content for koto",
         );
+        let named = recorded_as(&rec, &id);
+        let done = if withdrawn {
+            "the question was withdrawn".to_string()
+        } else {
+            not_withdrawn(&named)
+        };
         Failure::new(
             EXIT_KOTO_REFUSED,
             "content_write",
-            format!("the content could not be staged for koto ({e}); the question was withdrawn"),
+            format!("the content could not be staged for koto ({e}); {done}"),
         )
+        .with("identity", json!(named))
         .with("withdrawn", json!(withdrawn))
     })?;
     let path = file.0.to_string_lossy().to_string();
@@ -2272,27 +2386,42 @@ fn record_question_with(
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
-    let back = koto::run_raw(&["decisions", "content", "read", "--", &identity]);
-    if let Err(r) = &back {
-        if r.timed_out() {
-            // A timeout after the escalate was recorded takes the cleanup path
-            // a failed content write takes: withdraw it, so no listing shows a
-            // question whose content was never confirmed.
-            let withdrawn = withdraw(
-                in_,
-                &id,
-                "reading the stored content back timed out, so the question was withdrawn",
-            );
-            return Err(cleaned_up(r, &rec, in_, &id, withdrawn));
+    // A write that named no question isn't a confirmed one.
+    let back = if identity.is_empty() {
+        ReadBack::Different
+    } else {
+        read_back(&identity, &stored)
+    };
+    match back {
+        ReadBack::Same => {}
+        ReadBack::Unread(r) => return Err(raised_unconfirmed(&r, &identity, in_, &id)),
+        ReadBack::Different => {
+            let (named, what, why) = if identity.is_empty() {
+                (
+                    recorded_as(&rec, &id),
+                    "is not confirmed: koto's answer to the write names no question",
+                    "koto's answer to the content write named no question",
+                )
+            } else {
+                (
+                    identity,
+                    "does not read back as written",
+                    "the stored content did not read back as written",
+                )
+            };
+            let withdrawn = withdraw(in_, &id, why);
+            let done = if withdrawn {
+                "the question was withdrawn".to_string()
+            } else {
+                not_withdrawn(&named)
+            };
+            return Err(Failure::unpresentable(
+                "content_mismatch",
+                format!("the content koto stored for {named} {what}; {done}"),
+            )
+            .with("identity", json!(named))
+            .with("withdrawn", json!(withdrawn)));
         }
-    }
-    if back.as_deref().ok() != Some(stored.as_slice()) {
-        let withdrawn = withdraw(in_, &id, "the stored content did not read back as written");
-        return Err(Failure::unpresentable(
-            "content_mismatch",
-            format!("the content koto stored for {identity} does not read back as written; the question was {}", if withdrawn { "withdrawn" } else { "left in place" }),
-        )
-        .with("identity", json!(identity)));
     }
     let mut out = Map::new();
     out.insert("v".into(), json!(1));
@@ -3892,11 +4021,11 @@ fn pending_cmd(a: &PendingArgs) -> Result<Value, Failure> {
     // never among what waits on the owner.
     let (kept_open, open): (Vec<_>, Vec<_>) = open
         .into_iter()
-        .partition(|q| kept::get(&q.identity).is_some());
+        .partition(|q| kept::blocking(&q.identity).is_some());
     let kept_listed: Vec<Value> = kept_open
         .into_iter()
         .filter_map(|q| {
-            let mut k = kept::get(&q.identity)?.to_json();
+            let mut k = kept::blocking(&q.identity)?.to_json();
             k["question"] = Value::Object(q.element);
             Some(k)
         })
@@ -4195,23 +4324,28 @@ fn needs_newer_words(key: &str) -> String {
     )
 }
 
+/// The refusal for a question koto no longer shows open, naming how it closed;
+/// `so` says what that means for the command.
+fn closed(identity: &str, h: &History, so: &str) -> Failure {
+    let state = h
+        .answer()
+        .and_then(|a| a.get("outcome"))
+        .and_then(Value::as_str)
+        .unwrap_or("closed");
+    Failure::new(
+        EXIT_CLOSED,
+        "question_closed",
+        format!("{identity} is no longer open (it reads as {state}); {so}"),
+    )
+    .with("identity", json!(identity))
+    .with("state", json!(state))
+}
+
 fn render_item(identity: &str) -> Result<render::Item, Failure> {
     let h = History::read(identity)?;
     if !h.open() {
         // Presenting a closed question would ask the owner again.
-        let state = h
-            .answer()
-            .and_then(|a| a.get("outcome"))
-            .and_then(Value::as_str)
-            .unwrap_or("closed")
-            .to_string();
-        return Err(Failure::new(
-            EXIT_CLOSED,
-            "question_closed",
-            format!("{identity} is no longer open (it reads as {state}); a closed question is not presented"),
-        )
-        .with("identity", json!(identity))
-        .with("state", json!(state)));
+        return Err(closed(identity, &h, "a closed question is not presented"));
     }
     match read_stored(identity, h.packet().as_deref())? {
         Stored::Good(c) => {
@@ -4267,10 +4401,10 @@ fn render_cmd(a: &RenderArgs) -> Result<Value, Failure> {
     // it: every form, so no prompt opens that `answer` would then refuse to
     // record (the one rule, `session::person_can_answer`).
     session::require_person_turn()?;
-    // A question whose answer is kept was answered already: it is never put
-    // to the owner again.
+    // A question whose answer is kept was answered already: it isn't put to
+    // the owner again, unless relaying that answer closed nothing.
     for identity in a.identities.iter().chain(a.need.iter()) {
-        if let Some(k) = kept::get(identity) {
+        if let Some(k) = kept::blocking(identity) {
             let raiser = History::read(identity)?.raiser();
             return Err(kept_refusal(identity, &raiser, &k)?);
         }
@@ -4381,7 +4515,7 @@ fn render_cmd(a: &RenderArgs) -> Result<Value, Failure> {
                 continue;
             }
             // Answered already, and koto refused it: kept, never a prompt.
-            if let Some(k) = kept::get(&q.identity) {
+            if let Some(k) = kept::blocking(&q.identity) {
                 kept_listed.push(k.to_json());
                 continue;
             }
@@ -5138,6 +5272,9 @@ struct AnswerReady {
     /// What koto couldn't read that could hold another answer, for the
     /// output to name.
     not_read: Vec<Value>,
+    /// The digest koto holds of the question's content, for the comparison a
+    /// refused pick needs ([`wording`]). None for a typed reply.
+    packet: Option<String>,
 }
 
 /// What `answer`'s reads found.
@@ -5402,7 +5539,9 @@ fn key_owed(
 /// `options` checks compare. koto's prompt header is read (`decisions show`,
 /// slow on a large store until tsukumogami/koto#841) only when calls with
 /// those words carry different headers, or when the content can't be read
-/// as shirabe stores it.
+/// as shirabe stores it, an empty answer for it included: the header is a
+/// read of its own, and koto checks the text and the options before it
+/// records an answer. Any other failure of the content read stops here.
 fn locate_call(
     path: &std::path::Path,
     h: &History,
@@ -5412,8 +5551,8 @@ fn locate_call(
         let header = koto::prompt_header(&h.raiser(), &h.id())?;
         Ok(answer::find_call(path, &header))
     };
-    match read_stored(identity, h.packet().as_deref())? {
-        Stored::Good(c) => {
+    match read_stored(identity, h.packet().as_deref()) {
+        Ok(Stored::Good(c)) => {
             let opts = c.prompt_options();
             let labels: Vec<&str> = opts.iter().map(|o| o.label.as_str()).collect();
             match answer::find_call_by_text(path, &c.question_text(), &labels) {
@@ -5422,6 +5561,7 @@ fn locate_call(
                 None => Ok(None),
             }
         }
+        Err(r) if !r.no_answer() => Err(r.into()),
         _ => by_header(),
     }
 }
@@ -5711,9 +5851,10 @@ fn answer_reads(a: &AnswerArgs, known: &mut AnswerKnown) -> Result<Ready, Failur
     };
     let (raiser, id) = (h.raiser(), h.id());
     // An answer koto refused before is kept, and koto would refuse it again:
-    // the question is never put to the owner again, and is closed by the
-    // root of its tree quoting the kept answer.
-    if let Some(k) = kept::get(&a.identity) {
+    // the question isn't put to the owner again, and is closed by the root
+    // of its tree quoting the kept answer, unless that relay closed nothing
+    // (`kept::blocking`).
+    if let Some(k) = kept::blocking(&a.identity) {
         return Err(kept_refusal(&a.identity, &raiser, &k)?);
     }
     cross_machine_key(
@@ -5769,6 +5910,7 @@ fn answer_reads(a: &AnswerArgs, known: &mut AnswerKnown) -> Result<Ready, Failur
             typed: Some(t),
             since: Vec::new(),
             not_read: Vec::new(),
+            packet: None,
         })));
     }
     let redirected = a.in_.as_deref() == Some(raiser.as_str());
@@ -5812,6 +5954,20 @@ fn answer_reads(a: &AnswerArgs, known: &mut AnswerKnown) -> Result<Ready, Failur
     known.call = Some((call.clone(), position));
     if let Some(out) = against_close(&a.identity, &h, record.as_deref(), &call, position)? {
         return Ok(Ready::Stands(out));
+    }
+    // Before koto, whose own refusal doesn't say this, and before anything
+    // prints or keeps the shared reply as this question's.
+    if record
+        .as_deref()
+        .and_then(|p| answer::shares_text(p, &call, position))
+        == Some(true)
+    {
+        return Err(same_text(
+            &a.identity,
+            "the prompt",
+            "nothing was recorded or kept, and the question is still open",
+        )
+        .cause_kind(CauseKind::Refused));
     }
     // The pick is recorded as a person's only when `render` would have put
     // the prompt to them in the turn the call sits in (the one rule both
@@ -5898,6 +6054,7 @@ fn answer_reads(a: &AnswerArgs, known: &mut AnswerKnown) -> Result<Ready, Failur
         typed: None,
         since,
         not_read,
+        packet: h.packet(),
     })))
 }
 
@@ -6034,6 +6191,151 @@ fn kept_refusal(identity: &str, raiser: &str, k: &kept::Kept) -> Result<Failure,
     .with("relay_command", json!(relay_command(identity, &root))))
 }
 
+/// The refusal of a reply two questions with the same text share: `prompt`
+/// held both, and `done` says what became of this one.
+fn same_text(identity: &str, prompt: &str, done: &str) -> Failure {
+    Failure::refused(
+        "same_text",
+        format!("{prompt} put another question with the same wording as {identity} to the owner, and the question tool records one reply for both, so it can't be told which one it answers; {done}. Two questions with the same wording are asked one at a time: put this one to the owner again with /shirabe:pending, in a prompt that doesn't hold the other."),
+    )
+    .with("identity", json!(identity))
+}
+
+/// The refusal of a reply `prompt` got under another header than the question's
+/// own, another question's or one miscopied. `done` says what became of it.
+fn other_question(identity: &str, prompt: &str, done: &str) -> Failure {
+    Failure::refused(
+        "other_question",
+        format!("{prompt} didn't carry this question's header at that place, so the reply can't be taken as an answer to {identity}; {done}. Put this one to the owner with /shirabe:pending, in a prompt of its own."),
+    )
+    .with("identity", json!(identity))
+}
+
+/// Whether the prompt at `call` and `position` in the record at `path` was put
+/// for a question other than `identity`, which koto knows as `id` of the session
+/// `raiser`: its header isn't this question's. koto is asked for the header only
+/// when the one derived here differs. No header to read is no.
+fn for_another(
+    path: &std::path::Path,
+    identity: &str,
+    (raiser, id): (&str, &str),
+    call: &str,
+    position: usize,
+) -> bool {
+    let Some(shown) = answer::header_at(path, call, position) else {
+        return false;
+    };
+    shown != koto::derived_header(identity)
+        && koto::prompt_header(raiser, id).map_or(true, |own| own != shown)
+}
+
+/// How a prompt put a question, against the question's stored text and option
+/// labels ([`wording`]).
+enum Wording {
+    Own,
+    Other,
+    /// It can't be told, and why.
+    Unsure(&'static str),
+}
+
+/// Compare what the prompt at `call` and `position` in `record` put with the
+/// text and the option labels stored for `identity`. A person who was shown
+/// anything else didn't answer this question, whatever its header says. The
+/// reply is read from the prompt's result, so that has to show the same
+/// question as the call. Nothing vouches for the prompt but its record. The
+/// error is a koto that didn't give the content, an empty answer included.
+fn wording(
+    record: &std::path::Path,
+    identity: &str,
+    packet: Option<&str>,
+    call: &str,
+    position: usize,
+) -> Result<Wording, Refused> {
+    let Stored::Good(c) = read_stored(identity, packet)? else {
+        return Ok(Wording::Unsure(
+            "the question's stored content can't be read",
+        ));
+    };
+    let opts = c.prompt_options();
+    let labels: Vec<&str> = opts.iter().map(|o| o.label.as_str()).collect();
+    Ok(
+        match answer::put_as(record, call, position, &c.question_text(), &labels) {
+            Some(true) => match answer::result_agrees(record, call, position) {
+                Some(true) => Wording::Own,
+                Some(false) => {
+                    Wording::Unsure("the prompt's call and its result show different questions")
+                }
+                None => {
+                    Wording::Unsure("the prompt's result can't be read in this machine's record")
+                }
+            },
+            Some(false) => Wording::Other,
+            None => Wording::Unsure("the prompt can't be read in this machine's record"),
+        },
+    )
+}
+
+/// Whether koto's `check` says by itself that the prompt put another text or
+/// other options than the question's.
+fn check_says_reworded(check: Option<&str>) -> bool {
+    matches!(check, Some("question-text" | "options"))
+}
+
+/// Why the reply `k` holds can't be relayed as the owner's word on its
+/// question, as the refusal's `field` and the refusal, or `None` when it can.
+/// An earlier version kept a reply two questions share, one given to another
+/// question and one to a prompt with other wording. koto's check says so in
+/// some entries, and in the others an earlier check hides it, so only the
+/// harness record clears a reply. The error is a koto that didn't give the
+/// question's content, which says nothing about the reply.
+fn not_its_own(k: &kept::Kept, h: &History) -> Result<Option<(&'static str, Failure)>, Refused> {
+    let id = &k.identity;
+    let from = "the prompt the kept answer came from";
+    let done = "nothing was written, and the question is still open";
+    let record =
+        answer::account_home().and_then(|home| answer::record_path(&home, &k.harness_session));
+    let shares = record
+        .as_deref()
+        .and_then(|p| answer::shares_text(p, &k.call, k.position));
+    if shares == Some(true) {
+        return Ok(Some(("same_text", same_text(id, from, done))));
+    }
+    if k.check.as_deref() == Some("identity")
+        || record
+            .as_deref()
+            .is_some_and(|p| for_another(p, id, (&h.raiser(), &h.id()), &k.call, k.position))
+    {
+        return Ok(Some(("other_question", other_question(id, from, done))));
+    }
+    let put = if check_says_reworded(k.check.as_deref()) {
+        Wording::Other
+    } else if let Some(p) = &record {
+        wording(p, id, h.packet().as_deref(), &k.call, k.position)?
+    } else {
+        let f = Failure::refused(
+            "unsure_reply",
+            format!("the record of the prompt the kept answer came from is no longer on this machine, so the answer can't be checked against the text and options of {id} and isn't relayed. The answer isn't lost: it stays kept, and the question will be asked again; {done}. Put it to the owner again with /shirabe:pending."),
+        );
+        return Ok(Some(("unsure_reply", f.with("identity", json!(id)))));
+    };
+    let (field, why) = match put {
+        Wording::Own => return Ok(None),
+        Wording::Other => (
+            "other_wording",
+            format!("{from} put another text or other options than {id} has, so the reply can't be taken as an answer to it"),
+        ),
+        Wording::Unsure(what) => (
+            "unsure_reply",
+            format!("{what}, so it can't be told whether {from} put {id} with its own text and options"),
+        ),
+    };
+    let f = Failure::refused(
+        field,
+        format!("{why}; {done}. Put it to the owner again with /shirabe:pending."),
+    );
+    Ok(Some((field, f.with("identity", json!(id)))))
+}
+
 /// `answer --relayed`: close a question with the owner's kept answer, as koto's
 /// settle-on-intent written by the root of its tree. Needs no person in the
 /// turn: the owner already answered, in a prompt this machine kept.
@@ -6080,15 +6382,77 @@ fn answer_relayed(a: &AnswerArgs) -> Result<Value, Failure> {
             .with("relay_command", json!(relay_command(&a.identity, &root))));
         }
     }
-    let words = match &k.reply {
-        Some(r) => format!("{r} (the owner's answer in the question prompt on {}, kept after koto refused it)", k.kept_at),
-        None => format!("the owner answered in the question prompt on {}; koto refused it and the reply could not be read back", k.kept_at),
+    // An earlier version kept a prompt that got no reply, and a reply that is
+    // or may be to something else: neither is the owner's word on this one.
+    let nothing_to_relay = || {
+        closed(
+            &a.identity,
+            &h,
+            "there is nothing to relay, and nothing was written",
+        )
     };
+    let doubt = match k.reply().map(|_| not_its_own(&k, &h)).transpose() {
+        Ok(d) => d.flatten(),
+        Err(_) if !h.open() => return Err(nothing_to_relay()),
+        // Not a doubt about the reply, so the question isn't given back.
+        Err(r) => {
+            let mut f = Failure::from(r);
+            f.message = format!("{}. So the prompt the kept answer came from can't be compared with {}; nothing was written, the answer stays kept and the question is still open. Run the same command again once koto gives the question's content.", f.message, a.identity);
+            return Err(f.with("identity", json!(a.identity)));
+        }
+    };
+    let reply = k.reply().filter(|_| doubt.is_none());
+    let Some(reply) = reply else {
+        if !h.open() {
+            return Err(nothing_to_relay());
+        }
+        if let Some((why, mut f)) = doubt {
+            f.message.push_str(put_back(&k, why));
+            return Err(f);
+        }
+        return Err(Failure::refused(
+            "reply",
+            format!("what is kept for {} holds no reply of the owner's, so there is no answer to relay; nothing was written and the question is still open. Ask the owner again with /shirabe:pending.", a.identity),
+        )
+        .with("identity", json!(a.identity))
+        .with("kept", k.to_json()));
+    };
+    let words = format!(
+        "{reply} (the owner's answer in the question prompt on {}, kept after koto refused it)",
+        k.kept_at
+    );
     let link = format!("prompt:{}", k.prompt());
-    let mut out = lifecycle::settle_on_intent(&a.identity, in_, Some(&words), Some(&link))?;
+    // The kept answer goes only once koto counts the close.
+    let mut out = lifecycle::settle_on_intent(&a.identity, in_, Some(&words), Some(&link))
+        .map_err(|mut f| {
+            if f.code == "not_counted" {
+                let note = put_back(&k, "not_counted");
+                f.message = format!("{} The answer stays kept.{note}", f.message);
+            }
+            f
+        })?;
     kept::remove(&a.identity);
     out["relayed"] = json!(true);
     Ok(out)
+}
+
+/// Why a reply isn't kept when its prompt put other wording than the question.
+const REWORDED: &str =
+    "The prompt put another text or other options than the question has at that place";
+
+/// Mark `k` as given back to the owner for `why`, so `render` and `answer`
+/// take the question again. Returns what to add to the message when the mark
+/// couldn't be written, else nothing.
+fn put_back(k: &kept::Kept, why: &str) -> &'static str {
+    let marked = kept::Kept {
+        ask_again: Some(why.to_string()),
+        ..k.clone()
+    };
+    if kept::keep(&marked) {
+        ""
+    } else {
+        " The kept answer's file couldn't be updated, so until it can be this machine still refuses to ask the question again."
+    }
 }
 
 /// What to do after koto refuses a typed reply because the message the
@@ -6143,6 +6507,7 @@ fn answer_write(a: &AnswerArgs, r: AnswerReady) -> Result<Value, Failure> {
         typed,
         since,
         not_read,
+        packet,
     } = r;
     let in_arg = format!("--in={}", resolved.name);
     let by_arg = format!("--by=person:{OWNER}");
@@ -6225,14 +6590,43 @@ fn answer_write(a: &AnswerArgs, r: AnswerReady) -> Result<Value, Failure> {
             // pick: a pointer an earlier answer already cites is no pick to
             // keep, and the `record` and `call` checks fail on which
             // session's record koto can read, so the same pick can still
-            // record from the session the owner answered in.
+            // record from the session the owner answered in. Nor is a reply
+            // another question got this one's: koto's `identity` check says so,
+            // but only after the time and others, so the header is compared
+            // here too. Nor is one to a prompt that put other wording or
+            // options, or whose result shows another question than its call,
+            // whichever check koto stopped at: [`wording`] compares them
+            // here, and with nothing to compare nothing is kept. And with no reply to read in the prompt there is
+            // nothing to keep: the question stays open.
             let kept_check = !matches!(
                 r.check.as_deref(),
                 Some("call-position-reused") | Some("record") | Some("call")
             );
             if r.code == "prompt_unverified" && kept_check {
-                let reply =
-                    session::answer_record().and_then(|p| answer::reply_text(&p, &call, position));
+                let record = session::answer_record();
+                let others = r.check.as_deref() == Some("identity")
+                    || record.as_deref().is_some_and(|p| {
+                        for_another(p, &a.identity, (&raiser, &id), &call, position)
+                    });
+                let reply = record
+                    .as_deref()
+                    .filter(|_| !others)
+                    .and_then(|p| answer::reply_text(p, &call, position))
+                    .filter(|r| !r.trim().is_empty());
+                let shown = record.as_deref().filter(|_| reply.is_some());
+                let unlike = if check_says_reworded(r.check.as_deref()) {
+                    shown.map(|_| REWORDED.to_string())
+                } else {
+                    let of = packet.as_deref();
+                    let put = shown.map(|p| wording(p, &a.identity, of, &call, position));
+                    match put.unwrap_or(Ok(Wording::Own)) {
+                        Ok(Wording::Own) => None,
+                        Ok(Wording::Other) => Some(REWORDED.to_string()),
+                        Ok(Wording::Unsure(what)) => Some(format!("It can't be told whether the prompt put the question with its own text and options, since {what}")),
+                        Err(e) => Some(format!("It can't be told whether the prompt put the question with its own text and options, since koto didn't give its content ({})", e.error)),
+                    }
+                };
+                let reply = reply.filter(|_| unlike.is_none());
                 let k = kept::Kept {
                     identity: a.identity.clone(),
                     harness_session: sid.clone(),
@@ -6242,7 +6636,28 @@ fn answer_write(a: &AnswerArgs, r: AnswerReady) -> Result<Value, Failure> {
                     kept_at: kept::now_rfc3339(),
                     check: r.check.clone(),
                     message: r.error.clone(),
+                    ask_again: None,
                 };
+                if k.reply().is_none() {
+                    let why = if others {
+                        "The prompt didn't carry this question's header at that place".to_string()
+                    } else if let Some(why) = unlike {
+                        why
+                    } else {
+                        format!("No reply to {} could be read in the prompt", a.identity)
+                    };
+                    f.message = format!("{} {why}, so nothing is kept for {} and it is still open: put it to the owner again with /shirabe:pending.", f.message, a.identity);
+                    if a.position.is_some() {
+                        f.message.push_str(" If the owner answered it at another place in that prompt, run `answer` again without --call and --position: it finds the place itself.");
+                    }
+                    // Asked again after a relay that closed nothing: the
+                    // reply kept before stays.
+                    if let Some(e) = kept::get(&a.identity).filter(|e| e.reply().is_some()) {
+                        f.message.push_str(" The answer kept before stays kept.");
+                        f = f.with("kept_before", e.to_json());
+                    }
+                    return Err(discarded(f.cause_kind(CauseKind::Refused), &resolved));
+                }
                 if kept::keep(&k) {
                     f.message = format!("{} The owner's answer is kept on this machine and the question is not put to them again; the root of its tree closes it with `shirabe question answer {} --relayed --in <root>`.", f.message, a.identity);
                     f = f.with("kept", k.to_json());
@@ -6323,6 +6738,8 @@ fn answer_write(a: &AnswerArgs, r: AnswerReady) -> Result<Value, Failure> {
         .with("reading", reading)
         .with("entry", json!(format!("{session}:{entry}")))));
     }
+    // The question is answered: one kept from an earlier prompt is spent.
+    kept::remove(&a.identity);
     let out = json!({
         "v": 1,
         "identity": a.identity,

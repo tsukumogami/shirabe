@@ -85,7 +85,7 @@ case "$1 ${2:-}" in
     "api user") key=user ;;
     "pr list") key=list ;;
     "pr view")
-        case " $* " in *" --json state "*) key=confirm ;; *) key=view ;; esac ;;
+        case " $* " in *" --json state "*) key=confirm ;; *" --json headRefOid "*) key=mergedhead ;; *) key=view ;; esac ;;
     "pr checks") key=checks ;;
     "api "*)
         case "$2" in
@@ -260,6 +260,30 @@ else
     fail "merge-verdict.sh args: [$(cat "$CASE/verdict-args.log")]"
 fi
 
+# --- the judged head ----------------------------------------------------------
+
+judged() { # judged <label> <judged_head or empty> <want>
+    new_case judged
+    [ -z "$2" ] || ctx_set judged_head "$2"
+    VERDICT_LINE="unjudged:head-moved" run_stub --judged --repo o/r --head-branch impl/topic --merge true --session "$S"
+    if [ "$RC" -eq 0 ] && grep -q -- "--judged-head $3\$" "$CASE/verdict-args.log" \
+        && [ "$(ctx merge_verdict)" = "unjudged:head-moved" ] && ! has reason && ! has step; then
+        pass "--judged with $1 passes --judged-head $3, and the verdict is recorded"
+    else
+        fail "--judged with $1: exit $RC, args [$(cat "$CASE/verdict-args.log")], verdict [$(ctx merge_verdict)]"
+    fi
+}
+judged "a recorded head" "$HEAD" "$HEAD"
+judged "no recorded head" "" none
+judged "a malformed one" "not-a-sha" none
+new_case not-judged
+VERDICT_LINE="merged" run_stub
+if grep -q -- '--judged-head' "$CASE/verdict-args.log"; then
+    fail "without --judged, merge-verdict.sh got [$(cat "$CASE/verdict-args.log")]"
+else
+    pass "without --judged, merge-verdict.sh gets no judged head"
+fi
+
 # --- reason and step ----------------------------------------------------------
 
 expect_key() { # expect_key <label> <verdict line> <key> <value>
@@ -402,6 +426,27 @@ if [ "$RC" -eq 0 ] && [ "$(ctx confirm_verdict)" = merged ] && [ "$(ctx merge_ve
 else
     fail "--confirm merged: exit $RC, confirm [$(ctx confirm_verdict)]; $ERR"
 fi
+
+# --judged: a merge at a head other than judged_head leaves its head for the
+# final report, and changes no verdict.
+OTHER=2222222222222222222222222222222222222222
+# confirm_judged <label> <judged_head or -> <merged head or -> <want recorded>
+confirm_judged() {
+    new_case "confirm-judged-$1"
+    ctx_set merged_head_unjudged stale
+    [ "$2" = - ] || ctx_set judged_head "$2"
+    [ "$3" = - ] || echo "$3" > "$CASE/mergedhead.out"
+    run_real --confirm --judged --repo o/r --head-branch impl/topic --session "$S"
+    if [ "$RC" -eq 0 ] && [ "$(ctx confirm_verdict)" = merged ] && [ "$(ctx merged_head_unjudged)" = "$4" ]; then
+        pass "--confirm --judged, $1: merged, merged_head_unjudged [$4]"
+    else
+        fail "--confirm --judged, $1: exit $RC, confirm [$(ctx confirm_verdict)], recorded [$(ctx merged_head_unjudged)], want [$4]"
+    fi
+}
+confirm_judged same-head "$HEAD" "$HEAD" ""
+confirm_judged later-head "$HEAD" "$OTHER" "$OTHER"
+confirm_judged never-judged - "$HEAD" "$HEAD"
+confirm_judged unreadable-head "$HEAD" - unknown
 
 new_case confirm-open
 echo '{"state":"OPEN"}' > "$CASE/confirm.out"

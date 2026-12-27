@@ -3738,11 +3738,12 @@ states:
     #                  already went back once with no panel on record, a docs
     #                  or task route that never reaches one.
     #                  A pass (exit 0) records the head it counted at as the
-    #                  context key counted_head, here and at pr_precheck and
+    #                  context key counted_head, here and at pr_precheck,
+    #                  pr_creation (shared_tests_counted) and
     #                  ci_pass_counting alike. /execute's ci_monitor reads
-    #                  the newest one its children and fix rounds recorded
-    #                  (ci-fix-tests.sh) to tell whether a CI fix changed a
-    #                  test no panel judged.
+    #                  each one its children and fix rounds recorded, with
+    #                  the start of the same run (ci-fix-tests.sh), to tell
+    #                  whether a CI fix changed a test no panel judged.
     #
     # A test edited after the panels judged can be cleared here, by one
     # judgment instead of another lap through every panel: a fresh helper that
@@ -3785,7 +3786,7 @@ states:
       # here however its tests were judged. Both can count every edited test
       # (fix_green only for a fix proved by observations), and 228 of them
       # took about 26 s of processor time, so a busy machine outruns 30 s.
-      # tests_still_counted and ci_pass_counting's two gates carry the same
+      # tests_still_counted, shared_tests_counted and ci_pass_counting's two gates carry the same
       # limit.
       #   test: skills/work-on/scripts/ci-passing-timeout_test.sh
       fix_green:
@@ -4819,6 +4820,15 @@ states:
       pr_url_exact:
         type: command
         command: 'test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/check-pr-url.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/work-on/scripts/check-pr-url.sh" "{{SESSION_DIR}}/koto-{{SESSION_NAME}}.state.jsonl"'
+      # A child on /execute's shared branch ends here, so this is its last
+      # count: test-change.sh status once more, as pr_precheck ran it. A commit
+      # made since then that edits a test holds `shared`, and goes back to
+      # pass_counting. Without SHARED_BRANCH it is 0 and reads nothing.
+      # It carries pass_counting's time limit, for the same reason (#3061).
+      shared_tests_counted:
+        type: command
+        command: 'test -n "{{SHARED_BRANCH}}" || exit 0; test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/test-change.sh" || exit 2; SHIRABE_GATE_LOG="{{SESSION_DIR}}/koto-{{SESSION_NAME}}.state.jsonl" SHIRABE_GATE_NAME=shared_tests_counted "{{PLUGIN_ROOT}}/skills/work-on/scripts/test-change.sh" status "{{SESSION_NAME}}"'
+        timeout: 180
     accepts:
       pr_status:
         type: enum
@@ -4940,6 +4950,7 @@ states:
           pr_status: shared
           vars.SHARED_BRANCH:
             is_set: true
+          gates.shared_tests_counted.exit_code: 0
           vars.UNIT_ENDED:
             is_set: false
         context_assignments:
@@ -4948,6 +4959,24 @@ states:
           result_reason: "the plan's run owns the shared pull request"
           result_artifact: ""
           result_record: ""
+      # A test edited since the last count goes back to be counted; 3, a spent
+      # retry budget, ends the run at pass_counting's own edge.
+      - target: pass_counting
+        when:
+          pr_status: shared
+          vars.SHARED_BRANCH:
+            is_set: true
+          gates.shared_tests_counted.exit_code: 1
+          vars.UNIT_ENDED:
+            is_set: false
+      - target: pass_counting
+        when:
+          pr_status: shared
+          vars.SHARED_BRANCH:
+            is_set: true
+          gates.shared_tests_counted.exit_code: 3
+          vars.UNIT_ENDED:
+            is_set: false
       - target: pr_creation
         when:
           pr_status: creation_failed_retry
@@ -7808,7 +7837,11 @@ There is nothing to submit. If it ever holds here, tick again with
 If `SHARED_BRANCH` is set, this child is running on the orchestrator's shared
 branch and the orchestrator owns the PR. Submit `pr_status: shared` — no PR
 creation step is needed here. `shared` advances only when `SHARED_BRANCH` is set;
-a run without it opens its own pull request.
+a run without it opens its own pull request. The `shared_tests_counted` gate counts
+the tests once more: when a commit made since `pr_precheck` edits one, the same
+`pr_status: shared` takes the run back to `pass_counting`, whose directive says how
+the panels judge it. An exit 2 means it couldn't decide: read its message, fix what
+it names, and submit `shared` again.
 
 Otherwise, read `references/phases/phase-6-pr.md` for PR format, pre-PR
 verification, and push instructions.
@@ -8542,31 +8575,9 @@ were required. This is a successful terminal state — it is not a failure.
 
 ## done_blocked
 
-Most runs that end here came through `release_issue`, those the closing check or the
-brief stopped included, and `koto rewind` can't take such a run back to where it was
-blocked: one rewind lands on `release_issue`, whose next tick ends the run here again,
-and a second rewind only returns here. Once the blocker is resolved, start a new run
-on the same branch, under another workflow name to keep this one's record, as the
-skill's **Resume** section says; leave a child of `/execute` to its parent.
-
-The new run counts the files this one left as there before it, and commits this one
-never pushed too while it adds none of its own, so its closing check names them and
-doesn't stop on them. Take what is this work's into the new run's plan, then commit and
-push it through that run. Leave a file whose owner you don't know, and never commit one
-that may hold a credential. Work that is only on this branch doesn't make the issue
-already complete.
-
-At the same commit, a new run under another workflow name doesn't know which checks
-failed or timed out in this one. Name those checks when you report why this run ended,
-and make sure each of them runs in the new run: when it skips one, run that check by
-hand. When the failure was in the change, fix it first.
-
-A blocked fix round is followed by another round, `fix-round.sh start --from` the run it
-was started for, not by a new run. When this branch's pull request has already merged,
-what is left needs a branch and an issue of its own.
-
-A run stopped at `context_injection`, `take_issue` or `result_check` came here directly:
-there one `koto rewind {{SESSION_NAME}}` goes back to that state.
+The run stopped before it finished. How to go on after a stop is in
+`"{{PLUGIN_ROOT}}/skills/work-on/references/after-a-stop.md"`, the only copy: koto shows no
+directive at a terminal state, so SKILL.md has the session read that page.
 
 ## done_waiting
 

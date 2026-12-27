@@ -378,9 +378,9 @@ the shared branch's commits and its `docs/` visibility pass, and whether the
 body records every verification deferral the run carries and has each
 child's re-run lines (`pr_finalization`), the cascade's verdict (`plan_completion`, from the
 `cascade_result.json` that `run-cascade.sh --session` records), the CI and merge
-state, whether GitHub reports the PR `MERGED`, and whether a CI fix changed a
-test no fix round's panels judged (`ci_monitor`, the last through
-`ci-fix-tests.sh`), whether this checkout is closed (`closing_check`) and the
+state, whether GitHub reports the PR `MERGED`, and whether every test the PR
+changes was judged by a child's or a fix round's panels (`ci_monitor`, the last
+through `pr-head-tests.sh`), whether this checkout is closed (`closing_check`) and the
 run-end brief written (`run_brief`), both through `scripts/run-close.sh`, and
 the pause (`PAUSE_BEFORE_FINALIZE`). A failing output check holds the run in its state
 with findings naming the rule; fix the output
@@ -892,7 +892,12 @@ line by `print-exit.sh`:
   coordination PR waits on a human. Either way the closing check and the
   run-end brief come first. A run that saw its merge can still end with
   something left in its checkout, or with no brief: read the result's `left`
-  and `no_brief`. The `merged` terminal is reached only with
+  and `no_brief`. On `outcome=merged`, when the run's
+  `merged_head_unjudged` key exists and `run_brief` didn't already have you do
+  it, run `scripts/pr-head-tests.sh name --session <session> --repo <repos>
+  --head-branch <settled_branch>`, the last two from the run's keys of those
+  names, and name each `untested: <path>` it prints in your final report. The
+  `merged` terminal is reached only with
   `--merge` and only once this run has read the PR as `MERGED`; for
   coordinated that is the coordination PR, whose merge comes **last** and is gated
   on `shirabe validate --merge-gate --mode=ready`. `exit: full-run` on its own
@@ -1073,7 +1078,8 @@ against its chain shape:
      body is ever stamped or edited to mark ownership.
    - **koto context keys** this run's scripts write: `repos` (the write set,
      fixed at start), `home_pr` (only from `held-own.sh`'s output), `waiting`,
-     `expected_head` (only after a successful push), `cascade_result.json`
+     `expected_head` (only after a successful push), `judged_head` (the PR's head
+     when `ci_monitor` last judged its tests), `cascade_result.json`
      (only `run-cascade.sh --session`'s own verdict), `merge_verdict`,
      `seen_merged` (the PR the verdict read as MERGED), `confirm_verdict`,
      `reason`, and `step`; on coordinated, `home_repo`,

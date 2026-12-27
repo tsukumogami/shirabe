@@ -33,6 +33,11 @@
 # again: the row gone, the request abandoned once, the entry there once; asked
 # again for a unit already retired it succeeds and writes nothing, and one that
 # was never held is refused.
+# --not-its keeping a pull request a worker named that isn't its own in
+# coord/not_its.json: by URL, owner/repo#n or a Markdown link, once however it
+# is written, for that worker alone, the record untouched; refused (65) for
+# another shape or a topic no holding has, for a key that isn't a list (2), for
+# a write that fails (11), and by the guard every write has (10).
 #
 # Usage: bash skills/coordinate/scripts/state-holding_test.sh
 set -uo pipefail
@@ -154,6 +159,8 @@ bash "$H" --session "$S2" --topic beta --row-file "$T/beta.json" >/dev/null 2>"$
 S=$S2
 log_ev "$S" directed_transition '{"from":"dispatch","to":"wait"}'
 bash "$H" --session "$S" --topic beta --row-file "$T/beta.json" >/dev/null 2>&1; eq "a directed transition in the run refuses the write" 10 $?
+bash "$H" --session "$S" --topic beta --not-its acme/widgets#22 >/dev/null 2>&1; eq "  ... and --not-its" 10 $?
+koto context exists "$S" coord/not_its.json && bad "  ... which keeps nothing" "$(koto context get "$S" coord/not_its.json)" || ok "  ... which keeps nothing"
 S3=coordinate-roadmap-plugin-system-20260926T100000Z
 log_new "$S3" "$(roadmap_vars plugin-system)"
 log_end "$S2"
@@ -186,6 +193,36 @@ shw --topic beta --row-file "$T/beta-row.json" >/dev/null 2>"$T/err"; eq "a row 
 eq "  ... which lands beside the row, alpha's kept" "$HEAD1|$HEAD2" "$(koto context get "$SH" record/holdings | jq -r 'map(.pushed_head) | join("|")')"
 shw --topic alpha --pushed-head nothex >/dev/null 2>"$T/err"; eq "a malformed head is refused" 65 $?
 shw --topic gamma --pushed-head "$HEAD1" >/dev/null 2>"$T/err"; eq "a topic with no holding is refused" 65 $?
+
+echo "== a named pull request that isn't the worker's (shirabe#3452) =="
+NOT_ITS() { jq -c . "$KOTO_STORE/context/$SH/coord/not_its.json" 2>/dev/null; }
+adds() { grep -c "context add $SH coord/not_its.json" "$KOTO_STORE/calls"; }
+ROWS_BEFORE=$(koto context get "$SH" record/holdings)
+P20='{"worker":"beta","repo":"acme/widgets","number":20}'
+OUT=$(shw --topic beta --not-its https://github.com/acme/widgets/pull/20 2>"$T/err"); rc=$?
+eq "--not-its keeps the pull request against that worker, and prints the session" "0 $SH" "$rc $OUT"
+eq "  ... as {worker, repo, number}" "[$P20]" "$(NOT_ITS)"
+N=$(adds)
+shw --topic beta --not-its Acme/Widgets#20 >/dev/null 2>"$T/err"; rc=$?
+eq "the same one again, by owner/repo#n in another case, writes nothing" "0 [$P20] $N" "$rc $(NOT_ITS) $(adds)"
+shw --topic beta --not-its '[#21](https://github.com/acme/gadgets/pull/21)' >/dev/null 2>"$T/err"; rc=$?
+eq "a Markdown link is read as its URL, and the first is kept" "0 [$P20,{\"worker\":\"beta\",\"repo\":\"acme/gadgets\",\"number\":21}]" "$rc $(NOT_ITS)"
+shw --topic alpha --not-its acme/widgets#20 >/dev/null 2>"$T/err"; rc=$?
+eq "another worker's is an entry of its own" '0 ["beta 20","beta 21","alpha 20"]' "$rc $(NOT_ITS | jq -c 'map("\(.worker) \(.number)")')"
+WAS=$(NOT_ITS)
+for bad in '#20' 20 'acme/widgets' 'https://github.com/acme/widgets/issues/20' ''; do
+    shw --topic beta --not-its "$bad" >/dev/null 2>"$T/err"; eq "'$bad' is refused" 65 $?
+done
+shw --topic gamma --not-its acme/widgets#20 >/dev/null 2>"$T/err"; eq "a topic no holding has is refused" 65 $?
+grep -q "no holding's Worker is gamma" "$T/err" && ok "  ... saying so" || bad "  ... saying so" "$(cat "$T/err")"
+shw --not-its acme/widgets#20 >/dev/null 2>&1; eq "without --topic it is a usage error" 64 $?
+shw --topic beta --not-its acme/widgets#20 --read >/dev/null 2>&1; eq "  ... as it is with another mode" 64 $?
+KOTO_FAIL_ADD=coord/not_its.json shw --topic beta --not-its acme/widgets#22 >/dev/null 2>"$T/err"; eq "a write that fails exits 11" 11 $?
+eq "  ... and none of these changed the key" "$WAS" "$(NOT_ITS)"
+printf '{"worker": "beta"}' | koto context add "$SH" coord/not_its.json
+shw --topic beta --not-its acme/widgets#22 >/dev/null 2>"$T/err"; eq "a key that isn't a list is never overwritten" "2 {\"worker\":\"beta\"}" "$? $(NOT_ITS)"
+eq "the record's rows are untouched" "$ROWS_BEFORE" "$(koto context get "$SH" record/holdings)"
+eq "  ... and GitHub is never edited" "" "$(gh_writes)"
 
 echo "== a worker identity kept beside its row =="
 # niwa's identity for a holding's worker (dispatch-worker.sh --identity),
@@ -612,6 +649,19 @@ hf --topic delta --retire >/dev/null 2>"$T/err"; rc=$?
 [ "$rc" = 0 ] && ok "  ... and one whose cwd is that instance's root" \
     || bad "  ... and one whose cwd is that instance's root" "exit $rc: $(cat "$T/err")"
 nojob 5c6d7e8f
+
+echo "== a dispatch-failed holding whose instance niwa left half made (shirabe#3040) =="
+for st in half-made half-removed; do
+    rm -rf "$T/claude/jobs"
+    retire_seed
+    jq -nc --arg s "$st" '[{name: "tsuku+delta-''0123abcd", path: "/ws/tsuku+delta-''0123abcd", state: $s}]' >"$NIWA_OUT"
+    hf --topic delta --retire >/dev/null 2>"$T/err"; eq "--retire removes it with only a $st instance listed" 0 $?
+done
+retire_seed
+echo '[{"name": "tsuku+delta-''0123abcd", "path": "/ws/tsuku+delta-''0123abcd", "state": "being-made"}]' >"$NIWA_OUT"
+hf --topic delta --retire >/dev/null 2>"$T/err"; eq "--retire exits 2 while niwa is still making its instance" 2 $?
+grep -q "niwa is still making an instance for delta" "$T/err" && ok "  ... saying so" || bad "  ... saying so" "$(cat "$T/err")"
+echo '[]' >"$NIWA_OUT"
 
 echo "== a dispatch-failed holding retired through the session (shirabe#1612) =="
 # Its own roadmap, so no other live run of the same record is in the way.

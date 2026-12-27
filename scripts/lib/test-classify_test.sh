@@ -343,6 +343,66 @@ if command -v jq >/dev/null 2>&1; then
     [ "$STOPPED" -ge 5 ] && ok "the calls that carry the answer stop it ($STOPPED of $CALLS)" \
         || bad "the calls that carry the answer stop it" "$STOPPED of $CALLS exit 2"
 fi
+
+# With the panels' ledger: a test the unit added is compared with what a panel
+# last recorded, and each git call failing leaves the edit listed or exits 2.
+if command -v jq >/dev/null 2>&1; then
+    J="$W/judged"
+    git init -q -b main "$J" && cd "$J" || exit 1
+    git config user.email t@example.com
+    git config user.name t
+    mkdir tests
+    echo base > README
+    git add README && git commit -q -m base
+    J_BASE=$(git rev-parse HEAD)
+    git checkout -q -b unit
+    printf 'one\ntwo\n' > tests/own_test.sh
+    printf 'one\n' > tests/gone_test.sh
+    printf 'one\n' > tests/grows_test.sh
+    git add tests && git commit -q -m "add three"
+    J_AT=$(git rev-parse HEAD)
+    printf 'one\n' > tests/own_test.sh
+    printf 'one\ntwo\n' > tests/grows_test.sh
+    git rm -q tests/gone_test.sh
+    git commit -q -am "change them"
+    J_HEAD=$(git rev-parse HEAD)
+    printf '{"seats":{"scrutiny/completeness":{"judged_at":"%s"}}}\n' "$J_AT" > "$W/ledger.json"
+    printf '{"seats":{"scrutiny/completeness":{"judged_at":"%s"}}}\n' 0123456789abcdef0123456789abcdef01234567 > "$W/ledger_outside.json"
+    echo '[' > "$W/ledger_bad.json"
+    # judged <ledger-file>: each row's label and path, sorted, on one line.
+    judged() { test_classify_unit "$J_BASE" "$J_HEAD" "$RULES" "" "$1" 2>/dev/null | cut -f 1,2 | LC_ALL=C sort | tr '\t\n' ' ;'; }
+    eq "no ledger: the unit's own tests are added" "added tests/grows_test.sh;added tests/own_test.sh;" "$(judged "")"
+    eq "with one: a lost line and a deletion are edits, a gained line isn't" \
+        "added tests/grows_test.sh;edited tests/gone_test.sh;edited tests/own_test.sh;" "$(judged "$W/ledger.json")"
+    eq "a recorded commit outside the history says nothing" "added tests/grows_test.sh;added tests/own_test.sh;" "$(judged "$W/ledger_outside.json")"
+    test_classify_unit "$J_BASE" "$J_HEAD" "$RULES" "" "$W/ledger_bad.json" >/dev/null 2>&1
+    eq "a ledger that doesn't parse: exit 2" 2 $?
+    failing_judged() {
+        : > "$W/calls"
+        (
+            git() {
+                local n=0
+                printf '%s\n' "$*" >> "$W/calls"
+                while read -r _; do n=$((n + 1)); done < "$W/calls"
+                [ "$n" != "$FAIL_AT" ] || return 128
+                command git "$@"
+            }
+            FAIL_AT=$1
+            test_classify_unit "$J_BASE" "$J_HEAD" "$RULES" "" "$W/ledger.json" 2>/dev/null
+        )
+    }
+    failing_judged 0 >/dev/null
+    CALLS=$(wc -l < "$W/calls" | tr -d ' ')
+    k=0 WRONG=""
+    while [ "$k" -lt "$CALLS" ]; do
+        k=$((k + 1))
+        GOT=$(failing_judged "$k")
+        rc=$?
+        [ "$rc" != 2 ] || continue
+        [ "$rc" = 0 ] && [ "$(printf '%s\n' "$GOT" | grep -c '^edited')" -ge 2 ] || WRONG="$WRONG; call $k exits $rc without both edits"
+    done
+    eq "each of the $CALLS git calls failing with a ledger: both edits, or exit 2" "" "$WRONG"
+fi
 cd "$R" || exit 1
 
 echo

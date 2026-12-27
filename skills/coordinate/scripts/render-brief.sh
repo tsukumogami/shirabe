@@ -821,7 +821,7 @@ def bullets($a; $none): if ($a | length) > 0 then ($a | map("- " + .) | join("\n
         + " If it prints `warning=link-failed`, go on: your session is open, and your result carries the warning (see Reporting)." ),
       "",
       ( if .entry_point == "coordinate" then
-          "When your reconcile'"'"'s handover check lists the `no-reports-to` gap, fill it with `<the dispatcher'"'"'s name> at \(.reports_to)`, the address this brief reports to, never a bare name.",
+          "When your reconcile'"'"'s handover check lists the `no-reports-to` gap, fill it with `<the dispatcher'"'"'s name> at \(.reports_to)`, the address this brief reports to, never a bare name. If your invocation carries `--reports-to`, the name is that topic.",
           ""
         else empty end )
     end ),

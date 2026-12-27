@@ -3069,6 +3069,7 @@
       "timing": [
         "work-on:pass_counting",
         "work-on:pr_precheck",
+        "work-on:pr_creation",
         "work-on:ci_pass_counting"
       ],
       "guards": [
@@ -3079,6 +3080,7 @@
       "gates": [
         "work-on:pass_counting:tests_counted",
         "work-on:pr_precheck:tests_still_counted",
+        "work-on:pr_creation:shared_tests_counted",
         "work-on:ci_pass_counting:tests_counted"
       ],
       "withhold": "never",

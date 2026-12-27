@@ -988,7 +988,8 @@ edited_tests() {
     [ -s "$WORK/tc_rules" ] || bash "$PLUGIN_ROOT_PS/skills/work-on/scripts/review-level.sh" rules > "$WORK/tc_rules" \
         || refuse 65 "no rules file to tell test files by"
     awk -F '\t' '$1 == "class" && $2 == "test" && $3 != "" { f = 1 } END { exit !f }' "$WORK/tc_rules" || return 0
-    test_classify_unit "$base" "$HEAD" "$WORK/tc_rules" "$WORK/tc_red" > "$WORK/tc_rows" 2>"$WORK/tc.err" \
+    "$read" "$LEDGER" "$WORK/tc_panels" || refuse 66 "$LEDGER could not be read"
+    test_classify_unit "$base" "$HEAD" "$WORK/tc_rules" "$WORK/tc_red" "$WORK/tc_panels" > "$WORK/tc_rows" 2>"$WORK/tc.err" \
         || refuse 65 "could not classify the change's test files: $(head -n 1 "$WORK/tc.err")"
     awk -F '\t' -v OFS='\t' '$1 == "edited" { print $2, $3 }' "$WORK/tc_rows" > "$WORK/tc_edited"
     cat "$WORK/tc_edited" "$WORK/tc_obs" > "$WORK/tc_items"

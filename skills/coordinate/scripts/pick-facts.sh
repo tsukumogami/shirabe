@@ -222,6 +222,19 @@
 # entry. It isn't a record key, so a carry leaves it and the successor
 # lists its entries once.
 #
+# The open pull requests. What the refresh listed also goes in the context key
+# coord/open_prs.json, for wait-watch.sh --check, which names a pull request a
+# worker's message named until a list read after that message leaves it out
+# (shirabe#3452): {"<owner>/<repo>" in lower case: {at, open}}, `open` the
+# numbers and `at` the run's log's last sequence number just before the lists
+# were read. A repository of the run the refresh had no reason to list gets one
+# list of its own (worker-join.sh wj_open_prs), after every other read of the
+# visit and only in what is left of the step's read budget. A repository with
+# no good list this visit keeps the entry it had. None of this reaches the
+# facts or the verdict: a read or a write that fails is at most one line on
+# stderr. Like the slice, a value equal to the stored one isn't written again.
+# It isn't a record key, so a carry leaves it.
+#
 # The runs that failed. koto runs this in the background with a limit of 300
 # seconds and starts it again on the tick after a run that ended badly. With
 # --give-up, which the template passes, the run after MAX_TRIES of them in one
@@ -268,7 +281,8 @@
 # gh pr list --repo <repo> --state open --limit 1000 per repository the
 # holdings with a branch name, and gh pr view <n> --repo <repo> per linked
 # pull request those lists leave out. A refresh read that fails is never a
-# failed visit: the holdings it covers read stale.
+# failed visit: the holdings it covers read stale. Last, one such list for each
+# of the host and the holdings' repositories the refresh didn't list.
 set -uo pipefail
 
 PROG=pick-facts
@@ -342,6 +356,18 @@ printf '%s\n' "$l3" > "$T/decisions.json"
 printf '%s\n' "$l4" > "$T/landed.json"
 [ -s "$T/rec.json.identity" ] || echo '{}' > "$T/rec.json.identity"
 reading pull-requests-and-workers
+# Where the run's log stands before the pull request lists are read: a message
+# after this one may name a pull request they are too old to hold. koto numbers
+# a log's events from 1 without a gap, so this count is the last one's number,
+# which --check compares with a message's. Empty when nothing is kept: no
+# session (a test run), --no-seal, no holding, or a log that can't be read.
+OPEN_SESSION=${RS_SESSION:-$SESSION} OPEN_AT=
+if [ -n "$OPEN_SESSION" ] && [ "$NO_SEAL" != 1 ] && jq -e 'length > 0' "$T/holdings.json" > /dev/null; then
+    OPEN_AT=$(bash "$HERE/coord-log.sh" count --session "$OPEN_SESSION" 2> "$T/open.err") && [[ $OPEN_AT =~ ^[0-9]+$ ]] || {
+        OPEN_AT=
+        printf '%s: the open pull requests are not kept this visit: %s\n' "$PROG" "$(head -1 "$T/open.err" | lib_scrub)" >&2
+    }
+fi
 lib_parked "$T/holdings.json" "$T/counted.json" "$T/rec.json.identity" || lib_die2 "the holdings could not be counted"
 # A holding paired by its topic alone with one storable row keeps that row's
 # identity from now on (lib_parked's <out>.store), so the next read pairs it
@@ -877,4 +903,31 @@ if [ "$NO_SEAL" != 1 ] && [ -n "$SESSION" ]; then
         || "$KOTO" context add "$SESSION" coord/pick_slice.json --from-file "$T/pick_slice.json" >/dev/null \
         || lib_die2 "koto context add coord/pick_slice.json failed"
 fi
+
+# open_prs_keep: coord/open_prs.json, from the refresh's lists and one more for
+# each repository of the run it didn't list. An earlier value that is missing,
+# can't be read or isn't an object is started again: --check then shows a name
+# too many, never one too few.
+open_prs_keep() {
+    wj_open_prs "$T/counted.json.refresh.lists" \
+        "$(jq -c --arg h "${REPO:-}" '[$h, (.[] | .repo // empty | strings)] | map(select(. != ""))' "$T/holdings.json")" "$T/open.json" || return 1
+    jq -e 'length > 0' "$T/open.json" > /dev/null || return 0
+    "$KOTO" context get "$OPEN_SESSION" coord/open_prs.json < /dev/null 2>/dev/null > "$T/open.was" || : > "$T/open.was"
+    jq -c -n --rawfile was "$T/open.was" --slurpfile open "$T/open.json" --argjson at "$OPEN_AT" \
+        '(try ($was | fromjson) catch null | if type == "object" then . else {} end)
+            + ($open[0] | map_values({at: $at, open: .}))' > "$T/open.new" || return 1
+    ! cmp -s "$T/open.was" "$T/open.new" || return 0
+    "$KOTO" context add "$OPEN_SESSION" coord/open_prs.json --from-file "$T/open.new" < /dev/null > /dev/null
+}
+# Here, with every other read of the visit made, since a slow list would hold
+# those up. The step's read budget counts from the refresh, so what they took
+# is gone from it, and on a slow visit no list is read here: the names in those
+# repositories then all stay.
+if [ -n "$OPEN_AT" ]; then
+    reading pull-requests-and-workers
+    open_prs_keep 2> "$T/open.err" \
+        || printf '%s: coord/open_prs.json was not written, so --check goes by the earlier lists: %s\n' "$PROG" "$(head -1 "$T/open.err" | lib_scrub)" >&2
+    reading the-writes-of-the-facts
+fi
+
 lib_emit pick_facts "$VERDICT" coord/pick.json "$T/pick.json"
