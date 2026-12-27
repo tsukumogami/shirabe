@@ -27,6 +27,7 @@
 # Bash 3.2: no associative arrays, no mapfile.
 
 set -uo pipefail
+. "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 
 SCRIPT_DIR=$(CDPATH='' cd "$(dirname "$0")" && pwd)
 REPO_ROOT=$(CDPATH='' cd "$SCRIPT_DIR/../../.." && pwd)
@@ -45,7 +46,7 @@ if [ ! -f "$GATE" ]; then
 fi
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/required-checks-test.XXXXXX") || exit 1
-trap 'rm -rf "$T"' EXIT
+ktg_on_exit 'rm -rf "$T"'
 mkdir -p "$T/bin" || exit 1
 
 SHA=1111111111111111111111111111111111111111

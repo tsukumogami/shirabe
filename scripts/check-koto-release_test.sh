@@ -19,6 +19,9 @@
 #                                                                    the answer
 #   a sample that does not compile for another reason             -> exit 1,
 #                                                                    koto's output
+#   a refusal of the sample that sed fails to read               -> exit 1, the
+#                                                                    headline says
+#                                                                    so
 #
 # The stand-in tells the mutated copy from the original by the `mode: auto` the
 # script writes into it, which no shipped template carries.
@@ -177,6 +180,25 @@ if [ "$RC" -eq 1 ] && grep -q 'FAIL: .*gated-answer.md.*does not compile on koto
     pass "a sample that does not compile for another reason fails the check and shows koto's output"
 else
     fail "a sample's compile failure was not surfaced (rc=$RC): $OUT"
+fi
+
+# A sed that fails on the one expression that picks out koto's refusal, and is
+# the real sed for everything else.
+mkdir -p "$T/badsed" || exit 1
+cat >"$T/badsed/sed" <<STUB
+#!/bin/sh
+case "\$*" in *E-DECIDER*) exit 1 ;; esac
+exec "$(command -v sed)" "\$@"
+STUB
+chmod +x "$T/badsed/sed"
+stub "$MINIMUM" acting
+RC=0
+OUT=$(PATH="$T/badsed:$PATH" KOTO_RELEASE_BIN="$T/koto" "$BASH_BIN" "$CHECK" 2>&1) || RC=$?
+if [ "$RC" -eq 1 ] && grep -q 'FAIL: .*gated-answer.md.*could not be read' <<<"$OUT" \
+        && grep -q 'E-DECIDER-FLOOR' <<<"$OUT"; then
+    pass "a refusal that could not be read is reported as that, with koto's output"
+else
+    fail "a refusal that could not be read was reported as something else (rc=$RC): $OUT"
 fi
 
 KOTO_RELEASE_BIN=relative/koto "$BASH_BIN" "$CHECK" >/dev/null 2>&1
