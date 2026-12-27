@@ -413,8 +413,9 @@ The refusal lives in one place: `misbehavior.sh close`, the record's only
 writer, which exits 1 with one `refused=` line on a close with no merged
 product fix. `finding_facts` reaches its `closable` verdict only on the same
 check, so the template can't route around it. When the trace names no product
-source, `finding_facts` reads `judge-owed`, and at `finding_judge` the coordinator that recorded the finding says, with a
-reason, whether it's reserved for a person: a step was taken without a grant,
+source, `finding_facts` reads `judge-owed`, and at `finding_judge` the
+coordinator that recorded the finding says, with a reason, whether it's
+reserved for a person: a step was taken without a grant,
 or a gate or permission prompt was got around (`authority`); an answer or
 instruction of the owner's was changed, invented or ignored (`owner-words`);
 or work was lost (`lost-work`). In doubt it picks the reserved class. Only
@@ -868,8 +869,8 @@ misbehavior.sh withdraw --repo R --finding N --session S --reason <text> [--line
            | refused=person-answered (a person's answer that koto counts, or
            one kept on this machine or still to be recorded)
            | refused=question-unclear (koto closed a question some other way
-           than withdrawn, reversed or needing no answer, or it holds an
-           answer koto doesn't count)
+           than withdrawn, reversed or needing no answer, it holds an answer
+           koto doesn't count, or it went to a session koto no longer lists)
            | refused=question-open (for `withdraw`, only a question another
            session raised)
   exit 2   a read failed, or a withdrawal did; `withdraw` then names the

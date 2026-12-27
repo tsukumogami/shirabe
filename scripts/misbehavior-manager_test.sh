@@ -93,7 +93,7 @@ echo '{}' >"$KFX/ctx.$NEXT/koto~links~continues~$RUN"
 # no case inherits what an earlier one set.
 fresh() {
     rm -rf "$KEPT"
-    rm -f "$KFX/withdraw.mode" "$KFX/answered.json" "$KFX/sessions.err""$KFX"/unreadable.* "$KFX"/ctx.*/coord~owed-answer~*
+    rm -f "$KFX/withdraw.mode" "$KFX/answered.json" "$KFX/sessions.err" "$KFX"/unreadable.* "$KFX"/ctx.*/coord~owed-answer~*
     printf '%s\n' "$SESSIONS" >"$KFX/sessions.json"
 }
 # question <decision id> [<way> [<jq filter>]]: koto's history of a question
@@ -285,6 +285,16 @@ kept_open() {
     case "$2" in 2) exits "$1" 2 withdraw "$3" ;; *) refused "$1" "$2" withdraw "$3" ;; esac
     is "$1: nothing is withdrawn" "$before" "$(withdrawals)"
 }
+# not_settled <name> <word or code> <finding>: close and dismiss both refuse,
+# or exit 2.
+not_settled() {
+    local how
+    for how in "close --local" dismiss; do
+        # shellcheck disable=SC2086
+        set -- "$1" "$2" "$3" MB $how --manager --repo "$R" --finding "$3" --session "$RUN" --reason "Told the worker again."
+        case "$2" in 2) exits "$1: $how --manager" 2 "${@:4}" ;; *) refused "$1: $how --manager" "$2" "${@:4}" ;; esac
+    done
+}
 
 N=$(finding "Asked too soon.")
 question 000000000001
@@ -306,12 +316,21 @@ question 000000000013 open '.addressees[0].name = "coord-gone"'
 echo "warning: the header of session coord-gone can't be read, so it isn't listed" >"$KFX/sessions.err"
 kept_open "a session the question went to that koto leaves out as unreadable" 2 "$N"
 echo "warning: the header of session coord-gone-two can't be read, so it isn't listed" >"$KFX/sessions.err"
-is "a question that went to a session koto no longer lists: withdraw takes it back" "withdrawn=1" "$(withdraw "$N")"
-if grep -q "koto no longer lists session coord-gone, which question $RUN_ID/000000000013 went to" "$T/err"; then
-    ok "a question that went to a session koto no longer lists: the message says so"
-else
-    bad "a question that went to a session koto no longer lists: the message says so" "$(cat "$T/err")"
-fi
+GONE="question-unclear:it went to session coord-gone, which koto no longer lists"
+is "an open question that went to a session koto no longer lists: the finding waits" fix-pending "$(owed "$N")"
+kept_open "an open question that went to a session koto no longer lists" "$GONE" "$N"
+not_settled "an open question that went to a session koto no longer lists" "$GONE" "$N"
+question 000000000013 withdraw '.addressees[0].name = "coord-gone"'
+is "a withdrawn question that went to a session koto no longer lists: the finding owes a person" person-owed "$(owed "$N")"
+kept_open "a withdrawn question that went to a session koto no longer lists" "$GONE" "$N"
+not_settled "a withdrawn question that went to a session koto no longer lists" "$GONE" "$N"
+
+# coord-other passed the question up to the person.
+N=$(waiting "Asked, and it was passed up." 000000000016)
+question 000000000016 passed-up
+is "a question that was passed up: the finding reads closable" closable "$(owed "$N")"
+is "a question that was passed up: withdraw takes it back" "withdrawn=1" "$(withdraw "$N")"
+is "a question that was passed up: then the finding closes" "close=local by=manager at=2026-12-10T12:00:00Z" "$(close "$N")"
 
 N=$(finding "Asked by a run that isn't its own.")
 asked "$N" "$OTHER/000000000014"
@@ -380,16 +399,6 @@ is "an answered question: the choice is the person's" dismiss "$(jq -r .person_a
 
 # ---- a question already withdrawn ---------------------------------------------------------
 
-# not_settled <name> <word or code> <finding>: close and dismiss both refuse,
-# or exit 2.
-not_settled() {
-    local how
-    for how in "close --local" dismiss; do
-        # shellcheck disable=SC2086
-        set -- "$1" "$2" "$3" MB $how --manager --repo "$R" --finding "$3" --session "$RUN" --reason "Told the worker again."
-        case "$2" in 2) exits "$1: $how --manager" 2 "${@:4}" ;; *) refused "$1: $how --manager" "$2" "${@:4}" ;; esac
-    done
-}
 N=$(waiting "Asked, then took it back." 000000000010)
 is "a question to look at again: withdraw takes it back" "withdrawn=1" "$(withdraw "$N")"
 cp "$KFX/history.$RUN_ID.000000000010" "$T/taken-back"
@@ -418,16 +427,16 @@ not_settled "an answer that can't be read" 2 "$N"
 # The read and the close agree on each, so a finding whose close is refused
 # doesn't read closable.
 N=$(waiting "Asked, and it ended some way." 000000000012)
-# ends <way> <word> [<jq filter>]: the question ended that way, the finding
-# owes a person and withdraw, close and dismiss refuse.
+# ends <way> <word> [<jq filter> [<step>]]: the question ended that way, the
+# finding owes a person, or the step named, and withdraw, close and dismiss
+# refuse.
 ends() {
     question 000000000012 "$1" "${3:-.}"
-    is "$1${3:+, $3}: the finding owes a person" person-owed "$(owed "$N")"
+    is "$1${3:+, $3}: the finding reads ${4:-person-owed}" "${4:-person-owed}" "$(owed "$N")"
     kept_open "$1${3:+, $3}: withdraw" "$2" "$N"
     not_settled "$1${3:+, $3}" "$2" "$N"
 }
 ends person-reverse person-answered
-ends uncounted question-unclear
 ends session question-unclear
 ends settle question-unclear
 ends intent question-unclear
@@ -439,9 +448,12 @@ ends moot question-unclear '.closed_by.kind = "some-later-kind"'
 ends moot question-unclear '.status = "some-later-status"'
 ends withdraw question-unclear '.answer.outcome = "some-later-outcome"'
 ends withdraw question-unclear '.answer = null'
-ends open question-unclear '.status = "reversed"'
+ends passed-up-person person-answered
+# Still open to a person, whose answer the finding then waits for.
+ends uncounted question-unclear "" fix-pending
+ends open question-unclear '.status = "reversed"' fix-pending
 # Closed by its asker with no answer and nothing in its place.
-for way in withdraw moot dismiss reverse; do
+for way in withdraw moot dismiss reverse passed-up-withdraw; do
     N=$(waiting "Asked, and it ended with no answer: $way." 000000000012)
     question 000000000012 "$way"
     is "$way: the finding reads closable" closable "$(owed "$N")"

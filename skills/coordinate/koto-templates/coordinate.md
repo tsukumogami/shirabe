@@ -6453,9 +6453,10 @@ close or dismissal of yours holds `closer: manager`, who, the class and the
 reason. `person-answered` means a question about the finding already has a
 person's answer, though the read may not have shown it, and
 `question-unclear` that koto's record doesn't say whether a person settled
-one; your own judgment no longer closes the finding then. A `withdraw` that stopped part way, or a run that
-stopped before its close, goes on from there when you run it again. A product
-or local close also closes the issue
+one, or that one went to a session koto no longer lists; your own judgment no
+longer closes the finding then. A `withdraw` that stopped part way, or a run
+that stopped before its close, goes on from there when you run it again. A
+product or local close also closes the issue
 as completed, and a dismissal closes it as not planned. A stopgap's rule row
 ends only once a published release holds the fix and the running version is
 at or past it; until then `stopgaps` prints `keep=`, and the finding reads

@@ -493,7 +493,8 @@ def mb_manager_step($c; $pending):
 #   here      whether every question to a person still open was raised by the
 #             reader or a session it continues
 #   answered  whether any of them ended `answered` or `unclear`
-#             (mb_question_end), so the reader's own judgment can't settle it
+#             (mb_question_end) or went to a session koto no longer lists, so
+#             the reader's own judgment can't settle it
 #   manager   whether the reader recorded the finding and isn't its subject
 # In this order: closable, stopgap-live, ask-expired, ask-owed, judge-owed,
 # person-owed, ask-pending, fix-pending, settled.

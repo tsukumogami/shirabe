@@ -207,11 +207,13 @@
 # stops part way it names what it already took back, and run again it goes on
 # from there. close and dismiss look again, at every question this run or one
 # it continues raised, open or not; the read's `owed` looks only at koto's
-# history of each, so it can say closable for a finding they then refuse. Only
-# an answer koto counts, given by a person, is a person's answer. A question
-# that was withdrawn, reversed or closed as needing no answer has none; one
-# closed any other way, or holding an answer koto doesn't count, stops the
-# close as `question-unclear`. These four refuse with, among others: `not-recorder`;
+# history of each and at whether koto still lists the sessions it went to, so
+# it can say closable for a finding they then refuse. Only an answer koto
+# counts, given by a person, is a person's answer. A question that was
+# withdrawn, reversed or closed as needing no answer has none; one closed any
+# other way, one holding an answer koto doesn't count, or one that went to a
+# session koto no longer lists, stops the close as `question-unclear`. These
+# four refuse with, among others: `not-recorder`;
 # `own-finding`, the finding is about this run or one it continues;
 # `lineage-unknown`, a run this one continues is gone from koto, so that can't
 # be told; `product-source`; `no-account`; `ask-pending`; `judged`;
@@ -704,15 +706,26 @@ question_end() {
     { IFS= read -r END; IFS= read -r WHY; } <"$T/end.txt"
 }
 
+# went_to <history file> <identity>: leave in $T/asked.txt the sessions the
+# question was addressed to, one name a line.
+went_to() {
+    jq -r '.addressees[] | select(.kind == "session") | .name | strings' "$1" >"$T/asked.txt" 2>/dev/null \
+        || die_read "whom question $2 was addressed to can't be read"
+}
+
+# left_out <session>: 0 when koto left the session out of its list because it
+# can't read it. Needs find_session's read of the list.
+left_out() { grep -qF " $1 " "$T/klist.err"; }
+
 # question_state <ask file> <0|1> <out>: where a question to a person stands,
 # one object: `state` as mb_owed takes it; `here`, whether the question is one
 # --session raised, or with 1 one raised by a session it continues, so koto
 # can say how it stands; `answered`, whether it ended `answered` or `unclear`
-# (mb_question_end); `raiser` and `identity`, for one that is here; and for a
-# bound answer its `decision` and `choice`. A koto read that fails ends the
-# read.
+# (mb_question_end) or went to a session koto no longer lists; `raiser` and
+# `identity`, for one that is here; and for a bound answer its `decision` and
+# `choice`. A koto read that fails ends the read.
 question_state() {
-    local ask=$1 out=$3 q ref qid as aid answered=false open
+    local ask=$1 out=$3 q ref qid as aid answered=false open s
     echo '{"state": "unbound"}' >"$out"
     q=$(jq -r '.question // ""' "$ask") || die_read "a question to a person can't be read"
     [ "$(jq -r '.outcome // ""' "$ask")" = raised ] && [[ $q =~ ^[0-9a-f]{16}/[0-9]{12}$ ]] || return 0
@@ -725,6 +738,11 @@ question_state() {
         || die_read "koto decisions history $RAISER_ID/$qid: $(koto_err)"
     question_end "$T/history.json" "$RAISER_ID/$qid"
     case "$END" in answered|unclear) answered=true ;; esac
+    went_to "$T/history.json" "$RAISER_ID/$qid"
+    while IFS= read -r s; do
+        find_session "$s"
+        [ -n "$FOUND_ID" ] || left_out "$s" || answered=true
+    done <"$T/asked.txt"
     open=$(jq '.open' "$T/history.json")
     jq -n --arg s "$([ "$open" = true ] && echo open || echo unbound)" --argjson a "$answered" \
         --arg n "$RAISER_NAME" --arg i "$RAISER_ID/$qid" \
@@ -1907,33 +1925,35 @@ look_at() {
 # look_for_answer <identity>: refuse when anything says a person has answered
 # the question, or whether one has can't be told: koto's history of it, an
 # answer shirabe keeps on this machine, or one still owed to koto by this run,
-# a run it continues or a session the question was addressed to. A session
-# koto no longer lists can't be looked in, which a line on stderr says; one it
-# leaves out because it can't read it ends the read, as any look that fails
-# does. A question another session raised has no identity here, and there is
-# nothing to look at. Needs load_lineage.
+# a run it continues or a session the question was addressed to. One koto no
+# longer lists refuses the close, since an answer it still owed can't be
+# looked for; one it leaves out because it can't read it ends the read, as any
+# look that fails does. A question another session raised has no identity
+# here, and there is nothing to look at. Needs load_lineage.
 look_for_answer() {
-    local id=$1 s
+    local id=$1 s gone=
     [ -n "$id" ] || return 0
     look_at "$id"
     if kept_answer "$id"; then refuse_answered "$id, kept on this machine"; fi
-    jq -r '.addressees[] | select(.kind == "session") | .name | strings' "$T/look.json" >"$T/asked.txt" 2>/dev/null \
-        || die_read "whom question $id was addressed to can't be read"
+    went_to "$T/look.json" "$id"
     cut -f4 "$T/lineage.tsv" | sort -u - "$T/asked.txt" >"$T/runs.txt"
     while IFS= read -r s; do
         find_session "$s"
         if [ -z "$FOUND_ID" ]; then
-            ! grep -qF " $s " "$T/klist.err" || die_read "koto can't read session $s: $(tr '\n' ' ' <"$T/klist.err" | cut -c1-300)"
-            echo "$PROG: koto no longer lists session $s, which question $id went to, so an answer it still owed can't be looked for" >&2
+            ! left_out "$s" || die_read "koto can't read session $s: $(tr '\n' ' ' <"$T/klist.err" | cut -c1-300)"
+            gone=$s
             continue
         fi
-        # `koto context exists` exits 1 for a failed read too, so the keys are listed.
+        # The keys are listed, so that a missing key and a failed read can be told apart.
         koto context list "$FOUND_NAME" --prefix "coord/owed-answer/$id.json" >"$T/owed.json" 2>"$T/koto.err" </dev/null \
             || die_read "koto context list $FOUND_NAME: $(koto_err)"
         if holds "the keys of $FOUND_NAME" 'if type == "array" then length > 0 else error("no list") end' "$T/owed.json"; then
             refuse_answered "$id, still to be recorded in session $FOUND_NAME"
         fi
     done <"$T/runs.txt"
+    [ -n "$gone" ] || return 0
+    END=unclear WHY="it went to session $gone, which koto no longer lists"
+    refuse_ended "$id"
 }
 
 # mode_withdraw: take back the finding's open questions to a person, once the
