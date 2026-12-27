@@ -93,6 +93,9 @@ mkfix() {
     cd "$dir" || exit 2
     git init -q -b main .
     mkdir -p .claude/shirabe-extensions .github/workflows .github/actions/setup tools/prep scripts/ci src docs
+    # The lookup reads in it which paths the tree's own runner protects.
+    mkdir -p scripts/lib
+    cp "$SCRIPT_DIR/../../../scripts/lib/suite-run.sh" scripts/lib/
     # In the working tree a unit only says that it ran there.
     cat > scripts/run-suites.sh <<'EOF'
 #!/bin/sh
@@ -158,9 +161,10 @@ map_edit() { jq "$1" "$MAP" > "$WORKDIR/map.new" && cat "$WORKDIR/map.new" > "$M
 # list_edit <sed expression>: edit the suite list in the working tree.
 list_edit() { sed "$1" "$LIST" > "$WORKDIR/list.new" && cat "$WORKDIR/list.new" > "$LIST"; }
 
-# commit [<message>]: a new head, with a change that selects every unit.
+# commit [<message>]: a new head, with a change that selects every unit. With
+# AS_IS=1 it holds what the tree holds and no edit of its own.
 commit() {
-    echo "change $RANDOM" >> src/main.txt
+    [ "${AS_IS:-0}" = 1 ] || echo "change $RANDOM" >> src/main.txt
     git add -A && git commit -q -m "${1:-change}"
 }
 
@@ -357,7 +361,17 @@ widen
 printf 'demo\tdocs/**\n' >> scripts/ci/skill-paths.tsv
 route_case "the skill-paths table changed beside the unit" 5 "hosted_of_record"
 
+# The runner skips no entry when the change touches its list, so the hosted
+# job runs alpha though no changed path is under alpha's own paths.
+fresh widen-only
+widen
+AS_IS=1 route_case "a path added and nothing else changed" 5 "verification_status: hosted_of_record"
+
 echo "--- the route: what keeps it closed"
+# The map is neither a path the runner protects nor under alpha's own.
+fresh map-only
+map_edit '(.coverage[] | select(.id == "alpha") | .paths) += ["docs/**"]'
+AS_IS=1 route_case "a path added in the map alone and nothing else changed" 1 "no job a pull request starts for this change runs unit alpha"
 fresh narrowed
 map_edit '(.coverage[] | select(.id == "alpha") | .paths) = ["src/**"]'
 list_edit 's/^alpha | pr,push | src\/\*\*,scripts\/alpha.sh/alpha | pr,push | src\/**/'
