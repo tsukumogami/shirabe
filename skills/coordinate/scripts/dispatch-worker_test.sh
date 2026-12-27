@@ -282,10 +282,25 @@ EOF
 
 cat >"$BIN/niwa" <<'EOF'
 #!/usr/bin/env bash
+# leave_rows: add the rows of $ST/left.json to the listing; a file that isn't
+# a JSON array becomes the listing, which then can't be read.
+leave_rows() {
+    if jq -e 'type == "array"' "$ST/left.json" >/dev/null 2>&1; then
+        jq -c --slurpfile l "$ST/left.json" '. + $l[0]' "$ST/sessions.json" >"$ST/s.tmp" && mv "$ST/s.tmp" "$ST/sessions.json"
+    else
+        cp "$ST/left.json" "$ST/sessions.json"
+    fi
+}
 case "$1" in
     list)
         echo "niwa list" >>"$ST/calls.log"
         [ "${NIWA_LIST_FAIL:-}" = 1 ] && exit 1
+        # NIWA_LIST_AT=<n> is the one read, counted from the first, that
+        # fails, or that shows $ST/at.json when there is one.
+        if [ -n "${NIWA_LIST_AT:-}" ] && [ "$(grep -c '^niwa list' "$ST/calls.log")" = "$NIWA_LIST_AT" ]; then
+            [ -f "$ST/at.json" ] || exit 1
+            cat "$ST/at.json"; exit 0
+        fi
         cat "$ST/sessions.json"
         ;;
     authority)
@@ -422,6 +437,15 @@ case "$1" in
                 exit 1
                 ;;
             hang) sleep 30 ;;
+            # fail-left exits 1 leaving the rows of $ST/left.json listed;
+            # hang-left leaves them when the deadline's TERM stops it.
+            fail-left) leave_rows; exit 1 ;;
+            hang-left)
+                sleep 30 &
+                hung=$!
+                trap 'leave_rows; kill "$hung"; exit 143' TERM
+                wait "$hung"
+                ;;
         esac
         ;;
     *) exit 64 ;;
@@ -572,6 +596,7 @@ reset() {
     export NIWA_MODE=ok NIWA_NAME=plugin_api-1a2b3c4d
     unset NIWA_LIST_FAIL KOTO_CREATE_FAIL RECORD_READ_MODE RECORD_WRITE_MODE DISPATCH_DEADLINE_SECS NIWA_HELP RECORD_ADDRESS RECORD_ROLE RECORD_STATE_MODE RECORD_WORK RECORD_DONE_MODE KOTO_LEG_PUT_FAIL KOTO_ATTACH_FAIL KOTO_ABANDON_FAIL NIWA_HID NIWA_NO_HID NIWA_DID RECORD_IDENTITY_MODE
     unset CL_SCOPE CL_NAME CL_REPO CL_FACTS_RC
+    unset NIWA_LIST_AT
     unset NIWA_AUTH NIWA_AUTH_GRANT NIWA_AUTH_REASONS NIWA_LOOKUP_SECONDS DISPATCH_POSTURE_SECONDS
 }
 # auth_calls: how many `niwa authority check` calls the run made.
@@ -1243,14 +1268,100 @@ eq  "resume, launched: no launch" 0 "$(grep -c '^niwa dispatch' "$ST/calls.log")
 eq  "resume, launched: row dispatched" dispatched "$(row dispatch_status)"
 fi
 
+# leg_view <request> <disposition> <bound child as JSON>: what koto answers for
+# a request whose one leg is scope.
+leg_view() {
+    jq -nc --arg r "$1" --arg d "$2" --argjson c "$3" \
+        '{request_id: $r, request_state: "open", legs: {scope: {name: "scope", disposition: $d, bound_child: $c}}}' >"$ST/request_get.json"
+}
 if section "scope" "a resumed dispatching row, not launched"; then
 reset "$INPUT_SCOPE"
 printf '%s' '{"dispatch_status":"dispatching","return_path":"leg req_9:scope","worker":"plugin-api","repo":"acme/widgets","mode":"--auto --intent=continue"}' >"$ST/rows/plugin-api.json"
+leg_view req_9 open null
 OUT=$(run 2>/dev/null); RC=$?
 eq  "resume, not launched: exit 0" 0 "$RC"
 eq  "resume, not launched: one launch" 1 "$(grep -c '^niwa dispatch' "$ST/calls.log")"
 lacks "resume, not launched: reuses the recorded request" "$(calls)" "koto request create"
 has "resume, not launched: prompt uses the recorded leg" "$(cat "$ST/prompt")" "--koto-leg=req_9:scope"
+
+# No worker is listed, but its leg was bound or resolved: one started, so the
+# row is settled and nothing is launched, then or on the next run.
+GONE='{"dispatch_status":"dispatching","return_path":"leg req_9:scope","worker":"plugin-api","repo":"acme/widgets","mode":"--auto --intent=continue"}'
+for leg in 'open "scope-plugin-api"' 'resolved "scope-plugin-api"' 'resolved null'; do
+    reset "$INPUT_SCOPE"
+    printf '%s' "$GONE" >"$ST/rows/plugin-api.json"
+    leg_view req_9 "${leg%% *}" "${leg#* }"
+    eq  "resume, worker gone, leg $leg: no marker names a session" no "$([ -e "$ST/ctx/coord/dispatch_owed/plugin-api.json" ] && echo yes || echo no)"
+    OUT=$(run 2>"$T/err"); RC=$?
+    lacks "resume, worker gone, leg $leg: no empty session name printed" "$OUT $(cat "$T/err")" "session="
+    has "resume, worker gone, leg $leg: says its result waits for the owner" "$(cat "$T/err")" "a result it promotes will wait for the owner to accept it"
+    eq  "resume, worker gone, leg $leg: settled, no launch" "0 already-dispatched dispatched 0" "$RC $OUT $(row dispatch_status) $(grep -c '^niwa dispatch' "$ST/calls.log")"
+    OUT=$(run 2>/dev/null); RC=$?
+    eq  "resume, worker gone, leg $leg: a further run launches none" "0 already-dispatched 0" "$RC $OUT $(grep -c '^niwa dispatch' "$ST/calls.log")"
+done
+
+# An instance with no recorded session whose leg is bound: its worker started.
+reset "$INPUT_SCOPE"
+printf '%s' "$GONE" >"$ST/rows/plugin-api.json"
+jq -nc --arg n "ws+$NIWA_NAME" '[{name: $n, path: "/p"}]' >"$ST/sessions.json"
+leg_view req_9 open '"scope-plugin-api"'
+OUT=$(run 2>/dev/null); RC=$?
+eq  "resume, no session recorded, leg bound: settled, no launch" "0 already-dispatched dispatched 0" "$RC $OUT $(row dispatch_status) $(grep -c '^niwa dispatch' "$ST/calls.log")"
+
+# A leg that can't say: koto fails, doesn't hold the request, answers no JSON
+# or no legs, leaves out who bound the leg, the request is closed, or the leg
+# was abandoned unbound.
+for leg in fail missing junk empty no-bound-child closed abandoned; do
+    reset "$INPUT_SCOPE"
+    printf '%s' "$GONE" >"$ST/rows/plugin-api.json"
+    case "$leg" in
+        fail) printf 1 >"$ST/request_get.rc" ;;
+        missing) printf 2 >"$ST/request_get.rc" ;;
+        junk) printf 'not json' >"$ST/request_get.json" ;;
+        empty) printf '{}' >"$ST/request_get.json" ;;
+        no-bound-child)
+            leg_view req_9 open null
+            jq -c 'del(.legs.scope.bound_child)' "$ST/request_get.json" >"$ST/r" && mv "$ST/r" "$ST/request_get.json"
+            ;;
+        closed)
+            leg_view req_9 open null
+            jq -c '.request_state = "closed"' "$ST/request_get.json" >"$ST/r" && mv "$ST/r" "$ST/request_get.json"
+            ;;
+        abandoned) leg_view req_9 abandoned null ;;
+    esac
+    run >/dev/null 2>"$T/err"; RC=$?
+    eq  "resume, worker gone, leg unknown ($leg): exit 6, no launch" "6 dispatching 0" "$RC $(row dispatch_status) $(grep -c '^niwa dispatch' "$ST/calls.log")"
+    has "resume, worker gone, leg unknown ($leg): names the leg" "$(cat "$T/err")" "its leg req_9:scope can't be read or ended unbound"
+    has "resume, worker gone, leg unknown ($leg): says to abandon the request" "$(cat "$T/err")" "abandon its request if it has one"
+    rm -f "$ST/request_get.rc" "$ST/request_get.json"
+done
+
+# A listing that can't be read launches nothing, though the leg is open.
+reset "$INPUT_SCOPE"
+printf '%s' "$GONE" >"$ST/rows/plugin-api.json"
+leg_view req_9 open null
+export NIWA_LIST_FAIL=1
+run >/dev/null 2>"$T/err"; RC=$?
+eq  "resume, unreadable listing, leg open: exit 6, no launch" "6 dispatching 0" "$RC $(row dispatch_status) $(grep -c '^niwa dispatch' "$ST/calls.log")"
+has "resume, unreadable listing, leg open: says so" "$(cat "$T/err")" "niwa list can't be read"
+unset NIWA_LIST_FAIL
+fi
+
+if section "deliver" "a resumed dispatching row on the message path, its worker gone"; then
+reset "$INPUT_DELIVER"
+printf '%s' '{"dispatch_status":"dispatching","return_path":"message","worker":"plugin-api","repo":"acme/widgets","mode":"--auto --no-merge"}' >"$ST/rows/plugin-api.json"
+run >/dev/null 2>"$T/err"; RC=$?
+eq  "resume, message path, nothing listed: launched once and confirmed" "0 dispatched 1" "$RC $(row dispatch_status) $(grep -c '^niwa dispatch' "$ST/calls.log")"
+# With a half-made or half-removed instance listed it isn't.
+reset "$INPUT_DELIVER"
+printf '%s' '{"dispatch_status":"dispatching","return_path":"message","worker":"plugin-api","repo":"acme/widgets","mode":"--auto --no-merge"}' >"$ST/rows/plugin-api.json"
+for st in half-made half-removed; do
+    jq -nc --arg n "ws+$NIWA_NAME" --arg s "$st" '[{name: $n, path: ("/ws/" + $n), state: $s}]' >"$ST/sessions.json"
+    run >/dev/null 2>"$T/err"; RC=$?
+    eq  "resume, message path, only $st: exit 6, no launch" "6 dispatching 0" "$RC $(row dispatch_status) $(grep -c '^niwa dispatch' "$ST/calls.log")"
+    has "resume, message path, only $st: names it" "$(cat "$T/err")" "ws+$NIWA_NAME ($st, /ws/ws+$NIWA_NAME)"
+    has "resume, message path, only $st: says what to do" "$(cat "$T/err")" "if nothing has changed, look for a session, branch or pull request of plugin-api"
+done
 fi
 
 # --- failures --------------------------------------------------------------------------------------
@@ -1286,6 +1397,239 @@ run >/dev/null 2>&1; RC=$?
 ELAPSED=$(( $(date +%s) - START ))
 eq  "deadline: a hung launch fails as exit 4" 4 "$RC"
 if [ "$ELAPSED" -lt 15 ]; then ok "deadline: returns promptly"; else bad "deadline: returns promptly" "${ELAPSED}s"; fi
+fi
+
+# left_row <state> [session name]: a listing row as niwa writes one for an
+# instance whose setup or removal didn't finish: no session name, and `state`.
+left_row() {
+    jq -nc --arg n "ws+${2:-$NIWA_NAME}" --arg s "$1" \
+        '{name: $n, path: ("/ws/" + $n), ephemeral: false, accepts_session_messages: false, state: $s}'
+}
+# worker_row: the row of a worker that started, under NIWA_NAME.
+worker_row() { jq -nc --arg n "$NIWA_NAME" '{name: ("ws+" + $n), path: "/p", session_name: $n}'; }
+# bare_row: the row of an instance niwa finished whose session it never
+# recorded: no state, no session name and no dispatch id.
+bare_row() { left_row "" | jq -c 'del(.state)'; }
+if section "scope" "failures: a launch stopped before its worker started"; then
+# The deadline stops niwa while it sets the instance up: the instance stays
+# listed as half-made, with no session name, and no worker exists.
+reset "$INPUT_SCOPE"
+left_row half-made | jq -sc . >"$ST/left.json"
+export NIWA_MODE=hang-left DISPATCH_DEADLINE_SECS=1
+OUT=$(run 2>"$T/err"); RC=$?
+ERR=$(cat "$T/err")
+eq  "deadline, half-made row: exit 4" 4 "$RC"
+eq  "deadline, half-made row: no session printed" "" "$OUT"
+eq  "deadline, half-made row: row dispatch-failed" dispatch-failed "$(row dispatch_status)"
+has "deadline, half-made row: request abandoned" "$(calls)" "koto request abandon-request req_1"
+has "deadline, half-made row: names the instance left behind" "$ERR" "ws+$NIWA_NAME (half-made, /ws/ws+$NIWA_NAME)"
+has "deadline, half-made row: says the deadline stopped it" "$ERR" "stopped at its 1 s deadline (DISPATCH_DEADLINE_SECS)"
+has "deadline, half-made row: says to leave it" "$ERR" "Leave it where it is: it doesn't block a new topic"
+lacks "deadline, half-made row: never written dispatched" "$(calls)" "record write plugin-api dispatched"
+
+# The unit goes out again under a new topic with nothing repaired by hand,
+# the leftover still listed.
+printf '%s' "$INPUT_SCOPE" >"$ST/ctx/brief_input.json"
+jq -c '.topic = "plugin-api-2"' "$ST/ctx/brief_input.json" >"$ST/in.tmp" && mv "$ST/in.tmp" "$ST/ctx/brief_input.json"
+printf 'plugin-api-2' >"$ST/ctx/dispatch_topic"
+sealed plugin-api-2
+export NIWA_MODE=ok NIWA_NAME=plugin_api_2-""1a2b3c4d
+unset DISPATCH_DEADLINE_SECS
+OUT=$(run 2>"$T/err"); RC=$?
+eq  "after a half-made launch: the unit is dispatched under a new topic" "0 session=plugin_api_2-""1a2b3c4d" "$RC $OUT"
+
+# niwa failing by itself says nothing of a deadline; a half-removed instance
+# is no worker either.
+for st in half-made half-removed; do
+    reset "$INPUT_SCOPE"
+    left_row "$st" | jq -sc . >"$ST/left.json"
+    export NIWA_MODE=fail-left
+    run >/dev/null 2>"$T/err"; RC=$?
+    eq  "failed launch, $st row: exit 4, row dispatch-failed" "4 dispatch-failed" "$RC $(row dispatch_status)"
+    has "failed launch, $st row: request abandoned" "$(calls)" "koto request abandon-request req_1"
+    has "failed launch, $st row: names it" "$(cat "$T/err")" "ws+$NIWA_NAME ($st, /ws/ws+$NIWA_NAME)"
+    lacks "failed launch, $st row: no deadline named" "$(cat "$T/err")" "DISPATCH_DEADLINE_SECS"
+done
+
+# A failed or stopped launch with no worker listed, whose leg was bound or
+# resolved: a worker ran, so the row is settled as a re-run settles it.
+# One nobody bound leaves the launch failed, a half-made instance or not.
+for leg in 'open "scope-plugin-api"' 'resolved null'; do
+    for mode in fail-left hang-left; do
+        for st in nothing half-made; do
+            reset "$INPUT_SCOPE"
+            printf '[]' >"$ST/left.json"
+            [ "$st" = nothing ] || left_row "$st" | jq -sc . >"$ST/left.json"
+            leg_view req_1 "${leg%% *}" "${leg#* }"
+            export NIWA_MODE=$mode DISPATCH_DEADLINE_SECS=1
+            OUT=$(run 2>/dev/null); RC=$?
+            eq  "$mode, $st listed, leg $leg: settled, launched once" "0 already-dispatched dispatched 1" "$RC $OUT $(row dispatch_status) $(grep -c '^niwa dispatch' "$ST/calls.log")"
+            lacks "$mode, $st listed, leg $leg: the request stays open" "$(calls)" "abandon-request"
+        done
+    done
+done
+reset "$INPUT_SCOPE"
+left_row half-made | jq -sc . >"$ST/left.json"
+leg_view req_1 open null
+export NIWA_MODE=fail-left
+run >/dev/null 2>&1; RC=$?
+eq  "fail-left, half-made listed, leg open and unbound: exit 4, dispatch-failed" "4 dispatch-failed" "$RC $(row dispatch_status)"
+has "fail-left, half-made listed, leg open and unbound: request abandoned" "$(calls)" "koto request abandon-request req_1"
+
+# A stopped launch that left nothing listed still names the deadline.
+reset "$INPUT_SCOPE"
+export NIWA_MODE=hang DISPATCH_DEADLINE_SECS=1
+run >/dev/null 2>"$T/err"; RC=$?
+eq  "deadline, nothing listed: exit 4, row dispatch-failed" "4 dispatch-failed" "$RC $(row dispatch_status)"
+has "deadline, nothing listed: says the deadline stopped it" "$(cat "$T/err")" "stopped at its 1 s deadline (DISPATCH_DEADLINE_SECS)"
+
+# A worker that did start is confirmed though it is first listed after the
+# deadline, with a half-made instance beside it or without.
+reset "$INPUT_SCOPE"
+worker_row | jq -sc . >"$ST/left.json"
+export NIWA_MODE=hang-left DISPATCH_DEADLINE_SECS=1
+OUT=$(run 2>/dev/null); RC=$?
+eq  "deadline, a real worker listed after it: confirmed" "0 session=$NIWA_NAME" "$RC $OUT"
+eq  "deadline, a real worker listed after it: row dispatched" dispatched "$(row dispatch_status)"
+lacks "deadline, a real worker listed after it: its request stays open" "$(calls)" "abandon-request"
+eq  "deadline, a real worker listed after it: launched once" 1 "$(grep -c '^niwa dispatch' "$ST/calls.log")"
+run >/dev/null 2>&1
+eq  "deadline, a real worker listed after it: a re-run launches no second" 1 "$(grep -c '^niwa dispatch' "$ST/calls.log")"
+reset "$INPUT_SCOPE"
+{ left_row half-made plugin_api-""0000abcd; worker_row; } | jq -sc . >"$ST/left.json"
+export NIWA_MODE=hang-left DISPATCH_DEADLINE_SECS=1
+OUT=$(run 2>/dev/null); RC=$?
+eq  "deadline, a real worker beside a half-made row: confirmed" "0 session=$NIWA_NAME" "$RC $OUT"
+eq  "deadline, a real worker beside a half-made row: launched once" 1 "$(grep -c '^niwa dispatch' "$ST/calls.log")"
+
+# An instance niwa is still making has neither failed nor started.
+reset "$INPUT_SCOPE"
+left_row being-made | jq -sc . >"$ST/left.json"
+export NIWA_MODE=hang-left DISPATCH_DEADLINE_SECS=1
+run >/dev/null 2>"$T/err"; RC=$?
+eq  "deadline, an instance still being made: exit 6, stays dispatching" "6 dispatching" "$RC $(row dispatch_status)"
+has "deadline, an instance still being made: says so" "$(cat "$T/err")" "niwa is still making an instance"
+
+# A listing that can't be read after the deadline stays unknown.
+reset "$INPUT_SCOPE"
+printf 'not json' >"$ST/left.json"
+export NIWA_MODE=hang-left DISPATCH_DEADLINE_SECS=1
+run >/dev/null 2>"$T/err"; RC=$?
+eq  "deadline, unreadable listing: exit 6, stays dispatching" "6 dispatching" "$RC $(row dispatch_status)"
+lacks "deadline, unreadable listing: the request stays open" "$(calls)" "abandon-request"
+
+# A resumed dispatching row launches nothing beside a half-made or
+# half-removed instance, though its leg is open: the first may be a create
+# whose lock niwa can't check, the second a live worker's instance whose
+# removal is backing out. A bound leg settles it, and once the instance is
+# gone it launches. With one still being made nothing is launched, resumed or
+# new.
+HELD='{"dispatch_status":"dispatching","return_path":"leg req_9:scope","worker":"plugin-api","repo":"acme/widgets","mode":"--auto --intent=continue"}'
+reset "$INPUT_SCOPE"
+printf '%s' "$HELD" >"$ST/rows/plugin-api.json"
+left_row half-made plugin_api-""0000abcd | jq -sc . >"$ST/sessions.json"
+leg_view req_9 open null
+OUT=$(run 2>"$T/err"); RC=$?
+eq  "resume, a half-made row: exit 6, no launch" "6 dispatching 0" "$RC$OUT $(row dispatch_status) $(grep -c '^niwa dispatch' "$ST/calls.log")"
+has "resume, a half-made row: names it" "$(cat "$T/err")" "ws+plugin_api-""0000abcd (half-made, "
+has "resume, a half-made row: says how to settle it by hand" "$(cat "$T/err")" "record the row dispatch-failed (state-holding.sh --row-file)"
+printf '[]\n' >"$ST/sessions.json"
+OUT=$(run 2>/dev/null); RC=$?
+eq  "resume, a half-made row, then gone: launched once and confirmed" "0 session=$NIWA_NAME 1" "$RC $OUT $(grep -c '^niwa dispatch' "$ST/calls.log")"
+for named in no yes; do
+    reset "$INPUT_SCOPE"
+    printf '%s' "$HELD" >"$ST/rows/plugin-api.json"
+    if [ "$named" = yes ]; then
+        worker_row | jq -sc 'map(.state = "half-removed")' >"$ST/sessions.json"
+    else
+        left_row half-removed | jq -sc . >"$ST/sessions.json"
+    fi
+    leg_view req_9 open null
+    OUT=$(run 2>"$T/err"); RC=$?
+    eq  "resume, a half-removed row (session name: $named): exit 6, no launch" "6 dispatching 0" "$RC$OUT $(row dispatch_status) $(grep -c '^niwa dispatch' "$ST/calls.log")"
+    has "resume, a half-removed row (session name: $named): names it" "$(cat "$T/err")" "ws+$NIWA_NAME (half-removed, "
+    leg_view req_9 open '"scope-plugin-api"'
+    OUT=$(run 2>/dev/null); RC=$?
+    eq  "resume, a half-removed row (session name: $named), leg bound: settled, no launch" "0 already-dispatched dispatched 0" "$RC $OUT $(row dispatch_status) $(grep -c '^niwa dispatch' "$ST/calls.log")"
+done
+reset "$INPUT_SCOPE"
+printf '%s' "$HELD" >"$ST/rows/plugin-api.json"
+left_row being-made | jq -sc . >"$ST/sessions.json"
+run >/dev/null 2>&1; RC=$?
+eq  "resume, an instance still being made: exit 6, no launch" "6 0" "$RC $(grep -c '^niwa dispatch' "$ST/calls.log")"
+reset "$INPUT_SCOPE"
+left_row being-made | jq -sc . >"$ST/sessions.json"
+run >/dev/null 2>&1; RC=$?
+eq  "a new dispatch, an instance still being made: exit 5, no launch" "5 0" "$RC $(grep -c '^niwa dispatch' "$ST/calls.log")"
+run >/dev/null 2>"$T/err"
+has "a new dispatch, an instance still being made: says to run it again" "$(cat "$T/err")" "run this again once it's done"
+
+# niwa stopped after it finished the instance and before it recorded a
+# session: nobody can tell whether the worker started, so the row stays
+# dispatching, launched once, until the instance is gone from the listing.
+for mode in hang-left fail-left; do
+    reset "$INPUT_SCOPE"
+    bare_row | jq -sc . >"$ST/left.json"
+    export NIWA_MODE=$mode DISPATCH_DEADLINE_SECS=1
+    OUT=$(run 2>"$T/err"); RC=$?
+    eq  "$mode, no session recorded: exit 6, stays dispatching, launched once" "6 dispatching 1" "$RC$OUT $(row dispatch_status) $(grep -c '^niwa dispatch' "$ST/calls.log")"
+    has "$mode, no session recorded: names the instance" "$(cat "$T/err")" "ws+$NIWA_NAME (no session recorded, /ws/ws+$NIWA_NAME)"
+    has "$mode, no session recorded: says what to do" "$(cat "$T/err")" "Run this again in a few minutes; if nothing has changed, look for a session, branch or pull request of plugin-api"
+    eq  "$mode, no session recorded: one message, on one line" 1 "$(grep -c 'niwa lists' "$T/err")$(grep '^;' "$T/err")"
+    lacks "$mode, no session recorded: the request stays open" "$(calls)" "abandon-request"
+    export NIWA_MODE=ok
+    leg_view req_1 open null
+    OUT=$(run 2>"$T/err"); RC=$?
+    eq  "$mode, no session recorded, re-run: exit 6, stays dispatching, no second launch" "6 dispatching 1" "$RC$OUT $(row dispatch_status) $(grep -c '^niwa dispatch' "$ST/calls.log")"
+    has "$mode, no session recorded, re-run: names the instance" "$(cat "$T/err")" "ws+$NIWA_NAME (no session recorded, /ws/ws+$NIWA_NAME)"
+    printf '[]\n' >"$ST/sessions.json"
+    OUT=$(run 2>/dev/null); RC=$?
+    eq  "$mode, no session recorded, the instance gone: launched again" "0 session=$NIWA_NAME 2" "$RC $OUT $(grep -c '^niwa dispatch' "$ST/calls.log")"
+done
+# A dispatch id is a recorded session, whose agent may take no name.
+reset "$INPUT_SCOPE"
+bare_row | jq -sc 'map(.dispatch_id = "0123456789abcdef0123456789abcdef")' >"$ST/left.json"
+export NIWA_MODE=hang-left DISPATCH_DEADLINE_SECS=1
+run >/dev/null 2>&1; RC=$?
+eq  "deadline, a session recorded with no name: confirmed, launched once" "0 dispatched 1" "$RC $(row dispatch_status) $(grep -c '^niwa dispatch' "$ST/calls.log")"
+
+# A new dispatch finds such an instance: refused, and not as a live session.
+reset "$INPUT_SCOPE"
+bare_row | jq -sc . >"$ST/sessions.json"
+run >/dev/null 2>"$T/err"; RC=$?
+eq  "a new dispatch, an instance with no session: exit 5, no launch" "5 0" "$RC $(grep -c '^niwa dispatch' "$ST/calls.log")"
+has "a new dispatch, an instance with no session: says so" "$(cat "$T/err")" "ws+$NIWA_NAME (no session recorded, /ws/ws+$NIWA_NAME)"
+
+# So is one half-removed, whose session may still run. A half-made one isn't.
+reset "$INPUT_SCOPE"
+left_row half-removed | jq -sc . >"$ST/sessions.json"
+run >/dev/null 2>"$T/err"; RC=$?
+eq  "a new dispatch, a half-removed instance: exit 5, no row, no launch" "5 0 0" "$RC $(grep -c 'record write' "$ST/calls.log") $(grep -c '^niwa dispatch' "$ST/calls.log")"
+has "a new dispatch, a half-removed instance: names it, and what to do" "$(cat "$T/err")" "ws+$NIWA_NAME (half-removed, /ws/ws+$NIWA_NAME), whose session may still be running: nothing launched beside it; use another topic"
+reset "$INPUT_SCOPE"
+left_row half-made plugin_api-""0000abcd | jq -sc . >"$ST/sessions.json"
+OUT=$(run 2>/dev/null); RC=$?
+eq  "a new dispatch, a half-made instance: launched" "0 session=$NIWA_NAME" "$RC $OUT"
+
+# The default deadline is 480 s: a sleep ahead on PATH cuts that one to 1 s.
+mkdir -p "$T/short-480"
+printf '#!/bin/sh\n[ "$1" = 480 ] && set -- 1\nexec %s "$@"\n' "$(command -v sleep)" >"$T/short-480/sleep"
+chmod +x "$T/short-480/sleep"
+reset "$INPUT_SCOPE"
+left_row half-made | jq -sc . >"$ST/left.json"
+export NIWA_MODE=hang-left
+PATH="$T/short-480:$PATH" run >/dev/null 2>"$T/err"; RC=$?
+eq  "the default deadline: exit 4" 4 "$RC"
+has "the default deadline: 480 s" "$(cat "$T/err")" "stopped at its 480 s deadline (DISPATCH_DEADLINE_SECS)"
+fi
+
+if section "deliver" "a resumed dispatching row on the message path, an instance with no session"; then
+reset "$INPUT_DELIVER"
+printf '%s' '{"dispatch_status":"dispatching","return_path":"message","worker":"plugin-api","repo":"acme/widgets","mode":"--auto --no-merge"}' >"$ST/rows/plugin-api.json"
+bare_row | jq -sc . >"$ST/sessions.json"
+run >/dev/null 2>"$T/err"; RC=$?
+eq  "resume, message path, no session recorded: exit 6, no launch" "6 dispatching 0" "$RC $(row dispatch_status) $(grep -c '^niwa dispatch' "$ST/calls.log")"
+has "resume, message path, no session recorded: a way on when it stays listed" "$(cat "$T/err")" "if nothing has changed, look for a session, branch or pull request of plugin-api"
 fi
 
 # --- the unit must be one pick can find ----------------------------------------------------------------
@@ -1569,6 +1913,7 @@ reset "$(printf '%s' "$INPUT_SCOPE" | jq -c '.unit = "#12"')"
 printf '%s' "$PICK_DISC_FUP" >"$ST/ctx/coord/pick.json"
 printf '%s' '{"dispatch_status":"dispatching","return_path":"leg req_9:scope","worker":"plugin-api","repo":"acme/widgets","mode":"--auto --intent=continue","unit":"#12"}' >"$ST/rows/plugin-api.json"
 RECORD_WORK=$(jq -nc '[{item: "acme/widgets#12", kind: "follow-up", who: "acme/widgets#40", next: "/shirabe:scope ci-upload", wakes: "0", updated: "2026-09-26T07:00Z"}]'); export RECORD_WORK
+leg_view req_9 open null
 run >/dev/null 2>&1
 eq  "follow-up: a resumed /scope dispatch settles its row" dispatched "$(row dispatch_status)"
 has "follow-up: and removes the host-qualified row" "$(calls)" "state-stored-set --session coord --done acme/widgets#12 --kind follow-up"
@@ -1596,6 +1941,7 @@ if section "scope" "a resumed dispatch's recorded unit"; then
 reset "$(printf '%s' "$INPUT_SCOPE" | jq -c '.unit = "Feature 2 of ROADMAP-plugin-system"')"
 rm -f "$ST/ctx/coord/pick.json"
 printf '%s' '{"dispatch_status":"dispatching","return_path":"leg req_9:scope","worker":"plugin-api","repo":"acme/widgets","mode":"--auto --intent=continue","unit":"Feature 2 of ROADMAP-plugin-system"}' >"$ST/rows/plugin-api.json"
+leg_view req_9 open null
 run >/dev/null 2>&1; eq "unit: a resumed dispatch isn't refused on its recorded unit" 0 "$?"
 eq  "unit: and its row is settled" dispatched "$(row dispatch_status)"
 fi
@@ -2272,6 +2618,10 @@ for src in refused explicit; do
     has "releg linked [$src]: ... says the worker could not be read" "$ERR" "could not be read"
     eq  "releg linked [$src]: ... nothing written or opened" "" "$(grep -E 'record write|koto request create|abandon' "$ST/calls.log")"
 done
+linked resolved refused; left_row being-made | jq -sc . >"$ST/sessions.json"
+ERR=$(run --releg 2>&1 >/dev/null); RC=$?
+eq  "releg linked: an instance still being made: exit 9" 9 "$RC"
+has "releg linked: ... says so" "$ERR" "niwa is still making an instance for it"
 linked abandoned ""
 run --releg >/dev/null 2>&1; eq "releg linked: an abandoned leg whose worker reads live is replaced, exit 0" 0 "$?"
 eq  "releg linked: ... the Pull request cell is unchanged" "$PR9" "$(row pull_request)"
@@ -3415,6 +3765,20 @@ for help in json lineage; do
     eq "  ... niwa was asked to launch once" 1 "$(launches)"
 done
 
+# Cut before the row reads dispatched, and the worker gone from the listing by
+# the next run: its leg shows it started, and the marker still names it.
+reset "$INPUT_DELIVER"
+export NIWA_HELP=json NIWA_HID=$JHID NIWA_DID=$JDID
+mkdir -p "$ST/requests"
+CUT_NTH=1 cut_dispatch after "koto context add $CS coord/dispatch_owed/* *"
+cut_hit && ok "cut, worker gone: cut once the marker is kept" || bad "cut, worker gone: cut once the marker is kept" "$(cat "$T/cut/err")"
+printf '[]\n' >"$ST/sessions.json"
+jq -c '.legs.deliver.bound_child = "deliver-plugin-api"' "$ST/requests/req_1.json" >"$T/k" && mv "$T/k" "$ST/requests/req_1.json"
+OUT=$(crun 2>"$T/err"); RC=$?
+eq "cut, worker gone, its leg bound: settled under the name the marker holds" "0 session=$NIWA_NAME dispatched" "$RC $OUT $(row dispatch_status)"
+eq "  ... the leg key holds the worker's ids" "$JHID $JDID" "$(ids)"
+eq "  ... niwa was asked to launch once" 1 "$(launches)"
+
 # Cut as soon as the holding reads dispatched: a stand-in for the record's
 # writer that kills the run's group after that write.
 reset "$INPUT_DELIVER"
@@ -4412,6 +4776,91 @@ sreset; export NIWA_MODE=fail
 srun >/dev/null 2>"$T/err"; eq "successor: a failed launch exits 4" 4 "$?"
 has "successor: ... the row rewritten dispatch-failed" "$(calls)" "--successor dispatch-failed plugin-system-successor-1 --by coord"
 lacks "successor: ... and never dispatched" "$(calls)" "--successor dispatched "
+# A launch stopped at the deadline with the instance half made is failed too,
+# and the message names both; one still being made settles nothing.
+sreset; export NIWA_MODE=hang-left DISPATCH_DEADLINE_SECS=1
+left_row half-made | jq -sc . >"$ST/left.json"
+srun >/dev/null 2>"$T/err"; eq "successor, half-made row at the deadline: exits 4" 4 "$?"
+has "successor, half-made row at the deadline: the row dispatch-failed" "$(calls)" "--successor dispatch-failed plugin-system-successor-1 --by coord"
+has "successor, half-made row at the deadline: names what was left" "$(cat "$T/err")" "ws+$SUCC_S (half-made, /ws/ws+$SUCC_S)"
+has "successor, half-made row at the deadline: names the deadline" "$(cat "$T/err")" "stopped at its 1 s deadline (DISPATCH_DEADLINE_SECS)"
+sreset; export NIWA_MODE=hang-left DISPATCH_DEADLINE_SECS=1
+left_row being-made | jq -sc . >"$ST/left.json"
+srun >/dev/null 2>"$T/err"; eq "successor, an instance still being made: exits 6" 6 "$?"
+lacks "successor, an instance still being made: the row stays dispatching" "$(calls)" "--successor dispatch-failed"
+sreset; export NIWA_MODE=hang-left DISPATCH_DEADLINE_SECS=1
+worker_row | jq -sc . >"$ST/left.json"
+OUT=$(srun 2>/dev/null); eq "successor, listed after the deadline: confirmed" "0 session=$SUCC_S" "$? $OUT"
+eq "successor, listed after the deadline: launched once" 1 "$(grep -c '^niwa dispatch' "$ST/calls.log")"
+# Reads 1 and 2 come before the launch, 3 and 4 after it: the last one
+# settles the row as the third does.
+sreset; export NIWA_LIST_AT=2; rm -f "$ST/at.json"
+srun >/dev/null 2>"$T/err"; eq "successor, the second read before the launch fails: exits 2" 2 "$?"
+nothing_written "successor, the second read before the launch fails"
+sreset; export NIWA_MODE=fail NIWA_LIST_AT=4; rm -f "$ST/at.json"
+srun >/dev/null 2>"$T/err"; eq "successor, the last read fails: exits 6" 6 "$?"
+lacks "successor, the last read fails: never dispatch-failed" "$(calls)" "--successor dispatch-failed"
+sreset; export NIWA_MODE=fail NIWA_LIST_AT=4
+worker_row | jq -sc . >"$ST/at.json"
+OUT=$(srun 2>/dev/null); eq "successor, first listed at the last read: confirmed" "0 session=$SUCC_S" "$? $OUT"
+eq "successor, first listed at the last read: launched once" 1 "$(grep -c '^niwa dispatch' "$ST/calls.log")"
+sreset; export NIWA_MODE=fail NIWA_LIST_AT=4
+worker_row | jq -sc 'map(del(.session_name))' >"$ST/at.json"
+srun >/dev/null 2>"$T/err"; eq "successor, listed with no session name: exits 6" 6 "$?"
+lacks "successor, listed with no session name: the row stays dispatching" "$(calls)" "--successor dispatch-failed"
+lacks "successor, listed with no session name: never dispatched" "$(calls)" "--successor dispatched "
+eq "successor, listed with no session name: launched once" 1 "$(grep -c '^niwa dispatch' "$ST/calls.log")"
+has "successor, listed with no session name: names the instance" "$(cat "$T/err")" "ws+$SUCC_S (no session recorded, /p)"
+# Every re-run finds it so until the instance is gone, and launches nothing.
+sreset; export SUCC_ROW="dispatching plugin-system-successor-1 2026-09-26"
+bare_row | jq -sc . >"$ST/sessions.json"
+srun >/dev/null 2>"$T/err"; eq "successor, a resumed row with no session name: exits 6" 6 "$?"
+eq "successor, a resumed row with no session name: launches nothing" 0 "$(grep -c '^niwa dispatch' "$ST/calls.log")"
+has "successor, a resumed row with no session name: names the instance" "$(cat "$T/err")" "ws+$SUCC_S (no session recorded, /ws/ws+$SUCC_S)"
+has "successor, a resumed row with no session name: says how to settle it by hand" "$(cat "$T/err")" "if nothing has changed, look for a running session of plugin-system-successor-1"
+# A session recorded with no name isn't said to have none.
+sreset; export SUCC_ROW="dispatching plugin-system-successor-1 2026-09-26"
+bare_row | jq -sc 'map(.dispatch_id = "0123456789abcdef0123456789abcdef")' >"$ST/sessions.json"
+srun >/dev/null 2>"$T/err"; eq "successor, a session with no name: exits 6, launches nothing" "6 0" "$? $(grep -c '^niwa dispatch' "$ST/calls.log")"
+has "successor, a session with no name: says so" "$(cat "$T/err")" "(a session with no name, /ws/ws+$SUCC_S)"
+has "successor, a session with no name: says how to settle it by hand" "$(cat "$T/err")" "if nothing has changed, look for a running session of plugin-system-successor-1"
+# Nothing is launched beside a half-made or half-removed instance: neither
+# shows that no worker runs. Once it is gone, the successor is launched.
+for st in half-made half-removed; do
+    sreset; export SUCC_ROW="dispatching plugin-system-successor-1 2026-09-26"
+    left_row "$st" | jq -sc . >"$ST/sessions.json"
+    srun >/dev/null 2>"$T/err"; eq "successor, a resumed row only $st: exits 6, launches nothing" "6 0" "$? $(grep -c '^niwa dispatch' "$ST/calls.log")"
+    has "successor, a resumed row only $st: names it" "$(cat "$T/err")" "ws+$SUCC_S ($st, /ws/ws+$SUCC_S)"
+    has "successor, a resumed row only $st: says how to settle it by hand" "$(cat "$T/err")" "record the row dispatch-failed (state-stored-set.sh --successor)"
+    printf '[]\n' >"$ST/sessions.json"
+    OUT=$(srun 2>/dev/null); eq "successor, a resumed row only $st, then gone: launched once" "0 session=$SUCC_S 1" "$? $OUT $(grep -c '^niwa dispatch' "$ST/calls.log")"
+done
+sreset
+worker_row | jq -sc 'map(.state = "half-removed")' >"$ST/sessions.json"
+srun >/dev/null 2>"$T/err"; eq "successor, a half-removed row that keeps its session name: exits 5" 5 "$?"
+nothing_written "successor, a half-removed row that keeps its session name"
+has "successor, a half-removed row that keeps its session name: says what to do" "$(cat "$T/err")" "(half-removed, /p), whose session may still be running: nothing launched beside it; use another topic"
+sreset; export NIWA_MODE=fail NIWA_LIST_AT=4
+{ left_row being-made; left_row being-made; } | jq -sc . >"$ST/at.json"
+srun >/dev/null 2>"$T/err"; eq "successor, two rows at the last read: exits 6" 6 "$?"
+lacks "successor, two rows at the last read: never dispatch-failed" "$(calls)" "--successor dispatch-failed"
+sreset; export NIWA_LIST_AT=2
+worker_row | jq -sc . >"$ST/at.json"
+srun >/dev/null 2>"$T/err"; eq "successor, first listed at the second read: exits 5" 5 "$?"
+nothing_written "successor, first listed at the second read"
+sreset; export NIWA_LIST_AT=2
+{ left_row being-made; left_row being-made; } | jq -sc . >"$ST/at.json"
+srun >/dev/null 2>"$T/err"; eq "successor, two rows before the launch: exits 5" 5 "$?"
+nothing_written "successor, two rows before the launch"
+sreset; unset NIWA_LIST_AT; rm -f "$ST/at.json"
+export SUCC_ROW="dispatching plugin-system-successor-1 2026-09-26"
+left_row being-made | jq -sc . >"$ST/sessions.json"
+srun >/dev/null 2>"$T/err"; eq "successor, a resumed row still being made: exits 6" 6 "$?"
+eq "successor, a resumed row still being made: launches nothing" "" "$(grep '^niwa dispatch' "$ST/calls.log")"
+sreset
+left_row being-made | jq -sc . >"$ST/sessions.json"
+srun >/dev/null 2>"$T/err"; eq "successor, an instance still being made before the launch: exits 5" 5 "$?"
+nothing_written "successor, an instance still being made before the launch"
 # The run's lock, held by a live process, exits 7.
 sreset
 mkdir -p "$W/.niwa/dispatch-briefs"; printf '%s\n' "$$" >"$W/.niwa/dispatch-briefs/.successor.coord.lock"
