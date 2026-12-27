@@ -543,6 +543,37 @@ ok "a re-read whose block holds two values isn't recorded" eval '[ "$RC" -eq 1 ]
 approve; RC=$?
 ok "  and the design stays refused" eval '[ "$RC" -ne 0 ] && status_is Proposed'
 
+# An entry answers once: jq keeps the last of two equal keys. The reviews are
+# whole but for that, so nothing else refuses them.
+# twice <old> <new>: a full passing security review with <old> replaced once.
+twice() { full security rs-051:PASS | awk -v old="$1" -v new="$2" '
+    !done && (i = index($0, old)) { $0 = substr($0, 1, i - 1) new substr($0, i + length(old)); done = 1 } { print }'; }
+PASSED='"verdict": "PASS"'
+for both in '"verdict": "FAIL", "verdict": "PASS"' '"verdict": "PASS", "verdict": "FAIL"' '"verdict": "PASS", "Verdict": "FAIL"' \
+        '"verdict": {}, "verdict": "PASS"' '"verdict": "PASS", "final_verdict": "FAIL"' \
+        '"verdict": "PASS", "note": {"verdict": "FAIL"}'; do
+    twice "$PASSED" "$both" > "$WORKDIR/bad"
+    bad "an entry that holds $both isn't a pass"
+done
+twice '"rule_id": "rs-051"' '"rule_id": "rs-052", "rule_id": "rs-051"' > "$WORKDIR/bad"
+bad "nor is one that names two questions"
+twice "$PASSED" '"verdict": "PASS", "note": {"a": 1, "b": 2}' > "$WORKDIR/good"
+round PASS PASS
+dct_put "$S" "$SEC" < "$WORKDIR/good"
+ok "  while an entry with a note of its own is read" run check --topic t
+
+design twice-reread
+round PASS FAIL
+edit 100 200
+D="$WORKDIR/twice-reread"; mkdir -p "$D"
+run start-reread --topic t --seat security --dir "$D"
+{ echo "approach-changed: no"; twice "$PASSED" '"verdict": "FAIL", "verdict": "PASS"'; } > "$D/phase6_security-recheck.md"
+run record-reread --topic t --seat security --dir "$D"; RC=$?
+ok "a re-read whose entry holds two verdicts isn't recorded" eval '[ "$RC" -eq 1 ] && said "no review-verdicts block that can be read"'
+approve; RC=$?
+ok "  and the design stays refused" eval '[ "$RC" -ne 0 ] && status_is Proposed'
+design unreadable-fences
+
 { review rs-051:PASS; printf '\n  ```review-verdicts json\n  [{"rule_id": "rs-052", "verdict": "FAIL"}]\n  ```\n'; } > "$WORKDIR/bad"
 bad "a later block with a wrong fence isn't passed over"
 { review rs-051:FAIL; echo; review rs-051:PASS; } > "$WORKDIR/bad"

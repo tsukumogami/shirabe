@@ -250,7 +250,7 @@ QUESTION='def question: .rule_id + (if (.section // "document") == "document" th
 # fence before the block is fine, since a review may quote the design, as long
 # as the quote holds no `"verdict":` of its own. ONE_BLOCK says this to whoever
 # has to write the file again.
-ONE_BLOCK='it needs one review-verdicts block, closed and valid, with no "verdict": before it, quoted text included, and no fence or "verdict" after it'
+ONE_BLOCK='it needs one review-verdicts block, closed and valid, with no "verdict": before it, quoted text included, and no fence or "verdict" after it, and each entry gives its rule_id, section and verdict once'
 verdict_of() {
     local rc=0
     : > "$2" || scratch
@@ -270,6 +270,15 @@ verdict_of() {
     if ! jq -s -e 'length == 1 and (.[0] | type == "array" and length > 0 and all(.[];
             type == "object" and (.rule_id | type) == "string"
             and (.section // "document" | type) == "string" and (.verdict == "PASS" or .verdict == "FAIL")))' "$WORK/block" >/dev/null; then
+        echo unreadable
+        return 0
+    fi
+    # jq keeps the last of two equal keys, so an entry with a FAIL and then a
+    # PASS would read as a pass. --stream shows both. A key in capitals, or
+    # another one with "verdict" in its name, nested ones included, counts too.
+    if ! jq -n --stream -e '[inputs | select(length == 2)[0] | select(length > 1)
+            | [.[0], (.[1:] | map(strings | ascii_downcase) | if any(.[]; contains("verdict")) then "verdict" else .[0] end)]
+            | select(.[1] == ("rule_id", "section", "verdict"))] | length == (unique | length)' "$WORK/block" >/dev/null; then
         echo unreadable
         return 0
     fi
