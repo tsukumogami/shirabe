@@ -38,7 +38,7 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/reconcile-engine.XXXXXX") || exit 1
 T=$(cd -P "$T" && pwd -P) || exit 1
 ktg_on_exit 'case "$T" in */reconcile-engine.*) rm -rf "$T" ;; esac'
 export HOME="$T/home"
-mkdir -p "$HOME"
+ktg_git_home "$HOME"
 # The session store, named explicitly for the pass and this test alike.
 export KOTO_SESSIONS_BASE="$HOME/.koto/sessions"
 mkdir -p "$KOTO_SESSIONS_BASE"

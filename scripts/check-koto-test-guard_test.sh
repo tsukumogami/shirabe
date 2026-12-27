@@ -452,7 +452,7 @@ netted "a push that allows https itself is blocked, and its credential isn't sho
 PROXY=$(env NO_PROXY='*' no_proxy=github.com "$BASH_BIN" -c '. "$1" || exit 1
     env -i PATH="$PATH" HOME="$HOME" git config --get-urlmatch http.proxy https://github.com/acme/widgets.git
     echo "${NO_PROXY-unset} ${no_proxy-unset}"' _ "$GUARD" 2>&1)
-[ "$PROXY" = "http://koto-test-guard-blocks-github.com.localhost:1${NL}unset unset" ] \
+[ "$PROXY" = "http://koto-test-guard-blocks-github.com.localhost:1${NL}localhost,127.0.0.1 localhost,127.0.0.1" ] \
     && ok "with HOME alone, github.com goes to a closed port whose name says why, and no caller's NO_PROXY skips it" \
     || bad "with HOME alone, github.com goes to a closed port whose name says why, and no caller's NO_PROXY skips it" "$PROXY"
 

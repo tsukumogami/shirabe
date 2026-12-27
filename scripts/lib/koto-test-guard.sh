@@ -72,7 +72,8 @@
 #     config also sends https reads and pushes of github.com to a proxy on a
 #     loopback port nothing listens on, whose name says what blocks them
 #     (ktg_git_home, below). NO_PROXY and no_proxy, which git obeys over a
-#     configured proxy, are unset. It isn't a URL rewrite
+#     configured proxy, name this machine alone, so a suite's own server on
+#     127.0.0.1 is still reached directly. It isn't a URL rewrite
 #     (url.<path>.insteadOf): teardown-act.sh pins its URL against one, and one
 #     changes what `git remote get-url` answers to the scripts under test;
 #   - suite_skip and suite_skip_verdict are defined: this file sources
@@ -90,7 +91,8 @@
 # on the new HOME: it makes the directory when it is missing and adds the
 # proxy setting to its .gitconfig. The shared engine setup
 # (testdata/coordinate-engine-lib.sh) and the stand-in hosts
-# (testdata/cloud-hosts.sh) do.
+# (testdata/cloud-hosts.sh) do. A suite that turns koto's recorded
+# environment off (scripts/lib/koto-legacy-env.sh) needs no such call.
 #
 # KOTO_TEST_GUARD_DIR is removed on exit by the EXIT trap set here. A suite
 # with its own exit cleanup hands it to ktg_on_exit instead of setting
@@ -253,7 +255,8 @@ export GIT_ALLOW_PROTOCOL=file
 export HOME="$KOTO_TEST_GUARD_DIR/home"
 mkdir "$HOME" || _ktg_fail "could not make $HOME"
 ktg_git_home "$HOME"
-unset NO_PROXY no_proxy || _ktg_fail "NO_PROXY could not be unset"
+export NO_PROXY=localhost,127.0.0.1 no_proxy=localhost,127.0.0.1 \
+    || _ktg_fail "NO_PROXY could not be set"
 _ktg_git_exec
 
 if command -v koto >/dev/null; then
