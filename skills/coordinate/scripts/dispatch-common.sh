@@ -290,6 +290,20 @@
 #       the field set. Returns 0, or 2 for an unknown field, a key that
 #       isn't a JSON object, or a field that isn't a string.
 #
+#   dc_leg_view <session> <topic>
+#       Prints one line per leg key `context list` names, in its order, each
+#       `<key>`, a tab and how the key's value is known:
+#         seen <tab> <json>  a key of the topic, its value on the line
+#         other              a key of another topic
+#         get                not known: the caller reads it with dc_leg_get
+#       The values come from one `koto dashboard <session> --detail`, a read
+#       that changes nothing, however many legs the run ever had; a get of
+#       each took a coordinator's old run several seconds (shirabe#3257). A
+#       value is taken from it only when it is local, not stale, whole and one
+#       JSON object; every other key is a `get`, and every key when the
+#       dashboard gives no key list. Returns 0, or 2 when `context list`
+#       fails, said on stderr.
+#
 #   dc_rebriefed_leg <session> <topic> <holding>
 #       Prints the leg key a --rebrief moved the topic's holding off, onto
 #       the message path: of the topic's keys that carry `rebriefed` and a
@@ -303,9 +317,14 @@
 #       (dispatch_id when both have one, else harness_id against the row's
 #       session_id). Limit: when the topic is dispatched twice in one day and
 #       the key and the row share no id, the earlier stamp still counts.
+#       The keys are read through dc_leg_view, so the koto calls it makes
+#       don't grow with the run's legs. The view is only a first look; the
+#       answer is checked with one read of the key itself (dc_leg_get), or of
+#       the run's first key when the view holds none for the topic.
 #       Returns 0 printed; 1 no stamped key in effect: none, one from an
 #       earlier dispatch, or one another leg of the topic, opened after the
-#       stamp, superseded; 2 a failed read, said on stderr.
+#       stamp, superseded; 2 a failed read, or a key whose own read gives
+#       another value than the view did, said on stderr.
 #
 #   dc_record_list <session>
 #       Prints every holding row as one JSON array, in record order. Returns
@@ -941,26 +960,52 @@ dc_leg_field() {
     fi
 }
 
+dc_leg_view() {
+    local prog=${PROG:-dispatch-common} names view
+    names=$("${KOTO:-koto}" context list "$1" --prefix legs/ </dev/null) || {
+        echo "$prog: $1's leg keys couldn't be listed" >&2; return 2; }
+    names=$(jq -cs '[.[] | .[]? | strings]' <<<"$names") || {
+        echo "$prog: $1's leg key listing is not JSON" >&2; return 2; }
+    [ "$names" != "[]" ] || return 0
+    # An excerpt holding `\u{` isn't the value as stored, so that key is a get.
+    if view=$("${KOTO:-koto}" dashboard "$1" --detail </dev/null) &&
+        view=$(printf '%s\n%s\n' "$names" "$view" | jq -rs --arg t "$2" '
+            (.[1] | if (.keys | type) == "array" and .migrated == null
+                then .keys | map({key, value: .}) | from_entries else {} end) as $seen
+            | .[0][] | . as $k | $seen[$k]
+            | (if .locality == "local" and .stale == false and .content.type == "text"
+                    and .content.truncated == false and (.content.excerpt | contains("\\u{") | not)
+                then .content.excerpt | try fromjson catch null else null end) as $v
+            | if ($v | type) != "object" then "\($k)\tget"
+              elif ($v.topic // "" | if type == "string" then . else "" end) == $t then "\($k)\tseen\t\($v | tojson)"
+              else "\($k)\tother" end'); then
+        printf '%s\n' "$view"
+        return 0
+    fi
+    jq -r '.[] | "\(.)\tget"' <<<"$names"
+}
+
 dc_rebriefed_leg() {
-    local s=$1 topic=$2 row=$3 prog=${PROG:-dispatch-common} keys k req leg key stamp opened child day hid did
-    local best="" bestat="" lastopened=""
-    keys=$("${KOTO:-koto}" context list "$s" --prefix legs/ </dev/null) || {
-        echo "$prog: $s's leg keys couldn't be listed" >&2; return 2; }
-    keys=$(printf '%s' "$keys" | jq -r '.[]? | strings') || {
-        echo "$prog: $s's leg key listing is not JSON" >&2; return 2; }
-    while IFS= read -r k; do
+    local s=$1 topic=$2 row=$3 prog=${PROG:-dispatch-common} keys k how req leg key stamp opened child day hid did
+    local best="" bestat="" besthow="" bestk="" first="" got="" lastopened=""
+    keys=$(dc_leg_view "$s" "$topic") || return 2
+    while IFS=$'\t' read -r k how key; do
         [ -n "$k" ] || continue
         req=${k#legs/}
         leg=${req#*/}
         req=${req%%/*}
         [[ $req =~ $DC_RE_REQ ]] && [[ $leg =~ $DC_RE_LEG ]] || continue
-        key=$(dc_leg_get "$s" "$req" "$leg")
-        case "$?" in
-            0) ;;
-            1) continue ;;
-            *) echo "$prog: the leg key $k couldn't be read" >&2; return 2 ;;
-        esac
-        [ "$(printf '%s' "$key" | jq -r '.topic // "" | strings')" = "$topic" ] || continue
+        [ -n "$first" ] || first=$k
+        [ "$how" != other ] || continue
+        if [ "$how" = get ]; then
+            key=$(dc_leg_get "$s" "$req" "$leg")
+            case "$?" in
+                0) got=1 ;;
+                1) continue ;;
+                *) echo "$prog: the leg key $k couldn't be read" >&2; return 2 ;;
+            esac
+            [ "$(printf '%s' "$key" | jq -r '.topic // "" | strings')" = "$topic" ] || continue
+        fi
         opened=$(dc_leg_field "$key" opened) && child=$(dc_leg_field "$key" child) &&
             stamp=$(dc_leg_field "$key" rebriefed) || {
             echo "$prog: the leg key $k is malformed" >&2; return 2; }
@@ -969,11 +1014,32 @@ dc_rebriefed_leg() {
         fi
         [ -n "$stamp" ] && [ -n "$child" ] || continue
         if [ -z "$best" ] || [[ $stamp > $bestat ]]; then
-            best=$key bestat=$stamp
+            best=$key bestat=$stamp besthow=$how bestk=$k
         fi
     done <<EOF
 $keys
 EOF
+    # The one read of the key itself that checks the answer.
+    k=""
+    if [ -n "$best" ]; then
+        [ "$besthow" = get ] || k=$bestk
+    elif [ -z "$got" ]; then
+        k=$first
+    fi
+    if [ -n "$k" ]; then
+        req=${k#legs/}
+        key=$(dc_leg_get "$s" "${req%%/*}" "${req#*/}")
+        how=$?
+        if [ "$how" -gt 1 ] || { [ "$how" = 1 ] && [ -n "$best" ]; }; then
+            echo "$prog: the leg key $k couldn't be read" >&2
+            return 2
+        fi
+        if [ -n "$best" ]; then
+            [ "$(jq -cS . <<<"$key")" = "$(jq -cS . <<<"$best")" ] || {
+                echo "$prog: the leg key $k changed while it was read" >&2; return 2; }
+            best=$key
+        fi
+    fi
     [ -n "$best" ] || return 1
     # Superseded: another leg of the topic opened after the stamp.
     if [ -n "$lastopened" ] && [[ $lastopened > $bestat ]]; then
