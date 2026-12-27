@@ -101,6 +101,8 @@ s3_stop() {
 host_make() {
     local b="$T/hosts/$1"
     mkdir -p "$b/userhome/.koto" "$b/cache"
+    # The host's git stays off github.com, as the guard's own HOME does.
+    ktg_git_home "$b/userhome"
     ws_make "$1" work
     # Test-only credentials the fake server ignores; never a real one. Every
     # read checks the bucket itself (check_window_secs = 0).

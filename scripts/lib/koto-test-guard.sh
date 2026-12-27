@@ -55,9 +55,26 @@
 #     the cleared environment and HOME are what a koto found later sees.
 #
 #   - GIT_ALLOW_PROTOCOL is `file`, so git refuses every fetch and push whose
-#     remote isn't a local path, in the suite and in every script it runs. A
-#     suite that runs a pushing script from the checkout, by mistake, fails
-#     there instead of writing to the checkout's origin;
+#     remote isn't a local path, in the suite and in every script it runs that
+#     leaves the variable alone. A suite that runs a pushing script from the
+#     checkout, by mistake, fails there instead of writing to the checkout's
+#     origin;
+#   - a script that sets GIT_ALLOW_PROTOCOL itself, as /coordinate's
+#     github-refs.sh and teardown-act.sh do for https, replaces that value, so
+#     GIT_EXEC_PATH names a directory in which git's helpers are its own but
+#     for the ones that speak http, https and ftp. Those are a script that
+#     says on stderr that this guard blocks the host, and exits 128: no request
+#     leaves the machine. It holds whatever HOME, GIT_CONFIG_GLOBAL or other
+#     git config a suite sets afterwards, and a suite adds no line for it. What
+#     stays open: ssh, in a script that allows ssh itself (none does);
+#   - a koto that runs a command in the environment it recorded for a session
+#     hands it HOME and PATH but neither of those two variables, so HOME's git
+#     config also sends https reads and pushes of github.com to a proxy on a
+#     loopback port nothing listens on, whose name says what blocks them
+#     (ktg_git_home, below). NO_PROXY and no_proxy, which git obeys over a
+#     configured proxy, are unset. It isn't a URL rewrite
+#     (url.<path>.insteadOf): teardown-act.sh pins its URL against one, and one
+#     changes what `git remote get-url` answers to the scripts under test;
 #   - suite_skip and suite_skip_verdict are defined: this file sources
 #     scripts/lib/suite-skip.sh from its own directory, so a suite skips
 #     itself with `suite_skip "<reason>"` and no further source line.
@@ -66,6 +83,14 @@
 # code runs: a variable that can't be unset (readonly), a directory that
 # can't be made, a `koto session dir` that fails or points anywhere else.
 # A suite may set HOME or KOTO_SESSIONS_BASE to its own directory afterwards.
+# A suite that sets HOME for a session koto records the environment of calls
+#
+#     ktg_git_home "$HOME"
+#
+# on the new HOME: it makes the directory when it is missing and adds the
+# proxy setting to its .gitconfig. The shared engine setup
+# (testdata/coordinate-engine-lib.sh) and the stand-in hosts
+# (testdata/cloud-hosts.sh) do.
 #
 # KOTO_TEST_GUARD_DIR is removed on exit by the EXIT trap set here. A suite
 # with its own exit cleanup hands it to ktg_on_exit instead of setting
@@ -131,6 +156,34 @@ ktg_on_exit() {
     fi
     trap "$1
 _ktg_cleanup" EXIT
+}
+
+# ktg_git_home <home>: keep git under that HOME off github.com (see the
+# header). Nothing listens on port 1; a .localhost name is the loopback address.
+ktg_git_home() {
+    mkdir -p "$1" && printf '[http "https://github.com/"]\n\tproxy = http://koto-test-guard-blocks-github.com.localhost:1\n' >> "$1/.gitconfig" \
+        || _ktg_fail "could not write $1/.gitconfig"
+}
+
+# _ktg_git_exec: point GIT_EXEC_PATH at git's own helpers with the ones that
+# reach a network host replaced (see the header). No git, no change.
+_ktg_git_exec() {
+    local real dir="$KOTO_TEST_GUARD_DIR/git-exec" h
+    real=$(git --exec-path 2>/dev/null) && [ -d "$real" ] || return 0
+    mkdir "$dir" && ln -s "$real"/* "$dir/" || _ktg_fail "could not fill $dir"
+    # git calls a helper with the remote and its URL. The host alone is shown,
+    # since a URL can carry a credential.
+    cat > "$KOTO_TEST_GUARD_DIR/git-remote-blocked" <<'BLOCKED'
+#!/bin/sh
+u=${2-${1-}}; u=${u#*://}; u=${u%%/*}; u=${u##*@}
+echo "koto-test-guard.sh: blocked git's request to $u: a test suite reads and pushes to no network host" >&2
+exit 128
+BLOCKED
+    chmod +x "$KOTO_TEST_GUARD_DIR/git-remote-blocked" || _ktg_fail "could not write the blocked git helper"
+    for h in http https ftp ftps; do
+        ln -sf "$KOTO_TEST_GUARD_DIR/git-remote-blocked" "$dir/git-remote-$h" || _ktg_fail "could not replace git-remote-$h"
+    done
+    export GIT_EXEC_PATH="$dir"
 }
 
 # ktg_settle_background: see the header.
@@ -199,6 +252,9 @@ fi
 export GIT_ALLOW_PROTOCOL=file
 export HOME="$KOTO_TEST_GUARD_DIR/home"
 mkdir "$HOME" || _ktg_fail "could not make $HOME"
+ktg_git_home "$HOME"
+unset NO_PROXY no_proxy || _ktg_fail "NO_PROXY could not be unset"
+_ktg_git_exec
 
 if command -v koto >/dev/null; then
     _ktg_out=$(koto session dir koto-test-guard-probe 2>&1) \
