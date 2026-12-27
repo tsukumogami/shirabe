@@ -2278,16 +2278,24 @@ fn without_line(sub: &str, out: &str) -> Option<String> {
 }
 
 /// Every form keeps every byte it had, behind one line saying whom it is for,
-/// when the input doesn't say who compacted.
+/// when the input doesn't say who compacted. `pre-compact`'s text for the
+/// too-long entry is over 10,000 characters by itself, so it alone gets no
+/// line.
 #[test]
 fn an_input_that_does_not_say_who_compacted_gets_the_text_behind_one_line() {
     for sub in ["pre-compact", "re-anchor"] {
         for (form, fx) in every_form() {
             for (kind, id) in unsaid() {
                 let out = run_input(&fx, sub, &made_up_input(&fx, id));
+                let was = before(&fx, form, sub);
+                if was.chars().count() > 10_000 {
+                    assert_eq!((sub, form), ("pre-compact", "too-long"));
+                    assert_eq!(out, was, "{sub}, {form}, {kind}");
+                    continue;
+                }
                 let text = without_line(sub, &out)
                     .unwrap_or_else(|| panic!("{sub}, {form}, {kind}: no line: {out}"));
-                assert_eq!(text, before(&fx, form, sub), "{sub}, {form}, {kind}");
+                assert_eq!(text, was, "{sub}, {form}, {kind}");
             }
         }
     }
@@ -2342,7 +2350,7 @@ fn a_text_with_no_room_for_the_line_goes_out_whole_without_it() {
         let (with_line, n) = text_with(0);
         assert!(with_line.starts_with(line), "{sub}: {with_line}");
         // The longest text that still fits with its line, then one character
-        // more. Neither is one character past an argument's end.
+        // more.
         let room = 9_999 - n;
         let (last, n) = text_with(room);
         assert!(last.starts_with(line), "{sub}: the line was dropped early");
