@@ -15,10 +15,11 @@
 # renamed job, a floor suite folded away, a lost dispatch trigger or a job
 # listed under the wrong file would refuse every release, so these cases fail
 # on that change, and four of them show it on copies of the workflows or the
-# list. They need mikefarah yq v4 and
-# python3, as scripts/check-macos-floor-setup.sh does, and are skipped without
-# them unless REQUIRED_CHECKS_REQUIRE_YQ is set, as the static-checks entry
-# sets it.
+# list. The koto release check has cases of its own, since dropping its line
+# would refuse no release: it would let one out unread. All of them need
+# mikefarah yq v4 and python3, as scripts/check-macos-floor-setup.sh does, and
+# are skipped without them unless REQUIRED_CHECKS_REQUIRE_YQ is set, as the
+# static-checks entry sets it.
 #
 # Usage: required-checks_test.sh
 # Exit codes: 0 all pass, 1 any failed.
@@ -477,6 +478,71 @@ undefined() {
     done
 }
 
+# -- the koto release check is part of what a release requires --------------------
+#
+# scripts/check-koto-release.sh fails while a template lets an answer act on a
+# route that tests a gate. The release reads it only through a chain: the list
+# names its job, the job runs on every push to main and can be dispatched, and
+# the job runs the script. A break anywhere in the chain is reported here.
+KOTO_CHECK_WF=check-koto-release.yml
+KOTO_CHECK_JOB=check-koto-release
+# koto_check_command: the command the pull requests' entry-floor list runs the
+# check with, its environment prefix taken off. The job has to run the same one.
+koto_check_command() {
+    sed -n 's/^entry-floor@check-koto-release |.*[|] *KOTO_FLOOR_RELEASE="[^"]*" *//p' \
+        "$REPO_ROOT/scripts/ci/entry-floor.list"
+}
+# koto_check_problems <workflows dir>: each break in the chain, one per line;
+# nothing when the release requires the check.
+koto_check_problems() {
+    local wf job cmd
+    wf="$1/$KOTO_CHECK_WF"
+    grep -qxF -- "$KOTO_CHECK_WF: $KOTO_CHECK_JOB" <<<"$(required_lines "$1/prepare-release.yml")" \
+        || echo "required-checks: the list doesn't name it"
+    if [ ! -f "$wf" ]; then
+        echo "$KOTO_CHECK_WF: no such workflow"
+        return
+    fi
+    [ "$(yq '.on.push.branches // [] | contains(["main"])' "$wf" 2>/dev/null)" = true ] \
+        || echo "$KOTO_CHECK_WF: doesn't run on a push to main"
+    [ "$(yq '.on.push // {} | (has("paths") or has("paths-ignore"))' "$wf" 2>/dev/null)" = false ] \
+        || echo "$KOTO_CHECK_WF: a path filter lets a push to main go without it"
+    [ "$(yq '.on | has("workflow_dispatch")' "$wf" 2>/dev/null)" = true ] \
+        || echo "$KOTO_CHECK_WF: the release can't dispatch it"
+    # The gate matches a result by its job's name alone, so a second job of
+    # that name anywhere could stand in for this one.
+    [ "$(job_names "$1" | grep -cxF -- "$KOTO_CHECK_JOB")" -eq 1 ] \
+        || echo "$KOTO_CHECK_JOB: not the name of exactly one job"
+    job=$(yq -o=json '.jobs' "$wf" 2>/dev/null \
+        | jq -c --arg n "$KOTO_CHECK_JOB" 'to_entries[] | select((.value.name // .key) == $n) | .value')
+    [ -n "$job" ] || { echo "$KOTO_CHECK_WF: no job named $KOTO_CHECK_JOB"; return; }
+    cmd=$(koto_check_command)
+    if [ -z "$cmd" ] || ! jq -e --arg c "$cmd" \
+            'any(.steps[]; (.run // "" | sub("\\s+$"; "")) == $c)' >/dev/null <<<"$job"; then
+        echo "$KOTO_CHECK_JOB: no step runs the check as the pull requests do"
+    fi
+    jq -e 'any(.steps[]; .uses == "./.github/actions/setup-floor-koto")' >/dev/null <<<"$job" \
+        || echo "$KOTO_CHECK_JOB: doesn't set up the lowest supported koto"
+    jq -e '[., .steps[]] | all((has("if") or has("continue-on-error")) | not)' >/dev/null <<<"$job" \
+        || echo "$KOTO_CHECK_JOB: a condition can skip it, or its failure is ignored"
+}
+# koto_mutant <case> <file> <yq expression, or sed:<script>> <expected problems>:
+# the chain's check on a copy of the workflows with one file changed.
+koto_mutant() {
+    local dir="$T/koto-check-$1" got
+    mkdir -p "$dir" && cp "$WF"/*.yml "$dir/"
+    case "$3" in
+        sed:*) sed "${3#sed:}" "$WF/$2" >"$dir/$2" ;;
+        *) yq "$3" "$WF/$2" >"$dir/$2" ;;
+    esac
+    got=$(koto_check_problems "$dir")
+    if [ "$got" = "$4" ]; then
+        pass "the koto release check, $1: reported"
+    else
+        fail "the koto release check, $1: want [$4], got [$got]"
+    fi
+}
+
 if command -v yq >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1 \
         && yq --version 2>/dev/null | grep -q 'mikefarah'; then
     WF="$REPO_ROOT/.github/workflows"
@@ -592,6 +658,41 @@ $bare"
     else
         fail "ci-static.yml:static-checks was not reported alone: [$missing]"
     fi
+
+    problems=$(koto_check_problems "$WF")
+    if [ -z "$problems" ]; then
+        pass "a release requires the koto release check, which runs on every push to main"
+    else
+        fail "a release doesn't require scripts/check-koto-release.sh:
+$problems"
+    fi
+    koto_mutant "its line gone from the list" prepare-release.yml \
+        "sed:/^ *$KOTO_CHECK_WF: $KOTO_CHECK_JOB\$/d" \
+        "required-checks: the list doesn't name it"
+    koto_mutant "the push trigger gone" "$KOTO_CHECK_WF" 'del(.on.push)' \
+        "$KOTO_CHECK_WF: doesn't run on a push to main"
+    koto_mutant "a path filter on the push" "$KOTO_CHECK_WF" '.on.push.paths = ["skills/**"]' \
+        "$KOTO_CHECK_WF: a path filter lets a push to main go without it"
+    koto_mutant "paths ignored on the push" "$KOTO_CHECK_WF" '.on.push.paths-ignore = ["docs/**"]' \
+        "$KOTO_CHECK_WF: a path filter lets a push to main go without it"
+    koto_mutant "the manual trigger gone" "$KOTO_CHECK_WF" 'del(.on.workflow_dispatch)' \
+        "$KOTO_CHECK_WF: the release can't dispatch it"
+    koto_mutant "the call to the script gone" "$KOTO_CHECK_WF" \
+        'del(.jobs[].steps[] | select(.run == "*check-koto-release.sh*"))' \
+        "$KOTO_CHECK_JOB: no step runs the check as the pull requests do"
+    koto_mutant "the script's failure swallowed" "$KOTO_CHECK_WF" \
+        '(.jobs[].steps[] | select(.run == "*check-koto-release.sh*") | .run) += " || true"' \
+        "$KOTO_CHECK_JOB: no step runs the check as the pull requests do"
+    koto_mutant "the koto setup gone" "$KOTO_CHECK_WF" \
+        'del(.jobs[].steps[] | select(.uses == "*setup-floor-koto"))' \
+        "$KOTO_CHECK_JOB: doesn't set up the lowest supported koto"
+    koto_mutant "the job given a condition" "$KOTO_CHECK_WF" '.jobs[].if = "github.event_name == '\''pull_request'\''"' \
+        "$KOTO_CHECK_JOB: a condition can skip it, or its failure is ignored"
+    koto_mutant "the job renamed" "$KOTO_CHECK_WF" '.jobs[].name = "koto release"' \
+        "$KOTO_CHECK_JOB: not the name of exactly one job
+$KOTO_CHECK_WF: no job named $KOTO_CHECK_JOB"
+    koto_mutant "another job of its name" ci-static.yml ".jobs.other = {\"name\": \"$KOTO_CHECK_JOB\"}" \
+        "$KOTO_CHECK_JOB: not the name of exactly one job"
 elif [ -n "${REQUIRED_CHECKS_REQUIRE_YQ:-}" ]; then
     fail "the required-name checks need mikefarah yq v4 and python3, and REQUIRED_CHECKS_REQUIRE_YQ is set"
 else
