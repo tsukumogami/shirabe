@@ -43,10 +43,10 @@
 #   suite_start_run <limit secs> <log> <command> [<arg>...]
 #       Runs the command in its own process group, standard input closed and
 #       both outputs in <log>, and stops it at <limit secs>. While it runs,
-#       the groups of all its descendants are followed four times a second, so
+#       the groups of all its descendants are followed once a second, so
 #       a process that moved to a group of its own is stopped too. One that
-#       detaches from its parent and moves group within that quarter second
-#       can be missed. However the command ends, what it started is stopped
+#       detaches from its parent and moves group within that second can
+#       be missed. However the command ends, what it started is stopped
 #       before this returns. Sets SS_EXIT, SS_TIMED_OUT and SS_SECS.
 #   suite_start_stop
 #       Stops the running command and everything it started: TERM, then KILL.
@@ -233,7 +233,7 @@ suite_start_stop() {
 }
 
 suite_start_run() {
-    local limit="$1" log="$2" start monitor=off
+    local limit="$1" log="$2" start monitor=off n=0
     shift 2
     SS_TIMED_OUT=false SS_EXIT=0
     start=$(date +%s)
@@ -248,7 +248,8 @@ suite_start_run() {
     SS_GROUPS=$pid
     [ -z "$LCI_SLOT" ] || printf '%s\n%s\n' "$pid" "$(lci_proc_start "$pid")" > "$LCI_SLOT/command"
     while kill -0 "$pid" 2>/dev/null; do
-        ss_follow
+        [ $((n % 4)) -ne 0 ] || ss_follow
+        n=$((n + 1))
         if [ $(($(date +%s) - start)) -ge "$limit" ]; then
             SS_TIMED_OUT=true
             break

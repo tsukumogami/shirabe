@@ -15,7 +15,10 @@
 #                script; a script that was killed. The lock is free after each
 #   the result   what it holds, and that the repository's index and objects
 #                are left as they were
-#   check        what counts as passed at HEAD, and every way not to
+#   check        what counts as passed at HEAD, and every way not to: a failure
+#                that a stop, a cut-off or a deleted script must not hide, a
+#                write that was cut off, and a suite that fails on the base
+#                commit too. koto is a stand-in that knows only impl_base
 #
 # Usage: start-suite_test.sh
 #
@@ -24,6 +27,7 @@
 #   1 -- one or more cases failed
 
 set -uo pipefail
+. "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 SUITE="$HERE/start-suite.sh"
@@ -40,7 +44,7 @@ hasnt() { case "$3" in *"$2"*) no "$1" "[$2] is in: $3" ;; *) ok "$1" ;; esac; }
 
 W=$(mktemp -d) || { echo "FAIL: could not create a temporary directory"; exit 1; }
 W=$(cd "$W" && pwd -P)
-trap 'rm -rf "$W"' EXIT
+ktg_on_exit 'cd "$HERE" && rm -rf "$W"'
 export HOME="$W/home" XDG_STATE_HOME="$W/state" GIT_CONFIG_NOSYSTEM=1
 export CLAUDE_CODE_SESSION_ID=session-a
 unset SHIRABE_SUITE_LOAD_LIMIT
@@ -279,8 +283,128 @@ run c1 -- sh good_test.sh
 check c1
 eq "check, the failed script is gone and the rest passed: passes" 0 "$RC"
 
+# --- check: a failure stands ---------------------------------------------------------
+echo 'exit "$(cat ../code)"' > flip_test.sh
+git add flip_test.sh && git commit -q -m flip
+code() { echo "$1" > "$W/code"; }
+code 1
+run f1 -- sh flip_test.sh
+run f1 --timeout 1 -- sh -c 'sleep 30'
+check f1
+eq "check, one failed and another stopped: holds" 1 "$RC"
+cat > slow_test.sh <<'EOF'
+[ ! -e ../slow ] || sleep 30
+exit 1
+EOF
+git add slow_test.sh && git commit -q -m slow
+run f2 -- sh slow_test.sh
+: > "$W/slow"
+run f2 --timeout 1 -- sh slow_test.sh
+eq "a failed suite is stopped at its next start" 124 "$RC"
+check f2
+eq "check, failed and then stopped: still failed" 1 "$RC"
+has "check, failed and then stopped: names the failure" "[sh slow_test.sh] failed with exit 1" "$OUT"
+jq '.outcome = "started"' "$(result f2)/result.json" > "$W/cut" && cp "$W/cut" "$(result f2)/result.json"
+check f2
+eq "check, failed and then cut off: still failed" 1 "$RC"
+rm "$W/slow"
+mkdir -p sub && cp good_test.sh sub/flip_test.sh && git add sub && git commit -q -m sub
+run f1 -- sh good_test.sh
+cd sub || exit 1
+run f1 -- sh flip_test.sh
+cd .. || exit 1
+check f1
+eq "check, the same words passed in another directory: still failed" 1 "$RC"
+
+run g1 -- sh slow_test.sh
+git rm -q slow_test.sh && git commit -q -m gone
+check g1
+eq "check, the only suite failed and its script is gone: not passed" 4 "$RC"
+has "check, a gone script: names the command" "[sh slow_test.sh] failed with exit 1 and can't be run again" "$OUT"
+hasnt "check, a gone script: doesn't offer none_needed" none_needed "$OUT"
+run g1 -- sh good_test.sh
+check g1
+eq "check, a gone script and another suite passed at HEAD: passes" 0 "$RC"
+
+# --- check: a write that was cut off --------------------------------------------------
+results="$XDG_STATE_HOME/shirabe/suites/results"
+mkdir -p "$results/w1/000001" "$results/w1/000002"
+: > "$results/w1/000002/result.json"
+check w1
+eq "check, folders without a result: cut off, not passed" 4 "$RC"
+has "check, folders without a result: says so" "cut off before its command ran" "$OUT"
+run w1 -- sh good_test.sh
+check w1
+eq "check, a cut-off write and a later pass: passes" 0 "$RC"
+
+# --- check: a suite that fails without the change too -----------------------------------
+base=$(git rev-parse HEAD)
+cat > "$W/bin/koto" <<EOF
+#!/bin/sh
+[ "\$1 \$2 \$4" = "context get impl_base" ] && echo $base
+EOF
+chmod +x "$W/bin/koto"
+git worktree add -q --detach "$W/basetree" "$base"
+echo change > file && git commit -q -am change
+# at_base <name> <args>...: a base run in the checkout of the base commit.
+at_base() {
+    local name=$1
+    shift
+    cd "$W/basetree" || exit 1
+    run "$name" --base "$@"
+    cd "$R" || exit 1
+}
+code 1
+at_base b1 -- sh flip_test.sh
+check b1
+eq "check, a base run alone: nothing recorded for the change" 3 "$RC"
+run b1 -- sh flip_test.sh
+check b1
+eq "check, failed on the base commit too: a code of its own" 5 "$RC"
+has "check, failed on the base commit too: asks for the rationale" "say in rationale which failure it is" "$OUT"
+run b1 -- sh -c 'exit 1'
+check b1
+eq "check, one of two failures has no base run: holds" 1 "$RC"
+
+code 2
+at_base b2 -- sh flip_test.sh
+code 1
+run b2 -- sh flip_test.sh
+check b2
+eq "check, another exit code on the base commit: holds" 1 "$RC"
+code 0
+at_base b3 -- sh flip_test.sh
+code 1
+run b3 -- sh flip_test.sh
+check b3
+eq "check, passed on the base commit: holds" 1 "$RC"
+suite_load_set 9.00
+at_base b4 -- sh flip_test.sh
+suite_load_set 1.00
+run b4 -- sh flip_test.sh
+check b4
+eq "check, a base run that was refused: holds" 1 "$RC"
+at_base b5 --timeout 1 -- sleep 30
+run b5 -- sh flip_test.sh
+check b5
+eq "check, a base run that was stopped: holds" 1 "$RC"
+run b6 --base -- sh flip_test.sh
+run b6 -- sh flip_test.sh
+check b6
+eq "check, a base run on the change's content: holds" 1 "$RC"
+at_base b7 -- sh flip_test.sh
+run b7 -- sh flip_test.sh
+printf '#!/bin/sh\nexit 1\n' > "$W/bin/koto"
+check b7
+eq "check, the base commit can't be read: holds" 1 "$RC"
+at_base b8 -- sh "$R/flip_test.sh"
+eq "a base run of a script in the change's checkout: refused" 64 "$RC"
+OUT=$("$SUITE" run --base -- true 2>&1)
+eq "a base run without a run: refused" 64 "$?"
+
 printf '{"created_at":"2001-01-01T00:00:00.000Z"}\n' > "$W/old.log"
 printf '{"created_at":"2999-01-01T00:00:00Z"}\n' > "$W/new.log"
+run c1 -- sh good_test.sh
 check c1 "$W/old.log"
 eq "check, a session older than its results: they count" 0 "$RC"
 check c1 "$W/new.log"
@@ -290,6 +414,8 @@ eq "check, no session log: undecided" 2 "$RC"
 echo '{' > "$(result c1)/result.json"
 check c1
 eq "check, a result that can't be read: undecided" 2 "$RC"
+has "check, a result that can't be read: koto shows how to go on" '::koto-finding::' "$OUT"
+has "check, a result that can't be read: names what to do" "Run that suite again" "$OUT"
 
 echo
 echo "$PASS passed, $FAIL failed"

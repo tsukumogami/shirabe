@@ -7,7 +7,7 @@ check and the start are one step, so a suite can't start after a check that said
 no.
 
 ```bash
-start-suite.sh run [--run <koto session>] [--timeout <secs>] -- <command> [<arg>...]
+start-suite.sh run [--run <koto session> [--base]] [--timeout <secs>] -- <command> [<arg>...]
 ```
 
 Call it once for each command. The last line it prints says how it went:
@@ -15,12 +15,13 @@ Call it once for each command. The last line it prints says how it went:
 | Last line | Meaning | Exit code |
 |-----------|---------|-----------|
 | `suite=ended exit=<n>` | The command ran to its end | The command's own |
-| `suite=stopped reason=timeout` | It was still running at `--timeout` (600 seconds unless given, at most 3600) and was stopped with every process it started | 124 |
+| `suite=stopped reason=timeout` | It was still running at `--timeout` (570 seconds unless given, at most 3600) and was stopped with every process it started | 124 |
 | `suite=stopped reason=signal` | The script was told to end, and stopped the command first | 129, 130 or 143 |
 | `suite=not-started reason=<why>` | Nothing ran: the load is at or above the limit or can't be read, another suite of the session runs, or no result can be written | 75 |
 
 A command that isn't there, or a wrong argument, is exit 64 and leaves no result.
-Only `suite=ended exit=0` is a pass.
+Only `suite=ended exit=0` is a pass. Give the call itself more time than
+`--timeout`, so the script can stop the suite and write the result.
 
 ## The load limit
 
@@ -54,7 +55,14 @@ commit at HEAD. Otherwise it holds, and the agent runs the suite or adds
   verification or hosted CI has to pass.
 - `none_needed`: the change has no suite to run, and `rationale` says why.
 
-Neither counts as a pass, and neither covers a suite that failed.
+Neither counts as a pass, and neither covers a suite that failed. A failure stands
+until the same command ends with 0; stopping it or deleting its script doesn't
+clear it.
+
+A suite that also fails without the change is the exception. Run the same command
+with `--run <koto session> --base` in a checkout of the base commit. When it ends
+there with the same exit code, `left_to_verification` goes on, with a `rationale`
+that says which failure it is.
 
 `red-first.sh` makes the same check itself. A red or a green it didn't start is
 exit 75 and isn't recorded.

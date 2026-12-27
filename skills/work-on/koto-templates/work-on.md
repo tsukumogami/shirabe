@@ -1828,12 +1828,12 @@ states:
       # verify. A replacement is expected; the constraints it has to meet are
       # tracked in #384.
       #
-      # The latest result of each suite this run started, compared with HEAD:
+      # What the results of each suite this run started say, compared with HEAD:
       # 0 every one passed on the content HEAD holds, and there is at least one;
       # 1 one failed or still runs; 2 it could not decide; 3 none is recorded;
-      # 4 one was stopped, not started or ran on other content. It gates the
-      # `complete` edges only. 3 and 4 go on with the local_suites field, 1 and 2
-      # hold.
+      # 4 one was stopped, not started or ran on other content; 5 each one that
+      # failed also failed on the base commit. It gates the `complete` edges
+      # only. 3, 4 and 5 go on with the local_suites field, 1 and 2 hold.
       local_suites_passed:
         type: command
         command: 'test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/start-suite.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/work-on/scripts/start-suite.sh" check "{{SESSION_NAME}}" "{{SESSION_DIR}}/koto-{{SESSION_NAME}}.state.jsonl"'
@@ -1852,12 +1852,13 @@ states:
         description: >-
           With complete, when the local suites have not all passed at HEAD.
           left_to_verification: a suite was stopped, not started or not run here,
+          or fails on the base commit too (rationale says which failure it is),
           and verification or hosted CI has to pass. none_needed: the change has no
           suite to run, and rationale says why. Neither counts as a pass.
     transitions:
       # A finished implementation takes one lap, whatever the issue's type. The
       # type is asked once, at issue_type_routing, after changed_paths_record has
-      # put the changed paths in context. The four edges differ only in what
+      # put the changed paths in context. The five edges differ only in what
       # stands for the local suites: a pass at HEAD, or the agent's word that
       # there is none and what follows from that.
       - target: changed_paths_record
@@ -1890,6 +1891,15 @@ states:
           gates.on_feature_branch_impl.exit_code: 0
           gates.local_suites_passed.exit_code: 4
           local_suites: left_to_verification
+          vars.UNIT_ENDED:
+            is_set: false
+      - target: changed_paths_record
+        when:
+          implementation_status: complete
+          gates.on_feature_branch_impl.exit_code: 0
+          gates.local_suites_passed.exit_code: 5
+          local_suites: left_to_verification
+          evidence.rationale: present
           vars.UNIT_ENDED:
             is_set: false
       # A failed verification command judged a flake: the same lap complete
@@ -6906,9 +6916,11 @@ command:
 
 It starts the command only when this machine's load is below its limit and no
 other suite of this session runs, stops it at the time limit, and writes the
-result this state reads. Its last line says what happened. At `suite=not-started`,
-go on with other work and try again later, not in a loop. At `suite=stopped`,
-run it again with a longer `--timeout`, or leave it to verification.
+result this state reads. Give the call itself more time than `--timeout` (570
+seconds unless given), or the script is ended before the suite is. Its last line
+says what happened. At `suite=not-started`, go on with other work and try again
+later, not in a loop. At `suite=stopped`, run it again with a longer `--timeout`,
+or leave it to verification.
 `red-first.sh` makes the same check itself, so start that one directly.
 
 Submit `implementation_status: complete` when the work is committed. koto takes it
@@ -6921,7 +6933,11 @@ after the last commit. Otherwise add `local_suites`:
   takes it only when no suite was started.
 
 Neither counts as a pass. A suite that failed is covered by neither: fix it, or
-run it again. The issue's type is not part of this submission: koto records the
+run it again. When it fails without the change too, show that: run the same
+command with `--run "{{SESSION_NAME}}" --base` in a checkout of the base commit,
+the `impl_base` key of this session. When it ends there with the same exit code,
+koto takes `left_to_verification` with a `rationale` that says which failure it
+is. The issue's type is not part of this submission: koto records the
 changed paths next and then asks for the type once, at `issue_type_routing`.
 
 Nobody chooses a review level up front: after implementation, `review_level_check`

@@ -32,12 +32,12 @@ machine's load first. Use project-specific commands from the language skill or
 CLAUDE.md:
 
 ```bash
-"${CLAUDE_PLUGIN_ROOT}/skills/work-on/scripts/start-suite.sh" run -- <command> [<arg>...]
+"${CLAUDE_PLUGIN_ROOT}/skills/work-on/scripts/start-suite.sh" run --run <WF> --base -- <command> [<arg>...]
 ```
 
-Leave out `--run` here: a failure that was there before the change isn't one of
-this run's. When the script says `suite=not-started` or `suite=stopped`, write
-that in the baseline in place of the counts and go on.
+`--base` marks the result as one from before the change, so a failure here
+doesn't count against the run. When the script says `suite=not-started` or
+`suite=stopped`, write that in the baseline in place of the counts and go on.
 
 ### Document Baseline
 

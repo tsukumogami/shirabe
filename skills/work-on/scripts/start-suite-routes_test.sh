@@ -9,10 +9,13 @@
 #
 #   goes on   a pass at HEAD; nothing recorded with left_to_verification, or
 #             with none_needed and a reason; a stopped suite, one not started,
-#             or a pass on older content with left_to_verification
+#             or a pass on older content with left_to_verification; a failed
+#             suite that fails on the base commit too, with left_to_verification
+#             and a reason
 #   holds     nothing recorded, stopped, not started or older content with no
 #             value; none_needed without a reason or beside a started suite; a
-#             failed suite, whatever is submitted with it
+#             failed suite, whatever is submitted with it, unless it fails on
+#             the base commit too
 #
 # Usage: start-suite-routes_test.sh
 #
@@ -96,9 +99,9 @@ lands() {
     printf '%s\n' "$3" > "$W/evidence.json"
     RESP=$(koto next "$S" --with-data "@$W/evidence.json" --no-cleanup 2>"$W/next.err")
     at=$(koto status "$S" 2>/dev/null | jq -r '.current_state // empty')
-    if [ "$at" = "$2" ]; then pass "$1: $2"; else fail "$1: at [$at], not $2; $(head -c 400 "$W/next.err")$(printf '%s' "$RESP" | head -c 400)"; fi
+    if [ "$at" = "$2" ]; then pass "$1: $2"; else fail "$1: at [$at], not $2; $(head -c 400 "$W/next.err")${RESP:0:400}"; fi
 }
-says() { case "$RESP" in *"$2"*) pass "$1" ;; *) fail "$1: no [$2] in $(printf '%s' "$RESP" | head -c 600)" ;; esac; }
+says() { case "$RESP" in *"$2"*) pass "$1" ;; *) fail "$1: no [$2] in ${RESP:0:600}" ;; esac; }
 
 ALONE='{"implementation_status":"complete"}'
 LEFT='{"implementation_status":"complete","local_suites":"left_to_verification"}'
@@ -148,6 +151,19 @@ echo more > file && git add file && git commit -q -m two
 lands "passed before the last commit" "$HELD" "$ALONE"
 suite -- sh good_test.sh
 lands "passed again at HEAD" "$ON" "$ALONE"
+
+SAME='{"implementation_status":"complete","local_suites":"left_to_verification","rationale":"bad_test fails without the change too"}'
+open && suite -- sh bad_test.sh
+lands "failed, with a reason and no base run" "$HELD" "$SAME"
+# koto keeps the fields of a submission it held, so this is a new session.
+open && git rev-parse main | koto context add "$S" impl_base >/dev/null 2>&1
+suite -- sh bad_test.sh
+git worktree add -q --detach "$W/base" main
+(cd "$W/base" && "$SUITE" run --run "$S" --base -- sh bad_test.sh) >/dev/null 2>&1
+lands "failed on the base commit too, submitted alone" "$HELD" "$ALONE"
+lands "failed on the base commit too, without a reason" "$HELD" "$LEFT"
+lands "failed on the base commit too, none_needed" "$HELD" "$WHY"
+lands "failed on the base commit too, with a reason" "$ON" "$SAME"
 
 open && suite -- sh good_test.sh
 git checkout -q main

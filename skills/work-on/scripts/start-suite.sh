@@ -6,7 +6,7 @@
 # Part of the work-on skill
 #
 # Usage:
-#   start-suite.sh run [--run <koto session>] [--timeout <secs>] -- <command> [<arg>...]
+#   start-suite.sh run [--run <koto session> [--base]] [--timeout <secs>] -- <command> [<arg>...]
 #   start-suite.sh check <koto session> [<session log>]
 #
 #   run    starts <command> only when this machine's 1-minute load is below the
@@ -15,7 +15,7 @@
 #          (suite-start-lib.sh reads both). A load that can't be read counts
 #          as too high. The command runs in the current directory and is
 #          stopped, with every process it started, at --timeout seconds
-#          (default 600, at most 3600). For several commands, call this once
+#          (default 570, at most 3600). For several commands, call this once
 #          for each: every start is checked right before it.
 #          Each call writes a result, also when it starts nothing. The last
 #          line printed says what happened:
@@ -24,15 +24,20 @@
 #            suite=not-started reason=<load|load-unreadable|limit-unreadable|
 #                                      another-suite|no-lock|no-result> ...
 #          --run names the koto run the result is for, whose implementation
-#          state reads it through check.
+#          state reads it through check. --base marks a run on the base
+#          commit's content, made to show that a suite fails without the
+#          change too. It never counts as a pass or as a failure of the change.
 #   check  run by koto, as the local_suites_passed gate of /work-on's
-#          implementation state. Takes the latest result of each command recorded for the run
-#          and compares it with HEAD. A result passes only when its command
-#          ended with 0 on exactly the content HEAD holds. With <session log>,
-#          results older than the session are left out. A start that was
-#          refused says nothing about a command that has another result, and a
-#          failed command that can't be run again, because its program or
-#          script is gone, is left out.
+#          implementation state. Takes the results recorded for the run, a
+#          command in one directory of the checkout at a time, and compares
+#          them with HEAD. A result passes only when its command ended with 0
+#          on exactly the content HEAD holds. A failure stands until the same
+#          command ends with 0: a stop, a cut-off or a refused start after it
+#          changes nothing. A refused start says nothing about a command that
+#          has another result. A failed command that can't be run again,
+#          because its program or script is gone, is left out once another
+#          suite passed at HEAD. With <session log>, results older than the
+#          session are left out.
 #
 # A result is ${XDG_STATE_HOME:-$HOME/.local/state}/shirabe/suites/results/
 # <run or session>/<number>/result.json, with the command's output beside it
@@ -55,7 +60,10 @@
 #   2    could not decide
 #   3    no suite was started or asked for
 #   4    a suite was stopped, not started, or ran on other content than HEAD's,
-#        and none failed
+#        and none failed; or one failed, its script is gone and nothing passed
+#   5    suites failed, and each of them has a --base run of the same command
+#        that ended with the same exit code on the content of the run's base
+#        commit (impl_base in its koto context)
 #
 # Bash 3.2; needs git and jq.
 set -uo pipefail
@@ -65,14 +73,16 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=suite-start-lib.sh
 . "$HERE/suite-start-lib.sh" || { echo "$PROG: could not load suite-start-lib.sh" >&2; exit 2; }
 
-TIMEOUT_DEFAULT=600
+# Agent hosts end a command after ten minutes at most. This ends the suite
+# before that, so the script is there to write the result.
+TIMEOUT_DEFAULT=570
 TIMEOUT_MAX=3600
 RESULT="" TMP=""
 
 usage() {
     [ $# -eq 0 ] || echo "$PROG: $1" >&2
     cat >&2 <<'EOF'
-usage: start-suite.sh run [--run <koto session>] [--timeout <secs>] -- <command> [<arg>...]
+usage: start-suite.sh run [--run <koto session> [--base]] [--timeout <secs>] -- <command> [<arg>...]
        start-suite.sh check <koto session> [<session log>]
 EOF
     exit 64
@@ -130,6 +140,26 @@ put_result() {
     jq "$@" "$filter" "$RESULT/result.json" > "$RESULT/next.json" && mv "$RESULT/next.json" "$RESULT/result.json"
 }
 
+# outside_arg <word>...: the first word that names a path in another checkout
+# of this repository. A base run with one would run the change's files.
+outside_arg() {
+    local own line tree word
+    own=$(git rev-parse --show-toplevel) || return 1
+    while IFS= read -r line; do
+        case "$line" in "worktree "*) tree=${line#worktree } ;; *) continue ;; esac
+        [ "$tree" != "$own" ] || continue
+        for word in "$@"; do
+            case "$word" in
+                *"$own/"*) ;;
+                *"$tree/"*) printf '%s\n' "$word"; return 0 ;;
+            esac
+        done
+    done <<EOF
+$(git worktree list --porcelain)
+EOF
+    return 1
+}
+
 # finish <outcome> <reason> <exit>: writes the end of the result and prints
 # the last line.
 finish() {
@@ -161,13 +191,14 @@ no_result() {
 }
 
 cmd_run() {
-    local run="" timeout=$TIMEOUT_DEFAULT state key tree="" head=""
+    local run="" base=false timeout=$TIMEOUT_DEFAULT state key tree="" head="" prefix="" word
     while [ $# -gt 0 ]; do
         case "$1" in
             --run)
                 [ $# -ge 2 ] && valid_name "$2" || usage "--run takes a koto session"
                 run=$2
                 shift 2 ;;
+            --base) base=true; shift ;;
             --timeout)
                 [ $# -ge 2 ] || usage "--timeout takes seconds"
                 timeout=$2
@@ -181,6 +212,10 @@ cmd_run() {
     [ "$timeout" -ge 1 ] && [ "$timeout" -le "$TIMEOUT_MAX" ] || usage "--timeout must be 1 to $TIMEOUT_MAX seconds"
     [ $# -ge 1 ] || usage "no command after --"
     [ -n "$(type -P -- "$1")" ] || usage "no such command [$1]; name a program, or bash and a script"
+    if [ "$base" = true ]; then
+        [ -n "$run" ] || usage "--base needs --run"
+        if word=$(outside_arg "$@"); then usage "--base: [$word] is in another checkout; name it relative to this one"; fi
+    fi
 
     trap cleanup EXIT
     TMP=$(mktemp -d "${TMPDIR:-/tmp}/start-suite.XXXXXX") || no_result
@@ -191,13 +226,15 @@ cmd_run() {
     new_result "$state/results/${run:-$key}" || no_result
     head=$(git rev-parse -q --verify HEAD 2>/dev/null) || head=""
     tree=$(content_tree) || tree=""
+    prefix=$(git rev-parse --show-prefix 2>/dev/null) || prefix=""
     lci_owner_write "$RESULT/owner"
     # shellcheck disable=SC2016 # jq's variables
     jq -n --arg run "$run" --arg cwd "$PWD" --arg head "$head" --arg tree "$tree" --arg at "$(now)" \
-        --argjson timeout "$timeout" \
-        '{schema: "shirabe-suite/v1", run: $run, command: $ARGS.positional, cwd: $cwd, head: $head, tree: $tree,
+        --argjson timeout "$timeout" --argjson base "$base" --arg prefix "$prefix" \
+        '{schema: "shirabe-suite/v1", run: $run, base: $base, command: $ARGS.positional, cwd: $cwd, prefix: $prefix, head: $head, tree: $tree,
           started_at: $at, timeout_secs: $timeout, load: "", limit: "", outcome: "started",
-          reason: "", exit: null, secs: 0, ended_at: null}' --args -- "$@" > "$RESULT/result.json" || no_result
+          reason: "", exit: null, secs: 0, ended_at: null}' --args -- "$@" > "$RESULT/next.json" \
+        && mv "$RESULT/next.json" "$RESULT/result.json" || no_result
 
     trap 'on_signal 129' HUP
     trap 'on_signal 130' INT
@@ -246,13 +283,15 @@ say() {
     jq -cnr --arg m "$1" '"::koto-finding::" + ({rule_id: "local-suites/not-passed", level: "error", message: $m} | tojson)' || exit 2
 }
 
+# undecided <message>: exit 2, with the message where koto shows it.
 undecided() {
+    if command -v jq >/dev/null; then say "$1"; fi
     echo "$PROG: $1" >&2
     exit 2
 }
 
 cmd_check() {
-    local since="" state dir head n out outcome code tree cmd ways failed="" open="" passed=0 seen=0
+    local since="" state dir head n out outcome code tree last cmd excused ways base_tree="" base_at="" failed="" known="" open="" lost="" passed=0 seen=0 cut=0
     [ $# -ge 1 ] && [ $# -le 2 ] && valid_name "$1" || undecided "check takes a koto session and its log"
     command -v jq >/dev/null || undecided "jq is required"
     head=$(git rev-parse -q --verify 'HEAD^{tree}' 2>/dev/null) || undecided "no HEAD to compare with"
@@ -268,26 +307,54 @@ cmd_check() {
     : > "$TMP/all"
     for n in "$dir"/[0-9]*; do
         [ -d "$n" ] || continue
+        # The result is there before its command starts, so in a folder
+        # without one nothing ran.
+        if [ ! -s "$n/result.json" ]; then cut=$((cut + 1)); continue; fi
         # A result that can't be read could be a failed one.
         # shellcheck disable=SC2016 # jq's variable
         jq -ce --arg d "$n" 'if .outcome then . + {dir: $d} else null end' "$n/result.json" >> "$TMP/all" 2>/dev/null \
-            || undecided "the result in $n can't be read"
+            || undecided "$n/result.json is damaged, so whether its suite failed can't be told. Run that suite again (the log beside it shows which one it was), then delete $n and submit again"
     done
+    if grep -q '"base":true' "$TMP/all"; then
+        base_at=$(koto context get "$1" impl_base 2>/dev/null) || base_at=""
+        case "$base_at" in
+            ""|*[!0-9a-f]*) ;;
+            *) base_tree=$(git rev-parse -q --verify "$base_at^{tree}" 2>/dev/null) || base_tree="" ;;
+        esac
+    fi
     # shellcheck disable=SC2016 # jq's variable
-    out=$(jq -r -s --arg since "$since" '
+    out=$(jq -r -s --arg since "$since" --arg base "$base_tree" '
         map(select($since == "" or .started_at[0:19] >= $since))
-        | group_by(.command)[]
-        | (map(select(.outcome != "not-started")) | last) // last
+        | group_by([.prefix, .command])[]
+        | (map(select(.base and .outcome == "ended" and $base != "" and .tree == $base)) | last) as $before
+        | map(select(.base | not)) | select(length > 0)
+        | (map(select(.outcome != "not-started")) | last) as $ran
+        | (map(select(.outcome == "ended")) | last) as $ended
+        # A failure stands until the command ends with 0. A start after it may
+        # still be running, which the reader of these rows looks up.
+        | (if $ended and $ended.exit != 0 then $ended else $ran // last end)
         | [.outcome, (.exit // "-" | tostring), (if .tree == "" then "-" else .tree end), .dir,
+           (if $before and $before.exit != 0 and $before.exit == .exit then "excused" else "-" end),
+           (if $ran and $ran.outcome == "started" then $ran.dir else "-" end),
            (.command | join(" ") | gsub("[[:cntrl:]]"; " ") | .[0:120])] | join("\t")' "$TMP/all") \
         || undecided "the results in $dir can't be read"
-    while IFS=$'\t' read -r outcome code tree n cmd; do
+    while IFS=$'\t' read -r outcome code tree n excused last cmd; do
         [ -n "$outcome" ] || continue
+        seen=$((seen + 1))
+        if [ "$last" != - ] && lci_owner_live "$last/owner"; then
+            failed="${failed}[$cmd] is still running. "
+            continue
+        fi
         case "$outcome" in
             ended)
                 if [ "$code" != 0 ]; then
-                    gone "$n" && continue
-                    failed="${failed}[$cmd] failed with exit $code. "
+                    if gone "$n"; then
+                        lost="${lost}[$cmd] failed with exit $code and can't be run again, because its program or script is gone. "
+                    elif [ "$excused" = excused ]; then
+                        known="${known}[$cmd] failed with exit $code, here and on the base commit. "
+                    else
+                        failed="${failed}[$cmd] failed with exit $code. "
+                    fi
                 elif [ "$tree" = "$head" ]; then
                     passed=$((passed + 1))
                 else
@@ -295,21 +362,24 @@ cmd_check() {
                 fi ;;
             stopped) open="${open}[$cmd] was stopped. " ;;
             not-started) open="${open}[$cmd] was not started. " ;;
-            started)
-                if lci_owner_live "$n/owner"; then
-                    failed="${failed}[$cmd] is still running. "
-                else
-                    open="${open}[$cmd] was cut off. "
-                fi ;;
+            started) open="${open}[$cmd] was cut off. " ;;
             *) undecided "the result in $n has an unknown outcome" ;;
         esac
-        seen=$((seen + 1))
     done <<EOF
 $out
 EOF
     if [ -n "$failed" ]; then
-        say "${failed}Fix or run again a suite that failed, and wait for one that is running: no value of local_suites covers either"
+        say "${failed}Fix or run again a suite that failed, and wait for one that is running: no value of local_suites covers either. If it fails without the change too, show that: run the same command with --run $1 --base in a checkout of the base commit, the impl_base key of this session"
         exit 1
+    fi
+    if [ -n "$known" ]; then
+        say "${known}Submit implementation_status: complete with local_suites: left_to_verification, and say in rationale which failure it is and that it is the same one. Verification or hosted CI still has to pass, and this doesn't count as a pass"
+        exit 5
+    fi
+    [ "$passed" -gt 0 ] || open="$open$lost"
+    if [ "$seen" -eq 0 ] && [ "$cut" -gt 0 ]; then
+        seen=$cut
+        open="A start was cut off before its command ran. "
     fi
     if [ "$seen" -eq 0 ]; then
         say "No local suite has a result for this run. $ways, or with local_suites: none_needed (the change has no suite to run; say why in rationale). Neither value counts as a pass"
