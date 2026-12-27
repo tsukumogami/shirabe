@@ -6008,7 +6008,9 @@ call failed.
 
 It reads the land check's verdict from the session log, re-reads the posture,
 and builds the squash message again from the live title and Part 1. It
-merges only at the verified head, with that message. After it returns, the next
+merges only at the verified head, with that message. When the pull request was
+already merged at that head, it prints `already-merged:<sha>`, exits 0 and
+merges nothing: submit `merge: attempted`. After it returns, the next
 state confirms the merge from GitHub's record: merged from the verified head,
 its merge commit on the default branch, not by trusting the command's exit.
 

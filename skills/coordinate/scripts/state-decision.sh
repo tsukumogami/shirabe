@@ -16,7 +16,8 @@
 #       by a question also carries `content`, koto decisions content read's
 #       JSON for it (its question, options and reasons as koto holds them).
 #       When koto refuses that content as incomplete, `content` is null and
-#       `incomplete` says why
+#       `incomplete` says why. An empty answer from koto for a question's
+#       content counts as a failed read
 #   state-decision.sh --session S --open-questions
 #       every question koto lists open and addressed to this session (koto
 #       decisions open --at S, the addressee this session itself), oldest
@@ -25,7 +26,8 @@
 #       the entry holding the identity (null for none); handled is true when
 #       that entry is escalated, queued for escalation or held (Verdict hold).
 #       Exit 0 when every one is handled, 1 when any is not (each listed in
-#       unhandled), 2 when a read failed. Read-only: a closing step calls it
+#       unhandled), 2 when a read failed, an empty answer from koto for the
+#       open questions included. Read-only: a closing step calls it
 #       to refuse while a question addressed to the coordinator waits on
 #       nothing. Its age_minutes is null for a raise time koto gives that
 #       doesn't read as a time
@@ -354,16 +356,21 @@ RE_IDENTITY='^[A-Za-z0-9][A-Za-z0-9._-]*/[0-9]{1,20}$'
 # --- koto's record of a question -----------------------------------------------------
 #
 # A failed koto or shirabe read is an error (exit 2), never "absent".
-# koto_read <file> <args...>: koto's answer into <file>.
+# koto_read <file> <args...>: koto's answer into <file>. An empty one is a
+# failed read.
 koto_read() {
     local f=$1; shift
     "$KOTO" "$@" > "$f" 2> "$WD/koto.err" || koto_failed "$1" "$2"
+    lib_answer_empty "$f" || return 0
+    printf 'koto gave an empty answer to: koto %s\n' "$*" > "$WD/koto.err"
+    koto_failed "$1" "$2"
 }
 koto_failed() { lib_scrub < "$WD/koto.err" >&2; echo >&2; lib_die2 "cannot read koto ($1 $2)"; }
 # history_of <identity>: koto decisions history into $WD/history.json.
 history_of() { koto_read "$WD/history.json" decisions history "$1"; }
 # attempt_of <identity> <id or empty>: the undecided attempt of this
-# session's tied to the question (the one named, else the latest), "" for none.
+# session's tied to the question (the one named, else the latest), "" for none. Callers
+# run it in $(...), where a failed read ends only the subshell: they exit 2.
 attempt_of() {
     koto_read "$WD/attempts.json" decisions attempts "--in=$SESSION" --question "$1"
     jq -r --arg q "$1" --arg a "$2" '[(.attempts // [])[] | select(.result == "undecided" and (.status // "in-effect") == "in-effect")
@@ -419,6 +426,10 @@ read)
     ID=$(printf '%s' "$E" | jq -r -L "$HERE" 'include "state-schema"; d_identity')
     if [ -n "$ID" ]; then
         if "$KOTO" decisions content read "$ID" > "$WD/content.json" 2> "$WD/koto.err"; then
+            if lib_answer_empty "$WD/content.json"; then
+                printf 'koto gave an empty answer for the content of %s\n' "$ID" > "$WD/koto.err"
+                koto_failed decisions content
+            fi
             E=$(printf '%s' "$E" | jq -c --slurpfile c "$WD/content.json" '. + {content: $c[0]}') || lib_die2 "koto's content for $ID is not JSON"
         elif lib_content_incomplete "$WD/content.json"; then
             E=$(printf '%s' "$E" | jq -c '. + {content: null, incomplete: "its stored content does not hash to its packet"}') || lib_die2 "cannot print entry $ENTRY"
@@ -568,7 +579,7 @@ passup() {
     need=$(jq -r '.question.need // "decision"' "$WD/history.json")
     args=(--ground "$g")
     if [ "$need" = decision ]; then
-        if [ "$n" = "$ESC_N" ]; then aid=$ESC_AID; else aid=$(attempt_of "$id" ""); fi
+        if [ "$n" = "$ESC_N" ]; then aid=$ESC_AID; else aid=$(attempt_of "$id" "") || exit 2; fi
         if [ -z "$aid" ]; then
             echo "$PROG: entry $n (question $id) has no undecided attempt of $SESSION's behind it, so it isn't passed up; record one here with: $(attempt_line "$id")" >&2
             return 1
@@ -892,7 +903,7 @@ settle|escalate|hold|identity)
             [ -n "$ATTEMPT" ] || refuse "escalating question $ID needs --attempt: an undecided attempt of $SESSION's at it, which $(attempt_line "$ID") records"
             A=$ATTEMPT
             case "$A" in *:*) [ "${A%%:*}" = "$SESSION" ] || refuse "attempt $ATTEMPT is not $SESSION's"; A=${A#*:} ;; esac
-            ESC_AID=$(attempt_of "$ID" "$A")
+            ESC_AID=$(attempt_of "$ID" "$A") || exit 2
             [ -n "$ESC_AID" ] || refuse "attempt $ATTEMPT is not an undecided attempt of $SESSION's tied to question $ID (koto decisions attempts --in=$SESSION --question $ID); record one here with: $(attempt_line "$ID")"
         else
             [ -z "$ATTEMPT" ] || refuse "question $ID is a need; it is passed up with no attempt"
@@ -991,10 +1002,13 @@ evidence|answer)
         [[ $RND =~ ^[1-9][0-9]*$ ]] || refuse "an answer names its round"
         [ -n "$OUTC" ] || refuse "an answer needs an outcome"
         # decided_by names the seat the entry went to, as a field; a final
-        # decider further up is kept in the evidence line (shirabe#1742). An
-        # entry escalated before entries carried a Target falls back to the
-        # run's current one, the only seat there is to name.
-        BY=$(SEC | jq -r --arg n "$N" --arg t "$TARGET" '[.entries[] | select(.decision == $n) | .target][0] // "" | if . == "" then $t else . end') FINAL_NOTE=
+        # decider further up is kept in the evidence line (shirabe#1742). A
+        # settled entry whose Target an earlier compaction blanked keeps the seat
+        # that decided it (entry_seat). An entry escalated before entries
+        # carried a Target falls back to the seat the run opened with
+        # (OPEN_TARGET), never to a reports-to row written since (shirabe#2726).
+        BY=$(SEC | jq -r --arg n "$N" --arg t "$OPEN_TARGET" "$LIB_ENTRY_SEAT_JQ"'
+            [.entries[] | select(.decision == $n) | entry_seat][0] // "" | if . == "" then $t else . end') FINAL_NOTE=
         [ -n "$FINAL" ] && [ "$FINAL" != "the coordinator" ] && FINAL_NOTE="; final decider: $FINAL"
         if has_entry "$N" ".state == \"escalated\" and .round == \"$RND\""; then
             if [ -z "$REASON" ]; then

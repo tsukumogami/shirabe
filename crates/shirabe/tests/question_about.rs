@@ -557,6 +557,15 @@ fn a_reserved_step_need_is_checked_and_withdrawn_as_before() {
     assert!(c.s.log().iter().any(|l| l.starts_with("decisions moot")));
     assert_eq!(r["asks"], json!([]));
     assert_eq!(r["asks_error"], Value::Null);
+
+    // koto stores the moot and doesn't count it: not withdrawn either.
+    c.s.write("fail", "");
+    c.s.write("counts", "false");
+    let r = c.run(&["recheck", "--in", "worker"]);
+    assert_eq!(r["needs"][0]["result"], json!("met"));
+    assert_eq!(r["needs"][0]["withdrawn"], json!(false));
+    let why = r["needs"][0]["withdraw_error"].as_str().unwrap();
+    assert!(why.contains("doesn't count it"), "{why}");
 }
 
 #[test]

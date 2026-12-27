@@ -216,6 +216,13 @@ eq "a result the worker's session didn't promote names none" "holding none kappa
 rm -f "$KOTO_STORE/requests/req-2.json"
 leg_report req-2 deliver
 eq "a request koto can't read exits 2" 2 "$RC"
+for blank in '' ' \n'; do
+    printf "$blank" > "$KOTO_STORE/requests/req-2.json"
+    leg_report req-2 deliver
+    eq "an empty answer ('$blank') for the request exits 2, with no verdict" "2 " "$RC $OUT"
+    grep -q "cannot read request req-2: koto gave an empty answer" "$T/err" && ok "  ... and says so" || bad "  ... and says so" "$(cat "$T/err")"
+done
+rm -f "$KOTO_STORE/requests/req-2.json"
 
 echo "== unknown =="
 report '{"event":"report","unit":"nobody"}'

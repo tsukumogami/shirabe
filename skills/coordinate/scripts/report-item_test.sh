@@ -48,8 +48,21 @@ fresh_run "director at director-a"
 add --kind need --step close --target "acme/widgets#34" --message "close acme/widgets#34" > /dev/null
 eq "a reports-to row names the seat the item is for" "coordinator director" "$(list | jq -r '.[0].for')"
 fresh_run "" "lead-coord"
+eq "the record holds no record/run key" no "$(koto context exists "$S" record/run && echo yes || echo no)"
 add --kind need --step close --target "acme/widgets#34" --message "close acme/widgets#34" > /dev/null
 eq "the REPORTS_TO variable names it when no row does" "coordinator lead-coord" "$(list | jq -r '.[0].for')"
+
+# A record/run key that is there but read back empty is a failed read. Taken
+# for no row, it would queue the item for the seat the run opened with, not
+# the one the row names (shirabe#2726).
+for blank in '' ' \n'; do
+    fresh_run "director at director-a" "lead-coord"
+    printf "$blank" > "$KOTO_STORE/context/$S/record/run"
+    add --kind need --step close --target "acme/widgets#34" --message "close acme/widgets#34" > /dev/null
+    eq "an empty record/run ('$blank') is a failed read: exit 2, no item added" "2 []" "$? $(list)"
+    add --kind need --step close --target "acme/widgets#34" --message "close acme/widgets#34" > /dev/null
+    grep -qF "cannot read the record's Run section: koto gave an empty answer" "$T/err" && ok "  ... and says so" || bad "  ... and says so" "$(cat "$T/err")"
+done
 
 # --for names the seat outright: the reports-to row and REPORTS_TO are not
 # read for it, so a need need-check.sh routed to the dispatcher is queued for
