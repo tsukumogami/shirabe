@@ -213,12 +213,13 @@
 #       log's events from 1; the header carries no seq, so 0 is never one).
 #       A state name is [a-z0-9_]+. Exit 0; 2 read failure.
 #   coord-log.sh evidence --session S --state ST [--after SEQ] [--before SEQ]
-#                         [--where FIELD=VALUE]... [--has FIELD]
+#                         [--where FIELD=VALUE]... [--has FIELD] [--all]
 #       Prints {"seq","timestamp","fields"} for the latest evidence submitted at
 #       ST in that window. --where keeps evidence whose FIELD, as a string (""
 #       when absent), is VALUE, or one of the values VALUE lists separated by
 #       `|` (`event=report|progress`); --has keeps evidence whose FIELD is set
-#       (not null or false). Exit 0; 1 none; 2 read failure.
+#       (not null or false); --all prints every match, oldest first, one per
+#       line. Exit 0; 1 none; 2 read failure.
 #   coord-log.sh captures --session S --name N [--after SEQ] [--before SEQ]
 #       Prints {"seq","timestamp","value"} for every engine-written capture of N
 #       in that window, oldest first, one per line; no seal is checked. Exit 0;
@@ -1219,7 +1220,7 @@ entry|evidence|captures)
             | select(all($w[]; ($f[.[0]] // "" | tostring) as $v
                     | (.[1] | if . == "" then [""] else split("|") end) | index([$v]) != null)
                 and ($h == "" or ($f[$h] // null) != null))
-            | {seq, timestamp, fields: $f}' "$LOG" | tail -1) || die "cannot read $LOG"
+            | {seq, timestamp, fields: $f}' "$LOG" | if [ "$ALL" = 1 ]; then cat; else tail -1; fi) || die "cannot read $LOG"
         ;;
     captures)
         OUT=$(jq -c --arg n "$NAME" --argjson a "$A" --arg b "$B" 'select(.type == "variable_captured" and .payload.key == $n

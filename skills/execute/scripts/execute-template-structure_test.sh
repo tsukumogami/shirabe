@@ -15,7 +15,8 @@
 #     (exit_code 1) targets ready_awaiting_merge and whose other edges all
 #     require it to pass; its merge_exec enum adds squash-message, whose edge
 #     (gated on merge_intent 0) ends ready_awaiting_merge with the literal
-#     reason merge-refused:squash-message; its directive builds the message
+#     reason merge-refused:squash-message, and unjudged, whose edge (gated the
+#     same way) goes back to ci_monitor; its directive builds the message
 #     with merge-message.sh and passes it as merge-exec.sh's fourth argument
 #   every merge_route and merge_confirm gate is a context-matches gate declared
 #     overridable: false, and merge_confirm has no command gate
@@ -136,8 +137,9 @@ CHECKS=(
 "merge_intent's failure edge targets ready_awaiting_merge|[.states.merge_attempt.transitions[] | select(.when == {\"gates.merge_intent.exit_code\": 1})] | length == 1 and .[0].target == \"ready_awaiting_merge\""
 "every other merge_attempt edge requires merge_intent to pass|[.states.merge_attempt.transitions[] | select(.when != {\"gates.merge_intent.exit_code\": 1}) | .when[\"gates.merge_intent.exit_code\"] == 0] | length > 0 and all"
 "merge_attempt's squash-message edge, gated on merge_intent 0, ends ready_awaiting_merge with the literal reason|[.states.merge_attempt.transitions[] | select(.when == {\"gates.merge_intent.exit_code\": 0, \"merge_exec\": \"squash-message\"})] | length == 1 and .[0].target == \"ready_awaiting_merge\" and .[0].context_assignments.reason == \"merge-refused:squash-message\" and .[0].context_assignments.outcome == \"ready-awaiting-merge\""
-"merge_exec accepts called, refused and squash-message|.states.merge_attempt.accepts.merge_exec.values == [\"called\",\"refused\",\"squash-message\"]"
-"merge_attempt's directive builds the message with merge-message.sh and passes it as merge-exec.sh's fourth argument|.states.merge_attempt.directive | (contains(\"scripts/merge-message.sh \\\"\$REPO\\\" \\\"\${HOME_PR##*/}\\\"\") and contains(\"scripts/merge-exec.sh \\\"\$REPO\\\" \\\"\${HOME_PR##*/}\\\" \\\"\$EXPECTED\\\" \\\"\$MSG\\\"\") and contains(\"LINE=merge-refused:squash-message\"))"
+"merge_attempt's unjudged edge, gated on merge_intent 0, goes back to ci_monitor|[.states.merge_attempt.transitions[] | select(.when == {\"gates.merge_intent.exit_code\": 0, \"merge_exec\": \"unjudged\"}) | .target] == [\"ci_monitor\"]"
+"merge_exec accepts called, refused, squash-message and unjudged|.states.merge_attempt.accepts.merge_exec.values == [\"called\",\"refused\",\"squash-message\",\"unjudged\"]"
+"merge_attempt's directive builds the message with merge-message.sh and passes it as merge-exec.sh's fourth argument|.states.merge_attempt.directive | (contains(\"scripts/merge-message.sh \\\"\$REPO\\\" \\\"\${HOME_PR##*/}\\\"\") and contains(\"scripts/merge-exec.sh \\\"\$REPO\\\" \\\"\${HOME_PR##*/}\\\" \\\"\$JUDGED\\\" \\\"\$MSG\\\"\") and contains(\"LINE=merge-refused:squash-message\"))"
 "every merge_route gate is a non-overridable context-matches gate|[.states.merge_route.gates[] | (.type == \"context-matches\" and .overridable == false)] | length > 0 and all"
 "every merge_confirm gate is a non-overridable context-matches gate|[.states.merge_confirm.gates[] | (.type == \"context-matches\" and .overridable == false)] | length > 0 and all"
 "merge_confirm has no command gate|[.states.merge_confirm.gates[] | select(.type == \"command\")] | length == 0"
@@ -340,6 +342,9 @@ if runs ""; then
     mutate "a second edge into merged" \
         "merged's only incoming edge is from merge_confirm" \
         's/(      - target: )ready_awaiting_merge(\n        when:\n          gates.merge_intent.exit_code: 0\n          merge_exec: refused)/${1}merged$2/'
+    mutate "an unjudged head ending the run" \
+        "merge_attempt's unjudged edge, gated on merge_intent 0, goes back to ci_monitor" \
+        's/(      - target: )ci_monitor(\n        when:\n          gates.merge_intent.exit_code: 0\n          merge_exec: unjudged)/${1}done_blocked$2/'
     mutate "a \${context. in a default action" \
         "no default_action command holds \${context." \
         's/--head-branch "\$\(koto context get execute-\{\{PLAN_SLUG\}\} settled_branch\)"(.\n      fallback: >-\n        koto could not record the merge verdict)/--head-branch "\${context.settled_branch}"$1/'

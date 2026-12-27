@@ -91,6 +91,8 @@ yourself with `koto context get <session> <key>`; never write one by hand.
 | `legs/<request>/<leg>` | a worker leg (see Where State Lives) | `dispatch-worker.sh`, `wait-target.sh`, `reconcile-legs.sh` |
 | `coord/authority_read.json` | `{accepted, latest}`: the last bound read of niwa's answer (`read_at`, `state`, `held`, `level`, `level_since`, `gate_table`, `parent`) and the newest read whatever it said (`read_at`, `lookup`, `state` or `how`); the baseline the entries are compared with. Not a record key, so a carry doesn't copy it | `authority-refresh.sh`, for the same callers; read by `progress-view.sh --session`, which shows what the run holds and since when and a failed latest read, and by `need-check.sh`, which routes a held step from `latest` when its own fresh read fails, and to a person naming it when no baseline is recorded |
 | `coord/merged_told.json` | `[{unit, pull_request}]`: the holdings whose merge outside the run the account already tells, so a visit to `pick_facts` needn't read the entries to know it. A pair is added only once its entry is written or found among the entries, so it never stands for an entry that doesn't exist; when the key is missing or can't be read, the entries are listed and it is written again. Not a record key, so a carry doesn't copy it and the run that carried the record lists the entries once | `pick-facts.sh`, its only writer and reader |
+| `coord/open_prs.json` | `{"<owner>/<repo>": {at, open}}`, the repository in lower case: the numbers of its open pull requests as a visit to `pick_facts` last listed them whole, and `at`, the last sequence number of the run's log just before. The host's and every holding's repository, each keeping its earlier entry when a list fails. When the key or an entry is missing or can't be read, `--check` shows every pull request a worker named there. Not a record key, so a carry doesn't copy it, and `at` is only ever compared with its own run's log | `pick-facts.sh`; read by `wait-watch.sh --check` |
+| `coord/not_its.json` | `[{worker, repo, number}]`: the pull requests, or issues, a worker's messages named that the coordinator said aren't its own, so `--check` stops naming them for that worker. Not a record key, so a carry doesn't copy it, and neither does it copy the messages | `state-holding.sh --not-its`; read by `wait-watch.sh --check` |
 | `resume_event`, `resume_unit` | the event a `wait` edge matched, written on that edge as it goes to `resume_read`, and on the failure edge that event's unit; `resume-route.sh` turns them into the exit code `resume_read` routes on, so the run goes on to the handler the event reached from `wait`. Each resume overwrites them, and no other state reads them | `coordinate.md`'s `wait` edges, as context assignments |
 | `coord/start_brief.json` | `{label, path, digest}`: the brief a fresh start was given with `--brief`, as the opener checked it, kept for the seed because a fresh run holds no record yet; not a record key, so a carry doesn't copy it | `coordinate-open.sh`, on a fresh start; read by `state-open.sh` after each seed it makes, which passes the stored label, path and digest unchanged to `state-stored-set.sh --host`, and that writes `record/host`'s `briefs:<label>` and `briefs-digest:<label>` |
 | `coord/predecessor`, `chain/parent` | the name of the run this one carried, took over, or was started from by a brief naming a run of its own scope, written whole with no newline; `chain/parent` is koto's hierarchy join, so koto keeps the run while the earlier run's hierarchy is alive, and the earlier run is never a dispatched-by link, which is kept for the run's route (the one session a question it passes up goes to) | `coordinate-open.sh` (`join_pred`); read by `state-read.sh --predecessors`, `coord-log.sh chain-start` and `state-open.sh`'s successor settle, which also accept a run opened before the join, whose dispatched-by link names a run of its own scope |
@@ -512,6 +514,7 @@ written to the state and then told as an entry:
 state-stored-set.sh --session S --run arguments|cap|coordinator <value> --by <who>
 state-stored-set.sh --session S --run rules|briefs|friction|reports-to <value> --by <who>
 state-stored-set.sh --session S --run role manager|director --by <who> [--intervention dispatcher|person]
+state-stored-set.sh --session S --run reports-to <value> --by <who> --intervention dispatcher|person --reason <why>
 state-stored-set.sh --session S --successor dispatching|dispatched|dispatch-failed|stranded <topic> --by <run>    (dispatch-worker.sh's)
 state-stored-set.sh --session S --successor clear --by <who>    (the successor's opener's)
 state-stored-set.sh --session S --host <key> <value> [--host <key> <value>]...
@@ -962,6 +965,28 @@ succession keeps while it rewrites the address, is what entries match on. A
 bare `<name>`, or no row, falls back to the REPORTS_TO variable
 (`coordinator <topic>`), and to `a person` without one. An answer's Decided by
 is that seat alone; a final decider further up is kept in its evidence line.
+An entry recorded with no Target takes the seat its Decided by names, when it
+names one, and else the seat from REPORTS_TO, fixed when the run opened, never
+the row.
+
+The seat doesn't move on the coordinator's own rewrite. `state-stored-set.sh
+--run reports-to` refuses (65) a write that stands for another seat than the
+recorded row's, `--inferred` included: another name with an address, or a
+bare name turned into one with an address or back, unless both stand for the
+seat the run opened with. A new address for the same seat (an alignment
+call's succession) and a bare name renamed keep the seat and write. A name is
+words of letters, digits, `.`, `_` and `-`, starting with a letter or digit; a
+new row with any other name before its address is refused too, `--intervention`
+included. With no
+row yet, a first row naming a seat is refused when an entry was already
+escalated to another, and when the run opened with `--reports-to` and the row
+names another seat. In a run opened without it the first row's seat is the
+coordinator's own reading, once, before anything is escalated.
+`--intervention dispatcher|person` with `--reason "<why>"` takes a
+change from above: its `run` entry names the old row, the new one, who wrote
+it, the source, the reason and the seat escalations now go to. The source is
+the writer's statement, as it is for the role: the entry is there for the
+dispatcher or a person to check.
 
 **The release.** Up to four entries are in State `escalated` for one target at a time.
 Each write releases queued entries held by a question into free places, most

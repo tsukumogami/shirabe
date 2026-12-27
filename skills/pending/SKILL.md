@@ -299,8 +299,8 @@ naming it, so tell the person which session closes it and leave it there.
 
 Either close can fail and leave the question open: with `not_counted`, koto
 doesn't take words relayed from this session, and with `field` `same_text`,
-`other_question` or `unsure_reply`, the reply is or may be another question's.
-Say so. The question is asked
+`other_question`, `other_wording` or `unsure_reply`, the reply isn't or may not
+be to this question as it was asked. Say so. The question is asked
 again below; the owner's own answer there counts.
 
 This step opens no prompt.

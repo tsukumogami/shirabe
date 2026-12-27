@@ -96,6 +96,7 @@ class	engine	skills/execute/scripts/held/held-lib.sh
 class	engine	skills/execute/scripts/park-lib.sh
 class	engine	skills/execute/scripts/park.sh
 class	engine	skills/execute/scripts/parked-state.sh
+class	engine	skills/execute/scripts/pr-head-tests.sh
 class	engine	skills/execute/scripts/record-coordination-verdict.sh
 class	engine	skills/execute/scripts/record-merge-verdict.sh
 class	engine	skills/execute/scripts/record-settled-branch.sh

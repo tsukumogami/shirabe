@@ -9,18 +9,45 @@
 # outside coord's tree.
 #
 # Cases:
-#   three questions: w1 raises one waiting on coord and one waiting on
+#   four questions: w1 raises one waiting on coord and two waiting on
 #     person:owner, and coord raises one waiting on w1; teardown-questions.sh
-#     --to coord carries the two not already waiting on coord (exit 0), and
-#     names the one waiting on coord as needing no carry; each carried
-#     question's koto history holds exactly one `carried` entry, recorded in
-#     coord with the retirement as its reason, and its addressee is coord;
-#     shirabe question pending --in coord lists each once, waiting on
-#     session:coord, w1's still raised by w1; koto still keeps w1 (cleanup
-#     refuses holds_question), since the questions live in it; the carried
-#     owner question stays the owner's: pending at coord lists it in the
-#     owner group, render --person owner offers it, and coord's own settle
-#     is refused, leaving it open
+#     --to coord carries only coord's own (exit 0), names the one waiting on
+#     coord as needing no carry and the owner's as staying where they are. The
+#     carried question's koto history holds exactly one `carried` entry,
+#     recorded in coord with the retirement as its reason, and shirabe
+#     question pending --in coord lists it once, waiting on session:coord. The
+#     owner's question is still on the owner's list (koto decisions open
+#     --person owner) and its koto history is byte for byte what it was
+#   a second run on w1 carries nothing and writes nothing
+#   an answer after the teardown: w1 finished and its directory gone, koto
+#     still keeps w1 (cleanup refuses holds_question), the owner answers
+#     through a program, and the answer reads back from the question's
+#     history; the question leaves the owner's list only then
+#   an addressee koto's listing doesn't give plainly: a kind the script
+#     doesn't know, a person with no handle, a session with no name, a bare
+#     word and no addressee at all each refuse (exit 1) naming the question,
+#     and the good question beside it, waiting on a session, isn't carried
+#   a person's list that can't be told: a read of it that fails, prints no
+#     question list or says something went unread, and one that lacks the
+#     question, each refuse (exit 1) with nothing carried
+#   a question that moves while the script runs: passed up to the owner before
+#     its carry, or while it waits on the dispatcher, it isn't carried (exit
+#     1) and the next run leaves it with the owner; passed up as koto carries it, the script refuses (exit 1) naming
+#     it and the owner, and so does every later run, also once another carry
+#     has moved it on, until the dispatcher passes it back up
+#   a pass-up to the owner in a file koto can't read, or not as a pass-up:
+#     refuses (exit 1) with nothing carried, and the next run leaves the
+#     question with the owner once the file reads again
+#   a question the owner answered is named as answered while no run cites the
+#     answer, also when the answer came between a refused run and the next
+#   two listings that disagree on a question's holder, and a read of the
+#     raised questions or of a history that fails, refuse (exit 1) with
+#     nothing carried; a history that can't be read right after the carry
+#     refuses too, and so does a carry koto stored without counting it
+#   a question a session settled isn't named as answered by a person
+#   a question raised below the unit by a session outside it, waiting on
+#     person:owner, isn't the unit's: refuses (exit 1) with nothing carried,
+#     and so it does once a carry has taken it from the owner to the unit
 #   a unit of anchors: anchor-sub2, below anchor-wk2, raises a question that
 #     waits on anchor:anchor-wk2; retiring anchor-wk2 to anchor-mgr2 carries
 #     it to anchor:anchor-mgr2 (exit 0)
@@ -35,6 +62,24 @@
 #   a carry that fails partway: a stand-in KOTO that refuses the carry of
 #     w5's second question refuses (exit 1) naming it and the first one,
 #     carried before it; the second's history is unchanged
+#   a question to the owner that koto doesn't list at coord: its run is linked
+#     to coord, once, and coord then lists it, for a run with no dispatcher,
+#     one held by an anchor, one below another run of the unit (that run gets
+#     the link) and one started with --parent (it gets the link itself). A run
+#     another run dispatched and a question asked in an anchor refuse (exit 1)
+#     with nothing linked or carried, and pass once the owner has answered. So
+#     do a link that fails, one that doesn't bring the question to coord's
+#     list, and a read of that list that fails or is partial
+#   a question's file koto drops, whichever required field is gone or wrong,
+#     and one with no recipient: refuses (exit 1) naming the session and the
+#     file, with nothing carried; so does a damaged file in a session that
+#     passed a question up, a listing of a session's decisions that fails, is
+#     killed or too slow, isn't whole or says something was left out, and a
+#     limit that can't be set. koto's hints about how it searched, what a
+#     replaced session leaves and a file without koto's optional fields don't
+#     refuse
+#   a carry whose `from` is a session though the owner had the question by
+#     then refuses, and so do runs that name each other as dispatcher
 #
 # Usage: bash skills/coordinate/scripts/teardown-questions_engine_test.sh
 #   koto and jq on PATH; shirabe from SHIRABE_BIN, else the tree's
@@ -64,6 +109,7 @@ finish() {
 
 command -v koto >/dev/null 2>&1 || suite_skip "koto not on PATH -- the engine cases did not run"
 command -v jq >/dev/null 2>&1 || { fail "jq is not on PATH"; finish; }
+. "$(dirname "$0")/testdata/app-answer.sh"
 SHIRABE=""
 if [ -n "${SHIRABE_BIN:-}" ] && [ -x "$SHIRABE_BIN" ]; then SHIRABE=$SHIRABE_BIN
 elif [ -x "$REPO/target/release/shirabe" ]; then SHIRABE="$REPO/target/release/shirabe"
@@ -74,7 +120,8 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/teardown-questions-test.XXXXXX") || { fail "mktem
 T=$(cd -P "$T" && pwd -P)
 ktg_on_exit 'case "$T" in */teardown-questions-test.*) rm -rf "$T" ;; esac'
 export HOME="$T/home"
-mkdir -p "$HOME" "$T/coord" "$T/other" "$T/w1" "$T/w2" "$T/w3" "$T/w3b" "$T/w4" "$T/w5" "$T/bin"
+mkdir -p "$HOME" "$T/coord" "$T/other" "$T/w1" "$T/w2" "$T/w3" "$T/w3b" "$T/w4" "$T/w5" "$T/w6" "$T/w7" "$T/w7sub" "$T/w8" "$T/w9" "$T/w10" "$T/w11" "$T/w12" "$T/peer" "$T/bin" \
+    "$T/lone" "$T/held" "$T/top" "$T/below" "$T/par" "$T/child" "$T/apart" "$T/stuck" "$T/seen" "$T/good" "$T/good2" "$T/failed-after" "$T/partial-after"
 
 cat >"$T/two.md" <<'EOF'
 ---
@@ -150,6 +197,13 @@ pending_has() {
     jq -e --arg q "$1" --arg r "$2" '[.questions[] | select(.identity == $q)]
         | length == 1 and .[0].waiting_on == "session:coord" and .[0].raised_by == $r' "$T/pending.json" >/dev/null
 }
+# on_list <identity>: 0 when koto lists the question as open for the owner
+on_list() {
+    koto decisions open --person owner >"$T/list.json" 2>"$T/list.err" || return 1
+    jq -e --arg q "$1" 'any(.questions[]; .identity == $q)' "$T/list.json" >/dev/null
+}
+history_of() { koto decisions history "$1" >"$2" 2>"$T/history.err" || fail "history of $1: $(cat "$T/history.err")"; }
+STAYS="it stays there, for that person to answer, so it isn't carried"
 REASON="the unit w1 was retired at teardown, so the question moves to coord, which dispatched it"
 
 start coord
@@ -159,73 +213,101 @@ start w2 --dispatched-by coord
 start w3 --dispatched-by coord
 start w4 --dispatched-by coord
 start w5 --dispatched-by coord
+start w6 --dispatched-by coord
+start w7 --dispatched-by coord
+start w7sub --dispatched-by w7
+start w8 --dispatched-by coord
+start w9 --dispatched-by coord
+start w10 --dispatched-by coord
+start w11 --dispatched-by w10
+start w12 --dispatched-by coord
+start peer --dispatched-by coord
 
-# --- three questions ----------------------------------------------------------
+# --- four questions ----------------------------------------------------------
 
 raise w1 scheduler "Which scheduler should the nightly jobs use?" || finish
 Q1=$QID
 raise w1 retention "How long should the nightly logs be kept?" --to person:owner || finish
 Q2=$QID
+app_ask w1 "When may the old scheduler be switched off?" "next week" "next month" || { fail "$APP_WHY"; finish; }
+QA=$AQI
 raise coord rotation "Should the nightly logs rotate daily or weekly?" --to session:w1 || finish
 Q3=$QID
 
+history_of "$Q2" "$T/q2.json"
 KOTO=koto bash "$TQ" --to coord --reason "$REASON" w1 >"$T/tq.out" 2>"$T/tq.err"
 RC=$?
-if [ "$RC" -eq 0 ] && grep -qxF "carried $Q2 to session:coord" "$T/tq.out" && grep -qxF "carried $Q3 to session:coord" "$T/tq.out" \
+if [ "$RC" -eq 0 ] && grep -qxF "carried $Q3 to session:coord" "$T/tq.out" \
+    && grep -qxF "left $Q2 waiting on person:owner: $STAYS" "$T/tq.out" \
+    && grep -qxF "left $QA waiting on person:owner: $STAYS" "$T/tq.out" \
     && grep -qxF "left $Q1 waiting on session:coord: it already waits on the dispatcher, so it needs no carry" "$T/tq.out" \
-    && [ "$(tail -n 1 "$T/tq.out")" = "teardown-questions: done 2 carried" ]; then
-    pass "teardown carries w1's question to person:owner and coord's question to w1 to coord, and names the one already waiting on coord"
+    && [ "$(tail -n 1 "$T/tq.out")" = "teardown-questions: done 1 carried" ]; then
+    pass "teardown carries coord's question to w1, leaves w1's question to person:owner with the owner, and names the one already waiting on coord"
 else
     fail "teardown-questions on w1 exited $RC: $(cat "$T/tq.out" "$T/tq.err")"
 fi
-for q in "$Q2" "$Q3"; do
-    carried_to "$q" coord && pass "$q: koto history holds one carried entry, recorded in coord with the retirement as its reason, and its addressee is coord" \
-        || fail "$q's carry: $(jq -c '{open, addressee, entries: [.entries[] | select(.entry == "carried")]}' "$T/history.json" 2>&1) $(cat "$T/history.err" 2>/dev/null)"
-done
-koto decisions history "$Q1" >"$T/history.json" 2>"$T/history.err"
+on_list "$Q2" && pass "$Q2 is still on the person's list" \
+    || fail "$Q2 is gone from that person's list without an answer: $(jq -c '[.questions[].identity]' "$T/list.json" 2>&1)"
+history_of "$Q2" "$T/history.json"
+cmp -s "$T/q2.json" "$T/history.json" && pass "  ... and its koto history is unchanged" \
+    || fail "$Q2's history changed: $(diff "$T/q2.json" "$T/history.json")"
+carried_to "$Q3" coord && pass "$Q3: koto history holds one carried entry, recorded in coord with the retirement as its reason, and its addressee is coord" \
+    || fail "$Q3's carry: $(jq -c '{open, addressee, entries: [.entries[] | select(.entry == "carried")]}' "$T/history.json" 2>&1) $(cat "$T/history.err" 2>/dev/null)"
+history_of "$Q1" "$T/history.json"
 jq -e '[.entries[] | select(.entry == "carried")] | length == 0' "$T/history.json" >/dev/null \
     && pass "$Q1, already waiting on coord, holds no carried entry" || fail "$Q1's history: $(cat "$T/history.json" "$T/history.err")"
 "$SHIRABE" question pending --in coord >"$T/pending.json" 2>"$T/pending.err" || fail "pending --in coord: $(cat "$T/pending.err")"
-pending_has "$Q2" w1 && pass "shirabe question pending --in coord lists $Q2 once, waiting on coord, raised by w1" \
-    || fail "pending --in coord for $Q2: $(cat "$T/pending.json")"
 pending_has "$Q3" coord && pass "shirabe question pending --in coord lists $Q3 once, waiting on coord, raised by coord" \
     || fail "pending --in coord for $Q3: $(cat "$T/pending.json")"
+
+# --- a second run -------------------------------------------------------------
+
+history_of "$Q3" "$T/q3.json"
+KOTO=koto bash "$TQ" --to coord --reason "$REASON" w1 >"$T/tq.out" 2>"$T/tq.err"
+RC=$?
+history_of "$Q2" "$T/after2.json"
+history_of "$Q3" "$T/after3.json"
+[ "$RC" -eq 0 ] && [ "$(tail -n 1 "$T/tq.out")" = "teardown-questions: done 0 carried" ] \
+    && grep -qxF "left $Q2 waiting on person:owner: $STAYS" "$T/tq.out" \
+    && cmp -s "$T/q2.json" "$T/after2.json" && cmp -s "$T/q3.json" "$T/after3.json" \
+    && pass "a second run on w1 carries nothing, writes nothing and names the owner's question the same way" \
+    || fail "the second run on w1 exited $RC: $(cat "$T/tq.out" "$T/tq.err")"
+
+# --- an answer after the teardown ---------------------------------------------
+
+(cd "$T/w1" && koto next w1 --with-data '{"done":"yes"}') >"$T/next.out" 2>&1 \
+    && [ "$(jq -r .state "$T/next.out")" = end ] || fail "koto next w1: $(cat "$T/next.out")"
+rm -rf "${T:?}/w1"
 koto session cleanup w1 >"$T/cleanup.out" 2>&1
 [ "$(jq -r '.error.code // empty' "$T/cleanup.out" 2>/dev/null)" = holds_question ] \
-    && pass "koto still keeps w1 after the carry (holds_question), since the carried questions live in it" \
-    || fail "cleanup of w1 after the carry: $(cat "$T/cleanup.out")"
-# Q2 waited on the owner when it was carried: it stays the owner's. pending
-# at coord lists it in the owner group, render --person owner offers it, and
-# coord's own settle is refused, leaving it open.
-jq -e --arg q "$Q2" '[.groups[] | select(.name == "owner") | .items[]] | index($q) != null' "$T/pending.json" >/dev/null \
-    && jq -e --arg q "$Q2" '.questions[] | select(.identity == $q) | .for_owner == true' "$T/pending.json" >/dev/null \
-    && pass "pending at coord lists the carried owner question $Q2 in the owner group" \
-    || fail "the carried owner question $Q2 dropped out of the owner view at coord: $(jq -c '[.groups[] | {name, items}]' "$T/pending.json")"
-"$SHIRABE" question render --person owner --in coord >"$T/render.out" 2>"$T/render.err"
-RC=$?
-[ "$RC" -eq 0 ] && jq -e --arg q "$Q2" '[.listed[].identity] | index($q) != null' "$T/render.out" >/dev/null \
-    && jq -e '.prompts | length >= 1' "$T/render.out" >/dev/null \
-    && pass "render --person owner at coord offers the carried owner question $Q2" \
-    || fail "render --person owner --in coord exited $RC: $(head -c 600 "$T/render.out") $(cat "$T/render.err")"
-koto decisions history "$Q2" >"$T/before.json" 2>"$T/history.err"
-"$SHIRABE" question settle "$Q2" --in coord --chosen cron \
-    --reason "w1 was retired; coord keeps the jobs on cron, which every host already has" >"$T/settle.out" 2>"$T/settle.err"
-RC=$?
-koto decisions history "$Q2" >"$T/after.json" 2>"$T/history.err"
-[ "$RC" -ne 0 ] && jq -e '.error.carried_from == "person:owner"' "$T/settle.out" >/dev/null \
-    && jq -e '.open == true' "$T/after.json" >/dev/null && cmp -s "$T/before.json" "$T/after.json" \
-    && pass "coord's own settle of the carried owner question $Q2 is refused, and it stays open" \
-    || fail "settle of $Q2 in coord exited $RC: $(cat "$T/settle.out" "$T/settle.err") $(jq -c '{open, answer}' "$T/after.json" 2>&1)"
+    && pass "koto keeps w1, finished, while its question to the owner is open (holds_question)" \
+    || fail "cleanup of the finished w1: $(cat "$T/cleanup.out")"
+on_list "$Q2" && pass "with w1 finished and its directory gone, $Q2 is still on the person's list" \
+    || fail "with w1 finished, $Q2 isn't on the person's list: $(cat "$T/list.json" "$T/list.err")"
+on_list "$QA" || fail "with w1 finished, $QA isn't on the person's list: $(cat "$T/list.json" "$T/list.err")"
+app_give w1 "next week" || fail "the owner's answer to $QA: $APP_WHY"
+history_of "$QA" "$T/history.json"
+jq -e '.answer.outcome == "answered" and .answer.text == "next week" and .answer.decider.kind == "person"' "$T/history.json" >/dev/null \
+    && ! on_list "$QA" && on_list "$Q2" \
+    && pass "the owner answers $QA after the teardown, and the answer reads back from its history" \
+    || fail "$QA after the owner's answer: $(jq -c '{open, answer}' "$T/history.json")"
 
 # --- a cancelled and a fenced raiser -----------------------------------------
 
-raise w2 window "Which night should the maintenance window move to?" --to person:owner || finish
-Q4=$QID
+# ended: the session's question waiting on session:peer (QS) is carried to
+# coord, and its question waiting on the owner (QP) stays on the owner's list.
+ended() {
+    [ "$RC" -eq 0 ] && grep -qxF "carried $QS to session:coord" "$T/tq.out" && carried_to "$QS" coord \
+        && grep -qxF "left $QP waiting on person:owner: $STAYS" "$T/tq.out" && on_list "$QP"
+}
+raise w2 window "Which night should the maintenance window move to?" --to session:peer || finish
+QS=$QID
+raise w2 notice "How much notice should the window get?" --to person:owner || finish
+QP=$QID
 koto cancel w2 >/dev/null 2>"$T/cancel.err" || fail "koto cancel w2: $(cat "$T/cancel.err")"
 (cd "$T" && KOTO=koto bash "$TQ" --to coord --reason "$REASON" w2) >"$T/tq.out" 2>"$T/tq.err"
 RC=$?
-[ "$RC" -eq 0 ] && grep -qxF "carried $Q4 to session:coord" "$T/tq.out" && carried_to "$Q4" coord \
-    && pass "w2, cancelled before teardown: its question waiting on person:owner is still carried to coord, from another directory" \
+ended && pass "w2, cancelled before teardown: its question waiting on peer is still carried to coord, from another directory, and its question to the owner stays" \
     || fail "teardown-questions on the cancelled w2 exited $RC: $(cat "$T/tq.out" "$T/tq.err") $(cat "$T/history.json" 2>/dev/null)"
 
 INIT_HELP=$(koto init --help) || INIT_HELP=
@@ -236,26 +318,27 @@ esac
 if [ -z "$FENCE" ]; then
     echo "left out w3, fenced: this koto's init has no --continues with --supersede"
 else
-    raise w3 runner "Which runner should the nightly jobs move to?" --to person:owner || finish
-    Q5=$QID
+    raise w3 runner "Which runner should the nightly jobs move to?" --to session:peer || finish
+    QS=$QID
+    raise w3 budget "Which budget pays for the runner?" --to person:owner || finish
+    QP=$QID
     # shellcheck disable=SC2086 # FENCE is three words, split on purpose
     start w3b --dispatched-by coord $FENCE
     KOTO=koto bash "$TQ" --to coord --reason "$REASON" w3 >"$T/tq.out" 2>"$T/tq.err"
     RC=$?
-    [ "$RC" -eq 0 ] && grep -qxF "carried $Q5 to session:coord" "$T/tq.out" && carried_to "$Q5" coord \
-        && pass "w3, fenced by a later session: its question is still carried to coord, which writes the carry in its own session" \
+    ended && pass "w3, fenced by a later session: its question waiting on peer is still carried to coord, which writes the carry in its own session, and its question to the owner stays" \
         || fail "teardown-questions on the fenced w3 exited $RC: $(cat "$T/tq.out" "$T/tq.err") $(cat "$T/history.json" 2>/dev/null)"
 fi
 
 # --- a carry outside the tree -------------------------------------------------
 
-raise w4 cache "Which cache layout should the nightly jobs keep?" --to person:owner || finish
+raise w4 cache "Which cache layout should the nightly jobs keep?" --to session:peer || finish
 Q6=$QID
 koto decisions history "$Q6" >"$T/before.json" 2>"$T/history.err" || fail "history of $Q6: $(cat "$T/history.err")"
 KOTO=koto bash "$TQ" --to other --reason "$REASON" w4 >"$T/tq.out" 2>"$T/tq.err"
 RC=$?
 koto decisions history "$Q6" >"$T/after.json" 2>"$T/history.err"
-if [ "$RC" -eq 1 ] && grep -qF "left $Q6 waiting on person:owner: koto refused the carry to session:other: recipient_outside_tree" "$T/tq.out" \
+if [ "$RC" -eq 1 ] && grep -qF "left $Q6 waiting on session:peer: koto refused the carry to session:other: recipient_outside_tree" "$T/tq.out" \
     && [ "$(tail -n 1 "$T/tq.out")" = "teardown-questions: refused: could not carry $Q6 to session:other; carried before it: none" ]; then
     pass "--to other, outside w4's tree: refuses (exit 1), naming the question and koto's recipient_outside_tree"
 else
@@ -274,11 +357,11 @@ cmp -s "$T/before.json" "$T/after.json" && pass "  ... and $Q6's koto history is
 MGR=$(cd "$T/coord" && koto session anchor open --harness-session mgr2 --source startup 2>"$T/anchor.err") \
     || fail "anchor open mgr2: $(cat "$T/anchor.err")"
 APFX=$(printf '%s\n' "$MGR" | sed -n 's/^prefix=//p')
-(cd "$T/w1" && koto session anchor open --harness-session wk2 --source startup \
+(cd "$T/coord" && koto session anchor open --harness-session wk2 --source startup \
     --dispatched-by anchor-mgr2 ${APFX:+--dispatcher-prefix "$APFX"}) >"$T/wk2.out" 2>"$T/anchor.err" \
     || fail "anchor open wk2: $(cat "$T/anchor.err")"
 WPFX=$(sed -n 's/^prefix=//p' "$T/wk2.out")
-(cd "$T/w1" && koto session anchor open --harness-session sub2 --source startup \
+(cd "$T/coord" && koto session anchor open --harness-session sub2 --source startup \
     --dispatched-by anchor-wk2 ${WPFX:+--dispatcher-prefix "$WPFX"}) >/dev/null 2>"$T/anchor.err" \
     || fail "anchor open sub2: $(cat "$T/anchor.err")"
 raise anchor-sub2 sub2 "Which queue should the nightly jobs use?" || finish
@@ -296,9 +379,9 @@ fi
 
 # --- a carry that fails partway -----------------------------------------------
 
-raise w5 owner-a "Should the nightly jobs page the on-call engineer?" --to person:owner || finish
+raise w5 paging "Should the nightly jobs page the on-call engineer?" --to session:peer || finish
 Q7=$QID
-raise w5 owner-b "Should the nightly jobs post to the team channel?" --to person:owner || finish
+raise w5 posting "Should the nightly jobs post to the team channel?" --to session:peer || finish
 Q8=$QID
 # The stand-in passes every call to koto, but refuses the carry of Q8's
 # decision id as koto refuses one outside the tree, writing nothing.
@@ -319,7 +402,7 @@ KOTO="$T/bin/koto" bash "$TQ" --to coord --reason "$REASON" w5 >"$T/tq.out" 2>"$
 RC=$?
 koto decisions history "$Q8" >"$T/after.json" 2>"$T/history.err"
 if [ "$RC" -eq 1 ] && grep -qxF "carried $Q7 to session:coord" "$T/tq.out" \
-    && grep -qF "left $Q8 waiting on person:owner: koto refused the carry to session:coord: recipient_outside_tree" "$T/tq.out" \
+    && grep -qF "left $Q8 waiting on session:peer: koto refused the carry to session:coord: recipient_outside_tree" "$T/tq.out" \
     && [ "$(tail -n 1 "$T/tq.out")" = "teardown-questions: refused: could not carry $Q8 to session:coord; carried before it: $Q7" ]; then
     pass "a carry that fails partway refuses (exit 1), naming the question it couldn't carry and the one carried before it"
 else
@@ -328,5 +411,700 @@ fi
 cmp -s "$T/before.json" "$T/after.json" && pass "  ... and $Q8's koto history is unchanged" \
     || fail "$Q8's history changed: $(diff "$T/before.json" "$T/after.json")"
 carried_to "$Q7" coord && pass "  ... while $Q7's carry stands" || fail "$Q7 after the partial run: $(cat "$T/history.json")"
+
+# --- what can't be told refuses before any write ------------------------------
+
+# w6 raises one good question waiting on peer and one to the owner. Each case
+# runs a stand-in that passes every call to koto and changes one answer: the
+# owner's question as `open --at` lists it, or the read of the owner's list.
+# The stand-in logs every carry, and none may be tried.
+raise w6 shard "How many shards should the nightly jobs use?" --to session:peer || finish
+QS=$QID
+raise w6 region "Which region should the nightly jobs run in?" --to person:owner || finish
+QP=$QID
+history_of "$QS" "$T/s.before"
+history_of "$QP" "$T/p.before"
+cat >"$T/bin/koto" <<EOF
+#!/usr/bin/env bash
+case "\$1 \$2 \$3" in
+    "decisions carry "*) echo "\$*" >>"$T/carries" ;;
+    "decisions open --at") [ -z "\$AT_EDIT" ] || { koto "\$@" | jq -c --arg q "$QP" "\$AT_EDIT"; exit; } ;;
+    "decisions open --person="*) [ -z "\$LIST_SAYS" ] || { printf '%s\n' "\$LIST_SAYS"; exit "\$LIST_RC"; } ;;
+esac
+exec koto "\$@"
+EOF
+# refuses <label> <open --at edit> <--person answer> <its exit> <words the output holds>
+refuses() {
+    : >"$T/carries"
+    AT_EDIT=$2 LIST_SAYS=$3 LIST_RC=$4 KOTO="$T/bin/koto" bash "$TQ" --to coord --reason "$REASON" w6 >"$T/tq.out" 2>"$T/tq.err"
+    RC=$?
+    history_of "$QS" "$T/s.after"
+    history_of "$QP" "$T/p.after"
+    if [ "$RC" -eq 1 ] && grep -qF -- "$5" "$T/tq.out" && [ ! -s "$T/carries" ] \
+        && grep -q "^teardown-questions: refused: .*nothing was carried: $QP\$" <<<"$(tail -n 1 "$T/tq.out")" \
+        && cmp -s "$T/s.before" "$T/s.after" && cmp -s "$T/p.before" "$T/p.after"; then
+        pass "$1: refuses, names the question and carries nothing, the good question included"
+    else
+        fail "$1 exited $RC: $(cat "$T/tq.out" "$T/tq.err" "$T/carries")"
+    fi
+}
+edit() { printf '.questions |= map(if .identity == $q then %s else . end)' "$1"; }
+LIST=$(koto decisions open --person owner)
+refuses "an addressee of a kind the script doesn't know" "$(edit '.addressee = {kind: "team", name: "peer", typed: true}')" "" 0 "left $QP waiting on team:peer: "
+refuses "one of the unit's sessions under an unknown kind" "$(edit '.addressee = {kind: "team", name: "w6", typed: true}')" "" 0 "left $QP waiting on team:w6: "
+refuses "a person with no handle" "$(edit '.addressee = {kind: "person", typed: true}')" "" 0 "can't be read"
+refuses "a session with no name" "$(edit '.addressee = {kind: "session", name: "", typed: true}')" "" 0 "can't be read"
+refuses "an addressee that is a bare word" "$(edit '.addressee = "owner"')" "" 0 "can't be read"
+refuses "no addressee at all" "$(edit 'del(.addressee)')" "" 0 "can't be read"
+refuses "a person whose handle starts with a dash, not on the list of that name" "$(edit '.addressee = {kind: "person", handle: "-x", typed: true}')" "" 0 "isn't on that person's list (koto decisions open --person=-x)"
+refuses "a read of the person's list that fails" "" '{"error":{"code":"read_deadline"}}' 4 "can't tell"
+refuses "a read of the person's list that fails after printing it" "" "$LIST" 4 "can't tell"
+refuses "a person's list with something unread" "" "$(printf '%s' "$LIST" | jq -c '.unread = ["w9"]')" 0 "can't tell"
+refuses "a person's list that holds no question list" "" '{"v":1}' 0 "can't tell"
+refuses "a person's list without the question" "" '{"person":"owner","questions":[],"v":1}' 0 "isn't on that person's list"
+AT_EDIT='' LIST_SAYS='' LIST_RC=0 KOTO="$T/bin/koto" bash "$TQ" --to coord --reason "$REASON" w6 >"$T/tq.out" 2>"$T/tq.err"
+RC=$?
+ended && pass "with koto's own answers w6's two questions go the usual way" \
+    || fail "teardown-questions on w6 exited $RC: $(cat "$T/tq.out" "$T/tq.err")"
+
+# --- a question that moves while the script runs -------------------------------
+
+# passup <session> <raiser> <identity>: <session>, which holds the question or
+# raised it, passes it up to the owner in the real koto. race stands in for
+# koto: right before the first call named by RACE_AT it runs passup on RACE_Q
+# as RACE_BY, then hands every call to koto.
+cat >"$T/bin/passup" <<'EOF'
+#!/usr/bin/env bash
+a=$(koto decisions record "$1" --kind judgment --outcome settled --subject what=pass-up --subject result=undecided \
+    --by session --basis "$2:${3##*/}" | jq -r .id)
+koto decisions readdress --in "$1" --to person:owner --reason "for the owner" --by=session --basis "$1:$a" -- "$2" "${3##*/}"
+EOF
+cat >"$T/bin/race" <<EOF
+#!/usr/bin/env bash
+if [ "\$1 \$2" = "\$RACE_AT" ] && [ ! -e "$T/raced" ]; then
+    : >"$T/raced"
+    "$T/bin/passup" "\$RACE_BY" "\$RACE_BY" "\$RACE_Q" >"$T/passup.out" 2>&1 || echo "passup failed" >>"$T/passup.out"
+fi
+exec koto "\$@"
+EOF
+chmod +x "$T/bin/passup" "$T/bin/race"
+
+raise w8 proxy "Which proxy should the nightly jobs use?" || finish
+QS=$QID
+rm -f "$T/raced"
+RACE_AT="session origin" RACE_BY=w8 RACE_Q=$QS KOTO="$T/bin/race" bash "$TQ" --to coord --reason "$REASON" w8 >"$T/tq.out" 2>"$T/tq.err"
+RC=$?
+[ "$RC" -eq 1 ] && on_list "$QS" && grep -qF "left $QS waiting on person:owner: it waited on session:coord when this pass read it" "$T/tq.out" \
+    && pass "a question waiting on coord, passed up to the owner after the script read it, refuses instead of being named as coord's" \
+    || fail "a question passed up from coord, exit $RC: $(cat "$T/tq.out" "$T/tq.err" "$T/passup.out")"
+rm -f "$T/raced"
+raise w8 mirror "Which mirror should the nightly jobs read from?" --to session:peer || finish
+QS=$QID
+RACE_AT="session origin" RACE_BY=w8 RACE_Q=$QS KOTO="$T/bin/race" bash "$TQ" --to coord --reason "$REASON" w8 >"$T/tq.out" 2>"$T/tq.err"
+RC=$?
+history_of "$QS" "$T/history.json"
+[ "$RC" -eq 1 ] && on_list "$QS" && jq -e '[.entries[] | select(.entry == "carried")] == []' "$T/history.json" >/dev/null \
+    && grep -qF "left $QS waiting on person:owner: it waited on session:peer when this pass read it" "$T/tq.out" \
+    && [ "$(tail -n 1 "$T/tq.out")" = "teardown-questions: refused: could not carry $QS to session:coord; carried before it: none" ] \
+    && pass "a question passed up to the owner after the script read it isn't carried: refuses, and it stays on the owner's list" \
+    || fail "a question passed up before its carry, exit $RC: $(cat "$T/tq.out" "$T/tq.err" "$T/passup.out")"
+KOTO=koto bash "$TQ" --to coord --reason "$REASON" w8 >"$T/tq.out" 2>"$T/tq.err"
+RC=$?
+[ "$RC" -eq 0 ] && grep -qxF "left $QS waiting on person:owner: $STAYS" "$T/tq.out" && on_list "$QS" \
+    && pass "  ... and the next run leaves it with the owner" || fail "the run after it exited $RC: $(cat "$T/tq.out" "$T/tq.err")"
+
+# A pass-up whose file koto can't read: koto then lists the question at its
+# first holder, and only its history says something went unread. A second
+# session question beside it isn't carried either. With the folder of those
+# files closed koto lists none of the session's questions.
+mkdir "$T/torn"
+start torn --dispatched-by coord
+raise torn index "Which index should the nightly jobs rebuild?" --to session:peer || finish
+Q8=$QID
+raise torn region "Which region should the nightly jobs run in?" --to session:peer || finish
+QS=$QID
+"$T/bin/passup" torn torn "$QS" >"$T/passup.out" 2>&1
+AREA="$(koto session dir torn)/ctx/koto/aimed"
+UPF=$(ls -d "$AREA/${QS%/*}"/*)
+on_list "$QS" && [ -f "$UPF" ] || fail "torn passing $QS up: $(cat "$T/passup.out")"
+history_of "$QS" "$T/u.before"
+history_of "$Q8" "$T/s.before"
+cp "$UPF" "$T/up.saved"
+for how in cut mode object folder; do
+    case "$how" in
+        cut) head -c 200 "$T/up.saved" >"$T/up.new"; chmod u+w "$UPF"; cat "$T/up.new" >"$UPF" ;;
+        mode) chmod 000 "$UPF" ;;
+        object) chmod u+w "$UPF"; echo '{}' >"$UPF" ;;
+        folder) chmod 000 "$AREA" ;;
+    esac
+    KOTO=koto bash "$TQ" --to coord --reason "$REASON" torn >"$T/tq.out" 2>"$T/tq.err"
+    RC=$?
+    chmod u+rwx "$AREA"
+    chmod u+rw "$UPF"
+    cat "$T/up.saved" >"$UPF"
+    history_of "$QS" "$T/u.after"
+    history_of "$Q8" "$T/s.after"
+    if [ "$how" = folder ]; then
+        [ "$RC" -eq 1 ] && tail -n 1 "$T/tq.out" | grep -qF "koto can't read 1 decision(s) of torn (no id: "
+    else
+        [ "$RC" -eq 1 ] && grep -qF "left $QS waiting on session:peer: koto can't read an entry about it" "$T/tq.out"
+    fi && cmp -s "$T/u.before" "$T/u.after" && cmp -s "$T/s.before" "$T/s.after" && on_list "$QS" \
+        && pass "a question passed up to the owner in a file koto can't read ($how): nothing is carried" \
+        || fail "a pass-up koto can't read ($how), exit $RC: $(cat "$T/tq.out" "$T/tq.err")"
+done
+KOTO=koto bash "$TQ" --to coord --reason "$REASON" torn >"$T/tq.out" 2>"$T/tq.err"
+RC=$?
+[ "$RC" -eq 0 ] && grep -qxF "left $QS waiting on person:owner: $STAYS" "$T/tq.out" && on_list "$QS" && carried_to "$Q8" coord \
+    && pass "  ... and once it reads again, the run leaves it with the owner and carries the other" \
+    || fail "torn, reading again, exit $RC: $(cat "$T/tq.out" "$T/tq.err")"
+
+# Passed up between the script's last look and koto's own carry: koto takes
+# the question from the owner, and its history says so afterwards.
+raise w9 image "Which image should the nightly jobs start from?" --to session:peer || finish
+QS=$QID
+raise w9 zone "Which time zone should the nightly jobs use?" --to session:peer || finish
+Q8=$QID
+rm -f "$T/raced"
+RACE_AT="decisions carry" RACE_BY=w9 RACE_Q=$QS KOTO="$T/bin/race" bash "$TQ" --to coord --reason "$REASON" w9 >"$T/tq.out" 2>"$T/tq.err"
+RC=$?
+history_of "$QS" "$T/history.json"
+jq -e '[.entries[] | select(.entry == "carried") | .from] == ["person:owner"]' "$T/history.json" >/dev/null \
+    || fail "the race didn't take the question from the owner: $(cat "$T/history.json" "$T/passup.out")"
+[ "$RC" -eq 1 ] && case "$(tail -n 1 "$T/tq.out")" in "teardown-questions: refused: $QS waited on person:owner when it was carried to session:coord"*) true ;; *) false ;; esac \
+    && grep -q "^left $Q8 waiting on session:peer: not tried" "$T/tq.out" \
+    && pass "a carry that took a question from the owner refuses, naming the question and the owner" \
+    || fail "a carry from the owner exited $RC: $(cat "$T/tq.out" "$T/tq.err")"
+history_of "$Q8" "$T/s.before"
+KOTO=koto bash "$TQ" --to coord --reason "$REASON" w9 >"$T/tq.out" 2>"$T/tq.err"
+RC=$?
+history_of "$Q8" "$T/s.after"
+[ "$RC" -eq 1 ] && grep -qF "left $QS waiting on session:coord: a carry took it from person:owner" "$T/tq.out" \
+    && cmp -s "$T/s.before" "$T/s.after" \
+    && pass "  ... and so does the next run, before it carries anything" || fail "the run after a carry from the owner exited $RC: $(cat "$T/tq.out" "$T/tq.err")"
+"$SHIRABE" question settle "$QS" --in coord --chosen cron --reason "coord keeps the jobs on cron" >"$T/settle.out" 2>"$T/settle.err"
+RC=$?
+[ "$RC" -ne 0 ] && jq -e '.error.carried_from == "person:owner"' "$T/settle.out" >/dev/null \
+    && pass "  ... and coord can't settle it as its own: shirabe says it was carried from the owner" \
+    || fail "coord's settle of $QS exited $RC: $(cat "$T/settle.out" "$T/settle.err")"
+# A later carry, as when the coordinator's own run is replaced, doesn't hide
+# it: neither at another session nor back at the dispatcher.
+for to in peer coord; do
+    BACK="pass it back up to them, then run the teardown again"
+    [ "$to" = coord ] || BACK="carry it to session:coord with koto decisions carry, $BACK"
+    koto decisions carry --in w9 --to "session:$to" --reason "the run was replaced" --by=session -- w9 "${QS##*/}" >"$T/move.out" 2>&1
+    jq -e '.counts == true' "$T/move.out" >/dev/null || fail "moving $QS to $to: $(cat "$T/move.out")"
+    KOTO=koto bash "$TQ" --to coord --reason "$REASON" w9 >"$T/tq.out" 2>"$T/tq.err"
+    RC=$?
+    history_of "$Q8" "$T/s.after"
+    [ "$RC" -eq 1 ] && grep -qF "left $QS waiting on session:$to: a carry took it from person:owner; $BACK" "$T/tq.out" \
+        && ! grep -q '^carried ' "$T/tq.out" && cmp -s "$T/s.before" "$T/s.after" \
+        && pass "  ... and still when another carry has moved it to $to since" \
+        || fail "the run after a later carry to $to exited $RC: $(cat "$T/tq.out" "$T/tq.err")"
+done
+# Nor does a pass-up koto doesn't count, or one to a session: a stand-in adds
+# the entry to the history koto prints.
+cat >"$T/bin/added" <<EOF
+#!/usr/bin/env bash
+[ "\$1 \$2 \$3" = "decisions history $QS" ] || exec koto "\$@"
+koto "\$@" | jq -c --argjson e "\$ENTRY" '.entries += [\$e]'
+EOF
+chmod +x "$T/bin/added"
+for e in '{"entry":"pass-up","counted":false,"recipient":{"kind":"person","handle":"owner"}}' \
+    '{"entry":"pass-up","counted":true,"recipient":{"kind":"session","name":"coord"}}'; do
+    ENTRY=$e KOTO="$T/bin/added" bash "$TQ" --to coord --reason "$REASON" w9 >"$T/tq.out" 2>"$T/tq.err"
+    RC=$?
+    history_of "$Q8" "$T/s.after"
+    [ "$RC" -eq 1 ] && grep -qF "left $QS waiting on session:coord: a carry took it from person:owner" "$T/tq.out" \
+        && ! grep -q '^carried ' "$T/tq.out" && cmp -s "$T/s.before" "$T/s.after" \
+        && pass "  ... and still with a later $e" || fail "the run with $e exited $RC: $(cat "$T/tq.out" "$T/tq.err")"
+done
+A=$("$SHIRABE" question attempt --in coord --what "which image the nightly jobs start from" --result undecided \
+    --ground reserved-step --basis "w9:${QS##*/}" 2>"$T/passup.err" | tee "$T/passup.out" | jq -r '.id // .attempt.id // empty')
+"$SHIRABE" question pass-up "$QS" --in coord --to person:owner --ground reserved-step --attempt "$A" >>"$T/passup.out" 2>>"$T/passup.err" \
+    || fail "coord passing $QS back up: $(cat "$T/passup.out" "$T/passup.err")"
+KOTO=koto bash "$TQ" --to coord --reason "$REASON" w9 >"$T/tq.out" 2>"$T/tq.err"
+RC=$?
+[ "$RC" -eq 0 ] && grep -qxF "left $QS waiting on person:owner: $STAYS" "$T/tq.out" && on_list "$QS" && carried_to "$Q8" coord \
+    && pass "  ... until coord passes it back up: the next run leaves it with the owner and carries the other" \
+    || fail "the run after the pass-up exited $RC: $(cat "$T/tq.out" "$T/tq.err")"
+
+# --- answered by a person before the script reads it ---------------------------
+
+# w11 is dispatched by w10, so both list w11's questions. The owner has
+# answered one w10 raised; no run cites the answer.
+app_ask w10 "Which jobs may stop first?" "imports" "exports" || { fail "$APP_WHY"; finish; }
+QA=$AQI
+app_give w10 "imports" || fail "the owner's answer to $QA: $APP_WHY"
+# Among persons shirabe raises to the owner only, so this one is koto's own.
+A=$(koto decisions record w10 --kind judgment --outcome settled --subject what=quota --subject result=undecided --by session | jq -r .id)
+koto decisions record w10 --kind escalate --outcome escalated --subject question=quota --subject label=quota \
+    --subject text="Which quota should the nightly jobs get?" --subject recipient=person:alice --subject need=decision \
+    --basis "w10:$A" --need-file "$T/app-need.json" --by session >"$T/alice.out" 2>&1
+koto decisions open --at w10 >"$T/alice.json" 2>>"$T/alice.out"
+QP=$(jq -r '.questions[] | select(.addressee.handle == "alice") | .identity' "$T/alice.json")
+[ -n "$QP" ] || { fail "a question to alice: $(cat "$T/alice.out")"; finish; }
+KOTO=koto bash "$TQ" --to coord --reason "$REASON" w10 w11 >"$T/tq.out" 2>"$T/tq.err"
+RC=$?
+[ "$RC" -eq 0 ] && grep -qxF "answered $QA by person:owner: no run has used the answer" "$T/tq.out" \
+    && [ "$(grep -c '^answered ' "$T/tq.out")" = 1 ] \
+    && pass "a question the owner answered, its answer used by no run, is named" \
+    || fail "teardown-questions on w10 exited $RC: $(cat "$T/tq.out" "$T/tq.err")"
+grep -qxF "left $QP waiting on person:alice: $STAYS" "$T/tq.out" \
+    && pass "a question to another person than the owner is checked on that person's list and stays there" \
+    || fail "w10's question to alice: $(cat "$T/tq.out" "$T/tq.err")"
+koto decisions record w10 --kind judgment --outcome settled --subject what="the first jobs to stop" --by session \
+    --basis "w10:$AA" >"$T/cite.out" 2>&1 || fail "w10 citing $AA: $(cat "$T/cite.out")"
+KOTO=koto bash "$TQ" --to coord --reason "$REASON" w10 w11 >"$T/tq.out" 2>"$T/tq.err"
+RC=$?
+[ "$RC" -eq 0 ] && ! grep -q '^answered ' "$T/tq.out" \
+    && pass "  ... and once a run cites the answer it isn't" || fail "w10 with the answer cited exited $RC: $(cat "$T/tq.out" "$T/tq.err")"
+
+# The answer comes between the script's read of the open questions and its
+# check of the owner's list: that run refuses, and the next one names it.
+app_ask w10 "Which jobs may start first?" "imports" "exports" || { fail "$APP_WHY"; finish; }
+QA=$AQI
+rm -f "$T/raced"
+cat >"$T/bin/koto" <<EOF
+#!/usr/bin/env bash
+if [ "\$1 \$2" = "session origin" ] && [ ! -e "$T/raced" ]; then
+    : >"$T/raced"
+    env -u CLAUDE_CODE_SESSION_ID -u KOTO_ANCHOR koto decisions answer w10 "$AQ" --by person:owner --program desk-app --option exports >"$T/give.out" 2>&1
+fi
+exec koto "\$@"
+EOF
+KOTO="$T/bin/koto" bash "$TQ" --to coord --reason "$REASON" w10 w11 >"$T/tq.out" 2>"$T/tq.err"
+RC=$?
+[ "$RC" -eq 1 ] && grep -qF "left $QA waiting on person:owner: it isn't on that person's list" "$T/tq.out" \
+    || fail "an answer between the two reads exited $RC: $(cat "$T/tq.out" "$T/tq.err" "$T/give.out")"
+KOTO=koto bash "$TQ" --to coord --reason "$REASON" w10 w11 >"$T/tq.out" 2>"$T/tq.err"
+RC=$?
+[ "$RC" -eq 0 ] && grep -qxF "answered $QA by person:owner: no run has used the answer" "$T/tq.out" \
+    && pass "a question answered between a refused run and the next is named by the next" \
+    || fail "the run after the answer exited $RC: $(cat "$T/tq.out" "$T/tq.err")"
+
+# --- reads that fail or disagree ----------------------------------------------
+
+raise w11 depth "How deep should the nightly backups go?" --to session:peer || finish
+QS=$QID
+history_of "$QS" "$T/s.before"
+# The stand-in changes what one read says, as SAYS names it: the holder w11's
+# own listing gives, the read of the raised questions, or a history.
+cat >"$T/bin/koto" <<EOF
+#!/usr/bin/env bash
+case "\$SAYS \$1 \$2 \$3 \$4" in
+    "holder decisions open --at w11") koto "\$@" | jq -c --arg q "$QS" '.questions |= map(if .identity == \$q then .addressee = {kind: "person", handle: "owner", typed: true} else . end)'; exit ;;
+    "raised decisions raised "*|"history decisions history "*) echo '{"error":{"code":"read_deadline"}}'; exit 4 ;;
+esac
+exec koto "\$@"
+EOF
+# unread <label> <SAYS> <words the output holds>
+unread() {
+    SAYS=$2 KOTO="$T/bin/koto" bash "$TQ" --to coord --reason "$REASON" w10 w11 >"$T/tq.out" 2>"$T/tq.err"
+    RC=$?
+    history_of "$QS" "$T/s.after"
+    [ "$RC" -eq 1 ] && grep -qF -- "$3" "$T/tq.out" && cmp -s "$T/s.before" "$T/s.after" \
+        && pass "$1: refuses and carries nothing" || fail "$1 exited $RC: $(cat "$T/tq.out" "$T/tq.err")"
+}
+unread "two listings that disagree on who a question waits on" holder "left $QS waiting on person:owner or session:peer: koto's listings disagree"
+unread "a read of the raised questions that fails" raised "koto decisions raised w10 failed"
+unread "an answered question's history that can't be read" history "refused: koto decisions history"
+
+# w12 has no answered question, so the script reads a history only to follow an
+# open one: before any write, right before its carry and right after it. The
+# stand-in fails the read numbered NTH of READ_Q's history, or stores the
+# carry without counting it.
+raise w12 rotate "Which host should the nightly jobs rotate to?" --to session:peer || finish
+QS=$QID
+raise w12 lock "Which lock should the nightly jobs take?" || finish
+QD=$QID
+history_of "$QS" "$T/s.before"
+cat >"$T/bin/koto" <<EOF
+#!/usr/bin/env bash
+case "\$1 \$2" in
+    "decisions history")
+        if [ "\$3" = "\$READ_Q" ]; then
+            echo x >>"$T/reads"
+            [ "\$(grep -c x "$T/reads")" != "\$NTH" ] || { echo '{"error":{"code":"read_deadline"}}'; exit 4; }
+        fi ;;
+    "decisions carry") [ "\$NTH" != uncounted ] || { echo '{"counts":false,"anomaly":{"reason":"made up"}}'; exit; } ;;
+esac
+exec koto "\$@"
+EOF
+# nth <NTH> <READ_Q>: runs the script on w12 behind that stand-in
+nth() {
+    : >"$T/reads"
+    NTH=$1 READ_Q=$2 KOTO="$T/bin/koto" bash "$TQ" --to coord --reason "$REASON" w12 >"$T/tq.out" 2>"$T/tq.err"
+    RC=$?
+    history_of "$QS" "$T/s.after"
+}
+for q in "$QD" "$QS"; do
+    nth 1 "$q"
+    [ "$RC" -eq 1 ] && grep -qF "left $q waiting on session:" "$T/tq.out" && grep -qF "koto decisions history $q failed" "$T/tq.out" \
+        && case "$(tail -n 1 "$T/tq.out")" in *"nothing was carried: $q") true ;; *) false ;; esac && cmp -s "$T/s.before" "$T/s.after" \
+        && pass "an open question's history that can't be read ($q) refuses with nothing carried" \
+        || fail "the first history read of $q failing, exit $RC: $(cat "$T/tq.out" "$T/tq.err")"
+done
+nth 2 "$QS"
+[ "$RC" -eq 1 ] && grep -qF "could not carry $QS to session:coord; carried before it: none" "$T/tq.out" && cmp -s "$T/s.before" "$T/s.after" \
+    && pass "  ... and when it can't be read right before the carry, the question isn't carried" \
+    || fail "the history read before the carry failing, exit $RC: $(cat "$T/tq.out" "$T/tq.err")"
+nth uncounted "$QS"
+[ "$RC" -eq 1 ] && grep -qF "left $QS waiting on session:peer: koto stored the carry in coord without counting it (made up)" "$T/tq.out" \
+    && ! grep -q '^carried ' "$T/tq.out" \
+    && pass "a carry koto stored without counting it refuses" || fail "an uncounted carry, exit $RC: $(cat "$T/tq.out" "$T/tq.err")"
+nth 3 "$QS"
+[ "$RC" -eq 1 ] && carried_to "$QS" coord \
+    && grep -qF "refused: $QS was carried to session:coord, and koto's history of it can't be read afterwards" "$T/tq.out" \
+    && pass "a history that can't be read right after the carry refuses, saying the carry stands" \
+    || fail "the history read after the carry failing, exit $RC: $(cat "$T/tq.out" "$T/tq.err")"
+"$SHIRABE" question settle "$QD" --in coord --chosen cron --reason "coord keeps the jobs on cron" >"$T/settle.out" 2>&1 || fail "settle of $QD: $(cat "$T/settle.out")"
+KOTO=koto bash "$TQ" --to coord --reason "$REASON" w12 >"$T/tq.out" 2>"$T/tq.err"
+RC=$?
+[ "$RC" -eq 0 ] && ! grep -qF "$QD" "$T/tq.out" \
+    && pass "a question a session settled isn't named as answered by a person" \
+    || fail "w12 after coord settled $QD, exit $RC: $(cat "$T/tq.out" "$T/tq.err")"
+
+# --- raised below the unit, by a session outside it ---------------------------
+
+raise w7 sort "Which order should the nightly jobs run in?" --to session:peer || finish
+QS=$QID
+raise w7sub below "Which jobs may be skipped?" --to person:owner || finish
+QP=$QID
+history_of "$QS" "$T/s.before"
+KOTO=koto bash "$TQ" --to coord --reason "$REASON" w7 >"$T/tq.out" 2>"$T/tq.err"
+RC=$?
+history_of "$QS" "$T/s.after"
+[ "$RC" -eq 1 ] && grep -qF "left $QP waiting on person:owner: raised by w7sub, outside the unit" "$T/tq.out" \
+    && cmp -s "$T/s.before" "$T/s.after" && on_list "$QP" \
+    && pass "a question to the owner raised by w7sub, below w7 but outside the unit, refuses with nothing carried" \
+    || fail "teardown-questions on w7 exited $RC: $(cat "$T/tq.out" "$T/tq.err")"
+
+# The same question, now taken from the owner by a carry to w7 itself.
+koto decisions carry --in w7 --to session:w7 --reason "w7 takes its helper's question" --by=session -- w7sub "${QP##*/}" >"$T/move.out" 2>&1
+jq -e '.counts == true' "$T/move.out" >/dev/null || fail "moving $QP to w7: $(cat "$T/move.out")"
+KOTO=koto bash "$TQ" --to coord --reason "$REASON" w7 >"$T/tq.out" 2>"$T/tq.err"
+RC=$?
+history_of "$QS" "$T/s.after"
+[ "$RC" -eq 1 ] && grep -qF "left $QP waiting on session:w7: a carry took it from person:owner" "$T/tq.out" \
+    && ! grep -q '^carried ' "$T/tq.out" && cmp -s "$T/s.before" "$T/s.after" \
+    && pass "a question from outside the unit that a carry took from the owner to w7 refuses with nothing carried" \
+    || fail "teardown-questions on w7 after that carry exited $RC: $(cat "$T/tq.out" "$T/tq.err")"
+
+# --- a question koto doesn't list at the dispatcher ---------------------------
+
+# at_coord <identity>: 0 when koto lists the question at coord
+at_coord() {
+    koto decisions open --at coord >"$T/at.json" 2>"$T/at.err" || return 1
+    jq -e --arg q "$1" 'any(.questions[]; .identity == $q)' "$T/at.json" >/dev/null
+}
+# What the script links goes to $T/links. SAYS makes one step fail: the link
+# itself, a link that says it worked and wrote nothing, the read of a run's
+# dispatcher, or the read of coord's list, always or only after a link.
+cat >"$T/bin/koto" <<EOF
+#!/usr/bin/env bash
+case "\$1 \$2 \$3 \$4" in "session link "*) echo "\$3 \$4 \$5" >>"$T/links" ;; esac
+case "\$SAYS \$1 \$2 \$3 \$4" in
+    "refused session link "*) echo '{"error":"made up"}'; exit 2 ;;
+    "nothing session link "*) echo '{"written":true}'; exit ;;
+    "origin session origin "*) echo '{"error":{"code":"read_deadline"}}'; exit 4 ;;
+    "failed-after decisions open --at coord"|"partial-after decisions open --at coord") [ ! -s "$T/links" ] || SAYS=\${SAYS%-after} ;;
+esac
+case "\$SAYS \$1 \$2 \$3 \$4" in
+    "failed decisions open --at coord") echo '{"error":{"code":"read_deadline"}}'; exit 4 ;;
+    "partial decisions open --at coord") koto "\$@" | jq -c '. + {unread: [{session: "w1"}]}'; exit ;;
+esac
+exec koto "\$@"
+EOF
+# tq [SAYS=<step>] <session>...: the script on those sessions; RC its status
+tq() {
+    local says=
+    case "$1" in SAYS=*) says=${1#SAYS=}; shift ;; esac
+    : >"$T/links"
+    SAYS=$says KOTO="$T/bin/koto" bash "$TQ" --to coord --reason "$REASON" "$@" >"$T/tq.out" 2>"$T/tq.err"
+    RC=$?
+}
+under() { local a=$1; shift; KOTO_ANCHOR=$a "$@"; }
+owner_asks() { app_ask "$1" "What should $1 do next?" "go on" "stop" || { fail "$APP_WHY"; finish; }; }
+
+start lone
+(cd "$T/coord" && koto session anchor open --harness-session cl4 --source startup) >/dev/null 2>"$T/anchor.err" \
+    && (cd "$T/held" && koto session anchor open --harness-session wk4 --source startup --dispatched-by anchor-cl4) >/dev/null 2>"$T/anchor.err" \
+    || fail "anchors for held: $(cat "$T/anchor.err")"
+under anchor-wk4 start held
+start top
+start below --dispatched-by top
+start par
+start child --parent par
+# linked <what> <run that asks> <run that gets the link> [more sessions]
+linked() {
+    local what=$1 s=$2 to=$3 q
+    shift 3
+    owner_asks "$s"
+    q=$AQI
+    at_coord "$q" && fail "$what: coord lists its question before the link, so this shows nothing"
+    history_of "$q" "$T/q.before"
+    tq "$s" "$@"
+    history_of "$q" "$T/q.after"
+    [ "$RC" -eq 0 ] && grep -qxF "left $q waiting on person:owner: $STAYS" "$T/tq.out" \
+        && [ "$(cat "$T/links")" = "$to --dispatched-by coord" ] && at_coord "$q" && on_list "$q" && cmp -s "$T/q.before" "$T/q.after" \
+        && pass "$what: $to is linked to coord, which then lists the question, still on the owner's list and unchanged" \
+        || fail "$what, exit $RC, links $(cat "$T/links"): $(cat "$T/tq.out" "$T/tq.err")"
+    tq "$s" "$@"
+    [ "$RC" -eq 0 ] && [ ! -s "$T/links" ] && pass "  ... and a second run links nothing" \
+        || fail "$what, second run, exit $RC, links $(cat "$T/links"): $(cat "$T/tq.out" "$T/tq.err")"
+    app_give "$s" "go on" || fail "$what: $APP_WHY"
+    "$SHIRABE" question pending --in coord >"$T/pending.json" 2>"$T/pending.err"
+    jq -e --arg q "$q" 'any(.unseen[]?; .identity == $q)' "$T/pending.json" >/dev/null \
+        && pass "  ... and the owner's answer shows at coord" || fail "$what: the answer isn't at coord: $(cat "$T/pending.json" "$T/pending.err")"
+}
+linked "a run with no dispatcher" lone lone
+linked "a run held by an anchor" held held
+linked "a run below another run of the unit" below top top
+linked "a run started with --parent" child child par
+
+# out_of_reach <what> <run that asks> <why>: the question can't be brought to
+# coord. A question of the unit's to peer and a run that could be linked go
+# with it, to show that nothing is carried or linked.
+start good
+owner_asks good
+QG=$AQI
+start seen --dispatched-by coord
+raise seen sort2 "Which order should the reports go out in?" --to session:peer || finish
+QS=$QID
+history_of "$QS" "$T/s.before"
+WAIT="wait for their answer, read it with koto decisions history"
+out_of_reach() {
+    owner_asks "$2"
+    tq good "$2" seen
+    history_of "$QS" "$T/s.after"
+    [ "$RC" -eq 1 ] && grep -F "left $AQI waiting on person:owner: koto doesn't list it at coord" "$T/tq.out" | grep -F "$3" | grep -F "$WAIT $AQI, act on it, then run the teardown again" >/dev/null \
+        && [ ! -s "$T/links" ] && cmp -s "$T/s.before" "$T/s.after" && on_list "$AQI" \
+        && pass "$1: refuses with nothing linked or carried, saying why and what to do" \
+        || fail "$1, exit $RC, links $(cat "$T/links"): $(cat "$T/tq.out" "$T/tq.err")"
+    app_give "$2" "go on" || fail "$1: $APP_WHY"
+    tq "$2"
+    [ "$RC" -eq 0 ] && grep -qxF "answered $AQI by person:owner: no run has used the answer" "$T/tq.out" \
+        && pass "  ... and once the owner has answered, the next run passes and names the answer" \
+        || fail "$1, after the answer, exit $RC: $(cat "$T/tq.out" "$T/tq.err")"
+}
+start apart --dispatched-by other
+out_of_reach "a run another run dispatched" apart "its run apart belongs to another run, other"
+out_of_reach "a question asked in an anchor" anchor-wk4 "it was asked in the anchor anchor-wk4"
+
+start good2
+owner_asks good2
+tq good good2
+[ "$RC" -eq 0 ] && [ "$(LC_ALL=C sort "$T/links")" = "$(printf '%s --dispatched-by coord\n' good good2)" ] && at_coord "$QG" && at_coord "$AQI" \
+    && pass "two runs that both need a link: each is linked, and coord lists both questions" \
+    || fail "good and good2, exit $RC, links $(cat "$T/links"): $(cat "$T/tq.out" "$T/tq.err")"
+
+# A step that fails; the question itself could be brought to coord.
+# stopped <what> <SAYS> <words> <links made> [run]: the run is the one that
+# asked last, stuck unless named.
+stopped() {
+    tq "SAYS=$2" "${5:-stuck}" seen
+    history_of "$QS" "$T/s.after"
+    [ "$RC" -eq 1 ] && grep -F "$AQI" "$T/tq.out" | grep -qF -- "$3" && [ "$(grep -c . "$T/links")" = "$4" ] \
+        && cmp -s "$T/s.before" "$T/s.after" && on_list "$AQI" \
+        && pass "$1: refuses with nothing carried" || fail "$1, exit $RC, links $(cat "$T/links"): $(cat "$T/tq.out" "$T/tq.err")"
+}
+LIST="koto decisions open --at coord failed or gave a partial list"
+for after in failed-after partial-after; do
+    start "$after"
+    owner_asks "$after"
+    stopped "coord's list read after the link ($after)" "$after" "$LIST" 1 "$after"
+done
+start stuck
+owner_asks stuck
+stopped "a run's dispatcher can't be read" origin "koto session origin stuck failed" 0
+stopped "coord's list can't be read" failed "$LIST" 0
+stopped "coord's list is partial" partial "$LIST" 0
+stopped "the link fails" refused "koto session link stuck --dispatched-by coord failed: made up" 1
+stopped "the link doesn't bring the question to coord's list" nothing "koto still doesn't list it at coord" 1
+tq stuck seen
+[ "$RC" -eq 0 ] && [ "$(cat "$T/links")" = "stuck --dispatched-by coord" ] && at_coord "$AQI" && grep -qxF "carried $QS to session:coord" "$T/tq.out" \
+    && pass "the run after those refusals makes the one link and carries the rest" \
+    || fail "stuck after the refusals, exit $RC, links $(cat "$T/links"): $(cat "$T/tq.out" "$T/tq.err")"
+
+# --- a decision koto leaves out of its lists -----------------------------------
+
+# hurt raises one question to the owner and one waiting on peer. koto's file
+# of the first is changed in place: where koto then drops the question, only
+# its versioned listing of hurt says so.
+mkdir "$T/hurt" "$T/hurt2" "$T/way" "$T/loopa" "$T/loopb"
+start hurt --dispatched-by coord
+owner_asks hurt
+QP=$AQI
+raise hurt spool "Where should the nightly jobs spool?" --to session:peer || finish
+QS=$QID
+HF="$(koto session dir hurt)/ctx/koto/decisions/${QP##*/}"
+[ -f "$HF" ] || { fail "hurt's question isn't in $HF"; finish; }
+cp "$HF" "$T/hurt.saved"
+chmod u+w "$HF"
+history_of "$QS" "$T/s.before"
+# held <words>: the run refused with those words last, and wrote nothing
+held() {
+    local last
+    history_of "$QS" "$T/s.after"
+    last=$(tail -n 1 "$T/tq.out")
+    case "$last" in *"$1"*"; nothing was carried") ;; *) return 1 ;; esac
+    [ "$RC" -eq 1 ] && ! grep -q '^carried ' "$T/tq.out" && [ ! -s "$T/links" ] && cmp -s "$T/s.before" "$T/s.after"
+}
+# lost <jq edit> <words the refusal holds>
+lost() {
+    jq -c "$1" "$T/hurt.saved" >"$HF"
+    on_list "$QP" && fail "with $1 koto still lists the question, so this shows nothing"
+    tq hurt
+    held "$2" && pass "a question's file with $1: refuses, naming hurt and the file, with nothing carried" \
+        || fail "a question's file with $1, exit $RC: $(cat "$T/tq.out" "$T/tq.err")"
+}
+UNREAD="koto can't read 1 decision(s) of hurt (${QP##*/}: "
+NOBODY="koto has 1 question(s) or pass-up(s) of hurt (${QP##*/}) with no recipient"
+for f in v id session time state log_seq kind outcome subject decider authority chain; do
+    lost "del(.$f)" "$UNREAD"
+done
+for e in 'del(.session.id)' 'del(.session.name)' 'del(.decider.kind)' 'del(.decider.session)' 'del(.authority.kind)' 'del(.authority.grants)' 'del(.authority.run_mode)' 'del(.chain.links)' 'del(.chain.incomplete)' '.kind = ""' '.outcome = 5' '.subject = ""' '.decider.kind = 5' '.basis = "x"' '.evidence = "x"' '.written_by = 5'; do
+    lost "$e" "$UNREAD"
+done
+for e in 'del(.subject.recipient)' '.subject.recipient = ""' '.subject.recipient = " "' '.subject.recipient = 5' '.subject.recipient = "person:"'; do
+    lost "$e" "$NOBODY"
+done
+
+cat "$T/hurt.saved" >"$HF"
+
+# The listing itself. The stand-in changes what koto answers for hurt, as
+# LISTS says, and hands every other call to koto.
+cat >"$T/bin/listing" <<'EOF'
+#!/usr/bin/env bash
+[ "$1 $2 $3" = "decisions list hurt" ] || exec koto "$@"
+case "$LISTS" in
+    format) exec koto decisions list hurt --format v9 ;;
+    deadline) echo '{"error":{"code":"read_deadline","message":"the bucket was too slow"}}'; exit 4 ;;
+    fails) echo '{"error":"made up"}'; exit 3 ;;
+    killed) kill -KILL $$ ;;
+    slow) sleep 20; exec koto "$@" ;;
+    nothing) exit 0 ;;
+    half) koto "$@" | head -c 200 ;;
+    twice) koto "$@"; koto "$@" ;;
+    other) echo '{"v":2,"decisions":[]}' ;;
+    warns) koto "$@"; echo "koto: 1 entry was left out" >&2 ;;
+    hint) koto "$@"; echo "koto: this bucket's index of aimed records isn't marked complete, so this read listed every session's aimed area" >&2 ;;
+    slowhint) koto "$@"; echo "hint: cloud sync: looking this session up listed every workspace prefix in the bucket; made up" >&2 ;;
+    replaced) koto "$@" | jq -c '.decisions += [{session: "hurt", id: null, status: "unreadable", reason: "replaced", detail: "the session was replaced"}]' ;;
+    *) exec koto "$@" ;;
+esac
+EOF
+chmod +x "$T/bin/listing"
+# tl <LISTS> <session>...
+tl() {
+    local lists=$1
+    shift
+    : >"$T/links"
+    LISTS=$lists KOTO="$T/bin/listing" bash "$TQ" --to coord --reason "$REASON" "$@" >"$T/tq.out" 2>"$T/tq.err"
+    RC=$?
+}
+READ="koto decisions list hurt --format v1"
+while IFS='|' read -r how words; do
+    TEARDOWN_LIST_SECS=$([ "$how" = slow ] && echo 1 || echo 60) tl "$how" hurt
+    held "$READ $words" && pass "koto's listing of hurt, $how: refuses with nothing carried, saying why" \
+        || fail "koto's listing of hurt, $how, exit $RC: $(cat "$T/tq.out" "$T/tq.err")"
+done <<'EOF'
+format|isn't a command this koto knows (exit 2: --format takes v1)
+deadline|ran into koto's own time limit (exit 4: the bucket was too slow)
+fails|failed (exit 3: made up)
+killed|was killed (exit 137)
+slow|took longer than 1 seconds and was stopped (exit 124)
+nothing|printed no list of decisions
+half|printed no list of decisions
+twice|printed no list of decisions
+other|printed no list of decisions
+warns|says something may be left out: koto: 1 entry was left out
+EOF
+for n in 0 111 1000 1.5 soon; do
+    TEARDOWN_LIST_SECS=$n tl plain hurt
+    [ "$RC" -eq 1 ] && grep -q '^teardown-questions: refused: TEARDOWN_LIST_SECS isn.t a number of seconds from 1 to 110' "$T/tq.out" \
+        && pass "a limit of $n for koto's listing refuses" || fail "a limit of $n, exit $RC: $(cat "$T/tq.out" "$T/tq.err")"
+done
+mkdir "$T/nosleep"
+for c in bash dirname jq mktemp rm cat koto; do ln -s "$(command -v "$c")" "$T/nosleep/$c"; done
+PATH="$T/nosleep" KOTO=koto bash "$TQ" --to coord --reason "$REASON" hurt >"$T/tq.out" 2>"$T/tq.err"
+RC=$?
+[ "$RC" -eq 1 ] && [ "$(cat "$T/tq.out")" = "teardown-questions: refused: sleep is not on PATH, so koto's listing of a session's decisions can't be given a time limit" ] \
+    && pass "without sleep no limit can be set, and it refuses" || fail "without sleep, exit $RC: $(cat "$T/tq.out" "$T/tq.err")"
+
+# hurt2's question reached the owner through way, a session of nobody's unit:
+# a damaged file in way counts too, whatever it held.
+start way --dispatched-by coord
+start hurt2 --dispatched-by coord
+raise hurt2 through "Which route should the nightly jobs take?" --to session:way || finish
+QP=$QID
+"$T/bin/passup" way hurt2 "$QP" >"$T/passup.out" 2>&1
+on_list "$QP" || fail "way passing $QP up: $(cat "$T/passup.out")"
+raise way spare "Which spare should the nightly jobs use?" --to session:peer || finish
+WF="$(koto session dir way)/ctx/koto/decisions/${QID##*/}"
+cp "$WF" "$T/way.saved"
+chmod u+w "$WF"
+jq -c 'del(.state)' "$T/way.saved" >"$WF"
+tq hurt2
+[ "$RC" -eq 1 ] && [ ! -s "$T/links" ] && tail -n 1 "$T/tq.out" | grep -qF "koto can't read 1 decision(s) of way (${QID##*/}: " \
+    && pass "a damaged file in the session that passed a question up refuses, naming that session" \
+    || fail "a damaged file in way, exit $RC: $(cat "$T/tq.out" "$T/tq.err")"
+cat "$T/way.saved" >"$WF"
+tq hurt2
+[ "$RC" -eq 0 ] && grep -qxF "left $QP waiting on person:owner: $STAYS" "$T/tq.out" \
+    && pass "  ... and once it reads again the run leaves the question with the owner" || fail "hurt2 with way whole, exit $RC: $(cat "$T/tq.out" "$T/tq.err")"
+
+# A carry whose `from` is the session before, though the question had been
+# passed up to the owner by then: only the entries before the carry say so.
+cat >"$T/bin/added" <<EOF
+#!/usr/bin/env bash
+[ "\$1 \$2 \$3" = "decisions history $QS" ] || exec koto "\$@"
+koto "\$@" | jq -c '.entries += [
+    {entry: "pass-up", counted: true, session: "hurt", recipient: {kind: "person", handle: "owner"}},
+    {entry: "carried", counted: true, session: "hurt", from: "session:peer", to: "session:peer"}]'
+EOF
+KOTO="$T/bin/added" bash "$TQ" --to coord --reason "$REASON" hurt >"$T/tq.out" 2>"$T/tq.err"
+RC=$?
+history_of "$QS" "$T/s.after"
+[ "$RC" -eq 1 ] && grep -qF "left $QS waiting on session:peer: a carry took it from person:owner" "$T/tq.out" \
+    && ! grep -q '^carried ' "$T/tq.out" && cmp -s "$T/s.before" "$T/s.after" \
+    && pass "a carry that names a session as the holder, after a pass-up to the owner, counts as taken from the owner" \
+    || fail "a carry after a pass-up it didn't see, exit $RC: $(cat "$T/tq.out" "$T/tq.err")"
+
+# The listing with either of koto's hints, one with what a replaced session
+# leaves, and a file without the fields koto can do without. That file is
+# today's with those fields taken out, not one an older koto wrote.
+QP=$(jq -r '"\(.session.id)/\(.id)"' "$T/hurt.saved")
+for how in hint slowhint replaced; do
+    tl "$how" hurt
+    [ "$RC" -eq 0 ] && grep -qxF "left $QP waiting on person:owner: $STAYS" "$T/tq.out" \
+        && pass "koto's listing with its $how entry or line doesn't refuse" || fail "koto's listing, $how, exit $RC: $(cat "$T/tq.out" "$T/tq.err")"
+done
+carried_to "$QS" coord || fail "$QS after a whole listing: $(cat "$T/history.json")"
+jq -c 'del(.written_by, .basis, .evidence, .authority.level, .subject.need, .subject.need_kind, .subject.packet, .subject.label)' "$T/hurt.saved" >"$HF"
+tq hurt
+[ "$RC" -eq 0 ] && grep -qxF "left $QP waiting on person:owner: $STAYS" "$T/tq.out" \
+    && pass "a file without the fields koto can do without doesn't refuse" || fail "a file without them, exit $RC: $(cat "$T/tq.out" "$T/tq.err")"
+cat "$T/hurt.saved" >"$HF"
+
+# --- runs that name each other as dispatcher -----------------------------------
+
+start loopa
+start loopb
+owner_asks loopa
+cat >"$T/bin/koto" <<EOF
+#!/usr/bin/env bash
+case "\$1 \$2 \$4" in
+    "session link "*) echo "\$3" >>"$T/links" ;;
+    "session origin loopa") echo '{"session":"loopa","via":null,"origin":{"state":"dispatched","dispatcher":"loopb","dispatcher_kind":"workflow"}}'; exit ;;
+    "session origin loopb") echo '{"session":"loopb","via":null,"origin":{"state":"dispatched","dispatcher":"loopa","dispatcher_kind":"workflow"}}'; exit ;;
+esac
+exec koto "\$@"
+EOF
+tq loopa loopb
+[ "$RC" -eq 1 ] && [ ! -s "$T/links" ] && on_list "$AQI" \
+    && grep -F "left $AQI waiting on person:owner: " "$T/tq.out" | grep -qF "since the runs above loopa name each other as dispatcher" \
+    && pass "runs that name each other as dispatcher refuse, with nothing linked" \
+    || fail "loopa and loopb, exit $RC, links $(cat "$T/links"): $(cat "$T/tq.out" "$T/tq.err")"
 
 finish

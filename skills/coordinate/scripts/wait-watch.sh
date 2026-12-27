@@ -164,6 +164,65 @@
 # run's context, so it stands when a restart has killed the watcher: the next
 # --check arms a watcher for the time left, or says the hand-over expired.
 #
+# Then, for each holding in flight, what the watcher can't tell the
+# coordinator about it (shirabe#3452), from the record and the run's log:
+#
+#   untracked=<worker> why=<word>  a pull request of its that may be open is
+#                                  not watched, so its checks don't wake the
+#                                  run. A holding that links one gets a line
+#                                  only for others its worker named:
+#     also-named pr=<url>          the worker named this one too, and nothing
+#                                  says it's settled or another's (below); one
+#                                  line each, for at most three
+#     also-named-more count=<n>    and this many more
+#                                  A holding that links none gets the first
+#                                  of these that holds, though names can
+#                                  follow `bad-link`:
+#     bad-link                     its Pull request cell isn't a link
+#     unreadable                   the log couldn't be read
+#     named pr=<url>               its worker named this one; at most three,
+#     named-more count=<n>         and the rest counted, as above
+#     coordinator                  a coordinate run: a pull request its
+#                                  progress names is one of its workers', and
+#                                  on a request leg no message links its own,
+#                                  which comes with the leg's result
+#     taken-over by=<worker>       another holding of its unit, in flight
+#                                  too, links one, so the watcher tracks it
+#     no-pull-request              none of these
+#                                  One whose pull request merged and whose
+#                                  worker named no other gets no line, only a
+#                                  place in the count below.
+#   refused=<worker> why=<reason>  report_facts refused the pull request this
+#                                  worker's holding links or its message named,
+#                                  and no answer since has accepted one
+#   untracked-merged count=<n>     this many holdings, when there are any,
+#                                  whose pull request merged, waiting for their
+#                                  teardown or their next one
+#   log=unreadable                 the log couldn't be read, so no refusal and
+#                                  no named pull request is known
+#
+# A name is a pull request's URL or `owner/repo#n`, in the `report` text of
+# any `report` or `progress` tick for the worker in this run. That form names
+# issues too, and a bare `#n` has no repository and never counts. No later
+# message and no answer takes a name away, so their order doesn't matter. A
+# name is left out only when:
+#
+#   - a holding links it;
+#   - the last good list of its repository's open pull requests was read after
+#     the message that first gave the name, and doesn't hold it: it merged, it
+#     closed, or it's an issue. pick-facts.sh keeps those lists, with where the
+#     log stood when it read them, in the context key coord/open_prs.json, so a
+#     name shows at least until the run's next visit to `pick`;
+#   - the coordinator said it isn't this worker's (state-holding.sh --not-its,
+#     the context key coord/not_its.json);
+#   - its repository is neither the host's nor a holding's.
+#
+# A key, or one entry of it, that is missing, can't be read or has another
+# shape leaves nothing out. Names the list holds as open come first, then the
+# highest number. A name is only that: GitHub can't say whose the pull request
+# is, so the coordinator reads the message and passes it as `pull_request` if
+# it is that worker's own.
+#
 # A watcher is a process owned by the current user whose command runs a file
 # named wait-watch.sh (directly, or as the script of bash or sh) in blocking
 # mode with `--session S` or `--session=S`, S exactly; a watcher's own
@@ -199,7 +258,8 @@
 # pattern, or koto's answer couldn't be read; 64 usage.
 #
 # Reads: state-holding.sh --list; koto request watch; koto context exists and
-# get (wait/checks_seen, coord/handover_by); gh api GET (checks-read.sh); ps.
+# get (wait/checks_seen, coord/handover_by, coord/open_prs.json,
+# coord/not_its.json); the run's log (coord-log.sh); gh api GET (checks-read.sh); ps.
 # Writes only the file above, in blocking mode; --stop-extra's signals are its
 # only other effect.
 set -uo pipefail
@@ -373,6 +433,103 @@ emit() {
 
 # ---- --check and --stop-extra ------------------------------------------------
 
+# untracked_print <bad>: the untracked= and refused= lines, from holdings.json,
+# live.json, the wait messages and REPORT captures in $T/said and $T/answers,
+# and the context keys in $T/open and $T/aside; <bad> 1 when the log couldn't
+# be read. $T/host is the run's host repository. The header says which names
+# are left out.
+untracked_print() {
+    jq -nr -L "$HERE" --argjson bad "$1" --rawfile host "$T/host" --slurpfile all "$T/holdings.json" \
+        --slurpfile live "$T/live.json" --slurpfile said "$T/said" --slurpfile answers "$T/answers" \
+        --rawfile open "$T/open" --rawfile aside "$T/aside" 'include "state-schema";
+        def lc: ascii_downcase;
+        def json: try fromjson catch null;
+        def linked: [(.pull_request // "") | pr_link] | first;
+        def coordinator: (.entry_point // "") | ltrimstr("/shirabe:") == "coordinate";
+        # The pair a confirmed merge leaves (lib_row_merged).
+        def merged: (.verified_head // "") != "" and (.pull_request // "") == "";
+        # A pull request as one string, its repository in lower case.
+        def key($repo; $n): "\($repo | lc)#\($n)";
+        # The names in a text: a pull request URL, or owner/repo#n. An owner
+        # starts at a letter or digit, so an emphasis mark or a dot before it
+        # is no part of it; the host is read in any letter case. A word can
+        # run into the owner through `--` or `_`, which an owner can hold too:
+        # both readings count. No name spans white space, so each word is
+        # searched alone, and only one with a slash: over a long word the
+        # search takes time by the square of its length.
+        def names: (. // "" | tostring)
+            | split("\n")[] | split("\t")[] | split(" ")[] | select(contains("/"))
+            | scan("(?<![A-Za-z0-9-])(?i:(?:www\\.)?github\\.com)/([A-Za-z0-9][A-Za-z0-9_-]*/[A-Za-z0-9_.-]+)/pull/([1-9][0-9]*)(?![0-9])",
+                   "([A-Za-z0-9][A-Za-z0-9_-]*/[A-Za-z0-9_.-]+)#([1-9][0-9]*)(?![0-9])",
+                   "(?:(?<=--)|(?<=_))([A-Za-z0-9]+(?:-[A-Za-z0-9]+)*/[A-Za-z0-9_.-]+)#([1-9][0-9]*)(?![0-9])")
+            | {repo: (.[0] | lc), number: .[1]};
+        $all[0] as $rows
+        # The run repositories, {lower case: as the record writes it}.
+        | ([($rows[] | .repo // ""), ($host | rtrimstr("\n"))] | map(select(. != "") | {key: lc, value: .}) | from_entries) as $scope
+        | ([$rows[] | linked | values | key(.repo; .number)]) as $held
+        | ($open | json | if type == "object" then with_entries(.key |= lc
+              | select(.value | type == "object" and (.at | type) == "number" and (.open | type) == "array" and all(.open[]; type == "number"))
+              | .value.open |= map(tostring)) else {} end) as $lists
+        | ($aside | json | if type == "array" then map(select(type == "object" and (.worker | type) == "string"
+              and (.repo | type) == "string" and (.number | type) == "number") | "\(.worker) \(key(.repo; .number))") else [] end) as $aside
+        | ($live[0] | map({key: (.worker // ""), value: .}) | from_entries) as $by
+        # {worker: {key: the name, with the seq of the first message giving it}}.
+        | (reduce ($said[] | (.fields.unit // "" | tostring) as $w | $by[$w] as $r | select($r != null)
+                # From a coordinate run only a report on the message path can link.
+                | select(($r | coordinator | not) or (.fields.event == "report" and $r.return_path == "message"))
+                | .seq as $seq | .fields.report | names | . + {worker: $w, seq: $seq}) as $n ({};
+            .[$n.worker][key($n.repo; $n.number)] |= if . == null or .seq > $n.seq then $n else . end)) as $named
+        # An answer that carries a number accepted a pull request: the refusal is over.
+        | (reduce ($answers | sort_by(.seq)[] | .value // "" | tostring | split(" ")) as $a ({};
+            if $a[0] == "refused" and ($a[2] // "" | test("^[a-z][a-z-]*$")) then .[$a[1]] = $a[2]
+            elif ($a[0] | IN("holding", "progress")) and ($a[1] // "" | test("^[1-9][0-9]*$")) and $a[2] != null then del(.[$a[2]])
+            else . end)) as $refused
+        | [$live[0][] | . as $r | (.worker // "") as $w | linked as $l
+        | ([$named[$w] // {} | to_entries[] | .key as $k | .value | select($scope[.repo] != null)
+            | select(($k | IN($held[]) | not) and ("\($w) \($k)" | IN($aside[]) | not))
+            | . as $n | $lists[.repo] as $list | ($list != null and ($n.number | IN($list.open[]))) as $is_open
+            | select($is_open or $list == null or $list.at < $n.seq)
+            | {unlisted: ($is_open | not), order: -(.number | tonumber), url: "https://github.com/\($scope[.repo])/pull/\(.number)", repo}]
+        | sort_by(.unlisted, .order, .repo)) as $n
+        | [($n[:3][] | "named pr=\(.url)"), ($n[3:] | select(. != []) | "named-more count=\(length)")] as $names
+        | (if $l != null then $names[] | "also-" + .
+           elif (.pull_request // "") != "" then "bad-link", $names[]
+           elif $bad == 1 then "unreadable"
+           elif $names != [] then $names[]
+           elif merged then "merged"
+           elif coordinator then "coordinator"
+           else ([$live[0][] | select(.worker != $w and .unit == $r.unit and ($r.unit // "") != "" and linked != null) | .worker] | last) as $o
+             | if $o == null then "no-pull-request" else "taken-over by=\($o)" end
+           end | "untracked=\($w) why=\(.)"),
+          # These two are only ever an answer to a holding with no link.
+          ($refused[$w] | select(. != null and ($l == null or (IN("bad-report-pr", "pr-held") | not))) | "refused=\($w) why=\(.)")]
+        | def is_merged: startswith("untracked=") and endswith(" why=merged");
+          (.[] | select(is_merged | not)), (map(select(is_merged)) | select(. != []) | "untracked-merged count=\(length)")
+        ' > "$T/untracked"
+}
+
+# untracked_lines: what --check says after its other lines. A log that can't be
+# read is said and changes no exit code: the lines above it still stand.
+untracked_lines() {
+    local bad=0
+    [ "$IN_FLIGHT" -gt 0 ] || return 0
+    bash "$HERE/coord-log.sh" evidence --all --session "$SESSION" --state wait --where 'event=report|progress' > "$T/said" 2> /dev/null
+    case $? in 0|1) ;; *) bad=1 ;; esac
+    bash "$HERE/coord-log.sh" captures --session "$SESSION" --name REPORT > "$T/answers" 2> /dev/null
+    case $? in 0|1) ;; *) bad=1 ;; esac
+    bash "$HERE/coord-log.sh" vars --session "$SESSION" 2> /dev/null | jq -r '.HOST_REPO // ""' > "$T/host" 2> /dev/null || bad=1
+    # A key that isn't there yet, or can't be read, leaves no name out.
+    "${KOTO_BIN:-koto}" context get "$SESSION" coord/open_prs.json < /dev/null > "$T/open" 2> /dev/null || : > "$T/open"
+    "${KOTO_BIN:-koto}" context get "$SESSION" coord/not_its.json < /dev/null > "$T/aside" 2> /dev/null || : > "$T/aside"
+    if [ "$bad" = 1 ] || ! untracked_print 0 2> /dev/null; then
+        bad=1
+        : > "$T/said"; : > "$T/answers"; : > "$T/host"
+        untracked_print 1 || echo "$PROG: the holdings could not be read for their untracked= lines" >&2
+    fi
+    cat "$T/untracked"
+    [ "$bad" = 0 ] || echo "log=unreadable"
+}
+
 if [ "$MODE" = check ]; then
     read_holdings
     read_handover
@@ -395,6 +552,7 @@ if [ "$MODE" = check ]; then
            echo "stop: bash $SELF --stop-extra --session $SESSION" ;;
     esac
     handover_lines
+    untracked_lines
     exit 0
 fi
 

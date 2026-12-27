@@ -42,8 +42,9 @@
 #     group got fast-forwards the shared branch to the rebased tip and records
 #     every rebased step as landed.
 #   - `round` means the step lands through a fix round instead: a resolved
-#     conflict, a level check that holds, a verification that did not pass, or
-#     a combined floor above every step's level. The owning session starts
+#     conflict, a level check that holds, a verification that did not pass, a
+#     combined floor above every step's level, or a rebase after which the
+#     commit the step's child counted at can't be found. The owning session starts
 #     `fix-round.sh start --from <child> --fresh` in its checkout, and the
 #     round's implementation is one `git merge --ff-only <step branch>`, so the
 #     round's panels review, and its verification runs on, what the
@@ -52,7 +53,10 @@
 #
 # The record is the context key `step_group.jsonl` in the owning session, one
 # JSON object per line with an `event` (group, cut, conflict, rebased,
-# verifying, staged, round, checked, landed, stopped), written only here.
+# verifying, staged, round, checked, landed, stopped), written only here. On
+# rebased, staged, round and landed, `counted` is where the rebase put the
+# commit the step's child counted at (its counted_head key); it is empty when
+# the child has none, or when it can't be told.
 #
 # Usage:
 #   step-group.sh limit <value>
@@ -336,7 +340,10 @@ release() {
 }
 
 # mark_landed <session> <through-step>: records as landed every step of the
-# group, up to and including <through-step>, that is staged or in a round.
+# group, up to and including <through-step>, that is staged or in a round. Each
+# record names the commit the step's own commits start after on the shared
+# branch (`base`), the last of them (`head`) and the last one its child counted
+# (`counted`), for ci-fix-tests.sh.
 mark_landed() {
     local s st sha
     for s in $(group_steps); do
@@ -344,8 +351,9 @@ mark_landed() {
         case "$st" in
             staged|round)
                 sha=$(field_of "$s" "$st" head)
-                append "$1" "$(jq -nc --arg s "$s" --arg h "$sha" --arg at "$(now)" \
-                    '{event: "landed", step: $s, head: $h, at: $at}')"
+                append "$1" "$(jq -nc --arg s "$s" --arg b "$(field_of "$s" "$st" base)" --arg h "$sha" \
+                    --arg c "$(field_of "$s" "$st" counted)" --arg at "$(now)" \
+                    '{event: "landed", step: $s, base: $b, head: $h, counted: $c, at: $at}')"
                 release "$1" "$s"
                 echo "step=$s"
                 ;;
@@ -615,11 +623,43 @@ tip_for() {
     printf '%s\n' "$tip"
 }
 
-# to_round <session> <step> <head> <reason>
+# match_counted <child> <old base> <old head> <new base> <new head>: COUNTED is
+# the commit of <new base>..<new head> that the rebase made of the child's
+# counted_head, and empty when the child has none. Returns 1, with COUNTED
+# empty, when there is one and it can't be told which commit it became: it isn't
+# one of the step's commits, or the rebase dropped or flattened some of them.
+COUNTED=""
+match_counted() {
+    local rc=0 c after id='%an %ae %at %s'
+    COUNTED=""
+    koto context exists "$1" counted_head || rc=$?
+    case "$rc" in
+        0) ;;
+        1) return 0 ;;
+        *) die 2 "koto could not check counted_head in $1 (exit $rc)" ;;
+    esac
+    c=$(koto context get "$1" counted_head) || die 2 "could not read counted_head from $1"
+    [[ $c =~ ^[0-9a-f]{40}$ ]] || return 1
+    git merge-base --is-ancestor "$2" "$c" && git merge-base --is-ancestor "$c" "$3" || return 1
+    after=$(git rev-list --count "$c..$3") || return 1
+    if [ "$3" = "$5" ]; then
+        COUNTED=$c
+    elif [ "$after" -eq 0 ]; then
+        COUNTED=$5
+    else
+        [ "$(git rev-list --count --merges "$2..$3")" = 0 ] || return 1
+        [ "$(git rev-list --count "$2..$3")" = "$(git rev-list --count "$4..$5")" ] || return 1
+        c=$(git log -1 --format="$id" "$c") || return 1
+        [ "$(git log -1 --format="$id" "$5~$after")" = "$c" ] || return 1
+        COUNTED=$(git rev-parse "$5~$after") || { COUNTED=""; return 1; }
+    fi
+}
+
+# to_round <session> <step> <base> <head> <reason>, with COUNTED set.
 to_round() {
-    append "$1" "$(jq -nc --arg s "$2" --arg h "$3" --arg r "$4" --arg at "$(now)" \
-        '{event: "round", step: $s, head: $h, reason: $r, at: $at}')"
-    say_round "$1" "$2" "$4"
+    append "$1" "$(jq -nc --arg s "$2" --arg b "$3" --arg h "$4" --arg c "$COUNTED" --arg r "$5" --arg at "$(now)" \
+        '{event: "round", step: $s, base: $b, head: $h, counted: $c, reason: $r, at: $at}')"
+    say_round "$1" "$2" "$5"
 }
 
 say_round() {
@@ -630,9 +670,10 @@ say_round() {
     exit 5
 }
 
+# to_staged <session> <step> <base> <head>, with COUNTED set.
 to_staged() {
-    append "$1" "$(jq -nc --arg s "$2" --arg h "$3" --arg at "$(now)" \
-        '{event: "staged", step: $s, head: $h, at: $at}')"
+    append "$1" "$(jq -nc --arg s "$2" --arg b "$3" --arg h "$4" --arg c "$COUNTED" --arg at "$(now)" \
+        '{event: "staged", step: $s, base: $b, head: $h, counted: $c, at: $at}')"
     echo "outcome=staged"
     exit 0
 }
@@ -641,7 +682,9 @@ to_staged() {
 # the verification at the rebased head, in the step's worktree.
 recheck() {
     local session=$1 step=$2 shared=$3 wt=$4 sha=$5 started=$6
-    local child rc=0
+    local child rc=0 base
+    base=$(field_of "$step" rebased onto)
+    COUNTED=$(field_of "$step" rebased counted)
     need_child "$session" "$step"
     child=$CHILD
     if [ "$started" -eq 0 ]; then
@@ -650,13 +693,13 @@ recheck() {
         (cd -- "$wt" && "$WORK_ON/review-level.sh" check "$child" --ledger) >&2 || rc=$?
         case "$rc" in
             0) ;;
-            1) to_round "$session" "$step" "$sha" level ;;
+            1) to_round "$session" "$step" "$base" "$sha" level ;;
             *) die 2 "review-level.sh check failed for $child (exit $rc)" ;;
         esac
         rc=0
         koto context exists "$child" verification_deferral || rc=$?
         case "$rc" in
-            0) to_staged "$session" "$step" "$sha" ;;
+            0) to_staged "$session" "$step" "$base" "$sha" ;;
             1) ;;
             *) die 2 "koto could not check verification_deferral in $child (exit $rc)" ;;
         esac
@@ -668,7 +711,7 @@ recheck() {
     rc=0
     (cd -- "$wt" && "$WORK_ON/check-verification.sh" --verdict --session "$child" --shared-branch "$shared") >&2 || rc=$?
     case "$rc" in
-        0) to_staged "$session" "$step" "$sha" ;;
+        0) to_staged "$session" "$step" "$base" "$sha" ;;
         75) echo "outcome=verifying"; exit 4 ;;
         # No result and no run in flight for this head: start one, as the
         # work-on state does on 6, and wait on it.
@@ -681,13 +724,13 @@ recheck() {
         # would fail again, so stop here, as work-on's 7 + blocked does.
         7) die 2 "run-verification.sh is at its launch cap for $child at $sha: the child's attempts launched no run; the launcher is failing" ;;
         2) die 2 "check-verification.sh could not read the result for $child at $sha" ;;
-        *) to_round "$session" "$step" "$sha" "verification:$rc" ;;
+        *) to_round "$session" "$step" "$base" "$sha" "verification:$rc" ;;
     esac
 }
 
 cmd_land() {
     local session=$1 step=$2 shared=$3
-    local child st s es wt branch tip old_sha old_base sha cs dirty
+    local child st s es wt branch tip old_sha old_base sha cs dirty lost=0
     load "$session"
     view_group_of "$step"
     in_group "$step" || die 1 "step $step is in no recorded group"
@@ -765,12 +808,14 @@ cmd_land() {
     old_base=$(git merge-base "$old_sha" "$tip") || die 2 "step $step shares no history with $tip"
 
     if [ "$old_base" = "$tip" ]; then
+        match_counted "$child" "$tip" "$old_sha" "$tip" "$old_sha" || lost=1
         # Nothing to rebase onto. After a conflict this is the owner's own
         # rebase, which is reviewed as a change of its own.
         if had_conflict "$step"; then
-            to_round "$session" "$step" "$old_sha" conflict-resolved
+            to_round "$session" "$step" "$tip" "$old_sha" conflict-resolved
         fi
-        to_staged "$session" "$step" "$old_sha"
+        [ "$lost" -eq 0 ] || to_round "$session" "$step" "$tip" "$old_sha" counted-head
+        to_staged "$session" "$step" "$tip" "$old_sha"
     fi
 
     git diff --name-only "$old_base" "$old_sha" | LC_ALL=C sort > "$TMP/mine" \
@@ -788,14 +833,16 @@ cmd_land() {
     fi
     sha=$(git -C "$wt" rev-parse HEAD) || die 2 "git rev-parse failed in $wt"
 
+    match_counted "$child" "$old_base" "$old_sha" "$tip" "$sha" || lost=1
     if had_conflict "$step"; then
-        to_round "$session" "$step" "$sha" conflict-resolved
+        to_round "$session" "$step" "$tip" "$sha" conflict-resolved
     fi
+    [ "$lost" -eq 0 ] || to_round "$session" "$step" "$tip" "$sha" counted-head
     if [ -z "$(LC_ALL=C comm -12 "$TMP/mine" "$TMP/theirs")" ]; then
-        to_staged "$session" "$step" "$sha"
+        to_staged "$session" "$step" "$tip" "$sha"
     fi
-    append "$session" "$(jq -nc --arg s "$step" --arg h "$sha" --arg o "$tip" --arg at "$(now)" \
-        '{event: "rebased", step: $s, head: $h, onto: $o, overlap: true, at: $at}')"
+    append "$session" "$(jq -nc --arg s "$step" --arg h "$sha" --arg o "$tip" --arg c "$COUNTED" --arg at "$(now)" \
+        '{event: "rebased", step: $s, head: $h, onto: $o, counted: $c, overlap: true, at: $at}')"
     recheck "$session" "$step" "$shared" "$wt" "$sha" 0
 }
 
@@ -856,7 +903,8 @@ cmd_check() {
             --argjson max "$max" --arg at "$(now)" \
             '{event: "checked", group: $n, head: $h, floor: $f, highest_level_rank: $max, at: $at}')"
         if [ "$(rank "$floor")" -gt "$max" ]; then
-            to_round "$session" "$last" "$top" "group-floor:$floor"
+            COUNTED=$(field_of "$last" staged counted)
+            to_round "$session" "$last" "$(field_of "$last" staged base)" "$top" "group-floor:$floor"
         fi
     fi
 

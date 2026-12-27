@@ -488,7 +488,11 @@ test_changes() {
     if koto context exists "$SESSION" red_first.json >/dev/null 2>&1; then
         koto context get "$SESSION" red_first.json > "$record" 2>/dev/null || : > "$record"
     fi
-    test_classify_unit "${UNFOLDED_BASE:-$BASE}" "$HEAD_SHA" "$rules" "$record" > "$WORK/testrows" 2>"$WORK/classify.err" || return 1
+    : > "$WORK/panels"
+    if koto context exists "$SESSION" verdict_ledger.json >/dev/null 2>&1; then
+        koto context get "$SESSION" verdict_ledger.json > "$WORK/panels" 2>/dev/null || : > "$WORK/panels"
+    fi
+    test_classify_unit "${UNFOLDED_BASE:-$BASE}" "$HEAD_SHA" "$rules" "$record" "$WORK/panels" > "$WORK/testrows" 2>"$WORK/classify.err" || return 1
     [ -s "$WORK/testrows" ] || return 0
     awk -F '\t' '$1 == "added" { print $2 }' "$WORK/testrows" > "$WORK/added"
     awk -F '\t' '$1 == "edited" { print $2 }' "$WORK/testrows" > "$WORK/edited"

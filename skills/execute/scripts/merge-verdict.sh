@@ -56,6 +56,7 @@
 #
 #   ^merged$
 #   ^pending:(checks|merge-state)$
+#   ^unjudged:head-moved$
 #   ^mergeable:(squash|merge|rebase):[0-9a-f]{40}$
 #   ^awaiting:(merge-not-requested|head-moved|no-checks|base-unprotected|review|workflow-change|merge-method-unresolved)$
 #   ^awaiting:merge-state:[A-Z_]+(:review=(REVIEW_REQUIRED|CHANGES_REQUESTED))?$
@@ -69,6 +70,8 @@
 #   1  state MERGED                                  merged
 #   2  state CLOSED                                  error:execute:pr-closed
 #   3  isDraft                                       error:execute:ready
+#   3a --judged-head given, and `none` or not        unjudged:head-moved
+#      headRefOid
 #   4  mergeStateStatus DIRTY                        awaiting:merge-state:DIRTY
 #   5  a check in the fail, cancel or unreadable     error:execute:ci
 #      bucket (a cancelled check is dropped once a
@@ -206,10 +209,11 @@ HAVE_REPO=0
 HAVE_PR=0
 HAVE_MERGE=0
 HAVE_EXPECTED=0
+JUDGED=""
 
 while [ $# -gt 0 ]; do
     case "$1" in
-        --repo|--pr|--merge|--expected-head)
+        --repo|--pr|--merge|--expected-head|--judged-head)
             FLAG="$1"
             [ $# -ge 2 ] || usage_error "$FLAG needs a value"
             VALUE="$2"
@@ -234,6 +238,12 @@ while [ $# -gt 0 ]; do
                     [ "$HAVE_EXPECTED" -eq 0 ] || usage_error "--expected-head given more than once"
                     HAVE_EXPECTED=1
                     EXPECTED="$VALUE"
+                    ;;
+                --judged-head)
+                    [ -z "$JUDGED" ] || usage_error "--judged-head given more than once"
+                    [ "$VALUE" = none ] || [[ $VALUE =~ $RE_SHA ]] \
+                        || usage_error "--judged-head [$VALUE] is not a 40-character lowercase sha or none"
+                    JUDGED="$VALUE"
                     ;;
             esac
             ;;
@@ -426,6 +436,14 @@ case "$IS_DRAFT" in
     *) status_read "unexpected isDraft [$IS_DRAFT]" ;;
 esac
 
+# Before every row that reads the checks or the merge state, so a run never
+# waits on, or ends at, a head its caller hasn't judged.
+HEAD_OID=$(snap '.headRefOid // ""')
+if [ -n "$JUDGED" ] && [ "$JUDGED" != "$HEAD_OID" ]; then
+    [[ $HEAD_OID =~ $RE_SHA ]] || status_read "unexpected headRefOid [$HEAD_OID]"
+    verdict "unjudged:head-moved"
+fi
+
 MSS=$(snap '.mergeStateStatus // ""')
 [[ $MSS =~ $RE_UPPER ]] || status_read "unexpected mergeStateStatus [$MSS]"
 [ "$MSS" = DIRTY ] && verdict "awaiting:merge-state:DIRTY"
@@ -433,7 +451,6 @@ MSS=$(snap '.mergeStateStatus // ""')
 REVIEW=$(snap '.reviewDecision // ""')
 [[ $REVIEW =~ $RE_UPPER_OR_EMPTY ]] || status_read "unexpected reviewDecision [$REVIEW]"
 
-HEAD_OID=$(snap '.headRefOid // ""')
 [[ $HEAD_OID =~ $RE_SHA ]] || status_read "unexpected headRefOid [$HEAD_OID]"
 
 BASE=$(snap '.baseRefName // ""')
