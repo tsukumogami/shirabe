@@ -451,7 +451,7 @@ def covered_steps: ["merge", "close", "release", "teardown"];
 def rule_kinds: ["standing", "one-time", "snapshot"];
 # A rule row's Reviewed, a person's recorded review.
 def review_marks: ["confirmed", "changed"];
-# A Standing row's Source, where its words come from, in one of six forms
+# A Standing row's Source, where its words come from, in one of seven forms
 # (docs/designs/DESIGN-coordinator-standing-rule-provenance.md):
 #   decision <session> <id>               a koto decision: <session> a session
 #                                         name, <id> 12 digits
@@ -465,7 +465,9 @@ def review_marks: ["confirmed", "changed"];
 #   inferred [brief <label> sha256:<64 hex>]
 #                                         the coordinator's own reading, with
 #                                         the brief it read it from
-#   parent <address>                      a parent-word row's sender: the
+#   parent <address>                      a parent-word row's sender, on that
+#                                         kind only, whose writer checks the
+#                                         address against niwa's answer: the
 #                                         parent's session name as niwa's
 #                                         check answer records it, or a
 #                                         session the parent named in its
@@ -895,12 +897,14 @@ def check_srow($sec; $private):
           else . end)
        elif .on != "" or .until != "" then refuse("standing.\(.standing): only a pause, a go-ahead or an assignment has an On, and only a pause an Until")
        else . end)
-      # The Source, on any kind that has one, in one of its six forms and
+      # The Source, on any kind that has one, in one of its seven forms and
       # naming no repository the host can't show; a blank one is left out of
       # the normal form, so a row written before the column reads as written.
       | (if .rule_kind == "" then del(.rule_kind) else . end)
       | (if .reviewed == "" then del(.reviewed) else . end)
       | (if .source == "" then del(.source)
+         elif .kind != "parent-word" and (.source | split(" ")[0]) == "parent" then
+           refuse("standing.\(.standing): only a parent-word row's Source is `parent <address>`; record the parent's word with --parent-word")
          else (.source | source_problem) as $why
            | if $why != null then refuse("standing.\(.standing): the Source \($why)") else . end
            | ([source_repo as $sr | $private[] as $p | select($sr | names_repo($p)) | $p] | first) as $hit

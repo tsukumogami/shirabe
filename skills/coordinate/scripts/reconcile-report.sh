@@ -59,6 +59,8 @@
 #                   source_workspace, template_hash} for a run imported
 #                   from another host (record/host)}
 #   reconciled_at  <ISO time the pass finished>
+#   record_read_at optional: <ISO time the visit read the record>, kept in the
+#                  header for the next visit's parent-word rows
 #   plugin_root    optional: inside|outside|unknown, where the scripts that
 #                  ran sit relative to the repository being worked on
 #   chain          optional: {start, back_to}, the chain start the pass
@@ -557,7 +559,7 @@ def changes_of($written):
    + " you pinned, holds it.") as $grant_first_line
 | {
     schema: "coordinate-reconcile-report/v1",
-    header: {scope: (($in.scope.kind // "") + " " + ($in.scope.name // "")), written: $w,
+    header: ({scope: (($in.scope.kind // "") + " " + ($in.scope.name // "")), written: $w,
              reconciled_at: $in.reconciled_at, source: ($in.record.source // "record"),
              handoff_date: ($in.record.handoff_date // null),
              import: ($in.record.import // null
@@ -566,7 +568,8 @@ def changes_of($written):
                               template_hash: (.template_hash // "" | tostring)}
                         else null end),
              repo: ($in.scope.repo // null),
-             plugin_root: (if ($in.plugin_root == "inside" or $in.plugin_root == "outside") then $in.plugin_root else null end)},
+             plugin_root: (if ($in.plugin_root == "inside" or $in.plugin_root == "outside") then $in.plugin_root else null end)}
+             + (if ($in.record_read_at // null) == null then {} else {record_read_at: $in.record_read_at} end)),
     changes: ([$in.holdings[]? | select(.refused == null) | changes_of($w)[]]
       + [($in.owe // null) | select(ok(.)) | (.owed // [])[] | strings
          | {topic: ., what: "verdict owed", recorded: "Completed, no verdict owed", live: "verdict owed", written: $w, grade: "measured"}]

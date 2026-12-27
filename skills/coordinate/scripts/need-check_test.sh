@@ -758,17 +758,17 @@ cp "$ND/held.json" "$ND/answer.json"
 
 echo "== a session with no parent, and a gate's refusal =="
 # A bound answer with no parent: a step its grant doesn't hold goes to the
-# person running the sessions, raised, never to a dispatcher.
+# person who started the run, raised, never to a dispatcher.
 ALONE=$(jq -c 'del(.grant_check.parent)' <<<"$HELD_MERGE")
 fresh "$ALONE"
 : > "$SHIRABE_LOG"; checkp "$(jq -c '.grant_check | {grant_check: .}' <<<"$ALONE")" "reserved-step close acme/widgets#34"
 eq "no parent: a step the grant doesn't hold goes to the person, raised" \
-    "0 close acme/widgets#34, for the person running the sessions 1" "$RC $(cell) $(raised)"
+    "0 close acme/widgets#34, for the person who started this run 1" "$RC $(cell) $(raised)"
 case "$(cell)" in *dispatcher*) bad "  ... never a dispatcher" "$(cell)" ;; *) ok "  ... never a dispatcher" ;; esac
 unset FRESH_DETAIL
 : > "$SHIRABE_LOG"; checkp "$(jq -c '.grant_check | {grant_check: .}' <<<"$ALONE")" "reserved-step close acme/widgets#34"
 eq "  ... and the same from the baseline when the fresh read fails" \
-    "0 close acme/widgets#34, for the person running the sessions" "$RC $(cell)"
+    "0 close acme/widgets#34, for the person who started this run" "$RC $(cell)"
 fresh "$ALONE"
 : > "$SHIRABE_LOG"; checkp "$(jq -c '.grant_check | {grant_check: .}' <<<"$ALONE")" "reserved-step merge acme/widgets#12"
 eq "  ... while a step its grant holds is still its own" "0 own-step" "$RC $(w | cut -d' ' -f1)"

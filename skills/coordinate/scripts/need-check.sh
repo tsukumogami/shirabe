@@ -153,10 +153,8 @@
 #                    `<step> <link>, for dispatcher <instance>`), or `for the
 #                    dispatcher` when the answer names no instance.
 #   no parent        (a bound answer with no `parent`: a session started
-#                    with none) its escalation target is the person running
-#                    the sessions: `<step> <link>, for the person running the
-#                    sessions`, raised in the question queue like any
-#                    person's need.
+#                    with none) its escalation target is a person, worded
+#                    and raised as under not-dispatched, below.
 #   not-dispatched   (an answered lookup) nothing dispatched this coordinator,
 #                    so its escalation target is the person who started it:
 #                    `<step> <link>, for the person who started this run`,
@@ -179,7 +177,9 @@
 # the parent directed that a workspace gate refused, report-item.sh add
 # --kind gate-refusal) is refused before any read: it goes to the parent in
 # the next report with the gate's message, and the session makes no other
-# attempt at the same result.
+# attempt at the same result. The match lasts as long as the item: once the
+# report has gone and report-item.sh clear removed it, making no other attempt
+# is the session's own to keep (coordinate.md's directive says so).
 #
 # A step routed to the escalation target under an answered lookup (bound or
 # not-dispatched) is also put in the coordinator's next report to that
@@ -474,10 +474,10 @@ if [ "$KIND" = reserved-step ] && ! need_workspace_step "$NSTEP"; then
         CELL="$CELL ($CAUSE)"
     elif [ "$STATE" = bound ] && [ "$LOOKUP" = answered ] && printf '%s' "$GC" | jq -e '(.parent | type) != "object"' > /dev/null 2>&1 \
         && [ "$(jq -r --arg s "$2" '(.steps[$s] | objects | "\(.verdict // "")/\(.source // "")") // ""' "$T/posture.json" 2> /dev/null)" != permit/grant ]; then
-        # A session with no parent: its escalation target is the person
-        # running the sessions, asked through the question queue like any
-        # person's need.
-        SEAT="the person running the sessions"
+        # A session with no parent: its escalation target is a person, asked
+        # through the question queue like any person's need. The words are
+        # the not-dispatched ones, which the progress table's --root takes.
+        SEAT="the person who started this run"
         CELL="$(need_step_words), for $SEAT" ADDRESSEE=root
     elif [ "$STATE" = bound ]; then
         # A step the grant holds is the session's own: refused here, so it is

@@ -264,7 +264,7 @@
 #
 # A `rule` row is a rule that binds the coordinator until it is ended: no On,
 # no Until, a blank Owner and Relayed by, and a Source saying where its words
-# come from (state-schema.jq's source_problem lists the six forms; a stored
+# come from (state-schema.jq's source_problem lists the seven forms; a stored
 # event row may carry one too). A rule row holds nothing: pick, the dispatch
 # check, the land check and the merge read pauses, go-aheads and assignments
 # only, whatever a rule's What says.
@@ -869,6 +869,9 @@ if [ "$MODE" = standing ] && [ "$KIND" = rule ]; then
     # An `imported` Source marks a rule the legacy importer read from a
     # GitHub record; only the importer writes one.
     [ "${SOURCE%% *}" != imported ] || { echo "$PROG: an \`imported\` Source is written only by the legacy importer; give the rule's own Source" >&2; exit 64; }
+    # A `parent` Source goes only through --parent-word, which checks the
+    # sender's address.
+    [ "${SOURCE%% *}" != parent ] || { echo "$PROG: a rule takes no \`parent\` Source; record the parent's word with --parent-word" >&2; exit 64; }
     [ -z "$ON$UNTIL" ] || { echo "$PROG: only a pause, a go-ahead or an assignment takes --on, and only a pause --until" >&2; exit 64; }
 fi
 # The role and who set it, checked before anything is read: the value one of
@@ -1925,8 +1928,30 @@ parent-word)
     # Who the row a revoke or a new naming ends names, an earlier parent's
     # naming included, which NAMED_NOW leaves out.
     NAMED_ON=$(jq -r --arg s "$NAMED_ROW" '[(.standing // [])[] | select(.standing == $s) | .on][0] // "" | ltrimstr("name ")' "$P") || lib_die2 "jq failed"
+    # The quote's own checks, before any action writes: a revoke has no row to
+    # check it in, and its entry would be refused after the naming was gone.
+    n=$(jq -rn --arg w "$WHAT" '$w | utf8bytelength') || lib_die2 "jq failed"
+    [ "$n" -le 400 ] || refuse "a parent-word row's What is at most 400 bytes; this one is $n: quote the part that directs"
+    if ! jq -n -L "$HERE" --arg w "$WHAT" 'include "state-schema"; {what: $w} | scan_strings([]) | empty' 2> "$WD/rule.err"; then
+        grep -q 'refused: ' "$WD/rule.err" || lib_die2 "state-schema.jq failed: $(lib_scrub < "$WD/rule.err")"
+        refuse "$(sed -n 's/.*refused: //p' "$WD/rule.err" | head -1 | lib_scrub)"
+    fi
     if [ "$PWACTION" = revoke ]; then
         [ -n "$NAMED_ROW" ] || refuse "no session is named to direct in the parent's place, so there is nothing to revoke"
+        # The core reads the visibility of each repository the state names; this
+        # quote is in the entry alone, which would be refused after the write.
+        jq -nr -L "$HERE" --arg w "$WHAT" 'include "state-schema"; $w | text_named_repos[]' > "$WD/named.txt" || lib_die2 "jq failed"
+        if [ -s "$WD/named.txt" ]; then
+            VIS=$(gh api --method GET "repos/$REPO" --jq .private 2> /dev/null < /dev/null) || lib_die2 "cannot read $REPO's visibility"
+            while [ "$VIS" = false ] && IFS= read -r r; do
+                [ "$r" != "$REPO" ] || continue
+                if ! n=$(gh api --method GET "repos/$r" --jq .private 2> "$WD/v.err" < /dev/null); then
+                    grep -q 'HTTP 404' "$WD/v.err" || lib_die2 "cannot read $r's visibility"
+                    n=unreadable
+                fi
+                [ "$n" = false ] || refuse "the quote names $r, a repository that isn't public; quote the part that directs"
+            done < "$WD/named.txt"
+        fi
         jq --arg s "$NAMED_ROW" '.standing = [(.standing // [])[] | select(.standing != $s)]' "$P" > "$WD/next.json" || lib_die2 "jq failed"
         EKIND=end
         ETEXT="$NAMED_ROW (parent-word: naming of $NAMED_ON) revoked by $PWFROM, recorded by $BY: \"$WHAT\"."
@@ -1941,6 +1966,21 @@ parent-word)
             BADID=$(jq -r --arg ids "$PIDS" '($ids | split(" ")) as $w | [(.standing // [])[] | select(.kind == "narrowing" or .kind == "rule") | .standing] as $have
                 | [$w[] | select(. as $i | $have | index($i) | not)] | join(", ")' "$P") || lib_die2 "jq failed"
             [ -z "$BADID" ] || refuse "no narrowing or rule row $BADID: a parent's word lifts or holds only those"
+            # Only the person overrides the person: a rule row that reads
+            # owner-said, by the class --rules prints, isn't lifted, nor is
+            # anything else the same message names. An answer koto can't read
+            # now leaves that open, so the call stops with nothing written.
+            if [ "$PWACTION" = lift ]; then
+                jq --arg ids "$PIDS" '($ids | split(" ")) as $w
+                    | .standing |= [(. // [])[] | select(.kind == "rule" and (.standing as $s | $w | index($s)))]' "$P" > "$WD/lifts.json" || lib_die2 "jq failed"
+                rules_cited "$WD/lifts.json"
+                LCLASSES=$(jq -r -L "$HERE" --slurpfile c "$WD/cited.json" 'include "state-schema";
+                    .standing[] | rule_cite($c[0]) | "\(rule_class) \(.standing)"' "$WD/lifts.json") || lib_die2 "jq failed"
+                LOWNER=$(awk '$1 == "owner-said" { printf "%s%s", sep, $2; sep = ", " }' <<< "$LCLASSES")
+                [ -z "$LOWNER" ] || refuse "the person's own answer stands behind $LOWNER, so a parent's word doesn't lift it, and nothing this message names is lifted; a new answer from the person changes it"
+                LUNREAD=$(awk '$1 == "unreadable" { printf "%s%s", sep, $2; sep = ", " }' <<< "$LCLASSES")
+                [ -z "$LUNREAD" ] || lib_die2 "koto can't read now whose decision stands behind $LUNREAD, so nothing is lifted; run it again"
+            fi
             PON="$PWACTION $PIDS"
         fi
         [ "$HAS_SOURCE" = 1 ] || SOURCE="parent $PWFROM"
@@ -1959,8 +1999,6 @@ parent-word)
                   end' "$P" > /dev/null; then
             exit 0
         fi
-        n=$(jq -rn --arg w "$WHAT" '$w | utf8bytelength') || lib_die2 "jq failed"
-        [ "$n" -le 400 ] || refuse "a parent-word row's What is at most 400 bytes; this one is $n: quote the part that directs"
         next_standing_id
         # A new naming ends the one before it in the same write.
         ENDED=

@@ -240,14 +240,17 @@ list_keys
 # work file with the visit, so later passes of the visit make no extra call.
 PRIOR_REPORT=0
 { has_key reconcile/report.json || [ -f "$W/report.json" ]; } && PRIOR_REPORT=1
-# When that report was reconciled: the parent-word rows set since then are
-# the ones the new report lists (all of them on the first report). Read with
-# the same fact, before the discard removes it; empty when it can't be read.
+# When that report's visit read the record (its record_read_at; when it was
+# reconciled, for a report without one): the parent-word rows set since then
+# are the ones the new report lists (all of them on the first report). A visit
+# can take several passes, and a row set between the read and the seal is in
+# no report yet. Read with the same fact, before the discard removes it; empty
+# when it can't be read.
 PRIOR_AT=
 if [ -f "$W/report.json" ]; then
-    PRIOR_AT=$(jq -r '.header.reconciled_at // "" | strings' "$W/report.json" 2> /dev/null) || PRIOR_AT=
+    PRIOR_AT=$(jq -r '.header | .record_read_at // .reconciled_at // "" | strings' "$W/report.json" 2> /dev/null) || PRIOR_AT=
 elif has_key reconcile/report.json; then
-    PRIOR_AT=$(koto context get "$SESSION" reconcile/report.json < /dev/null 2> /dev/null | jq -r '.header.reconciled_at // "" | strings' 2> /dev/null) || PRIOR_AT=
+    PRIOR_AT=$(koto context get "$SESSION" reconcile/report.json < /dev/null 2> /dev/null | jq -r '.header | .record_read_at // .reconciled_at // "" | strings' 2> /dev/null) || PRIOR_AT=
 fi
 [[ $PRIOR_AT =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2} ]] || PRIOR_AT=
 # A refusal belongs to the pass that wrote it; progress stays until this pass
@@ -325,6 +328,7 @@ if [ -z "$WJ" ]; then
     RB=$((READS_END - (tr - T0)))
     [ "$RB" -lt 2 ] && RB=2
     echo "reconcile-pass: record read with ${RB}s" >&2
+    REC_AT=$(iso)
     REC=$(rd_deadline "$RB" env RECONCILE_READ_DEADLINE="$RB" "${RUNBASH[@]}" "$HERE/reconcile-read.sh" --session "$SESSION" --reasoning-out "$W/reasoning.md" 2> "$T/read.err" 3>&-)
     RC=$?
     if [ "$RC" -ne 0 ]; then
@@ -382,8 +386,8 @@ if [ -z "$WJ" ]; then
     # the 128 KiB one argument may hold on Linux (shirabe#2042).
     printf '%s' "$REC" > "$T/rec.json" || die "the record could not be stored"
     NEW=$(jq -c -n --slurpfile recs "$T/rec.json" --arg v "$VISIT" --arg rs "$RUN_START" --arg b "$BOUND" --argjson place "$PLACE" --argjson owe "$OWE" \
-            --arg prior "$PRIOR_REPORT" --arg pat "$PRIOR_AT" \
-        '$recs[0] as $rec | {visit: $v, record: $rec, run_start: $rs, chain_start: (if $b == "" then $rs else null end),
+            --arg prior "$PRIOR_REPORT" --arg pat "$PRIOR_AT" --arg rat "$REC_AT" \
+        '$recs[0] as $rec | {visit: $v, record: $rec, record_read_at: $rat, run_start: $rs, chain_start: (if $b == "" then $rs else null end),
           plugin_root: $place, facts: {}, owe: $owe, done: false, first_report: ($prior == "0"),
           prior_reconciled_at: (if $pat == "" then null else $pat end)}
          + (if $b == "" then {} else {chain_back_to: $b, chain_cursor: null} end)') \
@@ -881,6 +885,7 @@ jq -c --arg at "$(iso)" --argjson succ "$SUCC" --argjson parent "$PARENT" '
     + (if (($rec.inferred_review // []) | length) == 0 then {} else {inferred_review: $rec.inferred_review} end)
     + (if (($rec.set_aside // []) | length) == 0 then {} else {set_aside: $rec.set_aside} end)
     + (if .first_report == true then {grant_first_notice: true} else {} end)
+    + (if (.record_read_at // "") == "" then {} else {record_read_at} end)
     + (if $parent == null then {} else {parent: {line: $parent.parent_line, relation: $parent.relation, source: $parent.source}} end)
     # The parent-word rows set since the last start report, compared by the
     # minute (a row'"'"'s Set is YYYY-MM-DDTHH:MMZ); every one when there was

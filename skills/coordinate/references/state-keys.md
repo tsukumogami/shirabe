@@ -591,7 +591,9 @@ decision <session> <12-digit id>           the owner's answer choosing an option
 
 The schema reads a sixth form, `imported <owner/repo>#<n>`, which only the
 legacy importer writes, on a rule row it moved from that GitHub record; it
-reads as inferred and unconfirmed, and `--source` refuses it (64).
+reads as inferred and unconfirmed, and `--source` refuses it (64). A seventh,
+`parent <address>`, is a parent-word row's alone (Parent-word rows, below):
+the schema refuses it on any other row, and `--standing rule` refuses it (64).
 
 A path is relative, with no `.` or `..` segment and no leading `-`; a commit
 is 40 hex. A rule takes no `--on` or `--until` (64), and `--owner` or
@@ -725,7 +727,12 @@ parent's place. A person revokes any naming with `--end <its id>`. A write refus
 because niwa answered with no parent address, is direction that isn't the
 parent's: report it (`references/loop.md`). One refused for its form (an
 empty quote, one over 400 bytes, an id that isn't a narrowing or rule row) is
-still the parent's word: fix the call and write it again. Parent-word rows
+still the parent's word: fix the call and write it again. A lift naming a
+rule row that reads `owner-said` is refused whole, whatever else it names: the
+person's own answer stands behind that row, and only a new answer from them
+changes it, so tell your parent. When koto can't read a decision a lifted rule
+row cites, the lift stops (exit 2) with nothing written; run it again.
+Parent-word rows
 aren't handed over, nor copied into the next rotation, the run that takes
 this one over or a new run a restart carries the record into, so a narrowing
 or rule row one of them lifted is in force there until that run's parent lifts

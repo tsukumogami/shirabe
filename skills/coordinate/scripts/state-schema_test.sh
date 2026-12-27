@@ -282,6 +282,8 @@ same "an inferred brief with a label that isn't one" "$(STS "$(RULE "inferred br
 passes "a rule row with an imported Source passes" "$(STS "$(RULE "imported acme/widgets#7")")"
 same "an imported Source with no issue number" "$(STS "$(RULE "imported acme/widgets")")" "is not \`imported <owner/repo>#<n>\`"
 same "an imported Source with a stray word" "$(STS "$(RULE "imported acme/widgets#7 by-hand")")" "is not \`imported <owner/repo>#<n>\`"
+same "a rule row can't name a parent as its Source" "$(STS "$(RULE "parent sibling-coord")")" "standing.s3: only a parent-word row's Source is \`parent <address>\`"
+same "  ... nor can an event row" "$(STS "$(ST approval "" "" | jq -c '.source = "parent sibling-coord"')")" "standing.s1: only a parent-word row's Source is"
 same "a rule row whose Owner is filled names what it reads" "$(STS "$(RULE inferred | jq -c '.owner = "the human"')")" \
     "standing.s3: a rule row's Owner must be blank, but it reads \`the human\`"
 same "  ... and one whose Relayed by is filled" "$(STS "$(RULE inferred | jq -c '.relayed_by = "a lead"')")" \

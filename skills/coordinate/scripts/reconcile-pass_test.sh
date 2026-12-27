@@ -1374,8 +1374,19 @@ jq -c '.parent_words += [{standing: "s5", on: "hold s1", what: "Hold merges.", s
     "$CASE/read.out" > "$CASE/read.x" && mv "$CASE/read.x" "$CASE/read.out"
 pass
 eq "the next report lists only the rows set since the last one" "s5" "$(ctx reconcile/report.json | jq -r '[.parent_words[]?.standing] | join(" ")')"
+# A row set after that visit read the record and before it sealed is in no
+# report yet, so the next one lists it.
+jq -e '.header.record_read_at | type == "string"' > /dev/null <<< "$(ctx reconcile/report.json)"; check "  ... and its header says when the record was read" $?
+ctx reconcile/report.json | jq -c '.header.record_read_at = "2026-01-01T10:00:00Z" | .header.reconciled_at = "2026-01-01T10:05:00Z"' > "$CASE/rep.x" \
+    && cp "$CASE/rep.x" "$CASE/ctx/reconcile%report.json" && mv "$CASE/rep.x" "$SDIR/coordinate-reconcile/report.json"
+jq -c '.parent_words = [{standing: "s6", on: "lift s1", what: "Merge it.", source: "parent lead-coord", set: "2026-01-01T10:03Z"},
+    {standing: "s7", on: "hold s1", what: "Hold.", source: "parent lead-coord", set: "2026-01-01T09:59Z"}]' \
+    "$CASE/read.out" > "$CASE/read.x" && mv "$CASE/read.x" "$CASE/read.out"
+echo 10 > "$CASE/visit"
+pass
+eq "a row set between the last visit's read and its seal is listed next" "s6" "$(ctx reconcile/report.json | jq -r '[.parent_words[]?.standing] | join(" ")')"
 rm -f "$CASE/ctx/coord%posture.json"
-echo 9 > "$CASE/visit"
+echo 11 > "$CASE/visit"
 pass
 grep -q '^Parent: ' <<< "$(ctx reconcile/report.md)" && bad "no sealed posture read: no Parent line" "$(ctx reconcile/report.md)" \
     || ok "no sealed posture read: no Parent line"

@@ -30,8 +30,6 @@
 #                else null. Only a message from this address, or from a
 #                session named in the parent's place (the record's
 #                parent-word `name` row), is the parent's word
-#   escalation   `parent`, or `person` with no parent: the person running the
-#                sessions then directs this session and gets its reports
 #   report_to    whom niwa's answer gives for direction that isn't the
 #                parent's and for gate refusals: `parent <address>`, `the
 #                person running the sessions`, or null when niwa names nobody
@@ -79,14 +77,14 @@ jq -c -L "$HERE" 'include "state-schema";
       "no address recorded: no message is taken as the parent'"'"'s word" as $nobody
       | "the person running the sessions" as $person
     | if $g.lookup != "answered" or ($g.state != "bound" and $g.state != "not-dispatched") then
-      {source: "brief", relation: "unknown", address: null, escalation: "parent", report_to: null,
+      {source: "brief", relation: "unknown", address: null, report_to: null,
        parent_line: ("read from the brief and the reports-to row (no niwa answer: "
          + (($g.note // $g.why // "no grant lookup") | plain) + ")")}
     elif $g.state == "not-dispatched" then
-      {source: "niwa", relation: "none", address: null, escalation: "person", report_to: $person,
+      {source: "niwa", relation: "none", address: null, report_to: $person,
        parent_line: "none -- \($person) (niwa records no dispatch for this session); \($nobody)"}
     elif ($g.parent | type) != "object" then
-      {source: "niwa", relation: "none", address: null, escalation: "person", report_to: $person,
+      {source: "niwa", relation: "none", address: null, report_to: $person,
        parent_line: "none -- \($person) directs this session and gets its reports; \($nobody)"}
     else
       $g.parent as $p
@@ -94,9 +92,9 @@ jq -c -L "$HERE" 'include "state-schema";
       | (if $p.session_id == null then null
          else "session \($p.session_id | plain)" end) as $sid
       | ("link \($p.session_source // "unknown" | plain)") as $link
-      | {source: "niwa", relation: "child", address: $a, escalation: "parent",
+      | {source: "niwa", relation: "child", address: $a,
          report_to: (if $a != null and $p.session_source != "unverified" then "parent \($a)" else null end),
-         parent_line: (if $a != null then "\"\($a)\"" + (if $sid != null then " (\($sid), \($link))" else "" end)
+         parent_line: (if $a != null then "\"\($a)\"" + (if $sid != null then " (\($sid), \($link))" else " (\($link))" end)
                        elif $sid != null then "\($sid) (\($link)), \($nobody)"
                        else "an unrecorded session, \($nobody)" end)}
     end' "$T/detail.json" 2> "$T/jq.err" || die2 "the detail isn't JSON: $(head -c 200 "$T/jq.err" | tr '\n' ' ')"
