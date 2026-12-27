@@ -100,7 +100,8 @@
 # check runs are refused: checks-read.sh counts those), each made
 # through board-lib.sh's bl_gh, which bounds it by the deadline and repeats
 # once a call that failed with no refusal, so the action ends well inside
-# koto's 30-second limit.
+# koto's 30-second limit. A head with too many runs for it is read by the
+# watcher first, whose kept answer costs three calls (checks-read.sh's header).
 #
 # Exit codes: 0 a token printed; 2 a log, record or context read or write
 # failed, which the next tick may get past; 64 usage.

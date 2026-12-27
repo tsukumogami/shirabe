@@ -56,7 +56,8 @@ mkdir -p "$CK" "$T/cbin"
 # $CK/status.fail answers the status route a server error (a read a later one
 # may get past); $CK/refuse answers the check-runs and the workflow-runs
 # routes as GitHub refuses a token it won't show them to (HTTP 403, no rate
-# limit), and $CK/refuse.checks the check-runs route alone. The watcher asks
+# limit), and $CK/refuse.checks the check-runs route alone. $CK/slow holds how
+# many seconds each of these routes takes. The watcher asks
 # with a trailing --include, checks-facts.sh without, and each answer carries
 # headers only when they were asked for.
 { printf "#!/usr/bin/env bash\nCK=%q\nREAL=%q\n" "$CK" "$T/bin/gh"; cat <<'EOF'; } > "$T/cbin/gh"
@@ -75,6 +76,7 @@ esac
 # The base branch's rules are the board's stand-in's until a case writes them.
 case "$f" in branch | rules) [ -e "$CK/$f.json" ] || exec "$REAL" "$@" ;; esac
 echo "$f" >> "$CK/calls"
+[ ! -e "$CK/slow" ] || sleep "$(cat "$CK/slow")"
 # After any read, ring the run's wake file (its path in $CK/ring), so a read
 # that emits nothing ends the watch at its next slice.
 if [ -s "$CK/ring" ]; then
@@ -358,7 +360,21 @@ eq "  ... to checks_facts too, which names it and goes back to wait with no need
     "$(checks_tick "$UNREAD cursor=c1") $(cj '"\(.verdict) \(.need) \(.unreadable_checks | join("|"))"')"
 eq "  ... and the watcher wakes once on it" "cause=ring" "$(watcher)"
 eq "  ... a line that called it passed is unreadable too" "wait unreadable" "$(checks_tick "$(line "$H" passed)") $(cj .verdict)"
-rm -f "$CK/refuse.checks" "$CK/branch.json" "$CK/rules.json"; fresh_state
+
+# A finished head with 40 runs: one jobs call each, more than checks_facts has
+# time for. The watcher has, and keeps the answer before it wakes the manager.
+snap_load ready; fresh_state; required
+flows "$(for ((n = 1; n <= 40; n++)); do flow "$n" "$n" completed success 00; done)"
+for ((n = 1; n <= 40; n++)); do jobs "$n" "job$n=success"; done
+echo 0.2 > "$CK/slow"
+export BOARD_DEADLINE_SECS=6
+eq "40 runs don't fit a short deadline of checks_facts: cut short, never a result" "wait unreadable" \
+    "$(checks_tick "$(line "$H" passed)") $(cj .verdict)"
+eq "  ... they fit the watcher's read" "$WAKE=passed" "$(watcher)"
+eq "  ... which checks_facts then answers from, in three calls" "verify passed-ready 3" \
+    "$(checks_tick "$(line "$H" passed)") $(cj .verdict) $(calls)"
+unset BOARD_DEADLINE_SECS
+rm -f "$CK/slow" "$CK/refuse.checks" "$CK/branch.json" "$CK/rules.json"; fresh_state
 
 echo "== refused =="
 snap_load base

@@ -117,7 +117,9 @@
 #     first. A red check of another app that isn't required goes unseen, as it
 #     does to both other fallbacks;
 #   - the latest completion time is the latest among the jobs that were read
-#     and the statuses, so a failure's can be earlier than check runs give;
+#     and the statuses, so a failure's can be earlier than check runs give. A
+#     run that ended red with no job read, a replaced one included, counts
+#     with its own time of change, which can be later;
 #   - when the runs are refused too, the read is refused, as it was before
 #     there was a fallback, with the check runs' own detail. Statuses or jobs
 #     refused beside readable runs are a refused read as well, since a token
@@ -128,8 +130,12 @@
 # refused, so they aren't asked for again, and a finished head's answer. The
 # answer goes by the runs and statuses it was read from, each run with its
 # attempt, status, conclusion and time of change, so a re-run, a new run or a
-# new status is read afresh. A file that can't be written or read costs
-# calls, never an answer. What nothing in that list shows is seen only once
+# new status is read afresh. A file that can't be written or read is never
+# taken for an answer. It costs calls, and a head with many runs needs it:
+# checks_facts has 24 seconds for all of its calls, enough for about 26 runs at
+# 0.7 seconds a call, and a read cut short keeps no jobs. The watcher bounds
+# each call and not the read, so it reads such a head whole and keeps the
+# answer before it wakes the manager. What nothing in that list shows is seen only once
 # the hour is over: a required check added to the base branch or dropped from
 # it, and a token that can read check runs again. An hour bounds both, and the
 # board is read before any merge.
@@ -312,14 +318,15 @@ cr_replaced() {
         | {row: ([$row[0], $row[1], (if $open then "open" else "final" end),
                   (if ($failed | length) > 0 then "failed" else "passed" end), $row[4]] | join("\t")),
            failed: $failed,
-           names: [$rs[] | select(.id as $i | $gone.jobs | index($i) | not) | .name // ""]}' "$dir/cr.joined" > "$dir/cr.kept" 2> /dev/null \
-        && mv "$dir/cr.kept" "$dir/cr.joined"
+           names: [$rs[] | select(.id as $i | $gone.jobs | index($i) | not) | .name // ""]}' "$dir/cr.joined" > "$dir/cr.next" 2> /dev/null \
+        && mv "$dir/cr.next" "$dir/cr.joined"
 }
 
 # cr_join <dir> <head> [<bare>]: the head as its check runs (<dir>/cr.runs) and
 # statuses (<dir>/cr.status) give it, into <dir>/cr.joined. <bare>, from the
-# fallback, is the times of the workflow runs that list no job: a head with
-# one has checks, and its time counts.
+# fallback, is the times of the red workflow runs with no job read, or of
+# every run when no job was read: a head with one has checks, and its time
+# counts.
 cr_join() {
     jq -n --arg h "$2" --argjson bare "${3:-[]}" --slurpfile runs "$1/cr.runs" --slurpfile st "$1/cr.status" "$CR_DEFS"'
         ($runs | listed(.check_runs)) as $rs
@@ -413,7 +420,7 @@ cr_judge() {
 # without rulesets answers the rules with a 403 that says so: none apply. A
 # rule that names no check (workflows, code_scanning) is one nothing answers.
 # Any other refusal leaves the set itself as the one check nobody can read, and
-# so does a base branch whose name isn't safe to put in a route.
+# so does a base branch with no name, or one that isn't safe in a route.
 # pr-checks.sh and board-verdict.sh read the set by the same rules; keep the
 # three in step.
 cr_required() {
@@ -447,7 +454,7 @@ cr_required() {
         | if all(.[]; (.name | type) == "string") then unique else bad end' > "$dir/cr.req" 2> /dev/null \
         || { CR_DETAIL=shape; return 1; }
 }
-cr_unknown() { jq -nc --arg b "$1" '[{name: "the required checks of \($b)", app: -1}]' > "$2/cr.req"; }
+cr_unknown() { jq -nc --arg b "${1:-the base branch}" '[{name: "the required checks of \($b)", app: -1}]' > "$2/cr.req"; }
 
 # cr_unanswered <dir>: the required checks no job left standing and no status
 # answers, into <dir>/cr.unreadable.json. A check pinned to GitHub Actions is
@@ -467,7 +474,6 @@ cr_unanswered() {
 cr_from_runs() {
     local repo=$1 num=$2 head=$3 dir=$4 was=$CR_DETAIL http=$CR_HTTP base key now stage rc
     base=$(jq -r '.base.ref | strings' "$dir/cr.pr" 2> /dev/null)
-    [ -n "$base" ] || { CR_DETAIL=shape; return 1; }
     if ! "$CR_GH" "$dir/cr.flows" api --method GET --paginate "repos/$repo/actions/runs?head_sha=$head&per_page=100"; then
         cr_fail "$dir/cr.flows"; rc=$?
         [ "$rc" -ne 2 ] || [ -z "$was" ] || { CR_DETAIL=$was CR_HTTP=$http; }
@@ -483,8 +489,8 @@ cr_from_runs() {
         listed(.workflow_runs)
         | if all(.[]; all(.id, .workflow_id, .check_suite_id; type == "number")
                       and all(.event, .status, .created_at, .updated_at, .head_sha; type == "string")) then . else bad end
-        | [.[] | select(.head_sha == $h)] | {total_count: length, workflow_runs: .}' "$dir/cr.flows" > "$dir/cr.kept" 2> /dev/null \
-        && mv "$dir/cr.kept" "$dir/cr.flows" \
+        | [.[] | select(.head_sha == $h)] | {total_count: length, workflow_runs: .}' "$dir/cr.flows" > "$dir/cr.next" 2> /dev/null \
+        && mv "$dir/cr.next" "$dir/cr.flows" \
         && key=$(jq -c --arg h "$head" --arg b "$base" --slurpfile st "$dir/cr.status" "$CR_DEFS"'
             [$h, $b, ([.workflow_runs[] | [.id, .run_attempt, .status, .conclusion, .updated_at]] | sort),
              ([$st | listed(.statuses)[] | [.context, .state, .created_at]] | sort)] | tojson' "$dir/cr.flows" 2> /dev/null) \
@@ -501,6 +507,8 @@ cr_from_runs() {
         jq -c .joined "$dir/cr.memo" > "$dir/cr.joined" && jq -c .unreadable "$dir/cr.memo" > "$dir/cr.unreadable.json" \
             || { CR_DETAIL=shape; return 1; }
     else
+        # The red keys first, then the rest. A replaced run is left out by the
+        # rule for a cancelled run in runs-superseded.jq: keep the two in step.
         for stage in red rest; do
             jq -r --arg stage "$stage" "$CR_DEFS"'
                 def key: [.workflow_id, .event];
@@ -529,8 +537,8 @@ cr_from_runs() {
                 fi ;;
         esac
         jq -c --argjson key "$key" --argjson now "$now" --slurpfile j "$dir/cr.joined" --slurpfile u "$dir/cr.unreadable.json" \
-            '. + {at: $now, key: $key, joined: $j[0], unreadable: $u[0]}' "$dir/cr.memo" > "$dir/cr.kept" 2> /dev/null \
-            && mv "$dir/cr.kept" "$dir/cr.memo" && cr_keep "$dir"
+            '. + {at: $now, key: $key, joined: $j[0], unreadable: $u[0]}' "$dir/cr.memo" > "$dir/cr.next" 2> /dev/null \
+            && mv "$dir/cr.next" "$dir/cr.memo" && cr_keep "$dir"
     fi
     CR_DETAIL= CR_HTTP=
     [ "$(cat "$dir/cr.unreadable.json")" = "[]" ] || { CR_DETAIL=unreadable; return 2; }

@@ -204,6 +204,11 @@ eq "a base branch no route can name leaves the set unreadable" "2 unreadable the
 jobs 1 build=failure
 eq "  ... and a failure is still one" "0 final failed build" "$(rm -rf "$T/state"; rd)"
 
+green; jq -c 'del(.base)' "$F/pr.json" > "$T/k" && cp "$T/k" "$F/pr.json"
+eq "  ... and so does a pull request that names none" "2 unreadable the required checks of the base branch" "$(rd) $(unread)"
+fail runs "$DENIED"
+eq "  ... whose refused runs are still a refusal" "2 gh-exit-1,http-403" "$(rm -rf "$T/state"; rd)"
+
 echo "== the requests, and what is kept =="
 green
 rd > /dev/null
