@@ -516,7 +516,7 @@ ok "accepting an Accepted design again changes nothing" eval '[ "$RC" -eq 0 ] &&
 # --- awkward designs ---------------------------------------------------------------------
 
 design fenced
-printf '\n```koto next``` runs it.\n\n- ~~~~markdown\n  ~~~\n## Status\n\nTokens are encrypted\n  ~~~~\n- ```md\n  Text.\n  ```\n' > "$WORKDIR/fence"
+printf '\n```koto next``` runs it.\n\n- ~~~~markdown\n  ~~~\n## Status\n\nTokens are encrypted\n  ~~~~\n- ~~~md\n  Text.\n  ~~~\n' > "$WORKDIR/fence"
 sed "/^# DESIGN: t/r $WORKDIR/fence" "$REPO/$DOC" > "$REPO/$DOC.new" && mv "$REPO/$DOC.new" "$REPO/$DOC"
 printf '\n## Tab\there\n\nOne line.\n' >> "$REPO/$DOC"
 round PASS PASS
