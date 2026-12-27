@@ -20,8 +20,9 @@
 # own, such as one made for a worker gone quiet, and opens the oldest open
 # leg. So a tick for a quiet worker comes after the ring's ticks have ended
 # with none; made before, it counts as the ring's and only ends it. When the
-# log can't be read, the leg is opened and stderr says so: a needless stop
-# costs one turn, a quiet worker's leg kept shut could cost its result.
+# log can't be read, the leg is opened and stderr says so. No result rides on
+# it, since a leg that has one is picked before the log is asked: a needless
+# stop costs one turn, and a tick made for a quiet worker still gets its look.
 #
 # What a ring was about can't be said. A wake line in koto's wake file is an
 # opaque token that means only "look again", and `koto request watch` prints
@@ -136,8 +137,9 @@
 # run log), 64 usage.
 #
 # Reads the record, the request store and, for a waiting result, koto's
-# history of the question it names, koto's open listing at this session and
-# the record's Decisions section; writes only this session's wait_target,
+# history of the question it names, koto's open listing at this session, the
+# record's Decisions section and, when only open legs are left, the run's own
+# log; writes only this session's wait_target,
 # taken_legs, question_legs, leg_consumed, leg_children and report_topic
 # context keys and its legs/ keys. bash 3.2; needs jq.
 set -uo pipefail

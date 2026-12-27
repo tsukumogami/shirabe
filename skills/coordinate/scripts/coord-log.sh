@@ -315,13 +315,14 @@
 #       a leg that is still open, `rescan` and `back` included),
 #       wait->checks_facts and checks_facts->wait (stale, closed or
 #       unreadable) or wait->quiet_check and quiet_check->wait (quiet-none),
-#       or the window has no transition. The two edges out of wait_leg are
+#       or the window has no transition. Those are the only edges from the
+#       four states back to wait. The two edges out of wait_leg are
 #       taken only while its gate reads the leg open: a result, a question,
 #       and a refused, abandoned or missing leg leave it for take_report,
-#       origin_hold or leg_spent, which count as acting. Those are the only
-#       edges from the four states back to wait. An event leaves wait through resume_read,
-#       which reads the run's authority and goes on to the event's state, so
-#       wait->resume_read, resume_read to each of the three and
+#       origin_hold or leg_spent, which count as acting. An event leaves wait
+#       through resume_read, which reads the run's authority and goes on to
+#       the event's state, so wait->resume_read, resume_read to leg_pick,
+#       checks_facts or quiet_check, and
 #       resume_read->wait don't count as acting either; the direct edges are
 #       those of a log from before resume_read. Writes nothing. Exit 0; 2 read failure.
 #   coord-log.sh ring-tick --session S
