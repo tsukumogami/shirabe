@@ -111,6 +111,14 @@
 #       be built, the record doesn't parse, or the gate's rules don't resolve
 #   64  usage
 #   66  a koto context read or write failed
+#   75  red or green started nothing (a `not started:` line says why):
+#       this machine's load is at or above the limit or can't be read, or
+#       another suite of this session runs. Nothing is recorded, so it is
+#       neither red nor green. suite-start-lib.sh makes the check, the same
+#       one start-suite.sh makes, so don't start this script through that
+#       one: the session's lock would be held already.
+#   129, 130, 143  ended by HUP, INT or TERM while the command ran; the
+#       command is stopped and nothing is recorded
 #
 # Bash 3.2: no associative arrays, no mapfile.
 set -uo pipefail
@@ -192,6 +200,7 @@ ERRLOG="$TMP/tool-stderr.log"
 : > "$ERRLOG"
 WT=""
 cleanup() {
+    [ -z "${LCI_SLOT:-}" ] || suite_start_drop
     if [ -n "$WT" ] && [ -d "$WT" ]; then
         git worktree remove --force "$WT" >/dev/null 2>>"$ERRLOG" || rm -rf "$WT"
         git worktree prune >/dev/null 2>>"$ERRLOG" || true
@@ -323,38 +332,27 @@ make_worktree() {
 }
 
 # run_bounded <timeout> <out-file> <argv...>: runs argv in $WT with the
-# allowlisted environment, in its own process group, and sets RUN_EXIT,
-# RUN_TIMED_OUT and RUN_SECS.
-RUN_EXIT=0
-RUN_TIMED_OUT=false
-RUN_SECS=0
+# allowlisted environment, stopped with every process it started at <timeout>,
+# and sets SS_EXIT, SS_TIMED_OUT and SS_SECS. When the machine has no room or
+# another suite of this session runs, it starts nothing and exits 75.
 run_bounded() {
-    local limit="$1" out="$2" pid start now
+    local limit="$1" out="$2" state
     shift 2
-    start=$(date +%s)
-    RUN_TIMED_OUT=false
-    set -m
-    (
-        cd "$WT" || exit 127
-        exec env -i PATH="$PATH" HOME="$HOME" LANG="${LANG:-C}" TMPDIR="${TMPDIR:-/tmp}" "$@"
-    ) </dev/null >"$out" 2>&1 &
-    pid=$!
-    set +m
-    while kill -0 "$pid" 2>/dev/null; do
-        now=$(date +%s)
-        if [ $((now - start)) -ge "$limit" ]; then
-            kill -TERM -- "-$pid" 2>/dev/null
-            sleep 1
-            kill -KILL -- "-$pid" 2>/dev/null
-            RUN_TIMED_OUT=true
-            break
-        fi
-        sleep 0.2
-    done
-    wait "$pid" 2>/dev/null
-    RUN_EXIT=$?
-    kill -KILL -- "-$pid" 2>/dev/null
-    RUN_SECS=$(( $(date +%s) - start ))
+    # shellcheck source=suite-start-lib.sh
+    . "$HERE/suite-start-lib.sh" || undecided "cannot load suite-start-lib.sh"
+    state=$(suite_start_dir) || undecided "no state directory for the session's lock"
+    if ! suite_start_take "$state" "$(suite_start_key)" "$*"; then
+        echo "not started: $SS_SAY. Nothing was recorded, so this is neither red nor green; go on with other work and try again later"
+        exit 75
+    fi
+    trap 'suite_start_stop; exit 129' HUP
+    trap 'suite_start_stop; exit 130' INT
+    trap 'suite_start_stop; exit 143' TERM
+    # shellcheck disable=SC2016 # expanded by the inner shell
+    suite_start_run "$limit" "$out" sh -c 'cd "$1" && shift && exec "$@"' sh "$WT" \
+        env -i PATH="$PATH" HOME="$HOME" LANG="${LANG:-C}" TMPDIR="${TMPDIR:-/tmp}" "$@"
+    trap - HUP INT TERM
+    suite_start_drop
 }
 
 parse_timeout() {
@@ -465,14 +463,14 @@ cmd_red() {
     done < "$TMP/copy"
 
     run_bounded "$timeout" "$TMP/out" "$@"
-    if [ "$RUN_TIMED_OUT" = true ]; then
+    if [ "$SS_TIMED_OUT" = true ]; then
         refuse "the command ran past $timeout seconds and was killed; nothing was recorded"
     fi
-    if [ "$RUN_EXIT" -eq 0 ]; then
+    if [ "$SS_EXIT" -eq 0 ]; then
         refuse "the command exited 0 on the base code; a red needs a check that fails without the fix"
     fi
     if ! grep -Fq -- "$marker" "$TMP/out"; then
-        echo "refused: the command failed (exit $RUN_EXIT) but its output doesn't hold the marker [$marker], so it didn't fail for the reported reason (a compile error fails the same way). The output's last lines:"
+        echo "refused: the command failed (exit $SS_EXIT) but its output doesn't hold the marker [$marker], so it didn't fail for the reported reason (a compile error fails the same way). The output's last lines:"
         tail -n 15 "$TMP/out" | LC_ALL=C tr -d '\000-\010\013-\037'
         exit 1
     fi
@@ -508,9 +506,9 @@ cmd_red() {
     jq --argjson argv "$(jq -nc '$ARGS.positional' --args -- "$@")" \
         --arg base "$base" --arg head "$head" \
         --rawfile tests "$TMP/tests.tsv" --rawfile harness "$TMP/harness.tsv" \
-        --argjson exit "$RUN_EXIT" --rawfile tail "$TMP/tail" --rawfile context "$TMP/context" \
+        --argjson exit "$SS_EXIT" --rawfile tail "$TMP/tail" --rawfile context "$TMP/context" \
         --rawfile passage "$TMP/passage.t" --arg marker "$marker" --arg rsrc "$rsrc" \
-        --argjson timeout "$timeout" --argjson secs "$RUN_SECS" --arg ts "$(now)" '
+        --argjson timeout "$timeout" --argjson secs "$SS_SECS" --arg ts "$(now)" '
         def rows($t): $t | split("\n") | map(select(. != "") | split("\t") | {path: .[0], blob: .[1]});
         .red = {command: $argv, base: $base, head: $head,
                 tests: rows($tests), harness: rows($harness),
@@ -519,7 +517,7 @@ cmd_red() {
                 timeout_secs: $timeout, duration_secs: $secs, ran_at: $ts}
         | .green = null' "$TMP/record" > "$TMP/record.next" || undecided "could not build the record"
     save_record "$s"
-    echo "recorded: red at base $base, exit $RUN_EXIT, marker found; reproducing tests: $(cut -f 1 "$TMP/tests.tsv" | paste -sd, -)"
+    echo "recorded: red at base $base, exit $SS_EXIT, marker found; reproducing tests: $(cut -f 1 "$TMP/tests.tsv" | paste -sd, -)"
     filter_warning "$@"
     exit 0
 }
@@ -621,23 +619,23 @@ cmd_green() {
     make_worktree "$head"
     run_bounded "$timeout" "$TMP/out" "${argv[@]}"
     tail_of "$TMP/out" > "$TMP/tail"
-    local code="$RUN_EXIT"
-    [ "$RUN_TIMED_OUT" = false ] || code=124
+    local code="$SS_EXIT"
+    [ "$SS_TIMED_OUT" = false ] || code=124
     jq --arg head "$head" --argjson exit "$code" --rawfile tail "$TMP/tail" --arg ts "$(now)" \
-        --argjson to "$RUN_TIMED_OUT" --argjson timeout "$timeout" --argjson secs "$RUN_SECS" '
+        --argjson to "$SS_TIMED_OUT" --argjson timeout "$timeout" --argjson secs "$SS_SECS" '
         .green = {command: .red.command, head: $head, exit: $exit, timed_out: $to,
                   output_tail: $tail, timeout_secs: $timeout, duration_secs: $secs,
                   ran_at: $ts}' "$TMP/record" > "$TMP/record.next" \
         || undecided "could not build the record"
     save_record "$s"
     if [ "$code" -eq 0 ]; then
-        echo "recorded: green at HEAD $head, exit 0, in ${RUN_SECS}s of a ${timeout}s bound"
+        echo "recorded: green at HEAD $head, exit 0, in ${SS_SECS}s of a ${timeout}s bound"
         exit 0
     fi
     # A run killed at its bound never finished, so it says nothing about the
     # fix: a passing check on a busy host is killed the same way. Say so, and
     # name the way to give it more time, rather than read it as a failure.
-    if [ "$RUN_TIMED_OUT" = true ]; then
+    if [ "$SS_TIMED_OUT" = true ]; then
         echo "timed out: the check ran past its ${timeout}-second bound at HEAD $head and was killed before it finished, so it shows neither a pass nor a failure; record the green again with a longer bound: red-first.sh green $s --timeout <secs> (at most $TIMEOUT_MAX)"
     else
         echo "failed: the check exited $code at HEAD $head; the fix's check doesn't pass yet"

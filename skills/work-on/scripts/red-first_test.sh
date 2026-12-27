@@ -90,6 +90,12 @@ esac
 SHIM
 chmod +x "$BIN/koto"
 export SHIM_STORE="$STORE"
+# The load is a stand-in, and the session's lock is this suite's own.
+. "$HERE/suite-load-testlib.sh" || exit 1
+suite_load_stand_in "$W/load"
+PATH="$W/load:$PATH"
+export XDG_STATE_HOME="$W/state" CLAUDE_CODE_SESSION_ID=red-first-test
+unset SHIRABE_SUITE_LOAD_LIMIT
 
 # --- the fixture repository --------------------------------------------------------
 R="$W/repo"
@@ -199,6 +205,25 @@ eq "a failure without the marker: exit 1" 1 "$RC"
 has "a failure without the marker: refused" "but its output doesn't hold the marker" "$OUT"
 run red "$S" --marker "$MARKER" --passage-file "$W/passage" --timeout 1 -- sh -c 'sleep 8; echo "error: name required"; exit 1'
 has "a command past its timeout: refused" "ran past 1 seconds and was killed" "$OUT"
+
+# --- red: not started ----------------------------------------------------------------
+for load in 4.00 none; do
+    suite_load_set "$load"
+    run red "$S" --marker "$MARKER" --passage-file "$W/passage" -- sh -c "echo ran > '$W/ran'; sh tests/run.sh"
+    eq "a red at load $load with a limit of 4: a code of its own" 75 "$RC"
+    has "a red at load $load: says it was not started" "not started: " "$OUT"
+    has "a red at load $load: says it is neither red nor green" "neither red nor green" "$OUT"
+    if [ -e "$W/ran" ]; then bad "a red at load $load ran its command"; else ok "a red at load $load ran nothing"; fi
+done
+suite_load_set 1.00
+"$HERE/start-suite.sh" run -- sh -c 'echo up > "$0"; sleep 30' "$W/up" >/dev/null 2>&1 &
+HOLDER=$!
+for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$W/up" ] || sleep 0.5; done
+run red "$S" --marker "$MARKER" --passage-file "$W/passage" -- sh tests/run.sh
+eq "a red while another suite of the session runs: not started" 75 "$RC"
+has "a red while another suite runs: says what is running" "another suite of this session is running: sh -c echo up" "$OUT"
+kill -TERM "$HOLDER"
+wait "$HOLDER" 2>/dev/null
 eq "no failed condition wrote a record" "" "$(record "$S")"
 
 # --- red: recorded -----------------------------------------------------------------
@@ -288,6 +313,13 @@ eq "a failing green is recorded" 1 "$(record g1 | jq -r .green.exit)"
 eq "a failing green: not recorded as timed out" false "$(record g1 | jq -r .green.timed_out)"
 run check-green g1
 has "check-green after a failed green: holds naming the exit" "exited 1" "$OUT"
+BEFORE=$(record g1)
+suite_load_set 9.00
+run green g1
+eq "a green above the limit: a code of its own" 75 "$RC"
+has "a green above the limit: says it was not started" "not started: the 1-minute load is 9.00 and the limit is 4" "$OUT"
+eq "a green above the limit: the record is left as it was" "$BEFORE" "$(record g1)"
+suite_load_set 1.00
 git checkout -q main -- greet.sh
 git commit -q -m "fix: refuse an empty name"
 run check-green g1
