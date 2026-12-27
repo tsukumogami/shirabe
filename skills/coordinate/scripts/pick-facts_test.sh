@@ -976,6 +976,7 @@ rm -f "$KOTO_STORE/context/$S/coord/open_prs.json"
 bash "$PF" --session "$S" --no-seal >/dev/null 2>"$T/err"
 eq "a visit that seals nothing keeps no lists" "" "$(OPEN_KEY)"
 open_setup '[]'
+rm -f "$KOTO_STORE/context/$S/coord/open_prs.json"
 reset_calls
 bash "$PF" --session "$S" >/dev/null 2>"$T/err"; RC=$?
 eq "nor does one with no holding, which asks GitHub for none" "0 0 " "$RC $(grep -c 'pr list' "$GH_DB.calls") $(OPEN_KEY)"
