@@ -418,6 +418,9 @@ question 000000000005
 echo "warning: the header of session $ROOT can't be read, so it isn't listed" >"$KFX/sessions.err"
 kept_open "a coordination run koto leaves out as unreadable" 2 "$N"
 not_settled "a coordination run koto leaves out as unreadable" 2 "$N"
+echo "warning: cloud sync: failed to list sessions: listing work/ failed: timed out" >"$KFX/sessions.err"
+kept_open "a bucket koto couldn't list" 2 "$N"
+not_settled "a bucket koto couldn't list" 2 "$N"
 rm "$KFX/sessions.err"
 question 000000000005 open 'del(.addressees)'
 kept_open "a history that doesn't say whom the question went to" 2 "$N"

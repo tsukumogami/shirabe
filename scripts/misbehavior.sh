@@ -1928,10 +1928,13 @@ look_at() {
 # coordination run koto lists. skills/coordinate/scripts/owed-answer.sh keeps
 # an answer koto didn't record on such a run, and coordinate-open.sh beside it
 # gives each one a name of this form. One koto leaves out because it can't
-# read it ends the read. Needs find_session's read of the list.
+# read it ends the read, and so does a bucket koto couldn't list, since the
+# list then lacks runs. Needs find_session's read of the list.
 RE_COORDINATION_RUN='^coordinate-[a-z0-9-]+-[0-9]{8}T[0-9]{6}Z$'
 coordination_runs() {
     local s
+    ! grep -qF 'cloud sync: failed to list sessions' "$T/klist.err" \
+        || die_read "koto session list: $(tr '\n' ' ' <"$T/klist.err" | cut -c1-300)"
     jq -r --arg re "$RE_COORDINATION_RUN" '.[] | objects | .id | strings | select(test($re))' \
         "$T/klist.json" >"$T/coordination.txt" || die_read "koto session list can't be read"
     tr ' ' '\n' <"$T/klist.err" | grep -E "$RE_COORDINATION_RUN" >"$T/unlisted.txt"
@@ -1959,10 +1962,9 @@ refuse_owed() {
 # coordination run, since a person may answer in any of them. A run it
 # continues or a session it was addressed to that koto no longer lists refuses
 # the close, since an answer it still owed can't be looked for. Any of them
-# koto leaves out because it can't read it ends the read, as any look that
-# fails does; another session left out has no part in this. A question another
-# session raised has no identity here, and there is nothing to look at. Needs
-# load_lineage.
+# koto leaves out because it can't read it ends the read; another session left
+# out has no part in this. A question another session raised has no identity
+# here, and there is nothing to look at. Needs load_lineage.
 look_for_answer() {
     local id=$1 s gone=
     [ -n "$id" ] || return 0
