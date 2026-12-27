@@ -248,6 +248,35 @@ pub fn header_at(path: &std::path::Path, call: &str, position: usize) -> Option<
     found
 }
 
+/// Whether question-tool call `call` put a question at `position` (1-based)
+/// with `question` as its text and exactly `labels` as its option labels, in
+/// order: koto's `question-text` and `options` checks, which koto makes only
+/// after others. `None` when the record can't be read or holds no such
+/// question.
+pub fn put_as(
+    path: &std::path::Path,
+    call: &str,
+    position: usize,
+    question: &str,
+    labels: &[&str],
+) -> Option<bool> {
+    let mut same = None;
+    each_question(path, |id, pos, q| {
+        if id != call || pos != position {
+            return;
+        }
+        let got: Option<Vec<&str>> = q.get("options").and_then(Value::as_array).and_then(|o| {
+            o.iter()
+                .map(|o| o.get("label").and_then(Value::as_str))
+                .collect()
+        });
+        let own = q.get("question").and_then(Value::as_str) == Some(question)
+            && got.as_deref() == Some(labels);
+        same = Some(own && same != Some(false));
+    })?;
+    same
+}
+
 /// The person's reply to the question at `position` (1-based) of
 /// question-tool call `call`: the answer the harness recorded for that
 /// question's text in the call's result. `None` when the record holds no

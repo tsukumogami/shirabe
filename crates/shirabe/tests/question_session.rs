@@ -2597,17 +2597,7 @@ fn a_kept_entry_that_cannot_be_relayed_says_when_the_question_has_closed() {
         if let Some(h) = headers {
             headed(&s, &[h]);
         }
-        let key = format!("history/{}", identity.replace('/', "_"));
-        let h = std::fs::read_to_string(s.data.join(&key)).unwrap();
-        let open = "\"open\":true,\"answer\":null";
-        assert!(h.contains(open), "{h}");
-        s.write(
-            &key,
-            h.replace(
-                open,
-                "\"open\":false,\"answer\":{\"outcome\":\"withdrawn\",\"id\":\"000000000009\"}",
-            ),
-        );
+        close_as_withdrawn(&s, &identity);
         let before = std::fs::read(kept_file(&s, &identity)).unwrap();
         let e = error_of(&mut relay(&s, &identity), 8);
         assert_eq!(e["code"], json!("question_closed"), "{e}");
@@ -2619,6 +2609,38 @@ fn a_kept_entry_that_cannot_be_relayed_says_when_the_question_has_closed() {
         assert_eq!(settles(&s), 0, "{:?}", s.writes());
         assert_eq!(std::fs::read(kept_file(&s, &identity)).unwrap(), before);
     }
+}
+
+/// A closed question whose content koto doesn't give isn't settled either: the
+/// prompt was compared with nothing.
+#[test]
+fn a_kept_reply_to_a_closed_question_is_not_relayed_uncompared() {
+    for how in ["empty", "failed"] {
+        let s = Standin::new();
+        let identity = kept_pick(&s, Some("Postgres"));
+        close_as_withdrawn(&s, &identity);
+        unread(&s, &identity, how);
+        let before = std::fs::read(kept_file(&s, &identity)).unwrap();
+        let e = error_of(&mut relay(&s, &identity), 8);
+        assert_eq!(e["code"], json!("question_closed"), "{how}: {e}");
+        assert_eq!(settles(&s), 0, "{how}: {:?}", s.writes());
+        assert_eq!(std::fs::read(kept_file(&s, &identity)).unwrap(), before);
+    }
+}
+
+/// koto's history of `identity` says it was withdrawn.
+fn close_as_withdrawn(s: &Standin, identity: &str) {
+    let key = format!("history/{}", identity.replace('/', "_"));
+    let h = std::fs::read_to_string(s.data.join(&key)).unwrap();
+    let open = "\"open\":true,\"answer\":null";
+    assert!(h.contains(open), "{h}");
+    s.write(
+        &key,
+        h.replace(
+            open,
+            "\"open\":false,\"answer\":{\"outcome\":\"withdrawn\",\"id\":\"000000000009\"}",
+        ),
+    );
 }
 
 /// Asked again after a relay that didn't count, the owner closes the card:

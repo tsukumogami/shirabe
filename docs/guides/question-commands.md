@@ -1150,7 +1150,11 @@ Refusals:
   for a reply that can't be read, and for one the prompt got under a header
   that isn't the question's own, as when two questions have the same wording
   and only the other was asked, `--position` names the wrong place, or the
-  header was miscopied. When an answer was
+  header was miscopied. And it goes for a reply to a prompt that put another
+  text or other options than the question's: the text and every option label,
+  in order, are compared with the question's stored content before a pick is
+  kept, with `--call` as without it and whichever check koto stopped at. When
+  that content or the prompt can't be read, nothing is kept. When an answer was
   kept for it before, that one stays and is in `kept_before`. Once a pick is kept,
   `pending` and `render --person owner` list it under `kept`, with both null
   when koto didn't give the root in the listing's time, and never
@@ -1386,7 +1390,7 @@ kept answer for the
 identity it is refused (`field` `kept`). Kept answers are per machine: a
 pick kept on one host can't be relayed from another.
 
-Two failures leave the question open and give it back to the owner. The kept
+These failures leave the question open and give it back to the owner. The kept
 file then says why in `ask_again` (null until then), and `pending`, `render`
 and `answer` take the question as open again:
 
@@ -1397,13 +1401,21 @@ and `answer` take the question as open again:
   another question with the same text, so it can't be told which one it answers;
 - exit 1, `field` `other_question`: the prompt the kept reply came from didn't
   carry this question's header, by its record or by koto's `identity` check;
-- exit 1, `field` `unsure_reply`: this machine no longer has the prompt's
-  record, and koto's check leaves it open whose the reply is. That is `shape`,
-  or, in an entry an earlier version kept, one koto makes before it compares
-  the header, such as `time`.
+- exit 1, `field` `other_wording`: the prompt put another text or other options
+  than the question has, by its record or by koto's `question-text` or
+  `options` check;
+- exit 1, `field` `unsure_reply`: the prompt can't be compared with the
+  question, because this machine no longer has the prompt's record or the
+  question's stored content isn't there, isn't the content koto recorded or
+  can't be read as one. No koto check stands in for that comparison.
 
-The last three write nothing and give the question back to the owner. `answer`
-keeps no such reply any more; an earlier version did.
+The last four write nothing and give the question back to the owner. `answer`
+keeps no such reply any more; an earlier version did, and its entries are
+refused the same way, whatever `check` they carry.
+
+When koto itself doesn't give the question's content, by failing or by printing
+nothing, the relay fails with koto's error and writes nothing. That says
+nothing about the reply, so the answer stays kept for the same command later.
 
 An earlier version also kept prompts that got no reply. Such an entry holds
 nothing back: `pending` lists its question as open, and relaying it is refused

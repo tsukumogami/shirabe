@@ -5146,6 +5146,9 @@ struct AnswerReady {
     /// What koto couldn't read that could hold another answer, for the
     /// output to name.
     not_read: Vec<Value>,
+    /// The digest koto holds of the question's content, for the comparison a
+    /// refused pick needs ([`wording`]). None for a typed reply.
+    packet: Option<String>,
 }
 
 /// What `answer`'s reads found.
@@ -5781,6 +5784,7 @@ fn answer_reads(a: &AnswerArgs, known: &mut AnswerKnown) -> Result<Ready, Failur
             typed: Some(t),
             since: Vec::new(),
             not_read: Vec::new(),
+            packet: None,
         })));
     }
     let redirected = a.in_.as_deref() == Some(raiser.as_str());
@@ -5924,6 +5928,7 @@ fn answer_reads(a: &AnswerArgs, known: &mut AnswerKnown) -> Result<Ready, Failur
         typed: None,
         since,
         not_read,
+        packet: h.packet(),
     })))
 }
 
@@ -6098,14 +6103,60 @@ fn for_another(
         && koto::prompt_header(raiser, id).map_or(true, |own| own != shown)
 }
 
+/// How a prompt put a question, against the question's stored text and option
+/// labels ([`wording`]).
+enum Wording {
+    Own,
+    Other,
+    /// It can't be told, and why.
+    Unsure(&'static str),
+}
+
+/// Compare what the prompt at `call` and `position` in `record` put with the
+/// text and the option labels stored for `identity`. A person who was shown
+/// anything else didn't answer this question, whatever its header says.
+/// Nothing vouches for the prompt but its record. The error is a koto that
+/// didn't give the content, an empty answer included.
+fn wording(
+    record: Option<&std::path::Path>,
+    identity: &str,
+    packet: Option<&str>,
+    call: &str,
+    position: usize,
+) -> Result<Wording, Refused> {
+    let Some(path) = record else {
+        return Ok(Wording::Unsure("this machine has no record of the prompt"));
+    };
+    let Stored::Good(c) = read_stored(identity, packet)? else {
+        return Ok(Wording::Unsure(
+            "the question's stored content can't be read",
+        ));
+    };
+    let opts = c.prompt_options();
+    let labels: Vec<&str> = opts.iter().map(|o| o.label.as_str()).collect();
+    Ok(
+        match answer::put_as(path, call, position, &c.question_text(), &labels) {
+            Some(true) => Wording::Own,
+            Some(false) => Wording::Other,
+            None => Wording::Unsure("the prompt can't be read in this machine's record"),
+        },
+    )
+}
+
+/// Whether koto's `check` says by itself that the prompt put another text or
+/// other options than the question's.
+fn check_says_reworded(check: Option<&str>) -> bool {
+    matches!(check, Some("question-text" | "options"))
+}
+
 /// Why the reply `k` holds can't be relayed as the owner's word on its
 /// question, as the refusal's `field` and the refusal, or `None` when it can.
-/// An earlier version kept a reply two questions share and one given to
-/// another question. The harness record tells. With no record to read, koto's
-/// own check does when it's one koto makes after it compares the header; so
-/// does `compared`, except for `shape`, which koto gives a shared reply among
-/// other things. Anything else leaves it open whose the reply is.
-fn not_its_own(k: &kept::Kept, h: &History) -> Option<(&'static str, Failure)> {
+/// An earlier version kept a reply two questions share, one given to another
+/// question and one to a prompt with other wording. koto's check says so in
+/// some entries, and in the others an earlier check hides it, so only the
+/// harness record clears a reply. The error is a koto that didn't give the
+/// question's content, which says nothing about the reply.
+fn not_its_own(k: &kept::Kept, h: &History) -> Result<Option<(&'static str, Failure)>, Refused> {
     let id = &k.identity;
     let from = "the prompt the kept answer came from";
     let done = "nothing was written, and the question is still open";
@@ -6115,28 +6166,42 @@ fn not_its_own(k: &kept::Kept, h: &History) -> Option<(&'static str, Failure)> {
         .as_deref()
         .and_then(|p| answer::shares_text(p, &k.call, k.position));
     if shares == Some(true) {
-        return Some(("same_text", same_text(id, from, done)));
+        return Ok(Some(("same_text", same_text(id, from, done))));
     }
     if k.check.as_deref() == Some("identity")
         || record
             .as_deref()
             .is_some_and(|p| for_another(p, id, (&h.raiser(), &h.id()), &k.call, k.position))
     {
-        return Some(("other_question", other_question(id, from, done)));
+        return Ok(Some(("other_question", other_question(id, from, done))));
     }
-    let vouched = match k.check.as_deref() {
-        Some("question-text" | "options" | "result") => true,
-        Some("shape") => false,
-        _ => k.compared,
+    let put = if check_says_reworded(k.check.as_deref()) {
+        Wording::Other
+    } else {
+        wording(
+            record.as_deref(),
+            id,
+            h.packet().as_deref(),
+            &k.call,
+            k.position,
+        )?
     };
-    if shares.is_none() && !vouched {
-        let f = Failure::refused(
+    let (field, why) = match put {
+        Wording::Own => return Ok(None),
+        Wording::Other => (
+            "other_wording",
+            format!("{from} put another text or other options than {id} has, so the reply can't be taken as an answer to it"),
+        ),
+        Wording::Unsure(what) => (
             "unsure_reply",
-            format!("this machine has no record of {from}, and koto's refusal of it doesn't say whose the reply was, so it can't be told whether it is to {id} alone; {done}. Put it to the owner again with /shirabe:pending."),
-        );
-        return Some(("unsure_reply", f.with("identity", json!(id))));
-    }
-    None
+            format!("{what}, so it can't be told whether {from} put {id} with its own text and options"),
+        ),
+    };
+    let f = Failure::refused(
+        field,
+        format!("{why}; {done}. Put it to the owner again with /shirabe:pending."),
+    );
+    Ok(Some((field, f.with("identity", json!(id)))))
 }
 
 /// `answer --relayed`: close a question with the owner's kept answer, as koto's
@@ -6186,16 +6251,28 @@ fn answer_relayed(a: &AnswerArgs) -> Result<Value, Failure> {
         }
     }
     // An earlier version kept a prompt that got no reply, and a reply that is
-    // or may be another question's: neither is the owner's word on this one.
-    let doubt = k.reply().and_then(|_| not_its_own(&k, &h));
+    // or may be to something else: neither is the owner's word on this one.
+    let nothing_to_relay = || {
+        closed(
+            &a.identity,
+            &h,
+            "there is nothing to relay, and nothing was written",
+        )
+    };
+    let doubt = match k.reply().map(|_| not_its_own(&k, &h)).transpose() {
+        Ok(d) => d.flatten(),
+        Err(_) if !h.open() => return Err(nothing_to_relay()),
+        // Not a doubt about the reply, so the question isn't given back.
+        Err(r) => {
+            let mut f = Failure::from(r);
+            f.message = format!("{}. So the prompt the kept answer came from can't be compared with {}; nothing was written, the answer stays kept and the question is still open. Run the same command again once koto gives the question's content.", f.message, a.identity);
+            return Err(f.with("identity", json!(a.identity)));
+        }
+    };
     let reply = k.reply().filter(|_| doubt.is_none());
     let Some(reply) = reply else {
         if !h.open() {
-            return Err(closed(
-                &a.identity,
-                &h,
-                "there is nothing to relay, and nothing was written",
-            ));
+            return Err(nothing_to_relay());
         }
         if let Some((why, mut f)) = doubt {
             f.message.push_str(put_back(&k, why));
@@ -6226,6 +6303,10 @@ fn answer_relayed(a: &AnswerArgs) -> Result<Value, Failure> {
     out["relayed"] = json!(true);
     Ok(out)
 }
+
+/// Why a reply isn't kept when its prompt put other wording than the question.
+const REWORDED: &str =
+    "The prompt put another text or other options than the question has at that place";
 
 /// Mark `k` as given back to the owner for `why`, so `render` and `answer`
 /// take the question again. Returns what to add to the message when the mark
@@ -6294,6 +6375,7 @@ fn answer_write(a: &AnswerArgs, r: AnswerReady) -> Result<Value, Failure> {
         typed,
         since,
         not_read,
+        packet,
     } = r;
     let in_arg = format!("--in={}", resolved.name);
     let by_arg = format!("--by=person:{OWNER}");
@@ -6379,7 +6461,10 @@ fn answer_write(a: &AnswerArgs, r: AnswerReady) -> Result<Value, Failure> {
             // record from the session the owner answered in. Nor is a reply
             // another question got this one's: koto's `identity` check says so,
             // but only after the time and others, so the header is compared
-            // here too. And with no reply to read in the prompt there is
+            // here too. Nor is one to a prompt that put other wording or
+            // options, whichever check koto stopped at: the text and the
+            // labels are compared here, and with nothing to compare nothing
+            // is kept. And with no reply to read in the prompt there is
             // nothing to keep: the question stays open.
             let kept_check = !matches!(
                 r.check.as_deref(),
@@ -6392,8 +6477,24 @@ fn answer_write(a: &AnswerArgs, r: AnswerReady) -> Result<Value, Failure> {
                         for_another(p, &a.identity, (&raiser, &id), &call, position)
                     });
                 let reply = record
+                    .as_deref()
                     .filter(|_| !others)
-                    .and_then(|p| answer::reply_text(&p, &call, position));
+                    .and_then(|p| answer::reply_text(p, &call, position))
+                    .filter(|r| !r.trim().is_empty());
+                let unlike = if reply.is_none() {
+                    None
+                } else if check_says_reworded(r.check.as_deref()) {
+                    Some(REWORDED.to_string())
+                } else {
+                    let of = packet.as_deref();
+                    match wording(record.as_deref(), &a.identity, of, &call, position) {
+                        Ok(Wording::Own) => None,
+                        Ok(Wording::Other) => Some(REWORDED.to_string()),
+                        Ok(Wording::Unsure(what)) => Some(format!("It can't be told whether the prompt put the question with its own text and options, since {what}")),
+                        Err(e) => Some(format!("It can't be told whether the prompt put the question with its own text and options, since koto didn't give its content ({})", e.error)),
+                    }
+                };
+                let reply = reply.filter(|_| unlike.is_none());
                 let k = kept::Kept {
                     identity: a.identity.clone(),
                     harness_session: sid.clone(),
@@ -6404,11 +6505,12 @@ fn answer_write(a: &AnswerArgs, r: AnswerReady) -> Result<Value, Failure> {
                     check: r.check.clone(),
                     message: r.error.clone(),
                     ask_again: None,
-                    compared: true,
                 };
                 if k.reply().is_none() {
                     let why = if others {
                         "The prompt didn't carry this question's header at that place".to_string()
+                    } else if let Some(why) = unlike {
+                        why
                     } else {
                         format!("No reply to {} could be read in the prompt", a.identity)
                     };
