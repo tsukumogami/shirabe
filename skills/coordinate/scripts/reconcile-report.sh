@@ -175,7 +175,7 @@
 #                  {kind: owed, status: ok|not_verified, state:
 #                  recorded|already_answered|owed|unconfirmed|
 #                  waiting_session|withdrawn|closed|needs_reading|ask_again|kept|
-#                  no_retry,
+#                  kept_unread|no_retry,
 #                  tries (null once no retry is stored), cause, reason, next (optional, the row's Next line
 #                  as this attempt left it), read_at}. ask_again's question
 #                  is listed under Blocked on you until koto shows it closed;
@@ -793,6 +793,7 @@ def changes_of($written):
                            elif .fact.state == "needs_reading" then "; not retried until the coordinator reads what was typed after it"
                            elif .fact.state == "no_retry" then "; nothing is retried, since no retry is stored"
                            elif .fact.state == "kept" then "; koto refused it, and it is kept on this machine"
+                           elif .fact.state == "kept_unread" then "; it was kept, and what became of its relay can\u0027t be read"
                            else "" end)
                       elif .fact != null then "; " + unread_note(.fact) else "" end)),
           next: (.fact.next // .next)}]

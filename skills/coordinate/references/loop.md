@@ -584,7 +584,13 @@ command's own rules for a later turn (`references/question-procedure.md`, step
   says that a new prompt changes nothing, only a new question helps.
 - `kept`: koto refused the pick and it is kept on this machine. Nothing is
   retried. The session driving the root of the question's tree runs the relay
-  command the row names, once.
+  command the row names, once. When that relay closed nothing, because koto
+  didn't count it or the reply isn't, or may not be, this question's own, the
+  next attempt makes the row `ask_again`.
+- `kept_unread`: the pick was kept, and the question's history or what became
+  of the relay can't be read here; the row says which. Never tell the owner
+  that there is nothing to do. Each attempt looks again. When it stays so, run
+  `shirabe question pending` on the machine the owner answered on.
 - `closed`: koto shows the question closed, and not with the owner's choice: it
   closed without an answer, or with another one, or it no longer stands, or
   what is stored can't show that it is the same. Nothing

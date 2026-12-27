@@ -28,9 +28,11 @@
 #
 # Inside the lock an attempt is (with no retry stored any more and the
 # question open, nothing runs: the row says that nothing is being retried,
-# unless it is one that isn't retried anyway, which keeps its words):
+# unless it is one that isn't retried anyway, which keeps its words, but for
+# a kept answer's, which says what became of its relay):
 #   1. one bounded `koto decisions history <identity>` read. Read failing or
-#      timing out: unknown, nothing is written, the row stays. Closed with the
+#      timing out: unknown, and the row stays as it is, except that a kept
+#      answer's says that it can't be read (kept_unread). Closed with the
 #      owner's choice, whoever recorded it: koto holds it, the row leaves
 #      Work, no retry runs. Closed as withdrawn: the row stays, its Next
 #      saying so, and a person ends it. Closed any other way, without an
@@ -68,6 +70,10 @@
 #          stands in the way, so the Next line says what they can do.
 #        a refusal carrying `kept`: kept. The answer is on this machine, and
 #          the root of the question's tree closes it with `relay_command`.
+#          While the question stays open, every later attempt reads what
+#          became of that relay (relay_left below): it hasn't run, and the row
+#          stays kept; it closed nothing, and the row is ask_again; or that
+#          can't be read, and the row is kept_unread and says so.
 #        anything else (10, 6, a timeout): owed, and tried
 #          again, the command's own message kept as the cause. After
 #          UNRECORDED_AFTER tries the Next line says that the answer isn't
@@ -78,10 +84,11 @@
 #      it `unconfirmed`, and the next attempt starts again at 1. If koto
 #      still shows it open there, step 3 writes again, which is safe: a
 #      question already recorded answers 7, and nothing is recorded twice.
-# needs_reading, ask_again, kept and closed stop the retries: a pass runs
-# nothing for them, and only reads the question again. For needs_reading only, a --retry
-# without --json, which is an agent's own turn, runs the command again to print
-# what was typed (it records nothing while that stands). The agent then either
+# needs_reading, ask_again, kept, kept_unread and closed stop the retries: a
+# pass runs nothing for them, and only reads the question again. For
+# needs_reading only, a --retry without --json, which is an agent's own turn,
+# runs the command again to print what was typed (it records nothing while
+# that stands). The agent then either
 # passes --unrelated-through, once it has read every message and none has
 # anything to do with the question, or --ask-again.
 # Nothing here drops an owed answer or withdraws its question. The row
@@ -119,8 +126,8 @@
 # --json prints one fact per question in reconcile-report.sh's shape,
 # {kind: owed, status: ok|not_verified, state, tries, cause, reason, next,
 # read_at}, state one of recorded, already_answered, owed, unconfirmed,
-# waiting_session, withdrawn, closed, needs_reading, ask_again, kept, no_retry
-# (the question is open and no retry is stored), and next the
+# waiting_session, withdrawn, closed, needs_reading, ask_again, kept,
+# kept_unread, no_retry (the question is open and no retry is stored), and next the
 # row's Next line when this attempt knows it. --list prints the rows with what each stored
 # retry holds. --end removes a row and its key, keeping the reason in
 # coord/owed-answer-ended/<identity>.json.
@@ -131,7 +138,8 @@
 #
 # Environment: KOTO_BIN (default koto), SHIRABE_BIN (default shirabe),
 # OWED_ANSWER_STORED_SET (default state-stored-set.sh beside this script),
-# CLAUDE_CODE_SESSION_ID (the harness session this runs in), and HOME.
+# CLAUDE_CODE_SESSION_ID (the harness session this runs in), HOME, and
+# XDG_STATE_HOME (where shirabe keeps an answer; default $HOME/.local/state).
 #
 # Requires: bash 3.2+, jq, koto, shirabe (for a retry).
 set -uo pipefail
@@ -247,6 +255,8 @@ next_line() { # next_line <state> <label>
             else
                 printf 'nothing to do: your answer (%s) is kept on this machine, and the root of the question tree closes the question with it' "$2"
             fi ;;
+        kept_unread)
+            printf 'it is not known whether you have to answer again: your answer (%s) was kept on the machine you gave it on, and %s; it is looked up again' "$2" "$CAUSE" ;;
         waiting_session)
             printf 'nothing to do while the session you answered in is open: your answer (%s) is not recorded yet, and only that session can record it; if that session has ended, you are asked again through /shirabe:pending' "$2" ;;
         withdrawn)
@@ -372,19 +382,21 @@ wrote() {
 }
 
 # fact <state> [reason]: the attempt's result, as --json prints it, kept in
-# $T/fact.json.
+# $T/fact.json. A not_verified one carries next too when this attempt knows it.
 fact() {
     jq -nc --arg s "$1" --arg r "${2:-}" --argjson tries "${TRIES:-0}" --arg c "${CAUSE:-}" --arg n "${NEXT:-}" --arg t "$(rd_now)" '
-        if $s == "not_verified" then {kind: "owed", status: "not_verified", reason: $r, tries: $tries, cause: $c, read_at: $t}
-        else {kind: "owed", status: "ok", state: $s, tries: $tries, cause: $c, reason: $r, read_at: $t}
-            + (if $n == "" then {} else {next: $n} end) end' > "$T/fact.json"
+        (if $s == "not_verified" then {kind: "owed", status: "not_verified", reason: $r, tries: $tries, cause: $c, read_at: $t}
+         else {kind: "owed", status: "ok", state: $s, tries: $tries, cause: $c, reason: $r, read_at: $t} end)
+        + (if $n == "" then {} else {next: $n} end)' > "$T/fact.json"
 }
 
 # save_key <identity> <holder> <state>: the stored retry with this attempt's
-# tries and cause, and a kept answer's root and relay command.
+# tries and cause, and a kept answer's root and relay command. `kept` marks one
+# that was ever kept, so that once it is asked again its relay is still read.
 save_key() {
     jq -c --argjson tries "$TRIES" --arg c "$CAUSE" --arg s "$3" --arg t "$(rd_now)" --arg r "${ROOT:-}" --arg y "${RELAY:-}" \
-        '.tries = $tries | .cause = $c | .state = $s | .last_try = $t
+        '(if any(.state, $s; . == "kept" or . == "kept_unread") then .kept = true else . end)
+            | .tries = $tries | .cause = $c | .state = $s | .last_try = $t
             | if $y != "" then .root = $r | .relay_command = $y else . end' "$T/key.json" > "$T/key.next" \
         && ctx_put "$2" "$(key_of "$1")" "$T/key.next"
 }
@@ -460,6 +472,77 @@ refusal() {
     esac
 }
 
+# relay_left <identity>: what became of the relay of the answer kept for a
+# question that history just read as open. 0: it hasn't run, as far as the
+# records say. 1: it closed nothing, so the owner answers again. 2: that can't
+# be read. CAUSE says why for 1 and 2. LATER is 1 when what is kept came from
+# another prompt than the owed pick, so the owner answered once more. Read from:
+#   - the answer's own file, one per question on the machine it was given on:
+#     `ask_again` says why a relay gave the question back
+#     (docs/guides/question-commands.md, --relayed).
+#   - $T/history.json, where a relay is a settled-on-intent entry whose source
+#     is the prompt the answer came from. One on a question that is still open
+#     wasn't counted, whether or not the file could be marked.
+relay_left() {
+    local base file mine prompt="" why="" seen=ok
+    LATER=0
+    mine=$(jq -r '.owed | select([.harness_session, .call, .position] | all(. != null)) | "\(.harness_session)/\(.call)/\(.position)"' "$T/key.json" 2> /dev/null)
+    base=$HOME/.local/state
+    case "${XDG_STATE_HOME:-}" in /*) base=$XDG_STATE_HOME ;; esac
+    file="$base/shirabe/kept-answers/${1%%/*}+${1#*/}.json"
+    if [ ! -e "$file" ] && [ ! -L "$file" ]; then
+        seen=gone
+    elif [ -L "$file" ] || [ ! -f "$file" ] \
+        || ! jq -ce --arg q "$1" 'select(.v == 1 and .identity == $q)' "$file" > "$T/kept.json" 2> /dev/null; then
+        seen=unread
+    else
+        prompt=$(jq -r '"\(.harness_session)/\(.call)/\(.position)"' "$T/kept.json")
+        why=$(jq -r '.ask_again // (if (.reply // "" | tostring | test("[^[:space:]]")) then "" else "no_reply" end) | tostring' "$T/kept.json" | one_line)
+        [ -z "$mine" ] || [ "$prompt" = "$mine" ] || LATER=1
+    fi
+    if [ -z "$why" ] && [ -n "${prompt:-$mine}" ] && jq -e --arg l "prompt:${prompt:-$mine}" \
+        'any(.entries[]?; .entry == "settled-on-intent" and .source_link == $l)' "$T/history.json" > /dev/null 2>&1; then
+        why=not_counted
+    fi
+    case "$why" in
+        "") ;;
+        not_counted) CAUSE="koto did not count the close that relayed it" ;;
+        same_text) CAUSE="its prompt held two questions with the same wording, so it can't be told which one it answers" ;;
+        other_question) CAUSE="it came from the prompt of another question" ;;
+        unsure_reply) CAUSE="it can't be told whether it was given to this question alone" ;;
+        no_reply) CAUSE="what was kept holds no reply" ;;
+        *) CAUSE="its relay closed nothing ($why)" ;;
+    esac
+    [ -z "$why" ] || return 1
+    if jq -e 'any(.entries[]?; .entry == "unreadable")' "$T/history.json" > /dev/null 2>&1; then
+        CAUSE="koto can't read all of the question's history"
+        return 2
+    fi
+    case "$seen" in
+        gone) CAUSE="it is not among the answers kept on this machine"; return 2 ;;
+        unread) CAUSE="what this machine keeps of it can't be read"; return 2 ;;
+    esac
+    CAUSE="koto refused it, and it is kept on this machine"
+}
+
+# relayed <identity> <state> <label>: AS, CAUSE and SHOWN, the label the row
+# names, for an answer that was kept and whose question is open. One that is
+# asked again stays so until another answer is kept in its place.
+relayed() {
+    local was=$CAUSE
+    SHOWN=$3
+    relay_left "$1"
+    case $? in
+        0) AS=kept ;;
+        1) AS=ask_again; [ "$LATER" = 0 ] || CAUSE="the one you gave later is not recorded either, since $CAUSE"; return ;;
+        *) AS=kept_unread; [ "$2" != ask_again ] || { AS=ask_again CAUSE=$was; return; } ;;
+    esac
+    [ "$LATER" = 0 ] || SHOWN="the one you gave later"
+}
+
+# no_history: CAUSE for an answer that was kept, when history failed.
+no_history() { CAUSE="koto's history of the question can't be read ($H_WHY)"; }
+
 # In a row that has to name a choice nothing here knows any more.
 NO_OPTION="its option is not known here"
 
@@ -476,6 +559,7 @@ row_says() {
     case "$WAS" in
         "answer it again:"*) STOOD=ask_again ;;
         "nothing to do: your answer ("*") is kept on this machine"*) STOOD=kept ;;
+        "it is not known whether you have to answer again:"*) STOOD=kept_unread ;;
         "koto shows this question withdrawn"*) STOOD=withdrawn ;;
         "nothing to do yet: your answer ("*") is not shown to be recorded"*) STOOD=closed ;;
         *) STOOD=no_retry ;;
@@ -488,7 +572,7 @@ row_says() {
 # attempt <identity> <holder>: one attempt, its fact in
 # $T/fact.json.
 attempt() {
-    local id=$1 holder=$2 label from hs rc out argv=() a state was WAS SAID STOOD
+    local id=$1 holder=$2 label from hs rc out argv=() a state was WAS SAID STOOD SHOWN LATER
     TRIES=0 CAUSE="" NEXT="" ROOT="" RELAY=""
     rm -f "$T/typed.json"
     if ! lock "$id"; then
@@ -539,21 +623,30 @@ attempt() {
                 if [ "$H_OUTCOME" != withdrawn ] && jq -e '.answer != null and (.status // "in-effect") == "in-effect"' "$T/history.json" > /dev/null; then
                     unlock; fact already_answered; return
                 fi
-            elif [ "$H_OK" = 1 ] && rows > "$T/all" \
+            elif rows > "$T/all" \
                 && jq -c --arg id "$id" --arg h "$holder" 'select(.item == $id and .who == $h)' "$T/all" > "$T/standing" \
                 && [ -s "$T/standing" ]; then
-                # Still open, and nothing here can record the answer: the row
-                # says so, unless it is one that isn't retried anyway.
+                # Still open, or not read, and nothing here can record the
+                # answer: the row says so, unless it is one that isn't retried
+                # anyway. A kept one says what became of its relay.
                 row_says "$id" "$T/standing"
                 NEXT=$WAS TRIES=null # the count went with the retry
-                if [ "$STOOD" = no_retry ]; then
-                    label=${SAID:-$NO_OPTION}
-                    NEXT=$(next_line no_retry "$label")
-                    if [ "$WAS" != "$NEXT" ] && ! write_row "$id" "$holder" no_retry "$label"; then
-                        unlock; fact not_verified "no retry is stored for it on $holder, and its Work row could not be rewritten"; return
-                    fi
-                fi
-                unlock; fact "$STOOD" "no retry is stored for it on $holder"; return
+                AS=$STOOD SHOWN=${SAID:-$NO_OPTION}
+                case "$STOOD:$H_OK" in
+                    kept:1 | kept_unread:1) relayed "$id" "$STOOD" "$SHOWN" ;;
+                    kept:0 | kept_unread:0) AS=kept_unread; no_history ;;
+                    *:0) NEXT="" TRIES=0; unlock; fact not_verified "no retry is stored for it on $holder"; return ;;
+                esac
+                case "$AS:$STOOD" in
+                    kept:kept) ;; # the row alone still names the relay command
+                    no_retry:* | ask_again:kept* | kept_unread:* | kept:*)
+                        NEXT=$(next_line "$AS" "$SHOWN")
+                        if [ "$WAS" != "$NEXT" ] && ! write_row "$id" "$holder" "$AS" "$SHOWN"; then
+                            unlock; fact not_verified "no retry is stored for it on $holder, and its Work row could not be rewritten"; return
+                        fi ;;
+                esac
+                if [ "$H_OK" = 0 ]; then unlock; fact not_verified "$H_WHY"; return; fi
+                unlock; fact "$AS" "no retry is stored for it on $holder"; return
             fi
             unlock; fact not_verified "no retry is stored for it on $holder"; return ;;
         *) unlock; fact not_verified "its stored retry could not be read from $holder"; return ;;
@@ -562,7 +655,13 @@ attempt() {
     label=$(jq -r '.label // ""' "$T/key.json")
     # 1. Does koto hold it already?
     history "$id"
-    if [ "$H_OK" = 0 ]; then unlock; fact not_verified "$H_WHY"; return; fi
+    if [ "$H_OK" = 0 ]; then
+        # A kept answer's row must not go on saying that there is nothing to do.
+        case "$(jq -r '.state // ""' "$T/key.json")" in
+            kept | kept_unread) no_history; set_state "$id" "$holder" kept_unread "$label" ;;
+        esac
+        unlock; fact not_verified "$H_WHY"; return
+    fi
     if [ "$H_OPEN" = false ]; then
         if [ "$H_OUTCOME" = withdrawn ]; then
             # Withdrawn to be asked again: it waits on the owner until the row
@@ -592,12 +691,19 @@ attempt() {
         return
     fi
     state=$(jq -r '.state // ""' "$T/key.json")
+    # One that was kept: the row follows what became of its relay.
+    if jq -e '.state == "kept" or .state == "kept_unread" or (.state == "ask_again" and .kept == true)' "$T/key.json" > /dev/null; then
+        ROOT=$(jq -r '.root // ""' "$T/key.json") RELAY=$(jq -r '.relay_command // ""' "$T/key.json")
+        relayed "$id" "$state" "$label"
+        NEXT=$(next_line "$AS" "$SHOWN")
+        if [ "$(jq -r '"\(.state) \(.next // "")"' "$T/key.json")" != "$AS $NEXT" ] && ! set_state "$id" "$holder" "$AS" "$SHOWN"; then
+            unlock; fact not_verified "its Work row could not be rewritten"; return
+        fi
+        unlock; fact "$AS"; return
+    fi
     # A stopped answer: nothing runs, but for the agent's own reading.
     case "$state" in
         ask_again | closed) NEXT=$(next_line "$state" "$label"); unlock; fact "$state"; return ;;
-        kept)
-            ROOT=$(jq -r '.root // ""' "$T/key.json") RELAY=$(jq -r '.relay_command // ""' "$T/key.json")
-            NEXT=$(next_line kept "$label"); unlock; fact kept; return ;;
         needs_reading) [ "$JSON" = 0 ] || { NEXT=$(next_line needs_reading "$label"); unlock; fact needs_reading; return; } ;;
         *) [ -z "$THROUGH" ] || { unlock; fact not_verified "--unrelated-through is only for an answer waiting on what was typed since, and this one is ${state:-owed}; nothing was run"; return; } ;;
     esac
@@ -687,7 +793,7 @@ show() {
     jq -r --arg id "$1" '"\($id): " + (if .status == "ok" then .state + (if .cause != "" then " (tries \(.tries), last: \(.cause))" else "" end)
         + (if .reason != "" then "; " + .reason else "" end) else "not verified: " + .reason end)' "$T/fact.json"
     case "$(jq -r '.state // ""' "$T/fact.json")" in
-        kept) jq -r '"  " + (.next // empty)' "$T/fact.json" ;;
+        kept | kept_unread) jq -r '"  " + (.next // empty)' "$T/fact.json" ;;
         closed)
             jq -r '"  " + (.next // empty)' "$T/fact.json"
             echo "  Read it (koto decisions history $1), then: owed-answer.sh --session $SESSION --end $1 --reason <why>" ;;
@@ -742,7 +848,7 @@ ask)
     esac
     STATE=$(jq -r '.state // ""' "$T/key.json") LABEL=$(jq -r '.label // ""' "$T/key.json")
     case "$STATE" in
-        kept | withdrawn | closed | unconfirmed) refuse "$IDENTITY is $STATE, so it isn't asked again from here" ;;
+        kept | kept_unread | withdrawn | closed | unconfirmed) refuse "$IDENTITY is $STATE, so it isn't asked again from here" ;;
     esac
     TRIES=$(jq -r '.tries // 0' "$T/key.json") CAUSE=$(jq -r '.cause // ""' "$T/key.json")
     if [ "$GONE" = 0 ]; then
