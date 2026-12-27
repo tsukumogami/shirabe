@@ -323,11 +323,10 @@ PUSH_ONLY_MATRIX = (
 FLOOR_ONLY_MATRIX = (
     "${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'push')"
     " && '[\"ubuntu-latest\"]' || '[\"ubuntu-latest\", \"macos-latest\"]') }}")
-# The exception: check-skill-gate.yml's skill-gate slice keeps its
-# macOS leg on a ready pull request that changes skills/**, which the
-# workflow's skill-changes job reports as its `macos` output. Its two jobs,
-# the suites and the gate over them, are the only ones it covers, and the
-# output has to come from one of skill-changes' own steps: a literal there
+# The exception: check-skill-gate.yml's two parts keep their macOS legs
+# on a ready pull request that changes skills/**, which the workflow's
+# skill-changes job reports as its `macos` output. Those two jobs, the suites
+# and the checks beside them, are the only ones it covers, and the output has to come from one of skill-changes' own steps: a literal there
 # would turn the macOS leg on for every pull request.
 SKILL_GATE_WORKFLOW = "check-skill-gate.yml"
 SKILL_GATE_JOBS = ("skill-gate-suites", "skill-gate-checks")
@@ -450,8 +449,9 @@ def names_macos(value):
 
 # A runner reads as off macOS only when one of its labels pins another OS. A
 # label list with none ([self-hosted, arm64]) can land on a macOS runner.
-UBUNTU_LABEL = re.compile(r"^ubuntu-[A-Za-z0-9._-]+\Z")
 PINS_OTHER_OS = re.compile(r"^(?:ubuntu-.*|windows-.*|linux)$", re.I)
+# The whole runs-on of a job that is left out although its matrix names macOS.
+UBUNTU_LABEL = re.compile(r"^ubuntu-[A-Za-z0-9._-]+\Z")
 
 
 def runner_of(value, where):
