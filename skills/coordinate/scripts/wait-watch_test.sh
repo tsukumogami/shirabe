@@ -1085,7 +1085,7 @@ tells progress beta "waiting on $PULL/12"
 eq "one another holding links isn't offered" "$(u beta named "$PULL/20")" "$(untracked)"
 tells progress beta "PRs **acme/widgets#22**; [acme/widgets#23]($PULL/23), and
 acme/widgets#24"
-eq "of more than three the highest are named and the rest counted" \
+eq "of more than three the ones named last are named and the rest counted" \
     "$(u beta named "$PULL/24")$(u beta named "$PULL/23")$(u beta named "$PULL/22")untracked=beta why=named-more count=1|" "$(untracked)"
 lists '{"acme/widgets": [12, 20, 22, 23, 24]}'
 tells progress beta "closes acme/widgets#40, acme/widgets#41 and acme/widgets#42"

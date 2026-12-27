@@ -936,6 +936,10 @@ SAME=$(visit)
 case "$SAME" in 0*'"holdings"'*) ok "the visits below are compared by their facts" ;; *) bad "the visits below are compared by their facts" "$SAME" ;; esac
 eq "a visit keeps the open numbers of the host and of a holding's repository, with where the log stood" \
     "{\"acme/gadgets\":{\"at\":$AT,\"open\":[90]},\"acme/widgets\":{\"at\":$AT,\"open\":[41]}}" "$(OPEN_KEY)"
+# wait-watch.sh --check reads an entry by this text, so another field or order
+# there would make its lists hide nothing.
+grep -qF "\"acme/widgets\":{\"at\":$AT,\"open\":[41]}" "$KOTO_STORE/context/$S/coord/open_prs.json" \
+    && ok "  ... in the text wait-watch.sh --check reads" || bad "  ... in the text wait-watch.sh --check reads" "$(cat "$KOTO_STORE/context/$S/coord/open_prs.json")"
 eq "  ... with one list for each" "1 1" "$(grep -c 'pr list --repo acme/widgets ' "$GH_DB.calls") $(grep -c 'pr list --repo acme/gadgets ' "$GH_DB.calls")"
 grep -q 'pr list --repo acme/gadgets ' <<<"$(tail -n 1 "$GH_DB.calls")" \
     && ok "  ... the one the refresh had no reason for after every other read" || bad "  ... the one the refresh had no reason for after every other read" "$(calls)"
