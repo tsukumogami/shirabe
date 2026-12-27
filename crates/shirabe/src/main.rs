@@ -135,7 +135,8 @@ enum Commands {
     /// 2 usage, 3 koto missing or below the minimum, 4 koto refused,
     /// 5 cannot be presented or the answer does not count here as the owner's,
     /// 6 a koto call ran past its time bound or failed to answer, 7 an answer
-    /// koto recorded that did not read back, 8 a question no longer open.
+    /// koto recorded that did not read back, 8 a question no longer open,
+    /// 11 a question raised and open whose content could not be read back.
     Question(question::QuestionArgs),
     /// Read one koto session and print it as a dated, sourced document:
     /// `--session <name> --json`. Every fact carries the time of the record

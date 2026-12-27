@@ -28,7 +28,7 @@ standard error. `ruling` alone prints a plain line when it succeeds.
 | 8 | `render`, and `answer --relayed` of a kept entry whose reply can't be relayed: the question given is no longer open |
 | 9 | `render` in any form (`--person owner`, `--need`, named identities) or `answer`: no person is attending, where the question guard would deny a prompt (code `no_person_turn`); nothing is printed for a prompt and nothing is recorded. `ruling`: the latest turn isn't the owner's word on the unit, and nothing is recorded; `check` names the case ([below](#shirabe-question-ruling)) |
 | 10 | `answer` or `settle`: a koto read before the write didn't finish in time, so nothing was written and the answer is owed (`code: not_recorded`); the error carries the command that records it |
-| 11 | `raise`: koto stored the question and its content couldn't be read back; the question is open, so don't raise it again (`code: raised_unconfirmed`) |
+| 11 | `raise` and `provisional --review`: koto stored the question and its content couldn't be read back; the question is open, so don't raise it again (`code: raised_unconfirmed`) |
 
 A failure prints `{"v":1,"error":{"exit","code","field","check","message",...}}`,
 with `field` and `check` present only when known. Exit 11 also prints the
@@ -236,7 +236,9 @@ no question command and don't read the variable: the pre-action hook keeps its
   turns out to hold nothing, the message says it was removed and that running
   again is safe.
 - **A read after the command had written:** the same, history first.
-- **`raise`, once its `escalate` was recorded:** the message says whether the
+- **`raise`, stopped at its read-back:** it exits 11 and the question is open.
+  Don't raise it again and don't withdraw it.
+- **`raise`, stopped at its content write:** the message says whether the
   `escalate` was withdrawn. If it was, no question is open and raising it again
   is safe. If it couldn't be, the message gives the history to read and the
   `withdraw` to run first.
@@ -594,9 +596,10 @@ read it again; don't withdraw it for that. `provisional --review` exits 11 the
 same way, and keeps the attempt its question rests on.
 
 Content that reads back different is withdrawn, with exit 5
-(`code: content_mismatch`), and so is content koto answers twice that it doesn't
-hold. The error's `withdrawn` is false when the withdrawal failed too, and the
-question may still be open.
+(`code: content_mismatch`). So is content koto refuses to print because it
+doesn't match, and content koto answers twice that it doesn't hold. The error's
+`withdrawn` is false when the withdrawal failed too, and the question may still
+be open.
 
 ## `shirabe question pending`
 

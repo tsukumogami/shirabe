@@ -51,6 +51,7 @@
 #   open-fleet/<x>     the same for one position, ahead of open-fleet.json
 #   history/<key>      the JSON `decisions history <identity>` prints
 #   content/<key>      the bytes `decisions content read <identity>` prints
+#   write-unnamed      `decisions content write` answers without `question`
 #   other-content      the bytes it prints instead, whatever the identity
 #   answer.json        the JSON `decisions answer` (not a withdrawal) prints
 #   precedent.json     the JSON `decisions precedent` prints; with --label,
@@ -204,6 +205,12 @@ if [ -f "$D/blank" ]; then
             "${line%%|*}"*)
                 done_before=$(cat "$D/blanked-$n" 2>/dev/null || echo 0)
                 case "$line" in
+                    *"|after "*)
+                        if [ "$done_before" -lt "${line#*|after }" ]; then
+                            printf '%s' "$((done_before + 1))" > "$D/blanked-$n"
+                            continue
+                        fi
+                        ;;
                     *"|"*) [ "$done_before" -lt "${line#*|}" ] || continue ;;
                 esac
                 printf '%s' "$((done_before + 1))" > "$D/blanked-$n"
@@ -392,6 +399,7 @@ case "${1:-} ${2:-}" in
                 identity="sid-$session/$id"
                 mkdir -p "$D/content"
                 cp "$file" "$D/content/${identity/\//_}"
+                if [ -f "$D/write-unnamed" ]; then echo '{"v":1}'; exit 0; fi
                 printf '{"v":1,"session":"%s","id":"%s","question":"%s","packet":"x","bytes":%s,"prompt_header":"%s"}\n' \
                     "$session" "$id" "$identity" "$(wc -c < "$file" | tr -d ' ')" "$(header_of "$identity")"
                 ;;

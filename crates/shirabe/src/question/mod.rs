@@ -2037,6 +2037,20 @@ impl Drop for TempFile {
     }
 }
 
+/// The identity of the question `rec`, a recorded escalate `id`, holds.
+fn recorded_as(rec: &Value, id: &str) -> String {
+    let sid = rec
+        .pointer("/decision/session/id")
+        .and_then(Value::as_str)
+        .unwrap_or("<session id>");
+    format!("{sid}/{id}")
+}
+
+/// What a message says of a question whose withdrawal failed.
+fn not_withdrawn(named: &str) -> String {
+    format!("the question {named} could not be withdrawn and may still be open: read its history (`koto decisions history {named}`) before raising it again")
+}
+
 /// `raise`'s failure once its escalate `id` was recorded and a later call
 /// failed, with what became of the escalate. A withdrawn one leaves nothing
 /// open, so after a timeout the question can be raised again; one that may
@@ -2045,6 +2059,10 @@ fn cleaned_up(r: &koto::Refused, rec: &Value, in_: &str, id: &str, withdrawn: bo
     let mut f = Failure::koto(r)
         .with("withdrawn", json!(withdrawn))
         .with("id", json!(id));
+    let named = recorded_as(rec, id);
+    if !withdrawn {
+        f = f.with("identity", json!(named));
+    }
     let what = r.stopped.as_ref().unwrap_or(&f.message);
     let done = if withdrawn {
         "withdrawn"
@@ -2052,21 +2070,19 @@ fn cleaned_up(r: &koto::Refused, rec: &Value, in_: &str, id: &str, withdrawn: bo
         "left in place and could not be withdrawn"
     };
     let next = match (&r.stopped, withdrawn) {
-        (None, _) => String::new(),
+        (None, true) => String::new(),
+        (None, false) => {
+            f.message = format!("{what}; {}", not_withdrawn(&named));
+            return f;
+        }
         (Some(_), true) => format!(
             ", so no question is open and running the command again is safe. {}",
             koto::give_longer()
         ),
-        (Some(_), false) => {
-            let sid = rec
-                .pointer("/decision/session/id")
-                .and_then(Value::as_str)
-                .unwrap_or("<session id>");
-            format!(
-                ": read its history (`koto decisions history {sid}/{id}`) first, and while it is open withdraw it (`shirabe question withdraw {sid}/{id} --in {in_} --reason <why>`) before raising the question again. {}",
-                koto::give_longer()
-            )
-        }
+        (Some(_), false) => format!(
+            ": read its history (`koto decisions history {named}`) first, and while it is open withdraw it (`shirabe question withdraw {named} --in {in_} --reason <why>`) before raising the question again. {}",
+            koto::give_longer()
+        ),
     };
     f.message = format!("{what}; the escalate {id} was {done}{next}");
     f
@@ -2333,11 +2349,18 @@ fn record_question_with(
             &id,
             "shirabe question raise could not stage the content for koto",
         );
+        let named = recorded_as(&rec, &id);
+        let done = if withdrawn {
+            "the question was withdrawn".to_string()
+        } else {
+            not_withdrawn(&named)
+        };
         Failure::new(
             EXIT_KOTO_REFUSED,
             "content_write",
-            format!("the content could not be staged for koto ({e}); the question was withdrawn"),
+            format!("the content could not be staged for koto ({e}); {done}"),
         )
+        .with("identity", json!(named))
         .with("withdrawn", json!(withdrawn))
     })?;
     let path = file.0.to_string_lossy().to_string();
@@ -2373,26 +2396,28 @@ fn record_question_with(
         ReadBack::Same => {}
         ReadBack::Unread(r) => return Err(raised_unconfirmed(&r, &identity, in_, &id)),
         ReadBack::Different => {
-            let withdrawn = withdraw(in_, &id, "the stored content did not read back as written");
-            let sid = rec
-                .pointer("/decision/session/id")
-                .and_then(Value::as_str)
-                .unwrap_or("<session id>");
-            let named = if identity.is_empty() {
-                format!("{sid}/{id}")
+            let (named, what, why) = if identity.is_empty() {
+                (
+                    recorded_as(&rec, &id),
+                    "is not confirmed: its answer to the write names no question",
+                    "koto's answer to the content write named no question",
+                )
             } else {
-                identity
+                (
+                    identity,
+                    "does not read back as written",
+                    "the stored content did not read back as written",
+                )
             };
+            let withdrawn = withdraw(in_, &id, why);
             let done = if withdrawn {
                 "the question was withdrawn".to_string()
             } else {
-                format!("the question could not be withdrawn and may still be open: read its history (`koto decisions history {named}`) before raising it again")
+                not_withdrawn(&named)
             };
             return Err(Failure::unpresentable(
                 "content_mismatch",
-                format!(
-                    "the content koto stored for {named} does not read back as written; {done}"
-                ),
+                format!("the content koto stored for {named} {what}; {done}"),
             )
             .with("identity", json!(named))
             .with("withdrawn", json!(withdrawn)));

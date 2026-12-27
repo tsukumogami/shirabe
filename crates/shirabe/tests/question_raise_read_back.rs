@@ -34,6 +34,19 @@ fn raise(s: &Standin) -> std::process::Output {
     raise_with(s, &[])
 }
 
+fn need() -> Value {
+    json!({
+        "context": "Coordinated work is held.",
+        "problem": "It needs a token only you hold.",
+        "question": "Will you supply it?",
+        "need": "credential",
+        "needed": "the staging token",
+        "ground": "A secret only its holder can supply.",
+        "waiting": [],
+        "label": "credential staging-token"
+    })
+}
+
 fn count(s: &Standin, prefix: &str) -> usize {
     s.log().iter().filter(|l| l.starts_with(prefix)).count()
 }
@@ -116,6 +129,20 @@ fn a_content_write_that_printed_nothing_is_withdrawn() {
     assert_eq!(count(&s, READ), 0, "{:?}", s.log());
 }
 
+/// koto answered the write and named no question: not a confirmed one.
+#[test]
+fn a_content_write_that_named_no_question_is_withdrawn() {
+    let s = Standin::new();
+    s.write("write-unnamed", "");
+    let out = raise(&s);
+    assert_eq!(out.status.code(), Some(5), "{out:?}");
+    assert_eq!(withdrawals(&s), 1, "{:?}", s.log());
+    assert_eq!(count(&s, READ), 0, "{:?}", s.log());
+    let j = json(&out.stdout);
+    let m = j["error"]["message"].as_str().unwrap();
+    assert!(m.contains("names no question"), "{m}");
+}
+
 #[test]
 fn content_koto_says_is_not_what_was_stored_is_withdrawn() {
     let s = Standin::new();
@@ -152,17 +179,56 @@ fn not_found_after_a_read_that_gave_nothing_leaves_the_question_open() {
     assert_eq!(count(&s, READ), 2, "{:?}", s.log());
 }
 
+/// The other order: only the second read gives nothing.
+#[test]
+fn no_answer_after_not_found_leaves_the_question_open() {
+    let s = Standin::new();
+    s.write("blank", format!("{READ}|after 1\n"));
+    s.write("fail", format!("{READ}|decision_not_found|no content\n"));
+    assert_left_open(&s, &raise(&s));
+    assert_eq!(count(&s, READ), 2, "{:?}", s.log());
+}
+
+/// An anchor the command opened holds the question, so it stays, and the
+/// output names the reference the question carries.
+#[test]
+fn a_question_left_open_keeps_the_session_the_command_opened() {
+    let s = Standin::new();
+    s.write("blank", format!("{READ}\n"));
+    let file = s.file("need.json", need().to_string());
+    let url = "https://github.com/acme/widgets/pull/12";
+    let out = s
+        .cmd(&["raise", "--content", &file, "--about", url])
+        .env("CLAUDE_CODE_SESSION_ID", "harness-1")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(EXIT_LEFT_OPEN), "{out:?}");
+    let j = json(&out.stdout);
+    assert_eq!(j["error"]["session"], json!("anchor-harness-1"), "{j}");
+    assert_eq!(j["error"]["about"], json!(url), "{j}");
+    assert!(j["error"].get("anchor_removed").is_none(), "{j}");
+    assert_eq!(count(&s, "session cleanup"), 0, "{:?}", s.log());
+}
+
 #[test]
 fn a_question_that_could_not_be_withdrawn_is_named_as_maybe_open() {
-    let s = Standin::new();
-    s.write(
-        "fail",
-        format!("{READ}|decision_not_found|no content\ndecisions answer\n"),
-    );
-    let out = raise(&s);
-    assert_eq!(out.status.code(), Some(5), "{out:?}");
+    for (first, exit) in [
+        (format!("{READ}|decision_not_found|no content"), 5),
+        ("decisions content write".to_string(), 4),
+    ] {
+        let s = Standin::new();
+        s.write("fail", format!("{first}\ndecisions answer\n"));
+        assert_maybe_open(&raise(&s), exit);
+    }
+}
+
+#[track_caller]
+fn assert_maybe_open(out: &std::process::Output, exit: i32) {
+    assert_eq!(out.status.code(), Some(exit), "{out:?}");
     let j = json(&out.stdout);
+    assert_eq!(j["error"]["withdrawn"], json!(false), "{j}");
     let identity = j["error"]["identity"].as_str().unwrap();
+    assert!(identity.starts_with("sid-solo/"), "{j}");
     let m = j["error"]["message"].as_str().unwrap();
     assert!(
         m.contains(identity) && m.contains("may still be open"),
@@ -268,17 +334,7 @@ fn pending_lists_the_question_as_unread_until_its_content_reads() {
 fn recheck_of_the_question_neither_withdraws_nor_stamps_it() {
     let s = Standin::new();
     s.write("blank", format!("{READ}\n"));
-    let need = json!({
-        "context": "Coordinated work is held.",
-        "problem": "It needs a token only you hold.",
-        "question": "Will you supply it?",
-        "need": "credential",
-        "needed": "the staging token",
-        "ground": "A secret only its holder can supply.",
-        "waiting": [],
-        "label": "credential staging-token"
-    });
-    let file = s.file("need.json", need.to_string());
+    let file = s.file("need.json", need().to_string());
     let out = s
         .cmd(&["raise", "--in", "solo", "--content", &file])
         .output()
