@@ -36,7 +36,8 @@ the marker cargo writes in it, and any `node_modules`), and lists each one it
 left out, with its size, in the archive's `SKIPPED`. Before the ask it writes
 the unit's cost entry into the coordinator's record (`unit-cost.md`), which
 can make the pass run up to two minutes longer and never changes its exit code
-or last line.
+or last line. Asking koto for the decisions of each session involved can take
+up to a minute per session when koto's store is slow.
 
 Then it asks niwa once, `niwa cleanup --json`, about the one instance, and
 niwa's own answer decides: removed, held or could not check. The script never

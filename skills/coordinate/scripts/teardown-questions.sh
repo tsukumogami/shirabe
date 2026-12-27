@@ -349,6 +349,7 @@ listed_whole() {
         124) why="took longer than $LIST_SECS seconds and was stopped" ;;
         4) why="ran into koto's own time limit" ;;
         2)
+            # dc_with_deadline's own 2, when it can't make its file, has no answer.
             if [ ! -s "$T/list.json" ]; then why="printed nothing, or could not be given a time limit"
             elif jq -e '.field == "format"' "$T/list.json" >/dev/null 2>>"$T/jq.err"; then why="isn't a command this koto knows"
             else why="failed"; fi ;;
@@ -438,6 +439,8 @@ while IFS= read -r q; do
         at_dispatcher "$id"
         rc=$?
         [ "$rc" != 1 ] || { to_link "$raiser" "$id"; rc=$?; }
+        # Read for the sessions the question passed through, which are listed
+        # below, and to refuse on an entry koto can't read.
         [ "$rc" != 0 ] || read_history "$id" || rc=1
         if [ "$rc" != 0 ]; then
             say "left $id waiting on $addr: $WHY"

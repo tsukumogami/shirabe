@@ -343,7 +343,8 @@
 # ${XDG_DATA_HOME:-$HOME/.local/share}/teardown-archive), TEARDOWN_FETCH_SECS
 # (each GitHub read's bound, default 8), TEARDOWN_CAPTURE_SECS (the cost
 # capture's bound, default 120), TEARDOWN_LIST_SECS (each
-# `decisions list` in teardown-questions.sh, default 60), TEARDOWN_CONFIRM_SECS (confirm's archive
+# `decisions list` in teardown-questions.sh, default 60, at most 110: above that
+# every pass refuses), TEARDOWN_CONFIRM_SECS (confirm's archive
 # read's bound, default 15), KOTO_REQUESTS (koto's request store, default
 # $HOME/.koto/requests, where the retired event's request is looked up).
 # bash 3.2.

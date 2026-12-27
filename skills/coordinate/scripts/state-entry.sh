@@ -596,7 +596,8 @@ s_entries() {
 # the first in sequence, and each key asked for has its read's exit status
 # checked. An entry koto answers with nothing is an empty line, not a failure.
 # TAKEN is how many are read, READ_KEYS keeps their keys, and $WD/entry-<i>.out
-# what the i-th one's read gave: s_not_json goes back over all three.
+# what the i-th one's read gave: s_not_json and s_no_empty go back over all
+# three.
 LIST_READS=8
 s_read_entries() {
     local k sent=0
