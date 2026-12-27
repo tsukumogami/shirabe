@@ -2,7 +2,8 @@
 # shared by scripts/review-events.sh (which records a round's verdicts),
 # scripts/doc-events.sh (whose `fix --answers jury_fail` reads the FAIL
 # entries a fix answers) and skills/design/scripts/accept-design.sh (which
-# decides on them, with rv_seats_of and rv_block). references/review-verdicts.md describes the block.
+# decides on them, with rv_seats_of and rv_block). references/review-verdicts.md
+# describes the block.
 #
 # Sourced, never run. A caller of rv_entries or rv_registered sets PROG and
 # PLUGIN_ROOT and sources scripts/lib/doc-session.sh first (for ds_notice).

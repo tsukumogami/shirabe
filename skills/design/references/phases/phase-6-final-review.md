@@ -521,10 +521,11 @@ repository's permanent git history, so private content must not be included:
 > customer identifiers, or content you intend to keep private.
 
 **Description field:** Ground the recommendation in the step 6.2 consolidated
-feedback and the re-reads of 6.4a, optional remarks included -- name which reviewers raised findings, what was applied, and any
-residual concern left standing (e.g., "Architecture cleared after the two
-applied fixes; security flagged the token path as
-worth revisiting post-merge but not blocking. Recommending Approved."). If a
+feedback and the re-reads of 6.4a, optional remarks included. Name which
+reviewers raised findings, what was applied, and any residual concern left
+standing (e.g., "Architecture cleared after the two applied fixes; security
+flagged the token path as worth revisiting post-merge but not blocking.
+Recommending Approved."). If a
 residual finding makes acceptance the weaker call, recommend Continue-revising
 instead and cite the finding that drove it.
 

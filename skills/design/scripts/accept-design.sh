@@ -235,14 +235,14 @@ QUESTION='def question: .rule_id + (if (.section // "document") == "document" th
 
 # verdict_of <report> <failed-out>: prints pass, fail or unreadable, and
 # writes the questions the report failed. It leaves the block it read in
-# $WORK/block, until the next call. A block the file opens
-# last and never closes is unreadable, even with a complete one before it, and
-# so is one with another fence or verdict after its last block: that may be the
-# real one, written wrong.
+# $WORK/block, until the next call. A block the file opens and never closes is
+# unreadable, even with a complete one before it, and so is a file with a
+# second block, or with another fence or verdict after its block: neither says
+# which one the reviewer meant, and one of them may be a FAIL.
 verdict_of() {
     local rc=0
     : > "$2" || scratch
-    awk '/^```review-verdicts[ \t]*$/ { open = 1; after = 0; next }
+    awk '/^```review-verdicts[ \t]*$/ { if (seen || open) after = 1; open = 1; next }
          open && /^```[ \t]*$/ { open = 0; seen = 1; next }
          seen && !open && /```|~~~|"verdict"/ { after = 1 }
          END { exit (open || after) }' "$1" || rc=$?
@@ -255,7 +255,8 @@ verdict_of() {
     # -s, since without it jq answers for the last value only, and a block with
     # more than one would hide what the ones before it say.
     if ! jq -s -e 'length == 1 and (.[0] | type == "array" and length > 0 and all(.[];
-            type == "object" and (.rule_id | type) == "string" and (.verdict == "PASS" or .verdict == "FAIL")))' "$WORK/block" >/dev/null; then
+            type == "object" and (.rule_id | type) == "string"
+            and (.section // "document" | type) == "string" and (.verdict == "PASS" or .verdict == "FAIL")))' "$WORK/block" >/dev/null; then
         echo unreadable
         return 0
     fi
@@ -466,8 +467,10 @@ accept)
     STATUS=$(awk 'NR == 1 && $0 != "---" { exit } NR > 1 && $0 == "---" { exit }
                   /^status:/ { sub(/^status:[ \t]*/, ""); sub(/[ \t]+$/, ""); print; exit }' "$DOC") || die "cannot read $DOC"
     case "$STATUS" in
+        # Accepted already: a run stopped before its commit runs this again.
         Proposed|Accepted) ;;
-        *) say "refused: the frontmatter status of $DOC is '$STATUS', not Proposed; step 6.5 writes it"; exit 1 ;;
+        Draft) say "refused: the frontmatter status of $DOC is 'Draft', not Proposed; step 6.5 writes it"; exit 1 ;;
+        *) say "refused: the frontmatter status of $DOC is '$STATUS'; only a Proposed design is accepted"; exit 1 ;;
     esac
     shirabe transition "$DOC" Accepted || die "shirabe could not set $DOC to Accepted"
     say "accepted: $DOC"

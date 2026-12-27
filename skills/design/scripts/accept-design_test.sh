@@ -116,7 +116,9 @@ EOF
 }
 
 # round <architecture verdict> <security verdict>: both reviews on record, on
-# the text as it stands, the way steps 6.1 and 6.2 leave them.
+# the text as it stands, the way steps 6.1 and 6.2 leave them. It does without
+# the script where there is none: on the code before the fix, the first case
+# has to fail on what step 6.8 does, not here.
 round() {
     local d="$WORKDIR/reviews"
     rm -rf "$d"; mkdir -p "$d"
@@ -452,6 +454,12 @@ ok "  and the design stays refused" eval '[ "$RC" -ne 0 ] && status_is Proposed'
 
 { review rs-051:PASS; printf '\n  ```review-verdicts json\n  [{"rule_id": "rs-052", "verdict": "FAIL"}]\n  ```\n'; } > "$WORKDIR/bad"
 bad "a later block with a wrong fence isn't passed over"
+{ review rs-051:FAIL; echo; review rs-051:PASS; } > "$WORKDIR/bad"
+bad "a second block doesn't hide a failed one before it"
+{ printf '```review-verdicts\n[{"rule_id": "rs-051", "verdict": "FAIL"}]\n'; review rs-051:PASS; } > "$WORKDIR/bad"
+bad "  nor one that was never closed"
+printf '```review-verdicts\n[{"rule_id": "rs-051", "section": 3, "verdict": "PASS"}]\n```\n' > "$WORKDIR/bad"
+bad "a section that isn't a string isn't one"
 { review rs-051:PASS; printf '\nThat is all.\n'; } > "$WORKDIR/good"
 round PASS PASS
 dct_put "$S" "$SEC" < "$WORKDIR/good"
@@ -660,20 +668,22 @@ try() {
     echo "$rc" > "$t/rc"
 }
 
-# went_on <n>: whether that run neither stopped as undecided, with the design
-# not Accepted, nor said that it's the verdict it can't read, nor ended in
-# every way like the undisturbed one.
-went_on() {
-    local t="$SWEEP/try-$1"
-    if [ "$(cat "$t/rc")" -eq 2 ]; then
-        grep -qx "status: Accepted" "$t/after/repo/$DOC" || return 1
+# held <n>: whether that run ended in one of the three ways it may:
+#   - undecided (2), and the design isn't Accepted;
+#   - refused, saying that it's the verdict it can't read, when jq failed;
+#   - in every way like the undisturbed run, so the failure changed nothing.
+held() {
+    local t="$SWEEP/try-$1" rc
+    rc=$(cat "$t/rc")
+    if [ "$rc" -eq 2 ]; then
+        ! grep -qx "status: Accepted" "$t/after/repo/$DOC"
+        return
+    fi
+    if [ "$rc" -eq 1 ] && [ "$(cat "$t/failed")" = jq ] \
+        && grep -qE "verdict can't be read|block that can be read" "$t/said"; then
         return 0
     fi
-    if [ "$(cat "$t/rc")" -eq 1 ] && [ "$(cat "$t/failed")" = jq ] \
-        && grep -qE "verdict can't be read|block that can be read" "$t/said"; then
-        return 1
-    fi
-    ! { [ "$(cat "$t/rc")" -eq "$(cat "$SWEEP/try-0/rc")" ] && diff -r "$SWEEP/try-0/after" "$t/after" >/dev/null 2>&1; }
+    [ "$rc" -eq "$(cat "$SWEEP/try-0/rc")" ] && diff -r "$SWEEP/try-0/after" "$t/after" >/dev/null 2>&1
 }
 
 # each_call_fails <label> <exit> <subcommand> [<option>...]: <exit> is what the
@@ -693,7 +703,7 @@ each_call_fails() {
     n=0
     while [ "$n" -lt "$calls" ]; do
         n=$((n + 1))
-        ! went_on "$n" || wrong="$wrong $n:$(cat "$SWEEP/try-$n/failed" 2>/dev/null)"
+        held "$n" || wrong="$wrong $n:$(cat "$SWEEP/try-$n/failed" 2>/dev/null)"
     done
     ok "$label ($calls calls${wrong:+; went on after$wrong})" \
         eval '[ "$(cat "$SWEEP/try-0/rc")" -eq "$want" ] && [ "$calls" -gt 5 ] && [ -z "$wrong" ]'
