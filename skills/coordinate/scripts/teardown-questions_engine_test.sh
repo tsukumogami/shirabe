@@ -812,7 +812,7 @@ out_of_reach() {
     owner_asks "$2"
     tq "$2" seen
     history_of "$QS" "$T/s.after"
-    [ "$RC" -eq 1 ] && grep -F "left $AQI waiting on person:owner: koto doesn't list it at coord" "$T/tq.out" | grep -F "$3" | grep -qF "$WAIT $AQI, act on it, then run the teardown again" \
+    [ "$RC" -eq 1 ] && grep -F "left $AQI waiting on person:owner: koto doesn't list it at coord" "$T/tq.out" | grep -F "$3" | grep -F "$WAIT $AQI, act on it, then run the teardown again" >/dev/null \
         && [ ! -s "$T/links" ] && cmp -s "$T/s.before" "$T/s.after" && on_list "$AQI" \
         && pass "$1: refuses with nothing linked or carried, saying why and what to do" \
         || fail "$1, exit $RC, links $(cat "$T/links"): $(cat "$T/tq.out" "$T/tq.err")"
