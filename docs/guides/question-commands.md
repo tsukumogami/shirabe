@@ -28,9 +28,11 @@ standard error. `ruling` alone prints a plain line when it succeeds.
 | 8 | `render`, and `answer --relayed` of a kept entry whose reply can't be relayed: the question given is no longer open |
 | 9 | `render` in any form (`--person owner`, `--need`, named identities) or `answer`: no person is attending, where the question guard would deny a prompt (code `no_person_turn`); nothing is printed for a prompt and nothing is recorded. `ruling`: the latest turn isn't the owner's word on the unit, and nothing is recorded; `check` names the case ([below](#shirabe-question-ruling)) |
 | 10 | `answer` or `settle`: a koto read before the write didn't finish in time, so nothing was written and the answer is owed (`code: not_recorded`); the error carries the command that records it |
+| 11 | `raise`: koto stored the question and its content couldn't be read back; the question is open, so don't raise it again (`code: raised_unconfirmed`) |
 
 A failure prints `{"v":1,"error":{"exit","code","field","check","message",...}}`,
-with `field` and `check` present only when known.
+with `field` and `check` present only when known. Exit 11 also prints the
+question's `identity` beside `error`, where a raise that succeeded prints it.
 
 Every koto call but the combined read is bounded at 10 seconds. That one has
 25 by default in `pending` and `render --person owner`, and 80 in `answer`,
@@ -42,9 +44,10 @@ for reads that share a limit grow with it.
 A call still running then has taken longer than shirabe waits and is
 stopped; the command exits 6 with a message naming the koto
 command and writes nothing further. There are six exceptions. `raise`: once
-the `escalate` is recorded, a timeout on the content write or its read-back
-withdraws the `escalate`, as a failed content write does, and the error
-carries `withdrawn`. `answer` and `settle`: a read before the write that
+the `escalate` is recorded, a timeout on the content write withdraws the
+`escalate`, as any failed content write does, and the error carries
+`withdrawn`; one on the read-back exits 11 and leaves the question open.
+`answer` and `settle`: a read before the write that
 stops on time exits 10 rather than 6,
 as [When a read is slow](#when-a-read-is-slow) says. `render --person owner`:
 a question whose reads stop is named unread and the rest are presented.
@@ -579,6 +582,21 @@ wasn't read. When this machine's own read fails, nothing is recorded.
 The writes come in koto's order: the `escalate` first, then the content, then
 a read-back. When the content write fails, `raise` withdraws the `escalate` it
 just recorded, with a reason naming the failed write, and exits 4.
+
+When the read-back fails, `raise` reads once more, unless the first read ran
+past its time bound. If the content still can't be read, the question is open
+and `raise` exits 11 (`code: raised_unconfirmed`) with its identity. Don't raise
+it again: without `--key`, nothing ties the second question to the first, so
+look for the open one with `shirabe question pending` first. With `--key`, a
+second raise is refused and names it. `pending` lists it under
+`unread_questions` until its content can be read. If it's still there later,
+read it again; don't withdraw it for that. `provisional --review` exits 11 the
+same way, and keeps the attempt its question rests on.
+
+Content that reads back different is withdrawn, with exit 5
+(`code: content_mismatch`), and so is content koto answers twice that it doesn't
+hold. The error's `withdrawn` is false when the withdrawal failed too, and the
+question may still be open.
 
 ## `shirabe question pending`
 

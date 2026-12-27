@@ -115,13 +115,14 @@ printf '%s\n' '#!/usr/bin/env bash' \
 chmod +x "$T/bin/shirabe"
 # koto, refusing the content of the question named in $T/refused, if any, as
 # koto refuses incomplete content, for the reason in $T/refused-why, or, when that
-# is `empty`, answering with nothing and exit 0; every other call goes to the
-# real one.
+# is `empty`, answering with nothing and exit 0. While $T/unread exists every
+# content read answers that way. Every other call goes to the real one.
 REAL_KOTO=$(command -v koto)
 : > "$T/refused"
 echo content_mismatch > "$T/refused-why"
 cat > "$T/bin/koto" <<EOF
 #!/usr/bin/env bash
+if [ "\${1:-} \${2:-} \${3:-}" = "decisions content read" ] && [ -e "$T/unread" ]; then exit 0; fi
 if [ "\${1:-} \${2:-} \${3:-}" = "decisions content read" ] && [ -s "$T/refused" ]; then
     for a in "\$@"; do
         if [ "\$a" = "\$(cat "$T/refused")" ]; then
@@ -247,7 +248,7 @@ FIXREPO="$T/repo"
 mkdir -p "$FIXREPO/docs/plans"
 (cd "$FIXREPO" && git init -q . && git config user.email t@example.com && git config user.name t \
     && git commit -q --allow-empty -m init) > /dev/null 2>&1
-for s in t u v w fresh; do
+for s in t u v w x fresh; do
     printf -- '---\nschema: plan/v1\nstatus: Active\nexecution_mode: single-pr\n---\n\n# PLAN: %s\n' "$s" \
         > "$FIXREPO/docs/plans/PLAN-$s.md"
 done
@@ -453,6 +454,36 @@ if [ ! -e "$SHIRABE_STATE_DIR/execute-carry/execute-u.retire.json" ]; then
 else
     fail "resumed: the snapshot is left behind"
 fi
+
+# --- a carry whose raised questions can't be read back --------------------------------------------
+
+stall x || finish
+submit execute-x.c '{"r":"ok"}'
+koto next execute-x --no-cleanup > /dev/null 2>&1
+: > "$T/raise-fails"
+open '["docs/plans/PLAN-x.md","--retire-stalled"]'
+rm -f "$T/raise-fails"
+eq "unread: the carry is left for the next open" "70 failed=retire" "$RC $(grep -x 'failed=retire' <<<"$OUT")"
+: > "$T/unread"
+open '["docs/plans/PLAN-x.md"]'
+rm -f "$T/unread"
+eq "unread: exit 0" 0 "$RC"
+has_line "unread: both questions are carried" "carried_questions=2" "$OUT"
+eq "unread: a and b are parked, open" "a open b open" \
+    "$(bash "$P/skills/execute/scripts/park.sh" list execute-x 2>&1 | awk '{ printf "%s%s %s", (NR > 1 ? " " : ""), $1, $3 }')"
+eq "unread: retired_batch.json names the two questions now open" \
+    "$(bash "$P/skills/execute/scripts/park.sh" list execute-x 2>&1 | awk '{ print $2 }' | sort | tr '\n' ' ')" \
+    "$(koto context get execute-x retired_batch.json | jq -r '.questions[].to' | sort | tr '\n' ' ')"
+if [ ! -e "$SHIRABE_STATE_DIR/execute-carry/execute-x.retire.json" ]; then
+    pass "unread: nothing is left to carry"
+else
+    fail "unread: the snapshot is left behind"
+fi
+OPEN_BEFORE=$(owner_open)
+open '["docs/plans/PLAN-x.md"]'
+eq "unread, second open: exit 0" 0 "$RC"
+case "$OUT" in *carried_questions=*) fail "unread, second open: questions were carried again: [$OUT]" ;; *) pass "unread, second open: nothing is carried again" ;; esac
+eq "unread, second open: the same questions are open" "$OPEN_BEFORE" "$(owner_open)"
 
 # --- a question whose stored content koto refuses as incomplete ---------------------------------
 

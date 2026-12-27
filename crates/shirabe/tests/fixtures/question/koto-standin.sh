@@ -51,6 +51,7 @@
 #   open-fleet/<x>     the same for one position, ahead of open-fleet.json
 #   history/<key>      the JSON `decisions history <identity>` prints
 #   content/<key>      the bytes `decisions content read <identity>` prints
+#   other-content      the bytes it prints instead, whatever the identity
 #   answer.json        the JSON `decisions answer` (not a withdrawal) prints
 #   precedent.json     the JSON `decisions precedent` prints; with --label,
 #                      precedent/<label>.json when it exists (default: none)
@@ -76,6 +77,10 @@
 #   slow               one line per call prefix that answers late,
 #                      "<prefix>|<seconds>": the call sleeps that long, then
 #                      answers as usual; the first matching line counts
+#   blank              one line per call prefix that prints nothing and exits
+#                      0, "<prefix>" for every call or "<prefix>|<n>" for its
+#                      first <n>, after which it answers as usual
+#   blanked-<line>     written by the stand-in: how many the line has blanked
 #   meet               one line per call prefix whose calls wait for each
 #                      other, "<prefix>|<n>": a call waits until <n> calls of
 #                      that prefix are running at once, and from then on every
@@ -188,6 +193,24 @@ if [ -f "$D/slow" ]; then
                 ;;
         esac
     done < "$D/slow"
+fi
+
+if [ -f "$D/blank" ]; then
+    n=0
+    while IFS= read -r line || [ -n "$line" ]; do
+        n=$((n + 1))
+        [ -n "$line" ] || continue
+        case "$*" in
+            "${line%%|*}"*)
+                done_before=$(cat "$D/blanked-$n" 2>/dev/null || echo 0)
+                case "$line" in
+                    *"|"*) [ "$done_before" -lt "${line#*|}" ] || continue ;;
+                esac
+                printf '%s' "$((done_before + 1))" > "$D/blanked-$n"
+                exit 0
+                ;;
+        esac
+    done < "$D/blank"
 fi
 
 if [ -f "$D/meet" ]; then
@@ -373,6 +396,7 @@ case "${1:-} ${2:-}" in
                     "$session" "$id" "$identity" "$(wc -c < "$file" | tr -d ' ')" "$(header_of "$identity")"
                 ;;
             read)
+                [ ! -f "$D/other-content" ] || { cat "$D/other-content"; exit 0; }
                 key="${4/\//_}"
                 [ -f "$D/content/$key" ] || refuse decision_not_found "no content for $4"
                 cat "$D/content/$key"
