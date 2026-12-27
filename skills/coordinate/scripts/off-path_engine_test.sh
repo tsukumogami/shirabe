@@ -79,9 +79,10 @@ exec "$OP_GH" "$@"
 EOF
 chmod +x "$X"/*
 export NIWA="$X/niwa" CLAUDE_CLI="$X/claude" GH="$X/gh" OP_GH="$T/bin/gh" OP_MC="$BT_MC" OP_NIWA_LIST="$T/niwa-list"
-# The worker's own koto session survives the removal, and names the instance
-# path, so the teardown recovers it; its last event is long past.
-export TEARDOWN_KOTO_SESSIONS="$T/worker-koto"
+# The worker's own koto session survives the removal in koto's store, and names
+# the instance path, so the teardown finds it and asks koto for its open
+# questions; its last event is long past.
+export TEARDOWN_KOTO_SESSIONS="$KOTO_HOME/sessions"
 # The instance directory niwa names <workspace>+<topic>-<8 hex>, assembled.
 HX=1a2b3c4d
 INST="$T/work/tsuku+feat_1-$HX"

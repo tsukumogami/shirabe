@@ -703,6 +703,17 @@ expect "row 8 expected head none" "awaiting:head-moved" --repo o/r --pr 7 --merg
 new_case r8-differs
 expect "row 8 expected head differs" "awaiting:head-moved" --repo o/r --pr 7 --merge true --expected-head "$OTHER"
 
+# The judged head comes before every row that reads checks or merge state, and
+# after the ones that say the pull request is over.
+new_case judged-same
+expect "the judged head is the PR's" "awaiting:merge-not-requested" --repo o/r --pr 7 --merge false --expected-head "$HEAD" --judged-head "$HEAD"
+new_case judged-differs; fixture checks '[{"name":"build","bucket":"pending"}]'
+expect "the judged head differs, checks pending" "unjudged:head-moved" --repo o/r --pr 7 --merge false --expected-head "$HEAD" --judged-head "$OTHER"
+new_case judged-none
+expect "no judged head, checks green" "unjudged:head-moved" --repo o/r --pr 7 --merge true --expected-head "$HEAD" --judged-head none
+new_case judged-bad
+expect_usage "a malformed judged head" --repo o/r --pr 7 --merge true --expected-head "$HEAD" --judged-head abc
+
 new_case r9; fixture checks '[]'; fixture rules '[]'; age 600
 expect "row 9 no checks after the grace window" "awaiting:no-checks"
 

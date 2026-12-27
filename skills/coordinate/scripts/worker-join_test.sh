@@ -24,7 +24,10 @@
 # request out of the candidates, makes one list per repository and one view
 # per linked pull request the list leaves out, and reads stale on a failed,
 # empty, late or thousand-row list, a failed view, a spent budget or a step
-# never opened. wj_orphans lists the rows whose parent fields name the
+# never opened. wj_open_prs takes the open numbers from the refresh's lists,
+# lists each other repository once, never one the refresh tried, leaves out
+# one whose list failed, came late, was cut short or had no budget left, and
+# reads a missing or broken lists file as none. wj_orphans lists the rows whose parent fields name the
 # manager's dispatch id or session id and that no holding pairs with (by kept
 # dispatch id, instance name or session name, or by topic), each the identity
 # its row gives, and none without a manager id that holds its shape.
@@ -520,6 +523,62 @@ OUT=$(
     jq -r '[.[] | .verdict] | join(" ")' "$T/refresh.json"
 )
 eq "a step never opened reads stale" "stale stale" "$OUT"
+# wj_open_prs, for the names wait-watch.sh --check shows (shirabe#3452).
+# open_prs <holdings-json> <repos-json>: its output after a refresh, in one step.
+open_prs() {
+    (
+        . "$HERE/worker-join.sh"
+        wj_open "$T" || exit 1
+        wj_pr_refresh "$1" '["acme/widgets", "acme/gadgets"]' "$T/refresh.json" || exit 1
+        [ -z "${SPEND:-}" ] || WJ_START=$((WJ_START - SPEND))
+        [ -z "${LISTS+x}" ] || printf '%s' "$LISTS" > "$T/refresh.json.lists"
+        wj_open_prs "$T/refresh.json.lists" "$2" "$T/open.json" || { echo "exit $?"; exit 1; }
+        jq -cS . "$T/open.json"
+    )
+}
+lists_made() { grep -c "pr list --repo $1 " "$GH_DB.calls"; }
+WIDGETS='"acme/widgets":[41,43,46,47,48,49,50,52,53]'
+gpr 90 OPEN feat/j '{"repo": "acme/gadgets"}'; gpr 91 CLOSED feat/k '{"repo": "acme/gadgets"}'
+H1="[$(gh_hold w feat/a "$(cell 41)")]"
+BLANK_G="[$(gh_hold w '' '' '{"repo": "acme/gadgets"}')]"
+reset_calls
+eq "wj_open_prs: the refresh's lists give each repository's open numbers" "{$WIDGETS}" "$(open_prs "$H1" '["acme/widgets"]')"
+eq "  ... with no list of its own" 1 "$(lists_made acme/widgets)"
+reset_calls
+eq "a repository the refresh had no reason to list is listed too, keyed in lower case" "{\"acme/gadgets\":[90],$WIDGETS}" \
+    "$(open_prs "$H1" '["acme/widgets", "acme/gadgets", "Acme/Gadgets"]')"
+eq "  ... once, however it is written" "1 1" "$(lists_made acme/widgets) $(grep -ci 'pr list --repo acme/gadgets ' "$GH_DB.calls")"
+eq "  ... with its own open numbers only" '{"acme/gadgets":[90]}' "$(open_prs "$BLANK_G" '["acme/gadgets"]')"
+gpr 92 CLOSED feat/l '{"repo": "acme/empty"}'
+eq "a repository with nothing open has an empty list, not a missing one" '{"acme/empty":[]}' "$(open_prs '[]' '["acme/empty"]')"
+db '.fail = [{match: "pr list --repo acme/widgets", rc: 1, stderr: "gh: Server Error (HTTP 502)"}]'
+reset_calls
+eq "a list the refresh failed to read leaves that repository out, the others kept" '{"acme/gadgets":[90]}' \
+    "$(open_prs "$H1" '["acme/widgets", "acme/gadgets"]')"
+eq "  ... and isn't read again" 1 "$(lists_made acme/widgets)"
+db '.fail = [{match: "pr list --repo acme/gadgets", rc: 1, stderr: "gh: Server Error (HTTP 502)"}]'
+eq "an extra list that fails leaves its repository out" "{$WIDGETS}" "$(open_prs "$H1" '["acme/gadgets", "acme/widgets"]')"
+db '.fail = [{match: "pr list --repo acme/gadgets", rc: 0, stderr: ""}]'
+eq "  ... as does one that prints nothing" "{$WIDGETS}" "$(open_prs "$H1" '["acme/gadgets", "acme/widgets"]')"
+db '.fail = []'
+START=$(date +%s)
+eq "an extra list past COORD_READ_DEADLINE leaves its repository out" "{$WIDGETS}" \
+    "$(GH_SLEEP_MATCH="pr list --repo acme/gadgets" GH_SLEEP_SECS=20 COORD_READ_DEADLINE=1 open_prs "$H1" '["acme/gadgets", "acme/widgets"]')"
+[ $(($(date +%s) - START)) -lt 10 ] && ok "  ... and the deadline stops it" || bad "  ... and the deadline stops it" "took $(($(date +%s) - START))s"
+reset_calls
+eq "with the step's budget spent, no extra list is made" "{$WIDGETS} 0" \
+    "$(SPEND=30 COORD_READ_BUDGET=20 open_prs "$H1" '["acme/gadgets", "acme/widgets"]') $(lists_made acme/gadgets)"
+for LISTS in '' 'not json' '[1]' '{} {}'; do
+    eq "a lists file holding '$LISTS' is read as none: each repository is listed" '{"acme/gadgets":[90]}' "$(open_prs "$H1" '["acme/gadgets"]')"
+done
+unset LISTS
+OUT=$(. "$HERE/worker-join.sh"; wj_open "$T" || exit 1; wj_open_prs "$T/no-such-file" '["acme/gadgets"]' "$T/open.json"; echo "$? $(cat "$T/open.json")")
+eq "  ... and so is a missing one" '0 {"acme/gadgets":[90]}' "$OUT"
+eq "repositories that aren't a JSON array of names read 2" "exit 2 exit 2" "$(open_prs '[]' '{}') $(open_prs '[]' '[7]')"
+db '.prs += [range(1000) | {repo: "acme/gadgets", number: (2000 + .), title: "w", body: "", state: "OPEN", isDraft: false,
+    isCrossRepository: false, baseRefName: "main", headRefName: "other/\(.)", headRefOid: $h, author: "alice", editor: null}]' --arg h "$SHA_HEAD"
+eq "a list of a thousand may be cut short: its repository is left out" "{$WIDGETS}" "$(open_prs "$H1" '["acme/gadgets", "acme/widgets"]')"
+
 db '.prs += [range(999) | {repo: "acme/widgets", number: (2000 + .), title: "w", body: "", state: "OPEN", isDraft: false,
     isCrossRepository: false, baseRefName: "main", headRefName: "other/\(.)", headRefOid: $h, author: "alice", editor: null}]' --arg h "$SHA_HEAD"
 eq "a list of a thousand open pull requests may be cut short: stale" stale "$(vd "[$(gh_hold w feat/a "$(cell 41)")]")"

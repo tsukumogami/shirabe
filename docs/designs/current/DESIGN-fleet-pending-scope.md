@@ -501,7 +501,8 @@ the answer event, with its signed attestation, beside the worker's question, and
 the worker reads it on its next read. When the worker's lane hands over, the
 successor records `continues` and koto puts it under the lane's manager; when the
 worker is retired, its still-open questions get `carried` events to the manager,
-where they show as raised by the retired worker.
+where they show as raised by the retired worker, except a question that waits on
+a person, which stays on that person's list.
 
 ## Implementation Approach
 

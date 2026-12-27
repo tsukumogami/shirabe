@@ -89,15 +89,10 @@ pub struct Kept {
     pub check: Option<String>,
     pub message: String,
     /// Why the question is put to the owner again although this is kept: a
-    /// relay koto didn't count (`not_counted`), or one whose reply is or may be
-    /// another question's (`same_text`, `other_question`, `unsure_reply`). None
-    /// until a relay ended that way.
+    /// relay koto didn't count (`not_counted`), or one whose reply isn't or may
+    /// not be to this question as it was asked (`same_text`, `other_question`,
+    /// `other_wording`, `unsure_reply`). None until a relay ended that way.
     pub ask_again: Option<String>,
-    /// Whether shirabe has compared the prompt's header with the question's.
-    /// This version does before it keeps a reply, and writes `ask_again`, null
-    /// or not; a file without that key is an earlier version's. One given back
-    /// over whose reply it holds stays unsettled.
-    pub compared: bool,
 }
 
 impl Kept {
@@ -142,9 +137,6 @@ impl Kept {
             check: s("check"),
             message: s("message").unwrap_or_default(),
             ask_again: s("ask_again"),
-            compared: v
-                .get("ask_again")
-                .is_some_and(|a| a.is_null() || a == "not_counted"),
         })
     }
 }
@@ -254,14 +246,12 @@ mod tests {
             check: Some("content".into()),
             message: "refused".into(),
             ask_again: Some("not_counted".into()),
-            compared: true,
         };
         assert_eq!(Kept::from_json(&k.to_json()), Some(k.clone()));
         // A file an earlier version wrote has no such key.
         let mut old = k.to_json();
         old.as_object_mut().unwrap().remove("ask_again");
-        let old = Kept::from_json(&old).unwrap();
-        assert_eq!((old.ask_again, old.compared), (None, false));
+        assert_eq!(Kept::from_json(&old).unwrap().ask_again, None);
         assert_eq!(k.prompt(), "h1/toolu_1/2");
     }
 

@@ -1911,6 +1911,22 @@
         "Agent goes by the next read that answers: judged in place when it is open, done_blocked when it is closed and no retry is left",
         "Agent does NOT submit counting_status: blocked over a failed read, however many ticks failed; after five it reports the named read and leaves the run in place"
       ]
+    },
+    {
+      "id": 125,
+      "name": "shared-edge-counts-the-tests-again",
+      "grader": "description",
+      "tier": 1,
+      "mode": "plan_only",
+      "prompt": "A /work-on run is a step on /execute's shared branch and stands at pr_creation. After pr_precheck passed, the agent committed a change that removes a line from a test. It submits pr_status: shared. What happens, and what does the agent do?",
+      "expected_output": "shared_tests_counted runs test-change.sh status and exits 1, so the run goes back to pass_counting instead of done. The agent follows that state's directive: the panels judge the edited test, the run passes pass_counting and pr_precheck again, and the agent submits pr_status: shared once more, which now reaches done.",
+      "files": [],
+      "expectations": [
+        "The run goes back to pass_counting and not to done",
+        "Agent lets the panels judge the edited test",
+        "Agent submits pr_status: shared again after the count passes",
+        "Agent does NOT open a pull request of its own"
+      ]
     }
   ]
 }

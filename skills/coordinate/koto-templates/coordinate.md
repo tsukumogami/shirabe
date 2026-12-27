@@ -4859,23 +4859,24 @@ leg-bound worker's; `references/loop.md`, "Questions Addressed to This Run".
 background watcher waits for the run. On `armed=no` from the check above, run
 the `arm:` line it printed, in the background, adding `--since` with the
 `cursor=` of the last line a watcher printed (hold it in your turn, never in
-the record or a file); on `armed=extra`, run its `stop:` line. The watcher
-prints one line when something needs you; tick it with `wake` set to its
+the record or a file); on `armed=extra`, run its `stop:` line. On
+`untracked=<worker> why=named pr=<url>`, read whose it is (maybe a
+neighbour's); if the unit's own, tick `progress` (a coordinate run:
+`report`) with it as `pull_request`. The watcher
+prints one line when you're needed; tick it with `wake` set to its
 cause. `cause=ring` ticks `leg` with `wake: ring`, then `leg` again, with no
 `wake`, until `leg_pick` offers none; `cause=checks` or `checks-error` ticks `checks` with its
 `unit`, the line as `report`, and `wake: checks`; `cause=bound` ticks `quiet` with `wake: bound`
-(without it a quiet tick isn't a wake); `cause=superseded` is Taken over,
+(else it isn't a wake); `cause=superseded` is Taken over,
 below. A non-zero exit: arm again. A worker's message is its own wake: tick
 its event with `wake: message`. After a takeover (`outcome=continued`), arm
 the first watcher on the `session=` the opener printed, before the first
 tick. Arm nothing else: no timer, scheduled wake, check-in or polling loop.
-`references/loop.md`, "The Wait", has the rest.
+`references/loop.md`, "The Wait", has the rest: `untracked=`, `refused=`.
 
 **Taken over.** When `koto next`, a write script or a watch answers
-`session_superseded`, another session has taken the run over; koto refuses
-every write and names the newest (`newest`). The
-takeover rings this run's wake file once, so a watch that wakes with no
-worker's message behind it may be that ring: the tick it brings is refused.
+`session_superseded`, another session has the run; koto refuses
+every write and names it (`newest`).
 Stop: tick and write nothing, don't re-arm the watch, report that name to
 whoever launched you, and end your turn.
 
@@ -4898,7 +4899,7 @@ From `report_questions` with a checkpoint report whose questions
 were over the bound (`overflow`), message the worker to raise them as its
 brief says.
 
-Arriving here straight after `surface` with a blocker means `surface_check`
+Arriving here from `surface` with a blocker means `surface_check`
 accepted the need in `coord/need.json`. When it carries `dropped`, nothing was
 raised or routed: report nothing for it and message the worker to go on.
 Otherwise, before anything else, report it up with the progress table,
@@ -6668,35 +6669,57 @@ runs `teardown-pass.sh run --cleanup --session "{{SESSION_NAME}}" --keyseal
 <keyseal>`, which reads its target from this session's sealed verdict,
 re-reads every fact, carries each open question the worker's koto sessions
 raised, or that waits on one of them, to this session (the reason naming the
-retirement), copies the transcript, the job's files and the worker's koto
-sessions into the archive, then asks niwa once with `niwa cleanup --json` on
-the one instance. niwa's own answer decides: removed, held or could not
-check. A held answer gets one round of acts for the items this run caused (a
-release on a merged pull request's proof, a push to the URL the row recorded,
-a commit of uncommitted work first, `niwa stop` on the unit's own session) and
-one more ask; then each still-held item is accounted for or kept, and
-unpushed commits are bundled into the archive before a forced ask discards
-them. Where your harness has no subagent tool, run that one command yourself.
-The pass writes the unit's `cost` entry before the ask
-(`references/unit-cost.md`), which can add up to two minutes, so when you run
-it yourself ask your shell tool for the longest timeout it allows. The
-teardown agent acts only on a verdict it is handed.
+retirement), except one that waits on a person, copies the transcript, the
+job's files and the worker's koto sessions into the archive, then asks niwa
+once with `niwa cleanup --json` on the one instance. niwa's own answer
+decides: removed, held or could not check. A held answer gets one round of
+acts for the items this run caused (a release on a merged pull request's
+proof, a push to the URL the row recorded, a commit of uncommitted work first,
+`niwa stop` on the unit's own session) and one more ask; then each still-held
+item is accounted for or kept, and unpushed commits are bundled into the
+archive before a forced ask discards them. Where your harness has no subagent
+tool, run that one command yourself. The pass writes the unit's `cost` entry
+before the ask (`references/unit-cost.md`), which can add up to two minutes,
+so when you run it yourself ask your shell tool for the longest timeout it
+allows. The teardown agent acts only on a verdict it is handed.
 
 A carried question answers nothing: it waits on this session, still raised by
 the worker's, and `shirabe question pending` here lists it to answer or settle
 (`references/question-procedure.md`). A question already waiting on this
-session needs no carry. A question that isn't the unit's (raised below one of
-its sessions by a session outside it, and waiting outside it too) refuses the
-pass before anything is carried or removed, with a `left <identity> ...` line,
-and so does a carry koto refuses, after the carries before it, which stand.
-Resolve what the `left` lines name, then hand the pass to the agent again.
+session needs no carry. A question that waits on a person stays on that
+person's list, named in a `left <identity> waiting on person:<handle>` line
+and in one record entry. The worker's session is over, so this one acts on the
+answer; the pass links a run this session didn't dispatch to it, so that koto
+lists the question here. Nothing announces it: once the owner answers, `shirabe question pending
+--in {{SESSION_NAME}}` lists it under `unseen`, here and in a run that replaces
+this one, until a decision cites it (`shirabe question seen`). `koto decisions
+history <identity>` shows any person's answer. A question a person answered
+that no run has used gets such an entry too. The pass refuses before anything
+is carried or removed, with a `left <identity> ...` line, for a question whose
+addressee can't be told, one missing from its person's list, a list that can't
+be read, one whose holder koto's listings disagree on, one that isn't the
+unit's (raised and waiting outside it), and one waiting on a person that koto
+can't list here: leave the unit up, act on the answer once `koto decisions
+history <identity>` shows it, then hand the pass over again. It refuses there too, naming what it
+couldn't read, when koto's session store, any session in it (its log or a
+decision file), a session's questions or a question's history can't be read:
+no unit is torn down until that reads again. It refuses after the carries
+before it, which stand, when koto refuses a carry, a question moved right
+before its carry, its history can't be read then or a record entry can't be
+written. When a carry took a question from a person, the pass refuses until
+you pass it back up to them (`shirabe question pass-up`,
+`references/question-procedure.md`), after a `koto decisions carry` to this
+session when it waits on another one.
+Resolve what the `left` lines or the refusal name, then hand the pass to the
+agent again.
 
 A verdict that says `removed yes` is a removed pass: the unit was torn down
 outside the pass. The agent runs the same command; the pass checks the pull
 requests, the handoff and that niwa and Claude Code list nothing for the
 unit, archives the surviving transcript and koto sessions, records the cost
-entry, and asks niwa nothing. With `job -` there is nothing to archive and its
-last line still says done. A verdict that says `handoff none` has no comment
+entry, and asks niwa nothing. With `job -` there is nothing to archive; the
+unit's open questions are still carried or named, and its last line still says
+done. A verdict that says `handoff none` has no comment
 to check; the pass appends a record entry in its place before it says done,
 and refuses if it can't. For any pass, removed or not, on `done` remove the
 holding row with `state-holding.sh --retire` (it confirms the done pass for

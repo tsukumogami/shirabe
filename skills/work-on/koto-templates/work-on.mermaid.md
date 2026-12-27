@@ -202,7 +202,9 @@ stateDiagram-v2
     pr_creation --> ci_monitor : gates.closing_keyword.exit_code: 0, gates.hosted_record_line.exit_code: 0, gates.pr_body_conformant.exit_code: 0, gates.pr_url_exact.exit_code: 0, gates.probe_ack.exit_code: 5, gates.probe_value_absent.exit_code: 0, gates.verification_deferral_recorded.exit_code: 0, gates.verification_rerun_recorded.exit_code: 0, pr_status: created, vars.UNIT_ENDED: {"is_set":false}
     pr_creation --> ci_monitor : gates.closing_keyword.exit_code: 0, gates.hosted_record_line.exit_code: 0, gates.pr_body_conformant.exit_code: 0, gates.pr_url_exact.exit_code: 0, gates.probe_ack.exit_code: 6, gates.probe_value_absent.exit_code: 0, gates.verification_deferral_recorded.exit_code: 0, gates.verification_rerun_recorded.exit_code: 0, pr_status: created, vars.UNIT_ENDED: {"is_set":false}
     pr_creation --> release_issue : gates.closing_keyword.exit_code: 1, pr_status: created, vars.UNIT_ENDED: {"is_set":false}
-    pr_creation --> done : pr_status: shared, vars.SHARED_BRANCH: {"is_set":true}, vars.UNIT_ENDED: {"is_set":false}
+    pr_creation --> done : gates.shared_tests_counted.exit_code: 0, pr_status: shared, vars.SHARED_BRANCH: {"is_set":true}, vars.UNIT_ENDED: {"is_set":false}
+    pr_creation --> pass_counting : gates.shared_tests_counted.exit_code: 1, pr_status: shared, vars.SHARED_BRANCH: {"is_set":true}, vars.UNIT_ENDED: {"is_set":false}
+    pr_creation --> pass_counting : gates.shared_tests_counted.exit_code: 3, pr_status: shared, vars.SHARED_BRANCH: {"is_set":true}, vars.UNIT_ENDED: {"is_set":false}
     pr_creation --> pr_creation : pr_status: creation_failed_retry, vars.UNIT_ENDED: {"is_set":false}
     pr_creation --> release_issue : pr_status: creation_failed_escalate, vars.UNIT_ENDED: {"is_set":false}
     pr_creation --> unit_ended : vars.UNIT_ENDED: {"is_set":true}
@@ -565,6 +567,9 @@ stateDiagram-v2
     end note
     note left of pr_creation
         gate: probe_value_absent
+    end note
+    note left of pr_creation
+        gate: shared_tests_counted
     end note
     note left of pr_creation
         gate: verification_deferral_recorded

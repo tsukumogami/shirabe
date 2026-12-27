@@ -97,7 +97,8 @@
 #     prompts; from a prompt that held both, neither reply is kept or relayed,
 #     and asked one at a time each closes on its own. A pick from another
 #     question's prompt, shown earlier or later or named by a wrong position,
-#     isn't kept or relayed either
+#     isn't kept or relayed either, nor is one from a prompt that put another
+#     text or option, or whose result alone shows another text
 #   stale: a question solo raised, listed and rendered, then withdrawn
 #     before its prompt, is no longer printed by the render right before the
 #     prompt; a need worker raised, listed at manager and rendered, then
@@ -1434,13 +1435,13 @@ SOLO_H=$(hid)
 drive "$SOLO_H" solo || fail "solo's harness session couldn't drive solo"
 KEPT_DIR="$XDG_STATE_HOME/shirabe/kept-answers"
 kept_file() { printf '%s/%s.json\n' "$KEPT_DIR" "$(printf '%s' "$1" | tr / +)"; }
-# keep_by_hand <identity> <harness id> <position> <reply as JSON>: the entry an
-# earlier version kept.
+# keep_by_hand <identity> <harness id> <position> <reply as JSON> [<check>]: the
+# entry an earlier version kept.
 keep_by_hand() {
     mkdir -p "$KEPT_DIR" && chmod 700 "$KEPT_DIR"
-    jq -n --arg id "$1" --arg h "$2" --argjson p "$3" --argjson r "$4" '{v: 1, identity: $id, harness_session: $h,
+    jq -n --arg id "$1" --arg h "$2" --argjson p "$3" --argjson r "$4" --arg c "${5:-shape}" '{v: 1, identity: $id, harness_session: $h,
         call: "toolu_ZQXMARKERcall000000000001", position: $p, reply: $r, kept_at: "2026-01-01T00:00:00Z",
-        check: "shape", message: "refused"}' > "$(kept_file "$1")" && chmod 600 "$(kept_file "$1")"
+        check: $c, message: "refused"}' > "$(kept_file "$1")" && chmod 600 "$(kept_file "$1")"
 }
 for card in closed no-answers other-only; do
     raise solo "$card card" "Which store should the $card case use?"
@@ -1562,12 +1563,12 @@ for case in earlier later position; do
     R1=$?
     unkept=1
     [ ! -e "$(kept_file "$QT")" ] || unkept=0
-    keep_by_hand "$QT" "$KH" 1 '"Postgres"'
+    check=identity
+    [ "$case" != later ] || check=time
+    keep_by_hand "$QT" "$KH" 1 '"Postgres"' "$check"
     CLAUDE_CODE_SESSION_ID="$SOLO_H" q answer "$QT" --relayed --in solo >"$T/o2.out" 2>>"$T/stderr.log"
     R2=$?
     q pending --in solo >"$T/o3.out" 2>>"$T/stderr.log"
-    check=identity
-    [ "$case" != later ] || check=time
     if [ "$R1$R2$unkept" = 411 ] \
         && [ "$(jq -r '.error | "\(.check) \(.kept)"' "$T/o1.out")" = "$check null" ] \
         && [ "$(jq -r .error.field "$T/o2.out")" = other_question ] \
@@ -1585,6 +1586,64 @@ for case in earlier later position; do
         pass "  ... and each closes on the reply to its own prompt"
     else
         fail "$case, own prompts: exits $R1, $RC, $got: $(cat "$T/o4.out" "$T/a.out")"
+    fi
+done
+
+
+# A prompt under the question's own header that put another text or another
+# option. With --call koto itself is asked and refuses it, "early" on the time,
+# before it compares the text. "result": the call puts the question as it is and
+# only its result shows another, so koto finds no reply to the call's text.
+# Nothing is kept, and an entry an earlier version kept for it isn't relayed.
+for case in text label early result; do
+    raise solo "reworded $case" "Which store should the reworded $case case use?"
+    QW=$RID
+    q render "$QW" >"$T/w.render" 2>>"$T/stderr.log"
+    field=other_wording
+    if [ "$case" = result ]; then
+        check=shape field=unsure_reply
+        cp "$T/w.render" "$T/w.put"
+    elif [ "$case" != label ]; then
+        check=question-text
+        jq '.prompts[0].questions[0].question = "Is lunch at noon?"' "$T/w.render" >"$T/w.put"
+    else
+        check=options
+        jq '.prompts[0].questions[0].options[0].label = "Drop the cache"' "$T/w.render" >"$T/w.put"
+    fi
+    sleep 1
+    KH=$(hid)
+    record "$T/w.put" "$KH" Postgres
+    if [ "$case" = early ]; then
+        check=time
+        jq -c '.timestamp = "2020-01-01T00:00:00.000Z"' "$RECORDS/$KH.jsonl" >"$T/k.rec" && mv "$T/k.rec" "$RECORDS/$KH.jsonl"
+    elif [ "$case" = result ]; then
+        jq -c 'if .type == "user" then .toolUseResult |= (.questions[0].question = "Is lunch at noon?" | .answers = {"Is lunch at noon?": "Postgres"}) else . end' \
+            "$RECORDS/$KH.jsonl" >"$T/k.rec" && mv "$T/k.rec" "$RECORDS/$KH.jsonl"
+    fi
+    before=$(koto decisions list solo --format v1 | cksum)
+    CLAUDE_CODE_SESSION_ID="$KH" q answer "$QW" --in director --call "$CALL" --position 1 >"$T/w1.out" 2>>"$T/stderr.log"
+    R1=$?
+    unkept=1
+    [ ! -e "$(kept_file "$QW")" ] || unkept=0
+    keep_by_hand "$QW" "$KH" 1 '"Postgres"' "$check"
+    CLAUDE_CODE_SESSION_ID="$SOLO_H" q answer "$QW" --relayed --in solo >"$T/w2.out" 2>>"$T/stderr.log"
+    R2=$?
+    q pending --in solo >"$T/w3.out" 2>>"$T/stderr.log"
+    if [ "$R1$R2$unkept" = 411 ] \
+        && [ "$(jq -r '.error | "\(.check) \(.kept)"' "$T/w1.out")" = "$check null" ] \
+        && [ "$(jq -r .error.field "$T/w2.out")" = "$field" ] \
+        && [ "$before" = "$(koto decisions list solo --format v1 | cksum)" ] \
+        && [ "$(in_list "$T/w3.out" "$QW")" = 1 ]; then
+        pass "a reply to a reworded prompt ($case) is neither kept nor relayed"
+    else
+        fail "reworded $case: exits $R1, $R2, unkept $unkept, listed $(in_list "$T/w3.out" "$QW"): $(cat "$T/w1.out" "$T/w2.out")"
+    fi
+    answer_in "$QW" director SQLite
+    got=$(koto decisions history "$QW" | jq -c '[.open, .answer.text]')
+    if [ "$RC" -eq 0 ] && [ "$got" = '[false,"SQLite"]' ]; then
+        pass "  ... and asked again as it is, it closes on the reply"
+    else
+        fail "reworded $case, asked again: exit $RC, $got: $(cat "$T/a.out")"
     fi
 done
 
