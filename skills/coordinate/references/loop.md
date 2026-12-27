@@ -711,6 +711,8 @@ the harness's and the workspace's call, not yours.
 
 ### When your parent is replaced
 
+tsukumogami/shirabe#3508 turns this section into workflow steps.
+
 A coordinator that takes over your parent's work directs you only once your
 parent or the person running the sessions has named it. Your parent does that
 as it hands over (Handing over, below); record it with `--parent-word name`.
