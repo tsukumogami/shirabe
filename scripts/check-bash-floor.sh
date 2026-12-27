@@ -678,7 +678,8 @@ build_floor_image() {
     # A registry that fails one request doesn't fail the run: the build gets the
     # attempts and pauses of CI's tool downloads. A build that is wrong itself
     # (a checksum that doesn't match) can't be told apart from here, so it is
-    # tried again too and still ends in the die.
+    # tried again too, about two minutes of pauses, and still ends in the die.
+    # RETRY_DOWNLOAD_PAUSES=0 takes the pauses out while editing the recipe.
     . "$REPO_ROOT/.github/actions/setup-suites/retry-download.sh" \
         || die "cannot source $REPO_ROOT/.github/actions/setup-suites/retry-download.sh"
     echo "check-bash-floor: building $FLOOR_IMAGE" >&2
@@ -687,7 +688,9 @@ build_floor_image() {
 }
 
 # One attempt at the image. The recipe is written here rather than piped in by
-# the caller, so a second attempt reads it whole again.
+# the caller, so a second attempt reads it whole again. retry_download runs this
+# in an `if`, where `set -e` is off: end any command added before the build with
+# `|| return 1`.
 docker_build_floor() {
     docker build -q -t "$FLOOR_IMAGE" - >/dev/null <<EOF
 FROM $BASE_IMAGE

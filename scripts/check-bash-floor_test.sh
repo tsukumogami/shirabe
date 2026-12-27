@@ -27,6 +27,9 @@ unset SUITE_SLICE SUITE_SLICE_COSTS
 # A harness that skips itself fails under a non-empty CI; a case that wants
 # CI names it.
 unset CI
+# The retry helper the runner sources reads both: one injects a failed attempt,
+# the other sets the pauses. A case that wants a pause length names it.
+unset CI_INJECT_DOWNLOAD_FAILURE RETRY_DOWNLOAD_PAUSES
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RUNNER="$SCRIPT_DIR/check-bash-floor.sh"
@@ -284,8 +287,8 @@ test_system_backend_refuses_a_newer_bin_bash() {
 # as a rootless or rootful daemon (or fails, as an unreachable one does),
 # swallows `docker build` (or fails its first STUB_BUILD_FAILS builds, as one
 # does when the registry answers with an error), and records each `docker run`
-# argument on its own line. The runner is copied into a scratch repository, because the mounts it
-# asks for depend on what kind of checkout it sits in.
+# argument on its own line. The runner is copied into a scratch repository,
+# because the mounts it asks for depend on what kind of checkout it sits in.
 
 STUB_ROOT=""
 cleanup_stub() {
