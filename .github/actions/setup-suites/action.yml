@@ -20,16 +20,20 @@ description: >-
 #
 # Retried downloads. A command download (the yq fetch with its checksum
 # check, each `tsuku install`) runs through retry-download.sh beside this
-# file: up to three attempts, pausing 5 then 10 seconds, and a final failure
-# names the download in an ::error line. A `uses:` download (tsuku's setup
-# action, the Rust toolchain) can't loop, so it is a guarded pair: a guard
-# that fails on purpose when CI_INJECT_DOWNLOAD_FAILURE is `true`, attempt
-# 1, a pause, attempt 2 only if the guard or attempt 1 failed, and a closing
-# step that fails the job with the download's name when attempt 2 failed
-# too. The guard and the helper are what let a hand-triggered run show the
-# retries working; a workflow sets the switch only on a workflow_dispatch
-# that asks for it. jq comes from apt or Homebrew, not a GitHub download,
-# and keeps its own single retry. The cargo build is not retried: it
+# file: up to four attempts over 125 seconds, so a server that is down for up
+# to two minutes doesn't fail the job, and a final failure names the download
+# in an ::error line. A `uses:` download (tsuku's setup action, the Rust
+# toolchain) can't loop, so it is a guarded pair: a guard that fails on
+# purpose when CI_INJECT_DOWNLOAD_FAILURE is `true`, attempt 1, a pause,
+# attempt 2 only if the guard or attempt 1 failed, and a closing step that
+# fails the job with the download's name when attempt 2 failed too. The
+# tsuku pair pauses for the helper's whole 125 seconds, since koto and every
+# listed tool are installed with tsuku. The Rust pair pauses for 10: the
+# toolchain comes from Rust's own servers, not from GitHub. The guard and the
+# helper are what let a hand-triggered run show the retries working; a
+# workflow sets the switch only on a workflow_dispatch that asks for it. jq
+# comes from apt or Homebrew, and only where the runner image lacks it, so it
+# keeps its own single retry. The cargo build is not retried: it
 # downloads through the cache and a second failure there is a real one.
 # Nothing here retries a suite: a suite that fails has failed.
 #
@@ -230,7 +234,9 @@ runs:
         echo "$dir" >> "$GITHUB_PATH"
 
     # tsuku, through tsuku's setup action, as a guarded pair. The steps carry
-    # the token so the action isn't on the anonymous API allowance.
+    # the token so the action isn't on the anonymous API allowance. The pause
+    # is as long as retry-download.sh's together, and setup-floor-koto has the
+    # same one.
     - name: Inject a tsuku download failure (proof runs only)
       id: inject-tsuku
       if: (inputs.tsuku == 'true' || inputs.koto == 'true' || inputs.tools != '') && env.SHIRABE_CI_TSUKU != '1'
@@ -254,8 +260,8 @@ runs:
       if: (inputs.tsuku == 'true' || inputs.koto == 'true' || inputs.tools != '') && env.SHIRABE_CI_TSUKU != '1' && (steps.inject-tsuku.outcome == 'failure' || steps.tsuku-1.outcome == 'failure')
       shell: bash
       run: |
-        echo "::warning title=download::tsuku 0.15.6: attempt 1 of 2 failed; retrying in 10s"
-        sleep 10
+        echo "::warning title=download::tsuku 0.15.6: attempt 1 of 2 failed; retrying in 125s"
+        sleep 125
 
     - name: Install tsuku (second and last attempt)
       id: tsuku-2
