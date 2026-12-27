@@ -1,0 +1,6 @@
+When you write the summary of this session, carry the way back to its work.
+No compaction note is recorded for this session, so there is no recorded koto session, pull request or skill to name.
+Name this in the summary, exactly as written here:
+- branch: session/test1
+If the session was running a skill and a koto session, name both as the session knows them.
+Keep verbatim any words the owner typed, and any ids and hashes still in play.

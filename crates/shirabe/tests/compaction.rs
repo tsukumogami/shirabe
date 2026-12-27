@@ -2156,3 +2156,200 @@ fn a_koto_that_hangs_does_not_hold_the_re_anchor() {
     assert_re_anchor_unknown(&re_anchor(&fx));
     assert!(t.elapsed().as_secs() < 15, "took {:?}", t.elapsed());
 }
+
+// --- who compacted -----------------------------------------------------------------------
+//
+// Every hook input below is made up. The harness's hook documentation lists
+// `agent_id` among the input fields common to all hooks, as the id of the
+// subagent a hook fires in; no input recorded from a real compaction has shown
+// it on these two hooks yet (#3448).
+
+/// The line in front of `pre-compact`'s text when the input doesn't say who
+/// compacted.
+const PRE_COMPACT_FOR: &str = "This instruction is only for the session that holds the koto run. \
+If the conversation being summarized is a local agent's (a subagent's), ignore the rest: name none \
+of it in the summary, and run no koto command because of it.\n";
+/// The same line in front of `re-anchor`'s text.
+const RE_ANCHOR_FOR: &str = "This text is only for the session that holds the koto run. If you are \
+a local agent (a subagent), ignore the rest, run no koto command because of it, and go on with your \
+own task.\n";
+
+/// The fixture's made-up input with `agent_id` set to `id`, or left out.
+fn made_up_input(fx: &Fx, id: Option<serde_json::Value>) -> String {
+    let mut v: serde_json::Value = serde_json::from_str(&fx.input()).unwrap();
+    if let Some(id) = id {
+        v["agent_id"] = id;
+    }
+    v.to_string()
+}
+
+fn run_input(fx: &Fx, sub: &str, input: &str) -> String {
+    fx.run_with(sub, "repo", &["kbin", "bin", "tools"], input, &[])
+}
+
+/// An entry whose skill lines are long enough that the re-anchor block would
+/// pass the cap.
+fn too_long_entry() -> String {
+    let args = [&*"q".repeat(200); 6].join(" ");
+    good_entry().replace(
+        &format!("skill: shirabe:deliver handoff-brief {SKILL}\n"),
+        &format!("skill: shirabe:deliver {args} {SKILL}\n").repeat(8),
+    )
+}
+
+/// One fixture for each form of the two texts, by name.
+fn every_form() -> Vec<(&'static str, Fx)> {
+    let stale = Fx::new();
+    stale.add_events(&[ev(6, "evidence_submitted")]);
+    let none = Fx::new();
+    fs::remove_file(none.entry_path()).unwrap();
+    let too_long = Fx::new();
+    too_long.entry(&too_long_entry());
+    vec![
+        ("recorded", Fx::new()),
+        ("stale", stale),
+        ("anchored", no_entry_with(&hierarchy_holding(&[KS]))),
+        ("none", none),
+        ("too-long", too_long),
+    ]
+}
+
+/// An agent's compaction gets no output from `sub`, and `sub` calls neither
+/// koto nor git, whatever the parent session has recorded.
+fn assert_silent_for_an_agent(sub: &str) {
+    for (form, fx) in every_form() {
+        let input = made_up_input(&fx, Some(serde_json::json!("a1b2c3d4e5f6a7b8c")));
+        let out = run_input(&fx, sub, &input);
+        let koto = fs::read_to_string(fx.p("stub/log")).unwrap_or_default();
+        let git = fs::read_to_string(fx.p("git.log")).unwrap_or_default();
+        assert!(
+            out.is_empty() && koto.is_empty() && git.is_empty(),
+            "With the input of an agent's compaction, neither hook command names the parent's run \
+or runs koto. {sub}, {form}: printed {out:?}, koto calls {koto:?}, git calls {git:?}"
+        );
+    }
+}
+
+#[test]
+fn an_agents_compaction_gets_nothing_from_pre_compact() {
+    assert_silent_for_an_agent("pre-compact");
+}
+
+#[test]
+fn an_agents_compaction_gets_nothing_from_re_anchor() {
+    assert_silent_for_an_agent("re-anchor");
+}
+
+/// The inputs that don't say who compacted, by name.
+fn unsaid() -> Vec<(&'static str, Option<serde_json::Value>)> {
+    vec![
+        ("missing", None),
+        ("empty", Some(serde_json::json!(""))),
+        ("null", Some(serde_json::Value::Null)),
+        ("a number", Some(serde_json::json!(7))),
+        ("a boolean", Some(serde_json::json!(true))),
+        ("a list", Some(serde_json::json!(["a1b2c3d4"]))),
+        ("an object", Some(serde_json::json!({"id": "a1b2c3d4"}))),
+    ]
+}
+
+/// What `sub` printed for `form` before it read `agent_id`: the stdout of the
+/// commit before that change, with the fixture's directory as `{ROOT}`.
+fn before(fx: &Fx, form: &str, sub: &str) -> String {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/compaction-text")
+        .join(format!("{form}.{sub}.txt"));
+    fs::read_to_string(&p)
+        .unwrap_or_else(|e| panic!("{}: {e}", p.display()))
+        .replace("{ROOT}", &fx.dir.display().to_string())
+}
+
+/// `out` with the line saying whom it is for taken off its front, or `None`
+/// when it doesn't open with that line.
+fn without_line(sub: &str, out: &str) -> Option<String> {
+    if sub == "pre-compact" {
+        return out.strip_prefix(PRE_COMPACT_FOR).map(str::to_string);
+    }
+    let line = serde_json::to_string(RE_ANCHOR_FOR).unwrap();
+    let line = line.trim_matches('"');
+    let head = r#""additionalContext":""#;
+    out.contains(&format!("{head}{line}"))
+        .then(|| out.replacen(line, "", 1))
+}
+
+/// Every form keeps every byte it had, behind one line saying whom it is for,
+/// when the input doesn't say who compacted.
+#[test]
+fn an_input_that_does_not_say_who_compacted_gets_the_text_behind_one_line() {
+    for sub in ["pre-compact", "re-anchor"] {
+        for (form, fx) in every_form() {
+            for (kind, id) in unsaid() {
+                let out = run_input(&fx, sub, &made_up_input(&fx, id));
+                let text = without_line(sub, &out)
+                    .unwrap_or_else(|| panic!("{sub}, {form}, {kind}: no line: {out}"));
+                assert_eq!(text, before(&fx, form, sub), "{sub}, {form}, {kind}");
+            }
+        }
+    }
+}
+
+/// `agent_type` alone isn't an agent: a session started with `--agent` has it
+/// too.
+#[test]
+fn an_agent_type_alone_is_not_an_agent() {
+    let fx = Fx::new();
+    let mut v: serde_json::Value = serde_json::from_str(&fx.input()).unwrap();
+    v["agent_type"] = serde_json::json!("reviewer");
+    for sub in ["pre-compact", "re-anchor"] {
+        let out = run_input(&fx, sub, &v.to_string());
+        assert_eq!(
+            without_line(sub, &out).as_deref(),
+            Some(before(&fx, "recorded", sub).as_str()),
+            "{sub}"
+        );
+    }
+}
+
+/// The text matters more than the line: where both don't fit under the
+/// 10,000-character cap, the text goes out whole and the line is left out.
+#[test]
+fn a_text_with_no_room_for_the_line_goes_out_whole_without_it() {
+    for (sub, line) in [
+        ("pre-compact", PRE_COMPACT_FOR),
+        ("re-anchor", RE_ANCHOR_FOR),
+    ] {
+        // The text's length with skill lines `extra` characters longer.
+        let text_with = |extra: usize| -> (String, usize) {
+            let fx = Fx::new();
+            let mut args = String::from("handoff-brief");
+            let mut left = extra;
+            while left > 0 {
+                let n = left.min(201);
+                args.push(' ');
+                args.push_str(&"q".repeat(n - 1));
+                left -= n;
+            }
+            fx.entry(&good_entry().replace("handoff-brief", &args));
+            let out = run_input(&fx, sub, &fx.input());
+            let text = if sub == "re-anchor" {
+                context_of(&out)
+            } else {
+                out.strip_suffix('\n').unwrap().to_string()
+            };
+            let n = text.chars().count();
+            (text, n)
+        };
+        let (with_line, n) = text_with(0);
+        assert!(with_line.starts_with(line), "{sub}: {with_line}");
+        // The longest text that still fits with its line, then one character
+        // more. Neither is one character past an argument's end.
+        let room = 9_999 - n;
+        let (last, n) = text_with(room);
+        assert!(last.starts_with(line), "{sub}: the line was dropped early");
+        assert_eq!(n, 9_999, "{sub}");
+        let (whole, n) = text_with(room + 1);
+        assert!(!whole.contains("only for the session"), "{sub}: {whole}");
+        assert_eq!(n, 10_000 - line.chars().count(), "{sub}");
+        assert!(whole.contains(SKILL) && whole.contains(KS), "{sub}");
+    }
+}
