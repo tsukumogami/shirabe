@@ -82,7 +82,7 @@
 #
 # Usage:
 #   state-entry.sh --session S --text-file F [--kind K] [--on <owner/repo#n>|none]
-#   state-entry.sh --session S --list [--written-since T]
+#   state-entry.sh --session S --list [--written-since T] [--refuse-empty]
 #   state-entry.sh --session S --repost N --on <owner/repo#n>
 #   state-entry.sh --session S --before-find --kind run --text-file F
 #   state-entry.sh --scope roadmap|discipline --name N --repo O/R [...]
@@ -148,6 +148,14 @@
 # fails the whole list with exit 2, naming the entry, rather than leaving it
 # out. A key koto answers with nothing isn't a failed read: it adds no entry.
 # The time still grows with the record and with how slow each read is.
+# --refuse-empty is for a caller that writes an entry when the list shows none
+# like it, as the teardown pass does for a person's question
+# (teardown-pass.sh, person_entries): an entry missing from the list would be
+# written twice. With it, a key that reads back with no entry in it (nothing,
+# `null`, or an entry with no text) fails the list with exit 2, naming the key.
+# The plain list doesn't refuse, since its other callers were written for the
+# list as it is: coordinate-open.sh takes a list that fails for one with no
+# takeover entry and writes one.
 # --written-since T (an ISO-8601 UTC time) leaves out, unread, the entries
 # koto's log shows were last written before T (coord-log.sh keys-before), for
 # a step that asks what was written since then inside that limit. An entry
@@ -211,7 +219,7 @@ else
     HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
     SESSION= SCOPE= NAME= REPO=
 fi
-TEXTFILE= KIND=entry REPOST= ON= SINCE=
+TEXTFILE= KIND=entry REPOST= ON= SINCE= REFUSE_EMPTY=
 MODE=append BEFORE_FIND=0
 
 usage() { sed -n '/^# Usage:/,/^# The session gives/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 64; }
@@ -225,13 +233,14 @@ while [ $# -gt 0 ]; do
         --kind) [ $# -ge 2 ] || usage; KIND=$2; shift 2 ;;
         --list) MODE=list; shift ;;
         --written-since) [ $# -ge 2 ] && [ -n "$2" ] || usage; SINCE=$2; shift 2 ;;
+        --refuse-empty) REFUSE_EMPTY=1; shift ;;
         --repost) [ $# -ge 2 ] || usage; MODE=repost; REPOST=$2; shift 2 ;;
         --on) [ $# -ge 2 ] || usage; ON=$2; shift 2 ;;
         --before-find) BEFORE_FIND=1; shift ;;
         *) usage ;;
     esac
 done
-[ -z "$SINCE" ] || [ "$MODE" = list ] || usage
+[ -z "$SINCE$REFUSE_EMPTY" ] || [ "$MODE" = list ] || usage
 ENTRY_KINDS=" entry run told pending missing pause go-ahead approval answer assignment rule end work roadmap-status hold moved takeover cost milestone-verdict milestone-failure goal-fit decisions alignment off-path "
 # off-path is reserved: the record step's state-holding.sh --off-path writes
 # it, after it re-read GitHub and wrote the row, and marks the call with
@@ -620,6 +629,20 @@ s_not_json() {
     done
     lib_die2 "an entry key is not JSON"
 }
+# s_no_empty <entries>: for --refuse-empty, each key read gave one entry with a
+# text; the first that didn't fails the list.
+S_ENTRY='type == "object" and ((.text | strings) // "") != ""'
+s_no_empty() {
+    local i=0
+    jq -s . "$1" > /dev/null 2>&1 || s_not_json
+    jq -es --argjson n "$TAKEN" "length == \$n and all(.[]; $S_ENTRY)" "$1" > /dev/null 2>&1 && return 0
+    while [ "$i" -lt "$TAKEN" ]; do
+        jq -es "length == 1 and (.[0] | $S_ENTRY)" "$WD/entry-$i.out" > /dev/null 2>&1 \
+            || lib_die2 "${READ_KEYS[i]} reads back with no entry in it"
+        i=$((i + 1))
+    done
+    lib_die2 "an entry key reads back with no entry in it"
+}
 # s_record_posted <n> <url>: keeps an outward entry's comment URL, which must be
 # a comment on its --on item.
 s_record_posted() {
@@ -643,6 +666,7 @@ if [ "$MODE" = list ]; then
             && mv "$WD/due" "$WD/keys" || lib_die2 "cannot list $ES's entries"
     fi
     s_read_entries "$WD/keys" "$WD/entries.jsonl"
+    [ -z "$REFUSE_EMPTY" ] || s_no_empty "$WD/entries.jsonl"
     if rs_key "$ES" record/run "$WD/run.json"; then
         AUTHOR=$(jq -r '[.[] | select(.key == "coordinator") | .value][0] // ""' "$WD/run.json") || lib_die2 "record/run is not JSON"
     else

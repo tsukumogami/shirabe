@@ -75,7 +75,7 @@ list at the coordinator, one that moved while the script ran, or one
 whose record entry can't be written. A question a carry took from a person
 refuses too, until the coordinator has it and passes it back up to them, and
 so does a read of koto's store, any session in it (its log or a decision
-file), a session's questions or a question's history that fails. A `left <identity> ...` line or the last line
+file), a session's questions or decisions or a question's history that fails. A `left <identity> ...` line or the last line
 names the question, or what couldn't be read, and why; a question that already
 waits on the coordinator is named too, as needing no carry, and doesn't refuse. The carries made before a
 refusal stand. Report those lines with the last one. What to do about a
@@ -93,10 +93,11 @@ there is no instance left. It archives what survived, the worker's last
 transcript and its koto sessions, along with `teardown.json`, and posts the
 cost entry. There is nothing left to remove. A stopped worker whose instance
 niwa no longer lists by the time of the seal is a removed pass too, not a
-defect. With `job -` no Claude Code session survived, so it archives and posts
-nothing, and its last line still starts `teardown-pass: done`. It still
-carries and names the open questions of the unit's koto sessions, and can
-refuse over one, as any pass does. A removed pass changes nothing about what
+defect. With `job -` no Claude Code session survived, so it archives nothing and
+posts no cost entry, and its last line still starts `teardown-pass: done`. It
+still carries and names the open questions of the unit's koto sessions, writes
+the record entry for one that stays with a person, and can refuse over one, as
+any pass does. A removed pass changes nothing about what
 you may run; it only means the script has less to do.
 
 Run the pass for a removed verdict even when someone else already archived

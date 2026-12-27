@@ -63,7 +63,11 @@
 #            it back, or its entry isn't written. It refuses too, naming what
 #            it couldn't read, when koto's session store, any session in it
 #            (its log or a decision file, a pass-up's among them), a
-#            session's questions or a question's history can't be read. A
+#            session's questions or a question's history can't be read, or
+#            when koto itself, asked for every decision of the sessions
+#            involved, names one it can't read or can't be heard in time.
+#            A decision file koto drops though it is one JSON object, in a
+#            session no other sign ties to the unit, isn't seen. A
 #            question not carried keeps its holder. A carry made before a later
 #            refusal stands: the verdict already says the unit is over. <s>
 #            is a koto run: a coordinator that is only an anchor has no
@@ -337,7 +341,8 @@
 # $HOME/.koto/sessions), TEARDOWN_ARCHIVE_DIR (default
 # ${XDG_DATA_HOME:-$HOME/.local/share}/teardown-archive), TEARDOWN_FETCH_SECS
 # (each GitHub read's bound, default 8), TEARDOWN_CAPTURE_SECS (the cost
-# capture's bound, default 120), TEARDOWN_CONFIRM_SECS (confirm's archive
+# capture's bound, default 120), TEARDOWN_LIST_SECS (each of koto's
+# listings in teardown-questions.sh, default 60), TEARDOWN_CONFIRM_SECS (confirm's archive
 # read's bound, default 15), KOTO_REQUESTS (koto's request store, default
 # $HOME/.koto/requests, where the retired event's request is looked up).
 # bash 3.2.
@@ -830,11 +835,14 @@ no_handoff_entry() {
 # the coordinator acts on an answer nobody in the unit will see. The entry's
 # first words hold the identity, and an entry that already starts with them is
 # an earlier pass's, so a second run writes none. A question an earlier pass
-# recorded while it was open needs no other entry once it's answered.
+# recorded while it was open needs no other entry once it's answered. An
+# earlier entry that reads back empty would look like none, so the list is
+# read with --refuse-empty. The person is cut out of the two sentences
+# teardown-questions.sh prints, whose wording has to stay the same in both.
 person_entries() {
     local l id who head first rest
     grep -E '^(left [^ ]* waiting on person:|answered )' "$T/questions.out" >"$T/person.left" || return 0
-    bash "$HERE/state-entry.sh" --session "$SESSION" --list </dev/null >"$T/entries.json" 2>"$T/entry.err" \
+    bash "$HERE/state-entry.sh" --session "$SESSION" --list --refuse-empty </dev/null >"$T/entries.json" 2>"$T/entry.err" \
         && jq -e 'type == "array"' "$T/entries.json" >/dev/null 2>>"$T/entry.err" \
         || refused "the record's entries can't be read, so the questions a person was asked can't be recorded ($(awk '{ printf "%s%s", (NR > 1 ? ", " : ""), $2 }' "$T/person.left")): $(tail -n 1 "$T/entry.err")"
     while IFS= read -r l; do
@@ -876,7 +884,9 @@ person_entries() {
 # read. ac_koto_find and koto's listings skip what can't be read without a
 # word, so a question there would pass for none, and one whose pass-up to a
 # person is there for one that still waits on its first holder. It reads
-# every session: a question raised outside the unit can wait on it.
+# every session: a question raised outside the unit can wait on it. koto wants
+# more of a decision file than one JSON object, and drops one that lacks it;
+# teardown-questions.sh asks koto itself about the sessions involved.
 unread_sessions() {
     local d f l
     : >"$T/decisions"
