@@ -6451,9 +6451,9 @@ and delete the file once `added` or `exists` prints:
 ```
 
 A merge, close or release a hook stopped is recorded the same way,
-with its own `--step`. The target is a link: a pull request, issue, comment
-or release link, `owner/repo#n` or `#n`. Any other force push is not a step
-this run takes.
+with its own `--step`, unless your parent directed it (next paragraph).
+The target is a link: a pull request, issue, comment or release link,
+`owner/repo#n` or `#n`. Any other force push is not a step this run takes.
 
 When a workspace gate refuses a step your parent directed, record it with
 `--kind gate-refusal`, its `--step` and target, and the gate's message by
