@@ -1450,8 +1450,9 @@ to `resume_waiting` instead.
    `is_terminal: true` means a previous run already finished. It is NOT
    resumable, and this run has done no work — do not report the issue complete.
    When it ended at `done_blocked`, first read
-   `${CLAUDE_PLUGIN_ROOT}/skills/work-on/references/after-a-stop.md`: it says how to go on after a stop.
-   Start fresh instead: `koto session cleanup <WF>` when its record is no longer
+   `${CLAUDE_PLUGIN_ROOT}/skills/work-on/references/after-a-stop.md`: it says how to go on after a stop,
+   and where it names another way than a new run, take that one.
+   Otherwise start fresh: `koto session cleanup <WF>` when its record is no longer
    wanted and then open as **Initialize** says, or open under a different
    workflow name (`--workflow <WF>_<suffix>`, with no dot in it) to keep the record. (An open on a name still in
    use is refused and says the same.) Either open goes through

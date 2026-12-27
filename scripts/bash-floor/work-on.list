@@ -288,3 +288,4 @@ cost: skills/work-on/scripts/decision-reasons_test.sh 1
 cost: skills/work-on/scripts/cascade-chaining_test.sh 1
 cost: skills/work-on/scripts/verification-map-sections_test.sh 7
 cost: skills/work-on/scripts/compaction-note_test.sh 1
+cost: skills/work-on/scripts/after-a-stop_test.sh 1

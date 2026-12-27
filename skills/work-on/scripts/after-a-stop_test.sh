@@ -79,8 +79,10 @@ page_for() {
 }
 
 # One phrase from each part of the text.
-PHRASES="start a new run on the same branch
+PHRASES="can't take such a run back to where it was blocked
+start a new run on the same branch
 Take what is this work's into the new run's plan
+Leave a file whose owner you don't know
 Name those checks when you report why this run ended
 make sure each of them runs in the new run
 A blocked fix round is followed by another round
