@@ -703,6 +703,9 @@ stateDiagram-v2
     note left of verification_plan
         gate: verification_route_plan
     end note
+    note left of verification_ready
+        gate: plan_fits
+    end note
     note left of waiting_record
         gate: question_recorded
     end note
