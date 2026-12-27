@@ -309,6 +309,38 @@ review rs-051:PASS > "$D/phase6_security-review.md"
 run reviewed-text --topic t --seat security --dir "$D"; RC=$?
 ok "  nor for a reviewer who reviews alone" eval '[ "$RC" -eq 0 ] && [ ! -e "$D/phase6_security-review.md" ]'
 
+design reused-other-seat
+D="$WORKDIR/other-seat"; mkdir -p "$D"
+round PASS FAIL
+rm "$STUB_KOTO_DIR/s/$S/research_phase6_architecture-review.md"
+review rs-051:PASS rs-052:PASS > "$D/phase6_security-review.md"
+echo old > "$D/phase6_reviewed-text.md"
+run reviewed-text --topic t --seat architecture --dir "$D"
+ok "  nor the other reviewer's, or the round's text" [ "$(ls "$D")" = phase6_architecture-reviewed-text.md ]
+
+design old-start
+round FAIL FAIL
+D="$WORKDIR/old-start"; mkdir -p "$D"
+edit 100 200
+run start-reread --topic t --seat security --dir "$D"
+{ echo "approach-changed: no"; review rs-052:PASS; } > "$D/phase6_security-recheck.md"
+round PASS FAIL
+run record-reread --topic t --seat security --dir "$D"; RC=$?
+ok "a re-read started in an earlier round isn't recorded in a later one" \
+    eval '[ "$RC" -eq 1 ] && said "earlier round" && ! run check --topic t && said "the security reviewer failed"'
+
+design old-alone
+round PASS PASS
+rm "$STUB_KOTO_DIR/s/$S/research_phase6_security-review.md"
+D="$WORKDIR/old-alone"; mkdir -p "$D"
+run reviewed-text --topic t --seat security --dir "$D"
+review rs-051:PASS rs-052:PASS > "$D/phase6_security-review.md"
+edit 100 200
+alone security no rs-051:PASS
+for f in review reviewed-text; do dct_put "$S" "research/phase6_security-$f.md" < "$D/phase6_security-$f.md"; done
+run check --topic t; RC=$?
+ok "a lone review ingested late counts for the text it read, not a newer one" eval '[ "$RC" -eq 1 ] && said "in: Solution Architecture"'
+
 design not-alone
 round PASS FAIL
 reread security yes rs-052:PASS
@@ -355,6 +387,13 @@ printf '```review-verdicts\n[{"rule_id": "rs-051", "section": "document", "verdi
 bad "an entry that isn't an object isn't skipped"
 { review rs-051:PASS; printf '```review-verdicts\n[{"rule_id": "rs-051", "verdict": "FAIL"}'; } > "$WORKDIR/bad"
 bad "a last block cut off isn't replaced by an earlier one"
+
+{ review rs-051:PASS; printf '\n  ```review-verdicts json\n  [{"rule_id": "rs-052", "verdict": "FAIL"}]\n  ```\n'; } > "$WORKDIR/bad"
+bad "a later block with a wrong fence isn't passed over"
+{ review rs-051:PASS; printf '\nThat is all.\n'; } > "$WORKDIR/good"
+round PASS PASS
+dct_put "$S" "$SEC" < "$WORKDIR/good"
+ok "  while plain text after the block changes nothing" run check --topic t
 
 # --- a design already under way when the script arrived ------------------------------
 

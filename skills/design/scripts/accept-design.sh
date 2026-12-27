@@ -22,7 +22,9 @@
 #   no verdict instead of an old one. With --seat, for a seat that reviews
 #   again alone, it removes that seat's review and stores the text in the
 #   session itself, before the reviewer starts, so the review that follows
-#   always counts for that text. The other seat's records stay. Refused unless
+#   always counts for that text. <dir> gets the text too, so a directory
+#   ingested late brings back the one its review read. The other seat's records
+#   stay. Refused unless
 #   check asks for it. When the design changed since the round, it also writes
 #   the diff to <dir>/phase6_<seat>-change.md, and that seat's review then
 #   needs the `approach-changed:` line a re-read has (below). Either form
@@ -46,7 +48,7 @@
 #   the text it reviewed for a seat that has passed nothing yet, and for a seat
 #   whose last re-read failed where that read's diff started. A recheck file
 #   an earlier read left in <dir> is removed.
-# record-reread  reads <dir>/phase6_<seat>-recheck.md, which the reviewer
+# record-reread  refuses a read started in an earlier round. Else it reads <dir>/phase6_<seat>-recheck.md, which the reviewer
 #   wrote, and records its verdict. The file needs one line
 #   `approach-changed: yes` or `approach-changed: no`, a review-verdicts block
 #   (references/review-verdicts.md), and in that block an entry for every
@@ -190,11 +192,15 @@ forget() {
 
 # verdict_of <report> <failed-ids-out>: prints pass, fail or unreadable, and
 # writes the ids of the questions the report failed. A block the file opens
-# last and never closes is unreadable, even with a complete one before it.
+# last and never closes is unreadable, even with a complete one before it, and
+# so is one with another fence or verdict after its last block: that may be the
+# real one, written wrong.
 verdict_of() {
     : > "$2"
-    awk '/^```review-verdicts[ \t]*$/ { open = 1; next } open && /^```[ \t]*$/ { open = 0 }
-         END { exit open + 0 }' "$1" || { echo unreadable; return 0; }
+    awk '/^```review-verdicts[ \t]*$/ { open = 1; after = 0; next }
+         open && /^```[ \t]*$/ { open = 0; seen = 1; next }
+         seen && !open && /```|~~~|"verdict"/ { after = 1 }
+         END { exit (open || after) }' "$1" || { echo unreadable; return 0; }
     rv_block "$1" "$WORK/block"
     if ! jq -e 'type == "array" and length > 0 and all(.[];
             type == "object" and (.rule_id | type) == "string" and (.verdict == "PASS" or .verdict == "FAIL"))' "$WORK/block" >/dev/null 2>&1; then
@@ -342,6 +348,10 @@ decide() {
 
 case "$CMD" in
 reviewed-text)
+    # Every key a review leaves, which is also its file's name in <dir>.
+    KEYS="$TEXT_KEY $STATE_KEY
+        $(rv_seats_of design | cut -f2 | sed 's|^|research/|')
+        $(printf '%s\n' "$SEATS" | sed 's|.*|research/phase6_&-recheck.md research/phase6_&-reviewed-text.md research/phase6_&-change.md|')"
     if [ -n "$SEAT" ]; then
         load
         [ -z "$FULL" ] || { unusable; exit 1; }
@@ -349,19 +359,20 @@ reviewed-text)
             *" $SEAT "*) ;;
             *) say "refused: the $SEAT reviewer has a verdict on record, so it doesn't review again alone; run check for what is due"; exit 1 ;;
         esac
+        for key in $KEYS; do
+            rm -f "$DIR/${key#research/}" || die "cannot clear $DIR"
+        done
+        cp "$WORK/text" "$DIR/phase6_$SEAT-reviewed-text.md" || die "cannot write to $DIR"
         forget "research/phase6_$SEAT-review.md"
         "$KOTO" context add "$SESSION" "research/phase6_$SEAT-reviewed-text.md" --from-file "$WORK/text" >/dev/null 2>&1 \
             || die "koto could not store the text in $SESSION; run this command again"
-        rm -f "$DIR/phase6_$SEAT-review.md" "$DIR/phase6_$SEAT-change.md" || die "cannot clear $DIR"
         if ! cmp -s "$WORK/reviewed" "$WORK/text"; then
             diff -U 3 "$WORK/reviewed" "$WORK/text" | tail -n +3 > "$DIR/phase6_$SEAT-change.md"
             say "the design changed since the round: $DIR/phase6_$SEAT-change.md. The reviewer's file needs a line 'approach-changed: yes' or 'approach-changed: no'."
         fi
         exit 0
     fi
-    for key in "$TEXT_KEY" "$STATE_KEY" \
-        $(rv_seats_of design | cut -f2 | sed 's|^|research/|') \
-        $(printf '%s\n' "$SEATS" | sed 's|.*|research/phase6_&-recheck.md research/phase6_&-reviewed-text.md research/phase6_&-change.md|'); do
+    for key in $KEYS; do
         rm -f "$DIR/${key#research/}" || die "cannot clear $DIR"
         forget "$key"
     done
@@ -420,7 +431,8 @@ start-reread)
             ! grep -qxF -- "${line%%	*}" "$WORK/touched" || printf '%s\n' "${line#*	}"
         done
     } > "$DIR/phase6_$SEAT-packet.md" || die "cannot write to $DIR"
-    cp "$WORK/text" "$DIR/phase6_$SEAT-text.md" && cp "$BASE" "$DIR/phase6_$SEAT-from.md" || die "cannot write to $DIR"
+    cp "$WORK/text" "$DIR/phase6_$SEAT-text.md" && cp "$BASE" "$DIR/phase6_$SEAT-from.md" \
+        && printf '%s\n' "$ROUND" > "$DIR/phase6_$SEAT-round" || die "cannot write to $DIR"
     say "packet: $DIR/phase6_$SEAT-packet.md"
     ;;
 
@@ -428,7 +440,8 @@ record-reread)
     REPORT="$DIR/phase6_$SEAT-recheck.md"
     READ="$DIR/phase6_$SEAT-text.md"
     FROM="$DIR/phase6_$SEAT-from.md"
-    for file in "$READ" "$FROM"; do
+    STARTED="$DIR/phase6_$SEAT-round"
+    for file in "$READ" "$FROM" "$STARTED"; do
         [ -f "$file" ] && [ ! -L "$file" ] || die "$file is missing; start-reread writes it"
     done
     if [ ! -f "$REPORT" ] || [ -L "$REPORT" ]; then
@@ -437,6 +450,10 @@ record-reread)
     fi
     load
     ! unusable || exit 1
+    if [ "$(cat "$STARTED")" != "$ROUND" ]; then
+        say "refused: this read was started in an earlier round; nothing was recorded. Run check for what is due."
+        exit 1
+    fi
     APPROACH=$(approach_of "$REPORT")
     case "$APPROACH" in
         yes|no) ;;
@@ -462,7 +479,7 @@ record-reread)
     "$KOTO" context add "$SESSION" "research/phase6_$SEAT-recheck.md" --from-file "$REPORT" >/dev/null 2>&1 \
         && "$KOTO" context add "$SESSION" "$STATE_KEY" --from-file "$WORK/state.new" >/dev/null 2>&1 \
         || die "koto could not record the re-read in $SESSION; run this command again"
-    rm -f "$REPORT" "$READ" "$FROM" "$DIR/phase6_$SEAT-packet.md"
+    rm -f "$REPORT" "$READ" "$FROM" "$STARTED" "$DIR/phase6_$SEAT-packet.md"
     say "recorded: the $SEAT reviewer's re-read, verdict $VERDICT, approach changed: $APPROACH"
     ;;
 esac
