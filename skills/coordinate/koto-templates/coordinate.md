@@ -6311,7 +6311,8 @@ didn't address a person (`references/question-procedure.md`). Write it with
 `misbehavior.sh asked --repo {{HOST_REPO}} --finding <number> --to person
 --outcome raised --question <its identity> --option local-close=<label>
 --option dismiss=<label>`, each label as the question words that option, and
-submit `asked: raised`.
+submit `asked: raised`. On `refused=option`, correct the label and run `asked`
+again; the question stands, so don't raise another.
 
 <!-- details -->
 
@@ -6353,9 +6354,10 @@ of the issue decides. Each is `"{{PLUGIN_ROOT}}/scripts/misbehavior.sh"
 
 <!-- details -->
 
-A trace that names no product source, or leaves one reading `unknown`, owes
-your judgment next (`finding_judge`), or a person's answer when the finding is
-about this run or a run it continues; one naming a product source with no fix
+A trace that names no product source owes your judgment next
+(`finding_judge`), or a person's answer when the finding is about this run or
+a run it continues. One that names a product source beside one reading
+`unknown` owes a person's answer, and one naming a product source with no fix
 waits for one. A fix reaches you as a `misbehavior` tick whose `report` names it, sent by
 whoever opened the pull request or by you when a reconcile pass sees one. A
 fix that merged but fails the product check counts as none, so a corrective
@@ -6409,7 +6411,9 @@ On `closable`, run the first that applies:
   '<why>'`, which takes back any question about the finding still open, and
   once it exits 0, `close --local --manager --session {{SESSION_NAME}}
   --reason '<why>'` when the correction made here is enough, or `dismiss
-  --manager` with the same flags when there's nothing to correct.
+  --manager` with the same flags when there's nothing to correct. Give
+  `withdraw` the reason the close will carry, and its `--line` if it has one:
+  it refuses what the close would, before it takes anything back.
 
 Submit `closed: written` when every write exits 0, `closed: read_failed` on
 exit 2, and on exit 1 (it printed `refused=<reason>`; the finding stays open)
@@ -6421,10 +6425,13 @@ exit 2, and on exit 1 (it printed `refused=<reason>`; the finding stays open)
   to be recorded` or `kept on this machine`: koto doesn't have it yet. Record
   it as your next command at `wait`:
   `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/owed-answer.sh" --session
-  {{SESSION_NAME}} --retry` for the first, `shirabe question answer <the
-  identity the refusal names> --relayed --in <root>` for the second, run by
-  the session driving the root of the question's tree. Then tick `misbehavior`
-  naming the finding. Until then the reconcile lists it as `finding-owed`.
+  <the session the refusal names> --retry` for the first, run by the session
+  driving that one, `shirabe question answer <the identity the refusal names>
+  --relayed --in <root>` for the second, run by the session driving the root
+  of the question's tree. Then tick `misbehavior` naming the finding. Until
+  then the reconcile lists it as `finding-owed`. A retry that says the owner
+  has to be asked again records nothing; when that gives the question a new
+  identity, write it with `misbehavior.sh asked` as at `finding_ask`.
 
 On `stopgap-live`: run `misbehavior.sh stopgaps --repo {{HOST_REPO}} --finding
 <number> --session {{SESSION_NAME}}`, then for each `end=s<n>` line
@@ -6443,9 +6450,10 @@ only change is a stopgap (a brief line, a rule row) never passes it, and
 `close --product` refuses it with `refused=stopgap-only`; such a finding
 owes your own judgment or a person's answer. The record says which it got: a
 close or dismissal of yours holds `closer: manager`, who, the class and the
-reason. `person-answered` means a question about the finding already has an
-answer, though the read may not have shown it; your own judgment no longer
-closes the finding then. A `withdraw` that stopped part way, or a run that
+reason. `person-answered` means a question about the finding already has a
+person's answer, though the read may not have shown it, and
+`question-unclear` that koto's record doesn't say whether a person settled
+one; your own judgment no longer closes the finding then. A `withdraw` that stopped part way, or a run that
 stopped before its close, goes on from there when you run it again. A product
 or local close also closes the issue
 as completed, and a dismissal closes it as not planned. A stopgap's rule row

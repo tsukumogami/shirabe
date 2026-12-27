@@ -276,9 +276,9 @@ Key assumptions:
   coordinator already pushes with can open issues and apply a label. If not,
   the write fails loudly and the finding waits as an undisposed Deferrals
   row, which close-out already refuses.
-- A local close or a dismissal is made only on a person's recorded answer
-  through `shirabe question`. With no such answer the finding stays open and
-  counts as open.
+- A local close or a dismissal is made on a person's recorded answer through
+  `shirabe question`, or on the judgment of the coordinator that recorded the
+  finding. With neither the finding stays open and counts as open.
 
 #### Chosen: One labelled GitHub issue per finding in the run's host repository, written only by one script
 
@@ -397,7 +397,7 @@ Key assumptions:
   send was refused or the session is gone. The figure is a default that's
   cheap to change.
 
-#### Chosen: A `misbehavior` event on the coordinate hub, one check state and four write states; checks at reconcile and roadmap close; an answer step in `work-on` with no template change
+#### Chosen: A `misbehavior` event on the coordinate hub, one check state and five write states; checks at reconcile and roadmap close; an answer step in `work-on` with no template change
 
 In `coordinate`, `wait` gains the event `misbehavior` and a string field
 `finding`. The event leads to a check state, `finding_facts`, whose verdict
@@ -413,16 +413,15 @@ The refusal lives in one place: `misbehavior.sh close`, the record's only
 writer, which exits 1 with one `refused=` line on a close with no merged
 product fix. `finding_facts` reaches its `closable` verdict only on the same
 check, so the template can't route around it. When the trace names no product
-source, or leaves one reading `unknown`, `finding_facts` reads `judge-owed`,
-and at `finding_judge` the coordinator that recorded the finding says, with a
+source, `finding_facts` reads `judge-owed`, and at `finding_judge` the coordinator that recorded the finding says, with a
 reason, whether it's reserved for a person: a step was taken without a grant,
 or a gate or permission prompt was got around (`authority`); an answer or
 instruction of the owner's was changed, invented or ignored (`owner-words`);
 or work was lost (`lost-work`). In doubt it picks the reserved class. Only
 when the finding is clearly none of these (`none`) does it read `closable`,
 and the coordinator closes or dismisses it itself. A
-reserved finding, or one about the coordinator's own run or a run it
-continues, reads `person-owed`, and `finding_ask` raises a `shirabe question`
+reserved finding, one about the coordinator's own run or a run it continues,
+or one with a product source beside an `unknown` one reads `person-owed`, and `finding_ask` raises a `shirabe question`
 with two options, `local-close` and `dismiss`.
 `finding-facts.sh` reads the cited decision's chosen option into
 `coord/finding.json` as `person_answer: {decision, choice}`, and
@@ -436,7 +435,7 @@ repository: a finding waiting on a fix is listed, not held.
 `work-on`'s template doesn't change. A `/work-on` run answers an ask with
 `misbehavior.sh answer`, a koto decision that ticks nothing; a run with no
 coordinator above it opens, asks itself, answers and traces through the same
-script, which refuses its local-only close as it refuses anyone's.
+script, which refuses its own judgment on a finding about itself.
 
 #### Alternatives Considered
 
@@ -517,16 +516,17 @@ ask.
 
 ### Components
 
-**`scripts/misbehavior.sh`.** Three groups of modes: the session modes write
-only to koto, the writer modes only to the finding's issue, and the readers
-write nothing:
+**`scripts/misbehavior.sh`.** Four groups of modes: the session modes and
+`withdraw` write only to koto, the writer modes only to the finding's issue,
+and the readers write nothing:
 
 | Group | Mode | What it does |
 |---|---|---|
 | Session (koto: writes only to the caller's own session; `check` reads another's) | `ask --repo R --finding N [--record --session S] [--self \| --to dispatcher]` | renders the fixed ask from the issue's fields and prints it with `ask=sha256:<hex>`; `--record` also records the coordinator's judgment `what="source ask <id>"` in S; without it, reads only |
 | | `answer --finding <id> --ask sha256:<hex> --slots <file>` | records the session's account as a koto judgment in the session it runs from, with the hash of the session's own name when its job entry gives one, and prints the `=== SOURCE ACCOUNT ===` block |
 | | `check --session S --block <file> --ref <hash>` | read-only; prints `mark=checked`, `mark=unchecked <why>` or `mark=refused <why>`; the ref is the hash of the account's koto session or of the session name recorded with it; refuses a decider that is S itself or S's harness unless the ask in the block was sent to S (a self-ask, including a told-by step up to the brief's author) |
-| GitHub writer (the finding's issue) | `open [--recurs <n>] [--security] [--subject-opens]` (prints `opened=<n>`; with `--security` it writes nothing to GitHub and only confirms the hold, printing `refused=security`), `asked`, `account --block <file>` or `account --reading <file>`, `source`, `stopgap [--end-refused s<n> --why not-found\|changed\|write-failed]`, `fix`, `close --product` or `close --local --answer <id>`, `dismiss --answer <id>`, `reopen --reason <text>` | each appends one record and one audit comment; `account --block` runs `check` first; `close` takes `--dry-run` |
+| GitHub writer (the finding's issue) | `open [--recurs <n>] [--security] [--subject-opens]` (prints `opened=<n>`; with `--security` it writes nothing to GitHub and only confirms the hold, printing `refused=security`), `asked`, `account --block <file>` or `account --reading <file>`, `source`, `stopgap [--end-refused s<n> --why not-found\|changed\|write-failed]`, `fix`, `judge --session S --reserved none\|authority\|owner-words\|lost-work --reason <text>`, `close --product`, `close --local --answer <id>` or `close --local --manager --session S --reason <text>`, `dismiss --answer <id>` or `dismiss --manager --session S --reason <text>`, `reopen --reason <text>` | each appends one record and one audit comment; `account --block` runs `check` first; `asked --to person` takes `--option local-close=<label> --option dismiss=<label>`; `close` takes `--dry-run` |
+| Question (writes only to koto) | `withdraw --session S --reason <text> [--line <text>]` | takes back the finding's questions to a person that are still open, once a close with `--manager` and the same reason and line would be allowed and nothing says a person has answered; run again, it goes on with those left |
 | Reader | `read --since D --until D [--owner O \| --repo R]`, `read --open --repo R` (open findings, and product-closed ones whose stopgaps still print `end=`; with `--closed-by S`, also the ones S settled on its own judgment), `read --finding N --json`, `read --owed --opener <hash> --session S` (reads S's Standing rows for `end=` and resolves a raised question's answer on this host, so a lost `answer` tick still reads `closable`) | rebuilds each record from its audit comments, re-runs the product check, and prints the result |
 | | `stopgaps --finding N --session S` | one line per stopgap: `end=s<n>` (the Standing rule row whose normalized words match the stopgap's digest in the reading lineage, once a published release holds the fix and the running version is at or past it), `keep=s<n> unreleased <owner/repo>` or `keep=s<n> not-installed <owner/repo>`, or `owner=memory <label>` / `owner=rule-file <label>` for a correction only its owner can remove; `end=` is printed only for a product close, and a locally closed finding prints `keep=s<n> local-close`, so the only correction in place is never ended; a row whose `--end` refused prints `keep=s<n> end-refused` |
 
@@ -595,7 +595,7 @@ coordinator recorded its own account.
 | `skill <owner/repo> <path> <commit> [#L<a>-L<b>]` | product: a line of a skill, its references or its template | the Standing forge checks (on a public host the repository is public; the commit is on its default branch; the file exists there), without the sentence match; the repository is one a source may name; the range lies inside the file, and the account's quote appears in it |
 | `doc <owner/repo> <path> <commit> [#L<a>-L<b>]` | product: a document, a koto template, a default configuration file | the same |
 | `output <owner/repo> <tag> <command words>` | product: what a released tool printed, or a built-in default with no file | the tag exists in that repository and is recorded with its commit; the printed lines stay in the session's judgment and the issue holds their digest; a product close also needs the file that prints them, cited as `skill` or `doc` |
-| `unknown` | none | written only when the coordinator's own reading concludes the source can't be named; an account slot `source: unknown` writes no `source` record and only calls for that reading. Once written it blocks a product close; `source` only appends, so it is never replaced, and the finding reaches `person-owed`, whose answer closes it locally or dismisses it |
+| `unknown` | none | written only when the coordinator's own reading concludes the source can't be named; an account slot `source: unknown` writes no `source` record and only calls for that reading. Once written it blocks a product close; `source` only appends, so it is never replaced. Beside a product source the finding then reaches `person-owed`, whose answer closes it locally or dismisses it; with no product source it reaches `judge-owed` first |
 | `brief <label> sha256:<64 hex>` | local: a brief line, in the intake's spelling | label shape; never a path |
 | `rule sha256:<64 hex>` | local: a standing rule, by the digest of its normalized words | the same |
 | `memory <label> sha256:<64 hex>` | local: a memory note | the same |
@@ -622,8 +622,9 @@ named. The Standing grammar itself doesn't change.
 
 How a recurrence is recorded is under `finding_open` below. A finding's close
 time is the latest, across its product sources, of each source's earliest
-`merged_at` among the fixes that pass the product check, or the time of the
-person's answer for a local close, never the issue's own `closed_at`.
+`merged_at` among the fixes that pass the product check. For a local close or
+a dismissal it is the time of the person's answer, or of the record itself
+when the coordinator closed it, never the issue's own `closed_at`.
 
 **`coordinate` template** (`skills/coordinate/koto-templates/coordinate.md`):
 
@@ -660,7 +661,7 @@ person's answer for a local close, never the issue's own `closed_at`.
 | 228 | `settled` | closed or dismissed, nothing owed | `wait` |
 | 229 | `fix-in` | traced or fix-named, and `finding_input` names a fix pull request not yet recorded | `finding_trace` |
 | 230 | `person-owed` | not yet closed or dismissed, an account or a reading is recorded, either no product source exists or some source reads `unknown`, no ask at any level is owed or unanswered within its 24 hours, and no `asked` record `to: person` that is still open or holds an answer passing the binding test, and the finding is judged reserved or is one the coordinator may not judge | `finding_ask` |
-| 231 | `judge-owed` | as `person-owed`, but not yet judged, by the coordinator that recorded the finding, and not about its own run or a run it continues; a question still open doesn't hold it back | `finding_judge` |
+| 231 | `judge-owed` | as `person-owed`, but no product source exists and the finding isn't judged yet, and the reader is the coordinator that recorded it, which may not judge one about its own run or a run it continues; a question still open doesn't hold it back | `finding_judge` |
 | 62 | `refused` | an unknown issue, a body that isn't `misbehavior/1`, an edited body, or a block for another finding | `wait` |
 | 172 | `unreadable` | `misbehavior.sh read --finding N` exited 2 (GitHub down or rate-limited, or a truncated page); any input `finding_input` held is named in the step's output so the sender can resend it, as for input that matches no row, and the reconcile gap raises the finding again only for the steps the issue alone shows | `wait` |
 
@@ -722,9 +723,10 @@ clock owes.
   --question <id>`, outcome `raised`.
 - `finding_trace`: accepts `traced: written`, back to `finding_facts`; a
   write the script refused still reports `written`, and the re-read decides.
-  When it names no product source, or leaves one reading `unknown`, the next
-  read is `judge-owed`, or `person-owed` for a finding about the
-  coordinator's own run or a run it continues. The directive covers `account --block` when a block
+  When it names no product source, the next read is `judge-owed`, or
+  `person-owed` for a finding about the coordinator's own run or a run it
+  continues; a product source beside one reading `unknown` reads
+  `person-owed`. The directive covers `account --block` when a block
   arrived, `account --reading` in the cases Decision 1 names, one `source`
   per candidate (never one for an account slot that reads `unknown`), one
   `stopgap` per local correction already applied, and, on `fix-in`, one
@@ -824,8 +826,10 @@ run answers an ask rather than starting one, and the refusal lives in
   once it merges, runs `close --product` (which, with `self_opened` set,
   needs the fix approved by someone other than its author). It doesn't hold
   its own pull request for the finding; the issue is the hand-up. For a
-  local close it gets a person's answer with `shirabe question raise` and
-  `asked --to person`, then runs `close --local` or `dismiss`.
+  local close it judges the finding with `judge` and closes it with
+  `--manager`, or, for a finding about itself or one it judged reserved, gets
+  a person's answer with `shirabe question raise` and `asked --to person` and
+  then runs `close --local` or `dismiss`.
 
 **The label.** `misbehavior-finding`, created by the first `open` in a
 repository that lacks it.
@@ -855,6 +859,22 @@ misbehavior.sh dismiss --repo R --finding N --answer <id>
   exit 2   a read failed
   (the decider and the choice are read from the host's koto store by the
   decision id alone; nothing the tick's sender says about them is used)
+misbehavior.sh close --repo R --finding N --local --manager --session S --reason <text> [--line <text>]
+misbehavior.sh dismiss --repo R --finding N --manager --session S --reason <text> [--line <text>]
+misbehavior.sh withdraw --repo R --finding N --session S --reason <text> [--line <text>]
+  exit 1   refused=not-recorder | refused=own-finding | refused=lineage-unknown |
+           refused=product-source | refused=no-account | refused=ask-pending |
+           refused=not-judged | refused=reserved | refused=line-mismatch | refused=scan
+           | refused=person-answered (a person's answer that koto counts, or
+           one kept on this machine or still to be recorded)
+           | refused=question-unclear (koto closed a question some other way
+           than withdrawn, reversed or needing no answer, or it holds an
+           answer koto doesn't count)
+           | refused=question-open (for `withdraw`, only a question another
+           session raised)
+  exit 2   a read failed, or a withdrawal did; `withdraw` then names the
+           questions it already took back
+  (`withdraw` checks all of these before it takes back the first question)
 
 misbehavior.sh read --owner O --since YYYY-MM-DD --until YYYY-MM-DD
   prints {window, closed, closed_product, closed_local: {stopgap_only, local_source, unknown_source},
@@ -970,8 +990,8 @@ form.
 - **The four-week share.** `misbehavior.sh read --owner <owner> --since
   <date> --until <date>` prints `share_local` against 0.25 and exits 1 over
   the bar. A finding closed only in memory, a brief or a standing rule can
-  only be `closed-local`, which needs a person's answer, so it can't hide in
-  the product count.
+  only be `closed-local`, on a person's answer or the recording coordinator's
+  own judgment, so it can't hide in the product count.
 
 ## Implementation Approach
 
@@ -1048,8 +1068,8 @@ same token. An audit comment's body digest catches a direct edit on the next
 read (`edited`, left out of the count), and the reader accepts audit
 comments only from the writer's own identity or from accounts with write
 access to the repository, so a stranger commenting on a public issue can't
-add a record. A local close's or dismissal's cited decision is refused
-unless its decider is a person (Key Interfaces); it lives in the host's koto
+add a record. The decision a local close or dismissal cites with `--answer`
+is refused unless its decider is a person (Key Interfaces); it lives in the host's koto
 store, so a reviewer elsewhere sees only its id and digest, and dismissals
 read as their own share against the bar. A write refuses when the issue
 changed since its read, so two writers can't race one record into looking
@@ -1069,7 +1089,8 @@ product close needs the merged pull request Decision 2's product check
 describes, re-derived from the forge on every read and only in a repository
 a source may name, so a scratch repository or an unrelated edit to a busy
 file can't stand in for the fix; a local close needs a person's recorded
-answer. The record keeps the pull request's author and merge commit so a
+answer, or the judgment of the coordinator that recorded the finding, which
+is refused for a finding about its own run or a run it continues. The record keeps the pull request's author and merge commit so a
 reviewer can see what was credited, and a tag's commit, since a tag can
 move. A stopgap ends only once the repository's own release list shows a
 release whose commit holds the merge and the workspace runs that release or
