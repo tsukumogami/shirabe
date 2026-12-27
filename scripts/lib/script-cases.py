@@ -101,8 +101,9 @@ Each case runs in its own process
 group and the group is killed (SIGKILL) when its timeout runs out: 300
 seconds, or a shorter `timeout` (in seconds) the case sets. A TERM or INT to
 the runner kills every running case's group the same way, and starts no other
-case, before the runner exits (143 or 130): a caller that keeps the runner in its own process group,
-as scripts/check-skill.sh does, signals the runner, never the case's group.
+case, before the runner exits (143 or 130). One signal is enough, whenever it
+lands. A caller that keeps the runner in its own process group, as
+scripts/check-skill.sh does, signals the runner, never the case's group.
 
 A failing case's reason is a status line (exited N, timed out, refused) and
 then its merged stdout and stderr with control characters and terminal escape
@@ -200,11 +201,17 @@ import tempfile
 import threading
 import time
 import unicodedata
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor, wait
+from concurrent.futures import TimeoutError as NotDoneYet
 
 SCHEMA = "script-cases-summary/v1"
 DEFAULT_TIMEOUT = 300
 REASON_LINES = 200
+# How long, in seconds, the main thread waits at most before it looks for a
+# stop. Python runs a signal's handler in the main thread, between two
+# bytecodes, so a signal that lands just before that thread blocks is noted and
+# not acted on until the wait ends (shirabe#3484).
+WAKE = 0.1
 # The reader keeps at most this much of a case's output; the reason is cut
 # from its tail.
 OUTPUT_KEEP = 1 << 20
@@ -415,6 +422,22 @@ def _newer_than(path, roots):
     return False
 
 
+def run_build():
+    """Run SHIRABE_BUILD; return whether it passed, and its output. A stop ends it."""
+    with subprocess.Popen(SHIRABE_BUILD, cwd=ROOT, stdin=subprocess.DEVNULL,
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as proc:
+        try:
+            while True:
+                try:
+                    output, _ = proc.communicate(timeout=WAKE)
+                    return proc.returncode == 0, output.decode("utf-8", "replace")
+                except subprocess.TimeoutExpired:
+                    pass
+        except BaseException:
+            proc.kill()
+            raise
+
+
 def resolve_shirabe():
     """The shirabe the cases run. Called once, before the first case.
 
@@ -475,9 +498,7 @@ def resolve_shirabe():
                 raise ShirabeUnavailable("could not delete the old %s before building: %s"
                                          % (label(binary), exc.strerror))
             try:
-                proc = subprocess.run(SHIRABE_BUILD, cwd=ROOT, stdin=subprocess.DEVNULL,
-                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-                built, text = proc.returncode == 0, proc.stdout.decode("utf-8", "replace")
+                built, text = run_build()
             except OSError as exc:
                 built, text = False, "could not run cargo: %s" % exc.strerror
             if not (built and os.access(binary, os.X_OK)):
@@ -552,7 +573,8 @@ def stop_on_signal(signum, _frame):
 
     SystemExit unwinds through execute()'s finally, or waits for the threads
     running it, so each case's scratch directory is removed too. A second
-    signal is ignored: it would cut that removal short.
+    signal is ignored: it would cut that removal short. Inside a HeldExit block
+    the exit comes at the block's end.
     """
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
     signal.signal(signal.SIGINT, signal.SIG_IGN)
@@ -560,8 +582,71 @@ def stop_on_signal(signum, _frame):
         STOPPING.set()
         for pgid in list(RUNNING):
             kill_group(pgid)
-    sys.stdout.flush()
-    raise SystemExit(128 + signum)
+    HeldExit.status = 128 + signum
+    if not HeldExit.holding:
+        sys.stdout.flush()
+        raise SystemExit(HeldExit.status)
+
+
+class HeldExit:
+    """A block of the main thread that a stop's exit waits for.
+
+    The pool's own code takes and gives back locks its threads need too. An
+    exit raised in the middle of that can leave one held, and the clean-up then
+    waits for those threads for good, or it can turn into a RuntimeError and
+    exit 1. The cases are killed at once all the same. Nothing in such a block
+    may wait longer than WAKE. For the main thread only, and never nested.
+    """
+
+    holding = False
+    status = None
+
+    def __enter__(self):
+        HeldExit.holding = True
+
+    def __exit__(self, *_exc):
+        HeldExit.holding = False
+        if HeldExit.status is not None:
+            raise SystemExit(HeldExit.status)
+
+
+class CasePool(ThreadPoolExecutor):
+    """The threads that run the cases. The main thread runs none itself: it
+    gives them out and waits, so that a stop finds it where it can act on it."""
+
+    def __init__(self, jobs):
+        super().__init__(max_workers=jobs)
+        self.given = []
+
+    def submit(self, *args):
+        with HeldExit():
+            self.given.append(super().submit(*args))
+        return self.given[-1]
+
+    def shutdown(self, *args, **kwargs):
+        """Wait for every case given out, then for the threads. Cases still run
+        here when printing a result failed, and a stop must still end them."""
+        try:
+            while True:
+                with HeldExit():
+                    if not wait(self.given, timeout=WAKE).not_done:
+                        break
+        finally:
+            # Short: every case has ended, or a stop has killed it.
+            with HeldExit():
+                super().shutdown(*args, **kwargs)
+
+
+def result_of(future):
+    """future.result(), in a wait that hears a stop."""
+    while True:
+        with HeldExit():
+            try:
+                return future.result(timeout=WAKE)
+            except NotDoneYet:
+                # A case that ended with this error raised it too.
+                if future.done():
+                    return future.result()
 
 
 def execute(argv, timeout):
@@ -796,9 +881,9 @@ def clocked_case(case, index):
     return result, lines, time.monotonic() - started
 
 
-def run_case(skill, case, index, future=None):
-    """Run one script case; print its lines; return its summary result and
-    whether it ran.
+def run_case(skill, case, index, pool, future=None):
+    """Run one script case in pool; print its lines; return its summary result
+    and whether it ran.
 
     future is the case's clocked_case() when several run at once: its result
     is waited for here, and its time goes to standard error. One that is
@@ -808,10 +893,10 @@ def run_case(skill, case, index, future=None):
     ran = True
     took = None
     if future is None:
-        result, lines = judge_case(case, index)
+        result, lines = result_of(pool.submit(judge_case, case, index))
     else:
         try:
-            result, lines, took = future.result()
+            result, lines, took = result_of(future)
         except Exception as exc:  # Whatever it was, the case has no verdict.
             ran = False
             result, lines = no_result(case, "%s: %s" % (type(exc).__name__, exc))
@@ -933,7 +1018,7 @@ def run_for(skill, listing, jobs=1, times_fd=None, stop_file=None):
     passed = run = 0
     # Leaving the block waits for the threads. On a stop the running cases'
     # groups are already killed and execute() starts no other, so that is short.
-    with ThreadPoolExecutor(max_workers=jobs) as pool:
+    with CasePool(jobs) as pool:
         started = [(name, [pool.submit(timed_case, name, case, index, times_fd, stop_file)
                            for case in cases])
                    for name, cases in selected]
@@ -942,7 +1027,7 @@ def run_for(skill, listing, jobs=1, times_fd=None, stop_file=None):
                 print("== %s" % name)
                 sys.stdout.flush()
             for future in futures:
-                result, lines = future.result()
+                result, lines = result_of(future)
                 with PRINTING:
                     print("\n".join(lines))
                     sys.stdout.flush()
@@ -970,8 +1055,8 @@ def in_scenario(case, scenario):
     return scenario is None or (case.get("name") if isinstance(case, dict) else None) in scenario
 
 
-def run_skill(skill, suite, index, scenario, futures=None):
-    """Run one skill's cases; print their lines; return its summary entry.
+def run_skill(skill, suite, index, scenario, pool, futures=None):
+    """Run one skill's cases in pool; print their lines; return its summary entry.
 
     futures, when several cases run at once, holds each script case's
     clocked_case() by its position in the file.
@@ -1010,7 +1095,7 @@ def run_skill(skill, suite, index, scenario, futures=None):
             continue
         entry["cases_run"] += 1
         future = None if futures is None else futures.get(position) or never_queued()
-        result, ran = run_case(skill, case, index, future)
+        result, ran = run_case(skill, case, index, pool, future)
         entry["ran"] += ran
         if result["verdict"] == "pass":
             entry["cases_passed"] += 1
@@ -1178,16 +1263,17 @@ def main(argv):
     summary = {"schema": SCHEMA, "skills": {}}
     passed = ran = uncovered = 0
     why = None
-    pool = ThreadPoolExecutor(max_workers=jobs) if jobs > 1 else None
+    pool = CasePool(jobs)
     try:
-        # Every case is queued first, in the order its result prints.
+        # With several at once, every case is queued first, in the order its
+        # result prints; else run_case() queues each when its turn comes.
         futures = {skill: {position: pool.submit(clocked_case, case, index)
                            for position, case in enumerate(suite["evals"]) if is_script_case(case)}
-                   for skill, suite in loaded} if pool else {}
+                   for skill, suite in loaded} if jobs > 1 else {}
         for skill, suite in loaded:
             if target == "--all":
                 print("== %s" % skill)
-            entry = run_skill(skill, suite, index, scenario, futures.get(skill))
+            entry = run_skill(skill, suite, index, scenario, pool, futures.get(skill))
             why = entry.pop("no_case_why", None)
             uncovered += entry["uncovered"]
             summary["skills"][skill] = entry
@@ -1196,8 +1282,7 @@ def main(argv):
             sys.stdout.flush()
     finally:
         # On a stop this waits for the running cases' threads, as in run_for().
-        if pool:
-            pool.shutdown()
+        pool.shutdown()
     if target != "--all" and listed == 0:
         # Advisory: the exit code is the skill's coverage.
         print("no case ran: %s: %s" % (target, why))
