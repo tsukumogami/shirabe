@@ -345,7 +345,7 @@ for spec in paused_for_review:paused-for-review merged:merged \
         -- rename_edge "$terminal" "$word" "$word-renamed"
 done
 
-# escalate's one unconditional edge goes to a new terminal, parked, assigning
+# escalate's one edge besides unit_ended's goes to a new terminal, parked, assigning
 # the word parked; parked's result map is the others'.
 add_parked() {
     apply "$EXEC_TPL" "$TRACK"'

@@ -92,6 +92,9 @@ koto	decisions content read	-	always
 koto	decisions open	--at,--person,--format	always
 koto	decisions show	-	always
 koto	decisions precedent	--person,--chain,--label	always
+# session-finished.sh records a unit's session as finished, and one of its
+# refusals names the same command for recording by hand.
+koto	decisions record	--kind,--outcome,--subject	always
 # teardown-questions.sh carries a retired unit's open questions to the
 # session that dispatched it, reading the unit sessions' `session origin` to
 # tell an anchor dispatcher from a session, and leaves one that waits on a

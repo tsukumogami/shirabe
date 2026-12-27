@@ -881,7 +881,7 @@ has "role: the review round line says commit" "$LB" "every verdict pass, at the 
 lacks "role: no worker's clearance wording on the grant line" "$LB" "at a head it names"
 has "role: a worker brief keeps head" "$(bash "$S" --input "$(variant role-worker-grant '.grant = ["merge-pr"]')" --stdout)" "at a head it names, and merge it pinned to that head."
 has "role: the brief says how to fill no-reports-to" "$(section "$LB" Goal)" \
-    'fill it with `<the dispatcher'"'"'s name> at coord-alpha`, the address this brief reports to, never a bare name.'
+    'fill it with `<the dispatcher'"'"'s name> at coord-alpha`, the address this brief reports to, never a bare name. If your invocation carries `--reports-to`, the name is that topic.'
 lacks "role: a worker brief carries no no-reports-to line" "$B" "no-reports-to"
 # A new lane's brief has no fresh-args clause; a held lane's re-render does.
 FRESH='write the tokens of the invocation above, everything after `/shirabe:coordinate` in order, as a JSON array of strings into a fresh `$ARGS_DIR/args.json` first'

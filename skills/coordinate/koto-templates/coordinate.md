@@ -6007,7 +6007,9 @@ call failed.
 
 It reads the land check's verdict from the session log, re-reads the posture,
 and builds the squash message again from the live title and Part 1. It
-merges only at the verified head, with that message. After it returns, the next
+merges only at the verified head, with that message. When the pull request was
+already merged at that head, it prints `already-merged:<sha>`, exits 0 and
+merges nothing: submit `merge: attempted`. After it returns, the next
 state confirms the merge from GitHub's record: merged from the verified head,
 its merge commit on the default branch, not by trusting the command's exit.
 
@@ -7321,6 +7323,9 @@ opens the next one rather than taking this run over, and the dispatch refuses
 id, it submits `reasoning: written` itself and prints `ended=done_succeeded`:
 the run has ended, answering a caller's `coordinate` leg `handed_over`
 (`references/loop.md`, "Handing over"), and there is nothing left to submit.
+With no `ended=` line that step wasn't confirmed: stderr says why, and while
+`koto status {{SESSION_NAME}}` says `rotation_end`, run the same dispatch again
+with the same topic, which repeats the step and launches nothing.
 A hand-over from `wait` never comes here: the rotation goes on under the
 successor, which takes this run over, so after that dispatch tick nothing.
 

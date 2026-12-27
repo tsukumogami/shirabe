@@ -454,6 +454,33 @@ try cap "$A_ID"; need "D17: as A_ID" 0 "$RC$(cat "$T/err")"
 nojobs
 crit "D17 (e). on a record with no driver whose row is coord-a, X_ID named coord-x is refused naming coord-a, coord-x and X_ID, writing nothing, and A_ID named coord-a passes"
 
+# ---- D21: a key that isn't exactly one JSON document ---------------------------
+# entry is a call that reads nothing of the record before the check.
+putj "$G" record/run "$(printf '[{"key":"coordinator","value":"coord-a\\nand more"}]')"
+job "$X_ID" coord-x
+try entry "$X_ID"
+refused_as "D21 a row of two lines:" entry "$G has no driver and its coordinator row names coord-a and more, not this Claude session (coord-x, $X_ID); nothing was written. When this session should drive the run, take it over: run coordinate-open.sh again with the same invocation, from a new args file"
+ONE=$(run_rows "$G")
+for v in "" "$ONE $ONE" "[] []"; do
+    putj "$G" record/run "$v"
+    try entry "$X_ID"
+    refused_as "D21 record/run [$v]:" entry "$(unread_msg "$G" "its record/run isn't exactly one JSON document")"
+done
+putj "$G" record/run "$(printf '%s' "$ROWS" | jq -c --argjson r "$(row coordinator coord-x coord-x)" 'map(select(.key != "coordinator")) + [$r]')"
+try entry "$X_ID"; need "D21: the row whole again" 0 "$RC$(cat "$T/err")"
+META=$(ctx "$G" record/meta)
+for v in "" "$META $META" "{} $(printf '%s' "$META" | jq -c --arg d "$D_ID" '.driver = $d')"; do
+    putj "$G" record/meta "$v"
+    for id in "$X_ID" -; do
+        try entry "$id"
+        refused_as "D21 record/meta [$v] as $id:" entry "$(unread_msg "$G" "its record/meta isn't exactly one JSON document")"
+    done
+done
+putj "$G" record/meta "$META"
+try entry "$X_ID"; need "D21: the record whole again" 0 "$RC$(cat "$T/err")"
+nojobs
+crit "D21 (b, e). a record/meta or, with no driver, a record/run that is empty or two JSON documents refuses with the second message and writes nothing, whole again the write passes, and a coordinator row of two lines is refused in one"
+
 # ---- D20: a hand start's gap fill (shirabe#2227) -------------------------------
 # A fresh run with no driver and no coordinator row: the handover check's
 # no-coordinator fix names the caller's own address, and writing that value

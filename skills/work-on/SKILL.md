@@ -855,9 +855,10 @@ below applies: the run opens as **Initialize** says, with no leg.
 Once bound, the run is still a root session: every tick carries `--no-cleanup`
 as always, and the terminal tick still promotes the result onto the leg. That
 result is `status` (`success`, or
-`failure` for `done_blocked`) and the terminal state, which the leg records as
-`result_final_state` and a `request-leg` gate exposes as `final_state` (`done`,
-`done_already_complete`, `done_blocked`, `validation_exit`). koto 0.13.0 defines
+`failure` for `done_blocked`, `done_waiting` and `unit_ended`) and the terminal
+state, which the leg records as `result_final_state` and a `request-leg` gate
+exposes as `final_state` (`done`, `done_already_complete`, `done_blocked`,
+`done_waiting`, `validation_exit`, `unit_ended`). koto 0.13.0 defines
 that gate output, empty for explicit and refused results, in its koto-author
 template-format reference (the `request-leg` rows of the gate output table). A coordinator routes a
 promoted `work-on` leg on both, since `validation_exit` is a success too, and routes
@@ -889,7 +890,10 @@ no head: a coordinator reads that from GitHub when it verifies. `done_blocked` a
 them writes (a validation `exit` writes its `rationale` there).
 `skipped_due_to_dep_failure` fills `outcome` `skipped`, its own name as `step`,
 and a fixed `reason`, since no edge of this run leads to it. `done_waiting` is a failure whose payload adds `question`, the identity of
-the question the run waits on, and carries no `pr`. A coordinator still routes on
+the question the run waits on, and carries no `pr`. `unit_ended` is a failure
+too, for a run ended from outside because its unit is over
+(`${CLAUDE_PLUGIN_ROOT}/scripts/end-unit-run.sh`): `outcome` is `unit-ended`,
+`step` and `reason` are fixed, and it carries no `pr`. A coordinator still routes on
 status and final state, and reads the pull request from `pr`.
 
 Some exits never reach the leg, which stays open and unbound: an `error=usage` or a
@@ -1010,12 +1014,14 @@ leg, since one leg answers one session.
   never taken as called off. `ci-cancel-after-merge.sh` and `ci-relevant.sh`
   ask it once for each cancelled check they judge, and the token needs
   `checks: read`. `scripts/cancel-reason_test.sh` is its harness.
-- `scripts/record-changed-paths.sh --base <session-name> [--shared-branch <b>]|--write <session-name>`
+- `scripts/record-changed-paths.sh --base <session-name> [--shared-branch <b>]|--write <session-name>|--check <session-name>`
   — run by koto itself, never by the agent: `analysis` runs `--base` on entry
   to record `impl_base` once (the merge-base with the default branch off a
   shared branch, HEAD on one or in a fix round), and `changed_paths_record` runs `--write` to put
   `changed_paths.txt` in context before `issue_type_routing` asks for the type.
-  Exit codes: 0 written, 64 no base resolves, 66 a context write failed, 67 a
+  Its gate, and `code_route`, run `--check`, which passes only on the record of
+  this base and HEAD, so an earlier round's record that koto failed to remove or
+  replace doesn't. Exit codes: 0 written or matching, 1 `--check` doesn't match, 64 no base resolves, 66 a context write failed, 67 a
   missing argument. The script's header has the base rules and the caps.
 - `scripts/panel-scope.sh --plan|--carried|--recorded|--verdict|--open-count|--open-ids|--record|--mark-fixed|--promote <panel> <session>`
   — the findings ledger and what a panel round runs. koto runs `--plan` on
@@ -1209,6 +1215,9 @@ Repeat:
    rm <scratch>/evidence.json
    ```
    Provide the fields listed in `expects`. Check `expects.options` for valid values.
+   `unit_ended` is listed there too. It's never yours to choose, or to reach with
+   `--to`: only `${CLAUDE_PLUGIN_ROOT}/scripts/end-unit-run.sh`, run from outside,
+   ends a run there.
 4. If `action: "done"` — report the outcome and stop.
 
 **Evidence goes in a file, never inline.** Every command in this workflow that

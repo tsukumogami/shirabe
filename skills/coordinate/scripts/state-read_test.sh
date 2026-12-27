@@ -396,6 +396,45 @@ eq "a listed section whose get failed while record/meta moved is read again" rc=
 eq "  ... getting it twice, the second time whole" "2 $(jq -cS '.deferrals' "$T/rec.json")" \
     "$(grep -c "^context get $SF record/deferrals\$" "$KOTO_STORE/calls") $(jq -cS '.deferrals' "$T/fm")"
 
+# A key that isn't exactly one JSON document is unreadable, never empty: a
+# faulty writer could double one, and a read during a write can come back empty.
+SU1=coordinate-roadmap-plugin-system-20260926T110700Z
+seed_session "$SU1" "$REC"
+RAW=$KOTO_STORE/context/$SU1/record
+# unread_key <name> <key> <fields> <content>: the read of <fields> with that
+# key's file holding <content> fails and names the key. The file is put back.
+unread_key() {
+    cp "$RAW/$2" "$T/kept"
+    printf '%s' "$4" > "$RAW/$2"
+    eq "$1" "rc=2 1" "$(seam_fields "$T/u" "$SU1" "$3") $(grep -c "record/$2 isn't exactly one JSON document" "$T/u.err")"
+    cp "$T/kept" "$RAW/$2"
+}
+unread_key "a record/holdings key holding [] and then the real rows never reads as no rows" holdings "holdings deferrals" "[]$(cat "$RAW/holdings")"
+unread_key "  ... nor does an empty one" holdings "holdings deferrals" ""
+unread_key "  ... nor one that holds the rows twice" holdings "" "$(cat "$RAW/holdings" "$RAW/holdings")"
+unread_key "another section doubled is unreadable too" deferrals "holdings deferrals" "$(cat "$RAW/deferrals" "$RAW/deferrals")"
+unread_key "  ... and so is an empty one" deferrals "" ""
+unread_key "a record/meta that holds two documents is unreadable" meta "holdings" "$(cat "$RAW/meta" "$RAW/meta")"
+unread_key "  ... and so is an empty one" meta "holdings" ""
+eq "the same session with every key whole reads" rc=0 "$(seam_fields "$T/u" "$SU1" "")"
+eq "  ... as the state it holds" "$(jq -cS 'del(.written)' "$T/rec.json")" "$(jq -cS 'del(.written)' "$T/u")"
+# A listed section whose get failed, and a jq that fails on whether it is
+# listed: that is no absent section either.
+mkdir -p "$T/jbin"
+cat > "$T/jbin/koto" <<EOF
+#!/usr/bin/env bash
+[ "\${1:-} \${2:-} \${4:-}" != "context get record/holdings" ] || exit 1
+exec "$HERE/testdata/koto" "\$@"
+EOF
+cat > "$T/jbin/jq" <<EOF
+#!/usr/bin/env bash
+case "\$*" in *'index('*'record/holdings'* | *'record/holdings'*'index('*) exit 5 ;; esac
+exec "$(command -v jq)" "\$@"
+EOF
+chmod +x "$T/jbin/koto" "$T/jbin/jq"
+eq "a listed section whose get failed, and a jq that fails, is unreadable" rc=2 \
+    "$(PATH="$T/jbin:$PATH" seam_fields "$T/uj" "$SU1" "holdings deferrals")"
+
 # record/host is read through --host, and is no part of the state a reader is handed.
 SW=coordinate-roadmap-plugin-system-20260926T110400Z
 found_session "$SW" "$(roadmap_vars plugin-system)"

@@ -8,7 +8,7 @@
 # started and which paths it touched -- so the question is asked with the facts
 # already in context and nothing has to be reconstructed by hand.
 #
-# The template runs it twice, as two `default_action`s:
+# The template runs it as two `default_action`s and in two gates:
 #
 #   --base  <session>   on `analysis`: records `impl_base`, the commit the work
 #                       starts from (see "Where the work starts" below).
@@ -18,11 +18,18 @@
 #                       move the base.
 #
 #   --write <session>   on `changed_paths_record`: writes `changed_paths.txt`,
-#                       the paths changed between the base and HEAD. That
-#                       state's `changed_paths_recorded` gate reads the key.
+#                       the paths changed between the base and HEAD.
+#
+#   --check <session>   as that state's `changed_paths_recorded` gate, and in
+#                       front of `issue_type_routing`'s `code_route`: computes
+#                       the record as --write does and compares it with the
+#                       stored key. It writes nothing. A write or a remove that
+#                       koto refused leaves an earlier lap's record in place,
+#                       and that record isn't this lap's, so it doesn't pass.
 #
 # Usage: record-changed-paths.sh --base  <koto-session-name> [--shared-branch <branch>]
 #        record-changed-paths.sh --write <koto-session-name>
+#        record-changed-paths.sh --check <koto-session-name>
 #
 # ## Where the work starts
 #
@@ -100,16 +107,23 @@
 # Exit codes:
 #   0  -- `--base`: impl_base written, or already present and left untouched
 #         `--write`: changed_paths.txt written
-#   64 -- no base resolves: not a git repository, no commit at HEAD, or (for
+#         `--check`: changed_paths.txt is the record of this base and HEAD
+#   1  -- `--check` only: changed_paths.txt is absent, unreadable or another
+#         record, or none can be computed, for the reasons under 64
+#   64 -- no temporary directory could be made, or no base resolves: not a git
+#         repository, no commit at HEAD, or (for
 #         `--write` with impl_base unset) no merge-base with origin's default
 #         branch or local main. `--write` also removes a changed_paths.txt left
-#         by an earlier lap, so the gate reads the key as absent rather than
-#         passing on paths from a previous round.
-#   66 -- a `koto context add` failed; koto's own stderr says why
+#         by an earlier lap, and says so when it is still there.
+#   66 -- a `koto context add` failed; koto's own stderr says why. `--write`
+#         says so when an earlier lap's changed_paths.txt is still there, or
+#         when one is there that couldn't be read and compared
 #   67 -- the mode or the session argument is missing or unrecognised, or
 #         `--base` got an unknown argument or `--shared-branch` with no value
 #
-# On 64 or 67 no changed_paths.txt is written.
+# On 64 or 67 no changed_paths.txt is written. Whether a key is there is always
+# read back, never taken from koto's `applied`: a push_owed answer can say
+# `applied: true` for a write that was refused (tsukumogami/koto#1199).
 #
 # Bash 3.2: no associative arrays, no mapfile.
 set -uo pipefail
@@ -127,9 +141,9 @@ MODE="${1:-}"
 SESSION="${2:-}"
 
 case "$MODE" in
-    --base|--write) ;;
-    "") die 67 "missing mode: expected --base or --write" ;;
-    *)  die 67 "unrecognised mode [$MODE]: expected --base or --write" ;;
+    --base|--write|--check) ;;
+    "") die 67 "missing mode: expected --base, --write or --check" ;;
+    *)  die 67 "unrecognised mode [$MODE]: expected --base, --write or --check" ;;
 esac
 [ -n "$SESSION" ] || die 67 "missing session argument for $MODE"
 
@@ -152,7 +166,34 @@ if [ "$MODE" = "--base" ]; then
     done
 fi
 
-git rev-parse --git-dir >/dev/null || die 64 "not inside a git repository"
+# old_record_left: after koto failed to remove or replace changed_paths.txt,
+# reads whether the key is there and says so. `koto context exists` exits 1 for
+# an absent key; anything else but 0 is a read that failed. $1 is record_stored's
+# status when it was asked: 2 means nothing compared the record that is there.
+old_record_left() {
+    koto context exists "$SESSION" changed_paths.txt >/dev/null
+    case "$?:${1:-1}" in
+        0:2) echo "record-changed-paths: a changed_paths.txt is there on session [$SESSION], but it couldn't be read, so it wasn't compared with this lap's record" >&2 ;;
+        0:*) echo "record-changed-paths: changed_paths.txt from an earlier lap is still there on session [$SESSION]; it isn't this lap's record" >&2 ;;
+        1:*) ;;
+        *) echo "record-changed-paths: could not read whether an earlier lap's changed_paths.txt is left on session [$SESSION]" >&2 ;;
+    esac
+}
+
+# no_base: for --write and --check when no record can be computed: no git
+# repository, no base, or no temporary directory. --write also removes a
+# changed_paths.txt from an earlier lap; when that fails, --check still refuses
+# it.
+no_base() {
+    [ "$MODE" != --check ] || die 1 "$1"
+    koto context remove "$SESSION" changed_paths.txt >/dev/null || old_record_left
+    die 64 "$1"
+}
+
+if ! git rev-parse --git-dir >/dev/null; then
+    [ "$MODE" = --base ] || no_base "not inside a git repository"
+    die 64 "not inside a git repository"
+fi
 
 # ---------------------------------------------------------------- --base ------
 
@@ -197,14 +238,7 @@ if [ "$MODE" = "--base" ]; then
     exit 0
 fi
 
-# ---------------------------------------------------------------- --write -----
-
-# A changed_paths.txt from an earlier lap must not survive a failed recompute:
-# the state's gate would find it and route on the previous round's paths.
-no_base() {
-    koto context remove "$SESSION" changed_paths.txt >/dev/null
-    die 64 "$1"
-}
+# ----------------------------------------------------- --write and --check ----
 
 git rev-parse --verify -q "HEAD^{commit}" >/dev/null \
     || no_base "HEAD does not name a commit"
@@ -242,7 +276,7 @@ fi
 
 COMMITS=$(git rev-list --count "$BASE..HEAD") || no_base "could not count commits in $BASE..HEAD"
 
-WORK=$(mktemp -d) || die 64 "could not create a temporary directory"
+WORK=$(mktemp -d) || no_base "could not create a temporary directory"
 trap 'rm -rf "$WORK"' EXIT
 
 git diff --name-status -M "$BASE" HEAD > "$WORK/paths" \
@@ -280,6 +314,21 @@ LC_ALL=C awk -v base="$BASE" -v commits="$COMMITS" \
     }
 ' "$WORK/paths" > "$WORK/changed_paths.txt"
 
-koto context add "$SESSION" changed_paths.txt < "$WORK/changed_paths.txt" >/dev/null \
-    || die 66 "koto context add failed for changed_paths.txt on session [$SESSION]"
+# record_stored: the stored changed_paths.txt is the one computed here. When it
+# can't be read, koto's own stderr says why, an absent key included, and this
+# returns 2, as cmp does when it can't compare; 1 is a record that differs.
+record_stored() {
+    koto context get "$SESSION" changed_paths.txt > "$WORK/stored" || return 2
+    cmp -s "$WORK/stored" "$WORK/changed_paths.txt"
+}
+
+if [ "$MODE" = --check ]; then
+    record_stored || die 1 "changed_paths.txt on session [$SESSION] is absent, can't be read or isn't the record of $BASE..HEAD"
+    exit 0
+fi
+
+if ! koto context add "$SESSION" changed_paths.txt < "$WORK/changed_paths.txt" >/dev/null; then
+    record_stored || old_record_left "$?"
+    die 66 "koto context add failed for changed_paths.txt on session [$SESSION]"
+fi
 exit 0

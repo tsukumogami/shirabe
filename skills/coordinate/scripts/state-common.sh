@@ -234,15 +234,16 @@ lib_carrier_row() {
 # check). It reads record/meta and the Run coordinator row of the session
 # --session names, from this koto store, and decides in this order:
 #   (a) no record/meta at all passes: a fresh seed;
-#   (b) a record/meta that can't be read, or a `driver` key holding anything
-#       but a Claude session id, refuses;
+#   (b) a record/meta that can't be read or isn't exactly one JSON document, or
+#       a `driver` key holding anything but a Claude session id, refuses;
 #   (c) no caller id (CLAUDE_CODE_SESSION_ID unset or not of an id's shape)
 #       passes;
 #   (d) a recorded driver must be the caller, or the write is refused;
-#   (e) with no driver, the coordinator row is read (a row that can't be read
-#       refuses as (b)), and the write is refused only when the row names
-#       someone and the caller's name reads and differs from it, the opener's
-#       own test of whose run it is.
+#   (e) with no driver, the coordinator row is read (a row that can't be read,
+#       or a record/run that isn't exactly one JSON document, refuses as (b)),
+#       and the write is refused only when the row names someone and the
+#       caller's name reads and differs from it, the opener's own test of whose
+#       run it is.
 # lib_write_guard runs it last; state-entry.sh runs it before it posts. A
 # refusal ends "nothing was written", or LIB_DRIVER_TAIL when the caller set
 # it: state-stored-set.sh does, for the entries it posts after its write.
@@ -256,6 +257,8 @@ lib_driver_check() {
         1) rm -rf "$d"; return 0 ;;
         *) _lib_driver_unread "$s" "its record/meta couldn't be read: $(lib_scrub < "$d/meta.err" | tr -s '\n\t' '  ')" "$d" ;;
     esac
+    # An empty key would read as no driver below, and pass.
+    jq -es 'length == 1' "$d/meta" > /dev/null 2>&1 || _lib_driver_unread "$s" "its record/meta isn't exactly one JSON document" "$d"
     drv=$(jq -r --arg re "$RE_CLAUDE_ID" 'if type != "object" then error("not an object")
         elif has("driver") | not then ""
         elif (.driver | type) == "string" and (.driver | test($re)) then .driver
@@ -271,7 +274,8 @@ lib_driver_check() {
     fi
     rs_key "$s" record/run "$d/run"
     case $? in
-        0) row=$(jq -r 'if type != "array" then error("not an array")
+        0) jq -es 'length == 1' "$d/run" > /dev/null 2>&1 || _lib_driver_unread "$s" "its record/run isn't exactly one JSON document" "$d"
+           row=$(jq -r 'if type != "array" then error("not an array")
                 else ([.[] | select(.key == "coordinator") | .value][0] // "")
                     | if type == "string" then . else error("not a string") end end' "$d/run" 2> /dev/null) \
                || _lib_driver_unread "$s" "its coordinator row isn't readable" "$d" ;;
@@ -280,6 +284,8 @@ lib_driver_check() {
     esac
     rm -rf "$d"
     [ -n "$row" ] && [ -n "$LIB_CALLER_NAME" ] && [ "$row" != "$LIB_CALLER_NAME" ] || return 0
+    # The refusal quotes the row, and stays one line whatever that holds.
+    row=$(printf '%s' "$row" | tr '[:cntrl:]' ' ' | lib_scrub)
     echo "$PROG: refused: driver: $s has no driver and its coordinator row names $row, not this Claude session ($LIB_CALLER_NAME, $LIB_CALLER_ID); ${LIB_DRIVER_TAIL:-nothing was written}. When this session should drive the run, take it over: run coordinate-open.sh again with the same invocation, from a new args file" >&2
     exit 10
 }
@@ -310,6 +316,41 @@ lib_drop_disposed() {
 
 lib_now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 
+# lib_row_seat <row>: the seat a Run reports-to row names, into ROW_SEAT:
+# `coordinator <name>` for `<name> at <address>`, empty for a bare `<name>`
+# (a person, or the REPORTS_TO fallback lib_escalation_target takes). Returns
+# 1, ROW_SEAT empty, for a name the target can't hold. state-stored-set.sh
+# compares two rows' seats with it, so the target and the write guard read a
+# row the same way.
+lib_row_seat() {
+    local name
+    ROW_SEAT=
+    case "$1" in
+        *" at "*)
+            name=${1% at *}
+            [[ $name =~ ^[A-Za-z0-9][A-Za-z0-9._-]*(\ [A-Za-z0-9._-]+)*$ ]] || return 1
+            ROW_SEAT="coordinator $name" ;;
+    esac
+    return 0
+}
+
+# LIB_ENTRY_SEAT_JQ defines entry_seat, the seat a Decisions entry went to:
+# its target or, where an earlier compact_settled blanked that, the seat that
+# decided it. Empty for an entry with neither, one the coordinator settled
+# itself among them.
+LIB_ENTRY_SEAT_JQ='def entry_seat: if (.target // "") != "" then .target
+    elif .state == "settled" and ((.decided_by // "") | . == "a person" or startswith("coordinator ")) then .decided_by
+    else "" end;'
+
+# lib_open_target [<session>]: the seat the run opened with, into OPEN_TARGET:
+# `coordinator <REPORTS_TO>`, or `a person` when the variable is empty. The
+# session is SESSION unless one is given.
+lib_open_target() {
+    local rt
+    rt=$(bash "$HERE/coord-log.sh" vars --session "${1:-$SESSION}" | jq -r '.REPORTS_TO // ""') || lib_die2 "cannot read the session's variables"
+    if [ -n "$rt" ]; then OPEN_TARGET="coordinator $rt"; else OPEN_TARGET="a person"; fi
+}
+
 # lib_escalation_target: the seat this run's escalations go to, into TARGET:
 # `coordinator <name>` or `a person` (state-schema.jq's decisions.target). The
 # record's Run reports-to row names it (shirabe#1742): `<name> at <address>`
@@ -320,14 +361,25 @@ lib_now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 # --reports-to carries, and to `a person` without one. A row's name and a
 # dispatch topic are different namespaces that both read `coordinator <x>`:
 # a run's target switching between them stops matching entries already
-# escalated under the other. A read that fails, or
-# a name the target can't hold, is an error (exit 2).
+# escalated under the other. A read that fails, an empty answer for the row's
+# key included, or a name the target can't hold, is an error (exit 2).
+#
+# The row is read live, so the seat it names must not move on the
+# coordinator's word alone (shirabe#2726): state-stored-set.sh refuses a
+# rewrite naming another seat without --intervention dispatcher|person, a
+# change from above that its entry records. OPEN_TARGET is the seat from the
+# REPORTS_TO variable alone, fixed when the run opened: an entry with no
+# target of its own, and no seat in its decided_by (entry_seat), falls back to
+# it, never to a row written since.
 lib_escalation_target() {
-    local d row name rt
+    local d row
     d=$(mktemp -d "${TMPDIR:-/tmp}/state-target.XXXXXX") || lib_die2 "no scratch directory"
     rs_key "$SESSION" record/run "$d/run"
     case $? in
-        0) row=$(jq -r 'if type != "array" then error("not an array")
+        0) # Read as no row, an empty answer would send the escalation to the
+           # seat the run opened with instead of the one the row names.
+           ! lib_answer_empty "$d/run" || { rm -rf "$d"; lib_die2 "cannot read the record's Run section: koto gave an empty answer"; }
+           row=$(jq -r 'if type != "array" then error("not an array")
                 else ([.[] | select(.key == "reports-to") | .value][0] // "")
                     | if type == "string" then . else error("not a string") end end' "$d/run" 2> /dev/null) \
                || { rm -rf "$d"; lib_die2 "cannot read the record's reports-to row"; } ;;
@@ -335,15 +387,9 @@ lib_escalation_target() {
         *) rm -rf "$d"; lib_die2 "cannot read the record's Run section" ;;
     esac
     rm -rf "$d"
-    case "$row" in
-        *" at "*)
-            name=${row% at *}
-            [[ $name =~ ^[A-Za-z0-9][A-Za-z0-9._-]*(\ [A-Za-z0-9._-]+)*$ ]] \
-                || lib_die2 "the reports-to row's name ($name) isn't words of letters, digits, \`.\`, \`_\` and \`-\`"
-            TARGET="coordinator $name"; return 0 ;;
-    esac
-    rt=$(bash "$HERE/coord-log.sh" vars --session "$SESSION" | jq -r '.REPORTS_TO // ""') || lib_die2 "cannot read the session's variables"
-    if [ -n "$rt" ]; then TARGET="coordinator $rt"; else TARGET="a person"; fi
+    lib_row_seat "$row" || lib_die2 "the reports-to row's name (${row% at *}) isn't words of letters, digits, \`.\`, \`_\` and \`-\`, starting with a letter or digit; correct it with state-stored-set.sh --run reports-to \"<name> at <address>\" --by <who> --intervention dispatcher|person --reason \"<why>\""
+    lib_open_target
+    if [ -n "$ROW_SEAT" ]; then TARGET=$ROW_SEAT; else TARGET=$OPEN_TARGET; fi
 }
 
 # ---- reads run together ------------------------------------------------------
@@ -407,6 +453,14 @@ lib_run_stamp() {
 # failure is koto not answering.
 lib_content_incomplete() {
     [ "$(jq -r '.code == "invalid_decision" and .reason == "content_mismatch"' "$1")" = true ]
+}
+
+# lib_answer_empty <file>: whether <file>, what a koto read that exited 0
+# printed, is empty or white space alone. Where koto always answers in JSON, an
+# empty answer counts as a failed read: with nothing to list koto still prints
+# its JSON.
+lib_answer_empty() {
+    ! grep -q '[^[:space:]]' "$1"
 }
 
 # lib_log_readable: the session's log is there and in a schema coord-log.sh
@@ -947,6 +1001,7 @@ lib_report_pr() {
         req=${leg%%:*}
         leg=${leg#*:}
         out=$("$KOTO" request get "$req" < /dev/null 2> /dev/null) || lib_die2 "cannot read request $req"
+        case "$out" in *[![:space:]]*) ;; *) lib_die2 "cannot read request $req: koto gave an empty answer" ;; esac
         REPORT_PR=$(printf '%s' "$out" | jq -r --arg l "$leg" '
             (.request // .) | .legs[$l] // empty
             | select(.disposition == "resolved" and .result_source == "promoted")

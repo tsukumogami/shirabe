@@ -86,11 +86,13 @@ role_land_run() {
     as_role "$1" "$2"
     OPEN_ROLE=$2 open_run "$1" || return 1
     [ "$(at)" = reconcile ] || return 1
-    # A director's address as reports-to is sourced as the handover gate's
-    # own fix names it, since this start has no dispatch link.
+    # A director's address as reports-to, sourced as the handover gate's own
+    # fix names it, since this start has no dispatch link. The seeded record
+    # names the human, so the move is the director's (shirabe#2726).
     if [ -n "${3-}" ]; then
         write_as_agent state-stored-set.sh --run reports-to "$3" \
-            --inferred "Report to coord-test: named by the director that dispatched this lane" --by coord-test || return 1
+            --inferred "Report to coord-test: named by the director that dispatched this lane" --by coord-test \
+            --intervention dispatcher --reason "the director took the lane" || return 1
     fi
     [ "$(at --with-data '{"reconciled":"reported"}')" = pick ] || return 1
     [ "$(at --with-data '{"choice":"hold"}')" = wait ] || return 1

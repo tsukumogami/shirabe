@@ -29,7 +29,8 @@ description: >
   add`, and the state routes on context-matches gates over those keys. A
   transition's context_assignments cannot read ${context.<key>}, so edges
   assign only literals, {{VAR}} values, and ${gates.<leg gate>.payload.*}
-  paths, and every terminal's result map reads its keys as ${context.<key>}.
+  paths, and every terminal's result map reads its keys as ${context.<key>},
+  but unit_ended's, whose three are fixed.
 
   The leg gates and every re-check gate are overridable: false, so no
   `koto overrides record`, with or without --with-data, can manufacture
@@ -153,6 +154,14 @@ variables:
     pattern: '^(github|session)?$'
     default: ""
     rebind: true
+  UNIT_ENDED:
+    description: >-
+      Never set. The edge every state has to `unit_ended` asks for it, and every
+      other conditional edge asks for its absence, so no run takes that edge by
+      itself. Only a directed transition does (scripts/end-unit-run.sh). The
+      pattern refuses any value but the empty one.
+    pattern: '^$'
+    default: ""
 
 states:
   open_request:
@@ -173,6 +182,13 @@ states:
         attempt created.
     transitions:
       - target: scope_run
+        when:
+          vars.UNIT_ENDED:
+            is_set: false
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   scope_run:
     # Agent-run: the agent runs /scope on the scope leg; its session attaches
@@ -208,7 +224,7 @@ states:
         request: "{{REQ}}"
         leg: scope
         expect:
-          outcome: [scoped, handed-off-multi-pr, executed, re-evaluation, abandonment, cancelled, waiting, refused, error]
+          outcome: [scoped, handed-off-multi-pr, executed, re-evaluation, abandonment, cancelled, waiting, refused, error, unit-ended]
         overridable: false
       scope_intent:
         type: request-leg
@@ -233,6 +249,8 @@ states:
           gates.scope_leg.source: promoted
           gates.scope_leg.valid: true
           gates.scope_leg.payload.outcome: scoped
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           scope_outcome: "${gates.scope_leg.payload.outcome}"
           plan_path: "${gates.scope_leg.payload.plan_path}"
@@ -248,6 +266,8 @@ states:
           gates.scope_leg.source: promoted
           gates.scope_leg.valid: true
           gates.scope_leg.payload.outcome: handed-off-multi-pr
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           scope_outcome: "${gates.scope_leg.payload.outcome}"
           plan_path: "${gates.scope_leg.payload.plan_path}"
@@ -263,6 +283,8 @@ states:
           gates.scope_leg.source: promoted
           gates.scope_leg.valid: true
           gates.scope_leg.payload.outcome: executed
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           scope_outcome: "${gates.scope_leg.payload.outcome}"
           plan_path: "${gates.scope_leg.payload.plan_path}"
@@ -279,6 +301,8 @@ states:
           gates.scope_leg.source: promoted
           gates.scope_leg.valid: true
           gates.scope_leg.payload.outcome: re-evaluation
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: scope-ended-early
           reason: re-evaluation
@@ -296,6 +320,8 @@ states:
           gates.scope_leg.source: promoted
           gates.scope_leg.valid: true
           gates.scope_leg.payload.outcome: abandonment
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: scope-ended-early
           reason: abandonment
@@ -313,6 +339,8 @@ states:
           gates.scope_leg.source: promoted
           gates.scope_leg.valid: true
           gates.scope_leg.payload.outcome: cancelled
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: scope-ended-early
           reason: cancelled
@@ -336,6 +364,8 @@ states:
           gates.scope_leg.source: promoted
           gates.scope_leg.valid: true
           gates.scope_leg.payload.outcome: waiting
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: waiting
           reason: waiting
@@ -355,6 +385,8 @@ states:
           gates.scope_leg.source: promoted
           gates.scope_leg.valid: true
           gates.scope_leg.payload.outcome: error
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "${gates.scope_leg.payload.step}"
@@ -375,6 +407,8 @@ states:
           gates.scope_leg.valid: true
           gates.scope_leg.payload.outcome: refused
           gates.scope_intent.valid: true
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "deliver:intent-mismatch"
@@ -395,6 +429,8 @@ states:
           gates.scope_leg.valid: true
           gates.scope_leg.payload.outcome: refused
           gates.scope_intent.valid: false
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "scope:refused"
@@ -414,6 +450,8 @@ states:
           gates.scope_leg.disposition: resolved
           gates.scope_leg.source: promoted
           gates.scope_leg.valid: false
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "deliver:child-outcome"
@@ -426,6 +464,31 @@ states:
           pr_state: "${gates.scope_leg.payload.pr_state}"
           startable: "${gates.scope_leg.payload.startable}"
           next: "${gates.scope_leg.payload.next}"
+      # The child was ended because its unit is over (unit_ended). /deliver has
+      # no result to go on from, so it stops as on an outcome it doesn't know,
+      # and clears the keys that ending's result lacks. The edge stands apart
+      # from the one for unknown outcomes because a caller has to expect every
+      # outcome its child can end with (scripts/check-handoff.sh).
+      - target: done_error
+        when:
+          gates.scope_leg.disposition: resolved
+          gates.scope_leg.source: promoted
+          gates.scope_leg.valid: true
+          gates.scope_leg.payload.outcome: unit-ended
+          vars.UNIT_ENDED:
+            is_set: false
+        context_assignments:
+          outcome: error
+          step: "deliver:child-outcome"
+          failure_reason: "/deliver stopped: deliver:child-outcome"
+          scope_outcome: "${gates.scope_leg.payload.outcome}"
+          plan_path: ""
+          plan_execution_mode: ""
+          pr: ""
+          scope_intent: ""
+          pr_state: ""
+          startable: ""
+          next: ""
       # koto refused /scope's arguments or its attach and recorded it on the
       # leg: var-mismatch:INTENT_FLAG is a live run with another intent.
       - target: done_error
@@ -433,6 +496,8 @@ states:
           gates.scope_leg.disposition: resolved
           gates.scope_leg.source: refused
           gates.scope_intent.valid: true
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "deliver:intent-mismatch"
@@ -451,6 +516,8 @@ states:
           gates.scope_leg.disposition: resolved
           gates.scope_leg.source: refused
           gates.scope_intent.valid: false
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "scope:refused"
@@ -470,6 +537,8 @@ states:
         when:
           gates.scope_leg.disposition: resolved
           gates.scope_leg.source: explicit
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "deliver:child-absent"
@@ -486,6 +555,8 @@ states:
       - target: done_error
         when:
           gates.scope_leg.disposition: abandoned
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "deliver:request-abandoned"
@@ -501,6 +572,8 @@ states:
       - target: done_error
         when:
           gates.scope_leg.disposition: missing
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "deliver:request-abandoned"
@@ -519,6 +592,8 @@ states:
           child_returned: "yes"
           gates.scope_leg.disposition: open
           gates.scope_leg.bound: false
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           scope_outcome: "${gates.scope_leg.payload.outcome}"
           plan_path: "${gates.scope_leg.payload.plan_path}"
@@ -528,6 +603,10 @@ states:
           pr_state: "${gates.scope_leg.payload.pr_state}"
           startable: "${gates.scope_leg.payload.startable}"
           next: "${gates.scope_leg.payload.next}"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   scope_absent:
     # Resolves the scope leg with the one fixed value /deliver writes,
@@ -544,6 +623,13 @@ states:
         re-run it; there is no evidence to submit here.
     transitions:
       - target: scope_run
+        when:
+          vars.UNIT_ENDED:
+            is_set: false
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   scoped_check:
     # The durable re-check behind a scoped or handed-off-multi-pr result:
@@ -578,9 +664,13 @@ states:
         when:
           gates.scoped_pass.matches: true
           gates.scoped_pr.matches: true
+          vars.UNIT_ENDED:
+            is_set: false
       - target: done_error
         when:
           gates.scoped_pass.matches: false
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "deliver:child-outcome"
@@ -589,10 +679,16 @@ states:
         when:
           gates.scoped_pass.matches: true
           gates.scoped_pr.matches: false
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "deliver:child-outcome"
           failure_reason: "/deliver stopped: deliver:child-outcome"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   isolation_check:
     # The first point the PLAN's repositories are known, and before /execute
@@ -630,15 +726,23 @@ states:
       - target: mode_route
         when:
           gates.isolation_pass.matches: true
+          vars.UNIT_ENDED:
+            is_set: false
       - target: done_error
         when:
           gates.isolation_pass.matches: false
           gates.isolation_isolated.matches: true
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "deliver:worktree-isolated"
           reason: worktree-isolated
           failure_reason: "/deliver stopped: deliver:worktree-isolated"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   mode_route:
     # Routes on plan-mode.sh's exit code: single-pr and coordinated go on
@@ -671,21 +775,33 @@ states:
       - target: confirm
         when:
           gates.plan_mode.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: confirm
         when:
           gates.plan_mode.exit_code: 10
+          vars.UNIT_ENDED:
+            is_set: false
       - target: done_stopped
         when:
           gates.plan_mode.exit_code: 20
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: handed-off-multi-pr
       - target: done_error
         when:
           gates.plan_mode.exit_code: 4
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "deliver:child-outcome"
           failure_reason: "/deliver stopped: deliver:child-outcome"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   confirm:
     # One confirmation, interactive only. With MODE auto the gate passes and
@@ -710,17 +826,27 @@ states:
       - target: execute_run
         when:
           gates.mode_auto.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: execute_run
         when:
           gates.mode_auto.exit_code: 1
           decision: proceed
+          vars.UNIT_ENDED:
+            is_set: false
       - target: done_stopped
         when:
           gates.mode_auto.exit_code: 1
           decision: stop
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: scoped
           next: "/deliver {{TOPIC}}"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   execute_run:
     # Agent-run: the agent runs /execute on the execute leg. Same shape as
@@ -742,7 +868,7 @@ states:
         request: "{{REQ}}"
         leg: execute
         expect:
-          outcome: [merged, ready-awaiting-merge, paused-for-review, paused-awaiting-merges, waiting, error]
+          outcome: [merged, ready-awaiting-merge, paused-for-review, paused-awaiting-merges, waiting, error, unit-ended]
         overridable: false
     accepts:
       child_returned:
@@ -760,6 +886,8 @@ states:
           gates.exec_leg.source: promoted
           gates.exec_leg.valid: true
           gates.exec_leg.payload.outcome: merged
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           pr: "${gates.exec_leg.payload.pr}"
           repos: "${gates.exec_leg.payload.repos}"
@@ -773,6 +901,8 @@ states:
           gates.exec_leg.source: promoted
           gates.exec_leg.valid: true
           gates.exec_leg.payload.outcome: ready-awaiting-merge
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: ready-awaiting-merge
           pr: "${gates.exec_leg.payload.pr}"
@@ -787,6 +917,8 @@ states:
           gates.exec_leg.source: promoted
           gates.exec_leg.valid: true
           gates.exec_leg.payload.outcome: paused-for-review
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: paused-for-review
           pr: "${gates.exec_leg.payload.pr}"
@@ -801,6 +933,8 @@ states:
           gates.exec_leg.source: promoted
           gates.exec_leg.valid: true
           gates.exec_leg.payload.outcome: paused-awaiting-merges
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: paused-awaiting-merges
           pr: "${gates.exec_leg.payload.pr}"
@@ -820,6 +954,8 @@ states:
           gates.exec_leg.source: promoted
           gates.exec_leg.valid: true
           gates.exec_leg.payload.outcome: waiting
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: waiting
           pr: "${gates.exec_leg.payload.pr}"
@@ -835,6 +971,8 @@ states:
           gates.exec_leg.source: promoted
           gates.exec_leg.valid: true
           gates.exec_leg.payload.outcome: error
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "${gates.exec_leg.payload.step}"
@@ -850,6 +988,8 @@ states:
           gates.exec_leg.disposition: resolved
           gates.exec_leg.source: promoted
           gates.exec_leg.valid: false
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "deliver:child-outcome"
@@ -858,6 +998,29 @@ states:
           repos: "${gates.exec_leg.payload.repos}"
           resume: "${gates.exec_leg.payload.resume}"
           waiting: "${gates.exec_leg.payload.waiting}"
+          reason: "${gates.exec_leg.payload.reason}"
+          next: ""
+      # The child was ended because its unit is over (unit_ended). /deliver has
+      # no result to go on from, so it stops as on an outcome it doesn't know,
+      # and clears the keys that ending's result lacks. The edge stands apart
+      # from the one for unknown outcomes because a caller has to expect every
+      # outcome its child can end with (scripts/check-handoff.sh).
+      - target: done_error
+        when:
+          gates.exec_leg.disposition: resolved
+          gates.exec_leg.source: promoted
+          gates.exec_leg.valid: true
+          gates.exec_leg.payload.outcome: unit-ended
+          vars.UNIT_ENDED:
+            is_set: false
+        context_assignments:
+          outcome: error
+          step: "deliver:child-outcome"
+          failure_reason: "/deliver stopped: deliver:child-outcome"
+          pr: ""
+          repos: ""
+          resume: ""
+          waiting: ""
           reason: "${gates.exec_leg.payload.reason}"
           next: ""
       # koto refused /execute's arguments or its attach (another template,
@@ -870,6 +1033,8 @@ states:
         when:
           gates.exec_leg.disposition: resolved
           gates.exec_leg.source: refused
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "deliver:child-absent"
@@ -884,6 +1049,8 @@ states:
         when:
           gates.exec_leg.disposition: resolved
           gates.exec_leg.source: explicit
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "deliver:child-absent"
@@ -897,6 +1064,8 @@ states:
       - target: done_error
         when:
           gates.exec_leg.disposition: abandoned
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "deliver:request-abandoned"
@@ -913,6 +1082,8 @@ states:
       - target: execute_lost
         when:
           gates.exec_leg.disposition: missing
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "deliver:child-absent"
@@ -932,6 +1103,8 @@ states:
           child_returned: "yes"
           gates.exec_leg.disposition: open
           gates.exec_leg.bound: false
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           pr: "${gates.exec_leg.payload.pr}"
           repos: "${gates.exec_leg.payload.repos}"
@@ -939,6 +1112,10 @@ states:
           waiting: "${gates.exec_leg.payload.waiting}"
           reason: "${gates.exec_leg.payload.reason}"
           next: ""
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   # Writes execute_waiting (yes or no) and, on yes, question: the execute
   # session's still-open questions. yes ends the run waiting, as /execute's
@@ -965,6 +1142,8 @@ states:
         when:
           gates.waiting_read.exists: true
           gates.still_waiting.matches: true
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: waiting
           step: ""
@@ -975,6 +1154,12 @@ states:
         when:
           gates.waiting_read.exists: true
           gates.still_waiting.matches: false
+          vars.UNIT_ENDED:
+            is_set: false
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   execute_absent:
     # As scope_absent, for the execute leg.
@@ -987,6 +1172,13 @@ states:
         to re-run it; there is no evidence to submit here.
     transitions:
       - target: execute_run
+        when:
+          vars.UNIT_ENDED:
+            is_set: false
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   execute_lost:
     # The execute leg was refused or its request is missing. The edge into
@@ -1005,8 +1197,15 @@ states:
         here.
     transitions:
       - target: done_error
+        when:
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "/deliver stopped: deliver:child-absent"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   executed_check:
     # The durable re-check behind /scope's `executed` shortcut: no PLAN, the
@@ -1044,6 +1243,8 @@ states:
           gates.executed_merged.matches: true
           gates.executed_open.matches: false
           gates.executed_pr.matches: true
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: merged
       - target: done
@@ -1051,12 +1252,16 @@ states:
           gates.executed_merged.matches: false
           gates.executed_open.matches: true
           gates.executed_pr.matches: true
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: ready-awaiting-merge
       - target: done_error
         when:
           gates.executed_merged.matches: false
           gates.executed_open.matches: false
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "deliver:child-outcome"
@@ -1066,6 +1271,8 @@ states:
           gates.executed_merged.matches: true
           gates.executed_open.matches: false
           gates.executed_pr.matches: false
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "deliver:child-outcome"
@@ -1075,10 +1282,16 @@ states:
           gates.executed_merged.matches: false
           gates.executed_open.matches: true
           gates.executed_pr.matches: false
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "deliver:child-outcome"
           failure_reason: "/deliver stopped: deliver:child-outcome"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   merged_check:
     # /execute said merged; GitHub has to agree. deliver-probe.sh finds the
@@ -1111,22 +1324,32 @@ states:
         when:
           gates.merged_confirmed.matches: true
           gates.merged_pr.matches: true
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: merged
       - target: done
         when:
           gates.merged_confirmed.matches: false
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: ready-awaiting-merge
       - target: done
         when:
           gates.merged_confirmed.matches: true
           gates.merged_pr.matches: false
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: ready-awaiting-merge
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
-  # The four terminals. Each declares the same result map; every key is read
-  # from context. `outcome` and, where literal, `step` and `reason` were
+  # The four terminals a run reaches by itself (unit_ended, last, isn't one).
+  # Each declares the same result map; every key is read from context. `outcome` and, where literal, `step` and `reason` were
   # assigned on the edge in; leg-derived keys were copied from the leg's
   # payload; `pr` (and `pr_state`) was written by deliver-probe.sh wherever a
   # re-check ran, replacing the leg's copy; `worktree_repo` and `other_repos`
@@ -1194,6 +1417,18 @@ states:
       worktree_repo: "${context.worktree_repo}"
       other_repos: "${context.other_repos}"
       question: "${context.question}"
+
+  # The unit this run was working on is over, landed another way or dropped, and
+  # the run was still open. Every state above has an edge here that only
+  # `koto next <run> --no-cleanup --to unit_ended` takes (scripts/end-unit-run.sh). It's a
+  # failure, so a parent never takes the run for finished work.
+  unit_ended:
+    terminal: true
+    failure: true
+    result:
+      outcome: unit-ended
+      step: unit_ended
+      reason: "the unit this run was working on is over"
 ---
 
 ## open_request
@@ -1487,3 +1722,9 @@ The run stopped on an error; the report names the step. Print it, verbatim:
 ```bash
 koto status {{SESSION_NAME}} | "{{PLUGIN_ROOT}}/skills/deliver/scripts/deliver-report.sh"
 ```
+
+## unit_ended
+
+The unit this run was working on is over, so the run was ended where it stood.
+Nothing is left to do here: the branch, the pull request and this session's
+record stay as they are.

@@ -53,7 +53,8 @@
 #        middle named, the rest tried (14); a first entry failing names the
 #        rest untried; a number taken, and a driver changed, in the middle of
 #        a call; an entry still refused for its text; and the shared facts set
-#        in the environment skipping nothing;
+#        in the environment skipping nothing; and the same one setup and
+#        refusal for a reports-to write's two entries (shirabe#2726);
 #   the brief file is unchanged by every intake.
 #
 # niwa is never the real one: a fake in the scratch directory, first on PATH,
@@ -570,6 +571,31 @@ need "  ... the entries before the row changed are written" "rule rule rule" "$(
 need "  ... the two after it are refused" 2 "$(grep -c 'its coordinator row names someone-else, not this Claude session' "$T/err")"
 put "$G" record/meta "$T/meta.saved"; put "$G" record/run "$T/run.saved"
 crit "a driver verdict given while record/meta is marked pending isn't kept for the next entry"
+
+# A reports-to write tells its entries on the same setup (shirabe#2726): with
+# --inferred it tells two, the Run row's and the rule row's.
+fresh
+rm -f "$T/koto.calls"; hooked none --run reports-to "the lead at hub-a" --by coord --intervention person --reason "the owner named hub-a"
+written "a reports-to write"
+need "  ... tells 1 entry" 1 "$(cat "$T/adds")"
+FEW=$(setup_calls)
+fresh
+rm -f "$T/koto.calls"; hooked none --run reports-to "the lead at hub-b" --inferred "Report to hub-b: the owner named it, not in a brief" \
+    --by coord --intervention person --reason "the owner named hub-b"
+written "a reports-to write with its rule row"
+need "  ... tells 2 entries" 2 "$(cat "$T/adds")"
+need "  ... on the setup calls of one" "$FEW" "$(setup_calls)"
+crit "a reports-to write makes its setup once, however many entries it tells"
+fresh
+hooked drive:1 --run reports-to "the lead at hub-c" --inferred "Report to hub-c: the owner named it, not in a brief" \
+    --by coord --intervention person --reason "the owner named hub-c"
+need "a takeover between a reports-to write's two entries: exit" 14 "$RC"
+need "  ... one entry is written and no other tried" "1 1" "$(told | grep -c .) $(cat "$T/adds")"
+need "  ... the second is refused by the driver check" 1 "$(grep -c "^state-entry: refused: driver: $G is driven by Claude session $OTHER_SID, not this one" "$T/err")"
+need "  ... and named with its command" 1 "$(grep -c 'post it with state-entry.sh --kind' "$T/err")"
+undrive
+ctx "$G" record/run | jq -c 'map(select(.key != "reports-to"))' > "$T/run.json"; put "$G" record/run "$T/run.json"
+crit "a takeover between a reports-to write's entries refuses and names the second"
 
 for h in drive blank unread; do
     fresh
