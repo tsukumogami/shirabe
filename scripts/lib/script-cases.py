@@ -423,7 +423,11 @@ def _newer_than(path, roots):
 
 
 def run_build():
-    """Run SHIRABE_BUILD; return whether it passed, and its output. A stop ends it."""
+    """Run SHIRABE_BUILD; return whether it passed, and its output.
+
+    It can take minutes, before any case runs, and a stop has to end that wait
+    as well. It kills cargo itself, not the compilers cargo started.
+    """
     with subprocess.Popen(SHIRABE_BUILD, cwd=ROOT, stdin=subprocess.DEVNULL,
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as proc:
         try:
@@ -555,8 +559,9 @@ def kill_group(pgid):
 
 
 # The process groups of the cases running now. LOCK is held while a case
-# starts, so a stop never misses a group that is just being made; it is
-# reentrant because the signal handler can interrupt the thread holding it.
+# starts, so a stop never misses a group that is just being made. Only the pool's
+# threads and the signal handler, in the main thread, take it. It is reentrant so
+# that main-thread code that took it one day couldn't hang the handler.
 RUNNING = set()
 LOCK = threading.RLock()
 STOPPING = threading.Event()
@@ -565,18 +570,19 @@ PRINTING = threading.Lock()
 
 
 class Stopped(Exception):
-    """The runner was signalled before this case started."""
+    """The runner was signalled before this case started, or while its output
+    was still held open. Nobody reads the case's result any more."""
 
 
 def stop_on_signal(signum, _frame):
     """TERM or INT: kill every running case's group, then exit 128+signal.
 
-    SystemExit unwinds through execute()'s finally, or waits for the threads
-    running it, so each case's scratch directory is removed too. A second
-    signal is ignored: it would cut that removal short. Inside a HeldExit block
-    the exit comes at the block's end. It doesn't flush standard output, since
-    the signal can land in the middle of a write, where Python refuses a flush;
-    the exit flushes what is left.
+    On its way out SystemExit waits for the threads running execute(), so each
+    case's scratch directory is removed too. A second signal is ignored: it
+    would cut that removal short. Inside a HeldExit block the exit comes at the
+    block's end. This doesn't flush standard output, since the signal can land
+    in the middle of a write, where Python refuses a flush; the exit flushes
+    what is left.
     """
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
     signal.signal(signal.SIGINT, signal.SIG_IGN)
@@ -612,8 +618,9 @@ class HeldExit:
 
 
 class CasePool(ThreadPoolExecutor):
-    """The threads that run the cases. The main thread runs none itself: it
-    gives them out and waits, so that a stop finds it where it can act on it."""
+    """The threads that run the cases. The main thread runs none itself, not
+    even one at a time: the handler's exit would come between starting a case
+    and noting its group in RUNNING, and leave the case running."""
 
     def __init__(self, jobs):
         super().__init__(max_workers=jobs)
@@ -648,6 +655,18 @@ def result_of(future):
                 # A case that ended with this error raised it too.
                 if future.done():
                     return future.result()
+
+
+def ended(thread, deadline):
+    """Whether thread ended by the deadline. A stop ends the wait too: a case's
+    command in a process group of its own outlives the kill, and can hold the
+    output open for as long as it runs."""
+    while thread.is_alive() and not STOPPING.is_set():
+        left = deadline - time.monotonic()
+        if left <= 0:
+            break
+        thread.join(min(left, WAKE))
+    return not thread.is_alive()
 
 
 def execute(argv, timeout):
@@ -689,15 +708,16 @@ def execute(argv, timeout):
         if not timed_out:
             # The case exited; a process it left running still holds the
             # output open, and gets what is left of the timeout.
-            thread.join(max(0.0, deadline - time.monotonic()))
-            if thread.is_alive():
+            if not ended(thread, deadline):
                 timed_out = lingering = True
         kill_group(proc.pid)
         with LOCK:
             RUNNING.discard(proc.pid)
         proc.wait()
-        thread.join(5)
-        proc.stdout.close()
+        if ended(thread, time.monotonic() + 5):
+            proc.stdout.close()  # It would wait for a reader still at it.
+        elif STOPPING.is_set():
+            raise Stopped()
         text = strip_controls(bytes(buf[-OUTPUT_KEEP:]).decode("utf-8", "replace"))
         if timed_out:
             status = "timed out after %ss" % _seconds(timeout)

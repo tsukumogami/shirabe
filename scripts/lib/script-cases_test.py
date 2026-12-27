@@ -26,6 +26,7 @@ Python 3.9 floor, standard library only; needs git.
 
 import json
 import os
+import shlex
 import shutil
 import signal
 import subprocess
@@ -75,7 +76,7 @@ def blocked():
     while not (all(os.path.exists(f) for f in needed)
                and {"wait", "communicate"} & set(main_stack())):
         time.sleep(0.01)
-    time.sleep(0.3)
+    time.sleep(float(os.environ.get("LATER", "0.3")))
     note("sent")
     signal.pthread_kill(threading.get_ident(), signum)
 
@@ -149,6 +150,17 @@ mv "new.$1" "pid.$1"
 exec sleep 120
 """
 
+# A case with a command in a process group of its own, which the kill of the
+# case's group doesn't reach. It holds the case's output open.
+AWAY = """#!/bin/sh
+%s -c 'import os, sys, time
+os.setpgid(0, 0)
+with open("new." + sys.argv[1], "w") as fh:
+    fh.write(str(os.getpid()))
+os.rename("new." + sys.argv[1], "away." + sys.argv[1])
+time.sleep(120)' "$1" &
+""" % shlex.quote(sys.executable)
+
 SIGNALS = (("TERM", signal.SIGTERM, 143), ("INT", signal.SIGINT, 130))
 
 
@@ -190,9 +202,10 @@ class OneSignal(unittest.TestCase):
 
     def stop(self, moment, signum, args, limit=HEARD, started="", env=None, stdout=subprocess.DEVNULL):
         """One signal at the moment; the runner's exit status, or None when it
-        still runs after the limit. Then nothing it started is left running."""
+        still runs after the limit. Then nothing it started is left running.
+        self.left names the cases it left; a command in away.* isn't one."""
         for name in os.listdir(self.root):
-            if name == "moment" or name.startswith("pid."):
+            if name == "moment" or name.startswith(("pid.", "away.")):
                 os.unlink(os.path.join(self.root, name))
         # What a stop that went wrong left behind isn't the next one's.
         shutil.rmtree(os.path.join(self.root, "tmp"))
@@ -224,7 +237,7 @@ class OneSignal(unittest.TestCase):
                 proc.kill()
                 proc.wait()
             for name in os.listdir(self.root):
-                if name.startswith("pid.") and running(self.pid(name)):
+                if name.startswith(("pid.", "away.")) and running(self.pid(name)):
                     os.kill(self.pid(name), signal.SIGKILL)
 
     def pid(self, name):
@@ -245,11 +258,14 @@ class OneSignal(unittest.TestCase):
                                  "a case or its folder was left behind")
 
     def misses(self, moment, args, **more):
-        """With the fault planted, neither signal ends the runner as it should."""
+        """With the fault planted, neither signal ends the runner as it should.
+        One that comes while the main thread is blocked doesn't end it at all."""
         for name, signum, status in SIGNALS:
             with self.subTest(moment=moment, signal=name, args=args):
-                self.assertNotEqual(self.stop(moment, signum, args, limit=MISSED, **more), status,
-                                    "the planted fault wasn't noticed")
+                ended = self.stop(moment, signum, args, limit=MISSED, **more)
+                self.assertNotEqual(ended, status, "the planted fault wasn't noticed")
+                if moment == "blocked":
+                    self.assertIsNone(ended, self.stderr())
 
     # Every way the runner has of running cases, and the cases each starts at once.
     WAYS = ((["--for", "demo", "--jobs", "2"], "pid.one pid.two"),
@@ -295,25 +311,52 @@ class OneSignal(unittest.TestCase):
         self.misses("waiting", self.FOR)
         self.misses("handing", self.FOR)
 
-    def leaving(self, check):
+    # The case waits for that command, or has ended before it.
+    HELD = (AWAY + "wait\n", AWAY)
+
+    def test_a_stop_while_a_case_s_output_is_held_open(self):
+        for text in self.HELD:
+            self.write("scripts/cases/waiter.sh", text, 0o755)
+            for args, started in self.WAYS:
+                self.ends("blocked", args, started=started.replace("pid.", "away."))
+
+    def test_a_stop_after_a_case_that_timed_out_and_left_its_output_open(self):
+        # Its command still holds the output when the case is killed after a
+        # second; the runner gives the output five more.
+        self.write("scripts/cases/waiter.sh", self.HELD[0], 0o755)
+        self.write("skills/demo/evals/evals.json", json.dumps({"skill_name": "demo", "evals": [
+            {"id": 1, "name": "one", "grader": "script", "run": "scripts/cases/waiter.sh one", "timeout": 1}]}))
+        self.ends("blocked", ["demo"], started="away.one", env={"LATER": "1.5"}, limit=2)
+
+    def test_a_wait_for_the_output_that_ignores_a_stop_misses_it(self):
+        self.plant("while thread.is_alive() and not STOPPING.is_set():", "while thread.is_alive():")
+        for text in self.HELD:
+            self.write("scripts/cases/waiter.sh", text, 0o755)
+            self.misses("blocked", self.FOR, started="away.one away.two")
+
+    def leaving(self, check, limit):
         # Nobody reads the output, so printing the first line fails, and the
         # runner waits for its cases on the way out.
         read, write = os.pipe()
         os.close(read)
         try:
-            for _name, signum, _status in SIGNALS:
-                check(self.stop("blocked", signum, self.FOR, started="pid.one pid.two", stdout=write,
-                                limit=HEARD if check == self.assertIsNotNone else MISSED))
+            for name, signum, status in SIGNALS:
+                with self.subTest(signal=name):
+                    check(self.stop("blocked", signum, self.FOR, started="pid.one pid.two", stdout=write,
+                                    limit=limit), status)
         finally:
             os.close(write)
 
     def test_a_stop_while_the_runner_waits_on_its_way_out(self):
-        self.leaving(self.assertIsNotNone)
-        self.assertEqual((self.left, self.folders), ([], []))
+        def ended(got, status):
+            # 120 is Python's own, when its last flush can't write either.
+            self.assertIn(got, (status, 120), self.stderr())
+            self.assertEqual((self.left, self.folders), ([], []))
+        self.leaving(ended, HEARD)
 
     def test_a_way_out_that_does_not_wake_misses_it(self):
         self.plant("wait(self.given, timeout=WAKE)", "wait(self.given)")
-        self.leaving(self.assertIsNone)
+        self.leaving(lambda got, _status: self.assertIsNone(got), MISSED)
 
     def building(self):
         self.write("crates/shirabe/Cargo.toml", "")
