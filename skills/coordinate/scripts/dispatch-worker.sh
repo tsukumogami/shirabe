@@ -154,10 +154,21 @@
 #      `dispatching`: an earlier run
 #      stopped partway. When `niwa list --json` shows the topic's session, go
 #      to step 7 and confirm, with the ids niwa printed taken from the cut
-#      run's owed marker when it got as far as writing one; otherwise re-check and re-render the brief
-#      (steps 3 and 4, reusing the recorded return path, so no second leg) and
-#      launch at step 6. This applies within the dispatch of the same topic
-#      in the same run; once dispatch_check has seen the row, it refuses the
+#      run's owed marker when it got as far as writing one. When it shows none,
+#      the leg decides: bound or
+#      resolved, a worker started, so the row is settled as dispatched with no
+#      launch, under the session name that marker holds (already-dispatched
+#      when it holds none); open and unbound, or a holding on the message
+#      path, re-check and re-render the brief (steps 3 and 4, reusing the
+#      recorded return path, so no second leg) and launch at step 6;
+#      unreadable, exit 6 with what to check by hand. When it shows an
+#      instance with no session recorded, or one half-made or half-removed, a
+#      bound or resolved leg settles the row the same way, and anything else
+#      exits 6 with no launch:
+#      niwa lists a create whose lock it can't check as half-made, and a live
+#      worker's instance as half-removed while a removal backs out. This
+#      applies within the dispatch of the same topic in the same run; once
+#      dispatch_check has seen the row, it refuses the
 #      topic as duplicate-topic, and a later run's reconcile settles the row
 #      instead (reconcile-settle.sh).
 #   2. Refuse a topic a live session already uses (exit 5): koto session names
@@ -183,7 +194,7 @@
 #      the row is written, the topic's earlier leg keys still reading `open`
 #      whose request is no longer open are marked `replaced` (shirabe#1759).
 #   6. Launch: `niwa dispatch "<prompt>" --name <topic> --detach` from the
-#      workspace root, under a deadline (DISPATCH_DEADLINE_SECS, default 300).
+#      workspace root, under a deadline (DISPATCH_DEADLINE_SECS, default 480).
 #      For an entry point whose opener takes it (scope, deliver, execute,
 #      work-on), the invocation ends `--fleet=<id>`, beside any
 #      `--koto-leg=`: this coordinator session's fleet_id
@@ -248,9 +259,17 @@
 #      a failed removal is reported on stderr and the dispatch still
 #      succeeds. On a failure or the deadline, look for the topic's
 #      session in `niwa list --json` before concluding anything: found means
-#      it launched (confirm it); not found means it didn't (rewrite the row
+#      it launched (confirm it); not found means it didn't, unless its leg was
+#      bound or resolved, which settles the row as in step 1 (rewrite the row
 #      `dispatch-failed`, abandon the request, exit 4); a listing that can't be
 #      read leaves `dispatching` and exits 6 for the next run or reconcile.
+#      An instance listed as `half-made` or `half-removed` holds no worker, so
+#      it is a failed launch too, and the message names each one left behind;
+#      nothing here removes it. One listed as `being-made` may still get its
+#      worker, so it leaves `dispatching` and exits 6. So does one listed after
+#      a failed or stopped launch with no session recorded: whether its worker
+#      started is unknown. A launch the deadline stopped is reported as that,
+#      naming DISPATCH_DEADLINE_SECS.
 #      A confirmed launch writes the worker's identity into its leg key
 #      before the run exits (keep_identity, shirabe#2678): `harness_id`, the
 #      id niwa's `Dispatched session` line names, and `dispatch_id`, niwa's
@@ -286,8 +305,8 @@
 #      dispatched, --rebrief, --releg, --releg-imported, a sent execution)
 #      sends it, except a run that finishes what a cut run left, which sends
 #      the event the cut run owed: one on a `dispatched` holding with an owed
-#      marker, or one on a `dispatching` holding whose session niwa lists,
-#      with or without a marker.
+#      marker, or one on a `dispatching` holding whose session niwa lists or
+#      whose leg shows a start, with or without a marker.
 #      Before the row reads `dispatched`, what comes after it (the ids niwa
 #      printed, the time the leg was opened, the roadmap) is kept in context
 #      key coord/dispatch_owed/<topic>.json (owed_keep), and marked done at the
@@ -499,7 +518,10 @@
 #      only a new deadline when the run waits and keeps none (an earlier one
 #      passed, or an older shirabe dispatched it);
 #      an unlisted `dispatching` row is launched again under the same row,
-#      with no second `dispatching` write. A `dispatch-failed` or `stranded`
+#      with no second `dispatching` write, unless niwa is still making its
+#      instance, lists one with no session name, half-made or half-removed, or
+#      first lists it at a later read, which exit 6. A `dispatch-failed` or
+#      `stranded`
 #      row of this topic exits 3 (a new attempt takes a new topic), and one
 #      of another topic lets a new topic through. Only a dispatch that would
 #      launch gets past this, a new topic or an unlisted `dispatching` row
@@ -528,7 +550,8 @@
 #      complete task brief, then do it.`
 #   6. Confirm as a worker's step 7 does, rewriting the row `dispatched` or
 #      `dispatch-failed` (exit 4, or 11 for niwa's never-wider refusal); a
-#      listing that can't be read leaves it `dispatching` (exit 6). A
+#      listing that can't be read leaves it `dispatching` (exit 6), and so does
+#      a session with no name, since a successor is settled by its name. A
 #      `dispatched` write the record refuses (10) because a successor took
 #      the run over (coord-log.sh fence names it) is a success: the mode
 #      prints `session=<name>` and `taken_over=<successor run>` and exits 0.
@@ -582,11 +605,20 @@
 #      or, on the worker path, coord-log.sh run-facts that can't be read
 #      (names its exit) where a coordinate brief or a role_change needs it
 #   3  the topic already failed or is stranded; dispatch under a new topic
-#   4  the launch failed; the row says dispatch-failed
-#   5  a live session already uses the topic
+#   4  the launch failed; the row says dispatch-failed. stderr names an
+#      instance niwa left half made, and the deadline when it stopped niwa
+#   5  a live session already uses the topic, niwa is still making an
+#      instance for it (run this again once it's done), or niwa lists
+#      something for it that can't be told apart: an instance with no session
+#      recorded, or two rows that pair with it. Also an instance listed
+#      as half-removed, whose session may still run: use another topic.
+#      stderr says which
 #   6  the launch outcome is unknown; the row stays dispatching (for a
 #      --successor re-run of the row's own topic, niwa list can't be read
-#      to settle it, and the row stays as it was)
+#      to settle it, niwa is still making its instance or lists one with no
+#      session name, half-made or half-removed, and the row stays as it was).
+#      Run this again to settle it; stderr names the instance and says what
+#      to check when no re-run can settle the row
 #   7  another run holds this topic's lock
 #   8  the record refused the write (no open record, or a directed transition
 #      in the run log): the run must restart before it writes again
@@ -635,7 +667,16 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 
 KOTO="${KOTO:-koto}"
 NIWA="${NIWA:-niwa}"
-DEADLINE="${DISPATCH_DEADLINE_SECS:-300}"
+# 480: a launch, the instance's setup included, takes four to five minutes on
+# a busy machine, and one was still in setup when 300 ran out. A stop at 480,
+# niwa's rollback (10 s) and the listing read that settles the row (at most
+# 60 s; a successor makes two, seconds each on a listing that answers) come to
+# 550, which leaves 50 s of the ten minutes a caller's shell may allow for the
+# work before the launch: the first listing read, the authority read, the brief
+# and the record's writes, seconds in all unless the machine is slow. A shell
+# that stops this script first leaves the row dispatching, for a re-run to
+# settle.
+DEADLINE="${DISPATCH_DEADLINE_SECS:-480}"
 RE_REQ="$DC_RE_REQ"
 # The repository's one event helper, found from this script's own directory;
 # nothing in the environment names another.
@@ -1373,18 +1414,21 @@ open_step() {
 }
 
 # find_worker: the holding's worker, as worker-join.sh wj_liveness reads it
-# from a fresh `niwa list --json`, for every check on a holding (a successor
-# has none, and keeps find_session). It prints the paired row's session name
+# from a fresh `niwa list --json`, for every check on a holding, and for a
+# successor, which has none and is paired by its topic, once find_session has
+# found no session of its name. It prints the paired row's session name
 # and leaves the row in $WORK/listed.json, as find_session does. The holding
 # is the topic's row with its kept identity (just the topic before one is
 # written), its dispatch status left out so a resumed `dispatching` row is
 # read rather than answered `dispatching`; the identities every other holding
 # keeps are passed as claimed, so a sibling whose topic shares its first 40
 # characters is never taken for this topic's worker. 0 live, 1 gone, 2 the
-# listing couldn't be read, 3 two or more rows pair (ambiguous).
+# listing couldn't be read, 3 two or more rows pair (ambiguous), 4 niwa is
+# still making the one instance that pairs. On 1, the rows of the instances
+# niwa left half made or half removed go to $WORK/left.json.
 find_worker() {
     local rows claimed out verdict row name id keyed root
-    [ ! -e "$WORK/listed.json" ] || rm -f "$WORK/listed.json"
+    rm -f "$WORK/listed.json" "$WORK/left.json"
     wj_open "$WORK" "$ROOT" || return 2
     wj_fresh
     rows=${ALL_ROWS:-}
@@ -1422,10 +1466,79 @@ find_worker() {
             [ -z "$name" ] || printf '%s\n' "$name"
             return 0
             ;;
+        gone\ *\ *)
+            verdict=${verdict#gone }
+            printf '%s\n' "${verdict#* }" >"$WORK/left.json"
+            return 1
+            ;;
         gone\ *) return 1 ;;
         'unknown ambiguous') return 3 ;;
+        'unknown being-made') return 4 ;;
         *) return 2 ;;
     esac
+}
+
+# worker_recorded: whether niwa recorded a session for the row the last
+# find_worker found live. niwa writes the session's name and dispatch id once
+# its worker runs, and leaves the name out for an agent that takes none; a
+# launch stopped between the finished instance and that record leaves a row
+# with neither, which says nothing about whether a worker started.
+worker_recorded() {
+    jq -e '[.session_name, .dispatch_id] | any(type == "string" and . != "")' "$WORK/listed.json" >/dev/null
+}
+
+# session_named: whether that row carries a session name. find_worker prints a
+# name taken from the instance when it doesn't.
+session_named() { jq -e '.session_name | type == "string"' "$WORK/listed.json" >/dev/null; }
+
+# listed_rows <file>: `<name> (<state>, <path>)` for each row find_worker left
+# in <file> ($WORK/listed.json or $WORK/left.json).
+listed_rows() {
+    jq -sj 'flatten | map("\(.name // "an unnamed instance") (\(.state
+            // (if (.dispatch_id // "") != "" then "a session with no name" else "no session recorded" end)), \(.path // "no path"))")
+        | join(", ") | gsub("[[:cntrl:]]"; "?")' "$1"
+}
+
+# unsettled <file>: why a dispatching row stays so while niwa lists those
+# instances, and what to do. None of them shows that no worker runs: niwa
+# lists a create whose lock it can't check as half-made, and a live worker's
+# instance as half-removed until a removal that backs out has put it back.
+unsettled() {
+    printf "niwa lists %s, so whether a worker runs is unknown and nothing is launched beside it. Run this again in a few minutes; if nothing has changed, %s" \
+        "$(listed_rows "$1")" "$(by_hand)"
+}
+
+# by_hand: how a person settles a row left dispatching that no re-run can.
+by_hand() {
+    if [ "$SUCCESSOR" = 1 ]; then
+        printf 'look for a running session of %s: if there is none, record the row dispatch-failed (state-stored-set.sh --successor) and use a new topic; if one runs, leave the row and launch no other' "$TOPIC"
+    else
+        printf 'look for a session, branch or pull request of %s: if there is none, record the row dispatch-failed (state-holding.sh --row-file), abandon its request if it has one, and use a new topic; if there is one, record it dispatched' "$TOPIC"
+    fi
+}
+
+# refuse_half_removed: exit 5 for a first launch when the last find_worker set
+# aside a half-removed instance, whose session may still run. A half-made one
+# doesn't refuse a first launch.
+refuse_half_removed() {
+    [ -s "$WORK/left.json" ] && jq -e 'any(.[]; .state == "half-removed")' "$WORK/left.json" >/dev/null || return 0
+    die 5 "niwa lists $(listed_rows "$WORK/left.json"), whose session may still be running: nothing launched beside it; use another topic"
+}
+
+# launch_ended: how the launch ended, for a message.
+launch_ended() {
+    if [ "$RC" -eq 124 ]; then
+        printf 'niwa dispatch was stopped at its %s s deadline (DISPATCH_DEADLINE_SECS)' "$DEADLINE"
+    else
+        printf 'niwa dispatch exited %s' "$RC"
+    fi
+}
+
+# launch_failed <who>: that no worker started, and what niwa left behind.
+launch_failed() {
+    printf '%s and no worker started for %s' "$(launch_ended)" "$1"
+    [ ! -s "$WORK/left.json" ] ||
+        printf "; niwa left behind %s. Leave it where it is: it doesn't block a new topic" "$(listed_rows "$WORK/left.json")"
 }
 
 # write_row <json>: write the topic's row; maps the writer's refusal to exit 8.
@@ -1666,6 +1779,31 @@ if [ "$SUCCESSOR" = 1 ]; then
         1) ;;
         *) die 2 "niwa list can't be read to check $TOPIC is free" ;;
     esac
+    # find_session reads session names alone, and an instance still being
+    # made has none yet, so the row is read as a worker's is too: a relaunch
+    # goes on only when nothing is listed for the topic, a new topic also
+    # beside a half-made instance.
+    NAME=$(find_worker)
+    case "$?" in
+        1)
+            [ "$RELAUNCH" = 0 ] || [ ! -s "$WORK/left.json" ] ||
+                die 6 "an earlier run left the successor $TOPIC dispatching and $(unsettled "$WORK/left.json")"
+            refuse_half_removed
+            ;;
+        0)
+            if [ "$RELAUNCH" = 1 ]; then
+                session_named || die 6 "an earlier run left the successor $TOPIC dispatching and $(unsettled "$WORK/listed.json")"
+                die 6 "an earlier run left the successor $TOPIC dispatching and niwa now lists its session $NAME: run this again to confirm it"
+            fi
+            die 5 "niwa lists an instance for $TOPIC: nothing launched beside it"
+            ;;
+        3) die 5 "two or more listed sessions pair with $TOPIC (ambiguous): nothing launched beside them" ;;
+        4)
+            [ "$RELAUNCH" = 0 ] || die 6 "an earlier run left the successor $TOPIC dispatching and niwa is still making an instance for it; run this again once it's done"
+            die 5 "niwa is still making an instance for $TOPIC: nothing launched beside it; run this again once it's done"
+            ;;
+        *) die 2 "niwa list can't be read to check $TOPIC is free" ;;
+    esac
     bash "$HERE/render-brief.sh" --input "$INPUT" --stdout >/dev/null
     case "$?" in
         0) ;;
@@ -1698,13 +1836,30 @@ if [ "$SUCCESSOR" = 1 ]; then
     case "$?" in
         0) successor_confirm "$NAME" ;;
         1)
+            # The second read finds what a session name alone can't, and is a
+            # later one: the launch failed only when it shows no worker too.
+            NAME=$(find_worker)
+            case "$?" in
+                1) ;;
+                0)
+                    # dc_successor_settle finds a successor by its session
+                    # name alone, so one confirmed without a name would read
+                    # stranded at the next settle.
+                    session_named ||
+                        die 6 "$(launch_ended) and the successor $TOPIC stays dispatching: $(unsettled "$WORK/listed.json")"
+                    successor_confirm "$NAME"
+                    ;;
+                3) die 6 "$(launch_ended) and two or more listed sessions pair with the successor $TOPIC (ambiguous), which stays dispatching" ;;
+                4) die 6 "$(launch_ended) and niwa is still making an instance for the successor $TOPIC, which stays dispatching; run this again once it's done" ;;
+                *) die 6 "$(launch_ended) and niwa list can't be read; the successor $TOPIC stays dispatching" ;;
+            esac
             successor_failed
             if [ "$RC" -ne 0 ] && grep -q "is wider than the dispatcher's grant:" "$WORK/niwa.err"; then
                 die 11 "niwa refused the successor $TOPIC's grant as wider than this coordinator's own; report the refusal and don't dispatch it again asking for more"
             fi
-            die 4 "niwa dispatch failed for the successor $TOPIC (exit $RC)"
+            die 4 "$(launch_failed "the successor $TOPIC")"
             ;;
-        *) die 6 "niwa dispatch exited $RC and niwa list can't be read; the successor $TOPIC stays dispatching" ;;
+        *) die 6 "$(launch_ended) and niwa list can't be read; the successor $TOPIC stays dispatching" ;;
     esac
 fi
 
@@ -2407,6 +2562,7 @@ if [ "$RELEG" = 1 ]; then
         case "$?" in
             0) ;;
             1) die 9 "the holding for $TOPIC links a pull request and its worker is gone: its leg isn't replaced" ;;
+            4) die 9 "the holding for $TOPIC links a pull request and niwa is still making an instance for it: its leg isn't replaced; run this again once it's done" ;;
             3) die 9 "the holding for $TOPIC links a pull request and more than one worker pairs with it: its leg isn't replaced" ;;
             *) die 9 "the holding for $TOPIC links a pull request and its worker could not be read: its leg isn't replaced" ;;
         esac
@@ -2780,19 +2936,58 @@ esac
 ENTRY=$(jq -r '.entry_point // "" | strings' "$INPUT")
 REPO=$(jq -r '.repo // "" | strings' "$INPUT")
 
+# leg_started <return path>: whether the leg of a row left dispatching shows
+# that its worker started. Exit 0: the leg was bound or resolved. Exit 1: it is
+# open and nobody bound it. Exit 2: it can't say, because the request can't be
+# read, isn't held here, or ended with the leg unbound, or the answer leaves
+# out who bound it (koto always says, null for nobody). leg_state can't answer
+# this: its `spent` covers a refused leg and one abandoned unbound alike, and a
+# failed read ends the run.
+leg_started() {
+    local view
+    view=$("$KOTO" request get "${1%%:*}" </dev/null) || return 2
+    case "$(printf '%s' "$view" | jq -r --arg l "${1#*:}" '(.request // .) as $r | $r.legs[$l] as $g
+        | if $g == null then "unknown"
+          elif $g.bound_child != null or $g.disposition == "resolved" then "started"
+          elif $g.disposition == "open" and ($g | has("bound_child")) and ($r.request_state // "open") == "open" then "open"
+          else "unknown" end' 2>/dev/null)" in
+        started) return 0 ;;
+        open) return 1 ;;
+        *) return 2 ;;
+    esac
+}
+
+# confirm <session name>: the worker launched. With no name (a leg that shows
+# its worker started, and no session to name) no identity is kept, so stderr
+# says a result the worker's session promotes will wait for the owner
+# (origin_hold), and it prints already-dispatched.
 confirm() {
     owed_keep "$1"
     write_row "$(with_status "$ROW" dispatched)"
     after_dispatched "$1"
-    printf 'session=%s\n' "$1"
+    if [ -n "$1" ]; then
+        printf 'session=%s\n' "$1"
+    else
+        printf "%s: the leg %s shows %s's worker started, so the row reads dispatched; its session isn't known, so a result it promotes will wait for the owner to accept it\n" "$PROG" "$RETURN_PATH" "$TOPIC" >&2
+        printf 'already-dispatched\n'
+    fi
     exit 0
 }
+# confirm_by_leg: confirm for a resumed row whose leg shows that its worker
+# started, though no session of it can be named from the listing. The cut run's
+# owed marker names it when that run got as far as writing one.
+confirm_by_leg() {
+    OWED_NAME=""
+    owed_load || :
+    grant_finishes
+    confirm "$OWED_NAME"
+}
 # after_dispatched <session name>: everything a confirmed launch does once its
-# row reads `dispatched`. Each step can be done again without harm but the
-# event, which goes last: a run cut between it and the marker sends it twice,
-# where the other order would lose it.
+# row reads `dispatched`; with no name there is no identity to keep. Each step
+# can be done again without harm but the event, which goes last: a run cut
+# between it and the marker sends it twice, where the other order would lose it.
 after_dispatched() {
-    keep_identity "$1"
+    [ -z "$1" ] || keep_identity "$1"
     clear_rework "$(printf '%s' "$ROW" | jq -r '.unit // ""')"
     clear_follow_up "$(printf '%s' "$ROW" | jq -r '.unit // ""')"
     retire_stranded
@@ -3107,23 +3302,58 @@ fi
 
 open_step
 if [ "$STATUS" = dispatching ]; then
+    RETURN_PATH=$(dc_rp_from_row "$(printf '%s' "$ROW" | jq -r '.return_path // "" | strings')")
     NAME=$(find_worker)
     case "$?" in
-        # The marker, when the run that launched it got that far, still holds
-        # the ids niwa printed; the listing alone names no harness id.
-        0) owed_load "$NAME" || :
-           grant_finishes
-           confirm "$NAME" ;;
-        1) grant_ok
-           RETURN_PATH=$(dc_rp_from_row "$(printf '%s' "$ROW" | jq -r '.return_path // "" | strings')") ;;
-        3) die 6 "an earlier run left $TOPIC dispatching and two or more listed sessions pair with it (ambiguous), so it can't be settled" ;;
+        0)
+            if ! worker_recorded; then
+                case "$RETURN_PATH" in
+                    message | '') ;;
+                    *) ! leg_started "$RETURN_PATH" || confirm_by_leg ;;
+                esac
+                die 6 "an earlier run left $TOPIC dispatching and $(unsettled "$WORK/listed.json")"
+            fi
+            # The marker, when the run that launched it got that far, still holds
+            # the ids niwa printed; the listing alone names no harness id.
+            owed_load "$NAME" || :
+            grant_finishes
+            confirm "$NAME"
+            ;;
+        1)
+            # No worker listed now doesn't say none ran: one may have started,
+            # finished and been swept since. The leg says so when it was bound
+            # or resolved, and the row is settled as dispatched, for the leg's
+            # result or reconcile's missing-worker path to take on. An open,
+            # unbound leg, or a holding on the message path, which keeps no
+            # trace, is launched on again when nothing at all is listed.
+            case "$RETURN_PATH" in
+                message | '') ;;
+                *)
+                    leg_started "$RETURN_PATH"
+                    case "$?" in
+                        0) confirm_by_leg ;;
+                        1) ;;
+                        *) grant_ok
+                           die 6 "an earlier run left $TOPIC dispatching, niwa lists no worker for it, and its leg $RETURN_PATH can't be read or ended unbound, so whether one ran is unknown. Run this again if koto failed; otherwise $(by_hand)" ;;
+                    esac
+                    ;;
+            esac
+            grant_ok
+            [ ! -s "$WORK/left.json" ] || die 6 "an earlier run left $TOPIC dispatching and $(unsettled "$WORK/left.json")"
+            ;;
+        4) die 6 "an earlier run left $TOPIC dispatching and niwa is still making an instance for it; run this again once it's done" ;;
+        3) die 6 "an earlier run left $TOPIC dispatching and two or more listed sessions pair with it (ambiguous), so it can't be settled; run this again once niwa list shows only its worker" ;;
         *) die 6 "an earlier run left $TOPIC dispatching and niwa list can't be read to settle it" ;;
     esac
 else
     NAME=$(find_worker)
     case "$?" in
-        0) die 5 "a live session already uses $TOPIC: $NAME" ;;
-        1) ;;
+        0)
+            worker_recorded || die 5 "niwa lists $(listed_rows "$WORK/listed.json"), and whether its worker started is unknown: nothing launched beside it; use another topic, or run this again once it's gone"
+            die 5 "a live session already uses $TOPIC: $NAME"
+            ;;
+        1) refuse_half_removed ;;
+        4) die 5 "niwa is still making an instance for $TOPIC: nothing launched beside it; run this again once it's done" ;;
         # Two rows pair with the topic: one of them may be its worker, so
         # nothing is launched beside it.
         3) die 5 "two or more listed sessions pair with $TOPIC (ambiguous): nothing launched beside them" ;;
@@ -3360,9 +3590,22 @@ fi
 open_step
 NAME=$(find_worker)
 case "$?" in
-    0) confirm "$NAME" ;;
-    3) die 6 "niwa dispatch exited $RC and two or more listed sessions pair with $TOPIC (ambiguous); $TOPIC stays dispatching" ;;
+    0)
+        # A launch niwa reported done has its worker, whatever the row lacks.
+        [ "$RC" -eq 0 ] || worker_recorded ||
+            die 6 "$(launch_ended) and $TOPIC stays dispatching: $(unsettled "$WORK/listed.json")"
+        confirm "$NAME"
+        ;;
+    4) die 6 "$(launch_ended) and niwa is still making an instance for $TOPIC, which stays dispatching; run this again once it's done" ;;
+    3) die 6 "$(launch_ended) and two or more listed sessions pair with $TOPIC (ambiguous); $TOPIC stays dispatching" ;;
     1)
+        # The leg is read as a re-run reads it: one bound or resolved shows a
+        # worker ran, though niwa failed and lists none. A leg that can't say
+        # changes nothing: niwa's failure and its listing agree.
+        case "$RETURN_PATH" in
+            message) ;;
+            *) ! leg_started "$RETURN_PATH" || confirm "" ;;
+        esac
         write_row "$(with_status "$ROW" dispatch-failed)"
         case "$RETURN_PATH" in
             message) ;;
@@ -3376,9 +3619,9 @@ case "$?" in
         if [ "$RC" -ne 0 ] && grep -q "is wider than the dispatcher's grant:" "$WORK/niwa.err"; then
             die 11 "niwa refused $TOPIC's grant as wider than this coordinator's own; report the refusal and don't dispatch it again asking for more"
         fi
-        die 4 "niwa dispatch failed for $TOPIC (exit $RC)"
+        die 4 "$(launch_failed "$TOPIC")"
         ;;
     *)
-        die 6 "niwa dispatch exited $RC and niwa list can't be read; $TOPIC stays dispatching"
+        die 6 "$(launch_ended) and niwa list can't be read; $TOPIC stays dispatching"
         ;;
 esac

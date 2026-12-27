@@ -54,8 +54,9 @@
 #
 #   wj_liveness <holding-json> [<claimed-json>]
 #       Prints {liveness, reason, row}: live (reason listed, row the paired
-#       listing row), gone (reason not-listed, row null) or unknown (row
-#       null). A holding whose dispatch status is `dispatching` is unknown
+#       listing row), gone (reason not-listed, or half-made or half-removed
+#       with a fourth key, `left`, below; row null) or unknown (row null). A
+#       holding whose dispatch status is `dispatching` is unknown
 #       with reason dispatching before any read. A listing that isn't good
 #       makes it unknown with the listing's outcome as the reason. With a
 #       kept identity (the holding's `identity`, cleaned by state-schema.jq
@@ -70,15 +71,23 @@
 #       other holdings keep, takes out of that topic match every row one of
 #       them pairs with: niwa cuts the slug at 40 characters, so a sibling
 #       whose topic shares its first 40 has a worker this topic matches too,
-#       and its kept identity is what says the row is the sibling's. One row
-#       is live, none is gone, and two or more is unknown with reason
-#       ambiguous. Kept values are compared as data only, never put into a
-#       regex. Returns 0, or 2 when the holding isn't a JSON object or the
+#       and its kept identity is what says the row is the sibling's. A row
+#       whose `state` is `half-made` or `half-removed` (niwa stopped while it
+#       set the instance up, or took it down) is never a worker and is set
+#       aside before the rows are counted. One row left is live, none is
+#       gone, and two or more is unknown with reason ambiguous. One row whose
+#       `state` is `being-made` (niwa is still setting it up) is unknown with
+#       reason being-made: no worker has started, and one still may. A gone
+#       answer that set rows aside has the first one's state as its reason
+#       and the rows themselves in `left`, so a caller can name what is
+#       still on disk; `left` is on no other answer. Kept values are
+#       compared as data only, never put into a regex. Returns 0, or 2 when the holding isn't a JSON object or the
 #       claimed identities aren't an array. With WJ_ANSWER_FORM=lines it
 #       prints the same answer as lines instead (dispatch-worker.sh
 #       find_worker reads it so, which spares it a jq of its own): the
-#       liveness and reason separated by a space, the row as compact JSON
-#       (`null` when none), the row's session name (`session_name`, else its
+#       liveness and reason separated by a space (then, on a gone answer
+#       with rows set aside, a space and `left` as compact JSON), the row as
+#       compact JSON (`null` when none), the row's session name (`session_name`, else its
 #       `name` after the `+`; empty when none), and a last line `.`.
 #
 #   wj_storable <row-json> [<allowed-parent>...]
@@ -481,12 +490,21 @@ wj_answer() {
 # eval's hand-off case runs this path a few hundred times, on the bash 3.2
 # floor). A caller that reads the holding in a jq of its own calls wj_pair,
 # the second half, and saves the first.
-WJ_ANSWER_JQ='if length == 0 then {liveness: "gone", reason: "not-listed", row: null}
+#
+# WJ_LEFT_JQ is true for a row of an instance niwa didn't finish making or
+# removing: it holds no worker, whatever pairs with it. dispatch-common.sh
+# dc_find_session, which may be loaded without this file, names the same two
+# states.
+WJ_LEFT_JQ='(.state == "half-made" or .state == "half-removed")'
+WJ_ANSWER_JQ='map(select('"$WJ_LEFT_JQ"')) as $left | map(select('"$WJ_LEFT_JQ"' | not))
+    | if length == 0 and ($left | length) > 0 then {liveness: "gone", reason: $left[0].state, row: null, left: $left}
+    elif length == 0 then {liveness: "gone", reason: "not-listed", row: null}
+    elif length == 1 and .[0].state == "being-made" then {liveness: "unknown", reason: "being-made", row: null}
     elif length == 1 then {liveness: "live", reason: "listed", row: .[0]}
     else {liveness: "unknown", reason: "ambiguous", row: null} end'
 # The lines form of an answer (WJ_ANSWER_FORM=lines), applied after
 # WJ_ANSWER_JQ in the same jq.
-WJ_LINES_JQ='"\(.liveness) \(.reason)", (.row | tojson),
+WJ_LINES_JQ='"\(.liveness) \(.reason)" + (if .left then " " + (.left | tojson) else "" end), (.row | tojson),
     (.row | .session_name // ((.name // "") | sub("^[^+]*[+]"; "")) | strings), "."'
 wj_liveness() {
     local h=$1 claimed=${2:-[]} id root keyed worker status out
@@ -725,7 +743,7 @@ wj_orphans() {
                 or ($r.session_name | topic_named)
                 or ((($r.name | type) == "string") and ($r.name | contains("+")) and ($r.name | sub("^[^+]*[+]"; "") | topic_named));
         if ($own | length) == 0 then []
-        else [.[] | objects | select(parents | any(.[]; . as $p | any($own[]; . == $p))) | select(paired | not)
+        else [.[] | objects | select('"$WJ_LEFT_JQ"' | not) | select(parents | any(.[]; . as $p | any($own[]; . == $p))) | select(paired | not)
               | {dispatch_id, session_name, instance_name: .name} | identity_clean]
         end' "$listing" 2> /dev/null || return 2
 }

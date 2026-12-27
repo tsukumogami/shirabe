@@ -343,8 +343,8 @@ directory created atomically, taken over when its owner's pid is gone, since
    since a failed topic is re-dispatched under a new topic by the
    coordinator's choice. `dispatching`: an earlier run stopped partway; look
    for the topic's session in `niwa list --json`. Found: go to step 7 and
-   confirm, reading the session name from the listing. Not found: go to step 6
-   and launch, reusing the request recorded on the row.
+   confirm, reading the session name from the listing. Not found: the row's leg
+   decides (step 7).
 2. **Refuse a topic a live session already uses** (exit 5), since koto session
    names are machine-wide. A topic's session is matched by its whole name,
    never by prefix: niwa's slug of the topic (each `-` becomes `_`), then `-`,
@@ -372,7 +372,7 @@ directory created atomically, taken over when its owner's pid is gone, since
    dispatch status `dispatching`, the topic, repository, entry point, run
    mode, phase, today's date, return path, and "none yet".
 6. **Launch**: from the workspace root, `niwa dispatch "<prompt>" --name
-   <topic> --detach` under a 300-second deadline, where the prompt is the
+   <topic> --detach` under a 480-second deadline, where the prompt is the
    authority, the repository, the entry point's invocation, the stop
    checkpoint, and the brief's path.
 7. **Confirm**: on success, rewrite the holding as `dispatched` and print the
@@ -383,13 +383,29 @@ directory created atomically, taken over when its owner's pid is gone, since
    it didn't, so rewrite the row `dispatch-failed`, abandon the request if one
    was opened (`koto request abandon-request`), and exit 4; a listing that
    can't be read leaves the row `dispatching` and exits 6, for the next run or
-   reconcile to settle.
+   reconcile to settle. An instance niwa lists as `half-made` or
+   `half-removed` holds no worker and counts as not found, and the exit-4
+   message names it. One listed as `being-made`, or listed after a failed or
+   stopped launch with no session recorded, settles nothing: the row stays
+   `dispatching`, exit 6. A re-run
+   that finds no worker reads the row's leg first, as does a launch that failed
+   with none listed: bound or resolved means a
+   worker started, so the row becomes `dispatched` with no launch. For a
+   re-run, a leg open and unbound, or a holding on the message path, means
+   launch again; a leg that can't be read exits 6 and says what to check by
+   hand. A re-run never
+   launches beside a half-made or half-removed instance (exit 6): niwa also
+   lists a create whose lock it can't check as the first, and a live worker's
+   instance as the second while a removal backs out. A first launch is refused
+   beside a half-removed instance too (exit 5), and takes another topic.
 
 Exit codes: 0 dispatched or already dispatched, 1 brief refused, 2 usage,
 mismatched topic, no workspace root or unreadable record, 3 topic already
-failed, 4 launch failed, 5 topic in use by a live session, 6 launch outcome
-unknown, 7 another run holds the topic's lock, 8 the record refused the write
-(no open record, or a directed transition in the run log).
+failed, 4 launch failed, 5 topic in use by a live session, its instance
+still being made or half-removed, or listed rows that can't be told apart, 6
+launch outcome unknown, 7 another run holds the topic's
+lock, 8 the record refused the write (no open record, or a directed
+transition in the run log).
 
 niwa doesn't yet report the launched session machine-readably (niwa#325), so
 the session name comes from the `session name:` line of its output, or from
