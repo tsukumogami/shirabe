@@ -268,17 +268,16 @@ fn any_other_reason_passes_on_kotos_message_and_offers_no_retry() {
 }
 
 #[test]
-fn a_pick_shaped_like_a_secret_is_not_repeated() {
+fn a_pick_shaped_like_a_secret_is_refused_before_koto_is_asked() {
     let secret = format!("ghp_{}", "a1B2".repeat(9));
-    for (refusal, code) in [
-        (elsewhere(json!("desk")), "session_elsewhere"),
-        (unread(json!("timeout")), "session_place_unread"),
-    ] {
-        let s = refusing(Picked, &secret, refusal, 2);
-        let said = refused(&s, Picked, code).to_string();
-        assert!(!said.contains(&secret), "{said}");
-        assert!(!said.contains("You picked"), "{said}");
-    }
+    let s = refusing(Picked, &secret, elsewhere(json!("desk")), 2);
+    let out = answer(&s, Picked);
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(1), "{said}");
+    assert!(said.contains("has the shape of a secret"), "{said}");
+    assert!(!said.contains(&secret), "{said}");
+    assert_eq!(tries(&s), 0, "{:?}", s.log());
+    assert!(!holds_kept_answers(&s.root), "the answer was kept");
 }
 
 #[test]
