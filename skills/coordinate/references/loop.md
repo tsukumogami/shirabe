@@ -724,7 +724,9 @@ other direction waits for the naming. Then:
 1. Tell the successor at once which direction you aren't acting on yet, and
    that it waits for your parent or the person to name it.
 2. Ask the person once, as a question raised to `person:owner` the way A Rule
-   the Owner Types says. The question names the parent, the session that
+   the Owner Types says. Do this only when the Parent line gives your parent's
+   address: with none, there's nobody to name a successor for, so go on as the
+   Parent line says and leave this step and the next out. The question names the parent, the session that
    replaced it and the sessions waiting for the answer. Its first option,
    recommended, is `Yes, it directs them now`, with `standing: true` and this
    `rule`, both addresses as niwa shows them: `<successor> directs in the
@@ -738,6 +740,11 @@ other direction waits for the naming. Then:
 A session named in your parent's place can't name another. When it hands over
 in its turn, planned or not, the person running the sessions is asked, by the
 same question.
+
+When you took this run over yourself, niwa's Parent line names your
+predecessor, not the session that directs the run. Your predecessor names that
+session to you before it stops. When it didn't, that session's direction waits
+too: ask the person about it the same way.
 
 ## A Misbehavior Finding
 
@@ -1150,15 +1157,25 @@ To hand over from `wait`, add `successor_input.json` (a brief input with its
 first line. A coordinator dispatches its own successor from `wait`, or its
 reviewer starts one if it can't.
 
-Before it stops, the outgoing coordinator names the successor to every
-coordinator it started that is still running: one message each, from its own
-address, saying that the successor, by its session name, directs it from now
-on. Without it their new work waits for a person. One that was itself named in
-another's place can't do this, so it tells them to ask the person instead
-(When your parent is replaced, above). In its first reconcile the successor
-asks each of those coordinators whether the naming reached it. For one it
-didn't reach, it asks the outgoing coordinator to send it again while that
-session is still up; once it's gone, that coordinator asks the person.
+Before it stops, the outgoing coordinator says who directs from now on, one
+message each, from its own address:
+
+- To every coordinator it started that is still running, it names the
+  successor by its session name. Without that, their new work waits for a
+  person.
+- To the successor, it names the session that directs this run: its own
+  parent, or the session named in its parent's place. The successor's Parent
+  line names the outgoing coordinator, so without that it can't follow the
+  session its reports go to. When the person running the sessions directs the
+  outgoing coordinator, it tells the successor so.
+- A coordinator it directs only because it was itself named in another's place
+  it can't name anyone to. It tells that one to ask the person (When your
+  parent is replaced, above).
+
+In its first reconcile the successor asks each coordinator the outgoing one
+started whether the naming reached it. For one it didn't reach, it asks the
+outgoing coordinator to send it again while that session is still up; once
+it's gone, that coordinator asks the person.
 
 The lane moves to the successor only through a takeover: koto reads the old
 anchor as the successor's once one of its runs is superseded by the

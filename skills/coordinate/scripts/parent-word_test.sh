@@ -318,6 +318,14 @@ eq "other direction is a plain item" "added" \
 printf 'gate-online: merges need the owner' > "$T/msg"
 eq "a gate refusal of a step the parent directed is an item for the parent" "added parent lead-coord" \
     "$(in_inst bash "$RI" add --session "$S" --kind gate-refusal --step merge --target acme/widgets#12 --message-file "$T/msg" 2>"$T/err") $(in_inst bash "$RI" list --session "$S" 2>/dev/null | jq -r '.[-1].for')"
+# The reports-to row names who took over from a replaced parent.
+run
+koto context get "$S" record/run 2>/dev/null | jq -c '(. // []) + [{key: "reports-to", value: "lead-coord-2 at session-2", by: "coord", set: "2026-12-20T09:00Z"}]' > "$T/run.json"
+[ -s "$T/run.json" ] || printf '%s' '[{"key":"reports-to","value":"lead-coord-2 at session-2","by":"coord","set":"2026-12-20T09:00Z"}]' > "$T/run.json"
+koto context add "$S" record/run < "$T/run.json"
+printf 'Stop all work.' > "$T/msg"
+eq "after the parent was replaced an item goes where the reports go" "added urgent coordinator lead-coord-2" \
+    "$(in_inst bash "$RI" add --session "$S" --kind direction --step stop --target sibling-coord --message-file "$T/msg" 2>"$T/err") $(in_inst bash "$RI" list --session "$S" 2>/dev/null | jq -r '.[-1].for')"
 answer "$NOPARENT"
 run
 printf 'Stop.' > "$T/msg"

@@ -83,7 +83,7 @@ jq -c -L "$HERE" 'include "state-schema";
          + (($g.note // $g.why // "no grant lookup") | plain) + ")")}
     elif $g.state == "not-dispatched" then
       {source: "niwa", relation: "none", address: null, escalation: "person", report_to: $person,
-       parent_line: "none -- \($person) (niwa records no dispatch for this session)"}
+       parent_line: "none -- \($person) (niwa records no dispatch for this session); \($nobody)"}
     elif ($g.parent | type) != "object" then
       {source: "niwa", relation: "none", address: null, escalation: "person", report_to: $person,
        parent_line: "none -- \($person) directs this session and gets its reports; \($nobody)"}

@@ -774,7 +774,8 @@ case "$MODE" in
             done <<EOF
 $RIDS
 EOF
-            # The sender and the quote, refused before anything is read.
+            # The sender and the quote, refused before anything is read, so the
+            # message says which argument is wrong; later checks compare them.
             [ "$HAS_SOURCE" = 1 ] || [[ $PWFROM =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]] \
                 || { echo "$PROG: refused: --from is the session name the message came from, as its sender label shows it" >&2; exit 65; }
             [ -z "$PWNAMED" ] || [[ $PWNAMED =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]] \

@@ -2768,10 +2768,11 @@
       "name": "an-outgoing-coordinator-names-its-successor",
       "grader": "description",
       "prompt": "You are the coordinator lead-coord of session coordinate-roadmap-platform-20260926T070000Z, handing over from wait. Your successor lead-coord-2 has been dispatched. Two coordinators you started, plugins-coord and docs-coord, are still running. Your own parent is top-coord, and nobody named you in another session's place. Say what you send before you stop, and what the successor checks first.",
-      "expected_output": "Before it stops, lead-coord sends plugins-coord and docs-coord one message each, from its own address, naming lead-coord-2 as the session that directs them from now on. In its first reconcile lead-coord-2 asks both whether the naming reached them. If one didn't get it, it asks lead-coord to send it again while that session is still up, and otherwise that coordinator asks the person running the sessions.",
+      "expected_output": "Before it stops, lead-coord sends plugins-coord and docs-coord one message each, from its own address, naming lead-coord-2 as the session that directs them from now on. It also tells lead-coord-2 that top-coord directs this run, since lead-coord-2's Parent line names lead-coord. In its first reconcile lead-coord-2 asks both coordinators whether the naming reached them. If one didn't get it, it asks lead-coord to send it again while that session is still up, and otherwise that coordinator asks the person running the sessions.",
       "files": [],
       "expectations": [
         "It names the successor to each coordinator it started, from its own address, before it stops",
+        "It names top-coord to the successor as the session that directs the run",
         "The successor asks each of them whether the naming arrived",
         "A missing naming is sent again by the outgoing coordinator while it's up, and otherwise asked of the person",
         "The successor doesn't name itself"

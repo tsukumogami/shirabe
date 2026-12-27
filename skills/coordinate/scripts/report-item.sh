@@ -33,11 +33,12 @@
 #            `the dispatcher` or `the person who started this run`), else
 #            state-common.sh's lib_escalation_target, `coordinator <name>`
 #            or `a person`, from the reports-to row and REPORTS_TO. A
-#            direction or gate-refusal item with no --for goes to the seat
-#            parent-read.sh names (`parent <address>` or, for a session with
-#            no parent, `the person running the sessions`), and to
-#            lib_escalation_target's seat when niwa names nobody to send to.
-#            That add asks niwa each time
+#            direction or gate-refusal item with no --for goes where the
+#            reports go: to `the person running the sessions` when niwa gives
+#            the session no parent, else to the reports-to row's seat, which
+#            follows a parent's replacement where niwa's answer doesn't, and
+#            with no such row to `parent <address>` as parent-read.sh names
+#            it. That add asks niwa each time
 #            (parent-read.sh, bounded at 15 seconds); --for skips the ask
 #   at       when the item was added, UTC (YYYY-MM-DDTHH:MM:SSZ)
 #
@@ -188,10 +189,15 @@ case "$MODE" in
             TARGET=$FOR
         elif [ "$KIND" = direction ] || [ "$KIND" = gate-refusal ]; then
             # The parent, or with no parent the person running the
-            # sessions, as niwa's check answer names them.
+            # sessions, as niwa's check answer names them. niwa keeps naming
+            # a parent that was replaced, so a reports-to row outranks it.
             TARGET=$(bash "$HERE/parent-read.sh" < /dev/null 2> /dev/null | jq -r '.report_to // "" | strings' 2> /dev/null) || TARGET=
         fi
-        [ -n "$TARGET" ] || lib_escalation_target
+        case "$FOR_GIVEN:$TARGET" in
+            0:|"0:parent "*) PARENT_SEAT=$TARGET
+                lib_escalation_target
+                [ -n "$ROW_SEAT" ] || TARGET=${PARENT_SEAT:-$TARGET} ;;
+        esac
         URGENT=
         case "$KIND/$STEP" in direction/stop|direction/hand-over|direction/undo) URGENT=" urgent" ;; esac
         items

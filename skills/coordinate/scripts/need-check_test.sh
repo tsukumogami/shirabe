@@ -785,6 +785,14 @@ log_to "$S" surface surface_check
 eq "a merge a gate refused is not raised as a need" "0 refused 0" "$RC $(w | cut -d' ' -f1) $(raised)"
 grep -q "a workspace gate refused merge acme/widgets#12" <<<"$OUT$(cat "$T/err")" \
     && ok "  ... saying the refusal goes in the report" || bad "  ... saying the refusal goes in the report" "$OUT $(cat "$T/err")"
+# However the target is written, in the need or in the item.
+for form in https://github.com/acme/widgets/pull/12 '#12'; do
+    log_to "$S" surface_check surface
+    log_evidence "$S" surface "$(jq -nc --arg n "reserved-step merge $form" '{surfaced: "blocker", need: $n}')"
+    log_to "$S" surface surface_check
+    OUT=$(bash "$HERE/need-check.sh" --session "$S" 2>"$T/err"); RC=$?
+    eq "  ... nor when the need writes it $form" "refused 0" "$(w | cut -d' ' -f1) $(raised)"
+done
 log_evidence "$S" surface '{"surfaced":"blocker","need":"reserved-step merge acme/widgets#13"}'
 log_to "$S" surface_check surface; log_to "$S" surface surface_check
 OUT=$(bash "$HERE/need-check.sh" --session "$S" 2>"$T/err"); RC=$?
