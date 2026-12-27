@@ -2312,10 +2312,16 @@ fn a_kept_reply_whose_record_is_gone_is_not_relayed() {
             assert_eq!(settles(&s), 1, "{row}: {:?}", s.writes());
         } else {
             let e = given_back(&s, &identity, "unsure_reply", &row);
-            assert!(
-                e["message"].as_str().unwrap().contains("can't be told"),
-                "{row}: {e}"
-            );
+            let msg = e["message"].as_str().unwrap();
+            for part in [
+                "the record of the prompt",
+                "is no longer on this machine",
+                "can't be checked",
+                "isn't lost: it stays kept",
+                "will be asked again",
+            ] {
+                assert!(msg.contains(part), "{row}: {part}: {msg}");
+            }
         }
     }
 }
@@ -2521,6 +2527,39 @@ fn a_reply_koto_called_reworded_is_not_relayed() {
                 std::fs::remove_file(record_file(&s)).unwrap();
             }
             given_back(&s, &identity, "other_wording", &format!("{check} {gone}"));
+        }
+    }
+}
+
+/// Entries as an earlier version wrote them, without `prompt` and `ask_again`,
+/// with a reply koto refused for its wording or for its header. None is
+/// relayed, whatever this machine's record of the prompt shows, and each
+/// question is put to the owner again.
+#[test]
+fn an_earlier_versions_entry_with_a_reply_koto_refused_is_not_relayed() {
+    for (check, field) in [
+        ("question-text", "other_wording"),
+        ("identity", "other_question"),
+    ] {
+        for record in ["reworded", "gone", "its own"] {
+            let s = Standin::new();
+            let identity = kept_pick(&s, Some("Postgres"));
+            let old = json!({
+                "v": 1, "identity": identity, "harness_session": HID, "call": "toolu_1",
+                "position": 1, "reply": "Postgres", "kept_at": "2026-01-01T00:00:00Z",
+                "check": check, "message": "refused",
+            });
+            std::fs::write(kept_file(&s, &identity), old.to_string()).unwrap();
+            // Until its relay is refused it is held, as any kept answer. This
+            // writes the record anew.
+            let e = error_of(&mut answer_pick(&s, &identity), 1);
+            assert_eq!(e["field"], json!("kept"), "{check}, {record}: {e}");
+            match record {
+                "reworded" => reword(&s, "text"),
+                "gone" => std::fs::remove_file(record_file(&s)).unwrap(),
+                _ => {}
+            }
+            given_back(&s, &identity, field, &format!("{check}, {record}"));
         }
     }
 }

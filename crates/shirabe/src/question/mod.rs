@@ -6118,15 +6118,12 @@ enum Wording {
 /// Nothing vouches for the prompt but its record. The error is a koto that
 /// didn't give the content, an empty answer included.
 fn wording(
-    record: Option<&std::path::Path>,
+    record: &std::path::Path,
     identity: &str,
     packet: Option<&str>,
     call: &str,
     position: usize,
 ) -> Result<Wording, Refused> {
-    let Some(path) = record else {
-        return Ok(Wording::Unsure("this machine has no record of the prompt"));
-    };
     let Stored::Good(c) = read_stored(identity, packet)? else {
         return Ok(Wording::Unsure(
             "the question's stored content can't be read",
@@ -6135,7 +6132,7 @@ fn wording(
     let opts = c.prompt_options();
     let labels: Vec<&str> = opts.iter().map(|o| o.label.as_str()).collect();
     Ok(
-        match answer::put_as(path, call, position, &c.question_text(), &labels) {
+        match answer::put_as(record, call, position, &c.question_text(), &labels) {
             Some(true) => Wording::Own,
             Some(false) => Wording::Other,
             None => Wording::Unsure("the prompt can't be read in this machine's record"),
@@ -6177,14 +6174,14 @@ fn not_its_own(k: &kept::Kept, h: &History) -> Result<Option<(&'static str, Fail
     }
     let put = if check_says_reworded(k.check.as_deref()) {
         Wording::Other
+    } else if let Some(p) = &record {
+        wording(p, id, h.packet().as_deref(), &k.call, k.position)?
     } else {
-        wording(
-            record.as_deref(),
-            id,
-            h.packet().as_deref(),
-            &k.call,
-            k.position,
-        )?
+        let f = Failure::refused(
+            "unsure_reply",
+            format!("the record of the prompt the kept answer came from is no longer on this machine, so the answer can't be checked against the text and options of {id} and isn't relayed. The answer isn't lost: it stays kept, and the question will be asked again; {done}. Put it to the owner again with /shirabe:pending."),
+        );
+        return Ok(Some(("unsure_reply", f.with("identity", json!(id)))));
     };
     let (field, why) = match put {
         Wording::Own => return Ok(None),
@@ -6481,13 +6478,13 @@ fn answer_write(a: &AnswerArgs, r: AnswerReady) -> Result<Value, Failure> {
                     .filter(|_| !others)
                     .and_then(|p| answer::reply_text(p, &call, position))
                     .filter(|r| !r.trim().is_empty());
-                let unlike = if reply.is_none() {
-                    None
-                } else if check_says_reworded(r.check.as_deref()) {
-                    Some(REWORDED.to_string())
+                let shown = record.as_deref().filter(|_| reply.is_some());
+                let unlike = if check_says_reworded(r.check.as_deref()) {
+                    shown.map(|_| REWORDED.to_string())
                 } else {
                     let of = packet.as_deref();
-                    match wording(record.as_deref(), &a.identity, of, &call, position) {
+                    let put = shown.map(|p| wording(p, &a.identity, of, &call, position));
+                    match put.unwrap_or(Ok(Wording::Own)) {
                         Ok(Wording::Own) => None,
                         Ok(Wording::Other) => Some(REWORDED.to_string()),
                         Ok(Wording::Unsure(what)) => Some(format!("It can't be told whether the prompt put the question with its own text and options, since {what}")),

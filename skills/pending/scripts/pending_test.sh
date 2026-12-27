@@ -1434,13 +1434,13 @@ SOLO_H=$(hid)
 drive "$SOLO_H" solo || fail "solo's harness session couldn't drive solo"
 KEPT_DIR="$XDG_STATE_HOME/shirabe/kept-answers"
 kept_file() { printf '%s/%s.json\n' "$KEPT_DIR" "$(printf '%s' "$1" | tr / +)"; }
-# keep_by_hand <identity> <harness id> <position> <reply as JSON>: the entry an
-# earlier version kept.
+# keep_by_hand <identity> <harness id> <position> <reply as JSON> [<check>]: the
+# entry an earlier version kept.
 keep_by_hand() {
     mkdir -p "$KEPT_DIR" && chmod 700 "$KEPT_DIR"
-    jq -n --arg id "$1" --arg h "$2" --argjson p "$3" --argjson r "$4" '{v: 1, identity: $id, harness_session: $h,
+    jq -n --arg id "$1" --arg h "$2" --argjson p "$3" --argjson r "$4" --arg c "${5:-shape}" '{v: 1, identity: $id, harness_session: $h,
         call: "toolu_ZQXMARKERcall000000000001", position: $p, reply: $r, kept_at: "2026-01-01T00:00:00Z",
-        check: "shape", message: "refused"}' > "$(kept_file "$1")" && chmod 600 "$(kept_file "$1")"
+        check: $c, message: "refused"}' > "$(kept_file "$1")" && chmod 600 "$(kept_file "$1")"
 }
 for card in closed no-answers other-only; do
     raise solo "$card card" "Which store should the $card case use?"
@@ -1562,12 +1562,12 @@ for case in earlier later position; do
     R1=$?
     unkept=1
     [ ! -e "$(kept_file "$QT")" ] || unkept=0
-    keep_by_hand "$QT" "$KH" 1 '"Postgres"'
+    check=identity
+    [ "$case" != later ] || check=time
+    keep_by_hand "$QT" "$KH" 1 '"Postgres"' "$check"
     CLAUDE_CODE_SESSION_ID="$SOLO_H" q answer "$QT" --relayed --in solo >"$T/o2.out" 2>>"$T/stderr.log"
     R2=$?
     q pending --in solo >"$T/o3.out" 2>>"$T/stderr.log"
-    check=identity
-    [ "$case" != later ] || check=time
     if [ "$R1$R2$unkept" = 411 ] \
         && [ "$(jq -r '.error | "\(.check) \(.kept)"' "$T/o1.out")" = "$check null" ] \
         && [ "$(jq -r .error.field "$T/o2.out")" = other_question ] \
@@ -1616,7 +1616,7 @@ for case in text label early; do
     R1=$?
     unkept=1
     [ ! -e "$(kept_file "$QW")" ] || unkept=0
-    keep_by_hand "$QW" "$KH" 1 '"Postgres"'
+    keep_by_hand "$QW" "$KH" 1 '"Postgres"' "$check"
     CLAUDE_CODE_SESSION_ID="$SOLO_H" q answer "$QW" --relayed --in solo >"$T/w2.out" 2>>"$T/stderr.log"
     R2=$?
     q pending --in solo >"$T/w3.out" 2>>"$T/stderr.log"
