@@ -1427,16 +1427,16 @@ has "deadline, half-made row: says the deadline stopped it" "$ERR" "stopped at i
 has "deadline, half-made row: says to leave it" "$ERR" "Leave it where it is: it doesn't block a new topic"
 lacks "deadline, half-made row: never written dispatched" "$(calls)" "record write plugin-api dispatched"
 
-# The unit goes out again
-# under a new topic with nothing repaired by hand, the leftover still listed.
+# The unit goes out again under a new topic with nothing repaired by hand,
+# the leftover still listed.
 printf '%s' "$INPUT_SCOPE" >"$ST/ctx/brief_input.json"
 jq -c '.topic = "plugin-api-2"' "$ST/ctx/brief_input.json" >"$ST/in.tmp" && mv "$ST/in.tmp" "$ST/ctx/brief_input.json"
 printf 'plugin-api-2' >"$ST/ctx/dispatch_topic"
 sealed plugin-api-2
-export NIWA_MODE=ok NIWA_NAME=plugin_api_2-1a2b3c4d
+export NIWA_MODE=ok NIWA_NAME=plugin_api_2-""1a2b3c4d
 unset DISPATCH_DEADLINE_SECS
 OUT=$(run 2>"$T/err"); RC=$?
-eq  "after a half-made launch: the unit is dispatched under a new topic" "0 session=plugin_api_2-1a2b3c4d" "$RC $OUT"
+eq  "after a half-made launch: the unit is dispatched under a new topic" "0 session=plugin_api_2-""1a2b3c4d" "$RC $OUT"
 
 # niwa failing by itself says nothing of a deadline; a half-removed instance
 # is no worker either.
@@ -2618,6 +2618,10 @@ for src in refused explicit; do
     has "releg linked [$src]: ... says the worker could not be read" "$ERR" "could not be read"
     eq  "releg linked [$src]: ... nothing written or opened" "" "$(grep -E 'record write|koto request create|abandon' "$ST/calls.log")"
 done
+linked resolved refused; left_row being-made | jq -sc . >"$ST/sessions.json"
+ERR=$(run --releg 2>&1 >/dev/null); RC=$?
+eq  "releg linked: an instance still being made: exit 9" 9 "$RC"
+has "releg linked: ... says so" "$ERR" "niwa is still making an instance for it"
 linked abandoned ""
 run --releg >/dev/null 2>&1; eq "releg linked: an abandoned leg whose worker reads live is replaced, exit 0" 0 "$?"
 eq  "releg linked: ... the Pull request cell is unchanged" "$PR9" "$(row pull_request)"
@@ -3760,6 +3764,20 @@ for help in json lineage; do
     eq "  ... the event went out a second time" "$(printf '%s\n%s' "$WANT_EMIT" "$WANT_EMIT")" "$(emits | sed '/^unit\.requested_at=/d')"
     eq "  ... niwa was asked to launch once" 1 "$(launches)"
 done
+
+# Cut before the row reads dispatched, and the worker gone from the listing by
+# the next run: its leg shows it started, and the marker still names it.
+reset "$INPUT_DELIVER"
+export NIWA_HELP=json NIWA_HID=$JHID NIWA_DID=$JDID
+mkdir -p "$ST/requests"
+CUT_NTH=1 cut_dispatch after "koto context add $CS coord/dispatch_owed/* *"
+cut_hit && ok "cut, worker gone: cut once the marker is kept" || bad "cut, worker gone: cut once the marker is kept" "$(cat "$T/cut/err")"
+printf '[]\n' >"$ST/sessions.json"
+jq -c '.legs.deliver.bound_child = "deliver-plugin-api"' "$ST/requests/req_1.json" >"$T/k" && mv "$T/k" "$ST/requests/req_1.json"
+OUT=$(crun 2>"$T/err"); RC=$?
+eq "cut, worker gone, its leg bound: settled under the name the marker holds" "0 session=$NIWA_NAME dispatched" "$RC $OUT $(row dispatch_status)"
+eq "  ... the leg key holds the worker's ids" "$JHID $JDID" "$(ids)"
+eq "  ... niwa was asked to launch once" 1 "$(launches)"
 
 # Cut as soon as the holding reads dispatched: a stand-in for the record's
 # writer that kills the run's group after that write.

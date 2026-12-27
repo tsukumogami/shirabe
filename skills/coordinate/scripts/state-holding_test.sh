@@ -617,11 +617,11 @@ echo "== a dispatch-failed holding whose instance niwa left half made (shirabe#3
 for st in half-made half-removed; do
     rm -rf "$T/claude/jobs"
     retire_seed
-    jq -nc --arg s "$st" '[{name: "tsuku+delta-0123abcd", path: "/ws/tsuku+delta-0123abcd", state: $s}]' >"$NIWA_OUT"
+    jq -nc --arg s "$st" '[{name: "tsuku+delta-''0123abcd", path: "/ws/tsuku+delta-''0123abcd", state: $s}]' >"$NIWA_OUT"
     hf --topic delta --retire >/dev/null 2>"$T/err"; eq "--retire removes it with only a $st instance listed" 0 $?
 done
 retire_seed
-echo '[{"name": "tsuku+delta-0123abcd", "path": "/ws/tsuku+delta-0123abcd", "state": "being-made"}]' >"$NIWA_OUT"
+echo '[{"name": "tsuku+delta-''0123abcd", "path": "/ws/tsuku+delta-''0123abcd", "state": "being-made"}]' >"$NIWA_OUT"
 hf --topic delta --retire >/dev/null 2>"$T/err"; eq "--retire exits 2 while niwa is still making its instance" 2 $?
 grep -q "niwa is still making an instance for delta" "$T/err" && ok "  ... saying so" || bad "  ... saying so" "$(cat "$T/err")"
 echo '[]' >"$NIWA_OUT"

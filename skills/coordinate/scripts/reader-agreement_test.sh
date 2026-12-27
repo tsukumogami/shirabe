@@ -218,8 +218,8 @@ for st in half-made half-removed; do
     rm -r "$W/ws+$SX"
 done
 # Two left for the one topic: neither is this teardown's for sure.
-listing "$(jq -nc --arg w "$W" '{name: "ws+feat_x-0000aaaa", path: ($w + "/ws+feat_x-0000aaaa"), state: "half-made"}')" \
-    "$(jq -nc --arg w "$W" '{name: "ws+feat_x-0000bbbb", path: ($w + "/ws+feat_x-0000bbbb"), state: "half-removed"}')"
+listing "$(jq -nc --arg w "$W" '{name: "ws+feat_x-''0000aaaa", path: ($w + "/ws+feat_x-''0000aaaa"), state: "half-made"}')" \
+    "$(jq -nc --arg w "$W" '{name: "ws+feat_x-''0000bbbb", path: ($w + "/ws+feat_x-''0000bbbb"), state: "half-removed"}')"
 new_run "[$(hrow feat-x 71)]"
 eq "two left behind: the locator stops, nothing decided" "2 niwa list does not say which unfinished instance is feat-x's" "$(locate feat-x)"
 # Still being made: nobody can tell yet, so no reader frees or confirms.

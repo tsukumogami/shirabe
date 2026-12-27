@@ -305,8 +305,8 @@
 #      dispatched, --rebrief, --releg, --releg-imported, a sent execution)
 #      sends it, except a run that finishes what a cut run left, which sends
 #      the event the cut run owed: one on a `dispatched` holding with an owed
-#      marker, or one on a `dispatching` holding whose session niwa lists,
-#      with or without a marker.
+#      marker, or one on a `dispatching` holding whose session niwa lists or
+#      whose leg shows a start, with or without a marker.
 #      Before the row reads `dispatched`, what comes after it (the ids niwa
 #      printed, the time the leg was opened, the roadmap) is kept in context
 #      key coord/dispatch_owed/<topic>.json (owed_keep), and marked done at the
@@ -610,9 +610,9 @@
 #   5  a live session already uses the topic, niwa is still making an
 #      instance for it (run this again once it's done), or niwa lists
 #      something for it that can't be told apart: an instance with no session
-#      recorded, or two rows that pair with it. So does an instance listed as
-#      half-removed, whose session may still run: use another topic. stderr
-#      says which
+#      recorded, or two rows that pair with it. Also an instance listed
+#      as half-removed, whose session may still run: use another topic.
+#      stderr says which
 #   6  the launch outcome is unknown; the row stays dispatching (for a
 #      --successor re-run of the row's own topic, niwa list can't be read
 #      to settle it, niwa is still making its instance or lists one with no
@@ -692,7 +692,6 @@ REBRIEF=0
 RELEG=0
 IMPORTED=""
 SUCCESSOR=0
-RETURN_PATH=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --session) [ $# -ge 2 ] || usage; SESSION="$2"; shift 2 ;;
@@ -1512,7 +1511,7 @@ unsettled() {
 # by_hand: how a person settles a row left dispatching that no re-run can.
 by_hand() {
     if [ "$SUCCESSOR" = 1 ]; then
-        printf 'look for a running session of %s: if there is none, record the row dispatch-failed (state-stored-set.sh --successor) and use a new topic' "$TOPIC"
+        printf 'look for a running session of %s: if there is none, record the row dispatch-failed (state-stored-set.sh --successor) and use a new topic; if one runs, leave the row and launch no other' "$TOPIC"
     else
         printf 'look for a session, branch or pull request of %s: if there is none, record the row dispatch-failed (state-holding.sh --row-file), abandon its request if it has one, and use a new topic; if there is one, record it dispatched' "$TOPIC"
     fi

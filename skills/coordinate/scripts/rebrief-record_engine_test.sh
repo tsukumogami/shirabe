@@ -173,7 +173,7 @@ fi
 echo "== worker_gone, niwa still making an instance for it =="
 if to_rebrief; then
     : > "$T/work/.niwa/workspace.toml"
-    MADE='[{"name":"ws+feat_1-0000aaaa","path":"/ws/ws+feat_1-0000aaaa","state":"being-made"}]'
+    MADE='[{"name":"ws+feat_1-''0000aaaa","path":"/ws/ws+feat_1-''0000aaaa","state":"being-made"}]'
     ST=$(NIWA_LIST=$MADE at --with-data '{"sent":"worker_gone"}')
     (cd "$WD" && NIWA_LIST=$MADE bash "$PS/rebrief-record.sh" --session "$S") > /dev/null 2> "$T/rb.err"
     RB_RC=$?
