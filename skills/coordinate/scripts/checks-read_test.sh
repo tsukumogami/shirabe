@@ -10,7 +10,9 @@
 # plan without rulesets, a refused read); a required check nothing readable
 # answers is `unreadable` and never passed, and a failure comes before it; a
 # finished run with no job and a finished job with no conclusion, read again at
-# first and `unreadable` in the end; a run whose jobs were all skipped; the
+# first and `unreadable` in the end; a job list behind a re-run; a head with no
+# run and no status, open at first and `unreadable` in the end when a check is
+# required; when a head finished; a run whose jobs were all skipped; the
 # requests of each visit, and the kept file: a finish isn't read twice, a
 # re-run that changes the result at one head is, an old or broken file is
 # ignored; which refusals take the fallback (a 403 that is no rate limit) and
@@ -217,13 +219,13 @@ eq "  ... whose refused runs are still a refusal" "2 gh-exit-1,http-403" "$(rm -
 echo "== when it finished =="
 latest() { rd > /dev/null; cut -f5 "$T/d/cr.row"; }
 green; eq "a finish is dated by its latest job" "2026-12-01T10:00:00Z" "$(latest)"
-fresh; runs "$(run 1 7 completed success 00)" "$(run 2 8 completed failure 00)"; jobs 1 build=success; none 2
+fresh; runs "$(run 1 7 completed failure 00)" "$(run 2 8 completed failure 00)"; jobs 1 build=failure; none 2
 eq "a red run with no job by its own last change" "2026-12-01T10:01:30Z" "$(latest)"
 
 echo "== jobs GitHub leaves incomplete =="
-# unended <run id> <job>: that
-# job has finished with no conclusion. just_now: the runs changed just now.
+# unended <run id> <job>: that job has finished with no conclusion.
 unended() { jq -c --arg n "$2" '(.jobs[] | select(.name == $n)).conclusion = null' "$F/jobs-$1.json" > "$T/k" && cp "$T/k" "$F/jobs-$1.json"; }
+# just_now: the runs changed just now.
 just_now() { changed 0; }
 # changed <seconds>: the runs changed that long ago.
 changed() { jq -c --argjson s "$1" '.workflow_runs[].updated_at = (now - $s | floor | todate)' "$F/runs.json" > "$T/k" && cp "$T/k" "$F/runs.json"; }
@@ -251,6 +253,11 @@ green; required deploy; unended 2 deploy
 eq "  ... in a skipped run that is asked for a required check too" "2 unreadable the result of deploy" "$(rd) $(unread)"
 fresh; runs "$(run 1 7 completed success 00)" "$(run 2 8 completed failure 00)"; none 1; jobs 2 lint=failure
 eq "a failure comes before either" "0 final failed lint" "$(rd)"
+fresh; runs "$(run 1 7 completed failure 00)"; none 1; just_now
+eq "a red run that lists no job fails at once" "0 final failed wf7" "$(rd)"
+fresh; runs "$(run 1 7 completed success 00)" "$(run 2 8 completed success 00)"; none 1; none 2; just_now
+jq -c '.workflow_runs[0].updated_at = "2026-12-01T10:01:30Z"' "$F/runs.json" > "$T/k" && cp "$T/k" "$F/runs.json"
+eq "one incomplete run that just finished keeps the read going, an old one beside it" "1 shape" "$(rd)"
 fresh; runs "$(run 1 7 completed success 00)"; jobs 1 build=skipped docs=skipped
 both "a run whose jobs were all skipped is a finish" "0 final passed"
 fresh; runs "$(run 1 7 completed skipped 00)"; jobs 1 build=skipped docs=skipped
@@ -274,6 +281,11 @@ eq "  ... and unreadable once nothing changed for ten minutes" "2 unreadable cla
 rd > /dev/null; eq "  ... which is kept" "pr runs status" "$(calls)"
 runs "$(run 1 7 in_progress - 00)"
 eq "  ... until a run starts" "0 open passed" "$(rd)"
+fresh; required cla/external; quiet 660; rd > /dev/null; pr "$H2"; quiet 0
+eq "  ... and not for the next head" "0 open passed" "$(rd)"
+fresh; required cla/external; quiet 660; runs "$(run 1 7 completed success 00)"; jobs 1 build=success
+jq -c '.jobs[0] += {status: "in_progress", conclusion: null}' "$F/jobs-1.json" > "$T/k" && cp "$T/k" "$F/jobs-1.json"
+eq "a head with a run is open while a job of it is listed as going, however quiet" "0 open passed" "$(rd)"
 fresh; quiet 660
 eq "with no check required it stays open" "0 open passed" "$(rd)"
 rd > /dev/null; eq "  ... at three requests" "pr runs status" "$(calls)"

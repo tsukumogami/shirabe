@@ -55,7 +55,8 @@
 #                 HTTP 5xx, the network, the deadline) or answered another
 #                 shape; or, with check runs refused, the head would have
 #                 passed but for a required check this token can't read, or a
-#                 finished run whose jobs GitHub leaves incomplete. No
+#                 finished run whose jobs GitHub leaves incomplete, or it has
+#                 no run and no status although a check is required. No
 #                 access is asked for, since a token may be unable to hold it:
 #                 `unreadable_checks` names each, and the holding waits for
 #                 the worker's ready report, whose board read decides.

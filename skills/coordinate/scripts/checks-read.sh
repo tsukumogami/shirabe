@@ -91,8 +91,8 @@
 #   GET repos/<owner>/<repo>/commits/<head>/status?per_page=100              every page
 #   GET repos/<owner>/<repo>/actions/runs/<id>/jobs?filter=all&per_page=100  every page,
 #       a finished head only, one read a run whose jobs the result needs
-#   GET repos/<owner>/<repo>/branches/<base>                 a head that would pass
-#   GET repos/<owner>/<repo>/rules/branches/<base>           a head that would pass
+#   GET repos/<owner>/<repo>/branches/<base>                 a head that would pass,
+#   GET repos/<owner>/<repo>/rules/branches/<base>           or an empty one gone quiet (below)
 #
 # The head is final once it has a run or a status and every one of both has
 # finished. A job is then put in the shape of the check run it reports (its id
@@ -122,9 +122,9 @@
 #     read is one a later read may get past, CR_DETAIL `shape`; from then on
 #     the head is `unreadable`, as for a required check. Neither is kept. A
 #     red run fails without it, and a skipped run may list nothing. A list
-#     that holds no job of the run's latest attempt is behind a re-run: for
-#     the same ten minutes it is `shape` whatever it says, and after them it
-#     is judged as it stands;
+#     that holds only earlier attempts' jobs is behind a re-run: for the same
+#     ten minutes it is `shape`, a failure in it included, and one in a red
+#     run not read yet; after them it is judged as it stands;
 #   - a head with no run and no status is open, as with no check run. Once the
 #     pull request hasn't changed for CR_SETTLE seconds the required checks
 #     are read, and one that nothing answers makes it `unreadable`: another
@@ -155,7 +155,8 @@
 # So an unfinished head costs three calls, and so does a finished one read
 # again. The read that finds the check runs refused costs one more, and the
 # first read of a finish adds a call for each run it needs, and two when
-# nothing failed.
+# nothing failed. An empty head gone quiet costs those two once as well, and a
+# head whose jobs stay incomplete, which isn't kept, a call a run every time.
 #
 # cr_read <repo> <num> <dir>
 #   Reads the pull request. On 0 it writes <dir>/cr.row, one tab-separated
@@ -390,7 +391,10 @@ cr_keep() {
 # each name keeps its entries from its highest attempt. A job no attempt ever
 # ran, and the latest doesn't list, is left out once the latest attempt
 # passed. board-verdict.sh has the rule in full; it, work-on's pr-checks.sh
-# and this one are kept in step. An HTTP 5xx is asked once more.
+# and this one are kept in step, but for the guard on a list behind a re-run,
+# which only this read has: it keeps its answer, and they read again. <now>, in
+# epoch seconds, is what the guard measures CR_SETTLE from. An HTTP 5xx is
+# asked once more.
 cr_jobs() {
     local repo=$1 dir=$2 now=$3 id rc
     while read -r id; do

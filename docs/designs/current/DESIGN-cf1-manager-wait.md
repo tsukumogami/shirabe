@@ -238,8 +238,9 @@ answers `unreadable`, naming the check, and the holding waits for the worker's
 ready report. A finished run that lists no job, or a finished job with no
 conclusion, is no pass either: the read is repeated until ten minutes after the
 run's last change, and from then on the head is `unreadable` in the same way.
-So is a head with no run and no status whose base branch requires a check, once
-the pull request hasn't changed for ten minutes.
+A job list that is still behind a re-run is read again for the same ten minutes.
+A head with no run and no status whose base branch requires a check is `unreadable`
+too, once the pull request hasn't changed for ten minutes.
 The `access <repo>` need is left for a repository whose pull
 requests, workflow runs, jobs or commit statuses the token can't read either,
 all of which it can be given. The refusal and a finished
