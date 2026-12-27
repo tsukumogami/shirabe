@@ -1221,7 +1221,8 @@ Repeat:
    `unit_ended` is listed there too. It's never yours to choose, or to reach with
    `--to`: only `${CLAUDE_PLUGIN_ROOT}/scripts/end-unit-run.sh`, run from outside,
    ends a run there.
-4. If `action: "done"` — report the outcome and stop.
+4. If `action: "done"` — report the outcome and stop. When the state is `done_blocked`, first read
+   `${CLAUDE_PLUGIN_ROOT}/skills/work-on/references/after-a-stop.md`: it says how to go on after a stop.
 
 **Evidence goes in a file, never inline.** Every command in this workflow that
 passes `--with-data` (`koto next`, `koto decisions record`) passes `@<file>`,
@@ -1448,6 +1449,8 @@ to `resume_waiting` instead.
    ```
    `is_terminal: true` means a previous run already finished. It is NOT
    resumable, and this run has done no work — do not report the issue complete.
+   When it ended at `done_blocked`, first read
+   `${CLAUDE_PLUGIN_ROOT}/skills/work-on/references/after-a-stop.md`: it says how to go on after a stop.
    Start fresh instead: `koto session cleanup <WF>` when its record is no longer
    wanted and then open as **Initialize** says, or open under a different
    workflow name (`--workflow <WF>_<suffix>`, with no dot in it) to keep the record. (An open on a name still in
@@ -1559,7 +1562,7 @@ takes the run's last floor as a rule of its own, `fix_round_parent`, since on a
 shared branch the round's diff is the fix alone. The script refuses
 (`refused=<reason>`, exit 1, nothing started) a run at neither `done` nor
 `done_already_complete` (`not-done`; a run at `done_blocked` is taken up
-again as its directive says), a second round while one is
+again as `references/after-a-stop.md` says), a second round while one is
 open (`round-open`), a fourth round (`cap`), which is a person's call, and a start
 from a branch other than the run's `SHARED_BRANCH` (`wrong-branch`).
 
