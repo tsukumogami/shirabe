@@ -48,11 +48,11 @@
 # A result is ${XDG_STATE_HOME:-$HOME/.local/state}/shirabe/suites/results/
 # <run or session>/<number>/result.json, with the command's output beside it
 # in `log`. It holds the command, the directory, the repository, the load and
-# the limit at the start, the head, the tree id of what the work tree held at the start
-# (uncommitted and new files included, ignored ones not), whether any of that
-# changed before the command ended, the outcome (`started` until the command is
-# over), the exit code and the seconds. A
-# script that was killed leaves `started` behind, which never counts as passed.
+# the limit at the start, the head, the tree id of what the work tree held at
+# the start (uncommitted and new files included, ignored ones not), whether any
+# of that changed before the command ended, the outcome (`started` until the
+# command is over), the exit code and the seconds. A script that was killed
+# leaves `started` behind, which never counts as passed.
 #
 # Exit codes of run:
 #   the command's own when it ended
@@ -317,8 +317,8 @@ gone() {
     script=$(jq -r '.command[1] // ""' "$1/result.json") || return 1
     cwd=$(jq -r '.cwd' "$1/result.json") || return 1
     prefix=$(jq -r '.prefix // ""' "$1/result.json") || return 1
-    # HEAD says nothing about a script that ran in an exported copy or in
-    # another repository.
+    # HEAD says nothing about a script that ran outside this repository, as in
+    # a copy exported to another folder.
     repo=$(jq -r '.repo // ""' "$1/result.json") || return 1
     [ -n "$repo" ] && [ "$repo" = "$(repo_dir)" ] || return 1
     case "${program##*/}:$script" in

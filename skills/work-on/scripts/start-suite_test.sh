@@ -432,6 +432,39 @@ run g8 -- sh good_test.sh
 rm -r "$W/copy"
 check g8
 eq "check, a failed script that ran in an exported copy, now gone: still failed" 1 "$RC"
+# Every checkout of the repository counts as this one.
+git worktree add -q --detach "$W/second" HEAD
+cd "$W/second" || exit 1
+printf 'exit 1\n' > lost_test.sh
+run g9 -- sh lost_test.sh
+rm lost_test.sh
+run g10 -- sh sub/copied_test.sh
+cd "$R" || exit 1
+git worktree remove --force "$W/second"
+run g9 -- sh good_test.sh
+run g10 -- sh good_test.sh
+check g9
+eq "check, a failed script gone from another worktree and from HEAD: passes" 0 "$RC"
+check g10
+eq "check, a failed script of the commit, its worktree removed: still failed" 1 "$RC"
+# The checkout is entered through a symlink, and the check runs in a folder of it.
+ln -s "$R" "$W/link"
+cd "$W/link/sub" || exit 1
+printf 'exit 1\n' > lost_test.sh
+run g11 -- sh lost_test.sh
+rm lost_test.sh
+run g12 -- sh copied_test.sh
+cd "$R" || exit 1
+run g11 -- sh good_test.sh
+run g12 -- sh good_test.sh
+rm sub/copied_test.sh
+cd sub || exit 1
+check g11
+eq "check, a failed script gone from a checkout entered through a symlink: passes" 0 "$RC"
+check g12
+eq "check, a failed script of the commit deleted there: still failed" 1 "$RC"
+cd "$R" || exit 1
+git checkout -q -- sub/copied_test.sh
 echo 'tools/' >> .gitignore && git add .gitignore && git commit -q -m ignore
 mkdir tools && printf '#!/bin/sh\nexit 1\n' > tools/runner && chmod +x tools/runner
 run g7 -- tools/runner
