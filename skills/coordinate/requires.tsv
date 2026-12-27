@@ -102,9 +102,12 @@ koto	decisions record	--kind,--outcome,--subject	always
 # those a person has answered since. When the run that asked isn't linked under
 # the dispatcher yet, `session link` does that first, so the answer shows there.
 # coordinate-open.sh's takeover carries the questions waiting on the
-# predecessor to the new run the same way.
+# predecessor to the new run the same way. teardown-questions.sh also reads
+# `decisions list --format v1`, which names the decision files koto can't read
+# and the lists of open questions leave out without a word.
 koto	decisions carry	--in,--to,--reason,--by	always
 koto	decisions raised	-	always
+koto	decisions list	--format	always
 koto	session origin	-	always
 koto	session link	--dispatched-by	always
 # A Standing row citing a session's decision is read against the writer's run
