@@ -410,6 +410,54 @@ verify s-emptied-map
 rc_is "an emptied run the runner refuses the map for: alpha's old command passed" 0
 if grep -qx alpha "$REC"; then pass "an emptied run: alpha's old command ran"
 else fail "an emptied run: the working tree ran only [$(tr '\n' ' ' < "$REC")]"; fi
+# With the entry's command changed as well, the working tree would start the
+# branch's command under the merge-base's name. The runner gave no answer for
+# it, so nothing says what became of the check.
+# refused_map: the branch as edited, with a runner that refuses its map (exit 2,
+# no record), and the verdict.
+refused_map() {
+    commit
+    : > "$REC"
+    record 2 agree
+    unset STUB_RECORD
+    S="s-$(git symbolic-ref --short HEAD)"
+    verify "$S"
+}
+fresh emptied-command
+map_edit '(.coverage[] | select(.id == "alpha") | .run) = []'
+list_edit 's/scripts\/alpha.sh$/true/'
+refused_map
+rc_is "an emptied run and a changed command" 1
+is "an emptied run and a changed command: alpha is no pass" \
+    '$r.alpha.outcome == "definition-changed" and $r.alpha.exit_status == null and $r.alpha.local_ci.record == null and $r.alpha.local_ci.exit == 2'
+is "an emptied run and a changed command: the reason names the list's command and the runner's exit" \
+    '$r.alpha.local_ci.reason | contains("changes the command of its suite list entry") and contains("exited 2")'
+is "an emptied run and a changed command: the units beside it ran in the working tree" \
+    '$r.beta.outcome == "passed" and $r.gamma.outcome == "passed" and ($r.beta.local_ci.fallback | type) == "string"'
+if grep -qx alpha "$REC"; then fail "an emptied run and a changed command: alpha ran in the working tree"
+else pass "an emptied run and a changed command: alpha did not run in the working tree"; fi
+says_not "an emptied run and a changed command" "verification_status: hosted_of_record"
+fresh refused-command
+list_edit 's/scripts\/alpha.sh$/true/'
+refused_map
+rc_is "a changed command the runner gave no answer for" 1
+says_not "a changed command the runner gave no answer for" "verification_status: hosted_of_record"
+fresh refused-other
+list_edit 's/scripts\/beta.sh$/true/'
+echo '# a comment' >> "$LIST"
+refused_map
+rc_is "another entry's command changed, with no answer from the runner" 1
+is "another entry's command changed: only that unit is held back" \
+    '$r.beta.outcome == "definition-changed" and $r.alpha.outcome == "passed" and $r.gamma.outcome == "passed"'
+fresh refused-comment
+echo '# a comment' >> "$LIST"
+refused_map
+rc_is "a list that changed in no command, with no answer from the runner" 0
+fresh refused-badlist
+echo 'a line the suite runner refuses' >> "$LIST"
+refused_map
+rc_is "a list that can't be read, with no answer from the runner" 1
+is "a list that can't be read: none of its units ran" 'all($r[]; .outcome == "definition-changed")'
 fresh removed
 map_edit 'del(.coverage[] | select(.id == "alpha"))'
 route_case "a removed check" 1 "the commit removes unit alpha" '["coverage entry"]'
@@ -461,6 +509,79 @@ fresh runner
 widen
 echo '# a comment' >> scripts/run-suites.sh
 route_case "the hosted runner itself changed" 1 "scripts/run-suites.sh"
+
+echo "--- the route: a suite list command that changed alone"
+CMD='["suite list command"]'
+fresh cmd
+list_edit 's/scripts\/alpha.sh$/true/'
+route_case "a command changed to one that always passes" 5 "verification_status: hosted_of_record" "$CMD"
+says "a command changed to one that always passes" "the commit changes the definition of alpha"
+CMD_SESSION=$S CMD_HEAD=$(git rev-parse HEAD)
+fresh cmd-append
+list_edit 's/scripts\/alpha.sh$/scripts\/alpha.sh \&\& scripts\/beta.sh/'
+AS_IS=1 route_case "one more suite in the chain and nothing else changed" 5 "hosted_of_record" "$CMD"
+fresh cmd-reason
+list_edit 's/scripts\/alpha.sh$/true/'
+map_edit '(.coverage[] | select(.id == "alpha")).reason = "runs `x` now"'
+route_case "a command and the unit's reason changed" 5 "hosted_of_record" "$CMD"
+REASON_SESSION=$S
+fresh cmd-rename
+git mv scripts/alpha.sh scripts/alpha-two.sh
+list_edit 's/scripts\/alpha.sh$/scripts\/alpha-two.sh/'
+route_case "a renamed script" 5 "hosted_of_record" "$CMD"
+
+echo "--- the route: a changed command it does not settle"
+fresh cmd-paths
+widen
+list_edit 's/scripts\/alpha.sh$/true/'
+route_case "a command changed together with gained paths" 1 "changes both the suite list command and the paths of unit alpha" '["paths", "suite list command"]'
+says "a command changed together with gained paths" "split them"
+says_not "a command changed together with gained paths" "verification_status: hosted_of_record"
+fresh cmd-paths-reason
+widen
+list_edit 's/scripts\/alpha.sh$/true/'
+map_edit '(.coverage[] | select(.id == "alpha")).reason = "another"'
+route_case "a command, gained paths and a reason" 1 "changes both the suite list command and the paths of unit alpha" '["paths", "suite list command"]'
+fresh paths-reason
+widen
+map_edit '(.coverage[] | select(.id == "alpha")).reason = "another"'
+route_case "gained paths and a reason" 1 "in more than the paths of its units"
+fresh cmd-list-paths
+list_edit 's/scripts\/alpha.sh$/true/; s/^\(alpha .*scripts\/alpha.sh\) | - |/\1,docs\/** | - |/'
+route_case "a command and the entry's own paths in the list" 1 "entry alpha of $LIST changed its paths" "$CMD"
+fresh cmd-other-reason
+list_edit 's/scripts\/alpha.sh$/true/'
+map_edit '(.coverage[] | select(.id == "beta")).reason = "another"'
+route_case "a command and another unit's reason" 1 "in more than the reason of the units whose suite list command changed" "$CMD"
+fresh cmd-other-entry
+list_edit 's/scripts\/alpha.sh$/true/; s/scripts\/gamma.sh$/true/'
+route_case "a command and another entry's, which the record doesn't name" 1 "entry gamma of $LIST changed its command" "$CMD"
+fresh cmd-new-entry
+list_edit 's/scripts\/alpha.sh$/true/'
+echo 'delta | pr,push | src/** | - | scripts/beta.sh' >> "$LIST"
+route_case "a command and a new entry" 1 "the entries of $LIST are not the same ones" "$CMD"
+fresh cmd-claimed
+route_case "a record that names a command the lists don't change" 1 "do not hold two commands for unit alpha" "$CMD"
+fresh cmd-workflow
+list_edit 's/scripts\/alpha.sh$/true/'
+echo '# a comment' >> "$WF"
+route_case "a command and the job's workflow" 1 "$WF changed since the merge-base" "$CMD"
+# One unit's paths and another's command: each could be settled alone.
+fresh cmd-mixed
+widen
+list_edit 's/scripts\/beta.sh$/true/'
+commit
+record 16 agree "$ALPHA_CHANGED" "$(changed beta "$CMD")" "$GAMMA_OK"
+verify s-cmd-mixed
+rc_is "one unit's paths and another's command" 1
+says "one unit's paths and another's command" "the commit changes the suite list command of beta and the paths of another unit"
+fresh cmd-two
+list_edit 's/scripts\/alpha.sh$/true/; s/scripts\/beta.sh$/true/'
+commit
+record 16 agree "$(changed alpha "$CMD")" "$(changed beta "$CMD")" "$GAMMA_OK"
+verify s-cmd-two
+rc_is "the commands of two units and nothing else" 5
+TWO_SESSION=s-cmd-two
 
 echo "--- the route: what stands beside the changed unit, and whose pull request it is"
 # A stored result or record edited in place: the verdict reads both again.
@@ -739,6 +860,97 @@ hosted completed success
 commit "a commit after the record"
 route --read --session "$OPEN_SESSION"
 if [ "$RC" -ne 0 ]; then pass "a new head: the record settles nothing there (exit $RC)"; else fail "a new head: the old record was taken"; fi
+
+echo "--- a changed command: the pull request has to show both versions"
+# take <session> <branch>: the route taken for the session, on its branch,
+# with the record in RECORD for hosted.
+take() {
+    git checkout -q "$2"
+    OPEN_SESSION=$1 OPEN_HEAD=$(git rev-parse HEAD)
+    echo "[{\"id\": \"$OPEN_SESSION\"}]" > "$KOTO_STUB_STORE/sessions.json"
+    route --record --session "$OPEN_SESSION" --reason "the entry runs another command"
+    rc_is "$2: --record takes the route" 0
+    RECORD=$(cat "$KOTO_STUB_STORE/$OPEN_SESSION/hosted_of_record")
+    route --lines --session "$OPEN_SESSION"
+}
+# has_lines <label> <line>...: OUT holds each line once, and as many lines
+# about a changed definition as were named.
+has_lines() {
+    local label=$1 l bad=""
+    shift
+    for l in "$@"; do [ "$(grep -cxF -- "$l" <<<"$OUT")" -eq 1 ] || bad="$bad [$l]"; done
+    [ "$(grep -c '^Changed definition of record: ' <<<"$OUT")" -eq "$#" ] || bad="$bad [another number of lines]"
+    if [ -z "$bad" ]; then pass "$label"; else fail "$label: not once:$bad in [$OUT]"; fi
+}
+C='Changed definition of record: alpha, '
+take s-cmd-reason cmd-reason
+has_lines "--lines shows the old and the new command, and the reason that changed beside it" \
+    "${C}command on the default branch: \`scripts/alpha.sh\`" "${C}command in this pull request: \`true\`" \
+    "${C}reason on the default branch: (none)" "${C}reason in this pull request: \`\` runs \`x\` now \`\`"
+take s-cmd-two cmd-two
+has_lines "--lines shows the commands of each of two units" \
+    "${C}command on the default branch: \`scripts/alpha.sh\`" "${C}command in this pull request: \`true\`" \
+    "Changed definition of record: beta, command on the default branch: \`scripts/beta.sh\`" \
+    "Changed definition of record: beta, command in this pull request: \`true\`"
+
+# Text that would hide a difference from a reader is written out.
+fresh cmd-hidden
+{
+    printf 'alpha | pr,push | src/**,scripts/alpha.sh | - | scripts/alpha.sh \342\200\256 `date` \\u{202e}\n'
+    sed 1d "$LIST"
+} > "$WORKDIR/list.new"
+cat "$WORKDIR/list.new" > "$LIST"
+route_case "a command that holds a character nobody sees" 5 "hosted_of_record" "$CMD"
+take "$S" cmd-hidden
+has_lines "--lines writes such a character out, and tells it from the same text typed" \
+    "${C}command on the default branch: \`scripts/alpha.sh\`" \
+    "${C}command in this pull request: \`\` scripts/alpha.sh \\u{202e} \`date\` \\u{5c}u{202e} \`\`"
+
+take s-cmd cmd
+OLD_LINE="${C}command on the default branch: \`scripts/alpha.sh\`"
+NEW_LINE="${C}command in this pull request: \`true\`"
+has_lines "--lines shows a command that changed alone" "$OLD_LINE" "$NEW_LINE"
+if jq -e '.checks | length == 1 and .[0].changed == {command: {old: "scripts/alpha.sh", new: "true"}}' <<<"$RECORD" >/dev/null; then
+    pass "--record keeps both commands"
+else fail "--record of a changed command wrote $RECORD"; fi
+hosted completed success
+read_case "a green job, with both commands in the pull request" 0 ""
+route --settled --session "$OPEN_SESSION"
+rc_is "a green job, with both commands in the pull request (--settled)" 0
+FILLED=$(cat "$KOTO_STUB_STORE/$OPEN_SESSION/hosted_of_record")
+cp "$FAKE_GH/pr.json" "$WORKDIR/pr.good"
+# body_case <label> <text> <jq filter on the body's lines>: the settled pull
+# request with its body edited isn't settled, and a read puts the lines back.
+body_case() {
+    jq --arg o "$OLD_LINE" --arg n "$NEW_LINE" ".body |= (split(\"\\n\") | $3 | join(\"\\n\"))" "$WORKDIR/pr.good" > "$FAKE_GH/pr.json"
+    printf '%s\n' "$FILLED" > "$KOTO_STUB_STORE/$OPEN_SESSION/hosted_of_record"
+    rc_is_not_settled "$1"
+    says "$1 (--settled)" "$2"
+    route --read --session "$OPEN_SESSION"
+    rc_is "$1: a read puts the lines back" 0
+    OUT=$(jq -r .body "$FAKE_GH/pr.json")
+    has_lines "$1: after the read" "$OLD_LINE" "$NEW_LINE"
+    route --settled --session "$OPEN_SESSION"
+    rc_is "$1: and then it is settled" 0
+}
+body_case "a body without the new command" "does not have this line, which verification-route.sh writes: $NEW_LINE" 'map(select(. != $n))'
+body_case "a body without the old command" "does not have this line, which verification-route.sh writes: $OLD_LINE" 'map(select(. != $o))'
+body_case "a body whose new command was typed over" "is not one verification-route.sh wrote" 'map(if . == $n then ($n | sub("true"; "scripts/alpha.sh")) else . end)'
+body_case "a body that shows a third command beside the two" "is not one verification-route.sh wrote" '. + [$n | sub("true"; "scripts/alpha.sh")]'
+body_case "a body with a line twice" "has this line more than once" '. + [$n]'
+# The record is held to the commits too.
+cp "$WORKDIR/pr.good" "$FAKE_GH/pr.json"
+jq -c '.checks[0].changed.command.new = "scripts/alpha.sh"' <<<"$FILLED" > "$KOTO_STUB_STORE/$OPEN_SESSION/hosted_of_record"
+rc_is_not_settled "a record whose new command was edited"
+says "a record whose new command was edited" "old and new command are not the ones the commits hold"
+jq -c 'del(.checks[0].changed)' <<<"$FILLED" > "$KOTO_STUB_STORE/$OPEN_SESSION/hosted_of_record"
+rc_is_not_settled "a record without the two commands"
+LOG='run-suites: 20:53:59Z end alpha, self-skipped in 1 s; running: none'
+hosted completed success
+read_case "a green job whose changed command skipped itself" 1 "ended without passing"
+LOG=$RAN
+hosted completed failure
+read_case "a changed command whose job failed" 1 "concluded failure"
 
 echo "--- no job of the pull request runs the entry"
 mkfix nopr
