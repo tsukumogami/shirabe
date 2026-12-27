@@ -452,7 +452,8 @@ WHY_NOT='.cause.message // .cause.code // .message // ""'
 
 # place_ended <identity> <holder>: the question of an elsewhere answer closed,
 # as history just read it. The answer was the owner's to give on the other
-# machine, so the row leaves whatever closed it, and the fact says how.
+# machine, so the row leaves whatever closed it, and the fact says how. The key
+# --end writes keeps that it ended this way, for an attempt that comes after.
 place_ended() {
     local s=ended
     if [ "$H_OUTCOME" = withdrawn ]; then
@@ -463,6 +464,8 @@ place_ended() {
         CAUSE=$CLOSED
     fi
     if drop_row "$1"; then
+        jq -nc --arg id "$1" --arg t "$(rd_now)" '{identity: $id, reason: "the question closed", was: "elsewhere", ended: $t}' > "$T/ended.json"
+        [ "$s" != ended ] || ctx_put "$SESSION" "coord/owed-answer-ended/$1.json" "$T/ended.json"
         "$KOTO" context remove "$2" "$(key_of "$1")" > /dev/null 2>&1
         unlock; fact "$s"
     else
@@ -539,7 +542,8 @@ NO_OPTION="its option is not known here"
 row_says() {
     WAS=$(jq -r --arg id "$1" 'select(.item == $id) | .next' "$2")
     WAS=${WAS%%$'\n'*}
-    SAID=$(jq -Rr 'capture("your (earlier choice|answer) \\((?<l>.*?)\\) (is|was|could|can\u0027t|couldn\u0027t) ").l
+    SAID=$(jq -Rr '(capture("your answer \\((?<l>.*)\\) can\u0027t be recorded here$")
+        // capture("your (earlier choice|answer) \\((?<l>.*?)\\) (is|was|could|can\u0027t|couldn\u0027t) ")).l
         | sub(", [0-9]{4}-[0-9]{2}-[0-9]{2}$"; "")' <<< "$WAS" 2> /dev/null)
     [ "$SAID" != "$NO_OPTION" ] || SAID=""
     case "$WAS" in
@@ -609,9 +613,10 @@ attempt() {
                     unlock; fact "$state"; return
                 fi
                 if [ "$H_OUTCOME" != withdrawn ] && jq -e '.answer != null and (.status // "in-effect") == "in-effect"' "$T/history.json" > /dev/null; then
-                    # The row this run listed was for an answer that belongs on
-                    # another machine: it leaves however its question closed.
-                    if [ -f "$T/rows" ] && jq -e --arg id "$id" 'select(.item == $id) | .next | startswith("answer this on ")' "$T/rows" > /dev/null 2>&1; then
+                    # An answer that belonged on another machine: its row left
+                    # however the question closed, so koto may not hold it.
+                    if ctx_get "$SESSION" "coord/owed-answer-ended/$id.json" "$T/ended.json" \
+                        && jq -e '.was == "elsewhere"' "$T/ended.json" > /dev/null 2>&1; then
                         CAUSE="the question closed"
                         unlock; fact ended; return
                     fi
@@ -683,8 +688,9 @@ attempt() {
     case "$state" in
         elsewhere)
             NEXT=$WAS
-            # Its row couldn't be written when it stopped.
-            [ "$STOOD" = elsewhere ] || { mv "$T/key.place" "$T/key.json"; set_state "$id" "$holder" elsewhere "$label"; }
+            # Its row couldn't be written when it stopped. One that is gone
+            # was ended, and isn't written again.
+            [ "$STOOD" = elsewhere ] || [ -z "$WAS" ] || { mv "$T/key.place" "$T/key.json"; set_state "$id" "$holder" elsewhere "$label"; }
             unlock; fact elsewhere; return ;;
         place_unread)
             NEXT=$(jq -r '.next // ""' "$T/key.json")

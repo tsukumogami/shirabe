@@ -475,7 +475,7 @@ If it doesn't record a pick for another reason, tell the person it is still
 owed, keep the `retry_command`, and run it again before the pass ends or at the
 start of the next pass in this session, before anything puts that question to them again: a
 new prompt for it replaces the pick. A reply they typed (`--typed`) can't be
-recorded once its turn ends, so if its retry fails too, tell them it couldn't
+recorded once its turn ends, so if its retry fails for another reason too, tell them it couldn't
 be recorded, that the question stays open and that a later pass asks it again;
 don't put it to them again in this one. A `settle` in step 2 that exits 10 is
 owed too: keep its `retry_command` and run it before the pass ends or at the

@@ -508,7 +508,8 @@ it couldn't read, is the
 context key
 `coord/owed-answer/<identity>.json` on that session, which at `elsewhere` holds
 neither the choice nor a command; an ended row's reason is
-kept as `coord/owed-answer-ended/<identity>.json`. `references/loop.md`,
+kept as `coord/owed-answer-ended/<identity>.json`, as is the end of an
+`elsewhere` row whose question closed. `references/loop.md`,
 "Questions Addressed to This Run", says when it is retried.
 
 `scripts/state-stored-set.sh` is the only writer, and every change it makes is
