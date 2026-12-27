@@ -4851,23 +4851,24 @@ leg-bound worker's; `references/loop.md`, "Questions Addressed to This Run".
 background watcher waits for the run. On `armed=no` from the check above, run
 the `arm:` line it printed, in the background, adding `--since` with the
 `cursor=` of the last line a watcher printed (hold it in your turn, never in
-the record or a file); on `armed=extra`, run its `stop:` line. The watcher
+the record or a file); on `armed=extra`, run its `stop:` line. On
+`untracked=<unit> why=named pr=<url>`, read whose that is, since it can be a
+neighbour's; if it's the unit's own, tick its message again with the
+url as `pull_request`. The watcher
 prints one line when something needs you; tick it with `wake` set to its
 cause. `cause=ring` ticks `leg` with `wake: ring`, then `leg` again, with no
 `wake`, until `leg_pick` offers none; `cause=checks` or `checks-error` ticks `checks` with its
 `unit`, the line as `report`, and `wake: checks`; `cause=bound` ticks `quiet` with `wake: bound`
-(without it a quiet tick isn't a wake); `cause=superseded` is Taken over,
+(else it isn't a wake); `cause=superseded` is Taken over,
 below. A non-zero exit: arm again. A worker's message is its own wake: tick
 its event with `wake: message`. After a takeover (`outcome=continued`), arm
 the first watcher on the `session=` the opener printed, before the first
 tick. Arm nothing else: no timer, scheduled wake, check-in or polling loop.
-`references/loop.md`, "The Wait", has the rest.
+`references/loop.md`, "The Wait", has the rest, `refused=` included.
 
 **Taken over.** When `koto next`, a write script or a watch answers
-`session_superseded`, another session has taken the run over; koto refuses
-every write and names the newest (`newest`). The
-takeover rings this run's wake file once, so a watch that wakes with no
-worker's message behind it may be that ring: the tick it brings is refused.
+`session_superseded`, another session has the run; koto refuses
+every write and names it (`newest`).
 Stop: tick and write nothing, don't re-arm the watch, report that name to
 whoever launched you, and end your turn.
 
@@ -4890,7 +4891,7 @@ From `report_questions` with a checkpoint report whose questions
 were over the bound (`overflow`), message the worker to raise them as its
 brief says.
 
-Arriving here straight after `surface` with a blocker means `surface_check`
+Arriving here from `surface` with a blocker means `surface_check`
 accepted the need in `coord/need.json`. When it carries `dropped`, nothing was
 raised or routed: report nothing for it and message the worker to go on.
 Otherwise, before anything else, report it up with the progress table,

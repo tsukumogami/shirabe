@@ -793,6 +793,30 @@ re-reads each pid's owner and command line before signalling it, so a
 reused pid is never signalled. `armed=not-needed` means no holding is in
 flight and no hand-over waits on its successor, and nothing is armed.
 
+After those lines the check names each holding in flight that links no pull
+request, since the watcher can't wake the run for its checks:
+`untracked=<worker> why=<word>`.
+
+| `why=` | What it means | What to do |
+|---|---|---|
+| `named pr=<url>` | the worker's latest message that names a pull request names this one | Read that message. The pull request can be a neighbour's, and GitHub can't tell. If it is the worker's own, tick `progress` with the `unit`, the message as `report` and the url as `pull_request`. If it isn't, leave it. |
+| `named-several count=<n>` | that message names several | Do the same with the one that is the worker's own. |
+| `taken-over by=<worker>` | another holding of the same unit links the pull request | Nothing. That holding is the one tracked. |
+| `no-pull-request` | no message has named one | Nothing while the worker has none open. |
+| `merged` | its pull request merged | Nothing. |
+| `coordinator` | a coordinate run, whose workers' pull requests aren't its own | Nothing. |
+| `bad-link` | the Pull request cell isn't a link | Correct the cell with `state-holding.sh`. |
+| `unreadable` | the run's log, or the holding, couldn't be read | Read the messages yourself; `log=unreadable` follows when it was the log. |
+
+`refused=<worker> why=<reason>` says that `report_facts` refused the pull
+request the holding links or the worker's message named. It stays until an
+answer for that worker accepts one; a plain progress message doesn't clear it.
+On `bad-report-pr`, tick again with the pull request as its URL, a Markdown
+link to it or `owner/repo#number`. On any other reason the pull request itself
+is the matter (another holding links it, its head is a fork's or on another
+branch, or its repository is outside the scope), so passing it again gets the
+same answer: settle it with the worker, or put it to the human.
+
 **A hand-over's deadline.** After `dispatch-worker.sh --successor` the same
 watcher waits for the takeover, with or without a holding in flight, until
 the deadline the dispatch kept in the run's context, 30 minutes after the
