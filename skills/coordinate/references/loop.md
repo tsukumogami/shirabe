@@ -811,8 +811,9 @@ request, since the watcher can't wake the run for its checks:
 `refused=<worker> why=<reason>` says that `report_facts` refused the pull
 request the holding links or the worker's message named. It stays until an
 answer for that worker accepts one; a plain progress message doesn't clear it.
-On `bad-report-pr`, tick again with the pull request as its URL, a Markdown
-link to it or `owner/repo#number`. On any other reason the pull request itself
+On `bad-report-pr`, tick again as for `named` above, with the pull request as
+its URL, a Markdown link to it or `owner/repo#number`; for a coordinate run on
+a request leg no tick links it, so leave it. On any other reason the pull request itself
 is the matter (another holding links it, its head is a fork's or on another
 branch, or its repository is outside the scope), so passing it again gets the
 same answer: settle it with the worker, or put it to the human.
