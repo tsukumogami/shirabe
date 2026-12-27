@@ -367,7 +367,7 @@ touch "$CK/refuse"
 eq "the watcher prints a checks-error line when GitHub refuses the token the checks" \
     "cause=checks-error unit=feat-1 pr=$URL head=$H detail=gh-exit-1,http-403" "$(watcher)"
 eq "  ... its checks tick goes to surface" surface "$(checks_tick "$ERRLINE")"
-eq "  ... refused, the need access to the repository, after two gh calls" "refused access acme/widgets 2" \
+eq "  ... refused, the need access to the repository, after three gh calls" "refused access acme/widgets 3" \
     "$(cj '"\(.verdict) \(.need)"') $(calls)"
 eq "  ... the refusal is in wait/checks_seen" "acme/widgets#12 $H error refused" "$(ctx wait/checks_seen)"
 eq "  ... and the watcher no longer exits on it" "cause=ring" "$(watcher)"

@@ -45,13 +45,19 @@
 #                 blocker, so a person hears of it instead of the wait going
 #                 silent. A checks line whose re-read is refused reads this
 #                 too.
+#                 Check runs alone refused is no refusal while the workflow
+#                 runs can be read (checks-read.sh, Check runs refused).
 #   stale         no longer current (above); on a checks-error line, a read
 #                 that GitHub now answers (the watcher's next read takes it)
 #   closed        the pull request is merged or closed
 #   unreadable    a field of the line fails its pattern, or a GitHub read
 #                 failed in a way a later read may get past (a rate limit,
 #                 HTTP 5xx, the network, the deadline) or answered another
-#                 shape
+#                 shape; or, with check runs refused, the head would have
+#                 passed but for a required check this token can't read. No
+#                 access is asked for, since a token may be unable to hold it:
+#                 `unreadable_checks` names each, and the holding waits for
+#                 the worker's ready report, whose board read decides.
 #
 # Failed check names are data a worker's branch decides: each is cut to 100
 # characters with control characters removed and runs of dashes folded, and a
@@ -63,7 +69,8 @@
 # pull request, the line's head and the head read, the result, the
 # signature, whether the ready report is on record, the failed checks, the
 # line's detail and the read's (`gh-exit-<n>[,http-<code>]`, never gh's
-# message), the need (refused only), the message, the reason, and
+# message, or `unreadable`), the required checks that couldn't be read, the
+# need (refused only), the message, the reason, and
 # `unreadable_counts`, a count of unreadable verdicts per finish (keyed by
 # the line's `<owner>/<repo>#<number> <head> <result>`, `error` in place of
 # the result on a checks-error line), carried across every write of the key,
@@ -80,13 +87,16 @@
 # unreadable for one finish whose signature this run could read appends
 # `<signature> given-up` there instead, so a GitHub read that fails only here
 # stops costing the manager a turn on every arming; the silence check or the
-# worker's next report brings the holding back. stale and closed append
+# worker's next report brings the holding back. A required check this token
+# can't read is given up at once, under the head's refusal signature: another
+# read of the head would say the same. stale and closed append
 # nothing. Then the token is sealed to the latest entry into checks_facts
 # (captured as CHECKS). --no-seal (tests) prints the bare token and writes
 # nothing.
 #
 # Three GitHub calls, four for a head that looks failed (more only for a head
-# with over a hundred check runs, statuses or workflow runs), each made
+# with over a hundred check runs, statuses or workflow runs, or one whose
+# check runs are refused: checks-read.sh counts those), each made
 # through board-lib.sh's bl_gh, which bounds it by the deadline and repeats
 # once a call that failed with no refusal, so the action ends well inside
 # koto's 30-second limit.
@@ -124,6 +134,7 @@ rs_once_begin "$D/once" holdings || exit 2
 UNIT= LINE= PR_URL= LINE_HEAD= LINE_RESULT= REPO= NUM= HEAD= RESULT= LATEST= SIG= KEY= READY=null
 CAUSE= DETAIL= CR_DETAIL=
 printf '[]' > "$D/failed.json"
+printf '[]' > "$D/unread.json"
 
 # ---- the previous detail's counts ---------------------------------------------
 
@@ -182,7 +193,8 @@ finish() {
                 if [ "$n" -ge "$GIVE_UP_AT" ] && [ -n "$SIG" ]; then
                     given_up=true
                     jq -c --arg k "$KEY" 'del(.[$k])' "$D/counts.json" > "$D/counts.next"
-                    why="$why; unreadable $n times for this finish, so it is given up: the watcher no longer wakes on it"
+                    [ "$GIVE_UP_AT" = 1 ] || why="$why; unreadable $n times for this finish"
+                    why="$why, so it is given up: the watcher no longer wakes on it"
                 else
                     # The newest 50 finishes' counts are kept.
                     jq -c --arg k "$KEY" --argjson n "$n" '. + {($k): $n} | to_entries | .[-50:] | from_entries' \
@@ -193,13 +205,14 @@ finish() {
     jq -n --arg v "$v" --arg unit "$UNIT" --arg pr "$PR_URL" --arg repo "$REPO" --arg num "$NUM" \
         --arg lh "$LINE_HEAD" --arg head "$HEAD" --arg lr "$LINE_RESULT" --arg result "$RESULT" \
         --arg latest "$LATEST" --arg sig "$SIG" --argjson ready "$READY" --slurpfile failed "$D/failed.json" \
-        --arg msg "$msg" --arg why "$why" --argjson gu "$given_up" --slurpfile counts "$D/counts.next" \
+        --slurpfile unread "$D/unread.json" --arg msg "$msg" --arg why "$why" --argjson gu "$given_up" --slurpfile counts "$D/counts.next" \
         --arg cause "$CAUSE" --arg ld "$DETAIL" --arg rd "$CR_DETAIL" --arg ve "$visit" --arg vk "$KEY" --arg vn "$n" '
         def nz: if . == "" then null else . end;
         {verdict: $v, cause: ($cause | nz), unit: ($unit | nz), pull_request: ($pr | nz), repo: ($repo | nz),
          number: (if $num == "" then null else ($num | tonumber) end),
          line_head: ($lh | nz), head: ($head | nz), line_result: ($lr | nz), result: ($result | nz),
          latest: ($latest | nz), signature: ($sig | nz), ready: $ready, failed_checks: $failed[0],
+         unreadable_checks: $unread[0],
          line_detail: ($ld | nz), read_detail: ($rd | nz),
          need: (if $v == "refused" and $repo != "" then "access " + $repo else null end),
          message: ($msg | nz), reason: $why, given_up: $gu, unreadable_counts: $counts[0]}
@@ -300,6 +313,13 @@ case $RC in
     0) ;;
     2) HEAD=$CR_HEAD
        SIG="$REPO#$NUM ${CR_HEAD:-none} error refused"
+       if [ "$CR_DETAIL" = unreadable ]; then
+           # Nothing failed, but a required check this token can't read may have.
+           jq -c 'map(gsub("[[:cntrl:]]"; "") | gsub("-{3,}"; "-") | .[0:100]) | .[0:20]' "$D/cr.unreadable.json" > "$D/unread.json" 2> /dev/null \
+               || printf '[]' > "$D/unread.json"
+           GIVE_UP_AT=1
+           finish unreadable "nothing this token can read failed at $CR_HEAD, but it can't read these required checks: $(jq -r 'join(", ")' "$D/unread.json")"
+       fi
        finish refused "GitHub refused the read of $REPO#$NUM's checks ($CR_DETAIL): this token can't read them" ;;
     *) finish unreadable "the GitHub read of the pull request's checks failed ($CR_DETAIL)" ;;
 esac

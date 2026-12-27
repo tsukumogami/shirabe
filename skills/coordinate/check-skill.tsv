@@ -187,6 +187,7 @@ cost	state-entry-on_test.sh	9
 cost	wait-target_test.sh	9
 cost	progress-view_test.sh	8
 cost	blocked-report_engine_test.sh	7
+cost	checks-read_test.sh	7
 cost	coord-log_test.sh	7
 cost	origin-hold_test.sh	7
 cost	read-once_test.sh	7

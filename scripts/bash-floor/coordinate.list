@@ -43,6 +43,7 @@ skills/coordinate/scripts/pick-facts_test.sh
 skills/coordinate/scripts/roadmap-features_test.sh
 skills/coordinate/scripts/report-facts_test.sh
 skills/coordinate/scripts/quiet-check_test.sh
+skills/coordinate/scripts/checks-read_test.sh
 skills/coordinate/scripts/skill-hygiene_test.sh
 skills/coordinate/scripts/progress-view_test.sh
 skills/coordinate/scripts/coord-verdict-table_test.sh
