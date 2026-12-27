@@ -73,10 +73,13 @@ resume_rule() {
 # page_for <rule text> <state>: the page the sentence naming <state> sends the
 # session to, as a path in this checkout. Prints nothing when there is none.
 page_for() {
+    local pages
     # shellcheck disable=SC2016 # the backticks and ${...} are SKILL.md's text
-    printf '%s\n' "$1" | sed 's/\. /.\
-/g' | grep -F "\`$2\`" | grep -oE '`\$\{CLAUDE_PLUGIN_ROOT\}/[^`]+\.md`' | head -n 1 \
-        | sed -e 's/`//g' -e "s|^\${CLAUDE_PLUGIN_ROOT}|$REPO_ROOT|"
+    pages=$(printf '%s\n' "$1" | sed 's/\. /.\
+/g' | grep -F "\`$2\`" | grep -oE '`\$\{CLAUDE_PLUGIN_ROOT\}/[^`]+\.md`')
+    # The first one, taken from the value: a reader that stops early would cut
+    # the pipe off (scripts/check-pipe-readers.sh).
+    sed -e 's/`//g' -e "s|^\${CLAUDE_PLUGIN_ROOT}|$REPO_ROOT|" <<<"${pages%%$'\n'*}"
 }
 
 # One phrase from each part of the text.
