@@ -426,6 +426,30 @@ bad "an entry that isn't an object isn't skipped"
 { review rs-051:PASS; printf '```review-verdicts\n[{"rule_id": "rs-051", "verdict": "FAIL"}'; } > "$WORKDIR/bad"
 bad "a last block cut off isn't replaced by an earlier one"
 
+# One block, one value: jq answers for the last of several, so an earlier one
+# written wrong, or one that fails the design, must not go unseen.
+P52='[{"rule_id": "rs-052", "section": "document", "verdict": "PASS"}]'
+F51='{"rule_id": "rs-051", "section": "document", "verdict": "FAIL"}'
+for first in '[{"rule_id": "rs-051", "section": "document", "verdict": "Fail"}]' "$F51" "[$F51]" "$P52" null; do
+    printf '```review-verdicts\n%s\n%s\n```\n' "$first" "$P52" > "$WORKDIR/bad"
+    bad "a block that holds $first before a passing array isn't a pass"
+done
+printf '```review-verdicts\n%s\n%s\n```\n' "$P52" "[$F51]" > "$WORKDIR/bad"
+bad "a block that holds a failing array after a passing one isn't read as either"
+printf '```review-verdicts\n\n```\n' > "$WORKDIR/bad"
+bad "a block that holds nothing isn't a pass"
+
+design two-values
+round PASS FAIL
+edit 100 200
+D="$WORKDIR/two-values"; mkdir -p "$D"
+run start-reread --topic t --seat security --dir "$D"
+printf 'approach-changed: no\n\n```review-verdicts\n[{"rule_id": "rs-052", "section": "document", "verdict": "Fail"}]\n%s\n```\n' "$P52" > "$D/phase6_security-recheck.md"
+run record-reread --topic t --seat security --dir "$D"; RC=$?
+ok "a re-read whose block holds two values isn't recorded" eval '[ "$RC" -eq 1 ] && said "no review-verdicts block that can be read"'
+approve; RC=$?
+ok "  and the design stays refused" eval '[ "$RC" -ne 0 ] && status_is Proposed'
+
 { review rs-051:PASS; printf '\n  ```review-verdicts json\n  [{"rule_id": "rs-052", "verdict": "FAIL"}]\n  ```\n'; } > "$WORKDIR/bad"
 bad "a later block with a wrong fence isn't passed over"
 { review rs-051:PASS; printf '\nThat is all.\n'; } > "$WORKDIR/good"
@@ -583,6 +607,62 @@ ok "no option skips the check" eval '[ "$RC" -eq 2 ] && ! status_is Accepted'
 edit "status: Proposed" "status: Draft"
 run accept --topic t; RC=$?
 ok "a Draft isn't accepted" eval '[ "$RC" -eq 1 ] && said "step 6.5" && ! grep -qx "status: Accepted" "$REPO/$DOC"'
+
+# --- a jq that fails ---------------------------------------------------------------------
+
+# Whatever jq call fails, the script never goes on as if it had an answer. The
+# stand-in fails the call whose number is JQ_FAIL_AT, so each case is repeated
+# with every call failing in turn, one added later included.
+REAL_JQ=$(command -v jq)
+mkdir -p "$WORKDIR/jq-bin"
+cat > "$WORKDIR/jq-bin/jq" <<STUB
+#!/usr/bin/env bash
+n=\$(( \$(cat "$WORKDIR/jq-calls") + 1 ))
+echo "\$n" > "$WORKDIR/jq-calls"
+[ "\$n" -ne "\$JQ_FAIL_AT" ] || exit 5
+exec "$REAL_JQ" "\$@"
+STUB
+chmod +x "$WORKDIR/jq-bin/jq"
+
+# each_jq_fails <label> <subcommand> [<option>...]: on the design as it stands,
+# since a run that stops leaves everything as it was. Each try has to end
+# undecided (2), or say that it's the verdict it can't read: a refusal for
+# another reason would send the agent after something that isn't so.
+each_jq_fails() {
+    local label=$1 n=0 rc wrong=""
+    shift
+    while [ "$n" -lt 60 ]; do
+        n=$((n + 1))
+        echo 0 > "$WORKDIR/jq-calls"
+        rc=0
+        ( cd "$REPO" && JQ_FAIL_AT=$n PATH="$WORKDIR/jq-bin:$PATH" "$SUT" "$@" ) > "$OUT" 2>&1 || rc=$?
+        [ "$(cat "$WORKDIR/jq-calls")" -ge "$n" ] || break
+        [ "$rc" -eq 2 ] || { [ "$rc" -eq 1 ] && grep -qE "verdict can't be read|block that can be read" "$OUT"; } || wrong="$wrong $n"
+    done
+    ok "$label ($((n - 1)) calls${wrong:+; went on after call$wrong})" eval '[ "$n" -gt 1 ] && [ "$n" -lt 60 ] && [ -z "$wrong" ]'
+}
+
+D="$WORKDIR/jq-fails"; mkdir -p "$D"
+design jq-clean
+round PASS PASS
+each_jq_fails "a clean design isn't accepted when a jq call fails" accept --topic t
+design jq-failed
+round PASS FAIL
+each_jq_fails "nor is a failed one" accept --topic t
+edit 100 200
+reread security no rs-052:PASS
+each_jq_fails "nor is one whose re-read passed" accept --topic t
+# The round passed, a late change was failed, and the text went back to what
+# the round had passed: only the stored re-read still refuses it.
+design jq-reread
+round PASS PASS
+edit 100 200
+reread security no rs-051:FAIL
+edit 200 100
+each_jq_fails "nor is one whose last re-read failed" accept --topic t
+each_jq_fails "a packet isn't reported written when a jq call fails" start-reread --topic t --seat security --dir "$D"
+{ echo "approach-changed: no"; review rs-051:PASS; } > "$D/phase6_security-recheck.md"
+each_jq_fails "a re-read isn't reported recorded when a jq call fails" record-reread --topic t --seat security --dir "$D"
 
 design again
 round PASS PASS

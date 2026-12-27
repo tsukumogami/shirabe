@@ -58,9 +58,9 @@
 # accept         runs check, then `shirabe transition <design> Accepted`. No
 #   option skips the check: a person's approval and --auto get the same answer.
 #
-# A seat passed only when its last review-verdicts block is a complete JSON
-# array with at least one entry and every entry's verdict is PASS. Anything
-# else is not a pass, and nothing here guesses.
+# A seat passed only when its last review-verdicts block is one complete JSON
+# array, and nothing beside it, with at least one entry and every entry's
+# verdict is PASS. Anything else is not a pass, and nothing here guesses.
 #
 # The text compared leaves out what step 6.5 and `shirabe transition` rewrite
 # after the review: the frontmatter, and the status value under `## Status`.
@@ -209,12 +209,14 @@ verdict_of() {
          seen && !open && /```|~~~|"verdict"/ { after = 1 }
          END { exit (open || after) }' "$1" || { echo unreadable; return 0; }
     rv_block "$1" "$WORK/block"
-    if ! jq -e 'type == "array" and length > 0 and all(.[];
-            type == "object" and (.rule_id | type) == "string" and (.verdict == "PASS" or .verdict == "FAIL"))' "$WORK/block" >/dev/null 2>&1; then
+    # -s, since without it jq answers for the last value only, and a block with
+    # more than one would hide what the ones before it say.
+    if ! jq -s -e 'length == 1 and (.[0] | type == "array" and length > 0 and all(.[];
+            type == "object" and (.rule_id | type) == "string" and (.verdict == "PASS" or .verdict == "FAIL")))' "$WORK/block" >/dev/null 2>&1; then
         echo unreadable
         return 0
     fi
-    jq -r "$QUESTION"'[.[] | select(.verdict == "FAIL") | question] | unique[]' "$WORK/block" > "$2"
+    jq -r "$QUESTION"'[.[] | select(.verdict == "FAIL") | question] | unique[]' "$WORK/block" > "$2" || die "jq failed"
     if [ -s "$2" ]; then echo fail; else echo pass; fi
 }
 
@@ -223,7 +225,9 @@ verdict_of() {
 approach_of() { sed -nE 's/^approach-changed:[[:space:]]*(yes|no)[[:space:]]*$/\1/p' "$1" 2>/dev/null; }
 
 # state <jq filter> [<jq args>...]: a value from the round's re-reads.
-state() { local f=$1; shift; jq -r "$@" "$f" "$WORK/state"; }
+# A jq that fails ends the run rather than reading as "no re-read"; inside
+# $( ) that takes `|| exit 2` at the caller too.
+state() { local f=$1; shift; jq -r "$@" "$f" "$WORK/state" || die "the record of the re-reads can't be read"; }
 
 # sections_of <text>: each line with the `## ` heading it sits under before it.
 # A tab in a heading becomes a space, since a tab ends it here.
@@ -246,7 +250,7 @@ touched() {
 # with each. ROUND, $WORK/state and $WORK/passed (the text last passed) exist
 # only when FULL and MISSING are empty, so a caller asks unusable first.
 load() {
-    local seat file verdict
+    local seat file verdict n has rc=1
     FULL="" MISSING="" WHY=""
     design_text > "$WORK/text"
     : > "$WORK/round"
@@ -257,7 +261,7 @@ load() {
             continue
         fi
         printf '%s %s\n' "$seat" "$(git hash-object --no-filters -- "$WORK/$seat.report")" >> "$WORK/round"
-        verdict=$(verdict_of "$WORK/$seat.report" "$WORK/$seat.failed")
+        verdict=$(verdict_of "$WORK/$seat.report" "$WORK/$seat.failed") || exit 2
         if [ "$verdict" = unreadable ]; then
             MISSING="$MISSING $seat"
             WHY="${WHY:+$WHY; }the $seat reviewer's verdict can't be read"
@@ -294,16 +298,21 @@ EOF
     [ -z "$FULL$MISSING" ] || return 0
 
     ROUND=$(git hash-object --no-filters -- "$WORK/round")
-    if ! fetch "$STATE_KEY" "$WORK/state" \
-        || ! jq -e --arg r "$ROUND" '.round == $r and (.rereads | type) == "array"' "$WORK/state" >/dev/null 2>&1; then
+    if fetch "$STATE_KEY" "$WORK/state"; then
+        rc=0
+        jq -e --arg r "$ROUND" '.round == $r and (.rereads | type) == "array"' "$WORK/state" >/dev/null 2>&1 || rc=$?
+        [ "$rc" -le 1 ] || die "the record of the re-reads can't be read; if this stays, set the design to Draft and start again from step 6.1"
+    fi
+    if [ "$rc" -eq 1 ]; then
         jq -n --arg r "$ROUND" '{round: $r, passed_text: null, rereads: []}' > "$WORK/state" || die "jq failed"
     fi
     for seat in $SEATS; do
-        [ "$(state '[.rereads[] | select(.seat == $s)] | length' --arg s "$seat")" -gt 0 ] || continue
+        n=$(state '[.rereads[] | select(.seat == $s)] | length' --arg s "$seat") || exit 2
+        [ "$n" -gt 0 ] || continue
         state '[.rereads[] | select(.seat == $s)] | last | .verdict' --arg s "$seat" > "$WORK/$seat.last"
         state '[.rereads[] | select(.seat == $s)] | last | .failed[]' --arg s "$seat" > "$WORK/$seat.failed"
     done
-    seat=$(state '[.rereads[] | select(.approach_changed) | .seat] | first // ""')
+    seat=$(state '[.rereads[] | select(.approach_changed) | .seat] | first // ""') || exit 2
     [ -z "$seat" ] || FULL="the $seat reviewer said the fix changes the approach"
 
     # The text last passed: the last passing re-read's, else the one a seat
@@ -313,8 +322,9 @@ EOF
         [ -f "$WORK/$seat.own" ] && [ "$(cat "$WORK/$seat.first")" = pass ] || continue
         cp "$WORK/$seat.own" "$WORK/passed" || die "cannot write to the scratch directory"
     done
-    if [ "$(state '.passed_text != null')" = true ]; then
-        jq -j '.passed_text' "$WORK/state" > "$WORK/passed"
+    has=$(state '.passed_text != null') || exit 2
+    if [ "$has" = true ]; then
+        jq -j '.passed_text' "$WORK/state" > "$WORK/passed" || die "jq failed"
     fi
 }
 
@@ -342,7 +352,7 @@ decide() {
         [ "$(cat "$WORK/$seat.last")" != pass ] || continue
         refused=1
         # Failures since the seat's last pass: a late change starts at none.
-        n=$(state '[.rereads[] | select(.seat == $s) | .verdict] | reverse | index("pass") // length' --arg s "$seat")
+        n=$(state '[.rereads[] | select(.seat == $s) | .verdict] | reverse | index("pass") // length' --arg s "$seat") || exit 2
         say "refused: the $seat reviewer failed the design ($(paste -sd ' ' "$WORK/$seat.failed")) and hasn't passed a fix; failed re-reads: $n"
         say "next: the $seat reviewer re-reads the fix (step 6.4a, --seat $seat)"
     done
@@ -413,11 +423,13 @@ start-reread)
     load
     ! unusable || exit 1
     BASE="$WORK/passed"
-    if [ "$(state '[.rereads[] | select(.seat == $s)] | last | .verdict == "fail"' --arg s "$SEAT")" = true ]; then
+    REREADS=$(state '[.rereads[] | select(.seat == $s)] | length' --arg s "$SEAT") || exit 2
+    PASSED=$(state '[.rereads[] | select(.seat == $s and .verdict == "pass")] | length' --arg s "$SEAT") || exit 2
+    if [ "$REREADS" -gt 0 ] && [ "$(cat "$WORK/$SEAT.last")" = fail ]; then
         BASE="$WORK/from"
         state '[.rereads[] | select(.seat == $s)] | last | .from' -j --arg s "$SEAT" > "$BASE"
     elif [ "$(cat "$WORK/$SEAT.first")" != pass ] \
-        && [ "$(state '[.rereads[] | select(.seat == $s and .verdict == "pass")] | length' --arg s "$SEAT")" -eq 0 ]; then
+        && [ "$PASSED" -eq 0 ]; then
         BASE="$WORK/reviewed"
         [ ! -f "$WORK/$SEAT.own" ] || BASE="$WORK/$SEAT.own"
     fi
@@ -426,7 +438,7 @@ start-reread)
         if [ "$(cat "$WORK/$SEAT.last")" != pass ]; then
             printf '# Questions you failed\n\n%s\n\n# Your last report\n\n' "$(paste -sd ' ' "$WORK/$SEAT.failed")"
             fetch "research/phase6_$SEAT-recheck.md" "$WORK/last-report" \
-                && [ "$(state '[.rereads[] | select(.seat == $s)] | length' --arg s "$SEAT")" -gt 0 ] \
+                && [ "$REREADS" -gt 0 ] \
                 || cp "$WORK/$SEAT.report" "$WORK/last-report"
             cat "$WORK/last-report"
             echo
@@ -470,12 +482,13 @@ record-reread)
         yes|no) ;;
         *) say "refused: the $SEAT reviewer's file needs one line 'approach-changed: yes' or 'approach-changed: no'; nothing was recorded"; exit 1 ;;
     esac
-    VERDICT=$(verdict_of "$REPORT" "$WORK/failed-now")
+    VERDICT=$(verdict_of "$REPORT" "$WORK/failed-now") || exit 2
     if [ "$VERDICT" = unreadable ]; then
         say "refused: the $SEAT reviewer's file holds no review-verdicts block that can be read; nothing was recorded"
         exit 1
     fi
-    jq -r "$QUESTION"'.[] | question' "$WORK/block" | sort -u > "$WORK/answered"
+    jq -r "$QUESTION"'[.[] | question] | unique[]' "$WORK/block" > "$WORK/questions" || die "jq failed"
+    sort -u "$WORK/questions" > "$WORK/answered"
     UNANSWERED=$(sort -u "$WORK/$SEAT.failed" | comm -23 - "$WORK/answered" | paste -sd ' ' -)
     if [ -n "$UNANSWERED" ]; then
         say "refused: the $SEAT reviewer failed $UNANSWERED before and gave no verdict on it now, for the same section; nothing was recorded"
