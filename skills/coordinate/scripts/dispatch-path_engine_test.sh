@@ -691,6 +691,32 @@ start
 tick --with-data '{"go":"wait"}'
 tick --with-data '{"event":"leg","wake":"ring"}'
 eq  "ring: an abandoned leg still goes to leg_spent, and the wake acted" "leg_spent report [w22] true|" "$(at) $(rings)"
+rows "[{\"worker\":\"w22\",\"dispatch_status\":\"dispatched\",\"return_path\":\"leg $REQA:nosuch\"}]"
+start
+tick --with-data '{"go":"wait"}'
+tick --with-data '{"event":"leg","wake":"ring"}'
+eq  "ring: so does a missing one" "leg_spent missing report [w22] true|" "$(at) $(ctx wait_target | jq -r .disposition) $(rings)"
+# A leg looked at while open, then abandoned or refused: the rescan that finds
+# it so acted, though the look before it didn't.
+for end in abandoned refused; do
+    REQE=$(koto request create --role scope --template scope.md --inputs '{"TOPIC":"w23"}' \
+        --requested-by coord --coordinator-of-record coordinate-w23 | jq -r .request_id)
+    rows "[{\"worker\":\"w23\",\"dispatch_status\":\"dispatched\",\"return_path\":\"leg $REQE:scope\"}]"
+    start
+    kept "$REQE" scope w23
+    tick --with-data '{"go":"wait"}'
+    tick --with-data '{"event":"leg","wake":"ring"}'
+    tick --with-data '{"event":"leg"}'
+    eq  "ring, then $end: the leg is looked at while open, nothing acted on" "wait_leg report [] false|" "$(at) $(rings)"
+    if [ "$end" = abandoned ]; then
+        koto request abandon-request "$REQE" --rationale "the worker is gone" >/dev/null 2>&1
+    else
+        (cd "$T" && koto init scope-w23-other --template "$T/tpl/scope.md" --var TOPIC=other --koto-leg "$REQE:scope" >/dev/null 2>&1)
+        eq  "ring, then refused: koto records the refusal on the leg" refused "$(koto request get "$REQE" | jq -r '(.request // .) | .legs.scope.result_source')"
+    fi
+    tick --with-data '{"watch":"rescan"}'
+    eq  "ring, then $end: the rescan goes to leg_spent, and the wake acted" "leg_spent report [w23] true|" "$(at) $(rings)"
+done
 fi
 
 if section "deliver execute scope work-on" "a leg result whose origin isn't confirmed"; then

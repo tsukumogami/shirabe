@@ -10,6 +10,25 @@
 # state, wait_leg, reads the leg name the same way, because a capture carries
 # one value.
 #
+# A ring doesn't open a leg that is still open. koto rings a run for more than
+# a leg's result, and a tick that opened the oldest open leg each time would
+# stop at wait_leg with nothing to take. So when no leg has a result, select
+# asks `coord-log.sh ring-tick` whether this `leg` tick is a ring's: its
+# evidence carries `wake: ring`, or it carries no `wake` and follows a ring's
+# that hasn't been answered with none yet. A ring's tick picks nothing, and
+# the run goes straight back to wait. Any other `leg` tick is the manager's
+# own, made for a worker gone quiet, and opens the oldest open leg. When the
+# log can't be read, the leg is opened and stderr says so: a needless stop
+# costs one turn, a quiet worker's leg kept shut could cost its result.
+#
+# What a ring was about can't be said. A wake line in koto's wake file is an
+# opaque token that means only "look again", and `koto request watch` prints
+# the session, whether it woke and the cursor, never the source: a leg's
+# result, a question answered or readdressed and a declared wait ending all
+# ring alike. What a ring can have left for this run to act on is what
+# wait_target lists on every select, the ones that pick nothing included:
+# `unentered`, the questions addressed here with no entry yet.
+#
 # Only holdings the record shows as dispatched, with a return path of the form
 # <request-id>:<leg>, are candidates. Message-path workers aren't watched here:
 # their reports arrive as messages the coordinator submits.
@@ -450,6 +469,17 @@ record_child() {
         { printf '%s: cannot record the child of %s:%s\n' "$PROG" "$1" "$2" >&2; return 1; }
 }
 
+# ring_tick: whether this leg tick is a ring's (see the header). A log that
+# can't be read is not a ring's.
+ring_tick() {
+    bash "$HERE/coord-log.sh" ring-tick --session "$SESSION"
+    case "$?" in
+        0) return 0 ;;
+        1) return 1 ;;
+        *) printf '%s: cannot tell whether a ring brought this tick; the oldest open leg is opened\n' "$PROG" >&2; return 1 ;;
+    esac
+}
+
 pick() {
     local list
     list=$(candidates)
@@ -458,10 +488,11 @@ pick() {
     # A leg waiting on an open question is never picked; it is listed.
     printf '%s\n' "$list" | awk -F'\t' '$1 == "waiting" { print }' >"$WORK/waiting"
     # Anything not open first (its result, or its abandonment, is waiting),
-    # then the oldest open one.
+    # then the oldest open one, unless a ring brought the tick.
     printf '%s\n' "$list" | awk -F'\t' '$1 != "" && $1 != "open" && $1 != "waiting" { print; exit }' >"$WORK/pick"
     if [ ! -s "$WORK/pick" ]; then
         printf '%s\n' "$list" | awk -F'\t' '$1 == "open" { print; exit }' >"$WORK/pick"
+        if [ -s "$WORK/pick" ] && ring_tick; then : >"$WORK/pick"; fi
     fi
     cat "$WORK/pick"
 }

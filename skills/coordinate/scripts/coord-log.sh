@@ -280,7 +280,10 @@
 #       `checks` whatever its `wake`); a `message` (or unmarked) wake is
 #       `report` for a report event and `message` for any other; a `ring` is
 #       `question` when a QUESTIONS capture in its window reads `questions`,
-#       and `report` otherwise, a ring that found neither included.
+#       and `report` otherwise, a ring that found neither included. So a
+#       `report` with acted false is a ring that brought nothing, never a
+#       worker's report: count reports as `report` with acted true. It keeps
+#       the cause so a count of the wakes that acted on nothing still holds it.
 #       The capture that tells the two rings apart is QUESTIONS, the verdict
 #       report_questions seals into the log: a leg tick that entered a
 #       question took it in through report_questions, whose `questions`
@@ -302,18 +305,31 @@
 #       WAIT_REQ capture in its window that names one (state-holding.sh
 #       --list, read only when a ring named a request); the log holds the
 #       request, not the topic. `leg <request>` when no holding does or the
-#       holdings can't be read, and "" when the window named no request;
-#       for a bound, "".
+#       holdings can't be read, and "" when the window named no request or
+#       the ring acted on nothing; for a bound, "".
 #       acted: false exactly when every transition in the window is one of
 #       wait->leg_pick and leg_pick->wait (leg_pick offering none),
+#       leg_pick->wait_leg, wait_leg->leg_pick and wait_leg->wait (a look at
+#       a leg that is still open, `rescan` and `back` included),
 #       wait->checks_facts and checks_facts->wait (stale, closed or
 #       unreadable) or wait->quiet_check and quiet_check->wait (quiet-none),
-#       or the window has no transition; those are the only edges from the
-#       three states back to wait. An event leaves wait through resume_read,
+#       or the window has no transition. The two edges out of wait_leg are
+#       taken only while its gate reads the leg open: a result, a question,
+#       and a refused, abandoned or missing leg leave it for take_report,
+#       origin_hold or leg_spent, which count as acting. Those are the only
+#       edges from the four states back to wait. An event leaves wait through resume_read,
 #       which reads the run's authority and goes on to the event's state, so
 #       wait->resume_read, resume_read to each of the three and
 #       resume_read->wait don't count as acting either; the direct edges are
 #       those of a log from before resume_read. Writes nothing. Exit 0; 2 read failure.
+#   coord-log.sh ring-tick --session S
+#       Whether the `leg` tick being made is a ring's: the latest `wait`
+#       evidence is a leg event with `wake: ring`, or one with no `wake`
+#       that follows a ring's, with no leg_pick->wait (leg_pick offered none)
+#       in between. Any other leg tick, one made for a worker gone quiet
+#       included, isn't. wait-target.sh select asks it before it opens a leg
+#       that is still open. Prints nothing. Exit 0 a ring's; 1 not; 2 read
+#       failure.
 #   coord-log.sh result-line --session S --unit TOPIC --line KEY [--all]
 #       A line of a message-path worker's result block, as its report
 #       carried it. Of the `wait` evidence whose event is report or progress
@@ -1318,6 +1334,7 @@ wake-record)
         | select($cut == null or ((.time | secs) > $cut))
         | ["wait>resume_read", "resume_read>wait",
            "wait>leg_pick", "resume_read>leg_pick", "leg_pick>wait",
+           "leg_pick>wait_leg", "wait_leg>leg_pick", "wait_leg>wait",
            "wait>checks_facts", "resume_read>checks_facts", "checks_facts>wait",
            "wait>quiet_check", "resume_read>quiet_check", "quiet_check>wait"] as $noop
         | (if .ev == "checks" or .wake == "checks" then "checks"
@@ -1325,14 +1342,15 @@ wake-record)
            elif .wake == "ring" then (if .questions then "question" else "report" end)
            elif .ev == "report" then "report"
            else "message" end) as $cause
+        | any(.trans[]; . as $s | $noop | index([$s]) == null) as $acted
         | {time,
            cause: $cause,
            causes: ([$cause]
                     + (if .questions and $cause != "question" then ["question"] else [] end)
                     + (if .wake == "ring" and $cause == "question" and .results then ["report"] else [] end)),
            unit: (if .wake == "bound" and .ev != "checks" then "" else .unit end),
-           req: (if .wake == "ring" then .req else null end),
-           acted: any(.trans[]; . as $s | $noop | index([$s]) == null)}' "$LOG") || die "cannot read $LOG"
+           req: (if .wake == "ring" and $acted then .req else null end),
+           acted: $acted}' "$LOG") || die "cannot read $LOG"
     [ -n "$WAKES" ] || exit 0
     # A ring's unit is its request's holding topic; the holdings are read only
     # when some ring named a request, and a failed read leaves `leg <request>`.
@@ -1348,6 +1366,19 @@ wake-record)
                   else ([$h[] | select((.return_path // "") | tostring | startswith("leg \($w.req):")) | .worker] | first)
                        // "leg \($w.req)" end),
            acted}' || die "cannot read the wakes"
+    ;;
+ring-tick)
+    need SESSION
+    LOG=$(session_log "$SESSION") || die "no readable log for $SESSION"
+    RING=$(jq -n '
+        reduce (inputs | select(.type != null)) as $x (false;
+            if $x.type == "evidence_submitted" and $x.payload.state == "wait" then
+              ($x.payload.fields // {}) as $f
+              | $f.event == "leg" and ($f.wake == "ring" or (. and ($f.wake // null) == null))
+            elif ($x.type == "transitioned" or $x.type == "directed_transition" or $x.type == "rewound")
+              and $x.payload.from == "leg_pick" and $x.payload.to == "wait" then false
+            else . end)' "$LOG") || die "cannot read $LOG"
+    [ "$RING" = true ] || exit 1
     ;;
 result-line)
     need SESSION UNIT LINE

@@ -162,10 +162,17 @@ q_raise "$T" deliver-feat-1 "session:$S" "Pin the loader to v2?" loader-pin \
     || bad "1: the worker raises its question to the coordinator" "$(cat "$T/q.err")"
 eq "1: koto lists it open at the coordinator" "$QI" \
     "$( (cd "$WD" && koto decisions open --at "$S") | jq -r '[.questions[] | select(.addressee.name == "'"$S"'") | .identity] | join(" ")')"
+# The question rings the run while the worker's leg is still open. The ring
+# goes straight back to wait, and wait_target still names the question.
+wake_rec() { (cd "$WD" && bash "$PS/coord-log.sh" wake-record --session "$S") | tail -n 1 | jq -r '"\(.cause) [\(.unit)] \(.acted)"'; }
+eq "1: a ring with the leg still open goes straight back to wait" wait "$(at --with-data '{"event":"leg","wake":"ring"}')"
+eq "  ... with the question named in unentered" "none $QI" "$(target '"\(.path) \([.unentered[].identity] | join(" "))"')"
+eq "  ... and the wake reads as one that brought nothing" "report [] false" "$(wake_rec)"
 (cd "$T" && koto next deliver-feat-1 --with-data "$(jq -nc --arg q "$QI" '{finish: "wait", question: $q}')" > /dev/null 2> "$T/child.err") \
     || bad "1: the worker stops at its waiting terminal" "$(cat "$T/child.err")"
 eq "1: the leg tick takes the waiting result for its question, to decision_open" decision_open "$(at --with-data '{"event":"leg"}')"
 eq "  ... offered with disposition question, naming it" "question $QI" "$(target '"\(.disposition) \(.question)"')"
+eq "  ... and the wake it came in reads question, acted" "question [feat-1] true" "$(wake_rec)"
 eq "  ... listed unentered until its entry exists" "$QI" "$(target '[.unentered[].identity] | join(" ")')"
 echo '{}' > "$T/words.json"
 write_as_agent state-decision.sh --open-from-report --text-file "$T/words.json"
