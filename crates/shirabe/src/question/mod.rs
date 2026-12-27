@@ -5424,7 +5424,7 @@ fn answer_retry(
 }
 
 /// What the owner chose (`chosen`) and when (`picked_at`), for a refusal or an
-/// error that prints a retry: from the record for the pick at `call`, and from --option
+/// error that names the choice: from the record for the pick at `call`, and from --option
 /// and the turn it was typed in for a typed reply. Each is left out when it
 /// isn't known, and a picked reply with the shape of a secret always is.
 fn owners_choice(

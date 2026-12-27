@@ -23,8 +23,18 @@ for m in 'null|the machine where the asking session runs; koto doesn'"'"'t know 
     n="answer this on ${m#*|}: your answer (yes) can't be recorded here"
     eq "  ... its row and its fact saying where to answer" "$n / $n" "$(next_of "$QA") / $(jq -r .next <<<"$f")"
 done
+eq "  ... and the key holds neither the choice nor a command" '["added","cause","last_try","machine","place_refusals","state","tries"] false' \
+    "$(key "$QA" | jq -r '"\(keys) \(tostring | test("yes|shirabe question"))"')"
+# The refusal names the choice, as shirabe prints it, and the owed error didn't.
 save
-eq "  ... and the command that would record it here is gone" "null null" "$(key "$QA" | jq -r '"\(.owed.retry) \(.owed.retry_command)"')"
+fresh
+jq -c 'del(.error.chosen, .error.picked_at)' "$T/err.json" > "$T/unnamed.json"
+bash "$OA" --session "$SR" --add "$T/unnamed.json" --label yes > /dev/null 2>&1
+hist "$QA" true
+place session_elsewhere '{machine: "desk", cause_kind: "refused", chosen: "yes", picked_at: "2026-09-20T10:00:00Z"}'
+f=$(owner)
+eq "  ... nor one that only the refusal names" "elsewhere false" "$(jq -r .state <<<"$f") $(key "$QA" | jq 'tostring | test("yes|2026-09-20")')"
+back
 bash "$OA" --session "$SR" --ask-again "$QA" > /dev/null 2>&1
 eq "  ... and it isn't asked again from here" "1 $n" "$? $(next_of "$QA")"
 gone
@@ -47,6 +57,17 @@ for v in "SAME|already_answered|{answer: {$ANSWER, text: \"yes\"}}" "OTHER|ended
         eq "once koto shows the question closed ($c, stored: $stored) the row leaves by itself" "$want 1 0" "$(jq -r .state <<<"$f") $(answers) $(rows | jq length)"
     done
 done
+
+# Another attempt ends the row after this one listed it.
+back
+closed_as "$QA" "{answer: {$ANSWER, text: \"no\"}}"
+cat > "$T/ends-once" <<EOF
+#!/usr/bin/env bash
+bash "$T/stored-set" "\$@" || exit
+case " \$* " in *" --list "*) [ -e "$T/ended" ] || { : > "$T/ended"; OWED_ANSWER_WRITER=1 bash "$T/stored-set" --done "$QA" --kind owed-answer > /dev/null; koto context remove "$SR" "coord/owed-answer/$QA.json" > /dev/null; } ;; esac
+EOF
+f=$(OWED_ANSWER_STORED_SET="$T/ends-once" owner)
+eq "a row another attempt just ended isn't reported as an answer koto held" "ended 0" "$(jq -r .state <<<"$f") $(rows | jq length)"
 
 echo "== a machine name the record refuses =="
 owe

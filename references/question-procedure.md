@@ -571,9 +571,11 @@ done, and the question isn't answered until a retry exits 0. For `answer`, tell
 the person it isn't recorded yet and run the printed `retry_command` once, at
 once, from the same session, allowing the call the seconds its message names
 (up to 590, or more when the first run gave each koto call more than 10). That
-retry gives koto longer by itself, so run it as printed. If that doesn't record
-a pick either, keep the command and run it again from this session in a later
-turn; don't put the question to them again meanwhile, since a new prompt for it
+retry gives koto longer by itself, so run it as printed. If it exits 4 with
+`session_elsewhere` or `session_place_unread`, do what the paragraph above says
+for that code, and keep nothing. If it doesn't record a pick for another
+reason, keep the command and run it again from this session in a later turn;
+don't put the question to them again meanwhile, since a new prompt for it
 replaces the pick. A reply they typed
 (`--typed`) can't be recorded once its turn ends: if the retry doesn't record
 it, tell them the question has to be asked again, and present it again in a

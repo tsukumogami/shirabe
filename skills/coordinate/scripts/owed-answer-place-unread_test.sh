@@ -3,7 +3,8 @@
 # owner's answer because it can't tell where the asking session runs
 # (shirabe#3474): a stop at once for a reason waiting doesn't change, a stop
 # after three refusals in a row for one that may pass, and any other result
-# starting that count at zero.
+# starting that count at zero. An owed typed reply isn't here: the script never
+# runs one, so it meets no refusal (owed-answer_test.sh).
 # Every koto and shirabe call is a stand-in's, on a scratch store and a scratch
 # HOME.
 #
@@ -52,10 +53,10 @@ hist "$QA" false answered yes
 eq "  ... and leaves once koto shows the owner's choice" "already_answered 0" "$(owner | jq -r .state) $(rows | jq length)"
 
 echo "== any other result starts the count at zero =="
-for other in 10 6 unread unclear 7; do
+for other in 10 6 124 unread unclear 7; do
     back
     case "$other" in
-        10 | 6 | 7) rm -f "$D/retry-out"; echo "$other" > "$D/retry-exit" ;;
+        10 | 6 | 124 | 7) rm -f "$D/retry-out"; echo "$other" > "$D/retry-exit" ;;
         *) refusal records "{cause_kind: \"$other\"}" ;;
     esac
     owner > /dev/null
@@ -64,5 +65,18 @@ for other in 10 6 unread unclear 7; do
     eq "two refusals, another result ($other) and two more don't stop it" "owed 5" "$(says "$f")"
 done
 eq "  ... and the third in a row after it does" "place_unread 6" "$(says "$(owner)")"
+
+echo "== a row that can't be written =="
+owe
+rm -f "$D/retry-out"
+echo 10 > "$D/retry-exit"
+for _ in 1 2 3 4; do owner > /dev/null; done
+printf '#!/usr/bin/env bash\ncase " $* " in *" --work "*) exit 1 ;; esac\nexec bash "%s" "$@"\n' "$T/stored-set" > "$T/no-rows"
+chmod +x "$T/no-rows"
+passing timeout
+for _ in 1 2 3; do f=$(OWED_ANSWER_STORED_SET="$T/no-rows" owner); done
+eq "each refusal counts all the same, and the third stops the tries" "place_unread 7" "$(says "$f")"
+f=$(owner)
+eq "  ... and a later attempt writes the row and runs nothing" "place_unread 7 0" "$(says "$f") $(next_of "$QA" | grep -vc "couldn't be recorded after")"
 
 done_tests owed-answer-place-unread_test

@@ -538,8 +538,14 @@ that a question asked again can always name it.
 A reply the owner typed (`--typed`) can be recorded only in the turn it is
 given in, and the script never runs one. So run its printed `retry_command`
 yourself, once, at once, before keeping anything, allowing the seconds its
-message names. Exit 0 or 7 records it and nothing is kept. Otherwise `--add`
-the error: the row is `ask_again` from the first `--retry`.
+message names. Exit 0 or 7 records it and nothing is kept. Exit 4 with
+`session_elsewhere` or `session_place_unread` keeps nothing either: do what the
+error's `next` says. Otherwise `--add` the error: the row is `ask_again` from
+the first `--retry`.
+
+The same holds when `answer` itself exits 4 with one of those two codes: koto
+didn't record the answer, the question stays open, and nothing is kept with
+`--add`.
 
 From then on an owed answer is retried at the start of every wait turn (in the
 background too when a row stands) and in every

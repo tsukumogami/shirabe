@@ -469,10 +469,11 @@ recorded yet, and run the printed `retry_command` once, as printed, from this
 same session. The retry itself gives koto longer, so add nothing to it. Allow
 the call the seconds the message names: 500 after a default run, longer than a
 two-minute call, and never more than 590 unless the first run gave each koto
-call more than 10 seconds. If the retry
-doesn't record a pick either, tell the person it is still owed, keep the
-`retry_command`, and run it again before the pass ends or at the start of the
-next pass in this session, before anything puts that question to them again: a
+call more than 10 seconds. If the retry exits 4 with `session_elsewhere` or
+`session_place_unread`, do what this step says for that code, and keep nothing.
+If it doesn't record a pick for another reason, tell the person it is still
+owed, keep the `retry_command`, and run it again before the pass ends or at the
+start of the next pass in this session, before anything puts that question to them again: a
 new prompt for it replaces the pick. A reply they typed (`--typed`) can't be
 recorded once its turn ends, so if its retry fails too, tell them it couldn't
 be recorded, that the question stays open and that a later pass asks it again;

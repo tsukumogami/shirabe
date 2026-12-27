@@ -5362,7 +5362,8 @@ same script with `--retry --identity <identity>` once, in the background since
 it may take 600 seconds,
 then submit `answered: recorded`. For a reply the owner typed (`--typed`), run
 the printed `retry_command` yourself first, once, at once, allowing the seconds
-its message names, and keep the error only if that doesn't exit 0 or 7. A refusal of field `key` that
+its message names, and keep the error only if that doesn't exit 0 or 7, and
+doesn't exit 4 with one of the two codes below. A refusal of field `key` that
 prints a `retry` is kept with `--add` too. The answer is owed from then on, and every wait turn and
 every reconcile retries it until koto holds it or the answer command refuses it
 for good: then the question is asked again (`references/loop.md`, An answer koto

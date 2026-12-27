@@ -68,8 +68,8 @@
 #          stands in the way, so the Next line says what they can do.
 #        code `session_elsewhere`: elsewhere. The answer belongs on the
 #          machine where the asking session runs, so the row says where to
-#          give it, the command that would record it here is dropped, and the
-#          row leaves once koto shows the question closed, however it closed.
+#          give it, the choice and the command that would record it here leave
+#          the key, and the row leaves once koto shows the question closed, however it closed.
 #        code `session_place_unread`, by its `reason`: with `timeout`,
 #          `unreachable` or `throttled` the answer stays owed, and after
 #          PLACE_TRIES such refusals in a row it is place_unread. Any other
@@ -95,7 +95,7 @@
 # anything to do with the question, or --ask-again.
 # Nothing here drops an owed answer or withdraws its question. The row
 # leaves Work only on koto's word that the question is answered with the
-# owner's choice, or by --end, with a reason (the withdrawn and closed cases, a question asked again under a
+# owner's choice (for elsewhere, that it closed at all), or by --end, with a reason (the withdrawn and closed cases, a question asked again under a
 # new identity, or a harness session that is gone, where the owner is asked
 # again through /shirabe:pending).
 #
@@ -410,13 +410,14 @@ fact() {
 }
 
 # save_key <identity> <holder> <state>: the stored retry with this attempt's
-# tries and cause, and a kept answer's root and relay command. An answer that
-# belongs on another machine keeps no command that would record it here.
+# tries and cause, and a kept answer's root and relay command. Of an answer that
+# belongs on another machine the key keeps neither the choice nor a command:
+# its row alone names it.
 save_key() {
     jq -c --argjson tries "$TRIES" --arg c "$CAUSE" --arg s "$3" --arg t "$(rd_now)" --arg r "${ROOT:-}" --arg y "${RELAY:-}" \
         --argjson p "$PLACE_REFUSALS" --arg m "$MACHINE" \
         '.tries = $tries | .cause = $c | .state = $s | .last_try = $t | .place_refusals = $p
-            | if $s == "elsewhere" then .machine = $m | del(.owed.retry, .owed.retry_command) else . end
+            | if $s == "elsewhere" then {added, tries, cause, state, last_try, place_refusals, machine: $m} else . end
             | if $y != "" then .root = $r | .relay_command = $y else . end' "$T/key.json" > "$T/key.next" \
         && ctx_put "$2" "$(key_of "$1")" "$T/key.next"
 }
@@ -608,6 +609,12 @@ attempt() {
                     unlock; fact "$state"; return
                 fi
                 if [ "$H_OUTCOME" != withdrawn ] && jq -e '.answer != null and (.status // "in-effect") == "in-effect"' "$T/history.json" > /dev/null; then
+                    # The row this run listed was for an answer that belongs on
+                    # another machine: it leaves however its question closed.
+                    if [ -f "$T/rows" ] && jq -e --arg id "$id" 'select(.item == $id) | .next | startswith("answer this on ")' "$T/rows" > /dev/null 2>&1; then
+                        CAUSE="the question closed"
+                        unlock; fact ended; return
+                    fi
                     unlock; fact already_answered; return
                 fi
             elif [ "$H_OK" = 1 ] && rows > "$T/all" \
@@ -632,6 +639,14 @@ attempt() {
     TRIES=$(jq -r '.tries // 0' "$T/key.json") CAUSE=$(jq -r '.cause // ""' "$T/key.json")
     PLACE_REFUSALS=$(jq -r '.place_refusals // 0' "$T/key.json") MACHINE=$(jq -r '.machine // ""' "$T/key.json")
     label=$(jq -r '.label // ""' "$T/key.json") state=$(jq -r '.state // ""' "$T/key.json")
+    if [ "$state" = elsewhere ]; then
+        if ! rows > "$T/standing"; then
+            unlock; fact not_verified "the record's Work rows could not be read"; return
+        fi
+        cp "$T/key.json" "$T/key.place"
+        row_says "$id" "$T/standing"
+        label=${SAID:-$NO_OPTION}
+    fi
     # 1. Does koto hold it already?
     history "$id"
     if [ "$H_OK" = 0 ]; then unlock; fact not_verified "$H_WHY"; return; fi
@@ -666,7 +681,12 @@ attempt() {
     fi
     # A stopped answer: nothing runs, but for the agent's own reading.
     case "$state" in
-        elsewhere | place_unread)
+        elsewhere)
+            NEXT=$WAS
+            # Its row couldn't be written when it stopped.
+            [ "$STOOD" = elsewhere ] || { mv "$T/key.place" "$T/key.json"; set_state "$id" "$holder" elsewhere "$label"; }
+            unlock; fact elsewhere; return ;;
+        place_unread)
             NEXT=$(jq -r '.next // ""' "$T/key.json")
             # Its row couldn't be written when it stopped.
             [ -n "$NEXT" ] || set_state "$id" "$holder" "$state" "$label"
@@ -719,17 +739,15 @@ attempt() {
     if [ "$rc" != 0 ] && [ "$rc" != 7 ]; then
         refusal "$rc" "$out"
         # An error kept before the prompt was found names neither the choice
-        # nor its day; a later one does. An answer that belongs on another
-        # machine gets nothing more kept here.
-        [ "$AS" != elsewhere ] || echo '{}' > "$T/refusal.json"
+        # nor its day; a later one does.
         jq -c --slurpfile r "$T/refusal.json" '($r[0] // {}) as $r
             | .owed.chosen //= (($r.chosen | strings) // null) | .owed.picked_at //= (($r.picked_at | strings) // null)' "$T/key.json" > "$T/key.named" 2> /dev/null \
             && [ -s "$T/key.named" ] && mv "$T/key.named" "$T/key.json"
         if ! set_state "$id" "$holder" "$AS" "$label"; then
             case "$AS" in
-                elsewhere | place_unread)
-                    # Stopped all the same: without `next` the row is written
-                    # by a later attempt, which runs nothing.
+                elsewhere | place_unread | owed)
+                    # Stopped, or counted, all the same: without `next` a
+                    # later attempt writes the row.
                     jq -c 'del(.next)' "$T/key.json" > "$T/key.row" && mv "$T/key.row" "$T/key.json"
                     save_key "$id" "$holder" "$AS" ;;
             esac

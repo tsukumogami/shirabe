@@ -497,7 +497,8 @@ retry, and Next the line the reconcile report shows the owner. Only
 `scripts/owed-answer.sh` writes or removes one: `--add` from a `not_recorded`
 error or a `key` refusal with a retry, `--retry`, which runs the kept command
 on the answer command's own terms and removes the row once koto
-shows the question answered with the owner's choice, `--ask-again`, which stops the retries of an
+shows the question answered with the owner's choice (at `elsewhere`, once the
+question closed at all), `--ask-again`, which stops the retries of an
 answer the owner has to give again, `--end` with a
 reason. Its retry, the error `shirabe question` printed with the
 owner's label, the row's state (`owed`, `waiting_session`, `unconfirmed`,
@@ -505,7 +506,8 @@ owner's label, the row's state (`owed`, `waiting_session`, `unconfirmed`,
 or `closed`), the tries so far and how many in a row koto refused for a place
 it couldn't read, is the
 context key
-`coord/owed-answer/<identity>.json` on that session; an ended row's reason is
+`coord/owed-answer/<identity>.json` on that session, which at `elsewhere` holds
+neither the choice nor a command; an ended row's reason is
 kept as `coord/owed-answer-ended/<identity>.json`. `references/loop.md`,
 "Questions Addressed to This Run", says when it is retried.
 
