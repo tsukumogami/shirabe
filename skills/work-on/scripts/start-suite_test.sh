@@ -422,6 +422,16 @@ run g6 -- sh good_test.sh
 rm "$W/away/away_test.sh"
 check g6
 eq "check, a failed script outside the checkout is gone: still failed" 1 "$RC"
+# The same script as in the commit, run in a copy that isn't a checkout.
+mkdir -p sub "$W/copy/sub" && printf 'exit 1\n' > sub/copied_test.sh && cp sub/copied_test.sh "$W/copy/sub/"
+git add sub && git commit -q -m copied
+cd "$W/copy/sub" || exit 1
+run g8 -- sh copied_test.sh
+cd "$R" || exit 1
+run g8 -- sh good_test.sh
+rm -r "$W/copy"
+check g8
+eq "check, a failed script that ran in an exported copy, now gone: still failed" 1 "$RC"
 echo 'tools/' >> .gitignore && git add .gitignore && git commit -q -m ignore
 mkdir tools && printf '#!/bin/sh\nexit 1\n' > tools/runner && chmod +x tools/runner
 run g7 -- tools/runner
@@ -465,9 +475,11 @@ check g1
 eq "check, a gone script and another suite passed at HEAD: passes" 0 "$RC"
 
 # --- check: files git doesn't read again -------------------------------------------------
-# All are older than the index, so git takes their ids from it.
+# These are older than the index, so git takes their ids from it. One file is
+# newer, so git has to build the tree from them.
 echo settled > settled && touch -t 200101010000 settled good_test.sh
 git add settled good_test.sh && git commit -q -m settled
+touch file
 run old -- sh good_test.sh
 eq "a suite that changed nothing: says so" false "$(field old .changed)"
 check old

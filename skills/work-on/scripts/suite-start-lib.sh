@@ -113,7 +113,7 @@ suite_start_room() {
     fi
     if ! suite_start_load; then
         SS_WHY=load-unreadable
-        SS_SAY="this machine's load can't be read, which counts as too high (limit $SS_LIMIT)"
+        SS_SAY="this machine's load can't be read, which counts as too high (limit $SS_LIMIT; $SS_LIMIT_FROM)"
         return 1
     fi
     if ! LC_ALL=C awk -v l="$SS_LOAD" -v m="$SS_LIMIT" 'BEGIN { exit !(l + 0 < m + 0) }'; then

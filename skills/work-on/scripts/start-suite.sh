@@ -34,21 +34,21 @@
 #          them with HEAD. A result passes only when its command ended with 0
 #          on exactly the content HEAD holds, and the files that were there at
 #          the start hold the same content at the end (ignored files aren't
-#          looked at). A failure stands until the same
-#          command ends with 0: a stop, a cut-off or a refused start after it
-#          changes nothing. A refused start says nothing about a command that
-#          has another result. A failed command that can't be run again,
+#          looked at). A failure stands until the same command ends with 0: a
+#          stop, a cut-off or a refused start after it changes nothing. A
+#          refused start says nothing about a command that has another result.
+#          A failed command that can't be run again,
 #          because its script is gone from the checkout and from HEAD, is left
 #          out once another suite passed at HEAD. A program given by name alone
 #          is never taken as gone, since this shell's PATH may not be the one
-#          it was started with, and neither is a script outside the checkout
-#          or one git ignores. With <session log>, results older than the session are
-#          left out.
+#          it was started with, and neither is a script outside the checkout,
+#          one that ran outside this repository or one git ignores. With
+#          <session log>, results older than the session are left out.
 #
 # A result is ${XDG_STATE_HOME:-$HOME/.local/state}/shirabe/suites/results/
 # <run or session>/<number>/result.json, with the command's output beside it
-# in `log`. It holds the command, the directory, the load and the limit at the
-# start, the head, the tree id of what the work tree held at the start
+# in `log`. It holds the command, the directory, the repository, the load and
+# the limit at the start, the head, the tree id of what the work tree held at the start
 # (uncommitted and new files included, ignored ones not), whether any of that
 # changed before the command ended, the outcome (`started` until the command is
 # over), the exit code and the seconds. A
@@ -60,7 +60,8 @@
 #   75   not started
 #   124  stopped at the time limit
 #   129, 130, 143  stopped because this script got HUP, INT or TERM. A command
-#        that had ended by then keeps its own exit code
+#        that had ended by then keeps its own exit code, unless the same signal
+#        ended it: then it counts as stopped too
 # A command may exit with one of these itself, so read the last line.
 # Exit codes of check:
 #   0    every recorded suite passed at HEAD, and there is at least one
@@ -136,6 +137,13 @@ scratch_tree() {
 # was. Files that are new since, such as a suite's own output, don't count.
 changed_since() {
     if [ -n "$1" ] && [ "$(scratch_tree -u)" = "$1" ]; then echo false; else echo true; fi
+}
+
+# repo_dir: the directory every checkout of this repository shares.
+repo_dir() {
+    local dir
+    dir=$(git rev-parse --git-common-dir) && [ -n "$dir" ] || return 1
+    (cd "$dir" && pwd -P)
 }
 
 # new_result <dir>: makes the next numbered directory under <dir>, in RESULT.
@@ -223,7 +231,7 @@ no_result() {
 }
 
 cmd_run() {
-    local run="" base=false timeout=$TIMEOUT_DEFAULT state key head="" prefix="" word
+    local run="" base=false timeout=$TIMEOUT_DEFAULT state key head="" prefix="" repo="" word
     while [ $# -gt 0 ]; do
         case "$1" in
             --run)
@@ -264,12 +272,13 @@ cmd_run() {
         OBJECTS=$(cd "$(git rev-parse --git-path objects)" && pwd) || OBJECTS=""
         TREE=$(content_tree) || TREE=""
         prefix=$(git rev-parse --show-prefix) || prefix=""
+        repo=$(repo_dir) || repo=""
     fi
     lci_owner_write "$RESULT/owner"
     # shellcheck disable=SC2016 # jq's variables
     jq -n --arg run "$run" --arg cwd "$PWD" --arg head "$head" --arg tree "$TREE" --arg at "$(now)" \
-        --argjson timeout "$timeout" --argjson base "$base" --arg prefix "$prefix" \
-        '{schema: "shirabe-suite/v1", run: $run, base: $base, command: $ARGS.positional, cwd: $cwd, prefix: $prefix, head: $head, tree: $tree,
+        --argjson timeout "$timeout" --argjson base "$base" --arg prefix "$prefix" --arg repo "$repo" \
+        '{schema: "shirabe-suite/v1", run: $run, base: $base, command: $ARGS.positional, cwd: $cwd, prefix: $prefix, repo: $repo, head: $head, tree: $tree,
           started_at: $at, timeout_secs: $timeout, load: "", limit: "", outcome: "started",
           reason: "", exit: null, secs: 0, ended_at: null}' --args -- "$@" > "$RESULT/next.json" \
         && mv "$RESULT/next.json" "$RESULT/result.json" || no_result
@@ -303,11 +312,15 @@ cmd_run() {
 # does a script HEAD can't be asked about, or an ignored one, which is a tool
 # that can be installed again.
 gone() {
-    local program script cwd prefix top path held
+    local program script cwd prefix repo top path held
     program=$(jq -r '.command[0]' "$1/result.json") || return 1
     script=$(jq -r '.command[1] // ""' "$1/result.json") || return 1
     cwd=$(jq -r '.cwd' "$1/result.json") || return 1
     prefix=$(jq -r '.prefix // ""' "$1/result.json") || return 1
+    # HEAD says nothing about a script that ran in an exported copy or in
+    # another repository.
+    repo=$(jq -r '.repo // ""' "$1/result.json") || return 1
+    [ -n "$repo" ] && [ "$repo" = "$(repo_dir)" ] || return 1
     case "${program##*/}:$script" in
         bash:|sh:|bash:-*|sh:-*) return 1 ;;
         bash:*|sh:*) ;;
