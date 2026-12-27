@@ -176,14 +176,12 @@
 #                                  line each, for at most three
 #     also-named-more count=<n>    and this many more
 #                                  A holding that links none always gets a
-#                                  line. Its names come as above, as `named`
-#                                  and `named-more`, alone or after
-#                                  `bad-link`; with no name to show it gets
-#                                  the first of the others that holds:
+#                                  line: the first of these that holds, though
+#                                  names can follow `bad-link`:
 #     bad-link                     its Pull request cell isn't a link
 #     unreadable                   the log couldn't be read
-#     named pr=<url>
-#     named-more count=<n>
+#     named pr=<url>               its worker named this one; at most three,
+#     named-more count=<n>         and the rest counted, as above
 #     merged                       its pull request merged, and it is waiting
 #                                  for its teardown or its next one
 #     coordinator                  a coordinate run: a pull request its
@@ -484,8 +482,8 @@ untracked_print() {
             | select(($k | IN($held[]) | not) and ("\($w) \($k)" | IN($aside[]) | not))
             | . as $n | $lists[.repo] as $list | ($list != null and ($n.number | IN($list.open[]))) as $is_open
             | select($is_open or $list == null or $list.at < $n.seq)
-            | {closed: ($is_open | not), order: -(.number | tonumber), url: "https://github.com/\($scope[.repo])/pull/\(.number)", repo}]
-        | sort_by(.closed, .order, .repo)) as $n
+            | {unlisted: ($is_open | not), order: -(.number | tonumber), url: "https://github.com/\($scope[.repo])/pull/\(.number)", repo}]
+        | sort_by(.unlisted, .order, .repo)) as $n
         | [($n[:3][] | "named pr=\(.url)"), ($n[3:] | select(. != []) | "named-more count=\(length)")] as $names
         | (if $l != null then $names[] | "also-" + .
            elif (.pull_request // "") != "" then "bad-link", $names[]

@@ -60,7 +60,9 @@
 # reads now, the cell a link or replace wrote this visit included: the link,
 # with `(draft)`, `(merged)` or `(closed)` after it when its state says so;
 # `<stored cell> (stale, unread)` when the read failed; or `conflict: #a, #b`
-# when two or more pull requests could be linked. A holding whose facts carry
+# when two or more pull requests could be linked. A holding that links none
+# while another of its unit links one reads "with `<worker>`", that other's
+# name. A holding whose facts carry
 # `route: off-path` reads `ended outside the run`, next `send it through the
 # off-path event`. Below the table, the facts' `orphans`, the manager's own
 # workers no holding names, are listed by session name on one line. Pick
@@ -504,7 +506,8 @@ OUT=$(jq -r -L "$HERE" --arg order "$ORDER" --argjson blocked "$BLOCKED" --argjs
            else "" end);
     # A holding'"'"'s PR cell from the GitHub refresh: two or more candidates
     # read `conflict: #a, #b`; a read that failed shows the stored cell,
-    # marked unread; else the live pull request, with its state when it isn'"'"'t
+    # marked unread; one whose unit another holding'"'"'s pull request serves names
+    # that holding; else the live pull request, with its state when it isn'"'"'t
     # open and ready.
     def prcell($w):
         if ((.conflict // null) | type) == "array" and (.conflict | length) > 0

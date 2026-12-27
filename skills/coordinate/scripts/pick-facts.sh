@@ -357,11 +357,12 @@ printf '%s\n' "$l4" > "$T/landed.json"
 [ -s "$T/rec.json.identity" ] || echo '{}' > "$T/rec.json.identity"
 reading pull-requests-and-workers
 # Where the run's log stands before the pull request lists are read: a message
-# after this one may name a pull request they are too old to hold. Empty when
-# nothing is kept: no session (a test run), --no-seal, or a log that can't be
-# read.
+# after this one may name a pull request they are too old to hold. koto numbers
+# a log's events from 1 without a gap, so this count is the last one's number,
+# which --check compares with a message's. Empty when nothing is kept: no
+# session (a test run), --no-seal, no holding, or a log that can't be read.
 OPEN_SESSION=${RS_SESSION:-$SESSION} OPEN_AT=
-if [ -n "$OPEN_SESSION" ] && [ "$NO_SEAL" != 1 ]; then
+if [ -n "$OPEN_SESSION" ] && [ "$NO_SEAL" != 1 ] && jq -e 'length > 0' "$T/holdings.json" > /dev/null; then
     OPEN_AT=$(bash "$HERE/coord-log.sh" count --session "$OPEN_SESSION" 2> "$T/open.err") && [[ $OPEN_AT =~ ^[0-9]+$ ]] || {
         OPEN_AT=
         printf '%s: the open pull requests are not kept this visit: %s\n' "$PROG" "$(head -1 "$T/open.err" | lib_scrub)" >&2
@@ -920,7 +921,8 @@ open_prs_keep() {
 }
 # Here, with every other read of the visit made, since a slow list would hold
 # those up. The step's read budget counts from the refresh, so what they took
-# is gone from it.
+# is gone from it, and on a slow visit no list is read here: the names in those
+# repositories then all stay.
 if [ -n "$OPEN_AT" ]; then
     reading pull-requests-and-workers
     open_prs_keep 2> "$T/open.err" \

@@ -801,7 +801,8 @@ or as `owner/repo#number`, except one a holding links, one in a repository the
 run has nothing in, one you set aside, and one that the open pull requests of
 its repository, read since the message, don't include. `pick` reads those
 lists. So an issue's number, or a pull request that has merged, can show until
-the run's next visit to `pick`, and no line there is a claim about whose it is.
+the run's next visit to `pick`, or longer when that visit was too slow to read
+the list, and no line there is a claim about whose it is.
 
 | `why=` | What it means | What to do |
 |---|---|---|

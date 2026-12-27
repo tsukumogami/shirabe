@@ -908,10 +908,11 @@ eq "a list of a thousand may be cut short: stale" "true" "$(hf lnk .stale)"
 
 echo "== roadmap: the open pull requests kept for wait-watch.sh --check (shirabe#3452) =="
 # open_setup: a run with a holding in the host repository that has a branch and
-# one in acme/gadgets that has none, so the refresh lists only the first.
+# one in acme/gadgets that has none, so the refresh lists only the first; or a
+# run with the holdings the filter $1 makes of those two.
 open_setup() {
     seed "$(record_json roadmap plugin-system | jq -c --argjson a "$(rh lnk '#41' feat/lnk "$(link 41)")" \
-        --argjson b "$(rh blk '#90' '' '' | jq -c '.repo = "acme/gadgets"')" '.holdings = [$a, $b]')"
+        --argjson b "$(rh blk '#90' '' '' | jq -c '.repo = "acme/gadgets"')" ".holdings = ([\$a, \$b] | ${1:-.})")"
     pr_on 41 OPEN feat/lnk; pr_on 42 CLOSED feat/rep; pr_on 90 OPEN feat/blk '{"repo": "acme/gadgets"}'
     db '.files["acme/widgets"][$k] = $t' --arg k "main:$RP" --arg t "$(roadmap Done 'In progress' 'Not started' 'Not started' Dropped)"
     session "$(roadmap_vars plugin-system)" roadmap-plugin-system
@@ -974,6 +975,10 @@ db '.fail = []'
 rm -f "$KOTO_STORE/context/$S/coord/open_prs.json"
 bash "$PF" --session "$S" --no-seal >/dev/null 2>"$T/err"
 eq "a visit that seals nothing keeps no lists" "" "$(OPEN_KEY)"
+open_setup '[]'
+reset_calls
+bash "$PF" --session "$S" >/dev/null 2>"$T/err"; RC=$?
+eq "nor does one with no holding, which asks GitHub for none" "0 0 " "$RC $(grep -c 'pr list' "$GH_DB.calls") $(OPEN_KEY)"
 
 echo "== roadmap: a drift cut at each write to the record and run again =="
 . "$HERE/testdata/test_cut.sh"

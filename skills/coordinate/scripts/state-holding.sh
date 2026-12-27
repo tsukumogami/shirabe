@@ -405,6 +405,8 @@ lib_run_found || { echo "$PROG: refused: the run has no found record" >&2; exit 
 
 if [ "$MODE" = notits ]; then
     lib_pr_ref "$NOT_ITS" || { echo "$PROG: refused: --not-its takes a pull request as its URL, owner/repo#n or a Markdown link to it, not $(lib_scrub <<< "$NOT_ITS")" >&2; exit 65; }
+    # For core_lock. Only in this mode, since the check scripts run --list and
+    # nothing they run may source the write core.
     . "$HERE/state-write-core.sh"
 fi
 
