@@ -231,13 +231,14 @@ has "a red while another suite runs: says what is running" "another suite of thi
 kill -TERM "$HOLDER"
 wait "$HOLDER" 2>/dev/null
 rm -f "$W/up"
-"$RF" red "$S" --marker "$MARKER" --passage-file "$W/passage" -- sh -c "echo \$\$ > '$W/up'; sleep 300" >/dev/null 2>&1 &
+PATH="$BIN:$PATH" bash "$SCRIPT" red "$S" --marker "$MARKER" --passage-file "$W/passage" -- sh -c "echo \$\$ > '$W/up'; sleep 300" >/dev/null 2>&1 &
 HOLDER=$!
 up || bad "the red to be ended started its command"
 kill -TERM "$HOLDER"
 wait "$HOLDER" 2>/dev/null
 eq "a red ended by a signal: the signal's code" 143 "$?"
 PID=$(cat "$W/up")
+for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$PID" 2>/dev/null || break; sleep 0.3; done
 if [ -n "$PID" ] && ! kill -0 "$PID" 2>/dev/null; then ok "a red ended by a signal: its command is over"; else bad "a red ended by a signal: its command is over"; fi
 "$HERE/start-suite.sh" run -- true >/dev/null 2>&1
 eq "a red ended by a signal: the lock is free afterwards" 0 "$?"

@@ -150,8 +150,10 @@ suite_start_held() {
 
 # ss_release: ends the hold, and sends the signal that came during it.
 ss_release() {
-    local held=$SS_HELD
-    SS_HOLD=false SS_HELD=""
+    local held
+    # In this order: a signal between the two lines goes to the trap itself.
+    SS_HOLD=false
+    held=$SS_HELD SS_HELD=""
     [ -z "$held" ] || kill "-$held" "$$"
 }
 

@@ -32,15 +32,17 @@
 #          implementation state. Takes the results recorded for the run, a
 #          command in one directory of the checkout at a time, and compares
 #          them with HEAD. A result passes only when its command ended with 0
-#          on exactly the content HEAD holds, and no file it could have read
-#          changed while it ran. A failure stands until the same
+#          on exactly the content HEAD holds, and the files that were there at
+#          the start hold the same content at the end (ignored files aren't
+#          looked at). A failure stands until the same
 #          command ends with 0: a stop, a cut-off or a refused start after it
 #          changes nothing. A refused start says nothing about a command that
 #          has another result. A failed command that can't be run again,
 #          because its script is gone from the checkout and from HEAD, is left
 #          out once another suite passed at HEAD. A program given by name alone
-#          is never taken as gone: this shell's PATH may not be the one it was
-#          started with. With <session log>, results older than the session are
+#          is never taken as gone, since this shell's PATH may not be the one
+#          it was started with, and neither is a script outside the checkout
+#          or one git ignores. With <session log>, results older than the session are
 #          left out.
 #
 # A result is ${XDG_STATE_HOME:-$HOME/.local/state}/shirabe/suites/results/
@@ -112,9 +114,8 @@ cleanup() {
 # compares it with a file's to notice an edit made in the same second.
 content_tree() {
     local index
-    [ -n "$TOP" ] || return 1
+    [ -n "$TOP" ] && [ -n "$OBJECTS" ] || return 1
     index=$(git rev-parse --git-path index) || return 1
-    OBJECTS=$(cd "$(git rev-parse --git-path objects)" && pwd) || return 1
     mkdir -p "$TMP/objects" || return 1
     if [ -f "$index" ]; then cp -p "$index" "$TMP/index" || return 1; fi
     scratch_tree -A
@@ -198,10 +199,12 @@ finish() {
 
 # on_signal <signal> <exit code>: the script was told to end. A command that
 # had ended by itself keeps its exit code, so a failure isn't lost to a stop.
+# One that ended by the same signal was stopped too: a host that ends a session
+# signals every process of it.
 on_signal() {
     if suite_start_held "$1"; then return; fi
     trap '' HUP INT TERM
-    if suite_start_ended; then
+    if suite_start_ended && [ "$SS_EXIT" != "$2" ]; then
         suite_start_stop
         finish ended "" "$SS_EXIT"
         exit "$SS_EXIT"
@@ -256,6 +259,9 @@ cmd_run() {
     TOP=$(git rev-parse --show-toplevel 2>/dev/null) || TOP=""
     if [ -n "$TOP" ]; then
         head=$(git rev-parse -q --verify HEAD) || head=""
+        # Set here, not in content_tree: that runs in a subshell, and
+        # changed_since needs it too.
+        OBJECTS=$(cd "$(git rev-parse --git-path objects)" && pwd) || OBJECTS=""
         TREE=$(content_tree) || TREE=""
         prefix=$(git rev-parse --show-prefix) || prefix=""
     fi
@@ -293,7 +299,9 @@ cmd_run() {
 
 # gone <result dir>: the command can't be run again, because the script it
 # names, by itself or for a shell, is gone from where it ran and from HEAD. A
-# program given by name alone never counts: it may be on another PATH.
+# program given by name alone never counts: it may be on another PATH. Neither
+# does a script HEAD can't be asked about, or an ignored one, which is a tool
+# that can be installed again.
 gone() {
     local program script cwd prefix top path held
     program=$(jq -r '.command[0]' "$1/result.json") || return 1
@@ -311,14 +319,16 @@ gone() {
     top=${top%"$prefix"}
     case "$script" in
         "$top"*) path=${script#"$top"} ;;
-        /*) path="" ;;
+        /*) return 1 ;;
         *) path="$prefix$script" script="$cwd/$script" ;;
     esac
     if [ -e "$script" ] || [ -L "$script" ]; then return 1; fi
-    # A script outside the repository is in no commit.
-    [ -n "$path" ] || return 0
-    held=$(cd "$(git rev-parse --show-toplevel)" && GIT_LITERAL_PATHSPECS=1 git ls-tree HEAD -- "$path") || return 1
-    [ -z "$held" ]
+    top=$(git rev-parse --show-toplevel) || return 1
+    held=$(cd "$top" && GIT_LITERAL_PATHSPECS=1 git ls-tree HEAD -- "$path") || return 1
+    [ -z "$held" ] || return 1
+    # 1 is git's answer for a path that isn't ignored.
+    (cd "$top" && git check-ignore -q -- "$path")
+    [ $? -eq 1 ]
 }
 
 # say <message>: the finding koto shows with the gate.
@@ -400,6 +410,8 @@ cmd_check() {
                     else
                         failed="${failed}[$cmd] failed with exit $code. "
                     fi
+                elif [ "$tree" = - ]; then
+                    open="${open}[$cmd] passed, but what it ran on isn't known. "
                 elif [ "$changed" = changed ]; then
                     open="${open}[$cmd] passed, but files changed while it ran. "
                 elif [ "$tree" = "$head" ]; then
@@ -416,7 +428,7 @@ cmd_check() {
 $out
 EOF
     if [ -n "$failed" ]; then
-        say "${failed}Fix or run again a suite that failed, and wait for one that is running: no value of local_suites covers either. If it fails without the change too, show that: run the same command with --run $1 --base in a checkout of the base commit, the impl_base key of this session. If main brought the failure in, merge main again once it's fixed there, or submit implementation_status: blocked and say so in rationale"
+        say "${failed}Fix or run again a suite that failed, and wait for one that is running: no value of local_suites covers either. If it fails without the change too, show that: run the same command with --run $1 --base in a git checkout of the base commit (an exported copy doesn't count), the impl_base key of this session. If main brought the failure in, merge main again once it's fixed there, or submit implementation_status: blocked and say so in rationale"
         exit 1
     fi
     [ "$passed" -gt 0 ] || open="$open$lost"

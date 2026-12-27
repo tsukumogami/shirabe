@@ -169,7 +169,7 @@ eq "a signal: the lock is free afterwards" 0 "$RC"
 for signal in HUP:129 INT:130; do
     rm -f "$W/up"
     set -m
-    "$SUITE" run --run "sent-$signal" -- sh -c 'echo $$ > "$0/up"; sleep 300' "$W" > "$W/sent.out" 2>&1 &
+    "$SUITE" run --run "sent-${signal%:*}" -- sh -c 'echo $$ > "$0/up"; sleep 300' "$W" > "$W/sent.out" 2>&1 &
     holder=$!
     set +m
     wait_for "$W/up" || no "${signal%:*}: the command started"
@@ -181,6 +181,15 @@ for signal in HUP:129 INT:130; do
     run after -- true
     eq "${signal%:*}: the lock is free afterwards" 0 "$RC"
 done
+
+# A host that ends a session signals the script and its command alike.
+rm -f "$W/up"
+"$SUITE" run --run both -- sh -c 'echo $$ > "$0/up"; exec sleep 300' "$W" > "$W/both.out" 2>&1 &
+holder=$!
+wait_for "$W/up" || no "the command to be ended with the script started"
+kill -TERM "$holder" "$(cat "$W/up")"
+wait "$holder"
+eq "a signal to the script and the command: stopped, not failed" "143|stopped" "$?|$(field both .outcome)"
 
 # The signal comes between the launch and the line that records the process.
 cat > "$W/launch.sh" <<'EOF'
@@ -407,6 +416,19 @@ git rm -q slow_test.sh && git commit -q -m gone
 check g1
 eq "check, the only suite failed and its script is gone: not passed" 4 "$RC"
 has "check, a gone script: names the command" "[sh slow_test.sh] failed with exit 1 and can't be run again" "$OUT"
+mkdir "$W/away" && printf 'exit 1\n' > "$W/away/away_test.sh"
+run g6 -- sh "$W/away/away_test.sh"
+run g6 -- sh good_test.sh
+rm "$W/away/away_test.sh"
+check g6
+eq "check, a failed script outside the checkout is gone: still failed" 1 "$RC"
+echo 'tools/' >> .gitignore && git add .gitignore && git commit -q -m ignore
+mkdir tools && printf '#!/bin/sh\nexit 1\n' > tools/runner && chmod +x tools/runner
+run g7 -- tools/runner
+run g7 -- sh good_test.sh
+rm tools/runner && rmdir tools
+check g7
+eq "check, a failed tool that git ignores is gone: still failed" 1 "$RC"
 cp good_test.sh moved_test.sh && chmod +x moved_test.sh
 printf '#!/bin/sh\nexit 1\n' > moved_test.sh
 git add moved_test.sh && git commit -q -m moved
@@ -442,6 +464,15 @@ run g1 -- sh good_test.sh
 check g1
 eq "check, a gone script and another suite passed at HEAD: passes" 0 "$RC"
 
+# --- check: files git doesn't read again -------------------------------------------------
+# All are older than the index, so git takes their ids from it.
+echo settled > settled && touch -t 200101010000 settled good_test.sh
+git add settled good_test.sh && git commit -q -m settled
+run old -- sh good_test.sh
+eq "a suite that changed nothing: says so" false "$(field old .changed)"
+check old
+eq "check, a pass with files older than the index: passes" 0 "$RC"
+
 # --- check: files that change while a suite runs ----------------------------------------
 echo 1 > version
 printf 'echo up > ../up\nn=0\nwhile [ ! -e ../go ] && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done\n[ "$(cat version)" = 2 ]\n' > version_test.sh
@@ -463,6 +494,10 @@ rm made-by-suite
 check v2
 eq "check, a suite that only added a file of its own: passes" 0 "$RC"
 echo 'echo 3 > version' > writes_test.sh && git add writes_test.sh && git commit -q -m writes
+run v4 -- sh writes_test.sh
+check v4
+eq "check, a suite that rewrote a file of the commit: not passed" 4 "$RC"
+git checkout -q version
 run v3 -- sh good_test.sh
 run v3 --timeout 1 -- sh -c '[ ! -e ../go ] || sleep 30'
 rm "$W/go"

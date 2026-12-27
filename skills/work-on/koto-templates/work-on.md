@@ -6938,8 +6938,9 @@ Otherwise add `local_suites`:
 
 Neither counts as a pass. A suite that failed is covered by neither: fix it, or
 run it again. When it fails without the change too, show that: run the same
-command with `--run "{{SESSION_NAME}}" --base` in a checkout of the base commit,
-the `impl_base` key of this session. When it ends there with the same exit code,
+command with `--run "{{SESSION_NAME}}" --base` in a git checkout of the base commit
+(an exported copy doesn't count), the `impl_base` key of this session. When it
+ends there with the same exit code,
 koto takes `left_to_verification` with a `rationale` that says which failure it
 is. A mistyped command that failed is cleared the same way, with a `--base` run.
 The issue's type is not part of this submission: koto records the

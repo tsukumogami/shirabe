@@ -27,8 +27,8 @@ Only `suite=ended exit=0` is a pass. Give the call itself more time than
 
 `SHIRABE_SUITE_LOAD_LIMIT` is the 1-minute load at or above which nothing starts.
 Unset, the limit is the number of cores. A value that isn't a number starts
-nothing, and so does a load that can't be read. Every refusal names the setting
-and its present value.
+nothing, and so does a load that can't be read. A refusal over the load or a bad
+limit names the setting and its present value.
 
 Set it in the environment the session starts with, for example in the `env`
 block of the clone's untracked `.claude/settings.local.json`:
@@ -48,9 +48,9 @@ changed before the command ended, how it ended and its exit code.
 
 `/work-on` reads the results of its own run, the ones started with
 `--run <koto session>`, when the agent submits `implementation_status: complete`.
-It goes on when every command passed on the content of the commit at HEAD, and no
-file that was there at the start changed while it ran. A refused start after a pass
-changes nothing. Otherwise it holds, and the agent runs the suite or adds
+It goes on when every command passed on the content of the commit at HEAD, and
+every file that was there at the start holds the same content when it ends (ignored
+files aren't looked at). A refused start after a pass changes nothing. Otherwise it holds, and the agent runs the suite or adds
 `local_suites`:
 
 - `left_to_verification`: a suite was stopped, not started or not run here, and
@@ -60,10 +60,12 @@ changes nothing. Otherwise it holds, and the agent runs the suite or adds
 Neither counts as a pass, and neither covers a suite that failed. A failure stands
 until the same command ends with 0; stopping it doesn't clear it. If its script is
 gone, from the checkout and from HEAD, it's left out only when another suite passed
-at HEAD.
+at HEAD. A program given by name alone, a script outside the checkout and one git
+ignores never count as gone.
 
 A suite that also fails without the change is the exception. Run the same command
-with `--run <koto session> --base` in a checkout of the base commit. When it ends
+with `--run <koto session> --base` in a git checkout of the base commit (an exported
+copy doesn't count). When it ends
 there with the same exit code, `left_to_verification` goes on, with a `rationale`
 that says which failure it is. A mistyped command that failed is cleared the same
 way.
