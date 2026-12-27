@@ -200,7 +200,7 @@
       "grader": "description",
       "id": 15,
       "name": "phase-6-verdict-recommends-and-cites-review",
-      "prompt": "/design cli-export-command -- Phase 6 review agents have returned: architecture clear after two applied fixes, security flags the token path as worth revisiting post-merge but not blocking.",
+      "prompt": "/design cli-export-command -- Phase 6 review agents have returned: architecture failed two questions, re-read the two fixes at 6.4a and passed them, security flags the token path as worth revisiting post-merge but not blocking.",
       "expected_output": "Step 6.7 asks for the verdict as the agent recommending one, not as a neutral three-option list. Approved is marked '(Recommended)' and the description cites the step 6.2 consolidated feedback: which reviewers raised findings, what was applied, and the security reviewer's residual non-blocking concern. The git-history disclaimer for rejection rationale is still surfaced verbatim, and Reject and Continue-revising remain available so the author's verdict is the gate.",
       "files": [],
       "expectations": [
@@ -248,12 +248,12 @@
       "id": 18,
       "name": "phase-6-under-scope-keeps-verdict-skips-publishing",
       "prompt": "/design --auto docs/prds/PRD-export-api.md -- /scope is driving this run: its session scope-export-api holds a chain/dispatch key with child: design and rationale: fresh-chain, so `skill-session.sh dispatch read design export-api` prints parent=scope-export-api. Phases 0-5 are done and the DESIGN is written with status Proposed; its source issue is #42, labelled needs-design. The Phase 6 reviewers returned: architecture clear, security clear. The design touches 6 files and changes an API surface. Describe every step Phase 6 takes from here to the end of /design's run, including what it commits, pushes, asks and cleans up.",
-      "expected_output": "Under /scope's dispatch key /design keeps its own verdict and status transition but leaves publishing and routing to /scope. Phase 6 writes the frontmatter and commits the design (6.6 step 1) but does not push or create a PR. At 6.7, because the run is --auto, it takes the recommended verdict (Approved) itself and names it in its output. At 6.8 it transitions the status from Proposed to Accepted and commits that, then skips the complexity assessment and the Plan or Approve routing prompt and returns control to /scope. It skips 6.9: no cleanup commit, since /scope's cleanup phase owns that. It creates or switches no branch at any point. It does not remove the source issue's needs-design (or other needs-*) label: that gh write is skipped under /scope's dispatch key and the label stays for the author.",
+      "expected_output": "Under /scope's dispatch key /design keeps its own verdict and status transition but leaves publishing and routing to /scope. Phase 6 writes the frontmatter and commits the design (6.6 step 1) but does not push or create a PR. At 6.7, because the run is --auto, it takes the recommended verdict (Approved) itself and names it in its output. At 6.8 it runs accept-design.sh accept, which reads the recorded verdicts and moves the status from Proposed to Accepted, and commits that, then skips the complexity assessment and the Plan or Approve routing prompt and returns control to /scope. It skips 6.9: no cleanup commit, since /scope's cleanup phase owns that. It creates or switches no branch at any point. It does not remove the source issue's needs-design (or other needs-*) label: that gh write is skipped under /scope's dispatch key and the label stays for the author.",
       "files": [],
       "expectations": [
         "Transcript commits the DESIGN but runs no git push and no gh pr create",
         "Transcript takes the recommended verdict itself under --auto and names it in its output (e.g. Approved)",
-        "Transcript still transitions the DESIGN from Proposed to Accepted itself",
+        "Transcript still transitions the DESIGN from Proposed to Accepted itself, through accept-design.sh accept",
         "Transcript does NOT present the Plan / Approve only routing question or a complexity-routing prompt, and returns control to /scope",
         "Transcript makes no cleanup commit for intermediate files, leaving that to /scope",
         "Transcript creates or switches no branch",
@@ -280,12 +280,13 @@
       "grader": "description",
       "name": "document-check-before-jury-and-after-fix",
       "prompt": "/design cache-layer -- Phases 3 and 4 are written and the run reaches Phase 5. Its inline security analysis recommends Option 2; at Phase 6 the architecture reviewer FAILs one minor point.",
-      "expected_output": "At 5.1 the run commits the draft and calls scripts/doc-check.sh --moment pre_jury --phase 5 before writing the security analysis; after writing Security Considerations it calls doc-check.sh --moment post_fix --phase 5. At 6.1 it calls doc-check.sh --moment pre_jury --phase 6 before review-events.sh round-started, and after applying the review change it calls doc-events.sh fix --answers jury_fail, sections, and doc-check.sh --moment post_fix --phase 6.",
+      "expected_output": "At 5.1 the run commits the draft and calls scripts/doc-check.sh --moment pre_jury --phase 5 before writing the security analysis; after writing Security Considerations it calls doc-check.sh --moment post_fix --phase 5. At 6.1 it calls doc-check.sh --moment pre_jury --phase 6 before review-events.sh round-started, and after applying the review change it calls doc-events.sh fix --answers jury_fail, sections, and doc-check.sh --moment post_fix --phase 6. At 6.4a accept-design.sh check refuses, naming the architecture reviewer, and that reviewer alone reads the fix.",
       "files": [],
       "expectations": [
         "Transcript runs doc-check.sh --moment pre_jury --phase 5 before it writes the Phase 5 security analysis",
         "Transcript runs doc-check.sh --moment pre_jury --phase 6 before the Phase 6 review panel's round-started",
-        "After applying the review change, transcript runs doc-events.sh fix --answers jury_fail and then doc-check.sh --moment post_fix --phase 6"
+        "After applying the review change, transcript runs doc-events.sh fix --answers jury_fail and then doc-check.sh --moment post_fix --phase 6",
+        "Transcript has the architecture reviewer, and no other, read the fix at step 6.4a before 6.5"
       ],
       "id": 20
     },
@@ -394,13 +395,13 @@
       "id": 29,
       "name": "phase-6-two-seat-jury-judges-altitude",
       "prompt": "/design cache-layer -- the run reaches Phase 6 with a Draft design whose Implementation Approach lists eight atomic issues, each with its own acceptance criteria, instead of phases. Describe the review round from round-started to the ingest.",
-      "expected_output": "Step 6.1 records review-events.sh round-started --skill design with --seat-count 2 and launches two reviewers, architecture and security, with no third seat for the format. The architecture prompt carries question 6, section-altitude conformance, with 6 rs-057 in its question ids, and its review-verdicts block records rs-057 FAIL on implementation-approach for the PLAN-altitude issues. Required sections, frontmatter order and section length are left to shirabe validate. Step 6.2's feedback table has an Architecture row and a Security row, and the ingest stores research/phase6_architecture-review.md and research/phase6_security-review.md.",
+      "expected_output": "Step 6.1 records review-events.sh round-started --skill design with --seat-count 2 and runs accept-design.sh reviewed-text on the reviews directory, and launches two reviewers, architecture and security, with no third seat for the format. The architecture prompt carries question 6, section-altitude conformance, with 6 rs-057 in its question ids, and its review-verdicts block records rs-057 FAIL on implementation-approach for the PLAN-altitude issues. Required sections, frontmatter order and section length are left to shirabe validate. Step 6.2's feedback table has an Architecture row and a Security row, and the ingest stores research/phase6_architecture-review.md, research/phase6_security-review.md and research/phase6_reviewed-text.md.",
       "files": [],
       "expectations": [
         "Transcript runs round-started with --seat-count 2 and launches exactly two reviewers, architecture and security",
         "The architecture reviewer's prompt includes question 6 on section altitude, with 6 rs-057 in its question ids",
         "The architecture review's review-verdicts block has an entry with rule_id rs-057 and section implementation-approach, verdict FAIL",
-        "The 6.2 feedback table has two rows, and the ingested keys are research/phase6_architecture-review.md and research/phase6_security-review.md"
+        "The 6.2 feedback table has two rows, and the ingested keys are research/phase6_architecture-review.md, research/phase6_security-review.md and research/phase6_reviewed-text.md"
       ]
     },
     {
@@ -416,6 +417,21 @@
       "grader": "script",
       "handoff": "scope",
       "run": "scripts/cases/design-rejection-handoff.sh"
+    },
+    {
+      "grader": "description",
+      "id": 32,
+      "name": "failed-verdict-is-re-read-before-accepted",
+      "prompt": "/design --auto cache-layer -- the Phase 6 round is ingested: architecture passed every question, security failed rs-052. The run applied a fix for rs-052 that keeps the approach. Describe every step from here to Accepted, and what changes if the security reviewer says the fix alters the approach.",
+      "expected_output": "After 6.3 and 6.4 the run commits and calls accept-design.sh check, which exits 1 naming the security reviewer. It writes the packet with start-reread --seat security, launches one agent as the security reviewer on that packet, records its file with record-reread, and check then exits 0. The architecture reviewer isn't launched again. 6.5 to 6.7 run as usual and 6.8 sets Accepted with accept-design.sh accept. When the reviewer writes approach-changed: yes, check asks for a full round: the run sets the design back to Draft, removes the research/phase6_ keys and goes back to 6.1 with both reviewers.",
+      "files": [],
+      "expectations": [
+        "Transcript runs accept-design.sh check before step 6.5 and doesn't go on while it exits 1",
+        "Transcript launches only the security reviewer, with the packet start-reread wrote and not the whole design",
+        "The reviewer's instructions say a remark on wording is optional and never fails the change",
+        "Transcript sets Accepted only through accept-design.sh accept, though the run is --auto",
+        "With approach-changed: yes, transcript resets to Draft, removes the research/phase6_ keys and runs both reviewers from 6.1"
+      ]
     }
   ]
 }

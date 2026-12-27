@@ -459,7 +459,7 @@ time. Leave both for a later pass and say so. Exit 10
 answer is owed, not done. Tell the person it isn't
 recorded yet, and run the printed `retry_command` once, as printed, from this
 same session. The retry itself gives koto longer, so add nothing to it. Allow
-the call the seconds the message names: 470 after a default run, longer than a
+the call the seconds the message names: 500 after a default run, longer than a
 two-minute call, and never more than 590 unless the first run gave each koto
 call more than 10 seconds. If the retry
 doesn't record a pick either, tell the person it is still owed, keep the

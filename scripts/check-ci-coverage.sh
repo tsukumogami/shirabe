@@ -291,7 +291,7 @@ def uses_held($at; $ctx; $after):
 | ($model.lists // {}) as $lists
 | ($reasons | split(" ")) as $fixed
 | ($runner_vars | split(" ")) as $runner
-| ($runner_dirs | split(" ")) as $rdirs
+| ($lists.protected_dirs // [] | map(. + "**")) as $rdirs
 | [$model.jobs[] | select(.hosted_only == null)] as $jobs
 # What runs a unit, for rules 3, 4 and 6: the jobs of a workflow a pull
 # request itself starts. A workflow only the merge queue starts is read by
@@ -717,7 +717,7 @@ else
 fi
 if ! FINDINGS=$(jq -rn --arg yq_sha_darwin "$YQ_SHA_DARWIN" --slurpfile m "$T/model.json" --slurpfile default "$T/default-map.json" \
         --arg reasons "$CCOV_HOSTED_ONLY_REASONS" --arg runner_vars "$CCOV_RUNNER_VARS" \
-        --arg runner_dirs "$CCOV_RUNNER_DIRS" "$FINDINGS_JQ"); then
+        "$FINDINGS_JQ"); then
     echo "check-ci-coverage: could not compare the workflows with the map" >&2
     exit 2
 fi

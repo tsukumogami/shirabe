@@ -111,11 +111,11 @@
 #           a lock file, so of two calls at the same moment one sends and the
 #           other returns without waiting for it. A lock whose holder is gone
 #           is replaced. A call that gets no lock (one can't be made in the
-#           state directory, say), or can't read or write the key, sends
-#           nothing, and the next `next` that hands the child out tries
-#           again. None of this changes the output or the exit code; a sender
-#           that hangs delays the return by no more than emit-event.sh's own
-#           bound.
+#           state directory, say), can't get the time, or can't read or write
+#           the key, sends nothing, and the next `next` that hands the child
+#           out tries again. None of this changes the output or the exit code;
+#           a sender that hangs delays the return by no more than
+#           emit-event.sh's own bound.
 #   cut     for a step of the current worktrees group: makes (or finds again)
 #           the step's worktree and branch at the shared branch's head and
 #           sets the step's child to run in it with `koto session update
@@ -228,7 +228,9 @@ load() {
 append() {
     local next
     if [ -n "$LEDGER" ]; then next="$LEDGER"$'\n'"$2"; else next="$2"; fi
-    printf '%s\n' "$next" | koto context add "$1" "$KEY" >/dev/null \
+    # No pipe: koto can end before it reads its input, and then a writer still
+    # at the other end puts a write error on stderr where SIGPIPE is ignored.
+    koto context add "$1" "$KEY" >/dev/null <<<"$next" \
         || die 2 "could not store $KEY in $1"
     LEDGER=$next
 }
@@ -442,11 +444,11 @@ release_opened_lock() {
 
 # send_opened <session> <steps>: the session_opened event for each step's
 # child that hasn't had one (see `next` above). Called once everything is
-# printed; it prints nothing and always returns 0, so nothing here can use die
-# or append. The events go out side by side, so a group waits no longer for a
-# sender that hangs than one step does.
+# printed; it prints nothing (a failing date's own error aside) and always
+# returns 0, so nothing here can use die or append. The events go out side by
+# side, so a group waits no longer for a sender that hangs than one step does.
 send_opened() {
-    local s child key rc top dir wt
+    local s child key rc stamp top dir wt
     [ -n "$2" ] || return 0
     top=$(pwd -P) || return 0
     take_opened_lock "$1" || return 0
@@ -458,7 +460,11 @@ send_opened() {
         koto context exists "$1" "$key" </dev/null >/dev/null 2>&1 || rc=$?
         # 0 is a child already handed out; anything but 1 is a failed read.
         [ "$rc" -eq 1 ] || continue
-        now | koto context add "$1" "$key" >/dev/null 2>&1 || continue
+        # The time is taken first, and not piped in (see append). A failing
+        # date says so itself, and the next call tries again. The here-string
+        # comes last, so an error making it is discarded too.
+        stamp=$(now) || continue
+        koto context add "$1" "$key" >/dev/null 2>&1 <<<"$stamp" || continue
         # The helper finds the child's session id by the directory the child
         # runs in, which `cut` moves to the step's worktree.
         dir=$top
