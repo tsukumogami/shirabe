@@ -1069,7 +1069,7 @@ on "$ALPHA" "$BETA"
 tells progress beta "$PULL/20 is up, see $PULL/20/files, [#20]($PULL/20) and ACME/Widgets#20"
 eq "one named four ways is one" "$(u beta named "$PULL/20")" "$(untracked)"
 # What stands before the owner isn't part of it, and a host has no letter case.
-for said in "The PR is _acme/widgets#20_" "__acme/widgets#20__" "ready...acme/widgets#20" "PR -acme/widgets#20" "(acme/widgets#20)" \
+for said in "The PR is _acme/widgets#20_" "__acme/widgets#20__" "ready...acme/widgets#20" "PR -acme/widgets#20" "it-is-ready--acme/widgets#20" "PR_acme/widgets#20" "(acme/widgets#20)" \
     "https://GitHub.com/acme/widgets/pull/20" "HTTPS://WWW.GITHUB.COM/acme/widgets/pull/20" "github.com/acme/widgets/pull/20" "_${PULL}/20_"; do
     on "$ALPHA" "$BETA"
     tells progress beta "$said"
@@ -1077,8 +1077,8 @@ for said in "The PR is _acme/widgets#20_" "__acme/widgets#20__" "ready...acme/wi
 done
 on "$ALPHA" "$BETA"
 tells progress beta "$PULL/20"
-tells progress beta "a bare #21, https://github.com/acme/widgets/issues/23 and https://github.com/acme/other/pull/3"
-eq "a bare number, an issue's URL and a repository outside the run's name none" "$(u beta named "$PULL/20")" "$(untracked)"
+tells progress beta "a bare #21, https://github.com/acme/widgets/issues/23, https://notgithub.com/acme/widgets/pull/25, old-acme/widgets#26 and https://github.com/acme/other/pull/3"
+eq "a bare number, an issue's URL, another host and a repository outside the run's name none" "$(u beta named "$PULL/20")" "$(untracked)"
 tells progress beta "waiting on $PULL/12"
 eq "one another holding links isn't offered" "$(u beta named "$PULL/20")" "$(untracked)"
 tells progress beta "PRs **acme/widgets#22**; [acme/widgets#23]($PULL/23), and

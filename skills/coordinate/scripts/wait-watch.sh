@@ -201,8 +201,9 @@
 #
 # A name is a pull request's URL or `owner/repo#n`, in the `report` text of
 # any `report` or `progress` tick for the worker in this run. That form names
-# issues too, and a bare `#n` has no repository and never counts. No later message and no answer takes a name
-# away, so their order doesn't matter. A name is left out only when:
+# issues too, and a bare `#n` has no repository and never counts. No later
+# message and no answer takes a name away, so their order doesn't matter. A
+# name is left out only when:
 #
 #   - a holding links it;
 #   - the last good list of its repository's open pull requests was read after
@@ -449,10 +450,13 @@ untracked_print() {
         def key($repo; $n): "\($repo | lc)#\($n)";
         # The names in a text: a pull request URL, or owner/repo#n. An owner
         # starts at a letter or digit, so an emphasis mark or a dot before it
-        # is no part of it; the host is read in any letter case.
+        # is no part of it; the host is read in any letter case. A word can
+        # run into the owner through `--` or `_`, which an owner can hold too:
+        # both readings count.
         def names: (. // "" | tostring)
-            | scan("(?i:github\\.com)/([A-Za-z0-9][A-Za-z0-9_-]*/[A-Za-z0-9_.-]+)/pull/([1-9][0-9]*)(?![0-9])",
-                   "([A-Za-z0-9][A-Za-z0-9_-]*/[A-Za-z0-9_.-]+)#([1-9][0-9]*)(?![0-9])")
+            | scan("(?<![A-Za-z0-9-])(?i:(?:www\\.)?github\\.com)/([A-Za-z0-9][A-Za-z0-9_-]*/[A-Za-z0-9_.-]+)/pull/([1-9][0-9]*)(?![0-9])",
+                   "([A-Za-z0-9][A-Za-z0-9_-]*/[A-Za-z0-9_.-]+)#([1-9][0-9]*)(?![0-9])",
+                   "(?:(?<=--)|(?<=_))([A-Za-z0-9]+(?:-[A-Za-z0-9]+)*/[A-Za-z0-9_.-]+)#([1-9][0-9]*)(?![0-9])")
             | {repo: (.[0] | lc), number: .[1]};
         $all[0] as $rows
         # The run repositories, {lower case: as the record writes it}.
