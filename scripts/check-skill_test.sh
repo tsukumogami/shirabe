@@ -1545,6 +1545,12 @@ run_check_args() {
     OUT=$(cd "$WORK" && CHECK_SKILL_ROOT="$ROOT" PATH="$STUBS:$PATH" "$BASH_BIN" "$CHECK_SH" "$@" 2>&1)
     RC=$?
 }
+# --list needs no koto: the skill gate's closing job lists suites on a runner
+# that has none.
+select_tree
+OUT=$(cd "$WORK" && CHECK_SKILL_ROOT="$ROOT" PATH="$NOKOTO:$TOOLBIN:$SYSTEM_PATH" "$BASH_BIN" "$CHECK_SH" --list demo 2>&1)
+RC=$?
+expect "--list with no koto on PATH lists the suites" 0 "skills/demo/scripts/"
 # --list without --changed prints every suite the plain check launches, one
 # repo-relative line each and no --changed header, and runs nothing. select_tree
 # also holds a scripts/testdata/ directory and plain scripts, neither a suite.

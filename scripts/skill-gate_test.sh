@@ -17,7 +17,9 @@
 # Covers: the skills a change selects, each once and in full; each shared
 # path, alone and with a skill; the paths that select nothing; a deleted and
 # a renamed skill; the failure list; each refused base; the empty base; and
-# --list; and SKILL_GATE_PART's two parts and its refusal; and the tree's
+# --list; and SKILL_GATE_PART's parts and its refusal; that the closing
+# part's list is exactly the two other parts' plans on this tree's own skills,
+# over the slices check-skill-gate.yml runs; and the tree's
 # shirabe that script-cases --all gets (shirabe#2264), built by a fake cargo
 # that records its call; and how many cases script-cases --all runs at once on
 # macOS and elsewhere, through a stand-in uname, with the real script-cases.py
@@ -385,11 +387,11 @@ expect "with no base, the checks part runs every script case" 0 "script-cases --
 SKILL_GATE_BASE=$BASE
 export SKILL_GATE_BASE
 
-for bad in all SUITES " suites" "suites,checks"; do
+for bad in all SUITES " suites" "suites,checks" results "result "; do
     SKILL_GATE_PART=$bad
     run_gate
     expect "SKILL_GATE_PART [$bad] is refused before anything runs" 2 "" \
-        "skill-gate: SKILL_GATE_PART must be suites or checks (or unset)"
+        "skill-gate: SKILL_GATE_PART must be suites, checks or result (or unset)"
 done
 unset SKILL_GATE_PART
 
@@ -447,6 +449,37 @@ run_gate
 expect "no part: the table is not read either" 0 "script-cases --all"
 SKILL_GATE_PART=suites
 export SKILL_GATE_PART
+
+# The closing part: it asks for the suites part's suites, all slices, and runs
+# nothing.
+SKILL_GATE_PART=result
+commit_case edit:scripts/lib/new.py edit:skills/gamma/x.md
+run_gate --list
+want=$(printf 'check-skill gamma\nscript-cases --all\nskills/alpha/scripts/a_test.sh\nskills/gamma/scripts/g_test.sh')
+if [ "$RC" = 0 ] && [ "$OUT" = "$want" ]; then
+    pass "closing part: --list is the checks part's lines, then the suites part's suites"
+else
+    fail "closing part: --list is the checks part's lines, then the suites part's suites" "rc=$RC output: $OUT"
+fi
+run_gate
+expect "closing part: it runs no check, says so, and names the two jobs that did and what they covered" 0 \
+    "check-skill --list alpha part=suites|check-skill --list beta part=suites|check-skill --list gamma part=suites" \
+    "skill-gate: this job ran no check itself. The checks are two other jobs' work, skill-gate-checks and skill-gate-suites," \
+    "  check-skill gamma" "  script-cases --all" "  skills/alpha/scripts/a_test.sh"
+not_in "  ... and claims no pass of its own" "checks passed"
+STUB_FAIL="--list:alpha=3"
+run_gate
+if [ "$RC" = 2 ]; then
+    pass "closing part: suites it can't list end it with exit 2"
+else
+    fail "closing part: suites it can't list end it with exit 2" "rc=$RC output: $OUT"
+fi
+STUB_FAIL=""
+commit_case edit:docs/other.md
+run_gate
+expect "closing part: a change that selects nothing is said to" 0 "" \
+    "this job ran no check itself" "the change selected nothing for them to check"
+SKILL_GATE_PART=suites
 
 commit_case edit:Cargo.lock
 run_gate
@@ -531,6 +564,153 @@ expect "checks part, with a step summary: no suite is listed" 0 "check-skill alp
 unset GITHUB_STEP_SUMMARY SKILL_GATE_PART STUB_SUITES
 BASE=$OLD_BASE
 SKILL_GATE_BASE=$BASE
+
+# -- the closing part's list against the two parts' own plans -----------------
+
+# On this tree's own scripts/ and skills/, with nothing stubbed: the lines the
+# checks part plans, and the suites every slice of the workflow's
+# skill-gate-suites job plans, are together exactly what the closing part
+# lists, each once. The change edits two skills, one of them coordinate, which
+# has suites for every slice, and a shared path that selects /work-on by the
+# table alone. The slices are the ones check-skill-gate.yml names, so one taken
+# out of its matrix is a difference here.
+TREE="$T/tree"
+mkdir -p "$TREE/references" || exit 1
+cp -R "$HERE" "$TREE/scripts" || exit 1
+cp -R "$HERE/../skills" "$TREE/skills" || exit 1
+t() { git -C "$TREE" -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false -c core.hooksPath=/dev/null "$@"; }
+t init -q || exit 1
+t add -f scripts skills || exit 1
+t commit -q -m base || exit 1
+TREE_BASE=$(t rev-parse HEAD) || exit 1
+for f in skills/coordinate/SKILL.md skills/brief/SKILL.md references/worktree-discipline.md; do
+    printf 'changed\n' >>"$TREE/$f"
+done
+t add -f skills references || exit 1
+t commit -q -m change || exit 1
+
+# The slices of the skill-gate-suites job: `1/8 2/8 ...`.
+slices_of() {
+    awk '
+        /^  [A-Za-z0-9_-]+:$/ { job = $1 }
+        job != "skill-gate-suites:" { next }
+        /^        slice: \[/ { list = $0; sub(/.*\[/, "", list); sub(/\].*/, "", list) }
+        /^      SUITE_SLICE: / { n = $0; sub(/.*\//, "", n) }
+        END { k = split(list, i, /, */); for (j = 1; j <= k; j++) print i[j] "/" n }' "$1"
+}
+
+# tree_plan <part> [<slice>]: that part's plan on the tree, from $TREE_GATE.
+tree_plan() {
+    (cd "$TREE" && SKILL_GATE_BASE=$TREE_BASE SKILL_GATE_PART=$1 SUITE_SLICE=${2-} \
+        "$BASH_BIN" "$TREE_GATE" --list 2>>"$T/tree.err")
+}
+
+# plans_differ <slices>: the lines the two parts and the closing part don't
+# share, `<` for one only the parts have and `>` for one only the closing part
+# lists. A slice is planned once and its list kept. Returns 2 when a part can't
+# be listed.
+plans_differ() {
+    local slice
+    tree_plan checks >"$T/parts" || return 2
+    for slice in $1; do
+        [ -f "$T/slice-${slice%/*}" ] || tree_plan suites "$slice" >"$T/slice-${slice%/*}" || return 2
+        grep -v '^check-skill ' "$T/slice-${slice%/*}" >>"$T/parts"
+    done
+    # A slice in its environment changes nothing: it lists every slice.
+    tree_plan result 2/8 >"$T/closing" || return 2
+    LC_ALL=C sort "$T/parts" >"$T/parts.sorted"
+    LC_ALL=C sort "$T/closing" >"$T/closing.sorted"
+    diff "$T/parts.sorted" "$T/closing.sorted" | grep '^[<>]'
+    return 0
+}
+
+GATE_YML="$HERE/../.github/workflows/check-skill-gate.yml"
+TREE_GATE=scripts/skill-gate.sh
+SLICES=$(slices_of "$GATE_YML")
+got=$(plans_differ "$SLICES")
+rc=$?
+if [ "$rc" = 0 ] && [ -z "$got" ] && [ "$(printf '%s\n' "$SLICES" | grep -c /)" -ge 2 ] \
+    && grep -qx 'check-skill coordinate' "$T/closing" && grep -qx 'script-cases --all' "$T/closing" \
+    && ! grep -qx 'check-skill work-on' "$T/closing" && grep -q '^skills/work-on/scripts/' "$T/closing" \
+    && grep -q '^skills/coordinate/scripts/' "$T/closing"; then
+    pass "the closing part lists exactly what the checks part and every slice of the suites part plan"
+else
+    fail "the closing part lists exactly what the checks part and every slice of the suites part plan" \
+        "rc=$rc slices=[$SLICES] difference: $got; $(grep -v '^suite-slice: ' "$T/tree.err")"
+fi
+
+# The closing job installs nothing, so its part has to run with no koto, no
+# shirabe and no cargo on PATH. This one runs the part itself, not --list.
+BARE="$T/bare-bin"
+mkdir -p "$BARE" || exit 1
+IFS=: read -r -a DIRS <<<"$PATH"
+for ((i = ${#DIRS[@]} - 1; i >= 0; i--)); do
+    [ -d "${DIRS[$i]}" ] || continue
+    find "${DIRS[$i]}/" -maxdepth 1 ! -type d -exec ln -sf {} "$BARE/" \; 2>/dev/null
+done
+rm -f "$BARE/koto" "$BARE/shirabe" "$BARE/cargo"
+got=$(cd "$TREE" && PATH=$BARE SKILL_GATE_BASE=$TREE_BASE SKILL_GATE_PART=result "$BASH_BIN" scripts/skill-gate.sh 2>&1)
+rc=$?
+if ! PATH=$BARE command -v koto >/dev/null && [ "$rc" = 0 ] \
+    && grep -qx '  check-skill coordinate' <<<"$got" && grep -q '^  skills/coordinate/scripts/' <<<"$got"; then
+    pass "  ... on a machine with no koto, shirabe or cargo too"
+else
+    fail "  ... on a machine with no koto, shirabe or cargo too" "rc=$rc $got"
+fi
+
+# A slice taken out of the workflow's matrix leaves suites only the closing
+# part lists.
+SLICE_LINE=$(awk '/^  [A-Za-z0-9_-]+:$/ { job = $1 } job == "skill-gate-suites:" && /^        slice: \[/' "$GATE_YML")
+sed 's/^        slice: \[1, 2, 3, /        slice: [1, 2, /' "$GATE_YML" >"$T/less.yml"
+less=$(slices_of "$T/less.yml")
+got=$(plans_differ "$less")
+if [ "$less" != "$SLICES" ] && grep -q '^> skills/coordinate/scripts/' <<<"$got" && ! grep -q '^<' <<<"$got"; then
+    pass "  ... and a slice taken out of the workflow's matrix is a difference"
+else
+    fail "  ... and a slice taken out of the workflow's matrix is a difference" "matrix [$SLICE_LINE] difference: $got"
+fi
+
+# A copy of the gate whose checks part loses one line of its plan.
+for lost in "check-skill coordinate" "script-cases --all"; do
+    awk -v lost="$lost" '
+        /^# Drop a trailing newline so the plan/ {
+            print "[ \"${SKILL_GATE_PART:-}\" != checks ] || PLAN=$(printf \"%s\\n\" \"$PLAN\" | grep -vxF \"" lost "\")"
+        }
+        { print }' "$TREE/scripts/skill-gate.sh" >"$TREE/scripts/gate-less.sh"
+    TREE_GATE=scripts/gate-less.sh
+    got=$(plans_differ "$SLICES")
+    if [ "$got" = "> $lost" ]; then
+        pass "  ... and so is a checks part that leaves out [$lost]"
+    else
+        fail "  ... and so is a checks part that leaves out [$lost]" "difference: $got"
+    fi
+done
+
+TREE_GATE=scripts/skill-gate.sh
+
+# Every kind of shared path plans the same checks in the checks part and in the
+# closing part: a path only one of them knew would put `script-cases --all` on
+# the closing part's list with no job having run it.
+for f in scripts/shared.sh references/shared.md koto-templates/shared.md .github/workflows/check-skill-gate.yml; do
+    TREE_BASE=$(t rev-parse HEAD) || exit 1
+    mkdir -p "$TREE/${f%/*}" || exit 1
+    printf 'changed\n' >>"$TREE/$f"
+    t add -f "$f" || exit 1
+    t commit -q -m "shared $f" || exit 1
+    checks=$(tree_plan checks) || checks="checks part failed"
+    got=$(tree_plan result | grep -v '^skills/')
+    if [ "$got" = "$checks" ] && [ "$got" = "script-cases --all" ]; then
+        pass "  ... and a change to $f plans the same checks in both"
+    else
+        fail "  ... and a change to $f plans the same checks in both" "checks part [$checks] closing part [$got]"
+    fi
+done
+TREE_BASE=""
+if [ "$(tree_plan checks)" = "script-cases --all" ] && [ "$(tree_plan result)" = "script-cases --all" ]; then
+    pass "  ... and so does a run with no base commit"
+else
+    fail "  ... and so does a run with no base commit" "checks part [$(tree_plan checks)] closing part [$(tree_plan result)]"
+fi
 
 # -- the tree's shirabe for script-cases --all (shirabe#2264) -----------------
 
