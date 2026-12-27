@@ -83,14 +83,14 @@
 #                      first <n>, after which it answers as usual;
 #                      "<prefix>|after <n>" answers the first <n> as usual
 #                      and blanks the rest
+#   blanked-<line>     written by the stand-in: how many calls the line matched
+#                      before it stopped counting
 #   not-found          one line per call prefix refused with
 #                      decision_not_found, "<prefix>" for every call or
 #                      "<prefix>|<n>" for its first <n>, after which it
 #                      answers as usual
 #   not-found-<line>   written by the stand-in: how many calls the line matched
 #   record-no-session  `decisions record` answers without the session's id
-#   blanked-<line>     written by the stand-in: how many calls the line matched
-#                      before it stopped counting
 #   meet               one line per call prefix whose calls wait for each
 #                      other, "<prefix>|<n>": a call waits until <n> calls of
 #                      that prefix are running at once, and from then on every

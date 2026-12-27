@@ -176,12 +176,13 @@ longer, since at most eight trees are read at once.
 `answer` also takes the limit as a flag, `--call-timeout <seconds>`, 1 to 3600,
 ahead of the variable. With the flag, its reads before the write share eleven
 times the limit rather than twice (330 seconds at 30). Eleven is the most koto
-calls it makes there, with `--in` and `--call` both left off and a question
-handed on once, so each of them can take all of its own. (Each earlier session
-the question was handed on from is one read more, in the same time.) Allow a run
-given 30 seconds this way 500, or 530 with `--unrelated-through`. The retry it
-prints when a read stopped carries the flag, and gives the read that stopped
-longer, because a plain repeat would stop at the same read
+calls it makes there: `--in` and `--call` are both left off, the question was
+handed on once, and its content isn't found on the first read. So each of them
+can take its whole time limit. (Each earlier session the question was handed on
+from is one read more, in the same time.) Allow a run given 30 seconds this way
+500, or 530 with `--unrelated-through`. The retry it prints when a read stopped
+carries the flag, and gives the read that stopped longer, because a plain
+repeat would stop at the same read
 ([What koto and the retry do](#what-koto-and-the-retry-do)).
 
 It has a variable of its own because `SHIRABE_KOTO_READ_TIMEOUT` is set for one
