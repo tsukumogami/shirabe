@@ -337,6 +337,13 @@ OUT=$(bash "$HERE/state-decision.sh" --session "$S" --read 3 2>"$T/err"); RC=$?
 eq "read: --read of an entry whose content koto refuses for another reason is a failed read" "2|" "$RC|$OUT"
 case "$(cat "$T/err")" in *"cannot read koto (decisions content)"*) ok "  ... and says so" ;; *) bad "  ... and says so" "$(cat "$T/err")" ;; esac
 rm -rf "$KOTO_STORE/decisions/content-refused"
+for blank in '' ' \n'; do
+    printf "$blank" > "$(KD content)/$(qkey "$QA").json"
+    OUT=$(bash "$HERE/state-decision.sh" --session "$S" --read 3 2>"$T/err"); RC=$?
+    eq "read: --read of an entry whose content koto answers with '$blank' is a failed read" "2|" "$RC|$OUT"
+    case "$(cat "$T/err")" in *"koto gave an empty answer for the content of $QA"*"cannot read koto (decisions content)"*) ok "  ... and says so" ;; *) bad "  ... and says so" "$(cat "$T/err")" ;; esac
+done
+printf '%s' "$CONTENT" > "$(KD content)/$(qkey "$QA").json"
 eq "read: --read of an entry with no identity carries no content" null "$(bash "$HERE/state-decision.sh" --session "$S" --read 4 | jq -c .content)"
 eq "read: --list prints the section" '10 3,4' \
     "$(bash "$HERE/state-decision.sh" --session "$S" --list | jq -r '"\(.next) \([.entries[].decision] | join(","))"')"
