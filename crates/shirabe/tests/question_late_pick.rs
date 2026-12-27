@@ -320,7 +320,7 @@ fn no_printed_retry_with_the_flag_can_outlast_ten_minutes() {
         c.env("SHIRABE_KOTO_READ_TIMEOUT", "3600");
         c.output().unwrap()
     };
-    let as_it_was = "--call-timeout 10 --read-timeout 450";
+    let as_it_was = "--call-timeout 10 --read-timeout 440";
     held(&refused(&s, &long(&[])), as_it_was);
     held(&refused(&s, &long(&["--read-timeout", "540"])), as_it_was);
     // A read that stops before the write prints the other retry.
@@ -329,7 +329,7 @@ fn no_printed_retry_with_the_flag_can_outlast_ten_minutes() {
     assert_eq!(out.status.code(), Some(10), "{out:?}");
     held(
         &json(&out.stdout)["error"],
-        "--call-timeout 30 --read-timeout 170",
+        "--call-timeout 30 --read-timeout 140",
     );
     assert!(s.writes().is_empty(), "{:?}", s.writes());
 }
@@ -1565,6 +1565,76 @@ fn a_pick_is_found_by_its_header_when_the_stored_content_is_incomplete() {
             .unwrap();
         stored(&s, &out);
     }
+}
+
+#[test]
+fn a_pick_is_found_by_its_words_when_the_second_read_finds_the_content() {
+    let s = session(&[]);
+    let out = s.cmd(&["render", QUESTION]).output().unwrap();
+    let mut put = ask(CALL, QUESTION);
+    put["message"]["content"][0]["input"] = json(&out.stdout)["prompts"][0].clone();
+    write_rows(
+        &s,
+        &[
+            typed("P2", 2, "m2", "what is pending?"),
+            put,
+            picked("P2", CALL),
+        ],
+    );
+    let rendered = (s.content_reads(QUESTION), header_reads(&s));
+    s.content_not_found(QUESTION, Some(1));
+    stored(&s, &answer_with_no_call(&s));
+    assert_eq!(header_reads(&s), rendered.1, "{:?}", s.log());
+    assert_eq!(s.content_reads(QUESTION), rendered.0 + 2, "{:?}", s.log());
+}
+
+/// The reads of an `answer --call-timeout` share eleven times the limit of
+/// one call, so none may be added without raising RETRY_READ_BUDGET.
+#[test]
+fn an_answer_makes_at_most_eleven_koto_calls_before_its_write() {
+    let s = session(&[]);
+    handed_on(&s, &[moved_to(QUESTION)], Some(json!([])));
+    s.content_not_found(QUESTION, None);
+    s.write(
+        "session-list.json",
+        json!([{"id": format!("anchor-{HID}"), "kind": "anchor", "session_id": "sid-a"}])
+            .to_string(),
+    );
+    let out = s
+        .cmd(&["answer", QUESTION])
+        .env("SHIRABE_PRE_ACTION_HOOK", "off")
+        .env("CLAUDE_CODE_SESSION_ATTENDED", "1")
+        .env("CLAUDE_CODE_SESSION_ID", HID)
+        .output()
+        .unwrap();
+    let log = s.log();
+    let calls = log
+        .iter()
+        .take_while(|l| !l.starts_with("decisions answer"));
+    assert_eq!(calls.count(), 11, "{out:?} {log:#?}");
+}
+
+#[test]
+fn a_pick_is_found_by_its_header_when_the_content_is_not_found_twice() {
+    let s = session(&[]);
+    s.content_not_found(QUESTION, None);
+    stored(&s, &answer_with_no_call(&s));
+    assert_eq!(s.content_reads(QUESTION), 2, "{:?}", s.log());
+}
+
+#[test]
+fn a_pick_is_not_recorded_when_the_read_after_not_found_fails() {
+    let s = session(&[]);
+    s.content_not_found(QUESTION, Some(1));
+    s.write(
+        "fail",
+        "decisions content read|store_locked|the store is locked\n",
+    );
+    let out = answer_with_no_call(&s);
+    assert_ne!(out.status.code(), Some(0), "{out:?}");
+    let e = json(&out.stdout)["error"].clone();
+    assert_eq!(e["code"], json!("store_locked"), "{e}");
+    assert!(s.writes().is_empty(), "{:?}", s.writes());
 }
 
 /// What koto prints for a content when it has nothing to say: no bytes, or

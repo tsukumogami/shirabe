@@ -1200,6 +1200,33 @@ fn a_refused_answer_to_a_need_with_incomplete_content_still_says_where_to_answer
 }
 
 #[test]
+fn a_refused_answer_to_a_need_reads_its_content_again_after_not_found() {
+    let mut need = good();
+    let o = need.as_object_mut().unwrap();
+    o.remove("options");
+    o.insert("need".into(), json!("credential"));
+    o.insert("needed".into(), json!("A deploy token for staging."));
+    for (times, render) in [(Some(1), "render --need"), (None, "render")] {
+        let s = Standin::new();
+        attempt(&s, &[]).assert().success();
+        s.picked_in(HID);
+        let raiser = format!("anchor-{HID}");
+        let identity = s.serve(&raiser, "000000000001", &stored_of(&need), "");
+        s.write(
+            "fail",
+            "decisions answer|invalid_decision|koto refuses it|in\n",
+        );
+        s.content_not_found(&identity, times);
+        let mut c = s.cmd(&["answer", &identity, "--call", "toolu_1", "--position", "1"]);
+        c.env("CLAUDE_CODE_SESSION_ID", HID);
+        let e = error_of(&mut c, 4);
+        let line = format!("`shirabe question {render} {identity}`");
+        assert!(e["next"].as_str().unwrap().contains(&line), "{e}");
+        assert_eq!(s.content_reads(&identity), 2, "{:?}", s.log());
+    }
+}
+
+#[test]
 fn any_other_refusal_of_an_answer_prints_as_koto_gave_it() {
     let anchor = format!("anchor-{HID}");
     // In the session that asked, on another field; and on that field, in a
@@ -2499,6 +2526,33 @@ fn a_pick_is_not_kept_when_the_questions_content_cannot_be_read() {
     }
 }
 
+#[test]
+fn a_pick_is_kept_when_its_content_is_found_on_the_second_read() {
+    let s = Standin::new();
+    let identity = refusing_question(&s);
+    put(
+        &s,
+        &["Which store?"],
+        result_of(&["Which store?"], json!({"Which store?": "Postgres"})),
+    );
+    s.content_not_found(&identity, Some(1));
+    error_of(&mut answer_at(&s, &identity, "1"), 4);
+    let kept = json(&std::fs::read(kept_file(&s, &identity)).unwrap());
+    assert_eq!(kept["reply"], json!("Postgres"), "{kept}");
+    assert_eq!(s.content_reads(&identity), 2, "{:?}", s.log());
+}
+
+#[test]
+fn a_kept_reply_is_relayed_when_its_content_is_found_on_the_second_read() {
+    let s = Standin::new();
+    let identity = kept_pick(&s, Some("Postgres"));
+    let before = s.content_reads(&identity);
+    s.content_not_found(&identity, Some(1));
+    relay(&s, &identity).assert().success();
+    assert_eq!(settles(&s), 1, "{:?}", s.log());
+    assert_eq!(s.content_reads(&identity) - before, 2, "{:?}", s.log());
+}
+
 /// An earlier version kept such replies, on whichever check koto had stopped
 /// at. Their relay is refused and the question is asked again.
 #[test]
@@ -3169,7 +3223,7 @@ fn a_combined_read_stopped_at_its_cap_names_a_retry_that_records_the_answer() {
         msg.contains("2-second cap")
             && msg.contains(line)
             && msg.contains("8 seconds instead of 2")
-            && msg.contains("Allow the command 138 seconds"),
+            && msg.contains("Allow the command 148 seconds"),
         "{msg}"
     );
     // One combined read per run, never a second.
@@ -3189,7 +3243,7 @@ fn the_seconds_to_allow_are_summed_from_the_limits_in_force() {
     c.env("SHIRABE_KOTO_CALL_TIMEOUT", "20");
     s.write("slow", "decisions open --person|4\n");
     let e = not_recorded(&s, &mut c, "koto_timeout");
-    // The retry's 8 for the combined read, 200 for the reads that share a
+    // The retry's 8 for the combined read, 220 for the reads that share a
     // limit, and three calls of 20. It carries the 20, so it takes as long
     // from a shell without the variable.
     let line = e["retry_command"].as_str().unwrap();
@@ -3198,7 +3252,7 @@ fn the_seconds_to_allow_are_summed_from_the_limits_in_force() {
         "{line}"
     );
     let msg = e["message"].as_str().unwrap();
-    assert!(msg.contains("Allow the command 268 seconds. "), "{msg}");
+    assert!(msg.contains("Allow the command 288 seconds. "), "{msg}");
 }
 
 #[test]
@@ -3212,9 +3266,9 @@ fn the_seconds_to_allow_are_the_longer_ones_the_retry_carries() {
     assert!(msg.contains("set SHIRABE_KOTO_CALL_TIMEOUT=6 "), "{msg}");
     let line = e["retry_command"].as_str().unwrap();
     assert!(line.ends_with("--call-timeout 6"), "{line}");
-    // 80 for the combined read, 60 for the reads that share a limit, and
+    // 80 for the combined read, 66 for the reads that share a limit, and
     // three calls of 6.
-    assert!(msg.contains("Allow the command 158 seconds. "), "{msg}");
+    assert!(msg.contains("Allow the command 164 seconds. "), "{msg}");
 }
 
 #[test]
@@ -3259,7 +3313,7 @@ fn no_printed_retry_can_outlast_ten_minutes() {
     let line = e["retry_command"].as_str().unwrap();
     // The longer calls come out of the combined read's 540.
     assert!(
-        line.ends_with("--call-timeout 30 --read-timeout 200"),
+        line.ends_with("--call-timeout 30 --read-timeout 170"),
         "{e}"
     );
     let msg = e["message"].as_str().unwrap();
