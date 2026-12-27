@@ -1105,6 +1105,8 @@ for b in evidence captures; do
     eq "a log whose $b can't be read is said, never no-pull-request, with the same exit" "0 armed=no untracked=beta why=unreadable|log=unreadable|" \
         "$RC $(printf '%s\n' "$OUT" | sed -n 1p) $(printf '%s\n' "$OUT" | sed 1,2d | tr '\n' '|')"
 done
+# The cases below compare whole outputs, so none of the names above may stay.
+fresh "$ONE"
 
 echo "== --stop-extra =="
 cat > "$T/fake/wait-watch.sh" <<'EOF'
