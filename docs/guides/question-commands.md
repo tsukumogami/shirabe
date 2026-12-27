@@ -64,8 +64,9 @@ command exits 6 on a timeout, or with the failure's own code (4) on any other
 koto failure, and prints no listing. It never reads that as a question with
 missing content, an unrecorded origin or an unheld dependency. Two of koto's
 own answers put a question under `incomplete`: not found
-(`decision_not_found`), and its refusal to print stored content that doesn't
-match its packet (`invalid_decision` with reason `content_mismatch`).
+(`decision_not_found`) on two reads in a row, and its refusal to print stored
+content that doesn't match its packet (`invalid_decision` with reason
+`content_mismatch`).
 `pending` and `render --person owner` stop this way only on the reads they
 must have; the reads past those degrade the listing instead, as the
 [pending](#shirabe-question-pending) section says.
@@ -173,12 +174,12 @@ before and between them. A session held by more than eight anchors can take
 longer, since at most eight trees are read at once.
 
 `answer` also takes the limit as a flag, `--call-timeout <seconds>`, 1 to 3600,
-ahead of the variable. With the flag, its reads before the write share ten
-times the limit rather than twice (300 seconds at 30). Ten is the most koto
+ahead of the variable. With the flag, its reads before the write share eleven
+times the limit rather than twice (330 seconds at 30). Eleven is the most koto
 calls it makes there, with `--in` and `--call` both left off and a question
 handed on once, so each of them can take all of its own. (Each earlier session
 the question was handed on from is one read more, in the same time.) Allow a run
-given 30 seconds this way 470, or 500 with `--unrelated-through`. The retry it
+given 30 seconds this way 500, or 530 with `--unrelated-through`. The retry it
 prints when a read stopped carries the flag, and gives the read that stopped
 longer, because a plain repeat would stop at the same read
 ([What koto and the retry do](#what-koto-and-the-retry-do)).
@@ -294,10 +295,10 @@ has to be asked again. What the retry needs is in it:
   other, it carries `--call-timeout` with three times that limit (3600 at
   most), and `--read-timeout` where you had set one, so the retry works from a
   shell without the variables. The message says how many seconds to allow the
-  retry as printed: 470 after a default run. When the run that stopped had a
+  retry as printed: 500 after a default run. When the run that stopped had a
   limit of 10 seconds or less for one call, it is never more than
   590, so a longer `SHIRABE_KOTO_READ_TIMEOUT` is brought back on the retry to
-  what fits, at the default 460, or 200 when the retry gives each call 30. With
+  what fits, at the default 450, or 170 when the retry gives each call 30. With
   `--unrelated-through` that is one call's time less, since storing what the
   owner typed takes one more call;
 - for `settle`, the identity, the session given or resolved before the stop

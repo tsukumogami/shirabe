@@ -95,13 +95,14 @@ const READ_BUDGET: koto::Shared = koto::Shared::secs(20);
 /// `answer_owed` prints is. For a typed reply that retry is the last chance
 /// to record it, so every koto call before its write gets the whole time of
 /// one call, and none runs out because the others were slow too. The longest path
-/// makes ten: the version, whether koto takes a deadline, the history, the
-/// owner trust list, the stored content and the prompt header when --call is
-/// left off, the original's history for a question handed on once
-/// ([`held::check`]; each earlier hand-over is one more, in the same time),
-/// and the session list, its hierarchy and the anchor's opening when --in is
-/// left off. A call added before the write has to be counted here.
-const RETRY_READ_BUDGET: koto::Shared = koto::Shared::secs(100);
+/// makes eleven: the version, whether koto takes a deadline, the history, the
+/// owner trust list, the stored content, twice when koto doesn't find it at
+/// first, and the prompt header when --call is left off, the original's
+/// history for a question handed on once ([`held::check`]; each earlier
+/// hand-over is one more, in the same time), and the session list, its
+/// hierarchy and the anchor's opening when --in is left off. A call added
+/// before the write has to be counted here.
+const RETRY_READ_BUDGET: koto::Shared = koto::Shared::secs(110);
 
 /// How long the liveness reads of the walk to a run's dispatcher may take
 /// together ([`dispatcher_walk`]).
@@ -621,7 +622,7 @@ struct AnswerArgs {
     read_timeout: Option<u64>,
     /// How long one koto call of this run may take, in whole seconds (default:
     /// SHIRABE_KOTO_CALL_TIMEOUT, else 10). Given here, the reads before the
-    /// write share ten times it. The retry a not-recorded result prints
+    /// write share eleven times it. The retry a not-recorded result prints
     /// carries this limit, or a longer one when a call it bounds is what
     /// stopped.
     #[arg(long, value_name = "SECONDS", value_parser = clap::value_parser!(u64).range(1..=koto::FLEET_READ_TIMEOUT_MAX_SECS))]
@@ -1937,18 +1938,22 @@ enum Stored {
     NeedsNewer(String),
 }
 
-/// A question's stored content. Only koto's own not-found answer makes it
-/// `Missing`, and only its refusal of the content as incomplete makes it the
-/// `Mismatch` the hash check here gives; a koto that did not answer (a
-/// timeout, any other failure) is an error, so a healthy question is never
-/// reported broken during a stall. An empty answer, or one of white space
-/// alone, is an error too ([`Refused::no_answer`]).
+/// A question's stored content. Only koto's own not-found answer, given on two
+/// reads in a row, makes it `Missing`, and only its refusal of the content as
+/// incomplete makes it the `Mismatch` the hash check here gives; a koto that
+/// did not answer (a timeout, any other failure) is an error, so a healthy
+/// question is never reported broken during a stall. An empty answer, or one
+/// of white space alone, is an error too ([`Refused::no_answer`]).
 fn read_stored(identity: &str, packet_want: Option<&str>) -> Result<Stored, Refused> {
     let Some(want) = packet_want else {
         return Ok(Stored::NoPacket);
     };
     let read = ["decisions", "content", "read", "--", identity];
-    match koto::run_raw(&read) {
+    let answer = match koto::run_raw(&read) {
+        Err(r) if r.not_found() => koto::run_raw(&read),
+        first => first,
+    };
+    match answer {
         Ok(bytes) if bytes.iter().all(u8::is_ascii_whitespace) => Err(koto::no_answer(&read)),
         Ok(bytes) => {
             if packet(&bytes) != want {
@@ -6845,7 +6850,7 @@ mod tests {
     fn every_shared_limit_grows_with_one_calls() {
         for (name, limit, default, at_30) in [
             ("answer, settle, render --person", &READ_BUDGET, 20, 60),
-            ("answer --call-timeout", &RETRY_READ_BUDGET, 100, 300),
+            ("answer --call-timeout", &RETRY_READ_BUDGET, 110, 330),
             ("pending", &LISTING_BUDGET, 20, 60),
             ("the dispatcher walk", &WALK_BUDGET, 10, 30),
             ("recheck", &ASKS_BUDGET, 10, 30),
@@ -6877,8 +6882,8 @@ mod tests {
         let secs = Duration::from_secs;
         let retry = |now, call, given| answer_retry_secs(secs(now), secs(call), given, false);
         // After a default run, by which read stopped.
-        assert_eq!(retry(10, 30, None), (80, 470));
-        assert_eq!(retry(10, 10, Some(320)), (320, 450));
+        assert_eq!(retry(10, 30, None), (80, 500));
+        assert_eq!(retry(10, 10, Some(320)), (320, 460));
         for now in 1..=10 {
             // Another read stopped, then the combined one with the limit
             // carried, each beside the longest combined read.
@@ -6895,9 +6900,9 @@ mod tests {
         // At nine the retry can't carry all 540, and the message names what
         // it does carry.
         let (read, _) = retry(9, 9, Some(540));
-        assert_eq!(read, 473);
+        assert_eq!(read, 464);
         let of = |had| ReadTime { had, retry: read }.advice();
-        assert!(of(140).contains("473 seconds instead of 140"));
+        assert!(of(140).contains("464 seconds instead of 140"));
         assert!(of(530).contains("only if koto is quicker"));
     }
 
