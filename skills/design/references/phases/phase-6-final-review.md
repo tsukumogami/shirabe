@@ -36,9 +36,11 @@ matches:
   line), then run from 6.1.
 - `Proposed` but not committed yet: `git diff --quiet HEAD -- docs/designs/DESIGN-<topic>.md`
   exits non-zero, or the frontmatter `status:` in
-  `git show HEAD:docs/designs/DESIGN-<topic>.md` isn't `Proposed`. Resume at
-  6.6, so the commit and, on a direct run, the push and pull request happen.
-- `Proposed` and committed: skip to step 6.7 (present for approval), with no
+  `git show HEAD:docs/designs/DESIGN-<topic>.md` isn't `Proposed`; or, on a
+  direct run, committed on a branch with unpushed commits or no pull request (a
+  fix from 6.4a was committed and the run stopped before 6.6). Resume at 6.6, so
+  the commit and, on a direct run, the push and pull request happen.
+- `Proposed` and past 6.6: skip to step 6.7 (present for approval), with no
   second jury and no second pull request.
 
 Both `Proposed` rows that go on run step 6.4a's check first and settle what it
@@ -393,7 +395,8 @@ and ends with a fenced block tagged review-verdicts holding a JSON array with
 one {"rule_id", "section", "verdict"} entry per question you judged (verdict
 PASS or FAIL). A question listed with a section, as in rs-057/solution-architecture,
 needs an entry for that section, and one listed without a section needs an
-entry for "document".
+entry for "document". An empty array isn't a verdict: when the change bears on
+none of your questions, give the one closest to it, for "document".
 Return only key findings.
 ```
 

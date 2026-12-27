@@ -36,7 +36,7 @@
 #        up here.
 #     2. one seat's review is missing or can't be read, or lacks the
 #        `approach-changed:` line it needs: that seat alone reviews the design
-#        again.
+#        again. When that holds for both seats, a full round is due.
 #     3. a re-reading reviewer said the fix changed the approach: a full round.
 #     4. a seat's last verdict isn't a pass: that seat re-reads the fix.
 #     5. the text changed since a reviewer last passed it: one reviewer, of
@@ -155,7 +155,7 @@ case "$rc" in
 esac
 awk 'NR == 1 { if ($0 != "---") exit; next } $0 == "---" { closed = 1; exit } END { exit !closed }' "$DOC" \
     || die "$DOC has no frontmatter that can be read: its first and its last line have to be exactly ---"
-jq -jn --rawfile t "$DOC" '$t' 2>/dev/null | cmp -s - "$DOC" || die "$DOC isn't valid UTF-8; fix its encoding"
+jq -jn --rawfile t "$DOC" '$t' | cmp -s - "$DOC" || die "$DOC isn't valid UTF-8; fix its encoding"
 
 # --- reading ------------------------------------------------------------------
 
@@ -214,9 +214,9 @@ design_text() {
 # no such session). Any other answer from koto ends the run undecided.
 fetch() {
     local rc=0
-    "$KOTO" context exists "$SESSION" "$1" >/dev/null 2>&1 || rc=$?
+    "$KOTO" context exists "$SESSION" "$1" >/dev/null || rc=$?
     case "$rc" in
-        0) "$KOTO" context get "$SESSION" "$1" > "$2" 2>/dev/null || die "koto could not read $1 in $SESSION" ;;
+        0) "$KOTO" context get "$SESSION" "$1" > "$2" || die "koto could not read $1 in $SESSION" ;;
         1) return 1 ;;
         *) die "koto could not say whether $SESSION holds $1 (exit $rc)" ;;
     esac
@@ -225,7 +225,7 @@ fetch() {
 # forget <key>: removes a key an earlier review left, or ends the run.
 forget() {
     fetch "$1" "$WORK/old" || return 0
-    "$KOTO" context remove "$SESSION" "$1" >/dev/null 2>&1
+    "$KOTO" context remove "$SESSION" "$1" >/dev/null
     ! fetch "$1" "$WORK/old" || die "koto could not remove the earlier $1"
 }
 
@@ -255,7 +255,7 @@ verdict_of() {
     # -s, since without it jq answers for the last value only, and a block with
     # more than one would hide what the ones before it say.
     if ! jq -s -e 'length == 1 and (.[0] | type == "array" and length > 0 and all(.[];
-            type == "object" and (.rule_id | type) == "string" and (.verdict == "PASS" or .verdict == "FAIL")))' "$WORK/block" >/dev/null 2>&1; then
+            type == "object" and (.rule_id | type) == "string" and (.verdict == "PASS" or .verdict == "FAIL")))' "$WORK/block" >/dev/null; then
         echo unreadable
         return 0
     fi
@@ -341,7 +341,7 @@ EOF
                 ;;
         esac
     done
-    # With no verdict from either, both review the design: a full round.
+    # When both would have to review again alone, that is a full round.
     # shellcheck disable=SC2086 # one word per seat
     [ "$(set -- $MISSING; echo $#)" -lt "$(set -- $SEATS; echo $#)" ] || FULL="${FULL:-$WHY}"
     [ -z "$FULL$MISSING" ] || return 0
@@ -349,7 +349,7 @@ EOF
     ROUND=$(digest "$WORK/round") || exit 2
     if fetch "$STATE_KEY" "$WORK/state"; then
         rc=0
-        jq -e --arg r "$ROUND" '.round == $r and (.rereads | type) == "array"' "$WORK/state" >/dev/null 2>&1 || rc=$?
+        jq -e --arg r "$ROUND" '.round == $r and (.rereads | type) == "array"' "$WORK/state" >/dev/null || rc=$?
         [ "$rc" -le 1 ] || die "the record of the re-reads can't be read; if this stays, set the design to Draft and start again from step 6.1"
     fi
     if [ "$rc" -eq 1 ]; then
@@ -440,7 +440,7 @@ reviewed-text)
         done
         cp "$WORK/text" "$DIR/phase6_$SEAT-reviewed-text.md" || die "cannot write to $DIR"
         forget "research/phase6_$SEAT-review.md"
-        "$KOTO" context add "$SESSION" "research/phase6_$SEAT-reviewed-text.md" --from-file "$WORK/text" >/dev/null 2>&1 \
+        "$KOTO" context add "$SESSION" "research/phase6_$SEAT-reviewed-text.md" --from-file "$WORK/text" >/dev/null \
             || die "koto could not store the text in $SESSION; run this command again"
         if ! same "$WORK/reviewed" "$WORK/text"; then
             differences "$WORK/reviewed" "$WORK/text" "$DIR/phase6_$SEAT-change.md"
@@ -461,7 +461,7 @@ check)
     ;;
 
 accept)
-    command -v shirabe >/dev/null 2>&1 || die "shirabe is not on PATH"
+    command -v shirabe >/dev/null || die "shirabe is not on PATH"
     decide || { say "$DOC was not set to Accepted"; exit 1; }
     STATUS=$(awk 'NR == 1 && $0 != "---" { exit } NR > 1 && $0 == "---" { exit }
                   /^status:/ { sub(/^status:[ \t]*/, ""); sub(/[ \t]+$/, ""); print; exit }' "$DOC") || die "cannot read $DOC"
@@ -556,8 +556,8 @@ record-reread)
             + if $v == "fail" then {from: $from} else {} end]
         | if $v == "pass" then .passed_text = $text else . end' "$WORK/state" > "$WORK/state.new" || die "jq failed"
     # The report goes first: without the state beside it, it is no verdict.
-    "$KOTO" context add "$SESSION" "research/phase6_$SEAT-recheck.md" --from-file "$REPORT" >/dev/null 2>&1 \
-        && "$KOTO" context add "$SESSION" "$STATE_KEY" --from-file "$WORK/state.new" >/dev/null 2>&1 \
+    "$KOTO" context add "$SESSION" "research/phase6_$SEAT-recheck.md" --from-file "$REPORT" >/dev/null \
+        && "$KOTO" context add "$SESSION" "$STATE_KEY" --from-file "$WORK/state.new" >/dev/null \
         || die "koto could not record the re-read in $SESSION; run this command again"
     rm -f "$REPORT" "$READ" "$FROM" "$STARTED" "$DIR/phase6_$SEAT-packet.md" \
         || die "the re-read is recorded, but its files in $DIR can't be removed; remove them, and don't record it again"
