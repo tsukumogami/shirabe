@@ -1079,8 +1079,7 @@ against its chain shape:
    - **koto context keys** this run's scripts write: `repos` (the write set,
      fixed at start), `home_pr` (only from `held-own.sh`'s output), `waiting`,
      `expected_head` (only after a successful push), `judged_head` (the PR's head
-     when `ci_monitor` last judged its tests), `merged_head_unjudged` (the head of a
-     MERGED PR it didn't judge), `cascade_result.json`
+     when `ci_monitor` last judged its tests), `cascade_result.json`
      (only `run-cascade.sh --session`'s own verdict), `merge_verdict`,
      `seen_merged` (the PR the verdict read as MERGED), `confirm_verdict`,
      `reason`, and `step`; on coordinated, `home_repo`,

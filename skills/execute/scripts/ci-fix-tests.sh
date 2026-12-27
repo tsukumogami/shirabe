@@ -228,7 +228,7 @@ if [ -n "$CHILD_FOR" ]; then
 fi
 
 while read -r child step start head; do
-    git rev-list "$start..$head" > "$WORK/stretch" 2>/dev/null || undecided "could not list the commits from $start to $head"
+    git rev-list "$start..$head" > "$WORK/stretch" || undecided "could not list the commits from $start to $head"
     LC_ALL=C awk 'FILENAME == ARGV[1] { covered[$1]; next } !($1 in covered) { exit 1 }' "$WORK/covered" "$WORK/stretch" \
         || undecided "step $step landed with no record of which commits $child counted, and no fix round covers them"
 done < "$WORK/uncounted"
