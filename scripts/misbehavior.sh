@@ -203,13 +203,14 @@
 # correction the finding records. A question to a person that is still open is
 # taken back first, with withdraw. It takes the --reason and --line the close
 # will take, and before it withdraws anything it checks all that would refuse
-# that close, and looks for an answer in koto and on this machine. When it
-# stops part way it names what it already took back, and run again it goes on
-# from there. close and dismiss look again, at every question this run or one
-# it continues raised, open or not; the read's `owed` looks only at koto's
-# history of each and at whether koto still lists the sessions it went to, so
-# it can say closable for a finding they then refuse. Only an answer koto
-# counts, given by a person, is a person's answer. A question that was
+# that close, and looks for an answer in koto, on this machine and in every
+# coordination run, which may still owe koto one. When it stops part way it
+# names what it already took back, and run again it goes on from there. close
+# and dismiss look again, at every question this run or one it continues
+# raised, open or not; the read's `owed` looks only at koto's history of each
+# and at whether koto still lists the sessions it went to, so it can say
+# closable for a finding they then refuse. Only an answer koto counts, given
+# by a person, is a person's answer. A question that was
 # withdrawn, reversed or closed as needing no answer has none; one closed any
 # other way, one holding an answer koto doesn't count, or one that went to a
 # session koto no longer lists, stops the close as `question-unclear`. These
@@ -1923,14 +1924,45 @@ look_at() {
     refuse_ended "$1"
 }
 
+# coordination_runs: leave in $T/coordination.txt the name of every
+# coordination run koto lists. skills/coordinate/scripts/owed-answer.sh keeps
+# an answer koto didn't record on such a run, and coordinate-open.sh beside it
+# gives each one a name of this form. One koto leaves out because it can't
+# read it ends the read. Needs find_session's read of the list.
+RE_COORDINATION_RUN='^coordinate-[a-z0-9-]+-[0-9]{8}T[0-9]{6}Z$'
+coordination_runs() {
+    local s
+    jq -r --arg re "$RE_COORDINATION_RUN" '.[] | objects | .id | strings | select(test($re))' \
+        "$T/klist.json" >"$T/coordination.txt" || die_read "koto session list can't be read"
+    tr ' ' '\n' <"$T/klist.err" | grep -E "$RE_COORDINATION_RUN" >"$T/unlisted.txt"
+    while IFS= read -r s; do
+        grep -qxF -- "$s" "$T/coordination.txt" \
+            || die_read "koto can't read session $s: $(tr '\n' ' ' <"$T/klist.err" | cut -c1-300)"
+    done <"$T/unlisted.txt"
+}
+
+# refuse_owed <identity> <session>: refuse when the session still owes koto an
+# answer to the question. The keys are listed, so that a missing key and a
+# failed read can be told apart.
+refuse_owed() {
+    koto context list "$2" --prefix "coord/owed-answer/$1.json" >"$T/owed.json" 2>"$T/koto.err" </dev/null \
+        || die_read "koto context list $2: $(koto_err)"
+    if holds "the keys of $2" 'if type == "array" then length > 0 else error("no list") end' "$T/owed.json"; then
+        refuse_answered "$1, still to be recorded in session $2"
+    fi
+}
+
 # look_for_answer <identity>: refuse when anything says a person has answered
 # the question, or whether one has can't be told: koto's history of it, an
 # answer shirabe keeps on this machine, or one still owed to koto by this run,
-# a run it continues or a session the question was addressed to. One koto no
-# longer lists refuses the close, since an answer it still owed can't be
-# looked for; one it leaves out because it can't read it ends the read, as any
-# look that fails does. A question another session raised has no identity
-# here, and there is nothing to look at. Needs load_lineage.
+# a run it continues, a session the question was addressed to or any
+# coordination run, since a person may answer in any of them. A run it
+# continues or a session it was addressed to that koto no longer lists refuses
+# the close, since an answer it still owed can't be looked for. Any of them
+# koto leaves out because it can't read it ends the read, as any look that
+# fails does; another session left out has no part in this. A question another
+# session raised has no identity here, and there is nothing to look at. Needs
+# load_lineage.
 look_for_answer() {
     local id=$1 s gone=
     [ -n "$id" ] || return 0
@@ -1945,13 +1977,12 @@ look_for_answer() {
             gone=$s
             continue
         fi
-        # The keys are listed, so that a missing key and a failed read can be told apart.
-        koto context list "$FOUND_NAME" --prefix "coord/owed-answer/$id.json" >"$T/owed.json" 2>"$T/koto.err" </dev/null \
-            || die_read "koto context list $FOUND_NAME: $(koto_err)"
-        if holds "the keys of $FOUND_NAME" 'if type == "array" then length > 0 else error("no list") end' "$T/owed.json"; then
-            refuse_answered "$id, still to be recorded in session $FOUND_NAME"
-        fi
+        refuse_owed "$id" "$FOUND_NAME"
     done <"$T/runs.txt"
+    coordination_runs
+    while IFS= read -r s; do
+        refuse_owed "$id" "$s"
+    done <"$T/coordination.txt"
     [ -n "$gone" ] || return 0
     END=unclear WHY="it went to session $gone, which koto no longer lists"
     refuse_ended "$id"

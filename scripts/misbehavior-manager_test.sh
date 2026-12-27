@@ -330,6 +330,12 @@ is "a withdrawn question that went to a session koto no longer lists: the findin
 kept_open "a withdrawn question that went to a session koto no longer lists" "$GONE" "$N"
 not_settled "a withdrawn question that went to a session koto no longer lists" "$GONE" "$N"
 
+N=$(waiting "Asked while another session was damaged." 000000000017)
+echo "warning: the header of session worker-nine can't be read, so it isn't listed" >"$KFX/sessions.err"
+is "a session of another kind that koto leaves out as unreadable doesn't stop the withdrawal" "withdrawn=1" "$(withdraw "$N")"
+is "a session of another kind that koto leaves out as unreadable doesn't stop the close" \
+    "close=local by=manager at=2026-12-10T12:00:00Z" "$(close "$N")"
+
 # coord-other passed the question up to the person.
 N=$(waiting "Asked, and it was passed up." 000000000016)
 question 000000000016 passed-up
@@ -388,6 +394,31 @@ rm "$KFX/ctx.$OTHER/coord~owed-answer~$RUN_ID~000000000005.json"
 touch "$KFX/unreadable.$OTHER"
 kept_open "a session the question went to that can't be read" 2 "$N"
 rm "$KFX/unreadable.$OTHER"
+# A person may answer in any coordination run, so each one koto lists is asked.
+MIDDLE=coordinate-roadmap-widgets-20261210T080000Z
+LATER=coordinate-roadmap-widgets-20261210T093000Z
+ROOT=coordinate-discipline-releases-20261201T070000Z
+jq --arg m "$MIDDLE" --arg l "$LATER" --arg r "$ROOT" '. + [{id: $m, session_id: "33333333-2222-4333-8444-555555555555"},
+    {id: $l, session_id: "44444444-2222-4333-8444-555555555555"}, {id: $r, session_id: "55555555-2222-4333-8444-555555555555"}]' \
+    <<<"$SESSIONS" >"$KFX/sessions.json"
+question 000000000005 open ".addressees[0].name = \"$MIDDLE\""
+for s in "$LATER:the successor of the one the question went to" "$ROOT:the root, when the question went to one below it"; do
+    mkdir -p "$KFX/ctx.${s%%:*}" && echo '{}' >"$KFX/ctx.${s%%:*}/coord~owed-answer~$RUN_ID~000000000005.json"
+    kept_open "an answer still to be recorded in ${s#*:}" \
+        "person-answered:still to be recorded in session ${s%%:*}" "$N"
+    not_settled "an answer still to be recorded in ${s#*:}" \
+        "person-answered:still to be recorded in session ${s%%:*}" "$N"
+    rm "$KFX/ctx.${s%%:*}/coord~owed-answer~$RUN_ID~000000000005.json"
+done
+touch "$KFX/unreadable.$ROOT"
+kept_open "a coordination run whose keys can't be read" 2 "$N"
+rm "$KFX/unreadable.$ROOT"
+printf '%s\n' "$SESSIONS" >"$KFX/sessions.json"
+question 000000000005
+echo "warning: the header of session $ROOT can't be read, so it isn't listed" >"$KFX/sessions.err"
+kept_open "a coordination run koto leaves out as unreadable" 2 "$N"
+not_settled "a coordination run koto leaves out as unreadable" 2 "$N"
+rm "$KFX/sessions.err"
 question 000000000005 open 'del(.addressees)'
 kept_open "a history that doesn't say whom the question went to" 2 "$N"
 question 000000000005
