@@ -77,7 +77,9 @@ with no way through:
    row says so.** `check-skill-gate.yml`'s `skill-gate` job runs
    `scripts/skill-gate.sh`, which runs `check-skill.sh <skill>` in full once
    for each skill directory the diff touches. Nothing ties a map row to that
-   job, and nothing proves the job covers what the row selects.
+   job, and nothing proves the job covers what the row selects. (The gate has
+   since been split: `skill-gate-suites` and `skill-gate-checks` run the two
+   halves of `check-skill.sh`, and `skill-gate` succeeds only when both did.)
 3. **The template's hosted route is entry-only.** `VERIFICATION=hosted-ci`
    is chosen when the run starts, isn't rebindable, and makes every edge
    that would enter `verification` go to `verification_deferred` instead.
@@ -222,10 +224,11 @@ passed, and a reviewer would have to open each run to learn which.
 
 Resolved inline.
 
-The `check-skill` row runs once per skill. `scripts/skill-gate.sh`, which
-`skill-gate` runs, plans one `check-skill <skill>` line for each skill
-directory a changed path falls under and runs `check-skill.sh <skill>` in
-full for each; it also has a mode that prints the plan without running it.
+The `check-skill` row runs once per skill. `scripts/skill-gate.sh` plans one
+`check-skill <skill>` line for each skill directory a changed path falls under
+and runs `check-skill.sh <skill>` in full for each, split since between the two
+jobs `skill-gate` stands for; it also has a mode that prints the plan without
+running it.
 The coordinate workflow's two jobs split the coordinate suites by engine
 and unit, but trigger on a narrower path list than the row selects from.
 
@@ -734,6 +737,6 @@ so the risk is a pass counted that no run earned.
 - A change to the route's own machinery still has the entry-time hosted CI
   route, chosen when its run starts, and is usually small enough to fit the
   local budget.
-- The skill-gate job runs every touched skill's full suite set at the
-  shared head, which contains each child's selection; the record names the
-  head that was read.
+- The skill-gate job succeeds only when every touched skill's full suite set
+  passed at the shared head, which contains each child's selection; the record
+  names the head that was read.
