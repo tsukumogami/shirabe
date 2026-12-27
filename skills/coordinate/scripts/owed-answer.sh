@@ -391,12 +391,10 @@ fact() {
 }
 
 # save_key <identity> <holder> <state>: the stored retry with this attempt's
-# tries and cause, and a kept answer's root and relay command. `kept` marks one
-# that was ever kept, so that once it is asked again its relay is still read.
+# tries and cause, and a kept answer's root and relay command.
 save_key() {
     jq -c --argjson tries "$TRIES" --arg c "$CAUSE" --arg s "$3" --arg t "$(rd_now)" --arg r "${ROOT:-}" --arg y "${RELAY:-}" \
-        '(if any(.state, $s; . == "kept" or . == "kept_unread") then .kept = true else . end)
-            | .tries = $tries | .cause = $c | .state = $s | .last_try = $t
+        '.tries = $tries | .cause = $c | .state = $s | .last_try = $t
             | if $y != "" then .root = $r | .relay_command = $y else . end' "$T/key.json" > "$T/key.next" \
         && ctx_put "$2" "$(key_of "$1")" "$T/key.next"
 }
@@ -472,17 +470,32 @@ refusal() {
     esac
 }
 
+# private_one <d|-> <path>: 0 when it is a real folder (d) or regular file (-)
+# of this user's that nobody else has any right on.
+private_one() {
+    local mode="" owner=""
+    read -r mode _ owner _ <<< "$(ls -ldn -- "$2" 2> /dev/null)"
+    case "$mode" in "$1"???------*) [ "$owner" = "$(id -u)" ] ;; *) return 1 ;; esac
+}
+
 # relay_left <identity>: what became of the relay of the answer kept for a
 # question that history just read as open. 0: it hasn't run, as far as the
 # records say. 1: it closed nothing, so the owner answers again. 2: that can't
 # be read. CAUSE says why for 1 and 2. LATER is 1 when what is kept came from
-# another prompt than the owed pick, so the owner answered once more. Read from:
+# another prompt than the owed pick, so the owner answered once more, and empty
+# when nothing says which prompt the owed pick came from. Read from:
 #   - the answer's own file, one per question on the machine it was given on:
 #     `ask_again` says why a relay gave the question back
-#     (docs/guides/question-commands.md, --relayed).
+#     (docs/guides/question-commands.md, --relayed). A file shirabe passes
+#     over as if absent says nothing here either. No command says which those
+#     are where no person is attending, so the rule is copied from
+#     crates/shirabe/src/question/kept.rs (read_private and Kept::from_json):
+#     a change there goes here too.
 #   - $T/history.json, where a relay is a settled-on-intent entry whose source
 #     is the prompt the answer came from. One on a question that is still open
-#     wasn't counted, whether or not the file could be marked.
+#     wasn't counted, whether or not the file could be marked. With neither the
+#     file nor the retry to name the prompt, any relay of a prompt's answer
+#     counts as this one's.
 relay_left() {
     local base file mine prompt="" why="" seen=ok
     LATER=0
@@ -492,16 +505,22 @@ relay_left() {
     file="$base/shirabe/kept-answers/${1%%/*}+${1#*/}.json"
     if [ ! -e "$file" ] && [ ! -L "$file" ]; then
         seen=gone
-    elif [ -L "$file" ] || [ ! -f "$file" ] \
-        || ! jq -ce --arg q "$1" 'select(.v == 1 and .identity == $q)' "$file" > "$T/kept.json" 2> /dev/null; then
+    elif [ -L "$file" ] || [ ! -f "$file" ]; then
+        seen=unread
+    elif ! private_one d "${file%/*}" || ! private_one - "$file"; then
+        seen=open
+    elif ! jq -ce --arg q "$1" 'select(.v == 1 and .identity == $q
+            and ([.harness_session, .call, .kept_at] | all(type == "string"))
+            and (.position | type == "number" and . >= 0 and . == floor))' "$file" > "$T/kept.json" 2> /dev/null; then
         seen=unread
     else
         prompt=$(jq -r '"\(.harness_session)/\(.call)/\(.position)"' "$T/kept.json")
-        why=$(jq -r '.ask_again // (if (.reply // "" | tostring | test("[^[:space:]]")) then "" else "no_reply" end) | tostring' "$T/kept.json" | one_line)
-        [ -z "$mine" ] || [ "$prompt" = "$mine" ] || LATER=1
+        why=$(jq -r '(.ask_again | strings | if . == "" then "no reason given" else . end)
+            // (if ((.reply | strings) // "" | test("[^[:space:]]")) then "" else "no_reply" end)' "$T/kept.json" | one_line)
+        if [ -z "$mine" ]; then LATER=""; elif [ "$prompt" != "$mine" ]; then LATER=1; fi
     fi
-    if [ -z "$why" ] && [ -n "${prompt:-$mine}" ] && jq -e --arg l "prompt:${prompt:-$mine}" \
-        'any(.entries[]?; .entry == "settled-on-intent" and .source_link == $l)' "$T/history.json" > /dev/null 2>&1; then
+    if [ -z "$why" ] && jq -e --arg p "${prompt:-$mine}" 'any(.entries[]?; .entry == "settled-on-intent"
+        and (.source_link | strings | if $p == "" then startswith("prompt:") else . == "prompt:" + $p end))' "$T/history.json" > /dev/null 2>&1; then
         why=not_counted
     fi
     case "$why" in
@@ -522,23 +541,27 @@ relay_left() {
     case "$seen" in
         gone) CAUSE="it is not among the answers kept on this machine"; return 2 ;;
         unread) CAUSE="what this machine keeps of it can't be read"; return 2 ;;
+        open) CAUSE="shirabe passes over what this machine keeps of it, since the file or its folder isn't private to this user"; return 2 ;;
     esac
     CAUSE="koto refused it, and it is kept on this machine"
 }
 
 # relayed <identity> <state> <label>: AS, CAUSE and SHOWN, the label the row
-# names, for an answer that was kept and whose question is open. One that is
-# asked again stays so until another answer is kept in its place.
+# names, for an answer that was kept, or is asked again, and whose question is
+# open. One that is asked again stays so until another answer is kept.
 relayed() {
     local was=$CAUSE
     SHOWN=$3
     relay_left "$1"
     case $? in
         0) AS=kept ;;
-        1) AS=ask_again; [ "$LATER" = 0 ] || CAUSE="the one you gave later is not recorded either, since $CAUSE"; return ;;
+        1) AS=ask_again; [ "$LATER" != 1 ] || CAUSE="$GIVEN_LATER is not recorded either, since $CAUSE"; return ;;
         *) AS=kept_unread; [ "$2" != ask_again ] || { AS=ask_again CAUSE=$was; return; } ;;
     esac
-    [ "$LATER" = 0 ] || SHOWN="the one you gave later"
+    # With no prompt to compare, an answer still to be relayed for a question
+    # that was given back is a new one.
+    [ "$LATER:$AS:$2" != :kept:ask_again ] || LATER=1
+    [ "$LATER" != 1 ] || SHOWN=$GIVEN_LATER
 }
 
 # no_history: CAUSE for an answer that was kept, when history failed.
@@ -546,6 +569,8 @@ no_history() { CAUSE="koto's history of the question can't be read ($H_WHY)"; }
 
 # In a row that has to name a choice nothing here knows any more.
 NO_OPTION="its option is not known here"
+# In one whose answer came after the choice it named.
+GIVEN_LATER="the one you gave later"
 
 # row_says <identity> <rows file>: what the row alone says once no retry is
 # stored: WAS its Next line, SAID the choice it names (or nothing), STOOD its
@@ -634,7 +659,7 @@ attempt() {
                 NEXT=$WAS TRIES=null # the count went with the retry
                 AS=$STOOD SHOWN=${SAID:-$NO_OPTION}
                 case "$STOOD:$H_OK" in
-                    kept:1 | kept_unread:1) relayed "$id" "$STOOD" "$SHOWN" ;;
+                    kept:1 | kept_unread:1 | ask_again:1) relayed "$id" "$STOOD" "$SHOWN" ;;
                     kept:0 | kept_unread:0) AS=kept_unread; no_history ;;
                     *:0) NEXT="" TRIES=0; unlock; fact not_verified "no retry is stored for it on $holder"; return ;;
                 esac
@@ -692,19 +717,23 @@ attempt() {
         return
     fi
     state=$(jq -r '.state // ""' "$T/key.json")
-    # One that was kept: the row follows what became of its relay.
-    if jq -e '.state == "kept" or .state == "kept_unread" or (.state == "ask_again" and .kept == true)' "$T/key.json" > /dev/null; then
+    # One that was kept: the row follows what became of its relay. One that is
+    # asked again, whatever for, waits for an answer kept after it.
+    if jq -e '.state == "kept" or .state == "kept_unread" or .state == "ask_again"' "$T/key.json" > /dev/null; then
         ROOT=$(jq -r '.root // ""' "$T/key.json") RELAY=$(jq -r '.relay_command // ""' "$T/key.json")
         relayed "$id" "$state" "$label"
         NEXT=$(next_line "$AS" "$SHOWN")
-        if [ "$(jq -r '"\(.state) \(.next // "")"' "$T/key.json")" != "$AS $NEXT" ] && ! set_state "$id" "$holder" "$AS" "$SHOWN"; then
+        # One asked again for the same cause as before keeps its row, which may
+        # say where the cause is instead of the cause.
+        if [ "$(jq -r '"\(.state) \(.cause // "")"' "$T/key.json")" != "ask_again $CAUSE" ] \
+            && [ "$(jq -r '"\(.state) \(.next // "")"' "$T/key.json")" != "$AS $NEXT" ] && ! set_state "$id" "$holder" "$AS" "$SHOWN"; then
             unlock; fact not_verified "its Work row could not be rewritten"; return
         fi
         unlock; fact "$AS"; return
     fi
     # A stopped answer: nothing runs, but for the agent's own reading.
     case "$state" in
-        ask_again | closed) NEXT=$(next_line "$state" "$label"); unlock; fact "$state"; return ;;
+        closed) NEXT=$(next_line closed "$label"); unlock; fact closed; return ;;
         needs_reading) [ "$JSON" = 0 ] || { NEXT=$(next_line needs_reading "$label"); unlock; fact needs_reading; return; } ;;
         *) [ -z "$THROUGH" ] || { unlock; fact not_verified "--unrelated-through is only for an answer waiting on what was typed since, and this one is ${state:-owed}; nothing was run"; return; } ;;
     esac
@@ -784,7 +813,7 @@ asking() {
         printf '  The new question names %s and says: "You typed a reply%s before, and that could not be recorded." Ask the owner to give it again, and never say or suggest that the first reply counts already.\n' "$1" "${when:+ on $when}"
         return
     fi
-    [ -n "$2" ] || return 0
+    [ -n "$2" ] && [ "$2" != "$GIVEN_LATER" ] || return 0
     printf '  The new question names %s and says: "You chose %s%s before, and that could not be recorded." Offer %s first, and never say or suggest that the first choice counts already.\n' \
         "$1" "$2" "${when:+ on $when}" "$2"
 }

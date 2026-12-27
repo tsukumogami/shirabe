@@ -106,8 +106,9 @@ fresh() { db_init; seed_session "$SR" "$(record_json roadmap plugin-system)"; rm
 # What the answer command and the relay leave of a refused pick of QA on this
 # machine and in koto (docs/guides/question-commands.md, --relayed).
 kept_path() { printf '%s/shirabe/kept-answers/%s.json' "${XDG_STATE_HOME:-$HOME/.local/state}" "$(printf '%s' "$QA" | tr '/' '+')"; }
-kept_here() { # kept_here <ask_again, JSON> [jq]: the pick's file, as shirabe writes it
-    mkdir -p "$(dirname "$(kept_path)")"
+kept_here() { # kept_here <ask_again, JSON> [jq]: the pick's file, as shirabe writes it: private, in a private folder
+    mkdir -p "$(dirname "$(kept_path)")" && chmod 700 "$(dirname "$(kept_path)")"
+    : > "$(kept_path)" && chmod 600 "$(kept_path)"
     jq -nc --arg q "$QA" --argjson a "$1" '{v: 1, identity: $q, harness_session: "h-owner", call: "c1", position: 1, prompt: "h-owner/c1/1",
         reply: "yes", kept_at: "2026-09-20T10:00:05Z", check: "time", message: "koto refused it", ask_again: $a} | '"${2:-.}" > "$(kept_path)"
 }
@@ -454,6 +455,14 @@ keep
 kept_here null '.reply = null'
 f=$(retry)
 says "a kept entry that holds no reply asks for the answer again" ask_again "$AGAIN_ROW" "holds no reply"
+keep
+kept_here null '.reply = 5'
+f=$(retry)
+says "  ... and so does one whose reply isn't text, as shirabe reads it" ask_again "$AGAIN_ROW" "holds no reply"
+keep
+kept_here 5
+f=$(retry)
+says "  ... while an ask_again that isn't text says nothing" kept "$KEPT_ROW"
 
 # Given again in a new prompt, and kept again: that one's relay is due.
 keep
@@ -467,6 +476,19 @@ uncounted '.entries[1].source_link = "prompt:h-owner/c2/1"'
 f=$(retry)
 says "  ... and is asked for again when koto doesn't count that one" ask_again "$AGAIN_ROW" "the one you gave later is not recorded either, since koto did not count"
 
+# A row asked again for another reason: the later answer is kept all the same.
+owe
+refusal records '{cause_kind: "refused"}'
+owner > /dev/null
+f=$(retry)
+says "an answer koto refused for good is asked for again" ask_again "$AGAIN_ROW" "the refusal for records"
+kept_here null '.call = "c2" | .reply = "no"'
+f=$(retry)
+says "  ... until a later one is kept" kept "nothing to do: your answer (the one you gave later) is kept on this machine"
+kept_here '"not_counted"' '.call = "c2" | .reply = "no"'
+f=$(retry)
+says "  ... and again when koto doesn't count that one" ask_again "$AGAIN_ROW" "the one you gave later is not recorded either"
+
 echo "== a kept answer's relay that can't be read =="
 keep
 rm -f "$(kept_path)"
@@ -477,6 +499,44 @@ eq "  ... and isn't asked again from here" "1 kept_unread" "$? $(key "$QA" | jq 
 kept_here null
 f=$(retry)
 says "  ... until it can be read" kept "$KEPT_ROW"
+# Every reason shirabe has for passing over a file (kept.rs, read_private and
+# from_json): it then offers the question to the owner again.
+for c in '.v = 2' '.v = "1"' 'del(.v)' '.identity = "raiser-a/000000000007"' 'del(.identity)' 'del(.harness_session)' \
+    'del(.call)' '.call = 1' 'del(.position)' '.position = -1' '.position = 1.5' '.position = "1"' 'del(.kept_at)'; do
+    keep
+    kept_here null "$c"
+    f=$(retry)
+    says "a kept answer with $c, which shirabe passes over, leaves it unknown" kept_unread "$UNREAD_ROW" "can't be read"
+done
+passed_over() { # passed_over <name>: the kept file isn't one shirabe takes, and is again once it's put right
+    f=$(retry)
+    says "$1 leaves it unknown" kept_unread "$UNREAD_ROW" "shirabe passes over"
+}
+for m in 640 604; do
+    keep
+    chmod "$m" "$(kept_path)"
+    passed_over "a kept file with mode $m"
+done
+for m in 750 701; do
+    keep
+    chmod "$m" "$(dirname "$(kept_path)")"
+    passed_over "a kept file in a folder with mode $m"
+done
+chmod 700 "$(dirname "$(kept_path)")"
+f=$(retry)
+says "  ... until both are private again" kept "$KEPT_ROW"
+keep
+mv "$(dirname "$(kept_path)")" "$T/kept-elsewhere" && ln -s "$T/kept-elsewhere" "$(dirname "$(kept_path)")"
+passed_over "a link in place of its folder"
+keep
+mkdir -p "$T/other-user"
+printf '#!/bin/sh\necho 4242\n' > "$T/other-user/id" && chmod +x "$T/other-user/id"
+f=$(PATH="$T/other-user:$PATH" retry)
+says "a kept file of another user's leaves it unknown" kept_unread "$UNREAD_ROW" "shirabe passes over"
+keep
+rm -f "$(kept_path)" && mkdir "$(kept_path)"
+f=$(retry)
+says "a folder in place of the kept file leaves it unknown" kept_unread "$UNREAD_ROW" "can't be read"
 for c in 'not json' '{"v":2,"ask_again":null}' '{"v":1,"identity":"raiser-a/000000000007","reply":"yes","ask_again":null}'; do
     keep
     printf '%s\n' "$c" > "$(kept_path)"
@@ -527,7 +587,48 @@ f=$(retry)
 says "  ... and when the history can't be read" not_verified "$UNREAD_ROW" "koto could not read the question"
 uncounted
 f=$(retry)
-says "its relay not counted: asked for again" ask_again "answer it again: your earlier choice (yes) could not be recorded: " "koto did not count"
+AGAIN_ALONE="answer it again: your earlier choice (yes) could not be recorded: "
+says "its relay not counted: asked for again" ask_again "$AGAIN_ALONE" "koto did not count"
+rm -f "$(kept_path)"
+f=$(retry)
+says "  ... and still, with nothing kept" ask_again "$AGAIN_ALONE" "koto did not count"
+kept_here '"unsure_reply"' '.call = "c2"'
+f=$(retry)
+says "  ... and with another answer given back already" ask_again "$AGAIN_ALONE" "koto did not count"
+kept_here null '.call = "c2" | .reply = "no"'
+chmod 640 "$(kept_path)"
+f=$(retry)
+says "  ... and with one shirabe passes over" ask_again "$AGAIN_ALONE" "koto did not count"
+chmod 600 "$(kept_path)"
+f=$(retry)
+LATER_ROW="nothing to do: your answer (the one you gave later) is kept on this machine, and the root of the question tree closes the question with it"
+says "given again and kept again: waits on that one's relay" kept "$LATER_ROW"
+f=$(retry)
+says "  ... and the next attempt too" kept "$LATER_ROW"
+uncounted '.entries[1].source_link = "prompt:h-owner/c2/1"'
+f=$(retry)
+says "  ... and is asked for again when koto doesn't count that one" ask_again "answer it again: " "koto did not count"
+
+# Both happened before the row was read once: the second answer took the
+# first one's place, and its relay closed nothing either.
+alone() { # alone: the kept pick of keep, its stored retry gone
+    keep
+    koto context remove "$SR" "coord/owed-answer/$QA.json" > /dev/null 2>&1
+}
+alone
+kept_here null '.call = "c2" | .reply = "no"'
+uncounted '.entries[1].source_link = "prompt:h-owner/c2/1"'
+f=$(retry)
+says "a second answer koto doesn't count either, read at once" ask_again "$AGAIN_ALONE" "koto did not count"
+alone
+kept_here '"not_counted"' '.call = "c2" | .reply = "no"'
+f=$(retry)
+says "  ... or given back in its file" ask_again "$AGAIN_ALONE" "koto did not count"
+alone
+uncounted
+rm -f "$(kept_path)"
+f=$(retry)
+says "an uncounted relay is read with the kept file gone" ask_again "$AGAIN_ALONE" "koto did not count"
 
 echo "== a key refusal that carries the retry =="
 fresh
