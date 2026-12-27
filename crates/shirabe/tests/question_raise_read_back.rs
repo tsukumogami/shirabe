@@ -124,7 +124,8 @@ fn a_content_write_that_printed_nothing_is_withdrawn() {
     let s = Standin::new();
     s.write("blank", "decisions content write\n");
     let out = raise(&s);
-    assert_ne!(out.status.code(), Some(EXIT_LEFT_OPEN), "{out:?}");
+    assert_eq!(out.status.code(), Some(4), "{out:?}");
+    assert_eq!(json(&out.stdout)["error"]["withdrawn"], json!(true));
     assert_eq!(withdrawals(&s), 1, "{:?}", s.log());
     assert_eq!(count(&s, READ), 0, "{:?}", s.log());
 }

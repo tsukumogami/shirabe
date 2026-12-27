@@ -51,8 +51,8 @@
 #   open-fleet/<x>     the same for one position, ahead of open-fleet.json
 #   history/<key>      the JSON `decisions history <identity>` prints
 #   content/<key>      the bytes `decisions content read <identity>` prints
-#   write-unnamed      `decisions content write` answers without `question`
 #   other-content      the bytes it prints instead, whatever the identity
+#   write-unnamed      `decisions content write` answers without `question`
 #   answer.json        the JSON `decisions answer` (not a withdrawal) prints
 #   precedent.json     the JSON `decisions precedent` prints; with --label,
 #                      precedent/<label>.json when it exists (default: none)
@@ -80,8 +80,11 @@
 #                      answers as usual; the first matching line counts
 #   blank              one line per call prefix that prints nothing and exits
 #                      0, "<prefix>" for every call or "<prefix>|<n>" for its
-#                      first <n>, after which it answers as usual
-#   blanked-<line>     written by the stand-in: how many the line has blanked
+#                      first <n>, after which it answers as usual;
+#                      "<prefix>|after <n>" answers the first <n> as usual
+#                      and blanks the rest
+#   blanked-<line>     written by the stand-in: how many calls the line matched
+#                      before it stopped counting
 #   meet               one line per call prefix whose calls wait for each
 #                      other, "<prefix>|<n>": a call waits until <n> calls of
 #                      that prefix are running at once, and from then on every

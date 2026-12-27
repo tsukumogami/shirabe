@@ -587,13 +587,16 @@ just recorded, with a reason naming the failed write, and exits 4.
 
 When the read-back fails, `raise` reads once more, unless the first read ran
 past its time bound. If the content still can't be read, the question is open
-and `raise` exits 11 (`code: raised_unconfirmed`) with its identity. Don't raise
+and `raise` exits 11 (`code: raised_unconfirmed`) with its identity. `error`
+also holds its `session` and `id`, and `about` and `key_unchecked` when they
+apply. Don't raise
 it again: without `--key`, nothing ties the second question to the first, so
 look for the open one with `shirabe question pending` first. With `--key`, a
 second raise is refused and names it. `pending` lists it under
 `unread_questions` until its content can be read. If it's still there later,
 read it again; don't withdraw it for that. `provisional --review` exits 11 the
-same way, and keeps the attempt its question rests on.
+same way, and keeps the attempt its question rests on, which `error` names in
+`entry` and `attempt`.
 
 Content that reads back different is withdrawn, with exit 5
 (`code: content_mismatch`). So is content koto refuses to print because it
