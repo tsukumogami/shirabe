@@ -470,18 +470,18 @@ untracked_print() {
                    "([A-Za-z0-9][A-Za-z0-9_-]*/[A-Za-z0-9_.-]+)#([1-9][0-9]*)(?![0-9])",
                    "(?:(?<=--)|(?<=_))([A-Za-z0-9]+(?:-[A-Za-z0-9]+)*/[A-Za-z0-9_.-]+)#([1-9][0-9]*)(?![0-9])"; "g")]
             | sort_by(.offset)[] | {repo: (.captures[0].string | lc), number: .captures[1].string};
-        # A number as pick writes it; jq keeps the text of a 20.0.
-        def whole: type == "number" and (tostring | test("^[0-9]+$"));
         $all[0] as $rows
         # The run repositories, {lower case: as the record writes it}.
         | ([($rows[] | .repo // ""), ($host | rtrimstr("\n"))] | map(select(. != "") | {key: lc, value: .}) | from_entries) as $scope
         | ([$rows[] | linked | values | key(.repo; .number)]) as $held
-        # Every key in the text of the lists: a parsed object no longer shows
-        # that a repository was there twice.
-        | ([$open | match("\"([^\"\\\\]+)\"\\s*:"; "g").captures[0].string | lc]) as $keys
-        | ($open | json | if type == "object" then with_entries(.key |= lc
-              | select(.key as $k | [$keys[] | select(. == $k)] | length == 1)
-              | select(.value | type == "object" and (.at | whole) and (.open | type) == "array" and all(.open[]; whole))
+        # An entry counts when the text gives its repository once and in the
+        # shape pick writes. The text is asked, since a parsed list no longer
+        # shows a key that was there twice, nor in every jq a 20.0. pick
+        # escapes nothing, so text with a backslash is not its own.
+        | ([$open | match("\"([^\"]+)\"\\s*:"; "g").captures[0].string | lc]) as $keys
+        | ([$open | match("\"([^\"]+)\"\\s*:\\s*\\{\\s*\"at\"\\s*:\\s*[0-9]+\\s*,\\s*\"open\"\\s*:\\s*\\[\\s*(?:[1-9][0-9]*\\s*(?:,\\s*[1-9][0-9]*\\s*)*)?\\]\\s*\\}"; "g").captures[0].string | lc]) as $good
+        | ($open | json | if type == "object" and ($open | contains("\\") | not) then with_entries(.key |= lc
+              | select(.key as $k | ([$keys[] | select(. == $k)] | length == 1) and ($k | IN($good[])))
               | .value.open |= map(tostring)) else {} end) as $lists
         | ($aside | json | if type == "array" then map(select(type == "object" and (.worker | type) == "string"
               and (.repo | type) == "string" and (.number | type) == "number") | "\(.worker) \(key(.repo; .number))") else [] end) as $aside

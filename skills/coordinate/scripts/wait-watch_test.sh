@@ -1305,12 +1305,16 @@ for bad in '{"acme/widgets": {"at": 999, "open": [12, 20.0]}}' '{"acme/widgets":
     '{"acme/widgets": {"at": 999, "open": [12, 20]}, "ACME/Widgets": {"at": 999, "open": [12]}}' \
     '{"ACME/Widgets": {"at": 999, "open": [12]}, "acme/widgets": {"at": 999, "open": [12, 20]}}' \
     '{"acme/widgets": {"at": 999, "open": [12, 20]}, "ACME/Widgets": 3}' \
-    '{"acme/widgets": {"at": 999, "open": [12, 20]}, "acme/widgets": {"at": 999, "open": [12]}}'; do
+    '{"acme/widgets": {"at": 999, "open": [12, 20]}, "acme/widgets": {"at": 999, "open": [12]}}' \
+    '{"acme/widgets": {"at": 999, "open": [12, 20]}, "acme\/widgets": {"at": 999, "open": [12]}}' \
+    '{"acme/widgets": {"at": 999, "open": [12, 20], "open": [12]}}' '{"x": {"acme/widgets": {"at": 999, "open": [12]}}}'; do
     printf '%s' "$bad" | koto context add "$S" coord/open_prs.json
     eq "a list pick doesn't write hides nothing: $bad" "$B20$B7" "$(untracked)"
 done
 printf '%s' '{"acme/gadgets": {"at": 999, "open": [90.0]}, "acme/widgets": {"at": 999, "open": [20]}}' | koto context add "$S" coord/open_prs.json
 eq "  ... and leaves another repository's list good" "$B20" "$(untracked)"
+lists '{"acme/gadgets": [], "acme/widgets": []}'
+eq "  ... and an empty list pick wrote hides every name" "$NONE" "$(untracked)"
 
 # A log that can't be read: a coord-log.sh that fails its evidence read beside the real scripts.
 on "$ALPHA" "$BETA"
