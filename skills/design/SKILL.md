@@ -394,7 +394,8 @@ or Complex label alone.
 **Under `/scope`.** When `/scope`'s dispatch key names `design` (the
 Resume Logic's first row), `/design` still reaches its own Phase 6 verdict
 (6.7) and makes its own status transition (6.8, through `accept-design.sh`,
-which refuses while a reviewer's last verdict isn't a pass), and skips everything that
+which refuses while a reviewer's last verdict isn't a pass or the text changed
+after it), and skips everything that
 publishes or routes, which `/scope` owns: no push, no pull request, no
 branch creation, no cleanup commit, and no routing prompt -- the complexity
 assessment and its Plan or Approve question above are not asked. Control

@@ -168,6 +168,7 @@ approve
 ok "a failed re-read is refused, and counted" eval '! status_is Accepted && said "failed re-reads: 1"'
 edit 50 60
 reread security no rs-052:PASS
+ok "  and the next packet holds that report, not the first one" eval 'grep -qF "rs-052" "$WORKDIR/packet" && ! grep -qF "rs-051" "$WORKDIR/packet"'
 BEFORE=$(dct_key "$S" "$ARCH" | cksum)
 approve; RC=$?
 ok "after that reviewer passes the fix the design is Accepted, with no new verdict from the other" \
@@ -340,6 +341,43 @@ alone security no rs-051:PASS
 for f in review reviewed-text; do dct_put "$S" "research/phase6_security-$f.md" < "$D/phase6_security-$f.md"; done
 run check --topic t; RC=$?
 ok "a lone review ingested late counts for the text it read, not a newer one" eval '[ "$RC" -eq 1 ] && said "in: Solution Architecture"'
+
+design neither
+round PASS PASS
+rm "$STUB_KOTO_DIR/s/$S/research_phase6_architecture-review.md" "$STUB_KOTO_DIR/s/$S/research_phase6_security-review.md"
+run check --topic t; RC=$?
+ok "no verdict from either reviewer: a full round, though the text is on record" \
+    eval '[ "$RC" -eq 1 ] && said "next: both reviewers" && ! said "alone"'
+
+design replaced
+round PASS FAIL
+edit 100 200
+reread security no rs-052:PASS
+run check --topic t; RC=$?
+echo "Another text." | dct_put "$S" "$TEXT"
+ok "a re-read counts only beside the text its round read" eval '[ "$RC" -eq 0 ] && ! run check --topic t'
+round PASS FAIL
+edit 200 300
+reread security no rs-052:PASS
+run check --topic t; RC=$?
+review rs-051:FAIL rs-052:PASS | dct_put "$S" "$SEC"
+ok "  and beside the reviews it answers" eval '[ "$RC" -eq 0 ] && ! run check --topic t && said "the security reviewer failed the design (rs-051)"'
+
+design two-sections
+round PASS PASS
+two() { printf '```review-verdicts\n[{"rule_id": "rs-052", "section": "solution-architecture", "verdict": "%s"},\n {"rule_id": "rs-052", "section": "security-considerations", "verdict": "FAIL"}]\n```\n' "$1"; }
+two FAIL | dct_put "$S" "$SEC"
+D="$WORKDIR/two-sections"; mkdir -p "$D"
+edit 100 200
+run start-reread --topic t --seat security --dir "$D"
+ok "a question failed in two sections is listed for each" \
+    grep -qx "rs-052/security-considerations rs-052/solution-architecture" "$D/phase6_security-packet.md"
+{ echo "approach-changed: no"; two PASS | sed '3d; s/},$/}]/'; } > "$D/phase6_security-recheck.md"
+run record-reread --topic t --seat security --dir "$D"; RC=$?
+ok "  and a pass on one of them doesn't clear the other" \
+    eval '[ "$RC" -eq 1 ] && said "failed rs-052/security-considerations before" && ! run check --topic t'
+{ echo "approach-changed: no"; two PASS | sed 's/FAIL/PASS/'; } > "$D/phase6_security-recheck.md"
+ok "  while a pass on both does" eval 'run record-reread --topic t --seat security --dir "$D" && run check --topic t'
 
 design not-alone
 round PASS FAIL

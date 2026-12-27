@@ -223,7 +223,8 @@ cycles`, discuss the findings with the user as significant rework (under `--auto
 
 Once what follows the review is decided, record it as telemetry: `proceed`
 when nothing needed changing, `fix_and_proceed` for applied changes that keep
-the approach (a reviewer still reads them, at 6.4a),
+the approach (a reviewer still reads them, at 6.4a, and that reviewer's answer
+on the approach is the one that counts),
 `loop_back` for rework in an earlier phase, `rerun` for a fresh review, `stop`
 when the design goes no further. A fix that changes the approach is a `rerun`:
 both reviewers read the design again.
@@ -389,7 +390,8 @@ Write your analysis to <reread-dir>/phase6_<seat>-recheck.md, and nowhere
 else. It holds one line "approach-changed: yes" or "approach-changed: no",
 and ends with a fenced block tagged review-verdicts holding a JSON array with
 one {"rule_id", "section", "verdict"} entry per question you judged (verdict
-PASS or FAIL).
+PASS or FAIL). A question listed with a section, as in rs-057/solution-architecture,
+needs an entry for that section.
 Return only key findings.
 ```
 
@@ -554,7 +556,8 @@ recommended verdict: <verdict>".
    On exit 1 the design stays `Proposed`. Settle what the output names through
    6.4a, committing any fix, and run it again. When the design's text changed
    since the approval, go back to 6.7 first: the approval was for the older
-   text. Never edit the status by hand.
+   text. On exit 2 it couldn't decide: fix what it names and run it again.
+   Never edit the status by hand.
 2. Commit: `docs(design): accept design for <topic>`
 3. **Remove blocking label from source issue.** Skip if there is no source issue.
    Check your project's label vocabulary (CLAUDE.md `## Label Vocabulary`) for

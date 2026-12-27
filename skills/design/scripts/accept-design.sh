@@ -137,7 +137,8 @@ WORK=$(mktemp -d "${TMPDIR:-/tmp}/accept-design.XXXXXX") || die "cannot create a
 trap 'rm -rf "$WORK"' EXIT
 trap 'exit 2' INT TERM HUP
 
-# None of these can be compared: jq, which keeps the texts, replaces bytes
+# None of these can be compared: a CR hides the frontmatter's end, headings and
+# status lines from the comparison, jq, which keeps the texts, replaces bytes
 # that aren't UTF-8, and without the frontmatter's exact last line the whole
 # design would count as frontmatter and no edit would show.
 ! LC_ALL=C grep -q "$(printf '\r')\$" "$DOC" || die "$DOC has CRLF line endings; save it with LF ones"
@@ -190,8 +191,12 @@ forget() {
     ! fetch "$1" "$WORK/old" || die "koto could not remove the earlier $1"
 }
 
-# verdict_of <report> <failed-ids-out>: prints pass, fail or unreadable, and
-# writes the ids of the questions the report failed. A block the file opens
+# jq: a block entry's question, with its section unless that is the document,
+# since a question can fail in one section and pass in another.
+QUESTION='def question: .rule_id + (if (.section // "document") == "document" then "" else "/\(.section)" end);'
+
+# verdict_of <report> <failed-out>: prints pass, fail or unreadable, and
+# writes the questions the report failed. A block the file opens
 # last and never closes is unreadable, even with a complete one before it, and
 # so is one with another fence or verdict after its last block: that may be the
 # real one, written wrong.
@@ -207,7 +212,7 @@ verdict_of() {
         echo unreadable
         return 0
     fi
-    jq -r '[.[] | select(.verdict == "FAIL") | .rule_id] | unique[]' "$WORK/block" > "$2"
+    jq -r "$QUESTION"'[.[] | select(.verdict == "FAIL") | question] | unique[]' "$WORK/block" > "$2"
     if [ -s "$2" ]; then echo fail; else echo pass; fi
 }
 
@@ -231,7 +236,7 @@ touched() {
 
 # load: fills $WORK/text (the design now), $WORK/state, and per seat
 # $WORK/<seat>.first and $WORK/<seat>.last (the round's verdict and the seat's
-# last one) and $WORK/<seat>.failed (the ids the last one failed). FULL is why
+# last one) and $WORK/<seat>.failed (the questions the last one failed). FULL is why
 # a full round is due, empty when none is. MISSING holds the seats that have to
 # review again alone, for want of a verdict or of an `approach-changed:` line
 # they owe, and WHY what is wrong with each; the re-reads aren't loaded then.
@@ -278,6 +283,7 @@ EOF
                 ;;
         esac
     done
+    # With no verdict from either, both review the design: a full round.
     # shellcheck disable=SC2086 # one word per seat
     [ "$(set -- $MISSING; echo $#)" -lt "$(set -- $SEATS; echo $#)" ] || FULL="${FULL:-$WHY}"
     [ -z "$FULL$MISSING" ] || return 0
@@ -464,7 +470,7 @@ record-reread)
         say "refused: the $SEAT reviewer's file holds no review-verdicts block that can be read; nothing was recorded"
         exit 1
     fi
-    jq -r '.[].rule_id' "$WORK/block" | sort -u > "$WORK/answered"
+    jq -r "$QUESTION"'.[] | question' "$WORK/block" | sort -u > "$WORK/answered"
     UNANSWERED=$(sort -u "$WORK/$SEAT.failed" | comm -23 - "$WORK/answered" | paste -sd ' ' -)
     if [ -n "$UNANSWERED" ]; then
         say "refused: the $SEAT reviewer failed $UNANSWERED before and gave no verdict on it now; nothing was recorded"
