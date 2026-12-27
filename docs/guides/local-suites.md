@@ -57,7 +57,8 @@ holds, and the agent runs the suite or adds `local_suites`:
   verification or hosted CI has to pass.
 - `none_needed`: the change has no suite to run, and `rationale` says why.
 
-Neither counts as a pass, and neither covers a suite that failed. A failure stands
+Neither counts as a pass, and neither covers a suite that failed. A suite that failed
+or still runs holds `implementation_status: verification_rerun` too. A failure stands
 until the same command ends with 0; stopping it doesn't clear it. If its script is
 gone, from the checkout and from HEAD, it's left out only when another suite passed
 at HEAD. A program given by name alone, a script outside the checkout, one that ran
@@ -67,7 +68,8 @@ A suite that also fails without the change is the exception. Run the same comman
 with `--run <koto session> --base` in a git checkout of the base commit (an exported
 copy doesn't count). When it ends there with the same exit code,
 `left_to_verification` goes on, with a `rationale` that says which failure it is. A
-mistyped command that failed is cleared the same way.
+mistyped command that failed is cleared the same way. On any other content, a run with
+`--base` counts like one without it.
 
 `red-first.sh` makes the same check itself. A red or a green it didn't start is
 exit 75 and isn't recorded.

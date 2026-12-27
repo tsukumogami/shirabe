@@ -114,6 +114,13 @@ for system in Darwin Linux; do
     has "$system, a load that can't be read: says it counts as too high" "counts as too high" "$OUT"
 done
 suite_load_system Darwin
+# Another script can ask without starting anything.
+# shellcheck disable=SC2016 # the inner shell's
+room='. "$1/suite-start-lib.sh" || exit 9; suite_start_room; echo "$?|$SS_WHY"'
+for want in "3.99 0|" "4.00 1|load" "none 1|load-unreadable"; do
+    suite_load_set "${want%% *}"
+    eq "the check alone, load ${want%% *} with a limit of 4" "${want#* }" "$(bash -c "$room" bash "$HERE")"
+done
 
 suite_load_set 17.5
 run above -- true
@@ -633,6 +640,8 @@ run b5 -- sh flip_test.sh
 check b5
 eq "check, a base run that was stopped: holds" 1 "$RC"
 run b6 --base -- sh flip_test.sh
+check b6
+eq "check, a failed base run on the change's content alone: holds" 1 "$RC"
 run b6 -- sh flip_test.sh
 check b6
 eq "check, a base run on the change's content: holds" 1 "$RC"

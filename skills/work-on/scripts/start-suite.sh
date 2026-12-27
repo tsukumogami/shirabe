@@ -28,6 +28,7 @@
 #          state reads it through check. --base marks a run on the base
 #          commit's content, made to show that a suite fails without the
 #          change too. It never counts as a pass or as a failure of the change.
+#          A run marked so on any other content counts as if it weren't.
 #   check  run by koto, as the local_suites_passed gate of /work-on's
 #          implementation state. Takes the results recorded for the run, a
 #          command in one directory of the checkout at a time, and compares
@@ -391,10 +392,11 @@ cmd_check() {
     fi
     # shellcheck disable=SC2016 # jq's variable
     out=$(jq -r -s --arg since "$since" --arg base "$base_tree" '
+        def on_base: .base and $base != "" and .tree == $base;
         map(select($since == "" or .started_at[0:19] >= $since))
         | group_by([.prefix, .command])[]
-        | (map(select(.base and .outcome == "ended" and $base != "" and .tree == $base and .changed != true)) | last) as $before
-        | map(select(.base | not)) | select(length > 0)
+        | (map(select(on_base and .outcome == "ended" and .changed != true)) | last) as $before
+        | map(select(on_base | not)) | select(length > 0)
         | (map(select(.outcome != "not-started")) | last) as $ran
         | (map(select(.outcome == "ended")) | last) as $ended
         # A failure stands until the command ends with 0. A start after it may
