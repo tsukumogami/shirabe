@@ -279,6 +279,26 @@ trap 'rm -rf "$T"' EXIT
 
 mjq() { jq -L "$LIB" "$@"; }
 
+# holds <what> <jq arguments>...: 0 when jq prints true and 1 when it prints
+# false. Anything else, a jq that fails included, ends the read, so a value
+# that can't be read is never taken for a no.
+holds() {
+    local what=$1 v
+    shift
+    v=$(mjq "$@" 2>/dev/null) || v=
+    case "$v" in true) return 0 ;; false) return 1 ;; esac
+    die_read "$what can't be read"
+}
+
+# count_of <what> <jq arguments>...: sets COUNT to the whole number jq prints;
+# anything else ends the read.
+count_of() {
+    local what=$1
+    shift
+    COUNT=$(mjq "$@" 2>/dev/null) || COUNT=
+    [[ $COUNT =~ ^[0-9]+$ ]] || die_read "$what can't be read"
+}
+
 sha256_file() {
     if command -v shasum >/dev/null 2>&1; then
         shasum -a 256 "$1" | cut -d' ' -f1
@@ -584,8 +604,8 @@ in_lineage() { awk -F'\t' -v r="$1" '$1 == r || $2 == r { f = 1 } END { exit !f 
 # load_lineage.
 own_finding() {
     local ref h=${CLAUDE_CODE_SESSION_ID:-}
-    [ "$(jq -r '.finding.self_opened // false' "$1")" != true ] || return 0
-    ref=$(jq -r '.finding.subject.ref // ""' "$1")
+    ! holds "whom the finding is about" '.finding.self_opened == true' "$1" || return 0
+    ref=$(jq -r '.finding.subject.ref // ""' "$1") || die_read "whom the finding is about can't be read"
     if [ -n "$ref" ]; then
         ! in_lineage "$ref" || return 0
         [ -z "$h" ] || [ "$(hash16 "$h")" != "$ref" ] || return 0
@@ -668,7 +688,7 @@ answer_choice() {
 question_state() {
     local ask=$1 out=$3 q ref qid as aid answered open
     echo '{"state": "unbound"}' >"$out"
-    q=$(jq -r '.question // ""' "$ask")
+    q=$(jq -r '.question // ""' "$ask") || die_read "a question to a person can't be read"
     [ "$(jq -r '.outcome // ""' "$ask")" = raised ] && [[ $q =~ ^[0-9a-f]{16}/[0-9]{12}$ ]] || return 0
     ref=${q%/*} qid=${q#*/}
     find_raiser "$ref" "$2"
@@ -690,7 +710,7 @@ question_state() {
     valid_session "$as" && [[ $aid =~ ^[0-9]{12}$ ]] || return 0
     koto decisions show "$as" "$aid" >"$T/pshow.json" 2>"$T/koto.err" </dev/null \
         || die_read "koto decisions show $as $aid: $(koto_err)"
-    if [ "$(jq -r '.decision.decider.kind // ""' "$T/pshow.json")" = person ]; then
+    if holds "answer $as/$aid" '.decision.decider.kind == "person"' "$T/pshow.json"; then
         jq '.answered = true' "$out" >"$out.tmp" && mv "$out.tmp" "$out"
     fi
     answer_raiser "$T/pshow.json" "$ref"
@@ -706,7 +726,8 @@ question_state() {
 # finding's view starts at the reopening, so earlier questions aren't in it.
 person_questions() {
     local n i=0
-    n=$(jq '[ (.asks // [])[] | select(.to == "person") ] | length' "$1")
+    count_of "the questions to a person" '[ (.asks // [])[] | select(.to == "person") ] | length' "$1"
+    n=$COUNT
     echo '[]' >"$2"
     while [ "$i" -lt "$n" ]; do
         jq --argjson i "$i" '[ .asks[] | select(.to == "person") ][$i]' "$1" >"$T/pq.json"
@@ -1705,10 +1726,11 @@ manager_may() {
         1) ;;
         *) refuse "lineage-unknown a run this one continues is gone, so whether the finding is about an older one can't be told" ;;
     esac
-    ! mjq -e 'include "misbehavior"; mb_names_product' "$T/view.json" >/dev/null \
+    ! holds "the finding's sources" 'include "misbehavior"; mb_names_product' "$T/view.json" \
         || refuse "product-source the finding names a product source, so a merged fix or a person's answer closes it"
-    [ "$(jq '(.accounts // []) | length' "$T/view.json")" -gt 0 ] || refuse "no-account no account is recorded yet"
-    ! mjq -e --arg now "$(now_utc)" 'include "misbehavior"; mb_ask_out($now)' "$T/view.json" >/dev/null \
+    count_of "the finding's accounts" '(.accounts // []) | length' "$T/view.json"
+    [ "$COUNT" -gt 0 ] || refuse "no-account no account is recorded yet"
+    ! holds "the finding's asks" --arg now "$(now_utc)" 'include "misbehavior"; mb_ask_out($now)' "$T/view.json" \
         || refuse "ask-pending an ask about this finding is still waiting for its account"
     [ "$(printf '%s' "$REASON" | wc -c | tr -d ' ')" -le 500 ] || refuse "scan the reason is over 500 bytes"
 }
@@ -1727,22 +1749,27 @@ refuse_answered() {
 # questions, still open or not. Leaves in $T/openq.json the questions to a
 # person that are still open, each as question_state gives it.
 manager_may_close() {
-    local n i=0
+    local n i=0 id
     manager_may
-    mjq 'include "misbehavior"; mb_judged' "$T/view.json" >"$T/judged.json"
+    mjq 'include "misbehavior"; mb_judged' "$T/view.json" >"$T/judged.json" || die_read "the judgment can't be read"
     case "$(jq -r '.reserved? // ""' "$T/judged.json")" in
         none) ;;
         '') refuse "not-judged record with judge first which of the reserved classes applies, or none" ;;
         *) refuse "reserved the finding was judged $(jq -r '.reserved' "$T/judged.json"), so a person settles it" ;;
     esac
     person_questions "$T/view.json" "$T/questions.json"
-    if jq -e 'any(.[]; .answered == true)' "$T/questions.json" >/dev/null; then refuse_answered; fi
-    n=$(jq 'length' "$T/questions.json")
+    if holds "the questions to a person" 'map(.state | strings) as $s | if ($s | length) == length
+            then any(.[]; .answered == true) else error("no state") end' "$T/questions.json"; then refuse_answered; fi
+    count_of "the questions to a person" 'length' "$T/questions.json"
+    n=$COUNT
     while [ "$i" -lt "$n" ]; do
-        look_for_answer "$(jq -r --argjson i "$i" '.[$i].identity // ""' "$T/questions.json")"
+        id=$(jq -r --argjson i "$i" '.[$i].identity // ""' "$T/questions.json") \
+            || die_read "the questions to a person can't be read"
+        look_for_answer "$id"
         i=$((i + 1))
     done
-    jq 'map(select(.state == "open"))' "$T/questions.json" >"$T/openq.json"
+    jq 'map(select(.state == "open"))' "$T/questions.json" >"$T/openq.json" \
+        || die_read "the questions to a person can't be read"
 }
 
 # own_ref: the hash of this run's own name in koto. Needs load_lineage.
@@ -1764,7 +1791,8 @@ mode_judge() {
     local had
     read_for_write
     manager_may
-    had=$(mjq -r 'include "misbehavior"; mb_judged | .reserved? // ""' "$T/view.json")
+    had=$(mjq -r 'include "misbehavior"; mb_judged | .reserved? // ""' "$T/view.json") \
+        || die_read "the judgment can't be read"
     [ -z "$had" ] || { [ "$had" = none ] && [ "$RESERVED" != none ]; } \
         || refuse "judged the finding is already judged $had, and a later judgment can only reserve it"
     append 'mb_record("judged"; $w; $at; {by: $by, reserved: $c, reason: $r})' \
@@ -1780,7 +1808,8 @@ mode_close_manager() {
     local kind=$1 d= at
     read_for_write
     manager_may_close
-    [ "$(jq 'length' "$T/openq.json")" -eq 0 ] || refuse "question-open a question to a person about this finding is still open"
+    count_of "the open questions" 'length' "$T/openq.json"
+    [ "$COUNT" -eq 0 ] || refuse "question-open a question to a person about this finding is still open"
     if [ -n "$LINE" ]; then
         printf '%s' "$LINE" | mjq -R -s -j 'include "misbehavior"; mb_norm_text' >"$T/line.txt"
         d="sha256:$(sha256_file "$T/line.txt")"
@@ -1825,7 +1854,9 @@ look_for_answer() {
         || die_read "koto decisions history $id: $(koto_err)"
     jq -e '(.entries | type) == "array" and .anomalies == [] and .unread == []' "$T/look.json" >/dev/null 2>&1 \
         || die_read "the history of question $id is incomplete"
-    if jq -e '.answer != null or any(.entries[]; .entry == "answer")' "$T/look.json" >/dev/null; then refuse_answered; fi
+    if holds "the history of question $id" '.answer != null or any(.entries[]; .entry == "answer")' "$T/look.json"; then
+        refuse_answered
+    fi
     if kept_answer "$id"; then refuse_answered "kept on this machine"; fi
     cut -f4 "$T/lineage.tsv" >"$T/runs.txt"
     while IFS= read -r s; do
@@ -1847,7 +1878,8 @@ mode_withdraw() {
     local n i=0 id
     read_for_write
     manager_may_close
-    n=$(jq 'length' "$T/openq.json")
+    count_of "the open questions" 'length' "$T/openq.json"
+    n=$COUNT
     while [ "$i" -lt "$n" ]; do
         jq --argjson i "$i" '.[$i]' "$T/openq.json" >"$T/q.$i.json"
         [ -n "$(jq -r '.identity // ""' "$T/q.$i.json")" ] \

@@ -44,6 +44,8 @@ serve() { [ -f "$KFX/$1" ] || { echo "{\"error\":{\"code\":\"$2\"}}" >&2; exit 2
 case "$1 $2" in
     "session list") serve sessions.json store_unreadable ;;
     "decisions history") [ "$3" = -- ] && shift; serve "history.$(printf '%s' "$3" | tr / .)" question_not_found ;;
+    "decisions content")
+        [ "$3 $4" = "read --" ] && serve "content.$(printf '%s' "$5" | tr / .)" decision_not_found ;;
     "decisions show") serve "show.$3.$4" decision_not_found ;;
     "context list")
         [ ! -f "$KFX/unreadable.$3" ] || { echo '{"error":{"code":"store_unreadable","message":"no"}}'; exit 3; }
@@ -85,6 +87,13 @@ printf '%s\n' "$SESSIONS" >"$KFX/sessions.json"
 mkdir -p "$KFX/ctx.$NEXT" "$KFX/ctx.$RUN" || exit 2
 echo '{}' >"$KFX/ctx.$NEXT/koto~links~continues~$RUN"
 
+# fresh: the stand-ins as a case finds them. Every finding starts with it, so
+# no case inherits what an earlier one set.
+fresh() {
+    rm -rf "$KEPT"
+    rm -f "$KFX/withdraw.mode" "$KFX/answered.json" "$KFX"/unreadable.* "$KFX"/ctx.*/coord~owed-answer~*
+    printf '%s\n' "$SESSIONS" >"$KFX/sessions.json"
+}
 # question <decision id> [<jq filter>]: an open question of coord-one's.
 question() {
     jq -n --arg i "$RUN_ID/$1" '{identity: $i, open: true, answer: null, closed_by: null, anomalies: [], unread: [],
@@ -112,6 +121,7 @@ account() {
 finding() {
     local n text=$1
     shift
+    fresh
     [ $# -gt 0 ] || set -- --subject worker-one
     n=$(AT=2026-12-10T09:00:00Z MB open --repo "$R" --observed "$text" --opener "$RUN" "$@")
     n=${n#opened=}
@@ -127,16 +137,18 @@ owed() {
     jq -r .owed "$T/out"
 }
 is() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1" "want '$2', got '$3' $(cat "$T/err")"; fi; }
-# refused <name> <word> <command>...: exits 1 with that refusal and writes nothing.
+# refused <name> <word>[:<text>] <command>...: exits 1 with that refusal, the
+# text in its message when one is given, and writes nothing.
 refused() {
-    local name=$1 word=$2 before out rc
+    local name=$1 word=${2%%:*} text= before out rc
+    case "$2" in *:*) text=${2#*:} ;; esac
     shift 2
     before=$(mbt_writes)
     out=$("$@"); rc=$?
-    case "$rc|$out" in
-        "1|refused=$word"|"1|refused=$word "*)
+    case "$rc|$out " in
+        "1|refused=$word "*"$text"*)
             if [ "$before" = "$(mbt_writes)" ]; then ok "$name"; else bad "$name" "something was written"; fi ;;
-        *) bad "$name" "want refused=$word, got rc=$rc '$out' $(cat "$T/err")" ;;
+        *) bad "$name" "want refused=$word${text:+ saying '$text'}, got rc=$rc '$out' $(cat "$T/err")" ;;
     esac
 }
 # exits <name> <code> <command>...: exits with the code and writes nothing.
@@ -225,6 +237,7 @@ N=$(finding "Answered for the person." --subject harness-one)
 CLAUDE_CODE_SESSION_ID=harness-one refused "a finding whose subject is this conversation: judge is refused" own-finding judge "$N" none
 
 # koto no longer lists coord-one, so what it continued can't be told.
+fresh
 N=$(AT=2026-12-10T09:00:00Z MB open --repo "$R" --observed "Left the check to the next run." --opener "$NEXT" --subject worker-one)
 N=${N#opened=}
 account "$N"
@@ -296,13 +309,13 @@ kept_open "an incomplete history" 2 "$N"
 N=$(waiting "Asked late." 000000000005)
 mkdir -p "$KEPT" || exit 2
 echo '{}' >"$KEPT/$RUN_ID+000000000005.json"
-kept_open "an answer kept on this machine" person-answered "$N"
+kept_open "an answer kept on this machine" "person-answered:kept on this machine" "$N"
 rm "$KEPT/$RUN_ID+000000000005.json"
 rmdir "$KEPT" && : >"$KEPT"
 kept_open "kept answers that can't be looked at" 2 "$N"
 rm "$KEPT"
 mkdir -p "$KFX/ctx.$RUN/" && echo '{}' >"$KFX/ctx.$RUN/coord~owed-answer~$RUN_ID~000000000005.json"
-kept_open "an answer still to be recorded" person-answered "$N"
+kept_open "an answer still to be recorded" "person-answered:still to be recorded" "$N"
 rm "$KFX/ctx.$RUN/coord~owed-answer~$RUN_ID~000000000005.json"
 
 echo fail >"$KFX/withdraw.mode"
@@ -337,14 +350,20 @@ not_settled "a withdrawn question with an incomplete history" 2 "$N"
 cp "$T/taken-back" "$KFX/history.$RUN_ID.000000000010"
 mkdir -p "$KEPT" || exit 2
 echo '{}' >"$KEPT/$RUN_ID+000000000010.json"
-not_settled "a withdrawn question with an answer kept on this machine" person-answered "$N"
+not_settled "a withdrawn question with an answer kept on this machine" "person-answered:kept on this machine" "$N"
 rm "$KEPT/$RUN_ID+000000000010.json"
 echo '{}' >"$KFX/ctx.$RUN/coord~owed-answer~$RUN_ID~000000000010.json"
-not_settled "a withdrawn question with an answer still to be recorded" person-answered "$N"
+not_settled "a withdrawn question with an answer still to be recorded" "person-answered:still to be recorded" "$N"
 rm "$KFX/ctx.$RUN/coord~owed-answer~$RUN_ID~000000000010.json"
 is "a withdrawn question and no answer anywhere: the finding closes" "close=local by=manager at=2026-12-10T12:00:00Z" "$(close "$N")"
 
-# ---- a second ask is still out --------------------------------------------------------------
+# Whether a person gave the answer can't be read, which is never read as no.
+N=$(waiting "Asked, and the answer is unreadable." 000000000011)
+answered 000000000011 000000000111 "Leave it open"
+echo 'not JSON' >"$KFX/show.anchor-owner.000000000111"
+not_settled "an answer that can't be read" 2 "$N"
+
+# ---- a second ask is still out--------------------------------------------------------------
 
 N=$(finding "Asked the worker, then its dispatcher.")
 judge "$N" none >/dev/null
