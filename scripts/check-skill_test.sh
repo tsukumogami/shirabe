@@ -2699,11 +2699,11 @@ cp -R "$SCRIPT_DIR/lib" "$SCRIPT_DIR/check-pipe-readers.sh" "$SCRIPT_DIR/check-m
 # stop, three times, once the runner has begun to remove its cases' folders, and
 # leaves stop.again; without that beginning it sends nothing and leaves none.
 # Both wait through runner_until, which sends the runner the stop's signal once
-# more after two seconds. A signal that lands just as the runner's main thread
-# goes to wait for a case goes unheard until another comes or the case ends: 42
-# of 471 stops, each miss over 0.03 s after a second signal. That is the runner's
-# own fault (shirabe#3484), and the cases here are about what the check says of a
-# runner that has ended, so they get past it rather than fail on it.
+# more after two seconds. The runner missed the first one in 42 of 471 measured
+# stops, likely when it lands just as Python's main thread goes to wait for a
+# case, and ended at once on a second. That is the runner's own fault
+# (shirabe#3484, and the repeat can go once it's fixed); the cases here are about
+# other things, so they get past it rather than fail on it.
 # printing_here waits, in the middle of a failed suite's output, for the next
 # suite to end, and half a second more.
 # list_read notes whether the first list of what to stop held anything. ps_after
@@ -3192,9 +3192,10 @@ no_files_left
 # The second stop comes while the runner removes its cases' folders, and mustn't
 # cut that short. One sent any sooner can merge with the first, so the runner never
 # sees it. The runner says here when it begins, and removes nothing until the
-# stop has been repeated. Three times, because a runner that took each one up
-# would leave one wait for its cases' threads at the first and another at the
-# next, and only then exit with the folders still there.
+# stop has been repeated and 0.3 seconds have passed, in which a runner that took
+# the stops up would exit with the folders still there. It would leave one wait
+# for its cases' threads at the first and another at the second, so one isn't
+# enough; the third is a spare, for two that merge.
 SLOW_CLEANUP='s/^        shutil\.rmtree(scratch, .*/        marks = os.environ["MARKS"]\
         open(marks + "\/cleanup.begun", "w").close()\
         limit = time.monotonic() + 30\
@@ -3327,7 +3328,7 @@ if [ -f "$MARKS/runner.gone" ]; then
 elif [ -f "$MARKS/runner.late" ]; then
     fail "  ... and it was gone when the check looked: the runner was still running 30 seconds after the stop, so the case above tested nothing; the check's report isn't what's wrong"
 else
-    fail "  ... and it was gone when the check looked: the check ended without looking for the runner"
+    fail "  ... and it was gone when the check looked: the check ended, or was ended, before it could say whether the runner had"
 fi
 # A job table that doesn't answer: the runner is alive here and its cases are
 # ended, but the check can't tell, and says so rather than nothing.
