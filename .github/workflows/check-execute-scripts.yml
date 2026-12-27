@@ -31,6 +31,9 @@ on:
       # The coordination body's codec, and the squash-message builder every
       # /execute merge passes its message through.
       - 'scripts/lib/coordination-body.sh'
+      # What coord-render.sh cleans Part 1 with and checks its render with.
+      - 'scripts/lib/plain-body.sh'
+      - 'scripts/coordination-gate-refs.sh'
       - 'scripts/lib/squash-message.sh'
       - 'scripts/lib/squash-message_test.sh'
       # The verification deferral's opener checks, which execute-open.sh

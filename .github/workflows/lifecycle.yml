@@ -250,12 +250,11 @@ jobs:
         # would emit a notice and exit 0).
         #
         # Coordination-PR detection: scripts/coordination-gate-refs.sh
-        # --is-coordination knows the bodies /scope and /execute write: the one
-        # with the declaration line `> This is a **coordination PR**`, the one
-        # /scope opens the pull request with and the plain one /execute posts.
-        # Its header says what it looks for. We
-        # read the body rather than a label, so the signal travels with the
-        # pull request. Any other PR skips the gate (a no-op for ordinary
+        # --is-coordination knows the body /scope opens the pull request with,
+        # the plain one /execute posts, and the older one with the declaration
+        # line `> This is a **coordination PR**`. Its header says what it looks
+        # for. We read the body rather than a label, so the signal travels with
+        # the pull request. Any other PR skips the gate (a no-op for ordinary
         # lifecycle PRs).
         #
         # Detection reads the body from the EVENT PAYLOAD (the PR_BODY env var),
@@ -335,8 +334,8 @@ jobs:
           # `gh` (F4); the state written in the body is NOT consulted.
           #
           # scripts/coordination-gate-refs.sh prints one `owner/repo:path#number`
-          # per listed pull request, from either body, and drops the one entry
-          # that names this coordination PR itself (same repository, same
+          # per listed pull request, from any of these bodies, and drops the one
+          # entry that names this coordination PR itself (same repository, same
           # number): gating on it would make the PR wait for its own merge. Other
           # PRs in this repository, and the same number in another repository,
           # are kept. It fails on a list it can't read in full, and so does this

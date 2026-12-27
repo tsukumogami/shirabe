@@ -232,9 +232,9 @@ Slot rules:
   node and gate node once, each after its predecessors, with its kind and its
   `waits_on` predecessors. It carries only the opaque node ids the PR index
   already uses: no repository reference (F1), and no merge state, which is
-  live and read by the gate. `/scope` opens
-  the coordination PR with the block empty; `/execute` renders it (see
-  **Merge-Order Model** below).
+  live and read by the gate. Older runs
+  opened the coordination PR with the block empty, and `/execute` rendered it
+  (see **Merge-Order Model** below).
 - **Checks** — run `shirabe validate --coordination-body <file>` before posting
   (declaration marker present, every ref passes F2, merge-order acyclic);
   `shirabe validate --merge-gate` is the live merge-last gate at merge time. The
@@ -302,9 +302,11 @@ run=<32 hex>
   (`execute:visibility`) without naming the repository.
 
 **Amendment (2026-12-27): the plain body.** `/execute` now posts a shorter body
-from the same record. Part 1 is kept as above. Below the `---` there is only the
-list, one line per recorded node and live follow-up, or the line `No node pull
-request is open yet.`:
+from the same record. Part 1 is the live one, without what an older body carried
+there: the declaration, run marker and record lines, and the `## PR Index` and
+`## Merge Order` sections. Below the `---` there is only the list, one line per
+recorded node and live follow-up, or the line `No node pull request is open
+yet.`:
 
 ````markdown
 <Part 1>
