@@ -3389,7 +3389,8 @@ states:
       fallback: >-
         koto could not start the verification run. Read the command's own
         output above: run-verification.sh exits 2 when HEAD or the merge-base
-        with the default branch does not resolve, the state directory can't be
+        with the default branch does not resolve, the verification plan can't be
+        read, the state directory can't be
         created, or a tool it needs (git, jq) is missing, and the test -x guard
         exits 2 when PLUGIN_ROOT does not reach the plugin. Fix the cause and
         tick again -- the launcher re-runs on entry and on every tick until it
@@ -5457,7 +5458,7 @@ states:
     #
     # Read 1 returns to verification_ready, whose go re-enters verification,
     # where the reused result holds at 5 again (or, at a new head, the run
-    # plans again and verifies afresh). Its twin into
+    # verifies afresh). Its twin into
     # verification_deferred keeps every edge into verification_ready split on
     # VERIFICATION; a hosted-ci run never records a route, so it never
     # fires. failure_reason is set by the script on exit 3, so koto's W5
@@ -7389,11 +7390,15 @@ The first tick after the suite ends reads the verdict:
 - **exit 7**: the same as 6, but the last three tries in a row launched no
   supervisor: the launcher is failing (stderr says so), and trying again would fail
   again. The state holds and starts nothing, and ticking again changes nothing: the
-  count is per head and clears only when a supervisor launches or the head needs
-  none (its result stands, or a live run holds it). Find the cause in
+  count is per head and clears only when a supervisor launches or none is due (the
+  head's result stands, a live run holds it, or the plan has to be made again first).
+  Find the cause in
   the action's output. A commit that fixes it gives a new head, whose count starts
-  at 0, and the next tick tries again, so take the host's turn before that tick;
-  otherwise submit
+  at 0. With no plan, the next tick tries again, so take the host's turn before that
+  tick. With a plan, which is now the older head's, the launcher starts no check and
+  the run goes back to `verification_ready`, on that tick or the next, where a go
+  plans again first. If the plan can't be read, the start fails again. Without such a
+  commit, submit
   `verification_status: blocked` with the reason in `detail`, and the run ends at
   `done_blocked`.
 - **exit 75**: no result for this head yet, its run in flight. The gate is pending: koto re-checks it

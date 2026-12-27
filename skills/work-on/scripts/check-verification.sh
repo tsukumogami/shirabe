@@ -498,7 +498,8 @@ RESULT=$(printf '%s\n' "$LOC" | sed -n 3p)
 # ended, and the gate reads it on its next poll (75), never 6.
 #
 # Before a 6, --launch-check reads the head's launch count, which the action's
-# --launch writes and only a released supervisor clears. At its cap the answer
+# --launch writes and --start clears when it releases a supervisor or none is
+# due (run-verification.sh, start_settled). At its cap the answer
 # is 7 instead: the launcher is failing, and sending the state round again
 # would only fail again. 7 is not the pending code, so the poll stops, and no
 # edge takes 7 by itself, so the state holds until

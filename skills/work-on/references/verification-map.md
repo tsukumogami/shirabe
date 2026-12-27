@@ -623,17 +623,20 @@ lap: `--start` finds no result to archive, drops the key and starts the next att
 The verdict reads 75 only while a supervisor of this head holds its lock
 (`run-verification.sh --in-flight`). With no result and nothing in flight it reads 6,
 and the run goes back to `verification_ready`, so a head that moved while an older
-head's finished run sat unread gets its own run on the agent's go instead of a wait
-on nothing. The start leaves no result either when it finds the verification plan was
-made for another commit, so that run comes back the same way, and its next go
-plans again.
+head's finished run sat unread isn't left waiting on nothing. With a plan that fits, or none,
+the agent's go there starts the head's own run. When the recorded plan was made for
+another commit, that go plans again instead, and a go after the new plan starts what it
+leaves here, if anything. When the plan can't be read, the go holds. The start
+leaves no result either when it finds the plan out of date itself, because the branch
+moved after the go, so that run comes back the same way.
 
 A launcher that never starts can't loop on this. koto skips a state's gates when its
 action fails and starts the action again on the next tick, with no limit, so the
 action bounds itself: before `--start` it runs `run-verification.sh --launch`, which
 counts the attempt per head, and `--start` clears the count once it has released a
-supervisor, or when none was needed: a result for the head stands, or a live
-supervisor holds its lock. After three attempts that launched nothing a run needed,
+supervisor, or when none was due: a result for the head stands, a live
+supervisor holds its lock, or the plan is out of date and has to be made again first.
+After three attempts that launched nothing a run needed,
 `--launch` exits 1 and the
 action exits 0 without starting anything, so the gates run, and the verdict, reading
 the same count (`--launch-check`), reads 7: the launcher is failing, the state holds

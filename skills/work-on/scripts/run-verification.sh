@@ -173,9 +173,10 @@
 #       it didn't get that far, so the verdict must not pass on it.
 #       The file lives in the head's own directory, so a new head starts at
 #       0; --start removes it once it has released a supervisor, and on every
-#       exit where none was needed (a result for the head stands, or a live
-#       supervisor holds its lock), so the count is of launch attempts in a
-#       row that launched nothing a run needed.
+#       exit where none was due (a result for the head stands, a live
+#       supervisor holds its lock, or the plan is out of date and has to be
+#       made again first), so the count is of launch attempts in a row that
+#       launched nothing a run needed.
 #   --launch-check --session <s> [--base-ref <ref>]
 #       The same cap, read only: exit 0 under it, 1 at it, 2 on an error.
 #       The verdict gate asks it to tell a launcher at its cap (7) from a
@@ -1049,8 +1050,9 @@ now_iso() {
     date -u +%Y-%m-%dT%H:%M:%SZ
 }
 
-# start_settled: end --start with exit 0 when the head needs no new launch: a
-# result for it stands, or a live supervisor holds its lock. The launch count
+# start_settled: end --start with exit 0 when no launch is due: a result for
+# the head stands, a live supervisor holds its lock, or the plan is out of
+# date and the run has to plan again. The launch count
 # (--launch) bounds attempts that launched nothing; these launched nothing
 # because nothing was needed, or because the plan has to be made again first,
 # so the count starts over here as well as on a release. Without this, a head
