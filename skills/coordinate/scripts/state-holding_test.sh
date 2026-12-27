@@ -1042,6 +1042,84 @@ eq "  ... the record as it was" "$BEFORE" "$(op_rec)"
 eq "  ... with the withdrawn entry" "off-path feat-1: landed|off-path feat-1: withdrawn" "$(op_entries)"
 OPREC=$OPREC_LINKED
 
+echo "== the merged pull request kept in its own key (shirabe#3457) =="
+# A confirmed merge empties the Pull request cell, and the same write keeps
+# the link beside the row, in merged_pull_request. The land step's write takes
+# it from the cell it empties, only when this run's own sealed confirmation
+# names that pull request at the row's Verified head: a cell emptied after a
+# pull request closed unmerged looks the same on the row.
+CELL13='[#13](https://github.com/acme/widgets/pull/13)'
+KN=0 SK=
+# kr_run <holding-json>: a fresh run whose record holds that row.
+kr_run() {
+    [ -z "$SK" ] || log_end "$SK"
+    KN=$((KN + 1))
+    SK=coordinate-roadmap-kept-link-20261202T07$(printf '%02d' "$KN")00Z
+    db_init
+    seed_session "$SK" "$(record_json roadmap kept-link | jq -c --argjson h "$1" '.holdings = [$h]')"
+    found_session "$SK" "$(roadmap_vars kept-link)"
+}
+# kr_confirm <state> <capture> <token>: the engine's sealed capture of a merge check.
+kr_confirm() {
+    log_to "$SK" wait "$1"
+    log_capture "$SK" "$2" "$(bash "$HERE/coord-log.sh" seal --session "$SK" --state "$1" --token "$3")"
+    log_to "$SK" "$1" record
+}
+# kr_set <jq filter>: read the row, change it and write it back, as a directive says to.
+kr_set() {
+    bash "$H" --session "$SK" --topic feat-1 --read | jq -c "$1" > "$T/kr-row.json"
+    (cd "$WS" && bash "$H" --session "$SK" --topic feat-1 --row-file "$T/kr-row.json" > /dev/null 2> "$T/err")
+}
+# kr_row: the row's cell, then its key (`none` when it has none).
+kr_row() { session_state "$SK" | jq -r '.holdings[] | select(.worker == "feat-1") | "[\(.pull_request)] \(.merged_pull_request // "none")"'; }
+for KP in "merge_confirm MERGE_CONFIRM" "merged_facts MERGED_FACTS"; do
+    kr_run "$(holding feat-1 "{\"verified_head\": \"$SHA_HEAD\"}")"
+    kr_confirm ${KP% *} ${KP#* } "merged 12 $SHA_HEAD"
+    kr_set '.pull_request = ""'; rc=$?
+    eq "a merge confirmed at ${KP% *}: the cell is empty and the link is in its own key" "0 [] $CELL12" "$rc $(kr_row)"
+done
+# The worker goes on to its next pull request.
+kr_set ".pull_request = \"$CELL13\" | .verified_head = \"$SHA_OTHER\""
+eq "a second pull request, not merged yet, leaves the key" "[$CELL13] $CELL12" "$(kr_row)"
+kr_set '.pull_request = ""'
+eq "a second one closed unmerged, its cell emptied, leaves it too" "[] $CELL12" "$(kr_row)"
+kr_set ".pull_request = \"$CELL13\""
+kr_confirm merge_confirm MERGE_CONFIRM "unconfirmed 13 $SHA_OTHER"
+kr_set '.pull_request = ""'
+eq "  ... and so does one whose merge was not confirmed" "[] $CELL12" "$(kr_row)"
+kr_set ".pull_request = \"$CELL13\""
+kr_confirm merge_confirm MERGE_CONFIRM "merged 13 $SHA_OTHER"
+kr_set '.pull_request = ""'
+eq "a second one confirmed merged replaces it" "[] $CELL13" "$(kr_row)"
+# The key is this script's own: a row file neither drops it nor sets it.
+kr_set 'del(.merged_pull_request) | .branch = "feat/z"'
+eq "a row file without the key keeps it" "[] $CELL13" "$(kr_row)"
+kr_set ".merged_pull_request = \"$CELL12\""; rc=$?
+eq "a row file with another value doesn't change it" "0 [] $CELL13" "$rc $(kr_row)"
+eq "--read prints it" "$CELL13" "$(bash "$H" --session "$SK" --topic feat-1 --read | jq -r '.merged_pull_request // "none"')"
+
+# The off-path event keeps it too, taken from the latest merge GitHub lists.
+op_key() { session_state "$SO" | jq -r '.holdings[] | select(.worker == "feat-1") | .merged_pull_request // "none"'; }
+op_db; op_run
+op --off-path; rc=$?
+eq "an off-path merge: the cell is empty and the link is in its own key" "0 [] [$OPH] $CELL12" "$rc $(op_row) $(op_key)"
+KEPT=$(op_key)
+op --off-path --withdraw; rc=$?
+eq "  ... and a withdrawal takes the key away again" "$CELL12, then 0 none [$CELL12] []" "$KEPT, then $rc $(op_key) $(op_row)"
+OPREC=$(jq -c '.holdings[0].pull_request = ""' <<< "$OPREC_LINKED")
+op_db; op_run
+op --off-path; rc=$?
+eq "an off-path merge with a blank cell keeps the link of the merge it read" "0 [] [$OPH] $CELL12" "$rc $(op_row) $(op_key)"
+OPREC=$(jq -c --arg c "$CELL13" '.holdings[0].merged_pull_request = $c' <<< "$OPREC_LINKED")
+op_db; op_run
+BEFORE=$(op_rec)
+op --off-path; rc=$?
+eq "an off-path merge replaces an earlier one's key" "0 $CELL12" "$rc $(op_key)"
+op --off-path --withdraw; rc=$?
+eq "  ... and a withdrawal puts the earlier one back" "0 $CELL13" "$rc $(op_key)"
+eq "  ... the row and Side effects as they were, the key among them" "$CELL13 $BEFORE" "$(op_key) $(op_rec)"
+OPREC=$OPREC_LINKED
+
 echo "== a partial off-path write finishes, or is refused, on a re-run =="
 # The row written and the entry not (exit 14): a re-run reads GitHub again
 # before it writes only the entry, and writes none when GitHub changed.
