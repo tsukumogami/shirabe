@@ -116,6 +116,12 @@
 #     CR_DETAIL is `unreadable`, with return 2. A failure that was read comes
 #     first. A red check of another app that isn't required goes unseen, as it
 #     does to both other fallbacks;
+#   - a finished run that lists no job, or a finished job with no conclusion,
+#     is an answer GitHub hasn't completed, so a head that would pass doesn't
+#     (cr_holes). For ten minutes after the run's last change (CR_SETTLE) the
+#     read is one a later read may get past, CR_DETAIL `shape`; from then on
+#     the head is `unreadable`, as for a required check. Neither is kept. A
+#     red run fails without it, and a skipped run may list nothing;
 #   - the latest completion time is the latest among the jobs that were read
 #     and the statuses, so a failure's can be earlier than check runs give. A
 #     run that ended red with no job read, a replaced one included, counts
@@ -159,8 +165,9 @@
 #   401, 404, a 403 that is no rate limit, or any other 4xx, but for check
 #   runs the fallback answers for, and for the workflow runs read beside check
 #   runs: the head then stays failed and it returns 0. It returns 2 too, with
-#   CR_DETAIL `unreadable`, when a required check can't be read (Check runs
-#   refused, above), and <dir>/cr.unreadable.json then names each. On any
+#   CR_DETAIL `unreadable`, when a required check can't be read or a finished
+#   run's jobs stay incomplete (Check runs refused, above), and
+#   <dir>/cr.unreadable.json then names each. On any
 #   other 1 or 2 CR_DETAIL is set to `gh-exit-<n>[,http-<code>]` (exit `x` when
 #   the runner doesn't record it), CR_HTTP to the HTTP status or empty, and
 #   CR_HEAD to the head when the pull request read had answered one before a
@@ -207,6 +214,8 @@ CR_BOUND=${CR_BOUND:-}
 RE_CHECKS_DETAIL='^(gh-exit-([0-9]{1,3}|x)(,http-[0-9]{3})?|pattern|unreadable)$'
 # How long, in seconds, what was read without check runs is kept.
 CR_KEEP=3600
+# How long, in seconds after a run's last change, its jobs may be incomplete.
+CR_SETTLE=600
 # The GitHub Actions app's id on github.com, which a required check can name.
 CR_ACTIONS_APP=15368
 
@@ -468,6 +477,28 @@ cr_unanswered() {
         "$1/cr.req" > "$1/cr.unreadable.json" 2> /dev/null || { CR_DETAIL=shape; return 1; }
 }
 
+# cr_holes <dir> <now>: for a head that would pass, what its finished runs left
+# out: a run whose jobs were read and that listed none, a finished job with no
+# conclusion. 0 when there is nothing; else 1 while one of the runs changed
+# under CR_SETTLE seconds ago, or 2, with each named in <dir>/cr.unreadable.json.
+cr_holes() {
+    local dir=$1 wait
+    wait=$(jq -c -s --argjson now "$2" --argjson settle "$CR_SETTLE" --slurpfile flows "$dir/cr.flows" "$CR_DEFS"'
+        . as $jobs
+        | [$flows[0].workflow_runs[] | . as $r | [$jobs[] | select(.check_suite.id == $r.check_suite_id)] as $mine
+           | (if ($mine | length) == 0 and (red or .conclusion == "skipped" | not) then "the jobs of \($r.name // $r.id)" else empty end),
+             ($mine[] | select(.status == "completed" and (.conclusion | type) != "string") | "the result of \(.name)")
+           | {name: ., at: ($r.updated_at | try fromdateiso8601 catch 0)}]
+        | {wait: any(.[]; .at > $now - $settle), names: (map(.name) | unique)}' "$dir/cr.shaped" 2> /dev/null) \
+        && jq -c .names <<< "$wait" > "$dir/cr.unreadable.json" || { CR_DETAIL=shape; return 1; }
+    case "$wait" in
+        *'"names":[]'*) return 0 ;;
+        '{"wait":true'*) CR_DETAIL=shape; return 1 ;;
+    esac
+    CR_DETAIL=unreadable
+    return 2
+}
+
 # cr_from_runs <repo> <num> <head> <dir>: cr_read's answer for a head whose
 # check runs GitHub refused, into <dir>/cr.joined (the header has the rules).
 # CR_DETAIL holds the refusal's detail, or nothing when it was kept.
@@ -527,12 +558,13 @@ cr_from_runs() {
         case "$(jq -r '.row | split("\t") | .[2:4] | join(" ")' "$dir/cr.joined")" in
             open*) return 0 ;;
             "final passed")
+                cr_holes "$dir" "$now" || return
                 cr_required "$repo" "$base" "$dir" && cr_unanswered "$dir" || return
                 if [ "$(cat "$dir/cr.unreadable.json")" != "[]" ]; then
                     # A skipped run's job answers for a required check too.
                     jq -r '.workflow_runs[] | select(.conclusion == "skipped") | .id' "$dir/cr.flows" > "$dir/cr.ids"
                     if [ -s "$dir/cr.ids" ]; then
-                        cr_jobs "$repo" "$dir" && cr_judge "$dir" "$head" && cr_unanswered "$dir" || return
+                        cr_jobs "$repo" "$dir" && cr_judge "$dir" "$head" && cr_holes "$dir" "$now" && cr_unanswered "$dir" || return
                     fi
                 fi ;;
         esac

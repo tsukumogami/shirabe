@@ -8,7 +8,9 @@
 # read has to judge (a startup failure, a job a passing re-run never ran); the
 # required set (classic, ruleset, pinned to an app, a rule naming no check, a
 # plan without rulesets, a refused read); a required check nothing readable
-# answers is `unreadable` and never passed, and a failure comes before it; the
+# answers is `unreadable` and never passed, and a failure comes before it; a
+# finished run with no job and a finished job with no conclusion, read again at
+# first and `unreadable` in the end; a run whose jobs were all skipped; the
 # requests of each visit, and the kept file: a finish isn't read twice, a
 # re-run that changes the result at one head is, an old or broken file is
 # ignored; which refusals take the fallback (a 403 that is no rate limit) and
@@ -208,6 +210,37 @@ green; jq -c 'del(.base)' "$F/pr.json" > "$T/k" && cp "$T/k" "$F/pr.json"
 eq "  ... and so does a pull request that names none" "2 unreadable the required checks of the base branch" "$(rd) $(unread)"
 fail runs "$DENIED"
 eq "  ... whose refused runs are still a refusal" "2 gh-exit-1,http-403" "$(rm -rf "$T/state"; rd)"
+
+echo "== jobs GitHub leaves incomplete =="
+# none <run id>: a whole answer that lists no job. unended <run id> <job>: that
+# job has finished with no conclusion. just_now: the runs changed just now.
+none() { echo '{"total_count": 0, "jobs": []}' > "$F/jobs-$1.json"; }
+unended() { jq -c --arg n "$2" '(.jobs[] | select(.name == $n)).conclusion = null' "$F/jobs-$1.json" > "$T/k" && cp "$T/k" "$F/jobs-$1.json"; }
+just_now() { jq -c '.workflow_runs[].updated_at = (now | todate)' "$F/runs.json" > "$T/k" && cp "$T/k" "$F/runs.json"; }
+kept_answer() { jq -c 'has("joined")' "$KEPT"; }
+green; none 1
+eq "a green run that lists no job is unreadable, never passed" "2 unreadable the jobs of wf7" "$(rd) $(unread)"
+eq "  ... and not kept" "false" "$(kept_answer)"
+just_now
+eq "  ... and read again while the run has just finished" "1 shape" "$(rd)"
+jobs 1 build=success
+eq "  ... until the job is there" "0 final passed" "$(rd)"
+green; required build; unended 1 build
+eq "a finished job with no conclusion is unreadable, though a required check has its name" \
+    "2 unreadable the result of build" "$(rd) $(unread)"
+eq "  ... and not kept" "false" "$(kept_answer)"
+just_now
+eq "  ... and read again while its run has just finished" "1 shape" "$(rd)"
+jobs 1 build=success
+eq "  ... until the conclusion is there" "0 final passed" "$(rd)"
+green; required deploy; unended 2 deploy
+eq "  ... in a skipped run that is asked for a required check too" "2 unreadable the result of deploy" "$(rd) $(unread)"
+fresh; runs "$(run 1 7 completed success 00)" "$(run 2 8 completed failure 00)"; none 1; jobs 2 lint=failure
+eq "a failure comes before either" "0 final failed lint" "$(rd)"
+fresh; runs "$(run 1 7 completed success 00)"; jobs 1 build=skipped docs=skipped
+both "a run whose jobs were all skipped is a finish" "0 final passed"
+fresh; runs "$(run 1 7 completed skipped 00)"; jobs 1 build=skipped docs=skipped
+both "  ... and so is one GitHub calls skipped as a whole" "0 final passed"
 
 echo "== the requests, and what is kept =="
 green

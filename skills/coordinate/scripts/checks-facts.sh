@@ -54,7 +54,8 @@
 #                 failed in a way a later read may get past (a rate limit,
 #                 HTTP 5xx, the network, the deadline) or answered another
 #                 shape; or, with check runs refused, the head would have
-#                 passed but for a required check this token can't read. No
+#                 passed but for a required check this token can't read, or a
+#                 finished run whose jobs GitHub leaves incomplete. No
 #                 access is asked for, since a token may be unable to hold it:
 #                 `unreadable_checks` names each, and the holding waits for
 #                 the worker's ready report, whose board read decides.
@@ -316,11 +317,11 @@ case $RC in
     2) HEAD=$CR_HEAD
        SIG="$REPO#$NUM ${CR_HEAD:-none} error refused"
        if [ "$CR_DETAIL" = unreadable ]; then
-           # Nothing failed, but a required check this token can't read may have.
+           # Nothing failed, but what this token can't read may have.
            jq -c 'map(gsub("[[:cntrl:]]"; "") | gsub("-{3,}"; "-") | .[0:100]) | .[0:20]' "$D/cr.unreadable.json" > "$D/unread.json" 2> /dev/null \
                || printf '[]' > "$D/unread.json"
            GIVE_UP_AT=1
-           finish unreadable "nothing this token can read failed at $CR_HEAD, but it can't read these required checks: $(jq -r 'join(", ")' "$D/unread.json")"
+           finish unreadable "nothing this token can read failed at $CR_HEAD, but it can't read these checks: $(jq -r 'join(", ")' "$D/unread.json")"
        fi
        finish refused "GitHub refused the read of $REPO#$NUM's checks ($CR_DETAIL): this token can't read them" ;;
     *) finish unreadable "the GitHub read of the pull request's checks failed ($CR_DETAIL)" ;;

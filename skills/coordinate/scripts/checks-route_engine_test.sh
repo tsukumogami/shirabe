@@ -361,6 +361,21 @@ eq "  ... to checks_facts too, which names it and goes back to wait with no need
 eq "  ... and the watcher wakes once on it" "cause=ring" "$(watcher)"
 eq "  ... a line that called it passed is unreadable too" "wait unreadable" "$(checks_tick "$(line "$H" passed)") $(cj .verdict)"
 
+snap_load ready; fresh_state; required
+flows "$(flow 1 7 completed success 00)"
+echo '{"total_count": 0, "jobs": []}' > "$CK/jobs-1.json"
+eq "a green run that goes on listing no job ends the wait as unreadable, never passed" "$UNREAD" "$(watcher)"
+eq "  ... to checks_facts too, with no need" "wait unreadable null the jobs of wf7" \
+    "$(checks_tick "$UNREAD cursor=c1") $(cj '"\(.verdict) \(.need) \(.unreadable_checks | join("|"))"')"
+eq "  ... and the watcher wakes once on it" "cause=ring" "$(watcher)"
+
+snap_load ready; fresh_state
+jobs 1 build=success
+jq -c '.jobs[].conclusion = null' "$CK/jobs-1.json" > "$CK/k" && mv "$CK/k" "$CK/jobs-1.json"
+eq "so does a finished job that goes on having no conclusion" "$UNREAD" "$(watcher)"
+eq "  ... to checks_facts too" "wait unreadable null the result of build" \
+    "$(checks_tick "$UNREAD cursor=c1") $(cj '"\(.verdict) \(.need) \(.unreadable_checks | join("|"))"')"
+
 # A finished head with 40 runs: one jobs call each, more than checks_facts has
 # time for. The watcher has, and keeps the answer before it wakes the manager.
 snap_load ready; fresh_state; required
@@ -371,9 +386,10 @@ export BOARD_DEADLINE_SECS=6
 eq "40 runs don't fit a short deadline of checks_facts: cut short, never a result" "wait unreadable" \
     "$(checks_tick "$(line "$H" passed)") $(cj .verdict)"
 eq "  ... they fit the watcher's read" "$WAKE=passed" "$(watcher)"
+# The count alone shows the kept answer, so a slow host gets the whole deadline.
+unset BOARD_DEADLINE_SECS
 eq "  ... which checks_facts then answers from, in three calls" "verify passed-ready 3" \
     "$(checks_tick "$(line "$H" passed)") $(cj .verdict) $(calls)"
-unset BOARD_DEADLINE_SECS
 rm -f "$CK/slow" "$CK/refuse.checks" "$CK/branch.json" "$CK/rules.json"; fresh_state
 
 echo "== refused =="

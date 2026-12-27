@@ -234,7 +234,10 @@ red with no job to show for it, which is a failed check here. A required check t
 only a check run could answer is never a pass: the watcher prints
 `checks-error` with the detail `unreadable` once for the head, `checks_facts`
 answers `unreadable`, naming the check, and the holding waits for the worker's
-ready report. The `access <repo>` need is left for a repository whose pull
+ready report. A finished run that lists no job, or a finished job with no
+conclusion, is no pass either: the read is repeated until ten minutes after the
+run's last change, and from then on the head is `unreadable` in the same way.
+The `access <repo>` need is left for a repository whose pull
 requests, workflow runs, jobs or commit statuses the token can't read either,
 all of which it can be given. The refusal and a finished
 head's result are kept for an hour in the shirabe state directory, so a later
