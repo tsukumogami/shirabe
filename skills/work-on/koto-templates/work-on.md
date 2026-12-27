@@ -3290,9 +3290,12 @@ states:
     # the tick. The verdict asks run-verification.sh --in-flight instead and
     # exits 6, and the gate-only edge on 6 goes to verification_ready, since a
     # new suite for the current head is a new start and waits for the agent's
-    # go (shirabe#2485). The go re-enters this state as a new visit with no
-    # run of its own, so that tick runs the default action, --start for the
-    # current head, and stops on `__action__ running`. The edge can't spin:
+    # go (shirabe#2485). When the recorded plan is the older head's, that go
+    # starts nothing: it goes back to verification_plan, and the go after the
+    # new plan is the one that starts (plan_fits, at verification_ready). With
+    # a plan that fits, or none, the go re-enters this state as a new visit
+    # with no run of its own, so that tick runs the default action, --start for
+    # the current head, and stops on `__action__ running`. The edge can't spin:
     # verification_ready holds until the agent submits.
     #
     # Nor can it loop across ticks on a launcher that never starts. koto skips
@@ -3306,8 +3309,9 @@ states:
     # done_blocked. A plain 6 + blocked edge can't do this: koto compares gate
     # values by equality, so it would not be exclusive of the gate-only 6
     # edge. --start clears the count once it releases a supervisor, and when
-    # none is needed (a result for the head stands, or a live supervisor
-    # holds its lock), so visits that reuse a result never build it up.
+    # none is needed (a result for the head stands, a live supervisor holds
+    # its lock, or the plan is out of date and the run has to plan again), so
+    # visits that start nothing for a good reason never build it up.
     #
     # The 75 + rerun edge keeps the other order routable: run-verification.sh
     # --archive --reason at the hold first, then rerun. With the archived
@@ -3445,7 +3449,8 @@ states:
           vars.UNIT_ENDED:
             is_set: false
       # No result and no run in flight for this head: back to the go point,
-      # whose go re-enters and starts --start for the current head.
+      # whose go re-enters and starts --start for the current head, or plans
+      # again first when the recorded plan is another commit's.
       - target: verification_ready
         when:
           gates.verification_verdict.exit_code: 6
@@ -5452,7 +5457,7 @@ states:
     #
     # Read 1 returns to verification_ready, whose go re-enters verification,
     # where the reused result holds at 5 again (or, at a new head, the run
-    # verifies afresh). Its twin into
+    # plans again and verifies afresh). Its twin into
     # verification_deferred keeps every edge into verification_ready split on
     # VERIFICATION; a hosted-ci run never records a route, so it never
     # fires. failure_reason is set by the script on exit 3, so koto's W5
@@ -7269,9 +7274,10 @@ the branch on every tick here:
 - **exit 3**: the plan is out of date. A commit, or a merge of the default branch,
   landed since it was made, and the gate's message names both commits. A go starts
   nothing: it takes the run back to `verification_plan` in the same tick. The new
-  plan brings the run back here at exit 4, or sends it to hosted CI when it leaves
-  nothing to run here. Planning needs no turn on the host, so submit the go as soon
-  as you see this exit.
+  plan brings the run back here at exit 4, or takes it past this state when it leaves
+  nothing to run here, or holds at `verification_plan`, whose directive says what to
+  do. Planning needs no turn on the host, so submit the go as soon as you see this
+  exit.
 - **exit 4**: the run has just planned again. The gate's message says the earlier
   plan was out of date and names both commits. It isn't a failure: read what the new
   plan runs here (`koto context get {{SESSION_NAME}} verification_plan`), check that
@@ -7280,7 +7286,9 @@ the branch on every tick here:
   too, and needs its own go like any other.
 - **exit 2**, or -1: the plan can't be read (stderr says why), so nothing tells
   whether it fits. A go holds here and starts nothing. Fix the cause and tick again;
-  a go you already gave then counts. Otherwise submit `blocked`.
+  a go you already gave then counts. Don't remove the `verification_plan` key to get
+  past this: a run with no plan counts as one that never had any, and a go would start
+  every selected check. When the record itself is broken, submit `blocked`.
 
 When a plan was out of date, `verification_plan_outdated` in the run's context keeps
 both commits. A new plan that leaves nothing to run here doesn't stop at this state, so

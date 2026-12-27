@@ -197,7 +197,8 @@ merge-base ran it without passing, is never a pass: it exits 5 with the route op
 else 1 or 4 as it last ended.
 Exit 6 is a head with no result and no run in flight, as after the head moved while
 an older head's finished run sat unread: the run goes back to `verification_ready`,
-and the go there starts the run for the current head, so the gate never waits on a
+and the go there starts the run for the current head, or plans again first when the
+plan is the older head's, so the gate never waits on a
 head nothing is verifying. Exit 7 is the same with a launcher that keeps failing: the third try in a
 row launched no supervisor, so the state holds instead of trying again, and
 `verification_status: blocked` ends the run at `done_blocked`.
