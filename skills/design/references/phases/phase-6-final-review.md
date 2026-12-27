@@ -349,9 +349,9 @@ Exit 1: it names what is missing. Do what its `next:` lines say:
   2. Launch the reviewer with a new packet and its prompt from 6.1. When the
      call named a `phase6_<seat>-change.md`, the design changed since the
      round: give the reviewer that file and question 3 of the prompt below as
-     well, and have it put the `approach-changed:` line in its review. A yes
-     means a full round. If the line isn't there when it returns, have it add
-     the line before the next step.
+     well, and have it put the `approach-changed:` line in its review, once and
+     nowhere else. A yes means a full round. If the line isn't there when it
+     returns, have it add the line before the next step.
   3. Run only 6.2's `ingest` call; its two telemetry calls are for a round.
      Then run `check` again.
 - **A full round is due**, because a reviewer said the changes alter the approach

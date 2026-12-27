@@ -304,6 +304,11 @@ ok "a second re-read isn't started where an earlier one's reviewer may still wri
 run record-reread --topic t --seat security --dir "$D"; RC=$?
 ok "  and the earlier one counts for the text it read, not for a later one" \
     eval '[ "$RC" -eq 0 ] && ! run check --topic t && said "changed since a reviewer last passed it"'
+CUT="$WORKDIR/cut-off"; mkdir -p "$CUT"
+echo "half a packet" > "$CUT/phase6_security-packet.md"
+run start-reread --topic t --seat security --dir "$CUT"; RC=$?
+ok "while a start that was cut off can be repeated in the same directory" \
+    eval '[ "$RC" -eq 0 ] && [ -f "$CUT/phase6_security-round" ] && ! grep -q "half a packet" "$CUT/phase6_security-packet.md"'
 { echo "approach-changed: no"; review rs-052:PASS; } > "$D/phase6_security-recheck.md"
 run start-reread --topic t --seat security --dir "$D"
 run record-reread --topic t --seat security --dir "$D"; RC=$?

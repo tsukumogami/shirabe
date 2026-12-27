@@ -350,7 +350,7 @@ EOF
             yes) FULL="the $seat reviewer said the changes since the round alter the approach" ;;
             *)
                 MISSING="$MISSING $seat"
-                WHY="${WHY:+$WHY; }the $seat reviewer didn't say whether the changes since the round alter the approach"
+                WHY="${WHY:+$WHY; }the $seat reviewer didn't say whether the changes since the round alter the approach, in one approach-changed: line"
                 ;;
         esac
     done
