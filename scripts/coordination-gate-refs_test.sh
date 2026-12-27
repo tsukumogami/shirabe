@@ -232,11 +232,86 @@ detect "is not one: the heading with no ---" 1 "$HEADING
 detect "is not one: the heading followed by prose" 1 "$(plain "$HEADING
 
 This section explains how they are listed.")"
-detect "is not one: text between the --- and the heading" 1 "$(plain "Some notes.
+# The body /scope rewrites after a render: its own section comes first below the
+# ---, and the list it keeps comes after.
+DOCUMENTS="## Documents
+
+- docs/designs/DESIGN-a-topic.md"
+LIST_AFTER="---
+
+$DOCUMENTS
+
+$HEADING
+
+- acme/a#11 (open)"
+COMPOSED="$(head -n 1 "$SCRIPT_DIR/../skills/execute/scripts/testdata/rendered-body-composed.md")"
+detect "is one: a person's opening line, and the list after another section" 0 "My own words.
+
+$LIST_AFTER"
+detect "is one: /execute's own sentence, and the list after another section" 0 "$COMPOSED
+
+$LIST_AFTER"
+detect "is one: /execute's own sentence, and no list" 0 "$COMPOSED
+
+---
+
+$DOCUMENTS"
+detect "is one: /execute's own sentence with another number" 0 "${COMPOSED/for 2 node/for 14 node}
+
+---
+
+$DOCUMENTS"
+# An ordinary body with that heading and an entry in the same form below its first
+# --- can't be told apart. It counts as one, and the gate waits for what it lists.
+detect "is one: an ordinary body with such a list below its first ---" 0 "$(plain "Some notes.
 
 $HEADING
 
 - acme/a#11 (open)")"
+detect "is not one: the heading followed by prose, above the first ---" 1 "$HEADING
+
+This section explains how they are listed.
+
+---
+
+Fixes #3"
+detect "is not one: the heading and its list in a fence above the first ---" 1 "\`\`\`
+$HEADING
+
+- acme/a#11 (open)
+\`\`\`
+
+---
+
+Fixes #3"
+detect "is not one: the heading and its list in a fence right below the ---" 1 "$(plain "\`\`\`
+$HEADING
+
+- acme/a#11 (open)
+\`\`\`")"
+detect "is not one: /execute's sentence quoted in a fence" 1 "\`\`\`
+$COMPOSED
+\`\`\`"
+detect "is not one: /execute's sentence inside another" 1 "It said: $COMPOSED"
+detect "is not one: the heading after another section, followed by prose" 1 "$(plain "$DOCUMENTS
+
+$HEADING
+
+This section explains how they are listed.")"
+detect "is not one: the heading after another section, with its list in a fence" 1 "$(plain "$DOCUMENTS
+
+$HEADING
+
+\`\`\`
+- acme/a#11 (open)
+\`\`\`")"
+detect "is not one: the heading and its list in a fence after another section" 1 "$(plain "$DOCUMENTS
+
+\`\`\`
+$HEADING
+
+- acme/a#11 (open)
+\`\`\`")"
 detect "is not one: a plain body quoted in a fence" 1 "Example:
 
 \`\`\`

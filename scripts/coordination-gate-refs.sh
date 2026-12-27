@@ -41,15 +41,20 @@
 #
 #   - the declaration an older body carries;
 #   - above the first `---`, outside a code fence, the line /scope opens the
-#     pull request with: `The coordination pull request for <topic>, which
-#     merges after every node pull request.`;
+#     pull request with, or the sentence /execute writes when the body has no
+#     part above a `---`: `The coordination pull request for <topic>, which
+#     merges after every node pull request.` and `Coordination pull request for
+#     <topic>. It carries the planning documents for <n> node pull requests and
+#     merges after all of them.`;
+#   - an entry of the list under `## Node pull requests`, wherever that section
+#     stands below the first `---`;
 #   - text below the first `---` that starts as the plain body's does: with the
 #     line `No node pull request is open yet.`, or with the `## Node pull
 #     requests` heading followed by a list, by a line that names a pull
 #     request, by another heading, or by nothing.
 #
-# A heading of that name anywhere else, or one followed by other prose, doesn't
-# make a coordination PR.
+# Without such an entry outside a code fence, a heading of that name anywhere
+# else, or one followed by other prose, doesn't make a coordination PR.
 #
 # Usage:
 #   coordination-gate-refs.sh <self-repo> <self-number> < body.md
@@ -64,14 +69,15 @@
 set -euo pipefail
 
 # read_plain -- the plain body on stdin. Prints `plain` when the body is built
-# like one or holds /scope's opening line, `ref <owner/repo>:pull/<n>#<n>` for
-# each list line, and `bad <line>` for each line of the list that is in no known
-# form.
+# like one, has a list entry outside a code fence or holds one of the two opening
+# sentences, `ref <owner/repo>:pull/<n>#<n>` for each list line, and `bad <line>`
+# for each line of the list that is in no known form.
 read_plain() {
     LC_ALL=C awk '
         { line = $0; sub(/\r$/, "", line) }
         !below && line ~ /^[ \t]*```/ { fence = !fence; next }
         !below && !fence && line ~ /^The coordination pull request for [a-z0-9][a-z0-9-]*, which merges after every node pull request\.[ \t]*$/ { print "plain" }
+        !below && !fence && line ~ /^Coordination pull request for [a-z0-9][a-z0-9-]*\. It carries the planning documents for [0-9]+ node pull requests and merges after all of them\.[ \t]*$/ { print "plain" }
         !below { if (!fence && line ~ /^[ \t]*---[ \t]*$/) below = 1; next }
         line ~ /^[ \t]*$/ { next }
         {
@@ -88,6 +94,7 @@ read_plain() {
             split(line, word, " ")
             number = word[2]; sub(/^.*#/, "", number)
             repo = word[2]; sub(/#.*$/, "", repo)
+            if (!fence) print "plain"
             print "ref " repo ":pull/" number "#" number
             next
         }
@@ -101,7 +108,7 @@ if [ "$#" -eq 1 ] && [ "$1" = --is-coordination ]; then
     BODY="$(cat)"
     case "$BODY" in *'This is a **coordination PR**'*) exit 0 ;; esac
     PLAIN="$(printf '%s\n' "$BODY" | read_plain)" || exit 2
-    case "$PLAIN" in plain*) exit 0 ;; esac
+    case $'\n'"$PLAIN"$'\n' in *$'\nplain\n'*) exit 0 ;; esac
     exit 1
 fi
 
