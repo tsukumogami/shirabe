@@ -201,11 +201,11 @@
 #   log=unreadable                 the log couldn't be read, so no refusal and
 #                                  no named pull request is known
 #
-# A name is a pull request's URL or `owner/repo#n`, in the `report` text of
-# any `report` or `progress` tick for the worker in this run. That form names
-# issues too, and a bare `#n` has no repository and never counts. No later
-# message and no answer takes a name away, so their order doesn't matter. A
-# name is left out only when:
+# A name is a pull request's URL or `owner/repo#n`, in the `report` text or the
+# `pull_request` field of any `report`, `progress` or `misbehavior` tick for
+# the worker in this run. That form names issues too, and a bare `#n` has no
+# repository and never counts. No later message and no answer takes a name
+# away, whatever their order. A name is left out only when:
 #
 #   - a holding links it;
 #   - the last good list of its repository's open pull requests was read after
@@ -218,10 +218,16 @@
 #   - its repository is neither the host's nor a holding's.
 #
 # A key, or one entry of it, that is missing, can't be read or has another
-# shape leaves nothing out. Names the list holds as open come first, then the
-# highest number. A name is only that: GitHub can't say whose the pull request
-# is, so the coordinator reads the message and passes it as `pull_request` if
-# it is that worker's own.
+# shape than its writer gives it leaves nothing out: a list with a number not
+# written as a whole one, say, or a repository that is there twice, in one
+# letter case or two.
+#
+# Names the list holds as open come first. Of more than three, those named last
+# come next, the newest first: in the later message, and within one message
+# further on in its text, with the `pull_request` field after the text. Up to
+# three are all shown, so there the highest number is next. A name is only
+# that: GitHub can't say whose the pull request is, so the coordinator reads
+# the message and passes it as `pull_request` if it is that worker's own.
 #
 # A watcher is a process owned by the current user whose command runs a file
 # named wait-watch.sh (directly, or as the script of bash or sh) in blocking
@@ -456,29 +462,39 @@ untracked_print() {
         # run into the owner through `--` or `_`, which an owner can hold too:
         # both readings count. No name spans white space, so each word is
         # searched alone, and only one with a slash: over a long word the
-        # search takes time by the square of its length.
+        # search takes time by the square of its length. They come in the order
+        # of the text.
         def names: (. // "" | tostring)
             | split("\n")[] | split("\t")[] | split(" ")[] | select(contains("/"))
-            | scan("(?<![A-Za-z0-9-])(?i:(?:www\\.)?github\\.com)/([A-Za-z0-9][A-Za-z0-9_-]*/[A-Za-z0-9_.-]+)/pull/([1-9][0-9]*)(?![0-9])",
+            | [match("(?<![A-Za-z0-9-])(?i:(?:www\\.)?github\\.com)/([A-Za-z0-9][A-Za-z0-9_-]*/[A-Za-z0-9_.-]+)/pull/([1-9][0-9]*)(?![0-9])",
                    "([A-Za-z0-9][A-Za-z0-9_-]*/[A-Za-z0-9_.-]+)#([1-9][0-9]*)(?![0-9])",
-                   "(?:(?<=--)|(?<=_))([A-Za-z0-9]+(?:-[A-Za-z0-9]+)*/[A-Za-z0-9_.-]+)#([1-9][0-9]*)(?![0-9])")
-            | {repo: (.[0] | lc), number: .[1]};
+                   "(?:(?<=--)|(?<=_))([A-Za-z0-9]+(?:-[A-Za-z0-9]+)*/[A-Za-z0-9_.-]+)#([1-9][0-9]*)(?![0-9])"; "g")]
+            | sort_by(.offset)[] | {repo: (.captures[0].string | lc), number: .captures[1].string};
         $all[0] as $rows
         # The run repositories, {lower case: as the record writes it}.
         | ([($rows[] | .repo // ""), ($host | rtrimstr("\n"))] | map(select(. != "") | {key: lc, value: .}) | from_entries) as $scope
         | ([$rows[] | linked | values | key(.repo; .number)]) as $held
-        | ($open | json | if type == "object" then with_entries(.key |= lc
-              | select(.value | type == "object" and (.at | type) == "number" and (.open | type) == "array" and all(.open[]; type == "number"))
+        # An entry counts when the text gives its repository once and in the
+        # shape pick writes. The text is asked, since a parsed list no longer
+        # shows a key that was there twice, nor in every jq a 20.0. pick
+        # escapes nothing, so text with a backslash is not its own.
+        | ([$open | match("\"([^\"]+)\"\\s*:"; "g").captures[0].string | lc]) as $keys
+        | ([$open | match("\"([^\"]+)\"\\s*:\\s*\\{\\s*\"at\"\\s*:\\s*[0-9]+\\s*,\\s*\"open\"\\s*:\\s*\\[\\s*(?:[1-9][0-9]*\\s*(?:,\\s*[1-9][0-9]*\\s*)*)?\\]\\s*\\}"; "g").captures[0].string | lc]) as $good
+        | ($open | json | if type == "object" and ($open | contains("\\") | not) then with_entries(.key |= lc
+              | select(.key as $k | ([$keys[] | select(. == $k)] | length == 1) and ($k | IN($good[])))
               | .value.open |= map(tostring)) else {} end) as $lists
         | ($aside | json | if type == "array" then map(select(type == "object" and (.worker | type) == "string"
               and (.repo | type) == "string" and (.number | type) == "number") | "\(.worker) \(key(.repo; .number))") else [] end) as $aside
         | ($live[0] | map({key: (.worker // ""), value: .}) | from_entries) as $by
-        # {worker: {key: the name, with the seq of the first message giving it}}.
+        # {worker: {key: the name, with the seq of the first message giving it
+        # and, as [seq, place in the message], where it was named last}}.
         | (reduce ($said[] | (.fields.unit // "" | tostring) as $w | $by[$w] as $r | select($r != null)
                 # From a coordinate run only a report on the message path can link.
                 | select(($r | coordinator | not) or (.fields.event == "report" and $r.return_path == "message"))
-                | .seq as $seq | .fields.report | names | . + {worker: $w, seq: $seq}) as $n ({};
-            .[$n.worker][key($n.repo; $n.number)] |= if . == null or .seq > $n.seq then $n else . end)) as $named
+                | .seq as $seq | [.fields | .report, .pull_request | names] | to_entries[]
+                | .value + {worker: $w, seq: $seq, last: [$seq, .key]}) as $n ({};
+            .[$n.worker][key($n.repo; $n.number)] |= if . == null then $n
+                else {seq: ([.seq, $n.seq] | min), last: ([.last, $n.last] | max)} as $both | . + $both end)) as $named
         # An answer that carries a number accepted a pull request: the refusal is over.
         | (reduce ($answers | sort_by(.seq)[] | .value // "" | tostring | split(" ")) as $a ({};
             if $a[0] == "refused" and ($a[2] // "" | test("^[a-z][a-z-]*$")) then .[$a[1]] = $a[2]
@@ -489,8 +505,9 @@ untracked_print() {
             | select(($k | IN($held[]) | not) and ("\($w) \($k)" | IN($aside[]) | not))
             | . as $n | $lists[.repo] as $list | ($list != null and ($n.number | IN($list.open[]))) as $is_open
             | select($is_open or $list == null or $list.at < $n.seq)
-            | {unlisted: ($is_open | not), order: -(.number | tonumber), url: "https://github.com/\($scope[.repo])/pull/\(.number)", repo}]
-        | sort_by(.unlisted, .order, .repo)) as $n
+            | {unlisted: ($is_open | not), last, order: -(.number | tonumber), url: "https://github.com/\($scope[.repo])/pull/\(.number)", repo}]
+        # Numbers of two repositories say nothing about which name is newer.
+        | if length > 3 then sort_by(.unlisted, (.last | map(-.))) else sort_by(.unlisted, .order, .repo) end) as $n
         | [($n[:3][] | "named pr=\(.url)"), ($n[3:] | select(. != []) | "named-more count=\(length)")] as $names
         | (if $l != null then $names[] | "also-" + .
            elif (.pull_request // "") != "" then "bad-link", $names[]
@@ -513,7 +530,7 @@ untracked_print() {
 untracked_lines() {
     local bad=0
     [ "$IN_FLIGHT" -gt 0 ] || return 0
-    bash "$HERE/coord-log.sh" evidence --all --session "$SESSION" --state wait --where 'event=report|progress' > "$T/said" 2> /dev/null
+    bash "$HERE/coord-log.sh" evidence --all --session "$SESSION" --state wait --where 'event=report|progress|misbehavior' > "$T/said" 2> /dev/null
     case $? in 0|1) ;; *) bad=1 ;; esac
     bash "$HERE/coord-log.sh" captures --session "$SESSION" --name REPORT > "$T/answers" 2> /dev/null
     case $? in 0|1) ;; *) bad=1 ;; esac

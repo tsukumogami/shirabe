@@ -54,6 +54,8 @@
 #   other-content      the bytes it prints instead, whatever the identity
 #   write-unnamed      `decisions content write` answers without `question`
 #   answer.json        the JSON `decisions answer` (not a withdrawal) prints
+#   answer-refusal.json the JSON `decisions answer` (not a withdrawal) prints
+#                      as its refusal instead, whole, exiting 2 or fail-exit
 #   precedent.json     the JSON `decisions precedent` prints; with --label,
 #                      precedent/<label>.json when it exists (default: none)
 #   show-answer.json   the JSON `decisions show` of an answer entry prints
@@ -478,6 +480,11 @@ case "${1:-} ${2:-}" in
         case " $* " in
             *" --outcome withdrawn "*) printf '{"v":1,"id":"w1","session":"%s","status":"in-effect"}\n' "$3" ;;
             *)
+                if [ -f "$D/answer-refusal.json" ]; then
+                    cat "$D/answer-refusal.json"
+                    if [ -f "$D/fail-exit" ]; then exit "$(cat "$D/fail-exit")"; fi
+                    exit 2
+                fi
                 : > "$D/answered"
                 # The owner's words, when given on standard input.
                 case " $* " in

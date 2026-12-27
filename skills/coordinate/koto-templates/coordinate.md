@@ -5362,11 +5362,23 @@ same script with `--retry --identity <identity>` once, in the background since
 it may take 600 seconds,
 then submit `answered: recorded`. For a reply the owner typed (`--typed`), run
 the printed `retry_command` yourself first, once, at once, allowing the seconds
-its message names, and keep the error only if that doesn't exit 0 or 7. A refusal of field `key` that
+its message names, and keep the error only if that doesn't exit 0 or 7, and
+doesn't exit 4 with one of the two codes below. A refusal of field `key` that
 prints a `retry` is kept with `--add` too. The answer is owed from then on, and every wait turn and
 every reconcile retries it until koto holds it or the answer command refuses it
 for good: then the question is asked again (`references/loop.md`, An answer koto
-didn't record). `decision_next` settles the entry once koto holds the answer. Exit 6 means the write's outcome is unknown: read the
+didn't record). `decision_next` settles the entry once koto holds the answer.
+
+Exit 4 with code `session_elsewhere` or `session_place_unread` means that koto
+didn't record the answer because of where the asking session runs, and the
+question is still open. Say what the error's `next` says. At
+`session_place_unread` with `timeout`, `unreachable` or `throttled`, first run
+the printed `retry_command` once more in this turn. Keep nothing with `--add`,
+and never tell the owner that the answer is recorded. Then submit `answered:
+recorded`, which here only leaves this state: the entry stays open until koto
+shows the question closed.
+
+Exit 6 means the write's outcome is unknown: read the
 question's history (`koto decisions history <identity>`) before doing anything
 else, since it may be recorded.
 

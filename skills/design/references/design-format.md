@@ -309,8 +309,8 @@ rule-statement prose.
 | State | Meaning |
 |-------|---------|
 | Draft | Drafting is under way and the design isn't reviewable yet. Sections the run hasn't reached hold the stub marker; `decision` and `rationale` aren't written. |
-| Proposed | Step 6.5 ran: the jury reviewed it and `decision` and `rationale` are written. Awaiting approval. |
-| Accepted | Approved by the author. Ready for PLAN authoring. |
+| Proposed | Step 6.5 ran: every reviewer passed it and `decision` and `rationale` are written. Awaiting approval. |
+| Accepted | Every reviewer passed it and the author approved it. Ready for PLAN authoring. |
 | Planned | A PLAN has been authored against this DESIGN. |
 | Current | The PLAN has shipped. The DESIGN documents the current architecture. |
 | Superseded | Replaced by a successor DESIGN. The frontmatter names the successor. |
@@ -324,12 +324,21 @@ Current` transition moves the file to `docs/designs/current/`, and
 
 | Transition | Preconditions | Directory Movement |
 |-----------|---------------|-------------------|
-| Draft -> Proposed | Step 6.5 of `/design`: the jury passed, `decision` and `rationale` are written, and no section holds the stub marker | None |
-| Proposed -> Draft | A loop-back at 6.2 or 6.7, or a resume that finds a `Proposed` written before the review ran. `shirabe transition` refuses `Draft` from any status other than `Proposed` | None |
-| Proposed -> Accepted | Phase 6 jury all-PASS + human approval | None |
+| Draft -> Proposed | Step 6.5 of `/design`: each reviewer's last verdict is a pass on the text as it stands (step 6.4a), `decision` and `rationale` are written, and no section holds the stub marker | None |
+| Proposed -> Draft | A loop-back at 6.2, 6.4a or 6.7, or a resume that finds a `Proposed` written before the review ran. `shirabe transition` refuses `Draft` from any status other than `Proposed` | None |
+| Proposed -> Accepted | Each reviewer's last verdict is a pass on the text as it stands, and the author approved (under `--auto`, the recommended verdict). `/design` makes this transition only through `skills/design/scripts/accept-design.sh accept`, which reads the recorded verdicts and refuses otherwise | None |
 | Accepted -> Planned | A PLAN names this DESIGN as `upstream:` | None |
 | Planned -> Current | The PLAN has shipped (all issues done) | Move to `docs/designs/current/` |
 | any -> Superseded | A successor DESIGN names this one as `superseded_by:` | Move to `docs/designs/archive/` |
+
+A reviewer who failed the design reads the fix and has to pass it; the other
+reviewer doesn't read again. Text changed after the last pass is read by one
+reviewer. A reviewer whose verdict is missing, can't be read or leaves
+out a question of its prompt reviews the design again alone. Both do
+when the fix changes the approach, when neither verdict can be used
+(each would review it alone anyway), or when the text they read isn't on
+record. Step 6.4a of `references/phases/phase-6-final-review.md` has the
+procedure.
 
 The directory move on `Planned -> Current` is load-bearing: it
 distinguishes designs that documented historical decisions from

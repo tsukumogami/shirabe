@@ -207,12 +207,14 @@ cost	reconcile-legs_test.sh	5
 cost	reconcile-owe_test.sh	5
 cost	roadmap-features_test.sh	5
 cost	teardown-rerun_test.sh	5
+cost	owed-answer-place-unread_test.sh	4
 cost	reconcile-settle_test.sh	4
 cost	state-find_test.sh	4
 cost	unit-prs_test.sh	4
 cost	coordinate-open-carry-window_engine_test.sh	3
 cost	coordinate-template-structure_engine_test.sh	3
 cost	milestone_test.sh	3
+cost	owed-answer-elsewhere_test.sh	3
 cost	question-ladder_engine_test.sh	3
 cost	standing-provenance_engine_test.sh	3
 cost	authority-refresh_test.sh	2

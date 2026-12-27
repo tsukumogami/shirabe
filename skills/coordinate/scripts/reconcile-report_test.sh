@@ -563,6 +563,22 @@ grep -qF "| Blocked on you | question \`$QID\` | N/A | N/A | decide again; koto 
   && ok "  ... and still when this pass couldn't read it" || bad "  ... and still when this pass couldn't read it" "$t"
 t=$(facts '[]' | jq -c --argjson o "$(OW '{"kind":"owed","status":"ok","state":"already_answered","read_at":"t"}')" --arg n "$AGAIN" '.owed_answers = ($o | .[0].row.next = $n)' | render)
 grep -q '^| Blocked on you |' <<<"$t" && bad "  ... until koto shows it closed" "$t" || ok "  ... until koto shows it closed"
+ELSE="answer this on machine 'desk': your answer (keep) can't be recorded here"
+LAST="your answer (keep) couldn't be recorded after 3 tries, and the question is still open: answer it again through /shirabe:pending"
+WHY="your answer (keep) can't be recorded here: koto refused: x"
+for c in "elsewhere|answer on another machine|$ELSE" "place_unread|answer not recorded|$LAST" "place_unread|answer not recorded|$WHY"; do
+  IFS='|' read -r st status n <<<"$c"
+  f=$(jq -nc --arg s "$st" --arg n "$n" '{kind: "owed", status: "ok", state: $s, tries: 1, cause: "", next: $n, read_at: "t"}')
+  t=$(facts '[]' | jq -c --argjson o "$(OW "$f")" '.owed_answers = $o' | render)
+  grep -qF "| Blocked on you | question \`$QID\` | N/A | N/A | $status | $n |" <<<"$t" && ! grep -q 'recorded in koto by this pass' <<<"$t" \
+    && ok "an answer koto refused for its place ($status) waits on the person" || bad "an answer koto refused for its place ($status) waits on the person" "$t"
+  t=$(facts '[]' | jq -c --argjson o "$(OW "$QNV")" --arg n "$n" '.owed_answers = ($o | .[0].row.next = $n)' | render)
+  grep -qF "| Blocked on you | question \`$QID\` | N/A | N/A | $status; koto not read (timed out after 8s) | $n |" <<<"$t" \
+    && ok "  ... and still when this pass couldn't read it" || bad "  ... and still when this pass couldn't read it" "$t"
+done
+t=$(facts '[]' | jq -c --argjson o "$(OW '{"kind":"owed","status":"ok","state":"ended","tries":1,"cause":"the question closed with another answer (no)","read_at":"t"}')" --arg n "$ELSE" '.owed_answers = ($o | .[0].row.next = $n)' | render)
+grep -qF "answer to \`$QID\`: not recorded from here, and the question closed since: the question closed with another answer (no); its Work row left" <<<"$t" && ! grep -q '^| .*answer to' <<<"$t" \
+  && ok "  ... until its question closed, which is told once and never as recorded" || bad "  ... until its question closed, which is told once and never as recorded" "$t"
 t=$(facts '[]' | jq -c --argjson o "$(OW '{"kind":"owed","status":"ok","state":"needs_reading","tries":1,"cause":"something was typed after it","next":"nothing to do yet: x","read_at":"t"}')" '.owed_answers = $o' | render)
 grep -qF "| Ongoing | answer to \`$QID\` | N/A | N/A | owner answered; not recorded in koto (tries 1, last something was typed after it); not retried until the coordinator reads what was typed after it | nothing to do yet: x |" <<<"$t" \
   && ok "an answer the coordinator has to read first is Ongoing and says so" || bad "an answer the coordinator has to read first is Ongoing and says so" "$t"

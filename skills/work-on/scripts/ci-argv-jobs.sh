@@ -64,8 +64,21 @@
 #     `ready-only`, no `SUITE_SLICE` is set in the step's env, its job's or
 #     its workflow's (one a step writes to $GITHUB_ENV can't be seen), and
 #     its paths are
-#     `*` or a changed path matches one of them as the runner's `case` does
+#     `*`, or the change touches a path that makes the runner skip nothing (the
+#     list itself, SUITE_RUN_PROTECTED or a directory of
+#     SUITE_RUN_PROTECTED_DIRS in scripts/lib/suite-run.sh), or a changed path
+#     matches one of its paths as the runner's `case` does
 #     (`*` crossing `/`; a pattern with `[` is read as matching nothing).
+#     The protected paths are those of the runner beside this script, while the
+#     job runs the tree's, so they count only when both skip by the same text
+#     (the model's `lists.same_skipping`); otherwise only the entry's paths do.
+#     A changed path git prints in quotes (a `"`, a `\`, a control or a
+#     non-ASCII character) reaches nothing: the runner reads it quoted.
+#     The answer holds for the changed paths and the tree passed in. The job
+#     diffs the pull request's merge commit against the current base; a
+#     caller that wants the job's own answer passes those, as
+#     verification-changed.sh does. run-verification.sh --plan passes the
+#     diff from the merge-base and the tree at HEAD.
 #     SUITE_SLICE is the only env guard here: a step that pins SUITE_EVENT
 #     to anything but `pr` isn't read, and the map's drift check is what
 #     holds the SUITE_EVENT a list step of a unit sets to `pr` (references/verification-map.md, the coverage drift check).
@@ -289,18 +302,29 @@ def case_re: "^" + (gsub("(?<c>[.(){}|^$+\\\\])"; "\\\(.c)") | gsub("\\*"; ".*")
 def case_hits($changed):
   split(",") | map(sub("^\\s+"; "") | sub("\\s+$"; "")) | map(select(length > 0))
   | any(.[]; . as $g | ($g | test("\\[") | not) and any($changed[]; test($g | case_re)));
-# A list entry a pull request starts, as the runner reads it.
-def entry_runs($changed):
+# A path git prints as it is, not in quotes.
+def unquoted: test("[^ -~]|[\"\\\\]") | not;
+# The change touches a path that makes the runner skip no entry of the list.
+def skips_nothing($lists; $file; $changed):
+  $lists.same_skipping == true
+  and any($changed[]; . as $p
+          | $p == $file or ($lists.protected | index([$p])) != null
+            or any($lists.protected_dirs[]; . as $d | $p | startswith($d)));
+# A list entry a pull request starts, as the runner reads it. $all: the change
+# makes the runner skip none.
+def entry_runs($changed; $all):
   (.events | index(["pr"])) != null
   and ((.flags | split(",") | map(sub("^\\s+"; "") | sub("\\s+$"; ""))) | index(["ready-only"])) == null
-  and ((.paths | sub("^\\s+"; "") | sub("\\s+$"; "")) == "*" or (.paths | case_hits($changed)));
+  and ((.paths | sub("^\\s+"; "") | sub("\\s+$"; "")) == "*" or $all or (.paths | case_hits($changed)));
 # The units argvs a list step runs: each unit the reader joined to an entry
 # of the list, when a pull request starts that entry and the step sets no
 # slice.
 def list_argvs($j; $runs; $changed):
   if .kind == "list" and (.list.report | not) and all(.env[]?; .name != "SUITE_SLICE") then
     . as $s
-    | $j.list_units[]? | select(.n == $s.n and (.entry | entry_runs($changed)))
+    | ($changed | map(select(unquoted))) as $seen
+    | skips_nothing($model[0].lists; $s.list.file; $seen) as $all
+    | $j.list_units[]? | select(.n == $s.n and (.entry | entry_runs($seen; $all)))
     | $runs[.unit] // empty
   else empty end;
 
