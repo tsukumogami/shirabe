@@ -82,6 +82,10 @@ test-check-evals-exist | pr | scripts/check-evals-exist.sh,scripts/check-evals-e
 # the record has no row for it; the paths are what the suite and the reader
 # load.
 misbehavior | pr | scripts/misbehavior.sh,scripts/misbehavior_test.sh,scripts/lib/misbehavior.jq,scripts/fixtures/app-answer/**,scripts/lib/koto-test-guard.sh,scripts/lib/suite-skip.sh,skills/coordinate/scripts/state-stored-set.sh,.claude-plugin/plugin.json | - | bash scripts/misbehavior_test.sh
+# A person's answer to a finding, and what the run that recorded a finding may
+# settle itself. koto, shirabe and gh are stand-ins, so both need only jq.
+misbehavior-answer | pr | scripts/misbehavior.sh,scripts/misbehavior-answer_test.sh,scripts/lib/misbehavior.jq,scripts/lib/misbehavior-testlib.sh,scripts/lib/koto-test-guard.sh,scripts/lib/suite-skip.sh,scripts/lib/claim-state.sh,skills/coordinate/scripts/state-common.sh,skills/coordinate/scripts/state-read.sh,skills/coordinate/scripts/state-stored-set.sh,.claude-plugin/plugin.json | - | bash scripts/misbehavior-answer_test.sh
+misbehavior-manager | pr | scripts/misbehavior.sh,scripts/misbehavior-manager_test.sh,scripts/lib/misbehavior.jq,scripts/lib/misbehavior-testlib.sh,scripts/lib/koto-test-guard.sh,scripts/lib/suite-skip.sh,scripts/lib/claim-state.sh,skills/coordinate/scripts/state-common.sh,skills/coordinate/scripts/state-read.sh,skills/coordinate/scripts/state-stored-set.sh,.claude-plugin/plugin.json | - | bash scripts/misbehavior-manager_test.sh
 # Where a finding may be written from: the suite reads every script and
 # workflow file in the tree, so any path can change its result. It starts no
 # koto. The writer and session suites do, and are entries of

@@ -419,14 +419,15 @@ judge "$A" none >/dev/null
 close "$A" >/dev/null
 B=$(finding "Dismissed by the run itself.")
 judge "$B" none >/dev/null
-MB dismiss --manager --repo "$R" --finding "$B" --session "$RUN" --reason "The file was the right one." >/dev/null
+MB dismiss --manager --repo "$R" --finding "$B" --session "$RUN" --reason "The file was
+the right one." >/dev/null
 C=$(finding "Closed by the run, then reopened.")
 judge "$C" none >/dev/null
 close "$C" >/dev/null
 AT=2026-12-10T13:00:00Z MB reopen --repo "$R" --finding "$C" --reason "It came back." >/dev/null
 D=$(finding "Still waiting.")
 mbt_search "$R" "$A" "$B" "$C" "$D"
-is "read --open --closed-by: names what the run settled itself, with class and reason, and not a reopened one" \
+is "read --open --closed-by: names what the run settled itself, with class and reason on one line, and not a reopened one" \
     "#$A closed-local by=manager class=none reason=Told the worker again.
 #$B dismissed by=manager class=none reason=The file was the right one.
 #$C open

@@ -7,6 +7,8 @@ scripts/thrash-check_test.sh
 scripts/lib/claim-state_test.sh
 scripts/unit-claim_test.sh
 scripts/misbehavior_test.sh
+scripts/misbehavior-answer_test.sh
+scripts/misbehavior-manager_test.sh
 scripts/misbehavior-writer_test.sh
 scripts/misbehavior-session_test.sh
 scripts/misbehavior-structure_test.sh
