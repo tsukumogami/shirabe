@@ -359,7 +359,7 @@ undecided() {
 }
 
 cmd_check() {
-    local since="" state dir head n out outcome code tree last cmd excused changed ways and base_tree="" base_at="" failed="" known="" open="" lost="" passed=0 seen=0 cut=0
+    local since="" state dir head n out outcome code tree cmd excused changed ways and base_tree="" base_at="" failed="" known="" open="" lost="" passed=0 seen=0 cut=0
     [ $# -ge 1 ] && [ $# -le 2 ] && valid_name "$1" || undecided "check takes a koto session and its log"
     command -v jq >/dev/null || undecided "jq is required"
     head=$(git rev-parse -q --verify 'HEAD^{tree}') || undecided "no HEAD to compare with"
@@ -390,6 +390,21 @@ cmd_check() {
             *) base_tree=$(git rev-parse -q --verify "$base_at^{tree}") || base_tree="" ;;
         esac
     fi
+    # A suite that still runs holds, whatever ran after it. A --base run too,
+    # and one that ended since its result was read above.
+    # shellcheck disable=SC2016 # jq's variable
+    out=$(jq -r --arg since "$since" '
+        select(.outcome == "started" and ($since == "" or .started_at[0:19] >= $since))
+        | [.dir, (.command | join(" ") | gsub("[[:cntrl:]]"; " ") | .[0:120])] | join("\t")' "$TMP/all") \
+        || undecided "the results in $dir can't be read"
+    while IFS=$'\t' read -r n cmd; do
+        [ -n "$n" ] || continue
+        if lci_owner_live "$n/owner" || ! jq -e '.outcome == "started"' "$n/result.json" >/dev/null; then
+            failed="${failed}[$cmd] is still running. "
+        fi
+    done <<EOF
+$out
+EOF
     # shellcheck disable=SC2016 # jq's variable
     out=$(jq -r -s --arg since "$since" --arg base "$base_tree" '
         def on_base: .base and $base != "" and .tree == $base;
@@ -399,22 +414,20 @@ cmd_check() {
         | map(select((.base and (on_base or (.outcome == "ended" and .exit == 0))) | not)) | select(length > 0)
         | (map(select(.outcome != "not-started")) | last) as $ran
         | (map(select(.outcome == "ended")) | last) as $ended
-        # A failure stands until the command ends with 0. A start after it may
-        # still be running, which the reader of these rows looks up.
-        | (if $ended and $ended.exit != 0 then $ended else $ran // last end)
+        | (map(select(.outcome == "ended" and (.base | not))) | last) as $own
+        # A failure stands until the command ends with 0. When a --base run on
+        # other content failed after it, both need the excuse.
+        | (if $ended and $ended.exit != 0
+           then [$own, $ended] | map(select(. and .exit != 0)) | (map(select(.exit != $before.exit)) | first) // last
+           else $ran // last end)
         | [.outcome, (.exit // "-" | tostring), (if .tree == "" then "-" else .tree end), .dir,
            (if $before and $before.exit != 0 and $before.exit == .exit then "excused" else "-" end),
-           (if $ran and $ran.outcome == "started" then $ran.dir else "-" end),
            (if .changed == true then "changed" else "-" end),
            (.command | join(" ") | gsub("[[:cntrl:]]"; " ") | .[0:120])] | join("\t")' "$TMP/all") \
         || undecided "the results in $dir can't be read"
-    while IFS=$'\t' read -r outcome code tree n excused last changed cmd; do
+    while IFS=$'\t' read -r outcome code tree n excused changed cmd; do
         [ -n "$outcome" ] || continue
         seen=$((seen + 1))
-        if [ "$last" != - ] && lci_owner_live "$last/owner"; then
-            failed="${failed}[$cmd] is still running. "
-            continue
-        fi
         case "$outcome" in
             ended)
                 if [ "$code" != 0 ]; then

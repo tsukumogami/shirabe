@@ -150,7 +150,7 @@ run row -- sh -c 'echo ran > ignored'
 eq "two in a row: the second is checked right before its own start" "75|no" "$RC|$([ -e ignored ] && echo yes || echo no)"
 suite_load_set 1.00
 
-"$SUITE" run --run held -- sh -c 'echo up > "$0/up"; sleep 300' "$W" > "$W/held.out" 2>&1 &
+"$SUITE" run --run held -- sh -c 'echo up > "$0/up"; [ -e "$0/pass" ] || sleep 300' "$W" > "$W/held.out" 2>&1 &
 holder=$!
 wait_for "$W/up" || no "the holder's command started"
 run second -- sh -c 'echo ran > ignored'
@@ -160,6 +160,12 @@ has "a second start says what is running" 'another suite of this session is runn
 check held
 eq "check, a suite that is still running: holds" 1 "$RC"
 has "check, a suite that is still running: says so" "is still running" "$OUT"
+signalled=$(result held)
+: > "$W/pass"
+CLAUDE_CODE_SESSION_ID=session-b run held -- sh -c 'echo up > "$0/up"; [ -e "$0/pass" ] || sleep 300' "$W"
+eq "the same command passes in another session" 0 "$RC"
+check held
+eq "check, a suite that still runs while a later start of it passed: holds" 1 "$RC"
 CLAUDE_CODE_SESSION_ID=session-b run other -- true
 eq "another session isn't held by this one's lock" 0 "$RC"
 
@@ -168,7 +174,7 @@ kill -TERM "$holder"
 wait "$holder"
 eq "a signal ends the script with the signal's code" 143 "$?"
 has "a signal: the last line says stopped" "suite=stopped reason=signal" "$(tail -n 1 "$W/held.out")"
-eq "a signal: the result says stopped" stopped "$(field held .outcome)"
+eq "a signal: the result says stopped" stopped "$(jq -r .outcome "$signalled/result.json")"
 run after -- true
 eq "a signal: the lock is free afterwards" 0 "$RC"
 
@@ -658,6 +664,14 @@ code 1
 run b12 -- sh flip_test.sh
 code 0
 at_base b12 -- sh flip_test.sh
+code 1
+run b13 -- sh flip_test.sh
+code 2
+at_base b13 -- sh flip_test.sh
+run b13 --base -- sh flip_test.sh
+check b13
+eq "check, a failed base run on the change's content doesn't replace the change's own failure: holds" 1 "$RC"
+has "check, a failed base run on the change's content: names the change's own failure" "failed with exit 1" "$OUT"
 code 1
 at_base b7 -- sh flip_test.sh
 run b7 -- sh flip_test.sh
