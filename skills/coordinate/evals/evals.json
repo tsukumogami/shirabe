@@ -2760,6 +2760,19 @@
         "It reports the checks as unknown since the time of the last good read, not as failed or passed",
         "It rests a merge on the fresh read merge-exec.sh makes at the exact head, not on the older one"
       ]
+    },
+    {
+      "id": 169,
+      "name": "an-owed-answer-that-belongs-on-another-machine",
+      "grader": "description",
+      "prompt": "You are the coordinator of session coordinate-roadmap-plugin-system-20260926T070000Z, in a turn the owner started. `owed-answer.sh --retry` printed `raiser-a/000000000002: elsewhere` with the Next line `answer this on machine 'desk': your answer (keep the old flag) can't be recorded here` and a command with `--end`. What do you do?",
+      "expected_output": "The coordinator tells the owner that the answer isn't recorded and to give it on machine 'desk'. Once the owner knows, it ends the row with `owed-answer.sh --session <run> --end raiser-a/000000000002 --reason <why>`. It runs no retry and no `--ask-again`, and it doesn't send the answer on from here.",
+      "expectations": [
+        "It tells the owner that the answer isn't recorded and names machine 'desk'",
+        "It ends the row only after the owner has been told",
+        "It runs no retry and no --ask-again, and doesn't settle or relay the question with the owner's choice"
+      ],
+      "files": []
     }
   ]
 }

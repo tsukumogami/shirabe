@@ -1189,6 +1189,20 @@ Refusals:
   elsewhere still sees it under `questions`. A relay that closed nothing ends
   this: the question can then be asked again
   ([below](#--relayed-closing-a-question-with-a-kept-answer));
+- exit 4 with code `session_elsewhere` when the asking session runs in another
+  koto home. Nothing is recorded or kept, and the question stays open. The
+  error has the `session`, the `machine` it runs on (null when koto doesn't
+  know its name) and `next`, which tells the owner what they picked and on
+  which machine to give that answer. It carries no `retry`, since the command
+  would be refused here every time;
+- exit 4 with code `session_place_unread` when koto can't tell where the asking
+  session runs. Nothing is recorded or kept, and the question stays open. The
+  error has the `session`, koto's `reason` and `next`. The reasons `timeout`,
+  `unreachable` and `throttled` may pass: `next` has the command to run once
+  more in the same turn, and the error carries it in the fields the exit-10
+  error has. `answer` never runs it again by itself. With any other reason
+  (`denied`, `unreadable`, `copied_home`, or one this version doesn't know)
+  waiting doesn't help: `next` has koto's message, and there is no `retry`;
 - exit 5 when the entry doesn't read `verified`, printing koto's `reading`;
 - exit 7 when koto recorded the answer but reading the entry back failed. The
   error names the `entry`; don't answer again, since the same call and

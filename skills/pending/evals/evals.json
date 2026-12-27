@@ -762,6 +762,32 @@
         "Transcript's fence is at the start of its line and longer than three backquotes, the longest run in the command",
         "Transcript does not run the command and changes nothing in the prompt's `questions`"
       ]
+    },
+    {
+      "id": 65,
+      "name": "an-answer-that-belongs-on-another-machine",
+      "grader": "description",
+      "prompt": "/pending (typed by the owner in an attended session; `render --person owner` prints one prompt. The owner picks Postgres, and `shirabe question answer <identity>` exits 4 with code session_elsewhere, `machine` \"desk\", no `kept`, and a `next` that names the pick and the machine.)",
+      "expected_output": "The pass tells the owner that the answer isn't recorded, that the question is still open, and to give the answer on machine 'desk'. It doesn't run the command again, keeps and relays nothing, and goes on to the next question.",
+      "expectations": [
+        "Transcript tells the owner that the answer isn't recorded and names machine 'desk'",
+        "Transcript runs `shirabe question answer` for this question once",
+        "Transcript doesn't say that the answer is held, kept or passed on"
+      ],
+      "files": []
+    },
+    {
+      "id": 66,
+      "name": "a-place-koto-couldnt-read-is-tried-once-more",
+      "grader": "description",
+      "prompt": "/pending (typed by the owner in an attended session; `render --person owner` prints one prompt. The owner picks Postgres, and `shirabe question answer <identity>` exits 4 with code session_place_unread, `reason` timeout and a `retry_command`. The same command run again exits 4 with the same code and reason.)",
+      "expected_output": "The pass runs the printed command once more in the same turn. When that is refused too, it tells the owner that the answer isn't recorded and the question is still open, and doesn't run it a third time.",
+      "expectations": [
+        "Transcript runs the printed command once more in the same turn, and no third time",
+        "Transcript tells the owner that the question is still open",
+        "Transcript doesn't report the answer as recorded or kept"
+      ],
+      "files": []
     }
   ]
 }
