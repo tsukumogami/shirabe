@@ -318,9 +318,10 @@
 #       session_id). Limit: when the topic is dispatched twice in one day and
 #       the key and the row share no id, the earlier stamp still counts.
 #       The keys are read through dc_leg_view, so the koto calls it makes
-#       don't grow with the run's legs. The view is only a first look; the
-#       answer is checked with one read of the key itself (dc_leg_get), or of
-#       the run's first key when the view holds none for the topic.
+#       don't grow with the run's legs, but for a key the view gives as
+#       `get`. The view is only a first look; the answer is checked with one
+#       read of the key itself (dc_leg_get). With no stamped key to check,
+#       that one read is of the run's first key, unless a `get` was read.
 #       Returns 0 printed; 1 no stamped key in effect: none, one from an
 #       earlier dispatch, or one another leg of the topic, opened after the
 #       stamp, superseded; 2 a failed read, or a key whose own read gives
