@@ -200,10 +200,22 @@ def check_result_kind:
   elif . == "report" then .
   else refuse("result_kind: not pr or report") end;
 
+# It may also carry the link of the pull request it last merged with
+# (shirabe#3457), which only state-holding.sh sets. Checked as the Pull request
+# cell is; an empty one is no key.
+def check_merged_pull_request($private):
+  if type != "string" then refuse("merged_pull_request: not a string")
+  elif . == "" then null
+  elif ([pr_link_parts] | length) == 0 then refuse("merged_pull_request: not [#n](https://github.com/owner/repo/pull/n)")
+  else . as $v
+    | ([$private[] as $p | select($v | names_repo($p)) | $p] | first) as $hit
+    | if $hit != null then refuse("merged_pull_request: names \($hit), a repository that isn't public") else . end
+  end;
+
 def check_row($sec; $private):
   . as $row
   | if type != "object" then refuse("\($sec.key): a row that isn't an object") else . end
-  | ($sec.cols | map(.[0]) + (if $sec.key == "holdings" then ["result_kind"] else [] end)) as $keys
+  | ($sec.cols | map(.[0]) + (if $sec.key == "holdings" then ["result_kind", "merged_pull_request"] else [] end)) as $keys
   | ([keys[] | . as $k | select(any($keys[]; . == $k) | not)]) as $extra
   | if ($extra | length) > 0 then
       ($extra[0] | ascii_downcase | gsub("[-_ ]"; "")) as $n
@@ -214,6 +226,9 @@ def check_row($sec; $private):
   | reduce $sec.cols[] as $c ({}; .[$c[0]] = (($row[$c[0]] // "") | check_cell($c[0]; $private)))
   | if $sec.key == "holdings" and ($row | has("result_kind"))
     then (($row.result_kind | check_result_kind) as $k | if $k == null then . else . + {result_kind: $k} end)
+    else . end
+  | if $sec.key == "holdings" and ($row | has("merged_pull_request"))
+    then (($row.merged_pull_request | check_merged_pull_request($private)) as $m | if $m == null then . else . + {merged_pull_request: $m} end)
     else . end;
 
 def holds_cols: [
