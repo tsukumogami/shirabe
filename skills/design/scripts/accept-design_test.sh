@@ -608,61 +608,126 @@ edit "status: Proposed" "status: Draft"
 run accept --topic t; RC=$?
 ok "a Draft isn't accepted" eval '[ "$RC" -eq 1 ] && said "step 6.5" && ! grep -qx "status: Accepted" "$REPO/$DOC"'
 
-# --- a jq that fails ---------------------------------------------------------------------
+# --- a command that fails ------------------------------------------------------------------
 
-# Whatever jq call fails, the script never goes on as if it had an answer. The
-# stand-in fails the call whose number is JQ_FAIL_AT, so each case is repeated
-# with every call failing in turn, one added later included.
-REAL_JQ=$(command -v jq)
-mkdir -p "$WORKDIR/jq-bin"
-cat > "$WORKDIR/jq-bin/jq" <<STUB
+# Whatever command fails, the script never goes on as if it had an answer. A
+# stand-in for each one it runs fails the call whose number is FAIL_AT, so a
+# case is repeated with every call failing in turn. PATH holds nothing but the
+# stand-ins: a command the script starts to use has to be added here, since
+# without that the undisturbed run fails.
+SWEEP="$WORKDIR/sweep"
+mkdir -p "$SWEEP/bin"
+export REAL_PATH="$PATH"
+cat > "$SWEEP/stand-in" <<'STUB'
 #!/usr/bin/env bash
-n=\$(( \$(cat "$WORKDIR/jq-calls") + 1 ))
-echo "\$n" > "$WORKDIR/jq-calls"
-[ "\$n" -ne "\$JQ_FAIL_AT" ] || exit 5
-exec "$REAL_JQ" "\$@"
+# Two calls in one pipeline ask at the same time; creating the file decides.
+set -C
+n=1
+while ! { : > "$TRY/calls/$n"; } 2>/dev/null; do n=$((n + 1)); done
+set +C
+name=${0##*/}
+if [ "$n" -eq "$FAIL_AT" ]; then
+    echo "$name" > "$TRY/failed"
+    [ "$name" != jq ] || exit 5
+    exit 2
+fi
+PATH=$REAL_PATH
+exec "$name" "$@"
 STUB
-chmod +x "$WORKDIR/jq-bin/jq"
+printf '#!/usr/bin/env bash\nPATH=$REAL_PATH\nexec "${KOTO_BIN_REAL:-koto}" "$@"\n' > "$SWEEP/koto"
+printf '#!/usr/bin/env bash\nPATH=$REAL_PATH\nexec shirabe "$@"\n' > "$SWEEP/bin/shirabe"
+chmod +x "$SWEEP/stand-in" "$SWEEP/koto" "$SWEEP/bin/shirabe"
+for tool in awk cat cmp comm cp cut diff dirname git grep jq mktemp paste rm sed sort tail tr; do
+    ln -s "$SWEEP/stand-in" "$SWEEP/bin/$tool"
+done
+for tool in bash env; do ln -s "$(command -v "$tool")" "$SWEEP/bin/$tool"; done
 
-# each_jq_fails <label> <subcommand> [<option>...]: on the design as it stands,
-# since a run that stops leaves everything as it was. Each try has to end
-# undecided (2), or say that it's the verdict it can't read: a refusal for
-# another reason would send the agent after something that isn't so.
-each_jq_fails() {
-    local label=$1 n=0 rc wrong=""
+# try <n> <subcommand> [<option>...]: one run whose call <n> fails, none for 0,
+# on its own copy of the design, the session and the reviewers' files.
+try() {
+    local n=$1 rc=0
+    local t="$SWEEP/try-$n"
     shift
-    while [ "$n" -lt 60 ]; do
-        n=$((n + 1))
-        echo 0 > "$WORKDIR/jq-calls"
-        rc=0
-        ( cd "$REPO" && JQ_FAIL_AT=$n PATH="$WORKDIR/jq-bin:$PATH" "$SUT" "$@" ) > "$OUT" 2>&1 || rc=$?
-        [ "$(cat "$WORKDIR/jq-calls")" -ge "$n" ] || break
-        [ "$rc" -eq 2 ] || { [ "$rc" -eq 1 ] && grep -qE "verdict can't be read|block that can be read" "$OUT"; } || wrong="$wrong $n"
-    done
-    ok "$label ($((n - 1)) calls${wrong:+; went on after call$wrong})" eval '[ "$n" -gt 1 ] && [ "$n" -lt 60 ] && [ -z "$wrong" ]'
+    rm -rf "$t"
+    mkdir -p "$t/calls" "$t/tmp" "$t/after/repo"
+    cp -R "$REPO/docs" "$t/after/repo/docs"
+    cp -R "$STUB_KOTO_DIR" "$t/after/koto"
+    cp -R "$D" "$t/after/dir"
+    [ "$1" = check ] || [ "$1" = accept ] || set -- "$@" --dir "$t/after/dir"
+    ( cd "$t/after/repo" && TRY="$t" FAIL_AT="$n" KOTO_BIN_REAL="${KOTO_BIN:-}" KOTO_BIN="$SWEEP/koto" \
+        STUB_KOTO_DIR="$t/after/koto" TMPDIR="$t/tmp" PATH="$SWEEP/bin" "$SUT" "$@" ) > "$t/said" 2>&1 || rc=$?
+    sed "s|$t|TRY|g" "$t/said" > "$t/after/said"
+    echo "$rc" > "$t/rc"
 }
 
-D="$WORKDIR/jq-fails"; mkdir -p "$D"
-design jq-clean
+# went_on <n>: whether that run neither stopped as undecided, with the design
+# not Accepted, nor said that it's the verdict it can't read, nor ended in
+# every way like the undisturbed one.
+went_on() {
+    local t="$SWEEP/try-$1"
+    if [ "$(cat "$t/rc")" -eq 2 ]; then
+        grep -qx "status: Accepted" "$t/after/repo/$DOC" || return 1
+        return 0
+    fi
+    if [ "$(cat "$t/rc")" -eq 1 ] && [ "$(cat "$t/failed")" = jq ] \
+        && grep -qE "verdict can't be read|block that can be read" "$t/said"; then
+        return 1
+    fi
+    ! { [ "$(cat "$t/rc")" -eq "$(cat "$SWEEP/try-0/rc")" ] && diff -r "$SWEEP/try-0/after" "$t/after" >/dev/null 2>&1; }
+}
+
+# each_call_fails <label> <exit> <subcommand> [<option>...]: <exit> is what the
+# undisturbed run ends with.
+each_call_fails() {
+    local label=$1 want=$2 n=0 calls wrong=""
+    shift 2
+    try 0 "$@"
+    cp "$SWEEP/try-0/said" "$OUT"
+    calls=$(ls "$SWEEP/try-0/calls" | wc -l | tr -d ' ')
+    while [ "$n" -lt "$calls" ]; do
+        n=$((n + 1))
+        try "$n" "$@" &
+        [ $((n % 4)) -ne 0 ] || wait
+    done
+    wait
+    n=0
+    while [ "$n" -lt "$calls" ]; do
+        n=$((n + 1))
+        ! went_on "$n" || wrong="$wrong $n:$(cat "$SWEEP/try-$n/failed" 2>/dev/null)"
+    done
+    ok "$label ($calls calls${wrong:+; went on after$wrong})" \
+        eval '[ "$(cat "$SWEEP/try-0/rc")" -eq "$want" ] && [ "$calls" -gt 5 ] && [ -z "$wrong" ]'
+}
+
+D="$WORKDIR/call-fails"; mkdir -p "$D"
+design sweep-clean
 round PASS PASS
-each_jq_fails "a clean design isn't accepted when a jq call fails" accept --topic t
-design jq-failed
+each_call_fails "a clean design isn't accepted on a call that failed" 0 accept --topic t
+design sweep-failed
 round PASS FAIL
-each_jq_fails "nor is a failed one" accept --topic t
+each_call_fails "nor is a failed one" 1 accept --topic t
+each_call_fails "a new round isn't started with an earlier one's record left" 0 reviewed-text --topic t
 edit 100 200
-reread security no rs-052:PASS
-each_jq_fails "nor is one whose re-read passed" accept --topic t
+each_call_fails "a packet isn't reported written with a part missing" 0 start-reread --topic t --seat security
+run start-reread --topic t --seat security --dir "$D"
+{ echo "approach-changed: no"; review rs-051:PASS; } > "$D/phase6_security-recheck.md"
+each_call_fails "a re-read that skips the question it failed isn't recorded" 1 record-reread --topic t --seat security
+{ echo "approach-changed: no"; review rs-052:PASS; } > "$D/phase6_security-recheck.md"
+each_call_fails "a re-read isn't recorded as anything but what it says" 0 record-reread --topic t --seat security
+run record-reread --topic t --seat security --dir "$D"
+each_call_fails "a design whose re-read passed isn't accepted on a call that failed" 0 accept --topic t
 # The round passed, a late change was failed, and the text went back to what
 # the round had passed: only the stored re-read still refuses it.
-design jq-reread
+design sweep-reread
 round PASS PASS
 edit 100 200
 reread security no rs-051:FAIL
 edit 200 100
-each_jq_fails "nor is one whose last re-read failed" accept --topic t
-each_jq_fails "a packet isn't reported written when a jq call fails" start-reread --topic t --seat security --dir "$D"
-{ echo "approach-changed: no"; review rs-051:PASS; } > "$D/phase6_security-recheck.md"
-each_jq_fails "a re-read isn't reported recorded when a jq call fails" record-reread --topic t --seat security --dir "$D"
+each_call_fails "nor is one whose last re-read failed" 1 accept --topic t
+design sweep-late
+round PASS PASS
+edit 100 200
+each_call_fails "nor is one that changed after its last pass" 1 accept --topic t
 
 design again
 round PASS PASS
