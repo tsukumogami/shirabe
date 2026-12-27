@@ -17,6 +17,7 @@ class	engine	scripts/lib/misbehavior.jq
 class	engine	scripts/lib/session-name.sh
 class	engine	scripts/lib/test-classify.sh
 class	engine	scripts/lib/tmp-input.sh
+class	engine	scripts/local-ci/slots.sh
 class	engine	scripts/misbehavior.sh
 class	engine	scripts/plan-mode.sh
 class	engine	scripts/run-close.sh

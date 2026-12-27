@@ -39,16 +39,18 @@ block of the clone's untracked `.claude/settings.local.json`:
 
 ## The result
 
-Each call writes `result.json`, with the command's output beside it in `log`,
-under `${XDG_STATE_HOME:-$HOME/.local/state}/shirabe/suites/results/`. It holds
+Each call writes `result.json`, also when it starts nothing, except at exit 64 and
+`reason=no-result`. The command's output is beside it in `log`, under
+`${XDG_STATE_HOME:-$HOME/.local/state}/shirabe/suites/results/`. The result holds
 the command, the load and the limit at the start, the commit, the id of the
-content that ran (uncommitted and new files included), how the command ended and
-its exit code.
+content that ran (uncommitted and new files included), whether any of those files
+changed before the command ended, how it ended and its exit code.
 
 `/work-on` reads the results of its own run, the ones started with
 `--run <koto session>`, when the agent submits `implementation_status: complete`.
-It goes on when the latest result of every command passed on the content of the
-commit at HEAD. Otherwise it holds, and the agent runs the suite or adds
+It goes on when every command passed on the content of the commit at HEAD, and no
+file that was there at the start changed while it ran. A refused start after a pass
+changes nothing. Otherwise it holds, and the agent runs the suite or adds
 `local_suites`:
 
 - `left_to_verification`: a suite was stopped, not started or not run here, and
@@ -56,13 +58,15 @@ commit at HEAD. Otherwise it holds, and the agent runs the suite or adds
 - `none_needed`: the change has no suite to run, and `rationale` says why.
 
 Neither counts as a pass, and neither covers a suite that failed. A failure stands
-until the same command ends with 0; stopping it or deleting its script doesn't
-clear it.
+until the same command ends with 0; stopping it doesn't clear it. If its script is
+gone, from the checkout and from HEAD, it's left out only when another suite passed
+at HEAD.
 
 A suite that also fails without the change is the exception. Run the same command
 with `--run <koto session> --base` in a checkout of the base commit. When it ends
 there with the same exit code, `left_to_verification` goes on, with a `rationale`
-that says which failure it is.
+that says which failure it is. A mistyped command that failed is cleared the same
+way.
 
 `red-first.sh` makes the same check itself. A red or a green it didn't start is
 exit 75 and isn't recorded.

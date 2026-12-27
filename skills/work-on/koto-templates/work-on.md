@@ -6887,7 +6887,8 @@ condition that failed: the check passed, its output lacks the marker (a check th
 fails for some other reason, such as a compile error), the marker or passage is too
 short, the marker isn't in the passage, or the passage isn't in the report. Fix the
 test or the inputs and run it again. Name an existing test that already reproduces
-the bug with `--tests <path>...`.
+the bug with `--tests <path>...`. Exit 75 (`not started:`) means nothing ran: try
+again later. It's no reason to submit `blocked`.
 
 When no automated check can reproduce the bug, record a before-observation instead
 (`red-first.sh observe {{SESSION_NAME}} --phase before --file <observation.md>`;
@@ -6919,25 +6920,29 @@ other suite of this session runs, stops it at the time limit, and writes the
 result this state reads. Give the call itself more time than `--timeout` (570
 seconds unless given), or the script is ended before the suite is. Its last line
 says what happened. At `suite=not-started`, go on with other work and try again
-later, not in a loop. At `suite=stopped`, run it again with a longer `--timeout`,
-or leave it to verification.
+later, not in a loop. At `suite=stopped`, run it again with a longer `--timeout`
+as a background command, since a foreground call ends after about ten minutes, or
+leave it to verification.
 `red-first.sh` makes the same check itself, so start that one directly.
 
 Submit `implementation_status: complete` when the work is committed. koto takes it
 alone when every suite you started passed on the content HEAD holds, so run them
-after the last commit. Otherwise add `local_suites`:
+after the last commit, with no uncommitted or untracked file in the checkout.
+Otherwise add `local_suites`:
 
 - `left_to_verification`: a suite was stopped, not started or not run here, and
   verification or hosted CI has to pass.
 - `none_needed`: the change has no suite to run. Say why in `rationale`. koto
-  takes it only when no suite was started.
+  takes it only when no suite was started or refused for this run; `--base` runs
+  don't count.
 
 Neither counts as a pass. A suite that failed is covered by neither: fix it, or
 run it again. When it fails without the change too, show that: run the same
 command with `--run "{{SESSION_NAME}}" --base` in a checkout of the base commit,
 the `impl_base` key of this session. When it ends there with the same exit code,
 koto takes `left_to_verification` with a `rationale` that says which failure it
-is. The issue's type is not part of this submission: koto records the
+is. A mistyped command that failed is cleared the same way, with a `--base` run.
+The issue's type is not part of this submission: koto records the
 changed paths next and then asks for the type once, at `issue_type_routing`.
 
 Nobody chooses a review level up front: after implementation, `review_level_check`
@@ -7584,7 +7589,10 @@ no longer counts; record it again. When the green exits non-zero (`failed:`), th
 fix doesn't pass its own check: submit `counting_status: green_failed` and the run
 returns to `implementation`. When it ran past its bound (`timed out:`), it was killed
 before it finished and says nothing about the fix: record it again with the longer
-`--timeout` it names, and don't submit `green_failed` for it.
+`--timeout` it names, and don't submit `green_failed` for it. Exit 75
+(`not started:`) means the machine had no room and nothing ran. That's neither a
+pass nor a failure: go on with other work, record the green again later, and don't
+submit `green_failed` for it.
 
 `tests_counted` passes when no test file in the unit's committed diff was edited
 (only added tests, or none) and no observation is recorded, or when the review
