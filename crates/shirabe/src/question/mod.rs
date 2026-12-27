@@ -1809,8 +1809,9 @@ fn addressee_standing(addressee: &str) -> Result<Option<&'static str>, Refused> 
         Err(r) if r.not_found() => return Ok(Some("missing")),
         r => r?,
     };
-    // koto gives an anchor's origin with `via` the anchor's own name, which
-    // it gives for no other session.
+    // koto gives an anchor's origin with `via` the anchor's own name, also
+    // when another session dispatched the anchor. For any other session `via`
+    // is null or the anchor that holds it.
     let anchor = named_anchor || origin.get("via").and_then(Value::as_str) == Some(name);
     let stopped = if anchor {
         let closed = format!("{name}{ANCHOR_CLOSED}");

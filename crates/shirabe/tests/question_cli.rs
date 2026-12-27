@@ -931,15 +931,17 @@ fn an_anchor_reads_stopped_once_closed_however_the_question_names_it() {
 }
 
 #[test]
-fn a_failed_read_of_an_anchors_close_record_leaves_both_forms_unread() {
+fn a_failed_read_of_an_anchor_or_its_close_record_leaves_both_forms_unread() {
     let s = waiting_on_an_anchor_both_ways();
-    s.write(
-        "fail",
-        "session origin anchor-up-closed|io_error|the read failed\n",
-    );
-    let (listed, p) = standings(&s);
-    assert_eq!(listed, both(Value::Null), "{p}");
-    assert_eq!(p["unread"], json!(["standing"]), "{p}");
+    for read in ["anchor-up-closed", "anchor-up"] {
+        s.write(
+            "fail",
+            format!("session origin {read}|io_error|the read failed\n"),
+        );
+        let (listed, p) = standings(&s);
+        assert_eq!(listed, both(Value::Null), "{read}: {p}");
+        assert_eq!(p["unread"], json!(["standing"]), "{read}: {p}");
+    }
 }
 
 #[test]

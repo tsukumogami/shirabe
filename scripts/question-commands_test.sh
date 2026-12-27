@@ -1434,8 +1434,9 @@ fi
 
 # What `pending` says of the addressee when the anchor a question waits on has
 # closed. A session the anchor dispatched raises with no --to, so koto's link
-# names the anchor as session:<name>; --to names it as anchor:<name>.
-koto session anchor open --harness-session qct3 --source startup --observed-key qct3-key >"$T/anchor.out" 2>&1 \
+# names the anchor as session:<name>; --to names it as anchor:<name>. The
+# anchor was itself dispatched, which must not hide that it is one.
+koto session anchor open --harness-session qct3 --source startup --observed-key qct3-key --dispatched-by anchor-qct >"$T/anchor.out" 2>&1 \
     || fail "koto session anchor open: $(cat "$T/anchor.out")"
 # standing_of <session> <addressee>: the standing pending gives that addressee
 standing_of() {
