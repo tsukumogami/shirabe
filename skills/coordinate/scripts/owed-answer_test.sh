@@ -444,7 +444,7 @@ rm -f "$(kept_path)"
 f=$(retry)
 says "  ... or is gone" ask_again "$AGAIN_ROW" "koto did not count"
 
-for c in "same_text|same wording" "other_question|another question" "unsure_reply|can't be told whether" "something_new|something_new"; do
+for c in "same_text|same wording" "other_question|another question" "other_wording|with another text or other options" "unsure_reply|can't be told whether" "something_new|something_new"; do
     keep
     kept_here "\"${c%%|*}\""
     f=$(retry)

@@ -509,6 +509,7 @@ relay_left() {
         not_counted) CAUSE="koto did not count the close that relayed it" ;;
         same_text) CAUSE="its prompt held two questions with the same wording, so it can't be told which one it answers" ;;
         other_question) CAUSE="it came from the prompt of another question" ;;
+        other_wording) CAUSE="its prompt put the question with another text or other options than it has" ;;
         unsure_reply) CAUSE="it can't be told whether it was given to this question alone" ;;
         no_reply) CAUSE="what was kept holds no reply" ;;
         *) CAUSE="its relay closed nothing ($why)" ;;
