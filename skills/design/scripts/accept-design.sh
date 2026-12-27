@@ -34,9 +34,10 @@
 #        can be read, or a seat that reviewed alone said the approach changed:
 #        a full round is due. A design reviewed before this script existed ends
 #        up here.
-#     2. one seat's review is missing or can't be read, or lacks the
-#        `approach-changed:` line it needs: that seat alone reviews the design
-#        again. When that holds for both seats, a full round is due.
+#     2. one seat's review is missing or can't be read, leaves out a question
+#        of its prompt, or lacks the `approach-changed:` line it needs: that
+#        seat alone reviews the design again. When that holds for both seats, a
+#        full round is due.
 #     3. a re-reading reviewer said the fix changed the approach: a full round.
 #     4. a seat's last verdict isn't a pass: that seat re-reads the fix.
 #     5. the text changed since a reviewer last passed it: one reviewer, of
@@ -47,7 +48,8 @@
 #   the text it reviewed for a seat that has passed nothing yet, and for a seat
 #   whose last re-read failed where that read's diff started. A recheck file
 #   an earlier read left in <dir> is removed.
-# record-reread  refuses a read started in an earlier round. Else it reads
+# record-reread  refuses a read started in an earlier round, and a pass from one
+#   started before the seat's last recorded re-read. Else it reads
 #   <dir>/phase6_<seat>-recheck.md, which the reviewer wrote, and records its
 #   verdict. The file needs one line `approach-changed: yes` or
 #   `approach-changed: no`, a review-verdicts block
@@ -60,7 +62,9 @@
 #
 # A seat passed only when its last review-verdicts block is one complete JSON
 # array, and nothing beside it, with at least one entry and every entry's
-# verdict is PASS. Anything else is not a pass, and nothing here guesses.
+# verdict is PASS. A review, unlike a re-read, also needs an entry for every
+# question of the seat's prompt. Anything else is not a pass, and nothing here
+# guesses.
 #
 # The text compared leaves out what step 6.5 and `shirabe transition` rewrite
 # after the review: the frontmatter, and the status value under `## Status`.
@@ -272,12 +276,22 @@ verdict_of() {
     if [ -s "$2" ]; then echo fail; else echo pass; fi
 }
 
+# questions_of <seat>: the questions its prompt in step 6.1 asks. The suite
+# compares them with the prompt.
+questions_of() {
+    case "$1" in
+        architecture) echo "rs-047 rs-048 rs-049 rs-050 rs-009 rs-057" ;;
+        security) echo "rs-051 rs-052 rs-053 rs-054" ;;
+        *) die "no list of questions for the $1 reviewer" ;;
+    esac
+}
+
 # approach_of <report>: yes or no from its one `approach-changed:` line, or
-# something that is neither: a line written another way, in bold say, counts as
-# a second answer rather than being passed over.
+# something that is neither: a line written another way, in bold, in capitals or
+# without the hyphen, counts as a second answer rather than being passed over.
 approach_of() {
     sed -nE -e 's/^approach-changed:[[:space:]]*(yes|no)[[:space:]]*$/\1/p' -e t \
-        -e 's/.*[Aa]pproach-[Cc]hanged[^[:alnum:]]*:.*/unclear/p' "$1" || die "cannot read a review"
+        -e 's/.*[Aa][Pp][Pp][Rr][Oo][Aa][Cc][Hh][-_[:space:]]*[Cc][Hh][Aa][Nn][Gg][Ee][Dd][^[:alnum:]]*:.*/unclear/p' "$1" || die "cannot read a review"
 }
 
 # state <jq filter> [<jq args>...]: a value from the round's re-reads.
@@ -311,7 +325,7 @@ touched() {
 # exist when a review is missing or a full round is due for another reason than
 # a re-read's, so a caller asks unusable first.
 load() {
-    local seat file verdict hash n has rc=1
+    local seat file verdict hash n has asked left rc=1
     FULL="" MISSING="" WHY=""
     design_text > "$WORK/text" || die "cannot read $DOC"
     : > "$WORK/round" || scratch
@@ -327,6 +341,16 @@ load() {
         if [ "$verdict" = unreadable ]; then
             MISSING="$MISSING $seat"
             WHY="${WHY:+$WHY; }the $seat reviewer's verdict can't be read ($ONE_BLOCK)"
+        else
+            # An unanswered question is no pass: it may be one the seat failed
+            # in an earlier round, whose records are gone.
+            asked=$(questions_of "$seat") || exit 2
+            left=$(jq -r --arg q "$asked" '($q | split(" ")) - map(.rule_id) | join(" ")' "$WORK/block") || die "jq failed"
+            if [ -n "$left" ]; then
+                verdict=unreadable
+                MISSING="$MISSING $seat"
+                WHY="${WHY:+$WHY; }the $seat reviewer's verdict leaves out $left"
+            fi
         fi
         if fetch "research/phase6_$seat-reviewed-text.md" "$WORK/$seat.own"; then
             digest "$WORK/$seat.own" >> "$WORK/round"
@@ -532,7 +556,7 @@ start-reread)
         fi && printf '\n# The sections it touches, as they stand\n\n' && cat "$WORK/sections"
     } > "$DIR/phase6_$SEAT-packet.md" || die "cannot write to $DIR"
     cp "$WORK/text" "$DIR/phase6_$SEAT-text.md" && cp "$BASE" "$DIR/phase6_$SEAT-from.md" \
-        && printf '%s\n' "$ROUND" > "$DIR/phase6_$SEAT-round" || die "cannot write to $DIR"
+        && printf '%s %s\n' "$ROUND" "$REREADS" > "$DIR/phase6_$SEAT-round" || die "cannot write to $DIR"
     say "packet: $DIR/phase6_$SEAT-packet.md"
     ;;
 
@@ -550,7 +574,8 @@ record-reread)
     fi
     load
     ! unusable || exit 1
-    if [ "$(< "$STARTED")" != "$ROUND" ]; then
+    read -r BEGUN BEFORE < "$STARTED" || die "cannot read $STARTED"
+    if [ "$BEGUN" != "$ROUND" ]; then
         say "refused: this read was started in an earlier round; nothing was recorded. Run check for what is due."
         exit 1
     fi
@@ -570,6 +595,13 @@ record-reread)
         || die "cannot compare the questions"
     if [ -n "$UNANSWERED" ]; then
         say "refused: the $SEAT reviewer failed $UNANSWERED before and gave no verdict on it now, for the same section; nothing was recorded"
+        exit 1
+    fi
+    # A read given up for a newer one must not lift what the newer one said. It
+    # still counts when it's a fail or a yes, which only ask for more reading.
+    REREADS=$(state '[.rereads[] | select(.seat == $s)] | length' --arg s "$SEAT") || exit 2
+    if [ "$VERDICT $APPROACH" = "pass no" ] && [ "$REREADS" != "$BEFORE" ]; then
+        say "refused: another re-read by the $SEAT reviewer was recorded after this one was started; nothing was recorded. Run check for what is due, and start any new re-read in a new directory."
         exit 1
     fi
     jq --arg s "$SEAT" --arg v "$VERDICT" --argjson a "$([ "$APPROACH" = yes ] && echo true || echo false)" \

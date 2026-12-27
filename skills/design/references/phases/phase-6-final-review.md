@@ -137,7 +137,8 @@ judged it on (verdict PASS or FAIL; section a heading slug such as
 solution-architecture, or document). Question ids: 1 rs-047, 2 rs-048,
 3 rs-049, 4 rs-050, 5 rs-009, 6 rs-057. Question 5 is judged on document,
 once for the whole design; question 6 on each section you judged, and on
-document for a missing context-aware section. Quote no "verdict": key outside
+document for a missing context-aware section. Give every question an entry: a
+review that leaves one out is refused. Quote no "verdict": key outside
 the block, and write nothing after it.
 Return only key findings and recommendations.
 ```
@@ -159,8 +160,9 @@ End the file with a fenced block tagged review-verdicts holding a JSON array:
 one {"rule_id", "section", "verdict"} entry per question per section you
 judged it on (verdict PASS or FAIL; section a heading slug such as
 security-considerations, or document). Question ids: 1 rs-051, 2 rs-052,
-3 rs-053, 4 rs-054. Quote no "verdict": key outside the block, and write
-nothing after it.
+3 rs-053, 4 rs-054. Give every question an entry: a review that leaves one
+out is refused. Quote no "verdict": key outside the block, and write nothing
+after it.
 Return only key findings and recommendations.
 ```
 
@@ -341,9 +343,9 @@ Exit 1: it names what is missing. Do what its `next:` lines say:
   finding first if 6.2 didn't.
 - **The text changed since it was last passed.** One reviewer reads the change,
   of the seat closest to it.
-- **One reviewer's verdict is missing or can't be read**, or it doesn't say
-  whether later changes alter the approach. That reviewer reviews the whole
-  design again, alone:
+- **One reviewer's verdict is missing or can't be read**, or it leaves out a
+  question or doesn't say whether later changes alter the approach. That
+  reviewer reviews the whole design again, alone:
   1. Allocate a new `<reviews-dir>` and run 6.1's `reviewed-text` call on it
      with `--seat <seat>` added. Without `--seat` the call starts a new round.
   2. Launch the reviewer with a new packet and its prompt from 6.1. When the
@@ -368,7 +370,8 @@ Look at 6.3 and 6.4 again for a section it touches.
 
 **One read.** Allocate `<reread-dir>` with `skill-session.sh scratch`, and for
 each seat that has to read write its packet. A later re-read by the same seat
-gets a new `<reread-dir>` unless the earlier one was recorded:
+gets a new `<reread-dir>` unless the earlier one was recorded. A pass from a
+re-read given up for a newer one isn't recorded once the newer one is:
 
 ```bash
 "${CLAUDE_PLUGIN_ROOT}/skills/design/scripts/accept-design.sh" start-reread --topic <topic> --seat <seat> --dir <reread-dir>

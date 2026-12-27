@@ -80,6 +80,25 @@ review() {
     printf '\n]\n```\n'
 }
 
+# asked <seat>: the questions its prompt in step 6.1 asks, by id.
+asked() {
+    awk -v seat="$1" '/^\*\*.* reviewer:\*\*$/ { on = (tolower($0) == "**" seat " reviewer:**") }
+        on { print } on && /^Return only/ { exit }' "$PHASE6" | tr '\n' ' ' | grep -oE '[0-9] rs-[0-9]{3}' | cut -d' ' -f2
+}
+asked architecture > "$WORKDIR/asked-architecture"
+asked security > "$WORKDIR/asked-security"
+
+# full <seat> <rule:verdict>...: a review of the whole design. The seat's other
+# questions pass.
+full() {
+    local seat=$1 q
+    shift
+    for q in $(< "$WORKDIR/asked-$seat"); do
+        case " $* " in *" $q:"*) ;; *) set -- "$@" "$q:PASS" ;; esac
+    done
+    review "$@"
+}
+
 run() { ( cd "$REPO" && "$SUT" "$@" ) > "$OUT" 2>&1; }
 said() { grep -qF -- "$1" "$OUT"; }
 status_is() { grep -qx "status: $1" "$REPO/$DOC" && awk '/^## Status/ { s = 1; next } s && NF { print; exit }' "$REPO/$DOC" | grep -qx "$1"; }
@@ -124,8 +143,8 @@ round() {
     rm -rf "$d"; mkdir -p "$d"
     [ ! -x "$SUT" ] || ( cd "$REPO" && "$SUT" reviewed-text --topic t --dir "$d" ) >/dev/null 2>&1
     [ ! -f "$d/phase6_reviewed-text.md" ] || dct_put "$S" "$TEXT" < "$d/phase6_reviewed-text.md"
-    review rs-047:PASS "rs-048:$1" | dct_put "$S" "$ARCH"
-    review rs-051:PASS "rs-052:$2" | dct_put "$S" "$SEC"
+    full architecture rs-047:PASS "rs-048:$1" | dct_put "$S" "$ARCH"
+    full security rs-051:PASS "rs-052:$2" | dct_put "$S" "$SEC"
 }
 
 edit() { sed "s/$1/$2/" "$REPO/$DOC" > "$REPO/$DOC.new" && mv "$REPO/$DOC.new" "$REPO/$DOC"; }
@@ -225,7 +244,7 @@ design missing
 round PASS PASS
 rm "$STUB_KOTO_DIR/s/$S/research_phase6_security-review.md"
 unread "a reviewer with no record isn't a pass" "the security reviewer's verdict is missing" "the security reviewer alone"
-review rs-051:PASS rs-052:PASS | dct_put "$S" "$SEC"
+full security rs-051:PASS rs-052:PASS | dct_put "$S" "$SEC"
 approve
 ok "  and that reviewer's own review is enough" status_is Accepted
 
@@ -236,7 +255,7 @@ alone() {
     shift 2
     rm -rf "$d"; mkdir -p "$d"
     run reviewed-text --topic t --seat "$seat" --dir "$d"
-    { [ "$approach" = - ] || printf 'approach-changed: %s\n' "$approach"; review "$@"; } | dct_put "$S" "research/phase6_$seat-review.md"
+    { [ "$approach" = - ] || printf 'approach-changed: %s\n' "$approach"; full "$seat" "$@"; } | dct_put "$S" "research/phase6_$seat-review.md"
 }
 design alone
 round PASS PASS
@@ -304,6 +323,44 @@ ok "a second re-read isn't started where an earlier one's reviewer may still wri
 run record-reread --topic t --seat security --dir "$D"; RC=$?
 ok "  and the earlier one counts for the text it read, not for a later one" \
     eval '[ "$RC" -eq 0 ] && ! run check --topic t && said "changed since a reviewer last passed it"'
+
+# Two re-reads of one text by one seat, the first given up for the second.
+# two_open <the verdict and the approach the second one records>
+two_open() {
+    round PASS FAIL
+    OLD="$WORKDIR/older"; NEW="$WORKDIR/newer"
+    rm -rf "$OLD" "$NEW"; mkdir -p "$OLD" "$NEW"
+    run start-reread --topic t --seat security --dir "$OLD"
+    run start-reread --topic t --seat security --dir "$NEW"
+    { echo "approach-changed: $2"; review "rs-052:$1"; } > "$NEW/phase6_security-recheck.md"
+    run record-reread --topic t --seat security --dir "$NEW"
+}
+# older <verdict> <approach>: the one given up is recorded after all.
+older() {
+    { echo "approach-changed: $2"; review "rs-052:$1"; } > "$OLD/phase6_security-recheck.md"
+    run record-reread --topic t --seat security --dir "$OLD"
+}
+design two-open
+two_open FAIL no
+older PASS no; RC=$?
+ok "a pass from a re-read given up for a newer one doesn't lift the newer one's fail" \
+    eval '[ "$RC" -eq 1 ] && said "another re-read by the security reviewer" && said "nothing was recorded"'
+approve
+ok "  so the design isn't Accepted" eval '! status_is Accepted && said "the security reviewer failed the design"'
+reread security no rs-052:PASS
+approve
+ok "  until that reviewer passes a re-read started since" status_is Accepted
+design two-open-fail
+two_open PASS no
+older FAIL no; RC=$?
+ok "a fail from the older one is recorded, and counts" eval '[ "$RC" -eq 0 ] && ! run check --topic t && said "the security reviewer failed the design"'
+design two-open-approach
+two_open PASS no
+older PASS yes; RC=$?
+ok "  and so is its word that the approach changed" eval '[ "$RC" -eq 0 ] && ! run check --topic t && said "both reviewers"'
+design reused-dir-again
+round PASS FAIL
+edit 100 200
 CUT="$WORKDIR/cut-off"; mkdir -p "$CUT"
 echo "half a packet" > "$CUT/phase6_security-packet.md"
 run start-reread --topic t --seat security --dir "$CUT"; RC=$?
@@ -349,7 +406,7 @@ round PASS PASS
 rm "$STUB_KOTO_DIR/s/$S/research_phase6_security-review.md"
 D="$WORKDIR/old-alone"; mkdir -p "$D"
 run reviewed-text --topic t --seat security --dir "$D"
-review rs-051:PASS rs-052:PASS > "$D/phase6_security-review.md"
+full security rs-051:PASS rs-052:PASS > "$D/phase6_security-review.md"
 edit 100 200
 alone security no rs-051:PASS
 for f in review reviewed-text; do dct_put "$S" "research/phase6_security-$f.md" < "$D/phase6_security-$f.md"; done
@@ -374,13 +431,14 @@ round PASS FAIL
 edit 200 300
 reread security no rs-052:PASS
 run check --topic t; RC=$?
-review rs-051:FAIL rs-052:PASS | dct_put "$S" "$SEC"
+full security rs-051:FAIL rs-052:PASS | dct_put "$S" "$SEC"
 ok "  and beside the reviews it answers" eval '[ "$RC" -eq 0 ] && ! run check --topic t && said "the security reviewer failed the design (rs-051)"'
 
 design two-sections
 round PASS PASS
 two() { printf '```review-verdicts\n[{"rule_id": "rs-052", "section": "solution-architecture", "verdict": "%s"},\n {"rule_id": "rs-052", "section": "security-considerations", "verdict": "FAIL"}]\n```\n' "$1"; }
-two FAIL | dct_put "$S" "$SEC"
+OTHERS='{"rule_id": "rs-051", "verdict": "PASS"}, {"rule_id": "rs-053", "verdict": "PASS"}, {"rule_id": "rs-054", "verdict": "PASS"}, '
+two FAIL | sed "2s/\\[/[$OTHERS/" | dct_put "$S" "$SEC"
 D="$WORKDIR/two-sections"; mkdir -p "$D"
 edit 100 200
 run start-reread --topic t --seat security --dir "$D"
@@ -413,7 +471,7 @@ edit 100 200
 D="$WORKDIR/stale"; mkdir -p "$D"
 run reviewed-text --topic t --dir "$D"
 dct_put "$S" "$TEXT" < "$D/phase6_reviewed-text.md"
-review rs-051:PASS rs-052:PASS | dct_put "$S" "$SEC"
+full security rs-051:PASS rs-052:PASS | dct_put "$S" "$SEC"
 unread "a reviewer who returns nothing in a new round isn't covered by an old pass" \
     "the architecture reviewer's verdict is missing" "the architecture reviewer alone"
 
@@ -479,10 +537,68 @@ done
 { printf 'The design says:\n\n```json\n{"verdict": "PASS"}\n```\n\n'; review rs-051:PASS; } > "$WORKDIR/bad"
 bad "nor is a quoted verdict"
 ok "  and the refusal says what the review may not hold" said "quoted text included"
-{ printf 'The design says:\n\n```\na quote\n```\n\n'; review rs-051:PASS; printf '\nThat is all.\n'; } > "$WORKDIR/good"
+{ printf 'The design says:\n\n```\na quote\n```\n\n'; full security rs-051:PASS; printf '\nThat is all.\n'; } > "$WORKDIR/good"
 round PASS PASS
 dct_put "$S" "$SEC" < "$WORKDIR/good"
 ok "  while a quote before the block and plain text after it change nothing" run check --topic t
+
+# --- a question left unanswered ------------------------------------------------------
+
+# reset: what step 6.2 does on rerun and step 6.7 on a revision: the status goes
+# back to Draft, and every key under research/phase6_ goes.
+reset() {
+    local k
+    ( cd "$REPO" && shirabe transition "$DOC" Draft ) >/dev/null
+    for k in "$STUB_KOTO_DIR/s/$S"/research_phase6_*; do
+        "$KOTO_BIN" context remove "$S" "research/${k##*/research_}" >/dev/null
+    done
+}
+design skipped-after-fail
+round PASS FAIL
+run check --topic t; RC=$?
+reset
+ok "the reset before a new round leaves no record of the failed question" \
+    eval '[ "$RC" -eq 1 ] && status_is Draft && ! ls "$STUB_KOTO_DIR/s/$S" | grep -q phase6'
+round PASS PASS
+review rs-051:PASS | dct_put "$S" "$SEC"
+( cd "$REPO" && shirabe transition "$DOC" Proposed ) >/dev/null
+unread "so a new round that skips the question isn't a pass" \
+    "the security reviewer's verdict leaves out rs-052 rs-053 rs-054" "the security reviewer alone"
+alone security - rs-052:PASS
+approve
+ok "  and that reviewer's review of every question is enough" status_is Accepted
+
+design skipped-both
+round PASS PASS
+review rs-047:PASS | dct_put "$S" "$ARCH"
+review rs-051:PASS | dct_put "$S" "$SEC"
+unread "both reviewers leaving questions out makes a full round" "the architecture reviewer's verdict leaves out rs-048"
+design skipped-alone
+round PASS PASS
+rm "$STUB_KOTO_DIR/s/$S/research_phase6_security-review.md"
+edit 100 200
+alone security yes
+{ echo "approach-changed: no"; review rs-051:PASS rs-052:PASS rs-053:PASS; } | dct_put "$S" "$SEC"
+unread "a lone review that leaves one out isn't a pass" "the security reviewer's verdict leaves out rs-054" "the security reviewer alone"
+
+# The script's list and the prompts': a question only the prompt asks could be
+# left out unseen, and one only the script holds would refuse every review.
+design questions
+for seat in architecture security; do
+    list=$(< "$WORKDIR/asked-$seat")
+    label="the script asks for the questions of the $seat prompt, no more and no fewer"
+    bad=""
+    [ -n "$list" ] || bad=" none found in the prompt"
+    round PASS PASS
+    run check --topic t || bad="$bad refused with all answered"
+    for q in $list; do
+        set --
+        for other in $list; do [ "$other" = "$q" ] || set -- "$@" "$other:PASS"; done
+        review "$@" | dct_put "$S" "research/phase6_$seat-review.md"
+        if run check --topic t || ! grep -qE "the $seat reviewer's verdict leaves out $q\$" "$OUT"; then bad="$bad $q"; fi
+    done
+    if [ -z "$bad" ]; then pass "$label"; else fail "$label:$bad"; fi
+done
 
 # --- a design already under way when the script arrived ------------------------------
 
@@ -584,7 +700,7 @@ norecord() { # <label> <what it says>
 norecord "a re-read with no file is refused" "wrote no"
 review rs-052:PASS > "$D/phase6_security-recheck.md"
 norecord "a re-read that doesn't say whether the approach changed is refused" "approach-changed"
-for line in '**approach-changed: yes**' '**approach-changed**: yes' 'Approach-changed: yes'; do
+for line in '**approach-changed: yes**' '**approach-changed**: yes' 'Approach-changed: yes' 'APPROACH-CHANGED: yes' 'approach changed: yes'; do
     { printf '%s\n\napproach-changed: no\n\n' "$line"; review rs-052:PASS; } > "$D/phase6_security-recheck.md"
     norecord "  so is one that says '$line' beside a no" "approach-changed"
 done
@@ -770,15 +886,15 @@ round PASS PASS
 edit 100 200
 each_call_fails "a lone review isn't started with the old text on record" 0 reviewed-text --topic t --seat security
 run reviewed-text --topic t --seat security --dir "$D"
-{ echo "approach-changed: no"; review rs-051:PASS; } | dct_put "$S" "$SEC"
+{ echo "approach-changed: no"; full security rs-051:PASS; } | dct_put "$S" "$SEC"
 each_call_fails "nor is one a seat reviewed alone accepted on a call that failed" 0 accept --topic t
-{ echo "approach-changed: yes"; review rs-051:PASS; } | dct_put "$S" "$SEC"
+{ echo "approach-changed: yes"; full security rs-051:PASS; } | dct_put "$S" "$SEC"
 each_call_fails "  or when that seat said the approach changed" 1 accept --topic t
 # A re-read's pass on record from a round before this one.
 design sweep-stale
 round PASS FAIL
 reread security no rs-052:PASS
-{ review rs-051:PASS rs-052:FAIL; echo "Another round."; } | dct_put "$S" "$SEC"
+{ full security rs-051:PASS rs-052:FAIL; echo "Another round."; } | dct_put "$S" "$SEC"
 each_call_fails "nor on an earlier round's re-read" 1 accept --topic t
 
 design again
@@ -842,6 +958,24 @@ ok "and so is a NUL byte, which would hide every change from diff" eval '[ "$RC"
 
 for call in reviewed-text check start-reread record-reread; do
     ok "the phase file runs accept-design.sh $call" grep -qF "accept-design.sh\" $call " "$PHASE6"
+done
+# auto_kept <phase file>: step 6.8 sends --auto through the script like a
+# person's approval, forbids the edit by hand, and says nothing else of --auto.
+auto_kept() {
+    local text
+    text=$(awk '/^### 6\.8 / { on = 1; next } on && /^### / { exit } on' "$1" | tr -s ' \n' ' ')
+    case "$text" in
+        *"This script is the only way: "*" for a person's approval and under \`--auto\` alike."*" Never edit the status by hand. 2. "*) ;;
+        *) return 1 ;;
+    esac
+    [ "$(grep -o -- '--auto' <<<"$text" | wc -l)" -eq 1 ]
+}
+ok "step 6.8 gives --auto no way to edit the status by hand" auto_kept "$PHASE6"
+sed 's/^   Never edit the status by hand\.$/   Under `--auto`, set the status in the file yourself./' "$PHASE6" > "$WORKDIR/auto-1"
+sed 's/^   Never edit the status by hand\.$/& Under `--auto`, you may./' "$PHASE6" > "$WORKDIR/auto-2"
+sed "s/^   for a person's approval and under \`--auto\` alike\.\$/   for a person's approval./" "$PHASE6" > "$WORKDIR/auto-3"
+for n in 1 2 3; do
+    ok "  and a text that does is caught ($n)" eval '! cmp -s "$PHASE6" "$WORKDIR/auto-$n" && ! auto_kept "$WORKDIR/auto-$n"'
 done
 DESIGN_TEXTS="$ROOT_DIR/skills/design/SKILL.md $ROOT_DIR/skills/design/references/design-format.md $ROOT_DIR/skills/design/references/lifecycle.md $PHASE6"
 label="every text that says how a design becomes Accepted names accept-design.sh"

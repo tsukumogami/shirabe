@@ -333,11 +333,12 @@ Current` transition moves the file to `docs/designs/current/`, and
 
 A reviewer who failed the design reads the fix and has to pass it; the other
 reviewer doesn't read again. Text changed after the last pass is read by one
-reviewer. A reviewer whose verdict is missing or can't be read reviews the
-design again alone. Both do when the fix changes the approach, when neither
-verdict can be read (each would review it alone anyway), or when the text they
-read isn't on record. Step 6.4a of
-`references/phases/phase-6-final-review.md` has the procedure.
+reviewer. A reviewer whose verdict is missing, can't be read or leaves
+out a question of its prompt reviews the design again alone. Both do
+when the fix changes the approach, when neither verdict can be used
+(each would review it alone anyway), or when the text they read isn't on
+record. Step 6.4a of `references/phases/phase-6-final-review.md` has the
+procedure.
 
 The directory move on `Planned -> Current` is load-bearing: it
 distinguishes designs that documented historical decisions from
