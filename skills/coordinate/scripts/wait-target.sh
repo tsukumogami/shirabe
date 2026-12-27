@@ -17,7 +17,9 @@
 # evidence carries `wake: ring`, or it carries no `wake` and follows a ring's
 # that hasn't been answered with none yet. A ring's tick picks nothing, and
 # the run goes straight back to wait. Any other `leg` tick is the manager's
-# own, made for a worker gone quiet, and opens the oldest open leg. When the
+# own, such as one made for a worker gone quiet, and opens the oldest open
+# leg. So a tick for a quiet worker comes after the ring's ticks have ended
+# with none; made before, it counts as the ring's and only ends it. When the
 # log can't be read, the leg is opened and stderr says so: a needless stop
 # costs one turn, a quiet worker's leg kept shut could cost its result.
 #
@@ -25,9 +27,11 @@
 # opaque token that means only "look again", and `koto request watch` prints
 # the session, whether it woke and the cursor, never the source: a leg's
 # result, a question answered or readdressed and a declared wait ending all
-# ring alike. What a ring can have left for this run to act on is what
-# wait_target lists on every select, the ones that pick nothing included:
-# `unentered`, the questions addressed here with no entry yet.
+# ring alike. One thing a ring can leave to act on is in wait_target, written
+# on every select, the ones that pick nothing included: `unentered`, the
+# questions addressed here with no entry yet. An answer to a question this run
+# raised, and a declared wait that ended, aren't listed there: the question's
+# own history and the wait's own record in koto show those.
 #
 # Only holdings the record shows as dispatched, with a return path of the form
 # <request-id>:<leg>, are candidates. Message-path workers aren't watched here:

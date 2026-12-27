@@ -281,9 +281,11 @@
 #       `report` for a report event and `message` for any other; a `ring` is
 #       `question` when a QUESTIONS capture in its window reads `questions`,
 #       and `report` otherwise, a ring that found neither included. So a
-#       `report` with acted false is a ring that brought nothing, never a
-#       worker's report: count reports as `report` with acted true. It keeps
-#       the cause so a count of the wakes that acted on nothing still holds it.
+#       `report` with acted false is a ring whose ticks took nothing in, not a
+#       worker's report: count reports as `report` with acted true. (A
+#       worker's report reads so only while its own tick is unfinished, before
+#       the run has left resume_read.) It keeps the cause so a count of the
+#       wakes that acted on nothing still holds it.
 #       The capture that tells the two rings apart is QUESTIONS, the verdict
 #       report_questions seals into the log: a leg tick that entered a
 #       question took it in through report_questions, whose `questions`

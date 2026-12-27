@@ -373,7 +373,7 @@ Every tick the watcher brought carries a new optional `wake` field on the
 carry `message`. koto logs evidence, so the run's log becomes the wake
 record, and `coord-log.sh wake-record --session <run>` prints one line per
 wake with its time, cause, unit and whether the tick acted. Its cause is
-the PRD's wake cause, resolved from the evidence and the path the tick took: `report` for a worker's message carrying a report and for a `ring` whose `leg` tick took in a leg result, `question` for a `ring` whose tick entered a question addressed to the run, `checks`, `bound`, and `message` for any other worker message; a `ring` whose tick found neither is `report` with acted false, which always means a ring that brought nothing and never a worker's report. The unit is the evidence's unit, or for a `ring` that acted the topic of the holding the following `leg_pick` read, so the record speaks the PRD's causes even though the
+the PRD's wake cause, resolved from the evidence and the path the tick took: `report` for a worker's message carrying a report and for a `ring` whose `leg` tick took in a leg result, `question` for a `ring` whose tick entered a question addressed to the run, `checks`, `bound`, and `message` for any other worker message; a `ring` whose tick found neither is `report` with acted false, which means a ring whose ticks took nothing in, not a worker's report. The unit is the evidence's unit, or for a `ring` that acted the topic of the holding the following `leg_pick` read, so the record speaks the PRD's causes even though the
 watcher can't tell a leg result's ring from a question's. A tick acted on
 nothing when its path from `wait` back to `wait` passed only through a read
 state's no-op verdict: `leg_pick` offering none, `checks_facts` finding the
@@ -398,9 +398,11 @@ The record doesn't say what an empty ring was about, because koto can't tell.
 A line in the wake file is an opaque token meaning "look again", and `koto
 request watch` prints the session, whether it woke and the cursor. A leg's
 result, a question answered or readdressed and a declared wait ending all ring
-the same way. The manager reads what is left to act on from `wait_target`,
-which every `leg` tick writes: `unentered` lists the questions addressed to the
-run that have no entry.
+the same way. `wait_target`, which every `leg` tick writes, shows one thing such
+a ring can leave to act on: `unentered` lists the questions addressed to the run
+that have no entry. An answer to a question the run raised and a declared wait
+that ended aren't listed there; the question's own history and the wait's own
+record in koto show those.
 
 The waiting step's Waking paragraph is rewritten in fewer bytes: run
 `wait-watch.sh --check` on every visit and arm on `armed=no`; map each cause
