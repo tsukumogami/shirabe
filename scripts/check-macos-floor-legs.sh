@@ -326,8 +326,9 @@ FLOOR_ONLY_MATRIX = (
 # The exception: check-skill-gate.yml's two parts keep their macOS legs
 # on a ready pull request that changes skills/**, which the workflow's
 # skill-changes job reports as its `macos` output. Those two jobs, the suites
-# and the checks beside them, are the only ones it covers, and the output has to come from one of skill-changes' own steps: a literal there
-# would turn the macOS leg on for every pull request.
+# and the checks beside them, are the only ones it covers, and the output has
+# to come from one of skill-changes' own steps: a literal there would turn the
+# macOS leg on for every pull request.
 SKILL_GATE_WORKFLOW = "check-skill-gate.yml"
 SKILL_GATE_JOBS = ("skill-gate-suites", "skill-gate-checks")
 SKILL_CHANGES_JOB = "skill-changes"
