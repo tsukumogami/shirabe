@@ -94,6 +94,20 @@ pb_strip "$WORK/crlf.md"
 cmp -s "$WORK/crlf.md" "$WORK/crlf.want" \
     && ok "CRLF lines keep their \\r, and blank lines no removal touched stay" \
     || bad "crlf" "$(od -c "$WORK/crlf.md" | head -4)"
+# A heading inside a ``` fence is text like any other: it neither starts nor
+# ends a section.
+printf 'Use it so:\n\n```text\n## PR Index\n\n- a\n```\n\nEnd.\n' >"$WORK/fence.md"
+cp "$WORK/fence.md" "$WORK/fence.want"
+pb_strip "$WORK/fence.md"
+cmp -s "$WORK/fence.md" "$WORK/fence.want" \
+    && ok "a dropped heading quoted in a fence is kept, fence and all" \
+    || bad "a quoted heading" "$(cat "$WORK/fence.md")"
+printf 'One.\n\n## Merge Order\n\n```text\n## Not a heading\n```\n\nold\n\n## Notes\n\nTwo.\n' >"$WORK/inner.md"
+printf 'One.\n\n## Notes\n\nTwo.\n' >"$WORK/inner.want"
+pb_strip "$WORK/inner.md"
+cmp -s "$WORK/inner.md" "$WORK/inner.want" \
+    && ok "a dropped section goes whole, with a fence that quotes a heading" \
+    || bad "a fence in a dropped section" "$(cat "$WORK/inner.md")"
 pb_strip "$WORK/missing.md"; RC=$?
 [ "$RC" -eq 1 ] && ok "a missing file is rc 1" || bad "missing file" "rc=$RC"
 

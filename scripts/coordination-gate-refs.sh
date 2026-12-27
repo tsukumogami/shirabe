@@ -19,6 +19,9 @@
 #
 # The state in the body is never used: the gate reads each PR's own state.
 #
+# A ref in the older form is taken wherever it stands in the body, so a body
+# that mentions one elsewhere makes the gate wait for it too.
+#
 # Any other line in the plain list means the list can't be trusted to be
 # complete. Then nothing is printed and the exit code is 3.
 #
@@ -33,13 +36,20 @@
 # Printing nothing means the index is empty (or held only the self-reference);
 # the caller treats that as an empty index and fails closed.
 #
-# With --is-coordination it only says whether the body is a coordination PR's:
-# it holds the declaration an older body carries, or it is built like the plain
-# body. That means that the text below the first `---` starts with the line
-# `No node pull request is open yet.`, or with the `## Node pull requests`
-# heading followed by a list, by a line that names a pull request, or by
-# nothing. A heading of that name anywhere else, or one followed by other
-# prose, doesn't make a coordination PR.
+# With --is-coordination it only says whether the body is a coordination PR's.
+# Any one of these makes it one:
+#
+#   - the declaration an older body carries;
+#   - above the first `---`, outside a code fence, the line /scope opens the
+#     pull request with: `The coordination pull request for <topic>, which
+#     merges after every node pull request.`;
+#   - text below the first `---` that starts as the plain body's does: with the
+#     line `No node pull request is open yet.`, or with the `## Node pull
+#     requests` heading followed by a list, by a line that names a pull
+#     request, by another heading, or by nothing.
+#
+# A heading of that name anywhere else, or one followed by other prose, doesn't
+# make a coordination PR.
 #
 # Usage:
 #   coordination-gate-refs.sh <self-repo> <self-number> < body.md
@@ -54,12 +64,14 @@
 set -euo pipefail
 
 # read_plain -- the plain body on stdin. Prints `plain` when the body is built
-# like one, `ref <owner/repo>:pull/<n>#<n>` for each list line, and `bad <line>`
-# for each line of the list that is in no known form.
+# like one or holds /scope's opening line, `ref <owner/repo>:pull/<n>#<n>` for
+# each list line, and `bad <line>` for each line of the list that is in no known
+# form.
 read_plain() {
     LC_ALL=C awk '
         { line = $0; sub(/\r$/, "", line) }
         !below && line ~ /^[ \t]*```/ { fence = !fence; next }
+        !below && !fence && line ~ /^The coordination pull request for [a-z0-9][a-z0-9-]*, which merges after every node pull request\.[ \t]*$/ { print "plain" }
         !below { if (!fence && line ~ /^[ \t]*---[ \t]*$/) below = 1; next }
         line ~ /^[ \t]*$/ { next }
         {

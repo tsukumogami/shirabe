@@ -40,6 +40,8 @@
 #                                     and the coordination PR is marked ready
 #   a MERGED coordination PR          merges observed, nothing posted
 #   the coordination PR on another branch  body=stale, no edit
+#   a body coordination-gate-refs.sh doesn't take for a coordination PR's
+#                                     body=stale, no pr edit
 #   no run/setup                      body=stale
 #   no output line names a path or a token
 #
@@ -413,8 +415,9 @@ fi
 
 # --- the evaluate-coordination step over the body just posted ------------------------------
 
-# The step's commands, as execute-coordinated.md gives them: render, read the
-# node pull requests from the rendered body, run the gate, mark ready.
+# The step's commands in execute-coordinated.md's order: render, read the node
+# pull requests from the rendered body, run the gate, mark ready. The home is
+# public here, so the gate gets no visibility flag, and the gate is a stand-in.
 base_case evaluate
 ct_record_follow_up "$CT_CORE" "$CT_REPO" 21 "$CT_OTHER"
 ct_record_follow_up "$CT_CORE" "$CT_REPO" 22 "$CT_OTHER" true
@@ -440,6 +443,109 @@ if [ "$(jq -r '.prs[] | select(.number == 10) | .isDraft' "$GH_CALL_LOG.d/db.jso
     pass "evaluate-coordination: the coordination PR is marked ready"
 else
     fail "evaluate-coordination: the coordination PR stays a draft"
+fi
+
+# --- a Part 1 with a heading an older body owned -------------------------------------------
+
+# Such a section is dropped from Part 1 on the render. The separator below it
+# stays, and with it what tells the body from an ordinary pull request's.
+for heading in "Merge Order" "PR Index"; do
+    base_case "part1-heading-${heading%% *}"
+    printf 'Ships the parser.\n\n## %s\n\nold lines\n\n---\n\nold index\n' "$heading" > "$CASE/seed.md"
+    ct_write_db "$CASE/seed.md"
+    run_render
+    live_body > "$CASE/after.md"
+    if [ "$OUT" = "body=posted" ] && ! grep -q 'old lines' "$CASE/after.md" \
+        && [ "$(sed -n 1,5p "$CASE/after.md")" = "Ships the parser.
+
+---
+
+## Node pull requests" ] && bash "$GATE_REFS" --is-coordination < "$CASE/after.md"; then
+        pass "a Part 1 with a $heading section loses the section and keeps the separator"
+    else
+        fail "a Part 1 with a $heading section [$OUT]: $(head -8 "$CASE/after.md")"
+    fi
+    run_render
+    if [ "$OUT" = "body=unchanged" ]; then
+        pass "a Part 1 that had a $heading section: a second render posts nothing"
+    else
+        fail "a second render after a $heading section [$OUT]"
+    fi
+done
+
+# A fence in Part 1 that quotes such a heading, and a dropped section whose
+# fence quotes any heading: the fences stay paired, so the separator counts.
+for shape in quoted inner; do
+    base_case "part1-fence-$shape"
+    if [ "$shape" = quoted ]; then
+        printf 'Ships the parser.\n\n```text\n## PR Index\n```\n\n' > "$CASE/want-p1.md"
+        cp "$CASE/want-p1.md" "$CASE/seed.md"
+    else
+        printf 'Ships the parser.\n\n' > "$CASE/want-p1.md"
+        printf 'Ships the parser.\n\n## Merge Order\n\n```text\n## Not a heading\n```\n\n' > "$CASE/seed.md"
+    fi
+    printf -- '---\n\nold index\n' >> "$CASE/seed.md"
+    printf -- '---\n\n## Node pull requests\n' >> "$CASE/want-p1.md"
+    ct_write_db "$CASE/seed.md"
+    run_render
+    live_body > "$CASE/after.md"
+    head -c "$(wc -c < "$CASE/want-p1.md")" "$CASE/after.md" > "$CASE/got-p1.md"
+    if [ "$OUT" = "body=posted" ] && cmp -s "$CASE/want-p1.md" "$CASE/got-p1.md" \
+        && bash "$GATE_REFS" --is-coordination < "$CASE/after.md" \
+        && [ "$(bash "$GATE_REFS" "$CT_REPO" 10 < "$CASE/after.md" | wc -l | tr -d ' ')" = 2 ]; then
+        pass "a heading in a fence of Part 1 ($shape): the separator counts and the list is read"
+    else
+        fail "a heading in a fence of Part 1 ($shape) [$OUT]: $(cat "$CASE/after.md")"
+    fi
+    run_render
+    if [ "$OUT" = "body=unchanged" ]; then
+        pass "a heading in a fence of Part 1 ($shape): a second render posts nothing"
+    else
+        fail "a second render, a heading in a fence ($shape) [$OUT]"
+    fi
+done
+
+# --- a rendered body the detector refuses ---------------------------------------------------
+
+# The renderer in a tree of links, where coordination-gate-refs.sh is a
+# stand-in that says no.
+base_case not-recognised
+ct_write_db
+mkdir -p "$CASE/tree/skills/execute/scripts" "$CASE/tree/scripts"
+ln -s "$SCRIPT_DIR"/* "$CASE/tree/skills/execute/scripts/"
+ln -s "$SCRIPT_DIR/../../../scripts"/* "$CASE/tree/scripts/"
+rm -f "$CASE/tree/scripts/coordination-gate-refs.sh"
+printf '[ "$*" = --is-coordination ] || exit 2\nexit 1\n' > "$CASE/tree/scripts/coordination-gate-refs.sh"
+TREE_RENDER="$CASE/tree/skills/execute/scripts/coord-render.sh"
+REFUSED_LINE="coord-render: the rendered body isn't recognised as a coordination PR's; the coordination PR's body was not posted"
+jq -j '.prs[] | select(.number == 10) | .body' "$CASE/scenario/gh/db.json" > "$CASE/before.md"
+RENDER="$TREE_RENDER" run_render
+if [ "$OUT" = "body=stale" ] && [ "$RC" -eq 0 ] && grep -qxF -- "$REFUSED_LINE" "$CASE/stderr"; then
+    pass "a rendered body the detector refuses is body=stale, and the output says why"
+else
+    fail "a refused body [$OUT/$RC]: $(tail -2 "$CASE/stderr")"
+fi
+# The ready step, as evaluate-coordination runs it: a merge-refused: line skips
+# the gate and the ready call.
+RENDER="$TREE_RENDER" run_render --before-coordination --rendered-out "$CASE/refused.md"
+case "$OUT" in *merge-refused:*) ;; *) gh pr ready 10 --repo "$CT_REPO" >/dev/null ;; esac
+if [ "$OUT" = "body=stale
+merge-refused:body-stale" ] && grep -qxF -- "$REFUSED_LINE" "$CASE/stderr" && ! [ -e "$CASE/refused.md" ] \
+    && [ "$(cat "$CASE/ctx/$S/merge_attempts")" = "coordination:body-stale" ]; then
+    pass "--before-coordination: a body the detector refuses prints merge-refused:body-stale and hands nothing to the gate"
+else
+    fail "--before-coordination, a refused body [$OUT/$RC]: $(tail -2 "$CASE/stderr")"
+fi
+if [ "$(jq -r '.prs[] | select(.number == 10) | .isDraft' "$GH_CALL_LOG.d/db.json")" = true ]; then
+    pass "a body the detector refuses leaves the coordination PR a draft"
+else
+    fail "a refused body: the coordination PR is no longer a draft"
+fi
+live_body > "$CASE/after.md"
+if [ "$(edits)" = 0 ] && [ -s "$CASE/before.md" ] && cmp -s "$CASE/before.md" "$CASE/after.md"; then
+    pass "a body the detector refuses: no pr edit, and the live body is as it was"
+else
+    fail "a refused body: $(edits) edits"
 fi
 
 # --- visibility ------------------------------------------------------------------------------

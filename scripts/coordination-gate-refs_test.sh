@@ -194,6 +194,25 @@ detect "is one: the heading with only another section below it" 0 "$(plain "$HEA
 detect "is one: a damaged first entry" 0 "$(plain "$HEADING
 
 acme/a#11 (open)")"
+detect "is one: the body /scope opens it with" 0 "The coordination pull request for a-topic, which merges after every node pull request.
+
+---
+
+## Documents
+
+- docs/designs/DESIGN-a-topic.md"
+# The same, with the sentence taken from the script that writes it.
+SENTENCE="$(sed -n "s/^ *printf '\\(The coordination [^']*\\.\\)[^']*' .*/\\1/p" \
+    "$SCRIPT_DIR/../skills/scope/scripts/publish-scoping-pr.sh")"
+detect "is one: the sentence publish-scoping-pr.sh writes" 0 "${SENTENCE/\%s/a-topic}
+
+---
+
+## Documents"
+detect "is not one: /scope's sentence quoted in a fence" 1 "\`\`\`
+The coordination pull request for a-topic, which merges after every node pull request.
+\`\`\`"
+detect "is not one: /scope's sentence inside another" 1 "It said: The coordination pull request for a-topic, which merges after every node pull request."
 detect "is not one: an ordinary body" 1 "Fix the thing.
 
 ---
@@ -225,6 +244,19 @@ $(plain "$HEADING
 
 - acme/a#11 (open)")
 \`\`\`"
+
+# --- a list quoted in a fence below the list is not read ---
+assert_eq "a list in a fence is not read" "acme/a:pull/11#11" "$(run_refs "$(plain "$HEADING
+
+- acme/a#11 (open)
+
+## Notes
+
+\`\`\`
+$HEADING
+
+- acme/b#12 (open)
+\`\`\`")")"
 
 # --- usage errors ---
 if printf '' | bash "$SUT" "$SELF_REPO" "abc" >/dev/null 2>&1; then

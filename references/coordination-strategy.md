@@ -182,9 +182,9 @@ The skill authors the coordination PR body from this template (it is not
 rendered by a CLI subcommand). Fill the bracketed slots from the PLAN and from
 live `gh` reads, keep the literal declaration marker line **verbatim** (the
 merge-last gate detects a coordination PR with this body by it), and post with `gh
-pr create` / refresh with `gh pr edit`. This is the body `/scope` opens the
-coordination PR with; the amendment after the slot rules gives the shape
-`/execute` renders from the run's record:
+pr create` / refresh with `gh pr edit`. This is the body older runs opened the
+coordination PR with; the amendment after the slot rules describes the ones
+`/scope` and `/execute` post:
 
 ````markdown
 The coordination pull request for <effort-slug>, which merges after every node pull request.
@@ -316,8 +316,11 @@ request is open yet.`:
 - <owner/repo>#<number> (<open|merged|closed|unknown>)
 ````
 
-It has no declaration marker. `scripts/coordination-gate-refs.sh` reads the pull
-requests to wait for from either body. A line in this list that it can't read
+It has no declaration marker, and neither has the body `/scope` opens the pull
+request with, which lists no pull request yet: `--is-coordination` knows the
+first by the text below its `---` and the second by its opening line, the one in
+the template above. `scripts/coordination-gate-refs.sh` reads the pull requests
+to wait for from any of these bodies. A line in this list that it can't read
 fails the merge-last gate, since the list may then be incomplete.
 
 ## Coarsest-Legal-Grouping Rule
