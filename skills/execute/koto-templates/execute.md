@@ -7,8 +7,8 @@
 # Do not restore a carve-out for a tick that looks non-terminal. An earlier
 # version of this note had one, reasoning that spawn_and_await routes only to
 # pr_finalization or escalate. A tick does not stop at the state it routes to:
-# escalate declares required evidence and still exits unconditionally to
-# done_blocked, so needs_attention chains straight there. koto keeps
+# escalate declares required evidence and still exits without it, since its
+# edge to done_blocked asks only that UNIT_ENDED is unset, so needs_attention chains straight there. koto keeps
 # done_blocked, a failure terminal, without the flag, but the same chaining can
 # land a tick on a success terminal that it would dispose of.
 #
@@ -34,8 +34,9 @@
 # terminal assigns `outcome` (and `step` or `reason` only when the edge fixes
 # the value as a literal); a value that comes from a script's output is written
 # to context by the script, because an assignment cannot read ${context.<k>}.
-# Every terminal declares the same result map, which koto writes into the
-# workflow result's payload and print-exit.sh renders.
+# Every terminal but unit_ended, whose three keys are fixed, declares the same
+# result map. koto writes it into the workflow result's payload and
+# print-exit.sh renders it.
 #
 # Two gates were renamed on the way, and on purpose: ci_monitor's
 # owned_ci_passing and owned_merge_state_clean resolve the PR through
@@ -201,6 +202,14 @@ variables:
       start with a letter or digit, as in work-on.md. Not rebindable.
     required: false
     pattern: ^([a-zA-Z0-9].*)?$
+  UNIT_ENDED:
+    description: >-
+      Never set. The edge every state has to `unit_ended` asks for it, and every
+      other conditional edge asks for its absence, so no run takes that edge by
+      itself. Only a directed transition does (scripts/end-unit-run.sh). The
+      pattern refuses any value but the empty one.
+    pattern: '^$'
+    default: ""
 
 states:
   write_set_record:
@@ -242,14 +251,22 @@ states:
       - target: orchestrator_setup
         when:
           gates.repos_recorded.matches: true
+          vars.UNIT_ENDED:
+            is_set: false
       - target: done_blocked
         when:
           gates.repos_recorded.matches: false
           write_set_status: blocked
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:write_set_record"
           failure_reason: "write_set_record blocked: ${evidence.detail}"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   orchestrator_setup:
     gates:
@@ -284,12 +301,18 @@ states:
         when:
           status: completed
           gates.setup_owned_pr.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: settled_branch_record
         when:
           status: override
+          vars.UNIT_ENDED:
+            is_set: false
       - target: done_blocked
         when:
           status: blocked
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:orchestrator_setup"
@@ -300,6 +323,8 @@ states:
         when:
           status: completed
           gates.setup_owned_pr.exit_code: 3
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:pr-adopt"
@@ -308,10 +333,16 @@ states:
         when:
           status: completed
           gates.setup_owned_pr.exit_code: 2
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:status-read"
           failure_reason: "orchestrator_setup: the PR lookup read failed: ${evidence.detail}"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   settled_branch_record:
     # The settled branch this state records is the ONLY thing that knows which
@@ -399,6 +430,8 @@ states:
       - target: drift_facts
         when:
           gates.settled_branch_recorded.matches: true
+          vars.UNIT_ENDED:
+            is_set: false
       # The gate is named on this edge too, and it has to be: koto rejects a
       # state whose `when` blocks share no fields, so a blocked edge keyed on
       # evidence alone beside a success edge keyed on the gate alone does not
@@ -409,10 +442,16 @@ states:
         when:
           gates.settled_branch_recorded.matches: false
           status: blocked
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:settled_branch_record"
           failure_reason: "settled_branch_record blocked: ${evidence.detail}"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   drift_facts:
     # Works out, from git alone, whether origin/main moved in a way the PLAN
@@ -468,18 +507,28 @@ states:
         when:
           gates.drift_facts_recorded.matches: true
           gates.plan_intent_recorded.exists: true
+          vars.UNIT_ENDED:
+            is_set: false
       - target: worktree_sync
         when:
           gates.drift_facts_recorded.matches: false
           facts_status: override
+          vars.UNIT_ENDED:
+            is_set: false
       - target: done_blocked
         when:
           gates.drift_facts_recorded.matches: false
           facts_status: blocked
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:drift_facts"
           failure_reason: "drift_facts blocked: ${evidence.detail}"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   worktree_sync:
     # The mechanical half of the drift check: merge origin/main into the shared
@@ -545,22 +594,34 @@ states:
         when:
           gates.current_with_main.exit_code: 0
           gates.drift_clear.matches: true
+          vars.UNIT_ENDED:
+            is_set: false
       - target: worktree_discipline_check
         when:
           gates.current_with_main.exit_code: 0
           gates.drift_clear.matches: false
+          vars.UNIT_ENDED:
+            is_set: false
       - target: worktree_discipline_check
         when:
           gates.current_with_main.exit_code: 1
           sync_status: override
+          vars.UNIT_ENDED:
+            is_set: false
       - target: done_blocked
         when:
           gates.current_with_main.exit_code: 1
           sync_status: blocked
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:worktree_sync"
           failure_reason: "worktree_sync blocked: ${evidence.detail}"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   worktree_discipline_check:
     # The judgment half, and only reached when drift_facts could not rule drift
@@ -588,6 +649,8 @@ states:
       - target: claim_check
         when:
           impact: informational
+          vars.UNIT_ENDED:
+            is_set: false
       # The covered exit: the run arrives at decide_first before it may stop.
       # failure_reason is still written here, where the rationale is: a
       # decided stop at decide_first reaches done_blocked through
@@ -595,13 +658,20 @@ states:
       - target: decide_first
         when:
           impact: intent-changing
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "worktree_discipline_check: upstream-drift detected (intent-changing): ${evidence.rationale}"
           decide_origin: worktree_discipline_check
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   escalate_upstream_drift:
-    # The accepts block is vestigial: koto today chains through a state whose
-    # transitions are all unconditional (tsukumogami/koto#202), so nothing here
+    # The accepts block is vestigial: koto today chains through a state with an
+    # edge no evidence is needed for (tsukumogami/koto#202), and the edge to
+    # done_blocked asks only that UNIT_ENDED is unset, so nothing here
     # is ever submitted. If that changes, this state would stop for evidence
     # it no longer uses; drop the block then, or first
     # (scripts/check-template-directives.allow).
@@ -618,9 +688,16 @@ states:
       # ${evidence.rationale} would overwrite the reason that state wrote with
       # an empty one.
       - target: done_blocked
+        when:
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:re-evaluation"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   # The state in front of the run's one covered exit, the intent-changing
   # judgment at worktree_discipline_check. It is /work-on's decide_first
@@ -686,6 +763,8 @@ states:
           decide_outcome: raised
           gates.attempt_recorded.exit_code: 3
           gates.waiting_steps.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: worktree_discipline_check
         when:
           decide_outcome: decided
@@ -693,12 +772,20 @@ states:
           gates.attempt_recorded.exit_code: 0
           gates.decide_from.exit_code: 20
           gates.decide_laps.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: escalate_upstream_drift
         when:
           decide_outcome: decided
           decided_next: stop
           gates.attempt_recorded.exit_code: 0
           gates.decide_from.exit_code: 20
+          vars.UNIT_ENDED:
+            is_set: false
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   # Records the run's own open question in decide_question (the default
   # action, as /work-on's waiting_record does; no gate writes context), then
@@ -733,6 +820,8 @@ states:
         when:
           gates.question_recorded.exit_code: 0
           gates.own_parked.exists: true
+          vars.UNIT_ENDED:
+            is_set: false
       # The way out: the question closed (answered or withdrawn) between the
       # submission and this tick, so --record-question found none open and
       # cleared decide_question, and park.sh parked nothing. The run re-runs the
@@ -742,6 +831,12 @@ states:
       - target: worktree_discipline_check
         when:
           gates.question_recorded.exit_code: 1
+          vars.UNIT_ENDED:
+            is_set: false
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   # Reads each plan issue the spawn would start before spawn_and_await starts
   # any (docs/designs/DESIGN-assignment-take-release.md). Every edge that
@@ -782,17 +877,27 @@ states:
       - target: spawn_and_await
         when:
           gates.claims_read.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: spawn_and_await
         when:
           gates.claims_read.exit_code: 2
+          vars.UNIT_ENDED:
+            is_set: false
       - target: done_blocked
         when:
           gates.claims_read.exit_code: 3
           claims_status: blocked
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:claim_check"
           failure_reason: "claim_check blocked: ${evidence.detail}"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   spawn_and_await:
     # The run waits on the /work-on children it spawned (references/template-waits.tsv).
@@ -857,12 +962,16 @@ states:
           gates.batch_done.all_success: true
           gates.steps_landed.exit_code: 0
           gates.parked_state.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: escalate
         when:
           gates.batch_done.all_complete: true
           gates.batch_done.all_success: false
           gates.batch_done.needs_attention: true
           gates.parked_state.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
         # This tick submits no evidence and chains through escalate, so the
         # reason is written here, from the gate, where the counts are.
         context_assignments:
@@ -876,12 +985,16 @@ states:
           gates.batch_done.all_success: false
           gates.batch_done.needs_attention: true
           gates.parked_state.exit_code: 1
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "spawn_and_await: ${gates.batch_done.failed} failed, ${gates.batch_done.skipped} skipped, ${gates.batch_done.spawn_failed} not spawned; batch_final_view names each child and its reason"
       # Every step that hasn't landed waits on an open question.
       - target: waiting_record
         when:
           gates.parked_state.exit_code: 3
+          vars.UNIT_ENDED:
+            is_set: false
       # An answer to a parked step's question said the step must not run as
       # the PLAN states it: the run takes the re-evaluation exit, through
       # escalate_upstream_drift, once a decision in the run cites that
@@ -891,8 +1004,14 @@ states:
           parked_next: stop
           gates.parked_stop.exit_code: 0
           gates.parked_state.exit_code: 4
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "spawn_and_await: an answer to a parked step's question stops the run; park.sh list names it"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   # Writes the open questions to the reason, then chains to escalate.
   escalate_parked:
@@ -906,6 +1025,13 @@ states:
     # added, so a failed read never holds a run that is already stopping.
     transitions:
       - target: escalate
+        when:
+          vars.UNIT_ENDED:
+            is_set: false
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   # Writes waiting_questions, the open questions done_waiting's result names,
   # or `none`. A run rewound from done_waiting lands here (koto rewinds to the
@@ -931,6 +1057,8 @@ states:
         when:
           gates.questions_written.exists: true
           gates.none_open.matches: false
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: waiting
           step: "execute:waiting"
@@ -940,13 +1068,19 @@ states:
       - target: claim_check
         when:
           gates.none_open.matches: true
+          vars.UNIT_ENDED:
+            is_set: false
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   # The run waits on the questions its steps are parked on. failure is true
   # so a caller not taught this terminal reads it as it reads a blocked run,
   # never as success. The session is kept while a question it raised is
   # open; /execute invoked again rewinds it, landing at waiting_record, which
   # goes back to spawn_and_await once every question is closed. Its result is
-  # every terminal's map, with question added: the open identities, separated
+  # the shared map, with question added: the open identities, separated
   # by a space.
   done_waiting:
     # no wait: terminal (references/template-waits.md)
@@ -1097,6 +1231,8 @@ states:
           gates.held_closing_line.exit_code: 0
           finalization_status: updated
           vars.PAUSE_BEFORE_FINALIZE: "true"
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: paused-for-review
           resume: "/execute {{PLAN_DOC}}"
@@ -1111,11 +1247,15 @@ states:
           gates.held_closing_line.exit_code: 0
           finalization_status: updated
           vars.PAUSE_BEFORE_FINALIZE: "false"
+          vars.UNIT_ENDED:
+            is_set: false
       - target: done_blocked
         when:
           gates.final_owned_pr.exit_code: 0
           gates.owned_pr_body_conformant.exit_code: 1
           finalization_status: update_failed
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:pr_finalization"
@@ -1125,6 +1265,8 @@ states:
           gates.final_owned_pr.exit_code: 0
           gates.owned_pr_body_conformant.exit_code: 2
           finalization_status: update_failed
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:pr_finalization"
@@ -1132,6 +1274,8 @@ states:
       - target: done_blocked
         when:
           gates.final_owned_pr.exit_code: 3
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:pr-adopt"
@@ -1139,10 +1283,16 @@ states:
       - target: done_blocked
         when:
           gates.final_owned_pr.exit_code: 2
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:status-read"
           failure_reason: "pr_finalization: the PR lookup read failed"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   ci_monitor:
     gates:
@@ -1321,6 +1471,8 @@ states:
         when:
           gates.monitor_owned_pr.exit_code: 0
           gates.owned_pr_merged.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       # Green CI on a clean, open PR whose tests are judged routes with no
       # evidence.
       - target: merge_readiness
@@ -1330,6 +1482,8 @@ states:
           gates.owned_merge_state_clean.exit_code: 0
           gates.owned_pr_merged.exit_code: 1
           gates.ci_fix_tests_judged.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       # Green CI held by a test no fix round could get judged: the run ends
       # here, with an edge per code because a `when` matches one value.
       - target: done_blocked
@@ -1340,6 +1494,8 @@ states:
           gates.owned_pr_merged.exit_code: 1
           gates.ci_fix_tests_judged.exit_code: 1
           ci_outcome: failing_unresolvable
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:ci"
@@ -1352,6 +1508,8 @@ states:
           gates.owned_pr_merged.exit_code: 1
           gates.ci_fix_tests_judged.exit_code: 2
           ci_outcome: failing_unresolvable
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:ci"
@@ -1364,6 +1522,8 @@ states:
           gates.owned_pr_merged.exit_code: 1
           gates.ci_fix_tests_judged.exit_code: -1
           ci_outcome: failing_unresolvable
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:ci"
@@ -1377,6 +1537,8 @@ states:
           gates.monitor_owned_pr.exit_code: 0
           gates.owned_merge_state_clean.exit_code: 1
           gates.owned_pr_merged.exit_code: 1
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "ci_monitor: PR merge state is DIRTY; checks suppressed. Merge the default branch into the shared branch and resolve the conflicts."
       # The three evidence edges apply while CI is red on a clean, open PR,
@@ -1394,6 +1556,8 @@ states:
           gates.owned_pr_merged.exit_code: 1
           gates.ci_fix_tests_judged.exit_code: 0
           ci_outcome: failing_fixed
+          vars.UNIT_ENDED:
+            is_set: false
       # pending: checks are still running. merge_readiness's verdict waits on
       # them (pending:checks) up to the CI deadline, then ends
       # the run at execute:ci-timeout, so waiting is bounded there.
@@ -1405,6 +1569,8 @@ states:
           gates.owned_pr_merged.exit_code: 1
           gates.ci_fix_tests_judged.exit_code: 0
           ci_outcome: pending
+          vars.UNIT_ENDED:
+            is_set: false
       - target: done_blocked
         when:
           gates.monitor_owned_pr.exit_code: 0
@@ -1412,6 +1578,8 @@ states:
           gates.owned_merge_state_clean.exit_code: 0
           gates.owned_pr_merged.exit_code: 1
           ci_outcome: failing_unresolvable
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:ci"
@@ -1419,6 +1587,8 @@ states:
       - target: done_blocked
         when:
           gates.monitor_owned_pr.exit_code: 3
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:pr-adopt"
@@ -1426,14 +1596,21 @@ states:
       - target: done_blocked
         when:
           gates.monitor_owned_pr.exit_code: 2
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:status-read"
           failure_reason: "ci_monitor: the PR lookup read failed"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   escalate_dirty_merge_state:
-    # The accepts block is vestigial: koto today chains through a state whose
-    # transitions are all unconditional (tsukumogami/koto#202), so nothing here
+    # The accepts block is vestigial: koto today chains through a state with an
+    # edge no evidence is needed for (tsukumogami/koto#202), and the edge to
+    # done_blocked asks only that UNIT_ENDED is unset, so nothing here
     # is ever submitted. If that changes, this state would stop for evidence
     # it no longer uses; drop the block then, or first
     # (scripts/check-template-directives.allow).
@@ -1447,12 +1624,19 @@ states:
       # the condition that stops it, through the failure terminal it has
       # always used.
       - target: done_blocked
+        when:
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: ready-awaiting-merge
           reason: "merge-state:DIRTY"
           # No failure_reason: ci_monitor's gate-routed tick chains through
           # this state, so the reason ci_monitor's edge wrote is the one that
           # holds it.
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   plan_completion:
     # The run waits on CI on the shared pull request, recorded once home_pr is
@@ -1568,6 +1752,8 @@ states:
           gates.expected_head_recorded.matches: true
           gates.shared_hosted_read.exit_code: 0
           gates.shared_hosted_ready.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: ci_monitor
         when:
           gates.ready_owned_pr.exit_code: 0
@@ -1577,6 +1763,8 @@ states:
           gates.expected_head_recorded.matches: false
           gates.shared_hosted_read.exit_code: 0
           gates.shared_hosted_ready.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: ci_monitor
         when:
           gates.ready_owned_pr.exit_code: 0
@@ -1586,6 +1774,8 @@ states:
           gates.expected_head_recorded.matches: true
           gates.shared_hosted_read.exit_code: 0
           gates.shared_hosted_ready.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: ci_monitor
         when:
           gates.ready_owned_pr.exit_code: 0
@@ -1595,10 +1785,14 @@ states:
           gates.expected_head_recorded.matches: false
           gates.shared_hosted_read.exit_code: 0
           gates.shared_hosted_ready.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       # The owned-PR lookup in front of gh pr ready.
       - target: done_blocked
         when:
           gates.ready_owned_pr.exit_code: 3
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:pr-adopt"
@@ -1606,6 +1800,8 @@ states:
       - target: done_blocked
         when:
           gates.ready_owned_pr.exit_code: 2
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:status-read"
@@ -1618,6 +1814,8 @@ states:
         when:
           gates.ready_owned_pr.exit_code: 0
           gates.shared_hosted_read.exit_code: 1
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:ci"
@@ -1626,9 +1824,15 @@ states:
         when:
           gates.ready_owned_pr.exit_code: 0
           gates.shared_hosted_read.exit_code: 3
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:ci"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   merge_readiness:
     # The verdict, recorded by koto, not by the agent. record-merge-verdict.sh
@@ -1676,14 +1880,22 @@ states:
       - target: merge_route
         when:
           gates.verdict_recorded.exists: true
+          vars.UNIT_ENDED:
+            is_set: false
       - target: done_blocked
         when:
           gates.verdict_recorded.exists: false
           readiness_status: blocked
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:status-read"
           failure_reason: "merge_readiness: no merge verdict could be recorded: ${evidence.detail}"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   merge_route:
     # The run waits on CI on the shared pull request, recorded once home_pr is
@@ -1756,6 +1968,8 @@ states:
           gates.verdict_error.matches: false
           gates.verdict_pending.matches: false
           gates.verdict_unjudged.matches: false
+          vars.UNIT_ENDED:
+            is_set: false
       - target: closing_check
         when:
           gates.verdict_merged.matches: false
@@ -1764,6 +1978,8 @@ states:
           gates.verdict_error.matches: false
           gates.verdict_pending.matches: false
           gates.verdict_unjudged.matches: false
+          vars.UNIT_ENDED:
+            is_set: false
       # The condition reaches the result through the `reason` key the record
       # script wrote; neither this edge nor run_brief's assigns a reason.
       - target: closing_check
@@ -1774,6 +1990,8 @@ states:
           gates.verdict_error.matches: false
           gates.verdict_pending.matches: false
           gates.verdict_unjudged.matches: false
+          vars.UNIT_ENDED:
+            is_set: false
       # The step reaches the result through the `step` key the record script
       # wrote; this edge assigns no step of its own.
       - target: done_blocked
@@ -1784,6 +2002,8 @@ states:
           gates.verdict_error.matches: true
           gates.verdict_pending.matches: false
           gates.verdict_unjudged.matches: false
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           failure_reason: "merge_route: the merge verdict is an error"
@@ -1796,6 +2016,8 @@ states:
           gates.verdict_pending.matches: true
           gates.verdict_unjudged.matches: false
           recheck: waited
+          vars.UNIT_ENDED:
+            is_set: false
       - target: ci_monitor
         when:
           gates.verdict_merged.matches: false
@@ -1805,6 +2027,8 @@ states:
           gates.verdict_pending.matches: false
           gates.verdict_unjudged.matches: true
           recheck: waited
+          vars.UNIT_ENDED:
+            is_set: false
       - target: merge_readiness
         when:
           gates.verdict_present.matches: false
@@ -1815,6 +2039,8 @@ states:
           gates.verdict_pending.matches: false
           gates.verdict_unjudged.matches: false
           recheck: waited
+          vars.UNIT_ENDED:
+            is_set: false
       # A verdict is present and matches none of the patterns: something other
       # than the record script wrote it. It is never read as progress.
       - target: done_blocked
@@ -1826,10 +2052,16 @@ states:
           gates.verdict_error.matches: false
           gates.verdict_pending.matches: false
           gates.verdict_unjudged.matches: false
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:status-read"
           failure_reason: "merge_route: the recorded merge verdict is outside the verdict grammar"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   # A run about to end with its pull request ready, or about to merge it,
   # comes here first. run-close.sh check exits 0 with nothing in the way, 1
@@ -1880,6 +2112,8 @@ states:
       - target: run_brief
         when:
           gates.worktree_closed.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           closing_left: ""
       # The empty value makes enter record the head again on the next lap.
@@ -1888,6 +2122,8 @@ states:
           closing_status: pushed
           gates.verdict_merged.matches: false
           gates.worktree_closed.exit_code: 3
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           closing_head: ""
       - target: done_blocked
@@ -1895,6 +2131,8 @@ states:
           closing_status: blocked
           gates.verdict_merged.matches: false
           gates.worktree_closed.exit_code: 1
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:closing"
@@ -1904,6 +2142,8 @@ states:
           closing_status: blocked
           gates.verdict_merged.matches: false
           gates.worktree_closed.exit_code: 2
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:closing"
@@ -1913,6 +2153,8 @@ states:
           closing_status: blocked
           gates.verdict_merged.matches: false
           gates.worktree_closed.exit_code: 3
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:closing"
@@ -1922,6 +2164,8 @@ states:
           closing_status: blocked
           gates.verdict_merged.matches: false
           gates.worktree_closed.exit_code: -1
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:closing"
@@ -1934,6 +2178,8 @@ states:
           closing_status: blocked
           gates.verdict_merged.matches: true
           gates.worktree_closed.exit_code: 1
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           closing_left: "closing_check: ${evidence.closing_detail}"
       - target: run_brief
@@ -1941,6 +2187,8 @@ states:
           closing_status: blocked
           gates.verdict_merged.matches: true
           gates.worktree_closed.exit_code: 2
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           closing_left: "closing_check: ${evidence.closing_detail}"
       - target: run_brief
@@ -1948,6 +2196,8 @@ states:
           closing_status: blocked
           gates.verdict_merged.matches: true
           gates.worktree_closed.exit_code: 3
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           closing_left: "closing_check: ${evidence.closing_detail}"
       - target: run_brief
@@ -1955,8 +2205,14 @@ states:
           closing_status: blocked
           gates.verdict_merged.matches: true
           gates.worktree_closed.exit_code: -1
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           closing_left: "closing_check: ${evidence.closing_detail}"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   # The run-end brief, then the ending the verdict chose: the verdict is still
   # in context, so its gates are read again here rather than carried. 3 means
@@ -2017,12 +2273,16 @@ states:
           gates.verdict_mergeable.matches: true
           gates.verdict_awaiting.matches: false
           gates.verdict_merged.matches: false
+          vars.UNIT_ENDED:
+            is_set: false
       - target: ready_awaiting_merge
         when:
           gates.brief_written.exit_code: 0
           gates.verdict_mergeable.matches: false
           gates.verdict_awaiting.matches: true
           gates.verdict_merged.matches: false
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: ready-awaiting-merge
       - target: merge_confirm
@@ -2031,6 +2291,8 @@ states:
           gates.verdict_mergeable.matches: false
           gates.verdict_awaiting.matches: false
           gates.verdict_merged.matches: true
+          vars.UNIT_ENDED:
+            is_set: false
         # The checkout is closed now, whatever was left earlier.
         context_assignments:
           closing_left: ""
@@ -2040,6 +2302,8 @@ states:
           gates.verdict_mergeable.matches: false
           gates.verdict_awaiting.matches: false
           gates.verdict_merged.matches: false
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:status-read"
@@ -2048,11 +2312,15 @@ states:
         when:
           gates.brief_written.exit_code: 3
           gates.verdict_merged.matches: false
+          vars.UNIT_ENDED:
+            is_set: false
       - target: closing_check
         when:
           gates.brief_written.exit_code: 3
           gates.verdict_merged.matches: true
           gates.left_named.matches: false
+          vars.UNIT_ENDED:
+            is_set: false
       # Merged, with something left and named: a brief is enough, and so is the
       # reason there is none.
       - target: merge_confirm
@@ -2061,6 +2329,8 @@ states:
           gates.verdict_merged.matches: true
           gates.left_named.matches: true
           gates.end_brief.matches: true
+          vars.UNIT_ENDED:
+            is_set: false
       - target: merge_confirm
         when:
           brief_status: blocked
@@ -2068,6 +2338,8 @@ states:
           gates.verdict_merged.matches: true
           gates.left_named.matches: true
           gates.end_brief.matches: false
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           no_brief: "run_brief: ${evidence.brief_detail}"
       - target: merge_confirm
@@ -2075,6 +2347,8 @@ states:
           brief_status: blocked
           gates.verdict_merged.matches: true
           gates.brief_written.exit_code: 1
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           no_brief: "run_brief: ${evidence.brief_detail}"
       - target: merge_confirm
@@ -2082,6 +2356,8 @@ states:
           brief_status: blocked
           gates.verdict_merged.matches: true
           gates.brief_written.exit_code: 2
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           no_brief: "run_brief: ${evidence.brief_detail}"
       - target: merge_confirm
@@ -2089,6 +2365,8 @@ states:
           brief_status: blocked
           gates.verdict_merged.matches: true
           gates.brief_written.exit_code: -1
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           no_brief: "run_brief: ${evidence.brief_detail}"
       - target: done_blocked
@@ -2096,6 +2374,8 @@ states:
           brief_status: blocked
           gates.verdict_merged.matches: false
           gates.brief_written.exit_code: 1
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:closing"
@@ -2105,6 +2385,8 @@ states:
           brief_status: blocked
           gates.verdict_merged.matches: false
           gates.brief_written.exit_code: 2
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:closing"
@@ -2114,10 +2396,16 @@ states:
           brief_status: blocked
           gates.verdict_merged.matches: false
           gates.brief_written.exit_code: -1
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:closing"
           failure_reason: "run_brief: the run-end brief could not be written or checked: ${evidence.brief_detail}"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   merge_attempt:
     # Agent-run on purpose: a successful `gh pr merge` is the externally
@@ -2148,6 +2436,8 @@ states:
       - target: ready_awaiting_merge
         when:
           gates.merge_intent.exit_code: 1
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: ready-awaiting-merge
           reason: merge-not-requested
@@ -2156,10 +2446,14 @@ states:
         when:
           gates.merge_intent.exit_code: 0
           merge_exec: called
+          vars.UNIT_ENDED:
+            is_set: false
       - target: ready_awaiting_merge
         when:
           gates.merge_intent.exit_code: 0
           merge_exec: refused
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: ready-awaiting-merge
           reason: merge-call-failed
@@ -2169,9 +2463,15 @@ states:
         when:
           gates.merge_intent.exit_code: 0
           merge_exec: squash-message
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: ready-awaiting-merge
           reason: merge-refused:squash-message
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   merge_confirm:
     # The confirm read runs as a default action, never as a command gate:
@@ -2214,19 +2514,28 @@ states:
       - target: merged
         when:
           gates.confirmed_merged.matches: true
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: merged
           waiting: ""
       - target: ready_awaiting_merge
         when:
           gates.confirmed_merged.matches: false
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: ready-awaiting-merge
           reason: merge-not-observed
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   escalate:
-    # The accepts block is vestigial: koto today chains through a state whose
-    # transitions are all unconditional (tsukumogami/koto#202), so nothing here
+    # The accepts block is vestigial: koto today chains through a state with an
+    # edge no evidence is needed for (tsukumogami/koto#202), and the edge to
+    # done_blocked asks only that UNIT_ENDED is unset, so nothing here
     # is ever submitted. If that changes, this state would stop for evidence
     # it no longer uses; drop the block then, or first
     # (scripts/check-template-directives.allow).
@@ -2240,9 +2549,16 @@ states:
       # with no evidence, so ${evidence.failure_reason} would overwrite the
       # reason spawn_and_await's edge wrote with an empty one.
       - target: done_blocked
+        when:
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:escalate"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   paused_for_review:
     # no wait: terminal (references/template-waits.md)
@@ -2333,6 +2649,18 @@ states:
       repos: "${context.repos}"
       resume: "${context.resume}"
       waiting: "${context.waiting}"
+
+  # The unit this run was working on is over, landed another way or dropped, and
+  # the run was still open. Every state above has an edge here that only
+  # `koto next <run> --no-cleanup --to unit_ended` takes (scripts/end-unit-run.sh). It's a
+  # failure, so a parent never takes the run for finished work.
+  unit_ended:
+    terminal: true
+    failure: true
+    result:
+      outcome: unit-ended
+      step: unit_ended
+      reason: "the unit this run was working on is over"
 ---
 
 ## orchestrator_setup
@@ -3131,3 +3459,9 @@ koto status {{SESSION_NAME}} | {{PLUGIN_ROOT}}/skills/execute/scripts/print-exit
 ```
 
 The `failure_reason` context key contains the details. Use `koto context get {{SESSION_NAME}} failure_reason` to read it.
+
+## unit_ended
+
+The unit this run was working on is over, so the run was ended where it stood.
+Nothing is left to do here: the branch, the pull request and this session's
+record stay as they are.

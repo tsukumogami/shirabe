@@ -74,6 +74,11 @@
 #     the person (render --need exits 5, pending lists it unanswerable),
 #     while one stored with its options has the pick recorded, verified, as
 #     the option picked, and the raiser reads it
+#   needs-together: four needs, each rendered by itself and put to the owner in
+#     one prompt, are recorded one at a time, in another order than the
+#     prompt's, each verified with its own reply, one of them typed words; of
+#     three in one prompt with a reply to only one, that one is recorded and
+#     the other two stay open, are listed as answered nowhere and render again
 #   kept: a question worker raised and director passed up to the owner; koto
 #     refuses the owner's pick (its time check), and shirabe keeps it:
 #     pending lists it as kept rather than open, render refuses it, a second
@@ -104,8 +109,8 @@
 # Usage: bash skills/pending/scripts/pending_test.sh [PART]
 #   PART runs the shared setup (the sessions, qw, qm and qs) and one group:
 #   listing, anchors, settle, no-prompt, attending, four-then-two, bare,
-#   answer, provisional, need, kept, stale or recheck. With none, every group
-#   runs, in that order.
+#   answer, provisional, need, needs-together, kept, stale or recheck. With
+#   none, every group runs, in that order.
 #   shirabe from SHIRABE_BIN, the tree's target/release/shirabe, or PATH;
 #   koto on PATH, at least the minimum assert-koto-floor.sh names; jq.
 #
@@ -117,7 +122,7 @@
 # bash 3.2 floor: no associative arrays, no namerefs, no mapfile.
 
 set -uo pipefail
-PARTS="listing anchors settle no-prompt attending four-then-two bare answer provisional need kept stale recheck"
+PARTS="listing anchors settle no-prompt attending four-then-two bare answer provisional need needs-together kept stale recheck"
 ONLY=${1:-}
 if [ -n "$ONLY" ]; then
     case " $PARTS " in
@@ -1155,6 +1160,109 @@ if [ "$RC" -eq 0 ] && [ "$(jq -r .reading "$T/na.out")" = verified ] \
 else
     fail "need answer: exit $RC, listed $(in_list "$T/pn.out" "$QN"): $(cat "$T/na.out" "$T/na.err"); tick $(jq -c '.questions' "$T/nt.out" 2>/dev/null); show $(cut -c1-600 "$T/ns.out")"
 fi
+fi
+
+fi
+
+# --- several needs in one prompt -------------------------------------------------
+if want needs-together && records_or_skip "needs together: the owner's picks on several needs in one prompt"; then
+
+# raise_need <label> <question> <first option> <second option> -> $NID; the
+# render of it, as the pass takes it right before the prompt, in $T/nt-<label>.
+raise_need() {
+    jq -n --arg label "$1" --arg q "$2" --arg a "$3" --arg b "$4" '{
+        context: "A step on this host is reserved to the owner.",
+        problem: "The work cannot go on without it.",
+        question: $q, need: "reserved-step", needed: "The step, taken by the owner.",
+        ground: "The step is reserved to the owner.", waiting: ["issue-14"], label: $label,
+        options: [{label: $a, reason: "You take it, and the work goes on."},
+                  {label: $b, reason: "The step is dropped, and the work goes on without it."}]
+    }' > "$T/nt.json"
+    q raise --in solo --content "$T/nt.json" >"$T/raise.out" 2>"$T/raise.err"
+    NID=$(jq -r '.identity // empty' "$T/raise.out" 2>>"$T/stderr.log")
+    q render --need "$NID" >"$T/nt-$1" 2>"$T/n.err" || fail "render --need for $1: $(cat "$T/raise.out" "$T/raise.err" "$T/nt-$1" "$T/n.err")"
+}
+# prompt_of <label>... -> $T/nt-prompt: the first question of each render, as
+# printed, in one prompt.
+prompt_of() {
+    local l
+    for l in "$@"; do cat "$T/nt-$l"; done | jq -s '{prompts: [{questions: [.[].prompts[0].questions[0]]}]}' > "$T/nt-prompt"
+}
+# record_replies <harness id> <reply JSON>...: the record of $T/nt-prompt with
+# one reply per question; null leaves the question out of the answers. The pick
+# given to `record` is a placeholder, replaced here.
+record_replies() {
+    local h=$1; shift
+    record "$T/nt-prompt" "$h" unused
+    printf '%s\n' "$@" | jq -s . > "$T/nt-replies"
+    jq -c --slurpfile r "$T/nt-replies" 'if .type == "user" then
+        .toolUseResult.answers = ([.toolUseResult.questions, $r[0]] | transpose
+            | map(select(.[1] != null) | {(.[0].question): .[1]}) | add // {}) else . end' \
+        "$RECORDS/$h.jsonl" > "$T/nt-rec" && cat "$T/nt-rec" > "$RECORDS/$h.jsonl"
+}
+# answer_as <harness id> <identity> -> $T/a.out, $RC
+answer_as() { CLAUDE_CODE_SESSION_ID="$1" q answer "$2" >"$T/a.out" 2>"$T/a.err"; RC=$?; }
+# holds <identity> <text>: whether the entry the last answer wrote answers that
+# need with exactly that reply.
+holds() {
+    koto decisions show "$(jq -r '.session // empty' "$T/a.out")" "$(jq -r '.id // empty' "$T/a.out")" 2>>"$T/stderr.log" \
+        | jq -e --arg id "${1##*/}" --arg w "$2" '.decision.target.decision == $id and .decision.subject.text == $w' >/dev/null
+}
+# need_listed <identity> <count>: whether a listing that was read, in
+# $T/pn.out, holds it that many times among the open needs.
+need_listed() {
+    q pending --in solo >"$T/pn.out" 2>>"$T/stderr.log" \
+        && jq -e --arg q "$1" --argjson n "$2" '(.needs | type) == "array"
+            and ([.needs[] | select(.identity == $q)] | length) == $n' "$T/pn.out" >/dev/null
+}
+# open_still <identity>: whether it is an open need, is answered, kept or met
+# nowhere in that same listing, and renders its prompt again.
+open_still() {
+    need_listed "$1" 1 \
+        && jq -e --arg q "$1" '[.answered, .kept, .unseen, .met] | all(type == "array")
+            and ([.. | strings | select(. == $q)] | length == 0)' "$T/pn.out" >/dev/null \
+        && q render --need "$1" 2>>"$T/stderr.log" | jq -e '.prompts | length == 1' >/dev/null
+}
+
+raise_need push "Who pushes the branch?" "I push it" "Skip the push"; N1=$NID
+raise_need chmod "Who fixes the directory?" "I fix it" "Skip the fix"; N2=$NID
+raise_need token "Who sets the token?" "I set it" "Skip the token"; N3=$NID
+raise_need rerun "Who reruns the job?" "I rerun it" "Skip the rerun"; N4=$NID
+prompt_of push chmod token rerun
+sleep 1
+h=$(hid)
+record_replies "$h" '"Skip the push"' '"I fix it"' '"Use the old token"' '"Skip the rerun"'
+got=
+for pair in "$N4|Skip the rerun" "$N2|I fix it" "$N1|Skip the push" "$N3|Use the old token"; do
+    answer_as "$h" "${pair%%|*}"
+    if [ "$RC" -eq 0 ] && [ "$(jq -r .reading "$T/a.out")" = verified ] && holds "${pair%%|*}" "${pair#*|}" && need_listed "${pair%%|*}" 0; then
+        got="$got+"
+    else
+        got="$got-"
+        echo "  ${pair#*|}: exit $RC: $(cat "$T/a.out" "$T/a.err")"
+    fi
+done
+if [ "$(jq '.prompts[0].questions | length' "$T/nt-prompt")" = 4 ] && [ "$got" = "++++" ]; then
+    pass "four needs put to the owner in one prompt are recorded one at a time, in any order, each verified with its own reply"
+else
+    fail "four needs in one prompt: $got"
+fi
+
+# The owner replies to one of three: one has no reply in the record, one an
+# empty reply. Only the need with a reply is given to `answer`.
+raise_need left "Who empties the cache?" "I empty it" "Skip the cache"; N5=$NID
+raise_need taken "Who restarts the runner?" "I restart it" "Skip the restart"; N6=$NID
+raise_need blank "Who renews the lease?" "I renew it" "Skip the lease"; N7=$NID
+prompt_of left taken blank
+sleep 1
+h=$(hid)
+record_replies "$h" null '"I restart it"' '""'
+answer_as "$h" "$N6"
+if [ "$RC" -eq 0 ] && [ "$(jq -r .reading "$T/a.out")" = verified ] && holds "$N6" "I restart it" && need_listed "$N6" 0 \
+    && open_still "$N5" && open_still "$N7"; then
+    pass "of three needs in one prompt the one replied to is recorded, and the two left unanswered stay open, count as answered nowhere and render again"
+else
+    fail "a prompt answered in part: exit $RC: $(cat "$T/a.out" "$T/a.err"); listed $(jq -c '[.needs[] | {identity, label}]' "$T/pn.out")"
 fi
 
 fi

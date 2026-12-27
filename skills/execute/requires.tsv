@@ -218,3 +218,5 @@ koto	context list	--prefix	mode:coordinated
 # (references/step-agent-handoff.md), so the child records the run that
 # dispatched it.
 koto	init	--dispatched-by	mode:coordinated
+#not-a-call-site	skills/execute/koto-templates/execute.md	koto	--to	The comment on unit_ended names the tick scripts/end-unit-run.sh makes from outside the run; the skill never passes --to.
+#not-a-call-site	skills/execute/koto-templates/execute-coordinated.md	koto	--to	The comment on unit_ended names the tick scripts/end-unit-run.sh makes from outside the run; the skill never passes --to.

@@ -365,6 +365,11 @@ one tick can chain through several states, `merge_route` included, to a
 terminal, so a run may already be past a state you meant to act at. `koto
 status` shows where it landed.
 
+koto lists `unit_ended` among a state's options, on a coordinated run too. It's
+never yours to choose, or to reach with `--to`: only
+`${CLAUDE_PLUGIN_ROOT}/scripts/end-unit-run.sh`, run from outside, ends a run
+there.
+
 **You don't report what a script or a lookup already answered.** koto reads
 those answers through gates and routes on them itself: which PR the run owns
 (`orchestrator_setup`, `pr_finalization`, `plan_completion` and `ci_monitor`
@@ -925,6 +930,12 @@ the open questions' identities separated by a space; `print-exit.sh` prints
 `outcome=waiting` and one `question=` line each, and no `exit=` line. It is not
 one of the three exit paths: the run is not finished, and `/execute` invoked
 again on the PLAN continues it (Resume).
+
+A run whose unit is over can be ended from outside, by
+`${CLAUDE_PLUGIN_ROOT}/scripts/end-unit-run.sh`. It ends at `unit_ended`, a
+failure terminal no run reaches by itself, and `print-exit.sh` prints
+`outcome=unit-ended` with no `exit=` line. It isn't one of the three exit paths
+either: nothing is left to do.
 
 While a person is there to answer, the run presents its own question once
 it's raised at `decide_first` (`shirabe question render`, the question prompt,

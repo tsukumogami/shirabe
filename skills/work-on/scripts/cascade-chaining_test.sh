@@ -37,6 +37,7 @@
 
 set -euo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
+. "$(dirname "$0")/../../../scripts/lib/unit-ended-fixture.sh" || exit 1
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 TEMPLATE="$SCRIPT_DIR/../koto-templates/work-on.md"
@@ -193,6 +194,8 @@ Hand-back.
 ## done_blocked
 Blocked.
 FIXTURE
+    # The cut-out states name unit_ended: its shipped declarations.
+    unit_ended_fixture "$TEMPLATE" "$dir/fixture.md"
 }
 
 tick_from_start() {
@@ -249,6 +252,21 @@ elif grep -q '"state":"cascade_run"' <<<"$OUT2"; then
     fail "all-unconditional mutation still stopped at cascade_run — this test no longer detects the defect it exists for"
 else
     fail "mutation case: unexpected tick result: $(head -c 300 <<<"$OUT2")"
+fi
+
+# The same collapse as it would be written here, where every edge also asks for
+# UNIT_ENDED to be unset: that condition holds on every ordinary run, so it
+# stops nothing.
+MUTATED=$(echo "$MUTATED" | awk '
+    { print }
+    /^      - target: done$/ { print "        when:"; print "          vars.UNIT_ENDED:"; print "            is_set: false" }
+')
+D2=$(mktemp -d); TMPS+=("$D2")
+OUT2=$(tick_from_start "$D2" "cascade-chain-mutated-when-$$" 0 "$MUTATED" || true)
+if grep -qE '"state":"done"|"action":"done"' <<<"$OUT2"; then
+    pass "a condition on UNIT_ENDED alone doesn't stop the chain either"
+else
+    fail "a condition on UNIT_ENDED alone doesn't stop the chain either: $(head -c 300 <<<"$OUT2")"
 fi
 
 # ---------------------------------------------------------------------------
