@@ -6064,12 +6064,12 @@ fn same_text(identity: &str, prompt: &str, done: &str) -> Failure {
     .with("identity", json!(identity))
 }
 
-/// The refusal of a reply given to another question: `prompt` carried that
-/// one's header at this place, and `done` says what became of the reply.
+/// The refusal of a reply `prompt` got under another header than the question's
+/// own, another question's or one miscopied. `done` says what became of it.
 fn other_question(identity: &str, prompt: &str, done: &str) -> Failure {
     Failure::refused(
         "other_question",
-        format!("{prompt} put another question to the owner at that place, not {identity}, so the reply isn't an answer to this one; {done}. Put this one to the owner with /shirabe:pending, in a prompt of its own."),
+        format!("{prompt} didn't carry this question's header at that place, so the reply can't be taken as an answer to {identity}; {done}. Put this one to the owner with /shirabe:pending, in a prompt of its own."),
     )
     .with("identity", json!(identity))
 }
@@ -6095,9 +6095,10 @@ fn for_another(
 /// Why the reply `k` holds can't be relayed as the owner's word on its
 /// question, as the refusal's `field` and the refusal, or `None` when it can.
 /// An earlier version kept a reply two questions share and one given to
-/// another question. The harness record tells; with no record to read, koto's
-/// own check does, and its `shape`, which it gives a shared reply among other
-/// things, leaves it open whose the reply is.
+/// another question. The harness record tells. With no record to read, koto's
+/// own check does when it's one koto makes after it compares the header; so
+/// does `compared`, except for `shape`, which koto gives a shared reply among
+/// other things. Anything else leaves it open whose the reply is.
 fn not_its_own(k: &kept::Kept, h: &History) -> Option<(&'static str, Failure)> {
     let id = &k.identity;
     let from = "the prompt the kept answer came from";
@@ -6117,10 +6118,15 @@ fn not_its_own(k: &kept::Kept, h: &History) -> Option<(&'static str, Failure)> {
     {
         return Some(("other_question", other_question(id, from, done)));
     }
-    if shares.is_none() && k.check.as_deref() == Some("shape") {
+    let vouched = match k.check.as_deref() {
+        Some("question-text" | "options" | "result") => true,
+        Some("shape") => false,
+        _ => k.compared,
+    };
+    if shares.is_none() && !vouched {
         let f = Failure::refused(
             "unsure_reply",
-            format!("koto couldn't read {from}, and this machine has no record of that prompt, so it can't be told whether the reply is to {id} alone; {done}. Put it to the owner again with /shirabe:pending."),
+            format!("this machine has no record of {from}, and koto's refusal of it doesn't say whose the reply was, so it can't be told whether it is to {id} alone; {done}. Put it to the owner again with /shirabe:pending."),
         );
         return Some(("unsure_reply", f.with("identity", json!(id))));
     }
@@ -6392,15 +6398,16 @@ fn answer_write(a: &AnswerArgs, r: AnswerReady) -> Result<Value, Failure> {
                     check: r.check.clone(),
                     message: r.error.clone(),
                     ask_again: None,
+                    compared: true,
                 };
                 if k.reply().is_none() {
                     let why = if others {
-                        "The prompt put another question to the owner at that place".to_string()
+                        "The prompt didn't carry this question's header at that place".to_string()
                     } else {
                         format!("No reply to {} could be read in the prompt", a.identity)
                     };
                     f.message = format!("{} {why}, so nothing is kept for {} and it is still open: put it to the owner again with /shirabe:pending.", f.message, a.identity);
-                    if others && a.position.is_some() {
+                    if a.position.is_some() {
                         f.message.push_str(" If the owner answered it at another place in that prompt, run `answer` again without --call and --position: it finds the place itself.");
                     }
                     // Asked again after a relay that closed nothing: the

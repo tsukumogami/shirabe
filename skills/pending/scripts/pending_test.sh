@@ -90,7 +90,9 @@
 #     only) is not kept and stays listed, also with an entry an earlier version
 #     kept with no reply. Two questions with the same wording render in two
 #     prompts; from a prompt that held both, neither reply is kept or relayed,
-#     and asked one at a time each closes on its own
+#     and asked one at a time each closes on its own. A pick from another
+#     question's prompt, shown earlier or later or named by a wrong position,
+#     isn't kept or relayed either
 #   stale: a question solo raised, listed and rendered, then withdrawn
 #     before its prompt, is no longer printed by the render right before the
 #     prompt; a need worker raised, listed at manager and rendered, then
