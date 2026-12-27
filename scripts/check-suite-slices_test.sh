@@ -357,6 +357,13 @@ expect "an exclude: behind an alias fails" 1 "$T/alias.yml" "job sliced: the mat
 
 awk '{ print } /^  skill-gate:$/ { print "    <<: {if: always()}" }' "$GATE" > "$T/merge.yml"
 expect "a merge key fails" 1 "$T/merge.yml" "the workflow has a << merge key"
+awk '{ print } END { print "  inline: {<<: {if: always()}, runs-on: ubuntu-latest}" }' "$GATE" > "$T/merge-inline.yml"
+expect "an inline merge key fails" 1 "$T/merge-inline.yml" "the workflow has a << merge key"
+
+# Not every checkout key moves the tree.
+yq '.jobs."skill-gate-checks".steps += [{"uses": "actions/checkout@v4", "with": {"fetch-depth": 0, "persist-credentials": false}}]' \
+    "$GATE" > "$T/credentials.yml"
+expect "a checkout that keeps no credentials passes" 0 "$T/credentials.yml"
 
 printf 'not: [valid\n' > "$T/broken.yml"
 expect "an unreadable workflow exits 2" 2 "$T/broken.yml"

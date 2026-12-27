@@ -13,7 +13,7 @@
 # <suite>. It refuses a /bin/bash that is not 3.2, logs the version it ran on,
 # and puts a shim first on PATH so every nested `bash` is 3.2 too. So, for every
 # job that can run on macOS (its runs-on or its matrix names macOS, unless its
-# runs-on is fixed to another platform, whatever its matrix says):
+# runs-on is one literal ubuntu-* label):
 #
 # A floor script is any script in one of the runner's suites (read with its
 # --suites and --scripts queries) or any `*_test.sh`. Then:
@@ -450,6 +450,7 @@ def names_macos(value):
 
 # A runner reads as off macOS only when one of its labels pins another OS. A
 # label list with none ([self-hosted, arm64]) can land on a macOS runner.
+UBUNTU_LABEL = re.compile(r"^ubuntu-[A-Za-z0-9._-]+\Z")
 PINS_OTHER_OS = re.compile(r"^(?:ubuntu-.*|windows-.*|linux)$", re.I)
 
 
@@ -607,14 +608,12 @@ for job_name, job in (wf.get("jobs") or {}).items():
     where = json.dumps([job.get("runs-on"), matrix_of(job)]).lower()
     if "macos" not in where:
         continue
-    # A matrix can name macOS and the job still run on Linux alone, as
-    # check-skill-gate.yml's skill-gate does to report under both platforms'
-    # names. Only a runner that is read and pins another OS counts as that.
-    try:
-        if not can_take_macos(job, wf_path):
-            continue
-    except Unresolved:
-        pass
+    # check-skill-gate.yml's skill-gate names macOS in its matrix only to
+    # report under both platforms' names, and can't start there. Only a runner
+    # written as one ubuntu-* label counts as that: a list, a group or an
+    # expression is checked, even one that comes out as Linux.
+    if isinstance(job.get("runs-on"), str) and UBUNTU_LABEL.match(job["runs-on"]):
+        continue
     runs_suites = False
     # The suites its floor calls name, in steps that can run on macOS. A job
     # with one runs a suite there even when no line names a floor script.

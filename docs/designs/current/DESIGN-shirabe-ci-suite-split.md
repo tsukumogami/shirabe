@@ -251,7 +251,9 @@ the slices. `skill-gate` keeps its name and `os` matrix, needs both, and runs
 covered. It still has no `if:`, so a failed, cancelled or skipped slice or
 checks leg leaves it skipped, and its success means what it meant. The price is
 that a red slice no longer saves the macOS checks leg, which has already
-started.
+started. Saving it would take a leg that waits for the slices, which gives the
+time back up, or a step that cancels it, which adds a way for a part not to
+finish.
 
 #### Alternatives Considered
 

@@ -542,11 +542,14 @@ for job in skill-gate-checks skill-gate; do
 done
 
 # skill-gate as check-skill-gate.yml has it: the matrix names macOS, the runner
-# is Linux and there is no floor step. With macOS as the runner, or one that
-# can't be read, the same job fails for want of one.
+# is one ubuntu label and there is no floor step. With any other runner the
+# same job fails for want of one: macOS, one that can't be read, and also a
+# list, a group or an expression that comes out as Linux.
 mkdir -p "$T/closing"
-for runner in ubuntu-latest macos-latest '${{ inputs.runner }}'; do
-    { cat "$SKILL_GATE"; printf '  skill-gate:\n    needs: [skill-changes, skill-gate-suites]\n    strategy:\n      matrix:\n        os: [ubuntu-latest, macos-latest]\n    runs-on: %s\n    steps:\n      - if: runner.os == '"'Linux'"'\n        run: bash skills/demo/scripts/one_test.sh\n' "$runner"; } \
+for runner in ubuntu-latest macos-latest '${{ matrix.os }}' '${{ inputs.runner }}' \
+    '[ubuntu-latest]' '[self-hosted, linux]' '${{ matrix.linux }}' "\${{ 'ubuntu-latest' }}" \
+    '{group: ubuntu-runners}' linux; do
+    { cat "$SKILL_GATE"; printf '  skill-gate:\n    needs: [skill-changes, skill-gate-suites]\n    strategy:\n      matrix:\n        os: [ubuntu-latest, macos-latest]\n        linux: [ubuntu-latest]\n    runs-on: %s\n    steps:\n      - if: runner.os == '"'Linux'"'\n        run: bash skills/demo/scripts/one_test.sh\n' "$runner"; } \
         >"$T/closing/check-skill-gate.yml"
     lint "$T/closing/check-skill-gate.yml"
     case "$runner:$RC" in

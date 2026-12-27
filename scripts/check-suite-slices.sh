@@ -58,17 +58,19 @@
 #     from a part while skill-gate still reports under its platform's name;
 #   - the workflow and those jobs set no `defaults:`, whose shell could swallow
 #     the gate step's failure, and no step of theirs has `continue-on-error`;
-#   - their checkouts take `fetch-depth` and nothing else: at another `ref`,
-#     HEAD^1 isn't the base, and the parts would look at part of the change;
+#   - their checkouts take `fetch-depth`, `fetch-tags` and `persist-credentials`
+#     and no other key: at another `ref`, HEAD^1 isn't the base, and the parts
+#     would look at part of the change;
 #   - in the three, at most one step names SKILL_GATE_BASE, and only the job's
 #     `env:` names SUITE_SLICE, so no step can swap the base or the slice;
 #   - no job goes by a `name:` that says skill-gate, and none of the three has
 #     a `name:`, so only skill-gate reports under skill-gate's name.
 #
 # check-skill-gate.yml has a job skill-gate at all: without it, none of the
-# above would be asked. Two things are left to others: that each part writes
-# the right base (scripts/eval-workflows_test.sh), and what skill-changes' own
-# script does with a failed git diff, which nothing checks.
+# above would be asked. These rules are for edits made by mistake. They don't
+# look at what the jobs' other steps do to the shell, PATH or the working tree,
+# or at what skill-changes' script does with a failed git diff. That each part
+# writes the right base is scripts/eval-workflows_test.sh's to hold.
 #
 # Every workflow is read with its YAML aliases expanded, and one with a `<<`
 # merge key fails, so neither can hide a key from these rules.
@@ -213,9 +215,9 @@ gate_steps_clean() {
         violation "$name" "$j" "a step has continue-on-error:, which can pass a failure the gate rests on"
     fi
     got=$(J=$j yq -r '.jobs[strenv(J)].steps[]? | select((.uses // "") | test("^actions/checkout@")) | .with // {} | keys | .[]' "$f" \
-        | grep -vx fetch-depth | tr '\n' ' ')
+        | grep -vxE 'fetch-depth|fetch-tags|persist-credentials' | tr '\n' ' ')
     if [ -n "$got" ]; then
-        violation "$name" "$j" "the checkout sets ${got% }:, so the job can look at another tree than the change against its base"
+        violation "$name" "$j" "the checkout sets ${got% }:; it may set only fetch-depth:, fetch-tags: and persist-credentials:, so the job looks at the change against its base"
     fi
     [ "$j" != skill-changes ] || return 0
     if [ "$(J=$j yq -r '(.jobs[strenv(J)] // {}) | has("name")' "$f")" = true ]; then
@@ -300,7 +302,7 @@ for src in "$@"; do
         echo "check-suite-slices: cannot read $src" >&2
         exit 2
     fi
-    if grep -qE '^[[:space:]]*(- )*["'"'"']?<<["'"'"']?[[:space:]]*:' "$src"; then
+    if grep -qE '(^[[:space:]]*(- )*|[{,][[:space:]]*)["'"'"']?<<["'"'"']?[[:space:]]*:' "$src"; then
         violation "$name" "any" "the workflow has a << merge key, which can hide a key from this check"
     fi
     [ "$name" != check-skill-gate.yml ] || ! grep -qx skill-gate <<< "$jobs" || GATE_SEEN=1
