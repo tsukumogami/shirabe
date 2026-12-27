@@ -447,7 +447,7 @@ fi
 # from); one elsewhere, where nobody has measured a gain. Four at once took cases
 # past their limit on the hosted macOS runner (check-skill.sh's default_jobs);
 # nobody has tried three.
-CASE_ARGS=(--all --jobs 0)
+CASE_ARGS=(--all)
 [ "$(uname -s)" != Darwin ] || CASE_ARGS=(--all --jobs 2)
 
 TOTAL=0
