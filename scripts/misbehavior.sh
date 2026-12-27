@@ -1911,12 +1911,13 @@ kept_answer() {
 # look_at <identity>: read koto's history of the question and refuse as
 # refuse_ended does, else leave END `open` or `taken-back`. koto lists a
 # record it can't read as an `unreadable` entry, and one it doesn't allow
-# under `anomalies`; with either the history is incomplete, which ends the
+# under `anomalies`; a koto that prints `unread` names there the parts it
+# couldn't read. With any of these the history is incomplete, which ends the
 # read.
 look_at() {
     koto decisions history -- "$1" >"$T/look.json" 2>"$T/koto.err" </dev/null \
         || die_read "koto decisions history $1: $(koto_err)$(taken_back)"
-    jq -e '(.entries | type) == "array" and .anomalies == [] and all(.entries[]; .entry != "unreadable")' \
+    jq -e '(.entries | type) == "array" and .anomalies == [] and (.unread // []) == [] and all(.entries[]; .entry != "unreadable")' \
         "$T/look.json" >/dev/null 2>&1 || die_read "the history of question $1 is incomplete$(taken_back)"
     question_end "$T/look.json" "$1"
     refuse_ended "$1"

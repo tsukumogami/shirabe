@@ -6415,6 +6415,9 @@ On `closable`, run the first that applies:
   `withdraw` the reason the close will carry, and its `--line` if it has one:
   it refuses what the close would, before it takes anything back.
 
+On `refused=line-mismatch` or `refused=scan`, correct the line or the reason as
+the refusal says and run the command again before you submit.
+
 Submit `closed: written` when every write exits 0, `closed: read_failed` on
 exit 2, and on exit 1 (it printed `refused=<reason>`; the finding stays open)
 `closed: refused`, except when the reason is `person-answered`:

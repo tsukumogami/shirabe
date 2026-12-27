@@ -354,6 +354,8 @@ question 000000000004 unreadable
 kept_open "a history with a record koto can't read" 2 "$N"
 question 000000000004 open '.anomalies = ["one"]'
 kept_open "a history with a record koto doesn't allow" 2 "$N"
+question 000000000004 open '.unread = ["one"]'
+kept_open "a history with a part koto couldn't read" 2 "$N"
 question 000000000004 open 'del(.open)'
 kept_open "a history that doesn't say whether the question is open" 2 "$N"
 
