@@ -5277,7 +5277,7 @@ const SESSION_PLACE_UNREAD: &str = "session_place_unread";
 const PLACE_MAY_PASS: [&str; 3] = ["timeout", "unreachable", "throttled"];
 
 /// What `answer` has found before its write, for the not-recorded result
-/// when a read stops it.
+/// when a read stops it or koto refuses the answer over the session's place.
 #[derive(Default)]
 struct AnswerKnown {
     call: Option<(String, usize)>,

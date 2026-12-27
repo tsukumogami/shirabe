@@ -171,6 +171,8 @@ usage() { awk '/^# Usage:/{on=1} on&&/^# --add takes/{exit} on' "$0" | sed 's/^#
 die() { echo "$PROG: $*" >&2; exit 66; }
 refuse() { echo "$PROG: $*" >&2; exit 1; }
 
+# HIDDEN is 1 while the record refuses a row's words: next_line then says where
+# they are instead of naming the machine.
 PLACE_REFUSALS=0 MACHINE="" HIDDEN=0
 MODE="" SESSION="" FILE="" LABEL="" IDENTITY="" HOLDER="" JSON=0 REASON="" THROUGH=""
 READ_SECS=10 RETRY_SECS=600
@@ -239,9 +241,10 @@ rows() {
     jq -c '[(.work // [])[] | select(.kind == "owed-answer")] | sort_by(.updated // "") | .[]' "$T/stored.json"
 }
 
-# The Next line a person reads in the reconcile report, by state. ask_again's
-# opens with the words reconcile-report.sh reads a stopped row by; a change to
-# them goes in both.
+# The Next line a person reads in the reconcile report, by state. `asks` in
+# reconcile-report.sh knows the rows of ask_again, elsewhere and place_unread by
+# these words, and row_says below reads every state by them; a change to them
+# goes in all three.
 next_line() { # next_line <state> <label>
     local when
     case "$1" in
@@ -452,8 +455,9 @@ WHY_NOT='.cause.message // .cause.code // .message // ""'
 
 # place_ended <identity> <holder>: the question of an elsewhere answer closed,
 # as history just read it. The answer was the owner's to give on the other
-# machine, so the row leaves whatever closed it, and the fact says how. The key
-# --end writes keeps that it ended this way, for an attempt that comes after.
+# machine, so the row leaves whatever closed it, and the fact says how. When
+# koto isn't shown to hold the answer, `was` in the key --end also writes says
+# so to an attempt that comes after; a reason --end kept there stays.
 place_ended() {
     local s=ended
     if [ "$H_OUTCOME" = withdrawn ]; then
@@ -464,8 +468,11 @@ place_ended() {
         CAUSE=$CLOSED
     fi
     if drop_row "$1"; then
-        jq -nc --arg id "$1" --arg t "$(rd_now)" '{identity: $id, reason: "the question closed", was: "elsewhere", ended: $t}' > "$T/ended.json"
-        [ "$s" != ended ] || ctx_put "$SESSION" "coord/owed-answer-ended/$1.json" "$T/ended.json"
+        if [ "$s" = ended ]; then
+            ctx_get "$SESSION" "coord/owed-answer-ended/$1.json" "$T/before.json" || echo '{}' > "$T/before.json"
+            jq -c --arg id "$1" --arg t "$(rd_now)" '{identity: $id, reason: "the question closed", ended: $t} + . + {was: "elsewhere"}' "$T/before.json" > "$T/ended.json"
+            ctx_put "$SESSION" "coord/owed-answer-ended/$1.json" "$T/ended.json"
+        fi
         "$KOTO" context remove "$2" "$(key_of "$1")" > /dev/null 2>&1
         unlock; fact "$s"
     else
@@ -536,15 +543,18 @@ refusal() {
 NO_OPTION="its option is not known here"
 
 # row_says <identity> <rows file>: what the row alone says once no retry is
-# stored: WAS its Next line, SAID the choice it names (or nothing), STOOD its
-# state. next_line's words around them are what this reads them by.
-# $T/key.json gets the choice and, from a row to be asked again, its day.
+# stored, or the stored key is an elsewhere answer's, which doesn't name the
+# choice: WAS its Next line, SAID the choice it names (or nothing), STOOD its
+# state. next_line's words around them are what this reads them by. An elsewhere
+# row ends right after the choice and gives it no day, so it is read whole.
+# It replaces $T/key.json, with the choice and, from a row to be asked again,
+# its day.
 row_says() {
     WAS=$(jq -r --arg id "$1" 'select(.item == $id) | .next' "$2")
     WAS=${WAS%%$'\n'*}
-    SAID=$(jq -Rr '(capture("your answer \\((?<l>.*)\\) can\u0027t be recorded here$")
-        // capture("your (earlier choice|answer) \\((?<l>.*?)\\) (is|was|could|can\u0027t|couldn\u0027t) ")).l
-        | sub(", [0-9]{4}-[0-9]{2}-[0-9]{2}$"; "")' <<< "$WAS" 2> /dev/null)
+    SAID=$(jq -Rr 'if startswith("answer this on ") then capture("your answer \\((?<l>.*)\\) can\u0027t be recorded here$").l
+        else capture("your (earlier choice|answer) \\((?<l>.*?)\\) (is|was|could|can\u0027t|couldn\u0027t) ").l
+            | sub(", [0-9]{4}-[0-9]{2}-[0-9]{2}$"; "") end' <<< "$WAS" 2> /dev/null)
     [ "$SAID" != "$NO_OPTION" ] || SAID=""
     case "$WAS" in
         "answer it again:"*) STOOD=ask_again ;;
@@ -648,8 +658,14 @@ attempt() {
         if ! rows > "$T/standing"; then
             unlock; fact not_verified "the record's Work rows could not be read"; return
         fi
+        # row_says replaces the key; a row written below needs the stored one.
         cp "$T/key.json" "$T/key.place"
         row_says "$id" "$T/standing"
+        # Only an elsewhere row names the choice whole. From any other it isn't
+        # known, so it is neither shown nor compared with what koto holds.
+        if [ "$STOOD" != elsewhere ]; then
+            SAID="" && jq -c '.label = ""' "$T/key.json" > "$T/key.row" && mv "$T/key.row" "$T/key.json"
+        fi
         label=${SAID:-$NO_OPTION}
     fi
     # 1. Does koto hold it already?
@@ -752,8 +768,9 @@ attempt() {
         if ! set_state "$id" "$holder" "$AS" "$label"; then
             case "$AS" in
                 elsewhere | place_unread | owed)
-                    # Stopped, or counted, all the same: without `next` a
-                    # later attempt writes the row.
+                    # Stopped, or counted, all the same. A later attempt
+                    # writes the row: without `next`, or at elsewhere because
+                    # the row doesn't read as one yet.
                     jq -c 'del(.next)' "$T/key.json" > "$T/key.row" && mv "$T/key.row" "$T/key.json"
                     save_key "$id" "$holder" "$AS" ;;
             esac

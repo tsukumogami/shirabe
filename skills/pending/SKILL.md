@@ -449,8 +449,9 @@ on to the next. Two codes are about where the asking session runs, and the
 error's `next` is the sentence for the owner. At `session_elsewhere`, tell the
 owner that the answer isn't recorded and on which machine to give it. At
 `session_place_unread` with `timeout`, `unreachable` or `throttled`, run the
-same command once more in this turn; if it's refused again, tell the owner that
-the question is still open. At any other reason, pass on koto's message.
+printed `retry_command` once more in this turn; if it's refused again, tell the
+owner that the question is still open. At any other reason, pass on koto's
+message.
 Nothing is kept for either code, and nothing sends the answer on from here.
 When the refusal carries `kept`,
 the owner's answer is kept on this machine: tell the person it is held, it

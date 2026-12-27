@@ -270,10 +270,12 @@ fn any_other_reason_passes_on_kotos_message_and_offers_no_retry() {
 #[test]
 fn a_pick_shaped_like_a_secret_is_not_repeated() {
     let secret = format!("ghp_{}", "a1B2".repeat(9));
-    for refusal in [elsewhere(json!("desk")), unread(json!("timeout"))] {
+    for (refusal, code) in [
+        (elsewhere(json!("desk")), "session_elsewhere"),
+        (unread(json!("timeout")), "session_place_unread"),
+    ] {
         let s = refusing(Picked, &secret, refusal, 2);
-        let out = answer(&s, Picked);
-        let said = String::from_utf8_lossy(&out.stdout).to_string();
+        let said = refused(&s, Picked, code).to_string();
         assert!(!said.contains(&secret), "{said}");
         assert!(!said.contains("You picked"), "{said}");
     }

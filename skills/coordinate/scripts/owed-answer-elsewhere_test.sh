@@ -83,6 +83,20 @@ owner > /dev/null
 closed_as "$QA" "{answer: {$ANSWER, text: \"Keep it (v2) is best\"}}"
 eq "it is still compared whole" already_answered "$(owner | jq -r .state)"
 
+echo "== an option that ends in a date =="
+dated() { # dated <the text the question closed with>: the state it leaves
+    fresh
+    jq -c '.error.chosen = "Ship Monday, 2026-10-05"' "$T/err.json" > "$T/dated.json"
+    bash "$OA" --session "$SR" --add "$T/dated.json" > /dev/null 2>&1
+    hist "$QA" true
+    place session_elsewhere '{machine: "desk"}'
+    owner > /dev/null
+    closed_as "$QA" "{answer: {$ANSWER, text: \"$1\"}}"
+    owner | jq -r .state
+}
+eq "the option without its date isn't taken for the owner's answer" ended "$(dated "Ship Monday")"
+eq "  ... and the whole option is" already_answered "$(dated "Ship Monday, 2026-10-05")"
+
 echo "== a machine name the record refuses =="
 owe
 place session_elsewhere '{machine: "desk"}'
@@ -99,7 +113,22 @@ printf '#!/usr/bin/env bash\ncase " $* " in *" --work "*) exit 1 ;; esac\nexec b
 chmod +x "$T/no-rows"
 f=$(OWED_ANSWER_STORED_SET="$T/no-rows" owner)
 f=$(owner)
-eq "it stops the tries all the same, and a later attempt writes the row" "elsewhere 1 answer this on machine 'desk': your answer (yes) can't be recorded here" \
+eq "it stops the tries all the same, and a later attempt writes the row" "elsewhere 1 answer this on machine 'desk': your answer (its option is not known here) can't be recorded here" \
     "$(jq -r .state <<<"$f") $(answers) $(next_of "$QA")"
+
+fresh
+bash "$OA" --session "$SR" --add "$T/like.json" > /dev/null 2>&1
+hist "$QA" true
+place session_elsewhere '{machine: "desk"}'
+OWED_ANSWER_STORED_SET="$T/no-rows" owner > /dev/null
+eq "an option the older row can't give whole isn't shown cut" "answer this on machine 'desk': your answer (its option is not known here) can't be recorded here" \
+    "$(owner > /dev/null; next_of "$QA")"
+fresh
+bash "$OA" --session "$SR" --add "$T/like.json" > /dev/null 2>&1
+hist "$QA" true
+place session_elsewhere '{machine: "desk"}'
+OWED_ANSWER_STORED_SET="$T/no-rows" owner > /dev/null
+closed_as "$QA" "{answer: {$ANSWER, text: \"Keep it (v2\"}}"
+eq "  ... nor taken for the owner's answer" ended "$(owner | jq -r .state)"
 
 done_tests owed-answer-elsewhere_test
