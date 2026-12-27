@@ -1068,6 +1068,15 @@ eq "a later message naming another, by owner/repo#number on a report, adds it an
 on "$ALPHA" "$BETA"
 tells progress beta "$PULL/20 is up, see $PULL/20/files, [#20]($PULL/20) and ACME/Widgets#20"
 eq "one named four ways is one" "$(u beta named "$PULL/20")" "$(untracked)"
+# What stands before the owner isn't part of it, and a host has no letter case.
+for said in "The PR is _acme/widgets#20_" "__acme/widgets#20__" "ready...acme/widgets#20" "PR -acme/widgets#20" "(acme/widgets#20)" \
+    "https://GitHub.com/acme/widgets/pull/20" "HTTPS://WWW.GITHUB.COM/acme/widgets/pull/20" "github.com/acme/widgets/pull/20" "_${PULL}/20_"; do
+    on "$ALPHA" "$BETA"
+    tells progress beta "$said"
+    eq "'$said' names it" "$(u beta named "$PULL/20")" "$(untracked)"
+done
+on "$ALPHA" "$BETA"
+tells progress beta "$PULL/20"
 tells progress beta "a bare #21, https://github.com/acme/widgets/issues/23 and https://github.com/acme/other/pull/3"
 eq "a bare number, an issue's URL and a repository outside the run's name none" "$(u beta named "$PULL/20")" "$(untracked)"
 tells progress beta "waiting on $PULL/12"

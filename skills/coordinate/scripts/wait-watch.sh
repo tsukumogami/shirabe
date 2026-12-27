@@ -199,9 +199,9 @@
 #   log=unreadable                 the log couldn't be read, so no refusal and
 #                                  no named pull request is known
 #
-# A name is a pull request's URL or `owner/repo#n`, in any message of the
-# worker's in this run. That form names issues too, and a bare `#n` has no
-# repository and never counts. No later message and no answer takes a name
+# A name is a pull request's URL or `owner/repo#n`, in the `report` text of
+# any `report` or `progress` tick for the worker in this run. That form names
+# issues too, and a bare `#n` has no repository and never counts. No later message and no answer takes a name
 # away, so their order doesn't matter. A name is left out only when:
 #
 #   - a holding links it;
@@ -256,7 +256,7 @@
 #
 # Reads: state-holding.sh --list; koto request watch; koto context exists and
 # get (wait/checks_seen, coord/handover_by, coord/open_prs.json,
-# coord/not_its.json); gh api GET (checks-read.sh); ps.
+# coord/not_its.json); the run's log (coord-log.sh); gh api GET (checks-read.sh); ps.
 # Writes only the file above, in blocking mode; --stop-extra's signals are its
 # only other effect.
 set -uo pipefail
@@ -447,10 +447,12 @@ untracked_print() {
         def merged: (.verified_head // "") != "" and (.pull_request // "") == "";
         # A pull request as one string, its repository in lower case.
         def key($repo; $n): "\($repo | lc)#\($n)";
-        # The names in a text: a pull request URL, or owner/repo#n.
+        # The names in a text: a pull request URL, or owner/repo#n. An owner
+        # starts at a letter or digit, so an emphasis mark or a dot before it
+        # is no part of it; the host is read in any letter case.
         def names: (. // "" | tostring)
-            | scan("https?://github\\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/([1-9][0-9]*)(?![0-9])",
-                   "([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#([1-9][0-9]*)(?![0-9])")
+            | scan("(?i:github\\.com)/([A-Za-z0-9][A-Za-z0-9_-]*/[A-Za-z0-9_.-]+)/pull/([1-9][0-9]*)(?![0-9])",
+                   "([A-Za-z0-9][A-Za-z0-9_-]*/[A-Za-z0-9_.-]+)#([1-9][0-9]*)(?![0-9])")
             | {repo: (.[0] | lc), number: .[1]};
         $all[0] as $rows
         # The run repositories, {lower case: as the record writes it}.
