@@ -1598,6 +1598,8 @@ entry_command() {
     # shellcheck source=verification-changed.sh
     out=$(git -C "$ROOT" show "$1:$2" > "$file" && . "$LIB_DIR/verification-changed.sh" \
         && vc_list_json "$file" | jq -ce --arg e "$3" '[.[] | select(.name == $e) | .command] | first | tojson') || out='"unreadable"'
+    # An older jq -e exits 0 when it read nothing.
+    [ -n "$out" ] || out='"unreadable"'
     rm -f "$file"
     jq -r . <<<"$out"
 }

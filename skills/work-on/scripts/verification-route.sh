@@ -79,7 +79,8 @@
 #       for this pull request at the record's head, at the recorded attempt,
 #       holding exactly one job of the declared name concluded success, and
 #       no check's unit has a local sign-off at that commit; for a changed
-#       unit, the pull request's base is asked as --read does. 1 any
+#       unit, the pull request's base is asked as --read does; for a changed
+#       command, the body opens with the lines about it. 1 any
 #       of that fails (a hand-filled key fails here, which sends the run to
 #       the read), or GitHub refused a call because a quota is used up. 2 the
 #       key or the pull request can't be read, or --read's last case. Draft or
@@ -93,8 +94,10 @@
 #       --settled holds, runs `gh pr ready`. 1 otherwise, saying why.
 #   --lines
 #       Prints one `Hosted of record:` line per recorded check and the reason
-#       line, for a key at the current head; 1 when there is none. The agent
-#       puts them in the body verbatim; it never types them.
+#       line, for a key at the current head; 1 when there is none. For a
+#       changed command, the lines about it come first, with a blank line after
+#       them: those open the body. The agent puts them all in the body
+#       verbatim; it never types them.
 #   --collect --head <sha> [--base <ref>] [--child <session>]...
 #       /execute's record for a shared or node pull request at <sha>, built
 #       from the children's own hosted_of_record keys (the children named, or
@@ -167,9 +170,15 @@
 # passed, and that command can be one that always does. So the pull request
 # shows both, in lines this script writes from the two commits it compared
 # (vr_changed_lines): the old and the new command of each such check, and its
-# old and new `reason` when that changed. Every one of them has to be in the
-# body as written, once, or --settled, --ready and --mark-ready settle nothing.
-# --lines prints them for the draft and --read puts back what is missing.
+# old and new `reason` when that changed, since the reason says what the check
+# is for and a reader judges the new command by it. The body has to open with
+# them, as written and in that order, and a blank line has to follow, or
+# --settled, --ready and --mark-ready settle nothing. The place is part of the
+# condition: text above a line can take it out of what GitHub shows (an HTML
+# comment does), and text below one can't. No other line may read like one of
+# them. --lines prints them for the draft, and --read writes the body that way
+# when it isn't: it takes out every line that reads like one and puts the
+# script's own at the top.
 #
 # The key hosted_of_record:
 #   {"head", "taken_at", "reason",
@@ -1002,9 +1011,12 @@ vr_body_line() {
 # than any run of backticks in it, and a character outside printable ASCII is
 # written as \u{<hex>}: one that is invisible or reorders the line can't hide a
 # difference. A text that holds \u{ itself gets its backslash written the same
-# way. Takes $changed_prefix.
+# way. `about_changed` is whether a body line reads like one of them, whatever
+# spaces or Markdown marks stand before it. Takes $changed_prefix.
 # shellcheck disable=SC2016 # a jq program
 VR_CHANGED_JQ='
+def about_changed:
+    ascii_downcase | sub("^[^a-z0-9]+"; "") | startswith($changed_prefix | ascii_downcase | rtrimstr(" "));
 def hex: if . < 16 then "0123456789abcdef"[. : . + 1] else (. / 16 | floor | hex) + (. % 16 | hex) end;
 def span:
     if . == null then "(none)" elif . == "" then "(empty)"
@@ -1021,22 +1033,26 @@ def changed_lines:
     | ($changed_prefix + "\($c.id), \($what) ") as $start
     | ($start + "on the default branch: " + (.old | span)), ($start + "in this pull request: " + (.new | span));'
 
-# vr_changed_lines <record json> [<check id>]: the lines the body has to hold
-# about the changed commands of the record, or of one check of it.
+# vr_changed_lines <record json>: the lines the body has to open with, about the
+# changed commands of the record.
 vr_changed_lines() {
-    jq -r --arg id "${2:-}" --arg changed_prefix "$VR_CHANGED_PREFIX" "$VR_CHANGED_JQ"'
-        .checks[] | select($id == "" or .id == $id) | changed_lines' <<<"$1"
+    jq -r --arg changed_prefix "$VR_CHANGED_PREFIX" "$VR_CHANGED_JQ"'.checks[] | changed_lines' <<<"$1"
 }
 
 # vr_changed_check <body file> <record json>: adds to VR_CAUSES; 0 the body
-# holds each line of vr_changed_lines once, as written, and no other line with
-# their prefix; 1 otherwise.
+# opens with the lines of vr_changed_lines, as written and in order, a blank
+# line follows them, and no other line reads like one; 1 otherwise.
 vr_changed_check() {
     local out c
     if ! out=$(jq -rn --rawfile body "$1" --argjson rec "$2" --arg changed_prefix "$VR_CHANGED_PREFIX" "$VR_CHANGED_JQ"'
-        [$body | gsub("\r\n?"; "\n") | split("\n")[] | select(startswith($changed_prefix))] as $have
+        ($body | gsub("\r\n?"; "\n") | split("\n")) as $lines
+        | [$lines[] | select(about_changed)] as $have
         | [$rec.checks[] | changed_lines] as $want
-        | ($want[] | . as $w | ([$have[] | select(. == $w)] | length) as $n
+        | (if all($want[]; . as $w | $have | index([$w]) != null)
+              and ($lines[:($want | length)] != $want or (($want | length) > 0 and (($lines[($want | length)] // "") | test("[^ \t]"))))
+           then "the lines about a changed definition do not open the body, in the order verification-route.sh --lines prints them and with a blank line after them; text above them could hide them"
+           else empty end),
+          ($want[] | . as $w | ([$have[] | select(. == $w)] | length) as $n
            | if $n == 0 then "the body does not have this line, which verification-route.sh writes: \($w)"
              elif $n > 1 then "the body has this line more than once: \($w)"
              else empty end),
@@ -1948,9 +1964,10 @@ vr_cmd_read() {
     printf '%s\n' "$new" | koto context add "$VR_S" "$VR_KEY" \
         || { vr_say "could not write the $VR_KEY key"; return 2; }
 
-    # Each check's line, rebuilt from the filled record, and the lines about a
-    # changed command, put back when missing; the rest of the body is kept as
-    # it is.
+    # Each check's line, rebuilt from the filled record. The lines about a
+    # changed command open the body: when they don't, or another line reads like
+    # one, every such line goes and the script's own are put at the top. The
+    # rest of the body is kept as it is.
     lines="{}"
     for id in $(jq -r '.checks[].id' <<<"$new"); do
         line=$(vr_body_line "$new" "$id" "$VR_PR_URL") || return 2
@@ -1963,11 +1980,15 @@ vr_cmd_read() {
     jq -jn --rawfile b "$body" --argjson lines "$lines" --argjson rec "$new" --arg prefix "$VR_LINE_PREFIX" \
         --arg changed_prefix "$VR_CHANGED_PREFIX" "$VR_CHANGED_JQ"'
         [$rec.checks[] | changed_lines] as $want
-        | (reduce ($b | split("\n")[]) as $l ([];
-              if ($l | startswith($changed_prefix)) and (($want | index([$l])) == null or index([$l]) != null)
-              then . else . + [$l] end)) as $ls
+        | ($want | length) as $n
+        | ($b | split("\n")) as $all
+        | (if $all[:$n] == $want and (($all[$n] // "") | test("[^ \t]") | not) and all($all[$n:][]; about_changed | not) then $all
+           else [$all[] | select(about_changed | not)]
+                | if $n == 0 then .
+                  else $want + [""] + (. as $r | (first(range($r | length) | select($r[.] | test("[^ \t]"))) // ($r | length)) as $i | $r[$i:]) end
+           end) as $ls
         | ($ls | map(. as $l | (first($lines | to_entries[] | . as $e | select($l | startswith($prefix + $e.key + " at ")) | $e.value) // $l))) as $new
-        | (($lines | to_entries | map(.value)) + $want | map(select(. as $v | $new | index([$v]) | not))) as $missing
+        | ($lines | to_entries | map(.value) | map(select(. as $v | $new | index([$v]) | not))) as $missing
         | if ($missing | length) == 0 then $new | join("\n")
           else ($new | join("\n") | sub("\n+$"; "")) + "\n\n" + ($missing | join("\n")) + "\n" end' > "$newbody" || return 2
     if ! cmp -s "$body" "$newbody"; then
@@ -2222,7 +2243,7 @@ vr_cmd_mark_ready() {
 }
 
 vr_cmd_lines() {
-    local head rc id
+    local head rc id changed
     head=$(vr_want_head) || { vr_say "HEAD does not name a commit"; return 2; }
     vr_key_read "$VR_S"
     rc=$?
@@ -2235,9 +2256,10 @@ vr_cmd_lines() {
         vr_say "the $VR_KEY key is for another head; the body needs no Hosted of record line at $head"
         return 1
     fi
+    changed=$(vr_changed_lines "$VR_REC") || return 2
+    [ -z "$changed" ] || printf '%s\n\n' "$changed"
     for id in $(jq -r '.checks[].id' <<<"$VR_REC"); do
         vr_body_line "$VR_REC" "$id" || return 2
-        vr_changed_lines "$VR_REC" "$id" || return 2
     done
     vr_reason_line "$VR_REC" || return 2
 }

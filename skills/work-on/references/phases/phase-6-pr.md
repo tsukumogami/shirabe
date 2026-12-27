@@ -234,20 +234,24 @@ first push:
   `gh pr create --draft --body-file <file>`. Never pass the body inline.
 - Put the lines
   `"${CLAUDE_PLUGIN_ROOT}/skills/work-on/scripts/verification-route.sh" --lines --session <session>`
-  prints into the body file verbatim, in the Verification part of Part 2. They
+  prints into the body file verbatim. Any `Changed definition of record:` lines it
+  prints first open the body, above everything else, with a blank line after them;
+  the rest go in the Verification part of Part 2. Those
   are one `Hosted of record: <check> at <head>: <job> (pending)` line per
   recorded check and a `Reason for the hosted route:` line with the reason in a
-  code span, its `@`, `#`, `<`, `>`, `[` and `]` turned into `_`. A check whose
-  suite-list command the branch changed also gets its `Changed definition of record:`
-  lines: the old and the new command, and the old and new `reason` when that changed.
-  They are what the reviewer decides on, since the hosted job ran the new command.
+  code span, its `@`, `#`, `<`, `>`, `[` and `]` turned into `_`. The lines at the
+  top are there for a check whose suite-list command the branch changed: the old and
+  the new command, and the old and new `reason` when that changed. They are what the
+  reviewer decides on, since the hosted job ran the new command, and nothing above
+  them can hide them.
   Never type or edit any of these lines: the script writes them from the record,
   so a reason can't forge one. `--lines` exits 1 when there is no key at the
   current head; the pull request then follows the ordinary rule.
 - `pr_creation`'s `hosted_record_line` gate (`check-pr-output.sh
   --hosted-record`) holds `pr_status: created` until the pull request is a
   draft and every recorded check has exactly one line naming its check id, the
-  record's head and its declared jobs, and every line about a changed command.
+  record's head and its declared jobs, and the body opens with the lines about a
+  changed command.
 
 The reason is public: it reaches the body exactly as it was recorded. A key
 left from an earlier head is no record: `run-verification.sh --start` removes

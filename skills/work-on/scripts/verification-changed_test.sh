@@ -442,6 +442,21 @@ list_edit 's/scripts\/alpha.sh$/true/'
 refused_map
 rc_is "a changed command the runner gave no answer for" 1
 says_not "a changed command the runner gave no answer for" "verification_status: hosted_of_record"
+# The same with a runner that fails and leaves no record to say why.
+fresh norecord-command
+list_edit 's/scripts\/alpha.sh$/true/'
+commit
+for rc in 1 13; do
+    : > "$REC"
+    record "$rc" agree
+    unset STUB_RECORD
+    verify "s-norecord-$rc"
+    rc_is "a changed command and exit $rc with no record" 1
+    is "a changed command and exit $rc with no record: only that unit is held back" \
+        '$r.alpha.outcome == "definition-changed" and $r.alpha.local_ci.record == null and $r.beta.outcome == "passed" and $r.gamma.outcome == "passed"'
+    if grep -qx alpha "$REC"; then fail "a changed command and exit $rc with no record: alpha ran in the working tree"
+    else pass "a changed command and exit $rc with no record: alpha did not run"; fi
+done
 fresh refused-other
 list_edit 's/scripts\/beta.sh$/true/'
 echo '# a comment' >> "$LIST"
@@ -938,6 +953,17 @@ body_case "a body without the old command" "does not have this line, which verif
 body_case "a body whose new command was typed over" "is not one verification-route.sh wrote" 'map(if . == $n then ($n | sub("true"; "scripts/alpha.sh")) else . end)'
 body_case "a body that shows a third command beside the two" "is not one verification-route.sh wrote" '. + [$n | sub("true"; "scripts/alpha.sh")]'
 body_case "a body with a line twice" "has this line more than once" '. + [$n]'
+# GitHub shows nothing of a comment, so lines inside one show a reader nothing.
+TOP="do not open the body"
+body_case "both lines inside a comment" "$TOP" '["<!--"] + .[:2] + ["-->"] + .[2:]'
+body_case "text above the lines" "$TOP" '["A change.", ""] + .'
+body_case "the two lines the other way round" "$TOP" '[.[1], .[0]] + .[2:]'
+body_case "text right under the lines" "$TOP" '.[:2] + ["---"] + .[2:]'
+body_case "a line that reads like one, after a space" "is not one verification-route.sh wrote" '. + [" " + ($n | sub("true"; "scripts/alpha.sh"))]'
+body_case "a line that reads like one, as a quoted bold line" "is not one verification-route.sh wrote" '. + ["> **" + ($n | sub("true"; "scripts/alpha.sh")) + "**"]'
+OUT=$(jq -r .body "$FAKE_GH/pr.json")
+if [ "$(head -n 2 <<<"$OUT")" = "$OLD_LINE
+$NEW_LINE" ]; then pass "a read leaves the two lines at the top"; else fail "a read left the body [$OUT]"; fi
 # The record is held to the commits too.
 cp "$WORKDIR/pr.good" "$FAKE_GH/pr.json"
 jq -c '.checks[0].changed.command.new = "scripts/alpha.sh"' <<<"$FILLED" > "$KOTO_STUB_STORE/$OPEN_SESSION/hosted_of_record"

@@ -209,7 +209,9 @@
 #       each declared job (verification-route.sh's vr_body_check, sourced
 #       here, the same check the route's ready gate runs). Only lines that
 #       start with the prefix count, so the reason line can't satisfy or forge
-#       one.
+#       one. For a check whose suite list command the change edits, the body
+#       also has to open with the `Changed definition of record:` lines --lines
+#       prints, and hold no other line that reads like one.
 #         a draft with every line                    -> 0
 #         not a draft, or a line missing or wrong    -> 1, one stderr line each
 #         koto or gh failing, an unreadable key      -> 2

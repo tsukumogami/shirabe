@@ -812,7 +812,7 @@ before it.
   | `passed` | The command exited 0 inside its limit. |
   | `carried` | It didn't run: the session is a fix round, the run it follows passed this check (same `check`, same `argv`) at the carry base, the round's own diff doesn't select it, and that diff touches no shared code. See **A fix round's carry**. |
   | `skipped-no-signoff` | It didn't run: the row is `signoff_only`, its id is a coverage unit, and the local runner reported the unit not run here (exit 0, 1, 13 or 16, a readable record whose lines for the unit hold no failure and no pass). `exit_status` is `null`, `log` is the runner's log, and `local_ci.reason` holds the runner's reasons. |
-  | `definition-changed` | It didn't run: it is a coverage unit whose definition the commit changes, so the local runner started it under neither definition (exit 16, or 1 when another unit failed). `exit_status` is `null`, `log` is the runner's log, and `local_ci.reason` names the fields that changed. See [A unit the commit changes](#a-unit-the-commit-changes). |
+  | `definition-changed` | It didn't run: it is a coverage unit whose definition the commit changes, so the local runner started it under neither definition (exit 16, or 1 when another unit failed); or the runner gave no answer for it and its suite-list entry has another command at the head, and then `local_ci.record` is `null`. `exit_status` is `null`, `log` is the runner's log, and `local_ci.reason` names what changed. See [A unit the commit changes](#a-unit-the-commit-changes). |
   | `timed-out-limit` | The supervisor stopped it at its `timeout_secs` (or at the run's budget), and nothing shows a failure before the stop: its suite summary, if it wrote one, lists no failed suite, and its log has no failure line. `timed_out` is `true`. |
   | `timed-out-inside` | It exited nonzero inside its limit, its row declares `timeout_form`, its log reports at least one failure line, and every failure line matches the form. `timed_out` is `false`. |
   | `failed` | Anything else: a nonzero exit that isn't `timed-out-inside`, a stop at the limit whose summary lists a failed suite or whose log has a failure line, a runaway, or a command that never started. The `runaway` and `not_started` flags still say which of the last two it was, and neither is ever a timeout. |
@@ -878,7 +878,9 @@ open and 4 when it isn't. A record without `outcome` (a result written before ou
 existed) ranks by its flags, and the route stays closed for it.
 
 A coverage unit the local runner couldn't answer for falls back to the working tree, and its
-record holds the runner's reason in `local_ci.fallback`. That command runs without the
+record holds the runner's reason in `local_ci.fallback`. One whose suite-list entry has another
+command at the head doesn't: it is `definition-changed` (see
+[A unit the commit changes](#a-unit-the-commit-changes)). The command that falls back runs without the
 caller's GitHub sign-in: the variables `gh` takes a token from, `GH_HOST`, `BASH_ENV` and
 `ENV` are unset, and `GH_CONFIG_DIR` is an empty directory. A token in the system keyring
 is still there for a command that asks for it with `gh auth token` or
@@ -1017,12 +1019,18 @@ Changed definition of record: <check>, command on the default branch: `scripts/l
 Changed definition of record: <check>, command in this pull request: `scripts/lint-all_test.sh`
 ```
 
-`--lines` prints them for the draft, and `--read` puts back any that is missing or was edited.
-`--settled`, `--ready` and `--mark-ready` refuse a body without them, with one of them twice,
-or with another line that starts the same way, so a green job alone settles nothing. A
-character outside printable ASCII is written as `\u{<hex>}`, so a reader sees it.
+They open the pull request's body, in the order `--lines` prints them for the draft, with a
+blank line after them. Text above a line can keep GitHub from showing it, as an HTML comment
+does; nothing below one can. `--settled`, `--ready` and `--mark-ready` refuse a body that
+opens any other way, or that holds another line reading like one of these, so a green job
+alone settles nothing. `--read` puts the lines at the top when they aren't there and takes out
+every other line that reads like one. A character outside printable ASCII is written as
+`\u{<hex>}`, so a reader sees it.
 
-It also takes that every other check passed, was carried, or was skipped with nothing held,
+All of this covers the units the verdict covers: those with a row under `commands` that the
+change selects. A unit without one is compared only by a `scripts/local-ci.sh` run.
+
+The route also takes that every other check passed, was carried, or was skipped with nothing held,
 and that the pull request is this run's own. A changed check beside a timed-out one or a held
 skip closes the route, and so does a branch shared with other work items (a child of
 `/execute`). What a branch can try, then:
@@ -1150,8 +1158,10 @@ decides whether a hosted job may skip a signed-off unit (`scripts/signoff-decide
 Taking the route writes the koto key `hosted_of_record` (`--record`): the head, `taken_at`,
 the reason (stripped of control characters and backticks, capped in length, never put on a
 command line) and one part per recorded check with the jobs its row declares and no run ids
-yet. The pull request opens as a draft carrying one `Hosted of record:` line per recorded
-check, written by `--lines` from the record. `--read` then reads each job's latest attempt at
+yet, and for a changed suite-list command its old and new text. The pull request opens as a
+draft carrying one `Hosted of record:` line per recorded check, and at its top the lines about
+a changed command ([A unit the commit changes](#a-unit-the-commit-changes)), all written by
+`--lines` from the record. `--read` then reads each job's latest attempt at
 the record's head and fills the run ids when every one concluded success; the pull request is
 marked ready only after that read, and `--settled` re-reads every filled run before the run
 goes on. `run-verification.sh --start` removes a key from an earlier head, and a key at this

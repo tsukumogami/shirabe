@@ -801,15 +801,16 @@ case $? in
     *) exit 2 ;;
 esac
 # list_commands <commit> <file>: {<list file>: {<entry>: <its command>}} for
-# every suite list a unit of either map starts an entry of, as <commit> holds
-# it. A list the commit doesn't have, or the suite runner's own reader
+# every suite list a unit of the default branch's map starts an entry of, as
+# <commit> holds it: a unit whose `run` names another entry in the merged map
+# has a changed `run`. A list the commit doesn't have, or the suite runner's own reader
 # refuses, has no entries here, so every unit of it differs from a side that
 # reads it. <file> is scratch. Returns 1 when that can't be worked out.
 list_commands() {
     local lists list out="{}" one
-    # The maps' fields are checked later, so a unit of the wrong shape names
-    # no list here.
-    lists=$(json_in "$DEFAULT_MAP" "$MERGED_MAP" | jq -rn "$LCI_UNITS_DEFS_JQ"'
+    # The map's fields are checked later, so a unit of the wrong shape names no
+    # list here.
+    lists=$(json_in "$DEFAULT_MAP" | jq -rn "$LCI_UNITS_DEFS_JQ"'
         [inputs | objects | .coverage | arrays | .[] | objects | .run | arrays
          | select(all(plain)) | list_ref | select(. != null) | .file] | unique | .[]') || return 1
     while IFS= read -r list; do

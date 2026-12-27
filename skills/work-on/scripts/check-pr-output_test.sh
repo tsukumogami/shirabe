@@ -2109,10 +2109,15 @@ hr_pr true "$HR_BODY"
 jq -c '.checks[0].changed = {command: {old: "scripts/x.sh", new: "true"}}' "$KOTO_STUB_STORE/hr/hosted_of_record" > "$WORKDIR/k" \
     && cp "$WORKDIR/k" "$KOTO_STUB_STORE/hr/hosted_of_record"
 hr_case "a changed command the body doesn't show" 1 "does not have this line, which verification-route.sh writes: Changed definition of record: check-skill:coordinate, command in this pull request: \`true\`"
+HR_LINES=$("$SCRIPT_DIR/verification-route.sh" --lines --session hr 2>/dev/null)
 hr_pr true "A change.
 
-$("$SCRIPT_DIR/verification-route.sh" --lines --session hr 2>/dev/null)"
-hr_case "a changed command the body shows as --lines prints it" 0
+$HR_LINES"
+hr_case "a changed command shown below other text" 1 "do not open the body"
+hr_pr true "$HR_LINES
+
+A change."
+hr_case "a changed command the body opens with, as --lines prints it" 0
 hr_key check-skill:coordinate
 hr_case "lines about a changed command the record doesn't have" 1 "is not one verification-route.sh wrote for this record"
 hr_pr true "$HR_BODY"

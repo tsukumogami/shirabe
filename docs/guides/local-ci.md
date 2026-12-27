@@ -130,7 +130,9 @@ passed, one that failed stays failed, and the changed one is recorded as
 `definition-changed`, which is neither. At exit 16 a unit without a line in
 the record, or a record that can't be read, never counts as passed. (At exit 1
 or 13 with no readable record, every unit runs in the working tree instead,
-with the command the map has at the merge-base.) The run may then rest
+with the command the map has at the merge-base, except a unit whose suite list
+entry has another command on the branch: that one isn't run, and is recorded
+as `definition-changed`.) The run may then rest
 the changed unit, and only that one, on its hosted job at the same commit,
 for one of two changes, never both in one pull request:
 
@@ -146,9 +148,9 @@ that it ran the unit.
 For a changed command, know what that green job says: it ran the branch's own
 command. A command that always passes is green there too, and nothing here
 tells such a command from a renamed script or one more suite in a chain. So
-the pull request has to show the old and the new command, in lines a script
-writes from the two commits, and without them the check isn't settled. The
-reviewer who reads both commands is the check.
+the pull request has to open with the old and the new command, in lines a
+script writes from the two commits, and without them there the check isn't
+settled. The reviewer who reads both commands is the check.
 
 An empty `run`, or a `!` in `paths`, is a map error, which exits 2, and
 `/work-on` then runs the unit in the working tree with the command the map has
@@ -428,7 +430,8 @@ a check that failed or timed out when it last ran at the same commit and
 merge-base: the skip is held, and the verdict doesn't pass until the check's
 hosted job does, or a new commit is verified. A runner that is
 missing, refuses the call or leaves no readable record still sends the
-command to the working tree, flag or not. shirabe's map marks the seven
+command to the working tree, flag or not, unless the branch changes the
+command of its suite list entry. shirabe's map marks the seven
 default commands that exist only for sign-off this way: `pre-action-hook`,
 `question-guard`, `shirabe-pre-commit`, `handoff-brief`,
 `question-commands`, `pending` and `check-rustfmt`.
