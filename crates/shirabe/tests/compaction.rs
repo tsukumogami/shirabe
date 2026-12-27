@@ -1478,7 +1478,10 @@ fn assert_generic(fx: &Fx, env: &[(&str, &str)], why: &str) {
     );
     assert!(
         context_of(&ra)
-            .starts_with("This session was just compacted, and no compaction note is recorded"),
+            .strip_prefix(RE_ANCHOR_FOR)
+            .is_some_and(|t| t.starts_with(
+                "This session was just compacted, and no compaction note is recorded"
+            )),
         "{why}: {ra}"
     );
 }

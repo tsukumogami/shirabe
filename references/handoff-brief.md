@@ -134,7 +134,9 @@ calls before it can stay in view after the summary and look like later work.
 In the log, the `compact_boundary` line marks the place. The summary instruction repeats
 none of this, since the re-anchor says it right before the steps.
 
-Both read only `session_id` from the hook input on stdin. A session id that
+Both read `agent_id` and `session_id` from the hook input on stdin, and
+nothing else. `agent_id` decides whether there is any output (see
+[Whose compaction it is](#whose-compaction-it-is)). A session id that
 fails its grammar, or an input that isn't JSON, gets exit 0 and no output,
 and no file is opened for it. Both exit 0 on every path, so they never block
 a compaction, and nothing from the hook input ever reaches their output.
@@ -154,6 +156,32 @@ lazy fetch of a missing branch tip would run). koto and git are found on `PATH`.
 when it has exited and its output has been read to the end; a child that
 leaves a process holding its output open still ends at the call's 5-second
 limit, its answer unreadable.
+
+### Whose compaction it is
+
+A local agent (a subagent) can compact too, and these texts are about its
+parent session's koto run, note and skills, not about its own work. Claude
+Code's [hooks reference](https://code.claude.com/docs/en/hooks) lists
+`agent_id` among the common input fields: "Unique identifier for the subagent
+or in-process teammate the hook fires in." Both hooks go by that field alone:
+
+| `agent_id` in the hook input | Output |
+|---|---|
+| a non-empty string | none: the hook exits 0 and reads no ledger entry, no koto and no git |
+| missing, empty or not a string | the text, behind one line saying whom it is for |
+
+In the second case the input doesn't say who compacted. The line says the text
+is only for the session that holds the koto run, and that a local agent
+ignores it and runs no koto command because of it. Where the line would take
+the text to 10,000 characters, the text goes out whole without it.
+
+`agent_type` decides nothing: a session started with `--agent` carries it too.
+
+The hooks reference doesn't say that `PreCompact` and `SessionStart` get
+`agent_id` in an agent, and no input recorded from a real compaction has shown
+it yet. That's why a missing field isn't taken to mean the session. The tests
+for this rule use made-up input. `who_compacted` in
+`crates/shirabe/src/compaction.rs` is the one place that decides.
 
 ### Which entries are used
 

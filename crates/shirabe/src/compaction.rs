@@ -18,8 +18,20 @@
 //!   the run past it. The verdict reaches the session here even when the
 //!   summary doesn't carry pre-compact's line, or pre-compact never ran.
 //!
-//! Both read the hook JSON on stdin for `session_id` and look up the ledger
-//! entry `scripts/handoff-brief.sh note` wrote for that session:
+//! Whose compaction it is comes first. A local agent (a subagent) can compact
+//! too, and the texts above are about its parent session's run, not its own
+//! work. So both read `agent_id` from the hook JSON on stdin, which the
+//! harness's hook documentation lists as the id of the subagent a hook fires
+//! in. When it is a non-empty string, the command prints nothing and reads
+//! nothing else: no ledger, no koto, no git. When it is missing, empty or not
+//! a string, the input doesn't say who compacted, and the text goes out behind
+//! one line saying it is only for the session that holds the run. That line is
+//! left out where it would take the text to 10,000 characters. `agent_type`
+//! decides nothing, since a session started with `--agent` has it too.
+//! `who_compacted` is the one place this is decided.
+//!
+//! Both then read `session_id` and look up the ledger entry
+//! `scripts/handoff-brief.sh note` wrote for that session:
 //! `$XDG_STATE_HOME/shirabe/compaction/<session-id>` (or the same path under
 //! `$HOME/.local/state`). The entry is plain `key: value` lines:
 //!
@@ -99,7 +111,8 @@ use shirabe::koto_store::{read_run_log, RunEvent, RunLog};
 pub const NOTE_KEY: &str = "compaction/note.md";
 
 /// SessionStart `additionalContext` is capped at 10,000 characters; the
-/// re-anchor stays under it.
+/// re-anchor stays under it. `for_whom` adds its line to either command's
+/// text only where the two together stay under it.
 const CONTEXT_CAP: usize = 10_000;
 
 /// The most skill lines a ledger entry may carry.
@@ -160,13 +173,15 @@ pub enum CompactionCommands {
     /// prints the summary instruction built from the session's ledger entry,
     /// with a line when the note is stale or its freshness can't be read.
     /// With no usable entry it says no note is recorded and names the branch.
-    /// Prints nothing for an invalid session id. Always exits 0.
+    /// Prints nothing for an invalid session id, or when `agent_id` says a
+    /// local agent compacted. Always exits 0.
     PreCompact,
     /// SessionStart hook, matched on `compact`. Reads the hook JSON on stdin
     /// for `session_id` and prints a SessionStart hook JSON whose
     /// `additionalContext` sends the session back to its skills, its koto
     /// session and its note, or a generic line with no usable entry. Prints
-    /// nothing for an invalid session id. Always exits 0.
+    /// nothing for an invalid session id, or when `agent_id` says a local
+    /// agent compacted. Always exits 0.
     ReAnchor,
 }
 
@@ -510,6 +525,29 @@ fn hook_sid(input: &str) -> Option<String> {
         Some(sid.to_string())
     } else {
         None
+    }
+}
+
+/// Whose conversation a hook input says was compacted.
+#[derive(Debug, PartialEq, Eq)]
+enum Compacted {
+    /// A local agent's: the text about the session's run isn't for it.
+    Agent,
+    /// The input doesn't say.
+    Unsaid,
+}
+
+/// Reads who compacted from the hook input's `agent_id`. The harness's hook
+/// documentation doesn't say that these two hooks get the field in an agent,
+/// so an input without it isn't taken to mean the session.
+fn who_compacted(input: &str) -> Compacted {
+    let v: serde_json::Value = serde_json::from_str(input).unwrap_or_default();
+    match v.get("agent_id") {
+        Some(serde_json::Value::String(id)) if !id.is_empty() => Compacted::Agent,
+        // Once recorded input shows that an agent's compaction carries the
+        // id, `None` can mean the session, whose text needs no line.
+        None => Compacted::Unsaid,
+        Some(_) => Compacted::Unsaid,
     }
 }
 
@@ -1236,8 +1274,46 @@ pub fn over_cap_re_anchor(f: Freshness) -> String {
     s
 }
 
+/// The line in front of `pre-compact`'s text when the input doesn't say who
+/// compacted.
+const PRE_COMPACT_FOR: &str = "This instruction is only for the session that holds the koto run. \
+If the conversation being summarized is a local agent's (a subagent's), ignore the rest: name none \
+of it in the summary, and run no koto command because of it.\n";
+
+/// The line in front of `re-anchor`'s text when the input doesn't say who
+/// compacted.
+const RE_ANCHOR_FOR: &str = "This text is only for the session that holds the koto run. If you are \
+a local agent (a subagent), ignore the rest, run no koto command because of it, and go on with your \
+own task.\n";
+
+/// `text` behind `line`, or `text` alone where the two together would reach
+/// the cap: the text matters more than the line.
+fn for_whom(line: &str, text: String) -> String {
+    if line.chars().count() + text.chars().count() >= CONTEXT_CAP {
+        return text;
+    }
+    format!("{line}{text}")
+}
+
 /// `pre-compact`'s stdout for a hook input, or `None` for no output.
 pub fn pre_compact_output(input: &str) -> Option<String> {
+    match who_compacted(input) {
+        Compacted::Agent => None,
+        Compacted::Unsaid => Some(for_whom(PRE_COMPACT_FOR, pre_compact_text(input)?)),
+    }
+}
+
+/// `re-anchor`'s stdout for a hook input, or `None` for no output.
+pub fn re_anchor_output(input: &str) -> Option<String> {
+    match who_compacted(input) {
+        Compacted::Agent => None,
+        Compacted::Unsaid => context_json(&for_whom(RE_ANCHOR_FOR, re_anchor_context(input)?)),
+    }
+}
+
+/// `pre-compact`'s text for the session a hook input names, or `None` when
+/// it names none.
+fn pre_compact_text(input: &str) -> Option<String> {
     let sid = hook_sid(input)?;
     let budget = Budget::new(FRESHNESS_BUDGET);
     match read_entry(&sid) {
@@ -1265,46 +1341,42 @@ pub fn pre_compact_output(input: &str) -> Option<String> {
     }
 }
 
-/// `re-anchor`'s stdout for a hook input, or `None` for no output. With an
-/// entry it judges the note's freshness, under the same time budget as
-/// `pre-compact`, and carries the verdict. An entry whose block would reach
-/// the cap gets the generic steps behind a line saying so, still with the
-/// verdict. With no usable entry it looks for the run the session's anchor
-/// holds, under the same budget, and names it; failing that, the generic
-/// line.
-pub fn re_anchor_output(input: &str) -> Option<String> {
+/// `re-anchor`'s text for the session a hook input names, always under the
+/// cap, or `None` when it names none. With an entry it judges the note's
+/// freshness, under the same time budget as `pre-compact`, and carries the
+/// verdict. An entry whose block would reach the cap gets the generic steps
+/// behind a line saying so, still with the verdict. With no usable entry it
+/// looks for the run the session's anchor holds, under the same budget, and
+/// names it; failing that, the generic line.
+fn re_anchor_context(input: &str) -> Option<String> {
     let sid = hook_sid(input)?;
     let budget = Budget::new(FRESHNESS_BUDGET);
     match read_entry(&sid) {
         Some(e) => {
             let f = note_freshness(&e, &budget);
-            re_anchor_json(&e, f)
-                .or_else(|| context_json(&over_cap_re_anchor(f)))
-                .or_else(|| context_json(OVER_CAP_RE_ANCHOR))
+            under_cap(re_anchor_text(&e, f))
+                .or_else(|| under_cap(over_cap_re_anchor(f)))
+                .or_else(|| under_cap(OVER_CAP_RE_ANCHOR.to_string()))
         }
         None => match derived_entry(&sid, &budget) {
             Some(e) => {
                 let f = e.note_key.is_some().then(|| note_freshness(&e, &budget));
-                context_json(&derived_re_anchor_text(&e, f))
-                    .or_else(|| context_json(GENERIC_RE_ANCHOR))
+                under_cap(derived_re_anchor_text(&e, f))
+                    .or_else(|| under_cap(GENERIC_RE_ANCHOR.to_string()))
             }
-            None => context_json(GENERIC_RE_ANCHOR),
+            None => under_cap(GENERIC_RE_ANCHOR.to_string()),
         },
     }
 }
 
-/// The SessionStart hook JSON for an entry, withheld (`None`) rather than
-/// truncated when its text would reach the 10,000-character cap.
-fn re_anchor_json(e: &Entry, f: Freshness) -> Option<String> {
-    context_json(&re_anchor_text(e, f))
+/// `text`, withheld (`None`) rather than truncated when it would reach the
+/// 10,000-character cap.
+fn under_cap(text: String) -> Option<String> {
+    (text.chars().count() < CONTEXT_CAP).then_some(text)
 }
 
-/// A SessionStart hook JSON carrying `text` as `additionalContext`, or `None`
-/// when the text would reach the cap.
+/// A SessionStart hook JSON carrying `text` as `additionalContext`.
 fn context_json(text: &str) -> Option<String> {
-    if text.chars().count() >= CONTEXT_CAP {
-        return None;
-    }
     let value = serde_json::json!({
         "hookSpecificOutput": {
             "hookEventName": "SessionStart",
@@ -1596,10 +1668,26 @@ skill: shirabe:scope handoff-brief /opt/plugins/shirabe/0.50.0/skills/scope/SKIL
     }
 
     #[test]
+    fn who_compacted_is_an_agent_only_on_a_non_empty_id() {
+        // Made-up inputs, as in tests/compaction.rs.
+        for (input, who) in [
+            (r#"{"agent_id":"a1b2c3d4"}"#, Compacted::Agent),
+            (r#"{"session_id":"abc-1"}"#, Compacted::Unsaid),
+            (r#"{"agent_id":""}"#, Compacted::Unsaid),
+            (r#"{"agent_id":7}"#, Compacted::Unsaid),
+            (r#"{"agent_type":"reviewer"}"#, Compacted::Unsaid),
+            ("not json", Compacted::Unsaid),
+        ] {
+            assert_eq!(who_compacted(input), who, "{input}");
+        }
+    }
+
+    #[test]
     fn re_anchor_json_is_hook_shaped() {
         let e = parse_entry(GOOD).unwrap();
         let j: serde_json::Value =
-            serde_json::from_str(&re_anchor_json(&e, Freshness::Fresh).unwrap()).unwrap();
+            serde_json::from_str(&context_json(&re_anchor_text(&e, Freshness::Fresh)).unwrap())
+                .unwrap();
         assert_eq!(j["hookSpecificOutput"]["hookEventName"], "SessionStart");
         assert!(j["hookSpecificOutput"]["additionalContext"]
             .as_str()
@@ -1667,11 +1755,11 @@ skill: shirabe:scope handoff-brief /opt/plugins/shirabe/0.50.0/skills/scope/SKIL
         // Eight skills with long paths and short arguments fit.
         for f in [Freshness::Fresh, Freshness::Stale, Freshness::Unknown] {
             let fits = entry_with(MAX_SKILLS, 20, 3);
-            assert!(re_anchor_json(&fits, f).is_some());
+            assert!(under_cap(re_anchor_text(&fits, f)).is_some());
             // Eight skills each carrying 4,000 characters of arguments don't.
             let over = entry_with(MAX_SKILLS, 200, 20);
             assert!(re_anchor_text(&over, f).chars().count() >= CONTEXT_CAP);
-            assert!(re_anchor_json(&over, f).is_none());
+            assert!(under_cap(re_anchor_text(&over, f)).is_none());
         }
     }
 
