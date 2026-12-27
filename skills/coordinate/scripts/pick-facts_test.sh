@@ -953,9 +953,9 @@ START=$(date +%s)
 eq "nor does one past its deadline" "$SAME" "$(GH_SLEEP_MATCH="pr list --repo acme/gadgets" GH_SLEEP_SECS=30 COORD_READ_DEADLINE=2 visit)"
 [ $(($(date +%s) - START)) -lt 25 ] && ok "  ... which the deadline stops" || bad "  ... which the deadline stops" "took $(($(date +%s) - START))s"
 eq "  ... its repository keeping its earlier entry" "$AT" "$(OPEN_KEY | jq '."acme/gadgets".at')"
-N=$(grep -c "context add $S coord/open_prs.json" "$KOTO_STORE/calls")
+ADDS=$(grep -c "context add $S coord/open_prs.json" "$KOTO_STORE/calls")
 visit > /dev/null; visit > /dev/null
-eq "with the log and the lists as they were, a second visit doesn't write the key again" $((N + 1)) \
+eq "with the log and the lists as they were, a second visit doesn't write the key again" $((ADDS + 1)) \
     "$(grep -c "context add $S coord/open_prs.json" "$KOTO_STORE/calls")"
 log_evidence "$S" wait '{"event": "progress", "unit": "blk", "report": "still at it"}'
 eq "a key that can't be written changes neither" "$SAME" "$(KOTO_FAIL_ADD=coord/open_prs.json visit)"
@@ -976,7 +976,6 @@ rm -f "$KOTO_STORE/context/$S/coord/open_prs.json"
 bash "$PF" --session "$S" --no-seal >/dev/null 2>"$T/err"
 eq "a visit that seals nothing keeps no lists" "" "$(OPEN_KEY)"
 open_setup '[]'
-rm -f "$KOTO_STORE/context/$S/coord/open_prs.json"
 reset_calls
 bash "$PF" --session "$S" >/dev/null 2>"$T/err"; RC=$?
 eq "nor does one with no holding, which asks GitHub for none" "0 0 " "$RC $(grep -c 'pr list' "$GH_DB.calls") $(OPEN_KEY)"
