@@ -80,7 +80,7 @@
 # match.
 #
 # A suite may run in more than one job of its own workflows (the skill-gate
-# suite runs in both of the skill gate's jobs) when the jobs' setups match,
+# suite runs in both of the skill gate's parts) when the jobs' setups match,
 # their env compared without those three variables.
 #
 # A floor call that names its suite at run time is allowed only in

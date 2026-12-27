@@ -25,7 +25,10 @@
 #              hands it out, after its record is written; a second next, a
 #              resumed run, an open group and a retried step send none; a
 #              record that can't be read or written sends none, and the next
-#              call sends it; two calls at once send one between them, a lock
+#              call sends it; a time that can't be read sends none either,
+#              and date's error still shows; a koto that ends without reading
+#              its input puts nothing else on stderr, SIGPIPE ignored
+#              included; two calls at once send one between them, a lock
 #              a dead call left is replaced, and a call that can't have the
 #              lock sends none; and in every
 #              case, a helper that is missing, fails, prints or hangs
@@ -459,9 +462,8 @@ expect "event: a retried step's child is handed out again" 0 "step=step-1 child=
 check "event: a retried step sends nothing more" '[ "$(sent)" = 1 ]'
 
 # A record that can't be read or written: a koto in front of the real one
-# fails that one call. It reads its input to the end first: `next` pipes date
-# into the add, and a date that finds the pipe closed writes an error to
-# next's stderr where SIGPIPE is ignored.
+# fails that one call, once it has read its input to the end. One that ends
+# without reading it has cases of its own, below.
 REAL_KOTO=$(command -v koto)
 mkdir -p "$WORK/badkoto"
 cat > "$WORK/badkoto/koto" <<EOF
@@ -484,6 +486,94 @@ step=step-1 child=ev-bad-$call.step-1" ] || broken="$broken; stdout [$(printf '%
     [ "$(sent)" = 0 ] || broken="$broken; $(sent) event(s) sent, not 0"
     if [ -z "$broken" ]; then pass "$label"; else fail "$label: ${broken#; }"; fi
 done
+# A koto that ends without reading its input, with SIGPIPE ignored: a command
+# still writing to it then would put an error on next's stderr. The order is
+# forced: this date writes only once the koto that adds the record has ended.
+# When next takes the time before it starts koto, that wait is in vain and ends
+# after 3 seconds. A wait that is too short could hide the fault, but it can't
+# fail a sound script.
+REAL_DATE=$(command -v date)
+export REAL_KOTO REAL_DATE WORK
+mkdir -p "$WORK/closedkoto"
+cat > "$WORK/closedkoto/koto" <<'EOF'
+#!/usr/bin/env bash
+case "$1 $2 $4" in
+    "context add $CLOSED_KEY"*)
+        echo "$$" > "$WORK/closed.new" && mv "$WORK/closed.new" "$WORK/closed.pid"
+        exit 3
+        ;;
+esac
+exec "$REAL_KOTO" "$@"
+EOF
+cat > "$WORK/closedkoto/date" <<'EOF'
+#!/usr/bin/env bash
+case "$DATE_MODE" in
+    fail) echo "date: no clock" >&2; exit 1 ;;
+    late)
+        n=0
+        while [ "$n" -lt 30 ]; do
+            [ -f "$WORK/closed.pid" ] && ! kill -0 "$(cat "$WORK/closed.pid")" 2>/dev/null && break
+            sleep 0.1
+            n=$((n + 1))
+        done
+        t=$("$REAL_DATE" "$@")
+        echo "$t" 2>/dev/null || echo "date: write error" >&2
+        ;;
+    *) exec "$REAL_DATE" "$@" ;;
+esac
+EOF
+chmod +x "$WORK/closedkoto/koto" "$WORK/closedkoto/date"
+# sg_closed <key> <date mode> <arg>...: sg with SIGPIPE ignored, that date, and
+# a koto that ends without reading when it is to add a key that starts with <key>.
+sg_closed() {
+    local key=$1 mode=$2
+    shift 2
+    rm -f "$WORK/closed.pid"
+    RC=0
+    OUT=$(trap '' PIPE; cd "$REPO" && CLOSED_KEY=$key DATE_MODE=$mode PATH="$WORK/closedkoto:$PATH" \
+        bash "$SG" "$@" 2>"$ERR") || RC=$?
+}
+err_line() { head -c 300 "$ERR" | tr '\n' '|'; }
+
+setup ev-closed "$FOUR"
+sg_closed child_opened/ late next "$SESSION" 2 "$TASKS"
+expect "event: a koto that ends without reading its input leaves next's exit code and output alone" 0 \
+    "group=1 mode=checkout" "step=step-1 child=ev-closed.step-1"
+label="event: and nothing is on stderr, though date writes only after that koto ended"
+if [ -f "$WORK/closed.pid" ] && [ ! -s "$ERR" ]; then pass "$label"; else fail "$label: stderr [$(err_line)]"; fi
+check "event: and no event is sent" '[ "$(sent)" = 0 ]'
+sg next "$SESSION" 2 "$TASKS"
+check "event: and the next call sends it" '[ "$(sent)" = 1 ] && [ ! -s "$ERR" ]'
+
+# A time that can't be read: date's own error shows, nothing is recorded or
+# sent, and the next call tries again.
+setup ev-notime "$FOUR"
+sg_closed none/ fail next "$SESSION" 2 "$TASKS"
+expect "event: a date that fails leaves next's exit code and output alone" 0 \
+    "group=1 mode=checkout" "step=step-1 child=ev-notime.step-1"
+check "event: and its error is on stderr" '[ "$(cat "$ERR")" = "date: no clock" ]'
+check "event: and nothing is recorded or sent" \
+    '[ "$(sent)" = 0 ] && ! (cd "$REPO" && koto context exists "$SESSION" child_opened/ev-notime.step-1)'
+sg next "$SESSION" 2 "$TASKS"
+check "event: and the next call sends the event" '[ "$(sent)" = 1 ] && [ ! -s "$ERR" ]'
+
+# The group's own record. Here a record larger than a pipe's buffer forces the
+# order: a command writing it into a pipe can't finish before koto has ended.
+setup ev-ledger "$FOUR"
+finish step-1
+printf '{"event":"note","pad":"%0200000d"}\n' 0 > "$WORK/big.jsonl"
+(cd "$REPO" && koto context add "$SESSION" step_group.jsonl < "$WORK/big.jsonl" >/dev/null 2>&1)
+check "next: a group record of 200 KB is in place" '[ "$(ledger | wc -c)" -gt 200000 ]'
+sg_closed step_group.jsonl real next "$SESSION" 2 "$TASKS"
+label="next: a koto that ends without reading the group's record gives that one error"
+if [ "$RC" = 2 ] && [ -z "$OUT" ] && [ "$(cat "$ERR")" = "step-group: could not store step_group.jsonl in ev-ledger" ]; then
+    pass "$label"
+else
+    fail "$label: exit $RC, stdout [$OUT], stderr [$(err_line)]"
+fi
+sg next "$SESSION" 2 "$TASKS"
+expect "next: and the next call records the group" 0 "group=1 mode=worktrees"
+
 # A group is recorded before its events: when the events don't go out with it,
 # the next `next`, which finds the group open, sends them.
 setup ev-late "$FOUR"

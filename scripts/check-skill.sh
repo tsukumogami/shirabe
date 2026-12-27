@@ -11,7 +11,8 @@
 #
 # For skills/<skill>/ it:
 #   1. checks koto, python3 and git are on PATH, naming each one that is
-#      missing (exit 2);
+#      missing (exit 2). --list compiles no template, so it doesn't ask for
+#      koto: the skill gate's closing job lists suites with none installed;
 #   2. runs `shirabe validate` once over the skill's Markdown outside evals/
 #      and koto-templates/, naming the shirabe it used: SHIRABE_BIN, else, in a
 #      tree that is shirabe's source, the one the tree builds, wherever cargo
@@ -269,7 +270,7 @@
 #                      runner of its own writes nothing into this step's
 #                      summary. Unset, no table is written.
 #   SKILL_GATE_PART    Which half of the run to make, for the skill gate's two
-#                      jobs (.github/workflows/check-skill-gate.yml). `suites`
+#                      parts (.github/workflows/check-skill-gate.yml). `suites`
 #                      runs step 4 only, still resolving the shirabe the
 #                      suites read through SHIRABE_BIN; `checks` runs every
 #                      step but 4. Unset or empty runs both. Any other value
@@ -383,6 +384,7 @@ run_part() { [ -z "$PART" ] || [ "$PART" = "$1" ]; }
 
 missing=""
 for tool in koto python3 git; do
+    [ "$tool" != koto ] || [ "$LIST" = 0 ] || continue
     command -v "$tool" >/dev/null || missing="$missing $tool"
 done
 if [ -n "$missing" ]; then

@@ -12,8 +12,8 @@ decision: |
   workflow. One selector, scripts/lib/suite-slice.sh, reads SUITE_SLICE=i/n
   and assigns a list's suites greedily by measured cost; run-tests.sh,
   run-suites.sh, check-skill.sh and check-bash-floor.sh filter through it.
-  The skill gate keeps its job of record, which needs new slice jobs and runs
-  the once-per-skill checks. An over-long rule-registry suite splits into part
+  The skill gate keeps its job of record, which needs new slice jobs and,
+  since shirabe#3483, a job beside them for the once-per-skill checks. An over-long rule-registry suite splits into part
   files, and a static check pins every sliced matrix and the gate's shape.
 rationale: |
   An environment variable reaches nested runners and keeps macOS floor calls
@@ -243,6 +243,18 @@ failed slice leaves it skipped, which the verification route reads as not
 passed, so the job of record still means "check-skill passed for every
 touched skill". Every check runs on both platforms, split across jobs (R8a).
 
+**Changed by shirabe#3483.** The checks used nothing the slices made, so waiting
+for them only added the two times together. The `checks` part is now its own
+job, `skill-gate-checks`, with the steps `skill-gate` had, and starts beside
+the slices. `skill-gate` keeps its name and `os` matrix, needs both, and runs
+`SKILL_GATE_PART: result`, which checks nothing and prints what the two parts
+covered. It still has no `if:`, so a failed, cancelled or skipped slice or
+checks leg leaves it skipped, and its success means what it meant. The price is
+that a red slice no longer saves the macOS checks leg, which has already
+started. Saving it would take a leg that waits for the slices, which gives the
+time back up, or a step that cancels it, which adds a way for a part not to
+finish.
+
 #### Alternatives Considered
 
 **A slice key in `skill-gate`'s matrix.** Rejected: it renames the job to
@@ -352,7 +364,10 @@ Key assumptions:
 `needs: skill-gate-suites`, and neither `skill-gate` nor `skill-gate-suites`
 carries a job-level `if:` or `continue-on-error`. Finally it requires each of
 the sliced jobs this design creates to exist, by workflow and job name, so
-deleting one fails the check rather than shrinking coverage. It runs in
+deleting one fails the check rather than shrinking coverage. (Since shirabe#3483
+it wants `skill-gate` to need `skill-gate-checks` too, and holds all three jobs
+to their own part and to gate steps that can't be skipped or pass a failure.)
+It runs in
 `check-pr-workflow-content.yml`, whose trigger covers `.github/workflows/**`,
 and in a new step of the bash-floor registry tests. The selector's own suite,
 `scripts/lib/suite-slice_test.sh`, proves the partition: for lists of 0, 1, 2
@@ -378,7 +393,7 @@ Every long job becomes a matrix of slices inside its existing workflow, and
 every slice is chosen by one selector reading `SUITE_SLICE`. The selector
 balances by the cost rows /coordinate already keeps and by new `cost:` lines
 in the floor lists that need them. The skill gate keeps its job of record and
-waits for its slice jobs, so the hosted-of-record contract still means every
+waits for its slice jobs, and since shirabe#3483 for its checks job, so the hosted-of-record contract still means every
 check passed. Suites too long for any slice are split into part files, as
 /coordinate's engine suite was before. Nothing narrows a trigger; the floor
 check's trigger gaps close. The full run stays the default everywhere.
@@ -438,7 +453,8 @@ workflow matrix (slice: [1..n], fail-fast: false)
   both are matched on the suite's basename. `check-skill.sh` sets it to its
   skill's `check-skill.tsv` when unset.
 - `SKILL_GATE_PART=suites|checks`: unset means both. `skill-gate.sh` and
-  `check-skill.sh` refuse any other value with exit 2.
+  `check-skill.sh` refuse any other value with exit 2, but for `result`, which
+  `skill-gate.sh` alone takes since shirabe#3483 (Decision 2).
 - `suite-slice.sh` standard output: one suite path per line, the slice's
   suites in the runner's original order; standard error: the count line.
 
@@ -448,7 +464,8 @@ A pull request event starts each workflow once, as today. Each matrix job
 checks out, installs its tools and runs its runner with its slice. The runner
 asks the selector for its slice of the same list the full run would use and
 runs those suites under its usual rules. GitHub reports each job separately;
-`skill-gate` reports after its slice jobs.
+`skill-gate` reports after its slice jobs, and since shirabe#3483 after
+`skill-gate-checks`, which runs beside them.
 
 ## Implementation Approach
 
@@ -502,9 +519,9 @@ skipped slice has to leave the job of record unpassed, which is what keeps the
 verification route honest. `check-suite-slices.sh` enforces that, and a new
 case in `verification-route.sh`'s test proves a skipped `skill-gate
 (ubuntu-latest)` does not count as passed. GitHub treats a skipped job as
-passing for a required status check, so `skill-gate` must not become a
-required check without an always-run aggregate job in front of it; today it
-isn't one.
+passing for a required status check, and this job reports as plain `skill-gate`
+once skipped, so it must not become a required check without a condition that
+makes it run, and fail, after a failed part; today it isn't one.
 
 The variable that selects a slice could also shrink coverage silently. The
 selector fails on an empty full list, runner tests unset it before fixture
@@ -533,7 +550,8 @@ job had.
   setup and some a cargo build, so total runner minutes rise.
 - macOS slices compete for a smaller runner pool and can queue.
 - The skill gate's job of record now finishes after its slices, so its own
-  start waits on the slowest slice.
+  start waits on the slowest slice (since shirabe#3483, on the slower of the
+  slowest slice and the checks).
 - Cost rows go stale as suites change; a stale row skews balance, never
   coverage.
 

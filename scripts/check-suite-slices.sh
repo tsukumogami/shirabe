@@ -32,16 +32,48 @@
 # job, or dropping its SUITE_SLICE, fails here rather than quietly shrinking
 # what CI runs.
 #
-# The skill gate splits into two jobs: skill-gate-suites runs the suites in
-# slices, and skill-gate, the verification map's job of record, runs the rest
-# once every slice is done. skill-gate's success has to mean every slice
-# passed, so in any workflow with a job named skill-gate:
+# The skill gate splits into two parts that run beside each other, the script
+# suites in slices (skill-gate-suites) and everything else (skill-gate-checks),
+# and skill-gate, the verification map's job of record, which closes them and
+# checks nothing itself. skill-gate's success has to mean every slice and every
+# checks leg passed, so in any workflow with a job named skill-gate:
 #
-#   - skill-gate lists skill-gate-suites in its `needs:`, so a failed slice
-#     leaves it skipped, which the verification route reads as not passed;
-#   - neither skill-gate nor skill-gate-suites has a job-level `if:` or
-#     `continue-on-error`, either of which could run skill-gate after a
-#     failed slice, or count a failed one as passed.
+#   - the workflow has both parts, and skill-gate lists both in its `needs:`,
+#     so GitHub leaves it skipped when either failed, was cancelled or didn't
+#     run, which the verification route reads as not passed;
+#   - none of the three, nor a skill-changes job they need, has a job-level
+#     `if:` or `continue-on-error`, either of which could run skill-gate after
+#     a failed part, or count a failed one as passed;
+#   - each job runs exactly its own part: its job `env:` sets SKILL_GATE_PART
+#     to suites, checks or result, and nothing else in the job names that
+#     variable, so no step can run another part, or none;
+#   - each job runs the gate, in one step per platform: `bash
+#     scripts/skill-gate.sh` on Linux and, in the two parts, the floor call on
+#     macOS, each under that platform's `runner.os` condition alone and with
+#     no key beside name, if, run and timeout-minutes, so none can be skipped
+#     on its platform, carry `continue-on-error`, or run something else. Every
+#     leg of the two parts runs on its own `matrix.os`;
+#   - the three take their `matrix.os` from the same line, and the checks
+#     part's and skill-gate's matrix has no other key, so no leg is dropped
+#     from a part while skill-gate still reports under its platform's name;
+#   - the workflow and those jobs set no `defaults:`, whose shell could swallow
+#     the gate step's failure, and no step of theirs has `continue-on-error`;
+#   - their checkouts take `fetch-depth`, `fetch-tags` and `persist-credentials`
+#     and no other key: at another `ref`, HEAD^1 isn't the base, and the parts
+#     would look at part of the change;
+#   - in the three, at most one step names SKILL_GATE_BASE, and only the job's
+#     `env:` names SUITE_SLICE, so no step can swap the base or the slice;
+#   - no job goes by a `name:` that says skill-gate, and none of the three has
+#     a `name:`, so only skill-gate reports under skill-gate's name.
+#
+# check-skill-gate.yml has a job skill-gate at all: without it, none of the
+# above would be asked. These rules are for edits made by mistake. They don't
+# look at what the jobs' other steps do to the shell, PATH or the working tree,
+# or at what skill-changes' script does with a failed git diff. That each part
+# writes the right base is scripts/eval-workflows_test.sh's to hold.
+#
+# Every workflow is read with its YAML aliases expanded, and one with a `<<`
+# merge key fails, so neither can hide a key from these rules.
 #
 # Usage:
 #   scripts/check-suite-slices.sh              every workflow, plus REQUIRED
@@ -147,30 +179,133 @@ check_job() {
     fi
 }
 
+# The two run strings of the skill gate, one per platform.
+GATE_LINUX_RUN='bash scripts/skill-gate.sh'
+GATE_MACOS_RUN='scripts/check-bash-floor.sh --backend system skill-gate'
+
+# gate_step <file> <name> <job> <Linux|macOS> <run string>: the job has one step
+# with that run string, under that platform's condition and with no other key
+# that could change what it runs or how its failure counts.
+gate_step() {
+    local f=$1 name=$2 j=$3 os=$4 run=$5 n keys cond
+    n=$(J=$j R=$run yq -r '[.jobs[strenv(J)].steps[]? | select(.run == strenv(R))] | length' "$f")
+    if [ "$n" != 1 ]; then
+        violation "$name" "$j" "$n steps run exactly '$run', not one"
+        return
+    fi
+    cond=$(J=$j R=$run yq -r '.jobs[strenv(J)].steps[] | select(.run == strenv(R)) | .if // ""' "$f")
+    if [ "$cond" != "runner.os == '$os'" ]; then
+        violation "$name" "$j" "the step running '$run' has if: '$cond', not runner.os == '$os'"
+    fi
+    keys=$(J=$j R=$run yq -r '.jobs[strenv(J)].steps[] | select(.run == strenv(R)) | keys | .[]' "$f" \
+        | grep -vxE 'name|if|run|timeout-minutes' | tr '\n' ' ')
+    if [ -n "$keys" ]; then
+        violation "$name" "$j" "the step running '$run' has ${keys% }:, which can change what it runs or pass a failure"
+    fi
+}
+
+# gate_steps_clean <file> <name> <job>: nothing around the gate step can change
+# what it looks at or pass its failure (see the header).
+gate_steps_clean() {
+    local f=$1 name=$2 j=$3 got
+    if [ "$(J=$j yq -r '(.jobs[strenv(J)] // {}) | has("defaults")' "$f")" = true ]; then
+        violation "$name" "$j" "the job sets defaults:, whose shell can pass a failed step"
+    fi
+    if [ "$(J=$j yq -r '[.jobs[strenv(J)].steps[]? | select(has("continue-on-error"))] | length' "$f")" != 0 ]; then
+        violation "$name" "$j" "a step has continue-on-error:, which can pass a failure the gate rests on"
+    fi
+    got=$(J=$j yq -r '.jobs[strenv(J)].steps[]? | select((.uses // "") | test("^actions/checkout@")) | .with // {} | keys | .[]' "$f" \
+        | grep -vxE 'fetch-depth|fetch-tags|persist-credentials' | tr '\n' ' ')
+    if [ -n "$got" ]; then
+        violation "$name" "$j" "the checkout sets ${got% }:; it may set only fetch-depth:, fetch-tags: and persist-credentials:, so the job looks at the change against its base"
+    fi
+    [ "$j" != skill-changes ] || return 0
+    if [ "$(J=$j yq -r '(.jobs[strenv(J)] // {}) | has("name")' "$f")" = true ]; then
+        violation "$name" "$j" "the job has a name:, so it doesn't report under its own"
+    fi
+    if [ "$(J=$j yq -o=json -I=0 '.jobs[strenv(J)].steps[]?' "$f" | grep -c SKILL_GATE_BASE)" -gt 1 ] \
+        || J=$j yq -o=json '.jobs[strenv(J)].env // {}' "$f" | grep -q SKILL_GATE_BASE; then
+        violation "$name" "$j" "more than one step, or the job's env, names SKILL_GATE_BASE; one step picks the base"
+    fi
+    if J=$j yq -o=json '(.jobs[strenv(J)] // {}) | del(.env.SUITE_SLICE)' "$f" | grep -q SUITE_SLICE; then
+        violation "$name" "$j" "something beside the job's env names SUITE_SLICE; set the slice there only"
+    fi
+}
+
 # check_skill_gate <file> <name>: the skill gate's shape (see the header),
 # when the workflow has a job named skill-gate.
 check_skill_gate() {
-    local f=$1 name=$2 j key
+    local f=$1 name=$2 j key part got os
     [ "$(yq -r '.jobs // {} | has("skill-gate")' "$f")" = true ] || return 0
-    if [ "$(yq -r '[.jobs."skill-gate".needs] | flatten | any_c(. == "skill-gate-suites")' "$f")" != true ]; then
-        violation "$name" skill-gate "needs: does not list skill-gate-suites, so skill-gate can pass with a slice failed or unrun"
+    for j in skill-gate-suites skill-gate-checks; do
+        if [ "$(J=$j yq -r '[.jobs."skill-gate".needs] | flatten | any_c(. == strenv(J))' "$f")" != true ]; then
+            violation "$name" skill-gate "needs: does not list $j, so skill-gate can pass with that part failed or unrun"
+        fi
+        if [ "$(J=$j yq -r '.jobs | has(strenv(J))' "$f")" != true ]; then
+            violation "$name" "$j" "missing, so skill-gate has no such part to wait for"
+        fi
+    done
+    if [ "$(yq -r 'has("defaults")' "$f")" = true ]; then
+        violation "$name" skill-gate "the workflow sets defaults:, whose shell can pass a failed step"
     fi
-    for j in skill-gate skill-gate-suites; do
+    for j in $(yq -r '.jobs | to_entries | .[] | select((.value.name // "") | test("skill-gate")) | .key' "$f"); do
+        violation "$name" "$j" "its name: says skill-gate, so it can be read as that job"
+    done
+    for j in skill-changes skill-gate-suites skill-gate-checks skill-gate; do
+        gate_steps_clean "$f" "$name" "$j"
         for key in if continue-on-error; do
             if [ "$(J=$j K=$key yq -r '(.jobs[strenv(J)] // {}) | has(strenv(K))' "$f")" = true ]; then
-                violation "$name" "$j" "the job has a job-level $key:, which can run skill-gate after a failed slice or pass a failed one"
+                violation "$name" "$j" "the job has a job-level $key:, which can run skill-gate after a failed part or pass a failed one"
             fi
         done
     done
+    os=$(yq -r '.jobs."skill-gate".strategy.matrix.os // "none" | @json' "$f")
+    for part in suites checks result; do
+        case "$part" in
+            result) j=skill-gate ;;
+            *) j=skill-gate-$part ;;
+        esac
+        [ "$(J=$j yq -r '.jobs | has(strenv(J))' "$f")" = true ] || continue
+        got=$(J=$j yq -r '.jobs[strenv(J)].env.SKILL_GATE_PART // ""' "$f")
+        if [ "$got" != "$part" ]; then
+            violation "$name" "$j" "SKILL_GATE_PART is '$got' in the job's env, not $part, so the job doesn't run its own part"
+        fi
+        if J=$j yq -o=json '.jobs[strenv(J)] | del(.env.SKILL_GATE_PART)' "$f" | grep -q SKILL_GATE_PART; then
+            violation "$name" "$j" "something beside the job's env names SKILL_GATE_PART; set the part there only"
+        fi
+        gate_step "$f" "$name" "$j" Linux "$GATE_LINUX_RUN"
+        if [ "$part" != result ]; then
+            gate_step "$f" "$name" "$j" macOS "$GATE_MACOS_RUN"
+            got=$(J=$j yq -r '.jobs[strenv(J)]."runs-on"' "$f")
+            [ "$got" = '${{ matrix.os }}' ] \
+                || violation "$name" "$j" "runs-on is '$got', not \${{ matrix.os }}, so a leg can miss its platform"
+        fi
+        got=$(J=$j yq -r '.jobs[strenv(J)].strategy.matrix.os // "none" | @json' "$f")
+        [ "$got" = "$os" ] || violation "$name" "$j" "matrix.os differs from skill-gate's, so skill-gate can report a platform the part didn't run on"
+        if [ "$part" != suites ]; then
+            got=$(J=$j yq -r '.jobs[strenv(J)].strategy.matrix // {} | keys | .[]' "$f" | grep -vx os | tr '\n' ' ')
+            [ -z "$got" ] || violation "$name" "$j" "the matrix has ${got% }: beside os, which can drop or add a leg"
+        fi
+    done
 }
 
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/check-suite-slices.XXXXXX") || { echo "check-suite-slices: no temporary directory" >&2; exit 2; }
+trap 'rm -rf "$TMP"' EXIT
+
 SLICED=""
-for f in "$@"; do
-    name=$(basename "$f")
-    if ! jobs=$(yq -r '.jobs // {} | keys | .[]' "$f" 2>/dev/null); then
-        echo "check-suite-slices: cannot read $f" >&2
+GATE_SEEN=0
+for src in "$@"; do
+    name=$(basename "$src")
+    f="$TMP/workflow.yml"
+    if ! yq 'explode(.)' "$src" >"$f" 2>/dev/null \
+        || ! jobs=$(yq -r '.jobs // {} | keys | .[]' "$f" 2>/dev/null); then
+        echo "check-suite-slices: cannot read $src" >&2
         exit 2
     fi
+    if grep -qE '(^[[:space:]]*(- )*|[{,][[:space:]]*)["'"'"']?<<["'"'"']?[[:space:]]*:' "$src"; then
+        violation "$name" "any" "the workflow has a << merge key, which can hide a key from this check"
+    fi
+    [ "$name" != check-skill-gate.yml ] || ! grep -qx skill-gate <<< "$jobs" || GATE_SEEN=1
     for j in $jobs; do
         sets=$(J=$j yq -r '(.jobs[strenv(J)].env // {} | has("SUITE_SLICE")) or ([.jobs[strenv(J)].steps[]? | select((.env // {}) | has("SUITE_SLICE"))] | length > 0)' "$f")
         [ "$sets" = true ] || continue
@@ -182,6 +317,7 @@ for f in "$@"; do
 done
 
 if [ "$DEFAULT" = 1 ]; then
+    [ "$GATE_SEEN" = 1 ] || violation check-skill-gate.yml skill-gate "missing, so no job stands for the whole gate"
     missing=$(printf '%s\n' "$REQUIRED" | while read -r wf job; do
         [ -n "$wf" ] || continue
         grep -qxF "$wf $job" <<< "$SLICED" \

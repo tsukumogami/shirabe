@@ -12,7 +12,8 @@
 # The one way onto the floor is scripts/check-bash-floor.sh --backend system
 # <suite>. It refuses a /bin/bash that is not 3.2, logs the version it ran on,
 # and puts a shim first on PATH so every nested `bash` is 3.2 too. So, for every
-# job that can run on macOS (its runs-on or its matrix names macOS):
+# job that can run on macOS (its runs-on or its matrix names macOS, unless its
+# runs-on is one literal ubuntu-* label):
 #
 # A floor script is any script in one of the runner's suites (read with its
 # --suites and --scripts queries) or any `*_test.sh`. Then:
@@ -70,7 +71,8 @@
 #         the job's macOS steps. The types are not checked for it either.
 #         check-macos-floor-setup.sh records which suites take this shape;
 #       - SKILL_GATE_MATRIX is a narrower form of the rule, allowed only in
-#         check-skill-gate.yml, on its skill-gate-suites and skill-gate jobs,
+#         check-skill-gate.yml, on its skill-gate-suites and skill-gate-checks
+#         jobs (its skill-gate job takes the same line, but runs on Linux),
 #         and only when they need that workflow's skill-changes job and its
 #         `macos` output is set from one of its steps
 #         (${{ steps.<id>.outputs.macos }}, a step with that id): it keeps
@@ -321,14 +323,14 @@ PUSH_ONLY_MATRIX = (
 FLOOR_ONLY_MATRIX = (
     "${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'push')"
     " && '[\"ubuntu-latest\"]' || '[\"ubuntu-latest\", \"macos-latest\"]') }}")
-# The exception: check-skill-gate.yml's skill-gate slice keeps its
-# macOS leg on a ready pull request that changes skills/**, which the
-# workflow's skill-changes job reports as its `macos` output. Its two jobs,
-# the suites and the gate over them, are the only ones it covers, and the
-# output has to come from one of skill-changes' own steps: a literal there
-# would turn the macOS leg on for every pull request.
+# The exception: check-skill-gate.yml's two parts keep their macOS legs
+# on a ready pull request that changes skills/**, which the workflow's
+# skill-changes job reports as its `macos` output. Those two jobs, the suites
+# and the checks beside them, are the only ones it covers, and the output has
+# to come from one of skill-changes' own steps: a literal there would turn the
+# macOS leg on for every pull request.
 SKILL_GATE_WORKFLOW = "check-skill-gate.yml"
-SKILL_GATE_JOBS = ("skill-gate-suites", "skill-gate")
+SKILL_GATE_JOBS = ("skill-gate-suites", "skill-gate-checks")
 SKILL_CHANGES_JOB = "skill-changes"
 STEP_MACOS_OUTPUT = re.compile(r"^\$\{\{\s*steps\.([A-Za-z0-9_-]+)\.outputs\.macos\s*\}\}$")
 SKILL_GATE_MATRIX = (
@@ -371,7 +373,7 @@ def needs_of(job):
 
 def skill_gate_exception(job_name, job):
     """Whether this job may take SKILL_GATE_MATRIX: it is skill-gate-suites
-    or skill-gate in check-skill-gate.yml, it needs skill-changes, and that
+    or skill-gate-checks in check-skill-gate.yml, it needs skill-changes, and that
     job's `macos` output is the output of one of its own steps."""
     changes = (wf.get("jobs") or {}).get(SKILL_CHANGES_JOB)
     if not (os.path.basename(label) == SKILL_GATE_WORKFLOW
@@ -449,6 +451,8 @@ def names_macos(value):
 # A runner reads as off macOS only when one of its labels pins another OS. A
 # label list with none ([self-hosted, arm64]) can land on a macOS runner.
 PINS_OTHER_OS = re.compile(r"^(?:ubuntu-.*|windows-.*|linux)$", re.I)
+# The whole runs-on of a job that is left out although its matrix names macOS.
+UBUNTU_LABEL = re.compile(r"^ubuntu-[A-Za-z0-9._-]+\Z")
 
 
 def runner_of(value, where):
@@ -604,6 +608,12 @@ for job_name, job in (wf.get("jobs") or {}).items():
         continue
     where = json.dumps([job.get("runs-on"), matrix_of(job)]).lower()
     if "macos" not in where:
+        continue
+    # check-skill-gate.yml's skill-gate names macOS in its matrix only to
+    # report under both platforms' names, and can't start there. Only a runner
+    # written as one ubuntu-* label counts as that: a list, a group or an
+    # expression is checked, even one that comes out as Linux.
+    if isinstance(job.get("runs-on"), str) and UBUNTU_LABEL.match(job["runs-on"]):
         continue
     runs_suites = False
     # The suites its floor calls name, in steps that can run on macOS. A job
