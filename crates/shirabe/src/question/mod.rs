@@ -823,6 +823,13 @@ impl Failure {
         self.extra.insert(key.to_string(), v);
         self
     }
+    /// `error.identity`, left out when it isn't known.
+    fn with_identity(self, known: Option<String>) -> Self {
+        match known {
+            Some(identity) => self.with("identity", json!(identity)),
+            None => self,
+        }
+    }
     fn cause_kind(self, kind: CauseKind) -> Self {
         let kind = match kind {
             CauseKind::Refused => "refused",
@@ -2042,13 +2049,16 @@ impl Drop for TempFile {
     }
 }
 
-/// The identity of the question `rec`, a recorded escalate `id`, holds.
+/// The identity of the question `rec`, a recorded escalate `id`, holds, or
+/// `None` when koto's record gives no session id.
+fn identity_in(rec: &Value, id: &str) -> Option<String> {
+    let sid = rec.pointer("/decision/session/id")?.as_str()?;
+    Some(format!("{sid}/{id}"))
+}
+
+/// How a message names that question.
 fn recorded_as(rec: &Value, id: &str) -> String {
-    let sid = rec
-        .pointer("/decision/session/id")
-        .and_then(Value::as_str)
-        .unwrap_or("<session id>");
-    format!("{sid}/{id}")
+    identity_in(rec, id).unwrap_or_else(|| format!("<session id>/{id}"))
 }
 
 /// What a message says of a question whose withdrawal failed.
@@ -2066,7 +2076,7 @@ fn cleaned_up(r: &koto::Refused, rec: &Value, in_: &str, id: &str, withdrawn: bo
         .with("id", json!(id));
     let named = recorded_as(rec, id);
     if !withdrawn {
-        f = f.with("identity", json!(named));
+        f = f.with_identity(identity_in(rec, id));
     }
     let what = r.stopped.as_ref().unwrap_or(&f.message);
     let done = if withdrawn {
@@ -2365,7 +2375,7 @@ fn record_question_with(
             "content_write",
             format!("the content could not be staged for koto ({e}); {done}"),
         )
-        .with("identity", json!(named))
+        .with_identity(identity_in(&rec, &id))
         .with("withdrawn", json!(withdrawn))
     })?;
     let path = file.0.to_string_lossy().to_string();
@@ -2401,19 +2411,20 @@ fn record_question_with(
         ReadBack::Same => {}
         ReadBack::Unread(r) => return Err(raised_unconfirmed(&r, &identity, in_, &id)),
         ReadBack::Different => {
-            let (named, what, why) = if identity.is_empty() {
+            let (known, what, why) = if identity.is_empty() {
                 (
-                    recorded_as(&rec, &id),
+                    identity_in(&rec, &id),
                     "is not confirmed: koto's answer to the write names no question",
                     "koto's answer to the content write named no question",
                 )
             } else {
                 (
-                    identity,
+                    Some(identity),
                     "does not read back as written",
                     "the stored content did not read back as written",
                 )
             };
+            let named = known.clone().unwrap_or_else(|| recorded_as(&rec, &id));
             let withdrawn = withdraw(in_, &id, why);
             let done = if withdrawn {
                 "the question was withdrawn".to_string()
@@ -2424,7 +2435,7 @@ fn record_question_with(
                 "content_mismatch",
                 format!("the content koto stored for {named} {what}; {done}"),
             )
-            .with("identity", json!(named))
+            .with_identity(known)
             .with("withdrawn", json!(withdrawn)));
         }
     }
