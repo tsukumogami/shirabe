@@ -18,10 +18,14 @@
 #
 #   why_note <session> [koto's answer]
 #       Keeps the session as the last one ticked, and the answer for tick_why,
-#       koto's stderr in it or not. pass_next (engine-tick.sh) calls it; a
-#       suite whose tick is a plain `koto next` calls it from there. The tick
-#       often runs in a subshell, so both go into files, $T/why.session and
-#       $T/why.answer.
+#       koto's stderr in it or not. pass_next (engine-tick.sh) and why_next call
+#       it. The tick often runs in a subshell, so both go into files,
+#       $T/why.session and $T/why.answer.
+#
+#   why_next <session> [koto next's other arguments]
+#       One `koto next`, for a suite that doesn't tick through pass_next:
+#       prints koto's answer, returns koto's status, writes koto's stderr to
+#       $T/tick.err and keeps both for tick_why.
 #
 #   tick_why <session>
 #       At most 20 indented lines: koto's stderr, the error in koto's answer if
@@ -46,6 +50,14 @@
 declare -F engine_koto > /dev/null || engine_koto() { koto "$@"; }
 
 why_note() { printf '%s\n' "$1" > "$T/why.session"; printf '%s\n' "${2-}" > "$T/why.answer"; }
+
+why_next() {
+    local out rc
+    out=$(engine_koto next "$@" 2> "$T/tick.err"); rc=$?
+    why_note "$1" "$out"
+    [ -z "$out" ] || printf '%s\n' "$out"
+    return "$rc"
+}
 
 why_on_fail() {
     eval "why_plain_$(declare -f "$1")"

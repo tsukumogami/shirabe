@@ -322,7 +322,7 @@ start() {
     printf 'w5' >"$T/v"; koto context add "$SESS" teardown_topic --from-file "$T/v" >/dev/null
     tick --with-data '{"go":"teardown"}'
 }
-tick() { (cd "$W" && koto next "$SESS" --no-cleanup "$@" >"$T/next.json" 2>&1; set -- $?; why_note "$SESS" "$(cat "$T/next.json")"; exit "$1"); }
+tick() { (cd "$W" && why_next "$SESS" --no-cleanup "$@" >/dev/null); }
 at() { (cd "$W" && koto status "$SESS" 2>/dev/null) | jq -r '.current_state // .state // "gone"'; }
 ctx() { koto context get "$SESS" "$1" 2>/dev/null; }
 # visits_to <state>: the log's entries into a state, one sequence number per line.
