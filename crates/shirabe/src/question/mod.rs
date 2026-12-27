@@ -1806,8 +1806,9 @@ fn addressee_standing(addressee: &str) -> Result<Option<&'static str>, Refused> 
         return Ok(None);
     };
     let origin = match koto::run(&["session", "origin", "--", name]) {
+        Ok(origin) => origin,
         Err(r) if r.not_found() => return Ok(Some("missing")),
-        r => r?,
+        Err(r) => return Err(r),
     };
     // koto gives an anchor's origin with `via` the anchor's own name, also
     // when another session dispatched the anchor. For any other session `via`
@@ -1816,8 +1817,9 @@ fn addressee_standing(addressee: &str) -> Result<Option<&'static str>, Refused> 
     let stopped = if anchor {
         let closed = format!("{name}{ANCHOR_CLOSED}");
         match koto::run(&["session", "origin", "--", &closed]) {
+            Ok(_) => true,
             Err(r) if r.not_found() => false,
-            r => r.map(|_| true)?,
+            Err(r) => return Err(r),
         }
     } else {
         let st = koto::run(&["status", name])?;
