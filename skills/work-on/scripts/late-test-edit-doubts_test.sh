@@ -4,7 +4,8 @@
 # what nobody would read, what can't be read, and what a finding says.
 #
 # Covers:
-#   unread     a changed test that is neither to judge nor covered
+#   unread     a changed test that is neither to judge nor covered, and a test
+#              the unit added, held once a line of it went
 #   findings   which blocking findings close it, by where they are
 #   failing    a read of koto, git or the pull request that fails or answers
 #              nothing
@@ -34,7 +35,8 @@ asks() {
 # -------------------------------------------------------------- unread --------
 
 # The unit adds a test of its own, and the panels judge the change with it. A
-# test the unit added is never due, so an edit of it is held for nobody.
+# test the unit added isn't due while it only gains lines, so that edit of it is
+# held for nobody.
 N=tests/added_test.sh
 case_of unread
 printf '#!/bin/sh\nout=$(./greet.sh Bob)\n[ "$out" = "Hello, Bob" ] || exit 1\n' > "$N"
@@ -43,12 +45,45 @@ jq --arg c "$(git rev-parse HEAD)" '.seats |= map_values(.judged_at = $c) | .jud
     "$STORE/$S/verdict_ledger.json" > "$W/l" && cp "$W/l" "$STORE/$S/verdict_ledger.json"
 status "$S"
 fixture_eq "the panels judged the change with the added test" 0 "$RC"
-printf '#!/bin/sh\nout=$(./greet.sh Bob)\n[ -n "$out" ] || exit 1\n' > "$N"
+ADDED=$(git rev-parse HEAD)
+cp "$STORE/$S/verdict_ledger.json" "$W/added.json"
+printf '[ -n "$out" ] || exit 1\n' >> "$N"
 late_edit
 git add -- "$N" && git commit -q -m "test: any greeting for Bob"
 at_pass_counting
-sent_back "an added test loosened beside an edited one" "$N changed since qa judged, isn't due for it, and no counted late judgment covers it as it is now"
+sent_back "an added test that gained a line beside an edited one" "$N changed since qa judged, isn't due for it, and no counted late judgment covers it as it is now"
 fixture_eq "the added test itself is held for nobody" "" "$(printf '%s\n' "$OUT" | grep "^held: $N")"
+
+# added_judged <session>: a case that starts where the panels judged the change
+# with the added test, which none of them judged by name.
+added_judged() {
+    case_of "$1"
+    git checkout -q -B "b-$S" "$ADDED"
+    cp "$W/added.json" "$STORE/$S/verdict_ledger.json"
+}
+# loosened: the added test's check gives way to a wider one, in a commit of its
+# own, and no other test changes.
+loosened() {
+    printf '#!/bin/sh\nout=$(./greet.sh Bob)\n[ -n "$out" ] || exit 1\n' > "$N"
+    git add -- "$N" && git commit -q -m "test: loosen the greeting for Bob"
+    at_pass_counting
+}
+
+# Once a line of it went, it is due for every panel by name. None had judged it
+# by name, so no single judgment stands in for them.
+added_judged unread_loosened
+loosened
+sent_back "an added test loosened" "qa never judged $N"
+due_everywhere "$N"
+asks "no single judgment stands in for panels that never judged it by name" 1 "qa never judged $N"
+
+# With a judgment of it by every panel on record, the same edit is a late edit
+# like any other.
+added_judged judged_loosened
+rejudged "$N"
+loosened
+is_open "an added test the panels judged by name, loosened" "$N"
+asks "one judgment may stand in for the panels that judged it by name" 0
 
 case_of unread_new
 late_edit
