@@ -28,9 +28,11 @@ standard error. `ruling` alone prints a plain line when it succeeds.
 | 8 | `render`, and `answer --relayed` of a kept entry whose reply can't be relayed: the question given is no longer open |
 | 9 | `render` in any form (`--person owner`, `--need`, named identities) or `answer`: no person is attending, where the question guard would deny a prompt (code `no_person_turn`); nothing is printed for a prompt and nothing is recorded. `ruling`: the latest turn isn't the owner's word on the unit, and nothing is recorded; `check` names the case ([below](#shirabe-question-ruling)) |
 | 10 | `answer` or `settle`: a koto read before the write didn't finish in time, so nothing was written and the answer is owed (`code: not_recorded`); the error carries the command that records it |
+| 11 | `raise` and `provisional --review`: koto stored the question and its content couldn't be read back; the question is open, so don't raise it again (`code: raised_unconfirmed`) |
 
 A failure prints `{"v":1,"error":{"exit","code","field","check","message",...}}`,
-with `field` and `check` present only when known.
+with `field` and `check` present only when known. Exit 11 also prints the
+question's `identity` beside `error`, where a raise that succeeded prints it.
 
 Every koto call but the combined read is bounded at 10 seconds. That one has
 25 by default in `pending` and `render --person owner`, and 80 in `answer`,
@@ -42,9 +44,10 @@ for reads that share a limit grow with it.
 A call still running then has taken longer than shirabe waits and is
 stopped; the command exits 6 with a message naming the koto
 command and writes nothing further. There are six exceptions. `raise`: once
-the `escalate` is recorded, a timeout on the content write or its read-back
-withdraws the `escalate`, as a failed content write does, and the error
-carries `withdrawn`. `answer` and `settle`: a read before the write that
+the `escalate` is recorded, a timeout on the content write withdraws the
+`escalate`, as any failed content write does, and the error carries
+`withdrawn`; one on the read-back exits 11 and leaves the question open.
+`answer` and `settle`: a read before the write that
 stops on time exits 10 rather than 6,
 as [When a read is slow](#when-a-read-is-slow) says. `render --person owner`:
 a question whose reads stop is named unread and the rest are presented.
@@ -61,8 +64,9 @@ command exits 6 on a timeout, or with the failure's own code (4) on any other
 koto failure, and prints no listing. It never reads that as a question with
 missing content, an unrecorded origin or an unheld dependency. Two of koto's
 own answers put a question under `incomplete`: not found
-(`decision_not_found`), and its refusal to print stored content that doesn't
-match its packet (`invalid_decision` with reason `content_mismatch`).
+(`decision_not_found`) on two reads in a row, and its refusal to print stored
+content that doesn't match its packet (`invalid_decision` with reason
+`content_mismatch`).
 `pending` and `render --person owner` stop this way only on the reads they
 must have; the reads past those degrade the listing instead, as the
 [pending](#shirabe-question-pending) section says.
@@ -170,14 +174,15 @@ before and between them. A session held by more than eight anchors can take
 longer, since at most eight trees are read at once.
 
 `answer` also takes the limit as a flag, `--call-timeout <seconds>`, 1 to 3600,
-ahead of the variable. With the flag, its reads before the write share ten
-times the limit rather than twice (300 seconds at 30). Ten is the most koto
-calls it makes there, with `--in` and `--call` both left off and a question
-handed on once, so each of them can take all of its own. (Each earlier session
-the question was handed on from is one read more, in the same time.) Allow a run
-given 30 seconds this way 470, or 500 with `--unrelated-through`. The retry it
-prints when a read stopped carries the flag, and gives the read that stopped
-longer, because a plain repeat would stop at the same read
+ahead of the variable. With the flag, its reads before the write share eleven
+times the limit rather than twice (330 seconds at 30). Eleven is the most koto
+calls it makes there: `--in` and `--call` are both left off, the question was
+handed on once, and its content isn't found on the first read. So each of them
+can take its whole time limit. (Each earlier session the question was handed on
+from is one read more, in the same time.) Allow a run given 30 seconds this way
+500, or 530 with `--unrelated-through`. The retry it prints when a read stopped
+carries the flag, and gives the read that stopped longer, because a plain
+repeat would stop at the same read
 ([What koto and the retry do](#what-koto-and-the-retry-do)).
 
 It has a variable of its own because `SHIRABE_KOTO_READ_TIMEOUT` is set for one
@@ -233,7 +238,9 @@ no question command and don't read the variable: the pre-action hook keeps its
   turns out to hold nothing, the message says it was removed and that running
   again is safe.
 - **A read after the command had written:** the same, history first.
-- **`raise`, once its `escalate` was recorded:** the message says whether the
+- **`raise`, stopped at its read-back:** it exits 11 and the question is open.
+  Don't raise it again and don't withdraw it.
+- **`raise`, stopped at its content write:** the message says whether the
   `escalate` was withdrawn. If it was, no question is open and raising it again
   is safe. If it couldn't be, the message gives the history to read and the
   `withdraw` to run first.
@@ -289,10 +296,10 @@ has to be asked again. What the retry needs is in it:
   other, it carries `--call-timeout` with three times that limit (3600 at
   most), and `--read-timeout` where you had set one, so the retry works from a
   shell without the variables. The message says how many seconds to allow the
-  retry as printed: 470 after a default run. When the run that stopped had a
+  retry as printed: 500 after a default run. When the run that stopped had a
   limit of 10 seconds or less for one call, it is never more than
   590, so a longer `SHIRABE_KOTO_READ_TIMEOUT` is brought back on the retry to
-  what fits, at the default 460, or 200 when the retry gives each call 30. With
+  what fits, at the default 450, or 170 when the retry gives each call 30. With
   `--unrelated-through` that is one call's time less, since storing what the
   owner typed takes one more call;
 - for `settle`, the identity, the session given or resolved before the stop
@@ -579,6 +586,24 @@ wasn't read. When this machine's own read fails, nothing is recorded.
 The writes come in koto's order: the `escalate` first, then the content, then
 a read-back. When the content write fails, `raise` withdraws the `escalate` it
 just recorded, with a reason naming the failed write, and exits 4.
+
+When the read-back fails, `raise` reads once more, unless the first read ran
+past its time bound. If the content still can't be read, the question is open
+and `raise` exits 11 (`code: raised_unconfirmed`) with its identity. `error`
+also holds its `session` and `id`, and `about` and `key_unchecked` when they
+apply. Don't raise it again: without `--key`, nothing ties the second question
+to the first, so look for the open one with `shirabe question pending` first.
+With `--key`, a second raise is refused and names it. `pending` lists it under
+`unread_questions` until its content can be read. If it's still there later,
+read it again; don't withdraw it for that. `provisional --review` exits 11 the
+same way, and keeps the attempt its question rests on, which `error` names in
+`entry` and `attempt`.
+
+Content that reads back different is withdrawn, with exit 5
+(`code: content_mismatch`). So is content koto refuses to print because it
+doesn't match, content koto answers twice that it doesn't hold, and content
+whose write koto answered without naming the question. The error's `withdrawn`
+is false when the withdrawal failed too, and the question may still be open.
 
 ## `shirabe question pending`
 
@@ -2114,8 +2139,9 @@ as `attempt`. koto 0.55.0 and later refuse a question to a person whose basis
 cites no undecided attempt of the raiser's own run (`attempt_required`); an
 older koto takes the attempt as one more judgment. When koto refuses the
 question, the attempt is reversed, so a retry leaves none behind; if koto
-refuses the reversal too, the error carries `attempt_left` naming it. While
-the review question
+refuses the reversal too, the error carries `attempt_left` naming it. Exit 11
+keeps the attempt: the review question is open and rests on it, and the error
+names it as `attempt`. While the review question
 is open, a second `--review` raises nothing, records no attempt and prints
 the same `identity` with `raised: false`. It is refused (exit 1, nothing
 written) when the entry isn't recorded, isn't a provisional judgment, isn't

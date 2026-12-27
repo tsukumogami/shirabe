@@ -332,8 +332,12 @@ case "$1" in
     *) exit 64 ;;
 esac
 EOF
-# koto answers the question step's open reads: $ST/open.<session>.json when a
-# case wrote one, else no open question. It reads every session's origin as
+# koto answers the question step's open reads: `open --at s` with every
+# person's question from all the $ST/open.*.json, as koto lists them at the
+# session that dispatched the runs, and `open --at` any other session with
+# $ST/open.<session>.json when a case wrote one, else no open question. A
+# session's listing of its decisions is $ST/listing.<session>.json when a case
+# wrote one, else empty. It reads every session's origin as
 # dispatched by the workflow session s, lists for a person the questions
 # waiting on them in every $ST/open.*.json (none when $ST/not-listed exists),
 # and carries a question unless $ST/carry-refused names its decision id (the
@@ -359,6 +363,8 @@ case "$1 $2 $3" in
     "decisions history "*)
         if [ -f "$ST/history.${3##*/}.json" ]; then cat "$ST/history.${3##*/}.json"
         else cat "$ST"/open.*.json | jq -sce --arg q "$3" '[.[].questions[] | select(.identity == $q)][0] | {open: true, addressee, entries: []}'; fi ;;
+    "decisions list "*)
+        if [ -f "$ST/listing.$3.json" ]; then cat "$ST/listing.$3.json"; else echo '{"v":1,"session":"'"$3"'","decisions":[]}'; fi ;;
     "session origin --")
         echo '{"session":"'"$4"'","via":null,"origin":{"state":"dispatched","dispatcher":"s","dispatcher_kind":"workflow"}}' ;;
     "decisions carry --in")
@@ -947,6 +953,57 @@ run_pass
 [ "$RC" = 0 ] && [ "$RES" = done ] && [ "$(entries_for aaaa/000000000004)" = 1 ] \
     && ok "a question recorded while open and answered since keeps its one entry" \
     || bad "a question recorded while open and answered since keeps its one entry" "exit $RC: $OUT $(cat "$ST/entries.json" 2>&1)"
+
+# The next pass over that record, with one entry koto answers with nothing at
+# exit 0. The list is read by the real state-entry.sh, from a koto that holds
+# the entries the stand-in wrote.
+setup_run
+open_q issue_7 aaaa/000000000002 aaaa/000000000004
+echo scan >"$ST/destroy-mode"
+run_pass
+rm "$ST/destroy-mode"
+A1="$RC $(entries_for aaaa/000000000004)"
+mkdir -p "$T/entrykoto"
+cat >"$T/entrykoto/koto" <<'EOF'
+#!/usr/bin/env bash
+case "$1 $2" in
+    "context list") jq -c '[.[] | "record/entries/00000\(.id)"]' "$ST/entries.json" ;;
+    "context get")
+        echo x >>"$ST/entry-reads"
+        [ -f "$ST/entry-empty" ] || jq -c --arg k "${4##*/}" '.[] | select("00000\(.id)" == $k) | {n: .id, stamp: "2026-10-12T15:00:00Z", kind, text}' "$ST/entries.json" ;;
+    *) echo "unexpected: $*" >&2; exit 97 ;;
+esac
+EOF
+chmod +x "$T/entrykoto/koto"
+cp "$P2/state-entry.sh" "$T/state-entry.writes"
+cat >"$P2/state-entry.sh" <<EOF
+#!/usr/bin/env bash
+case " \$* " in *" --list "*) PATH="$T/entrykoto:\$PATH" exec bash "$HERE/state-entry.sh" --scope roadmap --name x --repo acme/widgets "\$@" ;; esac
+exec bash "$T/state-entry.writes" "\$@"
+EOF
+: >"$ST/entry-empty"
+run_pass
+[ "$A1" = "2 1" ] && [ "$RC" = 1 ] && [ -s "$ST/entry-reads" ] && [ "$(jq length "$ST/entries.json")" = 1 ] \
+    && case "$LAST" in "teardown-pass: refused: "*"record/entries/000001 reads back with no entry in it"*) true ;; *) false ;; esac \
+    && ok "an entry that reads back empty refuses the pass, naming its key, and no second entry is written" \
+    || bad "an entry that reads back empty refuses the pass, naming its key, and no second entry is written" "first $A1, exit $RC: $OUT $ERR $(cat "$ST/entries.json")"
+rm "$ST/entry-empty"
+run_pass
+[ "$RC" = 0 ] && [ "$RES" = done ] && [ "$(jq length "$ST/entries.json")" = 1 ] \
+    && ok "  ... and once it reads again the pass is done, with still one entry" \
+    || bad "  ... and once it reads again the pass is done, with still one entry" "exit $RC: $OUT $ERR $(cat "$ST/entries.json")"
+cp "$T/state-entry.writes" "$P2/state-entry.sh"
+
+# A decision file koto names as unreadable in the unit's session, and a pass
+# whose koto listing says so before anything is carried.
+setup_run
+open_q issue_7 aaaa/000000000002 aaaa/000000000004 aaaa/000000000006
+echo '{"v":1,"session":"issue_7","decisions":[{"session":"issue_7","id":"000000000009","status":"unreadable","reason":"integrity","detail":"missing field `kind`"}]}' >"$ST/listing.issue_7.json"
+run_pass
+[ "$RC" = 1 ] && no_removal && [ "$(entries_for aaaa)" = 0 ] && [ -z "$(line_of 'koto decisions carry')" ] \
+    && case "$LAST" in "teardown-pass: refused: a question of the unit wasn't carried: "*"issue_7 (000000000009: missing field \`kind\`)"*) true ;; *) false ;; esac \
+    && ok "a decision file koto can't read refuses the pass, with nothing carried, recorded or removed" \
+    || bad "a decision file koto can't read refuses the pass, with nothing carried, recorded or removed" "exit $RC: $OUT $ERR"
 
 # koto's history says after the carry that it took the question from a person.
 setup_run

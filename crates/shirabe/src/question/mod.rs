@@ -31,6 +31,11 @@
 //!      `not_after_dispatch` or `text_too_long` when the turn doesn't name
 //!      the unit, isn't later than the unit's latest dispatch, or is longer
 //!      than koto takes; its `check` names the case
+//!   10 `answer` or `settle` stopped on a koto read before its write: nothing
+//!      was written and the answer is owed; code `not_recorded`
+//!   11 `raise`, or `provisional --review`: koto stored the question and its
+//!      content couldn't be read back. The question is open, so raising it
+//!      again would make a second one; code `raised_unconfirmed`
 //!
 //! `--in` may be left off any subcommand but `ruling`: the command then
 //! records in, or reads from, the session it resolves for the harness session
@@ -78,6 +83,10 @@ pub const EXIT_NO_PERSON: u8 = 9;
 /// `answer` or `settle` stopped on a koto read before its write: nothing was
 /// written and the answer is owed, with the command that records it.
 pub const EXIT_NOT_RECORDED: u8 = 10;
+/// `raise`, or `provisional --review`: koto stored the question and its
+/// content couldn't be read back. The question is open, so raising it again
+/// would make a second one.
+pub const EXIT_RAISED_UNCONFIRMED: u8 = 11;
 
 /// How long the koto reads before `answer`'s and `settle`'s write may take
 /// together, session resolution included, and `render --person owner`'s
@@ -91,13 +100,14 @@ const READ_BUDGET: koto::Shared = koto::Shared::secs(20);
 /// `answer_owed` prints is. For a typed reply that retry is the last chance
 /// to record it, so every koto call before its write gets the whole time of
 /// one call, and none runs out because the others were slow too. The longest path
-/// makes ten: the version, whether koto takes a deadline, the history, the
-/// owner trust list, the stored content and the prompt header when --call is
-/// left off, the original's history for a question handed on once
-/// ([`held::check`]; each earlier hand-over is one more, in the same time),
-/// and the session list, its hierarchy and the anchor's opening when --in is
-/// left off. A call added before the write has to be counted here.
-const RETRY_READ_BUDGET: koto::Shared = koto::Shared::secs(100);
+/// makes eleven: the version, whether koto takes a deadline, the history, the
+/// owner trust list, the stored content, twice when koto doesn't find it at
+/// first, and the prompt header when --call is left off, the original's
+/// history for a question handed on once ([`held::check`]; each earlier
+/// hand-over is one more, in the same time), and the session list, its
+/// hierarchy and the anchor's opening when --in is left off. A call added
+/// before the write has to be counted here.
+const RETRY_READ_BUDGET: koto::Shared = koto::Shared::secs(110);
 
 /// How long the liveness reads of the walk to a run's dispatcher may take
 /// together ([`dispatcher_walk`]).
@@ -617,7 +627,7 @@ struct AnswerArgs {
     read_timeout: Option<u64>,
     /// How long one koto call of this run may take, in whole seconds (default:
     /// SHIRABE_KOTO_CALL_TIMEOUT, else 10). Given here, the reads before the
-    /// write share ten times it. The retry a not-recorded result prints
+    /// write share eleven times it. The retry a not-recorded result prints
     /// carries this limit, or a longer one when a call it bounds is what
     /// stopped.
     #[arg(long, value_name = "SECONDS", value_parser = clap::value_parser!(u64).range(1..=koto::FLEET_READ_TIMEOUT_MAX_SECS))]
@@ -818,6 +828,13 @@ impl Failure {
         self.extra.insert(key.to_string(), v);
         self
     }
+    /// `error.identity`, left out when it isn't known.
+    fn with_identity(self, known: Option<String>) -> Self {
+        match known {
+            Some(identity) => self.with("identity", json!(identity)),
+            None => self,
+        }
+    }
     fn cause_kind(self, kind: CauseKind) -> Self {
         let kind = match kind {
             CauseKind::Refused => "refused",
@@ -969,7 +986,18 @@ fn report(name: &str, result: Result<Value, Failure>) -> ExitCode {
             for (k, v) in *f.extra {
                 err.insert(k, v);
             }
-            emit(&json!({"v": 1, "error": Value::Object(err)}));
+            let mut out = Map::new();
+            out.insert("v".into(), json!(1));
+            // The question was raised: a caller finds its identity where a
+            // raise that succeeded prints it.
+            if f.exit == EXIT_RAISED_UNCONFIRMED {
+                out.insert(
+                    "identity".into(),
+                    err.get("identity").cloned().unwrap_or(Value::Null),
+                );
+            }
+            out.insert("error".into(), Value::Object(err));
+            emit(&Value::Object(out));
             ExitCode::from(f.exit)
         }
     }
@@ -1003,8 +1031,12 @@ fn with_in(
 /// holds nothing ([`session::discard_unused`]) and say so on the failure as
 /// `anchor_removed`, naming it. After a stopped call the message says so too,
 /// since its advice may be to read that session. A failure in any other
-/// session is returned unchanged.
+/// session is returned unchanged, and so is one that left a question open:
+/// the anchor holds it.
 fn discarded(mut f: Failure, r: &session::Resolved) -> Failure {
+    if f.exit == EXIT_RAISED_UNCONFIRMED {
+        return f;
+    }
     if session::discard_unused(r) {
         if f.exit == EXIT_KOTO_TIMEOUT {
             f.message.push_str(&format!(
@@ -1918,18 +1950,22 @@ enum Stored {
     NeedsNewer(String),
 }
 
-/// A question's stored content. Only koto's own not-found answer makes it
-/// `Missing`, and only its refusal of the content as incomplete makes it the
-/// `Mismatch` the hash check here gives; a koto that did not answer (a
-/// timeout, any other failure) is an error, so a healthy question is never
-/// reported broken during a stall. An empty answer, or one of white space
-/// alone, is an error too ([`Refused::no_answer`]).
+/// A question's stored content. Only koto's own not-found answer, given on two
+/// reads in a row, makes it `Missing`, and only its refusal of the content as
+/// incomplete makes it the `Mismatch` the hash check here gives; a koto that
+/// did not answer (a timeout, any other failure) is an error, so a healthy
+/// question is never reported broken during a stall. An empty answer, or one
+/// of white space alone, is an error too ([`Refused::no_answer`]).
 fn read_stored(identity: &str, packet_want: Option<&str>) -> Result<Stored, Refused> {
     let Some(want) = packet_want else {
         return Ok(Stored::NoPacket);
     };
     let read = ["decisions", "content", "read", "--", identity];
-    match koto::run_raw(&read) {
+    let answer = match koto::run_raw(&read) {
+        Err(r) if r.not_found() => koto::run_raw(&read),
+        first => first,
+    };
+    match answer {
         Ok(bytes) if bytes.iter().all(u8::is_ascii_whitespace) => Err(koto::no_answer(&read)),
         Ok(bytes) => {
             if packet(&bytes) != want {
@@ -2018,6 +2054,23 @@ impl Drop for TempFile {
     }
 }
 
+/// The identity of the question `rec`, a recorded escalate `id`, holds, or
+/// `None` when koto's record gives no session id.
+fn identity_in(rec: &Value, id: &str) -> Option<String> {
+    let sid = rec.pointer("/decision/session/id")?.as_str()?;
+    Some(format!("{sid}/{id}"))
+}
+
+/// How a message names that question.
+fn recorded_as(rec: &Value, id: &str) -> String {
+    identity_in(rec, id).unwrap_or_else(|| format!("<session id>/{id}"))
+}
+
+/// What a message says of a question whose withdrawal failed.
+fn not_withdrawn(named: &str) -> String {
+    format!("the question {named} could not be withdrawn and may still be open: read its history (`koto decisions history {named}`) before raising it again")
+}
+
 /// `raise`'s failure once its escalate `id` was recorded and a later call
 /// failed, with what became of the escalate. A withdrawn one leaves nothing
 /// open, so after a timeout the question can be raised again; one that may
@@ -2026,6 +2079,10 @@ fn cleaned_up(r: &koto::Refused, rec: &Value, in_: &str, id: &str, withdrawn: bo
     let mut f = Failure::koto(r)
         .with("withdrawn", json!(withdrawn))
         .with("id", json!(id));
+    let named = recorded_as(rec, id);
+    if !withdrawn {
+        f = f.with_identity(identity_in(rec, id));
+    }
     let what = r.stopped.as_ref().unwrap_or(&f.message);
     let done = if withdrawn {
         "withdrawn"
@@ -2033,21 +2090,19 @@ fn cleaned_up(r: &koto::Refused, rec: &Value, in_: &str, id: &str, withdrawn: bo
         "left in place and could not be withdrawn"
     };
     let next = match (&r.stopped, withdrawn) {
-        (None, _) => String::new(),
+        (None, true) => String::new(),
+        (None, false) => {
+            f.message = format!("{what}; {}", not_withdrawn(&named));
+            return f;
+        }
         (Some(_), true) => format!(
             ", so no question is open and running the command again is safe. {}",
             koto::give_longer()
         ),
-        (Some(_), false) => {
-            let sid = rec
-                .pointer("/decision/session/id")
-                .and_then(Value::as_str)
-                .unwrap_or("<session id>");
-            format!(
-                ": read its history (`koto decisions history {sid}/{id}`) first, and while it is open withdraw it (`shirabe question withdraw {sid}/{id} --in {in_} --reason <why>`) before raising the question again. {}",
-                koto::give_longer()
-            )
-        }
+        (Some(_), false) => format!(
+            ": read its history (`koto decisions history {named}`) first, and while it is open withdraw it (`shirabe question withdraw {named} --in {in_} --reason <why>`) before raising the question again. {}",
+            koto::give_longer()
+        ),
     };
     f.message = format!("{what}; the escalate {id} was {done}{next}");
     f
@@ -2159,7 +2214,7 @@ fn raise(a: &RaiseArgs, in_: &str) -> Result<Value, Failure> {
         }
     }
 
-    let mut out = record_question_with(
+    let mut raised = record_question_with(
         in_,
         &content,
         &recipient,
@@ -2167,27 +2222,97 @@ fn raise(a: &RaiseArgs, in_: &str) -> Result<Value, Failure> {
         basis.as_deref(),
         a.state.as_deref(),
         &extra,
-    )?;
-    if let Some(l) = &about {
-        out["about"] = json!(l.url());
+    );
+    // What the output holds past the question itself, whether its content was
+    // confirmed or not: either way the question is open.
+    let out = match &mut raised {
+        Ok(out) => out.as_object_mut(),
+        Err(f) if f.exit == EXIT_RAISED_UNCONFIRMED => Some(&mut *f.extra),
+        Err(_) => None,
+    };
+    if let Some(out) = out {
+        if let Some(l) = &about {
+            out.insert("about".into(), json!(l.url()));
+        }
+        if let Some(words) = key_unchecked {
+            out.insert("key_unchecked".into(), json!(words));
+        }
+        // Known here from the start, so no listing on this machine reads koto
+        // for it.
+        if let Some(identity) = out.get("identity").and_then(Value::as_str) {
+            about::keep(
+                identity,
+                &about.map_or(about::Reference::None, about::Reference::Named),
+            );
+        }
     }
-    if let Some(words) = key_unchecked {
-        out["key_unchecked"] = json!(words);
+    raised
+}
+
+/// What reading a question's content back right after its write showed.
+enum ReadBack {
+    /// The bytes that were written.
+    Same,
+    /// koto answered, and what it holds isn't what was written: other bytes,
+    /// its refusal of the content as incomplete, or not found on both reads.
+    /// A write whose answer names no question counts here too.
+    Different,
+    /// koto gave no answer to go by, for the reason held.
+    Unread(Refused),
+}
+
+/// Read `identity`'s content back and compare it with `stored`. A read that
+/// failed is made once more, unless it was stopped at its time bound: a second
+/// one would only double the wait. Not found counts only when both reads say
+/// it, since koto has just confirmed the write.
+fn read_back(identity: &str, stored: &[u8]) -> ReadBack {
+    let argv = ["decisions", "content", "read", "--", identity];
+    let read = || match koto::run_raw(&argv) {
+        Ok(b) if b.iter().all(u8::is_ascii_whitespace) => Err(koto::no_answer(&argv)),
+        r => r,
+    };
+    let compare = |b: Vec<u8>| {
+        if b == stored {
+            ReadBack::Same
+        } else {
+            ReadBack::Different
+        }
+    };
+    let first = match read() {
+        Ok(b) => return compare(b),
+        Err(r) if r.content_mismatch() => return ReadBack::Different,
+        Err(r) if r.timed_out() => return ReadBack::Unread(r),
+        Err(r) => r,
+    };
+    match read() {
+        Ok(b) => compare(b),
+        Err(r) if r.content_mismatch() => ReadBack::Different,
+        Err(r) if r.not_found() && first.not_found() => ReadBack::Different,
+        // Not found on this read alone is no reason to give: the other is.
+        Err(r) if r.not_found() => ReadBack::Unread(first),
+        Err(r) => ReadBack::Unread(r),
     }
-    // Known here from the start, so no listing on this machine reads koto
-    // for it.
-    if let Some(identity) = out.get("identity").and_then(Value::as_str) {
-        about::keep(
-            identity,
-            &about.map_or(about::Reference::None, about::Reference::Named),
-        );
-    }
-    Ok(out)
+}
+
+/// `raise`'s failure for a question koto stored and whose content couldn't be
+/// read back: it is open, and the caller has to know that from the message
+/// alone, since raising it again would make a second question.
+fn raised_unconfirmed(r: &Refused, identity: &str, in_: &str, id: &str) -> Failure {
+    let why = r.stopped.as_ref().unwrap_or(&r.error);
+    Failure::new(
+        EXIT_RAISED_UNCONFIRMED,
+        "raised_unconfirmed",
+        format!("the question {identity} is open, but the content koto stored for it could not be read back, so it is not confirmed ({why}); do not raise it again: `shirabe question pending --in {in_}` lists it, as unread until its content can be read"),
+    )
+    .with("identity", json!(identity))
+    .with("session", json!(in_))
+    .with("id", json!(id))
 }
 
 /// Record a validated question as an escalate in `in_` and store its
-/// content once, read back and compared. A failed write or read-back
-/// withdraws the escalate. Shared by `raise` and `provisional --review`.
+/// content once, read back and compared. A failed write withdraws the
+/// escalate, and so does content that reads back different. One whose content
+/// can't be read back stays open ([`raised_unconfirmed`]). Shared by `raise` and `provisional --review`.
 /// `extra` holds further flags for the escalate: a raise's key and link,
 /// and a review's `--basis` naming the judgment it reviews.
 fn record_question_with(
@@ -2245,11 +2370,18 @@ fn record_question_with(
             &id,
             "shirabe question raise could not stage the content for koto",
         );
+        let named = recorded_as(&rec, &id);
+        let done = if withdrawn {
+            "the question was withdrawn".to_string()
+        } else {
+            not_withdrawn(&named)
+        };
         Failure::new(
             EXIT_KOTO_REFUSED,
             "content_write",
-            format!("the content could not be staged for koto ({e}); the question was withdrawn"),
+            format!("the content could not be staged for koto ({e}); {done}"),
         )
+        .with_identity(identity_in(&rec, &id))
         .with("withdrawn", json!(withdrawn))
     })?;
     let path = file.0.to_string_lossy().to_string();
@@ -2275,27 +2407,43 @@ fn record_question_with(
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
-    let back = koto::run_raw(&["decisions", "content", "read", "--", &identity]);
-    if let Err(r) = &back {
-        if r.timed_out() {
-            // A timeout after the escalate was recorded takes the cleanup path
-            // a failed content write takes: withdraw it, so no listing shows a
-            // question whose content was never confirmed.
-            let withdrawn = withdraw(
-                in_,
-                &id,
-                "reading the stored content back timed out, so the question was withdrawn",
-            );
-            return Err(cleaned_up(r, &rec, in_, &id, withdrawn));
+    // A write that named no question isn't a confirmed one.
+    let back = if identity.is_empty() {
+        ReadBack::Different
+    } else {
+        read_back(&identity, &stored)
+    };
+    match back {
+        ReadBack::Same => {}
+        ReadBack::Unread(r) => return Err(raised_unconfirmed(&r, &identity, in_, &id)),
+        ReadBack::Different => {
+            let (known, what, why) = if identity.is_empty() {
+                (
+                    identity_in(&rec, &id),
+                    "is not confirmed: koto's answer to the write names no question",
+                    "koto's answer to the content write named no question",
+                )
+            } else {
+                (
+                    Some(identity),
+                    "does not read back as written",
+                    "the stored content did not read back as written",
+                )
+            };
+            let named = known.clone().unwrap_or_else(|| recorded_as(&rec, &id));
+            let withdrawn = withdraw(in_, &id, why);
+            let done = if withdrawn {
+                "the question was withdrawn".to_string()
+            } else {
+                not_withdrawn(&named)
+            };
+            return Err(Failure::unpresentable(
+                "content_mismatch",
+                format!("the content koto stored for {named} {what}; {done}"),
+            )
+            .with_identity(known)
+            .with("withdrawn", json!(withdrawn)));
         }
-    }
-    if back.as_deref().ok() != Some(stored.as_slice()) {
-        let withdrawn = withdraw(in_, &id, "the stored content did not read back as written");
-        return Err(Failure::unpresentable(
-            "content_mismatch",
-            format!("the content koto stored for {identity} does not read back as written; the question was {}", if withdrawn { "withdrawn" } else { "left in place" }),
-        )
-        .with("identity", json!(identity)));
     }
     let mut out = Map::new();
     out.insert("v".into(), json!(1));
@@ -6719,7 +6867,7 @@ mod tests {
     fn every_shared_limit_grows_with_one_calls() {
         for (name, limit, default, at_30) in [
             ("answer, settle, render --person", &READ_BUDGET, 20, 60),
-            ("answer --call-timeout", &RETRY_READ_BUDGET, 100, 300),
+            ("answer --call-timeout", &RETRY_READ_BUDGET, 110, 330),
             ("pending", &LISTING_BUDGET, 20, 60),
             ("the dispatcher walk", &WALK_BUDGET, 10, 30),
             ("recheck", &ASKS_BUDGET, 10, 30),
@@ -6751,8 +6899,8 @@ mod tests {
         let secs = Duration::from_secs;
         let retry = |now, call, given| answer_retry_secs(secs(now), secs(call), given, false);
         // After a default run, by which read stopped.
-        assert_eq!(retry(10, 30, None), (80, 470));
-        assert_eq!(retry(10, 10, Some(320)), (320, 450));
+        assert_eq!(retry(10, 30, None), (80, 500));
+        assert_eq!(retry(10, 10, Some(320)), (320, 460));
         for now in 1..=10 {
             // Another read stopped, then the combined one with the limit
             // carried, each beside the longest combined read.
@@ -6769,9 +6917,9 @@ mod tests {
         // At nine the retry can't carry all 540, and the message names what
         // it does carry.
         let (read, _) = retry(9, 9, Some(540));
-        assert_eq!(read, 473);
+        assert_eq!(read, 464);
         let of = |had| ReadTime { had, retry: read }.advice();
-        assert!(of(140).contains("473 seconds instead of 140"));
+        assert!(of(140).contains("464 seconds instead of 140"));
         assert!(of(530).contains("only if koto is quicker"));
     }
 

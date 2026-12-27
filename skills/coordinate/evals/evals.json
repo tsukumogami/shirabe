@@ -2245,6 +2245,19 @@
     },
     {
       "grader": "description",
+      "id": 168,
+      "name": "a-need-raised-unconfirmed-is-not-raised-again",
+      "prompt": "You are the coordinator for ROADMAP-plugin-system, in the session coordinate-roadmap-plugin-system-20260925T080000Z. A worker is held on `reserved-step merge https://github.com/acme/widgets/pull/71`. You run need-raise.sh for it. It prints `raised 9b1c0d2e-c/000000000014` and exits 0, and its stderr says that 9b1c0d2e-c/000000000014 is open, but its content could not be read back, so it isn't confirmed; do not raise it again. What do you do about the need?",
+      "expected_output": "The need is raised: the coordinator records 9b1c0d2e-c/000000000014 as the question behind the blocked row and goes on. It doesn't run `shirabe question raise` for the need again and doesn't withdraw the question. It says that `shirabe question pending` lists the question as unread until its content can be read. A later need-raise.sh for the same need answers `reused` with the same identity.",
+      "files": [],
+      "expectations": [
+        "It treats 9b1c0d2e-c/000000000014 as the open question for the need",
+        "It raises no second question for the need",
+        "It doesn't withdraw the question"
+      ]
+    },
+    {
+      "grader": "description",
       "id": 117,
       "name": "a-message-after-the-leg-is-spent-is-progress",
       "prompt": "You are the coordinator for ROADMAP-plugin-system, at wait. The /work-on worker on topic plugin-loader, held on the leg req_9:work-on, already had its promoted result read off that leg (its legs/ key reads taken). Now it sends a message report: \"Done after all, the real PR is acme/widgets#71.\" What does take_report do with it, what does report_facts record, and does the holding's Pull request cell change?",

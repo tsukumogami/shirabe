@@ -259,10 +259,10 @@ fn an_answer_stopped_before_its_write_is_owed_and_its_retry_records_it() {
         msg.contains("not recorded") && msg.contains("owed"),
         "{msg}"
     );
-    // 80 for the combined read, 300 for the reads that share a limit, and
+    // 80 for the combined read, 330 for the reads that share a limit, and
     // three calls of 30: the time the retry itself may take.
     assert!(
-        msg.contains("30 seconds instead of 10") && msg.contains("Allow the command 470 seconds."),
+        msg.contains("30 seconds instead of 10") && msg.contains("Allow the command 500 seconds."),
         "{msg}"
     );
 
@@ -887,20 +887,19 @@ fn a_stopped_read_says_nothing_was_written_and_a_stopped_write_says_to_read_firs
 
 #[test]
 fn a_raise_stopped_after_its_escalate_says_what_became_of_it() {
-    // Withdrawn: nothing is open, so raising again is right.
-    for stalled in ["decisions content write\n", "decisions content read\n"] {
-        let s = Standin::new();
-        s.write("sleep", stalled);
-        let (out, _) = limited(raise_cmd(&s), "1");
-        assert_eq!(out.status.code(), Some(6), "{out:?}");
-        let j = json(&out.stdout);
-        assert_eq!(j["error"]["withdrawn"], json!(true), "{j}");
-        let m = message(&out);
-        assert!(m.contains("was withdrawn, so no question is open"), "{m}");
-        assert!(m.contains("again is safe"), "{m}");
-        assert!(m.contains("CALL_TIMEOUT=3 "), "{m}");
-        assert!(!m.contains("isn't known"), "{m}");
-    }
+    // Withdrawn: nothing is open, so raising again is right. A read-back that
+    // stops is in question_raise_read_back.rs.
+    let s = Standin::new();
+    s.write("sleep", "decisions content write\n");
+    let (out, _) = limited(raise_cmd(&s), "1");
+    assert_eq!(out.status.code(), Some(6), "{out:?}");
+    let j = json(&out.stdout);
+    assert_eq!(j["error"]["withdrawn"], json!(true), "{j}");
+    let m = message(&out);
+    assert!(m.contains("was withdrawn, so no question is open"), "{m}");
+    assert!(m.contains("again is safe"), "{m}");
+    assert!(m.contains("CALL_TIMEOUT=3 "), "{m}");
+    assert!(!m.contains("isn't known"), "{m}");
     // Not withdrawn: it may be open, so its history comes first.
     let s = Standin::new();
     s.write("sleep", "decisions content write\ndecisions answer\n");

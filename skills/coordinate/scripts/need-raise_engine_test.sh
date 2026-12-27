@@ -6,6 +6,8 @@
 #     what happens next, which `render --need` offers;
 #   - its key is stable: the same blocker raised again reuses the one open
 #     question, and two different blockers never share one;
+#   - a question left open with its content not confirmed is reported raised,
+#     and a second run reuses it, whether its content can be read by then or not;
 #   - the teardown row of #2667 and the forced `--to` and refused host
 #     change of #2633 are each raised, listed under `needs`, and the table's
 #     row names the question pending lists;
@@ -128,6 +130,36 @@ TMPDIR="$TD" raise --need-file "$T/outside/need" > /dev/null; RC="$RC $?"
 TMPDIR="$TD" raise --need "$FV2" --need-file "$TD/need" > /dev/null; RC="$RC $?"
 TMPDIR="$TD" raise --need-file "" > /dev/null; RC="$RC $?"
 eq "--need-file refuses a symlink, a directory, a file outside TMPDIR, --need beside it and an empty path" "64 64 64 64 64" "$RC"
+
+# --- a need whose content can't be read back ------------------------------------
+# koto, answering every content read with nothing while $T/unread exists.
+REAL_KOTO=$(command -v koto)
+mkdir -p "$T/kbin" || exit 1
+cat > "$T/kbin/koto" <<EOF
+#!/usr/bin/env bash
+if [ -e "$T/unread" ] && [ "\${1:-} \${2:-} \${3:-}" = "decisions content read" ]; then exit 0; fi
+exec "$REAL_KOTO" "\$@"
+EOF
+chmod 755 "$T/kbin/koto"
+unread_raise() { PATH="$T/kbin:$PATH" raise "$@"; }
+UNREAD="reserved-step teardown https://github.com/acme/widgets/pull/15"
+KU=$(. "$HERE/need-lib.sh"; need_key "$UNREAD")
+: > "$T/unread"
+RU=$(unread_raise --need "$UNREAD"); RC=$?
+IDU=${RU#raised }
+[ "$RC" = 0 ] && [ "${RU%% *}" = raised ] && [ -n "$IDU" ] && grep -qF "$IDU is open, but its content could not be read back" "$T/raise.err" \
+    && ok "a need whose content can't be read back is raised, and stderr says it isn't confirmed" \
+    || bad "a need whose content can't be read back is raised" "exit $RC [$RU]: $(cat "$T/raise.err")"
+RU2=$(unread_raise --need "$UNREAD"); RC=$?
+eq "  ... a second run while it can't be read reuses it" "0 reused $IDU" "$RC $RU2"
+grep -qF "withdrew" "$T/raise.err" && bad "  ... and withdraws nothing" "$(cat "$T/raise.err")" || ok "  ... and withdraws nothing"
+PU=$(PATH="$T/kbin:$PATH" pending)
+jq -e --arg q "$IDU" '([(.unread_questions // [])[] | select(.identity == $q)] | length) == 1 and ([(.incomplete // [])[] | select(.identity == $q)] | length) == 0' <<< "$PU" > /dev/null \
+    && ok "  ... pending lists it as unread, not as incomplete" || bad "  ... pending lists it as unread, not as incomplete" "$PU"
+rm -f "$T/unread"
+RU3=$(unread_raise --need "$UNREAD"); RC=$?
+eq "  ... a run once it can be read reuses it" "0 reused $IDU" "$RC $RU3"
+eq "  ... and pending then lists that one need under its key" "$IDU" "$(pending | jq -r --arg k "$KU" '[.needs[] | select(.key == $k) | .identity] | join(" ")')"
 
 # --- a need raised before needs carried options --------------------------------
 # Stored the old way under the need's own key, with no options: koto would

@@ -38,7 +38,9 @@
 # and nothing was raised. An open question under the key that was raised before
 # needs carried options (pending lists it `unanswerable`, since koto would
 # refuse any answer to it) is withdrawn and raised again with its options:
-# `raised <the new identity>`, with the withdrawal said on stderr.
+# `raised <the new identity>`, with the withdrawal said on stderr. A question
+# raised with its content not confirmed (raise exits 11, naming it) is open, so
+# it is `raised <identity>` too, and stderr says it isn't confirmed.
 # Exit codes: 0 one of those; 1 the need is not in the grammar, or reads as a
 # decision; 2 the raise failed, its message on stderr; 64 usage. shirabe is SHIRABE_BIN when set, the one on PATH else.
 set -uo pipefail
@@ -158,6 +160,16 @@ raise() {
     ID=$(printf '%s' "$OUT" | jq -r '.identity // empty | strings' 2> /dev/null)
     OPEN=$(printf '%s' "$OUT" | jq -r 'select(.error.field == "key") | .error.open // empty | strings' 2> /dev/null)
 }
+# was_raised: the last raise left a question open under ID. Exit 11 did too:
+# its content couldn't be read back, and raising it again would be a mistake.
+was_raised() {
+    [ -n "$ID" ] || return 1
+    case "$RC" in
+        0) return 0 ;;
+        11) echo "$PROG: $ID is open, but its content could not be read back, so it isn't confirmed; do not raise it again" >&2 ;;
+        *) return 1 ;;
+    esac
+}
 # stamped <identity>: the first re-check, which stamps it confirmed open
 # (or withdraws it, met since the check above). Best effort: a failed
 # re-check leaves it unstamped, and render checks it before any prompt.
@@ -165,7 +177,7 @@ stamped() {
     "$SHIRABE" question recheck "$1" --in "$SESSION" > /dev/null 2>&1 < /dev/null || true
 }
 raise
-if [ "$RC" -eq 0 ] && [ -n "$ID" ]; then
+if was_raised; then
     stamped "$ID"
     echo "raised $ID"; exit 0
 fi
@@ -193,7 +205,7 @@ if [ -n "$OPEN" ]; then
     fi
     WITHDRAWN=$OPEN
     raise
-    if [ "$RC" -eq 0 ] && [ -n "$ID" ]; then
+    if was_raised; then
         echo "$PROG: withdrew $WITHDRAWN, raised before needs carried options, and raised it again with them" >&2
         stamped "$ID"
         echo "raised $ID"; exit 0
