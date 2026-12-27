@@ -52,7 +52,8 @@ case "$route" in
     repos/acme/widgets/actions/runs\?head_sha=*) f=runs ;;
     repos/acme/widgets/actions/runs/*/jobs\?filter=all\&per_page=100) f=${route#*/actions/runs/}; f=jobs-${f%%/*} ;;
     repos/acme/widgets/branches/main) f=branch ;;
-    repos/acme/widgets/rules/branches/main) f=rules ;;
+    repos/acme/widgets/branches/next) f=branch-next ;;
+    repos/acme/widgets/rules/branches/main | repos/acme/widgets/rules/branches/next) f=rules ;;
     *) echo "gh stand-in: no such route $route" >&2; exit 9 ;;
 esac
 echo "$f" >> "$F/calls"
@@ -86,6 +87,8 @@ jobs() {
               html_url: "https://github.com/acme/widgets/actions/runs/\($i)/job/\($i * 100 + $k)"})
         | {total_count: length, jobs: .}' > "$F/jobs-$i.json"
 }
+# none <run id>: a whole answer that lists no job.
+none() { echo '{"total_count": 0, "jobs": []}' > "$F/jobs-$1.json"; }
 # statuses <context=state>...
 statuses() {
     if [ $# -eq 0 ]; then echo '{"total_count": 0, "statuses": []}' > "$F/status.json"; return; fi
@@ -211,18 +214,29 @@ eq "  ... and so does a pull request that names none" "2 unreadable the required
 fail runs "$DENIED"
 eq "  ... whose refused runs are still a refusal" "2 gh-exit-1,http-403" "$(rm -rf "$T/state"; rd)"
 
+echo "== when it finished =="
+latest() { rd > /dev/null; cut -f5 "$T/d/cr.row"; }
+green; eq "a finish is dated by its latest job" "2026-12-01T10:00:00Z" "$(latest)"
+fresh; runs "$(run 1 7 completed success 00)" "$(run 2 8 completed failure 00)"; jobs 1 build=success; none 2
+eq "a red run with no job by its own last change" "2026-12-01T10:01:30Z" "$(latest)"
+
 echo "== jobs GitHub leaves incomplete =="
-# none <run id>: a whole answer that lists no job. unended <run id> <job>: that
+# unended <run id> <job>: that
 # job has finished with no conclusion. just_now: the runs changed just now.
-none() { echo '{"total_count": 0, "jobs": []}' > "$F/jobs-$1.json"; }
 unended() { jq -c --arg n "$2" '(.jobs[] | select(.name == $n)).conclusion = null' "$F/jobs-$1.json" > "$T/k" && cp "$T/k" "$F/jobs-$1.json"; }
-just_now() { jq -c '.workflow_runs[].updated_at = (now | todate)' "$F/runs.json" > "$T/k" && cp "$T/k" "$F/runs.json"; }
+just_now() { changed 0; }
+# changed <seconds>: the runs changed that long ago.
+changed() { jq -c --argjson s "$1" '.workflow_runs[].updated_at = (now - $s | floor | todate)' "$F/runs.json" > "$T/k" && cp "$T/k" "$F/runs.json"; }
 kept_answer() { jq -c 'has("joined")' "$KEPT"; }
 green; none 1
 eq "a green run that lists no job is unreadable, never passed" "2 unreadable the jobs of wf7" "$(rd) $(unread)"
 eq "  ... and not kept" "false" "$(kept_answer)"
 just_now
 eq "  ... and read again while the run has just finished" "1 shape" "$(rd)"
+changed 540
+eq "  ... nine minutes after its last change still" "1 shape" "$(rd)"
+changed 660
+eq "  ... but not after eleven" "2 unreadable" "$(rd)"
 jobs 1 build=success
 eq "  ... until the job is there" "0 final passed" "$(rd)"
 green; required build; unended 1 build
@@ -242,6 +256,28 @@ both "a run whose jobs were all skipped is a finish" "0 final passed"
 fresh; runs "$(run 1 7 completed skipped 00)"; jobs 1 build=skipped docs=skipped
 both "  ... and so is one GitHub calls skipped as a whole" "0 final passed"
 
+green; runs "$(run 1 7 completed success 00 2)"; jobs 1 build=failure; just_now
+eq "a job list behind a re-run is read again, never a failure" "1 shape" "$(rd)"
+jobs 1 build=failure build=success@2
+eq "  ... until the re-run's jobs are there" "0 final passed" "$(rd)"
+jobs 1 build=failure; rm -rf "$T/state"; changed 660
+eq "  ... and judged as it stands after ten minutes" "0 final failed build" "$(rd)"
+
+echo "== a head with no run and no status =="
+# quiet <seconds>: the pull request last changed that long ago.
+quiet() { jq -c --argjson s "$1" '.updated_at = (now - $s | floor | todate)' "$F/pr.json" > "$T/k" && cp "$T/k" "$F/pr.json"; }
+fresh; required cla/external; quiet 540
+eq "it is open at first, though another app's check is required" "0 open passed" "$(rd)"
+eq "  ... with no rule asked for" "pr checks runs status" "$(calls)"
+quiet 660
+eq "  ... and unreadable once nothing changed for ten minutes" "2 unreadable cla/external" "$(rd) $(unread)"
+rd > /dev/null; eq "  ... which is kept" "pr runs status" "$(calls)"
+runs "$(run 1 7 in_progress - 00)"
+eq "  ... until a run starts" "0 open passed" "$(rd)"
+fresh; quiet 660
+eq "with no check required it stays open" "0 open passed" "$(rd)"
+rd > /dev/null; eq "  ... at three requests" "pr runs status" "$(calls)"
+
 echo "== the requests, and what is kept =="
 green
 rd > /dev/null
@@ -259,6 +295,9 @@ runs "$(run 1 7 completed success 00 3)" "$(run 2 8 completed skipped 00)"; jobs
 eq "  ... and one that passed turns it green again" "0 final passed" "$(rd)"
 statuses ext/ci=error
 eq "a new status is read afresh" "0 final failed ext/ci" "$(rd)"
+green; required other; mv "$F/branch.json" "$F/branch-next.json"; required; rd > /dev/null
+jq -c '.base.ref = "next"' "$F/pr.json" > "$T/k" && cp "$T/k" "$F/pr.json"
+eq "a new base branch is read afresh, with its own required checks" "2 unreadable other" "$(rd) $(unread)"
 green; rd > /dev/null
 jq -c '.at -= 3601' "$KEPT" > "$T/k" && cp "$T/k" "$KEPT"; rd > /dev/null
 eq "a result over an hour old is read again" "pr runs status jobs-1 branch rules" "$(calls)"

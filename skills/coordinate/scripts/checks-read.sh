@@ -121,7 +121,14 @@
 #     (cr_holes). For ten minutes after the run's last change (CR_SETTLE) the
 #     read is one a later read may get past, CR_DETAIL `shape`; from then on
 #     the head is `unreadable`, as for a required check. Neither is kept. A
-#     red run fails without it, and a skipped run may list nothing;
+#     red run fails without it, and a skipped run may list nothing. A list
+#     that holds no job of the run's latest attempt is behind a re-run: for
+#     the same ten minutes it is `shape` whatever it says, and after them it
+#     is judged as it stands;
+#   - a head with no run and no status is open, as with no check run. Once the
+#     pull request hasn't changed for CR_SETTLE seconds the required checks
+#     are read, and one that nothing answers makes it `unreadable`: another
+#     app may have reported it as a check run;
 #   - the latest completion time is the latest among the jobs that were read
 #     and the statuses, so a failure's can be earlier than check runs give. A
 #     run that ended red with no job read, a replaced one included, counts
@@ -195,7 +202,9 @@
 # CR_GH to its deadline-bound runner, which writes no headers, so there
 # cr_quota goes by the status and the message alone. A 403 that only its
 # headers show to be a used-up quota is then a refused read to checks_facts,
-# and on the workflow runs a head left failed.
+# and on the workflow runs a head left failed. On the check runs it takes the
+# fallback, whose requests meet the same quota; if they are answered, so is the
+# head, and check runs aren't asked for again for an hour.
 #
 # CR_BOUND, empty by default, names a function cr_gh runs gh through, as
 # `"$CR_BOUND" gh <args>`: wait-watch.sh's puts a deadline on the call. A call
@@ -214,7 +223,8 @@ CR_BOUND=${CR_BOUND:-}
 RE_CHECKS_DETAIL='^(gh-exit-([0-9]{1,3}|x)(,http-[0-9]{3})?|pattern|unreadable)$'
 # How long, in seconds, what was read without check runs is kept.
 CR_KEEP=3600
-# How long, in seconds after a run's last change, its jobs may be incomplete.
+# How long, in seconds after a run's last change, its jobs may be incomplete,
+# and after a pull request's last change, its head may have no run yet.
 CR_SETTLE=600
 # The GitHub Actions app's id on github.com, which a required check can name.
 CR_ACTIONS_APP=15368
@@ -374,7 +384,7 @@ cr_keep() {
         || echo "${PROG:-checks-read}: could not keep what was read in $CR_MEMO; the next read asks again" >&2
 }
 
-# cr_jobs <repo> <dir>: read the jobs of each run whose id is in <dir>/cr.ids
+# cr_jobs <repo> <dir> <now>: read the jobs of each run whose id is in <dir>/cr.ids
 # and add them, in the shape of check runs, to <dir>/cr.shaped. Every attempt
 # is asked for (GitHub's latest-attempt filter answers HTTP 502 often), and
 # each name keeps its entries from its highest attempt. A job no attempt ever
@@ -382,7 +392,7 @@ cr_keep() {
 # passed. board-verdict.sh has the rule in full; it, work-on's pr-checks.sh
 # and this one are kept in step. An HTTP 5xx is asked once more.
 cr_jobs() {
-    local repo=$1 dir=$2 id rc
+    local repo=$1 dir=$2 now=$3 id rc
     while read -r id; do
         "$CR_GH" "$dir/cr.jobs" api --method GET --paginate "repos/$repo/actions/runs/$id/jobs?filter=all&per_page=100" || {
             cr_fail "$dir/cr.jobs"; rc=$?
@@ -390,11 +400,14 @@ cr_jobs() {
             "$CR_GH" "$dir/cr.jobs" api --method GET --paginate "repos/$repo/actions/runs/$id/jobs?filter=all&per_page=100" \
                 || { cr_fail "$dir/cr.jobs"; return; }
         }
-        jq -c -s --argjson id "$id" --slurpfile flows "$dir/cr.flows" "$(cat "$HERE/runs-superseded.jq")$CR_DEFS"'
+        jq -c -s --argjson id "$id" --argjson now "$now" --argjson settle "$CR_SETTLE" --slurpfile flows "$dir/cr.flows" "$(cat "$HERE/runs-superseded.jq")$CR_DEFS"'
             listed(.jobs) as $all
             | ($flows[0].workflow_runs[] | select(.id == $id)) as $r
             | if all($all[]; (.id | type) == "number" and all(.name, .status; type == "string")
                              and ((.run_attempt // 1) | type) == "number") then . else bad end
+            # A re-run whose jobs the list does not hold yet.
+            | if ($all | length) > 0 and ([$all[] | .run_attempt // 1] | max) < ($r.run_attempt // 1)
+                 and ($r.updated_at | try fromdateiso8601 catch 0) > $now - $settle then bad else . end
             | (reduce $all[] as $j ({}; .[$j.name] = ([(.[$j.name] // 0), ($j.run_attempt // 1)] | max))) as $top
             | ($r.conclusion == "success" and ([$all[] | .run_attempt // 1] | max) == $r.run_attempt
                and any($all[]; (.run_attempt // 1) == $r.run_attempt and .status == "completed" and .conclusion == "success")) as $passed
@@ -471,7 +484,7 @@ cr_unknown() { jq -nc --arg b "${1:-the base branch}" '[{name: "the required che
 # finished, so none is still to come.
 cr_unanswered() {
     jq -c --argjson app "$CR_ACTIONS_APP" --slurpfile j "$1/cr.joined" --slurpfile st "$1/cr.status" '
-        $j[0].names as $jobs | [$st[].statuses[].context] as $ctx
+        ($j[0].names // []) as $jobs | [$st[].statuses[].context] as $ctx
         | [.[] | . as $q | select((($q.app == null or $q.app == $app) and ($jobs | index([$q.name])) != null
                                    or $q.app == null and ($ctx | index([$q.name])) != null) | not) | .name] | unique' \
         "$1/cr.req" > "$1/cr.unreadable.json" 2> /dev/null || { CR_DETAIL=shape; return 1; }
@@ -550,13 +563,19 @@ cr_from_runs() {
                 | $stand[] | select(.conclusion != "startup_failure")
                 | select((key as $k | $reds | index([$k]) != null) == ($stage == "red")) | .id' "$dir/cr.flows" > "$dir/cr.ids" 2> /dev/null \
                 || { CR_DETAIL=shape; return 1; }
-            cr_jobs "$repo" "$dir" || return
+            cr_jobs "$repo" "$dir" "$now" || return
             cr_judge "$dir" "$head" || return
             [ "$(jq -r '.row | split("\t") | .[2:4] | join(" ")' "$dir/cr.joined")" = "final passed" ] || break
         done
         echo '[]' > "$dir/cr.unreadable.json"
         case "$(jq -r '.row | split("\t") | .[2:4] | join(" ")' "$dir/cr.joined")" in
-            open*) return 0 ;;
+            open*)
+                # Nothing at the head, and nothing new for a while: a check
+                # only a check run could answer may be all it has.
+                jq -e --argjson now "$now" --argjson settle "$CR_SETTLE" --slurpfile f "$dir/cr.flows" --slurpfile st "$dir/cr.status" '
+                    ($f[0].workflow_runs | length) == 0 and all($st[]; .statuses | length == 0)
+                    and (.updated_at | try fromdateiso8601 catch $now) <= $now - $settle' "$dir/cr.pr" > /dev/null 2>&1 || return 0
+                cr_required "$repo" "$base" "$dir" && cr_unanswered "$dir" || return ;;
             "final passed")
                 cr_holes "$dir" "$now" || return
                 cr_required "$repo" "$base" "$dir" && cr_unanswered "$dir" || return
@@ -564,7 +583,7 @@ cr_from_runs() {
                     # A skipped run's job answers for a required check too.
                     jq -r '.workflow_runs[] | select(.conclusion == "skipped") | .id' "$dir/cr.flows" > "$dir/cr.ids"
                     if [ -s "$dir/cr.ids" ]; then
-                        cr_jobs "$repo" "$dir" && cr_judge "$dir" "$head" && cr_holes "$dir" "$now" && cr_unanswered "$dir" || return
+                        cr_jobs "$repo" "$dir" "$now" && cr_judge "$dir" "$head" && cr_holes "$dir" "$now" && cr_unanswered "$dir" || return
                     fi
                 fi ;;
         esac

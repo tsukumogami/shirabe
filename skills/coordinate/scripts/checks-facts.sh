@@ -70,7 +70,7 @@
 # pull request, the line's head and the head read, the result, the
 # signature, whether the ready report is on record, the failed checks, the
 # line's detail and the read's (`gh-exit-<n>[,http-<code>]`, never gh's
-# message, or `unreadable`), the required checks that couldn't be read, the
+# message, or `unreadable`), the checks that couldn't be read, the
 # need (refused only), the message, the reason, and
 # `unreadable_counts`, a count of unreadable verdicts per finish (keyed by
 # the line's `<owner>/<repo>#<number> <head> <result>`, `error` in place of
@@ -88,10 +88,13 @@
 # unreadable for one finish whose signature this run could read appends
 # `<signature> given-up` there instead, so a GitHub read that fails only here
 # stops costing the manager a turn on every arming; the silence check or the
-# worker's next report brings the holding back. A required check this token
-# can't read is given up at once, under the head's refusal signature: another
-# read of the head would say the same, and a later refusal at that head isn't
-# asked about either. stale and closed append
+# worker's next report brings the holding back. A head read `unreadable`
+# with check runs refused, for a required check this token can't read or a
+# finished run whose jobs stay incomplete, is given up at once, under the
+# head's refusal signature: another read would most likely say the same, and a
+# later refusal at that head isn't asked about either. If GitHub completes the
+# jobs after all, the finish has a signature of its own and wakes the watcher.
+# stale and closed append
 # nothing. Then the token is sealed to the latest entry into checks_facts
 # (captured as CHECKS). --no-seal (tests) prints the bare token and writes
 # nothing.

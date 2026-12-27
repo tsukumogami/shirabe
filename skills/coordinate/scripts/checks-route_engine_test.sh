@@ -35,6 +35,7 @@
 # checks_notify takes told: sent and told: unreachable, both to wait. The
 # script finishes under 10 seconds and makes at most three gh calls, four when a
 # workflow's check looks failed (none of the older fixtures here names one).
+# With check runs refused a finish costs more: a call for each run's jobs.
 #
 # GitHub's answers on the REST routes checks-read.sh reads (for
 # checks-facts.sh and the watcher alike) come from files under $T/ck; every
@@ -56,7 +57,8 @@ mkdir -p "$CK" "$T/cbin"
 # $CK/status.fail answers the status route a server error (a read a later one
 # may get past); $CK/refuse answers the check-runs and the workflow-runs
 # routes as GitHub refuses a token it won't show them to (HTTP 403, no rate
-# limit), and $CK/refuse.checks the check-runs route alone. $CK/slow holds how
+# limit), $CK/refuse.checks the check-runs route alone and $CK/refuse.pr the
+# pull request's. $CK/slow holds how
 # many seconds each of these routes takes. The watcher asks
 # with a trailing --include, checks-facts.sh without, and each answer carries
 # headers only when they were asked for.
@@ -83,7 +85,7 @@ if [ -s "$CK/ring" ]; then
     W=$(cat "$CK/ring"); mkdir -p "$(dirname "$W")" && printf 'checks-route.%s\n' "$$" >> "$W"
 fi
 if { [ -e "$CK/refuse" ] && { [ "$f" = runs ] || [ "$f" = flows ]; }; } \
-    || { [ -e "$CK/refuse.checks" ] && [ "$f" = runs ]; }; then
+    || { [ -e "$CK/refuse.checks" ] && [ "$f" = runs ]; } || { [ -e "$CK/refuse.pr" ] && [ "$f" = pr ]; }; then
     echo "gh: Resource not accessible by personal access token (HTTP 403)" >&2; exit 1
 fi
 if [ "$f" = status ] && [ -e "$CK/status.fail" ]; then
@@ -406,6 +408,15 @@ eq "  ... and the watcher no longer exits on it" "cause=ring" "$(watcher)"
 eq "  ... the need surfaced as a blocker is accepted, back to wait" wait \
     "$(at --with-data '{"surfaced":"blocker","need":"access acme/widgets"}')"
 rm -f "$CK/refuse"
+snap_load base
+facts OPEN "$H" SUCCESS 2026-12-01T10:00:00Z
+touch "$CK/refuse.pr"
+eq "so does a refused pull request, with no head to name" \
+    "cause=checks-error unit=feat-1 pr=$URL head=none detail=gh-exit-1,http-403" "$(watcher)"
+eq "  ... which goes to surface too" surface \
+    "$(checks_tick "cause=checks-error unit=feat-1 pr=$URL head=none detail=gh-exit-1,http-403 cursor=c1")"
+eq "  ... for the same need, after one gh call" "refused access acme/widgets 1" "$(cj '"\(.verdict) \(.need)"') $(calls)"
+rm -f "$CK/refuse.pr"
 snap_load base
 facts OPEN "$H" SUCCESS 2026-12-01T10:00:00Z
 eq "a checks-error line whose re-read GitHub now answers is stale, back to wait" "wait stale" \

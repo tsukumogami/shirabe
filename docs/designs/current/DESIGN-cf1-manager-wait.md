@@ -229,21 +229,25 @@ used to end the wait with `checks-error` and put a request for access in front
 of a person who had none to give. `checks-read.sh` now reads the workflow runs,
 their jobs and the commit's statuses instead, as the board and `/work-on` do,
 and judges them with the program it uses for check runs, so the watcher and
-`checks_facts` reach the result check runs would give, but for a run that ended
-red with no job to show for it, which is a failed check here. A required check that
+`checks_facts` reach the result check runs would give, with two exceptions. A run
+that ended red with no job to show for it is a failed check here. A red check
+of another app goes unseen unless the base branch requires it. A required check that
 only a check run could answer is never a pass: the watcher prints
 `checks-error` with the detail `unreadable` once for the head, `checks_facts`
 answers `unreadable`, naming the check, and the holding waits for the worker's
 ready report. A finished run that lists no job, or a finished job with no
 conclusion, is no pass either: the read is repeated until ten minutes after the
 run's last change, and from then on the head is `unreadable` in the same way.
+So is a head with no run and no status whose base branch requires a check, once
+the pull request hasn't changed for ten minutes.
 The `access <repo>` need is left for a repository whose pull
 requests, workflow runs, jobs or commit statuses the token can't read either,
 all of which it can be given. The refusal and a finished
 head's result are kept for an hour in the shirabe state directory, so a later
 read costs three requests; a re-run changes the runs the result is kept under,
 and is read afresh. A change to the base branch's required checks isn't, until
-the hour is over. A used-up quota on the check runs is still read as one.
+the hour is over. A used-up quota on the check runs is still read as one,
+where the status, the message or, for the watcher, the headers show it.
 
 An answer GitHub cut short, listing fewer checks than it counts, is a failed
 read too, never a pass. It concerns one pull request and may stay that way,
