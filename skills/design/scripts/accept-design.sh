@@ -85,6 +85,8 @@ PLUGIN_ROOT=$(cd "$HERE/../../.." && pwd -P)
 KOTO="${KOTO_BIN:-koto}"
 TEXT_KEY=research/phase6_reviewed-text.md
 STATE_KEY=research/phase6_rereads.json
+NL='
+'
 
 say() { printf 'accept-design: %s\n' "$*"; }
 die() { printf 'accept-design: error: %s\n' "$*" >&2; exit 2; }
@@ -119,9 +121,9 @@ case "$CMD" in
     *) usage ;;
 esac
 [[ "$TOPIC" =~ ^[a-z0-9-]+$ ]] || die "--topic must match ^[a-z0-9-]+\$"
-SEATS=$(rv_seats_of design | cut -f1)
+SEATS=$(rv_seats_of design | cut -f1) && [ -n "$SEATS" ] || die "can't list the reviewers"
 if [ -n "$SEAT" ]; then
-    grep -qxF -- "$SEAT" <<<"$SEATS" || die "--seat must be one of: $(printf '%s' "$SEATS" | tr '\n' ' ')"
+    grep -qxF -- "$SEAT" <<<"$SEATS" || die "--seat must be one of: ${SEATS//$NL/ }"
 fi
 if [ -n "$DIR" ]; then
     [ -d "$DIR" ] && [ ! -L "$DIR" ] || die "--dir is not a directory"
@@ -142,12 +144,45 @@ trap 'exit 2' INT TERM HUP
 # status lines from the comparison, jq, which keeps the texts, replaces bytes
 # that aren't UTF-8, and without the frontmatter's exact last line the whole
 # design would count as frontmatter and no edit would show.
-! LC_ALL=C grep -q "$(printf '\r')\$" "$DOC" || die "$DOC has CRLF line endings; save it with LF ones"
+rc=0
+LC_ALL=C grep -q "$(printf '\r')\$" "$DOC" || rc=$?
+case "$rc" in
+    0) die "$DOC has CRLF line endings; save it with LF ones" ;;
+    1) ;;
+    *) die "cannot read $DOC" ;;
+esac
 awk 'NR == 1 { if ($0 != "---") exit; next } $0 == "---" { closed = 1; exit } END { exit !closed }' "$DOC" \
     || die "$DOC has no frontmatter that can be read: its first and its last line have to be exactly ---"
 jq -jn --rawfile t "$DOC" '$t' 2>/dev/null | cmp -s - "$DOC" || die "$DOC isn't valid UTF-8; fix its encoding"
 
 # --- reading ------------------------------------------------------------------
+
+# Every command here can fail, and one that does must not read as an answer: a
+# verdict would be dropped or changed without a word. So each ends the run
+# undecided, inside $( ) through `|| exit 2` at the caller too, and none sits in
+# a pipeline before the last place, where its failure wouldn't show.
+
+# scratch: what a failed write or read of a scratch file ends with.
+scratch() { die "cannot work in the scratch directory"; }
+
+# same <a> <b>: whether the two files are the same.
+same() {
+    local rc=0
+    cmp -s "$1" "$2" || rc=$?
+    [ "$rc" -le 1 ] || die "cannot compare the texts"
+    return "$rc"
+}
+
+# differences <a> <b> <out>: their diff, without the two lines naming the files.
+differences() {
+    local rc=0
+    diff -U 3 "$1" "$2" > "$WORK/diff" || rc=$?
+    [ "$rc" -le 1 ] || die "cannot compare the texts"
+    tail -n +3 "$WORK/diff" > "$3" || die "cannot write $3"
+}
+
+# digest <file>: what tells one round's files from another's.
+digest() { git hash-object --no-filters -- "$1" || die "git could not hash a review"; }
 
 # awk: heading(line) says whether the line is a `## ` heading. It has to see
 # every line, since one inside a code fence is no heading. A line that opens
@@ -203,12 +238,18 @@ QUESTION='def question: .rule_id + (if (.section // "document") == "document" th
 # so is one with another fence or verdict after its last block: that may be the
 # real one, written wrong.
 verdict_of() {
-    : > "$2"
+    local rc=0
+    : > "$2" || scratch
     awk '/^```review-verdicts[ \t]*$/ { open = 1; after = 0; next }
          open && /^```[ \t]*$/ { open = 0; seen = 1; next }
          seen && !open && /```|~~~|"verdict"/ { after = 1 }
-         END { exit (open || after) }' "$1" || { echo unreadable; return 0; }
-    rv_block "$1" "$WORK/block"
+         END { exit (open || after) }' "$1" || rc=$?
+    case "$rc" in
+        0) ;;
+        1) echo unreadable; return 0 ;;
+        *) die "cannot read a review" ;;
+    esac
+    rv_block "$1" "$WORK/block" || die "cannot read a review"
     # -s, since without it jq answers for the last value only, and a block with
     # more than one would hide what the ones before it say.
     if ! jq -s -e 'length == 1 and (.[0] | type == "array" and length > 0 and all(.[];
@@ -222,7 +263,7 @@ verdict_of() {
 
 # approach_of <report>: yes or no from its one `approach-changed:` line, or
 # something that is neither.
-approach_of() { sed -nE 's/^approach-changed:[[:space:]]*(yes|no)[[:space:]]*$/\1/p' "$1" 2>/dev/null; }
+approach_of() { sed -nE 's/^approach-changed:[[:space:]]*(yes|no)[[:space:]]*$/\1/p' "$1" || die "cannot read a review"; }
 
 # state <jq filter> [<jq args>...]: a value from the round's re-reads.
 # A jq that fails ends the run rather than reading as "no re-read"; inside
@@ -233,11 +274,15 @@ state() { local f=$1; shift; jq -r "$@" "$f" "$WORK/state" || die "the record of
 # A tab in a heading becomes a space, since a tab ends it here.
 sections_of() { awk "$HEADING"' heading($0) { h = substr($0, 4); gsub(/\t/, " ", h) } { print (h == "" ? "(before the first section)" : h) "\t" $0 }' "$1"; }
 
-# touched <old> <new>: the headings of the sections that differ, one per line.
+# touched <old> <new>: puts the headings of the sections that differ in
+# $WORK/touched, one per line, and leaves <new>'s sections in $WORK/s2.
 touched() {
-    sections_of "$1" > "$WORK/s1"
-    sections_of "$2" > "$WORK/s2"
-    diff "$WORK/s1" "$WORK/s2" | sed -n 's/^[<>] //p' | cut -f1 | sort -u
+    local rc=0
+    sections_of "$1" > "$WORK/s1" && sections_of "$2" > "$WORK/s2" || die "cannot tell the sections apart"
+    diff "$WORK/s1" "$WORK/s2" > "$WORK/diff" || rc=$?
+    [ "$rc" -le 1 ] || die "cannot compare the texts"
+    sed -n 's/^[<>] //p' "$WORK/diff" > "$WORK/lines" && cut -f1 "$WORK/lines" > "$WORK/headings" \
+        && sort -u "$WORK/headings" > "$WORK/touched" || die "cannot tell the sections apart"
 }
 
 # load: fills $WORK/text (the design now), $WORK/reviewed (the text the round
@@ -247,43 +292,45 @@ touched() {
 # questions the last one failed). FULL is why a full round is due, empty when
 # none is. MISSING holds the seats that have to review again alone, for want of
 # a verdict or of an `approach-changed:` line they owe, and WHY what is wrong
-# with each. ROUND, $WORK/state and $WORK/passed (the text last passed) exist
-# only when FULL and MISSING are empty, so a caller asks unusable first.
+# with each. ROUND, $WORK/state and $WORK/passed (the text last passed) don't
+# exist when a review is missing or a full round is due for another reason than
+# a re-read's, so a caller asks unusable first.
 load() {
-    local seat file verdict n has rc=1
+    local seat file verdict hash n has rc=1
     FULL="" MISSING="" WHY=""
-    design_text > "$WORK/text"
-    : > "$WORK/round"
+    design_text > "$WORK/text" || die "cannot read $DOC"
+    : > "$WORK/round" || scratch
     while IFS='	' read -r seat file; do
         if ! fetch "research/$file" "$WORK/$seat.report"; then
             MISSING="$MISSING $seat"
             WHY="${WHY:+$WHY; }the $seat reviewer's verdict is missing"
             continue
         fi
-        printf '%s %s\n' "$seat" "$(git hash-object --no-filters -- "$WORK/$seat.report")" >> "$WORK/round"
+        hash=$(digest "$WORK/$seat.report") || exit 2
+        printf '%s %s\n' "$seat" "$hash" >> "$WORK/round" || scratch
         verdict=$(verdict_of "$WORK/$seat.report" "$WORK/$seat.failed") || exit 2
         if [ "$verdict" = unreadable ]; then
             MISSING="$MISSING $seat"
             WHY="${WHY:+$WHY; }the $seat reviewer's verdict can't be read"
         fi
         if fetch "research/phase6_$seat-reviewed-text.md" "$WORK/$seat.own"; then
-            git hash-object --no-filters -- "$WORK/$seat.own" >> "$WORK/round"
+            digest "$WORK/$seat.own" >> "$WORK/round"
         fi
-        printf '%s\n' "$verdict" > "$WORK/$seat.first"
-        printf '%s\n' "$verdict" > "$WORK/$seat.last"
+        printf '%s\n' "$verdict" > "$WORK/$seat.first" && printf '%s\n' "$verdict" > "$WORK/$seat.last" || scratch
     done <<EOF
 $(rv_seats_of design)
 EOF
     if fetch "$TEXT_KEY" "$WORK/reviewed"; then
-        git hash-object --no-filters -- "$WORK/reviewed" >> "$WORK/round"
+        digest "$WORK/reviewed" >> "$WORK/round"
     else
         FULL="${WHY:+$WHY; }the text the reviewers read isn't on record"
     fi
     # A seat that reviewed alone read changes the other seat didn't.
     for seat in $SEATS; do
-        [ -z "$FULL" ] && [ -f "$WORK/$seat.own" ] && [ "$(cat "$WORK/$seat.first")" != unreadable ] \
-            && ! cmp -s "$WORK/$seat.own" "$WORK/reviewed" || continue
-        case "$(approach_of "$WORK/$seat.report")" in
+        [ -z "$FULL" ] && [ -f "$WORK/$seat.own" ] && [ "$(< "$WORK/$seat.first")" != unreadable ] \
+            && ! same "$WORK/$seat.own" "$WORK/reviewed" || continue
+        n=$(approach_of "$WORK/$seat.report") || exit 2
+        case "$n" in
             no) ;;
             yes) FULL="the $seat reviewer said the changes since the round alter the approach" ;;
             *)
@@ -297,7 +344,7 @@ EOF
     [ "$(set -- $MISSING; echo $#)" -lt "$(set -- $SEATS; echo $#)" ] || FULL="${FULL:-$WHY}"
     [ -z "$FULL$MISSING" ] || return 0
 
-    ROUND=$(git hash-object --no-filters -- "$WORK/round")
+    ROUND=$(digest "$WORK/round") || exit 2
     if fetch "$STATE_KEY" "$WORK/state"; then
         rc=0
         jq -e --arg r "$ROUND" '.round == $r and (.rereads | type) == "array"' "$WORK/state" >/dev/null 2>&1 || rc=$?
@@ -319,7 +366,7 @@ EOF
     # that reviewed alone passed (it read the whole design), else the round's.
     cp "$WORK/reviewed" "$WORK/passed" || die "cannot write to the scratch directory"
     for seat in $SEATS; do
-        [ -f "$WORK/$seat.own" ] && [ "$(cat "$WORK/$seat.first")" = pass ] || continue
+        [ -f "$WORK/$seat.own" ] && [ "$(< "$WORK/$seat.first")" = pass ] || continue
         cp "$WORK/$seat.own" "$WORK/passed" || die "cannot write to the scratch directory"
     done
     has=$(state '.passed_text != null') || exit 2
@@ -345,20 +392,23 @@ unusable() {
 
 # decide: 0 when nothing stands in the way; 1 after saying what does.
 decide() {
-    local seat n refused=0
+    local seat n failed refused=0
     load
     ! unusable || return 1
     for seat in $SEATS; do
-        [ "$(cat "$WORK/$seat.last")" != pass ] || continue
+        [ "$(< "$WORK/$seat.last")" != pass ] || continue
         refused=1
         # Failures since the seat's last pass: a late change starts at none.
         n=$(state '[.rereads[] | select(.seat == $s) | .verdict] | reverse | index("pass") // length' --arg s "$seat") || exit 2
-        say "refused: the $seat reviewer failed the design ($(paste -sd ' ' "$WORK/$seat.failed")) and hasn't passed a fix; failed re-reads: $n"
+        failed=$(paste -sd ' ' "$WORK/$seat.failed") || scratch
+        say "refused: the $seat reviewer failed the design ($failed) and hasn't passed a fix; failed re-reads: $n"
         say "next: the $seat reviewer re-reads the fix (step 6.4a, --seat $seat)"
     done
     [ "$refused" -eq 0 ] || return 1
-    if ! cmp -s "$WORK/passed" "$WORK/text"; then
-        say "refused: the design changed since a reviewer last passed it, in: $(touched "$WORK/passed" "$WORK/text" | paste -sd ',' - | sed 's/,/, /g')"
+    if ! same "$WORK/passed" "$WORK/text"; then
+        touched "$WORK/passed" "$WORK/text"
+        n=$(< "$WORK/touched")
+        say "refused: the design changed since a reviewer last passed it, in: ${n//$NL/, }"
         say "next: one reviewer, of either seat, reads the change and passes it (step 6.4a, --seat with the seat the change is closest to)"
         return 1
     fi
@@ -370,9 +420,12 @@ decide() {
 case "$CMD" in
 reviewed-text)
     # Every key a review leaves, which is also its file's name in <dir>.
-    KEYS="$TEXT_KEY $STATE_KEY
-        $(rv_seats_of design | cut -f2 | sed 's|^|research/|')
-        $(printf '%s\n' "$SEATS" | sed 's|.*|research/phase6_&-recheck.md research/phase6_&-reviewed-text.md research/phase6_&-change.md|')"
+    FILES=$(rv_seats_of design | cut -f2) && [ -n "$FILES" ] || die "can't list the reviews"
+    KEYS="$TEXT_KEY $STATE_KEY"
+    for file in $FILES; do KEYS="$KEYS research/$file"; done
+    for seat in $SEATS; do
+        KEYS="$KEYS research/phase6_$seat-recheck.md research/phase6_$seat-reviewed-text.md research/phase6_$seat-change.md"
+    done
     if [ -n "$SEAT" ]; then
         load
         [ -z "$FULL" ] || { unusable; exit 1; }
@@ -387,8 +440,8 @@ reviewed-text)
         forget "research/phase6_$SEAT-review.md"
         "$KOTO" context add "$SESSION" "research/phase6_$SEAT-reviewed-text.md" --from-file "$WORK/text" >/dev/null 2>&1 \
             || die "koto could not store the text in $SESSION; run this command again"
-        if ! cmp -s "$WORK/reviewed" "$WORK/text"; then
-            diff -U 3 "$WORK/reviewed" "$WORK/text" | tail -n +3 > "$DIR/phase6_$SEAT-change.md"
+        if ! same "$WORK/reviewed" "$WORK/text"; then
+            differences "$WORK/reviewed" "$WORK/text" "$DIR/phase6_$SEAT-change.md"
             say "the design changed since the round: $DIR/phase6_$SEAT-change.md. The reviewer's file needs a line 'approach-changed: yes' or 'approach-changed: no'."
         fi
         exit 0
@@ -409,7 +462,7 @@ accept)
     command -v shirabe >/dev/null 2>&1 || die "shirabe is not on PATH"
     decide || { say "$DOC was not set to Accepted"; exit 1; }
     STATUS=$(awk 'NR == 1 && $0 != "---" { exit } NR > 1 && $0 == "---" { exit }
-                  /^status:/ { sub(/^status:[ \t]*/, ""); sub(/[ \t]+$/, ""); print; exit }' "$DOC")
+                  /^status:/ { sub(/^status:[ \t]*/, ""); sub(/[ \t]+$/, ""); print; exit }' "$DOC") || die "cannot read $DOC"
     case "$STATUS" in
         Proposed|Accepted) ;;
         *) say "refused: the frontmatter status of $DOC is '$STATUS', not Proposed; step 6.5 writes it"; exit 1 ;;
@@ -425,34 +478,34 @@ start-reread)
     BASE="$WORK/passed"
     REREADS=$(state '[.rereads[] | select(.seat == $s)] | length' --arg s "$SEAT") || exit 2
     PASSED=$(state '[.rereads[] | select(.seat == $s and .verdict == "pass")] | length' --arg s "$SEAT") || exit 2
-    if [ "$REREADS" -gt 0 ] && [ "$(cat "$WORK/$SEAT.last")" = fail ]; then
+    if [ "$REREADS" -gt 0 ] && [ "$(< "$WORK/$SEAT.last")" = fail ]; then
         BASE="$WORK/from"
         state '[.rereads[] | select(.seat == $s)] | last | .from' -j --arg s "$SEAT" > "$BASE"
-    elif [ "$(cat "$WORK/$SEAT.first")" != pass ] \
+    elif [ "$(< "$WORK/$SEAT.first")" != pass ] \
         && [ "$PASSED" -eq 0 ]; then
         BASE="$WORK/reviewed"
         [ ! -f "$WORK/$SEAT.own" ] || BASE="$WORK/$SEAT.own"
     fi
-    touched "$BASE" "$WORK/text" > "$WORK/touched"
+    touched "$BASE" "$WORK/text"
+    FAILED=$(paste -sd ' ' "$WORK/$SEAT.failed") || scratch
+    if ! { [ "$REREADS" -gt 0 ] && fetch "research/phase6_$SEAT-recheck.md" "$WORK/last-report"; }; then
+        cp "$WORK/$SEAT.report" "$WORK/last-report" || scratch
+    fi
+    : > "$WORK/change" || scratch
+    same "$BASE" "$WORK/text" || differences "$BASE" "$WORK/text" "$WORK/change"
+    awk -F '\t' 'FILENAME == ARGV[1] { touched[$0] = 1; next }
+        $1 in touched { print substr($0, length($1) + 2) }' "$WORK/touched" "$WORK/s2" > "$WORK/sections" \
+        || die "cannot tell the sections apart"
     {
-        if [ "$(cat "$WORK/$SEAT.last")" != pass ]; then
-            printf '# Questions you failed\n\n%s\n\n# Your last report\n\n' "$(paste -sd ' ' "$WORK/$SEAT.failed")"
-            fetch "research/phase6_$SEAT-recheck.md" "$WORK/last-report" \
-                && [ "$REREADS" -gt 0 ] \
-                || cp "$WORK/$SEAT.report" "$WORK/last-report"
-            cat "$WORK/last-report"
-            echo
+        if [ "$(< "$WORK/$SEAT.last")" != pass ]; then
+            printf '# Questions you failed\n\n%s\n\n# Your last report\n\n' "$FAILED" \
+                && cat "$WORK/last-report" && echo || die "cannot write to $DIR"
         fi
-        printf '# The change\n\n'
-        if cmp -s "$BASE" "$WORK/text"; then
-            echo "The text hasn't changed."
+        if [ -s "$WORK/change" ]; then
+            printf '# The change\n\n' && cat "$WORK/change"
         else
-            diff -U 3 "$BASE" "$WORK/text" | tail -n +3
-        fi
-        printf '\n# The sections it touches, as they stand\n\n'
-        sections_of "$WORK/text" | while IFS= read -r line; do
-            ! grep -qxF -- "${line%%	*}" "$WORK/touched" || printf '%s\n' "${line#*	}"
-        done
+            printf "# The change\n\nThe text hasn't changed.\n"
+        fi && printf '\n# The sections it touches, as they stand\n\n' && cat "$WORK/sections"
     } > "$DIR/phase6_$SEAT-packet.md" || die "cannot write to $DIR"
     cp "$WORK/text" "$DIR/phase6_$SEAT-text.md" && cp "$BASE" "$DIR/phase6_$SEAT-from.md" \
         && printf '%s\n' "$ROUND" > "$DIR/phase6_$SEAT-round" || die "cannot write to $DIR"
@@ -473,11 +526,11 @@ record-reread)
     fi
     load
     ! unusable || exit 1
-    if [ "$(cat "$STARTED")" != "$ROUND" ]; then
+    if [ "$(< "$STARTED")" != "$ROUND" ]; then
         say "refused: this read was started in an earlier round; nothing was recorded. Run check for what is due."
         exit 1
     fi
-    APPROACH=$(approach_of "$REPORT")
+    APPROACH=$(approach_of "$REPORT") || exit 2
     case "$APPROACH" in
         yes|no) ;;
         *) say "refused: the $SEAT reviewer's file needs one line 'approach-changed: yes' or 'approach-changed: no'; nothing was recorded"; exit 1 ;;
@@ -488,8 +541,9 @@ record-reread)
         exit 1
     fi
     jq -r "$QUESTION"'[.[] | question] | unique[]' "$WORK/block" > "$WORK/questions" || die "jq failed"
-    sort -u "$WORK/questions" > "$WORK/answered"
-    UNANSWERED=$(sort -u "$WORK/$SEAT.failed" | comm -23 - "$WORK/answered" | paste -sd ' ' -)
+    sort -u "$WORK/questions" > "$WORK/answered" && sort -u "$WORK/$SEAT.failed" > "$WORK/owed" \
+        && comm -23 "$WORK/owed" "$WORK/answered" > "$WORK/unanswered" && UNANSWERED=$(paste -sd ' ' "$WORK/unanswered") \
+        || die "cannot compare the questions"
     if [ -n "$UNANSWERED" ]; then
         say "refused: the $SEAT reviewer failed $UNANSWERED before and gave no verdict on it now, for the same section; nothing was recorded"
         exit 1
@@ -503,7 +557,8 @@ record-reread)
     "$KOTO" context add "$SESSION" "research/phase6_$SEAT-recheck.md" --from-file "$REPORT" >/dev/null 2>&1 \
         && "$KOTO" context add "$SESSION" "$STATE_KEY" --from-file "$WORK/state.new" >/dev/null 2>&1 \
         || die "koto could not record the re-read in $SESSION; run this command again"
-    rm -f "$REPORT" "$READ" "$FROM" "$STARTED" "$DIR/phase6_$SEAT-packet.md"
+    rm -f "$REPORT" "$READ" "$FROM" "$STARTED" "$DIR/phase6_$SEAT-packet.md" \
+        || die "the re-read is recorded, but its files in $DIR can't be removed; remove them, and don't record it again"
     say "recorded: the $SEAT reviewer's re-read, verdict $VERDICT, approach changed: $APPROACH"
     ;;
 esac
