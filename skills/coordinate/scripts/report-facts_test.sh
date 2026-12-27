@@ -164,6 +164,16 @@ report '{"event":"report","unit":"zeta","pull_request":" acme/widgets#20 "}'
 eq "owner/repo#number names it too, blanks aside" "link 20 zeta" "${OUT% sealed:*}"
 report '{"event":"report","unit":"zeta","pull_request":"https://github.com/acme/widgets/pull/20/"}'
 eq "a trailing slash on the URL is allowed" "link 20 zeta" "${OUT% sealed:*}"
+report '{"event":"report","unit":"zeta","pull_request":"[#20](https://github.com/acme/widgets/pull/20)"}'
+eq "a Markdown link is read as its URL (shirabe#3452)" "link 20 zeta" "${OUT% sealed:*}"
+report '{"event":"progress","unit":"zeta","report":"PR is up","pull_request":"[acme/widgets#20](https://github.com/acme/widgets/pull/20)"}'
+eq "  ... on a progress event too, with the repository in its text" "link 20 zeta" "${OUT% sealed:*}"
+report '{"event":"report","unit":"zeta","pull_request":"[#12](https://github.com/acme/widgets/pull/12)"}'
+eq "  ... and checked as the URL is: one another holding links is refused" "refused zeta pr-held" "${OUT% sealed:*}"
+report '{"event":"report","unit":"zeta","pull_request":"[#22](https://github.com/acme/widgets/pull/22)"}'
+eq "  ... a fork's" "refused zeta fork-head" "${OUT% sealed:*}"
+report '{"event":"report","unit":"zeta","pull_request":"[#3](https://github.com/acme/other/pull/3)"}'
+eq "  ... and one outside the scope's repositories" "refused zeta out-of-scope-repo" "${OUT% sealed:*}"
 report '{"event":"report","unit":"zeta","pull_request":"PR #20"}'
 eq "a pull request named in no form that says its repository is refused" "refused zeta bad-report-pr" "${OUT% sealed:*}"
 report '{"event":"report","unit":"zeta","pull_request":"acme/widgets#20 acme/widgets#21"}'
