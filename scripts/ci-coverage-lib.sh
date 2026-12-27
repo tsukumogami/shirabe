@@ -130,9 +130,13 @@
 #   ccov_model <root> <map json file> <workflows file>
 #       Prints the join as one JSON object, {"map": ..., "jobs": [...],
 #       "lists": {"files": {<path>: {"ok", "entries" or "error"}},
-#       "protected": [<path>...], "setup_suites": {"ok", "version" and
+#       "protected": [<path>...], "protected_dirs": [<directory>...],
+#       "same_skipping": <bool>, "setup_suites": {"ok", "version" and
 #       "sha256", or "error"}, "rust_toolchain": {"ok", "channel" or
 #       "error"}}}, `protected` being the runner's SUITE_RUN_PROTECTED,
+#       `protected_dirs` its SUITE_RUN_PROTECTED_DIRS, both from the runner
+#       beside this file, `same_skipping` whether the runner in <root> skips
+#       entries by the same rule (ccov_same_skipping),
 #       `setup_suites` the yq version the suites setup action installs and
 #       the sha256 it checks the download with (null when it has no
 #       YQ_SHA256 line), and `rust_toolchain`
@@ -205,10 +209,6 @@ CCOV_HOSTED_ONLY_REASONS="pr-state secret write-token runner-timing clean-instal
 # command with (scripts/lib/suite-run.sh, "The runner environment"): a list
 # step's env may set them without a list-entry unit declaring them.
 CCOV_RUNNER_VARS="SUITE_JOBS SUITE_BASE SUITE_EVENT SUITE_READY SUITE_SLICE SUITE_SLICE_COSTS GITHUB_STEP_SUMMARY"
-# The paths, besides a list and the files SUITE_RUN_PROTECTED names in
-# scripts/lib/suite-run.sh, a change to which makes the runner skip no entry:
-# its two directory rules, as a unit's globs write them.
-CCOV_RUNNER_DIRS=".github/actions/** .github/workflows/**"
 
 # The map's part: the runner's field rules, then the two sections only the
 # reader reads.
@@ -553,7 +553,7 @@ def shaped($wf):
 ($map[0]) as $cov
 | ($scripts[0]) as $found
 # The suite lists the first pass named, as the runner reads them: {files:
-# {<path>: {ok, entries, error}}, protected: [...]}; {} in the first pass.
+# {<path>: {ok, entries, error}}, protected: [...], ...}; {} in the first pass.
 | ($lists[0] // {}) as $lists
 # The units a step can run by its own command: every unit but those of a
 # list entry, which only a step that runs their list runs.
@@ -801,17 +801,34 @@ ccov_list_read() {
     fi
 }
 
+# ccov_same_skipping <root>: the suite runner in <root> skips entries by the
+# rule of the runner beside this file. The two texts between the path skipping
+# marks of scripts/lib/suite-run.sh are compared, and nothing in <root> is run.
+# A file that is missing or has no marks is not the same.
+ccov_same_skipping() {
+    local ours theirs marks='/^# --- path skipping: begin ---$/,/^# --- path skipping: end ---$/p'
+    ours=$(sed -n "$marks" "$CCOV_LIB_DIR/lib/suite-run.sh" 2>/dev/null)
+    theirs=$(sed -n "$marks" "$1/scripts/lib/suite-run.sh" 2>/dev/null)
+    [ -n "$ours" ] && [ "$ours" = "$theirs" ]
+}
+
 # ccov_lists <root> <first pass file> <out file>: the lists the first pass
 # named, read as the runner reads them, and the paths a change to which makes
 # the runner skip no entry, written to <out file> as one JSON object.
 ccov_lists() {
-    local root=$1 first=$2 out=$3 file lib protected rows rest suites yqv yqsha suites_err toolchain channel channel_err
+    local root=$1 first=$2 out=$3 file lib protected dirs same=false rows rest suites yqv yqsha suites_err toolchain channel channel_err
     lib="$(CDPATH='' cd "$CCOV_LIB_DIR" && pwd)/lib/suite-run.sh" || return 2
     # shellcheck disable=SC2016 # the script is bash -c's, run with its own $1
     protected=$(bash -c '. "$1" || exit 3; printf "%s\n" $SUITE_RUN_PROTECTED' _ "$lib") || {
         echo "ci-coverage: could not read the runner's protected paths from $lib" >&2
         return 2
     }
+    # shellcheck disable=SC2016 # as above
+    dirs=$(bash -c '. "$1" || exit 3; printf "%s\n" $SUITE_RUN_PROTECTED_DIRS' _ "$lib") || {
+        echo "ci-coverage: could not read the runner's protected directories from $lib" >&2
+        return 2
+    }
+    ccov_same_skipping "$root" && same=true
     # The paths are split in this shell and not read from a here-document:
     # before 5.1 bash writes one to a temporary file and skips the loop when
     # the file can't be made, which would read no list at all.
@@ -865,9 +882,10 @@ ccov_lists() {
     else
         channel_err="the tree has no rust-toolchain.toml"
     fi
-    printf '%s' "$rows" | jq -sc --arg p "$protected" --arg v "$yqv" --arg sha "$yqsha" --arg e "$suites_err" \
+    printf '%s' "$rows" | jq -sc --arg p "$protected" --arg d "$dirs" --argjson same "$same" --arg v "$yqv" --arg sha "$yqsha" --arg e "$suites_err" \
         --arg c "$channel" --arg ce "$channel_err" \
         '{files: (map({(.file): .}) | add // {}), protected: ($p | split("\n") | map(select(length > 0))),
+          protected_dirs: ($d | split("\n") | map(select(length > 0))), same_skipping: $same,
           setup_suites: (if $e == "" then {ok: true, version: $v, sha256: (if $sha == "" then null else $sha end)} else {ok: false, error: $e} end),
           rust_toolchain: (if $ce == "" then {ok: true, channel: $c} else {ok: false, error: $ce} end)}' > "$out" || {
         echo "ci-coverage: could not write the suite lists" >&2

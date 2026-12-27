@@ -277,13 +277,6 @@ if ! . "$SUITE_RUN_LIB_DIR/suite-skip.sh"; then
     return 2
 fi
 
-# The paths a change to which disables skipping, from the repository root.
-# The two directory rules are in _sr_protected.
-SUITE_RUN_PROTECTED="scripts/lib/suite-run.sh scripts/lib/suite-slice.sh
-scripts/lib/suite-skip.sh scripts/ci/declared-skips.tsv
-scripts/run-suites.sh scripts/check-skill.sh scripts/check-bash-floor.sh
-skills/coordinate/scripts/run-tests.sh scripts/ci/skill-paths.tsv"
-
 # The queue: parallel arrays indexed 0..SR_COUNT-1. SR_STATE is `pending`,
 # `dropped` (left out by event or slice: not this run's, so not in the table),
 # or a result.
@@ -452,14 +445,31 @@ suite_run_load_list() {
     return 0
 }
 
+# --- path skipping: begin ---
+# Which entries a change skips, from here to the end mark. The job lookup of
+# /work-on (skills/work-on/scripts/ci-argv-jobs.sh) judges a change by this
+# rule, and counts the protected paths only for a tree whose text between the
+# marks is the same as this one's (ccov_same_skipping, scripts/ci-coverage-lib.sh).
+
+# The paths a change to which disables skipping, from the repository root: the
+# files, then the directories, each ending in `/`. The list itself is the one
+# other such path.
+SUITE_RUN_PROTECTED="scripts/lib/suite-run.sh scripts/lib/suite-slice.sh
+scripts/lib/suite-skip.sh scripts/ci/declared-skips.tsv
+scripts/run-suites.sh scripts/check-skill.sh scripts/check-bash-floor.sh
+skills/coordinate/scripts/run-tests.sh scripts/ci/skill-paths.tsv"
+SUITE_RUN_PROTECTED_DIRS=".github/actions/ .github/workflows/"
+
 # _sr_protected <path> <list path>: the path is one a change to which has to
 # run every suite.
 _sr_protected() {
     local p=$1 q
     [ -n "$2" ] && [ "$p" = "$2" ] && return 0
-    case "$p" in .github/actions/*|.github/workflows/*) return 0 ;; esac
     for q in $SUITE_RUN_PROTECTED; do
         [ "$p" = "$q" ] && return 0
+    done
+    for q in $SUITE_RUN_PROTECTED_DIRS; do
+        case "$p" in "$q"*) return 0 ;; esac
     done
     return 1
 }
@@ -579,6 +589,8 @@ suite_run_select() {
     done
     return 0
 }
+
+# --- path skipping: end ---
 
 # _sr_direct_probe: SR_DIRECT is the program suite_run_direct resets the two
 # signals with: env, perl, or none. Probed once, in the runner, so every

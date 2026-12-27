@@ -702,6 +702,7 @@ on_base "a pull request whose base can't be read" "the pull request's base could
 # The runs of the fixture were created at 2026-12-25T00:00:00Z.
 on_base "a base changed back to main after the job ran" "the pull request's base changed at 2026-12-25T01:00:00Z" . \
     '[{"event": "base_ref_changed", "created_at": "2026-12-24T01:00:00Z"}, {"event": "base_ref_changed", "created_at": "2026-12-25T01:00:00Z"}]'
+says "a base changed back to main after the job ran (--settled)" "a new commit starts one, and so does closing and reopening the pull request"
 on_base "a base GitHub changed by itself after the job ran" "the pull request's base changed at 2026-12-25T01:00:00Z" . \
     '[{"event": "automatic_base_change_succeeded", "created_at": "2026-12-25T01:00:00Z"}]'
 ATTEMPT=2

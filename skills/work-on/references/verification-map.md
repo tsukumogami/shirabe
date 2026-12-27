@@ -521,7 +521,8 @@ The drift check holds such a unit to the list instead of to a step of its own:
   leave out `pr`, and a flag other than `alone` and `ready-only` are findings naming the unit.
 - **Its paths** (rule 6) are the entry's globs with each run of `*` written `**`, then the
   list file, then the runner's own files (`SUITE_RUN_PROTECTED` in `scripts/lib/suite-run.sh`,
-  then `.github/actions/**` and `.github/workflows/**`), each once. The list runner matches a
+  then each directory of its `SUITE_RUN_PROTECTED_DIRS` with `**`: `.github/actions/**` and
+  `.github/workflows/**`), each once. The list runner matches a
   glob with `case`, where `*` crosses `/`, and runs every entry when one of those files
   changes; a unit's `*` stops at `/`, so these are the globs that select the unit for every
   change the hosted job runs the entry for. An entry whose paths are `*` always runs, and its
@@ -983,7 +984,10 @@ from the default branch commit the runner used to the head merged into it.
 The hosted job tests the head merged into the pull request's base, so the base counts too.
 `--read` and `--settled` each ask GitHub for it: it has to be the default branch the runner
 compared with, and it can't have changed since the job's run was created. A base that can't be
-read, or a base changed after the run, settles nothing; a new commit starts a new run. The
+read, or a base changed after the run, settles nothing. A new commit starts a new run, and so
+does closing and reopening the pull request, at the same head, when the workflow's
+`pull_request` trigger has the type `reopened`. It does by default; one that lists its own
+`types` has to name it. The
 route for a timed-out check doesn't ask this.
 
 It also takes that every other check passed, was carried, or was skipped with nothing held,
@@ -1303,7 +1307,12 @@ step `<id>` runs `scripts/signoff-decide.sh` on that same list with no working d
 and neither that step nor the list step sets `SUITE_EVENT` or `SUITE_READY` of its own, so
 both select entries for the job's event: that step skips the list
 only when a local run signed off, at the head, every entry the runner would start, so
-each skipped entry ran and passed there. A step that runs a command rather than a list
+each skipped entry ran and passed there. The entry has to be one the runner starts for the
+change: a changed path matches its paths, or the change touches a path that makes the runner
+skip nothing, which is the list itself, the runner's own files, `.github/actions/` or
+`.github/workflows/`. So a commit that only widens a check's paths, in the map and in the
+list, finds the job. Those paths count only when the tree's `scripts/lib/suite-run.sh` skips
+by the same text as the one the lookup reads. A step that runs a command rather than a list
 gets no such leave. A macOS job counts as a Linux one does:
 hosted CI is what the merge rests on, so a job covers a command, or a unit, on whichever OS
 the pull request runs it. A job a pull request skips does not, whatever it
