@@ -66,8 +66,9 @@
 #            session's questions or a question's history can't be read, or
 #            when koto itself, asked for every decision of the sessions
 #            involved, names one it can't read or can't be heard in time.
-#            A decision file koto drops though it is one JSON object, in a
-#            session no other sign ties to the unit, isn't seen. A
+#            A decision file koto drops though it is one JSON object isn't
+#            seen in any other session, one a run of the unit dispatched
+#            among them (teardown-questions.sh says which are asked). A
 #            question not carried keeps its holder. A carry made before a later
 #            refusal stands: the verdict already says the unit is over. <s>
 #            is a koto run: a coordinator that is only an anchor has no
@@ -341,8 +342,8 @@
 # $HOME/.koto/sessions), TEARDOWN_ARCHIVE_DIR (default
 # ${XDG_DATA_HOME:-$HOME/.local/share}/teardown-archive), TEARDOWN_FETCH_SECS
 # (each GitHub read's bound, default 8), TEARDOWN_CAPTURE_SECS (the cost
-# capture's bound, default 120), TEARDOWN_LIST_SECS (each of koto's
-# listings in teardown-questions.sh, default 60), TEARDOWN_CONFIRM_SECS (confirm's archive
+# capture's bound, default 120), TEARDOWN_LIST_SECS (each
+# `decisions list` in teardown-questions.sh, default 60), TEARDOWN_CONFIRM_SECS (confirm's archive
 # read's bound, default 15), KOTO_REQUESTS (koto's request store, default
 # $HOME/.koto/requests, where the retired event's request is looked up).
 # bash 3.2.

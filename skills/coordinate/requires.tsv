@@ -104,7 +104,7 @@ koto	decisions record	--kind,--outcome,--subject	always
 # coordinate-open.sh's takeover carries the questions waiting on the
 # predecessor to the new run the same way. teardown-questions.sh also reads
 # `decisions list --format v1`, which names the decision files koto can't read
-# and the other reads leave out without a word.
+# and the lists of open questions leave out without a word.
 koto	decisions carry	--in,--to,--reason,--by	always
 koto	decisions raised	-	always
 koto	decisions list	--format	always

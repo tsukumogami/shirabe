@@ -75,8 +75,9 @@
 #     file, with nothing carried; so does a damaged file in a session that
 #     passed a question up, a listing of a session's decisions that fails, is
 #     killed or too slow, isn't whole or says something was left out, and a
-#     limit that can't be set. koto's hint about its index, what a replaced
-#     session leaves and a file of an older koto don't refuse
+#     limit that can't be set. koto's hints about how it searched, what a
+#     replaced session leaves and a file without koto's optional fields don't
+#     refuse
 #   a carry whose `from` is a session though the owner had the question by
 #     then refuses, and so do runs that name each other as dispatcher
 #
@@ -960,10 +961,10 @@ NOBODY="koto has 1 question(s) or pass-up(s) of hurt (${QP##*/}) with no recipie
 for f in v id session time state log_seq kind outcome subject decider authority chain; do
     lost "del(.$f)" "$UNREAD"
 done
-for e in '.kind = ""' '.outcome = 5' '.subject = ""' '.decider.kind = 5' '.basis = "x"' '.evidence = "x"' '.written_by = 5'; do
+for e in 'del(.session.id)' 'del(.session.name)' 'del(.decider.kind)' 'del(.decider.session)' 'del(.authority.kind)' 'del(.authority.grants)' 'del(.authority.run_mode)' 'del(.chain.links)' 'del(.chain.incomplete)' '.kind = ""' '.outcome = 5' '.subject = ""' '.decider.kind = 5' '.basis = "x"' '.evidence = "x"' '.written_by = 5'; do
     lost "$e" "$UNREAD"
 done
-for e in 'del(.subject.recipient)' '.subject.recipient = ""' '.subject.recipient = " "' '.subject.recipient = 5'; do
+for e in 'del(.subject.recipient)' '.subject.recipient = ""' '.subject.recipient = " "' '.subject.recipient = 5' '.subject.recipient = "person:"'; do
     lost "$e" "$NOBODY"
 done
 
@@ -986,6 +987,7 @@ case "$LISTS" in
     other) echo '{"v":2,"decisions":[]}' ;;
     warns) koto "$@"; echo "koto: 1 entry was left out" >&2 ;;
     hint) koto "$@"; echo "koto: this bucket's index of aimed records isn't marked complete, so this read listed every session's aimed area" >&2 ;;
+    slowhint) koto "$@"; echo "hint: cloud sync: looking this session up listed every workspace prefix in the bucket; made up" >&2 ;;
     replaced) koto "$@" | jq -c '.decisions += [{session: "hurt", id: null, status: "unreadable", reason: "replaced", detail: "the session was replaced"}]' ;;
     *) exec koto "$@" ;;
 esac
@@ -1025,7 +1027,7 @@ mkdir "$T/nosleep"
 for c in bash dirname jq mktemp rm cat koto; do ln -s "$(command -v "$c")" "$T/nosleep/$c"; done
 PATH="$T/nosleep" KOTO=koto bash "$TQ" --to coord --reason "$REASON" hurt >"$T/tq.out" 2>"$T/tq.err"
 RC=$?
-[ "$RC" -eq 1 ] && [ "$(cat "$T/tq.out")" = "teardown-questions: refused: sleep is not on PATH, so koto's listings can't be given a time limit" ] \
+[ "$RC" -eq 1 ] && [ "$(cat "$T/tq.out")" = "teardown-questions: refused: sleep is not on PATH, so koto's listing of a session's decisions can't be given a time limit" ] \
     && pass "without sleep no limit can be set, and it refuses" || fail "without sleep, exit $RC: $(cat "$T/tq.out" "$T/tq.err")"
 
 # hurt2's question reached the owner through way, a session of nobody's unit:
@@ -1067,10 +1069,11 @@ history_of "$QS" "$T/s.after"
     && pass "a carry that names a session as the holder, after a pass-up to the owner, counts as taken from the owner" \
     || fail "a carry after a pass-up it didn't see, exit $RC: $(cat "$T/tq.out" "$T/tq.err")"
 
-# The listing with koto's hint, one with what a replaced session leaves, and
-# a file without the fields koto can do without, as an older koto wrote it.
+# The listing with either of koto's hints, one with what a replaced session
+# leaves, and a file without the fields koto can do without. That file is
+# today's with those fields taken out, not one an older koto wrote.
 QP=$(jq -r '"\(.session.id)/\(.id)"' "$T/hurt.saved")
-for how in hint replaced; do
+for how in hint slowhint replaced; do
     tl "$how" hurt
     [ "$RC" -eq 0 ] && grep -qxF "left $QP waiting on person:owner: $STAYS" "$T/tq.out" \
         && pass "koto's listing with its $how entry or line doesn't refuse" || fail "koto's listing, $how, exit $RC: $(cat "$T/tq.out" "$T/tq.err")"
@@ -1079,7 +1082,7 @@ carried_to "$QS" coord || fail "$QS after a whole listing: $(cat "$T/history.jso
 jq -c 'del(.written_by, .basis, .evidence, .authority.level, .subject.need, .subject.need_kind, .subject.packet, .subject.label)' "$T/hurt.saved" >"$HF"
 tq hurt
 [ "$RC" -eq 0 ] && grep -qxF "left $QP waiting on person:owner: $STAYS" "$T/tq.out" \
-    && pass "a file without the fields koto can do without doesn't refuse" || fail "an older file, exit $RC: $(cat "$T/tq.out" "$T/tq.err")"
+    && pass "a file without the fields koto can do without doesn't refuse" || fail "a file without them, exit $RC: $(cat "$T/tq.out" "$T/tq.err")"
 cat "$T/hurt.saved" >"$HF"
 
 # --- runs that name each other as dispatcher -----------------------------------

@@ -110,17 +110,22 @@
 # in, as its history says. It refuses, naming the session, when that listing
 # names a decision koto can't read, or a question or pass-up with no
 # recipient (koto reads that one, and it waits on nobody); when koto doesn't
-# know --format v1; when the listing fails, is killed, isn't whole, or says
-# anything on stderr but koto's hint that an index isn't built, which leaves
-# nothing out; and when it takes longer than TEARDOWN_LIST_SECS or that limit
-# can't be set. What `koto session replace` leaves in a replaced session isn't
+# know --format v1; when the listing fails, is killed or isn't whole; and when
+# it takes longer than TEARDOWN_LIST_SECS or that limit can't be set. A line
+# on stderr refuses too: koto exits 0 with a warning when it goes on without
+# something it couldn't reach, and this can't tell which warnings leave a
+# decision out. Its two hints about how it searched leave nothing out and
+# don't refuse. What `koto session replace` leaves in a replaced session isn't
 # damage, and is passed over.
 #
-# A session no other sign ties to the unit isn't listed: the question a
-# damaged file held can't be found through that file, and listing the whole
-# store would take a koto call per session. For those the teardown pass has
-# only its own check that each file is one JSON object (teardown-pass.sh,
-# unread_sessions).
+# Two losses stay unseen. A recipient of a kind koto doesn't know, or with no
+# kind (`owner` for `person:owner`), puts the question on no list, and koto
+# writes the second itself when it's told to. And any other session isn't
+# listed, not even one that a session of the unit dispatched when it isn't
+# named here: the question a damaged file held can't be found through that
+# file, and listing the whole store would take a koto call per session. For
+# those the teardown pass has only its own check that each file is one JSON
+# object (teardown-pass.sh, unread_sessions).
 #
 # Output: one line per question, `carried <identity> to <kind>:<dispatcher>`
 # or `left <identity> waiting on <kind>:<name>: <why>`, one line `answered
@@ -186,9 +191,9 @@ for s in "$@"; do
 done
 command -v jq >/dev/null || refused "jq is not on PATH"
 # dc_with_deadline waits with sleep: without it no limit would hold.
-command -v sleep >/dev/null || refused "sleep is not on PATH, so koto's listings can't be given a time limit"
+command -v sleep >/dev/null || refused "sleep is not on PATH, so koto's listing of a session's decisions can't be given a time limit"
 case "$LIST_SECS" in ''|0*|*[!0-9]*|????*) LIST_SECS=0 ;; esac
-[ "$LIST_SECS" -ge 1 ] && [ "$LIST_SECS" -le 110 ] || refused "TEARDOWN_LIST_SECS isn't a number of seconds from 1 to 110, so koto's listings can't be given a time limit"
+[ "$LIST_SECS" -ge 1 ] && [ "$LIST_SECS" -le 110 ] || refused "TEARDOWN_LIST_SECS isn't a number of seconds from 1 to 110, so koto's listing of a session's decisions can't be given a time limit"
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/teardown-questions.XXXXXX") || refused "mktemp failed"
 trap 'rm -rf "${T:?}"' EXIT
@@ -334,8 +339,10 @@ listed_whole() {
     not_name "$1" && refused "koto names a session this can't list, '$1'; nothing was carried"
     dc_with_deadline "$LIST_SECS" dc_tree "$KOTO" decisions list "$1" --format v1 </dev/null >"$T/list.json" 2>"$T/list.err"
     rc=$?
-    # With this hint koto has read every session in place of the index.
-    grep -v "^koto: this bucket's index of aimed records isn't marked complete" "$T/list.err" | grep '[^[:space:]]' >"$T/list.said"
+    # With the first hint koto has read every session in place of the index,
+    # with the second every prefix of the bucket.
+    grep -v -e "^koto: this bucket's index of aimed records isn't marked complete" \
+        -e '^hint: cloud sync: looking this session up listed every workspace prefix' "$T/list.err" | grep '[^[:space:]]' >"$T/list.said"
     case "$rc" in
         0) ;;
         124) why="took longer than $LIST_SECS seconds and was stopped" ;;
@@ -365,7 +372,7 @@ listed_whole() {
         || refused "$read printed a list this can't read; nothing was carried"
     [ -z "$why" ] || refused "koto can't read ${why%%"$TAB"*} decision(s) of $1 ($(printf '%s' "${why#*"$TAB"}" | tr -d '\000-\037\177' | cut -c1-500)), so a question may be missing from its lists; nothing was carried"
     why=$(jq -r '[.decisions[] | select(.decision.kind == "escalate" or .decision.kind == "readdress")
-            | select((.decision.subject.recipient | strings) // "" | test("[^[:space:]]") | not) | .id]
+            | select((.decision.subject.recipient | strings) // "" | test("^[[:space:]]*((session|anchor|person):[[:space:]]*)?$")) | .id]
         | select(length > 0) | "\(length)\t\(.[:5] | join(", "))"' "$T/list.json" 2>>"$T/jq.err") \
         || refused "$read printed a list this can't read; nothing was carried"
     [ -z "$why" ] || refused "koto has ${why%%"$TAB"*} question(s) or pass-up(s) of $1 (${why#*"$TAB"}) with no recipient, so they wait on nobody and are on no list; nothing was carried"
