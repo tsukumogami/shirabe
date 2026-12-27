@@ -478,7 +478,8 @@ echo "--- the runner's protected paths and the lookup's are the same"
 (cd "$SCRIPT_DIR/../../.." && find scripts skills .github -type f 2>/dev/null; printf '%s\n' scripts/ci/t.list \
     .github/actions/a/b/action.yml .github/workflows/deep/a.txt .github/workflows .github/CODEOWNERS README.md) \
     | LC_ALL=C grep -v '[^ -~]' | LC_ALL=C sort -u > "$WORKDIR/paths"
-( . "$SR_LIB" || exit 1
+( # shellcheck source=../../../scripts/lib/suite-run.sh
+  . "$SR_LIB" || exit 1
   while IFS= read -r p; do
       if _sr_protected "$p" scripts/ci/t.list; then echo "$p" >&3; else echo "$p"; fi
   done < "$WORKDIR/paths" > "$WORKDIR/unprotected" 3> "$WORKDIR/protected" ) || fail "drift: the runner's library could not be read"
