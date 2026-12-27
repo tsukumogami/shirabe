@@ -6965,7 +6965,7 @@ Otherwise add `local_suites`:
   verification or hosted CI has to pass.
 - `none_needed`: the change has no suite to run. Say why in `rationale`. koto
   takes it only when no suite was started or refused for this run; `--base` runs
-  on the base commit don't count.
+  that passed or ran on the base commit don't count.
 
 Neither counts as a pass. A suite that failed is covered by neither: fix it, or
 run it again. When it fails without the change too, show that: run the same

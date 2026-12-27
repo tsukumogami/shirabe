@@ -36,8 +36,9 @@ CLAUDE.md:
 ```
 
 `--base` marks the result as one from before the change, so a failure here
-doesn't count against the run. When the script says `suite=not-started` or
-`suite=stopped`, write that in the baseline in place of the counts and go on.
+doesn't count against the run while the checkout holds the base commit's
+content. When the script says `suite=not-started` or `suite=stopped`, write that
+in the baseline in place of the counts and go on.
 
 ### Document Baseline
 

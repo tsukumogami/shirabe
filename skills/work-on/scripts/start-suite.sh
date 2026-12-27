@@ -24,6 +24,8 @@
 #            suite=stopped reason=<timeout|signal> ...
 #            suite=not-started reason=<load|load-unreadable|limit-unreadable|
 #                                      another-suite|no-lock|no-result> ...
+#          It ends with result=<file>, or result=not-written when how the
+#          command ended couldn't be written: check then takes it as cut off.
 #          --run names the koto run the result is for, whose implementation
 #          state reads it through check. --base marks a run on the base
 #          commit's content, made to show that a suite fails without the
@@ -51,9 +53,10 @@
 # in `log`. It holds the command, the directory, the repository, the load and
 # the limit at the start, the head, the tree id of what the work tree held at
 # the start (uncommitted and new files included, ignored ones not), whether any
-# of that changed before the command ended, the outcome (`started` until the
-# command is over), the exit code and the seconds. A script that was killed
-# leaves `started` behind, which never counts as passed.
+# of that changed before the command ended (looked at only when it ended by
+# itself), the outcome (`started` until the command is over), the exit code and
+# the seconds. A script that was killed leaves `started` behind, which never
+# counts as passed.
 #
 # Exit codes of run:
 #   the command's own when it ended
@@ -69,8 +72,9 @@
 #   1    a suite failed, or is still running
 #   2    could not decide
 #   3    no suite was started or asked for
-#   4    a suite was stopped, not started, or ran on other content than HEAD's,
-#        and none failed; or one failed, its script is gone and nothing passed
+#   4    a suite was stopped, cut off or not started, or passed on content that
+#        isn't HEAD's, isn't known or changed while it ran, and none failed; or
+#        one failed, its script is gone and nothing passed
 #   5    suites failed, and each of them has a --base run of the same command
 #        that ended with the same exit code on the content of the run's base
 #        commit (impl_base in its koto context). What 4 covers may be there
@@ -194,16 +198,16 @@ EOF
 # finish <outcome> <reason> <exit>: writes the end of the result and prints
 # the last line.
 finish() {
-    local line="suite=$1" changed=false
+    local line="suite=$1" changed=false where="$RESULT/result.json"
     [ "$1" != ended ] || changed=$(changed_since "$TREE")
     # shellcheck disable=SC2016 # jq's variables
     put_result '.load = $l | .limit = $m | .changed = $c | .outcome = $o | .reason = $r | .exit = $e | .secs = $s | .ended_at = $t' \
         --arg l "$SS_LOAD" --arg m "$SS_LIMIT" --argjson c "$changed" \
         --arg o "$1" --arg r "$2" --argjson e "$3" --argjson s "$SS_SECS" --arg t "$(now)" \
-        || echo "$PROG: could not write the result to $RESULT" >&2
+        || { echo "$PROG: could not write the result to $RESULT" >&2; where=not-written; }
     [ -z "$2" ] || line="$line reason=$2"
     [ "$3" = null ] || line="$line exit=$3"
-    printf '%s load=%s limit=%s result=%s\n' "$line" "${SS_LOAD:-unreadable}" "${SS_LIMIT:-unreadable}" "$RESULT/result.json"
+    printf '%s load=%s limit=%s result=%s\n' "$line" "${SS_LOAD:-unreadable}" "${SS_LIMIT:-unreadable}" "$where"
 }
 
 # on_signal <signal> <exit code>: the script was told to end. A command that

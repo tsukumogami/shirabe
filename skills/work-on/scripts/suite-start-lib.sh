@@ -32,9 +32,9 @@
 #       and the command that holder left running is stopped first.
 #   suite_start_drop
 #       Gives the lock back. Nothing when none is held.
-#   suite_start_key [<fallback>]
+#   suite_start_key
 #       Prints the lock's key: the agent session's id (CLAUDE_CODE_SESSION_ID),
-#       else <fallback>, else the checkout's path, made safe for a file name.
+#       else the checkout's path, made safe for a file name.
 #   suite_start_dir
 #       Prints the directory the lock and the results are kept under,
 #       ${XDG_STATE_HOME:-$HOME/.local/state}/shirabe/suites. Outside every
@@ -135,7 +135,6 @@ suite_start_dir() {
 
 suite_start_key() {
     local key="${CLAUDE_CODE_SESSION_ID:-}"
-    [ -n "$key" ] || key="${1:-}"
     [ -n "$key" ] || key=$(git rev-parse --show-toplevel 2>/dev/null) || key=$PWD
     case "$key" in
         .*|*[!A-Za-z0-9._-]*) key="path-$(printf '%s' "$key" | cksum | tr ' ' '-')" ;;
@@ -194,11 +193,18 @@ ss_take() {
         SS_SAY="the lock can't be kept in $dir"
         return 1
     fi
-    if ! lci_slot_acquire "$dir" 1 0 2>/dev/null; then
-        SS_WHY=another-suite
-        SS_SAY="another suite of this session is running: $(ss_holder "$slot")"
-        return 1
-    fi
+    lci_slot_acquire "$dir" 1 0 2>/dev/null
+    case $? in
+        0) ;;
+        14)
+            SS_WHY=another-suite
+            SS_SAY="another suite of this session is running: $(ss_holder "$slot")"
+            return 1 ;;
+        *)
+            SS_WHY=no-lock
+            SS_SAY="the lock can't be kept in $dir"
+            return 1 ;;
+    esac
     ss_leftover "$(ss_command_file)"
     if ! suite_start_room; then
         suite_start_drop
@@ -281,18 +287,17 @@ suite_start_ended() {
 }
 
 suite_start_run() {
-    local limit="$1" log="$2" start monitor=off n=0
+    local limit="$1" log="$2" start n=0
     shift 2
     SS_TIMED_OUT=false SS_ENDED=false SS_EXIT=0
     start=$(date +%s)
     # Job control gives the command a process group whose id is its pid. It is
     # on for the launch alone.
-    case "$-" in *m*) monitor=on ;; esac
     SS_HOLD=true
     set -m
     "$@" </dev/null >"$log" 2>&1 &
     SS_PID=$!
-    [ "$monitor" = on ] || set +m
+    set +m
     local pid=$SS_PID
     SS_GROUPS=$pid
     [ -z "$LCI_SLOT" ] || printf '%s\n%s\n' "$pid" "$(lci_proc_start "$pid")" > "$(ss_command_file)"

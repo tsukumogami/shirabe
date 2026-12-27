@@ -1,6 +1,8 @@
 # shellcheck shell=bash
 # slots.sh -- what scripts/local-ci.sh may use of the workstation: how many
 # runs at once, how little free disk, and which directories are its own.
+# skills/work-on/scripts/suite-start-lib.sh keeps its lock with the slots and
+# the owner files here too.
 #
 # Sourced, never run. Sourcing it defines functions and variables and does
 # nothing else. Every function prints its refusal on stderr with a

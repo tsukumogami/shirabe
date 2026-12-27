@@ -17,7 +17,7 @@ Call it once for each command. The last line it prints says how it went:
 | `suite=ended exit=<n>` | The command ran to its end | The command's own |
 | `suite=stopped reason=timeout` | It was still running at `--timeout` (570 seconds unless given, at most 3600) and was stopped with every process it started | 124 |
 | `suite=stopped reason=signal` | The script was told to end, and stopped the command first | 129, 130 or 143 |
-| `suite=not-started reason=<why>` | Nothing ran: the load is at or above the limit or can't be read, another suite of the session runs, or no result can be written | 75 |
+| `suite=not-started reason=<why>` | Nothing ran: the load is at or above the limit, the load or the limit can't be read, another suite of the session runs, or no lock or result can be kept | 75 |
 
 A command that isn't there, or a wrong argument, is exit 64 and leaves no result.
 Only `suite=ended exit=0` is a pass. Give the call itself more time than
@@ -44,7 +44,7 @@ Each call writes `result.json`, also when it starts nothing, except at exit 64 a
 `${XDG_STATE_HOME:-$HOME/.local/state}/shirabe/suites/results/`. The result holds
 the command, the load and the limit at the start, the commit, the id of the
 content that ran (uncommitted and new files included), whether any of those files
-changed before the command ended, how it ended and its exit code.
+changed before the command ended by itself, how it ended and its exit code.
 
 `/work-on` reads the results of its own run, the ones started with
 `--run <koto session>`, when the agent submits `implementation_status: complete`.

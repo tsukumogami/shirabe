@@ -168,6 +168,13 @@ check held
 eq "check, a suite that still runs while a later start of it passed: holds" 1 "$RC"
 CLAUDE_CODE_SESSION_ID=session-b run other -- true
 eq "another session isn't held by this one's lock" 0 "$RC"
+locks="$XDG_STATE_HOME/shirabe/suites/lock"
+: > "$locks/session-b/slot.1"
+CLAUDE_CODE_SESSION_ID=session-b run other -- sh -c 'echo ran > ignored'
+eq "a lock that can't be made: starts nothing" "75|no" "$RC|$([ -e ignored ] && echo yes || echo no)"
+has "a lock that can't be made: the last line" "suite=not-started reason=no-lock" "$LAST"
+CLAUDE_CODE_SESSION_ID='' run nosession -- true
+eq "without a session id: the lock is the checkout's" "0|1" "$RC|$(ls "$locks" | grep -c '^path-')"
 
 # --- the end --------------------------------------------------------------------
 kill -TERM "$holder"
@@ -571,6 +578,11 @@ eq "check, passed and then stopped on the same content: not passed" 4 "$RC"
 
 # --- check: a write that was cut off --------------------------------------------------
 results="$XDG_STATE_HOME/shirabe/suites/results"
+run lost -- sh -c 'mkdir "$0"/lost/*/next.json; exit 1' "$results"
+eq "an end that can't be written: the command's own exit code" 1 "$RC"
+has "an end that can't be written: the last line says so" "result=not-written" "$LAST"
+check lost
+eq "check, an end that couldn't be written: a cut-off" 4 "$RC"
 mkdir -p "$results/w1/000001" "$results/w1/000002"
 : > "$results/w1/000002/result.json"
 check w1
