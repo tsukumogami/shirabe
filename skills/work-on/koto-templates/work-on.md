@@ -3738,11 +3738,12 @@ states:
     #                  already went back once with no panel on record, a docs
     #                  or task route that never reaches one.
     #                  A pass (exit 0) records the head it counted at as the
-    #                  context key counted_head, here and at pr_precheck and
+    #                  context key counted_head, here and at pr_precheck,
+    #                  pr_creation (shared_tests_counted) and
     #                  ci_pass_counting alike. /execute's ci_monitor reads
-    #                  the newest one its children and fix rounds recorded
-    #                  (ci-fix-tests.sh) to tell whether a CI fix changed a
-    #                  test no panel judged.
+    #                  each one its children and fix rounds recorded, with
+    #                  the start of the same run (ci-fix-tests.sh), to tell
+    #                  whether a CI fix changed a test no panel judged.
     #
     # A test edited after the panels judged can be cleared here, by one
     # judgment instead of another lap through every panel: a fresh helper that
