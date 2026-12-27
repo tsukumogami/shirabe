@@ -70,8 +70,9 @@
 # leaves the same row, so the link is kept only when this run's log holds a
 # sealed MERGE_CONFIRM or MERGED_FACTS capture reading merged for that pull
 # request at the row's Verified head; without one the row is written all the
-# same, the key as it was, and one line on stderr says so. --off-path sets it
-# to the latest merge it read, and --withdraw puts back what stood before.
+# same, the key as it was, and one line on stderr says so, or says that the
+# log couldn't be read. --off-path sets it to the latest merge it read, and
+# --withdraw puts back what stood before.
 # Only these writes change it: any other keeps it, whatever its row file says,
 # so a worker that goes on to a second pull request keeps the first until the
 # second one's merge is confirmed. --read and --list print it with the row.
@@ -362,17 +363,28 @@ sh_have_entry() {
 
 # sh_merge_confirmed <number> <sha>: whether this run confirmed that pull
 # request merged from that head, by a capture the engine wrote and its own
-# seal holds (at any visit: a confirmed merge stays one).
+# seal holds (at any visit: a confirmed merge stays one). Returns 0 confirmed;
+# 1 the log was read and holds no such capture; 2 the log couldn't be read, so
+# a confirmation in it can't be ruled out.
 sh_merge_confirmed() {
-    local s=${SESSION:-${RS_SESSION-}} pair v
-    [ -n "$s" ] || return 1
+    local s=${SESSION:-${RS_SESSION-}} pair all vals v rc failed=0
+    [ -n "$s" ] || return 2
     for pair in "merge_confirm MERGE_CONFIRM" "merged_facts MERGED_FACTS"; do
+        all=$(bash "$HERE/coord-log.sh" captures --session "$s" --name "${pair#* }" 2> /dev/null)
+        rc=$?
+        [ "$rc" -ne 1 ] || continue
+        [ "$rc" -eq 0 ] || { failed=1; continue; }
+        vals=$(printf '%s\n' "$all" | jq -r --arg t "merged $1 $2 sealed:" '.value | strings | select(startswith($t))') \
+            || { failed=1; continue; }
         while IFS= read -r v; do
             [ -n "$v" ] || continue
-            bash "$HERE/coord-log.sh" check --session "$s" --state "${pair% *}" --sealed "$v" --any-visit > /dev/null 2>&1 && return 0
-        done < <(bash "$HERE/coord-log.sh" captures --session "$s" --name "${pair#* }" 2> /dev/null \
-            | jq -r --arg t "merged $1 $2 sealed:" '.value | strings | select(startswith($t))')
+            bash "$HERE/coord-log.sh" check --session "$s" --state "${pair% *}" --sealed "$v" --any-visit > /dev/null 2>&1
+            rc=$?
+            [ "$rc" -ne 0 ] || return 0
+            [ "$rc" -eq 1 ] || failed=1
+        done <<< "$vals"
     done
+    [ "$failed" -eq 0 ] || return 2
     return 1
 }
 
@@ -997,10 +1009,14 @@ write)
         NEW_HEAD=$(printf '%s' "$NEW" | jq -r '.verified_head')
         # The same write keeps the link it clears, once this run confirmed the
         # merge (shirabe#3457).
-        if sh_merge_confirmed "$LINK_NUM" "$NEW_HEAD"; then
+        sh_merge_confirmed "$LINK_NUM" "$NEW_HEAD"
+        CONFIRMED=$?
+        if [ "$CONFIRMED" -eq 0 ]; then
             jq --arg t "$TOPIC" --argjson o "$OLD" '.holdings |= map(if .worker == $t then .merged_pull_request = $o.pull_request else . end)' \
                 "$T/next.json" > "$T/kept.json" || lib_die2 "jq failed"
             mv "$T/kept.json" "$T/next.json"
+        elif [ "$CONFIRMED" -eq 2 ]; then
+            echo "$PROG: $TOPIC's Pull request cell is cleared, but this run's log couldn't be read for a confirmed merge of $LINK_REPO#$LINK_NUM, so it is not kept as the merged pull request" >&2
         else
             echo "$PROG: $TOPIC's Pull request cell is cleared, but this run holds no confirmed merge of $LINK_REPO#$LINK_NUM at the row's Verified head, so it is not kept as the merged pull request" >&2
         fi

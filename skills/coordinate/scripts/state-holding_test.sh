@@ -1091,6 +1091,20 @@ kr_set '.pull_request = ""'
 eq "  ... and so does one whose merge was not confirmed" "[] $CELL12" "$(kr_row)"
 kr_set ".pull_request = \"$CELL13\""
 kr_confirm merge_confirm MERGE_CONFIRM "merged 13 $SHA_OTHER"
+# The confirmation is there, but the read of the log's captures fails: a jq
+# that fails on that one filter and passes every other call on.
+mkdir -p "$T/kr-bin"
+{
+    echo '#!/usr/bin/env bash'
+    echo 'case "$*" in *"{seq, timestamp, value: .payload.value}"*) exit 5 ;; esac'
+    echo "exec '$(command -v jq)' \"\$@\""
+} > "$T/kr-bin/jq"
+chmod +x "$T/kr-bin/jq"
+PATH="$T/kr-bin:$PATH" kr_set '.pull_request = ""'; rc=$?
+eq "a log that can't be read: the row is written and the key stays" "0 [] $CELL12" "$rc $(kr_row)"
+eq "  ... and the line on stderr says so, not that no merge was confirmed" \
+    "state-holding: feat-1's Pull request cell is cleared, but this run's log couldn't be read for a confirmed merge of acme/widgets#13, so it is not kept as the merged pull request" "$(cat "$T/err")"
+kr_set ".pull_request = \"$CELL13\""
 kr_set '.pull_request = ""'
 eq "a second one confirmed merged replaces it" "[] $CELL13" "$(kr_row)"
 # The key is this script's own: a row file neither drops it nor sets it.
