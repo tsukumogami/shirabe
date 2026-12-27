@@ -4,23 +4,25 @@
 # an action that ran before a refused dispatch went back to wait is outside it;
 # tick_why starts at the last evidence instead. Not shipped behaviour.
 #
-# Source it after test-lib.sh, with the real koto on PATH, $T the suite's
-# scratch directory and $WD the directory its ticks run in. A suite's tick
-# writes koto's stderr to $T/tick.err; one that also keeps koto's answer keeps it
-# in $T/tick.out. engine_koto is how tick_why runs koto, as in engine-tick.sh: a suite whose
-# runs live on a stand-in host defines it again after sourcing this file.
+# Source it with the real koto on PATH and $T the suite's scratch directory;
+# stored_verdict alone also needs $WD, the directory the ticks run in. A suite's
+# tick writes koto's stderr to $T/tick.err; one that also keeps koto's answer
+# keeps it in $T/tick.out. engine_koto is how tick_why runs koto, as in
+# engine-tick.sh: a suite whose runs live on a stand-in host defines it again
+# after sourcing this file.
 #
 #   why_on_fail <function>
 #       Makes the suite's own report of a failed check, bad or fail, end with
 #       tick_why of the session last ticked, or with nothing before the first
-#       tick. One line in a suite, after the function is defined; a check that
-#       passes prints what it printed before.
+#       tick. One line in a suite, after the last file that defines the
+#       function; a check that passes prints what it printed before. A tick made
+#       with a bare `koto next` isn't noted, so the reason names its session: a
+#       check about another run has to call tick_why itself.
 #
 #   why_note <session> [koto's answer]
-#       Keeps the session as the last one ticked, and the answer for tick_why,
-#       koto's stderr in it or not. pass_next (engine-tick.sh) and why_next call
-#       it. The tick often runs in a subshell, so both go into files,
-#       $T/why.session and $T/why.answer.
+#       Keeps the session as the last one ticked, and the answer for tick_why.
+#       pass_next (engine-tick.sh) and why_next call it. The tick often runs in
+#       a subshell, so both go into files, $T/why.session and $T/why.answer.
 #
 #   why_next <session> [koto next's other arguments]
 #       One `koto next`, for a suite that doesn't tick through pass_next:
@@ -70,10 +72,7 @@ tick_why() {
     log="$(engine_koto session dir "$s" 2> "$T/why.err")/koto-$s.state.jsonl"
     {
         [ ! -s "$T/tick.err" ] || tail -n 4 "$T/tick.err" | cut -c1-300 | sed 's/^/koto stderr: /'
-        # A line of the answer's file that isn't JSON is koto's stderr.
-        [ ! -s "$answer" ] || jq -rR '. as $l | (try fromjson catch null)
-            | if type == "object" then select(.error != null) | "koto error: \(.error | tojson | .[0:300])"
-              else "koto stderr: \($l | .[0:300])" end' "$answer" | tail -n 4
+        [ ! -s "$answer" ] || jq -r 'select(.error != null) | "koto error: \(.error | tojson | .[0:300])"' "$answer"
         printf '%s is at [%s]; since it last took evidence:\n' "$s" "$(engine_koto status "$s" | jq -r '.current_state // .state // empty')"
         if [ -f "$log" ]; then
             # The log's first line is a header with no type. A line koto was

@@ -63,7 +63,8 @@
 # koto keeps its sessions under its own prefix in the bucket. host_on is
 # ws_on in the workspace `work`.
 #
-# Requires: bash 3.2+, python3.
+# Requires: bash 3.2+, python3; for host_make, scripts/lib/koto-test-guard.sh
+# sourced first (ktg_git_home).
 
 S3_BUCKET=coordinate-test
 S3_ENDPOINT=

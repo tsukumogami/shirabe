@@ -66,7 +66,8 @@
 #     says on stderr that this guard blocks the host, and exits 128: no request
 #     leaves the machine. It holds whatever HOME, GIT_CONFIG_GLOBAL or other
 #     git config a suite sets afterwards, and a suite adds no line for it. What
-#     stays open: ssh, in a script that allows ssh itself (none does);
+#     stays open: ssh and git://, in a script that allows them itself (none
+#     does);
 #   - a koto that runs a command in the environment it recorded for a session
 #     hands it HOME and PATH but neither of those two variables, so HOME's git
 #     config also sends https reads and pushes of github.com to a proxy on a
