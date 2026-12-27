@@ -3939,13 +3939,16 @@ prune
 consume_request
 
 # placed_here: set PLACED_HERE to the checks a hosted plan made for this head
-# and merge-base leaves to this host, [] when there is no such plan. Step 1 and
+# and merge-base leaves to this host, [] when there is no such plan, and
+# PLACED_PLAN to 1 when there is a hosted plan, whatever its commit. Step 1 and
 # step 5d both decide by it.
 placed_here() {
     local here
     PLACED_HERE="[]"
+    PLACED_PLAN=0
     command -v koto >/dev/null 2>&1 || return 0
     plan_hosted || return 0
+    PLACED_PLAN=1
     here=$(printf '%s' "$CTX_VALUE" | jq -c --arg head "$HEAD_SHA" --arg mb "$MB" '
         if .head == $head and .merge_base == $mb and (.placements | type) == "array"
         then [.placements[] | select(.place == "local_only") | .check] else [] end' 2>/dev/null) \
@@ -4074,7 +4077,7 @@ start_placed() {
     placed_here
     local_checks=$PLACED_HERE
     if [ "$(jq 'length' <<<"$local_checks")" -eq 0 ]; then
-        if command -v koto >/dev/null 2>&1 && plan_hosted; then
+        if [ "$PLACED_PLAN" -eq 1 ]; then
             plan_fit
             [ $? -ne 1 ] || echo "run-verification: WARNING: the verification plan is out of date: $(moved_text "$FIT_HEAD" "$FIT_MB"). Its placements aren't used, so the checks it left to hosted jobs start here too" >&2
         fi

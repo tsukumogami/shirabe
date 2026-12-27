@@ -37,7 +37,8 @@
 #          back through verification_plan and name both commits; the next go
 #          runs only what the new plan leaves here. A plan that fits goes on as
 #          before, and one that can't be read holds. These need mikefarah yq
-#          v4, without which no plan leaves a command to a hosted job.
+#          v4, without which no plan leaves a command to a hosted job: they skip
+#          without it, and fail when CI is set.
 #
 # Skips, loudly, when koto is absent (the bash 3.2 floor leg has no koto).
 #
@@ -349,7 +350,13 @@ case "$(yq --version 2>&1)" in
     *mikefarah/yq*' version v4.'* | *mikefarah/yq*' version 4.'*) ;;
     *)
         OUTDATED=0
-        echo "SKIP: the outdated-plan cases: mikefarah yq v4 is not on PATH, so no plan places a command on a hosted job"
+        # Every hosted job that runs this suite installs yq, so there its
+        # absence is a broken job and not a reason to skip.
+        if [ -n "${CI:-}" ]; then
+            fail "the outdated-plan cases: mikefarah yq v4 is not on PATH, and CI is meant to run them"
+        else
+            echo "SKIP: the outdated-plan cases: mikefarah yq v4 is not on PATH, so no plan places a command on a hosted job"
+        fi
         ;;
 esac
 
