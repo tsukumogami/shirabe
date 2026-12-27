@@ -46,7 +46,7 @@
 #   misbehavior.sh dismiss --repo R --finding N --answer SESSION/ID
 #   misbehavior.sh judge --repo R --finding N --session S --reason TEXT
 #                        --reserved none|authority|owner-words|lost-work
-#   misbehavior.sh withdraw --repo R --finding N --session S --reason TEXT
+#   misbehavior.sh withdraw --repo R --finding N --session S --reason TEXT [--line TEXT]
 #   misbehavior.sh close --repo R --finding N --local --manager --session S --reason TEXT
 #                        [--line TEXT]
 #   misbehavior.sh dismiss --repo R --finding N --manager --session S --reason TEXT
@@ -201,17 +201,22 @@
 # --manager, and the record holds `closer: manager`, who, the class and the
 # reason, which a close on a person's answer never does. --line cites the
 # correction the finding records. A question to a person that is still open is
-# taken back first, with withdraw, which looks for an answer in koto and on
-# this machine before it withdraws anything. When it stops part way it names
-# what it already took back, and run again it goes on from there. close and
-# dismiss look again, at every question this run or one it continues raised,
-# open or not; the read's `owed` doesn't, so it can say closable for a finding
-# they then refuse. These four refuse with, among others: `not-recorder`;
+# taken back first, with withdraw. It takes the --reason and --line the close
+# will take, and before it withdraws anything it checks all that would refuse
+# that close, and looks for an answer in koto and on this machine. When it
+# stops part way it names what it already took back, and run again it goes on
+# from there. close and dismiss look again, at every question this run or one
+# it continues raised, open or not; the read's `owed` looks only at koto's
+# history of each, so it can say closable for a finding they then refuse. Only
+# an answer koto counts, given by a person, is a person's answer. A question
+# that was withdrawn, reversed or closed as needing no answer has none; one
+# closed any other way, or holding an answer koto doesn't count, stops the
+# close as `question-unclear`. These four refuse with, among others: `not-recorder`;
 # `own-finding`, the finding is about this run or one it continues;
 # `lineage-unknown`, a run this one continues is gone from koto, so that can't
 # be told; `product-source`; `no-account`; `ask-pending`; `judged`;
 # `not-judged`; `reserved`, a person settles it; `person-answered`;
-# `question-open`; and `line-mismatch`.
+# `question-unclear`; `question-open`; and `line-mismatch`.
 #
 # Session modes. ask renders the fixed source question from the issue's
 # fields, refusing a behavior line that already holds a Source form, a
@@ -422,11 +427,11 @@ writer_args() {
 # A manager's close names its session and gives a reason, and cites no answer.
 manager_args() { valid_session "$SESSION" && [ -n "$REASON" ] && [ -z "$ANSWER" ]; }
 
-# --manager and --line belong to close and dismiss, --option to asked,
-# --closed-by to read --open.
+# --manager belongs to close and dismiss, --line to those with --manager and to
+# withdraw, --option to asked, --closed-by to read --open.
 [ -z "$CLOSED_BY" ] || { [ "$MODE" = read ] && [ "$OPEN" = 1 ] && valid_session "$CLOSED_BY"; } || usage
 [ "$MANAGER" = 0 ] || [ "$MODE" = close ] || [ "$MODE" = dismiss ] || usage
-[ -z "$LINE" ] || [ "$MANAGER" = 1 ] || usage
+[ -z "$LINE" ] || [ "$MANAGER" = 1 ] || [ "$MODE" = withdraw ] || usage
 [ -z "$OPT_CLOSE$OPT_DISMISS" ] || [ "$MODE" = asked ] || usage
 # The observation's file is open's alone.
 [ -z "$OBS_FILE" ] || [ "$MODE" = open ] || usage
@@ -564,10 +569,12 @@ koto_err() { tr '\n' ' ' <"$T/koto.err" | cut -c1-300; }
 
 # find_session <name or id>: sets FOUND_NAME and FOUND_ID from koto's session
 # list, both empty when the list has no such session. A list that can't be
-# read, an empty answer included, ends the read.
+# read, an empty answer included, ends the read. $T/klist.err keeps what koto
+# said beside the list, which names each session it left out as unreadable.
 find_session() {
     if [ ! -f "$T/klist.json" ]; then
-        koto session list >"$T/klist.tmp" 2>"$T/koto.err" </dev/null || die_read "koto session list: $(koto_err)"
+        koto session list >"$T/klist.tmp" 2>"$T/klist.err" </dev/null \
+            || { cp "$T/klist.err" "$T/koto.err"; die_read "koto session list: $(koto_err)"; }
         jq -e 'type == "array"' "$T/klist.tmp" >/dev/null 2>&1 || die_read "koto session list printed no list"
         mv "$T/klist.tmp" "$T/klist.json"
     fi
@@ -689,15 +696,23 @@ answer_choice() {
         || die_read "the content of question $FOUND_ID/$id can't be read"
 }
 
+# question_end <history file> <identity>: sets END and WHY to how koto says
+# the question stands (mb_question_end). One it can't say ends the read.
+question_end() {
+    mjq -r 'include "misbehavior"; mb_question_end | .end, (.why // "")' "$1" >"$T/end.txt" 2>/dev/null \
+        || die_read "the history of question $2 can't be read$(taken_back)"
+    { IFS= read -r END; IFS= read -r WHY; } <"$T/end.txt"
+}
+
 # question_state <ask file> <0|1> <out>: where a question to a person stands,
 # one object: `state` as mb_owed takes it; `here`, whether the question is one
 # --session raised, or with 1 one raised by a session it continues, so koto
-# can say how it stands; `answered`, whether koto holds an answer to it,
-# counted or not and whoever gave it; `raiser` and `identity`, for one that is
-# here; and for a bound answer its `decision` and `choice`. A koto read that
-# fails ends the read.
+# can say how it stands; `answered`, whether it ended `answered` or `unclear`
+# (mb_question_end); `raiser` and `identity`, for one that is here; and for a
+# bound answer its `decision` and `choice`. A koto read that fails ends the
+# read.
 question_state() {
-    local ask=$1 out=$3 q ref qid as aid answered open
+    local ask=$1 out=$3 q ref qid as aid answered=false open
     echo '{"state": "unbound"}' >"$out"
     q=$(jq -r '.question // ""' "$ask") || die_read "a question to a person can't be read"
     [ "$(jq -r '.outcome // ""' "$ask")" = raised ] && [[ $q =~ ^[0-9a-f]{16}/[0-9]{12}$ ]] || return 0
@@ -708,15 +723,15 @@ question_state() {
     fi
     koto decisions history -- "$RAISER_ID/$qid" >"$T/history.json" 2>"$T/koto.err" </dev/null \
         || die_read "koto decisions history $RAISER_ID/$qid: $(koto_err)"
-    answered=$(jq '.answer != null or any(.entries[]?; .entry == "answer")' "$T/history.json" 2>/dev/null) \
-        && open=$(jq 'if (.open | type) == "boolean" then .open else error("no open field") end' "$T/history.json" 2>/dev/null) \
-        || die_read "the history of question $RAISER_ID/$qid can't be read"
+    question_end "$T/history.json" "$RAISER_ID/$qid"
+    case "$END" in answered|unclear) answered=true ;; esac
+    open=$(jq '.open' "$T/history.json")
     jq -n --arg s "$([ "$open" = true ] && echo open || echo unbound)" --argjson a "$answered" \
         --arg n "$RAISER_NAME" --arg i "$RAISER_ID/$qid" \
         '{state: $s, here: true, answered: $a, raiser: $n, identity: $i}' >"$out"
     [ "$open" = false ] || return 0
-    as=$(jq -r '.answer.session // ""' "$T/history.json")
-    aid=$(jq -r '.answer.id // ""' "$T/history.json")
+    as=$(jq -r '.answer | select(.outcome != "withdrawn") | .session // ""' "$T/history.json")
+    aid=$(jq -r '.answer | select(.outcome != "withdrawn") | .id // ""' "$T/history.json")
     valid_session "$as" && [[ $aid =~ ^[0-9]{12}$ ]] || return 0
     koto decisions show "$as" "$aid" >"$T/pshow.json" 2>"$T/koto.err" </dev/null \
         || die_read "koto decisions show $as $aid: $(koto_err)"
@@ -726,8 +741,8 @@ question_state() {
     mjq -e --slurpfile a "$ask" --arg raiser "$ANSWER_REF" 'include "misbehavior"; mb_answer_binds($a[0]; $raiser)' \
         "$T/pshow.json" >/dev/null || return 0
     answer_choice "$T/pshow.json" "$ask"
-    [ -z "$CHOICE" ] || jq -n --arg d "$as/$aid" --arg c "$CHOICE" \
-        '{state: "bound", here: true, answered: true, decision: $d, choice: $c}' >"$out"
+    [ -z "$CHOICE" ] || jq -n --arg d "$as/$aid" --arg c "$CHOICE" --arg n "$RAISER_NAME" --arg i "$RAISER_ID/$qid" \
+        '{state: "bound", here: true, answered: true, raiser: $n, identity: $i, decision: $d, choice: $c}' >"$out"
 }
 
 # person_questions <view file> <out>: every question to a person in the view,
@@ -1322,15 +1337,23 @@ require_open() {
     case "$st" in closed-product|closed-local|dismissed) refuse "closed the finding is $st" ;; esac
 }
 
+# scan_added <new record file> [<deny>...]: the outward text scan over every
+# string the new record adds to the old one.
+scan_added() {
+    local new=$1
+    shift
+    mjq -s 'include "misbehavior"; .[1] as $o | .[0] | mb_new_strings($o)' \
+        "$new" "$T/old.json" >"$T/added.json" || die_read "the added strings can't be listed"
+    scan_outward "$T/added.json" "$REPO" "$@"
+}
+
 # commit_write <new record file> <issue fields JSON> [<deny>...]: scan what
 # the write adds, refuse a stale write, then replace the body (with the
 # given issue fields: state, state_reason) and post the audit comment.
 commit_write() {
     local new=$1 extra=$2 seq digest ncom
     shift 2
-    mjq -s 'include "misbehavior"; .[1] as $o | .[0] | mb_new_strings($o)' \
-        "$new" "$T/old.json" >"$T/added.json" || die_read "the added strings can't be listed"
-    scan_outward "$T/added.json" "$REPO" "$@"
+    scan_added "$new" "$@"
     # The stale-write check: the body, the comment count and the last comment
     # must be as this write read them.
     gh_get "repos/$REPO/issues/$FINDING" "$T/re.issue.json" || die_read "repos/$REPO/issues/$FINDING: not found"
@@ -1749,14 +1772,24 @@ manager_may() {
 TAKEN_BACK=
 taken_back() { [ -z "$TAKEN_BACK" ] || printf '; already withdrawn:%s' "$TAKEN_BACK"; }
 
+# refuse_ended <identity>: refuse when END, as question_end set it, keeps the
+# finding from the run's own judgment: a person answered the question, or
+# whether one did can't be told.
+refuse_ended() {
+    case "$END" in
+        answered) refuse_answered ;;
+        unclear) refuse "question-unclear whether a person settled question $1 can't be told: $WHY; so the run's own judgment doesn't settle the finding$(taken_back)" ;;
+    esac
+}
+
 refuse_answered() {
-    refuse "person-answered a question about this finding already has an answer${1:+, $1}, so the run's own judgment doesn't settle it$(taken_back)"
+    refuse "person-answered a question about this finding already has a person's answer${1:+, $1}, so the run's own judgment doesn't settle it$(taken_back)"
 }
 
 # manager_may_close: manager_may, and the judgment on record keeps the
-# finding from nobody, and nothing says a person has answered any of its
-# questions, still open or not. Leaves in $T/openq.json the questions to a
-# person that are still open, each as question_state gives it.
+# finding from nobody, and each of its questions to a person is open or was
+# taken back, with no answer anywhere. Leaves in $T/openq.json the questions
+# to a person that are still open, each as question_state gives it.
 manager_may_close() {
     local n i=0 id
     manager_may
@@ -1767,8 +1800,6 @@ manager_may_close() {
         *) refuse "reserved the finding was judged $(jq -r '.reserved' "$T/judged.json"), so a person settles it" ;;
     esac
     person_questions "$T/view.json" "$T/questions.json"
-    if holds "the questions to a person" 'map(.state | strings) as $s | if ($s | length) == length
-            then any(.[]; .answered == true) else error("no state") end' "$T/questions.json"; then refuse_answered; fi
     count_of "the questions to a person" 'length' "$T/questions.json"
     n=$COUNT
     while [ "$i" -lt "$n" ]; do
@@ -1784,14 +1815,32 @@ manager_may_close() {
 # own_ref: the hash of this run's own name in koto. Needs load_lineage.
 own_ref() { sed -n 1p "$T/lineage.tsv" | cut -f1; }
 
-# commit_manager <issue fields JSON>: commit_write, refusing a text that
-# holds the name or id of this session or one it continues.
+# commit_manager <issue fields JSON>|--scan: commit_write, refusing a text
+# that holds the name or id of this session or one it continues; with --scan
+# only that scan, and nothing is written.
 commit_manager() {
     local x=$1 d
     { printf '%s\n' "$SESSION"; awk -F'\t' '{ print $4; if ($3 != "-") print $3 }' "$T/lineage.tsv"; } >"$T/deny.txt"
     set --
     while IFS= read -r d; do set -- "$@" "$d"; done <"$T/deny.txt"
-    commit_write "$T/new.json" "$x" "$@"
+    if [ "$x" = --scan ]; then scan_added "$T/new.json" "$@"; else commit_write "$T/new.json" "$x" "$@"; fi
+}
+
+# manager_record <closed|dismissed>: leave in $T/new.json the record of this
+# run's own close or dismissal: who, the class judged and why, and with --line
+# the correction the finding records.
+manager_record() {
+    local d=
+    if [ -n "$LINE" ]; then
+        printf '%s' "$LINE" | mjq -R -s -j 'include "misbehavior"; mb_norm_text' >"$T/line.txt"
+        d="sha256:$(sha256_file "$T/line.txt")"
+        jq -e --arg d "$d" 'any((.stopgaps // [])[]; .rule_sha256 == $d)' "$T/view.json" >/dev/null \
+            || refuse "line-mismatch the line is no correction this finding records"
+    fi
+    append '{closer: "manager", by: $by, class: $c, reason: $r} as $m
+        | mb_record($k; $w; $at; (if $k == "closed" then {how: "local"} else {} end) + $m
+            + (if $d == "" then {} else {line: $d} end))' \
+        --arg k "$1" --arg by "$(own_ref)" --arg c "$(jq -r '.reserved' "$T/judged.json")" --arg r "$REASON" --arg d "$d"
 }
 
 # mode_judge: record which reserved class the finding falls in, or none, with
@@ -1814,21 +1863,12 @@ mode_judge() {
 # the manager's own judgment. The record says so in `closer`, with who, the
 # class judged and why.
 mode_close_manager() {
-    local kind=$1 d= at
+    local kind=$1 at
     read_for_write
     manager_may_close
     count_of "the open questions" 'length' "$T/openq.json"
     [ "$COUNT" -eq 0 ] || refuse "question-open a question to a person about this finding is still open"
-    if [ -n "$LINE" ]; then
-        printf '%s' "$LINE" | mjq -R -s -j 'include "misbehavior"; mb_norm_text' >"$T/line.txt"
-        d="sha256:$(sha256_file "$T/line.txt")"
-        jq -e --arg d "$d" 'any((.stopgaps // [])[]; .rule_sha256 == $d)' "$T/view.json" >/dev/null \
-            || refuse "line-mismatch the line is no correction this finding records"
-    fi
-    append '{closer: "manager", by: $by, class: $c, reason: $r} as $m
-        | mb_record($k; $w; $at; (if $k == "closed" then {how: "local"} else {} end) + $m
-            + (if $d == "" then {} else {line: $d} end))' \
-        --arg k "$kind" --arg by "$(own_ref)" --arg c "$(jq -r '.reserved' "$T/judged.json")" --arg r "$REASON" --arg d "$d"
+    manager_record "$kind"
     commit_manager "{\"state\": \"closed\", \"state_reason\": \"$2\"}"
     at=$(jq -r '.records[-1].at' "$T/new.json")
     if [ "$kind" = closed ]; then echo "close=local by=manager at=$at"; else echo "dismissed by=manager at=$at"; fi
@@ -1850,40 +1890,58 @@ kept_answer() {
     [ -e "$base/shirabe/kept-answers/${1%/*}+${1#*/}.json" ]
 }
 
+# look_at <identity>: read koto's history of the question and refuse as
+# refuse_ended does, else leave END `open` or `taken-back`. koto lists a
+# record it can't read as an `unreadable` entry, and one it doesn't allow
+# under `anomalies`; with either the history is incomplete, which ends the
+# read.
+look_at() {
+    koto decisions history -- "$1" >"$T/look.json" 2>"$T/koto.err" </dev/null \
+        || die_read "koto decisions history $1: $(koto_err)$(taken_back)"
+    jq -e '(.entries | type) == "array" and .anomalies == [] and all(.entries[]; .entry != "unreadable")' \
+        "$T/look.json" >/dev/null 2>&1 || die_read "the history of question $1 is incomplete$(taken_back)"
+    question_end "$T/look.json" "$1"
+    refuse_ended "$1"
+}
+
 # look_for_answer <identity>: refuse when anything says a person has answered
-# the question: an answer in koto's history of it, counted or not, one shirabe
-# keeps on this machine, or one this run, or a run it continues, still owes
-# koto. A look that fails or is incomplete ends the read. A question another
-# session raised has no identity here, and there is nothing to look at. Needs
-# load_lineage.
+# the question, or whether one has can't be told: koto's history of it, an
+# answer shirabe keeps on this machine, or one still owed to koto by this run,
+# a run it continues or a session the question was addressed to. A session
+# koto no longer lists can't be looked in, which a line on stderr says; one it
+# leaves out because it can't read it ends the read, as any look that fails
+# does. A question another session raised has no identity here, and there is
+# nothing to look at. Needs load_lineage.
 look_for_answer() {
-    local id=$1 s rc
+    local id=$1 s
     [ -n "$id" ] || return 0
-    koto decisions history -- "$id" >"$T/look.json" 2>"$T/koto.err" </dev/null \
-        || die_read "koto decisions history $id: $(koto_err)"
-    jq -e '(.entries | type) == "array" and .anomalies == [] and .unread == []' "$T/look.json" >/dev/null 2>&1 \
-        || die_read "the history of question $id is incomplete"
-    if holds "the history of question $id" '.answer != null or any(.entries[]; .entry == "answer")' "$T/look.json"; then
-        refuse_answered
-    fi
+    look_at "$id"
     if kept_answer "$id"; then refuse_answered "$id, kept on this machine"; fi
-    cut -f4 "$T/lineage.tsv" >"$T/runs.txt"
+    jq -r '.addressees[] | select(.kind == "session") | .name | strings' "$T/look.json" >"$T/asked.txt" 2>/dev/null \
+        || die_read "whom question $id was addressed to can't be read"
+    cut -f4 "$T/lineage.tsv" | sort -u - "$T/asked.txt" >"$T/runs.txt"
     while IFS= read -r s; do
-        koto context exists "$s" "coord/owed-answer/$id.json" >/dev/null 2>"$T/koto.err" </dev/null
-        rc=$?
-        case "$rc" in
-            0) refuse_answered "$id, still to be recorded" ;;
-            1) ;;
-            *) die_read "koto context exists: $(koto_err)" ;;
-        esac
+        find_session "$s"
+        if [ -z "$FOUND_ID" ]; then
+            ! grep -qF " $s " "$T/klist.err" || die_read "koto can't read session $s: $(tr '\n' ' ' <"$T/klist.err" | cut -c1-300)"
+            echo "$PROG: koto no longer lists session $s, which question $id went to, so an answer it still owed can't be looked for" >&2
+            continue
+        fi
+        # `koto context exists` exits 1 for a failed read too, so the keys are listed.
+        koto context list "$FOUND_NAME" --prefix "coord/owed-answer/$id.json" >"$T/owed.json" 2>"$T/koto.err" </dev/null \
+            || die_read "koto context list $FOUND_NAME: $(koto_err)"
+        if holds "the keys of $FOUND_NAME" 'if type == "array" then length > 0 else error("no list") end' "$T/owed.json"; then
+            refuse_answered "$id, still to be recorded in session $FOUND_NAME"
+        fi
     done <"$T/runs.txt"
 }
 
 # mode_withdraw: take back the finding's open questions to a person, once the
-# manager's close is allowed, so that none stays open behind it. Every look
-# for an answer (manager_may_close) comes before the first withdrawal. Nothing
-# open is no failure: a run that stopped after this step, or part way through
-# it, goes on from here.
+# manager's close is allowed, so that none stays open behind it. Whatever
+# would refuse a close with this --reason and --line, every look for an
+# answer included, comes before the first withdrawal. Nothing open is no
+# failure: a run that stopped after this step, or part way through it, goes
+# on from here.
 mode_withdraw() {
     local n i=0 id
     read_for_write
@@ -1896,16 +1954,16 @@ mode_withdraw() {
             || refuse "question-open another session raised the question, so this run can't withdraw it"
         i=$((i + 1))
     done
+    manager_record closed
+    commit_manager --scan
     i=0
     while [ "$i" -lt "$n" ]; do
         id=$(jq -r '.identity' "$T/q.$i.json")
         shirabe question withdraw "$id" --in "$(jq -r '.raiser' "$T/q.$i.json")" --reason "$REASON" \
             >"$T/withdraw.out" 2>"$T/withdraw.err" </dev/null
         # koto says how it went: an answer can arrive first.
-        koto decisions history -- "$id" >"$T/look.json" 2>"$T/koto.err" </dev/null \
-            || die_read "koto decisions history $id: $(koto_err)$(taken_back)"
-        if jq -e '.answer != null' "$T/look.json" >/dev/null; then refuse_answered; fi
-        if ! jq -e '.open == false' "$T/look.json" >/dev/null; then
+        look_at "$id"
+        if [ "$END" != taken-back ]; then
             echo "$PROG: question $id wasn't withdrawn: $(cat "$T/withdraw.out" "$T/withdraw.err" | tr '\n' ' ' | cut -c1-300)$(taken_back)" >&2
             exit 2
         fi

@@ -435,11 +435,43 @@ def mb_content_choice($chosen):
     elif $o[$d[0]].label == $chosen then "dismiss"
     else "" end;
 
+# How a question to a person stands, from koto's history of it (input):
+# {end, why}, `end` one of
+#   open        it still waits for its answer
+#   answered    a person gave an answer that counts
+#   taken-back  withdrawn, reversed or closed as needing no answer, with none
+#               given and nothing in its place
+#   unclear     anything else, `why` saying what: an answer koto doesn't
+#               count, a session's answer or settle, the owner's intent, a
+#               question that replaces it, or a form this list doesn't know
+# koto stores a withdrawal as an answer whose outcome is `withdrawn`.
+def mb_question_end:
+  def person: .outcome == "answered" and .decider.kind == "person";
+  def unclear($why): {end: "unclear", why: $why};
+  [ .entries[]? | select(.entry == "answer" and .outcome != "withdrawn") ] as $given
+  | (.answer | if .outcome? == "withdrawn" then null else . end) as $answer
+  | (.closed_by.kind? // "") as $by
+  | if (.open | type) != "boolean" then error("no open field")
+    elif ($answer != null and ($answer | person)) or any($given[]; .counted == true and person) then {end: "answered"}
+    elif any($given[]; .counted != true) then unclear("it holds an answer koto doesn't count")
+    elif $answer != null or ($given | length) > 0 then unclear("it holds an answer or a settle that isn't a person's")
+    elif .open then
+      if .status == "in-effect" and .answer == null and .closed_by == null then {end: "open"}
+      else unclear("koto says it's open and closed at once") end
+    elif (.status == "in-effect" or .status == "reversed") | not then unclear("koto gives it the status \(.status)")
+    elif $by == "settled-on-intent" then unclear("it was settled on the owner's intent")
+    elif $by == "moot" and .closed_by.superseded_by != null then unclear("another question replaces it")
+    elif $by == "moot" and (.closed_by.disposition | . == null or . == "obsolete" or . == "invalid") then {end: "taken-back"}
+    elif $by == "moot" then unclear("it was dismissed as \(.closed_by.disposition)")
+    elif .closed_by != null then unclear("koto closed it as \($by)")
+    elif .status == "reversed" or .answer != null then {end: "taken-back"}
+    else unclear("koto doesn't say what closed it") end;
+
 # The step a finding whose recorder may settle it owes, or null when the
 # recorder can't: $c.manager says the reader is the finding's recorder and
 # the finding isn't about it; an account is in and names no product source;
-# no ask is pending; no person has answered a question about it; and each
-# question still open is one the reader can take back. A judgment is owed
+# no ask is pending; every question about it that was looked up is open or
+# taken back (mb_question_end); and each open one is the reader's to take back. A judgment is owed
 # first. `none` leaves the finding closable; a reserved class leaves it to a
 # person.
 def mb_manager_step($c; $pending):
@@ -460,7 +492,8 @@ def mb_manager_step($c; $pending):
 #             (closed without such an answer)
 #   here      whether every question to a person still open was raised by the
 #             reader or a session it continues
-#   answered  whether koto holds an answer to any of them, whatever it is
+#   answered  whether any of them ended `answered` or `unclear`
+#             (mb_question_end), so the reader's own judgment can't settle it
 #   manager   whether the reader recorded the finding and isn't its subject
 # In this order: closable, stopgap-live, ask-expired, ask-owed, judge-owed,
 # person-owed, ask-pending, fix-pending, settled.

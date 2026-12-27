@@ -35,11 +35,11 @@ export KFX
 cat >"$BIN/koto" <<'EOF'
 #!/bin/sh
 # Stand-in koto; see scripts/misbehavior-answer_test.sh.
-serve() { [ -f "$KFX/$1" ] || { echo "{\"error\":{\"code\":\"$2\"}}" >&2; exit 2; }; cat "$KFX/$1"; exit 0; }
+serve() { [ -f "$KFX/$1" ] || { echo "{\"code\":\"$2\",\"command\":\"stand-in\",\"error\":\"none here\"}"; exit 2; }; cat "$KFX/$1"; exit 0; }
 case "$1 $2" in
     "session list") serve sessions.json store_unreadable ;;
     "decisions history") [ "$3" = -- ] && shift; serve "history.$(printf '%s' "$3" | tr / .)" question_not_found ;;
-    "decisions content") [ "$4" = -- ] && shift; serve "content.$(printf '%s' "$4" | tr / .)" content_not_found ;;
+    "decisions content") [ "$4" = -- ] && shift; serve "content.$(printf '%s' "$4" | tr / .)" decision_not_found ;;
     "decisions show") serve "show.$3.$4" decision_not_found ;;
 esac
 echo "stand-in koto: unexpected call: $*" >&2
@@ -55,15 +55,18 @@ SESSIONS=$(jq -n --arg n "$RUN" --arg i "$RUN_ID" '[{id: $n, session_id: $i},
     {id: "coord-other", session_id: "99999999-2222-4333-8444-555555555555"}]')
 sessions "$SESSIONS"
 
-# question <decision id>: an open question of the run's.
+# question <decision id>: an open question of the run's, as koto prints it.
+WAYS="$HERE/fixtures/question-history/ways.json"
+[ -f "$WAYS" ] || exit 2
 question() {
-    jq -n --arg i "$RUN_ID/$1" '{identity: $i, open: true, answer: null}' >"$KFX/history.$RUN_ID.$1"
+    jq --arg i "$RUN_ID/$1" '.open | .identity = $i' "$WAYS" >"$KFX/history.$RUN_ID.$1"
 }
 # answered <decision id> <answer id> <option> [<decider kind>]: the question
 # closed by an answer that picked the option.
 answered() {
-    jq -n --arg i "$RUN_ID/$1" --arg a "$2" --arg o "$3" '{identity: $i, open: false,
-        answer: {session: "anchor-owner", id: $a, outcome: "answered", option: $o, text: $o}}' >"$KFX/history.$RUN_ID.$1"
+    jq --arg i "$RUN_ID/$1" --arg a "$2" --arg o "$3" --arg dk "${4:-person}" '.person | .identity = $i
+        | (.answer, .entries[-1]) |= (.session = "anchor-owner" | .id = $a | .option = $o | .text = $o
+            | .decider.kind = $dk)' "$WAYS" >"$KFX/history.$RUN_ID.$1"
     jq -n --arg q "$1" --arg s "$RUN_ID" --arg o "$3" --arg dk "${4:-person}" '{status: "in-effect", reading: "verified",
         counted: true, option: $o, decision: {kind: "answer", decider: {kind: $dk}, subject: {text: $o, option: $o},
         target: {id: $s, decision: $q}, time: "2026-12-10T11:00:00.000Z"}}' >"$KFX/show.anchor-owner.$2"

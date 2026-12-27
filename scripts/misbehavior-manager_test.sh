@@ -32,35 +32,35 @@ mbt_setup "$T"
 KFX="$T/koto"
 export XDG_STATE_HOME="$T/state"
 KEPT="$XDG_STATE_HOME/shirabe/kept-answers"
-mkdir -p "$KFX" "$XDG_STATE_HOME" || exit 2
-export KFX
+WAYS="$HERE/fixtures/question-history/ways.json"
+[ -f "$WAYS" ] && mkdir -p "$KFX" "$XDG_STATE_HOME" || exit 2
+export KFX WAYS
 
-# koto: the session list, a question's history, an answer, and a run's context
-# keys, one file per key under ctx.<run>/ with `/` written as `~`.
+# koto: the session list, with sessions.err on stderr beside it, a question's
+# history, an answer, and a run's context keys, one file per key under
+# ctx.<run>/ with `/` written as `~`.
 cat >"$BIN/koto" <<'EOF'
 #!/bin/sh
 # Stand-in koto; see scripts/misbehavior-manager_test.sh.
-serve() { [ -f "$KFX/$1" ] || { echo "{\"error\":{\"code\":\"$2\"}}" >&2; exit 2; }; cat "$KFX/$1"; exit 0; }
+serve() { [ -f "$KFX/$1" ] || { echo "{\"code\":\"$2\",\"command\":\"stand-in\",\"error\":\"none here\"}"; exit 2; }; cat "$KFX/$1"; exit 0; }
 case "$1 $2" in
-    "session list") serve sessions.json store_unreadable ;;
+    "session list") cat "$KFX/sessions.err" >&2 2>/dev/null; serve sessions.json store_unreadable ;;
     "decisions history") [ "$3" = -- ] && shift; serve "history.$(printf '%s' "$3" | tr / .)" question_not_found ;;
     "decisions content")
         [ "$3 $4" = "read --" ] && serve "content.$(printf '%s' "$5" | tr / .)" decision_not_found ;;
     "decisions show") serve "show.$3.$4" decision_not_found ;;
     "context list")
-        [ ! -f "$KFX/unreadable.$3" ] || { echo '{"error":{"code":"store_unreadable","message":"no"}}'; exit 3; }
+        [ ! -f "$KFX/unreadable.$3" ] || { echo '{"command":"context list","error":"failed to parse manifest"}'; exit 3; }
         p=$(printf '%s' "$5" | tr / '~')
         for f in "$KFX/ctx.$3/$p"*; do [ ! -f "$f" ] || basename "$f" | tr '~' /; done | jq -R . | jq -s . ; exit 0 ;;
     "context get") serve "ctx.$3/$(printf '%s' "$4" | tr / '~')" key_not_found ;;
-    "context exists")
-        [ ! -f "$KFX/unreadable.$3" ] || exit 3
-        [ -f "$KFX/ctx.$3/$(printf '%s' "$4" | tr / '~')" ]; exit $? ;;
 esac
 echo "stand-in koto: unexpected call: $*" >&2
 exit 2
 EOF
-# shirabe: a withdrawal, which closes the question's history unless the case
-# says that it fails or that an answer arrived first.
+# shirabe: a withdrawal, which koto stores as an answer whose outcome is
+# `withdrawn`, unless the case says that it fails or that an answer arrived
+# first.
 cat >"$BIN/shirabe" <<'EOF'
 #!/bin/sh
 # Stand-in shirabe; see scripts/misbehavior-manager_test.sh.
@@ -71,7 +71,9 @@ case "$(cat "$KFX/withdraw.mode" 2>/dev/null)" in
     fail|"fail ${3#*/}") echo '{"outcome":"refused"}'; exit 4 ;;
     answered) cp "$KFX/answered.json" "$h"; echo '{"outcome":"refused"}'; exit 8 ;;
 esac
-jq '.open = false | .closed_by = {kind: "withdrawal"}' "$h" >"$h.new" && mv "$h.new" "$h"
+jq --arg s "$5" --slurpfile w "$WAYS" '$w[0].withdraw as $w | .open = $w.open | .standing = $w.standing
+    | .answer = ($w.answer | .session = $s) | .entries += [$w.entries[-1] | .session = $s]' \
+    "$h" >"$h.new" && mv "$h.new" "$h"
 echo '{"outcome":"withdrawn"}'
 EOF
 chmod +x "$BIN/koto" "$BIN/shirabe" || exit 2
@@ -84,28 +86,31 @@ SESSIONS=$(jq -n --arg n "$RUN" --arg i "$RUN_ID" --arg m "$NEXT" --arg j "$NEXT
     {id: $m, session_id: $j}, {id: "coord-other", session_id: "99999999-2222-4333-8444-555555555555"}]')
 printf '%s\n' "$SESSIONS" >"$KFX/sessions.json"
 # coord-two continues coord-one, in koto's own record.
-mkdir -p "$KFX/ctx.$NEXT" "$KFX/ctx.$RUN" || exit 2
+mkdir -p "$KFX/ctx.$NEXT" "$KFX/ctx.$RUN" "$KFX/ctx.$OTHER" || exit 2
 echo '{}' >"$KFX/ctx.$NEXT/koto~links~continues~$RUN"
 
 # fresh: the stand-ins as a case finds them. Every finding starts with it, so
 # no case inherits what an earlier one set.
 fresh() {
     rm -rf "$KEPT"
-    rm -f "$KFX/withdraw.mode" "$KFX/answered.json" "$KFX"/unreadable.* "$KFX"/ctx.*/coord~owed-answer~*
+    rm -f "$KFX/withdraw.mode" "$KFX/answered.json" "$KFX/sessions.err""$KFX"/unreadable.* "$KFX"/ctx.*/coord~owed-answer~*
     printf '%s\n' "$SESSIONS" >"$KFX/sessions.json"
 }
-# question <decision id> [<jq filter>]: an open question of coord-one's.
+# question <decision id> [<way> [<jq filter>]]: koto's history of a question
+# of coord-one's that stands as <way> says, `open` without one: a key of
+# fixtures/question-history/ways.json, which holds what koto 0.63.0 printed
+# for a question that ended each way. It went to coord-other, then to a person.
 question() {
-    jq -n --arg i "$RUN_ID/$1" '{identity: $i, open: true, answer: null, closed_by: null, anomalies: [], unread: [],
-        entries: [{entry: "raise"}]}' | jq "${2:-.}" >"$KFX/history.$RUN_ID.$1"
+    jq --arg i "$RUN_ID/$1" --arg w "${2:-open}" '.[$w] | .identity = $i
+        | .addressees = [{typed: true, kind: "session", name: "coord-other"}, {typed: true, kind: "person", handle: "owner"}]' \
+        "$WAYS" | jq "${3:-.}" >"$KFX/history.$RUN_ID.$1"
 }
 # answered <decision id> <answer id> <text>: the same question, answered by a person.
 answered() {
-    question "$1" ".open = false | .answer = {session: \"anchor-owner\", id: \"$2\", outcome: \"answered\", text: \"$3\"}
-        | .entries += [{entry: \"answer\", counted: true}]"
-    jq -n --arg q "$1" --arg s "$RUN_ID" --arg o "$3" '{status: "in-effect", reading: "verified", counted: true,
-        decision: {kind: "answer", decider: {kind: "person"}, subject: {text: $o}, target: {id: $s, decision: $q},
-        time: "2026-12-10T11:00:00.000Z"}}' >"$KFX/show.anchor-owner.$2"
+    question "$1" person "(.answer, .entries[-1]) |= (.session = \"anchor-owner\" | .id = \"$2\" | .text = \"$3\" | .option = \"$3\")"
+    jq --arg q "$1" --arg s "$RUN_ID" --arg o "$3" '."person-show" | .decision.target = {id: $s, decision: $q}
+        | .decision.time = "2026-12-10T11:00:00.000Z" | .decision.subject.text = $o | .decision.subject.option = $o
+        | .option = $o' "$WAYS" >"$KFX/show.anchor-owner.$2"
 }
 MB() { MISBEHAVIOR_NOW=${AT:-2026-12-10T12:00:00Z} "$SCRIPT" "$@" 2>"$T/err"; }
 
@@ -296,16 +301,49 @@ is "after a withdrawal and no close: withdraw has nothing left to do" "withdrawn
 is "after a withdrawal and no close: a successor closes it" "close=local by=manager at=2026-12-10T12:00:00Z" \
     "$(MB close --local --manager --repo "$R" --finding "$N" --session "$NEXT" --reason "Told the worker again.")"
 
+N=$(waiting "Asked a session that is gone." 000000000013)
+question 000000000013 open '.addressees[0].name = "coord-gone"'
+echo "warning: the header of session coord-gone can't be read, so it isn't listed" >"$KFX/sessions.err"
+kept_open "a session the question went to that koto leaves out as unreadable" 2 "$N"
+echo "warning: the header of session coord-gone-two can't be read, so it isn't listed" >"$KFX/sessions.err"
+is "a question that went to a session koto no longer lists: withdraw takes it back" "withdrawn=1" "$(withdraw "$N")"
+if grep -q "koto no longer lists session coord-gone, which question $RUN_ID/000000000013 went to" "$T/err"; then
+    ok "a question that went to a session koto no longer lists: the message says so"
+else
+    bad "a question that went to a session koto no longer lists: the message says so" "$(cat "$T/err")"
+fi
+
+N=$(finding "Asked by a run that isn't its own.")
+asked "$N" "$OTHER/000000000014"
+judge "$N" none >/dev/null
+kept_open "a question another session raised" "question-open:another session raised" "$N"
+
 N=$(waiting "Asked about a thing it knew." 000000000002)
 is "withdraw: a successor takes back the question of the run it continues" "withdrawn=1" "$(withdraw "$N" "$NEXT")"
 is "withdraw: a successor names the run that raised it" "$RUN_ID/000000000002 $RUN" "$(tail -1 "$KFX/withdrawn.log")"
 
 N=$(waiting "Asked twice." 000000000003)
-question 000000000003 '.entries += [{entry: "answer", counted: false, not_counted: "relayed"}]'
-kept_open "an answer koto doesn't count" person-answered "$N"
+question 000000000003 uncounted
+kept_open "an answer koto doesn't count" "question-unclear:koto doesn't count" "$N"
 N=$(waiting "Asked a third time." 000000000004)
-question 000000000004 '.unread = ["one"]'
-kept_open "an incomplete history" 2 "$N"
+question 000000000004 unreadable
+kept_open "a history with a record koto can't read" 2 "$N"
+question 000000000004 open '.anomalies = ["one"]'
+kept_open "a history with a record koto doesn't allow" 2 "$N"
+question 000000000004 open 'del(.open)'
+kept_open "a history that doesn't say whether the question is open" 2 "$N"
+
+# What would refuse the close refuses the withdrawal, before it takes anything back.
+N=$(waiting "Asked, with a correction on record." 000000000015)
+MB stopgap --repo "$R" --finding "$N" --stopgap "rule sha256:$(mbt_sha "$T/rule")" >/dev/null
+BEFORE=$(withdrawals)
+refused "withdraw --line: a line that is no recorded correction is refused" line-mismatch \
+    MB withdraw --repo "$R" --finding "$N" --session "$RUN" --reason "Told the worker again." --line "some other line"
+refused "withdraw: a reason the close couldn't write is refused" scan \
+    MB withdraw --repo "$R" --finding "$N" --session "$RUN" --reason "Told the worker in $RUN again."
+is "withdraw: a close that would be refused takes nothing back" "$BEFORE" "$(withdrawals)"
+is "withdraw --line: the recorded correction is taken" "withdrawn=1" \
+    "$(MB withdraw --repo "$R" --finding "$N" --session "$RUN" --reason "Told the worker again." --line "run each check on its own line")"
 N=$(waiting "Asked late." 000000000005)
 mkdir -p "$KEPT" || exit 2
 echo '{}' >"$KEPT/$RUN_ID+000000000005.json"
@@ -317,6 +355,16 @@ rm "$KEPT"
 mkdir -p "$KFX/ctx.$RUN/" && echo '{}' >"$KFX/ctx.$RUN/coord~owed-answer~$RUN_ID~000000000005.json"
 kept_open "an answer still to be recorded" "person-answered:still to be recorded" "$N"
 rm "$KFX/ctx.$RUN/coord~owed-answer~$RUN_ID~000000000005.json"
+echo '{}' >"$KFX/ctx.$OTHER/coord~owed-answer~$RUN_ID~000000000005.json"
+kept_open "an answer still to be recorded in a session the question went to" \
+    "person-answered:still to be recorded in session $OTHER" "$N"
+rm "$KFX/ctx.$OTHER/coord~owed-answer~$RUN_ID~000000000005.json"
+touch "$KFX/unreadable.$OTHER"
+kept_open "a session the question went to that can't be read" 2 "$N"
+rm "$KFX/unreadable.$OTHER"
+question 000000000005 open 'del(.addressees)'
+kept_open "a history that doesn't say whom the question went to" 2 "$N"
+question 000000000005
 
 echo fail >"$KFX/withdraw.mode"
 exits "withdraw: a withdrawal that fails ends the step" 2 withdraw "$N"
@@ -347,6 +395,8 @@ is "a question to look at again: withdraw takes it back" "withdrawn=1" "$(withdr
 cp "$KFX/history.$RUN_ID.000000000010" "$T/taken-back"
 jq '.anomalies = ["one"]' "$T/taken-back" >"$KFX/history.$RUN_ID.000000000010"
 not_settled "a withdrawn question with an incomplete history" 2 "$N"
+jq --slurpfile w "$WAYS" '.entries += [$w[0].uncounted.entries[-1]]' "$T/taken-back" >"$KFX/history.$RUN_ID.000000000010"
+not_settled "a withdrawn question that also has an answer koto doesn't count" question-unclear "$N"
 cp "$T/taken-back" "$KFX/history.$RUN_ID.000000000010"
 mkdir -p "$KEPT" || exit 2
 echo '{}' >"$KEPT/$RUN_ID+000000000010.json"
@@ -363,14 +413,41 @@ answered 000000000011 000000000111 "Leave it open"
 echo 'not JSON' >"$KFX/show.anchor-owner.000000000111"
 not_settled "an answer that can't be read" 2 "$N"
 
-# The read and the close agree on what an answer is, so a finding whose close
-# is refused doesn't read closable.
-N=$(waiting "Asked, then settled by a session." 000000000012)
-answered 000000000012 000000000112 dismiss
-jq '.decision.decider.kind = "session"' "$KFX/show.anchor-owner.000000000112" >"$T/by-session"
-cp "$T/by-session" "$KFX/show.anchor-owner.000000000112"
-is "a question a session settled: the finding owes a person" person-owed "$(owed "$N")"
-not_settled "a question a session settled" person-answered "$N"
+# ---- every way a question ends --------------------------------------------------------------
+
+# The read and the close agree on each, so a finding whose close is refused
+# doesn't read closable.
+N=$(waiting "Asked, and it ended some way." 000000000012)
+# ends <way> <word> [<jq filter>]: the question ended that way, the finding
+# owes a person and withdraw, close and dismiss refuse.
+ends() {
+    question 000000000012 "$1" "${3:-.}"
+    is "$1${3:+, $3}: the finding owes a person" person-owed "$(owed "$N")"
+    kept_open "$1${3:+, $3}: withdraw" "$2" "$N"
+    not_settled "$1${3:+, $3}" "$2" "$N"
+}
+ends person-reverse person-answered
+ends uncounted question-unclear
+ends session question-unclear
+ends settle question-unclear
+ends intent question-unclear
+ends superseded question-unclear
+ends inherit question-unclear
+ends dismiss question-unclear '.closed_by.disposition = "duplicate"'
+ends dismiss question-unclear '.closed_by.disposition = "answered_elsewhere"'
+ends moot question-unclear '.closed_by.kind = "some-later-kind"'
+ends moot question-unclear '.status = "some-later-status"'
+ends withdraw question-unclear '.answer.outcome = "some-later-outcome"'
+ends withdraw question-unclear '.answer = null'
+ends open question-unclear '.status = "reversed"'
+# Closed by its asker with no answer and nothing in its place.
+for way in withdraw moot dismiss reverse; do
+    N=$(waiting "Asked, and it ended with no answer: $way." 000000000012)
+    question 000000000012 "$way"
+    is "$way: the finding reads closable" closable "$(owed "$N")"
+    is "$way: withdraw has nothing to take back" "withdrawn=0" "$(withdraw "$N")"
+    is "$way: the finding closes" "close=local by=manager at=2026-12-10T12:00:00Z" "$(close "$N")"
+done
 
 # ---- a second ask is still out--------------------------------------------------------------
 
