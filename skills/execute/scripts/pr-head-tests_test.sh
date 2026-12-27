@@ -47,6 +47,7 @@ cp "$ROOT/skills/work-on/references/review-level-rules.tsv" "$T/skills/work-on/r
 cp -R "$ROOT/scripts/lib" "$T/scripts/lib"
 cat > "$T/skills/execute/scripts/held/held-own.sh" <<'SHIM'
 #!/usr/bin/env bash
+[ ! -e "$FIX/lookup.rc" ] || [ "$(cat "$FIX/lookup.rc")" != 5 ] || echo "class=cant-tell pr=o/r#7"
 [ ! -e "$FIX/lookup.rc" ] || exit "$(cat "$FIX/lookup.rc")"
 cat "$FIX/url"
 SHIM
@@ -178,6 +179,7 @@ undecided() {
 }
 view OPEN "$C1"
 echo 2 > "$FIX/lookup.rc"; undecided "a failed lookup"
+echo 5 > "$FIX/lookup.rc"; undecided "a lookup that can't tell whose pull request it is"
 rm "$FIX/lookup.rc"
 : > "$FIX/url"; undecided "no pull request"
 echo https://github.com/o/r/pull/7 > "$FIX/url"

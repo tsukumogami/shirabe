@@ -12,10 +12,10 @@
 # whose counting gate then records the head it counted at. This script is how
 # ci_monitor tells the two apart.
 #
-# Usage: ci-fix-tests.sh <execute session> [--head <sha>] [--default <rev>]
+# Usage: ci-fix-tests.sh <execute session> [--at <sha>] [--default <rev>]
 #                        [--child-for <path>]
 #
-#   --head     the commit to judge, the checkout's HEAD without it. "HEAD" below
+#   --at       the commit to judge, the checkout's HEAD without it. "HEAD" below
 #              means this commit.
 #   --default  where the default branch stood, without it the branch as it is
 #              now. pr-head-tests.sh names it for a merged pull request, whose
@@ -87,7 +87,7 @@ START_KEY=impl_base
 RULES_KEY=review_level_rules.tsv
 GROUP_KEY=step_group.jsonl
 
-usage() { echo "usage: ci-fix-tests.sh <execute session> [--head <sha>] [--default <rev>] [--child-for <path>]" >&2; exit 64; }
+usage() { echo "usage: ci-fix-tests.sh <execute session> [--at <sha>] [--default <rev>] [--child-for <path>]" >&2; exit 64; }
 undecided() { echo "ci-fix-tests: $*" >&2; exit 2; }
 
 [ $# -ge 1 ] || usage
@@ -97,8 +97,8 @@ AT=HEAD MAIN="" CHILD_FOR=""
 while [ $# -gt 0 ]; do
     [ $# -ge 2 ] || usage
     case "$1=$2" in
-        --head=|--default=|--child-for=|--*=-*) usage ;;
-        --head=*) AT=$2 ;;
+        --at=|--default=|--child-for=|--*=-*) usage ;;
+        --at=*) AT=$2 ;;
         --default=*) MAIN=$2 ;;
         --child-for=*) CHILD_FOR=$2 ;;
         *) usage ;;
@@ -193,7 +193,7 @@ while IFS= read -r child; do
                 landed=1 start_name="landed base" end_name="landed counted commit"
                 last=${last#landed=}
                 start=${last%%=*} last=${last#*=}
-                end=${last%%=*} head=${last#*=}
+                end=${last%%=*} sha=${last#*=}
                 ;;
         esac
     fi
@@ -204,8 +204,8 @@ while IFS= read -r child; do
     [ -n "$start" ] || undecided "$child recorded no $start_name, so nothing says where its commits start"
     commit_of "$child" "$start_name" "$start"
     if [ -z "$end" ]; then
-        commit_of "$child" "landed head" "$head"
-        printf '%s %s %s %s\n' "$child" "$step" "$start" "$head" >> "$WORK/uncounted"
+        commit_of "$child" "landed head" "$sha"
+        printf '%s %s %s %s\n' "$child" "$step" "$start" "$sha" >> "$WORK/uncounted"
         continue
     fi
     commit_of "$child" "$end_name" "$end"
@@ -227,8 +227,8 @@ if [ -n "$CHILD_FOR" ]; then
     exit 0
 fi
 
-while read -r child step start head; do
-    git rev-list "$start..$head" > "$WORK/stretch" || undecided "could not list the commits from $start to $head"
+while read -r child step start sha; do
+    git rev-list "$start..$sha" > "$WORK/stretch" || undecided "could not list the commits from $start to $sha"
     LC_ALL=C awk 'FILENAME == ARGV[1] { covered[$1]; next } !($1 in covered) { exit 1 }' "$WORK/covered" "$WORK/stretch" \
         || undecided "step $step landed with no record of which commits $child counted, and no fix round covers them"
 done < "$WORK/uncounted"

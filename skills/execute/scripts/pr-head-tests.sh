@@ -110,7 +110,7 @@ if [ "$MODE" = judge ]; then
     fi
     have "$HEAD" "refs/pull/$NUMBER/head" "$BASE" || undecided "the head of $URL, $HEAD, could not be fetched"
     # Without the base branch here, ci-fix-tests.sh takes the default branch.
-    set -- --head "$HEAD"
+    set -- --at "$HEAD"
     if git rev-parse -q --verify "refs/remotes/origin/$BASE^{commit}" >/dev/null; then
         set -- "$@" --default "refs/remotes/origin/$BASE"
     fi
@@ -136,7 +136,7 @@ have "$MERGE" "$BASE" || undecided "the merge commit of $URL, $MERGE, could not 
 git rev-parse -q --verify "$MERGE^1^{commit}" >/dev/null || undecided "the merge commit of $URL, $MERGE, has no parent here"
 ERR=$(mktemp "${TMPDIR:-/tmp}/pr-head-tests.XXXXXX") || undecided "could not create a temporary file"
 trap 'rm -f "$ERR"' EXIT
-OUT=$("$BASH" "$HERE/ci-fix-tests.sh" "$SESSION" --head "$HEAD" --default "$MERGE^1" 2>"$ERR")
+OUT=$("$BASH" "$HERE/ci-fix-tests.sh" "$SESSION" --at "$HEAD" --default "$MERGE^1" 2>"$ERR")
 rc=$?
 cat "$ERR" >&2
 case "$rc" in
