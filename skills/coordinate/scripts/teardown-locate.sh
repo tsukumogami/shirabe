@@ -13,7 +13,9 @@
 #       with the listing by worker-join.sh's wj_liveness, the same pairing the
 #       cap count uses: by the holding's kept identity, else by the topic.
 #       Prints `found`, `instance <path>`, `topic <t>` and exits 0 for an
-#       instance; prints `absent`, `instance -`, `topic <t>` and exits 5 when
+#       instance, one niwa lists as half-made or half-removed included: it
+#       holds no worker, but it is still the directory to take down.
+#       Prints `absent`, `instance -`, `topic <t>` and exits 5 when
 #       niwa lists none (a unit torn down outside the pass, or a stop that
 #       found nothing). Exit 2 when teardown_topic or the listing can't be
 #       read, and when the listing can't say which row is the worker's (two
@@ -54,6 +56,16 @@ case "$(printf '%s' "$LIVE" | jq -r '.liveness // ""')" in
         [ -n "$INSTANCE" ] || { printf '%s: niwa lists %s with no instance path\n' "$PROG" "$TOPIC" >&2; exit 2; }
         printf 'found\ninstance %s\ntopic %s\n' "$INSTANCE" "$TOPIC"; exit 0 ;;
     gone)
+        # An instance niwa didn't finish making or removing has no worker and
+        # is still listed, so it is still what this teardown is about.
+        LEFT=$(printf '%s' "$LIVE" | jq -r '.left // [] | length')
+        INSTANCE=$(printf '%s' "$LIVE" | jq -r '.left // [] | .[0].path // "" | strings')
+        if [ "$LEFT" = 1 ] && [ -n "$INSTANCE" ]; then
+            printf 'found\ninstance %s\ntopic %s\n' "$INSTANCE" "$TOPIC"; exit 0
+        elif [ "$LEFT" != 0 ]; then
+            printf '%s: niwa list does not say which unfinished instance is %s'"'"'s\n' "$PROG" "$TOPIC" >&2
+            exit 2
+        fi
         printf '%s: niwa lists no instance for %s\n' "$PROG" "$TOPIC" >&2
         printf 'absent\ninstance -\ntopic %s\n' "$TOPIC"; exit 5 ;;
     *)

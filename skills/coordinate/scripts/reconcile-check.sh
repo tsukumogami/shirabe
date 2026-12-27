@@ -142,7 +142,8 @@ rc_holding() {
 
 # rc_liveness KIND -- worker-join.sh wj_liveness on H, in this run's step
 # (opened in RD_TMP, read under this check's deadline), into ANS and LV:
-# live, gone or ambiguous. Any other unknown is not verified, with why.
+# live, gone (an instance niwa left half made or half removed included) or
+# ambiguous. Any other unknown is not verified, with why.
 rc_liveness() {
     COORD_READ_DEADLINE=$DEADLINE COORD_READ_BUDGET=$DEADLINE
     wj_open "$RD_TMP" || refuse "$1" "the worker-join step could not be opened"
@@ -155,6 +156,7 @@ rc_liveness() {
         'unknown listing-timeout') refuse "$1" "read timed out after ${DEADLINE}s" ;;
         'unknown listing-invalid') refuse "$1" "unreadable workspace listing" ;;
         'unknown workspace-unreadable') refuse "$1" "no workspace root to read the listing from" ;;
+        'unknown being-made') refuse "$1" "niwa is still making its instance" ;;
         *) refuse "$1" "niwa list could not be read (${LV#unknown })" ;;
     esac
 }
