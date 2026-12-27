@@ -46,8 +46,8 @@
 # posts it only when it differs. execute-open.sh carries the keys into the
 # session koto replaces a finished one with. A session with no record whose
 # run had started is recovered at coord_setup (record-coord-setup.sh, the one
-# reader of the body, through the codec), or stops; every terminal's result
-# carries `recovered`, the coordination PR's URL when this invocation
+# reader of the body, through the codec), or stops; every terminal's result but
+# unit_ended's carries `recovered`, the coordination PR's URL when this invocation
 # recovered. Follow-up PRs enter the record only at coord_setup
 # (FOLLOW_UP, FOLLOW_UP_REMOVE, and the follow-up lines a recovery keeps);
 # the loop merges each after its node and holds the coordination PR on it.
@@ -213,6 +213,14 @@ variables:
     required: false
     pattern: '^([0-9a-f]{32})?$'
     rebind: true
+  UNIT_ENDED:
+    description: >-
+      Never set. The edge every state has to `unit_ended` asks for it, and every
+      other conditional edge asks for its absence, so no run takes that edge by
+      itself. Only a directed transition does (scripts/end-unit-run.sh). The
+      pattern refuses any value but the empty one.
+    pattern: '^$'
+    default: ""
 
 states:
   coord_setup:
@@ -253,10 +261,14 @@ states:
           gates.repos_recorded.matches: true
           gates.home_repo_recorded.matches: true
           gates.coord_branch_recorded.matches: true
+          vars.UNIT_ENDED:
+            is_set: false
       - target: done_error
         when:
           gates.repos_recorded.matches: false
           setup_status: blocked
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:coord_setup"
@@ -267,6 +279,8 @@ states:
         when:
           gates.repos_recorded.matches: false
           setup_status: store-mismatch
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:coord_setup"
@@ -276,6 +290,8 @@ states:
         when:
           gates.repos_recorded.matches: false
           setup_status: coordination-pr-missing
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:coord_setup"
@@ -285,6 +301,8 @@ states:
         when:
           gates.repos_recorded.matches: false
           setup_status: coordination-pr-ambiguous
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:coord_setup"
@@ -294,6 +312,8 @@ states:
         when:
           gates.repos_recorded.matches: false
           setup_status: coordination-pr-mismatch
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:coord_setup"
@@ -303,6 +323,8 @@ states:
         when:
           gates.repos_recorded.matches: false
           setup_status: coordination-pr-closed
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:coord_setup"
@@ -313,6 +335,8 @@ states:
         when:
           gates.repos_recorded.matches: false
           setup_status: session-absent
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:coord_setup"
@@ -322,6 +346,8 @@ states:
         when:
           gates.repos_recorded.matches: false
           setup_status: recovery-unproven
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:coord_setup"
@@ -331,6 +357,8 @@ states:
         when:
           gates.repos_recorded.matches: false
           setup_status: recovery-plan-gone
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:coord_setup"
@@ -340,6 +368,8 @@ states:
         when:
           gates.repos_recorded.matches: false
           setup_status: coordination-index-missing
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:coord_setup"
@@ -349,6 +379,8 @@ states:
         when:
           gates.repos_recorded.matches: false
           setup_status: coordination-body-full
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:coord_setup"
@@ -358,6 +390,8 @@ states:
         when:
           gates.repos_recorded.matches: false
           setup_status: adopt-run-refused
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:coord_setup"
@@ -368,6 +402,8 @@ states:
         when:
           gates.repos_recorded.matches: false
           setup_status: follow-up-node
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:coord_setup"
@@ -377,6 +413,8 @@ states:
         when:
           gates.repos_recorded.matches: false
           setup_status: follow-up-repo
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:coord_setup"
@@ -386,6 +424,8 @@ states:
         when:
           gates.repos_recorded.matches: false
           setup_status: follow-up-base
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:coord_setup"
@@ -395,6 +435,8 @@ states:
         when:
           gates.repos_recorded.matches: false
           setup_status: follow-up-author
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:coord_setup"
@@ -404,6 +446,8 @@ states:
         when:
           gates.repos_recorded.matches: false
           setup_status: follow-up-closed
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:coord_setup"
@@ -415,11 +459,17 @@ states:
         when:
           gates.repos_recorded.matches: false
           setup_status: worktree-isolated
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:coord_setup"
           reason: worktree-isolated
           failure_reason: "coord_setup: the session is isolated in one repository's worktree and the PLAN has nodes in others: ${evidence.detail}"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   coord_loop:
     # No wait marker: the loop polls node checks and drives step agents in
@@ -446,18 +496,28 @@ states:
       - target: coord_verdict
         when:
           loop_exit: done
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           loop_line: "${evidence.loop_line}"
       - target: coord_verdict
         when:
           loop_exit: pause
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           loop_line: "${evidence.loop_line}"
       - target: coord_verdict
         when:
           loop_exit: error
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           loop_line: "${evidence.loop_line}"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   coord_verdict:
     # The verdict, recorded by koto, not by the agent.
@@ -522,6 +582,8 @@ states:
           gates.verdict_paused.matches: false
           gates.verdict_dirty.matches: false
           gates.verdict_error.matches: false
+          vars.UNIT_ENDED:
+            is_set: false
       # reason, pr, and waiting reach the result through the keys the record
       # script wrote; no edge out of this state assigns a reason.
       - target: closing_check
@@ -531,6 +593,8 @@ states:
           gates.verdict_paused.matches: false
           gates.verdict_dirty.matches: false
           gates.verdict_error.matches: false
+          vars.UNIT_ENDED:
+            is_set: false
       - target: paused_awaiting_merges
         when:
           gates.verdict_merged.matches: false
@@ -538,6 +602,8 @@ states:
           gates.verdict_paused.matches: true
           gates.verdict_dirty.matches: false
           gates.verdict_error.matches: false
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: paused-awaiting-merges
       # A DIRTY blocker is ready-awaiting-merge with reason=merge-state:DIRTY,
@@ -549,6 +615,8 @@ states:
           gates.verdict_paused.matches: false
           gates.verdict_dirty.matches: true
           gates.verdict_error.matches: false
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: ready-awaiting-merge
           failure_reason: "coord_verdict: a node PR's merge state is DIRTY"
@@ -560,6 +628,8 @@ states:
           gates.verdict_paused.matches: false
           gates.verdict_dirty.matches: false
           gates.verdict_error.matches: true
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           failure_reason: "coord_verdict: the coordinated run stopped on an error"
@@ -574,10 +644,16 @@ states:
           gates.verdict_paused.matches: false
           gates.verdict_dirty.matches: false
           gates.verdict_error.matches: false
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:status-read"
           failure_reason: "coord_verdict: no coordinated verdict was recorded"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   # A run about to end with its pull requests ready comes here first.
   # run-close.sh check exits 0 with nothing in the way, 1 with a stray file,
@@ -638,6 +714,8 @@ states:
       - target: run_brief
         when:
           gates.worktree_closed.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           closing_left: ""
       # The empty value makes enter record the head again on the next lap.
@@ -646,6 +724,8 @@ states:
           closing_status: pushed
           gates.verdict_merged.matches: false
           gates.worktree_closed.exit_code: 3
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           closing_head: ""
       - target: done_blocked
@@ -653,6 +733,8 @@ states:
           closing_status: blocked
           gates.verdict_merged.matches: false
           gates.worktree_closed.exit_code: 1
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:closing"
@@ -662,6 +744,8 @@ states:
           closing_status: blocked
           gates.verdict_merged.matches: false
           gates.worktree_closed.exit_code: 2
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:closing"
@@ -671,6 +755,8 @@ states:
           closing_status: blocked
           gates.verdict_merged.matches: false
           gates.worktree_closed.exit_code: 3
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:closing"
@@ -680,6 +766,8 @@ states:
           closing_status: blocked
           gates.verdict_merged.matches: false
           gates.worktree_closed.exit_code: -1
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:closing"
@@ -693,6 +781,8 @@ states:
           gates.verdict_merged.matches: true
           gates.merge_unseen.matches: false
           gates.worktree_closed.exit_code: 1
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           closing_left: "closing_check: ${evidence.closing_detail}"
       - target: run_brief
@@ -701,6 +791,8 @@ states:
           gates.verdict_merged.matches: true
           gates.merge_unseen.matches: false
           gates.worktree_closed.exit_code: 2
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           closing_left: "closing_check: ${evidence.closing_detail}"
       - target: run_brief
@@ -709,6 +801,8 @@ states:
           gates.verdict_merged.matches: true
           gates.merge_unseen.matches: false
           gates.worktree_closed.exit_code: 3
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           closing_left: "closing_check: ${evidence.closing_detail}"
       - target: run_brief
@@ -717,6 +811,8 @@ states:
           gates.verdict_merged.matches: true
           gates.merge_unseen.matches: false
           gates.worktree_closed.exit_code: -1
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           closing_left: "closing_check: ${evidence.closing_detail}"
       # The merge was called and not seen: the confirm read decides.
@@ -726,6 +822,8 @@ states:
           gates.verdict_merged.matches: true
           gates.merge_unseen.matches: true
           gates.worktree_closed.exit_code: 1
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           closing_left: "closing_check: ${evidence.closing_detail}"
       - target: coord_merge_confirm
@@ -734,6 +832,8 @@ states:
           gates.verdict_merged.matches: true
           gates.merge_unseen.matches: true
           gates.worktree_closed.exit_code: 2
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           closing_left: "closing_check: ${evidence.closing_detail}"
       - target: coord_merge_confirm
@@ -742,6 +842,8 @@ states:
           gates.verdict_merged.matches: true
           gates.merge_unseen.matches: true
           gates.worktree_closed.exit_code: 3
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           closing_left: "closing_check: ${evidence.closing_detail}"
       - target: coord_merge_confirm
@@ -750,8 +852,14 @@ states:
           gates.verdict_merged.matches: true
           gates.merge_unseen.matches: true
           gates.worktree_closed.exit_code: -1
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           closing_left: "closing_check: ${evidence.closing_detail}"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   # The run-end brief, then the ending the verdict chose: the verdict is still
   # in context, so its gates are read again here rather than carried. 3 means
@@ -806,6 +914,8 @@ states:
           gates.brief_written.exit_code: 0
           gates.verdict_ready.matches: true
           gates.verdict_merged.matches: false
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: ready-awaiting-merge
       - target: coord_merge_confirm
@@ -813,6 +923,8 @@ states:
           gates.brief_written.exit_code: 0
           gates.verdict_ready.matches: false
           gates.verdict_merged.matches: true
+          vars.UNIT_ENDED:
+            is_set: false
         # The checkout is closed now, whatever was left earlier.
         context_assignments:
           closing_left: ""
@@ -821,6 +933,8 @@ states:
           gates.brief_written.exit_code: 0
           gates.verdict_ready.matches: false
           gates.verdict_merged.matches: false
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:status-read"
@@ -829,11 +943,15 @@ states:
         when:
           gates.brief_written.exit_code: 3
           gates.verdict_merged.matches: false
+          vars.UNIT_ENDED:
+            is_set: false
       - target: closing_check
         when:
           gates.brief_written.exit_code: 3
           gates.verdict_merged.matches: true
           gates.left_named.matches: false
+          vars.UNIT_ENDED:
+            is_set: false
       # Merged, with something left and named: a brief is enough, and so is the
       # reason there is none.
       - target: coord_merge_confirm
@@ -842,6 +960,8 @@ states:
           gates.verdict_merged.matches: true
           gates.left_named.matches: true
           gates.end_brief.matches: true
+          vars.UNIT_ENDED:
+            is_set: false
       - target: coord_merge_confirm
         when:
           brief_status: blocked
@@ -849,6 +969,8 @@ states:
           gates.verdict_merged.matches: true
           gates.left_named.matches: true
           gates.end_brief.matches: false
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           no_brief: "run_brief: ${evidence.brief_detail}"
       - target: coord_merge_confirm
@@ -856,6 +978,8 @@ states:
           brief_status: blocked
           gates.verdict_merged.matches: true
           gates.brief_written.exit_code: 1
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           no_brief: "run_brief: ${evidence.brief_detail}"
       - target: coord_merge_confirm
@@ -863,6 +987,8 @@ states:
           brief_status: blocked
           gates.verdict_merged.matches: true
           gates.brief_written.exit_code: 2
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           no_brief: "run_brief: ${evidence.brief_detail}"
       - target: coord_merge_confirm
@@ -870,6 +996,8 @@ states:
           brief_status: blocked
           gates.verdict_merged.matches: true
           gates.brief_written.exit_code: -1
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           no_brief: "run_brief: ${evidence.brief_detail}"
       - target: done_blocked
@@ -877,6 +1005,8 @@ states:
           brief_status: blocked
           gates.verdict_merged.matches: false
           gates.brief_written.exit_code: 1
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:closing"
@@ -886,6 +1016,8 @@ states:
           brief_status: blocked
           gates.verdict_merged.matches: false
           gates.brief_written.exit_code: 2
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:closing"
@@ -895,10 +1027,16 @@ states:
           brief_status: blocked
           gates.verdict_merged.matches: false
           gates.brief_written.exit_code: -1
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:closing"
           failure_reason: "run_brief: the run-end brief could not be written or checked: ${evidence.brief_detail}"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   coord_merge_confirm:
     # The confirm read runs as a default action, never as a command gate:
@@ -970,6 +1108,8 @@ states:
         when:
           gates.confirmed_merged.matches: true
           gates.merge_unseen.matches: false
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: merged
           waiting: ""
@@ -978,6 +1118,8 @@ states:
           gates.confirmed_merged.matches: true
           gates.merge_unseen.matches: true
           gates.left_named.matches: false
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: merged
           waiting: ""
@@ -986,6 +1128,8 @@ states:
           gates.confirmed_merged.matches: true
           gates.merge_unseen.matches: true
           gates.left_named.matches: true
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           waiting: ""
           merge_seen: confirmed
@@ -994,6 +1138,8 @@ states:
           gates.confirmed_merged.matches: false
           gates.merge_unseen.matches: false
           gates.seen_here.matches: true
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: merged
           waiting: ""
@@ -1002,6 +1148,8 @@ states:
           gates.confirmed_merged.matches: false
           gates.merge_unseen.matches: false
           gates.seen_here.matches: false
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: ready-awaiting-merge
           reason: merge-not-observed
@@ -1011,6 +1159,8 @@ states:
           gates.merge_unseen.matches: true
           gates.left_named.matches: false
           gates.brief_failed.matches: false
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: ready-awaiting-merge
           reason: merge-not-observed
@@ -1019,6 +1169,8 @@ states:
           gates.confirmed_merged.matches: false
           gates.merge_unseen.matches: true
           gates.left_named.matches: true
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:closing"
@@ -1030,11 +1182,17 @@ states:
           gates.merge_unseen.matches: true
           gates.left_named.matches: false
           gates.brief_failed.matches: true
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "execute:closing"
           reason: merge-not-observed
           failure_reason: "run_brief: the run-end brief could not be written or checked, and the merge was called but could not be confirmed: the pull request may still be open. no_brief says which, and why"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   merged:
     # Reached only from coord_merge_confirm, on a read of MERGED this run made.
@@ -1119,6 +1277,18 @@ states:
       waiting: "${context.waiting}"
       body: "${context.body}"
       recovered: "${context.recovered}"
+
+  # The unit this run was working on is over, landed another way or dropped, and
+  # the run was still open. Every state above has an edge here that only
+  # `koto next <run> --no-cleanup --to unit_ended` takes (scripts/end-unit-run.sh). It's a
+  # failure, so a parent never takes the run for finished work.
+  unit_ended:
+    terminal: true
+    failure: true
+    result:
+      outcome: unit-ended
+      step: unit_ended
+      reason: "the unit this run was working on is over"
 ---
 
 ## coord_setup
@@ -1391,3 +1561,9 @@ koto status {{SESSION_NAME}} | {{PLUGIN_ROOT}}/skills/execute/scripts/print-exit
 ```
 
 On `reason=worktree-isolated`, also relay the message `koto context get {{SESSION_NAME}} failure_reason` prints: it names the worktree's repository and the PLAN's other repositories, and the run has to be started again from a session that isn't isolated in one repository's worktree.
+
+## unit_ended
+
+The unit this run was working on is over, so the run was ended where it stood.
+Nothing is left to do here: the branch, the pull request and this session's
+record stay as they are.

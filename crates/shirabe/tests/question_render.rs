@@ -167,6 +167,7 @@ fn open_for_owner(
 ) -> (String, Value) {
     let mut v = good();
     v["label"] = json!(format!("q-{session}"));
+    v["question"] = json!(format!("Which store should {session} use?"));
     v["waiting"] = json!((0..waiting).map(|i| format!("w{i}")).collect::<Vec<_>>());
     let mut stored = stored_of(&v);
     if let Some(d) = depends {
@@ -292,6 +293,30 @@ fn render_person_owner_batches_four_then_two_in_pending_order_with_the_held_one_
     let r = render(&s, &["--person", "owner", "--in", "manager"]);
     assert_eq!(r["held"], json!([]));
     assert_eq!(r["prompts"][0]["identities"][0], json!(held_id));
+}
+
+/// The question tool records replies by the question's text, so two questions
+/// with the same text never share a prompt.
+#[test]
+fn questions_with_the_same_text_are_put_in_prompts_of_their_own() {
+    let s = Standin::new();
+    let ask = |session: &str, question: &str| {
+        let mut v = good();
+        v["question"] = json!(question);
+        s.serve(session, "000000000001", &stored_of(&v), "")
+    };
+    let a = ask("a", "Which store?");
+    let b = ask("b", "Which region?");
+    let c = ask("c", "Which store?");
+    let d = ask("d", "Which host?");
+    let r = render(&s, &[&a, &b, &c, &d]);
+    let ids: Vec<Value> = r["prompts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["identities"].clone())
+        .collect();
+    assert_eq!(ids, [json!([a, b]), json!([c, d])], "{r}");
 }
 
 #[test]

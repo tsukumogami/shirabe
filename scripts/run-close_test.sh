@@ -98,6 +98,7 @@
 set -uo pipefail
 # shellcheck source=lib/koto-test-guard.sh disable=SC1091
 . "$(dirname "$0")/lib/koto-test-guard.sh" || exit 1
+. "$(dirname "$0")/lib/unit-ended-fixture.sh" || exit 1
 
 SRC_ROOT=$(CDPATH='' cd "$(dirname "$0")/.." && pwd)
 
@@ -220,8 +221,9 @@ edges_to() {
 
 # --- the engine fixture -------------------------------------------------------------
 
-# targets <state blocks>: every state their edges lead to, once each.
-targets() { awk '/^      - target:/ { print $3 }' <<<"$1" | sort -u; }
+# targets <state blocks>: every state their edges lead to, once each, but for
+# unit_ended, which build copies from the shipped template.
+targets() { awk '/^      - target:/ && $3 != "unit_ended" { print $3 }' <<<"$1" | sort -u; }
 
 # build <file> <template> <entry> <state>...: a template whose start waits for
 # `go`, then enters <entry>; the named states are the shipped ones and every
@@ -268,6 +270,8 @@ build() {
             printf '\n## %s\n\nStub.\n' "$t"
         done
     } >"$out"
+    # The cut-out states name unit_ended: its shipped declarations.
+    unit_ended_fixture "$tpl" "$out" || exit 1
 }
 build "$WORKDIR/workon.md" "$WO" closing_check closing_check result_report result_check
 build "$WORKDIR/exit.md" "$WO" exit_closing exit_closing

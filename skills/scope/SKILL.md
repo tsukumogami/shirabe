@@ -338,7 +338,10 @@ before the workflow can tell you anything. The session is named
 
 After that, every step comes from the workflow rather than from this file: call
 `koto next`, do what the directive says, submit the evidence it asks for,
-repeat.
+repeat. koto lists `unit_ended` among a state's options. It's never yours to
+choose, or to reach with `--to`: only
+`${CLAUDE_PLUGIN_ROOT}/scripts/end-unit-run.sh`, run from outside, ends a run
+there.
 
 **Every `koto next` carries `--no-cleanup`, on every tick, unconditionally**,
 whether or not `--koto-leg` was given. The session is always a root, so the flag
