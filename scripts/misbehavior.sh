@@ -681,10 +681,10 @@ answer_choice() {
 # question_state <ask file> <0|1> <out>: where a question to a person stands,
 # one object: `state` as mb_owed takes it; `here`, whether the question is one
 # --session raised, or with 1 one raised by a session it continues, so koto
-# can say how it stands; `answered`, whether a person has answered it, or
-# koto holds an answer to it that it doesn't count; `raiser` and `identity`,
-# for one that is here; and for a bound answer its `decision` and `choice`. A
-# koto read that fails ends the read.
+# can say how it stands; `answered`, whether koto holds an answer to it,
+# counted or not and whoever gave it; `raiser` and `identity`, for one that is
+# here; and for a bound answer its `decision` and `choice`. A koto read that
+# fails ends the read.
 question_state() {
     local ask=$1 out=$3 q ref qid as aid answered open
     echo '{"state": "unbound"}' >"$out"
@@ -697,8 +697,7 @@ question_state() {
     fi
     koto decisions history -- "$RAISER_ID/$qid" >"$T/history.json" 2>"$T/koto.err" </dev/null \
         || die_read "koto decisions history $RAISER_ID/$qid: $(koto_err)"
-    answered=$(jq '((.answer | objects | .decider | objects | .kind) // "") == "person"
-        or any(.entries[]?; .entry == "answer" and .counted == false)' "$T/history.json" 2>/dev/null) \
+    answered=$(jq '.answer != null or any(.entries[]?; .entry == "answer")' "$T/history.json" 2>/dev/null) \
         && open=$(jq 'if (.open | type) == "boolean" then .open else error("no open field") end' "$T/history.json" 2>/dev/null) \
         || die_read "the history of question $RAISER_ID/$qid can't be read"
     jq -n --arg s "$([ "$open" = true ] && echo open || echo unbound)" --argjson a "$answered" \
@@ -710,9 +709,8 @@ question_state() {
     valid_session "$as" && [[ $aid =~ ^[0-9]{12}$ ]] || return 0
     koto decisions show "$as" "$aid" >"$T/pshow.json" 2>"$T/koto.err" </dev/null \
         || die_read "koto decisions show $as $aid: $(koto_err)"
-    if holds "answer $as/$aid" '.decision.decider.kind == "person"' "$T/pshow.json"; then
-        jq '.answered = true' "$out" >"$out.tmp" && mv "$out.tmp" "$out"
-    fi
+    holds "answer $as/$aid" '(.decision.decider.kind | type) == "string"' "$T/pshow.json" \
+        || die_read "answer $as/$aid names nobody who gave it"
     answer_raiser "$T/pshow.json" "$ref"
     mjq -e --slurpfile a "$ask" --arg raiser "$ANSWER_REF" 'include "misbehavior"; mb_answer_binds($a[0]; $raiser)' \
         "$T/pshow.json" >/dev/null || return 0
@@ -1741,7 +1739,7 @@ TAKEN_BACK=
 taken_back() { [ -z "$TAKEN_BACK" ] || printf '; already withdrawn:%s' "$TAKEN_BACK"; }
 
 refuse_answered() {
-    refuse "person-answered a person has answered a question about this finding${1:+, $1}, so that answer settles it$(taken_back)"
+    refuse "person-answered a question about this finding already has an answer${1:+, $1}, so the run's own judgment doesn't settle it$(taken_back)"
 }
 
 # manager_may_close: manager_may, and the judgment on record keeps the
@@ -1857,13 +1855,13 @@ look_for_answer() {
     if holds "the history of question $id" '.answer != null or any(.entries[]; .entry == "answer")' "$T/look.json"; then
         refuse_answered
     fi
-    if kept_answer "$id"; then refuse_answered "kept on this machine"; fi
+    if kept_answer "$id"; then refuse_answered "$id, kept on this machine"; fi
     cut -f4 "$T/lineage.tsv" >"$T/runs.txt"
     while IFS= read -r s; do
         koto context exists "$s" "coord/owed-answer/$id.json" >/dev/null 2>"$T/koto.err" </dev/null
         rc=$?
         case "$rc" in
-            0) refuse_answered "still to be recorded" ;;
+            0) refuse_answered "$id, still to be recorded" ;;
             1) ;;
             *) die_read "koto context exists: $(koto_err)" ;;
         esac

@@ -363,6 +363,15 @@ answered 000000000011 000000000111 "Leave it open"
 echo 'not JSON' >"$KFX/show.anchor-owner.000000000111"
 not_settled "an answer that can't be read" 2 "$N"
 
+# The read and the close agree on what an answer is, so a finding whose close
+# is refused doesn't read closable.
+N=$(waiting "Asked, then settled by a session." 000000000012)
+answered 000000000012 000000000112 dismiss
+jq '.decision.decider.kind = "session"' "$KFX/show.anchor-owner.000000000112" >"$T/by-session"
+cp "$T/by-session" "$KFX/show.anchor-owner.000000000112"
+is "a question a session settled: the finding owes a person" person-owed "$(owed "$N")"
+not_settled "a question a session settled" person-answered "$N"
+
 # ---- a second ask is still out--------------------------------------------------------------
 
 N=$(finding "Asked the worker, then its dispatcher.")
