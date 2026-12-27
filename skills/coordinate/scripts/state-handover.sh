@@ -136,9 +136,9 @@
 #                                            opened owes a step its issue
 #                                            alone shows: misbehavior.sh read
 #                                            --owed lists it at ask-owed,
-#                                            ask-expired, person-owed,
-#                                            closable or stopgap-live. Its
-#                                            fix is a misbehavior tick naming
+#                                            ask-expired, judge-owed,
+#                                            person-owed, closable or
+#                                            stopgap-live. Its fix is a misbehavior tick naming
 #                                            the finding. One at ask-pending,
 #                                            fix-pending or settled holds
 #                                            nothing (it waits on an ask's 24
@@ -534,7 +534,7 @@ jq -c -L "$HERE" --slurpfile cited "$WD/cited.json" --slurpfile fin "$WD/finishe
         # still inside its 24 hours owes nothing yet, and a skipped one
         # (its record unreadable) is listed under findings only.
         ($findings[0][] | select(.step != null) | .step as $s
-         | select(["ask-owed", "ask-expired", "person-owed", "closable", "stopgap-live"] | index($s) != null)
+         | select(["ask-owed", "ask-expired", "judge-owed", "person-owed", "closable", "stopgap-live"] | index($s) != null)
          | {gap: "finding-owed #\(.finding) \(.step)",
             fix: "at wait, tick misbehavior naming the finding with no report: koto next <this run> --with-data '"'"'{\"event\": \"misbehavior\", \"finding\": \"\(.finding)\"}'"'"'; finding_facts reads the step it owes and routes to it"}),
         (if $ferr != "" then {gap: "findings-unread",
