@@ -929,7 +929,7 @@ if fixture_session "$S" "$WORKDIR/ci-gap.md"; then
         && pass "with the budget spent, the counting check exits 3" || fail "status exited $RC: $(cat "$WORKDIR/s.out")"
     printf '# a second rework of the test\n' >> tests/greet_test.sh
     git commit -q -am "test: rework the second-name check"
-    tick "$S" '{"implementation_status":"complete","local_suites":"left_to_verification"}'
+    tick "$S" '{"implementation_status":"complete"}'
     expect_state "the lap after the retry" scrutiny
     record_round "$S" scrutiny "$WEAKENS"
     "$PLUGIN_ROOT/skills/work-on/scripts/panel-retry-budget.sh" "$S" scrutiny > "$WORKDIR/b.out" 2>&1; RC=$?

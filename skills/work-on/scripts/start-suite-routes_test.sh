@@ -15,7 +15,8 @@
 #   holds     nothing recorded, stopped, not started or older content with no
 #             value; none_needed without a reason or beside a started suite; a
 #             failed suite, whatever is submitted with it, unless it fails on
-#             the base commit too
+#             the base commit too; a result that can't be read; a pass at HEAD
+#             on the default branch
 #
 # Usage: start-suite-routes_test.sh
 #
@@ -166,7 +167,13 @@ lands "failed on the base commit too, none_needed" "$HELD" "$WHY"
 lands "failed on the base commit too, with a reason" "$ON" "$SAME"
 
 open && suite -- sh good_test.sh
+printf '{' > "$XDG_STATE_HOME/shirabe/suites/results/$S/000001/result.json"
+lands "a result that can't be read" "$HELD" "$LEFT"
+says "a result that can't be read: the message says what to do" "Run that suite again"
+
 git checkout -q main
+open && suite -- sh good_test.sh
+if "$SUITE" check "$S" >/dev/null 2>&1; then pass "on main, the suites alone would do"; else fail "on main, the suites alone would do"; fi
 lands "passed, but on main" "$HELD" "$ALONE"
 
 echo

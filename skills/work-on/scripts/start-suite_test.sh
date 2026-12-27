@@ -11,8 +11,10 @@
 #                number of cores; two commands in a row, each checked right
 #                before its own start; a second start in the same session
 #   the end      the command's own exit code; the time limit, with a process
-#                the command moved to a group of its own; a signal to the
-#                script; a script that was killed. The lock is free after each
+#                the command moved to a group of its own and with processes
+#                that ignore TERM; each signal to the script, also while it
+#                launches the command and after the command failed; a script
+#                that was killed. The lock is free after each
 #   the result   what it holds, and that the repository's index and objects
 #                are left as they were
 #   check        what counts as passed at HEAD, and every way not to: a failure
@@ -81,9 +83,11 @@ wait_for() {
     while [ ! -s "$1" ] && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
     [ -s "$1" ]
 }
-# gone_soon <pid>: 0 once the process is over, within three seconds.
+# gone_soon <pid>: 0 once the process is over, within three seconds. No pid is
+# no process seen, so it isn't over either.
 gone_soon() {
     local n=0
+    case "${1:-}" in ""|*[!0-9]*) return 1 ;; esac
     while kill -0 "$1" 2>/dev/null; do
         [ "$n" -lt 30 ] || return 1
         sleep 0.1
@@ -139,7 +143,7 @@ run row -- sh -c 'echo ran > ignored'
 eq "two in a row: the second is checked right before its own start" "75|no" "$RC|$([ -e ignored ] && echo yes || echo no)"
 suite_load_set 1.00
 
-"$SUITE" run --run held -- sh -c 'echo up > "$0/up"; sleep 30' "$W" > "$W/held.out" 2>&1 &
+"$SUITE" run --run held -- sh -c 'echo up > "$0/up"; sleep 300' "$W" > "$W/held.out" 2>&1 &
 holder=$!
 wait_for "$W/up" || no "the holder's command started"
 run second -- sh -c 'echo ran > ignored'
@@ -161,6 +165,54 @@ eq "a signal: the result says stopped" stopped "$(field held .outcome)"
 run after -- true
 eq "a signal: the lock is free afterwards" 0 "$RC"
 
+# In the background a shell without job control ignores INT, so it is on here.
+for signal in HUP:129 INT:130; do
+    rm -f "$W/up"
+    set -m
+    "$SUITE" run --run "sent-$signal" -- sh -c 'echo $$ > "$0/up"; sleep 300' "$W" > "$W/sent.out" 2>&1 &
+    holder=$!
+    set +m
+    wait_for "$W/up" || no "${signal%:*}: the command started"
+    kill "-${signal%:*}" "$holder"
+    wait "$holder"
+    eq "${signal%:*} ends the script with the signal's code" "${signal#*:}" "$?"
+    has "${signal%:*}: the last line says stopped" "suite=stopped reason=signal" "$(tail -n 1 "$W/sent.out")"
+    if gone_soon "$(cat "$W/up")"; then ok "${signal%:*}: the command is over"; else no "${signal%:*}: the command is over"; fi
+    run after -- true
+    eq "${signal%:*}: the lock is free afterwards" 0 "$RC"
+done
+
+# The signal comes between the launch and the line that records the process.
+cat > "$W/launch.sh" <<'EOF'
+. "$1/suite-start-lib.sh" || exit 1
+trap 'suite_start_held TERM || { echo "$SS_PID"; suite_start_stop; exit 143; }' TERM
+set -T
+trap 'case "$BASH_COMMAND" in "SS_PID=\$!") kill -TERM $$ ;; esac' DEBUG
+suite_start_run 60 "$2" sleep 300
+echo "ran to its end"
+EOF
+OUT=$(bash "$W/launch.sh" "$HERE" "$W/launch.log" 2>&1)
+eq "a signal during the launch: ends the script" 143 "$?"
+if gone_soon "$OUT"; then ok "a signal during the launch: the command is over"; else no "a signal during the launch: the command is over" "$OUT"; fi
+
+# The command has failed, and a process it left ignores TERM, so stopping that
+# one takes the script two seconds. The signal comes in that time.
+rm -f "$W/up"
+cat > "$W/stubborn.sh" <<'EOF'
+(trap '' TERM; echo up > "$1/stubborn"; exec sleep 300) &
+while [ ! -s "$1/stubborn" ]; do sleep 0.1; done
+echo $$ > "$1/up"
+exit 7
+EOF
+"$SUITE" run --run late -- bash "$W/stubborn.sh" "$W" > "$W/late.out" 2>&1 &
+holder=$!
+wait_for "$W/up" && gone_soon "$(cat "$W/up")" || no "the command failed before the signal"
+kill -TERM "$holder"
+wait "$holder"
+eq "a signal after the command failed: keeps the command's exit code" "7|ended|7" "$?|$(field late .outcome)|$(field late .exit)"
+check late
+eq "check, a signal after the command failed: holds" 1 "$RC"
+
 run bad -- sh bad_test.sh
 eq "a command that fails keeps its exit code" "3|ended|3" "$RC|$(field bad .outcome)|$(field bad .exit)"
 has "a command that fails: its output's last lines are printed" broken "$OUT"
@@ -176,7 +228,7 @@ echo $! > "$1/moved"
 echo $$ > "$1/leader"
 wait
 EOF
-run limit --timeout 2 -- bash "$W/tree.sh" "$W"
+run limit --timeout 5 -- bash "$W/tree.sh" "$W"
 eq "at the time limit: a code of its own" 124 "$RC"
 has "at the time limit: the last line says stopped" "suite=stopped reason=timeout" "$LAST"
 eq "at the time limit: the result says stopped and has no exit code" "stopped|null" "$(field limit .outcome)|$(field limit .exit)"
@@ -185,6 +237,18 @@ for p in leader same moved; do
 done
 run after -- true
 eq "at the time limit: the lock is free afterwards" 0 "$RC"
+
+cat > "$W/deaf.sh" <<'EOF'
+trap '' TERM
+sleep 300 &
+echo $! > "$1/deaf-child"
+echo $$ > "$1/deaf-leader"
+while :; do sleep 1; done
+EOF
+run deaf --timeout 5 -- bash "$W/deaf.sh" "$W"
+for p in leader child; do
+    if gone_soon "$(cat "$W/deaf-$p")"; then ok "at the time limit: a $p that ignores TERM is over"; else no "at the time limit: a $p that ignores TERM is over"; fi
+done
 
 # A command that ends and leaves a process behind.
 run left -- bash -c 'sleep 60 & echo $! > "$0/left"' "$W"
@@ -219,6 +283,17 @@ git checkout -q file
 run new-file -- sh good_test.sh
 if [ "$(field new-file .tree)" != "$(git rev-parse 'HEAD^{tree}')" ]; then ok "a new file runs as other content"; else no "a new file runs as other content"; fi
 rm new
+# The index and the file carry the same second, as after an edit right behind a
+# commit, and git is told to go by that time alone.
+git config core.trustctime false
+touch -t 200101010000 file && git add file && touch -t 200101010000 .git/index
+echo 111 > racy && touch -t 200101010000 racy && git add racy && git commit -q -m racy
+touch -t 200101010000 .git/index
+echo 222 > racy && touch -t 200101010000 racy
+run racy -- sh good_test.sh
+if [ "$(field racy .tree)" != "$(git rev-parse 'HEAD^{tree}')" ]; then ok "an edit in the same second as the index runs as other content"; else no "an edit in the same second as the index runs as other content"; fi
+git config --unset core.trustctime
+echo 111 > racy && git add racy
 
 for args in "" "--timeout 0 -- true" "--timeout x -- true" "--timeout 3601 -- true" "--run ../x -- true" "true" "--"; do
     # shellcheck disable=SC2086 # the arguments are words
@@ -247,6 +322,17 @@ run c2 -- sh good_test.sh
 check c2
 eq "check, not started: not passed" 4 "$RC"
 has "check, not started: says so" "[sh good_test.sh] was not started" "$OUT"
+run c4 -- sh bad_test.sh
+suite_load_set 1.00
+run c4 -- true
+check c4
+eq "check, one passed and another not started: not passed" 4 "$RC"
+run c5 -- true
+run c5 --timeout 1 -- sleep 30
+check c5
+eq "check, one passed and another stopped: not passed" 4 "$RC"
+suite_load_set 9.00
+check c2
 hasnt "check, not started: doesn't offer none_needed" none_needed "$OUT"
 suite_load_set 1.00
 run c2 -- sh good_test.sh
@@ -321,10 +407,74 @@ git rm -q slow_test.sh && git commit -q -m gone
 check g1
 eq "check, the only suite failed and its script is gone: not passed" 4 "$RC"
 has "check, a gone script: names the command" "[sh slow_test.sh] failed with exit 1 and can't be run again" "$OUT"
+cp good_test.sh moved_test.sh && chmod +x moved_test.sh
+printf '#!/bin/sh\nexit 1\n' > moved_test.sh
+git add moved_test.sh && git commit -q -m moved
+run g2 -- sh moved_test.sh
+run g2 -- ./moved_test.sh
+run g3 -- ./moved_test.sh
+mv moved_test.sh "$W/moved_test.sh"
+check g2
+eq "check, a failed script deleted without a commit: still failed" 1 "$RC"
+mv "$W/moved_test.sh" moved_test.sh
+run g3 -- sh good_test.sh
+chmod -x moved_test.sh
+check g3
+eq "check, a failed script that lost its executable bit: still failed" 1 "$RC"
+chmod +x moved_test.sh
+mkdir -p "$W/venv" && printf '#!/bin/sh\nexit 1\n' > "$W/venv/only-there" && chmod +x "$W/venv/only-there"
+PATH="$W/venv:$PATH" run g4 -- only-there
+run g4 -- sh good_test.sh
+check g4
+eq "check, a failed program that is on another PATH: still failed" 1 "$RC"
+git rm -q moved_test.sh && git commit -q -m "remove moved"
+mkdir old && printf 'exit 1\n' > old/x_test.sh && git add old && git commit -q -m old
+cd old || exit 1
+run g5 -- sh x_test.sh
+cd .. || exit 1
+git rm -q -r old && git commit -q -m "remove old"
+run g5 -- sh good_test.sh
+check g5
+eq "check, a failed script gone with its directory and the rest passed: passes" 0 "$RC"
+check g1
 hasnt "check, a gone script: doesn't offer none_needed" none_needed "$OUT"
 run g1 -- sh good_test.sh
 check g1
 eq "check, a gone script and another suite passed at HEAD: passes" 0 "$RC"
+
+# --- check: files that change while a suite runs ----------------------------------------
+echo 1 > version
+printf 'echo up > ../up\nn=0\nwhile [ ! -e ../go ] && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done\n[ "$(cat version)" = 2 ]\n' > version_test.sh
+git add version version_test.sh && git commit -q -m version
+rm -f "$W/up" "$W/go"
+"$SUITE" run --run v1 -- sh version_test.sh > /dev/null 2>&1 &
+holder=$!
+wait_for "$W/up" || no "the suite that waits for a change started"
+echo 2 > version
+: > "$W/go"
+wait "$holder"
+eq "a file changed while the suite ran: the suite passed" 0 "$?"
+git checkout -q version
+check v1
+eq "check, a file changed while the suite ran: not passed" 4 "$RC"
+has "check, a file changed while the suite ran: says so" "files changed while it ran" "$OUT"
+run v2 -- sh -c 'echo made > made-by-suite'
+rm made-by-suite
+check v2
+eq "check, a suite that only added a file of its own: passes" 0 "$RC"
+echo 'echo 3 > version' > writes_test.sh && git add writes_test.sh && git commit -q -m writes
+run v3 -- sh good_test.sh
+run v3 --timeout 1 -- sh -c '[ ! -e ../go ] || sleep 30'
+rm "$W/go"
+check v3
+eq "check, one passed and another stopped at the same content: not passed" 4 "$RC"
+run v3 -- sh -c '[ ! -e ../go ] || sleep 30'
+check v3
+eq "check, the stopped one passed at its next start: passes" 0 "$RC"
+: > "$W/go"
+run v3 --timeout 1 -- sh -c '[ ! -e ../go ] || sleep 30'
+check v3
+eq "check, passed and then stopped on the same content: not passed" 4 "$RC"
 
 # --- check: a write that was cut off --------------------------------------------------
 results="$XDG_STATE_HOME/shirabe/suites/results"
@@ -362,9 +512,23 @@ run b1 -- sh flip_test.sh
 check b1
 eq "check, failed on the base commit too: a code of its own" 5 "$RC"
 has "check, failed on the base commit too: asks for the rationale" "say in rationale which failure it is" "$OUT"
+run b1 --timeout 1 -- sleep 30
+check b1
+eq "check, one fails on the base commit too and another was stopped: the same code" 5 "$RC"
+has "check, one fails on the base commit too: names the stopped one as well" "[sleep 30] was stopped" "$OUT"
+has "check, one fails on the base commit too: asks to name the others" "name the other suites above too" "$OUT"
+echo 'exit 1' > brief_test.sh && git add brief_test.sh && git commit -q -m brief
+run b9 -- sh brief_test.sh
+at_base b9 -- sh flip_test.sh
+run b9 -- sh flip_test.sh
+git rm -q brief_test.sh && git commit -q -m "remove brief"
+check b9
+eq "check, one fails on the base commit too and another's script is gone: the same code" 5 "$RC"
+has "check, one fails on the base commit too: names the gone script as well" "[sh brief_test.sh] failed with exit 1 and can't be run again" "$OUT"
 run b1 -- sh -c 'exit 1'
 check b1
 eq "check, one of two failures has no base run: holds" 1 "$RC"
+has "check, a failure: says what to do when main brought it in" "If main brought the failure in" "$OUT"
 
 code 2
 at_base b2 -- sh flip_test.sh

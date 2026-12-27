@@ -48,6 +48,14 @@
 #       detaches from its parent and moves group within that second can
 #       be missed. However the command ends, what it started is stopped
 #       before this returns. Sets SS_EXIT, SS_TIMED_OUT and SS_SECS.
+#   suite_start_held <signal>
+#       The first thing a caller's signal trap asks: 0 while a lock is being
+#       taken or a command launched, when a stop would miss what isn't
+#       recorded yet. The trap then returns, and the signal is sent again as
+#       soon as the record is there. 1 at any other time.
+#   suite_start_ended
+#       For the same trap: 0 when the command has ended by itself, with
+#       SS_EXIT set, though what it left behind may still be running.
 #   suite_start_stop
 #       Stops the running command and everything it started: TERM, then KILL.
 #       For the caller's signal trap, in the shell that called
@@ -61,7 +69,8 @@ SS_LIB_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 # shellcheck disable=SC2034 # the callers read them
 SS_LOAD="" SS_LIMIT="" SS_LIMIT_FROM="" SS_WHY="" SS_SAY=""
-SS_PID="" SS_GROUPS="" SS_EXIT=0 SS_TIMED_OUT=false SS_SECS=0
+SS_PID="" SS_GROUPS="" SS_EXIT=0 SS_TIMED_OUT=false SS_ENDED=false SS_SECS=0
+SS_HOLD=false SS_HELD=""
 SS_NUMBER='^[0-9]+([.][0-9]+)?$'
 
 suite_start_load() {
@@ -134,13 +143,30 @@ suite_start_key() {
     printf '%s\n' "$key"
 }
 
-# ss_leftover <slot>: stops the command a gone holder left running. Its leader
+suite_start_held() {
+    [ "$SS_HOLD" = true ] || return 1
+    SS_HELD=$1
+}
+
+# ss_release: ends the hold, and sends the signal that came during it.
+ss_release() {
+    local held=$SS_HELD
+    SS_HOLD=false SS_HELD=""
+    [ -z "$held" ] || kill "-$held" "$$"
+}
+
+# ss_command_file: where the lock's holder records the command it runs. It is
+# beside the slot, since taking over a gone holder's slot removes the slot.
+ss_command_file() { printf '%s\n' "${LCI_SLOT%/*}/command"; }
+
+# ss_leftover <file>: stops the command a gone holder left running. Its leader
 # has to be the process the holder recorded, by id and start time, so a reused
-# id is never signalled.
+# id is never signalled. Only the lock's holder calls this, so the file is
+# never a live holder's.
 ss_leftover() {
     local pid="" start=""
-    [ -f "$1/command" ] || return 0
-    { IFS= read -r pid; IFS= read -r start; } < "$1/command" 2>/dev/null
+    [ -f "$1" ] || return 0
+    { IFS= read -r pid; IFS= read -r start; } < "$1" 2>/dev/null
     case "$pid" in ""|0|1|*[!0-9]*) return 0 ;; esac
     [ -n "$start" ] && [ "$(lci_proc_start "$pid")" = "$start" ] || return 0
     SS_PID=$pid SS_GROUPS=$pid
@@ -149,6 +175,15 @@ ss_leftover() {
 }
 
 suite_start_take() {
+    local rc
+    SS_HOLD=true
+    ss_take "$@"
+    rc=$?
+    ss_release
+    return "$rc"
+}
+
+ss_take() {
     local base="$1" dir="$1/lock/$2" slot
     SS_WHY="" SS_SAY=""
     slot="$dir/slot.1"
@@ -157,16 +192,14 @@ suite_start_take() {
         SS_SAY="the lock can't be kept in $dir"
         return 1
     fi
-    if [ -f "$slot/owner" ] && ! lci_owner_live "$slot/owner"; then
-        ss_leftover "$slot"
-    fi
     if ! lci_slot_acquire "$dir" 1 0 2>/dev/null; then
         SS_WHY=another-suite
         SS_SAY="another suite of this session is running: $(ss_holder "$slot")"
         return 1
     fi
+    ss_leftover "$(ss_command_file)"
     if ! suite_start_room; then
-        lci_slot_release
+        suite_start_drop
         return 1
     fi
     printf '%s\n' "$3" > "$LCI_SLOT/what"
@@ -180,6 +213,7 @@ ss_holder() {
 }
 
 suite_start_drop() {
+    [ -z "$LCI_SLOT" ] || rm -f "$(ss_command_file)"
     lci_slot_release
 }
 
@@ -188,7 +222,7 @@ suite_start_drop() {
 # left in them. This shell's own group is never one of them.
 ss_follow() {
     local table
-    table=$(ps -A -o pid= -o ppid= -o pgid= -o stat= 2>/dev/null) || return 0
+    table=$(ps -A -o pid= -o ppid= -o pgid= -o stat=) || return 0
     [ -n "$table" ] || return 0
     SS_GROUPS=$(printf '%s\n' "$table" | awk -v known="$SS_GROUPS" -v self="$$" '
         BEGIN { n = split(known, k, " "); for (i = 1; i <= n; i++) in_g[k[i]] = 1 }
@@ -232,21 +266,35 @@ suite_start_stop() {
     SS_PID="" SS_GROUPS=""
 }
 
+suite_start_ended() {
+    [ "$SS_TIMED_OUT" = false ] || return 1
+    [ "$SS_ENDED" = false ] || return 0
+    [ -n "$SS_PID" ] || return 1
+    if kill -0 "$SS_PID" 2>/dev/null; then
+        # Dead already, and waiting only to be asked for its exit code.
+        case "$(ps -o stat= -p "$SS_PID")" in *Z*) ;; *) return 1 ;; esac
+    fi
+    wait "$SS_PID" 2>/dev/null
+    SS_EXIT=$? SS_ENDED=true
+}
+
 suite_start_run() {
     local limit="$1" log="$2" start monitor=off n=0
     shift 2
-    SS_TIMED_OUT=false SS_EXIT=0
+    SS_TIMED_OUT=false SS_ENDED=false SS_EXIT=0
     start=$(date +%s)
     # Job control gives the command a process group whose id is its pid. It is
     # on for the launch alone.
     case "$-" in *m*) monitor=on ;; esac
+    SS_HOLD=true
     set -m
     "$@" </dev/null >"$log" 2>&1 &
     SS_PID=$!
     [ "$monitor" = on ] || set +m
     local pid=$SS_PID
     SS_GROUPS=$pid
-    [ -z "$LCI_SLOT" ] || printf '%s\n%s\n' "$pid" "$(lci_proc_start "$pid")" > "$LCI_SLOT/command"
+    [ -z "$LCI_SLOT" ] || printf '%s\n%s\n' "$pid" "$(lci_proc_start "$pid")" > "$(ss_command_file)"
+    ss_release
     while kill -0 "$pid" 2>/dev/null; do
         [ $((n % 4)) -ne 0 ] || ss_follow
         n=$((n + 1))
@@ -262,7 +310,7 @@ suite_start_run() {
         SS_EXIT=124
     else
         wait "$pid" 2>/dev/null
-        SS_EXIT=$?
+        SS_EXIT=$? SS_ENDED=true
         ss_follow
         if [ -n "$SS_GROUPS" ]; then suite_start_stop; fi
     fi

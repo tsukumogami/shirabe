@@ -672,6 +672,10 @@ ln -s "$PLUGIN_ROOT/skills/work-on/references" "$FAKE_ROOT/skills/work-on/refere
 ln -s "$PLUGIN_ROOT/skills/work-on/scripts/fix-kind.sh" "$FAKE_ROOT/skills/work-on/scripts/fix-kind.sh"
 mkdir -p "$FAKE_ROOT/scripts"
 ln -s "$PLUGIN_ROOT/scripts/lib" "$FAKE_ROOT/scripts/lib"
+# implementation's gate on the local suites, its library and the lock's.
+ln -s "$PLUGIN_ROOT/skills/work-on/scripts/start-suite.sh" "$FAKE_ROOT/skills/work-on/scripts/start-suite.sh"
+ln -s "$PLUGIN_ROOT/skills/work-on/scripts/suite-start-lib.sh" "$FAKE_ROOT/skills/work-on/scripts/suite-start-lib.sh"
+ln -s "$PLUGIN_ROOT/scripts/local-ci" "$FAKE_ROOT/scripts/local-ci"
 # take_issue's action and the claim read it runs, the same way.
 ln -s "$PLUGIN_ROOT/skills/work-on/scripts/issue-take.sh" "$FAKE_ROOT/skills/work-on/scripts/issue-take.sh"
 ln -s "$PLUGIN_ROOT/scripts/unit-claim.sh" "$FAKE_ROOT/scripts/unit-claim.sh"

@@ -17,8 +17,9 @@
 #          stopped, with every process it started, at --timeout seconds
 #          (default 570, at most 3600). For several commands, call this once
 #          for each: every start is checked right before it.
-#          Each call writes a result, also when it starts nothing. The last
-#          line printed says what happened:
+#          Each call writes a result, also when it starts nothing, except at
+#          exit 64 and reason=no-result. The last line printed says what
+#          happened:
 #            suite=ended exit=<n> ...
 #            suite=stopped reason=<timeout|signal> ...
 #            suite=not-started reason=<load|load-unreadable|limit-unreadable|
@@ -31,20 +32,24 @@
 #          implementation state. Takes the results recorded for the run, a
 #          command in one directory of the checkout at a time, and compares
 #          them with HEAD. A result passes only when its command ended with 0
-#          on exactly the content HEAD holds. A failure stands until the same
+#          on exactly the content HEAD holds, and no file it could have read
+#          changed while it ran. A failure stands until the same
 #          command ends with 0: a stop, a cut-off or a refused start after it
 #          changes nothing. A refused start says nothing about a command that
 #          has another result. A failed command that can't be run again,
-#          because its program or script is gone, is left out once another
-#          suite passed at HEAD. With <session log>, results older than the
-#          session are left out.
+#          because its script is gone from the checkout and from HEAD, is left
+#          out once another suite passed at HEAD. A program given by name alone
+#          is never taken as gone: this shell's PATH may not be the one it was
+#          started with. With <session log>, results older than the session are
+#          left out.
 #
 # A result is ${XDG_STATE_HOME:-$HOME/.local/state}/shirabe/suites/results/
 # <run or session>/<number>/result.json, with the command's output beside it
 # in `log`. It holds the command, the directory, the load and the limit at the
 # start, the head, the tree id of what the work tree held at the start
-# (uncommitted and new files included, ignored ones not), the outcome
-# (`started` until the command is over), the exit code and the seconds. A
+# (uncommitted and new files included, ignored ones not), whether any of that
+# changed before the command ended, the outcome (`started` until the command is
+# over), the exit code and the seconds. A
 # script that was killed leaves `started` behind, which never counts as passed.
 #
 # Exit codes of run:
@@ -52,7 +57,8 @@
 #   64   usage, or no such command; nothing was started or recorded
 #   75   not started
 #   124  stopped at the time limit
-#   129, 130, 143  stopped because this script got HUP, INT or TERM
+#   129, 130, 143  stopped because this script got HUP, INT or TERM. A command
+#        that had ended by then keeps its own exit code
 # A command may exit with one of these itself, so read the last line.
 # Exit codes of check:
 #   0    every recorded suite passed at HEAD, and there is at least one
@@ -63,7 +69,8 @@
 #        and none failed; or one failed, its script is gone and nothing passed
 #   5    suites failed, and each of them has a --base run of the same command
 #        that ended with the same exit code on the content of the run's base
-#        commit (impl_base in its koto context)
+#        commit (impl_base in its koto context). What 4 covers may be there
+#        beside them, and the message names it
 #
 # Bash 3.2; needs git and jq.
 set -uo pipefail
@@ -77,7 +84,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 # before that, so the script is there to write the result.
 TIMEOUT_DEFAULT=570
 TIMEOUT_MAX=3600
-RESULT="" TMP=""
+RESULT="" TMP="" TOP="" TREE="" OBJECTS=""
 
 usage() {
     [ $# -eq 0 ] || echo "$PROG: $1" >&2
@@ -99,21 +106,35 @@ cleanup() {
     [ -z "$TMP" ] || rm -rf "$TMP"
 }
 
-# content_tree: the tree id of what the work tree holds now. A scratch index
-# and a scratch object directory take the writes, so the repository's own
-# index and objects are left as they are.
+# content_tree: the tree id of what the work tree at TOP holds now. A scratch
+# index and a scratch object directory take the writes, so the repository's own
+# index and objects are left as they are. The copy keeps the index's time: git
+# compares it with a file's to notice an edit made in the same second.
 content_tree() {
-    local index objects
-    index=$(git rev-parse --git-path index 2>/dev/null) || return 1
-    objects=$(cd "$(git rev-parse --git-path objects)" 2>/dev/null && pwd) || return 1
+    local index
+    [ -n "$TOP" ] || return 1
+    index=$(git rev-parse --git-path index) || return 1
+    OBJECTS=$(cd "$(git rev-parse --git-path objects)" && pwd) || return 1
     mkdir -p "$TMP/objects" || return 1
-    if [ -f "$index" ]; then cp "$index" "$TMP/index" || return 1; fi
+    if [ -f "$index" ]; then cp -p "$index" "$TMP/index" || return 1; fi
+    scratch_tree -A
+}
+
+# scratch_tree <git add option>: brings the scratch index up to date with the
+# work tree and prints its tree id.
+scratch_tree() {
     (
-        cd "$(git rev-parse --show-toplevel)" || exit 1
+        cd "$TOP" || exit 1
         export GIT_INDEX_FILE="$TMP/index" GIT_OBJECT_DIRECTORY="$TMP/objects"
-        export GIT_ALTERNATE_OBJECT_DIRECTORIES="$objects"
-        git add -A . >/dev/null 2>&1 && git write-tree 2>/dev/null
+        export GIT_ALTERNATE_OBJECT_DIRECTORIES="$OBJECTS"
+        git add "$1" . >&2 && git write-tree
     )
+}
+
+# changed_since <tree>: prints false when every file content_tree saw is as it
+# was. Files that are new since, such as a suite's own output, don't count.
+changed_since() {
+    if [ -n "$1" ] && [ "$(scratch_tree -u)" = "$1" ]; then echo false; else echo true; fi
 }
 
 # new_result <dir>: makes the next numbered directory under <dir>, in RESULT.
@@ -163,10 +184,11 @@ EOF
 # finish <outcome> <reason> <exit>: writes the end of the result and prints
 # the last line.
 finish() {
-    local line="suite=$1"
+    local line="suite=$1" changed=false
+    [ "$1" != ended ] || changed=$(changed_since "$TREE")
     # shellcheck disable=SC2016 # jq's variables
-    put_result '.load = $l | .limit = $m | .outcome = $o | .reason = $r | .exit = $e | .secs = $s | .ended_at = $t' \
-        --arg l "$SS_LOAD" --arg m "$SS_LIMIT" \
+    put_result '.load = $l | .limit = $m | .changed = $c | .outcome = $o | .reason = $r | .exit = $e | .secs = $s | .ended_at = $t' \
+        --arg l "$SS_LOAD" --arg m "$SS_LIMIT" --argjson c "$changed" \
         --arg o "$1" --arg r "$2" --argjson e "$3" --argjson s "$SS_SECS" --arg t "$(now)" \
         || echo "$PROG: could not write the result to $RESULT" >&2
     [ -z "$2" ] || line="$line reason=$2"
@@ -174,13 +196,20 @@ finish() {
     printf '%s load=%s limit=%s result=%s\n' "$line" "${SS_LOAD:-unreadable}" "${SS_LIMIT:-unreadable}" "$RESULT/result.json"
 }
 
-# on_signal <exit code>: the script was told to end.
+# on_signal <signal> <exit code>: the script was told to end. A command that
+# had ended by itself keeps its exit code, so a failure isn't lost to a stop.
 on_signal() {
+    if suite_start_held "$1"; then return; fi
     trap '' HUP INT TERM
+    if suite_start_ended; then
+        suite_start_stop
+        finish ended "" "$SS_EXIT"
+        exit "$SS_EXIT"
+    fi
     suite_start_stop
     echo "$PROG: told to end, so the command was stopped with every process it started" >&2
     finish stopped signal null
-    exit "$1"
+    exit "$2"
 }
 
 # no_result: there is nowhere to write a result, so nothing starts.
@@ -191,7 +220,7 @@ no_result() {
 }
 
 cmd_run() {
-    local run="" base=false timeout=$TIMEOUT_DEFAULT state key tree="" head="" prefix="" word
+    local run="" base=false timeout=$TIMEOUT_DEFAULT state key head="" prefix="" word
     while [ $# -gt 0 ]; do
         case "$1" in
             --run)
@@ -224,21 +253,24 @@ cmd_run() {
     state=$(suite_start_dir) || no_result
     lci_dir_private "$state" results "${run:-$key}" || no_result
     new_result "$state/results/${run:-$key}" || no_result
-    head=$(git rev-parse -q --verify HEAD 2>/dev/null) || head=""
-    tree=$(content_tree) || tree=""
-    prefix=$(git rev-parse --show-prefix 2>/dev/null) || prefix=""
+    TOP=$(git rev-parse --show-toplevel 2>/dev/null) || TOP=""
+    if [ -n "$TOP" ]; then
+        head=$(git rev-parse -q --verify HEAD) || head=""
+        TREE=$(content_tree) || TREE=""
+        prefix=$(git rev-parse --show-prefix) || prefix=""
+    fi
     lci_owner_write "$RESULT/owner"
     # shellcheck disable=SC2016 # jq's variables
-    jq -n --arg run "$run" --arg cwd "$PWD" --arg head "$head" --arg tree "$tree" --arg at "$(now)" \
+    jq -n --arg run "$run" --arg cwd "$PWD" --arg head "$head" --arg tree "$TREE" --arg at "$(now)" \
         --argjson timeout "$timeout" --argjson base "$base" --arg prefix "$prefix" \
         '{schema: "shirabe-suite/v1", run: $run, base: $base, command: $ARGS.positional, cwd: $cwd, prefix: $prefix, head: $head, tree: $tree,
           started_at: $at, timeout_secs: $timeout, load: "", limit: "", outcome: "started",
           reason: "", exit: null, secs: 0, ended_at: null}' --args -- "$@" > "$RESULT/next.json" \
         && mv "$RESULT/next.json" "$RESULT/result.json" || no_result
 
-    trap 'on_signal 129' HUP
-    trap 'on_signal 130' INT
-    trap 'on_signal 143' TERM
+    trap 'on_signal HUP 129' HUP
+    trap 'on_signal INT 130' INT
+    trap 'on_signal TERM 143' TERM
     if ! suite_start_take "$state" "$key" "$*"; then
         echo "$PROG: nothing was started: $SS_SAY. Go on with other work and try again later" >&2
         finish not-started "$SS_WHY" null
@@ -259,22 +291,34 @@ cmd_run() {
     exit "$SS_EXIT"
 }
 
-# gone <result dir>: the command can't be run again, because its program, or
-# the script it gives to a shell, isn't there any more.
+# gone <result dir>: the command can't be run again, because the script it
+# names, by itself or for a shell, is gone from where it ran and from HEAD. A
+# program given by name alone never counts: it may be on another PATH.
 gone() {
-    local program script cwd
-    program=$(jq -r '.command[0]' "$1/result.json")
-    script=$(jq -r '.command[1] // ""' "$1/result.json")
-    cwd=$(jq -r '.cwd' "$1/result.json")
-    (
-        cd "$cwd" 2>/dev/null || exit 1
-        [ -n "$(type -P -- "$program")" ] || exit 0
-        case "${program##*/}:$script" in
-            bash:|sh:|bash:-*|sh:-*) exit 1 ;;
-            bash:*|sh:*) [ ! -e "$script" ] ;;
-            *) exit 1 ;;
-        esac
-    )
+    local program script cwd prefix top path held
+    program=$(jq -r '.command[0]' "$1/result.json") || return 1
+    script=$(jq -r '.command[1] // ""' "$1/result.json") || return 1
+    cwd=$(jq -r '.cwd' "$1/result.json") || return 1
+    prefix=$(jq -r '.prefix // ""' "$1/result.json") || return 1
+    case "${program##*/}:$script" in
+        bash:|sh:|bash:-*|sh:-*) return 1 ;;
+        bash:*|sh:*) ;;
+        *)
+            case "$program" in */*) script=$program ;; *) return 1 ;; esac ;;
+    esac
+    # The checkout it ran in, which may be another one than this.
+    top="$cwd/"
+    top=${top%"$prefix"}
+    case "$script" in
+        "$top"*) path=${script#"$top"} ;;
+        /*) path="" ;;
+        *) path="$prefix$script" script="$cwd/$script" ;;
+    esac
+    if [ -e "$script" ] || [ -L "$script" ]; then return 1; fi
+    # A script outside the repository is in no commit.
+    [ -n "$path" ] || return 0
+    held=$(cd "$(git rev-parse --show-toplevel)" && GIT_LITERAL_PATHSPECS=1 git ls-tree HEAD -- "$path") || return 1
+    [ -z "$held" ]
 }
 
 # say <message>: the finding koto shows with the gate.
@@ -291,12 +335,12 @@ undecided() {
 }
 
 cmd_check() {
-    local since="" state dir head n out outcome code tree last cmd excused ways base_tree="" base_at="" failed="" known="" open="" lost="" passed=0 seen=0 cut=0
+    local since="" state dir head n out outcome code tree last cmd excused changed ways and base_tree="" base_at="" failed="" known="" open="" lost="" passed=0 seen=0 cut=0
     [ $# -ge 1 ] && [ $# -le 2 ] && valid_name "$1" || undecided "check takes a koto session and its log"
     command -v jq >/dev/null || undecided "jq is required"
-    head=$(git rev-parse -q --verify 'HEAD^{tree}' 2>/dev/null) || undecided "no HEAD to compare with"
+    head=$(git rev-parse -q --verify 'HEAD^{tree}') || undecided "no HEAD to compare with"
     if [ $# -eq 2 ]; then
-        since=$(head -n 1 "$2" 2>/dev/null | jq -r '.created_at // "" | .[0:19]') && [ -n "$since" ] \
+        since=$(head -n 1 "$2" | jq -r '.created_at // "" | .[0:19]') && [ -n "$since" ] \
             || undecided "can't read when the session began"
     fi
     state=$(suite_start_dir) || undecided "no state directory"
@@ -312,21 +356,21 @@ cmd_check() {
         if [ ! -s "$n/result.json" ]; then cut=$((cut + 1)); continue; fi
         # A result that can't be read could be a failed one.
         # shellcheck disable=SC2016 # jq's variable
-        jq -ce --arg d "$n" 'if .outcome then . + {dir: $d} else null end' "$n/result.json" >> "$TMP/all" 2>/dev/null \
+        jq -ce --arg d "$n" 'if .outcome then . + {dir: $d} else null end' "$n/result.json" >> "$TMP/all" \
             || undecided "$n/result.json is damaged, so whether its suite failed can't be told. Run that suite again (the log beside it shows which one it was), then delete $n and submit again"
     done
     if grep -q '"base":true' "$TMP/all"; then
-        base_at=$(koto context get "$1" impl_base 2>/dev/null) || base_at=""
+        base_at=$(koto context get "$1" impl_base) || base_at=""
         case "$base_at" in
             ""|*[!0-9a-f]*) ;;
-            *) base_tree=$(git rev-parse -q --verify "$base_at^{tree}" 2>/dev/null) || base_tree="" ;;
+            *) base_tree=$(git rev-parse -q --verify "$base_at^{tree}") || base_tree="" ;;
         esac
     fi
     # shellcheck disable=SC2016 # jq's variable
     out=$(jq -r -s --arg since "$since" --arg base "$base_tree" '
         map(select($since == "" or .started_at[0:19] >= $since))
         | group_by([.prefix, .command])[]
-        | (map(select(.base and .outcome == "ended" and $base != "" and .tree == $base)) | last) as $before
+        | (map(select(.base and .outcome == "ended" and $base != "" and .tree == $base and .changed != true)) | last) as $before
         | map(select(.base | not)) | select(length > 0)
         | (map(select(.outcome != "not-started")) | last) as $ran
         | (map(select(.outcome == "ended")) | last) as $ended
@@ -336,9 +380,10 @@ cmd_check() {
         | [.outcome, (.exit // "-" | tostring), (if .tree == "" then "-" else .tree end), .dir,
            (if $before and $before.exit != 0 and $before.exit == .exit then "excused" else "-" end),
            (if $ran and $ran.outcome == "started" then $ran.dir else "-" end),
+           (if .changed == true then "changed" else "-" end),
            (.command | join(" ") | gsub("[[:cntrl:]]"; " ") | .[0:120])] | join("\t")' "$TMP/all") \
         || undecided "the results in $dir can't be read"
-    while IFS=$'\t' read -r outcome code tree n excused last cmd; do
+    while IFS=$'\t' read -r outcome code tree n excused last changed cmd; do
         [ -n "$outcome" ] || continue
         seen=$((seen + 1))
         if [ "$last" != - ] && lci_owner_live "$last/owner"; then
@@ -349,16 +394,18 @@ cmd_check() {
             ended)
                 if [ "$code" != 0 ]; then
                     if gone "$n"; then
-                        lost="${lost}[$cmd] failed with exit $code and can't be run again, because its program or script is gone. "
+                        lost="${lost}[$cmd] failed with exit $code and can't be run again, because its script is gone. "
                     elif [ "$excused" = excused ]; then
                         known="${known}[$cmd] failed with exit $code, here and on the base commit. "
                     else
                         failed="${failed}[$cmd] failed with exit $code. "
                     fi
+                elif [ "$changed" = changed ]; then
+                    open="${open}[$cmd] passed, but files changed while it ran. "
                 elif [ "$tree" = "$head" ]; then
                     passed=$((passed + 1))
                 else
-                    open="${open}[$cmd] passed, but not on the content HEAD holds. "
+                    open="${open}[$cmd] passed, but on other content than HEAD holds (an uncommitted or untracked file counts). "
                 fi ;;
             stopped) open="${open}[$cmd] was stopped. " ;;
             not-started) open="${open}[$cmd] was not started. " ;;
@@ -369,14 +416,16 @@ cmd_check() {
 $out
 EOF
     if [ -n "$failed" ]; then
-        say "${failed}Fix or run again a suite that failed, and wait for one that is running: no value of local_suites covers either. If it fails without the change too, show that: run the same command with --run $1 --base in a checkout of the base commit, the impl_base key of this session"
+        say "${failed}Fix or run again a suite that failed, and wait for one that is running: no value of local_suites covers either. If it fails without the change too, show that: run the same command with --run $1 --base in a checkout of the base commit, the impl_base key of this session. If main brought the failure in, merge main again once it's fixed there, or submit implementation_status: blocked and say so in rationale"
         exit 1
     fi
+    [ "$passed" -gt 0 ] || open="$open$lost"
     if [ -n "$known" ]; then
-        say "${known}Submit implementation_status: complete with local_suites: left_to_verification, and say in rationale which failure it is and that it is the same one. Verification or hosted CI still has to pass, and this doesn't count as a pass"
+        and=""
+        [ -z "$open" ] || and=", and name the other suites above too"
+        say "$known${open}Submit implementation_status: complete with local_suites: left_to_verification, and say in rationale which failure it is and that it is the same one$and. Verification or hosted CI still has to pass, and this doesn't count as a pass"
         exit 5
     fi
-    [ "$passed" -gt 0 ] || open="$open$lost"
     if [ "$seen" -eq 0 ] && [ "$cut" -gt 0 ]; then
         seen=$cut
         open="A start was cut off before its command ran. "

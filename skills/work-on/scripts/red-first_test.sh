@@ -216,14 +216,31 @@ for load in 4.00 none; do
     if [ -e "$W/ran" ]; then bad "a red at load $load ran its command"; else ok "a red at load $load ran nothing"; fi
 done
 suite_load_set 1.00
-"$HERE/start-suite.sh" run -- sh -c 'echo up > "$0"; sleep 30' "$W/up" >/dev/null 2>&1 &
+# up: until the command that writes $W/up is there, ten seconds at most.
+up() {
+    local n=0
+    while [ ! -s "$W/up" ] && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
+    [ -s "$W/up" ]
+}
+"$HERE/start-suite.sh" run -- sh -c 'echo up > "$0"; sleep 300' "$W/up" >/dev/null 2>&1 &
 HOLDER=$!
-for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$W/up" ] || sleep 0.5; done
+up || bad "the other suite started"
 run red "$S" --marker "$MARKER" --passage-file "$W/passage" -- sh tests/run.sh
 eq "a red while another suite of the session runs: not started" 75 "$RC"
 has "a red while another suite runs: says what is running" "another suite of this session is running: sh -c echo up" "$OUT"
 kill -TERM "$HOLDER"
 wait "$HOLDER" 2>/dev/null
+rm -f "$W/up"
+"$RF" red "$S" --marker "$MARKER" --passage-file "$W/passage" -- sh -c "echo \$\$ > '$W/up'; sleep 300" >/dev/null 2>&1 &
+HOLDER=$!
+up || bad "the red to be ended started its command"
+kill -TERM "$HOLDER"
+wait "$HOLDER" 2>/dev/null
+eq "a red ended by a signal: the signal's code" 143 "$?"
+PID=$(cat "$W/up")
+if [ -n "$PID" ] && ! kill -0 "$PID" 2>/dev/null; then ok "a red ended by a signal: its command is over"; else bad "a red ended by a signal: its command is over"; fi
+"$HERE/start-suite.sh" run -- true >/dev/null 2>&1
+eq "a red ended by a signal: the lock is free afterwards" 0 "$?"
 eq "no failed condition wrote a record" "" "$(record "$S")"
 
 # --- red: recorded -----------------------------------------------------------------

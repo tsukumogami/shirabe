@@ -112,8 +112,9 @@
 #   64  usage
 #   66  a koto context read or write failed
 #   75  red or green started nothing (a `not started:` line says why):
-#       this machine's load is at or above the limit or can't be read, or
-#       another suite of this session runs. Nothing is recorded, so it is
+#       this machine's load is at or above the limit or can't be read,
+#       another suite of this session runs, or the session's lock can't be
+#       kept. Nothing is recorded, so it is
 #       neither red nor green. suite-start-lib.sh makes the check, the same
 #       one start-suite.sh makes, so don't start this script through that
 #       one: the session's lock would be held already.
@@ -333,21 +334,22 @@ make_worktree() {
 
 # run_bounded <timeout> <out-file> <argv...>: runs argv in $WT with the
 # allowlisted environment, stopped with every process it started at <timeout>,
-# and sets SS_EXIT, SS_TIMED_OUT and SS_SECS. When the machine has no room or
-# another suite of this session runs, it starts nothing and exits 75.
+# and sets SS_EXIT, SS_TIMED_OUT and SS_SECS. When the machine has no room,
+# another suite of this session runs or the lock can't be kept, it starts
+# nothing and exits 75.
 run_bounded() {
     local limit="$1" out="$2" state
     shift 2
     # shellcheck source=suite-start-lib.sh
     . "$HERE/suite-start-lib.sh" || undecided "cannot load suite-start-lib.sh"
     state=$(suite_start_dir) || undecided "no state directory for the session's lock"
+    trap 'suite_start_held HUP || { suite_start_stop; exit 129; }' HUP
+    trap 'suite_start_held INT || { suite_start_stop; exit 130; }' INT
+    trap 'suite_start_held TERM || { suite_start_stop; exit 143; }' TERM
     if ! suite_start_take "$state" "$(suite_start_key)" "$*"; then
         echo "not started: $SS_SAY. Nothing was recorded, so this is neither red nor green; go on with other work and try again later"
         exit 75
     fi
-    trap 'suite_start_stop; exit 129' HUP
-    trap 'suite_start_stop; exit 130' INT
-    trap 'suite_start_stop; exit 143' TERM
     # shellcheck disable=SC2016 # expanded by the inner shell
     suite_start_run "$limit" "$out" sh -c 'cd "$1" && shift && exec "$@"' sh "$WT" \
         env -i PATH="$PATH" HOME="$HOME" LANG="${LANG:-C}" TMPDIR="${TMPDIR:-/tmp}" "$@"
