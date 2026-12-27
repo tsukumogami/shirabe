@@ -367,30 +367,46 @@ child p12 p12.step-1 "$C1"
 child p12 p12.step-2 "$SIDE"
 mkdir -p "$STORE/children/p12"
 printf '%s\n' '{"event":"cut","step":"step-2","branch":"main--step-2"}' \
-    "{\"event\":\"landed\",\"step\":\"step-2\",\"base\":\"$C1\",\"head\":\"$C3\"}" > "$STORE/children/p12/step_group.jsonl"
+    "{\"event\":\"landed\",\"step\":\"step-2\",\"base\":\"$C1\",\"counted\":\"$C3\",\"head\":\"$C3\"}" > "$STORE/children/p12/step_group.jsonl"
 run p12
 eq "a landed step's start and head stand in for its child's: exit 0" 0 "$RC"
-printf '%s\n' "{\"event\":\"landed\",\"step\":\"step-2\",\"base\":\"$C2\",\"head\":\"$C3\"}" > "$STORE/children/p12/step_group.jsonl"
+printf '%s\n' "{\"event\":\"landed\",\"step\":\"step-2\",\"base\":\"$C2\",\"counted\":\"$C3\",\"head\":\"$C3\"}" > "$STORE/children/p12/step_group.jsonl"
 run p12
 eq "a commit before the landed start is outside it: exit 1" 1 "$RC"
 eq "the test it edits is named" "untested: tests/greet_test.sh" "$OUT"
-printf '%s\n' "{\"event\":\"landed\",\"step\":\"step-2\",\"head\":\"$C3\"}" > "$STORE/children/p12/step_group.jsonl"
+printf '%s\n' "{\"event\":\"landed\",\"step\":\"step-2\",\"counted\":\"$C3\",\"head\":\"$C3\"}" > "$STORE/children/p12/step_group.jsonl"
 run p12
 eq "a landed record with no start: exit 2" 2 "$RC"
 has "says which start is missing" "p12.step-2 recorded no landed base" "$ERR"
+# The step's child counted at C1 and committed C2 and C3 after it.
+printf '%s\n' "{\"event\":\"landed\",\"step\":\"step-2\",\"base\":\"$C0\",\"counted\":\"$C1\",\"head\":\"$C3\"}" > "$STORE/children/p12/step_group.jsonl"
+run p12
+eq "a commit the landed step made after its counted one is outside it: exit 1" 1 "$RC"
+has "the test it edits is named" "untested: tests/greet_test.sh" "$OUT"
+printf '%s\n' "{\"event\":\"landed\",\"step\":\"step-2\",\"base\":\"$C1\",\"counted\":\"\",\"head\":\"$C3\"}" > "$STORE/children/p12/step_group.jsonl"
+run p12
+eq "a landed step whose counted commit isn't known: exit 2" 2 "$RC"
+has "says so in plain words" "step step-2 landed with no record of which commits p12.step-2 counted, and no fix round covers them" "$ERR"
+START=$C2 child p12 p12.step-2-fix-1 "$C3"
+run p12
+eq "a round over some of its commits doesn't settle it: exit 2" 2 "$RC"
+START=$C1 child p12 p12.step-2-fix-1 "$C3"
+run p12
+eq "the round it landed through covers them all: exit 0" 0 "$RC"
+rm -r "$STORE/p12/p12.step-2-fix-1"
 # The same, with step-2's child named step-2-2 because step-2 was taken, and a
 # step of its own called step-2-2: the record is found by the step koto's list
 # gives, never by the child's name.
 child p16 p16.step-1 "$C1"
 TASK=step-2 child p16 p16.step-2-2 "$SIDE"
 mkdir -p "$STORE/children/p16"
-printf '%s\n' "{\"event\":\"landed\",\"step\":\"step-2\",\"base\":\"$C1\",\"head\":\"$C3\"}" > "$STORE/children/p16/step_group.jsonl"
+printf '%s\n' "{\"event\":\"landed\",\"step\":\"step-2\",\"base\":\"$C1\",\"counted\":\"$C3\",\"head\":\"$C3\"}" > "$STORE/children/p16/step_group.jsonl"
 run p16
 eq "a child named <step>-2 is read under its step: exit 0" 0 "$RC"
 child p17 p17.step-1 "$C3"
 TASK=step-2 child p17 p17.step-2-2 "$SIDE"
 mkdir -p "$STORE/children/p17"
-printf '%s\n' "{\"event\":\"landed\",\"step\":\"step-2-2\",\"base\":\"$C1\",\"head\":\"$C3\"}" > "$STORE/children/p17/step_group.jsonl"
+printf '%s\n' "{\"event\":\"landed\",\"step\":\"step-2-2\",\"base\":\"$C1\",\"counted\":\"$C3\",\"head\":\"$C3\"}" > "$STORE/children/p17/step_group.jsonl"
 run p17
 eq "another step's record of that name isn't read for it: exit 2" 2 "$RC"
 child p13 p13.step-1 "$C2"

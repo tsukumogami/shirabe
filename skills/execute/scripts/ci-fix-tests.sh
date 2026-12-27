@@ -31,10 +31,12 @@
 # --children`, which lists every fix round too, since a round is started under
 # the run's parent) that recorded a `counted_head` covers the commits from its
 # own start, its `impl_base` key, to that head. A step that ran in its own
-# worktree was rebased when it landed, so the `base` and `head` of its
+# worktree was rebased when it landed, so the `base` and `counted` of its
 # step_group.jsonl `landed` record stand in for the two, and a step recorded as
-# stopped is skipped (see step-group.sh). A commit in no stretch is one no
-# child's panels saw.
+# stopped is skipped (see step-group.sh). A landed step with no `counted` has no
+# stretch of its own: the fix round it landed through covers its commits, and
+# without one nothing says which of them its panels saw. A commit in no stretch
+# is one no child's panels saw.
 #
 # The commits read are the shared branch's own, oldest first: HEAD's
 # first-parent line down to where it left the default branch. For each test
@@ -66,7 +68,8 @@
 #   0  every test file the branch changed stands at judged content
 #   1  one or more don't; each is printed as `untested: <path>`
 #   2  could not decide: a counted child's start or head is missing, isn't 40
-#      hex, names no commit or isn't in HEAD's history, no default branch
+#      hex, names no commit or isn't in HEAD's history, a landed step's counted
+#      commit isn't known and no round covers its commits, no default branch
 #      resolves, a koto read failed, or a git read failed
 #   64 usage
 #
@@ -127,8 +130,8 @@ jq -r '.[].name' "$WORK/children.json" > "$WORK/children.txt"
 # worktree counts on its step branch, and `land` then rebases that branch onto
 # the shared one, so the counted_head its child recorded is not on the shared
 # branch. The step's `landed` record in the run's step_group.jsonl names where
-# the same commits start and end on the shared branch, and the two stand in for
-# the child's own. A step recorded as stopped landed nothing, so its child is
+# the same commits start and where that head is on the shared branch, and the
+# two stand in for the child's own. A step recorded as stopped landed nothing, so its child is
 # skipped.
 koto context exists "$SESSION" "$GROUP_KEY" >/dev/null 2>"$WORK/koto.err" < /dev/null
 rc=$?
@@ -171,6 +174,7 @@ child_key() {
 # The stretches: $WORK/covered lists every commit in one, with its child.
 NEWEST_CHILD="" NEWEST_DIST=""
 : > "$WORK/covered"
+: > "$WORK/uncounted"
 while IFS= read -r child; do
     [ -n "$child" ] || continue
     child_key "$child" "$COUNTED_KEY"
@@ -181,14 +185,15 @@ while IFS= read -r child; do
         || undecided "could not read which step $child belongs to"
     if [ -n "$step" ] && [ -s "$WORK/group.jsonl" ]; then
         last=$(jq -rs --arg s "$step" '[.[] | select(.step == $s and (.event == "landed" or .event == "stopped"))]
-            | (.[-1] // {}) | "\(.event // "")=\(.base // "")=\(.head // "")"' "$WORK/group.jsonl") \
+            | (.[-1] // {}) | "\(.event // "")=\(.base // "")=\(.counted // "")=\(.head // "")"' "$WORK/group.jsonl") \
             || undecided "could not read step $step's record in $GROUP_KEY"
         case "$last" in
             stopped=*) continue ;;
             landed=*)
-                landed=1 start_name="landed base" end_name="landed head"
+                landed=1 start_name="landed base" end_name="landed counted commit"
                 last=${last#landed=}
-                start=${last%%=*} end=${last#*=}
+                start=${last%%=*} last=${last#*=}
+                end=${last%%=*} head=${last#*=}
                 ;;
         esac
     fi
@@ -197,8 +202,13 @@ while IFS= read -r child; do
         start=$VALUE
     fi
     [ -n "$start" ] || undecided "$child recorded no $start_name, so nothing says where its commits start"
-    commit_of "$child" "$end_name" "$end"
     commit_of "$child" "$start_name" "$start"
+    if [ -z "$end" ]; then
+        commit_of "$child" "landed head" "$head"
+        printf '%s %s %s %s\n' "$child" "$step" "$start" "$head" >> "$WORK/uncounted"
+        continue
+    fi
+    commit_of "$child" "$end_name" "$end"
     git rev-list "$start..$end" > "$WORK/stretch" 2>/dev/null || undecided "could not list the commits from $start to $end"
     awk -v c="$child" '{ print $1 "\t" c }' "$WORK/stretch" >> "$WORK/covered"
     dist=$(git rev-list --count "$end..$HEAD" 2>/dev/null) || undecided "could not count the commits from $end to HEAD"
@@ -216,6 +226,12 @@ if [ -n "$CHILD_FOR" ]; then
     printf '%s\n' "${owner:-$NEWEST_CHILD}"
     exit 0
 fi
+
+while read -r child step start head; do
+    git rev-list "$start..$head" > "$WORK/stretch" 2>/dev/null || undecided "could not list the commits from $start to $head"
+    LC_ALL=C awk 'FILENAME == ARGV[1] { covered[$1]; next } !($1 in covered) { exit 1 }' "$WORK/covered" "$WORK/stretch" \
+        || undecided "step $step landed with no record of which commits $child counted, and no fix round covers them"
+done < "$WORK/uncounted"
 
 rc=1
 if [ -n "$NEWEST_CHILD" ]; then
