@@ -1,0 +1,60 @@
+# Starting Local Test Suites
+
+`skills/work-on/scripts/start-suite.sh` is how an agent session starts a local
+test suite. It checks that the machine has room, keeps the session to one suite
+at a time, stops a suite that runs too long and writes down what happened. The
+check and the start are one step, so a suite can't start after a check that said
+no.
+
+```bash
+start-suite.sh run [--run <koto session>] [--timeout <secs>] -- <command> [<arg>...]
+```
+
+Call it once for each command. The last line it prints says how it went:
+
+| Last line | Meaning | Exit code |
+|-----------|---------|-----------|
+| `suite=ended exit=<n>` | The command ran to its end | The command's own |
+| `suite=stopped reason=timeout` | It was still running at `--timeout` (600 seconds unless given, at most 3600) and was stopped with every process it started | 124 |
+| `suite=stopped reason=signal` | The script was told to end, and stopped the command first | 129, 130 or 143 |
+| `suite=not-started reason=<why>` | Nothing ran: the load is at or above the limit or can't be read, another suite of the session runs, or no result can be written | 75 |
+
+A command that isn't there, or a wrong argument, is exit 64 and leaves no result.
+Only `suite=ended exit=0` is a pass.
+
+## The load limit
+
+`SHIRABE_SUITE_LOAD_LIMIT` is the 1-minute load at or above which nothing starts.
+Unset, the limit is the number of cores. A value that isn't a number starts
+nothing, and so does a load that can't be read. Every refusal names the setting
+and its present value.
+
+Set it in the environment the session starts with, for example in the `env`
+block of the clone's untracked `.claude/settings.local.json`:
+
+```json
+{ "env": { "SHIRABE_SUITE_LOAD_LIMIT": "10" } }
+```
+
+## The result
+
+Each call writes `result.json`, with the command's output beside it in `log`,
+under `${XDG_STATE_HOME:-$HOME/.local/state}/shirabe/suites/results/`. It holds
+the command, the load and the limit at the start, the commit, the id of the
+content that ran (uncommitted and new files included), how the command ended and
+its exit code.
+
+`/work-on` reads the results of its own run, the ones started with
+`--run <koto session>`, when the agent submits `implementation_status: complete`.
+It goes on when the latest result of every command passed on the content of the
+commit at HEAD. Otherwise it holds, and the agent runs the suite or adds
+`local_suites`:
+
+- `left_to_verification`: a suite was stopped, not started or not run here, and
+  verification or hosted CI has to pass.
+- `none_needed`: the change has no suite to run, and `rationale` says why.
+
+Neither counts as a pass, and neither covers a suite that failed.
+
+`red-first.sh` makes the same check itself. A red or a green it didn't start is
+exit 75 and isn't recorded.
