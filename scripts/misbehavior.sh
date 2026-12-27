@@ -202,11 +202,12 @@
 # what it already took back, and run again it goes on from there. close and
 # dismiss look again, at every question this run or one it continues raised,
 # open or not; the read's `owed` doesn't, so it can say closable for a finding
-# they then refuse. These four refuse with, among others: `not-recorder`; `own-finding`, the finding is
-# about this run or one it continues; `lineage-unknown`, a run this one
-# continues is gone from koto, so that can't be told; `product-source`;
-# `no-account`; `ask-pending`; `judged`; `not-judged`; `reserved`, a person settles it;
-# `person-answered`; `question-open`; and `line-mismatch`.
+# they then refuse. These four refuse with, among others: `not-recorder`;
+# `own-finding`, the finding is about this run or one it continues;
+# `lineage-unknown`, a run this one continues is gone from koto, so that can't
+# be told; `product-source`; `no-account`; `ask-pending`; `judged`;
+# `not-judged`; `reserved`, a person settles it; `person-answered`;
+# `question-open`; and `line-mismatch`.
 #
 # Session modes. ask renders the fixed source question from the issue's
 # fields, refusing a behavior line that already holds a Source form, a
@@ -1876,8 +1877,9 @@ look_for_answer() {
 
 # mode_withdraw: take back the finding's open questions to a person, once the
 # manager's close is allowed, so that none stays open behind it. Every look
-# for an answer (manager_may_close) comes before the first withdrawal. Nothing open is no failure: a run that
-# stopped after this step, or part way through it, goes on from here.
+# for an answer (manager_may_close) comes before the first withdrawal. Nothing
+# open is no failure: a run that stopped after this step, or part way through
+# it, goes on from here.
 mode_withdraw() {
     local n i=0 id
     read_for_write
