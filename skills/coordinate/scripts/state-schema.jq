@@ -200,9 +200,9 @@ def check_result_kind:
   elif . == "report" then .
   else refuse("result_kind: not pr or report") end;
 
-# It may also carry the pull request it last merged with (shirabe#3457), as the
-# Pull request cell held it before the confirmed merge emptied that cell.
-# Checked as the cell is; an empty one is no key.
+# It may also carry the link of the pull request it last merged with
+# (shirabe#3457), which only state-holding.sh sets. Checked as the Pull request
+# cell is; an empty one is no key.
 def check_merged_pull_request($private):
   if type != "string" then refuse("merged_pull_request: not a string")
   elif . == "" then null

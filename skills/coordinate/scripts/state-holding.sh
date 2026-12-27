@@ -72,10 +72,9 @@
 # sealed MERGE_CONFIRM or MERGED_FACTS capture reading merged for that pull
 # request at the row's Verified head; without one the row is written all the
 # same, the key as it was, and one line on stderr says so, or says that the
-# log couldn't be read. --off-path sets it to the latest merge it read in the
-# write that empties the cell (a row that is the merged pair already isn't
-# written again, so its key stays as it is), and --withdraw puts back what
-# stood before.
+# log couldn't be read. --off-path sets it to the latest merge it read when it
+# writes the row (one that is the merged pair already isn't written again, so
+# its key stays as it is), and --withdraw puts back what stood before.
 # Only these writes change it: any other keeps it, whatever its row file says,
 # so a worker that goes on to a second pull request keeps the first until the
 # second one's merge is confirmed. --read and --list print it with the row.
@@ -899,7 +898,7 @@ offpath)
         # the cleared cell after a confirmed merge does. A blank captured cell
         # links no pull request: the check kept no merge row (prior.merge_row
         # is null), so there is nothing to check or drop, and a withdrawal
-        # puts back only the cells.
+        # puts back only the cells and the kept link.
         if [ -n "$(cat "$T/prior.cell")" ]; then
             lib_pr_link "$(cat "$T/prior.cell")" || lib_die2 "the captured Pull request cell is not a link"
             # What the drop removes must be what the check kept (prior.merge_row),
