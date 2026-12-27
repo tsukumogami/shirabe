@@ -1821,10 +1821,23 @@ states:
       # thousands. koto's 30-second bound killed the gate's process group, which is
       # a defence against a hang and not against something that multiplies first.
       #
-      # Nothing replaces it here yet. Verification of the change still happens at
-      # the `verification` state, against the repository's own map, and still
-      # fails closed when nothing can verify. A replacement is expected; the
-      # constraints it has to meet are tracked in #384.
+      # local_suites_passed below doesn't replace it: it starts nothing and reads
+      # the results of the suites the agent started through start-suite.sh.
+      # Verification of the change still happens at the `verification` state,
+      # against the repository's own map, and still fails closed when nothing can
+      # verify. A replacement is expected; the constraints it has to meet are
+      # tracked in #384.
+      #
+      # The latest result of each suite this run started, compared with HEAD:
+      # 0 every one passed on the content HEAD holds, and there is at least one;
+      # 1 one failed or still runs; 2 it could not decide; 3 none is recorded;
+      # 4 one was stopped, not started or ran on other content. It gates the
+      # `complete` edges only. 3 and 4 go on with the local_suites field, 1 and 2
+      # hold.
+      local_suites_passed:
+        type: command
+        command: 'test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/start-suite.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/work-on/scripts/start-suite.sh" check "{{SESSION_NAME}}" "{{SESSION_DIR}}/koto-{{SESSION_NAME}}.state.jsonl"'
+        overridable: false
     accepts:
       implementation_status:
         type: enum
@@ -1833,14 +1846,50 @@ states:
       rationale:
         type: string
         description: What was accomplished or what is blocking progress
+      local_suites:
+        type: enum
+        values: [left_to_verification, none_needed]
+        description: >-
+          With complete, when the local suites have not all passed at HEAD.
+          left_to_verification: a suite was stopped, not started or not run here,
+          and verification or hosted CI has to pass. none_needed: the change has no
+          suite to run, and rationale says why. Neither counts as a pass.
     transitions:
-      # One edge for a finished implementation, whatever the issue's type.
-      # The type is asked once, at issue_type_routing, after
-      # changed_paths_record has put the changed paths in context.
+      # A finished implementation takes one lap, whatever the issue's type. The
+      # type is asked once, at issue_type_routing, after changed_paths_record has
+      # put the changed paths in context. The four edges differ only in what
+      # stands for the local suites: a pass at HEAD, or the agent's word that
+      # there is none and what follows from that.
       - target: changed_paths_record
         when:
           implementation_status: complete
           gates.on_feature_branch_impl.exit_code: 0
+          gates.local_suites_passed.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
+      - target: changed_paths_record
+        when:
+          implementation_status: complete
+          gates.on_feature_branch_impl.exit_code: 0
+          gates.local_suites_passed.exit_code: 3
+          local_suites: left_to_verification
+          vars.UNIT_ENDED:
+            is_set: false
+      - target: changed_paths_record
+        when:
+          implementation_status: complete
+          gates.on_feature_branch_impl.exit_code: 0
+          gates.local_suites_passed.exit_code: 3
+          local_suites: none_needed
+          evidence.rationale: present
+          vars.UNIT_ENDED:
+            is_set: false
+      - target: changed_paths_record
+        when:
+          implementation_status: complete
+          gates.on_feature_branch_impl.exit_code: 0
+          gates.local_suites_passed.exit_code: 4
+          local_suites: left_to_verification
           vars.UNIT_ENDED:
             is_set: false
       # A failed verification command judged a flake: the same lap complete
@@ -6848,9 +6897,32 @@ code review guidance, and commit patterns. An agent review's
 `review-packet.sh code --issue` packet takes `--issue-repo "{{ISSUE_REPO}}"`,
 as written here, empty or not.
 
-Submit `implementation_status: complete` when the work is committed. The issue's
-type is not part of this submission: koto records the changed paths next and then
-asks for the type once, at `issue_type_routing`.
+Start every local test suite with this script and no other way, one call for each
+command:
+
+```bash
+"{{PLUGIN_ROOT}}/skills/work-on/scripts/start-suite.sh" run --run "{{SESSION_NAME}}" [--timeout <secs>] -- <command> [<arg>...]
+```
+
+It starts the command only when this machine's load is below its limit and no
+other suite of this session runs, stops it at the time limit, and writes the
+result this state reads. Its last line says what happened. At `suite=not-started`,
+go on with other work and try again later, not in a loop. At `suite=stopped`,
+run it again with a longer `--timeout`, or leave it to verification.
+`red-first.sh` makes the same check itself, so start that one directly.
+
+Submit `implementation_status: complete` when the work is committed. koto takes it
+alone when every suite you started passed on the content HEAD holds, so run them
+after the last commit. Otherwise add `local_suites`:
+
+- `left_to_verification`: a suite was stopped, not started or not run here, and
+  verification or hosted CI has to pass.
+- `none_needed`: the change has no suite to run. Say why in `rationale`. koto
+  takes it only when no suite was started.
+
+Neither counts as a pass. A suite that failed is covered by neither: fix it, or
+run it again. The issue's type is not part of this submission: koto records the
+changed paths next and then asks for the type once, at `issue_type_routing`.
 
 Nobody chooses a review level up front: after implementation, `review_level_check`
 sets it from the facts of the change, within the coordinator's bound

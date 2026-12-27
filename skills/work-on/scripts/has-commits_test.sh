@@ -285,7 +285,7 @@ for sh in plain nomain worktree; do
     else
         fail "$sh: impl_base [$(ctx get "e-docs-$sh" impl_base)] is not HEAD"
     fi
-    tick "e-docs-$sh" '{"implementation_status":"complete"}'
+    tick "e-docs-$sh" '{"implementation_status":"complete","local_suites":"left_to_verification"}'
     tick "e-docs-$sh" '{"issue_type":"docs"}'
     [ "$STATE" = issue_type_routing ] && pass "$sh: docs with no commits holds at issue_type_routing" \
         || fail "$sh: docs with no commits reached [$STATE]"
@@ -297,7 +297,7 @@ for sh in plain nomain worktree; do
     # code: scrutiny's passed route, held without a commit, released by one.
     shape "e-code-$sh" "$sh"
     to_routing "e-code-$sh"
-    tick "e-code-$sh" '{"implementation_status":"complete"}'
+    tick "e-code-$sh" '{"implementation_status":"complete","local_suites":"left_to_verification"}'
     tick "e-code-$sh" '{"issue_type":"code"}'
     # A clean round, recorded: the panel passes on its seats, so has_commits
     # is what holds it.
@@ -328,7 +328,7 @@ done
 shape e-nobase nomain
 to_routing e-nobase
 commit_file guide.md
-tick e-nobase '{"implementation_status":"complete"}'
+tick e-nobase '{"implementation_status":"complete","local_suites":"left_to_verification"}'
 ctx remove e-nobase impl_base >/dev/null
 tick e-nobase '{"issue_type":"docs"}'
 [ "$STATE" = issue_type_routing ] && pass "impl_base removed: docs with a commit still holds" \

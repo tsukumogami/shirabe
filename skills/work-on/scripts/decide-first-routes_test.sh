@@ -567,7 +567,7 @@ reach() {
             printf 'shout\n' > "SHOUT-$s.md"
             git add "SHOUT-$s.md"
             git commit -q -m "feat: shout"
-            tick "$s" '{"implementation_status":"complete"}'
+            tick "$s" '{"implementation_status":"complete","local_suites":"left_to_verification"}'
             tick "$s" '{"issue_type":"task"}'
             tick "$s" '{"finalization_status":"deferral_requested"}' ;;
     esac
@@ -1106,7 +1106,7 @@ if open_run "$S" 2 --var ISSUE_TYPE=task --var VERIFICATION=hosted-ci --var "VER
     printf 'shout\n' > "SHOUT-$S.md"
     git add "SHOUT-$S.md"
     git commit -q -m "feat: shout"
-    tick "$S" '{"implementation_status":"complete"}'
+    tick "$S" '{"implementation_status":"complete","local_suites":"left_to_verification"}'
     tick "$S" '{"issue_type":"task"}'
     expect_state "a change run" finalization
     [ "$(grep -c '^question' "$WORKDIR/shirabe.log")" = 0 ] && pass "a run to finalization makes no shirabe question call" \
@@ -1136,7 +1136,7 @@ seq_walk() {
     printf 'shout\n' > "SHOUT-$s.md"
     git add "SHOUT-$s.md"
     git commit -q -m "feat: shout"
-    tick "$s" '{"implementation_status":"complete"}'; SEQ="$SEQ $STATE"
+    tick "$s" '{"implementation_status":"complete","local_suites":"left_to_verification"}'; SEQ="$SEQ $STATE"
     tick "$s" '{"issue_type":"task"}'; SEQ="$SEQ $STATE"
     tick "$s" '{"finalization_status":"ready_for_pr","cleanup_done":"none_found","design_diagram":"not_applicable"}'; SEQ="$SEQ $STATE"
     # What held the last tick, so a difference names its gate.

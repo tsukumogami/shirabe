@@ -27,8 +27,17 @@ Continue with baseline establishment regardless of which branch path was taken â
 
 ### Establish Baseline
 
-Run the project's test suite. Use project-specific commands from the language
-skill or CLAUDE.md.
+Run the project's test suite, each command through the script that checks this
+machine's load first. Use project-specific commands from the language skill or
+CLAUDE.md:
+
+```bash
+"${CLAUDE_PLUGIN_ROOT}/skills/work-on/scripts/start-suite.sh" run -- <command> [<arg>...]
+```
+
+Leave out `--run` here: a failure that was there before the change isn't one of
+this run's. When the script says `suite=not-started` or `suite=stopped`, write
+that in the baseline in place of the counts and go on.
 
 ### Document Baseline
 
