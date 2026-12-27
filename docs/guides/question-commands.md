@@ -1407,10 +1407,11 @@ and `answer` take the question as open again:
 - exit 1, `field` `unsure_reply`: the answer can't be checked against the
   question. Most often the record of the prompt is no longer on this machine,
   and the message says so: the answer isn't lost, it stays kept, but it isn't
-  relayed and the question will be asked again. Otherwise the prompt can't be
-  read in that record, or the question's stored content isn't there, isn't the
-  content koto recorded or can't be read as one. No koto check stands in for
-  that comparison.
+  relayed and the question will be asked again. Otherwise the prompt or its
+  result can't be read in that record, the two show different questions (text,
+  header, option labels or multi-select), or the question's stored content
+  isn't there, isn't the content koto recorded or can't be read as one. No koto
+  check stands in for that comparison.
 
 The last four write nothing and give the question back to the owner. `answer`
 keeps no such reply any more; an earlier version did, and its entries are

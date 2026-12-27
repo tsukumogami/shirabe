@@ -545,7 +545,8 @@ since the question tool records one reply for both. `render` never puts them in
 one prompt; when a prompt held both, `answer` refuses each with `field`
 `same_text`, keeps nothing, and both stay open. A reply that
 prompt got for another question isn't kept for this one either, nor is one to a
-prompt that put other wording or options than the question's.
+prompt that put other wording or options than the question's, or whose call
+and result show different questions.
 
 Exit 10 (`not_recorded`) from `answer` or `settle` means a koto read before
 the write ran out of time and nothing was written. The answer is owed, never

@@ -15,7 +15,7 @@ use std::fs::File;
 use std::io::{BufRead, BufReader, Read};
 use std::path::PathBuf;
 
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::question_guard::QUESTION_TOOL;
 
@@ -277,17 +277,84 @@ pub fn put_as(
     same
 }
 
+/// Whether the result of question-tool call `call` shows the question at
+/// `position` (1-based) as the call put it. The harness writes the same
+/// questions on both, so a difference means the person may have seen another
+/// question than the call holds, as after a hook that rewrote it. `None` when
+/// the record can't be read, or the call or a result of it isn't there with a
+/// question at that place.
+pub fn result_agrees(path: &std::path::Path, call: &str, position: usize) -> Option<bool> {
+    let mut asked = Vec::new();
+    each_question(path, |id, pos, q| {
+        if id == call && pos == position {
+            asked.push(as_shown(q));
+        }
+    })?;
+    let at = position.checked_sub(1)?;
+    let mut answered = Vec::new();
+    each_result(path, call, |result| {
+        answered.push(result.pointer(&format!("/questions/{at}")).map(as_shown));
+    })?;
+    let answered: Vec<Value> = answered.into_iter().collect::<Option<_>>()?;
+    let first = asked.first()?;
+    (!answered.is_empty()).then(|| asked.iter().chain(&answered).all(|q| q == first))
+}
+
+/// What a question put to a person, in the fields a call and its result both
+/// hold: the text, the header, the option labels in order, and whether more
+/// than one can be picked, which is `false` when left out. Anything else, such
+/// as an option's preview or the result's `annotations`, can stand on one side
+/// alone.
+fn as_shown(q: &Value) -> Value {
+    let labels: Option<Vec<&Value>> = q["options"]
+        .as_array()
+        .map(|o| o.iter().map(|o| &o["label"]).collect());
+    let multi = match &q["multiSelect"] {
+        Value::Null => json!(false),
+        given => given.clone(),
+    };
+    json!([q["question"], q["header"], labels, multi])
+}
+
 /// The person's reply to the question at `position` (1-based) of
 /// question-tool call `call`: the answer the harness recorded for that
 /// question's text in the call's result. `None` when the record holds no
 /// result for the call, or none for this question, or one another question with
 /// the same text shares ([`shares_text`]). Read to refuse a reply that carries
 /// a secret's shape, to tell whether it is the answer already in effect, and to
-/// print a pick that isn't recorded.
+/// print a pick that isn't recorded. It takes the question's text from the
+/// result alone: [`result_agrees`] says whether that is the call's.
 pub fn reply_text(path: &std::path::Path, call: &str, position: usize) -> Option<String> {
+    let mut reply = None;
+    each_result(path, call, |result| {
+        let asked: Vec<&Value> = result
+            .get("questions")
+            .and_then(Value::as_array)
+            .map(|qs| qs.iter().map(|q| &q["question"]).collect())
+            .unwrap_or_default();
+        let question = position
+            .checked_sub(1)
+            .and_then(|i| asked.get(i))
+            .filter(|q| asked.iter().filter(|o| o == q).count() == 1)
+            .and_then(|q| q.as_str());
+        if let Some(a) = question.and_then(|q| {
+            result
+                .get("answers")
+                .and_then(|a| a.get(q))
+                .and_then(Value::as_str)
+        }) {
+            reply = Some(a.to_string());
+        }
+    })?;
+    reply
+}
+
+/// Call `f` with the `toolUseResult` of each result of question-tool call
+/// `call` in the record, in record order. `None` when the record can't be read
+/// or holds a line past koto's bound.
+fn each_result(path: &std::path::Path, call: &str, mut f: impl FnMut(&Value)) -> Option<()> {
     let file = File::open(path).ok()?;
     let mut reader = BufReader::new(file);
-    let mut reply = None;
     let mut line = Vec::new();
     loop {
         line.clear();
@@ -319,29 +386,11 @@ pub fn reply_text(path: &std::path::Path, call: &str, position: usize) -> Option
         if !answers_call {
             continue;
         }
-        let Some(result) = entry.get("toolUseResult") else {
-            continue;
-        };
-        let asked: Vec<&Value> = result
-            .get("questions")
-            .and_then(Value::as_array)
-            .map(|qs| qs.iter().map(|q| &q["question"]).collect())
-            .unwrap_or_default();
-        let question = position
-            .checked_sub(1)
-            .and_then(|i| asked.get(i))
-            .filter(|q| asked.iter().filter(|o| o == q).count() == 1)
-            .and_then(|q| q.as_str());
-        if let Some(a) = question.and_then(|q| {
-            result
-                .get("answers")
-                .and_then(|a| a.get(q))
-                .and_then(Value::as_str)
-        }) {
-            reply = Some(a.to_string());
+        if let Some(result) = entry.get("toolUseResult") {
+            f(result);
         }
     }
-    reply
+    Some(())
 }
 
 #[cfg(test)]

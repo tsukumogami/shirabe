@@ -1469,13 +1469,8 @@ fn put(s: &Standin, questions: &[&str], result: Value) {
                 *q = own.clone();
             }
         }
+        shown_in_result(rows);
         let result = &mut rows[2]["toolUseResult"];
-        let questions = result.get_mut("questions").and_then(Value::as_array_mut);
-        for q in questions.into_iter().flatten() {
-            if q["question"] == json!("Which store?") {
-                q["question"] = json!(text);
-            }
-        }
         if let Some(a) = result.get_mut("answers").and_then(Value::as_object_mut) {
             if let Some(reply) = a.remove("Which store?") {
                 a.insert(text.to_string(), reply);
@@ -1489,6 +1484,15 @@ fn asked_of(rows: &mut [Value]) -> &mut Vec<Value> {
     rows[1]["message"]["content"][0]["input"]["questions"]
         .as_array_mut()
         .unwrap()
+}
+
+/// Have the prompt's result list the questions its call put, as the harness
+/// writes both.
+fn shown_in_result(rows: &mut [Value]) {
+    let asked = json!(asked_of(rows));
+    if let Some(q) = rows[2]["toolUseResult"].get_mut("questions") {
+        *q = asked;
+    }
 }
 
 fn edit_record(s: &Standin, edit: impl FnOnce(&mut Vec<Value>)) {
@@ -2125,6 +2129,7 @@ fn headed(s: &Standin, headers: &[&str]) {
         for (q, h) in asked_of(rows).iter_mut().zip(headers) {
             q["header"] = json!(h);
         }
+        shown_in_result(rows);
     });
 }
 
@@ -2374,7 +2379,6 @@ fn reword(s: &Standin, how: &str) {
                 let now = "Do you want lunch at noon?";
                 q["question"] = json!(now);
                 let result = &mut rows[2]["toolUseResult"];
-                result["questions"][0]["question"] = json!(now);
                 let reply = result["answers"][&was].clone();
                 result["answers"] = json!({now: reply});
             }
@@ -2389,6 +2393,7 @@ fn reword(s: &Standin, how: &str) {
             }
             _ => unreachable!("{how}"),
         }
+        shown_in_result(rows);
     });
 }
 
@@ -2592,6 +2597,194 @@ fn a_kept_reply_is_not_relayed_when_the_questions_content_cannot_be_read() {
         std::fs::write(&file, content).unwrap();
         relay(&s, &identity).assert().success();
         assert_eq!(settles(&s), 1, "{how}: {:?}", s.writes());
+    }
+}
+
+/// Ways the question a prompt's result shows can differ from the one its call
+/// put, as after a hook that rewrote the prompt before it was shown.
+const RESULTS: [&str; 7] = [
+    "text",
+    "header",
+    "label",
+    "order",
+    "one less",
+    "no options",
+    "multi-select",
+];
+
+/// Have the prompt's result show another question than its call.
+fn differ(s: &Standin, how: &str) {
+    edit_record(s, |rows| {
+        let result = &mut rows[2]["toolUseResult"];
+        let q = &mut result["questions"][0];
+        match how {
+            "text" => {
+                let was = q["question"].as_str().unwrap().to_string();
+                let now = "Do you want lunch at noon?";
+                q["question"] = json!(now);
+                let reply = result["answers"][&was].clone();
+                result["answers"] = json!({now: reply});
+            }
+            "header" => q["header"] = json!("#0123456789a"),
+            "label" => q["options"][0]["label"] = json!("Drop the cache"),
+            "order" => q["options"].as_array_mut().unwrap().reverse(),
+            "one less" => {
+                q["options"].as_array_mut().unwrap().pop();
+            }
+            "no options" => {
+                q.as_object_mut().unwrap().remove("options");
+            }
+            "multi-select" => q["multiSelect"] = json!(true),
+            _ => unreachable!("{how}"),
+        }
+    });
+}
+
+/// The call puts the question as it is, and the result says the owner saw
+/// something else. Which of the two they answered can't be told, so nothing is
+/// kept, whichever check koto refused on: it looks the reply up by the call's
+/// text, finds none and says `shape`.
+#[test]
+fn a_pick_is_not_kept_when_the_prompts_result_shows_another_question() {
+    for how in RESULTS {
+        for check in ["shape", "time"] {
+            let row = format!("{how}, {check}");
+            let s = Standin::new();
+            let identity = kept_pick(&s, Some("Postgres"));
+            std::fs::remove_file(kept_file(&s, &identity)).unwrap();
+            headed(&s, &[&header(&identity)]);
+            differ(&s, how);
+            s.write(
+                "fail",
+                format!("decisions answer|prompt_unverified|the prompt pointer fails the '{check}' check: it differs\n"),
+            );
+            let e = error_of(&mut answer_at(&s, &identity, "1"), 4);
+            assert!(e.get("kept").is_none(), "{row}: {e}");
+            assert!(e.get("relay_command").is_none(), "{row}: {e}");
+            let msg = e["message"].as_str().unwrap();
+            assert!(
+                msg.contains("call and its result show different questions"),
+                "{row}: {msg}"
+            );
+            assert!(msg.contains("still open"), "{row}: {msg}");
+            assert!(!e.to_string().contains("Postgres"), "{row}: {e}");
+            assert!(!kept_file(&s, &identity).exists(), "{row}");
+            std::fs::remove_file(s.data.join("fail")).unwrap();
+            asked_again_and_answered(&s, &identity);
+        }
+    }
+}
+
+/// An earlier version kept such replies, and none of them is relayed. Neither
+/// is one whose result is gone from the record, holds no question at that
+/// place, or is a refusal.
+#[test]
+fn a_reply_kept_from_a_prompt_whose_result_shows_another_question_is_not_relayed() {
+    for how in RESULTS {
+        let s = Standin::new();
+        let identity = kept_pick(&s, Some("Postgres"));
+        headed(&s, &[&header(&identity)]);
+        differ(&s, how);
+        let e = given_back(&s, &identity, "unsure_reply", how);
+        let msg = e["message"].as_str().unwrap();
+        assert!(
+            msg.contains("call and its result show different questions"),
+            "{how}: {msg}"
+        );
+    }
+    for how in ["gone", "no question", "refused"] {
+        let s = Standin::new();
+        let identity = kept_pick(&s, Some("Postgres"));
+        edit_record(&s, |rows| match how {
+            "gone" => {
+                rows.pop();
+            }
+            "no question" => rows[2]["toolUseResult"]["questions"] = json!([]),
+            _ => rows[2]["toolUseResult"] = json!("User rejected tool use"),
+        });
+        let e = given_back(&s, &identity, "unsure_reply", how);
+        let msg = e["message"].as_str().unwrap();
+        assert!(msg.contains("result can't be read"), "{how}: {msg}");
+    }
+}
+
+/// The harness writes the same question on both, and adds to the result or
+/// leaves out of the call what says nothing about what the owner saw.
+#[test]
+fn what_the_harness_adds_to_a_result_keeps_the_reply() {
+    let s = Standin::new();
+    let identity = kept_pick(&s, Some("Postgres"));
+    std::fs::remove_file(kept_file(&s, &identity)).unwrap();
+    headed(&s, &[&header(&identity)]);
+    edit_record(&s, |rows| {
+        let result = &mut rows[2]["toolUseResult"];
+        result["annotations"] = json!({});
+        let q = &mut result["questions"][0];
+        q["multiSelect"] = json!(false);
+        q["options"][0]["preview"] = json!("a preview");
+    });
+    s.write(
+        "fail",
+        "decisions answer|prompt_unverified|the prompt pointer fails the 'time' check: it came first\n",
+    );
+    let e = error_of(&mut answer_at(&s, &identity, "1"), 4);
+    assert_eq!(e["kept"]["reply"], json!("Postgres"), "{e}");
+    std::fs::remove_file(s.data.join("fail")).unwrap();
+    relay(&s, &identity).assert().success();
+    assert_eq!(settles(&s), 1, "{:?}", s.writes());
+}
+
+/// A record that holds the reply and not the call it answers can't show what
+/// the owner was asked, so nothing is kept or relayed from it.
+#[test]
+fn a_reply_whose_call_is_not_in_the_record_is_neither_kept_nor_relayed() {
+    let no_call = |s: &Standin| edit_record(s, |rows| rows[1]["message"]["content"] = json!([]));
+    let s = Standin::new();
+    let identity = refusing_question(&s);
+    let asked = ["Which store?"];
+    put(
+        &s,
+        &asked,
+        result_of(&asked, json!({"Which store?": "Postgres"})),
+    );
+    no_call(&s);
+    let e = error_of(&mut answer_at(&s, &identity, "1"), 4);
+    assert!(e.get("kept").is_none(), "{e}");
+    let msg = e["message"].as_str().unwrap();
+    assert!(msg.contains("prompt can't be read"), "{msg}");
+    assert!(!kept_file(&s, &identity).exists());
+
+    let s = Standin::new();
+    let identity = kept_pick(&s, Some("Postgres"));
+    no_call(&s);
+    let e = given_back(&s, &identity, "unsure_reply", "no call");
+    let msg = e["message"].as_str().unwrap();
+    assert!(msg.contains("prompt can't be read"), "{msg}");
+}
+
+/// Without `--call` the prompt is found by its header, which a reworded one
+/// carries too. With koto printing no content, nothing can be compared.
+#[test]
+fn a_reworded_pick_found_by_its_header_is_not_kept_when_the_content_reads_empty() {
+    for how in ["text", "label"] {
+        let s = Standin::new();
+        let identity = refusing_question(&s);
+        let asked = ["Which store?"];
+        put(
+            &s,
+            &asked,
+            result_of(&asked, json!({"Which store?": "Postgres"})),
+        );
+        reword(&s, how);
+        headed(&s, &[&header(&identity)]);
+        unread(&s, &identity, "empty");
+        let mut c = s.cmd(&["answer", &identity, "--in", "solo"]);
+        c.env("CLAUDE_CODE_SESSION_ID", HID);
+        let e = error_of(&mut c, 4);
+        assert!(e.get("kept").is_none(), "{how}: {e}");
+        assert!(!e.to_string().contains("Postgres"), "{how}: {e}");
+        assert!(!kept_file(&s, &identity).exists(), "{how}");
+        assert_eq!(answers(&s), 1, "{how}: {:?}", s.writes());
     }
 }
 

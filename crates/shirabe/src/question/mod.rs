@@ -6114,9 +6114,10 @@ enum Wording {
 
 /// Compare what the prompt at `call` and `position` in `record` put with the
 /// text and the option labels stored for `identity`. A person who was shown
-/// anything else didn't answer this question, whatever its header says.
-/// Nothing vouches for the prompt but its record. The error is a koto that
-/// didn't give the content, an empty answer included.
+/// anything else didn't answer this question, whatever its header says. The
+/// reply is read from the prompt's result, so that has to show the same
+/// question as the call. Nothing vouches for the prompt but its record. The
+/// error is a koto that didn't give the content, an empty answer included.
 fn wording(
     record: &std::path::Path,
     identity: &str,
@@ -6133,7 +6134,15 @@ fn wording(
     let labels: Vec<&str> = opts.iter().map(|o| o.label.as_str()).collect();
     Ok(
         match answer::put_as(record, call, position, &c.question_text(), &labels) {
-            Some(true) => Wording::Own,
+            Some(true) => match answer::result_agrees(record, call, position) {
+                Some(true) => Wording::Own,
+                Some(false) => {
+                    Wording::Unsure("the prompt's call and its result show different questions")
+                }
+                None => {
+                    Wording::Unsure("the prompt's result can't be read in this machine's record")
+                }
+            },
             Some(false) => Wording::Other,
             None => Wording::Unsure("the prompt can't be read in this machine's record"),
         },
@@ -6459,9 +6468,9 @@ fn answer_write(a: &AnswerArgs, r: AnswerReady) -> Result<Value, Failure> {
             // another question got this one's: koto's `identity` check says so,
             // but only after the time and others, so the header is compared
             // here too. Nor is one to a prompt that put other wording or
-            // options, whichever check koto stopped at: the text and the
-            // labels are compared here, and with nothing to compare nothing
-            // is kept. And with no reply to read in the prompt there is
+            // options, or whose result shows another question than its call,
+            // whichever check koto stopped at: [`wording`] compares them
+            // here, and with nothing to compare nothing is kept. And with no reply to read in the prompt there is
             // nothing to keep: the question stays open.
             let kept_check = !matches!(
                 r.check.as_deref(),

@@ -97,7 +97,8 @@
 #     prompts; from a prompt that held both, neither reply is kept or relayed,
 #     and asked one at a time each closes on its own. A pick from another
 #     question's prompt, shown earlier or later or named by a wrong position,
-#     isn't kept or relayed either
+#     isn't kept or relayed either, nor is one from a prompt that put another
+#     text or option, or whose result alone shows another text
 #   stale: a question solo raised, listed and rendered, then withdrawn
 #     before its prompt, is no longer printed by the render right before the
 #     prompt; a need worker raised, listed at manager and rendered, then
@@ -1591,13 +1592,18 @@ done
 
 # A prompt under the question's own header that put another text or another
 # option. With --call koto itself is asked and refuses it, "early" on the time,
-# before it compares the text. Nothing is kept, and an entry an earlier version
-# kept for it isn't relayed.
-for case in text label early; do
+# before it compares the text. "result": the call puts the question as it is and
+# only its result shows another, so koto finds no reply to the call's text.
+# Nothing is kept, and an entry an earlier version kept for it isn't relayed.
+for case in text label early result; do
     raise solo "reworded $case" "Which store should the reworded $case case use?"
     QW=$RID
     q render "$QW" >"$T/w.render" 2>>"$T/stderr.log"
-    if [ "$case" != label ]; then
+    field=other_wording
+    if [ "$case" = result ]; then
+        check=shape field=unsure_reply
+        cp "$T/w.render" "$T/w.put"
+    elif [ "$case" != label ]; then
         check=question-text
         jq '.prompts[0].questions[0].question = "Is lunch at noon?"' "$T/w.render" >"$T/w.put"
     else
@@ -1610,6 +1616,9 @@ for case in text label early; do
     if [ "$case" = early ]; then
         check=time
         jq -c '.timestamp = "2020-01-01T00:00:00.000Z"' "$RECORDS/$KH.jsonl" >"$T/k.rec" && mv "$T/k.rec" "$RECORDS/$KH.jsonl"
+    elif [ "$case" = result ]; then
+        jq -c 'if .type == "user" then .toolUseResult |= (.questions[0].question = "Is lunch at noon?" | .answers = {"Is lunch at noon?": "Postgres"}) else . end' \
+            "$RECORDS/$KH.jsonl" >"$T/k.rec" && mv "$T/k.rec" "$RECORDS/$KH.jsonl"
     fi
     before=$(koto decisions list solo --format v1 | cksum)
     CLAUDE_CODE_SESSION_ID="$KH" q answer "$QW" --in director --call "$CALL" --position 1 >"$T/w1.out" 2>>"$T/stderr.log"
@@ -1622,7 +1631,7 @@ for case in text label early; do
     q pending --in solo >"$T/w3.out" 2>>"$T/stderr.log"
     if [ "$R1$R2$unkept" = 411 ] \
         && [ "$(jq -r '.error | "\(.check) \(.kept)"' "$T/w1.out")" = "$check null" ] \
-        && [ "$(jq -r .error.field "$T/w2.out")" = other_wording ] \
+        && [ "$(jq -r .error.field "$T/w2.out")" = "$field" ] \
         && [ "$before" = "$(koto decisions list solo --format v1 | cksum)" ] \
         && [ "$(in_list "$T/w3.out" "$QW")" = 1 ]; then
         pass "a reply to a reworded prompt ($case) is neither kept nor relayed"
