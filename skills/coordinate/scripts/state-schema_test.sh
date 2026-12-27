@@ -138,6 +138,15 @@ same "a CI column, recomputable" "$(with '.holdings[0].CI = "green"')" "read fro
 same "a merge-state column, recomputable" "$(with '.side_effects[0].merge_state = "CLEAN"')" "read from GitHub, never recorded"
 same "an unknown column" "$(with '.deferrals[0].owner = "x"')" "deferrals.owner: not a column of this section"
 same "a row that isn't an object" "$(with '.reversals = ["x"]')" "a row that isn't an object"
+# The merged pull request kept beside a holding's columns (shirabe#3457).
+MPR='[#12](https://github.com/acme/widgets/pull/12)'
+mpr() { # mpr <value>: the key a holding with that value has after check_record, or `none`
+    jq -nr -L "$HERE" --argjson s "$(with '.')" --arg v "$1" \
+        'include "state-schema"; $s | .holdings[0].merged_pull_request = $v | check_record([]) | .holdings[0].merged_pull_request // "none"' 2>&1
+}
+eq "a holding keeps its merged pull request, and an empty one is no key" "$MPR none" "$(mpr "$MPR") $(mpr "")"
+same "a merged pull request that isn't a link" "$(with '.holdings[0].merged_pull_request = "#12"')" "merged_pull_request: not [#n]"
+same "a merged pull request that isn't a string" "$(with '.holdings[0].merged_pull_request = 12')" "merged_pull_request: not a string"
 same "a bad phase" "$(with '.holdings[0].phase = "planning"')" "phase: not scoping"
 same "a bad dispatch status" "$(with '.holdings[0].dispatch_status = "sent"')" "dispatch_status"
 same "a bad return path" "$(with '.holdings[0].return_path = "leg"')" "return_path"
@@ -790,6 +799,7 @@ same "a private repository in Repo" "$(with '.holdings[0].repo = "acme/secret"')
 same "  ... named case-insensitively" "$(with '.holdings[0].repo = "ACME/Secret"')" "isn't public" acme/secret
 same "  ... from a list with spaces" "$(with '.holdings[0].repo = "acme/secret"')" "isn't public" "x/y, acme/secret"
 same "a private repository in Pull request" "$(with '.holdings[0].pull_request = "[#1](https://github.com/acme/secret/pull/1)"')" "pull_request: names acme/secret" acme/secret
+same "a private repository in the merged pull request" "$(with '.holdings[0].merged_pull_request = "[#1](https://github.com/acme/secret/pull/1)"')" "merged_pull_request: names acme/secret, a repository that isn't public" acme/secret
 same "a private repository in Target" "$(with '.side_effects[0].target = "acme/secret#3"')" "target: names acme/secret" acme/secret
 same "  ... as a .git URL" "$(with '.side_effects[0].target = "https://github.com/acme/secret.git"')" "isn't public" acme/secret
 same "  ... ending a sentence" "$(with '.side_effects[0].target = "see acme/secret."')" "isn't public" acme/secret

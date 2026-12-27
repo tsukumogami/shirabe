@@ -27,6 +27,9 @@ unset SUITE_SLICE SUITE_SLICE_COSTS
 # A harness that skips itself fails under a non-empty CI; a case that wants
 # CI names it.
 unset CI
+# The retry helper the runner sources reads both: one injects a failed attempt,
+# the other sets the pauses. A case that wants a pause length names it.
+unset CI_INJECT_DOWNLOAD_FAILURE RETRY_DOWNLOAD_PAUSES
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RUNNER="$SCRIPT_DIR/check-bash-floor.sh"
@@ -282,9 +285,10 @@ test_system_backend_refuses_a_newer_bin_bash() {
 #
 # These cases never reach a daemon. A stub docker on PATH answers `docker info`
 # as a rootless or rootful daemon (or fails, as an unreachable one does),
-# swallows `docker build`, and records each `docker run` argument on its own
-# line. The runner is copied into a scratch repository, because the mounts it
-# asks for depend on what kind of checkout it sits in.
+# swallows `docker build` (or fails its first STUB_BUILD_FAILS builds, as one
+# does when the registry answers with an error), and records each `docker run`
+# argument on its own line. The runner is copied into a scratch repository,
+# because the mounts it asks for depend on what kind of checkout it sits in.
 
 STUB_ROOT=""
 cleanup_stub() {
@@ -310,6 +314,12 @@ case "${1:-}" in
         ;;
     build)
         cat >"$STUB_LOG.build"
+        echo build >>"$STUB_LOG.builds"
+        n=$(grep -c . "$STUB_LOG.builds")
+        if [ "$n" -le "${STUB_BUILD_FAILS:-0}" ]; then
+            echo "ERROR: failed to build: build $n: unexpected status from HEAD request: 502 Bad Gateway" >&2
+            exit 1
+        fi
         ;;
     run)
         shift
@@ -345,16 +355,26 @@ esac
 STUB
 chmod +x "$STUB_BIN/docker"
 
+# copy_runner <repo>: puts the runner in a scratch repository, with the retry
+# helper it builds the image through.
+RETRY_HELPER=.github/actions/setup-suites/retry-download.sh
+copy_runner() {
+    mkdir -p "$1/scripts" "$1/${RETRY_HELPER%/*}"
+    cp "$RUNNER" "$1/scripts/check-bash-floor.sh"
+    cp "$SCRIPT_DIR/../$RETRY_HELPER" "$1/$RETRY_HELPER"
+}
+
 # A repository holding a copy of the runner, and a linked worktree of it.
 FIX_MAIN="$STUB_ROOT/main"
 FIX_WT="$STUB_ROOT/wt"
-mkdir -p "$FIX_MAIN/scripts"
-cp "$RUNNER" "$FIX_MAIN/scripts/check-bash-floor.sh"
+copy_runner "$FIX_MAIN"
 git -C "$FIX_MAIN" init -q
 git -C "$FIX_MAIN" add scripts
 git -C "$FIX_MAIN" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false \
     commit -q -m fixture
 git -C "$FIX_MAIN" worktree add -q "$FIX_WT" 2>/dev/null
+# The helper stays untracked, so the fixture tracks the runner alone.
+copy_runner "$FIX_WT"
 # The main checkout's git directory, as the worktree's .git file names it.
 FIX_COMMON=$(sed -n 's/^gitdir: //p' "$FIX_WT/.git")
 FIX_COMMON=$(cd "$FIX_COMMON/../.." && pwd)
@@ -364,11 +384,12 @@ STUB_RC=0
 # run_stubbed <checkout> <daemon> [runner args...]: runs the runner copy in
 # <checkout> on the canary suite against the stub, leaving its output in
 # STUB_OUT, its exit status in STUB_RC and what docker was asked in
-# $STUB_ROOT/log.run and log.build.
+# $STUB_ROOT/log.run, log.build (the last build's recipe) and log.builds (a
+# line per build).
 run_stubbed() {
     local checkout="$1" daemon="$2"
     shift 2
-    rm -f "$STUB_ROOT/log.run" "$STUB_ROOT/log.build"
+    rm -f "$STUB_ROOT/log.run" "$STUB_ROOT/log.build" "$STUB_ROOT/log.builds"
     STUB_RC=0
     STUB_OUT=$(env -u SHIRABE_FLOOR_REQUIRE_ROOTLESS PATH="$STUB_BIN:$PATH" \
         STUB_DAEMON="$daemon" STUB_LOG="$STUB_ROOT/log" \
@@ -691,6 +712,54 @@ test_image_recipe() {
     pass "$name"
 }
 
+# How many builds the stub was asked for.
+builds() {
+    grep -c . "$STUB_ROOT/log.builds" 2>/dev/null || true
+}
+
+# One failed answer from the registry doesn't fail the run (shirabe#3478): the
+# build is tried again, with the whole recipe, and the log keeps the failure.
+test_a_build_that_fails_once_is_tried_again() {
+    local name="an image build that fails once is tried again, and the log says so"
+
+    STUB_BUILD_FAILS=1 RETRY_DOWNLOAD_PAUSES=0 run_stubbed "$FIX_MAIN" rootless
+    if [ "$STUB_RC" -ne 0 ]; then
+        fail "$name" "expected exit 0, got $STUB_RC: $STUB_OUT"
+    elif [ "$(builds)" != 2 ]; then
+        fail "$name" "expected 2 builds, got $(builds)"
+    elif ! grep -q '^FROM bash:3.2$' "$STUB_ROOT/log.build" \
+        || ! grep -q 'is not the GNU one' "$STUB_ROOT/log.build"; then
+        fail "$name" "the second build didn't get the whole recipe: $(cat "$STUB_ROOT/log.build")"
+    elif ! grep -q 'attempt 1 of 4 failed' <<<"$STUB_OUT"; then
+        fail "$name" "the log doesn't name the failed attempt: $STUB_OUT"
+    elif [ ! -f "$STUB_ROOT/log.run" ]; then
+        fail "$name" "the suite never ran"
+    else
+        pass "$name"
+    fi
+}
+
+# A lasting fault still ends in exit 2 with nothing run, and docker's last
+# message is in the log.
+test_a_build_that_never_works_exits_2() {
+    local name="an image build that fails every time exits 2 after 4 tries, with docker's last message"
+
+    STUB_BUILD_FAILS=99 RETRY_DOWNLOAD_PAUSES=0 run_stubbed "$FIX_MAIN" rootless
+    if [ "$STUB_RC" -ne 2 ]; then
+        fail "$name" "expected exit 2, got $STUB_RC: $STUB_OUT"
+    elif [ "$(builds)" != 4 ]; then
+        fail "$name" "expected 4 builds, got $(builds)"
+    elif [ -f "$STUB_ROOT/log.run" ]; then
+        fail "$name" "a container ran without an image"
+    elif ! grep -q 'build 4: .*502 Bad Gateway' <<<"$STUB_OUT"; then
+        fail "$name" "docker's last message is missing: $STUB_OUT"
+    elif ! grep -q 'check-bash-floor: could not build ' <<<"$STUB_OUT"; then
+        fail "$name" "the runner's own error is missing: $STUB_OUT"
+    else
+        pass "$name"
+    fi
+}
+
 # The registry is one list per suite under scripts/bash-floor/ (shirabe#907).
 # Each list has to say which workflow runs it and name at least one script,
 # and every line has to be a comment, a known directive or a script that
@@ -912,7 +981,7 @@ cp "$SCRIPT_DIR/lib/suite-slice.sh" "$STDIN_REPO/scripts/lib/suite-slice.sh"
 cp "$SCRIPT_DIR/lib/suite-run.sh" "$STDIN_REPO/scripts/lib/suite-run.sh"
 cp "$SCRIPT_DIR/lib/suite-skip.sh" "$STDIN_REPO/scripts/lib/suite-skip.sh"
 cp "$SCRIPT_DIR/lib/tree-shirabe.sh" "$STDIN_REPO/scripts/lib/tree-shirabe.sh"
-cp "$RUNNER" "$STDIN_REPO/scripts/check-bash-floor.sh"
+copy_runner "$STDIN_REPO"
 sed "s#/bin/bash#$FLOOR_STANDIN#g" "$RUNNER" >"$STDIN_REPO/scripts/check-bash-floor-system.sh"
 chmod +x "$STDIN_REPO/scripts/check-bash-floor-system.sh"
 cat >"$STDIN_REPO/scripts/bash-floor/stdin.list" <<'EOF'
@@ -1413,6 +1482,8 @@ test_git_file_without_gitdir_is_refused
 test_broken_commondir_is_refused
 test_real_container_reads_a_worktree_and_cannot_write_it
 test_image_recipe
+test_a_build_that_fails_once_is_tried_again
+test_a_build_that_never_works_exits_2
 test_system_backend_runs_every_harness_after_a_stdin_reader
 test_docker_backend_runs_every_harness_after_a_stdin_reader
 test_a_suite_that_runs_short_fails

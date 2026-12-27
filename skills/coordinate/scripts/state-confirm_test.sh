@@ -233,6 +233,8 @@ for src in merge_confirm merged_facts; do
     # until teardown (the shirabe#490 comment of 2026-09-28).
     body "$(rec | jq -c --argjson h "$(holding alpha '{"pull_request":""}')" '.holdings = [$h]')"
     eq "$src merged: the unit's row kept with its Pull request cell cleared confirms" confirmed "$(confirm)"
+    body "$(rec | jq -c --argjson h "$(holding alpha '{"pull_request":"","merged_pull_request":"[#12](https://github.com/acme/widgets/pull/12)"}')" '.holdings = [$h]')"
+    eq "$src merged: the cleared row confirms with its merged pull request kept beside it" confirmed "$(confirm)"
     # Clearing the cell is this run's write, so it keeps the time ordering.
     body "$(rec | jq -c --argjson h "$(holding alpha '{"pull_request":""}')" '.holdings = [$h]')" "$BEFORE"
     eq "$src merged: the cleared cell in a record written before the capture waits" waiting "$(confirm)"

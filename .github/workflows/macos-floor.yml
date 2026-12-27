@@ -260,8 +260,8 @@ jobs:
         with:
           tools: tsukumogami/niwa
 
-      # The same step check-skill-gate.yml's skill-gate job runs before its
-      # floor call. A scheduled or dispatched run has no pull request or push,
+      # The same step check-skill-gate.yml's skill-gate-checks job runs before
+      # its floor call. A scheduled or dispatched run has no pull request or push,
       # so it writes an empty SKILL_GATE_BASE and scripts/skill-gate.sh runs
       # every skill's script cases.
       - name: Pick the base commit (skill-gate)

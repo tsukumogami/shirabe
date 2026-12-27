@@ -195,6 +195,15 @@ session "$(roadmap_vars plugin-system)" roadmap-plugin-system
 bash "$PF" --session "$S" >/dev/null 2>"$T/err"
 eq "a merged row reads merged, neither active nor parked" "alpha:true:false 1 0" "$(facts | jq -r '([.holdings[] | select(.worker == "alpha") | "\(.worker):\(.merged):\(.parked)"] | join(" ")) + " \(.active) \(.parked)"')"
 grep -qE 'search|PUT|POST|DELETE|edit|ready' "$GH_DB.calls" && bad "it only reads" "$(calls)" || ok "it only reads"
+# The pull request the row merged with reaches the facts; a row without the key names none (shirabe#3457).
+kept_seen() { facts | jq -c '[.holdings[] | {worker, pull_request, merged, kept: (if has("merged_pull_request") then .merged_pull_request else "no key" end)}]'; }
+seed "$(record_json roadmap plugin-system | jq -c --argjson m "$(holding alpha "$X_M")" --argjson b "$(holding beta '{"unit": "Feature 4", "pull_request": ""}')" \
+    '.holdings = [$m + {merged_pull_request: "[#12](https://github.com/acme/widgets/pull/12)"}, $b]')"
+db '.files["acme/widgets"][$k] = $t' --arg k "main:$RP" --arg t "$(roadmap Done 'In progress' 'Not started' 'Not started' Dropped)"
+session "$(roadmap_vars plugin-system)" roadmap-plugin-system
+bash "$PF" --session "$S" >/dev/null 2>"$T/err"
+eq "a merged row's own pull request is in the facts beside its empty cell, and a row without one has no key" \
+    '[{"worker":"alpha","pull_request":"","merged":true,"kept":"[#12](https://github.com/acme/widgets/pull/12)"},{"worker":"beta","pull_request":"","merged":false,"kept":"no key"}]' "$(kept_seen)"
 # A pull request GitHub reads MERGED frees its holding's slot before the
 # record confirms the merge (shirabe#1385), when the worker has nothing left:
 # a Verified head, or the work-on entry point, which lands one pull request.

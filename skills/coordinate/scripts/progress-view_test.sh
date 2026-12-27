@@ -66,6 +66,18 @@ jq '.holdings += [{worker: "plugin-done", unit: "Feature 8: Hooks", phase: "exec
 MOUT=$(bash "$V" --merge-order plugin-sandbox,plugin-manifest "$T/pick-merged.json" 2> "$T/err")
 grep -qF '| Ongoing | Feature 8: Hooks | `plugin-done` | none yet | merged | tear down its worker |' <<<"$MOUT" \
     && ok "a merged row reads merged, its worker to tear down" || bad "a merged row reads merged, its worker to tear down" "$MOUT $(cat "$T/err")"
+# The same row with the pull request it merged with (shirabe#3457), and one whose worker went on to the next.
+jq --arg m "[#21](https://github.com/acme/widgets/pull/21)" '.holdings += [
+    {worker: "plugin-done", unit: "Feature 8: Hooks", phase: "executing", dispatch_status: "dispatched", parked: false, merged: true, pull_request: "", merged_pull_request: $m},
+    {worker: "plugin-next", unit: "Feature 9: Themes", phase: "executing", dispatch_status: "dispatched", parked: false, pull_request: "[#22](https://github.com/acme/widgets/pull/22)", merged_pull_request: $m},
+    {worker: "plugin-unread", unit: "Feature 10: Icons", phase: "executing", dispatch_status: "dispatched", parked: false, pull_request: "", merged_pull_request: $m, stale: true}]' "$F" > "$T/pick-kept.json"
+LOUT=$(bash "$V" --merge-order plugin-sandbox,plugin-manifest "$T/pick-kept.json" 2> "$T/err")
+grep -qF '| `plugin-done` | [#21](https://github.com/acme/widgets/pull/21) (merged) | merged | tear down its worker |' <<<"$LOUT" \
+    && grep -qF '| `plugin-next` | [#22](https://github.com/acme/widgets/pull/22) | executing |' <<<"$LOUT" \
+    && ok "a merged row shows the pull request it merged with, marked merged, and one that went on its open one alone" \
+    || bad "a merged row shows the pull request it merged with, and one that went on its open one alone" "$LOUT $(cat "$T/err")"
+grep -qF '| `plugin-unread` | [#21](https://github.com/acme/widgets/pull/21) (merged) (stale, unread) | executing |' <<<"$LOUT" \
+    && ok "  ... and one whose refresh failed still says it was unread" || bad "  ... and one whose refresh failed still says it was unread" "$LOUT"
 # A stranded row (state-holding.sh --strand): its unit goes out again under a new topic.
 jq '.holdings += [{worker: "plugin-quiet", unit: "Feature 9: Themes", phase: "executing", dispatch_status: "stranded", parked: false, pull_request: ""}]' "$F" > "$T/pick-stranded.json"
 SOUT=$(bash "$V" --merge-order plugin-sandbox,plugin-manifest "$T/pick-stranded.json" 2> "$T/err")
