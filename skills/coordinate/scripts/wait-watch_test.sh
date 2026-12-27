@@ -1095,7 +1095,7 @@ eq "  ... a stranded one's doesn't, since nothing tracks it; and a cell whose li
 fresh "$(jq -nc --argjson a "$(holding odd "$BLANK" | jq -c '.worker = "a b"')" '[$a]')"
 OUT=$(PATH=$P bash "$WWS" --check --session "$S" 2> "$T/err"); RC=$?
 eq "a holding the record's reader refuses stops the check as before, with no line about it" "2 " "$RC $OUT"
-fresh "$(jq -nc --argjson a "$(holding coord "$BLANK" | jq -c '.entry_point = "/shirabe:coordinate"')" \
+fresh "$(jq -nc --argjson a "$(holding coord "$BLANK" | jq -c '.entry_point = "/shirabe:coordinate" | .return_path = "message"')" \
     --argjson b "$(holding merged '{"pull_request": "", "unit": "Feature 3"}' | jq -c --arg h "$SHA_HEAD" '.verified_head = $h')" \
     --argjson c "$(holding gone "$BLANK" | jq -c '.unit = "Feature 4" | .dispatch_status = "stranded"')" '[$a, $b, $c]')"
 : > "$WW/ps.txt"
@@ -1108,6 +1108,14 @@ tells progress merged "up" "progress 12 merged"
 tells progress merged "after $PULL/12, the next is $PULL/13"
 eq "  ... while a coordinator's report, and the next one after a merge, are named" \
     "untracked=coord why=named pr=$PULL/20|untracked=merged why=named pr=$PULL/13|" "$(untracked)"
+# On a request leg report-source.sh refuses or demotes that report, and progress links nothing.
+fresh "$(jq -nc --argjson a "$(holding coord "$BLANK" | jq -c '.entry_point = "/shirabe:coordinate" | .return_path = "leg req-1:coordinate"')" \
+    --argjson b "$(holding beta "$BLANK" | jq -c '.unit = "Feature 3" | .return_path = "leg req-2:work-on"')" '[$a, $b]')"
+: > "$WW/ps.txt"
+tells report coord "ready: $PULL/20"
+tells report beta "ready: $PULL/21"
+eq "a coordinator on a request leg isn't named, since no message links its own, while another worker on one is" \
+    "untracked=coord why=coordinator|untracked=beta why=named pr=$PULL/21|" "$(untracked)"
 
 # A log that can't be read: a coord-log.sh that fails its evidence read beside the real scripts.
 pair

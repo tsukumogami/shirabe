@@ -178,7 +178,9 @@
 #     merged                       its pull request merged, and it is waiting
 #                                  for its teardown or its next one
 #     coordinator                  a coordinate run: a pull request its
-#                                  progress names is one of its workers'
+#                                  progress names is one of its workers', and
+#                                  on a request leg no message links its own,
+#                                  which comes with the leg's result
 #     taken-over by=<worker>       another holding of its unit, in flight
 #                                  too, links one, so the watcher tracks it
 #     no-pull-request              none of these
@@ -435,7 +437,8 @@ untracked_print() {
         | (reduce ([($said[] | .said = true), $answers[]] | sort_by(.seq)[]) as $x ({};
             if $x.said then
               ($x.fields.unit // "" | tostring) as $w
-              | if $by[$w] == null or ($x.fields.event == "progress" and ($by[$w] | coordinator)) then .
+              # From a coordinate run only a report on the message path can link.
+              | if $by[$w] == null or ($by[$w] | coordinator and ($x.fields.event == "progress" or .return_path != "message")) then .
                 else (.[$w].linked // []) as $old
                 | [$x | names[] | select((held($w) | not) and (.number | IN($old[]) | not))] as $n
                 | if $n == [] then . else .[$w].named = $n end end

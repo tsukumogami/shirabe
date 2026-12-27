@@ -799,12 +799,12 @@ request, since the watcher can't wake the run for its checks:
 
 | `why=` | What it means | What to do |
 |---|---|---|
-| `named pr=<url>` | the worker's latest message that names a pull request names this one | Read that message. The pull request can be a neighbour's, and GitHub can't tell. If it is the worker's own, tick `progress` with the `unit`, the message as `report` and the url as `pull_request`, whatever event the message had: a `report` from a worker on a request leg never links. Only a coordinate run takes `report`, since its `progress` never links. If it isn't, leave it. |
+| `named pr=<url>` | the worker's latest message that names a pull request names this one | Read that message. The pull request can be a neighbour's, and GitHub can't tell. If it is the worker's own, tick `progress` with the `unit`, the message as `report` and the url as `pull_request`, whatever event the message had: a `report` from a worker on a request leg never links. Only a coordinate run takes `report`, since its `progress` never links; one on a request leg is never `named`. If it isn't, leave it. |
 | `named-several count=<n>` | that message names several | Do the same with the one that is the worker's own. |
 | `taken-over by=<worker>` | another holding in flight for the same unit links the pull request | Nothing. That holding is the one tracked. |
 | `no-pull-request` | no message has named one the check can offer. It passes over a bare `#number`, an `owner/repo#number` with no "PR" before it, a pull request another holding links, and one outside the run's repositories | Nothing while the worker has none open. If a message says it has, do the same with that pull request, and the answer links it or says why not. |
 | `merged` | its pull request merged | Nothing. |
-| `coordinator` | a coordinate run, whose workers' pull requests aren't its own | Nothing. |
+| `coordinator` | a coordinate run: its progress names its workers' pull requests, and on a request leg its own comes with the leg's result | Nothing. |
 | `bad-link` | the Pull request cell isn't a link, or its text and its URL have different numbers | Correct the cell with `state-holding.sh`. |
 | `unreadable` | the run's log, or the holding, couldn't be read | Read the messages yourself; `log=unreadable` follows when it was the log. |
 
