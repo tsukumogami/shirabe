@@ -784,10 +784,10 @@ read is recorded once as `unreadable` and leaves the baseline's last bound
 read in place; every merge, close and release still reads fresh at its own
 turn.
 
-`wait-watch.sh --check --session <run>` runs on every visit and reads only
-this host's processes. `armed=yes` needs nothing. `armed=no` prints the
-arming command on its `arm:` line; run it in the background. `armed=extra`
-means more than one is running: run its `stop:` line,
+`wait-watch.sh --check --session <run>` runs on every visit and reads this
+host's processes, the record and the run's log. `armed=yes` needs nothing.
+`armed=no` prints the arming command on its `arm:` line; run it in the
+background. `armed=extra` means more than one is running: run its `stop:` line,
 `wait-watch.sh --stop-extra --session <run>`, which keeps the newest and
 re-reads each pid's owner and command line before signalling it, so a
 reused pid is never signalled. `armed=not-needed` means no holding is in
@@ -806,17 +806,19 @@ request, since the watcher can't wake the run for its checks:
 | `merged` | its pull request merged | Nothing. |
 | `coordinator` | a coordinate run: its progress names its workers' pull requests, and on a request leg its own comes with the leg's result | Nothing. |
 | `bad-link` | the Pull request cell isn't a link, or its text and its URL have different numbers | Correct the cell with `state-holding.sh`. |
-| `unreadable` | the run's log, or the holding, couldn't be read | Read the messages yourself; `log=unreadable` follows when it was the log. |
+| `unreadable` | the run's log couldn't be read; `log=unreadable` follows | Read the messages yourself. |
 
 `refused=<worker> why=<reason>` says that `report_facts` refused the pull
 request the holding links or the worker's message named. It stays until an
 answer for that worker accepts one; a plain progress message doesn't clear it.
 On `bad-report-pr`, tick again as for `named` above, with the pull request as
 its URL, a Markdown link to it or `owner/repo#number`; for a coordinate run on
-a request leg no tick links it, so leave it. On any other reason the pull request itself
-is the matter (another holding links it, its head is a fork's or on another
-branch, or its repository is outside the scope), so passing it again gets the
-same answer: settle it with the worker, or put it to the human.
+a request leg no tick links it, so leave it. On `bad-link`, correct the cell, as
+above; the line stays until the next answer that accepts a pull request. On any
+other reason the pull request itself is the matter (another holding links it,
+its head is a fork's or on another branch, or its repository is outside the
+scope), so passing it again gets the same answer: settle it with the worker, or
+put it to the human.
 
 **A hand-over's deadline.** After `dispatch-worker.sh --successor` the same
 watcher waits for the takeover, with or without a holding in flight, until

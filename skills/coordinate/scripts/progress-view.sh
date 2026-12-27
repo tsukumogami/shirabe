@@ -563,7 +563,9 @@ OUT=$(jq -r -L "$HERE" --arg order "$ORDER" --argjson blocked "$BLOCKED" --argjs
     if (type != "object") or ((.holdings | type) != "array") or ((.units | type) != "array")
     then error("input: not the pick facts") else . end
     # taken_by: for a holding with no pull request and no merge, the worker of
-    # another holding of its unit that links one.
+    # another holding of its unit that links one. A stranded one counts, since
+    # the table shows its row too; wait-watch.sh --check leaves it out, since
+    # the watcher reads no checks for it.
     | (.holdings | . as $all | map(. as $r
         | ([$all[] | select($r.merged != true and ($r.pull_request // "") == "" and ($r.unit // "") != ""
                 and .worker != $r.worker and .unit == $r.unit and ([(.pull_request // "") | pr_link] | length) > 0) | .worker] | last) as $by

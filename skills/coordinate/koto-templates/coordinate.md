@@ -4852,7 +4852,7 @@ background watcher waits for the run. On `armed=no` from the check above, run
 the `arm:` line it printed, in the background, adding `--since` with the
 `cursor=` of the last line a watcher printed (hold it in your turn, never in
 the record or a file); on `armed=extra`, run its `stop:` line. On
-`untracked=<unit> why=named pr=<url>`, read whose it is, since it can be a
+`untracked=<worker> why=named pr=<url>`, read whose it is, as it can be a
 neighbour's; if the unit's own, tick `progress` (a coordinate run:
 `report`) with it as `pull_request`. The watcher
 prints one line when you're needed; tick it with `wake` set to its

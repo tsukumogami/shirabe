@@ -416,11 +416,14 @@ emit() {
 # a number accepted it, so it replaces the entry: the refusal is over and what
 # was named is settled.
 untracked_print() {
-    jq -nr -L "$HERE" --argjson bad "$1" --arg topic "$RE_TOPIC" --rawfile host "$T/host" --slurpfile all "$T/holdings.json" \
+    jq -nr -L "$HERE" --argjson bad "$1" --rawfile host "$T/host" --slurpfile all "$T/holdings.json" \
         --slurpfile live "$T/live.json" --slurpfile said "$T/said" --slurpfile answers "$T/answers" 'include "state-schema";
         def lc: ascii_downcase;
         def linked: [(.pull_request // "") | pr_link] | first;
         def coordinator: (.entry_point // "") | ltrimstr("/shirabe:") == "coordinate";
+        # The pair a confirmed merge leaves (lib_row_merged). A message it sent before
+        # may still name the pull request that merged, so a merged holding is named
+        # only once an answer has carried a number to tell a new one from.
         def merged: (.verified_head // "") != "" and (.pull_request // "") == "";
         $all[0] as $rows
         | ([($host | rtrimstr("\n")), ($rows[] | .repo // "")] | map(select(. != "") | lc)) as $scope
@@ -449,8 +452,7 @@ untracked_print() {
                 else . end
             end)) as $log
         | $live[0][] | . as $r | (.worker // "") as $w | ($log[$w] // {}) as $s
-        | if ($w | test($topic) | not) then "untracked=- why=unreadable" else
-            linked as $l | ($s.named // []) as $n
+        | linked as $l | ($s.named // []) as $n
             | (if $l != null then empty
                elif (.pull_request // "") != "" then "bad-link"
                elif $bad == 1 then "unreadable"
@@ -464,7 +466,7 @@ untracked_print() {
                end | "untracked=\($w) why=\(.)"),
               # These two are only ever an answer to a holding with no link.
               ($s.refused | select(. != null and ($l == null or (IN("bad-report-pr", "pr-held") | not))) | "refused=\($w) why=\(.)")
-          end' > "$T/untracked"
+        ' > "$T/untracked"
 }
 
 # untracked_lines: what --check says after its other lines. A log that can't be
