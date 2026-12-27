@@ -75,9 +75,10 @@
 # settled; `person_answer` ({decision, choice}, or null), a person's answer
 # that binds to the finding's latest question to a person; `judged`, the
 # judgment on record of whether the finding is reserved for a person ({seq,
-# by, reserved, reason, at}, or null); and `stopgaps`, the stopgaps lines of a product-closed finding (null otherwise). An ask that went out
-# (`sent` or `self`) and that no account answers is ask-pending for 24 hours
-# from its time and ask-expired from then on; one `refused`, or whose session
+# by, reserved, reason, at}, or null); and `stopgaps`, the stopgaps lines of a
+# product-closed finding (null otherwise). An ask that went out (`sent` or
+# `self`) and that no account answers is ask-pending for 24 hours from its
+# time and ask-expired from then on; one `refused`, or whose session
 # is gone, is ask-expired at once. A fix that merged but fails the product
 # check counts as no fix. Three of these need more than the issue: the
 # stopgaps need the Standing rule rows (--rules, or --session's), so with
@@ -195,11 +196,13 @@
 # correction the finding records. A question to a person that is still open is
 # taken back first, with withdraw, which looks for an answer in koto and on
 # this machine before it withdraws anything. When it stops part way it names
-# what it already took back, and run again it goes on from there. These four
-# refuse with, among others: `not-recorder`; `own-finding`, the finding is
+# what it already took back, and run again it goes on from there. close and
+# dismiss look again, at every question this run or one it continues raised,
+# open or not; the read's `owed` doesn't, so it can say closable for a finding
+# they then refuse. These four refuse with, among others: `not-recorder`; `own-finding`, the finding is
 # about this run or one it continues; `lineage-unknown`, a run this one
 # continues is gone from koto, so that can't be told; `product-source`;
-# `no-account`; `judged`; `not-judged`; `reserved`, a person settles it;
+# `no-account`; `ask-pending`; `judged`; `not-judged`; `reserved`, a person settles it;
 # `person-answered`; `question-open`; and `line-mismatch`.
 #
 # Session modes. ask renders the fixed source question from the issue's
@@ -248,7 +251,8 @@
 #
 # Requires gh, jq and shasum or sha256sum, and koto for the session modes,
 # close --local, dismiss, judge, withdraw, asked --option, and a read that
-# resolves a person's answer. withdraw also needs shirabe. bash 3.2 floor: no associative arrays, no mapfile.
+# resolves a person's answer. withdraw also needs shirabe. bash 3.2 floor: no
+# associative arrays, no mapfile.
 
 set -uo pipefail
 
@@ -1688,7 +1692,8 @@ mode_close_local() {
 
 # manager_may: refuse unless --session may settle this finding itself: it
 # recorded the finding, or continues the run that did, and the finding isn't
-# about it; an account is in; and no product source is named.
+# about it; an account is in, and no ask is still waiting for one; and no
+# product source is named.
 manager_may() {
     require_open
     load_lineage
@@ -1703,6 +1708,8 @@ manager_may() {
     ! mjq -e 'include "misbehavior"; mb_names_product' "$T/view.json" >/dev/null \
         || refuse "product-source the finding names a product source, so a merged fix or a person's answer closes it"
     [ "$(jq '(.accounts // []) | length' "$T/view.json")" -gt 0 ] || refuse "no-account no account is recorded yet"
+    ! mjq -e --arg now "$(now_utc)" 'include "misbehavior"; mb_ask_out($now)' "$T/view.json" >/dev/null \
+        || refuse "ask-pending an ask about this finding is still waiting for its account"
     [ "$(printf '%s' "$REASON" | wc -c | tr -d ' ')" -le 500 ] || refuse "scan the reason is over 500 bytes"
 }
 
@@ -1716,10 +1723,11 @@ refuse_answered() {
 }
 
 # manager_may_close: manager_may, and the judgment on record keeps the
-# finding from nobody, and no person has answered any of its questions. Leaves
-# in $T/openq.json the questions to a person that are still open, each as
-# question_state gives it.
+# finding from nobody, and nothing says a person has answered any of its
+# questions, still open or not. Leaves in $T/openq.json the questions to a
+# person that are still open, each as question_state gives it.
 manager_may_close() {
+    local n i=0
     manager_may
     mjq 'include "misbehavior"; mb_judged' "$T/view.json" >"$T/judged.json"
     case "$(jq -r '.reserved? // ""' "$T/judged.json")" in
@@ -1729,6 +1737,11 @@ manager_may_close() {
     esac
     person_questions "$T/view.json" "$T/questions.json"
     if jq -e 'any(.[]; .answered == true)' "$T/questions.json" >/dev/null; then refuse_answered; fi
+    n=$(jq 'length' "$T/questions.json")
+    while [ "$i" -lt "$n" ]; do
+        look_for_answer "$(jq -r --argjson i "$i" '.[$i].identity // ""' "$T/questions.json")"
+        i=$((i + 1))
+    done
     jq 'map(select(.state == "open"))' "$T/questions.json" >"$T/openq.json"
 }
 
@@ -1799,22 +1812,23 @@ kept_answer() {
     [ -e "$base/shirabe/kept-answers/${1%/*}+${1#*/}.json" ]
 }
 
-# look_before_withdraw <question state file>: refuse when anything says a
-# person has answered the open question: an answer in koto's history of it,
-# counted or not, one shirabe keeps on this machine, or one the run still
-# owes koto. A look that fails or is incomplete ends the read.
-look_before_withdraw() {
-    local id s rc
-    id=$(jq -r '.identity // ""' "$1")
-    [ -n "$id" ] || refuse "question-open another session raised the question, so this run can't withdraw it"
+# look_for_answer <identity>: refuse when anything says a person has answered
+# the question: an answer in koto's history of it, counted or not, one shirabe
+# keeps on this machine, or one this run, or a run it continues, still owes
+# koto. A look that fails or is incomplete ends the read. A question another
+# session raised has no identity here, and there is nothing to look at. Needs
+# load_lineage.
+look_for_answer() {
+    local id=$1 s rc
+    [ -n "$id" ] || return 0
     koto decisions history -- "$id" >"$T/look.json" 2>"$T/koto.err" </dev/null \
         || die_read "koto decisions history $id: $(koto_err)"
     jq -e '(.entries | type) == "array" and .anomalies == [] and .unread == []' "$T/look.json" >/dev/null 2>&1 \
         || die_read "the history of question $id is incomplete"
     if jq -e '.answer != null or any(.entries[]; .entry == "answer")' "$T/look.json" >/dev/null; then refuse_answered; fi
     if kept_answer "$id"; then refuse_answered "kept on this machine"; fi
-    find_session "$SESSION"
-    for s in "$(jq -r '.raiser' "$1")" "$FOUND_NAME"; do
+    cut -f4 "$T/lineage.tsv" >"$T/runs.txt"
+    while IFS= read -r s; do
         koto context exists "$s" "coord/owed-answer/$id.json" >/dev/null 2>"$T/koto.err" </dev/null
         rc=$?
         case "$rc" in
@@ -1822,12 +1836,12 @@ look_before_withdraw() {
             1) ;;
             *) die_read "koto context exists: $(koto_err)" ;;
         esac
-    done
+    done <"$T/runs.txt"
 }
 
 # mode_withdraw: take back the finding's open questions to a person, once the
 # manager's close is allowed, so that none stays open behind it. Every look
-# comes before the first withdrawal. Nothing open is no failure: a run that
+# for an answer (manager_may_close) comes before the first withdrawal. Nothing open is no failure: a run that
 # stopped after this step, or part way through it, goes on from here.
 mode_withdraw() {
     local n i=0 id
@@ -1836,7 +1850,8 @@ mode_withdraw() {
     n=$(jq 'length' "$T/openq.json")
     while [ "$i" -lt "$n" ]; do
         jq --argjson i "$i" '.[$i]' "$T/openq.json" >"$T/q.$i.json"
-        look_before_withdraw "$T/q.$i.json"
+        [ -n "$(jq -r '.identity // ""' "$T/q.$i.json")" ] \
+            || refuse "question-open another session raised the question, so this run can't withdraw it"
         i=$((i + 1))
     done
     i=0

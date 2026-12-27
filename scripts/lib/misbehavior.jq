@@ -384,6 +384,10 @@ def mb_ask_status($v; $a; $now):
   elif (($a.at | mb_epoch) as $t | $t == null or $now - $t >= mb_ask_window) then "expired"
   else "pending" end;
 
+# Whether an ask in the view (input) is still pending at time $now.
+def mb_ask_out($now):
+  . as $v | ($now | mb_epoch) as $t | any(mb_level_asks[]; mb_ask_status($v; .; $t) == "pending");
+
 # Whether an ask is owed: no ask on any level yet, or a told-by step one level
 # up. The step up is owed when the latest `by: own` account at the highest
 # asked level says a brief told it, names no product source and doesn't read

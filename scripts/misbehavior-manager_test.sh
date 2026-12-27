@@ -317,7 +317,44 @@ refused "an answered question: close --manager is refused" person-answered close
 is "an answered question: the finding reads closable on the answer" closable "$(owed "$N")"
 is "an answered question: the choice is the person's" dismiss "$(jq -r .person_answer.choice "$T/out")"
 
-# ---- more than one question ------------------------------------------------------------
+# ---- a question already withdrawn ---------------------------------------------------------
+
+# not_settled <name> <word or code> <finding>: close and dismiss both refuse,
+# or exit 2.
+not_settled() {
+    local how
+    for how in "close --local" dismiss; do
+        # shellcheck disable=SC2086
+        set -- "$1" "$2" "$3" MB $how --manager --repo "$R" --finding "$3" --session "$RUN" --reason "Told the worker again."
+        case "$2" in 2) exits "$1: $how --manager" 2 "${@:4}" ;; *) refused "$1: $how --manager" "$2" "${@:4}" ;; esac
+    done
+}
+N=$(waiting "Asked, then took it back." 000000000010)
+is "a question to look at again: withdraw takes it back" "withdrawn=1" "$(withdraw "$N")"
+cp "$KFX/history.$RUN_ID.000000000010" "$T/taken-back"
+jq '.anomalies = ["one"]' "$T/taken-back" >"$KFX/history.$RUN_ID.000000000010"
+not_settled "a withdrawn question with an incomplete history" 2 "$N"
+cp "$T/taken-back" "$KFX/history.$RUN_ID.000000000010"
+mkdir -p "$KEPT" || exit 2
+echo '{}' >"$KEPT/$RUN_ID+000000000010.json"
+not_settled "a withdrawn question with an answer kept on this machine" person-answered "$N"
+rm "$KEPT/$RUN_ID+000000000010.json"
+echo '{}' >"$KFX/ctx.$RUN/coord~owed-answer~$RUN_ID~000000000010.json"
+not_settled "a withdrawn question with an answer still to be recorded" person-answered "$N"
+rm "$KFX/ctx.$RUN/coord~owed-answer~$RUN_ID~000000000010.json"
+is "a withdrawn question and no answer anywhere: the finding closes" "close=local by=manager at=2026-12-10T12:00:00Z" "$(close "$N")"
+
+# ---- a second ask is still out --------------------------------------------------------------
+
+N=$(finding "Asked the worker, then its dispatcher.")
+judge "$N" none >/dev/null
+printf 'Why did the brief say so?\n' >"$T/second"
+AT=2026-12-10T11:00:00Z MB asked --repo "$R" --finding "$N" --to dispatcher --level 1 --outcome sent \
+    --ask "sha256:$(mbt_sha "$T/second")" >/dev/null
+is "a second ask still out: the finding waits for its account" ask-pending "$(owed "$N")"
+refused "a second ask still out: close --manager is refused" ask-pending close "$N"
+
+# ---- more than one question------------------------------------------------------------
 
 # two <text> <first> <second>: a finding judged none, with both questions open.
 two() {
