@@ -92,7 +92,11 @@
 #      pin's linux-x86_64 `provision` download has the sha256 the action
 #      checks its download with (its YQ_SHA256); a pin at another version,
 #      no pin, no such download, another digest, and an action file the
-#      check can't read are findings. It may also be given `rust`, `cargo-cache` and `koto`,
+#      check can't read are findings. The action's macOS digest (its
+#      YQ_SHA256_DARWIN_ARM64) and the sha256 of the pin's darwin-arm64
+#      download are held to each other the same way, and one without the
+#      other is a finding; a tree with neither has no macOS yq to compare.
+#      It may also be given `rust`, `cargo-cache` and `koto`,
 #      each only when every unit of the job lists it in its `suites_inputs`;
 #      with `rust` the map pins rustc at the channel rust-toolchain.toml
 #      names, and no such file, a channel that is no version, no pin and a
@@ -238,6 +242,18 @@ trap 'rm -rf "$T"' EXIT
 
 ccov_map_load "$MAP" > "$T/map.json" || exit 2
 ccov_workflows_load "$ROOT" "$T/wfs.jsonl" "$@" || exit 2
+
+# The digest the suites setup action checks its macOS arm64 yq download with,
+# empty when it names none. Read here and not in ci-coverage-lib.sh, which
+# /work-on's scripts load too and which reads the Linux one.
+YQ_SHA_DARWIN=""
+SUITES_ACTION="$ROOT/.github/actions/setup-suites/action.yml"
+if [ -f "$SUITES_ACTION" ]; then
+    YQ_SHA_DARWIN=$(sed -n 's/^[[:space:]]*YQ_SHA256_DARWIN_ARM64:[[:space:]]*//p' "$SUITES_ACTION" | sed -n '1p')
+    YQ_SHA_DARWIN=${YQ_SHA_DARWIN%%[[:space:]#]*}
+    YQ_SHA_DARWIN=${YQ_SHA_DARWIN#[\"\']}
+    YQ_SHA_DARWIN=${YQ_SHA_DARWIN%[\"\']}
+fi
 ccov_model "$ROOT" "$T/map.json" "$T/wfs.jsonl" > "$T/model.json" || exit 2
 
 if [ "$TABLE" -eq 1 ]; then
@@ -417,6 +433,10 @@ def uses_held($at; $ctx; $after):
                  "rule 2: \($at): step \($sa.n) uses \($sa.uses), which installs yq checked against the sha256 \($f.sha256 // "it does not name"), and the tools section gives yq no linux-x86_64 download in provision to hold it to"
                elif $f.sha256 != $pin.value.provision["linux-x86_64"].sha256 then
                  "rule 2: \($at): step \($sa.n) uses \($sa.uses), which installs the yq download whose sha256 is \($f.sha256 // "not named (no YQ_SHA256 line)"), and the tools section provisions yq on linux-x86_64 from the download whose sha256 is \($pin.value.provision["linux-x86_64"].sha256)"
+               # The macOS arm64 download, compared both ways, so neither
+               # place can drop or change its digest alone.
+               elif ($pin.value.provision["darwin-arm64"].sha256 // "") != $yq_sha_darwin then
+                 "rule 2: \($at): step \($sa.n) uses \($sa.uses), which installs the macOS arm64 yq download whose sha256 is \(if $yq_sha_darwin == "" then "not named (no YQ_SHA256_DARWIN_ARM64 line)" else $yq_sha_darwin end), and the tools section provisions yq on darwin-arm64 from \($pin.value.provision["darwin-arm64"].sha256 // null | if . == null then "no download" else "the download whose sha256 is " + . end)"
                else empty end
            else empty end),
           # rust, cargo-cache and koto: each for a unit that declares it in
@@ -695,7 +715,7 @@ if [ -n "$DEFAULT_MAP" ]; then
 else
     : > "$T/default-map.json" || exit 2
 fi
-if ! FINDINGS=$(jq -rn --slurpfile m "$T/model.json" --slurpfile default "$T/default-map.json" \
+if ! FINDINGS=$(jq -rn --arg yq_sha_darwin "$YQ_SHA_DARWIN" --slurpfile m "$T/model.json" --slurpfile default "$T/default-map.json" \
         --arg reasons "$CCOV_HOSTED_ONLY_REASONS" --arg runner_vars "$CCOV_RUNNER_VARS" \
         --arg runner_dirs "$CCOV_RUNNER_DIRS" "$FINDINGS_JQ"); then
     echo "check-ci-coverage: could not compare the workflows with the map" >&2

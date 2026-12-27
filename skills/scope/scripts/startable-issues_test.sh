@@ -20,6 +20,8 @@ set -uo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 S="$HERE/startable-issues.sh"
+# No case here needs GitHub: a stand-in gh answers as one with no sign-in.
+export PATH="$HERE/../../../scripts/lib/stand-in-gh:$PATH"
 
 command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH"
 

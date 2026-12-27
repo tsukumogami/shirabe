@@ -621,3 +621,34 @@ fn a_push_check_in_an_empty_home_and_tmpdir_writes_nothing() {
         assert_eq!(n, 0, "{d}");
     }
 }
+
+/// The hook has a deadline of its own, under the harness's 30 seconds. The
+/// setting that gives the question commands' koto calls longer is not one it
+/// reads, whatever its value, and it runs no koto.
+#[test]
+fn the_question_commands_koto_limit_does_not_lengthen_the_hook() {
+    use std::os::unix::fs::PermissionsExt;
+    let h = Host::new();
+    let work = trailer_repo(&h);
+    let stub = stub_git(&h, "exec sleep 5");
+    let ran = h.root.join("koto-ran");
+    let koto = h.root.join("stub/koto");
+    std::fs::write(&koto, format!("#!/bin/sh\n: > '{}'\n", ran.display())).unwrap();
+    std::fs::set_permissions(&koto, std::fs::Permissions::from_mode(0o755)).unwrap();
+    for value in ["3600", "not a number"] {
+        let env = with(&[
+            ("SHIRABE_PRE_ACTION_GIT_TIMEOUT", "1"),
+            ("SHIRABE_KOTO_CALL_TIMEOUT", value),
+            ("PATH", &format!("{stub}:/usr/bin:/bin")),
+        ]);
+        let start = std::time::Instant::now();
+        let r = plugin_in("git push", &work, &env);
+        let took = start.elapsed();
+        assert!(
+            took < std::time::Duration::from_secs(3),
+            "{value}: {took:?}"
+        );
+        assert!(r.contains("1-second budget"), "{value}: {r}");
+        assert!(!ran.exists(), "{value}: the hook ran koto");
+    }
+}

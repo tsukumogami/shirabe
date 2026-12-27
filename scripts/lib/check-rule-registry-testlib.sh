@@ -157,6 +157,6 @@ R=branch/no-wip-files
 # The hook whose RULE_IDS line the hook-link cases read.
 HK=hooks/pre-action-deny.sh
 # A decider check: a koto decider-check gate's criterion.
-DECIDER='{"kind": "decider", "template": "skills/work-on/koto-templates/work-on.md", "state": "review_level_check", "gate": "level_fits_facts", "criterion": "level_fits_facts"}'
+DECIDER='{"kind": "decider", "template": "skills/work-on/koto-templates/work-on.md", "state": "scrutiny", "gate": "scrutiny_decider", "criterion": "work-on/scrutiny-decision-reasons"}'
 # A stage backstop before pr-create, held by the hook.
 BS_PR="{\"before\": \"pr-create\", \"check\": \"$HK\"}"

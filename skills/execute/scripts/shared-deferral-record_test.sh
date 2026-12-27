@@ -58,6 +58,7 @@
 
 set -u
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
+. "$(dirname "$0")/../../../scripts/lib/unit-ended-fixture.sh" || exit 1
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 SKILL_DIR=$(cd "$SCRIPT_DIR/.." && pwd)
@@ -566,48 +567,57 @@ else
     fail "default limits: hung child read took ${ELAPSED}s, stderr [$(cat "$WORKDIR/err")]"
 fi
 
+# The two cases below hang a read that comes after the child reads. The child
+# reads aren't what they test, so their share is as wide as the total allows:
+# a slow host that used it up would stop there and never reach the hung read.
+# The script needs 6 s of the total left after the child reads (5 for the
+# body's read, 1 for held-own.sh), so a total of 10 allows a share of 4.
+
 # The PR check gets what is left of the total. held-own.sh's own limit is
 # cut to fit (here 10 - 5 = 5 s, less any whole second the reads took), and
-# check-pr-output.sh answers 2 itself.
+# check-pr-output.sh answers 2 itself. The message says which limit ended it;
+# held-own.sh's limit counts polls, so a slow host stretches it.
 reset_stub
 children execute-x.o-a
 child_deferred execute-x.o-a "$REASON"
 body "$REASON"
 : > "$STUB/owned.hang"
-timed 10 1 run_stub local ""
+timed 10 4 run_stub local ""
 expect "a hung held-own lookup after the child reads" 2
-if [ "$ELAPSED" -le 8 ] && grep -qE "held-own.sh did not answer within [1-5]s" "$WORKDIR/err"; then
+if [ "$ELAPSED" -le 12 ] && grep -qE "held-own.sh did not answer within [1-5]s" "$WORKDIR/err"; then
     pass "a hung held-own lookup: check-pr-output.sh's limit is cut to what's left, answered in ${ELAPSED}s"
 else
     fail "a hung held-own lookup: took ${ELAPSED}s, stderr [$(cat "$WORKDIR/err")]"
 fi
 
 # A hung read of the body, which check-pr-output.sh doesn't bound, is cut
-# off at the total.
+# off at the total. The gh call shows the script got as far as that read.
 reset_stub
 children execute-x.o-a
 child_deferred execute-x.o-a "$REASON"
 body "$REASON"
 : > "$STUB/gh.hang"
-timed 7 1 run_stub local ""
+timed 10 4 run_stub local ""
 expect "a hung body read is cut off at the total" 2
-if [ "$ELAPSED" -le 10 ] && grep -qF "did not answer within the 7s" "$WORKDIR/err"; then
-    pass "a hung body read: the script answered 2 at its 7s total (${ELAPSED}s)"
+if [ "$(count gh.calls)" -ge 1 ] && [ "$ELAPSED" -ge 9 ] && [ "$ELAPSED" -le 20 ] \
+    && grep -qF "did not answer within the 10s" "$WORKDIR/err"; then
+    pass "a hung body read: the script answered 2 at its 10s total (${ELAPSED}s)"
 else
-    fail "a hung body read: took ${ELAPSED}s, stderr [$(cat "$WORKDIR/err")]"
+    fail "a hung body read: took ${ELAPSED}s, gh calls $(count gh.calls), stderr [$(cat "$WORKDIR/err")]"
 fi
 
-# Slow but in time: the answer is still the check's.
+# Slow but in time: the answer is still the check's. Nothing here waits for
+# a limit, so wide ones cost no time.
 reset_stub
 children execute-x.o-a
 child_deferred execute-x.o-a "$REASON"
 body "$REASON"
 printf '1\n' > "$STUB/exists.sleep"
-timed 10 3 run_stub local ""
+timed 30 20 run_stub local ""
 expect "a slow child read inside its share still checks the body: passes" 0
 rm -f "$STUB/body.md"
 body "$REASON2"
-timed 10 3 run_stub local ""
+timed 30 20 run_stub local ""
 expect "a slow child read inside its share still holds a body without the reason" 1
 
 for bad in "0 -" "x -" "1s -" "- 0" "5 5" "5 9"; do
@@ -675,6 +685,8 @@ DEFERRED_BLOCK=$(extract states verification_deferred)
         '    failure: true' '    accepts:' '      failure_reason:' '        type: string' '---' '' '## start' '' 'Start.' '' '## verification_deferred' '' 'Stub.' \
         '' '## finalization' '' 'Stub.' '' '## pass_counting' '' 'Stub.' '' '## release_issue' '' 'Stub.'
 } > "$WORKDIR/child.md"
+# The cut-out states name unit_ended: its shipped declarations.
+unit_ended_fixture "$WORK_ON_TEMPLATE" "$WORKDIR/child.md" || exit 2
 printf '%s\n' '---' 'name: shared-deferral-parent' 'version: "1.0"' \
     'description: The execute session the children belong to.' 'initial_state: wait' 'states:' \
     '  wait:' '    accepts:' '      go:' '        type: enum' '        values: [now]' '        required: true' \

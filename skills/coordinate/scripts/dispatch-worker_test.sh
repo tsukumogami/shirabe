@@ -215,6 +215,14 @@ case "$1 $2" in
     "context remove")
         rm "$ST/ctx/$4" || exit 1
         ;;
+    # KOTO_NEXT_OUT is a tick's stdout, KOTO_NEXT_ERR its stderr and
+    # KOTO_NEXT_RC its exit status.
+    "next "*)
+        echo "koto $*" >>"$ST/calls.log"
+        [ -z "${KOTO_NEXT_ERR:-}" ] || printf '%s\n' "$KOTO_NEXT_ERR" >&2
+        printf '%s\n' "${KOTO_NEXT_OUT:-}"
+        exit "${KOTO_NEXT_RC:-0}"
+        ;;
     # A case that sets KOTO_STATE puts the run at that state.
     "status "*)
         [ -n "${KOTO_STATE:-}" ] || exit 64
@@ -878,6 +886,10 @@ eq  "successor, gained: one niwa authority check" 1 "$(auth_calls)"
 has "successor, gained: the read is recorded from its detail" "$(cat "$ST/refresh.log")" "--session coord --from-detail"
 eq  "successor, gained: ... the detail niwa's bound answer" "answered bound" "$(jq -r '.grant_check | "\(.lookup) \(.state)"' "$ST/recorded.json")"
 has "successor, gained: the brief names its grant" "$(named)" "Named authority: you hold close-issue, merge-pr and nothing else."
+has "successor, gained: ... and says the live reading replaces only the grant" "$(named)" "its answer replaces the grant named here and nothing else"
+has "successor, gained: ... and that a narrowing line still decides" "$(named)" "a line of this brief that narrows the grant, or the coordinator's word, still decides"
+has "successor, gained: ... and that its lane's decisions are its own" "$(named)" "you decide for that lane whether a pull request or an issue is reviewed, merged, closed or left open"
+lacks "successor, gained: ... and waits for no clearing message on a pull request it didn't write" "$(named)" "clears that pull request"
 WCHECK=$(niwa authority check --json --session 0 -C "$W/inst" --point merge-pr)
 eq  "successor, gained: the worker's own check in the double shows merge-pr held" "bound merge-pr" \
     "$(jq -r '"\(.state) \([.grant[].authority | select(. == "merge-pr")] | join(","))"' <<<"$WCHECK")"
@@ -900,6 +912,7 @@ run >/dev/null 2>"$T/err"; RC=$?
 eq  "successor, root: exit 0" 0 "$RC"
 lacks "successor, root: no --grant" "$(grep '^niwa dispatch' "$ST/calls.log")" "[--grant]"
 has "successor, root: the brief says it holds none" "$(named)" "Named authority: you hold no named authority."
+has "successor, root: ... and hands a step up with its decision made" "$(named)" "hand the step up to the coordinator in a report with your decision made"
 has "successor, root: says why" "$(cat "$T/err")" "shows no bound grant"
 # A read that times out refuses `own` before launch, naming the failed read,
 # and the read is recorded as a failed lookup (authority-refresh.sh appends
@@ -1128,6 +1141,10 @@ if section "execute" "the leg path: /execute's templates and plan slug"; then
 reset "$(printf '%s' "$INPUT_DELIVER" | jq -c '.entry_point = "execute" | .entry_args = ["docs/plans/PLAN-plugin-api.md"]')"
 run >/dev/null 2>&1
 has "leg: execute admits both templates and pins the plan slug" "$(calls)" '"template":["execute.md","execute-coordinated.md"],"inputs":{"PLAN_SLUG":"plugin-api"}'
+# A request opened and never named on the invocation leaves the coordinator
+# waiting on a leg /execute was never told to answer.
+has "leg: execute's prompt carries --koto-leg" "$(cat "$ST/prompt")" "--koto-leg=req_1:execute"
+has "leg: execute's brief carries --koto-leg" "$(cat "$W/.niwa/dispatch-briefs/plugin-api.md")" "--koto-leg=req_1:execute"
 fi
 
 if section "scope" "the leg path: a failed create"; then
@@ -2586,6 +2603,21 @@ OUT=$(run --releg 2>"$ST/err"); RC=$?
 eq  "releg: the owner accepted the handover: the successor's leg opens, exit 0" 0 "$RC"
 has "releg: ... naming the successor" "$OUT" "successor=plugin-api-next"
 eq  "releg: ... its key holding the successor's id" "$HOID" "$(jq -r '.harness_id // ""' "$ST/ctx/legs/req_2/scope" 2>/dev/null)"
+# With no linked pull request the liveness read is not asked, as before.
+reset "$INPUT_SCOPE"; run >/dev/null 2>&1; printf 'plugin-api' >"$ST/ctx/report_topic"
+spent resolved refused; printf '[]\n' >"$ST/sessions.json"; : >"$ST/calls.log"
+run --releg >/dev/null 2>&1; eq "releg: no pull request, a spent leg is replaced as before whatever the listing reads" 0 "$?"
+reset "$INPUT_DELIVER"; jq -c '.entry_point = "charter" | .entry_args = ["q"]' "$ST/ctx/brief_input.json" >"$ST/b" && mv "$ST/b" "$ST/ctx/brief_input.json"
+run >/dev/null 2>&1; printf 'plugin-api' >"$ST/ctx/report_topic"
+run --releg >/dev/null 2>&1; eq "releg: a message-path holding has no leg to replace: exit 9" 9 "$?"
+run --releg --rebrief >/dev/null 2>&1; eq "releg and rebrief together: usage" 2 "$?"
+reset "$INPUT_SCOPE"; run >/dev/null 2>&1; printf 'plugin-api' >"$ST/ctx/report_topic"
+jq -c '.entry_point = "charter"' "$ST/rows/plugin-api.json" >"$ST/r" && mv "$ST/r" "$ST/rows/plugin-api.json"
+spent resolved explicit; : >"$ST/calls.log"
+run --releg >/dev/null 2>&1; eq "releg: an entry point that takes no leg has none to replace: exit 9" 9 "$?"
+eq  "releg: and nothing written" "" "$(grep -E 'record write|koto request create' "$ST/calls.log")"
+fi
+if section "scope" "--releg: a holding that links a pull request"; then
 # A holding that links a pull request (shirabe#2759): its leg spent early by
 # a refused koto init or a retired batch's cancellation is replaced while its
 # worker reads live, the Pull request cell kept; gone or unread refuses, and
@@ -2639,26 +2671,13 @@ linked resolved explicit
 jq -nc '{request_id: "req_1", request_state: "closed", legs: {scope: {name: "scope", disposition: "resolved", result: {status: "success"}, result_source: "explicit"}}}' >"$ST/request_get.json"
 run --releg >/dev/null 2>&1; eq "releg linked: a hand-made success: exit 9" 9 "$?"
 eq  "releg linked: ... nothing written" "" "$(grep -E 'record write|koto request create|abandon' "$ST/calls.log")"
-# With no linked pull request the liveness read is not asked, as before.
-reset "$INPUT_SCOPE"; run >/dev/null 2>&1; printf 'plugin-api' >"$ST/ctx/report_topic"
-spent resolved refused; printf '[]\n' >"$ST/sessions.json"; : >"$ST/calls.log"
-run --releg >/dev/null 2>&1; eq "releg: no pull request, a spent leg is replaced as before whatever the listing reads" 0 "$?"
-reset "$INPUT_DELIVER"; jq -c '.entry_point = "charter" | .entry_args = ["q"]' "$ST/ctx/brief_input.json" >"$ST/b" && mv "$ST/b" "$ST/ctx/brief_input.json"
-run >/dev/null 2>&1; printf 'plugin-api' >"$ST/ctx/report_topic"
-run --releg >/dev/null 2>&1; eq "releg: a message-path holding has no leg to replace: exit 9" 9 "$?"
-run --releg --rebrief >/dev/null 2>&1; eq "releg and rebrief together: usage" 2 "$?"
-reset "$INPUT_SCOPE"; run >/dev/null 2>&1; printf 'plugin-api' >"$ST/ctx/report_topic"
-jq -c '.entry_point = "charter"' "$ST/rows/plugin-api.json" >"$ST/r" && mv "$ST/r" "$ST/rows/plugin-api.json"
-spent resolved explicit; : >"$ST/calls.log"
-run --releg >/dev/null 2>&1; eq "releg: an entry point that takes no leg has none to replace: exit 9" 9 "$?"
-eq  "releg: and nothing written" "" "$(grep -E 'record write|koto request create' "$ST/calls.log")"
 fi
 
 # --- --rebrief of a waiting unit ----------------------------------------------------------------------------
 
 # A scope worker on leg req_1:scope stopped at its waiting terminal: its
-# promoted result is the recorded waiting payload, its question Q1.
-if section "scope" "--rebrief of a waiting unit"; then
+# promoted result is the recorded waiting payload, its question Q1. The
+# worker's-identity section uses it too, so it's set up outside both.
 WL="$HERE/testdata/waiting-leg"
 Q1=5b0e7a52-w/4
 waiting_leg() { # waiting_leg open|closed: req_1's view and Q1's history
@@ -2667,6 +2686,7 @@ waiting_leg() { # waiting_leg open|closed: req_1's view and Q1's history
     cp "$WL/history-$1.json" "$ST/history/$Q1.json"
     printf '{"requests":[{"request_id":"req_1","coordinator_of_record":"coordinate-plugin-api","request_state":"open"}]}\n' >"$ST/open_requests.json"
 }
+if section "scope" "--rebrief of a waiting unit"; then
 reset "$INPUT_SCOPE"
 run >/dev/null 2>&1
 printf 'plugin-api' >"$ST/ctx/report_topic"
@@ -3709,6 +3729,181 @@ eq  "a missing helper: the same exit, output and stderr" "$WANT" "$RC|$OUT|$(cat
 eq  "  ... the row still dispatched" dispatched "$(row dispatch_status)"
 fi
 
+# --- a dispatch cut part way and run again --------------------------------------------------------------------
+# The run is killed after each write it makes once niwa has launched the
+# worker, then started again with the same input: the worker's ids are on its
+# leg key and beside its holding, leg-origin.sh has an id to check, one
+# dispatched event went out with what the cut run knew, and niwa was asked to
+# launch once over both runs. Cut just before the launch, the second run makes
+# it.
+
+cut_dispatch() { # cut_dispatch before|after <call>
+    cd "$W/inst" || return 1
+    DC_COORD_LOG="$CL_RUN" cut_run "$1" "$2" bash "$S" --session "$CS"
+    cd "$HERE" || return 1
+}
+ids() { lkey req_1 deliver | jq -r '"\(.harness_id) \(.dispatch_id)"'; }
+origin() { (KOTO=koto; export KOTO; bash "$DW/skills/coordinate/scripts/leg-origin.sh" "$CS" req_1:deliver 2>/dev/null); }
+launches() { grep -c '^niwa dispatch' "$ST/calls.log"; }
+# On no route: it tests the recovery of a dispatch, not a hand-off.
+if section "" "a dispatch cut part way and run again"; then
+. "$HERE/testdata/test_cut.sh"
+for help in json lineage; do
+    # What a run that isn't cut sends and keeps.
+    reset "$INPUT_DELIVER"
+    export NIWA_HELP=$help NIWA_HID=$JHID NIWA_DID=$JDID
+    mkdir -p "$ST/requests"
+    crun >/dev/null 2>&1
+    WANT_EMIT=$(emits | sed '/^unit\.requested_at=/d') WANT_ID=$(jq -cS . "$ST/identity/plugin-api.json")
+    eq "cut, $help: a run that isn't cut leaves nothing owed" false "$(jq -r .owed "$ST/ctx/coord/dispatch_owed/plugin-api.json")"
+    n=1
+    while [ "$n" -le 12 ]; do
+        reset "$INPUT_DELIVER"
+        export NIWA_HELP=$help NIWA_HID=$JHID NIWA_DID=$JDID
+        mkdir -p "$ST/requests"
+        # The marker's two writes: kept before the holding reads dispatched,
+        # and marked done after the event. The row's own write goes through the
+        # record's stand-in, cut below.
+        CUT_NTH=$n cut_dispatch after "koto context add $CS coord/dispatch_owed/* *"
+        cut_hit || break
+        OUT=$(crun 2>"$T/err"); RC=$?
+        # Cut before the row reads dispatched, the run confirms what it finds;
+        # after it, the run finishes what was owed.
+        case "$n" in 1) WANT="0 session=$NIWA_NAME" ;; *) WANT="0 already-dispatched" ;; esac
+        eq "cut, $help: cut after write $n of the marker and run again" "$WANT" "$RC $OUT"
+        eq "  ... the leg key holds the worker's ids" "$JHID $JDID" "$(ids)"
+        eq "  ... the ids are beside the holding" "$WANT_ID" "$(jq -cS . "$ST/identity/plugin-api.json")"
+        eq "  ... the event went out once, as a run that isn't cut sends it" "$WANT_EMIT" "$(emits | sed '/^unit\.requested_at=/d')"
+        eq "  ... niwa was asked to launch once" 1 "$(launches)"
+        n=$((n + 1))
+    done
+    eq "cut, $help: both writes of the marker were cut" 3 "$n"
+
+    # Cut between the event and the marker's second write: nothing says the
+    # event went out, so it goes out again, never not at all.
+    reset "$INPUT_DELIVER"
+    export NIWA_HELP=$help NIWA_HID=$JHID NIWA_DID=$JDID
+    mkdir -p "$ST/requests"
+    CUT_NTH=2 cut_dispatch before "koto context add $CS coord/dispatch_owed/* *"
+    cut_hit && ok "cut, $help: cut between the event and its marker" || bad "cut, $help: cut between the event and its marker" "$(cat "$T/cut/err")"
+    eq "  ... the event went out" "$WANT_EMIT" "$(emits | sed '/^unit\.requested_at=/d')"
+    OUT=$(crun 2>"$T/err"); RC=$?
+    eq "  ... and run again, it finishes" "0 already-dispatched" "$RC $OUT"
+    eq "  ... the event went out a second time" "$(printf '%s\n%s' "$WANT_EMIT" "$WANT_EMIT")" "$(emits | sed '/^unit\.requested_at=/d')"
+    eq "  ... niwa was asked to launch once" 1 "$(launches)"
+done
+
+# Cut as soon as the holding reads dispatched: a stand-in for the record's
+# writer that kills the run's group after that write.
+reset "$INPUT_DELIVER"
+export NIWA_HELP=json NIWA_HID=$JHID NIWA_DID=$JDID RECORD_WORK='[{"item": "Feature 2", "kind": "rework", "next": "redo"}]'
+mkdir -p "$ST/requests"
+# held_cut: the dispatch, killed there.
+held_cut() {
+    local real=$DC_RECORD_HOLDING
+    export HOLDING_REAL=$real DC_RECORD_HOLDING="$T/holding-cut.sh"
+    cut_dispatch before 'koto cut-here'
+    export DC_RECORD_HOLDING=$real
+}
+cat >"$T/holding-cut.sh" <<'EOF'
+#!/usr/bin/env bash
+bash "$HOLDING_REAL" "$@" || exit
+case " $* " in
+    *" --row-file "*) [ "$(cat "$ST"/rows/plugin-api.json | jq -r .dispatch_status)" != dispatched ] || exec koto cut-here ;;
+esac
+EOF
+held_cut
+cut_hit && ok "cut: the run is killed once its holding reads dispatched" || bad "cut: the run is killed once its holding reads dispatched" "$(cat "$T/cut/err")"
+eq "  ... the row reads dispatched, and its leg key holds no id yet" "dispatched null null" "$(row dispatch_status) $(ids)"
+eq "  ... so leg-origin.sh can't check it" "origin=unchecked" "$(origin)"
+eq "  ... and no event went out" "" "$(emits)"
+OUT=$(crun 2>"$T/err"); RC=$?
+eq "cut: run again, it finishes" "0 already-dispatched" "$RC $OUT"
+eq "  ... the leg key holds the worker's ids" "$JHID $JDID" "$(ids)"
+case "$(origin)" in
+    'origin=unchecked'|'') bad "  ... leg-origin.sh has an id to check" "$(origin)" ;;
+    *) ok "  ... leg-origin.sh has an id to check" ;;
+esac
+eq "  ... one dispatched event went out, with the time the leg was opened" "1 1" \
+    "$(grep -c '^dispatched$' "$ST/emit.calls") $(grep -Ec '^unit\.requested_at=[0-9]+$' "$ST/emit.calls")"
+eq "  ... the rework row it answers is removed" 1 "$(grep -c -- '--done Feature 2 --kind rework' "$ST/calls.log")"
+eq "  ... niwa was asked to launch once over both runs" 1 "$(launches)"
+: >"$ST/calls.log"
+OUT=$(crun 2>"$T/err"); RC=$?
+eq "cut: a third run sends and launches nothing" "0 already-dispatched|1|0" \
+    "$RC $OUT|$(grep -c '^dispatched$' "$ST/emit.calls")|$(launches)"
+# A marker another dispatch of the topic left is not this one's.
+jq -c '.owed = true | .return_path = "leg req_0:deliver"' "$ST/ctx/coord/dispatch_owed/plugin-api.json" >"$T/k" && mv "$T/k" "$ST/ctx/coord/dispatch_owed/plugin-api.json"
+OUT=$(crun 2>"$T/err"); RC=$?
+eq "cut: a marker for another leg is left alone" "0 already-dispatched|1" "$RC $OUT|$(grep -c '^dispatched$' "$ST/emit.calls")"
+# A dispatch that passed a grant, cut around its launch. The run after it reads
+# the coordinator's authority again. Finishing passes nothing on, so a worker
+# already launched is finished whatever that read says, the refusal printed; a
+# run that would launch is refused as a first one is.
+for at in row marker launch; do
+    for again in held lost failed; do
+        reset "$(jq -c '.grant = ["merge-pr"]' <<<"$INPUT_DELIVER")"
+        export NIWA_HELP=grant NIWA_HID=$JHID NIWA_DID=$JDID
+        mkdir -p "$ST/requests"
+        # What finishing prints, and the harness id it can know: before the
+        # marker, niwa's output is lost with the run and the listing names none.
+        case "$at" in
+            row) held_cut; WANT="0 already-dispatched" WANT_IDS="$JHID $JDID" ;;
+            marker) cut_dispatch after "koto context add $CS coord/dispatch_owed/* *"
+                WANT="0 session=$NIWA_NAME" WANT_IDS="$JHID $JDID" ;;
+            launch) cut_dispatch after 'niwa dispatch Y*'
+                WANT="0 session=$NIWA_NAME" WANT_IDS="null $JDID" ;;
+        esac
+        L="cut at the $at, grant then $again"
+        cut_hit && ok "$L: the worker was launched" || bad "$L: the worker was launched" "$(cat "$T/cut/err")"
+        rm -f "$ST/authority.calls"
+        case "$again" in
+            lost) export NIWA_AUTH_GRANT=close-issue ;;
+            failed) export NIWA_AUTH=hang NIWA_LOOKUP_SECONDS=1 ;;
+        esac
+        OUT=$(crun 2>"$T/err"); RC=$?
+        eq "$L: run again, it finishes" "$WANT dispatched" "$RC $OUT $(row dispatch_status)"
+        eq "  ... after one fresh authority read" 1 "$(auth_calls)"
+        eq "  ... with the ids kept, one event and one launch" "$WANT_IDS 1 1" "$(ids) $(grep -c '^dispatched$' "$ST/emit.calls") $(launches)"
+        [ "$again" != held ] || continue
+        has "  ... saying the grant is refused" "$(cat "$T/err")" "refused: grant: the coordinator's fresh authority read"
+        OUT=$(crun 2>"$T/err"); RC=$?
+        eq "  ... and with nothing owed the refusal stands" "1 " "$RC $OUT"
+    done
+done
+for again in lost failed; do
+    reset "$(jq -c '.grant = ["merge-pr"]' <<<"$INPUT_DELIVER")"
+    export NIWA_HELP=grant NIWA_HID=$JHID NIWA_DID=$JDID
+    mkdir -p "$ST/requests"
+    cut_dispatch before 'niwa dispatch Y*'
+    cut_hit && ok "cut before the launch, grant then $again: no worker" || bad "cut before the launch, grant then $again: no worker" "$(cat "$T/cut/err")"
+    case "$again" in
+        lost) export NIWA_AUTH_GRANT=close-issue ;;
+        failed) export NIWA_AUTH=hang NIWA_LOOKUP_SECONDS=1 ;;
+    esac
+    OUT=$(crun 2>"$T/err"); RC=$?
+    eq "  ... run again, it is refused and launches nothing" "1  dispatching 0" "$RC $OUT $(row dispatch_status) $(launches)"
+    eq "  ... and sends no event" "" "$(emits)"
+done
+# A marker that can't be written changes nothing a run prints or does.
+reset "$INPUT_DELIVER"
+export NIWA_HELP=json NIWA_HID=$JHID NIWA_DID=$JDID
+OUT=$(KOTO_ADD_FAIL_KEY=coord/dispatch_owed/plugin-api.json crun 2>"$T/err"); RC=$?
+eq "cut: a marker that can't be written still dispatches" "0 session=$NIWA_NAME $JHID $JDID 1" "$RC $OUT $(ids) $(launches)"
+has "  ... and says so" "$(cat "$T/err")" "could not keep what the dispatch of plugin-api owes"
+
+# Stopped just before niwa dispatch: the row is written, no worker exists.
+reset "$INPUT_DELIVER"
+export NIWA_HELP=json NIWA_HID=$JHID NIWA_DID=$JDID
+mkdir -p "$ST/requests"
+cut_dispatch before 'niwa dispatch Y*'
+cut_hit && ok "cut: the run is killed just before niwa dispatch" || bad "cut: the run is killed just before niwa dispatch" "$(cat "$T/cut/err")"
+eq "  ... the holding reads dispatching and nothing was launched" "dispatching 0" "$(row dispatch_status) $(launches)"
+OUT=$(crun 2>"$T/err"); RC=$?
+eq "cut: run again, it launches the worker, once" "0 session=$NIWA_NAME dispatched 1" "$RC $OUT $(row dispatch_status) $(launches)"
+eq "  ... with its ids kept and one event sent" "$JHID $JDID 1" "$(ids) $(grep -c '^dispatched$' "$ST/emit.calls")"
+fi
+
 # --- the role on a coordinator's brief ---------------------------------------------------------------------
 #
 # docs/designs/DESIGN-coordinator-named-roles.md, Decision 2; PRD R5 and R7;
@@ -4296,6 +4491,7 @@ sreset() {
     rm -f "$ST/ctx/brief_input.json" "$ST/ctx/dispatch_topic" "$ST/ctx/coord/dispatch_check.json" "$ST/ctx/coord/pick.json"
     printf '%s' "${1:-$SUCC_INPUT}" >"$ST/ctx/successor_input.json"
     export NIWA_NAME=$SUCC_S RECORD_ROLE=manager
+    unset KOTO_NEXT_OUT KOTO_NEXT_ERR KOTO_NEXT_RC
     unset CL_FACTS_RC CL_SCOPE CL_ROADMAP CL_NAME CL_REPO CL_FENCE_BY SUCC_ROW SUCC_WRITE_RC SUCC_WRITE_ON DN_LINE DN_RC DN_ERR
 }
 srun() { (cd "$W/inst" && DC_COORD_LOG="$T/coord-log-succ.sh" DC_RECORD_STATE="$T/state-stored-set-succ.sh" bash "$S" --session coord --successor "$@"); }
@@ -4377,10 +4573,68 @@ unset KOTO_ADD_FAIL_KEY
 sreset; export NIWA_MODE=fail
 srun >/dev/null 2>"$T/err"
 if [ -e "$ST/ctx/coord/handover_by" ]; then bad "handover: a failed launch waits for nothing" "$(cat "$ST/ctx/coord/handover_by")"; else ok "handover: a failed launch waits for nothing"; fi
+# The same failed launch cut just before and just after it drops the deadline,
+# then run again: it ends as a run that isn't cut does, exit 4 with the row
+# dispatch-failed and no deadline left waiting on a successor that never ran.
+. "$HERE/testdata/test_cut.sh"
+for when in before after; do
+    sreset; export NIWA_MODE=fail
+    cd "$W/inst" || exit 1
+    DC_COORD_LOG="$T/coord-log-succ.sh" DC_RECORD_STATE="$T/state-stored-set-succ.sh" \
+        cut_run "$when" "koto context remove coord coord/handover_by" bash "$S" --session coord --successor
+    cd "$HERE" || exit 1
+    if cut_hit; then ok "handover, cut $when dropping the deadline: the run was cut"; else bad "handover, cut $when dropping the deadline: the run was cut" "$(cat "$T/cut/err")"; fi
+    srun >/dev/null 2>"$T/err"; eq "handover, cut $when dropping the deadline: run again, it exits 4" 4 "$?"
+    eq  "handover, cut $when dropping the deadline: ... the row dispatch-failed" "dispatch-failed plugin-system-successor-1" "$(cut -d' ' -f1,2 "$ST/succ_row" 2>/dev/null)"
+    if [ -e "$ST/ctx/coord/handover_by" ]; then bad "handover, cut $when dropping the deadline: ... no deadline left" "$(cat "$ST/ctx/coord/handover_by")"; else ok "handover, cut $when dropping the deadline: ... no deadline left"; fi
+done
 sreset; export KOTO_STATE=roadmap_close_step
 OUT=$(srun 2>"$T/err"); RC=$?
 eq  "handover: a run that is closing still dispatches" "0 session=$SUCC_S" "$RC $OUT"
 if [ -e "$ST/ctx/coord/handover_by" ]; then bad "handover: ... and keeps no deadline, since it ends" "$(cat "$ST/ctx/coord/handover_by")"; else ok "handover: ... and keeps no deadline, since it ends"; fi
+
+# From rotation_end the dispatch submits `reasoning: written` itself. Only a
+# tick that exited 0 ended the run: koto's push_owed answer has a `state` too,
+# whether `applied` is false or true (tsukumogami/koto#1199). The copied
+# skill's state-stored-set.sh, which the dispatch asks whether the reasoning is
+# written, answers yes for these cases.
+SSS="$DW/skills/coordinate/scripts/state-stored-set.sh"
+mv "$SSS" "$T/state-stored-set.kept"
+printf '#!/usr/bin/env bash\nexit 0\n' >"$SSS"
+sreset; export KOTO_STATE=rotation_end KOTO_NEXT_OUT='{"action":"done","state":"done_succeeded"}'
+OUT=$(srun 2>"$T/err"); RC=$?
+eq  "rotation_end: a tick that exits 0 ends the run" "0 session=$SUCC_S ended=done_succeeded" "$RC $(tr '\n' ' ' <<<"$OUT" | sed 's/ $//')"
+lacks "rotation_end: ... with nothing unconfirmed" "$(cat "$T/err")" "wasn't confirmed"
+for applied in false true; do
+    sreset; export KOTO_STATE=rotation_end KOTO_NEXT_RC=3 KOTO_NEXT_ERR="koto: nothing was written, run the command again"
+    export KOTO_NEXT_OUT='{"applied":'$applied',"code":"push_owed","error":"the write is kept on this host","state":"rotation_end"}'
+    OUT=$(srun 2>"$T/err"); RC=$?
+    eq  "rotation_end, push_owed applied $applied: the dispatch stands, with no ended=" "0 session=$SUCC_S" "$RC $OUT"
+    has "rotation_end, push_owed applied $applied: ... saying the step wasn't confirmed" "$(cat "$T/err")" "reasoning: written wasn't confirmed"
+    has "rotation_end, push_owed applied $applied: ... with koto's exit status and code" "$(cat "$T/err")" "koto exited 3, push_owed"
+    has "rotation_end, push_owed applied $applied: ... and its stderr" "$(cat "$T/err")" "koto: nothing was written, run the command again"
+done
+# Exit 0 with the run still at rotation_end didn't end it.
+sreset; export KOTO_STATE=rotation_end KOTO_NEXT_OUT='{"action":"gate_blocked","state":"rotation_end"}'
+OUT=$(srun 2>"$T/err"); RC=$?
+eq  "rotation_end, a tick that stays there: no ended=" "0 session=$SUCC_S" "$RC $OUT"
+has "rotation_end, a tick that stays there: ... saying the step wasn't confirmed" "$(cat "$T/err")" "reasoning: written wasn't confirmed"
+# A refusal in an error object names its code; no state at all is no end either.
+sreset; export KOTO_STATE=rotation_end KOTO_NEXT_RC=2 KOTO_NEXT_OUT='{"error":{"code":"terminal_state"}}'
+OUT=$(srun 2>"$T/err"); RC=$?
+eq  "rotation_end, a refused tick: no ended=" "0 session=$SUCC_S" "$RC $OUT"
+has "rotation_end, a refused tick: ... naming koto's code" "$(cat "$T/err")" "koto exited 2, terminal_state"
+sreset; export KOTO_STATE=rotation_end
+OUT=$(srun 2>"$T/err"); RC=$?
+eq  "rotation_end, an empty answer: no ended=" "0 session=$SUCC_S" "$RC $OUT"
+has "rotation_end, an empty answer: ... saying the step wasn't confirmed" "$(cat "$T/err")" "reasoning: written wasn't confirmed"
+# An answer that isn't JSON is no end, and jq's reason reaches the reader.
+sreset; export KOTO_STATE=rotation_end KOTO_NEXT_OUT='not json'
+OUT=$(srun 2>"$T/err"); RC=$?
+eq  "rotation_end, an answer that isn't JSON: no ended=" "0 session=$SUCC_S" "$RC $OUT"
+has "rotation_end, an answer that isn't JSON: ... saying the step wasn't confirmed" "$(cat "$T/err")" "reasoning: written wasn't confirmed"
+has "rotation_end, an answer that isn't JSON: ... with jq's reason" "$(cat "$T/err")" "parse error"
+mv "$T/state-stored-set.kept" "$SSS"
 unset KOTO_STATE
 
 # The successor input's launch profile reaches niwa as --profile <name> when
@@ -4672,6 +4926,27 @@ OUT=$(srun 2>"$T/err"); eq "same topic: a listed dispatched row is confirmed" "0
 eq  "same topic: ... no launch" 0 "$(grep -c '^niwa dispatch' "$ST/calls.log")"
 eq  "same topic: ... no successor write" "" "$(grep -e '--successor' "$ST/calls.log")"
 eq  "same topic: ... the row as before" "dispatched plugin-system-successor-1 2026-09-26" "$(succ_row)"
+# The same at rotation_end, which is what the dispatch says to do when its last
+# step wasn't confirmed: only that step is repeated, whether koto takes it this
+# time or not. A successor that is gone from the listing isn't replaced.
+mv "$SSS" "$T/state-stored-set.kept"
+printf '#!/usr/bin/env bash\nexit 0\n' >"$SSS"
+for rc in 0 3; do
+    sreset; export SUCC_ROW="dispatched plugin-system-successor-1 2026-09-26" KOTO_STATE=rotation_end KOTO_NEXT_RC=$rc; list_s1
+    export KOTO_NEXT_OUT='{"code":"push_owed","state":"rotation_end"}' WANT="0 session=$SUCC_S"
+    [ "$rc" = 3 ] || export KOTO_NEXT_OUT='{"action":"done","state":"done_succeeded"}' WANT="0 session=$SUCC_S ended=done_succeeded"
+    OUT=$(srun 2>"$T/err"); RC=$?
+    eq  "same topic, rotation_end, the tick exits $rc: the last step is repeated" "$WANT" "$RC $(tr '\n' ' ' <<<"$OUT" | sed 's/ $//')"
+    eq  "same topic, rotation_end, the tick exits $rc: ... one tick" 1 "$(grep -c '^koto next' "$ST/calls.log")"
+    eq  "same topic, rotation_end, the tick exits $rc: ... no launch" 0 "$(grep -c '^niwa dispatch' "$ST/calls.log")"
+    eq  "same topic, rotation_end, the tick exits $rc: ... no successor write" "" "$(grep -e '--successor' "$ST/calls.log")"
+done
+has "same topic, rotation_end: ... naming the topic to run again with" "$(cat "$T/err")" "again with the same topic, plugin-system-successor-1: it repeats this step and launches nothing"
+sreset; export SUCC_ROW="dispatched plugin-system-successor-1 2026-09-26" KOTO_STATE=rotation_end
+srun >/dev/null 2>"$T/err"; eq "same topic, rotation_end: an unlisted dispatched row exits 3" 3 "$?"
+eq  "same topic, rotation_end: ... and launches nothing" 0 "$(grep -c '^niwa dispatch' "$ST/calls.log")"
+mv "$T/state-stored-set.kept" "$SSS"
+unset KOTO_STATE WANT
 # A listed dispatching row: the launch ran and its confirm didn't. The
 # settle writes dispatched, with no launch.
 sreset; export SUCC_ROW="dispatching plugin-system-successor-1 2026-09-26"; list_s1

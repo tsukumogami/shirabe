@@ -31,10 +31,10 @@
 #   - a step on a shared branch, and a session holding verification_twin_gone,
 #     resolve to local;
 #   - --resolved reads hosted-ci back, and local once the gone key is there;
-#   - --twins passes while the twin is on the default branch, fails naming the
-#     check once the remote's map drops it (after a fetch: the local
-#     remote-tracking ref is stale until then), fails when the workflow file is
-#     gone, and passes for a run that resolved local.
+#   - --twins passes while the twin is on the default branch and its job passed
+#     at the head, fails naming the check once the remote's map drops it (after
+#     a fetch: the local remote-tracking ref is stale until then), fails when
+#     the workflow file is gone, and passes for a run that resolved local.
 #
 # Usage: verification-plan_test.sh
 # Exit codes: 0 all pass, 1 any failed, 2 the harness could not run.
@@ -48,6 +48,8 @@ RV="$SCRIPT_DIR/run-verification.sh"
 # the shipped rules, and --plan reads it at the merge-base.
 LOCAL_RULES="$SCRIPT_DIR/../../../.claude/shirabe-extensions/review-level-rules.tsv"
 HOSTED_REASON="hosted twins cover every selected command"
+# shellcheck source=../../../scripts/lib/twin-gh-testlib.sh
+. "$SCRIPT_DIR/../../../scripts/lib/twin-gh-testlib.sh"
 
 PASS_COUNT=0
 FAIL_COUNT=0
@@ -368,8 +370,15 @@ git checkout -q -B twins origin/main
 change skills/a/f.txt
 plan t-run
 eq "twins: the run resolves to hosted-ci" 0 "$RC"
+# The job the run left its checks to reported at the head and passed. In this
+# suite only --twins reads gh.
+twin_gh_init "$WORKDIR/twin-gh" || exit 2
+export PATH="$WORKDIR/twin-gh/bin:$PATH"
+twin_gh_reset
+twin_gh_run 1 .github/workflows/ci.yml
+twin_gh_job 1 "gate (ubuntu-latest)"
 "$RV" --twins --session t-run >/dev/null 2>"$WORKDIR/twins.err"
-eq "twins: every twin is on the default branch: exit 0" 0 "$?"
+eq "twins: every twin is on the default branch and passed: exit 0" 0 "$?"
 "$RV" --twins --session p-untwinned >/dev/null 2>"$WORKDIR/twins.err"
 eq "twins: a run that resolved local: exit 0" 0 "$?"
 "$RV" --twins --session t-never >/dev/null 2>"$WORKDIR/twins.err"

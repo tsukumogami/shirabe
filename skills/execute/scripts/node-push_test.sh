@@ -50,6 +50,9 @@
 #   a second push                                the owned PR is adopted (no
 #     second pr create) and the node's line is not duplicated; the plain
 #     body names no head, so it is left unchanged
+#   an earlier local commit                      a commit that was only in the
+#     node's worktree is on origin after the node's push, and is recorded as
+#     the node's head; no work item is opened here
 #   the verification deferral                    a work item's child holding
 #     verification_deferral, or the run's hosted-ci reason: the new node PR's
 #     second part carries phase-6-pr.md's ## Verification section, one
@@ -376,6 +379,29 @@ push_node
 SHA3=$(git -C "$WT" rev-parse HEAD)
 [ "$RC" -eq 0 ] && [ "$(rec_node "$CT_CORE" | jq -r '"\(.head) \(.merged_head)"')" = "$SHA3 $SHA2" ] \
     && pass "a push keeps a recorded merged_head" || fail "merged_head after a push: [$(rec_node "$CT_CORE")]"
+
+# --- an earlier local commit --------------------------------------------------------
+#
+# A work item's commits stay local, and no item's own end looks for an earlier
+# item's, so the node's push is what takes them along. fresh_repo's one commit
+# stands for such a commit; no work item is opened here.
+
+np_case earlier-commit
+ct_write_db
+fresh_repo earlier-commit
+SHA1=$(git -C "$WT" rev-parse HEAD)
+[ -z "$(git -C "$REPO" ls-remote origin "refs/heads/impl/t-$CT_CORE")" ] \
+    && pass "a commit in the node's worktree is on no remote branch before the node's push" \
+    || fail "earlier-commit: the node branch is on the remote before the push"
+push_node
+if [ "$RC" -eq 0 ] && [ "$(git -C "$REPO" ls-remote origin "refs/heads/impl/t-$CT_CORE" | cut -f1)" = "$SHA1" ]; then
+    pass "the node's push takes that commit along"
+else
+    fail "earlier-commit push: rc=$RC; $(tail -3 "$CASE/stderr")"
+fi
+[ "$(rec_node "$CT_CORE" | jq -r '.head')" = "$SHA1" ] \
+    && pass "and records that commit as the node's head" \
+    || fail "earlier-commit: run/node [$(rec_node "$CT_CORE")]"
 
 # --- a recorded node with nothing owned to adopt -----------------------------------
 

@@ -1,0 +1,3 @@
+workflow: .github/workflows/check-run-evals-macos.yml
+scripts/run-evals_test.sh
+scripts/ablation/run-evals-handoff_test.sh

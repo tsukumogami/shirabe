@@ -38,6 +38,17 @@
 #                       open, without the flag, attaches the new batch and
 #                       carries: carried_questions=2, exit 0, parked keys
 #                       written, the snapshot gone.
+#   incomplete content  execute-w, whose step a's question koto refuses to
+#                       read as incomplete (a wrapped koto answers so for the
+#                       identity in $T/refused, with the reason in
+#                       $T/refused-why): failed=retire, exit 70, the
+#                       batch and both questions as they were, and stderr has
+#                       the command that withdraws the question. Once that has
+#                       run, the batch retires and carries the other one. The
+#                       same refusal for another reason is a failed read: it
+#                       stops too, and never calls the question incomplete.
+#                       So is an empty answer for the content (the reason
+#                       `empty`): no snapshot, and nothing changed.
 #   renamed             execute-v, given its tasks twice so that koto 0.59.0
 #                       and later name step a's child execute-v.a-2: its
 #                       question is carried to step a
@@ -102,6 +113,27 @@ printf '%s\n' '#!/usr/bin/env bash' \
     "if [ \"\${1:-}\" = question ] && [ \"\${2:-}\" = raise ] && [ -e \"$T/raise-fails\" ]; then echo 'raise refused by the test' >&2; exit 1; fi" \
     "exec \"$SHIRABE\" \"\$@\"" > "$T/bin/shirabe"
 chmod +x "$T/bin/shirabe"
+# koto, refusing the content of the question named in $T/refused, if any, as
+# koto refuses incomplete content, for the reason in $T/refused-why, or, when that
+# is `empty`, answering with nothing and exit 0; every other call goes to the
+# real one.
+REAL_KOTO=$(command -v koto)
+: > "$T/refused"
+echo content_mismatch > "$T/refused-why"
+cat > "$T/bin/koto" <<EOF
+#!/usr/bin/env bash
+if [ "\${1:-} \${2:-} \${3:-}" = "decisions content read" ] && [ -s "$T/refused" ]; then
+    for a in "\$@"; do
+        if [ "\$a" = "\$(cat "$T/refused")" ]; then
+            [ "\$(cat "$T/refused-why")" != empty ] || exit 0
+            printf '{"code":"invalid_decision","command":"decisions content read","field":"identity","reason":"%s"}\\n' "\$(cat "$T/refused-why")"
+            exit 2
+        fi
+    done
+fi
+exec "$REAL_KOTO" "\$@"
+EOF
+chmod +x "$T/bin/koto"
 export PATH="$T/bin:$PATH"
 
 # --- the plugin tree: the branch's scripts, a stand-in execute.md ----------------
@@ -215,7 +247,7 @@ FIXREPO="$T/repo"
 mkdir -p "$FIXREPO/docs/plans"
 (cd "$FIXREPO" && git init -q . && git config user.email t@example.com && git config user.name t \
     && git commit -q --allow-empty -m init) > /dev/null 2>&1
-for s in t u v fresh; do
+for s in t u v w fresh; do
     printf -- '---\nschema: plan/v1\nstatus: Active\nexecution_mode: single-pr\n---\n\n# PLAN: %s\n' "$s" \
         > "$FIXREPO/docs/plans/PLAN-$s.md"
 done
@@ -421,6 +453,62 @@ if [ ! -e "$SHIRABE_STATE_DIR/execute-carry/execute-u.retire.json" ]; then
 else
     fail "resumed: the snapshot is left behind"
 fi
+
+# --- a question whose stored content koto refuses as incomplete ---------------------------------
+
+stall w || finish
+submit execute-w.c '{"r":"ok"}'
+koto next execute-w --no-cleanup > /dev/null 2>&1
+printf '%s' "$QA" > "$T/refused"
+echo another_reason > "$T/refused-why"
+open '["docs/plans/PLAN-w.md","--retire-stalled"]'
+eq "refused for another reason: exit 70, failed=retire" "70 failed=retire" "$RC $OUT"
+case "$ERR" in
+    *"is incomplete"*) fail "refused for another reason: stderr calls the question incomplete: [$ERR]" ;;
+    *"could not read the content of $QA"*) pass "refused for another reason: stderr says the content could not be read" ;;
+    *) fail "refused for another reason: stderr does not name the failed read: [$ERR]" ;;
+esac
+eq "refused for another reason: the batch is still live at spawn_and_await" spawn_and_await "$(state execute-w)"
+echo empty > "$T/refused-why"
+open '["docs/plans/PLAN-w.md","--retire-stalled"]'
+eq "an empty answer: exit 70, failed=retire" "70 failed=retire" "$RC $OUT"
+case "$ERR" in
+    *"could not read the content of $QA"*"nothing was changed"*) pass "an empty answer: stderr says the content could not be read and nothing was changed" ;;
+    *) fail "an empty answer: stderr does not name the failed read: [$ERR]" ;;
+esac
+if [ ! -e "$SHIRABE_STATE_DIR/execute-carry/execute-w.retire.json" ]; then
+    pass "an empty answer: no snapshot is written"
+else
+    fail "an empty answer: a snapshot was written"
+fi
+eq "an empty answer: the batch is still live at spawn_and_await" spawn_and_await "$(state execute-w)"
+eq "an empty answer: both questions are still open" "true true" "$(question_open "$QA") $(question_open "$QB")"
+echo content_mismatch > "$T/refused-why"
+open '["docs/plans/PLAN-w.md","--retire-stalled"]'
+eq "incomplete: exit 70" 70 "$RC"
+eq "incomplete: failed=retire, and nothing else on stdout" "failed=retire" "$OUT"
+case "$ERR" in
+    *"$QA is incomplete"*"Steps it holds: a."*"shirabe question withdraw $QA --in execute-w.a"*) pass "incomplete: stderr names the question, its step and the command that withdraws it" ;;
+    *) fail "incomplete: stderr does not say what to do about $QA: [$ERR]" ;;
+esac
+case "$ERR" in
+    *"nothing was changed"*) pass "incomplete: stderr says nothing was changed" ;;
+    *) fail "incomplete: stderr does not say nothing was changed: [$ERR]" ;;
+esac
+if [ ! -e "$SHIRABE_STATE_DIR/execute-carry/execute-w.retire.json" ]; then
+    pass "incomplete: no snapshot is written"
+else
+    fail "incomplete: a snapshot was written"
+fi
+eq "incomplete: the batch is still live at spawn_and_await" spawn_and_await "$(state execute-w)"
+eq "incomplete: both questions are still open" "true true" "$(question_open "$QA") $(question_open "$QB")"
+shirabe question withdraw "$QA" --in execute-w.a --reason 'incomplete question' > "$T/withdraw.out" 2>&1 \
+    || fail "incomplete: the command stderr names fails: $(cat "$T/withdraw.out")"
+open '["docs/plans/PLAN-w.md","--retire-stalled"]'
+eq "incomplete: once it is withdrawn, exit 0" 0 "$RC"
+has_line "incomplete: and the batch is replaced" "opened=replaced" "$OUT"
+has_line "incomplete: and the other question is carried" "carried_questions=1" "$OUT"
+: > "$T/refused"
 
 # --- a step whose child koto named otherwise ----------------------------------------------------
 

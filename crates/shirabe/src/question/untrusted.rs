@@ -37,19 +37,23 @@ pub fn text(s: &str) -> String {
             cut = true;
             break;
         }
-        if c.is_control() || is_format(c) {
-            out.push_str(&format!("\\u{{{:x}}}", c as u32));
-        } else if MARKUP.contains(&c) {
-            out.push('\\');
-            out.push(c);
-        } else {
-            out.push(c);
-        }
+        push_escaped(&mut out, c);
     }
     if cut {
         out.push_str(TRUNCATED);
     }
     out
+}
+
+fn push_escaped(out: &mut String, c: char) {
+    if c.is_control() || is_format(c) {
+        out.push_str(&format!("\\u{{{:x}}}", c as u32));
+    } else if MARKUP.contains(&c) {
+        out.push('\\');
+        out.push(c);
+    } else {
+        out.push(c);
+    }
 }
 
 /// A name from another session (an identity, a session or anchor name, a
@@ -89,6 +93,24 @@ pub fn value(v: &Value) -> Value {
         Value::Array(a) => Value::Array(a.iter().map(value).collect()),
         Value::Object(m) => Value::Object(m.iter().map(|(k, v)| (text(k), value(v))).collect()),
         other => other.clone(),
+    }
+}
+
+/// Put every app name in `v` (a `program` key, at any depth) through the same
+/// text check as the other text: koto takes that name on the app's word.
+pub fn programs(v: &mut Value) {
+    match v {
+        Value::Array(a) => a.iter_mut().for_each(programs),
+        Value::Object(m) => {
+            for (k, x) in m.iter_mut() {
+                if k == "program" {
+                    *x = value(x);
+                } else {
+                    programs(x);
+                }
+            }
+        }
+        _ => {}
     }
 }
 
@@ -132,6 +154,24 @@ mod tests {
         assert_eq!(s.chars().count(), MAX_CHARS + TRUNCATED.chars().count());
         // Exactly the cap is not cut.
         assert!(!text(&"y".repeat(MAX_CHARS)).ends_with(TRUNCATED));
+    }
+
+    #[test]
+    fn an_app_name_is_made_safe_at_any_depth_and_nothing_else_changes() {
+        let mut v = serde_json::json!({
+            "program": "a*b", "text": "c*d",
+            "decider": {"program": "e\nf", "handle": "g*h"},
+            "entries": [{"program": null}, {"program": "plain-app"}],
+        });
+        programs(&mut v);
+        assert_eq!(
+            v,
+            serde_json::json!({
+                "program": "a\\*b", "text": "c*d",
+                "decider": {"program": "e\\u{a}f", "handle": "g*h"},
+                "entries": [{"program": null}, {"program": "plain-app"}],
+            })
+        );
     }
 
     #[test]

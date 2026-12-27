@@ -147,6 +147,10 @@ eq "escalation: a null question list from pending stops it with exit 2" 2 "$RC"
 eq "  ... and renders nothing" "" "$(calls render)"
 case "$(cat "$T/err")" in *TREE-UNREAD-MARK*"couldn't read what waits on the owner"*) ok "  ... naming pending's tree_error and why it stopped" ;;
     *) bad "  ... naming pending's tree_error and why it stopped" "$(cat "$T/err")" ;; esac
+# The same with what this machine's store holds listed beside the null lists.
+PENDING='{"questions":null,"needs":null,"store":{"questions":[],"needs":[]},"listing":"partial","unread":["tree"],"tree_unread":null,"tree_error":{"code":"koto_timeout","message":"TREE-UNREAD-MARK"},"v":1}'
+case_run "[$(HELD 3 "$QA"), $(HELD 4 "$QB")]" "escalate 3" escalate escalation
+eq "escalation: a null list beside a store read stops it with exit 2, rendering nothing" "2|" "$RC|$(calls render)"
 PENDING=
 
 refused() { # refused <name> <entry-json-array> <token> <state> <kind> [reports-to]
@@ -199,6 +203,12 @@ PRE_IDS=
 PRE_IDS="$QA $QB" RT_ROW="director at coord-lead"
 case_run "[$(HELD 3 "$QA" '.target = "coordinator director"'), $(HELD 4 "$QB" '.target = "coordinator director"')]" "escalate 3" escalate escalation
 eq "escalation: to the coordinator the reports-to row names, with no REPORTS_TO" "0 message" "$RC $(word)"
+# An empty answer for the Run section is a failed read (shirabe#2726), not a
+# missing row that leaves the seat the run opened with.
+: > "$KOTO_STORE/context/$S/record/run"
+OUT=$(bash "$R" --session "$S" --state escalate --kind escalation 2>"$T/err")
+eq "escalation: an empty Run section is a failed read, exit 2, no verdict" "2 " "$? $OUT"
+grep -qF "cannot read the record's Run section: koto gave an empty answer" "$T/err" && ok "  ... and says so" || bad "  ... and says so" "$(cat "$T/err")"
 PRE_IDS= RT_ROW=
 
 # An old-style escalation: an entry held by no question identity, escalated in
@@ -325,6 +335,21 @@ PRE_IDS=$QA
 case_run "[$(HELD 3 "$QA"), $SETTLED_W]" "escalate 3" escalate escalation
 eq "read: --read of an entry held by a question carries koto's content as it holds it" "$(printf '%s' "$CONTENT" | jq -cS .)" \
     "$(bash "$HERE/state-decision.sh" --session "$S" --read 3 | jq -cS .content)"
+: > "$(KD content-refused)/$(qkey "$QA")"
+eq "read: --read of an entry whose content koto refuses as incomplete says so" "3|null|its stored content does not hash to its packet" \
+    "$(bash "$HERE/state-decision.sh" --session "$S" --read 3 | jq -r '"\(.decision)|\(.content)|\(.incomplete)"')"
+echo another_reason > "$(KD content-refused)/$(qkey "$QA")"
+OUT=$(bash "$HERE/state-decision.sh" --session "$S" --read 3 2>"$T/err"); RC=$?
+eq "read: --read of an entry whose content koto refuses for another reason is a failed read" "2|" "$RC|$OUT"
+case "$(cat "$T/err")" in *"cannot read koto (decisions content)"*) ok "  ... and says so" ;; *) bad "  ... and says so" "$(cat "$T/err")" ;; esac
+rm -rf "$KOTO_STORE/decisions/content-refused"
+for blank in '' ' \n'; do
+    printf "$blank" > "$(KD content)/$(qkey "$QA").json"
+    OUT=$(bash "$HERE/state-decision.sh" --session "$S" --read 3 2>"$T/err"); RC=$?
+    eq "read: --read of an entry whose content koto answers with '$blank' is a failed read" "2|" "$RC|$OUT"
+    case "$(cat "$T/err")" in *"koto gave an empty answer for the content of $QA"*"cannot read koto (decisions content)"*) ok "  ... and says so" ;; *) bad "  ... and says so" "$(cat "$T/err")" ;; esac
+done
+printf '%s' "$CONTENT" > "$(KD content)/$(qkey "$QA").json"
 eq "read: --read of an entry with no identity carries no content" null "$(bash "$HERE/state-decision.sh" --session "$S" --read 4 | jq -c .content)"
 eq "read: --list prints the section" '10 3,4' \
     "$(bash "$HERE/state-decision.sh" --session "$S" --list | jq -r '"\(.next) \([.entries[].decision] | join(","))"')"

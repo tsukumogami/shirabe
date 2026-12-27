@@ -70,7 +70,7 @@
 # the PR body is checked against the same re-run lines, in the same shape, as
 # a standalone run's (skills/work-on/references/phases/phase-6-pr.md):
 #
-#   Re-run attempt <n> at `<head>`: `<id>` failed; reason `<reason>`; attempt <n+1> passed.
+#   Re-run attempt <n> at `<head>`: `<id>` failed; reason `<reason>`; attempt <n+1> passed[, `<id>` skipped].
 #
 # Unlike the deferral record, the workflow-content setting doesn't change
 # this: under omit as under include the lines must be there.

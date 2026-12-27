@@ -8,7 +8,7 @@ mod question_support;
 
 use std::path::{Path, PathBuf};
 
-use question_support::{good, item, json, stored_of, Standin};
+use question_support::{good, header, item, json, stored_of, Broken, Standin};
 use serde_json::{json, Value};
 
 const HID: &str = "harness-one";
@@ -935,6 +935,7 @@ fn the_need_prompt_refuses_a_decision_question_and_one_not_for_the_owner() {
 #[test]
 fn an_answer_whose_in_names_the_raiser_records_in_the_harness_anchor() {
     let s = Standin::new();
+    s.picked_in(HID);
     s.serve("solo", "000000000001", &stored_of(&good()), "");
     let anchor = format!("anchor-{HID}");
     s.write(
@@ -1071,6 +1072,7 @@ fn cleanups(s: &Standin) -> Vec<String> {
 
 /// `answer` for a served question raised by solo, in harness session HID.
 fn answer_from_harness(s: &Standin) -> assert_cmd::Command {
+    s.picked_in(HID);
     s.serve("solo", "000000000001", &stored_of(&good()), "");
     let mut c = s.cmd(&[
         "answer",
@@ -1082,6 +1084,132 @@ fn answer_from_harness(s: &Standin) -> assert_cmd::Command {
     ]);
     c.env("CLAUDE_CODE_SESSION_ID", HID);
     c
+}
+
+/// `answer` in harness session HID for a question `raiser` raised, with koto
+/// refusing the write on `field` with `sentence`. The anchor is there already.
+fn answer_refused(raiser: &str, field: &str, sentence: &str) -> (String, Value, Standin) {
+    answer_refused_to(&good(), raiser, field, sentence)
+}
+
+/// `answer_refused` for a question with `content`.
+fn answer_refused_to(
+    content: &Value,
+    raiser: &str,
+    field: &str,
+    sentence: &str,
+) -> (String, Value, Standin) {
+    let s = Standin::new();
+    attempt(&s, &[]).assert().success();
+    s.picked_in(HID);
+    let identity = s.serve(raiser, "000000000001", &stored_of(content), "");
+    s.write(
+        "fail",
+        format!("decisions answer|invalid_decision|{sentence}|{field}\n"),
+    );
+    let out = s
+        .cmd(&["answer", &identity, "--call", "toolu_1", "--position", "1"])
+        .env("CLAUDE_CODE_SESSION_ID", HID)
+        .assert()
+        .code(4)
+        .get_output()
+        .clone();
+    (identity, json(&out.stdout)["error"].clone(), s)
+}
+
+#[test]
+fn an_answer_refused_in_the_session_that_asked_says_where_the_owner_can_answer() {
+    let anchor = format!("anchor-{HID}");
+    // koto's words are printed and never decide, so a reworded refusal reads
+    // the same.
+    for sentence in [
+        "an answer is recorded in the session it is given in, never in the asker's",
+        "koto says it another way",
+    ] {
+        let (identity, e, s) = answer_refused(&anchor, "in", sentence);
+        let msg = e["message"].as_str().unwrap();
+        assert!(msg.contains(sentence), "{e}");
+        assert!(msg.contains("not recorded"), "{e}");
+        assert!(msg.contains("still open"), "{e}");
+        let next = e["next"].as_str().unwrap();
+        assert!(next.contains("another session"), "{e}");
+        for command in ["render", "answer"] {
+            let line = format!("`shirabe question {command} {identity}`");
+            assert!(next.contains(&line), "{e}");
+        }
+        assert!(e.get("kept").is_none(), "{e}");
+        assert!(cleanups(&s).is_empty(), "{:?}", s.log());
+    }
+}
+
+#[test]
+fn a_refused_answer_to_a_need_names_the_command_that_prompts_a_need() {
+    let mut need = good();
+    let o = need.as_object_mut().unwrap();
+    o.remove("options");
+    o.insert("need".into(), json!("credential"));
+    o.insert("needed".into(), json!("A deploy token for staging."));
+    let (identity, e, _) =
+        answer_refused_to(&need, &format!("anchor-{HID}"), "in", "koto refuses it");
+    let next = e["next"].as_str().unwrap();
+    assert!(
+        next.contains(&format!("`shirabe question render --need {identity}`")),
+        "{e}"
+    );
+    assert!(
+        !next.contains(&format!("render {identity}")),
+        "a need named without --need has no prompt: {e}"
+    );
+}
+
+/// The words a need is told apart by can't be read when its stored content is
+/// incomplete, so the hint names `render`, whether koto refuses to print that
+/// content or shirabe finds it.
+#[test]
+fn a_refused_answer_to_a_need_with_incomplete_content_still_says_where_to_answer() {
+    let mut need = good();
+    let o = need.as_object_mut().unwrap();
+    o.remove("options");
+    o.insert("need".into(), json!("credential"));
+    o.insert("needed".into(), json!("A deploy token for staging."));
+    for how in [Broken::FoundHere, Broken::Refused] {
+        let s = Standin::new();
+        attempt(&s, &[]).assert().success();
+        s.picked_in(HID);
+        let raiser = format!("anchor-{HID}");
+        let identity = s.serve(&raiser, "000000000001", &stored_of(&need), "");
+        s.write(
+            "fail",
+            "decisions answer|invalid_decision|koto refuses it|in\n",
+        );
+        s.break_content(&identity, how);
+        let out = s
+            .cmd(&["answer", &identity, "--call", "toolu_1", "--position", "1"])
+            .env("CLAUDE_CODE_SESSION_ID", HID)
+            .assert()
+            .code(4)
+            .get_output()
+            .clone();
+        let e = json(&out.stdout)["error"].clone();
+        let next = e["next"].as_str().unwrap_or_else(|| panic!("{how:?}: {e}"));
+        assert!(
+            next.contains(&format!("`shirabe question render {identity}`")),
+            "{how:?}: {e}"
+        );
+    }
+}
+
+#[test]
+fn any_other_refusal_of_an_answer_prints_as_koto_gave_it() {
+    let anchor = format!("anchor-{HID}");
+    // In the session that asked, on another field; and on that field, in a
+    // session that didn't ask.
+    for (raiser, field) in [(anchor.as_str(), "by"), ("solo", "in")] {
+        let (_, e, _) = answer_refused(raiser, field, "koto refuses it");
+        assert_eq!(e["message"], json!("koto refused: koto refuses it"), "{e}");
+        assert_eq!(e["field"], json!(field), "{e}");
+        assert!(e.get("next").is_none(), "{e}");
+    }
 }
 
 /// `settle --what` of a relayed claim, in harness session HID.
@@ -1292,7 +1420,9 @@ fn refusing_question(s: &Standin) -> String {
     identity
 }
 
-fn answer_pick(s: &Standin, identity: &str) -> assert_cmd::Command {
+/// `answer` for the question at `position` of the prompt in this harness
+/// session's record.
+fn answer_at(s: &Standin, identity: &str, position: &str) -> assert_cmd::Command {
     let mut c = s.cmd(&[
         "answer",
         identity,
@@ -1301,10 +1431,31 @@ fn answer_pick(s: &Standin, identity: &str) -> assert_cmd::Command {
         "--call",
         "toolu_1",
         "--position",
-        "1",
+        position,
     ]);
     c.env("CLAUDE_CODE_SESSION_ID", HID);
     c
+}
+
+/// What the question tool returns for a prompt of `questions` with `answers`.
+fn result_of(questions: &[&str], answers: Value) -> Value {
+    let asked: Vec<Value> = questions.iter().map(|q| json!({"question": q})).collect();
+    json!({"questions": asked, "answers": answers})
+}
+
+/// `answer` for a prompt of one question that got `reply`.
+fn answer_with(s: &Standin, identity: &str, reply: &str) -> assert_cmd::Command {
+    let asked = ["Which store?"];
+    s.replied_in(
+        HID,
+        &asked,
+        result_of(&asked, json!({"Which store?": reply})),
+    );
+    answer_at(s, identity, "1")
+}
+
+fn answer_pick(s: &Standin, identity: &str) -> assert_cmd::Command {
+    answer_with(s, identity, "Postgres")
 }
 
 fn answers(s: &Standin) -> usize {
@@ -1368,7 +1519,9 @@ fn a_pointer_an_earlier_answer_already_cites_keeps_nothing() {
         .code(4)
         .get_output()
         .clone();
-    assert!(json(&out.stdout)["error"].get("kept").is_none());
+    let e = json(&out.stdout)["error"].clone();
+    assert!(e.get("kept").is_none(), "{e}");
+    assert_eq!(e["cause_kind"], json!("refused"), "{e}");
     std::fs::remove_file(s.data.join("fail")).unwrap();
     s.write(
         "show-answer.json",
@@ -1439,12 +1592,110 @@ fn render_and_pending_list_a_kept_answer_and_never_prompt_it() {
     );
 }
 
+/// The walk to a kept answer's root is a koto call for each dispatcher, so it
+/// runs in the time the listing's reads share: 4 seconds here, against a walk
+/// of 10. The answer is still listed, with its root unknown.
 #[test]
-fn only_the_root_of_the_tree_relays_a_kept_answer() {
+fn a_kept_answers_root_is_looked_for_only_in_the_listings_time() {
     let s = Standin::new();
     let identity = refusing_question(&s);
     answer_pick(&s, &identity).assert().code(4);
     std::fs::remove_file(s.data.join("fail")).unwrap();
+    let run = |n: usize| match n {
+        0 => "solo".to_string(),
+        n => format!("up-{n}"),
+    };
+    for n in 0..10 {
+        s.write(
+            &format!("origin/{}", run(n)),
+            json!({"session": run(n), "via": null, "origin": {"state": "dispatched", "dispatcher": run(n + 1)}}).to_string(),
+        );
+    }
+    s.fleet_koto();
+    s.fleet(
+        None,
+        &[item(&identity, "solo", "this-host", "person:owner")],
+        &[],
+    );
+    s.write("slow", "session origin|1\n");
+    let commands: [&[&str]; 2] = [
+        &["pending", "--in", "solo"],
+        &["render", "--person", "owner", "--in", "solo"],
+    ];
+    for args in commands {
+        let before = s.log().len();
+        let out = s
+            .cmd(args)
+            .env("CLAUDE_CODE_SESSION_ID", HID)
+            .env("SHIRABE_KOTO_CALL_TIMEOUT", "2")
+            .assert()
+            .success()
+            .get_output()
+            .clone();
+        let j = json(&out.stdout);
+        let kept = j["kept"].as_array().unwrap();
+        assert_eq!(kept.len(), 1, "{j}");
+        assert_eq!(kept[0]["identity"], json!(identity), "{j}");
+        assert_eq!(kept[0]["root"], Value::Null, "{j}");
+        assert_eq!(kept[0]["relay_command"], Value::Null, "{j}");
+        let walked = s.log()[before..]
+            .iter()
+            .filter(|l| l.starts_with("session origin"))
+            .count();
+        assert!(walked < 10, "{args:?} walked {walked} dispatchers");
+    }
+}
+
+/// The notes on what each question is about are what a listing can do
+/// without, so a kept answer's root is read before them.
+#[test]
+fn a_kept_answers_root_is_read_before_the_notes() {
+    let s = Standin::new();
+    let identity = refusing_question(&s);
+    answer_pick(&s, &identity).assert().code(4);
+    std::fs::remove_file(s.data.join("fail")).unwrap();
+    let open = s.serve("other", "000000000004", &stored_of(&good()), "");
+    s.fleet_koto();
+    s.fleet(
+        None,
+        &[
+            item(&identity, "solo", "this-host", "person:owner"),
+            item(&open, "other", "this-host", "person:owner"),
+        ],
+        &[],
+    );
+    let commands: [&[&str]; 2] = [
+        &["pending", "--in", "solo"],
+        &["render", "--person", "owner", "--in", "solo"],
+    ];
+    for args in commands {
+        let before = s.log().len();
+        let out = s
+            .cmd(args)
+            .env("CLAUDE_CODE_SESSION_ID", HID)
+            .assert()
+            .success()
+            .get_output()
+            .clone();
+        let j = json(&out.stdout);
+        assert_eq!(j["kept"][0]["root"], json!("solo"), "{j}");
+        let log = s.log()[before..].to_vec();
+        let root = log
+            .iter()
+            .rposition(|l| l.starts_with("session origin solo"))
+            .unwrap_or_else(|| panic!("{args:?} read no origin: {log:#?}"));
+        let note = log
+            .iter()
+            .rposition(|l| l.starts_with("decisions list other"))
+            .unwrap_or_else(|| panic!("{args:?} read no note: {log:#?}"));
+        assert!(root < note, "{args:?}: {log:#?}");
+    }
+}
+
+#[test]
+fn only_the_root_of_the_tree_relays_a_kept_answer() {
+    let s = Standin::new();
+    let identity = kept_pick(&s, Some("Postgres"));
     // solo was dispatched by worker, and worker by manager, the root.
     for (child, parent) in [("solo", "worker"), ("worker", "manager")] {
         s.write(
@@ -1525,6 +1776,10 @@ fn only_the_root_of_the_tree_relays_a_kept_answer() {
         "{settle:?}"
     );
     assert!(settle[0].contains("--by session"), "{settle:?}");
+    assert!(
+        settle[0].contains("Postgres (the owner's answer in the question prompt on"),
+        "{settle:?}"
+    );
 
     // The kept answer is spent: relaying again finds nothing to relay.
     let out = s
@@ -1535,6 +1790,585 @@ fn only_the_root_of_the_tree_relays_a_kept_answer() {
         .get_output()
         .clone();
     assert_eq!(json(&out.stdout)["error"]["field"], json!("kept"));
+}
+
+/// The file shirabe keeps the owner's answer to `identity` in.
+fn kept_file(s: &Standin, identity: &str) -> PathBuf {
+    s.root
+        .join("state/shirabe/kept-answers")
+        .join(format!("{}.json", identity.replace('/', "+")))
+}
+
+/// A pick koto refused and shirabe kept, whose reply reads `reply` (`None`:
+/// an entry an earlier version kept with no reply), with koto taking answers
+/// again and this harness session holding solo, the root.
+fn kept_pick(s: &Standin, reply: Option<&str>) -> String {
+    let identity = refusing_question(s);
+    answer_pick(s, &identity).assert().code(4);
+    std::fs::remove_file(s.data.join("fail")).unwrap();
+    let path = kept_file(s, &identity);
+    let mut k = json(&std::fs::read(&path).unwrap());
+    assert_eq!(k["reply"], json!("Postgres"), "{k}");
+    k["reply"] = json!(reply);
+    std::fs::write(&path, k.to_string()).unwrap();
+    listed_anchor(s);
+    holds(s, &["solo"]);
+    s.fleet_koto();
+    s.fleet(
+        None,
+        &[item(&identity, "solo", "this-host", "person:owner")],
+        &[],
+    );
+    identity
+}
+
+fn relay(s: &Standin, identity: &str) -> assert_cmd::Command {
+    let mut c = s.cmd(&["answer", identity, "--relayed", "--in", "solo"]);
+    c.env("CLAUDE_CODE_SESSION_ID", HID);
+    c
+}
+
+fn error_of(c: &mut assert_cmd::Command, code: i32) -> Value {
+    let out = c.assert().code(code).get_output().clone();
+    json(&out.stdout)["error"].clone()
+}
+
+fn settles(s: &Standin) -> usize {
+    s.writes()
+        .iter()
+        .filter(|l| l.starts_with("decisions settle-on-intent"))
+        .count()
+}
+
+/// The question is put to the owner again, and their answer is recorded.
+fn asked_again_and_answered(s: &Standin, identity: &str) {
+    let run = |args: &[&str]| {
+        let out = s
+            .cmd(args)
+            .env("CLAUDE_CODE_SESSION_ID", HID)
+            .assert()
+            .success()
+            .get_output()
+            .clone();
+        json(&out.stdout)
+    };
+    let j = run(&["pending", "--in", "solo"]);
+    assert_eq!(j["kept"], json!([]), "{j}");
+    assert_eq!(j["questions"][0]["identity"], json!(identity), "{j}");
+    let j = run(&["render", "--person", "owner", "--in", "solo"]);
+    assert_eq!(j["prompts"].as_array().unwrap().len(), 1, "{j}");
+    let j = run(&["render", identity]);
+    assert_eq!(j["prompts"].as_array().unwrap().len(), 1, "{j}");
+    s.write(
+        "show-answer.json",
+        json!({"v": 1, "id": "000000000009", "session": "solo", "reading": "verified", "decision": {"text": "Postgres"}}).to_string(),
+    );
+    answer_pick(s, identity).assert().success();
+    assert!(!kept_file(s, identity).exists());
+}
+
+/// koto stores a settle by a session that isn't a root of the tree it
+/// recorded the question in, and doesn't count it.
+#[test]
+fn a_relay_koto_does_not_count_keeps_the_answer_and_the_owner_can_answer() {
+    let s = Standin::new();
+    let identity = kept_pick(&s, Some("Postgres"));
+    s.write("counts", "false");
+    let e = error_of(&mut relay(&s, &identity), 5);
+    assert_eq!(e["code"], json!("not_counted"), "{e}");
+    assert_eq!(e["reason"], json!("writer_not_allowed"), "{e}");
+    assert!(
+        e["message"]
+            .as_str()
+            .unwrap()
+            .contains("The answer stays kept."),
+        "{e}"
+    );
+    // The way out: the prompt first, then a typed reply and when it counts.
+    let msg = e["message"].as_str().unwrap();
+    let at = |what: &str| msg.find(what).unwrap_or_else(|| panic!("{what}: {msg}"));
+    assert!(
+        at("in the question prompt") < at("`answer --typed`"),
+        "{msg}"
+    );
+    assert!(
+        at("a turn they typed themselves") < at("named the question's header"),
+        "{msg}"
+    );
+    assert_eq!(settles(&s), 1);
+    let k = json(&std::fs::read(kept_file(&s, &identity)).unwrap());
+    assert_eq!(k["reply"], json!("Postgres"), "{k}");
+    asked_again_and_answered(&s, &identity);
+}
+
+/// The kept answer is still there for a relay koto counts.
+#[test]
+fn a_relay_after_one_that_did_not_count_closes_the_question() {
+    let s = Standin::new();
+    let identity = kept_pick(&s, Some("Postgres"));
+    s.write("counts", "false");
+    relay(&s, &identity).assert().code(5);
+    std::fs::remove_file(s.data.join("counts")).unwrap();
+    relay(&s, &identity).assert().success();
+    assert!(!kept_file(&s, &identity).exists());
+}
+
+/// Whether koto counted the settle isn't known, so the question may be
+/// closed: the answer stays kept, and the owner isn't asked again.
+#[test]
+fn a_relay_whose_count_cannot_be_read_keeps_the_answer() {
+    let s = Standin::new();
+    let identity = kept_pick(&s, Some("Postgres"));
+    s.write("counts", "none");
+    let e = error_of(&mut relay(&s, &identity), 7);
+    assert_eq!(e["code"], json!("count_unread"), "{e}");
+    assert!(kept_file(&s, &identity).exists());
+    let e = error_of(&mut answer_pick(&s, &identity), 1);
+    assert_eq!(e["field"], json!("kept"), "{e}");
+}
+
+/// A question that got no reply in the prompt stays open, whatever is why:
+/// left out beside one that was answered, the whole prompt denied, a result
+/// with no `answers` map, or an empty reply. With no reply, nothing is kept.
+#[test]
+fn a_question_with_no_reply_stays_open_and_nothing_is_kept() {
+    let asked = ["Which store?", "Which region?"];
+    let cases = [
+        result_of(&asked, json!({"Which region?": "Postgres"})),
+        json!("User rejected tool use"),
+        json!({"questions": [{"question": "Which store?"}, {"question": "Which region?"}]}),
+        result_of(&asked, json!({"Which store?": " "})),
+    ];
+    for result in cases {
+        let s = Standin::new();
+        let identity = refusing_question(&s);
+        s.replied_in(HID, &asked, result.clone());
+        let e = error_of(&mut answer_at(&s, &identity, "1"), 4);
+        assert_eq!(e["code"], json!("prompt_unverified"), "{result}: {e}");
+        // No retry records it, so a caller that retries has to stop.
+        assert_eq!(e["cause_kind"], json!("refused"), "{result}: {e}");
+        for field in ["kept", "root", "relay_command"] {
+            assert!(e.get(field).is_none(), "{result}: {e}");
+        }
+        let msg = e["message"].as_str().unwrap();
+        assert!(msg.contains("No reply to"), "{result}: {msg}");
+        assert!(msg.contains("still open"), "{result}: {msg}");
+        assert!(!kept_file(&s, &identity).exists(), "{result}");
+        std::fs::remove_file(s.data.join("fail")).unwrap();
+        listed_anchor(&s);
+        holds(&s, &["solo"]);
+        s.fleet_koto();
+        s.fleet(
+            None,
+            &[item(&identity, "solo", "this-host", "person:owner")],
+            &[],
+        );
+        let e = error_of(&mut relay(&s, &identity), 1);
+        assert_eq!(e["field"], json!("kept"), "{result}: {e}");
+        assert_eq!(settles(&s), 0, "{result}: {:?}", s.writes());
+        asked_again_and_answered(&s, &identity);
+    }
+}
+
+/// An entry an earlier version kept with no reply doesn't hide its question:
+/// it is listed, rendered and answered with no relay before it.
+#[test]
+fn an_entry_kept_with_no_reply_does_not_block_its_question() {
+    for reply in [None, Some(" ")] {
+        let s = Standin::new();
+        let identity = kept_pick(&s, reply);
+        asked_again_and_answered(&s, &identity);
+    }
+}
+
+/// Relaying such an entry would record an answer nobody gave.
+#[test]
+fn an_entry_kept_with_no_reply_is_not_relayed() {
+    for reply in [None, Some(" ")] {
+        let s = Standin::new();
+        let identity = kept_pick(&s, reply);
+        let e = error_of(&mut relay(&s, &identity), 1);
+        assert_eq!(e["field"], json!("reply"), "{e}");
+        assert_eq!(settles(&s), 0, "{:?}", s.writes());
+        asked_again_and_answered(&s, &identity);
+    }
+}
+
+/// The question tool keys its replies by the question's text, so two
+/// questions with the same text share one, and it can't be told whose it is.
+#[test]
+fn two_questions_with_the_same_text_in_one_prompt_keep_nothing() {
+    let asked = ["Which store?", "Which region?", "Which store?"];
+    let result = result_of(
+        &asked,
+        json!({"Which store?": "Postgres", "Which region?": "Postgres"}),
+    );
+    for position in ["1", "3"] {
+        let s = Standin::new();
+        let identity = kept_pick(&s, Some("Postgres"));
+        std::fs::remove_file(kept_file(&s, &identity)).unwrap();
+        s.replied_in(HID, &asked, result.clone());
+        let before = answers(&s);
+        let e = error_of(&mut answer_at(&s, &identity, position), 1);
+        assert_eq!(e["field"], json!("same_text"), "{e}");
+        assert_eq!(e["cause_kind"], json!("refused"), "{e}");
+        assert_eq!(e["identity"], json!(identity), "{e}");
+        let msg = e["message"].as_str().unwrap();
+        assert!(msg.contains("one at a time"), "{msg}");
+        assert!(msg.contains("still open"), "{msg}");
+        // Nor is the shared reply printed as this question's.
+        assert!(!e.to_string().contains("Postgres"), "{e}");
+        assert_eq!(answers(&s), before, "koto was asked: {:?}", s.writes());
+        assert!(!kept_file(&s, &identity).exists());
+        asked_again_and_answered(&s, &identity);
+    }
+
+    // The question between them has a text of its own.
+    let s = Standin::new();
+    let identity = refusing_question(&s);
+    s.replied_in(HID, &asked, result);
+    let e = error_of(&mut answer_at(&s, &identity, "2"), 4);
+    assert_eq!(e["kept"]["reply"], json!("Postgres"), "{e}");
+}
+
+/// An earlier version kept the shared reply for both. Its relay is refused,
+/// and the question is the owner's again.
+#[test]
+fn a_reply_kept_from_two_questions_with_the_same_text_is_not_relayed() {
+    let s = Standin::new();
+    let identity = kept_pick(&s, Some("Postgres"));
+    let asked = ["Which store?", "Which store?"];
+    s.replied_in(
+        HID,
+        &asked,
+        result_of(&asked, json!({"Which store?": "Postgres"})),
+    );
+    let e = error_of(&mut relay(&s, &identity), 1);
+    assert_eq!(e["field"], json!("same_text"), "{e}");
+    assert!(
+        e["message"].as_str().unwrap().contains("one at a time"),
+        "{e}"
+    );
+    assert_eq!(settles(&s), 0, "{:?}", s.writes());
+    asked_again_and_answered(&s, &identity);
+}
+
+/// Give the prompt in this harness session's record `headers`, by position.
+fn headed(s: &Standin, headers: &[&str]) {
+    let path = s
+        .root
+        .join(format!("account/.claude/projects/p/{HID}.jsonl"));
+    let mut rows: Vec<Value> = std::fs::read_to_string(&path)
+        .unwrap()
+        .lines()
+        .map(|l| json(l.as_bytes()))
+        .collect();
+    for (i, h) in headers.iter().enumerate() {
+        rows[1]["message"]["content"][0]["input"]["questions"][i]["header"] = json!(h);
+    }
+    let text: String = rows.iter().map(|r| format!("{r}\n")).collect();
+    std::fs::write(&path, text).unwrap();
+}
+
+/// A prompt whose header isn't this question's was put for another one, and
+/// its reply is that one's, whatever koto would refuse it for: koto looks at
+/// the time and other things before it looks at the header.
+#[test]
+fn a_pick_from_another_questions_prompt_is_not_kept() {
+    let asked = ["Which store?", "Which region?"];
+    let s = Standin::new();
+    let identity = kept_pick(&s, Some("Postgres"));
+    std::fs::remove_file(kept_file(&s, &identity)).unwrap();
+    s.replied_in(
+        HID,
+        &asked,
+        result_of(&asked, json!({"Which store?": "Postgres"})),
+    );
+    headed(&s, &["#0123456789a", &header(&identity)]);
+    refusing_question(&s);
+    let e = error_of(&mut answer_at(&s, &identity, "1"), 4);
+    assert_eq!(e["check"], json!("time"), "{e}");
+    assert_eq!(e["cause_kind"], json!("refused"), "{e}");
+    for field in ["kept", "root", "relay_command"] {
+        assert!(e.get(field).is_none(), "{e}");
+    }
+    let msg = e["message"].as_str().unwrap();
+    assert!(msg.contains("didn't carry this question's header"), "{msg}");
+    assert!(msg.contains("still open"), "{msg}");
+    assert!(msg.contains("without --call and --position"), "{msg}");
+    assert!(!e.to_string().contains("Postgres"), "{e}");
+    assert!(!kept_file(&s, &identity).exists());
+    std::fs::remove_file(s.data.join("fail")).unwrap();
+    asked_again_and_answered(&s, &identity);
+
+    // With its own header the pick is kept as before.
+    let s = Standin::new();
+    let identity = refusing_question(&s);
+    let one = ["Which store?"];
+    s.replied_in(
+        HID,
+        &one,
+        result_of(&one, json!({"Which store?": "Postgres"})),
+    );
+    headed(&s, &[&header(&identity)]);
+    // A later prompt in the same session, put for another question, isn't the
+    // one the pick came from.
+    let path = s
+        .root
+        .join(format!("account/.claude/projects/p/{HID}.jsonl"));
+    let mut text = std::fs::read_to_string(&path).unwrap();
+    let mut later = json(text.lines().nth(1).unwrap().as_bytes());
+    let block = &mut later["message"]["content"][0];
+    block["id"] = json!("toolu_2");
+    block["input"]["questions"][0]["header"] = json!("#0123456789a");
+    text.push_str(&format!("{later}\n"));
+    std::fs::write(&path, text).unwrap();
+    let e = error_of(&mut answer_at(&s, &identity, "1"), 4);
+    assert_eq!(e["kept"]["reply"], json!("Postgres"), "{e}");
+}
+
+/// koto's own header for the question decides when the one derived here isn't
+/// the prompt's, and a read of it that fails vouches for nothing.
+#[test]
+fn a_header_only_koto_knows_is_the_questions_own() {
+    let shown = json!({"v": 1, "prompt_header": "#0123456789a"}).to_string();
+    for (show, kept) in [(shown.as_str(), true), ("not JSON", false)] {
+        let s = Standin::new();
+        let identity = refusing_question(&s);
+        s.write("show/solo_000000000003", show);
+        let one = ["Which store?"];
+        s.replied_in(
+            HID,
+            &one,
+            result_of(&one, json!({"Which store?": "Postgres"})),
+        );
+        headed(&s, &["#0123456789a"]);
+        let e = error_of(&mut answer_at(&s, &identity, "1"), 4);
+        assert_eq!(e.get("kept").is_some(), kept, "{show}: {e}");
+        assert_eq!(kept_file(&s, &identity).exists(), kept, "{show}: {e}");
+    }
+}
+
+/// koto's own word that the prompt was another question's is enough when the
+/// record here names no header.
+#[test]
+fn a_pick_koto_refuses_on_the_identity_check_is_not_kept() {
+    let s = Standin::new();
+    let identity = refusing_question(&s);
+    s.write(
+        "fail",
+        "decisions answer|prompt_unverified|the prompt pointer fails the 'identity' check: the prompt carries another question's header\n",
+    );
+    let e = error_of(&mut answer_pick(&s, &identity), 4);
+    assert_eq!(e["code"], json!("prompt_unverified"), "{e}");
+    assert_eq!(e["cause_kind"], json!("refused"), "{e}");
+    assert!(e.get("kept").is_none(), "{e}");
+    assert!(e.get("relay_command").is_none(), "{e}");
+    assert!(!e.to_string().contains("Postgres"), "{e}");
+    let msg = e["message"].as_str().unwrap();
+    assert!(msg.contains("didn't carry this question's header"), "{msg}");
+    assert!(msg.contains("still open"), "{msg}");
+    assert!(!kept_file(&s, &identity).exists());
+}
+
+/// An earlier version kept such a reply. Its relay is refused, whether the
+/// record still shows the other question's header or only koto's check says so.
+#[test]
+fn a_reply_kept_from_another_questions_prompt_is_not_relayed() {
+    for (check, record) in [("time", true), ("identity", true), ("identity", false)] {
+        let s = Standin::new();
+        let identity = kept_pick(&s, Some("Postgres"));
+        let path = kept_file(&s, &identity);
+        let mut k = json(&std::fs::read(&path).unwrap());
+        k["check"] = json!(check);
+        std::fs::write(&path, k.to_string()).unwrap();
+        if record {
+            headed(&s, &["#0123456789a"]);
+        } else {
+            std::fs::remove_file(
+                s.root
+                    .join(format!("account/.claude/projects/p/{HID}.jsonl")),
+            )
+            .unwrap();
+        }
+        let e = error_of(&mut relay(&s, &identity), 1);
+        assert_eq!(e["field"], json!("other_question"), "{check}: {e}");
+        assert!(
+            e["message"].as_str().unwrap().contains("didn't carry"),
+            "{check}: {e}"
+        );
+        let k = json(&std::fs::read(&path).unwrap());
+        assert_eq!(k["ask_again"], json!("other_question"), "{check}: {k}");
+        assert_eq!(settles(&s), 0, "{check}: {:?}", s.writes());
+        asked_again_and_answered(&s, &identity);
+    }
+}
+
+/// A position the prompt doesn't have says nothing about what the owner did.
+#[test]
+fn an_unreadable_reply_is_not_called_unanswered() {
+    let s = Standin::new();
+    let identity = refusing_question(&s);
+    answer_pick(&s, &identity);
+    let e = error_of(&mut answer_at(&s, &identity, "4"), 4);
+    let msg = e["message"].as_str().unwrap();
+    assert!(msg.contains("could be read"), "{msg}");
+    assert!(!msg.contains("got no reply"), "{msg}");
+    assert!(msg.contains("without --call and --position"), "{msg}");
+    assert!(!kept_file(&s, &identity).exists());
+}
+
+/// With the harness record gone, only koto's check tells whose the reply is.
+/// koto compares the header after the time and before the question's text, so a
+/// `time` in an entry an earlier version kept leaves it open, and so does
+/// `shape`. This version compares the header before it keeps a reply, so its own
+/// `time` entries are relayed. A relay that gave an entry back for a doubt
+/// doesn't settle that doubt.
+#[test]
+fn a_kept_reply_whose_record_is_gone_is_relayed_only_when_koto_or_shirabe_checked_it() {
+    // With the record there, it tells: the last one shows a prompt of one
+    // question, so its reply is the owner's to this one, whatever koto's check.
+    let null = Some(Value::Null);
+    let back = |why: &str| Some(json!(why));
+    for (check, ask_again, gone, relayed) in [
+        ("shape", null.clone(), true, false),
+        ("time", null.clone(), true, true),
+        ("time", back("not_counted"), true, true),
+        ("time", back("other_question"), true, false),
+        ("time", None, true, false),
+        ("question-text", None, true, true),
+        ("time", None, false, true),
+        ("shape", null, false, true),
+    ] {
+        let s = Standin::new();
+        let identity = kept_pick(&s, Some("Postgres"));
+        let path = kept_file(&s, &identity);
+        let mut k = json(&std::fs::read(&path).unwrap());
+        k["check"] = json!(check);
+        let row = format!("{check} {ask_again:?} gone={gone}");
+        match ask_again {
+            Some(v) => k["ask_again"] = v,
+            None => {
+                k.as_object_mut().unwrap().remove("ask_again");
+            }
+        }
+        std::fs::write(&path, k.to_string()).unwrap();
+        if gone {
+            std::fs::remove_file(
+                s.root
+                    .join(format!("account/.claude/projects/p/{HID}.jsonl")),
+            )
+            .unwrap();
+        }
+        if relayed {
+            relay(&s, &identity).assert().success();
+            assert_eq!(settles(&s), 1, "{row}: {:?}", s.writes());
+        } else {
+            let e = error_of(&mut relay(&s, &identity), 1);
+            assert_eq!(e["field"], json!("unsure_reply"), "{row}: {e}");
+            let k = json(&std::fs::read(&path).unwrap());
+            assert_eq!(k["ask_again"], json!("unsure_reply"), "{row}: {k}");
+            assert!(
+                e["message"].as_str().unwrap().contains("can't be told"),
+                "{row}: {e}"
+            );
+            assert_eq!(settles(&s), 0, "{row}: {:?}", s.writes());
+            asked_again_and_answered(&s, &identity);
+        }
+    }
+}
+
+/// The reply kept last is the owner's newest word.
+#[test]
+fn a_later_refused_pick_replaces_the_kept_one() {
+    let s = Standin::new();
+    let identity = kept_pick(&s, Some("Postgres"));
+    s.write("counts", "false");
+    relay(&s, &identity).assert().code(5);
+    refusing_question(&s);
+    let e = error_of(&mut answer_with(&s, &identity, "SQLite"), 4);
+    assert_eq!(e["kept"]["reply"], json!("SQLite"), "{e}");
+    let k = json(&std::fs::read(kept_file(&s, &identity)).unwrap());
+    assert_eq!(k["reply"], json!("SQLite"), "{k}");
+}
+
+/// The kept answer is spent only by an answer that reads as verified.
+#[test]
+fn an_answer_that_reads_unverified_leaves_the_kept_one() {
+    let s = Standin::new();
+    let identity = kept_pick(&s, Some("Postgres"));
+    s.write("counts", "false");
+    relay(&s, &identity).assert().code(5);
+    s.write(
+        "show-answer.json",
+        json!({"v": 1, "id": "000000000009", "session": "solo", "reading": "unverified", "decision": {"text": "Postgres"}}).to_string(),
+    );
+    let e = error_of(&mut answer_pick(&s, &identity), 5);
+    assert_eq!(e["code"], json!("not_verified"), "{e}");
+    assert!(kept_file(&s, &identity).exists());
+}
+
+/// The question was closed another way after the owner closed the card, or
+/// after a reply that isn't its own was kept. It isn't open, so nobody is told
+/// to ask it again.
+#[test]
+fn a_kept_entry_that_cannot_be_relayed_says_when_the_question_has_closed() {
+    for (reply, headers) in [(None, None), (Some("Postgres"), Some("#0123456789a"))] {
+        let s = Standin::new();
+        let identity = kept_pick(&s, reply);
+        if let Some(h) = headers {
+            headed(&s, &[h]);
+        }
+        let key = format!("history/{}", identity.replace('/', "_"));
+        let h = std::fs::read_to_string(s.data.join(&key)).unwrap();
+        let open = "\"open\":true,\"answer\":null";
+        assert!(h.contains(open), "{h}");
+        s.write(
+            &key,
+            h.replace(
+                open,
+                "\"open\":false,\"answer\":{\"outcome\":\"withdrawn\",\"id\":\"000000000009\"}",
+            ),
+        );
+        let before = std::fs::read(kept_file(&s, &identity)).unwrap();
+        let e = error_of(&mut relay(&s, &identity), 8);
+        assert_eq!(e["code"], json!("question_closed"), "{e}");
+        assert_eq!(e["state"], json!("withdrawn"), "{e}");
+        assert!(
+            !e["message"].as_str().unwrap().contains("still open"),
+            "{e}"
+        );
+        assert_eq!(settles(&s), 0, "{:?}", s.writes());
+        assert_eq!(std::fs::read(kept_file(&s, &identity)).unwrap(), before);
+    }
+}
+
+/// Asked again after a relay that didn't count, the owner closes the card:
+/// their earlier answer isn't replaced by nothing.
+#[test]
+fn a_card_with_no_reply_does_not_replace_a_kept_answer() {
+    let s = Standin::new();
+    let identity = kept_pick(&s, Some("Postgres"));
+    s.write("counts", "false");
+    relay(&s, &identity).assert().code(5);
+    s.write(
+        "fail",
+        "decisions answer|prompt_unverified|the prompt pointer fails the 'result' check: not the user's reply\n",
+    );
+    s.replied_in(HID, &["Which store?"], json!("User rejected tool use"));
+    let e = error_of(&mut answer_at(&s, &identity, "1"), 4);
+    // `kept` would say that the owner isn't asked again.
+    for field in ["kept", "relay_command"] {
+        assert!(e.get(field).is_none(), "{e}");
+    }
+    assert_eq!(e["kept_before"]["reply"], json!("Postgres"), "{e}");
+    let msg = e["message"].as_str().unwrap();
+    assert!(msg.contains("still open"), "{msg}");
+    assert!(msg.contains("The answer kept before stays kept."), "{msg}");
+    let k = json(&std::fs::read(kept_file(&s, &identity)).unwrap());
+    assert_eq!(k["reply"], json!("Postgres"), "{k}");
+    std::fs::remove_file(s.data.join("fail")).unwrap();
+    asked_again_and_answered(&s, &identity);
 }
 
 #[test]
@@ -1705,6 +2539,387 @@ fn a_keyless_answer_to_an_open_question_the_combined_read_does_not_list_is_refus
         &mut c,
         "doesn't list sid-solo/000000000001, which is still open",
     );
+}
+
+// The combined read behind the key check, when it is slow (shirabe#3192). It
+// is kept, and runs outside the 20 seconds `answer`'s other reads share.
+
+/// The one `decisions answer` call made, exactly as logged.
+fn the_answer(s: &Standin) -> String {
+    let mut w: Vec<String> = s
+        .writes()
+        .into_iter()
+        .filter(|l| l.starts_with("decisions answer"))
+        .collect();
+    assert_eq!(w.len(), 1, "{w:?}");
+    w.remove(0)
+}
+
+/// How many combined reads were made.
+fn fleet_reads(s: &Standin) -> usize {
+    s.log()
+        .iter()
+        .filter(|l| l.starts_with("decisions open --person"))
+        .count()
+}
+
+/// What a keyless `answer` with no --in records when every read is quick.
+fn the_quick_answer() -> String {
+    let s = Standin::new();
+    answer_across(&s, "here", Value::Null).assert().success();
+    the_answer(&s)
+}
+
+/// The not-recorded error `c` exits 10 with, nothing written.
+fn not_recorded(s: &Standin, c: &mut assert_cmd::Command, cause: &str) -> Value {
+    let out = c.assert().code(10).get_output().clone();
+    let e = json(&out.stdout)["error"].clone();
+    assert_eq!(e["code"], json!("not_recorded"), "{e}");
+    assert_eq!(e["cause"]["code"], json!(cause), "{e}");
+    assert!(s.writes().is_empty(), "{:?}", s.writes());
+    // Whatever stopped it, the pick isn't lost with the turn.
+    let msg = e["message"].as_str().unwrap();
+    assert!(
+        msg.contains("owed, not lost")
+            && msg.contains("It works in a later turn too")
+            && !msg.contains("only in this turn"),
+        "{msg}"
+    );
+    e
+}
+
+/// Run the error's `retry_command`, split as a shell splits it, from the same
+/// harness session and environment.
+fn retry_of(s: &Standin, c: &assert_cmd::Command, e: &Value) -> assert_cmd::assert::Assert {
+    let line = e["retry_command"].as_str().unwrap();
+    assert!(!line.contains('\''), "{line}");
+    let retry: Vec<&str> = line.split(' ').collect();
+    assert_eq!(json!(retry), e["retry"], "{e}");
+    assert_eq!(&retry[..3], ["shirabe", "question", "answer"], "{e}");
+    let mut again = s.cmd(&retry[2..]);
+    for (k, v) in c.get_envs() {
+        match v {
+            Some(v) => again.env(k, v),
+            None => again.env_remove(k),
+        };
+    }
+    again.assert()
+}
+
+#[test]
+fn an_answer_is_recorded_when_the_combined_read_outlasts_the_shared_limit() {
+    let s = Standin::new();
+    let mut c = answer_across(&s, "here", Value::Null);
+    s.write("slow", "decisions open --person|21\n");
+    c.assert().success();
+    assert_eq!(the_answer(&s), the_quick_answer());
+}
+
+#[test]
+fn a_slow_combined_read_still_refuses_a_keyless_answer_raised_elsewhere() {
+    let s = Standin::new();
+    let mut c = answer_across(&s, "there", Value::Null);
+    s.write("slow", "decisions open --person|21\n");
+    assert_refused_naming(&s, &mut c, "was raised on the machine there");
+}
+
+#[test]
+fn a_combined_read_stopped_at_its_cap_names_a_retry_that_records_the_answer() {
+    let s = Standin::new();
+    let mut c = answer_across(&s, "here", Value::Null);
+    c.env("SHIRABE_KOTO_READ_TIMEOUT", "2");
+    s.write("slow", "decisions open --person|3\n");
+    let e = not_recorded(&s, &mut c, "koto_timeout");
+    let line = e["retry_command"].as_str().unwrap();
+    assert!(line.ends_with("--call-timeout 10 --read-timeout 8"), "{e}");
+    let msg = e["message"].as_str().unwrap();
+    assert!(
+        msg.contains("2-second cap")
+            && msg.contains(line)
+            && msg.contains("8 seconds instead of 2")
+            && msg.contains("Allow the command 138 seconds"),
+        "{msg}"
+    );
+    // One combined read per run, never a second.
+    assert_eq!(fleet_reads(&s), 1);
+    // koto is no quicker and the variable still says 2 seconds: the retry
+    // works because of what it carries.
+    retry_of(&s, &c, &e).success();
+    assert_eq!(the_answer(&s), the_quick_answer());
+    assert_eq!(fleet_reads(&s), 2);
+}
+
+#[test]
+fn the_seconds_to_allow_are_summed_from_the_limits_in_force() {
+    let s = Standin::new();
+    let mut c = answer_across(&s, "here", Value::Null);
+    c.env("SHIRABE_KOTO_READ_TIMEOUT", "2");
+    c.env("SHIRABE_KOTO_CALL_TIMEOUT", "20");
+    s.write("slow", "decisions open --person|4\n");
+    let e = not_recorded(&s, &mut c, "koto_timeout");
+    // The retry's 8 for the combined read, 200 for the reads that share a
+    // limit, and three calls of 20. It carries the 20, so it takes as long
+    // from a shell without the variable.
+    let line = e["retry_command"].as_str().unwrap();
+    assert!(
+        line.ends_with("--call-timeout 20 --read-timeout 8"),
+        "{line}"
+    );
+    let msg = e["message"].as_str().unwrap();
+    assert!(msg.contains("Allow the command 268 seconds. "), "{msg}");
+}
+
+#[test]
+fn the_seconds_to_allow_are_the_longer_ones_the_retry_carries() {
+    let s = Standin::new();
+    let mut c = answer_across(&s, "here", Value::Null);
+    c.env("SHIRABE_KOTO_CALL_TIMEOUT", "2");
+    s.write("sleep", "session list\n");
+    let e = not_recorded(&s, &mut c, "koto_timeout");
+    let msg = e["message"].as_str().unwrap();
+    assert!(msg.contains("set SHIRABE_KOTO_CALL_TIMEOUT=6 "), "{msg}");
+    let line = e["retry_command"].as_str().unwrap();
+    assert!(line.ends_with("--call-timeout 6"), "{line}");
+    // 80 for the combined read, 60 for the reads that share a limit, and
+    // three calls of 6.
+    assert!(msg.contains("Allow the command 158 seconds. "), "{msg}");
+}
+
+#[test]
+fn a_trust_list_out_of_time_names_the_longer_limit_and_never_a_safe_repeat() {
+    let s = Standin::new();
+    let mut c = answer_across(&s, "here", Value::Null);
+    c.env("SHIRABE_KOTO_CALL_TIMEOUT", "2");
+    s.write("sleep", "owner trust\n");
+    let out = c.assert().code(1).get_output().clone();
+    let e = json(&out.stdout)["error"].clone();
+    let msg = e["message"].as_str().unwrap();
+    assert!(
+        msg.contains("set SHIRABE_KOTO_CALL_TIMEOUT=6 ") && msg.contains("it isn't lost"),
+        "{msg}"
+    );
+    assert!(!msg.contains("running the command again is safe"), "{msg}");
+}
+
+#[test]
+fn a_retry_with_a_longer_read_makes_the_same_check() {
+    let s = Standin::new();
+    let mut c = answer_across(&s, "there", Value::Null);
+    c.env("SHIRABE_KOTO_READ_TIMEOUT", "2");
+    s.write("slow", "decisions open --person|3\n");
+    let e = not_recorded(&s, &mut c, "koto_timeout");
+    let out = retry_of(&s, &c, &e).code(1).get_output().clone();
+    let j = json(&out.stdout);
+    assert_eq!(j["error"]["field"], json!("key"), "{j}");
+    assert!(s.writes().is_empty(), "{:?}", s.writes());
+}
+
+#[test]
+fn no_printed_retry_can_outlast_ten_minutes() {
+    // The variable may ask for up to an hour, whichever read stopped. A
+    // stopped combined read's own retry is held to the same limit by the unit
+    // test of its time.
+    let s = Standin::new();
+    let mut c = answer_across(&s, "here", Value::Null);
+    c.env("SHIRABE_KOTO_READ_TIMEOUT", "3600");
+    s.write("sleep", "session list\n");
+    let e = not_recorded(&s, &mut c, "koto_timeout");
+    let line = e["retry_command"].as_str().unwrap();
+    // The longer calls come out of the combined read's 540.
+    assert!(
+        line.ends_with("--call-timeout 30 --read-timeout 200"),
+        "{e}"
+    );
+    let msg = e["message"].as_str().unwrap();
+    assert!(msg.contains("Allow the command 590 seconds"), "{msg}");
+    s.write("sleep", "");
+    retry_of(&s, &c, &e).success();
+    assert_eq!(the_answer(&s), the_quick_answer());
+}
+
+#[test]
+fn answers_combined_read_asks_koto_for_its_whole_cap_only_when_it_can() {
+    for offered in [true, false] {
+        let s = Standin::new();
+        let mut c = answer_across(&s, "here", Value::Null);
+        if offered {
+            s.write("deadline-flag", "");
+        }
+        c.assert().success();
+        let open: Vec<String> = s
+            .log()
+            .into_iter()
+            .filter(|l| l.starts_with("decisions open --person"))
+            .collect();
+        assert_eq!(open.len(), 1, "{open:?}");
+        assert_eq!(open[0].contains("--deadline-secs 80"), offered, "{open:?}");
+    }
+}
+
+#[test]
+fn a_combined_read_koto_stops_at_its_deadline_leaves_the_answer_owed() {
+    let s = Standin::new();
+    let mut c = answer_across(&s, "here", Value::Null);
+    c.args(["--read-timeout", "1"]);
+    s.write("deadline-flag", "");
+    s.write("sleep", "decisions open --person\n");
+    let e = not_recorded(&s, &mut c, "koto_timeout");
+    s.write("sleep", "");
+    retry_of(&s, &c, &e).success();
+    assert_eq!(the_answer(&s), the_quick_answer());
+}
+
+#[test]
+fn a_timeout_flag_outside_its_range_is_refused_before_any_koto_call() {
+    for (flag, past) in [("--read-timeout", "541"), ("--call-timeout", "3601")] {
+        for bad in ["0", past, "1.5", "soon"] {
+            let s = Standin::new();
+            let mut c = answer_across(&s, "here", Value::Null);
+            c.args([flag, bad]).assert().code(2);
+            assert!(s.log().is_empty(), "{flag} {bad}: {:?}", s.log());
+        }
+    }
+}
+
+/// A keyless `answer` refused naming `read`, its message saying the pick
+/// isn't recorded and that the same command can record it later, and its
+/// fields carrying that command. Returns the error.
+fn assert_run_again(s: &Standin, c: &mut assert_cmd::Command, read: &str) -> Value {
+    assert_refused_naming(s, c, read);
+    let e = json(&c.output().unwrap().stdout)["error"].clone();
+    assert_eq!(e["code"], json!("refused"), "{e}");
+    assert_eq!(e["owed"], json!(true), "{e}");
+    assert_eq!(e["identity"], json!("sid-solo/000000000001"), "{e}");
+    assert_eq!(e["cause_kind"], json!("unread"), "{e}");
+    assert_eq!(e["retry_from"], json!("harness_session"), "{e}");
+    assert_eq!(e["harness_session"], json!(HID), "{e}");
+    assert!(e["retry_command"].is_string(), "{e}");
+    assert!(e.get("raised_on").is_none(), "{e}");
+    let msg = e["message"].as_str().unwrap();
+    assert!(
+        msg.contains(
+            "The owner's pick isn't recorded, and it isn't lost: run the same command again"
+        ),
+        "{msg}"
+    );
+    assert!(!msg.contains("has to be asked again"), "{msg}");
+    e
+}
+
+#[test]
+fn a_key_refusals_retry_records_the_pick_once_the_read_works() {
+    let s = Standin::new();
+    let mut c = answer_across(&s, "here", Value::Null);
+    s.write(
+        "fail",
+        "owner trust|store_locked|the store is locked by another process\n",
+    );
+    let e = assert_run_again(&s, &mut c, "koto owner trust --list");
+    s.write("fail", "");
+    retry_of(&s, &c, &e).success();
+    assert_eq!(the_answer(&s), the_quick_answer());
+}
+
+#[test]
+fn a_key_refusal_no_retry_can_change_carries_none() {
+    // Raised on another machine: the read worked, and says so.
+    let s = Standin::new();
+    let out = answer_across(&s, "there", Value::Null)
+        .assert()
+        .code(1)
+        .get_output()
+        .clone();
+    let e = json(&out.stdout)["error"].clone();
+    assert_eq!(e["field"], json!("key"), "{e}");
+    assert_eq!(e["raised_on"], json!("there"), "{e}");
+    assert_eq!(e["cause_kind"], json!("refused"), "{e}");
+    for field in ["owed", "retry", "retry_command"] {
+        assert!(e.get(field).is_none(), "{field}: {e}");
+    }
+}
+
+#[test]
+fn a_partial_tree_without_the_question_says_to_run_it_again() {
+    // koto ended its own walk early and named the part it left out, which is
+    // the one the question is in.
+    let s = Standin::new();
+    let mut c = answer_across(&s, "here", Value::Null);
+    s.fleet(
+        None,
+        &[],
+        &[json!({"machine": "here", "part": "solo", "reason": "the listing passed its 20 s deadline before this was read"})],
+    );
+    assert_run_again(&s, &mut c, "couldn't reach solo on here");
+}
+
+#[test]
+fn a_partial_tree_that_lists_the_question_records_the_answer() {
+    let s = Standin::new();
+    let mut c = answer_across(&s, "here", Value::Null);
+    s.fleet(
+        None,
+        &[item(
+            "sid-solo/000000000001",
+            "solo",
+            "here",
+            "person:owner",
+        )],
+        &[json!({"machine": "host-b", "part": "anchor-far", "reason": "unreachable"})],
+    );
+    c.assert().success();
+    assert_eq!(the_answer(&s), the_quick_answer());
+}
+
+#[test]
+fn a_trust_list_that_runs_out_of_time_says_to_run_it_again() {
+    let s = Standin::new();
+    let mut c = answer_across(&s, "here", Value::Null);
+    s.write("sleep", "owner trust\n");
+    assert_run_again(&s, &mut c, "koto owner trust --list");
+}
+
+#[test]
+fn a_hierarchy_read_after_a_slow_combined_read_has_the_whole_shared_limit() {
+    // 17 seconds of the combined read and 5 of the hierarchy read pass the 20
+    // the other reads share; charged only its own 5, the second one answers.
+    let s = Standin::new();
+    let mut c = answer_across(&s, "here", Value::Null);
+    // With the anchor there already, koto is asked what it holds.
+    listed_anchor(&s);
+    holds(&s, &["solo"]);
+    s.write("slow", "decisions open --person|17\nsession hierarchy|5\n");
+    let t = std::time::Instant::now();
+    c.assert().success();
+    assert!(
+        t.elapsed() > std::time::Duration::from_secs(21),
+        "{:?}",
+        t.elapsed()
+    );
+    let log = s.log();
+    let at = |p: &str| log.iter().position(|l| l.starts_with(p));
+    let (combined, hierarchy) = (at("decisions open --person"), at("session hierarchy"));
+    assert!(combined.is_some() && combined < hierarchy, "{log:?}");
+    assert_eq!(the_answer(&s), the_quick_answer());
+}
+
+#[test]
+fn the_reads_after_a_slow_combined_read_keep_their_own_limit() {
+    // The combined read's time is given back, not the limit lifted: a hung
+    // read after it is still stopped.
+    let s = Standin::new();
+    let mut c = answer_across(&s, "here", Value::Null);
+    s.write("slow", "decisions open --person|3\n");
+    s.write("sleep", "session list\n");
+    let t = std::time::Instant::now();
+    let e = not_recorded(&s, &mut c, "koto_timeout");
+    assert!(
+        t.elapsed() < std::time::Duration::from_secs(45),
+        "{:?}",
+        t.elapsed()
+    );
+    s.write("sleep", "");
+    retry_of(&s, &c, &e).success();
+    assert_eq!(the_answer(&s), the_quick_answer());
 }
 
 /// `adopt` with `env` set, its harness record (when given) `fixture` placed

@@ -1101,6 +1101,14 @@ use io as _io_marker;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    mod gh_support {
+        include!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/gh_support/mod.rs"
+        ));
+    }
+
     use shirabe_validate::doc::Section;
     use shirabe_validate::features::{ROADMAP_V2_SCHEMA, ROADMAP_V3_SCHEMA};
 
@@ -1381,6 +1389,10 @@ mod tests {
 
     #[test]
     fn run_issueless_render_validates_clean() {
+        if gh_support::reran_with_stand_in("populate::tests::run_issueless_render_validates_clean")
+        {
+            return;
+        }
         // Render the issueless sections into a full roadmap and run the
         // validator over it; the feature-keyed shape with index-aliased deps
         // must produce zero error-level findings (FC05/FC06/FC07 all pass).
@@ -1455,6 +1467,11 @@ mod tests {
 
     #[test]
     fn run_issueless_long_labels_render_compact_deps_and_validate_clean() {
+        if gh_support::reran_with_stand_in(
+            "populate::tests::run_issueless_long_labels_render_compact_deps_and_validate_clean",
+        ) {
+            return;
+        }
         // The case the alias exists for, end to end: labels long enough that
         // repeating three of them in one cell is what made the column
         // unreadable. The rendered table must keep the labels in the key

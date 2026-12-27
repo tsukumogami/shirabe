@@ -14,7 +14,10 @@
 #       as a time is refused by the record schema (exit 10), never printed without its age
 #   state-decision.sh --session S --read N      print entry N; an entry held
 #       by a question also carries `content`, koto decisions content read's
-#       JSON for it (its question, options and reasons as koto holds them)
+#       JSON for it (its question, options and reasons as koto holds them).
+#       When koto refuses that content as incomplete, `content` is null and
+#       `incomplete` says why. An empty answer from koto for a question's
+#       content counts as a failed read
 #   state-decision.sh --session S --open-questions
 #       every question koto lists open and addressed to this session (koto
 #       decisions open --at S, the addressee this session itself), oldest
@@ -23,7 +26,8 @@
 #       the entry holding the identity (null for none); handled is true when
 #       that entry is escalated, queued for escalation or held (Verdict hold).
 #       Exit 0 when every one is handled, 1 when any is not (each listed in
-#       unhandled), 2 when a read failed. Read-only: a closing step calls it
+#       unhandled), 2 when a read failed, an empty answer from koto for the
+#       open questions included. Read-only: a closing step calls it
 #       to refuse while a question addressed to the coordinator waits on
 #       nothing. Its age_minutes is null for a raise time koto gives that
 #       doesn't read as a time
@@ -65,6 +69,9 @@
 #       `question <identity>`, with koto's ask and option labels. An identity
 #       that already has an entry adds only a stamped `reported again` line
 #       there, so a re-report opens nothing and releases nothing twice.
+#       The item marked `unread` (report-questions.sh adds it when koto's
+#       questions couldn't be read) needs no wording either and refuses one:
+#       it opens a proposed entry, Source `self`, in the script's own words.
 #   --take                                         decision_take
 #       The routed proposed entry to coordinator-verdict.
 #   --settle --outcome O --reason R [--accepts "<pr> <head> <check>"]... | [--accepts-file PATH]
@@ -349,15 +356,21 @@ RE_IDENTITY='^[A-Za-z0-9][A-Za-z0-9._-]*/[0-9]{1,20}$'
 # --- koto's record of a question -----------------------------------------------------
 #
 # A failed koto or shirabe read is an error (exit 2), never "absent".
-# koto_read <file> <args...>: koto's answer into <file>.
+# koto_read <file> <args...>: koto's answer into <file>. An empty one is a
+# failed read.
 koto_read() {
     local f=$1; shift
-    "$KOTO" "$@" > "$f" 2> "$WD/koto.err" || { lib_scrub < "$WD/koto.err" >&2; echo >&2; lib_die2 "cannot read koto ($1 $2)"; }
+    "$KOTO" "$@" > "$f" 2> "$WD/koto.err" || koto_failed "$1" "$2"
+    lib_answer_empty "$f" || return 0
+    printf 'koto gave an empty answer to: koto %s\n' "$*" > "$WD/koto.err"
+    koto_failed "$1" "$2"
 }
+koto_failed() { lib_scrub < "$WD/koto.err" >&2; echo >&2; lib_die2 "cannot read koto ($1 $2)"; }
 # history_of <identity>: koto decisions history into $WD/history.json.
 history_of() { koto_read "$WD/history.json" decisions history "$1"; }
 # attempt_of <identity> <id or empty>: the undecided attempt of this
-# session's tied to the question (the one named, else the latest), "" for none.
+# session's tied to the question (the one named, else the latest), "" for none. Callers
+# run it in $(...), where a failed read ends only the subshell: they exit 2.
 attempt_of() {
     koto_read "$WD/attempts.json" decisions attempts "--in=$SESSION" --question "$1"
     jq -r --arg q "$1" --arg a "$2" '[(.attempts // [])[] | select(.result == "undecided" and (.status // "in-effect") == "in-effect")
@@ -412,8 +425,17 @@ read)
     [ -n "$E" ] || exit 1
     ID=$(printf '%s' "$E" | jq -r -L "$HERE" 'include "state-schema"; d_identity')
     if [ -n "$ID" ]; then
-        koto_read "$WD/content.json" decisions content read "$ID"
-        E=$(printf '%s' "$E" | jq -c --slurpfile c "$WD/content.json" '. + {content: $c[0]}') || lib_die2 "koto's content for $ID is not JSON"
+        if "$KOTO" decisions content read "$ID" > "$WD/content.json" 2> "$WD/koto.err"; then
+            if lib_answer_empty "$WD/content.json"; then
+                printf 'koto gave an empty answer for the content of %s\n' "$ID" > "$WD/koto.err"
+                koto_failed decisions content
+            fi
+            E=$(printf '%s' "$E" | jq -c --slurpfile c "$WD/content.json" '. + {content: $c[0]}') || lib_die2 "koto's content for $ID is not JSON"
+        elif lib_content_incomplete "$WD/content.json"; then
+            E=$(printf '%s' "$E" | jq -c '. + {content: null, incomplete: "its stored content does not hash to its packet"}') || lib_die2 "cannot print entry $ENTRY"
+        else
+            koto_failed decisions content
+        fi
     fi
     printf '%s\n' "$E"
     exit 0
@@ -557,7 +579,7 @@ passup() {
     need=$(jq -r '.question.need // "decision"' "$WD/history.json")
     args=(--ground "$g")
     if [ "$need" = decision ]; then
-        if [ "$n" = "$ESC_N" ]; then aid=$ESC_AID; else aid=$(attempt_of "$id" ""); fi
+        if [ "$n" = "$ESC_N" ]; then aid=$ESC_AID; else aid=$(attempt_of "$id" "") || exit 2; fi
         if [ -z "$aid" ]; then
             echo "$PROG: entry $n (question $id) has no undecided attempt of $SESSION's behind it, so it isn't passed up; record one here with: $(attempt_line "$id")" >&2
             return 1
@@ -660,7 +682,11 @@ reserved_ground() {
 # koto_facts <identity>: koto's answer to a question it shows closed, into
 # KO_AS, KO_AID (the answer's session and id), KO_O (its text, or
 # `withdrawn`), KO_WHY (its reason) and KO_BY (its decider, as the record
-# writes it), and KO_BYS (the deciding session, "" when a person decided).
+# writes it), KO_BYS (the deciding session, "" when a person decided), and
+# KO_VIA (added to decided_by, which a later run's compaction keeps while it
+# drops evidence: for an answer given through an app, the words that say so and name
+# the app; "" for any other). koto shows a question closed by such an answer
+# only on the machine that counts it, so `open` is the whole test here.
 # Reads koto decisions history into $WD/history.json, then show.
 koto_facts() {
     local id=$1
@@ -679,6 +705,10 @@ koto_facts() {
           elif .kind == "person" then "person \(.handle.value // .handle // .person.value // .person // "")"
           else (.kind // "unknown") end) | gsub("[\\[\\]]"; "") | gsub("@"; "&#64;")' "$WD/show.json")
     KO_BYS=$(jq -r '.decision.decider // {} | if .kind == "session" then (.session.value // .session // "") else "" end' "$WD/show.json")
+    # The app's name is its own word, so only plain characters of it are kept.
+    KO_VIA=$(jq -r 'if (.reading // .decision.reading) != "program" then "" else
+        (.program // "" | strings | gsub("[^A-Za-z0-9 ._-]"; "") | .[0:60]) as $p
+        | " (given through an app" + (if $p == "" then ")" else ", \($p))" end) end' "$WD/show.json")
     case "$KO_O$KO_WHY" in *$'\n'*|*$'\r'*) KO_O=$(printf '%s' "$KO_O" | tr '\r\n' '  '); KO_WHY=$(printf '%s' "$KO_WHY" | tr '\r\n' '  ') ;; esac
     return 0
 }
@@ -763,14 +793,16 @@ open-from-report)
       # An item held by a question identity is worded by koto alone.
       | ([$items[] | select((.identity // "") != "") | select($words[(.index | tostring)] != null)] | first) as $worded
       | if $worded != null then error("item \($worded.index) is question \($worded.identity), worded by its content in koto; a wording for it is refused") else . end
-      | ([$items[] | select(.kind != "withdrawal" and (.identity // "") == "") | .index | tostring]) as $need
+      | ([$items[] | select(.unread == true) | select($words[(.index | tostring)] != null)] | first) as $said
+      | if $said != null then error("item \($said.index) says which questions weren'"'"'t read, in report-questions.sh'"'"'s words; a wording for it is refused") else . end
+      | ([$items[] | select(.kind != "withdrawal" and (.identity // "") == "" and .unread != true) | .index | tostring]) as $need
       | if ($words | keys | sort) != ($need | sort) then
           error("the wording covers items [\($words | keys | sort | join(","))], and the list needs [\($need | sort | join(","))], each once") else . end
       # No wording may hold a line break: it could forge an Evidence line.
       | if any($words[] | (.question // ""), (.options // [])[]; test("[\\n\\r]")) then error("a wording holds a line break") else . end
       | reduce $items[] as $i (.;
           "\($run) report \($seq).\($i.index)" as $st
-          | ($words[($i.index | tostring)] // {}) as $wd
+          | (if $i.unread == true then {question: $i.text, options: $i.options} else $words[($i.index | tostring)] // {} end) as $wd
           | if $i.kind == "withdrawal" then
               # A withdrawal naming a question identity reaches the entry held
               # by it; any other, the entry opened from its source.
@@ -833,7 +865,7 @@ settle|escalate|hold|identity)
             [ "$KO_O" = withdrawn ] || [ "$KO_BYS" != "$SESSION" ] || refuse_reserved "$N" "$ID" settle
             [ -z "$OUTC" ] || [ "$OUTC" = "$KO_O" ] || refuse "--outcome \`$OUTC\` is not koto's answer to question $ID (\`$KO_O\`)"
             change '.entries |= map(if .decision == $n then settle("\($o); reason: \($why)"; $by) | .accepts = $acc else . end) | release | compact_except($n)' \
-                --arg n "$N" --arg o "$KO_O" --arg why "$KO_WHY" --arg by "$KO_BY" --arg acc "$ACC"
+                --arg n "$N" --arg o "$KO_O" --arg why "$KO_WHY" --arg by "$KO_BY$KO_VIA" --arg acc "$ACC"
         else
             [ -n "$OUTC" ] && [ -n "$REASON" ] || refuse "a settle needs an outcome and its reason"
             refuse_reserved "$N" "" settle
@@ -871,7 +903,7 @@ settle|escalate|hold|identity)
             [ -n "$ATTEMPT" ] || refuse "escalating question $ID needs --attempt: an undecided attempt of $SESSION's at it, which $(attempt_line "$ID") records"
             A=$ATTEMPT
             case "$A" in *:*) [ "${A%%:*}" = "$SESSION" ] || refuse "attempt $ATTEMPT is not $SESSION's"; A=${A#*:} ;; esac
-            ESC_AID=$(attempt_of "$ID" "$A")
+            ESC_AID=$(attempt_of "$ID" "$A") || exit 2
             [ -n "$ESC_AID" ] || refuse "attempt $ATTEMPT is not an undecided attempt of $SESSION's tied to question $ID (koto decisions attempts --in=$SESSION --question $ID); record one here with: $(attempt_line "$ID")"
         else
             [ -z "$ATTEMPT" ] || refuse "question $ID is a need; it is passed up with no attempt"
@@ -922,10 +954,10 @@ evidence|answer)
         [ "$KO_O" = withdrawn ] || [ "$KO_BYS" != "$SESSION" ] || refuse_reserved "$n" "$id" answer
         change 'if stamped("wait"; $seq) then error("this answer is already recorded") else . end
           | .entries |= map(if .decision == $n then
-              add_ev(ev_line($by; "\($run) wait \($seq)"; "koto answer \($as):\($aid): \($o)"))
-              | (if .state == "settled" then . else settle("\($o); reason: \($why)"; $by) end) else . end)
+              add_ev(ev_line($by; "\($run) wait \($seq)"; "koto answer \($as):\($aid)\($via): \($o)"))
+              | (if .state == "settled" then . else settle("\($o); reason: \($why)"; $by + $via) end) else . end)
           | release | compact_except($n)' \
-            --arg n "$n" --arg o "$KO_O" --arg why "$KO_WHY" --arg by "$KO_BY" --arg seq "$seq" --arg as "$KO_AS" --arg aid "$KO_AID"
+            --arg n "$n" --arg o "$KO_O" --arg why "$KO_WHY" --arg by "$KO_BY" --arg seq "$seq" --arg as "$KO_AS" --arg aid "$KO_AID" --arg via "$KO_VIA"
         write
     }
     # decision_next routed `unrecorded-answer <n> koto`: koto shows entry n's
@@ -970,10 +1002,13 @@ evidence|answer)
         [[ $RND =~ ^[1-9][0-9]*$ ]] || refuse "an answer names its round"
         [ -n "$OUTC" ] || refuse "an answer needs an outcome"
         # decided_by names the seat the entry went to, as a field; a final
-        # decider further up is kept in the evidence line (shirabe#1742). An
-        # entry escalated before entries carried a Target falls back to the
-        # run's current one, the only seat there is to name.
-        BY=$(SEC | jq -r --arg n "$N" --arg t "$TARGET" '[.entries[] | select(.decision == $n) | .target][0] // "" | if . == "" then $t else . end') FINAL_NOTE=
+        # decider further up is kept in the evidence line (shirabe#1742). A
+        # settled entry whose Target an earlier compaction blanked keeps the seat
+        # that decided it (entry_seat). An entry escalated before entries
+        # carried a Target falls back to the seat the run opened with
+        # (OPEN_TARGET), never to a reports-to row written since (shirabe#2726).
+        BY=$(SEC | jq -r --arg n "$N" --arg t "$OPEN_TARGET" "$LIB_ENTRY_SEAT_JQ"'
+            [.entries[] | select(.decision == $n) | entry_seat][0] // "" | if . == "" then $t else . end') FINAL_NOTE=
         [ -n "$FINAL" ] && [ "$FINAL" != "the coordinator" ] && FINAL_NOTE="; final decider: $FINAL"
         if has_entry "$N" ".state == \"escalated\" and .round == \"$RND\""; then
             if [ -z "$REASON" ]; then

@@ -75,7 +75,8 @@
 #                     implementation, status exits 3 and the next weakens
 #                     round ends the run at done_blocked
 #
-# Nothing here calls GitHub: the gh stand-in serves issues only.
+# Nothing here calls GitHub: the gh stand-in serves issues, and the pull
+# request the failed-read cases ask about.
 #
 # Usage: test-change-routes_test.sh
 #
@@ -85,6 +86,8 @@
 
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
+. "$(dirname "$0")/../../../scripts/lib/unit-ended-fixture.sh" || exit 1
+. "$(dirname "$0")/../../../scripts/lib/unit-ended-view.sh" || exit 1
 # verification's launcher is a koto background action: one tick starts it and
 # a later one reads it. The cases here ask where a tick leads, so koto next
 # settles a running action before it answers (the guard's header).
@@ -145,6 +148,10 @@ PATH=$_path
 {
     echo '#!/usr/bin/env bash'
     printf '[ "$1" = api ] && exec "%s/gh" "$@"\n' "$WORKDIR/claimgh"
+    # The pull request, from $WORKDIR/pr/checks and $WORKDIR/pr/head; a missing
+    # file is a read that fails.
+    printf '[ "$1 $2" = "pr checks" ] && { cat "%s/pr/checks"; exit; }\n' "$WORKDIR"
+    printf '[ "$1 $2" = "pr view" ] && { cat "%s/pr/head"; exit; }\n' "$WORKDIR"
     echo '[ "$1 $2" = "issue view" ] || { echo "gh stand-in: unsupported $*" >&2; exit 1; }'
     printf 'f="%s/$3.json"\n' "$GH_ISSUES"
     echo '[ -f "$f" ] || { echo "gh stand-in: no issue $3" >&2; exit 1; }'
@@ -163,6 +170,9 @@ echo "--- the declarations"
 
 COMPILED=$(koto template compile "$TEMPLATE" 2>"$WORKDIR/compile.err" | tail -n 1)
 [ -f "$COMPILED" ] && pass "work-on.md compiles" || { fail "work-on.md does not compile: $(cat "$WORKDIR/compile.err")"; COMPILED=/dev/null; }
+# The checks below read it without its edges to unit_ended.
+unit_ended_view "$COMPILED" > "$WORKDIR/view.json" || fail "work-on.md has no view without its unit_ended edges"
+COMPILED="$WORKDIR/view.json"
 q() { jq -r "$1" "$COMPILED" 2>/dev/null; }
 case "$(q '.states.fix_determination.default_action.command')" in
     *"test-change.sh\" init \"{{SESSION_NAME}}\" --entry"*"&& "*"fix-kind.sh\" resolve"*) pass "fix_determination's action writes the header, then resolves the kind" ;;
@@ -604,6 +614,8 @@ fixture() {
             printf '%s\n' '' "## $t" '' 'Stub.'
         done
     } > "$f"
+    # The cut-out states name unit_ended: its shipped declarations.
+    unit_ended_fixture "$TEMPLATE" "$f"
 }
 # fixture_session <session> <template>: a session on the current branch with
 # impl_base, the rules copy and a change determination, and the ledger's header.
@@ -924,6 +936,59 @@ if fixture_session "$S" "$WORKDIR/ci-gap.md"; then
     expect_state "the budget spent, the run ends" done_blocked
     [ "$(visits "$S" ci_pass_counting)" = 1 ] && pass "the run never counted the weakened test" \
         || fail "ci_pass_counting was entered $(visits "$S" ci_pass_counting) times"
+fi
+
+echo "--- a failed read of the pull request at ci_pass_counting holds the run, and the next tick reads again (#3397)"
+
+# ci_unread <session>: a panel round judges the edited test, a CI fix edits it
+# again with no retry left, and the pull request's checks can't be read.
+ci_unread() {
+    drop_mark
+    git commit -q -am "feat: drop the exclamation mark"
+    "$PS" --plan scrutiny "$1" >/dev/null 2>"$WORKDIR/plan.err" || fail "$1: --plan scrutiny failed: $(cat "$WORKDIR/plan.err")"
+    record_round "$1" scrutiny "$FULL_SCRUTINY"
+    printf 'scrutiny 3\nscrutiny 2\nscrutiny 1\n' | koto context add "$1" panel_retries >/dev/null 2>&1
+    printf '[ "$(./greet.sh Ada)" = "Hello, Ada" ] || { echo "expected Hello, Ada"; exit 1; }\n' >> tests/greet_test.sh
+    git commit -q -am "fix(ci): check a second name"
+    mkdir -p "$WORKDIR/pr"
+    rm -f "$WORKDIR/pr/checks"
+    git rev-parse HEAD > "$WORKDIR/pr/head"
+    tick "$1"
+    expect_state "$1: a failed read, with no retry left" ci_pass_counting
+    case "$(gate_stdout tests_counted)" in
+        *"the pull request's checks could not be read"*) pass "$1: the held output names the read" ;;
+        *) fail "$1: tests_counted printed [$(gate_stdout tests_counted)]" ;;
+    esac
+}
+
+git checkout -q main
+git checkout -q -b case-ci-unread-yes
+S=tc_ci_unread_yes
+if fixture_session "$S" "$WORKDIR/ci-gap.md"; then
+    ci_unread "$S"
+    echo '[{"name":"test","bucket":"pass"}]' > "$WORKDIR/pr/checks"
+    tick "$S"
+    expect_state "the read answers, and the edit can be judged in place" ci_pass_counting
+    case "$(gate_stdout tests_counted)" in
+        *"one judgment here can clear this"*) pass "the hold names the judgment that clears it" ;;
+        *) fail "tests_counted printed [$(gate_stdout tests_counted)]" ;;
+    esac
+    "$PS" --late-plan "$S" "$WORKDIR/late.md" >/dev/null 2>"$WORKDIR/plan.err" || fail "--late-plan failed: $(cat "$WORKDIR/plan.err")"
+    koto context get "$S" late_edit_scope.json 2>/dev/null \
+        | jq '{run, judgments: [.items[] | {path: .item, judgment: "corrects", reason: "a second name is checked too"}]}' > "$WORKDIR/late.json"
+    "$PS" --late-record "$S" "$WORKDIR/late.json" --reader helper-1 >/dev/null 2>"$WORKDIR/plan.err" || fail "--late-record failed: $(cat "$WORKDIR/plan.err")"
+    tick "$S"
+    expect_state "judged corrects, the run goes on" done
+fi
+
+git checkout -q main
+git checkout -q -b case-ci-unread-no
+S=tc_ci_unread_no
+if fixture_session "$S" "$WORKDIR/ci-gap.md"; then
+    ci_unread "$S"
+    echo '[{"name":"test","bucket":"fail"}]' > "$WORKDIR/pr/checks"
+    tick "$S"
+    expect_state "the read answers no, and the run ends as before" done_blocked
 fi
 
 echo

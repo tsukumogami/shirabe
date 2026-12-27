@@ -40,7 +40,7 @@
 #   R26-R28. a host-cited doc write reads only the compare and the file more
 #        than an inferred write, a skill write citing another repository its
 #        visibility, the compare and the file, and an inferred write reads the
-#        host twice (the writer's, which the core reuses, and the entry's);
+#        host once (the writer's read, which the core and the entry reuse);
 #   R37-R39, R41. a What's bare repository names: refused when private or a
 #        404 under the host's owner, passed for prose and another owner's
 #        404, one read each, none on a private host, a 502 exiting 2;
@@ -114,6 +114,7 @@ esac
 koto_legacy_env_enable
 # session_seed and koto_store_ready.
 . "$HERE/testdata/engine-session.sh"
+. "$HERE/testdata/engine-tick.sh"    # pass_next: koto next, ticking on while reconcile_pass is pending
 # `gh` is testdata/gh, but for the mode $GH_MODE_FILE names: sleep 5 seconds
 # on a compare read, or answer acme/gadgets' visibility read, or a contents
 # read, with a body that isn't JSON, which gh's --jq then fails on.
@@ -149,7 +150,7 @@ crit() { if [ -z "$WHY" ]; then ok "$1"; else bad "$1" "${WHY#; }"; fi; WHY=; }
 stop() { bad "$1" "${2-}"; done_tests standing-rule-write-engine; exit 1; }
 
 # ---- helpers ---------------------------------------------------------------
-at() { (cd "$WD" && koto next "$1" "${@:2}" --no-cleanup 2>"$T/tick.err") | jq -r '.state // empty'; }
+at() { (cd "$WD" && pass_next "$1" "${@:2}" --no-cleanup 2>"$T/tick.err") | jq -r '.state // empty'; }
 ctx() { (cd "$WD" && koto context get "$1" "$2" 2>/dev/null); }
 put() { (cd "$WD" && koto context add "$1" "$2" --from-file "$3"); }
 # snap: the record's key list, and every key but an entry as hex bytes.
@@ -412,8 +413,8 @@ crit "R43. on each host, a path the readable commit doesn't hold is refused, 65,
 # ---- R26, R27, R28 --------------------------------------------------------------
 empty_standing
 try --standing rule --what "$WHAT" --source inferred; written "the inferred write"; cp "$T/calls" "$T/log.inferred"
-need "R28: the inferred write reads the host twice" 2 "$(grep -cxF 'api --method GET repos/acme/widgets --jq .private' "$T/log.inferred")"
-need "  ... and nothing else" 2 "$(grep -c . "$T/log.inferred")"
+need "R28: the inferred write reads the host once" 1 "$(grep -cxF 'api --method GET repos/acme/widgets --jq .private' "$T/log.inferred")"
+need "  ... and nothing else" 1 "$(grep -c . "$T/log.inferred")"
 empty_standing
 try --standing rule --what "$WHAT" --source "$SRC_DOC"; written "the doc write"; cp "$T/calls" "$T/log.doc"
 empty_standing
@@ -424,7 +425,7 @@ need "R26: the doc write's extra reads are the compare, then the contents" \
 need "R27: the skill write's extra reads are the visibility, the compare, then the contents" \
     "> api --method GET repos/acme/gadgets --jq .private|> api --method GET repos/acme/gadgets/compare/$C...HEAD --jq .status|> api --method GET repos/acme/gadgets/contents/$SKILL?ref=$C --jq .content" \
     "$(diff "$T/log.inferred" "$T/log.skill" | grep '^[<>]' | tr '\n' '|' | sed 's/|$//')"
-crit "R26-R28. a host-cited doc write adds only the compare and the file to an inferred write's reads, a skill write citing acme/gadgets its visibility, the compare and the file, and an inferred write reads the host twice, the writer's (which the core reuses) and the entry's"
+crit "R26-R28. a host-cited doc write adds only the compare and the file to an inferred write's reads, a skill write citing acme/gadgets its visibility, the compare and the file, and an inferred write reads the host once, the writer's read, which the core and the entry reuse"
 
 # ---- R37, R38, R39, R41 ---------------------------------------------------------
 for r in acme/secret '`acme/secret`' other/hidden acme/ghost; do

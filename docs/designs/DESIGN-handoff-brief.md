@@ -76,8 +76,10 @@ the brief and names a larger one by reference, enforces two named limits, and,
 where a workspace gives it a record path, writes the keep record's file list
 once, with a hold computed from the event. Where a cleanup tool can read that
 record, a park holds the instance until a resume mark voids the hold, and a
-file named by reference holds it until the kept set exists. A closing step runs before the brief at a run's end and blocks on a stray file
-or an unpushed commit.
+file named by reference holds it until the kept set exists. A closing step runs
+before the brief at a run's end and blocks a root run on a stray file, an
+uncommitted change or an unpushed commit of its own, except an /execute run that
+has seen its pull request merged.
 
 **Compaction in place (R10-R18).** A compaction note is a koto key the session
 keeps current; it names no files and writes no record. A PreCompact hook asks
@@ -106,8 +108,9 @@ dispatched, so the window has to follow the dispatch.
 
 **Who stops anyway (R19-R21).** A supervising session writes what a person
 tells it to its record on arrival, and re-reads and re-arms after each
-compaction. A session can't continue when it thrashes (three compaction
-boundaries within 30 assistant turns), passes its hard stop, loses its
+compaction. A session can't continue when it thrashes (its latest compactions
+come close together and each leaves it more than a replacement would start
+with, Decision 4), passes its hard stop, loses its
 instance or host, is blocked, or no longer has the authority the work needs.
 It is deliberately replaced to pick up a new shirabe release or a changed
 authority.
@@ -494,8 +497,8 @@ existing `shirabe work-summary compact` SessionStart hook:
   latest event that moved the work on is read from the run's event log, the
   `koto-<session>.state.jsonl` in the directory `koto session dir` prints,
   passing over reads, imports and keys a cloud sync copied in. A stale note
-  gets one more line: the note is stale, and rewriting it is the first step
-  after the compaction. Branch and pull
+  gets one more line: the note is stale, and the session rewrites it after
+  the compaction, once it has read it. Branch and pull
   request come from the ledger entry, which `note` filled at its last write;
   the hook makes no `gh` call. With no entry, it says no note is recorded and
   names the branch from `git` in the hook's working directory. The summary
@@ -513,12 +516,19 @@ existing `shirabe work-summary compact` SessionStart hook:
   verdict rides here as well as in the summary because a summary needn't
   repeat pre-compact's line, and a compaction can run without pre-compact at
   all; the SessionStart output is the one place the compacted session is
-  sure to read. It stays under 10,000
-  characters and never inlines the note or a skill. With no ledger entry, it
-  prints a generic line. That line says to work out the skill from the koto
-  session's name prefix (`deliver-`, `scope-`, `coordinate-`) and re-read its
-  `SKILL.md`, to run `koto status` in your worktree, and to read the note with
-  `handoff-brief.sh read --note`.
+  sure to read. Right before step 1, every form says that its steps come
+  before the task the summary names, even if another line says to resume it
+  directly or not to stop, and before answering a waiting message, since
+  Claude Code's own line after a summary says to carry on and the session
+  would otherwise have two first steps to pick from. It also says that calls
+  already shown after the summary may have been made before the compaction,
+  which a session can't see for itself, so it neither repeats that work nor
+  counts it as doing the steps. It stays under 10,000 characters and never
+  inlines the note or a skill. With no ledger entry, it prints a generic line.
+  That line says to run `koto status` in your worktree,
+  to work out the skill from the koto session's name prefix (`deliver-`,
+  `scope-`, `coordinate-`) and re-read its `SKILL.md`, and to read the note
+  with `handoff-brief.sh read --note`.
 
 A workspace installs both as instance hooks (`[claude.hooks] pre_compact`, and
 `session_start` with matcher `compact`). Each is a short script that runs the
@@ -560,7 +570,7 @@ against transcripts. R13 leaves each later role's hard stop to the design.
 Key assumptions: the usage figure the reader sums agrees with the size Claude
 Code compares with its window within a few K.
 
-#### Chosen: `context-size.sh` and `thrash-check.sh` in shirabe, three in 30, stops at 1.25 times the window
+#### Chosen: `context-size.sh` and `thrash-check.sh` in shirabe, thrash by pace and size, stops at 1.25 times the window
 
 `scripts/context-size.sh <transcript>` prints:
 
@@ -569,26 +579,72 @@ Code compares with its window within a few K.
   id once;
 - the number of boundaries and the assistant turn at which each fell;
 - the window in force, from `CLAUDE_CODE_AUTO_COMPACT_WINDOW` when it is set
-  to an integer, and `invalid` when it is set to anything else.
+  to an integer, and `invalid` when it is set to anything else;
+- the assistant turns so far, and what each of the latest five compactions
+  left: the input total of the first assistant turn after it.
 
 It reads only usage integers and record types, and prints no transcript
 text. It works from any directory, including the workspace root, since it
 takes the transcript path. With an empty or missing transcript it exits
 non-zero naming it.
 
-`scripts/thrash-check.sh` reads that report, never a transcript, and reports
-"can't continue" when three boundaries fall within 30 assistant turns. A
-supervisor on another host runs it on what the session sent.
+`scripts/thrash-check.sh` reads that report, never a transcript. A supervisor
+on another host runs it on what the session sent. Only a session whose newest
+compaction is at most 30 turns old is judged on its pace, so the status
+recovers when the stretch is over:
 
-The values hold against the transcripts on hand. On this workspace's host,
+| Latest compactions | Each left the session above the limit | Any left it at or below |
+|---|---|---|
+| three within 30 turns | can't continue | continue, with advice |
+| five within 240 turns | can't continue | continue |
+
+The advice tells the session to do its large reads through local agents that
+return short answers, and says when it ends. It is a second line under
+`status: continue`, exit 0, so a caller written for the two statuses goes on.
+
+**The limit is 3/8 of the window,** 105,000 tokens of 280,000, and 105,000
+when the window isn't an integer. Stopping a session helps only when its
+replacement starts with more room than the session's own compactions leave it.
+The one replacement measured stood at 103,851 tokens at its first report, after
+its startup, briefs, notes and skill (#3054). The first version of this check
+looked at pace alone, over the whole history, and stopped three working
+sessions for good. Each had three compactions within 22 to 28 turns and came
+back at 47,296 to 68,368 tokens each time, a sixth to a quarter of its window.
+They refilled fast from large reads, and a replacement gained no room. A 58K
+floor under a 100K window, the case that did thrash, is above the limit.
+
+**Five within 240** is for a session that compaction leaves near half its
+window. It has some room each time, so three rarely fall within 30 turns, but
+it rereads its rules into what is left and keeps cutting. 240 turns is 60 for
+each gap on average, less than half the 142 of the tightest healthy span below.
+The figure is set from that healthy side: none of the issue's sessions reaches
+this rule.
+
+Known limits. The limit follows the window, but what a replacement starts with
+doesn't: under a 200,000 window the limit is 75,000, and a replacement that
+loads a heavy skill may itself start above that, so a stop there can gain
+nothing. The check keeps nothing between runs, so a session that ignores the
+advice keeps getting it and is never stopped while its compactions leave it
+small. And the size of a replacement rests on one measurement: the limit was
+checked against the issue's three sessions and no others.
+
+**Reports across releases.** The two lines come last and are read together or
+not at all. Without them, three within 30 turns gives the advice and never a
+stop, since nothing says what the compactions left. An older check refuses a
+report that has them, with exit 2 and no status. That isn't a stop: the
+session's own status lines travel with its report, and the two lines aren't
+dropped to get an answer, since the older check stops on pace alone. The hard
+stop still holds: whoever reads a refused report compares `context_tokens`
+with `hard_stop` by hand.
+
+The pace holds against the transcripts on hand. On this workspace's host,
 82 transcripts carry at least one boundary and 32 carry a gap between two.
 The one thrashing session put three boundaries within 2 turns. The tightest
 healthy three-boundary span was 284 turns, and the median gap was 598 turns.
 The workers measured at about 247K ran 347-408 turns between compactions, and
-coordinators at the model's limit 914-1,924. Three within 30 sits far from
-both. A tighter count catches nothing more, and a looser one would start to
-reach a slow refill without separating it any better. v1 keeps the PRD's
-values.
+coordinators at the model's limit 914-1,924. Three within 30 sits far below
+the healthy ones. The three sessions of #3054, at 22, 28 and 27 turns, fell in
+the gap, which is why pace alone doesn't decide.
 
 Windows stay at each role's line: workers 280K and coordinators 300K. Each
 supervising session takes its line once its post-compaction size is measured.
@@ -623,8 +679,14 @@ it; the design records that as a change to that role's cost.
 - **A fixed 70K between window and hard stop for every role.** Rejected: it
   holds for workers but shrinks relative to larger windows, where one step is
   the same size.
-- **Three boundaries within 60 turns.** Rejected: no transcript on hand falls
-  between 30 and 60, so the change buys nothing.
+- **Three boundaries within 60 turns.** Rejected: the only span seen between 30
+  and 60 belongs to a session of #3054 that its compactions left small, so the
+  change would add advice and no stop.
+- **Pace alone, over recent turns only.** Rejected: the status would recover,
+  but a session whose compaction works would still be stopped in the meantime,
+  for a replacement with no more room.
+- **A third status word for the advice.** Rejected: a caller that knows two
+  statuses would have to guess what it means.
 
 ### Decision 5: The closing step and one brief format
 
@@ -632,8 +694,35 @@ Resolved inline.
 
 R9 orders the closing step before the brief; R22 forbids a second format.
 
-Key assumption: placement inside a work-on run stays held while the design for
-#1230 is in progress (R24).
+Placement inside a run came later, with #3001 (R24): `scripts/run-close.sh`
+wraps both scripts, and `closing_check` with a brief gate behind it sits in
+front of each ending a finished root /work-on or /execute run can reach, a pull
+request that had already merged included. One exception is /work-on's
+`validation_exit`, where a single state, `exit_closing`, holds both gates. The
+other is a root /work-on run whose role can't be read at `ci_pass_counting`: it
+is taken for a child and goes to `done` with neither. A child isn't stopped by
+either gate. An
+/execute run that has seen its merge never ends as blocked over a leftover: its
+result names it, its directive has the brief name it too, and nothing is
+deleted, committed or pushed. A coordinated run whose merge was called and not
+seen reads the pull request again, at the confirm state that was there already.
+When that read can't confirm the merge, a run with something left, or whose
+brief couldn't be written or checked, ends as blocked; one with nothing left and
+its brief written ends as ready and awaiting its merge.
+
+Three kinds of ending write no brief. A blocked run leaves its reason in koto's
+record, and whoever takes it up starts from that. A brief written before the
+block stays, unless the run went back to `closing_check`, which drops it. A run that
+waits or pauses isn't over: the same session or its successor goes on from
+koto's record. A child run writes none: the run that owns its branch writes one
+when it finishes, for the checkout it runs in. A child stopped by its own verdict skips `exit_closing` as well:
+/execute rewinds a child whose step was still an outline, `koto rewind` lands at
+the state before the terminal, and from `exit_closing` the child could only end
+again. A coordinated run's work item has no koto parent, so `SHARED_BRANCH`, which
+says another session owns its branch, makes it a child here.
+`references/handoff-brief.md` lists these endings. /deliver's
+own session has neither step: the /execute run it starts does both when it
+finishes.
 
 #### Chosen: a separate closing-step script and four fixed sections
 
@@ -662,7 +751,8 @@ Reasoning of a brief through the same script, then supervising sessions.
 ## Decision Outcome
 
 The five decisions make one path for each event. At a run's end the closing
-step passes, `handoff-brief.sh write` hashes the named files, refuses on any
+step passes (or an /execute run that has seen its merge names what is left),
+`handoff-brief.sh write` hashes the named files, refuses on any
 limit or bad path, stores the brief and small files under `brief/`, and,
 where the workspace gave a record path, writes the keep record's one file
 list with the hold computed from the event.
@@ -780,11 +870,13 @@ boundaries: 2
 boundary_turns: 361 742
 window: 280000
 hard_stop: 350000
+turns: 760
+after_tokens: 61204 58990
 ```
 
 `hard_stop` is 1.25 times the window, printed only when the window is.
-`thrash-check.sh` reports "can't continue" on either case: three boundaries
-within 30 turns, or `context_tokens` above `hard_stop`.
+`thrash-check.sh` reports "can't continue" on either case: thrash, as Decision
+4 defines it, or `context_tokens` above `hard_stop`.
 
 **`shirabe compaction pre-compact` and `re-anchor`** are Decision 3. Both read
 the hook input only for its session id and exit 0 on every path.
@@ -882,7 +974,8 @@ hand.
 
 `handoff-brief.sh` with `write`, `read`, `resume` and `note`;
 `closing-step.sh`; their tests; and `references/handoff-brief.md` with both
-limits by name and value. None of it is placed in a work-on run (R24).
+limits by name and value. This phase placed none of it in a run; #3001 did
+(R24).
 
 ### Phase 3: The hooks, the reader and the thrash check
 
@@ -1078,3 +1171,11 @@ reference states each.
   back to the same state. A note 37 minutes behind its run passed as current.
   And with the verdict only in pre-compact's line, nothing after the
   compaction said the note was stale unless the summary repeated it.
+- 2026-12-26: The re-anchor says, right before its step 1, that its steps come
+  before the task the summary names and before answering a waiting message, and
+  that calls already shown after the summary may have been made before the
+  compaction. pre-compact no longer calls the rewrite of a stale note the first
+  step, and the generic form and the one for an entry too long to show now start
+  with `koto status`. Two texts each named a different first step, Claude Code's
+  own line after a summary says to carry on, and a session can't see where the
+  compaction was, so it can take earlier calls for later work.

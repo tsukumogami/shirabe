@@ -17,7 +17,7 @@ name: Check PR workflow content switch
 
 on:
   pull_request:
-    # ready_for_review starts a Linux-only run like any other pull request event.
+    # ready_for_review starts the run that adds the macOS leg a draft skipped.
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'scripts/pr-workflow-content.sh'
@@ -35,6 +35,11 @@ on:
       - 'scripts/lib/suite-run.sh'
       - 'scripts/lib/suite-run_test.sh'
       - 'scripts/run-suites.sh'
+      # cargo's test runner, which that suite also drives, the config that
+      # names it, and the stand-in gh the suite runs.
+      - 'scripts/lib/cargo-test-runner.sh'
+      - '.cargo/config.toml'
+      - 'scripts/lib/stand-in-gh/gh'
       # Paths the two guards now in static-checks.list read. This job
       # started on them while those guards ran in this workflow, and the
       # lines stay so it starts on the changes it always started on.
@@ -67,6 +72,7 @@ jobs:
         # scripts/check-macos-floor-legs.sh holds the one copy of this line.
         os: ${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.draft && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 

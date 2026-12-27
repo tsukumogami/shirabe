@@ -10,6 +10,8 @@
 //! finished one is ready. That v1 to v3 roadmaps otherwise read exactly as
 //! before is `roadmap_identity.rs`'s job.
 
+mod gh_support;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -23,6 +25,7 @@ fn fixture(rel: &str) -> PathBuf {
 fn shirabe(cwd: &Path) -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_shirabe"));
     cmd.current_dir(cwd)
+        .env("PATH", gh_support::stand_in_path())
         .env_remove("SHIRABE_PR_NUMBER")
         .env_remove("GITHUB_REF")
         .env_remove("GITHUB_REPOSITORY")

@@ -32,8 +32,8 @@
 #     nothing; the twin check (ci-argv-jobs.sh twins) reads a matrix job's,
 #     a reusable call's and an expression-named job's check names, and twins
 #     that are at the head place their commands on them; without the coverage
-#     reader a missing workflow file still holds, and a present one keeps its
-#     command on the twin, saying the job wasn't checked;
+#     reader a missing workflow file still holds, and a present one's command
+#     is local_only, saying the job could not be checked;
 #   - a command whose argv is a coverage unit's run, and one whose row names
 #     `units`, are placed as units on the job that runs them, and one whose
 #     units run in two different jobs, none running both, is local_only;
@@ -48,7 +48,8 @@
 #     `if: github.event_name == 'pull_request'` running it;
 #   - a malformed `local_only` or `units` resolves local, naming the row;
 #   - --twins keeps an inferred twin while the default branch's workflow still
-#     runs the argv and loses it once that step is gone;
+#     runs the argv and its job passed at the head, and loses it once that
+#     step is gone;
 #   - --relevant waits on every check of an inferred twin's workflow.
 #
 # The inferred-twin cases need mikefarah yq v4, as the coverage reader does;
@@ -64,6 +65,8 @@ SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 RV="$SCRIPT_DIR/run-verification.sh"
 CIAJ="$SCRIPT_DIR/ci-argv-jobs.sh"
 HOSTED_REASON="hosted twins cover every selected command"
+# shellcheck source=../../../scripts/lib/twin-gh-testlib.sh
+. "$SCRIPT_DIR/../../../scripts/lib/twin-gh-testlib.sh"
 
 PASS_COUNT=0
 FAIL_COUNT=0
@@ -524,7 +527,7 @@ TWINS=$("$CIAJ" twins "$WORKDIR/ciaj-held" '[
     {"key":"suffixed-reusable","workflow":".github/workflows/ci.yml","job":"call (a) / inner"},
     {"key":"expression","workflow":".github/workflows/expr.yml","job":"pull_request build"},
     {"key":"no-job","workflow":".github/workflows/ci.yml","job":"gone-job"},
-    {"key":"no-workflow","workflow":".github/workflows/gone.yml","job":"x"}]' | jq -c 'map({(.key): .present}) | add')
+    {"key":"no-workflow","workflow":".github/workflows/gone.yml","job":"x"}]' '["src/main.rs"]' main | jq -c 'map({(.key): .present}) | add')
 eq "ci-argv-jobs.sh twins: present and missing" \
     '{"plain":true,"matrix":true,"bare-matrix":true,"suffixed-plain":false,"reusable":true,"matrix-reusable":true,"suffixed-reusable":false,"expression":true,"no-job":false,"no-workflow":false}' "$TWINS"
 
@@ -541,8 +544,8 @@ eq "held-ok: both are placed on their declared twins" \
 
 echo "--- without the coverage reader, only the workflow file is checked"
 # A yq that fails stops the reader. gone's workflow file isn't at the head,
-# so the run still holds on it; chk's is, so chk keeps its declared twin, its
-# reason saying the job wasn't checked.
+# so the run still holds on it; chk's is, but nothing says its job is there or
+# starts, so chk runs here, its reason saying the job could not be checked.
 mkdir -p "$WORKDIR/noyq"
 printf '#!/bin/sh\nexit 1\n' > "$WORKDIR/noyq/yq"
 chmod +x "$WORKDIR/noyq/yq"
@@ -553,9 +556,10 @@ REC_JSON=$(cat "$KOTO_STUB_STORE/held-noyq/verification_plan" 2>/dev/null)
 eq "no reader: --plan still exits 5 on the missing workflow" 5 "$RC"
 eq "no reader: the reason names only the missing workflow" \
     "held: a declared twin is not at the head: gone: .github/workflows/gone.yml/x" "$(printf '%s\n' "$OUT" | sed -n 1p)"
-eq "no reader: chk keeps its declared twin" '{"place":"hosted","job":".github/workflows/ci.yml/gone-job"}' \
+eq "no reader: chk runs here" '{"place":"local_only","job":null}' \
     "$(recq '.placements[] | select(.check == "chk") | {place, job} | tojson')"
-has "no reader: chk's reason says its job wasn't checked" "its job could not be checked" \
+has "no reader: chk's reason says its job couldn't be checked" \
+    "its declared twin .github/workflows/ci.yml/gone-job could not be checked at the head" \
     "$(recq '.placements[] | select(.check == "chk") | .reason')"
 # The workflow path is the root's, so a plan run from a subdirectory finds the
 # same file.
@@ -565,7 +569,7 @@ RC=$?
 REC_JSON=$(cat "$KOTO_STUB_STORE/held-noyq-sub/verification_plan" 2>/dev/null)
 eq "no reader, from a subdirectory: the reason still names only the missing workflow" \
     "5 held: a declared twin is not at the head: gone: .github/workflows/gone.yml/x" "$RC $(printf '%s\n' "$OUT" | sed -n 1p)"
-eq "no reader, from a subdirectory: chk keeps its declared twin" '{"place":"hosted","job":".github/workflows/ci.yml/gone-job"}' \
+eq "no reader, from a subdirectory: chk runs here" '{"place":"local_only","job":null}' \
     "$(recq '.placements[] | select(.check == "chk") | {place, job} | tojson')"
 cd "$WORKDIR/r-held" || exit 2
 
@@ -715,6 +719,66 @@ while [ ! -f "$RES" ] && [ "$k" -lt 150 ]; do sleep 0.2; k=$((k + 1)); done
 eq "local_only: the result holds lo alone" '["lo"]' "$(jq -c '[.commands[].check]' "$RES" 2>/dev/null)"
 eq "local_only: only lo ran" "lo " "$(cat "$REC" 2>/dev/null)"
 
+echo "--- a result with only the local commands, once hosted jobs no longer run the rest"
+# again <label> <want checks>: start lo-again and read what its result holds
+# once no supervisor is left.
+again() {
+    "$RV" --start --session lo-again >"$WORKDIR/start.out" 2>&1 || fail "$1: --start: $(cat "$WORKDIR/start.out")"
+    k=0
+    while { [ ! -f "$RES" ] || [ -L "$(dirname "$RES")/lock" ]; } && [ "$k" -lt 150 ]; do sleep 0.2; k=$((k + 1)); done
+    eq "$1" "$2" "$(jq -c '[.commands[].check] | sort' "$RES" 2>/dev/null)"
+}
+plan lo-again
+RES=$("$RV" --locate --session lo-again | sed -n 3p)
+again "a hosted plan: lo alone" '["lo"]'
+rm -f "$REC"
+again "the plan still hosted: the result stands" '["lo"]'
+[ ! -e "$REC" ] && pass "the plan still hosted: nothing runs again" || fail "the plan still hosted: ran [$(cat "$REC")]"
+echo gone > "$KOTO_STUB_STORE/lo-again/verification_twin_gone"
+again "a twin gone since: both run here" '["lo","unit-a"]'
+rm -f "$REC"
+again "a twin gone since: the whole result stands" '["lo","unit-a"]'
+[ ! -e "$REC" ] && pass "a twin gone since: nothing runs a third time" || fail "a twin gone since: ran again [$(cat "$REC")]"
+rm -f "$KOTO_STUB_STORE/lo-again/verification_twin_gone"
+rm -rf "$(dirname "$RES")"
+again "hosted again, no result: lo alone" '["lo"]'
+LA_PLAN="$KOTO_STUB_STORE/lo-again/verification_plan"
+jq '.head = "0000000000000000000000000000000000000000"' "$LA_PLAN" > "$WORKDIR/la.json" && cp "$WORKDIR/la.json" "$LA_PLAN"
+again "a hosted plan made for another commit: both run here" '["lo","unit-a"]'
+plan lo-again
+rm -rf "$(dirname "$RES")"
+again "planned here again, no result: lo alone" '["lo"]'
+jq '.placements |= map(.place = "local_only")' "$LA_PLAN" > "$WORKDIR/la.json" && cp "$WORKDIR/la.json" "$LA_PLAN"
+again "a plan that now leaves both here: both run" '["lo","unit-a"]'
+plan lo-again
+rm -rf "$(dirname "$RES")"
+again "planned a third time, no result: lo alone" '["lo"]'
+# Three launches that failed: --start never judged the partial result, so it
+# goes, and the verdict holds rather than pass on it.
+printf 'launch\nlaunch\nlaunch\n' > "$(dirname "$RES")/launches"
+"$RV" --launch --session lo-again 2>"$WORKDIR/launch.err"
+eq "the launch cap, a partial result: exit 1, nothing launched" 1 "$?"
+[ ! -e "$RES" ] && pass "the launch cap: the partial result is gone" || fail "the launch cap: the partial result is still there"
+has "the launch cap: stderr says why" "holds only the commands a hosted plan left here" "$(cat "$WORKDIR/launch.err")"
+"$SCRIPT_DIR/check-verification.sh" --verdict --session lo-again >"$WORKDIR/verdict.out" 2>&1
+eq "the launch cap: the verdict holds (7)" 7 "$?"
+rm -f "$(dirname "$RES")/launches"
+echo "no checks" > "$KOTO_STUB_STORE/lo-again/zero_checks"
+plan lo-again
+eq "no hosted checks: the plan resolves local" "1 local" "$RC $(recq .resolution)"
+again "no hosted checks: both run here" '["lo","unit-a"]'
+rm -rf "$(dirname "$RES")"
+echo uncommitted >> top.txt
+again "an uncommitted change: nothing runs" '[]'
+eq "an uncommitted change: the result says so" dirty-tree "$(jq -r .status "$RES" 2>/dev/null)"
+git checkout -q top.txt
+again "the tree clean again: both run here" '["lo","unit-a"]'
+printf 'launch\nlaunch\nlaunch\n' > "$(dirname "$RES")/launches"
+"$RV" --launch --session lo-again
+eq "the launch cap, a whole result: exit 1" 1 "$?"
+eq "the launch cap, a whole result: it stays" '["lo","unit-a"]' "$(jq -c '[.commands[].check] | sort' "$RES" 2>/dev/null)"
+rm -f "$(dirname "$RES")/launches"
+
 echo "--- --start without a plan runs everything"
 rm -f "$REC"
 "$RV" --start --session lo-noplan >"$WORKDIR/start.out" 2>&1 || fail "no plan: --start: $(cat "$WORKDIR/start.out")"
@@ -818,8 +882,19 @@ git checkout -q -B twins origin/main
 change a/x.txt
 plan twins
 eq "twins: the run resolves hosted-ci, nothing here" 0 "$RC"
-"$RV" --twins --session twins >/dev/null 2>"$WORKDIR/twins.err"
-eq "twins: the default branch still runs check-a: exit 0" 0 "$?"
+# The job the placement names reported and passed.
+twin_gh_init "$WORKDIR/twin-gh" || exit 2
+twin_gh_reset
+twin_gh_run 1 .github/workflows/ci.yml
+JOB=$(recq '.placements[0].job')
+twin_gh_job 1 "${JOB#.github/workflows/ci.yml/}"
+PATH="$WORKDIR/twin-gh/bin:$PATH" "$RV" --twins --session twins >/dev/null 2>"$WORKDIR/twins.err"
+eq "twins: the default branch still runs check-a and its job passed: exit 0" 0 "$?"
+# The same record holds while the workflow runs and hasn't listed the job yet.
+twin_gh_reset
+twin_gh_run 1 .github/workflows/ci.yml in_progress
+PATH="$WORKDIR/twin-gh/bin:$PATH" "$RV" --twins --session twins >/dev/null 2>"$WORKDIR/twins.err"
+eq "twins: an inferred twin's job that hasn't reported: exit 2" 2 "$?"
 
 echo "--- --relevant with an inferred twin"
 REL=$("$RV" --relevant --session twins 2>"$WORKDIR/rel.err")

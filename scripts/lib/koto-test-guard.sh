@@ -32,6 +32,23 @@
 #     failing mktemp still reaches its own mktemp check). It is named
 #     suite-scratch.*, without "koto": suites assert that output naming HOME
 #     says nothing about koto;
+#   - RUSTUP_HOME and CARGO_HOME name the caller's own .rustup and .cargo, so
+#     a suite that builds shirabe uses the toolchain and crates already
+#     installed instead of downloading both into the new HOME (shirabe#3078).
+#     Each is set on its own, only when it is unset and the directory exists
+#     under the caller's HOME. A value the caller set is left as it is. So is
+#     an empty one, which rustup and cargo read as unset: they then look in
+#     the new HOME, so a caller can still hide either directory by setting
+#     its variable empty. scripts/local-ci/env.sh has the same rule but reads
+#     empty as unset, so in a local-ci run an empty value hides nothing.
+#     The guard points a suite at nothing else in the caller's home. A cargo
+#     the suite runs reads the caller's cargo config and credentials there
+#     and writes its crate cache there, and `cargo install` would write to
+#     its bin. A rustup asked for a missing toolchain installs it in the
+#     caller's .rustup, and one that sets a default, updates or removes a
+#     toolchain changes the caller's own. A suite that does any of these on
+#     purpose, or writes a cargo config, sets the variable to a directory of
+#     its own first;
 #   - when koto is on PATH, `koto session dir`, run from the suite's current
 #     directory so a .koto/config.toml there counts, printed a path under
 #     KOTO_TEST_GUARD_DIR. With no koto on PATH there is nothing to ask, and
@@ -170,6 +187,15 @@ case "$KOTO_TEST_GUARD_DIR" in
     *) _ktg_fail "could not resolve $_ktg_dir" ;;
 esac
 trap _ktg_cleanup EXIT
+# The caller's toolchain, while HOME is still the caller's (see the header).
+# HOME may be unset, and the suite may run under set -u. ${VAR+set}, not
+# ${VAR:-}: an empty value is the caller's choice to keep the directory hidden.
+if [ -z "${RUSTUP_HOME+set}" ] && [ -n "${HOME:-}" ] && [ -d "$HOME/.rustup" ]; then
+    export RUSTUP_HOME="$HOME/.rustup"
+fi
+if [ -z "${CARGO_HOME+set}" ] && [ -n "${HOME:-}" ] && [ -d "$HOME/.cargo" ]; then
+    export CARGO_HOME="$HOME/.cargo"
+fi
 export GIT_ALLOW_PROTOCOL=file
 export HOME="$KOTO_TEST_GUARD_DIR/home"
 mkdir "$HOME" || _ktg_fail "could not make $HOME"

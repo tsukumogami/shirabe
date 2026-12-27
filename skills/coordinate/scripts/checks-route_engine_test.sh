@@ -28,9 +28,10 @@
 #                 checks-error line GitHub now answers is stale; a checks
 #                 line whose re-read is refused is refused too
 # checks_notify takes told: sent and told: unreachable, both to wait. The
-# script finishes under 10 seconds and makes at most three gh calls.
+# script finishes under 10 seconds and makes at most three gh calls, four when a
+# workflow's check looks failed (none of the older fixtures here names one).
 #
-# GitHub's answers on the three REST routes checks-read.sh reads (for
+# GitHub's answers on the REST routes checks-read.sh reads (for
 # checks-facts.sh and the watcher alike) come from files under $T/ck; every
 # other gh call goes to the lib's stand-ins.
 #
@@ -49,12 +50,16 @@ mkdir -p "$CK" "$T/cbin"
 # $CK/pr.json, $CK/runs.json and $CK/status.json, each logged to $CK/calls.
 # $CK/status.fail answers the status route a server error (a read a later one
 # may get past); $CK/refuse answers the check-runs route as GitHub refuses a
-# token it won't show checks to (HTTP 403, no rate limit).
+# token it won't show checks to (HTTP 403, no rate limit). The watcher asks
+# with a trailing --include, checks-facts.sh without, and each answer carries
+# headers only when they were asked for.
 { printf "#!/usr/bin/env bash\nCK=%q\nREAL=%q\n" "$CK" "$T/bin/gh"; cat <<'EOF'; } > "$T/cbin/gh"
-case "$*" in
+ARGS="$*"
+case "${ARGS% --include}" in
     "api --method GET repos/acme/widgets/pulls/12") f=pr ;;
     "api --method GET --paginate repos/acme/widgets/commits/"*"/check-runs?per_page=100") f=runs ;;
     "api --method GET --paginate repos/acme/widgets/commits/"*"/status?per_page=100") f=status ;;
+    "api --method GET --paginate repos/acme/widgets/actions/runs?head_sha="*"&per_page=100") f=flows ;;
     *) exec "$REAL" "$@" ;;
 esac
 echo "$f" >> "$CK/calls"
@@ -70,6 +75,7 @@ if [ "$f" = status ] && [ -e "$CK/status.fail" ]; then
     echo "gh: Bad Gateway (HTTP 502)" >&2; exit 1
 fi
 [ -f "$CK/$f.json" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+case "$ARGS" in *" --include") printf 'HTTP/2.0 200 OK\r\nX-Ratelimit-Remaining: 4999\r\n\r\n' ;; esac
 cat "$CK/$f.json"
 EOF
 chmod +x "$T/cbin/gh"
@@ -116,7 +122,7 @@ calls() { cat "$CK/calls" 2>/dev/null | grep -c . ; }
 # host can't end the watch before its first read; cause=bound is a failure.
 watcher() {
     printf '%s/.koto/wakes/%s' "$HOME" "$S" > "$CK/ring"
-    (cd "$WD" && WAIT_WATCH_SLICE_SECS=1 WAIT_WATCH_READ_SECS=1 bash "$PS/wait-watch.sh" --session "$S" --bound-secs 60 2>/dev/null) \
+    (cd "$WD" && SHIRABE_STATE_DIR="$T/state" WAIT_WATCH_SLICE_SECS=1 WAIT_WATCH_READ_SECS=1 bash "$PS/wait-watch.sh" --session "$S" --bound-secs 60 2>/dev/null) \
         | sed 's/ cursor=.*//'
     : > "$CK/ring"
 }
@@ -178,6 +184,29 @@ eq "  ... verify_board verifies the head coord/checks.json names" verified_confi
 case "$(bash "$PS/coord-log.sh" capture --session "$S" --name VERIFIED)" in
     "verified 12 $H "*) ok "  ... VERIFIED is #12 at $H" ;; *) bad "  ... VERIFIED is #12 at $H" ;;
 esac
+# A cancelled run and the later one that replaced it: what an edit of the pull
+# request, or its ready mark, leaves at a head. replaced <last conclusion>.
+replaced() {
+    facts OPEN "$H" SUCCESS 2026-12-01T10:00:00Z
+    jq -nc --arg c "$1" 'def ck($r; $n; $e; $t): {id: ($r * 100 + ($n | length)), name: $n, status: "completed", conclusion: $e, completed_at: $t,
+            app: {slug: "github-actions"}, check_suite: {id: (900 + $r)}, details_url: "https://github.com/acme/widgets/actions/runs/\($r)/job/1"};
+        {total_count: 4, check_runs: [ck(1; "build"; "cancelled"; "2026-12-01T09:00:00Z"), ck(1; "summary"; "failure"; "2026-12-01T09:00:00Z"),
+                                      ck(2; "build"; $c; "2026-12-01T10:00:00Z"), ck(2; "summary"; "success"; "2026-12-01T10:00:00Z")]}' > "$CK/runs.json"
+    jq -nc --arg c "$1" 'def run($i; $e; $t): {id: $i, workflow_id: 7, name: "ci", event: "pull_request", status: "completed", conclusion: $e,
+            created_at: $t, check_suite_id: (900 + $i), html_url: "https://github.com/acme/widgets/actions/runs/\($i)"};
+        {total_count: 2, workflow_runs: [run(1; "cancelled"; "2026-12-01T08:00:00Z"), run(2; $c; "2026-12-01T09:00:00Z")]}' > "$CK/flows.json"
+}
+snap_load ready
+replaced success
+eq "a head whose only red checks are a replaced run's goes to verify, in four gh calls" "verify passed-ready 4" \
+    "$(checks_tick "$(line "$H" passed)") $(cj .verdict) $(calls)"
+snap_load ready
+eq "  ... a line that called it failed too" "verify passed-ready 4" "$(checks_tick "$(line "$H" failed)") $(cj .verdict) $(calls)"
+snap_load ready
+replaced failure
+eq "a failure in the run that replaced it goes to checks_notify, which names that check alone" \
+    "checks_notify build https://github.com/acme/widgets/actions/runs/2/job/1" \
+    "$(checks_tick "$(line "$H" failed)") $(cj '.failed_checks | map("\(.name) \(.link)") | join("|")')"
 snap_load ready
 facts OPEN "$OTHER" SUCCESS 2026-12-01T10:00:00Z
 eq "a pass at another head than the board's goes to verify" verify "$(checks_tick "$(line "$OTHER" passed)")"
@@ -227,6 +256,33 @@ rm -f "$CK/status.fail"
 touch "$CK/refuse"
 eq "  ... and the watcher no longer exits on that refusal" "cause=ring" "$(watcher)"
 rm -f "$CK/refuse"
+
+echo "== cut after it counts an unreadable visit and run again in that visit =="
+# The tick's own run is undone (its keys put back as they were), then the same
+# visit is run again by hand, cut after its write, and run once more.
+. "$HERE/testdata/test_cut.sh"
+EK="acme/widgets#12 $H error"
+run_facts() { (cd "$WD" && bash "$PS/checks-facts.sh" --session "$S" >/dev/null 2>&1); }
+cut_facts() { (cd "$WD" && cut_run after 'koto context add * coord/checks.json *' bash "$PS/checks-facts.sh" --session "$S"); }
+snap_load base
+facts OPEN "$H" FAILURE 2026-12-01T10:00:00Z
+touch "$CK/status.fail"
+checks_tick "$ERRLINE" > /dev/null
+(cd "$WD" && koto context remove "$S" coord/checks.json >/dev/null 2>&1)
+cut_facts
+cut_hit && ok "cut after the count's write" || bad "cut after the count's write" "$(cat "$T/cut/err")"
+run_facts
+eq "  ... and run again in the same visit: counted once" "unreadable 1" "$(cj .verdict) $(cj ".unreadable_counts[\"$EK\"]")"
+eq "the next visit counts two" "2 false" "$(checks_tick "$ERRLINE" >/dev/null; cj ".unreadable_counts[\"$EK\"]") $(cj .given_up)"
+ctx coord/checks.json > "$T/after-two.json"
+eq "the third visit gives up" true "$(checks_tick "$ERRLINE" >/dev/null; cj .given_up)"
+(cd "$WD" && koto context add "$S" coord/checks.json --from-file "$T/after-two.json" >/dev/null && koto context remove "$S" wait/checks_seen >/dev/null 2>&1)
+cut_facts
+cut_hit && ok "the third visit's run cut before it marks the finish given up" || bad "the third visit's run cut before it marks the finish given up" "$(cat "$T/cut/err")"
+eq "  ... nothing in wait/checks_seen" "" "$(ctx wait/checks_seen)"
+run_facts
+eq "  ... and run again: given up, and marked" "true acme/widgets#12 $H error refused given-up" "$(cj .given_up) $(ctx wait/checks_seen)"
+rm -f "$CK/status.fail"
 
 echo "== refused =="
 snap_load base

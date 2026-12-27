@@ -23,6 +23,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PARSER_SCRIPT="$SCRIPT_DIR/plan-to-tasks.sh"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
+# No case here needs GitHub: a stand-in gh answers as one with no sign-in.
+export PATH="$REPO_ROOT/scripts/lib/stand-in-gh:$PATH"
 TEST_DIR=""
 PASS_COUNT=0
 FAIL_COUNT=0

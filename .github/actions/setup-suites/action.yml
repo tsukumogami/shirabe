@@ -20,16 +20,20 @@ description: >-
 #
 # Retried downloads. A command download (the yq fetch with its checksum
 # check, each `tsuku install`) runs through retry-download.sh beside this
-# file: up to three attempts, pausing 5 then 10 seconds, and a final failure
-# names the download in an ::error line. A `uses:` download (tsuku's setup
-# action, the Rust toolchain) can't loop, so it is a guarded pair: a guard
-# that fails on purpose when CI_INJECT_DOWNLOAD_FAILURE is `true`, attempt
-# 1, a pause, attempt 2 only if the guard or attempt 1 failed, and a closing
-# step that fails the job with the download's name when attempt 2 failed
-# too. The guard and the helper are what let a hand-triggered run show the
-# retries working; a workflow sets the switch only on a workflow_dispatch
-# that asks for it. jq comes from apt or Homebrew, not a GitHub download,
-# and keeps its own single retry. The cargo build is not retried: it
+# file: up to four attempts over 125 seconds, so a server that is down for up
+# to two minutes doesn't fail the job, and a final failure names the download
+# in an ::error line. A `uses:` download (tsuku's setup action, the Rust
+# toolchain) can't loop, so it is a guarded pair: a guard that fails on
+# purpose when CI_INJECT_DOWNLOAD_FAILURE is `true`, attempt 1, a pause,
+# attempt 2 only if the guard or attempt 1 failed, and a closing step that
+# fails the job with the download's name when attempt 2 failed too. The
+# tsuku pair pauses for the helper's whole 125 seconds, since koto and every
+# listed tool are installed with tsuku. The Rust pair pauses for 10: the
+# toolchain comes from Rust's own servers, not from GitHub. The guard and the
+# helper are what let a hand-triggered run show the retries working; a
+# workflow sets the switch only on a workflow_dispatch that asks for it. jq
+# comes from apt or Homebrew, and only where the runner image lacks it, so it
+# keeps its own single retry. The cargo build is not retried: it
 # downloads through the cache and a second failure there is a real one.
 # Nothing here retries a suite: a suite that fails has failed.
 #
@@ -47,7 +51,7 @@ inputs:
     required: false
     default: 'false'
   yq:
-    description: Install mikefarah yq at the pinned version, checksum verified. Linux x86-64 only.
+    description: Install mikefarah yq at the pinned version, checksum verified. Linux x86-64 and macOS arm64 only.
     required: false
     default: 'false'
   rust:
@@ -115,7 +119,9 @@ runs:
     # image moving to another yq can't change what a check parses. The binary
     # lands in $RUNNER_TEMP/yq-bin, which a job may keep in the Actions cache
     # so it isn't downloaded on every run. A proof run downloads it whatever
-    # the cache holds, so the retry is exercised.
+    # the cache holds, so the retry is exercised. The version and both
+    # checksums are also in .claude/shirabe-extensions/verification-map.json,
+    # and scripts/check-ci-coverage.sh fails when the two places differ.
     - name: Install pinned mikefarah yq
       if: inputs.yq == 'true'
       shell: bash
@@ -124,25 +130,31 @@ runs:
         RUNNER_ARCH_NAME: ${{ runner.arch }}
         YQ_VERSION: v4.47.1
         YQ_SHA256: 0fb28c6680193c41b364193d0c0fc4a03177aecde51cfc04d506b1517158c2fb
+        YQ_SHA256_DARWIN_ARM64: 99aae3a7c9ddfe76bb339f0e7acd8224324b6527436fb6a5d890079bf5fcc590
       run: |
         set -euo pipefail
-        if [ "$RUNNER_OS_NAME" != Linux ] || [ "$RUNNER_ARCH_NAME" != X64 ]; then
-          echo "setup-suites: the pinned yq is the Linux x86-64 build; this runner is $RUNNER_OS_NAME $RUNNER_ARCH_NAME" >&2
-          exit 1
-        fi
+        # macOS has shasum; sha256sum isn't on every macOS image.
+        case "$RUNNER_OS_NAME $RUNNER_ARCH_NAME" in
+          'Linux X64') asset=yq_linux_amd64; sha=$YQ_SHA256; sha_tool=(sha256sum) ;;
+          'macOS ARM64') asset=yq_darwin_arm64; sha=$YQ_SHA256_DARWIN_ARM64; sha_tool=(shasum -a 256) ;;
+          *)
+            echo "setup-suites: yq is pinned for Linux X64 and macOS ARM64 only; this runner is $RUNNER_OS_NAME $RUNNER_ARCH_NAME" >&2
+            exit 1
+            ;;
+        esac
         dir="$RUNNER_TEMP/yq-bin"
         mkdir -p "$dir"
         # One attempt: the download and its checksum check, so a corrupt
         # download is retried like a failed one.
         fetch_yq() {
-          curl -fsSL -o "$dir/yq" "https://github.com/mikefarah/yq/releases/download/${YQ_VERSION}/yq_linux_amd64" || return 1
-          echo "${YQ_SHA256}  $dir/yq" | sha256sum -c - || return 1
+          curl -fsSL -o "$dir/yq" "https://github.com/mikefarah/yq/releases/download/${YQ_VERSION}/${asset}" || return 1
+          echo "${sha}  $dir/yq" | "${sha_tool[@]}" -c - || return 1
         }
         # A job that restored this directory from its cache has the binary
         # already; it is used only when it is the pinned build, and anything
         # else there is downloaded over.
         if [ "${CI_INJECT_DOWNLOAD_FAILURE:-}" != true ] && [ -f "$dir/yq" ] \
-          && echo "${YQ_SHA256}  $dir/yq" | sha256sum -c - >/dev/null 2>&1; then
+          && echo "${sha}  $dir/yq" | "${sha_tool[@]}" -c - >/dev/null 2>&1; then
           echo "the pinned yq is already at $dir/yq"
         else
           . "$GITHUB_ACTION_PATH/retry-download.sh"
@@ -154,6 +166,7 @@ runs:
           *mikefarah/yq*" version ${YQ_VERSION}") ;;
           *) echo "unexpected yq version: $out" >&2; exit 1 ;;
         esac
+        echo "$out"
         echo "$dir" >> "$GITHUB_PATH"
 
     # The Rust toolchain, through dtolnay/rust-toolchain, as a guarded pair.
@@ -221,7 +234,9 @@ runs:
         echo "$dir" >> "$GITHUB_PATH"
 
     # tsuku, through tsuku's setup action, as a guarded pair. The steps carry
-    # the token so the action isn't on the anonymous API allowance.
+    # the token so the action isn't on the anonymous API allowance. The pause
+    # is as long as retry-download.sh's together, and setup-floor-koto has the
+    # same one.
     - name: Inject a tsuku download failure (proof runs only)
       id: inject-tsuku
       if: (inputs.tsuku == 'true' || inputs.koto == 'true' || inputs.tools != '') && env.SHIRABE_CI_TSUKU != '1'
@@ -245,8 +260,8 @@ runs:
       if: (inputs.tsuku == 'true' || inputs.koto == 'true' || inputs.tools != '') && env.SHIRABE_CI_TSUKU != '1' && (steps.inject-tsuku.outcome == 'failure' || steps.tsuku-1.outcome == 'failure')
       shell: bash
       run: |
-        echo "::warning title=download::tsuku 0.15.6: attempt 1 of 2 failed; retrying in 10s"
-        sleep 10
+        echo "::warning title=download::tsuku 0.15.6: attempt 1 of 2 failed; retrying in 125s"
+        sleep 125
 
     - name: Install tsuku (second and last attempt)
       id: tsuku-2

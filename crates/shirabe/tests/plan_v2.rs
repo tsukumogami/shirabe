@@ -7,6 +7,8 @@
 //! Each run uses the workspace root as its working directory and passes the
 //! fixture's workspace-relative path, so the `file=` annotation is stable.
 
+mod gh_support;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -22,6 +24,7 @@ fn workspace_root() -> PathBuf {
 fn shirabe(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_shirabe"))
         .current_dir(workspace_root())
+        .env("PATH", gh_support::stand_in_path())
         // FC09's PR-context surface, cleared as the golden parity tests do.
         .env_remove("SHIRABE_PR_NUMBER")
         .env_remove("GITHUB_REF")

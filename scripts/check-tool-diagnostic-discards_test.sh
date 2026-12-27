@@ -305,6 +305,38 @@ add_file 'koto-templates/execute.md' \
 enum_open; enum_close
 assert_rejects "a backtick span holding a whole command is still a site" "is not enumerated"
 
+# The scan skips a line with no `>/dev/null` in it before anything else looks
+# at it. These are the lines where that and the removal of a span could
+# disagree: every other backticked shape, a redirect the removal itself joins
+# together, one beside a span, and a last line that ends without a newline.
+new_fixture backticked-others
+add_requires koto
+add_file 'koto-templates/execute.md' \
+  'Never add `&>/dev/null` to a koto call.' \
+  'Never add `2>&1 >/dev/null` to a koto call.' \
+  'Never add `>/dev/null 2>&1` to a koto call.'
+enum_open; enum_close
+assert_accepts "the other three backticked shapes are not sites either"
+
+new_fixture joined-redirect
+add_requires koto
+add_file 'koto-templates/execute.md' 'koto next run 2>/dev`2>/dev/null`/null'
+enum_open; enum_close
+assert_rejects "a redirect that removing a span joins together is a site" "is not enumerated"
+
+new_fixture beside-a-span
+add_requires koto
+add_file 'koto-templates/execute.md' 'koto next run &>/dev/null # not `2>/dev/null`'
+enum_open; enum_close
+assert_rejects "a redirect beside a backticked one is a site" "is not enumerated"
+
+new_fixture no-final-newline
+add_requires git
+add_file 'probe.sh' '#!/usr/bin/env bash'
+printf 'git status 2>/dev/null' >> "$FIXTURE/skills/$FNAME/probe.sh"
+enum_open; enum_close
+assert_rejects "a site on a last line with no newline is found" "is not enumerated"
+
 # --- Case 17: a capture that IS read is not a finding -----------------------
 new_fixture read-var
 add_requires jq

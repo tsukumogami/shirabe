@@ -42,10 +42,19 @@
 # run. A refusal records nothing.
 #
 # Fails closed where it can tell. A record koto reports present but won't
-# return, a record line this script didn't write, a write that fails, or a
-# read-back that doesn't show the new line is a refusal (exit 64 or 66), never
-# a grant: a retry nobody recorded would not count against the ceiling. An
-# absent record is the first retry of the run.
+# return, a record line this script didn't write, or a read-back that doesn't
+# show the new record is a refusal (exit 64 or 66), never a grant: a retry
+# nobody recorded would not count against the ceiling. An absent record is the
+# first retry of the run.
+#
+# A write koto reports as failed may still have landed: with cloud sync on,
+# `koto context add` stores the key here and then fails when its upload does.
+# So the record is read back whatever the write's exit, and the grant stands
+# only when it holds exactly the lines it had plus this round's (#3361). After
+# a failed write that means exit 0 with a note on stderr; a record that is
+# unchanged, holds anything else or can't be read is exit 66. Refusing a retry
+# already on record would end the run, and calling again would count the round
+# twice.
 #
 # What it can't tell: koto gives no way to separate an absent key from a store
 # it can't read. `get` fails the same way for both, and `exists` and `list`
@@ -96,8 +105,9 @@
 #   1  -- refused; submit blocking_escalate with the printed reason
 #   64 -- no answer: the record or the ledger's count or ids could not be
 #         read, or the record holds a line this script didn't write; escalate
-#   66 -- the grant could not be recorded: the write failed, or the read-back
-#         doesn't show it; escalate
+#   66 -- the grant could not be recorded: the read-back, made after a write
+#         that failed too, fails or isn't the prior record plus this round's
+#         line; escalate
 #   67 -- bad arguments, a count among them; nothing was read or written
 #
 # Bash 3.2: no associative arrays, no mapfile.
@@ -303,16 +313,21 @@ if [ -n "$RECORD" ]; then
 else
     NEW=$(printf '%s\n' "$LINE")
 fi
-printf '%s\n' "$NEW" | koto context add "$SESSION" "$KEY" >/dev/null \
-    || not_recorded "could not write the retry record ($KEY) for session $SESSION"
+# The write's exit doesn't settle it (see the header): the read-back does.
+ADDED=1
+printf '%s\n' "$NEW" | koto context add "$SESSION" "$KEY" >/dev/null || ADDED=0
+FAILED="could not write the retry record ($KEY) for session $SESSION"
 
-BACK=$(koto context get "$SESSION" "$KEY") \
-    || not_recorded "could not read back the retry record ($KEY) for session $SESSION"
-BACK_LINES=$(printf '%s\n' "$BACK" | grep -c .)
-BACK_LAST=$(printf '%s\n' "$BACK" | grep . | tail -n 1)
-if [ "$BACK_LINES" -ne $((USED + 1)) ] || [ "$BACK_LAST" != "$LINE" ]; then
+if ! BACK=$(koto context get "$SESSION" "$KEY"); then
+    [ "$ADDED" -eq 1 ] || not_recorded "$FAILED, and it could not be read back"
+    not_recorded "could not read back the retry record ($KEY) for session $SESSION"
+fi
+if [ "$BACK" != "$NEW" ]; then
+    [ "$ADDED" -eq 1 ] || not_recorded "$FAILED"
     not_recorded "the retry record ($KEY) did not take this round's line"
 fi
+[ "$ADDED" -eq 1 ] \
+    || echo "panel-retry-budget: the write reported a failure, but the retry record ($KEY) holds this round's line, so the retry stands" >&2
 
 echo "verdict=retry retry=$((USED + 1)) ceiling=$CEILING"
 exit 0

@@ -26,12 +26,15 @@ Design: `{{DESIGN_DOC_PATH}}`
 
 **Internal ID**: {{ISSUE_ID}}
 **Title**: {{ISSUE_TITLE}}
+**Goal**: {{ISSUE_GOAL}}
 **Dependencies**: {{ISSUE_DEPENDENCIES}}
 **Section**: This issue implements the following section from the design:
 
 ```
 {{ISSUE_SECTION}}
 ```
+
+If the goal notes work outside the plan, keep the note as a sentence of its own in the Goal section, in every execution mode, and never list that work under Dependencies.
 
 ### Downstream Dependents
 
@@ -134,7 +137,7 @@ Dependencies: <issue IDs or "none">
 
 The file must include these sections in order:
 
-1. **Goal** - One sentence stating what this issue accomplishes
+1. **Goal** - One sentence stating what this issue accomplishes, plus any note on work outside the plan
 2. **Context** - Why this matters, reference to design doc. Must include `Design: \`<path>\`` with the parent design doc path (from `{{DESIGN_DOC_PATH}}` above).
 3. **Acceptance Criteria** - Checkboxes for specific, testable criteria
 4. **Dependencies** - List blocking issues (or "None")

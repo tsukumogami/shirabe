@@ -3,13 +3,18 @@
 # context-size.sh's format, on stdin and from a file, and once against a
 # report context-size.sh printed for a synthetic transcript.
 #
-# Covers: three boundaries within 30 turns, at exactly 30 and at 31; a later
-# run of three among spread ones; fewer than three boundaries; context_tokens
-# above, equal to and under hard_stop, and with no hard_stop; both reasons at
-# once; every refusal (not key: value, unknown, repeated and missing keys,
-# non-integer figures, a count that differs from the turns, turns out of
-# order, a hard_stop without an integer window or none with one, a report
-# over the size limit, a missing file); and that it never opens a transcript.
+# Covers: three boundaries within 30 turns, at exactly 30 and at 31, with
+# sizes after them near the window, small, and mixed; the newest boundary 30
+# and 31 turns old; an earlier run of three among spread ones; five boundaries
+# within 240 turns; the size limit's edge, with and without an integer window;
+# three sessions that refill fast and recover; a report without the turns and
+# after_tokens lines, and with one of the two; fewer than three boundaries;
+# context_tokens above, equal to and under hard_stop, and with no hard_stop;
+# both reasons at once; every refusal (not key: value, unknown, repeated and
+# missing keys, non-integer figures, a count that differs from the turns,
+# turns out of order, a hard_stop without an integer window or none with one,
+# a report over the size limit, a missing file); and that it never opens a
+# transcript.
 #
 # Usage: bash scripts/thrash-check_test.sh
 set -uo pipefail
@@ -32,27 +37,123 @@ report() {
         printf 'hard_stop: %s\n' "$5"
     fi
 }
+# sized <boundary_turns> <turns> <after_tokens> [window]: a report with the two
+# lines on what each compaction left, 100000 tokens in context, and the count
+# and hard stop worked out.
+sized() {
+    local w=${4-280000} n
+    n=$(wc -w <<<"$1")
+    case "$w" in
+    unset | invalid) report 100000 "$((n))" "$1" "$w" ;;
+    *) report 100000 "$((n))" "$1" "$w" "$((w * 5 / 4))" ;;
+    esac
+    printf 'turns: %s\nafter_tokens: %s\n' "$2" "$3"
+}
 run_stdin() { bash "$SCRIPT" <<<"$1"; }
+# The three answers: a plain continue, a continue with the one advice line
+# naming the turns in $1, and a stop.
+is_plain() { [ "$rc" -eq 0 ] && [ "$OUT" = "status: continue" ]; }
+is_advice() {
+    [ "$rc" -eq 0 ] && [ "$(wc -l <<<"$OUT")" -eq 2 ] &&
+        [ "$(sed -n 1p <<<"$OUT")" = "status: continue" ] &&
+        [[ $(sed -n 2p <<<"$OUT") == "advice: three compactions within 30 turns ($1); "* ]]
+}
+is_stop() { [ "$rc" -eq 1 ] && [ "$OUT" = "status: cant_continue
+reason: thrash $1" ]; }
 
-echo "== three boundaries within 30 turns =="
-OUT=$(run_stdin "$(report 100000 3 "361 365 380" 280000 350000)" 2>&1); rc=$?
+echo "== three boundaries within 30 turns, each leaving it near its window =="
+OUT=$(run_stdin "$(sized "361 365 380" 382 "240000 238000 241000")" 2>&1); rc=$?
 check "exit 1" '[ "$rc" -eq 1 ]'
 check "status: cant_continue" 'grep -qx "status: cant_continue" <<<"$OUT"'
 check "reason names the three turns" 'grep -qx "reason: thrash 361 365 380" <<<"$OUT"'
 check "no hard_stop reason" '! grep -q "reason: hard_stop" <<<"$OUT"'
-OUT=$(run_stdin "$(report 100000 3 "100 110 130" 280000 350000)" 2>&1); rc=$?
-check "a span of exactly 30 is thrash" '[ "$rc" -eq 1 ] && grep -qx "reason: thrash 100 110 130" <<<"$OUT"'
-OUT=$(run_stdin "$(report 100000 3 "100 110 131" 280000 350000)" 2>&1); rc=$?
-check "a span of 31 continues" '[ "$rc" -eq 0 ] && grep -qx "status: continue" <<<"$OUT"'
-OUT=$(run_stdin "$(report 100000 3 "7 7 7" unset)" 2>&1); rc=$?
-check "three at one turn is thrash" '[ "$rc" -eq 1 ] && grep -qx "reason: thrash 7 7 7" <<<"$OUT"'
+check "no advice beside a stop" '! grep -q "^advice:" <<<"$OUT"'
+OUT=$(run_stdin "$(sized "100 110 130" 131 "240000 240000 240000")" 2>&1); rc=$?
+check "a span of exactly 30 is thrash" 'is_stop "100 110 130"'
+OUT=$(run_stdin "$(sized "100 110 131" 132 "240000 240000 240000")" 2>&1); rc=$?
+check "a span of 31 continues" 'is_plain'
+OUT=$(run_stdin "$(sized "7 7 7" 8 "noturn noturn 200000" unset)" 2>&1); rc=$?
+check "three at one turn is thrash: a compaction with no turn after it counts as near the window" 'is_stop "7 7 7"'
+OUT=$(run_stdin "$(sized "7 7 7" 8 "noturn noturn 20000" unset)" 2>&1); rc=$?
+check "but not when the last one freed the room" 'is_advice "7 7 7"'
+OUT=$(run_stdin "$(sized "10 12 14" 15 "58000 58000 58000" 100000)" 2>&1); rc=$?
+check "58000 of a 100000 window is near it" 'is_stop "10 12 14"'
+
+echo "== sessions that refill fast from a small size continue, with advice =="
+A_TURNS="11 20 33" A_AFTER="56406 47296 48706"
+B_TURNS="18 33 46" B_AFTER="53653 59384 68368"
+C_TURNS="12 24 39" C_AFTER="61795 59615 67353"
+OUT=$(run_stdin "$(sized "$A_TURNS" 34 "$A_AFTER")" 2>&1); rc=$?
+check "session A continues with advice" 'is_advice "$A_TURNS"'
+check "the advice says what to do" 'grep -q "do large reads through local agents that return short answers" <<<"$OUT"'
+check "and when it ends" 'grep -q "ends once the latest three span more than 30 turns or the newest is more than 30 turns old" <<<"$OUT"'
+OUT=$(run_stdin "$(sized "$B_TURNS" 47 "$B_AFTER")" 2>&1); rc=$?
+check "session B continues with advice" 'is_advice "$B_TURNS"'
+OUT=$(run_stdin "$(sized "$C_TURNS" 40 "$C_AFTER")" 2>&1); rc=$?
+check "session C continues with advice" 'is_advice "$C_TURNS"'
+
+echo "== the advice and the stop both end with the stretch =="
+OUT=$(run_stdin "$(sized "$B_TURNS 71" 72 "$B_AFTER 61144")" 2>&1); rc=$?
+check "session B after its fourth compaction: a plain continue" 'is_plain'
+OUT=$(run_stdin "$(sized "$A_TURNS" 63 "$A_AFTER")" 2>&1); rc=$?
+check "the newest 30 turns old still counts" 'is_advice "$A_TURNS"'
+OUT=$(run_stdin "$(sized "$A_TURNS" 64 "$A_AFTER")" 2>&1); rc=$?
+check "the newest 31 turns old doesn't" 'is_plain'
+OUT=$(run_stdin "$(sized "361 365 380" 410 "240000 238000 241000")" 2>&1); rc=$?
+check "a stop with the newest 30 turns old" 'is_stop "361 365 380"'
+OUT=$(run_stdin "$(sized "361 365 380" 411 "240000 238000 241000")" 2>&1); rc=$?
+check "no stop with the newest 31 turns old" 'is_plain'
+
+echo "== five boundaries within 240 turns, each leaving it above the limit =="
+T10="510 526 530 533 542 566 574 592 610 623"
+OUT=$(run_stdin "$(sized "$T10" 626 "116000 127000 124000 118000 123000")" 2>&1); rc=$?
+check "ten in a row that come back near half the window stop" 'is_stop "566 574 592 610 623"'
+OUT=$(run_stdin "$(sized "100 160 220 280 340" 341 "120000 120000 120000 120000 120000")" 2>&1); rc=$?
+check "a span of exactly 240 stops" 'is_stop "100 160 220 280 340"'
+OUT=$(run_stdin "$(sized "100 160 220 280 341" 342 "120000 120000 120000 120000 120000")" 2>&1); rc=$?
+check "a span of 241 continues" 'is_plain'
+OUT=$(run_stdin "$(sized "100 160 220 280 340" 371 "120000 120000 120000 120000 120000")" 2>&1); rc=$?
+check "the newest 31 turns old continues" 'is_plain'
+OUT=$(run_stdin "$(sized "160 220 280 340" 341 "120000 120000 120000 120000")" 2>&1); rc=$?
+check "four boundaries aren't enough" 'is_plain'
+
+echo "== the limit's edge: 3/8 of the window, 105000 of 280000 =="
+OUT=$(run_stdin "$(sized "100 160 220 280 340" 341 "105001 105001 105001 105001 105001")" 2>&1); rc=$?
+check "all five just above the limit stops" 'is_stop "100 160 220 280 340"'
+OUT=$(run_stdin "$(sized "100 160 220 280 340" 341 "105001 105001 104999 105001 105001")" 2>&1); rc=$?
+check "one of the five just below it doesn't" 'is_plain'
+OUT=$(run_stdin "$(sized "100 160 220 280 340" 341 "105000 105001 105001 105001 105001")" 2>&1); rc=$?
+check "nor does one exactly at it" 'is_plain'
+OUT=$(run_stdin "$(sized "100 110 120" 121 "105001 105001 105001")" 2>&1); rc=$?
+check "three in 30 turns, all just above: stops" 'is_stop "100 110 120"'
+OUT=$(run_stdin "$(sized "100 110 120" 121 "105001 104999 105001")" 2>&1); rc=$?
+check "one of the three just below: advice" 'is_advice "100 110 120"'
+OUT=$(run_stdin "$(sized "100 110 120" 121 "75001 75001 75001" 200000)" 2>&1); rc=$?
+check "the limit follows the window: 75000 of 200000" 'is_stop "100 110 120"'
+for w in unset invalid; do
+    OUT=$(run_stdin "$(sized "100 110 120" 121 "105001 105001 105001" "$w")" 2>&1); rc=$?
+    check "window $w: 105001 is above the limit" 'is_stop "100 110 120"'
+    OUT=$(run_stdin "$(sized "100 110 120" 121 "105000 105000 105000" "$w")" 2>&1); rc=$?
+    check "window $w: 105000 isn't" 'is_advice "100 110 120"'
+done
+
+echo "== a report without the two lines, from an older context-size.sh =="
+OUT=$(run_stdin "$(report 100000 3 "361 365 380" 280000 350000)" 2>&1); rc=$?
+check "three in 30 turns gives the advice, never a stop" 'is_advice "361 365 380"'
+OUT=$(run_stdin "$(report 100000 4 "$B_TURNS 71" 280000 350000)" 2>&1); rc=$?
+check "session B after its fourth compaction isn't stopped for its first three" 'is_plain'
+OUT=$(run_stdin "$(report 100000 5 "100 160 220 280 340" 280000 350000)" 2>&1); rc=$?
+check "five in 240 turns gives a plain continue" 'is_plain'
+OUT=$(run_stdin "$(report 350001 3 "361 365 380" 280000 350000)" 2>&1); rc=$?
+check "the hard stop still stops it, alone" '[ "$rc" -eq 1 ] && [ "$OUT" = "status: cant_continue
+reason: hard_stop 350001 350000" ]'
 
 echo "== spread boundaries, and a run of three among them =="
 OUT=$(run_stdin "$(report 100000 3 "361 742 1100" 280000 350000)" 2>&1); rc=$?
 check "spread wider than 30: exit 0" '[ "$rc" -eq 0 ]'
 check "status: continue and nothing else" '[ "$OUT" = "status: continue" ]'
-OUT=$(run_stdin "$(report 100000 6 "50 400 900 905 912 2000" 280000 350000)" 2>&1); rc=$?
-check "a later run of three among spread ones is found and named" '[ "$rc" -eq 1 ] && grep -qx "reason: thrash 900 905 912" <<<"$OUT"'
+OUT=$(run_stdin "$(sized "50 400 900 905 912 2000" 2001 "240000 240000 240000 240000 240000")" 2>&1); rc=$?
+check "an earlier run of three among spread ones is over" 'is_plain'
 OUT=$(run_stdin "$(report 100000 2 "5 6" 280000 350000)" 2>&1); rc=$?
 check "two boundaries close together continue" '[ "$rc" -eq 0 ]'
 OUT=$(run_stdin "$(report 100000 0 none 280000 350000)" 2>&1); rc=$?
@@ -68,7 +169,7 @@ OUT=$(run_stdin "$(report 900000 1 "400" unset)" 2>&1); rc=$?
 check "no hard_stop line: size alone never stops it" '[ "$rc" -eq 0 ]'
 OUT=$(run_stdin "$(report 900000 1 "400" invalid)" 2>&1); rc=$?
 check "an invalid window: size alone never stops it" '[ "$rc" -eq 0 ]'
-OUT=$(run_stdin "$(report 400000 3 "1 2 3" 280000 350000)" 2>&1); rc=$?
+OUT=$(run_stdin "$(report 400000 3 "1 2 3" 280000 350000; printf 'turns: 4\nafter_tokens: 240000 240000 240000\n')" 2>&1); rc=$?
 check "both reasons print" '[ "$rc" -eq 1 ] && grep -qx "reason: thrash 1 2 3" <<<"$OUT" && grep -qx "reason: hard_stop 400000 350000" <<<"$OUT"'
 
 echo "== the report from a file, from -, in any order, with blank lines =="
@@ -92,7 +193,11 @@ done >"$TR"
 printf '{"type":"assistant","isSidechain":false,"message":{"id":"m4","model":"x","usage":{"input_tokens":1,"cache_read_input_tokens":100,"cache_creation_input_tokens":0}}}\n' >>"$TR"
 REP=$(CLAUDE_CODE_AUTO_COMPACT_WINDOW=280000 bash "$READER" "$TR" 2>&1)
 OUT=$(run_stdin "$REP" 2>&1); rc=$?
-check "the reader's own report parses and shows thrash" '[ "$rc" -eq 1 ] && grep -qx "reason: thrash 1 2 3" <<<"$OUT"'
+check "the reader's own report parses, and its small sizes give the advice" 'is_advice "1 2 3"'
+sed 's/"cache_read_input_tokens":100,/"cache_read_input_tokens":240000,/' "$TR" >"$T/big.jsonl"
+REP=$(CLAUDE_CODE_AUTO_COMPACT_WINDOW=280000 bash "$READER" "$T/big.jsonl" 2>&1)
+OUT=$(run_stdin "$REP" 2>&1); rc=$?
+check "and one whose compactions free nothing shows thrash" 'is_stop "1 2 3"'
 
 echo "== refusals: exit 2, the line named, no status =="
 refused() {
@@ -119,6 +224,21 @@ refused "turns out of order" "$(report 1 3 "4 9 5" unset)"
 refused "bad window word" "$(report 1 0 none huge)"
 refused "hard_stop with no integer window" "$(report 1 0 none unset 350000)"
 refused "integer window with no hard_stop" "$(report 1 0 none 280000)"
+refused "turns without after_tokens" "$(report 1 1 4 unset; printf 'turns: 5\n')"
+refused "after_tokens without turns" "$(report 1 1 4 unset; printf 'after_tokens: 5\n')"
+refused "turns that isn't an integer" "$(sized 4 x 5 unset)"
+refused "turns below the newest boundary" "$(sized "4 9" 8 "5 5" unset)"
+refused "after_tokens with a word it doesn't know" "$(sized "4 9" 10 "5 x" unset)"
+refused "after_tokens with two spaces" "$(sized "4 9" 10 "5  5" unset)"
+refused "after_tokens short of the boundaries" "$(sized "4 9" 10 "5" unset)"
+refused "after_tokens for more than five" "$(sized "1 2 3 4 5 6" 7 "5 5 5 5 5 5" unset)"
+refused "after_tokens for four of six" "$(sized "1 2 3 4 5 6" 7 "5 5 5 5" unset)"
+refused "after_tokens: none with a boundary" "$(sized "4" 5 none unset)"
+refused "a noturn last" "$(sized "4 9" 10 "5 noturn" unset)"
+OUT=$(run_stdin "$(report 1 0 none unset; printf 'turns: 3\nafter_tokens: none\n')" 2>&1); rc=$?
+check "no boundaries: after_tokens is none" 'is_plain'
+OUT=$(run_stdin "$(report 1 0 none unset; printf 'extra: 1\n')" 2>&1); rc=$?
+check "a refusal says it isn't a stop" 'grep -q "a refused report is not a stop" <<<"$OUT"'
 OUT=$(run_stdin "$(report 1 0 none unset; printf 'secret-%s: 1\n' VALUE)" 2>&1)
 check "the refused line's text is not echoed" '! grep -q secret <<<"$OUT"'
 check "the refusal names the line number" 'grep -q "line 5" <<<"$OUT"'

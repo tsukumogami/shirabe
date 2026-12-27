@@ -4,14 +4,17 @@
 //! koto records each of these and judges its writer when the record is read,
 //! so a write by the wrong session lands and then counts for nothing. Every
 //! command here checks the writer rule first and writes nothing when it
-//! fails, naming the rule.
+//! fails, naming the rule. koto judges by the tree as it was when the
+//! question was raised, and the check here reads the tree as it is now, so
+//! the two can differ: a close is reported as done only when koto's reply
+//! says it counts ([`counted`]).
 
 use std::collections::BTreeSet;
 
 use serde_json::{json, Value};
 
 use super::koto::{self, History};
-use super::{name_ok, session, untrusted, Failure, EXIT_NO_PERSON, OWNER};
+use super::{name_ok, session, untrusted, Failure, EXIT_NO_PERSON, EXIT_UNCONFIRMED, OWNER};
 
 /// How many dispatcher hops a walk follows before it stops: deeper than any
 /// fleet a coordinator runs.
@@ -21,8 +24,9 @@ const MAX_CHAIN: usize = 64;
 pub const MAX_KEY: usize = 128;
 
 /// `session` and the sessions above it, following `koto session origin`'s
-/// dispatcher up to the first session nothing dispatched: the tree's root
-/// is the last element. A session koto doesn't hold ends the walk.
+/// dispatcher up to the first session nothing dispatched: `session` itself is
+/// the first element and the tree's root the last. A session koto doesn't hold
+/// ends the walk.
 pub fn dispatch_chain(session: &str) -> Result<Vec<String>, Failure> {
     let mut chain = vec![session.to_string()];
     let mut cur = session.to_string();
@@ -60,15 +64,25 @@ pub fn key_ok(key: &str) -> bool {
     key.len() <= MAX_KEY && matches!(key.split_once('/'), Some((u, d)) if part(u) && part(d))
 }
 
-/// The open question in `raiser`'s tree that carries `key`, as (identity,
-/// raiser), or None. The tree is everything open at and below its root:
-/// koto's combined read, which names the key of every open question in the
-/// tree across machines, then koto's local listing at the root, each
-/// question's history read on the bounded pool for its key.
+/// What the check for an open key found.
+pub struct KeyCheck {
+    /// The open question carrying the key, as (identity, raiser).
+    open: Option<(String, String)>,
+    /// What the combined read couldn't show, when it was partial or failed.
+    unread: Option<String>,
+}
+
+/// The open question in `raiser`'s tree that carries `key`, if any. The
+/// tree is everything open at and below its root: koto's combined read,
+/// which names the key of every open question in the tree across machines,
+/// then koto's local listing at the root, each question's history read on
+/// the bounded pool for its key.
 ///
-/// The check fails closed: when any of these reads fails, the raise is
-/// refused naming the read, since a key the check couldn't see may be open.
-pub fn open_with_key(raiser: &str, key: &str) -> Result<Option<(String, String)>, Failure> {
+/// A combined read that is partial or fails leaves the check to the local
+/// listing, and `unread` says what wasn't checked. When the local listing or
+/// a history can't be read the raise is refused naming the read, since a key
+/// open on this machine would go unseen.
+pub fn open_with_key(raiser: &str, key: &str) -> Result<KeyCheck, Failure> {
     let unread = |what: String, why: &str| {
         Failure::refused(
             "key",
@@ -82,36 +96,32 @@ pub fn open_with_key(raiser: &str, key: &str) -> Result<Option<(String, String)>
         )
     })?;
     let root = chain.last().cloned().unwrap_or_else(|| raiser.to_string());
-    let read = koto::fleet_read(OWNER, &root, koto::fleet_read_timeout()?).map_err(|r| {
-        unread(
-            format!("koto's combined read at {root} (koto decisions open --person {OWNER} --at {root} --format v1)"),
-            &r.error,
-        )
-    })?;
-    for i in read["items"].as_array().map(Vec::as_slice).unwrap_or(&[]) {
-        if i.get("key").and_then(Value::as_str) == Some(key) {
-            if let Some(id) = i.get("identity").and_then(Value::as_str) {
-                let by = i.get("raised_by").and_then(Value::as_str).unwrap_or("");
-                return Ok(Some((id.to_string(), by.to_string())));
+    let mut not_seen = None;
+    match koto::fleet_read(OWNER, &root, koto::fleet_read_timeout()?) {
+        Ok(read) => {
+            // A combined read that answers but names parts of the tree it
+            // couldn't reach hasn't shown a key open in one of those parts.
+            if let Some(parts) = read["unread"].as_array().filter(|a| !a.is_empty()) {
+                not_seen = super::tree_unread_words(&super::printable_unread(parts));
+            }
+            for i in read["items"].as_array().map(Vec::as_slice).unwrap_or(&[]) {
+                if i.get("key").and_then(Value::as_str) == Some(key) {
+                    if let Some(id) = i.get("identity").and_then(Value::as_str) {
+                        let by = i.get("raised_by").and_then(Value::as_str).unwrap_or("");
+                        return Ok(KeyCheck {
+                            open: Some((id.to_string(), by.to_string())),
+                            unread: not_seen,
+                        });
+                    }
+                }
             }
         }
-    }
-    // A combined read that answers but names parts of the tree it couldn't
-    // reach hasn't shown the whole tree: a key open in one of those parts is
-    // invisible, so that counts as a failed read too.
-    if let Some(parts) = read["unread"].as_array().filter(|a| !a.is_empty()) {
-        let names: Vec<String> = parts
-            .iter()
-            .map(|p| {
-                p.as_str()
-                    .map(str::to_string)
-                    .unwrap_or_else(|| p.to_string())
-            })
-            .collect();
-        return Err(unread(
-            format!("every part of the tree at {root}"),
-            &format!("koto's combined read couldn't reach {}", names.join(", ")),
-        ));
+        Err(r) => {
+            not_seen = Some(format!(
+                "koto's combined read at {root} didn't come back: {}",
+                r.error
+            ));
+        }
     }
     let listed =
         koto::run(&["decisions", "open", "--at", &root, "--format", "v1"]).map_err(|r| {
@@ -121,10 +131,13 @@ pub fn open_with_key(raiser: &str, key: &str) -> Result<Option<(String, String)>
             )
         })?;
     let mut seen = BTreeSet::new();
-    let ids: Vec<String> = listed["items"]
-        .as_array()
-        .map(Vec::as_slice)
-        .unwrap_or(&[])
+    let Some(questions) = listed["questions"].as_array() else {
+        return Err(unread(
+            format!("the open questions at {root} (koto decisions open --at {root})"),
+            "koto printed no `questions` list",
+        ));
+    };
+    let ids: Vec<String> = questions
         .iter()
         .filter_map(|i| i.get("identity").and_then(Value::as_str))
         .filter(|id| seen.insert(id.to_string()))
@@ -141,22 +154,34 @@ pub fn open_with_key(raiser: &str, key: &str) -> Result<Option<(String, String)>
         if h.raw.pointer("/question/key").and_then(Value::as_str) == Some(key)
             && h.raw.get("open").and_then(Value::as_bool) != Some(false)
         {
-            return Ok(Some((id, h.raiser())));
+            return Ok(KeyCheck {
+                open: Some((id, h.raiser())),
+                unread: not_seen,
+            });
         }
     }
-    Ok(None)
+    Ok(KeyCheck {
+        open: None,
+        unread: not_seen,
+    })
 }
 
 /// Refuse a raise whose key is already open in the raiser's tree, unless
-/// `links_to` names that question.
-pub fn check_key(raiser: &str, key: &str, links_to: Option<&str>) -> Result<(), Failure> {
+/// `links_to` names that question. Returns what the check couldn't see, in
+/// words, when the tree wasn't read whole.
+pub fn check_key(
+    raiser: &str,
+    key: &str,
+    links_to: Option<&str>,
+) -> Result<Option<String>, Failure> {
     if !key_ok(key) {
         return Err(Failure::refused(
             "key",
             format!("--key {key:?} is not <unit>/<decision>: two parts of letters, digits, '.', '_' or '-', each starting with a letter or digit, {MAX_KEY} bytes at most"),
         ));
     }
-    match open_with_key(raiser, key)? {
+    let check = open_with_key(raiser, key)?;
+    match check.open {
         Some((id, by)) if links_to != Some(id.as_str()) => Err(Failure::refused(
             "key",
             format!(
@@ -165,8 +190,52 @@ pub fn check_key(raiser: &str, key: &str, links_to: Option<&str>) -> Result<(), 
             ),
         )
         .with("open", json!(id))),
-        _ => Ok(()),
+        _ => Ok(check.unread.map(|why| {
+            format!("--key {key} was checked against this machine's open questions in this tree and what the tree's read returned, so it may already be open in a part that wasn't read. {why}")
+        })),
     }
+}
+
+/// Ok when koto's reply to a closing write (`rec`, written in `in_`) says the
+/// entry counts. One it stored without counting closed nothing, and one whose
+/// `counts` can't be read may have: neither is reported as done. `writers`
+/// says whose close koto counts, and `next` what to do instead.
+fn counted(
+    rec: &Value,
+    identity: &str,
+    in_: &str,
+    writers: &str,
+    next: &str,
+) -> Result<(), Failure> {
+    let entry = format!("{in_}:{}", entry_id(rec));
+    let f = match rec.get("counts").and_then(Value::as_bool) {
+        Some(true) => return Ok(()),
+        Some(false) => {
+            let reason = rec
+                .pointer("/anomaly/reason")
+                .and_then(Value::as_str)
+                .filter(|r| {
+                    r.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+                });
+            Failure::unpresentable(
+                "not_counted",
+                format!(
+                    "koto stored the close of {identity} as {entry} but doesn't count it ({}), so the question is still open. koto counts one from {writers}. {next}",
+                    reason.unwrap_or("no reason given")
+                ),
+            )
+            .with("reason", json!(reason))
+        }
+        None => Failure::new(
+            EXIT_UNCONFIRMED,
+            "count_unread",
+            format!("koto stored the close of {identity} as {entry}, but its reply doesn't say whether it counts, so the question may still be open; read it with `koto decisions history {identity}` before writing anything else"),
+        ),
+    };
+    Err(f
+        .with("identity", json!(identity))
+        .with("entry", json!(entry)))
 }
 
 /// The moot writer rule: the raiser, or a session on its dispatcher chain.
@@ -199,6 +268,13 @@ pub fn moot(
     }
     args.extend(["--by=session", "--", &raiser, &id]);
     let rec = koto::write(|| koto::run(&args))?;
+    counted(
+        &rec,
+        identity,
+        in_,
+        "the session that raised the question, or one of its dispatchers as they were when the question was raised",
+        "Withdraw it from one of those.",
+    )?;
     Ok(json!({
         "v": 1,
         "identity": identity,
@@ -258,6 +334,13 @@ pub fn settle_on_intent(
             &id,
         ])
     })?;
+    counted(
+        &rec,
+        identity,
+        in_,
+        "the root of the question's tree as it was when the question was raised",
+        "Relayed words don't count here: the owner answers it themselves with /shirabe:pending, in the question prompt. Or record a reply of theirs with `answer --typed`, which counts only for a turn they typed themselves, right after a message that named the question's header.",
+    )?;
     Ok(json!({
         "v": 1,
         "identity": identity,

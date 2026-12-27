@@ -1,5 +1,6 @@
 {
   "skill_name": "inflight",
+  "script_case_exemption": "It hands work to no other skill: it prints the pull requests and issues in flight and ends.",
   "evals": [
     {
       "grader": "description",

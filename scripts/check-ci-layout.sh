@@ -33,14 +33,33 @@
 #     displace each other, as above. Without the block its pull_request runs
 #     are never superseded. So the two events go in two files.
 #
-#     macos-floor-watchdog.yml is the only exception. Its runs on main share
-#     one group on purpose, so two can't both dispatch and a newer pending run
-#     replaces an older one. It must carry its own block instead, which
-#     cancels only its pull-request dry run:
+#     Three files are named exceptions (EXCEPTION_GROUPS and
+#     CALLED_EXCEPTION_GROUPS in the Python below). Each must carry its own
+#     block instead, verbatim.
+#
+#     macos-floor-watchdog.yml: its runs on main share one group on purpose,
+#     so two can't both dispatch and a newer pending run replaces an older
+#     one. Its block cancels only its pull-request dry run:
 #
 #       concurrency:
 #         group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
 #         cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+#
+#     ci-static-base-change.yml starts on every edit of a pull request and
+#     works only when the edit set a new base. Under the standard block an
+#     edit to the text would cancel the run a new base started, so only a new
+#     base takes the pull request's group:
+#
+#         group: ${{ github.workflow }}-${{ github.event.changes.base && github.event.pull_request.number || github.run_id }}
+#
+#     ci-static.yml, which that file reaches by a call: a called run has the pull
+#     request's number too, so under the standard block it and a push's run
+#     would cancel each other. With a new base it groups on its run ID:
+#
+#         group: Static checks-${{ !github.event.changes.base && github.event.pull_request.number || github.run_id }}
+#
+#     ci-static.yml needs this only because it has a workflow_call trigger;
+#     without one it is held to the standard block.
 #
 #   - concurrency-sha: no concurrency block, workflow-level or job-level, in
 #     any workflow names github.sha. The rule covers every workflow, not only
@@ -68,7 +87,8 @@
 #         group: <its name:>-${{ github.event.pull_request.number || github.run_id }}
 #         cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 #
-#     so its own runs are grouped exactly as the plain block groups them.
+#     so its own runs are grouped exactly as the plain block groups them
+#     (ci-static.yml has a block of its own, under concurrency-block).
 #
 #   - reusable-calls: a job that calls one of this repository's workflows
 #     (`uses: ./.github/workflows/<file>`) passes no `secrets: inherit`, and
@@ -84,6 +104,35 @@
 #     keyed on the name, so two files sharing one would cancel each other's
 #     runs. A file with no `name:` is known to GitHub by its path, which is
 #     what is compared.
+#
+#   - macos-time-limit: every job that can run on macOS has a
+#     `timeout-minutes` of its own, a whole number below 360 and not an
+#     expression. Without a limit
+#     GitHub lets a hung job run for 360 minutes, and it holds one of the few
+#     macOS runners all that time. A job can run on macOS when its `runs-on`
+#     names a macOS runner, or takes its value from a matrix or a workflow
+#     input that does: an input's default, its options, or what a workflow
+#     here passes for it, also through an input of its own. A `runs-on` read
+#     from a job output, a variable or another value this file doesn't show
+#     counts too, and so does a runner that names no system, such as a group
+#     with no labels, since nothing here says it isn't macOS. Each value
+#     `runs-on` can take is judged on its own, so one that names Linux doesn't
+#     answer for another. From a matrix those are the items of the key it
+#     names and what `include` entries set that key to; the other keys don't
+#     count, and neither does a group's name. A key or an `include` written as
+#     an expression counts as possibly macOS. So does any expression in
+#     `runs-on` but a plain `matrix.key`, `matrix.key.field` or `inputs.name`,
+#     or an input read as a JSON array when it starts with `[`. Callers in
+#     other repositories aren't seen: a job
+#     that takes its runner from an input and passes here can still get a
+#     macOS runner from one of them, so validate-docs.yml and pr-body.yml set a
+#     limit although this rule doesn't ask for it. A job that calls
+#     a workflow has no runner and takes no limit; the called workflow's jobs
+#     are held to the rule. Set a limit well above the slowest passing run, on
+#     Linux too when the matrix has it: the macOS runners vary a lot, and a
+#     limit that is too low stops a healthy job. GitHub ends a job at its limit
+#     as `cancelled`, not as failed, which some scripts here overlook
+#     (shirabe#3211).
 #
 # Rules on the whole tree, which read the suite lists (scripts/ci/*.list, in
 # the format scripts/lib/suite-run.sh defines and through its parser, so a
@@ -195,6 +244,87 @@
 #     cancel-closed-pr-macos-runs.yml and macos-floor-watchdog.yml need write
 #     scopes and are left out.
 #
+#   - filter-matches: every `paths` and `paths-ignore` filter of every
+#     workflow matches a tracked file. One that matches nothing starts
+#     nothing, and no check goes red to say so. Filters are read by GitHub's
+#     rules: `*` stops at `/` and `**` doesn't, `**/` may match no directory
+#     at all, `?` is none or one and `+` one or more of the plain character
+#     before it, `[]` is one letter or digit of a set, and a filter with a
+#     leading `!` takes files out again. Those are the forms GitHub's "Filter
+#     pattern cheat sheet" states for paths. A filter that uses the characters
+#     any other way (a backslash, `[!a]`, `[ab]+`, `*?`, a `!` under
+#     `paths-ignore`) fails, since what it matches would be a guess. A filter
+#     whose every file a later `!` filter takes out fails too, and so does a
+#     `paths` list of `!` filters alone, since neither starts anything.
+#     "Tracked" is git's index, so `git add` a new file before running this;
+#     a tree with no `.git` (the suite's) is read from disk.
+#
+#     A filter that has to name a file that isn't in the tree has a row in
+#     scripts/ci/filter-exemptions.tsv with its reason. A row whose filter is
+#     gone from its workflow, or matches a file by now, fails.
+#
+#   - filter-directory: a filter whose last part has a single `*` doesn't stop
+#     at a directory it seems to name. `dir/held*` matches dir/held-plan.sh
+#     and nothing under dir/held/, so a change there would start nothing. It
+#     fails when it matches a directory's path, unless every tracked file
+#     under that directory is matched by some filter of the same list. A `!`
+#     filter counts: `!dir/held/**` says the directory is left out on purpose,
+#     so this rule needs no exemption row. A `!` filter isn't held to the rule
+#     itself, since stopping early there costs no start. Under `paths-ignore`, where a `!`
+#     can't be judged, name the files one by one instead.
+#
+#   - filter-pairs: a workflow that starts on a pull request and on a push to
+#     main has the same path filters for both. A merge cancels the pull
+#     request's unfinished macOS jobs, and the run on main makes up for them,
+#     so a path only the pull request has can end with no finished run at all.
+#     A path only the push has goes red after the merge instead of before it.
+#     What counts:
+#
+#       - Comments, repeats and the order of the filters don't. A `!` filter
+#         does, and so does its place: which filters come before it and which
+#         after decides what it takes out.
+#       - A push with no path filter passes whatever the pull request has,
+#         since every merge starts it.
+#       - A push with a filter fails when the pull request has none, or when
+#         one has `paths` and the other `paths-ignore`.
+#       - A push that names only tags, or branches without main, is no push to
+#         main, so there is no pair.
+#
+#     A difference that has to stay has a row in
+#     scripts/ci/path-pair-exemptions.tsv with its reason. A row for a
+#     difference that is gone fails.
+#
+#   - gate-floors: the coordinate and work-on floor lists' own jobs start on a
+#     push to main only when their setup changes, because the skill gate's push
+#     run runs the same suites on macOS (shirabe#3348). For each of the two
+#     (GATE_FLOORS in the Python below):
+#
+#       - Every suite on the list is one the gate runs for that skill,
+#         skills/<skill>/scripts/<name>_test.sh, or one that such a suite
+#         starts (`wrapped`, whose wrapper has to name it), or a named
+#         exception. A workflow that runs the gate's suites on macOS starts on
+#         a push to main that changes the suite.
+#       - The list's `workflow:` starts on a push to main that changes the
+#         list, scripts/check-bash-floor.sh, scripts/ci/declared-skips.tsv or
+#         the workflow itself, the action.yml of any action of this repository
+#         its jobs use, any file in `reads`, which a suite sources or checks
+#         and the gate doesn't select the skill on, and any file of an exception:
+#         the suite, what it tests and what it sources. An exception for a
+#         suite that isn't on the list fails.
+#       - The gate's workflow starts on a push to main and runs the suites on
+#         macOS there. The job that calls the floor on `skill-gate` with
+#         SKILL_GATE_PART `suites` has a macOS leg on a push, which its
+#         `runs-on`, or its matrix's `os`, has to show as a list or as a value
+#         that only a pull request narrows. The job and the jobs it needs have
+#         no `if:`, since a skipped one skips those behind it, and the step has
+#         none but `runner.os == 'macOS'`. An earlier step with no `if:` writes
+#         SKILL_GATE_BASE from github.event.before, and nothing overrides it:
+#         with no base the gate selects no suite and passes.
+#       - No two push runs of the gate's workflow share a concurrency group:
+#         its own group is the run ID on a push, and no job has a block. In a
+#         shared group a second merge would cancel or displace the first one's
+#         macOS run, and nothing else runs these suites before the daily floor.
+#
 # Usage: scripts/check-ci-layout.sh
 #            every rule, on this repository
 #        scripts/check-ci-layout.sh --root <dir>
@@ -207,8 +337,8 @@
 # Exit codes:
 #   0 -- no violations
 #   1 -- one or more violations, each printed as "<file>: <rule>: <what>"
-#   2 -- usage; a workflow, a suite list or the record could not be read or is
-#        malformed (a list line `run-suites.sh --list` would refuse, a file
+#   2 -- usage; a workflow, a suite list, the record or a table could not be
+#        read or is malformed (a list line `run-suites.sh --list` would refuse, a file
 #        of several YAML documents, `jobs` that is not a mapping); the
 #        directory is missing or holds no workflow; or a prerequisite is
 #        missing. One line names the file.
@@ -302,17 +432,31 @@ if [ -n "$ROOT" ]; then
 fi
 
 python3 - "$T/index.tsv" "$ROOT" "$T/lists.txt" <<'PY'
+import itertools
 import json
 import os
 import re
+import subprocess
 import sys
 
 GROUP = "${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}"
 CANCEL = "${{ github.event_name == 'pull_request' }}"
-# The one pull-request workflow with a block of its own; the header says why.
-EXCEPTION = "macos-floor-watchdog.yml"
-EXCEPTION_GROUP = (
-    "${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || 'main' }}")
+# The pull-request workflows with a block of their own, by file name; the
+# header says why. The second table holds the one that needs it because
+# another workflow calls it.
+EXCEPTION_GROUPS = {
+    "macos-floor-watchdog.yml":
+        "${{ github.workflow }}-"
+        "${{ github.event_name == 'pull_request' && github.ref || 'main' }}",
+    "ci-static-base-change.yml":
+        "${{ github.workflow }}-"
+        "${{ github.event.changes.base && github.event.pull_request.number || github.run_id }}",
+}
+CALLED_EXCEPTION_GROUPS = {
+    "ci-static.yml":
+        "Static checks-"
+        "${{ !github.event.changes.base && github.event.pull_request.number || github.run_id }}",
+}
 
 
 def block_text(group):
@@ -373,10 +517,8 @@ def check_concurrency_block(workflows):
                    "the workflow runs on a pull request and has a workflow_call trigger, so its "
                    "group must name it, and it has no `name:`; give it one")
             continue
-        if called:
-            group = called_group(wf)
-        else:
-            group = EXCEPTION_GROUP if name == EXCEPTION else GROUP
+        exceptions = CALLED_EXCEPTION_GROUPS if called else EXCEPTION_GROUPS
+        group = exceptions.get(name, called_group(wf) if called else GROUP)
         want = block_text(group)
         # Parsed, so the block is the workflow's own top-level key and nothing
         # else is in it; raw, so the text is the one copy, byte for byte.
@@ -388,8 +530,8 @@ def check_concurrency_block(workflows):
             what = "the workflow runs on a pull request and has no workflow-level concurrency block"
         else:
             what = "the workflow-level concurrency block is not the expected one"
-        if name == EXCEPTION:
-            what += "; this file is the named exception and carries its own block, verbatim:"
+        if name in exceptions:
+            what += "; this file is a named exception and carries its own block, verbatim:"
         elif called:
             what += ("; it has a workflow_call trigger, so it must carry this block, with its "
                      "name written out, verbatim:")
@@ -521,6 +663,129 @@ def check_unique_names(workflows):
                    "groups are keyed on the name, so the two would cancel each other's runs")
 
 
+# GitHub's own limit for a job that sets none, in minutes.
+DEFAULT_LIMIT = 360
+# A runner that is another system says so in one of its labels.
+OTHER_SYSTEM = re.compile(r"ubuntu|windows|linux", re.I)
+# An input an expression reads by name.
+INPUT_NAME = re.compile(r"\binputs\.([\w-]+)")
+
+
+# `${{ matrix.key }}` or `${{ matrix.key.field }}`, with nothing else in it.
+MATRIX_VALUE = re.compile(r"\$\{\{\s*matrix\.([\w-]+(?:\.[\w-]+)*)\s*\}\}")
+# `${{ inputs.name }}`, with nothing else in it.
+INPUT_VALUE = re.compile(r"\$\{\{\s*inputs\.([\w-]+)\s*\}\}")
+# An input that is one label or a JSON array of them, as the reusable
+# workflows here read theirs. It takes the values the input does.
+ARRAY_INPUT = re.compile(r"startsWith\(inputs\.([\w-]+), '\['\) && "
+                         r"fromJSON\(inputs\.\1\) \|\| inputs\.\1(?![\w-])")
+# Stands in a runner's text for a value this check can't work out.
+UNKNOWN = "<unknown>"
+
+
+def matrix_values(job, path):
+    """Every value the job's matrix gives `matrix.<path>`: the items of that
+    key's list, and what `include` entries set the key to."""
+    strategy = job.get("strategy")
+    matrix = strategy.get("matrix") if isinstance(strategy, dict) else None
+    if not isinstance(matrix, dict):
+        return [f"{UNKNOWN} {matrix}"]
+    key, *fields = path.split(".")
+    listed, include = matrix.get(key, []), matrix.get("include", [])
+    values = list(listed) if isinstance(listed, list) else [f"{UNKNOWN} {listed}"]
+    if not isinstance(include, list):
+        values.append(f"{UNKNOWN} {include}")
+    else:
+        for entry in include:
+            if not isinstance(entry, dict):
+                values.append(f"{UNKNOWN} {entry}")
+            elif key in entry:
+                values.append(entry[key])
+    for field in fields:
+        values = [v.get(field) if isinstance(v, dict) else f"{UNKNOWN} {v}" for v in values]
+    return values or [UNKNOWN]
+
+
+def runner_texts(workflows, name, wf, job, runner, seen=frozenset()):
+    """Each value `runner` can take, as text of its own, so a value that names
+    another system doesn't answer for the rest. `runner` is a job's `runs-on`,
+    a matrix value it takes, or what a caller passes for it."""
+    if isinstance(runner, dict):
+        # A group's name says nothing about its runners; their labels do.
+        runner = runner.get("labels")
+    text = ARRAY_INPUT.sub(r"inputs.\1", json.dumps(runner))
+    options = []
+    for path in set(MATRIX_VALUE.findall(text)):
+        # A matrix can't read itself, so its values are read with no job.
+        options.append([found for value in matrix_values(job, path)
+                        for found in runner_texts(workflows, name, wf, {}, value, seen)])
+    text = MATRIX_VALUE.sub("", text)
+    for wanted in set(INPUT_VALUE.findall(text)):
+        options.append(input_texts(workflows, name, wf, wanted, seen))
+    text = INPUT_VALUE.sub("", text)
+    if "${{" in text:
+        text += UNKNOWN
+    return [" ".join((text, *picked)) for picked in itertools.product(*options)]
+
+
+def input_texts(workflows, name, wf, wanted, seen):
+    """Every value a workflow input is given here, each as text: its default,
+    its options, and what the jobs that call the workflow pass for it. A
+    caller that passes on an input of its own is followed; `seen` holds the
+    inputs on the way here, so two workflows that call each other end."""
+    if (name, wanted) in seen:
+        return []
+    seen = seen | {(name, wanted)}
+    given = []
+    on = wf.get("on")
+    for trigger in ("workflow_call", "workflow_dispatch"):
+        config = on.get(trigger) if isinstance(on, dict) else None
+        declared = ((config or {}).get("inputs") or {}).get(wanted) or {}
+        given += [declared.get("default"), *(declared.get("options") or [])]
+    texts = [json.dumps(value) for value in given if value is not None]
+    for caller_name, _raw, caller in workflows:
+        for job in caller["jobs"].values():
+            if isinstance(job, dict) and job.get("uses") == LOCAL_CALL + name:
+                passed = (job.get("with") or {}).get(wanted)
+                if passed is not None:
+                    texts += runner_texts(workflows, caller_name, caller, job, passed, seen)
+    return texts or [UNKNOWN]
+
+
+def macos_reason(workflows, name, wf, job):
+    """Why the job can run on macOS, or None when it can't."""
+    runs_on = job.get("runs-on")
+    texts = runner_texts(workflows, name, wf, job, runs_on)
+    if any("macos" in text.lower() for text in texts):
+        wanted = INPUT_NAME.search(json.dumps(runs_on))
+        return "can run on macOS" + (f" through the input {wanted[1]}" if wanted else "")
+    if any(UNKNOWN in text or not OTHER_SYSTEM.search(text) for text in texts):
+        return "may run on macOS (nothing here says its runner is another system)"
+    return None
+
+
+def check_macos_time_limit(workflows):
+    for name, _raw, wf in workflows:
+        for job_name, job in wf["jobs"].items():
+            if not isinstance(job, dict) or "uses" in job:
+                continue
+            reason = macos_reason(workflows, name, wf, job)
+            if reason is None:
+                continue
+            limit = job.get("timeout-minutes")
+            if limit is None:
+                what = "has no `timeout-minutes`"
+            elif type(limit) is not int or not 0 < limit < DEFAULT_LIMIT:
+                what = (f"sets `timeout-minutes: {limit}`, which is not a whole number "
+                        f"from 1 to {DEFAULT_LIMIT - 1}")
+            else:
+                continue
+            yield (name, "macos-time-limit",
+                   f"job {job_name} {reason} and {what}; a job that hangs would hold a macOS "
+                   f"runner for up to {DEFAULT_LIMIT} minutes. Set a limit well above its "
+                   "slowest passing run, on every runner its matrix names")
+
+
 def glob_covers(entry_glob, recorded):
     """The list glob matches at least what the recorded glob names."""
     if entry_glob in ("*", "**") or entry_glob == recorded:
@@ -573,7 +838,7 @@ def check_suite_coverage(workflows, tree):
     commands = [entry["command"] for entry in tree["lists"]]
     runs = list(run_texts(workflows))
     present = {name for name, _raw, _wf in workflows}
-    floor = "\n".join(text for workflow, text in tree["floor_lists"]
+    floor = "\n".join(text for workflow, text, _list in tree["floor_lists"]
                       if os.path.basename(workflow) in present)
     floor_lines = {line.strip() for line in floor.splitlines()}
     gate = any("scripts/skill-gate.sh" in text for text in commands + runs)
@@ -634,27 +899,45 @@ def check_recorded_job(workflows, tree):
                + ", so nothing answers for what the job ran")
 
 
+# One piece of a path filter: `**/` at the start of a part, a star, a set, or
+# a plain character that `?` or `+` may repeat.
+FILTER_PIECE = re.compile(
+    r"(?P<dirs>(?<![^/])\*\*/)|(?P<star>\*\*?)(?!\*)|"
+    r"(?P<set>\[(?:[a-z]-[a-z]|[A-Z]-[A-Z]|[0-9]-[0-9]|[A-Za-z0-9])+\])|"
+    r"(?P<plain>[^][*?+\\])(?P<repeat>[?+]?)")
+
+
+def filter_regex(glob):
+    """A workflow path filter, without its leading `!`, as a compiled regular
+    expression for a whole path; the header has GitHub's rules. None for a
+    filter made of anything else, whose meaning would be a guess."""
+    pattern = ""
+    end = 0
+    for piece in FILTER_PIECE.finditer(glob):
+        if piece.start() != end:
+            return None
+        end = piece.end()
+        if piece["dirs"]:
+            pattern += "(?:.*/)?"
+        elif piece["star"]:
+            pattern += ".*" if piece["star"] == "**" else "[^/]*"
+        elif piece["set"]:
+            pattern += piece["set"]
+        else:
+            pattern += re.escape(piece["plain"]) + piece["repeat"]
+    try:
+        return re.compile(pattern, re.S) if end == len(glob) else None
+    except re.error:  # a range that runs backwards, such as [z-a]
+        return None
+
+
 def filter_covers(workflow_glob, recorded):
     """A workflow path filter's glob matches at least what the recorded glob
-    names. In a filter `*` stops at `/` and `**` crosses it."""
-    if workflow_glob == "**" or workflow_glob == recorded:
+    names."""
+    if workflow_glob == recorded:
         return True
-    pattern = ""
-    i = 0
-    while i < len(workflow_glob):
-        if workflow_glob.startswith("**", i):
-            pattern += ".*"
-            i += 2
-        elif workflow_glob[i] == "*":
-            pattern += "[^/]*"
-            i += 1
-        elif workflow_glob[i] == "?":
-            pattern += "[^/]"
-            i += 1
-        else:
-            pattern += re.escape(workflow_glob[i])
-            i += 1
-    return re.fullmatch(pattern, recorded) is not None
+    regex = filter_regex(workflow_glob)
+    return regex is not None and regex.fullmatch(recorded) is not None
 
 
 def trigger_paths(wf, trigger):
@@ -775,6 +1058,188 @@ def check_list_paths(_workflows, tree):
                                f"entry {entry['name']} has paths narrower than the recorded "
                                f"{which} of {row['workflow']} job {row['job']}: no glob of the "
                                f"entry matches {recorded}")
+
+
+def path_filters(wf):
+    """(trigger, key, its filters) for each `paths` and `paths-ignore` list."""
+    on = wf.get("on")
+    for trigger, config in (on.items() if isinstance(on, dict) else ()):
+        for key in ("paths", "paths-ignore"):
+            globs = config.get(key) if isinstance(config, dict) else None
+            if globs:
+                yield trigger, key, [str(g) for g in (
+                    globs if isinstance(globs, list) else [globs])]
+
+
+def matching(glob, paths):
+    """The paths a filter matches, whether it takes them in or, with a leading
+    `!`, out. A filter that can't be read matches none."""
+    regex = filter_regex(glob[1:] if glob.startswith("!") else glob)
+    return {path for path in paths if regex.fullmatch(path)} if regex else set()
+
+
+def filter_files(tree, glob):
+    """The tracked files a filter matches."""
+    if glob not in tree["matched"]:
+        tree["matched"][glob] = matching(glob, tree["files"])
+    return tree["matched"][glob]
+
+
+EXEMPTIONS = "scripts/ci/filter-exemptions.tsv"
+
+
+def check_filter_matches(workflows, tree):
+    exempt = set(tree["filter_exemptions"])
+    unmatched = set()
+    for name, _raw, wf in workflows:
+        for trigger, key, globs in path_filters(wf):
+            where = f"the {trigger} `{key}` filter"
+            # The last filter that matches a file decides it, so the list is
+            # read backwards, and a decided file stays as it was decided.
+            decided, taken_out = set(), set()
+            faults = []
+            for glob in reversed(globs):
+                files = filter_files(tree, glob)
+                if key == "paths-ignore" and glob.startswith("!"):
+                    faults.append(
+                        f"{where} `{glob}` can't be judged: GitHub's documentation doesn't say "
+                        "what a leading `!` does under `paths-ignore`; use a `paths` list")
+                elif filter_regex(glob[1:] if glob.startswith("!") else glob) is None:
+                    faults.append(
+                        f"{where} `{glob}` can't be judged: it uses `*`, `?`, `+`, `[]` or "
+                        "`\\` in a way GitHub's documentation doesn't describe for paths; "
+                        "write it with the forms the header of scripts/check-ci-layout.sh lists")
+                elif not files:
+                    unmatched.add((name, glob))
+                    effect = ("ignores no change" if key == "paths-ignore" else
+                              "takes nothing out" if glob.startswith("!") else "starts nothing")
+                    if (name, glob) not in exempt:
+                        faults.append(
+                            f"{where} `{glob}` matches no tracked file, so it {effect}; "
+                            "correct the path or remove the filter, or, "
+                            f"if it has to name a file that isn't here, add a row to {EXEMPTIONS}")
+                elif glob.startswith("!"):
+                    taken_out |= files - decided
+                elif files <= taken_out:
+                    faults.append(
+                        f"{where} `{glob}` matches only files that a later `!` filter takes "
+                        "out again; remove it, or move it after that filter")
+                decided |= files
+            if key == "paths" and all(glob.startswith("!") for glob in globs):
+                faults.append(
+                    f"the {trigger} `paths` list has only `!` filters, so no change starts "
+                    "the workflow by it; add a filter without `!`, or use `paths-ignore`")
+            for fault in reversed(faults):
+                yield name, "filter-matches", fault
+    for name, glob in tree["filter_exemptions"]:
+        if (name, glob) not in unmatched:
+            yield (EXEMPTIONS, "filter-matches",
+                   f"the row of {name} `{glob}` exempts nothing: a row is for a filter the "
+                   "workflow has, that can be judged and matches no tracked file; remove the row")
+
+
+def check_filter_directory(workflows, tree):
+    for name, _raw, wf in workflows:
+        for trigger, key, globs in path_filters(wf):
+            for glob in globs:
+                # A `!` filter that stops at a directory loses nothing: files
+                # under it that no other filter matches weren't selected.
+                last = glob.rsplit("/", 1)[-1]
+                if glob.startswith("!") or re.search(r"(?<!\*)\*(?!\*)", last) is None:
+                    continue
+                for folder in sorted(matching(glob, tree["folders"])):
+                    missed = tree["folders"][folder].difference(
+                        *(filter_files(tree, g) for g in globs))
+                    if missed:
+                        advice = (
+                            f"or `!{folder}/**` if the directory is left out on purpose"
+                            if key == "paths" else
+                            "or name the files one by one if the directory isn't to be ignored")
+                        yield (name, "filter-directory",
+                               f"the {trigger} `{key}` filter `{glob}` also matches the "
+                               f"directory {folder}/, and its `*` stops at the `/`, so no "
+                               f"filter of the list matches {min(missed)}; add `{folder}/**`, "
+                               f"{advice}")
+
+
+PAIR_EXEMPTIONS = "scripts/ci/path-pair-exemptions.tsv"
+
+
+def pushes_main(wf):
+    """The workflow starts on a push to main, its path filters aside."""
+    on = wf.get("on")
+    if "push" not in triggers(wf):
+        return False
+    config = on["push"] if isinstance(on, dict) else None
+    if not isinstance(config, dict):
+        return True
+    key = next((key for key in ("branches", "branches-ignore") if key in config), None)
+    if key is None:
+        return not {"tags", "tags-ignore"} & set(config)
+    named = False
+    # The last pattern that matches decides, as it does for paths.
+    for glob in config[key] if isinstance(config[key], list) else [config[key]]:
+        if matching(str(glob), {"main"}):
+            named = not str(glob).startswith("!")
+    return named == (key == "branches")
+
+
+def filter_runs(globs):
+    """The list cut wherever plain filters and `!` filters change places. Two
+    lists with the same runs match the same files; inside a run the order
+    changes nothing."""
+    runs = []
+    for glob in globs:
+        out = glob.startswith("!")
+        if not runs or runs[-1][0] != out:
+            runs.append((out, set()))
+        runs[-1][1].add(glob)
+    return runs
+
+
+def pair_faults(event, pull, push):
+    """(row, what is wrong) for each difference between the two events' path
+    filters, each given as {key: its list}. The row is the path the exemption
+    table names the difference by, `-` for one that isn't about a single path."""
+    if not push:
+        return
+    if set(pull) != set(push):
+        have = " and ".join(f"`{key}`" for key in sorted(pull)) or "no path filter"
+        want = " and ".join(f"`{key}`" for key in sorted(push))
+        yield "-", f"the {event} trigger has {have} and the push trigger has {want}"
+        return
+    for key in sorted(pull):
+        both = set(pull[key]) & set(push[key])
+        for lacks, has, globs in (("push", event, pull[key]), (event, "push", push[key])):
+            for glob in sorted(set(globs) - both):
+                yield glob, f"the {lacks} `{key}` list lacks `{glob}`, which the {has} list has"
+        if (filter_runs([g for g in pull[key] if g in both])
+                != filter_runs([g for g in push[key] if g in both])):
+            yield "-", (f"the {event} and push `{key}` lists have a `!` filter in a different "
+                        "place, so they may not match the same files")
+
+
+def check_filter_pairs(workflows, tree):
+    exempt = set(tree["pair_exemptions"])
+    used = set()
+    for name, _raw, wf in workflows:
+        if not pushes_main(wf):
+            continue
+        filters = {}
+        for trigger, key, globs in path_filters(wf):
+            filters.setdefault(trigger, {})[key] = globs
+        for event in sorted(PR_TRIGGERS & triggers(wf)):
+            for row, fault in pair_faults(event, filters.get(event, {}), filters.get("push", {})):
+                used.add((name, row))
+                if (name, row) not in exempt:
+                    yield (name, "filter-pairs",
+                           f"{fault}; make the two lists match, or, if they have to differ, "
+                           f"add a row for `{row}` with the reason to {PAIR_EXEMPTIONS}")
+    for name, row in tree["pair_exemptions"]:
+        if (name, row) not in used:
+            yield (PAIR_EXEMPTIONS, "filter-pairs",
+                   f"the row of {name} `{row}` exempts nothing: the workflow's pull request "
+                   "and push filters have no such difference; remove the row")
 
 
 # A list's event names and the workflow triggers that start them.
@@ -999,6 +1464,242 @@ def check_permissions(workflows, tree):
                        "only, and " + "; ".join(faults))
 
 
+# The floor lists whose suites the skill gate runs on a push to main, so their
+# own jobs start only when their setup changes. `wrapped` is a suite outside
+# skills/<skill>/scripts/ and the suite there that starts it. An exception is a
+# suite the gate doesn't run, with the files that have to start the list's job:
+# the suite, what it tests and what it sources. `reads` are files outside the
+# skill that a suite sources or whose content it checks, and on which the gate
+# doesn't select the skill (its row in scripts/ci/skill-paths.tsv), so they
+# start the job too.
+GATE_FLOORS = [
+    {"skill": "coordinate", "list": "scripts/bash-floor/coordinate.list",
+     "wrapped": {"skills/coordinate/legacy-import/legacy-import_test.sh":
+                 "skills/coordinate/scripts/legacy-import_test.sh"},
+     "exceptions": {"scripts/lib/squash-message_test.sh": [
+         "scripts/lib/squash-message_test.sh", "scripts/lib/squash-message.sh",
+         "scripts/lib/suite-skip.sh"]},
+     "reads": []},
+    {"skill": "work-on", "list": "scripts/bash-floor/work-on.list",
+     "wrapped": {}, "exceptions": {},
+     # review-level_test.sh reads the rules; verification-plan_test.sh reads
+     # them too, off the list. verification-changed_test.sh sources the rest,
+     # through ci-argv-jobs.sh.
+     "reads": [".claude/shirabe-extensions/review-level-rules.tsv",
+               "scripts/ci-coverage-lib.sh", "scripts/local-ci/env.sh",
+               "scripts/local-ci/units.sh"]},
+]
+FLOOR_SETUP = ["scripts/check-bash-floor.sh", "scripts/ci/declared-skips.tsv"]
+
+# The groups that give each push run one of its own, spaces removed. On a push
+# there is no pull request number, so the second falls back to the run ID.
+RUN_GROUPS = ("${{github.run_id}}",
+              "${{github.event.pull_request.number||github.run_id}}")
+
+
+def push_starts(wf, path):
+    """A push to main that changes only this path starts the workflow."""
+    if not pushes_main(wf):
+        return False
+    for trigger, key, globs in path_filters(wf):
+        if trigger != "push":
+            continue
+        # The last filter that matches decides.
+        hit = next((g for g in reversed(globs) if matching(g, {path})), None)
+        named = hit is not None and not hit.startswith("!")
+        if named != (key == "paths"):
+            return False
+    return True
+
+
+def starts_suite(tree, wrapper, suite):
+    """The wrapper names the suite's file on a line that isn't a comment."""
+    path = os.path.join(tree["root"], *wrapper.split("/"))
+    if not os.path.isfile(path):
+        return False
+    folder, name = suite.split("/")[-2:]
+    with open(path, encoding="utf-8") as fh:
+        code = "\n".join(line for line in fh if not line.lstrip().startswith("#"))
+    return folder in code and name in code
+
+
+def gate_floor_jobs(wf):
+    """(job, step) for each step that runs the gate's suites on the bash 3.2
+    floor: a floor call on `skill-gate` in the gate's `suites` part, the only
+    one that selects a skill by scripts/ci/skill-paths.tsv."""
+    for job in wf["jobs"].values():
+        steps = job.get("steps") if isinstance(job, dict) else None
+        for step in steps or []:
+            if not isinstance(step, dict):
+                continue
+            env = {**(job.get("env") or {}), **(step.get("env") or {})}
+            if env.get("SKILL_GATE_PART") == "suites" and re.search(
+                    r"check-bash-floor\.sh .*\bskill-gate(\s|$)", str(step.get("run", ""))):
+                yield job, step
+
+
+# A matrix value that only a pull request narrows: on any other event the
+# first test is false, so the list after the one `||` is the value.
+PULL_NARROWED = re.compile(
+    r"\$\{\{\s*fromJSON\(github\.event_name == 'pull_request' && [^|]*"
+    r"\|\| '(\[[^']*\])'\)\s*\}\}")
+
+
+def macos_on_push(job):
+    """The job has a macOS leg on a push. Any runner or matrix this can't read
+    has none."""
+    systems = job.get("runs-on")
+    if unspaced(systems) == "${{matrix.os}}":
+        matrix = (job.get("strategy") or {}).get("matrix")
+        if not isinstance(matrix, dict) or "exclude" in matrix:
+            return False
+        systems = matrix.get("os")
+        narrowed = PULL_NARROWED.fullmatch(str(systems).strip())
+        if narrowed:
+            systems = json.loads(narrowed[1])
+    return any(re.fullmatch(r"macos-[a-z0-9.-]+", str(system))
+               for system in (systems if isinstance(systems, list) else [systems]))
+
+
+def skips_nothing(wf, job):
+    """Neither the job nor any job it needs has an `if:`. A needed job that is
+    skipped skips the jobs behind it."""
+    seen, todo = set(), [job]
+    while todo:
+        job = todo.pop()
+        if not isinstance(job, dict) or "if" in job:
+            return False
+        needs = job.get("needs") or []
+        for need in needs if isinstance(needs, list) else [needs]:
+            if need not in seen:
+                seen.add(need)
+                todo.append(wf["jobs"].get(need))
+    return True
+
+
+def push_base(job, step):
+    """The floor step gets the commit before the push as SKILL_GATE_BASE:
+    without one scripts/skill-gate.sh selects no suite and passes. A step
+    before it with no `if:` has to write it, from github.event.before."""
+    if "SKILL_GATE_BASE" in {**(job.get("env") or {}), **(step.get("env") or {})}:
+        return False
+    for before in job["steps"]:
+        if before is step:
+            return False
+        if not isinstance(before, dict) or "if" in before:
+            continue
+        run = str(before.get("run", ""))
+        if "SKILL_GATE_BASE=" in run and "GITHUB_ENV" in run and any(
+                unspaced(value) == "${{github.event.before}}"
+                and re.search(rf"\$\{{?{name}\b", run)
+                for name, value in (before.get("env") or {}).items()):
+            return True
+    return False
+
+
+def runs_gate_on_push(wf):
+    """A push to main runs the gate's suites on macOS."""
+    return pushes_main(wf) and any(
+        macos_on_push(job) and skips_nothing(wf, job)
+        and unspaced(step.get("if", "runner.os=='macOS'")) == "runner.os=='macOS'"
+        and push_base(job, step)
+        for job, step in gate_floor_jobs(wf))
+
+
+def local_actions(wf):
+    """The action.yml of each of this repository's actions the jobs use."""
+    for job in wf["jobs"].values():
+        steps = job.get("steps") if isinstance(job, dict) else None
+        for step in steps or []:
+            uses = str(step.get("uses", "")) if isinstance(step, dict) else ""
+            if uses.startswith("./"):
+                yield os.path.normpath(uses) + "/action.yml"
+
+
+def check_gate_floors(workflows, tree):
+    texts = {path: (workflow, text) for workflow, text, path in tree["floor_lists"]}
+    floors = [floor for floor in GATE_FLOORS
+              if floor["skill"] in tree["skills"] or floor["list"] in texts]
+    if not floors:
+        return
+    # Not gate_workflows: a suite list may run the gate too, on Linux alone.
+    gates = [(name, wf) for name, _raw, wf in workflows if any(gate_floor_jobs(wf))]
+    pushed = [(name, wf) for name, wf in gates if runs_gate_on_push(wf)]
+    if not pushed:
+        yield (gates[0][0] if gates else floors[0]["list"], "gate-floors",
+               "no workflow runs the skill gate's suites on macOS on every push to main, and "
+               "the jobs of " + " and ".join(floor["list"] for floor in floors)
+               + " leave their suites' macOS run after a merge to it. The workflow has to "
+               "start on the push, and its matrix, the job, the jobs it needs and the step "
+               "that calls the floor on skill-gate must not leave the push out, and a step "
+               "before that one with no `if:` has to write SKILL_GATE_BASE to GITHUB_ENV from "
+               "github.event.before")
+    for name, wf in pushed:
+        for where, block in concurrency_blocks(wf):
+            group = unspaced(block.get("group") if isinstance(block, dict) else block)
+            if where == "the workflow" and group.endswith(RUN_GROUPS):
+                continue
+            yield (name, "gate-floors",
+                   f"the concurrency block of {where} can put two push runs of the skill gate, "
+                   "or two jobs of one, in the same group, so one merge would cancel or "
+                   "displace another's macOS suites; "
+                   + ("end the group with the pull request number or the run ID, as "
+                      "concurrency-block has it" if where == "the workflow" else
+                      "remove the job's block"))
+    files = {name: wf for name, _raw, wf in workflows}
+    for floor in floors:
+        path = floor["list"]
+        if path not in texts:
+            yield (path, "gate-floors",
+                   f"the floor list of {floor['skill']} is gone or names no `workflow:`, and "
+                   "GATE_FLOORS in scripts/check-ci-layout.sh still holds it")
+            continue
+        workflow, text = texts[path]
+        suites = [line.strip() for line in text.splitlines()
+                  if line.strip() and not re.match(r"\s*(#|[a-z]+:)", line)]
+        needed = [path, *FLOOR_SETUP, workflow, *floor["reads"]]
+        for suite in suites:
+            if suite in floor["exceptions"]:
+                needed.extend(floor["exceptions"][suite])
+                continue
+            run = floor["wrapped"].get(suite, suite)
+            if run != suite and not starts_suite(tree, run, suite):
+                yield (path, "gate-floors",
+                       f"{suite} is held to run through {run}, which doesn't start it; "
+                       "start it there, or correct `wrapped` in GATE_FLOORS")
+            elif not re.fullmatch(rf"skills/{floor['skill']}/scripts/[^/]+_test\.sh", run):
+                yield (path, "gate-floors",
+                       f"the skill gate doesn't run {suite} for {floor['skill']}, and the "
+                       "list's job doesn't start when it changes, so no macOS run after a "
+                       "merge would have it; move it to skills/"
+                       f"{floor['skill']}/scripts/ or to a list whose job runs on every "
+                       "change to it, or name it in GATE_FLOORS with the files that start "
+                       "the job")
+            elif pushed and not any(push_starts(wf, suite) and push_starts(wf, run)
+                                    for _name, wf in pushed):
+                yield (path, "gate-floors",
+                       "no workflow that runs the skill gate's suites on macOS starts on a push "
+                       f"to main that changes {suite}"
+                       + (f", or none on one that changes {run}, which starts it"
+                          if run != suite else "")
+                       + "; add the path to that workflow's on.push.paths")
+        for suite in floor["exceptions"]:
+            if suite not in suites:
+                yield (path, "gate-floors",
+                       f"GATE_FLOORS names {suite} as an exception and the list doesn't have "
+                       "it; remove the exception")
+        wf = files.get(os.path.basename(workflow))
+        if wf is None:
+            yield (path, "gate-floors",
+                   f"its `workflow:` line names {workflow}, which doesn't exist")
+            continue
+        for need in dict.fromkeys([*needed, *local_actions(wf)]):
+            if not push_starts(wf, need):
+                yield (workflow, "gate-floors",
+                       f"a push to main that changes {need} doesn't start the workflow, and "
+                       f"the job of {path} reads it; add it to on.push.paths")
+
+
 # Every rule on the workflow files alone: a function taking the list of
 # (file name, raw text, parsed workflow) and yielding (file, rule, what is
 # wrong).
@@ -1009,10 +1710,12 @@ CHECKS = [
     check_reusable_concurrency,
     check_reusable_calls,
     check_unique_names,
+    check_macos_time_limit,
 ]
 
 # Every rule on the whole tree: the same, with the tree (the suite lists, the
-# record, the suites found and the bash-floor lists) as a second argument.
+# record, the suites found, the bash-floor lists and the tracked files) as a
+# second argument.
 TREE_CHECKS = [
     check_suite_coverage,
     check_recorded_job,
@@ -1021,6 +1724,10 @@ TREE_CHECKS = [
     check_list_events,
     check_list_conditions,
     check_permissions,
+    check_filter_matches,
+    check_filter_directory,
+    check_filter_pairs,
+    check_gate_floors,
 ]
 
 
@@ -1035,9 +1742,54 @@ def refuse(message):
     sys.exit(2)
 
 
+def tracked_files(root):
+    """The files git tracks in the tree, or every file of a tree with no
+    `.git`."""
+    if not os.path.exists(os.path.join(root, ".git")):
+        return {os.path.relpath(os.path.join(folder, name), root).replace(os.sep, "/")
+                for folder, _dirs, names in os.walk(root) for name in names}
+    try:
+        done = subprocess.run(["git", "-C", root, "ls-files", "-z"],
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    except OSError as err:
+        refuse(f"could not run git to list the files of {root}: {err}")
+    if done.returncode != 0:
+        why = " ".join(done.stderr.decode("utf-8", "replace").split())
+        refuse(f"git could not list the files of {root}: {why}")
+    return set(done.stdout.decode("utf-8", "surrogateescape").split("\0")) - {""}
+
+
+def read_exemptions(root, table):
+    """The (workflow, filter or `-`) of each row of the table, when the tree has one."""
+    path = os.path.join(root, *table.split("/"))
+    rows = []
+    if os.path.isfile(path):
+        with open(path, encoding="utf-8") as fh:
+            for number, line in enumerate(fh.read().split("\n"), 1):
+                if not line.strip() or line.startswith("#"):
+                    continue
+                fields = line.split("\t")
+                if len(fields) != 3 or any(not f.strip() for f in fields):
+                    refuse(f"{path}:{number}: not a row of 3 tab-separated fields "
+                           "(workflow, path filter, reason)")
+                if (fields[0], fields[1]) in rows:
+                    refuse(f"{path}:{number}: {fields[0]} `{fields[1]}` has a row already")
+                rows.append((fields[0], fields[1]))
+    return rows
+
+
 def read_tree(root, lists_path):
     tree = {"lists": [], "record": [], "suites": [], "floor_lists": [],
-            "skill_paths": [], "skills": set(), "root": root}
+            "skill_paths": [], "skills": set(), "root": root,
+            "files": tracked_files(root), "folders": {}, "matched": {},
+            "filter_exemptions": read_exemptions(root, EXEMPTIONS),
+            "pair_exemptions": read_exemptions(root, PAIR_EXEMPTIONS)}
+    # Every directory that holds a tracked file, with all the files under it.
+    for path in tree["files"]:
+        folder = os.path.dirname(path)
+        while folder:
+            tree["folders"].setdefault(folder, set()).add(path)
+            folder = os.path.dirname(folder)
     # The skill gate's path table, when the tree has one: skill, runner, the
     # former jobs the row answers for, and the path globs. A jobs field of
     # `-` is a row that answers for no former job: a skill no workflow of its
@@ -1094,7 +1846,7 @@ def read_tree(root, lists_path):
                 text = fh.read()
             match = re.search(r"^workflow:\s*(\S+)\s*$", text, re.M)
             if match:
-                tree["floor_lists"].append((match.group(1), text))
+                tree["floor_lists"].append((match.group(1), text, f"scripts/bash-floor/{name}"))
     return tree
 
 

@@ -378,7 +378,7 @@ fn validate_structural(doc: &Doc, spec: &FormatSpec, cfg: &Config) -> Vec<Valida
             errs.extend(check_fc07(doc, spec));
             errs.extend(check_fc08(doc, spec));
             // FC09: constructing the client starts no `gh`. The first read
-            // in the process runs `gh auth status`; missing credentials
+            // in the process runs `gh auth status --active`; missing credentials
             // surface as the Auth skip notice inside check_fc09.
             let fc09_client = GhSubprocessClient::new();
             let fc09_ctx = detect_pr_context();

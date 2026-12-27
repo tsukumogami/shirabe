@@ -18,6 +18,8 @@
 //! `cargo test -- --skip host_shell_` leaves out; every other test's result
 //! doesn't depend on whether it runs on Linux or macOS.
 
+mod gh_support;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -125,13 +127,12 @@ impl Repo {
         repo
     }
 
-    /// `PATH` with the binary under test first, then the inherited one for
-    /// git and bash.
+    /// `PATH` with the binary under test first, then a stand-in `gh`, then
+    /// the inherited one for git and bash.
     fn path_env() -> String {
         let bin = Path::new(env!("CARGO_BIN_EXE_shirabe"));
         let dir = bin.parent().expect("binary has a directory");
-        let inherited = std::env::var("PATH").unwrap_or_default();
-        format!("{}:{}", dir.display(), inherited)
+        format!("{}:{}", dir.display(), gh_support::stand_in_path())
     }
 
     fn command(&self, program: &str) -> Command {

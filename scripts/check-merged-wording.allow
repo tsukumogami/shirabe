@@ -19,4 +19,5 @@
 #
 # Prefer rewording over a record. A record belongs only where the natural
 # sentence is about what GitHub reports for a PR and the accepted tokens would
-# read worse. The scanned files currently need none.
+# read worse.
+skills/execute/SKILL.md	`seen_merged` (the PR the verdict read as MERGED)	the context key's own name; it records that GitHub reported the PR as MERGED, not how the run ended

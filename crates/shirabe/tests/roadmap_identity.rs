@@ -14,6 +14,8 @@
 //! heading and a `## Milestones` section; `SOURCES.tsv` lists where each
 //! came from.
 
+mod gh_support;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -43,6 +45,7 @@ fn corpus_files(dir: &Path, base: &Path, out: &mut Vec<String>) {
 fn shirabe(cwd: &Path) -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_shirabe"));
     cmd.current_dir(cwd)
+        .env("PATH", gh_support::stand_in_path())
         .env_remove("SHIRABE_PR_NUMBER")
         .env_remove("GITHUB_REF")
         .env_remove("GITHUB_REPOSITORY")

@@ -46,6 +46,8 @@
 //! chosen behavior instead of failing blindly and the manifest cannot drift from
 //! the design's verdict table.
 
+mod gh_support;
+
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -161,7 +163,8 @@ fn external_rule_set(case_id: &str) -> BTreeSet<String> {
 fn engine_rule_set(doc: &Path, check_codes: &[String]) -> BTreeSet<String> {
     let bin = env!("CARGO_BIN_EXE_shirabe");
     let mut cmd = Command::new(bin);
-    cmd.env_remove("SHIRABE_PR_NUMBER")
+    cmd.env("PATH", gh_support::stand_in_path())
+        .env_remove("SHIRABE_PR_NUMBER")
         .env_remove("GITHUB_REF")
         .env_remove("GITHUB_REPOSITORY")
         .env_remove("GITHUB_TOKEN")

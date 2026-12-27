@@ -1391,13 +1391,14 @@ verdict_in_copy() { # <copy>
     cd "$FX/repo" && PATH="$SHIM_BIN:$PATH" "$1/skills/work-on/scripts/panel-scope.sh" --verdict scrutiny "$SESSION"
 }
 rf_test_stages "--verdict" panel/open-finding 1 panel/open-finding verdict_in_copy \
-    skills/work-on/scripts/panel-scope.sh
+    skills/work-on/scripts/panel-scope.sh skills/work-on/scripts/panel-scope-late.sh
 
 # The cited rule at warn doesn't soften its finding while panel/open-finding
 # is at block: the finding still prints at error, under the cited rule.
 STAGE_COPY="$RF_TEST_DIR/stage-copy"
 STAGE_LOG="$RF_TEST_DIR/stage-copy.log"
-if rf_test_stage_copy "$STAGE_COPY" commit/conventional-subject warn skills/work-on/scripts/panel-scope.sh; then
+if rf_test_stage_copy "$STAGE_COPY" commit/conventional-subject warn \
+    skills/work-on/scripts/panel-scope.sh skills/work-on/scripts/panel-scope-late.sh; then
     : > "$STAGE_LOG"
     OUT=$(cd "$FX/repo" && SHIRABE_FINDINGS_LOG="$STAGE_LOG" PATH="$SHIM_BIN:$PATH" \
         "$STAGE_COPY/skills/work-on/scripts/panel-scope.sh" --verdict scrutiny "$SESSION" 2>"$WORKDIR/stderr")
@@ -2188,6 +2189,31 @@ jq --arg s "$SIDE" '.judgments.scrutiny |= map(.judged_at = $s)' "$WORKDIR/split
 run --due-items "$SESSION"
 [ "$RC" -eq 1 ] && pass "a judgment whose judged_at is not an ancestor of HEAD doesn't count" \
     || fail "off-history judged_at: --due-items exit $RC [$OUT]"
+# A commit that no longer exists, for every judgment and then beside others.
+GONE=0123456789012345678901234567890123456789
+jq --arg s "$GONE" '.judgments.scrutiny |= map(.judged_at = $s)' "$WORKDIR/split.ledger" > "$(L_OF)"
+run --due-items "$SESSION"
+[ "$RC" -eq 1 ] && [ "$OUT" = "$(printf 'tests/t_test.sh\tdue\tscrutiny')" ] \
+    && pass "judgments at a commit that no longer exists don't count" \
+    || fail "nonexistent judged_at: --due-items exit $RC [$OUT] $(cat "$WORKDIR/stderr")"
+jq --arg s "$SIDE" --arg g "$GONE" '.judgments.scrutiny |= [(.[0] | .judged_at = $g), (.[0] | .judged_at = $s)] + .' \
+    "$WORKDIR/split.ledger" > "$(L_OF)"
+run --due-items "$SESSION"
+[ "$RC" -eq 0 ] && [ -z "$OUT" ] && pass "a judgment in HEAD's history counts beside one off it and one at a commit that's gone" \
+    || fail "mixed judged_at: --due-items exit $RC [$OUT] $(cat "$WORKDIR/stderr")"
+# The git calls that say which judgments count, failing: no answer, rather than
+# due or nothing due. The stand-in uses the shell's own case and the real
+# git's full path.
+FAILGIT="$WORKDIR/failgit"
+mkdir -p "$FAILGIT"
+printf '#!/bin/sh\ncase "$*" in "$FAIL_GIT"*) exit 128 ;; esac\nexec "%s" "$@"\n' "$(type -P git)" > "$FAILGIT/git"
+chmod +x "$FAILGIT/git"
+for call in "cat-file --batch-check" "rev-list --stdin"; do
+    OUT=$(cd "$FX/repo" && FAIL_GIT="$call" PATH="$FAILGIT:$SHIM_BIN:$PATH" "$SCRIPT" --due-items "$SESSION" 2>"$WORKDIR/stderr")
+    RC=$?
+    [ "$RC" -eq 2 ] && [ -z "$OUT" ] && pass "git $call failing: --due-items exits 2 and prints nothing" \
+        || fail "git $call failing: --due-items exit $RC [$OUT] $(cat "$WORKDIR/stderr")"
+done
 jq '.runs["forged-run"] = {panel: "scrutiny", rev: 1, recorded: true} | .judgments.scrutiny |= map(.run = "forged-run")' \
     "$WORKDIR/split.ledger" > "$(L_OF)"
 run --due-items "$SESSION"

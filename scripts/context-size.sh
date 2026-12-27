@@ -14,6 +14,8 @@
 #   boundary_turns: 361 742
 #   window: 280000
 #   hard_stop: 350000
+#   turns: 760
+#   after_tokens: 61204 58990
 #
 #   context_tokens  the input total (input_tokens plus cache_read_input_tokens
 #                   plus cache_creation_input_tokens) of the newest assistant
@@ -28,6 +30,20 @@
 #                   when it isn't set.
 #   hard_stop       1.25 times the window, rounded down; printed only when
 #                   the window is an integer.
+#   turns           the assistant turns so far.
+#   after_tokens    what each of the latest five boundaries at most left: the
+#                   input total of the first assistant turn after it, in the
+#                   order of boundary_turns, or `noturn` when the next
+#                   boundary came before any turn. `none` with no boundary.
+#                   A message that began before the boundary carries the
+#                   size from before it, so its figure stands only until
+#                   a new message comes.
+#
+# turns and after_tokens come last, so a report without them is one an older
+# context-size.sh printed. An older thrash-check.sh doesn't know them and
+# refuses the report with exit 2 and no status, which is not a stop: the
+# session's own status lines stand. Don't drop the two lines to get an answer
+# from it: the older check stops a session on pace alone.
 #
 # An assistant turn is one message id. Claude Code writes one record per
 # content block, so several records can share an id; they count as one turn,
@@ -103,9 +119,13 @@ if ! command -v jq >/dev/null 2>&1; then
     fault "no JSON reader: jq is not on PATH"
 fi
 
-# One pass over the transcript. The program emits integers only: the newest
-# figure after the latest boundary (or the word null when there is none), the
-# boundary count, then each boundary's turn.
+# One pass over the transcript. The program emits integers and two words only:
+# the newest figure after the latest boundary (or null when there is none), the
+# boundary count, the turns, each boundary's turn, then what each of the latest
+# five boundaries left (or noturn). Five is LONG in thrash-check.sh, which
+# refuses a report with any other number of them.
+# `first` is the message the latest boundary's size comes from. `stale` says it
+# began before that boundary, so the first message that didn't takes its place.
 # shellcheck disable=SC2016
 PROGRAM='
 def whole: type == "number" and . >= 0 and . == floor and . < 1e15;
@@ -117,10 +137,10 @@ def usage_total:
   | if $a == null or $b == null or $c == null then null
     else ($a + $b + $c) | (if . < 1e15 then . else null end) end;
 reduce (inputs | fromjson? | select(type == "object")) as $r
-  ({turns: 0, ids: {}, bounds: [], last: null};
+  ({turns: 0, ids: {}, bounds: [], last: null, after: [], first: null, stale: false};
    if ($r.isSidechain == true) then .
    elif $r.type == "system" and $r.subtype == "compact_boundary" then
-     .bounds += [.turns] | .last = null
+     .bounds += [.turns] | .last = null | .after += ["noturn"] | .first = null
    elif $r.type == "assistant"
         and ($r.message | type) == "object"
         and ($r.message.id | type) == "string"
@@ -129,11 +149,18 @@ reduce (inputs | fromjson? | select(type == "object")) as $r
         and ($r.message.usage | type) == "object"
         and ($r.message.usage | usage_total) != null then
      ($r.message.id) as $id
-     | (if .ids[$id] then . else .turns += 1 | .ids[$id] = true end)
+     | (.ids[$id] == true) as $seen
+     | (if $seen then . else .turns += 1 | .ids[$id] = true end)
      | .last = ($r.message.usage | usage_total)
+     | (if (.after | length) == 0 then .
+        elif .first == null then .first = $id | .stale = $seen | .after[-1] = .last
+        elif .first == $id then .after[-1] = .last
+        elif .stale and ($seen | not) then .first = $id | .stale = false | .after[-1] = .last
+        else . end)
    else . end)
 | [(if .last == null then "null" else (.last | tostring) end),
-   (.bounds | length | tostring)] + (.bounds | map(tostring))
+   (.bounds | length | tostring), (.turns | tostring)]
+  + (.bounds | map(tostring)) + (.after[-5:] | map(tostring))
 | join(" ")
 '
 
@@ -143,22 +170,28 @@ fi
 
 # shellcheck disable=SC2086
 set -- $out
-[ "$#" -ge 2 ] || fault "jq gave no report for $shown"
+[ "$#" -ge 3 ] || fault "jq gave no report for $shown"
 last=$1
 nb=$2
-shift 2
+count=$3
+shift 3
 
 case "$last" in
 null) refuse "$shown: no assistant usage after the latest compaction boundary" ;;
 esac
-if [[ ! $last =~ ^[0-9]+$ ]] || [[ ! $nb =~ ^[0-9]+$ ]] || [ "$#" -ne "$nb" ]; then
+if [[ ! $last =~ ^[0-9]+$ ]] || [[ ! $nb =~ ^[0-9]+$ ]] || [[ ! $count =~ ^[0-9]+$ ]]; then
     fault "jq gave a malformed report for $shown"
 fi
+sizes=$nb
+[ "$sizes" -le 5 ] || sizes=5
+[ "$#" -eq "$((nb + sizes))" ] || fault "jq gave a malformed report for $shown"
 
 if [ "$nb" -eq 0 ]; then
     turns=none
+    after=none
 else
-    turns="$*"
+    turns="${*:1:nb}"
+    after="${*:nb+1}"
 fi
 
 window=unset
@@ -180,4 +213,6 @@ printf 'window: %s\n' "$window"
 if [ -n "$hard_stop" ]; then
     printf 'hard_stop: %s\n' "$hard_stop"
 fi
+printf 'turns: %s\n' "$count"
+printf 'after_tokens: %s\n' "$after"
 exit 0

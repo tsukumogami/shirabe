@@ -30,6 +30,8 @@ set -u
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 CHECK="$SCRIPT_DIR/check-hop-document.sh"
 RULES_FILE="$SCRIPT_DIR/../../writing-style/rules.yaml"
+# No case here needs GitHub: a stand-in gh answers as one with no sign-in.
+export PATH="$SCRIPT_DIR/../../../scripts/lib/stand-in-gh:$PATH"
 
 PASS_COUNT=0
 FAIL_COUNT=0

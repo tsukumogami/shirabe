@@ -198,23 +198,32 @@ esac
 # --- the allow file ----------------------------------------------------------
 # Planted wip strings below are split with "" like the rest of this file, so
 # the public-content job never refuses this suite's own text.
+#
+# The check refuses a record whose own text matches a class, and that includes
+# the file it names. So these cases run from inside TEST_DIR and name their
+# files relative to it, in the record and in the call: a full path would match
+# the home-path class whenever the temporary folder is below a home folder.
 
 ALLOW="$TEST_DIR/allow.tsv"
-CASE_A="$TEST_DIR/listed-case.txt"
-CASE_B="$TEST_DIR/unlisted-case.txt"
-printf 'left in wi''p/plan_foo_state.md\n' > "$CASE_A"
-printf 'left in wi''p/plan_foo_state.md\n' > "$CASE_B"
+CASE_A="listed-case.txt"
+CASE_B="unlisted-case.txt"
+printf 'left in wi''p/plan_foo_state.md\n' > "$TEST_DIR/$CASE_A"
+printf 'left in wi''p/plan_foo_state.md\n' > "$TEST_DIR/$CASE_B"
+
+run_allow() { # run_allow <allow file> <file, relative to TEST_DIR>
+    STATUS=0
+    OUT=$(cd "$TEST_DIR" && env PUBLIC_CONTENT_ALLOWLIST="$1" "$SUT" --denylist "$DENY" "$2" 2>&1) || STATUS=$?
+}
+
 printf 'wip-path\t%s\ttsukumogami/shirabe#738\tthe fixture tests the rule itself\n' "$CASE_A" > "$ALLOW"
 
-STATUS=0
-OUT=$(env PUBLIC_CONTENT_ALLOWLIST="$ALLOW" "$SUT" --denylist "$DENY" "$CASE_A" 2>&1) || STATUS=$?
+run_allow "$ALLOW" "$CASE_A"
 case "$STATUS:$OUT" in
     0:*"allowed: $CASE_A:1: wip/ path (tsukumogami/shirabe#738)"*) pass "a listed file's literal passes with an allowed notice naming the issue" ;;
     *) fail "a listed file's literal passes with an allowed notice naming the issue" "status $STATUS: $OUT" ;;
 esac
 
-STATUS=0
-OUT=$(env PUBLIC_CONTENT_ALLOWLIST="$ALLOW" "$SUT" --denylist "$DENY" "$CASE_B" 2>&1) || STATUS=$?
+run_allow "$ALLOW" "$CASE_B"
 case "$STATUS:$OUT" in
     1:*"$CASE_B:1: wip/ path"*) pass "an unlisted file's literal still fails" ;;
     *) fail "an unlisted file's literal still fails" "status $STATUS: $OUT" ;;
@@ -223,8 +232,7 @@ esac
 expect_allow_error() { # expect_allow_error <name> <record> <needle>
     local name="$1" rec="$2" needle="$3" f="$TEST_DIR/allow-err.tsv"
     printf '%s\n' "$rec" > "$f"
-    STATUS=0
-    OUT=$(env PUBLIC_CONTENT_ALLOWLIST="$f" "$SUT" --denylist "$DENY" "$CASE_B" 2>&1) || STATUS=$?
+    run_allow "$f" "$CASE_B"
     case "$STATUS:$OUT" in
         2:*"$needle"*) pass "$name" ;;
         *) fail "$name" "status $STATUS: $OUT" ;;
@@ -245,11 +253,13 @@ expect_allow_error "a record covering stdin is an error" \
     "never covers stdin"
 expect_allow_error "a record carrying a refused shape is itself an error" \
     "$(printf 'wip-path\t%s\ttsukumogami/shirabe#738\tsee wi''p/plan_foo_state.md\n' "$CASE_A")" \
-    "may quote the rule, never the content"
+    "matches class 'wip-path'; an allow record may quote the rule, never the content"
+expect_allow_error "a record naming a file by its home path is itself an error" \
+    "$(printf 'wip-path\t/ho''me/someone/%s\ttsukumogami/shirabe#738\treason\n' "$CASE_A")" \
+    "matches class 'home-path'; an allow record may quote the rule, never the content"
 
 printf 'wip-path\t%s\ttsukumogami/shirabe#738\tone\nwip-path\t%s\ttsukumogami/shirabe#738\ttwo\n' "$CASE_A" "$CASE_A" > "$ALLOW"
-STATUS=0
-OUT=$(env PUBLIC_CONTENT_ALLOWLIST="$ALLOW" "$SUT" --denylist "$DENY" "$CASE_A" 2>&1) || STATUS=$?
+run_allow "$ALLOW" "$CASE_A"
 case "$STATUS:$OUT" in
     2:*"duplicate record"*) pass "a duplicate class-and-file record is an error" ;;
     *) fail "a duplicate class-and-file record is an error" "status $STATUS: $OUT" ;;

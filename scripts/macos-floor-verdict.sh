@@ -41,6 +41,29 @@
 # When the suites job left no list, the folded job counts as one suite named
 # `folded`, unless it was skipped, which folds nothing.
 #
+# A suite too long for one job runs as a matrix of slices, each a job named
+# "macOS floor: <suite> (<i>/<n>)", and the slices together give the suite
+# one result: failed when any slice failed; passed when every slice from 1 to
+# n is listed and passed; not run otherwise, so a slice that is missing from
+# the list, skipped, cancelled early or never given a runner is never read as
+# passed. The suites job's notice annotation titled "macOS floor: sliced"
+# names the sliced suites, so one with no job listed at all is not run too. A
+# run from before the slices has no such notice and one job for the suite,
+# which is read like any other.
+#
+# GitHub lists a matrix job it skipped or cancelled before expanding it once,
+# under its unexpanded name ("macOS floor: ${{ matrix.suite }}"), as when the
+# suites job failed. A re-run lists the real jobs under other names, so nothing
+# replaces that entry. It is dropped only when a later attempt set its matrix
+# up: the listing has a job of the same matrix, under an expanded name, from a
+# higher attempt. The floor matrix and each sliced suite's are separate
+# matrices. A job a re-run left alone is listed again under the new attempt
+# with its old times, so an expanded job's attempt here is the first one that
+# lists it with those times. An entry that isn't dropped is the newest word on its
+# matrix, which then has not run, whatever an earlier attempt's jobs found; a
+# slice that failed still fails its suite. The folded job is no matrix, so its
+# name is the same in every attempt and a re-run replaces it.
+#
 # It prints four lines and nothing else on stdout:
 #
 #   verdict=<green|red|none>
@@ -53,11 +76,16 @@
 # else is none, and a failed suite is still listed under failed= beside the
 # suites not run. A suite that was not run is never listed under failed=.
 #
-# Read-only: it makes two GET calls, and up to two more for the annotations
-# of the suites job and the folded job when the run has a folded job, and
-# writes nothing.
+# Read-only: it makes two GET calls, and up to two more, for the annotations
+# of the suites job and those of a failed folded job, and writes nothing.
 #
-# Usage: scripts/macos-floor-verdict.sh <run-id>
+# With --jobs it prints instead the names of the floor jobs that count, one per
+# line: every job named "macOS floor..." less the dropped entries. A caller that
+# looks the jobs up by name (scripts/release-floor-check.sh) takes them from
+# here, so the rule for a leftover entry is written once. That is one GET call,
+# and a run with no floor job prints nothing.
+#
+# Usage: scripts/macos-floor-verdict.sh [--jobs] <run-id>
 #
 # Environment:
 #   GITHUB_REPOSITORY   owner/repo (the runner sets it)
@@ -66,7 +94,8 @@
 # Requires gh and jq.
 #
 # Exit codes:
-#   0 -- the four lines were printed, whatever the verdict
+#   0 -- the four lines were printed, whatever the verdict; or, with --jobs,
+#        the names
 #   2 -- a call failed, the answer could not be read, or the usage or the
 #        environment is wrong; nothing is printed on stdout
 
@@ -76,14 +105,17 @@ die() { echo "macos-floor-verdict: $*" >&2; exit 2; }
 
 JOB_PREFIX="macOS floor: "
 TIMEOUT_SECONDS=5400
-# The folded job, the suites job's annotation listing its suites, and the
-# title of the annotation scripts/check-bash-floor.sh writes naming the
-# failed suites. macos-floor.yml writes the first two.
+# The folded job, the suites job's annotations listing its suites and the
+# sliced ones, and the title of the annotation scripts/check-bash-floor.sh
+# writes naming the failed suites. macos-floor.yml writes the first three.
 FOLDED_JOB="macOS floor (folded)"
 FOLD_TITLE="macOS floor: folded"
+SLICE_TITLE="macOS floor: sliced"
 FAILED_TITLE="bash 3.2 floor: failed suites"
 
-[ "$#" -eq 1 ] || die "usage: macos-floor-verdict.sh <run-id>"
+NAMES_ONLY=""
+if [ "${1:-}" = --jobs ]; then NAMES_ONLY=1; shift; fi
+[ "$#" -eq 1 ] || die "usage: macos-floor-verdict.sh [--jobs] <run-id>"
 RUN=$1
 case "$RUN" in ''|*[!0-9]*) die "the run id is not a number: $RUN" ;; esac
 [ -n "${GITHUB_REPOSITORY:-}" ] || die "GITHUB_REPOSITORY is not set"
@@ -113,8 +145,29 @@ gh_retry "$T/all-jobs" "$T/gh-err" api --paginate -X GET "repos/$R/actions/runs/
     || { cat "$T/gh-err" >&2; die "could not list the jobs of run $RUN"; }
 # Each job name's latest attempt, in the order GitHub listed them.
 jq -c -s '(group_by(.name) | map(max_by(.run_attempt // 1) | .id)) as $keep
-          | .[] | select(.id | IN($keep[]))' "$T/all-jobs" >"$T/jobs" \
+          | .[] | select(.id | IN($keep[]))' "$T/all-jobs" >"$T/latest" \
     || die "the jobs of run $RUN did not parse"
+
+# Less the unexpanded entries whose matrix a later attempt set up. A set-up job
+# that was skipped counts here, and is read as not run by itself. A matrix is the
+# suite's name for a slice and null for the floor matrix.
+jq -c -n --arg prefix "$JOB_PREFIX" --slurpfile all "$T/all-jobs" --slurpfile latest "$T/latest" '
+    def unexpanded: .name | contains("${{");
+    def matrix: (.name | ltrimstr($prefix) | capture("^(?<suite>[a-z0-9-]+) \\(.*/[0-9]+\\)$") | .suite) // null;
+    ([$all[] | select((.name | startswith($prefix)) and (unexpanded | not))]
+     | group_by([.name, .started_at, .completed_at])
+     | map({matrix: (.[0] | matrix), attempt: (map(.run_attempt // 1) | min)})) as $ran
+    | $latest[] | . as $job
+    | select(((.name | startswith($prefix)) and unexpanded
+              and any($ran[]; .matrix == ($job | matrix) and .attempt > ($job.run_attempt // 1))) | not)
+    ' >"$T/jobs" || die "the jobs of run $RUN did not parse"
+
+if [ -n "$NAMES_ONLY" ]; then
+    jq -r 'select(.name | startswith("macOS floor")) | .name' "$T/jobs" >"$T/names" \
+        || die "could not read the jobs listed for run $RUN"
+    awk '!seen[$0]++' "$T/names" || die "could not print the jobs of run $RUN"
+    exit 0
+fi
 
 attempt=$(gh api -X GET "repos/$R/actions/runs/$RUN" --jq '.run_attempt') \
     || die "could not read run $RUN"
@@ -142,6 +195,18 @@ annotations() {
         --jq ".[] | $2" >"$3"
 }
 
+# The suites job's notices, one "<title><TAB><message>" per line.
+suites_id=$(jq -r -s '[.[] | select(.name == "suites")] | last | .id // empty' "$T/jobs") \
+    || die "could not read the jobs listed for run $RUN"
+: >"$T/notices"
+if [ -n "$suites_id" ]; then
+    annotations "$suites_id" 'select(.annotation_level == "notice") | "\(.title)\t\(.message)"' \
+        "$T/notices" || die "could not read the annotations of run $RUN's suites job"
+fi
+# notice <title>: the message of the last notice so titled.
+notice() { awk -F'\t' -v t="$1" '$1 == t { m = $2 } END { print m }' "$T/notices"; }
+sliced=$(notice "$SLICE_TITLE")
+
 # The folded job's suites, one {suite, result} per line.
 : >"$T/fold"
 folded_job=$(jq -c -s --arg name "$FOLDED_JOB" --argjson timeout "$TIMEOUT_SECONDS" "$RESULT_DEFS"'
@@ -150,15 +215,7 @@ folded_job=$(jq -c -s --arg name "$FOLDED_JOB" --argjson timeout "$TIMEOUT_SECON
     ' "$T/jobs") || die "could not read the jobs listed for run $RUN"
 if [ -n "$folded_job" ]; then
     fold_result=$(jq -r '.result' <<<"$folded_job")
-    suites_id=$(jq -r -s '[.[] | select(.name == "suites")] | last | .id // empty' "$T/jobs") \
-        || die "could not read the jobs listed for run $RUN"
-    fold_list=""
-    if [ -n "$suites_id" ]; then
-        annotations "$suites_id" \
-            "select(.annotation_level == \"notice\" and .title == \"$FOLD_TITLE\") | .message" \
-            "$T/fold-list" || die "could not read the annotations of run $RUN's suites job"
-        fold_list=$(tail -n 1 "$T/fold-list")
-    fi
+    fold_list=$(notice "$FOLD_TITLE")
     if [ -z "$fold_list" ]; then
         # A job skipped with no list folded nothing: the run has no short
         # suites, or its suites job failed, which the verdict reads apart.
@@ -189,11 +246,31 @@ if [ -n "$folded_job" ]; then
     done
 fi
 
+# A slice is a job named "<suite> (<i>/<n>)" after the prefix. An unexpanded
+# name has something other than a number for <i>. One still listed here is the
+# newest word on its matrix, so the suite hasn't passed whatever its slices say.
 if ! jq -r -s --arg prefix "$JOB_PREFIX" --argjson timeout "$TIMEOUT_SECONDS" \
-    --slurpfile fold "$T/fold" "$RESULT_DEFS"'
+    --arg sliced "$sliced" --slurpfile fold "$T/fold" "$RESULT_DEFS"'
     ([.[] | select(.name == "suites") | .conclusion] | any(. == "success")) as $listed
-    | [(.[] | select(.name | startswith($prefix))
-        | {suite: (.name | ltrimstr($prefix)), result: result}), $fold[]] as $suites
+    | [.[] | select(.name | startswith($prefix))
+        | result as $r | (.name | ltrimstr($prefix)) as $n
+        | (($n | capture("^(?<suite>[a-z0-9-]+) \\((?<i>.*)/(?<n>[0-9]+)\\)$"))
+           // {suite: $n, i: null, n: null})
+        | . + {result: $r}] as $jobs
+    | ([$jobs[] | select(.n != null)] | group_by(.suite)
+       | map((map(.n | tonumber) | max) as $of
+             | ([.[] | select(.result == "passed") | "\(.i)/\(.n)"]) as $ok
+             | {suite: .[0].suite,
+                result: (if any(.[]; .result == "failed") then "failed"
+                         elif any(.[]; .i | contains("${{")) then "not_run"
+                         elif $of > 0 and all(range(1; $of + 1); "\(.)/\($of)" | IN($ok[]))
+                         then "passed"
+                         else "not_run" end)})) as $slices
+    | [$jobs[] | select(.n == null) | {suite, result}] as $whole
+    | [$sliced | split(" ")[] | select(. != "")
+        | select(IN($slices[].suite, $whole[].suite) | not)
+        | {suite: ., result: "not_run"}] as $absent
+    | ($slices + $whole + $absent + $fold) as $suites
     | ([$suites[] | select(.result == "failed") | .suite] | unique) as $failed
     | ([$suites[] | select(.result == "not_run") | .suite] | unique) as $not_run
     | (if ($not_run | length) > 0 then "none"

@@ -6,15 +6,19 @@
 # Covers: a carry of several hundred record/ and legs/ keys copying every key
 # byte for byte, record/meta last with the source's written time; its koto
 # calls, one get and one add per key and a fixed number besides; and a
-# refusal found at the last key (a malformed name, a value that isn't JSON, a
-# record/posted value that isn't a comment URL) or a failed read writing
+# refusal found late (a malformed name or a value that isn't JSON at the last
+# key, a last record/posted value that isn't a comment URL) or a failed read writing
 # nothing into the new run, since every key is checked before any is written.
+# The JSON check reads the values with one jq, and record/run with one of its
+# own: a carry starts jq as often for a long record as for a short one, names
+# the first key at fault wherever it sits, and takes for JSON what `jq -e .`
+# takes on the value alone, so a value split over two keys never passes.
 # On a koto with `session flush` (a wrapper in front of the stand-in, which
 # has none) every add into the new run carries KOTO_WRITE_WINDOW set to it and
 # no other call does, one flush of the new run follows the last add, and
 # record/meta is written after it without the variable; the calls are
-# otherwise the ones a koto without it gets, which are main's plus the one
-# --help probe. A write that fails part way, an add or the flush, exits 11
+# otherwise the ones a koto without it gets, which include the one --help
+# probe. A write that fails part way, an add or the flush, exits 11
 # and leaves the new run with no record/meta.
 #
 # The Run `role` row on a carry (docs/designs/DESIGN-coordinator-named-roles.md,
@@ -130,7 +134,7 @@ big_record() {
             > "$c/$SRC/legs/req-$i/work-on/result.json"
     done
 }
-# keys_of <session>: every key of the session but record/meta, one per line.
+# keys_of <session>: the session's record/ and legs/ keys but record/meta, one per line.
 keys_of() { (cd "$KOTO_STORE/context/$1" 2>/dev/null && find record legs -type f ! -path record/meta 2>/dev/null | LC_ALL=C sort); }
 # same_bytes: every source key is in the new run with the same bytes; prints the first that isn't.
 same_bytes() {
@@ -156,8 +160,9 @@ eq "  ... and a standing_used from the entry naming s7" 7 "$(jq -r .standing_use
 eq "  ... written last" "context add $DST record/meta --from-file" \
     "$(grep '^context add ' "$KOTO_STORE/calls" | tail -1 | sed 's/--from-file .*/--from-file/')"
 
-# The calls: each key is read once from the source and written once into the
-# new run; everything else the carry asks koto is the same at any size.
+# The calls: each entry, posted and legs/ key is read once from the source, and
+# every key is written once into the new run; everything else the carry asks
+# koto is the same at any size.
 GETS=$(grep -c "^context get $SRC \(record/entries/\|record/posted/\|legs/\)" "$KOTO_STORE/calls")
 ADDS=$(grep -c "^context add $DST " "$KOTO_STORE/calls")
 OTHER=$(grep -vc "^context get $SRC \(record/entries/\|record/posted/\|legs/\)\|^context add $DST " "$KOTO_STORE/calls")
@@ -237,6 +242,94 @@ big_record
 chmod 000 "$KOTO_STORE/context/$SRC/legs/req-$LEGS/work-on/result.json"
 refused "a key that can't be read fails the carry" 2 "cannot read legs/req-$LEGS/work-on/result.json"
 chmod 600 "$KOTO_STORE/context/$SRC/legs/req-$LEGS/work-on/result.json"
+
+echo "== what counts as JSON, and which key is named (shirabe#3022) =="
+# One jq reads the values planted here, so the cases are the ones that reading
+# files as a single stream could get wrong, and which of two faults is named. A
+# small record: 12 entries, 2 posted, 3 legs/ keys.
+small_record() { ENTRIES=12 POSTED=2 LEGS=3 big_record; }
+# plant <key> <printf format>: write a value into the source run.
+plant() {
+    mkdir -p "$(dirname "$KOTO_STORE/context/$SRC/$1")"
+    # shellcheck disable=SC2059
+    printf "$2" > "$KOTO_STORE/context/$SRC/$1"
+}
+small_record; plant record/archive/000001 '{"n": '
+refused "a value cut short in the first key read is refused" 65 "refused: record/archive/000001 isn't JSON"
+small_record; plant record/entries/000006 '{"n": '
+refused "  ... in a middle key" 65 "refused: record/entries/000006 isn't JSON"
+small_record; plant legs/zz/last '{"n": '
+refused "  ... in the last key" 65 "refused: legs/zz/last isn't JSON"
+for v in '' null false '{} null' 'tru'; do
+    small_record; plant record/entries/000006 "$v"
+    refused "a value of [$v] is refused" 65 "refused: record/entries/000006 isn't JSON"
+done
+small_record; plant legs/zz/last ''
+refused "an empty last value is refused" 65 "refused: legs/zz/last isn't JSON"
+small_record; plant record/entries/000006 '[1,'; plant record/entries/000007 '2]'
+refused "a value split over two keys is refused at the first of them" 65 "refused: record/entries/000006 isn't JSON"
+small_record; plant record/entries/000006 '[1,'; plant record/entries/000007 ',2]'
+refused "  ... split so that a string between them would complete it" 65 "refused: record/entries/000006 isn't JSON"
+small_record; plant record/entries/000006 '"a'; plant record/entries/000007 'b"'
+refused "  ... split inside a string" 65 "refused: record/entries/000006 isn't JSON"
+small_record; plant record/entries/000006 '{'; plant record/entries/000009 'null'
+refused "of two values that aren't JSON the first is named" 65 "refused: record/entries/000006 isn't JSON"
+small_record; plant record/entries/000006 '{'; plant 'legs/zz/bad name' '{}'
+refused "a value that isn't JSON is named before a later key's malformed name" 65 "refused: record/entries/000006 isn't JSON"
+small_record; plant record/entries/000006 '{'; chmod 000 "$KOTO_STORE/context/$SRC/legs/req-1/work-on/result.json"
+refused "  ... and before a later key that can't be read" 65 "refused: record/entries/000006 isn't JSON"
+chmod 600 "$KOTO_STORE/context/$SRC/legs/req-1/work-on/result.json"
+small_record; plant record/posted/000001 'no URL'; plant legs/zz/last '{'
+refused "a posted value that isn't a comment URL is named before a later value that isn't JSON" 65 "refused: record/posted/000001 isn't a comment URL"
+# The ones that pass: `jq -e .` judges a file by its last value, and skips a
+# byte order mark at its start.
+small_record
+plant record/entries/000004 '1'; plant record/entries/000005 '2'
+plant record/entries/000006 'null {"n":6,"text":"s31 (answer): x"}\n{"n":6,"text":"s8 (answer): y"}'
+plant record/entries/000007 '\357\273\277{"n":7,"text":"s29 (answer): z"}'
+plant record/entries/000008 '{"n":8,"text":"after s97 (answer)"}'
+plant record/archive/000001 '{"text":"s98 is no entry"}'
+plant legs/zz/last '{"text":"s99 is no entry"}'
+carry "$SRC" "$DST" > /dev/null 2>"$T/err"
+eq "several values in one key, the last not null, and a byte order mark are carried" 0 $?
+eq "  ... each with the source's bytes" "" "$(same_bytes)"
+eq "  ... and standing_used the highest id an entry's text starts with, no archive or legs/ key's" 31 \
+    "$(jq -r .standing_used "$KOTO_STORE/context/$DST/record/meta")"
+rm -rf "$KOTO_STORE/context/$DST"; plant record/entries/000006 '{}'
+carry "$SRC" "$DST" > /dev/null 2>"$T/err"
+eq "  ... the entry with the byte order mark counted" "0 29" "$? $(jq -r .standing_used "$KOTO_STORE/context/$DST/record/meta")"
+
+echo "== a carry starts jq a fixed number of times (shirabe#3022) =="
+# A jq in front of the real one that logs each start, and calls the real one by
+# its full path. With JQ_CHECK_EXIT set, the carry's check of the values stops
+# after its first marker with that status instead.
+REAL_JQ=$(command -v jq)
+mkdir -p "$T/cjq"
+cat > "$T/cjq/jq" <<EOF
+#!/bin/bash
+printf 'x\n' >> "$T/jq-starts"
+if [ -n "\${JQ_CHECK_EXIT:-}" ]; then
+    case "\$*" in *'label \$done'*) echo 'at 1'; exit "\$JQ_CHECK_EXIT" ;; esac
+fi
+exec "$REAL_JQ" "\$@"
+EOF
+chmod +x "$T/cjq/jq"
+jq_starts() { # jq_starts: how often one carry starts jq
+    : > "$T/jq-starts"
+    ( PATH="$T/cjq:$PATH"; carry "$SRC" "$DST" ) > /dev/null 2>"$T/err" || { echo "exit $?"; return; }
+    wc -l < "$T/jq-starts" | tr -d ' '
+}
+small_record; plant record/archive/000001 '{}'; FEW=$(jq_starts)
+ENTRIES=60 POSTED=9 LEGS=20 big_record
+for i in 1 2 3 4 5; do plant "record/archive/00000$i" '{}'; done
+MANY=$(jq_starts)
+eq "the count reads jq's starts" 1 "$([ "$FEW" -gt 0 ] 2>/dev/null && echo 1)"
+eq "a carry of 60 entries, 9 posted, 5 archive and 20 legs/ keys starts jq as often as one of 12, 2, 1 and 3" "$FEW" "$MANY"
+# 2 is jq failing to write its output, 137 jq killed: neither is a bad value.
+for v in 2 137; do
+    small_record
+    PATH="$T/cjq:$PATH" JQ_CHECK_EXIT=$v refused "a check whose jq ends with $v names no key" 2 "cannot check session $SRC's values"
+done
 
 echo "== a write that fails part way =="
 big_record
@@ -323,7 +416,7 @@ eq "  ... and its entry names the old role, the new one and the source" \
     "$(RS_SESSION=$RDST bash "$HERE/state-entry.sh" --scope roadmap --name lanes --repo "$REPO" --list | jq -r '.[-1] | "\(.kind)|\(.text)"')"
 eq "  ... the source run left as it was" "director" "$(koto context get "$RSRC" record/run | jq -r '.[] | select(.key == "role") | .value')"
 
-echo "== a takeover carries the authority entries =="
+echo "== a carry takes the authority entries along =="
 # record/authority.jsonl is a record key: core_carry copies it as it found it,
 # byte for byte, while coord/authority_read.json, a context key, stays behind.
 ASRC=coordinate-roadmap-grants-20260926T070000Z

@@ -22,7 +22,10 @@
 # since the suite that sources it fails on its own, and so is a commented-out
 # line.
 #
-# What it doesn't cover: a helper a suite runs as a program instead of
+# A suite that names scripts/lib/stand-in-gh, the stand-in gh it puts on PATH,
+# counts as sourcing scripts/lib/stand-in-gh/gh.
+#
+# What it doesn't cover: any other helper a suite runs as a program instead of
 # sourcing it, and a helper sourced through a variable that holds the path.
 #
 # The cases below run the check on throwaway trees; the last runs it on this
@@ -60,6 +63,8 @@ root = sys.argv[1]
 TABLE = "scripts/ci/skill-paths.tsv"
 # A `.` or `source` command: at the start of a line or after a separator.
 SOURCE = re.compile(r"(?:^|[;&|({]|\s)(?:\.|source)\s+(.*)$")
+# The stand-in gh is a program, put on PATH by its directory.
+STAND_IN = re.compile(r"scripts/lib/stand-in-gh\b")
 LIBREF = re.compile(r"scripts/lib/([A-Za-z0-9_.-]+)")
 BESIDE = re.compile(r"BASH_SOURCE\[0\]\}\"?\)/([A-Za-z0-9_.-]+)")
 
@@ -71,6 +76,8 @@ def sourced(path, in_lib):
         for line in fh:
             if line.lstrip().startswith("#"):
                 continue
+            if STAND_IN.search(line):
+                names.append("stand-in-gh/gh")
             match = SOURCE.search(line)
             if not match:
                 continue
@@ -224,6 +231,18 @@ if [ "$RC" = 1 ] && grep -qF "matches scripts/lib/guard.sh, which skills/plan/sc
     pass "one line per row and helper, however many suites source it"
 else
     fail "one line per row and helper" "exit $RC: $OUT"
+fi
+
+root=$(tree stand-in 'skills/plan/**,scripts/lib/guard.sh,scripts/lib/skip.sh')
+mkdir -p "$root/scripts/lib/stand-in-gh"
+printf '#!/bin/sh\nexit 1\n' >"$root/scripts/lib/stand-in-gh/gh"
+printf 'export PATH="$REPO_ROOT/scripts/lib/stand-in-gh:$PATH"\n' >>"$root/skills/plan/scripts/a_test.sh"
+check "$root"
+if [ "$RC" = 1 ] && grep -qF "no glob of the row of plan matches scripts/lib/stand-in-gh/gh, which skills/plan/scripts/a_test.sh sources," <<<"$OUT" \
+    && [ "$(grep -c 'no glob' <<<"$OUT")" = 1 ]; then
+    pass "the stand-in gh a suite puts on PATH counts as a helper"
+else
+    fail "the stand-in gh a suite puts on PATH counts as a helper" "exit $RC: $OUT"
 fi
 
 # Not counted: a commented-out source line, a helper the tree doesn't have, a

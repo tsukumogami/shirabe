@@ -10,11 +10,11 @@
 # environment. The scratch HOME has to pass the same discovery checks a real
 # one does, so it is made under the first of $TMPDIR and this checkout's git
 # directory whose every directory up to / passes the helper's own check: owned
-# by this user or root, not writable by others (a sticky /tmp is), and
-# writable by its group only when that is the user's private group, as every
-# directory is on a host whose default umask is 0002. The choice uses the
-# host's real id and getent; every case after it uses stand-ins for the two,
-# so the cases read the same on any host.
+# by this user or root, not writable by others (which rules out a shared /tmp,
+# sticky or not), and writable by its group only when that is the user's
+# private group, as every directory is on a host whose default umask is 0002.
+# The choice uses the host's real id and getent; every case after it uses
+# stand-ins for the two, so the cases read the same on any host.
 #
 # Usage: bash scripts/emit-event_test.sh
 #        /bin/bash scripts/emit-event_test.sh     # the bash 3.2 floor
@@ -70,7 +70,34 @@ if [ -z "$T" ]; then
     echo "FAIL no scratch directory whose path passes the discovery checks"
     exit 1
 fi
-cleanup() { pkill -f 'sleep 47' 2>/dev/null; rm -rf "$T"; }
+
+# The stand-ins below sleep through this link, in this run's own directory, so
+# their whole command line is one no other process on the machine has. The link
+# is named `sleep`, because a system whose basic tools are one program picks
+# the tool by that name.
+mkdir -p "$T/own"
+OWN_SLEEP="$T/own/sleep"
+ln -s "$(command -v sleep)" "$OWN_SLEEP" || exit 1
+# own_sleeps <secs>: the ids of this run's sleeps of that length. The command
+# line is compared whole and as plain text, so neither a character in the path
+# nor this search's own processes can match.
+own_sleeps() {
+    ps -A -ww -o pid=,args= 2>/dev/null | OWN="$OWN_SLEEP $1" awk '{
+        pid = $1
+        sub(/^[ \t]*[0-9]+[ \t]+/, "")
+        if ($0 == ENVIRON["OWN"]) print pid
+    }'
+}
+# stop_own_sleeps <secs>: stop them, by process id. An id can be reused between
+# the search and the kill, so the command line is read again just before it.
+stop_own_sleeps() {
+    local p
+    for p in $(own_sleeps "$1"); do
+        [ "$(ps -ww -o args= -p "$p" 2>/dev/null)" = "$OWN_SLEEP $1" ] && kill -KILL "$p" 2>/dev/null
+    done
+    return 0
+}
+cleanup() { stop_own_sleeps 47; rm -rf "$T"; }
 ktg_on_exit cleanup
 
 # Stand-ins for the helper's id and getent. FG is the scratch's group, which
@@ -114,15 +141,18 @@ pg_ok() { EE_PG_GID=''; EE_PG_OK=''; ee_mode_ok "$@"; }
 # `timeout` on PATH changes nothing.
 BIN="$T/bin"
 mkdir -p "$BIN"
-for tool in jq sleep cat printf env kill pgrep timeout; do
+for tool in jq sleep cat printf env kill timeout; do
     p=$(command -v "$tool" 2>/dev/null) || continue
     case "$p" in /*) ln -s "$p" "$BIN/$tool" ;; esac
 done
-cat >"$BIN/koto" <<'EOF'
-#!/bin/sh
+# KOTO_CALLED exists once the stub has been called.
+KOTO_CALLED="$T/koto-called"
+printf '#!/bin/sh\nown_sleep=%q\ncalled=%q\n' "$OWN_SLEEP" "$KOTO_CALLED" >"$BIN/koto"
+cat >>"$BIN/koto" <<'EOF'
 # koto stub: answers `session list --execution-dir <dir>` from $KOTO_STUB_MODE.
+: >"$called"
 case "${KOTO_STUB_MODE:-ok}" in
-    hang) sleep 47; exit 0 ;;
+    hang) "$own_sleep" 47; exit 0 ;;
     fail) exit 1 ;;
 esac
 cat <<JSON
@@ -144,12 +174,12 @@ new_home() {
     H="$T/home.$RANDOM$RANDOM"
     mkdir -p "$H/.local/libexec/fleet"
     SINK="$H/.local/libexec/fleet/event-sink"
-    cat >"$SINK" <<'EOF'
-#!/bin/sh
+    printf '#!/bin/sh\nown_sleep=%q\n' "$OWN_SLEEP" >"$SINK"
+    cat >>"$SINK" <<'EOF'
 for a in "$@"; do printf '%s\n' "$a"; done >"$HOME/sent.args"
 /usr/bin/env >"$HOME/sent.env"
 case "$(cat "$HOME/mode" 2>/dev/null)" in
-    slow) sleep 47 & sleep 47 ;;
+    slow) "$own_sleep" 47 & "$own_sleep" 47 ;;
     fail) exit 3 ;;
 esac
 exit 0
@@ -273,7 +303,10 @@ if command -v setfacl >/dev/null 2>&1 && setfacl -m u:4242:rwx "$SINK" 2>/dev/nu
     run "$AFTER" "${EV[@]}"
     sent && bad "a sender with an ACL is not sent" || ok "a sender with an ACL is not sent"
 else
-    echo "skip the ACL check: setfacl can't set one here"
+    # macOS has no setfacl. Each case left out is named, so a count lower than
+    # another host's says what it is missing.
+    echo "SKIP: a group-writable sender with an ACL is refused (setfacl can't set one here)"
+    echo "SKIP: a sender with an ACL is not sent (setfacl can't set one here)"
 fi
 for d in .local/libexec/fleet .local/libexec .local ""; do
     new_home
@@ -543,25 +576,54 @@ new_home
 ( export KOTO_STUB_MODE=fail; run "$AFTER" event --scope unit-cost --kind session_opened --koto-dir "$T" unit.koto_session=issue_7 )
 sent && ! grep -q '^unit.koto_session_id=' "$H/sent.args" && ok "a failed koto read leaves the id out and sends the rest" || bad "a failed koto read"
 new_home
+rm -f "$KOTO_CALLED"
 start=$(date +%s)
 ( EE_BOUND=$SHIPPED_BOUND; export KOTO_STUB_MODE=hang; NOTIMEOUT=1 run "$AFTER" event --scope unit-cost --kind session_opened --koto-dir "$T" unit.koto_session=issue_7 )
 took=$(( $(date +%s) - start ))
 [ "$took" -le 5 ] && ok "a hung koto read is cut at its deadline (${took}s)" || bad "a hung koto read is cut at its deadline" "${took}s"
 sent && ok "and the event still goes" || bad "and the event still goes"
+# The control for the two cases after it: a koto that is read leaves the file.
+[ -e "$KOTO_CALLED" ] && ok "and the stand-in koto recorded the read" || bad "and the stand-in koto recorded the read"
 new_home
-rm -f "$SINK"
+rm -f "$SINK" "$KOTO_CALLED"
 ( export KOTO_STUB_MODE=hang; run "$AFTER" event --scope unit-cost --kind session_opened --koto-dir "$T" unit.koto_session=issue_7 ) &
 wait $!
-pgrep -f 'sleep 47' >/dev/null && bad "with no sender koto is never read" || ok "with no sender koto is never read"
+[ -e "$KOTO_CALLED" ] && bad "with no sender koto is never read" || ok "with no sender koto is never read"
+# The sender is back, so only the date gate can keep koto from being read.
+new_home
+rm -f "$KOTO_CALLED"
 ( export KOTO_STUB_MODE=hang; run $((CUT - 1)) event --scope unit-cost --kind session_opened --koto-dir "$T" unit.koto_session=issue_7 )
-pgrep -f 'sleep 47' >/dev/null && bad "before the cutoff koto is never read" || ok "before the cutoff koto is never read"
+[ -e "$KOTO_CALLED" ] && bad "before the cutoff koto is never read" || ok "before the cutoff koto is never read"
 
 echo "== the deadline =="
 [ "$SHIPPED_BOUND" = 3 ] && ok "the shipped bound is 3 seconds" || bad "the shipped bound is 3 seconds" "$SHIPPED_BOUND"
 EE_BOUND=$SHIPPED_BOUND
+# The search the leftover cases rest on: it has to find a sleep the suite
+# started and nothing else, or "nothing left" would pass on a search that sees
+# nothing.
+"$OWN_SLEEP" 47 &
+control=$!
+i=0
+while [ "$i" -lt 20 ] && [ -z "$(own_sleeps 47)" ]; do sleep 0.1; i=$((i + 1)); done
+found=$(own_sleeps 47)
+[ "$found" = "$control" ] && ok "the search for leftovers finds a sleep the suite started, by its id" || bad "the search for leftovers finds a sleep the suite started, by its id" "started $control, found [$found]"
+stop_own_sleeps 47
+# Whether the stop worked is read from the sleep itself, by its own id, so a
+# broken search can't answer for it. After that the sleep is killed by its id,
+# whatever ps said: without the kill, a ps, a search or a stop that does
+# nothing would leave the wait below to last as long as the sleep.
+control_runs() { [ "$(ps -ww -o args= -p "$control" 2>/dev/null)" = "$OWN_SLEEP 47" ]; }
+i=0
+while [ "$i" -lt 20 ] && control_runs; do sleep 0.1; i=$((i + 1)); done
+control_runs && bad "and stops it through that search" "$control still runs" || ok "and stops it through that search"
+kill -KILL "$control" 2>/dev/null
+wait "$control" 2>/dev/null
 for nt in 0 1; do
     if [ "$nt" = 0 ] && [ ! -e "$BIN/timeout" ]; then
-        echo "skip the timeout-on-PATH check: no timeout on this host"
+        # As on macOS. The three cases of this turn, by name.
+        echo "SKIP: timeout on PATH: a hanging sender returns within the bound (no timeout on this host)"
+        echo "SKIP: timeout on PATH: nothing the sender started is left running (no timeout on this host)"
+        echo "SKIP: timeout on PATH: a failing sender still exits 0 (no timeout on this host)"
         continue
     fi
     label=$([ "$nt" = 1 ] && echo "the helper's own deadline" || echo "timeout on PATH")
@@ -572,8 +634,8 @@ for nt in 0 1; do
     took=$(( $(date +%s) - start ))
     [ "$rc" = 0 ] && [ "$took" -le 5 ] && ok "$label: a hanging sender returns within the bound (${took}s), exit 0" || bad "$label: a hanging sender" "rc=$rc took=${took}s"
     sleep 1
-    pgrep -f 'sleep 47' >/dev/null && bad "$label: nothing the sender started is left running" || ok "$label: nothing the sender started is left running"
-    pkill -f 'sleep 47' 2>/dev/null
+    [ -n "$(own_sleeps 47)" ] && bad "$label: nothing the sender started is left running" || ok "$label: nothing the sender started is left running"
+    stop_own_sleeps 47
     new_home
     echo fail >"$H/mode"
     ( NOTIMEOUT=$nt run "$AFTER" "${EV[@]}" ); rc=$?

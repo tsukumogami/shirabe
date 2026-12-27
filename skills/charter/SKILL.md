@@ -348,8 +348,10 @@ explicitly rather than silently broaden the surface. Stated in this
 repository's own terms: the `--upstream` value is canonicalized to
 an absolute path and rejected if it resolves outside the working
 tree, then quoted and passed after `--` in every command
-`/charter` emits with it (`git ls-files -- <path>`) and in the
-`/strategy <topic-slug> --upstream <path>` invocation it feeds. So
+`/charter` emits with it (`git ls-files -- <path>`). In the
+`/strategy <topic-slug> --upstream <path>` invocation it feeds, the
+path comes straight after `--upstream`, quoted as one argument: `/strategy`
+rejects the flag when the next token starts with `--`. So
 neither a leading dash nor a shell metacharacter in a filename can
 change what runs. Validation alone is not the guarantee — the
 argument boundary is. The same discipline binds the re-validation

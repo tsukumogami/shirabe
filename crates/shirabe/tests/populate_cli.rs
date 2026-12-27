@@ -8,6 +8,8 @@
 //! `shirabe-validate`'s `features::tests` and the populate module's unit
 //! tests; this file owns the CLI-surface contract.
 
+mod gh_support;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command as StdCommand;
@@ -17,7 +19,9 @@ use assert_cmd::Command;
 use predicates::str::contains;
 
 fn shirabe() -> Command {
-    Command::cargo_bin("shirabe").expect("binary `shirabe` builds")
+    let mut cmd = Command::cargo_bin("shirabe").expect("binary `shirabe` builds");
+    cmd.env("PATH", gh_support::stand_in_path());
+    cmd
 }
 
 /// Three-feature fixture covering the canonical shapes:
