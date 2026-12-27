@@ -794,8 +794,9 @@ reused pid is never signalled. `armed=not-needed` means no holding is in
 flight and no hand-over waits on its successor, and nothing is armed.
 
 After those lines the check names each holding in flight that links no pull
-request, or whose worker named another beside the one it links, since the
-watcher can't wake the run for that one's checks: `untracked=<worker> why=<word>`.
+request (one whose pull request merged is only counted), or whose worker named
+another beside the one it links, since the watcher can't wake the run for that
+one's checks: `untracked=<worker> why=<word>`.
 It names every pull request the worker's messages in this run named, as a URL
 or as `owner/repo#number`, except one a holding links, one in a repository the
 run has nothing in, one you set aside, and one that the open pull requests of
@@ -811,10 +812,13 @@ the list, and no line there is a claim about whose it is.
 | `also-named pr=<url>`, `also-named-more count=<n>` | the holding links one pull request, and the worker named this one too | Read that message. If it is the worker's own, the unit has a second pull request that nothing watches: don't retire the unit or tick `off-path` for it before that one is settled too. Don't pass it now, as an answer is about the linked one until that merges. After that the line says `named`; link it then, which works when it is on the holding's Branch, and settle it with the worker when it isn't. If it isn't the worker's, set it aside, as for `named`. |
 | `taken-over by=<worker>` | another holding in flight for the same unit links the pull request | Nothing, as that holding is the one tracked, unless a message says this worker has another one open: then do the same with that one. |
 | `no-pull-request` | no message has named one the check can show. A bare `#number` never counts, as it has no repository | Nothing while the worker has none open. If a message says it has, tick as for `named` with that pull request, and the answer links it or says why not. |
-| `merged` | its pull request merged, and no other is named | Nothing, unless a message says the worker has another one open: then tick as for `named` with that one. |
 | `coordinator` | a coordinate run: its progress names its workers' pull requests, and on a request leg its own comes with the leg's result | Nothing. |
 | `bad-link` | the Pull request cell isn't a link, or its text and its URL have different numbers; `named` lines can follow | Correct the cell with `state-holding.sh`. |
 | `unreadable` | the run's log couldn't be read; `log=unreadable` follows | Read the messages yourself. |
+
+`untracked-merged count=<n>` counts the holdings whose pull request merged and
+whose worker named no other. They need nothing, unless a message says a worker
+has another one open: then tick as for `named` with that one.
 
 `refused=<worker> why=<reason>` says that `report_facts` refused the pull
 request the holding links or the worker's message named. It stays until an

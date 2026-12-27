@@ -175,15 +175,13 @@
 #                                  says it's settled or another's (below); one
 #                                  line each, for at most three
 #     also-named-more count=<n>    and this many more
-#                                  A holding that links none always gets a
-#                                  line: the first of these that holds, though
-#                                  names can follow `bad-link`:
+#                                  A holding that links none gets the first
+#                                  of these that holds, though names can
+#                                  follow `bad-link`:
 #     bad-link                     its Pull request cell isn't a link
 #     unreadable                   the log couldn't be read
 #     named pr=<url>               its worker named this one; at most three,
 #     named-more count=<n>         and the rest counted, as above
-#     merged                       its pull request merged, and it is waiting
-#                                  for its teardown or its next one
 #     coordinator                  a coordinate run: a pull request its
 #                                  progress names is one of its workers', and
 #                                  on a request leg no message links its own,
@@ -191,9 +189,15 @@
 #     taken-over by=<worker>       another holding of its unit, in flight
 #                                  too, links one, so the watcher tracks it
 #     no-pull-request              none of these
+#                                  One whose pull request merged and whose
+#                                  worker named no other gets no line, only a
+#                                  place in the count below.
 #   refused=<worker> why=<reason>  report_facts refused the pull request this
 #                                  worker's holding links or its message named,
 #                                  and no answer since has accepted one
+#   untracked-merged count=<n>     this many holdings, when there are any,
+#                                  whose pull request merged, waiting for their
+#                                  teardown or their next one
 #   log=unreadable                 the log couldn't be read, so no refusal and
 #                                  no named pull request is known
 #
@@ -450,8 +454,11 @@ untracked_print() {
         # starts at a letter or digit, so an emphasis mark or a dot before it
         # is no part of it; the host is read in any letter case. A word can
         # run into the owner through `--` or `_`, which an owner can hold too:
-        # both readings count.
+        # both readings count. No name spans white space, so each word is
+        # searched alone, and only one with a slash: over a long word the
+        # search takes time by the square of its length.
         def names: (. // "" | tostring)
+            | split("\n")[] | split("\t")[] | split(" ")[] | select(contains("/"))
             | scan("(?<![A-Za-z0-9-])(?i:(?:www\\.)?github\\.com)/([A-Za-z0-9][A-Za-z0-9_-]*/[A-Za-z0-9_.-]+)/pull/([1-9][0-9]*)(?![0-9])",
                    "([A-Za-z0-9][A-Za-z0-9_-]*/[A-Za-z0-9_.-]+)#([1-9][0-9]*)(?![0-9])",
                    "(?:(?<=--)|(?<=_))([A-Za-z0-9]+(?:-[A-Za-z0-9]+)*/[A-Za-z0-9_.-]+)#([1-9][0-9]*)(?![0-9])")
@@ -477,7 +484,7 @@ untracked_print() {
             if $a[0] == "refused" and ($a[2] // "" | test("^[a-z][a-z-]*$")) then .[$a[1]] = $a[2]
             elif ($a[0] | IN("holding", "progress")) and ($a[1] // "" | test("^[1-9][0-9]*$")) and $a[2] != null then del(.[$a[2]])
             else . end)) as $refused
-        | $live[0][] | . as $r | (.worker // "") as $w | linked as $l
+        | [$live[0][] | . as $r | (.worker // "") as $w | linked as $l
         | ([$named[$w] // {} | to_entries[] | .key as $k | .value | select($scope[.repo] != null)
             | select(($k | IN($held[]) | not) and ("\($w) \($k)" | IN($aside[]) | not))
             | . as $n | $lists[.repo] as $list | ($list != null and ($n.number | IN($list.open[]))) as $is_open
@@ -495,7 +502,9 @@ untracked_print() {
              | if $o == null then "no-pull-request" else "taken-over by=\($o)" end
            end | "untracked=\($w) why=\(.)"),
           # These two are only ever an answer to a holding with no link.
-          ($refused[$w] | select(. != null and ($l == null or (IN("bad-report-pr", "pr-held") | not))) | "refused=\($w) why=\(.)")
+          ($refused[$w] | select(. != null and ($l == null or (IN("bad-report-pr", "pr-held") | not))) | "refused=\($w) why=\(.)")]
+        | def is_merged: startswith("untracked=") and endswith(" why=merged");
+          (.[] | select(is_merged | not)), (map(select(is_merged)) | select(. != []) | "untracked-merged count=\(length)")
         ' > "$T/untracked"
 }
 

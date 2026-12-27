@@ -1030,7 +1030,7 @@ said() {
 # tells <progress|report> <topic> <text> [capture]: a message with no pull_request field.
 tells() { said "$(jq -nc --arg e "$1" --arg u "$2" --arg r "$3" '{event: $e, unit: $u, report: $r}')" "${4:-progress none $2}"; }
 # untracked: what --check says of the holdings and the refusals, in a line.
-untracked() { PATH=$P bash "$WWS" --check --session "$S" 2> "$T/err" | grep -E '^(untracked|refused|log)=' | tr '\n' '|'; }
+untracked() { PATH=$P bash "$WWS" --check --session "$S" 2> "$T/err" | grep -E '^(untracked|refused|log)[=-]' | tr '\n' '|'; }
 # lists <{repo: [numbers]}>: pick_facts read these lists of open pull requests now.
 lists() {
     jq -nc --argjson o "$1" --argjson at "$(bash "$HERE/coord-log.sh" count --session "$S")" '$o | map_values({at: $at, open: .})' \
@@ -1168,10 +1168,26 @@ lists '{"acme/widgets": [12, 20], "acme/gadgets": [90]}'
 m6; m1; m4; m5
 eq "  ... and read after two others" "$B20$G20" "$(untracked)"
 
+# Merged holdings with nothing to do for them are one line, however many.
+MERGED2=$(printf '%s' "$MERGED" | jq -c '.worker = "merged-2"')
+on "$MERGED" "$ALPHA" "$BETA" "$MERGED2" "$OTHER_REPO"
+eq "several merged holdings are one line with their count, after the others'" "${NONE}untracked-merged count=2|" "$(untracked)"
+tells progress merged-2 "the next is up: $PULL/13" "refused merged-2 fork-head"
+eq "  ... which leaves out one with a name, and keeps its refusal" \
+    "${NONE}$(u merged-2 named "$PULL/13")refused=merged-2 why=fork-head|untracked-merged count=1|" "$(untracked)"
+
+# A long word with no slash isn't searched: with one elsewhere in the text,
+# the search took 20 seconds.
+on "$BETA"
+tells progress beta "$(jq -nr --arg p "$PULL/20" '"log/tail " + ("a" * 64000) + "\t" + $p + "\nacme/widgets#21"')"
+START=$(date +%s)
+eq "names around a very long word are read, whatever white space parts them" "$(u beta named "$PULL/21")$(u beta named "$PULL/20")" "$(untracked)"
+[ $(($(date +%s) - START)) -lt 10 ] && ok "  ... and at once" || bad "  ... and at once" "took $(($(date +%s) - START))s"
+
 # An answer takes no name away, whichever pull request it was about.
 on "$MERGED" "$OTHER_REPO"
 tells progress merged "opened it"
-eq "a merged holding with no name says so" "untracked=merged why=merged|" "$(untracked)"
+eq "a merged holding with no name is counted" "untracked-merged count=1|" "$(untracked)"
 tells progress merged "$PULL/12 is green, and the next is up: $PULL/13" "progress 12 merged"
 eq "a second one, named in the message whose answer took the first, is still named" \
     "$(u merged named "$PULL/13")$(u merged named "$PULL/12")" "$(untracked)"
