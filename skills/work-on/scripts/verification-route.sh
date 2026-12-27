@@ -1011,8 +1011,11 @@ vr_body_line() {
 # than any run of backticks in it, and a character outside printable ASCII is
 # written as \u{<hex>}: one that is invisible or reorders the line can't hide a
 # difference. A text that holds \u{ itself gets its backslash written the same
-# way. `about_changed` is whether a body line reads like one of them, whatever
-# spaces or Markdown marks stand before it. Takes $changed_prefix.
+# way. `about_changed` is whether a body line starts like one of them, after
+# any characters that are neither letters nor digits (spaces, >, -, **); it
+# doesn't see through a list number, an HTML tag or an entity. That only keeps
+# look-alikes out: what counts is the lines that open the body. Takes
+# $changed_prefix.
 # shellcheck disable=SC2016 # a jq program
 VR_CHANGED_JQ='
 def about_changed:

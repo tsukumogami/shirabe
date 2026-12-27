@@ -243,7 +243,8 @@ first push:
   top are there for a check whose suite-list command the branch changed: the old and
   the new command, and the old and new `reason` when that changed. They are what the
   reviewer decides on, since the hosted job ran the new command, and nothing above
-  them can hide them.
+  them can hide them. They are part of Part 1, so they stay in the squash commit's
+  message; the description of the change still follows them there.
   Never type or edit any of these lines: the script writes them from the record,
   so a reason can't forge one. `--lines` exits 1 when there is no key at the
   current head; the pull request then follows the ordinary rule.

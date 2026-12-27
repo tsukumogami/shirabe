@@ -1022,9 +1022,10 @@ Changed definition of record: <check>, command in this pull request: `scripts/li
 They open the pull request's body, in the order `--lines` prints them for the draft, with a
 blank line after them. Text above a line can keep GitHub from showing it, as an HTML comment
 does; nothing below one can. `--settled`, `--ready` and `--mark-ready` refuse a body that
-opens any other way, or that holds another line reading like one of these, so a green job
-alone settles nothing. `--read` puts the lines at the top when they aren't there and takes out
-every other line that reads like one. A character outside printable ASCII is written as
+opens any other way, or that holds another line starting with the same words, spaces and
+marks such as `>` or `-` before them aside, so a green job alone settles nothing. `--read`
+puts the lines at the top when they aren't there and takes out every other line that starts
+that way, prose included. A character outside printable ASCII is written as
 `\u{<hex>}`, so a reader sees it.
 
 All of this covers the units the verdict covers: those with a row under `commands` that the
