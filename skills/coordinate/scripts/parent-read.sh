@@ -32,11 +32,12 @@
 #                parent-word `name` row), is the parent's word
 #   escalation   `parent`, or `person` with no parent: the person running the
 #                sessions then directs this session and gets its reports
-#   report_to    the seat direction that isn't the parent's and gate refusals
-#                go to: `parent <address>`, `the person running the
-#                sessions`, or null when niwa names nobody to send to (source
-#                brief, an unverified link, no address): the reports-to row
-#                then decides, as before
+#   report_to    whom niwa's answer gives for direction that isn't the
+#                parent's and for gate refusals: `parent <address>`, `the
+#                person running the sessions`, or null when niwa names nobody
+#                to send to (source brief, an unverified link, no address).
+#                report-item.sh sends them to the reports-to row's seat, when
+#                the record has one, rather than to a parent or null
 #   parent_line  the start report's Parent line, one line of plain text
 #
 # Exit codes: 0 printed; 2 the detail couldn't be read; 64 usage.

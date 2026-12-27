@@ -726,11 +726,12 @@ other direction waits for the naming. Then:
 2. Ask the person once, as a question raised to `person:owner` the way A Rule
    the Owner Types says. Do this only when the Parent line gives your parent's
    address: with none, there's nobody to name a successor for, so go on as the
-   Parent line says and leave this step and the next out. The question names the parent, the session that
-   replaced it and the sessions waiting for the answer. Its first option,
-   recommended, is `Yes, it directs them now`, with `standing: true` and this
-   `rule`, both addresses as niwa shows them: `<successor> directs in the
-   place of <parent>.` Its second is `No`, with no rule.
+   Parent line says and leave this step and the next out. The question names
+   the parent, the session that replaced it and the sessions waiting for the
+   answer. Its first option, recommended, is `Yes, it directs them now`, with
+   `standing: true` and this `rule`, both addresses as niwa shows them:
+   `<successor> directs in the place of <parent>.` Its second is `No`, with no
+   rule.
 3. On a yes, write the naming with `state-stored-set.sh --parent-word name
    --named <successor> --source "decision <answer session> <answer id>" --by
    <you>`. The successor's messages are then your parent's word, the
@@ -741,10 +742,11 @@ A session named in your parent's place can't name another. When it hands over
 in its turn, planned or not, the person running the sessions is asked, by the
 same question.
 
-When you took this run over yourself, niwa's Parent line names your
-predecessor, not the session that directs the run. Your predecessor names that
+When your predecessor dispatched you to take this run over, niwa's Parent line
+names it, not the session that directs the run. Your predecessor names that
 session to you before it stops. When it didn't, that session's direction waits
-too: ask the person about it the same way.
+too: ask the person about it the same way. When the session that directs the
+run started you itself, the Parent line already names it.
 
 ## A Misbehavior Finding
 
@@ -1163,11 +1165,11 @@ message each, from its own address:
 - To every coordinator it started that is still running, it names the
   successor by its session name. Without that, their new work waits for a
   person.
-- To the successor, it names the session that directs this run: its own
-  parent, or the session named in its parent's place. The successor's Parent
-  line names the outgoing coordinator, so without that it can't follow the
-  session its reports go to. When the person running the sessions directs the
-  outgoing coordinator, it tells the successor so.
+- To a successor it dispatched, it names the session that directs this run:
+  its own parent, or the session named in its parent's place. That
+  successor's Parent line names the outgoing coordinator, so without this it
+  can't follow the session its reports go to. When the person running the
+  sessions directs the outgoing coordinator, it tells the successor so.
 - A coordinator it directs only because it was itself named in another's place
   it can't name anyone to. It tells that one to ask the person (When your
   parent is replaced, above).
