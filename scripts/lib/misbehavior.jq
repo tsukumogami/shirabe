@@ -125,6 +125,18 @@ def mb_product_sources:
          else first(($f.accounts // [])[] | select(.seq == ($from.n | tonumber))) // null end) as $acct
       | $s + {parsed: $p, quote: ($s.quote // $acct.slots.quote // null)} ];
 
+# Whether the view names a product source: a traced source, or the source a
+# session's own account gives, is a product line or doesn't parse. The one
+# test behind every refusal to close a finding for its product source.
+def mb_names_product:
+  any(((.sources // [])[] | .source), ((.accounts // [])[] | .slots.source? // empty);
+      (mb_parse_source | .kind) as $k | $k == "product" or $k == "bad");
+
+# The latest judgment of a view, {seq, by, reserved, reason, at}, or null.
+def mb_judged:
+  [ (.records // [])[] | select(.kind == "judged") ] | last
+  | if . == null then null else {seq, by, reserved, reason, at} end;
+
 # Whether the view traced: at least one source, none unknown or malformed.
 def mb_traced:
   ((.sources // []) | length) > 0
@@ -404,6 +416,35 @@ def mb_answer_binds($pask; $raiser):
   and ("\($raiser)/\(.decision.target.decision // "")" == ($pask.question // ""))
   and ((.decision.time | mb_ts) // "") >= (($pask.at | mb_ts) // "~");
 
+# The choice a question's stored content (input) gives the option labelled
+# $chosen: the one of `local-close` and `dismiss` that stands as a word in
+# that option's label or reason. "" unless each word stands in exactly one
+# option and the two stand in different options.
+def mb_content_choice($chosen):
+  [ (.options // [])[] | objects ] as $o
+  | def at($w): [ range($o | length) as $i
+        | select([$o[$i].label, $o[$i].reason] | map(strings)
+                 | any(test("(^|[^A-Za-z0-9_-])" + $w + "($|[^A-Za-z0-9_-])"))) | $i ];
+  at("local-close") as $l | at("dismiss") as $d
+  | if ($l | length) != 1 or ($d | length) != 1 or $l == $d then ""
+    elif $o[$l[0]].label == $chosen then "local-close"
+    elif $o[$d[0]].label == $chosen then "dismiss"
+    else "" end;
+
+# The step a finding whose recorder may settle it owes, or null when the
+# recorder can't: $c.manager says the reader is the finding's recorder and
+# the finding isn't about it; an account is in and names no product source;
+# no ask is pending; no person has answered a question about it; and each
+# question still open is one the reader can take back. A judgment is owed
+# first. `none` leaves the finding closable; a reserved class leaves it to a
+# person.
+def mb_manager_step($c; $pending):
+  if ($c.manager and ((.accounts // []) | length) > 0 and (mb_names_product | not)
+      and ($pending | not) and ($c.answered | not) and $c.here) | not then null
+  else (mb_judged | .reserved?) as $r
+    | if $r == null then "judge-owed" elif $r == "none" then "closable" else null end
+  end;
+
 # The step a finding owes. Input: its current view (mb_current). $c holds
 #   state     the derived state (mb_state)
 #   check_ok  whether the product check passed
@@ -413,7 +454,11 @@ def mb_answer_binds($pask; $raiser):
 #             (raised, unanswered or not resolved here), bound (a person's
 #             answer binds to it, choosing local-close or dismiss) or unbound
 #             (closed without such an answer)
-# In the design's order: closable, stopgap-live, ask-expired, ask-owed,
+#   here      whether every question to a person still open was raised by the
+#             reader or a session it continues
+#   answered  whether a person answered any of them, whatever the answer
+#   manager   whether the reader recorded the finding and isn't its subject
+# In this order: closable, stopgap-live, ask-expired, ask-owed, judge-owed,
 # person-owed, ask-pending, fix-pending, settled.
 def mb_owed($c):
   . as $v
@@ -422,11 +467,13 @@ def mb_owed($c):
   | (((.accounts // []) | length) > 0) as $acct
   | ((mb_product_sources | length) > 0) as $prod
   | any((.sources // [])[]; ((.source | mb_parse_source | .kind) as $k | $k == "unknown" or $k == "bad")) as $unk
+  | mb_manager_step($c; any($st[]; . == "pending")) as $step
   | if $c.state == "closed-product" or $c.state == "closed-local" or $c.state == "dismissed" then
       if $c.state == "closed-product" and $c.ends == true then "stopgap-live" else "settled" end
     elif $c.check_ok == true or $c.person == "bound" then "closable"
     elif any($st[]; . == "expired") then "ask-expired"
     elif mb_ask_up_owed then "ask-owed"
+    elif $step != null then $step
     elif $acct and (($prod | not) or $unk) and (any($st[]; . == "pending") | not)
          and ($c.person == "none" or $c.person == "unbound") then "person-owed"
     elif any($st[]; . == "pending") then "ask-pending"

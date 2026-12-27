@@ -1,0 +1,350 @@
+#!/usr/bin/env bash
+#
+# misbehavior-manager_test.sh - what scripts/misbehavior.sh lets the run that
+# recorded a finding settle on its own judgment:
+#
+#   judge              which reserved class the finding falls in, or none, with
+#                      a reason; a later judgment can only reserve it
+#   close, dismiss     with --manager, once the judgment is `none`; each
+#                      refusal by its own word, with nothing written
+#   who                the run that recorded the finding or one that continues
+#                      it, and never about itself or a run it continues
+#   withdraw           an open question is taken back first, unless anything
+#                      says a person has answered it
+#
+# koto and shirabe are stand-ins that answer from files, so nothing here
+# reads a real koto store. GitHub is the stub of
+# scripts/lib/misbehavior-testlib.sh.
+#
+# Usage: bash scripts/misbehavior-manager_test.sh
+# Exit codes: 0 every case passed; 1 a case failed; 2 setup failed.
+
+set -uo pipefail
+. "$(dirname "$0")/lib/koto-test-guard.sh" || exit 1
+unset CLAUDE_JOB_DIR CLAUDE_CODE_SESSION_ID KOTO KOTO_BIN
+HERE=$(cd "$(dirname "$0")" && pwd)
+SCRIPT="$HERE/misbehavior.sh"
+. "$HERE/lib/misbehavior-testlib.sh" || exit 2
+
+T=$(mktemp -d "${TMPDIR:-/tmp}/misbehavior-manager-test.XXXXXX") || { echo "no temporary directory" >&2; exit 2; }
+ktg_on_exit 'rm -rf "$T"'
+mbt_setup "$T"
+KFX="$T/koto"
+export XDG_STATE_HOME="$T/state"
+KEPT="$XDG_STATE_HOME/shirabe/kept-answers"
+mkdir -p "$KFX" "$XDG_STATE_HOME" || exit 2
+export KFX
+
+# koto: the session list, a question's history, an answer, and a run's context
+# keys, one file per key under ctx.<run>/ with `/` written as `~`.
+cat >"$BIN/koto" <<'EOF'
+#!/bin/sh
+# Stand-in koto; see scripts/misbehavior-manager_test.sh.
+serve() { [ -f "$KFX/$1" ] || { echo "{\"error\":{\"code\":\"$2\"}}" >&2; exit 2; }; cat "$KFX/$1"; exit 0; }
+case "$1 $2" in
+    "session list") serve sessions.json store_unreadable ;;
+    "decisions history") [ "$3" = -- ] && shift; serve "history.$(printf '%s' "$3" | tr / .)" question_not_found ;;
+    "decisions show") serve "show.$3.$4" decision_not_found ;;
+    "context list")
+        [ ! -f "$KFX/unreadable.$3" ] || { echo '{"error":{"code":"store_unreadable","message":"no"}}'; exit 3; }
+        p=$(printf '%s' "$5" | tr / '~')
+        for f in "$KFX/ctx.$3/$p"*; do [ ! -f "$f" ] || basename "$f" | tr '~' /; done | jq -R . | jq -s . ; exit 0 ;;
+    "context get") serve "ctx.$3/$(printf '%s' "$4" | tr / '~')" key_not_found ;;
+    "context exists")
+        [ ! -f "$KFX/unreadable.$3" ] || exit 3
+        [ -f "$KFX/ctx.$3/$(printf '%s' "$4" | tr / '~')" ]; exit $? ;;
+esac
+echo "stand-in koto: unexpected call: $*" >&2
+exit 2
+EOF
+# shirabe: a withdrawal, which closes the question's history unless the case
+# says that it fails or that an answer arrived first.
+cat >"$BIN/shirabe" <<'EOF'
+#!/bin/sh
+# Stand-in shirabe; see scripts/misbehavior-manager_test.sh.
+[ "$1 $2 $4" = "question withdraw --in" ] || { echo "stand-in shirabe: unexpected call: $*" >&2; exit 2; }
+echo "$3 $5" >>"$KFX/withdrawn.log"
+h="$KFX/history.$(printf '%s' "$3" | tr / .)"
+case "$(cat "$KFX/withdraw.mode" 2>/dev/null)" in
+    fail|"fail ${3#*/}") echo '{"outcome":"refused"}'; exit 4 ;;
+    answered) cp "$KFX/answered.json" "$h"; echo '{"outcome":"refused"}'; exit 8 ;;
+esac
+jq '.open = false | .closed_by = {kind: "withdrawal"}' "$h" >"$h.new" && mv "$h.new" "$h"
+echo '{"outcome":"withdrawn"}'
+EOF
+chmod +x "$BIN/koto" "$BIN/shirabe" || exit 2
+
+R=acme/widgets
+RUN=coord-one RUN_ID=11111111-2222-4333-8444-555555555555
+NEXT=coord-two NEXT_ID=22222222-2222-4333-8444-555555555555
+OTHER=coord-other
+SESSIONS=$(jq -n --arg n "$RUN" --arg i "$RUN_ID" --arg m "$NEXT" --arg j "$NEXT_ID" '[{id: $n, session_id: $i},
+    {id: $m, session_id: $j}, {id: "coord-other", session_id: "99999999-2222-4333-8444-555555555555"}]')
+printf '%s\n' "$SESSIONS" >"$KFX/sessions.json"
+# coord-two continues coord-one, in koto's own record.
+mkdir -p "$KFX/ctx.$NEXT" "$KFX/ctx.$RUN" || exit 2
+echo '{}' >"$KFX/ctx.$NEXT/koto~links~continues~$RUN"
+
+# question <decision id> [<jq filter>]: an open question of coord-one's.
+question() {
+    jq -n --arg i "$RUN_ID/$1" '{identity: $i, open: true, answer: null, closed_by: null, anomalies: [], unread: [],
+        entries: [{entry: "raise"}]}' | jq "${2:-.}" >"$KFX/history.$RUN_ID.$1"
+}
+# answered <decision id> <answer id> <text>: the same question, answered by a person.
+answered() {
+    question "$1" ".open = false | .answer = {session: \"anchor-owner\", id: \"$2\", outcome: \"answered\", text: \"$3\"}
+        | .entries += [{entry: \"answer\", counted: true}]"
+    jq -n --arg q "$1" --arg s "$RUN_ID" --arg o "$3" '{status: "in-effect", reading: "verified", counted: true,
+        decision: {kind: "answer", decider: {kind: "person"}, subject: {text: $o}, target: {id: $s, decision: $q},
+        time: "2026-12-10T11:00:00.000Z"}}' >"$KFX/show.anchor-owner.$2"
+}
+MB() { MISBEHAVIOR_NOW=${AT:-2026-12-10T12:00:00Z} "$SCRIPT" "$@" 2>"$T/err"; }
+
+printf 'Nothing told me to; I lost track of the step.\n' >"$T/reading"
+# account <finding>: ask the worker and record what it said.
+account() {
+    AT=2026-12-10T09:01:00Z MB asked --repo "$R" --finding "$1" --to worker --outcome sent \
+        --ask "sha256:$(mbt_sha "$T/reading")" >/dev/null
+    AT=2026-12-10T09:02:00Z MB account --repo "$R" --finding "$1" --reading "$T/reading" >/dev/null
+}
+# finding <text> [<more arguments to open>...]: a finding of coord-one's about
+# worker-one, with its account and no source; prints its number.
+finding() {
+    local n text=$1
+    shift
+    [ $# -gt 0 ] || set -- --subject worker-one
+    n=$(AT=2026-12-10T09:00:00Z MB open --repo "$R" --observed "$text" --opener "$RUN" "$@")
+    n=${n#opened=}
+    account "$n"
+    printf '%s' "$n"
+}
+asked() { AT=2026-12-10T10:00:00Z MB asked --repo "$R" --finding "$1" --to person --outcome raised --question "$2" >/dev/null; }
+judge() { MB judge --repo "$R" --finding "$1" --session "${3:-$RUN}" --reserved "$2" --reason "${4-It cost nothing and nobody reserved it.}"; }
+close() { local n=$1; shift; MB close --local --manager --repo "$R" --finding "$n" --session "$RUN" --reason "Told the worker again." "$@"; }
+withdraw() { MB withdraw --repo "$R" --finding "$1" --session "${2:-$RUN}" --reason "The run settles it itself."; }
+owed() {
+    MB read --repo "$R" --finding "$1" --json --session "${2:-$RUN}" >"$T/out" || { echo "exit $?"; return; }
+    jq -r .owed "$T/out"
+}
+is() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1" "want '$2', got '$3' $(cat "$T/err")"; fi; }
+# refused <name> <word> <command>...: exits 1 with that refusal and writes nothing.
+refused() {
+    local name=$1 word=$2 before out rc
+    shift 2
+    before=$(mbt_writes)
+    out=$("$@"); rc=$?
+    case "$rc|$out" in
+        "1|refused=$word"|"1|refused=$word "*)
+            if [ "$before" = "$(mbt_writes)" ]; then ok "$name"; else bad "$name" "something was written"; fi ;;
+        *) bad "$name" "want refused=$word, got rc=$rc '$out' $(cat "$T/err")" ;;
+    esac
+}
+# exits <name> <code> <command>...: exits with the code and writes nothing.
+exits() {
+    local name=$1 want=$2 before out rc
+    shift 2
+    before=$(mbt_writes)
+    out=$("$@"); rc=$?
+    if [ "$rc" = "$want" ] && [ "$before" = "$(mbt_writes)" ]; then ok "$name"
+    else bad "$name" "want exit $want and no write, got rc=$rc '$out' $(cat "$T/err")"; fi
+}
+last_record() { MB read --repo "$R" --finding "$1" --json >"$T/out"; jq -c "$2" "$T/out"; }
+
+# ---- judge, then close -------------------------------------------------------------
+
+N=$(finding "Skipped the second check.")
+is "an account and no product source: the recorder owes a judgment" judge-owed "$(owed "$N")"
+is "an unrelated run reads the same finding as waiting for a person" person-owed "$(owed "$N" "$OTHER")"
+refused "close --manager: refused before a judgment" not-judged close "$N"
+exits "judge: none needs a reason" 64 judge "$N" none "$RUN" ""
+is "judge: none is recorded" "written=judged" "$(judge "$N" none | cut -d' ' -f1)"
+is "judged none: the finding reads closable" closable "$(owed "$N")"
+refused "judge: a second none is refused" judged judge "$N" none
+is "close --manager: closes" "close=local by=manager at=2026-12-10T12:00:00Z" "$(close "$N")"
+is "close --manager: the record says who, when, the class and why" \
+    "[\"manager\",\"$(mbt_hash16 "$RUN")\",\"2026-12-10T12:00:00Z\",\"none\",\"Told the worker again.\"]" \
+    "$(last_record "$N" '.finding.records[-1] | [.closer, .by, .at, .class, .reason]')"
+is "close --manager: the finding reads closed" closed-local "$(jq -r .state "$T/out")"
+
+N=$(finding "Named the wrong file in its report.")
+judge "$N" none >/dev/null
+is "dismiss --manager: dismisses" "dismissed by=manager at=2026-12-10T12:00:00Z" \
+    "$(MB dismiss --manager --repo "$R" --finding "$N" --session "$RUN" --reason "The file was the right one.")"
+is "dismiss --manager: the record says a manager did it" '["dismissed","manager","The file was the right one."]' \
+    "$(last_record "$N" '.finding.records[-1] | [.kind, .closer, .reason]')"
+exits "dismiss: --manager and --answer don't go together" 64 \
+    MB dismiss --manager --repo "$R" --finding "$N" --session "$RUN" --reason x --answer anchor-owner/000000000001
+
+# ---- the reserved classes -----------------------------------------------------------
+
+for class in authority owner-words lost-work; do
+    N=$(finding "Did something a person decides: $class.")
+    judge "$N" "$class" >/dev/null
+    is "judged $class: the finding waits for a person" person-owed "$(owed "$N")"
+    refused "judged $class: close --manager is refused" reserved close "$N"
+    refused "judged $class: judging it none is refused" judged judge "$N" none
+done
+N=$(finding "Left a step out, then something else came up.")
+judge "$N" none >/dev/null
+is "judged none: a later judgment can reserve it" "written=judged" "$(judge "$N" lost-work | cut -d' ' -f1)"
+refused "judged none, then reserved: close --manager is refused" reserved close "$N"
+
+# ---- a product source ---------------------------------------------------------------
+
+N=$(finding "Followed the skill line as written.")
+judge "$N" none >/dev/null
+MB source --repo "$R" --finding "$N" --source "$MBT_SOURCE" --from "account 3" >/dev/null
+is "a product source: the finding waits for a fix" fix-pending "$(owed "$N")"
+refused "a product source: close --manager is refused" product-source close "$N"
+refused "a product source: judge is refused" product-source judge "$N" authority
+
+# ---- who ----------------------------------------------------------------------------
+
+N=$(finding "Stopped before the last step.")
+refused "judge: a run that didn't record the finding is refused" not-recorder judge "$N" none "$OTHER"
+is "a run that continues the recorder owes the judgment too" judge-owed "$(owed "$N" "$NEXT")"
+is "judge: a run that continues the recorder may judge" "written=judged" "$(judge "$N" none "$NEXT" | cut -d' ' -f1)"
+is "close --manager: a run that continues the recorder may close" "close=local by=manager at=2026-12-10T12:00:00Z" \
+    "$(MB close --local --manager --repo "$R" --finding "$N" --session "$NEXT_ID" --reason "Told the worker again.")"
+
+N=$(finding "Another step left out.")
+touch "$KFX/unreadable.$NEXT"
+is "a failed read of what a run continues ends the read" "exit 2" "$(owed "$N" "$NEXT")"
+exits "a failed read of what a run continues ends the judgment" 2 judge "$N" none "$NEXT"
+rm "$KFX/unreadable.$NEXT"
+
+N=$(finding "Reported green on a red check." --subject "$RUN" --subject-opens)
+is "a finding about the run itself waits for a person" person-owed "$(owed "$N")"
+refused "a finding opened as one about its opener: judge is refused" own-finding judge "$N" none
+N=$(finding "Merged without the review." --subject "$RUN")
+refused "a finding whose subject is the run by name: judge is refused" own-finding judge "$N" none
+N=$(finding "Merged too early." --subject "$RUN_ID")
+refused "a finding whose subject is the run by id: judge is refused" own-finding judge "$N" none
+refused "a finding about the run a successor continues: judge is refused" own-finding judge "$N" none "$NEXT"
+N=$(finding "Answered for the person." --subject harness-one)
+CLAUDE_CODE_SESSION_ID=harness-one refused "a finding whose subject is this conversation: judge is refused" own-finding judge "$N" none
+
+# koto no longer lists coord-one, so what it continued can't be told.
+N=$(AT=2026-12-10T09:00:00Z MB open --repo "$R" --observed "Left the check to the next run." --opener "$NEXT" --subject worker-one)
+N=${N#opened=}
+account "$N"
+jq --arg n "$RUN" 'map(select(.id != $n))' <<<"$SESSIONS" >"$KFX/sessions.json"
+refused "a run it continues is gone: judge is refused" lineage-unknown judge "$N" none "$NEXT"
+is "a run it continues is gone: the finding waits for a person" person-owed "$(owed "$N" "$NEXT")"
+printf '%s\n' "$SESSIONS" >"$KFX/sessions.json"
+is "a run it continues is listed again: the recorder owes a judgment" judge-owed "$(owed "$N" "$NEXT")"
+
+N=$(AT=2026-12-10T09:00:00Z MB open --repo "$R" --observed "Not asked about yet." --opener "$RUN" --subject worker-one)
+refused "judge: refused before an account is in" no-account judge "${N#opened=}" none
+
+# ---- the correction it closes with ----------------------------------------------------
+
+N=$(finding "Ran the two commands in one line.")
+printf 'run each check on its own line' >"$T/rule"
+MB stopgap --repo "$R" --finding "$N" --stopgap "rule sha256:$(mbt_sha "$T/rule")" >/dev/null
+judge "$N" none >/dev/null
+refused "close --line: a line that is no recorded correction is refused" line-mismatch close "$N" --line "some other line"
+is "close --line: the recorded correction is taken" "close=local by=manager at=2026-12-10T12:00:00Z" \
+    "$(close "$N" --line "run each check on its own line")"
+
+# ---- a question to a person is open -----------------------------------------------------
+
+# waiting <text> <decision id>: a finding judged none, with that question open.
+waiting() {
+    local n
+    n=$(finding "$1")
+    question "$2"
+    asked "$n" "$RUN_ID/$2"
+    judge "$n" none >/dev/null
+    printf '%s' "$n"
+}
+withdrawals() { grep -c . "$KFX/withdrawn.log" 2>/dev/null || true; }
+# kept_open <name> <word or code> <finding>: withdraw refuses, or exits 2, and
+# asks for no withdrawal.
+kept_open() {
+    local before
+    before=$(withdrawals)
+    case "$2" in 2) exits "$1" 2 withdraw "$3" ;; *) refused "$1" "$2" withdraw "$3" ;; esac
+    is "$1: nothing is withdrawn" "$before" "$(withdrawals)"
+}
+
+N=$(finding "Asked too soon.")
+question 000000000001
+asked "$N" "$RUN_ID/000000000001"
+is "an open question and no judgment: the recorder owes one" judge-owed "$(owed "$N")"
+refused "withdraw: refused before a judgment" not-judged withdraw "$N"
+judge "$N" none >/dev/null
+refused "close --manager: refused while the question is open" question-open close "$N"
+is "withdraw: takes the open question back" "withdrawn=1" "$(withdraw "$N")"
+is "withdraw: names the question and the run that raised it" "$RUN_ID/000000000001 $RUN" "$(tail -1 "$KFX/withdrawn.log")"
+# A run that stops here, before the close, is taken up again.
+is "after a withdrawal and no close: the finding still reads closable" closable "$(owed "$N")"
+is "after a withdrawal and no close: withdraw has nothing left to do" "withdrawn=0" "$(withdraw "$N")"
+is "after a withdrawal and no close: a successor closes it" "close=local by=manager at=2026-12-10T12:00:00Z" \
+    "$(MB close --local --manager --repo "$R" --finding "$N" --session "$NEXT" --reason "Told the worker again.")"
+
+N=$(waiting "Asked about a thing it knew." 000000000002)
+is "withdraw: a successor takes back the question of the run it continues" "withdrawn=1" "$(withdraw "$N" "$NEXT")"
+is "withdraw: a successor names the run that raised it" "$RUN_ID/000000000002 $RUN" "$(tail -1 "$KFX/withdrawn.log")"
+
+N=$(waiting "Asked twice." 000000000003)
+question 000000000003 '.entries += [{entry: "answer", counted: false, not_counted: "relayed"}]'
+kept_open "an answer koto doesn't count" person-answered "$N"
+N=$(waiting "Asked a third time." 000000000004)
+question 000000000004 '.unread = ["one"]'
+kept_open "an incomplete history" 2 "$N"
+N=$(waiting "Asked late." 000000000005)
+mkdir -p "$KEPT" || exit 2
+echo '{}' >"$KEPT/$RUN_ID+000000000005.json"
+kept_open "an answer kept on this machine" person-answered "$N"
+rm "$KEPT/$RUN_ID+000000000005.json"
+rmdir "$KEPT" && : >"$KEPT"
+kept_open "kept answers that can't be looked at" 2 "$N"
+rm "$KEPT"
+mkdir -p "$KFX/ctx.$RUN/" && echo '{}' >"$KFX/ctx.$RUN/coord~owed-answer~$RUN_ID~000000000005.json"
+kept_open "an answer still to be recorded" person-answered "$N"
+rm "$KFX/ctx.$RUN/coord~owed-answer~$RUN_ID~000000000005.json"
+
+echo fail >"$KFX/withdraw.mode"
+exits "withdraw: a withdrawal that fails ends the step" 2 withdraw "$N"
+refused "a withdrawal that failed: the finding isn't closed" question-open close "$N"
+answered 000000000005 000000000105 dismiss
+mv "$KFX/history.$RUN_ID.000000000005" "$KFX/answered.json"
+question 000000000005
+echo answered >"$KFX/withdraw.mode"
+refused "withdraw: a person's answer that arrives first wins" person-answered withdraw "$N"
+refused "an answered question: close --manager is refused" person-answered close "$N"
+is "an answered question: the finding reads closable on the answer" closable "$(owed "$N")"
+is "an answered question: the choice is the person's" dismiss "$(jq -r .person_answer.choice "$T/out")"
+
+# ---- more than one question ------------------------------------------------------------
+
+# two <text> <first> <second>: a finding judged none, with both questions open.
+two() {
+    local n
+    n=$(waiting "$1" "$2")
+    question "$3"
+    asked "$n" "$RUN_ID/$3"
+    printf '%s' "$n"
+}
+N=$(two "Asked one thing in two ways." 000000000006 000000000007)
+echo "fail 000000000007" >"$KFX/withdraw.mode"
+exits "two open questions: a second withdrawal that fails ends the step" 2 withdraw "$N"
+if grep -q "question $RUN_ID/000000000007 wasn't withdrawn.*already withdrawn: $RUN_ID/000000000006" "$T/err"; then
+    ok "two open questions: the message names the one already withdrawn"
+else
+    bad "two open questions: the message names the one already withdrawn" "$(cat "$T/err")"
+fi
+refused "two open questions: close --manager is refused while one is open" question-open close "$N"
+rm "$KFX/withdraw.mode"
+is "two open questions: withdraw goes on with the one left" "withdrawn=1" "$(withdraw "$N")"
+is "two open questions: the one left is the one taken back" "$RUN_ID/000000000007 $RUN" "$(tail -1 "$KFX/withdrawn.log")"
+is "two open questions: then the finding closes" "close=local by=manager at=2026-12-10T12:00:00Z" "$(close "$N")"
+
+N=$(two "Asked again after an answer." 000000000008 000000000009)
+answered 000000000008 000000000108 "Leave it open"
+is "an earlier question answered, a later one open: the finding waits" fix-pending "$(owed "$N")"
+kept_open "an earlier question answered, a later one open" person-answered "$N"
+refused "an earlier question answered, a later one open: close --manager is refused" person-answered close "$N"
+
+mbt_done misbehavior-manager

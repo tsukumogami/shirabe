@@ -671,6 +671,10 @@ cat >"$T/fakekoto/koto" <<'EOF'
 #!/bin/sh
 # Stand-in koto for misbehavior_test.sh: `decisions history [--] <raiser>/<id>`
 # and `decisions show <session> <id>` from $KOTO_FX, every call logged.
+# The one session it lists is the raiser, whose id here is its own name, and
+# which continues no other. Neither read is logged.
+if [ "$1 $2" = "session list" ]; then echo '[{"id":"coord-owed","session_id":"coord-owed"}]'; exit 0; fi
+if [ "$1 $2" = "context list" ]; then echo '[]'; exit 0; fi
 printf '%s\n' "$*" >>"$KOTO_FX/.log"
 f=
 if [ "$1" = decisions ] && [ "$2" = history ]; then
