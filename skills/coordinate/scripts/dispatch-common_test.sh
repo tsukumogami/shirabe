@@ -786,7 +786,8 @@ case "$1 $2" in
     "context get") [ ! -e "$SS/get-fail" ] || exit 3; cat "$SS/ctx/$4" ;;
     "context add") [ ! -e "$SS/ctx-fail" ] || exit 3; mkdir -p "$SS/ctx/${4%/*}" && cat >"$SS/ctx/$4" ;;
     "context remove") rm "$SS/ctx/$4" ;;
-    "context list") [ ! -e "$SS/list-fail" ] || exit 3; (cd "$SS/ctx" && find . -type f | sed "s,^./,," | jq -Rn --arg p "$5" "[inputs | select(startswith(\$p))]") ;;
+    # Sorted, as koto lists them: find's own order differs between file systems.
+    "context list") [ ! -e "$SS/list-fail" ] || exit 3; (cd "$SS/ctx" && find . -type f | sed "s,^./,," | LC_ALL=C sort | jq -Rn --arg p "$5" "[inputs | select(startswith(\$p))]") ;;
     *) exit 64 ;;
 esac
 EOF
