@@ -13,6 +13,8 @@ a moment it brings about on purpose, so none depends on timing:
   waiting   the pool's code has just given back a lock to wait on it
   handing   the pool's code has just taken its lock, while a case is handed to
             it; the clean-up needs that lock too
+  writing   the main thread is in the middle of writing its first line
+  ending    the same for the last line, once the pool is closed
 
 A runner with a part of the fix taken out has to miss each of them, so a test
 that stopped seeing the fault fails too. Signals go only to processes started
@@ -45,7 +47,7 @@ COMES = 60
 # Runs the runner in this process and signals it at the moment asked for.
 # argv: the moment, the signal, the runner, the runner's own arguments.
 DRIVER = r'''
-import os, runpy, signal, sys, threading, time
+import io, os, runpy, signal, sys, threading, time
 from concurrent.futures import ThreadPoolExecutor
 
 moment, signum = sys.argv[1], int(sys.argv[2])
@@ -101,6 +103,21 @@ elif moment == "waiting":
             return state
         self._release_save = _release_save
     threading.Condition.__init__ = __init__
+elif moment in ("writing", "ending"):
+    class Output(io.RawIOBase):
+        """Standard output, with the signal sent from inside a write."""
+
+        def writable(self):
+            return True
+
+        def write(self, data):
+            data = bytes(data)
+            if not sent and (moment == "writing" or b"script cases:" in data):
+                sent.append(moment)
+                note("sent")
+                signal.raise_signal(signum)
+            return os.write(1, data)
+    sys.stdout = io.TextIOWrapper(io.BufferedWriter(Output(), 1), write_through=True)
 else:
     class Taken:
         """The pool's own lock, with the signal sent once it is taken."""
@@ -257,6 +274,20 @@ class OneSignal(unittest.TestCase):
     def test_a_stop_while_a_case_is_handed_to_the_pool(self):
         for args, _started in self.WAYS:
             self.ends("handing", args)
+
+    def quick(self):
+        self.write("scripts/cases/waiter.sh", "#!/bin/sh\nexit 0\n", 0o755)
+
+    def test_a_stop_in_the_middle_of_a_write(self):
+        self.quick()
+        for args, _started in self.WAYS:
+            self.ends("writing", args)
+            self.ends("ending", args)
+
+    def test_a_handler_that_flushes_goes_wrong(self):
+        self.quick()
+        self.plant("    if not HeldExit.holding:\n", "    if not HeldExit.holding:\n        sys.stdout.flush()\n")
+        self.misses("ending", self.FOR)
 
     def test_an_exit_raised_inside_the_pools_code_goes_wrong(self):
         self.plant("        HeldExit.holding = True\n", "        pass\n")

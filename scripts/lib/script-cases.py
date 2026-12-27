@@ -574,7 +574,9 @@ def stop_on_signal(signum, _frame):
     SystemExit unwinds through execute()'s finally, or waits for the threads
     running it, so each case's scratch directory is removed too. A second
     signal is ignored: it would cut that removal short. Inside a HeldExit block
-    the exit comes at the block's end.
+    the exit comes at the block's end. It doesn't flush standard output, since
+    the signal can land in the middle of a write, where Python refuses a flush;
+    the exit flushes what is left.
     """
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
     signal.signal(signal.SIGINT, signal.SIG_IGN)
@@ -584,7 +586,6 @@ def stop_on_signal(signum, _frame):
             kill_group(pgid)
     HeldExit.status = 128 + signum
     if not HeldExit.holding:
-        sys.stdout.flush()
         raise SystemExit(HeldExit.status)
 
 
