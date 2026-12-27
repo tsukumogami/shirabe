@@ -20,11 +20,17 @@
 #      answer and the state its route reaches. A koto that let the mutation
 #      through would be a koto whose floor this repository could not rely on.
 #
+# An answer can so far act only through `mode: auto`. The minimum doesn't know
+# koto's stability marks, with which a mark lets an answer act by default;
+# tsukumogami/shirabe#3531 adds the proof for them once it does.
+#
 # The koto it runs is the koto minimum, read from scripts/assert-koto-floor.sh,
 # the one place that value is defined, and its version is asserted to be
-# exactly that release. It does not install koto: check-koto-entry-floor.yml
-# installs the minimum through tsuku and runs this after it. The checkout is
-# never modified: every compile runs on a copy, in an isolated HOME.
+# exactly that release. It does not install koto. check-koto-entry-floor.yml
+# installs the minimum through tsuku and runs this on pull requests;
+# check-koto-release.yml does the same on every push to main, and a release
+# requires that job's result. The checkout is never modified: every compile
+# runs on a copy, in an isolated HOME.
 #
 # Usage:
 #   scripts/check-koto-release.sh [--keep]
@@ -157,6 +163,14 @@ compile() {
         "$KOTO_BIN" template compile "$1" > "$2" 2>&1
 }
 
+# decider_refusal <output-file>: the first E-DECIDER-* error koto reported, its
+# own words, which name the state, the field and the answer. Nothing when it
+# reported none. koto prints the error inside a line of JSON, with its remedy
+# after an escaped line break; the remedy stays in the output below.
+decider_refusal() {
+    sed 's/\\"/"/g' "$1" | sed -n 's/^.*\(E-DECIDER-[A-Z-]*: .*\)$/\1/p' | sed 's/\\n.*$//; s/"}$//' | head -n 1
+}
+
 TREE="$WORK/tree"
 copy_tree "$TREE" || { err "could not copy the tree into $TREE"; exit 1; }
 
@@ -205,7 +219,12 @@ else
     if compile "$sample" "$unmodified_log"; then
         echo "  unmodified copy: compiles"
     else
-        failed "the unmodified copy of $PROOF_TEMPLATE does not compile:"
+        refusal=$(decider_refusal "$unmodified_log")
+        if [ -n "$refusal" ]; then
+            failed "$PROOF_TEMPLATE, as it is in the checkout, holds an answer koto $MINIMUM refuses: $refusal"
+        else
+            failed "$PROOF_TEMPLATE, as it is in the checkout, does not compile on koto $MINIMUM:"
+        fi
         sed 's/^/    /' "$unmodified_log" >&2
     fi
 

@@ -155,7 +155,7 @@ release-named-commit | pr | .github/workflows/release.yml,scripts/release-named-
 # floor's suites or to the shared reader runs it, and it refuses to skip here.
 # The second suite is the release's run of what the commit lacks: re-runs,
 # dispatches and the wait, against a stubbed gh.
-release-required-checks | pr | skills/release/scripts/required-checks.sh,skills/release/scripts/required-checks_test.sh,skills/release/scripts/required-checks-run.sh,skills/release/scripts/required-checks-run_test.sh,scripts/signoff-read.sh,scripts/check-macos-floor-setup.sh,.github/workflows/** | - | REQUIRED_CHECKS_REQUIRE_YQ=1 bash skills/release/scripts/required-checks_test.sh && bash skills/release/scripts/required-checks-run_test.sh
+release-required-checks | pr | skills/release/scripts/required-checks.sh,skills/release/scripts/required-checks_test.sh,skills/release/scripts/required-checks-run.sh,skills/release/scripts/required-checks-run_test.sh,scripts/signoff-read.sh,scripts/check-macos-floor-setup.sh,scripts/ci/entry-floor.list,.github/workflows/** | - | REQUIRED_CHECKS_REQUIRE_YQ=1 bash skills/release/scripts/required-checks_test.sh && bash skills/release/scripts/required-checks-run_test.sh
 # The daily Linux run's script and its two workflows. The suite also holds their
 # job names apart from every other workflow's, so a change to any workflow runs it.
 daily-script-cases | pr | scripts/daily-script-cases.sh,scripts/daily-script-cases_test.sh,scripts/macos-floor-verdict.sh,scripts/lib/script-cases.py,.github/workflows/**,.claude/shirabe-extensions/release.md | - | bash scripts/daily-script-cases_test.sh
