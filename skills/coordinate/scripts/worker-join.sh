@@ -179,9 +179,22 @@
 #       candidates could be linked. pr is the cell the holding should carry
 #       (`[#n](https://github.com/o/r/pull/n)`), pr_state OPEN, MERGED,
 #       CLOSED or "" for none, is_draft its draft flag or null, candidates
-#       {number, url, cell, head_branch, head_oid, draft}. Returns 0, or 2
+#       {number, url, cell, head_branch, head_oid, draft}. The lists it read go
+#       in <out>.lists, {"<owner>/<repo>" in lower case: its records, or null
+#       for a list that isn't good}, for wj_open_prs. Returns 0, or 2
 #       when an argument isn't the JSON asked for or jq fails. Nothing here
 #       writes the record: pick-facts.sh decides what a verdict writes.
+#
+#   wj_open_prs <lists> <repos-json> <out>
+#       The numbers of the open pull requests of each repository in
+#       <repos-json>, a JSON array of owner/repo: <out> gets
+#       {"<owner>/<repo>" in lower case: [<number>, ...]}. <lists> is a
+#       refresh's <out>.lists, and one that is missing or isn't an object is
+#       read as {}. A repository it holds isn't listed again, a failed one
+#       included. The others are listed here, one read each as wj_pr_refresh
+#       makes it, under what the refresh left of the step's budget, so a
+#       caller runs it last. A repository whose list isn't good, or wasn't
+#       made, has no key. Returns 0, or 2 as wj_pr_refresh does.
 #
 #   wj_orphans <listing> <manager-ids> [<holdings-json>]
 #       The manager's workers no holding names: prints a JSON array of the
@@ -210,8 +223,8 @@
 #
 # Requires: bash 3.2+, jq, mkfifo, and pkill (procps on Linux, base system on
 # macOS); dispatch-common.sh, which it sources when its caller hasn't;
-# unit-prs.sh, which wj_pr_refresh sources for UP_REC_JQ when its caller
-# hasn't; gh for wj_pr_refresh; and state-schema.jq beside this file, which
+# unit-prs.sh, which wj_pr_refresh and wj_open_prs source for UP_REC_JQ when
+# their caller hasn't; gh for those two; and state-schema.jq beside this file, which
 # wj_liveness includes for identity_clean, so a test that copies this file
 # copies those too.
 
@@ -753,6 +766,29 @@ wj_gh_read() {
 WJ_JQ_REFRESHABLE='def wj_refreshable: ((.branch // "") | type == "string" and . != "")
     and (((.verified_head // "") != "" and (.pull_request // "") == "") | not);'
 
+# wj_open_list <repo> <file>: the repository's open pull requests, read into
+# <file>, printed as {key: the repository in lower case, value: its records}.
+# A good list: gh exited 0 in time, printed an array short of the limit (a full
+# one may be cut short), and every record holds the shape unit-prs.sh asks of
+# one, with a pull request URL in its repository. The value is null for any
+# other. Needs UP_REC_JQ.
+wj_open_list() {
+    if wj_gh_read "$2" pr list --repo "$1" --state open --limit "$WJ_PR_LIMIT" --json "$WJ_PR_FIELDS" \
+        && jq -c --arg r "$1" --argjson lim "$WJ_PR_LIMIT" "$UP_REC_JQ"'
+            if type != "array" or length >= $lim then error("not a whole list") else . end
+            | length as $n
+            | [.[] | . as $o | up_rec($r)
+               | select(($o.url | type) == "string"
+                        and ($o.url | ascii_downcase) == ("https://github.com/\($r | ascii_downcase)/pull/\(.number)"))
+               | . + {url: $o.url,
+                      owner: ($o.headRepositoryOwner | if type == "object" then (.login // null) else null end)}]
+            | if length != $n then error("a record outside the shape") else . end
+            | {key: ($r | ascii_downcase), value: .}' "$2" 2> /dev/null; then
+        return 0
+    fi
+    jq -nc --arg r "$1" '{key: ($r | ascii_downcase), value: null}'
+}
+
 wj_pr_refresh() {
     local hs=$1 repos=$2 out=$3 d r n v i=0 rc re_repo='^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'
     printf '%s' "$hs" | jq -e 'type == "array"' > /dev/null 2>&1 || return 2
@@ -770,29 +806,11 @@ wj_pr_refresh() {
         | unique_by(ascii_downcase) | .[]' > "$d/repos" 2> /dev/null || { rm -rf "$d"; return 2; }
     while IFS= read -r r; do
         [[ $r =~ $re_repo ]] || continue
-        i=$((i + 1))
-        wj_gh_read "$d/list.$i" pr list --repo "$r" --state open --limit "$WJ_PR_LIMIT" --json "$WJ_PR_FIELDS"
-        rc=$?
-        # A good list: gh exited 0 in time, printed an array short of the
-        # limit (a full one may be cut short), and every record holds the
-        # shape unit-prs.sh asks of one, with a pull request URL in its
-        # repository. Anything else leaves the repository's key null.
-        if [ "$rc" = 0 ] && jq -c --arg r "$r" --argjson lim "$WJ_PR_LIMIT" "$UP_REC_JQ"'
-                if type != "array" or length >= $lim then error("not a whole list") else . end
-                | length as $n
-                | [.[] | . as $o | up_rec($r)
-                   | select(($o.url | type) == "string"
-                            and ($o.url | ascii_downcase) == ("https://github.com/\($r | ascii_downcase)/pull/\(.number)"))
-                   | . + {url: $o.url,
-                          owner: ($o.headRepositoryOwner | if type == "object" then (.login // null) else null end)}]
-                | if length != $n then error("a record outside the shape") else . end
-                | {key: ($r | ascii_downcase), value: .}' "$d/list.$i" >> "$d/lists" 2> /dev/null; then
-            :
-        else
-            jq -nc --arg r "$r" '{key: ($r | ascii_downcase), value: null}' >> "$d/lists" || { rm -rf "$d"; return 2; }
-        fi
+        wj_open_list "$r" "$d/list" >> "$d/lists" || { rm -rf "$d"; return 2; }
     done < "$d/repos"
     jq -s -c 'from_entries' "$d/lists" > "$d/lists.json" || { rm -rf "$d"; return 2; }
+    # For wj_open_prs only: a copy that fails changes nothing here.
+    cp "$d/lists.json" "$out.lists" || rm -f "$out.lists"
     # One view per linked pull request the lists leave out, for a holding
     # whose own repository's list is good.
     printf '%s' "$hs" | jq -r -L "$WJ_HERE" --slurpfile l "$d/lists.json" 'include "state-schema"; '"$WJ_JQ_REFRESHABLE"'
@@ -862,6 +880,26 @@ wj_pr_refresh() {
                    end
                end
              end)]' > "$out" 2> /dev/null
+    rc=$?
+    rm -rf "$d"
+    [ "$rc" = 0 ] || return 2
+}
+
+wj_open_prs() {
+    local lists=$1 repos=$2 out=$3 d r rc re_repo='^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'
+    printf '%s' "$repos" | jq -e 'type == "array" and all(.[]; type == "string")' > /dev/null 2>&1 || return 2
+    declare -p UP_REC_JQ > /dev/null 2>&1 || . "$WJ_HERE/unit-prs.sh" || return 2
+    d=$(mktemp -d "${TMPDIR:-/tmp}/wj-open.XXXXXX") || return 2
+    : > "$d/more"
+    jq -c -s 'if length == 1 and (.[0] | type) == "object" then .[0] else {} end' "$lists" > "$d/had" 2> /dev/null || echo '{}' > "$d/had"
+    printf '%s' "$repos" | jq -r --slurpfile had "$d/had" \
+        '[.[] | select(ascii_downcase as $r | $had[0] | has($r) | not)] | unique_by(ascii_downcase) | .[]' > "$d/repos" || { rm -rf "$d"; return 2; }
+    while IFS= read -r r; do
+        [[ $r =~ $re_repo ]] || continue
+        wj_open_list "$r" "$d/list" >> "$d/more" || { rm -rf "$d"; return 2; }
+    done < "$d/repos"
+    jq -c --slurpfile more "$d/more" '. + ($more | from_entries)
+        | with_entries(select((.value | type) == "array") | .value |= [.[] | select(.state == "OPEN") | .number])' "$d/had" > "$out"
     rc=$?
     rm -rf "$d"
     [ "$rc" = 0 ] || return 2
