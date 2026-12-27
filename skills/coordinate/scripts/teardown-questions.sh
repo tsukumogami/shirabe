@@ -118,9 +118,10 @@
 # don't refuse. What `koto session replace` leaves in a replaced session isn't
 # damage, and is passed over.
 #
-# Two losses stay unseen. A recipient of a kind koto doesn't know, or with no
-# kind (`owner` for `person:owner`), puts the question on no list, and koto
-# writes the second itself when it's told to. And any other session isn't
+# Two losses stay unseen. A recipient koto can't sort, with no kind (`owner`
+# for `person:owner`), a kind it doesn't know or a name it doesn't take
+# (`session:a/b`), puts the question on no list; koto writes the first two
+# itself when it's told to. And any other session isn't
 # listed, not even one that a session of the unit dispatched when it isn't
 # named here: the question a damaged file held can't be found through that
 # file, and listing the whole store would take a koto call per session. For
@@ -372,7 +373,7 @@ listed_whole() {
         || refused "$read printed a list this can't read; nothing was carried"
     [ -z "$why" ] || refused "koto can't read ${why%%"$TAB"*} decision(s) of $1 ($(printf '%s' "${why#*"$TAB"}" | tr -d '\000-\037\177' | cut -c1-500)), so a question may be missing from its lists; nothing was carried"
     why=$(jq -r '[.decisions[] | select(.decision.kind == "escalate" or .decision.kind == "readdress")
-            | select((.decision.subject.recipient | strings) // "" | test("^[[:space:]]*((session|anchor|person):[[:space:]]*)?$")) | .id]
+            | select((.decision.subject.recipient | strings) // "" | test("^([[:space:]]*|(session|anchor|person):)$")) | .id]
         | select(length > 0) | "\(length)\t\(.[:5] | join(", "))"' "$T/list.json" 2>>"$T/jq.err") \
         || refused "$read printed a list this can't read; nothing was carried"
     [ -z "$why" ] || refused "koto has ${why%%"$TAB"*} question(s) or pass-up(s) of $1 (${why#*"$TAB"}) with no recipient, so they wait on nobody and are on no list; nothing was carried"
