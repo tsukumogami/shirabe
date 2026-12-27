@@ -24,11 +24,10 @@
 #   session itself, before the reviewer starts, so the review that follows
 #   always counts for that text. <dir> gets the text too, so a directory
 #   ingested late brings back the one its review read. The other seat's records
-#   stay. Refused unless
-#   check asks for it. When the design changed since the round, it also writes
-#   the diff to <dir>/phase6_<seat>-change.md, and that seat's review then
-#   needs the `approach-changed:` line a re-read has (below). Either form
-#   removes the review files an earlier use left in <dir>.
+#   stay. It is refused unless check asks for it. When the design changed since
+#   the round, it also writes the diff to <dir>/phase6_<seat>-change.md, and
+#   that seat's review then needs the `approach-changed:` line a re-read has
+#   (below). Either form removes the review files an earlier use left in <dir>.
 # check          decides whether the design can be Accepted, and changes
 #   nothing. It refuses, with what to do next, in this order:
 #     1. the text the round read isn't on record, no seat has a verdict that
@@ -48,12 +47,14 @@
 #   the text it reviewed for a seat that has passed nothing yet, and for a seat
 #   whose last re-read failed where that read's diff started. A recheck file
 #   an earlier read left in <dir> is removed.
-# record-reread  refuses a read started in an earlier round. Else it reads <dir>/phase6_<seat>-recheck.md, which the reviewer
-#   wrote, and records its verdict. The file needs one line
-#   `approach-changed: yes` or `approach-changed: no`, a review-verdicts block
+# record-reread  refuses a read started in an earlier round. Else it reads
+#   <dir>/phase6_<seat>-recheck.md, which the reviewer wrote, and records its
+#   verdict. The file needs one line `approach-changed: yes` or
+#   `approach-changed: no`, a review-verdicts block
 #   (references/review-verdicts.md), and in that block an entry for every
-#   question the seat's last verdict failed. A file without them is refused
-#   and nothing is recorded. It removes the seat's files from <dir>.
+#   question the seat's last verdict failed, for the same section. A file
+#   without them is refused and nothing is recorded. It removes the seat's
+#   files from <dir>.
 # accept         runs check, then `shirabe transition <design> Accepted`. No
 #   option skips the check: a person's approval and --auto get the same answer.
 #
@@ -196,7 +197,8 @@ forget() {
 QUESTION='def question: .rule_id + (if (.section // "document") == "document" then "" else "/\(.section)" end);'
 
 # verdict_of <report> <failed-out>: prints pass, fail or unreadable, and
-# writes the questions the report failed. A block the file opens
+# writes the questions the report failed. It leaves the block it read in
+# $WORK/block, until the next call. A block the file opens
 # last and never closes is unreadable, even with a complete one before it, and
 # so is one with another fence or verdict after its last block: that may be the
 # real one, written wrong.
@@ -234,12 +236,15 @@ touched() {
     diff "$WORK/s1" "$WORK/s2" | sed -n 's/^[<>] //p' | cut -f1 | sort -u
 }
 
-# load: fills $WORK/text (the design now), $WORK/state, and per seat
-# $WORK/<seat>.first and $WORK/<seat>.last (the round's verdict and the seat's
-# last one) and $WORK/<seat>.failed (the questions the last one failed). FULL is why
-# a full round is due, empty when none is. MISSING holds the seats that have to
-# review again alone, for want of a verdict or of an `approach-changed:` line
-# they owe, and WHY what is wrong with each; the re-reads aren't loaded then.
+# load: fills $WORK/text (the design now), $WORK/reviewed (the text the round
+# read), and per seat $WORK/<seat>.report, $WORK/<seat>.own (the text a seat
+# that reviewed alone read), $WORK/<seat>.first and $WORK/<seat>.last (the
+# round's verdict and the seat's last one) and $WORK/<seat>.failed (the
+# questions the last one failed). FULL is why a full round is due, empty when
+# none is. MISSING holds the seats that have to review again alone, for want of
+# a verdict or of an `approach-changed:` line they owe, and WHY what is wrong
+# with each. ROUND, $WORK/state and $WORK/passed (the text last passed) exist
+# only when FULL and MISSING are empty, so a caller asks unusable first.
 load() {
     local seat file verdict
     FULL="" MISSING="" WHY=""
@@ -473,7 +478,7 @@ record-reread)
     jq -r "$QUESTION"'.[] | question' "$WORK/block" | sort -u > "$WORK/answered"
     UNANSWERED=$(sort -u "$WORK/$SEAT.failed" | comm -23 - "$WORK/answered" | paste -sd ' ' -)
     if [ -n "$UNANSWERED" ]; then
-        say "refused: the $SEAT reviewer failed $UNANSWERED before and gave no verdict on it now; nothing was recorded"
+        say "refused: the $SEAT reviewer failed $UNANSWERED before and gave no verdict on it now, for the same section; nothing was recorded"
         exit 1
     fi
     jq --arg s "$SEAT" --arg v "$VERDICT" --argjson a "$([ "$APPROACH" = yes ] && echo true || echo false)" \
@@ -481,7 +486,7 @@ record-reread)
         .rereads += [{seat: $s, verdict: $v, approach_changed: $a, failed: ($failed | split("\n") | map(select(. != "")))}
             + if $v == "fail" then {from: $from} else {} end]
         | if $v == "pass" then .passed_text = $text else . end' "$WORK/state" > "$WORK/state.new" || die "jq failed"
-    # The report goes first: without the state beside it, it counts for nothing.
+    # The report goes first: without the state beside it, it is no verdict.
     "$KOTO" context add "$SESSION" "research/phase6_$SEAT-recheck.md" --from-file "$REPORT" >/dev/null 2>&1 \
         && "$KOTO" context add "$SESSION" "$STATE_KEY" --from-file "$WORK/state.new" >/dev/null 2>&1 \
         || die "koto could not record the re-read in $SESSION; run this command again"

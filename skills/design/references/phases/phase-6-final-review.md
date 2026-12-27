@@ -182,8 +182,8 @@ with the same review-verdicts block:
 same verdicts, agreement and ingest calls on that directory, so the round's
 `research/phase6_architecture-review.md` and `research/phase6_security-review.md`
 keys exist exactly as after a parallel round. A resume after this round's
-6.5 finds them, so SKILL.md's Resume Logic takes the `Proposed` as reviewed
-and doesn't run the jury a second time.
+6.5 finds them, so SKILL.md's Resume Logic doesn't run the jury a second time
+by itself: it asks 6.4a's `check` whether anything is still due.
 
 ### 6.2 Process Review Feedback
 
@@ -391,7 +391,8 @@ else. It holds one line "approach-changed: yes" or "approach-changed: no",
 and ends with a fenced block tagged review-verdicts holding a JSON array with
 one {"rule_id", "section", "verdict"} entry per question you judged (verdict
 PASS or FAIL). A question listed with a section, as in rs-057/solution-architecture,
-needs an entry for that section.
+needs an entry for that section, and one listed without a section needs an
+entry for "document".
 Return only key findings.
 ```
 
