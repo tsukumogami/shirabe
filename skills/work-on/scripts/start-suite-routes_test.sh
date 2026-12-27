@@ -110,9 +110,12 @@ NONE='{"implementation_status":"complete","local_suites":"none_needed"}'
 WHY='{"implementation_status":"complete","local_suites":"none_needed","rationale":"only a guide changed"}'
 ON=changed_paths_record
 HELD=implementation
+RERUN='{"implementation_status":"verification_rerun","rationale":"a flake"}'
 
 open && suite -- sh good_test.sh
 lands "passed at HEAD" "$ON" "$ALONE"
+open && suite -- sh good_test.sh
+lands "passed at HEAD, a re-run" "$ON" "$RERUN"
 
 open
 lands "nothing recorded" "$HELD" "$ALONE"
@@ -123,12 +126,21 @@ lands "nothing recorded, none_needed without a reason" "$HELD" "$NONE"
 lands "nothing recorded, none_needed with a reason" "$ON" "$WHY"
 open
 lands "nothing recorded, left_to_verification" "$ON" "$LEFT"
+open
+lands "nothing recorded, a re-run" "$ON" "$RERUN"
+if [ "$(koto context get "$S" verification_rerun_request)" = "a flake" ]; then
+    pass "nothing recorded, a re-run: the reason is kept for verification"
+else
+    fail "nothing recorded, a re-run: the reason is kept for verification"
+fi
 
 open && suite --timeout 1 -- sleep 30
 lands "stopped" "$HELD" "$ALONE"
 says "stopped: the message says so" "[sleep 30] was stopped"
 lands "stopped, none_needed" "$HELD" "$WHY"
 lands "stopped, left_to_verification" "$ON" "$LEFT"
+open && suite --timeout 1 -- sleep 30
+lands "stopped, a re-run" "$ON" "$RERUN"
 
 open
 suite_load_set 9.00
@@ -143,6 +155,7 @@ open && suite -- sh bad_test.sh
 lands "failed" "$HELD" "$ALONE"
 lands "failed, left_to_verification" "$HELD" "$LEFT"
 lands "failed, none_needed" "$HELD" "$WHY"
+lands "failed, a re-run" "$HELD" "$RERUN"
 suite -- sh good_test.sh
 lands "one failed and one passed" "$HELD" "$LEFT"
 lands "failed, and the run asks to stop" decide_first '{"implementation_status":"blocked","rationale":"x"}'
@@ -165,9 +178,14 @@ lands "failed on the base commit too, submitted alone" "$HELD" "$ALONE"
 lands "failed on the base commit too, without a reason" "$HELD" "$LEFT"
 lands "failed on the base commit too, none_needed" "$HELD" "$WHY"
 lands "failed on the base commit too, with a reason" "$ON" "$SAME"
+open && git rev-parse main | koto context add "$S" impl_base >/dev/null 2>&1
+suite -- sh bad_test.sh
+(cd "$W/base" && "$SUITE" run --run "$S" --base -- sh bad_test.sh) >/dev/null 2>&1
+lands "failed on the base commit too, a re-run" "$ON" "$RERUN"
 
 open && suite -- sh good_test.sh
 printf '{' > "$XDG_STATE_HOME/shirabe/suites/results/$S/000001/result.json"
+lands "a result that can't be read, a re-run" "$HELD" "$RERUN"
 lands "a result that can't be read" "$HELD" "$LEFT"
 says "a result that can't be read: the message says what to do" "Run that suite again"
 

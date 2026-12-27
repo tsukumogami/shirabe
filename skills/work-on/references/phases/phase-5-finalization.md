@@ -65,8 +65,8 @@ Remove: debug statements, commented-out code, addressed TODOs, unused imports.
 ### Final Verification
 
 Run the complete test suite through `start-suite.sh run --run <WF>`, then build
-and linting. A suite that was stopped or not started is not a pass: say so in the
-summary, and verification or hosted CI has to pass.
+and linting. All must pass. A suite that was stopped or not started is not a pass:
+say so in the summary, and verification or hosted CI has to pass instead.
 
 ### Create Summary
 

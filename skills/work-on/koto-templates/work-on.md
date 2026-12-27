@@ -1832,8 +1832,10 @@ states:
       # 0 every one passed on the content HEAD holds, and there is at least one;
       # 1 one failed or still runs; 2 it could not decide; 3 none is recorded;
       # 4 one was stopped, not started or ran on other content; 5 each one that
-      # failed also failed on the base commit. It gates the `complete` edges
-      # only. 3, 4 and 5 go on with the local_suites field, 1 and 2 hold.
+      # failed also failed on the base commit. It gates the `complete` edges,
+      # where 3, 4 and 5 go on with the local_suites field, and the
+      # `verification_rerun` ones, where they go on without it. 1 and 2 hold
+      # both.
       local_suites_passed:
         type: command
         command: 'test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/start-suite.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/work-on/scripts/start-suite.sh" check "{{SESSION_NAME}}" "{{SESSION_DIR}}/koto-{{SESSION_NAME}}.state.jsonl"'
@@ -1906,11 +1908,40 @@ states:
       # takes, with no code change. Evidence does not cross states, so the
       # reason reaches verification's default action only through this context
       # key; run-verification.sh --start reads it, archives the failed attempt
-      # and removes it.
+      # and removes it. The four edges differ only in what the local suites
+      # say: one that failed or still runs holds a re-run as it holds complete.
       - target: changed_paths_record
         when:
           implementation_status: verification_rerun
           gates.on_feature_branch_impl.exit_code: 0
+          gates.local_suites_passed.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
+        context_assignments:
+          verification_rerun_request: "${evidence.rationale}"
+      - target: changed_paths_record
+        when:
+          implementation_status: verification_rerun
+          gates.on_feature_branch_impl.exit_code: 0
+          gates.local_suites_passed.exit_code: 3
+          vars.UNIT_ENDED:
+            is_set: false
+        context_assignments:
+          verification_rerun_request: "${evidence.rationale}"
+      - target: changed_paths_record
+        when:
+          implementation_status: verification_rerun
+          gates.on_feature_branch_impl.exit_code: 0
+          gates.local_suites_passed.exit_code: 4
+          vars.UNIT_ENDED:
+            is_set: false
+        context_assignments:
+          verification_rerun_request: "${evidence.rationale}"
+      - target: changed_paths_record
+        when:
+          implementation_status: verification_rerun
+          gates.on_feature_branch_impl.exit_code: 0
+          gates.local_suites_passed.exit_code: 5
           vars.UNIT_ENDED:
             is_set: false
         context_assignments:
@@ -6963,7 +6994,8 @@ When verification sent the run back because a command failed, read that
 command's log. A failed command beside a timed-out one comes back here too, and is
 eligible for a re-run the same way. If you judge the failure a flake, not caused by the change, submit
 `implementation_status: verification_rerun` with the reason in `rationale` instead
-of changing code. The launcher archives the failed attempt into the
+of changing code. A local suite that failed or still runs holds it, as it holds
+`complete`. The launcher archives the failed attempt into the
 `verification_attempts` context key and runs a fresh suite at the same head; a
 request next to a passing result is dropped. A re-run is refused once two
 attempts are archived at the same head and merge-base: the launcher drops the
