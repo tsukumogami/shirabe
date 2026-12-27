@@ -95,6 +95,137 @@ assert_eq "rendered body (the composed Part 1)" \
     "acme/repo-a:docs/plans/PLAN-t.md#11" \
     "$(bash "$SUT" acme/repo-a 10 < "$RENDERED/rendered-body-composed.md")"
 
+# --- the plain body's list ---
+# plain <list text> -> a plain body with that text below the `---`.
+plain() {
+    printf 'Coordination pull request for x. See acme/other#99.\n\n---\n\n%s' "$1"
+}
+HEADING="## Node pull requests"
+
+assert_eq "plain body: every line of the list, whatever its state" \
+    "acme/a:pull/11#11${NL}acme/b.c:pull/5#5${NL}tsukumogami/shirabe:pull/498#498${NL}tsukumogami/shirabe:pull/499#499" \
+    "$(run_refs "$(plain "$HEADING
+
+- tsukumogami/shirabe#498 (open)
+- tsukumogami/shirabe#499 (merged)
+- acme/a#11 (closed)
+- acme/b.c#5 (unknown)")")"
+
+assert_eq "plain body: the coordination PR itself is dropped" \
+    "acme/a:pull/500#500" \
+    "$(run_refs "$(plain "$HEADING
+
+- Tsukumogami/Shirabe#500 (open)
+- acme/a#500 (open)")")"
+
+assert_eq "plain body with CRLF line ends" \
+    "acme/a:pull/11#11" \
+    "$(run_refs "$(plain "$HEADING
+
+- acme/a#11 (open)" | awk '{ printf "%s\r\n", $0 }')")"
+
+assert_eq "plain body: a list above the first --- isn't read" \
+    "acme/a:pull/11#11" \
+    "$(run_refs "$HEADING
+
+- acme/z#1 (open)
+
+\`\`\`
+---
+\`\`\`
+
+- acme/z#2 (open)
+
+$(plain "$HEADING
+
+- acme/a#11 (open)")")"
+
+assert_eq "plain body: the list ends at the next heading" \
+    "acme/a:pull/11#11" \
+    "$(run_refs "$(plain "$HEADING
+
+- acme/a#11 (open)
+
+## Notes
+
+- see acme/z#3")")"
+
+assert_eq "plain body with no node pull request prints nothing" "" \
+    "$(run_refs "$(plain "No node pull request is open yet.")")"
+
+# refused <name> <list text> -- the list can't be read: exit 3, nothing printed.
+refused() {
+    local out rc=0
+    out="$(run_refs "$(plain "$2")" 2>/dev/null)" || rc=$?
+    assert_eq "$1" "rc=3 out=[]" "rc=$rc out=[$out]"
+}
+refused "an entry with no number is refused, and the good one isn't printed" "$HEADING
+
+- acme/a#11 (open)
+- acme/b (open)"
+refused "an entry in an unknown state is refused" "$HEADING
+
+- acme/a#11 (ready)"
+refused "an entry given as a link is refused" "$HEADING
+
+- https://github.com/acme/a/pull/11 (open)"
+refused "prose inside the list is refused" "$HEADING
+
+- acme/a#11 (open)
+
+The other one follows."
+
+# --- --is-coordination ---
+# detect <name> <want rc> <body>
+detect() {
+    local rc=0
+    printf '%s\n' "$3" | bash "$SUT" --is-coordination >/dev/null 2>&1 || rc=$?
+    assert_eq "$1" "$2" "$rc"
+}
+detect "is one: the older declaration" 0 "> This is a **coordination PR** for a coordinated effort."
+detect "is one: a plain body with a list" 0 "$(plain "$HEADING
+
+- acme/a#11 (open)")"
+detect "is one: a plain body with no node pull request yet" 0 "$(plain "No node pull request is open yet.")"
+detect "is one: the heading with nothing below it" 0 "$(plain "$HEADING")"
+detect "is one: the heading with only another section below it" 0 "$(plain "$HEADING
+
+## Notes")"
+detect "is one: a damaged first entry" 0 "$(plain "$HEADING
+
+acme/a#11 (open)")"
+detect "is not one: an ordinary body" 1 "Fix the thing.
+
+---
+
+Fixes #3"
+detect "is not one: an empty body" 1 ""
+detect "is not one: the heading above the first ---" 1 "$HEADING
+
+- acme/a#11 (open)
+
+---
+
+Fixes #3"
+detect "is not one: the heading with no ---" 1 "$HEADING
+
+- acme/a#11 (open)"
+detect "is not one: the heading followed by prose" 1 "$(plain "$HEADING
+
+This section explains how they are listed.")"
+detect "is not one: text between the --- and the heading" 1 "$(plain "Some notes.
+
+$HEADING
+
+- acme/a#11 (open)")"
+detect "is not one: a plain body quoted in a fence" 1 "Example:
+
+\`\`\`
+$(plain "$HEADING
+
+- acme/a#11 (open)")
+\`\`\`"
+
 # --- usage errors ---
 if printf '' | bash "$SUT" "$SELF_REPO" "abc" >/dev/null 2>&1; then
     FAIL=$((FAIL + 1)); echo "FAIL: non-numeric pr-number rejected"
