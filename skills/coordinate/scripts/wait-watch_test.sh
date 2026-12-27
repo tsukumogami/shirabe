@@ -1017,36 +1017,63 @@ echo "== --check: the holdings in flight it isn't tracking (shirabe#3452) =="
 said() {
     log_evidence "$S" wait "$1"
     log_to "$S" wait report_facts
-    [ -z "${2:-}" ] || log_capture "$S" REPORT "$2"
+    [ -z "${2:-}" ] || log_capture "$S" REPORT "$2 sealed:9:abc"
     log_to "$S" report_facts wait
 }
-# untracked: what --check says of the holdings and the last report, in a line.
-untracked() { PATH=$P bash "$WWS" --check --session "$S" 2> "$T/err" | grep -E '^(untracked|refused)=' | tr '\n' '|'; }
+# tells <progress|report> <topic> <text> [capture]: a message with no pull_request field.
+tells() { said "$(jq -nc --arg e "$1" --arg u "$2" --arg r "$3" '{event: $e, unit: $u, report: $r}')" "${4:-progress none $2}"; }
+# untracked: what --check says of the holdings and the refusals, in a line.
+untracked() { PATH=$P bash "$WWS" --check --session "$S" 2> "$T/err" | grep -E '^(untracked|refused|log)=' | tr '\n' '|'; }
 PULL=https://github.com/acme/widgets/pull
 BLANK='{"branch": "", "pull_request": ""}'
-fresh "$(jq -nc --argjson a "$(holding alpha)" --argjson b "$(holding beta "$BLANK" | jq -c '.unit = "Feature 3"')" '[$a, $b]')"
-: > "$WW/ps.txt"
-eq "a holding in flight with no Branch and no pull request is named as having none; a linked one isn't" \
-    "untracked=beta why=no-pull-request|" "$(untracked)"
-said '{"event":"progress","unit":"beta","report":"The draft is open: '"$PULL"'/20."}' "progress none beta"
-eq "one its worker's message names by URL is named, for the pull_request field" "untracked=beta why=named pr=$PULL/20|" "$(untracked)"
-said '{"event":"report","unit":"beta","report":"PR acme/widgets#20 is ready"}' "holding none beta"
-eq "  ... by owner/repo#number after the word PR, on a report too" "untracked=beta why=named pr=$PULL/20|" "$(untracked)"
-said '{"event":"progress","unit":"beta","report":"'"$PULL"'/20 is up, see '"$PULL"'/20/files and [#20]('"$PULL"'/20)"}' "progress none beta"
-eq "  ... and one named three times is one" "untracked=beta why=named pr=$PULL/20|" "$(untracked)"
-said '{"event":"progress","unit":"beta","report":"'"$PULL"'/20 waits on '"$PULL"'/21"}' "progress none beta"
+# pair: alpha links #12, beta of another unit has neither a branch nor a pull request.
+pair() {
+    fresh "$(jq -nc --argjson a "$(holding alpha)" --argjson b "$(holding beta "$BLANK" | jq -c '.unit = "Feature 3"')" '[$a, $b]')"
+    : > "$WW/ps.txt"
+}
+NONE="untracked=beta why=no-pull-request|"
+N20="untracked=beta why=named pr=$PULL/20|"
+pair
+eq "a holding in flight with no Branch and no pull request is named as having none; a linked one isn't" "$NONE" "$(untracked)"
+OUT=$(PATH=$P bash "$WWS" --check --session "$S" 2> "$T/err"); RC=$?
+eq "  ... after the lines --check printed before, with exit 0" "0 armed=no arm: untracked=beta" \
+    "$RC $(printf '%s\n' "$OUT" | awk '{ print $1 }' | tr '\n' ' ' | sed 's/ $//')"
+tells progress beta "The draft is open: $PULL/20."
+eq "one its worker's message names by URL is named, for the pull_request field" "$N20" "$(untracked)"
+tells progress beta "Tests are running."
+eq "  ... and still is after a later message that names none" "$N20" "$(untracked)"
+tells progress alpha "see $PULL/31" "progress 12 alpha"
+eq "  ... and after another worker's" "$N20" "$(untracked)"
+tells report beta "PR acme/widgets#22 is ready" "holding none beta"
+eq "a later message naming another wins, by owner/repo#number after the word PR, on a report too" "untracked=beta why=named pr=$PULL/22|" "$(untracked)"
+tells progress beta "$PULL/20 is up, see $PULL/20/files and [#20]($PULL/20)"
+eq "one named three times is one" "$N20" "$(untracked)"
+tells progress beta "$PULL/20 waits on $PULL/21"
 eq "a message naming two names neither, and says so" "untracked=beta why=named-several count=2|" "$(untracked)"
-said '{"event":"progress","unit":"beta","report":"working on acme/widgets#7, beside https://github.com/acme/other/pull/3"}' "progress none beta"
-eq "an issue, and a pull request outside the run's repositories, are none" "untracked=beta why=no-pull-request|" "$(untracked)"
-said '{"event":"progress","unit":"beta","report":"The draft is open: '"$PULL"'/20"}' "progress none beta"
-said '{"event":"progress","unit":"alpha","report":"see '"$PULL"'/31"}' "progress 12 alpha"
-eq "another worker's later message doesn't hide it" "untracked=beta why=named pr=$PULL/20|" "$(untracked)"
-said '{"event":"progress","unit":"beta","report":"up","pull_request":"PR 20"}' "refused beta bad-report-pr sealed:9:abc"
-eq "a refused answer on a progress event is said with its reason" "untracked=beta why=no-pull-request|refused=beta why=bad-report-pr|" "$(untracked)"
-said '{"event":"progress","unit":"alpha","report":"up"}' "refused alpha branch-mismatch"
-eq "  ... for a linked holding too" "untracked=beta why=no-pull-request|refused=alpha why=branch-mismatch|" "$(untracked)"
-said '{"event":"progress","unit":"alpha","report":"up"}' "progress 12 alpha"
-eq "  ... until the next report" "untracked=beta why=no-pull-request|" "$(untracked)"
+tells progress beta "Still waiting."
+eq "  ... and still does after one that names none" "untracked=beta why=named-several count=2|" "$(untracked)"
+tells progress beta "Mine is $PULL/20"
+eq "  ... until a later one names exactly one" "$N20" "$(untracked)"
+pair
+tells progress beta "working on acme/widgets#7, beside https://github.com/acme/other/pull/3"
+eq "an issue, and a pull request outside the run's repositories, are none" "$NONE" "$(untracked)"
+tells progress beta "waiting on $PULL/12"
+eq "one another holding links isn't offered" "$NONE" "$(untracked)"
+
+pair
+said '{"event":"progress","unit":"beta","report":"up","pull_request":"PR 20"}' "refused beta bad-report-pr"
+eq "a refused answer on a progress event is said with its reason" "${NONE}refused=beta why=bad-report-pr|" "$(untracked)"
+tells progress beta "Tests are running."
+eq "  ... and a plain progress message doesn't clear it" "${NONE}refused=beta why=bad-report-pr|" "$(untracked)"
+tells progress alpha "up" "refused alpha branch-mismatch"
+eq "  ... for a linked holding too, each its own" "refused=alpha why=branch-mismatch|${NONE}refused=beta why=bad-report-pr|" "$(untracked)"
+tells progress alpha "up" "progress 12 alpha"
+eq "  ... until an answer for that worker accepts a pull request" "${NONE}refused=beta why=bad-report-pr|" "$(untracked)"
+said '{"event":"progress","unit":"beta","report":"up","pull_request":"acme/widgets#20"}' "progress 20 beta"
+eq "  ... whose number clears the other's too" "$NONE" "$(untracked)"
+tells progress alpha "up" "refused alpha pr-held"
+eq "a refusal only a holding with no link can get is over once it links one" "$NONE" "$(untracked)"
+
 fresh "$(jq -nc --argjson a "$(holding first "$BLANK")" --argjson b "$(holding second)" \
     --argjson c "$(holding other "$BLANK" | jq -c '.unit = "Feature 3"')" '[$a, $b, $c]')"
 : > "$WW/ps.txt"
@@ -1056,9 +1083,28 @@ fresh "$(jq -nc --argjson a "$(holding coord "$BLANK" | jq -c '.entry_point = "/
     --argjson b "$(holding merged '{"pull_request": "", "unit": "Feature 3"}' | jq -c --arg h "$SHA_HEAD" '.verified_head = $h')" \
     --argjson c "$(holding gone "$BLANK" | jq -c '.unit = "Feature 4" | .dispatch_status = "stranded"')" '[$a, $b, $c]')"
 : > "$WW/ps.txt"
-said '{"event":"progress","unit":"coord","report":"a worker opened '"$PULL"'/20"}' "progress none coord"
-eq "a coordinator's holding isn't asked for the pull request it names, a merged one says so, and a stranded one isn't in flight" \
+tells progress coord "a worker opened $PULL/20"
+tells progress merged "opened $PULL/12"
+eq "a coordinator isn't asked for one its progress names, a merged holding says so, and a stranded one isn't in flight" \
     "untracked=coord why=coordinator|untracked=merged why=merged|" "$(untracked)"
+tells report coord "ready: $PULL/20" "holding none coord"
+tells progress merged "up" "progress 12 merged"
+tells progress merged "after $PULL/12, the next is $PULL/13"
+eq "  ... while a coordinator's report, and the next one after a merge, are named" \
+    "untracked=coord why=named pr=$PULL/20|untracked=merged why=named pr=$PULL/13|" "$(untracked)"
+
+# A log that can't be read: a coord-log.sh that fails its evidence read beside the real scripts.
+pair
+tells progress beta "The draft is open: $PULL/20."
+mkdir -p "$T/blind"
+for f in "$HERE"/*; do ln -s "$f" "$T/blind/"; done
+rm "$T/blind/coord-log.sh"
+printf '#!/usr/bin/env bash\n[ "$1" != "$BLIND" ] || exit 2\nexec bash "%s/coord-log.sh" "$@"\n' "$HERE" > "$T/blind/coord-log.sh"
+for b in evidence captures; do
+    OUT=$(BLIND=$b PATH=$P bash "$T/blind/wait-watch.sh" --check --session "$S" 2> "$T/err"); RC=$?
+    eq "a log whose $b can't be read is said, never no-pull-request, with the same exit" "0 armed=no untracked=beta why=unreadable|log=unreadable|" \
+        "$RC $(printf '%s\n' "$OUT" | sed -n 1p) $(printf '%s\n' "$OUT" | sed 1,2d | tr '\n' '|')"
+done
 
 echo "== --stop-extra =="
 cat > "$T/fake/wait-watch.sh" <<'EOF'
