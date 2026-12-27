@@ -675,8 +675,21 @@ build_floor_image() {
     # Before the build, so a checkout the container could not resolve is
     # refused before anything is pulled or built.
     resolve_git_mounts
+    # A registry that fails one request doesn't fail the run: the build gets the
+    # attempts and pauses of CI's tool downloads. A build that is wrong itself
+    # (a checksum that doesn't match) can't be told apart from here, so it is
+    # tried again too and still ends in the die.
+    . "$REPO_ROOT/.github/actions/setup-suites/retry-download.sh" \
+        || die "cannot source $REPO_ROOT/.github/actions/setup-suites/retry-download.sh"
     echo "check-bash-floor: building $FLOOR_IMAGE" >&2
-    docker build -q -t "$FLOOR_IMAGE" - >/dev/null <<EOF || die "could not build $FLOOR_IMAGE from $BASE_IMAGE"
+    retry_download "image $FLOOR_IMAGE" "from $BASE_IMAGE" docker_build_floor >&2 \
+        || die "could not build $FLOOR_IMAGE from $BASE_IMAGE"
+}
+
+# One attempt at the image. The recipe is written here rather than piped in by
+# the caller, so a second attempt reads it whole again.
+docker_build_floor() {
+    docker build -q -t "$FLOOR_IMAGE" - >/dev/null <<EOF
 FROM $BASE_IMAGE
 RUN apk add --no-cache $FLOOR_PACKAGES
 RUN ln -s /usr/local/bin/bash /bin/bash
