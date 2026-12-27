@@ -662,6 +662,25 @@ eq "a leg of the topic opened after the stamp supersedes it: no-evidence" no-evi
 bt_report "$S" w "$(bt_round)"
 eq "  ... and the worker's report is read instead" report "$(token >/dev/null; evsrc)"
 
+# The old legs of a long run cost no koto call of their own (shirabe#3257).
+# calls_with <count>: the calls one check makes with that many other workers'
+# legs in the record.
+calls_with() {
+    local i=0
+    rebriefed_case w "$(bt_round)"
+    while [ "$i" -lt "$1" ]; do
+        i=$((i + 1))
+        jq -c --arg n "$i" '.request = "req-old\($n)" | .topic = "other-\($n)"' "$T/key" > "$T/key4"
+        "$KOTO_BIN" context add "$S" "legs/req-old$i/work-on" --from-file "$T/key4"
+    done
+    : > "$KOTO_BOARD_DIR/koto.calls"
+    eq "a re-briefed worker's round is found beside $1 old legs" "permit 12 $H" "$(token)"
+    CALLS=$(wc -l < "$KOTO_BOARD_DIR/koto.calls" | tr -d ' ')
+}
+calls_with 1; FEW=$CALLS
+calls_with 30
+eq "  ... and thirty take no more koto calls than one" "$FEW" "$CALLS"
+
 echo "== a worker with two units =="
 OLD=2222222222222222222222222222222222222222
 why() { "$KOTO_BIN" context get "$S" coord/land.json | jq -r '.evidence.why // ""'; }
