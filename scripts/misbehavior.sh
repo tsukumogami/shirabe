@@ -190,9 +190,13 @@
 # Who may settle a finding. A finding that names a product source closes on a
 # merged fix or on a person's answer. One that names none can also be settled
 # by the run that recorded it, or a run that continues it, once an account is
-# in. That run first records with judge whether the finding is about someone's
-# authority, the owner's own words or lost work, or none of them, and why. A
-# later judgment can only reserve a finding judged none. Judged none, the run
+# in. That run first records with judge which class the finding falls in, and
+# why: `authority` when a step was taken without a grant, or a gate or
+# permission prompt was got around; `owner-words` when an answer or
+# instruction of the owner's was changed, invented or ignored; `lost-work`
+# when work was lost; `none` only when it's clearly none of them. In doubt it
+# takes the reserved class, since a later judgment can only reserve a finding
+# judged none, and a close isn't asked about again. Judged none, the run
 # closes it with close --local --manager, or dismisses it with dismiss
 # --manager, and the record holds `closer: manager`, who, the class and the
 # reason, which a close on a person's answer never does. --line cites the

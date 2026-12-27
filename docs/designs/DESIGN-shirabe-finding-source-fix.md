@@ -415,9 +415,12 @@ product fix. `finding_facts` reaches its `closable` verdict only on the same
 check, so the template can't route around it. When the trace names no product
 source, or leaves one reading `unknown`, `finding_facts` reads `judge-owed`,
 and at `finding_judge` the coordinator that recorded the finding says, with a
-reason, whether it's reserved for a person: it concerns someone's authority,
-the owner's own words, or lost work. Reserved for none of these, the finding
-reads `closable`, and the coordinator closes or dismisses it itself. A
+reason, whether it's reserved for a person: a step was taken without a grant,
+or a gate or permission prompt was got around (`authority`); an answer or
+instruction of the owner's was changed, invented or ignored (`owner-words`);
+or work was lost (`lost-work`). In doubt it picks the reserved class. Only
+when the finding is clearly none of these (`none`) does it read `closable`,
+and the coordinator closes or dismisses it itself. A
 reserved finding, or one about the coordinator's own run or a run it
 continues, reads `person-owed`, and `finding_ask` raises a `shirabe question`
 with two options, `local-close` and `dismiss`.
@@ -730,7 +733,8 @@ clock owes.
   request or by the coordinator when its own reconcile pass sees one.
 - `finding_judge`: accepts `class: none | authority | owner-words | lost-work`
   and a `reason`, both required, back to `finding_facts`. The directive runs
-  `misbehavior.sh judge` first; `none` then reads `closable`, and any other
+  `misbehavior.sh judge` first and says when each class applies, with the
+  reserved one picked in doubt; `none` then reads `closable`, and any other
   class `person-owed`.
 - `finding_close`: accepts `closed: written | refused | person_answered |
   answer_unrecorded | end_refused | read_failed`. `written`, `refused` and

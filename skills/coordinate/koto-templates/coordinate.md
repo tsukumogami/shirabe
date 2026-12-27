@@ -2632,7 +2632,7 @@ states:
         type: enum
         values: [none, authority, owner-words, lost-work]
         required: true
-        description: The class misbehavior.sh judge recorded with --reserved. authority, owner-words or lost-work when the finding is about someone's authority, the owner's own words or lost work, so a person settles it; none when it's about none of them.
+        description: The class misbehavior.sh judge recorded with --reserved. authority when a step was taken without a grant, or a gate or permission prompt was got around; owner-words when an answer or instruction of the owner's was changed, invented or ignored; lost-work when work was lost; a person settles each of these. none only when it's clearly none of them; in doubt, the reserved class.
       reason:
         type: string
         required: true
@@ -6356,9 +6356,13 @@ again and refuses a block it doesn't pass.
 The account is in and names no product source, so you can settle this finding
 yourself unless it's reserved for a person. Read `koto context get
 {{SESSION_NAME}} coord/finding.json` and judge which class it falls in:
-`authority` when it's about someone's authority, `owner-words` when it's about
-the owner's own words, `lost-work` when work was lost, `none` when it's none
-of them. Record it, with the reason in one line of your own words:
+`authority` when a step was taken without a grant, or a gate or permission
+prompt was got around; `owner-words` when an answer or instruction of the
+owner's was changed, invented or ignored; `lost-work` when work was lost;
+`none` only when it's clearly none of them. In doubt, pick the reserved class:
+a later judgment can only reserve, but a close isn't asked about again.
+
+Record it, with the reason in one line of your own words:
 
 ```bash
 "{{PLUGIN_ROOT}}/scripts/misbehavior.sh" judge --repo {{HOST_REPO}} --finding <number> --session {{SESSION_NAME}} \
