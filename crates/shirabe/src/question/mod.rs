@@ -1922,12 +1922,15 @@ enum Stored {
 /// `Missing`, and only its refusal of the content as incomplete makes it the
 /// `Mismatch` the hash check here gives; a koto that did not answer (a
 /// timeout, any other failure) is an error, so a healthy question is never
-/// reported broken during a stall.
+/// reported broken during a stall. An empty answer, or one of white space
+/// alone, is an error too ([`Refused::no_answer`]).
 fn read_stored(identity: &str, packet_want: Option<&str>) -> Result<Stored, Refused> {
     let Some(want) = packet_want else {
         return Ok(Stored::NoPacket);
     };
-    match koto::run_raw(&["decisions", "content", "read", "--", identity]) {
+    let read = ["decisions", "content", "read", "--", identity];
+    match koto::run_raw(&read) {
+        Ok(bytes) if bytes.iter().all(u8::is_ascii_whitespace) => Err(koto::no_answer(&read)),
         Ok(bytes) => {
             if packet(&bytes) != want {
                 return Ok(Stored::Mismatch);
@@ -5407,7 +5410,9 @@ fn key_owed(
 /// `options` checks compare. koto's prompt header is read (`decisions show`,
 /// slow on a large store until tsukumogami/koto#841) only when calls with
 /// those words carry different headers, or when the content can't be read
-/// as shirabe stores it.
+/// as shirabe stores it, an empty answer for it included: the header is a
+/// read of its own, and koto checks the text and the options before it
+/// records an answer. Any other failure of the content read stops here.
 fn locate_call(
     path: &std::path::Path,
     h: &History,
@@ -5417,8 +5422,8 @@ fn locate_call(
         let header = koto::prompt_header(&h.raiser(), &h.id())?;
         Ok(answer::find_call(path, &header))
     };
-    match read_stored(identity, h.packet().as_deref())? {
-        Stored::Good(c) => {
+    match read_stored(identity, h.packet().as_deref()) {
+        Ok(Stored::Good(c)) => {
             let opts = c.prompt_options();
             let labels: Vec<&str> = opts.iter().map(|o| o.label.as_str()).collect();
             match answer::find_call_by_text(path, &c.question_text(), &labels) {
@@ -5427,6 +5432,7 @@ fn locate_call(
                 None => Ok(None),
             }
         }
+        Err(r) if !r.no_answer() => Err(r.into()),
         _ => by_header(),
     }
 }

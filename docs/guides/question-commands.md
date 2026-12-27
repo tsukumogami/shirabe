@@ -927,6 +927,8 @@ still presented: that question is left out and named in `unread_questions`
 `questions_error` says in plain words how many weren't read and why. Such a
 question stays open; nothing about it is written, and it is never listed
 under `incomplete`. A later `render` presents it once koto answers.
+`shirabe question` counts an empty answer from koto for a question's content as
+a failed read.
 
 `listed` carries what the combined read says of each question presented,
 held or settled on intent: `identity`, `raised_by`, `raised_by_now`, `machine`,

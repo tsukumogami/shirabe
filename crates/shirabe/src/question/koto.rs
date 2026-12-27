@@ -890,6 +890,10 @@ fn stopped(what: String, next: &str) -> Refused {
 /// `code` of its own (or couldn't be run at all).
 pub const NO_CODE: &str = "koto_failed";
 
+/// The code a call carries when koto exited 0 and printed nothing but white
+/// space where its answer should be ([`no_answer`]).
+const NO_ANSWER_CODE: &str = "koto_no_answer";
+
 /// The code a koto call that ran past its limit carries.
 pub const TIMEOUT_CODE: &str = "koto_timeout";
 
@@ -933,6 +937,11 @@ pub struct Refused {
 impl Refused {
     pub fn timed_out(&self) -> bool {
         self.code == TIMEOUT_CODE
+    }
+
+    /// koto exited 0 with nothing but white space printed ([`no_answer`]).
+    pub fn no_answer(&self) -> bool {
+        self.code == NO_ANSWER_CODE
     }
 
     /// koto's refusal to print a question's stored content because it is
@@ -1024,6 +1033,19 @@ pub fn run_input(args: &[&str], input: Option<&[u8]>) -> Result<Value, Refused> 
         stopped: None,
         error: format!("{} printed something that is not JSON", command_line(args)),
     })
+}
+
+/// The error for a call that exited 0 and printed nothing but white space, if
+/// that, where its answer should be.
+pub fn no_answer(args: &[&str]) -> Refused {
+    Refused {
+        code: NO_ANSWER_CODE.into(),
+        field: None,
+        check: None,
+        reason: None,
+        stopped: None,
+        error: format!("{} printed no answer", command_line(args)),
+    }
 }
 
 /// Run koto and return its stdout unchanged (for `content read`).

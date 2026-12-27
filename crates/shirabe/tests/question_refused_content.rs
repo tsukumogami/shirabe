@@ -27,16 +27,21 @@ fn run(s: &Standin, args: &[&str], code: i32) -> Value {
     json(&s.cmd(args).assert().code(code).get_output().stdout)
 }
 
-/// Two questions `solo` raised for the owner, the second one incomplete:
-/// their identities.
-fn one_of_two(s: &Standin, how: Broken) -> [String; 2] {
+/// Two questions `solo` raised for the owner: their identities.
+fn two_questions(s: &Standin) -> [String; 2] {
     let ids = ["000000000001", "000000000002"].map(|n| s.serve("solo", n, &stored_of(&good()), ""));
-    s.break_content(&ids[1], how);
     s.fleet_koto();
     let items = ids
         .each_ref()
         .map(|id| item(id, "solo", "this-host", "person:owner"));
     s.fleet(None, &items, &[]);
+    ids
+}
+
+/// The same two, the second one incomplete.
+fn one_of_two(s: &Standin, how: Broken) -> [String; 2] {
+    let ids = two_questions(s);
+    s.break_content(&ids[1], how);
     ids
 }
 
@@ -198,5 +203,207 @@ fn any_other_refusal_of_the_content_is_still_a_failed_read() {
         let p = run(&s, &["pending", "--in", "solo", "--person", "owner"], 0);
         assert_eq!(p["incomplete"], json!([]), "{rest}: {p}");
         assert_eq!(p["listing"], json!("partial"), "{rest}: {p}");
+    }
+}
+
+/// What koto prints when it has nothing to say but white space.
+const WHITE_SPACE: [&str; 2] = ["\n", " \t\r\n"];
+
+/// koto exits 0 and prints `answer` for the content of `id`, a question it
+/// holds with content that is good.
+fn answers(s: &Standin, id: &str, answer: &str) {
+    s.write(&format!("content/{}", id.replace('/', "_")), answer);
+}
+
+/// `v` names the second of `two_questions` as the one question whose reads
+/// failed, and lists nothing as incomplete.
+#[track_caller]
+fn assert_not_read(v: &Value, answer: &str) {
+    assert_eq!(v["incomplete"], json!([]), "{answer:?}: {v}");
+    assert_eq!(v["listing"], json!("partial"), "{answer:?}: {v}");
+    let unread = v["unread_questions"].as_array().unwrap();
+    assert_eq!(unread.len(), 1, "{answer:?}: {v}");
+    assert_eq!(unread[0]["identity"], json!("sid-solo/000000000002"));
+    assert_eq!(
+        unread[0]["code"],
+        json!("koto_no_answer"),
+        "{answer:?}: {v}"
+    );
+}
+
+#[track_caller]
+fn pending_reads_nothing(answer: &str) {
+    let s = Standin::new();
+    let [first, id] = two_questions(&s);
+    answers(&s, &id, answer);
+    let p = run(&s, &["pending", "--in", "solo", "--person", "owner"], 0);
+    assert_not_read(&p, answer);
+    assert_eq!(p["questions"].as_array().unwrap().len(), 1, "{p}");
+    assert_eq!(p["questions"][0]["identity"], json!(first), "{p}");
+}
+
+#[test]
+fn an_empty_answer_for_the_content_is_a_failed_read_in_pending() {
+    pending_reads_nothing("");
+}
+
+#[test]
+fn an_answer_of_white_space_for_the_content_is_a_failed_read_in_pending() {
+    for answer in WHITE_SPACE {
+        pending_reads_nothing(answer);
+    }
+}
+
+#[track_caller]
+fn render_for_the_owner_reads_nothing(answer: &str) {
+    let s = Standin::new();
+    let [_, id] = two_questions(&s);
+    answers(&s, &id, answer);
+    let r = run(&s, &["render", "--person", "owner", "--in", "solo"], 0);
+    assert_not_read(&r, answer);
+    assert_eq!(r["prompts"].as_array().unwrap().len(), 1, "{r}");
+}
+
+#[test]
+fn an_empty_answer_for_the_content_is_a_failed_read_in_render_for_the_owner() {
+    render_for_the_owner_reads_nothing("");
+}
+
+#[test]
+fn an_answer_of_white_space_for_the_content_is_a_failed_read_in_render_for_the_owner() {
+    for answer in WHITE_SPACE {
+        render_for_the_owner_reads_nothing(answer);
+    }
+}
+
+/// `render` of the question itself presents nothing and says koto failed.
+#[track_caller]
+fn render_of_the_question_reads_nothing(answer: &str) {
+    let s = Standin::new();
+    let [_, id] = two_questions(&s);
+    answers(&s, &id, answer);
+    let r = run(&s, &["render", &id], 4);
+    assert_eq!(
+        r["error"]["code"],
+        json!("koto_no_answer"),
+        "{answer:?}: {r}"
+    );
+}
+
+#[test]
+fn an_empty_answer_for_the_content_is_a_failed_read_in_render_of_the_question() {
+    render_of_the_question_reads_nothing("");
+}
+
+#[test]
+fn an_answer_of_white_space_for_the_content_is_a_failed_read_in_render_of_the_question() {
+    for answer in WHITE_SPACE {
+        render_of_the_question_reads_nothing(answer);
+    }
+}
+
+/// `raise` can't follow the dependencies of a question whose content wasn't
+/// read, so it stops before it writes anything.
+#[track_caller]
+fn raise_reads_nothing_of_a_dependency(answer: &str) {
+    let s = Standin::new();
+    undecided_attempt(&s, "solo");
+    let dep = s.serve("other", "000000000001", &stored_of(&good()), "");
+    answers(&s, &dep, answer);
+    let mut v = good();
+    v["depends_on"] = json!(dep);
+    let file = s.file("c.json", v.to_string());
+    let args = [
+        "raise",
+        "--in",
+        "solo",
+        "--content",
+        &file,
+        "--attempt",
+        "000000000001",
+    ];
+    let r = run(&s, &args, 4);
+    assert_eq!(
+        r["error"]["code"],
+        json!("koto_no_answer"),
+        "{answer:?}: {r}"
+    );
+    assert_eq!(s.writes(), Vec::<String>::new(), "{answer:?}");
+}
+
+#[test]
+fn an_empty_answer_for_the_content_of_a_dependency_stops_the_raise() {
+    raise_reads_nothing_of_a_dependency("");
+}
+
+#[test]
+fn an_answer_of_white_space_for_the_content_of_a_dependency_stops_the_raise() {
+    for answer in WHITE_SPACE {
+        raise_reads_nothing_of_a_dependency(answer);
+    }
+}
+
+/// `recheck` passes over a need whose content wasn't read and goes on.
+#[track_caller]
+fn recheck_reads_nothing_of_a_need(answer: &str) {
+    let s = Standin::new();
+    let ids = ["000000000004", "000000000005"].map(|n| need(&s, n, "credential staging-token"));
+    answers(&s, &ids[0], answer);
+    open_for_owner(&s, &ids);
+    let r = run(&s, &["recheck", "--in", "solo"], 0);
+    let seen = r["needs"].as_array().unwrap();
+    assert_eq!(seen.len(), 1, "{answer:?}: {r}");
+    assert_eq!(seen[0]["identity"], json!(ids[1]), "{answer:?}: {r}");
+    assert_eq!(s.writes(), Vec::<String>::new(), "{answer:?}");
+}
+
+#[test]
+fn an_empty_answer_for_the_content_of_a_need_doesnt_stop_recheck() {
+    recheck_reads_nothing_of_a_need("");
+}
+
+#[test]
+fn an_answer_of_white_space_for_the_content_of_a_need_doesnt_stop_recheck() {
+    for answer in WHITE_SPACE {
+        recheck_reads_nothing_of_a_need(answer);
+    }
+}
+
+/// Bytes koto did print, and that don't hash to the packet, are still
+/// incomplete content, however short they are.
+#[test]
+fn content_that_does_not_match_its_hash_is_still_listed_as_incomplete() {
+    for answer in ["{}", "x", " x\n"] {
+        let s = Standin::new();
+        let [_, id] = two_questions(&s);
+        answers(&s, &id, answer);
+        let p = run(&s, &["pending", "--in", "solo", "--person", "owner"], 0);
+        assert_listed_incomplete(&p);
+    }
+}
+
+#[track_caller]
+fn render_need_reads_nothing(answer: &str) {
+    let s = Standin::new();
+    let id = need(&s, "000000000004", "credential staging-token");
+    open_for_owner(&s, std::slice::from_ref(&id));
+    answers(&s, &id, answer);
+    let r = run(&s, &["render", "--need", &id], 4);
+    assert_eq!(
+        r["error"]["code"],
+        json!("koto_no_answer"),
+        "{answer:?}: {r}"
+    );
+}
+
+#[test]
+fn an_empty_answer_for_the_content_stops_render_need() {
+    render_need_reads_nothing("");
+}
+
+#[test]
+fn an_answer_of_white_space_for_the_content_stops_render_need() {
+    for answer in WHITE_SPACE {
+        render_need_reads_nothing(answer);
     }
 }
