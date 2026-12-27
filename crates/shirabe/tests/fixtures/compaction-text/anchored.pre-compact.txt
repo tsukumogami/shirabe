@@ -1,0 +1,9 @@
+When you write the summary of this session, carry the way back to its work.
+No compaction ledger entry is recorded for this session; koto's held-by link from the session's anchor names the run below.
+Name each of these in the summary, exactly as written here:
+- koto session: probe-run-x7
+- worktree: {ROOT}/repo
+- branch: session/test1
+- pull request: none recorded
+- compaction note: key compaction/note.md in koto session probe-run-x7
+Keep verbatim any words the owner typed, and any ids and hashes still in play.

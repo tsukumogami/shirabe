@@ -879,7 +879,8 @@ after_tokens: 61204 58990
 4 defines it, or `context_tokens` above `hard_stop`.
 
 **`shirabe compaction pre-compact` and `re-anchor`** are Decision 3. Both read
-the hook input only for its session id and exit 0 on every path.
+the hook input only for `agent_id`, which silences them when a local agent
+compacted, and its session id, and exit 0 on every path.
 
 **niwa's profile value.** `auto_compact_window` is an integer in
 100,000-1,000,000. Config load refuses anything else, refuses the
