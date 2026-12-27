@@ -22,7 +22,8 @@
 # The engine cases skip, loudly, when koto is absent.
 #
 # Usage: after-a-stop_test.sh
-# Exit codes: 0 all pass (or skipped), 1 any failed, 2 the harness could not run.
+# Exit codes: 0 all pass, 1 any failed, 2 the harness could not run, 87 the
+#             engine cases skipped (scripts/lib/suite-skip.sh).
 
 set -u
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
@@ -92,7 +93,7 @@ goes back to that state"
 has_text() {
     local label="$1" page="$2" text phrase missing=""
     if [ -z "$page" ] || [ ! -f "$page" ]; then
-        fail "$label: the session is not told how to go on after a stop (page: [$page])"
+        fail "$label: SKILL.md names no page in one sentence with the state, or the page is gone (page: [$page])"
         return
     fi
     text=$(flat < "$page")
@@ -113,7 +114,8 @@ GOT=$(awk '
     /^---$/ { if (++n == 2) exit }
     /^  [a-z_]+:$/ { s = $1; sub(/:$/, "", s) }
     /^ +- target: done_blocked$/ { print s }' "$TEMPLATE" | sort -u | tr '\n' ' ')
-eq "the states with a direct edge there are the ones driven below" "$WAYS_IN " "$GOT"
+eq "WAYS_IN lists every state with a direct edge there (a new one also needs its evidence in the loop below)" \
+    "$WAYS_IN " "$GOT"
 
 echo "== one copy of the text =="
 PAGE=$(page_for "$(loop_rule)" done_blocked)
@@ -183,8 +185,9 @@ for st in $WAYS_IN; do
     fi
     eq "$st: koto answers done at done_blocked" "done done_blocked" "$(jq -r '"\(.action) \(.state)"' <<<"$RESP")"
     ENDED=$(jq -r '.state' <<<"$RESP")
+    [ "$ENDED" = done_blocked ] || echo "  koto's stderr: $(head -c 400 "$T/$st/err")"
     has_text "$st, the run's own session" "$(page_for "$(loop_rule)" "$ENDED")"
-    FOUND=$(koto status "stop-$st" 2>/dev/null | jq -r 'select(.is_terminal) | .current_state')
+    FOUND=$(koto status "stop-$st" | jq -r 'select(.is_terminal) | .current_state')
     has_text "$st, a later session" "$(page_for "$(resume_rule)" "$FOUND")"
 done
 

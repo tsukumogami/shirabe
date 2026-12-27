@@ -1458,7 +1458,7 @@ to `resume_waiting` instead.
    use is refused and says the same.) Either open goes through
    `work-on-open.sh`; a renamed run still passes `ARTIFACT_PREFIX=issue_<N>`, so
    a leg that pins it still admits the session.
-   The one exception is `done_waiting`: the run is waiting on its question, and
+   A run at `done_waiting` is waiting on its question, and
    is continued, not started fresh. The continuation needs koto's succession
    flags on `koto init`; check them first, and report anything this prints as a
    missing prerequisite and stop:
