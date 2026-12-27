@@ -396,6 +396,21 @@ for how in empty blank null; do
         eq "a read of $n that answers $how lists as it did one at a time" "0 same" "$rc $(cmp -s "$T/want" "$T/out" && echo same)"
     done
 done
+# --refuse-empty, the teardown pass's list, fails on such an answer instead.
+for how in empty blank null; do
+    for n in 000001 000013 000030; do
+        reads_reset
+        READS_BAD=$n:$how PATH="$T/par:$PATH" list "${RM[@]}" --refuse-empty > "$T/out" 2>"$T/err"; rc=$?
+        eq "with --refuse-empty a read of $n that answers $how fails the list, printing nothing" "2 0" "$rc $(($(wc -c < "$T/out")))"
+        grep -q "record/entries/$n reads back with no entry in it" "$T/err" && ok "  ... naming the entry" || bad "  ... naming the entry" "$(cat "$T/err")"
+    done
+done
+reads_reset; par_list > "$T/want" 2>"$T/err"
+reads_reset; PATH="$T/par:$PATH" list "${RM[@]}" --refuse-empty > "$T/out" 2>"$T/err"; rc=$?
+eq "  ... and a whole record lists the same with it" "0 same" "$rc $(cmp -s "$T/want" "$T/out" && echo same)"
+entry "x"
+bash "$RA" "${RM[@]}" --refuse-empty --text-file "$T/entry.txt" >/dev/null 2>"$T/err"
+eq "--refuse-empty without --list is a usage error" "64 30" "$? $(par_list 2>"$T/err" | jq length)"
 reads_reset
 READS_BAD=000013:fail par_list > /dev/null 2>"$T/err"
 grep -q "the store is busy" "$T/err" && ok "a failed read's reason is said" || bad "a failed read's reason is said" "$(cat "$T/err")"

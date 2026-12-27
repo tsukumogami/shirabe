@@ -186,7 +186,9 @@ do_carry() {
     # batch first; a question with another need cites none. Each question is
     # marked carried in the snapshot right after its raise, so a carry that
     # stops between the two raises that one question again on the next open:
-    # the owner sees it twice, and nothing is lost.
+    # the owner sees it twice, and nothing is lost. Exit 11 is a raise too: the
+    # question is open and named, with its content not confirmed, so it is
+    # marked carried like any other and never raised a second time.
     for q in $(jq -r '.questions[] | select(.carried == "") | .identity' "$file"); do
         need=$(jq -r --arg q "$q" 'first(.questions[] | select(.identity == $q)) | .need' "$file")
         content_file=$(mktemp "$dir/.question.XXXXXX") || fail "could not write the content of $q"
@@ -208,7 +210,7 @@ do_carry() {
         raised=$(shirabe question raise "$@")
         rc=$?
         rm -f -- "$content_file"
-        [ "$rc" -eq 0 ] || fail "could not raise $q again in $run"
+        [ "$rc" -eq 0 ] || [ "$rc" -eq 11 ] || fail "could not raise $q again in $run"
         new=$(jq -r '.identity // empty' <<<"$raised")
         [ -n "$new" ] || fail "raising $q again in $run gave no identity"
         for s in $(jq -r --arg q "$q" 'first(.questions[] | select(.identity == $q)) | .steps[]' "$file"); do
