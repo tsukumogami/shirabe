@@ -412,4 +412,30 @@ is "an earlier question answered, a later one open: the finding waits" fix-pendi
 kept_open "an earlier question answered, a later one open" person-answered "$N"
 refused "an earlier question answered, a later one open: close --manager is refused" person-answered close "$N"
 
+# ---- what the next report names --------------------------------------------------------
+
+A=$(finding "Closed by the run itself.")
+judge "$A" none >/dev/null
+close "$A" >/dev/null
+B=$(finding "Dismissed by the run itself.")
+judge "$B" none >/dev/null
+MB dismiss --manager --repo "$R" --finding "$B" --session "$RUN" --reason "The file was the right one." >/dev/null
+C=$(finding "Closed by the run, then reopened.")
+judge "$C" none >/dev/null
+close "$C" >/dev/null
+AT=2026-12-10T13:00:00Z MB reopen --repo "$R" --finding "$C" --reason "It came back." >/dev/null
+D=$(finding "Still waiting.")
+mbt_search "$R" "$A" "$B" "$C" "$D"
+is "read --open --closed-by: names what the run settled itself, with class and reason, and not a reopened one" \
+    "#$A closed-local by=manager class=none reason=Told the worker again.
+#$B dismissed by=manager class=none reason=The file was the right one.
+#$C open
+#$D open" "$(MB read --open --repo "$R" --closed-by "$RUN")"
+is "read --open --closed-by: another run's name lists none of them" "#$C open
+#$D open" "$(MB read --open --repo "$R" --closed-by "$OTHER")"
+is "read --open: without --closed-by it lists none of them" "#$C open
+#$D open" "$(MB read --open --repo "$R")"
+exits "read --owed: doesn't take --closed-by" 64 \
+    MB read --owed --opener "$(mbt_hash16 "$RUN")" --repo "$R" --session "$RUN" --closed-by "$RUN"
+
 mbt_done misbehavior-manager

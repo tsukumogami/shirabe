@@ -524,7 +524,7 @@ write nothing:
 | | `answer --finding <id> --ask sha256:<hex> --slots <file>` | records the session's account as a koto judgment in the session it runs from, with the hash of the session's own name when its job entry gives one, and prints the `=== SOURCE ACCOUNT ===` block |
 | | `check --session S --block <file> --ref <hash>` | read-only; prints `mark=checked`, `mark=unchecked <why>` or `mark=refused <why>`; the ref is the hash of the account's koto session or of the session name recorded with it; refuses a decider that is S itself or S's harness unless the ask in the block was sent to S (a self-ask, including a told-by step up to the brief's author) |
 | GitHub writer (the finding's issue) | `open [--recurs <n>] [--security] [--subject-opens]` (prints `opened=<n>`; with `--security` it writes nothing to GitHub and only confirms the hold, printing `refused=security`), `asked`, `account --block <file>` or `account --reading <file>`, `source`, `stopgap [--end-refused s<n> --why not-found\|changed\|write-failed]`, `fix`, `close --product` or `close --local --answer <id>`, `dismiss --answer <id>`, `reopen --reason <text>` | each appends one record and one audit comment; `account --block` runs `check` first; `close` takes `--dry-run` |
-| Reader | `read --since D --until D [--owner O \| --repo R]`, `read --open --repo R` (open findings, and product-closed ones whose stopgaps still print `end=`), `read --finding N --json`, `read --owed --opener <hash> --session S` (reads S's Standing rows for `end=` and resolves a raised question's answer on this host, so a lost `answer` tick still reads `closable`) | rebuilds each record from its audit comments, re-runs the product check, and prints the result |
+| Reader | `read --since D --until D [--owner O \| --repo R]`, `read --open --repo R` (open findings, and product-closed ones whose stopgaps still print `end=`; with `--closed-by S`, also the ones S settled on its own judgment), `read --finding N --json`, `read --owed --opener <hash> --session S` (reads S's Standing rows for `end=` and resolves a raised question's answer on this host, so a lost `answer` tick still reads `closable`) | rebuilds each record from its audit comments, re-runs the product check, and prints the result |
 | | `stopgaps --finding N --session S` | one line per stopgap: `end=s<n>` (the Standing rule row whose normalized words match the stopgap's digest in the reading lineage, once a published release holds the fix and the running version is at or past it), `keep=s<n> unreleased <owner/repo>` or `keep=s<n> not-installed <owner/repo>`, or `owner=memory <label>` / `owner=rule-file <label>` for a correction only its owner can remove; `end=` is printed only for a product close, and a locally closed finding prints `keep=s<n> local-close`, so the only correction in place is never ended; a row whose `--end` refused prints `keep=s<n> end-refused` |
 
 A structure test pins two rules: only `misbehavior.sh` writes an issue
@@ -759,8 +759,9 @@ clock owes.
 **`coordinate` scripts and prose:**
 
 - `coord-verdict.sh`: the `finding_facts` arms above.
-- `reconcile-pass.sh`: adds `misbehavior.sh read --open --repo <host>` to the
-  sealed report, graded measured.
+- `reconcile-pass.sh`: adds `misbehavior.sh read --open --repo <host>
+  --closed-by <session>` to the sealed report, graded measured. It names each
+  finding this session settled on its own judgment, with the class and reason.
 - `state-handover.sh --check`: the gap `finding-owed #<n> <step>` for each
   finding this lineage opened that owes a step the issue alone shows
   (`ask-owed`, `ask-expired`, `judge-owed`, `person-owed`, `closable`,
@@ -778,7 +779,8 @@ clock owes.
   gap's steps it also holds on `ask-pending`, so close-out waits until an
   ask is answered or passes its 24 hours and is traced; the reconcile gap
   doesn't list `ask-pending`, since nothing is owed until then.
-- `coordinate-report.sh`: a `findings_open=<n>` closing line.
+- `coordinate-report.sh`: a `finding_settled=` line for each finding this
+  session settled on its own judgment, and a `findings_open=<n>` closing line.
 - `rotation_end`: unchanged; its directive asks the reasoning to name the
   open findings, and the next rotation's reconcile gap takes them up.
 - `render-result.sh`: one `source_account=<finding id> <decision id>

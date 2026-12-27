@@ -268,7 +268,9 @@
 #   findings       optional: {repo, lines, grade, reason}, present only when
 #                  the facts hold the findings read. lines are the reader's
 #                  (`#<n> open|traced|fix-named`, `#<n> closed-product
-#                  end=...`, `skipped #<n> <status>`), graded "measured"; a
+#                  end=...`, `#<n> closed-local|dismissed by=manager
+#                  class=... reason=...`, `skipped #<n> <status>`), graded
+#                  "measured"; a
 #                  read that failed gives no lines, "not verified" and its
 #                  reason, never none open. The text prints them under
 #                  "Misbehavior findings", only when the key is there

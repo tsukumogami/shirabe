@@ -18,8 +18,8 @@
 #   misbehavior.sh read --repo R --finding N --json [--session S] [--rules FILE]
 #                       [--running OWNER/REPO=VERSION]...
 #   misbehavior.sh read --since YYYY-MM-DD --until YYYY-MM-DD (--repo R | --owner O) [--json]
-#   misbehavior.sh read --open --repo R [--session S] [--rules FILE]
-#                       [--running OWNER/REPO=VERSION]...
+#   misbehavior.sh read --open --repo R [--closed-by S] [--session S]
+#                       [--rules FILE] [--running OWNER/REPO=VERSION]...
 #   misbehavior.sh read --owed --opener HASH --repo R --session S [--rules FILE]
 #                       [--running OWNER/REPO=VERSION]...
 #   misbehavior.sh stopgaps --repo R --finding N [--rules FILE | --session S]
@@ -97,7 +97,10 @@
 # read --open prints one line per finding in the repository that is open
 # (`#<n> <state>`: open, traced or fix-named) and per product-closed one
 # whose stopgaps still print end= (`#<n> closed-product end=s<n>...`), which
-# needs --rules or --session for the rule rows. read --owed prints
+# needs --rules or --session for the rule rows. With --closed-by, the name of
+# a session, it also prints one line per finding that session settled with
+# --manager and nobody has reopened: `#<n> <closed-local|dismissed> by=manager
+# class=<class> reason=<the reason, on one line>`. read --owed prints
 # `#<n> <step>` for every finding in the repository whose opener is HASH,
 # with its owed step as read --finding gives it, settled included. Both list
 # an issue whose record can't be read as `skipped #<n> <status>` (edited,
@@ -329,7 +332,7 @@ OBSERVED= OBS_FILE= OBS_GIVEN=0 ROLE=worker SUBJECT= OPENER= SUBJECT_OPENS=0 REC
 RECORD=0 SELF=0 TO= TO_REF= ASK= SLOTS= IN= BLOCK= REF= READING= SOURCE= FROM= PR=
 PRODUCT=0 LOCAL=0 DRY_RUN=0 ANSWER= REASON= STOPGAP= END_REFUSED= WHY= LEVEL=0 OUTCOME=
 QUESTION= ANSWERS= VIA=relay OPEN=0 OWED=0
-OPT_CLOSE= OPT_DISMISS= RESERVED= MANAGER=0 LINE=
+OPT_CLOSE= OPT_DISMISS= RESERVED= MANAGER=0 LINE= CLOSED_BY=
 : >"$T/running"
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -341,6 +344,7 @@ while [ $# -gt 0 ]; do
         --json) JSON=1; shift ;;
         --open) OPEN=1; shift ;;
         --owed) OWED=1; shift ;;
+        --closed-by) [ $# -ge 2 ] && [ -n "$2" ] || usage; CLOSED_BY=$2; shift 2 ;;
         --rules) [ $# -ge 2 ] || usage; RULES=$2; shift 2 ;;
         --session) [ $# -ge 2 ] || usage; SESSION=$2; shift 2 ;;
         --running) [ $# -ge 2 ] || usage
@@ -413,7 +417,9 @@ writer_args() {
 # A manager's close names its session and gives a reason, and cites no answer.
 manager_args() { valid_session "$SESSION" && [ -n "$REASON" ] && [ -z "$ANSWER" ]; }
 
-# --manager and --line belong to close and dismiss, --option to asked.
+# --manager and --line belong to close and dismiss, --option to asked,
+# --closed-by to read --open.
+[ -z "$CLOSED_BY" ] || { [ "$MODE" = read ] && [ "$OPEN" = 1 ] && valid_session "$CLOSED_BY"; } || usage
 [ "$MANAGER" = 0 ] || [ "$MODE" = close ] || [ "$MODE" = dismiss ] || usage
 [ -z "$LINE" ] || [ "$MANAGER" = 1 ] || usage
 [ -z "$OPT_CLOSE$OPT_DISMISS" ] || [ "$MODE" = asked ] || usage
@@ -2188,10 +2194,15 @@ if [ "$MODE" = read ] && [ "$OPEN" = 1 ]; then
     read_scope_owed "$T/scope.json"
     # Printed only once every finding is read, so a read that fails partway
     # prints nothing.
-    jq -r '.[] | if .status != "ok" then "skipped #\(.number) \(.status)"
+    mjq -r --arg by "${CLOSED_BY:+$(hash16 "$CLOSED_BY")}" 'include "misbehavior";
+        .[] | (.finding // {} | mb_closing) as $c
+               | if .status != "ok" then "skipped #\(.number) \(.status)"
                  elif .state == "open" or .state == "traced" or .state == "fix-named" then "#\(.number) \(.state)"
                  elif .state == "closed-product" and any((.stopgaps // [])[]; startswith("end=")) then
                      "#\(.number) closed-product \([ .stopgaps[] | select(startswith("end=")) ] | join(" "))"
+                 elif $by != "" and (.state == "closed-local" or .state == "dismissed")
+                      and $c.closer == "manager" and $c.by == $by then
+                     "#\(.number) \(.state) by=manager class=\($c.class) reason=\($c.reason | gsub("[[:cntrl:]\u2028\u2029]+"; " "))"
                  else empty end' "$T/scope.json"
     exit 0
 fi

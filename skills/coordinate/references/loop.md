@@ -727,7 +727,9 @@ over it.
 What doesn't wait. A finding waiting on its fix, or on a person's answer to
 its question, holds neither the reconcile nor close-out: it stays open in
 its issue, a roadmap can close with it, and the closing lines count it in
-`findings_open=`. A stopgap's rule row ends only once a release holds the
+`findings_open=`. A finding this session closed or dismissed on its own
+judgment is named, with the class and the reason, in the reconcile report
+and in a `finding_settled=` closing line. A stopgap's rule row ends only once a release holds the
 fix (`references/state-keys.md`, Rule rows).
 
 ## The Wait
