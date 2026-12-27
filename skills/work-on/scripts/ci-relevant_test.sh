@@ -59,6 +59,7 @@
 
 set -u
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
+. "$(dirname "$0")/../../../scripts/lib/unit-ended-fixture.sh" || exit 1
 
 SCRIPT_DIR=$(CDPATH='' cd "$(dirname "$0")" && pwd)
 REPO_ROOT=$(CDPATH='' cd "$SCRIPT_DIR/../../.." && pwd)
@@ -838,6 +839,8 @@ Hand-back.
 ## done_blocked
 Blocked.
 FIXTURE
+    # The cut-out states name unit_ended: its shipped declarations.
+    unit_ended_fixture "$WORK_ON" "$WORKDIR/fixture.md" || exit 1
     KOTO_PATH="$WORKDIR/ghbin:$PATH"
     # tick <session> [CI_WAIT]: init and one koto next in the current repository; sets STATE.
     tick() {

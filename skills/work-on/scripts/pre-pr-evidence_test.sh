@@ -32,6 +32,7 @@
 
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
+. "$(dirname "$0")/../../../scripts/lib/unit-ended-fixture.sh" || exit 1
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 SKILL_DIR=$(cd "$SCRIPT_DIR/.." && pwd)
@@ -161,6 +162,8 @@ Stub terminal.
 ## pr_precheck
 Stub terminal standing in for the pull-request path.
 FIXTURE
+    # The cut-out states name unit_ended: its shipped declarations.
+    unit_ended_fixture "$TEMPLATE" "$dir/fixture.md"
 }
 
 # land <session> <commit-message> <summary-body> <pre_pr-body> <evidence-json> [<earlier-message>]

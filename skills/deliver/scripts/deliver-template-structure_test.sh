@@ -15,7 +15,10 @@
 # Over the compiled JSON:
 #   - a state for each step of the run (request, scope, re-check, isolation
 #     check, mode route, confirm, execute, merged re-check, report
-#     terminals), and no others
+#     terminals) and unit_ended, and no others
+#   - unit_ended is a failure terminal with three fixed result keys, and the
+#     other checks read the template without the edges into it
+#     (scripts/lib/unit-ended-view.sh)
 #   - scoped_check's pass reaches isolation_check, the only way into
 #     mode_route; isolation_check runs worktree-isolation.sh with this
 #     session, routes on two non-overridable context-matches gates over
@@ -48,6 +51,8 @@
 #   - scope_run's waiting arm reaches done_stopped with outcome waiting and
 #     the question, copies /scope's outcome and intent, clears the keys its
 #     result lacks, and sets next to /deliver <topic>
+#   - the unit-ended arm of each leg stops at done_error and clears the keys
+#     that ending's result lacks
 #   - execute_run's refused and missing arms, and only those, reach
 #     execute_lost with step deliver:child-absent and reason
 #     execute-leg-lost:<koto's code> or execute-leg-lost:request_not_found;
@@ -65,7 +70,7 @@
 #   - outcome=merged is assigned only by merged_check and executed_check, on
 #     an arm requiring both the verdict and a non-empty checked_pr; every
 #     other merged_check arm ends ready-awaiting-merge
-#   - the three terminals declare the same fifteen-key result map (the ten
+#   - the other three terminals declare the same fifteen-key result map (the ten
 #     report keys, checked_pr, execute_state, worktree_repo, other_repos and question), each read
 #     as ${context.<key>};
 #     done_error is a failure
@@ -78,6 +83,7 @@
 #             1 a failure.
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
+. "$(dirname "$0")/../../../scripts/lib/unit-ended-view.sh" || exit 1
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 SKILL_DIR=$(cd "$HERE/.." && pwd)
@@ -93,7 +99,7 @@ fail() { FAIL=$((FAIL + 1)); echo "FAIL: $*"; }
 command -v jq >/dev/null 2>&1 || { echo "FAIL: jq is required" >&2; exit 1; }
 [ -f "$TEMPLATE" ] || { echo "FAIL: $TEMPLATE not found" >&2; exit 1; }
 
-WORK=$(mktemp -d "${TMPDIR:-/tmp}/deliver-structure-test.XXXXXX")
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/deliver-structure-test.XXXXXX") || exit 1
 ktg_on_exit 'rm -rf "$WORK"'
 
 # --- engine-free -------------------------------------------------------------------
@@ -174,14 +180,14 @@ for v in TOPIC PLUGIN_ROOT COORDINATION UPSTREAM MAX_ROUNDS; do
 done
 
 CHECKS=(
-"the states are exactly the run's|.states | keys == [\"confirm\",\"done\",\"done_error\",\"done_stopped\",\"execute_absent\",\"execute_lost\",\"execute_returned\",\"execute_run\",\"executed_check\",\"isolation_check\",\"merged_check\",\"mode_route\",\"open_request\",\"scope_absent\",\"scope_run\",\"scoped_check\"]"
+"the states are exactly the run's|.states | keys == [\"confirm\",\"done\",\"done_error\",\"done_stopped\",\"execute_absent\",\"execute_lost\",\"execute_returned\",\"execute_run\",\"executed_check\",\"isolation_check\",\"merged_check\",\"mode_route\",\"open_request\",\"scope_absent\",\"scope_run\",\"scoped_check\",\"unit_ended\"]"
 "open_request is the initial state|.initial_state == \"open_request\""
 "MODE is auto or interactive, default interactive|.variables.MODE | (.values == [\"auto\",\"interactive\"] and .default == \"interactive\")"
 "MERGE is true or false, default false|.variables.MERGE | (.values == [\"true\",\"false\"] and .default == \"false\")"
 "scope_leg is a non-overridable request-leg gate on REQ's scope leg|.states.scope_run.gates.scope_leg | (.type == \"request-leg\" and .overridable == false and .request == \"{{REQ}}\" and .leg == \"scope\")"
-"scope_leg expects /scope's outcome set, refused included|.states.scope_run.gates.scope_leg.expect.outcome == [\"scoped\",\"handed-off-multi-pr\",\"executed\",\"re-evaluation\",\"abandonment\",\"cancelled\",\"waiting\",\"refused\",\"error\"]"
+"scope_leg expects /scope's outcome set, refused included|.states.scope_run.gates.scope_leg.expect.outcome == [\"scoped\",\"handed-off-multi-pr\",\"executed\",\"re-evaluation\",\"abandonment\",\"cancelled\",\"waiting\",\"refused\",\"error\",\"unit-ended\"]"
 "scope_intent reads the same leg, non-overridable|.states.scope_run.gates.scope_intent | (.type == \"request-leg\" and .overridable == false and .request == \"{{REQ}}\" and .leg == \"scope\" and .expect.reason == [\"intent-mismatch\",\"var-mismatch:INTENT_FLAG\"])"
-"exec_leg is a non-overridable request-leg gate on REQ's execute leg|.states.execute_run.gates.exec_leg | (.type == \"request-leg\" and .overridable == false and .request == \"{{REQ}}\" and .leg == \"execute\" and .expect.outcome == [\"merged\",\"ready-awaiting-merge\",\"paused-for-review\",\"paused-awaiting-merges\",\"waiting\",\"error\"])"
+"exec_leg is a non-overridable request-leg gate on REQ's execute leg|.states.execute_run.gates.exec_leg | (.type == \"request-leg\" and .overridable == false and .request == \"{{REQ}}\" and .leg == \"execute\" and .expect.outcome == [\"merged\",\"ready-awaiting-merge\",\"paused-for-review\",\"paused-awaiting-merges\",\"waiting\",\"error\",\"unit-ended\"])"
 "every re-check gate is a non-overridable context-matches gate|[.states.scoped_check, .states.executed_check, .states.merged_check | .gates[] | (.type == \"context-matches\" and .overridable == false)] | length == 7 and all"
 "the mode_route and confirm gates refuse overrides|[.states.mode_route, .states.confirm | .gates[] | .overridable == false] | length == 2 and all"
 "the default actions are exactly the request-store, re-check, isolation, handover and lost-leg states|[.states | to_entries[] | select(.value.default_action != null) | .key] | sort == [\"execute_absent\",\"execute_lost\",\"execute_returned\",\"executed_check\",\"isolation_check\",\"merged_check\",\"mode_route\",\"open_request\",\"scope_absent\",\"scoped_check\"]"
@@ -196,8 +202,10 @@ CHECKS=(
 "the child_returned arms need an open, unbound leg and reach only the absent state|[.states.scope_run.transitions[], .states.execute_run.transitions[] | select(.when.child_returned != null) | ((.target == \"scope_absent\" and .when[\"gates.scope_leg.disposition\"] == \"open\" and .when[\"gates.scope_leg.bound\"] == false) or (.target == \"execute_returned\" and .when[\"gates.exec_leg.disposition\"] == \"open\" and .when[\"gates.exec_leg.bound\"] == false))] | length == 2 and all"
 "execute_returned runs deliver-execute-leg.sh waiting and goes to done_stopped (outcome waiting) on yes, to execute_absent otherwise, each only once the key is written|(.states.execute_returned.default_action.command | test(\"deliver-execute-leg\\\\.sh\\\" waiting \")) and (.states.execute_returned.transitions | length == 2) and ([.states.execute_returned.transitions[] | .when[\"gates.waiting_read.exists\"] == true] | all) and ([.states.execute_returned.transitions[] | select(.target == \"done_stopped\") | .when[\"gates.still_waiting.matches\"] == true and .context_assignments.outcome == \"waiting\"] == [true]) and ([.states.execute_returned.transitions[] | select(.target == \"execute_absent\") | .when[\"gates.still_waiting.matches\"] == false] == [true])"
 "only execute_run's child_returned arm enters execute_returned|[.states | to_entries[] | .key as \$s | (.value.transitions // [])[] | select(.target == \"execute_returned\") | \$s] == [\"execute_run\"]"
-"every scope_run arm but the explicit and waiting ones, and every execute_run arm but the explicit and missing ones, copies the leg's payload|[(.states.scope_run.transitions[] | select(.when[\"gates.scope_leg.source\"] != \"explicit\" and .when[\"gates.scope_leg.payload.outcome\"] != \"waiting\") | .context_assignments | [\"scope_outcome\",\"plan_path\",\"plan_execution_mode\",\"pr\",\"pr_state\",\"startable\",\"next\",\"scope_intent\"] as \$ks | [\$ks[] as \$k | .[\$k] == (\"\${gates.scope_leg.payload.\" + (if \$k == \"scope_outcome\" then \"outcome\" elif \$k == \"scope_intent\" then \"intent\" else \$k end) + \"}\")] | all), (.states.execute_run.transitions[] | select(.when[\"gates.exec_leg.source\"] != \"explicit\" and .when[\"gates.exec_leg.disposition\"] != \"missing\") | .context_assignments | [\"pr\",\"repos\",\"resume\",\"waiting\"] as \$ks | [\$ks[] as \$k | .[\$k] == (\"\${gates.exec_leg.payload.\" + \$k + \"}\")] | all)] | length == 25 and all"
+"every scope_run arm but the explicit, waiting and unit-ended ones, and every execute_run arm but the explicit, missing and unit-ended ones, copies the leg's payload|[(.states.scope_run.transitions[] | select(.when[\"gates.scope_leg.source\"] != \"explicit\" and (.when[\"gates.scope_leg.payload.outcome\"] | . != \"waiting\" and . != \"unit-ended\")) | .context_assignments | [\"scope_outcome\",\"plan_path\",\"plan_execution_mode\",\"pr\",\"pr_state\",\"startable\",\"next\",\"scope_intent\"] as \$ks | [\$ks[] as \$k | .[\$k] == (\"\${gates.scope_leg.payload.\" + (if \$k == \"scope_outcome\" then \"outcome\" elif \$k == \"scope_intent\" then \"intent\" else \$k end) + \"}\")] | all), (.states.execute_run.transitions[] | select(.when[\"gates.exec_leg.source\"] != \"explicit\" and .when[\"gates.exec_leg.disposition\"] != \"missing\" and .when[\"gates.exec_leg.payload.outcome\"] != \"unit-ended\") | .context_assignments | [\"pr\",\"repos\",\"resume\",\"waiting\"] as \$ks | [\$ks[] as \$k | .[\$k] == (\"\${gates.exec_leg.payload.\" + \$k + \"}\")] | all)] | length == 25 and all"
 "every scope_run arm that copies the leg's pr also copies its intent as scope_intent|[.states.scope_run.transitions[] | .context_assignments | select(.pr == \"\${gates.scope_leg.payload.pr}\") | .scope_intent == \"\${gates.scope_leg.payload.intent}\"] | length == 15 and all"
+"scope_run's unit-ended arm stops at done_error and clears what that ending's result lacks|[.states.scope_run.transitions[] | select(.when[\"gates.scope_leg.payload.outcome\"] == \"unit-ended\")] | length == 1 and (.[0] | .target == \"done_error\" and .when[\"gates.scope_leg.source\"] == \"promoted\" and .when[\"gates.scope_leg.valid\"] == true and .context_assignments == {\"outcome\": \"error\", \"step\": \"deliver:child-outcome\", \"failure_reason\": \"/deliver stopped: deliver:child-outcome\", \"scope_outcome\": \"\${gates.scope_leg.payload.outcome}\", \"scope_intent\": \"\", \"plan_path\": \"\", \"plan_execution_mode\": \"\", \"pr\": \"\", \"pr_state\": \"\", \"startable\": \"\", \"next\": \"\"})"
+"execute_run's unit-ended arm stops at done_error with that ending's reason and clears what its result lacks|[.states.execute_run.transitions[] | select(.when[\"gates.exec_leg.payload.outcome\"] == \"unit-ended\")] | length == 1 and (.[0] | .target == \"done_error\" and .when[\"gates.exec_leg.source\"] == \"promoted\" and .when[\"gates.exec_leg.valid\"] == true and .context_assignments == {\"outcome\": \"error\", \"step\": \"deliver:child-outcome\", \"failure_reason\": \"/deliver stopped: deliver:child-outcome\", \"pr\": \"\", \"repos\": \"\", \"resume\": \"\", \"waiting\": \"\", \"reason\": \"\${gates.exec_leg.payload.reason}\", \"next\": \"\"})"
 "scope_run's waiting arm copies the outcome, intent and question, clears what /scope's waiting result lacks, and continues this run|[.states.scope_run.transitions[] | select(.when[\"gates.scope_leg.payload.outcome\"] == \"waiting\")] | length == 1 and (.[0] | .target == \"done_stopped\" and .when[\"gates.scope_leg.source\"] == \"promoted\" and .when[\"gates.scope_leg.valid\"] == true and .context_assignments == {\"outcome\": \"waiting\", \"reason\": \"waiting\", \"question\": \"\${gates.scope_leg.payload.question}\", \"scope_outcome\": \"\${gates.scope_leg.payload.outcome}\", \"scope_intent\": \"\${gates.scope_leg.payload.intent}\", \"plan_path\": \"\", \"plan_execution_mode\": \"\", \"pr\": \"\", \"pr_state\": \"\", \"startable\": \"\", \"next\": \"/deliver {{TOPIC}}\"})"
 "scope_run's explicit arm clears scope_intent|[.states.scope_run.transitions[] | select(.when[\"gates.scope_leg.source\"] == \"explicit\") | .context_assignments.scope_intent] == [\"\"]"
 "execute_run's refused and missing arms reach execute_lost with deliver:child-absent and an execute-leg-lost reason|[.states.execute_run.transitions[] | select(.when[\"gates.exec_leg.source\"] == \"refused\" or .when[\"gates.exec_leg.disposition\"] == \"missing\") | (.target == \"execute_lost\" and .context_assignments.outcome == \"error\" and .context_assignments.step == \"deliver:child-absent\" and (.context_assignments.reason | startswith(\"execute-leg-lost:\")))] | length == 2 and all"
@@ -220,8 +228,9 @@ CHECKS=(
 "isolation_check: pass to mode_route, isolated to done_error as deliver:worktree-isolated|[.states.isolation_check.transitions[] | [.target, (.context_assignments.step // \"\"), (.context_assignments.reason // \"\")]] == [[\"mode_route\",\"\",\"\"],[\"done_error\",\"deliver:worktree-isolated\",\"worktree-isolated\"]] and .states.isolation_check.gates.isolation_pass.pattern == \"^pass\$\" and .states.isolation_check.gates.isolation_isolated.pattern == \"^isolated\$\""
 "mode_route: 0 and 10 to confirm, 20 to done_stopped as handed-off-multi-pr, 4 to an error|[.states.mode_route.transitions[] | [.when[\"gates.plan_mode.exit_code\"], .target, (.context_assignments.outcome // \"\")]] == [[0,\"confirm\",\"\"],[10,\"confirm\",\"\"],[20,\"done_stopped\",\"handed-off-multi-pr\"],[4,\"done_error\",\"error\"]]"
 "confirm: auto goes on without evidence; stop ends scoped with next=/deliver <topic>|(.states.confirm.transitions[0] | .target == \"execute_run\" and .when == {\"gates.mode_auto.exit_code\": 0}) and ([.states.confirm.transitions[] | select(.target == \"done_stopped\") | .context_assignments] == [{\"outcome\":\"scoped\",\"next\":\"/deliver {{TOPIC}}\"}])"
-"the three terminals declare the fifteen-key result map read from context|[.states[] | select(.terminal == true) | .result | (keys == ([\"outcome\",\"step\",\"reason\",\"pr\",\"checked_pr\",\"pr_state\",\"repos\",\"resume\",\"waiting\",\"next\",\"startable\",\"execute_state\",\"worktree_repo\",\"other_repos\",\"question\"] | sort) and (to_entries | all(.value == (\"\${context.\" + .key + \"}\"))))] | length == 3 and all"
-"the three terminals' result maps are equal|[.states[] | select(.terminal == true) | .result] | (length == 3 and (unique | length) == 1)"
+"unit_ended is a failure terminal with its three fixed result keys|.states.unit_ended | (.terminal == true and .failure == true and .result == {\"outcome\": \"unit-ended\", \"step\": \"unit_ended\", \"reason\": \"the unit this run was working on is over\"})"
+"the three terminals other than unit_ended declare the fifteen-key result map read from context|[.states | del(.unit_ended)[] | select(.terminal == true) | .result | (keys == ([\"outcome\",\"step\",\"reason\",\"pr\",\"checked_pr\",\"pr_state\",\"repos\",\"resume\",\"waiting\",\"next\",\"startable\",\"execute_state\",\"worktree_repo\",\"other_repos\",\"question\"] | sort) and (to_entries | all(.value == (\"\${context.\" + .key + \"}\"))))] | length == 3 and all"
+"the three terminals' result maps are equal|[.states | del(.unit_ended)[] | select(.terminal == true) | .result] | (length == 3 and (unique | length) == 1)"
 "done_error is a failure; done and done_stopped are not|.states.done_error.failure == true and ((.states.done.failure // false) == false) and ((.states.done_stopped.failure // false) == false)"
 "scope_run's directive runs /scope --intent=continue on the scope leg|.states.scope_run.directive | (contains(\"--intent=continue\") and contains(\"--koto-leg={{REQ}}:scope\"))"
 "execute_run's directive runs /execute on the PLAN and the execute leg|.states.execute_run.directive | (contains(\"docs/plans/PLAN-{{TOPIC}}.md\") and contains(\"--koto-leg={{REQ}}:execute\") and contains(\"{{MERGE}}\"))"
@@ -231,8 +240,11 @@ CHECKS=(
 
 run_checks() { # run_checks <json> -> the labels that fail
     local entry
+    # The checks read the template without its edges to unit_ended. An empty
+    # view fails every one of them.
+    unit_ended_view "$1" > "$WORK/view.json" || : > "$WORK/view.json"
     for entry in "${CHECKS[@]}"; do
-        holds "$1" "${entry#*|}" || printf '%s\n' "${entry%%|*}"
+        holds "$WORK/view.json" "${entry#*|}" || printf '%s\n' "${entry%%|*}"
     done
 }
 FAILED=$(run_checks "$JSON")
@@ -267,16 +279,16 @@ mutate "an explicit arm that copies the forged pr" \
     's/(step: "deliver:child-absent"\n[^\n]*\n          pr: )""/${1}"\${gates.exec_leg.payload.pr}"/'
 mutate "a merged arm on the leg's word alone" \
     "outcome merged is assigned only by merged_check and executed_check" \
-    's/(          gates\.exec_leg\.payload\.outcome: merged\n        context_assignments:\n)/${1}          outcome: merged\n/'
+    's/(          gates\.exec_leg\.payload\.outcome: merged\n          vars\.UNIT_ENDED:\n            is_set: false\n        context_assignments:\n)/${1}          outcome: merged\n/'
 mutate "a merged_check arm upgrading without checked_pr" \
     "merged_check's merged arm requires the verdict and a non-empty checked_pr" \
-    's/(          gates\.merged_confirmed\.matches: true\n          gates\.merged_pr\.matches: false\n        context_assignments:\n          outcome: )ready-awaiting-merge/${1}merged/'
+    's/(          gates\.merged_confirmed\.matches: true\n          gates\.merged_pr\.matches: false\n          vars\.UNIT_ENDED:\n            is_set: false\n        context_assignments:\n          outcome: )ready-awaiting-merge/${1}merged/'
 mutate "a refused execute leg ending execute:refused again" \
     "execute_run's refused and missing arms reach execute_lost with deliver:child-absent and an execute-leg-lost reason" \
     's/(      - target: )execute_lost(\n        when:\n          gates\.exec_leg\.disposition: resolved\n          gates\.exec_leg\.source: refused\n)/${1}done_error$2/'
 mutate "a missing request ending deliver:request-abandoned again" \
     "execute_run's refused and missing arms reach execute_lost with deliver:child-absent and an execute-leg-lost reason" \
-    's/(          gates\.exec_leg\.disposition: missing\n        context_assignments:\n          outcome: error\n          step: )"deliver:child-absent"/${1}"deliver:request-abandoned"/'
+    's/(          gates\.exec_leg\.disposition: missing\n          vars\.UNIT_ENDED:\n            is_set: false\n        context_assignments:\n          outcome: error\n          step: )"deliver:child-absent"/${1}"deliver:request-abandoned"/'
 mutate "a scope_run arm that copies pr but not intent" \
     "every scope_run arm that copies the leg's pr also copies its intent as scope_intent" \
     's/(          gates\.scope_leg\.payload\.outcome: scoped\n(?:[^\n]*\n)*?          pr: "\$\{gates\.scope_leg\.payload\.pr\}"\n)          scope_intent: [^\n]*\n/$1/'

@@ -75,7 +75,10 @@ git config --global advice.detachedHead false
 # `koto context add|get|exists|remove <session> <key>` against
 # $SHIM_STORE/<session>/<key>. `get` and `exists` exit 1 for an absent key, as
 # koto does. A session named `fail-*`
-# refuses writes, which is how exit 66 is reached.
+# refuses writes, which is how exit 66 is reached. `owed-*` refuses them the way
+# tsukumogami/koto#1199 shows: exit 3, `push_owed` and `applied: true`, with
+# nothing written. `kept-*` answers the same but did write or remove.
+# `unread-*` refuses to read a key that is there, and to write one.
 
 SHIM_BIN="$WORKDIR/shim-bin"
 SHIM_STORE="$WORKDIR/shim-store"
@@ -83,16 +86,29 @@ mkdir -p "$SHIM_BIN" "$SHIM_STORE"
 cat > "$SHIM_BIN/koto" <<'SHIM'
 #!/usr/bin/env bash
 [ "$1" = context ] || { echo "koto shim: unsupported: $*" >&2; exit 2; }
+OWED='{"applied":true,"code":"push_owed","state":"changed_paths_record"}'
 f="$SHIM_STORE/$3/$4"
 case "$2" in
     add)
-        case "$3" in fail-*) echo "koto shim: refusing session $3" >&2; exit 9 ;; esac
+        case "$3" in
+            fail-*|unread-*) echo "koto shim: refusing session $3" >&2; exit 9 ;;
+            owed-*) echo "$OWED"; echo "koto shim: nothing was written" >&2; exit 3 ;;
+        esac
         mkdir -p "$SHIM_STORE/$3"
         cat > "$f"
+        case "$3" in kept-*) echo "$OWED"; exit 3 ;; esac
         ;;
-    get)    [ -f "$f" ] || { echo "koto shim: no key $4" >&2; exit 1; }; cat "$f" ;;
+    get)
+        case "$3" in unread-*) echo "koto shim: the store can't be read" >&2; exit 3 ;; esac
+        [ -f "$f" ] || { echo "koto shim: no key $4" >&2; exit 1; }
+        cat "$f"
+        ;;
     exists) [ -f "$f" ] ;;
-    remove) rm -f "$f" ;;
+    remove)
+        case "$3" in owed-*) echo "$OWED"; echo "koto shim: nothing was written" >&2; exit 3 ;; esac
+        rm -f "$f"
+        case "$3" in kept-*) echo "$OWED"; exit 3 ;; esac
+        ;;
     *) echo "koto shim: unsupported: $*" >&2; exit 2 ;;
 esac
 SHIM
@@ -513,6 +529,25 @@ if [ "$RC" -eq 64 ] && [ ! -e "$SHIM_STORE/s-stale/changed_paths.txt" ]; then
 else
     fail "stale record: rc $RC, file present: $([ -e "$SHIM_STORE/s-stale/changed_paths.txt" ] && echo yes || echo no)"
 fi
+# When that remove fails, the script says the old record is still there and
+# --check refuses it; koto's `applied` decides neither.
+mkdir -p "$SHIM_STORE/owed-stale" "$SHIM_STORE/kept-stale"
+printf 'base: stale\n' > "$SHIM_STORE/owed-stale/changed_paths.txt"
+run --write owed-stale
+if [ "$RC" -eq 64 ] && grep -q 'changed_paths.txt.* is still there' "$WORKDIR/stderr"; then
+    pass "no base and a failed remove: exit 64, and stderr names the record left behind"
+else
+    fail "failed remove: the script doesn't say that the old record is still there: rc $RC, stderr [$(cat "$WORKDIR/stderr")]"
+fi
+run --check owed-stale
+if [ "$RC" -eq 1 ]; then pass "--check refuses the old record when no base resolves"; else fail "--check on the old record: rc $RC"; fi
+printf 'base: stale\n' > "$SHIM_STORE/kept-stale/changed_paths.txt"
+run --write kept-stale
+if [ "$RC" -eq 64 ] && ! grep -q 'still there' "$WORKDIR/stderr"; then
+    pass "a remove that landed but exited 3: exit 64, no old record claimed"
+else
+    fail "landed remove: rc $RC, stderr [$(cat "$WORKDIR/stderr")]"
+fi
 FX="$WORKDIR/fx-notgit"
 mkdir -p "$FX/repo"
 run --base s-notgit
@@ -536,6 +571,66 @@ if [ "$RC" -eq 66 ]; then
 else
     fail "context add failure: rc $RC"
 fi
+if ! grep -q 'still there' "$WORKDIR/stderr"; then
+    pass "a failed add with no earlier record claims none"
+else
+    fail "failed add, no earlier record: stderr [$(cat "$WORKDIR/stderr")]"
+fi
+run --check fail-session
+if [ "$RC" -eq 1 ]; then pass "--check with no record: exit 1"; else fail "--check with no record: rc $RC"; fi
+# The same over an earlier lap's record, refused outright and as push_owed.
+for s in fail-stale owed-add; do
+    mkdir -p "$SHIM_STORE/$s"
+    printf 'base: stale\n' > "$SHIM_STORE/$s/changed_paths.txt"
+    run --write "$s"
+    if [ "$RC" -eq 66 ] && grep -q 'changed_paths.txt.* is still there' "$WORKDIR/stderr"; then
+        pass "$s: a failed add over an old record: exit 66, saying it is still there"
+    else
+        fail "$s: rc $RC, stderr [$(cat "$WORKDIR/stderr")]"
+    fi
+    run --check "$s"
+    if [ "$RC" -eq 1 ]; then pass "$s: --check refuses the old record"; else fail "$s: --check rc $RC"; fi
+done
+# An add that landed though koto exited 3 is there, so --check passes on it.
+run --write kept-add
+if [ "$RC" -eq 66 ] && ! grep -q 'still there' "$WORKDIR/stderr"; then
+    pass "an add that landed but exited 3: exit 66, no old record claimed"
+else
+    fail "landed add: rc $RC, stderr [$(cat "$WORKDIR/stderr")]"
+fi
+run --check kept-add
+if [ "$RC" -eq 0 ]; then pass "--check passes on the record read back"; else fail "--check on the landed record: rc $RC"; fi
+commit_file src/later.go
+run --check kept-add
+if [ "$RC" -eq 1 ]; then pass "--check refuses the record once a later commit isn't in it"; else fail "--check after a later commit: rc $RC"; fi
+# A record an earlier version of this script stored has the same form, so a run
+# that was already past its write passes on it. Written here by hand, not by
+# --write, to hold the form itself.
+mkdir -p "$SHIM_STORE/s-older"
+older_base=$(head_sha origin/main)
+printf '%s\n' "$older_base" > "$SHIM_STORE/s-older/impl_base"
+printf 'base: %s\ncommits: 2\nA\tsrc/e.go\nA\tsrc/later.go\n' "$older_base" > "$SHIM_STORE/s-older/changed_paths.txt"
+run --check s-older
+if [ "$RC" -eq 0 ]; then pass "--check passes on a record stored before --check existed"; else fail "--check on an earlier version's record: rc $RC, stderr [$(cat "$WORKDIR/stderr")]"; fi
+# A read koto refuses isn't a match, and koto's reason reaches the reader.
+mkdir -p "$SHIM_STORE/unread-check"
+printf 'base: stale\n' > "$SHIM_STORE/unread-check/changed_paths.txt"
+run --check unread-check
+if [ "$RC" -eq 1 ] && grep -q "koto shim: the store can't be read" "$WORKDIR/stderr"; then
+    pass "--check on a record koto can't read: exit 1, with koto's reason"
+else
+    fail "--check on an unreadable record: rc $RC, stderr [$(cat "$WORKDIR/stderr")]"
+fi
+# After a failed add, such a record is reported as there and not compared.
+run --write unread-check
+if [ "$RC" -eq 66 ] && grep -q "is there .* wasn't compared" "$WORKDIR/stderr" \
+    && ! grep -q "it isn't this lap's record" "$WORKDIR/stderr"; then
+    pass "a failed add over a record koto can't read: exit 66, claiming no comparison"
+else
+    fail "a failed add over an unreadable record: rc $RC, stderr [$(cat "$WORKDIR/stderr")]"
+fi
+run --check
+if [ "$RC" -eq 67 ]; then pass "--check with no session: exit 67"; else fail "--check with no session: rc $RC"; fi
 
 # --- engine cases ---------------------------------------------------------------
 
@@ -557,13 +652,13 @@ case "$PLUGIN_ROOT" in
         ;;
 esac
 
-# A plugin root whose record-changed-paths.sh records the base and then fails
-# every --write, for the cases where the record cannot be written.
+# A plugin root whose record-changed-paths.sh fails every --write, and is the
+# real script otherwise, for the cases where the record cannot be written.
 FAKE_ROOT="$WORKDIR/fake-plugin"
 mkdir -p "$FAKE_ROOT/skills/work-on/scripts"
 cat > "$FAKE_ROOT/skills/work-on/scripts/record-changed-paths.sh" <<STUB
 #!/usr/bin/env bash
-[ "\$1" = --base ] && exec "$PLUGIN_ROOT/skills/work-on/scripts/record-changed-paths.sh" "\$@"
+[ "\$1" = --write ] || exec "$PLUGIN_ROOT/skills/work-on/scripts/record-changed-paths.sh" "\$@"
 echo "stub: refusing \$1" >&2
 exit 64
 STUB
@@ -821,6 +916,88 @@ if [ "$STATE" = done_blocked ]; then
 else
     fail "blocked reached [$STATE]"
 fi
+
+# An earlier lap's record that can't be removed or replaced doesn't carry the
+# run on. The action's own failure stops the first tick whatever the gate says;
+# the gate decides what the agent's answer to that stop does. koto is reached
+# through a wrapper that refuses, as push_owed with `applied: true` and nothing
+# written, the `context <verb>` named in $WORKDIR/refuse, for changed_paths.txt
+# alone.
+# type -P: koto is the test guard's function here, and the wrapper needs the file.
+REAL_KOTO=$(type -P koto)
+mkdir -p "$WORKDIR/refuse-bin"
+cat > "$WORKDIR/refuse-bin/koto" <<REFUSE
+#!/usr/bin/env bash
+if [ "\$1" = context ] && [ "\${4:-}" = changed_paths.txt ] && [ "\$2" = "\$(cat "$WORKDIR/refuse" 2>/dev/null)" ]; then
+    echo '{"applied":true,"code":"push_owed","state":"changed_paths_record"}'
+    echo "nothing was written, run the command again" >&2
+    exit 3
+fi
+exec "$REAL_KOTO" "\$@"
+REFUSE
+chmod +x "$WORKDIR/refuse-bin/koto"
+# koto runs a state's action with the PATH recorded at init, so the wrapper is on
+# PATH for the whole of these cases and refuses only once a verb is named.
+PATH_BEFORE_REFUSE=$PATH
+PATH="$WORKDIR/refuse-bin:$PATH"
+
+# stale_lap <session> <hint> <verb>: a run at implementation that holds an
+# earlier round's record, with <verb> refused; for remove, no base resolves.
+stale_lap() {
+    rm -f "$WORKDIR/refuse"
+    fixture "$1"
+    START_HINT="$2" to_implementation "$1"
+    printf 'base: stale\ncommits: 1\nM\tsrc/earlier-round.go\n' | ctx add "$1" changed_paths.txt
+    commit_file docs/this-round.md
+    if [ "$3" = remove ]; then
+        ctx remove "$1" impl_base >/dev/null
+        (cd "$FX/repo" && git remote remove origin && git branch -D main) >/dev/null 2>&1
+    fi
+    printf '%s\n' "$3" > "$WORKDIR/refuse"
+    tick "$1" '{"implementation_status":"complete"}'
+}
+for verb in remove add; do
+    stale_lap "e-stale-$verb" task "$verb"
+    if [ "$STATE" = changed_paths_record ] && ctx get "e-stale-$verb" changed_paths.txt | grep -q earlier-round; then
+        pass "a refused $verb over an earlier round's record: the run stops at changed_paths_record"
+    else
+        fail "a refused $verb: the run went on to [$STATE] on the earlier round's record"
+    fi
+    tick "e-stale-$verb" '{"paths_status":"override"}'
+    if [ "$STATE" = issue_type_routing ]; then
+        pass "a refused $verb: override still reaches issue_type_routing"
+    else
+        fail "a refused $verb: override reached [$STATE]"
+    fi
+done
+# `blocked` ends the run; a gate that passed on the old key would go on instead.
+for verb in remove add; do
+    stale_lap "e-stale-$verb-blocked" task "$verb"
+    tick "e-stale-$verb-blocked" '{"paths_status":"blocked","detail":"the write is refused"}'
+    if [ "$STATE" = done_blocked ]; then
+        pass "a refused $verb: blocked reaches done_blocked"
+    else
+        fail "a refused $verb: blocked went on to [$STATE] on the earlier round's record"
+    fi
+done
+# With a code hint the earlier round's paths would decide the type by themselves.
+stale_lap e-stale-code code add
+tick e-stale-code '{"paths_status":"override"}'
+if [ "$STATE" = issue_type_routing ]; then
+    pass "override with a code hint asks for the type: the earlier round's paths don't answer it"
+else
+    fail "override with a code hint reached [$STATE] on the earlier round's record"
+fi
+# Once koto takes the write, a tick with nothing submitted goes on.
+stale_lap e-stale-heals task add
+rm -f "$WORKDIR/refuse"
+tick e-stale-heals
+if [ "$STATE" = issue_type_routing ] && ctx get e-stale-heals changed_paths.txt | grep -q this-round; then
+    pass "the next tick replaces the record and goes on"
+else
+    fail "after the write works again: [$STATE], [$(ctx get e-stale-heals changed_paths.txt)]"
+fi
+PATH=$PATH_BEFORE_REFUSE
 
 # A full plan-backed run on a shared branch: issue_type is asked exactly once,
 # and the sibling's earlier commit stays out of the record. The plan's Type

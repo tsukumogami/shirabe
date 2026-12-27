@@ -64,6 +64,10 @@ pr=$URL waiting=human
 pr=$URL2 waiting=predecessor
 resume=/execute docs/plans/PLAN-t.md --merge"
 
+case_ "a run ended with its unit says so, and isn't an error" \
+    "{outcome: \"unit-ended\", step: \"unit_ended\", reason: \"the unit this run was working on is over\"}" \
+    "outcome=unit-ended"
+
 case_ "waiting prints one question= per well-formed identity and next=, dropping the rest" \
     "{outcome: \"waiting\", question: \"q1-aaaa/000000000001 not-an-id q2-bbbb/000000000002\", next: \"/deliver t\"}" \
     "outcome=waiting
