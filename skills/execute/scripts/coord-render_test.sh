@@ -35,6 +35,9 @@
 #                                     body=unchanged, nothing on body=stale;
 #                                     a directory, or no --before-coordination,
 #                                     is a usage error
+#   the evaluate-coordination step    over the body just posted: every node and
+#                                     live follow-up reaches the merge gate,
+#                                     and the coordination PR is marked ready
 #   a MERGED coordination PR          merges observed, nothing posted
 #   the coordination PR on another branch  body=stale, no edit
 #   no run/setup                      body=stale
@@ -48,6 +51,7 @@ set -uo pipefail
 
 SCRIPT_DIR=$(CDPATH='' cd "$(dirname "$0")" && pwd)
 RENDER="$SCRIPT_DIR/coord-render.sh"
+GATE_REFS="$SCRIPT_DIR/../../../scripts/coordination-gate-refs.sh"
 
 PASS_COUNT=0
 FAIL_COUNT=0
@@ -405,6 +409,37 @@ if [ "$RC" -eq 64 ] && ! [ -e "$CASE/no-before.md" ]; then
     pass "--rendered-out without --before-coordination is a usage error (64)"
 else
     fail "--rendered-out without --before-coordination [$RC] [$OUT]"
+fi
+
+# --- the evaluate-coordination step over the body just posted ------------------------------
+
+# The step's commands, as execute-coordinated.md gives them: render, read the
+# node pull requests from the rendered body, run the gate, mark ready.
+base_case evaluate
+ct_record_follow_up "$CT_CORE" "$CT_REPO" 21 "$CT_OTHER"
+ct_record_follow_up "$CT_CORE" "$CT_REPO" 22 "$CT_OTHER" true
+ct_pr "$CT_REPO" 21 "fix/core-x"
+ct_write_db
+for n in 11 12 21; do gh shim-mark-merged "$CT_REPO" "$n"; done
+run_render --before-coordination --rendered-out "$CASE/evaluate.md"
+REFS=$(bash "$GATE_REFS" "$CT_REPO" 10 < "$CASE/evaluate.md")
+set --
+while IFS= read -r ref; do [ -n "$ref" ] && set -- "$@" --pr "$ref"; done <<<"$REFS"
+if [ $# -eq 0 ]; then
+    fail "evaluate-coordination: no node pull request found in the posted body, and the gate refuses an empty list"
+elif shirabe validate --merge-gate --mode=ready "$@"; then
+    gh pr ready 10 --repo "$CT_REPO" >/dev/null
+fi
+GATED=$(grep '^validate --merge-gate' "$CASE/shirabe-calls.log" | grep -o '#[0-9][0-9]*' | sort | tr '\n' ' ')
+if [ "$GATED" = "#11 #12 #21 " ]; then
+    pass "evaluate-coordination: the gate gets every node and live follow-up, and no removed one"
+else
+    fail "evaluate-coordination: the gate got [$GATED] from: $(cat "$CASE/evaluate.md")"
+fi
+if [ "$(jq -r '.prs[] | select(.number == 10) | .isDraft' "$GH_CALL_LOG.d/db.json")" = false ]; then
+    pass "evaluate-coordination: the coordination PR is marked ready"
+else
+    fail "evaluate-coordination: the coordination PR stays a draft"
 fi
 
 # --- visibility ------------------------------------------------------------------------------
