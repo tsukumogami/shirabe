@@ -632,12 +632,12 @@ if [ "$n" -eq "$FAIL_AT" ]; then
     exit 2
 fi
 PATH=$REAL_PATH
+[ "$name" != koto ] || name=$REAL_KOTO
 exec "$name" "$@"
 STUB
-printf '#!/usr/bin/env bash\nPATH=$REAL_PATH\nexec "${KOTO_BIN_REAL:-koto}" "$@"\n' > "$SWEEP/koto"
 printf '#!/usr/bin/env bash\nPATH=$REAL_PATH\nexec shirabe "$@"\n' > "$SWEEP/bin/shirabe"
-chmod +x "$SWEEP/stand-in" "$SWEEP/koto" "$SWEEP/bin/shirabe"
-for tool in awk cat cmp comm cp cut diff dirname git grep jq mktemp paste rm sed sort tail tr; do
+chmod +x "$SWEEP/stand-in" "$SWEEP/bin/shirabe"
+for tool in awk cat cmp comm cp cut diff dirname git grep jq koto mktemp paste rm sed sort tail tr; do
     ln -s "$SWEEP/stand-in" "$SWEEP/bin/$tool"
 done
 for tool in bash env; do ln -s "$(command -v "$tool")" "$SWEEP/bin/$tool"; done
@@ -654,7 +654,7 @@ try() {
     cp -R "$STUB_KOTO_DIR" "$t/after/koto"
     cp -R "$D" "$t/after/dir"
     [ "$1" = check ] || [ "$1" = accept ] || set -- "$@" --dir "$t/after/dir"
-    ( cd "$t/after/repo" && TRY="$t" FAIL_AT="$n" KOTO_BIN_REAL="${KOTO_BIN:-}" KOTO_BIN="$SWEEP/koto" \
+    ( cd "$t/after/repo" && TRY="$t" FAIL_AT="$n" REAL_KOTO="$KOTO_BIN" KOTO_BIN="$SWEEP/bin/koto" \
         STUB_KOTO_DIR="$t/after/koto" TMPDIR="$t/tmp" PATH="$SWEEP/bin" "$SUT" "$@" ) > "$t/said" 2>&1 || rc=$?
     sed "s|$t|TRY|g" "$t/said" > "$t/after/said"
     echo "$rc" > "$t/rc"
@@ -706,6 +706,8 @@ each_call_fails "a clean design isn't accepted on a call that failed" 0 accept -
 design sweep-failed
 round PASS FAIL
 each_call_fails "nor is a failed one" 1 accept --topic t
+# A file an earlier read left, which has to be gone or named.
+review rs-052:PASS > "$D/phase6_security-recheck.md"
 each_call_fails "a new round isn't started with an earlier one's record left" 0 reviewed-text --topic t
 edit 100 200
 each_call_fails "a packet isn't reported written with a part missing" 0 start-reread --topic t --seat security
@@ -728,6 +730,23 @@ design sweep-late
 round PASS PASS
 edit 100 200
 each_call_fails "nor is one that changed after its last pass" 1 accept --topic t
+# The security reviewer returned nothing, and reviews alone after a change.
+design sweep-alone
+round PASS PASS
+"$KOTO_BIN" context remove "$S" "$SEC" >/dev/null 2>&1
+edit 100 200
+each_call_fails "a lone review isn't started with the old text on record" 0 reviewed-text --topic t --seat security
+run reviewed-text --topic t --seat security --dir "$D"
+{ echo "approach-changed: no"; review rs-051:PASS; } | dct_put "$S" "$SEC"
+each_call_fails "nor is one a seat reviewed alone accepted on a call that failed" 0 accept --topic t
+{ echo "approach-changed: yes"; review rs-051:PASS; } | dct_put "$S" "$SEC"
+each_call_fails "  or when that seat said the approach changed" 1 accept --topic t
+# A re-read's pass on record from a round before this one.
+design sweep-stale
+round PASS FAIL
+reread security no rs-052:PASS
+{ review rs-051:PASS rs-052:FAIL; echo "Another round."; } | dct_put "$S" "$SEC"
+each_call_fails "nor on an earlier round's re-read" 1 accept --topic t
 
 design again
 round PASS PASS

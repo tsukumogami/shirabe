@@ -71,12 +71,14 @@
 # Output: `accept-design: ...` lines on stdout for an answer, on stderr for an
 # error. Exit status: 0 done, or nothing stands in the way; 1 refused, the
 # output names the seat and what to do; 2 couldn't decide (usage, a missing
-# tool or design, a design whose text can't be compared, a failed koto call),
+# tool or design, a design whose text can't be compared, any command that
+# failed),
 # which never means Accepted.
 #
 # Environment: KOTO_BIN, the koto to run (default `koto` on PATH).
 #
-# Written for the bash 3.2 floor and without `set -e`.
+# Written for the bash 3.2 floor and without `set -e`. Needs jq 1.6 or later,
+# for --rawfile.
 
 set -u
 

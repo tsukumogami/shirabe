@@ -26,7 +26,8 @@ there's no commit.
 Read the design doc's frontmatter `status:` and take the first row that
 matches:
 
-- `Draft`: run from 6.1, the document check and then the jury.
+- `Draft`: run from 6.1, the document check and then the jury. That holds for a
+  run stopped at 6.4a too: its round starts over.
 - `Proposed`, the session reported `opened=attached`, and
   `koto context list design-<topic> --prefix research/phase6_` prints
   nothing: the status was written before the review. Set it back to `Draft`
@@ -555,7 +556,8 @@ recommended verdict: <verdict>".
    ```
 
    On exit 1 the design stays `Proposed`. Settle what the output names through
-   6.4a, committing any fix, and run it again. When the design's text changed
+   6.4a, committing any fix (and pushing it, when 6.6 opened a pull request),
+   and run it again. When the design's text changed
    since the approval, go back to 6.7 first: the approval was for the older
    text. On exit 2 it couldn't decide: fix what it names and run it again.
    Never edit the status by hand.
