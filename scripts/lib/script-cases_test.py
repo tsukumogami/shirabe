@@ -1,0 +1,295 @@
+#!/usr/bin/env python3
+"""Tests for how script-cases.py takes one TERM or one INT (shirabe#3484).
+
+Usage: python3 scripts/lib/script-cases_test.py
+
+Each test runs a copy of the runner in a small tree and sends it one signal at
+a moment it brings about on purpose, so none depends on timing:
+
+  blocked   the main thread is blocked in a wait. The signal goes to another
+            thread of the runner, so Python notes it and nothing interrupts the
+            wait. A signal that lands just before the main thread blocks leaves
+            the same state behind.
+  waiting   the pool's code has just given back a lock to wait on it
+  handing   the pool's code has just taken its lock, while a case is handed to
+            it; the clean-up needs that lock too
+
+A runner with a part of the fix taken out has to miss each of them, so a test
+that stopped seeing the fault fails too. Signals go only to processes started
+here. scripts/check-skill_test.sh covers stops that reach the runner through
+check-skill.sh.
+
+Python 3.9 floor, standard library only; needs git.
+"""
+
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+RUNNER = os.path.join(HERE, "script-cases.py")
+
+# How long a stopped runner may take before it counts as one that missed the
+# stop, and how long that is watched for in a runner that has to miss it.
+HEARD = 15
+MISSED = 3
+
+# Runs the runner in this process and signals it at the moment asked for.
+# argv: the moment, the signal, the runner, the runner's own arguments.
+DRIVER = r'''
+import os, runpy, signal, sys, threading, time
+from concurrent.futures import ThreadPoolExecutor
+
+moment, signum = sys.argv[1], int(sys.argv[2])
+sys.argv = sys.argv[3:]
+main = threading.main_thread()
+sent = []
+
+
+def note(text):
+    with open("moment", "w") as fh:
+        fh.write(text)
+
+
+def main_stack():
+    frame, names = sys._current_frames().get(main.ident), []
+    while frame:
+        names.append(frame.f_code.co_name)
+        frame = frame.f_back
+    return names
+
+
+def blocked():
+    """Signal this thread once the main one waits and the files are there."""
+    needed = os.environ["STARTED"].split()
+    while not (all(os.path.exists(f) for f in needed)
+               and {"wait", "communicate"} & set(main_stack())):
+        time.sleep(0.01)
+    time.sleep(0.3)
+    note("sent")
+    signal.pthread_kill(threading.get_ident(), signum)
+
+
+def here(name):
+    """Signal the main thread now, the first time it is inside `name`."""
+    if threading.get_ident() == main.ident and not sent and name in main_stack():
+        sent.append(name)
+        note("sent")
+        signal.raise_signal(signum)
+
+
+if moment == "blocked":
+    threading.Thread(target=blocked, daemon=True).start()
+elif moment == "waiting":
+    make = threading.Condition.__init__
+
+    def __init__(self, lock=None):
+        make(self, lock)
+        give_back = self._release_save
+
+        def _release_save():
+            state = give_back()
+            here("result")
+            return state
+        self._release_save = _release_save
+    threading.Condition.__init__ = __init__
+else:
+    class Taken:
+        """The pool's own lock, with the signal sent once it is taken."""
+
+        def __init__(self, lock):
+            self.lock = lock
+
+        def __enter__(self):
+            self.lock.acquire()
+            here("submit")
+
+        def __exit__(self, *_exc):
+            self.lock.release()
+
+    make_pool = ThreadPoolExecutor.__init__
+
+    def __init__(self, *args, **kwargs):
+        make_pool(self, *args, **kwargs)
+        self._shutdown_lock = Taken(self._shutdown_lock)
+    ThreadPoolExecutor.__init__ = __init__
+runpy.run_path(sys.argv[0], run_name="__main__")
+'''
+
+WAITER = """#!/bin/sh
+echo $$ > "pid.$1.new"
+mv "pid.$1.new" "pid.$1"
+exec sleep 120
+"""
+
+SIGNALS = (("TERM", signal.SIGTERM, 143), ("INT", signal.SIGINT, 130))
+
+
+def running(pid):
+    """Whether pid is a process that hasn't ended; one not reaped yet has."""
+    out = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], stdout=subprocess.PIPE).stdout
+    return out.strip() != b"" and not out.strip().startswith(b"Z")
+
+
+class OneSignal(unittest.TestCase):
+    def setUp(self):
+        self.root = tempfile.mkdtemp(prefix="script-cases-test.")
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        for folder in ("scripts/lib", "scripts/cases", "skills/demo/evals", "tmp"):
+            os.makedirs(os.path.join(self.root, folder))
+        self.runner = os.path.join(self.root, "scripts", "lib", "script-cases.py")
+        shutil.copy(RUNNER, self.runner)
+        self.write("driver.py", DRIVER)
+        self.write("scripts/cases/waiter.sh", WAITER, 0o755)
+        self.write("skills/demo/evals/evals.json", json.dumps({"skill_name": "demo", "evals": [
+            {"id": number, "name": name, "grader": "script", "run": "scripts/cases/waiter.sh " + name}
+            for number, name in enumerate(("one", "two", "three"), 1)]}))
+        subprocess.run(["git", "init", "-q", self.root], check=True)
+        subprocess.run(["git", "-C", self.root, "add", "scripts", "skills"], check=True)
+
+    def write(self, name, text, mode=0o644):
+        path = os.path.join(self.root, name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        os.chmod(path, mode)
+
+    def plant(self, line, instead):
+        """Put a fault into this test's copy of the runner."""
+        with open(self.runner, encoding="utf-8") as fh:
+            text = fh.read()
+        self.assertEqual(text.count(line), 1, "the runner has no single %r to change" % line)
+        self.write("scripts/lib/script-cases.py", text.replace(line, instead), 0o755)
+
+    def stop(self, moment, signum, args, limit=HEARD, started="", env=None, stdout=subprocess.DEVNULL):
+        """One signal at the moment; the runner's exit status, or None when it
+        still runs after the limit. Then nothing it started is left running."""
+        for name in os.listdir(self.root):
+            if name == "moment" or name.startswith("pid."):
+                os.unlink(os.path.join(self.root, name))
+        environment = dict(os.environ, TMPDIR=os.path.join(self.root, "tmp"), STARTED=started,
+                           PYTHONDONTWRITEBYTECODE="1", **(env or {}))
+        environment.pop("SHIRABE_BIN", None)
+        with open(os.path.join(self.root, "stderr"), "wb") as err:
+            proc = subprocess.Popen([sys.executable, "driver.py", moment, str(int(signum)), self.runner] + args,
+                                    cwd=self.root, env=environment, stdin=subprocess.DEVNULL,
+                                    stdout=stdout, stderr=err)
+        try:
+            limited = time.monotonic() + 60
+            while proc.poll() is None and not os.path.exists(os.path.join(self.root, "moment")):
+                self.assertLess(time.monotonic(), limited, "the moment never came")
+                time.sleep(0.01)
+            self.assertTrue(os.path.exists(os.path.join(self.root, "moment")),
+                            "the runner ended before the moment came: %s" % self.stderr())
+            try:
+                status = proc.wait(limit)
+            except subprocess.TimeoutExpired:
+                status = None
+            self.left = [name for name in sorted(os.listdir(self.root))
+                         if name.startswith("pid.") and running(self.pid(name))]
+            self.folders = os.listdir(os.path.join(self.root, "tmp"))
+            return status
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+            for name in os.listdir(self.root):
+                if name.startswith("pid.") and running(self.pid(name)):
+                    os.kill(self.pid(name), signal.SIGKILL)
+
+    def pid(self, name):
+        with open(os.path.join(self.root, name), encoding="utf-8") as fh:
+            return int(fh.read())
+
+    def stderr(self):
+        with open(os.path.join(self.root, "stderr"), encoding="utf-8", errors="replace") as fh:
+            return fh.read()
+
+    def ends(self, moment, args, **more):
+        for name, signum, status in SIGNALS:
+            with self.subTest(moment=moment, signal=name, args=args):
+                ended = self.stop(moment, signum, args, **more)
+                self.assertIsNotNone(ended, "the signal can go unheard: still running %d s later" % HEARD)
+                self.assertEqual(ended, status, self.stderr())
+                self.assertEqual((self.left, self.folders), ([], []),
+                                 "a case or its folder was left behind")
+
+    def misses(self, moment, args, **more):
+        """With the fault planted, neither signal ends the runner as it should."""
+        for name, signum, status in SIGNALS:
+            with self.subTest(moment=moment, signal=name, args=args):
+                self.assertNotEqual(self.stop(moment, signum, args, limit=MISSED, **more), status,
+                                    "the planted fault wasn't noticed")
+
+    # Every way the runner has of running cases, and the cases each starts at once.
+    WAYS = ((["--for", "demo", "--jobs", "2"], "pid.one pid.two"),
+            (["--for", "demo"], "pid.one"),
+            (["demo"], "pid.one"),
+            (["--all"], "pid.one"),
+            (["--all", "--jobs", "2"], "pid.one pid.two"))
+    FOR = WAYS[0][0]
+
+    def test_a_stop_while_the_main_thread_is_blocked(self):
+        for args, started in self.WAYS:
+            self.ends("blocked", args, started=started)
+
+    def test_a_wait_that_does_not_wake_misses_it(self):
+        self.plant("return future.result(timeout=WAKE)", "return future.result()")
+        self.misses("blocked", self.FOR, started="pid.one pid.two")
+
+    def test_a_stop_inside_the_code_that_waits(self):
+        for args, _started in self.WAYS:
+            self.ends("waiting", args)
+
+    def test_a_stop_while_a_case_is_handed_to_the_pool(self):
+        for args, _started in self.WAYS:
+            self.ends("handing", args)
+
+    def test_an_exit_raised_inside_the_pools_code_goes_wrong(self):
+        self.plant("        HeldExit.holding = True\n", "        pass\n")
+        self.plant("        if HeldExit.status is not None:\n", "        if False:\n")
+        self.misses("waiting", self.FOR)
+        self.misses("handing", self.FOR)
+
+    def leaving(self, check):
+        # Nobody reads the output, so printing the first line fails, and the
+        # runner waits for its cases on the way out.
+        read, write = os.pipe()
+        os.close(read)
+        try:
+            for _name, signum, _status in SIGNALS:
+                check(self.stop("blocked", signum, self.FOR, started="pid.one pid.two", stdout=write,
+                                limit=HEARD if check == self.assertIsNotNone else MISSED))
+        finally:
+            os.close(write)
+
+    def test_a_stop_while_the_runner_waits_on_its_way_out(self):
+        self.leaving(self.assertIsNotNone)
+        self.assertEqual((self.left, self.folders), ([], []))
+
+    def test_a_way_out_that_does_not_wake_misses_it(self):
+        self.plant("wait(self.given, timeout=WAKE)", "wait(self.given)")
+        self.leaving(self.assertIsNone)
+
+    def building(self):
+        self.write("crates/shirabe/Cargo.toml", "")
+        self.write("bin/cargo", "#!/bin/sh\necho $$ > pid.cargo\nexec sleep 120\n", 0o755)
+        return {"started": "pid.cargo",
+                "env": {"PATH": os.path.join(self.root, "bin") + os.pathsep + os.environ["PATH"]}}
+
+    def test_a_stop_while_shirabe_is_built(self):
+        self.ends("blocked", self.FOR, **self.building())
+
+    def test_a_build_that_does_not_wake_misses_it(self):
+        self.plant("proc.communicate(timeout=WAKE)", "proc.communicate()")
+        self.misses("blocked", self.FOR, **self.building())
+
+
+if __name__ == "__main__":
+    unittest.main()
