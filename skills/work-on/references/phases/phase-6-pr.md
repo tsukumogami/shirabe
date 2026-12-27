@@ -237,14 +237,17 @@ first push:
   prints into the body file verbatim, in the Verification part of Part 2. They
   are one `Hosted of record: <check> at <head>: <job> (pending)` line per
   recorded check and a `Reason for the hosted route:` line with the reason in a
-  code span, its `@`, `#`, `<`, `>`, `[` and `]` turned into `_`. Never type
-  or edit them: the script writes them from the record, so a reason can't forge
-  one. `--lines` exits 1 when there is no key at the current head; the
-  pull request then follows the ordinary rule.
+  code span, its `@`, `#`, `<`, `>`, `[` and `]` turned into `_`. A check whose
+  suite-list command the branch changed also gets its `Changed definition of record:`
+  lines: the old and the new command, and the old and new `reason` when that changed.
+  They are what the reviewer decides on, since the hosted job ran the new command.
+  Never type or edit any of these lines: the script writes them from the record,
+  so a reason can't forge one. `--lines` exits 1 when there is no key at the
+  current head; the pull request then follows the ordinary rule.
 - `pr_creation`'s `hosted_record_line` gate (`check-pr-output.sh
   --hosted-record`) holds `pr_status: created` until the pull request is a
   draft and every recorded check has exactly one line naming its check id, the
-  record's head and its declared jobs.
+  record's head and its declared jobs, and every line about a changed command.
 
 The reason is public: it reaches the body exactly as it was recorded. A key
 left from an earlier head is no record: `run-verification.sh --start` removes
@@ -267,7 +270,8 @@ and the run verifies the new head afresh.
 A later run at the same head that replaces the result (a re-run, or a twin that is
 gone) removes the record, and `hosted_record` isn't reached. When that run passes and
 the pull request is still a draft opened for the route, take the `Hosted of record:`
-lines and their reason out of its body and mark it ready with `gh pr ready`.
+and `Changed definition of record:` lines and their reason out of its body and mark
+it ready with `gh pr ready`.
 
 ### A repository with no hosted CI
 

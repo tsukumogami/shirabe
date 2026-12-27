@@ -598,7 +598,13 @@
 #     line for the unit): the runner refused for a reason outside the change,
 #     so each such unit runs here the same way, and its record gets
 #     `local_ci: {fallback: <reason>}`. A sign-off-only command falls back
-#     here too: nobody knows whether this host could have signed it off.
+#     here too: nobody knows whether this host could have signed it off. The
+#     exception is a unit that starts one entry of a suite list whose command
+#     differs between the merge-base and the head (entry_edited): the entry is
+#     read from the branch's list, so a run here would start the branch's
+#     command and report it as the merge-base's. It doesn't run: outcome
+#     definition-changed, exit_status null, and `local_ci.record` null, with
+#     which no hosted job can settle it.
 # A unit that runs here after falling back has no GitHub sign-in, as it would
 # have none under the runner, so a test that reaches the real gh doesn't spend
 # the account's hourly quota. The variables gh takes a token from are unset, and
@@ -1583,6 +1589,53 @@ unit_note() {
     rm -f "$tmp" "$SUP_NOTE"
 }
 
+# entry_command <commit> <list> <entry>: the command of that entry in the
+# commit's suite list as JSON text, `null` when the commit has no such list or
+# entry, `unreadable` when the suite runner's own reader refuses the list.
+entry_command() {
+    local file="$SUP_DIR/.entry.list" out
+    git -C "$ROOT" cat-file -e "$1:$2" 2>/dev/null || { echo null; return 0; }
+    # shellcheck source=verification-changed.sh
+    out=$(git -C "$ROOT" show "$1:$2" > "$file" && . "$LIB_DIR/verification-changed.sh" \
+        && vc_list_json "$file" | jq -ce --arg e "$3" '[.[] | select(.name == $e) | .command] | first | tojson') || out='"unreadable"'
+    rm -f "$file"
+    jq -r . <<<"$out"
+}
+
+# entry_edited <index>: 0 when the unit starts an entry of a suite list and the
+# commit changes that entry's command, or nothing shows that it doesn't; 1 when
+# it doesn't, or the unit starts something else.
+entry_edited() {
+    local ref list entry old new
+    ref=$(jq -r --argjson i "$1" '.invocations[$i].argv
+        | if length == 5 and (.[0] | ltrimstr("./")) == "scripts/run-suites.sh" and .[1] == "--list" and .[3] == "--only"
+          then "\(.[2] | ltrimstr("./"))\n\(.[4])" else empty end' "$RUN") || return 0
+    [ -n "$ref" ] || return 1
+    list=${ref%%
+*}
+    entry=${ref#*
+}
+    old=$(git -C "$ROOT" rev-parse --verify --quiet "$MB:$list") || old=""
+    new=$(git -C "$ROOT" rev-parse --verify --quiet "$HEAD_SHA:$list") || new=""
+    [ "$old" != "$new" ] || return 1
+    old=$(entry_command "$MB" "$list" "$entry")
+    new=$(entry_command "$HEAD_SHA" "$list" "$entry")
+    [ "$old" != "$new" ] || [ "$old" = unreadable ]
+}
+
+# unit_fallback <index> <reason> <the runner's exit, or null>: the runner gave
+# no answer for the unit, so it runs in the working tree, unless the commit
+# changes the command it would start there (see the header).
+unit_fallback() {
+    if ! entry_edited "$1"; then
+        printf '%s\n' "$2" > "$SUP_DIR/.unit-$1.fallback"
+        return 0
+    fi
+    unit_record "$1" definition-changed null "$(jq -cn --arg why "$2" --argjson e "$3" \
+        '{exit: $e, outcome: "definition-changed", record: null,
+          reason: "the commit changes the command of its suite list entry, so a run in the working tree would start the changed command and could not stand for this check, and the local runner did not compare the two (\($why))"}')"
+}
+
 # run_units <logdir>: run every coverage unit of run.json (an invocation with
 # `unit: true` and no `carried`) through the local runner, in one call, and
 # leave each unit's record, or its fallback reason in .unit-<index>.fallback,
@@ -1606,6 +1659,7 @@ run_units() {
 $idx
 EOF
     reason=""
+    rc=null
     left=$((sup_start + budget - $(date +%s)))
     if [ "$left" -le 0 ]; then
         return 0
@@ -1694,7 +1748,7 @@ EOF
     fi
     while IFS= read -r i; do
         if [ -n "$reason" ]; then
-            printf '%s\n' "$reason" > "$SUP_DIR/.unit-$i.fallback"
+            unit_fallback "$i" "$reason" "$rc"
             continue
         fi
         id=$(jq -r --argjson i "$i" '.invocations[$i].id' "$RUN")
@@ -1721,7 +1775,7 @@ EOF
                         '{exit: $e, outcome: null, reason: "the local runner exited \($e) and its record has no line for this unit", record: $r}')"
                     continue
                 fi
-                printf 'the local runner'"'"'s record has no line for unit %s\n' "$id" > "$SUP_DIR/.unit-$i.fallback"
+                unit_fallback "$i" "the local runner's record has no line for unit $id" "$rc"
                 continue
                 ;;
         esac

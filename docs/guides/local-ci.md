@@ -132,15 +132,31 @@ the record, or a record that can't be read, never counts as passed. (At exit 1
 or 13 with no readable record, every unit runs in the working tree instead,
 with the command the map has at the merge-base.) The run may then rest
 the changed unit, and only that one, on its hosted job at the same commit,
-and only when the unit's `paths` gained entries and nothing else about the
-check changed. A commit that takes a path away, changes the unit's `run` or
-any other field, or removes the unit gets no such leave, and neither does one
-that changes the hosted job's workflow. The job has to have passed, and its
-log has to show that it ran the unit. An empty `run`, or a `!` in `paths`, is
-a map error, which exits 2, and `/work-on` then runs the unit in the working
-tree with the command the map has at the merge-base, which reads the suite
-list as the branch has it. The conditions are listed in
-`skills/work-on/references/verification-map.md` (A unit the commit changes).
+for one of two changes, never both in one pull request:
+
+- the unit's `paths` gained entries and nothing else about the check changed;
+- the command of the unit's suite list entry changed, and nothing else about
+  the check but, if at all, the unit's `reason`.
+
+A commit that takes a path away, changes the unit's `run` or any other field,
+or removes the unit gets no such leave, and neither does one that changes the
+hosted job's workflow. The job has to have passed, and its log has to show
+that it ran the unit.
+
+For a changed command, know what that green job says: it ran the branch's own
+command. A command that always passes is green there too, and nothing here
+tells such a command from a renamed script or one more suite in a chain. So
+the pull request has to show the old and the new command, in lines a script
+writes from the two commits, and without them the check isn't settled. The
+reviewer who reads both commands is the check.
+
+An empty `run`, or a `!` in `paths`, is a map error, which exits 2, and
+`/work-on` then runs the unit in the working tree with the command the map has
+at the merge-base. That command reads the suite list as the branch has it, so
+a unit whose entry has another command there isn't run: it is recorded as
+`definition-changed`, and no hosted job can settle it. The conditions are
+listed in `skills/work-on/references/verification-map.md` (A unit the commit
+changes).
 
 What is compared is the unit as it would run on each side: here, under the
 default branch's map, and on a hosted run, under the tested commit's own.
@@ -157,7 +173,13 @@ That is more than the unit's own entry:
   `local_ci.env` changes every unit;
 - `tool_pins`, the pinned `version`, the `probe` and, where the map declares
   one, the `sha256` of each tool the unit names. A commit that changes any of
-  the three changes every unit that names the tool.
+  the three changes every unit that names the tool;
+- `suite list command`, for a unit that runs an entry of a suite list: the
+  command on the entry's line, read from each side's list. The unit's `run`
+  only names the entry, so this is where a commit would change what the check
+  does. The entry's events, paths and flags aren't compared here; the drift
+  check holds those to the unit. A list a side doesn't have, or that the suite
+  runner would refuse, gives none of its entries a command there.
 
 A unit the commit adds is compared the same way, since it would run here
 under the default branch's `local_ci.env` and pins. A changed `reason` alone
@@ -323,8 +345,10 @@ for one such entry: its `run` is `scripts/run-suites.sh` given the list and
 the entry's name in its one-entry form, written without `bash`.
 `skills/work-on/references/verification-map.md` has the exact array. Here the
 runner starts that command in the unit's clone, so the entry's line is read
-from the tested tree and runs whatever its events and paths say, and an edit
-to the line is tested like an edit to any script.
+from the tested tree and runs whatever its events and paths say. A commit that
+changes the line's command changes the unit, which is then run under neither
+command (see [A commit that changes a unit](#a-commit-that-changes-a-unit)).
+An edit to a script the command starts is tested like any other.
 
 The drift check finds the entry's hosted step as the step of a pull-request
 job that runs the list, reads the list with the same library the runner

@@ -142,9 +142,10 @@
 #   - every check to settle is a changed unit: one beside a timed-out check or
 #     a held skip waits for a run in which those pass;
 #   - verification-changed.sh finds that the unit's paths only gained entries,
-#     in the map and in its suite list, and that a job the pull request starts
-#     runs that entry from an unchanged workflow. The jobs come from that
-#     lookup, not from the map row's `hosted`;
+#     in the map and in its suite list, or that its suite list entry's command
+#     changed alone, and that a job the pull request starts runs that entry
+#     from an unchanged workflow. The jobs come from that lookup, not from the
+#     map row's `hosted`;
 #   - vr_diff_check passes over both pairs that library compares. The map, the
 #     suite lists the units name and the workflow files don't close it here,
 #     since the library has compared them; every other closing path does;
@@ -162,14 +163,24 @@
 # runner's line could. That can't turn a failure into a pass, since an entry
 # that failed fails the job, and one that skipped itself leaves its own line.
 #
+# A changed command. A green job says only that the branch's own command
+# passed, and that command can be one that always does. So the pull request
+# shows both, in lines this script writes from the two commits it compared
+# (vr_changed_lines): the old and the new command of each such check, and its
+# old and new `reason` when that changed. Every one of them has to be in the
+# body as written, once, or --settled, --ready and --mark-ready settle nothing.
+# --lines prints them for the draft and --read puts back what is missing.
+#
 # The key hosted_of_record:
 #   {"head", "taken_at", "reason",
 #    "checks": [{"id", "session"?, "result_head"?,
-#                "jobs": [{"workflow", "job", "run_id", "conclusion", "attempt"}]}]}
+#                "jobs": [{"workflow", "job", "run_id", "conclusion", "attempt"}],
+#                "changed"?: {"command": {"old", "new"}, "reason"?: {"old", "new"}}}]}
 # `session`/`result_head` are absent for the run's own checks, whose result is
 # the run's own at the record's head; a part that has them names a child's
-# stored result. run_id, conclusion and attempt are null until --read fills
-# them.
+# stored result. `changed` is there for a changed command alone, and each read
+# holds it to what the commits say. run_id, conclusion and attempt are null
+# until --read fills them.
 #
 # A merged pull request. A run counts for the pull request its own
 # pull_requests list names. After a merge that also deletes the branch, GitHub
@@ -221,7 +232,8 @@
 # /execute parity): vr_now, vr_locate, vr_map_at, vr_held, vr_changed, vr_route_checks,
 # vr_signed_off, vr_base, vr_base_run, vr_ran_entry, vr_closing_paths, vr_diff_check,
 # vr_open_check, vr_sanitize_reason,
-# vr_validate_record, vr_body_line, vr_neutral, vr_reason_line, vr_body_check,
+# vr_validate_record, vr_body_line, vr_changed_lines, vr_neutral, vr_reason_line,
+# vr_changed_check, vr_body_check,
 # vr_pr_object, vr_runs, vr_job, vr_child_checks. Each sets VR_* globals
 # rather than printing where a caller needs more than one value; VR_CAUSES is
 # a newline list of causes.
@@ -254,6 +266,7 @@ VR_BACKOFF_SECS=300
 VR_BACKOFF_MAX=1800
 VR_REASON_MAX=300
 VR_LINE_PREFIX='Hosted of record: '
+VR_CHANGED_PREFIX='Changed definition of record: '
 # The paths that decide what the hosted job runs, besides the libraries and
 # helpers the merge-base's skill-gate.sh and check-skill.sh name. A trailing
 # `/` is a prefix.
@@ -504,7 +517,7 @@ vr_held() {
 }
 
 # vr_changed <root> <result file> <head> <mb>: sets VR_CHANGED to the
-# result's changed units, {<unit id>: {entry, jobs}} (verification-changed.sh),
+# result's changed units, {<unit id>: {entry, jobs, changed}} (verification-changed.sh),
 # `{}` when it has none; adds a cause per condition not met to VR_CAUSES and
 # returns 1 then. A result is compared once in this process.
 vr_changed() {
@@ -545,7 +558,8 @@ EOF
 # unit that the commit changes its definition, unit: its coverage unit's id or
 # null, jobs: the row's declared [{workflow, job}], or for a changed unit the
 # ones VR_CHANGED (<changed json>) found ([] when there are none), entry: a
-# changed unit's suite list entry, else null}.
+# changed unit's suite list entry, else null, changed: a changed command's old
+# and new text (verification-changed.sh), else null}.
 vr_route_checks() {
     local changed=${4:-}
     [ -n "$changed" ] || changed="{}"
@@ -558,8 +572,9 @@ vr_route_checks() {
            elif .outcome == "definition-changed" then {was: "has a definition the commit changes"}
            else empty end
          | if $c.outcome == "definition-changed"
-           then . + {id: $c.check, row: $c.id, unit: $c.id, jobs: ($changed[$c.id].jobs // []), entry: $changed[$c.id].entry}
-           else . + {id: $c.check, row: $c.id, entry: null,
+           then . + {id: $c.check, row: $c.id, unit: $c.id, jobs: ($changed[$c.id].jobs // []), entry: $changed[$c.id].entry,
+                     changed: ($changed[$c.id].changed // null)}
+           else . + {id: $c.check, row: $c.id, entry: null, changed: null,
                 unit: (if $map.commands[$c.id].signoff_only == true or any(($map.coverage // [])[]; .id == $c.id)
                        then $c.id else null end),
                 jobs: (($map.commands[$c.id].hosted // []) | map({workflow, job}))} end]' "$1"
@@ -928,7 +943,7 @@ EOF
             || { VR_ENTRIES="{}"; vr_cause "could not read the result for session $gs at $gh"; continue; }
         part=$(jq -c --arg s "$session" --arg h "$head" --arg gs "$gs" --arg gh "$gh" \
             '[.checks[] | select((.session // $s) == $gs and (.result_head // $h) == $gh)
-              | {id, jobs: (.jobs | map({workflow, job}))}]' <<<"$rec")
+              | {id, jobs: (.jobs | map({workflow, job})), changed}]' <<<"$rec")
         out=$(jq -rn --argjson part "$part" --argjson timed "$timed" --arg where "session $gs at $gh" '
             ($part | map(.id)) as $ids | ($timed | map(.id)) as $want
             | ($timed | map({(.id): .was}) | add // {}) as $was
@@ -937,7 +952,9 @@ EOF
               ($ids - $want | .[] | "the record lists check \(.), which did not time out in the result for \($where) and is no held skip there and no changed unit"),
               ($part[] | . as $p | ($timed | map(select(.id == $p.id)) | first) as $t
                | select($t != null)
-               | if ($t.jobs | length) == 0 then "check \($p.id): its row declares no hosted jobs in the map"
+               | (if $p.changed != $t.changed
+                  then "check \($p.id): the record'"'"'s old and new command are not the ones the commits hold" else empty end),
+                 if ($t.jobs | length) == 0 then "check \($p.id): its row declares no hosted jobs in the map"
                  elif $p.jobs != $t.jobs and $t.entry != null
                  then "check \($p.id): the record names jobs \($p.jobs | map(.job) | tojson), and \($t.jobs | map(.job) | tojson) run its suite list entry"
                  elif $p.jobs != $t.jobs then "check \($p.id): the record names jobs \($p.jobs | map(.job) | tojson), the map declares \($t.jobs | map(.job) | tojson)"
@@ -979,6 +996,63 @@ vr_body_line() {
                      | join("; "))' <<<"$1"
 }
 
+# VR_CHANGED_JQ: the jq definition `changed_lines`, which gives a record's check
+# its lines about a changed command, none for any other check. A reader compares
+# the two texts, so each is shown exactly, in a code span whose fence is longer
+# than any run of backticks in it, and a character outside printable ASCII is
+# written as \u{<hex>}: one that is invisible or reorders the line can't hide a
+# difference. A text that holds \u{ itself gets its backslash written the same
+# way. Takes $changed_prefix.
+# shellcheck disable=SC2016 # a jq program
+VR_CHANGED_JQ='
+def hex: if . < 16 then "0123456789abcdef"[. : . + 1] else (. / 16 | floor | hex) + (. % 16 | hex) end;
+def span:
+    if . == null then "(none)" elif . == "" then "(empty)"
+    else (if type == "string" then . else tojson end)
+        | (split("\\u{") | map(explode | map(if . >= 32 and . <= 126 then [.] | implode else "\\u{\(hex)}" end) | join(""))
+           | join("\\u{5c}u{")) as $s
+        | (([$s | scan("`+") | length] | max) // 0) as $n
+        | ("`" * ($n + 1)) as $fence
+        | (if $n > 0 or ($s | startswith(" ") or endswith(" ")) then " " else "" end) as $pad
+        | $fence + $pad + $s + $pad + $fence
+    end;
+def changed_lines:
+    . as $c | ("command", "reason") as $what | $c.changed[$what]? // empty
+    | ($changed_prefix + "\($c.id), \($what) ") as $start
+    | ($start + "on the default branch: " + (.old | span)), ($start + "in this pull request: " + (.new | span));'
+
+# vr_changed_lines <record json> [<check id>]: the lines the body has to hold
+# about the changed commands of the record, or of one check of it.
+vr_changed_lines() {
+    jq -r --arg id "${2:-}" --arg changed_prefix "$VR_CHANGED_PREFIX" "$VR_CHANGED_JQ"'
+        .checks[] | select($id == "" or .id == $id) | changed_lines' <<<"$1"
+}
+
+# vr_changed_check <body file> <record json>: adds to VR_CAUSES; 0 the body
+# holds each line of vr_changed_lines once, as written, and no other line with
+# their prefix; 1 otherwise.
+vr_changed_check() {
+    local out c
+    if ! out=$(jq -rn --rawfile body "$1" --argjson rec "$2" --arg changed_prefix "$VR_CHANGED_PREFIX" "$VR_CHANGED_JQ"'
+        [$body | gsub("\r\n?"; "\n") | split("\n")[] | select(startswith($changed_prefix))] as $have
+        | [$rec.checks[] | changed_lines] as $want
+        | ($want[] | . as $w | ([$have[] | select(. == $w)] | length) as $n
+           | if $n == 0 then "the body does not have this line, which verification-route.sh writes: \($w)"
+             elif $n > 1 then "the body has this line more than once: \($w)"
+             else empty end),
+          ($have - $want | unique[] | "a body line about a changed definition is not one verification-route.sh wrote for this record: \(.)")'); then
+        vr_cause "the body or the record could not be read"
+        return 1
+    fi
+    [ -n "$out" ] || return 0
+    while IFS= read -r c; do
+        vr_cause "$c"
+    done <<EOF
+$out
+EOF
+    return 1
+}
+
 # VR_NEUTRAL_JQ: the jq definition `neutral`, which makes a string safe to
 # post inside a code span: control characters become spaces, backticks go,
 # and @, #, <, >, [ and ] become _, so it mentions nobody, references
@@ -1000,9 +1074,10 @@ vr_reason_line() {
 
 # vr_body_check <draft|ready> <body file> <record json> <pr url>: sets
 # VR_CAUSES; 0 the body carries exactly one well-formed line per recorded
-# check, 1 otherwise. Only lines that start with the prefix count (a CR
-# before the newline is dropped), so reason text elsewhere can neither
-# satisfy nor forge one; a prefixed line naming another check or head fails.
+# check, and the lines about a changed command (vr_changed_check), 1
+# otherwise. Only lines that start with the prefix count (a CR before the
+# newline is dropped), so reason text elsewhere can neither satisfy nor forge
+# one; a prefixed line naming another check or head fails.
 # In ready mode each job's entry must link its recorded run.
 vr_body_check() {
     local base="" out c
@@ -1042,6 +1117,7 @@ vr_body_check() {
     done <<EOF
 $out
 EOF
+    vr_changed_check "$2" "$3"
     [ -z "$VR_CAUSES" ]
 }
 
@@ -1656,7 +1732,8 @@ vr_cmd_record() {
         root=$(vr_root) || return 2
         vr_map_at "$root" "$mb" || { vr_say "$VR_MAP_ERR"; return 2; }
         timed=$(vr_route_checks "$res" "$VR_MAP" "$VR_HELD" "$VR_CHANGED") || return 2
-        checks=$(jq -c 'map({id, jobs: (.jobs | map(. + {run_id: null, conclusion: null, attempt: null}))})' <<<"$timed") || return 2
+        checks=$(jq -c 'map({id, jobs: (.jobs | map(. + {run_id: null, conclusion: null, attempt: null}))}
+                             + (if .changed == null then {} else {changed} end))' <<<"$timed") || return 2
     else
         head=$VR_HEAD_OPT
         vr_child_checks "$VR_CHILDREN"
@@ -1871,8 +1948,9 @@ vr_cmd_read() {
     printf '%s\n' "$new" | koto context add "$VR_S" "$VR_KEY" \
         || { vr_say "could not write the $VR_KEY key"; return 2; }
 
-    # Each check's line, rebuilt from the filled record; the rest of the body
-    # is kept as it is.
+    # Each check's line, rebuilt from the filled record, and the lines about a
+    # changed command, put back when missing; the rest of the body is kept as
+    # it is.
     lines="{}"
     for id in $(jq -r '.checks[].id' <<<"$new"); do
         line=$(vr_body_line "$new" "$id" "$VR_PR_URL") || return 2
@@ -1882,10 +1960,14 @@ vr_cmd_read() {
     body="$VR_TMP/body.md"
     newbody="$VR_TMP/body.new.md"
     jq -j '.body | gsub("\r\n?"; "\n")' <<<"$VR_PR" > "$body" || return 2
-    jq -jn --rawfile b "$body" --argjson lines "$lines" --arg prefix "$VR_LINE_PREFIX" '
-        ($b | split("\n")) as $ls
+    jq -jn --rawfile b "$body" --argjson lines "$lines" --argjson rec "$new" --arg prefix "$VR_LINE_PREFIX" \
+        --arg changed_prefix "$VR_CHANGED_PREFIX" "$VR_CHANGED_JQ"'
+        [$rec.checks[] | changed_lines] as $want
+        | (reduce ($b | split("\n")[]) as $l ([];
+              if ($l | startswith($changed_prefix)) and (($want | index([$l])) == null or index([$l]) != null)
+              then . else . + [$l] end)) as $ls
         | ($ls | map(. as $l | (first($lines | to_entries[] | . as $e | select($l | startswith($prefix + $e.key + " at ")) | $e.value) // $l))) as $new
-        | ($lines | to_entries | map(.value) | map(select(. as $v | $new | index([$v]) | not))) as $missing
+        | (($lines | to_entries | map(.value)) + $want | map(select(. as $v | $new | index([$v]) | not))) as $missing
         | if ($missing | length) == 0 then $new | join("\n")
           else ($new | join("\n") | sub("\n+$"; "")) + "\n\n" + ($missing | join("\n")) + "\n" end' > "$newbody" || return 2
     if ! cmp -s "$body" "$newbody"; then
@@ -1934,6 +2016,13 @@ vr_settled_core() {
     fi
     if [ "$(jq -r .headRefOid <<<"$VR_PR")" != "$rhead" ]; then
         vr_say "not settled: the pull request's head is $(jq -r .headRefOid <<<"$VR_PR"), the record is for $rhead"
+        return 1
+    fi
+    vr_tmp || return 2
+    jq -j '.body // ""' <<<"$VR_PR" > "$VR_TMP/settled-body.md" || return 2
+    VR_CAUSES=""
+    if ! vr_changed_check "$VR_TMP/settled-body.md" "$VR_REC"; then
+        vr_print_causes "not settled: "
         return 1
     fi
     if ! vr_base; then
@@ -2148,6 +2237,7 @@ vr_cmd_lines() {
     fi
     for id in $(jq -r '.checks[].id' <<<"$VR_REC"); do
         vr_body_line "$VR_REC" "$id" || return 2
+        vr_changed_lines "$VR_REC" "$id" || return 2
     done
     vr_reason_line "$VR_REC" || return 2
 }

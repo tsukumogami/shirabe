@@ -253,10 +253,12 @@ the tested commit's map alone gives it, which is what a hosted run of that commi
 Every key of the unit is compared except `reason`: no list of names is kept, and a key
 that is not in this table is carried through as written, so a field added to the table
 later, or a misspelt one, is compared from the day a map holds it. The reserved fields
-count too, so a change to `tree_only` or `sliced_by` is a changed definition. Two parts of
+count too, so a change to `tree_only` or `sliced_by` is a changed definition. Three parts of
 the comparison come from outside the unit: `env` is compared as the unit's effective
-environment, `local_ci.env` with the unit's own `env` over it, and `tool_pins` is the
-`version`, the `probe` and, where declared, the `sha256` of every tool the unit names. A
+environment, `local_ci.env` with the unit's own `env` over it; `tool_pins` is the
+`version`, the `probe` and, where declared, the `sha256` of every tool the unit names; and
+`suite list command` is the command of the suite-list entry the unit's `run` names, as each
+side's list has it, absent for a list or an entry that side doesn't have or can't read. A
 commit that changes a pin or `local_ci.env` therefore changes every unit that uses it,
 including a unit the commit adds. A unit may not set `changed`, `tested_paths` or
 `tool_pins` itself: the runner keeps those three names for what it works out about a unit,
@@ -509,8 +511,9 @@ written as a path from the root. The same command behind `bash` is not one: it i
 unit that no step runs, and rule 3 says how to write it. `run-suites.sh --only` runs the
 named entry and nothing else, whatever its events, its paths, its `ready-only` flag and any
 slice say, after checking the whole list; a name the list doesn't hold exits 2. So the local
-run starts the entry's line from the tested tree, and the drift check compares the line with
-nothing: an edit to it is tested like an edit to a script.
+run starts the entry's line from the tested tree. The drift check compares the line's command
+with nothing; the runner does, with the default branch's, and a commit that changes it changes
+the unit ([A unit the commit changes](#a-unit-the-commit-changes)).
 
 The drift check holds such a unit to the list instead of to a step of its own:
 
@@ -950,7 +953,9 @@ unit: one that passed is `passed`, one that failed is `failed`, and the changed 
 another unit failed. The changed unit isn't started in the working tree instead, since only
 the old definition could be run there. The exception is a run that exits 1 or 13 and leaves no
 readable record: nothing says then that a unit changed, and every unit of the call runs in the
-working tree, held to its old command.
+working tree, held to its old command. A unit whose suite-list entry has another command at
+the head than at the merge-base is held back even then, since the working tree would start the
+new one: it is `definition-changed` with no record, which no hosted job can settle.
 
 At exit 16 nothing passes without a line that says so. With a record that can't be read,
 every unit of the call is `failed`; a unit the record has no line for is `failed`; and a
@@ -959,18 +964,31 @@ of the call.
 
 A `definition-changed` check never passes the verdict. It exits 1 (`verification/definition-changed`),
 or 5 when its hosted job may settle it, which runs the commit's own definition. That is
-allowed for one change alone, a unit whose `paths` gained entries, since every other change
-could make the check easier to pass. `verification-changed.sh` asks for all of these, and says
-which wasn't met; anything it can't read counts as not met:
+allowed for two changes, and never for both in one pull request:
+
+- **Gained paths**: the unit's `paths` gained entries. That can't make the check easier to
+  pass.
+- **A changed command**: the command of the unit's suite-list entry changed, and nothing else
+  of the check but, if at all, its `reason`. A renamed script, a new argument and one more
+  suite at the end of a chain are all this change, and so is a command that always passes. No
+  rule tells them apart. **The green job ran the branch's own command, so the reviewer who
+  reads the old and the new command is the check.**
+
+Any other change could make the check easier to pass with nobody shown it. `verification-changed.sh`
+asks for all of these, and says which wasn't met; anything it can't read counts as not met:
 
 - the runner's record was made at the head, its drift check ran and found the workflows and
-  the map agree, the two maps it names are the ones the commits hold, and `paths` is the one
-  field it lists as changed for the unit;
-- the map changed in nothing but the `paths` of units. In each of them the old entries are
-  all still there, in their order, and no new one starts with `!`;
+  the map agree, the two maps it names are the ones the commits hold, and `paths` alone, or
+  `suite list command` alone, is the field it lists as changed, the same one for every changed
+  unit;
+- for gained paths, the map changed in nothing but the `paths` of units. In each of them the
+  old entries are all still there, in their order, and no new one starts with `!`. For a
+  changed command, it changed in nothing but the `reason` of the units whose command changed;
 - the unit's `run` starts one entry of a suite list, and that list still has the same entries
   in the same order, with the same events, flags and commands. Their paths may only have
-  gained globs, none starting with `!`, and an entry that ran on every change (`*`) still does;
+  gained globs, none starting with `!`, and an entry that ran on every change (`*`) still does.
+  For a changed command, the units' own entries have another command, and nothing else in the
+  list changed, paths included;
 - a job the pull request starts for this change runs that entry, and it has no matrix and no
   `name` that differs from its id, by which its result is found. The job's workflow is
   unchanged, and so are every workflow that calls it, everything else under `.github/` but the
@@ -990,6 +1008,20 @@ does closing and reopening the pull request, at the same head, when the workflow
 `types` has to name it. The
 route for a timed-out check doesn't ask this.
 
+A changed command also has to be shown in the pull request. `verification-route.sh` writes
+two lines for each such check, from the commits it compared, and two more when the `reason`
+changed as well:
+
+```text
+Changed definition of record: <check>, command on the default branch: `scripts/lint_test.sh`
+Changed definition of record: <check>, command in this pull request: `scripts/lint-all_test.sh`
+```
+
+`--lines` prints them for the draft, and `--read` puts back any that is missing or was edited.
+`--settled`, `--ready` and `--mark-ready` refuse a body without them, with one of them twice,
+or with another line that starts the same way, so a green job alone settles nothing. A
+character outside printable ASCII is written as `\u{<hex>}`, so a reader sees it.
+
 It also takes that every other check passed, was carried, or was skipped with nothing held,
 and that the pull request is this run's own. A changed check beside a timed-out one or a held
 skip closes the route, and so does a branch shared with other work items (a child of
@@ -998,9 +1030,12 @@ skip closes the route, and so does a branch shared with other work items (a chil
 | The commit | What happens |
 |------------|--------------|
 | adds entries to the unit's `paths`, and to its suite-list entry | exit 5: its hosted job may settle it, at the same head |
+| changes the command of the unit's suite-list entry, with or without the unit's `reason` | exit 5: its hosted job may settle it, at the same head, once the pull request shows both commands |
+| changes that command and adds entries to `paths` | exit 1: two pull requests, one for each |
+| changes the command of one unit's entry and the `paths` of another unit, or the command of an entry no changed unit names | exit 1: a pull request for each |
 | removes an entry from `paths`, or reorders them | exit 1 |
 | changes the unit's `run`, `env`, tools or any other field | exit 1 |
-| empties the unit's `run`, or adds an exclusion (`!`) to its `paths` | the runner refuses the whole map (exit 2), so every unit of the call runs in the working tree, with the command the merge-base's map gives it. That command reads the suite list as the branch has it, so an edited list entry counts there |
+| empties the unit's `run`, or adds an exclusion (`!`) to its `paths` | the runner refuses the whole map (exit 2), so every unit of the call runs in the working tree, with the command the merge-base's map gives it. That command reads the suite list as the branch has it, so a unit whose entry has another command there isn't run: it is `definition-changed`, and exits 1 |
 | removes the unit | exit 1 |
 | deletes, renames or switches off one of several jobs that run the unit's entry | exit 1 |
 | goes into a base other than the default branch, or its base changed after the job's run | the hosted read refuses it |
