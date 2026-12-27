@@ -578,7 +578,7 @@ grep -qF "| Ongoing | answer to \`$QID\` | N/A | N/A | owner answered; not confi
 
 UNREAD='it is not known whether you have to answer again: x'
 t=$(facts '[]' | jq -c --argjson o "$(OW "$(jq -nc --arg n "$UNREAD" '{kind: "owed", status: "ok", state: "kept_unread", tries: 1, cause: "x", next: $n, read_at: "t"}')")" '.owed_answers = $o' | render)
-grep -qF "| Ongoing | answer to \`$QID\` | N/A | N/A | owner answered; not recorded in koto (tries 1, last x); it was kept, and whether its relay closed nothing can't be read | $UNREAD |" <<<"$t" \
+grep -qF "| Ongoing | answer to \`$QID\` | N/A | N/A | owner answered; not recorded in koto (tries 1, last x); it was kept, and what became of its relay can't be read | $UNREAD |" <<<"$t" \
   && ok "a kept answer whose relay can't be read says so" || bad "a kept answer whose relay can't be read says so" "$t"
 t=$(facts '[]' | jq -c --argjson o "$(OW "$(jq -nc --arg n "$UNREAD" '{kind: "owed", status: "not_verified", reason: "timed out after 4s", tries: 1, cause: "x", next: $n, read_at: "t"}')")" '.owed_answers = $o' | render)
 grep -qF "| owner answered; not recorded in koto; koto not read (timed out after 4s) | $UNREAD |" <<<"$t" && ! grep -q 'nothing to do' <<<"$t" \
