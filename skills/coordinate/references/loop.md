@@ -1048,9 +1048,12 @@ when it ends. A roadmap run that ended all the same, from `roadmap_close_step`
 or by a tick of `end`, is still taken over by the successor it was handed to,
 its questions with it. At `rotation_end` the reasoning comes before the
 dispatch, which refuses until it is written and then ends the run itself
-(`ended=done_succeeded`); a successor that starts first waits up to a minute
-for that end before it cancels the run. An answer of `session_superseded`, or
-a tick that finds the run cancelled or at a terminal state, means the
+(`ended=done_succeeded`). With no `ended=` line that last step wasn't
+confirmed: stderr gives koto's code and message, and while `koto status` says
+`rotation_end` the same dispatch is run again, with the same topic: it repeats
+that step and launches nothing. A successor that starts first waits up to a
+minute for that end before it cancels the run. An answer of
+`session_superseded`, or a tick that finds the run cancelled or at a terminal state, means the
 successor already holds the run or the run has ended: the hand-over is done,
 so stop and write nothing more.
 
