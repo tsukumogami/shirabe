@@ -8,12 +8,12 @@ a verdict, a gate or what the skill does next: the seat's own PASS or FAIL line
 is still what the orchestrator acts on.
 
 /design also acts on the block itself: `skills/design/scripts/accept-design.sh`
-reads it from the recorded reviews and refuses to set a design to Accepted
-while a seat's last review has no block, one that can't be read or one with a
-FAIL. It reads more strictly than the telemetry, which drops an entry it can't
-use and records the rest: one malformed entry, a second block, or a verdict
-outside the block makes the whole verdict unreadable. It doesn't look `rule_id` up in the registry, so an
-entry under an unknown id counts like any other. A seat that
+reads it from the recorded reviews and refuses to set a design to Accepted while
+a seat's last review has no block, one that can't be read or one with a FAIL. It
+reads more strictly than the telemetry, which drops an entry it can't use and
+records the rest: one malformed entry, a second block, or a verdict outside the
+block makes the whole verdict unreadable. It doesn't look `rule_id` up in the
+registry, so an entry under an unknown id counts like any other. A seat that
 reads a fix ends its file with the same block (step 6.4a of
 `skills/design/references/phases/phase-6-final-review.md`). Such a read is no
 round of its own: none of the calls below is made for it.
