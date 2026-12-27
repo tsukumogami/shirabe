@@ -887,7 +887,7 @@ jq -c --arg at "$(iso)" --argjson succ "$SUCC" --argjson parent "$PARENT" '
     + (if .first_report == true then {grant_first_notice: true} else {} end)
     + (if (.record_read_at // "") == "" then {} else {record_read_at} end)
     + (if $parent == null then {} else {parent: {line: $parent.parent_line, relation: $parent.relation, source: $parent.source}} end)
-    # The parent-word rows set since the last start report's visit read the
+    # The parent-word rows set since the visit of the last start report read the
     # record (its reconcile time when it recorded no read), compared by the
     # minute (a row'"'"'s Set is YYYY-MM-DDTHH:MMZ); every one when there was
     # no earlier report.
