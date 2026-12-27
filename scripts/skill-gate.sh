@@ -460,7 +460,7 @@ while IFS= read -r check <&3; do
     echo "== $check"
     case "$check" in
         "check-skill "*)
-            bash scripts/check-skill.sh --changed "${check#check-skill }" </dev/null
+            bash scripts/check-skill.sh "${check#check-skill }" </dev/null
             rc=$?
             ;;
         *)
