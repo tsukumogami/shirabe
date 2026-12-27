@@ -49,7 +49,8 @@
 #   whose last re-read failed where that read's diff started. A recheck file
 #   an earlier read left in <dir> is removed.
 # record-reread  refuses a read started in an earlier round, and a pass from one
-#   started before the seat's last recorded re-read. Else it reads
+#   started before the seat's last recorded re-read; a fail from such a one adds
+#   to the questions still open. Else it reads
 #   <dir>/phase6_<seat>-recheck.md, which the reviewer wrote, and records its
 #   verdict. The file needs one line `approach-changed: yes` or
 #   `approach-changed: no`, a review-verdicts block
@@ -597,12 +598,21 @@ record-reread)
         say "refused: the $SEAT reviewer failed $UNANSWERED before and gave no verdict on it now, for the same section; nothing was recorded"
         exit 1
     fi
-    # A read given up for a newer one must not lift what the newer one said. It
-    # still counts when it's a fail or a yes, which only ask for more reading.
+    # A read given up for a newer one must not lift what the newer one said. Its
+    # pass isn't recorded; its fail adds to the questions the newer one left
+    # open, and to its report; its yes asks for a full round as any does.
     REREADS=$(state '[.rereads[] | select(.seat == $s)] | length' --arg s "$SEAT") || exit 2
-    if [ "$VERDICT $APPROACH" = "pass no" ] && [ "$REREADS" != "$BEFORE" ]; then
-        say "refused: another re-read by the $SEAT reviewer was recorded after this one was started; nothing was recorded. Run check for what is due, and start any new re-read in a new directory."
-        exit 1
+    cp "$REPORT" "$WORK/new-report" || scratch
+    if [ "$REREADS" != "$BEFORE" ]; then
+        if [ "$VERDICT $APPROACH" = "pass no" ]; then
+            say "refused: another re-read by the $SEAT reviewer was recorded after this one was started; nothing was recorded. Run check for what is due, and start any new re-read in a new directory."
+            exit 1
+        fi
+        if [ "$VERDICT" = fail ] && [ -s "$WORK/owed" ]; then
+            sort -u "$WORK/owed" "$WORK/failed-now" > "$WORK/open" && cp "$WORK/open" "$WORK/failed-now" || scratch
+            fetch "research/phase6_$SEAT-recheck.md" "$WORK/last-report" || die "the $SEAT reviewer's last re-read isn't in $SESSION"
+            { cat "$WORK/last-report" && printf '\n# From an earlier re-read, recorded later\n\n' && cat "$REPORT"; } > "$WORK/new-report" || scratch
+        fi
     fi
     jq --arg s "$SEAT" --arg v "$VERDICT" --argjson a "$([ "$APPROACH" = yes ] && echo true || echo false)" \
         --rawfile failed "$WORK/failed-now" --rawfile text "$READ" --rawfile from "$FROM" '
@@ -610,7 +620,7 @@ record-reread)
             + if $v == "fail" then {from: $from} else {} end]
         | if $v == "pass" then .passed_text = $text else . end' "$WORK/state" > "$WORK/state.new" || die "jq failed"
     # The report goes first: without the state beside it, it is no verdict.
-    "$KOTO" context add "$SESSION" "research/phase6_$SEAT-recheck.md" --from-file "$REPORT" >/dev/null \
+    "$KOTO" context add "$SESSION" "research/phase6_$SEAT-recheck.md" --from-file "$WORK/new-report" >/dev/null \
         && "$KOTO" context add "$SESSION" "$STATE_KEY" --from-file "$WORK/state.new" >/dev/null \
         || die "koto could not record the re-read in $SESSION; run this command again"
     rm -f "$REPORT" "$READ" "$FROM" "$STARTED" "$DIR/phase6_$SEAT-packet.md" \

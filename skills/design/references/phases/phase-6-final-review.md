@@ -370,8 +370,7 @@ Look at 6.3 and 6.4 again for a section it touches.
 
 **One read.** Allocate `<reread-dir>` with `skill-session.sh scratch`, and for
 each seat that has to read write its packet. A later re-read by the same seat
-gets a new `<reread-dir>` unless the earlier one was recorded. A pass from a
-re-read given up for a newer one isn't recorded once the newer one is:
+gets a new `<reread-dir>` unless the earlier one was recorded:
 
 ```bash
 "${CLAUDE_PLUGIN_ROOT}/skills/design/scripts/accept-design.sh" start-reread --topic <topic> --seat <seat> --dir <reread-dir>
@@ -417,7 +416,8 @@ Then record each read, one after another:
 ```
 
 It refuses a file that leaves something out and says what; have the reviewer
-complete it. Remove `<reread-dir>` once every read is recorded, then run
+complete it. Once a seat's newer re-read is recorded, an older one still open
+can only add a fail or ask for a full round; its pass is refused. Remove `<reread-dir>` once every read is recorded, then run
 `check` again. A failed read is fixed, committed and read again by the same
 reviewer.
 

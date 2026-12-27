@@ -354,6 +354,27 @@ design two-open-fail
 two_open PASS no
 older FAIL no; RC=$?
 ok "a fail from the older one is recorded, and counts" eval '[ "$RC" -eq 0 ] && ! run check --topic t && said "the security reviewer failed the design"'
+design two-open-questions
+round PASS PASS
+full security rs-051:FAIL rs-052:FAIL | dct_put "$S" "$SEC"
+OLD="$WORKDIR/older"; NEW="$WORKDIR/newer"
+rm -rf "$OLD" "$NEW"; mkdir -p "$OLD" "$NEW"
+run start-reread --topic t --seat security --dir "$OLD"
+edit 100 200
+run start-reread --topic t --seat security --dir "$NEW"
+{ echo "approach-changed: no"; echo "Newer finding."; review rs-051:FAIL rs-052:PASS; } > "$NEW/phase6_security-recheck.md"
+run record-reread --topic t --seat security --dir "$NEW"
+{ echo "approach-changed: no"; echo "Older finding."; review rs-051:PASS rs-052:FAIL; } > "$OLD/phase6_security-recheck.md"
+run record-reread --topic t --seat security --dir "$OLD"; RC=$?
+ok "a late fail adds to the questions the newer re-read failed" \
+    eval '[ "$RC" -eq 0 ] && ! run check --topic t && said "failed the design (rs-051 rs-052)"'
+ok "  so a pass on its own question alone isn't recorded" eval '! reread security no rs-052:PASS && said "failed rs-051 before"'
+approve
+ok "  and the design isn't Accepted" eval '! status_is Accepted'
+ok "  and the next packet holds both reports" eval 'grep -qx "Newer finding\." "$WORKDIR/packet" && grep -qx "Older finding\." "$WORKDIR/packet"'
+reread security no rs-051:PASS rs-052:PASS
+approve
+ok "  until that reviewer passes both" status_is Accepted
 design two-open-approach
 two_open PASS no
 older PASS yes; RC=$?
@@ -577,7 +598,7 @@ design skipped-alone
 round PASS PASS
 rm "$STUB_KOTO_DIR/s/$S/research_phase6_security-review.md"
 edit 100 200
-alone security yes
+alone security no
 { echo "approach-changed: no"; review rs-051:PASS rs-052:PASS rs-053:PASS; } | dct_put "$S" "$SEC"
 unread "a lone review that leaves one out isn't a pass" "the security reviewer's verdict leaves out rs-054" "the security reviewer alone"
 
