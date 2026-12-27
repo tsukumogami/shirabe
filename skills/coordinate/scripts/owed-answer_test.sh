@@ -342,6 +342,7 @@ eq "  ... also when it is asked again once more" "0 $n" "$? $(next_of "$QA")"
 owe
 refusal prompt '{kept: true, root: "coordinate-x", relay_command: "shirabe question relay q"}'
 jq -c '.error.kept = {}' "$D/retry-out" > "$T/ro" && mv "$T/ro" "$D/retry-out"
+kept_here null
 owner > /dev/null
 n=$(next_of "$QA")
 gone
@@ -464,7 +465,7 @@ f=$(retry)
 says "an answer given again and kept again waits on its relay" kept "nothing to do: your answer (the one you gave later) is kept on this machine, and session coordinate-root closes the question with it"
 uncounted '.entries[1].source_link = "prompt:h-owner/c2/1"'
 f=$(retry)
-says "  ... and is asked for again when koto doesn't count that one" ask_again "$AGAIN_ROW" "koto did not count"
+says "  ... and is asked for again when koto doesn't count that one" ask_again "$AGAIN_ROW" "the one you gave later is not recorded either, since koto did not count"
 
 echo "== a kept answer's relay that can't be read =="
 keep
