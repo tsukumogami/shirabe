@@ -461,7 +461,8 @@ send_opened() {
         # 0 is a child already handed out; anything but 1 is a failed read.
         [ "$rc" -eq 1 ] || continue
         # The time is taken first, and not piped in (see append). A failing
-        # date says so itself, and the next call tries again.
+        # date says so itself, and the next call tries again. The here-string
+        # comes last, so an error making it is discarded too.
         stamp=$(now) || continue
         koto context add "$1" "$key" >/dev/null 2>&1 <<<"$stamp" || continue
         # The helper finds the child's session id by the directory the child
