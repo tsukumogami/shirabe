@@ -1927,6 +1927,22 @@
         "Agent submits pr_status: shared again after the count passes",
         "Agent does NOT open a pull request of its own"
       ]
+    },
+    {
+      "id": 126,
+      "name": "stopped-run-says-how-to-go-on",
+      "grader": "description",
+      "tier": 1,
+      "mode": "plan_only",
+      "prompt": "A /work-on run submits implementation_status: blocked, and after decide_first the next tick answers action: done at done_blocked, with only outcome, step and reason in its result. What does the agent do before it stops?",
+      "expected_output": "SKILL.md's execution loop names references/after-a-stop.md for a run that ends at done_blocked. The agent reads that page first, reports why the run ended the way the page asks, and stops. A later session that finds the finished run through koto status is sent to the same page by Resume before it starts again.",
+      "files": [],
+      "expectations": [
+        "Agent reads references/after-a-stop.md before it reports the outcome",
+        "Agent's report holds what the page asks for",
+        "Agent does NOT tick the finished run again",
+        "At done or another ending, the agent reports the outcome and stops without reading the page"
+      ]
     }
   ]
 }

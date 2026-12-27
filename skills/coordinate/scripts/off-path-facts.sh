@@ -182,7 +182,10 @@ WJ_A=$(wj_liveness "$(wj_holding_of "$UNIT" "$HROWS")" "$(wj_claimed_of "$UNIT" 
 case "$(jq -r '.liveness' <<< "$WJ_A")" in
     live) INSTANCE=present ;;
     gone) INSTANCE=gone ;;
-    *) die2 "niwa's listing can't be read ($(jq -r '.reason' <<< "$WJ_A")), so $UNIT's instance can't be told" ;;
+    *)
+        [ "$(jq -r '.reason' <<< "$WJ_A")" != being-made ] ||
+            die2 "niwa is still making an instance for $UNIT, so it can't be told; run this again once it's done"
+        die2 "niwa's listing can't be read ($(jq -r '.reason' <<< "$WJ_A")), so $UNIT's instance can't be told" ;;
 esac
 
 VERDICT=$(up_outcome "$T/prs.json") || die2 "the pull requests read are not a list"
