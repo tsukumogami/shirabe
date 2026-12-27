@@ -119,6 +119,25 @@ run judge
 eq "a judged head: exit 0" 0 "$RC"
 eq "the head is recorded" "$C1" "$(ctx judged_head)"
 
+# A pull request against another branch: what that branch holds came in with a
+# merge of it, not with a late edit.
+git push -q origin "$C0:refs/heads/next"
+git checkout -q --detach "$C0"
+echo true > tests/next_test.sh
+git add tests/next_test.sh && git commit -q -m "feat: on next" && git push -q origin HEAD:next
+git checkout -q --detach "$C1"
+git merge -q --no-edit origin/next
+M0=$(git rev-parse HEAD)
+git checkout -q impl/x
+jq -nc --arg h "$M0" '{state: "OPEN", headRefOid: $h, baseRefName: "next", mergeCommit: null}' > "$FIX/view.json"
+run judge
+eq "a merge of the pull request's own base branch: exit 0" 0 "$RC"
+eq "its head is recorded" "$M0" "$(ctx judged_head)"
+view OPEN "$M0"
+run judge
+eq "the same head against main: exit 1" 1 "$RC"
+view OPEN "$C1"
+
 echo 'true # late' > tests/a_test.sh
 git commit -q -am "fix: a late edit"
 C2=$(git rev-parse HEAD)

@@ -109,7 +109,12 @@ if [ "$MODE" = judge ]; then
         exit 0
     fi
     have "$HEAD" "refs/pull/$NUMBER/head" "$BASE" || undecided "the head of $URL, $HEAD, could not be fetched"
-    "$BASH" "$HERE/ci-fix-tests.sh" "$SESSION" --head "$HEAD"
+    # Without the base branch here, ci-fix-tests.sh takes the default branch.
+    set -- --head "$HEAD"
+    if git rev-parse -q --verify "refs/remotes/origin/$BASE^{commit}" >/dev/null; then
+        set -- "$@" --default "refs/remotes/origin/$BASE"
+    fi
+    "$BASH" "$HERE/ci-fix-tests.sh" "$SESSION" "$@"
     rc=$?
     case "$rc" in
         0) ;;

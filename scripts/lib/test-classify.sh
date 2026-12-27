@@ -115,7 +115,9 @@
 # skills/work-on/scripts/review-level.sh (the `tests_edited` floor),
 # scripts/review-packet.sh (the packet's test section) and
 # skills/work-on/scripts/panel-scope.sh (the judgments a round needs) through
-# test_classify_unit, so all four agree on which test was edited.
+# test_classify_unit, so all four agree on which test was edited, except that
+# review-level.sh passes no <ledger-file>: a test the unit added and edited after
+# a panel judged it doesn't raise the floor.
 #
 # Written for the bash 3.2 floor: no associative arrays, no mapfile.
 

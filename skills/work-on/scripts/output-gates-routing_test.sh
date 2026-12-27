@@ -1193,7 +1193,6 @@ expect "pr_status: creation_failed_escalate doesn't wait on the URL" done_blocke
 set_rc check-pr-output.sh--pr-body 1
 drive pr_creation "docs/shared" '{"pr_status":"shared"}' closing_keyword=0
 expect "pr_status: shared does not wait on the body check" done
-# Without SHARED_BRANCH, `shared` is not a way past the PR gates.
 # The shared edge counts once more: a test edited since pr_precheck goes back.
 for c in 1 3; do
     set_rc test-change.shstatus $c
@@ -1204,6 +1203,7 @@ set_rc test-change.shstatus 2
 drive pr_creation "docs/shared" '{"pr_status":"shared"}' closing_keyword=0
 holds "pr_status: shared when the count can't decide" pr_creation shared_tests_counted
 reset_rc
+# Without SHARED_BRANCH, `shared` is not a way past the PR gates.
 drive pr_creation "" '{"pr_status":"shared"}' closing_keyword=1
 if [ "$STATE" = done ]; then
     fail "pr_status: shared on a root run (SHARED_BRANCH unset) reached done past the PR gates"

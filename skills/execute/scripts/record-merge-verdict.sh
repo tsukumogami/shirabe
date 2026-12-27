@@ -26,11 +26,13 @@
 #   --merge        this invocation's merge intent, the session's MERGE
 #                  variable (`{{MERGE}}` in the template). Default false.
 #   --confirm      confirm mode (below)
-#   --judged       verdict mode only: hand merge-verdict.sh the judged_head
+#   --judged       in verdict mode, hand merge-verdict.sh the judged_head
 #                  context key (pr-head-tests.sh writes it), or `none` when it
 #                  holds no 40-character sha, so a head ci_monitor didn't judge
-#                  answers `unjudged:head-moved`. A run whose template doesn't
-#                  pass it gets the verdicts it always did.
+#                  answers `unjudged:head-moved`. In confirm mode, record a
+#                  merged head it didn't judge (merged_head_unjudged, below). A
+#                  run whose template doesn't pass it gets the verdicts it
+#                  always did.
 #   --session      the koto session to read and write; default
 #                  $KOTO_TICK_SESSION, which koto sets for every command it
 #                  runs. ^[A-Za-z0-9][A-Za-z0-9._-]*$

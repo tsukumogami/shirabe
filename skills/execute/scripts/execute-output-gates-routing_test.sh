@@ -23,9 +23,11 @@
 #                                               owned_ci_passing,
 #                                               owned_merge_state_clean and
 #                       owned_pr_merged         a MERGED PR routes on it alone
-#                       ci_fix_tests_judged     failing_fixed holds while a test
-#                                               changed after the newest
-#                                               counted head (the real
+#                       ci_fix_tests_judged     every way on for an open PR
+#                                               holds while a test changed
+#                                               outside the commits a child or
+#                                               a fix round counted (the real
+#                                               pr-head-tests.sh and
 #                                               ci-fix-tests.sh)
 #   worktree_sync       current_with_main       now check-branch-output.sh --synced
 #
@@ -324,13 +326,14 @@ set_rc() { printf '%s\n' "$2" > "$RC_DIR/$1"; }
 reset_rc() { rm -f "$RC_DIR"/*; }
 
 # stub_block <block> <gate=exit>...: the gh one-liners replaced by fixed
-# exits, keyed on the gate name above each command.
+# exits, keyed on the gate name above each command. `killed` makes the command
+# end on a signal, which koto reports as exit code -1.
 stub_block() {
     local block="$1"; shift
     printf '%s\n' "$block" | awk -v stubs="$*" '
         BEGIN { n = split(stubs, a, " "); for (i = 1; i <= n; i++) { split(a[i], kv, "="); ex[kv[1]] = kv[2] } }
         /^      [a-z_]+:$/ { gate = $1; sub(/:$/, "", gate) }
-        /^        command:/ && (gate in ex) { print "        command: \"exit " ex[gate] "\""; next }
+        /^        command:/ && (gate in ex) { print "        command: \"" (ex[gate] == "killed" ? "kill -9 $$" : "exit " ex[gate]) "\""; next }
         { print }'
 }
 
@@ -655,6 +658,10 @@ drive ci_monitor "" owned_ci_passing=0 owned_merge_state_clean=0 owned_pr_merged
 holds "green CI when the check can't decide" ci_monitor ci_fix_tests_judged
 drive ci_monitor "$UNRESOLVED" owned_ci_passing=0 owned_merge_state_clean=0 owned_pr_merged=1
 expect_step "green CI, a check that never decides" execute:ci
+drive ci_monitor "" owned_ci_passing=0 owned_merge_state_clean=0 owned_pr_merged=1 ci_fix_tests_judged=killed
+holds "green CI when the check is cut off" ci_monitor ci_fix_tests_judged
+drive ci_monitor "$UNRESOLVED" owned_ci_passing=0 owned_merge_state_clean=0 owned_pr_merged=1 ci_fix_tests_judged=killed
+expect_step "green CI, a check cut off every time" execute:ci
 (cd "$REPO" && git rev-parse main | koto context add execute-x.step-1 impl_base) >/dev/null 2>&1
 # The fix round reached done: the edit was made inside it, so its stretch
 # starts before the edit and ends at HEAD.
@@ -665,7 +672,7 @@ for data in "" '{"ci_outcome":"pending","rationale":"x"}'; do
     expect "the edit judged in a fix round, owned_ci_passing $ci" merge_readiness
 done
 drive ci_monitor "$FIXED" owned_ci_passing=1 owned_merge_state_clean=0 owned_pr_merged=1
-expect "failing_fixed once the fix round's counted head is HEAD" merge_readiness
+expect "failing_fixed once the fix round counted the edit" merge_readiness
 
 # ci_monitor, a PR someone else merged while the run watched CI (#917): it
 # routes to merge_readiness with no evidence, whatever the CI and merge-state
