@@ -119,6 +119,9 @@ esac
 koto_legacy_env_enable
 # session_seed and koto_store_ready.
 . "$HERE/testdata/engine-session.sh"
+. "$HERE/testdata/engine-tick.sh"
+. "$HERE/testdata/engine-why.sh"
+why_on_fail bad
 # `gh` is testdata/gh.
 export COORD_TESTDATA="$HERE/testdata"
 cat > "$T/bin/gh" <<'EOF'
@@ -147,7 +150,7 @@ crit() { if [ -z "$WHY" ]; then ok "$1"; else bad "$1" "${WHY#; }"; fi; WHY=; }
 stop() { bad "$1" "${2-}"; done_tests brief-intake-engine; exit 1; }
 
 # ---- helpers ---------------------------------------------------------------
-at() { (cd "$WD" && koto next "$1" "${@:2}" --no-cleanup 2>"$T/tick.err") | jq -r '.state // empty'; }
+at() { (cd "$WD" && pass_next "$1" "${@:2}" --no-cleanup 2>"$T/tick.err") | jq -r '.state // empty'; }
 ctx() { (cd "$WD" && koto context get "$1" "$2" 2>/dev/null); }
 put() { (cd "$WD" && koto context add "$1" "$2" --from-file "$3"); }
 # snap: the record's key list, and every key but an entry as hex bytes.
@@ -1039,7 +1042,7 @@ crit "after a restart carry, the successor holds the briefs-read row and the 60 
 # The rotation carry: state-open.sh --carry, from one rotation of a
 # discipline to the next.
 DSLUG=coordinate-discipline-brk
-dat() { (cd "$WD" && koto next "$1" "${@:2}" --no-cleanup 2>"$T/tick.err") | jq -r '.state // empty'; }
+dat() { (cd "$WD" && pass_next "$1" "${@:2}" --no-cleanup 2>"$T/tick.err") | jq -r '.state // empty'; }
 dw() { local s=$1; shift; (cd "$WD" && bash "$PS/state-stored-set.sh" --session "$s" "$@"); }
 dday() { jq -rn --argjson n "$1" 'now + ($n * 86400) | strftime("%Y-%m-%d")'; }
 R1=$DSLUG-20261101T090000Z
