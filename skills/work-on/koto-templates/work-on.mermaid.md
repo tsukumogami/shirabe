@@ -23,9 +23,9 @@ stateDiagram-v2
     cascade_run --> release_issue : cascade_status: skipped, post_state: wrong_status
     cascade_run --> release_issue : cascade_status: skipped, post_state: not_in_commit
     cascade_run --> release_issue : cascade_status: skipped, post_state: undecided
-    changed_paths_record --> issue_type_routing : gates.changed_paths_recorded.exists: true
-    changed_paths_record --> issue_type_routing : gates.changed_paths_recorded.exists: false, paths_status: override
-    changed_paths_record --> release_issue : gates.changed_paths_recorded.exists: false, paths_status: blocked
+    changed_paths_record --> issue_type_routing : gates.changed_paths_recorded.exit_code: 0
+    changed_paths_record --> issue_type_routing : gates.changed_paths_recorded.exit_code: 1, paths_status: override
+    changed_paths_record --> release_issue : gates.changed_paths_recorded.exit_code: 1, paths_status: blocked
     check_exit --> release_issue
     ci_monitor --> ci_pass_counting : gates.ci_passing.exit_code: 0, gates.hosted_settled.exit_code: 0, gates.hosted_twins.exit_code: 0, gates.merge_state_clean.exit_code: 0, gates.probe_value_absent.exit_code: 0
     ci_monitor --> verification_ready : gates.ci_passing.exit_code: 0, gates.hosted_settled.exit_code: 0, gates.hosted_twins.exit_code: 1, gates.merge_state_clean.exit_code: 0, gates.probe_value_absent.exit_code: 0
