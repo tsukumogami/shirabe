@@ -47,12 +47,14 @@
 # a hand-over's deadline, a read after it still finding the finish, and no
 # process of it left; --stop-extra on real processes leaving the newest, and
 # re-reading a pid before signalling it. --check's untracked= and refused=
-# lines: each form a message can name a pull request in; a name shown whatever
+# lines: each form a message can name a pull request in, in its text or its
+# pull_request field and on a misbehavior tick too; a name shown whatever
 # the messages' order until a holding links it, a list of open pull requests
 # read since lacks it, it is set aside for that worker or its repository isn't
 # the run's, with a missing, failed, older, unreadable or unknown-shape list or
-# set-aside key hiding nothing; three names at most, the open ones first, and
-# the rest counted; and the word a holding with no name to show gets instead.
+# set-aside key hiding nothing; three names at most, the open ones first and
+# then the last named, and the rest counted; and the word a holding with no
+# name to show gets instead.
 #
 # Usage: [WW_SLOW_READ=<seconds>] bash skills/coordinate/scripts/wait-watch_test.sh
 # WW_SLOW_READ makes each gh call of the sections that call slow_reads take that
@@ -1213,9 +1215,9 @@ eq "  ... for a linked holding too, each its own" "refused=alpha why=branch-mism
 tells progress alpha "up" "progress 12 alpha"
 eq "  ... until an answer for that worker accepts a pull request" "${NONE}refused=beta why=bad-report-pr|" "$(untracked)"
 said '{"event":"progress","unit":"beta","report":"up","pull_request":"acme/widgets#20"}' "progress 20 beta"
-eq "  ... whose number clears the other's too" "$NONE" "$(untracked)"
+eq "  ... whose number clears the other's too, and is named until a holding links it" "$B20" "$(untracked)"
 tells progress alpha "up" "refused alpha pr-held"
-eq "a refusal only a holding with no link can get is over once it links one" "$NONE" "$(untracked)"
+eq "a refusal only a holding with no link can get is over once it links one" "$B20" "$(untracked)"
 
 on "$(holding first "$BLANK")" "$(holding second)" "$(holding other "$BLANK" | jq -c '.unit = "Feature 3"')"
 eq "a holding whose unit another holding's pull request serves says whose; another unit's doesn't" \
@@ -1253,6 +1255,62 @@ eq "a linked holding whose message names only linked ones has no line" "" "$(unt
 tells progress alpha "acme/widgets#14, acme/widgets#15, acme/widgets#16, acme/widgets#17 and acme/widgets#18" "progress 12 alpha"
 eq "  ... and others are named and counted beside it" \
     "$(u alpha also-named "$PULL/18")$(u alpha also-named "$PULL/17")$(u alpha also-named "$PULL/16")untracked=alpha why=also-named-more count=2|" "$(untracked)"
+
+# Names from the pull_request field and from a misbehavior tick (shirabe#3476).
+on "$ALPHA" "$BETA"
+said "$(jq -nc --arg p "$PULL/20" '{event: "progress", unit: "beta", report: "it is up", pull_request: $p}')" "refused beta branch-mismatch"
+eq "one only the pull_request field named, and refused, is named beside its refusal" "${B20}refused=beta why=branch-mismatch|" "$(untracked)"
+for said in "[#20]($PULL/20)" "ACME/Widgets#20"; do
+    on "$ALPHA" "$BETA"
+    said "$(jq -nc --arg p "$said" '{event: "report", unit: "beta", pull_request: $p}')" "refused beta pr-held"
+    eq "  ... written '$said', with no report text" "${B20}refused=beta why=pr-held|" "$(untracked)"
+done
+on "$ALPHA" "$BETA"
+log_evidence "$S" wait '{"event": "misbehavior", "unit": "beta", "report": "fix acme/widgets#20", "finding": 7}'
+eq "one only a misbehavior tick named is named for the worker it is about" "$B20" "$(untracked)"
+log_evidence "$S" wait '{"event": "misbehavior", "report": "fix acme/widgets#21"}'
+eq "  ... and one about this coordinator itself names none" "$B20" "$(untracked)"
+on "$COORD"
+log_evidence "$S" wait '{"event": "misbehavior", "unit": "coord", "report": "fix acme/widgets#20"}'
+eq "  ... nor does one about a coordinate run, whose workers' it can be" "untracked=coord why=coordinator|" "$(untracked)"
+
+# With more than three names the last named are shown, whatever their numbers.
+G7=$(u beta named "$GPULL/7")
+G8=$(u beta named "$GPULL/8")
+B30=$(u beta named "$PULL/30")
+B31=$(u beta named "$PULL/31")
+MORE1="untracked=beta why=named-more count=1|"
+on "$ALPHA" "$BETA" "$OTHER_REPO"
+tells progress beta "$PULL/31"
+tells progress beta "$PULL/30"
+tells progress beta "$GPULL/7"
+eq "three names are all shown, the highest number first" "$B31$B30$G7" "$(untracked)"
+tells progress beta "$GPULL/8"
+eq "of more than three over two repositories, those named last are shown, the last first" "$G8$G7$B30$MORE1" "$(untracked)"
+tells progress beta "back on acme/widgets#31"
+eq "  ... and one named again counts from then" "$B31$G8$G7$MORE1" "$(untracked)"
+lists '{"acme/widgets": [12, 30]}'
+tells progress beta "acme/widgets#32 is next"
+eq "  ... but one the list shows open is before them all" "$B30$(u beta named "$PULL/32")$G8$MORE1" "$(untracked)"
+on "$ALPHA" "$BETA" "$OTHER_REPO"
+said "$(jq -nc --arg r "acme/widgets#31,$GPULL/8 $PULL/30" '{event: "progress", unit: "beta", report: $r, pull_request: "acme/gadgets#7"}')" "refused beta branch-mismatch"
+eq "  ... and in one message by their place in it, the pull_request field last" \
+    "$G7$B30$G8${MORE1}refused=beta why=branch-mismatch|" "$(untracked)"
+
+# Only what pick writes in coord/open_prs.json hides a name.
+on "$ALPHA" "$BETA"
+tells progress beta "$PULL/20 is up, for acme/widgets#7"
+for bad in '{"acme/widgets": {"at": 999, "open": [12, 20.0]}}' '{"acme/widgets": {"at": 999, "open": [12, 2e1]}}' \
+    '{"acme/widgets": {"at": 999, "open": [12, -20]}}' '{"acme/widgets": {"at": 999.0, "open": [12, 20]}}' \
+    '{"acme/widgets": {"at": 999, "open": [12, 20]}, "ACME/Widgets": {"at": 999, "open": [12]}}' \
+    '{"ACME/Widgets": {"at": 999, "open": [12]}, "acme/widgets": {"at": 999, "open": [12, 20]}}' \
+    '{"acme/widgets": {"at": 999, "open": [12, 20]}, "ACME/Widgets": 3}' \
+    '{"acme/widgets": {"at": 999, "open": [12, 20]}, "acme/widgets": {"at": 999, "open": [12]}}'; do
+    printf '%s' "$bad" | koto context add "$S" coord/open_prs.json
+    eq "a list pick doesn't write hides nothing: $bad" "$B20$B7" "$(untracked)"
+done
+printf '%s' '{"acme/gadgets": {"at": 999, "open": [90.0]}, "acme/widgets": {"at": 999, "open": [20]}}' | koto context add "$S" coord/open_prs.json
+eq "  ... and leaves another repository's list good" "$B20" "$(untracked)"
 
 # A log that can't be read: a coord-log.sh that fails its evidence read beside the real scripts.
 on "$ALPHA" "$BETA"
