@@ -41,15 +41,16 @@
 # file they change, the script keeps the content last judged and whether the
 # file stands at it:
 #
-#   - a change inside a stretch is judged, unless the file already stood at
-#     content nobody judged: the panels saw a diff that starts there
+#   - a change inside a stretch is judged, unless the file stood at content
+#     nobody judged where the stretch starts: its panels read the diff from
+#     there to its end, so only ending at the judged content clears the file
 #   - a change outside every stretch is unjudged, until a later commit puts the
 #     judged content back
 #   - a merge of the default branch outside every stretch brings in tests that
 #     were judged there, so they count as judged; a test the merge's own author
 #     changed (`git show --remerge-diff` names it, one resolved to either side
-#     included) is unjudged until a later stretch changes it, starting from
-#     either side's content
+#     included) is unjudged until a later stretch that starts with it at
+#     either side's content changes it
 #
 # So a late edit is cleared by restoring the file, and by a fix round when the
 # edit is wanted: restore it, start the round, commit it inside the round.
@@ -283,10 +284,19 @@ fi
 
 # One pass over the log. A file's content is its mode and blob id; judged[p]
 # is the content last judged. bad[p] is 0 when the file stands at it and 1 when
-# it doesn't. It is 2 after a merge's author changed the file: a stretch then
-# has to change it, starting from the content either side had (ready[p]).
+# it doesn't. It is 2 after a merge's author changed the file: a stretch that
+# starts with it at the content either side had (ready[p]) then has to change
+# it. held[s, p] marks a test that stood at neither where stretch s starts: no
+# change s makes to it is judged, whatever its commits do on the way.
 LC_ALL=C awk -F '\t' '
-    function flush(   p, new) {
+    function flush(   p, new, i, n, s, seen, in_stretch) {
+        n = split(covered[id], in_stretch, "\t")
+        for (i = 1; i < n; i++) {
+            s = in_stretch[i]
+            if (s in begun) continue
+            begun[s]
+            for (p in bad) if (bad[p] == 1 || (bad[p] == 2 && !ready[p])) held[s, p]
+        }
         for (p in res) {
             if (!(p in test)) continue
             new = (p in now) ? now[p] : (p in cur) ? cur[p] : "same"
@@ -304,22 +314,24 @@ LC_ALL=C awk -F '\t' '
             # changed before is known by no id until the next change.
             if (ours[p] == "same") ours[p] = was[p]
             if (!(p in judged) || judged[p] == "same") judged[p] = was[p]
-            if (bad[p] == 2) {
-                if (kind == "covered" && ready[p]) { bad[p] = 0; judged[p] = new }
-                else ready[p] = (new == ours[p] || new == theirs[p])
-            } else if (kind != "own" && !bad[p]) judged[p] = new
+            seen = 0
+            for (i = 1; i < n; i++) if (!((in_stretch[i], p) in held)) seen = 1
+            if (seen) { bad[p] = 0; judged[p] = new }
+            else if (bad[p] == 2) ready[p] = (new == ours[p] || new == theirs[p])
+            else if (kind == "main" && !bad[p]) judged[p] = new
             else bad[p] = (new != judged[p])
             cur[p] = new
         }
         split("", now); split("", was); split("", res)
     }
-    FILENAME == ARGV[1] { covered[$1]; next }
+    FILENAME == ARGV[1] { covered[$1] = covered[$1] $2 "\t"; next }
     FILENAME == ARGV[2] { mains[$1]; next }
     FILENAME == ARGV[3] { test[$0]; next }
     FILENAME == ARGV[4] { resolved[$1] = resolved[$1] $2 "\t" $3 "\n"; next }
     /^commit / {
         flush()
         split($0, c, " ")
+        id = c[2]
         kind = (c[2] in covered) ? "covered" : (c[2] in mains) ? "main" : "own"
         if (kind == "main") {
             n = split(resolved[c[2]], r, "\n")

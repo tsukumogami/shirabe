@@ -12,7 +12,8 @@
 #      count, between two children's stretches, with a sibling's later count
 #      over it, and with no child counted at all
 #   the way back: restoring the file clears it; restoring it and changing it in
-#      a round clears it; a round that starts from the unjudged content doesn't
+#      a round clears it; a round that starts from the unjudged content clears
+#      it only by ending at the judged content, not by passing through it
 #   merges of the default branch: tests they bring in don't count, one the
 #      merge's author changed does, resolved to either side included; a round
 #      that then changes it clears it; a merge of another branch counts whole
@@ -194,6 +195,32 @@ START=$C1 child s2 s2.step-1 "$S1"
 START=$S2 child s2 s2.step-1-fix-1 "$U1"
 run s2
 eq "a round that starts from the unjudged content doesn't clear it: exit 1" 1 "$RC"
+at round-restores "$S2"
+START=$C1 child s4 s4.step-1 "$S1"
+V1=$(restore "$S1" tests/greet_test.sh)
+START=$S2 child s4 s4.step-1-fix-1 "$V1"
+run s4
+eq "a round that starts from it and ends at the judged content: exit 0" 0 "$RC"
+V2=$(restore "$S2" tests/greet_test.sh)
+START=$S2 child s4 s4.step-1-fix-1 "$V2"
+run s4
+eq "a round that starts from it, restores it and commits it again: exit 1" 1 "$RC"
+eq "the test it put back is named" "untested: tests/greet_test.sh" "$OUT"
+V3=$(restore "$S1" tests/greet_test.sh)
+V4=$(restore "$S2" tests/greet_test.sh)
+START=$V3 child s4 s4.step-1-fix-2 "$V4"
+run s4
+eq "a second round, started once it is restored, clears it: exit 0" 0 "$RC"
+at late-new "$S1"
+N1=$(edit tests/late_test.sh 'echo late')
+START=$C1 child s5 s5.step-1 "$S1"
+run s5
+eq "a test added after the count: exit 1" 1 "$RC"
+N2=$(git rm -q tests/late_test.sh && git commit -q -m "take it out" && git rev-parse HEAD)
+N3=$(restore "$N1" tests/late_test.sh)
+START=$N2 child s5 s5.step-1-fix-1 "$N3"
+run s5
+eq "taken out, then added again inside a fix round: exit 0" 0 "$RC"
 at deleted "$S1"
 git rm -q tests/greet_test.sh && git commit -q -m "drop a test"
 START=$C1 child s3 s3.step-1 "$S1"
@@ -250,6 +277,14 @@ Y=$(edit tests/greet_test.sh 'echo round')
 START=$X child res-both res-both.step-1-fix-1 "$Y"
 run res-both
 eq "a round from the resolved content doesn't clear it: exit 1" 1 "$RC"
+at res-again "$X"
+restore "$M1" tests/greet_test.sh > "$W/null"
+Y=$(restore "$X" tests/greet_test.sh)
+START=$C1 child res-again res-again.step-1 "$S1"
+START=$X child res-again res-again.step-1-fix-1 "$Y"
+run res-again
+eq "a round that passes through one side and ends at the resolved content: exit 1" 1 "$RC"
+git checkout -q res-both
 Y=$(restore "$M1" tests/greet_test.sh)
 rm -r "$STORE/res-both/res-both.step-1-fix-1"
 run res-both
