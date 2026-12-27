@@ -1418,8 +1418,10 @@ cmd_facts() {
     # An edited test, as opposed to one only added to: the shared classifier
     # over the same base, the same rules copy and, for a fix, the red's record,
     # so the floor, the hold and the review packet agree on which test was
-    # edited. A classification that fails counts every changed test as edited,
-    # so a failure can raise the floor and never lower it.
+    # edited; only a test edited since a panel judged it, which takes the
+    # verdict ledger to see, is left out here. A classification that fails
+    # counts every changed test as edited, so a failure can raise the floor and
+    # never lower it.
     if [ "$tests_changed" = true ]; then
         local rules_used="$WORK/rules"
         [ -s "$rules_used" ] || rules_used="$RULES_SHIPPED"

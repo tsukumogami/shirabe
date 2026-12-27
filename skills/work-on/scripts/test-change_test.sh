@@ -286,6 +286,33 @@ has "a deletion: held as due" "held: tests/other_test.sh due: no panel has judge
 has "the hold prints finding test-change/held" '"rule_id":"test-change/held"' "$OUT"
 eq "a hold leaves counted_head where the last pass put it" "$CLS_COUNTED" "$(cat "$STORE/$S/counted_head" 2>/dev/null)"
 
+# A test the run itself added, changed after a panel recorded: `added` against
+# the base whatever happens to it, so it is compared with what was judged.
+S=own
+start "$S"
+printf '#!/bin/sh\n[ 1 -eq 1 ]\n[ 2 -eq 2 ]\n' > tests/own_test.sh
+printf '#!/bin/sh\n[ 3 -eq 3 ]\n' > tests/gone_test.sh
+git add tests/own_test.sh tests/gone_test.sh && git commit -q -m "test: add two"
+jq -n --arg h "$(git rev-parse HEAD)" '{seats: {"scrutiny/completeness": {judged_at: $h}}}' > "$STORE/$S/verdict_ledger.json"
+run classify "$S"
+has "an own test as it was judged is added" "added	tests/own_test.sh	" "$OUT"
+printf '[ 4 -eq 4 ]\n' >> tests/own_test.sh
+git commit -q -am "test: only gains a line"
+run classify "$S"
+has "an own test that only gained a line since is added" "added	tests/own_test.sh	" "$OUT"
+printf '#!/bin/sh\n[ 1 -eq 1 ]\n' > tests/own_test.sh
+git rm -q tests/gone_test.sh
+git commit -q -am "test: lose lines"
+run classify "$S"
+has "an own test that lost a line since is edited" "edited	tests/own_test.sh	$(git rev-parse HEAD:tests/own_test.sh)" "$OUT"
+has "an own test deleted since is edited" "edited	tests/gone_test.sh	deleted" "$OUT"
+run status "$S"
+eq "an own test that lost a line: status exits 1" 1 "$RC"
+has "an own test that lost a line: held as due" "held: tests/own_test.sh due for scrutiny" "$OUT"
+jq -n --arg h "$(git rev-parse HEAD)" '{seats: {"scrutiny/completeness": {judged_at: $h}}}' > "$STORE/$S/verdict_ledger.json"
+run classify "$S"
+has "judged as it is now, it is added again" "added	tests/own_test.sh	" "$OUT"
+
 S=ren
 start "$S"
 git mv tests/greet_test.sh tests/hello_test.sh

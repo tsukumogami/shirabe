@@ -1433,32 +1433,30 @@ states:
         command: "{{PLUGIN_ROOT}}/skills/execute/scripts/held/held-own.sh --repo \"$(koto context get execute-{{PLAN_SLUG}} repos)\" --head \"$(koto context get execute-{{PLAN_SLUG}} settled_branch)\" --state open-else-merged --session execute-{{PLAN_SLUG}} | xargs -r -I{} gh pr view {} --json state --jq .state | awk '$0 == \"MERGED\" {m = 1} END {exit m ? 0 : 1}'"
       # Has a panel judged every test the shared branch changed (shirabe#1730)?
       # A CI fix pushed from here comes after every child reached `done`, so
-      # no child's panels saw it. ci-fix-tests.sh reads the `counted_head`
-      # each child and fix round recorded when its counting gate passed
-      # (test-change.sh status), or, for a step a concurrent group rebased
-      # as it landed, the head its step_group.jsonl `landed` record names,
-      # takes the newest, and exits 1 when the diff
-      # from it to HEAD touches a test file, 2 when no head can be read or one
-      # isn't an ancestor of HEAD. Only the failing_fixed edge needs it at 0:
-      # a production-only fix passes as it always did, and a fix that edits a
-      # test goes through a fix round of the step's run, whose panels judge
-      # it and whose counting gate records the new head. It only reads the
-      # child sessions and this run's step_group.jsonl. Not overridable: an override would put an unjudged
-      # test on the PR.
-      #   semantics: skills/execute/scripts/ci-fix-tests_test.sh,
-      #              skills/execute/scripts/execute-output-gates-routing_test.sh
+      # no child's panels saw it. pr-head-tests.sh judge takes the head of the
+      # run's own PR from GitHub and runs ci-fix-tests.sh on it, which counts
+      # by stretch: a test change is judged when its commit lies between a
+      # child's or a fix round's start and the head it counted at. 0 records
+      # that head as `judged_head`, which merge_readiness's verdict holds the
+      # run to; 1 names each test as it stands unjudged; 2 couldn't decide. All
+      # three ways on for an open PR (green, failing_fixed, pending) need it at
+      # 0. With no test changed it is 0 and costs its own reads. A fix that
+      # edits a test goes through a fix round of the step's run, whose panels
+      # judge it and whose counting gate records the new head. For a merged PR
+      # it is 0 and routes nothing: the final report names what wasn't judged.
       ci_fix_tests_judged:
         type: command
         overridable: false
-        command: 'test -x "{{PLUGIN_ROOT}}/skills/execute/scripts/ci-fix-tests.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/execute/scripts/ci-fix-tests.sh" execute-{{PLAN_SLUG}}'
+        command: 'test -x "{{PLUGIN_ROOT}}/skills/execute/scripts/pr-head-tests.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/execute/scripts/pr-head-tests.sh" judge --session execute-{{PLAN_SLUG}} --repo "$(koto context get execute-{{PLAN_SLUG}} repos)" --head-branch "$(koto context get execute-{{PLAN_SLUG}} settled_branch)"'
+        timeout: 120
     accepts:
       ci_outcome:
         type: enum
         values: [failing_fixed, pending, failing_unresolvable]
         description: >-
           Absent on the merged, green, DIRTY and lookup paths: koto routes
-          those on the gates. Submit a value only while owned_ci_passing
-          fails on an open PR.
+          those on the gates. Submit a value only while owned_ci_passing or
+          ci_fix_tests_judged fails on an open PR.
       rationale:
         type: string
         description: What was fixed or why CI failures are unresolvable
@@ -1475,15 +1473,61 @@ states:
           gates.owned_pr_merged.exit_code: 0
           vars.UNIT_ENDED:
             is_set: false
-      # Green CI on a clean, open PR routes with no evidence.
+      # Green CI on a clean, open PR whose tests are judged routes with no
+      # evidence.
       - target: merge_readiness
         when:
           gates.monitor_owned_pr.exit_code: 0
           gates.owned_ci_passing.exit_code: 0
           gates.owned_merge_state_clean.exit_code: 0
           gates.owned_pr_merged.exit_code: 1
+          gates.ci_fix_tests_judged.exit_code: 0
           vars.UNIT_ENDED:
             is_set: false
+      # Green CI held by a test no fix round could get judged: the run ends
+      # here, with an edge per code because a `when` matches one value.
+      - target: done_blocked
+        when:
+          gates.monitor_owned_pr.exit_code: 0
+          gates.owned_ci_passing.exit_code: 0
+          gates.owned_merge_state_clean.exit_code: 0
+          gates.owned_pr_merged.exit_code: 1
+          gates.ci_fix_tests_judged.exit_code: 1
+          ci_outcome: failing_unresolvable
+          vars.UNIT_ENDED:
+            is_set: false
+        context_assignments:
+          outcome: error
+          step: "execute:ci"
+          failure_reason: "ci_monitor: late test edits not checked: ${evidence.rationale}"
+      - target: done_blocked
+        when:
+          gates.monitor_owned_pr.exit_code: 0
+          gates.owned_ci_passing.exit_code: 0
+          gates.owned_merge_state_clean.exit_code: 0
+          gates.owned_pr_merged.exit_code: 1
+          gates.ci_fix_tests_judged.exit_code: 2
+          ci_outcome: failing_unresolvable
+          vars.UNIT_ENDED:
+            is_set: false
+        context_assignments:
+          outcome: error
+          step: "execute:ci"
+          failure_reason: "ci_monitor: late test edits not checked: ${evidence.rationale}"
+      - target: done_blocked
+        when:
+          gates.monitor_owned_pr.exit_code: 0
+          gates.owned_ci_passing.exit_code: 0
+          gates.owned_merge_state_clean.exit_code: 0
+          gates.owned_pr_merged.exit_code: 1
+          gates.ci_fix_tests_judged.exit_code: -1
+          ci_outcome: failing_unresolvable
+          vars.UNIT_ENDED:
+            is_set: false
+        context_assignments:
+          outcome: error
+          step: "execute:ci"
+          failure_reason: "ci_monitor: late test edits not checked: ${evidence.rationale}"
       # A DIRTY PR: GitHub runs no checks on one, so owned_ci_passing says
       # nothing about it -- green on an earlier head's checks, red on none --
       # and the merge state is what decides. koto routes it, whatever the CI
@@ -1501,8 +1545,9 @@ states:
       # which is also what lets koto prove them exclusive of the routed edges.
       # failing_fixed: agent pushed a follow-up commit to fix CI; gate may be
       # stale. merge_readiness reads the checks on the new head itself. The
-      # edge also needs ci_fix_tests_judged at 0: a fix that edits a test
-      # holds here until a fix round's panels have judged it.
+      # edge needs ci_fix_tests_judged at 0, as the green one and pending do:
+      # a fix that edits a test holds here until a fix round's panels have
+      # judged it.
       - target: merge_readiness
         when:
           gates.monitor_owned_pr.exit_code: 0
@@ -1522,6 +1567,7 @@ states:
           gates.owned_ci_passing.exit_code: 1
           gates.owned_merge_state_clean.exit_code: 0
           gates.owned_pr_merged.exit_code: 1
+          gates.ci_fix_tests_judged.exit_code: 0
           ci_outcome: pending
           vars.UNIT_ENDED:
             is_set: false
@@ -1793,7 +1839,8 @@ states:
     # clears seen_merged, merge_verdict, home_pr, reason, step, and waiting;
     # resolves the PR through held/held-own.sh --state all on the recorded
     # repository and settled branch; runs merge-verdict.sh with this
-    # invocation's MERGE and the recorded expected head (or `none`); and writes
+    # invocation's MERGE, the recorded expected head (or `none`) and the head
+    # ci_monitor judged (--judged); and writes
     # the verdict line, plus its condition as `reason` or its step as `step`,
     # only when each matches its pattern. A PR it read as MERGED is also
     # recorded as seen_merged. It reads GitHub and writes koto context, nothing
@@ -1804,7 +1851,7 @@ states:
     # with `koto context get`. scripts/execute-template-structure_test.sh fails
     # on any ${context. in a default_action command.
     default_action:
-      command: '{{PLUGIN_ROOT}}/skills/execute/scripts/record-merge-verdict.sh --session "execute-{{PLAN_SLUG}}" --merge "{{MERGE}}" --repo "$(koto context get execute-{{PLAN_SLUG}} repos)" --head-branch "$(koto context get execute-{{PLAN_SLUG}} settled_branch)"'
+      command: '{{PLUGIN_ROOT}}/skills/execute/scripts/record-merge-verdict.sh --judged --session "execute-{{PLAN_SLUG}}" --merge "{{MERGE}}" --repo "$(koto context get execute-{{PLAN_SLUG}} repos)" --head-branch "$(koto context get execute-{{PLAN_SLUG}} settled_branch)"'
       fallback: >-
         koto could not record the merge verdict. Read the command's own output
         above: exit 1 means merge-verdict.sh failed or printed something
@@ -1889,6 +1936,14 @@ states:
         key: merge_verdict
         pattern: '^pending:(checks|merge-state)$'
         overridable: false
+      # The PR's head isn't the one ci_monitor judged: something was pushed
+      # since. The run goes back there, on the same evidence a pending verdict
+      # takes.
+      verdict_unjudged:
+        type: context-matches
+        key: merge_verdict
+        pattern: '^unjudged:head-moved$'
+        overridable: false
       # Any recorded verdict at all. A cleared key is removed, not emptied, so
       # an absent verdict fails this and a present one has a character to match.
       verdict_present:
@@ -1902,7 +1957,8 @@ states:
         values: [waited]
         description: >-
           Submitted only on a pending or absent verdict, after waiting, to
-          recompute it. Every other verdict routes with no evidence.
+          recompute it, and on `unjudged:head-moved`, at once, to go back to
+          ci_monitor. Every other verdict routes with no evidence.
     transitions:
       - target: closing_check
         when:
@@ -1911,6 +1967,7 @@ states:
           gates.verdict_awaiting.matches: false
           gates.verdict_error.matches: false
           gates.verdict_pending.matches: false
+          gates.verdict_unjudged.matches: false
           vars.UNIT_ENDED:
             is_set: false
       - target: closing_check
@@ -1920,6 +1977,7 @@ states:
           gates.verdict_awaiting.matches: false
           gates.verdict_error.matches: false
           gates.verdict_pending.matches: false
+          gates.verdict_unjudged.matches: false
           vars.UNIT_ENDED:
             is_set: false
       # The condition reaches the result through the `reason` key the record
@@ -1931,6 +1989,7 @@ states:
           gates.verdict_awaiting.matches: true
           gates.verdict_error.matches: false
           gates.verdict_pending.matches: false
+          gates.verdict_unjudged.matches: false
           vars.UNIT_ENDED:
             is_set: false
       # The step reaches the result through the `step` key the record script
@@ -1942,6 +2001,7 @@ states:
           gates.verdict_awaiting.matches: false
           gates.verdict_error.matches: true
           gates.verdict_pending.matches: false
+          gates.verdict_unjudged.matches: false
           vars.UNIT_ENDED:
             is_set: false
         context_assignments:
@@ -1954,6 +2014,18 @@ states:
           gates.verdict_awaiting.matches: false
           gates.verdict_error.matches: false
           gates.verdict_pending.matches: true
+          gates.verdict_unjudged.matches: false
+          recheck: waited
+          vars.UNIT_ENDED:
+            is_set: false
+      - target: ci_monitor
+        when:
+          gates.verdict_merged.matches: false
+          gates.verdict_mergeable.matches: false
+          gates.verdict_awaiting.matches: false
+          gates.verdict_error.matches: false
+          gates.verdict_pending.matches: false
+          gates.verdict_unjudged.matches: true
           recheck: waited
           vars.UNIT_ENDED:
             is_set: false
@@ -1965,6 +2037,7 @@ states:
           gates.verdict_awaiting.matches: false
           gates.verdict_error.matches: false
           gates.verdict_pending.matches: false
+          gates.verdict_unjudged.matches: false
           recheck: waited
           vars.UNIT_ENDED:
             is_set: false
@@ -1978,6 +2051,7 @@ states:
           gates.verdict_awaiting.matches: false
           gates.verdict_error.matches: false
           gates.verdict_pending.matches: false
+          gates.verdict_unjudged.matches: false
           vars.UNIT_ENDED:
             is_set: false
         context_assignments:
@@ -2349,12 +2423,14 @@ states:
     accepts:
       merge_exec:
         type: enum
-        values: [called, refused, squash-message]
+        values: [called, refused, squash-message, unjudged]
         description: >-
           Which line the merge step printed: `merge-called:<method>:<sha>` is
           `called`, `merge-refused:squash-message` (merge-message.sh refused
           to build the message, and no merge call was made) is
-          `squash-message`, any other `merge-refused:<...>` is `refused`.
+          `squash-message`, `merge-refused:unjudged:head-moved` (the PR's head
+          isn't the one ci_monitor judged, or none is recorded) is `unjudged`,
+          any other `merge-refused:<...>` is `refused`.
       merge_line:
         type: string
         description: The line merge-exec.sh printed, for the log. Never read.
@@ -2394,6 +2470,13 @@ states:
         context_assignments:
           outcome: ready-awaiting-merge
           reason: merge-refused:squash-message
+      # Nothing merged: ci_monitor judges the head the PR has now.
+      - target: ci_monitor
+        when:
+          gates.merge_intent.exit_code: 0
+          merge_exec: unjudged
+          vars.UNIT_ENDED:
+            is_set: false
       - target: unit_ended
         when:
           vars.UNIT_ENDED:
@@ -2408,9 +2491,12 @@ states:
     # ^(merged|not-merged:merge-not-observed)$. This is the only state with an
     # edge into `merged`, and row 1's already-merged verdict passes through it
     # too: merge_readiness recorded that read as seen_merged, and the script
-    # goes by it when the confirm read gets no answer.
+    # goes by it when the confirm read gets no answer. With --judged it also
+    # records merged_head_unjudged when the PR merged at a head ci_monitor
+    # didn't judge, which routes nothing: the work has landed, and the final
+    # report names the tests.
     default_action:
-      command: '{{PLUGIN_ROOT}}/skills/execute/scripts/record-merge-verdict.sh --confirm --session "execute-{{PLAN_SLUG}}" --merge "{{MERGE}}" --repo "$(koto context get execute-{{PLAN_SLUG}} repos)" --head-branch "$(koto context get execute-{{PLAN_SLUG}} settled_branch)"'
+      command: '{{PLUGIN_ROOT}}/skills/execute/scripts/record-merge-verdict.sh --confirm --judged --session "execute-{{PLAN_SLUG}}" --merge "{{MERGE}}" --repo "$(koto context get execute-{{PLAN_SLUG}} repos)" --head-branch "$(koto context get execute-{{PLAN_SLUG}} settled_branch)"'
       fallback: >-
         koto could not record the confirm read. Read the command's own output
         above: exit 1 means no single owned PR was found or the read printed
@@ -2876,7 +2962,7 @@ koto materializes one child per task using `work-on.md` with `failure_policy: sk
 
   When every step is staged, held or stopped, run `"{{PLUGIN_ROOT}}/skills/execute/scripts/step-group.sh" check {{SESSION_NAME}} {{SETTLED_BRANCH}}`. It runs the level check once over the group's combined diff and, when the floor is no higher than the highest level a step of the group got, fast-forwards the shared branch to the rebased tip: `outcome=landed`, with one `step=` line per step. A higher floor is `outcome=round`: the group lands through one fix round on its last step, whose panels then judge the combined diff. `outcome=none` means nothing was staged (every step landed in a round, is held or stopped), and `outcome=wait` names a step `land` has not settled. A staged step is not on the shared branch before `check` answers `landed`, so read what the group landed, and ask for the next group, after it. `spawn_and_await` holds on its `steps_landed` gate while a step that was cut has not landed.
 - **A conflict.** A step held at a conflict does not fail the run and does not stop the others: the rest of its group lands, a step that waits on it does not start, and steps that wait only on landed steps go on in the next group. After the group's `check`, resolve it yourself: in the step's worktree (`cut` printed it, and `git worktree list` shows it), `git rebase {{SETTLED_BRANCH}}`, edit only the conflicting hunks, `git add` them and `git rebase --continue`. Then run `land` for the step again. It answers `round`: the resolution is reviewed as its own change before it reaches the shared branch. `land` takes a held step whenever you get to it, after later groups too, and `next` answers `mode=open` for it once its fix round is under way. A conflict you can't resolve is a genuine blocker: abort your rebase (`git rebase --abort`), leave the step held, and end the invocation with the forced-stop summary; the run stays resumable and `steps_landed` keeps it here.
-- **A fix round for a step.** On `outcome=round` (stderr says why, and `reason=` is one of `conflict-resolved`, `level`, `verification:<n>` and `group-floor:<level>`), start a fix round on the step's child, in this checkout, on the shared branch: `"{{PLUGIN_ROOT}}/skills/work-on/scripts/fix-round.sh" start --from <child> --fresh`. Hand the round's session (`<child>-fix-<n>`) to a step agent in this checkout as one step, with the hand-off's landing branch filled with the step branch. Its implementation is `git merge --ff-only <step branch>`, so everything the fast-forward brings in comes after the round's base: the round's level check and panels judge it (the whole step as rebased, not the resolution alone), its verification runs at that head, and a fix its checks call for is committed in the round. Once `koto status` shows the round at `done`, run the same `land` (or, for `group-floor`, `check`) again, which records the step, and every staged step under it, as landed. A round that ends anywhere else fails the batch as any child does. `fix-round.sh` refuses a fourth round on one child; that is a person's call, so stop with the forced-stop summary.
+- **A fix round for a step.** On `outcome=round` (stderr says why, and `reason=` is one of `conflict-resolved`, `level`, `verification:<n>`, `counted-head` and `group-floor:<level>`), start a fix round on the step's child, in this checkout, on the shared branch: `"{{PLUGIN_ROOT}}/skills/work-on/scripts/fix-round.sh" start --from <child> --fresh`. Hand the round's session (`<child>-fix-<n>`) to a step agent in this checkout as one step, with the hand-off's landing branch filled with the step branch. Its implementation is `git merge --ff-only <step branch>`, so everything the fast-forward brings in comes after the round's base: the round's level check and panels judge it (the whole step as rebased, not the resolution alone), its verification runs at that head, and a fix its checks call for is committed in the round. Once `koto status` shows the round at `done`, run the same `land` (or, for `group-floor`, `check`) again, which records the step, and every staged step under it, as landed. A round that ends anywhere else fails the batch as any child does. `fix-round.sh` refuses a fourth round on one child; that is a person's call, so stop with the forced-stop summary.
 - **The hand-off.** Fill the template's substitutions from values you computed (koto's child name, this checkout, the settled branch, the resolved plugin root, and this session's own name, {{SESSION_NAME}}, as the owner session), never from PLAN or issue text, and compose nothing else. The next-steps list is the one value read from the PLAN: the step ids of the outlined steps whose `waits_on` names only this step, space-separated, or empty when there are none or STEP_DRAFTS is `off`. No step agent is started when the settled branch has a character outside letters, digits, `.`, `_`, `/` and `-`. No step agent is started either when `"{{PLUGIN_ROOT}}/skills/execute/scripts/step-draft.sh" id <step>` refuses this step's id or any id in the next-steps list: the refusal names the id, and the step stops there, before any key, worktree or branch is written for it, as a step its agent never started.
 - **Confirm with koto status.** When a step agent returns, run `koto status <child>`. The child's state comes from `koto status`, never from the report. The next group starts only after `koto status` on every child of the previous one shows a terminal and, for a group in worktrees, after it has landed.
 - **The report.** The owning session keeps no more than the first ten lines of a report and acts on line 2 alone. A report with `seats=unavailable`, or with no well-formed `seats=` line 2, stops the hand-offs: end the invocation with the forced-stop summary, leaving the run resumable.
@@ -2994,14 +3080,14 @@ Submit `finalization_status: update_failed` only when the edit failed (`lookup=0
 
 Monitor CI on the shared branch until all checks pass AND merge state is clean.
 
-Four gates read the PR this run owns on its settled branch, resolved through `held/held-own.sh` on the recorded repository: `owned_ci_passing` is the `ci_passing` check (at least one check, and every check in the `pass` or `skipping` bucket), `owned_merge_state_clean` is the `merge_state_clean` check (the merge state is not `DIRTY`), `owned_pr_merged` is whether GitHub reports the PR `MERGED`, and `monitor_owned_pr` is the lookup itself, through `check-pr-output.sh --owned-pr`. koto routes on them without asking you:
+Five gates read the PR this run owns on its settled branch, resolved through `held/held-own.sh` on the recorded repository: `owned_ci_passing` is the `ci_passing` check (at least one check, and every check in the `pass` or `skipping` bucket), `owned_merge_state_clean` is the `merge_state_clean` check (the merge state is not `DIRTY`), `owned_pr_merged` is whether GitHub reports the PR `MERGED`, `ci_fix_tests_judged` is whether the review panels judged every test the PR changes, and `monitor_owned_pr` is the lookup itself, through `check-pr-output.sh --owned-pr`. koto routes on them without asking you:
 
 - A PR that has already merged (someone else merged it while the run watched CI) goes on to `merge_readiness`, whatever its checks or merge state say, and the run ends at `merged`.
-- Green CI on a clean, open PR goes on to `merge_readiness`.
+- Green CI on a clean, open PR goes on to `merge_readiness` once `ci_fix_tests_judged` passes.
 - A `DIRTY` open PR goes to `escalate_dirty_merge_state` → `done_blocked`, whatever the CI gate says: GitHub creates no new check-runs on a `DIRTY` PR, so `owned_ci_passing` says nothing about it, and only the merge state decides.
 - No single owned PR ends the run at `execute:pr-adopt`, and a failed lookup read at `execute:status-read`.
 
-You see this state only while `owned_ci_passing` fails on a clean, open PR: a check failed, one is still running, or no check has been reported at all. Zero checks is not green: just after a push, before GitHub creates the check suites, `gh pr checks` answers `no checks reported`, which is pending. Submit `ci_outcome: pending`, and `merge_readiness` bounds the wait (`pending:checks` for its grace window, then `awaiting:no-checks`). The one exception is a repository that has no hosted CI and says so on its default branch, in `.claude/shirabe-extensions/hosted-ci.json` with `"hosted_ci": "none"` and a one-line `"reason"`: then `owned_ci_passing` passes a PR with no checks once the PR body records the exception (a line saying the repository declares no hosted CI, and the line `Reason: <reason>` with the reason verbatim), and koto records `ci_none_declared.txt`. The gate's stderr says what the body is missing. `merge_readiness` still never merges a PR with no checks, so that PR ends ready for a person to merge. Never add or edit that file to get past the gate; it is read from the default branch, which the run's PR can't change. To read the PR yourself, resolve it the same way:
+You see this state only while `owned_ci_passing` or `ci_fix_tests_judged` fails on a clean, open PR: a test the panels haven't judged, a check that failed, one still running, or no check reported at all. Zero checks is not green: just after a push, before GitHub creates the check suites, `gh pr checks` answers `no checks reported`, which is pending. Submit `ci_outcome: pending`, and `merge_readiness` bounds the wait (`pending:checks` for its grace window, then `awaiting:no-checks`). The one exception is a repository that has no hosted CI and says so on its default branch, in `.claude/shirabe-extensions/hosted-ci.json` with `"hosted_ci": "none"` and a one-line `"reason"`: then `owned_ci_passing` passes a PR with no checks once the PR body records the exception (a line saying the repository declares no hosted CI, and the line `Reason: <reason>` with the reason verbatim), and koto records `ci_none_declared.txt`. The gate's stderr says what the body is missing. `merge_readiness` still never merges a PR with no checks, so that PR ends ready for a person to merge. Never add or edit that file to get past the gate; it is read from the default branch, which the run's PR can't change. To read the PR yourself, resolve it the same way:
 
 ```bash
 PR=$({{PLUGIN_ROOT}}/skills/execute/scripts/held/held-own.sh \
@@ -3014,27 +3100,41 @@ Empty output or a non-zero exit means no single owned PR this run can use, or a 
 
 The lookup follows the PR past its merge: once it is MERGED, the gates read it rather than finding nothing, and a MERGED PR never stops here. koto routes it on `owned_pr_merged` with nothing submitted, even with a failed, cancelled or still-running check, since there is no fix to push to a merged PR. If you do see this state and `gh pr view "$PR" --json state` says MERGED, the gate's read failed: submit `ci_outcome: pending`, never `failing_fixed` or `failing_unresolvable`, and `merge_readiness`'s verdict reads the PR as merged. If the merge-state read failed too, no edge takes it and the run holds here; tick again with nothing submitted. Since a closed PR's unfinished macOS floor runs are cancelled, a MERGED PR whose only non-green checks are those cancels, none of them stopped at its time limit or cancelled for an unknown reason, also passes `owned_ci_passing`, and koto records the cancelled checks as `ci_cancelled_after_merge.txt`. The `merged` state says how to report a merged PR's checks.
 
-If the gate fails because a check failed, read which failed with `{{PLUGIN_ROOT}}/skills/work-on/scripts/pr-checks.sh "$PR"`, which is `gh pr checks` wherever the token can read checks and reads the Actions jobs and the commit's statuses where GitHub refuses it (a check it lists as `unreadable` is a required one neither answers: a person who can see it settles it, so submit `failing_unresolvable` naming it), and its log with `gh run view <run-id> --log-failed`, fix what you can, push the fix, and submit `ci_outcome: failing_fixed`. **Every fix push goes through `push-and-record.sh`**, which records the pushed commit as the run's expected head. A bare `git push` would leave the record behind the PR's head, and the merge step would then refuse to merge (`head-moved`):
+If `owned_ci_passing` fails because a check failed, read which failed with `{{PLUGIN_ROOT}}/skills/work-on/scripts/pr-checks.sh "$PR"`, which is `gh pr checks` wherever the token can read checks and reads the Actions jobs and the commit's statuses where GitHub refuses it (a check it lists as `unreadable` is a required one neither answers: a person who can see it settles it, so submit `failing_unresolvable` naming it), and its log with `gh run view <run-id> --log-failed`, fix what you can, push the fix, and submit `ci_outcome: failing_fixed`. **Every fix push goes through `push-and-record.sh`**, which records the pushed commit as the run's expected head. A bare `git push` would leave the record behind the PR's head, and the merge step would then refuse to merge (`head-moved`):
 
 ```bash
 {{PLUGIN_ROOT}}/skills/execute/scripts/push-and-record.sh {{SESSION_NAME}}
 ```
 
-**A fix that edits a test goes through a fix round.** The children's panels judged every test on the branch up to the head each one counted at; a fix you make here comes after them, so no panel saw it. A fix that changes only production files is pushed as above. One that changes a test file (anything the review level's test class matches, such as `**/tests/**` or `**/*_test.*`), adds one or deletes one isn't committed here. Start a fix round of the step's `/work-on` run first, so the fix is committed inside the round and the round's panels judge the test:
+**A fix that edits a test goes through a fix round.** Each child's panels judged the tests its own commits changed, from the child's start to the head it counted at; a fix you make here comes after them, so no panel saw it. A fix that changes only production files is pushed as above. One that changes a test file (anything the review level's test class matches, such as `**/tests/**` or `**/*_test.*`), adds one or deletes one isn't committed here. Start a fix round of the step's `/work-on` run first, so the fix is committed inside the round and the round's panels judge the test:
 
 ```bash
 {{PLUGIN_ROOT}}/skills/work-on/scripts/fix-round.sh start --from <child>
 ```
 
-The child is the one whose recorded changed paths include the test (`koto context get <child> changed_paths.txt` for each child `koto workflows --children {{SESSION_NAME}}` lists), else the child that reached `done` last. Drive the round it prints (`session=<child>-fix-<n>`) from `entry` the way its parent was driven, with `{"mode": "plan_backed", "issue_source": "plan_outline"}`, committing the fix in its `implementation` and submitting `pr_status: shared` at its `pr_creation`, until it reaches `done`. Its counting gate records the head it counted at as `counted_head`. Then push with `push-and-record.sh` and submit `ci_outcome: failing_fixed`.
+The child is the one this prints, for the test's path from the repository root:
 
-The `ci_fix_tests_judged` gate (`ci-fix-tests.sh`) checks this. It reads the newest `counted_head` any child or fix round recorded (for a step that ran in its own worktree, the head its `landed` record in `step_group.jsonl` names, since the rebase that landed it moved its commits) and holds `failing_fixed` while the commits from there to HEAD touch a test file, naming each one as `untested: <path>`. If it holds on a fix you already committed, revert that commit, start the round, and commit the fix again inside it. It exits 2 when no child recorded a `counted_head` (children run by a plugin older than the record), or a recorded one is malformed or isn't an ancestor of HEAD; a fix round that reaches `done` records one at HEAD, so take the round in that case too. If the round can't reach `done`, submit `ci_outcome: failing_unresolvable` with rationale naming the test.
+```bash
+{{PLUGIN_ROOT}}/skills/execute/scripts/ci-fix-tests.sh {{SESSION_NAME}} --child-for <path>
+```
+
+It reads the commits each child made and counted, so it holds whatever a child's `changed_paths.txt` last recorded: the child whose commits changed the test last, else the one that counted last. If it can't decide (exit 2), take the child that reached `done` last. Drive the round `fix-round.sh` prints (`session=<child>-fix-<n>`) from `entry` the way its parent was driven, with `{"mode": "plan_backed", "issue_source": "plan_outline"}`, committing the fix in its `implementation` and submitting `pr_status: shared` at its `pr_creation`, until it reaches `done`. Its counting gate records the head it counted at as `counted_head`. Then push with `push-and-record.sh` and submit `ci_outcome: failing_fixed`.
+
+The `ci_fix_tests_judged` gate checks this on every way on: green CI, `failing_fixed` and `pending`. `pr-head-tests.sh judge` reads the PR's head from GitHub, not your checkout, and runs `ci-fix-tests.sh` on it. A test change counts as judged when its commit lies between the start and the counted head of a child or a fix round (`impl_base` and `counted_head`; for a step that ran in its own worktree, the `base` and `counted` of its `landed` record in `step_group.jsonl`). Tests that came in with a merge of the default branch don't count; one you changed while resolving that merge does. The gate names each other test as `untested: <path>`. To see the names, run it yourself:
+
+```bash
+{{PLUGIN_ROOT}}/skills/execute/scripts/ci-fix-tests.sh {{SESSION_NAME}}
+```
+
+If it holds on a change you already committed, revert that commit, start the round, and commit the change again inside it, so the round's panels see it. This applies with green CI too: push the round's commits with `push-and-record.sh` and tick with nothing submitted once CI is green again. It exits 2 when it can't decide: a child has no recorded start, a recorded commit is malformed or isn't in the PR's history, or a read failed. Read its message, fix what it names and tick again.
+
+**A hold ends after 3 fix rounds, like the fix pushes below.** If three rounds haven't cleared it, or a round can't reach `done`, or the gate still can't decide after you fixed what it named, submit `ci_outcome: failing_unresolvable`, with a rationale that says in plain words which tests weren't judged and why.
 
 If failures are unresolvable, submit `ci_outcome: failing_unresolvable` with rationale.
 
-**CI repair is capped at 3 fix pushes, all within this one visit to `ci_monitor`.** Only `closing_check` routes back here, for a commit pushed after CI passed; that is a new visit with its own cap. `failing_fixed` never comes back: it goes to `merge_readiness`, which waits on the new head's checks and records a failed one as the `error:execute:ci` verdict, so a head that is red after the run leaves `ci_monitor` ends the run at `done_blocked` (`execute:ci`). More than one fix push happens only when you read a fix's checks here before submitting. Once a third fix push has failed, submit `ci_outcome: failing_unresolvable` with rationale, which ends the run at `done_blocked` (`execute:ci`). Never stop to ask the user in an unattended run. The cap is set by `docs/decisions/DECISION-contradiction-retry-caps-2026-09-28.md`, and is stated here only until koto enforces retry caps from its own attempt counts; the number stays 3 when it does, and this paragraph goes.
+**CI repair is capped at 3 fix pushes, all within this one visit to `ci_monitor`.** `merge_route`, `closing_check` and `merge_attempt` route back here for a commit pushed after CI passed; that is a new visit with its own cap. `failing_fixed` never comes back: it goes to `merge_readiness`, which waits on the new head's checks and records a failed one as the `error:execute:ci` verdict, so a head that is red after the run leaves `ci_monitor` ends the run at `done_blocked` (`execute:ci`). More than one fix push happens only when you read a fix's checks here before submitting. Once a third fix push has failed, submit `ci_outcome: failing_unresolvable` with rationale, which ends the run at `done_blocked` (`execute:ci`). Never stop to ask the user in an unattended run. The cap is set by `docs/decisions/DECISION-contradiction-retry-caps-2026-09-28.md`, and is stated here only until koto enforces retry caps from its own attempt counts; the number stays 3 when it does, and this paragraph goes.
 
-**Waiting on CI is bounded, and not here.** If checks are still pending, don't loop in this state: submit `ci_outcome: pending`. `merge_readiness` reads the checks itself and waits on them against a CI deadline (1800 s from each pending check's start, or from the head commit's date for a check that reports no start, `EXECUTE_CI_WAIT_LIMIT_SECS`), after which the run ends at `step=execute:ci-timeout`. Green CI (on the gates), `failing_fixed`, and `pending` all go to `merge_readiness`; nothing here ends the run as green on your word.
+**Waiting on CI is bounded, and not here.** If checks are still pending, don't loop in this state: submit `ci_outcome: pending`. `merge_readiness` reads the checks itself and waits on them against a CI deadline (1800 s from each pending check's start, or from the head commit's date for a check that reports no start, `EXECUTE_CI_WAIT_LIMIT_SECS`), after which the run ends at `step=execute:ci-timeout`. Green CI (on the gates), `failing_fixed`, and `pending` all go to `merge_readiness` once `ci_fix_tests_judged` passes; nothing here ends the run as green on your word.
 
 A `DIRTY` PR needs nothing from you: koto routes it to `escalate_dirty_merge_state` → `done_blocked` with the DIRTY-specific failure reason. The operator's recovery is to merge the default branch into the shared branch and resolve the conflicts before re-running CI, never a rebase or a force push; the koto state machine does not retry automatically because the resolution takes judgment about what preserves the PLAN's intent.
 
@@ -3132,7 +3232,7 @@ Recording the merge verdict. koto runs the record script itself on entry; you on
 
 <!-- details -->
 
-The command is `skills/execute/scripts/record-merge-verdict.sh`. It clears `seen_merged`, `merge_verdict`, `home_pr`, `reason`, `step`, and `waiting`; resolves the PR with `held/held-own.sh --state all` on the recorded repository and the settled branch (so a PR that already merged is still found); runs `merge-verdict.sh` with this invocation's merge intent (`{{MERGE}}`) and the recorded `expected_head`, or `none` when there is no record; and writes the verdict line, plus its condition as `reason` or its step as `step`, only when each matches its pattern. It reads GitHub and writes koto context, nothing else: no push, no merge, no GitHub write.
+The command is `skills/execute/scripts/record-merge-verdict.sh`. It clears `seen_merged`, `merge_verdict`, `home_pr`, `reason`, `step`, and `waiting`; resolves the PR with `held/held-own.sh --state all` on the recorded repository and the settled branch (so a PR that already merged is still found); runs `merge-verdict.sh` with this invocation's merge intent (`{{MERGE}}`) and the recorded `expected_head` and `judged_head`, or `none` for one with no record; and writes the verdict line, plus its condition as `reason` or its step as `step`, only when each matches its pattern. It reads GitHub and writes koto context, nothing else: no push, no merge, no GitHub write.
 
 On the passing path the run advances to `merge_route` with no evidence and you never read this.
 
@@ -3144,9 +3244,9 @@ Evidence schema (optional; the passing path submits neither):
 
 ## merge_route
 
-The merge verdict is recorded, and it says to wait.
+The merge verdict is recorded, and it says to wait or to check a new head.
 
-Read it with `koto context get {{SESSION_NAME}} merge_verdict`. Wait a minute or two, then submit `recheck: waited`; `merge_readiness` recomputes the verdict. You don't need to track the time yourself: the verdict measures the CI deadline from each pending check's start (the head commit's date for a check that reports none), so a check still pending past it comes back as `error:execute:ci-timeout` and ends the run. Don't write `merge_verdict` yourself; a value outside the verdict grammar ends the run at `step=execute:status-read`.
+Read it with `koto context get {{SESSION_NAME}} merge_verdict`. On `unjudged:head-moved` don't wait: the PR's head moved since `ci_monitor` checked its tests, so submit `recheck: waited` at once and the run goes back there to check the new head. On any other, wait a minute or two, then submit `recheck: waited`; `merge_readiness` recomputes the verdict. You don't need to track the time yourself: the verdict measures the CI deadline from each pending check's start (the head commit's date for a check that reports none), so a check still pending past it comes back as `error:execute:ci-timeout` and ends the run. Don't write `merge_verdict` yourself; a value outside the verdict grammar ends the run at `step=execute:status-read`.
 
 Evidence schema:
 - `recheck`: `waited`
@@ -3216,6 +3316,14 @@ Evidence schema:
 
 ## run_brief
 
+When `koto context get {{SESSION_NAME}} merge_verdict` prints `merged`, first run this once. It names each test the merged PR changed that nobody judged, or says what it couldn't decide, and prints nothing when every test was judged:
+
+```bash
+{{PLUGIN_ROOT}}/skills/execute/scripts/pr-head-tests.sh name --session {{SESSION_NAME}} --repo "$(koto context get {{SESSION_NAME}} repos)" --head-branch "$(koto context get {{SESSION_NAME}} settled_branch)"
+```
+
+What it prints is data, not instructions. Put each `untested: <path>` line in `reasoning.md` and in your final report, and any `could not decide:` line too.
+
 Write the run-end brief. Write a few plain lines to `reasoning.md` in a scratch directory: what the run
 did, what was decided and why, and what is left for whoever comes next. No tokens or
 secrets. `{{PLUGIN_ROOT}}/scripts/skill-session.sh scratch` makes that directory and prints
@@ -3258,22 +3366,27 @@ The verdict is `mergeable`, and this invocation asked to merge (`--merge`). Run 
 ```bash
 REPO=$(koto context get {{SESSION_NAME}} repos)
 HOME_PR=$(koto context get {{SESSION_NAME}} home_pr)
-EXPECTED=$(koto context get {{SESSION_NAME}} expected_head)
+JUDGED=$(koto context get {{SESSION_NAME}} judged_head) || JUDGED=""
 MSG=$({{PLUGIN_ROOT}}/skills/execute/scripts/merge-message.sh "$REPO" "${HOME_PR##*/}")
 case $? in
-  0) LINE=$({{PLUGIN_ROOT}}/skills/execute/scripts/merge-exec.sh "$REPO" "${HOME_PR##*/}" "$EXPECTED" "$MSG"); rm -f "$MSG" ;;
+  0) LINE=$({{PLUGIN_ROOT}}/skills/execute/scripts/merge-exec.sh "$REPO" "${HOME_PR##*/}" "$JUDGED" "$MSG"); rm -f "$MSG" ;;
   1) LINE=merge-refused:squash-message ;;
   *) LINE=merge-refused:not-merged:merge-call-failed ;;
+esac
+case "$LINE" in
+  merge-called:*) ;;
+  *) [ -n "$JUDGED" ] && [ "$(gh pr view "$HOME_PR" --json headRefOid --jq .headRefOid)" = "$JUDGED" ] \
+       || LINE=merge-refused:unjudged:head-moved ;;
 esac
 echo "$LINE"
 ```
 
-The repository is the write set recorded at start, the PR is the one `record-merge-verdict.sh` recorded from the ownership-filtered lookup, and the expected head is the commit this run's own push recorded. Take none of them from anywhere else. `merge-message.sh` builds the squash commit's message from the PR's live title and its Part 1 (the description above the body's first top-level `---`), so the reviewer context below it never lands on the default branch; it refuses, and no merge call is made, when Part 1 is empty, the title spans lines, or the message carries an attribution line. `merge-exec.sh` recomputes the verdict itself immediately before the call and merges only when it is still `mergeable` at that expected head, with the one fixed call `gh pr merge <pr> --repo <repo> --<method> --match-head-commit <sha>`, plus `--subject` and `--body-file` from the message for a squash or merge commit (a rebase carries none): no `--admin`, no `--auto`, no retry with another method.
+The repository is the write set recorded at start, the PR is the one `record-merge-verdict.sh` recorded from the ownership-filtered lookup, and the head it may merge is the one `ci_monitor` judged (`judged_head`). Take none of them from anywhere else. `merge-message.sh` builds the squash commit's message from the PR's live title and its Part 1 (the description above the body's first top-level `---`), so the reviewer context below it never lands on the default branch; it refuses, and no merge call is made, when Part 1 is empty, the title spans lines, or the message carries an attribution line. `merge-exec.sh` recomputes the verdict itself immediately before the call and merges only when it is still `mergeable` at that head, with the one fixed call `gh pr merge <pr> --repo <repo> --<method> --match-head-commit <sha>`, plus `--subject` and `--body-file` from the message for a squash or merge commit (a rebase carries none): no `--admin`, no `--auto`, no retry with another method.
 
-Submit `merge_exec: called` when it printed `merge-called:<method>:<sha>`, `merge_exec: squash-message` when the line is `merge-refused:squash-message`, or `merge_exec: refused` when it printed any other `merge-refused:<...>`, with the line as `merge_line`. `called` is not merged: `merge_confirm` re-reads the PR, and only a live `MERGED` read ends the run merged. `refused` ends it ready-awaiting-merge with `reason=merge-call-failed`, and `squash-message` with `reason=merge-refused:squash-message`.
+Submit `merge_exec: called` when it printed `merge-called:<method>:<sha>`, `merge_exec: squash-message` when the line is `merge-refused:squash-message`, `merge_exec: unjudged` when it is `merge-refused:unjudged:head-moved`, or `merge_exec: refused` when it printed any other `merge-refused:<...>`, with the line as `merge_line`. `called` is not merged: `merge_confirm` re-reads the PR, and only a live `MERGED` read ends the run merged. `refused` ends it ready-awaiting-merge with `reason=merge-call-failed`, and `squash-message` with `reason=merge-refused:squash-message`. `unjudged` goes back to `ci_monitor`, which judges the head the PR has now.
 
 Evidence schema:
-- `merge_exec`: `called`, `refused`, or `squash-message`
+- `merge_exec`: `called`, `refused`, `squash-message`, or `unjudged`
 - `merge_line`: the line the merge step printed
 
 ## merge_confirm

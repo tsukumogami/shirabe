@@ -415,7 +415,9 @@ the rules; this is the route.
   adds tests is counted at once.
 - **`pr_precheck`** re-runs `status` as `tests_still_counted`, so a commit made
   after counting that edits a test is held again (`precheck_status: recount`
-  goes back to `pass_counting`).
+  goes back to `pass_counting`). A child on a shared branch is counted once more
+  at `pr_creation` (`shared_tests_counted`), where the same `pr_status: shared`
+  goes back to `pass_counting` while a test is held.
 - **`ci_pass_counting`**, after CI passes on the open pull request. The same two
   gates run again, since a commit that fixed CI may have edited a test. A late
   edit can be judged in place here too, when the pull request's checks passed at
@@ -1098,10 +1100,11 @@ leg, since one leg answers one session.
   — the held test change (`references/red-first.md`), the only writer of the
   `test_change_ledger.jsonl` context key. A passing `status` also records
   the head it counted at as `counted_head`, which `/execute`'s
-  `ci-fix-tests.sh` reads. koto runs `init --entry` in
+  `ci-fix-tests.sh` reads with the run's `impl_base`. koto runs `init --entry` in
   `fix_determination`'s action and `status` as `pass_counting`'s and
   `ci_pass_counting`'s `tests_counted` gate and `pr_precheck`'s
-  `tests_still_counted` (finding `test-change/held`); the agent runs `note` while
+  `tests_still_counted`, and `pr_creation`'s `shared_tests_counted` on a shared
+  branch (finding `test-change/held`); the agent runs `note` while
   implementing, and anyone runs `record` to read the ledger back. `status` and
   `covered` answer from the panels' record (`panel-scope.sh --due-items`, and
   `--late-open` for a held test) and `panel-retry-budget.sh --remaining`, never from a ledger line but the header.
