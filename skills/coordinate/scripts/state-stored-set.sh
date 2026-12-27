@@ -443,7 +443,10 @@
 #                      row reads status `lifted` in --rules and a narrowing
 #                      row no longer holds its step (posture-read.sh reads
 #                      in-force rows only). Each id must be a narrowing or
-#                      rule row the record holds
+#                      rule row the record holds. A rule row that reads
+#                      owner-said is the person's own answer: a lift naming
+#                      one is refused whole (65), and a lift naming one whose
+#                      decision koto can't read stops (2), nothing written
 #   hold --id s<n>...  the same rows put back in force; the latest
 #                      parent-word row naming a row decides it
 #   name --named ADDR  the session the parent names to direct in its place;
@@ -1938,6 +1941,9 @@ parent-word)
     fi
     if [ "$PWACTION" = revoke ]; then
         [ -n "$NAMED_ROW" ] || refuse "no session is named to direct in the parent's place, so there is nothing to revoke"
+        case "$(printf '%s' "$WHAT$BY" | tr -d '\n\t')" in
+            *[[:cntrl:]]*) refuse "the quote or --by holds a control character; quote the message as plain text" ;;
+        esac
         # The core reads the visibility of each repository the state names; this
         # quote is in the entry alone, which would be refused after the write.
         jq -nr -L "$HERE" --arg w "$WHAT" 'include "state-schema"; $w | text_named_repos[]' > "$WD/named.txt" || lib_die2 "jq failed"
@@ -1979,7 +1985,7 @@ parent-word)
                 LOWNER=$(awk '$1 == "owner-said" { printf "%s%s", sep, $2; sep = ", " }' <<< "$LCLASSES")
                 [ -z "$LOWNER" ] || refuse "the person's own answer stands behind $LOWNER, so a parent's word doesn't lift it, and nothing this message names is lifted; a new answer from the person changes it"
                 LUNREAD=$(awk '$1 == "unreadable" { printf "%s%s", sep, $2; sep = ", " }' <<< "$LCLASSES")
-                [ -z "$LUNREAD" ] || lib_die2 "koto can't read now whose decision stands behind $LUNREAD, so nothing is lifted; run it again"
+                [ -z "$LUNREAD" ] || lib_die2 "koto can't read now whose decision stands behind $LUNREAD, so nothing is lifted; run it again, and if it still can't be read, leave that row out and tell your parent"
             fi
             PON="$PWACTION $PIDS"
         fi

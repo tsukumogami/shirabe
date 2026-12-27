@@ -731,7 +731,8 @@ still the parent's word: fix the call and write it again. A lift naming a
 rule row that reads `owner-said` is refused whole, whatever else it names: the
 person's own answer stands behind that row, and only a new answer from them
 changes it, so tell your parent. When koto can't read a decision a lifted rule
-row cites, the lift stops (exit 2) with nothing written; run it again.
+row cites, the lift stops (exit 2) with nothing written: run it again, and if
+it still can't be read, leave that row out and tell your parent.
 Parent-word rows
 aren't handed over, nor copied into the next rotation, the run that takes
 this one over or a new run a restart carries the record into, so a narrowing
