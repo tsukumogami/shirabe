@@ -137,7 +137,8 @@ judged it on (verdict PASS or FAIL; section a heading slug such as
 solution-architecture, or document). Question ids: 1 rs-047, 2 rs-048,
 3 rs-049, 4 rs-050, 5 rs-009, 6 rs-057. Question 5 is judged on document,
 once for the whole design; question 6 on each section you judged, and on
-document for a missing context-aware section.
+document for a missing context-aware section. Quote no "verdict": key outside
+the block, and write nothing after it.
 Return only key findings and recommendations.
 ```
 
@@ -158,7 +159,8 @@ End the file with a fenced block tagged review-verdicts holding a JSON array:
 one {"rule_id", "section", "verdict"} entry per question per section you
 judged it on (verdict PASS or FAIL; section a heading slug such as
 security-considerations, or document). Question ids: 1 rs-051, 2 rs-052,
-3 rs-053, 4 rs-054.
+3 rs-053, 4 rs-054. Quote no "verdict": key outside the block, and write
+nothing after it.
 Return only key findings and recommendations.
 ```
 
@@ -400,6 +402,8 @@ PASS or FAIL). A question listed with a section, as in rs-057/solution-architect
 needs an entry for that section, and one listed without a section needs an
 entry for "document". An empty array isn't a verdict: when the change bears on
 none of your questions, give the one closest to it, for "document".
+Mention approach-changed: nowhere else, quote no "verdict": key outside the
+block, and write nothing after it.
 Return only key findings.
 ```
 

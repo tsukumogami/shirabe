@@ -242,7 +242,10 @@ QUESTION='def question: .rule_id + (if (.section // "document") == "document" th
 # unreadable, even with a complete one before it, and so is a file with a
 # second block, with a verdict outside its block, or with another fence after
 # it: none of them says which one the reviewer meant, and one may be a FAIL. A
-# fence before the block is fine, since a review may quote the design.
+# fence before the block is fine, since a review may quote the design, as long
+# as the quote holds no `"verdict":` of its own. ONE_BLOCK says this to whoever
+# has to write the file again.
+ONE_BLOCK='it needs one review-verdicts block, closed and valid, with no "verdict": before it, quoted text included, and no fence or "verdict" after it'
 verdict_of() {
     local rc=0
     : > "$2" || scratch
@@ -323,7 +326,7 @@ load() {
         verdict=$(verdict_of "$WORK/$seat.report" "$WORK/$seat.failed") || exit 2
         if [ "$verdict" = unreadable ]; then
             MISSING="$MISSING $seat"
-            WHY="${WHY:+$WHY; }the $seat reviewer's verdict can't be read"
+            WHY="${WHY:+$WHY; }the $seat reviewer's verdict can't be read ($ONE_BLOCK)"
         fi
         if fetch "research/phase6_$seat-reviewed-text.md" "$WORK/$seat.own"; then
             digest "$WORK/$seat.own" >> "$WORK/round"
@@ -488,7 +491,8 @@ accept)
 start-reread)
     # The reviewer of an earlier packet may still be at work and write its file
     # here later, where it would count for the text of this one.
-    if [ -e "$DIR/phase6_$SEAT-packet.md" ]; then
+    # The round file is written last, so a start that was cut off can be repeated.
+    if [ -e "$DIR/phase6_$SEAT-round" ]; then
         say "refused: a re-read by the $SEAT reviewer was already started in $DIR; record it, or start this one in a new directory"
         exit 1
     fi
@@ -553,11 +557,11 @@ record-reread)
     APPROACH=$(approach_of "$REPORT") || exit 2
     case "$APPROACH" in
         yes|no) ;;
-        *) say "refused: the $SEAT reviewer's file needs one line 'approach-changed: yes' or 'approach-changed: no'; nothing was recorded"; exit 1 ;;
+        *) say "refused: the $SEAT reviewer's file needs one line 'approach-changed: yes' or 'approach-changed: no', and no other 'approach-changed:' anywhere; nothing was recorded"; exit 1 ;;
     esac
     VERDICT=$(verdict_of "$REPORT" "$WORK/failed-now") || exit 2
     if [ "$VERDICT" = unreadable ]; then
-        say "refused: the $SEAT reviewer's file holds no review-verdicts block that can be read; nothing was recorded"
+        say "refused: the $SEAT reviewer's file holds no review-verdicts block that can be read ($ONE_BLOCK); nothing was recorded"
         exit 1
     fi
     jq -r "$QUESTION"'[.[] | question] | unique[]' "$WORK/block" > "$WORK/questions" || die "jq failed"

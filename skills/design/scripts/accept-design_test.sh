@@ -471,6 +471,9 @@ for fence in '```review-verdicts json' '````review-verdicts' '  ```review-verdic
     { printf '%s\n[{"rule_id": "rs-051", "verdict": "FAIL"}]\n```\n\n' "$fence"; review rs-051:PASS; } > "$WORKDIR/bad"
     bad "an earlier block that opens with '$fence' isn't passed over"
 done
+{ printf 'The design says:\n\n```json\n{"verdict": "PASS"}\n```\n\n'; review rs-051:PASS; } > "$WORKDIR/bad"
+bad "nor is a quoted verdict"
+ok "  and the refusal says what the review may not hold" said "quoted text included"
 { printf 'The design says:\n\n```\na quote\n```\n\n'; review rs-051:PASS; printf '\nThat is all.\n'; } > "$WORKDIR/good"
 round PASS PASS
 dct_put "$S" "$SEC" < "$WORKDIR/good"
